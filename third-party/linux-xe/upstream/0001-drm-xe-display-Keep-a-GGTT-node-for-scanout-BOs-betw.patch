@@ -1,0 +1,384 @@
+From f4bb913cab0aa7947bd64b91e343b740f2470e0c Mon Sep 17 00:00:00 2001
+From: Robin Example <hello@sankasi.com>
+Date: Tue, 22 Dec 2026 16:17:51 -0700
+Subject: [PATCH RFC 1/1] drm/xe/display: Keep a GGTT node for scanout BOs
+ between flips
+
+Every flip to a different framebuffer BO pins it again, and for a user
+scanout BO that means xe_ggtt_insert_node_transform() writing one PTE per
+page into a fresh GGTT node, which __xe_unpin_fb_vma() removes again when
+the plane lets go of the buffer. For a 2880x1800 XRGB8888 buffer that is
+more than 5000 PTEs per flip.
+
+The reuse that exists today does not help here:
+
+ - xe_fb_pin_reuse_vma() reuses the old vma only when the old and the new
+   plane state use the same BO and the same view, which a flip to the
+   other buffer of a double or triple buffered scanout never does.
+ - The "fast case" in __xe_pin_fb_vma_ggtt() reuses bo->ggtt_node[], but
+   only BOs the kernel creates with XE_BO_FLAG_GGTT have one.
+   xe_gem_create_ioctl() and xe_bo_dumb_create() never set the flag, so
+   no user scanout BO takes the fast case.
+
+On an integrated GPU, give a user scanout BO such a node the first time it
+is pinned with a normal view, and keep it. A small cache holds, per BO, a
+reference on the BO, a pin on its backing store and the node, so nothing
+can move or free the pages the PTEs point at. Entries have a use count
+(one per i915_vma using the node) and are evicted oldest first, only at
+zero uses, only while the total is over the new fb_ggtt_cache_mb module
+parameter (default 256, 0 disables the cache and leaves the existing path
+unchanged). The PTEs are written again when a resume has lost the GGTT,
+and the cache is drained when the device is removed. Imported dma-bufs,
+discrete GPUs and views other than the normal one keep using the existing
+path.
+
+xe_ggtt_remove_bo() is written for xe_bo_destroy() and leaves
+bo->ggtt_node[] pointing at the removed node, so the cache clears it
+itself when it evicts an entry; otherwise the final put of the BO would
+remove the node a second time.
+
+Measured on a Lunar Lake laptop (2880x1800 OLED at 120 Hz, Debian kernel
+7.3.4) with a Wayland compositor playing a 4K60 H.264 video: with the
+video in a window, xe_ggtt_map_bo() was 46 % of the compositor's perf
+samples and compositor CPU went from 39.3 % to 20.7 % with the patch; with
+a client buffer scanned out full screen it was 29 % of the samples and CPU
+went from 17.9 % to 12.5 %. xe_ggtt_map_bo() is not among the top ten
+functions with the patch.
+
+Tool assistance: this patch was written with an AI coding assistant
+(Claude, Anthropic) driven by the submitter, from a description of the
+profile and the kernel source, including the cache, its locking, the
+resume and teardown hooks and this changelog. The submitter reviewed the
+change. A first revision had the double node removal described above and
+oopsed when a compositor was killed and restarted; it was found on the
+test machine and fixed. The code in this form was compile-tested against
+drm-xe-next; the tested kernel was Debian 7.3.4 with the same logic.
+---
+ drivers/gpu/drm/xe/display/xe_display.c     |   6 +
+ drivers/gpu/drm/xe/display/xe_display_vma.h |   3 +
+ drivers/gpu/drm/xe/display/xe_fb_pin.c      | 212 +++++++++++++++++++-
+ drivers/gpu/drm/xe/display/xe_fb_pin.h      |   4 +
+ 4 files changed, 224 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/gpu/drm/xe/display/xe_display.c b/drivers/gpu/drm/xe/display/xe_display.c
+index 0236f69a0..7f30f923b 100644
+--- a/drivers/gpu/drm/xe/display/xe_display.c
++++ b/drivers/gpu/drm/xe/display/xe_display.c
+@@ -293,6 +293,9 @@ void xe_display_pm_resume(struct xe_device *xe)
+ 	if (!xe->info.probe_display)
+ 		return;
+ 
++	/* The kernel's own BOs are mapped again by now: map the cached scanout nodes. */
++	xe_fb_pin_cache_restore(xe);
++
+ 	intel_dmc_resume(display);
+ 
+ 	if (intel_display_device_present(display))
+@@ -407,6 +410,8 @@ void xe_display_pm_runtime_resume(struct xe_device *xe)
+ 		return;
+ 
+ 	if (xe->d3cold.allowed) {
++		/* The GGTT is back (xe_bo_restore_early() ran): map the cached scanout nodes. */
++		xe_fb_pin_cache_restore(xe);
+ 		xe_display_disable_d3cold(xe);
+ 		return;
+ 	}
+@@ -419,6 +424,7 @@ static void display_device_remove(struct drm_device *dev, void *arg)
+ {
+ 	struct xe_device *xe = arg;
+ 
++	xe_fb_pin_cache_fini(xe);
+ 	intel_display_device_remove(xe->display);
+ 	xe->display = NULL;
+ }
+diff --git a/drivers/gpu/drm/xe/display/xe_display_vma.h b/drivers/gpu/drm/xe/display/xe_display_vma.h
+index 28267be61..9366dbbe4 100644
+--- a/drivers/gpu/drm/xe/display/xe_display_vma.h
++++ b/drivers/gpu/drm/xe/display/xe_display_vma.h
+@@ -5,6 +5,7 @@
+ #define _XE_DISPLAY_VMA_H_
+ 
+ #include <linux/refcount.h>
++#include <linux/types.h>
+ 
+ struct xe_bo;
+ struct xe_ggtt_node;
+@@ -13,6 +14,8 @@ struct i915_vma {
+ 	refcount_t ref;
+ 	struct xe_bo *bo, *dpt;
+ 	struct xe_ggtt_node *node;
++	/* holds a use of the BO's cached GGTT node (see xe_fb_pin.c) */
++	bool cache_ref;
+ };
+ 
+ #endif
+diff --git a/drivers/gpu/drm/xe/display/xe_fb_pin.c b/drivers/gpu/drm/xe/display/xe_fb_pin.c
+index 1bb484254..bd94bbad9 100644
+--- a/drivers/gpu/drm/xe/display/xe_fb_pin.c
++++ b/drivers/gpu/drm/xe/display/xe_fb_pin.c
+@@ -3,6 +3,12 @@
+  * Copyright © 2021 Intel Corporation
+  */
+ 
++#include <linux/list.h>
++#include <linux/module.h>
++#include <linux/moduleparam.h>
++#include <linux/mutex.h>
++#include <linux/slab.h>
++
+ #include <drm/intel/display_parent_interface.h>
+ #include <drm/intel/gtt_view_types.h>
+ #include <drm/ttm/ttm_bo.h>
+@@ -19,6 +25,197 @@
+ #include "xe_pm.h"
+ #include "xe_vram_types.h"
+ 
++/*
++ * Permanent GGTT nodes for scanout BOs.
++ *
++ * A scanout buffer's GGTT mapping used to be built for every flip and torn down
++ * when the plane let go of it: xe_ggtt_insert_node_transform() writes one PTE per
++ * page (5000+ for a 2880x1800 buffer). The "fast case" in __xe_pin_fb_vma_ggtt()
++ * only reuses a node the BO already has, and only BOs created inside the kernel
++ * with XE_BO_FLAG_GGTT have one. On an integrated GPU this cache gives a user
++ * scanout BO the same permanent node the first time it is pinned with a normal
++ * view, and keeps it, bounded:
++ *
++ *  - the cache holds a reference on the BO, a pin on its backing store and the
++ *    node, so nothing can move or free the pages the PTEs point at
++ *  - an entry is evicted, oldest first, only when no plane uses it (users == 0)
++ *    and only while the total is over fb_ggtt_cache_mb
++ *  - the PTEs are written again after a resume that lost the GGTT
++ *  - fb_ggtt_cache_mb=0 turns it off and leaves the old path unchanged
++ */
++static unsigned long xe_fb_ggtt_cache_mb = 256;
++module_param_named(fb_ggtt_cache_mb, xe_fb_ggtt_cache_mb, ulong, 0644);
++MODULE_PARM_DESC(fb_ggtt_cache_mb,
++		 "Megabytes of GGTT kept mapped for scanout buffers (0 = off, default 256)");
++
++struct xe_fb_ggtt_entry {
++	struct list_head link;
++	struct xe_device *xe;
++	struct xe_bo *bo;
++	u64 size;
++	unsigned int users;
++};
++
++static DEFINE_MUTEX(xe_fb_ggtt_lock);
++static LIST_HEAD(xe_fb_ggtt_lru);	/* most recently used first */
++static u64 xe_fb_ggtt_bytes;
++
++static struct xe_fb_ggtt_entry *xe_fb_ggtt_find(struct xe_bo *bo)
++{
++	struct xe_fb_ggtt_entry *e;
++
++	list_for_each_entry(e, &xe_fb_ggtt_lru, link)
++		if (e->bo == bo)
++			return e;
++	return NULL;
++}
++
++/*
++ * Give the BO's node back. xe_ggtt_remove_bo() is meant for xe_bo_destroy() and
++ * leaves bo->ggtt_node[] pointing at the removed node: the BO's final put then
++ * removed it a second time (list_del corruption in drm_mm_remove_node()), and
++ * the fast case in __xe_pin_fb_vma_ggtt() would hand out a freed node. Clear
++ * the pointer here, with the BO reserved.
++ */
++static void xe_fb_ggtt_drop_node(struct xe_device *xe, struct xe_bo *bo)
++{
++	struct xe_tile *tile0 = xe_device_get_root_tile(xe);
++
++	xe_ggtt_remove_bo(tile0->mem.ggtt, bo);
++	bo->ggtt_node[tile0->id] = NULL;
++}
++
++/* With xe_fb_ggtt_lock held: drop idle entries, oldest first, until @need more bytes fit. */
++static void xe_fb_ggtt_trim(struct xe_device *xe, u64 need)
++{
++	struct xe_fb_ggtt_entry *e, *n;
++	u64 cap = (u64)xe_fb_ggtt_cache_mb << 20;
++
++	list_for_each_entry_safe_reverse(e, n, &xe_fb_ggtt_lru, link) {
++		if (xe_fb_ggtt_bytes + need <= cap)
++			break;
++		if (e->xe != xe || e->users ||
++		    ttm_bo_reserve(&e->bo->ttm, false, true, NULL))
++			continue;
++		xe_fb_ggtt_drop_node(xe, e->bo);
++		xe_bo_unpin_account(e->bo);
++		ttm_bo_unreserve(&e->bo->ttm);
++		xe_fb_ggtt_bytes -= e->size;
++		list_del(&e->link);
++		drm_gem_object_put(&e->bo->ttm.base);
++		kfree(e);
++	}
++}
++
++/*
++ * Called with @bo locked, inside the validation guard. Takes a use of @bo's
++ * cached node, giving the BO one first when it has none and the cache is on.
++ * Returns true when a use was taken; the caller drops it with
++ * xe_fb_ggtt_cache_put().
++ */
++static bool xe_fb_ggtt_cache_get(struct xe_device *xe, struct xe_bo *bo,
++				 u64 align, struct drm_exec *exec)
++{
++	struct xe_tile *tile0 = xe_device_get_root_tile(xe);
++	struct xe_fb_ggtt_entry *e, *new;
++	u64 size = xe_bo_size(bo);
++	bool got = false;
++
++	if (!xe_fb_ggtt_cache_mb || bo->ttm.base.import_attach)
++		return false;
++
++	/* Before the lock and without sleeping: the BO is locked, reclaim can want BO locks. */
++	new = kzalloc_obj(*new, GFP_NOWAIT | __GFP_NOWARN);
++
++	mutex_lock(&xe_fb_ggtt_lock);
++	e = xe_fb_ggtt_find(bo);
++	if (e) {
++		e->users++;
++		list_move(&e->link, &xe_fb_ggtt_lru);
++		got = true;
++		goto out;
++	}
++	if (bo->ggtt_node[tile0->id] || size > ((u64)xe_fb_ggtt_cache_mb << 20))
++		goto out;	/* a kernel BO with its own node, or too big to keep */
++
++	xe_fb_ggtt_trim(xe, size);
++	if (xe_fb_ggtt_bytes + size > ((u64)xe_fb_ggtt_cache_mb << 20))
++		goto out;	/* everything cached is on a plane: use the old path */
++
++	e = new;
++	if (!e)
++		goto out;
++	new = NULL;
++
++	bo->min_align = max_t(u64, bo->min_align, align);
++	if (xe_ggtt_insert_bo(tile0->mem.ggtt, bo, exec)) {
++		kfree(e);
++		goto out;
++	}
++	xe_bo_pin_account(bo);	/* the backing must not move while the PTEs point at it */
++	drm_gem_object_get(&bo->ttm.base);
++	e->xe = xe;
++	e->bo = bo;
++	e->size = size;
++	e->users = 1;
++	list_add(&e->link, &xe_fb_ggtt_lru);
++	xe_fb_ggtt_bytes += size;
++	got = true;
++out:
++	mutex_unlock(&xe_fb_ggtt_lock);
++	kfree(new);
++	return got;
++}
++
++static void xe_fb_ggtt_cache_put(struct xe_bo *bo)
++{
++	struct xe_fb_ggtt_entry *e;
++
++	mutex_lock(&xe_fb_ggtt_lock);
++	e = xe_fb_ggtt_find(bo);
++	if (e && e->users)
++		e->users--;
++	mutex_unlock(&xe_fb_ggtt_lock);
++}
++
++/* After a resume that lost the GGTT: write the PTEs of every cached node again. */
++void xe_fb_pin_cache_restore(struct xe_device *xe)
++{
++	struct xe_fb_ggtt_entry *e;
++
++	mutex_lock(&xe_fb_ggtt_lock);
++	list_for_each_entry(e, &xe_fb_ggtt_lru, link)
++		if (e->xe == xe)
++			xe_ggtt_map_bo_unlocked(xe_device_get_root_tile(xe)->mem.ggtt, e->bo);
++	mutex_unlock(&xe_fb_ggtt_lock);
++}
++
++/*
++ * Device removal: give back every node, pin and BO reference the cache holds
++ * for @xe. The display is torn down by then, so no plane uses a node; an entry
++ * that still shows users is released anyway, and reported.
++ */
++void xe_fb_pin_cache_fini(struct xe_device *xe)
++{
++	struct xe_fb_ggtt_entry *e, *n;
++
++	mutex_lock(&xe_fb_ggtt_lock);
++	list_for_each_entry_safe(e, n, &xe_fb_ggtt_lru, link) {
++		if (e->xe != xe)
++			continue;
++		drm_WARN_ON(&xe->drm, e->users);
++		ttm_bo_reserve(&e->bo->ttm, false, false, NULL);
++		xe_fb_ggtt_drop_node(xe, e->bo);
++		xe_bo_unpin_account(e->bo);
++		ttm_bo_unreserve(&e->bo->ttm);
++		xe_fb_ggtt_bytes -= e->size;
++		list_del(&e->link);
++		drm_gem_object_put(&e->bo->ttm.base);
++		kfree(e);
++	}
++	mutex_unlock(&xe_fb_ggtt_lock);
++}
++
+ static void
+ write_dpt_rotated(struct xe_bo *bo, struct iosys_map *map, u32 *dpt_ofs, u32 bo_ofs,
+ 		  u32 width, u32 height, u32 src_stride, u32 dst_stride)
+@@ -353,8 +550,16 @@ static struct i915_vma *__xe_pin_fb_vma(struct drm_gem_object *obj, bool is_dpt,
+ 			ret = xe_bo_validate(bo, NULL, true, &exec);
+ 		drm_exec_retry_on_contention(&exec);
+ 		xe_validation_retry_on_oom(&ctx, &ret);
+-		if (!ret)
++		if (!ret) {
+ 			xe_bo_pin_account(bo);
++			/* A plain view of an iGPU BO keeps one GGTT node between flips. */
++			if (!is_dpt && !IS_DGFX(xe) &&
++			    intel_gtt_view_is_normal(pin_params->view))
++				vma->cache_ref = xe_fb_ggtt_cache_get(xe, bo,
++								      max_t(u64, XE_PAGE_SIZE,
++									    pin_params->alignment),
++								      &exec);
++		}
+ 	}
+ 	if (ret)
+ 		goto err;
+@@ -370,6 +575,8 @@ static struct i915_vma *__xe_pin_fb_vma(struct drm_gem_object *obj, bool is_dpt,
+ 	return vma;
+ 
+ err_unpin:
++	if (vma->cache_ref)
++		xe_fb_ggtt_cache_put(bo);
+ 	ttm_bo_reserve(&bo->ttm, false, false, NULL);
+ 	xe_bo_unpin_account(bo);
+ 	ttm_bo_unreserve(&bo->ttm);
+@@ -390,6 +597,9 @@ static void __xe_unpin_fb_vma(struct i915_vma *vma)
+ 	else if (vma->bo->ggtt_node[tile_id] != vma->node)
+ 		xe_ggtt_node_remove(vma->node, false);
+ 
++	if (vma->cache_ref)
++		xe_fb_ggtt_cache_put(vma->bo);
++
+ 	ttm_bo_reserve(&vma->bo->ttm, false, false, NULL);
+ 	xe_bo_unpin_account(vma->bo);
+ 	ttm_bo_unreserve(&vma->bo->ttm);
+diff --git a/drivers/gpu/drm/xe/display/xe_fb_pin.h b/drivers/gpu/drm/xe/display/xe_fb_pin.h
+index 20dd8a99a..944323211 100644
+--- a/drivers/gpu/drm/xe/display/xe_fb_pin.h
++++ b/drivers/gpu/drm/xe/display/xe_fb_pin.h
+@@ -16,6 +16,10 @@ int xe_fb_pin_ggtt_pin(struct drm_gem_object *obj,
+ 		       u32 *out_offset,
+ 		       int *out_fence_id);
+ 
++struct xe_device;
++void xe_fb_pin_cache_restore(struct xe_device *xe);
++void xe_fb_pin_cache_fini(struct xe_device *xe);
++
+ extern const struct intel_display_fb_pin_interface xe_display_fb_pin_interface;
+ 
+ #endif /* __XE_FB_PIN_H__ */
+-- 
+2.47.3
+

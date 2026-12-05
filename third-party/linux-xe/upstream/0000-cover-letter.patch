@@ -1,0 +1,77 @@
+From f4bb913cab0aa7947bd64b91e343b740f2470e0c Mon Sep 17 00:00:00 2001
+From: Robin Example <hello@sankasi.com>
+Date: Tue, 22 Dec 2026 16:18:04 -0700
+Subject: [PATCH RFC 0/1] drm/xe/display: keep a GGTT node for scanout BOs between flips
+
+Hi,
+
+A Wayland compositor flipping between a small set of scanout buffers spends a
+large part of its CPU time in xe_ggtt_map_bo() on an integrated Xe system:
+46 % of its samples with 4K60 video in a window, 29 % with a client buffer
+scanned out full screen, about 3 ms of CPU per 20 MB flip. Framebuffers are
+created once and kept (no ADDFB2 or RMFB in an 8 s trace), so it is not
+userspace churn.
+
+Why the existing reuse does not apply: xe_fb_pin_reuse_vma() (Ville's fb_pin
+rework, 4f5a4f64 / 4b176766 / 37744ae7, which builds on Maarten's 67a98f7e
+"drm/xe/display: Re-use display vmas when possible") reuses the vma only for
+the same BO and view, and the fast case for a BO with bo->ggtt_node[] is
+only taken by BOs the kernel creates with XE_BO_FLAG_GGTT. A flip between two
+buffers never meets either condition, and user scanout BOs never carry a
+node. I could not find anything that keeps scanout mappings across flips.
+
+The patch gives such a BO a permanent node on its first normal-view pin
+(integrated GPUs only), with a bounded cache (fb_ggtt_cache_mb, default 256,
+0 = off), a use count per entry, resume restore and teardown at device
+removal. The resume part is where I would like your guidance: it is a call in
+xe_display_pm_resume() and in the d3cold branch of
+xe_display_pm_runtime_resume(), in the spirit of 3975d356 and a19d1db9, and
+would need to move onto xe_bo_restore_map() (487b50e0) if that is the
+direction; the "Fix fbdev GGTT mapping handling" series touches the same
+ground. I have not run a suspend or resume cycle.
+
+Questions:
+  1. Is pinning the backing store of up to the cap's worth of scanout BOs
+     acceptable, or should the node be dropped when no framebuffer references
+     the BO any more?
+  2. Is the display resume path the right place for the restore, and what
+     about runtime resume without d3cold?
+  3. Would you prefer the cache per xe_device inside xe_ggtt.c? In the RFC it
+     is file static with entries tagged by device.
+
+Testing, on a Lunar Lake laptop (Debian 7.3.4 kernel, patch built as an
+out-of-tree xe.ko, same logic as this patch):
+  - Compositor CPU, 4K60 H.264: windowed 39.3 % to 20.7 %, full screen
+    17.9 % to 12.5 %.
+  - Package power over 10 minutes of the same windowed video: patched 4.47 W
+    package, 26.76 W system, compositor CPU 16.9 %; stock: [TODO before sending:
+    not measured yet].
+  - Kill-and-restart loop (kill -9 the compositor while video plays): the
+    first revision oopsed with list_del corruption in drm_mm_remove_node()
+    (BUG at lib/list_debug.c:56) because xe_ggtt_remove_bo() leaves
+    bo->ggtt_node[] set; fixed. Current revision: 50 of 50 cycles respawned with
+    no list_del, BUG or Call Trace in dmesg and two "Timed out waiting for PSR
+    Idle for re-enable" messages, none in an 18-kill stock run [TODO before
+    sending: a longer stock run].
+  - Rebased and compiled against drm-xe-next 98209c0af (this series); not
+    run on that tree.
+  - A userspace model of the cache bookkeeping (random get, put, trim,
+    restore and owner-close sequences, with the same non-clearing
+    xe_ggtt_remove_bo() semantics) reproduces the double-removal bug and
+    checks the fix; I can post it if it is useful.
+
+Tool assistance: the patch and this text were written with an AI coding
+assistant (Claude, Anthropic) driven by me, working from perf profiles, the
+kernel source and the oops log; the test scripts, the model test and the
+build were run by the same tooling on my machines. I have reviewed all of it
+and can answer for it. The first revision's bug is described in the commit
+message.
+
+Robin Example (1):
+  drm/xe/display: Keep a GGTT node for scanout BOs between flips
+
+ drivers/gpu/drm/xe/display/xe_display.c     |   6 +
+ drivers/gpu/drm/xe/display/xe_display_vma.h |   3 +
+ drivers/gpu/drm/xe/display/xe_fb_pin.c      | 212 +++++++++++++++++++-
+ drivers/gpu/drm/xe/display/xe_fb_pin.h      |   4 +
+ 4 files changed, 224 insertions(+), 1 deletion(-)

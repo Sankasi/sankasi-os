@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<protocol name="blur">
+  <copyright><![CDATA[
+    SPDX-FileCopyrightText: 2015 Martin Gräßlin
+    SPDX-FileCopyrightText: 2015 Marco Martin
+    SPDX-License-Identifier: LGPL-2.1-or-later
+  ]]></copyright>
+  <interface name="org_kde_kwin_blur_manager" version="1">
+    <description summary="apply blur effect to surfaces">
+      This interface allows a client to request that a region of a surface
+      be blurred by the compositor before being composited. The compositor
+      applies its own blur material parameters; the client only specifies
+      which rectangular regions should receive the effect.
+    </description>
+    <request name="create">
+      <description summary="create a blur object for a surface">
+        Create a blur object for the given surface. The blur object
+        tracks the regions to be blurred on that surface.
+      </description>
+      <arg name="id" type="new_id" interface="org_kde_kwin_blur"/>
+      <arg name="surface" type="object" interface="wl_surface"/>
+    </request>
+    <request name="destroy" type="destructor">
+      <description summary="destroy the manager"/>
+    </request>
+  </interface>
+  <interface name="org_kde_kwin_blur" version="1">
+    <description summary="blur regions for one surface">
+      The client sets a list of rectangular regions via set_region,
+      then commits them with commit. An empty region list (commit
+      without set_region) removes all blur from the surface.
+    </description>
+    <request name="commit">
+      <description summary="commit the blur regions">
+        Apply the regions set since the last commit. If no set_region
+        was called since the last commit, all blur regions are removed.
+      </description>
+    </request>
+    <request name="set_region">
+      <description summary="set the blur region">
+        Set the region of the surface that should be blurred. The region
+        is specified in surface-local coordinates. Multiple calls accumulate
+        regions until commit is called. Passing width or height of 0
+        clears the pending region list.
+      </description>
+      <arg name="x" type="int" summary="region x offset in surface-local pixels"/>
+      <arg name="y" type="int" summary="region y offset in surface-local pixels"/>
+      <arg name="width" type="int" summary="region width in surface-local pixels"/>
+      <arg name="height" type="int" summary="region height in surface-local pixels"/>
+    </request>
+    <request name="release" type="destructor">
+      <description summary="release the blur object"/>
+    </request>
+  </interface>
+</protocol>

@@ -166,6 +166,13 @@ fi
 # rather than producing another stick without them.
 sh "$IMAGE_DIR/tests/check-bl4321-wifi-firmware.sh" "${BUILD_DIR}/rootfs" || { echo "ERROR: the live rootfs has no Wi-Fi firmware or no wpa_supplicant (BL4321)" >&2; exit 1; }
 
+# BL4407: Debian's postinst does not always create the enable link inside a container chroot (the GitHub release runner did not), so enable the unit explicitly.
+chroot "${BUILD_DIR}/rootfs" systemctl enable systemd-timesyncd.service >/dev/null 2>&1 || true
+if [ ! -e "${BUILD_DIR}/rootfs/etc/systemd/system/sysinit.target.wants/systemd-timesyncd.service" ]; then
+    mkdir -p "${BUILD_DIR}/rootfs/etc/systemd/system/sysinit.target.wants"
+    ln -sf /usr/lib/systemd/system/systemd-timesyncd.service "${BUILD_DIR}/rootfs/etc/systemd/system/sysinit.target.wants/systemd-timesyncd.service"
+fi
+
 # BL4407 (the test laptop: "NTP not supported", the clock hours off after every reboot): the image keeps time itself. The build fails here when systemd-timesyncd is missing or not enabled.
 sh "$IMAGE_DIR/tests/check-bl4407-timesync.sh" "${BUILD_DIR}/rootfs" || { echo "ERROR: the live rootfs has no enabled systemd-timesyncd (BL4407)" >&2; exit 1; }
 

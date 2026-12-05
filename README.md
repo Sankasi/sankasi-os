@@ -6,6 +6,8 @@
 
 <p align="center"><strong>A calm, simple desktop operating system. Open source.</strong></p>
 
+<p align="center"><a href="https://github.com/Sankasi/sankasi-os/releases"><img src="https://img.shields.io/github/downloads/Sankasi/sankasi-os/total?label=downloads" alt="downloads"></a></p>
+
 <p align="center">
   <a href="https://sankasi.com/download">Download (sankasi.com)</a> ·
   <a href="https://github.com/Sankasi/sankasi-os/releases">GitHub releases</a> ·

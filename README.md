@@ -27,11 +27,37 @@
 </p>
 
 > [!WARNING]
-> **Early alpha: expect bugs; try it in a VM or on a spare laptop.**
+> **Early alpha: expect bugs; try it in a VM or on a spare machine.** Not for daily use.
 
 Sankasi OS is a desktop operating system built on Debian with its own Wayland compositor, shell and core apps,
 all written in Rust. It aims to be quiet and easy: one top bar, plain settings, and apps that look like they belong
 together.
+
+## Download
+
+**Sankasi OS 0.1.0 Alpha 1** ([release notes](https://github.com/Sankasi/sankasi-os/releases/tag/v0.1.0-alpha.1)), released 5 December 2026:
+
+| File | Size |
+| --- | --- |
+| [`sankasi-os-0.1.0-alpha.1-amd64.iso`](https://github.com/Sankasi/sankasi-os/releases/download/v0.1.0-alpha.1/sankasi-os-0.1.0-alpha.1-amd64.iso) | 924 MiB (968,437,760 bytes) |
+| [`SHA256SUMS`](https://github.com/Sankasi/sankasi-os/releases/download/v0.1.0-alpha.1/SHA256SUMS) and [`SHA256SUMS.asc`](https://github.com/Sankasi/sankasi-os/releases/download/v0.1.0-alpha.1/SHA256SUMS.asc) | checksums and their signature |
+
+SHA256 of the ISO: `52be7454fb87049a61857f127c26d402b9b44cbf6e3ba4a08fa69517b5aff39f`
+
+**Check it** before you use it. The checksums are signed with the Sankasi OS Archive Signing Key, fingerprint
+`239F 60F8 91F1 D094 3F8D  4119 3FF8 7004 080E 7061`:
+
+```bash
+curl -fsSLO https://sankasi.com/keys/sankasi-archive-keyring.asc
+gpg --import sankasi-archive-keyring.asc
+gpg --verify SHA256SUMS.asc SHA256SUMS      # must say: Good signature from "Sankasi OS Archive Signing Key"
+sha256sum -c SHA256SUMS --ignore-missing    # must say: sankasi-os-0.1.0-alpha.1-amd64.iso: OK
+```
+
+Boot it in a virtual machine with UEFI firmware, or write it to a USB stick for a spare machine; the installer starts
+on its own. See [sankasi.com/download](https://sankasi.com/download) and the
+[install guide](https://sankasi.com/docs/install). Questions and reports: [Discord](https://discord.gg/kv3cA8s4N) or
+[GitHub issues](https://github.com/Sankasi/sankasi-os/issues).
 
 ## Features
 
@@ -56,7 +82,8 @@ Click any preview to see it at full size.
 
 | Hardware | Status |
 | --- | --- |
-| Generic Intel laptops | Installs and runs |
+| Dell Latitude 7300 (Intel UHD 620) | Installs and runs |
+| Desktop PC with an NVIDIA RTX 2060 | Installs and runs; the compositor may fall back to CPU drawing |
 
 Other hardware has not been tested yet. Reports from more machines are very welcome: open an issue with your
 hardware and what happened.

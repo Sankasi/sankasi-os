@@ -166,9 +166,11 @@ fi
 # rather than producing another stick without them.
 sh "$IMAGE_DIR/tests/check-bl4321-wifi-firmware.sh" "${BUILD_DIR}/rootfs" || { echo "ERROR: the live rootfs has no Wi-Fi firmware or no wpa_supplicant (BL4321)" >&2; exit 1; }
 
-# BL4407: Debian's postinst does not always create the enable link inside a container chroot (the GitHub release runner did not), so enable the unit explicitly.
+# BL4407: Debian's postinst does not always create the enable link inside a container chroot, so enable the unit explicitly.
+# Test the link itself (-L): its target is absolute, and -e would follow it on the build machine, not in the image (the
+# v0.1.0-alpha.1 release runner, a container without timesyncd, saw a good link as missing).
 chroot "${BUILD_DIR}/rootfs" systemctl enable systemd-timesyncd.service >/dev/null 2>&1 || true
-if [ ! -e "${BUILD_DIR}/rootfs/etc/systemd/system/sysinit.target.wants/systemd-timesyncd.service" ]; then
+if [ ! -L "${BUILD_DIR}/rootfs/etc/systemd/system/sysinit.target.wants/systemd-timesyncd.service" ] && [ ! -e "${BUILD_DIR}/rootfs/etc/systemd/system/sysinit.target.wants/systemd-timesyncd.service" ]; then
     mkdir -p "${BUILD_DIR}/rootfs/etc/systemd/system/sysinit.target.wants"
     ln -sf /usr/lib/systemd/system/systemd-timesyncd.service "${BUILD_DIR}/rootfs/etc/systemd/system/sysinit.target.wants/systemd-timesyncd.service"
 fi

@@ -1,0 +1,25 @@
+[package]
+name = "sankasi-logs-app"
+version = "0.1.0"
+edition = "2021"
+description = "Logs Viewer for Sankasi OS: journald entries in a filterable table, per-app filtering with crash and restart markers (BL2838, BL2839)"
+license = "Apache-2.0"
+
+[[bin]]
+name = "sankasi-logs-viewer"
+path = "src/main.rs"
+
+[dependencies]
+log = "0.4"
+env_logger = "0.11"
+serde_json = "1"
+sankasi-logs = { path = "../../crates/sankasi-logs" }
+sankasi-logs-viewer = { path = "../../crates/sankasi-logs-viewer" }
+sankasi-app-discovery = { path = "../../crates/sankasi-app-discovery" }
+sankasi-toolkit = { path = "../../crates/sankasi-toolkit" }
+sankasi-ui = { path = "../../crates/sankasi-ui" }
+sankasi-appui = { path = "../../crates/sankasi-appui" }
+sankasi-a11y = { path = "../../crates/sankasi-a11y" }
+
+[dev-dependencies]
+tempfile = "3"

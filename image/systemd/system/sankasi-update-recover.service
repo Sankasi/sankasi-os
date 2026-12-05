@@ -1,0 +1,15 @@
+[Unit]
+Description=Sankasi Update Recovery — finish or undo an update that was interrupted
+Documentation=https://github.com/Sankasi/sankasi-os/blob/main/docs/design/installer-and-notifications.md
+DefaultDependencies=no
+After=local-fs.target
+Before=sysinit.target
+ConditionPathExists=/var/lib/sankasi-updates/in-progress
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/sankasi-update-txn recover
+TimeoutStartSec=120
+
+[Install]
+WantedBy=sysinit.target

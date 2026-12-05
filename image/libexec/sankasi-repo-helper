@@ -1,0 +1,164 @@
+#!/usr/bin/python3 -I
+"""BL503 fixed-path apt writer. JSON stdin only; never evaluates shell/source text."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+
+APT = Path('/etc/apt')
+KEYS = Path('/etc/apt/keyrings')
+LIMIT = 1024 * 1024
+
+
+def fingerprint(key):
+    if not isinstance(key, str) or not 0 < len(key.encode()) <= LIMIT:
+        raise ValueError('Provide an ASCII armored public signing key (at most 1 MiB)')
+    if (not key.startswith('-----BEGIN PGP PUBLIC KEY BLOCK-----')
+            or not key.rstrip().endswith('-----END PGP PUBLIC KEY BLOCK-----')
+            or key.count('-----BEGIN PGP ') != 1
+            or key.count('-----END PGP ') != 1):
+        raise ValueError('Only one ASCII armored public key block is accepted')
+    with tempfile.TemporaryDirectory(prefix='sankasi-repo-gpg-') as home:
+        result = subprocess.run(['/usr/bin/gpg', '--batch', '--no-options', '--homedir', home,
+                                 '--with-colons', '--import-options', 'show-only', '--import'],
+                                input=key.encode(), capture_output=True, timeout=15)
+    rows = result.stdout.decode('utf-8', errors='replace').splitlines()
+    primaries = [r for r in rows if r.startswith('pub:')]
+    fingerprints = [r.split(':')[9] for r in rows if r.startswith('fpr:')]
+    if (result.returncode or len(primaries) != 1 or not fingerprints
+            or any(r.startswith(('sec:', 'ssb:')) for r in rows)):
+        raise ValueError('The key must contain exactly one public primary key')
+    if primaries[0].split(':')[1] in ('r', 'e', 'd'):
+        raise ValueError('The signing key is revoked, expired, or disabled')
+    return fingerprints[0]
+
+
+def atomic(path, text, exclusive=False):
+    if path.is_symlink():
+        raise ValueError('Symbolic links are not repository settings files')
+    fd, tmp = tempfile.mkstemp(prefix='.sankasi-', dir=path.parent)
+    try:
+        with os.fdopen(fd, 'w') as stream:
+            stream.write(text)
+            stream.flush()
+            os.fsync(stream.fileno())
+            os.fchmod(stream.fileno(), 0o644)
+        if exclusive:
+            os.link(tmp, path)  # fails rather than replacing an existing repository/key
+        else:
+            os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+
+
+def apply(request, apt=APT, keys=KEYS):
+    op = request['op']
+    if op == 'inspect':
+        return fingerprint(request['key'])
+    if op == 'add':
+        line = request['line']
+        # No apt options: trusted=yes and caller supplied Signed-By must never bypass this key.
+        if not isinstance(line, str) or '\n' in line or '\r' in line or len(line) > 4096:
+            raise ValueError('Use one repository line')
+        if not re.fullmatch(r'deb(?:-src)? https://[A-Za-z0-9][A-Za-z0-9./:_~%+?=&@-]* [A-Za-z0-9./_-]+(?: [A-Za-z0-9/_-]+)*', line):
+            raise ValueError('Use: deb https://host/path suite component (no apt options)')
+        parts = line.split()
+        if len(parts) < 4 and not parts[2].endswith('/'):
+            raise ValueError('A non-flat repository needs a component')
+        actual = fingerprint(request['key'])
+        if request.get('confirmed') != actual:
+            raise ValueError('Confirm the full fingerprint of this key before adding')
+        keys.mkdir(mode=0o755, parents=True, exist_ok=True)
+        dest = apt / 'sources.list.d'
+        dest.mkdir(mode=0o755, parents=True, exist_ok=True)
+        stem = 'sankasi-third-party-' + hashlib.sha256(line.encode()).hexdigest()[:20]
+        keyfile = keys / (stem + '.asc')
+        source = dest / (stem + '.list')
+        signed = f'{parts[0]} [signed-by={keyfile}] ' + ' '.join(parts[1:]) + '\n'
+        atomic(keyfile, request['key'], exclusive=True)
+        try:
+            atomic(source, signed, exclusive=True)
+        except Exception:
+            keyfile.unlink()
+            raise
+        return 'Repository added. Refresh the catalog to fetch its applications.'
+    if op == 'suite':
+        # BL3340: the update channel: point our own repository at one suite (stable, testing or unstable)
+        suite = request['suite']
+        if suite not in ('stable', 'testing', 'unstable'):
+            raise ValueError('Unknown update channel')
+        path = apt / 'sources.list.d' / 'sankasi.sources'
+        if path.is_symlink() or not path.is_file():
+            raise ValueError('The Sankasi repository file is missing or is a symbolic link')
+        original = path.read_text()
+        if len(original) > LIMIT or not re.search(r'^Suites:', original, re.M):
+            raise ValueError('The Sankasi repository file has no Suites line')
+        atomic(path, re.sub(r'^Suites:[^\n]*', 'Suites: ' + suite, original, count=1, flags=re.M))
+        return 'Update channel set'
+    if op != 'toggle':
+        raise ValueError('Unknown repository operation')
+    name = request['file']
+    if name == 'sources.list':
+        path = apt / name
+    elif isinstance(name, str) and re.fullmatch(r'[A-Za-z0-9_-][A-Za-z0-9_.-]*\.(?:list|sources)', name):
+        path = apt / 'sources.list.d' / name
+    else:
+        raise ValueError('Only apt source files can be changed')
+    if path.is_symlink() or not path.is_file():
+        raise ValueError('Source file is missing or is a symbolic link')
+    original = path.read_text()
+    if len(original) > LIMIT:
+        raise ValueError('Source file is too large')
+    lines = original.splitlines(keepends=True)
+    line = request['line_number']
+    raw = request['raw']
+    if type(line) is not int or line < 1 or not isinstance(raw, str) or not raw:
+        raise ValueError('Invalid source selection')
+    start = sum(len(v) for v in lines[:line - 1])
+    if line > len(lines) or original[start:start + len(raw)] != raw:
+        raise ValueError('Sources changed; reload before trying again')
+    enabled = request['enabled']
+    if type(enabled) is not bool:
+        raise ValueError('Enabled must be boolean')
+    if path.suffix == '.sources':
+        end = original.find('\n\n', start)
+        end = len(original) if end < 0 else end
+        if original[start:end].rstrip('\n') != raw.rstrip('\n'):
+            raise ValueError('Select an entire source stanza')
+        if not re.search(r'^Types:\s*deb(?:-src)?(?:\s|$)', raw, re.M | re.I):
+            raise ValueError('Invalid apt source stanza')
+        replacement = re.sub(r'^Enabled:[^\n]*', 'Enabled: ' + ('yes' if enabled else 'no'), raw, flags=re.M | re.I)
+        if not re.search(r'^Enabled:', raw, re.M | re.I):
+            replacement = 'Enabled: ' + ('yes' if enabled else 'no') + '\n' + raw
+    else:
+        if '\n' in raw or not re.match(r'^\s*(?:#\s*)?deb(?:-src)?\s', raw):
+            raise ValueError('Select a single apt source line')
+        if original[start + len(raw):start + len(raw) + 1] not in ('', '\n'):
+            raise ValueError('Sources changed; reload before trying again')
+        replacement = re.sub(r'^\s*#\s*', '', raw) if enabled else '# ' + re.sub(r'^\s*#\s*', '', raw)
+    atomic(path, original[:start] + replacement + original[start + len(raw):])
+    return 'Repository enabled' if enabled else 'Repository disabled'
+
+
+def main():
+    try:
+        data = sys.stdin.buffer.read(LIMIT + 1)
+        if len(data) > LIMIT:
+            raise ValueError('Request too large')
+        request = json.loads(data)
+        if request.get('op') != 'inspect' and os.geteuid() != 0:
+            raise ValueError('Authentication is required to change repositories')
+        print(json.dumps({'ok': apply(request)}))
+    except Exception as error:
+        print(json.dumps({'error': str(error)}))
+        return 1
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

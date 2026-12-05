@@ -1,0 +1,105 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1920 1080" width="1920" height="1080">
+  <defs>
+    <style>
+      .text-primary { fill: #F4F6F9; font-family: sans-serif; }
+      .text-secondary { fill: #AAB2BF; font-family: sans-serif; }
+      .text-muted { fill: #929CA8; font-family: sans-serif; }
+      .accent { fill: #3569BD; }
+      .surface { fill: #21262E; }
+      .border { stroke: #292E36; stroke-width: 1; fill: none; }
+      .hover { fill: #252A32; }
+      .topbar { fill: #191D23; }
+      .toggle-on { fill: #3569BD; }
+      .toggle-off { fill: #292E36; }
+      .knob { fill: #FFFFFF; }
+    </style>
+    <filter id="shadow">
+      <feDropShadow dx="0" dy="4" stdDeviation="8" flood-color="#000000" flood-opacity="0.4"/>
+    </filter>
+  </defs>
+  <!-- Desktop background -->
+  <rect width="1920" height="1080" fill="#090B0F"/>
+  <!-- Top bar -->
+  <rect class="topbar" x="0" y="0" width="1920" height="28"/>
+  <text class="text-muted" x="24" y="19" font-size="12">Tue 24 Nov  14:24</text>
+  <!-- Status icons -->
+  <text class="text-muted" x="1780" y="19" font-size="12">Wi-Fi</text>
+  <text class="text-muted" x="1840" y="19" font-size="12">78%</text>
+  <text class="text-muted" x="1900" y="19" font-size="12">⏻</text>
+
+  <!-- Quick Settings popover (anchored to top-right) -->
+  <rect class="surface" x="1520" y="32" width="380" height="420" rx="8" filter="url(#shadow)"/>
+  <rect class="border" x="1520" y="32" width="380" height="420" rx="8"/>
+
+  <!-- Toggle grid: 2 columns × 3 rows -->
+  <!-- Row 1: Wi-Fi (on), Bluetooth (off) -->
+  <rect class="hover" x="1536" y="48" width="170" height="56" rx="6"/>
+  <circle class="accent" cx="1560" cy="76" r="12"/>
+  <text x="1560" y="80" font-size="12" fill="#FFFFFF" text-anchor="middle" font-family="sans-serif">W</text>
+  <text class="text-primary" x="1584" y="72" font-size="13">Wi-Fi</text>
+  <text class="text-muted" x="1584" y="88" font-size="11">Sankasi-Guest</text>
+
+  <rect x="1714" y="48" width="170" height="56" rx="6" fill="transparent"/>
+  <circle class="toggle-off" cx="1738" cy="76" r="12"/>
+  <text x="1738" y="80" font-size="12" fill="#929CA8" text-anchor="middle" font-family="sans-serif">B</text>
+  <text class="text-secondary" x="1762" y="72" font-size="13">Bluetooth</text>
+  <text class="text-muted" x="1762" y="88" font-size="11">Off</text>
+
+  <!-- Row 2: Do Not Disturb (off), Airplane (off) -->
+  <rect x="1536" y="112" width="170" height="56" rx="6" fill="transparent"/>
+  <circle class="toggle-off" cx="1560" cy="140" r="12"/>
+  <text x="1560" y="144" font-size="12" fill="#929CA8" text-anchor="middle" font-family="sans-serif">☾</text>
+  <text class="text-secondary" x="1584" y="136" font-size="13">Do Not Disturb</text>
+  <text class="text-muted" x="1584" y="152" font-size="11">Off</text>
+
+  <rect x="1714" y="112" width="170" height="56" rx="6" fill="transparent"/>
+  <circle class="toggle-off" cx="1738" cy="140" r="12"/>
+  <text x="1738" y="144" font-size="12" fill="#929CA8" text-anchor="middle" font-family="sans-serif">✈</text>
+  <text class="text-secondary" x="1762" y="136" font-size="13">Airplane</text>
+  <text class="text-muted" x="1762" y="152" font-size="11">Off</text>
+
+  <!-- Row 3: Dark Mode (on), Night Light (on) -->
+  <rect class="hover" x="1536" y="176" width="170" height="56" rx="6"/>
+  <circle class="accent" cx="1560" cy="204" r="12"/>
+  <text x="1560" y="208" font-size="12" fill="#FFFFFF" text-anchor="middle" font-family="sans-serif">◑</text>
+  <text class="text-primary" x="1584" y="200" font-size="13">Dark Mode</text>
+  <text class="text-muted" x="1584" y="216" font-size="11">On</text>
+
+  <rect class="hover" x="1714" y="176" width="170" height="56" rx="6"/>
+  <circle class="accent" cx="1738" cy="204" r="12"/>
+  <text x="1738" y="208" font-size="12" fill="#FFFFFF" text-anchor="middle" font-family="sans-serif">☀</text>
+  <text class="text-primary" x="1762" y="200" font-size="13">Night Light</text>
+  <text class="text-muted" x="1762" y="216" font-size="11">Sunset–Sunrise</text>
+
+  <!-- Divider -->
+  <line stroke="#292E36" x1="1536" y1="244" x2="1884" y2="244"/>
+
+  <!-- Volume slider -->
+  <text class="text-secondary" x="1548" y="272" font-size="12">Volume</text>
+  <rect fill="#292E36" x="1610" y="264" width="240" height="4" rx="2"/>
+  <rect class="accent" x="1610" y="264" width="168" height="4" rx="2"/>
+  <circle class="accent" cx="1778" cy="266" r="7"/>
+  <text class="text-muted" x="1864" y="272" font-size="11" text-anchor="end">70%</text>
+
+  <!-- Brightness slider -->
+  <text class="text-secondary" x="1548" y="304" font-size="12">Brightness</text>
+  <rect fill="#292E36" x="1610" y="296" width="240" height="4" rx="2"/>
+  <rect class="accent" x="1610" y="296" width="192" height="4" rx="2"/>
+  <circle class="accent" cx="1802" cy="298" r="7"/>
+  <text class="text-muted" x="1864" y="304" font-size="11" text-anchor="end">80%</text>
+
+  <!-- Divider -->
+  <line stroke="#292E36" x1="1536" y1="324" x2="1884" y2="324"/>
+
+  <!-- Output device selector -->
+  <text class="text-secondary" x="1548" y="352" font-size="12">Output</text>
+  <text class="text-primary" x="1610" y="352" font-size="12">Built-in Speakers</text>
+  <text class="text-muted" x="1864" y="352" font-size="11" text-anchor="end">▾</text>
+
+  <!-- Bottom links -->
+  <line stroke="#292E36" x1="1536" y1="372" x2="1884" y2="372"/>
+  <text class="accent" x="1610" y="400" font-size="12">Settings</text>
+  <text class="accent" x="1710" y="400" font-size="12">Lock Screen</text>
+  <text class="accent" x="1820" y="400" font-size="12">Power Off</text>
+</svg>

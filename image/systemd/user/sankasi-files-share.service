@@ -1,0 +1,12 @@
+[Unit]
+Description=Sankasi Files share service (shares.json writer, session bus activated)
+
+[Service]
+Type=dbus
+BusName=org.sankasi.FilesShare1
+ExecStart=/usr/bin/sankasi-files-share
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ReadWritePaths=%h/.config/sankasi/files
+RestrictAddressFamilies=AF_UNIX

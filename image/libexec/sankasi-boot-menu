@@ -1,0 +1,100 @@
+#!/bin/sh
+# sankasi-boot-menu: show or hide the GRUB boot menu. Run by Settings > Startup through pkexec (polkit action
+# org.sankasi.bootmenu.set, org.sankasi.bootmenu.policy), as root.
+#
+#   sankasi-boot-menu show    the menu is shown at every start for 5 seconds (GRUB_TIMEOUT_STYLE=menu, GRUB_TIMEOUT=5)
+#   sankasi-boot-menu hide    back to the default: hidden, timeout 0 (Shift shows it where the firmware reports Shift)
+#   sankasi-boot-menu status  prints "show" or "hide"
+#   sankasi-boot-menu timeout N   the menu timeout in seconds, 0 to 60 (the drop-in's GRUB_TIMEOUT; the menu is shown when N > 0)
+#   sankasi-boot-menu default E   the entry started by default: a menu entry title of the generated grub.cfg, or its number
+#
+# Every change is validated before it replaces the drop-in (the new file must source cleanly and say what was asked), the file it
+# replaces is kept as 91-sankasi-menu.cfg.bak, and an input that fails validation changes nothing.
+#
+# The setting is one drop-in, /etc/default/grub.d/91-sankasi-menu.cfg (read after 90-sankasi.cfg, so it wins); `hide` removes it.
+# Nothing else on the system is touched. The only input is one fixed word: no path, no value from the caller is used in a file name
+# or in a command. SANKASI_TEST_ROOT (tests only: pkexec runs this with a cleaned environment, so it cannot be set through it)
+# puts the drop-in under another root and skips update-grub.
+set -eu
+
+ROOT="${SANKASI_TEST_ROOT:-}"
+CFG="$ROOT/etc/default/grub.d/91-sankasi-menu.cfg"
+
+GRUBCFG="$ROOT/boot/grub/grub.cfg"
+
+# the current drop-in's settings, or the defaults of `show`
+cur_style=menu; cur_timeout=5; cur_default=""
+if [ -f "$CFG" ]; then
+    cur_style=$(sed -n 's/^GRUB_TIMEOUT_STYLE=//p' "$CFG" | tail -1)
+    cur_timeout=$(sed -n 's/^GRUB_TIMEOUT=//p' "$CFG" | tail -1)
+    cur_default=$(sed -n 's/^GRUB_DEFAULT="\(.*\)"$/\1/p' "$CFG" | tail -1)
+    [ -n "$cur_style" ] || cur_style=menu
+    [ -n "$cur_timeout" ] || cur_timeout=5
+fi
+
+# write the drop-in from the three values: temp file, validate by sourcing it in a subshell, keep the old file, replace
+write_cfg() {
+    mkdir -p "$(dirname "$CFG")"
+    tmp="$CFG.new.$$"
+    {
+        echo "# Written by Settings > Startup. Remove this file (or switch the boot menu off there) for the default: hidden menu."
+        echo "GRUB_TIMEOUT_STYLE=$1"
+        echo "GRUB_TIMEOUT=$2"
+        if [ -n "$3" ]; then echo "GRUB_DEFAULT=\"$3\""; fi
+    } > "$tmp"
+    got=$(sh -c ". '$tmp'; echo \"\$GRUB_TIMEOUT_STYLE|\$GRUB_TIMEOUT|\${GRUB_DEFAULT:-}\"" 2>/dev/null) || { rm -f "$tmp"; echo "sankasi-boot-menu: the new configuration does not validate" >&2; exit 1; }
+    [ "$got" = "$1|$2|$3" ] || { rm -f "$tmp"; echo "sankasi-boot-menu: the new configuration does not say what was asked" >&2; exit 1; }
+    chmod 644 "$tmp"
+    if [ -f "$CFG" ]; then cp -p "$CFG" "$CFG.bak"; fi
+    mv -f "$tmp" "$CFG"
+}
+
+case "${1:-}" in
+    timeout)
+        case "${2:-}" in ''|*[!0-9]*) echo "sankasi-boot-menu: the timeout is a whole number of seconds" >&2; exit 2;; esac
+        if [ "$2" -gt 60 ]; then echo "sankasi-boot-menu: the timeout is at most 60 seconds" >&2; exit 2; fi
+        style=menu; if [ "$2" -eq 0 ]; then style=hidden; fi
+        write_cfg "$style" "$2" "$cur_default"
+        ;;
+    default)
+        e="${2:-}"
+        case "$e" in ''|*[!A-Za-z0-9\ ._:\>\(\)-]*) echo "sankasi-boot-menu: not a menu entry name" >&2; exit 2;; esac
+        if [ ${#e} -gt 80 ]; then echo "sankasi-boot-menu: not a menu entry name" >&2; exit 2; fi
+        # with a generated menu to look in, the entry must be in it (a number is an index into it)
+        if [ -f "$GRUBCFG" ]; then
+            case "$e" in
+                *[!0-9]*) grep -F -q "menuentry '$e'" "$GRUBCFG" || { echo "sankasi-boot-menu: no such menu entry" >&2; exit 2; } ;;
+                *) n=$(grep -c "^menuentry " "$GRUBCFG"); [ "$e" -lt "$n" ] || { echo "sankasi-boot-menu: no such menu entry" >&2; exit 2; } ;;
+            esac
+        fi
+        write_cfg "$cur_style" "$cur_timeout" "$e"
+        ;;
+    show)
+        mkdir -p "$(dirname "$CFG")"
+        tmp="$CFG.new.$$"
+        {
+            echo "# Written by Settings > Startup > Show boot menu. Remove this file (or switch it off there) for the default: hidden menu."
+            echo "GRUB_TIMEOUT_STYLE=menu"
+            echo "GRUB_TIMEOUT=5"
+        } > "$tmp"
+        chmod 644 "$tmp"
+        mv -f "$tmp" "$CFG"
+        ;;
+    hide)
+        rm -f "$CFG"
+        ;;
+    status)
+        if [ -f "$CFG" ]; then echo show; else echo hide; fi
+        exit 0
+        ;;
+    *)
+        echo "usage: sankasi-boot-menu show|hide|status|timeout N|default ENTRY" >&2
+        exit 2
+        ;;
+esac
+
+# the menu is generated, not read live: update grub.cfg (not for a test root)
+if [ -z "$ROOT" ] && command -v update-grub >/dev/null 2>&1; then
+    update-grub >/dev/null 2>&1 || { echo "sankasi-boot-menu: update-grub failed" >&2; exit 1; }
+fi
+exit 0

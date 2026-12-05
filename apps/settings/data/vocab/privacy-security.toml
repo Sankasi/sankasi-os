@@ -1,0 +1,28 @@
+# Search vocabulary for the privacy-security pane (docs/design/settings-host.md section 3.3): terms the pane answers to,
+# declared here rather than derived from its title. Each [[section]] has its own term set so search lands inside it.
+
+terms = ["lock", "privacy", "security", "screen lock", "idle"]
+
+[[section]]
+name = "Screen Lock"
+terms = []
+
+[[section]]
+name = "Lock on Suspend"
+terms = []
+
+[[section]]
+name = "Idle Timeout"
+terms = []
+
+[[section]]
+name = "Show Notifications on Lock Screen"
+terms = []
+
+[[section]]
+name = "Log Retention"
+terms = ["logs", "log", "journal", "retention", "logs viewer"]
+
+[[section]]
+name = "Ask Sankasi"
+terms = ["assistant", "ai", "assistant", "ask"]

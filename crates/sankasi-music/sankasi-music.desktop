@@ -1,0 +1,12 @@
+[Desktop Entry]
+Name=Music
+Comment=Your music library, albums and playback queue
+Exec=sankasi-music
+Icon=sankasi-music
+Terminal=false
+Type=Application
+Categories=AudioVideo;Audio;Player;Music;
+StartupWMClass=sankasi-music
+MimeType=audio/flac;audio/mpeg;audio/aac;audio/mp4;audio/ogg;audio/x-wav;
+StartupNotify=true
+X-Sankasi-Shortcuts=Space=Play/Pause;Q=Queue

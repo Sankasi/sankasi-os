@@ -1,0 +1,4 @@
+# This placeholder is replaced at build time by publish-apt.sh or
+# the keyring build script with the exported public key from
+# /srv/sankasi/apt-key. The built .deb ships the real keyring;
+# this file exists only so the source tree has a stable layout.

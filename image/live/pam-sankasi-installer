@@ -1,0 +1,12 @@
+#%PAM-1.0
+# Sankasi OS live image (BL4318): the PAM service of greetd's initial_session, which runs the installer as root without a login.
+# greetd skips pam_authenticate for an initial_session but still calls pam_setcred, and in Debian's common-auth that lands on pam_deny
+# ("greetd: pam_setcred: PERM_DENIED", measured in QEMU on the build host 3 Dec): so this service permits the root session itself and opens a normal
+# logind session. There is no password and no other account on the live image; it is never used on an installed system.
+auth     required   pam_permit.so
+account  required   pam_permit.so
+password required   pam_deny.so
+session  required   pam_loginuid.so
+session  required   pam_env.so readenv=1
+session  required   pam_limits.so
+session  optional   pam_systemd.so

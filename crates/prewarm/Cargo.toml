@@ -1,0 +1,10 @@
+[package]
+name = "sankasi-prewarm"
+version = "0.1.0"
+edition = "2021"
+description = "W141: the policy that decides which dock-pinned apps have an engine process started ahead of a click, as a pure model (no process is spawned here)"
+license = "Apache-2.0"
+
+[lib]
+path = "src/lib.rs"
+

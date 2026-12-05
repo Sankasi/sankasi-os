@@ -1,0 +1,12 @@
+[Desktop Entry]
+Name=Image Viewer
+Comment=View pictures
+Exec=/usr/bin/sankasi-image-viewer %f
+Icon=sankasi-image-viewer
+Terminal=false
+Type=Application
+Categories=Graphics;Viewer;
+StartupWMClass=sankasi-image-viewer
+MimeType=image/png;image/jpeg;image/bmp;image/gif;image/webp;
+StartupNotify=true
+X-Sankasi-Shortcuts=Ctrl+O=Open;Ctrl+P=Print;Ctrl+C=Copy;R=Rotate;I=Info;F1=Shortcuts

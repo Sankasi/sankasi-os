@@ -1,0 +1,14 @@
+[Unit]
+Description=Sankasi Files Policy Service (BL3558)
+After=dbus.service
+Requires=dbus.service
+
+[Service]
+Type=dbus
+BusName=org.sankasi.FilesPolicy1
+ExecStart=/usr/libexec/sankasi/sankasi-files-policy
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,21 @@
+[package]
+name = "sankasi-music"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "Sankasi OS Music: library scan, albums grid, playback queue, media keys and MPRIS models (BL2873-BL2877)"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+inotify = { version = "0.9", default-features = false }
+libc = "0.2"
+# BL3008: the audio engine decodes with symphonia (pure Rust) and plays through pacat
+symphonia = { version = "0.5", default-features = false, features = ["mp3", "flac", "vorbis", "wav", "pcm", "aac", "isomp4", "ogg"] }
+
+zbus = { version = "4", default-features = false, features = ["tokio"] }
+tokio = { version = "1", features = ["rt", "sync", "time", "macros", "rt-multi-thread"] }
+
+[dev-dependencies]
+futures-util = { version = "0.3", default-features = false }
+tempfile = "3"

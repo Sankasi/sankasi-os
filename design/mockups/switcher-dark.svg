@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1920 1080" width="1920" height="1080">
+  <defs>
+    <style>
+      .bg { fill: #121110; }
+      .panel { fill: #1a1918; opacity: 0.85; }
+      .panel-top-line { fill: #34312f; }
+      .card-picked { fill: #f05a38; opacity: 0.35; }
+      .card-picked-border { fill: #f05a38; }
+      .text-title { fill: #f0edea; font-family: Inter, sans-serif; font-size: 13px; font-weight: 500; }
+      .text-sub { fill: #bab2ad; font-family: Inter, sans-serif; font-size: 11px; }
+      .icon-bg { fill: #2c2a28; }
+      .icon-text { fill: #bab2ad; font-family: Inter, sans-serif; font-size: 14px; }
+    </style>
+  </defs>
+  <!-- Desktop background -->
+  <rect class="bg" width="1920" height="1080"/>
+  <!-- Dimmed windows behind (simulated) -->
+  <rect x="100" y="100" width="800" height="600" rx="14" fill="#1a1918" opacity="0.4"/>
+  <rect x="1020" y="200" width="700" height="500" rx="14" fill="#1a1918" opacity="0.3"/>
+  <!-- Switcher panel: centred, 5 cards × (200+8) - 8 + 24 = 1064 wide, 64+24 = 88 tall -->
+  <!-- panel x = (1920 - 1064) / 2 = 428, y = (1080 - 88) / 2 = 496 -->
+  <rect class="panel" x="428" y="496" width="1064" height="88" rx="10"/>
+  <!-- Top-edge-only outline (render-diff fix #7) -->
+  <rect class="panel-top-line" x="428" y="496" width="1064" height="1"/>
+  <!-- Card 0 (picked): x=428+12=440, y=496+12=508 -->
+  <rect class="card-picked" x="440" y="508" width="200" height="64" rx="4"/>
+  <!-- Sharp accent border rects (render-diff fix #2: no rx) -->
+  <rect class="card-picked-border" x="440" y="508" width="200" height="2"/>
+  <rect class="card-picked-border" x="440" y="570" width="200" height="2"/>
+  <rect class="card-picked-border" x="440" y="508" width="2" height="64"/>
+  <rect class="card-picked-border" x="638" y="508" width="2" height="64"/>
+  <rect class="icon-bg" x="450" y="520" width="32" height="32" rx="6"/>
+  <text class="icon-text" x="466" y="542" text-anchor="middle">T</text>
+  <!-- Text baselines adjusted per render-diff fix #4: title y=520, sub y=539 -->
+  <text class="text-title" x="492" y="520">Terminal</text>
+  <text class="text-sub" x="492" y="539">com.sankasi.terminal</text>
+  <!-- Card 1: x=440+208=648 -->
+  <rect class="icon-bg" x="658" y="520" width="32" height="32" rx="6"/>
+  <text class="icon-text" x="674" y="542" text-anchor="middle">F</text>
+  <text class="text-title" x="696" y="520">Files</text>
+  <text class="text-sub" x="696" y="539">com.sankasi.files</text>
+  <!-- Card 2: x=648+208=856 -->
+  <rect class="icon-bg" x="866" y="520" width="32" height="32" rx="6"/>
+  <text class="icon-text" x="882" y="542" text-anchor="middle">S</text>
+  <text class="text-title" x="904" y="520">Settings</text>
+  <text class="text-sub" x="904" y="539">com.sankasi.settings</text>
+  <!-- Card 3: x=856+208=1064 -->
+  <rect class="icon-bg" x="1074" y="520" width="32" height="32" rx="6"/>
+  <text class="icon-text" x="1090" y="542" text-anchor="middle">W</text>
+  <text class="text-title" x="1112" y="520">Web Browser</text>
+  <text class="text-sub" x="1112" y="539">org.mozilla.firefox</text>
+  <!-- Card 4: x=1064+208=1272 -->
+  <rect class="icon-bg" x="1282" y="520" width="32" height="32" rx="6"/>
+  <text class="icon-text" x="1298" y="542" text-anchor="middle">E</text>
+  <text class="text-title" x="1320" y="520">Editor</text>
+  <text class="text-sub" x="1320" y="539">com.sankasi.editor</text>
+</svg>

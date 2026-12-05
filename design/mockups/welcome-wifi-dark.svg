@@ -1,0 +1,77 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1920 1080" width="1920" height="1080">
+  <defs>
+    <style>
+      .text-primary { fill: #F4F6F9; font-family: sans-serif; }
+      .text-secondary { fill: #AAB2BF; font-family: sans-serif; }
+      .text-muted { fill: #929CA8; font-family: sans-serif; }
+      .accent { fill: #3569BD; }
+      .selected { fill: #273A56; }
+      .surface { fill: #15181D; }
+      .border { stroke: #292E36; stroke-width: 1; fill: none; }
+      .btn-text { fill: #FFFFFF; font-family: sans-serif; }
+      .wordmark { fill: #F4F6F9; font-family: sans-serif; font-weight: 300; letter-spacing: 8px; }
+      .success { fill: #55C698; }
+    </style>
+    <radialGradient id="bgGrad" cx="50%" cy="40%" r="70%">
+      <stop offset="0%" stop-color="#191D23"/>
+      <stop offset="100%" stop-color="#090B0F"/>
+    </radialGradient>
+  </defs>
+  <rect width="1920" height="1080" fill="url(#bgGrad)"/>
+  <rect width="1920" height="1080" fill="#090B0F" opacity="0.5"/>
+
+  <text class="wordmark" x="960" y="120" font-size="36" text-anchor="middle">SANKASI</text>
+
+  <circle fill="#292E36" cx="900" cy="160" r="5"/>
+  <circle fill="#292E36" cx="920" cy="160" r="5"/>
+  <circle fill="#3569BD" cx="940" cy="160" r="5"/>
+  <circle fill="#292E36" cx="960" cy="160" r="5"/>
+  <circle fill="#292E36" cx="980" cy="160" r="5"/>
+  <circle fill="#292E36" cx="1000" cy="160" r="5"/>
+
+  <rect class="surface" x="560" y="200" width="800" height="680" rx="12"/>
+  <rect class="border" x="560" y="200" width="800" height="680" rx="12"/>
+
+  <text class="text-primary" x="960" y="260" font-size="28" text-anchor="middle" font-weight="600">Connect to Wi-Fi</text>
+  <text class="text-secondary" x="960" y="290" font-size="14" text-anchor="middle">Choose a network to get online, or skip this step</text>
+
+  <!-- Wi-Fi networks -->
+  <rect class="selected" x="620" y="320" width="680" height="52" rx="6"/>
+  <text class="text-primary" x="680" y="342" font-size="15" font-weight="500">HomeNetwork_5G</text>
+  <text class="text-muted" x="680" y="362" font-size="12">Secured · Strong signal</text>
+  <!-- Wifi icon -->
+  <path d="M636 348a14 14 0 0 1 20 0M640 352a8 8 0 0 1 12 0M644 356a2 2 0 0 1 4 0" fill="none" stroke="#55C698" stroke-width="1.5" stroke-linecap="round"/>
+  <text class="success" x="1270" y="352" font-size="13">Connected</text>
+
+  <rect x="620" y="378" width="680" height="52" rx="6" fill="transparent"/>
+  <text class="text-secondary" x="680" y="400" font-size="15">Neighbour_WiFi</text>
+  <text class="text-muted" x="680" y="420" font-size="12">Secured · Good signal</text>
+  <path d="M636 406a14 14 0 0 1 20 0M640 410a8 8 0 0 1 12 0M644 414a2 2 0 0 1 4 0" fill="none" stroke="#AAB2BF" stroke-width="1.5" stroke-linecap="round"/>
+
+  <rect x="620" y="436" width="680" height="52" rx="6" fill="transparent"/>
+  <text class="text-secondary" x="680" y="458" font-size="15">CoffeeShop_Free</text>
+  <text class="text-muted" x="680" y="478" font-size="12">Open · Medium signal</text>
+  <path d="M636 464a14 14 0 0 1 20 0M640 468a8 8 0 0 1 12 0" fill="none" stroke="#AAB2BF" stroke-width="1.5" stroke-linecap="round"/>
+
+  <rect x="620" y="494" width="680" height="52" rx="6" fill="transparent"/>
+  <text class="text-secondary" x="680" y="516" font-size="15">Guest_Network</text>
+  <text class="text-muted" x="680" y="536" font-size="12">Secured · Weak signal</text>
+  <path d="M636 522a14 14 0 0 1 20 0" fill="none" stroke="#AAB2BF" stroke-width="1.5" stroke-linecap="round"/>
+
+  <rect x="620" y="552" width="680" height="52" rx="6" fill="transparent"/>
+  <text class="text-secondary" x="680" y="574" font-size="15">Office_5G</text>
+  <text class="text-muted" x="680" y="594" font-size="12">Secured · Strong signal</text>
+  <path d="M636 580a14 14 0 0 1 20 0M640 584a8 8 0 0 1 12 0M644 588a2 2 0 0 1 4 0" fill="none" stroke="#AAB2BF" stroke-width="1.5" stroke-linecap="round"/>
+
+  <!-- Hidden network option -->
+  <rect x="620" y="640" width="680" height="1" fill="#292E36"/>
+  <text class="accent" x="960" y="676" font-size="14" text-anchor="middle">Connect to hidden network…</text>
+
+  <rect fill="#292E36" x="620" y="800" width="120" height="40" rx="6"/>
+  <text class="text-secondary" x="680" y="826" font-size="14" text-anchor="middle">Back</text>
+  <rect fill="#292E36" x="1040" y="800" width="120" height="40" rx="6"/>
+  <text class="text-secondary" x="1100" y="826" font-size="14" text-anchor="middle">Skip</text>
+  <rect class="accent" x="1180" y="800" width="120" height="40" rx="6"/>
+  <text class="btn-text" x="1240" y="826" font-size="14" text-anchor="middle">Connect</text>
+</svg>

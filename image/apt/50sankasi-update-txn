@@ -1,0 +1,4 @@
+// BL3428: every dpkg run is an update transaction: snapshot before, journal cleared after. A run that is killed never reaches Post-Invoke, so the
+// next boot rolls it back.
+DPkg::Pre-Invoke { "[ -x /usr/bin/sankasi-update-txn ] && /usr/bin/sankasi-update-txn begin || true"; };
+DPkg::Post-Invoke { "[ -x /usr/bin/sankasi-update-txn ] && /usr/bin/sankasi-update-txn finish || true"; };

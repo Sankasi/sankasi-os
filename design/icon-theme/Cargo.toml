@@ -1,0 +1,20 @@
+[package]
+name = "sankasi-icon-theme-lint"
+version = "0.1.0"
+license = "Apache-2.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+walkdir = "2"
+
+[lib]
+path = "src/lib.rs"
+
+[[test]]
+name = "bl1522_icon_theme_lint"
+path = "tests/bl1522_icon_theme_lint.rs"
+
+[[test]]
+name = "bl2941_app_icon_coverage"
+path = "tests/bl2941_app_icon_coverage.rs"

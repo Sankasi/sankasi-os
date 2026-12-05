@@ -1,0 +1,40 @@
+{
+  "schema": 1,
+  "id": "sankasi-silver",
+  "name": "Sankasi Silver",
+  "variant": "light",
+  "colours": {
+    "accent": "#2868C7",
+    "surface": "#FFFFFF",
+    "surfaceAlt": "#F0F2F5",
+    "onSurface": "#20242B",
+    "outline": "#DCE1E7",
+    "error": "#D67C7C",
+    "glassTint": "#FFFFFF",
+    "glassOpacity": 0.82
+  },
+  "radii": {
+    "window": 8,
+    "button": 6,
+    "panel": 10,
+    "dialog": 12
+  },
+  "motion": {
+    "durationMs": 200,
+    "curve": "ease-out-cubic",
+    "reduceMotion": false
+  },
+  "typography": {
+    "family": "Sankasi Sans",
+    "scale": [
+      12,
+      14,
+      16,
+      20,
+      24,
+      32
+    ],
+    "lineHeight": 1.4,
+    "bodySize": 13.0
+  }
+}

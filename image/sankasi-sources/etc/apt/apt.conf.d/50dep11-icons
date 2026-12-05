@@ -1,0 +1,38 @@
+// BL239: Enable Debian DEP-11 metadata with 64x64 icons for the App Store.
+// This tells apt to download Components metadata (app descriptions, screenshots)
+// and Icons-64x64 tarballs from configured repositories. After `apt update`,
+// icons land in /var/lib/swcatalog/icons/<origin>/64x64/<name>.png where
+// sankasi-store's icon_loader can find them for non-installed apps.
+//
+// Without this config, the test machine has no swcatalog icons and GIMP/VLC/VS Code cards
+// show empty squares because those apps aren't installed locally.
+
+// Request DEP-11 Components and Icons-64x64 index targets from all
+// configured Debian repositories. Without these entries, apt only fetches
+// Packages/Translation indices and never downloads the icon tarballs that
+// populate /var/lib/swcatalog/icons/<origin>/64x64/.
+Acquire::IndexTargets {
+    "deb::Components" {
+        "MetaKey" "$(COMPONENT)/dep11/Components-$(NATIVE_ARCHITECTURE).yml.gz";
+        "ShortDescription" "DEP-11 Metadata";
+        "Description" "$(RELEASE)/$(COMPONENT) DEP-11 Metadata";
+        "KeepCompressed" "true";
+        "KeepCompressedAs" "gz";
+        "DefaultEnabled" "true";
+    };
+    "deb::Icons-64x64" {
+        "MetaKey" "$(COMPONENT)/dep11/icons-64x64.tar.gz";
+        "ShortDescription" "DEP-11 64x64 Icons";
+        "Description" "$(RELEASE)/$(COMPONENT) DEP-11 64x64 Icons";
+        "KeepCompressed" "true";
+        "KeepCompressedAs" "gz";
+        "DefaultEnabled" "true";
+        "FallbackOf" "Icons-128x128";
+    };
+};
+
+// Rebuild swcatalog cache after successful apt update so new icons
+// are immediately available to the Store without manual intervention.
+APT::Update::Post-Invoke-Success {
+    "if command -v appstreamcli >/dev/null 2>&1; then appstreamcli refresh --force 2>/dev/null || true; fi";
+};

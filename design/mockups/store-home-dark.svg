@@ -1,0 +1,165 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 800" width="1200" height="800">
+  <defs>
+    <style>
+      .bg { fill: #090B0F; }
+      .window { fill: #15181D; }
+      .titlebar { fill: #191D23; }
+      .sidebar { fill: #101318; }
+      .surface { fill: #15181D; }
+      .card { fill: #1B1F25; }
+      .border { stroke: #292E36; stroke-width: 1; fill: none; }
+      .divider { stroke: #303640; stroke-width: 1; }
+      .text-primary { fill: #F4F6F9; font-family: Inter, sans-serif; }
+      .text-secondary { fill: #AAB2BF; font-family: Inter, sans-serif; }
+      .text-muted { fill: #929CA8; font-family: Inter, sans-serif; }
+      .accent { fill: #3569BD; }
+      .accent-text { fill: #6F9BE6; font-family: Inter, sans-serif; }
+      .hover { fill: #252A32; }
+      .selected { fill: #273A56; }
+      .btn-text { fill: #FFFFFF; font-family: Inter, sans-serif; font-size: 13px; }
+      .coral { fill: #FF7479; }
+      .amber { fill: #E7B55E; }
+      .teal { fill: #55C698; }
+      .icon-bg { fill: #252A32; }
+    </style>
+  </defs>
+  <!-- Desktop background -->
+  <rect class="bg" width="1200" height="800"/>
+  <!-- Window -->
+  <rect class="window" x="40" y="40" width="1120" height="720" rx="8"/>
+  <rect class="border" x="40" y="40" width="1120" height="720" rx="8"/>
+  <!-- Title bar -->
+  <rect class="titlebar" x="40" y="40" width="1120" height="28" rx="8"/>
+  <rect class="titlebar" x="40" y="60" width="1120" height="8"/>
+  <circle class="teal" cx="1118" cy="54" r="6"/>
+  <circle class="amber" cx="1104" cy="54" r="6"/>
+  <circle class="coral" cx="1090" cy="54" r="6"/>
+  <!-- Sidebar -->
+  <rect class="sidebar" x="40" y="68" width="200" height="692"/>
+  <line class="border" x1="240" y1="68" x2="240" y2="760"/>
+  <!-- Search box -->
+  <rect fill="#21262E" x="52" y="80" width="176" height="32" rx="6"/>
+  <text class="text-muted" x="68" y="101" font-size="13">Search apps…</text>
+  <!-- Nav items -->
+  <rect class="selected" x="48" y="124" width="184" height="30" rx="4"/>
+  <text class="text-primary" x="64" y="144" font-size="13" font-weight="600">Discover</text>
+  <text class="text-secondary" x="64" y="172" font-size="13">Installed</text>
+  <text class="text-secondary" x="64" y="196" font-size="13">Updates</text>
+  <line class="divider" x1="52" y1="212" x2="228" y2="212"/>
+  <text class="text-muted" x="56" y="236" font-size="11" font-weight="600">CATEGORIES</text>
+  <text class="text-secondary" x="64" y="258" font-size="13">Productivity</text>
+  <text class="text-secondary" x="64" y="280" font-size="13">Internet</text>
+  <text class="text-secondary" x="64" y="302" font-size="13">Graphics</text>
+  <text class="text-secondary" x="64" y="324" font-size="13">Media</text>
+  <text class="text-secondary" x="64" y="346" font-size="13">Development</text>
+  <text class="text-secondary" x="64" y="368" font-size="13">System</text>
+  <!-- Main content -->
+  <text class="text-primary" x="270" y="104" font-size="20" font-weight="600">Discover</text>
+  <!-- Featured banner -->
+  <rect fill="#273A56" x="270" y="120" width="860" height="140" rx="8"/>
+  <rect fill="#3569BD" x="270" y="120" width="140" height="140" rx="8"/>
+  <text class="text-primary" x="340" y="200" font-size="32" text-anchor="middle" font-weight="700">🦊</text>
+  <text class="text-primary" x="430" y="164" font-size="18" font-weight="600">Firefox Browser</text>
+  <text class="text-secondary" x="430" y="186" font-size="13">Fast, private and secure web browsing for everyone</text>
+  <text class="text-muted" x="430" y="206" font-size="12">Mozilla Foundation · Internet</text>
+  <rect class="accent" x="430" y="220" width="80" height="28" rx="6"/>
+  <text class="btn-text" x="470" y="239" text-anchor="middle">Install</text>
+  <!-- Section: Popular Apps -->
+  <text class="text-muted" x="270" y="296" font-size="11" font-weight="600">POPULAR APPS</text>
+  <!-- App card row 1 -->
+  <g transform="translate(270,308)">
+    <rect class="card" width="200" height="180" rx="6"/>
+    <rect class="border" width="200" height="180" rx="6"/>
+    <rect class="icon-bg" x="16" y="16" width="48" height="48" rx="10"/>
+    <text x="40" y="48" text-anchor="middle" font-size="24">📝</text>
+    <text class="text-primary" x="16" y="88" font-size="13" font-weight="600">LibreOffice Writer</text>
+    <text class="text-muted" x="16" y="106" font-size="11">The Document Foundation</text>
+    <text class="text-secondary" x="16" y="124" font-size="12">Word processor for documents</text>
+    <rect class="accent" x="16" y="140" width="64" height="24" rx="4"/>
+    <text class="btn-text" x="48" y="157" text-anchor="middle" font-size="12">Install</text>
+    <text class="text-muted" x="168" y="157" font-size="11" text-anchor="end">★ 4.5</text>
+  </g>
+  <g transform="translate(490,308)">
+    <rect class="card" width="200" height="180" rx="6"/>
+    <rect class="border" width="200" height="180" rx="6"/>
+    <rect class="icon-bg" x="16" y="16" width="48" height="48" rx="10"/>
+    <text x="40" y="48" text-anchor="middle" font-size="24">🎬</text>
+    <text class="text-primary" x="16" y="88" font-size="13" font-weight="600">VLC Media Player</text>
+    <text class="text-muted" x="16" y="106" font-size="11">VideoLAN</text>
+    <text class="text-secondary" x="16" y="124" font-size="12">Plays any media format</text>
+    <rect class="accent" x="16" y="140" width="64" height="24" rx="4"/>
+    <text class="btn-text" x="48" y="157" text-anchor="middle" font-size="12">Install</text>
+    <text class="text-muted" x="168" y="157" font-size="11" text-anchor="end">★ 4.7</text>
+  </g>
+  <g transform="translate(710,308)">
+    <rect class="card" width="200" height="180" rx="6"/>
+    <rect class="border" width="200" height="180" rx="6"/>
+    <rect class="icon-bg" x="16" y="16" width="48" height="48" rx="10"/>
+    <text x="40" y="48" text-anchor="middle" font-size="24">🎨</text>
+    <text class="text-primary" x="16" y="88" font-size="13" font-weight="600">GIMP</text>
+    <text class="text-muted" x="16" y="106" font-size="11">GIMP Team</text>
+    <text class="text-secondary" x="16" y="124" font-size="12">Advanced image editor</text>
+    <rect class="accent" x="16" y="140" width="64" height="24" rx="4"/>
+    <text class="btn-text" x="48" y="157" text-anchor="middle" font-size="12">Install</text>
+    <text class="text-muted" x="168" y="157" font-size="11" text-anchor="end">★ 4.3</text>
+  </g>
+  <g transform="translate(930,308)">
+    <rect class="card" width="200" height="180" rx="6"/>
+    <rect class="border" width="200" height="180" rx="6"/>
+    <rect class="icon-bg" x="16" y="16" width="48" height="48" rx="10"/>
+    <text x="40" y="48" text-anchor="middle" font-size="24">📊</text>
+    <text class="text-primary" x="16" y="88" font-size="13" font-weight="600">LibreOffice Calc</text>
+    <text class="text-muted" x="16" y="106" font-size="11">The Document Foundation</text>
+    <text class="text-secondary" x="16" y="124" font-size="12">Spreadsheet application</text>
+    <rect class="accent" x="16" y="140" width="64" height="24" rx="4"/>
+    <text class="btn-text" x="48" y="157" text-anchor="middle" font-size="12">Install</text>
+    <text class="text-muted" x="168" y="157" font-size="11" text-anchor="end">★ 4.4</text>
+  </g>
+  <!-- Section: Sankasi Apps -->
+  <text class="text-muted" x="270" y="524" font-size="11" font-weight="600">SANKASI APPS</text>
+  <g transform="translate(270,536)">
+    <rect class="card" width="200" height="180" rx="6"/>
+    <rect class="border" width="200" height="180" rx="6"/>
+    <rect class="icon-bg" x="16" y="16" width="48" height="48" rx="10"/>
+    <text x="40" y="48" text-anchor="middle" font-size="24">📁</text>
+    <text class="text-primary" x="16" y="88" font-size="13" font-weight="600">Files</text>
+    <text class="text-muted" x="16" y="106" font-size="11">Sankasi OS</text>
+    <text class="text-secondary" x="16" y="124" font-size="12">Browse and manage files</text>
+    <rect fill="#252A32" x="16" y="140" width="64" height="24" rx="4"/>
+    <text class="text-muted" x="48" y="157" text-anchor="middle" font-size="12">Installed</text>
+  </g>
+  <g transform="translate(490,536)">
+    <rect class="card" width="200" height="180" rx="6"/>
+    <rect class="border" width="200" height="180" rx="6"/>
+    <rect class="icon-bg" x="16" y="16" width="48" height="48" rx="10"/>
+    <text x="40" y="48" text-anchor="middle" font-size="24">⚙</text>
+    <text class="text-primary" x="16" y="88" font-size="13" font-weight="600">Settings</text>
+    <text class="text-muted" x="16" y="106" font-size="11">Sankasi OS</text>
+    <text class="text-secondary" x="16" y="124" font-size="12">System configuration</text>
+    <rect fill="#252A32" x="16" y="140" width="64" height="24" rx="4"/>
+    <text class="text-muted" x="48" y="157" text-anchor="middle" font-size="12">Installed</text>
+  </g>
+  <g transform="translate(710,536)">
+    <rect class="card" width="200" height="180" rx="6"/>
+    <rect class="border" width="200" height="180" rx="6"/>
+    <rect class="icon-bg" x="16" y="16" width="48" height="48" rx="10"/>
+    <text x="40" y="48" text-anchor="middle" font-size="24">▣</text>
+    <text class="text-primary" x="16" y="88" font-size="13" font-weight="600">Terminal</text>
+    <text class="text-muted" x="16" y="106" font-size="11">Sankasi OS</text>
+    <text class="text-secondary" x="16" y="124" font-size="12">Command-line interface</text>
+    <rect fill="#252A32" x="16" y="140" width="64" height="24" rx="4"/>
+    <text class="text-muted" x="48" y="157" text-anchor="middle" font-size="12">Installed</text>
+  </g>
+  <g transform="translate(930,536)">
+    <rect class="card" width="200" height="180" rx="6"/>
+    <rect class="border" width="200" height="180" rx="6"/>
+    <rect class="icon-bg" x="16" y="16" width="48" height="48" rx="10"/>
+    <text x="40" y="48" text-anchor="middle" font-size="24">🛒</text>
+    <text class="text-primary" x="16" y="88" font-size="13" font-weight="600">App Store</text>
+    <text class="text-muted" x="16" y="106" font-size="11">Sankasi OS</text>
+    <text class="text-secondary" x="16" y="124" font-size="12">Install and update apps</text>
+    <rect fill="#252A32" x="16" y="140" width="64" height="24" rx="4"/>
+    <text class="text-muted" x="48" y="157" text-anchor="middle" font-size="12">Installed</text>
+  </g>
+</svg>

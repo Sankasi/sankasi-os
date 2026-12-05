@@ -1,0 +1,18 @@
+[Unit]
+Description=Sankasi transient guest identity and volatile home
+After=systemd-logind.service
+
+[Service]
+Type=exec
+DynamicUser=yes
+User=guest
+RuntimeDirectory=sankasi-guest
+RuntimeDirectoryMode=0700
+ExecStart=/usr/libexec/sankasi/guest-account watch
+ExecStopPost=+/usr/libexec/sankasi/guest-account cleanup
+ReadWritePaths=/run/sankasi-guest-control
+ProtectHome=yes
+ProtectSystem=strict
+PrivateTmp=yes
+NoNewPrivileges=yes
+TimeoutStopSec=20

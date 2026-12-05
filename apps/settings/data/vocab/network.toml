@@ -1,0 +1,36 @@
+# Search vocabulary for the network pane (docs/design/settings-host.md section 3.3): terms the pane answers to,
+# declared here rather than derived from its title. Each [[section]] has its own term set so search lands inside it.
+
+terms = ["wifi", "wireless", "ethernet", "vpn", "proxy"]
+
+[[section]]
+name = "Wired Connection"
+terms = []
+
+[[section]]
+name = "Interface"
+terms = []
+
+[[section]]
+name = "IP address"
+terms = []
+
+[[section]]
+name = "Link speed"
+terms = []
+
+[[section]]
+name = "Wi-Fi"
+terms = ["hotspot", "ssid", "wireless network"]
+
+[[section]]
+name = "Connected"
+terms = []
+
+[[section]]
+name = "Available Networks"
+terms = []
+
+[[section]]
+name = "Saved Networks"
+terms = []

@@ -1,0 +1,608 @@
+//! BL2641 to BL2645, BL3200: the shortcut overlay (docs/design/shortcut-overlay.md, design): Super+? shows context-aware shortcuts for the focused
+//! app with a searchable index. Shortcuts are grouped by category (General, Navigation, Editing) in a 3-column grid. Each shortcut shows keycap
+//! glyphs (height 24 px, radius sm, surface.elevated bg, text_primary label) + description body 13/18 text_secondary. Search field at top filters
+//! in real-time. Motion: overlay enters at slow (360 ms) opacity 0→1 per look-and-feel.md §9; exit at fast (140 ms). Escape closes the overlay.
+//! Clicking a shortcut executes its action and closes the overlay.
+use std::time::{Duration, Instant};
+
+/// Super must be held this long before the overlay shows.
+pub const HOLD: Duration = Duration::from_millis(300);
+/// BL3410 (coordinator ruling, 30 Nov): fade-out on close is the fast token of look-and-feel.md §9, 140 ms (not 80 ms, and not the 180 ms of
+/// shortcut-overlay.md section 1, which is no §9 duration); 0 under Reduce motion.
+pub const FADE_OUT: Duration = Duration::from_millis(140);
+/// BL3200: fade-in when the overlay shows (slow token from look-and-feel.md §9: 360 ms); 0 under Reduce motion.
+pub const FADE_IN: Duration = Duration::from_millis(360);
+/// BL3200: keycap glyph height in logical px.
+pub const KEYCAP_HEIGHT_PX: u32 = 24;
+/// BL3200: number of columns in the shortcut grid.
+pub const GRID_COLUMNS: usize = 3;
+
+/// cubic-bezier(0.2, 0.8, 0.2, 1), the `standard` easing (look-and-feel section 9): the progress at time fraction `t`.
+pub fn standard_ease(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    let (x1, y1, x2, y2) = (0.2f32, 0.8f32, 0.2f32, 1.0f32);
+    let bez = |a: f32, b: f32, s: f32| 3.0 * a * (1.0 - s).powi(2) * s + 3.0 * b * (1.0 - s) * s * s + s.powi(3);
+    // solve x(s) = t by bisection, then y(s)
+    let (mut lo, mut hi) = (0.0f32, 1.0f32);
+    for _ in 0..32 {
+        let mid = (lo + hi) / 2.0;
+        if bez(x1, x2, mid) < t { lo = mid } else { hi = mid }
+    }
+    bez(y1, y2, (lo + hi) / 2.0)
+}
+
+/// The overlay's state: where the Super hold is, whether it showed, whether it is on its way out.
+#[derive(Debug, Default, Clone)]
+pub struct ShortcutOverlay {
+    /// Super is down since (None: it is not).
+    pub down_at: Option<Instant>,
+    /// The key (125 left, 126 right Super) that went down at `down_at`; 0 when not known.
+    pub down_key: u32,
+    /// The overlay showed at (the 300 ms passed with Super held and no other key).
+    pub shown_at: Option<Instant>,
+    /// Super was released (or a shortcut was used) at: the fade-out runs from here.
+    pub released_at: Option<Instant>,
+    /// Another key came before the 300 ms: this hold is a chord, not a request for the overlay.
+    pub chord: bool,
+    /// The Customise link has the keyboard focus (Tab while the overlay is up).
+    pub link_focus: bool,
+    /// The pointer is on the Customise link.
+    pub link_hover: bool,
+    /// The screen reader's announcement for this showing has been queued.
+    pub announced: bool,
+    /// The overlay was used up (the Customise link) while Super is still down: its release is not a Super tap either.
+    pub consumed: bool,
+    // BL3200: searchable index state.
+    /// The current search query typed into the overlay's search field.
+    pub search_query: String,
+}
+
+impl ShortcutOverlay {
+    /// A Super key went down.
+    pub fn super_pressed(&mut self, now: Instant) {
+        self.super_pressed_key(now, 0);
+    }
+
+    /// The Super key `key` (125 or 126) went down. A press of a key this overlay already counts as down is a NEW hold: its release never arrived (a virtual keyboard removed with Super
+    /// down, a lost event), and the old hold must not stay: with `shown_at` set it made `held()` true for ever and the overlay took Tab, so Super+Tab never reached the compositor
+    /// (BL4261). The other Super key going down while one is held changes nothing.
+    pub fn super_pressed_key(&mut self, now: Instant, key: u32) {
+        if self.down_at.is_none() || (key != 0 && key == self.down_key) {
+            *self = ShortcutOverlay { down_at: Some(now), down_key: key, ..Default::default() };
+        }
+    }
+
+    /// Another key (not a modifier) went down while Super is held. Before the overlay shows this makes the hold a chord; after, a shortcut
+    /// was used, so the overlay goes.
+    pub fn other_key(&mut self, now: Instant) {
+        if self.down_at.is_none() {
+            return;
+        }
+        if self.shown_at.is_none() {
+            self.chord = true;
+        } else if self.released_at.is_none() {
+            self.released_at = Some(now);
+        }
+    }
+
+    /// Time passes: when Super has been held [`HOLD`] with no other key the overlay shows. True when that just happened.
+    pub fn tick(&mut self, now: Instant) -> bool {
+        if let Some(d) = self.down_at {
+            if self.shown_at.is_none() && !self.chord && now.saturating_duration_since(d) >= HOLD {
+                self.shown_at = Some(now);
+                return true;
+            }
+        }
+        // a finished fade-out clears the state
+        if self.released_at.is_some_and(|r| now.saturating_duration_since(r) >= FADE_OUT) && self.down_at.is_none() {
+            *self = ShortcutOverlay::default();
+        }
+        false
+    }
+
+    /// The Super key went up. Returns whether the overlay was showing (so the Super tap, which opens the launcher, must not fire).
+    pub fn super_released(&mut self, now: Instant) -> bool {
+        let showing = self.shown_at.is_some() || self.consumed;
+        if self.shown_at.is_some() {
+            self.released_at.get_or_insert(now);
+            self.down_at = None;
+        } else {
+            *self = ShortcutOverlay::default();
+        }
+        showing
+    }
+
+    /// Close at once (the Customise link was used): the overlay is gone without the fade.
+    pub fn close_now(&mut self) {
+        let down = self.down_at;
+        // still held: it must not show again, and the release is not a tap
+        *self = ShortcutOverlay { down_at: down, chord: down.is_some(), consumed: down.is_some(), ..Default::default() };
+    }
+
+    // ---- BL3200: searchable index, Escape-to-close, click-to-execute -------------------
+
+    /// BL3200: Escape key pressed while the overlay is up — closes immediately.
+    /// Returns true if the overlay was active and is now closing.
+    pub fn escape_pressed(&mut self, now: Instant) -> bool {
+        if !self.active() { return false; }
+        self.released_at.get_or_insert(now);
+        self.down_at = None;
+        self.search_query.clear();
+        true
+    }
+
+    /// BL3200: update the search query for real-time filtering.
+    pub fn set_search(&mut self, query: &str) {
+        self.search_query = query.to_lowercase();
+    }
+
+    /// BL3200: filter all shortcuts (universal + app-specific) by the current search query.
+    /// Returns matching shortcuts with their category label.
+    pub fn filtered_shortcuts(&self, app_id: &str) -> Vec<(&'static str, Shortcut)> {
+        let all = all_shortcuts(app_id);
+        if self.search_query.is_empty() {
+            return all;
+        }
+        all.into_iter()
+            .filter(|(_, s)| {
+                s.label.to_lowercase().contains(&self.search_query)
+                    || s.spoken.to_lowercase().contains(&self.search_query)
+            })
+            .collect()
+    }
+
+    /// BL3200: execute a shortcut action by its label and close the overlay.
+    /// Returns the action label that was executed, or None if not found.
+    pub fn execute_shortcut(&mut self, label: &str, now: Instant) -> Option<String> {
+        let all = all_shortcuts("");
+        let found = all.iter().find(|(_, s)| s.label == label)?;
+        let action = found.1.label.clone();
+        self.released_at.get_or_insert(now);
+        self.down_at = None;
+        self.consumed = true;
+        self.search_query.clear();
+        Some(action)
+    }
+
+    /// Whether it is up or fading (it takes frames).
+    pub fn active(&self) -> bool {
+        self.shown_at.is_some()
+    }
+
+    /// Whether it is up and Super is still down: the keys are the overlay's (Tab to the link).
+    pub fn held(&self) -> bool {
+        self.shown_at.is_some() && self.released_at.is_none() && self.down_at.is_some()
+    }
+
+    /// How long until `tick` has something to do (the hold's end), for the loop's wait.
+    pub fn next_wake(&self, now: Instant) -> Option<Duration> {
+        let d = self.down_at?;
+        if self.shown_at.is_none() && !self.chord {
+            return Some((d + HOLD).saturating_duration_since(now));
+        }
+        if self.shown_at.is_some() { Some(Duration::from_millis(16)) } else { None }
+    }
+
+    /// The overlay's opacity now, 0 to 1: the fade-in from `shown_at`, the fade-out from `released_at` (standard easing), both instant under
+    /// Reduce motion.
+    pub fn opacity(&self, now: Instant, reduce_motion: bool) -> f32 {
+        let Some(shown) = self.shown_at else { return 0.0 };
+        if let Some(released) = self.released_at {
+            if reduce_motion {
+                return 0.0;
+            }
+            let t = now.saturating_duration_since(released).as_secs_f32() / FADE_OUT.as_secs_f32();
+            return 1.0 - standard_ease(t);
+        }
+        if reduce_motion {
+            return 1.0;
+        }
+        standard_ease(now.saturating_duration_since(shown).as_secs_f32() / FADE_IN.as_secs_f32())
+    }
+}
+
+/// One key of a chord, as a keycap shows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Cap {
+    /// What the cap shows: the glyph or the abbreviation.
+    pub glyph: String,
+    /// The text size in logical px (13; 11 for PrtSc).
+    pub px: u32,
+    /// The spacebar: 32 x 20, not 32 x 32.
+    pub space: bool,
+}
+
+/// One shortcut: its chord as keycaps, the action, and how a screen reader says it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Shortcut {
+    pub caps: Vec<Cap>,
+    pub label: String,
+    pub spoken: String,
+    /// The card's accessible name: "<action>, <keys>" ("Show Desktop, Super D").
+    pub named: String,
+}
+
+/// A key name as a cap: Super is the command sign, Shift its arrow, Ctrl and Alt their abbreviations, the arrows and Tab their glyphs
+/// (docs/design/shortcut-overlay.md 4.2).
+pub fn cap(name: &str) -> Cap {
+    let n = name.trim();
+    let known: Option<(&str, u32, bool)> = match n.to_ascii_lowercase().as_str() {
+        "super" => Some(("\u{2318}", 13, false)),
+        "shift" => Some(("\u{21e7}", 13, false)),
+        "ctrl" | "control" => Some(("Ctrl", 13, false)),
+        "alt" => Some(("Alt", 13, false)),
+        "left" | "\u{2190}" => Some(("\u{2190}", 13, false)),
+        "right" | "\u{2192}" => Some(("\u{2192}", 13, false)),
+        "up" | "\u{2191}" => Some(("\u{2191}", 13, false)),
+        "down" | "\u{2193}" => Some(("\u{2193}", 13, false)),
+        "tab" => Some(("\u{21e5}", 13, false)),
+        "prtsc" | "print" => Some(("PrtSc", 11, false)),
+        "space" => Some(("", 13, true)),
+        _ => None,
+    };
+    match known {
+        Some((glyph, px, space)) => Cap { glyph: glyph.to_string(), px, space },
+        // a letter or a function key: its own name, in capitals
+        None => Cap { glyph: n.to_ascii_uppercase(), px: 13, space: false },
+    }
+}
+
+fn spoken_key(name: &str) -> String {
+    match name.trim().to_ascii_lowercase().as_str() {
+        "left" => "Left".into(),
+        "right" => "Right".into(),
+        "up" => "Up".into(),
+        "down" => "Down".into(),
+        "prtsc" => "Print Screen".into(),
+        other => {
+            let mut c = other.chars();
+            c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
+        }
+    }
+}
+
+/// A shortcut from a chord written "Super+D" and its action.
+pub fn shortcut(chord: &str, label: &str) -> Shortcut {
+    let keys: Vec<&str> = chord.split('+').map(str::trim).filter(|k| !k.is_empty()).collect();
+    let said = keys.iter().map(|k| spoken_key(k)).collect::<Vec<_>>().join(" ");
+    Shortcut {
+        caps: keys.iter().map(|k| cap(k)).collect(),
+        label: label.to_string(),
+        spoken: format!("{said}, {label}"),
+        named: format!("{label}, {said}"),
+    }
+}
+
+/// The twelve universal shortcuts in reading order, a 4 x 3 grid (docs/design/shortcut-overlay.md 5.1; Super+Q no longer closes a window, so
+/// Super+Space, the top bar, takes its place).
+pub fn universal() -> Vec<Shortcut> {
+    [
+        ("Super", "Search"),
+        ("Super+D", "Show Desktop"),
+        ("Super+Tab", "Switcher"),
+        ("Super+Space", "Focus Top Bar"),
+        ("Super+Left", "Snap Left"),
+        ("Super+Right", "Snap Right"),
+        ("Super+Up", "Maximize"),
+        ("Super+Down", "Minimize"),
+        ("Ctrl+Alt+T", "Terminal"),
+        // BL3999: Win+L is the primary lock shortcut (Windows-aligned); Ctrl+Alt+L retained as alias.
+        ("Win+L", "Lock Screen"),
+        ("Alt+F2", "Run Command"),
+        ("PrtSc", "Screenshot"),
+    ]
+    .iter()
+    .map(|(c, l)| shortcut(c, l))
+    .collect()
+}
+
+/// The universal shortcuts in their three groups, each a row of the grid (Desktop, Windows, System).
+pub fn groups() -> Vec<(&'static str, Vec<Shortcut>)> {
+    let u = universal();
+    ["Desktop", "Windows", "System"].iter().zip(u.chunks(4)).map(|(n, c)| (*n, c.to_vec())).collect()
+}
+
+// ---- BL3200: regrouped categories (General, Navigation, Editing) + searchable index ----
+
+/// BL3200: Files app-specific shortcuts shown when Files is focused.
+pub fn files_shortcuts() -> Vec<Shortcut> {
+    [
+        ("Ctrl+Shift+N", "New Folder"),
+        ("F2", "Rename"),
+        ("Delete", "Delete"),
+        ("Ctrl+C", "Copy"),
+        ("Ctrl+V", "Paste"),
+        ("Ctrl+A", "Select All"),
+    ]
+    .iter()
+    .map(|(c, l)| shortcut(c, l))
+    .collect()
+}
+
+/// BL3200: all shortcuts (universal + app-specific) tagged with their category
+/// (General, Navigation, Editing). Used by the searchable index.
+pub fn all_shortcuts(app_id: &str) -> Vec<(&'static str, Shortcut)> {
+    let mut out: Vec<(&'static str, Shortcut)> = Vec::new();
+    // General: Search, Show Desktop, Switcher, Focus Top Bar, Terminal, Lock Screen, Run Command, Screenshot
+    for s in [
+        shortcut("Super", "Search"),
+        shortcut("Super+D", "Show Desktop"),
+        shortcut("Super+Tab", "Switcher"),
+        shortcut("Super+Space", "Focus Top Bar"),
+        shortcut("Ctrl+Alt+T", "Terminal"),
+        // BL3999: Win+L is the primary lock shortcut (Windows-aligned); Ctrl+Alt+L retained as alias.
+        shortcut("Win+L", "Lock Screen"),
+        shortcut("Alt+F2", "Run Command"),
+        shortcut("PrtSc", "Screenshot"),
+    ] {
+        out.push(("General", s));
+    }
+    // Navigation: Snap Left/Right, Maximize, Minimize
+    for s in [
+        shortcut("Super+Left", "Snap Left"),
+        shortcut("Super+Right", "Snap Right"),
+        shortcut("Super+Up", "Maximize"),
+        shortcut("Super+Down", "Minimize"),
+    ] {
+        out.push(("Navigation", s));
+    }
+    // Editing: app-specific shortcuts when the focused app declares them.
+    if app_id == "sankasi-files" || app_id.is_empty() {
+        for s in files_shortcuts() {
+            out.push(("Editing", s));
+        }
+    }
+    out
+}
+
+/// BL3200: the three category names in display order.
+pub const CATEGORIES: [&str; 3] = ["General", "Navigation", "Editing"];
+
+/// The overlay as a screen reader reads it (part of the inspection report, like the lock screen's): a non-modal dialog "Keyboard shortcuts", a list
+/// per group with each card a list item named "<action>, <keys>", the focused app's heading and list when it has shortcuts, and the Customise link.
+/// None while the overlay is not up.
+pub fn a11y_tree(state: &crate::state::CompositorState) -> Option<serde_json::Value> {
+    use serde_json::json;
+    if !state.shortcut_overlay.active() {
+        return None;
+    }
+    let item = |s: &Shortcut| json!({"role": "listitem", "name": s.named});
+    let mut children: Vec<serde_json::Value> = groups().iter().map(|(name, list)| json!({"role": "list", "name": name, "children": list.iter().map(item).collect::<Vec<_>>()})).collect();
+    let (app_name, app) = state.focused_window.and_then(|id| state.windows.get(&id)).map(|ws| app_shortcuts(&ws.app_id)).unwrap_or_default();
+    if !app.is_empty() {
+        children.push(json!({"role": "heading", "level": 3, "name": format!("{app_name} shortcuts")}));
+        children.push(json!({"role": "list", "name": format!("{app_name} shortcuts"), "children": app.iter().map(item).collect::<Vec<_>>()}));
+    }
+    children.push(json!({"role": "link", "name": "Customise keyboard shortcuts", "focused": state.shortcut_overlay.link_focus}));
+    Some(json!({"role": "dialog", "name": "Keyboard shortcuts", "modal": false, "children": children}))
+}
+
+/// The focused app's own shortcuts, from its `.desktop` entry's `X-Sankasi-Shortcuts=Chord=Action;Chord=Action` (read by `installed_app` into
+/// the manifest's `shortcuts`). At most [`MAX_APP`].
+pub fn app_shortcuts(app_id: &str) -> (String, Vec<Shortcut>) {
+    let known = crate::installed_app::known(app_id);
+    let Some(m) = known.manifest() else { return (String::new(), vec![]) };
+    let name = m["name"].as_str().unwrap_or("").to_string();
+    let list = m["shortcuts"].as_array().map(|a| a.iter().filter_map(|e| Some(shortcut(e[0].as_str()?, e[1].as_str()?))).take(MAX_APP).collect()).unwrap_or_default();
+    (name, list)
+}
+
+/// The most app shortcuts shown (shortcut-overlay.md 5.2): six, in rows of four below the universal grid.
+pub const MAX_APP: usize = 6;
+
+/// What a screen reader says when the overlay shows: that it opened, then its first card.
+pub fn announcements() -> Vec<String> {
+    vec!["Shortcut overlay opened".to_string(), universal()[0].spoken.clone()]
+}
+
+/// What Customise runs: Settings on its Keyboard pane at the shortcuts.
+pub fn settings_argv() -> Vec<String> {
+    ["sankasi-settings", "--panel", "keyboard", "--highlight", "shortcuts"].iter().map(|s| s.to_string()).collect()
+}
+
+/// The Customise link was used: Settings opens at Keyboard > Shortcuts and the overlay closes at once.
+pub fn activate_link(state: &mut crate::state::CompositorState) {
+    let argv = settings_argv();
+    #[cfg(not(test))]
+    if let Err(e) = std::process::Command::new(&argv[0]).args(&argv[1..]).stdin(std::process::Stdio::null()).spawn() {
+        tracing::warn!("shortcut overlay: could not start {:?}: {e}", argv);
+    }
+    state.shortcut_overlay_launches.push(argv);
+    state.shortcut_overlay.close_now();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn super_held_for_300_ms_shows_and_released_before_300_ms_never_does() {
+        let t0 = Instant::now();
+        let mut o = ShortcutOverlay::default();
+        o.super_pressed(t0);
+        assert!(!o.tick(t0 + Duration::from_millis(299)) && !o.active(), "299 ms: not yet");
+        assert!(o.tick(t0 + Duration::from_millis(300)) && o.active(), "300 ms: it shows");
+        // released at 250 ms: nothing ever showed
+        let mut q = ShortcutOverlay::default();
+        q.super_pressed(t0);
+        assert!(!q.tick(t0 + Duration::from_millis(250)));
+        assert!(!q.super_released(t0 + Duration::from_millis(250)), "no overlay: the Super tap is the caller's");
+        assert!(!q.tick(t0 + Duration::from_secs(1)) && !q.active());
+    }
+
+    #[test]
+    fn another_key_before_300_ms_makes_the_hold_a_chord() {
+        let t0 = Instant::now();
+        let mut o = ShortcutOverlay::default();
+        o.super_pressed(t0);
+        o.other_key(t0 + Duration::from_millis(100));
+        assert!(!o.tick(t0 + Duration::from_millis(400)) && !o.active(), "Super+D held on: never an overlay");
+    }
+
+    #[test]
+    fn it_stays_while_super_is_held_and_fades_out_in_140_ms_on_release() {
+        // BL3410: the exit is the fast token (140 ms, look-and-feel section 9)
+        let t0 = Instant::now();
+        let mut o = ShortcutOverlay::default();
+        o.super_pressed(t0);
+        o.tick(t0 + HOLD);
+        let up = t0 + Duration::from_secs(2);
+        assert_eq!(o.opacity(up, false), 1.0, "held: fully there");
+        assert!(o.super_released(up), "it was showing: the Super tap must not fire");
+        let at = |ms| o.opacity(up + Duration::from_millis(ms), false);
+        assert_eq!(at(0), 1.0);
+        assert!(at(20) < 1.0 && at(20) > at(60) && at(60) > at(139) && at(139) > 0.0, "falling: {} {} {}", at(20), at(60), at(139));
+        assert_eq!(at(140), 0.0);
+        // the standard easing leads: halfway through the time it is more than half gone
+        assert!(at(70) < 0.5, "cubic-bezier(0.2, 0.8, 0.2, 1) is front loaded: {}", at(70));
+        // and the state clears after the fade
+        let mut o2 = o.clone();
+        o2.tick(up + Duration::from_millis(141));
+        assert!(!o2.active());
+    }
+
+    #[test]
+    fn reduce_motion_makes_it_instant_both_ways() {
+        let t0 = Instant::now();
+        let mut o = ShortcutOverlay::default();
+        o.super_pressed(t0);
+        o.tick(t0 + HOLD);
+        assert_eq!(o.opacity(t0 + HOLD, true), 1.0, "no fade-in");
+        o.super_released(t0 + Duration::from_secs(1));
+        assert_eq!(o.opacity(t0 + Duration::from_secs(1), true), 0.0, "no fade-out");
+    }
+
+    #[test]
+    fn the_groups_are_three_rows_of_four_and_each_card_is_named_action_then_keys() {
+        let g = groups();
+        assert_eq!(g.iter().map(|(n, l)| (*n, l.len())).collect::<Vec<_>>(), [("Desktop", 4), ("Windows", 4), ("System", 4)]);
+        assert_eq!(g[0].1[1].named, "Show Desktop, Super D");
+        assert_eq!(g[2].1[0].named, "Terminal, Ctrl Alt T");
+        assert_eq!(g[1].1[0].named, "Snap Left, Super Left");
+    }
+
+    #[test]
+    fn the_twelve_universal_shortcuts_are_in_reading_order_with_their_keycaps() {
+        let u = universal();
+        assert_eq!(u.len(), 12);
+        let labels: Vec<&str> = u.iter().map(|s| s.label.as_str()).collect();
+        assert_eq!(labels, ["Search", "Show Desktop", "Switcher", "Focus Top Bar", "Snap Left", "Snap Right", "Maximize", "Minimize", "Terminal", "Lock Screen", "Run Command", "Screenshot"]);
+        assert_eq!(u[0].caps, vec![Cap { glyph: "\u{2318}".into(), px: 13, space: false }], "Super is the command sign");
+        assert_eq!(u[0].spoken, "Super, Search");
+        assert_eq!(u[1].spoken, "Super D, Show Desktop");
+        let glyphs = |i: usize| u[i].caps.iter().map(|c| c.glyph.clone()).collect::<Vec<_>>();
+        assert_eq!(glyphs(2), ["\u{2318}", "\u{21e5}"], "Super+Tab");
+        assert_eq!(glyphs(4), ["\u{2318}", "\u{2190}"]);
+        assert_eq!(glyphs(8), ["Ctrl", "Alt", "T"]);
+        assert_eq!(glyphs(11), ["PrtSc"]);
+        assert_eq!(u[11].caps[0].px, 11, "PrtSc is 11 px");
+        assert_eq!(u[10].caps[1].glyph, "F2");
+    }
+
+    // ── BL3200: searchable index, regrouped categories, motion constants ────────
+
+    #[test]
+    fn bl3200_fade_in_is_slow_token_360ms() {
+        assert_eq!(FADE_IN, Duration::from_millis(360), "BL3200: overlay enter must be slow token (360 ms)");
+    }
+
+    #[test]
+    fn bl3410_fade_out_is_the_fast_token_140ms() {
+        assert_eq!(FADE_OUT, Duration::from_millis(140), "BL3410: overlay exit is the fast token (140 ms)");
+    }
+
+    #[test]
+    fn bl3200_keycap_height_is_24px() {
+        assert_eq!(KEYCAP_HEIGHT_PX, 24, "BL3200: keycap glyph height must be 24 px");
+    }
+
+    #[test]
+    fn bl3200_grid_columns_is_3() {
+        assert_eq!(GRID_COLUMNS, 3, "BL3200: shortcut grid must have 3 columns");
+    }
+
+    #[test]
+    fn bl3200_categories_are_general_navigation_editing() {
+        assert_eq!(CATEGORIES, ["General", "Navigation", "Editing"], "BL3200: categories must be General, Navigation, Editing");
+    }
+
+    #[test]
+    fn bl3200_files_shortcuts_include_new_folder_rename_delete() {
+        let fs = files_shortcuts();
+        let labels: Vec<&str> = fs.iter().map(|s| s.label.as_str()).collect();
+        assert!(labels.contains(&"New Folder"), "BL3200: Files shortcuts must include New Folder");
+        assert!(labels.contains(&"Rename"), "BL3200: Files shortcuts must include Rename");
+        assert!(labels.contains(&"Delete"), "BL3200: Files shortcuts must include Delete");
+    }
+
+    #[test]
+    fn bl3200_all_shortcuts_has_three_categories() {
+        let all = all_shortcuts("sankasi-files");
+        let cats: std::collections::HashSet<&str> = all.iter().map(|(c, _)| *c).collect();
+        assert!(cats.contains("General"), "BL3200: must have General category");
+        assert!(cats.contains("Navigation"), "BL3200: must have Navigation category");
+        assert!(cats.contains("Editing"), "BL3200: must have Editing category");
+    }
+
+    #[test]
+    fn bl3200_search_filters_by_label() {
+        let mut o = ShortcutOverlay::default();
+        o.set_search("delete");
+        let filtered = o.filtered_shortcuts("sankasi-files");
+        assert!(!filtered.is_empty(), "BL3200: search 'delete' must match at least one shortcut");
+        assert!(
+            filtered.iter().all(|(_, s)| s.label.to_lowercase().contains("delete")),
+            "BL3200: all filtered results must contain 'delete' in label"
+        );
+    }
+
+    #[test]
+    fn bl3200_search_empty_returns_all() {
+        let o = ShortcutOverlay::default();
+        let all = o.filtered_shortcuts("sankasi-files");
+        let expected = all_shortcuts("sankasi-files");
+        assert_eq!(all.len(), expected.len(), "BL3200: empty search must return all shortcuts");
+    }
+
+    #[test]
+    fn bl3200_escape_closes_active_overlay() {
+        let t0 = Instant::now();
+        let mut o = ShortcutOverlay::default();
+        o.super_pressed(t0);
+        o.tick(t0 + HOLD);
+        assert!(o.active(), "BL3200: overlay must be active after hold");
+        let closed = o.escape_pressed(t0 + Duration::from_secs(1));
+        assert!(closed, "BL3200: escape_pressed must return true when overlay is active");
+        assert!(o.released_at.is_some(), "BL3200: escape must set released_at for fade-out");
+        assert!(o.search_query.is_empty(), "BL3200: escape must clear search query");
+    }
+
+    #[test]
+    fn bl3200_escape_does_nothing_when_inactive() {
+        let mut o = ShortcutOverlay::default();
+        let closed = o.escape_pressed(Instant::now());
+        assert!(!closed, "BL3200: escape_pressed must return false when overlay is not active");
+    }
+
+    #[test]
+    fn bl3200_execute_shortcut_closes_and_returns_action() {
+        let t0 = Instant::now();
+        let mut o = ShortcutOverlay::default();
+        o.super_pressed(t0);
+        o.tick(t0 + HOLD);
+        let action = o.execute_shortcut("Search", t0 + Duration::from_secs(1));
+        assert_eq!(action, Some("Search".to_string()), "BL3200: execute_shortcut must return the action label");
+        assert!(o.consumed, "BL3200: execute must mark overlay as consumed");
+        assert!(o.search_query.is_empty(), "BL3200: execute must clear search query");
+    }
+
+    #[test]
+    fn bl3200_execute_unknown_shortcut_returns_none() {
+        let t0 = Instant::now();
+        let mut o = ShortcutOverlay::default();
+        o.super_pressed(t0);
+        o.tick(t0 + HOLD);
+        let action = o.execute_shortcut("Nonexistent Action", t0 + Duration::from_secs(1));
+        assert!(action.is_none(), "BL3200: execute_shortcut with unknown label must return None");
+    }
+}

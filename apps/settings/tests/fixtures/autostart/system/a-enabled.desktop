@@ -1,0 +1,4 @@
+[Desktop Entry]
+Type=Application
+Name=Fixture A
+Exec=sh -c "echo A >> /tmp/sk-bl2273-autostart.log"

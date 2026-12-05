@@ -1,0 +1,13 @@
+[Desktop Entry]
+Name=Sankasi Notifications
+Comment=Notification server with toast popups and Do Not Disturb
+Exec=/usr/bin/sankasi-notifications
+Icon=sankasi-notifications
+Terminal=false
+Type=Application
+Categories=System;
+StartupWMClass=sankasi-notifications
+StartupNotify=false
+NoDisplay=true
+X-GNOME-Autostart-enabled=true
+X-Sankasi-Session-Service=true

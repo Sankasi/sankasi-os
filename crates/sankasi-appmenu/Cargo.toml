@@ -1,0 +1,13 @@
+[package]
+name = "sankasi-appmenu"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "Sankasi OS: the application menu protocol between an app and the top bar (the model file the app publishes, the command pipe the top bar writes to)"
+
+[dependencies]
+libc = "0.2"
+serde_json = "1"
+
+[dev-dependencies]
+tempfile = "3"

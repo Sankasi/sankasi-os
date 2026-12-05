@@ -1,0 +1,518 @@
+[
+  {
+    "expect": {
+      "explanation": "Move 3 files to /tmp/t/Archive.",
+      "groups": [],
+      "id": "",
+      "kind": "move",
+      "overwrite": "skip",
+      "query": null,
+      "required_rights": [],
+      "sources": [
+        "/tmp/t/a.pdf",
+        "/tmp/t/b.png",
+        "/tmp/t/c.txt"
+      ],
+      "target": "/tmp/t/Archive"
+    },
+    "location": "/tmp/t",
+    "request": "move these to Archive",
+    "selection": [
+      "/tmp/t/a.pdf",
+      "/tmp/t/b.png",
+      "/tmp/t/c.txt"
+    ]
+  },
+  {
+    "expect": {
+      "explanation": "Move 3 files to /home/ana/Documents/Invoices.",
+      "groups": [],
+      "id": "",
+      "kind": "move",
+      "overwrite": "skip",
+      "query": null,
+      "required_rights": [],
+      "sources": [
+        "/tmp/t/a.pdf",
+        "/tmp/t/b.png",
+        "/tmp/t/c.txt"
+      ],
+      "target": "/home/ana/Documents/Invoices"
+    },
+    "location": "/tmp/t",
+    "request": "move these to ~/Documents/Invoices",
+    "selection": [
+      "/tmp/t/a.pdf",
+      "/tmp/t/b.png",
+      "/tmp/t/c.txt"
+    ]
+  },
+  {
+    "expect": {
+      "explanation": "Move 3 files to /tmp/backup.",
+      "groups": [],
+      "id": "",
+      "kind": "move",
+      "overwrite": "skip",
+      "query": null,
+      "required_rights": [],
+      "sources": [
+        "/tmp/t/a.pdf",
+        "/tmp/t/b.png",
+        "/tmp/t/c.txt"
+      ],
+      "target": "/tmp/backup"
+    },
+    "location": "/tmp/t",
+    "request": "please move these into /tmp/backup",
+    "selection": [
+      "/tmp/t/a.pdf",
+      "/tmp/t/b.png",
+      "/tmp/t/c.txt"
+    ]
+  },
+  {
+    "expect": {
+      "explanation": "Move 1 file to /tmp/t/Archive.",
+      "groups": [],
+      "id": "",
+      "kind": "move",
+      "overwrite": "skip",
+      "query": null,
+      "required_rights": [],
+      "sources": [
+        "/tmp/t/a.pdf"
+      ],
+      "target": "/tmp/t/Archive"
+    },
+    "location": "/tmp/t",
+    "request": "move a.pdf to Archive",
+    "selection": [
+      "/tmp/t/a.pdf"
+    ]
+  },
+  {
+    "expect": {
+      "explanation": "Copy 3 files to /tmp/t/Backup.",
+      "groups": [],
+      "id": "",
+      "kind": "copy",
+      "overwrite": "skip",
+      "query": null,
+      "required_rights": [],
+      "sources": [
+        "/tmp/t/a.pdf",
+        "/tmp/t/b.png",
+        "/tmp/t/c.txt"
+      ],
+      "target": "/tmp/t/Backup"
+    },
+    "location": "/tmp/t",
+    "request": "copy these to Backup",
+    "selection": [
+      "/tmp/t/a.pdf",
+      "/tmp/t/b.png",
+      "/tmp/t/c.txt"
+    ]
+  },
+  {
+    "expect": {
+      "explanation": "Copy 3 files to /tmp/t/USB.",
+      "groups": [],
+      "id": "",
+      "kind": "copy",
+      "overwrite": "skip",
+      "query": null,
+      "required_rights": [],
+      "sources": [
+        "/tmp/t/a.pdf",
+        "/tmp/t/b.png",
+        "/tmp/t/c.txt"
+      ],
+      "target": "/tmp/t/USB"
+    },
+    "location": "/tmp/t",
+    "request": "copy them to the USB folder",
+    "selection": [
+      "/tmp/t/a.pdf",
+      "/tmp/t/b.png",
+      "/tmp/t/c.txt"
+    ]
+  },
+  {
+    "expect": {
+      "explanation": "Copy 3 files to /tmp/t/Archive.",
+      "groups": [],
+      "id": "",
+      "kind": "copy",
+      "overwrite": "replace",
+      "query": null,
+      "required_rights": [],
+      "sources": [
+        "/tmp/t/a.pdf",
+        "/tmp/t/b.png",
+        "/tmp/t/c.txt"
+      ],
+      "target": "/tmp/t/Archive"
+    },
+    "location": "/tmp/t",
+    "request": "copy these to Archive and replace existing",
+    "selection": [
+      "/tmp/t/a.pdf",
+      "/tmp/t/b.png",
+      "/tmp/t/c.txt"
+    ]
+  },
+  {
+    "expect": {
+      "explanation": "Copy 3 files to /tmp/t/Archive.",
+      "groups": [],
+      "id": "",
+      "kind": "copy",
+      "overwrite": "keep_both",
+      "query": null,
+      "required_rights": [],
+      "sources": [
+        "/tmp/t/a.pdf",
+        "/tmp/t/b.png",
+        "/tmp/t/c.txt"
+      ],
+      "target": "/tmp/t/Archive"
+    },
+    "location": "/tmp/t",
+    "request": "copy these to Archive, keep both",
+    "selection": [
+      "/tmp/t/a.pdf",
+      "/tmp/t/b.png",
+      "/tmp/t/c.txt"
+    ]
+  },
+  {
+    "expect": {
+      "explanation": "Move 3 files to the Trash.",
+      "groups": [],
+      "id": "",
+      "kind": "delete",
+      "overwrite": "skip",
+      "query": null,
+      "required_rights": [],
+      "sources": [
+        "/tmp/t/a.pdf",
+        "/tmp/t/b.png",
+        "/tmp/t/c.txt"
+      ],
+      "target": null
+    },
+    "location": "/tmp/t",
+    "request": "delete these",
+    "selection": [
+      "/tmp/t/a.pdf",
+      "/tmp/t/b.png",
+      "/tmp/t/c.txt"
+    ]
+  },
+  {
+    "expect": {
+      "explanation": "Move 3 files to the Trash.",
+      "groups": [],
+      "id": "",
+      "kind": "delete",
+      "overwrite": "skip",
+      "query": null,
+      "required_rights": [],
+      "sources": [
+        "/tmp/t/a.pdf",
+        "/tmp/t/b.png",
+        "/tmp/t/c.txt"
+      ],
+      "target": null
+    },
+    "location": "/tmp/t",
+    "request": "trash the selected files",
+    "selection": [
+      "/tmp/t/a.pdf",
+      "/tmp/t/b.png",
+      "/tmp/t/c.txt"
+    ]
+  },
+  {
+    "expect": {
+      "explanation": "Move 1 file to the Trash.",
+      "groups": [],
+      "id": "",
+      "kind": "delete",
+      "overwrite": "skip",
+      "query": null,
+      "required_rights": [],
+      "sources": [
+        "/tmp/t/a.pdf"
+      ],
+      "target": null
+    },
+    "location": "/tmp/t",
+    "request": "remove a.pdf",
+    "selection": [
+      "/tmp/t/a.pdf"
+    ]
+  },
+  {
+    "expect": {
+      "explanation": "Find invoice, modified in the last 60 days, larger than 1048576 bytes.",
+      "groups": [],
+      "id": "",
+      "kind": "find",
+      "overwrite": "skip",
+      "query": {
+        "keyword": "invoice",
+        "max_size": null,
+        "min_size": 1048576,
+        "modified_days": 60,
+        "type_label": null
+      },
+      "required_rights": [],
+      "sources": [],
+      "target": null
+    },
+    "location": "/tmp/t",
+    "request": "find invoices from the last two months larger than 1 MB",
+    "selection": []
+  },
+  {
+    "expect": {
+      "explanation": "Find files, type Images, modified in the last 7 days.",
+      "groups": [],
+      "id": "",
+      "kind": "find",
+      "overwrite": "skip",
+      "query": {
+        "keyword": "",
+        "max_size": null,
+        "min_size": null,
+        "modified_days": 7,
+        "type_label": "Images"
+      },
+      "required_rights": [],
+      "sources": [],
+      "target": null
+    },
+    "location": "/tmp/t",
+    "request": "find photos from last week",
+    "selection": []
+  },
+  {
+    "expect": {
+      "explanation": "Find report, type PDF, smaller than 512000 bytes.",
+      "groups": [],
+      "id": "",
+      "kind": "find",
+      "overwrite": "skip",
+      "query": {
+        "keyword": "report",
+        "max_size": 512000,
+        "min_size": null,
+        "modified_days": null,
+        "type_label": "PDF"
+      },
+      "required_rights": [],
+      "sources": [],
+      "target": null
+    },
+    "location": "/tmp/t",
+    "request": "search pdf reports under 500 KB",
+    "selection": []
+  },
+  {
+    "expect": {
+      "explanation": "Find files, type Audio, modified in the last 90 days.",
+      "groups": [],
+      "id": "",
+      "kind": "find",
+      "overwrite": "skip",
+      "query": {
+        "keyword": "",
+        "max_size": null,
+        "min_size": null,
+        "modified_days": 90,
+        "type_label": "Audio"
+      },
+      "required_rights": [],
+      "sources": [],
+      "target": null
+    },
+    "location": "/tmp/t",
+    "request": "show me music from the past 3 months",
+    "selection": []
+  },
+  {
+    "expect": {
+      "explanation": "Find tax.",
+      "groups": [],
+      "id": "",
+      "kind": "find",
+      "overwrite": "skip",
+      "query": {
+        "keyword": "tax",
+        "max_size": null,
+        "min_size": null,
+        "modified_days": null,
+        "type_label": null
+      },
+      "required_rights": [],
+      "sources": [],
+      "target": null
+    },
+    "location": "/tmp/t",
+    "request": "find tax",
+    "selection": []
+  },
+  {
+    "expect": {
+      "explanation": "Group 3 files into 2 folders by type.",
+      "groups": [
+        {
+          "sources": [
+            "/tmp/t/a.pdf",
+            "/tmp/t/c.txt"
+          ],
+          "target": "/tmp/t/Documents"
+        },
+        {
+          "sources": [
+            "/tmp/t/b.png"
+          ],
+          "target": "/tmp/t/Images"
+        }
+      ],
+      "id": "",
+      "kind": "group",
+      "overwrite": "skip",
+      "query": null,
+      "required_rights": [],
+      "sources": [
+        "/tmp/t/a.pdf",
+        "/tmp/t/b.png",
+        "/tmp/t/c.txt"
+      ],
+      "target": null
+    },
+    "location": "/tmp/t",
+    "request": "group these by type",
+    "selection": [
+      "/tmp/t/a.pdf",
+      "/tmp/t/b.png",
+      "/tmp/t/c.txt"
+    ]
+  },
+  {
+    "expect": {
+      "explanation": "Group 3 files into 2 folders by type.",
+      "groups": [
+        {
+          "sources": [
+            "/tmp/t/a.pdf",
+            "/tmp/t/c.txt"
+          ],
+          "target": "/tmp/t/Documents"
+        },
+        {
+          "sources": [
+            "/tmp/t/b.png"
+          ],
+          "target": "/tmp/t/Images"
+        }
+      ],
+      "id": "",
+      "kind": "group",
+      "overwrite": "skip",
+      "query": null,
+      "required_rights": [],
+      "sources": [
+        "/tmp/t/a.pdf",
+        "/tmp/t/b.png",
+        "/tmp/t/c.txt"
+      ],
+      "target": null
+    },
+    "location": "/tmp/t",
+    "request": "organize these by kind",
+    "selection": [
+      "/tmp/t/a.pdf",
+      "/tmp/t/b.png",
+      "/tmp/t/c.txt"
+    ]
+  },
+  {
+    "expect_error": "NoPlan",
+    "location": "/tmp/t",
+    "request": "write a poem",
+    "selection": [
+      "/tmp/t/a.pdf",
+      "/tmp/t/b.png",
+      "/tmp/t/c.txt"
+    ]
+  },
+  {
+    "expect_error": "NoPlan",
+    "location": "/tmp/t",
+    "request": "what is the weather like",
+    "selection": []
+  },
+  {
+    "expect_error": "NoPlan",
+    "location": "/tmp/t",
+    "request": "move these",
+    "selection": [
+      "/tmp/t/a.pdf",
+      "/tmp/t/b.png",
+      "/tmp/t/c.txt"
+    ]
+  },
+  {
+    "expect_error": "NoPlan",
+    "location": "/tmp/t",
+    "request": "delete these",
+    "selection": []
+  },
+  {
+    "expect_error": "NoPlan",
+    "location": "/tmp/t",
+    "request": "group these",
+    "selection": [
+      "/tmp/t/a.pdf",
+      "/tmp/t/b.png",
+      "/tmp/t/c.txt"
+    ]
+  },
+  {
+    "backend": "fixture",
+    "expect": {
+      "explanation": "fixture backend",
+      "kind": "delete",
+      "overwrite": "skip",
+      "sources": [
+        "/tmp/t/a.pdf"
+      ]
+    },
+    "location": "/tmp/t",
+    "request": "tidy up my files",
+    "selection": [
+      "/tmp/t/a.pdf",
+      "/tmp/t/b.png",
+      "/tmp/t/c.txt"
+    ]
+  },
+  {
+    "backend": "fixture",
+    "expect": {
+      "explanation": "fixture backend",
+      "kind": "delete",
+      "overwrite": "skip",
+      "sources": [
+        "/tmp/t/a.pdf"
+      ]
+    },
+    "location": "/tmp/t",
+    "request": "anything at all",
+    "selection": []
+  }
+]

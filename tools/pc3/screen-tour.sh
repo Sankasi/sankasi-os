@@ -1,0 +1,315 @@
+#!/bin/bash
+# design review 26 Nov 08:00: capture EVERY main screen of Sankasi OS on the test machine for the Reviewer design review.
+# BL1731: the captures are listed in tour-manifest.json (next to this script; screen id, launch action, settle time).
+# Runs on the test machine (sankasi session). Writes ~/tour/NN-name.png. Opens each surface, waits, grabs with grim, closes it.
+export XDG_RUNTIME_DIR=/run/user/1001 WAYLAND_DISPLAY=wayland-0 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1001/bus
+HERE=$(cd "$(dirname "$0")" && pwd)
+MANIFEST=${TOUR_MANIFEST:-$HERE/tour-manifest.json}
+# BL1818: --dry-run lists the captures (id, action, argument) without touching the machine
+if [ "${1:-}" = "--dry-run" ]; then
+  python3 -I -c '
+import json, sys
+for s in json.load(open(sys.argv[1]))["steps"]:
+    print("\t".join([s["id"], s["action"], str(s.get("arg", "")) or "-"]))
+' "$MANIFEST"
+  exit 0
+fi
+# BL3534: the tour is of the desktop, so the session must not be locked (an idle lock screen made all 24 captures of the 15:56 tour the same lock
+# screen). tlock: "locked" / "unlocked" from the compositor's inspect report (tour-lock.py; TOUR_LOCK names another command, for tests), else
+# logind's LockedHint; empty when neither can be read. unlock_session asks logind to unlock (`loginctl unlock-sessions`, which the compositor
+# takes as an external unlock; TOUR_UNLOCK names another command, for tests).
+# gsession: the id of this user's graphical (wayland) session: the tour is often started over ssh, whose own session is not the one to lock
+gsession() {
+  local id; [ -n "${TOUR_SESSION:-}" ] && { echo "$TOUR_SESSION"; return; }
+  # BL4473: after a greetd restart the old session lingers on seat0, so picking
+  # the first seat session can grab a stale one whose lock/unlock is a no-op.
+  # Prefer an *active* seat session (the compositor that is actually drawing);
+  # fall back to any seat session only when none reports Active=yes.
+  id=$(loginctl list-sessions --no-legend 2>/dev/null | awk -v u="$(id -un)" '$3==u && $4 ~ /^seat/ {print $1}' | while read -r sid; do
+    [ "$(loginctl show-session "$sid" -p Active --value 2>/dev/null)" = yes ] && { echo "$sid"; break; }
+  done)
+  [ -n "$id" ] && { echo "$id"; return; }
+  id=$(loginctl list-sessions --no-legend 2>/dev/null | awk -v u="$(id -un)" '$3==u && $4 ~ /^seat/ {print $1; exit}')
+  [ -n "$id" ] && { echo "$id"; return; }
+  for id in $(loginctl list-sessions --no-legend 2>/dev/null | awk -v u="$(id -un)" '$3==u {print $1}'); do
+    [ "$(loginctl show-session "$id" -p Type --value 2>/dev/null)" = wayland ] && { echo "$id"; return; }
+  done
+  echo "${XDG_SESSION_ID:-self}"
+}
+tlock() {
+  local s
+  if [ -n "${TOUR_LOCK:-}" ]; then s=$("$TOUR_LOCK" 2>/dev/null); else s=$(python3 -I "$HERE/tour-lock.py" 2>/dev/null); fi
+  if [ -z "$s" ] && [ -z "${TOUR_LOCK:-}" ]; then
+    case "$(loginctl show-session "$(gsession)" -p LockedHint --value 2>/dev/null)" in yes) s=locked ;; no) s=unlocked ;; esac
+  fi
+  echo "$s"
+}
+unlock_session() { if [ -n "${TOUR_UNLOCK:-}" ]; then "$TOUR_UNLOCK" >/dev/null 2>&1; else loginctl unlock-sessions >/dev/null 2>&1; fi; }
+# keep_unlocked: succeeds when the lock screen is not up; when it is, unlocks and looks again (up to 4 times, 2 s apart)
+keep_unlocked() {
+  local i
+  [ "$(tlock)" = locked ] || return 0
+  for i in 1 2 3 4; do unlock_session; sleep 2; [ "$(tlock)" = locked ] || return 0; done
+  return 1
+}
+# BL3534: before anything is touched (the previous tour is still in place): an unlockable session fails the run loudly
+if ! keep_unlocked; then
+  echo "tour: FAILED: the session is locked and could not be unlocked (loginctl unlock-sessions, 4 tries): no capture was taken" >&2
+  exit 2
+fi
+# BL2051: the previous tour is kept as ~/tour-prev (TOUR_PREV in tests) so the pack can list what did not change
+T=~/tour; PREV=${TOUR_PREV:-${T}-prev}
+if [ -d "$T" ]; then rm -rf "$PREV"; mv "$T" "$PREV"; fi
+mkdir -p "$T"; cd ~/sk-checks || exit 1
+. ./pc3-input-lock.sh 2>/dev/null || true
+# wake: a bare Shift tap is input, so the 120 s idle dim (power_mgr DIM_LEVEL 0.35) never darkens a capture (a2, 26 Nov 19:20)
+wake() { timeout 5 ./sk-press shift >/dev/null 2>&1 || timeout 5 /usr/local/bin/sk-press shift >/dev/null 2>&1; }
+# The tour never presses Print: since BL1820 Print opens the capture toolbar. Captures are grim's full-screen grabs of the output.
+# BL2039: the session's build: the sankasi-core package version (`1:0.1.0+<UTC commit time>.g<sha>`); TOUR_BUILD names another, for tests.
+tbuild() { if [ -n "${TOUR_BUILD:-}" ]; then echo "$TOUR_BUILD"; else dpkg-query -W -f='${Version}' sankasi-core 2>/dev/null; fi; }
+SESSION_BUILD=$(tbuild)
+# every capture records the build of the session it came from, and when it was taken (tour-builds.py reads these)
+record() { printf '{"capture": "%s.png", "build": "%s", "captured_at": %s}\n' "$1" "$SESSION_BUILD" "$(date +%s)" > "$T/$1.build.json"; }
+# BL1956: the capture toolbar or picker is dismissed before each grab, and a grab made while one was up is rejected (the file is removed)
+shot() {
+  # BL3534: the lock screen came up since the last capture (the idle lock): unlock before the shot, or take none
+  [ -n "${LOCKED_OK:-}" ] || keep_unlocked || { contam "$1" "the lock screen is up and could not be dismissed: no capture"; return 0; }
+  wake; dismiss_capture_ui; sleep "${2:-2.5}"; timeout 10 grim "$T/$1.png" 2>/dev/null || echo "grim failed: $1"
+  record "$1"; reject_if_ui "$1"
+  # ... and one that locked during the settle is not a capture of the desktop
+  [ -n "${LOCKED_OK:-}" ] || [ "$(tlock)" != locked ] || { rm -f "$T/$1.png" "$T/$1.build.json"; contam "$1" "the lock screen was up when the capture was taken: the capture is rejected"; }
+}
+reject_if_ui() {
+  local s; s=$(tstate); [ -z "$s" ] && return 0
+  case "$s" in capture=idle*) ;; *) rm -f "$T/$1.png" "$T/$1.build.json"; contam "$1" "the capture toolbar or picker is up (${s%% *}): the capture is rejected" ;; esac
+}
+# Self-check (review 2026-11-28-0017): "capture=<stage> popups=<namespaces | ->" from the compositor's inspect report (tour-state.py;
+# TOUR_STATE names another command, for tests). Empty when the report cannot be read: the checks are then skipped.
+tstate() { if [ -n "${TOUR_STATE:-}" ]; then "$TOUR_STATE" 2>/dev/null; else python3 -I "$HERE/tour-state.py" 2>/dev/null; fi; }
+# tstate_clean: tstate without the notification daemon's toast surface, which stays mapped (and empty) after any notification (a toast on the
+# screen shows in the capture itself): "popups=-" when nothing else is open
+tstate_clean() {
+  local s; s=$(tstate); [ -z "$s" ] && return 0
+  local head=${s%%popups=*} pops=${s##*popups=}
+  pops=$(echo "$pops" | tr ',' '\n' | grep -v '^sankasi-toast$' | paste -sd, -); [ -n "$pops" ] || pops=-
+  echo "${head}popups=$pops"
+}
+tour_fail=0
+# dismiss_capture_ui: Escape closes the capture toolbar or picker (only while one is up: an open launcher is left alone), up to 5 times
+dismiss_capture_ui() {
+  local i s; for i in 1 2 3 4 5; do s=$(tstate); case "$s" in ""|capture=idle*) return 0 ;; esac; key Escape; sleep 1; done
+}
+contam() { echo "tour: CONTAMINATION at $1: $2" >&2; tour_fail=1; }
+# problem WANT: why the screen is not what the step wants (nothing when it is): the capture UI is not up, and the popups are what the step
+# wants: clean (none), launcher (open, with at least one app tile), popup (a bar popover)
+problem() {
+  local s stage pops tl; s=$(tstate); [ -z "$s" ] && return 0
+  stage=${s#capture=}; stage=${stage%% *}; pops=${s##*popups=}
+  # BL3534: the notification daemon's toast surface stays mapped (and empty) after any notification has been shown; a toast that is on the screen
+  # shows in the capture itself, so the surface alone is not a popover
+  pops=$(echo "$pops" | tr ',' '\n' | grep -v '^sankasi-toast$' | paste -sd, -); [ -n "$pops" ] || pops=-
+  [ "$stage" = idle ] || { echo "the capture toolbar or picker is up ($stage)"; return 0; }
+  case "$2" in
+    launcher) case "$pops" in *sankasi-launcher*) ;; *) echo "the launcher is not open ($pops)"; return 0 ;; esac
+      case "$s" in *tiles=*) tl=${s#*tiles=}; tl=${tl%% *}; [ "${tl:-0}" -ge 1 ] 2>/dev/null || echo "the launcher grid shows no app tile" ;; esac ;;
+    popup) [ "$pops" != "-" ] || echo "no popover is open" ;;
+    *) [ "$pops" = "-" ] || echo "a launcher or popover is open where none should be ($pops)" ;;
+  esac
+}
+check() { local p; p=$(problem "$1" "$2"); [ -z "$p" ] || contam "$1" "$p"; }
+# clean_up: close whatever is open (a capture toolbar left by an earlier check, the launcher, a popover) with Escape, up to 5 times
+clean_up() {
+  local i s; for i in 1 2 3 4 5; do
+    s=$(tstate_clean); { [ -z "$s" ] || case "$s" in "capture=idle "*"popups=-") true ;; *) false ;; esac; } && return 0
+    key Escape; sleep 1
+  done
+}
+# wait_launcher: the launcher is open (Super toggles it, so only one retry when it did not open)
+wait_launcher() {
+  local i s; for i in $(seq 1 12); do s=$(tstate); [ -z "$s" ] && { sleep 1; return 0; }; case "$s" in *sankasi-launcher*) return 0 ;; esac; sleep 0.5; done
+  return 1
+}
+open_launcher() { key super; wait_launcher || { key super; wait_launcher; }; }
+# close_launcher: Escape clears a typed query first and closes on the next one; wait for the dismissal
+close_launcher() {
+  local i s; for i in 1 2 3; do
+    key Escape; sleep 1; s=$(tstate); [ -z "$s" ] && return 0; case "$s" in *sankasi-launcher*) ;; *) return 0 ;; esac
+  done
+}
+# cap ID SETTLE WANT: grab, then check the state
+cap() { shot "$1" "$2"; check "$1" "$3"; }
+# cap_retry ID SETTLE WANT REOPEN (BL1955): grab, and when the screen is not what the step wants (the grid not open, no app tile) remove
+# the image, put the screen right with REOPEN and grab again, up to 3 times; then fail the run naming the capture (no image is kept)
+cap_retry() {
+  local n p
+  for n in 1 2 3; do
+    shot "$1" "$2"; p=$(problem "$1" "$3"); [ -z "$p" ] && return 0
+    echo "tour: $1 attempt $n of 3 rejected: $p" >&2; rm -f "$T/$1.png"
+    [ "$n" = 3 ] || { clean_up; "$4"; }
+  done
+  contam "$1" "gave up after 3 attempts: $p"
+}
+open_search() { open_launcher; for c in $(echo "$arg" | sed 's/./& /g'); do key "$c"; done; }
+# BL4278: click X Y takes LOGICAL px (the bar layout, the inspect socket) and injects them in device units (sk-click.py's 1920 x 1080 axes). Since the
+# compositor's seat follows the logical size (37529c2345) a logical x passed as it was lands at x / scale (half at the test machine's 2x): all seven status popovers and
+# the Display focus ring of the 2.5/5 tour were clicks that missed. pc3-click.py does the conversion when it is deployed next to this script (with pc3_px.py);
+# otherwise the same conversion is done here, from the output size in the inspect report; with no size NO click is sent (never one at an unconverted place).
+click() {
+  # (the tour runs from ~/sk-checks, but the review copies the tools next to this script, in $HERE: look in both)
+  local d; for d in . "$HERE"; do
+    if [ -f "$d/pc3-click.py" ] && [ -f "$d/pc3_px.py" ] && [ -f "$d/sk-click.py" ]; then timeout 20 python3 -I "$d/pc3-click.py" click "$1" "$2" >/dev/null 2>&1; return; fi
+  done
+  timeout 20 python3 -I - "$1" "$2" >/dev/null 2>&1 <<'EOFPY'
+import json, os, socket, subprocess, sys
+x, y = float(sys.argv[1]), float(sys.argv[2])
+sk = os.path.join(os.getcwd(), "sk-click.py")
+s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM); s.settimeout(5)
+s.connect(compositor_sock())
+data = b""
+while True:
+    c = s.recv(65536)
+    if not c:
+        break
+    data += c
+o = json.loads(data.split(b"\n")[0]).get("output") or {}
+lw, lh = o.get("logical_w"), o.get("logical_h")
+if not (lw and lh):
+    sys.exit(1)
+sys.exit(subprocess.run([sys.executable, "-I", sk, "click", str(round(x * 1920 / lw)), str(round(y * 1080 / lh))]).returncode)
+EOFPY
+}
+# a key is held 0.3 s; a bare Super is a TAP (BL2641: Super held 300 ms shows the shortcut overlay, and its release is then not a tap, so
+# the launcher did not open: 02-launcher-search and 03-launcher-grid failed with "the launcher is not open")
+key() { local hold=0.3; [ "$1" = super ] && hold=0.08
+  timeout 20 ./sk-press --settle 0.3 --hold "$hold" "$@" >/dev/null 2>&1 || timeout 20 /usr/local/bin/sk-press "$@" >/dev/null 2>&1; }
+# BL1976: the terminal's cursor blinks, and a grab in its off phase has no cursor (review 2026-11-28-0017: absent in 11-terminal, present in
+# 30-two-windows): the tour starts it with a steady cursor, so a capture always has one
+steady() { if [ "$(basename "$1")" = sankasi-terminal ]; then env SANKASI_TERM_CURSOR_BLINK=0 "$@"; else "$@"; fi; }
+app() { # name settle cmd...
+  local n=$1 s=$2; shift 2; ( steady "$@" >/dev/null 2>&1 & echo $! > /tmp/tour.pid ); cap "$n" "$s" clean; kill "$(cat /tmp/tour.pid)" 2>/dev/null; sleep 1; }
+. ./bar-layout.sh 2>/dev/null || true
+bxx() { bx "$1" 2>/dev/null | awk '{print $1}'; }
+Y=${BAR_CENTRE_Y:-14}
+
+for a in sankasi-terminal sankasi-files sankasi-settings sankasi-store xterm; do pkill -x "${a:0:15}"; done; sleep 2
+clean_up
+# one tab-separated line per step: id action arg settle
+STEPS=$(mktemp)
+python3 -I -c '
+import json, sys
+for s in json.load(open(sys.argv[1]))["steps"]:
+    print("\t".join([s["id"], s["action"], str(s.get("arg", "")) or "-", str(s.get("settle", 2.5)), s.get("expect", "clean")]))
+' "$MANIFEST" > "$STEPS"
+# read the steps from fd 3 so the helpers (sk-press, sk-click) can never swallow the list from stdin
+while IFS=$'\t' read -r -u 3 id action arg settle expect; do
+  [ "$arg" = "-" ] && arg=""
+  case "$action" in
+    none) clean_up; cap "$id" "$settle" clean ;;
+    key)
+      if [ "$expect" = launcher ]; then
+        # the populated grid: open the launcher and wait until it is up before the grab (a launcher left open by an earlier step
+        # would be toggled shut by this Super, which is how 03-launcher-grid once captured the bare desktop)
+        clean_up; open_launcher; cap_retry "$id" "$settle" launcher open_launcher; close_launcher
+      else
+        key "$arg"; cap "$id" "$settle" "$expect"; key Escape
+      fi ;;
+    search)
+      # BL1818: the launcher with a query typed: its search results (not the bare grid); then closed again, waiting for the dismissal
+      clean_up; open_search
+      cap_retry "$id" "$settle" launcher open_search; close_launcher ;;
+    overview)
+      # BL1818: the window overview: it shows windows, so one is open first; nothing else is open over it (the launcher is closed
+      # before, and the compositor closes it on entry)
+      clean_up
+      ( sankasi-files >/dev/null 2>&1 & echo $! > /tmp/tour-ov.pid ); sleep 4
+      key super+Tab; cap "$id" "$settle" clean; key Escape
+      kill "$(cat /tmp/tour-ov.pid)" 2>/dev/null; sleep 1 ;;
+    bar) x=$(bxx "$arg")
+      [ -n "$x" ] && {
+        # a click that closes the previous popover (still fading out) or lands before the bar is ready opens nothing (04-bar-datetime, 1 Dec):
+        # when no popover is up after the click, close what is open and click again, up to three times
+        for try in 1 2 3; do
+          click "$x" "$Y"
+          for w in 1 2 3 4 5 6; do case "$(tstate_clean)" in ""|*popups=-) sleep 0.4 ;; *) break ;; esac; done
+          case "$(tstate_clean)" in ""|*popups=-) [ "$expect" = popup ] && { clean_up; continue; } ;; esac
+          break
+        done
+        cap "$id" "$settle" "$expect"; key Escape; sleep 1; } ;;
+    app) app "$id" "$settle" "$arg" ;;
+    appenv) app "$id" "$settle" env $arg; pkill -x "$(basename "${arg##* }" | cut -c1-15)" 2>/dev/null ;;
+    appkeys)
+      # a program (with its environment) started, then keys pressed into it: arg is "[VAR=x ...] program@key key ..." (focus rings: Tab into a sidebar)
+      cmd=${arg%@*}; ks=${arg##*@}
+      ( steady env $cmd >/dev/null 2>&1 & echo $! > /tmp/tour.pid ); sleep 4
+      # the keys go in as taps through sk-click's device (sk-press has no bare Tab: it typed a backtick on the test machine); names in lower case: tab, down, space
+      for k in $ks; do timeout 20 python3 -I ./sk-click.py seq "tap:$k" wait:300 >/dev/null 2>&1; sleep 0.6; done
+      cap "$id" "$settle" clean; kill "$(cat /tmp/tour.pid)" 2>/dev/null; pkill -x "$(basename "${cmd##* }" | cut -c1-15)" 2>/dev/null; sleep 1 ;;
+    window-menu)
+      # the Alt+Space window menu of a Files window
+      clean_up; ( sankasi-files >/dev/null 2>&1 & echo $! > /tmp/tour.pid ); sleep 4
+      key alt+space; cap "$id" "$settle" clean; key Escape; sleep 1
+      kill "$(cat /tmp/tour.pid)" 2>/dev/null; sleep 1 ;;
+    notifications)
+      # the bell popover with two or more notifications in it: sent, the toasts allowed to go, then the bell opened
+      clean_up
+      nids=$( { notify-send -p -t 2000 -a "Tour" "First notification" "The first of three, for the popover's list"
+        notify-send -p -t 2000 -a "Tour" "Second notification" "The second, a different summary"
+        notify-send -p -t 2000 -a "Tour" "Third notification" "And a third"; } 2>/dev/null)
+      sleep 9; x=$(bxx notifications)
+      if [ -n "$x" ]; then click "$x" "$Y"; cap "$id" "$settle" popup; key Escape; sleep 1; clean_up
+        # the notifications are closed again (their toasts, and the entries of this step), so the next captures show the desktop as it is
+        for n in $nids; do gdbus call --session --dest org.freedesktop.Notifications --object-path /org/freedesktop/Notifications --method org.freedesktop.Notifications.CloseNotification "$n" >/dev/null 2>&1; done; sleep 2
+      else contam "$id" "the bell is not on the bar"; fi ;;
+    lock)
+      # the lock screen with its Switch User button (a session with two or more accounts): locked, captured under the lock, left locked for lock-picker
+      if [ "$(getent passwd | awk -F: '$3>=1000 && $3<60000 && $7 !~ /(nologin|false)$/' | wc -l)" -lt 2 ]; then contam "$id" "fewer than two accounts can log in: the lock screen has no Switch User button"; continue; fi
+      clean_up; loginctl lock-session "$(gsession)" >/dev/null 2>&1
+      for i in 1 2 3 4 5 6 7 8 9 10; do [ "$(tlock)" = locked ] && break; sleep 1; done
+      if [ "$(tlock)" != locked ]; then contam "$id" "the session did not lock"; continue; fi
+      sleep 2; LOCKED_OK=1 shot "$id" "$settle"; unset LOCKED_OK ;;
+    lock-picker)
+      # Tab from the password field to Switch User, Enter: the user picker; then the session is unlocked again whatever happened
+      if [ "$(tlock)" != locked ]; then contam "$id" "the lock screen is not up: no user picker to capture"; continue; fi
+      key Tab; sleep 0.5; key Return; sleep 1
+      LOCKED_OK=1 shot "$id" "$settle"; unset LOCKED_OK
+      key Escape; sleep 1
+      keep_unlocked || contam "$id" "the session could not be unlocked after the user picker" ;;
+    switcher-files)
+      # two Files windows: the switcher captions them apart (same-app captions)
+      clean_up; ( sankasi-files >/dev/null 2>&1 & echo $! > /tmp/t1 ); sleep 3; ( sankasi-files >/dev/null 2>&1 & echo $! > /tmp/t2 ); sleep 4
+      keep_unlocked || contam "$id" "the lock screen is up and could not be dismissed"
+      ( timeout 25 python3 -I ./sk-click.py seq down:alt tap:tab wait:7000 up:alt >/dev/null 2>&1 & ); sleep "$settle"
+      timeout 10 grim "$T/$id.png"; record "$id"; reject_if_ui "$id"
+      [ "$(tlock)" != locked ] || { rm -f "$T/$id.png" "$T/$id.build.json"; contam "$id" "the lock screen was up when the capture was taken: the capture is rejected"; }
+      sleep 4
+      kill "$(cat /tmp/t1)" "$(cat /tmp/t2)" 2>/dev/null; sleep 1 ;;
+    settings) app "$id" "$settle" env SANKASI_SETTINGS_PANEL="$arg" sankasi-settings ;;
+    two-windows)
+      # two windows, snapped side by side (apps open maximized)
+      ( sankasi-files >/dev/null 2>&1 & echo $! > /tmp/t1 ); ( steady sankasi-terminal >/dev/null 2>&1 & echo $! > /tmp/t2 ); sleep 4
+      key super+left; sleep 1; key alt+tab; sleep 1; key super+right; sleep 1.5
+      cap "$id" "$settle" clean ;;
+    switcher)
+      # sk-click needs ~2.5 s to create its device (a14, 26 Nov): hold Alt 7 s, shoot at 5 s
+      keep_unlocked || contam "$id" "the lock screen is up and could not be dismissed"
+      ( timeout 25 python3 -I ./sk-click.py seq down:alt tap:tab wait:7000 up:alt >/dev/null 2>&1 & ); sleep "$settle"
+      timeout 10 grim "$T/$id.png"; record "$id"; reject_if_ui "$id"
+      [ "$(tlock)" != locked ] || { rm -f "$T/$id.png" "$T/$id.build.json"; contam "$id" "the lock screen was up when the capture was taken: the capture is rejected"; }
+      sleep 4
+      kill "$(cat /tmp/t1)" "$(cat /tmp/t2)" 2>/dev/null ;;
+    *) echo "unknown tour action: $action ($id)" >&2 ;;
+  esac
+done 3< "$STEPS"
+rm -f "$STEPS"
+# BL3534: the tour ends as it began: unlocked, with the desktop clean (nothing open)
+keep_unlocked || { echo "tour: FAILED: the session is locked at the end of the tour and could not be unlocked" >&2; tour_fail=1; }
+clean_up
+for a in sankasi-terminal sankasi-files sankasi-settings sankasi-store xterm; do pkill -x "${a:0:15}"; done
+ls "$T" | wc -l
+# BL1818: a capture that duplicates another one (a step whose action did nothing) fails the tour
+python3 -I "$HERE/tour-unique.py" "$T" || { echo "tour: DUPLICATE CAPTURES (a step did nothing): see above" >&2; tour_fail=1; }
+# BL2039: the review's build (TOUR_EXPECT_BUILD, the one under review) against every capture's own record; the session's own build when unset
+python3 -I "$HERE/tour-builds.py" "$T" --build "${TOUR_EXPECT_BUILD:-$SESSION_BUILD}" || { echo "tour: STALE CAPTURES (not from the build under review): see above" >&2; tour_fail=1; }
+# BL2051: the captures whose pixels below the bar equal the previous tour's, marked unchanged (written to unchanged.txt, shown here)
+if [ -d "$PREV" ]; then python3 -I "$HERE/tour-unchanged.py" "$T" "$PREV" | tee "$T/unchanged.txt"; fi
+[ "$tour_fail" = 0 ] || { echo "tour: FAILED (contaminated or duplicate captures)" >&2; exit 1; }

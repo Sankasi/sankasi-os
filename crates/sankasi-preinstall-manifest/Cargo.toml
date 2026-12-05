@@ -1,0 +1,10 @@
+[package]
+name = "sankasi-preinstall-manifest"
+version = "0.1.0"
+edition = "2021"
+description = "BL2946: Preinstalled app manifest whitelist/blacklist with symmetric difference comparison"
+license = "Apache-2.0"
+
+[lib]
+name = "sankasi_preinstall_manifest"
+path = "src/lib.rs"

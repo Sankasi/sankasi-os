@@ -1,0 +1,47 @@
+# Settings sidebar ordering (docs/design/settings-host.md section 5). Ordering is data, not code.
+#   [[section]] entries are shown in file order; `panes` lists pane identities (current or previous) in curated order.
+#   `sorted = true` sorts that one section alphabetically (case-insensitive); all others keep file order.
+#   A pane named by no section still appears, in the catch-all section the host appends.
+#   `hidden` lists panes withheld from the sidebar until their pane ships (not sent to the catch-all).
+# Section names and membership are a coordinator decision. Nine sections: eight curated and one alphabetical.
+
+# (empty: Region & Language shipped with BL1844, so it is no longer withheld)
+hidden = []
+
+[[section]]
+name = "Displays"
+panes = ["display"]
+
+[[section]]
+name = "Network"
+panes = ["network"]
+
+[[section]]
+name = "Devices"
+panes = ["bluetooth"]
+
+[[section]]
+name = "Sound and power"
+panes = ["sound", "power"]
+
+[[section]]
+name = "Accounts"
+panes = ["users"]
+
+[[section]]
+name = "Personalisation"
+panes = ["wallpaper", "keyboard", "appearance", "fonts", "mouse-touchpad"]
+
+[[section]]
+name = "Privacy"
+panes = ["privacy-security", "biometrics"]
+
+[[section]]
+name = "Date and time"
+panes = ["date-time", "region-language"]
+
+# The one sorted section (section 5): similar panes of switches and lists with no natural sequence.
+[[section]]
+name = "Apps and system"
+sorted = true
+panes = ["notifications", "default-apps", "apps", "startup", "printers", "accessibility", "about", "updates", "focus"]  # BL3717: Focus, coordinator decision (next to notifications; the section sorts itself)

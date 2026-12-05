@@ -1,0 +1,69 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN" "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<policyconfig>
+  <vendor>Sankasi OS</vendor>
+  <vendor_url>https://github.com/Sankasi/sankasi-os</vendor_url>
+  <action id="org.sankasi.files.change-owner">
+    <description>Change the owner of a file or folder</description>
+    <message>Authentication is required to change the owner of this item</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+  </action>
+  <action id="org.sankasi.files.change-group">
+    <description>Change the group of a file or folder</description>
+    <message>Authentication is required to change the group of this item</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+  </action>
+  <action id="org.sankasi.files.change-owner-and-group">
+    <description>Change the owner and group of a file or folder</description>
+    <message>Authentication is required to change the owner and group of this item</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+  </action>
+  <action id="org.sankasi.files.change-permissions">
+    <description>Change the permissions of a file or folder owned by someone else</description>
+    <message>Authentication is required to change the permissions of this item</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+  </action>
+  <action id="org.sankasi.files.browse-root">
+    <description>Browse a folder as administrator</description>
+    <message>Authentication is required to browse this folder as administrator</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+  </action>
+  <action id="org.sankasi.files.manage-policy">
+    <description>Change Files policy or wipe managed Files data</description>
+    <message>Authentication is required to change the Files policy or wipe its managed data</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+  </action>
+  <action id="org.sankasi.files.edit-mount-config">
+    <description>Edit the mount configuration</description>
+    <message>Authentication is required to edit the mount configuration</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+  </action>
+</policyconfig>

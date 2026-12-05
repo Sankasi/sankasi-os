@@ -1,0 +1,15 @@
+#!/bin/sh
+# BL3428: runs after the root device is there and before it is mounted: if an update was interrupted, swap the pre-update snapshots back in.
+PREREQ=""
+prereqs() { echo "$PREREQ"; }
+case $1 in prereqs) prereqs; exit 0 ;; esac
+. /scripts/functions
+[ -x /usr/libexec/sankasi/sankasi-update-rollback ] || exit 0
+[ -n "${ROOT}" ] && [ -b "${ROOT}" ] || exit 0
+[ "$(get_fstype "${ROOT}" 2>/dev/null)" = btrfs ] || exit 0
+command -v btrfs >/dev/null 2>&1 || exit 0
+mkdir -p /sankasi-top
+mount -t btrfs -o subvolid=5 "${ROOT}" /sankasi-top 2>/dev/null || exit 0
+/usr/libexec/sankasi/sankasi-update-rollback /sankasi-top
+umount /sankasi-top 2>/dev/null
+exit 0

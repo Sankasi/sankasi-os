@@ -1,0 +1,100 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<protocol name="sankasi_transition_v1">
+  <copyright>
+    Copyright 2026 the Sankasi OS authors. The desktop sheaf's cards move on the compositor's clock: the client declares a transition once, with
+    the start and end pose of every card, and commits again only when it has finished. A client that is busy, stalled or gone
+    never stutters the motion.
+  </copyright>
+
+  <interface name="sankasi_transition_manager_v1" version="1">
+    <description summary="create sheaf transitions">
+      A global of the Sankasi compositor. A client creates one sankasi_transition_v1 per unfurl or gather of a sheaf.
+    </description>
+    <request name="destroy" type="destructor"/>
+    <request name="create_transition">
+      <arg name="id" type="new_id" interface="sankasi_transition_v1"/>
+      <arg name="parent" type="object" interface="wl_surface" summary="the desktop layer surface the cards are subsurfaces of"/>
+      <arg name="direction" type="uint" enum="sankasi_transition_v1.direction"/>
+      <arg name="token" type="string" summary="the motion token of the sheaf phase: sheaf.unfurl or sheaf.gather"/>
+      <arg name="card_count" type="uint" summary="1..=12 (the visible-card cap of desktop-sheaf.md 4.4)"/>
+    </request>
+    <enum name="error">
+      <entry name="bad_token" value="0" summary="the token is not a sheaf phase"/>
+      <entry name="bad_count" value="1" summary="card_count is 0 or above 12"/>
+    </enum>
+  </interface>
+
+  <interface name="sankasi_transition_v1" version="1">
+    <description summary="one running sheaf transition">
+      Declare the cards, then commit the parent surface once. The compositor plays the transition from that commit's
+      presentation time, positions each card's subsurface itself, and sends done after the last card has landed. Input goes
+      to the cards where they are drawn at that instant.
+    </description>
+    <enum name="direction">
+      <entry name="unfurl" value="0"/>
+      <entry name="gather" value="1"/>
+    </enum>
+    <enum name="error">
+      <entry name="not_all_cards" value="0" summary="committed before every card was declared"/>
+      <entry name="bad_card" value="1" summary="index out of range or declared twice"/>
+      <entry name="bad_subsurface" value="2" summary="the surface is not a subsurface of the parent"/>
+    </enum>
+    <request name="destroy" type="destructor">
+      <description summary="end the transition">
+        Before done this cancels it: the cards stay where they are and the client takes over (it commits the state it wants).
+      </description>
+    </request>
+    <request name="set_card">
+      <description summary="declare one card">
+        The subsurface carries the card's buffer (attached by the client with the commit that starts the transition). The
+        poses are in the parent surface's coordinates, in points; the angle is the arc angle, degrees clockwise from up.
+      </description>
+      <arg name="index" type="uint" summary="0 is the top sheet"/>
+      <arg name="surface" type="object" interface="wl_surface"/>
+      <arg name="from_x" type="fixed"/>
+      <arg name="from_y" type="fixed"/>
+      <arg name="from_scale" type="fixed"/>
+      <arg name="to_x" type="fixed"/>
+      <arg name="to_y" type="fixed"/>
+      <arg name="to_scale" type="fixed"/>
+      <arg name="angle" type="fixed"/>
+    </request>
+    <request name="set_tablet">
+      <description summary="declare the gathered-sheaf tablet as a moving element">
+        BL2045. The tablet (the stack icon the cards leave and return to) contracts while the cards travel: scale 1.00 to 0.55
+        and opacity 1.00 to 0.30 on the transition's own curve (desktop-sheaf.md 5.3). It is not a numbered card (the card count
+        is capped at 12), so it is declared on its own: a subsurface whose buffer is the tablet at rest, drawn at (x, y), its centre
+        in the parent surface's points. The client leaves the tablet out of the base picture it commits. Optional; at most once.
+      </description>
+      <arg name="surface" type="object" interface="wl_surface"/>
+      <arg name="x" type="fixed"/>
+      <arg name="y" type="fixed"/>
+    </request>
+    <request name="retarget">
+      <description summary="change where the cards are going">
+        The user changed their mind mid-transition (a gather during an unfurl). The cards continue from the poses they have now,
+        with their velocity, towards the new end poses and the new direction; there is no jump. The client commits once with
+        it; done follows the new run.
+      </description>
+      <arg name="direction" type="uint" enum="direction"/>
+      <arg name="token" type="string"/>
+    </request>
+    <event name="started">
+      <description summary="the compositor is playing">
+        Sent after the commit that starts the run. time is the presentation time (milliseconds, the compositor's clock) the
+        motion's t = 0 was fixed at.
+      </description>
+      <arg name="time" type="uint"/>
+    </event>
+    <event name="done">
+      <description summary="every card has landed">
+        The cards sit at their end poses. The client now commits the resting state and destroys the object.
+      </description>
+    </event>
+    <event name="cancelled">
+      <description summary="the transition was replaced or dropped">
+        Another transition of the same sheaf took over (one sheaf at a time, desktop-sheaf.md 8.3), or the output went away.
+      </description>
+    </event>
+  </interface>
+</protocol>

@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<protocol name="sankasi_a11y_v1">
+  <copyright>
+    Copyright 2026 the Sankasi OS authors. DG15 and DG16: every surface on the screen, an app's window or a shell band, gives the
+    compositor its accessibility tree or says it has none; a desktop surface trusted by the shell broker can inspect
+    the screen as a whole: the window list, the focused window and the main window, the bands, and each one's tree,
+    bounded in depth and breadth separately. The same file is in compositor/protocols and engine/protocols (a test
+    keeps them equal).
+  </copyright>
+
+  <interface name="sankasi_a11y_manager_v1" version="1">
+    <description summary="give the accessibility tree of a surface">
+      A global of the Sankasi compositor, offered to every client. A client asks for one sankasi_surface_a11y_v1 per
+      wl_surface (an xdg_toplevel's surface or a layer surface) and either sends its tree or declares that it has
+      none. A surface that does neither is reported as undeclared.
+    </description>
+    <request name="destroy" type="destructor"/>
+    <request name="get_a11y">
+      <arg name="id" type="new_id" interface="sankasi_surface_a11y_v1"/>
+      <arg name="surface" type="object" interface="wl_surface"/>
+    </request>
+  </interface>
+
+  <interface name="sankasi_surface_a11y_v1" version="1">
+    <description summary="the accessibility tree of one surface">
+      The tree is JSON in the surface's logical pixels, each node {role, name, states, bounds {x, y, w, h},
+      children}, as engine/src/a11y.rs exports it. A later set_tree or declare_none replaces the one before.
+    </description>
+    <request name="destroy" type="destructor">
+      <description summary="stop giving the tree">The surface is undeclared again.</description>
+    </request>
+    <request name="set_tree">
+      <description summary="the surface's current tree">
+        The compositor reads size bytes from the start of fd (a sealed memfd or a file; at most 4 MiB) while it
+        handles the request, and closes it. A tree that is not JSON, or too big, counts as undeclared.
+      </description>
+      <arg name="fd" type="fd"/>
+      <arg name="size" type="uint"/>
+    </request>
+    <request name="declare_none">
+      <description summary="this surface has no accessibility tree">
+        For a surface with nothing to read or act on (a wallpaper, a decoration), or one whose content is exposed
+        elsewhere. The reason is shown to whoever inspects.
+      </description>
+      <arg name="reason" type="string"/>
+    </request>
+  </interface>
+
+  <interface name="sankasi_inspector_v1" version="1">
+    <description summary="inspect the screen's windows, bands and trees">
+      A global offered to the desktop's own surfaces only (the clients the shell broker connected, CG11), as the
+      window list. Never pixels: what an inspection gives is the compositor's model of the screen.
+    </description>
+    <request name="destroy" type="destructor"/>
+    <request name="inspect">
+      <description summary="write a report of the screen into fd">
+        The compositor truncates fd (a memfd or a file the client made), writes one JSON report at its start and
+        sends done with its size. The report has "windows" (every window: id, app_id, title, bounds, parent,
+        children, main, focused, minimized, a11y), "focused_window", "main_window" (the focused window's top-level
+        ancestor), "bands" (each shell band: kind, bounds, composites_alone and why, a11y) and "frame" ({key,
+        change}). Each tree is cut at max_depth levels below its root and at max_breadth children per node, and
+        says separately which bound cut it. change is "first" for this inspector's first report, "changed", or
+        "ambiguous" when nothing on the screen differs from its last report: an action in between had no visible
+        effect, or has not had it yet, and the two cannot be told apart from here.
+      </description>
+      <arg name="fd" type="fd"/>
+      <arg name="max_depth" type="uint" summary="levels kept below each tree's root; 0 keeps the root only"/>
+      <arg name="max_breadth" type="uint" summary="children kept per node; at least 1"/>
+    </request>
+    <event name="done">
+      <arg name="size" type="uint" summary="bytes of the report; 0 when it could not be written"/>
+    </event>
+  </interface>
+</protocol>

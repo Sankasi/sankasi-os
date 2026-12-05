@@ -1,0 +1,23 @@
+[package]
+name = "sankasi-media-player"
+version = "0.1.0"
+edition = "2021"
+description = "Media player for Sankasi OS with hardware-accelerated video decode"
+license = "Apache-2.0"
+
+[lib]
+name = "sankasi_media_player"
+path = "src/lib.rs"
+
+[[bin]]
+name = "sankasi-media-player"
+path = "src/main.rs"
+
+[dependencies]
+log = "0.4"
+serde = { version = "1", features = ["derive"] }
+sankasi-toolkit = { path = "../../crates/sankasi-toolkit" }
+sankasi-ui = { path = "../../crates/sankasi-ui" }
+
+[dev-dependencies]
+tempfile = "3"

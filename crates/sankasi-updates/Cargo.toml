@@ -1,0 +1,17 @@
+[package]
+name = "sankasi-updates"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "What apt says is upgradable, grouped and sized, with changelogs and the restart flag: shared by the Store's Updates tab and the background update checker"
+
+[dependencies]
+sankasi-env = { path = "../sankasi-env" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tempfile = "3"
+zbus = { version = "4", default-features = false, features = ["tokio"] }
+tokio = { version = "1", features = ["rt", "time"] }
+
+[dev-dependencies]
+flate2 = "1"

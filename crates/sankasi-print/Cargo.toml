@@ -1,0 +1,8 @@
+[package]
+name = "sankasi-print"
+version = "0.1.0"
+license = "Apache-2.0"
+edition = "2021"
+description = "Printing for Sankasi OS: an IPP client for CUPS, the print dialog's model and the print queue's model (BL2471, BL2472, BL2474)"
+
+[dependencies]

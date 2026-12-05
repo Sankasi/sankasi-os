@@ -1,0 +1,114 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 800" width="1200" height="800">
+  <defs>
+    <style>
+      .bg { fill: #090B0F; }
+      .window { fill: #15181D; }
+      .titlebar { fill: #191D23; }
+      .sidebar { fill: #101318; }
+      .surface { fill: #15181D; }
+      .border { stroke: #292E36; stroke-width: 1; fill: none; }
+      .divider { stroke: #303640; stroke-width: 1; }
+      .text-primary { fill: #F4F6F9; font-family: sans-serif; }
+      .text-secondary { fill: #AAB2BF; font-family: sans-serif; }
+      .text-muted { fill: #929CA8; font-family: sans-serif; }
+      .accent { fill: #3569BD; }
+      .hover { fill: #252A32; }
+      .selected { fill: #273A56; }
+      .coral { fill: #FF7479; }
+      .amber { fill: #E7B55E; }
+      .teal { fill: #55C698; }
+      .toggle-on { fill: #3569BD; }
+      .toggle-off { fill: #303640; }
+      .toggle-knob { fill: #FFFFFF; }
+      .icon-stroke { stroke: #AAB2BF; stroke-width: 2; fill: none; }
+    </style>
+  </defs>
+  <rect class="bg" width="1200" height="800"/>
+  <rect class="window" x="40" y="40" width="1120" height="720" rx="8"/>
+  <rect class="border" x="40" y="40" width="1120" height="720" rx="8"/>
+  <rect class="titlebar" x="40" y="40" width="1120" height="28" rx="8"/>
+  <rect class="titlebar" x="40" y="60" width="1120" height="8"/>
+  <circle class="teal" cx="1118" cy="54" r="6"/>
+  <circle class="amber" cx="1104" cy="54" r="6"/>
+  <circle class="coral" cx="1090" cy="54" r="6"/>
+  <!-- Sidebar -->
+  <rect class="sidebar" x="40" y="68" width="220" height="692"/>
+  <line class="border" x1="260" y1="68" x2="260" y2="760"/>
+  <text class="text-muted" x="56" y="96" font-size="11" font-weight="600">SETTINGS</text>
+  <text class="text-secondary" x="64" y="120" font-size="13">Display</text>
+  <text class="text-secondary" x="64" y="144" font-size="13">Network</text>
+  <text class="text-secondary" x="64" y="168" font-size="13">Sound</text>
+  <text class="text-secondary" x="64" y="192" font-size="13">Power</text>
+  <text class="text-secondary" x="64" y="216" font-size="13">Users</text>
+  <text class="text-secondary" x="64" y="240" font-size="13">Wallpaper</text>
+  <text class="text-secondary" x="64" y="264" font-size="13">Keyboard</text>
+  <text class="text-secondary" x="64" y="288" font-size="13">Appearance</text>
+  <text class="text-secondary" x="64" y="312" font-size="13">Default Apps</text>
+  <text class="text-secondary" x="64" y="336" font-size="13">Apps</text>
+  <rect class="selected" x="48" y="344" width="204" height="30" rx="4"/>
+  <text class="text-primary" x="64" y="364" font-size="13" font-weight="600">Accessibility</text>
+  <text class="text-secondary" x="64" y="388" font-size="13">About</text>
+  <!-- Main content -->
+  <text class="text-primary" x="290" y="108" font-size="20" font-weight="600">Accessibility</text>
+  <text class="text-secondary" x="290" y="132" font-size="13">Make Sankasi OS easier to see, hear, and interact with.</text>
+  <!-- Seeing section -->
+  <line class="divider" x1="290" y1="152" x2="1130" y2="152"/>
+  <text class="text-muted" x="290" y="176" font-size="11" font-weight="600">SEEING</text>
+  <!-- Screen Reader row -->
+  <rect class="surface" x="290" y="188" width="840" height="52" rx="6"/>
+  <rect class="border" x="290" y="188" width="840" height="52" rx="6"/>
+  <g transform="translate(316, 214)">
+    <circle class="icon-stroke" cx="0" cy="0" r="10"/>
+    <path class="icon-stroke" d="M-4,-4 L4,4 M4,-4 L-4,4" stroke-linecap="round"/>
+  </g>
+  <text class="text-primary" x="340" y="210" font-size="14">Screen Reader</text>
+  <text class="text-secondary" x="340" y="228" font-size="12">Read aloud on-screen text and controls</text>
+  <rect class="toggle-off" x="1070" y="202" width="44" height="24" rx="12"/>
+  <circle class="toggle-knob" cx="1082" cy="214" r="9"/>
+  <!-- Large Text row -->
+  <rect class="surface" x="290" y="248" width="840" height="52" rx="6"/>
+  <rect class="border" x="290" y="248" width="840" height="52" rx="6"/>
+  <text class="icon-stroke" x="306" y="280" font-size="18" font-weight="700" fill="#AAB2BF">Aa</text>
+  <text class="text-primary" x="340" y="270" font-size="14">Large Text</text>
+  <text class="text-secondary" x="340" y="288" font-size="12">Increase system font size across all apps</text>
+  <rect class="toggle-on" x="1070" y="262" width="44" height="24" rx="12"/>
+  <circle class="toggle-knob" cx="1102" cy="274" r="9"/>
+  <!-- High Contrast row -->
+  <rect class="surface" x="290" y="308" width="840" height="52" rx="6"/>
+  <rect class="border" x="290" y="308" width="840" height="52" rx="6"/>
+  <g transform="translate(316, 334)">
+    <circle cx="0" cy="0" r="10" fill="none" stroke="#AAB2BF" stroke-width="2"/>
+    <path d="M0,-10 A10,10 0 0,1 0,10 Z" fill="#AAB2BF"/>
+  </g>
+  <text class="text-primary" x="340" y="330" font-size="14">High Contrast</text>
+  <text class="text-secondary" x="340" y="348" font-size="12">Increase contrast between foreground and background</text>
+  <rect class="toggle-off" x="1070" y="322" width="44" height="24" rx="12"/>
+  <circle class="toggle-knob" cx="1082" cy="334" r="9"/>
+  <!-- Hearing &amp; Motion section -->
+  <line class="divider" x1="290" y1="380" x2="1130" y2="380"/>
+  <text class="text-muted" x="290" y="404" font-size="11" font-weight="600">HEARING &amp; MOTION</text>
+  <!-- Visual Alerts row -->
+  <rect class="surface" x="290" y="416" width="840" height="52" rx="6"/>
+  <rect class="border" x="290" y="416" width="840" height="52" rx="6"/>
+  <g transform="translate(316, 442)">
+    <path class="icon-stroke" d="M-8,-6 L-8,6 L8,6 L8,-6 L2,-6 L0,-10 L-2,-6 Z" stroke-linejoin="round"/>
+    <line class="icon-stroke" x1="-4" y1="0" x2="4" y2="0"/>
+    <line class="icon-stroke" x1="0" y1="-3" x2="0" y2="3"/>
+  </g>
+  <text class="text-primary" x="340" y="438" font-size="14">Visual Alerts</text>
+  <text class="text-secondary" x="340" y="456" font-size="12">Flash the screen when a notification sound plays</text>
+  <rect class="toggle-off" x="1070" y="430" width="44" height="24" rx="12"/>
+  <circle class="toggle-knob" cx="1082" cy="442" r="9"/>
+  <!-- Reduce Motion row -->
+  <rect class="surface" x="290" y="476" width="840" height="52" rx="6"/>
+  <rect class="border" x="290" y="476" width="840" height="52" rx="6"/>
+  <g transform="translate(316, 502)">
+    <path class="icon-stroke" d="M-10,0 Q-5,-8 0,0 Q5,8 10,0" stroke-linecap="round"/>
+    <line x1="-12" y1="-10" x2="12" y2="10" stroke="#FF7479" stroke-width="2.5" stroke-linecap="round"/>
+  </g>
+  <text class="text-primary" x="340" y="498" font-size="14">Reduce Motion</text>
+  <text class="text-secondary" x="340" y="516" font-size="12">Minimise animations and transitions</text>
+  <rect class="toggle-on" x="1070" y="490" width="44" height="24" rx="12"/>
+  <circle class="toggle-knob" cx="1102" cy="502" r="9"/>
+</svg>

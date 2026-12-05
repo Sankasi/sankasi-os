@@ -1,0 +1,26 @@
+[package]
+name = "sankasi-calendar-app"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "Sankasi OS calendar app with month/week/day views (BL2883)"
+
+[dependencies]
+sankasi-calendar = { path = "../../crates/sankasi-calendar" }
+sankasi-toolkit = { path = "../../crates/sankasi-toolkit" }
+sankasi-ui = { path = "../../crates/sankasi-ui" }
+chrono = { version = "0.4", default-features = false, features = ["clock", "std", "serde"] }
+serde_json = "1"
+log = "0.4"
+sankasi-appui = { path = "../../crates/sankasi-appui" }
+sankasi-appmenu = { path = "../../crates/sankasi-appmenu" }
+sankasi-a11y = { path = "../../crates/sankasi-a11y" }
+zbus = { version = "4", default-features = false, features = ["tokio"] }
+env_logger = "0.11"
+
+[dev-dependencies]
+tempfile = "3"
+
+[[bin]]
+name = "sankasi-calendar"
+path = "src/main.rs"

@@ -1,0 +1,34 @@
+{
+  "schema": 1,
+  "id": "whitesur-dark",
+  "name": "WhiteSur Dark",
+  "variant": "dark",
+  "source": "Converted from vinceliuice/WhiteSur-gtk-theme (MIT licence)",
+  "colours": {
+    "accent": "#0860F2",
+    "surface": "#242424",
+    "surfaceAlt": "#1f1f1f",
+    "onSurface": "#dedede",
+    "outline": "#404040",
+    "error": "#ED5F5D",
+    "glassTint": "#2a2a2a",
+    "glassOpacity": 0.92
+  },
+  "radii": {
+    "window": 12,
+    "button": 6,
+    "panel": 14,
+    "dialog": 16
+  },
+  "motion": {
+    "durationMs": 200,
+    "curve": "ease-out-cubic",
+    "reduceMotion": false
+  },
+  "typography": {
+    "family": "Sankasi Sans",
+    "scale": [12, 14, 16, 20, 24, 32],
+    "lineHeight": 1.4,
+    "bodySize": 13.0
+  }
+}

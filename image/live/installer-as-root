@@ -1,0 +1,14 @@
+#!/bin/sh
+# Sankasi OS live image (BL4318): runs the installer as root. Started by sankasi-installer-session (as _greetd, through sudo -n: the one rule in
+# /etc/sudoers.d/sankasi-installer), because the compositor itself must not run as root (OR12) but a disk installer must. Needs WAYLAND_DISPLAY
+# and XDG_RUNTIME_DIR of the compositor (kept by the sudoers rule).
+PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+export PATH
+msg="sankasi-installer-session: installer started (uid $(id -u))"
+echo "$msg" >&2
+echo "$msg" > /dev/console 2>/dev/null || true
+[ -w /dev/ttyS0 ] && echo "$msg" > /dev/ttyS0 2>/dev/null || true
+logger -t sankasi-installer-session "$msg" 2>/dev/null || true
+# BL4327: a machine with /etc/sankasi/installer-stats logs the installer's loop statistics (passes, events and redraws per 2 s) to the journal
+[ -e /etc/sankasi/installer-stats ] && export SANKASI_INSTALLER_STATS=1
+exec /usr/bin/sankasi-installer

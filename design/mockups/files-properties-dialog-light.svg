@@ -1,0 +1,89 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1920 1080" width="1920" height="1080">
+  <defs>
+    <style>
+      .bg { fill: #F4F6F9; }
+      .surface { fill: #FFFFFF; }
+      .titlebar-top { fill: #F0F2F5; }
+      .titlebar-bottom { fill: #E8EBF0; }
+      .border { stroke: #D0D5DD; stroke-width: 1; fill: none; }
+      .text-primary { fill: #1A1D23; font-family: Inter, sans-serif; }
+      .text-secondary { fill: #6B7280; font-family: Inter, sans-serif; }
+      .text-muted { fill: #9CA3AF; font-family: Inter, sans-serif; }
+      .accent { fill: #3569BD; }
+      .card-bg { fill: #F8F9FB; }
+      .icon-bg { fill: #E8EBF0; }
+      .ctl-close { fill: #FF7479; }
+      .ctl-max { fill: #E7B55E; }
+      .ctl-min { fill: #55C698; }
+      .divider { stroke: #D0D5DD; stroke-width: 1; }
+      .btn-text { fill: #FFFFFF; font-family: Inter, sans-serif; }
+      .tab-active { fill: #E0EAFF; }
+      .tab-inactive { fill: transparent; }
+    </style>
+  </defs>
+  <!-- Desktop background -->
+  <rect class="bg" width="1920" height="1080"/>
+  <!-- Dialog shadow -->
+  <rect x="508" y="218" width="904" height="644" rx="10" fill="#000" opacity="0.08"/>
+  <!-- Dialog body -->
+  <rect class="surface" x="510" y="210" width="900" height="640" rx="8"/>
+  <rect class="border" x="510" y="210" width="900" height="640" rx="8"/>
+  <!-- Title bar -->
+  <rect class="titlebar-top" x="510" y="210" width="900" height="20" rx="8"/>
+  <rect class="titlebar-top" x="510" y="222" width="900" height="8"/>
+  <rect class="titlebar-bottom" x="510" y="230" width="900" height="16"/>
+  <line class="divider" x1="510" y1="246" x2="1410" y2="246"/>
+  <!-- Traffic lights -->
+  <circle class="ctl-close" cx="532" cy="228" r="6"/>
+  <circle class="ctl-max" cx="552" cy="228" r="6"/>
+  <circle class="ctl-min" cx="572" cy="228" r="6"/>
+  <!-- Title -->
+  <text class="text-primary" x="960" y="234" font-size="13" font-weight="500" text-anchor="middle">Properties — project-assets.zip</text>
+  <!-- Tabs -->
+  <rect class="tab-active" x="530" y="260" width="100" height="32" rx="4"/>
+  <text class="text-primary" x="580" y="281" font-size="13" font-weight="500" text-anchor="middle">General</text>
+  <rect class="tab-inactive" x="640" y="260" width="100" height="32" rx="4"/>
+  <text class="text-secondary" x="690" y="281" font-size="13" text-anchor="middle">Permissions</text>
+  <rect class="tab-inactive" x="750" y="260" width="80" height="32" rx="4"/>
+  <text class="text-secondary" x="790" y="281" font-size="13" text-anchor="middle">Open With</text>
+  <line class="divider" x1="530" y1="296" x2="1390" y2="296"/>
+  <!-- Icon + name header -->
+  <rect class="icon-bg" x="560" y="316" width="64" height="64" rx="12"/>
+  <text x="592" y="358" text-anchor="middle" font-size="32" fill="#6B7280" font-family="Inter, sans-serif">📦</text>
+  <text class="text-primary" x="644" y="340" font-size="18" font-weight="600">project-assets.zip</text>
+  <text class="text-muted" x="644" y="362" font-size="13">ZIP Archive · /home/jane/Documents/</text>
+  <!-- Properties grid -->
+  <line class="divider" x1="560" y1="400" x2="1360" y2="400"/>
+  <!-- Row: Type -->
+  <text class="text-muted" x="560" y="430" font-size="12" font-weight="600">TYPE</text>
+  <text class="text-secondary" x="720" y="430" font-size="13">ZIP archive (application/zip)</text>
+  <!-- Row: Size -->
+  <text class="text-muted" x="560" y="458" font-size="12" font-weight="600">SIZE</text>
+  <text class="text-secondary" x="720" y="458" font-size="13">680 MB (712,841,216 bytes)</text>
+  <!-- Row: Location -->
+  <text class="text-muted" x="560" y="486" font-size="12" font-weight="600">LOCATION</text>
+  <text class="text-secondary" x="720" y="486" font-size="13">/home/jane/Documents/</text>
+  <!-- Row: Created -->
+  <text class="text-muted" x="560" y="514" font-size="12" font-weight="600">CREATED</text>
+  <text class="text-secondary" x="720" y="514" font-size="13">Monday, November 24, 2026 at 09:14 AM</text>
+  <!-- Row: Modified -->
+  <text class="text-muted" x="560" y="542" font-size="12" font-weight="600">MODIFIED</text>
+  <text class="text-secondary" x="720" y="542" font-size="13">Today at 06:42 AM</text>
+  <!-- Row: Accessed -->
+  <text class="text-muted" x="560" y="570" font-size="12" font-weight="600">ACCESSED</text>
+  <text class="text-secondary" x="720" y="570" font-size="13">Today at 06:42 AM</text>
+  <!-- Row: Contents -->
+  <text class="text-muted" x="560" y="598" font-size="12" font-weight="600">CONTENTS</text>
+  <text class="text-secondary" x="720" y="598" font-size="13">1,203 items in 48 folders</text>
+  <!-- Divider before permissions summary -->
+  <line class="divider" x1="560" y1="620" x2="1360" y2="620"/>
+  <!-- Owner info -->
+  <text class="text-muted" x="560" y="648" font-size="12" font-weight="600">OWNER</text>
+  <text class="text-secondary" x="720" y="648" font-size="13">jane (UID 1000)</text>
+  <text class="text-muted" x="560" y="676" font-size="12" font-weight="600">PERMISSIONS</text>
+  <text class="text-secondary" x="720" y="676" font-size="13">Read &amp; Write (rw-r--r--, 644)</text>
+  <!-- Buttons -->
+  <rect fill="#E8EBF0" x="1240" y="790" width="100" height="36" rx="6"/>
+  <text class="text-secondary" x="1290" y="814" font-size="13" text-anchor="middle">Close</text>
+</svg>

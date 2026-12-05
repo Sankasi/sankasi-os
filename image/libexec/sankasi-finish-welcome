@@ -1,0 +1,44 @@
+#!/usr/bin/python3 -I
+"""Commit first-login setup. The fixed system service authorizes this argument-free operation."""
+import os
+from pathlib import Path
+import sys
+import tempfile
+
+STATE = Path('/var/lib/sankasi')
+
+
+def finish(state):
+    pending = state / 'welcome-done'
+    completed = state / 'welcome-completed'
+    if not pending.exists() and not completed.exists():
+        raise RuntimeError('this installation has no pending Welcome setup')
+    # Publish completion durably before removing pending. A crash at any later point
+    # cannot cause another wizard, including for a new account without a user marker.
+    fd, name = tempfile.mkstemp(prefix='.welcome-', dir=state)
+    try:
+        with os.fdopen(fd, 'wb') as stream:
+            os.fchmod(stream.fileno(), 0o644)
+            stream.write(b'done\n')
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(name, completed)
+        directory = os.open(state, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(directory)
+            pending.unlink(missing_ok=True)
+            (state / 'installer-handoff.json').unlink(missing_ok=True)
+            os.fsync(directory)
+        finally:
+            os.close(directory)
+    finally:
+        Path(name).unlink(missing_ok=True)
+
+
+if __name__ == '__main__':
+    if len(sys.argv) != 1 or os.geteuid() != 0:
+        sys.exit('run the argument-free helper through sankasi-finish-welcome.service')
+    try:
+        finish(STATE)
+    except (OSError, RuntimeError) as error:
+        sys.exit(str(error))

@@ -1,0 +1,7 @@
+#%PAM-1.0
+# PAM service for Sankasi OS smart-card unlock (BL1216, docs/design/lock-smartcard.md).
+# The lock screen checks the card's PIN through this service: pam_pkcs11 logs in to the card (C_Login) and maps its certificate to the
+# user. Which certificates this device accepts is /etc/sankasi/smartcard-enrolled (one SHA-256 fingerprint per line).
+auth       required     pam_pkcs11.so
+account    include      common-account
+session    include      common-session

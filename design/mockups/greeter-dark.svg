@@ -1,0 +1,78 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1920 1080" width="1920" height="1080">
+  <defs>
+    <style>
+      .text-primary { fill: #F4F6F9; font-family: Inter, sans-serif; }
+      .text-secondary { fill: #AAB2BF; font-family: Inter, sans-serif; }
+      .text-muted { fill: #929CA8; font-family: Inter, sans-serif; }
+      .accent { fill: #3569BD; }
+      .surface { fill: #15181D; }
+      .border { stroke: #292E36; stroke-width: 1; fill: none; }
+      .btn-text { fill: #FFFFFF; font-family: Inter, sans-serif; }
+      .wordmark { fill: #F4F6F9; font-family: Inter, sans-serif; font-weight: 300; letter-spacing: 8px; }
+      .panel-bg { fill: #181A20; opacity: 0.88; }
+      .panel-border { stroke: #5A5A64; stroke-width: 1; fill: none; }
+      .input-bg { fill: #21262E; }
+      .avatar-ring { stroke: #3569BD; stroke-width: 2; fill: none; opacity: 0.5; }
+      .avatar-fill { fill: #273A56; }
+      .topbar-bg { fill: #090B0F; opacity: 0.7; }
+      .bottombar-bg { fill: #090B0F; opacity: 0.6; }
+      .divider { stroke: #303640; stroke-width: 1; }
+      .session-select { fill: #252A32; }
+    </style>
+    <radialGradient id="bgGrad" cx="50%" cy="40%" r="70%">
+      <stop offset="0%" stop-color="#191D23"/>
+      <stop offset="100%" stop-color="#090B0F"/>
+    </radialGradient>
+  </defs>
+  <!-- Darkened wallpaper background -->
+  <rect width="1920" height="1080" fill="url(#bgGrad)"/>
+  <rect width="1920" height="1080" fill="#090B0F" opacity="0.5"/>
+
+  <!-- Top bar (matching titlebar language) -->
+  <rect class="topbar-bg" x="0" y="0" width="1920" height="28"/>
+  <text class="text-muted" x="24" y="19" font-size="12" font-family="Inter, sans-serif">Tue 24 Nov  09:42</text>
+  <text class="text-muted" x="1820" y="19" font-size="12" font-family="Inter, sans-serif">Wi-Fi  ●  78%</text>
+
+  <!-- Wordmark -->
+  <text class="wordmark" x="960" y="320" font-size="42" text-anchor="middle">SANKASI</text>
+
+  <!-- Login panel (frosted glass style matching switcher/titlebar) -->
+  <rect class="panel-bg" x="660" y="360" width="600" height="380" rx="12"/>
+  <rect class="panel-border" x="660" y="360" width="600" height="380" rx="12"/>
+
+  <!-- Avatar with accent ring -->
+  <circle class="avatar-fill" cx="960" cy="420" r="36"/>
+  <circle class="avatar-ring" cx="960" cy="420" r="38"/>
+  <text class="text-primary" x="960" y="428" font-size="22" text-anchor="middle" font-weight="600">RE</text>
+
+  <!-- Username -->
+  <text class="text-primary" x="960" y="484" font-size="18" text-anchor="middle" font-weight="500">Robin Example</text>
+
+  <!-- Password field -->
+  <rect class="input-bg" x="740" y="510" width="440" height="42" rx="6"/>
+  <rect class="border" x="740" y="510" width="440" height="42" rx="6"/>
+  <text class="text-muted" x="756" y="537" font-size="14">Password</text>
+  <!-- Eye icon hint -->
+  <text class="text-muted" x="1156" y="537" font-size="14">👁</text>
+
+  <!-- Login button -->
+  <rect class="accent" x="840" y="572" width="240" height="40" rx="6"/>
+  <text class="btn-text" x="960" y="598" font-size="14" text-anchor="middle" font-weight="500">Log In</text>
+
+  <!-- Session selector -->
+  <rect class="session-select" x="860" y="632" width="200" height="30" rx="4"/>
+  <rect class="border" x="860" y="632" width="200" height="30" rx="4"/>
+  <text class="text-secondary" x="960" y="652" font-size="12" text-anchor="middle">Sankasi OS  ▾</text>
+
+  <!-- Divider above bottom section -->
+  <line class="divider" x1="700" y1="680" x2="1220" y2="680"/>
+
+  <!-- Other users link -->
+  <text class="text-muted" x="960" y="710" font-size="12" text-anchor="middle">Other user…</text>
+
+  <!-- Bottom bar -->
+  <rect class="bottombar-bg" x="0" y="1040" width="1920" height="40"/>
+  <text class="text-muted" x="24" y="1065" font-size="12" font-family="Inter, sans-serif">♿  Accessibility</text>
+  <text class="text-muted" x="1880" y="1065" font-size="12" font-family="Inter, sans-serif" text-anchor="end">⏻</text>
+</svg>

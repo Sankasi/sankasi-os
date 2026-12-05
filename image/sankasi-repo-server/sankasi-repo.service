@@ -1,0 +1,12 @@
+[Unit]
+Description=Sankasi OS local apt repository (HTTP)
+After=network.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 -m http.server 8080 --directory /srv/sankasi/apt --bind 0.0.0.0
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=default.target

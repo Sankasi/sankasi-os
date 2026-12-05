@@ -1,0 +1,90 @@
+//! BL1626: the colour Settings tiles (docs/design/settings-icons.md): `settings-<icon_name>.svg`, a 20 px logical rounded
+//! gradient tile with a white glyph, theme-invariant. Loaded from the installed `/usr/share/sankasi/icons/settings`
+//! (the deb ships design/icons/settings there), `SANKASI_SETTINGS_ICON_DIR`, or the source tree when run from it.
+
+use sankasi_toolkit::icons::IconBitmap;
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::{Mutex, OnceLock};
+
+/// The tile's logical size.
+pub(crate) const TILE_PX: u32 = 20;
+
+fn dirs() -> Vec<PathBuf> {
+    let mut v = Vec::new();
+    if let Ok(d) = std::env::var("SANKASI_SETTINGS_ICON_DIR") { v.push(PathBuf::from(d)); }
+    v.push(PathBuf::from("/usr/share/sankasi/icons/settings"));
+    v.push(PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../design/icons/settings")));
+    v
+}
+
+/// The tile SVG for icon `name`, None when no directory has the file.
+pub(crate) fn path_of(name: &str) -> Option<PathBuf> {
+    dirs().into_iter().map(|d| d.join(format!("settings-{name}.svg"))).find(|p| p.is_file())
+}
+
+/// The tile for `name` rasterised for a buffer at `scale` (physical px = 20 * scale); None when the file is missing.
+pub(crate) fn render(name: &str, scale: u32) -> Option<IconBitmap> {
+    static C: OnceLock<Mutex<HashMap<(String, u32), Option<IconBitmap>>>> = OnceLock::new();
+    let scale = scale.max(1);
+    let cache = C.get_or_init(|| Mutex::new(HashMap::new()));
+    let key = (name.to_string(), scale);
+    if let Some(hit) = cache.lock().ok()?.get(&key) { return hit.clone(); }
+    let bmp = path_of(name).and_then(|p| sankasi_toolkit::icon_theme::render_file_scaled(&p, TILE_PX, scale, [0, 0, 0]));
+    cache.lock().ok()?.insert(key, bmp.clone());
+    bmp
+}
+
+/// Draw the tile at logical `(x, y)`; false when the file is missing (the caller draws the placeholder square).
+pub(crate) fn draw(buf: &mut sankasi_toolkit::render::Renderer, name: &str, x: i32, y: i32) -> bool {
+    let scale = buf.scale_f().ceil().max(1.0) as u32;
+    match render(name, scale) {
+        Some(bmp) => { sankasi_toolkit::icons::blit_icon(buf, &bmp, x, y); true }
+        None => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// BL4250: every sidebar panel icon renders non-placeholder pixels.
+    /// A tile that fails to load produces a solid-colour placeholder square;
+    /// this test verifies each declared icon name resolves to an SVG with
+    /// actual glyph content (at least 20 % non-background pixels).
+    #[test]
+    fn bl4250_sidebar_icons_render_non_placeholder_pixels() {
+        // BL4268: icon names must match Panel::icon_name() in panels/mod.rs.
+        // font→palette, scanner→printer, share→wifi, lock→shield, drive-harddisk→storage.
+        let icons: &[&str] = &[
+            "desktop", "ethernet", "bluetooth", "volume-high", "battery-full",
+            "user", "image", "keyboard", "palette", "palette", "mouse", "clock",
+            "bell", "shield", "settings", "shopping-bag", "play", "printer",
+            "printer", "globe", "accessibility", "info", "refresh", "wifi",
+            "shield", "moon", "storage", "biometrics",
+        ];
+        let mut missing = Vec::new();
+        let mut placeholder = Vec::new();
+        for name in icons {
+            let bmp = match render(name, 1) {
+                Some(b) => b,
+                None => { missing.push(*name); continue; }
+            };
+            // IconBitmap.pixels is RGBA (4 bytes per pixel). Count pixels
+            // whose alpha channel is non-zero (visible glyph content).
+            let total = (bmp.width * bmp.height) as usize;
+            if total == 0 { placeholder.push(*name); continue; }
+            let visible = bmp.pixels.chunks(4)
+                .filter(|px| px.len() == 4 && px[3] > 0)
+                .count();
+            // Require at least 20 % of pixels to have non-zero alpha.
+            if visible * 5 < total {
+                placeholder.push(*name);
+            }
+        }
+        assert!(missing.is_empty(),
+            "BL4250: sidebar icons missing SVG files: {:?}", missing);
+        assert!(placeholder.is_empty(),
+            "BL4250: sidebar icons render as placeholder (< 20% glyph pixels): {:?}", placeholder);
+    }
+}

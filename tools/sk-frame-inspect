@@ -1,0 +1,122 @@
+#!/usr/bin/env python3
+"""BL1635: the frame inspector of docs/design/fluid.md section 18.
+
+Reads the compositor's telemetry ring (the "telemetry" key of the inspect report) and prints the last N frames as a stacked
+timeline: client work, server composition, presentation, and every miss with the client it is attributed to.
+
+  sk-frame-inspect [-n N] [--json] [--export trace.json] [--file report.json | --socket PATH]
+
+The report comes from --file, from --socket (default $XDG_RUNTIME_DIR/sankasi/compositor.sock, which exists when
+/etc/sankasi/test-input does) or from standard input. --json prints the frames as JSON; --export writes a Chrome trace file
+(load it in chrome://tracing or Perfetto).
+"""
+import argparse
+import json
+import os
+import socket
+import sys
+
+STAGES = ("client_work", "server_composition", "presentation")
+
+
+def read_report(args):
+    if args.file:
+        with open(args.file, "rb") as f:
+            return json.loads(f.read())
+    if args.socket is not None:
+        path = args.socket or os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/run/user/1000"), "sankasi", "compositor.sock")
+        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        s.connect(path)
+        data = b""
+        while True:
+            chunk = s.recv(1 << 16)
+            if not chunk:
+                break
+            data += chunk
+        return json.loads(data)
+    return json.loads(sys.stdin.read())
+
+
+def events_of(report):
+    t = report.get("telemetry", report)
+    return t.get("events", []) if isinstance(t, dict) else list(t)
+
+
+def frames_of(events, last):
+    """The last `last` frames: each FramePresented with its stages and the misses of the same seq."""
+    misses = {}
+    for e in events:
+        if e.get("type") == "FrameMissed":
+            misses.setdefault(e["seq"], []).append(e)
+    frames = []
+    for e in events:
+        if e.get("type") != "FramePresented":
+            continue
+        stages = [
+            {"stage": "client_work", "start_ms": e["start_ms"], "ms": e["client_ms"]},
+            {"stage": "server_composition", "start_ms": e["start_ms"], "ms": e["server_ms"]},
+            {"stage": "presentation", "start_ms": e["start_ms"] + e["server_ms"], "ms": e["present_ms"]},
+        ]
+        frames.append(
+            {
+                "seq": e["seq"],
+                "display": e["display"],
+                "start_ms": e["start_ms"],
+                "target_ms": e["target_ms"],
+                "actual_ms": e["actual_ms"],
+                "latency_ms": e["latency_ms"],
+                "stages": stages,
+                "misses": [
+                    {k: m[k] for k in ("client", "stage", "deadline_ms", "actual_ms", "cause")} for m in misses.get(e["seq"], [])
+                ],
+            }
+        )
+    return frames[-last:] if last > 0 else frames
+
+
+def text_timeline(frames):
+    out = []
+    scale = max([f["latency_ms"] for f in frames] + [1.0])
+    for f in frames:
+        out.append(f"frame {f['seq']} on {f['display']}: target {f['target_ms'] - f['start_ms']:.1f} ms, presented {f['latency_ms']:.1f} ms after its start")
+        for s in f["stages"]:
+            bar = "#" * max(0, round(24 * s["ms"] / scale))
+            out.append(f"  {s['stage']:<19} {s['ms']:7.1f} ms  {bar}")
+        for m in f["misses"]:
+            who = m["client"] if m["client"] else "the compositor"
+            out.append(f"  MISS {m['stage']} attributed to {who}: {m['cause']}")
+    return "\n".join(out)
+
+
+def chrome_trace(frames):
+    ev = []
+    for f in frames:
+        for i, s in enumerate(f["stages"]):
+            ev.append({"name": s["stage"], "cat": "frame", "ph": "X", "ts": s["start_ms"] * 1000.0, "dur": s["ms"] * 1000.0, "pid": 1, "tid": i + 1, "args": {"frame": f["seq"], "display": f["display"]}})
+        for m in f["misses"]:
+            ev.append({"name": "FrameMissed:" + m["stage"], "cat": "miss", "ph": "i", "s": "g", "ts": m["actual_ms"] * 1000.0, "pid": 1, "tid": 1, "args": {"client": m["client"], "cause": m["cause"], "deadline_ms": m["deadline_ms"]}})
+    return {"traceEvents": ev, "displayTimeUnit": "ms"}
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(description="print the last frames of the telemetry ring as a stacked timeline")
+    p.add_argument("-n", type=int, default=20, help="how many of the last frames (default 20)")
+    p.add_argument("--json", action="store_true", help="print the frames as JSON")
+    p.add_argument("--export", metavar="FILE", help="write a Chrome trace file")
+    p.add_argument("--file", help="a saved inspect report")
+    p.add_argument("--socket", nargs="?", const="", help="read the report from the compositor's inspect socket")
+    p.add_argument("--stdin", action="store_true", help="read the report from standard input (the default)")
+    args = p.parse_args(argv)
+    frames = frames_of(events_of(read_report(args)), args.n)
+    if args.export:
+        with open(args.export, "w") as f:
+            json.dump(chrome_trace(frames), f)
+    if args.json:
+        print(json.dumps({"frames": frames}))
+    else:
+        print(text_timeline(frames))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

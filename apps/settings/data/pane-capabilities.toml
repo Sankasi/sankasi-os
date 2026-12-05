@@ -1,0 +1,7 @@
+# Capabilities each built-in pane declares (docs/design/settings-host.md section 9), and what the platform can grant them.
+# A pane that declares more than is grantable still loads: the controls that need the rest are disabled with a reason.
+grantable = ["microphone.read"]
+
+[[pane]]
+id = "sound"
+declares = ["microphone.read"]

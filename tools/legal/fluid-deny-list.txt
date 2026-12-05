@@ -1,0 +1,28 @@
+# BL2065 (docs/design/fluid.md section 25): third-party identifiers that must not appear in the fluid crates, the shell crates or
+# docs/design/fluid.md. One entry per line; '#' starts a comment. A plain entry matches as a whole word; "re:" starts a regular
+# expression. This file is itself excluded from the scan.
+#
+# classes, layers and animations of other platforms' UI frameworks
+NSVisualEffectView
+UIVisualEffectView
+CASpringAnimation
+CABasicAnimation
+CAKeyframeAnimation
+CAMediaTimingFunction
+CATransition
+CALayer
+UIViewPropertyAnimator
+UISpringTimingParameters
+NSAnimationContext
+# material and transition names
+NSVisualEffectMaterial
+UIBlurEffect
+kCATransitionPush
+kCATransitionFade
+kCAMediaTimingFunctionEaseInEaseOut
+# other vendors' material names used as identifiers
+re:\bAcrylicBrush\b
+re:\bMicaBackdrop\b
+re:\bDesktopAcrylicController\b
+# copied timing tables: a comment or string saying a curve or duration was taken from another platform
+re:(?i)\b(copied|transcribed|taken|ported|lifted)\s+(from|off)\s+(apple|macos|ios|windows|android|gnome|kde)\b[^.\n]{0,60}\b(timing|curve|duration|spring)s?\b

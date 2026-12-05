@@ -1,0 +1,15 @@
+# Guest authentication is local and transient; normal logins use Debian's greetd policy.
+auth requisite pam_nologin.so
+auth [success=1 default=ignore] pam_succeed_if.so quiet user != guest
+auth [success=done default=die] pam_exec.so quiet seteuid /usr/libexec/sankasi/guest-account
+account [success=1 default=ignore] pam_succeed_if.so quiet user != guest
+account [success=done default=die] pam_exec.so quiet seteuid /usr/libexec/sankasi/guest-account
+session required pam_exec.so quiet seteuid type=open_session /usr/libexec/sankasi/guest-account
+@include greetd
+# BL3251: the keyring unlocks with the password just typed (the greetd stack above has checked it), the daemon starts in the session, and
+# a password change updates the keyring too. Optional: a keyring that cannot be unlocked never blocks the login (the session then shows the
+# Unlock Keyring prompt, sankasi-keyring-prompt).
+auth optional pam_gnome_keyring.so
+session optional pam_gnome_keyring.so auto_start
+password optional pam_gnome_keyring.so
+session required pam_exec.so quiet seteuid type=close_session /usr/libexec/sankasi/guest-account

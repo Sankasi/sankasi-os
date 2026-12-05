@@ -1,0 +1,22 @@
+//! BL4345: Settings > About shows the owner's logo, 96 px, centred above the identity card.
+use super::*;
+use sankasi_toolkit::render::Renderer;
+use sankasi_toolkit::text::FontCache;
+use sankasi_ui::theme::Theme;
+
+#[test]
+fn bl4345_the_about_pane_shows_the_96_px_logo_centred_above_the_identity_card() {
+    for scale in [1.0f32, 2.0] {
+        let theme = Theme::dark();
+        let mut font = FontCache::new(13.0);
+        let mut buf = Renderer::new_scaled_f(900, 700, scale);
+        buf.clear(theme.bg);
+        panels::draw_about(&mut buf, &theme, &mut font, 40, 40, 700);
+        let (w, _) = buf.size_px();
+        let sat = |x: u32, y: u32| { let p = buf.pixels()[(y * w + x) as usize]; let (r, g, b) = ((p >> 16) & 255, (p >> 8) & 255, p & 255); r.max(g).max(b) - r.min(g).min(b) > 100 };
+        let k = scale;
+        let (x0, x1, y0, y1) = (((390.0) * k) as u32, ((510.0) * k) as u32, (48.0 * k) as u32, (150.0 * k) as u32);
+        let n = (y0..y1).map(|y| (x0..x1).filter(|x| sat(*x, y)).count()).sum::<usize>();
+        assert!(n as f32 > 1500.0 * k * k, "the knot is drawn at the top, centred, at {scale}x: {n} saturated pixels");
+    }
+}

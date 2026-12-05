@@ -1,0 +1,150 @@
+#!/usr/bin/python3
+# sk-press KEY [KEY...]: press a key or chord through uinput on the test machine.
+# Accepts evdev names (KEY_SYSRQ) or X keysym names (Print, Super_L, Alt_L, Tab, d).
+# Chords: sk-press Super_L+d  or  sk-press KEY_LEFTMETA+KEY_D. Re-runs itself with sudo if needed.
+# BL271: --settle N and --hold N override defaults (sudo env_reset strips env vars).
+# BL850: a persistent key daemon makes keys fast. `sk-press --serve` (run once per batch by run-all.sh / run-core.sh, as root
+# through the same sudo rule as every other sk-press call) creates the uinput keyboard ONCE and answers key requests on
+# $SK_KEYD_SOCK (default /tmp/sk-keyd.sock); `sk-press --stop` ends it. While it runs, a plain `sk-press KEY` talks to it
+# WITHOUT sudo, without creating a device and without the --settle/--hold waits (about 0.4 s instead of 4.6 s) and records
+# the time of the key-down in $SK_KEYD_STAMP (/tmp/sk-keyd-last-keydown: epoch milliseconds), also printed with --report-time.
+# Without the daemon it works as before.
+import os, sys, time, socket
+
+SOCK = os.environ.get("SK_KEYD_SOCK", "/tmp/sk-keyd.sock")
+STAMP = os.environ.get("SK_KEYD_STAMP", "/tmp/sk-keyd-last-keydown")
+
+def parse_args(argv):
+    """-> (chord names as 'A+B' strings, settle, hold, report_time)"""
+    # BL3803: reduced defaults so standalone sk-press completes in <2 s
+    # (was settle=3 + hold=4 ≈ 7.3 s; now settle=0.5 + hold=0.5 ≈ 1.3 s).
+    # The daemon path (--serve) still uses SK_SETTLE for its one-time device learn.
+    settle = float(os.environ.get("SK_SETTLE", "0.5"))
+    hold = float(os.environ.get("SK_HOLD", "0.5"))
+    args, mods, report = [], [], False
+    i = 1
+    while i < len(argv):
+        a = argv[i]
+        if a == "--settle" and i + 1 < len(argv):
+            settle = float(argv[i + 1]); i += 2
+        elif a == "--hold" and i + 1 < len(argv):
+            hold = float(argv[i + 1]); i += 2
+        elif a.startswith("--settle="):
+            settle = float(a.split("=", 1)[1]); i += 1
+        elif a.startswith("--hold="):
+            hold = float(a.split("=", 1)[1]); i += 1
+        elif a == "--report-time":
+            report = True; i += 1
+        elif a in ("--ctrl", "--alt", "--shift", "--super"):
+            # 26 Nov: ~90 checks call `sk-press --ctrl f`; without this the flag crashed sk-press (KEY_--CTRL) and the
+            # checks' `2>/dev/null || true` hid it, so the chord was never sent. Modifiers apply to the next key.
+            mods.append(a[2:]); i += 1
+        else:
+            args.append("+".join(mods + [a])); mods = []; i += 1
+    return args, settle, hold, report
+
+def via_daemon(chords_names, report):
+    """Send the chords to the running key daemon; True when it took them."""
+    if not os.path.exists(SOCK):
+        return False
+    try:
+        c = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        c.settimeout(10)
+        c.connect(SOCK)
+        c.sendall((" ".join(chords_names) + "\n").encode())
+        reply = c.makefile().readline().strip()
+        c.close()
+    except OSError:
+        return False
+    if not reply.startswith("OK"):
+        sys.stderr.write("sk-press: key daemon answered %r\n" % reply)
+        return False
+    if report:
+        print("SK_KEYDOWN_MS=" + reply.split()[1])
+    return True
+
+if "--stop" not in sys.argv and "--serve" not in sys.argv:   # also as root: checks that call `sudo -n sk-press` use the daemon too
+    _a, _s, _h, _r = parse_args(sys.argv)
+    if _a and via_daemon(_a, _r):
+        sys.exit(0)
+
+if os.geteuid() != 0:
+    os.execvp("sudo", ["sudo", "-n", "/usr/bin/python3", os.path.abspath(__file__)] + sys.argv[1:])
+from evdev import UInput, ecodes as e
+ALIAS = {"xf86audioraisevolume": "KEY_VOLUMEUP", "xf86audiolowervolume": "KEY_VOLUMEDOWN", "xf86audiomute": "KEY_MUTE",
+         "xf86monbrightnessup": "KEY_BRIGHTNESSUP", "xf86monbrightnessdown": "KEY_BRIGHTNESSDOWN",
+         "xf86audioplay": "KEY_PLAYPAUSE", "xf86audionext": "KEY_NEXTSONG", "xf86audioprev": "KEY_PREVIOUSSONG",
+         "print": "KEY_SYSRQ", "super_l": "KEY_LEFTMETA", "super": "KEY_LEFTMETA", "super_r": "KEY_RIGHTMETA",
+         "alt_l": "KEY_LEFTALT", "alt": "KEY_LEFTALT", "alt_r": "KEY_RIGHTALT",
+         "control_l": "KEY_LEFTCTRL", "control": "KEY_LEFTCTRL", "ctrl": "KEY_LEFTCTRL", "ctrl_l": "KEY_LEFTCTRL", "ctrl_r": "KEY_RIGHTCTRL",
+         "shift_l": "KEY_LEFTSHIFT", "shift": "KEY_LEFTSHIFT", "return": "KEY_ENTER", "escape": "KEY_ESC",
+         "tab": "KEY_TAB", "space": "KEY_SPACE", "left": "KEY_LEFT", "right": "KEY_RIGHT", "up": "KEY_UP", "down": "KEY_DOWN"}
+def code(n):
+    if n.upper().startswith("KEY_"): return getattr(e, n.upper())
+    return getattr(e, ALIAS.get(n.lower(), "KEY_" + n.upper()))
+
+def press(ui, chords):
+    """Press the chords; returns the epoch milliseconds of the first key-down."""
+    t_down = None
+    for c in chords:
+        for k in c:
+            if t_down is None: t_down = int(time.time() * 1000)
+            ui.write(e.EV_KEY, k, 1); ui.syn(); time.sleep(0.03)
+        for k in reversed(c): ui.write(e.EV_KEY, k, 0); ui.syn(); time.sleep(0.03)
+        time.sleep(0.3)
+    return t_down
+
+def serve():
+    """The key daemon: one persistent uinput keyboard (every key), answering chord requests on SOCK."""
+    keys = sorted({v for n, v in e.ecodes.items() if n.startswith("KEY_") and isinstance(v, int) and v < 256})
+    ui = UInput({e.EV_KEY: keys}, name="sk-test-kbd")
+    time.sleep(float(os.environ.get("SK_SETTLE", "3")))      # once: the compositor learns the device
+    try: os.unlink(SOCK)
+    except OSError: pass
+    srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    srv.bind(SOCK)
+    uid = int(os.environ.get("SUDO_UID", "0"))
+    os.chown(SOCK, uid, int(os.environ.get("SUDO_GID", "0")))
+    os.chmod(SOCK, 0o600)                                       # only the user who started the batch
+    srv.listen(5)
+    print("sk-press: key daemon ready on " + SOCK, flush=True)
+    while True:
+        conn, _ = srv.accept()
+        try:
+            line = conn.makefile().readline().strip()
+            if line == "STOP":
+                conn.sendall(b"OK 0\n"); conn.close(); break
+            chords = [[code(k) for k in a.split("+")] for a in line.split()]
+            t = press(ui, chords)
+            with open(STAMP, "w") as f: f.write(str(t))
+            os.chmod(STAMP, 0o644)
+            conn.sendall(("OK %d\n" % t).encode())
+        except Exception as ex:
+            try: conn.sendall(("ERR %s\n" % ex).encode())
+            except OSError: pass
+        finally:
+            try: conn.close()
+            except OSError: pass
+    ui.close()
+    try: os.unlink(SOCK)
+    except OSError: pass
+
+if "--serve" in sys.argv:
+    serve(); sys.exit(0)
+if "--stop" in sys.argv:
+    try:
+        c = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM); c.connect(SOCK); c.sendall(b"STOP\n"); c.makefile().readline(); c.close()
+    except OSError:
+        pass
+    sys.exit(0)
+
+# Copy of the test machine /usr/local/bin/sk-press (install: sudo install -m755 tools/pc3/sk-press /usr/local/bin/).
+_args, _settle, _hold, _report = parse_args(sys.argv)
+chords = [[code(k) for k in a.split("+")] for a in _args]
+ui = UInput({e.EV_KEY: sorted({k for c in chords for k in c})}, name="sk-test-kbd")
+time.sleep(_settle)
+_t = press(ui, chords)
+if _report and _t: print("SK_KEYDOWN_MS=" + str(_t))
+with open(STAMP, "w") as _f: _f.write(str(_t or 0))
+os.chmod(STAMP, 0o644)
+time.sleep(_hold); ui.close()

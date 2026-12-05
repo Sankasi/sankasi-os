@@ -1,0 +1,110 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1920 1080" width="1920" height="1080">
+  <defs>
+    <style>
+      .text-primary { fill: #20242B; font-family: sans-serif; }
+      .text-secondary { fill: #596371; font-family: sans-serif; }
+      .text-muted { fill: #737E8B; font-family: sans-serif; }
+      .accent { fill: #2868C7; }
+      .surface { fill: #FFFFFF; }
+      .border { stroke: #DCE1E7; stroke-width: 1; fill: none; }
+      .hover { fill: #E8EDF4; }
+      .topbar { fill: #F6F7F9; }
+      .success { fill: #20805A; }
+      .warning { fill: #A56812; }
+    </style>
+    <filter id="shadow">
+      <feDropShadow dx="0" dy="4" stdDeviation="8" flood-color="#000000" flood-opacity="0.12"/>
+    </filter>
+  </defs>
+  <!-- Desktop background -->
+  <rect width="1920" height="1080" fill="#E9EDF2"/>
+  <!-- Top bar -->
+  <rect class="topbar" x="0" y="0" width="1920" height="28"/>
+  <text class="text-muted" x="24" y="19" font-size="12">Tue 24 Nov  09:42</text>
+  <!-- Notification bell icon (highlighted) -->
+  <circle fill="#E2EBF9" cx="1840" cy="14" r="10"/>
+  <circle fill="#B83C43" cx="1848" cy="8" r="4"/>
+  <text x="1848" y="11" font-size="7" fill="#FFFFFF" text-anchor="middle" font-family="sans-serif">3</text>
+  <!-- Status icons -->
+  <text class="text-muted" x="1780" y="19" font-size="12">Wi-Fi</text>
+  <text class="text-muted" x="1870" y="19" font-size="12">78%</text>
+  <text class="text-muted" x="1900" y="19" font-size="12">⏻</text>
+
+  <!-- Notification Centre panel (full-height right sidebar) -->
+  <rect class="surface" x="1480" y="28" width="440" height="1052" filter="url(#shadow)"/>
+  <rect class="border" x="1480" y="28" width="440" height="1052"/>
+
+  <!-- Header -->
+  <text class="text-primary" x="1504" y="62" font-size="16" font-weight="600">Notification Centre</text>
+  <text class="accent" x="1896" y="62" font-size="12" text-anchor="end">Clear all</text>
+  <line stroke="#DCE1E7" x1="1496" y1="76" x2="1904" y2="76"/>
+
+  <!-- Today section -->
+  <text class="text-muted" x="1504" y="100" font-size="11" font-weight="600">TODAY</text>
+
+  <!-- Notification 1: App update (unread/highlighted) -->
+  <rect class="hover" x="1496" y="110" width="408" height="84" rx="6"/>
+  <rect fill="#2868C7" x="1512" y="124" width="32" height="32" rx="6"/>
+  <text class="text-primary" x="1556" y="140" font-size="13" font-weight="500">Update available</text>
+  <text class="text-secondary" x="1556" y="158" font-size="12">Firefox 133.0 is ready to install</text>
+  <text class="text-muted" x="1556" y="180" font-size="11">2 minutes ago · App Store</text>
+  <!-- Unread dot -->
+  <circle fill="#2868C7" cx="1888" cy="130" r="4"/>
+
+  <!-- Notification 2: Download complete -->
+  <rect x="1496" y="202" width="408" height="84" rx="6" fill="transparent"/>
+  <rect fill="#20805A" x="1512" y="216" width="32" height="32" rx="6"/>
+  <text x="1528" y="237" font-size="16" fill="#FFFFFF" text-anchor="middle" font-family="sans-serif">✓</text>
+  <text class="text-primary" x="1556" y="232" font-size="13" font-weight="500">Download complete</text>
+  <text class="text-secondary" x="1556" y="250" font-size="12">design-spec.pdf saved to Downloads</text>
+  <text class="text-muted" x="1556" y="272" font-size="11">15 minutes ago · Files</text>
+
+  <!-- Notification 3: System update -->
+  <rect x="1496" y="294" width="408" height="84" rx="6" fill="transparent"/>
+  <rect fill="#A56812" x="1512" y="308" width="32" height="32" rx="6"/>
+  <text x="1528" y="329" font-size="16" fill="#FFFFFF" text-anchor="middle" font-family="sans-serif">⚙</text>
+  <text class="text-primary" x="1556" y="324" font-size="13" font-weight="500">System update</text>
+  <text class="text-secondary" x="1556" y="342" font-size="12">Sankasi OS v1.2.2 available — restart required</text>
+  <text class="text-muted" x="1556" y="364" font-size="11">1 hour ago · Settings</text>
+
+  <!-- Yesterday section -->
+  <line stroke="#DCE1E7" x1="1496" y1="394" x2="1904" y2="394"/>
+  <text class="text-muted" x="1504" y="418" font-size="11" font-weight="600">YESTERDAY</text>
+
+  <!-- Older notification 1 -->
+  <rect x="1496" y="428" width="408" height="68" rx="6" fill="transparent"/>
+  <rect fill="#DCE1E7" x="1512" y="440" width="32" height="32" rx="6"/>
+  <text class="text-secondary" x="1556" y="456" font-size="13">Backup completed</text>
+  <text class="text-muted" x="1556" y="476" font-size="11">Yesterday, 14:30 · Files</text>
+
+  <!-- Older notification 2 -->
+  <rect x="1496" y="504" width="408" height="68" rx="6" fill="transparent"/>
+  <rect fill="#DCE1E7" x="1512" y="516" width="32" height="32" rx="6"/>
+  <text class="text-secondary" x="1556" y="532" font-size="13">Printer added: HP LaserJet Pro</text>
+  <text class="text-muted" x="1556" y="552" font-size="11">Yesterday, 10:15 · Settings</text>
+
+  <!-- Older notification 3 -->
+  <rect x="1496" y="580" width="408" height="68" rx="6" fill="transparent"/>
+  <rect fill="#DCE1E7" x="1512" y="592" width="32" height="32" rx="6"/>
+  <text class="text-secondary" x="1556" y="608" font-size="13">Calendar: Team standup in 30 min</text>
+  <text class="text-muted" x="1556" y="628" font-size="11">Yesterday, 08:45 · Calendar</text>
+
+  <!-- This Week section -->
+  <line stroke="#DCE1E7" x1="1496" y1="664" x2="1904" y2="664"/>
+  <text class="text-muted" x="1504" y="688" font-size="11" font-weight="600">THIS WEEK</text>
+
+  <!-- Weekly notification -->
+  <rect x="1496" y="698" width="408" height="68" rx="6" fill="transparent"/>
+  <rect fill="#DCE1E7" x="1512" y="710" width="32" height="32" rx="6"/>
+  <text class="text-secondary" x="1556" y="726" font-size="13">Disk usage warning: /home at 85%</text>
+  <text class="text-muted" x="1556" y="746" font-size="11">Mon, 16:20 · System</text>
+
+  <!-- Bottom controls -->
+  <line stroke="#DCE1E7" x1="1496" y1="1000" x2="1904" y2="1000"/>
+  <text class="text-secondary" x="1504" y="1030" font-size="13">Do Not Disturb</text>
+  <rect fill="#DCE1E7" x="1860" y="1018" width="36" height="20" rx="10"/>
+  <circle fill="#737E8B" cx="1872" cy="1028" r="8"/>
+  <text class="text-muted" x="1840" y="1032" font-size="11" text-anchor="end">Off</text>
+  <text class="accent" x="1700" y="1064" font-size="12" text-anchor="middle">Notification settings</text>
+</svg>

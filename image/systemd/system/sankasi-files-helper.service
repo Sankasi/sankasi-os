@@ -1,0 +1,19 @@
+[Unit]
+Description=Sankasi Files privileged browsing helper (read-only ListDir, polkit gated, exits when idle)
+
+[Service]
+Type=dbus
+BusName=org.sankasi.FilesHelper1
+ExecStart=/usr/bin/sankasi-files-helper
+# read-only view of the system: it lists directories and writes only its own audit log
+ProtectSystem=strict
+ReadWritePaths=/var/log/sankasi
+LogsDirectory=sankasi
+NoNewPrivileges=yes
+ProtectHome=read-only
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX
+CapabilityBoundingSet=CAP_DAC_READ_SEARCH
+AmbientCapabilities=CAP_DAC_READ_SEARCH

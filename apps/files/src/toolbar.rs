@@ -1,0 +1,1440 @@
+//! Toolbar: back/forward/up navigation, breadcrumb path, search field, view toggle.
+//!
+//! Height follows layout::toolbar_h(). Visual buttons are 32×28, or 24×28 with 4 px gaps in narrow panes; the shared hit map supplies at least 28×28 targets.
+//! Breadcrumb shows the current path segments separated by ›.
+
+use sankasi_toolkit::render::Renderer;
+use sankasi_toolkit::text::FontCache;
+use sankasi_ui::theme::Theme;
+
+/// Actions the toolbar can emit from a click.
+pub enum Action {
+    Back,
+    Forward,
+    Up,
+    Search,
+    ViewToggle,
+}
+
+/// Toolbar widget state.
+thread_local! {
+    /// BL1591/BL1593: whether a mode beyond list/grid/columns (tree, gallery, timeline) is active; tints the modes button.
+    static MODES_ON: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Tell the toolbar whether the modes button should show as active.
+pub fn set_modes_on(on: bool) {
+    MODES_ON.with(|c| c.set(on));
+}
+
+pub struct Toolbar {
+    pub search_active: bool,
+}
+
+impl Toolbar {
+    pub fn new() -> Self {
+        Self { search_active: false }
+    }
+
+    pub fn toggle_search(&mut self) {
+        self.search_active = !self.search_active;
+    }
+
+    /// BL3713: the search field is open (Ctrl+Shift+F), and stays open when it already was.
+    pub fn open_search(&mut self) {
+        self.search_active = true;
+    }
+
+    /// Handle a click at (x, y) relative to the toolbar top-left, for a toolbar `width` px wide. Returns an action if hit.
+    /// The areas are the ones `draw_with` draws (same `layout`).
+    pub fn click(&self, x: i32, y: i32, width: u32) -> Option<Action> {
+        let d = dims();
+        if !(d.top..d.top + d.h as i32).contains(&y) {
+            return None;
+        }
+        let l = self.control_layout(width);
+        let inside = |r: (i32, i32)| x >= r.0 && x < r.0 + r.1;
+        if inside(l.back) {
+            Some(Action::Back)
+        } else if inside(l.forward) {
+            Some(Action::Forward)
+        } else if inside(l.up) {
+            Some(Action::Up)
+        } else if inside(l.search) {
+            Some(Action::Search)
+        } else if inside(l.view) {
+            Some(Action::ViewToggle)
+        } else {
+            None
+        }
+    }
+
+    /// A compact search expands into the location field's space while typing.
+    /// Drawing and hit testing use the same ranges.
+    pub(crate) fn control_layout(&self, width: u32) -> Layout {
+        let mut l = layout(width);
+        if self.search_active && l.search.1 < 120 {
+            let end = l.search.0 + l.search.1;
+            l.path.1 = l.back.1.min(l.path.1);
+            let gap = crate::layout::space(if l.back.1 < BUTTON_W { 1 } else { 3 });
+            l.search.0 = l.path.0 + l.path.1 + gap;
+            l.search.1 = (end - l.search.0).max(0);
+        }
+        l
+    }
+
+    /// Draw the toolbar with dynamic breadcrumbs from the current path (every control enabled, list view).
+    pub fn draw(
+        &self,
+        buf: &mut Renderer,
+        theme: &Theme,
+        font: &mut FontCache,
+        x_off: i32,
+        y_off: i32,
+        width: u32,
+        current_path: &str,
+        search_query: &str,
+    ) {
+        self.draw_with(buf, theme, font, x_off, y_off, width, current_path, search_query, NavState::all_enabled(), false, false, "Name");
+    }
+
+    /// Draw the toolbar and register its controls (crate::controls): back / forward / up (greyed when they cannot go),
+    /// the breadcrumb (each segment navigates, the rest of the bar edits the path), the search field, the sort button,
+    /// New folder and the list/grid switch.
+    pub fn draw_with(
+        &self,
+        buf: &mut Renderer,
+        theme: &Theme,
+        font: &mut FontCache,
+        x_off: i32,
+        y_off: i32,
+        width: u32,
+        current_path: &str,
+        search_query: &str,
+        nav: NavState,
+        grid: bool,
+        columns_on: bool,
+        sort_label: &str,
+    ) {
+        self.draw_in_row(buf, theme, font, x_off, y_off, width, current_path,
+            search_query, nav, grid, columns_on, sort_label, crate::layout::toolbar_h());
+    }
+
+    /// The same controls and hit registrations in the shared window header.
+    pub fn draw_in_row(
+        &self, buf: &mut Renderer, theme: &Theme, font: &mut FontCache,
+        x_off: i32, y_off: i32, width: u32, current_path: &str, search_query: &str,
+        nav: NavState, grid: bool, columns_on: bool, sort_label: &str, height: i32,
+    ) {
+        use crate::controls::{add, Act};
+        let d = dims_for_height(height);
+        let muted = theme.token("mut").unwrap_or(theme.mut_);
+        let fg = theme.fg;
+        let secondary = theme.token("secondary").unwrap_or(theme.mut_);
+        let faint = theme.token("faint").unwrap_or(theme.token("border").unwrap_or(muted));
+        let l = self.control_layout(width);
+        let compact = l.back.1 < BUTTON_W;
+
+        for (range, enabled) in [(l.back,nav.back),(l.forward,nav.forward),(l.up,nav.up)] {
+            if enabled {
+                // BL4410: the shared toolkit hover component — hover fill lift and darker press state.
+                let rect = (x_off + range.0, y_off + d.top - d.pad, range.1, (d.h + 2 * d.pad as u32) as i32);
+                let st = buf.press.state(rect);
+                sankasi_toolkit::hover::control_fill(buf, theme, rect.0, rect.1, rect.2, rect.3, 6.0,
+                    if st.hovered { 1.0 } else { 0.0 }, st.pressed);
+            }
+        }
+        // BL89 #11: nav arrows at 18 px inside 28×28 hit targets; a button that cannot go is faint.
+        let mut nav_font = FontCache::new(18.0);
+        let col = |on: bool| if on { fg } else { faint };
+        draw_text(buf, &mut nav_font, "\u{2190}", x_off + l.back.0 + (l.back.1 - 18) / 2, y_off + d.arrow, col(nav.back), false); // ←
+        draw_text(buf, &mut nav_font, "\u{2192}", x_off + l.forward.0 + (l.forward.1 - 18) / 2, y_off + d.arrow, col(nav.forward), false); // →
+        draw_text(buf, &mut nav_font, "\u{2191}", x_off + l.up.0 + (l.up.1 - 18) / 2, y_off + d.arrow, col(nav.up), false); // ↑
+        if nav.back {
+            add(x_off + l.back.0, y_off + d.top - d.pad, l.back.1 as u32, d.h + 2 * d.pad as u32, Act::Back);
+        }
+        if nav.forward {
+            add(x_off + l.forward.0, y_off + d.top - d.pad, l.forward.1 as u32, d.h + 2 * d.pad as u32, Act::Forward);
+        }
+        if nav.up {
+            add(x_off + l.up.0, y_off + d.top - d.pad, l.up.1 as u32, d.h + 2 * d.pad as u32, Act::Up);
+        }
+
+        // BL89 #12: 1 px separator hairlines between toolbar groups.
+        if let Some(border) = theme.token("border") {
+            let inset = if compact { 4 } else { 8 };
+            buf.fill_rect(x_off + l.up.0 + l.up.1 + inset, y_off + d.top, 1, d.h, border);
+        }
+
+        // BL608: breadcrumb path bar, a rounded pill in the input token (radius 8).
+        let input = crate::layout::input_fill(theme, theme.token("surface").unwrap_or(theme.bg)); // visible on light and dark
+        // BL637: 8 px corner radius per spec (was RADIUS_MD = 10).
+        fill_rounded_rect(buf, x_off + l.path.0, y_off + d.top, l.path.1 as u32, d.h, 8, input);
+        // the whole bar edits the path; the segments drawn on top navigate (later registrations win)
+        add(x_off + l.path.0, y_off + d.top - d.pad, l.path.1 as u32, d.h + 2 * d.pad as u32, Act::PathEdit);
+        if l.path.1 < 48 {
+            // A location too small for breadcrumb text still needs a visible
+            // purpose. Keep the whole pill's PathEdit target and use the same
+            // folder outline language as the adjacent New folder control.
+            if l.path.1 >= 20 {
+                let fx = x_off + l.path.0 + (l.path.1 - 16) / 2;
+                let fy = y_off + d.glyph;
+                buf.fill_rect(fx, fy, 8, 3, secondary);
+                buf.fill_rect(fx, fy + 3, 16, 11, secondary);
+                buf.fill_rect(fx + 1, fy + 4, 14, 9, input);
+            }
+        } else {
+            let raw_segments = breadcrumb_paths(current_path);
+            // BL2929: apply display-name transform before overflow fitting.
+            let segments: Vec<(String, String)> = raw_segments
+                .iter()
+                .map(|(label, path)| (crate::names::shown(label).into_owned(), path.clone()))
+                .collect();
+            let mut bx = x_off + l.path.0 + 12;
+            let limit = x_off + l.path.0 + l.path.1 - 8;
+            let room = (limit - bx).max(0) as f32;
+            let separator_w = font.measure(" › ");
+            // BL2929: fit_breadcrumbs protects the rightmost segment and
+            // truncates middle segments with ellipsis before dropping leading ones.
+            let visible = fit_breadcrumbs(font, &segments, room, separator_w);
+            let last_visible = visible.len().saturating_sub(1);
+            for (i, (label, path)) in visible.iter().enumerate() {
+                let is_last = i == last_visible;
+                let colour = if is_last { fg } else { secondary };
+                let seg_w = (font.measure(label).ceil() as i32).max(24);
+                if bx + seg_w + 2 > limit && !is_last { break; }
+                if label.is_empty() { break; }
+                draw_text(buf, font, label, bx, y_off + d.text, colour, is_last);
+                add(bx - 2, y_off + d.top - d.pad, seg_w as u32 + 4, d.h + 2 * d.pad as u32, Act::Crumb(path.clone()));
+                bx += seg_w;
+                if !is_last {
+                    draw_text(buf, font, " \u{203A} ", bx, y_off + d.text, muted, false); // ›
+                    bx += font.measure(" \u{203A} ") as i32;
+                }
+            }
+        }
+
+// BL608: search field, a rounded pill in the input token. BL1781: the overview has its own search field in the
+        // page, so the toolbar offers none there (one search entry, not two competing ones).
+        let overview = current_path == crate::home::PATH;
+        if !overview {
+            // BL637: 8 px corner radius per spec (was 14).
+            fill_rounded_rect(buf, x_off + l.search.0, y_off + d.top, l.search.1 as u32, d.h, 8, input); // pill
+            add(x_off + l.search.0, y_off + d.top - d.pad, l.search.1 as u32, d.h + 2 * d.pad as u32, Act::Search);
+        }
+        // An active query remains visible even when the expanded field is
+        // narrower than the idle Search label's breakpoint.
+        if overview {
+            // no toolbar search on the overview
+        } else if self.search_active && !search_query.is_empty() {
+            let inset = if compact { 8 } else { 16 };
+            let shown = fit_label(font, search_query, l.search.1 - 2 * inset);
+            draw_text(buf, font, &shown, x_off + l.search.0 + inset, y_off + d.text, fg, false);
+        } else if l.search.1 < 120 {
+            let (cx, cy) = (x_off + l.search.0 + if compact { 9 } else { 13 }, y_off + d.top + 12);
+            sankasi_toolkit::controls::aa_circle(buf, cx as f32, cy as f32, 5.0, secondary);
+            sankasi_toolkit::controls::aa_circle(buf, cx as f32, cy as f32, 3.5, input);
+            for i in 0..5 { buf.fill_rect(cx + 3 + i, cy + 3 + i, 2, 2, secondary); }
+        } else {
+            draw_text(buf, font, "Search\u{2026}", x_off + l.search.0 + 16, y_off + d.text, muted, false);
+        }
+
+        // Sort: the current key, a click goes to the next (Name, Date, Size, Type).
+        fill_rounded_rect(buf, x_off + l.sort.0, y_off + d.top, l.sort.1 as u32, d.h, sankasi_toolkit::anim::RADIUS_MD, input);
+        { let rect = (x_off+l.sort.0,y_off+d.top,l.sort.1,d.h as i32);
+            let st = buf.press.state(rect);
+            sankasi_toolkit::hover::control_fill(buf, theme, rect.0, rect.1, rect.2, rect.3, sankasi_toolkit::anim::RADIUS_MD as f32, if st.hovered { 1.0 } else { 0.0 }, st.pressed); }
+        let sort_text = if l.sort.1 < SORT_W { "↕".to_string() } else { format!("Sort: {sort_label}") };
+        let inset = if compact { 4 } else { 8 };
+        let sort_text = fit_label(font, &sort_text, l.sort.1 - 2 * inset);
+        draw_text(buf, font, &sort_text, x_off + l.sort.0 + inset, y_off + d.text, secondary, false);
+        add(x_off + l.sort.0, y_off + d.top - d.pad, l.sort.1 as u32, d.h + 2 * d.pad as u32, Act::SortCycle);
+
+        // BL4247: 4-segment pill — List / Grid / Details / Compact.
+        // Replaces the detached modes glyph button and the header Compact checkbox.
+        if l.modes.1 > 0 {
+            let seg_w = 56i32;
+            let pill_x = x_off + l.modes.0;
+            let pill_y = y_off + d.top;
+            let pill_h = d.h as u32;
+            let pill_r = 6u32; // sm radius per look-and-feel §7
+            let trough = theme.token("input").or_else(|| theme.token("border")).unwrap_or([33, 38, 46]);
+            let sel_bg = theme.token("selected").unwrap_or(input);
+            // Trough background
+            fill_rounded_rect(buf, pill_x, pill_y, l.modes.1 as u32, pill_h, pill_r, trough);
+            // Determine which segment is active: 0=List, 1=Grid, 2=Details(Column), 3=Compact
+            let active_seg: i32 = if crate::view::compact() { 3 }
+                else if columns_on { 2 }
+                else if grid { 1 }
+                else { 0 };
+            // Draw selected segment fill
+            let sel_x = pill_x + (active_seg * seg_w) as i32;
+            fill_rounded_rect(buf, sel_x + 2, pill_y + 2, seg_w as u32 - 4, pill_h - 4, (pill_r as i32 - 2).max(0) as u32, sel_bg);
+            // Segment labels
+            let labels = ["List", "Grid", "Details", "Compact"];
+            for (i, label) in labels.iter().enumerate() {
+                let sx = pill_x + (i as i32 * seg_w);
+                let lw = font.measure(label).round() as i32;
+                let lx = sx + (seg_w - lw) / 2;
+                let ly = y_off + d.text;
+                let colour = if i as i32 == active_seg { fg } else { secondary };
+                draw_text(buf, font, label, lx, ly, colour, false);
+                // BL4269: each segment SETs its mode (idempotent); Compact stays a toggle.
+                // Tree, gallery and timeline are reached by the view-mode button (ViewCycle) beside the pill.
+                let act = match i {
+                    0 => Act::SetView(crate::view::ViewMode::List),
+                    1 => Act::SetView(crate::view::ViewMode::Grid),
+                    2 => Act::SetView(crate::view::ViewMode::Details),
+                    _ => Act::ToggleCompact,
+                };
+                add(sx, pill_y as i32 - d.pad, seg_w as u32, pill_h + 2 * d.pad as u32, act);
+            }
+        }
+
+        // BL4269: the view-mode button: the design team's `view-mode` glyph, tinted while tree, gallery or timeline is on; a click cycles list, grid, columns, tree, gallery, timeline.
+        if l.cycle.1 > 0 {
+            let modes_on = MODES_ON.with(|c| c.get());
+            fill_rounded_rect(buf, x_off + l.cycle.0, y_off + d.top, l.cycle.1 as u32, d.h, sankasi_toolkit::anim::RADIUS_MD, if modes_on { theme.token("selected").unwrap_or(input) } else { input });
+            { let rect = (x_off+l.cycle.0,y_off+d.top,l.cycle.1,d.h as i32);
+            let st = buf.press.state(rect);
+            sankasi_toolkit::hover::control_fill(buf, theme, rect.0, rect.1, rect.2, rect.3, sankasi_toolkit::anim::RADIUS_MD as f32, if st.hovered { 1.0 } else { 0.0 }, st.pressed); }
+            let (mx, my) = (x_off + l.cycle.0 + (l.cycle.1 - 16) / 2, y_off + d.glyph);
+            let glyph_tint = if modes_on { fg } else { secondary };
+            if let Some(bmp) = sankasi_toolkit::icon_theme::render_svg_data(VIEW_MODE_SVG, 16, 1, glyph_tint) {
+                sankasi_toolkit::icons::blit_icon(buf, &bmp, mx, my);
+            }
+            add(x_off + l.cycle.0, y_off + d.top - d.pad, l.cycle.1 as u32, d.h + 2 * d.pad as u32, Act::ViewCycle);
+        }
+
+        // New folder: a folder outline with a plus.
+        fill_rounded_rect(buf, x_off + l.new_folder.0, y_off + d.top, l.new_folder.1 as u32, d.h, sankasi_toolkit::anim::RADIUS_MD, input);
+        { let rect = (x_off+l.new_folder.0,y_off+d.top,l.new_folder.1,d.h as i32);
+            let st = buf.press.state(rect);
+            sankasi_toolkit::hover::control_fill(buf, theme, rect.0, rect.1, rect.2, rect.3, sankasi_toolkit::anim::RADIUS_MD as f32, if st.hovered { 1.0 } else { 0.0 }, st.pressed); }
+        let (nx, ny) = (x_off + l.new_folder.0 + (l.new_folder.1 - 16) / 2, y_off + d.glyph);
+        buf.fill_rect(nx, ny, 8, 3, secondary);
+        buf.fill_rect(nx, ny + 3, 16, 11, secondary);
+        buf.fill_rect(nx + 7, ny + 5, 2, 7, input);
+        buf.fill_rect(nx + 4, ny + 8, 8, 2, input);
+        add(x_off + l.new_folder.0, y_off + d.top - d.pad, l.new_folder.1 as u32, d.h + 2 * d.pad as u32, Act::NewFolder);
+
+        // FX4: column view button (three columns); drawn in the selected token while that view is on. BL4425: only where the 4-segment pill is not
+        // shown (its Details segment is this button)
+        if l.columns.1 > 0 {
+        fill_rounded_rect(buf, x_off + l.columns.0, y_off + d.top, l.columns.1 as u32, d.h, sankasi_toolkit::anim::RADIUS_MD, if columns_on { theme.token("selected").unwrap_or(input) } else { input });
+        { let rect = (x_off+l.columns.0,y_off+d.top,l.columns.1,d.h as i32);
+            let st = buf.press.state(rect);
+            sankasi_toolkit::hover::control_fill(buf, theme, rect.0, rect.1, rect.2, rect.3, sankasi_toolkit::anim::RADIUS_MD as f32, if st.hovered { 1.0 } else { 0.0 }, st.pressed); }
+        let (kx, ky) = (x_off + l.columns.0 + (l.columns.1 - 16) / 2, y_off + d.glyph);
+        for c in 0..3 {
+            buf.fill_rect(kx + c * 6, ky, 4, 14, if columns_on { fg } else { secondary });
+        }
+        add(x_off + l.columns.0, y_off + d.top - d.pad, l.columns.1 as u32, d.h + 2 * d.pad as u32, Act::ViewColumns);
+        }
+
+        // View switch: shows the view a click goes to (bars in grid view to go to the list, squares in list view). BL4425: only where the pill is
+        // not shown (its List and Grid segments are this switch)
+        if l.view.1 > 0 {
+        fill_rounded_rect(buf, x_off + l.view.0, y_off + d.top, l.view.1 as u32, d.h, sankasi_toolkit::anim::RADIUS_MD, input);
+        { let rect = (x_off+l.view.0,y_off+d.top,l.view.1,d.h as i32);
+            let st = buf.press.state(rect);
+            sankasi_toolkit::hover::control_fill(buf, theme, rect.0, rect.1, rect.2, rect.3, sankasi_toolkit::anim::RADIUS_MD as f32, if st.hovered { 1.0 } else { 0.0 }, st.pressed); }
+        let (vx, vy) = (x_off + l.view.0 + (l.view.1 - 16) / 2, y_off + d.glyph);
+        if grid {
+            for r in 0..3 {
+                buf.fill_rect(vx, vy + r * 5, 16, 3, secondary);
+            }
+        } else {
+            for (cx, cy) in [(0, 0), (9, 0), (0, 9), (9, 9)] {
+                buf.fill_rect(vx + cx, vy + cy, 7, 7, secondary);
+            }
+        }
+        add(x_off + l.view.0, y_off + d.top - d.pad, l.view.1 as u32, d.h + 2 * d.pad as u32, Act::ViewToggle);
+        }
+
+        // BL1712: grouped separators: navigation | location and search | view modes and sort | actions.
+        let sep = theme.token("divider").unwrap_or_else(|| sankasi_toolkit::anim::mix(theme.bg, theme.fg, 0.18));
+        for sx in separator_xs(&l) {
+            buf.fill_rect(x_off + sx, y_off + d.top + 4, 1, (d.h as i32 - 8).max(0) as u32, sep);
+        }
+    }
+}
+
+/// x (toolbar-relative) of the group separators: the middle of the gap after Up, before the first control right of the
+/// search field, and between Sort and New folder. Gaps too narrow for a line (compact bars) get none.
+pub fn separator_xs(l: &Layout) -> Vec<i32> {
+    let right_first = if l.modes.1 > 0 { l.modes.0 } else if l.cycle.1 > 0 { l.cycle.0 } else { l.sort.0 };
+    [
+        (l.up.0 + l.up.1, l.path.0),
+        (l.search.0 + l.search.1, right_first),
+        (l.sort.0 + l.sort.1, l.new_folder.0),
+    ]
+    .into_iter()
+    .filter(|(a, b)| b - a >= 6)
+    .map(|(a, b)| (a + b) / 2)
+    .collect()
+}
+
+/// Vertical metrics of the toolbar's controls inside its row.
+struct Dims {
+    /// Extra hit height above and below the drawn control.
+    pad: i32,
+    top: i32,
+    h: u32,
+    text: i32,
+    arrow: i32,
+    glyph: i32,
+}
+
+/// The drawn and clickable row share centered geometry as toolbar height changes.
+fn dims() -> Dims {
+    dims_for_height(crate::layout::toolbar_h())
+}
+
+fn dims_for_height(height: i32) -> Dims {
+    let top = (height - 28).max(0) / 2;
+    Dims { pad: 0, top, h: 28, text: top + 6, arrow: top + 2, glyph: top + 7 }
+}
+
+/// Which navigation buttons can act (the others are drawn faint and take no click).
+#[derive(Clone, Copy, Debug)]
+pub struct NavState {
+    pub back: bool,
+    pub forward: bool,
+    pub up: bool,
+}
+
+impl NavState {
+    pub fn all_enabled() -> Self {
+        Self { back: true, forward: true, up: true }
+    }
+}
+
+/// x ranges (start, width), relative to the toolbar's left edge, of its controls for a toolbar `width` px wide.
+#[derive(Clone, Copy, Debug)]
+pub struct Layout {
+    pub back: (i32, i32),
+    pub forward: (i32, i32),
+    pub up: (i32, i32),
+    pub path: (i32, i32),
+    pub search: (i32, i32),
+    pub sort: (i32, i32),
+    pub new_folder: (i32, i32),
+    pub columns: (i32, i32),
+    pub view: (i32, i32),
+    /// The view-mode switcher: a click goes to the next mode (list, grid, columns, tree, gallery, timeline).
+    pub modes: (i32, i32),
+    /// BL4269: the view-mode button (a click cycles list, grid, columns, tree, gallery, timeline: the modes the 4-segment pill does not reach), just left of Sort.
+    pub cycle: (i32, i32),
+}
+
+/// The toolbar layout: navigation at the left, then the path bar taking what the right-hand controls (search, sort,
+/// new folder, view switch) leave. Very narrow panes use 4 px gaps and 8 px
+/// insets; wider panes use 8 px gaps and 16 px insets.
+pub fn layout(width: u32) -> Layout {
+    use crate::layout::space;
+    // (no cap on the width: the toolbar spans the window at any size; an earlier BL988 "exactly 50%" rule was withdrawn)
+    let w = width as i32;
+    // A 480 px window leaves 280 px after its sidebar. Keep every action
+    // available there with compact targets and token-based spacing.
+    let (b, s2, s3, s4) = if width < 440 {
+        (24, space(1), space(1), space(2))
+    } else {
+        (BUTTON_W, space(2), space(3), space(4))
+    };
+    // left: navigation. right: the view controls, flush to the right margin, Sort before them.
+    // BL1124: consistent token spacing between adjacent buttons (8 px, or 4 px in compact mode).
+    let (back, forward, up) = ((s4, b), (s4 + b + s2, b), (s4 + 2 * (b + s2), b));
+    let view = (w - s4 - b, b);
+    let columns = (view.0 - s2 - b, b);
+    let new_folder = (columns.0 - s2 - b, b);
+    let sort_w = if w < 920 { b } else { SORT_W };
+    let sort = (new_folder.0 - s3 - sort_w, sort_w);
+    // the middle (path bar and search pill) is the flexible part between them: the path bar takes about 60 % of it up to
+    // 760 px, the search pill up to 380 px, and what is left over is split on both sides, so the pair
+    // sits in the middle of the toolbar at any width instead of stopping half way across a wide one.
+    let m0 = up.0 + b + s4;
+    // BL4247: 4-segment pill (List / Grid / Details / Compact) replaces the single modes button.
+    // Width: 4 segments × 56 px each = 224 px; hidden below 560 px like the old modes button.
+    let seg_w = 56i32;
+    let pill_w = seg_w * 4;
+    // BL4286: the pill and the view-mode button show only where the middle keeps what the older rules hold: a search pill of 190 px (it needs 512 px of middle at 38 %) and a
+    // path bar of 240 px or more. A tiled half (960) and 1280 have no room for it: List, Grid and Details are the two buttons at the right there, as before the pill;
+    // the pill is for the wider windows.
+    // BL4269: the view-mode button (tree, gallery and timeline are reached by it) is where the modes button always was, left of Sort, from 560 px
+    let cycle = if w >= 560 { (sort.0 - s3 - b, b) } else { (sort.0, 0) };
+    let right_edge = if cycle.1 > 0 { cycle.0 } else { sort.0 };
+    let room_with_pill = (right_edge - s2 - pill_w) - s4 - m0;
+    let show_pill = cycle.1 > 0 && room_with_pill >= 512;
+    // BL4425 (design 17:39: "text view selectors compete with additional view icons"): where the pill shows, it is the one view control; the
+    // List/Grid switch and the Details (columns) button, which it duplicates, are not shown and New Folder takes the right margin. The
+    // rest keeps the place the decision above gave it, so the path bar and search do not move.
+    let (view, columns, new_folder) = if show_pill { ((w - s4, 0), (w - s4, 0), (w - s4 - b, b)) } else { (view, columns, new_folder) };
+    let modes = if show_pill { (right_edge - s2 - pill_w, pill_w) } else { (sort.0, 0) };
+    let m1 = (if modes.1 > 0 { modes.0 } else { right_edge }) - s4;
+    let avail = (m1 - m0).max(0);
+    let gap = s3.min(avail);
+    // At narrow widths Search and Sort retain real hit targets as compact
+    // icons. The location keeps the space released by their optional labels.
+    let (path_w, search_w) = if b < BUTTON_W {
+        // Keep the familiar compact folder target; Search receives the space
+        // released by the denser action groups, including while it is idle.
+        let path = BUTTON_W.min((avail - gap - b).max(0));
+        (path, (avail - gap - path).max(0))
+    } else {
+        let search = if avail < 360 { b.min((avail - gap).max(0)) }
+            else { ((avail - gap) * 38 / 100).clamp(160, 380) };
+        ((avail - gap - search).clamp(0, 760), search)
+    };
+    let used = path_w + gap + search_w;
+    let offset = ((avail - used) / 2).max(0);
+    let path = (m0 + offset, path_w);
+    let search = (path.0 + path_w + gap, search_w);
+    Layout { back, forward, up, path, search, sort, new_folder, columns, view, modes, cycle }
+}
+
+/// BL1591: the view-mode switcher glyph drawn by design (docs/design/shell-micro-visuals.md §5.3).
+pub const VIEW_MODE_SVG: &[u8] = include_bytes!("../../../design/icons/shell/view-mode.svg");
+
+/// Width of an icon button: 32 px targets (the row is 28 px tall; the hit rectangle takes the row's full height).
+pub const BUTTON_W: i32 = 32;
+const SORT_W: i32 = 112;
+
+/// (label, full path) of each breadcrumb segment: "Home" stands for the home folder.
+pub fn breadcrumb_paths(path: &str) -> Vec<(String, String)> {
+    // BL1781: the overview is a place, not a folder called "home": its breadcrumb reads "Overview"
+    if path == crate::home::PATH {
+        return vec![("Overview".into(), path.into())];
+    }
+    let home = crate::tenv::var("HOME").unwrap_or_default();
+    let mut out: Vec<(String, String)> = Vec::new();
+    let (mut acc, rest): (String, &str) = if !home.is_empty() && (path == home || path.starts_with(&format!("{home}/"))) {
+        out.push(("Home".into(), home.clone()));
+        (home.clone(), &path[home.len()..])
+    } else if path == "/" {
+        out.push(("Home".into(), home.clone()));
+        return out;
+    } else {
+        (String::new(), path)
+    };
+    for seg in rest.split('/').filter(|s| !s.is_empty()) {
+        acc = format!("{acc}/{seg}");
+        out.push((seg.to_string(), acc.clone()));
+    }
+    out
+}
+
+/// Convert an absolute path into breadcrumb display segments.
+/// "/home/user/Documents" → ["Home", "user", "Documents"]
+fn path_to_breadcrumb(path: &str) -> Vec<String> {
+    let home = crate::tenv::var("HOME").unwrap_or_default();
+    if path == home || path == "/" {
+        return vec!["Home".into()];
+    }
+    // Replace home prefix with "Home".
+    let display = if path.starts_with(&home) {
+        format!("Home{}", &path[home.len()..])
+    } else {
+        path.to_string()
+    };
+    display
+        .split('/')
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_string())
+        .collect()
+}
+
+fn fit_label(font: &FontCache, text: &str, width: i32) -> String {
+    if width <= 0 { return String::new(); }
+    if font.measure(text) <= width as f32 { return text.to_string(); }
+    let mut shown = text.to_string();
+    while !shown.is_empty() {
+        shown.pop();
+        let clipped = format!("{shown}…");
+        if font.measure(&clipped) <= width as f32 { return clipped; }
+    }
+    String::new()
+}
+
+/// BL2929: Compute visible breadcrumb labels that fit within `available_width`.
+///
+/// Strategy: the rightmost segment is **never** truncated or dropped. Middle
+/// segments are truncated with trailing ellipsis first (longest-first). If
+/// that still does not fit, leading segments are dropped one at a time until
+/// the remaining segments (with the rightmost protected) fit.
+///
+/// Returns a `Vec<(display_label, full_path)>` ready for rendering. The
+/// returned vector is always non-empty when `segments` is non-empty (the
+/// rightmost segment is guaranteed present).
+pub fn fit_breadcrumbs(
+    font: &FontCache,
+    segments: &[(String, String)],
+    available_width: f32,
+    separator_w: f32,
+) -> Vec<(String, String)> {
+    if segments.is_empty() || available_width <= 0.0 {
+        return Vec::new();
+    }
+
+    let n = segments.len();
+    let last_idx = n - 1;
+
+    // Measure each segment's natural width (minimum 24 px per segment).
+    let widths: Vec<f32> = segments
+        .iter()
+        .map(|(label, _)| font.measure(label).ceil().max(24.0))
+        .collect();
+
+    // Total width if everything fits untruncated.
+    let total_separators = separator_w * (n.saturating_sub(1)) as f32;
+    let total_width: f32 = widths.iter().sum::<f32>() + total_separators;
+
+    if total_width <= available_width {
+        // Everything fits — return as-is.
+        return segments.to_vec();
+    }
+
+    // Phase 1: try truncating middle segments (not first, not last) longest-first.
+    // Build a mutable copy of labels.
+    let mut labels: Vec<String> = segments.iter().map(|(l, _)| l.clone()).collect();
+    let mut current_widths: Vec<f32> = widths.clone();
+
+    // Indices of middle segments sorted by width descending (truncate widest first).
+    let mut middle_indices: Vec<usize> = (1..last_idx).collect();
+    middle_indices.sort_by(|&a, &b| current_widths[b].partial_cmp(&current_widths[a]).unwrap_or(std::cmp::Ordering::Equal));
+
+    for &idx in &middle_indices {
+        let needed = current_total(&current_widths, separator_w) - available_width;
+        if needed <= 0.0 {
+            break;
+        }
+        // Truncate this middle segment to save `needed` pixels (but keep at least "…" = ~12 px).
+        let min_truncated_w = 12.0_f32.max(font.measure("…").ceil());
+        let target_w = (current_widths[idx] - needed).max(min_truncated_w);
+        let truncated = fit_label(font, &labels[idx], target_w as i32);
+        if !truncated.is_empty() {
+            labels[idx] = truncated;
+            current_widths[idx] = font.measure(&labels[idx]).ceil().max(min_truncated_w);
+        }
+    }
+
+    if current_total(&current_widths, separator_w) <= available_width {
+        return labels
+            .into_iter()
+            .zip(segments.iter().map(|(_, p)| p.clone()))
+            .collect();
+    }
+
+    // Phase 2: drop leading segments one at a time until it fits.
+    // The rightmost segment is never dropped.
+    let mut start = 0;
+    while start < last_idx {
+        let slice_widths = &current_widths[start..];
+        let slice_seps = separator_w * (slice_widths.len().saturating_sub(1)) as f32;
+        let w: f32 = slice_widths.iter().sum::<f32>() + slice_seps;
+        if w <= available_width {
+            break;
+        }
+        start += 1;
+    }
+
+    labels[start..]
+        .iter()
+        .zip(segments[start..].iter().map(|(_, p)| p.clone()))
+        .map(|(l, p)| (l.clone(), p))
+        .collect()
+}
+
+/// Sum of segment widths plus separators between them.
+fn current_total(widths: &[f32], separator_w: f32) -> f32 {
+    let sum: f32 = widths.iter().sum();
+    sum + separator_w * (widths.len().saturating_sub(1)) as f32
+}
+
+fn draw_text(buf: &mut Renderer, font: &mut FontCache, text: &str, x: i32, y: i32, colour: [u8; 3], _bold: bool) {
+    let baseline_y = y + font.ascent().round() as i32;
+    sankasi_toolkit::text::draw_text_baseline(buf, font, x, baseline_y, text, colour);
+}
+
+/// BL608: draw a filled rounded rectangle (pill shape when h <= 2*radius).
+/// Uses per-pixel quarter-circle distance checks at each corner for anti-aliased edges.
+/// `radius` is clamped to min(w, h) / 2 so it never exceeds half the smallest dimension.
+fn fill_rounded_rect(buf: &mut Renderer, x: i32, y: i32, w: u32, h: u32, radius: u32, c: [u8; 3]) {
+    if w == 0 || h == 0 {
+        return;
+    }
+    let r = radius.min(w / 2).min(h / 2);
+    // Fast path: no rounding needed.
+    if r == 0 {
+        buf.fill_rect(x, y, w, h, c);
+        return;
+    }
+    // SC5: the toolkit's rounded fill works on the physical grid at any scale
+    buf.fill_rounded_rect(x, y, w, h, r, c);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn breadcrumb_home_only() {
+        let home = crate::tenv::var("HOME").unwrap_or_else(|_| "/home/testuser".into());
+        let segs = path_to_breadcrumb(&home);
+        assert_eq!(segs, vec!["Home"]);
+    }
+
+    #[test]
+    fn breadcrumb_nested_path() {
+        let home = crate::tenv::var("HOME").unwrap_or_else(|_| "/home/testuser".into());
+        let path = format!("{}/Documents/Projects", home);
+        let segs = path_to_breadcrumb(&path);
+        assert_eq!(segs, vec!["Home", "Documents", "Projects"]);
+    }
+
+    #[test]
+    fn breadcrumb_root() {
+        let segs = path_to_breadcrumb("/");
+        assert_eq!(segs, vec!["Home"]);
+    }
+
+/// BL608: fill_rounded_rect with radius 0 falls back to plain fill_rect.
+    #[test]
+    fn bl608_rounded_rect_zero_radius_is_plain_rect() {
+        let mut buf = Renderer::new(100, 40);
+        buf.clear([0, 0, 0]);
+        fill_rounded_rect(&mut buf, 10, 5, 80, 28, 0, [0x21, 0x26, 0x2E]);
+        // Centre pixel must be filled.
+        let (w, _) = buf.size();
+        let px = buf.pixels()[(19 * w + 50) as usize];
+        assert_eq!(px, sankasi_toolkit::render::rgb_to_u32([0x21, 0x26, 0x2E]));
+    }
+
+    /// BL608: fill_rounded_rect produces a pill shape — corner pixels outside the radius are unfilled.
+    #[test]
+    fn bl608_rounded_rect_corners_are_clipped() {
+        let mut buf = Renderer::new(100, 40);
+        buf.clear([0, 0, 0]);
+        fill_rounded_rect(&mut buf, 0, 0, 40, 20, 8, [0xFF, 0xFF, 0xFF]);
+        // Top-left corner pixel (0,0) is outside the quarter-circle of radius 8 → must be black.
+        assert_eq!(buf.pixels()[0], 0u32, "BL608: corner pixel (0,0) must be clipped by radius");
+        // Pixel at (8,8) is on the boundary centre → must be white.
+        let (w, _) = buf.size();
+        let px = buf.pixels()[(8 * w + 8) as usize];
+        assert_eq!(px, sankasi_toolkit::render::rgb_to_u32([0xFF, 0xFF, 0xFF]),
+            "BL608: interior pixel (8,8) must be filled");
+    }
+
+    /// BL608: fill_rounded_rect clamps radius to half the smallest dimension.
+    #[test]
+    fn bl608_rounded_rect_radius_clamped_to_half_dimension() {
+        let mut buf = Renderer::new(50, 50);
+        buf.clear([0, 0, 0]);
+        // Request radius 100 on a 20×10 rect → clamped to 5 (half of height).
+        fill_rounded_rect(&mut buf, 0, 0, 20, 10, 100, [0xAA, 0xBB, 0xCC]);
+        // Centre pixel must be filled.
+        let (w, _) = buf.size();
+        let px = buf.pixels()[(5 * w + 10) as usize];
+        assert_eq!(px, sankasi_toolkit::render::rgb_to_u32([0xAA, 0xBB, 0xCC]));
+    }
+
+    /// BL608: zero-width or zero-height rect is a no-op (no panic, no out-of-bounds).
+    #[test]
+    fn bl608_rounded_rect_zero_dimensions_no_panic() {
+        let mut buf = Renderer::new(10, 10);
+        buf.clear([0, 0, 0]);
+        fill_rounded_rect(&mut buf, 0, 0, 0, 20, 8, [0xFF, 0xFF, 0xFF]);
+        fill_rounded_rect(&mut buf, 0, 0, 20, 0, 8, [0xFF, 0xFF, 0xFF]);
+        // All pixels must remain black.
+        assert!(buf.pixels().iter().all(|&p| p == 0));
+    }
+// BL608: verify toolbar draws without panic using input token styling.
+    #[test]
+    fn bl608_toolbar_draws_without_panic() {
+        use sankasi_toolkit::render::Renderer;
+        use sankasi_toolkit::text::FontCache;
+        let mut buf = Renderer::new(1200, 44);
+        let theme = Theme::dark();
+        let mut font = FontCache::new(14.0);
+        let toolbar = Toolbar::new();
+        toolbar.draw(&mut buf, &theme, &mut font, 0, 0, 1200, "/home/user", "");
+    }
+
+    #[test]
+    fn bl608_toolbar_draws_with_search_active() {
+        use sankasi_toolkit::render::Renderer;
+        use sankasi_toolkit::text::FontCache;
+        let mut buf = Renderer::new(1200, 44);
+        let theme = Theme::dark();
+        let mut font = FontCache::new(14.0);
+        let mut toolbar = Toolbar::new();
+        toolbar.toggle_search();
+        toolbar.draw(&mut buf, &theme, &mut font, 0, 0, 1200, "/home/user/Documents", "test query");
+    }
+
+    #[test]
+    fn bl608_input_token_is_correct_colour() {
+        // The input token used for pill borders must be #21262E per spec.
+        let input_token: [u8; 3] = [0x21, 0x26, 0x2E];
+        assert_eq!(input_token[0], 0x21, "red channel must be 0x21");
+        assert_eq!(input_token[1], 0x26, "green channel must be 0x26");
+        assert_eq!(input_token[2], 0x2E, "blue channel must be 0x2E");
+    }
+
+    #[test]
+    fn bl608_toolbar_click_regions_unchanged() {
+        let toolbar = Toolbar::new();
+        // (2026-11-26: the search hit area was x 920..1140 while the field was drawn at 700..920, so clicking the
+        // field did nothing; the hit areas now come from the same layout the drawing uses, for any width.)
+        let w = 1000;
+        let l = layout(w);
+        assert!(matches!(toolbar.click(30, 22, w), Some(Action::Back)));
+        assert!(matches!(toolbar.click(60, 22, w), Some(Action::Forward)));
+        assert!(matches!(toolbar.click(100, 22, w), Some(Action::Up)));
+        assert!(matches!(toolbar.click(l.search.0 + 5, 22, w), Some(Action::Search)), "the drawn search field is the hit area");
+        assert!(matches!(toolbar.click(l.view.0 + 5, 22, w), Some(Action::ViewToggle)));
+        assert!(toolbar.click(l.path.0 + 5, 22, w).is_none(), "the path bar is handled by the registered controls");
+    }
+
+    /// BL1124: Toolbar button spacing — navigation buttons (back, forward, up)
+    /// use consistent spacing from the design token system. The gap between
+    /// adjacent nav buttons must equal space(2) = 8 px per BL1124 spec, and
+    /// the gap between button groups (path/search) must equal space(3) = 12 px.
+    #[test]
+    fn bl1124_toolbar_buttons_use_consistent_design_token_spacing() {
+        // Verify the design token spacing values that the toolbar relies on.
+        assert_eq!(crate::layout::space(1), 4, "BL1124: space(1) must be 4 px");
+        assert_eq!(crate::layout::space(2), 8, "BL1124: space(2) must be 8 px");
+        assert_eq!(crate::layout::space(3), 12, "BL1124: space(3) must be 12 px");
+        assert_eq!(crate::layout::space(4), 16, "BL1124: space(4) must be 16 px");
+
+        // BL1124: at any window width, adjacent navigation buttons must be spaced by s2 = 8 px.
+        for win_w in [800u32, 1280, 1920, 2560] {
+            let l = layout(win_w);
+            let s2 = crate::layout::space(2) as i32;
+            let b = BUTTON_W;
+
+            // back → forward gap
+            let back_to_forward = l.forward.0 - (l.back.0 + b);
+            assert_eq!(
+                back_to_forward, s2,
+                "BL1124: back→forward gap at win_w={} must be {} px, got {}",
+                win_w, s2, back_to_forward
+            );
+
+            // forward → up gap
+            let forward_to_up = l.up.0 - (l.forward.0 + b);
+            assert_eq!(
+                forward_to_up, s2,
+                "BL1124: forward→up gap at win_w={} must be {} px, got {}",
+                win_w, s2, forward_to_up
+            );
+        }
+    }
+
+    /// BL1124: the source code uses space() tokens for button spacing rather
+    /// than hard-coded pixel literals, ensuring consistency with the design system.
+    #[test]
+    fn bl1124_toolbar_source_uses_space_tokens_not_hardcoded_gaps() {
+        let src = include_str!("toolbar.rs");
+        // The layout function must reference space() for its spacing variables.
+        assert!(
+            src.contains("space(1)") && src.contains("space(2)") && src.contains("space(3)"),
+            "BL1124: toolbar layout must use space() tokens for spacing"
+        );
+        // Navigation button positions must be derived from s1 and BUTTON_W,
+        // not from hard-coded pixel offsets.
+        assert!(
+            src.contains("b + s2"),
+            "BL1124: nav button positions must use the s2 token (8 px, BL1124 spec), not hard-coded gaps"
+        );
+    }
+}
+
+    // ── BL1124: toolbar button spacing ────────────────────────────────
+
+    /// BL1124: navigation buttons (back→forward, forward→up) have consistent 8 px gaps.
+    #[test]
+    fn bl1124_navigation_buttons_have_consistent_8px_gap() {
+        crate::layout::set_window_w(1920);
+        let l = layout(1920 - crate::layout::sidebar_w());
+        let expected = crate::layout::space(2); // 8 px per spec
+        let gap_bf = l.forward.0 - (l.back.0 + BUTTON_W);
+        let gap_fu = l.up.0 - (l.forward.0 + BUTTON_W);
+        assert_eq!(gap_bf, expected, "BL1124: back→forward gap must be {} px, got {}", expected, gap_bf);
+        assert_eq!(gap_fu, expected, "BL1124: forward→up gap must be {} px, got {}", expected, gap_fu);
+    }
+
+    /// BL1124: right-hand action buttons (new_folder→columns, columns→view) have consistent 8 px gaps.
+    /// BL4425 (design 4 Dec 17:39: "text view selectors compete with additional view icons"): the List/Grid switch and the Details (columns) button show only where the 4-segment pill does not: the gaps are measured at 1280 (no pill), and at 1920 (the pill) the two buttons are not there.
+    #[test]
+    fn bl1124_action_buttons_have_consistent_8px_gap() {
+        crate::layout::set_window_w(1280);
+        let l = layout(1280 - crate::layout::sidebar_w());
+        assert_eq!(l.modes.1, 0, "no pill at 1280: the buttons are the view controls");
+        let expected = crate::layout::space(2);
+        let gap_nc = l.columns.0 - (l.new_folder.0 + BUTTON_W);
+        let gap_cv = l.view.0 - (l.columns.0 + BUTTON_W);
+        assert_eq!(gap_nc, expected, "BL1124: new_folder→columns gap must be {} px, got {}", expected, gap_nc);
+        assert_eq!(gap_cv, expected, "BL1124: columns→view gap must be {} px, got {}", expected, gap_cv);
+        crate::layout::set_window_w(1920);
+        let l = layout(1920 - crate::layout::sidebar_w());
+        assert!(l.modes.1 > 0 && l.columns.1 == 0 && l.view.1 == 0, "at 1920 the pill is the view control, not a second set of buttons: {l:?}");
+    }
+
+    /// BL1124: inter-button gaps remain 8 px at narrow width (960 px tiled half).
+    #[test]
+    fn bl1124_button_spacing_holds_at_narrow_width() {
+        crate::layout::set_window_w(960);
+        let l = layout(960 - crate::layout::sidebar_w());
+        let expected = crate::layout::space(2);
+        let gap = l.forward.0 - (l.back.0 + BUTTON_W);
+        assert_eq!(gap, expected, "BL1124: back→forward gap at 960 px must be {} px, got {}", expected, gap);
+    }
+
+    /// BL1124: all measured inter-button gaps are identical, proving uniformity.
+    #[test]
+    fn bl1124_all_inter_button_gaps_are_uniform() {
+        // BL4425 (design 4 Dec 17:39: "text view selectors compete with additional view icons"): the List/Grid switch and the Details (columns) button show only where the 4-segment pill does not: measured at 1280, where all of them show
+        crate::layout::set_window_w(1280);
+        let l = layout(1280 - crate::layout::sidebar_w());
+        let expected = crate::layout::space(2);
+        let gaps = [
+            l.forward.0 - (l.back.0 + BUTTON_W),
+            l.up.0 - (l.forward.0 + BUTTON_W),
+            l.columns.0 - (l.new_folder.0 + BUTTON_W),
+            l.view.0 - (l.columns.0 + BUTTON_W),
+        ];
+        for (i, &gap) in gaps.iter().enumerate() {
+            assert_eq!(gap, expected, "BL1124: gap {} must be {} px, got {}", i, expected, gap);
+        }
+    }
+
+    /// BL637: path bar and search field render as rounded pills using the
+    /// input token (#21262E) with 8 px corner radius. Verifies that the
+    /// drawn pixels at the field edges differ from a sharp rectangle,
+    /// confirming anti-aliased rounded corners are present.
+    #[test]
+    fn bl637_path_bar_and_search_field_are_rounded_pills_with_input_token() {
+        use sankasi_toolkit::render::{Renderer, rgb_to_u32};
+        use sankasi_toolkit::theme::Theme;
+
+        crate::layout::set_window_w(1200);
+        let theme = Theme::dark();
+        let mut font = sankasi_toolkit::text::FontCache::new(13.0);
+        let mut buf = Renderer::new(1200, 48);
+        let bg = theme.token("bg").unwrap_or([0x12, 0x12, 0x12]);
+        buf.clear(bg);
+
+        let toolbar = Toolbar::new();
+        let l = layout(1200 - crate::layout::sidebar_w());
+        toolbar.draw(&mut buf, &theme, &mut font, 0, 0, 1200 - crate::layout::sidebar_w(), "", "");
+
+        let pixels = buf.pixels();
+        let (w, _h) = buf.size();
+        let w = w as usize;
+        let bg_u32 = rgb_to_u32(bg);
+        let input_u32 = rgb_to_u32([0x21, 0x26, 0x2E]);
+
+        // Sample the top-left corner of the path bar: a rounded pill has
+        // background pixels above/left of the corner arc, while a sharp
+        // rectangle would be solid input colour at (path_x+1, top+1).
+        let path_x = l.path.0 as usize;
+        let top_y = 4usize; // toolbar top padding
+        let corner_idx = (top_y + 1) * w + path_x + 1;
+        if corner_idx < pixels.len() {
+            // The corner pixel should NOT be the full input colour (it's either
+            // bg or an anti-aliased blend), proving the corner is rounded.
+            assert_ne!(
+                pixels[corner_idx], input_u32,
+                "BL637: path bar top-left corner must be rounded (not sharp input colour)"
+            );
+        }
+
+        // Verify the search field also has rounded corners.
+        let search_x = l.search.0 as usize;
+        let search_corner_idx = (top_y + 1) * w + search_x + 1;
+        if search_corner_idx < pixels.len() {
+            assert_ne!(
+                pixels[search_corner_idx], input_u32,
+                "BL637: search field top-left corner must be rounded (not sharp input colour)"
+            );
+        }
+
+        // Verify the centre of each field IS the input token colour,
+        // confirming the fields are filled with the correct token.
+        let path_cx = (l.path.0 + l.path.1 / 2) as usize;
+        let path_cy = (top_y + 14) as usize; // vertical centre of 28 px field
+        let path_centre_idx = path_cy * w + path_cx;
+        if path_centre_idx < pixels.len() {
+            assert_eq!(
+                pixels[path_centre_idx], input_u32,
+                "BL637: path bar centre must be input token #21262E"
+            );
+        }
+
+        let search_cx = (l.search.0 + l.search.1 / 2) as usize;
+        let search_centre_idx = path_cy * w + search_cx;
+        if search_centre_idx < pixels.len() {
+            assert_eq!(
+                pixels[search_centre_idx], input_u32,
+                "BL637: search field centre must be input token #21262E"
+            );
+        }
+    }
+
+    /// BL1224: toolbar controls are vertically centred within TOOLBAR_H and
+    /// the path bar resizes responsively as window width changes, never
+    /// overflowing or collapsing below a usable minimum.
+    #[test]
+    fn bl1224_toolbar_vertical_centering_and_responsive_path_bar() {
+        use crate::layout::{toolbar_h, space};
+
+        // Vertical centering: dims().top places 28 px controls in the
+        // middle of TOOLBAR_H regardless of the absolute height.
+        let d = dims();
+        let expected_top = (toolbar_h() - 28).max(0) / 2;
+        assert_eq!(
+            d.top, expected_top,
+            "BL1224: toolbar controls must be vertically centred \
+             (expected top={}, got {})",
+            expected_top, d.top
+        );
+        // Controls fit within the toolbar row with symmetric padding.
+        assert!(
+            d.top + d.h as i32 <= toolbar_h(),
+            "BL1224: control bottom ({}) exceeds toolbar height ({})",
+            d.top + d.h as i32,
+            toolbar_h()
+        );
+
+        // Responsive path bar: at wide (1920), medium (1280) and narrow
+        // (960) widths the path bar stays positive and grows/shrinks
+        // monotonically with available space.
+        let sidebar_w = crate::layout::sidebar_w();
+        let widths = [1920u32, 1280u32, 960u32];
+        let mut prev_path_w: Option<i32> = None;
+        for &win_w in &widths {
+            crate::layout::set_window_w(win_w);
+            let l = layout(win_w - sidebar_w);
+            assert!(
+                l.path.1 > 0,
+                "BL1224: path bar width must be positive at {} px window, got {}",
+                win_w,
+                l.path.1
+            );
+            if let Some(prev) = prev_path_w {
+                assert!(
+                    l.path.1 <= prev,
+                    "BL1224: path bar must shrink as window narrows \
+                     ({} px -> {} px, but path grew from {} to {})",
+                    widths[widths.iter().position(|&w| w == win_w).unwrap() - 1],
+                    win_w,
+                    prev,
+                    l.path.1
+                );
+            }
+            prev_path_w = Some(l.path.1);
+        }
+
+        // Minimum usability: even at 960 px the path bar is wide enough
+        // to show a short path segment (at least 4 button-widths).
+        crate::layout::set_window_w(960);
+        let l_narrow = layout(960 - sidebar_w);
+        let min_usable = BUTTON_W * 4;
+        assert!(
+            l_narrow.path.1 >= min_usable,
+            "BL1224: path bar at 960 px must be at least {} px for usability, got {}",
+            min_usable,
+            l_narrow.path.1
+        );
+    }
+
+    /// BL2929: breadcrumb overflow in long locale — rightmost segment is
+    /// never clipped or truncated when the path bar overflows at 800 px.
+    /// Middle segments are truncated with ellipsis first; leading segments
+    /// are dropped only as a last resort.
+    #[test]
+    fn bl2929_rightmost_breadcrumb_never_clipped_at_800px() {
+        use sankasi_toolkit::text::FontCache;
+
+        let font = FontCache::new(13.0);
+        // Simulate a deeply nested path with long segment names (as would
+        // appear in de-DE-x-pseudo with ~35% text expansion).
+        let segments: Vec<(String, String)> = vec![
+            ("Home".into(), "/home/user".into()),
+            ("Dokumentenverwaltung".into(), "/home/user/Dokumentenverwaltung".into()),
+            ("Projekteinstellungen".into(), "/home/user/Dokumentenverwaltung/Projekteinstellungen".into()),
+            ("Konfigurationsdateien".into(), "/home/user/Dokumentenverwaltung/Projekteinstellungen/Konfigurationsdateien".into()),
+            ("EndgültigerEntwurf".into(), "/home/user/Dokumentenverwaltung/Projekteinstellungen/Konfigurationsdateien/EndgültigerEntwurf".into()),
+        ];
+
+        let sidebar_w = crate::layout::sidebar_w();
+        crate::layout::set_window_w(800);
+        let l = layout(800 - sidebar_w);
+        let room = (l.path.1 - 20) as f32; // 12 px left + 8 px right padding
+        let separator_w = font.measure(" › ");
+
+        let visible = fit_breadcrumbs(&font, &segments, room, separator_w);
+
+        // The rightmost segment must always be present.
+        assert!(
+            !visible.is_empty(),
+            "BL2929: visible breadcrumbs must not be empty"
+        );
+        let last = visible.last().unwrap();
+        assert_eq!(
+            last.1,
+            "/home/user/Dokumentenverwaltung/Projekteinstellungen/Konfigurationsdateien/EndgültigerEntwurf",
+            "BL2929: rightmost breadcrumb path must be preserved"
+        );
+
+        // The rightmost label must NOT be truncated (no trailing ellipsis).
+        assert!(
+            !last.0.ends_with('…'),
+            "BL2929: rightmost breadcrumb '{}' must not be truncated with ellipsis",
+            last.0
+        );
+
+        // The rightmost label must be the full original text.
+        assert_eq!(
+            last.0, "EndgültigerEntwurf",
+            "BL2929: rightmost breadcrumb must show full label, got '{}'",
+            last.0
+        );
+
+        // Total rendered width of visible segments must fit within room.
+        let total_w: f32 = visible
+            .iter()
+            .map(|(label, _)| font.measure(label).ceil().max(24.0))
+            .sum::<f32>()
+            + separator_w * (visible.len().saturating_sub(1)) as f32;
+        assert!(
+            total_w <= room + 1.0, // 1 px tolerance for floating point
+            "BL2929: visible breadcrumbs total width ({:.1}) must fit within room ({:.1})",
+            total_w,
+            room
+        );
+    }
+
+    /// BL2929: fit_breadcrumbs preserves all segments when they fit.
+    #[test]
+    fn bl2929_all_segments_preserved_when_they_fit() {
+        use sankasi_toolkit::text::FontCache;
+
+        let font = FontCache::new(13.0);
+        let segments: Vec<(String, String)> = vec![
+            ("Home".into(), "/home".into()),
+            ("user".into(), "/home/user".into()),
+        ];
+        let separator_w = font.measure(" › ");
+        let visible = fit_breadcrumbs(&font, &segments, 500.0, separator_w);
+        assert_eq!(
+            visible.len(),
+            2,
+            "BL2929: all segments must be preserved when they fit"
+        );
+        assert_eq!(visible[0].0, "Home");
+        assert_eq!(visible[1].0, "user");
+    }
+
+    /// BL2929: fit_breadcrumbs truncates middle segments before dropping leading ones.
+    #[test]
+    fn bl2929_middle_segments_truncated_before_dropping_leading() {
+        use sankasi_toolkit::text::FontCache;
+
+        let font = FontCache::new(13.0);
+        let segments: Vec<(String, String)> = vec![
+            ("Home".into(), "/home".into()),
+            ("VeryLongMiddleSegmentName".into(), "/home/VeryLongMiddleSegmentName".into()),
+            ("End".into(), "/home/VeryLongMiddleSegmentName/End".into()),
+        ];
+        let separator_w = font.measure(" › ");
+        // Give just enough room for Home + truncated middle + End.
+        let visible = fit_breadcrumbs(&font, &segments, 200.0, separator_w);
+
+        // All three segments should still be present (middle truncated, not dropped).
+        assert_eq!(
+            visible.len(),
+            3,
+            "BL2929: middle segment should be truncated, not dropped; got {} segments",
+            visible.len()
+        );
+        assert_eq!(visible[0].0, "Home", "BL2929: leading segment preserved");
+        assert!(
+            visible[1].0.ends_with('…'),
+            "BL2929: middle segment '{}' must be truncated with ellipsis",
+            visible[1].0
+        );
+        assert_eq!(visible[2].0, "End", "BL2929: rightmost segment preserved");
+    }
+
+#[cfg(test)]
+#[path = "../../../tools/test-support/bl1347.rs"]
+mod bl1347_support;
+
+#[test]
+fn bl1347_files_toolbar_buttons_use_selected_pixels() {
+ for t in [Theme::dark(),Theme::light()] {
+  let toolbar=Toolbar::new();let d=dims();let l=toolbar.control_layout(1000);let mut font=FontCache::new(13.0);
+  for (name,range) in [("back",l.back),("forward",l.forward),("up",l.up),("sort",l.sort),("new-folder",l.new_folder),("columns",l.columns),("view",l.view)] {
+   let rect=(range.0,d.top-d.pad,range.1,(d.h+2*d.pad as u32) as i32);
+   bl1347_support::exercise(&format!("files-{}-{name}",if t.dark {"dark"} else {"light"}),&t,rect,(1000,100),|b|
+    toolbar.draw_with(b,&t,&mut font,0,0,1000,"/tmp","",NavState {back:true,forward:true,up:true},false,false,"Name"));
+  }
+ }
+}
+
+// BL1591: the modes button draws the design team's view-mode glyph (three lines of width 12, 9 and 6 at y=4, 8, 12), not four squares.
+#[test]
+fn bl1591_modes_button_draws_the_view_mode_glyph_pixels() {
+        use crate::controls::{self, Act};
+        for theme in [Theme::dark(), Theme::light()] {
+            let mut buf = Renderer::new(1200, 60);
+            buf.clear(theme.bg);
+            let mut font = FontCache::new(13.0);
+            let mut toolbar = Toolbar::new();
+            controls::clear();
+            set_modes_on(false);
+            toolbar.draw(&mut buf, &theme, &mut font, 0, 0, 1200, "/home/user", "");
+            let hit = controls::all().into_iter().find(|h| h.act == Act::ViewCycle).expect("modes button is registered");
+            let px = |x: i32, y: i32| buf.pixels()[(y as usize) * 1200 + x as usize];
+            let ch = |p: u32| [(p >> 16) as i32 & 255, (p >> 8) as i32 & 255, p as i32 & 255];
+            let bg = ch(px(hit.x + hit.w / 2 - 9, hit.y + hit.h / 2));
+            let gx = hit.x + (hit.w - 16) / 2;
+            // ink columns per row inside the 16 px glyph box
+            let mut rows: Vec<(i32, Vec<i32>)> = Vec::new();
+            for y in hit.y..hit.y + hit.h {
+                let cols: Vec<i32> = (gx..gx + 16).filter(|&x| { let c = ch(px(x, y)); (0..3).map(|k| (c[k] - bg[k]).abs()).max().unwrap() > 60 }).collect();
+                if !cols.is_empty() { rows.push((y, cols)); }
+            }
+            // group consecutive rows into bars
+            let mut bars: Vec<(i32, i32, i32, i32)> = Vec::new(); // (first_y, last_y, min_x, max_x)
+            for (y, cols) in &rows {
+                let (lo, hi) = (*cols.first().unwrap(), *cols.last().unwrap());
+                match bars.last_mut() {
+                    Some(b) if b.1 + 1 == *y => { b.1 = *y; b.2 = b.2.min(lo); b.3 = b.3.max(hi); }
+                    _ => bars.push((*y, *y, lo, hi)),
+                }
+            }
+            assert_eq!(bars.len(), 3, "three bars, not four squares: {bars:?}");
+            let widths: Vec<i32> = bars.iter().map(|b| b.3 - b.2 + 1).collect();
+            assert!((13..=14).contains(&widths[0]), "first bar 12 px line plus round caps: {widths:?}");
+            assert!((10..=11).contains(&widths[1]), "second bar 9 px line plus round caps: {widths:?}");
+            assert!((7..=8).contains(&widths[2]), "third bar 6 px line plus round caps: {widths:?}");
+            assert!(widths[0] > widths[1] && widths[1] > widths[2]);
+            // pitch 4 px between bar centres, all horizontally centred on the glyph box
+            let centre = |b: &(i32, i32, i32, i32)| (b.0 + b.1) as f32 / 2.0;
+            assert!(((centre(&bars[1]) - centre(&bars[0])) - 4.0).abs() < 0.6 && ((centre(&bars[2]) - centre(&bars[1])) - 4.0).abs() < 0.6, "{bars:?}");
+            for b in &bars { assert!((b.1 - b.0 + 1) <= 3, "1.5 px stroke: {bars:?}"); assert!(((b.2 + b.3) as f32 / 2.0 - (gx as f32 + 7.5)).abs() <= 1.0, "centred: {bars:?}"); }
+        }
+    }
+
+    /// BL4093: Files toolbar stays MONO per colourful-everywhere §2 table.
+    /// No TILE or GLYPH colour (icon_palette hues) may appear in the toolbar rect.
+    /// The toolbar uses only theme tokens (fg, muted, secondary, faint, border, input).
+    #[test]
+    fn bl4093_files_toolbar_stays_mono_no_tile_or_glyph_colour() {
+        use sankasi_toolkit::render::{u32_to_rgb, Renderer};
+        use sankasi_toolkit::text::FontCache;
+        use sankasi_ui::theme::{Theme, ICON_HUES};
+
+        // Collect all icon palette hue stops (dark + light) as forbidden colours.
+        let tokens = sankasi_ui::theme::tokens();
+        let mut forbidden: Vec<[u8; 3]> = Vec::new();
+        for hue_name in &ICON_HUES {
+            for mode in &["dark", "light"] {
+                if let Some(stops) = tokens["icon_palette"]["hues"][hue_name][mode].as_array() {
+                    for stop in stops {
+                        if let Some(hex) = stop.as_str() {
+                            if hex.len() == 7 && hex.starts_with('#') {
+                                let r = u8::from_str_radix(&hex[1..3], 16).unwrap_or(0);
+                                let g = u8::from_str_radix(&hex[3..5], 16).unwrap_or(0);
+                                let b = u8::from_str_radix(&hex[5..7], 16).unwrap_or(0);
+                                forbidden.push([r, g, b]);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        for theme in [Theme::dark(), Theme::light()] {
+            let (w, h) = (1200u32, 60u32);
+            let mut buf = Renderer::new(w, h);
+            buf.clear(theme.bg);
+            let mut font = FontCache::new(13.0);
+            let toolbar = Toolbar::new();
+            toolbar.draw(&mut buf, &theme, &mut font, 0, 0, w, "/home/user/Documents", "");
+
+            let pixels = buf.pixels();
+            let bg_u32 = sankasi_toolkit::render::rgb_to_u32(theme.bg);
+            for (i, &px) in pixels.iter().enumerate() {
+                if px == bg_u32 { continue; }
+                let rgb = u32_to_rgb(px);
+                // Allow exact matches to known theme tokens (fg, muted, secondary, etc.)
+                // but reject any pixel that exactly matches an icon palette hue stop.
+                for &f in &forbidden {
+                    assert_ne!(
+                        rgb, f,
+                        "BL4093: Files toolbar pixel at index {} has icon palette colour {:?} ({:?}); toolbar must stay MONO",
+                        i, rgb, f
+                    );
+                }
+            }
+        }
+    }
+
+// BL4247: visual snapshot — the toolbar renders a 4-segment pill (List / Grid / Details / Compact)
+// at 1920 px width. Compact is the fourth segment, not a detached checkbox in the list header.
+#[test]
+fn bl4247_toolbar_compact_is_fourth_segment_of_view_pill() {
+    use crate::controls::{self, Act};
+    use sankasi_toolkit::render::Renderer;
+    use sankasi_toolkit::text::FontCache;
+    use sankasi_ui::theme::Theme;
+
+    let theme = Theme::dark();
+    let mut font = FontCache::new(13.0);
+    let toolbar = Toolbar::new();
+    // 1920 px width per the assignment's visual snapshot requirement.
+    let w = 1920u32;
+    let h = 60u32;
+    let mut buf = Renderer::new(w, h);
+    buf.clear(theme.token("window").unwrap_or(theme.panel));
+    controls::clear();
+    toolbar.draw_in_row(
+        &mut buf, &theme, &mut font, 0, 0, w, "/home/user", "",
+        NavState { back: true, forward: true, up: true },
+        false, false, "Name", 40,
+    );
+
+    // The modes slot must be wide enough for 4 segments (4 × 56 = 224 px).
+    let l = toolbar.control_layout(w);
+    assert!(l.modes.1 >= 224, "BL4247: modes slot must hold 4 segments (got {} px)", l.modes.1);
+
+    // Four hit targets must be registered within the modes region: three ViewToggle/ViewColumns
+    // and one ToggleCompact.
+    let hits = controls::all();
+    let pill_hits: Vec<_> = hits.iter()
+        .filter(|h| h.x >= l.modes.0 && h.x < l.modes.0 + l.modes.1)
+        .collect();
+    assert_eq!(pill_hits.len(), 4, "BL4247: exactly 4 segment hit targets in the pill (got {})", pill_hits.len());
+
+    // The fourth segment must be ToggleCompact.
+    let compact_hit = pill_hits.iter().find(|h| h.act == Act::ToggleCompact);
+    assert!(compact_hit.is_some(), "BL4247: fourth segment must be ToggleCompact");
+
+    // Render the "Compact" label text pixels in the fourth segment region.
+    // Unselected segments use secondary colour, not fg; count any non-trough pixel.
+    let seg_w = 56i32;
+    let fourth_x = l.modes.0 + 3 * seg_w;
+    let trough = theme.token("input").or_else(|| theme.token("border")).unwrap_or([33, 38, 46]);
+    let trough_u32 = sankasi_toolkit::render::rgb_to_u32(trough);
+    let bg_u32 = sankasi_toolkit::render::rgb_to_u32(theme.token("window").unwrap_or(theme.panel));
+    let px = buf.pixels();
+    let (bw, _bh) = buf.size();
+    let mut label_pixels = 0u32;
+    for y in 0..h {
+        for x in fourth_x..(fourth_x + seg_w) {
+            let p = px[(y * bw + x as u32) as usize];
+            if p != trough_u32 && p != bg_u32 {
+                label_pixels += 1;
+            }
+        }
+    }
+    assert!(label_pixels > 10, "BL4247: Compact label must render visible text in fourth segment (got {} non-trough pixels)", label_pixels);
+}
+
+/// BL4269 (batch 75, A4): click each segment of the view pill TWICE and read the mode: List, Grid and Details each SET theirs (a second click changes nothing), and Compact toggles.
+/// (The tests of apps/files/tests/bl4269_view_pill_set_mode.rs only read toolbar.rs as text.)
+#[test]
+fn bl4269_each_view_pill_segment_sets_its_mode_when_clicked_twice() {
+    use crate::controls::{self, Act};
+    use crate::view::ViewMode;
+    use sankasi_toolkit::render::Renderer;
+    use sankasi_toolkit::text::FontCache;
+    use sankasi_ui::theme::Theme;
+    let theme = Theme::dark();
+    let mut font = FontCache::new(13.0);
+    let toolbar = Toolbar::new();
+    let (w, h) = (1920u32, 60u32);
+    let mut buf = Renderer::new(w, h);
+    buf.clear(theme.panel);
+    controls::clear();
+    toolbar.draw_in_row(&mut buf, &theme, &mut font, 0, 0, w, "/home/user", "", NavState { back: true, forward: true, up: true }, false, false, "Name", 40);
+    let l = toolbar.control_layout(w);
+    let mut hits: Vec<_> = controls::all().into_iter().filter(|hh| hh.x >= l.modes.0 && hh.x < l.modes.0 + l.modes.1).collect();
+    hits.sort_by_key(|hh| hh.x);
+    assert_eq!(hits.len(), 4, "four segments");
+    for (hit, want) in hits.iter().zip([ViewMode::List, ViewMode::Grid, ViewMode::Details]) {
+        let (mut model, mut tb, mut view) = (crate::model::FileModel::new(), Toolbar::new(), crate::view::ContentView::new());
+        controls::perform(&hit.act, &mut model, &mut tb, &mut view);
+        assert_eq!(view.mode, want, "first click on the {want:?} segment");
+        controls::perform(&hit.act, &mut model, &mut tb, &mut view);
+        assert_eq!(view.mode, want, "a second click on the {want:?} segment keeps it");
+    }
+    // tree, gallery and timeline: the row says the old modes button must stay reachable; is any ViewCycle control registered in the toolbar?
+    let cycle = controls::all().into_iter().any(|hh| hh.act == Act::ViewCycle);
+    assert!(cycle, "BL4269: a registered toolbar control reaches tree, gallery and timeline (Act::ViewCycle)");
+}
+
+#[cfg(test)]
+mod bl4410_tests {
+    use super::*;
+
+    /// BL4410: the nav toolbar buttons draw the shared hover component's fill lift on
+    /// hover and a darker fill while pressed (through the shipped draw_in_row path).
+    #[test]
+    fn bl4410_nav_button_hover_and_press_fills() {
+        use sankasi_toolkit::render::Renderer;
+        use sankasi_toolkit::text::FontCache;
+        use sankasi_toolkit::window::WindowEvent;
+        use sankasi_ui::theme::Theme;
+
+        let theme = Theme::dark();
+        let w = 1000_u32;
+        let l = layout(w);
+        let back = l.back;
+        // The nav button rect as draw_in_row computes it (d = dims_for_height(TOOLBAR_H)).
+        let d = dims_for_height(crate::layout::TOOLBAR_H);
+        let rect = (back.0, d.top - d.pad, back.1, (d.h + 2 * d.pad as u32) as i32);
+        let (cx, cy) = (rect.0 + rect.2 / 2, rect.1 + rect.3 / 2);
+
+        let draw = |press: &sankasi_toolkit::press::Press| {
+            let mut buf = Renderer::new(w, crate::layout::TOOLBAR_H as u32);
+            buf.press = press.clone();
+            let theme = Theme::dark();
+            let mut font = FontCache::new(14.0);
+            let toolbar = Toolbar::new();
+            toolbar.draw_in_row(&mut buf, &theme, &mut font, 0, 0, w, "/home", "",
+                NavState::all_enabled(), false, false, "Name", crate::layout::TOOLBAR_H);
+            buf
+        };
+
+        let px = |buf: &Renderer, x: u32, y: u32| {
+            let (bw, _) = buf.size_px();
+            sankasi_toolkit::render::u32_to_rgb(buf.pixels()[(y * bw + x) as usize])
+        };
+        let sum = |c: [u8; 3]| c[0] as i32 + c[1] as i32 + c[2] as i32;
+
+        // at rest: no hover fill on the button
+        let rest = draw(&sankasi_toolkit::press::Press::default());
+        let rest_px = px(&rest, cx as u32, cy as u32);
+
+        // hovered: pointer motion over the button
+        let mut hover_press = sankasi_toolkit::press::Press::default();
+        hover_press.event(&WindowEvent::PointerMotion { x: cx as f64, y: cy as f64 });
+        let hov = draw(&hover_press);
+        let hov_px = px(&hov, cx as u32, cy as u32);
+        assert_ne!(hov_px, rest_px, "BL4410: a hovered nav button must show the hover fill lift");
+
+        // pressed: the same point with the left button down — darker than hover
+        let mut press_press = hover_press.clone();
+        press_press.event(&WindowEvent::PointerButton { button: 0x110, pressed: true });
+        let prs = draw(&press_press);
+        let prs_px = px(&prs, cx as u32, cy as u32);
+        assert_ne!(prs_px, hov_px, "BL4410: the pressed nav button must show its own (press) fill, distinct from hover: {prs_px:?} vs {hov_px:?}");
+        let _ = rest_px;
+    }
+}

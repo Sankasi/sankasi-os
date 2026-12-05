@@ -1,0 +1,16 @@
+# Search vocabulary for the notifications pane (docs/design/settings-host.md section 3.3): terms the pane answers to,
+# declared here rather than derived from its title. Each [[section]] has its own term set so search lands inside it.
+
+terms = ["dnd", "do not disturb", "alert", "toast", "bell"]
+
+[[section]]
+name = "Do Not Disturb"
+terms = []
+
+[[section]]
+name = "Show on Lock Screen"
+terms = []
+
+[[section]]
+name = "Notification Sounds"
+terms = []

@@ -1,0 +1,145 @@
+{
+	"state": {
+		"tabs": [{"id": "tab-1", "path": "~", "label": "Home"}],
+		"active_tab": "tab-1",
+		"split_mode": false,
+		"left_pane_path": "~",
+		"right_pane_path": "~",
+		"drag_source_pane": "",
+		"next_tab_id": 2
+	},
+	"root": {
+		"type": "window",
+		"testid": "files-root",
+		"children": [
+			{
+				"type": "stack",
+				"testid": "files-tab-bar",
+				"role": "tablist",
+				"children": [
+					{
+						"type": "list",
+						"testid": "files-tabs-list",
+						"items": "{{state.tabs}}",
+						"item": {
+							"type": "button",
+							"testid": "files-tab-{{item.id}}",
+							"role": "tab",
+							"label": "{{item.label}}",
+							"on_click": [{"set": "state.active_tab", "value": "{{item.id}}"}]
+						}
+					},
+					{
+						"type": "button",
+						"testid": "files-new-tab-btn",
+						"role": "button",
+						"label": "+",
+						"on_click": [
+							{"set": "state.tabs", "push": {"id": "tab-{{state.next_tab_id}}", "path": "~", "label": "New Tab"}},
+							{"set": "state.active_tab", "value": "tab-{{state.next_tab_id}}"},
+							{"set": "state.next_tab_id", "value": "{{state.next_tab_id + 1}}"}
+						]
+					}
+				]
+			},
+			{
+				"type": "stack",
+				"testid": "files-toolbar",
+				"role": "toolbar",
+				"children": [
+					{
+						"type": "button",
+						"testid": "files-split-toggle",
+						"role": "button",
+						"label": "Split View (F3)",
+						"on_click": [{"set": "state.split_mode", "value": "{{!state.split_mode}}"}]
+					},
+					{
+						"type": "button",
+						"testid": "files-close-tab-btn",
+						"role": "button",
+						"label": "Close Tab (Ctrl+W)",
+						"on_click": [{"set": "state.sr_announce", "value": "Tab closed"}]
+					}
+				]
+			},
+			{
+				"type": "stack",
+				"testid": "files-content-area",
+				"role": "region",
+				"children": [
+					{
+						"type": "stack",
+						"testid": "files-left-pane",
+						"role": "region",
+						"label": "Left pane",
+						"bind": "state.left_pane_path",
+						"on_drop": [
+							{"set": "state.left_pane_path", "value": "{{drag.path}}"},
+							{"set": "state.sr_announce", "value": "Moved to left pane"}
+						],
+						"children": [
+							{
+								"type": "list",
+								"testid": "files-left-file-list",
+								"role": "list",
+								"label": "Files in left pane",
+								"items": [],
+								"item": {
+									"type": "button",
+									"testid": "files-left-item-{{item.name}}",
+									"role": "option",
+									"label": "{{item.name}}",
+									"draggable": true,
+									"on_drag_start": [{"set": "state.drag_source_pane", "value": "left"}]
+								}
+							}
+						]
+					},
+					{
+						"type": "stack",
+						"testid": "files-right-pane",
+						"role": "region",
+						"label": "Right pane",
+						"bind": "state.right_pane_path",
+						"visible": "{{state.split_mode}}",
+						"on_drop": [
+							{"set": "state.right_pane_path", "value": "{{drag.path}}"},
+							{"set": "state.sr_announce", "value": "Moved to right pane"}
+						],
+						"children": [
+							{
+								"type": "list",
+								"testid": "files-right-file-list",
+								"role": "list",
+								"label": "Files in right pane",
+								"items": [],
+								"item": {
+									"type": "button",
+									"testid": "files-right-item-{{item.name}}",
+									"role": "option",
+									"label": "{{item.name}}",
+									"draggable": true,
+									"on_drag_start": [{"set": "state.drag_source_pane", "value": "right"}]
+								}
+							}
+						]
+					}
+				]
+			},
+			{
+				"type": "text",
+				"testid": "files-a11y-announcer",
+				"role": "status",
+				"label": "{{state.sr_announce}}"
+			}
+		]
+	},
+	"shortcuts": {
+		"Ctrl+t": [{"set": "state.tabs", "push": {"id": "tab-{{state.next_tab_id}}", "path": "~", "label": "New Tab"}}, {"set": "state.active_tab", "value": "tab-{{state.next_tab_id}}"}, {"set": "state.next_tab_id", "value": "{{state.next_tab_id + 1}}"}],
+		"Ctrl+w": [{"set": "state.sr_announce", "value": "Tab closed"}],
+		"Ctrl+PageUp": [{"set": "state.sr_announce", "value": "Previous tab"}],
+		"Ctrl+PageDown": [{"set": "state.sr_announce", "value": "Next tab"}],
+		"F3": [{"set": "state.split_mode", "value": "{{!state.split_mode}}"}]
+	}
+}

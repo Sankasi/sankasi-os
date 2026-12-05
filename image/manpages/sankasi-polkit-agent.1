@@ -1,0 +1,26 @@
+.TH SANKASI-POLKIT-AGENT 1 "November 2026" "Sankasi OS" "User Commands"
+.SH NAME
+sankasi-polkit-agent \- polkit authentication agent for the Sankasi OS session
+.SH SYNOPSIS
+.B sankasi-polkit-agent
+.SH DESCRIPTION
+.B sankasi-polkit-agent
+registers with polkitd as the authentication agent of the current login
+session and shows a themed password dialog whenever an action needs
+authentication, for example installing software from the App Store or
+running a command with
+.BR pkexec (1).
+The password is checked by polkit's own helper,
+.BR polkit-agent-helper-1 ,
+and is never stored. It is started by the Sankasi session script.
+.SH ENVIRONMENT
+.TP
+.B RUST_LOG
+Log level; the session writes the log to ~/.local/state/sankasi/polkit-agent.log.
+.TP
+.B SANKASI_POLKIT_HELPER
+Path of the polkit authentication helper (default /usr/lib/polkit-1/polkit-agent-helper-1).
+.SH SEE ALSO
+.BR pkexec (1),
+.BR polkit (8),
+.BR sankasi-compositor (1)

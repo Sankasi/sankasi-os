@@ -1,0 +1,12 @@
+[package]
+name = "sankasi-env"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "Sankasi OS rename compatibility: SANKASI_* variables with the legacy names as a fallback, and the first-run move of the person's folders"
+
+[dependencies]
+serde_json = "1"
+
+[dev-dependencies]
+tempfile = "3"

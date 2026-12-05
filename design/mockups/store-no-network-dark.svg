@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 800" width="1200" height="800">
+ <defs>
+ <style>
+ .bg { fill: #121110; }
+ .window { fill: #1a1918; }
+ .titlebar { fill: #232120; }
+ .sidebar { fill: #0b0a0a; }
+ .surface { fill: #1a1918; }
+ .border { stroke: #34312f; stroke-width: 1; fill: none; }
+ .divider { stroke: #34312f; stroke-width: 1; }
+ .text-primary { fill: #f0edea; font-family: Inter, sans-serif; }
+ .text-secondary { fill: #bab2ad; font-family: Inter, sans-serif; }
+ .text-muted { fill: #8a8480; font-family: Inter, sans-serif; }
+ .accent { fill: #f05a38; }
+ .accent-fg { fill: #1a0a06; font-family: Inter, sans-serif; }
+ .warn { fill: #f08a3c; }
+ .icon-stroke { stroke: #8a8480; stroke-width: 2; fill: none; }
+ </style>
+ </defs>
+ <rect class="bg" width="1200" height="800"/>
+ <rect class="window" x="40" y="40" width="1120" height="720" rx="14"/>
+ <rect class="border" x="40" y="40" width="1120" height="720" rx="14"/>
+ <rect class="titlebar" x="40" y="40" width="1120" height="28" rx="14"/>
+ <rect class="titlebar" x="40" y="60" width="1120" height="8"/>
+ <!-- Sidebar -->
+ <rect class="sidebar" x="40" y="68" width="200" height="692"/>
+ <line class="border" x1="240" y1="68" x2="240" y2="760"/>
+ <text class="text-muted" x="56" y="92" font-size="11" font-weight="600">STORE</text>
+ <text class="text-primary" x="64" y="120" font-size="13">Explore</text>
+ <text class="text-secondary" x="64" y="148" font-size="13">Installed</text>
+ <text class="text-secondary" x="64" y="176" font-size="13">Updates</text>
+ <!-- No network empty state centred -->
+ <!-- Wi-Fi off icon -->
+ <g transform="translate(700, 310)">
+ <path class="icon-stroke" d="M-30,10 Q0,-30 30,10" stroke-linecap="round"/>
+ <path class="icon-stroke" d="M-20,18 Q0,-10 20,18" stroke-linecap="round"/>
+ <circle class="icon-stroke" cx="0" cy="28" r="3" fill="#8a8480"/>
+ <line class="icon-stroke" x1="-28" y1="-20" x2="28" y2="36" stroke="#f08a3c" stroke-width="3" stroke-linecap="round"/>
+ </g>
+ <text class="text-primary" x="700" y="385" font-size="18" font-weight="500" text-anchor="middle">No internet connection</text>
+ <text class="text-secondary" x="700" y="410" font-size="13" text-anchor="middle">The App Store needs a network connection to browse and install apps.</text>
+ <!-- Action button: retry -->
+ <rect class="accent" x="620" y="430" width="160" height="36" rx="10"/>
+ <text class="accent-fg" x="700" y="453" font-size="13" font-weight="500" text-anchor="middle">Try Again</text>
+</svg>

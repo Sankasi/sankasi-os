@@ -1,0 +1,215 @@
+[package]
+name = "sankasi-compositor"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "Sankasi OS Wayland compositor"
+
+[features]
+default = ["wayland", "session-dbus"]
+# logind and polkit agent (zbus 4) — fixed by w140
+session-dbus = []
+# BL2139: lets a headless test point the lock screen's PAM conversation at its own service directory (`pam_auth::use_test_confdir`).
+# Never in the default features and turned on only through this crate's own dev-dependency below (resolver 2 keeps a dev-dependency's
+# features out of the release build), so the shipped lock screen has no way to redirect PAM.
+test-pam = []
+# BL543: real virtual-touchpad tests require access to /dev/uinput.
+uinput-tests = ["wayland"]
+# BL629: runs the real grim executable against a private headless display.
+grim-tests = ["wayland"]
+# the binary (main.rs) needs logind's SessionManager/SessionEvent, so the wayland feature always brings session-dbus along
+# (`--no-default-features --features wayland` is precheck's first cargo variant and failed to compile main.rs:94 without it)
+wayland = [
+    "session-dbus",
+    "smithay",
+    "wayland-server",
+    "wayland-scanner",
+    "wayland-protocols",
+    "wayland-protocols-misc",
+    "wayland-protocols-wlr",
+    "wayland-backend",
+]
+
+[dependencies]
+sankasi-env = { path = "../crates/sankasi-env" }
+# SC6: the X resource Xft.dpi written on Xwayland's root window (wayland_socket::set_x11_xft_dpi)
+x11rb = "0.13"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+# BL318: per-app window rules from TOML config
+toml = "0.8"
+regex = "1"
+# MO6/MO28: dialog motion tokens (dialog.enter, dialog.exit) from the platform motion registry
+sankasi-motion = { path = "../crates/motion" }
+# Smithay compositor framework (MIT) — 0.4 bundles drm-extras internally
+smithay = { version = "0.4", optional = true, default-features = false, features = ["backend_winit", "backend_drm", "backend_gbm", "backend_egl", "backend_session_libseat", "renderer_glow", "renderer_gl", "desktop", "xwayland", "wayland_frontend"] }
+wayland-server = { version = "0.31", optional = true }
+# CG10: generates the sankasi_motion_v1 protocol (protocols/sankasi-motion-v1.xml)
+wayland-scanner = { version = "0.31", optional = true }
+wayland-protocols = { version = "0.32", optional = true, features = ["server"] }
+# OR13: input-method-v2 protocol (text-input-v3 is in wayland-protocols::wp::text_input::zv3)
+wayland-protocols-misc = { version = "0.3", optional = true, features = ["server"] }
+# Row 536: wlr-screencopy-v1 protocol for screen capture (server-side)
+wayland-protocols-wlr = { version = "0.3", optional = true, features = ["server"] }
+wayland-backend = { version = "0.3", optional = true, features = ["server_system", "client_system"] }
+
+# Engine integration (local path)
+sankasi-shortcuts = { path = "../crates/sankasi-shortcuts" }
+sankasi-solar = { path = "../crates/sankasi-solar" }
+sankasi-slideshow = { path = "../crates/sankasi-slideshow" }
+sankasi-appmenu = { path = "../crates/sankasi-appmenu" }
+sankasi-ui = { path = "../crates/sankasi-ui" }
+sankasi-a11y = { path = "../crates/sankasi-a11y" }
+# BL3562: blur-behind request types for per-surface glass blur on overlays like Quick Look.
+sankasi-blur-behind = { path = "../crates/sankasi-blur-behind" }
+# BL3507: the lock screen listens to the fingerprint reader through fprintd
+sankasi-fprint = { path = "../crates/sankasi-fprint" }
+# BL2848: the battery saver's state machine and its shared state files
+sankasi-energy = { path = "../crates/sankasi-energy" }
+sankasi-toolkit = { path = "../crates/sankasi-toolkit" }
+sankasi-memory-pressure = { path = "../crates/sankasi-memory-pressure" }
+sankasi-system-errors = { path = "../crates/sankasi-system-errors" }
+# event sounds (volume tick, shutter, login, logout); honours the sound-effects setting
+sankasi-sound = { path = "../crates/sankasi-sound" }
+sankasi-suspend = { path = "../crates/sankasi-suspend" }
+# the Sankasi cursor theme loader (cursor_theme) draws the pointer; its own crate, so the toolkit's SVG renderer is not linked (CG6)
+sankasi-cursor = { path = "../crates/sankasi-cursor" }
+
+# F12: the clipboard and drag rules (the pure table; no service code)
+sankasi-permissions = { path = "../crates/permissions" }
+# S1: who called, from the kernel, with a pidfd
+sankasi-caller-identity = { path = "../crates/caller-identity" }
+# OR8: the window policy (workspaces, focus order, tiling) as its own model: docs/design/pane-split.md
+sankasi-pane = { path = "../crates/pane" }
+# TS5-TS30: window arrangement decisions (snap, split, focus space, stage, diagnostics)
+sankasi-tessera = { path = "../crates/tessera" }
+# W141: the policy of the app processes started ahead of a click (docs/design/desktop-checklist.md W141)
+sankasi-prewarm = { path = "../crates/prewarm" }
+
+# Desktop Actions API (row 584)
+sankasi-desktop-actions = { path = "desktop-actions" }
+
+# System Object Model (row 690): compositor publishes state snapshots
+sankasi-system-objects = { path = "../crates/system-objects" }
+# MO1-MO51: the motion tokens, event registry, settings and transition state machine (platform/motion)
+
+# Session & security (row 511)
+zbus = { version = "4", default-features = false, features = ["tokio"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
+futures-util = "0.3"
+libc = "0.2"
+pam-sys = "1.0.0-alpha5"
+
+# Utilities
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+anyhow = "1"
+thiserror = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+base64 = "0.22"
+bincode = "1"
+dirs = "6"
+notify = { version = "6", default-features = false, features = ["macos_kqueue"] }
+
+# CG2: GPU composition. EGL and GBM are loaded at run time (khronos-egl "dynamic", libloading), so a machine without
+# them starts on the CPU path.
+khronos-egl = { version = "6", features = ["dynamic"] }
+glow = "0.16"
+libloading = "0.8"
+
+# Row 816: headless compose PNG export
+# CG6: PNG encoding only (the unit tests decode PNG in-process through decode.rs, #[cfg(test)] only) (screenshots, frame dumps of the compositor's own pixels); every image the compositor shows is
+# decoded by the sandboxed helper (decode/, sankasi-decode)
+image = { version = "0.25", default-features = false, features = ["png"] }
+sankasi-decode = { path = "decode", default-features = false }
+
+# Row 817: anti-aliased label rendering for launcher icons
+ab_glyph = "0.2"
+rustix = { version = "0.38", features = ["fs"] }
+
+# Row 919 owner request: render real SVG icons from /usr/share/icons/Sankasi
+# in dock and launcher instead of coloured placeholder squares.
+tiny-skia = "0.11"
+
+# Input: libinput udev backend + xkb keymap compilation (owner top priority).
+input = { version = "0.9", features = ["udev"] }
+xkbcommon = "0.8"
+
+
+# the switcher's and the overview's cards show the theme's app icons: the .desktop Icon= and the theme path, found with no image code
+# (serde_json and libc only); the SVG is drawn by the sandboxed decode helper (CG6: nothing here parses an image)
+sankasi-app-discovery = { path = "../crates/sankasi-app-discovery" }
+
+[build-dependencies]
+serde_json = "1"  # build.rs: the looks' JSON files become literals (CG6)
+
+[[bin]]
+# the compositor itself
+name = "sankasi-compositor"
+path = "src/main.rs"
+
+[[bin]]
+name = "compose-headless"
+path = "src/bin/compose-headless.rs"
+
+[[bin]]
+name = "sankasi-lock-verify"
+path = "src/bin/sankasi-lock-verify.rs"
+
+[[bin]]
+name = "frame-miss-gate"
+path = "src/bin/frame-miss-gate.rs"
+
+[[bin]]
+name = "sankasi-recovery-selftest"
+path = "src/bin/recovery-selftest.rs"
+
+[[bin]]
+name = "app-startup-bench"
+path = "src/bin/app-startup-bench.rs"
+required-features = ["wayland"]
+
+[dev-dependencies]
+sankasi-avatars = { path = "../crates/sankasi-avatars" }
+# BL2139: the integration tests get the `test-pam` feature of this very crate
+sankasi-compositor = { path = ".", features = ["test-pam"] }
+sankasi-test-timing = { path = "../crates/test-timing" }
+serial_test = "3"
+# the apps' own toolkit, as a real client on the socket (toolkit_later_frames.rs)
+sankasi-toolkit = { path = "../crates/sankasi-toolkit" }
+# the signed-install fixture of the permissions tests (tests/support/permissions_service.rs includes it)
+ed25519-dalek = { version = "2", features = ["rand_core"] }
+sha2 = "0.10"
+hex = "0.4"
+tempfile = "3"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+wayland-client = "0.31"
+# BL664: a tiny X11 client for the XWayland window-manager tests (override-redirect windows, resize, state)
+x11rb = "0.13"
+wayland-protocols = { version = "0.32", features = ["client"] }
+wayland-protocols-wlr = { version = "0.3", features = ["client"] }
+wayland-protocols-misc = { version = "0.3", features = ["client"] }
+# DP1: the theme service's own writer, so the live theme test reads exactly what it writes
+sankasi-theme-service = { path = "../crates/theme-service" }
+# BL25: proptest/fuzz for desktop.json parser — malformed input never panics
+proptest = "1"
+
+[[bench]]
+name = "gpu_budget"
+harness = false
+
+[[bin]]
+name = "sk-material-verify"
+path = "src/bin/sk-material-verify.rs"
+
+[[bin]]
+name = "sk-scene-dump"
+path = "src/bin/sk-scene-dump.rs"
+
+[[bin]]
+name = "sk-material-report"
+path = "src/bin/sk-material-report.rs"
+
+[[bin]]
+name = "sk-glass-metrics"
+path = "src/bin/sk-glass-metrics.rs"

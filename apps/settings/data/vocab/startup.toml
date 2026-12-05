@@ -1,0 +1,12 @@
+# Search vocabulary for the startup pane (docs/design/settings-host.md section 3.3): terms the pane answers to,
+# declared here rather than derived from its title. Each [[section]] has its own term set so search lands inside it.
+
+terms = ["autostart", "login", "boot", "boot menu", "grub", "shift", "session", "launch"]
+
+[[section]]
+name = "Show boot menu"
+terms = []
+
+[[section]]
+name = "Startup Applications"
+terms = []

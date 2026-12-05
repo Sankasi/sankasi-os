@@ -1,0 +1,478 @@
+//! docs/design/window-menu.md section 10 (builder checklist) on the CPU frame: the menu's material, size, anchor and rows, the two-stroke ring
+//! on the chosen row with no fill, the separators, the destructive and disabled tokens, the submenu, the Always on top check, the Move and
+//! Resize outline and hint pill, and the Reduce transparency fallback.
+use super::winmenu::{self, ROW_H};
+use super::*;
+use crate::state::{ClientBufferPixels, OutputConfig, Rect, ShellKind, ShellSurfaceId, WindowId};
+use crate::window_menu::{Item, Mode, WindowMenu};
+
+/// The menu position of `item` (BL2747 added Move to Display, so no fixed row numbers).
+fn idx(item: Item) -> usize {
+    Item::ALL.iter().position(|i| *i == item).unwrap()
+}
+
+fn px(f: &[u8], x: i32, y: i32) -> [u8; 3] {
+    let i = ((y as u32 * 1920 + x as u32) * 4) as usize;
+    [f[i], f[i + 1], f[i + 2]]
+}
+
+fn near(a: [u8; 3], b: [u8; 3], tol: i32) -> bool {
+    (0..3).all(|i| (a[i] as i32 - b[i] as i32).abs() <= tol)
+}
+
+fn scene(at: Rect) -> CompositorState {
+    let mut s = CompositorState::new(OutputConfig { name: "WINMENU".into(), physical_size: (1920, 1080), scale: 1.0, ..Default::default() });
+    s.display_modes.reduced_motion = true;
+    s.cursor_position = (-50.0, -50.0);
+    s.windows_dark = true;
+    s.active_theme.variant = "dark".into();
+    let plate = vec![120u8, 124, 130, 255].repeat(1920 * 1080);
+    crate::layer_shell::register_layer_surface(&mut s, ShellSurfaceId(1), ShellKind::DesktopSurface, Rect { x: 0, y: 0, width: 1920, height: 1080 }, 1, 0, None, "spec-plate".into());
+    crate::layer_shell::set_layer_buffer(&mut s, ShellSurfaceId(1), ClientBufferPixels { width: 1920, height: 1080, scale: 1, pixels: plate });
+    crate::windows::add_window(&mut s, WindowId(1), "Window".into(), at, "org.sankasi.files".into());
+    crate::windows::add_window(&mut s, WindowId(2), "Other".into(), Rect { x: 40, y: 40, width: 300, height: 200 }, "org.sankasi.notes".into());
+    crate::windows::add_workspace(&mut s);
+    s.motion.active.clear();
+    let ws = s.windows.get_mut(&WindowId(1)).unwrap();
+    ws.chrome = true;
+    crate::windows::activate(&mut s, WindowId(1));
+    s
+}
+
+fn open(s: &mut CompositorState, index: usize, mode: Mode) {
+    s.window_menu = Some(WindowMenu { window: WindowId(1), index, mode, opened: std::time::Instant::now(), closing: None });
+}
+
+fn menu_frame(s: &CompositorState) -> Vec<u8> {
+    glass::clear_glass_cache();
+    capture_screenshot(s).unwrap()
+}
+
+#[test]
+fn window_menu_material_size_anchor_and_reposition() {
+    // the material is exactly the popover's and the pill's the HUD's (docs/design/window-menu.md 1 and 7.2)
+    // BL4201: the dark popover is blur 16, saturation 1.12, tint 0.54
+    assert_eq!(glass::material_blur("popover"), 16);
+    assert!((glass::material_saturation("popover") - 1.12).abs() < 1e-6);
+    assert!((glass::material_mode_num("popover", "tint_alpha", true).unwrap() - 0.54).abs() < 1e-6);
+    assert!((glass::material_mode_num("popover", "noise", true).unwrap() - 0.014).abs() < 1e-6);
+    assert_eq!(glass::material_blur("hud"), 24);
+    assert!((glass::material_mode_num("hud", "tint_alpha", true).unwrap() - 0.78).abs() < 1e-6);
+    assert!((glass::material_mode_num("hud", "noise", true).unwrap() - 0.010).abs() < 1e-6);
+    // 220 px wide, 32 px rows (one per Item), 6 px padding and two 9 px separator gaps; anchored 4 px under the title bar's left edge
+    let at = Rect { x: 300, y: 200, width: 600, height: 400 };
+    let mut s = scene(at);
+    open(&mut s, 0, Mode::Menu);
+    let lay = winmenu::layout(&s).unwrap();
+    let tb = crate::ssd::titlebar_rect(&s.windows[&WindowId(1)]);
+    assert_eq!(lay.rows.len(), Item::ALL.len());
+    assert_eq!((lay.menu.width, lay.menu.height), (220, 6 + Item::ALL.len() as u32 * ROW_H + 2 * 9 + 6));
+    // BL4271: under the title bar's left edge (it was centred by BL3374); BL4426 (design 4 Dec 17:39, 33-window-menu: "multiple enclosure
+    // strokes create a heavy frame, especially beside the already luminous window edge"): 8 px in from it
+    assert_eq!((lay.menu.x, lay.menu.y), (tb.x + winmenu::MENU_INSET, tb.y + tb.height as i32 + 4), "4 px below the title bar, 8 px in from its left edge");
+    assert_eq!(winmenu::MENU_INSET, 8);
+    assert!(lay.rows.iter().all(|(_, r)| r.height == ROW_H && r.width == 220));
+    assert_eq!(lay.separators.len(), 2, "two separators");
+    // repositioned when it would be within 8 px of the screen's edge
+    let mut s = scene(Rect { x: 1850, y: 900, width: 600, height: 400 });
+    open(&mut s, 0, Mode::Menu);
+    let lay = winmenu::layout(&s).unwrap();
+    assert!(lay.menu.x + 220 <= 1920 - 8 && lay.menu.y + lay.menu.height as i32 <= 1080 - 8 && lay.menu.x >= 8 && lay.menu.y >= 8, "{:?}", lay.menu);
+}
+
+#[test]
+fn window_menu_ring_has_two_strokes_and_no_fill_and_separators_and_tokens() {
+    let mut s = scene(Rect { x: 300, y: 200, width: 600, height: 400 });
+    // the chosen row is not the first; Close is the destructive one
+    open(&mut s, 1, Mode::Menu);
+    let lay = winmenu::layout(&s).unwrap();
+    let f = menu_frame(&s);
+    let row = lay.rows[1].1;
+    // the chosen row (Maximise): outer 1 px #FFFFFF, inner 1 px #0A1828, inset into the row, no fill
+    let x = row.x + 100;
+    assert!(near(px(&f, x, row.y), [255, 255, 255], 3), "outer ring stroke: {:?}", px(&f, x, row.y));
+    assert!(near(px(&f, x, row.y + 1), [10, 24, 40], 3), "inner ring stroke: {:?}", px(&f, x, row.y + 1));
+    let other = lay.rows[2].1;
+    assert!(near(px(&f, row.x + 200, row.y + 16), px(&f, row.x + 200, other.y + 16), 2), "no fill on the chosen row");
+    // separators: 1 px border_subtle #2E3239, two of them
+    for y in &lay.separators {
+        assert!(near(px(&f, lay.menu.x + 110, *y), [46, 50, 57], 3), "separator at y={y}: {:?}", px(&f, lay.menu.x + 110, *y));
+        assert!(!near(px(&f, lay.menu.x + 110, *y + 2), [46, 50, 57], 3));
+    }
+    // Close uses text_destructive #D94F4F, not text_primary
+    let close = lay.rows[idx(Item::Close)].1;
+    let mut best = 999;
+    for yy in close.y..close.y + 32 { for xx in close.x + 12..close.x + 120 {
+        let p = px(&f, xx, yy);
+        best = best.min((0..3).map(|i| (p[i] as i32 - [217, 79, 79][i]).abs()).sum::<i32>());
+    } }
+    assert!(best <= 12, "a Close label pixel in text_destructive: nearest differs by {best}");
+    // a disabled item uses the text_disabled #7A7F88 token itself, not an alpha fade: Resize on a maximised window
+    s.windows.get_mut(&WindowId(1)).unwrap().maximized = true;
+    open(&mut s, 0, Mode::Menu);
+    let lay = winmenu::layout(&s).unwrap();
+    let f = menu_frame(&s);
+    let resize = lay.rows[3].1;
+    let mut best = 999;
+    for yy in resize.y..resize.y + 32 { for xx in resize.x + 12..resize.x + 100 {
+        let p = px(&f, xx, yy);
+        best = best.min((0..3).map(|i| (p[i] as i32 - [122, 127, 136][i]).abs()).sum::<i32>());
+    } }
+    assert!(best <= 12, "a disabled label pixel in text_disabled: nearest differs by {best}");
+    assert!(!crate::window_menu::enabled(&s, WindowId(1), Item::Resize));
+}
+
+#[test]
+fn window_menu_submenu_always_on_top_check_and_reduced_transparency() {
+    let mut s = scene(Rect { x: 300, y: 200, width: 600, height: 400 });
+    open(&mut s, idx(Item::MoveToWorkspace), Mode::Workspaces(1));
+    let lay = winmenu::layout(&s).unwrap();
+    let (sub, srows) = lay.sub.clone().expect("the submenu is open");
+    let parent = lay.rows[idx(Item::MoveToWorkspace)].1;
+    assert_eq!((sub.x, sub.y, sub.width), (lay.menu.x + 220 + 4, parent.y, 180), "4 px right of the menu, top-aligned to its row, 180 px wide");
+    assert_eq!(srows.len(), s.pane.workspaces().len());
+    let f = menu_frame(&s);
+    // the workspace this window is on has the 6 px accent dot left of its label
+    let here = crate::windows::window_workspace(&s, WindowId(1));
+    let r = srows[here];
+    assert!(near(px(&f, r.x + 12 + 3, r.y + 16), [53, 105, 189], 6), "the accent dot: {:?}", px(&f, r.x + 12 + 3, r.y + 16));
+    // Always on top on (always-on-top-pin.md 1.6, BL3375): the row is the `selected` surface with a narrow accent marker on its leading edge, the
+    // solid pin leads and Alt+F5 trails (it replaces the 12 x 12 check)
+    s.always_on_top.insert(WindowId(1));
+    open(&mut s, idx(Item::AlwaysOnTop), Mode::Menu);
+    let lay = winmenu::layout(&s).unwrap();
+    let f = menu_frame(&s);
+    let row = lay.rows[idx(Item::AlwaysOnTop)].1;
+    let mut accent_pixels = 0;
+    for yy in row.y + 8..row.y + 24 { for xx in row.x + 4..row.x + 7 {
+        if near(px(&f, xx, yy), [53, 105, 189], 10) { accent_pixels += 1; }
+    } }
+    assert!(accent_pixels >= 10, "the accent marker is drawn on the leading edge ({accent_pixels} pixels)");
+    let pin = (row.x + 12..row.x + 30).flat_map(|xx| (row.y + 7..row.y + 25).map(move |yy| (xx, yy))).filter(|&(xx, yy)| px(&f, xx, yy) != px(&f, row.x + 20, row.y + 2)).count();
+    assert!(pin > 20, "the pin icon leads the row ({pin} pixels differ from the surface)");
+    // Reduce transparency: an opaque surface, and the ring's opaque pair
+    s.display_modes.reduced_transparency = true;
+    open(&mut s, 1, Mode::Menu);
+    let lay = winmenu::layout(&s).unwrap();
+    let f = menu_frame(&s);
+    let row = lay.rows[1].1;
+    let surface = super::switcher::hex(&s.active_theme.colours.surface, [24, 26, 32]);
+    assert!(near(px(&f, row.x + 200, row.y + 16), surface, 2), "an opaque surface: {:?} vs {surface:?}", px(&f, row.x + 200, row.y + 16));
+    assert!(near(px(&f, row.x + 100, row.y), [255, 255, 255], 3) && near(px(&f, row.x + 100, row.y + 1), [14, 20, 32], 3), "the opaque ring pair");
+}
+
+#[test]
+fn window_menu_move_mode_draws_the_accent_outline_and_the_centred_hint_pill() {
+    let at = Rect { x: 300, y: 200, width: 600, height: 400 };
+    let mut s = scene(at);
+    let back = s.windows[&WindowId(1)].geometry;
+    open(&mut s, 2, Mode::Moving(back));
+    let (frame, _, pill, label) = winmenu::mode_rects(&s).expect("the mode's outline and pill");
+    assert_eq!(label, "Move");
+    let f = menu_frame(&s);
+    // 2 px of accent on the outer edge of the frame, solid
+    let mx = frame.x + frame.width as i32 / 2;
+    assert!(near(px(&f, mx, frame.y), [53, 105, 189], 3) && near(px(&f, mx, frame.y + 1), [53, 105, 189], 3), "2 px accent outline");
+    assert!(!near(px(&f, mx, frame.y + 3), [53, 105, 189], 3), "and no more");
+    let my = frame.y + frame.height as i32 / 2;
+    assert!(near(px(&f, frame.x, my), [53, 105, 189], 3), "the left edge too");
+    // the pill: centred horizontally on the window, 16 px above its bottom edge, HUD tint under caption text
+    assert!(((pill.x + pill.width as i32 / 2) - (frame.x + frame.width as i32 / 2)).abs() <= 1, "centred");
+    assert_eq!(pill.y + pill.height as i32, frame.y + frame.height as i32 - 16, "16 px above the window's bottom edge");
+    assert_eq!(pill.height, 6 + 16 + 6, "6 px padding around a 16 px caption line");
+    let inside = px(&f, pill.x + 3, pill.y + pill.height as i32 / 2);
+    let outside = px(&f, pill.x - 12, pill.y + pill.height as i32 / 2);
+    assert!(!near(inside, outside, 8), "the pill has its own tint over the window: {inside:?} vs {outside:?}");
+    // Resize reads Resize
+    open(&mut s, 3, Mode::Resizing(back));
+    assert_eq!(winmenu::mode_rects(&s).unwrap().3, "Resize");
+}
+
+/// docs/design/window-menu.md 8: the menu opens over 140 ms with its height scaled 0.96 to 1.0 from the top-left corner and its opacity 0 to 1
+/// (the submenu over 120 ms by width); under Reduce motion it is whole at once. The clock is held by setting when the menu opened.
+#[test]
+fn window_menu_opens_with_a_scale_y_and_fade_over_140ms_and_at_once_under_reduced_motion() {
+    let mut s = scene(Rect { x: 300, y: 200, width: 600, height: 400 });
+    s.display_modes.reduced_motion = false;
+    let full = winmenu::menu_height(&s) as f32;
+    let held = |s: &mut CompositorState, ms: u64| {
+        open(s, 0, Mode::Menu);
+        s.window_menu.as_mut().unwrap().opened = std::time::Instant::now() - std::time::Duration::from_millis(ms);
+    };
+    // just opened: 0.96 of the height, nothing of the opacity; half way: ease-out ahead of linear; after 140 ms: whole
+    held(&mut s, 0);
+    let (k0, a0) = winmenu::open_scale(&s, 140.0);
+    assert!((k0 - 0.96).abs() < 0.01 && a0 < 0.05, "at 0 ms: scale {k0}, opacity {a0}");
+    let (img, ..) = winmenu::menu_image(&s, 1).unwrap();
+    assert!((img.height as f32 - 0.96 * full).abs() <= 2.5, "the drawn height at the start is 0.96 of {full}: {}", img.height);
+    held(&mut s, 70);
+    let (k1, a1) = winmenu::open_scale(&s, 140.0);
+    assert!(a1 > 0.7 && a1 < 0.95 && k1 > 0.985 && k1 < 1.0, "at 70 ms (standard ease): scale {k1}, opacity {a1}");
+    held(&mut s, 200);
+    let (k2, a2) = winmenu::open_scale(&s, 140.0);
+    assert_eq!((k2, a2), (1.0, 1.0));
+    assert_eq!(winmenu::menu_image(&s, 1).unwrap().0.height, full as u32);
+    // the submenu runs 120 ms along its width
+    open(&mut s, idx(Item::MoveToWorkspace), Mode::Workspaces(1));
+    s.window_menu.as_mut().unwrap().opened = std::time::Instant::now();
+    let (sw, ..) = winmenu::submenu_image(&s, 1).unwrap();
+    assert!((sw.width as f32 - 0.96 * 180.0).abs() <= 2.5, "the submenu starts at 0.96 of its width: {}", sw.width);
+    // Reduce motion: no animation at all
+    s.display_modes.reduced_motion = true;
+    s.window_menu.as_mut().unwrap().opened = std::time::Instant::now();
+    assert_eq!(winmenu::open_scale(&s, 140.0), (1.0, 1.0));
+    assert_eq!(winmenu::submenu_image(&s, 1).unwrap().0.width, 180);
+}
+
+// ---------------------------------------------------------------------------
+// BL3374: Window menu centred on title bar, 80 ms close animation, state-aware items
+// ---------------------------------------------------------------------------
+
+/// BL3374: the menu is centred horizontally on the window's title bar.
+#[test]
+fn bl3374_menu_centred_on_title_bar() {
+    let mut s = scene(Rect { x: 100, y: 50, width: 600, height: 400 });
+    open(&mut s, 0, Mode::Menu);
+    let lay = winmenu::layout(&s).expect("BL3374: layout must exist");
+    let ws = s.windows.get(&WindowId(1)).unwrap();
+    let tb = crate::ssd::titlebar_rect(ws);
+    // BL4271 anchored the menu to the title bar's LEFT edge (docs/design/window-menu.md 1), replacing BL3374's centring; BL4426 (design
+    // 4 Dec 17:39, 33-window-menu): 8 px in from it, so its edge is not a second frame beside the window's
+    let expected_x = tb.x + winmenu::MENU_INSET;
+    assert_eq!(
+        lay.menu.x, expected_x,
+        "BL4271/BL4426: menu x={} must be 8 px in from the title bar left edge (tb.x={}, tb.w={}, menu_w={})",
+        lay.menu.x, tb.x, tb.width, winmenu::MENU_W
+    );
+}
+
+/// BL3374: close sets the closing timestamp instead of dropping the menu immediately.
+#[test]
+fn bl3374_close_starts_animation() {
+    let mut s = scene(Rect { x: 100, y: 50, width: 600, height: 400 });
+    open(&mut s, 0, Mode::Menu);
+    assert!(s.window_menu.as_ref().unwrap().closing.is_none(), "BL3374: no closing initially");
+    crate::window_menu::close(&mut s);
+    assert!(
+        s.window_menu.as_ref().unwrap().closing.is_some(),
+        "BL3374: close must set closing timestamp"
+    );
+    assert!(s.window_menu.is_some(), "BL3374: menu must still exist during close animation");
+}
+
+/// BL3374: CLOSE_ANIM_MS is 80 ms (instant token per look-and-feel.md §9).
+#[test]
+fn bl3374_close_anim_ms_is_80() {
+    assert_eq!(crate::window_menu::CLOSE_ANIM_MS, 80, "BL3374: close anim must be 80 ms");
+}
+
+/// BL3374: close_progress returns 0.0 when no close is active.
+#[test]
+fn bl3374_close_progress_zero_when_open() {
+    let mut s = scene(Rect { x: 100, y: 50, width: 600, height: 400 });
+    open(&mut s, 0, Mode::Menu);
+    assert_eq!(crate::window_menu::close_progress(&s), 0.0, "BL3374: no close → progress 0");
+}
+
+/// BL3374: close_progress returns 1.0 after CLOSE_ANIM_MS elapses.
+#[test]
+fn bl3374_close_progress_full_after_animation() {
+    let mut s = scene(Rect { x: 100, y: 50, width: 600, height: 400 });
+    open(&mut s, 0, Mode::Menu);
+    // Manually set closing to past.
+    s.window_menu.as_mut().unwrap().closing =
+        Some(std::time::Instant::now() - std::time::Duration::from_millis(90));
+    assert_eq!(
+        crate::window_menu::close_progress(&s),
+        1.0,
+        "BL3374: progress must be 1.0 after 80 ms"
+    );
+}
+
+/// BL3374: finish_close drops the menu once the animation completes.
+#[test]
+fn bl3374_finish_close_drops_menu() {
+    let mut s = scene(Rect { x: 100, y: 50, width: 600, height: 400 });
+    open(&mut s, 0, Mode::Menu);
+    s.window_menu.as_mut().unwrap().closing =
+        Some(std::time::Instant::now() - std::time::Duration::from_millis(90));
+    assert!(crate::window_menu::finish_close(&mut s), "BL3374: finish_close must return true");
+    assert!(s.window_menu.is_none(), "BL3374: menu must be dropped after close animation");
+}
+
+/// BL3374: MaximiseRestore is enabled when maximized (becomes "Restore");
+/// disabled only when the window cannot be resized AND is already maximized.
+#[test]
+fn bl3374_maximize_restore_enabled_when_maximized() {
+    let mut s = scene(Rect { x: 100, y: 50, width: 600, height: 400 });
+    let ws = s.windows.get_mut(&WindowId(1)).unwrap();
+    ws.maximized = true;
+    // A resizable window that is maximized still shows "Restore" (enabled).
+    assert!(
+        crate::window_menu::enabled(&s, WindowId(1), Item::MaximiseRestore),
+        "BL3374: MaximiseRestore must be enabled (as Restore) when maximized"
+    );
+}
+
+/// BL3374: Resize is disabled when the window is maximized.
+#[test]
+fn bl3374_resize_disabled_when_maximized() {
+    let mut s = scene(Rect { x: 100, y: 50, width: 600, height: 400 });
+    let ws = s.windows.get_mut(&WindowId(1)).unwrap();
+    ws.maximized = true;
+    assert!(
+        !crate::window_menu::enabled(&s, WindowId(1), Item::Resize),
+        "BL3374: Resize must be disabled when maximized"
+    );
+}
+
+/// BL3374: keyboard navigation skips disabled items.
+#[test]
+fn bl3374_keyboard_skips_disabled_items() {
+    let mut s = scene(Rect { x: 100, y: 50, width: 600, height: 400 });
+    // Make Resize disabled by maximizing the window.
+    let ws = s.windows.get_mut(&WindowId(1)).unwrap();
+    ws.maximized = true;
+    open(&mut s, idx(Item::Move), Mode::Menu);
+    // Press Down — should skip Resize (disabled) and land on MoveToWorkspace.
+    crate::window_menu::key(&mut s, 108); // DOWN
+    let menu = s.window_menu.as_ref().unwrap();
+    assert_ne!(
+        Item::ALL[menu.index],
+        Item::Resize,
+        "BL3374: keyboard must skip disabled Resize"
+    );
+}
+
+/// BL3547: the menu is 220 logical px wide (window-menu.md 1), at every output scale: 220 px at scale 1 and 440 physical px at scale 2. (Design read
+/// "about 400" off the the test machine capture, which is scale 2: 440 physical px, 220 logical; the shipped constant was right.)
+#[test]
+fn bl3547_the_window_menu_is_220_logical_px_wide_at_scale_1_and_440_physical_px_at_scale_2() {
+    assert_eq!(winmenu::MENU_W, 220);
+    let mut s = scene(Rect { x: 300, y: 200, width: 600, height: 400 });
+    open(&mut s, 0, Mode::Menu);
+    s.window_menu.as_mut().unwrap().opened = std::time::Instant::now() - std::time::Duration::from_millis(400);
+    let lay = winmenu::layout(&s).expect("the menu is laid out");
+    assert_eq!(lay.menu.width, 220, "the layout rect");
+    for rows in &lay.rows {
+        assert_eq!(rows.1.width, 220, "every row spans the menu");
+    }
+    for scale in [1u32, 2] {
+        let (rect, img, w, _h) = winmenu::menu_image(&s, scale).expect("the menu image");
+        assert_eq!(rect.width, 220 * scale, "the image rect is 220 x scale at scale {scale}");
+        assert_eq!(w, 220 * scale, "the drawn image is 220 x scale px wide at scale {scale}");
+        assert_eq!(img.len() as u32 % (w * 4), 0);
+    }
+}
+
+/// BL4278: a window menu opened from the keyboard (the pointer rests at the screen origin) is ONE menu, under the title bar. The BL1852 menu used to be
+/// drawn as well, at the pointer: its labels over the top-bar icons and over this menu. The corner of the screen is what it would have been without a menu.
+#[test]
+fn bl4278_the_menu_from_alt_space_does_not_paint_a_second_menu_at_the_pointer_origin() {
+    let mut s = scene(Rect { x: 300, y: 200, width: 600, height: 400 });
+    s.cursor_position = (0.0, 0.0);
+    let without = menu_frame(&s);
+    open(&mut s, 0, Mode::Menu);
+    let with = menu_frame(&s);
+    let lay = winmenu::layout(&s).unwrap();
+    let (w, _) = (1920usize, 1080usize);
+    // the real menu is under the title bar (x >= 300): the 200 x 190 corner at the origin is untouched
+    assert!(lay.menu.x >= 200, "the real menu is not at the origin: {:?}", lay.menu);
+    let mut differing = 0;
+    for y in 0..190usize {
+        for x in 0..200usize {
+            let i = (y * w + x) * 4;
+            if with[i..i + 4] != without[i..i + 4] {
+                differing += 1;
+            }
+        }
+    }
+    assert_eq!(differing, 0, "{differing} pixels at the screen origin changed when the window menu opened (a second menu is painted at the pointer)");
+    // and the real menu did draw
+    let i = (lay.menu.y as usize + 10) * w * 4 + (lay.menu.x as usize + 20) * 4;
+    assert_ne!(with[i..i + 4], without[i..i + 4], "the real menu is drawn");
+}
+
+/// BL4426 (design 4 Dec 17:39, 33-window-menu: "Multiple enclosure strokes create a heavy frame, especially beside the already luminous
+/// window edge"; coordinator: option 1): the menu starts 8 px in from the window's frame edge, and each of its edges has one contour, its light
+/// edge ring; just outside it the shadow lightens steadily with no second line (the window's own edge is no longer beside the ring).
+#[test]
+fn bl4426_the_window_menu_has_one_contour_on_every_edge() {
+    let at = Rect { x: 300, y: 200, width: 600, height: 400 };
+    let mut s = scene(at);
+    open(&mut s, 3, Mode::Menu);
+    let lay = winmenu::layout(&s).unwrap();
+    let f = menu_frame(&s);
+    let m = lay.menu;
+    let lum = |c: [u8; 3]| 0.2126 * c[0] as f64 + 0.7152 * c[1] as f64 + 0.0722 * c[2] as f64;
+    let (mid_x, mid_y) = (m.x + m.width as i32 / 2, m.y + 150);
+    let (right, bottom) = (m.x + m.width as i32 - 1, m.y + m.height as i32 - 1);
+    // each edge as a line of samples from 10 px inside the panel (index 0) across its edge (index 9) to 6 px outside it
+    let edges: [(&str, Vec<(i32, i32)>); 4] = [
+        ("left", (0..16).map(|i| (m.x + 9 - i, mid_y)).collect()),
+        ("right", (0..16).map(|i| (right - 9 + i, mid_y)).collect()),
+        ("top", (0..16).map(|i| (mid_x, m.y + 9 - i)).collect()),
+        ("bottom", (0..16).map(|i| (mid_x, bottom - 9 + i)).collect()),
+    ];
+    for (name, pts) in edges {
+        let l: Vec<f64> = pts.iter().map(|&(x, y)| lum(px(&f, x, y))).collect();
+        let tint = l[0];
+        let ring_rows: Vec<usize> = (0..10).filter(|&i| l[i] > tint + 4.0).collect();
+        assert_eq!(ring_rows.len(), 1, "{name}: one light ring inside the edge {l:?}");
+        // above the menu only its 4 px gap to the title bar is its own (the title bar's edge lies past it)
+        let outside = if name == "top" { &l[10..13] } else { &l[10..] };
+        assert!(outside.windows(2).all(|p| p[1] >= p[0] - 1.0), "{name}: a second line just outside the edge {outside:?}");
+    }
+}
+
+// ---------------------------------------------------------------------------
+// BL4405: opaque 240 px menu, 36 px rows, sentence case, hidden Move to display with one output
+// ---------------------------------------------------------------------------
+
+/// BL4405 (design 4 Dec, 33-window-menu): the shipped menu is 240 px wide with 36 px rows, labels are sentence case,
+/// Move to display is hidden when there is only one output, and the surface is opaque (no frost bleed-through).
+#[test]
+fn bl4405_opaque_240px_menu_with_sentence_case_and_hidden_move_to_display() {
+    use crate::state::OutputInfo;
+
+    let at = Rect { x: 300, y: 200, width: 600, height: 400 };
+    let mut s = scene(at);
+    // Single output: Move to display must be hidden, not shown disabled.
+    s.outputs = vec![OutputInfo {
+        id: crate::state::OutputId(0),
+        config: s.outputs[0].config.clone(),
+        position: (0, 0),
+        active: true,
+        primary: true,
+    }];
+    open(&mut s, 0, Mode::Menu);
+    let lay = winmenu::layout(&s).expect("BL4405: layout must exist");
+
+    // Width and row height per spec.
+    assert_eq!(lay.menu.width, 240, "BL4405: menu must be 240 px wide");
+    assert!(lay.rows.iter().all(|(_, r)| r.height == 36 && r.width == 240),
+        "BL4405: every row must be 240 x 36 px");
+
+    // Sentence case labels; Move to display absent with one output.
+    let labels: Vec<&str> = lay.rows.iter().map(|(item, _)| item.label(false)).collect();
+    assert!(!labels.contains(&"Move to Display"),
+        "BL4405: Move to display must be hidden with one output, got {:?}", labels);
+    assert!(labels.contains(&"Move to display") == false,
+        "BL4405: no title-case 'Move to Display' variant should appear");
+    assert!(labels.contains(&"Always on top"),
+        "BL4405: Always on top must be sentence case, got {:?}", labels);
+    assert!(!labels.contains(&"Always on Top"),
+        "BL4405: title-case 'Always on Top' must not appear, got {:?}", labels);
+
+    // Opaque surface: the panel fill at its centre must be the surface colour at full alpha,
+    // not a frosted blend of the wallpaper behind it.
+    let f = menu_frame(&s);
+    let w = 1920u32;
+    let cx = lay.menu.x + lay.menu.width as i32 / 2;
+    let cy = lay.menu.y + lay.menu.height as i32 / 2;
+    let centre = px(&f, cx, cy);
+    // The dark surface token is #20262E = [32, 38, 46]; an opaque fill matches it closely,
+    // while a frosted translucent fill would be lighter (blended with the wallpaper plate [120,124,130]).
+    assert!(near(centre, [32, 38, 46], 12),
+        "BL4405: menu centre {:?} must be the opaque surface [32,38,46], not a frosted blend", centre);
+}

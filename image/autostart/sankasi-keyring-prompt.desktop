@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Sankasi Keyring Unlock
+Comment=Asks for the old keyring password when the login password did not unlock the keyring
+Exec=/usr/bin/sankasi-keyring-prompt
+X-GNOME-Autostart-enabled=true
+NoDisplay=true

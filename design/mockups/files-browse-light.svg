@@ -1,0 +1,146 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 800" width="1200" height="800">
+  <defs>
+    <style>
+      .bg { fill: #E9EDF2; }
+      .window { fill: #FBFCFD; }
+      .titlebar { fill: #F6F7F9; }
+      .sidebar { fill: #F0F2F5; }
+      .surface { fill: #FFFFFF; }
+      .border { stroke: #DCE1E7; stroke-width: 1; fill: none; }
+      .divider { stroke: #E8EBF0; stroke-width: 1; }
+      .text-primary { fill: #20242B; font-family: sans-serif; }
+      .text-secondary { fill: #596371; font-family: sans-serif; }
+      .text-muted { fill: #737E8B; font-family: sans-serif; }
+      .accent { fill: #2868C7; }
+      .hover { fill: #E8EDF4; }
+      .selected { fill: #E2EBF9; }
+      .btn-text { fill: #FFFFFF; font-family: sans-serif; font-size: 13px; }
+      .coral { fill: #FF7479; }
+      .amber { fill: #E7B55E; }
+      .teal { fill: #55C698; }
+      .folder { fill: #A56812; }
+    </style>
+  </defs>
+  <rect class="bg" width="1200" height="800"/>
+  <rect class="window" x="40" y="40" width="1120" height="720" rx="8"/>
+  <rect class="border" x="40" y="40" width="1120" height="720" rx="8"/>
+  <rect class="titlebar" x="40" y="40" width="1120" height="28" rx="8"/>
+  <rect class="titlebar" x="40" y="60" width="1120" height="8"/>
+  <circle class="teal" cx="1118" cy="54" r="6"/>
+  <circle class="amber" cx="1104" cy="54" r="6"/>
+  <circle class="coral" cx="1090" cy="54" r="6"/>
+  <rect class="surface" x="240" y="68" width="920" height="44"/>
+  <line class="divider" x1="240" y1="112" x2="1160" y2="112"/>
+  <text class="text-muted" x="260" y="95" font-size="16">←</text>
+  <text class="text-muted" x="284" y="95" font-size="16">→</text>
+  <text class="text-muted" x="312" y="95" font-size="16">↑</text>
+  <rect class="surface" x="340" y="76" width="480" height="28" rx="4"/>
+  <rect class="border" x="340" y="76" width="480" height="28" rx="4"/>
+  <text class="text-secondary" x="352" y="95" font-size="12">Home</text>
+  <text class="text-muted" x="388" y="95" font-size="12">›</text>
+  <text class="text-secondary" x="400" y="95" font-size="12">Documents</text>
+  <text class="text-muted" x="472" y="95" font-size="12">›</text>
+  <text class="text-primary" x="484" y="95" font-size="12" font-weight="600">Projects</text>
+  <rect class="surface" x="920" y="76" width="220" height="28" rx="4"/>
+  <rect class="border" x="920" y="76" width="220" height="28" rx="4"/>
+  <text class="text-muted" x="932" y="95" font-size="12">Search…</text>
+  <rect class="sidebar" x="40" y="68" width="200" height="692"/>
+  <line class="border" x1="240" y1="68" x2="240" y2="760"/>
+  <text class="text-muted" x="56" y="92" font-size="11" font-weight="600">PLACES</text>
+  <rect class="selected" x="48" y="100" width="184" height="30" rx="4"/>
+  <text class="text-primary" x="80" y="120" font-size="13">Home</text>
+  <text class="text-muted" x="56" y="156" font-size="11" font-weight="600">RECENT</text>
+  <text class="text-secondary" x="64" y="180" font-size="13">Desktop</text>
+  <text class="text-secondary" x="64" y="202" font-size="13">Documents</text>
+  <text class="text-secondary" x="64" y="224" font-size="13">Downloads</text>
+  <text class="text-secondary" x="64" y="246" font-size="13">Music</text>
+  <text class="text-secondary" x="64" y="268" font-size="13">Pictures</text>
+  <text class="text-secondary" x="64" y="290" font-size="13">Videos</text>
+  <text class="text-muted" x="56" y="330" font-size="11" font-weight="600">STORAGE</text>
+  <text class="text-secondary" x="64" y="354" font-size="13">System (256 GB)</text>
+  <text class="text-muted" x="64" y="376" font-size="11">142 GB free</text>
+  <rect fill="#DCE1E7" x="64" y="384" width="160" height="4" rx="2"/>
+  <rect class="accent" x="64" y="384" width="72" height="4" rx="2"/>
+  <text class="text-muted" x="56" y="424" font-size="11" font-weight="600">NETWORK</text>
+  <text class="text-secondary" x="64" y="448" font-size="13">Other Locations</text>
+  <text class="text-muted" x="260" y="136" font-size="11" font-weight="600">FOLDERS</text>
+  <g transform="translate(260,148)">
+    <rect class="hover" width="160" height="110" rx="6"/>
+    <path class="folder" d="M20 20h30l6 8h50a4 4 0 0 1 4 4v48a4 4 0 0 1-4 4H20a4 4 0 0 1-4-4V24a4 4 0 0 1 4-4z" transform="translate(34,8)"/>
+    <text class="text-primary" x="80" y="92" font-size="13" text-anchor="middle">Archive</text>
+  </g>
+  <g transform="translate(440,148)">
+    <rect class="surface" width="160" height="110" rx="6"/>
+    <path class="folder" d="M20 20h30l6 8h50a4 4 0 0 1 4 4v48a4 4 0 0 1-4 4H20a4 4 0 0 1-4-4V24a4 4 0 0 1 4-4z" transform="translate(34,8)"/>
+    <text class="text-primary" x="80" y="92" font-size="13" text-anchor="middle">Design</text>
+  </g>
+  <g transform="translate(620,148)">
+    <rect class="surface" width="160" height="110" rx="6"/>
+    <path class="folder" d="M20 20h30l6 8h50a4 4 0 0 1 4 4v48a4 4 0 0 1-4 4H20a4 4 0 0 1-4-4V24a4 4 0 0 1 4-4z" transform="translate(34,8)"/>
+    <text class="text-primary" x="80" y="92" font-size="13" text-anchor="middle">sankasi-os</text>
+  </g>
+  <g transform="translate(800,148)">
+    <rect class="surface" width="160" height="110" rx="6"/>
+    <path class="folder" d="M20 20h30l6 8h50a4 4 0 0 1 4 4v48a4 4 0 0 1-4 4H20a4 4 0 0 1-4-4V24a4 4 0 0 1 4-4z" transform="translate(34,8)"/>
+    <text class="text-primary" x="80" y="92" font-size="13" text-anchor="middle">Screenshots</text>
+  </g>
+  <text class="text-muted" x="260" y="292" font-size="11" font-weight="600">FILES</text>
+  <text class="text-muted" x="260" y="316" font-size="11">Name</text>
+  <text class="text-muted" x="720" y="316" font-size="11">Size</text>
+  <text class="text-muted" x="820" y="316" font-size="11">Type</text>
+  <text class="text-muted" x="960" y="316" font-size="11">Modified</text>
+  <line class="divider" x1="260" y1="322" x2="1140" y2="322"/>
+  <g transform="translate(260,330)">
+    <rect class="hover" width="880" height="36" rx="3"/>
+    <rect fill="#2868C7" x="8" y="8" width="20" height="20" rx="3"/>
+    <text class="text-primary" x="40" y="24" font-size="13">design-spec.pdf</text>
+    <text class="text-muted" x="460" y="24" font-size="12">2.4 MB</text>
+    <text class="text-muted" x="560" y="24" font-size="12">PDF Document</text>
+    <text class="text-muted" x="700" y="24" font-size="12">Today, 09:42</text>
+  </g>
+  <g transform="translate(260,370)">
+    <rect class="surface" width="880" height="36" rx="3"/>
+    <rect fill="#20805A" x="8" y="8" width="20" height="20" rx="3"/>
+    <text class="text-primary" x="40" y="24" font-size="13">release-notes.md</text>
+    <text class="text-muted" x="460" y="24" font-size="12">12 KB</text>
+    <text class="text-muted" x="560" y="24" font-size="12">Markdown</text>
+    <text class="text-muted" x="700" y="24" font-size="12">Yesterday</text>
+  </g>
+  <g transform="translate(260,410)">
+    <rect class="surface" width="880" height="36" rx="3"/>
+    <rect fill="#A56812" x="8" y="8" width="20" height="20" rx="3"/>
+    <text class="text-primary" x="40" y="24" font-size="13">wallpaper-dark-01.svg</text>
+    <text class="text-muted" x="460" y="24" font-size="12">1 KB</text>
+    <text class="text-muted" x="560" y="24" font-size="12">SVG Image</text>
+    <text class="text-muted" x="700" y="24" font-size="12">23 Nov</text>
+  </g>
+  <g transform="translate(260,450)">
+    <rect class="surface" width="880" height="36" rx="3"/>
+    <rect fill="#2868C7" x="8" y="8" width="20" height="20" rx="3"/>
+    <text class="text-primary" x="40" y="24" font-size="13">checklist.md</text>
+    <text class="text-muted" x="460" y="24" font-size="12">4 KB</text>
+    <text class="text-muted" x="560" y="24" font-size="12">Markdown</text>
+    <text class="text-muted" x="700" y="24" font-size="12">23 Nov</text>
+  </g>
+  <g transform="translate(260,490)">
+    <rect class="surface" width="880" height="36" rx="3"/>
+    <rect fill="#B83C43" x="8" y="8" width="20" height="20" rx="3"/>
+    <text class="text-primary" x="40" y="24" font-size="13">install.sh</text>
+    <text class="text-muted" x="460" y="24" font-size="12">856 B</text>
+    <text class="text-muted" x="560" y="24" font-size="12">Shell Script</text>
+    <text class="text-muted" x="700" y="24" font-size="12">22 Nov</text>
+  </g>
+  <g transform="translate(260,530)">
+    <rect class="surface" width="880" height="36" rx="3"/>
+    <rect fill="#20805A" x="8" y="8" width="20" height="20" rx="3"/>
+    <text class="text-primary" x="40" y="24" font-size="13">compositor.log</text>
+    <text class="text-muted" x="460" y="24" font-size="12">48 KB</text>
+    <text class="text-muted" x="560" y="24" font-size="12">Log File</text>
+    <text class="text-muted" x="700" y="24" font-size="12">21 Nov</text>
+  </g>
+  <rect class="titlebar" x="40" y="732" width="1120" height="28" rx="0"/>
+  <rect class="titlebar" x="40" y="732" width="1120" height="20"/>
+  <text class="text-muted" x="56" y="750" font-size="11">10 items · 4 folders, 6 files</text>
+  <text class="text-muted" x="1060" y="750" font-size="11">142 GB free</text>
+</svg>

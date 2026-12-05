@@ -1,0 +1,741 @@
+//! BL4411: window acrylic, the v7 bright frosted glass for WINDOWS (docs/design/window-acrylic/spec.md).
+//!
+//! One screen-aligned backdrop serves every window: the desktop picture blurred (Gaussian sigma 36 native px, made
+//! once per desktop change at half resolution by the GPU's layer blur), then, per pixel: saturated 1.6x, mixed with
+//! the acrylic tint, lifted toward white, soft clouds added, (Azure) hue pulled toward blue and luminance-capped so
+//! white text keeps 4.5:1, and a 1 px monochrome grain. A window draws that backdrop at its own screen position under
+//! its (translucent) pixels, so moving a window never makes a new blur: the cost of a window is one textured quad.
+//! `shade` is the reference; the GPU shader (`scene.rs` FS_ACRYLIC) computes the same numbers per pixel.
+//!
+//! Reduce transparency replaces the material by `solid`; an inactive window mixes toward it by `INACTIVE_SOLID_MIX`.
+
+/// The blur's sigma in native pixels (the layer blur takes it as its radius).
+pub const BLUR_SIGMA_PX: u32 = 36;
+/// Windows' corner radius, logical px (the coordinator's ruling: between the spec's 16 and the owner's macOS reference of about 28).
+pub const CORNER_RADIUS: u32 = 22;
+/// How far an inactive window's material moves toward the solid fallback (more opaque).
+pub const INACTIVE_SOLID_MIX: f32 = 0.45;
+/// The seed and size of the cloud noise field, and its smoothing sigma in native px.
+pub const CLOUD_SEED: u32 = 23;
+pub const CLOUD_GRID: (usize, usize) = (48, 28);
+pub const CLOUD_SIGMA_PX: f32 = 24.0;
+/// Grain: monochrome, 1 native px, sigma 0.85 levels. The noise below is uniform in -1..1 (sigma 0.577).
+pub const GRAIN_SEED: u32 = 42;
+pub const GRAIN_AMP_LEVELS: f32 = 0.85 / 0.577;
+/// BL4418: the acrylic's blur is made at 1/4 resolution (GPU `Scene::blur_scene_down`, CPU `glass::blurred_region_down`): the 60 px blur
+/// then reads fewer texels than the 18 px half-resolution blur it replaced (Intel UHD 620, the 38 fps budget).
+pub const BLUR_DOWNSAMPLE: u32 = 4;
+
+/// BL4415 (design, 5 Dec): the shared 1 px divider between side-by-side tiled windows over the dark opaque fallback (the glass and the light
+/// looks keep the theme divider); at least a channel sum of 30 from the title bar beside it.
+pub const TILED_DIVIDER_DARK_SOLID: [u8; 3] = [63, 66, 74];
+
+/// The v7 material tokens of one theme.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Tokens {
+    pub saturation: f32,
+    /// share of the saturated blurred wallpaper in the mix (the tint has the rest)
+    pub wallpaper: f32,
+    pub tint: [f32; 3],
+    /// mix with white after the tint
+    pub lift: f32,
+    pub cloud_gain: f32,
+    /// Azure: blue at least this times green, before the luminance cap (0 for none)
+    pub hue_pull: f32,
+    /// Azure: relative luminance above this is scaled down in linear light (0 for none)
+    pub lum_cap: f32,
+    /// Daylight: relative luminance below this is lifted toward white in linear light, so the dark ink keeps its contrast
+    /// over a dark wallpaper (the spec's pastel wallpaper never reaches it)
+    pub lum_floor: f32,
+    /// the 1 px rim's white alpha
+    pub rim_alpha: f32,
+    /// the blur radius handed to the layer blur (native px; the half-size box radius is about half of it)
+    pub blur: u32,
+    /// a soft white light catch along the top edge: its alpha and its height (native px)
+    pub catch_alpha: f32,
+    pub catch_px: f32,
+    /// a faint bright band just inside the edge (the glass's inner edge refraction): its alpha and its width (native px)
+    pub inner_alpha: f32,
+    pub inner_px: f32,
+    /// the shadow colour, alpha, y offset (logical px) and sigma (logical px)
+    pub shadow: ([f32; 3], f32, i32, f32),
+}
+
+pub fn tokens(dark: bool) -> Tokens {
+    let rgb = |r: f32, g: f32, b: f32| [r / 255.0, g / 255.0, b / 255.0];
+    // BL4418 (design review 4 Dec: "with frosted glass i dont want to see transparent desktop. make it thicker"; design approved candidate B,
+    // docs/design/window-acrylic/spec.md): a thick, neutral frost. What lies behind is 18% of the colour, blurred wide (60 native px, made at
+    // a quarter of the pixels), so it reads only as soft colour; no saturation boost, almost no clouds; a quiet rim and no light catch or
+    // inner band (no gloss). The dark luminance cap .18 keeps white text at 4.5:1 over anything; the light floor .47 keeps #102C50 at 7:1.
+    Tokens {
+        saturation: 1.00,
+        wallpaper: 0.18,
+        tint: if dark { rgb(28.0, 32.0, 40.0) } else { rgb(244.0, 246.0, 250.0) },
+        lift: 0.02,
+        cloud_gain: 0.005,
+        hue_pull: 0.0,
+        lum_cap: if dark { 0.18 } else { 0.0 },
+        lum_floor: if dark { 0.0 } else { 0.47 },
+        // BL4438 (design, 5 Dec): the 20% rim is the maximum, reduced to meet BL4139's 0.010 perimeter limit: white at 4% on dark
+        rim_alpha: if dark { 0.04 } else { 0.20 },
+        blur: 60,
+        catch_alpha: 0.0,
+        catch_px: 7.0,
+        inner_alpha: 0.0,
+        inner_px: 12.0,
+        shadow: (rgb(2.0, 19.0, 55.0), if dark { 0.40 } else { 0.22 }, 12, 18.0),
+    }
+}
+
+/// The tokens a window is drawn with.
+pub fn active_tokens(dark: bool) -> Tokens {
+    #[allow(unused_mut)]
+    let mut t = tokens(dark);
+    // renders: BL4411_CAP=.27 tries another Azure luminance cap
+    #[cfg(test)]
+    if let Some(c) = std::env::var("BL4411_CAP").ok().and_then(|v| v.parse::<f32>().ok()) {
+        if dark {
+            t.lum_cap = c;
+        }
+    }
+    // BL4418 renders for design: BL4418_TOK="wallpaper=0.4,blur=54,lift=0.1,saturation=1.25,cloud=0.03,cap=0.3,floor=0.47,tint_dark=20/24/30,tint_light=240/242/246"
+    #[cfg(test)]
+    if let Ok(spec) = std::env::var("BL4418_TOK") {
+        for kv in spec.split(',') {
+            let Some((k, v)) = kv.split_once('=') else { continue };
+            let f = v.parse::<f32>().unwrap_or(0.0);
+            let rgb = || { let p: Vec<f32> = v.split('/').filter_map(|x| x.parse::<f32>().ok()).collect(); [p[0] / 255.0, p[1] / 255.0, p[2] / 255.0] };
+            match k.trim() {
+                "wallpaper" => t.wallpaper = f,
+                "blur" => t.blur = f as u32,
+                "lift" => t.lift = f,
+                "saturation" => t.saturation = f,
+                "cloud" => t.cloud_gain = f,
+                "cap" if dark => t.lum_cap = f,
+                "floor" if !dark => t.lum_floor = f,
+                "tint_dark" if dark => t.tint = rgb(),
+                "tint_light" if !dark => t.tint = rgb(),
+                "rim" => t.rim_alpha = f,
+                "catch" => t.catch_alpha = f,
+                "inner" => t.inner_alpha = f,
+                _ => {}
+            }
+        }
+    }
+    t
+}
+
+fn lin(c: f32) -> f32 {
+    if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+}
+fn enc(c: f32) -> f32 {
+    let c = c.clamp(0.0, 1.0);
+    if c <= 0.0031308 { c * 12.92 } else { 1.055 * c.powf(1.0 / 2.4) - 0.055 }
+}
+
+/// WCAG relative luminance of an sRGB colour (0..1 per channel).
+pub fn relative_luminance(c: [f32; 3]) -> f32 {
+    0.2126 * lin(c[0]) + 0.7152 * lin(c[1]) + 0.0722 * lin(c[2])
+}
+
+/// The grain at a native pixel: -1..1, static (the same interleaved gradient noise the glass uses).
+pub fn grain(x: i32, y: i32) -> f32 {
+    let f = |v: f32| v - v.floor();
+    2.0 * f(52.982_92 * f(x as f32 * 0.067_110_56 + y as f32 * 0.005_837_15)) - 1.0
+}
+
+/// The material over one pixel of the blurred desktop (`blurred`, 0..255 per channel). `cloud` is the cloud field there
+/// (-1..1), `grain` the grain (-1..1). Returns 0..255 channels, rounded.
+pub fn shade_f(blurred: [f32; 3], cloud: f32, grain: f32, t: &Tokens) -> [f32; 3] {
+    let b = [blurred[0] / 255.0, blurred[1] / 255.0, blurred[2] / 255.0];
+    let l = 0.2126 * b[0] + 0.7152 * b[1] + 0.0722 * b[2];
+    let mut c = [0f32; 3];
+    for i in 0..3 {
+        let s = (l + (b[i] - l) * t.saturation).clamp(0.0, 1.0);
+        let m = s * t.wallpaper + t.tint[i] * (1.0 - t.wallpaper);
+        let m = m * (1.0 - t.lift) + t.lift;
+        c[i] = (m + cloud * t.cloud_gain).clamp(0.0, 1.0);
+    }
+    if t.hue_pull > 0.0 {
+        // blue at least `hue_pull` x green: raise blue, and when it tops out lower green
+        let want = c[1] * t.hue_pull;
+        if c[2] < want {
+            c[2] = want.min(1.0);
+            c[1] = c[1].min(c[2] / t.hue_pull);
+        }
+    }
+    if t.lum_cap > 0.0 {
+        let y = relative_luminance(c);
+        if y > t.lum_cap {
+            let k = t.lum_cap / y;
+            for v in &mut c {
+                *v = enc(lin(*v) * k);
+            }
+        }
+    }
+    if t.lum_floor > 0.0 {
+        let y = relative_luminance(c);
+        if y < t.lum_floor {
+            let k = (t.lum_floor - y) / (1.0 - y);
+            for v in &mut c {
+                *v = enc(lin(*v) + (1.0 - lin(*v)) * k);
+            }
+        }
+    }
+    let g = grain * GRAIN_AMP_LEVELS / 255.0;
+    [
+        ((c[0] + g).clamp(0.0, 1.0) * 255.0).round(),
+        ((c[1] + g).clamp(0.0, 1.0) * 255.0).round(),
+        ((c[2] + g).clamp(0.0, 1.0) * 255.0).round(),
+    ]
+}
+
+/// [`shade_f`] as bytes, mixed toward the solid colour by `solid_mix` (0 active, `INACTIVE_SOLID_MIX` inactive).
+pub fn shade(blurred: [u8; 3], cloud: f32, grain: f32, t: &Tokens, solid_mix: f32) -> [u8; 3] {
+    let m = shade_f([blurred[0] as f32, blurred[1] as f32, blurred[2] as f32], cloud, grain, t);
+    let s = solid(t);
+    let mut out = [0u8; 3];
+    for i in 0..3 {
+        out[i] = (m[i] + (s[i] as f32 - m[i]) * solid_mix).round().clamp(0.0, 255.0) as u8;
+    }
+    out
+}
+
+/// BL4433: whether windows get the opaque fallback (`solid`) instead of the glass: under Reduce transparency and under Increase contrast
+/// (accessibility: a title bar that follows the wallpaper is not a high-contrast surface; the earlier chrome made both opaque too).
+pub fn solid_fallback(modes: &crate::state::DisplayModes) -> bool {
+    modes.reduced_transparency || modes.increased_contrast
+}
+
+/// The opaque fallback (Reduce transparency): the tint lifted 10% toward white, a flat colour of the glass's hue that keeps the text's contrast.
+pub fn solid(t: &Tokens) -> [u8; 3] {
+    let c = |v: f32| ((v + (1.0 - v) * 0.10) * 255.0).round() as u8;
+    [c(t.tint[0]), c(t.tint[1]), c(t.tint[2])]
+}
+
+/// The cloud field for a screen of `w` x `h` native px, at 1/8 resolution (`gw` x `gh` samples, stretched over the
+/// screen by the GPU's bilinear filter): the seed-23 48 x 28 noise, enlarged bicubically, smoothed with a Gaussian of
+/// sigma 24 native px, scaled to -1..1.
+pub fn cloud_field(w: u32, h: u32) -> (Vec<f32>, usize, usize) {
+    let gw = (w as usize / 8).max(8);
+    let gh = (h as usize / 8).max(8);
+    let (nw, nh) = CLOUD_GRID;
+    let mut s = CLOUD_SEED.wrapping_mul(2_654_435_761).max(1);
+    let mut next = || {
+        s ^= s << 13;
+        s ^= s >> 17;
+        s ^= s << 5;
+        (s >> 8) as f32 / (1u32 << 24) as f32 * 2.0 - 1.0
+    };
+    let noise: Vec<f32> = (0..nw * nh).map(|_| next()).collect();
+    let at = |x: i32, y: i32| noise[(y.clamp(0, nh as i32 - 1) as usize) * nw + x.clamp(0, nw as i32 - 1) as usize];
+    let cr = |p: [f32; 4], t: f32| {
+        0.5 * ((2.0 * p[1]) + (-p[0] + p[2]) * t + (2.0 * p[0] - 5.0 * p[1] + 4.0 * p[2] - p[3]) * t * t + (-p[0] + 3.0 * p[1] - 3.0 * p[2] + p[3]) * t * t * t)
+    };
+    let mut big = vec![0f32; gw * gh];
+    for y in 0..gh {
+        let fy = (y as f32 + 0.5) / gh as f32 * nh as f32 - 0.5;
+        let y0 = fy.floor() as i32;
+        let ty = fy - y0 as f32;
+        for x in 0..gw {
+            let fx = (x as f32 + 0.5) / gw as f32 * nw as f32 - 0.5;
+            let x0 = fx.floor() as i32;
+            let tx = fx - x0 as f32;
+            let mut col = [0f32; 4];
+            for (j, c) in col.iter_mut().enumerate() {
+                let yy = y0 - 1 + j as i32;
+                *c = cr([at(x0 - 1, yy), at(x0, yy), at(x0 + 1, yy), at(x0 + 2, yy)], tx);
+            }
+            big[y * gw + x] = cr(col, ty);
+        }
+    }
+    // Gaussian, sigma 24 native px = 24 / (w / gw) samples
+    let sigma = CLOUD_SIGMA_PX * gw as f32 / w.max(1) as f32;
+    let rad = (sigma * 3.0).ceil().max(1.0) as i32;
+    let kern: Vec<f32> = (-rad..=rad).map(|i| (-(i * i) as f32 / (2.0 * sigma * sigma)).exp()).collect();
+    let ksum: f32 = kern.iter().sum();
+    let blur = |src: &[f32], horizontal: bool| -> Vec<f32> {
+        let mut out = vec![0f32; src.len()];
+        for y in 0..gh as i32 {
+            for x in 0..gw as i32 {
+                let mut a = 0.0;
+                for (i, k) in kern.iter().enumerate() {
+                    let d = i as i32 - rad;
+                    let (xx, yy) = if horizontal { ((x + d).clamp(0, gw as i32 - 1), y) } else { (x, (y + d).clamp(0, gh as i32 - 1)) };
+                    a += k * src[yy as usize * gw + xx as usize];
+                }
+                out[y as usize * gw + x as usize] = a / ksum;
+            }
+        }
+        out
+    };
+    let mut f = blur(&blur(&big, true), false);
+    let peak = f.iter().fold(0f32, |m, v| m.max(v.abs())).max(1e-6);
+    for v in &mut f {
+        *v /= peak;
+    }
+    (f, gw, gh)
+}
+
+/// The cloud field as RGBA bytes (all channels 128 + 127 * cloud) for upload as a texture.
+pub fn cloud_texture(w: u32, h: u32) -> (Vec<u8>, u32, u32) {
+    let (f, gw, gh) = cloud_field(w, h);
+    let mut px = Vec::with_capacity(gw * gh * 4);
+    for v in f {
+        let b = (128.0 + 127.0 * v).round().clamp(0.0, 255.0) as u8;
+        px.extend_from_slice(&[b, b, b, 255]);
+    }
+    (px, gw as u32, gh as u32)
+}
+
+/// Whether the window acrylic is on. On by default; `SANKASI_WINDOW_ACRYLIC=0` in the compositor's environment is the rollback to the earlier
+/// chrome (a frosted title bar of its own, 14 px corners, the plain translucent body). BL4415: unit tests run with it on, as it ships; the
+/// rollback's tests turn it off for their thread (`set_enabled_for_test(false)`).
+pub fn enabled() -> bool {
+    #[cfg(test)]
+    {
+        TEST_ENABLED.with(|t| t.get())
+    }
+    #[cfg(not(test))]
+    {
+        static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *ON.get_or_init(|| sankasi_env::var("SANKASI_WINDOW_ACRYLIC").as_deref() != Ok("0"))
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    static TEST_ENABLED: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+}
+
+/// Tests: turn the acrylic on or off for this thread.
+#[cfg(test)]
+pub fn set_enabled_for_test(on: bool) {
+    TEST_ENABLED.with(|t| t.set(on));
+}
+
+/// BL4438 (design, 5 Dec, docs/design/window-acrylic/spec.md "Active window perimeter"): whether the window's perimeter is the acrylic's 1 px
+/// rim instead of the edge ring (the border and ring of `ssd_paint::edge_tile`): a dark window with an acrylic title bar, not under Increase
+/// contrast (which keeps the ring), with a rim at all (not maximized or full screen). Then one treatment only: no ring, and the rim (white at
+/// 4%, over the window's own finished pixels) goes round the whole window (the settled window: `look` is the acrylic pane look of
+/// `window_look`; a motion snapshot, drawn with the plain look, keeps its ring): round a glass body as before, and for an opaque body along its glass
+/// title bar and down its sides, where it is the ring's replacement (the page [19,25,35] becomes [28,34,44], the bar [31,34,41] [40,43,50]).
+pub fn edge_is_rim(ws: &crate::state::WindowState, look: &crate::shell::SsdLook) -> bool {
+    look.is_acrylic_pane() && look.dark && !look.hc && acrylic_bar(ws) && !ws.maximized && crate::ssd::window_radius(ws) > 0
+}
+
+/// BL4438: the rectangle a window's shadow is cast from (logical px): its edge rect, or, when its perimeter is the acrylic rim (no border
+/// band), the pane inside it, so no unshadowed band is left between the window and its shadow.
+pub fn shadow_rect(ws: &crate::state::WindowState, look: &crate::shell::SsdLook) -> crate::state::Rect {
+    let e = crate::ssd::edge_rect(ws);
+    if edge_is_rim(ws, look) {
+        let b = crate::ssd::border_w();
+        crate::state::Rect { x: e.x + b as i32, y: e.y + b as i32, width: e.width.saturating_sub(2 * b), height: e.height.saturating_sub(2 * b) }
+    } else {
+        e
+    }
+}
+
+/// The look windows are drawn with: the title bar without a pane of its own when the acrylic lies under it.
+pub fn window_look(look: crate::shell::SsdLook) -> crate::shell::SsdLook {
+    if enabled() { look.acrylic_pane() } else { look }
+}
+
+/// The corner radius a new window gets: the acrylic's, or the earlier chrome's 14 px with the acrylic off.
+pub fn default_window_radius() -> u32 {
+    if enabled() { CORNER_RADIUS } else { 14 }
+}
+
+/// Whether the window has a compositor title bar that is part of the acrylic pane (a window with chrome, not full screen, not a unified
+/// title row).
+pub fn acrylic_bar(ws: &crate::state::WindowState) -> bool {
+    enabled() && ws.chrome && !ws.fullscreen && !crate::ssd::unified(ws)
+}
+
+/// BL4434: what a window's acrylic pane blurs (logical px): the frame under the pane as drawn so far, including what windows above will cover.
+/// The title bar for a window with an opaque body; the whole window (its edge rect) when the body may be glass. `None` when the window has no
+/// acrylic pane or the opaque fallback is on (no blur). Both paths keep these areas of the windows below painted (the GPU's blur inputs, the
+/// CPU's `hidden` areas), so the blur never reads a part that was skipped because a window above covers it.
+pub fn blur_input(state: &crate::state::CompositorState, ws: &crate::state::WindowState) -> Option<crate::state::Rect> {
+    if !acrylic_bar(ws) || ws.minimized || solid_fallback(&state.display_modes) {
+        return None;
+    }
+    Some(if crate::window_opacity::client_is_opaque(ws) { crate::ssd::titlebar_rect(ws) } else { crate::ssd::edge_rect(ws) })
+}
+
+/// Whether a window's body shows the acrylic: translucent client pixels at full opacity, not a window that declares its own frosted
+/// sidebar regions (the vibrancy material keeps those until its app is migrated).
+/// BL4413: also returns true when blur_behind regions are declared via org_kde_kwin_blur,
+/// so third-party GTK/Qt apps get acrylic body even with opaque client pixels.
+pub fn body_wanted(state: &crate::state::CompositorState, ws: &crate::state::WindowState, pixels: &[u8]) -> bool {
+    if !enabled() || ws.fullscreen || crate::window_opacity::for_window(state, ws.id) < 1.0 {
+        return false;
+    }
+    // BL4413: if blur_behind regions exist (material 0 from org_kde_kwin_blur), enable body
+    // regardless of client pixel transparency — the compositor draws acrylic behind opaque apps.
+    let has_blur_behind = state
+        .vibrancy
+        .get(&ws.id)
+        .map(|regions| regions.iter().any(|r| r.material == 0))
+        .unwrap_or(false);
+    if has_blur_behind {
+        return true;
+    }
+    // Original path: native Sankasi apps with translucent client pixels and no vibrancy declaration.
+    !state.vibrancy.contains_key(&ws.id) && has_glass(pixels)
+}
+
+/// Whether a client buffer leaves some of itself see-through: any sampled pixel (every 7th) that is not fully opaque. A toolkit window drawn as
+/// glass has its root background at alpha 0, so most of it is; `glass::has_translucency` only counts partial alpha (a wash) and would miss it.
+pub fn has_glass(rgba: &[u8]) -> bool {
+    rgba.as_chunks::<4>().0.iter().step_by(7).any(|p| p[3] != 255)
+}
+
+// ---- the CPU frame (the fallback composer and screenshots) ----
+
+/// The cloud field of a `w` x `h` frame, made once per size.
+pub fn cloud_cached(w: u32, h: u32) -> std::sync::Arc<(Vec<f32>, usize, usize)> {
+    static CACHE: std::sync::Mutex<Option<((u32, u32), std::sync::Arc<(Vec<f32>, usize, usize)>)>> = std::sync::Mutex::new(None);
+    let mut g = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((k, v)) = g.as_ref() {
+        if *k == (w, h) {
+            return v.clone();
+        }
+    }
+    let v = std::sync::Arc::new(cloud_field(w, h));
+    *g = Some(((w, h), v.clone()));
+    v
+}
+
+/// The cloud field at frame pixel (`x`, `y`) of a `w` x `h` frame: bilinear between the field's samples, as the GPU filters its texture.
+pub fn cloud_at(f: &(Vec<f32>, usize, usize), x: f32, y: f32, w: u32, h: u32) -> f32 {
+    let (field, gw, gh) = (&f.0, f.1, f.2);
+    let fx = (x + 0.5) / w.max(1) as f32 * gw as f32 - 0.5;
+    let fy = (y + 0.5) / h.max(1) as f32 * gh as f32 - 0.5;
+    let (x0, y0) = (fx.floor(), fy.floor());
+    let (tx, ty) = (fx - x0, fy - y0);
+    let at = |xx: f32, yy: f32| field[(yy.clamp(0.0, gh as f32 - 1.0) as usize) * gw + xx.clamp(0.0, gw as f32 - 1.0) as usize];
+    let a = at(x0, y0) * (1.0 - tx) + at(x0 + 1.0, y0) * tx;
+    let b = at(x0, y0 + 1.0) * (1.0 - tx) + at(x0 + 1.0, y0 + 1.0) * tx;
+    a * (1.0 - ty) + b * ty
+}
+
+/// Signed distance (px, negative inside) from the edge of the rounded rectangle `win` (x, y, w, h) whose top and bottom corners have
+/// radii `corner`, with the shell's corner norm (a circle up to `CORNER_SMALL_PX`, a superellipse above): the GPU shader's `sd`.
+pub fn signed_distance(px: f32, py: f32, win: (f32, f32, f32, f32), corner: (f32, f32)) -> f32 {
+    // BL4429: the corner is chosen by the distance from the top and the bottom edge, not by the half of the pane: a title-bar-only pane is
+    // shorter than twice its top radius and its top corners reach below its middle (the GPU shader computes the same)
+    let (lx, ly) = (px - win.0, py - win.1);
+    let edge = (-lx).max(lx - win.2).max((-ly).max(ly - win.3));
+    let (cr, dy) = if corner.0 > 0.0 && ly < corner.0 {
+        (corner.0, corner.0 - ly)
+    } else if corner.1 > 0.0 && win.3 - ly < corner.1 {
+        (corner.1, corner.1 - (win.3 - ly))
+    } else {
+        (0.0, 0.0)
+    };
+    let dx = (cr - lx).max(lx - (win.2 - cr));
+    if cr > 0.0 && dx > 0.0 && dy > 0.0 {
+        let n = if cr <= crate::shell::CORNER_SMALL_PX as f32 {
+            (dx * dx + dy * dy).sqrt()
+        } else {
+            let e = crate::shell::CORNER_EXPONENT as f32;
+            (dx.powf(e) + dy.powf(e)).powf(1.0 / e)
+        };
+        n - cr
+    } else {
+        edge
+    }
+}
+
+/// Lay the material over the frame rectangle `rect` (x, y, w, h; clipped to the frame), square-cornered (the caller restores the
+/// corners it saved): from the blurred desktop `blurred` (`clip`, RGBA of that rect's size) or, with `solid_mix` 1 or no blurred
+/// desktop, the opaque fallback.
+#[allow(clippy::too_many_arguments)]
+pub fn paint_cpu(
+    pixels: &mut [u8],
+    w: u32,
+    h: u32,
+    rect: (i32, i32, u32, u32),
+    blurred: Option<(crate::state::Rect, &[u8])>,
+    t: &Tokens,
+    solid_mix: f32,
+) {
+    let cloud = cloud_cached(w, h);
+    let sol = solid(t);
+    let (x0, y0) = (rect.0.max(0), rect.1.max(0));
+    let (x1, y1) = ((rect.0 + rect.2 as i32).min(w as i32), (rect.1 + rect.3 as i32).min(h as i32));
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let o = ((y as u32 * w + x as u32) * 4) as usize;
+            let c = match blurred {
+                Some((clip, b)) if solid_mix < 0.999 && x >= clip.x && y >= clip.y && x < clip.x + clip.width as i32 && y < clip.y + clip.height as i32 => {
+                    let i = (((y - clip.y) as u32 * clip.width + (x - clip.x) as u32) * 4) as usize;
+                    shade([b[i], b[i + 1], b[i + 2]], cloud_at(&cloud, x as f32, y as f32, w, h), grain(x, y), t, solid_mix)
+                }
+                _ => sol,
+            };
+            pixels[o] = c[0];
+            pixels[o + 1] = c[1];
+            pixels[o + 2] = c[2];
+            pixels[o + 3] = 255;
+        }
+    }
+}
+
+/// BL4415 (coordinator ruling, 5 Dec): where the 1 px rim goes for a window's pane `rect` (x, y, w, h, frame px) in a frame `frame` big: none
+/// for a maximized or full-screen window, and for any other window its edges that touch the frame's edge (a tiled window's) have no rim: the
+/// rectangle is grown 2 px past them, so the rim lies off the screen. (Maximized and tiled windows already have square corners: `ssd::window_radius`.)
+pub fn rim_rect(ws: &crate::state::WindowState, rect: (i32, i32, u32, u32), frame: (u32, u32)) -> Option<(i32, i32, u32, u32)> {
+    if ws.maximized || ws.fullscreen {
+        return None;
+    }
+    let (mut x0, mut y0, mut x1, mut y1) = (rect.0, rect.1, rect.0 + rect.2 as i32, rect.1 + rect.3 as i32);
+    if x0 <= 0 { x0 -= 2; }
+    if y0 <= 0 { y0 -= 2; }
+    if x1 >= frame.0 as i32 { x1 += 2; }
+    if y1 >= frame.1 as i32 { y1 += 2; }
+    Some((x0, y0, (x1 - x0) as u32, (y1 - y0) as u32))
+}
+
+/// The glass edge over the window's finished pixels: the 1 px rim (white at the rim alpha along the inside of the rounded edge), the light catch
+/// along the top edge and the faint bright band inside the edge. The GPU shader's rim mode computes the same.
+pub fn rim_cpu(pixels: &mut [u8], w: u32, h: u32, rect: (i32, i32, u32, u32), corner: (u32, u32), t: &Tokens) {
+    let win = (rect.0 as f32, rect.1 as f32, rect.2 as f32, rect.3 as f32);
+    let (x0, y0) = (rect.0.max(0), rect.1.max(0));
+    let (x1, y1) = ((rect.0 + rect.2 as i32).min(w as i32), (rect.1 + rect.3 as i32).min(h as i32));
+    let depth = t.catch_px.max(t.inner_px).max(2.0);
+    let skip = corner.0.max(corner.1) as i32 + depth.ceil() as i32 + 2;
+    for y in y0..y1 {
+        for x in x0..x1 {
+            // only the edge band: skip the interior cheaply
+            if x > rect.0 + skip && x < rect.0 + rect.2 as i32 - skip && y > rect.1 + skip && y < rect.1 + rect.3 as i32 - skip {
+                continue;
+            }
+            let a = edge_alpha(x as f32 + 0.5, y as f32 + 0.5, win, (corner.0 as f32, corner.1 as f32), t);
+            if a <= 0.0 {
+                continue;
+            }
+            let o = ((y as u32 * w + x as u32) * 4) as usize;
+            for c in 0..3 {
+                pixels[o + c] = (pixels[o + c] as f32 * (1.0 - a) + 255.0 * a).round() as u8;
+            }
+        }
+    }
+}
+
+/// The white alpha of the glass edge at a pixel: rim, top light catch and inner band, combined.
+pub fn edge_alpha(px: f32, py: f32, win: (f32, f32, f32, f32), corner: (f32, f32), t: &Tokens) -> f32 {
+    let sd = signed_distance(px, py, win, corner);
+    let inside = (0.5 - sd).clamp(0.0, 1.0);
+    if inside <= 0.0 {
+        return 0.0;
+    }
+    let depth = -sd;
+    let rim = inside * (sd + 1.5).clamp(0.0, 1.0) * t.rim_alpha;
+    let top = (py - win.1).max(0.0);
+    let corner_fade = (((px - win.0).min(win.0 + win.2 - px)) / corner.0.max(1.0)).clamp(0.0, 1.0);
+    let catch = if t.catch_px > 0.0 { t.catch_alpha * (1.0 - top / t.catch_px).clamp(0.0, 1.0).powi(2) * corner_fade * inside } else { 0.0 };
+    let inner = if t.inner_px > 0.0 { t.inner_alpha * (1.0 - depth / t.inner_px).clamp(0.0, 1.0).powi(2) * inside } else { 0.0 };
+    1.0 - (1.0 - rim) * (1.0 - catch) * (1.0 - inner)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn contrast(fg: f32, bg: f32) -> f32 {
+        (fg.max(bg) + 0.05) / (fg.min(bg) + 0.05)
+    }
+
+    /// Azure: white text keeps 4.5:1 over the material whatever the wallpaper is (BL4418: the thick frost's cap .18).
+    #[test]
+    fn azure_keeps_white_text_readable_over_any_wallpaper() {
+        let t = tokens(true);
+        let mut worst = f32::MAX;
+        for r in (0..=255).step_by(15) {
+            for g in (0..=255).step_by(15) {
+                for b in (0..=255).step_by(15) {
+                    for (cl, gr) in [(-1.0, -1.0), (1.0, 1.0), (0.0, 1.0), (1.0, -1.0)] {
+                        let o = shade([r as u8, g as u8, b as u8], cl, gr, &t, 0.0);
+                        let y = relative_luminance([o[0] as f32 / 255.0, o[1] as f32 / 255.0, o[2] as f32 / 255.0]);
+                        worst = worst.min(contrast(1.0, y));
+                    }
+                }
+            }
+        }
+        // BL4418: the cap .18 is 4.57:1 at the very brightest; grain may move a pixel by a level
+        assert!(worst >= 4.5, "white on Azure acrylic fell to {worst:.2}:1");
+    }
+
+    /// Daylight: the #102C50 text keeps 9:1 over the material.
+    #[test]
+    fn daylight_keeps_dark_text_readable_over_any_wallpaper() {
+        let t = tokens(false);
+        let ink = relative_luminance([16.0 / 255.0, 44.0 / 255.0, 80.0 / 255.0]);
+        let mut worst = f32::MAX;
+        for r in (0..=255).step_by(15) {
+            for g in (0..=255).step_by(15) {
+                for b in (0..=255).step_by(15) {
+                    let o = shade([r as u8, g as u8, b as u8], 1.0, 1.0, &t, 0.0);
+                    let y = relative_luminance([o[0] as f32 / 255.0, o[1] as f32 / 255.0, o[2] as f32 / 255.0]);
+                    worst = worst.min(contrast(y, ink));
+                }
+            }
+        }
+        assert!(worst >= 7.0, "#102C50 on Daylight acrylic fell to {worst:.2}:1");
+    }
+
+    /// The wallpaper stays perceptible: a red and a blue backdrop give visibly different material (not a flat tint).
+    #[test]
+    fn the_wallpaper_still_shows_through() {
+        for dark in [true, false] {
+            let t = tokens(dark);
+            let a = shade([200, 40, 40], 0.0, 0.0, &t, 0.0);
+            let b = shade([40, 40, 200], 0.0, 0.0, &t, 0.0);
+            let d: i32 = (0..3).map(|i| (a[i] as i32 - b[i] as i32).abs()).sum();
+            assert!(d >= 30, "dark={dark}: red and blue wallpapers give {a:?} and {b:?}");
+        }
+    }
+
+    /// The clouds are the seed-23 field: deterministic, zero-mean-ish, in -1..1, and smooth (sigma 24 px).
+    #[test]
+    fn clouds_are_deterministic_and_smooth() {
+        let (a, gw, gh) = cloud_field(1920, 1080);
+        let (b, _, _) = cloud_field(1920, 1080);
+        assert_eq!(a, b);
+        assert_eq!((gw, gh), (240, 135));
+        let peak = a.iter().fold(0f32, |m, v| m.max(v.abs()));
+        assert!((peak - 1.0).abs() < 1e-4);
+        // neighbouring samples (8 native px apart) differ little against sigma 24
+        let max_step = (0..gh).flat_map(|y| (1..gw).map(move |x| (x, y))).map(|(x, y)| (a[y * gw + x] - a[y * gw + x - 1]).abs()).fold(0f32, f32::max);
+        assert!(max_step < 0.3, "cloud field is not smooth: step {max_step}");
+        assert!(a.iter().any(|v| *v > 0.3) && a.iter().any(|v| *v < -0.3), "no cloudiness");
+    }
+
+    /// A frame with a fully transparent root background is glass; an opaque one is not (and a wash alone is, as before).
+    #[test]
+    fn a_transparent_root_background_counts_as_glass() {
+        assert!(has_glass(&[0, 0, 0, 0].repeat(100)));
+        assert!(has_glass(&[10, 10, 10, 120].repeat(100)));
+        assert!(!has_glass(&[10, 10, 10, 255].repeat(100)));
+    }
+
+    /// Inactive windows are more opaque: the material moves toward the solid colour.
+    #[test]
+    fn an_inactive_window_is_closer_to_solid() {
+        let t = tokens(true);
+        let s = solid(&t);
+        let act = shade([200, 40, 40], 0.0, 0.0, &t, 0.0);
+        let ina = shade([200, 40, 40], 0.0, 0.0, &t, INACTIVE_SOLID_MIX);
+        let d = |a: [u8; 3]| (0..3).map(|i| (a[i] as i32 - s[i] as i32).abs()).sum::<i32>();
+        assert!(d(ina) < d(act));
+    }
+
+    /// Spec tokens, so a drive-by edit shows in review.
+    #[test]
+    fn tokens_match_the_spec() {
+        // BL4418 (design approved, docs/design/window-acrylic/spec.md "Thick frost")
+        let d = tokens(true);
+        // BL4438: the dark rim is 4% (design 5 Dec: the 20% rim reduced to meet BL4139's limit)
+        assert_eq!((d.saturation, d.wallpaper, d.lift, d.rim_alpha, d.blur), (1.00, 0.18, 0.02, 0.04, 60));
+        assert_eq!((d.catch_alpha, d.inner_alpha, d.lum_cap, d.hue_pull, d.cloud_gain), (0.0, 0.0, 0.18, 0.0, 0.005));
+        assert_eq!(d.tint, [28.0 / 255.0, 32.0 / 255.0, 40.0 / 255.0]);
+        let l = tokens(false);
+        assert_eq!((l.saturation, l.wallpaper, l.lift, l.rim_alpha, l.blur, l.lum_floor, l.cloud_gain), (1.00, 0.18, 0.02, 0.20, 60, 0.47, 0.005));
+        assert_eq!((l.catch_alpha, l.inner_alpha, l.lum_cap), (0.0, 0.0, 0.0));
+        assert_eq!(l.tint, [244.0 / 255.0, 246.0 / 255.0, 250.0 / 255.0]);
+        assert_eq!(BLUR_DOWNSAMPLE, 4);
+        assert_eq!(CORNER_RADIUS, 22);
+        set_enabled_for_test(true);
+        assert_eq!(default_window_radius(), CORNER_RADIUS);
+        set_enabled_for_test(false);
+        assert_eq!(default_window_radius(), 14);
+        assert_eq!(d.shadow.2, 12);
+        assert_eq!(d.shadow.3, 18.0);
+    }
+
+    /// BL4418 (owner: "i dont want to see transparent desktop"): what lies behind is never legible. Black 2 px text strokes on white
+    /// (the worst case: a page of text in a window behind) go through the shipped pipeline (the quarter-resolution blur of 60 px, then the
+    /// material): within any patch the size of a line of that text (16 x 16 px) the material's luminance varies by less than 2 %, where
+    /// the strokes themselves are 21:1. (A slow gradient over a window is soft colour, not legible: only the local contrast is read.)
+    #[test]
+    fn bl4418_text_behind_the_thick_frost_is_not_legible() {
+        let (w, h) = (480u32, 240u32);
+        let mut px = vec![255u8; (w * h * 4) as usize];
+        for y in 0..h {
+            for x in 0..w {
+                // 13 px "lines of text": 2 px strokes every 5 px across, in rows 9 px tall with 6 px leading
+                if (y % 15) < 9 && (x % 5) < 2 {
+                    let i = ((y * w + x) * 4) as usize;
+                    px[i..i + 3].copy_from_slice(&[0, 0, 0]);
+                }
+            }
+        }
+        for dark in [true, false] {
+            let t = tokens(dark);
+            let area = crate::state::Rect { x: 0, y: 0, width: w, height: h };
+            let (_, blurred) = crate::shell::glass::blurred_region_down(&px, w, h, area, t.blur, BLUR_DOWNSAMPLE);
+            let lum = |x: u32, y: u32| {
+                let i = ((y * w + x) * 4) as usize;
+                let o = shade([blurred[i], blurred[i + 1], blurred[i + 2]], 0.0, 0.0, &t, 0.0);
+                relative_luminance([o[0] as f32 / 255.0, o[1] as f32 / 255.0, o[2] as f32 / 255.0])
+            };
+            let mut ratio = 1f32;
+            for py in (0..h - 16).step_by(8) {
+                for qx in (0..w - 16).step_by(8) {
+                    let (mut lo, mut hi) = (f32::MAX, 0f32);
+                    for y in py..py + 16 {
+                        for x in qx..qx + 16 {
+                            let l = lum(x, y);
+                            lo = lo.min(l);
+                            hi = hi.max(l);
+                        }
+                    }
+                    ratio = ratio.max((hi + 0.05) / (lo + 0.05));
+                }
+            }
+            assert!(ratio < 1.02, "dark={dark}: text behind leaves a {ratio:.3}:1 local pattern in the frost");
+        }
+    }
+
+    /// BL4418: a hard black/white edge behind (a window's border) reads only as a soft ramp, never as an edge.
+    #[test]
+    fn bl4418_an_edge_behind_is_only_a_soft_gradient() {
+        let (w, h) = (600u32, 60u32);
+        let px: Vec<u8> = (0..w * h).flat_map(|i| if i % w < w / 2 { [0u8, 0, 0, 255] } else { [255u8, 255, 255, 255] }).collect();
+        for dark in [true, false] {
+            let t = tokens(dark);
+            let (_, b) = crate::shell::glass::blurred_region_down(&px, w, h, crate::state::Rect { x: 0, y: 0, width: w, height: h }, t.blur, BLUR_DOWNSAMPLE);
+            let lum = |x: u32| {
+                let i = ((30 * w + x) * 4) as usize;
+                let o = shade([b[i], b[i + 1], b[i + 2]], 0.0, 0.0, &t, 0.0);
+                relative_luminance([o[0] as f32 / 255.0, o[1] as f32 / 255.0, o[2] as f32 / 255.0])
+            };
+            // over any 8 px (two quarter-resolution samples) the change stays under 2.5 % of luminance: no edge can be seen, a soft ramp
+            let steepest = (8..w).map(|x| (lum(x) - lum(x - 8)).abs()).fold(0f32, f32::max);
+            assert!(steepest < 0.025, "dark={dark}: the edge behind changes {steepest:.4} over 8 px");
+        }
+    }
+
+    /// BL4415 (coordinator ruling 5 Dec): no rim on a maximized or full-screen window; a tiled window's edges at the screen's edge are moved off
+    /// the screen (so no rim there); a floating window's rim is where its pane is.
+    #[test]
+    fn bl4415_no_rim_on_screen_edges() {
+        let mut st = crate::state::CompositorState::new(crate::state::OutputConfig { physical_size: (1280, 720), ..Default::default() });
+        let id = crate::state::WindowId(1);
+        crate::windows::add_window(&mut st, id, "W".into(), crate::state::Rect { x: 0, y: 0, width: 300, height: 200 }, String::new());
+        let ws = st.windows.get_mut(&id).unwrap();
+        ws.maximized = true;
+        assert_eq!(rim_rect(ws, (0, 56, 1280, 664), (1280, 720)), None, "maximized: no rim");
+        ws.maximized = false;
+        ws.fullscreen = true;
+        assert_eq!(rim_rect(ws, (0, 0, 1280, 720), (1280, 720)), None, "full screen: no rim");
+        ws.fullscreen = false;
+        ws.tiled = true;
+        // left half: the left and bottom edges touch the screen's edges and leave it by 2 px; the top and right edges keep the rim
+        assert_eq!(rim_rect(ws, (0, 56, 640, 664), (1280, 720)), Some((-2, 56, 642, 666)));
+        ws.tiled = false;
+        assert_eq!(rim_rect(ws, (200, 100, 400, 300), (1280, 720)), Some((200, 100, 400, 300)), "a floating window keeps its rim");
+    }
+}

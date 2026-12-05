@@ -1,0 +1,10 @@
+# The Settings host's capability profile (docs/design/settings-host.md sections 4.2 and 9): a broker.
+# It enumerates bundles that declare a pane, loads a pane, reads declarations and asks for an index rebuild, and does nothing else.
+[host]
+operations = ["enumerate-bundles", "load-pane", "read-declarations", "rebuild-index"]
+runtime_hardening = true
+# the host holds no pane's capability and never acts on a pane's behalf
+pane_capabilities = []
+namespace_read = false
+scripts_applications = false
+changes_security_policy = false

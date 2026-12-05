@@ -1,0 +1,52 @@
+[package]
+name = "sankasi-terminal"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "Sankasi OS native lightweight terminal emulator"
+
+[dependencies]
+# Shared toolkit (window, render, text, widgets, tokens)
+sankasi-toolkit = { path = "../../crates/sankasi-toolkit" }
+sankasi-a11y = { path = "../../crates/sankasi-a11y" }
+sankasi-appmenu = { path = "../../crates/sankasi-appmenu" }
+sankasi-ui = { path = "../../crates/sankasi-ui" }
+sankasi-appui = { path = "../../crates/sankasi-appui" }
+
+# VT parser: vte is a pure VT state machine crate (no PTY/rustix dependency)
+vte = "0.13"
+sankasi-motion = { path = "../../crates/motion" }
+# BL504: Unicode cell/grapheme widths and Noto outline/bitmap emoji fallback.
+unicode-width = "0.1.14"
+unicode-segmentation = "1"
+fontdue = "0.9"
+ttf-parser = "0.25"
+rustybuzz = "0.14"
+png = "0.17"
+
+# URL detection regex
+regex = "1"
+
+# Logging
+log = "0.4"
+
+# BL284: terminal profiles are real JSON
+serde_json = "1"
+serde = { version = "1", features = ["derive"] }
+
+# BL271: libc for SIGPIPE ignore at startup
+libc = "0.2"
+env_logger = "0.11"
+
+[dev-dependencies]
+sankasi-compositor = { path = "../../compositor" }
+tempfile = "3"
+xkbcommon = "0.8"
+# Headless rendering tests produce PNG snapshots
+image = { version = "0.25", default-features = false, features = ["png"] }
+# BL25: proptest/fuzz for terminal.json parser — malformed input never panics
+proptest = "1"
+
+[[bin]]
+name = "sankasi-terminal"
+path = "src/main.rs"

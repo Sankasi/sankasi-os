@@ -1,0 +1,140 @@
+//! BL2696: Sankasi OS offline help app binary entry point.
+//!
+//! Renders categorised help topics with expandable subtopics and a content
+//! pane. All content is bundled at compile time (offline-first). Uses a
+//! standard Wayland window via sankasi-toolkit.
+
+use log::info;
+use sankasi_toolkit::render::Renderer;
+use sankasi_toolkit::text::FontCache;
+use sankasi_toolkit::window::{Window, WindowConfig, WindowEvent};
+use sankasi_ui::theme::Theme;
+use sankasi_help::HelpState;
+
+/// BL3345: parse --topic <name> from command-line arguments. Returns the topic
+/// name if provided (e.g., "changelog" for `sankasi-help --topic changelog`).
+/// Used to open a specific help topic directly, such as the changelog page
+/// reached from Settings About update badge (BL3339).
+pub fn parse_topic_arg() -> Option<String> {
+    let args: Vec<String> = std::env::args().collect();
+    for i in 0..args.len() {
+        if args[i] == "--topic" {
+            if let Some(topic) = args.get(i + 1) {
+                return Some(topic.clone());
+            }
+        } else if let Some(stripped) = args[i].strip_prefix("--topic=") {
+            return Some(stripped.to_string());
+        }
+    }
+    None
+}
+
+/// BL3345: check whether the requested topic is "changelog". The changelog page
+/// shows release notes for the installed version and the previous three, parsed
+/// from /usr/share/doc/sankasi-os/CHANGELOG.md via bl3359_changelog::parse_changelog.
+pub fn is_changelog_topic(topic: &Option<String>) -> bool {
+    topic.as_deref() == Some("changelog")
+}
+
+fn main() {
+    // Ignore SIGPIPE before any I/O so the process doesn't enter
+    // sigsuspend when launched over SSH or with piped stdout/stderr.
+    unsafe { libc::signal(libc::SIGPIPE, libc::SIG_IGN); }
+
+    env_logger::init();
+    info!("sankasi-help: starting");
+
+    // BL3467: --diagnostics FILE (from the Store's Report Issue): the bug tracker opens with the diagnostics in the report
+    if let Some(i) = std::env::args().position(|a| a == "--diagnostics") {
+        if let Some(text) = std::env::args().nth(i + 1).and_then(|p| std::fs::read_to_string(p).ok()) {
+            let _ = std::process::Command::new("xdg-open").arg(sankasi_help::issue_url(&text)).spawn();
+        }
+    }
+    // BL3345: check for --topic changelog to open changelog page directly.
+    let requested_topic = parse_topic_arg();
+    if is_changelog_topic(&requested_topic) {
+        info!("sankasi-help: opening changelog topic");
+    }
+
+    // BL3486: wire Getting Started quickstart links and HTML bundle generation
+    // into the shipped binary so CI can reach them (not just tests).
+    {
+        let html = sankasi_help::generate_help_html();
+        info!("BL3486: generated help HTML bundle ({} bytes)", html.len());
+        // Log the three quickstart deep links so CI verifies they are constructed.
+        for slug in &["network", "users", "apps"] {
+            let link = sankasi_help::quickstart_link(slug);
+            info!("BL3486: quickstart link for {} = {}", slug, link);
+        }
+    }
+
+    let theme = Theme::dark();
+    let win_w: u32 = 900;
+    let win_h: u32 = 640;
+
+    let mut window = Window::new(WindowConfig {
+        title: "Help".into(),
+        width: win_w,
+        height: win_h,
+        app_id: "sankasi-help".into(),
+        ..Default::default()
+    })
+    .expect("BL2696: failed to create help window");
+
+    let mut renderer = Renderer::new_scaled_f(win_w, win_h, window.scale_f());
+    let mut glass_white = Renderer::new(1, 1);
+    let mut font = FontCache::new(13.0);
+    let mut state = HelpState::new();
+    let mut redraw = true;
+    let mut pointer_pos: (i32, i32) = (0, 0);
+    let mut done = false;
+
+    while !done {
+        for event in window.wait_events() {
+            match event {
+                WindowEvent::Closed => {
+                    done = true;
+                    break;
+                }
+                WindowEvent::RedrawNeeded => redraw = true,
+                WindowEvent::Resized { width, height } => {
+                    renderer.resize(width, height);
+                    redraw = true;
+                }
+                WindowEvent::PointerMotion { x, y } => {
+                    pointer_pos = (x as i32, y as i32);
+                }
+                WindowEvent::PointerButton { pressed: true, .. } => {
+                    if state.click(pointer_pos.0, pointer_pos.1) {
+                        redraw = true;
+                    }
+                }
+                // BL3357: keyboard navigation for sidebar tree (ArrowRight/Left/Enter).
+                // BL3361: pass Alt modifier for back/forward navigation.
+                WindowEvent::Key { keycode, pressed: true, modifiers, .. } => {
+                    // BL3411: pass both ctrl and alt so Ctrl+F can focus the search field.
+                    if state.key_with_mods(keycode, modifiers.ctrl(), modifiers.alt()) {
+                        redraw = true;
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        // BL3357: drive expand/collapse animation — request redraw while animating.
+        if state.expand_anim_start.is_some() {
+            redraw = true;
+        }
+
+        if redraw && !done {
+            // BL4416: the window is glass: the one toolkit helper draws it twice (root black, white) and presents the alpha frame
+            if !sankasi_toolkit::vibrancy::present_glass(&mut window, &mut renderer, &mut glass_white, &theme, |b, t| state.draw(b, t, &mut font)) {
+                state.draw(&mut renderer, &theme, &mut font);
+                window.present(renderer.pixels());
+            }
+            redraw = false;
+        }
+    }
+
+    info!("sankasi-help: exiting");
+}

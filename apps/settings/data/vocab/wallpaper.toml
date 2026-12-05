@@ -1,0 +1,16 @@
+# Search vocabulary for the wallpaper pane (docs/design/settings-host.md section 3.3): terms the pane answers to,
+# declared here rather than derived from its title. Each [[section]] has its own term set so search lands inside it.
+
+terms = ["background", "desktop", "image", "picture"]
+
+[[section]]
+name = "Background"
+terms = []
+
+[[section]]
+name = "Desktop"
+terms = []
+
+[[section]]
+name = "Slideshow"
+terms = []

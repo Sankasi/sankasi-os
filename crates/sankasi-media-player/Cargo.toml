@@ -1,0 +1,11 @@
+[package]
+name = "sankasi-media-player"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "Sankasi OS media player playlist sidebar model (BL2861)"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+
+[dev-dependencies]

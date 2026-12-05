@@ -1,0 +1,15 @@
+[package]
+name = "sankasi-calendar"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "Sankasi OS calendar: the logic of events, recurrence, conflicts, reminders and .ics import (BL2884 to BL2887)"
+
+[dependencies]
+chrono = { version = "0.4", default-features = false, features = ["clock", "std", "serde"] }
+chrono-tz = "0.10.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[dev-dependencies]
+tempfile = "3"

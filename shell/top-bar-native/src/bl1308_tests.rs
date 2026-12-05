@@ -1,0 +1,131 @@
+//! BL1308 checks real glass/glyph pixels and monitor focus reversal without a display.
+use super::*;
+use sankasi_ui::theme::Theme;
+
+#[test]
+fn bl1308_focus_moves_between_monitors_and_missing_data_uses_primary() {
+    use crate::output::monitor_is_active as active;
+    let primary = Some(&1);
+    for focused in [None, Some(&[][..]), Some(&[1][..]), Some(&[2][..])] {
+        assert_eq!(
+            active(Some(&1), focused, primary),
+            focused != Some(&[2][..])
+        );
+        assert_eq!(
+            active(Some(&2), focused, primary),
+            focused == Some(&[2][..])
+        );
+    }
+    assert!(active(None::<&u8>, None, None));
+    assert!(
+        active(Some(&2), Some(&[1, 2]), primary),
+        "spanning focused windows"
+    );
+    // Reversing focus must restore the former inactive monitor immediately.
+    for output in [1, 2] {
+        assert_eq!(active(Some(&output), Some(&[2]), primary), output == 2);
+        assert_eq!(active(Some(&output), Some(&[1]), primary), output == 1);
+    }
+}
+
+#[test]
+fn bl1308_inactive_glass_keeps_tint_and_uses_60_percent_border() {
+    for mut theme in [Theme::dark(), Theme::light()] {
+        for solid in [false, true] {
+            theme.reduce_transparency = solid;
+            for scale in [1.0, 1.25, 1.5, 2.0] {
+                let mut active =
+                    Pixmap::new((120.0 * scale) as u32, (28.0 * scale) as u32).unwrap();
+                let mut inactive = active.clone();
+                draw_bar_material(&theme, false, &mut active, 120.0, 28.0, scale);
+                draw_bar_material(&theme, true, &mut inactive, 120.0, 28.0, scale);
+                let x = (60.0 * scale) as u32;
+                for y in 0..(26.0 * scale) as u32 {
+                    assert_eq!(
+                        active.pixel(x, y),
+                        inactive.pixel(x, y),
+                        "glass tint and top highlight must not dim: solid={solid}, scale={scale}"
+                    );
+                }
+                let border = theme.token("border").unwrap_or(theme.line);
+                let tint = bar_tint_colour(&theme);
+                let alpha = bar_tint_alpha(theme.dark, solid);
+                let p = inactive.pixel(x, inactive.height() - 1).unwrap();
+                // BL2406: the inactive hairline is 60 % of the active one (0.4 x 0.6 of the border token), not an absolute 0.6
+                let h = 0.6 * crate::draw::material_value("chrome", "edge_alpha", theme.dark, 0.4);
+                assert!((h - 0.24).abs() < 1e-6, "0.4 x 0.6");
+                for (actual, edge, bg) in [
+                    (p.red(), border[0], tint[0]),
+                    (p.green(), border[1], tint[1]),
+                    (p.blue(), border[2], tint[2]),
+                ] {
+                    // Independent source-over equation, with the dimmed edge ink.
+                    let expected = (edge as f32 * h + bg as f32 * alpha * (1.0 - h)).round() as i16;
+                    assert!(
+                        (actual as i16 - expected).abs() <= 2,
+                        "inactive hairline must be 60% of the active one: got {actual}, expected {expected}"
+                    );
+                }
+                let expected_alpha = ((h + alpha * (1.0 - h)) * 255.0).round() as i16;
+                let pa = active.pixel(x, active.height() - 1).unwrap();
+                assert!(pa.alpha() >= p.alpha(), "the inactive hairline is no brighter than the active one ({} vs {})", p.alpha(), pa.alpha());
+                assert!((p.alpha() as i16 - expected_alpha).abs() <= 1);
+            }
+        }
+    }
+}
+
+#[test]
+fn bl1308_launcher_glyphs_use_exact_muted_ink_including_hover_and_open() {
+    for theme in [Theme::dark(), Theme::light()] {
+        for scale in [1.0, 1.25, 1.5, 2.0] {
+            for open in [false, true] {
+                for hover in [0.0, 0.5, 1.0] {
+                    let mut actual =
+                        Pixmap::new((28.0 * scale) as u32, (28.0 * scale) as u32).unwrap();
+                    draw_launcher_trigger_for_monitor(
+                        &mut actual,
+                        &theme,
+                        true,
+                        0.0,
+                        0.0,
+                        28.0,
+                        28.0,
+                        open,
+                        hover,
+                        scale,
+                    );
+                    let mut expected = Pixmap::new(actual.width(), actual.height()).unwrap();
+                    if open {
+                        fill_rounded_rect(
+                            &mut expected,
+                            0.0,
+                            0.0,
+                            28.0,
+                            28.0,
+                            6.0,
+                            theme.token("selected").unwrap(),
+                            1.0,
+                            scale,
+                        );
+                    }
+                    glyphs::draw_launcher_dots(&mut expected, 14.0, 14.0, theme.mut_, 1.0, scale);
+                    assert_eq!(
+                        actual.data(),
+                        expected.data(),
+                        "inactive glyph must keep exact muted ink"
+                    );
+                    assert!(actual.pixels().iter().any(|p| p.alpha() > 0));
+                }
+            }
+        }
+        for normal in [theme.fg, theme.accent, theme.danger] {
+            assert_eq!(monitor_ink(&theme, true, normal), theme.mut_);
+            assert_eq!(
+                monitor_ink(&theme, false, normal),
+                normal,
+                "active glyph colour restored"
+            );
+        }
+    }
+}

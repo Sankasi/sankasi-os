@@ -1,0 +1,49 @@
+[Unit]
+Description=Sankasi consent service (P08, SEC15)
+After=sankasi-platform.target sankasi-permissions.socket
+Requires=sankasi-permissions.socket
+PartOf=sankasi-platform.target
+
+[Service]
+Type=simple
+ExecStart=/usr/libexec/sankasi/permissions-service
+Restart=on-failure
+RestartSec=3
+StateDirectory=sankasi/permissions
+
+# The only writer of consent (SEC4, SEC15). No capability: /run/sankasi is root's, and it proves peers from data /proc
+# gives anyone. The surface's socket gets this group, and only a program of this group answers there. The platform door
+# comes from sankasi-permissions.socket, in the people's group.
+Group=sankasi-surface
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/run/sankasi
+StateDirectoryMode=0700
+PrivateNetwork=yes
+AmbientCapabilities=
+
+# Hardening: tools/check_service_hardening.py, exceptions in image/service-hardening.json (S9)
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+SystemCallErrorNumber=EPERM
+RestrictAddressFamilies=AF_UNIX
+UMask=0077
+
+[Install]
+WantedBy=sankasi-platform.target

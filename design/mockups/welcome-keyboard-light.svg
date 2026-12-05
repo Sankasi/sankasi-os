@@ -1,0 +1,111 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1920 1080" width="1920" height="1080">
+  <defs>
+    <style>
+      .text-primary { fill: #20242B; font-family: sans-serif; }
+      .text-secondary { fill: #596371; font-family: sans-serif; }
+      .text-muted { fill: #737E8B; font-family: sans-serif; }
+      .accent { fill: #2868C7; }
+      .selected { fill: #E2EBF9; }
+      .surface { fill: #FBFCFD; }
+      .border { stroke: #DCE1E7; stroke-width: 1; fill: none; }
+      .btn-text { fill: #FFFFFF; font-family: sans-serif; }
+      .wordmark { fill: #20242B; font-family: sans-serif; font-weight: 300; letter-spacing: 8px; }
+      .key { fill: #F6F7F9; stroke: #DCE1E7; stroke-width: 1; }
+    </style>
+    <radialGradient id="bgGrad" cx="50%" cy="40%" r="70%">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#E9EDF2"/>
+    </radialGradient>
+  </defs>
+  <rect width="1920" height="1080" fill="url(#bgGrad)"/>
+  <rect width="1920" height="1080" fill="#E9EDF2" opacity="0.35"/>
+
+  <text class="wordmark" x="960" y="120" font-size="36" text-anchor="middle">SANKASI</text>
+
+  <circle fill="#DCE1E7" cx="900" cy="160" r="5"/>
+  <circle fill="#2868C7" cx="920" cy="160" r="5"/>
+  <circle fill="#DCE1E7" cx="940" cy="160" r="5"/>
+  <circle fill="#DCE1E7" cx="960" cy="160" r="5"/>
+  <circle fill="#DCE1E7" cx="980" cy="160" r="5"/>
+  <circle fill="#DCE1E7" cx="1000" cy="160" r="5"/>
+
+  <rect class="surface" x="560" y="200" width="800" height="680" rx="12"/>
+  <rect class="border" x="560" y="200" width="800" height="680" rx="12"/>
+
+  <text class="text-primary" x="960" y="260" font-size="28" text-anchor="middle" font-weight="600">Keyboard layout</text>
+  <text class="text-secondary" x="960" y="290" font-size="14" text-anchor="middle">Choose your keyboard layout and test it below</text>
+
+  <rect class="selected" x="620" y="320" width="320" height="44" rx="6"/>
+  <text class="text-primary" x="640" y="348" font-size="15" font-weight="500">English (UK)</text>
+  <text class="accent" x="910" y="348" font-size="14">✓</text>
+
+  <rect x="960" y="320" width="320" height="44" rx="6" fill="transparent"/>
+  <rect class="border" x="960" y="320" width="320" height="44" rx="6"/>
+  <text class="text-secondary" x="980" y="348" font-size="15">English (US)</text>
+
+  <text class="text-muted" x="620" y="400" font-size="12">Type here to test your keyboard</text>
+  <rect fill="#F8FAFC" x="620" y="412" width="680" height="42" rx="6"/>
+  <rect class="border" x="620" y="412" width="680" height="42" rx="6"/>
+  <text class="text-primary" x="636" y="438" font-size="14">The quick brown fox jumps over the lazy dog_</text>
+
+  <text class="text-muted" x="620" y="490" font-size="12">Keyboard preview</text>
+  <rect class="key" x="640" y="504" width="36" height="36" rx="4"/>
+  <text class="text-secondary" x="658" y="527" font-size="12" text-anchor="middle">Q</text>
+  <rect class="key" x="682" y="504" width="36" height="36" rx="4"/>
+  <text class="text-secondary" x="700" y="527" font-size="12" text-anchor="middle">W</text>
+  <rect class="key" x="724" y="504" width="36" height="36" rx="4"/>
+  <text class="text-secondary" x="742" y="527" font-size="12" text-anchor="middle">E</text>
+  <rect class="key" x="766" y="504" width="36" height="36" rx="4"/>
+  <text class="text-secondary" x="784" y="527" font-size="12" text-anchor="middle">R</text>
+  <rect class="key" x="808" y="504" width="36" height="36" rx="4"/>
+  <text class="text-secondary" x="826" y="527" font-size="12" text-anchor="middle">T</text>
+  <rect class="key" x="850" y="504" width="36" height="36" rx="4"/>
+  <text class="text-secondary" x="868" y="527" font-size="12" text-anchor="middle">Y</text>
+  <rect class="key" x="892" y="504" width="36" height="36" rx="4"/>
+  <text class="text-secondary" x="910" y="527" font-size="12" text-anchor="middle">U</text>
+  <rect class="key" x="934" y="504" width="36" height="36" rx="4"/>
+  <text class="text-secondary" x="952" y="527" font-size="12" text-anchor="middle">I</text>
+  <rect class="key" x="976" y="504" width="36" height="36" rx="4"/>
+  <text class="text-secondary" x="994" y="527" font-size="12" text-anchor="middle">O</text>
+  <rect class="key" x="1018" y="504" width="36" height="36" rx="4"/>
+  <text class="text-secondary" x="1036" y="527" font-size="12" text-anchor="middle">P</text>
+  <rect class="key" x="660" y="546" width="36" height="36" rx="4"/>
+  <text class="text-secondary" x="678" y="569" font-size="12" text-anchor="middle">A</text>
+  <rect class="key" x="702" y="546" width="36" height="36" rx="4"/>
+  <text class="text-secondary" x="720" y="569" font-size="12" text-anchor="middle">S</text>
+  <rect class="key" x="744" y="546" width="36" height="36" rx="4"/>
+  <text class="text-secondary" x="762" y="569" font-size="12" text-anchor="middle">D</text>
+  <rect class="key" x="786" y="546" width="36" height="36" rx="4"/>
+  <text class="text-secondary" x="804" y="569" font-size="12" text-anchor="middle">F</text>
+  <rect class="key" x="828" y="546" width="36" height="36" rx="4"/>
+  <text class="text-secondary" x="846" y="569" font-size="12" text-anchor="middle">G</text>
+  <rect class="key" x="870" y="546" width="36" height="36" rx="4"/>
+  <text class="text-secondary" x="888" y="569" font-size="12" text-anchor="middle">H</text>
+  <rect class="key" x="912" y="546" width="36" height="36" rx="4"/>
+  <text class="text-secondary" x="930" y="569" font-size="12" text-anchor="middle">J</text>
+  <rect class="key" x="954" y="546" width="36" height="36" rx="4"/>
+  <text class="text-secondary" x="972" y="569" font-size="12" text-anchor="middle">K</text>
+  <rect class="key" x="996" y="546" width="36" height="36" rx="4"/>
+  <text class="text-secondary" x="1014" y="569" font-size="12" text-anchor="middle">L</text>
+  <rect class="key" x="680" y="588" width="36" height="36" rx="4"/>
+  <text class="text-secondary" x="698" y="611" font-size="12" text-anchor="middle">Z</text>
+  <rect class="key" x="722" y="588" width="36" height="36" rx="4"/>
+  <text class="text-secondary" x="740" y="611" font-size="12" text-anchor="middle">X</text>
+  <rect class="key" x="764" y="588" width="36" height="36" rx="4"/>
+  <text class="text-secondary" x="782" y="611" font-size="12" text-anchor="middle">C</text>
+  <rect class="key" x="806" y="588" width="36" height="36" rx="4"/>
+  <text class="text-secondary" x="824" y="611" font-size="12" text-anchor="middle">V</text>
+  <rect class="key" x="848" y="588" width="36" height="36" rx="4"/>
+  <text class="text-secondary" x="866" y="611" font-size="12" text-anchor="middle">B</text>
+  <rect class="key" x="890" y="588" width="36" height="36" rx="4"/>
+  <text class="text-secondary" x="908" y="611" font-size="12" text-anchor="middle">N</text>
+  <rect class="key" x="932" y="588" width="36" height="36" rx="4"/>
+  <text class="text-secondary" x="950" y="611" font-size="12" text-anchor="middle">M</text>
+  <rect class="key" x="740" y="630" width="240" height="36" rx="4"/>
+
+  <rect fill="#E8EDF4" x="620" y="800" width="120" height="40" rx="6"/>
+  <text class="text-secondary" x="680" y="826" font-size="14" text-anchor="middle">Back</text>
+  <rect class="accent" x="1180" y="800" width="120" height="40" rx="6"/>
+  <text class="btn-text" x="1240" y="826" font-size="14" text-anchor="middle">Continue</text>
+</svg>

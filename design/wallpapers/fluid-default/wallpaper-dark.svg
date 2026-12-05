@@ -1,0 +1,109 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 3840 2160">
+  <defs>
+    <!-- Subtle dither to prevent banding without visible grain -->
+    <filter id="dither" x="0" y="0" width="100%" height="100%">
+      <feTurbulence type="fractalNoise" baseFrequency="0.65" numOctaves="3" stitchTiles="stitch" result="noise"/>
+      <feColorMatrix type="saturate" values="0" in="noise" result="grayNoise"/>
+      <feComponentTransfer in="grayNoise" result="dimNoise">
+        <feFuncA type="linear" slope="0.018" intercept="0"/>
+      </feComponentTransfer>
+      <feBlend in="SourceGraphic" in2="dimNoise" mode="soft-light"/>
+    </filter>
+
+    <!-- Single heavy blur per field; no stacked shapes, no ring steps -->
+    <filter id="blurL" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="260"/></filter>
+    <filter id="blurM" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="200"/></filter>
+    <filter id="blurS" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="160"/></filter>
+
+    <!-- Top-bar safe zone: gradual darkening so white text stays legible -->
+    <linearGradient id="topSafe" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#080b12" stop-opacity="0.95"/>
+      <stop offset="6%" stop-color="#080b12" stop-opacity="0.7"/>
+      <stop offset="18%" stop-color="#080b12" stop-opacity="0"/>
+    </linearGradient>
+
+    <!-- Many-stop smooth radial falloffs — one shape per field, no outlines -->
+    <radialGradient id="inkBlue" cx="32%" cy="44%" r="62%" fx="32%" fy="44%">
+      <stop offset="0%" stop-color="#1e4a8a" stop-opacity="1"/>
+      <stop offset="10%" stop-color="#1c4480" stop-opacity="0.97"/>
+      <stop offset="20%" stop-color="#193d74" stop-opacity="0.92"/>
+      <stop offset="30%" stop-color="#163668" stop-opacity="0.84"/>
+      <stop offset="40%" stop-color="#132f5c" stop-opacity="0.74"/>
+      <stop offset="50%" stop-color="#102850" stop-opacity="0.62"/>
+      <stop offset="60%" stop-color="#0d2144" stop-opacity="0.48"/>
+      <stop offset="70%" stop-color="#0a1a38" stop-opacity="0.34"/>
+      <stop offset="80%" stop-color="#09142c" stop-opacity="0.2"/>
+      <stop offset="90%" stop-color="#080f20" stop-opacity="0.08"/>
+      <stop offset="100%" stop-color="#080b12" stop-opacity="0"/>
+    </radialGradient>
+
+    <radialGradient id="teal" cx="56%" cy="52%" r="58%" fx="56%" fy="52%">
+      <stop offset="0%" stop-color="#1a7872" stop-opacity="1"/>
+      <stop offset="10%" stop-color="#186e68" stop-opacity="0.96"/>
+      <stop offset="20%" stop-color="#16625e" stop-opacity="0.9"/>
+      <stop offset="30%" stop-color="#145654" stop-opacity="0.82"/>
+      <stop offset="40%" stop-color="#124a4a" stop-opacity="0.72"/>
+      <stop offset="50%" stop-color="#103e40" stop-opacity="0.6"/>
+      <stop offset="60%" stop-color="#0e3436" stop-opacity="0.46"/>
+      <stop offset="70%" stop-color="#0c2a2c" stop-opacity="0.32"/>
+      <stop offset="80%" stop-color="#0a2022" stop-opacity="0.18"/>
+      <stop offset="90%" stop-color="#091818" stop-opacity="0.07"/>
+      <stop offset="100%" stop-color="#080b12" stop-opacity="0"/>
+    </radialGradient>
+
+    <radialGradient id="violet" cx="70%" cy="40%" r="56%" fx="70%" fy="40%">
+      <stop offset="0%" stop-color="#5a2e8a" stop-opacity="1"/>
+      <stop offset="10%" stop-color="#542a80" stop-opacity="0.96"/>
+      <stop offset="20%" stop-color="#4c2674" stop-opacity="0.9"/>
+      <stop offset="30%" stop-color="#442268" stop-opacity="0.82"/>
+      <stop offset="40%" stop-color="#3c1e5c" stop-opacity="0.72"/>
+      <stop offset="50%" stop-color="#341a50" stop-opacity="0.6"/>
+      <stop offset="60%" stop-color="#2c1644" stop-opacity="0.46"/>
+      <stop offset="70%" stop-color="#241238" stop-opacity="0.32"/>
+      <stop offset="80%" stop-color="#1c0e2c" stop-opacity="0.18"/>
+      <stop offset="90%" stop-color="#140a20" stop-opacity="0.07"/>
+      <stop offset="100%" stop-color="#080b12" stop-opacity="0"/>
+    </radialGradient>
+
+    <radialGradient id="warmAmber" cx="24%" cy="66%" r="48%" fx="24%" fy="66%">
+      <stop offset="0%" stop-color="#9a5a28" stop-opacity="0.95"/>
+      <stop offset="12%" stop-color="#8e5224" stop-opacity="0.88"/>
+      <stop offset="24%" stop-color="#804a20" stop-opacity="0.78"/>
+      <stop offset="36%" stop-color="#72421c" stop-opacity="0.66"/>
+      <stop offset="48%" stop-color="#643a18" stop-opacity="0.52"/>
+      <stop offset="60%" stop-color="#563214" stop-opacity="0.38"/>
+      <stop offset="72%" stop-color="#482a10" stop-opacity="0.24"/>
+      <stop offset="84%" stop-color="#3a220c" stop-opacity="0.12"/>
+      <stop offset="94%" stop-color="#2c1a08" stop-opacity="0.04"/>
+      <stop offset="100%" stop-color="#080b12" stop-opacity="0"/>
+    </radialGradient>
+
+    <radialGradient id="deepRose" cx="80%" cy="70%" r="48%" fx="80%" fy="70%">
+      <stop offset="0%" stop-color="#8a2848" stop-opacity="0.92"/>
+      <stop offset="12%" stop-color="#7e2442" stop-opacity="0.85"/>
+      <stop offset="24%" stop-color="#72203c" stop-opacity="0.76"/>
+      <stop offset="36%" stop-color="#661c36" stop-opacity="0.64"/>
+      <stop offset="48%" stop-color="#5a1830" stop-opacity="0.5"/>
+      <stop offset="60%" stop-color="#4e142a" stop-opacity="0.36"/>
+      <stop offset="72%" stop-color="#421024" stop-opacity="0.22"/>
+      <stop offset="84%" stop-color="#360c1e" stop-opacity="0.1"/>
+      <stop offset="94%" stop-color="#2a0818" stop-opacity="0.03"/>
+      <stop offset="100%" stop-color="#080b12" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+
+  <!-- Base: deep charcoal-black -->
+  <rect width="3840" height="2160" fill="#080b12"/>
+
+  <!-- Organic overlapping colour fields — larger, softer, flowing through centre and upper half -->
+  <g filter="url(#dither)">
+    <ellipse cx="1280" cy="920" rx="1420" ry="1080" fill="url(#inkBlue)" filter="url(#blurL)"/>
+    <ellipse cx="2180" cy="1060" rx="1360" ry="1040" fill="url(#teal)" filter="url(#blurL)"/>
+    <ellipse cx="2680" cy="840" rx="1240" ry="960" fill="url(#violet)" filter="url(#blurM)"/>
+    <ellipse cx="880" cy="1480" rx="980" ry="780" fill="url(#warmAmber)" filter="url(#blurS)"/>
+    <ellipse cx="3080" cy="1540" rx="1000" ry="800" fill="url(#deepRose)" filter="url(#blurS)"/>
+  </g>
+
+  <!-- Calm top-bar zone that blends gradually into the composition -->
+  <rect width="3840" height="380" fill="url(#topSafe)"/>
+</svg>

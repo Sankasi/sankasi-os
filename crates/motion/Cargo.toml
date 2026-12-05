@@ -1,0 +1,21 @@
+[package]
+name = "sankasi-motion"
+version = "0.1.0"
+edition = "2021"
+description = "Sankasi Motion (rows MO1-MO51): the motion tokens, curves, event registry, settings, the interruptible transition state machine and the dock models, shared by the compositor, the native engine and the PC checks. The data is design/motion.src.json."
+license = "Apache-2.0"
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "sankasi-motion-check"
+path = "src/bin/motion-check.rs"
+
+[[bin]]
+name = "sankasi-motion-check-data"
+path = "src/bin/check-data.rs"
+
+[dependencies]
+# the registry keeps the document order of tokens and events: do not depend on another crate enabling this feature
+serde_json = { version = "1", features = ["preserve_order"] }

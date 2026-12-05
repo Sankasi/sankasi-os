@@ -1,0 +1,24 @@
+[package]
+name = "sankasi-system-monitor"
+version = "0.1.0"
+edition = "2021"
+description = "System Monitor app for Sankasi OS: processes, CPU/RAM/disk/network graphs from /proc (BL301)"
+license = "Apache-2.0"
+
+[[bin]]
+name = "sankasi-system-monitor"
+path = "src/main.rs"
+
+[dependencies]
+libc = "0.2"
+log = "0.4"
+env_logger = "0.11"
+anyhow = "1"
+sankasi-end-process = { path = "../../crates/sankasi-end-process" }
+sankasi-toolkit = { path = "../../crates/sankasi-toolkit" }
+sankasi-ui = { path = "../../crates/sankasi-ui" }
+sankasi-appui = { path = "../../crates/sankasi-appui" }
+sankasi-a11y = { path = "../../crates/sankasi-a11y" }
+
+[dev-dependencies]
+tempfile = "3"

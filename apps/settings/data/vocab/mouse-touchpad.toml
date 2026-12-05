@@ -1,0 +1,24 @@
+# Search vocabulary for the mouse-touchpad pane (docs/design/settings-host.md section 3.3): terms the pane answers to,
+# declared here rather than derived from its title. Each [[section]] has its own term set so search lands inside it.
+
+terms = ["mouse", "touchpad", "pointer", "speed", "scroll", "tap", "natural scroll", "libinput"]
+
+[[section]]
+name = "Pointer Speed"
+terms = []
+
+[[section]]
+name = "Natural Scrolling"
+terms = []
+
+[[section]]
+name = "Tap to Click"
+terms = []
+
+[[section]]
+name = "Two-finger Scroll"
+terms = []
+
+[[section]]
+name = "Mouse Acceleration"
+terms = []

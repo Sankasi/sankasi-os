@@ -1,0 +1,211 @@
+//! BL1775 (volume wheel and glyph), BL1776 (network connect spinner) and BL1777 (bell badge): pixel tests through the
+//! bar's own button painters, and the models they follow.
+use super::*;
+use crate::bar::{BarLayout, ClockFormat, Element, BAR_HEIGHT};
+use crate::state::NotificationInfo;
+use crate::status_buttons::{spinner_angle, NetAttempt};
+use sankasi_ui::theme::Theme;
+
+fn button(scale: f32) -> Pixmap {
+    Pixmap::new((28.0 * scale).ceil() as u32, (28.0 * scale).ceil() as u32).unwrap()
+}
+
+fn bytes(pm: &Pixmap) -> Vec<u8> {
+    pm.data().to_vec()
+}
+
+fn ink(pm: &Pixmap) -> usize {
+    pm.pixels().iter().filter(|p| p.alpha() > 0).count()
+}
+
+fn volume(theme: &Theme, level: u8, muted: bool, scale: f32) -> Pixmap {
+    let mut pm = button(scale);
+    paint_volume_button(theme, false, &mut pm, 0.0, 0.0, 28.0, 28.0, level, muted, scale, 0.0);
+    pm
+}
+
+#[test]
+fn bl1775_wheel_over_the_closed_volume_button_steps_5_percent_and_never_opens_the_popover() {
+    let mut layout = BarLayout::new();
+    let apps: Vec<Element> = Vec::new();
+    layout.compute(1280.0, BAR_HEIGHT as f32, &apps, "", &|s| s.len() as f32 * 7.0, 3, "us", &["us".into()], ClockFormat::TwentyFour);
+    let (vx, vw) = layout.elements.iter().find(|(e, ..)| matches!(e, Element::Volume { .. })).map(|(_, x, _, w)| (*x, *w)).expect("a volume button");
+    let (clock_x, clock_w) = layout.elements.iter().find(|(e, ..)| matches!(e, Element::DateTime(_))).map(|(_, x, _, w)| (*x, *w)).unwrap();
+
+    let mut sink: Vec<u8> = Vec::new(); // what the fake audio service received
+    let (mut level, mut muted) = (50u8, false);
+    for notch in 1..=3u8 {
+        let r = crate::status_buttons::bar_wheel(&layout.elements, vx + vw / 2.0, 14.0, -1.0, level, muted, &mut |v| { sink.push(v); Ok(()) });
+        let (l, m) = r.expect("over the volume button").unwrap();
+        level = l;
+        muted = m;
+        assert_eq!(level, 50 + 5 * notch);
+    }
+    assert_eq!(sink, vec![55, 60, 65], "the audio service gets 5 % steps");
+    // a downward notch steps back
+    let (l, _) = crate::status_buttons::bar_wheel(&layout.elements, vx + 2.0, 14.0, 1.0, level, muted, &mut |v| { sink.push(v); Ok(()) }).unwrap().unwrap();
+    assert_eq!((l, sink.last().copied()), (60, Some(60)));
+    // the same wheel over the clock does nothing and touches nothing
+    let before = sink.len();
+    assert!(crate::status_buttons::bar_wheel(&layout.elements, clock_x + clock_w / 2.0, 14.0, -1.0, 50, false, &mut |v| { sink.push(v); Ok(()) }).is_none());
+    assert_eq!(sink.len(), before);
+    // the wheel is a value change only: the result carries a level and a mute flag, nothing that opens a popover
+    let r = crate::status_buttons::bar_wheel(&layout.elements, vx + 2.0, 14.0, -1.0, 95, false, &mut |_| Ok(())).unwrap().unwrap();
+    assert_eq!(r, (100, false));
+}
+
+#[test]
+fn bl1775_level_zero_draws_the_muted_glyph_and_other_levels_draw_level_bars() {
+    let theme = Theme::dark();
+    for scale in [1.0f32, 2.0] {
+        let zero = volume(&theme, 0, false, scale);
+        let five = volume(&theme, 5, false, scale);
+        let muted = volume(&theme, 50, true, scale);
+        assert!(ink(&zero) > 0 && ink(&five) > 0);
+        assert_ne!(bytes(&zero), bytes(&five), "level 0 differs from 5 % @{scale}x");
+        assert_eq!(bytes(&zero), bytes(&muted), "level 0 is the muted glyph @{scale}x");
+        assert_ne!(bytes(&volume(&theme, 5, false, scale)), bytes(&volume(&theme, 90, false, scale)), "bars follow the level");
+    }
+}
+
+fn network(theme: &Theme, spin: Option<f32>, scale: f32) -> Pixmap {
+    let mut pm = button(scale);
+    paint_network_button(theme, false, &mut pm, 0.0, 0.0, 28.0, 28.0, "wifi", "network-wireless-signal-good-symbolic", spin, scale, 0.0);
+    pm
+}
+
+#[test]
+fn bl1776_spinner_shows_only_while_connecting_and_returns_to_the_signal_icon() {
+    let theme = Theme::dark();
+    let scale = 2.0;
+    let icon = network(&theme, None, scale);
+    let mut nm = NetAttempt::default();
+    let t0 = std::time::Instant::now();
+    let mut frame = |nm: &NetAttempt, ms: u64| -> Pixmap {
+        network(&theme, nm.is_connecting().then(|| spinner_angle(ms, false)), scale)
+    };
+    // idle: the signal icon
+    assert_eq!(bytes(&frame(&nm, 0)), bytes(&icon));
+    // connecting: spinner frames differ from the icon and turn between frames
+    nm.observe("connecting");
+    let (a, b, c) = (frame(&nm, 0), frame(&nm, 150), frame(&nm, 300));
+    assert!(ink(&a) > 0);
+    for f in [&a, &b, &c] {
+        assert_ne!(bytes(f), bytes(&icon), "a spinner replaces the signal arcs");
+    }
+    assert_ne!(bytes(&a), bytes(&b));
+    assert_ne!(bytes(&b), bytes(&c));
+    // connected: back to the icon
+    nm.observe("connected");
+    assert_eq!(bytes(&frame(&nm, 450)), bytes(&icon));
+    // failed attempt: icon again, with the status raised for the popover
+    nm.observe("connecting");
+    assert!(nm.is_connecting());
+    nm.observe("disconnected");
+    assert_eq!(bytes(&frame(&nm, 600)), bytes(&icon));
+    assert_eq!(nm.failure(), Some("Connection failed"));
+    let _ = t0;
+}
+
+#[test]
+fn bl1776_reduced_motion_holds_a_static_indicator() {
+    let theme = Theme::dark();
+    let icon = network(&theme, None, 2.0);
+    let f = |ms: u64| network(&theme, Some(spinner_angle(ms, true)), 2.0);
+    assert_eq!(bytes(&f(0)), bytes(&f(137)));
+    assert_eq!(bytes(&f(0)), bytes(&f(777)));
+    assert!(ink(&f(0)) > 0, "a visible static indicator");
+    assert_ne!(bytes(&f(0)), bytes(&icon));
+}
+
+fn bell(theme: &Theme, unread: u32, scale: f32) -> Pixmap {
+    let mut pm = button(scale);
+    paint_bell_button(theme, false, &mut pm, 0.0, 0.0, 28.0, 28.0, "bell", unread, scale, 0.0, false);
+    pm
+}
+
+fn note(id: u32, read: bool) -> NotificationInfo {
+    NotificationInfo { id, app_name: "app".into(), summary: "s".into(), body: String::new(), icon: String::new(), urgency: "normal".into(), timestamp: 0, read, actions: vec![] }
+}
+
+/// Bounding box (device px) of the pixels of `with` that differ from `without`.
+fn diff_box(with: &Pixmap, without: &Pixmap) -> Option<(u32, u32, u32, u32)> {
+    let (mut x0, mut y0, mut x1, mut y1) = (u32::MAX, u32::MAX, 0, 0);
+    for y in 0..with.height() {
+        for x in 0..with.width() {
+            if with.pixel(x, y) != without.pixel(x, y) {
+                x0 = x0.min(x); y0 = y0.min(y); x1 = x1.max(x + 1); y1 = y1.max(y + 1);
+            }
+        }
+    }
+    (x0 != u32::MAX).then_some((x0, y0, x1, y1))
+}
+
+#[test]
+fn bl1777_unread_notifications_show_one_6px_danger_dot_clear_of_the_bell() {
+    let theme = Theme::dark();
+    for scale in [1.0f32, 2.0] {
+        let plain = bell(&theme, 0, scale);
+        let badged = bell(&theme, 3, scale);
+        assert!(ink(&plain) > 40, "the bell itself is drawn (else the overlap check below proves nothing)");
+        let (x0, y0, x1, y1) = diff_box(&badged, &plain).expect("3 unread draw a dot");
+        let (w, h) = ((x1 - x0) as f32 / scale, (y1 - y0) as f32 / scale);
+        assert!((w - 6.0).abs() <= 1.0 && (h - 6.0).abs() <= 1.0, "dot is 6 px: {w} x {h} @{scale}x");
+        // the corner: top-right quarter of the 28 px button
+        assert!(x0 as f32 / scale >= 14.0 && (y1 as f32 / scale) <= 14.0, "dot sits at the top-right corner ({x0},{y0})-({x1},{y1})");
+        // danger colour at the dot's centre
+        let (cx, cy) = ((x0 + x1) / 2, (y0 + y1) / 2);
+        let p = badged.pixel(cx, cy).unwrap();
+        assert_eq!([p.red(), p.green(), p.blue()], theme.danger, "danger token");
+        // it never overlaps the bell: every pixel the dot changed was empty in the dot-free render
+        for y in y0..y1 {
+            for x in x0..x1 {
+                if badged.pixel(x, y) != plain.pixel(x, y) {
+                    assert_eq!(plain.pixel(x, y).unwrap().alpha(), 0, "dot pixel ({x},{y}) lies on the bell's silhouette @{scale}x");
+                }
+            }
+        }
+        // none when the count is 0
+        assert_eq!(bytes(&bell(&theme, 0, scale)), bytes(&plain));
+    }
+}
+
+#[test]
+fn bl1777_dot_goes_when_the_centre_opens_and_returns_only_for_later_notifications() {
+    let theme = Theme::dark();
+    let plain = bytes(&bell(&theme, 0, 2.0));
+    let dot = |n: &[NotificationInfo]| bytes(&bell(&theme, crate::notif_badges::unread_count(n), 2.0));
+    let mut list = vec![note(1, false), note(2, false), note(3, false)];
+    assert_ne!(dot(&list), plain, "3 unread: dot");
+    // the centre opens: everything unread is read at once
+    let ids = crate::notif_badges::unread_ids(&list, None);
+    assert_eq!(crate::notif_badges::mark_read(&mut list, &ids), 0);
+    assert_eq!(dot(&list), plain, "opening the centre removes the dot");
+    // a poll that lists the same, now-read, notifications keeps it away
+    assert_eq!(dot(&list), plain);
+    // a notification that arrives later brings it back
+    list.push(note(4, false));
+    assert_ne!(dot(&list), plain, "a later notification shows the dot again");
+}
+
+/// BL1756: the connect spinner pauses under Reduce motion (identical frames over one second) and the text label stays; with
+/// motion on the frames differ.
+#[test]
+fn bl1756_connect_spinner_pauses_under_reduced_motion_and_keeps_its_label() {
+    let theme = Theme::dark();
+    let mut nm = NetAttempt::default();
+    nm.observe("connecting");
+    assert!(nm.is_connecting());
+    assert_eq!(crate::status_buttons::connecting_label(&nm), Some("Connecting\u{2026}"), "the text label while connecting");
+    assert_eq!(crate::status_buttons::connecting_label(&NetAttempt::default()), None, "and none otherwise");
+    for scale in [1.0f32, 2.0] {
+        let frames = |reduce: bool| -> Vec<Vec<u8>> {
+            [0u64, 300, 600, 1000].iter().map(|&ms| bytes(&network(&theme, Some(spinner_angle(ms, reduce)), scale))).collect()
+        };
+        let still = frames(true);
+        assert!(still.windows(2).all(|w| w[0] == w[1]), "scale {scale}: Reduce motion: identical frames over one second");
+        assert!(ink(&network(&theme, Some(spinner_angle(0, true)), scale)) > 0, "a static indicator is drawn");
+        let moving = frames(false);
+        assert!(moving.windows(2).any(|w| w[0] != w[1]), "scale {scale}: motion on: the frames differ");
+    }
+}

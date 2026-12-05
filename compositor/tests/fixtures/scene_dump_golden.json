@@ -1,0 +1,46 @@
+{
+  "surfaces": [
+    {
+      "kind": "window",
+      "id": 1,
+      "generation": 0,
+      "material": "chrome",
+      "cost_class": 2,
+      "damage": {
+        "x": 100,
+        "y": 92,
+        "width": 400,
+        "height": 328
+      },
+      "animating": []
+    },
+    {
+      "kind": "window",
+      "id": 2,
+      "generation": 0,
+      "material": "windowBackground",
+      "cost_class": 1,
+      "damage": {
+        "x": 560,
+        "y": 160,
+        "width": 320,
+        "height": 240
+      },
+      "animating": []
+    },
+    {
+      "kind": "layer",
+      "id": 10,
+      "generation": 0,
+      "material": "popover",
+      "cost_class": 2,
+      "damage": {
+        "x": 300,
+        "y": 80,
+        "width": 500,
+        "height": 400
+      },
+      "animating": []
+    }
+  ]
+}

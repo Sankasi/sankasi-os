@@ -1,0 +1,14 @@
+[package]
+name = "sankasi-launcher"
+version = "0.1.0"
+license = "Apache-2.0"
+edition = "2021"
+
+[dependencies]
+sankasi-toolkit = { path = "../../crates/sankasi-toolkit" }
+sankasi-app-discovery = { path = "../../crates/sankasi-app-discovery" }
+sankasi-a11y = { path = "../../crates/sankasi-a11y" }
+serde_json = "1"
+[dev-dependencies]
+# BL2259: the real drawn frame goes through the compositor's own CPU path
+sankasi-compositor = { path = "../../compositor" }

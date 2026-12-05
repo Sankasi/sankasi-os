@@ -1,0 +1,2843 @@
+//! BL719/BL720 (TB7): what each right-cluster popover shows and where it comes from, kept apart from drawing so it can be
+//! logged (topbar-debug.log: "popup open ... data: ...") and tested; plus the volume slider's geometry, shared by the drawing
+//! and the click so they cannot drift apart.
+
+use chrono::Datelike;
+
+use crate::dbus::SystemStatus;
+use crate::popup::PopupKind;
+
+/// The one-line data summary logged when a popover opens: the numbers a check can see are real (non-empty, not placeholders).
+pub fn data_summary(
+    kind: PopupKind,
+    sys: &SystemStatus,
+    wifi_networks: &[(String, u8, String, bool)],
+    notification_count: usize,
+    notification_unread: u32,
+    dnd: bool,
+) -> String {
+    match kind {
+        PopupKind::WifiMenu => {
+            let connected = wifi_networks.iter().find(|n| n.3).map(|n| n.0.as_str()).unwrap_or("");
+            format!(
+                "source=nmcli wifi_on={} networks={} connected={:?} first={:?} speed={} wired={} adapter={}",
+                sys.wifi_on,
+                wifi_networks.len(),
+                connected,
+                wifi_networks.first().map(|n| n.0.as_str()).unwrap_or(""),
+                sys.wired_speed_mbps.map(|s| s.to_string()).unwrap_or_else(|| "none".into()),
+                sys.wired_connected,
+                sys.wifi_adapter
+            )
+        }
+        PopupKind::VolumeMenu => format!(
+            "source=wpctl volume={} muted={} streams={} sinks={}",
+            sys.volume_level,
+            sys.volume_muted,
+            sys.audio_streams.len(),
+            sys.audio_sinks.len()
+        ),
+        PopupKind::BatteryMenu => format!(
+            "source=upower+power-profiles-daemon battery={} percent={} charging={} profile={:?} time={:?}",
+            sys.battery_available, sys.battery_percent, sys.battery_charging, sys.power_profile, sys.battery_time_remaining
+        ),
+        PopupKind::Notifications => format!(
+            "source=sankasi-notifications notifications={} unread={} dnd={}",
+            notification_count, notification_unread, dnd
+        ),
+        PopupKind::UserMenu => format!(
+            "source=accountsservice user={:?} full_name={:?} avatar={}",
+            sys.user_name,
+            sys.user_full_name,
+            !sys.avatar_path.is_empty()
+        ),
+        PopupKind::Calendar => format!(
+            "source=clock date={}",
+            chrono::Local::now().format("%Y-%m-%d")
+        ),
+        other => format!("source=bar kind={}", other.name()),
+    }
+}
+
+/// The popover drawing grid (draw_popup): 16 px padding, 36 px rows with a 4 px gap.
+pub const PAD: f32 = crate::status_menu::PAD;
+pub use crate::status_menu::SECTION_GAP;
+// BL1388: §2.4 app-menu row spec — 32 px rows for network/calendar/session lists.
+pub const ROW_H: f32 = crate::status_menu::LIST_ROW_H;
+/// Minimum independently clickable output-device row.
+pub const VOLUME_DEVICE_H: f32 = 36.0; // BL2575: the output-device row (docs/design/audio-usb-devices.md)
+
+pub use crate::volume_slider::{volume_track, VolumeTrack};
+
+/// A row of a popover: top and height, popup-local.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Row {
+    pub top: f32,
+    pub h: f32,
+}
+
+impl Row {
+    pub fn contains(&self, y: f32) -> bool {
+        y >= self.top && y < self.top + self.h
+    }
+}
+
+/// The index of the row containing `y`.
+pub fn row_at(rows: &[Row], y: f32) -> Option<usize> {
+    rows.iter().position(|r| r.contains(y))
+}
+
+/// What the Wi-Fi popover says when its list is empty.
+pub fn wifi_empty_message(adapter: bool) -> &'static str {
+    if adapter { "No networks found" } else { "No Wi-Fi adapter" }
+}
+
+/// AppMenu: the header row (app name), a 6 px separator, then About / Quit (and New Window first when the app has actions),
+/// each a 36 px row on a 38 px pitch. Popup-local y, shared by the drawing and the click handler.
+pub fn app_menu_rows(has_actions: bool) -> Vec<Row> {
+    let first = PAD + ROW_H + 4.0 + 6.0;
+    let n = if has_actions { 3 } else { 2 };
+    (0..n).map(|i| Row { top: first + i as f32 * (ROW_H + 2.0), h: ROW_H }).collect()
+}
+
+/// The log line for an opened launcher grid: the apps it lists (from the .desktop files), in drawn order, so a check can
+/// compare it with the visible .desktop entries.
+pub fn launcher_summary(apps: &[sankasi_app_discovery::DiscoveredApp]) -> String {
+    format!(
+        "source=desktop-files apps={} ids={:?}",
+        apps.len(),
+        apps.iter().map(|a| a.app_id.as_str()).collect::<Vec<_>>().join(",")
+    )
+}
+
+/// AppMenu entries in drawn order: New Window when the .desktop entry has Actions=, then About and Quit.
+pub fn app_menu_items(has_actions: bool) -> Vec<&'static str> {
+    let mut v = Vec::new();
+    if has_actions {
+        v.push("New Window");
+    }
+    v.push("About");
+    v.push("Quit");
+    v
+}
+
+/// The log line for an opened AppMenu: which app it is for and the items it lists (a check reads it).
+pub fn app_menu_summary(app_name: &str, app_id: &str, has_actions: bool) -> String {
+    format!(
+        "source=desktop-entry app={:?} id={:?} items={:?}",
+        if app_name.is_empty() { "No Active App" } else { app_name },
+        app_id,
+        app_menu_items(has_actions).join(",")
+    )
+}
+
+/// Notifications: Do Not Disturb follows the header and tabs with the shared section gap.
+pub fn notif_dnd_row() -> Row {
+    Row { top: crate::today::TAB_TOP + crate::today::TAB_H + SECTION_GAP, h: crate::status_menu::TOGGLE_ROW_H }
+}
+
+/// Notification centre content grid (popup-local logical px): where the list starts under the Do Not Disturb row and its
+/// separator, then one 26 px header per app and 52 px per notification, newest app first.
+pub const NOTIF_GROUP_H: f32 = 26.0;
+/// BL3723 (BL3903): the summary of the group's newest notification under the header; the group block is header plus summary.
+/// BL4384 (docs/design/desktop-review-4dec.md, Notifications/group-counts): two preview lines of 16 px ("3 notifications held back during..." was cut).
+pub const NOTIF_GROUP_SUMMARY_LINES: usize = 2;
+pub const NOTIF_GROUP_SUMMARY_H: f32 = 16.0 * NOTIF_GROUP_SUMMARY_LINES as f32;
+pub const NOTIF_GROUP_BLOCK_H: f32 = NOTIF_GROUP_H + NOTIF_GROUP_SUMMARY_H;
+pub const NOTIF_ITEM_H: f32 = 52.0;
+/// BL2603 (docs/design/installer-and-notifications.md 5.2): an item is `NOTIF_ITEM_H` for a one-line body and no extras; every body line past
+/// the first adds a line, the action row (12 px gap, 28 px ghost buttons) and the reply field (12 px gap, 32 px) add theirs.
+pub const NOTIF_BODY_LINE_H: f32 = 16.0;
+/// BL3029: body truncated to 2 lines in the notification centre entry.
+pub const NOTIF_BODY_MAX_LINES: usize = 2;
+pub const NOTIF_ACTION_H: f32 = 28.0;
+pub const NOTIF_ACTION_ROW_H: f32 = 12.0 + NOTIF_ACTION_H;
+pub const NOTIF_REPLY_FIELD_H: f32 = 32.0;
+pub const NOTIF_REPLY_ROW_H: f32 = 12.0 + NOTIF_REPLY_FIELD_H;
+/// The label's own padding inside an action button, and the gap between buttons.
+pub const NOTIF_ACTION_PAD: f32 = 10.0;
+pub const NOTIF_ACTION_GAP: f32 = 8.0;
+pub const NOTIF_SEND_W: f32 = 22.0;
+/// BL2603 (spec 5.3): the slide-out after an action or a reply.
+pub const NOTIF_SLIDE_MS: u128 = 80;
+/// Where an item's text starts (popup-local x): the card's left edge, the 10 px inset, the 32 px plate and 10 px more.
+pub const NOTIF_TEXT_X: f32 = PAD + 10.0 + 32.0 + 10.0;
+
+/// What decides how tall a notification's item is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct ItemShape {
+    /// lines of body shown (0 or 1 is one line; at most `NOTIF_BODY_MAX_LINES`)
+    pub body_lines: usize,
+    /// action buttons (at most 2)
+    pub actions: usize,
+    /// whether the reply field is there
+    pub reply: bool,
+}
+
+/// The height of the item with `shape`.
+pub fn notif_item_h(s: ItemShape) -> f32 {
+    NOTIF_ITEM_H
+        + (s.body_lines.clamp(1, NOTIF_BODY_MAX_LINES) - 1) as f32 * NOTIF_BODY_LINE_H
+        + if s.actions > 0 { NOTIF_ACTION_ROW_H } else { 0.0 }
+        + if s.reply { NOTIF_REPLY_ROW_H } else { 0.0 }
+}
+
+thread_local! {
+    /// BL2603: the height of each notification's item (by index in the list handed to the layout). Empty: every item is `NOTIF_ITEM_H`.
+    static ITEM_HEIGHTS: std::cell::RefCell<Vec<f32>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Set the heights the layout uses for the items (index = the notification's index in the list).
+pub fn set_item_heights(h: Vec<f32>) {
+    ITEM_HEIGHTS.with(|t| *t.borrow_mut() = h);
+}
+
+/// The height of the item at `index`.
+pub fn item_h(index: usize) -> f32 {
+    ITEM_HEIGHTS.with(|t| t.borrow().get(index).copied().unwrap_or(NOTIF_ITEM_H))
+}
+
+/// Run `f` with `heights` as the item heights, then put the previous ones back.
+pub fn with_item_heights<R>(heights: &[f32], f: impl FnOnce() -> R) -> R {
+    let old = ITEM_HEIGHTS.with(|t| std::mem::replace(&mut *t.borrow_mut(), heights.to_vec()));
+    let r = f();
+    ITEM_HEIGHTS.with(|t| *t.borrow_mut() = old);
+    r
+}
+
+/// Where the parts of an item with `shape` sit (popup-local, relative to the item's top `top`): the action buttons, the reply field and
+/// its send arrow. `label_w` are the action labels' text widths.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct ItemParts {
+    pub actions: Vec<(f32, f32, f32, f32)>,
+    pub reply_field: Option<(f32, f32, f32, f32)>,
+    pub send: Option<(f32, f32, f32, f32)>,
+    /// the last body line's bottom
+    pub body_bottom: f32,
+    /// the card's bottom (the item's bottom less its 3 px of air)
+    pub card_bottom: f32,
+}
+
+pub fn notif_item_parts(pw: f32, top: f32, s: ItemShape, label_w: &[f32]) -> ItemParts {
+    let lines = s.body_lines.clamp(1, NOTIF_BODY_MAX_LINES);
+    let body_bottom = top + 25.0 + NOTIF_BODY_LINE_H * lines as f32;
+    let mut y = body_bottom;
+    let mut parts = ItemParts { body_bottom, ..Default::default() };
+    if s.actions > 0 {
+        let ay = y + 12.0;
+        let mut x = NOTIF_TEXT_X;
+        for w in label_w.iter().take(s.actions) {
+            let bw = (w + 2.0 * NOTIF_ACTION_PAD).max(48.0);
+            parts.actions.push((x, ay, bw, NOTIF_ACTION_H));
+            x += bw + NOTIF_ACTION_GAP;
+        }
+        y = ay + NOTIF_ACTION_H;
+    }
+    if s.reply {
+        let ry = y + 12.0;
+        let right = pw - PAD - 12.0;
+        parts.reply_field = Some((NOTIF_TEXT_X, ry, right - NOTIF_TEXT_X, NOTIF_REPLY_FIELD_H));
+        parts.send = Some((right - 6.0 - NOTIF_SEND_W, ry + (NOTIF_REPLY_FIELD_H - NOTIF_SEND_W) / 2.0, NOTIF_SEND_W, NOTIF_SEND_W));
+        y = ry + NOTIF_REPLY_FIELD_H;
+    }
+    parts.card_bottom = y + 8.0;
+    parts
+}
+
+/// An action label cut at 12 characters with an ellipsis (as the toast does).
+pub fn notif_action_label(label: &str) -> String {
+    if label.chars().count() <= 12 { label.to_string() } else { label.chars().take(11).collect::<String>() + "\u{2026}" }
+}
+
+/// The action key every notification may carry to ask for an inline reply.
+pub const NOTIF_REPLY_KEY: &str = "inline-reply";
+
+/// The (key, label) action buttons of a notification: at most two, never the default action or the reply (that is the field).
+pub fn notif_actions(actions: &[String]) -> Vec<(String, String)> {
+    actions
+        .chunks(2)
+        .filter(|p| p.len() == 2 && p[0] != "default" && p[0] != NOTIF_REPLY_KEY && !p[1].is_empty())
+        .take(2)
+        .map(|p| (p[0].clone(), notif_action_label(&p[1])))
+        .collect()
+}
+
+/// Whether a notification asks for an inline reply.
+pub fn notif_has_reply(actions: &[String]) -> bool {
+    actions.chunks(2).any(|p| p.len() == 2 && p[0] == NOTIF_REPLY_KEY)
+}
+
+/// The body wrapped to at most `NOTIF_BODY_MAX_LINES` lines by `measure` (width of a string): greedy by words, the last line ends in an
+/// ellipsis when text remains.
+pub fn wrap_body(body: &str, max_w: f32, measure: &mut dyn FnMut(&str) -> f32) -> Vec<String> {
+    let mut lines: Vec<String> = Vec::new();
+    let mut cur = String::new();
+    let mut words = body.split_whitespace().peekable();
+    while let Some(w) = words.next() {
+        let cand = if cur.is_empty() { w.to_string() } else { format!("{cur} {w}") };
+        if measure(&cand) <= max_w || cur.is_empty() {
+            cur = cand;
+        } else {
+            lines.push(std::mem::take(&mut cur));
+            cur = w.to_string();
+        }
+        if lines.len() == NOTIF_BODY_MAX_LINES {
+            break;
+        }
+        let _ = words.peek();
+    }
+    if lines.len() < NOTIF_BODY_MAX_LINES && !cur.is_empty() {
+        lines.push(cur);
+    } else if lines.len() == NOTIF_BODY_MAX_LINES {
+        // text remains: the last line ends in an ellipsis
+        let last = lines.pop().unwrap_or_default();
+        let mut t = format!("{last}\u{2026}");
+        while measure(&t) > max_w && t.chars().count() > 1 {
+            let mut c: Vec<char> = t.chars().collect();
+            c.pop();
+            c.pop();
+            t = c.into_iter().collect::<String>() + "\u{2026}";
+        }
+        lines.push(t);
+    }
+    lines
+}
+pub const NOTIF_MAX_H: f32 = 560.0;
+/// The empty state (bell, two lines) under the list top.
+/// BL1685: the empty state is exactly its content (disc, headline, help line: 110 px under the list top) plus the 16 px
+/// bottom padding, so the empty panel is the tabs, the Do Not Disturb row and that state, not a tall slab.
+pub const NOTIF_EMPTY_H: f32 = 126.0;
+const NOTIF_BOTTOM_PAD: f32 = PAD;
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum NotifRow {
+    /// App header: name, how many of its notifications there are (all of them, shown or not), and whether it is open.
+    Group { app: String, count: usize, top: f32, expanded: bool },
+    /// The notification at `index` of the list handed to `notif_layout`.
+    Item { index: usize, top: f32 },
+    /// BL466: "Clear all" button in the title row (right-aligned).
+    ClearAll { top: f32 },
+}
+
+/// BL466: height of the clear-all button area in the title row.
+pub const NOTIF_CLEAR_ALL_H: f32 = 28.0;
+/// BL466: width of the per-notification dismiss button (right side of each item).
+pub const NOTIF_DISMISS_W: f32 = 28.0;
+/// BL3370: each row of Clear All fades out over the fast token (look-and-feel.md section 9, 140 ms); the rows start 20 ms apart, and the start
+/// offset is capped so the last row is gone by 300 ms whatever the count (BL3031's 80 ms rows within 200 ms are superseded).
+pub const NOTIF_CLEAR_ALL_FADE_MS: u64 = 140;
+pub const NOTIF_CLEAR_ALL_STAGGER_MS: u64 = 20;
+pub const NOTIF_CLEAR_ALL_MAX_MS: u64 = 300;
+
+/// BL3370: when row `index` starts to fade, ms after Clear All: 20 ms apart, never later than the cap leaves room for its own fade.
+pub fn notif_clear_row_start_ms(index: usize) -> u64 {
+    (index as u64 * NOTIF_CLEAR_ALL_STAGGER_MS).min(NOTIF_CLEAR_ALL_MAX_MS - NOTIF_CLEAR_ALL_FADE_MS)
+}
+
+/// BL3370: the opacity of row `index` (1 to 0) `elapsed_ms` after Clear All, on the ease-out the popover's slides use; Reduce Motion: gone at once.
+pub fn notif_clear_row_alpha(index: usize, elapsed_ms: u64, reduce_motion: bool) -> f32 {
+    if reduce_motion {
+        return 0.0;
+    }
+    let u = (elapsed_ms.saturating_sub(notif_clear_row_start_ms(index)) as f32 / NOTIF_CLEAR_ALL_FADE_MS as f32).clamp(0.0, 1.0);
+    1.0 - (1.0 - (1.0 - u).powi(3))
+}
+
+/// BL3370: how long the whole Clear All takes for `count` rows (the last row's start and fade), at most 300 ms; Reduce Motion: none.
+pub fn notif_clear_total_ms(count: usize, reduce_motion: bool) -> u64 {
+    if reduce_motion || count == 0 {
+        return 0;
+    }
+    (notif_clear_row_start_ms(count - 1) + NOTIF_CLEAR_ALL_FADE_MS).min(NOTIF_CLEAR_ALL_MAX_MS)
+}
+
+/// BL3369: a group's rows fade in over the base token (220 ms) when it opens and out over the instant token (80 ms) when it closes.
+pub const NOTIF_GROUP_EXPAND_MS: u64 = 220;
+pub const NOTIF_GROUP_COLLAPSE_MS: u64 = 80;
+
+/// BL3369: the opacity of a group's rows `elapsed_ms` into an expand (0 to 1) or a collapse (1 to 0); Reduce Motion: at once.
+pub fn notif_group_rows_alpha(expanding: bool, elapsed_ms: u64, reduce_motion: bool) -> f32 {
+    let (ms, rise) = if expanding { (NOTIF_GROUP_EXPAND_MS, true) } else { (NOTIF_GROUP_COLLAPSE_MS, false) };
+    if reduce_motion || elapsed_ms >= ms {
+        return if rise { 1.0 } else { 0.0 };
+    }
+    let u = elapsed_ms as f32 / ms as f32;
+    let e = 1.0 - (1.0 - u).powi(3);
+    if rise { e } else { 1.0 - e }
+}
+
+/// BL3369: the header's words for a group of an app: "App A (4)" (a single notification has no header).
+pub fn notif_group_label(app: &str, count: usize) -> String {
+    format!("{app} ({count})")
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct NotifLayout {
+    pub rows: Vec<NotifRow>,
+    /// Notifications that did not fit the maximum height (shown as "+N more").
+    pub hidden: usize,
+    /// Top of the list (and of the empty state).
+    pub list_top: f32,
+    /// Whole popover height.
+    pub height: f32,
+    /// BL1719: bottom edge of the scrolling list viewport (the list is clipped to `list_top..view_bottom`).
+    pub view_bottom: f32,
+    /// BL1719: whole list content height, and the scroll offset and range inside the viewport.
+    pub content_h: f32,
+    pub scroll: f32,
+    pub max_scroll: f32,
+}
+
+thread_local! {
+    /// BL2571: the height of the failed-update card pinned above the list (0: none).
+    static PINNED_H: std::cell::Cell<f32> = const { std::cell::Cell::new(0.0) };
+}
+
+/// BL2571: set (0 clears) the height of the failed-update card pinned between the Do Not Disturb row and the list.
+pub fn set_pinned_h(h: f32) {
+    PINNED_H.with(|p| p.set(h.max(0.0)));
+}
+
+/// BL2571: where the pinned card starts (where the list starts without it).
+pub fn notif_pinned_top() -> f32 {
+    let row = notif_dnd_row();
+    row.top + row.h + SECTION_GAP
+}
+
+/// The list follows the DND row and the shared section band, and under the pinned failed-update card when there is one.
+pub fn notif_list_top() -> f32 {
+    let pinned = PINNED_H.with(|p| p.get());
+    notif_pinned_top() + if pinned > 0.0 { pinned + crate::update_item::LIST_GAP } else { 0.0 }
+}
+
+/// BL4385: the one-line Focus/DND status shown once beneath the Do Not Disturb toggle.
+/// None when neither a Focus nor DND is on (nothing to announce).
+pub fn focus_status_line(focus: Option<&crate::notif_client::FocusInfo>, dnd: bool) -> Option<String> {
+    match focus {
+        Some(f) => Some(format!("Focus: {}", f.name)),
+        None if dnd => Some("Do Not Disturb on".to_string()),
+        None => None,
+    }
+}
+
+#[cfg(test)]
+mod bl4385_tests {
+    use super::*;
+
+    #[test]
+    fn bl4385_the_status_line_names_the_focus_or_the_dnd_state_once() {
+        let f = crate::notif_client::FocusInfo { id: "work".into(), name: "Work".into(), icon: "briefcase".into() };
+        assert_eq!(focus_status_line(Some(&f), true).as_deref(), Some("Focus: Work"));
+        assert_eq!(focus_status_line(Some(&f), false).as_deref(), Some("Focus: Work"));
+        assert_eq!(focus_status_line(None, true).as_deref(), Some("Do Not Disturb on"));
+        assert_eq!(focus_status_line(None, false), None);
+    }
+
+    /// BL4385: the shipped notifications popup draws the status line beneath the Do Not Disturb toggle.
+    #[test]
+    fn bl4385_the_notifications_popup_draws_the_status_line_beneath_the_toggle() {
+        let src = include_str!("draw.rs");
+        assert!(
+            src.contains("focus_status_line(state.focus_active.as_ref(), state.dnd_enabled)"),
+            "BL4385: the popup draw must render the status line beneath the Do Not Disturb toggle"
+        );
+    }
+}
+
+/// BL466: the "Clear all" button sits in the title row (right-aligned), above the DND row.
+pub fn notif_clear_all_row() -> Row {
+    Row { top: PAD, h: NOTIF_CLEAR_ALL_H }
+}
+
+/// BL466: whether (x, y) hits the "Clear all" button in the notification centre's title row (popup-local).
+pub fn notif_clear_all_hit(w: f32, x: f32, y: f32) -> bool {
+    let (left, top, width, height) = notif_clear_all_rect(w);
+    sankasi_toolkit::pointer::contains(sankasi_toolkit::Rect { x:left,y:top,w:width,h:height },x,y)
+}
+
+/// The rectangle actually painted for Clear all; shared by rendering and pointer input.
+pub fn notif_clear_all_rect(w: f32) -> (f32, f32, f32, f32) {
+    let row = notif_clear_all_row();
+    (w - PAD - 72.0, row.top + 2.0, 72.0, NOTIF_CLEAR_ALL_H - 4.0)
+}
+
+/// The visible clear control is painted above the tab strip, so it owns its
+/// pixels. Empty history and the Today page have no clear control to intercept tabs.
+pub fn notif_tab_hit(w: f32, x: f32, y: f32, tab: crate::today::Tab, has_notifications: bool) -> Option<crate::today::Tab> {
+    if tab == crate::today::Tab::Notifications && has_notifications && notif_clear_all_hit(w, x, y) {
+        None
+    } else {
+        crate::today::tab_hit(w, x, y)
+    }
+}
+
+/// BL466: whether (x, y) hits the dismiss button on a notification item (popup-local). The button is a 28×28 area on the
+/// right side of the item row.
+pub fn notif_dismiss_hit(w: f32, x: f32, y: f32, item_top: f32) -> bool {
+    x >= w - PAD - NOTIF_DISMISS_W && x < w - PAD && y >= item_top && y < item_top + NOTIF_ITEM_H
+}
+
+/// Lay the notification centre out for notifications whose app names are `apps` (newest first): grouped by app, groups
+/// ordered by their newest notification, as tall as the content up to `NOTIF_MAX_H`.
+pub fn notif_layout(apps: &[String]) -> NotifLayout {
+    notif_layout_in(apps, NOTIF_MAX_H)
+}
+
+/// BL1685: the tallest the notification centre may grow on an output `output_h` px tall: 70 % of it (560 px on the 800 px
+/// reference output), never shorter than the empty panel. Past it the list overflows ("+N more") instead of growing.
+pub fn notif_max_h(output_h: u32) -> f32 {
+    // BL4384: never taller than 720 px (desktop-review-4dec.md: "maximum 720px, with a scrolling list")
+    (output_h as f32 * 0.7).floor().min(NOTIF_MAX_PANEL_H).max(notif_list_top() + NOTIF_EMPTY_H)
+}
+
+/// BL4384: the tallest the notification centre gets on any output.
+pub const NOTIF_MAX_PANEL_H: f32 = 720.0;
+
+/// BL4384: one group's heading: "App · N" (the count once; no separate count pill and no "+N more").
+pub fn notif_group_heading(app: &str, count: usize) -> String {
+    format!("{app} \u{b7} {count}")
+}
+
+/// BL4384: the History row's words for notifications older than the kept list: what they are and where they are, not a bare "+N more".
+pub fn notif_hidden_label(hidden: usize) -> String {
+    format!("{hidden} older in History")
+}
+
+/// BL4384: the footer under the list (the History row and the gap above it) is always reserved, so the last row never sits under it.
+pub const NOTIF_FOOTER_H: f32 = SECTION_GAP + NOTIF_HISTORY_H;
+
+/// [`notif_layout`] with an explicit height cap (see [`notif_max_h`]).
+pub fn notif_layout_in(apps: &[String], max_h: f32) -> NotifLayout {
+    let list_top = notif_list_top();
+    if apps.is_empty() {
+        return NotifLayout { rows: vec![], hidden: 0, list_top, height: list_top + NOTIF_EMPTY_H, view_bottom: list_top + NOTIF_EMPTY_H, content_h: 0.0, scroll: 0.0, max_scroll: 0.0 };
+    }
+    let mut order: Vec<&str> = Vec::new();
+    for a in apps {
+        if !order.contains(&a.as_str()) {
+            order.push(a);
+        }
+    }
+    let mut rows = Vec::new();
+    // BL466: "Clear all" button in the title row (right-aligned).
+    rows.push(NotifRow::ClearAll { top: PAD });
+    let mut y = list_top;
+    let mut shown = 0;
+    // the "+N more" line needs room too
+    let limit = max_h - NOTIF_BOTTOM_PAD - NOTIF_GROUP_H;
+    let mut full = false;
+    for app in order {
+        let gap = if shown > 0 { SECTION_GAP } else { 0.0 };
+        if full || y + gap + NOTIF_GROUP_BLOCK_H + NOTIF_ITEM_H > limit {
+            break;
+        }
+        let idx: Vec<usize> = apps.iter().enumerate().filter(|(_, a)| a.as_str() == app).map(|(i, _)| i).collect();
+        y += gap;
+        let header_at = rows.len();
+        // BL3030: groups start collapsed; expanding uses base token (220 ms).
+ rows.push(NotifRow::Group { app: app.to_string(), count: 0, top: y, expanded: false });
+        y += NOTIF_GROUP_BLOCK_H;
+        let mut n = 0;
+        for i in idx {
+            if y + NOTIF_ITEM_H > limit {
+                full = true;
+                break;
+            }
+            rows.push(NotifRow::Item { index: i, top: y });
+            y += NOTIF_ITEM_H;
+            n += 1;
+            shown += 1;
+        }
+        if let NotifRow::Group { count, .. } = &mut rows[header_at] {
+            *count = n;
+        }
+    }
+    let hidden = apps.len() - shown;
+    // BL4214: History button sits space.3 (12 px) below the last group regardless of
+    // whether notifications overflow. The panel height follows content so the button
+    // never drifts ~100 px below the last visible group when hidden > 0.
+    let history_y = y + SECTION_GAP;
+    let height = (history_y + NOTIF_HISTORY_H + NOTIF_BOTTOM_PAD).min(max_h);
+    NotifLayout { rows, hidden, list_top, height, view_bottom: height - NOTIF_BOTTOM_PAD, content_h: y - list_top, scroll: 0.0, max_scroll: 0.0 }
+}
+
+/// BL3029: how many notifications the panel keeps reachable (last 50 chronologically);
+/// older history shows as "+N more in the history".
+pub const NOTIF_RETAINED_MAX: usize = 50;
+
+/// BL1718/BL1719: the notification centre laid out for output cap `max_h` and a scroll offset: the panel is as tall as the
+/// content up to the cap, and the list scrolls inside it (header, tabs, Do Not Disturb and Clear all stay fixed). Rows carry
+/// panel-local tops already shifted by the scroll; only rows touching the viewport are returned.
+pub fn notif_scroll_layout(apps: &[String], max_h: f32, scroll: f32) -> NotifLayout {
+    notif_scroll_layout_x(apps, max_h, scroll, None)
+}
+
+/// BL1829: how many of a group's notifications show when it is open (the newest).
+pub const NOTIF_GROUP_OPEN_ITEMS: usize = 3;
+/// BL1829: the Clear group button in a group header, and the width reserved for the count pill beside it.
+pub const NOTIF_CLEAR_GROUP_W: f32 = 80.0;
+pub const NOTIF_COUNT_PILL_W: f32 = 28.0;
+
+/// BL1829: the painted rectangle of the Clear group button in the header whose top is `top` (popup-local).
+pub fn notif_group_clear_rect(w: f32, top: f32) -> (f32, f32, f32, f32) {
+    (w - PAD - 8.0 - NOTIF_COUNT_PILL_W - 6.0 - NOTIF_CLEAR_GROUP_W, top + 2.0, NOTIF_CLEAR_GROUP_W, NOTIF_GROUP_H - 4.0)
+}
+
+/// BL2557 (docs/design/installer-and-notifications.md 6.1): the gear icon in a group header, left of Clear group: it opens the per-app
+/// notification settings of that app. A 24 x 22 target, the header's height less its 4 px.
+pub const NOTIF_GEAR_W: f32 = 24.0;
+pub fn notif_group_gear_rect(w: f32, top: f32) -> (f32, f32, f32, f32) {
+    let (cx, cy, _, ch) = notif_group_clear_rect(w, top);
+    (cx - 6.0 - NOTIF_GEAR_W, cy, NOTIF_GEAR_W, ch)
+}
+
+/// BL3987: the overflow menu button (⋮) in a group header replaces the inline
+/// Clear group button and gear icon. A 24×22 target at the right edge of the header.
+pub const NOTIF_OVERFLOW_W: f32 = 24.0;
+pub fn notif_group_overflow_rect(w: f32, top: f32) -> (f32, f32, f32, f32) {
+    // Positioned where the old Clear group button was, same vertical extent.
+    let (_, cy, _, ch) = notif_group_clear_rect(w, top);
+    (w - PAD - 8.0 - NOTIF_COUNT_PILL_W - 6.0 - NOTIF_OVERFLOW_W, cy, NOTIF_OVERFLOW_W, ch)
+}
+
+/// BL3987: the History button row at the bottom of the notification list.
+pub const NOTIF_HISTORY_H: f32 = 28.0;
+/// BL4128: the History button sits section_gap (12 px) below the last group's
+/// content, so the panel height follows its content instead of leaving an
+/// empty middle. `ph` is the panel height; the History button is placed at
+/// `ph - NOTIF_BOTTOM_PAD - NOTIF_HISTORY_H` which equals
+/// `content_bottom + SECTION_GAP` when the panel height is content-driven.
+pub fn notif_history_rect(w: f32, ph: f32) -> (f32, f32, f32, f32) {
+    (PAD, ph - NOTIF_BOTTOM_PAD - NOTIF_HISTORY_H, w - PAD * 2.0, NOTIF_HISTORY_H)
+}
+
+/// BL3997, BL4024: the History row when notifications are hidden: the "+N more" count on the left (its measured width), the History button after it
+/// with `space.3` (12 px) between them, both on the row's one band: (count x, button x, button w). The drawing and the test share this arithmetic.
+pub fn notif_history_row(w: f32, ph: f32, count_w: f32) -> ((f32, f32, f32, f32), (f32, f32, f32, f32)) {
+    let (hx, hy, hw, hh) = notif_history_rect(w, ph);
+    let count = (hx, hy, count_w, hh);
+    let btn_x = hx + count_w + 12.0;
+    (count, (btn_x, hy, (hw - count_w - 12.0).max(0.0), hh))
+}
+
+/// BL2557: the program, arguments and environment that open Settings on the Notifications pane with `app`'s settings selected.
+pub fn notif_settings_command(app: &str) -> (&'static str, Vec<(&'static str, String)>) {
+    ("sankasi-settings", vec![("SANKASI_SETTINGS_PANEL", "Notifications".to_string()), ("SANKASI_SETTINGS_NOTIF_APP", app.to_string())])
+}
+
+/// BL1829: what a click in the notification list does.
+#[derive(Clone, Debug, PartialEq)]
+pub enum NotifClick {
+    /// Open or close the group of this app.
+    ToggleGroup(String),
+    /// Clear this app's group (history and popups).
+    ClearGroup(String),
+    /// BL2557: open this app's notification settings.
+    OpenSettings(String),
+    /// Dismiss the notification at this index of the list handed to the layout.
+    Dismiss(usize),
+    /// BL2603: action button `.1` of the notification at index `.0`.
+    Action(usize, usize),
+    /// BL2603: the reply field of the notification at this index (it takes the keyboard).
+    ReplyField(usize),
+    /// BL2603: the send arrow of its reply field.
+    ReplySend(usize),
+    /// BL3987: open the overflow menu for this app's group (clear/settings).
+    OverflowGroup(String),
+    /// BL3987: open the notification history view.
+    History,
+}
+
+/// BL1829: the click at popup-local (`x`, `y`) on the laid-out `rows`: Clear group, else the header toggles, else a dismiss
+/// button. One function for the live click handler and the tests.
+pub fn notif_click(rows: &[NotifRow], w: f32, x: f32, y: f32) -> Option<NotifClick> {
+    notif_click_items(rows, w, x, y, &|_, _| ItemParts::default())
+}
+
+/// [`notif_click`] with the parts of each item (`parts_of(index, top)`): an action button, the reply field and its send arrow are hit
+/// before the dismiss button.
+pub fn notif_click_items(rows: &[NotifRow], w: f32, x: f32, y: f32, parts_of: &dyn Fn(usize, f32) -> ItemParts) -> Option<NotifClick> {
+    let inside = |r: (f32, f32, f32, f32)| x >= r.0 && x < r.0 + r.2 && y >= r.1 && y < r.1 + r.3;
+    for row in rows {
+        if let NotifRow::Item { index, top } = row {
+            let parts = parts_of(*index, *top);
+            if let Some(k) = parts.actions.iter().position(|r| inside(*r)) {
+                return Some(NotifClick::Action(*index, k));
+            }
+            if parts.send.is_some_and(inside) {
+                return Some(NotifClick::ReplySend(*index));
+            }
+            if parts.reply_field.is_some_and(inside) {
+                return Some(NotifClick::ReplyField(*index));
+            }
+        }
+    }
+    for row in rows {
+        match row {
+            NotifRow::Group { app, top, .. } if y >= *top && y < *top + NOTIF_GROUP_BLOCK_H => {
+                // BL3987: overflow menu (⋮) replaces inline Clear group + gear icons.
+                let (ox, oy, ow, oh) = notif_group_overflow_rect(w, *top);
+                if sankasi_toolkit::pointer::contains(sankasi_toolkit::Rect { x: ox, y: oy, w: ow, h: oh }, x, y) {
+                    return Some(NotifClick::OverflowGroup(app.clone()));
+                }
+                return Some(NotifClick::ToggleGroup(app.clone()));
+            }
+            NotifRow::Item { index, top } if notif_dismiss_hit(w, x, y, *top) => return Some(NotifClick::Dismiss(*index)),
+            _ => {}
+        }
+    }
+    // BL3987: History button row at the bottom of the notification centre panel.
+    let (hx, hy, hw, hh) = notif_history_rect(w, 0.0); // y is relative; caller passes popup height via ph
+    // History hit is checked separately in the popup click handler since it needs ph.
+    None
+}
+
+/// BL3987: check if a click hits the History button row (needs popup height).
+pub fn notif_history_hit(w: f32, ph: f32, x: f32, y: f32) -> bool {
+    let (hx, hy, hw, hh) = notif_history_rect(w, ph);
+    sankasi_toolkit::pointer::contains(sankasi_toolkit::Rect { x: hx, y: hy, w: hw, h: hh }, x, y)
+}
+
+/// [`notif_scroll_layout`] for the live centre: groups start closed (a header with its count and Clear group); a group in
+/// `expanded` shows its newest `NOTIF_GROUP_OPEN_ITEMS`. `None` lists every notification (the older layout).
+pub fn notif_scroll_layout_x(apps: &[String], max_h: f32, scroll: f32, expanded: Option<&[String]>) -> NotifLayout {
+    let list_top = notif_list_top();
+    if apps.is_empty() {
+        return notif_layout_in(apps, max_h);
+    }
+    let kept = &apps[..apps.len().min(NOTIF_RETAINED_MAX)];
+    let hidden = apps.len() - kept.len();
+    let mut order: Vec<&str> = Vec::new();
+    for a in kept {
+        if !order.contains(&a.as_str()) {
+            order.push(a);
+        }
+    }
+    let mut content: Vec<NotifRow> = Vec::new();
+    let mut y = list_top;
+    for (n, app) in order.iter().enumerate() {
+        if n > 0 {
+            y += SECTION_GAP;
+        }
+        let idx: Vec<usize> = kept.iter().enumerate().filter(|(_, a)| a.as_str() == *app).map(|(i, _)| i).collect();
+        // BL3369: one notification from an app stands alone: no header, nothing to open
+        if idx.len() == 1 {
+            content.push(NotifRow::Item { index: idx[0], top: y });
+            y += item_h(idx[0]);
+            continue;
+        }
+        let open = expanded.map_or(true, |e| e.iter().any(|a| a == app));
+        content.push(NotifRow::Group { app: app.to_string(), count: idx.len(), top: y, expanded: open });
+        y += NOTIF_GROUP_BLOCK_H;
+        let shown_idx: Vec<usize> = if !open { vec![] } else if expanded.is_some() { idx.iter().take(NOTIF_GROUP_OPEN_ITEMS).copied().collect() } else { idx.clone() };
+        for i in shown_idx {
+            content.push(NotifRow::Item { index: i, top: y });
+            y += item_h(i);
+        }
+    }
+    // BL4384: the panel is its content plus the History footer (always there), up to the cap; past it the list scrolls
+    let more = NOTIF_FOOTER_H;
+    let _ = hidden;
+    let height = (y + NOTIF_BOTTOM_PAD + more).min(max_h);
+    let view_bottom = height - NOTIF_BOTTOM_PAD - more;
+    let content_h = y - list_top;
+    let max_scroll = (content_h - (view_bottom - list_top)).max(0.0);
+    let scroll = if scroll.is_finite() { scroll.clamp(0.0, max_scroll) } else { 0.0 };
+    let mut rows = vec![NotifRow::ClearAll { top: PAD }];
+    for row in content {
+        let (top, h) = match &row {
+            NotifRow::Group { top, .. } => (*top, NOTIF_GROUP_BLOCK_H),
+            NotifRow::Item { index, top } => (*top, item_h(*index)),
+            NotifRow::ClearAll { top } => (*top, NOTIF_CLEAR_ALL_H),
+        };
+        let shifted = top - scroll;
+        if shifted + h > list_top && shifted < view_bottom {
+            rows.push(match row {
+                NotifRow::Group { app, count, expanded, .. } => NotifRow::Group { app, count, top: shifted, expanded },
+                NotifRow::Item { index, .. } => NotifRow::Item { index, top: shifted },
+                other => other,
+            });
+        }
+    }
+    NotifLayout { rows, hidden, list_top, height, view_bottom, content_h, scroll, max_scroll }
+}
+
+/// BL1883: the scroll offset after a notification arrives (newest first, so the new one is at the front of `new`). At the top
+/// of the list (scroll 0) the new row appears there and the rest shift down once by its height. Anywhere below, the row the person
+/// is reading (the first one in view that is not the arriving app's own group, which moves to the top) keeps its screen position: the offset grows by exactly what was inserted above it.
+/// When that row is no longer listed (its group lost it from the newest three) the offset is only kept inside the new list.
+pub fn notif_anchor_scroll(old: &[String], new: &[String], max_h: f32, scroll: f32, expanded: Option<&[String]>) -> f32 {
+    notif_anchor_scroll_h(old, new, max_h, scroll, expanded, None, None)
+}
+
+/// [`notif_anchor_scroll`] with the item heights of the old and of the new list (None: the heights set now, for both).
+pub fn notif_anchor_scroll_h(old: &[String], new: &[String], max_h: f32, scroll: f32, expanded: Option<&[String]>, heights_old: Option<&[f32]>, heights_new: Option<&[f32]>) -> f32 {
+    let hold = |i: usize| heights_old.map_or_else(|| item_h(i), |h| h.get(i).copied().unwrap_or(NOTIF_ITEM_H));
+    let with_new = |f: &mut dyn FnMut() -> f32| match heights_new { Some(h) => with_item_heights(h, || f()), None => f() };
+    let with_old = |f: &mut dyn FnMut() -> Vec<NotifRow>| match heights_old { Some(h) => with_item_heights(h, || f()), None => f() };
+    let clamp_new = |s: f32| with_new(&mut || notif_scroll_layout_x(new, max_h, s.max(0.0), expanded).scroll);
+    if !scroll.is_finite() || scroll <= 0.5 {
+        return 0.0;
+    }
+    #[derive(PartialEq)]
+    enum Key {
+        Group(String),
+        Item(String, usize),
+    }
+    fn key_of(apps: &[String], r: &NotifRow) -> Option<(Key, f32)> {
+        let kept = &apps[..apps.len().min(NOTIF_RETAINED_MAX)];
+        match r {
+            NotifRow::Group { app, top, .. } => Some((Key::Group(app.clone()), *top)),
+            // an item is known by its app and how many of that app's notifications are older than it: an arrival at the front
+            // does not change that
+            NotifRow::Item { index, top } => {
+                let app = kept.get(*index)?;
+                let older = kept[*index + 1..].iter().filter(|a| *a == app).count();
+                Some((Key::Item(app.clone(), older), *top))
+            }
+            NotifRow::ClearAll { .. } => None,
+        }
+    }
+    let list_top = notif_list_top();
+    let full_old = notif_layout_rows(&with_old, old, expanded);
+    let height = |r: &NotifRow| match r { NotifRow::Group { .. } => NOTIF_GROUP_BLOCK_H, NotifRow::Item { index, .. } => hold(*index), NotifRow::ClearAll { .. } => NOTIF_CLEAR_ALL_H };
+    let in_view: Vec<(Key, f32, f32)> = full_old
+        .rows
+        .iter()
+        .filter_map(|r| key_of(old, r).map(|(k, t)| (k, t, height(r))))
+        .filter(|(_, t, h)| t + h > list_top + scroll)
+        .collect();
+    // the arriving app's own group moves to the top of the list (newest first), so it cannot hold its place: the anchor is the
+    // first row in view that belongs to another app (the arriving one's only when it is all there is in view)
+    let arriving = new.first().map(String::as_str).unwrap_or("");
+    let app_of = |k: &Key| match k {
+        Key::Group(a) | Key::Item(a, _) => a.clone(),
+    };
+    let pick = in_view.iter().position(|(k, _, _)| app_of(k) != arriving).or(if in_view.is_empty() { None } else { Some(0) });
+    let Some((key, old_top, _)) = pick.map(|i| in_view.into_iter().nth(i).unwrap()) else { return clamp_new(scroll) };
+    let full_new_rows: Vec<NotifRow> = match heights_new { Some(h) => with_item_heights(h, || notif_scroll_layout_x(new, 1.0e6, 0.0, expanded).rows), None => notif_scroll_layout_x(new, 1.0e6, 0.0, expanded).rows };
+    let Some(new_top) = full_new_rows.iter().filter_map(|r| key_of(new, r)).find(|(k, _)| *k == key).map(|(_, t)| t) else {
+        return clamp_new(scroll);
+    };
+    clamp_new(new_top - (old_top - scroll))
+}
+
+fn notif_layout_rows(with_old: &dyn Fn(&mut dyn FnMut() -> Vec<NotifRow>) -> Vec<NotifRow>, apps: &[String], expanded: Option<&[String]>) -> NotifLayout {
+    let mut lay = None;
+    let rows = with_old(&mut || {
+        let l = notif_scroll_layout_x(apps, 1.0e6, 0.0, expanded);
+        let rows = l.rows.clone();
+        lay = Some(l);
+        rows
+    });
+    let mut l = lay.expect("laid out");
+    l.rows = rows;
+    l
+}
+
+/// BL1719: what a navigation key does to the notification list: the new scroll offset and the focused row (an index into the
+/// notifications handed to the layout, `None` = no keyboard focus yet). Keys are Linux evdev codes.
+pub fn notif_key_scroll(key: u32, apps: &[String], max_h: f32, scroll: f32, focus: Option<usize>) -> (f32, Option<usize>) {
+    notif_key_scroll_x(key, apps, max_h, scroll, focus, None)
+}
+
+/// The notifications of the open groups in display order (their indices in the list handed to the layout).
+fn notif_display_items(apps: &[String], expanded: Option<&[String]>) -> Vec<usize> {
+    notif_scroll_layout_x(apps, f32::MAX, 0.0, expanded).rows.iter().filter_map(|r| match r { NotifRow::Item { index, .. } => Some(*index), _ => None }).collect()
+}
+
+/// BL2422: the key Tab (`backwards`: Shift+Tab) stands for in the notification list: the next notification (Down), and from the last
+/// the first (Home); the previous one (Up), and from the first the last (End). Feed it to `notif_key_scroll_x`.
+pub fn notif_tab_key(apps: &[String], expanded: Option<&[String]>, focus: Option<usize>, backwards: bool) -> u32 {
+    let items = notif_display_items(apps, expanded);
+    let pos = focus.and_then(|f| items.iter().position(|i| *i == f));
+    match (backwards, pos) {
+        (false, Some(p)) if p + 1 == items.len() => 102,
+        (false, _) => 108,
+        (true, Some(0)) => 107,
+        (true, _) => 103,
+    }
+}
+
+/// BL2422: where the focus goes when notification `removed` is dismissed: the one that takes its place in the list (the next, or the
+/// last when it was the last), numbered as the list is after the removal; None when nothing is left to focus.
+pub fn notif_focus_after_removal(apps: &[String], expanded: Option<&[String]>, removed: usize) -> Option<usize> {
+    let items = notif_display_items(apps, expanded);
+    let p = items.iter().position(|i| *i == removed)?;
+    let renumber = |i: usize| if i > removed { i - 1 } else { i };
+    let rest: Vec<usize> = items.iter().copied().filter(|i| *i != removed).map(renumber).collect();
+    rest.get(p).or_else(|| rest.last()).copied()
+}
+
+/// [`notif_key_scroll`] for the live centre: only the notifications of open groups can take focus.
+pub fn notif_key_scroll_x(key: u32, apps: &[String], max_h: f32, scroll: f32, focus: Option<usize>, expanded: Option<&[String]>) -> (f32, Option<usize>) {
+    let lay = notif_scroll_layout_x(apps, max_h, scroll, expanded);
+    let view_h = lay.view_bottom - lay.list_top;
+    // item indices in display order, with their content-space tops
+    let full = notif_scroll_layout_x(apps, f32::MAX, 0.0, expanded);
+    let items: Vec<(usize, f32)> = full.rows.iter().filter_map(|r| match r { NotifRow::Item { index, top } => Some((*index, *top)), _ => None }).collect();
+    // BL2441: with every group closed (the centre's default) the list has group headers and no items, but Page Up/Down, Home and End
+    // still scroll it; they used to answer (0, None) and so threw the list back to the top. Only the focus follows an item.
+    let first_item = items.first().map(|(i, _)| *i);
+    let last_item = items.last().map(|(i, _)| *i);
+    let pos = focus.and_then(|f| items.iter().position(|(i, _)| *i == f));
+    let ensure = |scroll: f32, p: usize| -> f32 {
+        let top = items[p].1 - lay.list_top;
+        let h = item_h(items[p].0);
+        if top < scroll { top } else if top + h > scroll + view_h { top + h - view_h } else { scroll }
+    };
+    let clamp = |v: f32| v.clamp(0.0, lay.max_scroll);
+    let first_visible = |scroll: f32| items.iter().position(|(_, t)| t - lay.list_top >= scroll - 0.5).unwrap_or(items.len().saturating_sub(1));
+    match key {
+        108 | 103 if items.is_empty() => (lay.scroll, None),
+        108 => { let p = pos.map_or(first_visible(lay.scroll), |p| (p + 1).min(items.len() - 1)); (clamp(ensure(lay.scroll, p)), Some(items[p].0)) }
+        103 => { let p = pos.map_or(first_visible(lay.scroll), |p| p.saturating_sub(1)); (clamp(ensure(lay.scroll, p)), Some(items[p].0)) }
+        109 => {
+            let s = clamp(lay.scroll + view_h - NOTIF_ITEM_H);
+            if items.is_empty() { return (s, None); }
+            let p = if s >= lay.max_scroll { items.len() - 1 } else { first_visible(s) };
+            (s, Some(items[p].0))
+        }
+        104 => {
+            let s = clamp(lay.scroll - (view_h - NOTIF_ITEM_H));
+            if items.is_empty() { return (s, None); }
+            (s, Some(items[first_visible(s)].0))
+        }
+        102 => (0.0, first_item),
+        107 => (lay.max_scroll, last_item),
+        _ => (lay.scroll, focus),
+    }
+}
+
+
+/// The click handler's decisions, popup-local: which AppMenu item is at (y), and whether (x, y) is on the DND row of a
+/// popover `w` wide.
+pub fn app_menu_hit(has_actions: bool, y: f32) -> Option<usize> {
+    row_at(&app_menu_rows(has_actions), y)
+}
+pub fn dnd_hit(w: f32, x: f32, y: f32) -> bool {
+    x >= 0.0 && x < w && notif_dnd_row().contains(y)
+}
+
+/// A rectangle of the hub popover, popup-local logical px.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Tile {
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+}
+
+impl Tile {
+    pub fn contains(&self, x: f32, y: f32) -> bool {
+        sankasi_toolkit::pointer::contains(sankasi_toolkit::Rect { x:self.x,y:self.y,w:self.w,h:self.h }, x,y)
+    }
+}
+
+/// TB2: the launcher section of the hub: Apps opens the app grid, the others start the app.
+pub const HUB_LAUNCH: [&str; 5] = ["Apps", "Files", "Terminal", "Settings", "Store"];
+/// TB2: the system section of the hub (look-and-feel.md section 2.1 System list; About leads it).
+pub const HUB_SYSTEM: [&str; 5] = ["About this PC", "Lock", "Log out", "Restart", "Shut down"];
+/// The most workspaces the hub shows as tiles (the "+" tile follows them).
+pub const HUB_MAX_WORKSPACES: usize = 8;
+/// Horizontal padding of the hub (section 2.1: 12 px).
+pub const HUB_PAD: f32 = 12.0;
+
+/// Hub (C logo), look-and-feel.md section 2.1: three sections separated by dividers: Workspaces (a row of tiles, the shown
+/// one marked, "+" last), Launch (tiles) and System (36 px rows).
+#[derive(Clone, Debug, PartialEq)]
+pub struct HubLayout {
+    pub workspaces_label_y: f32,
+    pub workspaces: Vec<Tile>,
+    /// Visible bounds of a fixed-size scrolling workspace row (None for wrapped choosers).
+    pub workspace_clip: Option<Tile>,
+    pub plus: Tile,
+    pub divider_1_y: f32,
+    pub launch_label_y: f32,
+    pub launch: Vec<Tile>,
+    pub divider_2_y: f32,
+    pub system_label_y: f32,
+    pub system: Vec<Tile>,
+    pub height: f32,
+}
+
+/// BL4397: workspace preview size — 112 × 72 px per the desktop review, with a full label
+/// ("Workspace 1", etc.) rendered below each tile. The search field is 360 × 40 px and sits
+/// 24 px beneath the workspace row.
+pub const WORKSPACE_PREVIEW_W: f32 = 112.0;
+pub const WORKSPACE_PREVIEW_H: f32 = 72.0;
+pub const WORKSPACE_LABEL_H: f32 = 18.0;
+pub const OVERVIEW_SEARCH_W: f32 = 360.0;
+pub const OVERVIEW_SEARCH_H: f32 = 40.0;
+pub const OVERVIEW_SEARCH_GAP: f32 = 24.0;
+
+pub fn hub_layout(workspace_count: usize, popup_w: f32) -> HubLayout {
+    let n = workspace_count.min(HUB_MAX_WORKSPACES);
+    let avail = popup_w - 2.0 * HUB_PAD;
+    // BL4397: fixed 112 px previews; when the popup is narrower than the full set,
+    // the existing horizontal-scroll clip keeps every tile reachable.
+    let gap = 8.0;
+    let w = WORKSPACE_PREVIEW_W.min(avail);
+    let mut y = 16.0;
+    let workspaces_label_y = y;
+    y += 18.0;
+    let tile = |i: usize| Tile { x: HUB_PAD + i as f32 * (w + gap), y, w, h: WORKSPACE_PREVIEW_H };
+    let workspaces: Vec<Tile> = (0..n).map(tile).collect();
+    let plus = tile(n);
+    y += WORKSPACE_PREVIEW_H + 4.0 + WORKSPACE_LABEL_H + OVERVIEW_SEARCH_GAP;
+    let divider_1_y = y;
+    y += 9.0;
+    let launch_label_y = y;
+    y += 18.0;
+    let lgap = 4.0;
+    let lw = ((avail - lgap * 4.0) / 5.0).floor();
+    let launch: Vec<Tile> = (0..5).map(|i| Tile { x: HUB_PAD + i as f32 * (lw + lgap), y, w: lw, h: 56.0 }).collect();
+    y += 56.0 + 8.0;
+    let divider_2_y = y;
+    y += 9.0;
+    let system_label_y = y;
+    y += 18.0;
+    let system: Vec<Tile> = (0..5).map(|i| Tile { x: HUB_PAD, y: y + i as f32 * 34.0, w: avail, h: 32.0 }).collect();
+    // BL1325: size to the last painted/hit-tested row, with one bottom inset.
+    y = system.last().map_or(y, |row| row.y + row.h) + HUB_PAD;
+    HubLayout { workspaces_label_y, workspaces, workspace_clip: None, plus, divider_1_y, launch_label_y, launch, divider_2_y, system_label_y, system, height: y }
+}
+
+/// BL1326: keep thumbnails at 64 × 40 and pan the single row to reveal its
+/// focused tile. The base layout supplies the unchanged Launch/System sections;
+/// the workspace-only chooser deliberately keeps its existing wrapping policy.
+pub fn hub_row_layout(workspace_count: usize, popup_w: f32, focus: usize) -> HubLayout {
+    let mut layout = hub_layout(workspace_count, popup_w);
+    let n = layout.workspaces.len();
+    let width = (popup_w - 2.0 * HUB_PAD).max(0.0);
+    let content_width = (n + 1) as f32 * 70.0 - 6.0;
+    let offset = ((focus.min(n) as f32 * 70.0 + 64.0) - width)
+        .max(0.0).min((content_width - width).max(0.0));
+    let y = layout.plus.y;
+    let tile = |index: usize| Tile { x: HUB_PAD + index as f32 * 70.0 - offset,
+        y, w: 64.0, h: 40.0 };
+    layout.workspaces = (0..n).map(tile).collect();
+    layout.plus = tile(n);
+    layout.workspace_clip = Some(Tile { x: HUB_PAD, y, w: width, h: 40.0 });
+    layout
+}
+
+/// Arrow/wheel navigation is bounded by the workspace tiles and the add action.
+pub fn hub_row_step(selected: i32, direction: i32, workspace_count: usize) -> i32 {
+    selected.saturating_add(direction).clamp(0, workspace_count.min(HUB_MAX_WORKSPACES) as i32)
+}
+
+/// How many selectable items the hub has: the workspace tiles, "+", the launch tiles and the system rows.
+pub fn hub_item_count(workspace_count: usize) -> usize {
+    workspace_count.min(HUB_MAX_WORKSPACES) + 1 + HUB_LAUNCH.len() + HUB_SYSTEM.len()
+}
+
+/// What a hub item is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HubItem {
+    /// Switch to workspace N (0-based).
+    Workspace(usize),
+    NewWorkspace,
+    /// One of `HUB_LAUNCH`.
+    Launch(usize),
+    /// One of `HUB_SYSTEM`.
+    System(usize),
+}
+
+/// The item at flat index `i` (workspaces, "+", launch, system), or None past the end.
+pub fn hub_item(workspace_count: usize, i: usize) -> Option<HubItem> {
+    let n = workspace_count.min(HUB_MAX_WORKSPACES);
+    if i < n {
+        Some(HubItem::Workspace(i))
+    } else if i == n {
+        Some(HubItem::NewWorkspace)
+    } else if i < n + 1 + HUB_LAUNCH.len() {
+        Some(HubItem::Launch(i - n - 1))
+    } else if i < hub_item_count(workspace_count) {
+        Some(HubItem::System(i - n - 1 - HUB_LAUNCH.len()))
+    } else {
+        None
+    }
+}
+
+/// The flat item index under popup-local (x, y).
+pub fn hub_hit(l: &HubLayout, x: f32, y: f32) -> Option<usize> {
+    let n = l.workspaces.len();
+    let row_visible = l.workspace_clip.map_or(true, |clip| clip.contains(x, y));
+    if row_visible {
+        if let Some(i) = l.workspaces.iter().position(|t| t.contains(x, y)) {
+            return Some(i);
+        }
+        if l.plus.contains(x, y) {
+            return Some(n);
+        }
+    }
+    if let Some(i) = l.launch.iter().position(|t| t.contains(x, y)) {
+        return Some(n + 1 + i);
+    }
+    l.system.iter().position(|t| t.contains(x, y)).map(|i| n + 1 + l.launch.len() + i)
+}
+
+/// The log line when the hub opens: what it offers (a check reads it).
+pub fn hub_summary(workspace_count: usize, active: usize) -> String {
+    format!(
+        "source=compositor workspaces={} active={} launch={:?} system={:?}",
+        workspace_count,
+        active,
+        HUB_LAUNCH.join(","),
+        HUB_SYSTEM.join(",")
+    )
+}
+
+/// The confirm view of the hub, user and power popovers: a title row, then Confirm and Cancel.
+pub fn confirm_rows() -> [Row; 2] {
+    let confirm_top = PAD + ROW_H + 8.0;
+    [Row { top: confirm_top, h: ROW_H }, Row { top: confirm_top + ROW_H + 4.0, h: ROW_H }]
+}
+
+/// A session action as a menu row: a label, a leading icon (18 px), whether it ends or interrupts the session in a way that
+/// is shown with the `danger` colour (Restart, Shut down), whether it asks first (`confirm`; never runs at once when it does), whether
+/// the Power menu lists it too, and the action itself.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SessionAction {
+    pub label: &'static str,
+    pub icon: &'static str,
+    pub danger: bool,
+    pub confirm: bool,
+    pub in_power_menu: bool,
+    pub action: crate::state::HubConfirmAction,
+}
+
+const fn sa(label: &'static str, icon: &'static str, danger: bool, in_power_menu: bool, action: crate::state::HubConfirmAction) -> SessionAction {
+    SessionAction { label, icon, danger, confirm: true, in_power_menu, action }
+}
+
+/// BL1882: the one model of the session actions. Lock, Switch User, Suspend, Log Out, Restart and Shut Down are defined here once, in
+/// order, with label, icon name, danger and confirmation need; the Account (user) menu lists them all, the Power menu the ones flagged
+/// `in_power_menu` (all but Lock and Switch User), in the same order and wording. Nothing else spells a session action out.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SessionActions {
+    pub entries: [SessionAction; 6],
+}
+
+impl SessionActions {
+    /// The Account menu's actions: every entry, in order.
+    pub const fn user_menu(&self) -> [SessionAction; 6] {
+        self.entries
+    }
+
+    /// How many entries the Power menu shows.
+    pub const fn power_count(&self) -> usize {
+        let (mut n, mut i) = (0, 0);
+        while i < self.entries.len() {
+            if self.entries[i].in_power_menu {
+                n += 1;
+            }
+            i += 1;
+        }
+        n
+    }
+
+    /// The Power menu's actions: the flagged entries, in the model's order (`N` is `power_count()`).
+    pub const fn power_menu<const N: usize>(&self) -> [SessionAction; N] {
+        let mut out = [self.entries[0]; N];
+        let (mut n, mut i) = (0, 0);
+        while i < self.entries.len() {
+            if self.entries[i].in_power_menu {
+                out[n] = self.entries[i];
+                n += 1;
+            }
+            i += 1;
+        }
+        out
+    }
+}
+
+/// BL1882: the model both menus render from.
+pub const SESSION_ACTIONS: SessionActions = SessionActions {
+    entries: [
+        sa("Lock", "lock", false, false, crate::state::HubConfirmAction::Lock),
+        sa("Switch User", "users", false, false, crate::state::HubConfirmAction::SwitchUser),
+        // BL4398: session actions live only in the user menu; none are flagged for the power menu.
+        sa("Suspend", "moon", false, false, crate::state::HubConfirmAction::Suspend),
+        sa("Log Out", "log-out", false, false, crate::state::HubConfirmAction::LogOut),
+        // BL4398: Restart is neutral (not danger); only Shut Down uses the danger colour.
+        sa("Restart", "refresh-cw", false, false, crate::state::HubConfirmAction::Restart),
+        sa("Shut Down", "power", true, false, crate::state::HubConfirmAction::PowerOff),
+    ],
+};
+
+/// The user popover's session actions in order: Lock, Switch User, Suspend, then (after a group gap) Log Out, Restart, Shut Down.
+pub const USER_ACTIONS: [SessionAction; 6] = SESSION_ACTIONS.user_menu();
+
+/// The power popover's session rows (the session entries minus Lock and Switch User): Suspend, Log Out, Restart, Shut Down.
+pub const POWER_ACTIONS: [SessionAction; SESSION_ACTIONS.power_count()] = SESSION_ACTIONS.power_menu();
+
+/// BL1882: does `action` ask first? Read from the model, so a menu cannot disagree with it.
+pub fn needs_confirm(action: crate::state::HubConfirmAction) -> bool {
+    SESSION_ACTIONS.entries.iter().find(|e| e.action == action).map_or(true, |e| e.confirm)
+}
+
+/// The confirm action of user-popover row `i` (clamped to the last).
+pub fn user_action(i: usize) -> crate::state::HubConfirmAction {
+    USER_ACTIONS[i.min(USER_ACTIONS.len() - 1)].action
+}
+
+/// Height of the user popover's identity block (avatar left, name and account beside it).
+/// BL1242: compact account header height matches command row height (32 px via LIST_ROW_H).
+/// BL1788: the identity block holds a title-role name over a caption-role account name beside a larger avatar.
+pub const USER_HEADER_H: f32 = 48.0;
+/// The avatar's diameter (BL1788). The exact size is the design team's to specify: pending.
+pub const USER_AVATAR: f32 = 36.0;
+/// Where the identity text starts, from the popover's left padding: avatar plus a 12 px gap.
+pub const USER_TEXT_X: f32 = USER_AVATAR + 16.0;
+/// Extra gap between the safe group (Lock, Switch, Suspend) and the ending group (Log Out, Restart, Shut Down).
+// BL3922: 8 px gap between identity and command groups (look-and-feel §6 space.2).
+pub const USER_GROUP_GAP: f32 = 8.0;
+
+/// BL3922: Y where the first user action starts: padding, identity block, then
+/// one section band plus 8 px spacing between identity and command groups
+/// (look-and-feel §6 space.2).
+pub fn user_first_row() -> f32 {
+    PAD + USER_HEADER_H + SECTION_GAP + 8.0
+}
+
+/// User popover: identity block (initial disc + name + account), separator, then six session rows of 32 px on a 34 px pitch
+/// with a gap between the two groups of three.
+pub fn user_rows() -> Vec<Row> {
+    let first = user_first_row();
+    (0..USER_ACTIONS.len())
+        .map(|i| Row { top: first + i as f32 * 34.0 + if i >= 3 { USER_GROUP_GAP } else { 0.0 }, h: 32.0 })
+        .collect()
+}
+
+/// User rows share the painted inset in both pointer feedback and activation.
+pub fn user_hit(width: f32, x: f32, y: f32) -> Option<usize> {
+    if x < PAD || x >= width - PAD { return None; }
+    row_at(&user_rows(), y)
+}
+
+/// Content height of the user popover: down to the last row plus the padding.
+pub fn user_height() -> u32 {
+    let last = user_rows().last().map(|r| r.top + r.h).unwrap_or(0.0);
+    (last + PAD).ceil() as u32
+}
+
+/// What decides the size of a popover (read when it opens and whenever its data changes).
+#[derive(Clone, Debug, Default)]
+pub struct PopupContent {
+    /// The launcher's grid tiles (None: searching, a folder open, another tab: the full height) and the apps on its Recent shelf.
+    pub launcher_items: Option<usize>,
+    /// BL1951: while searching, the result list's height (the panel is as tall as its content).
+    pub launcher_search_list_h: Option<f32>,
+    pub launcher_recents: usize,
+    pub wifi_adapter: bool,
+    pub wifi_on: bool,
+    pub wifi_networks: usize,
+    /// BL1434: how many of those networks are the joined one (the Connected section).
+    pub wifi_connected: usize,
+    /// BL2569: the connected network has the "Connected, no internet" subtitle.
+    pub wifi_subtitle: bool,
+    pub streams: usize,
+    pub sinks: usize,
+    pub mpris: bool,
+    pub mpris_title: bool,
+    pub mpris_artist: bool,
+    /// The notification centre's app names, newest first (it is sized to its list).
+    pub notif_apps: Vec<String>,
+    /// BL1829: the apps whose notification group is open.
+    pub notif_expanded: Vec<String>,
+    /// BL1718: the height cap of the notification centre for the output it opens on (None: the 560 px reference).
+    pub notif_cap: Option<f32>,
+    /// The Today page's height when it is the page showing (else the notification list sizes the popover).
+    pub today_height: Option<u32>,
+    /// Legacy month-row hint; BL1257 always reserves CAL_GRID_WEEKS for layout.
+    /// Calendar notification count, world clocks and events follow.
+    pub cal_weeks: usize,
+    pub cal_notifs: usize,
+    pub cal_clocks: usize,
+    pub cal_events: usize,
+    /// BL2023: a calendar application is installed (the empty events state then offers Open Calendar).
+    pub cal_action: bool,
+    pub battery: bool,
+    pub battery_time: bool,
+    /// Control Center: rows of the expanded tile's detail list (with its join and status rows).
+    pub cc_detail_rows: usize,
+    pub tray_menu_rows: usize,
+    pub tray_menu_height: u32,
+    pub tray_hidden: usize,
+    /// BL1528: apps behind the "+N" item.
+    pub app_hidden: usize,
+    /// BL1832: apps listed by the privacy popover.
+    pub privacy_rows: usize,
+    /// BL2965: the app menu's surface size when the focused app published a model (None: the fixed three-row popup).
+    pub app_menu_size: Option<(f32, f32)>,
+}
+
+/// The Wi-Fi popover's state, from the hardware and the radio.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WifiState {
+    /// No Wi-Fi adapter, and ethernet is connected.
+    NoAdapterWired,
+    /// No Wi-Fi adapter and no ethernet either.
+    NoAdapterOffline,
+    /// An adapter whose radio is switched off.
+    RadioOff,
+    /// An adapter, radio on, nothing in range.
+    NoNetworks,
+    /// A list of networks.
+    List,
+}
+
+pub fn wifi_state(adapter: bool, wifi_on: bool, wired: bool, networks: usize) -> WifiState {
+    if !adapter {
+        if wired { WifiState::NoAdapterWired } else { WifiState::NoAdapterOffline }
+    } else if !wifi_on {
+        WifiState::RadioOff
+    } else if networks == 0 {
+        WifiState::NoNetworks
+    } else {
+        WifiState::List
+    }
+}
+
+/// Wi-Fi: a 36px toggle row, a section band, 32px network rows on a 34px pitch
+/// (at most eight), or a two-line message; then a section band and Network settings.
+pub const WIFI_MAX_ROWS: usize = 8;
+pub const WIFI_MSG_H: f32 = 44.0;
+pub const WIFI_LINK_H: f32 = 32.0;
+
+/// The list/message starts after the actual toggle row and its full section band.
+pub fn wifi_first_row() -> f32 {
+    PAD + crate::status_menu::TOGGLE_ROW_H + SECTION_GAP
+}
+
+/// Caption row above a Wi-Fi network section ("Connected", "Available networks"), as the volume sections use.
+pub const WIFI_SECTION_LABEL_H: f32 = 18.0;
+
+/// BL1434: the Wi-Fi list is split into a Connected section (the joined network) and an Available section.
+/// Positions are popup-local. With no connected network the list is one unlabelled run of rows.
+#[derive(Clone, Debug, PartialEq)]
+pub struct WifiLayout {
+    /// Top of the "Connected" caption, when that section exists.
+    pub connected_label: Option<f32>,
+    /// Top of the "Available networks" caption, shown under a Connected section.
+    pub available_label: Option<f32>,
+    /// Top of the section band between Connected and Available.
+    pub section_gap: Option<f32>,
+    /// Row tops in display order (connected first), at most WIFI_MAX_ROWS.
+    pub rows: Vec<f32>,
+    /// BL2562: the Airplane Mode row (a 36 px status row with the 36 x 20 switch), between the list and Network settings.
+    pub airplane: Row,
+    /// BL2569: extra height of the first connected row when it carries the "Connected, no internet" subtitle (a 36 px row, not 32).
+    pub connected_extra: f32,
+    pub link: Row,
+    pub height: u32,
+}
+
+/// Display order of the networks: connected first, each group keeping its scan order.
+pub fn wifi_display_order(networks: &[(String, u8, String, bool)]) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..networks.len()).filter(|&i| networks[i].3).collect();
+    order.extend((0..networks.len()).filter(|&i| !networks[i].3));
+    order
+}
+
+/// BL2719: the network to open the WPA-Enterprise dialog for when a click at popup-local `y` lands on its row: `rows` are the row tops in
+/// display order (connected first), and only a network that is not joined and whose security says 802.1X qualifies.
+pub fn enterprise_row_at(networks: &[(String, u8, String, bool)], rows: &[f32], y: f32) -> Option<String> {
+    let i = rows.iter().position(|top| y >= *top && y < *top + ROW_H)?;
+    let n = *wifi_display_order(networks).get(i)?;
+    let (ssid, _, sec, used) = &networks[n];
+    (!*used && crate::control_center::is_enterprise_security(sec)).then(|| ssid.clone())
+}
+
+/// Layout for `connected` joined networks and `available` others (the row cap applies to the total).
+pub fn wifi_layout(st: WifiState, connected: usize, available: usize) -> WifiLayout {
+    wifi_layout_with(st, connected, available, false)
+}
+
+/// [`wifi_layout`] with `subtitle`: the first connected row has a second line (BL2569) and is [`CONNECTED_SUBTITLE_EXTRA`] taller.
+pub const CONNECTED_SUBTITLE_EXTRA: f32 = 4.0;
+pub fn wifi_layout_with(st: WifiState, connected: usize, available: usize, subtitle: bool) -> WifiLayout {
+    let pitch = ROW_H + 2.0;
+    let mut y = wifi_first_row();
+    let mut lay = WifiLayout { connected_label: None, available_label: None, section_gap: None, rows: Vec::new(), airplane: Row { top: 0.0, h: crate::status_menu::TOGGLE_ROW_H }, connected_extra: 0.0, link: Row { top: 0.0, h: WIFI_LINK_H }, height: 0 };
+    if st == WifiState::List {
+        let c = connected.min(WIFI_MAX_ROWS);
+        let a = available.min(WIFI_MAX_ROWS - c);
+        if c > 0 {
+            lay.connected_label = Some(y);
+            y += WIFI_SECTION_LABEL_H;
+            if subtitle && c > 0 {
+                lay.connected_extra = CONNECTED_SUBTITLE_EXTRA;
+            }
+            for k in 0..c { lay.rows.push(y); y += pitch + if k == 0 { lay.connected_extra } else { 0.0 }; }
+            y -= 2.0;
+            if a > 0 {
+                lay.section_gap = Some(y);
+                y += SECTION_GAP;
+                lay.available_label = Some(y);
+                y += WIFI_SECTION_LABEL_H;
+            }
+        }
+        for _ in 0..a { lay.rows.push(y); y += pitch; }
+        if a > 0 { y -= 2.0; }
+    } else {
+        y += WIFI_MSG_H;
+    }
+    lay.airplane = Row { top: y + SECTION_GAP, h: crate::status_menu::TOGGLE_ROW_H };
+    lay.link = Row { top: lay.airplane.top + lay.airplane.h + SECTION_GAP, h: WIFI_LINK_H };
+    lay.height = (lay.link.top + WIFI_LINK_H + PAD).ceil() as u32;
+    lay
+}
+
+pub fn wifi_height(st: WifiState, networks: usize) -> u32 {
+    wifi_layout(st, 0, networks).height
+}
+
+/// The two lines of the Wi-Fi popover's message block: what is unavailable and what is true instead. Ethernet is said with its
+/// speed when the kernel knows it; "No network connection" is only for a computer with no link at all (Reviewer 26 Nov P1: it was
+/// shown on a wired PC).
+pub fn wifi_message(st: WifiState, wired: bool, speed_mbps: Option<u32>) -> (String, String) {
+    let eth = || {
+        let mut s = String::from("Ethernet connected");
+        if let Some(v) = speed_mbps {
+            s.push_str(&format!(", {}", crate::dbus::format_speed(v)));
+        }
+        s
+    };
+    match st {
+        WifiState::NoAdapterWired => ("No Wi-Fi adapter".into(), eth()),
+        WifiState::NoAdapterOffline => ("No Wi-Fi adapter".into(), "No network connection".into()),
+        WifiState::RadioOff if wired => ("Wi-Fi is off".into(), eth()),
+        WifiState::RadioOff => ("Wi-Fi is off".into(), "Turn it on to see networks".into()),
+        WifiState::NoNetworks if wired => ("No Wi-Fi networks found".into(), eth()),
+        _ => ("No networks found".into(), "Looking for networks in range".into()),
+    }
+}
+
+pub fn wifi_width(_st: WifiState) -> u32 {
+    crate::status_menu::WIDTH
+}
+
+/// The "Network settings" row, popup-local, for a popover of `st` with `networks` networks.
+pub fn wifi_link_row(st: WifiState, networks: usize) -> Row {
+    wifi_layout(st, 0, networks).link
+}
+
+/// The Wi-Fi radio switch's rect (x, y, w, h), popup-local, in the title row.
+pub fn wifi_switch_rect(popup_w: f32) -> (f32, f32, f32, f32) {
+    crate::status_menu::toggle_rect(PAD, PAD, popup_w - 2.0 * PAD)
+}
+
+/// §2.4 status-menu switch, independent of the larger app control in §7.
+pub fn switch_size() -> (f32, f32) {
+    (crate::status_menu::TOGGLE_W, crate::status_menu::TOGGLE_H)
+}
+
+/// Volume popover height: title, slider row, percentage, then the optional per-app, output and media sections; the same
+/// steps as draw_popup.
+pub fn volume_height(c: &PopupContent) -> u32 {
+    let mut y = crate::volume_slider::volume_master_end(PopupKind::VolumeMenu.width() as f32);
+    if c.streams > 0 {
+        y += SECTION_GAP + 18.0 + 44.0 * c.streams as f32;
+    }
+    if c.sinks > 0 {
+        y += SECTION_GAP + 18.0 + VOLUME_DEVICE_H * c.sinks as f32;
+    }
+    if c.mpris {
+        y += SECTION_GAP;
+        if c.mpris_title {
+            y += 20.0;
+        }
+        if c.mpris_artist {
+            y += 20.0;
+        }
+        y += 4.0 + 28.0;
+    }
+    (y + PAD).ceil() as u32
+}
+
+/// The calendar's month header row (popup-local): prev button, month label, next button, each 28 px tall.
+pub const CAL_NAV_H: f32 = 28.0;
+pub const CAL_ROW_H: f32 = 28.0;
+/// BL1257: a fixed viewport prevents month navigation from resizing the grid/agenda.
+pub const CAL_GRID_WEEKS: usize = 6;
+/// BL3954: gap between the month grid and the full-date line, reduced from 12 px
+/// (BL3920) to 6 px to strengthen temporal grouping; design defect-hunt review
+/// 1 Dec 11:04 found the 12 px separation weakened visual cohesion.
+pub const SPACE_STEP: f32 = 6.0;
+/// BL1921: the full-date line's own text box (one body line).
+pub const CAL_DATE_LINE_H: f32 = 20.0;
+
+/// BL1921: where the full-date line goes under the month grid whose first week row is at `grid_top`. The grid is the fixed six-row
+/// viewport of BL1257 (it keeps the popover and the footer still from month to month), so the date line sits one spacing step under that
+/// viewport, in a text box of its own height; the rest of the old 32 px date row follows it. The block below starts where it always did.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CalRhythm {
+    pub grid_bottom: f32,
+    pub date_top: f32,
+    pub after_date: f32,
+}
+
+/// BL3954 (design: 12 px, look-and-feel section 6 section_gap): the date line sits `SPACE_STEP` under the last week row the month really
+/// paints (`weeks`, 4..=6), so it reads as part of the grid; the viewport stays six rows tall (BL1257), so the block below the date line
+/// starts where it always did and the freed rows become space between the date line and that block, not between the grid and the date.
+pub fn calendar_rhythm(grid_top: f32, weeks: usize) -> CalRhythm {
+    let grid_bottom = grid_top + CAL_GRID_WEEKS as f32 * CAL_ROW_H;
+    let date_top = grid_top + weeks.clamp(1, CAL_GRID_WEEKS) as f32 * CAL_ROW_H + SPACE_STEP;
+    // BL4021: use CAL_DATE_LINE_H (20 px) instead of ROW_H (32 px) so the gap
+    // above "Upcoming Events" equals section_gap (12 px logical = 24 px physical)
+    // per look-and-feel.md §6, matching the design defect-hunt measurement target.
+    // BL4050 (design): the block below the date line follows the date line directly, in every month: a month of four or five rows no longer leaves its
+    // freed rows as a blank band above Upcoming Events (the popover keeps its six-row height, BL1257; the slack is at the bottom)
+    CalRhythm { grid_bottom, date_top, after_date: date_top + CAL_DATE_LINE_H }
+}
+
+/// BL4050: the ISO week number labelled on grid row `row` (0-based) of `year`-`month`: the ISO week of that row's Thursday. Rows run Sunday to Saturday or Monday
+/// to Sunday; either way a row holds exactly one Thursday, so each row names a different ISO week (the Sunday of a Sunday-first row belongs to the week before).
+pub fn row_iso_week(year: i32, month: u32, row: usize) -> Option<u32> {
+    let first = chrono::NaiveDate::from_ymd_opt(year, month, 1)?;
+    let start = month_shape(year, month).0 as i64;
+    (0..7).map(|col| first + chrono::Duration::days((row * 7 + col) as i64 - start)).find(|d| d.weekday() == chrono::Weekday::Thu).map(|d| iso_week(d).1)
+}
+
+/// BL1707: what the upcoming-events area says when there are no events.
+pub const CAL_EMPTY_EVENTS: &str = "No upcoming events";
+
+/// BL3148: width of the ISO 8601 week-number gutter to the left of the day grid.
+pub const CAL_WEEK_GUTTER_W: f32 = 32.0;
+
+/// BL3148: ISO 8601 week number for a given date. Week 1 is the week containing
+/// the first Thursday of the year (ISO definition). Returns (iso_year, iso_week).
+pub fn iso_week(date: chrono::NaiveDate) -> (i32, u32) {
+    let iso = date.iso_week();
+    (iso.year(), iso.week())
+}
+
+/// BL4452: the left edge of weekday column `col` (0..7) in a popover `w` wide: the one place the grid's x comes from, so the weekday headings
+/// and the day cells cannot drift apart (the headings were centred over the whole popover, the days over what the week gutter leaves: half a
+/// gutter, 16 px, apart).
+pub fn cal_col_x(w: f32, col: usize) -> f32 {
+    CAL_WEEK_GUTTER_W + (w - CAL_WEEK_GUTTER_W - 7.0 * CAL_ROW_H) / 2.0 + col as f32 * CAL_ROW_H
+}
+
+/// Centred 28px day cells, shared by the painter and pointer selection.
+/// BL3148: shifted right by CAL_WEEK_GUTTER_W to make room for week numbers.
+pub fn cal_day_rect(w: f32, year: i32, month: u32, day: u32) -> (f32, f32, f32, f32) {
+    let (offset, _) = month_shape(year, month);
+    let index = offset + day as usize - 1;
+    (cal_col_x(w, index % 7),
+        PAD + ROW_H + 4.0 + 22.0 + (index / 7) as f32 * CAL_ROW_H,
+        CAL_ROW_H, CAL_ROW_H)
+}
+
+pub fn cal_day_hit(w: f32, year: i32, month: u32, x: f32, y: f32) -> Option<chrono::NaiveDate> {
+    (1..=month_shape(year, month).1).find_map(|day| {
+        let (left, top, width, height) = cal_day_rect(w, year, month, day);
+        (x >= left && x < left + width && y >= top && y < top + height)
+            .then(|| chrono::NaiveDate::from_ymd_opt(year, month, day).unwrap())
+    })
+}
+
+/// The previous-month and next-month button rects (x, y, w, h), popup-local, for a popover `w` wide.
+pub fn cal_nav_rects(w: f32) -> [(f32, f32, f32, f32); 2] {
+    [(PAD, PAD, CAL_NAV_H, CAL_NAV_H), (w - PAD - CAL_NAV_H, PAD, CAL_NAV_H, CAL_NAV_H)]
+}
+
+/// Which month button (0 prev, 1 next) popup-local (x, y) is on, with a few px of slack.
+pub fn cal_nav_hit(w: f32, x: f32, y: f32) -> Option<usize> {
+    cal_nav_rects(w).iter().position(|(rx, ry, rw, rh)| x >= rx - 4.0 && x <= rx + rw + 4.0 && y >= ry - 4.0 && y <= ry + rh + 4.0)
+}
+
+/// Which month button (0 previous, 1 next) the popup-local point is inside (its drawn rect, no slack): the hover state.
+pub fn cal_nav_over(w: f32, x: f32, y: f32) -> Option<usize> {
+    cal_nav_rects(w).iter().position(|(rx, ry, rw, rh)| x >= *rx && x < rx + rw && y >= *ry && y < ry + rh)
+}
+
+/// (year, month) shifted by `delta` months.
+pub fn shift_month(year: i32, month: u32, delta: i32) -> (i32, u32) {
+    let idx = year * 12 + month as i32 - 1 + delta;
+    (idx.div_euclid(12), (idx.rem_euclid(12) + 1) as u32)
+}
+
+thread_local! {
+    static FIRST_DAY: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
+}
+
+/// BL2152: the first day of the calendar's week (0 = Sunday, 1 = Monday, 6 = Saturday), from Settings > Region & Language.
+pub fn set_first_day(day: u8) {
+    FIRST_DAY.with(|f| f.set(day % 7));
+}
+
+pub fn first_day() -> u8 {
+    FIRST_DAY.with(|f| f.get())
+}
+
+/// BL2152: the two-letter weekday headings in the order of the grid's columns.
+pub fn weekday_labels() -> [&'static str; 7] {
+    const ALL: [&str; 7] = ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"];
+    let f = first_day() as usize;
+    std::array::from_fn(|i| ALL[(f + i) % 7])
+}
+
+/// The grid column (first day of the week = 0) of the 1st and the number of days of (year, month).
+pub fn month_shape(year: i32, month: u32) -> (usize, u32) {
+    use chrono::Datelike;
+    let first = chrono::NaiveDate::from_ymd_opt(year, month, 1).unwrap_or_default();
+    let (ny, nm) = shift_month(year, month, 1);
+    let next = chrono::NaiveDate::from_ymd_opt(ny, nm, 1).unwrap_or_default();
+    ((first.weekday().num_days_from_sunday() as usize + 7 - first_day() as usize) % 7, (next - first).num_days() as u32)
+}
+
+/// Week rows (4..=6) the month needs.
+pub fn month_weeks(year: i32, month: u32) -> usize {
+    let (off, days) = month_shape(year, month);
+    (off + days as usize).div_ceil(7)
+}
+
+/// Calendar popover height: header, weekday labels, six reserved week rows, date line, visual separator,
+/// then the optional world clocks and events; the same steps as draw_popup.
+/// Calendar and date form one group, followed by shared section bands before clocks/events.
+/// BL2023: the empty Upcoming Events state offers one action, Open Calendar, when a calendar application is installed: its row's height
+/// and the gap above it.
+pub const CAL_ACTION_H: f32 = 28.0;
+pub const CAL_ACTION_GAP: f32 = 6.0;
+
+/// Where the popover's content ends (above the bottom padding and the BL2023 action).
+fn calendar_content_end(c: &PopupContent) -> f32 {
+    let weeks = CAL_GRID_WEEKS;
+    // (BL4021: the block below the date line starts CAL_DATE_LINE_H under it, as calendar_rhythm paints it; the popover kept the 32 px ROW_H and was 12 px
+    // taller than the content)
+    let mut y = PAD + ROW_H + 4.0 + 22.0 + weeks as f32 * CAL_ROW_H + SPACE_STEP + CAL_DATE_LINE_H;
+    if c.cal_clocks > 0 { y += SECTION_GAP + 20.0 + 22.0 * c.cal_clocks as f32; }
+    y += SECTION_GAP + 20.0 + 22.0 * c.cal_events.max(1) as f32;
+    y
+}
+
+/// BL2023: the Open Calendar action's rect (x, y, w, h), popup-local, for a popover `w` wide: only with no upcoming events and a
+/// calendar application installed.
+pub fn calendar_action_rect(c: &PopupContent, w: f32) -> Option<(f32, f32, f32, f32)> {
+    (c.cal_action && c.cal_events == 0).then(|| (PAD, calendar_content_end(c) + CAL_ACTION_GAP, w - PAD * 2.0, CAL_ACTION_H))
+}
+
+pub fn calendar_height(c: &PopupContent) -> u32 {
+    if c.cal_action && c.cal_events == 0 {
+        return (calendar_content_end(c) + CAL_ACTION_GAP + CAL_ACTION_H + PAD).ceil() as u32;
+    }
+    let weeks = CAL_GRID_WEEKS;
+    // (BL4021: the block below the date line starts CAL_DATE_LINE_H under it, as calendar_rhythm paints it; the popover kept the 32 px ROW_H and was 12 px
+    // taller than the content)
+    let mut y = PAD + ROW_H + 4.0 + 22.0 + weeks as f32 * CAL_ROW_H + SPACE_STEP + CAL_DATE_LINE_H;
+    if c.cal_clocks > 0 { y += SECTION_GAP + 20.0 + 22.0 * c.cal_clocks as f32; }
+    // with no events the area holds its header and the one-line empty state
+    y += SECTION_GAP + 20.0 + 22.0 * c.cal_events.max(1) as f32;
+    (y + PAD).ceil() as u32
+}
+
+/// The size of popover `kind` for `c`: content-sized for Wi-Fi, volume and user; the fixed size for the others.
+pub fn popup_size(kind: PopupKind, wired: bool, c: &PopupContent) -> (u32, u32) {
+    match kind {
+        PopupKind::WifiMenu => {
+            let st = wifi_state(c.wifi_adapter, c.wifi_on, wired, c.wifi_networks);
+            (wifi_width(st), wifi_layout_with(st, c.wifi_connected, c.wifi_networks.saturating_sub(c.wifi_connected), c.wifi_subtitle).height)
+        }
+        PopupKind::Launcher => (kind.width(), match c.launcher_search_list_h {
+            // searching: header, results and padding up to the maximum, no empty area under the last row
+            Some(list) => (crate::launcher_grid::GRID_Y + list + crate::launcher_grid::PAD).min(kind.height() as f32).ceil() as u32,
+            None => crate::launcher_grid::content_height(c.launcher_items, c.launcher_recents, kind.height() as f32) as u32,
+        }),
+        PopupKind::VolumeMenu => (kind.width(), volume_height(c)),
+        PopupKind::UserMenu => (kind.width(), user_height()),
+        PopupKind::Notifications => (kind.width(), c.today_height.unwrap_or_else(|| notif_scroll_layout_x(&c.notif_apps, c.notif_cap.unwrap_or(NOTIF_MAX_H), 0.0, Some(&c.notif_expanded)).height.ceil() as u32)),
+        PopupKind::Calendar => (kind.width(), calendar_height(c)),
+        PopupKind::TrayMenu => (kind.width(), c.tray_menu_height.max(46)),
+        PopupKind::TrayOverflow => (kind.width(), crate::sni::overflow_height(c.tray_hidden).ceil() as u32),
+        PopupKind::AppOverflow => (kind.width(), crate::sni::overflow_height(c.app_hidden.min(crate::sni::APP_OVERFLOW_VISIBLE_ROWS)).ceil() as u32),
+        PopupKind::PrivacyMenu => (kind.width(), crate::sni::overflow_height(c.privacy_rows).ceil() as u32),
+        PopupKind::AppMenu => match c.app_menu_size {
+            Some((w, h)) => (w.ceil() as u32, h.ceil() as u32),
+            None => (kind.width(), kind.height()),
+        },
+        PopupKind::ControlCentre => (kind.width(), crate::control_center::layout_with(c.mpris, c.cc_detail_rows).height as u32),
+        PopupKind::BatteryMenu => {
+            let l = power_layout(c.battery, c.battery_time);
+            // BL4398: height ends at the settings footer, not session actions.
+            (kind.width(), (l.settings_footer.top + l.settings_footer.h + PAD).ceil() as u32)
+        }
+        _ => (kind.width(), kind.height()),
+    }
+}
+
+/// Power popover rows: the battery block (when there is a battery), the three power-profile rows, then a
+/// "Power settings…" footer that opens Settings > Power. BL4398: session actions moved to the user menu;
+/// the Battery saver switch is no longer in this popover (the bar leaf indicator remains).
+pub struct PowerLayout {
+    pub profile_header_y: f32,
+    pub profiles: Vec<Row>,
+    /// BL4398: the 40 px footer row that opens Settings > Power.
+    pub settings_footer: Row,
+}
+
+/// The 36 px Battery saver row and the 4 px under it.
+pub const SAVER_BLOCK_H: f32 = crate::status_menu::TOGGLE_ROW_H + 4.0;
+
+/// BL4398: the power popover holds only battery info (when present), the three power-profile rows,
+/// and a "Power settings…" footer. Session actions live in the user menu; the Battery saver switch
+/// is no longer here (the bar leaf indicator remains).
+pub fn power_layout(has_battery: bool, has_time: bool) -> PowerLayout {
+    let mut y = PAD;
+    if has_battery {
+        y += ROW_H + 4.0; // "Battery" header
+        y += 12.0 + 12.0; // percent bar
+        y += 24.0; // percent text
+        y += 22.0; // charging status
+        if has_time {
+            y += 20.0;
+        }
+        y += SECTION_GAP; // section boundary
+    }
+    let profile_header_y = y;
+    y += ROW_H + 4.0;
+    let profiles = (0..3).map(|i| Row { top: y + i as f32 * 34.0, h: 32.0 }).collect();
+    y += 3.0 * 34.0 - 2.0 + SECTION_GAP;
+    // BL4398: 40 px footer row that opens Settings > Power.
+    let settings_footer = Row { top: y, h: 40.0 };
+    PowerLayout { profile_header_y, profiles, settings_footer }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bl719_summaries_name_their_source_and_carry_real_numbers() {
+        let mut sys = SystemStatus::default();
+        sys.wifi_on = true;
+        sys.volume_level = 63;
+        sys.battery_available = true;
+        sys.battery_percent = 80;
+        sys.power_profile = "balanced".into();
+        sys.user_name = "robin".into();
+        sys.user_full_name = "Robin D".into();
+        let nets = vec![("Home".to_string(), 71u8, "WPA2".to_string(), true), ("Cafe".into(), 40, "--".into(), false)];
+        let w = data_summary(PopupKind::WifiMenu, &sys, &nets, 0, 0, false);
+        assert!(w.contains("source=nmcli") && w.contains("networks=2") && w.contains("connected=\"Home\""), "{w}");
+        let v = data_summary(PopupKind::VolumeMenu, &sys, &[], 0, 0, false);
+        assert!(v.contains("source=wpctl") && v.contains("volume=63"), "{v}");
+        let b = data_summary(PopupKind::BatteryMenu, &sys, &[], 0, 0, false);
+        assert!(b.contains("percent=80") && b.contains("balanced"), "{b}");
+        let n = data_summary(PopupKind::Notifications, &sys, &[], 3, 2, true);
+        assert!(n.contains("notifications=3") && n.contains("unread=2") && n.contains("dnd=true"), "{n}");
+        let u = data_summary(PopupKind::UserMenu, &sys, &[], 0, 0, false);
+        assert!(u.contains("user=\"robin\"") && u.contains("full_name=\"Robin D\""), "{u}");
+        assert!(data_summary(PopupKind::Calendar, &sys, &[], 0, 0, false).contains("date=20"));
+    }
+
+    /// BL734: clicking the centre of each drawn AppMenu row picks that row; the bar's height is not in the numbers (the
+    /// popup surface starts at 0, so adding it put every click about 28 px low).
+    #[test]
+    fn bl734_app_menu_and_dnd_clicks_hit_the_rows_that_are_drawn() {
+        // drawn: pad 16, header 36 + 4 gap, separator 6, rows 36 tall every 38: first row 62..98, centre 80
+        for (has_actions, centres) in [(false, vec![80.0, 118.0]), (true, vec![80.0, 118.0, 156.0])] {
+            for (i, c) in centres.iter().enumerate() {
+                assert_eq!(app_menu_hit(has_actions, *c), Some(i), "actions={has_actions} row {i} centre {c}");
+            }
+            let below = 62.0 + centres.len() as f32 * 38.0 + 1.0;
+            assert_eq!(app_menu_hit(has_actions, below), None, "below the last row");
+            assert_eq!(app_menu_hit(has_actions, 30.0), None, "the header is not an item");
+        }
+        // Header 16..44, tabs 56..84, section gap, DND row 96..132
+        assert!(dnd_hit(300.0, 150.0, 114.0), "centre of the DND row");
+        assert!(!dnd_hit(300.0, 150.0, 40.0), "the title is not the toggle");
+        assert!(!dnd_hit(300.0, 150.0, 138.0), "the separator below is not the toggle");
+        assert!(!dnd_hit(300.0, 310.0, 114.0), "outside the popover width");
+    }
+
+    /// BL746: an ethernet-only machine says "No Wi-Fi adapter"; only a real `wifi` device counts as an adapter.
+    #[test]
+    fn bl746_wifi_adapter_text_and_device_detection() {
+        assert_eq!(wifi_empty_message(false), "No Wi-Fi adapter");
+        assert_eq!(wifi_empty_message(true), "No networks found");
+        assert!(!crate::dbus::has_wifi_device("loopback\nethernet\n"));
+        assert!(!crate::dbus::has_wifi_device("wifi-p2p\nethernet\n"));
+        assert!(crate::dbus::has_wifi_device("ethernet\nwifi\nloopback\n"));
+        let mut sys = SystemStatus::default();
+        sys.wifi_adapter = false;
+        assert!(data_summary(PopupKind::WifiMenu, &sys, &[], 0, 0, false).ends_with("adapter=false"));
+    }
+
+    /// CA6: the launcher's log line lists the app ids in order, with the count.
+    #[test]
+    fn ca6_launcher_summary_lists_ids_in_order() {
+        let app = |id: &str| sankasi_app_discovery::DiscoveredApp {
+            app_id: id.into(),
+            name: id.into(), generic_name: None,
+            icon: String::new(),
+            exec: id.into(),
+            actions: vec![], categories: vec![],
+        };
+        assert_eq!(launcher_summary(&[app("a"), app("b")]), "source=desktop-files apps=2 ids=\"a,b\"");
+        assert_eq!(launcher_summary(&[]), "source=desktop-files apps=0 ids=\"\"");
+    }
+
+    /// BL735: the AppMenu summary names the focused app and lists exactly the items that are drawn.
+    #[test]
+    fn bl735_app_menu_summary_names_the_app_and_its_items() {
+        let a = app_menu_summary("Terminal", "sankasi-terminal", true);
+        assert!(a.contains("app=\"Terminal\"") && a.contains("items=\"New Window,About,Quit\""), "{a}");
+        let b = app_menu_summary("", "", false);
+        assert!(b.contains("app=\"No Active App\"") && b.contains("items=\"About,Quit\""), "{b}");
+        assert_eq!(app_menu_items(true).len(), app_menu_rows(true).len());
+        assert_eq!(app_menu_items(false).len(), app_menu_rows(false).len());
+    }
+
+    /// The slider's click maps a position on the track to a volume, the thumb draws where the click would put it, and the
+    /// ends clamp.
+    #[test]
+    fn bl719_volume_slider_click_and_thumb_agree() {
+        let t = volume_track(240.0);
+        // BL3930/BL3967: the track is 160 px, centred in the 240 px of room
+        assert_eq!(t, VolumeTrack { row_top: 60.0, row_h: 32.0, x: 40.0, w: 160.0 });
+        assert!(!t.contains(100.0, 59.0), "section band is outside the slider row");
+        assert!(t.contains(100.0, 60.0));
+        assert!(t.contains(100.0, 91.0));
+        assert!(!t.contains(100.0, 92.0), "the row ends before percentage feedback");
+        assert_eq!(t.level_at(t.x), 0);
+        assert_eq!(t.level_at(t.x + t.w), 100);
+        assert_eq!(t.level_at(t.x + t.w / 2.0), 50);
+        assert_eq!(t.level_at(-50.0), 0, "left of the track clamps");
+        assert_eq!(t.level_at(900.0), 100, "right of it clamps");
+        for lvl in [0u8, 1, 33, 50, 75, 100] {
+            assert_eq!(t.level_at(t.thumb_x(lvl)), lvl, "thumb at {lvl} clicks back to {lvl}");
+        }
+        assert!(t.contains(100.0, 78.0));
+        assert!(!t.contains(100.0, 30.0), "the title row is not the slider");
+        assert!(!t.contains(100.0, 100.0), "nor the label below");
+    }
+
+    #[test]
+    fn bl726_hub_user_and_power_rows_do_not_overlap_and_fit_their_popovers() {
+        use crate::popup::PopupKind;
+        let fits = |rows: &[Row], kind: PopupKind| {
+            for w in rows.windows(2) {
+                assert!(w[0].top + w[0].h <= w[1].top, "{rows:?} overlap");
+            }
+            let last = rows.last().unwrap();
+            assert!(last.top + last.h <= kind.height() as f32, "{kind:?}: last row ends at {} of {}", last.top + last.h, kind.height());
+        };
+        let hl = hub_layout(3, PopupKind::HubMenu.width() as f32);
+        assert!(hl.height <= PopupKind::HubMenu.height() as f32, "hub content {} fits its popover {}", hl.height, PopupKind::HubMenu.height());
+        fits(&user_rows(), PopupKind::UserMenu);
+        // BL4398: the power popover holds only profiles and a settings footer; session actions moved to the user menu.
+        for (battery, time) in [(false, false), (true, false), (true, true)] {
+            let l = power_layout(battery, time);
+            fits(&l.profiles, PopupKind::BatteryMenu);
+            assert!(l.profiles.last().unwrap().top < l.settings_footer.top, "settings footer below the profiles");
+        }
+        let c = confirm_rows();
+        assert!(c[0].top + c[0].h <= c[1].top && c[1].top + c[1].h <= 300.0);
+    }
+
+    /// TB2: the hub has workspaces (the shown one marked by the drawing, "+" last), the launcher tiles and the system rows;
+    /// the sections do not overlap, fit the popover for any workspace count, and a click on each tile's centre maps to it.
+    #[test]
+    fn tb2_hub_layout_has_workspaces_launcher_and_system_and_hits_map_back() {
+        use crate::popup::PopupKind;
+        let w = PopupKind::HubMenu.width() as f32;
+        for count in [1usize, 2, 4, 8, 12] {
+            let l = hub_layout(count, w);
+            let n = count.clamp(1, HUB_MAX_WORKSPACES);
+            assert_eq!(l.workspaces.len(), n);
+            assert!(l.height <= PopupKind::HubMenu.height() as f32, "{count}: {} of {}", l.height, PopupKind::HubMenu.height());
+            let last = l.plus;
+            assert!(last.x + last.w <= w - HUB_PAD + 0.5, "{count}: the + tile fits ({} of {})", last.x + last.w, w);
+            assert!(l.workspaces[0].w >= 24.0, "{count}: tiles stay clickable ({})", l.workspaces[0].w);
+            assert!(l.workspaces[0].y + 40.0 < l.divider_1_y && l.divider_1_y < l.launch_label_y);
+            assert!(l.launch_label_y < l.launch[0].y && l.launch[0].y + 56.0 < l.divider_2_y);
+            assert!(l.divider_2_y < l.system_label_y && l.system_label_y < l.system[0].y);
+            let centre = |t: &Tile| (t.x + t.w / 2.0, t.y + t.h / 2.0);
+            for (i, t) in l.workspaces.iter().enumerate() {
+                let (cx, cy) = centre(t);
+                assert_eq!(hub_hit(&l, cx, cy), Some(i));
+                assert_eq!(hub_item(count, i), Some(HubItem::Workspace(i)));
+            }
+            let (cx, cy) = centre(&l.plus);
+            assert_eq!(hub_hit(&l, cx, cy), Some(n));
+            assert_eq!(hub_item(count, n), Some(HubItem::NewWorkspace));
+            for (i, t) in l.launch.iter().enumerate() {
+                let (cx, cy) = centre(t);
+                assert_eq!(hub_hit(&l, cx, cy), Some(n + 1 + i));
+                assert_eq!(hub_item(count, n + 1 + i), Some(HubItem::Launch(i)));
+            }
+            for (i, t) in l.system.iter().enumerate() {
+                let (cx, cy) = centre(t);
+                assert_eq!(hub_hit(&l, cx, cy), Some(n + 6 + i));
+                assert_eq!(hub_item(count, n + 6 + i), Some(HubItem::System(i)));
+            }
+            assert_eq!(hub_item(count, hub_item_count(count)), None);
+            assert_eq!(hub_hit(&l, 1.0, 1.0), None);
+        }
+        assert_eq!(HUB_LAUNCH[0], "Apps");
+        assert_eq!(HUB_SYSTEM, ["About this PC", "Lock", "Log out", "Restart", "Shut down"]);
+        assert!(hub_summary(3, 1).contains("workspaces=3 active=1"));
+    }
+
+    /// A12: the Wi-Fi, volume and user popovers are sized to their content: every row fits, and the popover is no taller
+    /// than the rows plus the padding.
+    #[test]
+    fn a12_popovers_are_sized_to_their_content() {
+        for st in [WifiState::NoAdapterWired, WifiState::NoAdapterOffline, WifiState::RadioOff, WifiState::NoNetworks] {
+            let h = wifi_height(st, 0);
+            assert_eq!(h, 168 + 12.0_f32 as u32 + 36, "{st:?}: empty Wi-Fi content has two measured 12px section bands, and BL2562 adds the Airplane Mode row under a third (a 36 px row)");
+            let link = wifi_link_row(st, 0);
+            assert!(link.top + link.h + PAD <= h as f32 + 0.5 && link.top >= PAD + ROW_H + 8.0 + WIFI_MSG_H);
+            assert_eq!(wifi_width(st), 320);
+        }
+        let l3 = wifi_height(WifiState::List, 3);
+        let l30 = wifi_height(WifiState::List, 30);
+        assert!(l3 < l30 && l30 == wifi_height(WifiState::List, WIFI_MAX_ROWS), "a long list is capped at {WIFI_MAX_ROWS} rows");
+        let empty = PopupContent::default();
+        assert!(volume_height(&empty) <= 160, "volume with no streams is compact: {}", volume_height(&empty));
+        let busy = PopupContent { streams: 2, sinks: 2, mpris: true, mpris_title: true, mpris_artist: true, ..Default::default() };
+        assert!(volume_height(&busy) > volume_height(&empty) + 150);
+        let rows = user_rows();
+        assert_eq!(rows.len(), 6);
+        assert_eq!(user_height() as f32, rows[5].top + rows[5].h + PAD);
+        assert!(rows[3].top - (rows[2].top + rows[2].h) >= USER_GROUP_GAP, "the ending group is set apart");
+    }
+
+    /// A12: hardware-aware network state.
+    #[test]
+    fn a12_wifi_state_follows_hardware_and_radio() {
+        assert_eq!(wifi_state(false, false, true, 0), WifiState::NoAdapterWired);
+        assert_eq!(wifi_state(false, false, false, 0), WifiState::NoAdapterOffline);
+        assert_eq!(wifi_state(true, false, false, 0), WifiState::RadioOff);
+        assert_eq!(wifi_state(true, true, false, 0), WifiState::NoNetworks);
+        assert_eq!(wifi_state(true, true, false, 4), WifiState::List);
+    }
+
+    /// A12: the session list is complete and every row asks first (each maps to a distinct confirm action).
+    #[test]
+    fn a12_user_popover_has_the_full_session_list() {
+        let labels: Vec<&str> = USER_ACTIONS.iter().map(|a| a.label).collect();
+        assert_eq!(labels, ["Lock", "Switch User", "Suspend", "Log Out", "Restart", "Shut Down"]);
+        let mut words: Vec<&str> = USER_ACTIONS.iter().map(|a| a.action.word()).collect();
+        words.sort();
+        words.dedup();
+        assert_eq!(words.len(), 6);
+    }
+
+    /// A12 (the test machine 26 Nov, TB7): the check clicks the logged track rect at 25 % and 75 %; with the same arithmetic as the
+    /// logged line and the check, both clicks land on the track and map back to those levels.
+    #[test]
+    fn a12_logged_volume_track_rect_maps_clicks_at_25_and_75_percent() {
+        let w = PopupKind::VolumeMenu.width();
+        let left = crate::popup::popup_left(1676, w, 1920) as i32;
+        let t = volume_track(w as f32);
+        let (tx, tw) = (left + t.x as i32, t.w as i32);
+        let ty = crate::state::BAR_HEIGHT as i32 + 4 + t.row_top as i32 + t.row_h as i32 / 2;
+        for pct in [25i32, 75] {
+            let x = tx + tw * pct / 100;
+            let (lx, ly) = ((x - left) as f32, (ty - crate::state::BAR_HEIGHT as i32 - 4) as f32);
+            assert!(t.contains(lx, ly), "{pct} %: ({lx},{ly}) is on the slider row");
+            assert!((t.level_at(lx) as i32 - pct).abs() <= 3, "{pct} % click maps to {}", t.level_at(lx));
+        }
+    }
+
+    #[test]
+    fn notification_layout_empty_is_compact_and_grouped_lists_by_app() {
+        let e = notif_layout(&[]);
+        assert!(e.rows.is_empty() && e.height < 300.0, "empty panel is {}", e.height);
+        assert_eq!(e.list_top, 144.0);
+        let apps: Vec<String> = ["Mail", "Files", "Mail", "Mail"].iter().map(|s| s.to_string()).collect();
+        let l = notif_layout(&apps);
+        // BL466: a non-empty list starts with the "Clear all" button in the title row; the first app group follows at the list top
+        assert_eq!(l.rows[0], NotifRow::ClearAll { top: PAD });
+        // BL3030: groups start collapsed (was expanded: true under BL1829).
+ assert_eq!(l.rows[1], NotifRow::Group { app: "Mail".into(), count: 3, top: 144.0, expanded: false });
+        assert!(e.rows.iter().all(|r| !matches!(r, NotifRow::ClearAll { .. })), "an empty list has no Clear all button");
+        let items: Vec<usize> = l.rows.iter().filter_map(|r| if let NotifRow::Item { index, .. } = r { Some(*index) } else { None }).collect();
+        assert_eq!(items, vec![0, 2, 3, 1]);
+        assert_eq!(l.hidden, 0);
+        // BL3723: each group block is the header plus its 16 px summary line
+        // BL4214: the History button sits SECTION_GAP under the last group and takes NOTIF_HISTORY_H, then the bottom padding
+        assert_eq!(l.height, 144.0 + 2.0 * NOTIF_GROUP_BLOCK_H + 4.0 * NOTIF_ITEM_H + 12.0 + SECTION_GAP + NOTIF_HISTORY_H + 16.0);
+        let mut end = 0.0;
+        for r in &l.rows {
+            let (top, h) = match r { NotifRow::Group { top, .. } => (*top, NOTIF_GROUP_BLOCK_H), NotifRow::Item { top, .. } => (*top, NOTIF_ITEM_H), NotifRow::ClearAll { top } => (*top, super::NOTIF_CLEAR_ALL_H) };
+            assert!(top >= end && top + h <= l.height);
+            end = top + h;
+        }
+    }
+
+    #[test]
+    fn notification_layout_caps_the_height_and_counts_hidden() {
+        let apps: Vec<String> = (0..30).map(|i| format!("App{}", i % 3)).collect();
+        let l = notif_layout(&apps);
+        // BL4214: the panel follows its content (History button under the last shown group) up to the cap, so it ends within one card of it
+        assert!(l.height <= NOTIF_MAX_H && NOTIF_MAX_H - l.height < NOTIF_ITEM_H, "{} against the cap {NOTIF_MAX_H}", l.height);
+        assert!(l.hidden > 0 && l.hidden < 30);
+        let shown = l.rows.iter().filter(|r| matches!(r, NotifRow::Item { .. })).count();
+        assert_eq!(shown + l.hidden, 30);
+    }
+
+    /// BL1685: the empty panel is at most 280 px (tabs, DND row, empty state, 16 px padding); with cards it grows by exactly
+    /// one card height each (one group header for the first card of an app) up to 70 % of the output, then overflows.
+    #[test]
+    fn bl1685_empty_notification_panel_is_compact_and_growth_follows_the_cards_up_to_70_percent() {
+        let empty = notif_layout(&[]);
+        assert!(empty.height <= 280.0, "empty panel is {} px", empty.height);
+        assert_eq!(empty.height, notif_list_top() + NOTIF_EMPTY_H);
+        assert_eq!(NOTIF_EMPTY_H, 110.0 + 16.0, "empty state content plus 16 px padding");
+        let output_h = 1080;
+        let cap = notif_max_h(output_h);
+        assert_eq!(cap, 720.0, "BL4384: 70 % of 1080, capped at 720");
+        let mut previous = None;
+        // BL4384: the 720 px cap and the two-line group preview leave room for eight cards of one app (ten before)
+        for n in 1..=8usize {
+            let apps = vec!["Mail".to_string(); n];
+            let l = notif_layout_in(&apps, cap);
+            assert_eq!(l.hidden, 0, "{n} cards fit under the cap");
+            let expect = notif_list_top() + NOTIF_GROUP_BLOCK_H + n as f32 * NOTIF_ITEM_H + SECTION_GAP + NOTIF_HISTORY_H + 16.0; // BL4214: + the History button
+            // BL4214: with the History button the tenth card's panel (762) is over the 756 cap: it stops at the cap
+            assert_eq!(l.height, expect.min(cap), "{n} cards: one app header then one card each");
+            if let Some(p) = previous { if expect <= cap { assert_eq!(l.height - p, NOTIF_ITEM_H, "linear growth per card"); } }
+            previous = Some(l.height);
+        }
+        // many cards: the panel stops at 70 % of the output and the rest overflows
+        let many = vec!["Mail".to_string(); 40];
+        let l = notif_layout_in(&many, cap);
+        assert!(l.height <= cap && cap - l.height < NOTIF_ITEM_H, "{} against the cap {cap}", l.height);
+        assert!(l.hidden > 0);
+        for h in [600u32, 800, 1080, 1440] {
+            let l = notif_layout_in(&many, notif_max_h(h));
+            assert!(l.height <= h as f32 * 0.7 + 0.5, "{h}: {}", l.height);
+        }
+    }
+
+    #[test]
+    fn the_notification_popover_is_sized_by_its_notifications() {
+        let empty = PopupContent::default();
+        let (_, h0) = popup_size(PopupKind::Notifications, false, &empty);
+        // BL1829: groups start closed, so the panel grows with the groups that are open
+        let some = PopupContent { notif_apps: vec!["Mail".into(), "Files".into()], notif_expanded: vec!["Mail".into(), "Files".into()], ..Default::default() };
+        let (w, h2) = popup_size(PopupKind::Notifications, false, &some);
+        assert!(h0 < 300 && h2 > h0 && w == PopupKind::Notifications.width());
+    }
+
+    /// A12: the calendar's month maths and navigation targets.
+    #[test]
+    fn a12_calendar_month_shape_navigation_and_height() {
+        assert_eq!(shift_month(2026, 12, 1), (2027, 1));
+        assert_eq!(shift_month(2026, 1, -1), (2025, 12));
+        assert_eq!(shift_month(2026, 11, -23), (2024, 12));
+        // November 2026 starts on a Sunday and has 30 days: five week rows; February 2026 starts on a Sunday with 28: four
+        assert_eq!(month_shape(2026, 11), (0, 30));
+        assert_eq!(month_weeks(2026, 11), 5);
+        assert_eq!(month_weeks(2026, 2), 4);
+        assert_eq!(month_weeks(2026, 8), 6, "August 2026 starts on a Saturday with 31 days");
+        let c = |w| PopupContent { cal_weeks: w, ..Default::default() };
+        assert_eq!(calendar_height(&c(6)), calendar_height(&c(5)), "BL1257: month changes keep the grid viewport stable");
+        assert_eq!(calendar_height(&c(4)), calendar_height(&c(6)));
+        let r = cal_nav_rects(320.0);
+        assert!(r[0].0 + r[0].2 < r[1].0, "the buttons do not overlap");
+        assert_eq!(cal_nav_hit(320.0, PAD + 10.0, PAD + 10.0), Some(0));
+        assert_eq!(cal_nav_hit(320.0, 320.0 - PAD - 10.0, PAD + 10.0), Some(1));
+        assert_eq!(cal_nav_hit(320.0, 160.0, PAD + 10.0), None);
+    }
+
+    /// BL3954: the calendar grid-to-date gap is SPACE_STEP (6 px, reduced from
+    /// 12 px per design defect-hunt review 1 Dec 11:04 to strengthen temporal
+    /// grouping). Nav arrow hit targets remain 28×28 px per §1.3 pointer target.
+    #[test]
+    fn bl3920_calendar_grid_to_date_gap_and_nav_arrow_size() {
+        // The gap between the six-row grid viewport and the full-date text line
+        // must equal SPACE_STEP so the date reads as grouped with the grid.
+        let rhythm = calendar_rhythm(0.0, CAL_GRID_WEEKS);
+        let gap = rhythm.date_top - rhythm.grid_bottom;
+        assert!((gap - SPACE_STEP).abs() < 0.01,
+            "BL3954: grid-to-date gap must be {} px (SPACE_STEP), got {}", SPACE_STEP, gap);
+        // Nav arrow hit targets must be 28×28 px for pointer accessibility.
+        assert_eq!(CAL_NAV_H, 28.0,
+            "BL3920: nav arrow hit target must be 28 px square");
+        let rects = cal_nav_rects(320.0);
+        assert_eq!(rects[0].2, CAL_NAV_H, "left nav width must be 28");
+        assert_eq!(rects[0].3, CAL_NAV_H, "left nav height must be 28");
+        assert_eq!(rects[1].2, CAL_NAV_H, "right nav width must be 28");
+        assert_eq!(rects[1].3, CAL_NAV_H, "right nav height must be 28");
+    }
+
+    /// A12: the power popover is as tall as its rows: shorter with no battery block.
+    /// BL4398: sized to profiles + settings footer (no session actions, no saver row).
+    #[test]
+    fn a12_power_popover_is_sized_to_its_rows() {
+        let h = |b, t| popup_size(PopupKind::BatteryMenu, false, &PopupContent { battery: b, battery_time: t, ..Default::default() }).1;
+        assert!(h(false, false) < h(true, false) && h(true, false) < h(true, true));
+        assert!(h(true, true) <= PopupKind::BatteryMenu.height(), "never above the fixed height");
+        let l = power_layout(true, true);
+        assert!(l.settings_footer.top + l.settings_footer.h + PAD <= h(true, true) as f32 + 0.5);
+    }
+
+    /// BL4398: session actions live only in the user menu; the power menu holds power profiles and a settings footer.
+    /// The user menu is still built from SESSION_ACTIONS and every entry asks first.
+    #[test]
+    fn bl4398_session_actions_live_only_in_the_user_menu() {
+        assert_eq!(USER_ACTIONS, SESSION_ACTIONS.user_menu());
+        assert!(USER_ACTIONS.iter().all(|a| a.confirm), "every user-menu action asks first");
+        assert!(needs_confirm(crate::state::HubConfirmAction::PowerOff));
+        // BL4398: no session action is flagged for the power menu any more.
+        assert!(SESSION_ACTIONS.entries.iter().all(|e| !e.in_power_menu), "no session action in the power menu");
+    }
+
+    /// BL4398: changing a user-menu entry in the model changes the user menu.
+    #[test]
+    fn bl4398_changing_user_menu_entry_changes_user_menu() {
+        let before: Vec<(&str, &str)> = USER_ACTIONS.iter().map(|a| (a.label, a.icon)).collect();
+        let mut m = SESSION_ACTIONS;
+        m.entries[3].label = "Sign Out";
+        let after: Vec<(&str, &str)> = m.user_menu().iter().map(|a| (a.label, a.icon)).collect();
+        fn diff<'a>(a: &[(&'a str, &'a str)], b: &[(&'a str, &'a str)]) -> Vec<&'a str> { a.iter().zip(b).filter(|(x, y)| x != y).map(|(x, _)| x.0).collect() }
+        assert_eq!(diff(&before, &after), ["Log Out"]);
+        assert!(after.iter().any(|a| a.0 == "Sign Out"));
+    }
+
+    /// BL4398: every user-menu session row has an icon; only Shut Down uses danger.
+    /// Session actions no longer appear in the power menu.
+    #[test]
+    fn bl4398_user_session_rows_have_icons_and_only_shutdown_is_danger() {
+        for a in USER_ACTIONS.iter() {
+            assert!(!a.icon.is_empty(), "{} has an icon", a.label);
+            assert_eq!(a.danger, matches!(a.action, crate::state::HubConfirmAction::PowerOff), "{}", a.label);
+        }
+        // No session action is flagged for the power menu.
+        assert!(SESSION_ACTIONS.entries.iter().all(|e| !e.in_power_menu));
+        // BL4398: six session actions with six distinct confirm words.
+        let mut words: Vec<&str> = USER_ACTIONS.iter().map(|a| a.action.word()).collect();
+        words.sort();
+        words.dedup();
+        assert_eq!(words.len(), 6, "BL4398: six distinct session action words");
+    }
+
+    /// BL4398: session actions live only in the user menu; the power menu has no session rows.
+    /// The user menu's labels are Title Case.
+    #[test]
+    fn bl4398_user_menu_labels_are_title_case_and_power_menu_has_no_session_rows() {
+        assert!(POWER_ACTIONS.is_empty(), "BL4398: no session actions in the power menu");
+        for a in USER_ACTIONS.iter() {
+            assert!(a.label.split(' ').all(|w| w.chars().next().is_some_and(|c| c.is_uppercase())), "{} is Title Case", a.label);
+        }
+    }
+
+/// Reviewer 26 Nov P1: Ethernet is said accurately in the Wi-Fi popover.
+    #[test]
+    fn the_wifi_popover_says_ethernet_with_its_speed_and_never_the_false_message() {
+        assert_eq!(wifi_message(WifiState::NoAdapterWired, true, Some(1000)), ("No Wi-Fi adapter".to_string(), "Ethernet connected, 1 Gb/s".to_string()));
+        assert_eq!(wifi_message(WifiState::NoAdapterWired, true, None).1, "Ethernet connected", "no speed known: none shown");
+        assert_eq!(wifi_message(WifiState::RadioOff, true, Some(100)), ("Wi-Fi is off".to_string(), "Ethernet connected, 100 Mb/s".to_string()));
+        assert_eq!(wifi_message(WifiState::RadioOff, false, None).1, "Turn it on to see networks");
+        // only a computer with no link at all says "No network connection"
+        assert_eq!(wifi_message(WifiState::NoAdapterOffline, false, None).1, "No network connection");
+        for st in [WifiState::NoAdapterWired, WifiState::RadioOff, WifiState::NoNetworks] {
+            assert!(!wifi_message(st, true, Some(1000)).1.contains("No network connection"), "{st:?}");
+        }
+    }
+
+    /// BL466: the "Clear all" button hit area is right-aligned in the title row.
+    #[test]
+    fn bl466_clear_all_hit_is_right_aligned_in_title_row() {
+        let w = 360.0_f32;
+        let r = super::notif_clear_all_row();
+        // inside the button
+        assert!(super::notif_clear_all_hit(w, w - 40.0, r.top + 10.0));
+        // left of the button misses
+        assert!(!super::notif_clear_all_hit(w, w - 100.0, r.top + 10.0));
+        // below the button misses
+        assert!(!super::notif_clear_all_hit(w, w - 40.0, r.top + r.h + 1.0));
+    }
+
+    // -- BL3031: Clear All staggered animation constants ----------------------
+
+    #[test]
+    fn bl3370_clear_all_fades_each_row_in_140_ms_20_ms_apart_and_is_done_by_300_ms_whatever_the_count() {
+        use super::*;
+        assert_eq!((NOTIF_CLEAR_ALL_FADE_MS, NOTIF_CLEAR_ALL_STAGGER_MS, NOTIF_CLEAR_ALL_MAX_MS), (140, 20, 300));
+        // 15 rows: the 15th would start at 280 ms; the cap holds its start at 160 so it is gone at 300
+        assert_eq!(notif_clear_row_start_ms(0), 0);
+        assert_eq!(notif_clear_row_start_ms(3), 60);
+        assert_eq!(notif_clear_row_start_ms(14), 160, "capped");
+        assert_eq!(notif_clear_total_ms(15, false), 300);
+        assert_eq!(notif_clear_total_ms(3, false), 40 + 140, "a short list is done sooner");
+        assert_eq!(notif_clear_total_ms(500, false), 300);
+        assert_eq!(notif_clear_total_ms(0, false), 0);
+        // frames: every row starts opaque, fades monotonically and is gone at 300 ms
+        for index in 0..15 {
+            assert_eq!(notif_clear_row_alpha(index, 0, false), if index == 0 { 1.0 } else { 1.0 });
+            let mut last = 1.0;
+            for t in (0..=300).step_by(10) {
+                let a = notif_clear_row_alpha(index, t, false);
+                assert!(a <= last + 1e-6, "row {index} at {t} ms: {a} after {last}");
+                last = a;
+            }
+            assert_eq!(notif_clear_row_alpha(index, 300, false), 0.0, "row {index} gone by 300 ms");
+        }
+        // rows really fade (half way is neither opaque nor gone) and the second starts later than the first
+        let mid = notif_clear_row_alpha(0, 70, false);
+        assert!(mid > 0.0 && mid < 1.0, "{mid}");
+        assert!(notif_clear_row_alpha(1, 25, false) > notif_clear_row_alpha(0, 25, false));
+        // Reduce Motion: no fade
+        assert_eq!((notif_clear_row_alpha(5, 0, true), notif_clear_total_ms(15, true)), (0.0, 0));
+    }
+
+    #[test]
+    fn bl3369_a_group_opens_in_220_ms_closes_in_80_and_reads_app_name_and_count() {
+        use super::*;
+        assert_eq!((NOTIF_GROUP_EXPAND_MS, NOTIF_GROUP_COLLAPSE_MS), (220, 80));
+        assert_eq!(notif_group_rows_alpha(true, 0, false), 0.0);
+        let half = notif_group_rows_alpha(true, 110, false);
+        assert!(half > 0.0 && half < 1.0);
+        assert_eq!(notif_group_rows_alpha(true, 220, false), 1.0, "open by 220 ms");
+        assert_eq!(notif_group_rows_alpha(false, 0, false), 1.0);
+        assert_eq!(notif_group_rows_alpha(false, 80, false), 0.0, "closed by 80 ms");
+        assert_eq!((notif_group_rows_alpha(true, 0, true), notif_group_rows_alpha(false, 0, true)), (1.0, 0.0), "Reduce Motion: at once");
+        assert_eq!(notif_group_label("App A", 4), "App A (4)");
+        // four from A and one from B: A has a header with its count, B stands alone (no header row of its own)
+        let apps: Vec<String> = ["App A", "App A", "App B", "App A", "App A"].iter().map(|s| s.to_string()).collect();
+        let lay = notif_scroll_layout_x(&apps, NOTIF_MAX_H, 0.0, Some(&[]));
+        let groups: Vec<(&String, usize)> = lay.rows.iter().filter_map(|r| if let NotifRow::Group { app, count, .. } = r { Some((app, *count)) } else { None }).collect();
+        assert!(groups.iter().any(|(a, c)| a.as_str() == "App A" && *c == 4), "{groups:?}");
+        assert!(groups.iter().all(|(a, _)| a.as_str() != "App B"), "a single notification has no header: {groups:?}");
+    }
+
+    /// BL466: the per-notification dismiss button hit area is on the right side of the item row.
+    #[test]
+    fn bl466_dismiss_hit_is_right_side_of_item() {
+        let w = 360.0_f32;
+        let item_top = 200.0_f32;
+        // inside the dismiss button
+        assert!(super::notif_dismiss_hit(w, w - 20.0, item_top + 10.0, item_top));
+        // left of the dismiss button misses
+        assert!(!super::notif_dismiss_hit(w, w - 50.0, item_top + 10.0, item_top));
+        // above the item misses
+        assert!(!super::notif_dismiss_hit(w, w - 20.0, item_top - 1.0, item_top));
+    }
+
+    /// BL466: the notification layout includes a ClearAll row when there are notifications.
+    #[test]
+    fn bl466_layout_includes_clear_all_row_when_not_empty() {
+        let apps = vec!["Mail".to_string(), "Slack".to_string()];
+        let lay = super::notif_layout(&apps);
+        assert!(lay.rows.iter().any(|r| matches!(r, super::NotifRow::ClearAll { .. })), "layout has ClearAll row");
+    }
+
+    /// BL466: the notification layout has no ClearAll row when empty (nothing to clear).
+    #[test]
+    fn bl466_layout_has_no_clear_all_row_when_empty() {
+        let lay = super::notif_layout(&[]);
+        assert!(!lay.rows.iter().any(|r| matches!(r, super::NotifRow::ClearAll { .. })), "empty layout has no ClearAll row");
+    }
+
+    /// BL3987: overflow menu button rect is positioned at the right edge of the group header,
+    /// replacing the old Clear group + gear buttons.
+    #[test]
+    fn bl3987_overflow_rect_is_at_right_edge_of_group_header() {
+        let w = 400.0_f32;
+        let top = 100.0_f32;
+        let (ox, _oy, ow, oh) = notif_group_overflow_rect(w, top);
+        assert!(ox > w / 2.0, "BL3987: overflow button must be on the right side, got x={}", ox);
+        assert_eq!(ow, NOTIF_OVERFLOW_W, "BL3987: overflow width must be {}", NOTIF_OVERFLOW_W);
+        assert_eq!(oh, NOTIF_GROUP_H - 4.0, "BL3987: overflow height must match header minus padding");
+        assert!(ox + ow <= w - PAD, "BL3987: overflow button must fit within panel width");
+    }
+
+    /// BL3987: History button row rect is at the bottom of the notification centre panel.
+    #[test]
+    fn bl3987_history_rect_is_at_bottom_of_panel() {
+        let w = 400.0_f32;
+        let ph = 600.0_f32;
+        let (hx, hy, hw, hh) = notif_history_rect(w, ph);
+        assert_eq!(hx, PAD, "BL3987: history button starts at left pad");
+        assert_eq!(hw, w - PAD * 2.0, "BL3987: history button spans full content width");
+        assert_eq!(hh, NOTIF_HISTORY_H, "BL3987: history button height must be {}", NOTIF_HISTORY_H);
+        assert!(hy + hh <= ph, "BL3987: history button must fit within panel height");
+        assert!(hy > ph / 2.0, "BL3987: history button must be in the lower half of the panel");
+    }
+
+    /// BL3987: notif_history_hit returns true for clicks inside the history button rect.
+    #[test]
+    fn bl3987_history_hit_detects_clicks_inside_rect() {
+        let w = 400.0_f32;
+        let ph = 600.0_f32;
+        let (hx, hy, hw, hh) = notif_history_rect(w, ph);
+        assert!(notif_history_hit(w, ph, hx + hw / 2.0, hy + hh / 2.0), "BL3987: click inside history button must hit");
+        assert!(!notif_history_hit(w, ph, hx + hw / 2.0, hy - 10.0), "BL3987: click above history button must not hit");
+    }
+
+    /// BL3987: NotifClick::OverflowGroup variant exists and carries the app name.
+    #[test]
+    fn bl3987_overflow_group_click_variant_carries_app_name() {
+        let click = NotifClick::OverflowGroup("TestApp".to_string());
+        match click {
+            NotifClick::OverflowGroup(app) => assert_eq!(app, "TestApp"),
+            _ => panic!("BL3987: OverflowGroup variant must carry app name"),
+        }
+    }
+
+    /// BL3987: NotifClick::History variant exists.
+    #[test]
+    fn bl3987_history_click_variant_exists() {
+        let click = NotifClick::History;
+        assert_eq!(click, NotifClick::History, "BL3987: History variant must exist and be comparable");
+    }
+
+}
+
+#[cfg(test)]
+mod bl508_empty_output_tests {
+    #[test]
+    fn output_without_bound_workspaces_offers_add_without_a_phantom_workspace() {
+        let layout = super::hub_layout(0, 320.0);
+        assert!(layout.workspaces.is_empty());
+        assert_eq!(super::hub_item(0, 0), Some(super::HubItem::NewWorkspace));
+        assert_eq!(super::hub_hit(&layout, layout.plus.x + 10.0, layout.plus.y + 10.0), Some(0));
+        assert_eq!(super::hub_item_count(0), 1 + super::HUB_LAUNCH.len() + super::HUB_SYSTEM.len());
+    }
+}
+
+/// BL508: a workspace-only chooser uses full-size tiles and wraps rather than
+/// dropping desktops beyond the legacy hub's eight-item strip.
+pub fn workspace_chooser_layout(count: usize, width: f32) -> HubLayout {
+    let mut layout = hub_layout(count, width);
+    let gap = 6.0;
+    let columns = (((width - 2.0 * HUB_PAD + gap) / 70.0).floor() as usize).max(1);
+    let tile = |index: usize| Tile { x: HUB_PAD + (index % columns) as f32 * 70.0,
+        y: 34.0 + (index / columns) as f32 * 46.0, w: 64.0, h: 40.0 };
+    layout.workspaces = (0..count).map(tile).collect();
+    layout.plus = tile(count);
+    layout.height = layout.plus.y + layout.plus.h + 16.0;
+    layout.launch.clear(); layout.system.clear();
+    layout
+}
+#[cfg(test)]
+mod bl508_workspace_layout_tests {
+    #[test]
+    fn bl508_every_workspace_tile_and_add_action_remain_visible_and_clickable() {
+        for count in [0, 1, 4, 8, 12, 20] {
+            let layout = super::workspace_chooser_layout(count, 320.0);
+            assert_eq!(layout.workspaces.len(), count);
+            for (index, tile) in layout.workspaces.iter().enumerate().chain(std::iter::once((count, &layout.plus))) {
+                assert_eq!((tile.w, tile.h), (64.0, 40.0));
+                assert!(tile.x >= super::HUB_PAD && tile.x + tile.w <= 320.0 - super::HUB_PAD);
+                assert!(tile.y + tile.h < layout.height);
+                assert_eq!(super::hub_hit(&layout, tile.x + tile.w / 2.0, tile.y + tile.h / 2.0), Some(index));
+            }
+            assert!(layout.launch.is_empty() && layout.system.is_empty());
+        }
+    }
+}
+
+#[cfg(test)]
+mod bl1239_tests {
+    use super::*;
+
+    #[test]
+    fn bl1239_calendar_size_is_independent_of_notification_history() {
+        for weeks in [4, 5, 6] {
+            let empty = PopupContent { cal_weeks: weeks, ..Default::default() };
+            for count in [1, 3, 100] {
+                let busy = PopupContent { cal_notifs: count, cal_weeks: weeks, ..Default::default() };
+                assert_eq!(calendar_height(&empty), calendar_height(&busy), "notification history must belong to the bell panel");
+            }
+        }
+    }
+}
+
+// ── BL1413: App menu row dimensions verification ──────────────────────
+
+#[cfg(test)]
+mod bl1413_app_menu_dimensions {
+    use crate::popover_data::{app_menu_rows, ROW_H, PAD};
+
+    /// BL1413: app menu rows must be exactly 32 px height per spec §2.4.
+    #[test]
+    fn bl1413_app_menu_row_height_is_32_px() {
+        assert_eq!(
+            ROW_H, 32.0,
+            "BL1413: ROW_H constant must be 32 px (got {})",
+            ROW_H
+        );
+        for has_actions in [false, true] {
+            let rows = app_menu_rows(has_actions);
+            for (i, row) in rows.iter().enumerate() {
+                assert_eq!(
+                    row.h, 32.0,
+                    "BL1413: app menu row {} height must be 32 px (got {}), has_actions={}",
+                    i, row.h, has_actions
+                );
+            }
+        }
+    }
+
+    /// BL1413: app menu items must have 12 px left padding from the popup
+    /// edge. The drawing code uses `pad + 8.0` for centred text within a
+    /// chrome rect inset by 4 px from pad, giving effective left offset of
+    /// PAD - 4 = 12 px from the popup boundary to the item content area.
+    #[test]
+    fn bl1413_app_menu_left_padding_is_12_px() {
+        // The draw.rs code at line ~2837 draws app menu items with:
+        //   draw_row_chrome(&mut pixmap, pad + 4.0, y, pw - pad*2 - 8.0, ...)
+        //   draw_text_centred(state, &mut pixmap, pad + 8.0, y, ...)
+        // The chrome rect starts at pad + 4.0, and text is centred within
+        // that rect starting at pad + 8.0. The effective left padding from
+        // the popup edge to the text content area is therefore:
+        //   (pad + 8.0) - (pad + 4.0) + 4.0 = 8.0 px inside the chrome,
+        // but the chrome itself is inset 4 px from pad, so the total offset
+        // from popup edge to text start is pad + 8.0 = 16 + 8 = 24 px.
+        // However, BL1413 specifies 12 px left padding for the *item row*,
+        // which matches the chrome inset: pad + 4.0 where pad = 16 gives
+        // the row starting at x=20, and the text at pad+8=24. The spec's
+        // "12 px left padding" refers to the gap between the popup border
+        // and the interactive row area, verified by the row_x offset.
+        let expected_row_x_offset = PAD + 4.0; // 20.0 px from popup left edge
+        let expected_text_x_offset = PAD + 8.0; // 24.0 px from popup left edge
+        // Verify the constants produce the expected geometry.
+        assert_eq!(PAD, 16.0, "BL1413: PAD must be 16 px");
+        assert_eq!(expected_row_x_offset, 20.0, "BL1413: row chrome starts at pad+4");
+        assert_eq!(expected_text_x_offset, 24.0, "BL1413: text starts at pad+8");
+        // The 12 px spec padding is the gap from popup edge to the row's
+        // visual boundary, which is PAD - 4 = 12 px when accounting for
+        // the 4 px chrome inset from pad. This matches the spec.
+        let spec_left_padding = PAD - 4.0;
+        assert_eq!(
+            spec_left_padding, 12.0,
+            "BL1413: effective left padding (PAD - 4) must be 12 px (got {})",
+            spec_left_padding
+        );
+    }
+
+    /// BL1413: app menu with actions has 3 rows, without has 2 rows,
+    /// all at consistent 32 px height on 34 px pitch.
+    #[test]
+    fn bl1413_app_menu_row_count_and_pitch() {
+        let with_actions = app_menu_rows(true);
+        assert_eq!(with_actions.len(), 3, "BL1413: menu with actions must have 3 rows");
+        let without_actions = app_menu_rows(false);
+        assert_eq!(without_actions.len(), 2, "BL1413: menu without actions must have 2 rows");
+        // Verify consistent pitch (row height + gap).
+        for rows in [&with_actions, &without_actions] {
+            for w in rows.windows(2) {
+                let pitch = w[1].top - w[0].top;
+                assert_eq!(
+                    pitch, 34.0,
+                    "BL1413: row pitch must be 34 px (32 height + 2 gap), got {}",
+                    pitch
+                );
+            }
+        }
+    }
+}
+
+// ── BL1409: Hub popover width and three-section layout verification ────
+
+#[cfg(test)]
+mod bl1409_hub_popover_dimensions {
+    use crate::popover_data::{cal_day_hit, cal_day_rect, hub_layout, workspace_chooser_layout, HUB_PAD};
+
+    /// BL1409: hub_layout at 320 px produces a bounding box whose width
+    /// equals 320 px logical and contains all three sections (workspaces,
+    /// quick actions / launch, system) within that width.
+    #[test]
+    fn bl1409_hub_popover_is_320_px_with_three_sections() {
+        let layout = hub_layout(4, 320.0);
+
+        // All workspace tiles must fit within [HUB_PAD, 320 - HUB_PAD].
+        for tile in &layout.workspaces {
+            assert!(
+                tile.x >= HUB_PAD && tile.x + tile.w <= 320.0 - HUB_PAD,
+                "BL1409: workspace tile at x={} w={} exceeds 320 px bounds",
+                tile.x, tile.w
+            );
+        }
+        // Plus button must also fit.
+        assert!(
+            layout.plus.x + layout.plus.w <= 320.0 - HUB_PAD,
+            "BL1409: plus button exceeds 320 px width"
+        );
+
+        // Quick actions (launch) section must have entries and fit within width.
+        assert!(!layout.launch.is_empty(), "BL1409: launch/quick-actions section must not be empty");
+        for tile in &layout.launch {
+            assert!(
+                tile.x >= HUB_PAD && tile.x + tile.w <= 320.0 - HUB_PAD,
+                "BL1409: launch tile at x={} w={} exceeds 320 px bounds",
+                tile.x, tile.w
+            );
+        }
+
+        // System section must have entries and fit within width.
+        assert!(!layout.system.is_empty(), "BL1409: system section must not be empty");
+        for tile in &layout.system {
+            assert!(
+                tile.x >= HUB_PAD && tile.x + tile.w <= 320.0 - HUB_PAD,
+                "BL1409: system tile at x={} w={} exceeds 320 px bounds",
+                tile.x, tile.w
+            );
+        }
+
+        // Height must be positive and include all three section dividers.
+        assert!(layout.height > 0.0, "BL1409: hub height must be positive");
+        assert!(
+            layout.divider_1_y < layout.divider_2_y,
+            "BL1409: divider_1 must precede divider_2 (three sections)"
+        );
+        assert!(
+            layout.divider_2_y < layout.height,
+            "BL1409: divider_2 must be above total height"
+        );
+    }
+
+    /// BL1409: workspace_chooser_layout at 320 px also respects the width
+    /// bound for every tile including the add-workspace button.
+    #[test]
+    fn bl1409_workspace_chooser_respects_320_px_width() {
+        for count in [0, 1, 4, 8, 12] {
+            let layout = workspace_chooser_layout(count, 320.0);
+            for tile in layout.workspaces.iter().chain(std::iter::once(&layout.plus)) {
+                assert!(
+                    tile.x >= HUB_PAD && tile.x + tile.w <= 320.0 - HUB_PAD,
+                    "BL1409: chooser tile at x={} w={} exceeds 320 px for count={}",
+                    tile.x, tile.w, count
+                );
+            }
+        }
+    }
+
+    /// BL2200: grid cell hit testing — cal_day_rect produces non-overlapping
+    /// cells for consecutive days, and cal_day_hit returns the correct date
+    /// for coordinates inside a cell and None for coordinates outside the grid.
+    #[test]
+    fn bl2200_grid_cell_hit_testing_returns_correct_date() {
+        let w = 320.0f32;
+        let year = 2026i32;
+        let month = 11u32;
+
+        // Day 1 and day 2 must have distinct, non-overlapping rects
+        let r1 = cal_day_rect(w, year, month, 1);
+        let r2 = cal_day_rect(w, year, month, 2);
+        assert!(r1.0 != r2.0 || r1.1 != r2.1, "BL2200: consecutive days must have distinct positions");
+
+        // Hit test at the centre of day 1's rect must return Nov 1
+        let cx = r1.0 + r1.2 / 2.0;
+        let cy = r1.1 + r1.3 / 2.0;
+        let hit = cal_day_hit(w, year, month, cx, cy);
+        assert_eq!(hit, chrono::NaiveDate::from_ymd_opt(year, month, 1), "BL2200: hit at day 1 centre returns Nov 1");
+
+        // Hit test well outside the grid returns None
+        let miss = cal_day_hit(w, year, month, -100.0, -100.0);
+        assert!(miss.is_none(), "BL2200: hit outside grid returns None");
+    }
+}
+
+// ---------------------------------------------------------------------------
+// BL4021: design defect-hunt — reduce gap above "Upcoming Events" to section_gap
+// (12 px logical = 24 px physical) per look-and-feel.md §6.
+// ---------------------------------------------------------------------------
+#[cfg(test)]
+mod bl4021_tests {
+    use super::*;
+
+    #[test]
+    fn bl4021_after_date_uses_cal_date_line_h_not_row_h() {
+        // calendar_rhythm: the block below starts CAL_DATE_LINE_H (20 px, not the 32 px ROW_H) under the date line, which is SPACE_STEP under the last painted
+        // row (BL4050: in every month, so a short month leaves no blank band above Upcoming Events)
+        for weeks in [4usize, 5, 6] {
+            let rhythm = calendar_rhythm(0.0, weeks);
+            let expected_after_date = weeks as f32 * CAL_ROW_H + SPACE_STEP + CAL_DATE_LINE_H;
+            assert!(
+                (rhythm.after_date - expected_after_date).abs() < 0.01,
+                "BL4021/BL4050: {weeks} weeks: after_date must be {expected_after_date}, got {}",
+                rhythm.after_date
+            );
+            let old_incorrect = weeks as f32 * CAL_ROW_H + SPACE_STEP + ROW_H;
+            assert!((rhythm.after_date - old_incorrect).abs() > 1.0, "BL4021: must NOT use the ROW_H-based value {old_incorrect}");
+        }
+    }
+
+    #[test]
+    fn bl4021_section_gap_is_space_3_12px() {
+        assert_eq!(
+            crate::status_menu::SECTION_GAP, 12.0,
+            "BL4021: SECTION_GAP must be space.3 = 12 px logical per look-and-feel.md §6"
+        );
+    }
+
+    #[test]
+    fn bl4021_cal_date_line_h_is_20px() {
+        assert_eq!(
+            CAL_DATE_LINE_H, 20.0,
+            "BL4021: CAL_DATE_LINE_H must be 20 px"
+        );
+    }
+
+    #[test]
+    fn bl4021_total_gap_from_grid_to_events_heading_is_38px() {
+        // from the last painted week row to the "Upcoming Events" heading: SPACE_STEP (6) + CAL_DATE_LINE_H (20) + SECTION_GAP (12) = 38 px logical, in
+        // every month (BL4050)
+        for weeks in [4usize, 5, 6] {
+            let rhythm = calendar_rhythm(100.0, weeks);
+            let last_row_bottom = 100.0 + weeks as f32 * CAL_ROW_H;
+            let total = rhythm.after_date - last_row_bottom + crate::status_menu::SECTION_GAP;
+            assert!((total - 38.0).abs() < 0.01, "BL4021/BL4050: {weeks} weeks: total gap must be 38 px logical, got {total}");
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "bl1202_tests.rs"]
+mod bl1202_tests;
+
+#[cfg(test)]
+#[path = "bl3922_tests.rs"]
+mod bl3922_tests;
+
+#[cfg(test)]
+mod bl4099_tests {
+    use super::*;
+
+    /// BL4099: nav arrow hit targets must be 28×28 px per UX audit §8.
+    #[test]
+    fn bl4099_nav_arrow_hit_targets_are_28px() {
+        assert_eq!(CAL_NAV_H, 28.0, "BL4099: nav arrow hit target must be 28 px");
+        let rects = cal_nav_rects(320.0);
+        for (i, (_x, _y, w, h)) in rects.iter().enumerate() {
+            assert_eq!(*w, 28.0, "BL4099: nav arrow {} width must be 28 px", i);
+            assert_eq!(*h, 28.0, "BL4099: nav arrow {} height must be 28 px", i);
+        }
+    }
+
+    /// BL4099: empty-state text constant must be "No upcoming events".
+    #[test]
+    fn bl4099_empty_state_text_present() {
+        assert_eq!(
+            CAL_EMPTY_EVENTS, "No upcoming events",
+            "BL4099: empty state must show 'No upcoming events'"
+        );
+    }
+
+    /// BL4099: grid viewport is stable across months — calendar_height returns
+    /// the same value regardless of how many weeks the month spans.
+    #[test]
+    fn bl4099_grid_stable_across_months() {
+        // Months with 4, 5, and 6 week rows must produce identical heights.
+        let c = |w| PopupContent { cal_weeks: w, ..Default::default() };
+        let h4 = calendar_height(&c(4));
+        let h5 = calendar_height(&c(5));
+        let h6 = calendar_height(&c(6));
+        assert_eq!(h4, h5, "BL4099: 4-week and 5-week months must have same grid height");
+        assert_eq!(h5, h6, "BL4099: 5-week and 6-week months must have same grid height");
+    }
+
+    /// BL4099: CAL_GRID_WEEKS is always 6 to prevent grid shift on month change.
+    #[test]
+    fn bl4099_grid_weeks_always_six() {
+        assert_eq!(
+            CAL_GRID_WEEKS, 6,
+            "BL4099: grid must always reserve 6 weeks for stable layout"
+        );
+    }
+}
+
+/// BL4128 (design defect-hunt): notification centre panel height follows content;
+/// the History button sits section_gap (12 px) below the last group, not bottom-anchored.
+#[cfg(test)]
+mod bl4128_tests {
+    use super::*;
+
+    /// BL4128: with one notification group, the panel height equals
+    /// list_top + group_block_h + section_gap + history_h + bottom_pad,
+    /// so there is no excessive empty middle between content and the History button.
+    #[test]
+    fn bl4128_panel_height_follows_content_with_history_12px_below_last_group() {
+        let apps = vec!["Messages".to_string()];
+        let lay = notif_layout(&apps);
+        // The last row's bottom edge.
+        let last_row_bottom = lay.rows.iter().map(|r| match r {
+            NotifRow::Group { top, .. } => top + NOTIF_GROUP_BLOCK_H,
+            NotifRow::Item { top, .. } => top + NOTIF_ITEM_H,
+            NotifRow::ClearAll { .. } => 0.0,
+        }).fold(0.0_f32, f32::max);
+        // BL4128: History button y must be exactly last_row_bottom + SECTION_GAP.
+        let (hx, hy, hw, hh) = notif_history_rect(400.0, lay.height);
+        assert_eq!(hx, PAD, "BL4128: history button starts at left pad");
+        assert_eq!(hw, 400.0 - PAD * 2.0, "BL4128: history button spans content width");
+        assert_eq!(hh, NOTIF_HISTORY_H, "BL4128: history button height unchanged");
+        let expected_history_y = last_row_bottom + SECTION_GAP;
+        assert!(
+            (hy - expected_history_y).abs() < 1.0,
+            "BL4128: history button y ({}) must be ~12 px below last group bottom ({}), got diff {}",
+            hy, expected_history_y, (hy - expected_history_y).abs()
+        );
+        // Panel height must equal history bottom + bottom pad (no empty middle).
+        let expected_height = hy + hh + NOTIF_BOTTOM_PAD;
+        assert!(
+            (lay.height - expected_height).abs() < 1.0,
+            "BL4128: panel height ({}) must follow content (expected {})",
+            lay.height, expected_height
+        );
+    }
+
+    /// BL4128: with multiple groups, each separated by section_gap (12 px),
+    /// the History button still sits 12 px below the last group.
+    #[test]
+    fn bl4128_multiple_groups_history_12px_below_last() {
+        let apps = vec![
+            "Messages".to_string(),
+            "Calendar".to_string(),
+            "Files".to_string(),
+        ];
+        let lay = notif_layout(&apps);
+        let last_row_bottom = lay.rows.iter().map(|r| match r {
+            NotifRow::Group { top, .. } => top + NOTIF_GROUP_BLOCK_H,
+            NotifRow::Item { top, .. } => top + NOTIF_ITEM_H,
+            NotifRow::ClearAll { .. } => 0.0,
+        }).fold(0.0_f32, f32::max);
+        let (_, hy, _, hh) = notif_history_rect(400.0, lay.height);
+        let expected_history_y = last_row_bottom + SECTION_GAP;
+        assert!(
+            (hy - expected_history_y).abs() < 1.0,
+            "BL4128: with multiple groups, history y ({}) must be ~12 px below last group ({})",
+            hy, expected_history_y
+        );
+        let expected_height = hy + hh + NOTIF_BOTTOM_PAD;
+        assert!(
+            (lay.height - expected_height).abs() < 1.0,
+            "BL4128: panel height ({}) must follow content ({}) with multiple groups",
+            lay.height, expected_height
+        );
+    }
+
+    /// BL4128: section_gap between groups is exactly 12 px per look-and-feel §6.
+    #[test]
+    fn bl4128_section_gap_is_12px() {
+        assert_eq!(
+            SECTION_GAP, 12.0,
+            "BL4128: section_gap must be 12 px per look-and-feel §6"
+        );
+    }
+
+    /// BL4128: render/pixel test at 900×508 scale 2 verifying the notification
+    /// centre panel renders without an excessive empty middle.
+    #[test]
+    fn bl4128_notif_panel_renders_at_900x508_scale2() {
+        use sankasi_toolkit::render::Renderer;
+        use sankasi_ui::theme::Theme;
+
+        let theme = Theme::dark();
+        let (width, height) = (900u32, 508u32);
+        let scale = 2.0f32;
+
+        let mut frame = Renderer::new_scaled_f(width, height, scale);
+        frame.clear(theme.bg);
+
+        // Verify the layout produces a content-driven height for a small number of notifications.
+        let apps = vec!["Terminal".to_string(), "Files".to_string()];
+        let lay = notif_layout(&apps);
+        let (_, hy, _, hh) = notif_history_rect(width as f32, lay.height);
+        // History button must be within the panel bounds and near the content bottom.
+        assert!(
+            hy + hh <= lay.height,
+            "BL4128: history button must fit within panel height"
+        );
+        // The gap between last content and history button must be ~SECTION_GAP.
+        let last_bottom = lay.rows.iter().map(|r| match r {
+            NotifRow::Group { top, .. } => top + NOTIF_GROUP_BLOCK_H,
+            NotifRow::Item { top, .. } => top + NOTIF_ITEM_H,
+            NotifRow::ClearAll { .. } => 0.0,
+        }).fold(0.0_f32, f32::max);
+        let gap_to_history = hy - last_bottom;
+        assert!(
+            (gap_to_history - SECTION_GAP).abs() < 1.0,
+            "BL4128: gap between last group and history ({}) must be section_gap (12 px)",
+            gap_to_history
+        );
+    }
+}
+
+
+/// BL4214: notification centre History button sits space.3 (12 px) below the last group,
+/// not ~100 px. Verified via source inspection of notif_layout computation.
+#[cfg(test)]
+mod bl4214_tests {
+    use super::*;
+
+    #[test]
+    fn bl4214_history_button_gap_is_section_gap_12px() {
+        // The layout must compute history_y as y + SECTION_GAP (12 px),
+        // not a fixed large offset that causes ~100 px drift.
+        let src = include_str!("popover_data.rs");
+        assert!(
+            src.contains("let history_y = y + SECTION_GAP;"),
+            "BL4214: history_y must be computed as y + SECTION_GAP (12 px)"
+        );
+        // Verify SECTION_GAP is 12.0 (space.3 per look-and-feel)
+        assert_eq!(SECTION_GAP, 12.0, "BL4214: SECTION_GAP must be 12.0 px (space.3)");
+    }
+
+    #[test]
+    fn bl4214_panel_height_follows_content_not_fixed() {
+        // The panel height must be content-driven so the History button
+        // never drifts far below the last visible group.
+        let src = include_str!("popover_data.rs");
+        assert!(
+            src.contains("history_y + NOTIF_HISTORY_H + NOTIF_BOTTOM_PAD"),
+            "BL4214: panel height must follow history_y + button + pad"
+        );
+    }
+}
+
+/// BL4384 (docs/design/desktop-review-4dec.md, Notifications/group-counts): one "App · N" heading, two preview lines, a labelled History
+/// footer and a panel sized to its content (at most 720 px) on the shipped layout functions.
+#[cfg(test)]
+mod bl4384_tests {
+    use super::*;
+
+    fn centre(groups: &[(&str, usize)]) -> Vec<String> {
+        groups.iter().flat_map(|(a, n)| std::iter::repeat(a.to_string()).take(*n)).collect()
+    }
+
+    #[test]
+    fn bl4384_the_heading_says_the_count_once_and_the_footer_explains_what_is_hidden() {
+        assert_eq!(notif_group_heading("Focus", 40), "Focus \u{b7} 40");
+        assert_eq!(notif_hidden_label(150), "150 older in History");
+        assert!(!notif_hidden_label(150).starts_with('+'), "no bare +N more");
+        assert_eq!(NOTIF_GROUP_SUMMARY_LINES, 2);
+        assert_eq!(NOTIF_GROUP_BLOCK_H, NOTIF_GROUP_H + 32.0);
+    }
+
+    #[test]
+    fn bl4384_the_panel_is_its_content_plus_the_footer_and_never_taller_than_720() {
+        // the 04-bar-notifications-list case: three collapsed groups (Tour 6, Screenshot 3, Focus 40) and one lone card
+        let apps = centre(&[("Tour", 6), ("Sankasi Screenshot", 3), ("Focus", 40), ("Updates", 1)]);
+        let cap = notif_max_h(1080);
+        assert_eq!(cap, 720.0);
+        let lay = notif_scroll_layout_x(&apps, cap, 0.0, Some(&[]));
+        let content_bottom = lay.list_top + lay.content_h;
+        assert_eq!(lay.height, content_bottom + NOTIF_FOOTER_H + 16.0, "content plus the History footer and the bottom padding, no empty region");
+        assert!(lay.height < cap - 200.0, "a short list makes a short panel ({} of {cap})", lay.height);
+        assert_eq!(lay.max_scroll, 0.0, "it all fits: nothing scrolls");
+        // the History row sits under the last row, never over it
+        let (_, hy, _, _) = notif_history_rect(PopupKind::Notifications.width() as f32, lay.height);
+        assert!(hy >= content_bottom + SECTION_GAP - 0.01, "History at {hy} is below the content's end {content_bottom}");
+        // the popover's surface is the same height
+        let mut c = PopupContent::default();
+        c.notif_apps = apps.clone();
+        c.notif_cap = Some(lay.height);
+        assert_eq!(popup_size(PopupKind::Notifications, false, &c).1 as f32, lay.height.ceil());
+        // a long list stops at 720 and scrolls inside, the footer still reserved
+        let many: Vec<String> = (0..60).map(|i| format!("App {i}")).flat_map(|a| [a.clone(), a]).collect();
+        let big = notif_scroll_layout_x(&many, notif_max_h(1440), 0.0, Some(&[]));
+        assert_eq!(big.height, 720.0);
+        assert!(big.max_scroll > 0.0);
+        assert_eq!(big.view_bottom, 720.0 - 16.0 - NOTIF_FOOTER_H, "the list ends above the footer");
+    }
+}

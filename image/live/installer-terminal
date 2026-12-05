@@ -1,0 +1,7 @@
+#!/bin/sh
+# Sankasi OS live image (BL4357): Ctrl+Alt+T in the installer kiosk opens a ROOT terminal over the installer, for recovery. Started by the compositor (as _greetd,
+# through sudo -n: the rule in /etc/sudoers.d/sankasi-installer). The greeter user's own shell is nologin, so the terminal is never started as that user.
+PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+export PATH HOME=/root SHELL=/bin/bash
+cd /root 2>/dev/null || cd /
+exec /usr/bin/sankasi-terminal

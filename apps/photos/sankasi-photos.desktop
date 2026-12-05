@@ -1,0 +1,11 @@
+[Desktop Entry]
+Name=Photos
+Comment=Your photo library, grouped by day
+Exec=/usr/bin/sankasi-photos
+Icon=sankasi-photos
+Terminal=false
+Type=Application
+Categories=Graphics;Photography;Viewer;
+StartupWMClass=sankasi-photos
+StartupNotify=true
+X-Sankasi-Shortcuts=Ctrl+N=New Album;E=Edit;F=Favourite;Delete=Delete;Ctrl+Shift+S=Share;Ctrl+P=Print

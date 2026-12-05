@@ -1,0 +1,15 @@
+# Sankasi OS LIVE image: greetd starts the installer, as root, as the whole session (BL4318). No greeter, no guest session, no live user.
+# initial_session runs once at boot without a login; default_session is the same command so that nothing ever shows a login screen.
+[general]
+service = "sankasi-installer"
+
+[terminal]
+vt = 7
+
+[initial_session]
+command = "/usr/bin/sankasi-installer-session"
+user = "_greetd"
+
+[default_session]
+command = "/usr/bin/sankasi-installer-session"
+user = "_greetd"

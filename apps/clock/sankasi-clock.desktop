@@ -1,0 +1,10 @@
+[Desktop Entry]
+Name=Clock
+Comment=World clocks, alarms, timers and a stopwatch
+Exec=/usr/bin/sankasi-clock
+Icon=sankasi-clock
+Terminal=false
+Type=Application
+Categories=Utility;Clock;
+StartupWMClass=sankasi-clock
+StartupNotify=true

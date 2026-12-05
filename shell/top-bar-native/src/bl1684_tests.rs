@@ -1,0 +1,125 @@
+//! BL1684: every popover (date and time, notifications, power, user, volume, Wi-Fi) transmits the backdrop. The production
+//! popover material painter renders each popover's panel; the compositor's own blur, saturation, lift and adapt (the real
+//! `shell::glass` functions, at the radius it picks for that surface) put a striped test window behind it, and the result is
+//! measured: the stripes must show through blurred (not sharp, not absent), and labels keep 4.5:1.
+use super::*;
+use crate::popup::PopupKind;
+use sankasi_compositor::shell::glass;
+use sankasi_compositor::state::{Rect as CRect, ShellKind};
+use sankasi_ui::theme::Theme;
+
+const SIX: [PopupKind; 6] = [
+    PopupKind::Calendar,
+    PopupKind::Notifications,
+    PopupKind::BatteryMenu,
+    PopupKind::UserMenu,
+    PopupKind::VolumeMenu,
+    PopupKind::WifiMenu,
+];
+
+fn luma(p: &[u8]) -> f64 { 0.2126 * p[0] as f64 + 0.7152 * p[1] as f64 + 0.0722 * p[2] as f64 }
+
+/// The striped test window: 64 px black/white vertical stripes (wider than the blur's smoothing, so structure survives it).
+fn striped(w: u32, h: u32) -> Vec<u8> {
+    (0..w * h).flat_map(|i| { let v = if (i % w / 64) % 2 == 0 { 255u8 } else { 0 }; [v, v, v, 255] }).collect()
+}
+
+/// The compositor's treatment of the backdrop under popover rect `r` (blur at the radius for this surface, then the shared
+/// saturation/lift/adapt), composited with the client's premultiplied ARGB `panel` over it. Returns the RGBA region.
+fn composite(kind: PopupKind, theme: &Theme, panel: &Pixmap, backdrop: &[u8], w: u32, h: u32, r: CRect) -> Vec<u8> {
+    let radius = glass::surface_blur_radius(ShellKind::Launcher, kind.name(), 16);
+    let (clip, mut blurred) = glass::blurred_region(backdrop, w, h, r, radius);
+    glass::prepare_bar_backdrop(&mut blurred, theme.dark);
+    assert_eq!((clip.width, clip.height), (panel.width(), panel.height()));
+    let mut out = blurred.clone();
+    for (o, p) in out.chunks_exact_mut(4).zip(panel.pixels()) {
+        let a = p.alpha() as u32;
+        for (c, s) in o[..3].iter_mut().zip([p.red(), p.green(), p.blue()]) {
+            *c = (s as u32 + (*c as u32 * (255 - a) + 127) / 255).min(255) as u8;
+        }
+    }
+    out
+}
+
+/// Sharpest luminance step between neighbouring pixels in the box: a stripe edge is 255, a blurred one a few levels.
+fn energy(rgba: &[u8], w: u32, rows: std::ops::Range<u32>, cols: std::ops::Range<u32>) -> f64 {
+    let mut peak = 0.0f64;
+    for y in rows {
+        for x in cols.start..cols.end - 1 {
+            peak = peak.max((luma(&rgba[((y * w + x) * 4) as usize..]) - luma(&rgba[((y * w + x + 1) * 4) as usize..])).abs());
+        }
+    }
+    peak
+}
+
+fn panel_for(kind: PopupKind, theme: &Theme) -> Pixmap {
+    let (w, h) = (kind.width(), kind.height());
+    let mut pm = Pixmap::new(w, h).unwrap();
+    draw_popup_chrome(&mut pm, theme, kind.radius(), 1.0);
+    pm
+}
+
+#[test]
+fn bl1684_each_of_the_six_popovers_shows_the_blurred_backdrop_through_it() {
+    for dark in [true, false] {
+        let theme = if dark { Theme::dark() } else { Theme::light() };
+        for kind in SIX {
+            let panel = panel_for(kind, &theme);
+            let (pw, ph) = (panel.width(), panel.height());
+            let (w, h) = (pw + 400, ph + 200);
+            let backdrop = striped(w, h);
+            let r = CRect { x: 200, y: 100, width: pw, height: ph };
+            assert!(glass::bar_material(ShellKind::Launcher, kind.name()), "{}: the compositor frosts this popover", kind.name());
+            let radius = glass::surface_blur_radius(ShellKind::Launcher, kind.name(), 16);
+            assert_eq!(radius, glass::material_blur("popover"), "{}: popover uses the shipped material blur token", kind.name());
+            let out = composite(kind, &theme, &panel, &backdrop, w, h, r);
+            // the middle of the panel (clear of its rounded corners and edge rings): backdrop-derived luminance varies, but
+            // far less than the sharp stripes do (blurred), i.e. it neither paints an opaque fill nor shows the raw window
+            let (x0, x1, y0, y1) = (pw / 4, pw * 3 / 4, ph / 3, ph / 2);
+            let region = |f: &dyn Fn(u32, u32) -> f64| -> Vec<f64> { (y0..y1).flat_map(|y| (x0..x1).map(move |x| (x, y))).map(|(x, y)| f(x, y)).collect() };
+            let vals = region(&|x, y| luma(&out[((y * pw + x) * 4) as usize..]));
+            let mean = vals.iter().sum::<f64>() / vals.len() as f64;
+            let sd = (vals.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / vals.len() as f64).sqrt();
+            assert!(sd > 0.5, "{} dark={dark}: backdrop-derived luminance variance is {sd:.2}, the popover paints an opaque fill", kind.name());
+            let sharp = energy(&backdrop[..], w, (r.y as u32 + y0)..(r.y as u32 + y1), (r.x as u32 + x0)..(r.x as u32 + x1));
+            let seen = energy(&out, pw, y0..y1, x0..x1);
+            assert!(seen < sharp * 0.25, "{} dark={dark}: stripes must be blurred, edge energy {seen:.1} vs sharp {sharp:.1}", kind.name());
+            // and the blurred stripes match the reference: output = tint over the reference blur, within a rounding tolerance
+            let (_, mut reference) = glass::blurred_region(&backdrop, w, h, r, radius);
+            glass::prepare_bar_backdrop(&mut reference, dark);
+            let a = crate::draw::popover_tint_alpha(dark, false);
+            let tint = crate::draw::popover_tint_colour(&theme);
+            let at = ((y0 + 2) * pw + pw / 2) as usize * 4;
+            for c in 0..3 {
+                let expect = tint[c] as f32 * a + reference[at + c] as f32 * (1.0 - a);
+                assert!((out[at + c] as f32 - expect).abs() <= 3.0, "{} dark={dark} ch{c}: {} vs reference {expect:.1}", kind.name(), out[at + c]);
+            }
+        }
+    }
+}
+
+/// Labels stay legible over the worst case: the popover's ink against its panel composited over the compositor-prepared
+/// pure white and pure black backdrops is at least 4.5:1, so any backdrop in between is too.
+#[test]
+fn bl1684_popover_labels_keep_4_5_to_1_contrast_over_any_backdrop() {
+    for dark in [true, false] {
+        let theme = if dark { Theme::dark() } else { Theme::light() };
+        let muted = crate::draw::glass_muted_ink(&theme);
+        for kind in SIX {
+            let panel = panel_for(kind, &theme);
+            let (pw, ph) = (panel.width(), panel.height());
+            let r = CRect { x: 50, y: 50, width: pw, height: ph };
+            for v in [0u8, 255] {
+                let (w, h) = (pw + 100, ph + 100);
+                let backdrop: Vec<u8> = (0..w * h).flat_map(|_| [v, v, v, 255]).collect();
+                let out = composite(kind, &theme, &panel, &backdrop, w, h, r);
+                let at = ((ph / 3) * pw + pw / 2) as usize * 4;
+                let surface = [out[at], out[at + 1], out[at + 2]];
+                for (what, ink) in [("label", theme.fg), ("secondary label", muted)] {
+                    let c = sankasi_ui::theme::contrast(ink, surface);
+                    assert!(c >= 4.5, "{} dark={dark} {what} over backdrop {v}: {c:.2}:1", kind.name());
+                }
+            }
+        }
+    }
+}

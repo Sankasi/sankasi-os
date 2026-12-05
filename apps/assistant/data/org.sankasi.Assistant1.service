@@ -1,0 +1,3 @@
+[D-BUS Service]
+Name=org.sankasi.Assistant1
+Exec=/usr/bin/sankasi-assistant

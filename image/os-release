@@ -1,0 +1,11 @@
+PRETTY_NAME="Sankasi OS"
+NAME="Sankasi OS"
+ID=sankasi
+ID_LIKE=debian
+VERSION_ID="0.1"
+VERSION="0.1 (Preview)"
+VERSION_CODENAME=preview
+HOME_URL="https://sankasi.com"
+SUPPORT_URL="https://github.com/Sankasi/sankasi-os/issues"
+BUG_REPORT_URL="https://github.com/Sankasi/sankasi-os/issues"
+LOGO=sankasi-logo

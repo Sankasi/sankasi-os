@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 800" width="1200" height="800">
+  <defs>
+    <style>
+      .bg { fill: #090B0F; }
+      .window { fill: #0C0E12; }
+      .titlebar { fill: #191D23; }
+      .border { stroke: #292E36; stroke-width: 1; fill: none; }
+      .text-primary { fill: #F4F6F9; font-family: monospace; }
+      .text-muted { fill: #929CA8; font-family: monospace; }
+      .text-green { fill: #55C698; font-family: monospace; }
+      .text-blue { fill: #83AEF4; font-family: monospace; }
+      .coral { fill: #FF7479; }
+      .amber { fill: #E7B55E; }
+      .teal { fill: #55C698; }
+      .tab-active { fill: #15181D; }
+      .tab-inactive { fill: #191D23; }
+    </style>
+  </defs>
+  <rect class="bg" width="1200" height="800"/>
+  <rect class="window" x="40" y="40" width="1120" height="720" rx="8"/>
+  <rect class="border" x="40" y="40" width="1120" height="720" rx="8"/>
+  <!-- Title bar -->
+  <rect class="titlebar" x="40" y="40" width="1120" height="28" rx="8"/>
+  <rect class="titlebar" x="40" y="60" width="1120" height="8"/>
+  <circle class="teal" cx="1118" cy="54" r="6"/>
+  <circle class="amber" cx="1104" cy="54" r="6"/>
+  <circle class="coral" cx="1090" cy="54" r="6"/>
+  <!-- Tab bar -->
+  <rect class="tab-active" x="40" y="68" width="200" height="32"/>
+  <text class="text-muted" x="60" y="89" font-size="12">robin@sankasi:~</text>
+  <text class="text-muted" x="220" y="89" font-size="12">×</text>
+  <rect class="tab-inactive" x="240" y="68" width="160" height="32"/>
+  <text class="text-muted" x="260" y="89" font-size="12">htop</text>
+  <text class="text-muted" x="380" y="89" font-size="12">×</text>
+  <rect class="tab-inactive" x="400" y="68" width="40" height="32"/>
+  <text class="text-muted" x="414" y="89" font-size="14">+</text>
+  <line stroke="#292E36" x1="40" y1="100" x2="1160" y2="100"/>
+  <!-- Terminal content: exited process -->
+  <text class="text-green" x="60" y="130" font-size="13">robin@sankasi</text><text class="text-primary" x="196" y="130" font-size="13">:</text><text class="text-blue" x="204" y="130" font-size="13">~</text><text class="text-primary" x="216" y="130" font-size="13">$ ./build.sh</text>
+  <text class="text-primary" x="60" y="152" font-size="13">[1/4] Compiling src/main.rs...</text>
+  <text class="text-primary" x="60" y="170" font-size="13">[2/4] Compiling src/state.rs...</text>
+  <text class="text-primary" x="60" y="188" font-size="13">[3/4] Linking target/sankasi...</text>
+  <text class="text-primary" x="60" y="206" font-size="13">[4/4] Running tests...</text>
+  <text class="text-green" x="60" y="224" font-size="13">All 12 tests passed.</text>
+  <text class="text-green" x="60" y="242" font-size="13">robin@sankasi</text><text class="text-primary" x="196" y="242" font-size="13">:</text><text class="text-blue" x="204" y="242" font-size="13">~</text><text class="text-primary" x="216" y="242" font-size="13">$ exit</text>
+  <text class="text-muted" x="60" y="260" font-size="13">logout</text>
+  <!-- Exited state centred below output -->
+  <g transform="translate(600, 460)">
+    <!-- Terminal icon with checkmark -->
+    <rect x="-32" y="-28" width="64" height="48" rx="6" stroke="#929CA8" stroke-width="2" fill="none"/>
+    <text x="-18" y="-2" font-size="16" fill="#929CA8" font-family="monospace">&gt;_</text>
+    <polyline points="-10,14 -2,22 14,4" stroke="#55C698" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+  <text class="text-primary" x="600" y="520" font-size="18" font-weight="600" text-anchor="middle" font-family="sans-serif">Process exited successfully</text>
+  <text class="text-muted" x="600" y="548" font-size="13" text-anchor="middle" font-family="sans-serif">Exit code 0 — close this tab or start a new command.</text>
+</svg>

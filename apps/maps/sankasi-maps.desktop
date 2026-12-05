@@ -1,0 +1,11 @@
+[Desktop Entry]
+Name=Maps
+Comment=Find places, drop pins and get directions
+Exec=/usr/bin/sankasi-maps %U
+Icon=sankasi-maps
+Terminal=false
+Type=Application
+Categories=Utility;Maps;
+StartupWMClass=sankasi-maps
+StartupNotify=true
+X-Sankasi-Shortcuts=Esc=Close sheet;Up=Pan up;Down=Pan down;Left=Pan left;Right=Pan right

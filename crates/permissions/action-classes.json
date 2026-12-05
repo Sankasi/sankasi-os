@@ -1,0 +1,535 @@
+{
+  "about": "Action classes of every agent tool (docs/security/checklist.md S21, findings F22). The table beside methods.json: methods.json says which scoped permission a tool needs, this says how much autonomy it may run with. Read by sankasi_agent/safety/classes.py; tests/test_action_classes.py checks every agent tool is here. Secrets-broker capabilities (cap:NAME) take `capabilities`: the owner configures each one for named agents.",
+  "capabilities": "A1",
+  "class_by": {
+    "setting_key": "the setting's key: security settings (accounts, firewall, mesh, permissions, privacy, security, update, users, vpn) are A3, others the tool's class"
+  },
+  "classes": {
+    "A0": "read-only: may run on its own under the task, logged",
+    "A1": "reversible write: may run on its own under the task, logged with its undo",
+    "A2": "sensitive write or export (send, install, delete for good, screen and clipboard reads, consent): a human approves this exact call, with its preview, outside the agent's channel",
+    "A3": "security-critical (credentials, running arbitrary code, sideloading, system consent): never done by an agent; the person does it themselves"
+  },
+  "default": "A2",
+  "tools": {
+    "action_log": {
+      "class": "A0"
+    },
+    "android_app_launch": {
+      "class": "A1"
+    },
+    "android_app_list": {
+      "class": "A0"
+    },
+    "android_install_apk": {
+      "class": "A3"
+    },
+    "app_capabilities": {
+      "class": "A0"
+    },
+    "app_launch": {
+      "class": "A1"
+    },
+    "app_list": {
+      "class": "A0"
+    },
+    "ask_history": {
+      "class": "A0"
+    },
+    "bill_pay_reminder": {
+      "class": "A1"
+    },
+    "browser_back": {
+      "class": "A1"
+    },
+    "browser_click": {
+      "class": "A1"
+    },
+    "browser_extract": {
+      "class": "A0"
+    },
+    "browser_handoff": {
+      "class": "A1"
+    },
+    "browser_open": {
+      "class": "A1"
+    },
+    "browser_resume": {
+      "class": "A1"
+    },
+    "browser_run_skill": {
+      "class": "A2"
+    },
+    "browser_screenshot": {
+      "class": "A0"
+    },
+    "browser_scroll": {
+      "class": "A1"
+    },
+    "browser_select": {
+      "class": "A1"
+    },
+    "browser_snapshot": {
+      "class": "A0"
+    },
+    "browser_tabs": {
+      "class": "A1"
+    },
+    "browser_type": {
+      "class": "A1"
+    },
+    "browser_wait": {
+      "class": "A1"
+    },
+    "calendar_account_add": {
+      "class": "A3"
+    },
+    "calendar_account_list": {
+      "class": "A0"
+    },
+    "calendar_account_remove": {
+      "class": "A3"
+    },
+    "calendar_add": {
+      "class": "A1"
+    },
+    "calendar_delete": {
+      "class": "A2"
+    },
+    "calendar_event_add": {
+      "class": "A1"
+    },
+    "calendar_event_list": {
+      "class": "A0"
+    },
+    "calendar_get_events": {
+      "class": "A0"
+    },
+    "calendar_list": {
+      "class": "A0"
+    },
+    "chat_list": {
+      "class": "A0"
+    },
+    "clipboard_get": {
+      "class": "A2"
+    },
+    "clipboard_set": {
+      "class": "A1"
+    },
+    "compat_capabilities": {
+      "class": "A0"
+    },
+    "contacts_search": {
+      "class": "A0"
+    },
+    "dev.app_create": {
+      "class": "A2"
+    },
+    "dev.app_delete": {
+      "class": "A2"
+    },
+    "dev.audit_log": {
+      "class": "A2"
+    },
+    "dev.form_create": {
+      "class": "A2"
+    },
+    "dev.install": {
+      "class": "A2"
+    },
+    "dev.lint": {
+      "class": "A2"
+    },
+    "dev.object_define": {
+      "class": "A2"
+    },
+    "dev.package": {
+      "class": "A2"
+    },
+    "dev.page_create": {
+      "class": "A2"
+    },
+    "dev.permissions_set": {
+      "class": "A2"
+    },
+    "dev.preview": {
+      "class": "A2"
+    },
+    "dev.publish": {
+      "class": "A2"
+    },
+    "dev.sign": {
+      "class": "A2"
+    },
+    "dev.undo": {
+      "class": "A2"
+    },
+    "dev.workflow_create": {
+      "class": "A2"
+    },
+    "digilocker_cache_clear": {
+      "class": "A1"
+    },
+    "digilocker_check_consent": {
+      "class": "A0"
+    },
+    "digilocker_fetch": {
+      "class": "A2"
+    },
+    "digilocker_issuers": {
+      "class": "A0"
+    },
+    "digilocker_list": {
+      "class": "A0"
+    },
+    "digilocker_metadata": {
+      "class": "A0"
+    },
+    "digilocker_request_consent": {
+      "class": "A3"
+    },
+    "digilocker_revoke_consent": {
+      "class": "A3"
+    },
+    "digilocker_verify": {
+      "class": "A0"
+    },
+    "document_summary": {
+      "class": "A0"
+    },
+    "enrol_status": {
+      "class": "A0"
+    },
+    "festival_planner": {
+      "class": "A0"
+    },
+    "file_attach": {
+      "class": "A0"
+    },
+    "file_search": {
+      "class": "A0"
+    },
+    "flatpak_install": {
+      "class": "A2"
+    },
+    "flatpak_remove": {
+      "class": "A2"
+    },
+    "form_filler": {
+      "class": "A1"
+    },
+    "fs_batch_rename_apply": {
+      "class": "A1"
+    },
+    "fs_batch_rename_preview": {
+      "class": "A0"
+    },
+    "fs_compress": {
+      "class": "A1"
+    },
+    "fs_copy": {
+      "class": "A1"
+    },
+    "fs_delete": {
+      "class": "A1"
+    },
+    "fs_diff": {
+      "class": "A0"
+    },
+    "fs_extract": {
+      "class": "A1"
+    },
+    "fs_folders": {
+      "class": "A0"
+    },
+    "fs_info": {
+      "class": "A0"
+    },
+    "fs_info_summary": {
+      "class": "A0"
+    },
+    "fs_job_start": {
+      "class": "A1"
+    },
+    "fs_jobs": {
+      "class": "A0"
+    },
+    "fs_list": {
+      "class": "A0"
+    },
+    "fs_mount_network": {
+      "class": "A2"
+    },
+    "fs_mounts": {
+      "class": "A0"
+    },
+    "fs_move": {
+      "class": "A1"
+    },
+    "fs_open_terminal": {
+      "class": "A3"
+    },
+    "fs_quick_filter": {
+      "class": "A0"
+    },
+    "fs_quick_open": {
+      "class": "A0"
+    },
+    "fs_read": {
+      "class": "A0"
+    },
+    "fs_recent": {
+      "class": "A0"
+    },
+    "fs_search": {
+      "class": "A0"
+    },
+    "fs_smart_folder_list": {
+      "class": "A0"
+    },
+    "fs_smart_folder_save": {
+      "class": "A1"
+    },
+    "fs_smart_run": {
+      "class": "A0"
+    },
+    "fs_tag_add": {
+      "class": "A1"
+    },
+    "fs_tag_list": {
+      "class": "A0"
+    },
+    "fs_tag_remove": {
+      "class": "A1"
+    },
+    "fs_tag_search": {
+      "class": "A0"
+    },
+    "fs_text_search": {
+      "class": "A0"
+    },
+    "fs_unmount_network": {
+      "class": "A2"
+    },
+    "fs_write": {
+      "class": "A1"
+    },
+    "gst_invoice_helper": {
+      "class": "A1"
+    },
+    "help_article": {
+      "class": "A0"
+    },
+    "help_search": {
+      "class": "A0"
+    },
+    "mail_list_folders": {
+      "class": "A0"
+    },
+    "mail_outbox": {
+      "class": "A0"
+    },
+    "mail_outbox_cancel": {
+      "class": "A1"
+    },
+    "mail_read": {
+      "class": "A0"
+    },
+    "mail_search": {
+      "class": "A0"
+    },
+    "mail_search_messages": {
+      "class": "A0"
+    },
+    "mail_send": {
+      "class": "A2"
+    },
+    "mail_unified_search": {
+      "class": "A0"
+    },
+    "mcp_tool_call": {
+      "about": "the broker (platform/mcp-gateway) decides each call by the tool's own class, and asks for a person itself",
+      "class": "A1"
+    },
+    "mcp_tool_list": {
+      "class": "A0"
+    },
+    "note_add": {
+      "class": "A1"
+    },
+    "note_delete": {
+      "class": "A1"
+    },
+    "note_list": {
+      "class": "A0"
+    },
+    "note_read": {
+      "class": "A0"
+    },
+    "note_restore": {
+      "class": "A1"
+    },
+    "note_update": {
+      "class": "A1"
+    },
+    "notify_send": {
+      "class": "A1"
+    },
+    "plan_preview": {
+      "class": "A0"
+    },
+    "plan_run": {
+      "class": "A1"
+    },
+    "privacy_actor_permissions": {
+      "class": "A0"
+    },
+    "privacy_actors": {
+      "class": "A0"
+    },
+    "privacy_alerts": {
+      "class": "A0"
+    },
+    "privacy_report": {
+      "class": "A0"
+    },
+    "privacy_revoke": {
+      "class": "A2"
+    },
+    "privacy_timeline": {
+      "class": "A0"
+    },
+    "reminder_add": {
+      "class": "A1"
+    },
+    "reminder_complete": {
+      "class": "A1"
+    },
+    "reminder_list": {
+      "class": "A0"
+    },
+    "screenshot": {
+      "class": "A2"
+    },
+    "setting_get": {
+      "class": "A0"
+    },
+    "setting_history": {
+      "class": "A0"
+    },
+    "setting_reset": {
+      "class": "A2"
+    },
+    "setting_restore": {
+      "class": "A1"
+    },
+    "setting_search": {
+      "class": "A0"
+    },
+    "setting_set": {
+      "class": "A1",
+      "class_by": "setting_key"
+    },
+    "settings_find": {
+      "class": "A0"
+    },
+    "settings_open": {
+      "class": "A1"
+    },
+    "settings_set": {
+      "class": "A1",
+      "class_by": "setting_key"
+    },
+    "store_install": {
+      "class": "A2"
+    },
+    "store_list": {
+      "class": "A0"
+    },
+    "store_search": {
+      "class": "A0"
+    },
+    "support_diag_preview": {
+      "class": "A0"
+    },
+    "support_diag_save": {
+      "class": "A1"
+    },
+    "support_feedback_send": {
+      "class": "A2"
+    },
+    "support_go_back": {
+      "class": "A1"
+    },
+    "support_onboarding_state": {
+      "class": "A0"
+    },
+    "support_repair_check": {
+      "class": "A0"
+    },
+    "support_repair_fix": {
+      "class": "A2"
+    },
+    "support_reset_settings": {
+      "class": "A2"
+    },
+    "support_restore_settings": {
+      "class": "A1"
+    },
+    "support_update": {
+      "class": "A2"
+    },
+    "task_add": {
+      "class": "A1"
+    },
+    "task_delete": {
+      "class": "A1"
+    },
+    "task_list": {
+      "class": "A0"
+    },
+    "task_update": {
+      "class": "A1"
+    },
+    "tips_dismiss": {
+      "class": "A1"
+    },
+    "train_status": {
+      "class": "A0"
+    },
+    "translation": {
+      "class": "A0"
+    },
+    "ui_read": {
+      "class": "A2"
+    },
+    "undo": {
+      "class": "A1"
+    },
+    "voice.record_and_transcribe": {
+      "class": "A2"
+    },
+    "voice.transcribe_file": {
+      "class": "A2"
+    },
+    "voice_dictate": {
+      "class": "A2"
+    },
+    "voice_note_save": {
+      "class": "A1"
+    },
+    "window_close": {
+      "class": "A1"
+    },
+    "window_focus": {
+      "class": "A1"
+    },
+    "window_list": {
+      "class": "A0"
+    },
+    "wine_run": {
+      "class": "A3"
+    }
+  }
+}

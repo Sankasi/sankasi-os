@@ -1,0 +1,120 @@
+//! BL2243 and BL2244 on the popover and launcher panels (docs/design/depth-text-glass.md section 3): the `edge_definition` line is one
+//! uniform 1 px ring inside the rounded edge, the same on all four sides and at the corners, at the material's alpha; the top row equals the
+//! side rows (no top highlight); and there is no ring under Reduce transparency.
+use crate::draw::{draw_popup_chrome_for, popover_tint_colour};
+use tiny_skia::Pixmap;
+
+const W: u32 = 240;
+const H: u32 = 160;
+const R: f32 = 12.0;
+
+fn lum(c: [u8; 3]) -> f64 {
+    0.2126 * c[0] as f64 + 0.7152 * c[1] as f64 + 0.0722 * c[2] as f64
+}
+
+/// The straight colour of pixel (x, y) of a premultiplied pixmap.
+fn at(pm: &Pixmap, x: u32, y: u32) -> ([u8; 3], u8) {
+    let p = pm.pixel(x, y).unwrap().demultiply();
+    ([p.red(), p.green(), p.blue()], p.alpha())
+}
+
+fn panel(theme: &sankasi_ui::theme::Theme, material: &str) -> Pixmap {
+    let mut pm = Pixmap::new(W, H).unwrap();
+    draw_popup_chrome_for(&mut pm, theme, R, 1.0, material);
+    pm
+}
+
+/// The ring's effect on the pixel: its luma against the panel interior's, at the ring's four edge midpoints and four corner arcs.
+fn ring_effects(pm: &Pixmap) -> ([f64; 4], [f64; 4], f64) {
+    let inner = lum(at(pm, W / 2, H / 2).0);
+    let e = |x: u32, y: u32| lum(at(pm, x, y).0) - inner;
+    let mids = [e(W / 2, 1), e(W / 2, H - 2), e(1, H / 2), e(W - 2, H / 2)];
+    // the corner arcs: the ring's centre line is R - 1.5 from each corner circle's centre (R, R) after the 1 px inset
+    let d = (R - 1.5) * std::f32::consts::FRAC_1_SQRT_2;
+    let (cx, cy) = (R, R);
+    let c = |sx: f32, sy: f32| {
+        let (px, py) = (if sx < 0.0 { cx - d } else { W as f32 - cx + d }, if sy < 0.0 { cy - d } else { H as f32 - cy + d });
+        // the strongest of the 3 x 3 pixels around the arc's point (the ring is 1 px wide and anti-aliased on the curve)
+        let (px, py) = (px.round() as i32, py.round() as i32);
+        let mut best = 0.0f64;
+        for dy in -1..=1 {
+            for dx in -1..=1 {
+                let v = e((px + dx) as u32, (py + dy) as u32);
+                if v.abs() > best.abs() {
+                    best = v;
+                }
+            }
+        }
+        best
+    };
+    let corners = [c(-1.0, -1.0), c(1.0, -1.0), c(-1.0, 1.0), c(1.0, 1.0)];
+    (mids, corners, inner)
+}
+
+#[test]
+fn bl2243_the_popover_and_launcher_edge_is_uniform_at_the_material_alpha_and_absent_when_reduced() {
+    for dark in [true, false] {
+        let mut theme = if dark { sankasi_ui::theme::Theme::dark() } else { sankasi_ui::theme::Theme::light() };
+        theme.reduce_transparency = false;
+        for material in ["popover", "launcher"] {
+            let alpha = crate::draw::material_value(material, "edge_definition", dark, 0.0) as f64;
+            assert!((alpha - if dark { 0.10 } else { 0.14 }).abs() < 1e-6, "{material} dark={dark}: the spec's alpha {alpha}");
+            let pm = panel(&theme, material);
+            let (mids, corners, inner) = ring_effects(&pm);
+            // the ring moves the panel toward the text colour by `alpha` of the way
+            // the ring is laid over the tint (alpha `tint`): the straight colour moves toward the text colour by e / (e + tint (1 - e))
+            let tint = crate::draw::material_value(material, "tint_alpha", dark, 0.68) as f64;
+            let weight = alpha / (alpha + tint * (1.0 - alpha));
+            let want = weight * (lum(theme.fg) - lum(popover_tint_colour(&theme)));
+            eprintln!("BL2243 {material} dark={dark}: midpoints {mids:?} corners {corners:?} (expected {want:.1})");
+            // BL4426 (design 17:39): no side is exempt any more: the dark launcher's bottom has the one ring too (BL4210's soft-shadow bottom
+            // was the double contour); mids = [top, bottom, left, right]
+            let soft_bottom = false;
+            let ringed: Vec<f64> = mids.iter().enumerate().filter(|(i, _)| !(soft_bottom && *i == 1)).map(|(_, v)| *v).collect();
+            if soft_bottom {
+                assert!(mids[1].abs() < want.abs() * 0.5, "{material} dark={dark}: the bottom edge is the soft shadow {} against the ring {want}", mids[1]);
+            }
+            for v in &ringed {
+                assert!((v - want).abs() <= 2.5, "{material} dark={dark}: ring effect {v} against {want}");
+            }
+            // uniform: the ringed sides within one level of every other, so no side (and not the top) is brighter
+            let (lo, hi) = (ringed.iter().cloned().fold(f64::MAX, f64::min), ringed.iter().cloned().fold(f64::MIN, f64::max));
+            assert!(hi - lo <= 1.0, "{material} dark={dark}: ring effect varies {lo}..{hi}");
+            // the corners follow the rounded edge: the ring is there (sampled on the arc, so anti-aliasing takes part of it) and no
+            // brighter than the sides
+            for (i, v) in corners.iter().enumerate() {
+                if soft_bottom && i >= 2 { continue; } // [tl, tr, bl, br]: the bottom corners are on the soft-shadow side (BL4210)
+                assert!(v.abs() > want.abs() * 0.3 && v.abs() <= want.abs() + 2.5, "{material} dark={dark}: corner ring effect {v} against {want}");
+            }
+            // BL2244: the top inner row equals the side rows
+            assert!((mids[0] - mids[2]).abs() <= 1.0 && (mids[0] - mids[3]).abs() <= 1.0, "{material}: the top row differs from the side rows");
+            assert!(inner.is_finite());
+        }
+        // Reduce transparency: opaque, and no ring at the inset line
+        theme.reduce_transparency = true;
+        for material in ["popover", "launcher"] {
+            let pm = panel(&theme, material);
+            let (mids, corners, _) = ring_effects(&pm);
+            for v in mids.iter().chain(corners.iter()) {
+                // (a solid panel keeps its plain outline, drawn at the outer edge: its anti-aliasing reaches the first inset row a little)
+                assert!(v.abs() <= 8.0, "{material} dark={dark}: a ring under Reduce transparency: {v}");
+            }
+            assert_eq!(at(&pm, W / 2, H / 2).1, 255, "{material}: opaque");
+        }
+    }
+}
+
+/// BL2243/BL2244: the top bar draws no inner edge and no top highlight: its first row equals the rows below it (the bottom hairline is the
+/// bar's only edge line).
+#[test]
+fn bl2243_the_top_bar_has_no_inner_edge_ring_and_no_top_highlight() {
+    for dark in [true, false] {
+        let theme = if dark { sankasi_ui::theme::Theme::dark() } else { sankasi_ui::theme::Theme::light() };
+        let (pw, ph) = (400u32, 28u32);
+        let mut pm = Pixmap::new(pw, ph).unwrap();
+        crate::draw::draw_bar_material_for_test(&theme, false, &mut pm, pw as f32, ph as f32, 1.0);
+        let row = |y: u32| (0..pw).map(|x| at(&pm, x, y).0).collect::<Vec<_>>();
+        assert_eq!(row(0), row(3), "dark={dark}: the top row is the same as the rows below");
+        assert_eq!(row(1), row(3), "dark={dark}: no inner line at the sides either");
+    }
+}

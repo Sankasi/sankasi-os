@@ -1,0 +1,65 @@
+[package]
+name = "sankasi-toolkit"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "Shared lightweight Wayland UI toolkit for Sankasi OS native apps (render, text, widgets, tokens)"
+
+[dependencies]
+# Theme tokens from sankasi-ui
+sankasi-ui = { path = "../sankasi-ui" }
+sankasi-blur-behind = { path = "../sankasi-blur-behind" }
+
+# BL3289: apps register a memory pressure handler (re-exported as memory_pressure)
+sankasi-memory-pressure = { path = "../sankasi-memory-pressure" }
+
+# Event sounds (re-exported as sound_theme)
+sankasi-sound = { path = "../sankasi-sound" }
+
+# The cursor theme loader (re-exported as cursor_theme)
+sankasi-cursor = { path = "../sankasi-cursor" }
+
+# Motion registry (hover and focus transitions take their duration and curve from it)
+sankasi-motion = { path = "../motion" }
+
+# Wayland client stack (matches compositor's 0.31/0.32 versions)
+wayland-client = { version = "0.31", features = ["log"] }
+wayland-protocols = { version = "0.32", features = ["client", "staging", "unstable"] }
+wayland-backend = { version = "0.3" }
+# BL1975: wlr-output-power-management, so the greeter can blank the screen when idle
+wayland-protocols-wlr = { version = "0.3", features = ["client"] }
+# the keyboard layout the compositor sends (SC7: Super+Space switches it live)
+xkbcommon = "0.8"
+# the generated client code of sankasi_vibrancy_v1 (protocols/sankasi-vibrancy-v1.xml)
+wayland-scanner = "0.31"
+smithay-client-toolkit = "0.19"
+softbuffer = "0.4"
+
+# Font rasterization
+fontdue = "0.9"
+# OpenType tabular lining figures and Indic conjunct shaping.
+rustybuzz = "0.14"
+unicode-script = "0.5"
+
+# SVG icon rendering
+resvg = { version = "0.44", default-features = false, features = ["raster-images"] }
+png = "0.17"
+tiny-skia = "0.11"
+usvg = { version = "0.44", default-features = false }
+
+# Serialization (config / manifest handling)
+serde_json = "1"
+
+# Shared-memory buffer presentation
+memmap2 = "0.9"
+libc = "0.2"
+
+# Utilities
+log = "0.4"
+
+[dev-dependencies]
+env_logger = "0.11"
+tempfile = "3"
+
+[build-dependencies]
+serde_json = "1"

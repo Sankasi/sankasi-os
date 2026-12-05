@@ -1,0 +1,23 @@
+[package]
+name = "sankasi-a11y"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "Accessibility tree of Sankasi OS apps: the controls with role, name, state and bounds, as the AT-SPI provider and the AI driver read them"
+
+[[bin]]
+name = "a11y-demo-provider"
+path = "src/bin/a11y-demo-provider.rs"
+
+[dependencies]
+sankasi-toolkit = { path = "../sankasi-toolkit" }
+serde_json = "1"
+zbus = { version = "4", features = ["blocking"] }
+# zbus runs on tokio when any crate of an app's graph asks for its tokio feature (Files, Store: the apps' other dependencies do),
+# and then needs a tokio runtime to be entered; the provider owns one (see provider.rs)
+tokio = { version = "1", features = ["rt-multi-thread"] }
+
+[dev-dependencies]
+libc = "0.2"
+# the tests build the provider the way the apps do: with zbus on tokio
+zbus = { version = "4", features = ["blocking", "tokio"] }

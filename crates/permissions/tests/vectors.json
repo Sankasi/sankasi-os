@@ -1,0 +1,50 @@
+{
+ "$comment": "SEC2 cases both implementations pass: platform/permissions/src/lib.rs and runtime/permissions.py.",
+ "parse": [
+  {"entry": "files.read", "ok": true},
+  {"entry": "files.write", "ok": true},
+  {"entry": "metadata.layout.write", "ok": true},
+  {"entry": "notification_history.read", "ok": true},
+  {"entry": "system-controls.write", "ok": true},
+  {"entry": "files", "ok": false},
+  {"entry": "storage", "ok": false},
+  {"entry": "files.delete", "ok": false},
+  {"entry": "ai.execute", "ok": false},
+  {"entry": "media.control", "ok": false},
+  {"entry": "files.readwrite", "ok": false},
+  {"entry": "admin.write", "ok": false},
+  {"entry": "all.read", "ok": false},
+  {"entry": "files.all.read", "ok": false},
+  {"entry": "*.read", "ok": false},
+  {"entry": "files.*.write", "ok": false},
+  {"entry": "Files.read", "ok": false},
+  {"entry": ".read", "ok": false},
+  {"entry": "files..read", "ok": false},
+  {"entry": "1files.read", "ok": false},
+  {"entry": "files/x.read", "ok": false},
+  {"entry": "", "ok": false}
+ ],
+ "allows": [
+  {"grants": ["files.read"], "object": "files", "access": "read", "allowed": true},
+  {"grants": ["files.read"], "object": "files", "access": "write", "allowed": false},
+  {"grants": ["files.write"], "object": "files", "access": "read", "allowed": false},
+  {"grants": ["metadata.write"], "object": "metadata.layout", "access": "write", "allowed": true},
+  {"grants": ["metadata.layout.write"], "object": "metadata", "access": "write", "allowed": false},
+  {"grants": ["metadata.layout.write"], "object": "metadata.page", "access": "write", "allowed": false},
+  {"grants": ["files.read"], "object": "filesystem", "access": "read", "allowed": false},
+  {"grants": [], "object": "files", "access": "read", "allowed": false}
+ ],
+ "manifests": [
+  {"manifest": {"id": "com.example.a"}, "ok": true},
+  {"manifest": {"id": "com.example.a", "permissions": []}, "ok": true},
+  {"manifest": {"id": "com.example.a", "permissions": ["files.read", "files.write"]}, "ok": true},
+  {"manifest": {"id": "com.example.a", "permissions": ["files"]}, "ok": false},
+  {"manifest": {"id": "com.example.a", "permissions": ["files.read", "files.read"]}, "ok": false},
+  {"manifest": {"id": "com.example.a", "permissions": [{"object": "files"}]}, "ok": false},
+  {"manifest": {"id": "com.example.a", "permissions": "files.read"}, "ok": false},
+  {"manifest": {"id": "com.example.a", "admin": true}, "ok": false},
+  {"manifest": {"id": "com.example.a", "policies": {"admin": "true"}}, "ok": false},
+  {"manifest": {"id": "com.example.a", "roles": ["user", "admin"]}, "ok": true},
+  {"manifest": {"id": "com.example.a", "policies": {"admin": false}}, "ok": true}
+ ]
+}

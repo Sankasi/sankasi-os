@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- AppStream desktop component shapes: main categories disambiguate shared
+     additional categories. Framework tags never create menu groups. -->
+<components version="0.14">
+  <component type="desktop-application"><id>org.gnome.Builder</id><name>Builder</name><pkgname>gnome-builder</pkgname><categories><category>Development</category><category>IDE</category><category>WebDevelopment</category><category>GTK</category></categories></component>
+  <component type="desktop-application"><id>org.gnome.Planner</id><name>Planner</name><pkgname>planner</pkgname><categories><category>Office</category><category>ProjectManagement</category><category>Office</category></categories></component>
+  <component type="desktop-application"><id>org.virt_manager.virt-manager</id><name>Virtual Machine Manager</name><pkgname>virt-manager</pkgname><categories><category>System</category><category>Emulator</category><category>GTK</category></categories></component>
+  <component type="desktop-application"><id>org.gnome.Nibbles</id><name>Nibbles</name><pkgname>gnome-nibbles</pkgname><categories><category>Game</category><category>ArcadeGame</category></categories></component>
+  <component type="desktop-application"><id>org.solfege.Solfege</id><name>Solfege</name><pkgname>solfege</pkgname><categories><category>Education</category><category>Music</category></categories></component>
+  <component type="desktop-application"><id>org.example.LegacyIDE</id><name>Legacy IDE</name><pkgname>legacy-ide</pkgname><categories><category>IDE</category><category>Debugger</category></categories></component>
+  <component type="desktop-application"><id>org.example.Multi</id><name>Multi-purpose</name><pkgname>multi-purpose</pkgname><categories><category>Office</category><category>Network</category><category>Office</category><category>ProjectManagement</category></categories></component>
+  <component type="desktop-application"><id>org.example.Unknown</id><name>AAA Not Curated</name><pkgname>unknown-package</pkgname><categories><category>GTK</category><category>X-GNOME-Utilities</category></categories></component>
+</components>

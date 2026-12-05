@@ -1,0 +1,128 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 800" width="1200" height="800">
+  <defs>
+    <style>
+      .bg { fill: #E9EDF2; }
+      .window { fill: #FBFCFD; }
+      .titlebar { fill: #F6F7F9; }
+      .sidebar { fill: #F0F2F5; }
+      .surface { fill: #FFFFFF; }
+      .border { stroke: #DCE1E7; stroke-width: 1; fill: none; }
+      .divider { stroke: #E4E8ED; stroke-width: 1; }
+      .text-primary { fill: #20242B; font-family: sans-serif; }
+      .text-secondary { fill: #596371; font-family: sans-serif; }
+      .text-muted { fill: #737E8B; font-family: sans-serif; }
+      .accent { fill: #2868C7; }
+      .hover { fill: #E8EDF4; }
+      .selected { fill: #D6E4F7; }
+      .danger { fill: #B83C43; }
+      .coral { fill: #FF7479; }
+      .amber { fill: #E7B55E; }
+      .teal { fill: #55C698; }
+    </style>
+  </defs>
+  <rect class="bg" width="1200" height="800"/>
+  <rect class="window" x="40" y="40" width="1120" height="720" rx="8"/>
+  <rect class="border" x="40" y="40" width="1120" height="720" rx="8"/>
+  <rect class="titlebar" x="40" y="40" width="1120" height="28" rx="8"/>
+  <rect class="titlebar" x="40" y="60" width="1120" height="8"/>
+  <circle class="teal" cx="1118" cy="54" r="6"/>
+  <circle class="amber" cx="1104" cy="54" r="6"/>
+  <circle class="coral" cx="1090" cy="54" r="6"/>
+  <!-- Sidebar -->
+  <rect class="sidebar" x="40" y="68" width="220" height="692"/>
+  <line class="border" x1="260" y1="68" x2="260" y2="760"/>
+  <text class="text-muted" x="56" y="96" font-size="11" font-weight="600">SETTINGS</text>
+  <text class="text-secondary" x="64" y="120" font-size="13">Display</text>
+  <text class="text-secondary" x="64" y="144" font-size="13">Network</text>
+  <text class="text-secondary" x="64" y="168" font-size="13">Sound</text>
+  <text class="text-secondary" x="64" y="192" font-size="13">Power</text>
+  <text class="text-secondary" x="64" y="216" font-size="13">Users</text>
+  <text class="text-secondary" x="64" y="240" font-size="13">Wallpaper</text>
+  <text class="text-secondary" x="64" y="264" font-size="13">Keyboard</text>
+  <text class="text-secondary" x="64" y="288" font-size="13">Appearance</text>
+  <text class="text-secondary" x="64" y="312" font-size="13">Default Apps</text>
+  <rect class="selected" x="48" y="320" width="204" height="30" rx="4"/>
+  <text class="text-primary" x="64" y="340" font-size="13" font-weight="600">Apps</text>
+  <text class="text-secondary" x="64" y="364" font-size="13">About</text>
+  <!-- Main content -->
+  <text class="text-primary" x="290" y="108" font-size="20" font-weight="600">Installed Applications</text>
+  <text class="text-secondary" x="290" y="132" font-size="13">Manage installed packages — open, view details, or uninstall</text>
+  <!-- Search bar -->
+  <rect class="surface" x="290" y="152" width="600" height="36" rx="6"/>
+  <rect class="border" x="290" y="152" width="600" height="36" rx="6"/>
+  <text class="text-muted" x="306" y="176" font-size="13">Search installed apps…</text>
+  <!-- App list header -->
+  <text class="text-muted" x="290" y="218" font-size="11" font-weight="600">NAME</text>
+  <text class="text-muted" x="620" y="218" font-size="11" font-weight="600">VERSION</text>
+  <text class="text-muted" x="740" y="218" font-size="11" font-weight="600">SIZE</text>
+  <text class="text-muted" x="860" y="218" font-size="11" font-weight="600">ACTIONS</text>
+  <line class="divider" x1="290" y1="226" x2="940" y2="226"/>
+  <!-- App row 1: Firefox -->
+  <rect class="hover" x="290" y="232" width="650" height="48" rx="4"/>
+  <rect fill="#A56812" x="306" y="244" width="24" height="24" rx="4"/>
+  <text class="text-primary" x="342" y="262" font-size="13">Firefox ESR</text>
+  <text class="text-secondary" x="342" y="276" font-size="11">Web browser</text>
+  <text class="text-secondary" x="620" y="262" font-size="12">133.0-1</text>
+  <text class="text-secondary" x="740" y="262" font-size="12">284 MB</text>
+  <rect class="surface" x="860" y="244" width="60" height="24" rx="4"/>
+  <rect class="border" x="860" y="244" width="60" height="24" rx="4"/>
+  <text class="text-secondary" x="890" y="261" font-size="11" text-anchor="middle">Open</text>
+  <rect class="surface" x="928" y="244" width="24" height="24" rx="4"/>
+  <rect class="border" x="928" y="244" width="24" height="24" rx="4"/>
+  <text class="danger" x="940" y="261" font-size="13" text-anchor="middle">×</text>
+  <!-- App row 2: Thunderbird -->
+  <rect x="290" y="284" width="650" height="48" rx="4" fill="transparent"/>
+  <rect fill="#2868C7" x="306" y="296" width="24" height="24" rx="4"/>
+  <text class="text-primary" x="342" y="314" font-size="13">Thunderbird</text>
+  <text class="text-secondary" x="342" y="328" font-size="11">Mail client</text>
+  <text class="text-secondary" x="620" y="314" font-size="12">128.5-1</text>
+  <text class="text-secondary" x="740" y="314" font-size="12">198 MB</text>
+  <rect class="surface" x="860" y="296" width="60" height="24" rx="4"/>
+  <rect class="border" x="860" y="296" width="60" height="24" rx="4"/>
+  <text class="text-secondary" x="890" y="313" font-size="11" text-anchor="middle">Open</text>
+  <rect class="surface" x="928" y="296" width="24" height="24" rx="4"/>
+  <rect class="border" x="928" y="296" width="24" height="24" rx="4"/>
+  <text class="danger" x="940" y="313" font-size="13" text-anchor="middle">×</text>
+  <!-- App row 3: Sankasi Files -->
+  <rect class="hover" x="290" y="336" width="650" height="48" rx="4"/>
+  <rect fill="#20805A" x="306" y="348" width="24" height="24" rx="4"/>
+  <text class="text-primary" x="342" y="366" font-size="13">Sankasi Files</text>
+  <text class="text-secondary" x="342" y="380" font-size="11">File manager</text>
+  <text class="text-secondary" x="620" y="366" font-size="12">0.4.2-1</text>
+  <text class="text-secondary" x="740" y="366" font-size="12">12 MB</text>
+  <rect class="surface" x="860" y="348" width="60" height="24" rx="4"/>
+  <rect class="border" x="860" y="348" width="60" height="24" rx="4"/>
+  <text class="text-secondary" x="890" y="365" font-size="11" text-anchor="middle">Open</text>
+  <rect class="surface" x="928" y="348" width="24" height="24" rx="4"/>
+  <rect class="border" x="928" y="348" width="24" height="24" rx="4"/>
+  <text class="danger" x="940" y="365" font-size="13" text-anchor="middle">×</text>
+  <!-- App row 4: Sankasi Terminal -->
+  <rect x="290" y="388" width="650" height="48" rx="4" fill="transparent"/>
+  <rect fill="#596371" x="306" y="400" width="24" height="24" rx="4"/>
+  <text class="text-primary" x="342" y="418" font-size="13">Sankasi Terminal</text>
+  <text class="text-secondary" x="342" y="432" font-size="11">Terminal emulator</text>
+  <text class="text-secondary" x="620" y="418" font-size="12">0.3.1-1</text>
+  <text class="text-secondary" x="740" y="418" font-size="12">8 MB</text>
+  <rect class="surface" x="860" y="400" width="60" height="24" rx="4"/>
+  <rect class="border" x="860" y="400" width="60" height="24" rx="4"/>
+  <text class="text-secondary" x="890" y="417" font-size="11" text-anchor="middle">Open</text>
+  <rect class="surface" x="928" y="400" width="24" height="24" rx="4"/>
+  <rect class="border" x="928" y="400" width="24" height="24" rx="4"/>
+  <text class="danger" x="940" y="417" font-size="13" text-anchor="middle">×</text>
+  <!-- App row 5: GIMP -->
+  <rect class="hover" x="290" y="440" width="650" height="48" rx="4"/>
+  <rect fill="#B83C43" x="306" y="452" width="24" height="24" rx="4"/>
+  <text class="text-primary" x="342" y="470" font-size="13">GIMP</text>
+  <text class="text-secondary" x="342" y="484" font-size="11">Image editor</text>
+  <text class="text-secondary" x="620" y="470" font-size="12">2.10.36-1</text>
+  <text class="text-secondary" x="740" y="470" font-size="12">94 MB</text>
+  <rect class="surface" x="860" y="452" width="60" height="24" rx="4"/>
+  <rect class="border" x="860" y="452" width="60" height="24" rx="4"/>
+  <text class="text-secondary" x="890" y="469" font-size="11" text-anchor="middle">Open</text>
+  <rect class="surface" x="928" y="452" width="24" height="24" rx="4"/>
+  <rect class="border" x="928" y="452" width="24" height="24" rx="4"/>
+  <text class="danger" x="940" y="469" font-size="13" text-anchor="middle">×</text>
+  <!-- Footer count -->
+  <text class="text-muted" x="290" y="720" font-size="11">Showing 5 of 47 installed applications</text>
+</svg>

@@ -1,0 +1,4 @@
+[D-BUS Service]
+Name=org.sankasi.FilesShare1
+Exec=/usr/bin/sankasi-files-share
+SystemdService=sankasi-files-share.service

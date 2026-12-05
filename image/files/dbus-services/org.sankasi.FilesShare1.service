@@ -1,0 +1,4 @@
+[D-BUS Service]
+Name=org.sankasi.FilesShare1
+Exec=/usr/libexec/sankasi/sankasi-files-share
+User=root

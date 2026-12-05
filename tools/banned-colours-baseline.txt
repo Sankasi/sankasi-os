@@ -1,0 +1,6 @@
+2 apps/files/src/main.rs
+2 apps/files/src/view.rs
+4 apps/settings/src/main.rs
+3 apps/settings/src/panels/mod.rs
+2 apps/terminal/src/main.rs
+3 apps/welcome/src/lib.rs

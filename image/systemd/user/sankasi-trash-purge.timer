@@ -1,0 +1,10 @@
+[Unit]
+Description=Enforce the Trash retention rule at login and then daily
+
+[Timer]
+OnStartupSec=2min
+OnUnitActiveSec=1d
+Unit=sankasi-trash-purge.service
+
+[Install]
+WantedBy=timers.target

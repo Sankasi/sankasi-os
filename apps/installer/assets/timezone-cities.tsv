@@ -1,0 +1,21 @@
+# IANA tzdata 2026f zone.tab representative coordinates (public domain).
+# IANA id, latitude, longitude (decimal degrees). UTC has no city marker.
+Asia/Dubai	25.30000	55.30000
+Australia/Sydney	-33.86667	151.21667
+America/Sao_Paulo	-23.53333	-46.61667
+Asia/Shanghai	31.23333	121.46667
+Europe/Berlin	52.50000	13.36667
+Africa/Cairo	30.05000	31.25000
+Europe/Paris	48.86667	2.33333
+Europe/London	51.50833	-0.12528
+Asia/Kolkata	22.53333	88.36667
+Asia/Tokyo	35.65444	139.74472
+Asia/Seoul	37.55000	126.96667
+Pacific/Auckland	-36.86667	174.76667
+Europe/Moscow	55.75583	37.61778
+Asia/Singapore	1.28333	103.85000
+America/New_York	40.71417	-74.00639
+America/Chicago	41.85000	-87.65000
+America/Denver	39.73917	-104.98417
+America/Los_Angeles	34.05222	-118.24278
+Africa/Johannesburg	-26.25000	28.00000

@@ -1,0 +1,80 @@
+#!/usr/bin/env python3
+"""BL1818 follow-up: the tour's self-check reads the compositor's inspect report and prints one line:
+
+    capture=<stage> tiles=<n> popups=<namespace,namespace | ->
+
+`tiles` (BL1955) is the number of app tiles (list items) the launcher shows: 0 when it is not open. `stage` is the capture UI's stage (idle, toolbar, picking, countdown, ...). `popups` are the open bar popovers and the launcher
+(every `sankasi-*` band except the top bar). Nothing is printed when the report cannot be read (a machine without the
+socket): the tour then skips the check.
+"""
+import json
+import os
+import socket
+import sys
+# BL4484: python3 -I excludes the script directory from sys.path, so runtime_dir
+# must be found explicitly. Insert the script's own directory at the front.
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from runtime_dir import compositor_sock
+
+
+def report(path):
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    s.settimeout(5)
+    s.connect(path)
+    data = b""
+    while True:
+        chunk = s.recv(65536)
+        if not chunk:
+            break
+        data += chunk
+    return json.loads(data)
+
+
+def count_items(node):
+    """List items under a tree node (the launcher's app tiles)."""
+    n = 0
+    if isinstance(node, dict):
+        role = "".join(c for c in str(node.get("role", "")).lower() if c.isalpha())
+        n += 1 if role == "listitem" else 0
+        n += sum(count_items(v) for v in node.values() if isinstance(v, (dict, list)))
+    elif isinstance(node, list):
+        n += sum(count_items(v) for v in node)
+    return n
+
+
+def popup_items(node):
+    """Nodes the bar's tree gives to the open popover's entries: ids `popup-N` (a launcher tile or a search row)."""
+    n = 0
+    if isinstance(node, dict):
+        key = str(node.get("id") or node.get("key") or "")
+        n += 1 if key.startswith("popup-") else 0
+        n += sum(popup_items(v) for v in node.values() if isinstance(v, (dict, list)))
+    elif isinstance(node, list):
+        n += sum(popup_items(v) for v in node)
+    return n
+
+
+def tiles(rep):
+    """The app tiles the open launcher shows. The launcher is a popover of the top bar and its surface declares no tree of its own (the band
+    says `undeclared`); its tiles are the `popup-N` entries of the bar's own tree (shell/top-bar-native/src/a11y.rs). A launcher band that
+    does carry a tree of its own (a list item per tile) is counted too."""
+    bands = rep.get("bands", [])
+    if not any(b.get("namespace") == "sankasi-launcher" for b in bands):
+        return 0
+    own = sum(count_items((b.get("a11y") or {}).get("tree")) for b in bands if b.get("namespace") == "sankasi-launcher")
+    bar = sum(popup_items((b.get("a11y") or {}).get("tree")) for b in bands if b.get("namespace") == "sankasi-top-bar")
+    return own + bar
+
+
+def line(rep):
+    stage = (rep.get("capture") or {}).get("stage", "idle")
+    popups = sorted({b.get("namespace", "") for b in rep.get("bands", []) if b.get("namespace", "").startswith("sankasi-") and b.get("namespace") != "sankasi-top-bar"})
+    return "capture=%s tiles=%d popups=%s" % (stage, tiles(rep), ",".join(popups) if popups else "-")
+
+
+if __name__ == "__main__":
+    sock = compositor_sock()
+    try:
+        print(line(report(sock)))
+    except (OSError, ValueError):
+        sys.exit(0)

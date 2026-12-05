@@ -1,0 +1,8 @@
+[package]
+name = "sankasi-test-timing"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "BL2102: deadlines in tests that wait on a child process scale with the machine (SK_TEST_TIMEOUT_SCALE)"
+
+[dependencies]

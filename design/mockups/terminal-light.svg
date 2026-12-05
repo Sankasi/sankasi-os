@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 800" width="1200" height="800">
+  <defs>
+    <style>
+      .bg { fill: #E9EDF2; }
+      .window { fill: #FBFCFD; }
+      .titlebar { fill: #F6F7F9; }
+      .border { stroke: #DCE1E7; stroke-width: 1; fill: none; }
+      .text-primary { fill: #20242B; font-family: monospace; }
+      .text-muted { fill: #737E8B; font-family: monospace; }
+      .text-green { fill: #20805A; font-family: monospace; }
+      .text-blue { fill: #2868C7; font-family: monospace; }
+      .text-yellow { fill: #A56812; font-family: monospace; }
+      .coral { fill: #FF7479; }
+      .amber { fill: #E7B55E; }
+      .teal { fill: #55C698; }
+      .tab-active { fill: #FFFFFF; }
+      .tab-inactive { fill: #F6F7F9; }
+      .cursor { fill: #20242B; }
+    </style>
+  </defs>
+  <rect class="bg" width="1200" height="800"/>
+  <rect class="window" x="40" y="40" width="1120" height="720" rx="8"/>
+  <rect class="border" x="40" y="40" width="1120" height="720" rx="8"/>
+  <rect class="titlebar" x="40" y="40" width="1120" height="28" rx="8"/>
+  <rect class="titlebar" x="40" y="60" width="1120" height="8"/>
+  <circle class="teal" cx="1118" cy="54" r="6"/>
+  <circle class="amber" cx="1104" cy="54" r="6"/>
+  <circle class="coral" cx="1090" cy="54" r="6"/>
+  <rect class="tab-active" x="40" y="68" width="200" height="32"/>
+  <text class="text-primary" x="60" y="89" font-size="12">robin@sankasi:~</text>
+  <text class="text-muted" x="220" y="89" font-size="12">×</text>
+  <rect class="tab-inactive" x="240" y="68" width="160" height="32"/>
+  <text class="text-muted" x="260" y="89" font-size="12">htop</text>
+  <text class="text-muted" x="380" y="89" font-size="12">×</text>
+  <rect class="tab-inactive" x="400" y="68" width="40" height="32"/>
+  <text class="text-muted" x="414" y="89" font-size="14">+</text>
+  <line stroke="#DCE1E7" x1="40" y1="100" x2="1160" y2="100"/>
+  <text class="text-green" x="60" y="130" font-size="13">robin@sankasi</text><text class="text-primary" x="196" y="130" font-size="13">:</text><text class="text-blue" x="204" y="130" font-size="13">~</text><text class="text-primary" x="216" y="130" font-size="13">$ ls -la design/mockups/</text>
+  <text class="text-primary" x="60" y="152" font-size="13">total 2840</text>
+  <text class="text-primary" x="60" y="170" font-size="13">drwxrwxr-x 2 debian debian   4096 Nov 24 06:10 .</text>
+  <text class="text-primary" x="60" y="188" font-size="13">drwxrwxr-x 7 debian debian   4096 Nov 24 05:35 ..</text>
+  <text class="text-primary" x="60" y="206" font-size="13">-rw-rw-r-- 1 debian debian 132875 Nov 24 05:54 store-app-page-dark.png</text>
+  <text class="text-primary" x="60" y="224" font-size="13">-rw-rw-r-- 1 debian debian  11842 Nov 24 05:54 store-app-page-dark.svg</text>
+  <text class="text-primary" x="60" y="242" font-size="13">-rw-rw-r-- 1 debian debian 131914 Nov 24 05:54 store-app-page-light.png</text>
+  <text class="text-primary" x="60" y="260" font-size="13">-rw-rw-r-- 1 debian debian  11798 Nov 24 05:54 store-app-page-light.svg</text>
+  <text class="text-primary" x="60" y="278" font-size="13">-rw-rw-r-- 1 debian debian 157366 Nov 24 05:54 store-browse-dark.png</text>
+  <text class="text-primary" x="60" y="296" font-size="13">-rw-rw-r-- 1 debian debian  14218 Nov 24 05:54 store-browse-dark.svg</text>
+  <text class="text-primary" x="60" y="314" font-size="13">-rw-rw-r-- 1 debian debian 155465 Nov 24 05:54 store-browse-light.png</text>
+  <text class="text-primary" x="60" y="332" font-size="13">-rw-rw-r-- 1 debian debian  14102 Nov 24 05:54 store-browse-light.svg</text>
+  <text class="text-green" x="60" y="362" font-size="13">robin@sankasi</text><text class="text-primary" x="196" y="362" font-size="13">:</text><text class="text-blue" x="204" y="362" font-size="13">~</text><text class="text-primary" x="216" y="362" font-size="13">$ cargo build --release 2>&amp;1 | tail -5</text>
+  <text class="text-yellow" x="60" y="384" font-size="13">   Compiling sankasi-compositor v0.1.0 (/data/wt-sk/astra2/compositor)</text>
+  <text class="text-yellow" x="60" y="402" font-size="13">   Compiling sankasi-shell v0.1.0 (/data/wt-sk/astra2/shell)</text>
+  <text class="text-green" x="60" y="420" font-size="13">    Finished release [optimized] target(s) in 42.8s</text>
+  <text class="text-green" x="60" y="450" font-size="13">robin@sankasi</text><text class="text-primary" x="196" y="450" font-size="13">:</text><text class="text-blue" x="204" y="450" font-size="13">~</text><text class="text-primary" x="216" y="450" font-size="13">$ git log --oneline -5</text>
+  <text class="text-yellow" x="60" y="472" font-size="13">983243f</text><text class="text-primary" x="120" y="472" font-size="13"> design: add Settings app mockups for 7 panes (light+dark)</text>
+  <text class="text-yellow" x="60" y="490" font-size="13">26be2e0</text><text class="text-primary" x="120" y="490" font-size="13"> design: add Files app browse mockups (light+dark)</text>
+  <text class="text-yellow" x="60" y="508" font-size="13">5f7982e</text><text class="text-primary" x="120" y="508" font-size="13"> design: render wallpaper PNGs and add App Store mockups (AS1-AS6)</text>
+  <text class="text-yellow" x="60" y="526" font-size="13">b19206c</text><text class="text-primary" x="120" y="526" font-size="13"> design: add 6 Obsidian Black wallpapers and top-bar icon set</text>
+  <text class="text-yellow" x="60" y="544" font-size="13">ca937f3</text><text class="text-primary" x="120" y="544" font-size="13"> docs: Sankasi OS core checklist (SB, SC, TB, WP, WN, LT, CA)</text>
+  <text class="text-green" x="60" y="574" font-size="13">robin@sankasi</text><text class="text-primary" x="196" y="574" font-size="13">:</text><text class="text-blue" x="204" y="574" font-size="13">~</text><text class="text-primary" x="216" y="574" font-size="13">$ </text>
+  <rect class="cursor" x="228" y="562" width="8" height="16" opacity="0.8"/>
+  <rect fill="#E8EBF0" x="1148" y="100" width="12" height="660" rx="6"/>
+  <rect fill="#DCE1E7" x="1148" y="100" width="12" height="200" rx="6"/>
+</svg>

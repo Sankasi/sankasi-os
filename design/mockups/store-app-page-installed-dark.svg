@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 600" width="800" height="600">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#121110"/>
+      <stop offset="100%" stop-color="#1a1918"/>
+    </linearGradient>
+  </defs>
+  <rect width="800" height="600" fill="url(#bg)"/>
+  <rect x="0" y="0" width="200" height="600" fill="#1a1918"/>
+  <rect x="0" y="0" width="200" height="1" fill="#292725" opacity="0.4"/>
+  <text x="20" y="40" font-family="Inter,sans-serif" font-size="13" font-weight="600" fill="#f0edea">App Store</text>
+  <text x="20" y="80" font-family="Inter,sans-serif" font-size="12" fill="#929CA8">Home</text>
+  <text x="20" y="108" font-family="Inter,sans-serif" font-size="12" fill="#929CA8">Browse</text>
+  <text x="20" y="136" font-family="Inter,sans-serif" font-size="12" fill="#929CA8">Updates</text>
+  <text x="20" y="164" font-family="Inter,sans-serif" font-size="12" fill="#929CA8">Installed</text>
+  <rect x="200" y="0" width="600" height="600" fill="#121110"/>
+  <rect x="232" y="32" width="64" height="64" rx="12" fill="#f05a38"/>
+  <text x="264" y="72" text-anchor="middle" font-family="Inter,sans-serif" font-size="24" font-weight="700" fill="#1a0a06">F</text>
+  <text x="312" y="52" font-family="Inter,sans-serif" font-size="20" font-weight="600" fill="#f0edea">Firefox ESR</text>
+  <text x="312" y="72" font-family="Inter,sans-serif" font-size="12" fill="#929CA8">Mozilla · Web Browser</text>
+  <text x="312" y="90" font-family="Inter,sans-serif" font-size="11" fill="#6B7280">Source: Debian main</text>
+  <!-- Open button -->
+  <rect x="520" y="40" width="90" height="36" rx="6" fill="#f05a38"/>
+  <text x="565" y="63" text-anchor="middle" font-family="Inter,sans-serif" font-size="12" font-weight="600" fill="#fffdfb">Open</text>
+  <!-- Remove button -->
+  <rect x="620" y="40" width="100" height="36" rx="6" fill="none" stroke="#f0607a" stroke-width="1.5"/>
+  <text x="670" y="63" text-anchor="middle" font-family="Inter,sans-serif" font-size="12" font-weight="500" fill="#f0607a">Remove</text>
+  <!-- Installed badge -->
+  <circle cx="244" cy="84" r="4" fill="#86c262"/>
+  <!-- Description section -->
+  <text x="232" y="128" font-family="Inter,sans-serif" font-size="13" font-weight="600" fill="#f0edea">About</text>
+  <text x="232" y="148" font-family="Inter,sans-serif" font-size="12" fill="#929CA8">Mozilla Firefox is a free and open-source web browser.</text>
+  <text x="232" y="166" font-family="Inter,sans-serif" font-size="12" fill="#929CA8">It uses the Gecko rendering engine and supports modern</text>
+  <text x="232" y="184" font-family="Inter,sans-serif" font-size="12" fill="#929CA8">web standards including HTML5, CSS3, and WebAssembly.</text>
+  <!-- Screenshots section -->
+  <text x="232" y="224" font-family="Inter,sans-serif" font-size="13" font-weight="600" fill="#f0edea">Screenshots</text>
+  <rect x="232" y="240" width="220" height="140" rx="6" fill="#232120" stroke="#292725" stroke-width="1"/>
+  <rect x="262" y="260" width="160" height="100" rx="4" fill="#2c2a28"/>
+  <rect x="468" y="240" width="220" height="140" rx="6" fill="#232120" stroke="#292725" stroke-width="1"/>
+  <rect x="498" y="260" width="160" height="100" rx="4" fill="#2c2a28"/>
+  <!-- Details section -->
+  <text x="232" y="412" font-family="Inter,sans-serif" font-size="13" font-weight="600" fill="#f0edea">Details</text>
+  <text x="232" y="434" font-family="Inter,sans-serif" font-size="11" fill="#6B7280">Version</text>
+  <text x="340" y="434" font-family="Inter,sans-serif" font-size="11" fill="#929CA8">128.5.0esr-1</text>
+  <text x="232" y="452" font-family="Inter,sans-serif" font-size="11" fill="#6B7280">Size</text>
+  <text x="340" y="452" font-family="Inter,sans-serif" font-size="11" fill="#929CA8">75 MB</text>
+  <text x="232" y="470" font-family="Inter,sans-serif" font-size="11" fill="#6B7280">License</text>
+  <text x="340" y="470" font-family="Inter,sans-serif" font-size="11" fill="#929CA8">MPL-2.0</text>
+  <text x="232" y="488" font-family="Inter,sans-serif" font-size="11" fill="#6B7280">Source</text>
+  <text x="340" y="488" font-family="Inter,sans-serif" font-size="11" fill="#929CA8">Debian main (official)</text>
+  <text x="232" y="506" font-family="Inter,sans-serif" font-size="11" fill="#6B7280">Installed</text>
+  <text x="340" y="506" font-family="Inter,sans-serif" font-size="11" fill="#86c262">Yes</text>
+</svg>

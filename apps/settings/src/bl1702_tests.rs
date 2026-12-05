@@ -1,0 +1,103 @@
+//! BL1702: About shows product release, base version and build as three labelled rows read from the installed package, and the
+//! processor card keeps its text inside at larger text sizes.
+use crate::panels::{AboutItem, ABOUT_LOG};
+use sankasi_toolkit::{render::Renderer, text::FontCache};
+use sankasi_ui::theme::Theme;
+use std::os::unix::fs::PermissionsExt;
+
+fn draw(text_scale: f32, width: u32) -> Vec<AboutItem> {
+    ABOUT_LOG.with(|l| l.borrow_mut().clear());
+    crate::panels::hits::clear();
+    let theme = Theme::dark();
+    let mut font = FontCache::new(13.0 * text_scale);
+    let mut buf = Renderer::new(width + 304, 1100);
+    buf.clear(theme.bg);
+    crate::panels::draw_about_at(&mut buf, &theme, &mut font, 272, 40, width, &crate::about_updates::UpdateFlow::new(), std::time::Instant::now());
+    ABOUT_LOG.with(|l| l.borrow().clone())
+}
+
+/// A dpkg-query that answers `version` (or fails when None) through the service CLI seam.
+fn fake_dpkg(dir: &std::path::Path, version: Option<&str>) {
+    let body = match version {
+        Some(v) => format!("#!/bin/sh\nprintf '%s' '{v}'\n"),
+        None => "#!/bin/sh\nexit 1\n".to_string(),
+    };
+    let p = dir.join("dpkg-query");
+    std::fs::write(&p, body).unwrap();
+    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+    crate::tenv::set_var("SANKASI_TEST_SERVICE_DPKG_QUERY", p.to_str().unwrap());
+}
+
+/// BL4423 (design bl4423-sizes): the product release is the version beside "Sankasi OS" (the duplicate Release row is gone).
+fn release(items: &[AboutItem]) -> Option<String> {
+    items.iter().find_map(|i| match i { AboutItem::VersionLink(v) => Some(v.clone()), _ => None })
+}
+
+fn rows(items: &[AboutItem]) -> Vec<(String, String)> {
+    items.iter().filter_map(|i| match i { AboutItem::VersionRow(l, v) => Some((l.clone(), v.clone())), _ => None }).collect()
+}
+
+#[test]
+fn a_package_version_splits_into_base_and_build() {
+    assert_eq!(crate::system_info::split_package_version("0.1.0+202611280303"), ("0.1.0".into(), Some("202611280303".into())));
+    assert_eq!(crate::system_info::split_package_version("0.1.0+202611280303.g84fad94"), ("0.1.0".into(), Some("202611280303".into())), "the git hash is not the build");
+    assert_eq!(crate::system_info::split_package_version("0.2.1"), ("0.2.1".into(), None));
+    assert_eq!(crate::system_info::split_package_version("+5"), ("+5".into(), None), "no release, no split");
+}
+
+/// BL4394 (desktop-review-4dec): one "Version" row visible by default; Base and Build live
+/// behind the collapsed "Technical details" disclosure. The release beside the name is still
+/// the copyable version link.
+#[test]
+fn bl1702_about_shows_one_version_row_with_technical_details_collapsed() {
+    let dir = tempfile::tempdir().unwrap();
+    fake_dpkg(dir.path(), Some("0.1.0+202611280303"));
+    let items = draw(1.0, 640);
+    let rows = rows(&items);
+    let labels: Vec<&str> = rows.iter().map(|(l, _)| l.as_str()).collect();
+    assert_eq!(labels, ["Version"], "BL4394: one visible version row (details collapsed)");
+    let release = release(&items).expect("the release beside the name");
+    assert_eq!(release, "0.1.0", "the product release is the installed package's");
+    assert_eq!(rows[0].1, "0.1.0", "the Version row shows the release value");
+    assert_ne!(release, "13", "not the bare distro number");
+    // Technical details disclosure exists (collapsed by default)
+    let build_shown = items.iter().find_map(|i| match i {
+        crate::panels::AboutItem::BuildShown(s) => Some(s.clone()), _ => None,
+    }).expect("the Technical details disclosure label");
+    assert!(build_shown.contains("Technical details"), "disclosure label present: {}", build_shown);
+    assert!(build_shown.starts_with('\u{25B8}'), "collapsed chevron: {}", build_shown);
+    crate::tenv::remove_var("SANKASI_TEST_SERVICE_DPKG_QUERY");
+}
+
+/// BL4394: without a package, one "Version" row shows the OS version; build details remain
+/// behind the collapsed Technical details disclosure.
+#[test]
+fn bl1702_without_an_installed_package_the_version_row_shows_the_os_version() {
+    let dir = tempfile::tempdir().unwrap();
+    fake_dpkg(dir.path(), None);
+    let items = draw(1.0, 640);
+    let rows = rows(&items);
+    assert_eq!(rows.len(), 1, "BL4394: one visible row when collapsed");
+    assert_eq!(rows[0].0, "Version");
+    assert_eq!(rows[0].1, crate::system_info::os_version(), "falls back to the image version");
+    assert_eq!(release(&items).expect("the release beside the name"), crate::system_info::os_version());
+    crate::tenv::remove_var("SANKASI_TEST_SERVICE_DPKG_QUERY");
+}
+
+#[test]
+fn bl1702_the_processor_text_stays_12_px_inside_its_card_at_larger_text_sizes() {
+    crate::system_info::set_fake_cpu_for_tests(Some(
+        "Intel(R) Xeon(R) Platinum 8480+ 56-Core Processor Extended Validation Engineering Sample Edition 4.20GHz Turbo Boost Enabled",
+    ));
+    for (scale, width) in [(1.25f32, 640u32), (1.5, 640), (1.5, 520)] {
+        let items = draw(scale, width);
+        let (card, text) = items.iter().find_map(|i| match i { AboutItem::Card(c, card, text) if c == "Processor" => Some((*card, *text)), _ => None }).expect("the processor card");
+        let (cx, cy, cw, ch) = card;
+        let (tx, ty, tw, th) = text;
+        assert!(tx >= cx + 12 && ty >= cy + 12, "scale {scale} width {width}: text starts inside the card: {text:?} in {card:?}");
+        assert!(tx + tw <= cx + cw - 12, "scale {scale} width {width}: text right edge {} within {} of the card edge {}", tx + tw, 12, cx + cw);
+        assert!(ty + th <= cy + ch - 12, "scale {scale} width {width}: text bottom {} within 12 px of the card bottom {}", ty + th, cy + ch);
+        assert!(th > 0 && tw > 0);
+    }
+    crate::system_info::set_fake_cpu_for_tests(None);
+}

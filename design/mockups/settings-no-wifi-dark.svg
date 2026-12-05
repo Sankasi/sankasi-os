@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 800" width="1200" height="800">
+  <defs>
+    <style>
+      .bg { fill: #090B0F; }
+      .window { fill: #15181D; }
+      .titlebar { fill: #191D23; }
+      .sidebar { fill: #101318; }
+      .surface { fill: #15181D; }
+      .border { stroke: #292E36; stroke-width: 1; fill: none; }
+      .divider { stroke: #303640; stroke-width: 1; }
+      .text-primary { fill: #F4F6F9; font-family: sans-serif; }
+      .text-secondary { fill: #AAB2BF; font-family: sans-serif; }
+      .text-muted { fill: #929CA8; font-family: sans-serif; }
+      .accent { fill: #3569BD; }
+      .hover { fill: #252A32; }
+      .selected { fill: #273A56; }
+      .btn-text { fill: #FFFFFF; font-family: sans-serif; font-size: 13px; }
+      .coral { fill: #FF7479; }
+      .amber { fill: #E7B55E; }
+      .teal { fill: #55C698; }
+      .icon-stroke { stroke: #929CA8; stroke-width: 2; fill: none; }
+    </style>
+  </defs>
+  <rect class="bg" width="1200" height="800"/>
+  <rect class="window" x="40" y="40" width="1120" height="720" rx="8"/>
+  <rect class="border" x="40" y="40" width="1120" height="720" rx="8"/>
+  <rect class="titlebar" x="40" y="40" width="1120" height="28" rx="8"/>
+  <rect class="titlebar" x="40" y="60" width="1120" height="8"/>
+  <circle class="teal" cx="1118" cy="54" r="6"/>
+  <circle class="amber" cx="1104" cy="54" r="6"/>
+  <circle class="coral" cx="1090" cy="54" r="6"/>
+  <!-- Sidebar -->
+  <rect class="sidebar" x="40" y="68" width="220" height="692"/>
+  <line class="border" x1="260" y1="68" x2="260" y2="760"/>
+  <text class="text-muted" x="56" y="96" font-size="11" font-weight="600">SETTINGS</text>
+  <text class="text-secondary" x="64" y="120" font-size="13">Display</text>
+  <rect class="selected" x="48" y="128" width="204" height="30" rx="4"/>
+  <text class="text-primary" x="64" y="148" font-size="13" font-weight="600">Network</text>
+  <text class="text-secondary" x="64" y="172" font-size="13">Sound</text>
+  <text class="text-secondary" x="64" y="196" font-size="13">Power</text>
+  <text class="text-secondary" x="64" y="220" font-size="13">Users</text>
+  <text class="text-secondary" x="64" y="244" font-size="13">Wallpaper</text>
+  <text class="text-secondary" x="64" y="268" font-size="13">Keyboard</text>
+  <text class="text-secondary" x="64" y="292" font-size="13">Appearance</text>
+  <text class="text-secondary" x="64" y="316" font-size="13">Default Apps</text>
+  <text class="text-secondary" x="64" y="340" font-size="13">Apps</text>
+  <text class="text-secondary" x="64" y="364" font-size="13">About</text>
+  <!-- Main content: Wi-Fi pane with no adapter -->
+  <text class="text-primary" x="290" y="108" font-size="20" font-weight="600">Network</text>
+  <text class="text-secondary" x="290" y="132" font-size="13">Manage network connections</text>
+  <!-- Wi-Fi section header -->
+  <line class="divider" x1="290" y1="152" x2="1130" y2="152"/>
+  <text class="text-primary" x="290" y="180" font-size="15" font-weight="600">Wi-Fi</text>
+  <!-- No adapter state centred in Wi-Fi area -->
+  <g transform="translate(710, 320)">
+    <!-- Wi-Fi icon with slash -->
+    <path class="icon-stroke" d="M-30,10 Q0,-30 30,10" stroke-linecap="round"/>
+    <path class="icon-stroke" d="M-20,4 Q0,-16 20,4" stroke-linecap="round"/>
+    <path class="icon-stroke" d="M-10,-2 Q0,-8 10,-2" stroke-linecap="round"/>
+    <circle class="icon-stroke" cx="0" cy="8" r="3" fill="#929CA8"/>
+    <!-- Diagonal slash -->
+    <line x1="-34" y1="-28" x2="34" y2="28" stroke="#FF7479" stroke-width="2.5" stroke-linecap="round"/>
+  </g>
+  <text class="text-primary" x="710" y="380" font-size="16" font-weight="600" text-anchor="middle">No Wi-Fi adapter found</text>
+  <text class="text-secondary" x="710" y="404" font-size="13" text-anchor="middle">Connect a Wi-Fi adapter or use Ethernet to get online.</text>
+  <!-- Wired section below -->
+  <line class="divider" x1="290" y1="460" x2="1130" y2="460"/>
+  <text class="text-primary" x="290" y="488" font-size="15" font-weight="600">Wired</text>
+  <rect class="surface" x="290" y="500" width="840" height="44" rx="6"/>
+  <rect class="border" x="290" y="500" width="840" height="44" rx="6"/>
+  <text class="text-secondary" x="310" y="527" font-size="13">Ethernet — Unplugged</text>
+</svg>

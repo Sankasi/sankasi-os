@@ -1,0 +1,92 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1920 1080" width="1920" height="1080">
+  <defs>
+    <style>
+      .bg { fill: #F4F6F9; }
+      .surface { fill: #FFFFFF; }
+      .titlebar-top { fill: #F0F2F5; }
+      .titlebar-bottom { fill: #E8EBF0; }
+      .border { stroke: #D0D5DD; stroke-width: 1; fill: none; }
+      .text-primary { fill: #1A1D23; font-family: Inter, sans-serif; }
+      .text-secondary { fill: #6B7280; font-family: Inter, sans-serif; }
+      .text-muted { fill: #9CA3AF; font-family: Inter, sans-serif; }
+      .accent { fill: #3569BD; }
+      .selected { fill: #E0EAFF; }
+      .card-bg { fill: #F8F9FB; }
+      .ctl-close { fill: #FF7479; }
+      .ctl-max { fill: #E7B55E; }
+      .ctl-min { fill: #55C698; }
+      .divider { stroke: #D0D5DD; stroke-width: 1; }
+      .btn-text { fill: #FFFFFF; font-family: Inter, sans-serif; }
+      .warning { fill: #E7B55E; }
+    </style>
+  </defs>
+  <!-- Desktop background -->
+  <rect class="bg" width="1920" height="1080"/>
+  <!-- Dialog shadow -->
+  <rect x="458" y="268" width="1004" height="544" rx="10" fill="#000" opacity="0.08"/>
+  <!-- Dialog body -->
+  <rect class="surface" x="460" y="260" width="1000" height="540" rx="8"/>
+  <rect class="border" x="460" y="260" width="1000" height="540" rx="8"/>
+  <!-- Title bar -->
+  <rect class="titlebar-top" x="460" y="260" width="1000" height="20" rx="8"/>
+  <rect class="titlebar-top" x="460" y="272" width="1000" height="8"/>
+  <rect class="titlebar-bottom" x="460" y="280" width="1000" height="16"/>
+  <line class="divider" x1="460" y1="296" x2="1460" y2="296"/>
+  <!-- Traffic lights -->
+  <circle class="ctl-close" cx="482" cy="278" r="6"/>
+  <circle class="ctl-max" cx="502" cy="278" r="6"/>
+  <circle class="ctl-min" cx="522" cy="278" r="6"/>
+  <!-- Title -->
+  <text class="text-primary" x="960" y="284" font-size="13" font-weight="500" text-anchor="middle">File Conflict</text>
+  <!-- Warning icon -->
+  <circle class="warning" cx="520" cy="330" r="18"/>
+  <text x="520" y="337" text-anchor="middle" font-size="20" fill="#1A1D23" font-family="Inter, sans-serif" font-weight="700">!</text>
+  <!-- Heading -->
+  <text class="text-primary" x="556" y="326" font-size="16" font-weight="600">A file named "report.pdf" already exists</text>
+  <text class="text-secondary" x="556" y="348" font-size="13">The destination folder already contains a file with this name.</text>
+  <!-- Existing file card -->
+  <text class="text-muted" x="520" y="390" font-size="11" font-weight="600">EXISTING FILE</text>
+  <rect class="card-bg" x="520" y="400" width="420" height="80" rx="6"/>
+  <rect class="border" x="520" y="400" width="420" height="80" rx="6"/>
+  <rect fill="#E8EBF0" x="536" y="416" width="40" height="40" rx="8"/>
+  <text x="556" y="443" text-anchor="middle" font-size="20" fill="#6B7280" font-family="Inter, sans-serif">📄</text>
+  <text class="text-primary" x="592" y="432" font-size="13" font-weight="500">report.pdf</text>
+  <text class="text-muted" x="592" y="450" font-size="11">2.4 MB · Modified 2 hours ago</text>
+  <text class="text-muted" x="592" y="466" font-size="11">/home/jane/Documents/</text>
+  <!-- New file card -->
+  <text class="text-muted" x="980" y="390" font-size="11" font-weight="600">NEW FILE</text>
+  <rect class="card-bg" x="980" y="400" width="420" height="80" rx="6"/>
+  <rect class="border" x="980" y="400" width="420" height="80" rx="6"/>
+  <rect fill="#E8EBF0" x="996" y="416" width="40" height="40" rx="8"/>
+  <text x="1016" y="443" text-anchor="middle" font-size="20" fill="#6B7280" font-family="Inter, sans-serif">📄</text>
+  <text class="text-primary" x="1052" y="432" font-size="13" font-weight="500">report.pdf</text>
+  <text class="text-muted" x="1052" y="450" font-size="11">3.1 MB · Modified just now</text>
+  <text class="text-muted" x="1052" y="466" font-size="11">From: /home/jane/Downloads/</text>
+  <!-- Action options -->
+  <text class="text-muted" x="520" y="510" font-size="11" font-weight="600">WHAT WOULD YOU LIKE TO DO?</text>
+  <!-- Replace (selected) -->
+  <rect class="selected" x="520" y="520" width="280" height="44" rx="6"/>
+  <rect class="border" x="520" y="520" width="280" height="44" rx="6"/>
+  <text class="text-primary" x="540" y="548" font-size="13" font-weight="500">Replace</text>
+  <text class="text-muted" x="540" y="558" font-size="10">Overwrite the existing file</text>
+  <!-- Skip -->
+  <rect class="card-bg" x="820" y="520" width="280" height="44" rx="6"/>
+  <rect class="border" x="820" y="520" width="280" height="44" rx="6"/>
+  <text class="text-primary" x="840" y="548" font-size="13" font-weight="500">Skip</text>
+  <text class="text-muted" x="840" y="558" font-size="10">Keep the existing file</text>
+  <!-- Keep Both -->
+  <rect class="card-bg" x="1120" y="520" width="280" height="44" rx="6"/>
+  <rect class="border" x="1120" y="520" width="280" height="44" rx="6"/>
+  <text class="text-primary" x="1140" y="548" font-size="13" font-weight="500">Keep Both</text>
+  <text class="text-muted" x="1140" y="558" font-size="10">Rename to report (1).pdf</text>
+  <!-- Checkbox: apply to all -->
+  <rect fill="#E8EBF0" x="520" y="584" width="16" height="16" rx="3"/>
+  <rect class="border" x="520" y="584" width="16" height="16" rx="3"/>
+  <text class="text-secondary" x="544" y="597" font-size="12">Apply to all remaining conflicts (23 more)</text>
+  <!-- Buttons -->
+  <rect fill="#E8EBF0" x="1200" y="720" width="100" height="36" rx="6"/>
+  <text class="text-secondary" x="1250" y="744" font-size="13" text-anchor="middle">Cancel</text>
+  <rect class="accent" x="1320" y="720" width="120" height="36" rx="6"/>
+  <text class="btn-text" x="1380" y="744" font-size="13" text-anchor="middle">Confirm</text>
+</svg>

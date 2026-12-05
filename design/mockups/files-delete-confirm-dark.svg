@@ -1,0 +1,79 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1920 1080" width="1920" height="1080">
+  <defs>
+    <style>
+      .bg { fill: #090B0F; }
+      .surface { fill: #15181D; }
+      .titlebar-top { fill: #1E2228; }
+      .titlebar-bottom { fill: #191D23; }
+      .border { stroke: #292E36; stroke-width: 1; fill: none; }
+      .text-primary { fill: #F4F6F9; font-family: Inter, sans-serif; }
+      .text-secondary { fill: #AAB2BF; font-family: Inter, sans-serif; }
+      .text-muted { fill: #929CA8; font-family: Inter, sans-serif; }
+      .danger { fill: #FF7479; }
+      .card-bg { fill: #1B1F25; }
+      .ctl-close { fill: #FF7479; }
+      .ctl-max { fill: #E7B55E; }
+      .ctl-min { fill: #55C698; }
+      .divider { stroke: #303640; stroke-width: 1; }
+      .btn-text { fill: #FFFFFF; font-family: Inter, sans-serif; }
+    </style>
+  </defs>
+  <!-- Desktop background -->
+  <rect class="bg" width="1920" height="1080"/>
+  <!-- Dialog shadow -->
+  <rect x="558" y="338" width="804" height="404" rx="10" fill="#000" opacity="0.3"/>
+  <!-- Dialog body -->
+  <rect class="surface" x="560" y="330" width="800" height="400" rx="8"/>
+  <rect class="border" x="560" y="330" width="800" height="400" rx="8"/>
+  <!-- Title bar -->
+  <rect class="titlebar-top" x="560" y="330" width="800" height="20" rx="8"/>
+  <rect class="titlebar-top" x="560" y="342" width="800" height="8"/>
+  <rect class="titlebar-bottom" x="560" y="350" width="800" height="16"/>
+  <line class="divider" x1="560" y1="366" x2="1360" y2="366"/>
+  <!-- Traffic lights -->
+  <circle class="ctl-close" cx="582" cy="348" r="6"/>
+  <circle class="ctl-max" cx="602" cy="348" r="6"/>
+  <circle class="ctl-min" cx="622" cy="348" r="6"/>
+  <!-- Title -->
+  <text class="text-primary" x="960" y="354" font-size="13" font-weight="500" text-anchor="middle">Confirm Delete</text>
+  <!-- Warning icon -->
+  <circle class="danger" cx="620" cy="400" r="20"/>
+  <text x="620" y="408" text-anchor="middle" font-size="22" fill="#1A1D23" font-family="Inter, sans-serif" font-weight="700">!</text>
+  <!-- Heading -->
+  <text class="text-primary" x="660" y="396" font-size="16" font-weight="600">Move 3 items to Trash?</text>
+  <text class="text-secondary" x="660" y="418" font-size="13">These items will be moved to the Trash. You can restore them later.</text>
+  <!-- File list -->
+  <rect class="card-bg" x="620" y="444" width="680" height="140" rx="6"/>
+  <rect class="border" x="620" y="444" width="680" height="140" rx="6"/>
+  <!-- Item 1 -->
+  <rect fill="#252A32" x="636" y="458" width="28" height="28" rx="6"/>
+  <text x="650" y="478" text-anchor="middle" font-size="14" fill="#AAB2BF" font-family="Inter, sans-serif">📁</text>
+  <text class="text-primary" x="676" y="477" font-size="13">project-backup</text>
+  <text class="text-muted" x="1260" y="477" font-size="11" text-anchor="end">Folder · 1.2 GB</text>
+  <!-- Divider -->
+  <line class="divider" x1="636" y1="492" x2="1284" y2="492"/>
+  <!-- Item 2 -->
+  <rect fill="#252A32" x="636" y="500" width="28" height="28" rx="6"/>
+  <text x="650" y="520" text-anchor="middle" font-size="14" fill="#AAB2BF" font-family="Inter, sans-serif">📄</text>
+  <text class="text-primary" x="676" y="519" font-size="13">notes-draft.txt</text>
+  <text class="text-muted" x="1260" y="519" font-size="11" text-anchor="end">Text file · 24 KB</text>
+  <!-- Divider -->
+  <line class="divider" x1="636" y1="534" x2="1284" y2="534"/>
+  <!-- Item 3 -->
+  <rect fill="#252A32" x="636" y="542" width="28" height="28" rx="6"/>
+  <text x="650" y="562" text-anchor="middle" font-size="14" fill="#AAB2BF" font-family="Inter, sans-serif">🖼</text>
+  <text class="text-primary" x="676" y="561" font-size="13">screenshot-2026-11-24.png</text>
+  <text class="text-muted" x="1260" y="561" font-size="11" text-anchor="end">Image · 3.8 MB</text>
+  <!-- Info line -->
+  <text class="text-muted" x="620" y="612" font-size="12">Total size: 1.2 GB · 3 items selected</text>
+  <!-- Checkbox -->
+  <rect fill="#252A32" x="620" y="632" width="16" height="16" rx="3"/>
+  <rect class="border" x="620" y="632" width="16" height="16" rx="3"/>
+  <text class="text-secondary" x="644" y="645" font-size="12">Delete permanently (skip Trash)</text>
+  <!-- Buttons -->
+  <rect fill="#292E36" x="1080" y="670" width="100" height="36" rx="6"/>
+  <text class="text-secondary" x="1130" y="694" font-size="13" text-anchor="middle">Cancel</text>
+  <rect class="danger" x="1200" y="670" width="140" height="36" rx="6"/>
+  <text class="btn-text" x="1270" y="694" font-size="13" text-anchor="middle">Move to Trash</text>
+</svg>

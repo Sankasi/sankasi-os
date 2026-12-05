@@ -1,0 +1,19 @@
+# /etc/greetd/sankasi.toml — greetd configuration for Sankasi OS
+#
+# The greeter session starts the compositor in greeter mode, which launches
+# sankasi-greeter as a fullscreen layer-shell client. On successful auth,
+# greetd replaces the greeter session with the user's desktop session.
+
+[terminal]
+# vt = 1
+
+[default_session]
+# Compositor in greeter mode runs sankasi-greeter as a layer-shell client.
+# The compositor binary handles --greeter-mode internally (to be implemented).
+command = "sankasi-compositor --greeter-mode"
+user = "_greeter"
+
+[initial_session]
+# No autologin; always show the greeter.
+# command = "sankasi-desktop"
+# user = "sankasi"

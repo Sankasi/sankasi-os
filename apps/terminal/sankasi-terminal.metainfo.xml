@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>org.sankasi.Terminal</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT OR Apache-2.0</project_license>
+  <name>Sankasi Terminal</name>
+  <summary>Native Wayland terminal emulator for Sankasi OS</summary>
+  <description>
+    <p>
+      VT-compatible terminal emulator built on the vte parser and shared
+      sankasi-toolkit rendering stack. Designed for the Sankasi desktop shell
+      with native Wayland support, tab management, configurable fonts and
+      color schemes, and clipboard integration.
+    </p>
+  </description>
+  <launchable type="desktop-id">sankasi-terminal.desktop</launchable>
+ <url type="homepage">https://github.com/Sankasi/sankasi-os</url>
+  <developer id="org.sankasi">
+    <name>Sankasi OS Project</name>
+  </developer>
+  <categories>
+    <category>System</category>
+    <category>TerminalEmulator</category>
+  </categories>
+  <provides>
+    <binary>sankasi-terminal</binary>
+  </provides>
+  <content_rating type="oars-1.1"/>
+</component>

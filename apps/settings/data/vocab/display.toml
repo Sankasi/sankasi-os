@@ -1,0 +1,44 @@
+# Search vocabulary for the display pane (docs/design/settings-host.md section 3.3): terms the pane answers to,
+# declared here rather than derived from its title. Each [[section]] has its own term set so search lands inside it.
+
+terms = ["resolution", "scale", "refresh", "night light", "monitor"]
+
+[[section]]
+name = "Monitor Arrangement"
+terms = []
+
+[[section]]
+name = "Resolution"
+terms = []
+
+[[section]]
+name = "Refresh Rate"
+terms = ["hertz", "hz", "smoothness"]
+
+[[section]]
+name = "Scale"
+terms = []
+
+[[section]]
+name = "Night Light"
+terms = ["blue light", "eye strain", "warm colours", "evening"]
+
+[[section]]
+name = "Orientation"
+terms = []
+
+[[section]]
+name = "Mirror Displays"
+terms = []
+
+[[section]]
+name = "Identify Displays"
+terms = []
+
+[[section]]
+name = "Variable Refresh Rate"
+terms = []
+
+[[section]]
+name = "Make Primary"
+terms = []

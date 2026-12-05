@@ -1,0 +1,10 @@
+[Unit]
+Description=Refresh PackageKit metadata and the Store badge hourly
+
+[Timer]
+OnStartupSec=5min
+OnUnitActiveSec=1h
+Unit=sankasi-update-refresh.service
+
+[Install]
+WantedBy=timers.target

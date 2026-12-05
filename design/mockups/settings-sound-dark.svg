@@ -1,0 +1,89 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 800" width="1200" height="800">
+  <defs>
+    <style>
+      .bg { fill: #090B0F; }
+      .window { fill: #15181D; }
+      .titlebar { fill: #191D23; }
+      .sidebar { fill: #101318; }
+      .surface { fill: #15181D; }
+      .border { stroke: #292E36; stroke-width: 1; fill: none; }
+      .divider { stroke: #303640; stroke-width: 1; }
+      .text-primary { fill: #F4F6F9; font-family: sans-serif; }
+      .text-secondary { fill: #AAB2BF; font-family: sans-serif; }
+      .text-muted { fill: #929CA8; font-family: sans-serif; }
+      .accent { fill: #3569BD; }
+      .hover { fill: #252A32; }
+      .selected { fill: #273A56; }
+      .btn-text { fill: #FFFFFF; font-family: sans-serif; font-size: 13px; }
+      .coral { fill: #FF7479; }
+      .amber { fill: #E7B55E; }
+      .teal { fill: #55C698; }
+    </style>
+  </defs>
+  <rect class="bg" width="1200" height="800"/>
+  <rect class="window" x="40" y="40" width="1120" height="720" rx="8"/>
+  <rect class="border" x="40" y="40" width="1120" height="720" rx="8"/>
+  <rect class="titlebar" x="40" y="40" width="1120" height="28" rx="8"/>
+  <rect class="titlebar" x="40" y="60" width="1120" height="8"/>
+  <circle class="teal" cx="1118" cy="54" r="6"/>
+  <circle class="amber" cx="1104" cy="54" r="6"/>
+  <circle class="coral" cx="1090" cy="54" r="6"/>
+  <rect class="sidebar" x="40" y="68" width="220" height="692"/>
+  <line class="border" x1="260" y1="68" x2="260" y2="760"/>
+  <text class="text-muted" x="56" y="96" font-size="11" font-weight="600">SETTINGS</text>
+  <text class="text-secondary" x="64" y="120" font-size="13">Display</text>
+  <text class="text-secondary" x="64" y="144" font-size="13">Network</text>
+  <rect class="selected" x="48" y="152" width="204" height="30" rx="4"/>
+  <text class="text-primary" x="64" y="172" font-size="13" font-weight="600">Sound</text>
+  <text class="text-secondary" x="64" y="192" font-size="13">Power</text>
+  <text class="text-secondary" x="64" y="216" font-size="13">Users</text>
+  <text class="text-secondary" x="64" y="240" font-size="13">Wallpaper</text>
+  <text class="text-secondary" x="64" y="264" font-size="13">Keyboard</text>
+  <text class="text-secondary" x="64" y="288" font-size="13">Appearance</text>
+  <text class="text-secondary" x="64" y="312" font-size="13">About</text>
+  <text class="text-primary" x="290" y="108" font-size="20" font-weight="600">Sound</text>
+  <!-- Output volume -->
+  <text class="text-muted" x="290" y="148" font-size="11" font-weight="600">OUTPUT</text>
+  <text class="text-primary" x="290" y="172" font-size="14">Output Volume</text>
+  <rect fill="#292E36" x="290" y="188" width="500" height="6" rx="3"/>
+  <rect class="accent" x="290" y="188" width="350" height="6" rx="3"/>
+  <circle class="accent" cx="640" cy="191" r="10"/>
+  <text class="text-muted" x="810" y="196" font-size="13">70%</text>
+  <!-- Output device -->
+  <text class="text-primary" x="290" y="236" font-size="14">Output Device</text>
+  <rect class="surface" x="290" y="248" width="500" height="32" rx="5"/>
+  <rect class="border" x="290" y="248" width="500" height="32" rx="5"/>
+  <text class="text-primary" x="306" y="269" font-size="13">Built-in Audio Analog Stereo</text>
+  <text class="text-muted" x="770" y="269" font-size="12">▾</text>
+  <!-- Alert volume -->
+  <text class="text-primary" x="290" y="316" font-size="14">Alert Volume</text>
+  <rect fill="#292E36" x="290" y="332" width="500" height="6" rx="3"/>
+  <rect class="accent" x="290" y="332" width="400" height="6" rx="3"/>
+  <circle class="accent" cx="690" cy="335" r="10"/>
+  <text class="text-muted" x="810" y="340" font-size="13">80%</text>
+  <!-- Input section -->
+  <text class="text-muted" x="290" y="392" font-size="11" font-weight="600">INPUT</text>
+  <text class="text-primary" x="290" y="416" font-size="14">Input Volume</text>
+  <rect fill="#292E36" x="290" y="432" width="500" height="6" rx="3"/>
+  <rect class="accent" x="290" y="432" width="250" height="6" rx="3"/>
+  <circle class="accent" cx="540" cy="435" r="10"/>
+  <text class="text-muted" x="810" y="440" font-size="13">50%</text>
+  <!-- Input level meter -->
+  <text class="text-primary" x="290" y="476" font-size="14">Input Level</text>
+  <rect fill="#292E36" x="290" y="492" width="500" height="8" rx="4"/>
+  <rect class="success" x="290" y="492" width="180" height="8" rx="4"/>
+  <!-- Input device -->
+  <text class="text-primary" x="290" y="536" font-size="14">Input Device</text>
+  <rect class="surface" x="290" y="548" width="500" height="32" rx="5"/>
+  <rect class="border" x="290" y="548" width="500" height="32" rx="5"/>
+  <text class="text-primary" x="306" y="569" font-size="13">Built-in Microphone</text>
+  <text class="text-muted" x="770" y="569" font-size="12">▾</text>
+  <!-- System sounds toggle -->
+  <text class="text-muted" x="290" y="620" font-size="11" font-weight="600">SYSTEM SOUNDS</text>
+  <text class="text-primary" x="290" y="644" font-size="14">Play system sounds</text>
+  <text class="text-secondary" x="290" y="664" font-size="12">Notification alerts, login sound</text>
+  <rect fill="#273A56" x="290" y="680" width="40" height="22" rx="11"/>
+  <circle class="success" cx="318" cy="691" r="9"/>
+  <text class="text-muted" x="342" y="696" font-size="12">On</text>
+</svg>

@@ -1,0 +1,19 @@
+.TH COMPOSE-HEADLESS 1 "November 2026" "Sankasi OS" "User Commands"
+.SH NAME
+compose-headless \- headless compositor test harness
+.SH SYNOPSIS
+.B compose-headless
+.RI [ OPTIONS ]
+.SH DESCRIPTION
+.B compose-headless
+runs the Sankasi Wayland compositor without a real GPU or display output,
+for automated testing of window management, protocol handling and rendering.
+.SH OPTIONS
+.TP
+.B \-\-test NAME
+Run only the named test case.
+.TP
+.B \-\-output DIR
+Directory for screenshot and evidence output.
+.SH SEE ALSO
+.BR sankasi-compositor (1)

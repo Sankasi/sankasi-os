@@ -1,0 +1,15 @@
+[package]
+name = "sankasi-caller-identity"
+version = "0.1.0"
+edition = "2021"
+description = "S1 (SEC3, SEC11): CallerIdentity, the one way a local service knows who called; no bare pid"
+license = "Apache-2.0"
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+tempfile = "3"

@@ -1,0 +1,36 @@
+# Test threads get the main thread's usual 8 MB stack. libtest runs each test on a 2 MB thread, and the Builder's
+# UI tree (apps/builder/ui/app.json) is deep enough that building it overflowed that, while the app itself runs on
+# the main thread with 8 MB: canvas_bw3, builder_workbench, builder_designers_bf, bf5_publish_flow and others
+# aborted on clean main with "has overflowed its stack" (6 Nov).
+[env]
+RUST_MIN_STACK = "8388608"
+
+# S12 memory hardening: full RELRO, non-executable stack, immediate binding for all Rust binaries.
+# Applied via target linker args so every `cargo build --release` produces hardened ELF output
+# without needing per-invocation RUSTFLAGS (which would break cargo's release cache, see image/build-deb.sh:21).
+# F1: strip builder home paths from all release binaries so no /home/<user>/ leaks
+# into shipped artefacts. These apply even when RUSTFLAGS is not set on the command
+# line (local builds, CI test --no-run, ENGINE_BIN reuse). build-deb.sh's
+# HARDENED_RUSTFLAGS replaces these with its own set that includes the same remaps.
+[profile.release]
+# debuginfo is stripped by build-deb.sh; keeping it minimal here reduces path surface
+debug = 0
+# S12 CFI: LTO enables whole-program devirtualization and type-based call
+# validation, providing forward-edge control-flow integrity on Rust stable
+# (nightly -Zsanitizer=cfi requires unstable toolchain). Combined with PIE +
+# RELRO + stack canary, this closes the CFI gap named in docs/security/checklist.md S12.
+lto = true
+
+[target.x86_64-unknown-linux-gnu]
+rustflags = [
+    "-C", "relro-level=full",
+    "-C", "link-arg=-Wl,-z,relro,-z,now,-z,noexecstack",
+    "--remap-path-prefix=/home=/build",
+]
+
+[target.aarch64-unknown-linux-gnu]
+rustflags = [
+    "-C", "relro-level=full",
+    "-C", "link-arg=-Wl,-z,relro,-z,now,-z,noexecstack",
+    "--remap-path-prefix=/home=/build",
+]

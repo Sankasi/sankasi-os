@@ -1,0 +1,98 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      batches:
+        description: 'Only these test batches, e.g. 7-9 (empty: all)'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+  CARGO_INCREMENTAL: 0
+  # line tables only: enough for backtraces, a fraction of the disk of full debug info
+  # (the workspace has about 900 test binaries)
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  CARGO_PROFILE_TEST_DEBUG: line-tables-only
+  # one feature set for the whole workspace, so test batches that select different packages
+  # reuse the same dependency builds instead of rebuilding them with other features
+  CARGO_RESOLVER_FEATURE_UNIFICATION: workspace
+
+jobs:
+  build-and-test:
+    name: Build and test (shard ${{ matrix.shard }}/4)
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # the ~1,000 test targets run in batches spread over 4 parallel jobs (about 40,000 tests)
+        # (a manual run with `batches` set uses one job)
+        shard: ${{ fromJSON(inputs.batches != '' && '[1]' || '[1, 2, 3, 4]') }}
+    timeout-minutes: 240
+    env:
+      # some integration tests read env!("CARGO_TARGET_DIR") at compile time to find the built binaries
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Free disk space
+        run: bash .github/ci/free-disk.sh
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config mold clang libclang-dev \
+            libwayland-dev libxkbcommon-dev libinput-dev libudev-dev \
+            libgbm-dev libdrm-dev libseat-dev libpam0g-dev \
+            dbus dbus-user-session xwayland fonts-dejavu-core
+
+      - name: Dependencies only get debug info off
+        # dependencies without debug info; workspace crates keep line tables (see env above)
+        run: |
+          mkdir -p ~/.cargo
+          printf '[profile.dev.package."*"]\ndebug = false\n' >> ~/.cargo/config.toml
+
+      - name: Cache cargo registry and target
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: ci
+          cache-on-failure: true
+          save-if: ${{ github.event_name != 'pull_request' }}
+
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest
+
+      - name: cargo build
+        run: mold -run cargo build --workspace --locked
+
+      - name: cargo nextest in batches (skips .github/known-test-failures.txt)
+        env:
+          TEST_BATCHES: ${{ inputs.batches }}
+          TEST_SHARD: ${{ inputs.batches == '' && format('{0}/4', matrix.shard) || '' }}
+        run: python3 .github/ci/run-tests.py
+
+      - name: Test report
+        if: always()
+        run: |
+          python3 .github/ci/junit-summary.py target/nextest/ci/junit-*.xml | tee -a "$GITHUB_STEP_SUMMARY"
+          df -h /

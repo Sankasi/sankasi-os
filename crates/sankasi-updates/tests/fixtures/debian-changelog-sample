@@ -1,0 +1,23 @@
+sankasi-core (0.1.0+202611241559.gd0bc787) unstable; urgency=medium
+
+  * Ship real GPG public key in sankasi-core instead of placeholder
+  * Auto-publish all built debs via publish-apt.sh on every build
+  * Monotonic version scheme with dpkg --compare-versions gate
+
+ -- Sankasi OS <maint@sankasi.os>  Mon, 24 Nov 2026 15:59:00 +0000
+
+sankasi-core (0.1.0+202611231200.gabc1234) unstable; urgency=medium
+
+  * Add Inter font to sankasi-desktop package
+  * Fix greeter lock screen verification for real hardware
+  * Update top bar native shell migration tests
+
+ -- Sankasi OS <maint@sankasi.os>  Sun, 23 Nov 2026 12:00:00 +0000
+
+sankasi-core (0.1.0+202611220800.gdef5678) unstable; urgency=low
+
+  * Initial packaging of sankasi-desktop metapackage
+  * Include compositor, top bar, session scripts and wallpapers
+  * Configure greetd service for Wayland session launch
+
+ -- Sankasi OS <maint@sankasi.os>  Sat, 22 Nov 2026 08:00:00 +0000

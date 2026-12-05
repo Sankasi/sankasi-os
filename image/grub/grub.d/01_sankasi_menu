@@ -1,0 +1,19 @@
+#!/bin/sh
+# grub-mkconfig fragment, runs right after 00_header: the menu stays hidden with a timeout of 0 (90-sankasi.cfg), but holding
+# Shift at power-on shows it and waits for a choice. Esc is not used: with a timeout of 0 GRUB never reads it.
+cat <<'GRUBCFG'
+# Sankasi OS: on a 4K gfxmode the backdrop is the pre-baked 3840x2160 first frame (BL1752): GRUB cannot choose an image by size
+# inside one theme, so a second theme file points at it. 1080p uses theme.txt with its 1920x1080 backdrop; GRUB shows both as static
+# images (no animation), the same first frame Plymouth draws.
+if regexp --set=1:sankasi_gfxw '^([0-9]+)x' "${gfxmode}"; then
+  if [ "${sankasi_gfxw}" -ge 3840 ]; then
+    set theme=/usr/share/grub/themes/sankasi/theme-4k.txt
+  fi
+fi
+# Sankasi OS: hold Shift at power-on for the boot menu.
+insmod keystatus
+if keystatus --shift; then
+  set timeout_style=menu
+  set timeout=-1
+fi
+GRUBCFG

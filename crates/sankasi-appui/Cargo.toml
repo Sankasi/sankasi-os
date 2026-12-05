@@ -1,0 +1,11 @@
+[package]
+name = "sankasi-appui"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "Sankasi OS: the drawing helpers the Calendar and Clock windows share (astra's calendar-clock spec)"
+
+[dependencies]
+sankasi-toolkit = { path = "../sankasi-toolkit" }
+sankasi-ui = { path = "../sankasi-ui" }
+chrono = { version = "0.4", default-features = false, features = ["std"] }

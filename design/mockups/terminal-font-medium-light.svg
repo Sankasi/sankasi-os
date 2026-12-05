@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 800" width="1200" height="800">
+  <defs>
+    <style>
+      .bg { fill: #E9EDF2; }
+      .window { fill: #FBFCFD; }
+      .titlebar { fill: #F6F7F9; }
+      .border { stroke: #DCE1E7; stroke-width: 1; fill: none; }
+      .text-primary { fill: #20242B; font-family: monospace; }
+      .text-muted { fill: #737E8B; font-family: monospace; }
+      .text-green { fill: #20805A; font-family: monospace; }
+      .text-blue { fill: #2868C7; font-family: monospace; }
+      .text-yellow { fill: #A56812; font-family: monospace; }
+      .coral { fill: #FF7479; }
+      .amber { fill: #E7B55E; }
+      .teal { fill: #55C698; }
+      .tab-active { fill: #FFFFFF; }
+      .tab-inactive { fill: #F6F7F9; }
+      .cursor { fill: #20242B; }
+      .label { fill: #737E8B; font-family: sans-serif; font-size: 11px; }
+    </style>
+  </defs>
+  <rect class="bg" width="1200" height="800"/>
+  <text class="label" x="60" y="28">Font Size: Medium (14px) — default</text>
+  <rect class="window" x="40" y="40" width="1120" height="720" rx="8"/>
+  <rect class="border" x="40" y="40" width="1120" height="720" rx="8"/>
+  <rect class="titlebar" x="40" y="40" width="1120" height="28" rx="8"/>
+  <rect class="titlebar" x="40" y="60" width="1120" height="8"/>
+  <circle class="teal" cx="1118" cy="54" r="6"/>
+  <circle class="amber" cx="1104" cy="54" r="6"/>
+  <circle class="coral" cx="1090" cy="54" r="6"/>
+  <rect class="tab-active" x="40" y="68" width="200" height="32"/>
+  <text class="text-primary" x="56" y="89" font-size="12">robin@sankasi:~</text>
+  <text class="text-muted" x="224" y="89" font-size="12">×</text>
+  <rect class="tab-inactive" x="240" y="68" width="120" height="32"/>
+  <text class="text-muted" x="256" y="89" font-size="12">htop</text>
+  <text class="text-muted" x="344" y="89" font-size="12">×</text>
+  <rect class="tab-inactive" x="360" y="68" width="36" height="32"/>
+  <text class="text-muted" x="372" y="89" font-size="14">+</text>
+  <line stroke="#DCE1E7" x1="40" y1="100" x2="1160" y2="100"/>
+  <text class="text-green" x="60" y="130" font-size="14">robin@sankasi</text><text class="text-primary" x="224" y="130" font-size="14">:</text><text class="text-blue" x="234" y="130" font-size="14">~</text><text class="text-primary" x="248" y="130" font-size="14">$ ls -la /usr/share/applications/ | head -8</text>
+  <text class="text-primary" x="60" y="152" font-size="14">total 184</text>
+  <text class="text-primary" x="60" y="174" font-size="14">drwxr-xr-x  2 root root  4096 Nov 24 06:12 .</text>
+  <text class="text-primary" x="60" y="196" font-size="14">drwxr-xr-x 48 root root  4096 Nov 24 06:12 ..</text>
+  <text class="text-primary" x="60" y="218" font-size="14">-rw-r--r--  1 root root   312 Oct 15 14:22 sankasi-files.desktop</text>
+  <text class="text-primary" x="60" y="240" font-size="14">-rw-r--r--  1 root root   287 Oct 15 14:22 sankasi-settings.desktop</text>
+  <text class="text-primary" x="60" y="262" font-size="14">-rw-r--r--  1 root root   294 Oct 15 14:22 sankasi-store.desktop</text>
+  <text class="text-primary" x="60" y="284" font-size="14">-rw-r--r--  1 root root   301 Oct 15 14:22 sankasi-terminal.desktop</text>
+  <text class="text-primary" x="60" y="306" font-size="14">-rw-r--r--  1 root root   268 Sep 30 09:44 org.gnome.Calculator.desktop</text>
+  <text class="text-green" x="60" y="336" font-size="14">robin@sankasi</text><text class="text-primary" x="224" y="336" font-size="14">:</text><text class="text-blue" x="234" y="336" font-size="14">~</text><text class="text-primary" x="248" y="336" font-size="14">$ </text>
+  <rect class="cursor" x="262" y="322" width="9" height="17" opacity="0.8"/>
+  <rect fill="#E8EBF0" x="1148" y="100" width="12" height="660" rx="6"/>
+  <rect fill="#DCE1E7" x="1148" y="100" width="12" height="140" rx="6"/>
+</svg>

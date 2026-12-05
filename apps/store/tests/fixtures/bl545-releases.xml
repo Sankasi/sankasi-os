@@ -1,0 +1,13 @@
+<components><component type="desktop-application">
+ <id>org.example.History</id><name>History Fixture</name><pkgname>bl545-history</pkgname>
+ <summary>Offline release history fixture</summary><description><p>A test application.</p></description>
+ <releases>
+  <release version="7.2" date="2026-11-27" type="stable"><description><p>Latest changes with <em>clearer</em> wording.</p><ul><li>Fix crashes.</li><li>Improve search &amp; export.</li></ul></description></release>
+  <release version="7.1" date="2026-10-01"><description><p>Older independent notes.</p></description></release>
+  <release version="7.0" timestamp="1735689600" date="1999-01-01"><description><p>Timestamp release notes.</p></description></release>
+  <release version="6.0" date="2024-08-09"/>
+  <release version="5.0" date="2024-01-01"><description><p>Fifth release.</p></description></release>
+  <release version="4.0" date="2023-01-01"><description><p>Sixth release with accessible notes.</p></description></release>
+  <release version="3.0" date="2022-01-01"><description><p>Oldest reachable release.</p></description></release>
+ </releases>
+</component></components>

@@ -1,0 +1,12 @@
+[Unit]
+Description=Re-apply battery charge thresholds from desktop.json
+After=local-fs.target
+ConditionPathExists=/usr/libexec/sankasi-charge-threshold-apply
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/sankasi-charge-threshold-apply
+RemainAfterExit=no
+
+[Install]
+WantedBy=multi-user.target

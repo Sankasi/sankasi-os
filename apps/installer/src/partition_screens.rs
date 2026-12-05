@@ -1,0 +1,492 @@
+//! BL4471 (design loop run of 5 Dec, installer set: Install alongside 2/5 and Manual partitioning 2/5; the design is the design team's, via Reviewer:
+//! /srv/sankasi/design-review/installer-partitions-20261205-1004/partition-spec.md): both screens in the one 480 px column, no enclosing card. Every
+//! element has its own box (`alongside_layout`, `manual_layout`), nothing is drawn outside it and boxes never overlap, so a long device name or size cannot
+//! collide with its neighbour: a text that does not fit its box is cut with an ellipsis inside the box.
+
+use crate::{
+    interact::{self, Hit},
+    look,
+    state::{format_gib, format_human_bytes, InstallerState},
+};
+use sankasi_toolkit::{
+    render::Renderer,
+    text::{draw_text_baseline, FontCache},
+};
+use sankasi_ui::theme::Theme;
+
+pub type Rect = (i32, i32, u32, u32);
+
+pub const GIB: u64 = 1 << 30;
+pub const PICKER_H: i32 = 64;
+pub const PICKER_PITCH: i32 = 72;
+pub const FIELD_W: u32 = 160;
+pub const FIELD_H: u32 = 40;
+pub const CARD_H: i32 = 132;
+pub const CARD_PITCH: i32 = 144;
+pub const MAP_H: u32 = 24;
+
+/// `s` cut with an ellipsis (at the end, or in the middle for a device path) so that it fits `max_w` px.
+pub fn fit(font: &mut FontCache, s: &str, max_w: f32, middle: bool) -> String {
+    if font.measure(s) <= max_w {
+        return s.to_string();
+    }
+    let chars: Vec<char> = s.chars().collect();
+    for keep in (1..chars.len()).rev() {
+        let cand: String = if middle {
+            let (a, b) = (keep.div_ceil(2), keep / 2);
+            chars[..a].iter().collect::<String>() + "\u{2026}" + &chars[chars.len() - b..].iter().collect::<String>()
+        } else {
+            chars[..keep].iter().collect::<String>() + "\u{2026}"
+        };
+        if font.measure(&cand) <= max_w {
+            return cand;
+        }
+    }
+    "\u{2026}".to_string()
+}
+
+fn text_in(buf: &mut Renderer, font: &mut FontCache, r: Rect, pad: i32, s: &str, c: [u8; 3], middle: bool) {
+    let shown = fit(font, s, (r.2 as i32 - 2 * pad).max(8) as f32, middle);
+    let base = sankasi_toolkit::text::baseline_for_row(font, r.1, r.3);
+    draw_text_baseline(buf, font, r.0 + pad, base, &shown, c);
+    interact::record_label(&shown);
+}
+
+fn text_right(buf: &mut Renderer, font: &mut FontCache, r: Rect, pad: i32, s: &str, c: [u8; 3]) {
+    let shown = fit(font, s, (r.2 as i32 - 2 * pad).max(8) as f32, false);
+    let w = font.measure(&shown).ceil() as i32;
+    let base = sankasi_toolkit::text::baseline_for_row(font, r.1, r.3);
+    draw_text_baseline(buf, font, r.0 + r.2 as i32 - pad - w, base, &shown, c);
+    interact::record_label(&shown);
+}
+
+/// A small tick (two strokes), its lowest point at (x, y).
+fn check(buf: &mut Renderer, x: i32, y: i32, c: [u8; 3]) {
+    for t in 0..5 {
+        buf.fill_rect(x - 5 + t, y - 5 + t, 2, 2, c);
+    }
+    for t in 0..9 {
+        buf.fill_rect(x + t, y - t, 2, 2, c);
+    }
+}
+
+// ───────────────────────────────────────────── Install alongside
+
+#[derive(Clone, Debug)]
+pub struct AlongsideLayout {
+    pub pickers: Vec<Rect>,
+    pub label: Rect,
+    pub field: Rect,
+    pub error: Rect,
+    pub slider: Rect,
+    pub now: Rect,
+    pub bar: Rect,
+    pub legend: [Rect; 2],
+    pub limits: [Rect; 2],
+    /// the bottom of the last element, relative to the top
+    pub height: i32,
+}
+
+pub fn alongside_layout(x: i32, y: i32, w: u32, systems: usize) -> AlongsideLayout {
+    let pickers = (0..systems).map(|i| (x, y + i as i32 * PICKER_PITCH, w, PICKER_H as u32)).collect();
+    let y0 = y + systems as i32 * PICKER_PITCH;
+    let r = |dy: i32, h: u32, ww: u32| (x, y0 + dy, ww, h);
+    AlongsideLayout {
+        pickers,
+        label: r(8, 22, w),
+        field: r(40, FIELD_H, FIELD_W),
+        error: r(88, 18, w),
+        slider: r(114, 24, w),
+        now: r(150, 18, w),
+        bar: r(174, 24, w),
+        legend: [r(210, 22, w), r(236, 22, w)],
+        limits: [r(270, 22, w), r(294, 22, w)],
+        height: y0 + 316 - y,
+    }
+}
+
+/// The size, in GiB with one decimal, as the field shows it.
+pub fn gib_text(bytes: u64) -> String {
+    let tenths = (bytes as f64 / GIB as f64 * 10.0).round() as u64;
+    format!("{}.{}", tenths / 10, tenths % 10)
+}
+
+pub fn draw_alongside(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y: i32, w: i32, state: &InstallerState) {
+    let w = w.min(look::COLUMN_W) as u32;
+    let oses = state.selected_disk.and_then(|i| state.disks.get(i)).map(|d| d.detected_oses.as_slice()).unwrap_or(&[]);
+    let primary = theme.token("text_primary").unwrap_or(theme.fg);
+    let secondary = theme.token("text_secondary").unwrap_or(theme.mut_);
+    let danger = theme.danger;
+    if oses.is_empty() {
+        text_in(buf, font, (x, y, w, 22), 0, "No other system found.", primary, false);
+        text_in(buf, font, (x, y + 30, w, 22), 0, "Go back to choose another installation option.", secondary, false);
+        return;
+    }
+    let l = alongside_layout(x, y, w, oses.len());
+    let surface = look::surface(theme);
+    let divider = theme.token("divider").or_else(|| theme.token("border")).unwrap_or(theme.line);
+    let selected_c = theme.token("selected").unwrap_or(divider);
+    // the systems: one 64 px row each, name over device and size
+    for (i, (os, r)) in oses.iter().zip(&l.pickers).enumerate() {
+        let on = state.alongside_target_partition.as_deref() == Some(os.partition.as_str());
+        look::blend_rounded(buf, r.0, r.1, r.2, r.3, 10, divider, 1.0);
+        look::blend_rounded(buf, r.0 + 1, r.1 + 1, r.2 - 2, r.3 - 2, 9, if on { selected_c } else { surface }, 1.0);
+        if on {
+            look::blend_rounded(buf, r.0 + 1, r.1 + 8, 2, r.3 - 16, 0, theme.accent, 1.0);
+        }
+        look::with_fonts(|f| {
+            let name = fit(&mut f.headline, &os.display_name(), (r.2 - 44) as f32, false);
+            let b1 = r.1 + 10 + f.headline.ascent().round() as i32;
+            draw_text_baseline(buf, &mut f.headline, r.0 + 14, b1, &name, primary);
+            let line2 = format!("{} \u{b7} {}", os.partition, format_gib(os.size_bytes));
+            let line2 = fit(&mut f.caption, &line2, (r.2 - 44) as f32, true);
+            let b2 = r.1 + 36 + f.caption.ascent().round() as i32;
+            draw_text_baseline(buf, &mut f.caption, r.0 + 14, b2, &line2, secondary);
+        });
+        interact::record_label(&os.display_name());
+        if on {
+            check(buf, r.0 + r.2 as i32 - 28, r.1 + 26, theme.accent);
+        }
+        interact::add_hit((r.0, r.1, r.2, r.3), Hit::Os(i));
+    }
+    let Some(os) = oses.iter().find(|o| Some(&o.partition) == state.alongside_target_partition.as_ref()) else {
+        text_in(buf, font, (x, y + oses.len() as i32 * PICKER_PITCH + 8, w, 22), 0, "Select the system to keep.", secondary, false);
+        return;
+    };
+    let orig = os.size_bytes;
+    let Some((lo, hi)) = state.alongside_bounds() else {
+        text_in(buf, font, l.label, 0, "There isn\u{2019}t enough space to install alongside.", danger, false);
+        text_in(buf, font, l.error, 0, "Each system needs at least 8.0 GiB.", secondary, false);
+        return;
+    };
+    // the size Sankasi OS takes: an editable number of GiB, synchronised with the slider
+    text_in(buf, font, l.label, 0, "Space for Sankasi OS", primary, false);
+    let f = l.field;
+    let err = state.alongside_size_error.as_deref();
+    look::blend_rounded(buf, f.0, f.1, f.2, f.3, 10, if err.is_some() { danger } else { divider }, 1.0);
+    look::blend_rounded(buf, f.0 + 1, f.1 + 1, f.2 - 2, f.3 - 2, 9, surface, 1.0);
+    let shown = if state.alongside_size_text.is_empty() { gib_text(orig.saturating_sub(state.alongside_resize_bytes)) } else { state.alongside_size_text.clone() };
+    text_in(buf, font, (f.0, f.1, f.2 - 40, f.3), 12, &shown, primary, false);
+    text_right(buf, font, (f.0 + f.2 as i32 - 44, f.1, 44, f.3), 4, "GiB", secondary);
+    if state.focus == 0 {
+        sankasi_toolkit::focus::draw_focus_ring_themed(buf, f.0 as f32, f.1 as f32, f.2 as f32, f.3 as f32, 10.0, theme);
+    }
+    interact::add_hit(f, Hit::Focus(0));
+    if let Some(e) = err {
+        text_in(buf, font, l.error, 0, e, danger, false);
+    }
+    // the slider
+    let take = orig.saturating_sub(state.alongside_resize_bytes);
+    look::alongside_resize_slider(buf, theme, font, l.slider.0, l.slider.1, l.slider.2, take as f64 / orig as f64, orig);
+    interact::add_hit(l.slider, Hit::Resize { left: l.slider.0, width: l.slider.2 });
+    // the effect: Now, one bar, and what is in it named under it
+    text_in(buf, font, l.now, 0, &format!("Now \u{b7} {} \u{b7} {}", os.display_name(), format_gib(orig)), secondary, false);
+    let keep = state.alongside_resize_bytes.min(orig);
+    let frac = if orig == 0 { 1.0 } else { keep as f64 / orig as f64 };
+    let b = l.bar;
+    let kw = ((b.2 as f64 * frac).round() as u32).min(b.2);
+    let other = look::mix_rgb(theme.line, theme.fg, 0.35);
+    look::blend_rounded(buf, b.0, b.1, b.2, b.3, 6, theme.accent, 1.0);
+    if kw > 0 {
+        look::blend_rounded(buf, b.0, b.1, kw.max(6), b.3, 6, other, 1.0);
+        if kw < b.2 {
+            buf.fill_rect(b.0 + kw as i32 - 3, b.1, 6.min(b.2 - kw + 3), b.3, other);
+            look::blend_rounded(buf, b.0 + kw as i32, b.1, b.2 - kw, b.3, 6, theme.accent, 1.0);
+        }
+    }
+    for (i, (name, bytes, col)) in [(format!("After \u{b7} {}", os.display_name()), keep, other), ("Sankasi OS".to_string(), take, theme.accent)].into_iter().enumerate() {
+        let r = l.legend[i];
+        look::blend_rounded(buf, r.0, r.1 + 3, 16, 16, 4, col, 1.0);
+        text_in(buf, font, (r.0 + 28, r.1, 280, r.3), 0, &name, primary, false);
+        text_right(buf, font, (r.0 + r.2 as i32 - 156, r.1, 156, r.3), 0, &format_gib(bytes), secondary);
+    }
+    text_in(buf, font, l.limits[0], 0, &format!("{} must keep at least {}.", os.display_name(), format_gib(orig - hi)), secondary, false);
+    text_in(buf, font, l.limits[1], 0, &format!("Sankasi OS needs at least {}.", format_gib(lo)), secondary, false);
+}
+
+// ───────────────────────────────────────────── Manual partitioning
+
+#[derive(Clone, Debug)]
+pub struct CardLayout {
+    pub index: usize,
+    pub card: Rect,
+    pub swatch: Rect,
+    pub device: Rect,
+    pub size: Rect,
+    pub fs_label: Rect,
+    pub mount_label: Rect,
+    pub fs: Rect,
+    pub mount: Rect,
+    pub data_label: Rect,
+    pub format: Rect,
+    pub keep: Rect,
+}
+
+#[derive(Clone, Debug)]
+pub struct ManualLayout {
+    pub map: Rect,
+    pub viewport: Rect,
+    pub cards: Vec<CardLayout>,
+    pub validation: [Rect; 2],
+}
+
+/// The screen for `n` partitions in a column `w` wide starting at `y`, with `avail_h` px to the primary button; the list starts at partition `scroll`.
+pub fn manual_layout(x: i32, y: i32, w: u32, avail_h: i32, n: usize, scroll: usize) -> ManualLayout {
+    let map = (x, y, w, MAP_H);
+    let vp_top = y + MAP_H as i32 + 16;
+    let validation_h = 52;
+    let max_h = (avail_h - MAP_H as i32 - 16 - 16 - validation_h).max(CARD_H);
+    let vp_h = (n.max(1) as i32 * CARD_PITCH - (CARD_PITCH - CARD_H)).min(max_h).max(CARD_H);
+    let viewport = (x, vp_top, w, vp_h as u32);
+    let mut cards = Vec::new();
+    let mut t = vp_top;
+    for i in scroll.min(n.saturating_sub(1))..n {
+        if t + CARD_H > vp_top + vp_h {
+            break;
+        }
+        let colw = ((w as i32 - 24 - 12) / 2) as u32;
+        let mut c = |dx: i32, dy: i32, ww: u32, hh: u32| (x + dx, t + dy, ww, hh);
+        cards.push(CardLayout {
+            index: i,
+            card: (x, t, w, CARD_H as u32),
+            swatch: c(12, 10, 20, 20),
+            device: c(44, 8, w - 44 - 12 - 150, 24),
+            size: c(w as i32 - 12 - 138, 8, 138, 24),
+            fs_label: c(12, 36, colw, 18),
+            mount_label: c(12 + colw as i32 + 12, 36, colw, 18),
+            fs: c(12, 56, colw, 32),
+            mount: c(12 + colw as i32 + 12, 56, colw, 32),
+            data_label: c(12, 98, 56, 24),
+            format: c(76, 96, 184, 28),
+            keep: c(268, 96, 184.min(w - 280), 28),
+        });
+        t += CARD_PITCH;
+    }
+    let vy = vp_top + vp_h + 16;
+    ManualLayout { map, viewport, cards, validation: [(x, vy, w, 22), (x, vy + 26, w, 22)] }
+}
+
+/// The partitions that make the layout valid and the ones still missing: (root assigned, EFI assigned).
+pub fn requirements(state: &InstallerState) -> (bool, bool) {
+    let has = |m: &str| state.manual_partitions.iter().any(|p| p.mount_point == m && !p.filesystem.is_empty());
+    (has("/"), has("/boot/efi"))
+}
+
+pub fn draw_manual(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y: i32, w: i32, h: i32, state: &InstallerState) {
+    let w = w.min(look::COLUMN_W) as u32;
+    let primary = theme.token("text_primary").unwrap_or(theme.fg);
+    let secondary = theme.token("text_secondary").unwrap_or(theme.mut_);
+    let divider = theme.token("divider").or_else(|| theme.token("border")).unwrap_or(theme.line);
+    let selected_c = theme.token("selected").unwrap_or(divider);
+    let surface = look::surface(theme);
+    let n = state.manual_partitions.len();
+    // the first card shown: the stored one, moved just far enough that the selected partition is on screen
+    let vis = manual_layout(x, y, w, h, n, 0).cards.len().max(1);
+    let mut scroll = state.manual_scroll.min(n.saturating_sub(1));
+    if let Some(sel) = state.selected_partition {
+        if sel < scroll {
+            scroll = sel;
+        } else if sel >= scroll + vis {
+            scroll = sel + 1 - vis;
+        }
+    }
+    let l = manual_layout(x, y, w, h, n, scroll);
+    // the disk map: one bar, segments in real proportion, the partition's number inside it when it fits
+    let total: f64 = state.manual_partitions.iter().map(|p| p.size_bytes as f64).sum::<f64>().max(1.0);
+    let (mx, my, mw, mh) = l.map;
+    look::blend_rounded(buf, mx, my, mw, mh, 6, divider, 1.0);
+    let mut sx = mx + 1;
+    for (i, p) in state.manual_partitions.iter().enumerate() {
+        let sw = (((mw - 2) as f64 * p.size_bytes as f64 / total).round() as i32).max(1);
+        let sw = sw.min(mx + mw as i32 - 1 - sx);
+        if sw <= 0 {
+            break;
+        }
+        let col = look::mix_rgb(theme.accent, theme.bg, if i % 2 == 0 { 0.0 } else { 0.25 });
+        buf.fill_rect(sx, my + 1, (sw - 1).max(1) as u32, mh - 2, col);
+        if state.selected_partition == Some(i) {
+            for e in 0..2 {
+                buf.fill_rect(sx + e, my + 1 + e, (sw - 1 - 2 * e).max(1) as u32, 1, [255, 255, 255]);
+                buf.fill_rect(sx + e, my + mh as i32 - 2 - e, (sw - 1 - 2 * e).max(1) as u32, 1, [255, 255, 255]);
+            }
+        }
+        let label = format!("{}", i + 1);
+        if sw >= 24 {
+            let tw = font.measure(&label).ceil() as i32;
+            let base = sankasi_toolkit::text::baseline_for_row(font, my, mh);
+            draw_text_baseline(buf, font, sx + (sw - tw) / 2, base, &label, theme.token("accent_fg").unwrap_or([255, 255, 255]));
+        }
+        interact::add_hit((sx, my, sw as u32, mh), Hit::Part(i));
+        sx += sw;
+    }
+    if n == 0 {
+        text_in(buf, font, l.viewport, 0, "No partitions found on this disk.", primary, false);
+    }
+    let field_outline = sankasi_ui::theme::tune_contrast(theme.line, surface, 3.0);
+    let picker = |buf: &mut Renderer, font: &mut FontCache, r: Rect, text: &str, filled: bool| {
+        look::blend_rounded(buf, r.0, r.1, r.2, r.3, 8, field_outline, 1.0);
+        look::blend_rounded(buf, r.0 + 1, r.1 + 1, r.2 - 2, r.3 - 2, 7, surface, 1.0);
+        let (cx, cy) = (r.0 + r.2 as i32 - 14, r.1 + 13);
+        for d in 0..4 {
+            buf.fill_rect(cx - d, cy + d, 2, 1, field_outline);
+            buf.fill_rect(cx + d - 1, cy + d, 2, 1, field_outline);
+        }
+        text_in(buf, font, (r.0, r.1, r.2 - 28, r.3), 12, text, if filled { primary } else { secondary }, false);
+    };
+    for c in &l.cards {
+        let Some(p) = state.manual_partitions.get(c.index) else { continue };
+        let on = state.selected_partition == Some(c.index);
+        let r = c.card;
+        look::blend_rounded(buf, r.0, r.1, r.2, r.3, 10, if on { selected_c } else { surface }, 1.0);
+        if on {
+            look::blend_rounded(buf, r.0, r.1 + 8, 2, r.3 - 16, 0, theme.accent, 1.0);
+        }
+        interact::add_hit(r, Hit::Part(c.index));
+        // the number that ties the card to its segment of the map
+        let s = c.swatch;
+        look::blend_rounded(buf, s.0, s.1, s.2, s.3, 10, look::mix_rgb(theme.accent, theme.bg, if c.index % 2 == 0 { 0.0 } else { 0.25 }), 1.0);
+        let num = format!("{}", c.index + 1);
+        let nw = font.measure(&num).ceil() as i32;
+        let base = sankasi_toolkit::text::baseline_for_row(font, s.1, s.3);
+        draw_text_baseline(buf, font, s.0 + (s.2 as i32 - nw) / 2, base, &num, theme.token("accent_fg").unwrap_or([255, 255, 255]));
+        text_in(buf, font, c.device, 0, &p.device, primary, true);
+        text_right(buf, font, c.size, 0, &format_human_bytes(p.size_bytes), secondary);
+        text_in(buf, font, c.fs_label, 0, "File system", secondary, false);
+        text_in(buf, font, c.mount_label, 0, "Mount point", secondary, false);
+        picker(buf, font, c.fs, if p.filesystem.is_empty() { "None" } else { &p.filesystem }, !p.filesystem.is_empty());
+        interact::add_hit(c.fs, Hit::PartFs(c.index));
+        picker(buf, font, c.mount, if p.mount_point.is_empty() { "Not used" } else { &p.mount_point }, !p.mount_point.is_empty());
+        interact::add_hit(c.mount, Hit::PartMount(c.index));
+        text_in(buf, font, c.data_label, 0, "Data", secondary, false);
+        // Format or Keep: one explicit radio group, exactly one checked (Format in the danger colour: it erases what is there)
+        for (rect, label, checked, danger_col, set) in [(c.format, "Format", p.format, true, true), (c.keep, "Keep", !p.format, false, false)] {
+            let col = if checked && danger_col { theme.danger } else if checked { theme.accent } else { field_outline };
+            let (dx, dy) = (rect.0 + 6, rect.1 + (rect.3 as i32 - 16) / 2);
+            look::blend_rounded(buf, dx, dy, 16, 16, 8, col, 1.0);
+            look::blend_rounded(buf, dx + 2, dy + 2, 12, 12, 6, surface, 1.0);
+            if checked {
+                look::blend_rounded(buf, dx + 4, dy + 4, 8, 8, 4, col, 1.0);
+            }
+            text_in(buf, font, (rect.0 + 28, rect.1, rect.2 - 28, rect.3), 0, label, if checked && danger_col { theme.danger } else { primary }, false);
+            interact::add_hit(rect, Hit::PartFormatSet(c.index, set));
+        }
+    }
+    // more partitions above or below the viewport: a chevron in the gap under it (a scroll cue, no hint text)
+    let (vx, vy, vw, vh) = l.viewport;
+    let first_shown = l.cards.first().map(|c| c.index).unwrap_or(0);
+    let last_shown = l.cards.last().map(|c| c.index + 1).unwrap_or(0);
+    let cue = |buf: &mut Renderer, cy: i32, up: bool| {
+        let cx = vx + vw as i32 / 2;
+        for d in 0..5 {
+            let yy = if up { cy + d } else { cy - d };
+            buf.fill_rect(cx - 5 + d, yy, 2, 2, secondary);
+            buf.fill_rect(cx + 4 - d, yy, 2, 2, secondary);
+        }
+    };
+    if last_shown < n {
+        cue(buf, vy + vh as i32 + 11, false);
+    }
+    if first_shown > 0 {
+        cue(buf, vy - 11, true);
+    }
+    // what is missing, in words; or that the layout is ready
+    let (root, efi) = requirements(state);
+    let mut lines: Vec<(String, bool)> = Vec::new();
+    if n > 0 && !root {
+        lines.push(("Assign / to a partition.".to_string(), true));
+    }
+    if n > 0 && !efi {
+        lines.push(("Assign /boot/efi to a vfat EFI partition.".to_string(), true));
+    }
+    if lines.is_empty() {
+        match state.validate_manual_partitions() {
+            Ok(()) => lines.push(("Root and EFI partitions are assigned.".to_string(), false)),
+            Err(m) => lines.push((m, true)),
+        }
+    }
+    if n == 0 {
+        lines.clear();
+        lines.push(("Assign / to a partition.".to_string(), true));
+        lines.push(("Assign /boot/efi to a vfat EFI partition.".to_string(), true));
+    }
+    for (i, (t, bad)) in lines.iter().take(2).enumerate() {
+        text_in(buf, font, l.validation[i], 0, t, if *bad { theme.danger } else { secondary }, false);
+    }
+}
+
+// ───────────────────────────────────────────── BL4481: Confirm manual layout
+
+/// BL4481: confirmation screen listing every partition that will be formatted
+/// and what it holds, so the person can review before install begins.
+/// An existing EFI partition is shown as "Keep" when format is false.
+pub fn draw_confirm_manual(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y: i32, w: i32, h: i32, state: &InstallerState) {
+    let w = w.min(look::COLUMN_W) as u32;
+    let primary = theme.token("text_primary").unwrap_or(theme.fg);
+    let secondary = theme.token("text_secondary").unwrap_or(theme.mut_);
+    let surface = look::surface(theme);
+    let divider = theme.token("divider").or_else(|| theme.token("border")).unwrap_or(theme.line);
+
+    // Title
+    let title = "Confirm your layout";
+    look::with_fonts(|f| { look::text_centered(buf, &mut f.title, x + w as i32 / 2, y + 8, title, primary); });
+    interact::record_label(title);
+
+    // Subtitle explaining what follows
+    let subtitle = "These partitions will be used during installation:";
+    text_in(buf, font, (x, y + 48, w, 22), 0, subtitle, secondary, false);
+
+    // Column headers
+    let hdr_y = y + 80;
+    let col_device = x + 12;
+    let col_size = x + 140;
+    let col_fs = x + 230;
+    let col_mount = x + 310;
+    let col_action = x + w as i32 - 70;
+    let hdr_h: u32 = 20;
+    text_in(buf, font, (col_device, hdr_y, 120, hdr_h), 0, "Partition", secondary, true);
+    text_in(buf, font, (col_size, hdr_y, 80, hdr_h), 0, "Size", secondary, true);
+    text_in(buf, font, (col_fs, hdr_y, 70, hdr_h), 0, "Format", secondary, true);
+    text_in(buf, font, (col_mount, hdr_y, 120, hdr_h), 0, "Mount", secondary, true);
+    text_in(buf, font, (col_action, hdr_y, 60, hdr_h), 0, "Action", secondary, true);
+
+    // Divider under headers
+    buf.fill_rect(x + 8, hdr_y + hdr_h as i32 + 4, w - 16, 1, divider);
+
+    // Partition rows
+    let row_h: i32 = 32;
+    let mut ry = hdr_y + hdr_h as i32 + 12;
+    let max_rows = ((h - (ry - y) - 20) / row_h).max(1) as usize;
+    for (i, p) in state.manual_partitions.iter().enumerate().take(max_rows) {
+        if p.mount_point.is_empty() && !p.format {
+            // Skip unmounted, unformatted partitions — they are not part of the install.
+            continue;
+        }
+        // Alternate row background for readability
+        if i % 2 == 0 {
+            look::blend_rounded(buf, x + 4, ry - 4, w - 8, row_h as u32, 4, surface, 0.5);
+        }
+        let dev = fit(font, &p.device, 120.0, true);
+        text_in(buf, font, (col_device, ry, 120, 22), 0, &dev, primary, false);
+        text_in(buf, font, (col_size, ry, 80, 22), 0, &format_human_bytes(p.size_bytes), secondary, false);
+        let fs_text = if p.filesystem.is_empty() { "—" } else { &p.filesystem };
+        text_in(buf, font, (col_fs, ry, 70, 22), 0, fs_text, primary, false);
+        let mount_text = if p.mount_point.is_empty() { "—" } else { &p.mount_point };
+        text_in(buf, font, (col_mount, ry, 120, 22), 0, mount_text, primary, false);
+        let action = if p.format { "Format" } else { "Keep" };
+        let action_col = if p.format { theme.danger } else { secondary };
+        text_in(buf, font, (col_action, ry, 60, 22), 0, action, action_col, true);
+        ry += row_h;
+    }
+
+    // Summary line at the bottom
+    let format_count = state.manual_partitions.iter().filter(|p| p.format).count();
+    let keep_count = state.manual_partitions.iter().filter(|p| !p.format && (!p.mount_point.is_empty() || p.format)).count();
+    let summary = format!(
+        "{} partition{} will be formatted, {} kept.",
+        format_count,
+        if format_count == 1 { "" } else { "s" },
+        keep_count
+    );
+    let sy = (y + h - 40).max(ry + 16);
+    text_in(buf, font, (x, sy, w, 22), 0, &summary, secondary, false);
+}

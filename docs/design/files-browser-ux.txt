@@ -1,0 +1,1298 @@
+SANKASI PRESENTS
+
+
+
+
+Sankasi OS                                                                    LOCATIONS
+                                                                                             Files / Project Atlas
+
+
+
+                                                                                                  Home > Projects > Atlas
+
+
+
+Advanced Files                                                                Home
+
+                                                                              Recent                    Design System
+                                                                                                        folder
+
+                                                                              Starred
+Browser & Workspace Design                                                                              Assets
+                                                                              Documents                 folder
+
+
+A modern, Linux-native file experience spanning everyday                      Downloads
+                                                                                                        Launch Plan.pdf
+browsing, power-user workflows, connected storage, intelligent                Pictures                  pdf
+
+search, detailed security, and reversible operations.
+                                                                                                        Budget 2027.xlsx
+                                                                              Sankasi Disk              sheet
+
+    IN THIS DESIGN SYSTEM                                                     USB Drive
+    5 annotated screens / font sizes / spacing / 30+ feature groups / Linux                             Prototype
+                                                                                                        folder
+    command mapping / architecture / roadmap
+                                                                              Sankasi Mesh
+
+                                                                              Shared
+
+
+
+Concept proposal. Features are not claims about current implementation.
+
+
+
+
+                                                                                                                            01
+SANKASI OS / FILES EXPERIENCE
+
+
+Product vision - a file manager beyond Finder and Explorer
+Keep basic file navigation instantly understandable while making Linux-specific power features discoverable, safe and genuinely useful.
+
+
+
+
+    01 Browse without friction                                      02 Act on selections                                            03 Find by meaning or facts
+   Fast locations, native breadcrumbs, tabs, previews and         Contextual toolbars, transparent file operations, conflict      Filename, full text, metadata and saved searches; AI only
+   keyboard-first navigation.                                     previews and reliable undo.                                     when explicitly requested.
+
+
+
+
+    04 Connect everything                                           05 Expose Linux safely                                          06 Protect trust
+   Disks, encrypted volumes, network shares, Sankasi Mesh          Permissions, ACL, symlinks, xattrs, services and terminal       Apps receive scoped file access through portals and user
+   and provider integrations.                                     shortcuts via advanced inspectors.                              approval; operations are auditable.
+
+
+
+
+SANKASI / SANKASI OS / DESIGN PROPOSAL / NOV 2026                                                                                                                                       02
+SANKASI OS / FILES EXPERIENCE
+
+
+Information architecture - 36 destinations
+Navigation is organized around user goals instead of forcing people to learn Linux directory structure.
+
+
+
+  Browse            Home / Recent / Starred / Quick access / Trash /       Network        SMB / SFTP / NFS / WebDAV / Mesh / Connection
+                    Current folder / Tabs                                                 manager
+
+
+  Collections       Documents / Images / Video / Audio / Downloads /       Cloud          Provider plugins / Online-only files / Offline pins /
+                    Archives / Saved searches                                             Sync status / Quotas
+
+
+  Workspaces        Projects / Shared work / Pinned locations / Work       Permissions    Owner / Group / POSIX bits / ACL / xattrs / SELinux
+                    profiles / Reopen sessions                                            context if supported
+
+
+  Find              Quick search / Advanced filters / Content index /      Linux Expert   Root mode / Mount info / Inodes / Checksums /
+                    Duplicate finder / Similar images                                     Hardlinks / Terminal
+
+
+  Create            New folder / File templates / Note / Shortcut /        Security       Quarantine / Trust / File provenance / Audit / Secure
+                    Symlink / Archive                                                     delete caveats
+
+
+  Organize          Tags / Comments / Batch rename / Batch move /          Automation     Rules / Saved workflows / MCP actions / Ask Sankasi
+                    Compare / Smart rules                                                 approval queue
+
+
+  Preview           Quick Look / Metadata / Versions / OCR / Media / Hex   Enterprise     DLP / Retention / Classification / Team access / Logs
+                    viewer                                                                / Policy
+
+
+  Transfer          Copy / Move / Sync / Upload / Queue / Collision        Settings       Views / Click behavior / Thumbnails / Privacy /
+                    handling / History                                                    Hidden files / Keybindings
+
+
+  Devices           Internal drives / USB / SD / External disks /          Help           Contextual help / Explain errors / Restore guide /
+                    Encryption / Eject / SMART                                            Keyboard cheat sheet
+
+
+
+
+SANKASI / SANKASI OS / DESIGN PROPOSAL / NOV 2026                                                                                                  03
+SANKASI OS / FILES EXPERIENCE
+
+
+Annotated screen 01 - Files Home
+A home screen that works for first-time users without becoming an empty folder list.
+
+  C    Files     App menu                                                                                               14:40
+
+
+                                                                                                                                1
+                               Files - Home                                                     Search files /                      1   Places sidebar
+                                                                                                                                    Home, devices, network and saved
+                                                                                                                                    locations.
+      LOCATIONS                               Good afternoon
+      Home                                    Continue your work                                                                2
+                                                                                                                                    2   Search-first header
+                                                                                                                                    Search globally or restrict to this location.
+      Recent
+
+      Starred
+                                                                                                                                3
+      Shared                                                                                                                        3   Project continuity
+                                                 Project Atlas                Annual Review   Invoices
+                                                 12 files                     8 files         36 files                              Resume frequently used folders and
+      Documents                                                                                                                     work.
+
+
+      Downloads
+                                              RECENT FILES                                                                      4
+                                                                                                                                    4   Recent file context
+      Pictures
+                                                       roadmap-q4.pdf                                                               See path and type; preview without
+                                                                                                                 PDF
+                                                       Documents / Strategy                                                         opening.
+      Workspaces
+                                                       client-research.xlsx
+                                                                                                                 XLSX
+      Devices                                          Shared / Research                                                        5
+                                                                                                                                    5   Progressive advanced
+      Network                                          prototype-v5.fig                                                             Expert tools stay available without noise.
+                                                                                                                 DESIGN
+                                                       Project Atlas / UI
+
+      Trash
+
+
+
+  Illustration: proposed UI; not a screenshot of current Sankasi.
+
+
+
+SANKASI / SANKASI OS / DESIGN PROPOSAL / NOV 2026                                                                                                                                    04
+SANKASI OS / FILES EXPERIENCE
+
+
+Annotated screen 02 - Power Browser / Split View
+Two connected panes, clear transfer intent, integrated conflict prediction and an optional terminal.
+
+
+
+                                                                                                                                                       1
+                            Files - Transfer workspace                                                                           SPLIT VIEW                1   Two independent paths
+                                                                                                                                                           Each pane has its own history and
+                                                                                                                                                           location.
+     LOCATIONS                     Home / Documents / Projects                                        USB Drive / Deliverables
+
+                                                                                                                                                       2
+      Home                                                                                                                                                 2   Target awareness
+                                   Name                                                  Size         Name                                Size
+                                                                                                                                                           Read-only, free space and filesystem
+      Documents
+                                                                                                                                                           type.
+                                         Design                                                             Design
+      Downloads                                                                              Folder                                           Folder
+
+                                                                                                                                                       3
+      Projects                           Assets                                                             Assets                                         3   Copy or move explicitly
+                                                                                             Folder                                           Folder
+                                                                                                                                                           Avoid ambiguous drag-and-drop
+                                                                                                                                                           semantics.
+      Internal                           Annual-report.pdf                                                  Annual-report.pdf
+                                                                                             2.4 MB                                           2.4 MB
+                                                                                                                                                       4
+      USB Drive                                                                                                                                            4   Tabs per pane
+                                         Charts.xlsx                                                        Charts.xlsx
+                                                                                             860 KB                                           860 KB
+                                                                                                                                                           Preserve workspaces and return to each
+                                                                                                                                                           path.
+      SFTP Server
+                                         Meeting-notes.md                                                   Meeting-notes.md
+      Shared                                                                                  28 KB                                            28 KB   5
+                                                                                                                                                           5   Selection summary
+
+                                     Selected: annual-report.pdf | 2.4 MB | Verified hash available                              Copy >                    Count, total size, checksum and action
+                                                                                                                                                           preview.
+
+
+
+
+  Use a stable one-click split action; never make a user drag blindly between filesystems.
+
+
+
+SANKASI / SANKASI OS / DESIGN PROPOSAL / NOV 2026                                                                                                                                                    05
+SANKASI OS / FILES EXPERIENCE
+
+
+Annotated screen 03 - Universal Search
+Exact metadata filters, content indexing, saved queries and explicitly invoked AI search.
+
+
+
+                                                                                                                                                               1
+                          Files - Search                                                                                                                           1   One search entry
+                                                                                                                                                                   Filename, text, metadata and operators.
+
+
+     LOCATIONS                          invoice from last 90 days                                                                   SEARCH
+
+                                                                                                                                                               2
+      Home                                                                                                                                                         2   Transparent filters
+                                        Type: PDF       Modified: 90d      Location: All                                                                           Type, date, owner, size, location, tags.
+      Recent
+
+      Starred                         27 matching files
+                                                                                                                                                               3
+                                                                                                                                                                   3   Rich results
+      Documents                               Invoice-0426.pdf
+                                                                                                                                                   Yesterday       Preview highlights and real source paths.
+                                              Work / Accounting
+      Pictures
+
+                                              Invoice-0418.pdf
+                                                                                                                                                      Oct 27
+                                              Cloud / Team                                                                                                     4
+      Saved searches                                                                                                                                               4   Smart collections
+                                                                                                                                                                   Saved live queries; predictable update
+      Duplicates                              Invoice-0402.pdf
+                                                                                                                                                      Oct 02       rules.
+                                              Documents / Tax
+
+
+      This computer                           Invoice-0330.pdf                                                                                                 5
+                                                                                                                                                     Sep 30        5   Indexing transparency
+                                              Work / Accounting
+                                                                                                                                                                   Pause, scope, storage cost and
+                                        Save as smart collection                           Full text indexing: available for supported locations
+                                                                                                                                                                   exclusions.
+
+
+
+
+  No undocumented claim of indexing all cloud data; show coverage and indexing status.
+
+
+
+SANKASI / SANKASI OS / DESIGN PROPOSAL / NOV 2026                                                                                                                                                               06
+SANKASI OS / FILES EXPERIENCE
+
+
+Annotated screen 04 - File Inspector
+Inline preview and truthful metadata, including Linux ownership and effective permissions.
+
+
+
+                                                                                                                                                    1
+                          Files - Documents                                                                                                             1   Preview without open
+                                                                                                                                                        Render safely in a sandboxed helper.
+
+
+    LOCATIONS                                                                            INSPECTOR
+
+     Home                                   Company                                                                                                 2
+                                                                                                                                                        2   Metadata detail
+
+     Recent                                                                                                       PDF                                   Owner, size, type, time and true path.
+
+                                            Budget
+     Starred
+                                                                                                                                                    3
+     Shared                                                                              Launch Plan.pdf                                                3   Advanced access
+                                            Launch Plan.pdf                                                                                             POSIX mode + ACL + xattrs + policy.
+     Documents
+                                                                                         Modified                                   Today 11:24
+
+     Downloads
+                                                                                         Size                                           2.4 MB      4
+                                            Worklogs
+                                                                                                                                                        4   Selection-aware UI
+     Pictures                                                                            Owner                                          sankasi
+                                                                                                                                                        Inspector tracks file or multi-selection.
+
+     Workspaces                                                                          Permissions                                    rw-r-----
+                                            Brand Assets
+     Devices                                                                             Filesystem                                        ext4     5
+                                                                                                                                                        5   Trust disclosure
+     Network                                                                             Checksum                       SHA-256 available
+                                                                                           Permissions / ACL / Provenance                               Show origin, signature and quarantine.
+                                                                                             View effective access before editing
+
+     Trash
+
+
+
+  Show raw and human-readable information without overwhelming everyday users.
+
+
+
+SANKASI / SANKASI OS / DESIGN PROPOSAL / NOV 2026                                                                                                                                                    07
+SANKASI OS / FILES EXPERIENCE
+
+
+Annotated screen 05 - Conflict-safe transfers
+Preview the effects of a copy/move before committing; never silently overwrite.
+
+
+
+                                                                                                                                     1
+                              Files - Copy to USB Drive                                                                                  1   Action summary
+                                                                                                                                         Origin, target, count, size and
+                                                                                                                                         permissions.
+    LOCATIONS                         Review copy operation
+                                                                                                                                     2
+      Home                            3 files / 1.7 GB / From Documents to USB Drive                                                     2   Meaningful conflicts
+                                                                                                                                         Keep both, skip, compare or replace.
+      Downloads
+                                          NAME COLLISION
+      Documents
+                                          Annual-report.pdf already exists at destination                                            3
+                                          Existing: 2.4 MB, Oct 21    New: 2.7 MB, Nov 14
+                                                                                                                                         3   Validation first
+      Devices                                                                                                                            Space, quota, filesystem and checksums.
+                                                  Keep both                       Replace            Skip
+
+      USB Drive
+
+                                                                                                                                     4
+      Sankasi Disk                                                                                                                       4   Interruptible queue
+                                          Free space verified; USB volume supports this file size
+                                                                                                                                         Pause, cancel, retry and error recovery.
+                                          Verify copy with checksum after transfer - enabled
+      Network
+
+      Shared                                                                                                                         5
+                                                                                                                                         5   Human consequences
+                                                                                                            Cancel   Start copying
+                                                                                                                                         Show what will change, not generic
+                                                                                                                                         errors.
+
+
+
+
+  Actions report completion only after verified filesystem results, not after a button is clicked.
+
+
+
+SANKASI / SANKASI OS / DESIGN PROPOSAL / NOV 2026                                                                                                                                    08
+SANKASI OS / FILES EXPERIENCE
+
+
+Browse modes - one model, several useful presentations
+Use view choices based on tasks: images need spatial browsing; projects benefit from columns; metadata work needs tables.
+
+
+
+
+    Gallery                           MODE 01       Compact list                    MODE 02      Details table                    MODE 03    Column browser                     MODE 04
+
+   Large previews, aspect ratio controls,          Small rows and keyboard navigation for       Sortable columns: name, size, modified,     Breadcrumb-like vertical columns for fast
+   folder cover images, selection via              dense folders and large directories.         owner, group, mode, tags, checksum.         hierarchical navigation.
+   checkbox.
+
+
+
+
+    Timeline                          MODE 05       Dual pane                       MODE 06      Tree                             MODE 07    Developer view                     MODE 08
+
+   Recent activity grouped by day and              Independent paths, direct copy/move          Expandable folder structure; maintain       Git status, extensions, dotfiles, symlinks,
+   project; provenance is visible.                 commands and per-pane tabs.                  selection and scroll state.                 mounts and full paths.
+
+
+
+
+SANKASI / SANKASI OS / DESIGN PROPOSAL / NOV 2026                                                                                                                                   09
+SANKASI OS / FILES EXPERIENCE
+
+
+Navigation & top-bar integration
+Files fits your proposed unified OS top bar without requiring a bottom dock or copying macOS navigation exactly.
+
+
+
+
+  Top-bar responsibilities                                          In-window navigation                                                 Right-click & hover
+     Sankasi C mark opens system and application shell.                Back / Forward; Up one level; tabs.                                   Context menu reflects selected object and location.
+
+     Files icon appears among pinned / running apps.                  Breadcrumbs convert to full path using Ctrl+L.                        Hover exposes quick preview / selection affordances.
+
+     Active app offers one expandable menu for File, Edit,            Search button plus filter chips.                                      Dangerous actions are not adjacent to mundane ones.
+     View and Tools.
+                                                                      Split, sort, view mode and Inspector are adjacent but                 Mouse supports drag, right-click, middle-click and scroll.
+     Status area remains independent of file window                   separate.
+     controls.
+
+
+
+
+    Proposed top-bar order
+
+
+
+          C        APP MENU           Files      Sheets      Mail   Code      ...                                             Files - Projects / Atlas                         AI | Wi-Fi | 14:40
+
+
+
+
+SANKASI / SANKASI OS / DESIGN PROPOSAL / NOV 2026                                                                                                                                                         10
+SANKASI OS / FILES EXPERIENCE
+
+
+Menu structure & keyboard shortcuts
+Mouse affordances are visible; all common actions remain keyboard accessible and configurable.
+
+
+
+
+  Action                                   Default shortcut              Behavior
+
+ Open                                     Enter / double-click           Open selection using association; sandbox document preview.
+
+ Quick preview                            Space                          Preview without launching full app.
+
+ New tab                                  Ctrl+T                         Open current location in a new tab.
+
+ Split view                               F3 (configurable)              Open a second independent file pane.
+
+ Search                                   Ctrl+F                         Search current scope; global via explicit toggle.
+
+ Location bar                             Ctrl+L                         Edit full URI / path safely.
+
+ Show hidden files                        Ctrl+H                         Toggle dotfiles with persistent visual cue.
+
+ Rename                                   F2                             Inline rename with validation and preview.
+
+ Copy / Paste                             Ctrl+C / Ctrl+V                Transactional queue with clear status.
+
+ Move to Trash                            Delete                         Recoverable delete where backend supports trash.
+
+ Permanent delete                         Shift+Delete                   Explicit warning and eligibility check.
+
+ Undo                                     Ctrl+Z                         Undo supported local actions; explain limits.
+
+ Details / Inspector                      Alt+I                          Show selected file metadata.
+
+ Open terminal                            Alt+T                          Starts unprivileged shell at location, if local.
+
+ Advanced properties                      Alt+Enter                      Permissions, xattrs and checksum.
+
+
+
+
+SANKASI / SANKASI OS / DESIGN PROPOSAL / NOV 2026                                                                                       11
+SANKASI OS / FILES EXPERIENCE
+
+
+Typography tokens - exact sizes, line heights and weights
+Recommended defaults for 100% display scaling; OS-wide text enlargement should update layout rather than crop labels.
+
+
+
+
+  Role                                         Size                  Line height            Weight     Where used
+
+
+ Page / location heading                      22 px                 30 px                   600       Current folder, search result heading
+
+
+ Top bar app title                            12 px                 18 px                   600       Files - Project Atlas
+
+
+ Section heading                              16 px                 24 px                   600       Recent files, Connected devices
+
+
+ List filename                                13 px                 20 px                   500       Primary file and folder titles
+
+
+ Metadata / path                              11 px                 17 px                   400       Size, location, owner, timestamps
+
+
+ Toolbar label                                12 px                 18 px                   500       New, Sort, Split, Inspector
+
+
+ Sidebar row                                  12 px                 18 px                   500       Locations and favorite folders
+
+
+ Menu item                                    13 px                 20 px                   400       File, Edit, View, Window
+
+
+ Tooltip / toast                              11 px                 17 px                   400       Hotkeys and operation notifications
+
+
+ Inspector heading                            15 px                 22 px                   600       File Details / Permissions
+
+
+ Status / progress                            11 px                 17 px                   500       3 items selected / 48% done
+
+
+   Primary
+ Linux modefont: Inter; fallback: Noto Sans
+            / mono                        11 and
+                                             px system fonts18 px                           500       rwxr-x---, /mnt/share
+   Keep body text readable at 13px or above where space allows; support 125%, 150%, 200% scaling.
+
+
+
+
+SANKASI / SANKASI OS / DESIGN PROPOSAL / NOV 2026                                                                                              12
+SANKASI OS / FILES EXPERIENCE
+
+
+Spacing & sizing tokens - window, rows, hit targets
+A coherent 4px base spacing grid is more important than decorative gradients.
+
+
+
+
+  Component                                            Specification               Design note
+
+ Design grid                                           4 px base / 8 px standard   All spacing values multiples of four
+
+ Default Files window                                  1120 x 760 px               Minimum: 820 x 560; resizable
+
+ Window title bar                                      40-44 px                    Three symbolic window controls at one end
+
+ Main toolbar                                          44-48 px                    Separate title, path and task actions
+
+ Sidebar                                               220-248 px                  Collapsible; not resizable under 200px
+
+ Inspector panel                                       280-340 px                  Optional; focus content gets space when hidden
+
+ Content padding                                       20-24 px                    Use 16px in dense list mode
+
+ Grid card gap                                         12-16 px                    Responsive to window size
+
+ List row compact                                      36 px                       13px primary text plus one-line metadata
+
+ List row normal                                       48-56 px                    Two-line filename / location support
+
+ Detailed row                                          32-40 px                    Use with visible column headings
+
+ Button height                                         34-40 px                    Minimum pointer target 40x40 px
+
+ File icon large                                       52-72 px                    Grid or gallery modes
+
+ File icon list                                        20-28 px                    Table and compact list modes
+
+ Modal width                                           460-560 px                  Conflicts may need 640px
+
+ Window control diameter                               12-13 px                    Use muted coral / amber / jade
+
+ Gap between controls                                  6-8 px                      Avoid Apple exact color match
+
+ Corner radius                                         8 / 12 / 16 px              Inputs / cards / dialogs respectively
+
+
+SANKASI / SANKASI OS / DESIGN PROPOSAL / NOV 2026                                                                                    13
+SANKASI OS / FILES EXPERIENCE
+
+
+Theme materials, states and swatches
+Use OS theme tokens, not hardcoded colors inside Files. Illustrations below show Obsidian for the file manager.
+
+
+
+
+  Desktop                              File window                           Title bar            Sidebar         Main content   Inspector
+
+
+  #10141A                              #202831                               #29323C              #19222A         #222D38        #1B2530
+
+
+
+
+  Inputs                               Card border                           Primary text         Muted text      Selected row   Focus ring
+
+
+  #30404D                              #3C4B5A                               #F4F6F9              #B0BBC8         #2F5264        #95C3F6
+
+
+
+
+  Copy/action                          Warning                               Danger               Close dot       Minimize dot   Maximize dot
+    State behavior
+  #66D7C0                              #F0C58B                               #D76E7B              #D76E7B         #D9A450        #37B7A0
+    Hover: +5-8% lightness | Focus: 2px visible ring | Disabled: preserve contrast of labels
+    Permission / destructive actions: do not rely on color alone. Add text and icon.
+
+
+
+
+SANKASI / SANKASI OS / DESIGN PROPOSAL / NOV 2026                                                                                                14
+SANKASI OS / FILES EXPERIENCE
+
+
+Reliable file operations - a predictable state machine
+Treat copy, move, rename, import, restore and delete as tracked operations, not transient button callbacks.
+
+
+
+
+     01     PLAN                                               >     02    VALIDATE                                          >     03        EXECUTE                                        >
+   Preview source, destination, names, size, permissions and       Check access, free space, quota, target capabilities,         Stream with progress, pause/cancel, per-file status and
+   collision policy.                                               symlink behavior.                                             explicit retries.
+
+
+
+
+     04     VERIFY                                             >     05    COMMIT                                            >     06        RECOVER
+
+   Confirm destination entries; optional hash verification         Complete metadata and update index only after result is       Undo supported moves, restore from Trash, surface partial
+   when meaningful.                                                established.                                                  failures.
+
+
+
+
+SANKASI / SANKASI OS / DESIGN PROPOSAL / NOV 2026                                                                                                                                           15
+SANKASI OS / FILES EXPERIENCE
+
+
+Versioning, Trash, conflicts and recovery
+Make recovery a feature users can understand; do not promise impossible undo across remote providers.
+
+
+
+
+  Recoverability rules                                                                        Version & restore
+     Move to Trash by default where supported                                                    Read local filesystem snapshots if available (e.g. Btrfs/ZFS)
+
+     Show retention and volume-specific Trash support                                            Surface provider versions only when API supports them
+
+     Warn before permanent deletion; secure erase is not universally guaranteed                  Compare filename, size, modified time, checksum, preview
+
+     Never describe overwrite as recoverable without snapshots / versions                        Restore creates a clear destination and collision preview
+
+
+
+
+  Conflict-resolution UI                                                                      Error model
+     Keep both with stable rename suffix                                                         Distinguish permission denied vs offline vs quota vs corrupt
+
+     Skip / Replace / Compare / Merge only where type supports                                   Keep completed work; report partial result
+
+     Remember policy for current batch, not forever                                              Retry only idempotent steps or reconcile state first
+
+     Allow per-file overrides and review summary                                                 Provide copyable diagnostics without leaking secrets
+
+
+
+
+SANKASI / SANKASI OS / DESIGN PROPOSAL / NOV 2026                                                                                                                 16
+SANKASI OS / FILES EXPERIENCE
+
+
+Search & index service - architecture and privacy
+Indexing is configurable, local-first, opt-in for private/remote volumes, and transparent about data coverage.
+
+
+
+
+    Scanner                                                                  Metadata store                                                   Extractor pool
+   Walk allowed volumes; respect ignore rules, mounts and                  SQLite FTS5 or alternative for names, tags, paths and file        Sandbox parsers for PDF, Office, image metadata and
+   user permissions.                                                       attributes.                                                       optional OCR.
+
+
+
+
+    Watcher                                                                  Query planner                                                    AI retrieval
+   inotify/fanotify adapter; rescan on overflow and mount                  Filename first, filters, full text, scoring and scoped results.   Explicit opt-in. Use approved snippets; do not read
+   changes.                                                                                                                                  unauthorized files.
+
+
+
+
+   Critical limitation
+   Linux inotify is not recursive and can overflow; the index must reconcile against filesystem state.
+
+
+
+
+SANKASI / SANKASI OS / DESIGN PROPOSAL / NOV 2026                                                                                                                                                   17
+SANKASI OS / FILES EXPERIENCE
+
+
+Local, removable, network and cloud storage
+Treat storage as a provider with explicit capabilities, not assume all locations behave like a POSIX filesystem.
+
+
+
+
+  Local POSIX                                                       Removable                                      Network
+  ext4, XFS, Btrfs, ZFS plugins                                     USB, SD, external SSD, encrypted devices       SMB, SFTP, NFS, WebDAV
+
+
+  Full metadata, links, ACL where supported                         Mount, unlock, eject, free-space checks        Latency, offline, conflicts, credentials
+
+
+
+
+  Sankasi Mesh                                                       Cloud plugins                                  Enterprise shares
+  Trusted remote devices / file handoff                             Object stores / online drives                  Policy managed team repositories
+
+
+  Device permission, audit and consent                              Virtual folders, versions, offline pin         DLP, classification and retention
+
+
+
+
+SANKASI / SANKASI OS / DESIGN PROPOSAL / NOV 2026                                                                                                              18
+SANKASI OS / FILES EXPERIENCE
+
+
+Linux expert capabilities - native controls, not raw shell strings
+Expose discoverable file-system functionality with typed adapters and privilege separation.
+
+
+
+
+  Capability                                       Command reference                          Proposed graphical treatment
+
+
+ Permissions                                       chmod / stat                               Read/write/execute bits; effective access
+
+
+ Ownership                                         chown / chgrp                              Owner/group edits with auth
+
+
+ ACL                                               getfacl / setfacl                          Named users, groups, default ACLs
+
+
+ Extended attributes                               getfattr / setfattr                        Security labels, user tags, origin metadata
+
+
+ Symbolic links                                    ln -s / readlink                           Link creation, destination and dangling link state
+
+
+ Hard links                                        ln / stat                                  Same inode; explain filesystem constraints
+
+
+ File attributes                                   lsattr / chattr                            Immutable/append-only where applicable
+
+
+ Mounts                                            findmnt / lsblk                            Volume provenance, mountpoint, mode
+
+
+ Disk and encryption                               udisksctl / cryptsetup                     Privilege-controlled mounts/unlock via service
+
+
+ Disk health                                       smartctl / nvme-cli                        Drive metrics; only if supported and authorized
+
+
+ Checksum                                          sha256sum / b2sum                          Calculate and compare file digests
+
+
+ MIME detection                                    file / libmagic                            File content type rather than just extension
+
+
+
+
+SANKASI / SANKASI OS / DESIGN PROPOSAL / NOV 2026                                                                                                   19
+SANKASI OS / FILES EXPERIENCE
+
+
+Linux expert workflows - advanced, still safe
+Command names are discoverability aliases; each action should use an API or a narrowly scoped backend worker.
+
+
+
+
+  Capability                                       Linux equivalent                     UI contract
+
+
+ Disk usage                                        du / df                              Treemap, volume statistics, quota
+
+
+ Find large files                                  find / fd / ripgrep                  Advanced search with source scope
+
+
+ Archive & extract                                 tar / gzip / xz / 7z                 Preview archive structure, detect traversal attacks
+
+
+ Compare files                                     diff / cmp                           Text diff, binary hash compare
+
+
+ Move / copy                                       mv / cp / rsync                      Progress, verification and job queue
+
+
+ Filesystem check                                  fsck / scrub tools                   Read-only status; no unmounted mutation via UI
+
+
+ Snapshots                                         btrfs / zfs                          Browse / restore if backend supports it
+
+
+ Mount config                                      fstab / systemd mounts               Admin-only read, validated update, rollback
+
+
+ Terminal in folder                                shell / cwd                          Non-root, local path, clear command history
+
+
+ Git metadata                                      git status / log                     Read-only badges first; mutating tasks via plugins
+
+
+ Security context                                  ls -Z / getenforce                   SELinux contexts only on supported systems
+
+
+ File watchers                                     inotify / fanotify                   Live updates with overflow recovery
+
+
+
+
+SANKASI / SANKASI OS / DESIGN PROPOSAL / NOV 2026                                                                                              20
+SANKASI OS / FILES EXPERIENCE
+
+
+Security & file permissions - least privilege by default
+A powerful file browser is trusted software. The system must not turn document browsing into unrestricted privileged execution.
+
+
+
+
+     Unprivileged by default                        Polkit gate                                     Portals for sandboxed apps                     Preview sandbox
+   Browse user-owned files normally. All           A trusted backend checks the exact             Use FileChooser and document portals;          Treat PDFs, thumbnails and archives as
+   dangerous actions have separate OS              requested operation, not a generic elevation   grant selected files only.                     untrusted content; limit resources and
+   authorization.                                  token.                                                                                        network.
+
+
+
+
+     Symlink and path safety                        Audit & provenance                              Network credentials                            Privacy controls
+   Use descriptor-relative APIs; prevent           Show which app touched what, when and          Use secret-service storage, never log          Exclusions and no-index locations; private
+   traversal, racing and unintended link           with which approval where feasible.            secrets or store plaintext in project files.   cloud access is opt-in.
+   following.
+
+
+
+
+SANKASI / SANKASI OS / DESIGN PROPOSAL / NOV 2026                                                                                                                                          21
+SANKASI OS / FILES EXPERIENCE
+
+
+Ask Sankasi in Files - helpful, explainable, reversible
+Natural-language requests generate previews and proposed operations, not silent filesystem modifications.
+
+
+
+
+    Find                                                                     Explain                                                                  Organize
+   "Show invoices from the last two months larger than 1 MB."              "Why can this file not be opened?" Show permissions and                  "Group these photos by event." Preview destination folders
+                                                                           mount status.                                                            and duplicates.
+
+
+
+
+    Summarize                                                                Compare                                                                  Transfer
+   "Summarize selected PDFs." Only permitted readable                      "Compare versions of this proposal." Show source and diff.               "Copy project assets to the USB drive." Review all moves and
+   content.                                                                                                                                         collisions.
+
+
+
+
+   Mandatory approval boundary
+   Every mutation shows the exact file list, destinations, overwrite policy, required rights and an explicit confirm action. Never let an AI agent silently delete, overwrite or grant permissions.
+
+
+
+
+SANKASI / SANKASI OS / DESIGN PROPOSAL / NOV 2026                                                                                                                                                            22
+SANKASI OS / FILES EXPERIENCE
+
+
+Automation, saved workflows and extension model
+Power users can automate recurring tasks without turning the file manager into an arbitrary code execution surface.
+
+
+
+
+   Workflow templates                                                                            Extension & plugin contract
+      Rename using pattern, counter, date, source metadata.                                         Capability manifests: read, write, network, thumbnails, actions.
+
+      Convert or resize supported images in a sandboxed worker.                                     Typed providers with canonical URIs and operations.
+
+      Sort Downloads with dry-run preview.                                                          Signed or reviewed extensions; revocable permissions.
+
+      Compress + encrypt + transfer with verified output.                                           UI extension slots: preview, inspector, context action, location.
+
+      Backup selected folders with retention rules.                                                 Execution quotas, logging and versioned plugin APIs.
+
+
+
+
+   Example - "Archive completed invoices"
+
+
+      Trigger                                 Filter                          Plan                                   Safety                                    Outcome
+      Every Friday, 6 PM                      Invoices / modified < 30 days   Move to YYYY/MM folders                Dry run + explicit initial approval       Report with list of changed files
+
+
+
+
+SANKASI / SANKASI OS / DESIGN PROPOSAL / NOV 2026                                                                                                                                                   23
+SANKASI OS / FILES EXPERIENCE
+
+
+Enterprise Files - governance, access and collaboration
+A differentiated business OS needs clear team-level data control without confusing personal and managed storage.
+
+
+
+
+     Data classification                              DLP checks                                      Identity & roles                             Audit log
+   Public / Internal / Confidential / Restricted;   Warn or block transfers to removable media      SSO identities, managed workspaces, device   Correlate who initiated file actions, target,
+   badge throughout Files.                          or unauthorized cloud providers.                posture, access provenance.                  decision and result.
+
+
+
+
+     Retention                                        Shared links                                    Offline policy                               Admin controls
+   Immutable policy display; litigation hold        Scope, expiration, revocation, link audit and   Controlled caching, remote wipe support,     Policy status and reasoning; no silent
+   where backend supports it.                       receiving identity.                             clearly marked availability.                 changes of user-accessible state.
+
+
+
+
+SANKASI / SANKASI OS / DESIGN PROPOSAL / NOV 2026                                                                                                                                           24
+SANKASI OS / FILES EXPERIENCE
+
+
+Technical architecture - native file engine + UI shell
+Do not run file operations entirely in a browser renderer. Separate trusted filesystem workers from the interface.
+
+
+
+
+                   Presentation                        Files UI / Search / Inspector / Transfers / Ask Sankasi panel
+
+
+                                                                                               v
+                   Application core                    Navigation state / Selection model / Command registry / Undo planner
+
+
+                                                                                               v
+                   Services                            Index / Thumbnail / Preview / Job queue / Sync / Tags / Permissions
+
+
+                                                                                               v
+                   Provider adapters                   POSIX / GIO-GVfs / KIO optional / SMB / SFTP / Cloud / Mesh
+
+
+                                                                                               v
+                   System brokers                      D-Bus / udisks2 / polkit / portals / secret service
+
+
+                                                                                               v
+                   Linux kernel & storage              openat2 / statx / renameat2 / inotify / mounts / filesystems
+
+
+
+
+SANKASI / SANKASI OS / DESIGN PROPOSAL / NOV 2026                                                                              25
+SANKASI OS / FILES EXPERIENCE
+
+
+Engineering contracts - files, providers and operations
+Keep provider capabilities explicit so remote/cloud destinations cannot accidentally be treated as local disks.
+
+
+
+
+   FileRef                           provider_id, URI, stable_id?, display_name, kind, attributes, link_target?
+
+
+
+   CapabilitySet                     read, write, rename, atomic_move, trash, versions, acl, checksum, offline
+
+
+
+   FileOperation                     id, kind, sources, target, conflict_policy, state, bytes, audit_id
+
+
+
+   PermissionEval                    actor, resource, requested_action, effective_rights, reason
+
+
+
+   PreviewRequest                    file_ref, preview_kind, max_bytes, sandbox_profile, timeout_ms
+
+
+
+   SearchQuery                       scope, keyword, filters, fulltext_mode, ordering, limit, cursor
+
+
+
+   ProviderEvent                     create, modify, delete, move, mount, auth_expired, index_rescan
+
+
+
+   ExtensionAction                   id, title, requires, selection_constraints, dry_run, execution_plan
+
+
+
+
+SANKASI / SANKASI OS / DESIGN PROPOSAL / NOV 2026                                                                  26
+SANKASI OS / FILES EXPERIENCE
+
+
+Performance budgets - smooth even for large directories
+Targets are proposals for iterative benchmarking, not guaranteed results for every filesystem or hardware configuration.
+
+
+
+
+  Interaction                                      Target                                     Engineering note
+
+
+ Warm UI open                                      < 250 ms                                  App shell visible without waiting for network volumes
+
+
+ Local directory list                              < 150 ms typical                          First viewport ready; stream remaining records
+
+
+ 10k item directory                                Responsive scrolling                      Virtualize rows; avoid full DOM rendering
+
+
+ 100k item directory                               Async loading                             Paging/cursors; don't block UI thread
+
+
+ Search typing                                     < 80 ms UI update                         Debounce backend queries; cancel stale requests
+
+
+ Thumbnail generation                              Background prioritized                    Visible items first; rate-limit remote previews
+
+
+ Remote location                                   Immediate placeholder                     Explicit connecting/loading/offline status
+
+
+ File copy progress                                Updates ~4-10 Hz                          Avoid re-rendering full file list each byte update
+
+
+ Index maintenance                                 Low priority                              Battery/thermal policy and pause control
+
+
+ Memory profile                                    Track per process                         Thumbnail cache and worker budgets
+
+
+ Error recovery                                    No silent stalls                          Retry/cancel and diagnostics when backend hangs
+
+
+
+
+SANKASI / SANKASI OS / DESIGN PROPOSAL / NOV 2026                                                                                                     27
+SANKASI OS / FILES EXPERIENCE
+
+
+Accessibility, internationalization and motion
+Elegant animations cannot come at the expense of readability, keyboard access or predictable behavior.
+
+
+
+
+     Keyboard-first                                  Screen readers                                 Contrast                                      Scale
+   Focusable tree/list/grid, clear selection and   Expose file roles, selection counts, errors,   Provide high contrast; never encode syncing,   Support 100-200% text, fractional display
+   predictable tab order; keyboard-only parity.    transfer progress and status                   trust or errors by color alone.                scaling, large hit targets and compact mode.
+                                                   announcements.
+
+
+
+
+     Reduced motion                                  International                                  Error language                                Privacy
+   Disable spring/bounce and parallax; keep        Unicode filenames, RTL layouts, path           Explain in human terms while offering the      Never auto-preview dangerous or sensitive
+   essential state transitions.                    escaping and locale-aware sorting.             real Linux error and diagnostics.              data across trust boundaries.
+
+
+
+
+SANKASI / SANKASI OS / DESIGN PROPOSAL / NOV 2026                                                                                                                                        28
+SANKASI OS / FILES EXPERIENCE
+
+
+Interaction & animation tokens
+Motion confirms spatial relationships; it should not delay basic file tasks.
+
+
+
+
+  Interaction                                       Duration                   Details
+
+
+ Open file browser                                  180-220 ms                 Opacity + subtle scale, not a big bounce
+
+
+ Open menu                                          120-160 ms                 Fade + 4px translation
+
+
+ Switch tab                                         110-150 ms                 Keep scroll/selection state
+
+
+ Toggle inspector                                   170-220 ms                 Resize content smoothly
+
+
+ Open preview                                       150-190 ms                 Quick Look overlay
+
+
+ Move/copy progress                                 Continuous                 Progress bar; never a deceptive animation
+
+
+ Drag hover target                                  80-120 ms                  Outline + optional preview
+
+
+ Success toast                                      140-180 ms                 Brief; offer Undo when supported
+
+
+ Conflict dialog                                    160-220 ms                 Restrained depth, immediate keyboard focus
+
+
+ Workspace split                                    200-260 ms                 Interruptible; preserve focus
+
+
+ Reduced motion                                     0-80 ms                    Instant transitions, no movement
+
+
+
+
+SANKASI / SANKASI OS / DESIGN PROPOSAL / NOV 2026                                                                            29
+SANKASI OS / FILES EXPERIENCE
+
+
+Implementation roadmap - practical release sequence
+Start with correctness, security and responsiveness. Add differentiated intelligence only after the core is dependable.
+
+
+
+
+   Phase 1 - Core                                                    FOUNDATION                     Phase 2 - Power                                                  PRODUCTIVITY
+
+      Local browsing, tabs, breadcrumbs, search by name                                                Split panes, inspector, batch rename, metadata
+
+      File operations, Trash, conflict handling, progress                                              Full-text index with exclusions, tags and smart collections
+
+      Grid/list/details and accessible keyboard controls                                               Archives, checksum, ownership / permission viewer
+
+      FileChooser portal integration and reliable mounts                                               SMB/SFTP plus device and encrypted volume workflows
+
+
+
+
+   Phase 3 - Differentiation                                         ADVANCED                       Phase 4 - Enterprise                                             SCALE
+
+      Ask Sankasi with preview/approval and no silent changes                                             Policy, DLP integration and remote-managed storage
+
+      Mesh file transfer and cloud provider plugins                                                    Enterprise audit / compliance and admin workflows
+
+      Version history and backups where supported                                                      Sync engine with offline availability and conflicts
+
+      Git and developer inspector extensions                                                           Provider SDK, automated performance testing
+
+
+
+
+SANKASI / SANKASI OS / DESIGN PROPOSAL / NOV 2026                                                                                                                                    30
+SANKASI OS / FILES EXPERIENCE
+
+
+Release acceptance - critical end-to-end tests
+Every file provider and action must pass a matrix of failure cases before the browser becomes an OS default.
+
+
+
+
+  Area                                             Must validate
+
+
+ Names & paths                                     Unicode / long names / case conflicts / invalid bytes
+
+
+ Links & mounts                                    Symlink loops / broken links / bind mounts / unmount during copy
+
+
+ Access                                            Permission denied / ACL mask / elevated auth cancel / ownership changes
+
+
+ Operations                                        Cross-filesystem move / interrupted copy / full disk / retries
+
+
+ Network                                           Disconnect mid-transfer / expiring credentials / high latency
+
+
+ Large folders                                     10k-100k entries / sorting / searching / cancel loading
+
+
+ Search index                                      Event overflow / rename / move / deleted source / excluded folder
+
+
+ Preview                                           Malicious PDF / corrupt thumbnail / archive traversal / zip bomb
+
+
+ Recovery                                          Trash unsupported / collision / snapshot absent / restore error
+
+
+ AI agent                                          Prompt injection in documents / selection drift / approval changes
+
+
+ Access tech                                       Screen reader / 200% font / right-to-left / keyboard-only
+
+
+ Power events                                      Suspend during copy / USB eject / low battery / restart
+
+
+
+
+SANKASI / SANKASI OS / DESIGN PROPOSAL / NOV 2026                                                                             31
+SANKASI OS / FILES EXPERIENCE
+
+
+References & implementation reading
+External sources support the Linux integration approach and comparative desktop patterns; this document is a design proposal, not product documentation.
+
+
+
+  KDE Dolphin product features                                                   https://apps.kde.org/dolphin/
+
+
+
+  Dolphin user interface and split view                                          https://docs.kde.org/stable_kf6/en/dolphin/dolphin/dolphin-view.html
+
+
+
+  Dolphin configuration and safety confirmations                                 https://docs.kde.org/stable_kf6/en/dolphin/dolphin/configuring-dolphin.html
+
+
+
+  XDG Desktop Portal FileChooser                                                 https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.FileChooser.html
+
+
+
+  XDG Desktop Portal security model                                              https://flatpak.github.io/xdg-desktop-portal/docs/security-model.html
+
+
+
+  polkit reference                                                               https://polkit.pages.freedesktop.org/polkit/
+
+
+
+  Linux inotify limitations                                                      https://man7.org/linux/man-pages/man7/inotify.7.html
+
+
+
+  Linux renameat2 semantics                                                      https://man7.org/linux/man-pages/man2/renameat.2.html
+
+
+
+  Linux ACL getfacl                                                              https://man7.org/linux/man-pages/man1/getfacl.1.html
+
+
+
+  Linux ACL setfacl                                                              https://man7.org/linux/man-pages/man1/setfacl.1.html
+
+
+
+  GVfs integration testing                                                       https://ubuntu.com/project/docs/maintainers/test-plans/desktop-team/GVFS/
+
+
+
+   Legal / security note
+   Review relevant licenses, trademarks, sandbox boundaries and APIs before release. Do not reproduce proprietary artwork.
+
+
+
+
+SANKASI / SANKASI OS / DESIGN PROPOSAL / NOV 2026                                                                                                                                 32
+

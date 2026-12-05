@@ -1,0 +1,3354 @@
+{
+	"theme": {},
+	"state": {
+		"sys": {},
+		"notes": [],
+		"net": "",
+		"menu": {
+			"app_id": "",
+			"name": "",
+			"app": [],
+			"bar": [],
+			"about": false,
+			"settings": false
+		},
+		"mopen": -1,
+		"mreq": -1,
+		"fwin": 0,
+		"fapp": "",
+		"_prev_fapp": "",
+		"_prev_menu_request": 0,
+		"wins": [],
+		"alive": 0,
+		"menu_app": "",
+		"wifi_conn": "",
+		"wifi_networks": [],
+		"wifi_scanning": false,
+		"wifi_error": "",
+		"wifi_password_ssid": "",
+		"wifi_password_value": "",
+		"wifi_dialog_open": false,
+		"wifi_connecting": false,
+		"wifi_join_ssid": "",
+		"wifi_join_password": "",
+		"wifi_join_dialog_open": false,
+		"wifi_join_connecting": false,
+		"wifi_join_error": "",
+		"pins": [],
+		"apps_all": [],
+		"app_row": [],
+		"recent_items": [],
+		"ask_q": "",
+		"power_confirm": "",
+		"power_error": "",
+		"listening": false,
+		"pw_icon": "power",
+		"apps_q": "",
+		"apps_cat": "All",
+		"apps_cats": [],
+		"apps_shown": [],
+		"vs": {
+			"level": 0
+		},
+		"voice_error": "",
+		"categories": [
+			"Productivity",
+			"Communication",
+			"Business",
+			"Assistant",
+			"Media",
+			"Games",
+			"Development",
+			"Utilities",
+			"System",
+			"Other"
+		],
+		"ws_items": [],
+		"ws_menu_items": [],
+		"fapp_name": "",
+		"apps": [],
+		"running_ids": [],
+		"sheaf_pins": [],
+		"sheaf_sel": "",
+		"sheaf_open": {},
+		"pins_default": true,
+		"default_pins": [
+			{
+				"id": "org.sankasi.files",
+				"kind": "app",
+				"label": "Files",
+				"order": 0
+			},
+			{
+				"id": "org.sankasi.browser",
+				"kind": "app",
+				"label": "Browser",
+				"order": 1
+			},
+			{
+				"id": "org.sankasi.mail",
+				"kind": "app",
+				"label": "Mail",
+				"order": 2
+			},
+			{
+				"id": "org.sankasi.calendar",
+				"kind": "app",
+				"label": "Calendar",
+				"order": 3
+			},
+			{
+				"id": "org.sankasi.notes",
+				"kind": "app",
+				"label": "Notes",
+				"order": 4
+			},
+			{
+				"id": "org.sankasi.sheets",
+				"kind": "app",
+				"label": "Sheets",
+				"order": 5
+			},
+			{
+				"id": "org.sankasi.code",
+				"kind": "app",
+				"label": "Code",
+				"order": 6
+			},
+			{
+				"id": "org.sankasi.settings",
+				"kind": "app",
+				"label": "Settings",
+				"order": 7
+			}
+		],
+		"_unpin": "",
+		"ask_answer_open": false,
+		"ask_answer_id": "",
+		"ask_answer_text": "",
+		"ask_answer_done": false,
+		"ask_orch_running": false,
+		"ask_orch_step": 0,
+		"ask_orch_total": 0,
+		"ask_orch_desc": "",
+		"ask_orch_line": "",
+		"ask_orch_result": null,
+		"ask_orch_plan_steps": [],
+		"ask_orch_done_ts": 0,
+		"ask_error": "",
+		"ask_error_ts": 0,
+		"surface_top": true,
+		"voice_model_missing": false,
+		"connected_devices": [],
+		"connected_devices_open": false,
+		"ask_orch_answer": "",
+		"ask_orch_answer_ts": 0,
+		"hd24_active_app": "",
+		"show_desktop": false,
+		"show_desktop_restored": false,
+		"messages": {
+			"files": "Files",
+			"browser": "Browser",
+			"mail": "Mail",
+			"calendar": "Calendar",
+			"notes": "Notes",
+			"sheets": "Sheets",
+			"code": "Code",
+			"settings": "Settings",
+			"unpin_from_top_bar": "Unpin from top bar",
+			"quit": "Quit",
+			"pin_to_top_bar": "Pin to top bar",
+			"all": "All",
+			"workspace": "Workspace {{item.index | add:1}}",
+			"new_workspace": "New Workspace",
+			"assistant_is_using": "Ask Sankasi is using {{state.ai_active_app}}",
+			"stop": "Stop",
+			"stop_assistant_action": "Stop Ask Sankasi action",
+			"notifications": "Notifications",
+			"join_network": "Join Network...",
+			"wi_fi_settings": "Wi-Fi Settings...",
+			"wi_fi_settings_1": "Wi-Fi settings",
+			"power_and_battery": "Power and battery",
+			"control_centre": "Control Centre",
+			"toggle_fullscreen": "Toggle fullscreen",
+			"about": "About {{state.menu.name && state.menu.name | len > 1 && state.menu.name || state._frow.name || 'App'}}",
+			"hide": "Hide {{state.menu.name && state.menu.name | len > 1 && state.menu.name || state._frow.name || 'App'}}",
+			"quit_2": "Quit {{state.menu.name && state.menu.name | len > 1 && state.menu.name || state._frow.name || 'App'}}",
+			"recent_apps": "Recent Apps",
+			"lock": "Lock",
+			"restart": "Restart...",
+			"shut_down": "Shut Down...",
+			"application_menu": "Application menu",
+			"pick_an_action": "Pick an action",
+			"applications": "Applications",
+			"search_applications": "Search applications",
+			"no_applications": "No applications",
+			"add_new": "Add new",
+			"no_apps_match": "No apps match",
+			"try_another_name_or_category": "Try another name or category.",
+			"clear_search": "Clear search",
+			"clear_search_query": "Clear search query",
+			"all_applications": "All applications",
+			"workspaces": "Workspaces",
+			"show_desktop": "Show Desktop",
+			"help": "Help",
+			"about_sankasi": "About Sankasi",
+			"system_hub_and_workspaces": "System hub and workspaces",
+			"show_desktop_1": "Show desktop",
+			"open_in_files": "Open in Files",
+			"nothing_here_yet": "Nothing here yet",
+			"files_you_add_to_this_folder_show_up_here": "Files you add to this folder show up here.",
+			"this_folder_cannot_be_read": "This folder cannot be read",
+			"open_it_in_files_to_check_its_permissions": "Open it in Files to check its permissions.",
+			"join_wi_fi_network": "Join Wi-Fi Network",
+			"network_name_ssid": "Network name (SSID)",
+			"network_name": "Network Name",
+			"password": "Password",
+			"cancel": "Cancel",
+			"enter_ssid": "Enter SSID",
+			"wi_fi_network_name": "Wi-Fi network name",
+			"enter_password": "Enter password",
+			"wi_fi_password": "Wi-Fi password",
+			"cancel_wi_fi_join": "Cancel Wi-Fi join",
+			"connect_to_wi_fi_network": "Connect to Wi-Fi network",
+			"windows_and_unsaved_work_close_first": "Windows and unsaved work close first. {{state.power_error}}",
+			"cancel_power_action": "Cancel power action",
+			"confirm_power_action": "Confirm power action",
+			"pin_app_to_top_bar": "Pin {{item.name}} to top bar"
+		}
+	},
+	"init": [
+		{
+			"set": "state.ask_sankasi_enabled",
+			"value": false
+		},
+		{
+			"bridge": {
+				"method": "launcher.apps",
+				"params": {}
+			},
+			"as": "state.apps_all",
+			"quiet": true
+		},
+		{
+			"run": "refresh"
+		},
+		{
+			"run": "focus"
+		},
+		{
+			"run": "recent"
+		},
+		{
+			"run": "load_pins"
+		},
+		{
+			"run": "sheaf_refresh"
+		}
+	],
+	"actions": {
+		"refresh": [
+			{
+				"bridge": {
+					"method": "system.status",
+					"params": {}
+				},
+				"as": "state.sys"
+			},
+			{
+				"if": "{{state.sys.wifi.available && state.sys.wifi.on && state.sys.wifi.network}}",
+				"then": [
+					{
+						"set": "state.net",
+						"value": "wifi"
+					}
+				],
+				"else": [
+					{
+						"if": "{{state.sys.wifi.available}}",
+						"then": [
+							{
+								"set": "state.net",
+								"value": "wifi-off"
+							}
+						],
+						"else": [
+							{
+								"set": "state.net",
+								"value": ""
+							}
+						]
+					}
+				]
+			},
+			{
+				"run": "notes"
+			},
+			{
+				"set": "state.pw_icon",
+				"value": "power"
+			},
+			{
+				"if": "{{state.sys.battery.available}}",
+				"then": [
+					{
+						"set": "state.pw_icon",
+						"value": "battery"
+					},
+					{
+						"if": "{{state.sys.battery.charging}}",
+						"then": [
+							{
+								"set": "state.pw_icon",
+								"value": "battery-charging"
+							}
+						]
+					}
+				]
+			},
+			{
+				"bridge": {
+					"method": "launcher.apps",
+					"params": {}
+				},
+				"as": "state.apps",
+				"quiet": true
+			}
+		],
+		"notes": [
+			{
+				"bridge": {
+					"method": "notifications.list",
+					"params": {}
+				},
+				"as": "state.notes"
+			}
+		],
+		"focus": [
+			{
+				"bridge": {
+					"method": "windows.list",
+					"params": {}
+				},
+				"as": "state.wins",
+				"quiet": true
+			},
+			{
+				"set": "state.alive",
+				"value": "{{state.wins | where:'id',state.fwin | len}}"
+			},
+			{
+				"set": "state.act",
+				"value": "{{state.wins | where:'active',true | sortby:'focused_at' | last}}"
+			},
+			{
+				"if": "{{state.act}}",
+				"then": [
+					{
+						"set": "state.fwin",
+						"value": "{{state.act.id}}"
+					},
+					{
+						"set": "state.fapp",
+						"value": "{{state.act.app_id}}"
+					}
+				],
+				"else": [
+					{
+						"if": "{{state.fwin && !state.alive}}",
+						"then": [
+							{
+								"set": "state.fwin",
+								"value": 0
+							},
+							{
+								"set": "state.fapp",
+								"value": ""
+							}
+						]
+					}
+				]
+			},
+			{
+				"if": "{{true}}",
+				"then": [
+					{
+						"set": "state.menu_app",
+						"value": "{{state.fapp || 'org.sankasi.files'}}"
+					},
+					{
+						"bridge": {
+							"method": "menus.get",
+							"params": {
+								"app_id": "{{state.menu_app}}"
+							}
+						},
+						"as": "state.menu",
+						"quiet": true
+					},
+					{
+						"if": "{{state.fapp != state._prev_fapp && state.mopen != -1}}",
+						"then": [
+							{
+								"set": "state.mopen",
+								"value": -1
+							},
+							{
+								"window": "release_keyboard"
+							}
+						]
+					},
+					{
+						"set": "state._prev_fapp",
+						"value": "{{state.fapp}}"
+					},
+					{
+						"if": "{{state.menu.request && state.menu.request > state._prev_menu_request}}",
+						"then": [
+							{
+								"set": "state.mopen",
+								"value": -3
+							}
+						]
+					},
+					{
+						"if": "{{!state.menu.request && state._prev_menu_request}}",
+						"then": [
+							{
+								"set": "state.mopen",
+								"value": -1
+							}
+						]
+					},
+					{
+						"set": "state._prev_menu_request",
+						"value": "{{state.menu.request || 0}}"
+					}
+				]
+			},
+			{
+				"run": "row"
+			},
+			{
+				"if": "{{state.fapp && state.apps | len}}",
+				"then": [
+					{
+						"set": "state._frow",
+						"value": "{{state.apps | where:'id',state.fapp | first}}"
+					},
+					{
+						"if": "{{state._frow}}",
+						"then": [
+							{
+								"set": "state.fapp_name",
+								"value": "{{state._frow.name}} - Sankasi OS"
+							}
+						],
+						"else": [
+							{
+								"if": "{{state.fwin && state.menu && state.menu.name}}",
+								"then": [
+									{
+										"set": "state.fapp_name",
+										"value": "{{state.menu.name && state.menu.name | len > 1 && state.menu.name || state._frow.name || 'App'}} - Sankasi OS"
+									}
+								],
+								"else": [
+									{
+										"set": "state.fapp_name",
+										"value": ""
+									}
+								]
+							}
+						]
+					}
+				],
+				"else": [
+					{
+						"if": "{{state.fwin && state.menu && state.menu.name}}",
+						"then": [
+							{
+								"set": "state.fapp_name",
+								"value": "{{state.menu.name && state.menu.name | len > 1 && state.menu.name || state._frow.name || 'App'}} - Sankasi OS"
+							}
+						],
+						"else": [
+							{
+								"set": "state.fapp_name",
+								"value": ""
+							}
+						]
+					}
+				]
+			},
+			{
+				"set": "state.running_ids",
+				"value": []
+			},
+			{
+				"set": "state._tb_pins",
+				"value": []
+			},
+			{
+				"each": "{{state.pins}}",
+				"do": [
+					{
+						"if": "{{item.kind == 'app'}}",
+						"then": [
+							{
+								"push": "state._tb_pins",
+								"value": {
+									"id": "{{item.id}}",
+									"icon": "{{item.icon | default:''}}",
+									"label": "{{item.label}}",
+									"active": "{{item.id == state.hd24_active_app}}",
+									"action": [
+										{
+											"set": "state.hd24_active_app",
+											"value": "{{item.id}}"
+										},
+										{
+											"bridge": {
+												"method": "launcher.open",
+												"params": {
+													"id": "{{item.id}}"
+												}
+											}
+										}
+									]
+								}
+							}
+						]
+					}
+				]
+			}
+		],
+		"wifi_scan": [
+			{
+				"set": "state.wifi_scanning",
+				"value": true
+			},
+			{
+				"set": "state.wifi_error",
+				"value": ""
+			},
+			{
+				"bridge": {
+					"method": "system.status",
+					"params": {}
+				},
+				"as": "state._wifi_result",
+				"error_to": "state.wifi_error"
+			},
+			{
+				"if": "{{state._wifi_result.networks}}",
+				"then": [
+					{
+						"set": "state.wifi_networks",
+						"value": "{{state._wifi_result.networks}}"
+					}
+				]
+			},
+			{
+				"bridge": {
+					"method": "system.status",
+					"params": {}
+				},
+				"as": "state.sys",
+				"quiet": true
+			},
+			{
+				"set": "state.wifi_scanning",
+				"value": false
+			}
+		],
+		"wifi_connect": [
+			{
+				"set": "state.wifi_connecting",
+				"value": true
+			},
+			{
+				"set": "state.wifi_error",
+				"value": ""
+			},
+			{
+				"bridge": {
+					"method": "system.set",
+					"params": {
+						"key": "wifi.connect",
+						"ssid": "{{state.wifi_password_ssid}}",
+						"password": "{{state.wifi_password_value}}"
+					}
+				},
+				"as": "state._connect_result",
+				"error_to": "state.wifi_error"
+			},
+			{
+				"run": "wifi_scan"
+			},
+			{
+				"set": "state.wifi_connecting",
+				"value": false
+			},
+			{
+				"set": "state.wifi_dialog_open",
+				"value": false
+			}
+		],
+		"wifi_join": [
+			{
+				"set": "state.wifi_join_connecting",
+				"value": true
+			},
+			{
+				"set": "state.wifi_join_error",
+				"value": ""
+			},
+			{
+				"bridge": {
+					"method": "system.set",
+					"params": {
+						"control": "wifi",
+						"ssid": "{{state.wifi_join_ssid}}",
+						"password": "{{state.wifi_join_password}}"
+					}
+				},
+				"as": "state._join_result",
+				"error_to": "state.wifi_join_error"
+			},
+			{
+				"run": "refresh"
+			},
+			{
+				"set": "state.wifi_join_connecting",
+				"value": false
+			},
+			{
+				"set": "state.wifi_join_dialog_open",
+				"value": false
+			},
+			{
+				"set": "state.wifi_join_ssid",
+				"value": ""
+			},
+			{
+				"set": "state.wifi_join_password",
+				"value": ""
+			}
+		],
+		"row": [
+			{
+				"set": "state._row",
+				"value": []
+			},
+			{
+				"each": "{{state.pins}}",
+				"do": [
+					{
+						"set": "state._app",
+						"value": "{{state.apps_all | where:'id',item.id | first}}"
+					},
+					{
+						"if": "{{state._app}}",
+						"then": [
+							{
+								"push": "state._row",
+								"value": {
+									"id": "{{item.id}}",
+									"label": "{{state._app.name}}",
+									"running": "{{state.wins | where:'app_id',item.id | len}}",
+									"active": "{{state.fapp == item.id}}",
+									"pinned": true,
+									"on_context": [
+										{
+											"menu": [
+												{
+													"label": "Unpin from top bar",
+													"testid": "topbar-unpin-app",
+													"action": [
+														{
+															"set": "state._unpin",
+															"value": "{{item.id}}"
+														},
+														{
+															"run": "unpin_app"
+														}
+													]
+												},
+												{
+													"label": "Quit",
+													"kind": "danger",
+													"enabled": "{{item.running}}",
+													"action": [
+														{
+															"run": "quit_app"
+														}
+													]
+												}
+											]
+										}
+									]
+								}
+							}
+						]
+					}
+				]
+			},
+			{
+				"each": "{{state.wins}}",
+				"do": [
+					{
+						"if": "{{state.apps_all | where:'id',item.app_id | len}}",
+						"then": [
+							{
+								"if": "{{state._row | where:'id',item.app_id | len | not}}",
+								"then": [
+									{
+										"set": "state._app",
+										"value": "{{state.apps_all | where:'id',item.app_id | first}}"
+									},
+									{
+										"push": "state._row",
+										"value": {
+											"id": "{{item.app_id}}",
+											"label": "{{state._app.name}}",
+											"running": 1,
+											"active": "{{state.fapp == item.app_id}}",
+											"on_context": [
+												{
+													"menu": [
+														{
+															"label": "Pin to top bar",
+															"testid": "topbar-pin-app",
+															"action": [
+																{
+																	"run": "pin_app"
+																}
+															]
+														},
+														{
+															"label": "Quit",
+															"kind": "danger",
+															"action": [
+																{
+																	"run": "quit_app"
+																}
+															]
+														}
+													]
+												}
+											]
+										}
+									}
+								]
+							}
+						]
+					}
+				]
+			},
+			{
+				"set": "state.app_row",
+				"value": "{{state._row}}"
+			}
+		],
+		"recent": [
+			{
+				"bridge": {
+					"method": "launcher.recent",
+					"params": {}
+				},
+				"as": "state._rec",
+				"quiet": true
+			},
+			{
+				"set": "state._ri",
+				"value": []
+			},
+			{
+				"each": "{{state._rec}}",
+				"do": [
+					{
+						"push": "state._ri",
+						"value": {
+							"label": "{{item.name}}",
+							"action": [
+								{
+									"bridge": {
+										"method": "launcher.open",
+										"params": {
+											"id": "{{item.id}}"
+										}
+									}
+								}
+							]
+						}
+					}
+				]
+			},
+			{
+				"set": "state.recent_items",
+				"value": "{{state._ri}}"
+			}
+		],
+		"app_click": [
+			{
+				"set": "state._w",
+				"value": "{{state.wins | where:'app_id',item.id | first}}"
+			},
+			{
+				"if": "{{state._w}}",
+				"then": [
+					{
+						"if": "{{state._w.active && !state._w.minimized}}",
+						"then": [
+							{
+								"bridge": {
+									"method": "windows.minimize",
+									"params": {
+										"id": "{{state._w.id}}"
+									}
+								},
+								"quiet": true
+							}
+						],
+						"else": [
+							{
+								"bridge": {
+									"method": "windows.activate",
+									"params": {
+										"id": "{{state._w.id}}"
+									}
+								},
+								"quiet": true
+							}
+						]
+					}
+				],
+				"else": [
+					{
+						"bridge": {
+							"method": "launcher.open",
+							"params": {
+								"id": "{{item.id}}"
+							}
+						},
+						"quiet": true
+					}
+				]
+			},
+			{
+				"run": "focus"
+			}
+		],
+		"ask": [
+			{
+				"if": "{{state.ask_q}}",
+				"then": [
+					{
+						"bridge": {
+							"method": "ask_sankasi.run",
+							"params": {
+								"request": "{{state.ask_q}}",
+								"focused_app": "{{state.hd24_active_app}}"
+							}
+						},
+						"as": "state._orch_result",
+						"else": [
+							{
+								"set": "state.ask_error",
+								"value": "Ask Sankasi could not start: {{state._orch_result.error || \"unknown error\"}}"
+							},
+							{
+								"set": "state.ask_error_ts",
+								"value": "{{nowms}}"
+							}
+						]
+					},
+					{
+						"if": "{{state._orch_result.ok}}",
+						"then": [
+							{
+								"set": "state.ask_orch_running",
+								"value": true
+							},
+							{
+								"set": "state.ask_orch_step",
+								"value": 0
+							},
+							{
+								"set": "state.ask_orch_total",
+								"value": 0
+							},
+							{
+								"set": "state.ask_orch_desc",
+								"value": "Thinking…"
+							},
+							{
+								"set": "state.ask_orch_line",
+								"value": "Thinking…"
+							},
+							{
+								"set": "state.ask_orch_result",
+								"value": null
+							},
+							{
+								"set": "state.ask_error",
+								"value": ""
+							},
+							{
+								"set": "state.ask_q",
+								"value": ""
+							}
+						],
+						"else": [
+							{
+								"set": "state.ask_error",
+								"value": "Ask Sankasi could not start: {{state._orch_result.error || \"unknown error\"}}"
+							},
+							{
+								"set": "state.ask_error_ts",
+								"value": "{{nowms}}"
+							}
+						]
+					}
+				]
+			}
+		],
+		"ask_orch_stop": [
+			{
+				"bridge": {
+					"method": "ask_sankasi.stop",
+					"params": {}
+				}
+			},
+			{
+				"set": "state.ask_orch_desc",
+				"value": "Stopping…"
+			}
+		],
+		"ask_orch_poll": [
+			{
+				"if": "{{state.ask_orch_running || state.ask_orch_done_ts > 0}}",
+				"then": [
+					{
+						"bridge": {
+							"method": "ask_sankasi.status",
+							"params": {}
+						},
+						"as": "state._orch_status"
+					},
+					{
+						"set": "state.ask_orch_step",
+						"value": "{{state._orch_status.step}}"
+					},
+					{
+						"set": "state.ask_orch_total",
+						"value": "{{state._orch_status.total}}"
+					},
+					{
+						"set": "state.ask_orch_desc",
+						"value": "{{state._orch_status.desc}}"
+					},
+					{
+						"set": "state.ask_orch_line",
+						"value": "Step {{state._orch_status.step}}/{{state._orch_status.total}}: {{state._orch_status.desc}}"
+					},
+					{
+						"if": "{{!state._orch_status.running}}",
+						"then": [
+							{
+								"if": "{{state.ask_orch_running}}",
+								"then": [
+									{
+										"set": "state.ask_orch_running",
+										"value": false
+									},
+									{
+										"set": "state.ask_orch_result",
+										"value": "{{state._orch_status.result}}"
+									},
+									{
+										"set": "state.ask_orch_answer",
+										"value": "{{state._orch_status.result.answer || state._orch_status.result.text || state._orch_status.result}}"
+									},
+									{
+										"set": "state.ask_orch_answer_ts",
+										"value": "{{nowms}}"
+									},
+									{
+										"set": "state.ask_orch_done_ts",
+										"value": "{{nowms}}"
+									},
+									{
+										"if": "{{state._orch_status.error}}",
+										"then": [
+											{
+												"set": "state.ask_error",
+												"value": "{{state._orch_status.error}}"
+											},
+											{
+												"set": "state.ask_error_ts",
+												"value": "{{nowms}}"
+											}
+										]
+									}
+								]
+							},
+							{
+								"if": "{{state.ask_orch_done_ts > 0 && nowms - state.ask_orch_done_ts > 8000}}",
+								"then": [
+									{
+										"set": "state.ask_orch_answer",
+										"value": ""
+									},
+									{
+										"set": "state.ask_orch_answer_ts",
+										"value": 0
+									},
+									{
+										"set": "state.ask_orch_done_ts",
+										"value": 0
+									},
+									{
+										"set": "state.ask_orch_plan_steps",
+										"value": []
+									}
+								]
+							}
+						]
+					}
+				]
+			}
+		],
+		"mic": [
+			{
+				"if": "{{state.listening}}",
+				"then": [
+					{
+						"bridge": {
+							"method": "voice.record_and_transcribe",
+							"params": {
+								"action": "stop"
+							}
+						},
+						"as": "state.vs",
+						"error_to": "state.voice_error"
+					},
+					{
+						"set": "state.listening",
+						"value": false
+					},
+					{
+						"if": "{{state.vs.ok && state.vs.text}}",
+						"then": [
+							{
+								"set": "state.ask_q",
+								"value": "{{state.vs.text}}"
+							},
+							{
+								"run": "ask"
+							}
+						]
+					},
+					{
+						"if": "{{!state.vs.ok && state.vs.error}}",
+						"then": [
+							{
+								"set": "state.voice_error",
+								"value": "{{state.vs.error}}"
+							}
+						]
+					}
+				],
+				"else": [
+					{
+						"bridge": {
+							"method": "voice.model_check",
+							"params": {}
+						},
+						"as": "state._model_check"
+					},
+					{
+						"if": "{{!state._model_check.installed}}",
+						"then": [
+							{
+								"set": "state.voice_model_missing",
+								"value": true
+							}
+						],
+						"else": [
+							{
+								"set": "state.voice_error",
+								"value": ""
+							},
+							{
+								"bridge": {
+									"method": "voice.record_and_transcribe",
+									"params": {
+										"action": "start"
+									}
+								},
+								"as": "state.vs",
+								"error_to": "state.voice_error"
+							},
+							{
+								"set": "state.listening",
+								"value": "{{!state.voice_error}}"
+							}
+						]
+					}
+				]
+			}
+		],
+		"power": [
+			{
+				"bridge": {
+					"method": "session.power",
+					"params": {
+						"action": "{{state.power_confirm}}"
+					}
+				},
+				"error_to": "state.power_error"
+			},
+			{
+				"set": "state.power_confirm",
+				"value": ""
+			}
+		],
+		"apps_refresh": [
+			{
+				"set": "state.apps_cats",
+				"value": [
+					{
+						"id": "All",
+						"label": "All"
+					}
+				]
+			},
+			{
+				"each": "{{state.categories}}",
+				"do": [
+					{
+						"if": "{{state.apps_all|where:'category',item|count}}",
+						"then": [
+							{
+								"push": "state.apps_cats",
+								"value": {
+									"id": "{{item}}",
+									"label": "{{item}}"
+								}
+							}
+						]
+					}
+				]
+			},
+			{
+				"if": "{{state.apps_cat == 'All'}}",
+				"then": [
+					{
+						"set": "state.apps_shown",
+						"value": "{{state.apps_all|sortby:'name','az'|search:'name',state.apps_q}}"
+					}
+				],
+				"else": [
+					{
+						"set": "state.apps_shown",
+						"value": "{{state.apps_all|where:'category',state.apps_cat|sortby:'name','az'|search:'name',state.apps_q}}"
+					}
+				]
+			}
+		],
+		"apps_toggle": [
+			{
+				"if": "{{state.mopen == -4}}",
+				"then": [
+					{
+						"set": "state.mopen",
+						"value": -1
+					},
+					{
+						"window": "release_keyboard"
+					}
+				],
+				"else": [
+					{
+						"bridge": {
+							"method": "launcher.apps",
+							"params": {}
+						},
+						"as": "state.apps_all",
+						"quiet": true
+					},
+					{
+						"set": "state.apps_q",
+						"value": ""
+					},
+					{
+						"set": "state.apps_cat",
+						"value": "All"
+					},
+					{
+						"run": "apps_refresh"
+					},
+					{
+						"set": "state.mopen",
+						"value": -4
+					},
+					{
+						"focus": "state.apps_q"
+					}
+				]
+			}
+		],
+		"apps_open": [
+			{
+				"bridge": {
+					"method": "launcher.open",
+					"params": {
+						"id": "{{item.id}}"
+					}
+				},
+				"quiet": true
+			},
+			{
+				"set": "state.mopen",
+				"value": -1
+			},
+			{
+				"window": "release_keyboard"
+			}
+		],
+		"apps_open_first": [
+			{
+				"set": "state._f",
+				"value": "{{state.apps_shown|first}}"
+			},
+			{
+				"if": "{{state._f}}",
+				"then": [
+					{
+						"bridge": {
+							"method": "launcher.open",
+							"params": {
+								"id": "{{state._f.id}}"
+							}
+						},
+						"quiet": true
+					},
+					{
+						"set": "state.mopen",
+						"value": -1
+					},
+					{
+						"window": "release_keyboard"
+					}
+				]
+			}
+		],
+		"voice_poll": [
+			{
+				"if": "{{state.listening}}",
+				"then": [
+					{
+						"bridge": {
+							"method": "voice.record_and_transcribe",
+							"params": {
+								"action": "status"
+							}
+						},
+						"as": "state.vs",
+						"error_to": "state.voice_error",
+						"quiet": true
+					},
+					{
+						"if": "{{state.vs.ok && state.vs.text}}",
+						"then": [
+							{
+								"set": "state.listening",
+								"value": false
+							},
+							{
+								"set": "state.ask_q",
+								"value": "{{state.vs.text}}"
+							},
+							{
+								"run": "ask"
+							}
+						]
+					},
+					{
+						"if": "{{state.voice_error}}",
+						"then": [
+							{
+								"set": "state.listening",
+								"value": false
+							}
+						]
+					}
+				]
+			}
+		],
+		"voice_cancel": [
+			{
+				"bridge": {
+					"method": "voice.record_and_transcribe",
+					"params": {
+						"action": "cancel"
+					}
+				},
+				"quiet": true
+			},
+			{
+				"set": "state.listening",
+				"value": false
+			},
+			{
+				"set": "state.vs",
+				"value": {
+					"level": 0
+				}
+			}
+		],
+		"ws_refresh": [
+			{
+				"bridge": {
+					"method": "windows.workspaces",
+					"params": {}
+				},
+				"as": "state._ws",
+				"quiet": true
+			},
+			{
+				"set": "state._wi",
+				"value": []
+			},
+			{
+				"each": "{{state._ws.workspaces}}",
+				"do": [
+					{
+						"push": "state._wi",
+						"value": {
+							"label": "Workspace",
+							"testid": "topbar-workspace",
+							"checked": "{{item.active}}",
+							"suffix": "",
+							"action": [
+								{
+									"bridge": {
+										"method": "windows.switch_workspace",
+										"params": {
+											"index": "{{item.index}}"
+										}
+									},
+									"quiet": true
+								}
+							]
+						}
+					}
+				]
+			},
+			{
+				"push": "state._wi",
+				"value": {
+					"divider": true
+				}
+			},
+			{
+				"push": "state._wi",
+				"value": {
+					"label": "New workspace",
+					"testid": "topbar-new-workspace",
+					"icon": "plus",
+					"action": [
+						{
+							"bridge": {
+								"method": "windows.add_workspace",
+								"params": {}
+							},
+							"quiet": true
+						}
+					]
+				}
+			},
+			{
+				"set": "state.ws_items",
+				"value": "{{state._wi}}"
+			},
+			{
+				"set": "state.ws_menu_items",
+				"value": []
+			},
+			{
+				"each": "{{state._wi}}",
+				"do": [
+					{
+						"push": "state.ws_menu_items",
+						"value": "{{item}}"
+					}
+				]
+			},
+			{
+				"push": "state.ws_menu_items",
+				"value": {
+					"divider": true
+				}
+			},
+			{
+				"push": "state.ws_menu_items",
+				"value": {
+					"label": "Show Desktop",
+					"testid": "topbar-hub-show-desktop",
+					"icon": "monitor",
+					"hint": "Super+D",
+					"action": [
+						{
+							"bridge": {
+								"method": "windows.show_desktop",
+								"params": {}
+							},
+							"quiet": true
+						},
+						{
+							"run": "focus"
+						}
+					]
+				}
+			},
+			{
+				"push": "state.ws_menu_items",
+				"value": {
+					"label": "Control Centre",
+					"icon": "settings",
+					"action": [
+						{
+							"bridge": {
+								"method": "launcher.toggle",
+								"params": {
+									"surface": "control-centre"
+								}
+							}
+						}
+					]
+				}
+			},
+			{
+				"push": "state.ws_menu_items",
+				"value": {
+					"label": "Notifications",
+					"icon": "bell",
+					"action": [
+						{
+							"bridge": {
+								"method": "launcher.toggle",
+								"params": {
+									"surface": "notification-centre"
+								}
+							}
+						}
+					]
+				}
+			},
+			{
+				"push": "state.ws_menu_items",
+				"value": {
+					"label": "Settings",
+					"icon": "settings",
+					"action": [
+						{
+							"set": "state.mopen",
+							"value": -1
+						},
+						{
+							"bridge": {
+								"method": "launcher.open",
+								"params": {
+									"id": "org.sankasi.settings"
+								}
+							}
+						}
+					]
+				}
+			},
+			{
+				"push": "state.ws_menu_items",
+				"value": {
+					"label": "Help",
+					"icon": "help-circle",
+					"action": [
+						{
+							"bridge": {
+								"method": "launcher.open",
+								"params": {
+									"id": "org.sankasi.help"
+								}
+							}
+						}
+					]
+				}
+			},
+			{
+				"push": "state.ws_menu_items",
+				"value": {
+					"divider": true
+				}
+			},
+			{
+				"push": "state.ws_menu_items",
+				"value": {
+					"label": "About Sankasi",
+					"icon": "info",
+					"action": [
+						{
+							"bridge": {
+								"method": "launcher.open",
+								"params": {
+									"id": "org.sankasi.settings",
+									"pane": "about"
+								}
+							}
+						}
+					]
+				}
+			}
+		],
+		"pin_app": [
+			{
+				"if": "{{state.pins_default}}",
+				"then": [
+					{
+						"each": "{{state.default_pins}}",
+						"do": [
+							{
+								"put": {
+									"coll": "rail_item",
+									"key": "{{item.id}}",
+									"fields": {
+										"id": "{{item.id}}",
+										"kind": "app",
+										"icon": "{{item.icon | default:''}}",
+										"label": "{{item.label}}",
+										"order": "{{item.order}}"
+									}
+								}
+							}
+						]
+					}
+				]
+			},
+			{
+				"put": {
+					"coll": "rail_item",
+					"key": "{{item.id}}",
+					"fields": {
+						"id": "{{item.id}}",
+						"kind": "app",
+						"icon": "{{item.icon | default:item.id}}",
+						"label": "{{item.name | default:item.label}}",
+						"order": "{{state.pins | count}}"
+					}
+				}
+			},
+			{
+				"run": "load_pins"
+			}
+		],
+		"unpin_app": [
+			{
+				"if": "{{state.pins_default}}",
+				"then": [
+					{
+						"each": "{{state.default_pins}}",
+						"do": [
+							{
+								"if": "{{item.id != state._unpin}}",
+								"then": [
+									{
+										"put": {
+											"coll": "rail_item",
+											"key": "{{item.id}}",
+											"fields": {
+												"id": "{{item.id}}",
+												"kind": "app",
+												"icon": "{{item.icon | default:''}}",
+												"label": "{{item.label}}",
+												"order": "{{item.order}}"
+											}
+										}
+									}
+								]
+							}
+						]
+					}
+				]
+			},
+			{
+				"delete": {
+					"coll": "rail_item",
+					"key": "{{state._unpin}}"
+				}
+			},
+			{
+				"run": "load_pins"
+			}
+		],
+		"quit_app": [
+			{
+				"each": "{{state.wins | where:'app_id',item.id}}",
+				"do": [
+					{
+						"bridge": {
+							"method": "windows.close",
+							"params": {
+								"id": "{{item.id}}"
+							}
+						},
+						"quiet": true
+					}
+				]
+			},
+			{
+				"run": "focus"
+			}
+		],
+		"sheaf_refresh": [
+			{
+				"bridge": {
+					"method": "sheaf.topbar",
+					"params": {
+						"open": "{{state.mopen == -6 && state.sheaf_sel || ''}}",
+						"reduced": "{{reduce_motion}}"
+					}
+				},
+				"as": "state._sh",
+				"quiet": true
+			},
+			{
+				"if": "{{state._sh.pins}}",
+				"then": [
+					{
+						"set": "state.sheaf_pins",
+						"value": "{{state._sh.pins}}"
+					}
+				],
+				"else": [
+					{
+						"set": "state.sheaf_pins",
+						"value": []
+					}
+				]
+			},
+			{
+				"set": "state.sheaf_open",
+				"value": "{{state.sheaf_pins | where:'id',state.sheaf_sel | first}}"
+			}
+		],
+		"sheaf_click": [
+			{
+				"if": "{{state.mopen == -6 && state.sheaf_sel == item.id}}",
+				"then": [
+					{
+						"set": "state.mopen",
+						"value": -1
+					},
+					{
+						"window": "release_keyboard"
+					}
+				],
+				"else": [
+					{
+						"set": "state.sheaf_sel",
+						"value": "{{item.id}}"
+					},
+					{
+						"set": "state.mopen",
+						"value": -6
+					},
+					{
+						"run": "sheaf_refresh"
+					}
+				]
+			}
+		],
+		"load_pins": [
+			{
+				"bridge": {
+					"method": "storage.list",
+					"params": {
+						"coll": "rail_item"
+					}
+				},
+				"as": "state._stored",
+				"quiet": true
+			},
+			{
+				"if": "{{state._stored | where:'kind','app' | count}}",
+				"then": [
+					{
+						"set": "state.pins",
+						"value": "{{state._stored | where:'kind','app' | sortby:'order'}}"
+					},
+					{
+						"set": "state.pins_default",
+						"value": false
+					}
+				],
+				"else": [
+					{
+						"set": "state.pins",
+						"value": "{{state.default_pins}}"
+					},
+					{
+						"set": "state.pins_default",
+						"value": true
+					}
+				]
+			},
+			{
+				"run": "row"
+			}
+		],
+		"ask_poll": [
+			{
+				"if": "{{state.ask_answer_open && state.ask_answer_id && !state.ask_answer_done}}",
+				"then": [
+					{
+						"bridge": {
+							"method": "assistant.result",
+							"params": {
+								"id": "{{state.ask_answer_id}}"
+							}
+						},
+						"as": "state._poll_result"
+					},
+					{
+						"if": "{{state._poll_result.done}}",
+						"then": [
+							{
+								"set": "state.ask_answer_text",
+								"value": "{{state._poll_result.answer || state._poll_result.error || ''}}"
+							},
+							{
+								"set": "state.ask_answer_done",
+								"value": true
+							}
+						],
+						"else": [
+							{
+								"if": "{{state._poll_result.text}}",
+								"then": [
+									{
+										"set": "state.ask_answer_text",
+										"value": "{{state.ask_answer_text}}{{state._poll_result.text}}"
+									}
+								]
+							}
+						]
+					}
+				]
+			}
+		],
+		"ask_close": [
+			{
+				"set": "state.ask_answer_open",
+				"value": false
+			},
+			{
+				"set": "state.ask_answer_id",
+				"value": ""
+			},
+			{
+				"set": "state.ask_answer_text",
+				"value": ""
+			},
+			{
+				"set": "state.ask_answer_done",
+				"value": false
+			},
+			{
+				"window": "release_keyboard"
+			}
+		],
+		"voice_model_dismiss": [
+			{
+				"set": "state.voice_model_missing",
+				"value": false
+			}
+		],
+		"voice_model_install": [
+			{
+				"set": "state.voice_model_missing",
+				"value": false
+			},
+			{
+				"bridge": {
+					"method": "launcher.open",
+					"params": {
+						"id": "org.sankasi.settings",
+						"pane": "voice"
+					}
+				}
+			}
+		],
+		"close_work_area": [
+			{
+				"set": "state.hd24_active_app",
+				"value": ""
+			}
+		],
+		"hd24_check_active": [
+			{
+				"if": "{{state.hd24_active_app}}",
+				"then": [
+					{
+						"bridge": {
+							"method": "windows.list",
+							"params": {}
+						},
+						"as": "state._hd24_wins"
+					},
+					{
+						"set": "state._hd24_found",
+						"value": false
+					},
+					{
+						"each": "{{state._hd24_wins}}",
+						"do": [
+							{
+								"if": "{{item.app_id == state.hd24_active_app}}",
+								"then": [
+									{
+										"set": "state._hd24_found",
+										"value": true
+									}
+								]
+							}
+						]
+					},
+					{
+						"if": "{{!state._hd24_found}}",
+						"then": [
+							{
+								"set": "state.hd24_active_app",
+								"value": ""
+							}
+						]
+					}
+				]
+			}
+		],
+		"show_desktop": [
+			{
+				"if": "{{!state.show_desktop}}",
+				"then": [
+					{
+						"bridge": {
+							"method": "windows.show_desktop",
+							"params": {}
+						},
+						"quiet": true
+					},
+					{
+						"set": "state.show_desktop",
+						"value": true
+					},
+					{
+						"set": "state.show_desktop_restored",
+						"value": false
+					}
+				],
+				"else": [
+					{
+						"bridge": {
+							"method": "windows.show_desktop",
+							"params": {
+								"restore": true
+							}
+						},
+						"quiet": true
+					},
+					{
+						"set": "state.show_desktop",
+						"value": false
+					},
+					{
+						"set": "state.show_desktop_restored",
+						"value": true
+					}
+				]
+			}
+		]
+	},
+	"tick": {
+		"every": 500,
+		"when": "{{true}}",
+		"action": [
+			{
+				"run": "refresh"
+			},
+			{
+				"run": "ask_orch_poll"
+			}
+		]
+	},
+	"root": {
+		"type": "stack",
+		"dir": "v",
+		"gap": 0,
+		"children": [
+			{
+				"type": "topbar",
+				"kind": "primary",
+				"logo": "fluent:text-t-placeholder",
+				"logo_name": "System hub",
+				"logo_action": [
+					{
+						"bridge": {
+							"method": "launcher.toggle",
+							"params": {}
+						}
+					},
+					{
+						"if": "{{state.mopen == -5}}",
+						"then": [
+							{
+								"set": "state.mopen",
+								"value": -1
+							}
+						],
+						"else": [
+							{
+								"run": "ws_refresh"
+							},
+							{
+								"set": "state.mopen",
+								"value": -5
+							}
+						]
+					}
+				],
+				"title": "",
+				"actions": [
+					{
+						"icon": "activity",
+						"name": "Recording frame timing for diagnostics",
+						"when": "{{state.sys.capture_mark}}",
+						"action": []
+					},
+					{
+						"type": "stack",
+						"dir": "h",
+						"gap": 1,
+						"align": "center",
+						"pad": [
+							1,
+							2
+						],
+						"bg": "accent",
+						"round": true,
+						"when": "{{state.ai_active_app}}",
+						"testid": "topbar-ai-stop-chip",
+						"role": "group",
+						"a11y_name": "Ask Sankasi is using",
+						"children": [
+							{
+								"type": "text",
+								"text": "Ask Sankasi is using",
+								"variant": "caption",
+								"color": "on-accent"
+							},
+							{
+								"type": "button",
+								"label": "Stop",
+								"kind": "tonal",
+								"testid": "topbar-ai-stop-button",
+								"a11y_name": "Stop Ask Sankasi action",
+								"action": [
+									{
+										"bridge": {
+											"method": "ai_control.stop",
+											"params": {}
+										}
+									}
+								],
+								"role": "button",
+								"aria_label": "Stop Ask Sankasi action"
+							}
+						]
+					},
+					{
+						"icon": "bell",
+						"name": "Notifications",
+						"testid": "topbar-notifications",
+						"dot": "{{state.notes | where:'read',false | len}}",
+						"action": [
+							{
+								"bridge": {
+									"method": "launcher.toggle",
+									"params": {
+										"surface": "notification-centre"
+									}
+								}
+							},
+							{
+								"run": "notes"
+							}
+						],
+						"role": "button",
+						"a11y_name": "Notifications"
+					},
+					{
+						"icon": "{{state.net == 'wifi' && 'wifi' || 'wifi-off'}}",
+						"name": "Wi-Fi: {{state.sys.wifi.network || 'Not Connected'}}",
+						"testid": "topbar-wifi",
+						"when": "{{state.net}}",
+						"action": [
+							{
+								"if": "{{state.mopen == -2}}",
+								"then": [
+									{
+										"set": "state.mopen",
+										"value": -1
+									}
+								],
+								"else": [
+									{
+										"set": "state.mopen",
+										"value": -2
+									}
+								]
+							}
+						],
+						"menu": {
+							"items": [
+								{
+									"label": "{{state.sys.wifi.network || 'Not Connected'}}",
+									"icon": "{{state.sys.wifi.on && 'wifi' || 'wifi-off'}}",
+									"kind": "header"
+								},
+								{
+									"divider": true
+								},
+								{
+									"label": "{{state.sys.wifi.on && 'Turn Wi-Fi Off' || 'Turn Wi-Fi On'}}",
+									"icon": "{{state.sys.wifi.on && 'wifi-off' || 'wifi'}}",
+									"action": [
+										{
+											"bridge": {
+												"method": "system.set",
+												"params": {
+													"key": "wifi",
+													"value": "{{!state.sys.wifi.on}}"
+												}
+											}
+										},
+										{
+											"run": "refresh"
+										}
+									]
+								},
+								{
+									"divider": true
+								},
+								{
+									"label": "{{state.wifi_scanning && 'Scanning...' || 'Scan for Networks'}}",
+									"icon": "refresh",
+									"action": [
+										{
+											"run": "wifi_scan"
+										}
+									]
+								},
+								{
+									"label": "Join network",
+									"icon": "wifi",
+									"action": [
+										{
+											"set": "state.wifi_dialog_open",
+											"value": true
+										},
+										{
+											"set": "state.wifi_password_ssid",
+											"value": ""
+										},
+										{
+											"set": "state.wifi_password_value",
+											"value": ""
+										},
+										{
+											"set": "state.wifi_error",
+											"value": ""
+										},
+										{
+											"set": "state.mopen",
+											"value": -1
+										}
+									]
+								},
+								{
+									"when": "{{state.sys.wifi.network}}",
+									"label": "{{state.sys.wifi.network}}",
+									"icon": "wifi",
+									"suffix": "Connected",
+									"kind": "active"
+								},
+								{
+									"splice": "{{state.wifi_networks}}",
+									"divider_after": true
+								},
+								{
+									"when": "{{state.wifi_error}}",
+									"label": "{{state.wifi_error}}",
+									"kind": "danger"
+								},
+								{
+									"divider": true
+								},
+								{
+									"label": "Wi-Fi settings",
+									"icon": "settings",
+									"action": [
+										{
+											"bridge": {
+												"method": "launcher.open",
+												"params": {
+													"id": "org.sankasi.settings",
+													"pane": "network"
+												}
+											}
+										},
+										{
+											"set": "state.mopen",
+											"value": -1
+										}
+									]
+								}
+							],
+							"open": "{{state.mopen == -2}}",
+							"close": [
+								{
+									"set": "state.mopen",
+									"value": -1
+								}
+							]
+						},
+						"role": "button",
+						"a11y_name": "Wi-Fi settings"
+					},
+					{
+						"icon": "{{state.pw_icon}}",
+						"name": "{{state.sys.battery.available && 'Battery' || 'Power'}}",
+						"testid": "topbar-power",
+						"action": [
+							{
+								"bridge": {
+									"method": "launcher.toggle",
+									"params": {
+										"surface": "control-centre"
+									}
+								}
+							}
+						],
+						"role": "button",
+						"a11y_name": "Power & battery"
+					},
+					{
+						"icon": "user",
+						"name": "{{state.sys.user.name | default:'You'}}: Control Centre",
+						"testid": "topbar-control-centre",
+						"action": [
+							{
+								"bridge": {
+									"method": "launcher.toggle",
+									"params": {
+										"surface": "control-centre"
+									}
+								}
+							}
+						],
+						"role": "button",
+						"a11y_name": "Control Centre"
+					},
+					{
+						"icon": "win-maximize",
+						"name": "Full screen",
+						"testid": "topbar-fullscreen",
+						"action": [
+							{
+								"bridge": {
+									"method": "windows.fullscreen"
+								}
+							}
+						],
+						"role": "button",
+						"a11y_name": "Toggle fullscreen"
+					}
+				],
+				"status": "{{now | day}}  {{now | time}}",
+				"status_name": "Date and time: Control Centre",
+				"status_action": [
+					{
+						"bridge": {
+							"method": "launcher.toggle",
+							"params": {
+								"surface": "control-centre"
+							}
+						}
+					}
+				],
+				"radius": 0,
+				"menu_close": [
+					{
+						"set": "state.mopen",
+						"value": -1
+					},
+					{
+						"window": "release_keyboard"
+					}
+				],
+				"item_action": [
+					{
+						"set": "state.mopen",
+						"value": -1
+					},
+					{
+						"bridge": {
+							"method": "menus.invoke",
+							"params": {
+								"app_id": "{{state.menu.app_id}}",
+								"id": "{{item.id}}"
+							}
+						}
+					}
+				],
+				"bg": "sidebar",
+				"chrome_strip": true,
+				"height": 32,
+				"menu_button": {
+					"icon": "menu",
+					"name": "App menu",
+					"testid": "topbar-app-menu",
+					"open": "{{state.mopen == -3}}",
+					"action": [
+						{
+							"if": "{{state.mopen == -3}}",
+							"then": [
+								{
+									"set": "state.mopen",
+									"value": -1
+								}
+							],
+							"else": [
+								{
+									"set": "state.mopen",
+									"value": -3
+								}
+							]
+						}
+					],
+					"close": [
+						{
+							"set": "state.mopen",
+							"value": -1
+						},
+						{
+							"window": "release_keyboard"
+						}
+					],
+					"menus": [
+						{
+							"flat": true,
+							"label": "{{state.menu.name && state.menu.name | len > 1 && state.menu.name || state._frow.name || 'App'}}",
+							"items": [
+								{
+									"when": "{{state.menu.app | len}}",
+									"splice": "{{state.menu.app}}",
+									"divider_after": true
+								},
+								{
+									"label": "About",
+									"enabled": "{{state.menu.about}}",
+									"action": [
+										{
+											"bridge": {
+												"method": "menus.invoke",
+												"params": {
+													"app_id": "{{state.menu.app_id}}",
+													"id": "about"
+												}
+											}
+										}
+									]
+								},
+								{
+									"label": "Settings",
+									"enabled": "{{state.menu.settings}}",
+									"action": [
+										{
+											"bridge": {
+												"method": "menus.invoke",
+												"params": {
+													"app_id": "{{state.menu.app_id}}",
+													"id": "settings"
+												}
+											}
+										}
+									]
+								},
+								{
+									"divider": true
+								},
+								{
+									"label": "Hide",
+									"enabled": "{{state.fwin}}",
+									"action": [
+										{
+											"bridge": {
+												"method": "windows.minimize",
+												"params": {
+													"id": "{{state.fwin}}"
+												}
+											}
+										}
+									]
+								},
+								{
+									"label": "Quit",
+									"kind": "danger",
+									"enabled": "{{state.fwin}}",
+									"action": [
+										{
+											"bridge": {
+												"method": "windows.close",
+												"params": {
+													"id": "{{state.fwin}}"
+												}
+											}
+										}
+									]
+								}
+							]
+						},
+						{
+							"splice": "{{state.menu.bar}}"
+						}
+					],
+					"tail": [
+						{
+							"label": "Settings",
+							"icon": "settings",
+							"hint": "Ctrl+,",
+							"action": [
+								{
+									"set": "state.mopen",
+									"value": -1
+								},
+								{
+									"bridge": {
+										"method": "launcher.open",
+										"params": {
+											"id": "org.sankasi.settings"
+										}
+									}
+								}
+							]
+						},
+						{
+							"label": "Recent apps",
+							"icon": "clock",
+							"submenu": "{{state.recent_items}}"
+						},
+						{
+							"divider": true
+						},
+						{
+							"label": "Lock",
+							"icon": "lock",
+							"hint": "Ctrl+L",
+							"action": [
+								{
+									"set": "state.mopen",
+									"value": -1
+								},
+								{
+									"bridge": {
+										"method": "session.power",
+										"params": {
+											"action": "lock"
+										}
+									},
+									"error_to": "state.power_error"
+								}
+							]
+						},
+						{
+							"label": "Restart…",
+							"icon": "refresh",
+							"action": [
+								{
+									"set": "state.mopen",
+									"value": -1
+								},
+								{
+									"set": "state.power_confirm",
+									"value": "restart"
+								}
+							]
+						},
+						{
+							"label": "Shut Down…",
+							"icon": "power",
+							"action": [
+								{
+									"set": "state.mopen",
+									"value": -1
+								},
+								{
+									"set": "state.power_confirm",
+									"value": "shutdown"
+								}
+							]
+						}
+					],
+					"role": "button",
+					"a11y_name": "Application menu"
+				},
+				"app_icons": {
+					"items": "{{state.app_row}}",
+					"action": [
+						{
+							"run": "app_click"
+						}
+					],
+					"testid": "topbar-app-icons",
+					"role": "toolbar",
+					"a11y_name": "Applications"
+				},
+				"center": {
+					"text": "{{state.fwin && state.fapp_name || \"\"}}",
+					"app_id": "{{state.fwin && state.fapp || ''}}",
+					"testid": "topbar-center-app-name",
+					"role": "text",
+					"a11y_name": "{{state.fapp_name}}"
+				},
+				"search": {
+					"placeholder": "Search",
+					"testid": "topbar-search-input",
+					"name": "topbar-search-input",
+					"bind": "state.ask_q",
+					"focus": "state.ask_q",
+					"submit": [
+						{
+							"run": "ask"
+						}
+					],
+					"width": "190",
+					"mic_action": [
+						{
+							"run": "mic"
+						}
+					],
+					"mic_name": "Search by voice",
+					"listening": "{{state.listening}}",
+					"level": "{{state.vs.level}}",
+					"cancel_action": [
+						{
+							"run": "voice_cancel"
+						}
+					],
+					"progress": {
+						"when": "{{state.ask_orch_running || state.ask_orch_done_ts > 0}}",
+						"text": "{{state.ask_orch_running ? state.ask_orch_line : state.ask_orch_answer}}",
+						"stop_action": [
+							{
+								"run": "ask_orch_stop"
+							}
+						],
+						"testid": "top-bar-ask-orch-progress",
+						"steps": {
+							"items": "{{state.ask_orch_plan_steps}}",
+							"child": {
+								"type": "text",
+								"text": "{{item.label}}",
+								"testid": "top-bar-ask-orch-step-{{item.index}}",
+								"role": "listitem",
+								"a11y_name": "{{item.label}}",
+								"data-status": "{{item.status}}"
+							}
+						},
+						"role": "group",
+						"a11y_name": "{{state.ask_orch_desc}}",
+						"aria_live": "polite"
+					},
+					"error": {
+						"when": "{{state.ask_error && nowms - state.ask_error_ts < 6000}}",
+						"text": "{{state.ask_error}}",
+						"testid": "top-bar-ask-error",
+						"color": "danger",
+						"variant": "caption",
+						"role": "alert",
+						"a11y_name": "{{state.ask_error}}",
+						"aria_live": "assertive"
+					},
+					"keybind": {
+						"key": "Ctrl+Space",
+						"when": "inputFocus"
+					},
+					"focus_shortcut": {
+						"key": "Ctrl+Space",
+						"when": "inputFocus"
+					},
+					"children": [
+						{
+							"testid": "top-bar-ask-pick",
+							"role": "listbox",
+							"name": "Ambiguity pick list",
+							"label": "Pick an action",
+							"visible": "{{state.ask_pick_visible}}",
+							"children": [
+								{
+									"testid": "top-bar-ask-pick-item-{{item.index}}",
+									"role": "option",
+									"text": "{{item.label}}",
+									"selected": "{{item.selected}}"
+								}
+							],
+							"keyboard": {
+								"Up": "select_previous",
+								"Down": "select_next",
+								"Enter": "confirm_selection",
+								"Escape": "dismiss_pick"
+							}
+						}
+					],
+					"answer": {
+						"when": "{{state.ask_orch_answer && nowms - state.ask_orch_answer_ts < 8000}}",
+						"text": "{{state.ask_orch_answer}}",
+						"testid": "top-bar-ask-answer",
+						"color": "accent",
+						"weight": "bold",
+						"variant": "body",
+						"role": "status",
+						"a11y_name": "{{state.ask_orch_answer}}",
+						"aria_live": "polite"
+					},
+					"role": "textbox",
+					"a11y_name": "topbar-search-input"
+				},
+				"apps_button": {
+					"icon": "apps-dots",
+					"name": "All apps",
+					"testid": "topbar-apps-button",
+					"open": "{{state.mopen == -4}}",
+					"action": [
+						{
+							"run": "apps_toggle"
+						}
+					],
+					"close": [
+						{
+							"set": "state.mopen",
+							"value": -1
+						},
+						{
+							"window": "release_keyboard"
+						}
+					],
+					"panel": {
+						"type": "stack",
+						"dir": "v",
+						"gap": 8,
+						"pad": 12,
+						"bg": "panel",
+						"radius": "xl",
+						"border": "line",
+						"w": 1152,
+						"h": 780,
+						"role": "dialog",
+						"name": "Applications",
+						"children": [
+							{
+								"type": "stack",
+								"dir": "h",
+								"gap": 3,
+								"align": "center",
+								"children": [
+									{
+										"type": "text",
+										"text": "Applications",
+										"variant": "large_title",
+										"grow": true
+									},
+									{
+										"type": "field",
+										"testid": "topbar-apps-search",
+										"bind": "state.apps_q",
+										"icon": "search",
+										"placeholder": "Search applications",
+										"live": true,
+										"keep_focus": true,
+										"label": "Search applications",
+										"w": 280,
+										"min_w": 280,
+										"on_change": [
+											{
+												"run": "apps_refresh"
+											}
+										],
+										"submit": [
+											{
+												"run": "apps_open_first"
+											}
+										],
+										"esc": [
+											{
+												"set": "state.mopen",
+												"value": -1
+											},
+											{
+												"window": "release_keyboard"
+											}
+										],
+										"role": "searchbox",
+										"a11y_name": "Search applications"
+									}
+								]
+							},
+							{
+								"type": "scroll",
+								"dir": "h",
+								"children": [
+									{
+										"type": "filter_pills",
+										"items": "{{state.apps_cats}}",
+										"bind": "state.apps_cat",
+										"action": [
+											{
+												"run": "apps_refresh"
+											}
+										],
+										"variant": "callout",
+										"testid": "topbar-apps-filters",
+										"role": "tablist",
+										"a11y_name": "Applications"
+									}
+								]
+							},
+							{
+								"type": "scroll",
+								"dir": "v",
+								"grow": true,
+								"children": [
+									{
+										"type": "list",
+										"cols": {
+											"phone": 4,
+											"tablet": 5,
+											"pc": 7
+										},
+										"gap": 3,
+										"label": "Applications",
+										"role": "list",
+										"a11y_name": "Applications",
+										"items": "{{state.apps_shown}}",
+										"item": {
+											"type": "stack",
+											"dir": "v",
+											"align": "center",
+											"gap": 4,
+											"grow": true,
+											"children": [
+												{
+													"type": "stack",
+													"dir": "v",
+													"align": "center",
+													"gap": 4,
+													"children": [
+														{
+															"type": "icon",
+															"name": "app:{{item.icon|default:item.id}}",
+															"size": 56,
+															"label": "{{item.name}}"
+														},
+														{
+															"type": "button",
+															"kind": "ghost",
+															"icon": "pin",
+															"size": 14,
+															"name": "Pin {{item.name}} to top bar",
+															"when": "{{state.pins | where:\"id\",item.id | count | not}}",
+															"action": [
+																{
+																	"run": "pin_app"
+																}
+															],
+															"testid": "topbar-apps-pin-{{item.id}}",
+															"role": "button",
+															"a11y_name": "Pin app to top bar"
+														}
+													]
+												},
+												{
+													"type": "text",
+													"text": "{{item.name}}",
+													"align": "center",
+													"variant": "caption",
+													"color": "fg_strong",
+													"nowrap": true,
+													"truncate": true,
+													"max_w": 120
+												}
+											],
+											"on_context": [
+												{
+													"menu": [
+														{
+															"label": "Pin to top bar",
+															"when": "{{state.pins | where:\"id\",item.id | count | not}}",
+															"action": [
+																{
+																	"run": "pin_app"
+																}
+															]
+														},
+														{
+															"label": "Unpin from top bar",
+															"when": "{{state.pins | where:\"id\",item.id | count}}",
+															"action": [
+																{
+																	"run": "unpin_app"
+																}
+															]
+														},
+														{
+															"label": "Quit",
+															"kind": "danger",
+															"enabled": "{{state.wins | where:\"app_id\",item.id | len}}",
+															"action": [
+																{
+																	"run": "quit_app"
+																}
+															]
+														}
+													]
+												}
+											]
+										},
+										"select": {
+											"when": "false",
+											"action": [
+												{
+													"run": "apps_open"
+												}
+											]
+										},
+										"plain": true,
+										"grow": true,
+										"testid": "topbar-apps-list",
+										"children": [
+											{
+												"type": "empty_state",
+												"label": "No applications",
+												"action": {
+													"label": "Add new",
+													"testid": "topbar-apps-list-add"
+												}
+											}
+										]
+									},
+									{
+										"type": "empty_state",
+										"icon": "search",
+										"title": "No apps match",
+										"description": "Try another name or category",
+										"when": "{{state.apps_shown|count|not}}",
+										"children": [
+											{
+												"type": "button",
+												"kind": "tonal",
+												"label": "Clear search",
+												"icon": "search",
+												"action": [
+													{
+														"set": "state.apps_q",
+														"value": ""
+													},
+													{
+														"run": "apps_refresh"
+													}
+												],
+												"testid": "topbar-apps-clear-query",
+												"role": "button",
+												"aria_label": "Clear search query",
+												"a11y_name": "Clear search query"
+											}
+										]
+									}
+								]
+							}
+						]
+					},
+					"role": "button",
+					"a11y_name": "All applications"
+				},
+				"logo_menu": {
+					"testid": "topbar-logo-menu",
+					"open": "{{state.mopen == -5}}",
+					"close": [
+						{
+							"set": "state.mopen",
+							"value": -1
+						},
+						{
+							"window": "release_keyboard"
+						}
+					],
+					"items": "{{state.ws_menu_items}}",
+					"role": "button",
+					"a11y_name": "System hub and workspaces"
+				},
+				"end_button": {
+					"icon": "monitor",
+					"name": "Show desktop",
+					"testid": "topbar-show-desktop",
+					"action": [
+						{
+							"bridge": {
+								"method": "windows.show_desktop",
+								"params": {}
+							},
+							"quiet": true
+						},
+						{
+							"run": "focus"
+						}
+					],
+					"role": "button",
+					"a11y_name": "Show desktop"
+				},
+				"sheaf_tiles": {
+					"name": "Sheaf",
+					"items": "{{state.sheaf_pins}}",
+					"action": [
+						{
+							"run": "sheaf_click"
+						}
+					],
+					"selected": "{{state.sheaf_sel}}",
+					"open": "{{state.mopen == -6}}",
+					"close": [
+						{
+							"set": "state.mopen",
+							"value": -1
+						},
+						{
+							"window": "release_keyboard"
+						}
+					],
+					"panel": {
+						"type": "stack",
+						"dir": "v",
+						"gap": 3,
+						"pad": 3,
+						"bg": "panel",
+						"radius": "xl",
+						"border": "line",
+						"w": "{{state.sheaf_open.panel_w | default:280}}",
+						"role": "dialog",
+						"name": "{{state.sheaf_open.name}} items",
+						"children": [
+							{
+								"type": "stack",
+								"dir": "h",
+								"gap": 3,
+								"align": "center",
+								"children": [
+									{
+										"type": "text",
+										"text": "{{state.sheaf_open.name}}",
+										"variant": "title",
+										"grow": true,
+										"nowrap": true
+									},
+									{
+										"type": "text",
+										"text": "{{state.sheaf_open.count}} items",
+										"variant": "caption"
+									},
+									{
+										"type": "button",
+										"label": "Open in Files",
+										"variant": "ghost",
+										"action": [
+											{
+												"bridge": {
+													"method": "sheaf.open",
+													"params": {
+														"path": "{{state.sheaf_open.path}}"
+													}
+												},
+												"quiet": true
+											},
+											{
+												"set": "state.mopen",
+												"value": -1
+											},
+											{
+												"window": "release_keyboard"
+											}
+										],
+										"testid": "top-bar-open-in-files",
+										"role": "button",
+										"a11y_name": "Open in Files"
+									}
+								]
+							},
+							{
+								"type": "canvas",
+								"bare": true,
+								"cols": "{{state.sheaf_open.canvas_w | default:1}}",
+								"rows": "{{state.sheaf_open.canvas_h | default:1}}",
+								"cell": 1,
+								"gap": 0,
+								"grid": false,
+								"when": "{{state.sheaf_open.cards | count}}",
+								"children": "{{state.sheaf_open.cards}}"
+							},
+							{
+								"type": "empty_state",
+								"icon": "folder",
+								"title": "Nothing here yet",
+								"description": "Files you add to this folder show up here",
+								"when": "{{state.sheaf_open.state == 'empty'}}",
+								"children": [
+									{
+										"type": "button",
+										"kind": "tonal",
+										"label": "Open in Files",
+										"icon": "folder",
+										"action": [
+											{
+												"bridge": {
+													"method": "sheaf.open",
+													"params": {
+														"path": "{{state.sheaf_open.path}}"
+													}
+												},
+												"quiet": true
+											}
+										],
+										"testid": "topbar-sheaf-open-files",
+										"role": "button",
+										"a11y_name": "Open in Files"
+									}
+								]
+							},
+							{
+								"type": "empty_state",
+								"icon": "lock",
+								"title": "This folder cannot be read",
+								"description": "Open it in Files to check its permissions",
+								"when": "{{state.sheaf_open.state == 'unreadable'}}",
+								"children": [
+									{
+										"type": "button",
+										"kind": "tonal",
+										"label": "Open in Files",
+										"icon": "folder",
+										"action": [
+											{
+												"bridge": {
+													"method": "sheaf.open",
+													"params": {
+														"path": "{{state.sheaf_open.path}}"
+													}
+												},
+												"quiet": true
+											}
+										],
+										"testid": "topbar-sheaf-check-perms",
+										"role": "button",
+										"a11y_name": "Open in Files"
+									}
+								]
+							}
+						],
+						"h": "{{state.sheaf_open.panel_h | default:120}}"
+					}
+				}
+			},
+			{
+				"type": "stack",
+				"dir": "v",
+				"pad": 4,
+				"gap": 3,
+				"when": "{{state.wifi_dialog_open}}",
+				"children": [
+					{
+						"type": "text",
+						"text": "Join Wi-Fi network",
+						"variant": "heading"
+					},
+					{
+						"type": "input",
+						"bind": "state.wifi_password_ssid",
+						"placeholder": "Network name (SSID)",
+						"label": "Network name",
+						"testid": "topbar-wifi-dialog-ssid",
+						"role": "textbox",
+						"a11y_name": "Network name"
+					},
+					{
+						"type": "input",
+						"bind": "state.wifi_password_value",
+						"placeholder": "Password",
+						"label": "Password",
+						"itype": "password",
+						"testid": "topbar-wifi-dialog-password",
+						"role": "textbox",
+						"a11y_name": "Password"
+					},
+					{
+						"type": "text",
+						"text": "{{state.wifi_error}}",
+						"color": "danger",
+						"when": "{{state.wifi_error}}"
+					},
+					{
+						"type": "stack",
+						"dir": "h",
+						"gap": 2,
+						"align": "end",
+						"children": [
+							{
+								"type": "button",
+								"label": "Cancel",
+								"kind": "ghost",
+								"action": [
+									{
+										"set": "state.wifi_dialog_open",
+										"value": false
+									}
+								],
+								"testid": "top-bar-cancel",
+								"role": "button",
+								"a11y_name": "Cancel"
+							},
+							{
+								"type": "button",
+								"label": "{{state.wifi_connecting && 'Connecting...' || 'Connect'}}",
+								"kind": "primary",
+								"action": [
+									{
+										"run": "wifi_connect"
+									}
+								],
+								"testid": "topbar-wifi-dialog-connect",
+								"role": "button",
+								"a11y_name": "{{state.wifi_connecting && messages.connecting || messages.connect}}"
+							}
+						]
+					}
+				]
+			},
+			{
+				"type": "shortcut",
+				"key": "f10",
+				"name": "Open the app menu",
+				"action": [
+					{
+						"set": "state.mopen",
+						"value": -3
+					}
+				]
+			},
+			{
+				"type": "dialog",
+				"open": "{{state.wifi_join_dialog_open}}",
+				"title": "Join Wi-Fi network",
+				"icon": "wifi",
+				"w": 320,
+				"close": [
+					{
+						"set": "state.wifi_join_dialog_open",
+						"value": false
+					}
+				],
+				"children": [
+					{
+						"type": "field",
+						"label": "Network name (SSID)",
+						"bind": "state.wifi_join_ssid",
+						"placeholder": "Enter SSID",
+						"testid": "topbar-wifi-join-ssid",
+						"role": "textbox",
+						"a11y_name": "Wi-Fi network name"
+					},
+					{
+						"type": "field",
+						"label": "Password",
+						"itype": "password",
+						"bind": "state.wifi_join_password",
+						"placeholder": "Enter password",
+						"testid": "topbar-wifi-join-password",
+						"role": "textbox",
+						"a11y_name": "Wi-Fi password"
+					},
+					{
+						"when": "{{state.wifi_join_error}}",
+						"type": "text",
+						"variant": "caption",
+						"color": "danger",
+						"text": "{{state.wifi_join_error}}"
+					}
+				],
+				"actions": [
+					{
+						"label": "Cancel",
+						"kind": "secondary",
+						"action": [
+							{
+								"set": "state.wifi_join_dialog_open",
+								"value": false
+							}
+						],
+						"testid": "topbar-wifi-join-cancel",
+						"role": "button",
+						"a11y_name": "Cancel Wi-Fi join"
+					},
+					{
+						"label": "{{state.wifi_join_connecting && 'Connecting...' || 'Connect'}}",
+						"kind": "primary",
+						"enabled": "{{!state.wifi_join_connecting && state.wifi_join_ssid}}",
+						"action": [
+							{
+								"run": "wifi_join"
+							}
+						],
+						"testid": "topbar-wifi-join-connect",
+						"role": "button",
+						"a11y_name": "Connect to Wi-Fi network"
+					}
+				]
+			},
+			{
+				"type": "dialog",
+				"open": "{{state.power_confirm != ''}}",
+				"title": "{{state.power_confirm == 'restart' && 'Restart this computer?' || 'Shut down this computer?'}}",
+				"icon": "power",
+				"w": 340,
+				"close": [
+					{
+						"set": "state.power_confirm",
+						"value": ""
+					}
+				],
+				"children": [
+					{
+						"type": "text",
+						"text": "Windows and unsaved work — close first",
+						"variant": "caption"
+					}
+				],
+				"actions": [
+					{
+						"label": "Cancel",
+						"testid": "topbar-power-cancel",
+						"kind": "secondary",
+						"action": [
+							{
+								"set": "state.power_confirm",
+								"value": ""
+							}
+						],
+						"role": "button",
+						"a11y_name": "Cancel power action"
+					},
+					{
+						"label": "{{state.power_confirm == 'restart' && 'Restart' || 'Shut Down'}}",
+						"testid": "topbar-power-confirm",
+						"kind": "primary",
+						"action": [
+							{
+								"run": "power"
+							}
+						],
+						"role": "button",
+						"a11y_name": "Confirm power action"
+					}
+				]
+			},
+			{
+				"type": "shortcut",
+				"key": "escape",
+				"name": "Cancel listening",
+				"action": [
+					{
+						"if": "{{state.listening}}",
+						"then": [
+							{
+								"run": "voice_cancel"
+							}
+						]
+					},
+					{
+						"set": "state.mopen",
+						"value": -1
+					},
+					{
+						"window": "release_keyboard"
+					}
+				]
+			}
+		]
+	},
+	"windows_changed": [
+		{
+			"run": "focus"
+		}
+	],
+	"poll": {
+		"every": 300,
+		"action": [
+			{
+				"run": "focus"
+			},
+			{
+				"run": "voice_poll"
+			}
+		]
+	},
+	"surface_open": "{{state.mopen != -1 || state.power_confirm != ''}}",
+	"surface_open_h": 820,
+	"keyboard_in": [
+		{
+			"run": "focus"
+		},
+		{
+			"focus": "state.ask_q"
+		}
+	],
+	"keyboard_out": [
+		{
+			"set": "state.mopen",
+			"value": -1
+		}
+	],
+	"tree_provider": "engine",
+	"messages": {
+		"en-US": {
+			"pin_app_to_top_bar": "Pin {{item.name}} to top bar",
+			"sheaf_items_count": "{{state.sheaf_open.count}} items"
+		}
+	},
+	"testid": "topbar-ask-sankasi",
+	"top_bar": {
+		"menu_button": {
+			"menus": [
+				{
+					"tail": [
+						{
+							"label": "Settings",
+							"icon": "settings",
+							"hint": "Ctrl+,",
+							"action": [
+								{
+									"set": "state.mopen",
+									"value": -1
+								},
+								{
+									"bridge": {
+										"method": "launcher.open",
+										"params": {
+											"id": "org.sankasi.settings"
+										}
+									}
+								}
+							]
+						},
+						{
+							"label": "Recent apps",
+							"icon": "clock",
+							"submenu": "{{state.recent_items}}"
+						},
+						{
+							"divider": true
+						},
+						{
+							"label": "Lock",
+							"icon": "lock",
+							"hint": "Ctrl+L",
+							"action": [
+								{
+									"set": "state.mopen",
+									"value": -1
+								},
+								{
+									"bridge": {
+										"method": "session.power",
+										"params": {
+											"action": "lock"
+										}
+									},
+									"error_to": "state.power_error"
+								}
+							]
+						},
+						{
+							"label": "Restart…",
+							"icon": "refresh",
+							"action": [
+								{
+									"set": "state.mopen",
+									"value": -1
+								},
+								{
+									"set": "state.power_confirm",
+									"value": "restart"
+								}
+							]
+						},
+						{
+							"label": "Shut Down…",
+							"icon": "power",
+							"action": [
+								{
+									"set": "state.mopen",
+									"value": -1
+								},
+								{
+									"set": "state.power_confirm",
+									"value": "shutdown"
+								}
+							]
+						}
+					]
+				}
+			],
+			"close": [
+				{
+					"set": "state.mopen",
+					"value": -1
+				},
+				{
+					"window": "release_keyboard"
+				}
+			]
+		},
+		"item_action": [
+			{
+				"set": "state.mopen",
+				"value": -1
+			},
+			{
+				"bridge": {
+					"method": "menus.invoke",
+					"params": {
+						"app_id": "{{state.menu.app_id}}",
+						"id": "{{item.id}}"
+					}
+				}
+			}
+		]
+	},
+	"when": "{{state.ask_sankasi_enabled}}"
+}

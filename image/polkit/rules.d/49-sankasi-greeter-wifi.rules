@@ -1,0 +1,13 @@
+// Sankasi OS (BL4408): the login screen (user _greetd) joins Wi-Fi from its top-right menu. The network it adds is a system connection
+// (no per-user permissions), so it comes up at boot before anyone logs in. Without this rule polkit asks _greetd for an administrator
+// password it cannot give. Only _greetd, only on the local seat, and only these four actions: look for networks, turn the radio on or
+// off, add a system connection, and activate it.
+polkit.addRule(function(action, subject) {
+    if (subject.user == "_greetd" && subject.local &&
+        (action.id == "org.freedesktop.NetworkManager.wifi.scan" ||
+         action.id == "org.freedesktop.NetworkManager.enable-disable-wifi" ||
+         action.id == "org.freedesktop.NetworkManager.settings.modify.system" ||
+         action.id == "org.freedesktop.NetworkManager.network-control")) {
+        return polkit.Result.YES;
+    }
+});

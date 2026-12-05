@@ -1,0 +1,54 @@
+[Unit]
+Description=Sankasi Theme Service (row 927 — P3)
+Documentation=https://docs.sankasi.dev/platform/theme-service
+After=sankasi-platform.target
+Before=sankasi-settings.service
+PartOf=sankasi-platform.target
+
+[Service]
+Type=simple
+ExecStart=/usr/libexec/sankasi/sankasi-theme
+Restart=on-failure
+RestartSec=2
+
+# Runtime directory with preserve so /run/sankasi/theme.json persists for user session
+StateDirectory=sankasi/theme
+# The socket this makes is root:sankasi 0660: the people on this machine, nobody else (docs/security/service-listeners.md).
+Group=sankasi
+ReadWritePaths=/run/sankasi /var/lib/sankasi/theme
+
+# Security hardening
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=yes
+NoNewPrivileges=true
+RestrictSUIDSGID=true
+MemoryDenyWriteExecute=true
+
+# Environment defaults
+Environment=RUST_LOG=info,zbus=warn,tracing=warn
+Environment=SANKASI_THEME_CACHE=/run/sankasi/theme.json
+Environment=SANKASI_THEME_PACKAGES=/usr/share/sankasi/themes-signed-packages
+Environment=SANKASI_THEME_OVERRIDES=/var/lib/sankasi/theme-service/overrides
+
+# Hardening: tools/check_service_hardening.py, exceptions in image/service-hardening.json (S9)
+CapabilityBoundingSet=
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictRealtime=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+SystemCallErrorNumber=EPERM
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+UMask=0022
+
+[Install]
+WantedBy=sankasi-platform.target

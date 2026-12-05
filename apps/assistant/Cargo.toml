@@ -1,0 +1,29 @@
+[package]
+name = "sankasi-assistant"
+version = "0.1.0"
+edition = "2021"
+description = "Ask Sankasi agent service: org.sankasi.Assistant1 on the session bus. Proposes typed operation plans over a pluggable planner; it never changes a file itself."
+license = "Apache-2.0"
+
+[lib]
+name = "sankasi_assistant"
+path = "src/lib.rs"
+
+[[bin]]
+name = "sankasi-assistant"
+path = "src/main.rs"
+
+[[bin]]
+name = "sankasi-assistant-model-backend"
+path = "src/local_model_backend.rs"
+
+[dependencies]
+sankasi-env = { path = "../../crates/sankasi-env" }
+zbus = { version = "4", default-features = false, features = ["tokio"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+libc = "0.2"
+
+[dev-dependencies]
+tempfile = "3"

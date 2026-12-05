@@ -1,0 +1,8 @@
+[package]
+name = "sankasi-solar"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "Sunrise and sunset (NOAA solar position) and the place of the system's time zone, from the tz database on disk, no network. Shared by the compositor's Night Light and Settings."
+
+[dependencies]

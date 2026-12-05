@@ -1,0 +1,20 @@
+# Search vocabulary for the accessibility pane (docs/design/settings-host.md section 3.3): terms the pane answers to,
+# declared here rather than derived from its title. Each [[section]] has its own term set so search lands inside it.
+
+terms = ["sticky keys", "slow keys", "bounce keys", "on-screen keyboard", "osk", "accessibility", "a11y"]
+
+[[section]]
+name = "Sticky Keys"
+terms = []
+
+[[section]]
+name = "Slow Keys"
+terms = []
+
+[[section]]
+name = "Bounce Keys"
+terms = []
+
+[[section]]
+name = "On-Screen Keyboard"
+terms = []

@@ -1,0 +1,65 @@
+#!/usr/bin/python3 -I
+"""BL3715: pkexec entry point; writes battery charge thresholds to sysfs."""
+import os
+import sys
+from pathlib import Path
+
+
+def find_battery():
+    """Find first BAT* with charge_control_{start,end}_threshold support."""
+    base = Path('/sys/class/power_supply')
+    if not base.exists():
+        raise ValueError('no power supply directory')
+    for entry in sorted(base.iterdir()):
+        name = entry.name
+        if not name.startswith('BAT'):
+            continue
+        start = entry / 'charge_control_start_threshold'
+        end = entry / 'charge_control_end_threshold'
+        if start.exists() and end.exists():
+            return start, end
+    raise ValueError('no battery with charge threshold support found')
+
+
+def validate(value_str, label):
+    """Validate a threshold value is 0-100 integer."""
+    try:
+        val = int(value_str.strip())
+    except (ValueError, AttributeError):
+        raise ValueError(f'{label} must be an integer')
+    if not 0 <= val <= 100:
+        raise ValueError(f'{label} must be 0-100, got {val}')
+    return val
+
+
+def main():
+    if os.geteuid() != 0:
+        raise PermissionError('administrator authorization is required')
+
+    data = sys.stdin.read(256)
+    lines = [l for l in data.strip().splitlines() if l.strip()]
+    if len(lines) != 2:
+        raise ValueError('expected exactly two lines: start and end thresholds')
+
+    start_val = validate(lines[0], 'start threshold')
+    end_val = validate(lines[1], 'end threshold')
+
+    if start_val > 0 and end_val > 0 and start_val >= end_val:
+        raise ValueError(f'start ({start_val}) must be less than end ({end_val})')
+
+    start_path, end_path = find_battery()
+
+    # Write atomically via temp file + rename isn't possible on sysfs;
+    # direct write is the only option for kernel sysfs attributes.
+    with open(start_path, 'w') as f:
+        f.write(str(start_val))
+    with open(end_path, 'w') as f:
+        f.write(str(end_val))
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except (OSError, ValueError, PermissionError) as error:
+        print(f'sankasi-charge-threshold-helper: {error}', file=sys.stderr)
+        sys.exit(1)

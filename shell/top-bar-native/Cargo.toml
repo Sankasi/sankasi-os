@@ -1,0 +1,88 @@
+[package]
+name = "sankasi-top-bar-native"
+version = "0.1.0"
+edition = "2021"
+description = "Native lightweight top bar for Sankasi OS (Wayland layer-shell client)"
+license = "Apache-2.0"
+
+[lib]
+name = "sankasi_top_bar_native"
+path = "src/lib.rs"
+
+[[bin]]
+name = "sankasi-top-bar"
+path = "src/main.rs"
+
+[dependencies]
+sankasi-env = { path = "../../crates/sankasi-env" }
+sankasi-system-errors = { path = "../../crates/sankasi-system-errors" }
+libc = "0.2"
+# Wayland client toolkit: layer-shell, shm buffers, input
+smithay-client-toolkit = { version = "0.19", default-features = false, features = ["calloop"] }
+wayland-client = "0.31"
+wayland-scanner = "0.31"
+wayland-protocols-wlr = { version = "0.3", features = ["client"] }
+# wp_fractional_scale_v1 + wp_viewporter: the bar draws at the exact output scale (1.25, 1.5) and is shown 1:1
+wayland-protocols = { version = "0.32", features = ["client", "staging"] }
+wayland-backend = { path = "../../compositor/third_party/wayland-backend" }
+
+# Rendering
+tiny-skia = "0.11"
+cosmic-text = { version = "0.12", default-features = false, features = ["std", "swash"] }
+# cosmic-text 0.12 does not expose OpenType feature selection.
+rustybuzz = "0.14"
+
+# Sankasi design tokens and vector icons
+sankasi-ui = { path = "../../crates/sankasi-ui" }
+sankasi-sound = { path = "../../crates/sankasi-sound" }
+sankasi-appmenu = { path = "../../crates/sankasi-appmenu" }
+sankasi-network = { path = "../../crates/sankasi-network" }
+sankasi-app-discovery = { path = "../../crates/sankasi-app-discovery" }
+sankasi-a11y = { path = "../../crates/sankasi-a11y" }
+sankasi-toolkit = { path = "../../crates/sankasi-toolkit" }
+# BL2848: the battery saver's shared state (the leaf indicator reads it, the quick setting writes the request)
+sankasi-energy = { path = "../../crates/sankasi-energy" }
+sankasi-files-index = { path = "../../crates/files-index" }
+sankasi-crash-dialog = { path = "../../crates/sankasi-crash-dialog" }
+# BL2947: dock default pin order constants and validation for runtime use.
+sankasi-dock-defaults = { path = "../../crates/sankasi-dock-defaults" }
+# BL2826: try/live session detection and disabled-app rules come from the shared crate
+sankasi-live-session = { path = "../../crates/sankasi-live-session" }
+
+# System integration
+zbus = { version = "4", default-features = false, features = ["tokio"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync"] }
+futures-util = { version = "0.3", default-features = false }
+
+# Event loop
+calloop = "0.13"
+calloop-wayland-source = "0.3"
+
+# Socket protocol (TB7 bell: query sankasi-notifications daemon)
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# BL711: popover motion durations and curves come from the motion registry
+sankasi-motion = { path = "../../crates/motion" }
+
+# Utilities
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+chrono-tz = "0.10.4"
+rrule = "0.14.0"
+log = "0.4"
+env_logger = "0.11"
+anyhow = "1"
+
+png = "0.17"
+# the launcher grid draws each app's own icon: SVGs from the icon theme (the Store uses the same crates)
+resvg = { version = "0.44", default-features = false, features = ["raster-images"] }
+usvg = { version = "0.44", default-features = false }
+
+[dev-dependencies]
+sankasi-update-checker = { path = "../../apps/update-checker" }
+sankasi-compositor = { path = "../../compositor" }
+similar-asserts = "1"
+tempfile = "3"
+
+# BL582: exercise the real foreign-toplevel wire and Done boundaries.
+wayland-server = "0.31"
+wayland-protocols-wlr = { version = "0.3", features = ["server"] }

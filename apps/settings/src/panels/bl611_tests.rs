@@ -1,0 +1,216 @@
+//! BL611: observe the real Display pane, including its registered actions.
+use super::*;
+use sankasi_toolkit::render::{rgb_to_u32, u32_to_rgb};
+
+fn publish(runtime: &std::path::Path, on: bool, capable: bool) {
+    std::fs::create_dir_all(runtime.join("sankasi")).unwrap();
+    std::fs::write(
+        runtime.join("sankasi/outputs.json"),
+        serde_json::to_vec(&serde_json::json!({"outputs":[{
+            "name":"HDMI-A-1","physical_w":1920,"physical_h":1080,"refresh_hz":60,
+            "scale":1.0,"primary":true,"vrr_capable":capable,"vrr_enabled":on,
+            "modes":[{"w":1920,"h":1080,"hz":60}]
+        }]}))
+        .unwrap(),
+    )
+    .unwrap();
+}
+
+fn render(theme: &Theme, scale: f32) -> Renderer {
+    reset_animations();
+    hits::clear();
+    ARRANGE.with(|ui| *ui.borrow_mut() = ArrangeUi::default());
+    let mut frame = Renderer::new_scaled_f(960, 1400, scale);
+    frame.clear(theme.bg);
+    draw_display(&mut frame, theme, &mut FontCache::new(13.0), 272, 48, 640);
+    frame
+}
+
+fn assert_switch(frame: &Renderer, theme: &Theme, x: i32, y: i32, on: bool, disabled: bool) {
+    let scale = frame.scale_f();
+    let (w, h) = frame.size_px();
+    let get = |px: i32, py: i32| frame.pixels()[py as usize * w as usize + px as usize];
+    let corner = get(
+        (x as f32 * scale).floor() as i32,
+        (y as f32 * scale).floor() as i32,
+    );
+    let mut track = if on {
+        theme.token("accent").unwrap()
+    } else {
+        theme.token("muted").unwrap()
+    };
+    let mut knob = [255; 3];
+    if disabled {
+        let base = sankasi_toolkit::controls::raised(theme);
+        let keep = sankasi_toolkit::controls::spec::disabled_veil();
+        for colour in [&mut track, &mut knob] {
+            for c in 0..3 {
+                colour[c] =
+                    (base[c] as f32 + (colour[c] as f32 - base[c] as f32) * keep).round() as u8;
+            }
+        }
+    }
+    let mut checked = [0usize; 3];
+    for py in (y as f32 * scale).floor() as i32..((y + 22) as f32 * scale).ceil() as i32 {
+        for px in (x as f32 * scale).floor() as i32..((x + 40) as f32 * scale).ceil() as i32 {
+            assert!(px >= 0 && py >= 0 && px < w as i32 && py < h as i32);
+            let (lx, ly) = (
+                (px as f32 + 0.5) / scale - x as f32,
+                (py as f32 + 0.5) / scale - y as f32,
+            );
+            let dx = (11.0 - lx).max(0.0).max(lx - 29.0);
+            let track_distance = dx.hypot(ly - 11.0) - 11.0;
+            let knob_distance = (lx - if on { 29.0 } else { 11.0 }).hypot(ly - 11.0) - 9.0;
+            let margin = 0.6 / scale;
+            let (kind, expected) = if knob_distance < -margin {
+                (0, rgb_to_u32(knob))
+            } else if track_distance < -margin && knob_distance > margin {
+                (1, rgb_to_u32(track))
+            } else if track_distance > margin {
+                (2, corner)
+            } else {
+                continue;
+            };
+            let actual = get(px, py);
+            assert!(u32_to_rgb(actual).iter().zip(u32_to_rgb(expected)).all(|(a,b)|a.abs_diff(b)<=1),
+                "switch shape/colour at ({lx:.2},{ly:.2}), scale={scale}, on={on}, disabled={disabled}: {actual:06x} vs {expected:06x}");
+            checked[kind] += 1;
+        }
+    }
+    assert!(
+        checked[0] > 100 && checked[1] > 50 && checked[2] > 10,
+        "must observe circular knob, exposed track and capsule corners: {checked:?}"
+    );
+}
+
+#[test]
+fn bl611_actual_night_light_and_vrr_are_40x22_pills_with_18px_circular_knobs_at_every_scale() {
+    let runtime = tempfile::tempdir().unwrap();
+    crate::tenv::set_var("XDG_RUNTIME_DIR", runtime.path());
+    for mut theme in [Theme::dark(), Theme::light()] {
+        theme.reduce_motion = true;
+        for scale in [1.0, 1.25, 1.5, 2.0] {
+            for on in [false, true] {
+                let mut config = crate::desktop_config::load();
+                config.night_light = on;
+                config.night_light_schedule = String::new();
+                crate::desktop_config::save(&config).unwrap();
+                publish(runtime.path(), on, true);
+                let frame = render(&theme, scale);
+                let all = hits::all();
+                let night = all.iter().find(|hit| hit.act == Act::NightLight).unwrap();
+                let vrr = all
+                    .iter()
+                    .find(|hit| hit.act == Act::VrrOutput("HDMI-A-1".into()))
+                    .unwrap();
+                let positions = [
+                    ("night-light", night.x + night.w - 52, night.y + 6),
+                    ("vrr", vrr.x + vrr.w - 52, vrr.y + (vrr.h - 22) / 2),
+                ];
+                for &(name, x, y) in &positions {
+                    if name == "night-light" && !on {
+                        // BL2399: Night Light off in Manual is the summary row; its Enable action is the hit, there is no switch to measure
+                        assert_eq!(hits::at(night.x + night.w - 30, night.y + 10), Some(Act::NightLight), "the Enable action");
+                        continue;
+                    }
+                    assert_switch(&frame, &theme, x, y, on, false);
+                    let expected = if name == "night-light" {
+                        Act::NightLight
+                    } else {
+                        Act::VrrOutput("HDMI-A-1".into())
+                    };
+                    assert_eq!(
+                        hits::at(x + 20, y + 11),
+                        Some(expected),
+                        "click the actual painted switch, not a guessed row"
+                    );
+                }
+                if let Ok(dir) = std::env::var("SANKASI_BL611_EVIDENCE") {
+                    let dir = std::path::Path::new(&dir);
+                    std::fs::create_dir_all(dir).unwrap();
+                    let name = format!(
+                        "{}-{scale}-{}",
+                        if theme.dark { "dark" } else { "light" },
+                        if on { "on" } else { "off" }
+                    );
+                    let rgb: Vec<u8> = frame
+                        .pixels()
+                        .iter()
+                        .flat_map(|&pixel| u32_to_rgb(pixel))
+                        .collect();
+                    let (w, h) = frame.size_px();
+                    image::save_buffer(
+                        dir.join(format!("{name}.png")),
+                        &rgb,
+                        w,
+                        h,
+                        image::ColorType::Rgb8,
+                    )
+                    .unwrap();
+                    std::fs::write(dir.join(format!("{name}.json")),serde_json::to_vec(&serde_json::json!({"scale":scale,"on":on,
+                        "switches":positions.iter().map(|&(name,x,y)|serde_json::json!({"name":name,"bounds":[x,y,40,22]})).collect::<Vec<_>>()
+                    })).unwrap()).unwrap();
+                }
+            }
+        }
+    }
+    crate::tenv::remove_var("XDG_RUNTIME_DIR");
+}
+
+#[test]
+fn bl611_clicking_the_painted_night_light_switch_persists_and_repaints_both_states() {
+    let runtime = tempfile::tempdir().unwrap();
+    crate::tenv::set_var("XDG_RUNTIME_DIR", runtime.path());
+    publish(runtime.path(), false, true);
+    let mut theme = Theme::dark();
+    theme.reduce_motion = true;
+    let mut config = crate::desktop_config::load();
+    config.night_light = false;
+    config.night_light_schedule = String::new();
+    crate::desktop_config::save(&config).unwrap();
+    for wanted in [true, false] {
+        let _before = render(&theme, 1.25);
+        let hit = hits::all()
+            .into_iter()
+            .find(|hit| hit.act == Act::NightLight)
+            .unwrap();
+        let (x, y) = (hit.x + hit.w - 52, hit.y + 6);
+        // off: the Enable action (BL2399, no switch is painted); on: the painted switch
+        let action = if wanted { hits::at(hit.x + hit.w - 30, hit.y + 10) } else { hits::at(x + 20, y + 11) }.unwrap();
+        hits::perform(&action).unwrap();
+        assert_eq!(crate::desktop_config::load().night_light, wanted);
+        let after = render(&theme, 1.25);
+        if wanted {
+            let hit = hits::all().into_iter().find(|hit| hit.act == Act::NightLight).unwrap();
+            assert_switch(&after, &theme, hit.x + hit.w - 52, hit.y + 6, true, false);
+        }
+    }
+    crate::tenv::remove_var("XDG_RUNTIME_DIR");
+}
+
+#[test]
+fn bl611_unavailable_vrr_keeps_the_same_pill_geometry_without_an_action() {
+    let runtime = tempfile::tempdir().unwrap();
+    crate::tenv::set_var("XDG_RUNTIME_DIR", runtime.path());
+    for mut theme in [Theme::dark(), Theme::light()] {
+        theme.reduce_motion = true;
+        for scale in [1.0, 1.25, 1.5, 2.0] {
+            publish(runtime.path(), false, true);
+            let _ = render(&theme, scale);
+            let row = hits::all()
+                .into_iter()
+                .find(|hit| hit.act == Act::VrrOutput("HDMI-A-1".into()))
+                .unwrap();
+            let (x, y) = (row.x + row.w - 52, row.y + (row.h - 22) / 2);
+            publish(runtime.path(), false, false);
+            let frame = render(&theme, scale);
+            assert_switch(&frame, &theme, x, y, false, true);
+            assert_eq!(
+                hits::at(x + 20, y + 11),
+                None,
+                "unsupported VRR must not acquire a clickable target"
+            );
+        }
+    }
+    crate::tenv::remove_var("XDG_RUNTIME_DIR");
+}

@@ -1,0 +1,15 @@
+[Unit]
+Description=Sankasi OS Nightly ISO Build Timer (BL3797)
+Documentation=file:///srv/sankasi/tools/nightly-iso.sh
+
+[Timer]
+# Run daily at 02:17 UTC (off-peak, avoids :00/:30 fleet congestion).
+OnCalendar=*-*-* 02:17:00 UTC
+# If a run was missed (machine off), run as soon as possible on next boot.
+Persistent=true
+# Randomize start by up to 5 minutes to avoid thundering herd with other timers.
+RandomizedDelaySec=300
+AccuracySec=60
+
+[Install]
+WantedBy=timers.target

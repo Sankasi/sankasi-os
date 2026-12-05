@@ -1,0 +1,8 @@
+[Plymouth Theme]
+Name=Sankasi OS Boot Splash
+Description=Frosted Prism: Obsidian background, a frosted glass panel lit by soft saffron, white and green bands, the Sankasi wordmark, a navy spinner and a status line; reduced-motion and high-contrast variants (kernel parameters sankasi.reduced_motion=1, sankasi.high_contrast=1); glass password card for disk unlock. All text is rendered live. No text is baked into any image.
+ModuleName=script
+
+[script]
+ImageDir=/usr/share/plymouth/themes/sankasi
+ScriptFile=/usr/share/plymouth/themes/sankasi/sankasi.script

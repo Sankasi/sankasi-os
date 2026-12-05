@@ -1,0 +1,87 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 800" width="1200" height="800">
+  <defs>
+    <style>
+      .bg { fill: #E9EDF2; }
+      .window { fill: #FBFCFD; }
+      .titlebar { fill: #F6F7F9; }
+      .sidebar { fill: #F0F2F5; }
+      .surface { fill: #FFFFFF; }
+      .border { stroke: #DCE1E7; stroke-width: 1; fill: none; }
+      .divider { stroke: #E4E8ED; stroke-width: 1; }
+      .text-primary { fill: #20242B; font-family: sans-serif; }
+      .text-secondary { fill: #596371; font-family: sans-serif; }
+      .text-muted { fill: #737E8B; font-family: sans-serif; }
+      .accent { fill: #2868C7; }
+      .hover { fill: #E8EDF4; }
+      .selected { fill: #D6E4F7; }
+      .coral { fill: #FF7479; }
+      .amber { fill: #E7B55E; }
+      .teal { fill: #55C698; }
+    </style>
+  </defs>
+  <rect class="bg" width="1200" height="800"/>
+  <rect class="window" x="40" y="40" width="1120" height="720" rx="8"/>
+  <rect class="border" x="40" y="40" width="1120" height="720" rx="8"/>
+  <rect class="titlebar" x="40" y="40" width="1120" height="28" rx="8"/>
+  <rect class="titlebar" x="40" y="60" width="1120" height="8"/>
+  <circle class="teal" cx="1118" cy="54" r="6"/>
+  <circle class="amber" cx="1104" cy="54" r="6"/>
+  <circle class="coral" cx="1090" cy="54" r="6"/>
+  <!-- Sidebar -->
+  <rect class="sidebar" x="40" y="68" width="220" height="692"/>
+  <line class="border" x1="260" y1="68" x2="260" y2="760"/>
+  <text class="text-muted" x="56" y="96" font-size="11" font-weight="600">SETTINGS</text>
+  <text class="text-secondary" x="64" y="120" font-size="13">Display</text>
+  <text class="text-secondary" x="64" y="144" font-size="13">Network</text>
+  <text class="text-secondary" x="64" y="168" font-size="13">Sound</text>
+  <text class="text-secondary" x="64" y="192" font-size="13">Power</text>
+  <text class="text-secondary" x="64" y="216" font-size="13">Users</text>
+  <text class="text-secondary" x="64" y="240" font-size="13">Wallpaper</text>
+  <text class="text-secondary" x="64" y="264" font-size="13">Keyboard</text>
+  <text class="text-secondary" x="64" y="288" font-size="13">Appearance</text>
+  <rect class="selected" x="48" y="296" width="204" height="30" rx="4"/>
+  <text class="text-primary" x="64" y="316" font-size="13" font-weight="600">Default Apps</text>
+  <text class="text-secondary" x="64" y="340" font-size="13">Apps</text>
+  <text class="text-secondary" x="64" y="364" font-size="13">About</text>
+  <!-- Main content -->
+  <text class="text-primary" x="290" y="108" font-size="20" font-weight="600">Default Applications</text>
+  <text class="text-secondary" x="290" y="132" font-size="13">Choose which applications open files and links by default</text>
+  <!-- Web browser -->
+  <text class="text-muted" x="290" y="172" font-size="11" font-weight="600">WEB BROWSER</text>
+  <rect class="surface" x="290" y="184" width="600" height="48" rx="6"/>
+  <rect class="border" x="290" y="184" width="600" height="48" rx="6"/>
+  <rect fill="#A56812" x="306" y="196" width="24" height="24" rx="4"/>
+  <text class="text-primary" x="342" y="214" font-size="13">Firefox ESR</text>
+  <text class="text-muted" x="860" y="214" font-size="12" text-anchor="end">Change ▾</text>
+  <!-- Mail -->
+  <text class="text-muted" x="290" y="260" font-size="11" font-weight="600">MAIL</text>
+  <rect class="surface" x="290" y="272" width="600" height="48" rx="6"/>
+  <rect class="border" x="290" y="272" width="600" height="48" rx="6"/>
+  <rect fill="#2868C7" x="306" y="284" width="24" height="24" rx="4"/>
+  <text class="text-primary" x="342" y="302" font-size="13">Thunderbird</text>
+  <text class="text-muted" x="860" y="302" font-size="12" text-anchor="end">Change ▾</text>
+  <!-- File manager -->
+  <text class="text-muted" x="290" y="348" font-size="11" font-weight="600">FILE MANAGER</text>
+  <rect class="surface" x="290" y="360" width="600" height="48" rx="6"/>
+  <rect class="border" x="290" y="360" width="600" height="48" rx="6"/>
+  <rect fill="#20805A" x="306" y="372" width="24" height="24" rx="4"/>
+  <text class="text-primary" x="342" y="390" font-size="13">Sankasi Files</text>
+  <text class="text-muted" x="860" y="390" font-size="12" text-anchor="end">Change ▾</text>
+  <!-- Terminal -->
+  <text class="text-muted" x="290" y="436" font-size="11" font-weight="600">TERMINAL</text>
+  <rect class="surface" x="290" y="448" width="600" height="48" rx="6"/>
+  <rect class="border" x="290" y="448" width="600" height="48" rx="6"/>
+  <rect fill="#596371" x="306" y="460" width="24" height="24" rx="4"/>
+  <text class="text-primary" x="342" y="478" font-size="13">Sankasi Terminal</text>
+  <text class="text-muted" x="860" y="478" font-size="12" text-anchor="end">Change ▾</text>
+  <!-- Image viewer -->
+  <text class="text-muted" x="290" y="524" font-size="11" font-weight="600">IMAGE VIEWER</text>
+  <rect class="surface" x="290" y="536" width="600" height="48" rx="6"/>
+  <rect class="border" x="290" y="536" width="600" height="48" rx="6"/>
+  <rect fill="#B83C43" x="306" y="548" width="24" height="24" rx="4"/>
+  <text class="text-primary" x="342" y="566" font-size="13">Eye of GNOME</text>
+  <text class="text-muted" x="860" y="566" font-size="12" text-anchor="end">Change ▾</text>
+  <!-- Note at bottom -->
+  <text class="text-muted" x="290" y="620" font-size="11">Defaults are stored in ~/.config/mimeapps.list and apply system-wide.</text>
+</svg>

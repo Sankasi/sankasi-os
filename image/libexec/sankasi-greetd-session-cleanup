@@ -1,0 +1,50 @@
+#!/bin/sh
+# BL4361: end the stale greeter logind sessions (and their sankasi-compositor) before
+# greetd starts a new greeter session.
+#
+# Found on the test laptop 4 Dec: after a greeter or compositor package upgrade and
+# "systemctl restart greetd", the boot-time greeter session (logind session 1)
+# and its sankasi-compositor keep running — greetd's own process tree is killed
+# by the unit restart, but the compositor holds the logind session and the DRM
+# master from it. The new greeter's compositor then fails to take the display
+# ("SETCRTC failed: Permission denied") and the user still sees the old greeter.
+#
+# Called from greetd.service ExecStartPre (every start, so a restart always
+# begins clean) and from the sankasi-desktop postinst before it restarts
+# greetd. Terminates every session of logind class "greeter", waits briefly
+# for logind to tear them down, and as a last resort kills the compositor
+# running as the greeter user.
+#
+# Testable: set SANKASI_GREETER_CLEANUP_TEST=1 to only define the function
+# (image/tests/test-bl4361-greetd-session-cleanup.sh sources this file and
+# drives it with stubbed loginctl/pkill).
+
+terminate_stale_greeter_sessions() {
+	command -v loginctl >/dev/null 2>&1 || return 0
+	sessions_of_class() {
+		_sids=""
+		for _sid in $(loginctl list-sessions --no-legend 2>/dev/null | awk '{print $1}'); do
+			_class=$(loginctl show-session "$_sid" -p Class --value 2>/dev/null) || continue
+			[ "$_class" = "$1" ] && _sids="$_sids $_sid"
+		done
+		echo $_sids
+	}
+	# first pass: ask logind to end every greeter session
+	for sid in $(sessions_of_class greeter); do
+		loginctl terminate-session "$sid" 2>/dev/null || true
+	done
+	# wait (up to ~2 s) for logind to tear the sessions — and their compositors — down
+	i=0
+	while [ "$i" -lt 20 ]; do
+		[ -z "$(sessions_of_class greeter)" ] && return 0
+		sleep 0.1 2>/dev/null || i=$((i + 3))
+		i=$((i + 1))
+	done
+	# sessions lingered (logind busy, old logind bug): kill the compositor as the greeter user
+	command -v pkill >/dev/null 2>&1 || return 0
+	pkill -u _greetd sankasi-compositor 2>/dev/null || true
+	pkill -u root sankasi-compositor 2>/dev/null || true
+	return 0
+}
+
+[ "${SANKASI_GREETER_CLEANUP_TEST:-}" = 1 ] || terminate_stale_greeter_sessions

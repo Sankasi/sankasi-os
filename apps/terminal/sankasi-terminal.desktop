@@ -1,0 +1,22 @@
+[Desktop Entry]
+Type=Application
+Name=Terminal
+Comment=Sankasi OS lightweight terminal emulator
+Exec=/usr/bin/sankasi-terminal %U
+Icon=sankasi-terminal
+Terminal=false
+Categories=System;TerminalEmulator;
+StartupWMClass=sankasi-terminal
+MimeType=text/x-shellscript;text/x-python;text/x-ruby;text/x-perl;text/x-script;application/x-executable;
+StartupNotify=true
+Keywords=shell;command;line;console;
+Actions=new-window;new-tab;
+
+X-Sankasi-Shortcuts=Ctrl+Shift+T=New Tab;Ctrl+Shift+W=Close Tab;Ctrl+Shift+C=Copy;Ctrl+Shift+V=Paste;Ctrl+Shift+F=Find;Ctrl+,=Preferences
+[Desktop Action new-window]
+Name=New Window
+Exec=/usr/bin/sankasi-terminal --new-window
+
+[Desktop Action new-tab]
+Name=New Tab
+Exec=/usr/bin/sankasi-terminal --new-tab

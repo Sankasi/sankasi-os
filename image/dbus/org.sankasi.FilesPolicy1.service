@@ -1,0 +1,4 @@
+[D-BUS Service]
+Name=org.sankasi.FilesPolicy1
+Exec=/usr/bin/sankasi-files-policy
+SystemdService=sankasi-files-policy.service

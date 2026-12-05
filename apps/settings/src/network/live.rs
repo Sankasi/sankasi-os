@@ -1,0 +1,802 @@
+//! BL597: cached NetworkManager D-Bus state; no IPC in the painter.
+use super::{NetworkStatus, WifiError, WifiNetwork};
+use std::{
+    cell::RefCell,
+    collections::HashMap,
+    sync::mpsc,
+    time::{Duration, Instant},
+};
+use zbus::{
+    zvariant::{OwnedObjectPath, OwnedValue, Value},
+    Connection, Proxy,
+};
+const NM: &str = "org.freedesktop.NetworkManager";
+const ROOT: &str = "/org/freedesktop/NetworkManager";
+type Settings = HashMap<String, HashMap<String, OwnedValue>>;
+
+#[derive(Clone, Default)]
+pub struct Snapshot {
+    pub status: NetworkStatus,
+    pub networks: Vec<WifiNetwork>,
+    /// BL2559: the networks that ask for 802.1X (WPA-Enterprise): joining one opens the enterprise dialog, not the password line.
+    pub enterprise: Vec<String>,
+    pub saved: Vec<String>,
+    pub adapter: bool,
+    pub available: bool,
+    pub pending: bool,
+    pub message: Option<String>,
+    /// BL1971: the network whose connect is in flight: its row is marked pending.
+    pub connecting: Option<String>,
+    /// BL1971: the network whose connect failed, and why: shown inside its row.
+    pub failed: Option<(String, String)>,
+    /// BL2133: the pane's worker died: the pane shows a scoped error with Retry until the worker is restarted.
+    pub stopped: bool,
+}
+// Secrets intentionally do not implement Debug and never enter action names.
+pub enum Action {
+    Refresh,
+    Radio(bool),
+    Connect(String, String),
+    Disconnect,
+    Forget(String),
+    /// BL2133: tests: the worker dies mid-run.
+    #[cfg(test)]
+    Crash,
+}
+struct Worker {
+    tx: mpsc::Sender<(u64, Action)>,
+    rx: mpsc::Receiver<(u64, Snapshot)>,
+}
+#[derive(Default)]
+struct Model {
+    worker: Option<Worker>,
+    snapshot: Snapshot,
+    sequence: u64,
+    #[cfg(test)]
+    address: Option<String>,
+}
+thread_local! { static MODEL: RefCell<Model> = RefCell::new(Model::default()); }
+
+pub fn snapshot() -> Snapshot {
+    ensure();
+    poll(false);
+    MODEL.with(|m| m.borrow().snapshot.clone())
+}
+pub fn poll(visible: bool) -> bool {
+    if visible {
+        ensure();
+    }
+    MODEL.with(|m| {
+        let mut m = m.borrow_mut();
+        let mut changed = false;
+        while let Some(worker) = &m.worker {
+            match worker.rx.try_recv() {
+                Ok((sequence, snapshot)) => {
+                    if sequence >= m.sequence {
+                        m.snapshot = snapshot;
+                        changed = true;
+                    }
+                }
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    m.snapshot.pending = false;
+                    m.snapshot.available = false;
+                    m.snapshot.stopped = true;
+                    m.snapshot.message = Some("The network worker stopped unexpectedly.".into());
+                    m.worker = None;
+                    changed = true;
+                    break;
+                }
+                Err(mpsc::TryRecvError::Empty) => break,
+            }
+        }
+        changed
+    })
+}
+fn ensure() {
+    MODEL.with(|m| {
+        let mut m = m.borrow_mut();
+        // BL2133: a stopped worker stays stopped until the pane's Retry
+        if m.worker.is_some() || m.snapshot.stopped {
+            return;
+        }
+        #[cfg(test)]
+        if m.address.is_none() {
+            return;
+        }
+        #[cfg(test)]
+        let address = m.address.clone();
+        #[cfg(not(test))]
+        let address: Option<String> = None;
+        m.sequence = 0;
+        let (tx, requests) = mpsc::channel();
+        let (updates, rx) = mpsc::channel();
+        m.snapshot.pending = true;
+        m.snapshot.message = Some("Checking network service…".into());
+        std::thread::spawn(move || worker(address, requests, updates));
+        m.worker = Some(Worker { tx, rx });
+    });
+}
+/// BL2133: start the worker again after it stopped (the pane's Retry).
+pub fn retry() {
+    MODEL.with(|m| {
+        let mut m = m.borrow_mut();
+        m.worker = None;
+        m.snapshot = Snapshot::default();
+    });
+    ensure();
+}
+#[cfg(test)]
+pub fn crash_worker() {
+    MODEL.with(|m| {
+        if let Some(w) = &m.borrow().worker {
+            let _ = w.tx.send((0, Action::Crash));
+        }
+    });
+}
+pub fn request(action: Action) -> Result<(), WifiError> {
+    let connect_target = match &action {
+        Action::Connect(ssid, _) => Some(ssid.clone()),
+        _ => None,
+    };
+    ensure();
+    poll(false);
+    MODEL.with(|m| {
+        let mut m = m.borrow_mut();
+        if m.snapshot.pending {
+            return Err(WifiError::Other(
+                "A network request is already in progress.".into(),
+            ));
+        }
+        let sequence = m.sequence.wrapping_add(1);
+        let worker = m
+            .worker
+            .as_ref()
+            .ok_or_else(|| WifiError::DbusUnavailable("NetworkManager unavailable".into()))?;
+        worker
+            .tx
+            .send((sequence, action))
+            .map_err(|_| WifiError::DbusUnavailable("NetworkManager unavailable".into()))?;
+        m.sequence = sequence;
+        m.snapshot.pending = true;
+        m.snapshot.message = Some("Updating network…".into());
+        m.snapshot.failed = None;
+        if let Some(ssid) = connect_target {
+            m.snapshot.connecting = Some(ssid);
+        }
+        Ok(())
+    })
+}
+#[cfg(test)]
+pub fn use_bus(address: Option<String>) {
+    MODEL.with(|m| {
+        *m.borrow_mut() = Model {
+            address,
+            ..Default::default()
+        }
+    });
+}
+fn worker(
+    address: Option<String>,
+    requests: mpsc::Receiver<(u64, Action)>,
+    updates: mpsc::Sender<(u64, Snapshot)>,
+) {
+    let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    else {
+        return;
+    };
+    let mut backend: Option<Backend> = None;
+    let mut first = true;
+    let mut sequence = 0;
+    let mut connecting: Option<(String, Instant)> = None;
+    let mut action_error: Option<String> = None;
+    loop {
+        let action = if first {
+            first = false;
+            Some(Action::Refresh)
+        } else {
+            match requests.recv_timeout(Duration::from_secs(2)) {
+                Ok((id, a)) => {
+                    sequence = id;
+                    Some(a)
+                }
+                Err(mpsc::RecvTimeoutError::Timeout) => None,
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            }
+        };
+        #[cfg(test)]
+        if matches!(action, Some(Action::Crash)) {
+            panic!("BL2133: the worker was killed");
+        }
+        if action.is_some() {
+            action_error = None;
+        }
+        let is_connect = matches!(&action, Some(Action::Connect(..)));
+        let target = if let Some(Action::Connect(ssid, _)) = &action {
+            Some(ssid.clone())
+        } else {
+            None
+        };
+        let result = runtime.block_on(async {
+            tokio::time::timeout(Duration::from_secs(6), async {
+                if backend.is_none() {
+                    let connection = if let Some(address) = &address {
+                        zbus::connection::Builder::address(address.as_str())?
+                            .build()
+                            .await?
+                    } else {
+                        Connection::system().await?
+                    };
+                    backend = Some(Backend { connection });
+                }
+                let b = backend.as_ref().unwrap();
+                if let Some(action) = action {
+                    b.action(action).await?;
+                }
+                b.read().await
+            })
+            .await
+        });
+        let mut snapshot = match result {
+            Ok(Ok(s)) => s,
+            error => {
+                // Do not include D-Bus bodies or passwords in errors/logging.
+                let mut s = Snapshot::default();
+                if let Some(b) = &backend {
+                    if let Ok(Ok(current)) = runtime.block_on(async {
+                        tokio::time::timeout(Duration::from_secs(3), b.read()).await
+                    }) {
+                        s = current;
+                    }
+                }
+                let _ = error;
+                s.message = Some(
+                    if s.available {
+                        "Network request failed. Check the password or permissions and retry."
+                    } else {
+                        "NetworkManager is unavailable. Check that the network service is running."
+                    }
+                    .into(),
+                );
+                if s.available {
+                    action_error = s.message.clone();
+                    // BL1971: a failed connect belongs to the network's row
+                    if let (true, Some(ssid)) = (is_connect, target.clone()) {
+                        s.failed = s.message.clone().map(|m| (ssid, m));
+                    }
+                }
+                connecting = None;
+                s
+            }
+        };
+        // Unmanaged Ethernet (e.g. ifupdown) remains visible even when NM does
+        // not own it. Read kernel facts on the worker, never during painting.
+        #[cfg(not(test))]
+        if !snapshot.status.wired_connected {
+            let (iface, ip, speed) = super::detect_wired_connection();
+            if iface.is_some() {
+                snapshot.status.wired_connected = true;
+                snapshot.status.wired_interface = iface;
+                snapshot.status.wired_ip = ip;
+                snapshot.status.wired_speed = speed;
+            }
+        }
+        if is_connect && snapshot.message.is_none() {
+            connecting = target.map(|ssid| (ssid, Instant::now()));
+        }
+        if let Some((ssid, since)) = &connecting {
+            if snapshot.status.connected_ssid.as_ref() == Some(ssid) {
+                connecting = None;
+            } else if since.elapsed() > Duration::from_secs(20) {
+                snapshot.message =
+                    Some("Connection was not confirmed. Check the password and try again.".into());
+                action_error = snapshot.message.clone();
+                snapshot.failed = Some((ssid.clone(), "Connection was not confirmed. Check the password and try again.".into()));
+                connecting = None;
+            } else {
+                snapshot.pending = true;
+                snapshot.connecting = Some(ssid.clone());
+                snapshot.message = Some(format!("Connecting to {ssid}…"));
+            }
+        }
+        if snapshot.available && !snapshot.pending {
+            if let Some(error) = &action_error {
+                snapshot.message = Some(error.clone());
+            }
+        }
+        if updates.send((sequence, snapshot)).is_err() {
+            break;
+        }
+    }
+}
+
+pub struct Backend {
+    pub connection: Connection,
+}
+async fn proxy<'a>(
+    connection: &'a Connection,
+    path: &'a str,
+    interface: &'static str,
+) -> zbus::Result<Proxy<'a>> {
+    Proxy::new(connection, NM, path, interface).await
+}
+fn text(value: &OwnedValue) -> Option<String> {
+    String::try_from(value.try_clone().ok()?).ok()
+}
+fn bytes(value: &OwnedValue) -> Option<Vec<u8>> {
+    Vec::<u8>::try_from(value.try_clone().ok()?).ok()
+}
+fn value(v: Value<'_>) -> OwnedValue {
+    v.try_to_owned().expect("plain NM setting values are owned")
+}
+struct Ap {
+    path: OwnedObjectPath,
+    device: OwnedObjectPath,
+    network: WifiNetwork,
+    security: u32,
+}
+impl Backend {
+    async fn devices(&self) -> zbus::Result<Vec<OwnedObjectPath>> {
+        proxy(&self.connection, ROOT, NM)
+            .await?
+            .call("GetDevices", &())
+            .await
+    }
+    async fn profiles(&self) -> zbus::Result<Vec<(String, OwnedObjectPath)>> {
+        let settings = proxy(
+            &self.connection,
+            "/org/freedesktop/NetworkManager/Settings",
+            "org.freedesktop.NetworkManager.Settings",
+        )
+        .await?;
+        let paths: Vec<OwnedObjectPath> = settings.call("ListConnections", &()).await?;
+        let mut profiles = Vec::new();
+        for path in paths {
+            let p = proxy(
+                &self.connection,
+                path.as_str(),
+                "org.freedesktop.NetworkManager.Settings.Connection",
+            )
+            .await?;
+            let Ok(config) = p.call::<_, _, Settings>("GetSettings", &()).await else {
+                continue;
+            };
+            if let Some(ssid) = config
+                .get("802-11-wireless")
+                .and_then(|w| w.get("ssid"))
+                .and_then(bytes)
+            {
+                profiles.push((String::from_utf8_lossy(&ssid).into_owned(), path));
+            }
+        }
+        Ok(profiles)
+    }
+    async fn access_points(&self) -> zbus::Result<Vec<Ap>> {
+        let mut aps = Vec::new();
+        for device in self.devices().await? {
+            let d = proxy(
+                &self.connection,
+                device.as_str(),
+                "org.freedesktop.NetworkManager.Device",
+            )
+            .await?;
+            if d.get_property::<u32>("DeviceType").await? != 2 {
+                continue;
+            }
+            let w = proxy(
+                &self.connection,
+                device.as_str(),
+                "org.freedesktop.NetworkManager.Device.Wireless",
+            )
+            .await?;
+            let paths: Vec<OwnedObjectPath> = w.call("GetAllAccessPoints", &()).await?;
+            let active: OwnedObjectPath = w.get_property("ActiveAccessPoint").await?;
+            let connected = d.get_property::<u32>("State").await? == 100;
+            for path in paths {
+                let p = proxy(
+                    &self.connection,
+                    path.as_str(),
+                    "org.freedesktop.NetworkManager.AccessPoint",
+                )
+                .await?;
+                let ssid: Vec<u8> = p.get_property("Ssid").await?;
+                if ssid.is_empty() || ssid.len() > 32 {
+                    continue;
+                }
+                let ssid = String::from_utf8_lossy(&ssid).into_owned();
+                if ssid.chars().any(char::is_control) {
+                    continue;
+                }
+                let signal = p.get_property::<u8>("Strength").await?.min(100);
+                let flags = p.get_property::<u32>("Flags").await?;
+                let security = p.get_property::<u32>("RsnFlags").await?
+                    | p.get_property::<u32>("WpaFlags").await?;
+                aps.push(Ap {
+                    network: WifiNetwork {
+                        ssid,
+                        signal_strength: signal,
+                        secured: flags & 1 != 0 || security != 0,
+                        connected: connected && active == path,
+                    },
+                    device: device.clone(),
+                    path,
+                    security,
+                });
+            }
+        }
+        aps.sort_by(|a, b| b.network.signal_strength.cmp(&a.network.signal_strength));
+        Ok(aps)
+    }
+    async fn ip(&self, device: &Proxy<'_>) -> Option<String> {
+        let path: OwnedObjectPath = device.get_property("Ip4Config").await.ok()?;
+        if path.as_str() == "/" {
+            return None;
+        }
+        let p = proxy(
+            &self.connection,
+            path.as_str(),
+            "org.freedesktop.NetworkManager.IP4Config",
+        )
+        .await
+        .ok()?;
+        let addresses: Vec<HashMap<String, OwnedValue>> =
+            p.get_property("AddressData").await.ok()?;
+        addresses.first()?.get("address").and_then(text)
+    }
+    pub async fn read(&self) -> zbus::Result<Snapshot> {
+        let root = proxy(&self.connection, ROOT, NM).await?;
+        let mut snapshot = Snapshot {
+            available: true,
+            ..Default::default()
+        };
+        snapshot.status.wifi_enabled = root.get_property("WirelessEnabled").await?;
+        for device in self.devices().await? {
+            let p = proxy(
+                &self.connection,
+                device.as_str(),
+                "org.freedesktop.NetworkManager.Device",
+            )
+            .await?;
+            let kind = p.get_property::<u32>("DeviceType").await?;
+            snapshot.adapter |= kind == 2;
+            if p.get_property::<u32>("State").await? != 100 {
+                continue;
+            }
+            if kind == 1 {
+                snapshot.status.wired_connected = true;
+                snapshot.status.wired_ip = self.ip(&p).await;
+                snapshot.status.wired_interface = p.get_property("Interface").await.ok();
+                let wired = proxy(
+                    &self.connection,
+                    device.as_str(),
+                    "org.freedesktop.NetworkManager.Device.Wired",
+                )
+                .await?;
+                snapshot.status.wired_speed = wired.get_property("Speed").await.ok();
+            } else if kind == 2 {
+                snapshot.status.ip_address = self.ip(&p).await;
+            }
+        }
+        if !snapshot.adapter {
+            snapshot.status.wifi_enabled = false;
+        }
+        for ap in self.access_points().await? {
+            if ap.network.connected {
+                snapshot.status.connected_ssid = Some(ap.network.ssid.clone());
+            }
+            // KEY_MGMT_802_1X of NetworkManager's RSN and WPA flags
+            if ap.security & 0x200 != 0 && !snapshot.enterprise.contains(&ap.network.ssid) {
+                snapshot.enterprise.push(ap.network.ssid.clone());
+            }
+            if let Some(old) = snapshot
+                .networks
+                .iter_mut()
+                .find(|n| n.ssid == ap.network.ssid && n.secured == ap.network.secured)
+            {
+                old.connected |= ap.network.connected;
+            } else {
+                snapshot.networks.push(ap.network);
+            }
+        }
+        snapshot.saved = self
+            .profiles()
+            .await?
+            .into_iter()
+            .map(|(ssid, _)| ssid)
+            .collect();
+        snapshot.saved.sort();
+        snapshot.saved.dedup();
+        Ok(snapshot)
+    }
+    async fn disconnect_devices(&self) -> zbus::Result<()> {
+        for device in self.devices().await? {
+            let d = proxy(
+                &self.connection,
+                device.as_str(),
+                "org.freedesktop.NetworkManager.Device",
+            )
+            .await?;
+            if d.get_property::<u32>("DeviceType").await? == 2
+                && d.get_property::<u32>("State").await? != 30
+            {
+                d.call::<_, _, ()>("Disconnect", &()).await?;
+            }
+        }
+        Ok(())
+    }
+    pub async fn action(&self, action: Action) -> zbus::Result<()> {
+        let root = proxy(&self.connection, ROOT, NM).await?;
+        match action {
+            #[cfg(test)]
+            Action::Crash => panic!("BL2133: the worker was killed"),
+            Action::Refresh => {
+                for device in self.devices().await? {
+                    let d = proxy(
+                        &self.connection,
+                        device.as_str(),
+                        "org.freedesktop.NetworkManager.Device",
+                    )
+                    .await?;
+                    if d.get_property::<u32>("DeviceType").await? == 2 {
+                        let w = proxy(
+                            &self.connection,
+                            device.as_str(),
+                            "org.freedesktop.NetworkManager.Device.Wireless",
+                        )
+                        .await?;
+                        // A denied scan must not hide already cached access points.
+                        let _: zbus::Result<()> = w
+                            .call("RequestScan", &(HashMap::<String, OwnedValue>::new(),))
+                            .await;
+                    }
+                }
+            }
+            Action::Radio(on) => root.set_property("WirelessEnabled", on).await?,
+            Action::Disconnect => self.disconnect_devices().await?,
+            Action::Forget(ssid) => {
+                if self.read().await?.status.connected_ssid.as_ref() == Some(&ssid) {
+                    self.disconnect_devices().await?;
+                }
+                for (name, path) in self.profiles().await? {
+                    if name == ssid {
+                        proxy(
+                            &self.connection,
+                            path.as_str(),
+                            "org.freedesktop.NetworkManager.Settings.Connection",
+                        )
+                        .await?
+                        .call::<_, _, ()>("Delete", &())
+                        .await?;
+                    }
+                }
+            }
+            Action::Connect(ssid, password) => {
+                let ap = self
+                    .access_points()
+                    .await?
+                    .into_iter()
+                    .find(|a| a.network.ssid == ssid)
+                    .ok_or_else(|| zbus::Error::Failure("Network no longer available".into()))?;
+                if let Some((_, profile)) = self
+                    .profiles()
+                    .await?
+                    .into_iter()
+                    .find(|(name, _)| *name == ssid)
+                {
+                    if !password.is_empty() {
+                        if ap.security & (0x100 | 0x400) == 0 {
+                            return Err(zbus::Error::Failure("Unsupported authentication".into()));
+                        }
+                        let p = proxy(
+                            &self.connection,
+                            profile.as_str(),
+                            "org.freedesktop.NetworkManager.Settings.Connection",
+                        )
+                        .await?;
+                        let mut settings: Settings = p.call("GetSettings", &()).await?;
+                        let security = settings
+                            .entry("802-11-wireless-security".into())
+                            .or_default();
+                        security.insert(
+                            "key-mgmt".into(),
+                            value(Value::from(if ap.security & 0x100 != 0 {
+                                "wpa-psk"
+                            } else {
+                                "sae"
+                            })),
+                        );
+                        security.insert("psk".into(), value(Value::from(password.as_str())));
+                        security.insert("psk-flags".into(), OwnedValue::from(0u32));
+                        p.call::<_, _, ()>("Update", &(settings,)).await?;
+                    }
+                    let _: OwnedObjectPath = root
+                        .call("ActivateConnection", &(profile, ap.device, ap.path))
+                        .await?;
+                } else {
+                    let mut settings = Settings::new();
+                    let uuid = std::fs::read_to_string("/proc/sys/kernel/random/uuid")
+                        .map_err(|_| zbus::Error::Failure("Cannot create connection ID".into()))?;
+                    settings.insert(
+                        "connection".into(),
+                        HashMap::from([
+                            ("id".into(), value(Value::from(ssid.as_str()))),
+                            ("uuid".into(), value(Value::from(uuid.trim()))),
+                            ("type".into(), value(Value::from("802-11-wireless"))),
+                        ]),
+                    );
+                    settings.insert(
+                        "802-11-wireless".into(),
+                        HashMap::from([
+                            ("ssid".into(), value(Value::from(ssid.as_bytes().to_vec()))),
+                            ("mode".into(), value(Value::from("infrastructure"))),
+                        ]),
+                    );
+                    for group in ["ipv4", "ipv6"] {
+                        settings.insert(
+                            group.into(),
+                            HashMap::from([("method".into(), value(Value::from("auto")))]),
+                        );
+                    }
+                    if ap.network.secured {
+                        if password.is_empty() || ap.security & (0x100 | 0x400) == 0 {
+                            return Err(zbus::Error::Failure(
+                                "Password or enterprise authentication required".into(),
+                            ));
+                        }
+                        settings.insert(
+                            "802-11-wireless-security".into(),
+                            HashMap::from([
+                                (
+                                    "key-mgmt".into(),
+                                    value(Value::from(if ap.security & 0x100 != 0 {
+                                        "wpa-psk"
+                                    } else {
+                                        "sae"
+                                    })),
+                                ),
+                                ("psk".into(), value(Value::from(password.as_str()))),
+                            ]),
+                        );
+                    }
+                    let _: (OwnedObjectPath, OwnedObjectPath) = root
+                        .call("AddAndActivateConnection", &(settings, ap.device, ap.path))
+                        .await?;
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod bl597_async_tests {
+    use super::*;
+    #[test]
+    fn bl597_stale_poll_cannot_clear_a_new_action_pending_state() {
+        let (tx, requests) = mpsc::channel();
+        let (updates, rx) = mpsc::channel();
+        MODEL.with(|m| {
+            *m.borrow_mut() = Model {
+                worker: Some(Worker { tx, rx }),
+                ..Default::default()
+            }
+        });
+        request(Action::Radio(false)).unwrap();
+        let (id, _) = requests.recv().unwrap();
+        updates.send((id - 1, Snapshot::default())).unwrap();
+        poll(false);
+        assert!(
+            MODEL.with(|m| m.borrow().snapshot.pending),
+            "old poll cannot re-enable controls during an action"
+        );
+        updates.send((id, Snapshot::default())).unwrap();
+        poll(false);
+        assert!(!MODEL.with(|m| m.borrow().snapshot.pending));
+        use_bus(None);
+    }
+}
+
+/// BL1735: what the wired editor asks of NetworkManager.
+pub enum WiredOp {
+    Read,
+    Write(super::wired::Ipv4),
+}
+
+/// Run one wired-IPv4 operation against NetworkManager and wait for it (a short, bounded call: the pane edits one field at a
+/// time and shows the owner's answer at once).
+pub fn wired_blocking(op: WiredOp) -> Result<Option<super::wired::Ipv4>, String> {
+    #[cfg(test)]
+    let address = MODEL.with(|m| m.borrow().address.clone());
+    #[cfg(not(test))]
+    let address: Option<String> = None;
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| e.to_string())?;
+    runtime.block_on(async {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            let connection = if let Some(address) = &address {
+                zbus::connection::Builder::address(address.as_str())?.build().await?
+            } else {
+                Connection::system().await?
+            };
+            let b = Backend { connection };
+            match op {
+                WiredOp::Read => b.wired_ipv4().await,
+                WiredOp::Write(cfg) => b.set_wired_ipv4(&cfg).await.map(|_| None),
+            }
+        })
+        .await
+        .map_err(|_| "NetworkManager did not answer in time.".to_string())?
+        .map_err(|e| match e {
+            zbus::Error::MethodError(_, Some(msg), _) => format!("NetworkManager refused the change: {msg}"),
+            zbus::Error::MethodError(name, None, _) => format!("NetworkManager refused the change ({name})."),
+            other => format!("NetworkManager could not be reached: {other}"),
+        })
+    })
+}
+
+impl Backend {
+    /// The wired connection's profile: its path and settings.
+    async fn wired_profile(&self) -> zbus::Result<Option<(OwnedObjectPath, Settings)>> {
+        let settings = proxy(&self.connection, "/org/freedesktop/NetworkManager/Settings", "org.freedesktop.NetworkManager.Settings").await?;
+        let paths: Vec<OwnedObjectPath> = settings.call("ListConnections", &()).await?;
+        for path in paths {
+            let p = proxy(&self.connection, path.as_str(), "org.freedesktop.NetworkManager.Settings.Connection").await?;
+            let Ok(config) = p.call::<_, _, Settings>("GetSettings", &()).await else { continue };
+            let kind = config.get("connection").and_then(|c| c.get("type")).and_then(text);
+            if kind.as_deref() == Some("802-3-ethernet") {
+                return Ok(Some((path, config)));
+            }
+        }
+        Ok(None)
+    }
+
+    async fn wired_ipv4(&self) -> zbus::Result<Option<super::wired::Ipv4>> {
+        let Some((_, config)) = self.wired_profile().await? else { return Ok(None) };
+        let ip = config.get("ipv4");
+        let method = ip.and_then(|g| g.get("method")).and_then(text).unwrap_or_else(|| "auto".into());
+        let mut cfg = super::wired::Ipv4 { manual: method == "manual", ..Default::default() };
+        if let Some(g) = ip {
+            if let Some(list) = g.get("address-data").and_then(|v| Vec::<HashMap<String, OwnedValue>>::try_from(v.try_clone().ok()?).ok()) {
+                if let Some(first) = list.first() {
+                    cfg.address = first.get("address").and_then(text).unwrap_or_default();
+                    cfg.prefix = first.get("prefix").and_then(|v| u32::try_from(v.try_clone().ok()?).ok()).map(|p| p.to_string()).unwrap_or_default();
+                }
+            }
+            cfg.gateway = g.get("gateway").and_then(text).unwrap_or_default();
+            if let Some(dns) = g.get("dns-data").and_then(|v| Vec::<String>::try_from(v.try_clone().ok()?).ok()) {
+                cfg.dns = dns.join(", ");
+            }
+        }
+        Ok(Some(cfg))
+    }
+
+    async fn set_wired_ipv4(&self, cfg: &super::wired::Ipv4) -> zbus::Result<()> {
+        let Some((path, mut config)) = self.wired_profile().await? else {
+            return Err(zbus::Error::Failure("No wired connection profile".into()));
+        };
+        let mut ip: HashMap<String, OwnedValue> = HashMap::new();
+        if cfg.manual {
+            let prefix: u32 = cfg.prefix.trim().parse().map_err(|_| zbus::Error::Failure("Invalid prefix".into()))?;
+            ip.insert("method".into(), value(Value::from("manual")));
+            let entry: HashMap<String, Value<'_>> = HashMap::from([
+                ("address".to_string(), Value::from(cfg.address.trim().to_string())),
+                ("prefix".to_string(), Value::from(prefix)),
+            ]);
+            ip.insert("address-data".into(), value(Value::from(vec![entry])));
+            if !cfg.gateway.trim().is_empty() {
+                ip.insert("gateway".into(), value(Value::from(cfg.gateway.trim().to_string())));
+            }
+        } else {
+            ip.insert("method".into(), value(Value::from("auto")));
+        }
+        let dns: Vec<String> = cfg.dns.split(',').map(|d| d.trim().to_string()).filter(|d| !d.is_empty()).collect();
+        if !dns.is_empty() {
+            ip.insert("dns-data".into(), value(Value::from(dns)));
+        }
+        config.insert("ipv4".into(), ip);
+        proxy(&self.connection, path.as_str(), "org.freedesktop.NetworkManager.Settings.Connection")
+            .await?
+            .call::<_, _, ()>("Update", &(config,))
+            .await
+    }
+}

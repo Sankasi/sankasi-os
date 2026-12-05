@@ -1,0 +1,12 @@
+[Unit]
+Description=Portal service (Sankasi implementation)
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+Type=dbus
+BusName=org.freedesktop.impl.portal.desktop.sankasi
+Environment=RUST_LOG=info,zbus=warn,tracing=warn
+ExecStart=/usr/bin/xdg-desktop-portal-sankasi
+Restart=on-failure
+RestartSec=2

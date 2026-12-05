@@ -1,0 +1,22 @@
+[Desktop Entry]
+Type=Application
+Name=Settings
+Comment=Sankasi OS system settings
+Exec=/usr/bin/sankasi-settings %U
+MimeType=x-scheme-handler/sankasi-settings;x-scheme-handler/settings;
+Icon=sankasi-settings
+Terminal=false
+Categories=Settings;DesktopSettings;
+StartupWMClass=sankasi-settings
+StartupNotify=true
+Keywords=settings;display;network;wifi;sound;power;users;wallpaper;keyboard;appearance;about;
+Actions=display;sound;
+
+X-Sankasi-Shortcuts=Ctrl+F=Search;Ctrl+,=Open panel;Ctrl+Tab=Next pane
+[Desktop Action display]
+Name=Display
+Exec=/usr/bin/sankasi-settings --pane display
+
+[Desktop Action sound]
+Name=Sound
+Exec=/usr/bin/sankasi-settings --pane sound

@@ -1,0 +1,23 @@
+.TH SANKASI-UPDATE-CHECKER 1 "November 2026" "Sankasi OS" "User Commands"
+.SH NAME
+sankasi-update-checker \- daily package update checker for Sankasi OS
+.SH SYNOPSIS
+.B sankasi-update-checker
+.RB [ --force " | " --refresh-cache ]
+.SH DESCRIPTION
+.B sankasi-update-checker
+queries PackageKit for available package updates and displays a desktop
+notification when updates are found. It is intended to run as a systemd
+user service on login.
+.SH OPTIONS
+.TP
+.B --force
+Check immediately, regardless of the configured notification schedule.
+.TP
+.B --refresh-cache
+Refresh PackageKit metadata and publish the Store badge count at most once per
+hour. A separate systemd user timer invokes this mode. Failed transactions
+preserve the previous badge. This mode does not send a notification or advance
+the daily or weekly notification check timestamp.
+.SH SEE ALSO
+.BR sankasi-compositor (1)

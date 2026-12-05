@@ -1,0 +1,12 @@
+[Desktop Entry]
+Name=Sankasi Installer
+Comment=Install Sankasi OS to disk
+Exec=/usr/bin/sankasi-installer
+Icon=sankasi-installer
+Terminal=false
+Type=Application
+Categories=System;
+StartupWMClass=sankasi-installer
+StartupNotify=true
+NoDisplay=true
+X-Sankasi-Autostart=live-session

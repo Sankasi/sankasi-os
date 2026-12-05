@@ -1,0 +1,9 @@
+// Sankasi OS (BL4353): the login screen (user _greetd) shuts down and restarts the machine through logind with no password. The greeter's Shut Down and
+// Restart ask logind as _greetd, non-interactively; without this rule polkit answers "challenge" (measured: CanPowerOff = challenge) and the buttons
+// did nothing on the installed system. Only _greetd, only these actions.
+polkit.addRule(function(action, subject) {
+    if (subject.user == "_greetd" &&
+        /^org\.freedesktop\.login1\.(power-off|reboot|halt|suspend|hibernate)(-multiple-sessions|-ignore-inhibit)?$/.test(action.id)) {
+        return polkit.Result.YES;
+    }
+});

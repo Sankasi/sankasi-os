@@ -1,0 +1,11 @@
+[package]
+name = "sankasi-memory-pressure"
+version = "0.1.0"
+edition = "2021"
+description = "BL3289: memory pressure signals at 70 and 90 percent of system RAM; the compositor sends them, apps register a handler and report the bytes they released."
+license = "Apache-2.0"
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]

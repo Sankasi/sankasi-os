@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<protocol name="sankasi_composition_v1">
+  <copyright>
+    Copyright 2026 the Sankasi OS authors. docs/design/fluid.md 7.4 (hybrid composition): a window whose content is static may hand its whole scene to
+    the compositor and stop drawing. The compositor keeps compositing the last buffer the client committed: for a move, a resize
+    animation or a workspace transition it needs no further commit, and it no longer sends the window frame callbacks.
+  </copyright>
+
+  <interface name="sankasi_composition_manager_v1" version="1">
+    <description summary="declare who composites a window's scene">
+      A global of the Sankasi compositor, offered to every client: the declaration is about the client's own window.
+    </description>
+    <request name="destroy" type="destructor"/>
+    <request name="get_composition">
+      <arg name="id" type="new_id" interface="sankasi_composition_v1"/>
+      <arg name="surface" type="object" interface="wl_surface"/>
+    </request>
+  </interface>
+
+  <interface name="sankasi_composition_v1" version="1">
+    <description summary="who composites one window's scene">
+      Default is client: the client draws as it likes and answers frame callbacks. With server the client says its window is
+      static: it has committed its final buffer and will not draw until it sets client again. The compositor then composites
+      that last buffer for everything the window goes through and sends it no frame callbacks (a stopped or suspended client
+      costs nothing). A commit made while the mode is server is still shown, and does not change the mode.
+    </description>
+    <enum name="mode">
+      <entry name="client" value="0" summary="the client draws and the server composites the window as a whole (the default)"/>
+      <entry name="server" value="1" summary="the window is static: the server composites its last scene and the client stops drawing"/>
+    </enum>
+    <request name="destroy" type="destructor">
+      <description summary="stop declaring">The window returns to client composition.</description>
+    </request>
+    <request name="set_mode">
+      <arg name="mode" type="uint" enum="mode"/>
+    </request>
+  </interface>
+</protocol>

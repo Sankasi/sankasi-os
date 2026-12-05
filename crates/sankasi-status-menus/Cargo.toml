@@ -1,0 +1,15 @@
+[package]
+name = "sankasi-status-menus"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "Sankasi OS status menu popups: Wi-Fi, Volume, Power, Notifications"
+
+[dependencies]
+sankasi-toolkit = { path = "../sankasi-toolkit" }
+sankasi-ui = { path = "../sankasi-ui" }
+log = "0.4"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+
+[dev-dependencies]
+png = "0.17"

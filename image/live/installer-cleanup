@@ -1,0 +1,11 @@
+#!/bin/sh
+# Sankasi OS live image (BL4353): run when the live system stops (poweroff, reboot), before the file systems are unmounted. A failed or interrupted install leaves
+# /mnt/sankasi and its bind mounts (and the LUKS container) in place; a busy one must never hold the shutdown. Flush, detach lazily, close the container.
+PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+sync
+if grep -q ' /mnt/sankasi' /proc/self/mounts 2>/dev/null; then
+    umount -R /mnt/sankasi 2>/dev/null || umount -R -l /mnt/sankasi 2>/dev/null || true
+fi
+[ -e /dev/mapper/sankasi-root ] && { cryptsetup close sankasi-root 2>/dev/null || cryptsetup close --deferred sankasi-root 2>/dev/null || true; }
+sync
+exit 0

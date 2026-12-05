@@ -1,0 +1,17 @@
+[package]
+name = "sankasi-help"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "Sankasi OS offline help app with categorised topics (BL2696)"
+
+[dependencies]
+sankasi-toolkit = { path = "../../crates/sankasi-toolkit" }
+sankasi-ui = { path = "../../crates/sankasi-ui" }
+log = "0.4"
+env_logger = "0.11"
+libc = "0.2"
+
+[[bin]]
+name = "sankasi-help"
+path = "src/main.rs"

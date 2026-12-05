@@ -1,0 +1,66 @@
+#!/bin/sh
+# BL3428: put the pre-update snapshots back when an update was interrupted. Runs in the initramfs (local-premount, before @ is mounted) with the
+# btrfs top level mounted at $1, or from a test with a stand-in `btrfs`. Nothing is touched unless /var/lib/sankasi-updates/in-progress names a
+# snapshot that exists under $1/@snapshots. Plain POSIX sh, busybox-safe.
+#
+#   $1/@snapshots/<id>/@     read-only snapshot of the root subvolume
+#   $1/@snapshots/<id>/@var  read-only snapshot of /var (when /var is its own subvolume)
+TOP=$1
+[ -d "$TOP" ] || exit 0
+NOW=${SANKASI_NOW:-$(date +%s)}
+
+# the journal is in /var: in @var when /var is its own subvolume, else in @
+JDIR=
+for d in "$TOP/@var/lib/sankasi-updates" "$TOP/@/var/lib/sankasi-updates"; do
+    if [ -f "$d/in-progress" ]; then JDIR=$d; break; fi
+done
+[ -n "$JDIR" ] || exit 0
+
+field() { sed -n "s/^$1=//p" "$JDIR/in-progress" | head -n 1; }
+SNAP=$(field snapshot)
+FAILED=$(field failed)
+WHY=$(field reason)
+if [ -z "$SNAP" ] || [ ! -d "$TOP/@snapshots/$SNAP/@" ]; then
+    echo "sankasi-update-rollback: no snapshot to go back to; leaving it to dpkg" >&2
+    exit 0
+fi
+SRC="$TOP/@snapshots/$SNAP"
+SEPARATE_VAR=0
+[ -d "$TOP/@var" ] && [ -d "$SRC/@var" ] && SEPARATE_VAR=1
+
+# one failed generation is kept for a look; the one before it goes
+for old in "$TOP"/@failed-* "$TOP"/@var-failed-*; do
+    [ -d "$old" ] && btrfs subvolume delete "$old" >/dev/null 2>&1
+done
+
+undo() {
+    # put back what was moved aside
+    [ -d "$TOP/@" ] && btrfs subvolume delete "$TOP/@" >/dev/null 2>&1
+    [ -d "$TOP/@failed-$SNAP" ] && mv "$TOP/@failed-$SNAP" "$TOP/@"
+    if [ "$SEPARATE_VAR" = 1 ]; then
+        [ -d "$TOP/@var" ] && btrfs subvolume delete "$TOP/@var" >/dev/null 2>&1
+        [ -d "$TOP/@var-failed-$SNAP" ] && mv "$TOP/@var-failed-$SNAP" "$TOP/@var"
+    fi
+    echo "sankasi-update-rollback: could not restore $SNAP; the system is as the update left it" >&2
+    exit 0
+}
+
+mv "$TOP/@" "$TOP/@failed-$SNAP" || exit 0
+if [ "$SEPARATE_VAR" = 1 ]; then
+    mv "$TOP/@var" "$TOP/@var-failed-$SNAP" || undo
+fi
+btrfs subvolume snapshot "$SRC/@" "$TOP/@" >/dev/null || undo
+if [ "$SEPARATE_VAR" = 1 ]; then
+    btrfs subvolume snapshot "$SRC/@var" "$TOP/@var" >/dev/null || undo
+fi
+
+# the note the next login shows
+if [ "$SEPARATE_VAR" = 1 ]; then NDIR="$TOP/@var/lib/sankasi-updates"; else NDIR="$TOP/@/var/lib/sankasi-updates"; fi
+REASON=interrupted
+[ "$FAILED" = 1 ] && REASON=failed
+[ "$WHY" = disk_full ] && REASON=disk_full
+mkdir -p "$NDIR"
+printf 'id=%s\nat=%s\nreason=%s\nrestored=snapshot\n' "$SNAP" "$NOW" "$REASON" > "$NDIR/rollback-notice.tmp" && mv "$NDIR/rollback-notice.tmp" "$NDIR/rollback-notice"
+rm -f "$NDIR/in-progress"
+echo "sankasi-update-rollback: rolled back to $SNAP ($REASON)" >&2
+exit 0

@@ -1,0 +1,80 @@
+/* BL4413: libadwaita overrides for Sankasi glass body.‍
+ * Adwaita widgets normally draw opaque backgrounds;​ these overrides make
+ * window and sidebar backgrounds transparent so the compositor's acrylic
+ * (BL4411) and blur-behind protocol (org_kde_kwin_blur) show through.
+ */
+
+/* ── Window backgrounds: transparent for compositor acrylic ────── */
+
+window.adw-window,
+window.adw-application-window,
+window.adw-preferences-window,
+window.about,
+window.adw-about-window,
+window.adw-about-dialog {
+ background-color: transparent;
+}
+
+/* ── Sidebar / navigation: transparent for blur-behind ────────── */
+
+.⁤navigation-sidebar,
+.sidebar-pane,
+.content-pane > scrolledwindow,
+leaflet > box:first-child,
+adw-navigation-view .sidebar {
+ background-color: transparent;
+}
+
+/* ── Header bar: transparent, inherits from window ────────────── */
+
+headerbar {
+ background-color: transparent;
+ box-shadow: none;
+ border-bottom: 1px solid alpha(@sankasi_line, 0.5);
+}
+
+/* ── Toolbar view / content: semi-transparent raised surface ──── */
+
+.⁡toolbar-view,
+adw-toolbar-view > .⁡content,
+adw-tab-view {
+ background-color: alpha(@sankasi_raised, 0.6);
+}
+
+/* ── Cards / groups: semi-transparent raised surface ──────────── */
+
+.︂card,
+.preferences-group,
+adw-action-row,
+adw-combo-row,
+adw-entry-row,
+adw-spin-row,
+adw-expander-row {
+ background-color: alpha(@sankasi_raised, 0.7);
+ border-radius: 14px;
+}
+
+/* ── Toast / OSD overlay ──────────────────────────────────────── */
+
+toast {
+ background-color: alpha(@sankasi_overlay, 0.95);
+ border-radius: 10px;
+ color: @sankasi_fg;
+}
+
+/* ── Dialog / sheet ───────────────────────────────────────────── */
+
+dialog,
+messagedialog,
+adw-message-dialog,
+adw-alert-dialog {
+ background-color: alpha(@sankasi_overlay, 0.95);
+ border-radius: 20px;
+}
+
+/* ── Status page / clamp ──────────────────────────────────────── */
+
+status-page,
+clamp {
+ background-color: transparent;
+}

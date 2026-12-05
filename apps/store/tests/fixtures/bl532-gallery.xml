@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<components><component type="desktop-application">
+  <id>org.example.Gallery</id><name>Gallery fixture</name>
+  <summary>Screenshot gallery test</summary><pkgname>gallery-fixture</pkgname>
+  <screenshots>
+    <screenshot><video type="source">https://example.test/demo.webm</video></screenshot>
+    <screenshot type="default">
+      <caption xml:lang="fr">Fenêtre 1</caption>
+      <caption>Window 1</caption>
+      <image type="thumbnail" width="160" height="90">https://example.test/thumb-1.png</image>
+      <image type="source" width="640" height="360">https://example.test/source-1.png</image>
+    </screenshot>
+    <screenshot type="normal">
+      <caption xml:lang="fr">Fenêtre 2</caption>
+      <caption>Window 2</caption>
+      <image type="thumbnail" width="160" height="90">https://example.test/thumb-2.png</image>
+      <image type="source" width="640" height="360">https://example.test/source-2.png</image>
+    </screenshot>
+    <screenshot type="normal">
+      <caption xml:lang="fr">Fenêtre 3</caption>
+      <caption>Window 3</caption>
+      <image type="thumbnail" width="160" height="90">https://example.test/thumb-3.png</image>
+      <image type="source" width="640" height="360">https://example.test/source-3.png</image>
+    </screenshot>
+    <screenshot type="normal">
+      <caption xml:lang="fr">Fenêtre 4</caption>
+      <caption>Window 4</caption>
+      <image type="thumbnail" width="160" height="90">https://example.test/thumb-4.png</image>
+      <image type="source" width="640" height="360">https://example.test/source-4.png</image>
+    </screenshot>
+    <screenshot type="normal">
+      <caption xml:lang="fr">Fenêtre 5</caption>
+      <caption>Window 5</caption>
+      <image type="thumbnail" width="160" height="90">https://example.test/thumb-5.png</image>
+      <image type="source" width="640" height="360">https://example.test/source-5.png</image>
+    </screenshot>
+    <screenshot type="normal">
+      <caption xml:lang="fr">Fenêtre 6</caption>
+      <caption>Window 6</caption>
+      <image type="thumbnail" width="160" height="90">https://example.test/thumb-6.png</image>
+      <image type="source" width="640" height="360">https://example.test/source-6.png</image>
+    </screenshot>
+    <screenshot type="normal">
+      <caption xml:lang="fr">Fenêtre 7</caption>
+      <caption>Window 7</caption>
+      <image type="thumbnail" width="160" height="90">https://example.test/thumb-7.png</image>
+      <image type="source" width="640" height="360">https://example.test/source-7.png</image>
+    </screenshot>
+  </screenshots>
+</component></components>

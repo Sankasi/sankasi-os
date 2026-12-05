@@ -1,0 +1,1355 @@
+{
+"crossings": [
+{
+"channel": "clipboard",
+"label": "public",
+"target": "sandboxed",
+"own": false,
+"attended": false,
+"allowed": false
+},
+{
+"channel": "clipboard",
+"label": "public",
+"target": "sandboxed",
+"own": false,
+"attended": true,
+"allowed": true
+},
+{
+"channel": "clipboard",
+"label": "public",
+"target": "sandboxed",
+"own": true,
+"attended": false,
+"allowed": true
+},
+{
+"channel": "clipboard",
+"label": "public",
+"target": "sandboxed",
+"own": true,
+"attended": true,
+"allowed": true
+},
+{
+"channel": "clipboard",
+"label": "public",
+"target": "host",
+"own": false,
+"attended": false,
+"allowed": false
+},
+{
+"channel": "clipboard",
+"label": "public",
+"target": "host",
+"own": false,
+"attended": true,
+"allowed": true
+},
+{
+"channel": "clipboard",
+"label": "public",
+"target": "host",
+"own": true,
+"attended": false,
+"allowed": true
+},
+{
+"channel": "clipboard",
+"label": "public",
+"target": "host",
+"own": true,
+"attended": true,
+"allowed": true
+},
+{
+"channel": "clipboard",
+"label": "public",
+"target": "platform",
+"own": false,
+"attended": false,
+"allowed": false
+},
+{
+"channel": "clipboard",
+"label": "public",
+"target": "platform",
+"own": false,
+"attended": true,
+"allowed": true
+},
+{
+"channel": "clipboard",
+"label": "public",
+"target": "platform",
+"own": true,
+"attended": false,
+"allowed": true
+},
+{
+"channel": "clipboard",
+"label": "public",
+"target": "platform",
+"own": true,
+"attended": true,
+"allowed": true
+},
+{
+"channel": "clipboard",
+"label": "classified",
+"target": "sandboxed",
+"own": false,
+"attended": false,
+"allowed": false
+},
+{
+"channel": "clipboard",
+"label": "classified",
+"target": "sandboxed",
+"own": false,
+"attended": true,
+"allowed": false
+},
+{
+"channel": "clipboard",
+"label": "classified",
+"target": "sandboxed",
+"own": true,
+"attended": false,
+"allowed": true
+},
+{
+"channel": "clipboard",
+"label": "classified",
+"target": "sandboxed",
+"own": true,
+"attended": true,
+"allowed": true
+},
+{
+"channel": "clipboard",
+"label": "classified",
+"target": "host",
+"own": false,
+"attended": false,
+"allowed": false
+},
+{
+"channel": "clipboard",
+"label": "classified",
+"target": "host",
+"own": false,
+"attended": true,
+"allowed": true
+},
+{
+"channel": "clipboard",
+"label": "classified",
+"target": "host",
+"own": true,
+"attended": false,
+"allowed": true
+},
+{
+"channel": "clipboard",
+"label": "classified",
+"target": "host",
+"own": true,
+"attended": true,
+"allowed": true
+},
+{
+"channel": "clipboard",
+"label": "classified",
+"target": "platform",
+"own": false,
+"attended": false,
+"allowed": false
+},
+{
+"channel": "clipboard",
+"label": "classified",
+"target": "platform",
+"own": false,
+"attended": true,
+"allowed": true
+},
+{
+"channel": "clipboard",
+"label": "classified",
+"target": "platform",
+"own": true,
+"attended": false,
+"allowed": true
+},
+{
+"channel": "clipboard",
+"label": "classified",
+"target": "platform",
+"own": true,
+"attended": true,
+"allowed": true
+},
+{
+"channel": "clipboard",
+"label": "secret",
+"target": "sandboxed",
+"own": false,
+"attended": false,
+"allowed": false
+},
+{
+"channel": "clipboard",
+"label": "secret",
+"target": "sandboxed",
+"own": false,
+"attended": true,
+"allowed": false
+},
+{
+"channel": "clipboard",
+"label": "secret",
+"target": "sandboxed",
+"own": true,
+"attended": false,
+"allowed": true
+},
+{
+"channel": "clipboard",
+"label": "secret",
+"target": "sandboxed",
+"own": true,
+"attended": true,
+"allowed": true
+},
+{
+"channel": "clipboard",
+"label": "secret",
+"target": "host",
+"own": false,
+"attended": false,
+"allowed": false
+},
+{
+"channel": "clipboard",
+"label": "secret",
+"target": "host",
+"own": false,
+"attended": true,
+"allowed": true
+},
+{
+"channel": "clipboard",
+"label": "secret",
+"target": "host",
+"own": true,
+"attended": false,
+"allowed": true
+},
+{
+"channel": "clipboard",
+"label": "secret",
+"target": "host",
+"own": true,
+"attended": true,
+"allowed": true
+},
+{
+"channel": "clipboard",
+"label": "secret",
+"target": "platform",
+"own": false,
+"attended": false,
+"allowed": false
+},
+{
+"channel": "clipboard",
+"label": "secret",
+"target": "platform",
+"own": false,
+"attended": true,
+"allowed": true
+},
+{
+"channel": "clipboard",
+"label": "secret",
+"target": "platform",
+"own": true,
+"attended": false,
+"allowed": true
+},
+{
+"channel": "clipboard",
+"label": "secret",
+"target": "platform",
+"own": true,
+"attended": true,
+"allowed": true
+},
+{
+"channel": "primary",
+"label": "public",
+"target": "sandboxed",
+"own": false,
+"attended": false,
+"allowed": false
+},
+{
+"channel": "primary",
+"label": "public",
+"target": "sandboxed",
+"own": false,
+"attended": true,
+"allowed": false
+},
+{
+"channel": "primary",
+"label": "public",
+"target": "sandboxed",
+"own": true,
+"attended": false,
+"allowed": true
+},
+{
+"channel": "primary",
+"label": "public",
+"target": "sandboxed",
+"own": true,
+"attended": true,
+"allowed": true
+},
+{
+"channel": "primary",
+"label": "public",
+"target": "host",
+"own": false,
+"attended": false,
+"allowed": false
+},
+{
+"channel": "primary",
+"label": "public",
+"target": "host",
+"own": false,
+"attended": true,
+"allowed": true
+},
+{
+"channel": "primary",
+"label": "public",
+"target": "host",
+"own": true,
+"attended": false,
+"allowed": true
+},
+{
+"channel": "primary",
+"label": "public",
+"target": "host",
+"own": true,
+"attended": true,
+"allowed": true
+},
+{
+"channel": "primary",
+"label": "public",
+"target": "platform",
+"own": false,
+"attended": false,
+"allowed": false
+},
+{
+"channel": "primary",
+"label": "public",
+"target": "platform",
+"own": false,
+"attended": true,
+"allowed": true
+},
+{
+"channel": "primary",
+"label": "public",
+"target": "platform",
+"own": true,
+"attended": false,
+"allowed": true
+},
+{
+"channel": "primary",
+"label": "public",
+"target": "platform",
+"own": true,
+"attended": true,
+"allowed": true
+},
+{
+"channel": "primary",
+"label": "classified",
+"target": "sandboxed",
+"own": false,
+"attended": false,
+"allowed": false
+},
+{
+"channel": "primary",
+"label": "classified",
+"target": "sandboxed",
+"own": false,
+"attended": true,
+"allowed": false
+},
+{
+"channel": "primary",
+"label": "classified",
+"target": "sandboxed",
+"own": true,
+"attended": false,
+"allowed": true
+},
+{
+"channel": "primary",
+"label": "classified",
+"target": "sandboxed",
+"own": true,
+"attended": true,
+"allowed": true
+},
+{
+"channel": "primary",
+"label": "classified",
+"target": "host",
+"own": false,
+"attended": false,
+"allowed": false
+},
+{
+"channel": "primary",
+"label": "classified",
+"target": "host",
+"own": false,
+"attended": true,
+"allowed": false
+},
+{
+"channel": "primary",
+"label": "classified",
+"target": "host",
+"own": true,
+"attended": false,
+"allowed": true
+},
+{
+"channel": "primary",
+"label": "classified",
+"target": "host",
+"own": true,
+"attended": true,
+"allowed": true
+},
+{
+"channel": "primary",
+"label": "classified",
+"target": "platform",
+"own": false,
+"attended": false,
+"allowed": false
+},
+{
+"channel": "primary",
+"label": "classified",
+"target": "platform",
+"own": false,
+"attended": true,
+"allowed": false
+},
+{
+"channel": "primary",
+"label": "classified",
+"target": "platform",
+"own": true,
+"attended": false,
+"allowed": true
+},
+{
+"channel": "primary",
+"label": "classified",
+"target": "platform",
+"own": true,
+"attended": true,
+"allowed": true
+},
+{
+"channel": "primary",
+"label": "secret",
+"target": "sandboxed",
+"own": false,
+"attended": false,
+"allowed": false
+},
+{
+"channel": "primary",
+"label": "secret",
+"target": "sandboxed",
+"own": false,
+"attended": true,
+"allowed": false
+},
+{
+"channel": "primary",
+"label": "secret",
+"target": "sandboxed",
+"own": true,
+"attended": false,
+"allowed": true
+},
+{
+"channel": "primary",
+"label": "secret",
+"target": "sandboxed",
+"own": true,
+"attended": true,
+"allowed": true
+},
+{
+"channel": "primary",
+"label": "secret",
+"target": "host",
+"own": false,
+"attended": false,
+"allowed": false
+},
+{
+"channel": "primary",
+"label": "secret",
+"target": "host",
+"own": false,
+"attended": true,
+"allowed": false
+},
+{
+"channel": "primary",
+"label": "secret",
+"target": "host",
+"own": true,
+"attended": false,
+"allowed": true
+},
+{
+"channel": "primary",
+"label": "secret",
+"target": "host",
+"own": true,
+"attended": true,
+"allowed": true
+},
+{
+"channel": "primary",
+"label": "secret",
+"target": "platform",
+"own": false,
+"attended": false,
+"allowed": false
+},
+{
+"channel": "primary",
+"label": "secret",
+"target": "platform",
+"own": false,
+"attended": true,
+"allowed": false
+},
+{
+"channel": "primary",
+"label": "secret",
+"target": "platform",
+"own": true,
+"attended": false,
+"allowed": true
+},
+{
+"channel": "primary",
+"label": "secret",
+"target": "platform",
+"own": true,
+"attended": true,
+"allowed": true
+},
+{
+"channel": "drag",
+"label": "public",
+"target": "sandboxed",
+"own": false,
+"attended": false,
+"allowed": false
+},
+{
+"channel": "drag",
+"label": "public",
+"target": "sandboxed",
+"own": false,
+"attended": true,
+"allowed": true
+},
+{
+"channel": "drag",
+"label": "public",
+"target": "sandboxed",
+"own": true,
+"attended": false,
+"allowed": true
+},
+{
+"channel": "drag",
+"label": "public",
+"target": "sandboxed",
+"own": true,
+"attended": true,
+"allowed": true
+},
+{
+"channel": "drag",
+"label": "public",
+"target": "host",
+"own": false,
+"attended": false,
+"allowed": false
+},
+{
+"channel": "drag",
+"label": "public",
+"target": "host",
+"own": false,
+"attended": true,
+"allowed": true
+},
+{
+"channel": "drag",
+"label": "public",
+"target": "host",
+"own": true,
+"attended": false,
+"allowed": true
+},
+{
+"channel": "drag",
+"label": "public",
+"target": "host",
+"own": true,
+"attended": true,
+"allowed": true
+},
+{
+"channel": "drag",
+"label": "public",
+"target": "platform",
+"own": false,
+"attended": false,
+"allowed": false
+},
+{
+"channel": "drag",
+"label": "public",
+"target": "platform",
+"own": false,
+"attended": true,
+"allowed": true
+},
+{
+"channel": "drag",
+"label": "public",
+"target": "platform",
+"own": true,
+"attended": false,
+"allowed": true
+},
+{
+"channel": "drag",
+"label": "public",
+"target": "platform",
+"own": true,
+"attended": true,
+"allowed": true
+},
+{
+"channel": "drag",
+"label": "classified",
+"target": "sandboxed",
+"own": false,
+"attended": false,
+"allowed": false
+},
+{
+"channel": "drag",
+"label": "classified",
+"target": "sandboxed",
+"own": false,
+"attended": true,
+"allowed": false
+},
+{
+"channel": "drag",
+"label": "classified",
+"target": "sandboxed",
+"own": true,
+"attended": false,
+"allowed": true
+},
+{
+"channel": "drag",
+"label": "classified",
+"target": "sandboxed",
+"own": true,
+"attended": true,
+"allowed": true
+},
+{
+"channel": "drag",
+"label": "classified",
+"target": "host",
+"own": false,
+"attended": false,
+"allowed": false
+},
+{
+"channel": "drag",
+"label": "classified",
+"target": "host",
+"own": false,
+"attended": true,
+"allowed": true
+},
+{
+"channel": "drag",
+"label": "classified",
+"target": "host",
+"own": true,
+"attended": false,
+"allowed": true
+},
+{
+"channel": "drag",
+"label": "classified",
+"target": "host",
+"own": true,
+"attended": true,
+"allowed": true
+},
+{
+"channel": "drag",
+"label": "classified",
+"target": "platform",
+"own": false,
+"attended": false,
+"allowed": false
+},
+{
+"channel": "drag",
+"label": "classified",
+"target": "platform",
+"own": false,
+"attended": true,
+"allowed": true
+},
+{
+"channel": "drag",
+"label": "classified",
+"target": "platform",
+"own": true,
+"attended": false,
+"allowed": true
+},
+{
+"channel": "drag",
+"label": "classified",
+"target": "platform",
+"own": true,
+"attended": true,
+"allowed": true
+},
+{
+"channel": "drag",
+"label": "secret",
+"target": "sandboxed",
+"own": false,
+"attended": false,
+"allowed": false
+},
+{
+"channel": "drag",
+"label": "secret",
+"target": "sandboxed",
+"own": false,
+"attended": true,
+"allowed": false
+},
+{
+"channel": "drag",
+"label": "secret",
+"target": "sandboxed",
+"own": true,
+"attended": false,
+"allowed": true
+},
+{
+"channel": "drag",
+"label": "secret",
+"target": "sandboxed",
+"own": true,
+"attended": true,
+"allowed": true
+},
+{
+"channel": "drag",
+"label": "secret",
+"target": "host",
+"own": false,
+"attended": false,
+"allowed": false
+},
+{
+"channel": "drag",
+"label": "secret",
+"target": "host",
+"own": false,
+"attended": true,
+"allowed": false
+},
+{
+"channel": "drag",
+"label": "secret",
+"target": "host",
+"own": true,
+"attended": false,
+"allowed": true
+},
+{
+"channel": "drag",
+"label": "secret",
+"target": "host",
+"own": true,
+"attended": true,
+"allowed": true
+},
+{
+"channel": "drag",
+"label": "secret",
+"target": "platform",
+"own": false,
+"attended": false,
+"allowed": false
+},
+{
+"channel": "drag",
+"label": "secret",
+"target": "platform",
+"own": false,
+"attended": true,
+"allowed": true
+},
+{
+"channel": "drag",
+"label": "secret",
+"target": "platform",
+"own": true,
+"attended": false,
+"allowed": true
+},
+{
+"channel": "drag",
+"label": "secret",
+"target": "platform",
+"own": true,
+"attended": true,
+"allowed": true
+},
+{
+"channel": "history",
+"label": "public",
+"target": "sandboxed",
+"own": false,
+"attended": false,
+"allowed": true
+},
+{
+"channel": "history",
+"label": "public",
+"target": "sandboxed",
+"own": false,
+"attended": true,
+"allowed": true
+},
+{
+"channel": "history",
+"label": "public",
+"target": "sandboxed",
+"own": true,
+"attended": false,
+"allowed": true
+},
+{
+"channel": "history",
+"label": "public",
+"target": "sandboxed",
+"own": true,
+"attended": true,
+"allowed": true
+},
+{
+"channel": "history",
+"label": "public",
+"target": "host",
+"own": false,
+"attended": false,
+"allowed": true
+},
+{
+"channel": "history",
+"label": "public",
+"target": "host",
+"own": false,
+"attended": true,
+"allowed": true
+},
+{
+"channel": "history",
+"label": "public",
+"target": "host",
+"own": true,
+"attended": false,
+"allowed": true
+},
+{
+"channel": "history",
+"label": "public",
+"target": "host",
+"own": true,
+"attended": true,
+"allowed": true
+},
+{
+"channel": "history",
+"label": "public",
+"target": "platform",
+"own": false,
+"attended": false,
+"allowed": true
+},
+{
+"channel": "history",
+"label": "public",
+"target": "platform",
+"own": false,
+"attended": true,
+"allowed": true
+},
+{
+"channel": "history",
+"label": "public",
+"target": "platform",
+"own": true,
+"attended": false,
+"allowed": true
+},
+{
+"channel": "history",
+"label": "public",
+"target": "platform",
+"own": true,
+"attended": true,
+"allowed": true
+},
+{
+"channel": "history",
+"label": "classified",
+"target": "sandboxed",
+"own": false,
+"attended": false,
+"allowed": false
+},
+{
+"channel": "history",
+"label": "classified",
+"target": "sandboxed",
+"own": false,
+"attended": true,
+"allowed": false
+},
+{
+"channel": "history",
+"label": "classified",
+"target": "sandboxed",
+"own": true,
+"attended": false,
+"allowed": false
+},
+{
+"channel": "history",
+"label": "classified",
+"target": "sandboxed",
+"own": true,
+"attended": true,
+"allowed": false
+},
+{
+"channel": "history",
+"label": "classified",
+"target": "host",
+"own": false,
+"attended": false,
+"allowed": false
+},
+{
+"channel": "history",
+"label": "classified",
+"target": "host",
+"own": false,
+"attended": true,
+"allowed": false
+},
+{
+"channel": "history",
+"label": "classified",
+"target": "host",
+"own": true,
+"attended": false,
+"allowed": false
+},
+{
+"channel": "history",
+"label": "classified",
+"target": "host",
+"own": true,
+"attended": true,
+"allowed": false
+},
+{
+"channel": "history",
+"label": "classified",
+"target": "platform",
+"own": false,
+"attended": false,
+"allowed": false
+},
+{
+"channel": "history",
+"label": "classified",
+"target": "platform",
+"own": false,
+"attended": true,
+"allowed": false
+},
+{
+"channel": "history",
+"label": "classified",
+"target": "platform",
+"own": true,
+"attended": false,
+"allowed": false
+},
+{
+"channel": "history",
+"label": "classified",
+"target": "platform",
+"own": true,
+"attended": true,
+"allowed": false
+},
+{
+"channel": "history",
+"label": "secret",
+"target": "sandboxed",
+"own": false,
+"attended": false,
+"allowed": false
+},
+{
+"channel": "history",
+"label": "secret",
+"target": "sandboxed",
+"own": false,
+"attended": true,
+"allowed": false
+},
+{
+"channel": "history",
+"label": "secret",
+"target": "sandboxed",
+"own": true,
+"attended": false,
+"allowed": false
+},
+{
+"channel": "history",
+"label": "secret",
+"target": "sandboxed",
+"own": true,
+"attended": true,
+"allowed": false
+},
+{
+"channel": "history",
+"label": "secret",
+"target": "host",
+"own": false,
+"attended": false,
+"allowed": false
+},
+{
+"channel": "history",
+"label": "secret",
+"target": "host",
+"own": false,
+"attended": true,
+"allowed": false
+},
+{
+"channel": "history",
+"label": "secret",
+"target": "host",
+"own": true,
+"attended": false,
+"allowed": false
+},
+{
+"channel": "history",
+"label": "secret",
+"target": "host",
+"own": true,
+"attended": true,
+"allowed": false
+},
+{
+"channel": "history",
+"label": "secret",
+"target": "platform",
+"own": false,
+"attended": false,
+"allowed": false
+},
+{
+"channel": "history",
+"label": "secret",
+"target": "platform",
+"own": false,
+"attended": true,
+"allowed": false
+},
+{
+"channel": "history",
+"label": "secret",
+"target": "platform",
+"own": true,
+"attended": false,
+"allowed": false
+},
+{
+"channel": "history",
+"label": "secret",
+"target": "platform",
+"own": true,
+"attended": true,
+"allowed": false
+},
+{
+"channel": "screen_share",
+"label": "public",
+"target": "host",
+"own": false,
+"attended": true,
+"allowed": true
+},
+{
+"channel": "screen_share",
+"label": "classified",
+"target": "platform",
+"own": true,
+"attended": true,
+"allowed": false
+},
+{
+"channel": "screen_share",
+"label": "secret",
+"target": "host",
+"own": true,
+"attended": true,
+"allowed": false
+},
+{
+"channel": "screen_share",
+"label": "classified",
+"target": "sandboxed",
+"own": false,
+"attended": true,
+"allowed": false
+},
+{
+"channel": "ai",
+"label": "public",
+"target": "sandboxed",
+"own": false,
+"attended": false,
+"allowed": true
+},
+{
+"channel": "ai",
+"label": "classified",
+"target": "platform",
+"own": false,
+"attended": false,
+"allowed": true
+},
+{
+"channel": "ai",
+"label": "secret",
+"target": "platform",
+"own": false,
+"attended": false,
+"allowed": true
+},
+{
+"channel": "ai",
+"label": "classified",
+"target": "sandboxed",
+"own": false,
+"attended": false,
+"allowed": false
+},
+{
+"channel": "ai",
+"label": "classified",
+"target": "host",
+"own": false,
+"attended": false,
+"allowed": false
+},
+{
+"channel": "ai",
+"label": "secret",
+"target": "host",
+"own": false,
+"attended": false,
+"allowed": false
+}
+],
+"labels": [
+{
+"mimes": [
+"text/plain"
+],
+"label": "public"
+},
+{
+"mimes": [],
+"label": "public"
+},
+{
+"mimes": [
+"text/plain",
+"application/x-sankasi-classified"
+],
+"label": "classified"
+},
+{
+"mimes": [
+"text/plain",
+"x-kde-passwordManagerHint"
+],
+"label": "secret"
+},
+{
+"mimes": [
+"application/x-sankasi-classified",
+"application/x-sankasi-secret"
+],
+"label": "secret"
+}
+],
+"texts": [
+{
+"text": "Employee SSN: 123-45-6789",
+"label": "classified"
+},
+{
+"text": "x123-45-6789",
+"label": "public"
+},
+{
+"text": "123-45-678",
+"label": "public"
+},
+{
+"text": "call 123-45-6789.",
+"label": "classified"
+},
+{
+"text": "card 4111111111111111 ok",
+"label": "classified"
+},
+{
+"text": "4111 1111 1111 1111",
+"label": "classified"
+},
+{
+"text": "4111-1111-1111-1111",
+"label": "classified"
+},
+{
+"text": "4111111111111112",
+"label": "public"
+},
+{
+"text": "aadhaar 234123412346",
+"label": "classified"
+},
+{
+"text": "2341 2341 2346",
+"label": "classified"
+},
+{
+"text": "234123412347",
+"label": "public"
+},
+{
+"text": "012345678901",
+"label": "public"
+},
+{
+"text": "PAN ABCDE1234F here",
+"label": "classified"
+},
+{
+"text": "abcde1234f",
+"label": "public"
+},
+{
+"text": "XABCDE1234F",
+"label": "public"
+},
+{
+"text": "order 1234567890 shipped in 2026",
+"label": "public"
+},
+{
+"text": "just words",
+"label": "public"
+},
+{
+"text": "",
+"label": "public"
+},
+{
+"text": "1 2 3 4 5 6 7 8 9",
+"label": "public"
+},
+{
+"text": "card 4111111111111111 2026",
+"label": "classified"
+},
+{
+"text": "123-45-6789 555",
+"label": "classified"
+}
+]
+}

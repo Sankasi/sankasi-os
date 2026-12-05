@@ -1,0 +1,27 @@
+[package]
+name = "sankasi-decode"
+version = "0.1.0"
+edition = "2021"
+description = "CG6: the compositor's sandboxed decoder process (images, SVG, JSON) and the client the compositor talks to it with"
+license = "Apache-2.0"
+
+[features]
+# the decoders and the helper binary; the compositor builds this crate without them (client only), so no image or
+# SVG parser is linked into the compositor
+default = ["decoders"]
+decoders = ["dep:image", "dep:resvg", "dep:usvg", "dep:tiny-skia"]
+
+[dependencies]
+sankasi-env = { path = "../../crates/sankasi-env" }
+libc = "0.2"
+# the binary JSON form both sides use (json.rs); the compositor links serde_json anyway, for from_value and writing
+serde_json = { version = "1", features = ["preserve_order"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"], optional = true }
+resvg = { version = "0.44", default-features = false, features = ["raster-images"], optional = true }
+usvg = { version = "0.44", default-features = false, optional = true }
+tiny-skia = { version = "0.11", optional = true }
+
+[[bin]]
+name = "sankasi-decode"
+path = "src/main.rs"
+required-features = ["decoders"]

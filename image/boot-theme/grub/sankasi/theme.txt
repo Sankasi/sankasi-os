@@ -1,0 +1,59 @@
+# Sankasi OS GRUB theme. The menu is hidden by default (timeout 0, see /etc/default/grub.d/90-sankasi.cfg) and shown when Shift
+# is held at power-on; this is how it looks then. The Sankasi mark is an image; "Sankasi OS" and every other word is live text
+# set in the Inter bitmap fonts next to this file. No text is baked into any image.
+
+title-text: ""
+desktop-image: "background.png"
+desktop-image-scale-method: "crop"
+desktop-color: "#08090D"
+terminal-font: "Inter Regular 18"
+terminal-left: "0"
+terminal-top: "0"
+terminal-width: "100%"
+terminal-height: "100%"
+terminal-border: "0"
+
++ image {
+  file = "mark-192.png"
+  left = 50%-96
+  top = 12%
+  width = 192
+  height = 192
+}
+
++ label {
+  text = "Sankasi OS"
+  font = "Inter SemiBold Regular 28"
+  color = "#E6EBF5"
+  align = "center"
+  left = 0
+  top = 12%+204
+  width = 100%
+}
+
++ boot_menu {
+  left = 50%-260
+  top = 46%
+  width = 520
+  height = 38%
+  item_font = "Inter Regular 18"
+  item_color = "#AEB8C9"
+  selected_item_color = "#FFFFFF"
+  selected_item_pixmap_style = "select_*.png"
+  item_height = 32
+  item_padding = 14
+  item_spacing = 24
+  icon_width = 0
+  icon_height = 0
+  scrollbar = false
+}
+
++ label {
+  text = "Up and Down to choose   Enter to start   E to edit   C for a command line"
+  font = "Inter Regular 14"
+  color = "#788296"
+  align = "center"
+  left = 0
+  top = 92%
+  width = 100%
+}

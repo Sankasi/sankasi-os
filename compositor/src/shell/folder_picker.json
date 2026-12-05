@@ -1,0 +1,41 @@
+{
+ "$comment": "S11: the folder picker the trusted surface draws, as platform data: the same Graphite Dark roles and 10 px radius as the consent question (trusted_surface.json). Fixed in the build, not the theme's; an app can neither draw it nor answer it. The layout (sizes, rows, buttons) and the words live here, the code only places them.",
+ "radius": 10,
+ "button_radius": 4,
+ "row_radius": 6,
+ "panel_width": 560,
+ "panel_height": 640,
+ "padding": 24,
+ "row_height": 34,
+ "row_gap": 2,
+ "button_height": 34,
+ "button_gap": 8,
+ "button_width": 128,
+ "nav_width": 72,
+ "colours": {
+  "panel": "#303133",
+  "edge": "#414245",
+  "strip": "#8E9297",
+  "text": "#F5F5F5",
+  "muted": "#C5C5C7",
+  "open": "#8E9297",
+  "open_hot": "#A3A7AC",
+  "open_text": "#171819",
+  "other": "#4B4D50",
+  "other_hot": "#55575A",
+  "row_hot": "#3A3B3D",
+  "focus": "#6C9AC5",
+  "error": "#E07A7A"
+ },
+ "words": {
+  "wants_folder": "wants a folder",
+  "wants_file": "wants to open this file",
+  "open": "Open",
+  "cancel": "Cancel",
+  "up": "Up",
+  "home": "Home",
+  "empty": "No folders in here.",
+  "scope": "The app gets this one folder and what is inside it, nothing else."
+ },
+ "token_seconds": 60
+}

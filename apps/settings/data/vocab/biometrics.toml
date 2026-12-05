@@ -1,0 +1,16 @@
+# Search vocabulary for the biometrics pane (docs/design/settings-host.md section 3.3): terms the pane answers to,
+# declared here rather than derived from its title. Each [[section]] has its own term set so search lands inside it.
+
+terms = ["fingerprint", "biometric", "touch", "unlock", "enroll", "scan", "reader", "sensor"]
+
+[[section]]
+name = "Enrolled fingerprints"
+terms = ["remove", "finger", "print"]
+
+[[section]]
+name = "Add fingerprint"
+terms = ["enrol", "enroll", "scan", "touch the sensor"]
+
+[[section]]
+name = "Use fingerprint to unlock"
+terms = ["lock screen", "login", "unlock"]

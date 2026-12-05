@@ -1,0 +1,49 @@
+[package]
+name = "sankasi-permissions"
+version = "0.1.0"
+license = "Apache-2.0"
+edition = "2021"
+description = "Scoped permissions (SEC2), the clipboard and drag rules (F12), and with the service feature the consent service (SEC4, SEC15) and the file portal (F12)"
+
+[lib]
+path = "src/lib.rs"
+
+[features]
+# the permission model and the transfer rules, which the registry, devkit, compositor and hosts link, need none of it
+default = ["service"]
+# SB7: the legacy installed crate (and its test stub) removed — legacy package registry is gone. The permissions service's
+# app identity model will move to .desktop-based discovery (CA6); until then the
+# service feature no longer pulls in signing/identity crates.
+service = ["dep:ed25519-dalek", "dep:sha2", "dep:getrandom"]
+
+[dependencies]
+sankasi-env = { path = "../sankasi-env" }
+serde_json = "1"
+ed25519-dalek = { version = "2", optional = true }
+sha2 = { version = "0.10", optional = true }
+libc = "0.2"
+# S1: who called, from the kernel, with a pidfd
+sankasi-caller-identity = { path = "../caller-identity" }
+getrandom = { version = "0.2", optional = true }
+
+[dev-dependencies]
+tempfile = "3"
+# the signed-package fixture of tests/signed_fixture needs these directly
+ed25519-dalek = { version = "2", features = ["rand_core"] }
+sha2 = "0.10"
+hex = "0.4"
+
+[[bin]]
+name = "sankasi-permissions"
+path = "src/main.rs"
+required-features = ["service"]
+
+[[bin]]
+name = "permissions-service"
+path = "src/bin/permissions-service.rs"
+required-features = ["service"]
+
+[[bin]]
+name = "sankasi-file-portal"
+path = "src/bin/file-portal.rs"
+required-features = ["service"]

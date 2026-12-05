@@ -1,0 +1,289 @@
+//! FX7: the Files window geometry that more than one part needs. The sidebar width comes from design/tokens.json
+//! (`files.sidebar`: default, min, max); the person can drag its edge, which sets the live width (remembered in the
+//! app state). Everything that used to hard-code 200 asks `sidebar_w()`.
+
+use std::cell::Cell;
+
+const FALLBACK: (u32, u32, u32) = (232, 200, 320);
+/// Height of the title row (the compositor's, or the unified title bar's) and of the toolbar under it.
+pub const TITLE_H: i32 = 28;
+/// BL1224: increased from 44 to 48 px for improved vertical breathing room
+/// per design review 2026-11-27-0032 (Files toolbar felt cramped).
+pub const TOOLBAR_H: i32 = 48;
+/// BL1245: unified window controls and navigation share one primary header.
+pub const HEADER_H: i32 = 36;
+/// Width of the grab zone around the sidebar edge, in px on each side.
+pub const GRAB: i32 = 4;
+
+/// BL1712: below this window width (a half-screen tile) the sidebar collapses to icons.
+pub const COLLAPSE_BELOW: u32 = 1000;
+/// Width of the icon-only sidebar.
+pub const COLLAPSED_W: u32 = 56;
+
+/// Below this window width (a tiled half of a 1080p screen is 960) the window is "narrow": the sidebar and the inspector
+/// take less of it so the list keeps a useful width.
+pub const NARROW_BELOW: u32 = 1100;
+
+thread_local! {
+    static WIN_W: Cell<u32> = const { Cell::new(0) };
+    static WIDTH: Cell<Option<u32>> = const { Cell::new(None) };
+    static SAVED: Cell<Option<u32>> = const { Cell::new(None) };
+    static UNIFIED: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Whether the client paints the 28 px title row using `sankasi_titlebar_v1`.
+pub fn unified() -> bool {
+    UNIFIED.with(|u| u.get())
+}
+
+pub fn set_unified(on: bool) {
+    UNIFIED.with(|u| u.set(on));
+}
+
+/// Standalone toolbar height; unified window geometry comes from `toolbar_rect`.
+pub fn toolbar_h() -> i32 {
+    TOOLBAR_H
+}
+
+thread_local! {
+    static INSET: Cell<u32> = const { Cell::new(72) };
+    static BUTTONS_RIGHT: Cell<bool> = const { Cell::new(false) };
+}
+
+/// The width the compositor keeps clear for its round buttons at the left of the unified title row.
+pub fn buttons_inset() -> u32 {
+    INSET.with(|i| i.get())
+}
+
+pub fn set_buttons_inset(px: u32) {
+    INSET.with(|i| i.set(px));
+}
+
+pub fn set_titlebar_buttons(buttons: sankasi_toolkit::titlebar::Buttons) {
+    set_buttons_inset(buttons.inset);
+    BUTTONS_RIGHT.with(|side| side.set(buttons.side == sankasi_toolkit::titlebar::Side::Right));
+}
+
+/// Navigation shares the title row when unified; keep the advertised button
+/// zone clear on either side. The standalone toolbar retains its padded row.
+pub fn toolbar_rect(width: u32) -> (i32, i32, u32, u32) {
+    if unified() {
+        let inset = buttons_inset().min(width);
+        let x = if BUTTONS_RIGHT.with(|side| side.get()) { 0 } else { inset as i32 };
+        (x, 0, width.saturating_sub(inset), HEADER_H as u32)
+    } else {
+        (sidebar_w() as i32, TITLE_H, width.saturating_sub(sidebar_w()), TOOLBAR_H as u32)
+    }
+}
+
+pub fn sidebar_top() -> i32 {
+    if unified() { HEADER_H } else { TITLE_H }
+}
+
+/// Where optional strips and directory content begin below the primary header.
+pub fn top_h() -> i32 {
+    if unified() { HEADER_H } else { TITLE_H + toolbar_h() }
+}
+
+fn token(key: &str, fallback: u32) -> u32 {
+    sankasi_ui::theme::tokens()
+        .get("files")
+        .and_then(|f| f.get("sidebar"))
+        .and_then(|s| s.get(key))
+        .and_then(|v| v.as_u64())
+        .map(|v| v as u32)
+        .unwrap_or(fallback)
+}
+
+pub fn sidebar_default() -> u32 {
+    token("default", FALLBACK.0)
+}
+pub fn sidebar_min() -> u32 {
+    token("min", FALLBACK.1)
+}
+pub fn sidebar_max() -> u32 {
+    token("max", FALLBACK.2)
+}
+
+/// Whether the sidebar shows icons only: known once a frame has been drawn (the window loop sets the width).
+pub fn collapsed() -> bool {
+    let w = WIN_W.with(|c| c.get());
+    w > 0 && w < COLLAPSE_BELOW
+}
+
+/// The sidebar's current width in px. A width the person dragged to wins; otherwise a window under 1000 px wide gets
+/// the icon strip, and any other window the remembered or default width.
+pub fn sidebar_w() -> u32 {
+    if let Some(w) = WIDTH.with(|w| w.get()) {
+        return w;
+    }
+    if collapsed() {
+        return COLLAPSED_W;
+    }
+    SAVED.with(|w| w.get()).unwrap_or_else(|| if narrow() { sidebar_min() } else { sidebar_default() })
+}
+
+/// The width remembered from the last session: used by windows that are not collapsed, never forced on a half tile.
+pub fn restore_sidebar_w(px: i64) {
+    let v = px.clamp(sidebar_min() as i64, sidebar_max() as i64) as u32;
+    SAVED.with(|w| w.set(Some(v)));
+}
+
+/// The width to remember for the next session (the dragged, restored or default width, never the icon strip).
+pub fn saved_sidebar_w() -> u32 {
+    WIDTH.with(|w| w.get()).or_else(|| SAVED.with(|w| w.get())).unwrap_or_else(sidebar_default)
+}
+
+/// The window's width as last drawn (the window loop sets it every frame), for the responsive sizes.
+pub fn set_window_w(w: u32) {
+    WIN_W.with(|c| c.set(w));
+}
+
+/// The window's width as last drawn (0 if no frame has been rendered yet).
+pub fn window_w() -> u32 {
+    WIN_W.with(|c| c.get())
+}
+
+/// Whether the window is narrow (a tiled half): known only once a frame has been drawn.
+pub fn narrow() -> bool {
+    let w = WIN_W.with(|c| c.get());
+    w > 0 && w < NARROW_BELOW
+}
+
+/// Set the width (a drag or a restored value), clamped to the token's min and max. Returns the width in effect.
+pub fn set_sidebar_w(px: i64) -> u32 {
+    let v = px.clamp(sidebar_min() as i64, sidebar_max() as i64) as u32;
+    WIDTH.with(|w| w.set(Some(v)));
+    v
+}
+
+/// Back to the token default (tests, double-click on the edge).
+pub fn reset_sidebar_w() {
+    WIDTH.with(|w| w.set(None));
+    SAVED.with(|w| w.set(None));
+}
+
+/// Width of the preview pane, or zero when it would crowd out the file list.
+/// Keep the preview preference so widening the window restores the inspector.
+pub fn inspector_w() -> u32 {
+    let pane = if narrow() {
+        260
+    } else {
+        sankasi_ui::theme::tokens().get("files").and_then(|f| f.get("inspector")).and_then(|s| s.get("default")).and_then(|v| v.as_u64()).map(|v| v as u32).unwrap_or(300)
+    };
+    let width = window_w();
+    let minimum_list = 240 + 2 * space(3) as u32;
+    if width > 0 && width.saturating_sub(sidebar_w()) < pane + minimum_list {
+        0
+    } else {
+        pane
+    }
+}
+
+/// A spacing step from design/tokens.json `space` (1 = 4 px, 2 = 8, 3 = 12, 4 = 16, ...), 0 for an unknown step.
+pub fn space(step: u32) -> i32 {
+    sankasi_ui::theme::tokens()
+        .get("space")
+        .and_then(|s| s.get(step.to_string()))
+        .and_then(|v| v.as_i64())
+        .map(|v| v as i32)
+        .unwrap_or(match step { 1 => 4, 2 => 8, 3 => 12, 4 => 16, _ => 0 })
+}
+
+/// The fill of a field, pill or chip that sits on `base` (the strip or toolbar behind it): the theme's `input` token, but
+/// never so close to `base` that the shape disappears (the light theme's input is nearly the toolbar colour): below 1.12:1 it
+/// is pushed toward black on a light base and toward white on a dark one until the shape is visible.
+pub fn input_fill(theme: &sankasi_ui::theme::Theme, base: [u8; 3]) -> [u8; 3] {
+    use sankasi_ui::theme::{contrast, luminance};
+    let tok = theme.token("input").unwrap_or(base);
+    if contrast(tok, base) >= 1.12 {
+        return tok;
+    }
+    let toward = if luminance(base) > 0.4 { [0, 0, 0] } else { [255, 255, 255] };
+    for step in 1..=20 {
+        let c = sankasi_toolkit::anim::mix(base, toward, step as f32 * 0.01);
+        if contrast(c, base) >= 1.12 {
+            return c;
+        }
+    }
+    tok
+}
+
+/// Whether window x lies on the sidebar's draggable edge.
+pub fn on_edge(x: i32) -> bool {
+    (x - sidebar_w() as i32).abs() <= GRAB
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn width_comes_from_the_tokens_and_is_clamped() {
+        reset_sidebar_w();
+        assert_eq!(sidebar_w(), 232);
+        assert_eq!(set_sidebar_w(10), 200, "never narrower than the minimum");
+        assert_eq!(set_sidebar_w(5000), 320);
+        assert_eq!(set_sidebar_w(250), 250);
+        reset_sidebar_w();
+    }
+
+    #[test]
+    fn edge_zone_is_around_the_divider() {
+        reset_sidebar_w();
+        let w = sidebar_w() as i32;
+        assert!(on_edge(w) && on_edge(w - GRAB) && on_edge(w + GRAB));
+        assert!(!on_edge(w - GRAB - 1) && !on_edge(w + GRAB + 1));
+    }
+}
+
+#[cfg(test)]
+mod input_fill_tests {
+    use super::*;
+    use sankasi_ui::theme::{contrast, Theme};
+
+    #[test]
+    fn fields_stay_visible_on_the_toolbar_in_light_and_dark() {
+        for theme in [Theme::dark(), Theme::light()] {
+            let surface = theme.token("surface").unwrap_or(theme.bg);
+            let f = input_fill(&theme, surface);
+            assert!(contrast(f, surface) >= 1.1, "field {f:?} on {surface:?} reaches only {:.2}:1", contrast(f, surface));
+        }
+    }
+}
+
+#[cfg(test)]
+mod narrow_tests {
+    use super::*;
+
+    #[test]
+    fn a_tiled_half_gets_the_narrow_sidebar_and_inspector_a_wide_window_keeps_the_defaults() {
+        reset_sidebar_w();
+        set_window_w(0);
+        assert_eq!(sidebar_w(), 232, "unknown width: the token default");
+        set_window_w(1920);
+        assert_eq!((sidebar_w(), inspector_w(), narrow()), (232, 300, false));
+        set_window_w(960);
+        // BL1712: a tiled half (under 1000 px) collapses the sidebar to its icon strip; 1000..1100 keeps the narrow 200
+        assert_eq!((sidebar_w(), inspector_w(), narrow()), (COLLAPSED_W, 260, true), "a tiled half: icons only, more room for the list");
+        set_window_w(1050);
+        assert_eq!((sidebar_w(), inspector_w(), narrow()), (200, 260, true), "just above the collapse point: the narrow sidebar");
+        set_window_w(960);
+        // a width the person dragged to wins in any window
+        set_sidebar_w(280);
+        assert_eq!(sidebar_w(), 280);
+        reset_sidebar_w();
+        set_window_w(0);
+    }
+}
+
+/// BL3793: the one band's surface: the toolbar's, which the contextual prompts (Reopen, Trash, sign-in, chips) share, so toolbar and prompt are one band.
+pub fn band_bg(theme: &sankasi_ui::theme::Theme) -> [u8; 3] {
+    let surface = theme.token("surface").unwrap_or(theme.bg);
+    if unified() {
+        let light = sankasi_ui::theme::luminance(theme.bg) > 0.4;
+        sankasi_toolkit::anim::mix(surface, if light { [0, 0, 0] } else { [255, 255, 255] }, 0.055)
+    } else {
+        surface
+    }
+}

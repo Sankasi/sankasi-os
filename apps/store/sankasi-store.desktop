@@ -1,0 +1,16 @@
+[Desktop Entry]
+Name=App Store
+Comment=Browse, install and update applications
+Exec=/usr/bin/sankasi-store %f
+Icon=sankasi-store
+Terminal=false
+Type=Application
+Categories=Settings;PackageManager;
+StartupWMClass=sankasi-store
+MimeType=application/vnd.debian.binary-package;application/x-deb;
+StartupNotify=true
+Actions=updates;
+
+[Desktop Action updates]
+Name=Updates
+Exec=/usr/bin/sankasi-store --tab updates

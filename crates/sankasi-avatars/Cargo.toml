@@ -1,0 +1,11 @@
+[package]
+name = "sankasi-avatars"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "The sixteen default avatars: the embedded SVG set, a random choice without repeats, and ~/.face and AccountsService icon writing (BL2711)"
+
+[dependencies]
+resvg = { version = "0.44", default-features = false }
+usvg = { version = "0.44", default-features = false }
+tiny-skia = "0.11"

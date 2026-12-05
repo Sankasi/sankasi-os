@@ -1,0 +1,14 @@
+[Unit]
+Description=Sankasi OS offline route: connects fail at once with EHOSTUNREACH while no link is up
+Wants=network-pre.target
+After=network-pre.target
+Before=network.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/ip -4 route replace unreachable default metric 32000
+ExecStart=-/usr/sbin/ip -6 route replace unreachable default metric 32000
+
+[Install]
+WantedBy=multi-user.target

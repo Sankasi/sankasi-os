@@ -1,0 +1,50 @@
+# Search vocabulary for the appearance pane (docs/design/settings-host.md section 3.3): terms the pane answers to,
+# declared here rather than derived from its title. Each [[section]] has its own term set so search lands inside it.
+
+terms = ["theme", "style", "obsidian", "black", "dark", "light", "accent", "colour", "color", "font", "mode", "appearance"]
+
+# BL1811: Appearance mode covers Light/Dark/Auto preview selection.
+[[section]]
+name = "Appearance mode"
+terms = ["mode", "dark", "light", "auto", "automatic", "night", "appearance"]
+
+# BL1811: renamed from "Theme" to "Palette" to distinguish from "Appearance mode".
+[[section]]
+name = "Palette"
+terms = ["palette", "theme", "style", "obsidian", "black", "colour scheme"]
+
+[[section]]
+name = "Accent Colour"
+terms = []
+
+[[section]]
+name = "Text size"
+terms = []
+
+[[section]]
+name = "UI font"
+terms = []
+
+[[section]]
+name = "Monospace font"
+terms = []
+
+[[section]]
+name = "Reduced motion"
+terms = []
+
+[[section]]
+name = "High contrast"
+terms = []
+
+[[section]]
+name = "Reduce transparency"
+terms = []
+
+[[section]]
+name = "Large text"
+terms = []
+
+[[section]]
+name = "Cursor size"
+terms = []

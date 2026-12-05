@@ -1,0 +1,95 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 800" width="1200" height="800">
+  <defs>
+    <style>
+      .bg { fill: #090B0F; }
+      .window { fill: #15181D; }
+      .titlebar { fill: #191D23; }
+      .sidebar { fill: #101318; }
+      .surface { fill: #15181D; }
+      .card { fill: #1B1F25; }
+      .border { stroke: #292E36; stroke-width: 1; fill: none; }
+      .divider { stroke: #303640; stroke-width: 1; }
+      .text-primary { fill: #F4F6F9; font-family: Inter, sans-serif; }
+      .text-secondary { fill: #AAB2BF; font-family: Inter, sans-serif; }
+      .text-muted { fill: #929CA8; font-family: Inter, sans-serif; }
+      .accent { fill: #3569BD; }
+      .hover { fill: #252A32; }
+      .selected { fill: #273A56; }
+      .btn-text { fill: #FFFFFF; font-family: Inter, sans-serif; font-size: 13px; }
+      .coral { fill: #FF7479; }
+      .amber { fill: #E7B55E; }
+      .teal { fill: #55C698; }
+      .icon-bg { fill: #252A32; }
+    </style>
+  </defs>
+  <rect class="bg" width="1200" height="800"/>
+  <rect class="window" x="40" y="40" width="1120" height="720" rx="8"/>
+  <rect class="border" x="40" y="40" width="1120" height="720" rx="8"/>
+  <rect class="titlebar" x="40" y="40" width="1120" height="28" rx="8"/>
+  <rect class="titlebar" x="40" y="60" width="1120" height="8"/>
+  <circle class="teal" cx="1118" cy="54" r="6"/>
+  <circle class="amber" cx="1104" cy="54" r="6"/>
+  <circle class="coral" cx="1090" cy="54" r="6"/>
+  <!-- Sidebar -->
+  <rect class="sidebar" x="40" y="68" width="200" height="692"/>
+  <line class="border" x1="240" y1="68" x2="240" y2="760"/>
+  <rect fill="#21262E" x="52" y="80" width="176" height="32" rx="6"/>
+  <text class="text-muted" x="68" y="101" font-size="13">Search apps…</text>
+  <text class="text-secondary" x="64" y="144" font-size="13">Discover</text>
+  <text class="text-secondary" x="64" y="172" font-size="13">Installed</text>
+  <text class="text-secondary" x="64" y="196" font-size="13">Updates</text>
+  <line class="divider" x1="52" y1="212" x2="228" y2="212"/>
+  <text class="text-muted" x="56" y="236" font-size="11" font-weight="600">CATEGORIES</text>
+  <text class="text-secondary" x="64" y="258" font-size="13">Productivity</text>
+  <text class="text-secondary" x="64" y="280" font-size="13">Internet</text>
+  <text class="text-secondary" x="64" y="302" font-size="13">Graphics</text>
+  <text class="text-secondary" x="64" y="324" font-size="13">Media</text>
+  <text class="text-secondary" x="64" y="346" font-size="13">Development</text>
+  <text class="text-secondary" x="64" y="368" font-size="13">System</text>
+  <!-- Back link -->
+  <text class="text-muted" x="270" y="100" font-size="12">← Discover</text>
+  <!-- App header -->
+  <rect class="icon-bg" x="270" y="116" width="80" height="80" rx="16"/>
+  <text x="310" y="168" text-anchor="middle" font-size="40">🦊</text>
+  <text class="text-primary" x="370" y="148" font-size="22" font-weight="600">Firefox Browser</text>
+  <text class="text-secondary" x="370" y="170" font-size="13">Mozilla Foundation · Internet</text>
+  <text class="text-muted" x="370" y="190" font-size="12">Version 132.0 · 86 MB</text>
+  <!-- Install button -->
+  <rect class="accent" x="920" y="136" width="100" height="36" rx="6"/>
+  <text class="btn-text" x="970" y="159" text-anchor="middle" font-weight="600">Install</text>
+  <!-- Rating -->
+  <text class="text-muted" x="1040" y="159" font-size="13">★ 4.6  (12,480)</text>
+  <line class="divider" x1="270" y1="216" x2="1130" y2="216"/>
+  <!-- Description -->
+  <text class="text-muted" x="270" y="248" font-size="11" font-weight="600">ABOUT</text>
+  <text class="text-secondary" x="270" y="272" font-size="13">Firefox is a free, open-source web browser developed by the Mozilla Foundation.</text>
+  <text class="text-secondary" x="270" y="292" font-size="13">It uses the Gecko rendering engine and supports modern web standards including</text>
+  <text class="text-secondary" x="270" y="312" font-size="13">HTML5, CSS3 and WebAssembly. Firefox focuses on privacy with built-in tracking</text>
+  <text class="text-secondary" x="270" y="332" font-size="13">protection, container tabs and DNS-over-HTTPS support.</text>
+  <!-- Screenshots section -->
+  <text class="text-muted" x="270" y="372" font-size="11" font-weight="600">SCREENSHOTS</text>
+  <rect class="card" x="270" y="384" width="280" height="160" rx="6"/>
+  <rect class="border" x="270" y="384" width="280" height="160" rx="6"/>
+  <text class="text-muted" x="410" y="470" text-anchor="middle" font-size="12">Browser window</text>
+  <rect class="card" x="570" y="384" width="280" height="160" rx="6"/>
+  <rect class="border" x="570" y="384" width="280" height="160" rx="6"/>
+  <text class="text-muted" x="710" y="470" text-anchor="middle" font-size="12">Private browsing</text>
+  <rect class="card" x="870" y="384" width="260" height="160" rx="6"/>
+  <rect class="border" x="870" y="384" width="260" height="160" rx="6"/>
+  <text class="text-muted" x="1000" y="470" text-anchor="middle" font-size="12">Add-ons manager</text>
+  <!-- Details section -->
+  <text class="text-muted" x="270" y="580" font-size="11" font-weight="600">DETAILS</text>
+  <text class="text-secondary" x="270" y="604" font-size="13">License</text>
+  <text class="text-primary" x="400" y="604" font-size="13">MPL-2.0</text>
+  <text class="text-secondary" x="270" y="628" font-size="13">Category</text>
+  <text class="text-primary" x="400" y="628" font-size="13">Internet</text>
+  <text class="text-secondary" x="270" y="652" font-size="13">Updated</text>
+  <text class="text-primary" x="400" y="652" font-size="13">18 Nov 2026</text>
+  <text class="text-secondary" x="600" y="604" font-size="13">Size</text>
+  <text class="text-primary" x="730" y="604" font-size="13">86 MB</text>
+  <text class="text-secondary" x="600" y="628" font-size="13">Architecture</text>
+  <text class="text-primary" x="730" y="628" font-size="13">x86_64, aarch64</text>
+  <text class="text-secondary" x="600" y="652" font-size="13">Source</text>
+  <text class="accent-text" x="730" y="652" font-size="13">github.com/mozilla/firefox</text>
+</svg>

@@ -1,0 +1,13 @@
+[Unit]
+Description=Sankasi Resume Hook — Wi-Fi reassociation and desktop-ready signal after suspend-to-RAM
+Documentation=https://github.com/Sankasi/sankasi-os/blob/main/docs/design/fluid.md
+After=suspend.target sleep.target hibernate.target
+Before=graphical-session.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/sankasi/resume-hook.sh
+TimeoutStartSec=3
+
+[Install]
+WantedBy=sleep.target suspend.target hibernate.target

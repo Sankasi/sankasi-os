@@ -1,0 +1,11 @@
+[package]
+name = "sankasi-system-errors"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "The non-visual half of three system error states: disk full (BL2568), a missing application (BL2570) and a failed update (BL2571): detection, state and the exact words"
+
+[dependencies]
+libc = "0.2"
+serde_json = "1"
+tempfile = "3"

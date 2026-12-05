@@ -1,0 +1,1369 @@
+{
+  "version": 1,
+  "default_preset": "balanced",
+  "tokens": {
+    "instant": {
+      "ms": 80,
+      "curve": "standard",
+      "use": "press feedback, menu close, state snap, exit cross-fade"
+    },
+    "charging": {
+      "ms": 80,
+      "curve": "standard",
+      "use": "charging indicator icon transition (BL3028)"
+    },
+    "micro": {
+      "ms": 140,
+      "curve": "standard",
+      "use": "hover tints, tooltip fade"
+    },
+    "fast": {
+      "ms": 120,
+      "curve": "standard",
+      "use": "menus, focus, inline changes"
+    },
+    "normal": {
+      "ms": 180,
+      "curve": "standard",
+      "use": "dialogs, toasts, panels"
+    },
+    "window": {
+      "ms": 220,
+      "curve": "emphasized",
+      "use": "window opening, restoring"
+    },
+    "slow": {
+      "ms": 360,
+      "curve": "standard",
+      "use": "window open, dialog enter, sheet slide, wallpaper crossfade"
+    },
+    "spatial": {
+      "ms": 260,
+      "curve": "emphasized",
+      "use": "minimise, tiling, drag landing"
+    },
+    "workspace": {
+      "ms": 280,
+      "curve": "emphasized",
+      "use": "workspaces, overview"
+    },
+    "signature": {
+      "ms": 320,
+      "curve": "spring",
+      "use": "one-time dock launch hop"
+    },
+    "tracking": {
+      "ms": 0,
+      "curve": "none",
+      "use": "pointer tracking, drag, resize"
+    }
+  },
+  "curves": {
+    "standard": {
+      "bezier": [
+        0.2,
+        0.8,
+        0.2,
+        1.0
+      ],
+      "use": "context and navigation transitions",
+      "css": "cubic-bezier(0.2,0.8,0.2,1)"
+    },
+    "gentle": {
+      "bezier": [
+        0.25,
+        0.46,
+        0.45,
+        0.94
+      ],
+      "use": "quiet fades and tints",
+      "css": "cubic-bezier(0.25,0.46,0.45,0.94)"
+    },
+    "ease_in": {
+      "bezier": [
+        0.55,
+        0.06,
+        0.75,
+        0.54
+      ],
+      "use": "BL604 press/close feedback \u2014 accelerates into end state",
+      "css": "cubic-bezier(0.55,0.06,0.75,0.54)"
+    },
+    "crisp_exit": {
+      "bezier": [
+        0.4,
+        0.0,
+        1.0,
+        1.0
+      ],
+      "use": "anything leaving: close, dialog exit",
+      "css": "cubic-bezier(0.4,0,1,1)"
+    },
+    "settle": {
+      "damping_ratio": 1.0,
+      "residual": 0.005,
+      "max_overshoot_pct": 0,
+      "use": "window open: the spring feel with no overshoot (critically damped), for the shell surfaces the document says never overshoot",
+      "overshoot_pct": 0
+    },
+    "soft_spring": {
+      "damping_ratio": 0.7,
+      "residual": 0.005,
+      "max_overshoot_pct": 5,
+      "use": "dock press and launch, drop feedback only; never permission dialogs, text or system settings",
+      "overshoot_pct": 4.6,
+      "points": [
+        0.0,
+        0.0428,
+        0.1467,
+        0.2815,
+        0.4255,
+        0.5639,
+        0.6877,
+        0.7922,
+        0.876,
+        0.9397,
+        0.9856,
+        1.0162,
+        1.0346,
+        1.0436,
+        1.046,
+        1.0438,
+        1.0389,
+        1.0327,
+        1.0261,
+        1.0197,
+        1.0141,
+        1.0093,
+        1.0055,
+        1.0026,
+        1.0
+      ],
+      "css": "linear(0, 0.0428, 0.1467, 0.2815, 0.4255, 0.5639, 0.6877, 0.7922, 0.876, 0.9397, 0.9856, 1.0162, 1.0346, 1.0436, 1.046, 1.0438, 1.0389, 1.0327, 1.0261, 1.0197, 1.0141, 1.0093, 1.0055, 1.0026, 1)"
+    },
+    "crisp": {
+      "bezier": [
+        0.4,
+        0.0,
+        1.0,
+        1.0
+      ],
+      "use": "exit transitions",
+      "css": "cubic-bezier(0.4,0,1,1)"
+    },
+    "linear": {
+      "bezier": [
+        0,
+        0,
+        1,
+        1
+      ],
+      "use": "no easing",
+      "css": "cubic-bezier(0,0,1,1)"
+    },
+    "ease-out": {
+      "bezier": [
+        0.0,
+        0.0,
+        0.2,
+        1.0
+      ],
+      "use": "focus change",
+      "css": "cubic-bezier(0,0,0.2,1)"
+    }
+  },
+  "physics_vocabulary": [
+    "standard",
+    "gentle",
+    "crisp_exit",
+    "soft_spring"
+  ],
+  "curve_class": {
+    "none": "linear",
+    "ease-out": "gentle",
+    "ease-in": "ease_in",
+    "standard": "standard",
+    "emphasized": "standard",
+    "settle": "settle",
+    "spring": "soft_spring",
+    "exit": "crisp_exit",
+    "crisp_exit": "crisp_exit",
+    "gentle": "gentle",
+    "ease_in": "ease_in"
+  },
+  "css": {
+    "$note": "the names the document's SDK section uses (p.22) plus the rest of the tokens; --ease-standard and --ease-exit now carry the document's curves",
+    "motion_prefix": "--motion-",
+    "ease_prefix": "--ease-",
+    "reduced_fade_ms": 0,
+    "reduced_curve": "linear"
+  },
+  "presets": {
+    "balanced": {
+      "speed_floor": 0.5,
+      "dock_hop": true,
+      "spatial": true,
+      "note": "default: motion tokens as specified"
+    },
+    "minimal": {
+      "speed_floor": 0.5,
+      "dock_hop": false,
+      "spatial": false,
+      "fade_min_ms": 80,
+      "fade_max_ms": 120,
+      "note": "no dock hop, no large-space movement, 80-120 ms fades and static indicators"
+    },
+    "off": {
+      "speed_floor": 0.5,
+      "dock_hop": false,
+      "spatial": false,
+      "note": "instant geometry and state changes; labels, focus, status text and progress stay"
+    }
+  },
+  "speed": {
+    "min": 0.5,
+    "max": 2.0,
+    "default": 1.0,
+    "note": "factor on every duration: 2.0 is twice as fast"
+  },
+  "frame_budget_ms": {
+    "60": 12.0,
+    "120": 6.0,
+    "144": 5.0
+  },
+  "workspace_travel_pct": {
+    "min": 10,
+    "max": 14,
+    "default": 12
+  },
+  "events": {
+    "dock.hover": {
+      "ms": 140,
+      "curve": "standard",
+      "owner": "shell",
+      "fallback": "static highlight",
+      "reduced": {
+        "mode": "static"
+      },
+      "scale": 1.08,
+      "dy_px": -4,
+      "neighbor_scale": 1.025
+    },
+    "dock.press": {
+      "ms": 120,
+      "curve": "settle",
+      "owner": "shell",
+      "fallback": "colour feedback",
+      "reduced": {
+        "mode": "static"
+      },
+      "scale": 0.95,
+      "down_ms": 65
+    },
+    "dock.launch": {
+      "ms": 320,
+      "curve": "settle",
+      "owner": "shell",
+      "fallback": "progress dot",
+      "reduced": {
+        "mode": "static"
+      },
+      "spatial": true,
+      "hop_px": 16,
+      "icon_px": 36,
+      "scale": 1.06,
+      "keys_ms": [
+        0,
+        75,
+        150,
+        265,
+        320
+      ],
+      "phases": {
+        "lift": {
+          "ms": 75
+        },
+        "apex": {
+          "ms": 150
+        },
+        "settle": {
+          "ms": 265
+        }
+      },
+      "travel": 16
+    },
+    "dock.ready": {
+      "ms": 220,
+      "curve": "emphasized",
+      "owner": "compositor + shell",
+      "fallback": "fade",
+      "reduced": {
+        "mode": "fade",
+        "ms": 90
+      }
+    },
+    "dock.launch_failure": {
+      "ms": 160,
+      "curve": "standard",
+      "owner": "shell",
+      "fallback": "immediate error",
+      "reduced": {
+        "mode": "instant"
+      }
+    },
+    "dock.reorder": {
+      "ms": 150,
+      "curve": "standard",
+      "owner": "shell",
+      "fallback": "live reflow",
+      "reduced": {
+        "mode": "instant"
+      },
+      "lift_px": 6
+    },
+    "dock.autohide": {
+      "ms": 175,
+      "curve": "standard",
+      "owner": "shell",
+      "fallback": "instant",
+      "reduced": {
+        "mode": "instant"
+      },
+      "reveal_px": 10
+    },
+    "dock.badge": {
+      "ms": 140,
+      "curve": "standard",
+      "owner": "shell",
+      "fallback": "instant",
+      "reduced": {
+        "mode": "instant"
+      }
+    },
+    "install.progress": {
+      "ms": 0,
+      "curve": "none",
+      "owner": "app store",
+      "fallback": "static progress",
+      "reduced": {
+        "mode": "static"
+      },
+      "live": true
+    },
+    "window.open": {
+      "ms": 220,
+      "curve": "settle",
+      "owner": "compositor",
+      "fallback": "fade",
+      "reduced": {
+        "mode": "fade",
+        "ms": 90
+      },
+      "spatial": true,
+      "from_scale": 0.94,
+      "from_dy_px": 12,
+      "from_alpha": 0
+    },
+    "window.hover": {
+      "ms": 140,
+      "curve": "standard",
+      "owner": "compositor",
+      "fallback": "colour only",
+      "reduced": {
+        "mode": "instant"
+      }
+    },
+    "window.close": {
+      "ms": 80,
+      "curve": "crisp_exit",
+      "owner": "compositor",
+      "fallback": "instant",
+      "reduced": {
+        "mode": "instant"
+      },
+      "spatial": true,
+      "to_scale": 0.985,
+      "to_alpha": 0
+    },
+    "window.minimize": {
+      "ms": 220,
+      "curve": "standard",
+      "owner": "compositor",
+      "fallback": "fade",
+      "reduced": {
+        "mode": "instant"
+      },
+      "spatial": true,
+      "arc_pct": 0.06
+    },
+    "window.restore": {
+      "ms": 220,
+      "curve": "standard",
+      "owner": "compositor",
+      "fallback": "fade",
+      "reduced": {
+        "mode": "instant"
+      },
+      "spatial": true,
+      "arc_pct": 0.06
+    },
+    "window.maximize": {
+      "ms": 230,
+      "curve": "emphasized",
+      "owner": "compositor",
+      "fallback": "jump",
+      "reduced": {
+        "mode": "instant"
+      },
+      "spatial": true
+    },
+    "window.focus": {
+      "ms": 140,
+      "curve": "ease-out",
+      "owner": "compositor",
+      "fallback": "colour only",
+      "reduced": {
+        "mode": "instant"
+      }
+    },
+    "window.drag": {
+      "ms": 0,
+      "curve": "none",
+      "owner": "compositor",
+      "fallback": "identical",
+      "reduced": {
+        "mode": "instant"
+      }
+    },
+    "window.resize": {
+      "ms": 0,
+      "curve": "none",
+      "owner": "compositor",
+      "fallback": "identical",
+      "reduced": {
+        "mode": "instant"
+      }
+    },
+    "screenshot.flash": {
+      "ms": 160,
+      "curve": "ease-out",
+      "owner": "compositor",
+      "fallback": "instant",
+      "reduced": {
+        "mode": "instant"
+      },
+      "spatial": false,
+      "rise_ms": 40,
+      "peak": 0.6,
+      "description": "BL1822, shell-micro-visuals.md 3.2: the shutter flash over the whole screen in text_primary: opacity 0 to 0.6 over 40 ms (linear), then 0.6 to 0 over 120 ms on this curve; suppressed entirely under Reduce motion"
+    },
+    "theme.switch": {
+      "ms": 360,
+      "curve": "standard",
+      "owner": "compositor",
+      "fallback": "instant",
+      "reduced": {
+        "mode": "instant"
+      },
+      "spatial": false,
+      "description": "Appearance change (Auto at sunset or sunrise, or a pick in Settings): the old frame fades into the new one"
+    },
+    "window.snap_preview": {
+      "ms": 125,
+      "curve": "standard",
+      "owner": "compositor",
+      "fallback": "static preview",
+      "reduced": {
+        "mode": "instant"
+      },
+      "spatial": true
+    },
+    "window.snap": {
+      "ms": 220,
+      "curve": "standard",
+      "owner": "compositor",
+      "fallback": "static preview",
+      "reduced": {
+        "mode": "instant"
+      },
+      "spatial": true
+    },
+    "window.divider": {
+      "ms": 0,
+      "curve": "none",
+      "owner": "compositor",
+      "fallback": "identical",
+      "reduced": {
+        "mode": "instant"
+      }
+    },
+    "window.tab_group": {
+      "ms": 140,
+      "curve": "standard",
+      "owner": "compositor",
+      "fallback": "crossfade",
+      "reduced": {
+        "mode": "fade",
+        "ms": 90
+      }
+    },
+    "switcher.select": {
+      "ms": 120,
+      "curve": "standard",
+      "owner": "shell",
+      "fallback": "instant",
+      "reduced": {
+        "mode": "instant"
+      }
+    },
+    "workspace.switch": {
+      "ms": 220,
+      "curve": "emphasized",
+      "owner": "compositor",
+      "fallback": "dissolve",
+      "reduced": {
+        "mode": "fade",
+        "ms": 100
+      },
+      "spatial": true,
+      "travel_pct": 12
+    },
+    "workspace.create": {
+      "ms": 170,
+      "curve": "standard",
+      "owner": "compositor",
+      "fallback": "fade",
+      "reduced": {
+        "mode": "fade",
+        "ms": 90
+      },
+      "spatial": true
+    },
+    "workspace.move_app": {
+      "ms": 250,
+      "curve": "emphasized",
+      "owner": "compositor",
+      "fallback": "static status update",
+      "reduced": {
+        "mode": "static"
+      },
+      "spatial": true
+    },
+    "overview.enter": {
+      "ms": 230,
+      "curve": "emphasized",
+      "owner": "compositor",
+      "fallback": "crossfade",
+      "reduced": {
+        "mode": "fade",
+        "ms": 110
+      },
+      "spatial": true
+    },
+    "overview.exit": {
+      "ms": 220,
+      "curve": "emphasized",
+      "owner": "compositor",
+      "fallback": "crossfade",
+      "reduced": {
+        "mode": "fade",
+        "ms": 110
+      },
+      "spatial": true
+    },
+    "monitor.handoff": {
+      "ms": 180,
+      "curve": "standard",
+      "owner": "compositor",
+      "fallback": "immediate handoff",
+      "reduced": {
+        "mode": "instant"
+      },
+      "spatial": true
+    },
+    "tile.picker.open": {
+      "ms": 140,
+      "curve": "standard",
+      "owner": "compositor",
+      "fallback": "instant",
+      "reduced": {
+        "mode": "instant"
+      },
+      "from_scale": 0.98
+    },
+    "tile.picker.close": {
+      "ms": 80,
+      "curve": "standard",
+      "owner": "compositor",
+      "fallback": "instant",
+      "reduced": {
+        "mode": "instant"
+      }
+    },
+    "snap_assist.enter": {
+      "ms": 180,
+      "curve": "emphasized",
+      "owner": "compositor",
+      "fallback": "crossfade",
+      "reduced": {
+        "mode": "fade",
+        "ms": 90
+      },
+      "spatial": true
+    },
+    "menu.context": {
+      "ms": 115,
+      "curve": "standard",
+      "owner": "shell",
+      "fallback": "instant",
+      "reduced": {
+        "mode": "instant"
+      },
+      "from_scale": 0.985
+    },
+    "menu.dropdown": {
+      "ms": 130,
+      "curve": "standard",
+      "owner": "ui sdk",
+      "fallback": "fade",
+      "reduced": {
+        "mode": "fade",
+        "ms": 90
+      },
+      "from_dy_px": 5
+    },
+    "tooltip": {
+      "ms": 90,
+      "curve": "ease-out",
+      "owner": "ui sdk",
+      "fallback": "fade",
+      "reduced": {
+        "mode": "fade",
+        "ms": 90
+      },
+      "open_delay_ms": 400
+    },
+    "sidebar.collapse": {
+      "ms": 200,
+      "curve": "standard",
+      "owner": "ui sdk",
+      "fallback": "instant",
+      "reduced": {
+        "mode": "instant"
+      }
+    },
+    "search.open": {
+      "ms": 165,
+      "curve": "standard",
+      "owner": "shell",
+      "fallback": "fade",
+      "reduced": {
+        "mode": "fade",
+        "ms": 90
+      }
+    },
+    "tabs.internal": {
+      "ms": 125,
+      "curve": "standard",
+      "owner": "ui sdk",
+      "fallback": "crossfade",
+      "reduced": {
+        "mode": "fade",
+        "ms": 90
+      }
+    },
+    "dialog.enter": {
+      "ms": 360,
+      "curve": "standard",
+      "owner": "trusted os shell",
+      "fallback": "fade",
+      "reduced": {
+        "mode": "fade",
+        "ms": 90
+      },
+      "from_scale": 0.96,
+      "from_dy_px": 8,
+      "dim_alpha_min": 0.24,
+      "dim_alpha_max": 0.34,
+      "dim_rgb": "#1F2933",
+      "overshoot": false
+    },
+    "dialog.exit": {
+      "ms": 135,
+      "curve": "exit",
+      "owner": "trusted os shell",
+      "fallback": "fade",
+      "reduced": {
+        "mode": "fade",
+        "ms": 90
+      },
+      "overshoot": false
+    },
+    "toast.enter": {
+      "ms": 180,
+      "curve": "standard",
+      "owner": "shell",
+      "fallback": "fade",
+      "reduced": {
+        "mode": "fade",
+        "ms": 90
+      },
+      "from_dy_px": 8
+    },
+    "toast.exit": {
+      "ms": 135,
+      "curve": "exit",
+      "owner": "shell",
+      "fallback": "fade",
+      "reduced": {
+        "mode": "fade",
+        "ms": 90
+      }
+    },
+    "alert.nudge": {
+      "ms": 120,
+      "curve": "standard",
+      "owner": "shell",
+      "fallback": "static",
+      "reduced": {
+        "mode": "static"
+      },
+      "nudge_px": 3,
+      "times": 1
+    },
+    "feedback.result": {
+      "ms": 160,
+      "curve": "standard",
+      "owner": "shell",
+      "fallback": "static check or x with text",
+      "reduced": {
+        "mode": "instant"
+      }
+    },
+    "overlay.level": {
+      "ms": 120,
+      "curve": "standard",
+      "owner": "shell",
+      "fallback": "instant",
+      "reduced": {
+        "mode": "instant"
+      },
+      "track_ms": 0
+    },
+    "file.select": {
+      "ms": 115,
+      "curve": "ease-out",
+      "owner": "files",
+      "fallback": "instant highlight",
+      "reduced": {
+        "mode": "instant"
+      }
+    },
+    "file.drag_start": {
+      "ms": 120,
+      "curve": "standard",
+      "owner": "files",
+      "fallback": "static drag image",
+      "reduced": {
+        "mode": "static"
+      },
+      "lift_px": 5
+    },
+    "file.drop": {
+      "ms": 190,
+      "curve": "settle",
+      "owner": "files",
+      "fallback": "highlight + confirmation",
+      "reduced": {
+        "mode": "static"
+      }
+    },
+    "file.complete": {
+      "ms": 180,
+      "curve": "standard",
+      "owner": "files",
+      "fallback": "static status",
+      "reduced": {
+        "mode": "static"
+      }
+    },
+    "file.trash": {
+      "ms": 180,
+      "curve": "exit",
+      "owner": "files",
+      "fallback": "fade",
+      "reduced": {
+        "mode": "fade",
+        "ms": 90
+      }
+    },
+    "file.rename": {
+      "ms": 110,
+      "curve": "standard",
+      "owner": "files",
+      "fallback": "instant",
+      "reduced": {
+        "mode": "instant"
+      }
+    },
+    "file.new_folder": {
+      "ms": 170,
+      "curve": "standard",
+      "owner": "files",
+      "fallback": "fade",
+      "reduced": {
+        "mode": "fade",
+        "ms": 90
+      }
+    },
+    "file.device": {
+      "ms": 170,
+      "curve": "standard",
+      "owner": "files",
+      "fallback": "fade",
+      "reduced": {
+        "mode": "fade",
+        "ms": 90
+      }
+    },
+    "ask.open": {
+      "ms": 240,
+      "curve": "emphasized",
+      "owner": "shell + app",
+      "fallback": "fade",
+      "reduced": {
+        "mode": "fade",
+        "ms": 90
+      },
+      "spatial": true
+    },
+    "ask.attach": {
+      "ms": 160,
+      "curve": "standard",
+      "owner": "app sdk",
+      "fallback": "chip appears",
+      "reduced": {
+        "mode": "instant"
+      },
+      "spatial": true
+    },
+    "ask.listening": {
+      "ms": 0,
+      "curve": "none",
+      "owner": "app sdk",
+      "fallback": "static meter",
+      "reduced": {
+        "mode": "static"
+      },
+      "live": true
+    },
+    "ask.thinking": {
+      "ms": 0,
+      "curve": "none",
+      "owner": "app sdk",
+      "fallback": "static state text",
+      "reduced": {
+        "mode": "static"
+      },
+      "live": true
+    },
+    "ask.proposal": {
+      "ms": 180,
+      "curve": "standard",
+      "owner": "app sdk",
+      "fallback": "fade",
+      "reduced": {
+        "mode": "fade",
+        "ms": 90
+      }
+    },
+    "ask.apply": {
+      "ms": 200,
+      "min_ms": 150,
+      "max_ms": 250,
+      "curve": "standard",
+      "owner": "app sdk",
+      "fallback": "static diff",
+      "reduced": {
+        "mode": "static"
+      }
+    },
+    "session.login": {
+      "ms": 220,
+      "curve": "standard",
+      "owner": "session manager",
+      "fallback": "instant",
+      "reduced": {
+        "mode": "fade",
+        "ms": 90
+      }
+    },
+    "session.lock": {
+      "ms": 120,
+      "curve": "standard",
+      "owner": "session manager",
+      "fallback": "instant",
+      "reduced": {
+        "mode": "instant"
+      },
+      "protect_first": true
+    },
+    "session.sleep": {
+      "ms": 150,
+      "curve": "standard",
+      "owner": "session manager",
+      "fallback": "instant",
+      "reduced": {
+        "mode": "instant"
+      },
+      "protect_first": true
+    },
+    "session.wake": {
+      "ms": 200,
+      "curve": "standard",
+      "owner": "session manager",
+      "fallback": "instant",
+      "reduced": {
+        "mode": "instant"
+      }
+    },
+    "quick_settings": {
+      "ms": 180,
+      "curve": "standard",
+      "owner": "shell",
+      "fallback": "fade",
+      "reduced": {
+        "mode": "fade",
+        "ms": 90
+      },
+      "spatial": true,
+      "from_dy_px": 8
+    },
+    "screen_capture": {
+      "ms": 130,
+      "curve": "ease-out",
+      "owner": "shell",
+      "fallback": "static",
+      "reduced": {
+        "mode": "static"
+      },
+      "max_alpha": 0.25
+    },
+    "boot.splash": {
+      "ms": 0,
+      "curve": "standard",
+      "owner": "session manager",
+      "fallback": "static branding",
+      "reduced": {
+        "mode": "instant"
+      },
+      "note": "MO38: static branding plus real progress, no compulsory intro film, non-blocking"
+    },
+    "dock.failure": {
+      "ms": 160,
+      "curve": "standard",
+      "owner": "shell",
+      "fallback": "immediate error",
+      "reduced": {
+        "mode": "instant"
+      }
+    },
+    "dock.auto_hide": {
+      "ms": 175,
+      "curve": "standard",
+      "owner": "shell",
+      "fallback": "instant",
+      "reduced": {
+        "mode": "instant"
+      },
+      "reveal_px": 10
+    },
+    "files.open": {
+      "ms": 200,
+      "min_ms": 180,
+      "max_ms": 220,
+      "curve": "emphasized",
+      "owner": "files",
+      "fallback": "fade",
+      "reduced": {
+        "mode": "fade",
+        "ms": 80
+      },
+      "spatial": true
+    },
+    "files.menu": {
+      "ms": 140,
+      "min_ms": 120,
+      "max_ms": 160,
+      "curve": "standard",
+      "owner": "files",
+      "fallback": "instant",
+      "reduced": {
+        "mode": "instant"
+      },
+      "spatial": false
+    },
+    "files.tab": {
+      "ms": 130,
+      "min_ms": 110,
+      "max_ms": 150,
+      "curve": "standard",
+      "owner": "files",
+      "fallback": "instant",
+      "reduced": {
+        "mode": "instant"
+      },
+      "spatial": true
+    },
+    "files.inspector": {
+      "ms": 195,
+      "min_ms": 170,
+      "max_ms": 220,
+      "curve": "emphasized",
+      "owner": "files",
+      "fallback": "fade",
+      "reduced": {
+        "mode": "fade",
+        "ms": 80
+      },
+      "spatial": true
+    },
+    "files.preview": {
+      "ms": 170,
+      "min_ms": 150,
+      "max_ms": 190,
+      "curve": "standard",
+      "owner": "files",
+      "fallback": "fade",
+      "reduced": {
+        "mode": "fade",
+        "ms": 80
+      },
+      "spatial": true
+    },
+    "files.drag_hover": {
+      "ms": 100,
+      "min_ms": 80,
+      "max_ms": 120,
+      "curve": "standard",
+      "owner": "files",
+      "fallback": "instant",
+      "reduced": {
+        "mode": "instant"
+      },
+      "spatial": false
+    },
+    "files.toast": {
+      "ms": 160,
+      "min_ms": 140,
+      "max_ms": 180,
+      "curve": "standard",
+      "owner": "files",
+      "fallback": "instant",
+      "reduced": {
+        "mode": "instant"
+      },
+      "spatial": false
+    },
+    "files.conflict_dialog": {
+      "ms": 190,
+      "min_ms": 160,
+      "max_ms": 220,
+      "curve": "emphasized",
+      "owner": "files",
+      "fallback": "fade",
+      "reduced": {
+        "mode": "fade",
+        "ms": 80
+      },
+      "spatial": true
+    },
+    "files.split": {
+      "ms": 230,
+      "min_ms": 200,
+      "max_ms": 260,
+      "curve": "emphasized",
+      "owner": "files",
+      "fallback": "fade",
+      "reduced": {
+        "mode": "fade",
+        "ms": 80
+      },
+      "spatial": true
+    },
+    "window.focus_space": {
+      "ms": 270,
+      "curve": "emphasized",
+      "owner": "compositor",
+      "fallback": "fade",
+      "reduced": {
+        "mode": "fade",
+        "ms": 100
+      },
+      "spatial": true,
+      "description": "Focus Space enter/exit transition"
+    },
+    "window.split": {
+      "ms": 250,
+      "curve": "standard",
+      "owner": "compositor",
+      "fallback": "jump",
+      "reduced": {
+        "mode": "instant"
+      },
+      "spatial": true,
+      "description": "Window split/unsplit arrangement transition"
+    },
+    "quiet.enter": {
+      "ms": 180,
+      "curve": "standard",
+      "owner": "compositor",
+      "fallback": "instant",
+      "reduced": {
+        "mode": "instant"
+      },
+      "spatial": false,
+      "description": "Quiet view chrome recession"
+    },
+    "quiet.exit": {
+      "ms": 180,
+      "curve": "standard",
+      "owner": "compositor",
+      "fallback": "instant",
+      "reduced": {
+        "mode": "instant"
+      },
+      "spatial": false,
+      "description": "Quiet view chrome restoration"
+    },
+    "shell.hover_focus": {
+      "ms": 140,
+      "curve": "ease-out",
+      "owner": "shell",
+      "fallback": "static highlight",
+      "reduced": {
+        "mode": "static"
+      },
+      "spatial": false,
+      "description": "BL604: hover/focus highlight transition for shell elements (buttons, list rows)"
+    },
+    "sheaf.card.hover": {
+      "ms": 120,
+      "curve": "ease-out",
+      "owner": "shell",
+      "fallback": "instant",
+      "reduced": {
+        "mode": "instant"
+      },
+      "spatial": false,
+      "description": "desktop-sheaf.md section 7.3: an unfurled card raises 6 pt along its outward normal and lifts its shadow over 120 ms (the light.fade duration and curve)"
+    },
+    "shell.press_close": {
+      "ms": 80,
+      "curve": "ease-in",
+      "owner": "shell",
+      "fallback": "colour feedback",
+      "reduced": {
+        "mode": "static"
+      },
+      "spatial": false,
+      "description": "BL604: press/close feedback transition for shell elements"
+    },
+    "shell.hover": {
+      "ms": 140,
+      "curve": "standard",
+      "owner": "shell",
+      "fallback": "static highlight",
+      "reduced": {
+        "mode": "instant"
+      }
+    },
+    "shell.press": {
+      "ms": 80,
+      "curve": "ease_in",
+      "owner": "shell",
+      "fallback": "colour feedback",
+      "reduced": {
+        "mode": "instant"
+      }
+    },
+    "shell.popover.open": {
+      "ms": 140,
+      "curve": "standard",
+      "owner": "shell",
+      "fallback": "instant",
+      "reduced": {
+        "mode": "instant"
+      },
+      "from_dy_px": -4
+    },
+    "shell.popover.close": {
+      "ms": 80,
+      "curve": "crisp_exit",
+      "owner": "shell",
+      "fallback": "instant",
+      "reduced": {
+        "mode": "instant"
+      },
+      "to_dy_px": -4
+    }
+  },
+  "spring_loading": {
+    "$note": "docs/design/fluid.md section 13 rule 4: hovering a container target during a drag opens it after this dwell; the timer restarts when the pointer leaves. dwell_ms is the default; reduced_dwell_ms is the Reduce-motion value and equals the spring.load timer (response 0.2 s, Appendix B: Timer, no motion).",
+    "dwell_ms": 500,
+    "reduced_dwell_ms": 200,
+    "hot_corner_dwell_ms": 80
+  },
+  "fluid_tokens": {
+    "$note": "docs/design/fluid.md Appendix B. Springs are response (seconds) + damping ratio, or response + bounce for geometry.emphasis; light tokens are a duration and a curve. reduced.mode is the Reduce-motion substitute (section 15). max_bounce is the per-token bounce cap (section 9.4 rule 4).",
+    "instant": {
+      "family": "light",
+      "kind": "duration",
+      "ms": 80,
+      "curve": "standard",
+      "reduced": {
+        "mode": "same"
+      }
+    },
+    "light.fade": {
+      "family": "light",
+      "kind": "duration",
+      "ms": 120,
+      "curve": "ease-out",
+      "reduced": {
+        "mode": "same"
+      }
+    },
+    "light.settle": {
+      "family": "light",
+      "kind": "duration",
+      "ms": 200,
+      "curve": "ease-in-out",
+      "reduced": {
+        "mode": "same"
+      }
+    },
+    "geometry.standard": {
+      "family": "geometry",
+      "kind": "spring",
+      "response": 0.35,
+      "damping": 0.86,
+      "reduced": {
+        "mode": "cross_fade"
+      },
+      "max_bounce": 0.0
+    },
+    "geometry.quick": {
+      "family": "geometry",
+      "kind": "spring",
+      "response": 0.25,
+      "damping": 0.88,
+      "reduced": {
+        "mode": "cross_fade"
+      },
+      "max_bounce": 0.0
+    },
+    "geometry.emphasis": {
+      "family": "geometry",
+      "kind": "spring",
+      "response": 0.42,
+      "bounce": 0.18,
+      "reduced": {
+        "mode": "cross_fade"
+      },
+      "max_bounce": 0.18
+    },
+    "geometry.overview": {
+      "family": "geometry",
+      "kind": "spring",
+      "response": 0.55,
+      "damping": 0.92,
+      "reduced": {
+        "mode": "cross_fade"
+      },
+      "max_bounce": 0.0
+    },
+    "direct.track": {
+      "family": "direct",
+      "kind": "spring",
+      "response": 0.15,
+      "damping": 0.86,
+      "reduced": {
+        "mode": "follow_1to1"
+      },
+      "max_bounce": 0.0
+    },
+    "direct.rubber": {
+      "family": "direct",
+      "kind": "rubber",
+      "decay_px": 120,
+      "reduced": {
+        "mode": "clamp"
+      }
+    },
+    "spring.load": {
+      "family": "direct",
+      "kind": "spring",
+      "response": 0.2,
+      "reduced": {
+        "mode": "timer"
+      },
+      "max_bounce": 0.0
+    },
+    "micro.symbol": {
+      "family": "light",
+      "kind": "duration",
+      "ms": 150,
+      "reduced": {
+        "mode": "instant_swap"
+      }
+    },
+    "tracking": {
+      "family": "direct",
+      "kind": "instant",
+      "ms": 0,
+      "reduced": {
+        "mode": "same"
+      }
+    }
+  },
+  "sheaf": {
+    "$note": "docs/design/desktop-sheaf.md section 5: timings, stagger and easing (5.1), the opacity ramp over the first 45 percent of a card's own duration (5.4), the contracted tablet (5.3) and the Reduce motion form (5.5). The curve decelerates and never overshoots.",
+    "unfurl": {
+      "ms": 260,
+      "stagger_ms": 7,
+      "stagger_cap_ms": 70,
+      "curve": {
+        "bezier": [
+          0.22,
+          1.0,
+          0.3,
+          1.0
+        ]
+      }
+    },
+    "gather": {
+      "ms": 190,
+      "stagger_ms": 5,
+      "stagger_cap_ms": 50,
+      "curve": {
+        "bezier": [
+          0.22,
+          1.0,
+          0.3,
+          1.0
+        ]
+      }
+    },
+    "opacity_ramp": 0.45,
+    "tablet": {
+      "scale_unfurled": 0.55,
+      "opacity_unfurled": 0.3
+    },
+    "reduced": {
+      "fade_ms": 140,
+      "stagger_ms": 0,
+      "tablet_contracts": false
+    }
+  }
+}

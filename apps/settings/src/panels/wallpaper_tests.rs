@@ -1,0 +1,435 @@
+use super::*;
+
+fn fixture() -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!(
+        "bl1229-{}-{:?}",
+        std::process::id(),
+        std::thread::current().id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("backgrounds")).unwrap();
+    crate::tenv::set_var("HOME", &dir);
+    crate::tenv::set_var("XDG_CONFIG_HOME", dir.join("config"));
+    crate::tenv::set_var("XDG_DATA_HOME", &dir);
+    crate::tenv::set_var("SANKASI_WALLPAPER_DIR", &dir);
+    for name in [
+        "dynamic-dusk.png",
+        "sk-dusk-dark.png",
+        "sk-dusk-light.png",
+        "backgrounds/photo-beach.png",
+    ] {
+        image::RgbImage::from_fn(64, 36, |x, y| image::Rgb([40 + x as u8, 90 + y as u8, 160]))
+            .save(dir.join(name))
+            .unwrap();
+    }
+    crate::system_info::set_wallpaper("dynamic-dusk.png").unwrap();
+    wp::set_page_override(None);
+    dir
+}
+
+#[test]
+fn bl1229_render_at_fixed_900_keeps_photo_tabs_and_gallery_separate() {
+    let dir = fixture();
+    let entries = wp::entries_in(
+        &[dir.clone(), dir.join("backgrounds")],
+        Some(&dir.join("backgrounds")),
+    );
+    let theme = Theme::dark();
+    // Real fixed-width Settings content area, plus wider panes on larger windows.
+    // BL3912 put Add photo under the slideshow toggle and the folder button on its own row, so the 800 px frames are 1000 px and the 700 px one 840 px (the gallery starts at y 716 at 596 px, 746 under a one-line status, and a three-line status adds more: 980 holds the first row and the pager)
+    for (width, height) in [(596, 1000), (596, 980), (480, 1000), (700, 1000), (900, 1000)] {
+        for scale in [1.0, 1.25, 2.0] {
+            for displays in [
+                vec!["eDP-1".into()],
+                vec!["eDP-1".into(), "HDMI-A-1".into()],
+            ] {
+                OUTPUTS.with(|o| *o.borrow_mut() = (std::time::Instant::now(), displays));
+                for status in ["", "Added Beach day to your photos", "Could not copy the selected photograph: permission denied in the backgrounds directory."] {
+                    let mut frame = Renderer::new_scaled_f((width + 304) as u32, height, scale);
+                    let mut font = FontCache::new(13.0);
+                    frame.clear(theme.bg);
+                    hits::clear();
+                    draw_content(&mut frame, &theme, &mut font, 272, 60, width as u32, 0, status, &entries);
+                    let all = hits::all();
+                    let add = all.iter().find(|h| matches!(h.act, Act::WpAddPhoto)).unwrap();
+                    let tabs: Vec<_> = all.iter().filter(|h| matches!(h.act, Act::WpSection(_))).collect();
+                    assert_eq!(tabs.len(), 3, "all three sections available");
+                    for tab in &tabs {
+                        assert!(tab.y >= add.y + add.h + 24, "Add photo/tab collision at width={width} scale={scale}: {add:?} {tab:?}");
+                    }
+                    if width == 596 && !status.is_empty() {
+                        let line_count = text_lines(&mut font, status, width, 3).len() as i32;
+                        let feedback_y = add.y + add.h + 12;
+                        assert!(tabs[0].y >= feedback_y + line_count * 18 + 24, "tabs overwrite photo feedback");
+                        let background = sankasi_toolkit::render::rgb_to_u32(theme.bg);
+                        for line in 0..line_count {
+                            let mut ink = 0;
+                            for py in frame.px(feedback_y + line * 18)..frame.px(feedback_y + (line + 1) * 18) {
+                                for px in frame.px(272)..frame.px(272 + width) {
+                                    ink += usize::from(frame.pixels()[py as usize * frame.size_px().0 as usize + px as usize] != background);
+                                }
+                            }
+                            assert!(ink > 20, "photo feedback line is actually painted");
+                        }
+                    }
+                    let tiles: Vec<_> = all.iter().filter(|h| matches!(h.act, Act::Wallpaper(_))).collect();
+                    assert!(!tiles.is_empty(), "a gallery page remains visible");
+                    for hit in &all {
+                        assert!(hit.x >= 268 && hit.x + hit.w <= 272 + width + 4, "horizontal overflow: {hit:?}");
+                        assert!(hit.y + hit.h <= height as i32, "bottom clipping: {hit:?}");
+                    }
+                    for tile in tiles {
+                        assert!(tile.y >= tabs[0].y + tabs[0].h + 24, "gallery overlaps in-use note");
+                    }
+                    // Hit coordinates must also contain painted button pixels, not just a corrected hit map.
+                    let px = frame.px(add.x + 8) as u32;
+                    let py = frame.px(add.y + add.h / 2) as u32;
+                    assert_eq!(frame.pixels()[(py * frame.size_px().0 + px) as usize], sankasi_toolkit::render::rgb_to_u32(theme.token("accent").unwrap()));
+                }
+            }
+        }
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn bl1229_status_wraps_without_losing_text_or_painting_outside_its_column() {
+    let mut font = FontCache::new(13.0);
+    for scale in [1.0, 1.25, 2.0] {
+        for text in ["Added Beach day to your photos", "Could not copy the selected photograph: permission denied in the backgrounds directory.", "写真を追加しました / vacation-with-a-very-long-filename-without-spaces.png"] {
+            let lines = text_lines(&mut font, text, 280, 3);
+            assert!(lines.iter().all(|line| font.measure(line) <= 280.0));
+            if !lines.last().unwrap().ends_with('…') {
+                assert_eq!(lines.concat().replace(' ', ""), text.replace(' ', ""), "wrapping preserves feedback");
+            }
+            let mut image = Renderer::new_scaled_f(340, 100, scale);
+            image.clear([0, 0, 0]);
+            let height = bounded_text(&mut image, &mut font, 20, 10, 280, text, [255, 255, 255], 3);
+            assert_eq!(height, lines.len() as i32 * 18);
+            let black = sankasi_toolkit::render::rgb_to_u32([0, 0, 0]);
+            let mut ink = 0;
+            for y in 0..image.size_px().1 {
+                for x in 0..image.size_px().0 {
+                    if image.pixels()[(y * image.size_px().0 + x) as usize] != black {
+                        ink += 1;
+                        assert!(x >= image.px(20) as u32 && x < image.px(300) as u32, "feedback crossed column edge");
+                        assert!(y >= image.px(10) as u32 && y < image.px(10 + height) as u32, "feedback crossed row edge");
+                    }
+                }
+            }
+            assert!(ink > 30, "feedback is actually rendered");
+        }
+    }
+}
+
+/// Headless review artifact; no compositor, file picker, or the test machine access.
+#[test]
+#[ignore]
+fn bl1229_render_review_png() {
+    let dir = fixture();
+    OUTPUTS.with(|o| {
+        *o.borrow_mut() = (
+            std::time::Instant::now(),
+            vec!["eDP-1".into(), "HDMI-A-1".into()],
+        )
+    });
+    crate::layout::set_unified(false);
+    let mut state = crate::state::SettingsState::new();
+    state.set_active_panel(
+        crate::state::PANELS
+            .iter()
+            .position(|p| matches!(p, Panel::Wallpaper))
+            .unwrap(),
+    );
+    let mut frame = Renderer::new(900, 800);
+    crate::draw_frame(
+        &mut frame,
+        &Theme::dark(),
+        &mut FontCache::new(13.0),
+        &mut crate::IconCache::new(),
+        &state,
+        &mut crate::FocusManager::new(),
+    );
+    let entries = wp::entries_in(
+        &[dir.clone(), dir.join("backgrounds")],
+        Some(&dir.join("backgrounds")),
+    );
+    let theme = Theme::dark();
+    frame.fill_rect(240, 60, 660, 740, theme.token("window").unwrap_or(theme.bg));
+    draw_content(
+        &mut frame,
+        &theme,
+        &mut FontCache::new(13.0),
+        272,
+        60,
+        596,
+        0,
+        "Added Beach day to your photos",
+        &entries,
+    );
+    let rgb: Vec<u8> = frame
+        .pixels()
+        .iter()
+        .flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8])
+        .collect();
+    image::RgbImage::from_raw(900, 800, rgb)
+        .unwrap()
+        .save("/tmp/bl1229-wallpaper.png")
+        .unwrap();
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[path = "bl1397_tests.rs"]
+mod bl1397_tests;
+
+#[path = "bl1270_tests.rs"]
+mod bl1270_tests;
+
+#[path = "bl1739_tests.rs"]
+mod bl1739_tests;
+
+/// Review 28 Nov 20:25 (look-and-feel section 7): the large preview has lg (14 px) rounded corners: at each corner the pixels outside a 14 px
+/// circle are what the card drew there, and the pixels inside it are the preview, at every scale.
+#[test]
+fn the_large_preview_has_lg_14px_rounded_corners_at_every_scale() {
+    let _dir = fixture();
+    let theme = Theme::dark();
+    for scale in [1.0f32, 1.25, 2.0] {
+        let (w, h) = (480u32, 320u32);
+        let mut with = Renderer::new_scaled_f(w, h, scale);
+        let mut card = Renderer::new_scaled_f(w, h, scale);
+        for b in [&mut with, &mut card] {
+            b.clear(theme.token("panel").unwrap_or([21, 24, 29]));
+        }
+        let (x, y, pw, ph) = (30, 30, 360, 202);
+        draw_card(&mut card, &theme, x, y, pw as u32, ph as u32);
+        draw_preview(&mut with, &theme, x, y, pw, ph, "dynamic-dusk.png", "fill");
+        let (bw, _) = with.size_px();
+        let at = |b: &Renderer, px: i32, py: i32| sankasi_toolkit::render::u32_to_rgb(b.pixels()[(py as u32 * bw + px as u32) as usize]);
+        let k = scale;
+        let corners = [(x, y, 1, 1), (x + pw - 1, y, -1, 1), (x, y + ph - 1, 1, -1), (x + pw - 1, y + ph - 1, -1, -1)];
+        for (cx, cy, sx, sy) in corners {
+            // 3 px in along both axes is 15.5 px from the circle's centre (14, 14) of a 14 px corner: outside it, so the card's own pixel
+            let (ox, oy) = ((cx as f32 * k).round() as i32 + (sx as f32 * 3.0 * k).round() as i32 - if sx < 0 { 0 } else { 0 }, (cy as f32 * k).round() as i32 + (sy as f32 * 3.0 * k).round() as i32);
+            let d = |a: [u8; 3], b: [u8; 3]| (0..3).map(|i| (a[i] as i32 - b[i] as i32).abs()).max().unwrap();
+            assert!(d(at(&with, ox, oy), at(&card, ox, oy)) <= 3, "scale {scale}: outside the 14 px corner it is the card's: {:?} vs {:?}", at(&with, ox, oy), at(&card, ox, oy));
+            // 7 px in is 9.9 px from the centre: inside, so the preview (never the card's colour)
+            let (ix, iy) = ((cx as f32 * k).round() as i32 + (sx as f32 * 7.0 * k).round() as i32, (cy as f32 * k).round() as i32 + (sy as f32 * 7.0 * k).round() as i32);
+            assert!(d(at(&with, ix, iy), at(&card, ix, iy)) > 3, "scale {scale}: inside the corner it is the preview");
+        }
+    }
+}
+
+/// BL2799: with a slideshow folder chosen the pane offers the order and the interval slider; the slider writes minutes the compositor reads.
+#[test]
+fn bl2799_the_pane_shows_the_folder_controls_and_the_slider_writes_the_interval() {
+    let dir = fixture();
+    let entries = wp::entries_in(&[dir.clone(), dir.join("backgrounds")], Some(&dir.join("backgrounds")));
+    let theme = Theme::dark();
+    OUTPUTS.with(|o| *o.borrow_mut() = (std::time::Instant::now(), vec!["eDP-1".into()]));
+    let draw = |status: &str| {
+        let mut frame = Renderer::new_scaled_f(900, 900, 1.0);
+        let mut font = FontCache::new(13.0);
+        frame.clear(theme.bg);
+        hits::clear();
+        draw_content(&mut frame, &theme, &mut font, 272, 60, 596, 0, status, &entries);
+        hits::all()
+    };
+    let none = draw("");
+    assert!(none.iter().any(|h| matches!(h.act, Act::WpChooseFolder)), "a folder can be chosen");
+    assert!(!none.iter().any(|h| matches!(h.act, Act::WpIntervalSlider { .. } | Act::WpOrder(_))), "no order or interval before there is a folder");
+    wp::apply_slideshow_folder("/home/ann/Pictures/Trip").unwrap();
+    let with = draw("");
+    assert!(with.iter().any(|h| matches!(h.act, Act::WpClearFolder)), "and the gallery can be used again");
+    assert_eq!(with.iter().filter(|h| matches!(h.act, Act::WpOrder(_))).count(), 2, "alphabetical and shuffled");
+    let slider = with.iter().find(|h| matches!(h.act, Act::WpIntervalSlider { .. })).expect("the interval slider").act.clone();
+    let Act::WpIntervalSlider { track_x, track_w } = slider.clone() else { unreachable!() };
+    // the middle of the track is about 30 minutes; the ends are 1 and 60
+    hits::perform_slider(&slider, track_x + track_w / 2).unwrap();
+    let c = crate::desktop_config::load();
+    assert!((29..=31).contains(&c.wallpaper_slideshow_minutes), "{}", c.wallpaper_slideshow_minutes);
+    assert_eq!(c.wallpaper_slideshow_folder, "/home/ann/Pictures/Trip");
+    hits::perform_slider(&slider, track_x + track_w + 50).unwrap();
+    assert_eq!(crate::desktop_config::load().wallpaper_slideshow_minutes, 60);
+    hits::perform_slider(&slider, track_x - 50).unwrap();
+    assert_eq!(crate::desktop_config::load().wallpaper_slideshow_minutes, 1);
+    hits::perform(&Act::WpOrder("shuffled")).unwrap();
+    assert_eq!(crate::desktop_config::load().wallpaper_slideshow_order, "shuffled");
+    hits::perform(&Act::WpClearFolder).unwrap();
+    assert!(crate::desktop_config::load().wallpaper_slideshow_folder.is_empty());
+}
+
+/// BL4043 (design): render/pixel test at 900×508 scale 2 verifying gallery
+/// thumbnails are ≥80 px logical height and collection tabs span full width.
+#[test]
+fn bl4043_thumbnails_80px_and_tabs_span_width_at_900x508_scale2() {
+    let dir = fixture();
+    let entries = wp::entries_in(
+        &[dir.clone(), dir.join("backgrounds")],
+        Some(&dir.join("backgrounds")),
+    );
+    let theme = Theme::dark();
+    let (width, height) = (900u32, 508u32);
+    let scale = 2.0f32;
+
+    OUTPUTS.with(|o| *o.borrow_mut() = (std::time::Instant::now(), vec!["eDP-1".into()]));
+    let mut frame = Renderer::new_scaled_f(width + 304, height, scale);
+    let mut font = FontCache::new(13.0);
+    frame.clear(theme.bg);
+    hits::clear();
+    draw_content(&mut frame, &theme, &mut font, 272, 60, width, 0, "", &entries);
+
+    // Verify collection tabs span the full gallery width.
+    let all_hits = hits::all();
+    let tabs: Vec<_> = all_hits.iter().filter(|h| matches!(h.act, Act::WpSection(_))).collect();
+    assert!(!tabs.is_empty(), "BL4043: collection tabs must be present");
+    let first_tab_x = tabs.iter().map(|t| t.x).min().unwrap();
+    let last_tab_right = tabs.iter().map(|t| t.x + t.w as i32).max().unwrap();
+    let tab_span = last_tab_right - first_tab_x;
+    assert!(
+        tab_span >= width as i32 - 20,
+        "BL4043: tabs must span gallery width ({}), got span {}",
+        width, tab_span
+    );
+
+    // Verify thumbnail tiles have ≥80 px logical height.
+    let all_hits_tiles = hits::all();
+    let tiles: Vec<_> = all_hits_tiles.iter().filter(|h| matches!(h.act, Act::Wallpaper(_))).collect();
+    assert!(!tiles.is_empty(), "BL4043: gallery tiles must be present");
+    for tile in &tiles {
+        assert!(
+            tile.h >= 80,
+            "BL4043: thumbnail height must be ≥80 px logical, got {} for {:?}",
+            tile.h, tile
+        );
+    }
+
+    // Pixel-level verification: check that thumbnail pixels exist at expected
+    // positions within the rendered frame at scale 2.
+    let bg = sankasi_toolkit::render::rgb_to_u32(theme.bg);
+    let (pw, ph) = frame.size_px();
+    if let Some(first_tile) = tiles.first() {
+        // At scale 2, the tile's physical y range starts at first_tile.y * 2.
+        // Scan the top portion of the first tile for non-background pixels.
+        let phys_y_start = (first_tile.y as u32) * 2;
+        let phys_y_end = ((first_tile.y + first_tile.h as i32) as u32 * 2).min(ph);
+        let phys_x_start = (first_tile.x as u32) * 2;
+        let phys_x_end = ((first_tile.x + first_tile.w as i32) as u32 * 2).min(pw);
+        let mut ink = 0u64;
+        for py in phys_y_start..phys_y_end {
+            for px in phys_x_start..phys_x_end {
+                if frame.pixels()[(py * pw + px) as usize] != bg {
+                    ink += 1;
+                }
+            }
+        }
+        assert!(
+            ink > 100,
+            "BL4043: thumbnail tile must contain rendered pixels at scale 2, found {}",
+            ink
+        );
+    }
+
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+
+// ---- BL4055 ------------------------------------------------------------------------------------------------------------
+
+/// BL4055: gallery top (gy) is pushed below the "In use" note so the note, section headings,
+/// thumbnail labels and pagination never share vertical space. The fix adds note_h to gy.
+#[test]
+fn bl4055_gallery_top_accounts_for_in_use_note_height() {
+    let src = include_str!("wallpaper.rs");
+    let idx = src.find("BL4055: push gallery top below").expect("BL4055 comment must exist in wallpaper.rs");
+    // BL4346: the BL3743 reflow added comments between this comment and the gy line
+    // (the gy expression is ~1090 characters later), so the window widened from 300 to 1200.
+    let context_end = (idx + 1200).min(src.len());
+    let context = &src[idx..context_end];
+    assert!(
+        context.contains("note_h"),
+        "BL4055: must compute note_h for the In use note height"
+    );
+    assert!(
+        context.contains("chips_y + 48 + note_h"),
+        "BL4055: gy must include note_h offset: {}",
+        context
+    );
+}
+
+/// BL4055: note_h is 20 when the note is non-empty, 0 otherwise.
+#[test]
+fn bl4055_note_height_is_conditional() {
+    let src = include_str!("wallpaper.rs");
+    let idx = src.find("BL4055: push gallery top below").expect("BL4055 comment must exist");
+    let context_end = (idx + 300).min(src.len());
+    let context = &src[idx..context_end];
+    assert!(
+        context.contains("!note.is_empty()"),
+        "BL4055: note_h must be conditional on note being non-empty"
+    );
+    assert!(
+        context.contains("{ 20 }") && context.contains("{ 0 }"),
+        "BL4055: note_h must be 20 when present, 0 when absent"
+    );
+}
+
+/// BL4461: preview_file and applied_id must agree on the id they report for a
+/// dynamic-<family> wallpaper, so the large preview, the "In use" badge and the
+/// gallery selection all reference the same entry. Both return the stored family
+/// id; the compositor resolves the light/dark variant internally.
+#[test]
+fn bl4461_preview_file_matches_applied_id_for_dynamic_wallpapers() {
+    let dir = std::env::temp_dir().join(format!(
+        "bl4461-{}-{:?}",
+        std::process::id(),
+        std::thread::current().id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    // Scope env changes to this test only via a guard that restores previous values.
+    struct EnvGuard {
+        vars: Vec<(String, Option<String>)>,
+    }
+    impl EnvGuard {
+        fn set(key: &str, val: impl AsRef<std::path::Path>) -> Self {
+            let prev = crate::tenv::var(key).ok();
+            crate::tenv::set_var(key, val.as_ref());
+            EnvGuard { vars: vec![(key.to_string(), prev)] }
+        }
+    }
+    impl Drop for EnvGuard {
+        fn drop(&mut self) {
+            for (k, v) in self.vars.drain(..) {
+                match v {
+                    Some(p) => crate::tenv::set_var(&k, p),
+                    None => crate::tenv::remove_var(&k),
+                }
+            }
+        }
+    }
+    let _g1 = EnvGuard::set("HOME", &dir);
+    let _g2 = EnvGuard::set("XDG_CONFIG_HOME", dir.join("config"));
+    let _g3 = EnvGuard::set("XDG_DATA_HOME", &dir);
+    let _g4 = EnvGuard::set("SANKASI_WALLPAPER_DIR", &dir);
+    // Provide both variants so applied_id can resolve either one.
+    for name in ["dynamic-dusk.png", "sk-dusk-light.png", "sk-dusk-dark.png"] {
+        image::RgbImage::from_fn(64, 36, |_, _| image::Rgb([40, 90, 160]))
+            .save(dir.join(name))
+            .unwrap();
+    }
+    let mut cfg = crate::desktop_config::DesktopConfig::default();
+    cfg.wallpaper = Some("dynamic-dusk".into());
+    let applied = wp::applied_id(&cfg, &None).expect("dynamic-dusk resolves");
+    let preview = super::preview_file("dynamic-dusk");
+    assert_eq!(
+        applied, preview,
+        "preview_file and applied_id must return the same family id for dynamic wallpapers"
+    );
+    // The gallery's group-key comparison must also match.
+    assert_eq!(
+        crate::system_info::wallpaper_group_key(&applied),
+        crate::system_info::wallpaper_group_key(&preview),
+        "gallery group keys must agree for preview and applied ids"
+    );
+}

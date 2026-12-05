@@ -1,0 +1,20 @@
+# Search vocabulary for the printers pane (docs/design/settings-host.md section 3.3): terms the pane answers to,
+# declared here rather than derived from its title. Each [[section]] has its own term set so search lands inside it.
+
+terms = ["printer", "cups", "lpstat", "ipp", "print", "queue", "default", "test page"]
+
+[[section]]
+name = "Default Printer"
+terms = []
+
+[[section]]
+name = "Test Page"
+terms = ["alignment", "print a sample"]
+
+[[section]]
+name = "Queue"
+terms = []
+
+[[section]]
+name = "Add Printer"
+terms = []

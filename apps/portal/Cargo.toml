@@ -1,0 +1,37 @@
+[package]
+name = "sankasi-portal"
+version = "0.1.0"
+edition = "2021"
+description = "xdg-desktop-portal backend for Sankasi OS: FileChooser, Screenshot, Settings, Notification, AppChooser (BL293, BL406)"
+license = "Apache-2.0"
+
+[lib]
+name = "sankasi_portal"
+path = "src/lib.rs"
+
+[[bin]]
+name = "xdg-desktop-portal-sankasi"
+path = "src/main.rs"
+
+[features]
+# ScreenCast: real PipeWire video streams (libpipewire-0.3-dev and libclang at build time). Off by default so a plain
+# workspace build needs no PipeWire headers; the deb build turns it on (image/build-unified-deb.sh).
+pipewire = ["dep:pipewire"]
+
+[dependencies]
+sankasi-env = { path = "../../crates/sankasi-env" }
+pipewire = { version = "0.8", features = ["v0_3_44"], optional = true }
+zbus = { version = "4", default-features = false, features = ["tokio"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync", "signal", "process", "io-util", "net"] }
+futures-util = "0.3"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+log = "0.4"
+env_logger = "0.11"
+anyhow = "1"
+libc = "0.2"
+sankasi-print = { path = "../../crates/sankasi-print" }
+
+[dev-dependencies]
+tempfile = "3"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "test-util", "process"] }

@@ -1,0 +1,17 @@
+.TH SANKASI-DESKTOP 1 "November 2026" "Sankasi OS" "User Commands"
+.SH NAME
+sankasi-desktop \- desktop icon layer for the Sankasi desktop
+.SH SYNOPSIS
+.B sankasi-desktop
+.SH DESCRIPTION
+.B sankasi-desktop
+draws the items of the desktop folder (XDG_DESKTOP_DIR, ~/Desktop by default) as icons on a grid, below every window,
+through the Wayland layer-shell protocol. A folder can be presented as a sheaf: a tablet that unfurls into an arc of
+cards. The right-click menu offers Sort By, Present As, Content and Open.
+.SH FILES
+.TP
+.I ~/.config/sankasi/desktop-layout.json
+Tile positions, the sort key and the folders presented as a sheaf.
+.SH SEE ALSO
+.BR sankasi-compositor (1),
+.BR sankasi-top-bar (1)

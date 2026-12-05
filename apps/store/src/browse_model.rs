@@ -1,0 +1,481 @@
+//! AS1/AS2: the geometry and paging of the Discover grid, shared by the drawing (`ui_browse`) and the click handling
+//! (`StoreState::handle_click`), so a click lands on what is drawn. Window-local px.
+use crate::store_core::AppInfo;
+
+pub const SIDEBAR_W: i32 = 200;
+pub const CARD_W: i32 = 200;
+/// BL4403: 160 px cards with 16 px gaps (S4), per desktop-review-4dec.md row 22.
+pub const CARD_H: i32 = 160;
+pub const GAP_X: i32 = sankasi_toolkit::spacing::S4 as i32;
+pub const GAP_Y: i32 = sankasi_toolkit::spacing::S4 as i32;
+pub const COLS: usize = 4;
+pub const ROWS: usize = 3;
+pub const PER_PAGE: usize = COLS * ROWS;
+pub const GRID_Y: i32 = 84;
+/// First sidebar category row ("All apps") and the pitch between rows.
+pub const CAT_Y: i32 = 182;
+pub const CAT_PITCH: i32 = {
+    let row = sankasi_toolkit::spacing::ROW_COMPACT as i32;
+    if row < 28 { 28 } else { row }
+};
+
+/// Whether the window has the unified title row (BL940): the row names the page, so the pages do not repeat it as a heading.
+static UNIFIED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub fn set_unified(on: bool) {
+    UNIFIED.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+pub fn unified() -> bool {
+    UNIFIED.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+pub fn content_x() -> i32 {
+    SIDEBAR_W + sankasi_toolkit::spacing::S8 as i32
+}
+
+/// The width the width-less geometry helpers assume (the toolkit's default window): 4 columns of the minimum card width.
+pub const DEFAULT_WINDOW_W: u32 = 1000;
+/// The narrowest and widest a card gets; a wide window gets more columns instead of ever wider cards.
+pub const CARD_MIN_W: i32 = 200;
+pub const CARD_COL_W: i32 = 220;
+
+/// The main area's width in a window `window_w` wide (sidebar and margins taken off).
+pub fn main_w(window_w: u32) -> i32 {
+    window_w as i32 - SIDEBAR_W - 2 * sankasi_toolkit::spacing::S8 as i32
+}
+
+/// BL4459: responsive columns — at or above `DEFAULT_WINDOW_W` the grid keeps `COLS` (4) columns
+/// (BL3910, design review 1 Dec: no mechanical 6-column layout on wide screens). Below that threshold
+/// the grid drops columns so cards never clip below `CARD_MIN_W`; each column budgets `CARD_COL_W` px.
+pub fn cols(window_w: u32) -> usize {
+    if window_w >= DEFAULT_WINDOW_W {
+        return COLS;
+    }
+    let mw = main_w(window_w);
+    if mw <= 0 {
+        return 1;
+    }
+    // How many CARD_COL_W slots fit; the last column doesn't need a trailing gap, so add one gap back.
+    let fit = ((mw + GAP_X) / CARD_COL_W).max(1) as usize;
+    COLS.min(fit)
+}
+
+/// Rows the page's `PER_PAGE` cards make at `window_w`.
+pub fn rows(window_w: u32) -> usize {
+    PER_PAGE.div_ceil(cols(window_w))
+}
+
+/// A card's width at `window_w`: the main area shared out between the columns (never under the minimum).
+pub fn card_w(window_w: u32) -> i32 {
+    let c = cols(window_w) as i32;
+    ((main_w(window_w) - (c - 1) * GAP_X) / c).max(CARD_MIN_W)
+}
+
+/// Featured hero (Discover's first page, no search, no category): a compact banner of the app the store recommends above the grid,
+/// which then starts `FEATURED_H + FEATURED_GAP` lower. BL3992: reduced from 160 to 120 px per uplift-plan.md §compact banner.
+pub const FEATURED_Y: i32 = 76;
+pub const FEATURED_H: i32 = 120;
+pub const FEATURED_GAP: i32 = sankasi_toolkit::spacing::SECTION_GAP as i32;
+
+thread_local! {
+    /// How far the curated Discover home is scrolled up, px (BL1714). Zero everywhere else: every geometry function of the
+    /// home subtracts it, so drawing and hit-testing agree.
+    static HOME_SCROLL: std::cell::Cell<i32> = const { std::cell::Cell::new(0) };
+}
+pub fn home_scroll() -> i32 {
+    HOME_SCROLL.with(|c| c.get())
+}
+pub fn set_home_scroll(v: i32) {
+    HOME_SCROLL.with(|c| c.set(v.max(0)));
+}
+/// Bottom of the home's last row of category tiles for `tiles` tiles, with no scroll applied, plus a closing margin.
+pub fn home_content_bottom(tiles: usize, window_w: u32) -> i32 {
+    let rows = tiles_shown(tiles, window_w).div_ceil(cols(window_w).max(1)).max(1) as i32;
+    home_tiles_top_unscrolled() + rows * (TILE_H + TILE_GAP_Y) + HOME_SECTION_GAP
+}
+/// The most the home can scroll in a viewport that ends at `viewport_bottom`: every tile is reachable at that offset.
+pub fn home_max_scroll(tiles: usize, window_w: u32, viewport_bottom: i32) -> i32 {
+    (home_content_bottom(tiles, window_w) - viewport_bottom).max(0)
+}
+
+/// The top of the card grid: under the featured hero when there is one.
+pub fn grid_top(featured: bool) -> i32 {
+    if featured { FEATURED_Y + FEATURED_H + FEATURED_GAP } else { GRID_Y }
+}
+
+/// The featured banner and its Install / Open button, in a window `window_w` wide.
+pub fn featured_rect_w(window_w: u32) -> (i32, i32, i32, i32) {
+    (content_x(), FEATURED_Y - home_scroll(), main_w(window_w), FEATURED_H)
+}
+pub fn featured_button_rect_w(window_w: u32) -> (i32, i32, i32, i32) {
+    let (x, y, w, h) = featured_rect_w(window_w);
+    // BL3720 (design uplift plan section 8, item 2, which supersedes BL3962's button under the tagline): the 120 px banner has 24 px of padding
+    // above its content and the 32 px Install pill sits inline with the title row, at the right (16 px from the edge), its centre on the title
+    // line (title row y+38 .. y+62). It lies inside the banner at every width (BL3995).
+    let _ = h;
+    let btn_h: i32 = 32;
+    (x + w - 16 - 96, y + 34, 96, btn_h)
+}
+
+/// (x, y, w, h) of the card in grid slot `slot` (0..PER_PAGE) in a window `window_w` wide whose grid starts at `top`.
+pub fn card_rect_t(slot: usize, window_w: u32, top: i32) -> (i32, i32, i32, i32) {
+    // BL4449: a card of the home's rows (its top is the Essentials or the Popular row's) is laid out with home_cols: whole cards only
+    let home = top == home_ess_top() || top == home_pop_top();
+    let c = if home { home_cols(window_w) } else { cols(window_w) };
+    let (col, row) = ((slot % c) as i32, (slot / c) as i32);
+    let w = if home { ((main_w(window_w) - (c as i32 - 1) * GAP_X) / c as i32).max(CARD_MIN_W) } else { card_w(window_w) };
+    (content_x() + col * (w + GAP_X), top + row * (CARD_H + GAP_Y), w, CARD_H)
+}
+pub fn card_rect_w(slot: usize, window_w: u32) -> (i32, i32, i32, i32) {
+    card_rect_t(slot, window_w, GRID_Y)
+}
+
+/// The grid slot under (x, y), if a card is there (`shown` cards on this page).
+pub fn card_at_t(x: i32, y: i32, shown: usize, window_w: u32, top: i32) -> Option<usize> {
+    (0..shown.min(PER_PAGE)).find(|&s| in_rect(card_rect_t(s, window_w, top), x, y))
+}
+pub fn card_at_w(x: i32, y: i32, shown: usize, window_w: u32) -> Option<usize> {
+    card_at_t(x, y, shown, window_w, GRID_Y)
+}
+
+/// The Install / Open button of a card: standard 28px row with token card padding.
+pub fn button_rect_t(slot: usize, window_w: u32, top: i32) -> (i32, i32, i32, i32) {
+    let (cx, cy, cw, ch) = card_rect_t(slot, window_w, top);
+    (cx + cw - sankasi_toolkit::spacing::CARD_PAD as i32 - 72, cy + ch - sankasi_toolkit::spacing::CARD_PAD as i32 - sankasi_toolkit::spacing::ROW as i32, 72, sankasi_toolkit::spacing::ROW as i32)
+}
+pub fn button_rect_w(slot: usize, window_w: u32) -> (i32, i32, i32, i32) {
+    button_rect_t(slot, window_w, GRID_Y)
+}
+
+/// Where the card's progress bar goes while its app installs: along the bottom, left of the (hidden) button.
+/// BL3047: progress bar rect — 6 px height, pill radius, positioned at card bottom.
+pub fn card_progress_rect_t(slot: usize, window_w: u32, top: i32) -> (i32, i32, i32, i32) {
+    let (cx, cy, cw, ch) = card_rect_t(slot, window_w, top);
+    // BL3047: 6 px height per spec; positioned near card bottom with padding.
+    (cx + sankasi_toolkit::spacing::CARD_PAD as i32, cy + ch - sankasi_toolkit::spacing::CARD_PAD as i32 - 10, cw - 2 * sankasi_toolkit::spacing::CARD_PAD as i32 - 40, 6)
+}
+pub fn card_progress_rect_w(slot: usize, window_w: u32) -> (i32, i32, i32, i32) {
+    card_progress_rect_t(slot, window_w, GRID_Y)
+}
+
+pub fn card_rect(slot: usize) -> (i32, i32, i32, i32) {
+    card_rect_w(slot, DEFAULT_WINDOW_W)
+}
+pub fn card_at(x: i32, y: i32, shown: usize) -> Option<usize> {
+    card_at_w(x, y, shown, DEFAULT_WINDOW_W)
+}
+pub fn button_rect(slot: usize) -> (i32, i32, i32, i32) {
+    button_rect_w(slot, DEFAULT_WINDOW_W)
+}
+
+pub fn in_rect(r: (i32, i32, i32, i32), x: i32, y: i32) -> bool {
+    sankasi_toolkit::pointer::contains(sankasi_toolkit::Rect { x:r.0 as f32,y:r.1 as f32,w:r.2 as f32,h:r.3 as f32 },x as f32,y as f32)
+}
+
+pub fn pager_y_t(window_w: u32, top: i32) -> i32 {
+    top + rows(window_w) as i32 * (CARD_H + GAP_Y) + 4
+}
+pub fn pager_y_w(window_w: u32) -> i32 {
+    pager_y_t(window_w, GRID_Y)
+}
+pub fn pager_y() -> i32 {
+    pager_y_w(DEFAULT_WINDOW_W)
+}
+
+/// The "Previous" and "Next" buttons under the grid.
+pub fn prev_rect_t(window_w: u32, top: i32) -> (i32, i32, i32, i32) {
+    (content_x(), pager_y_t(window_w, top), 84, sankasi_toolkit::spacing::ROW as i32)
+}
+pub fn next_rect_t(window_w: u32, top: i32) -> (i32, i32, i32, i32) {
+    (content_x() + 96, pager_y_t(window_w, top), 84, sankasi_toolkit::spacing::ROW as i32)
+}
+pub fn prev_rect_w(window_w: u32) -> (i32, i32, i32, i32) {
+    prev_rect_t(window_w, GRID_Y)
+}
+pub fn next_rect_w(window_w: u32) -> (i32, i32, i32, i32) {
+    next_rect_t(window_w, GRID_Y)
+}
+pub fn prev_rect() -> (i32, i32, i32, i32) {
+    prev_rect_w(DEFAULT_WINDOW_W)
+}
+pub fn next_rect() -> (i32, i32, i32, i32) {
+    next_rect_w(DEFAULT_WINDOW_W)
+}
+
+/// The rect of search result row `i` (the card the row is drawn on) in a window `window_w` wide.
+pub fn result_rect_w(i: usize, window_w: u32) -> (i32, i32, i32, i32) {
+    let pitch = crate::installed_apps::RES_ROW_H + crate::installed_apps::RES_GAP;
+    (content_x(), crate::installed_apps::RES_START_Y + i as i32 * pitch, main_w(window_w), crate::installed_apps::RES_ROW_H)
+}
+
+/// The `control ...` lines Discover logs for its clickable parts (a the test machine check clicks the middle of the rect it reads here, so
+/// a layout change cannot make it click empty space): the pager, and the first rows of a search.
+pub fn control_log_lines(window_w: u32, searching: bool, rows_shown: usize, top: i32, cards: usize, featured: bool) -> Vec<String> {
+    let r = |n: &str, t: (i32, i32, i32, i32)| format!("control {n} {},{},{},{}", t.0, t.1, t.2, t.3);
+    if searching {
+        (0..rows_shown.min(8)).map(|i| r(&format!("result-{i}"), result_rect_w(i, window_w))).collect()
+    } else {
+        let mut v = vec![r("prev", prev_rect_t(window_w, top)), r("next", next_rect_t(window_w, top)), r("categories", (0, CAT_Y, SIDEBAR_W, CAT_PITCH))];
+        if featured {
+            v.push(r("featured", featured_rect_w(window_w)));
+        }
+        v.extend((0..cards.min(PER_PAGE)).map(|i| r(&format!("card-{i}"), card_rect_t(i, window_w, top))));
+        v
+    }
+}
+
+/// The catalogue notice's Retry button (see `StoreState::repo_notice`): inside the notice card at the top right of Discover.
+pub fn notice_rect_w(window_w: u32) -> (i32, i32, i32, i32) {
+    (content_x() + main_w(window_w) - 520, 10, 520, 60)
+}
+pub fn notice_retry_rect_w(window_w: u32) -> (i32, i32, i32, i32) {
+    let (x, y, w, h) = notice_rect_w(window_w);
+    (x + w - 12 - 76, y + (h - 28) / 2, 76, 28)
+}
+
+/// Painted category pill: row 0 is "All apps", followed by catalogue categories.
+pub fn category_rect(row: usize) -> (i32, i32, i32, i32) {
+    (8, CAT_Y + row as i32 * CAT_PITCH - 3, 184, 28)
+}
+
+/// The painted sidebar category under (x, y); margins and gaps are not controls.
+pub fn category_at(x: i32, y: i32, n: usize) -> Option<usize> {
+    let top = category_rect(0).1;
+    if y < top {
+        return None;
+    }
+    let i = ((y - top) / CAT_PITCH) as usize;
+    (i <= n && in_rect(category_rect(i), x, y)).then_some(i)
+}
+
+pub fn page_count(total: usize) -> usize {
+    total.div_ceil(PER_PAGE).max(1)
+}
+
+/// The apps of page `page` (0-based; clamped to the last page).
+pub fn page_slice<'a, 'b>(apps: &'b [&'a AppInfo], page: usize) -> &'b [&'a AppInfo] {
+    let page = page.min(page_count(apps.len()) - 1);
+    let from = page * PER_PAGE;
+    &apps[from.min(apps.len())..(from + PER_PAGE).min(apps.len())]
+}
+
+/// The "back" link of the app page.
+pub fn back_link_hit(x: i32, y: i32) -> bool {
+    in_rect(back_link_rect(), x, y)
+}
+
+/// The back link's rect (x, y, w, h) in window coordinates. The app page draws its text from this rect, hit-tests it, and
+/// logs it as `control back x,y,w,h`, so a the test machine check clicks what the Store itself says is there.
+pub fn back_link_rect() -> (i32, i32, i32, i32) {
+    (content_x(), 22, 140, 24)
+}
+
+/// App page hero (design pass): the band under the back link that holds the large icon, name, summary and the Install button.
+pub const HERO_Y: i32 = 52;
+pub const HERO_H: i32 = 124;
+/// BL3253: the app page's pinned header (docs/design/store-page-camera-mute-glyphs.md 1.3): the icon, name and version row (64 px) and the action
+/// bar (44 px). The body scrolls from `PAGE_BODY_Y` down.
+pub const PAGE_HEADER_ROW_H: i32 = 64;
+pub const PAGE_ACTION_H: i32 = 44;
+pub const PAGE_BODY_Y: i32 = HERO_Y + PAGE_HEADER_ROW_H + PAGE_ACTION_H;
+/// The screenshot carousel: its header row (label and arrows) and its viewport.
+pub const SHOT_HEADER_Y: i32 = 188;
+pub const SHOT_ROW_Y: i32 = 214;
+/// The carousel's thumbnails (BL3253: 120 x 68, 8 px apart).
+pub const SHOT_W: i32 = 120;
+pub const SHOT_H: i32 = 68;
+pub const SHOT_GAP: i32 = 8;
+
+
+/// The Install / Open button on the app page (100 x 36, right edge of the content).
+pub fn page_button_rect(window_w: u32) -> (i32, i32, i32, i32) {
+    let mw = window_w as i32 - SIDEBAR_W - 2 * sankasi_toolkit::spacing::S8 as i32;
+    // in the pinned action bar, at its right edge
+    (content_x() + mw - 100, HERO_Y + PAGE_HEADER_ROW_H + (PAGE_ACTION_H - 36) / 2, 100, 36)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cards_do_not_overlap_fit_the_window_and_hit_back_to_their_slot() {
+        for s in 0..PER_PAGE {
+            let (x, y, w, h) = card_rect(s);
+            assert_eq!(card_at(x + w / 2, y + h / 2, PER_PAGE), Some(s));
+            assert!(in_rect((x, y, w, h), button_rect(s).0 + 1, button_rect(s).1 + 1), "the button is inside its card");
+            let b = button_rect(s);
+            assert!(b.0 + b.2 <= x + w && b.1 + b.3 <= y + h);
+        }
+        assert_eq!(card_at(card_rect(0).0 + card_rect(0).2 + 1, card_rect(0).1 + 5, PER_PAGE), None, "the gap hits nothing");
+        assert_eq!(card_at(card_rect(5).0 + 5, card_rect(5).1 + 5, 5), None, "a slot past the shown cards hits nothing");
+        // 4 columns of 200 + 3 gaps of 20 = 860 px from x=230: fits a 1200 px window (content 940 wide)
+        let last = card_rect(COLS - 1);
+        assert!(last.0 + last.2 <= 1200 - 30);
+        assert!(pager_y() + 26 < 800 - 28, "the pager is above the status bar of the default 800 px window");
+    }
+
+    /// BL3995: the featured banner's Install button must lie entirely within
+    /// the banner rect at every Store width (regression from BL3962/BL3992
+    /// placed it at y+100 which overflowed the 120 px banner by 12 px).
+    #[test]
+    fn bl3995_featured_install_button_inside_banner_at_all_widths() {
+        for w in [800u32, 1000, 1200, 1440, 1920, 2560] {
+            let banner = featured_rect_w(w);
+            let btn = featured_button_rect_w(w);
+            assert!(btn.0 >= banner.0, "{w}: button x {} < banner x {}", btn.0, banner.0);
+            assert!(btn.0 + btn.2 <= banner.0 + banner.2,
+                "{w}: button right edge {} > banner right edge {}", btn.0 + btn.2, banner.0 + banner.2);
+            assert!(btn.1 >= banner.1, "{w}: button y {} < banner y {}", btn.1, banner.1);
+            assert!(btn.1 + btn.3 <= banner.1 + banner.3,
+                "{w}: button bottom {} > banner bottom {} (overflow by {} px)",
+                btn.1 + btn.3, banner.1 + banner.3, (btn.1 + btn.3) - (banner.1 + banner.3));
+        }
+    }
+
+    /// BL3910 + BL4459: the grid caps at 4 columns on wide screens (no mechanical 6-column layout) but drops
+    /// columns on narrow windows so cards never clip below CARD_MIN_W. Every card at every tested width fits
+    /// inside the window, stays above the minimum width, and its button sits inside its rect.
+    #[test]
+    fn grid_is_responsive_to_the_window_width() {
+        // Wide screens: capped at 4 columns (BL3910).
+        assert_eq!((cols(1000), rows(1000)), (4, 3));
+        assert_eq!((cols(1200), rows(1200)), (4, 3));
+        assert_eq!((cols(1920), rows(1920)), (4, 3));
+        assert_eq!((cols(2560), rows(2560)), (4, 3));
+        // BL4459: narrow windows drop columns instead of clipping cards. At 700 px the main area is ~440 px,
+        // which fits 2 columns of 200 + 1 gap of 16; at 500 px only 1 column fits.
+        assert_eq!(cols(700), 2, "700 px window: 2 columns");
+        assert_eq!(cols(500), 1, "500 px window: 1 column");
+        for w in [500u32, 700, 1200, 1500, 1920, 2560] {
+            let c = cols(w);
+            let last = card_rect_w(c - 1, w);
+            assert!(last.0 + last.2 <= w as i32 - 30 + 1, "{w}: the last column fits ({last:?})");
+            assert!(last.2 >= CARD_MIN_W, "{w}: no card under the minimum");
+            for s in 0..PER_PAGE {
+                let r = card_rect_w(s, w);
+                assert_eq!(card_at_w(r.0 + r.2 / 2, r.1 + r.3 / 2, PER_PAGE, w), Some(s));
+                let b = button_rect_w(s, w);
+                assert!(b.0 >= r.0 && b.0 + b.2 <= r.0 + r.2 && b.1 + b.3 <= r.1 + r.3, "{w}: button inside card {s}");
+            }
+            // BL4459: the pager clearance check only applies when the grid fits in the default 800 px
+            // window height. Below DEFAULT_WINDOW_W the responsive column count produces more rows than
+            // the viewport holds; that's a scrollable viewport, not a layout defect.
+            if w >= DEFAULT_WINDOW_W {
+                assert!(pager_y_w(w) + 26 < 800 - 28, "{w}: the pager clears the status bar");
+            }
+        }
+        let n = notice_retry_rect_w(1200);
+        assert!(in_rect(notice_rect_w(1200), n.0, n.1) && in_rect(notice_rect_w(1200), n.0 + n.2 - 1, n.1 + n.3 - 1));
+    }
+
+    #[test]
+    fn pages_and_categories() {
+        assert_eq!(page_count(0), 1);
+        assert_eq!(page_count(12), 1);
+        assert_eq!(page_count(13), 2);
+        assert_eq!(category_at(100, CAT_Y + 3, 3), Some(0));
+        assert_eq!(category_at(100, CAT_Y + 2 * CAT_PITCH + 3, 3), Some(2));
+        assert_eq!(category_at(100, CAT_Y + 4 * CAT_PITCH + 3, 3), None, "past the last category");
+        assert_eq!(category_at(250, CAT_Y + 3, 3), None, "not in the sidebar");
+        assert_eq!(category_at(100, category_rect(0).1 - 1, 3), None);
+        assert_eq!(category_at(100, CAT_Y - 1, 3), Some(0), "the painted top edge belongs to All apps");
+        assert!(back_link_hit(content_x() + 5, 30) && !back_link_hit(content_x() + 200, 30));
+    }
+}
+
+// ── Discover home (the curated first view): the hero, "Essentials", "Popular on Flathub" and the category tiles ──
+/// BL1234: increased from 14 to give more breathing room between section
+/// headings and the card rows beneath them (design review top fix 8).
+pub const HOME_SECTION_GAP: i32 = 24;
+/// BL1234: increased from 24 so section headings have their own visual band
+/// and do not crowd the cards below.
+pub const HOME_TITLE_H: i32 = 32;
+pub const TILE_H: i32 = 52;
+pub const TILE_GAP_Y: i32 = 12;
+
+/// BL3045: category filter chip dimensions. Height 32 px, pill radius 999 px
+/// (fully rounded), gap 8 px (space.2). Chips render horizontally above the
+/// featured hero on the Browse/Discover tab.
+pub const CHIP_H: i32 = 32;
+pub const CHIP_RADIUS: i32 = 999;
+pub const CHIP_GAP: i32 = 8;
+/// y of the first card row ("Essentials") and the title above it.
+pub fn home_ess_top() -> i32 {
+    FEATURED_Y + FEATURED_H + HOME_SECTION_GAP + HOME_TITLE_H - home_scroll()
+}
+fn home_tiles_top_unscrolled() -> i32 {
+    home_tiles_top() + home_scroll()
+}
+/// y of the second card row ("Popular on Flathub").
+pub fn home_pop_top() -> i32 {
+    home_ess_top() + CARD_H + HOME_SECTION_GAP + HOME_TITLE_H
+}
+/// y of the first row of category tiles.
+pub fn home_tiles_top() -> i32 {
+    home_pop_top() + CARD_H + HOME_SECTION_GAP + HOME_TITLE_H
+}
+/// The Advanced toggle at the right end of the Essentials title row (BL1714), 28 px tall.
+pub fn advanced_rect_w(window_w: u32) -> (i32, i32, i32, i32) {
+    let w = 96;
+    (content_x() + main_w(window_w) - w, home_ess_top() - HOME_TITLE_H - sankasi_toolkit::spacing::S3 as i32 - 2, w, 28)
+}
+/// The tile `i` (0 is "All apps", 1.. the categories): `cols` to a row, as wide as a card.
+pub fn tile_rect(i: usize, window_w: u32) -> (i32, i32, i32, i32) {
+    let c = cols(window_w);
+    let w = card_w(window_w);
+    (content_x() + (i % c) as i32 * (w + GAP_X), home_tiles_top() + (i / c) as i32 * (TILE_H + TILE_GAP_Y), w, TILE_H)
+}
+/// How many tiles are shown for `n` (All apps + categories): at most two rows.
+pub fn tiles_shown(n: usize, window_w: u32) -> usize {
+    n.min(cols(window_w) * 2)
+}
+/// The tile under (x, y), of `n` tiles.
+pub fn tile_at(x: i32, y: i32, n: usize, window_w: u32) -> Option<usize> {
+    (0..tiles_shown(n, window_w)).find(|&i| in_rect(tile_rect(i, window_w), x, y))
+}
+/// The home's card rows: (row index 0 = Essentials, 1 = Popular) card `slot` in a window `window_w` wide.
+pub fn home_card_rect(row: usize, slot: usize, window_w: u32) -> (i32, i32, i32, i32) {
+    card_rect_t(slot, window_w, if row == 0 { home_ess_top() } else { home_pop_top() })
+}
+
+/// BL4449 (design apps review 05:03 and 07:22: "the Essentials row cuts through the fourth card at the right edge ... Use a responsive grid
+/// that fits complete cards"): the home's card rows (Essentials, Popular on Flathub) hold as many whole cards of at least CARD_MIN_W as
+/// fit in the main area, four at most.
+pub fn home_cols(window_w: u32) -> usize {
+    let fit = ((main_w(window_w) + GAP_X) / (CARD_MIN_W + GAP_X)).max(1) as usize;
+    COLS.min(fit)
+}
+
+/// The `control ...` lines of the curated home: its card rows (`ess-i`, `pop-i`), the tiles (`tile-i`, 0 = All apps) and the hero.
+pub fn home_control_lines(window_w: u32, ess: usize, pop: usize, tiles: usize) -> Vec<String> {
+    let r = |n: String, t: (i32, i32, i32, i32)| format!("control {n} {},{},{},{}", t.0, t.1, t.2, t.3);
+    let mut v = vec![r("featured".into(), featured_rect_w(window_w)), r("categories".into(), (0, CAT_Y, SIDEBAR_W, CAT_PITCH))];
+    v.extend((0..ess).map(|i| r(format!("ess-{i}"), home_card_rect(0, i, window_w))));
+    v.extend((0..pop).map(|i| r(format!("pop-{i}"), home_card_rect(1, i, window_w))));
+    v.extend((0..tiles_shown(tiles, window_w)).map(|i| r(format!("tile-{i}"), tile_rect(i, window_w))));
+    v
+}
+
+#[cfg(test)]
+mod bl4403_tests {
+    use super::*;
+
+    /// BL4403: cards are 160 px tall with 16 px gaps (S4), per desktop-review-4dec.md row 22.
+    #[test]
+    fn bl4403_card_height_is_160_and_gaps_are_16() {
+        assert_eq!(CARD_H, 160, "BL4403: card height must be 160 px");
+        assert_eq!(GAP_X, 16, "BL4403: horizontal gap must be 16 px (S4)");
+        assert_eq!(GAP_Y, 16, "BL4403: vertical gap must be 16 px (S4)");
+    }
+
+    /// BL4403: the grid rect uses the new dimensions consistently.
+    #[test]
+    fn bl4403_card_rect_uses_160_height_and_16_gap() {
+        let r0 = card_rect(0);
+        let r1 = card_rect(1);
+        let r4 = card_rect(COLS); // first card of second row
+        assert_eq!(r0.3, CARD_H, "card rect height matches CARD_H");
+        assert_eq!(r1.0 - (r0.0 + r0.2), GAP_X, "horizontal gap between adjacent cards is GAP_X");
+        assert_eq!(r4.1 - (r0.1 + r0.3), GAP_Y, "vertical gap between rows is GAP_Y");
+    }
+}

@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Text Editor
+Comment=Sankasi OS text editor
+Exec=/usr/bin/sankasi-text %f
+Icon=sankasi-text
+Terminal=false
+Categories=Utility;TextEditor;
+MimeType=text/plain;
+StartupNotify=true
+StartupWMClass=sankasi-text
+Keywords=text;editor;notes;
+X-Sankasi-Shortcuts=Ctrl+N=New;Ctrl+O=Open;Ctrl+S=Save;Ctrl+F=Find;Ctrl+Z=Undo;Ctrl+W=Close

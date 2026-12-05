@@ -1,0 +1,48 @@
+#!/usr/bin/python3 -I
+"""Start only a freshly provisioned guest in its volatile home."""
+import json
+import os
+from pathlib import Path
+import pwd
+import stat
+import subprocess
+import time
+
+uid = os.getuid()
+if not (61184 <= uid <= 65519 and pwd.getpwuid(uid).pw_name == "guest"):
+    raise SystemExit("guest session requires a transient guest identity")
+state = Path("/run/sankasi-guest-control/state.json")
+if state.is_symlink() or state.stat().st_uid != 0:
+    raise SystemExit("untrusted guest session state")
+record = json.loads(state.read_text())
+if record.get("uid") != uid or record.get("phase") != "open":
+    raise SystemExit("guest PAM session is not open")
+home = Path("/run/sankasi-guest/home")
+st = home.lstat()
+if not stat.S_ISDIR(st.st_mode) or st.st_uid != uid or stat.S_IMODE(st.st_mode) != 0o700:
+    raise SystemExit("invalid volatile guest home")
+runtime = Path(f"/run/user/{uid}")
+if runtime.is_symlink() or runtime.stat().st_uid != uid or not os.environ.get("XDG_SESSION_ID"):
+    raise SystemExit("guest login requires a logind runtime session")
+os.umask(0o077)
+os.environ.update(HOME=str(home), USER="guest", LOGNAME="guest", SHELL="/bin/sh",
+                  XDG_RUNTIME_DIR=str(runtime), SANKASI_GUEST_SESSION="1",
+                  DBUS_SESSION_BUS_ADDRESS=f"unix:path={runtime}/bus")
+for key, suffix in [("XDG_CONFIG_HOME", ".config"), ("XDG_CACHE_HOME", ".cache"),
+                    ("XDG_DATA_HOME", ".local/share"), ("XDG_STATE_HOME", ".local/state")]:
+    os.environ[key] = str(home / suffix)
+    (home / suffix).mkdir(parents=True, exist_ok=True)
+os.chdir(home)
+# pam_systemd queues the user manager asynchronously. Wait for socket activation
+# before importing the guest home into D-Bus and systemd's activation environment.
+deadline = time.monotonic() + 10
+while not (runtime / "bus").is_socket():
+    if time.monotonic() >= deadline:
+        raise SystemExit("guest session bus did not start")
+    time.sleep(0.05)
+# pam_systemd starts the user manager with the NSS default home (/). Correct
+# activation environments before any desktop service can write user state.
+subprocess.run(["/usr/bin/dbus-update-activation-environment", "--systemd", "HOME", "SHELL",
+                "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME"],
+               check=True, timeout=15)
+os.execv("/usr/libexec/sankasi/start-session.sh", ["/usr/libexec/sankasi/start-session.sh"])

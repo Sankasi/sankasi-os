@@ -1,0 +1,9 @@
+// Sankasi OS live image only (BL4353): the installer kiosk runs as _greetd (the compositor refuses root). Its Shut Down and Restart ask logind for
+// PowerOff / Reboot as that user; without this rule polkit can refuse (the session is not "active" to polkit until logind says so, other sessions or
+// inhibitors count as "multiple sessions"), the compositor logs "power action failed" and the machine stays on. There is no other account on the live image.
+polkit.addRule(function(action, subject) {
+    if (subject.user == "_greetd" &&
+        /^org\.freedesktop\.login1\.(power-off|reboot|halt)(-multiple-sessions|-ignore-inhibit)?$/.test(action.id)) {
+        return polkit.Result.YES;
+    }
+});

@@ -1,0 +1,333 @@
+{
+  "date_utc": "2026-11-27",
+  "host": "WS1; AMD EPYC 7371; 32 logical CPUs; Linux 6.12.111+deb13-amd64",
+  "baseline_source": "455d24220",
+  "profile": "release",
+  "output": "BL449-1, 1920x1080 @1x, 60 Hz",
+  "method": "fresh process/private XDG and home; launch to nonblank SHM content received; OS caches not evicted; same benchmark binary in all runs; build-tree Settings given live-output capability only on disposable private server",
+  "benchmark_sha256": "071a75f8c9c0544220e358e581914dd97e0e30cd2b74237fd915073e4a24f6be",
+  "budget_ms_exclusive": 300,
+  "runs": {
+    "before": [
+      {
+        "app": "sankasi-files",
+        "elapsed_ms": 189.017449,
+        "width": 1920,
+        "height": 1020,
+        "colours": 32
+      },
+      {
+        "app": "sankasi-settings",
+        "elapsed_ms": 282.348248,
+        "width": 900,
+        "height": 1020,
+        "colours": 32
+      },
+      {
+        "app": "sankasi-terminal",
+        "elapsed_ms": 110.649248,
+        "width": 1920,
+        "height": 1020,
+        "colours": 32
+      },
+      {
+        "app": "sankasi-files",
+        "elapsed_ms": 177.926299,
+        "width": 1920,
+        "height": 1020,
+        "colours": 32
+      },
+      {
+        "app": "sankasi-settings",
+        "elapsed_ms": 266.987779,
+        "width": 900,
+        "height": 1020,
+        "colours": 32
+      },
+      {
+        "app": "sankasi-terminal",
+        "elapsed_ms": 106.141288,
+        "width": 1920,
+        "height": 1020,
+        "colours": 32
+      },
+      {
+        "app": "sankasi-files",
+        "elapsed_ms": 162.222623,
+        "width": 1920,
+        "height": 1020,
+        "colours": 32
+      },
+      {
+        "app": "sankasi-settings",
+        "elapsed_ms": 271.31495900000004,
+        "width": 900,
+        "height": 1020,
+        "colours": 32
+      },
+      {
+        "app": "sankasi-terminal",
+        "elapsed_ms": 111.404812,
+        "width": 1920,
+        "height": 1020,
+        "colours": 32
+      },
+      {
+        "app": "sankasi-files",
+        "elapsed_ms": 169.81258699999998,
+        "width": 1920,
+        "height": 1020,
+        "colours": 32
+      },
+      {
+        "app": "sankasi-settings",
+        "elapsed_ms": 292.22935,
+        "width": 900,
+        "height": 1020,
+        "colours": 32
+      },
+      {
+        "app": "sankasi-terminal",
+        "elapsed_ms": 119.414347,
+        "width": 1920,
+        "height": 1020,
+        "colours": 32
+      },
+      {
+        "app": "sankasi-files",
+        "elapsed_ms": 158.811788,
+        "width": 1920,
+        "height": 1020,
+        "colours": 32
+      },
+      {
+        "app": "sankasi-settings",
+        "elapsed_ms": 287.271312,
+        "width": 900,
+        "height": 1020,
+        "colours": 32
+      },
+      {
+        "app": "sankasi-terminal",
+        "elapsed_ms": 97.12603899999999,
+        "width": 1920,
+        "height": 1020,
+        "colours": 32
+      }
+    ],
+    "headless_after": [
+      {
+        "app": "sankasi-files",
+        "elapsed_ms": 142.088336,
+        "width": 1920,
+        "height": 1020,
+        "colours": 32
+      },
+      {
+        "app": "sankasi-settings",
+        "elapsed_ms": 226.637059,
+        "width": 900,
+        "height": 1020,
+        "colours": 32
+      },
+      {
+        "app": "sankasi-terminal",
+        "elapsed_ms": 69.11138799999999,
+        "width": 1920,
+        "height": 1020,
+        "colours": 32
+      },
+      {
+        "app": "sankasi-files",
+        "elapsed_ms": 133.301117,
+        "width": 1920,
+        "height": 1020,
+        "colours": 32
+      },
+      {
+        "app": "sankasi-settings",
+        "elapsed_ms": 221.230616,
+        "width": 900,
+        "height": 1020,
+        "colours": 32
+      },
+      {
+        "app": "sankasi-terminal",
+        "elapsed_ms": 72.708412,
+        "width": 1920,
+        "height": 1020,
+        "colours": 32
+      },
+      {
+        "app": "sankasi-files",
+        "elapsed_ms": 148.086463,
+        "width": 1920,
+        "height": 1020,
+        "colours": 32
+      },
+      {
+        "app": "sankasi-settings",
+        "elapsed_ms": 227.025691,
+        "width": 900,
+        "height": 1020,
+        "colours": 32
+      },
+      {
+        "app": "sankasi-terminal",
+        "elapsed_ms": 71.759214,
+        "width": 1920,
+        "height": 1020,
+        "colours": 32
+      },
+      {
+        "app": "sankasi-files",
+        "elapsed_ms": 138.80195700000002,
+        "width": 1920,
+        "height": 1020,
+        "colours": 32
+      },
+      {
+        "app": "sankasi-settings",
+        "elapsed_ms": 221.468004,
+        "width": 900,
+        "height": 1020,
+        "colours": 32
+      },
+      {
+        "app": "sankasi-terminal",
+        "elapsed_ms": 82.96431899999999,
+        "width": 1920,
+        "height": 1020,
+        "colours": 32
+      },
+      {
+        "app": "sankasi-files",
+        "elapsed_ms": 127.630617,
+        "width": 1920,
+        "height": 1020,
+        "colours": 32
+      },
+      {
+        "app": "sankasi-settings",
+        "elapsed_ms": 226.51793800000002,
+        "width": 900,
+        "height": 1020,
+        "colours": 32
+      },
+      {
+        "app": "sankasi-terminal",
+        "elapsed_ms": 80.541233,
+        "width": 1920,
+        "height": 1020,
+        "colours": 32
+      }
+    ],
+    "standalone_after": [
+      {
+        "app": "sankasi-files",
+        "elapsed_ms": 149.06391,
+        "width": 1920,
+        "height": 1020,
+        "colours": 32
+      },
+      {
+        "app": "sankasi-settings",
+        "elapsed_ms": 247.658284,
+        "width": 900,
+        "height": 1020,
+        "colours": 32
+      },
+      {
+        "app": "sankasi-terminal",
+        "elapsed_ms": 108.65358,
+        "width": 1920,
+        "height": 1020,
+        "colours": 32
+      },
+      {
+        "app": "sankasi-files",
+        "elapsed_ms": 146.57907,
+        "width": 1920,
+        "height": 1020,
+        "colours": 32
+      },
+      {
+        "app": "sankasi-settings",
+        "elapsed_ms": 241.73069999999998,
+        "width": 900,
+        "height": 1020,
+        "colours": 32
+      },
+      {
+        "app": "sankasi-terminal",
+        "elapsed_ms": 80.79860699999999,
+        "width": 1920,
+        "height": 1020,
+        "colours": 32
+      },
+      {
+        "app": "sankasi-files",
+        "elapsed_ms": 142.057143,
+        "width": 1920,
+        "height": 1020,
+        "colours": 32
+      },
+      {
+        "app": "sankasi-settings",
+        "elapsed_ms": 255.01712300000003,
+        "width": 900,
+        "height": 1020,
+        "colours": 32
+      },
+      {
+        "app": "sankasi-terminal",
+        "elapsed_ms": 74.651611,
+        "width": 1920,
+        "height": 1020,
+        "colours": 32
+      },
+      {
+        "app": "sankasi-files",
+        "elapsed_ms": 139.33149,
+        "width": 1920,
+        "height": 1020,
+        "colours": 32
+      },
+      {
+        "app": "sankasi-settings",
+        "elapsed_ms": 258.231467,
+        "width": 900,
+        "height": 1020,
+        "colours": 32
+      },
+      {
+        "app": "sankasi-terminal",
+        "elapsed_ms": 88.44208300000001,
+        "width": 1920,
+        "height": 1020,
+        "colours": 32
+      },
+      {
+        "app": "sankasi-files",
+        "elapsed_ms": 163.555854,
+        "width": 1920,
+        "height": 1020,
+        "colours": 32
+      },
+      {
+        "app": "sankasi-settings",
+        "elapsed_ms": 259.40836499999995,
+        "width": 900,
+        "height": 1020,
+        "colours": 32
+      },
+      {
+        "app": "sankasi-terminal",
+        "elapsed_ms": 84.049921,
+        "width": 1920,
+        "height": 1020,
+        "colours": 32
+      }
+    ]
+  }
+}

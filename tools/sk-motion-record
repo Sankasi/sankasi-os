@@ -1,0 +1,120 @@
+#!/usr/bin/env python3
+"""BL1636: the motion recorder of docs/design/fluid.md section 18.
+
+Records one named property's presentation value and presentation velocity for every frame, with the retarget points marked
+(the MotionRetargeted events of Appendix D), from the compositor's telemetry ring (the "telemetry" key of the inspect report):
+
+  sk-motion-record --property window.3.opacity --csv curve.csv --svg curve.svg [--file report.json | --socket [PATH]]
+
+Properties of a window in motion are named window.<id>.opacity and window.<id>.scale.
+
+It writes developer diagnostics, so it refuses to run unless the developer-diagnostics flag is set: the environment
+SANKASI_DEVELOPER_DIAGNOSTICS=1, or the file /etc/sankasi/developer-diagnostics (next to /etc/sankasi/test-input).
+"""
+import argparse
+import json
+import os
+import socket
+import sys
+
+FLAG_FILE = "/etc/sankasi/developer-diagnostics"
+
+
+def diagnostics_enabled():
+    return os.environ.get("SANKASI_DEVELOPER_DIAGNOSTICS") == "1" or os.path.exists(FLAG_FILE)
+
+
+def read_report(args):
+    if args.file:
+        with open(args.file, "rb") as f:
+            return json.loads(f.read())
+    if args.socket is not None:
+        path = args.socket or os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/run/user/1000"), "sankasi", "compositor.sock")
+        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        s.connect(path)
+        data = b""
+        while True:
+            chunk = s.recv(1 << 16)
+            if not chunk:
+                break
+            data += chunk
+        return json.loads(data)
+    return json.loads(sys.stdin.read())
+
+
+def rows_of(report, prop):
+    """One row per presented frame of the property, in time order, with the retargets folded into the frame they fall in."""
+    t = report.get("telemetry", report)
+    events = t.get("events", []) if isinstance(t, dict) else list(t)
+    samples = sorted((e for e in events if e.get("type") == "MotionSample" and e["property"] == prop), key=lambda e: e["t_ms"])
+    retargets = sorted((e for e in events if e.get("type") == "MotionRetargeted" and e["property"] == prop), key=lambda e: e["t_ms"])
+    rows = [{"t_ms": s["t_ms"], "value": s["value"], "velocity": s["velocity"], "retarget": 0, "old_velocity": "", "new_velocity": ""} for s in samples]
+    for r in retargets:
+        # the frame whose time is the first at or after the retarget
+        for row in rows:
+            if row["t_ms"] >= r["t_ms"] - 1e-9:
+                row["retarget"] = 1
+                row["old_velocity"] = r["old_velocity"]
+                row["new_velocity"] = r["new_velocity"]
+                break
+    return rows
+
+
+def write_csv(path, rows):
+    with open(path, "w") as f:
+        f.write("t_ms,value,velocity,retarget,old_velocity,new_velocity\n")
+        for r in rows:
+            f.write(f"{r['t_ms']},{r['value']},{r['velocity']},{r['retarget']},{r['old_velocity']},{r['new_velocity']}\n")
+
+
+def write_svg(path, rows, prop):
+    w, h, pad = 640, 240, 24
+    if not rows:
+        t0, t1, lo, hi = 0.0, 1.0, 0.0, 1.0
+    else:
+        t0, t1 = rows[0]["t_ms"], rows[-1]["t_ms"]
+        lo, hi = min(r["value"] for r in rows), max(r["value"] for r in rows)
+    span_t, span_v = max(t1 - t0, 1e-9), max(hi - lo, 1e-9)
+    x = lambda t: pad + (t - t0) / span_t * (w - 2 * pad)
+    y = lambda v: h - pad - (v - lo) / span_v * (h - 2 * pad)
+    pts = " ".join(f"{x(r['t_ms']):.2f},{y(r['value']):.2f}" for r in rows)
+    marks = "".join(
+        f'<line x1="{x(r["t_ms"]):.2f}" y1="{pad}" x2="{x(r["t_ms"]):.2f}" y2="{h - pad}" stroke="currentColor" stroke-dasharray="4 3"/>'
+        f'<text x="{x(r["t_ms"]) + 4:.2f}" y="{pad + 10}" font-size="10" fill="currentColor">retarget {r["t_ms"]:.1f} ms</text>'
+        for r in rows
+        if r["retarget"]
+    )
+    with open(path, "w") as f:
+        f.write(
+            f'<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}" role="img" aria-label="{prop}">'
+            f'<polyline points="{pts}" fill="none" stroke="currentColor" stroke-width="1.5"/>{marks}</svg>\n'
+        )
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(description="record a property's presentation value and velocity with its retarget points")
+    p.add_argument("--property", required=True, help="e.g. window.3.opacity")
+    p.add_argument("--csv", help="write the frames as CSV")
+    p.add_argument("--svg", help="write the curve as SVG")
+    p.add_argument("--file", help="a saved inspect report")
+    p.add_argument("--socket", nargs="?", const="", help="read the report from the compositor's inspect socket")
+    args = p.parse_args(argv)
+    if not diagnostics_enabled():
+        print("sk-motion-record: refusing to run: the developer-diagnostics flag is not set "
+              "(SANKASI_DEVELOPER_DIAGNOSTICS=1 or " + FLAG_FILE + ")", file=sys.stderr)
+        return 3
+    rows = rows_of(read_report(args), args.property)
+    if not rows:
+        print(f"sk-motion-record: no samples of {args.property} in the ring", file=sys.stderr)
+        return 4
+    if args.csv:
+        write_csv(args.csv, rows)
+    if args.svg:
+        write_svg(args.svg, rows, args.property)
+    if not args.csv and not args.svg:
+        write_csv("/dev/stdout", rows)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,170 @@
+# Settings pane declarations (docs/design/settings-host.md section 3). One [[pane]] per pane, exactly six fields:
+#   id          current identity
+#   previous    previous identity (optional, one only, never a chain)
+#   roam        value classes that may follow the user: preference, machine-fact, secret
+#   vocabulary  search vocabulary file, relative to this directory
+#   symbol      named glyph for the sidebar mark
+#   colour      enclosure colour as a design token name (optional, defaults to accent; Design chooses per pane)
+
+[[pane]]
+id = "display"
+roam = ["machine-fact"]
+vocabulary = "vocab/display.toml"
+symbol = "desktop"
+colour = "accent"
+
+[[pane]]
+id = "network"
+roam = ["machine-fact"]
+vocabulary = "vocab/network.toml"
+symbol = "wifi"
+colour = "accent"
+
+[[pane]]
+id = "bluetooth"
+roam = ["machine-fact"]
+vocabulary = "vocab/bluetooth.toml"
+symbol = "bluetooth"
+colour = "accent"
+
+[[pane]]
+id = "sound"
+roam = ["preference", "machine-fact"]
+vocabulary = "vocab/sound.toml"
+symbol = "volume-high"
+colour = "accent"
+
+[[pane]]
+id = "power"
+roam = ["preference", "machine-fact"]
+vocabulary = "vocab/power.toml"
+symbol = "battery-full"
+colour = "accent"
+
+[[pane]]
+id = "users"
+roam = ["machine-fact"]
+vocabulary = "vocab/users.toml"
+symbol = "user"
+colour = "accent"
+
+[[pane]]
+id = "wallpaper"
+roam = ["preference"]
+vocabulary = "vocab/wallpaper.toml"
+symbol = "image"
+colour = "accent"
+
+[[pane]]
+id = "keyboard"
+roam = ["preference", "machine-fact"]
+vocabulary = "vocab/keyboard.toml"
+symbol = "keyboard"
+colour = "accent"
+
+[[pane]]
+id = "appearance"
+roam = ["preference"]
+vocabulary = "vocab/appearance.toml"
+symbol = "palette"
+colour = "accent"
+
+[[pane]]
+id = "mouse-touchpad"
+roam = ["preference"]
+vocabulary = "vocab/mouse-touchpad.toml"
+symbol = "mouse"
+colour = "accent"
+
+[[pane]]
+id = "date-time"
+roam = ["preference", "machine-fact"]
+vocabulary = "vocab/date-time.toml"
+symbol = "clock"
+colour = "accent"
+
+[[pane]]
+id = "notifications"
+roam = ["preference"]
+vocabulary = "vocab/notifications.toml"
+symbol = "bell"
+colour = "accent"
+
+[[pane]]
+id = "privacy-security"
+roam = ["preference"]
+vocabulary = "vocab/privacy-security.toml"
+symbol = "shield"
+colour = "accent"
+
+[[pane]]
+id = "default-apps"
+roam = ["preference"]
+vocabulary = "vocab/default-apps.toml"
+symbol = "settings"
+colour = "accent"
+
+[[pane]]
+id = "apps"
+roam = ["machine-fact"]
+vocabulary = "vocab/apps.toml"
+symbol = "shopping-bag"
+colour = "accent"
+
+[[pane]]
+id = "startup"
+roam = ["machine-fact"]
+vocabulary = "vocab/startup.toml"
+symbol = "play"
+colour = "accent"
+
+[[pane]]
+id = "printers"
+roam = ["machine-fact"]
+vocabulary = "vocab/printers.toml"
+symbol = "printer"
+colour = "accent"
+
+[[pane]]
+id = "region-language"
+roam = ["preference"]
+vocabulary = "vocab/region-language.toml"
+symbol = "globe"
+colour = "accent"
+
+[[pane]]
+id = "accessibility"
+roam = ["preference"]
+vocabulary = "vocab/accessibility.toml"
+symbol = "accessibility"
+colour = "accent"
+
+[[pane]]
+id = "about"
+roam = []
+vocabulary = "vocab/about.toml"
+symbol = "info"
+colour = "accent"
+
+[[pane]]
+id = "updates"
+roam = ["preference"]
+vocabulary = "vocab/updates.toml"
+symbol = "refresh"
+colour = "accent"
+
+[[pane]]
+id = "biometrics"
+# preference: use fingerprint to unlock; machine fact: the enrolled finger ids; secret: the templates (fprintd keeps them, they never roam)
+roam = ["preference", "machine-fact"]
+vocabulary = "vocab/biometrics.toml"
+symbol = "fingerprint"
+colour = "accent"
+
+[[pane]]
+id = "focus"
+# BL2780: focus mode allowed-apps editor — preference: active mode and per-mode allowlists
+roam = ["preference"]
+vocabulary = "vocab/focus.toml"
+symbol = "moon"
+colour = "accent"

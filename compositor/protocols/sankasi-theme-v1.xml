@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<protocol name="sankasi_theme_v1">
+  <copyright>
+    Copyright 2026 the Sankasi OS authors. Theme generations (docs/design/theme-generation.md): when the palette, mode, accent or an accessibility look
+    (Reduce transparency, Reduce motion, high contrast) changes, every surface of every process must change in ONE compositor frame.
+    The compositor announces a numbered generation; each client pre-loads the new look, draws and commits its next frame with it,
+    then acks the generation; the compositor holds the output's next presentation until every client that was told has acked, or one
+    frame has passed, and applies its own look (window chrome, materials, wallpaper tint) in that same presented frame.
+    The same file is in compositor/protocols and crates/sankasi-toolkit/protocols (a test keeps them equal).
+  </copyright>
+
+  <interface name="sankasi_theme_manager_v1" version="1">
+    <description summary="theme generations">A global of the Sankasi compositor, offered to every client.</description>
+    <request name="destroy" type="destructor"/>
+    <request name="get_theme">
+      <description summary="follow the theme generation">
+        The client takes part in theme generations. Sent first: `generation` with the current number (nothing to ack). A client that does
+        not bind this global keeps working: it reads its look itself and may change a frame or more away from the others (the fallback).
+      </description>
+      <arg name="id" type="new_id" interface="sankasi_theme_v1"/>
+    </request>
+  </interface>
+
+  <interface name="sankasi_theme_v1" version="1">
+    <description summary="one client's view of the theme generation"/>
+    <request name="destroy" type="destructor"/>
+    <request name="ack">
+      <description summary="a frame drawn in the generation has been committed">
+        The client has committed (wl_surface.commit) a frame drawn with generation `generation`'s look. Sent after that commit, on the
+        same connection, so the compositor sees the buffer before the ack. An ack of an older generation, or one nobody waits for, is ignored.
+      </description>
+      <arg name="generation" type="uint"/>
+    </request>
+    <event name="generation">
+      <description summary="the look changed (or, on bind, is now)">
+        `generation` increases with every change. `hash` identifies the look the compositor read (a hex digest of the resolved theme:
+        palette, mode, accent, Reduce transparency, Reduce motion, high contrast); a client reads its look when it gets the event and
+        draws its next frame with it, at the first frame callback that follows (at once when no callback is pending). The event sent on
+        bind carries the current generation and wants no ack.
+      </description>
+      <arg name="generation" type="uint"/>
+      <arg name="hash" type="string"/>
+    </event>
+  </interface>
+</protocol>

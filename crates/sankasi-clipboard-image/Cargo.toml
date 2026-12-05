@@ -1,0 +1,8 @@
+[package]
+name = "sankasi-clipboard-image"
+version = "0.1.0"
+license = "Apache-2.0"
+edition = "2021"
+
+[dependencies]
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }

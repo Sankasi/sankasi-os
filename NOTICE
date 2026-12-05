@@ -1,0 +1,20 @@
+Sankasi OS
+Copyright 2026 the Sankasi OS authors
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+This product includes third-party software and assets under their own licences:
+- compositor/third_party/smithay and compositor/third_party/wayland-backend:
+  patched copies of Smithay and wayland-backend, MIT licence (LICENSE.txt in each directory).
+- Fluent UI System Icons path data (design/fluent/engine-icons.json): MIT licence,
+  Copyright (c) 2020 Microsoft Corporation (design/fluent/LICENSE).
+- flag-icons SVG flags (apps/installer/assets/flags): MIT licence, Copyright (c) 2013
+  Panayiotis Lipiridis (LICENSE in that directory).
+- DejaVu Sans Mono (crates/sankasi-toolkit/src/fallback_font.ttf): Bitstream Vera / DejaVu licence.
+- Natural Earth land polygons (apps/installer/assets/world-land.json): public domain.
+- Inter typeface (crates/sankasi-toolkit/fonts, design/fonts): SIL Open Font License 1.1.
+- Noto Sans Indic fonts (crates/sankasi-toolkit/fonts/indic): SIL Open Font License 1.1.
+Rust crate dependencies are fetched from crates.io under their own licences (see Cargo.lock).
+
+The Sankasi name and logo are trademarks and are not licensed under the
+Apache License; see TRADEMARKS.md.

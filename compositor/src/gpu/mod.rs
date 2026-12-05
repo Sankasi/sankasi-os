@@ -1,0 +1,3576 @@
+//! CG2: composition on the GPU, with the CPU path as the fallback.
+//!
+//! The CPU composes the desktop under the topmost large overlay (the launcher, a control centre) once, as a texture;
+//! the GPU draws that texture, the overlay over its frosted backdrop and the cursor into the display buffer. While the
+//! overlay is open a hover change in it costs an upload of its buffer and one GPU pass, not a 3840 x 2160 CPU blend
+//! (owner PC: 3 to 12 fps with the launcher open). With no overlay the GPU draws the CPU's frame and the cursor.
+//!
+//! Safety: EGL and GBM are loaded at run time, so a machine without them starts as before. Any failure (no EGL, a
+//! software-only GL, a failed import of the display buffers, a GL error, a first frame that does not match the CPU's)
+//! turns the GPU path off for the rest of the session and the CPU path draws. `SANKASI_GPU=0` (or desktop.json
+//! `gpu_composition: false`) keeps it off.
+
+use glow::HasContext;
+
+pub(crate) mod damage;
+pub(crate) mod egl;
+pub mod layers;
+mod motion;
+pub mod rastertime;
+pub mod readback;
+mod scene;
+
+pub use egl::gbm_device;
+pub use egl::GlContext;
+pub use scene::{OffscreenTarget, Scene, SceneInputs};
+
+/// Scene bytes already carry the display transfer curve. The live readback
+/// target and headless target must use linear storage, avoiding an extra encode.
+pub const READBACK_INTERNAL_FORMAT: u32 = glow::RGBA8;
+
+use crate::state::{CompositorState, Rect, ShellSurfaceId};
+
+/// CG3: while the GPU composes, windows' dmabufs are imported as they are, not copied on commit.
+/// Set by the main loop when someone asked for the frame the monitor really shows (the trigger file `save-gpu-frame` next to the inspect
+/// socket): the next `readback_into` also writes what it read from the GPU as `gpu-frame.ppm` there. On the test machine (NVIDIA) the screen is this
+/// readback; every screenshot (grim, screencopy, the PC checks) is the CPU composer's `capture_screenshot`, a different picture.
+pub static SAVE_NEXT_READBACK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Write RGBA pixels as a binary PPM (RGB), through a temporary file and a rename so a reader never sees half of it.
+pub fn write_ppm_atomic(path: &std::path::Path, w: u32, h: u32, rgba: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut rgb = Vec::with_capacity((w * h * 3) as usize + 32);
+    rgb.extend_from_slice(format!("P6\n{w} {h}\n255\n").as_bytes());
+    for px in rgba.chunks_exact(4).take((w * h) as usize) {
+        rgb.extend_from_slice(&px[..3]);
+    }
+    let tmp = path.with_extension("ppm.tmp");
+    std::fs::File::create(&tmp)?.write_all(&rgb)?;
+    std::fs::rename(&tmp, path)
+}
+
+thread_local! {
+    /// The strips `draw_vibrancy_regions` probed this frame (window, x, y, width): `readback_into` reads them again from the finished frame.
+    static VIB_PROBES: std::cell::RefCell<Vec<(u64, i32, i32, usize)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Tests: build the frame in its own texture and copy it at the end, as the NVIDIA readback target does (it has no texture view to draw
+/// straight into), whatever target the test made.
+#[cfg(test)]
+pub static FORCE_INDIRECT_TEST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+#[cfg(test)]
+use FORCE_INDIRECT_TEST as FORCE_INDIRECT;
+#[cfg(not(test))]
+static FORCE_INDIRECT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// the test machine 26 Nov: why a window was not drawn by the layered GPU frame (once a second per window and reason), to find where the sidebar material
+/// is lost.
+fn note_frame_path(id: u64, why: &'static str) {
+    static LAST: std::sync::Mutex<Option<std::collections::HashMap<(u64, &'static str), std::time::Instant>>> = std::sync::Mutex::new(None);
+    let mut g = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    let m = g.get_or_insert_with(Default::default);
+    if m.get(&(id, why)).is_none_or(|t| t.elapsed() >= std::time::Duration::from_secs(1)) {
+        m.insert((id, why), std::time::Instant::now());
+        tracing::info!(window = id, why, "gpu frame: window path");
+    }
+}
+
+static ZERO_COPY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Milliseconds on the monotonic clock (for spacing retries).
+pub fn monotonic_ms() -> u64 {
+    static T0: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    T0.get_or_init(std::time::Instant::now)
+        .elapsed()
+        .as_millis() as u64
+}
+
+/// Whether windows' dmabufs go to the GPU uncopied (the GPU path runs).
+pub fn zero_copy() -> bool {
+    ZERO_COPY.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Set by the backend when the GPU path starts or stops.
+pub fn set_zero_copy(on: bool) {
+    ZERO_COPY.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Whether the GPU path may be tried: on unless `SANKASI_GPU=0` or desktop.json says `gpu_composition: false`.
+pub fn wanted(setting: Option<bool>) -> bool {
+    match sankasi_env::var("SANKASI_GPU").ok().as_deref() {
+        Some("0") | Some("off") | Some("false") => false,
+        Some("1") | Some("on") | Some("true") => true,
+        _ => setting.unwrap_or(true),
+    }
+}
+
+/// Whether a software GL (llvmpipe, softpipe, swrast) may be used: only for tests and headless measuring
+/// (`SANKASI_GPU_ALLOW_SOFTWARE=1`); on a real display it would be slower than the CPU path.
+pub fn allow_software() -> bool {
+    sankasi_env::var("SANKASI_GPU_ALLOW_SOFTWARE").is_ok_and(|v| v == "1")
+}
+
+/// The overlay the GPU blends itself: the topmost visible layer client above the windows, on a layer of its own,
+/// covering at least a quarter of the screen, with a buffer. None while the window switcher is up (the CPU draws it
+/// over everything).
+pub fn overlay(state: &CompositorState) -> Option<ShellSurfaceId> {
+    // a locked session shows the lock frame alone: no client surface is drawn over it
+    if crate::session::idle_lock::is_locked(state) {
+        return None;
+    }
+    // a bar of the compositor's own stays above any overlay, so the CPU composes them together
+    if state.switcher.is_some() || crate::shell::top_bars_up(state) {
+        return None;
+    }
+    let above: Vec<_> = state
+        .shell_surfaces
+        .values()
+        .filter(|s| s.visible && s.client_drawn && s.layer >= crate::shell::ABOVE_WINDOWS)
+        .filter(|s| s.client_pixels.is_some() && state.surface_in_view(s))
+        .collect();
+    let top = above.iter().max_by_key(|s| s.layer)?;
+    if above.iter().filter(|s| s.layer == top.layer).count() > 1 {
+        return None;
+    }
+    let (lw, lh) = state.output.logical_size();
+    let area = top.geometry.width as u64 * top.geometry.height as u64;
+    (area * 4 >= lw as u64 * lh as u64).then_some(top.id)
+}
+
+/// A hash of everything the CPU draws under `overlay` (not its pixels: the identity of each buffer, which every
+/// commit replaces). Equal hashes mean the desktop under the overlay is unchanged and its texture can stay. None when
+/// it must be drawn again anyway (windows in motion).
+pub fn base_signature(state: &CompositorState, overlay: Option<ShellSurfaceId>) -> Option<u64> {
+    use std::hash::{Hash, Hasher};
+    // a window that is closing is motion too: its ghost fades over the desktop for a while, and the frame it ends on must be drawn
+    // again (without it, the cached frame stayed at the first frame of the fade: a closed window left on the screen)
+    if !state.motion.active.is_empty() || !state.motion.ghosts.is_empty() {
+        return None;
+    }
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    // the lock frame: locked or not, and what the prompt shows
+    (
+        crate::session::idle_lock::is_locked(state),
+        state.lock_prompt.rev,
+        state.lock_prompt.shake_frame(),
+    )
+        .hash(&mut h);
+    // the workspace pill is up for under two seconds after a switch: its words are part of what is on the screen, so the
+    // frame is composed when it comes and when it goes, and reused in between (D09)
+    state.workspace_osd.and_then(|o| o.text()).hash(&mut h);
+    state.output.physical_size.hash(&mut h);
+    state.output.buffer_scale().hash(&mut h);
+    // SC5: which monitor's view this is, and whether its own wallpaper has been decoded
+    state.view_output.hash(&mut h);
+    if state.view_output.is_some() {
+        crate::shell::wallpaper_ready(state).hash(&mut h);
+    }
+    crate::shell::capture_bar_text(state).hash(&mut h);
+    // OR16: the safe-mode banner appearing or going must reach the screen
+    crate::shell::safe_banner_text().hash(&mut h);
+    state
+        .remote_session
+        .as_ref()
+        .map(|s| (&s.who, s.control))
+        .hash(&mut h);
+    let mut ids: Vec<_> = state
+        .shell_surfaces
+        .iter()
+        .filter(|(_, s)| state.surface_in_view(s))
+        .map(|(id, _)| *id)
+        .collect();
+    ids.sort_by_key(|i| i.0);
+    for id in ids {
+        if Some(id) == overlay {
+            continue;
+        }
+        let s = &state.shell_surfaces[&id];
+        (id.0, s.visible, s.layer, s.client_drawn).hash(&mut h);
+        rect_hash(s.geometry, &mut h);
+        s.client_dest.hash(&mut h);
+        if let Some(t) = &s.texture {
+            (
+                t.pixels.as_ptr() as usize,
+                t.pixels.len(),
+                t.width,
+                t.height,
+                t.frame_seq,
+            )
+                .hash(&mut h);
+        }
+        if let Some(c) = &s.client_pixels {
+            (
+                s.buffer_seq,
+                c.pixels.as_ptr() as usize,
+                c.pixels.len(),
+                c.width,
+                c.height,
+                c.scale,
+            )
+                .hash(&mut h);
+        }
+    }
+    let signature_order = if state.overview.is_some() {
+        crate::windows::stacking_order(state)
+    } else {
+        crate::windows::visible_stacking_order(state)
+    };
+    for id in signature_order {
+        let Some(w) = state.windows.get(&id) else {
+            continue;
+        };
+        (
+            id.0,
+            &w.title,
+            w.focused,
+            w.minimized,
+            w.maximized,
+            w.fullscreen,
+            w.chrome,
+        )
+            .hash(&mut h);
+        (
+            w.hovered_button,
+            w.titlebar_pointer,
+            w.pressed_button,
+            w.tab_group,
+            w.tab_index,
+            &w.tabs,
+            &w.toolbar,
+            w.focus_t.map(|t| (t.elapsed().as_millis() / 16).min(9)),
+            w.popups.len(),
+            w.ssd_radius,
+            w.sheet_parent.map(|p| p.0),
+        )
+            .hash(&mut h);
+        for p in &w.popups {
+            (p.id.0, p.position, p.client_seq, p.window_geometry_offset,
+                crate::or10::should_exclude_from_capture(w.protection, false)).hash(&mut h);
+            rect_hash(p.geometry, &mut h);
+        }
+        rect_hash(w.geometry, &mut h);
+        crate::window_opacity::for_window(state, id).to_bits().hash(&mut h);
+        crate::portal_sheets::blocked(state, id).hash(&mut h);
+        // CG3: a window's dmabuf, by the identity of this commit's handle
+        if let Some(d) = &w.client_dmabuf {
+            (std::sync::Arc::as_ptr(d) as usize, d.inode).hash(&mut h);
+        }
+        if let Some(c) = &w.client_pixels {
+            // D09: hash content identity (pointer + length + dimensions), not client_seq.
+            // A partial in-place commit (client_rows.is_some()) writes damaged rows into the
+            // existing buffer without reallocating, so the pointer and length stay the same.
+            // Hashing client_seq here invalidated the signature on every commit, forcing full
+            // 4K recomposition even when only a small region changed (owner PC: compose_ms=63
+            // for a single dirty commit). With content-identity hashing, the signature stays
+            // stable across partial commits and compose_cached takes the reuse path.
+            (
+                c.pixels.as_ptr() as usize,
+                c.pixels.len(),
+                c.width,
+                c.height,
+                c.scale,
+            )
+                .hash(&mut h);
+        }
+    }
+    (state.pane.active_workspace(), state.windows_dark).hash(&mut h);
+    let mut output_workspaces: Vec<_> = state.output_workspaces.iter().map(|(id, workspace)| (id.0, *workspace)).collect();
+    output_workspaces.sort_unstable();
+    output_workspaces.hash(&mut h);
+    format!(
+        "{:?}{:?}",
+        state.display_modes,
+        crate::shell::SsdLook::for_state(state)
+    )
+    .hash(&mut h);
+    format!("{:?}", state.active_theme).hash(&mut h);
+    Some(h.finish())
+}
+
+/// HD6: returns the output-space origin (gx, gy) for a window, offsetting by the
+/// host's client_rect when the window is embedded inside another window's body rect.
+/// Falls back to the window's own geometry when there is no host or the host is gone.
+/// BL4411: the window acrylic's cloud field (screen-aligned) and the blur layers of the windows (one each).
+const ACR_CLOUD: u64 = 21u64 << 56;
+fn acr_blur_id(id: crate::state::WindowId) -> u64 {
+    (22u64 << 56) | id.0
+}
+
+/// BL4411: lay the acrylic (or, under Reduce transparency, its opaque fallback) under the window's pixels at `r`. What is blurred is
+/// what lies behind the window in the frame so far: the desktop and the windows under it. The blur is kept while that and the place
+/// are unchanged (`under`: the items drawn so far), so a window that does not move costs only its draw.
+#[allow(clippy::too_many_arguments)]
+fn draw_window_acrylic(
+    gl: &glow::Context,
+    scene: &mut scene::Scene,
+    timer: &mut rastertime::RasterTimer,
+    blurs: &mut u64,
+    state: &CompositorState,
+    ws: &crate::state::WindowState,
+    r: Rect,
+    radii: (u32, u32),
+    size: (u32, u32),
+    bg_sig: u64,
+    under: &[(Rect, u64)],
+) -> anyhow::Result<()> {
+    use std::hash::{Hash, Hasher};
+    let look = crate::shell::SsdLook::for_state(state);
+    let t = crate::window_acrylic::active_tokens(look.dark);
+    let (pw, ph) = size;
+    let solid = crate::window_acrylic::solid_fallback(&state.display_modes);
+    if !scene.has_layer(ACR_CLOUD, (pw / 8).max(8), (ph / 8).max(8)) {
+        let (px, cw, ch) = crate::window_acrylic::cloud_texture(pw, ph);
+        scene.upload_layer(gl, ACR_CLOUD, &px, cw, ch, None)?;
+    }
+    let region = clip_to(r, pw, ph);
+    let mut blur = None;
+    if !solid && region.width > 0 && region.height > 0 {
+        timer.begin(gl, rastertime::Layer::Blur);
+        let mut k = std::collections::hash_map::DefaultHasher::new();
+        (bg_sig, region.x, region.y, region.width, region.height).hash(&mut k);
+        for (ir, ih) in under {
+            if layers::reaches(*ir, region) {
+                ih.hash(&mut k);
+            }
+        }
+        let bid = acr_blur_id(ws.id);
+        if scene.blur_scene_down(gl, bid, region, t.blur, k.finish(), crate::window_acrylic::BLUR_DOWNSAMPLE)? {
+            *blurs += 1;
+        }
+        blur = Some(bid);
+    }
+    timer.begin(gl, rastertime::Layer::Glass);
+    let mix = if solid || blur.is_none() {
+        1.0
+    } else if ws.focused {
+        0.0
+    } else {
+        crate::window_acrylic::INACTIVE_SOLID_MIX
+    };
+    scene.draw_acrylic(gl, blur, region, ACR_CLOUD, r, radii, size, &t, mix, false)?;
+    timer.end(gl);
+    Ok(())
+}
+
+fn hosted_origin(ws: &crate::state::WindowState, state: &CompositorState, si: i32) -> (i32, i32) {
+    if let Some(host_id) = ws.host_id {
+        if let Some(host) = state.windows.get(&host_id) {
+            let cr = crate::ssd::client_rect(host);
+            return ((ws.geometry.x + cr.x) * si, (ws.geometry.y + cr.y) * si);
+        }
+    }
+    (ws.geometry.x * si, ws.geometry.y * si)
+}
+
+fn rect_hash(r: Rect, h: &mut impl std::hash::Hasher) {
+    use std::hash::Hash;
+    (r.x, r.y, r.width, r.height).hash(h);
+}
+
+/// SC9: raw pointers to pitched XRGB8888 (little-endian BGRX) dumb buffers. The compositor loop is single-threaded,
+/// so these are safe to hold; they are invalidated when the backend drops the DrmBuffers.
+pub struct ReadbackSlot {
+    pub ptr: *mut u8,
+    pub pitch: u32,
+    pub width: u32,
+    pub height: u32,
+}
+
+// SAFETY: ReadbackSlot is only accessed from the single-threaded compositor loop.
+unsafe impl Send for ReadbackSlot {}
+unsafe impl Sync for ReadbackSlot {}
+
+/// Where a frame goes: an offscreen texture (tests, headless) or one of the display's buffers (by index).
+pub enum Target {
+    Offscreen(OffscreenTarget),
+    /// the display's buffers: a framebuffer on each and, when the driver can show one, a texture view of the same
+    /// memory (then the frame is built straight in the buffer, with no copy at the end)
+    Display(Vec<(glow::Framebuffer, Option<egl::ImportedDmabuf>)>),
+    /// SC9: NVIDIA non-GBM path — render to an offscreen FBO, then glReadPixels into the mmap'd dumb buffer.
+    /// The offscreen FBO is used for drawing; after finish_layers the caller invokes readback_into() to copy
+    /// pixels into the slot matching the current back buffer index.
+    Readback {
+        fbo: glow::Framebuffer,
+        tex: glow::Texture,
+        slots: Vec<ReadbackSlot>,
+    },
+}
+
+impl Target {
+    /// BL358: the live dumb-buffer path and its tests use one linear RGBA8
+    /// framebuffer setup. Encoding sRGB again here brightens the CPU frame.
+    pub fn readback(gl: &glow::Context, w: u32, h: u32, slots: Vec<ReadbackSlot>) -> anyhow::Result<Self> {
+        let target = OffscreenTarget::new(gl, w, h)?;
+        Ok(Self::Readback { fbo: target.fb, tex: target.tex, slots })
+    }
+}
+
+/// Where a window's decoration goes relative to its buffer's top-left (frame pixels), and its size.
+type DecoPlace = ((i32, i32), (u32, u32));
+
+/// The GPU path: its context, scene, targets and what is already uploaded.
+pub struct GpuCompositor {
+    pub ctx: GlContext,
+    scene: Scene,
+    pub target: Target,
+    target_size: (u32,u32),
+    /// BL497: conservative completion before KMS submission for the opt-in BO path.
+    pub(crate) scanout_needs_finish: bool,
+    /// Actual CPU frame readbacks; diagnostic reads for tests are separate.
+    pub readback_frames: std::cell::Cell<u64>,
+    /// the desktop under the overlay, as composed by the CPU, its signature and for which overlay
+    base: Vec<u8>,
+    base_sig: Option<u64>,
+    base_for: Option<ShellSurfaceId>,
+    base_at: Option<std::time::Instant>,
+    /// the overlay buffer and the blurred backdrop last uploaded (identity of their pixels)
+    over_key: Option<(usize, usize)>,
+    over_frost: bool,
+    /// the overlay commit uploaded last, and buffer rows uploaded so far (tests, the log)
+    over_seq: Option<(ShellSurfaceId, u64)>,
+    pub over_rows: u64,
+    /// where the GPU blur was made (frame region, radius)
+    blur_at: Option<(Rect, u32)>,
+    /// blurs made on the GPU
+    pub blurs: u64,
+    /// BL4411: per client layer, whether its buffer leaves some of itself see-through (a window drawn as glass)
+    glass: std::collections::HashMap<u64, bool>,
+    /// layered frames: the background's signature, each window's decoration key and place relative to its buffer,
+    /// the buffer identities uploaded per layer, and each layer client's commit and frost
+    bg_sig: Option<u64>,
+    deco: std::collections::HashMap<crate::state::WindowId, (u64, Option<DecoPlace>)>,
+    /// each window's opaque title band, relative to its geometry's top-left (frame pixels), as of its decoration
+    deco_solid: std::collections::HashMap<crate::state::WindowId, Option<Rect>>,
+    /// where each decoration's offset image is not black (the images' pixels): outside it, one pass
+    deco_pbox: std::collections::HashMap<crate::state::WindowId, Option<Rect>>,
+    /// frame pixels drawn with a second (offset) pass, and passes of any kind, in all frames
+    pub deco_add_px: u64,
+    uploaded: std::collections::HashMap<u64, (usize, usize)>,
+    /// the window overview's thumbnails: each window's snapshot, remade when its buffer or frame changed (SANKASI_GPU_OVERVIEW)
+    ov_snaps: std::collections::HashMap<crate::state::WindowId, ((u64, u64), Rect, std::sync::Arc<crate::windows::motion::Snapshot>)>,
+    client_seq: std::collections::HashMap<u64, u64>,
+    frost: std::collections::HashMap<u64, bool>,
+    /// CG3: clients' dmabufs imported as textures, by buffer identity (inode), with the frame they were last drawn in
+    imported: std::collections::HashMap<u64, (egl::ImportedDmabuf, u64)>,
+    /// dmabuf frames drawn without a copy, and imports made (tests, the log)
+    pub zero_copy_draws: u64,
+    /// Pieces of windows not drawn this run because an opaque window above covers them.
+    pub culled: u64,
+    /// Pixels of decoration (shadow, title bar) drawn, over all frames (tests, the log).
+    pub deco_px: u64,
+    /// D09: of the last whole pass, the background pixels drawn, the pixels opaque windows covered (not drawn), and how
+    /// many of the windows were taken as opaque of all those shown (the PC's compositor-perf.json carries them)
+    pub last_bg_px: u64,
+    pub last_cover_px: u64,
+    pub last_opaque: (u32, u32),
+    pub imports: u64,
+    /// the last import that failed, and why (tests, the log)
+    pub last_import_error: Option<String>,
+    /// whether a window's buffer (by its identity) has no translucent pixel: then nothing under it shows
+    opaque: std::collections::HashMap<(usize, usize), bool>,
+    /// layered frames drawn and decorations drawn by the CPU (tests, the log)
+    pub layered_frames: u64,
+    pub decos: u64,
+    /// the part of each decoration key that the shadow and border depend on (the rest: the title bar), and the title bars
+    /// made again alone (tests, the log)
+    deco_base: std::collections::HashMap<crate::state::WindowId, u64>,
+    pub deco_bands: u64,
+    /// D09: shadows and frames drawn by the GPU (the shadow shader, the ring's nine slices, the title bar alone as a
+    /// texture); off, the CPU makes the whole decoration as before (tests, and where the shader does not compile)
+    pub gpu_deco: bool,
+    /// whether the decorations cached were made for the GPU's way
+    deco_mode: bool,
+    /// the title bars made for the GPU's way: the bar's two key parts and where it is (relative to the buffer, size)
+    deco_bar: std::collections::HashMap<crate::state::WindowId, (u64, u64, Option<DecoPlace>)>,
+    /// a layered frame was built and its scene can be shown again with the cursor elsewhere
+    scene_built: bool,
+    /// Damage tracking: the items of the frame before, what changed in the frames drawn lately, and which frame each
+    /// display buffer shows (see `damage`)
+    prev_items: Option<Vec<damage::Item>>,
+    prev_bg: Vec<damage::Item>,
+    /// BL1983: for each glass layer, the background signature and the items under it that its last blur was made from
+    blur_under: std::collections::HashMap<u64, (u64, Vec<(Rect, u64)>)>,
+    history: damage::History,
+    /// the next frame is drawn whole whatever changed (the perf probe's whole frames)
+    whole_next: bool,
+    /// the background is copied with glBlitFramebuffer instead of drawn as a textured quad (the default since D09; SANKASI_BG_BLIT=0 or a GL
+    /// error from the blit puts the quad back)
+    pub bg_blit: bool,
+    /// when a whole layered frame was last drawn (a change nothing flagged shows within a second)
+    whole_at: Option<std::time::Instant>,
+    /// How long the scene may go without a whole frame (WHOLE_EVERY; tests widen it so a slow run is not a refresh).
+    whole_every: std::time::Duration,
+    /// layered frames that redrew only the damaged parts, the ones that drew the whole scene, the ones with nothing to
+    /// draw in their buffer, and the pixels of the scissored parts (tests, the log)
+    pub partial_frames: u64,
+    pub whole_frames: u64,
+    pub skipped_frames: u64,
+    pub damage_px: u64,
+    /// BL749: the damage of the frame last drawn: the rectangles redrawn (empty: nothing changed), None for a whole frame.
+    pub last_damage: Option<Vec<Rect>>,
+    /// per-layer timing of the layered frames (GL timer queries, read a frame or two later)
+    timer: rastertime::RasterTimer,
+    /// frames drawn, and of them how many composed the desktop on the CPU again
+    pub frames: u64,
+    pub base_frames: u64,
+    /// OR20: each window's commit last seen by `release_idle` and when it was first seen
+    idle: std::collections::HashMap<crate::state::WindowId, (u64, std::time::Instant)>,
+    /// how long a window's buffer must go uncommitted before its CPU copy is freed
+    release_after: std::time::Duration,
+    /// CPU copies freed (tests, the log)
+    pub released: u64,
+    /// tests: the instant the windows in motion are drawn at (None: now)
+    motion_now: Option<std::time::Instant>,
+}
+
+/// A window whose buffer has not changed for this long has its CPU copy freed once the GPU holds it.
+const RELEASE_AFTER: std::time::Duration = std::time::Duration::from_secs(2);
+
+impl Drop for GpuCompositor {
+    fn drop(&mut self) {
+        readback::unregister(&self.scene.mirror);
+        let _=self.ctx.make_current();
+        if let Target::Display(buffers)=&mut self.target {
+            for (_,view) in buffers {if let Some(view)=view.take() {self.ctx.release_dmabuf(view);}}
+        }
+    }
+}
+
+impl GpuCompositor {
+    /// A GPU path on `ctx` that draws into `target`; fails on a software GL unless `software_ok`, or when the frame does
+    /// not fit a texture.
+    pub fn new(
+        ctx: GlContext,
+        target: Target,
+        frame: (u32, u32),
+        software_ok: bool,
+    ) -> anyhow::Result<Self> {
+        if ctx.is_software() && !software_ok {
+            anyhow::bail!(
+                "only a software GL ({}): the CPU path is faster",
+                ctx.renderer
+            );
+        }
+        let scene = Scene::new(&ctx.gl)?;
+        readback::register(ctx.gl_read.clone(), scene.mirror.clone());
+        let timer = rastertime::RasterTimer::new(&ctx.gl);
+        if frame.0 > scene.max_texture || frame.1 > scene.max_texture {
+            anyhow::bail!(
+                "frame {}x{} over the texture limit {}",
+                frame.0,
+                frame.1,
+                scene.max_texture
+            );
+        }
+        Ok(Self {
+            ctx,
+            scene,
+            target,
+            target_size: frame,
+            scanout_needs_finish: false,
+            readback_frames: std::cell::Cell::new(0),
+            base: vec![],
+            base_sig: None,
+            base_for: None,
+            base_at: None,
+            over_key: None,
+            over_frost: false,
+            over_seq: None,
+            over_rows: 0,
+            blur_at: None,
+            blurs: 0,
+            glass: Default::default(),
+            bg_sig: None,
+            deco: Default::default(),
+            deco_solid: Default::default(),
+            deco_pbox: Default::default(),
+            deco_add_px: 0,
+            uploaded: Default::default(),
+            ov_snaps: Default::default(),
+            client_seq: Default::default(),
+            frost: Default::default(),
+            imported: Default::default(),
+            zero_copy_draws: 0,
+            culled: 0,
+            deco_px: 0,
+            last_bg_px: 0,
+            last_cover_px: 0,
+            last_opaque: (0, 0),
+            imports: 0,
+            last_import_error: None,
+            opaque: Default::default(),
+            layered_frames: 0,
+            decos: 0,
+            deco_base: Default::default(),
+            deco_bands: 0,
+            gpu_deco: true,
+            deco_mode: true,
+            deco_bar: Default::default(),
+            scene_built: false,
+            prev_items: None,
+            prev_bg: Vec::new(),
+            blur_under: Default::default(),
+            history: Default::default(),
+            whole_next: false,
+            bg_blit: sankasi_env::var_os("SANKASI_BG_BLIT").is_none_or(|v| v != "0"),
+            whole_at: None,
+            whole_every: WHOLE_EVERY,
+            timer,
+            partial_frames: 0,
+            whole_frames: 0,
+            skipped_frames: 0,
+            damage_px: 0,
+            last_damage: None,
+            frames: 0,
+            base_frames: 0,
+            idle: Default::default(),
+            release_after: RELEASE_AFTER,
+            released: 0,
+            motion_now: None,
+        })
+    }
+
+    /// Draw the frame into display buffer `buf` (ignored offscreen). `full` is set when anything else than the
+    /// pointer changed; the desktop under an overlay is composed again only when its signature changed.
+    pub fn frame(&mut self, state: &CompositorState, full: bool, buf: usize) -> anyhow::Result<()> {
+        self.ctx.make_current()?;
+        crate::shell::glass::set_dark(crate::shell::SsdLook::for_state(state).dark);
+        let s = state.output.buffer_scale().max(1);
+        let (pw, ph) = state.output.physical_size;
+        if state.output.render_size() != (pw, ph) {
+            anyhow::bail!("fractional scale: the CPU path draws");
+        }
+        // AC3: the AI pointer overlay is a layer of its own over the frame, under the cursor: the GPU keeps drawing the frame
+        // while it is up (it used to hand the whole frame to the CPU, 35 ms a frame at 4K)
+        let ai = {
+            let (lw, _) = state.output.logical_size();
+            let k = pw as f32 / lw.max(1) as f32;
+            crate::shell::ai_overlay_image(state, pw, ph, k)
+        };
+        self.scene.set_ai_overlay(
+            ai.as_ref()
+                .map(|(at, px, w, h)| (*at, px.as_slice(), *w, *h)),
+        );
+        if layers::layered_ok(state) {
+            self.frame_layered(state, s, (pw, ph), buf, full)?;
+            self.frames += 1;
+            return Ok(());
+        }
+        note_frame_path(0, if crate::session::idle_lock::is_locked(state) { "not layered: locked" } else if state.overview.is_some() { "not layered: overview" } else { "not layered: a bar of the compositor's own (capture or safe mode)" });
+        // windows in motion or the window switcher: the CPU composes the desktop (under the overlay, if any)
+        self.bg_sig = None;
+        self.blur_under.clear();
+        self.prev_items = None;
+        self.history.reset();
+        self.scene_built = false;
+        let ov = overlay(state);
+        let sig = base_signature(state, ov);
+        // owner PC (Vega 8, 4K): a frame marked dirty with the desktop unchanged composed it on the CPU again (25 ms
+        // and a 33 MB upload); now the GPU draws the whole frame from what it has. Once a second of steady activity
+        // the CPU composes anyway, so a change the signature does not see shows within a second.
+        let fresh = self
+            .base_at
+            .is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(1));
+        let same = sig.is_some() && sig == self.base_sig && ov == self.base_for && fresh;
+        // OR20: after clearing the CPU copy post-upload, len() is always 0, so the
+        // old length check would force recomposition every frame. Use the GPU layer
+        // presence instead: the base texture persists on the GPU even when the CPU
+        // buffer is released, so we only recompose when the scene actually changed
+        // or the GPU has no base yet (first frame, context loss).
+        // BG layer id is 1 (defined as const in frame_layered; reused here for the
+        // non-layered path's base texture check).
+        let gpu_has_base = self.scene.has_layer(1, pw, ph);
+        let need_base = !gpu_has_base || (full && !same) || ov != self.base_for;
+        if need_base {
+            self.base = crate::shell::compose_physical_except(state, s, ov)?;
+            // SC9 diagnostic: validate base pixels before upload. A zero-length or
+            // all-zero buffer means compose_physical_except returned nothing, which
+            // would cause scene.draw() to bail with "no desktop texture" and produce
+            // a blank GPU frame (only clear colour).
+            let base_len = self.base.len();
+            let expected_len = (pw as usize) * (ph as usize) * 4;
+            let base_nonzero = self.base.iter().any(|&b| b != 0);
+            tracing::info!(
+                target: "gpu_scene",
+                base_len,
+                expected_len,
+                has_content = base_nonzero,
+                pw, ph,
+                "SC9: base pixels from compose_physical_except before upload"
+            );
+            if base_len < expected_len {
+                tracing::error!(
+                    target: "gpu_scene",
+                    base_len,
+                    expected_len,
+                    "SC9: base buffer too small — GPU frame will be blank"
+                );
+            }
+            self.scene
+                .upload_base(&self.ctx.gl, &self.base, pw, ph, None)?;
+            // SC9 diagnostic: check GL error immediately after base texture upload.
+            // On NVIDIA, an invalid texture size or format causes a silent GL error
+            // here, and the subsequent draw uses an uninitialised texture (blank frame).
+            unsafe {
+                let upload_err = self.ctx.gl.get_error();
+                if upload_err != glow::NO_ERROR {
+                    tracing::error!(
+                        target: "gpu_scene",
+                        gl_error = format_args!("{upload_err:#x}"),
+                        pw, ph,
+                        "SC9: GL error after upload_base — GPU frame will be blank"
+                    );
+                }
+            }
+            // OR20: release the CPU copy after upload — the GPU texture holds the
+            // frame, and the signature gates recomposition. At 4K this reclaims ~32 MB.
+            self.base.clear();
+            self.base.shrink_to_fit();
+            self.base_sig = sig;
+            self.base_for = ov;
+            self.base_at = Some(std::time::Instant::now());
+            self.base_frames += 1;
+        }
+        let mut place = None;
+        if let Some(id) = ov {
+            let ss = &state.shell_surfaces[&id];
+            let cb = ss.client_pixels.as_ref().expect("overlay has a buffer");
+            // the commit's number, not the buffer's address (which the allocator reuses)
+            // BL2429: under Reduce Transparency a glass surface is uploaded as its tint at alpha 1.0
+            let solid = state.display_modes.reduced_transparency && crate::shell::glass::is_glass(ss.kind);
+            let key = (ss.buffer_seq as usize | ((solid as usize) << 62), cb.pixels.len());
+            if self.over_key != Some(key) {
+                // row 919: only the rows the commit changed, when it follows the one uploaded last
+                let rows = (self.over_seq == Some((id, ss.buffer_prev)) && !solid)
+                    .then_some(ss.buffer_rows)
+                    .flatten();
+                let opaque = solid.then(|| crate::shell::glass::opaque_copy(&cb.pixels));
+                let shown: &[u8] = opaque.as_deref().unwrap_or(&cb.pixels);
+                self.scene
+                    .upload_overlay(&self.ctx.gl, shown, cb.width, cb.height, rows)?;
+                self.over_rows += rows.map_or(cb.height as u64, |(a, b)| (b - a) as u64);
+                self.over_key = Some(key);
+                self.over_seq = Some((id, ss.buffer_seq));
+                self.over_frost = crate::shell::glass::is_glass(ss.kind)
+                    && crate::shell::glass::has_translucency(shown);
+            }
+            let b = cb.scale.max(1);
+            let rect = Rect {
+                x: ss.geometry.x * s as i32,
+                y: ss.geometry.y * s as i32,
+                width: cb.width * s / b,
+                height: cb.height * s / b,
+            };
+            let mut blur = None;
+            // BL1023 (as reopened by BL2496): Reduce transparency skips the backdrop blur (the opaque material); Reduce motion does not: the
+            // blur is a still picture, not motion, and depth-text-glass-rev1.md 4.4 bypasses the glass only for Reduce transparency
+            if self.over_frost && !state.display_modes.reduced_transparency {
+                // CG4: the backdrop is blurred on the GPU, again only when the desktop under it or the place changed
+                let clip = clip_to(rect, pw, ph);
+                if clip.width > 0 && clip.height > 0 {
+                    // BL601: configurable backdrop blur radius from desktop.json glass tokens.
+                    // BL716/BL760: the bar and its popovers blur harder (glass::bar_blur_radius()), here on the GPU as on the CPU
+                    let base_r = crate::shell::glass_blur_radius_for_output(state);
+                    let radius = crate::shell::glass::surface_blur_radius(ss.kind, &ss.namespace, base_r) * s;
+                    let key = (clip, radius);
+                    if need_base || self.blur_at != Some(key) {
+                        self.scene.blur_base(&self.ctx.gl, clip, radius)?;
+                        self.blur_at = Some(key);
+                        self.blurs += 1;
+                    }
+                    blur = Some(clip);
+                }
+            }
+            let named = crate::shell::glass::material_of(ss.kind, &ss.namespace);
+            let bar = named.is_some_and(|n| n != "chrome");
+            let dark = crate::shell::SsdLook::for_state(state).dark;
+            let clamp = named.and_then(|n| crate::shell::glass::measure_clamp(state, ss.id.0, rect, &cb.pixels, dark, n, s));
+            let material = (bar || ss.kind == crate::state::ShellKind::ControlCentre).then(|| (
+                named.map_or(1.0, crate::shell::glass::material_saturation),
+                // BL2495: the Control Centre keeps the lift and the adaptation; the popover, launcher and notification have them only where
+                // the tint clamp cannot restore 4.5:1 text contrast by itself
+                if named.is_some_and(|n| !crate::shell::glass::adapts_backdrop(n)) && !clamp.is_some_and(|c| c.pull) { None } else { Some(dark) },
+            ));
+            let noise = named.map_or(0.0, |n| crate::shell::glass::backdrop_noise_amp(n, dark) / 255.0);
+            place = Some(scene::OverlayPlace { rect, blur, material, noise, clamp });
+        }
+        let (at, img, cw, ch) = crate::shell::cursor_image_for(state, s);
+        let inputs = SceneInputs {
+            size: (pw, ph),
+            overlay: place,
+            cursor: Some((at, &img, cw, ch)),
+            // BL15: night light adjustment for GPU/CPU parity; read from state each frame.
+            adjust: state.display_adjust,
+        };
+        let fb = match &self.target {
+            Target::Offscreen(t) => Some(t.fb),
+            Target::Display(fbs) => Some(
+                fbs.get(buf)
+                    .ok_or_else(|| anyhow::anyhow!("no display buffer {buf}"))?
+                    .0,
+            ),
+            // SC9: NVIDIA readback path — draw into the offscreen FBO; the caller copies pixels
+            // into the dumb buffer after finish_layers via readback_into().
+            Target::Readback { fbo, .. } => Some(*fbo),
+        };
+        self.scene.draw(&self.ctx.gl, fb, &inputs)?;
+        self.frames += 1;
+        Ok(())
+    }
+
+    /// The next layered frame is drawn whole whatever changed (the performance probe's whole frames).
+    pub fn force_whole(&mut self) {
+        self.whole_next = true;
+    }
+
+    /// The things the frame is made of, for the damage diff: (the background's shell surfaces, the rest in drawing order:
+    /// the output, the windows, the layer clients above them, the cursor).
+    fn scene_items(
+        &self,
+        state: &CompositorState,
+        s: u32,
+        (pw, ph): (u32, u32),
+        look: &crate::shell::SsdLook,
+        order: &[crate::state::WindowId],
+        (cursor_at, cursor_px, cw, ch): (Rect, (i32, i32), u32, u32),
+        moves: &[motion::MotionDraw],
+    ) -> (Vec<damage::Item>, Vec<damage::Item>) {
+        use std::hash::{Hash, Hasher};
+        let si = s as i32;
+        let hash = |f: &dyn Fn(&mut std::collections::hash_map::DefaultHasher)| {
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            f(&mut h);
+            h.finish()
+        };
+        let mut items = Vec::new();
+        // what changes the whole frame: the output, transparency, a retained motion playing (it changes every frame)
+        let motion = !state.retained.entering.is_empty()
+            || !state.retained.exiting.is_empty()
+            || crate::windows::motion::workspace_slide(state).is_some()
+            || crate::windows::motion::theme_fade(state).is_some();
+        let nonce = if motion { self.layered_frames + 1 } else { 0 };
+        let g = hash(&|h| {
+            (pw, ph, s, state.display_modes.reduced_transparency, nonce).hash(h);
+        });
+        items.push(damage::Item {
+            id: 0,
+            key: g,
+            prev_key: g,
+            rect: Rect {
+                x: 0,
+                y: 0,
+                width: pw,
+                height: ph,
+            },
+            part: None,
+        });
+        for &id in order {
+            // a window in motion is its snapshot at the pose of the moment: its rectangle is where the pose is
+            if let Some(md) = moves.iter().find(|m| m.window == Some(id)) {
+                items.push(damage::Item {
+                    id: (1u64 << 56) | id.0,
+                    key: md.key,
+                    prev_key: md.key,
+                    rect: md.rect,
+                    part: None,
+                });
+                continue;
+            }
+            let Some(ws) = state.windows.get(&id).filter(|w| !w.minimized) else {
+                continue;
+            };
+            let (gx, gy) = hosted_origin(ws, state, si);
+            let mut rect: Option<Rect> = None;
+            if let Some(((ox, oy), (dw, dh))) = self.deco.get(&id).and_then(|d| d.1) {
+                rect = Some(Rect {
+                    x: gx + ox,
+                    y: gy + oy,
+                    width: dw,
+                    height: dh,
+                });
+            }
+            let mut at = Rect {
+                x: gx,
+                y: gy,
+                width: 0,
+                height: 0,
+            };
+            if let Some(cb) = &ws.client_pixels {
+                (at.width, at.height) = client_draw_size(cb, ws.client_dest, s);
+                rect = Some(rect.map_or(at, |r| union_clip(r, at)));
+            }
+            let Some(rect) = rect else { continue };
+            let dk = layers::deco_key(ws, s, look);
+            let dims = ws
+                .client_pixels
+                .as_ref()
+                .map(|c| (c.width, c.height, c.scale));
+            let inode = ws.client_dmabuf.as_ref().map(|d| d.inode);
+            // the frosted regions the window declared belong to its key: a change in them redraws it
+            let vib: Vec<(i32, i32, u32, u32)> = state
+                .vibrancy
+                .get(&id)
+                .map(|v| v.iter().map(|r| (r.x, r.y, r.width, r.height)).collect())
+                .unwrap_or_default();
+            let opacity = crate::window_opacity::for_window(state, id).to_bits();
+            let modal = crate::portal_sheets::blocked(state, id);
+            let key = |seq: u64| hash(&|h| (id.0, dk, seq, inode, dims, gx, gy, &vib, opacity, modal).hash(h));
+            items.push(damage::Item {
+                id: (1u64 << 56) | id.0,
+                key: key(ws.client_seq),
+                prev_key: key(ws.client_prev),
+                rect,
+                part: layers::client_part(ws.client_pixels.as_ref(), ws.client_rows, None, at, s),
+            });
+            for popup in &ws.popups {
+                let Some(cb) = &popup.client_pixels else { continue };
+                let Some(rect) = popup.buffer_rect((gx, gy), s) else { continue };
+                let key = hash(&|h| (popup.id.0, popup.client_seq,
+                    crate::or10::should_exclude_from_capture(ws.protection, false)).hash(h));
+                items.push(damage::Item {
+                    id: (12u64 << 56) | popup.id.0,
+                    key, prev_key: key, rect, part: None,
+                });
+            }
+        }
+        // the closing windows still fading, over the windows
+        for md in moves.iter().filter(|m| m.window.is_none()) {
+            items.push(damage::Item {
+                id: (4u64 << 56) | md.layer,
+                key: md.key,
+                prev_key: md.key,
+                rect: md.rect,
+                part: None,
+            });
+        }
+        let mut above: Vec<_> = state
+            .shell_surfaces
+            .values()
+            .filter(|ss| ss.visible && ss.client_drawn && ss.layer >= crate::shell::ABOVE_WINDOWS)
+            .filter(|ss| ss.client_pixels.is_some() && state.surface_in_view(ss))
+            .collect();
+        above.sort_by_key(|ss| (ss.layer, ss.id.0));
+        for ss in above {
+            let cb = ss.client_pixels.as_ref().unwrap();
+            let rect = layer_client_rect(ss, cb, s);
+            // Blank/nonblank transitions change the shadow outside client damage.
+            // Hash coverage into both keys: a transition breaks the partial-damage
+            // chain and redraws the complete old/new elevation footprint.
+            let covered = crate::shell::glass::has_coverage(&cb.pixels);
+            // Live output material changes damage the glass even without a
+            // new client commit or wallpaper change.
+            let material = (
+                crate::shell::glass::surface_blur_radius(ss.kind, &ss.namespace,
+                    crate::shell::glass_blur_radius_for_output(state)),
+                state.display_modes.reduced_transparency, look.dark,
+            );
+            let key = |seq: u64| {
+                hash(&|h| {
+                    (
+                        ss.id.0, ss.layer, seq, cb.width, cb.height, cb.scale, rect.x, rect.y, rect.width, rect.height, covered, material,
+                    )
+                        .hash(h)
+                })
+            };
+            // a glass bar or popover also owns the shadow around it: a change there re-draws that too
+            let item_rect = match crate::shell::layer_shadow_for(ss.kind, &ss.namespace, state.windows_dark) {
+                Some(l) if !state.display_modes.reduced_transparency => {
+                    let reach = crate::shell::shadow_reach(l, s);
+                    Rect { x: rect.x - reach, y: rect.y - reach, width: rect.width + 2 * reach as u32, height: rect.height + 2 * reach as u32 }
+                }
+                _ => rect,
+            };
+            items.push(damage::Item {
+                id: (2u64 << 56) | ss.id.0,
+                key: key(ss.buffer_seq),
+                prev_key: key(ss.buffer_prev),
+                rect: item_rect,
+                part: layers::client_part(Some(cb), ss.buffer_rows, ss.buffer_cols, rect, s),
+            });
+        }
+        // AC3: the AI overlay's place (an empty one when it is off, so the items after it keep their index); it changes
+        // every frame while it is up (it glides, ripples, fades), so its key is the frame's
+        {
+            let (lw, _) = state.output.logical_size();
+            let k = pw as f32 / lw.max(1) as f32;
+            let rect = crate::shell::ai_overlay_rect(state, pw, ph, k).unwrap_or(Rect {
+                x: 0,
+                y: 0,
+                width: 0,
+                height: 0,
+            });
+            let key = if rect.width > 0 {
+                self.layered_frames + 1
+            } else {
+                0
+            };
+            items.push(damage::Item {
+                id: 4u64 << 56,
+                key,
+                prev_key: key,
+                rect,
+                part: None,
+            });
+        }
+        // the switcher's place (an empty one when it is closed); its picture changes with the highlight and its slide, so its key is
+        // the frame's while it is up
+        {
+            let rect = crate::shell::switcher::overlay_rect(state, pw, ph, s).unwrap_or(Rect { x: 0, y: 0, width: 0, height: 0 });
+            let key = if rect.width > 0 { self.layered_frames + 1 } else { 0 };
+            items.push(damage::Item { id: 5u64 << 56, key, prev_key: key, rect, part: None });
+        }
+        // the snap layouts' and Snap Assist's places likewise (their pictures change with the pointer and their fade-in)
+        {
+            let reach = crate::shell::shadow_reach(crate::shell::elevation_geometry(3), s);
+            let picker = crate::shell::tile_picker::panel_rect(state, s).map(|r| Rect { x: r.x - reach, y: r.y - reach, width: r.width + 2 * reach as u32, height: r.height + 2 * reach as u32 });
+            for (id, rect) in [(8u64, picker), (9u64, crate::shell::snap_assist::slot_rect(state, s))] {
+                let rect = rect.unwrap_or(Rect { x: 0, y: 0, width: 0, height: 0 });
+                let key = if rect.width > 0 { self.layered_frames + 1 } else { 0 };
+                items.push(damage::Item { id: id << 56, key, prev_key: key, rect, part: None });
+            }
+        }
+        // BL1254: divider moves, recolours and disappearance damage their old/new
+        // pixels independently of a client commit (including ending a split).
+        for (id, rect, colour) in crate::shell::tile_picker::divider_lines(state, s) {
+            let key = hash(&|h| (rect.x, rect.y, rect.width, rect.height, colour).hash(h));
+            items.push(damage::Item {
+                id: (14u64 << 56) | id, key, prev_key: key, rect, part: None,
+            });
+        }
+        let ck = hash(&|h| (cursor_px, cw, ch, state.busy_cursor_active).hash(h));
+        items.push(damage::Item {
+            id: 3u64 << 56,
+            key: ck,
+            prev_key: ck,
+            rect: cursor_at,
+            part: None,
+        });
+        (layers::background_items(state, s), items)
+    }
+
+    /// The overview's thumbnails for this frame: each window's snapshot (remade when its buffer or frame changed), at the pose of
+    /// the moment (`gpu::motion::overview_draws`).
+    fn overview_moves(
+        ov_snaps: &mut std::collections::HashMap<crate::state::WindowId, ((u64, u64), Rect, std::sync::Arc<crate::windows::motion::Snapshot>)>,
+        state: &CompositorState,
+        s: u32,
+    ) -> Vec<motion::MotionDraw> {
+        let Some(l) = crate::shell::overview::layout_now(state) else { return Vec::new() };
+        let look = crate::shell::SsdLook::for_state(state);
+        let mut now = std::collections::HashSet::new();
+        for t in &l.thumbs {
+            let Some(ws) = state.windows.get(&t.id) else { continue };
+            now.insert(t.id);
+            let frame = crate::windows::motion::frame_of(ws);
+            let revision = (ws.client_seq, crate::window_opacity::for_window(state, t.id).to_bits());
+            let current = ov_snaps.get(&t.id).is_some_and(|(q, f, _)| *q == revision && *f == frame);
+            if !current {
+                let snap = std::sync::Arc::new(crate::windows::motion::snapshot_opacity(ws, s, &look, crate::window_opacity::for_window(state, t.id)));
+                ov_snaps.insert(t.id, (revision, frame, snap));
+            }
+        }
+        ov_snaps.retain(|id, _| now.contains(id));
+        let snaps: std::collections::HashMap<_, _> = ov_snaps.iter().map(|(id, (_, _, a))| (*id, a.clone())).collect();
+        motion::overview_draws(state, s, &snaps)
+    }
+
+    /// The per-layer times (milliseconds) of the frames whose GPU timer queries came in since the last call.
+    pub fn take_layer_times(&mut self) -> Vec<rastertime::Sample> {
+        self.timer.poll(&self.ctx.gl);
+        self.timer.drain()
+    }
+
+    /// How the layers are timed (off, GL timer queries, or glFinish by the env flag).
+    pub fn layer_timing(&self) -> rastertime::Mode {
+        self.timer.mode()
+    }
+
+    /// A layer client's GPU blur (layered frames, tests).
+    #[cfg(test)]
+    pub fn read_layer_blur(&self, id: ShellSurfaceId) -> Option<(Vec<u8>, (u32, u32))> {
+        self.scene
+            .read_layer_blur(&self.ctx.gl, (2u64 << 56) | id.0)
+    }
+
+    /// The GPU blur's half-size image (tests).
+    #[cfg(test)]
+    pub fn read_blur(&self) -> Option<(Vec<u8>, (u32, u32))> {
+        self.scene.read_blur(&self.ctx.gl)
+    }
+
+    /// The desktop the CPU composed under the overlay (tests).
+    #[cfg(test)]
+    pub fn base_pixels(&self) -> &[u8] {
+        &self.base
+    }
+
+    /// The frame in layers: background, windows (decoration, buffer), layer clients above the windows (frosted over
+    /// a GPU blur of what is under them), cursor. The CPU works only for a layer that changed.
+    fn frame_layered(
+        &mut self,
+        state: &CompositorState,
+        s: u32,
+        size: (u32, u32),
+        buf: usize,
+        full: bool,
+    ) -> anyhow::Result<()> {
+        use scene::Blend;
+        use std::hash::{Hash, Hasher};
+        const BG: u64 = 1;
+        const WS_FROM: u64 = 5 << 56;
+        const TH_FROM: u64 = 6 << 56;
+        let (pw, ph) = size;
+        let gl = &self.ctx.gl;
+        let (target, view) = match &self.target {
+            Target::Offscreen(t) => (Some(t.fb), Some(t.tex)),
+            Target::Display(fbs) => {
+                let (fb, v) = fbs
+                    .get(buf)
+                    .ok_or_else(|| anyhow::anyhow!("no display buffer {buf}"))?;
+                (Some(*fb), v.as_ref().map(|v| v.tex))
+            }
+            // SC9: NVIDIA readback path — draw into the offscreen FBO; no texture view available
+            // so damage tracking falls through to the whole-frame path and readback_into() copies
+            // pixels into the dumb buffer after finish_layers.
+            Target::Readback { fbo, .. } => (Some(*fbo), None),
+        };
+        // straight in the target when it can be read back as a texture (row 919: no full-screen copy at the end)
+        // workspace.switch: the new workspace slides over the outgoing picture; that is drawn in the final copy, so the frame is built in
+        // its own texture (not straight in the target) while it plays
+        let slide = crate::windows::motion::workspace_slide(state);
+        let theme_fade = crate::windows::motion::theme_fade(state);
+        let direct = if slide.is_some() || theme_fade.is_some() || FORCE_INDIRECT.load(std::sync::atomic::Ordering::Relaxed) { None } else { view.zip(target) };
+        // only the pointer moved: the frame built last time with the cursor at its new place
+        if !full && self.scene_built && direct.is_none() && slide.is_none() && theme_fade.is_none() {
+            let (at, img, cw, ch) = crate::shell::cursor_image_for(state, s);
+            self.scene
+                .finish_layers(gl, target, size, Some((at, &img, cw, ch)), None, None, &[])?;
+            return Ok(());
+        }
+        let bg_sig = layers::background_signature(state);
+        let (at, _, cw, ch) = crate::shell::cursor_image_for(state, s);
+        let cursor_at = clip_to(
+            Rect {
+                x: at.0 - 2,
+                y: at.1 - 2,
+                width: cw + 4,
+                height: ch + 4,
+            },
+            pw,
+            ph,
+        );
+        // BL4411: the windows' title bar is part of the acrylic pane, not a frosted pane of its own
+        let look = crate::window_acrylic::window_look(crate::shell::SsdLook::for_state(state));
+        let si = s as i32;
+        // Overview search may show thumbnails from hidden workspaces. Its
+        // motion snapshots still need the complete global order.
+        let order = if state.overview.is_some() && layers::overview_on_gpu() {
+            crate::windows::stacking_order(state)
+        } else {
+            crate::windows::visible_stacking_order(state)
+        };
+        // windows wholly under opaque windows above them are not drawn, as on the CPU (OR3): a frosted bar is translucent, so
+        // drawing them would show a stack of bars through the top one
+        let occluded = crate::occlusion::compute_occluded(state);
+        // D09: the GPU draws shadows and frames when its shader compiled and the theme's shadows fit it (four layers)
+        let gpu_deco = self.gpu_deco
+            && self.scene.has_gpu_decoration()
+            && look.shadow(true).len() <= 4
+            && look.shadow(false).len() <= 4;
+        if gpu_deco != self.deco_mode {
+            self.deco_mode = gpu_deco;
+            self.deco.clear();
+            self.deco_solid.clear();
+            self.deco_pbox.clear();
+            self.deco_base.clear();
+            self.deco_bar.clear();
+        }
+        // the decorations are current before anything is culled by them (a title bar's opaque band hides what is under it)
+        for &id in &order {
+            if let Some(ws) = state.windows.get(&id).filter(|w| !w.minimized) {
+                if gpu_deco {
+                    refresh_deco_gpu(
+                        gl,
+                        &mut self.scene,
+                        (
+                            &mut self.deco,
+                            &mut self.deco_solid,
+                            &mut self.deco_pbox,
+                            &mut self.decos,
+                            &mut self.deco_bar,
+                            &mut self.deco_bands,
+                        ),
+                        &mut self.timer,
+                        ws,
+                        s,
+                        &look,
+                    )?;
+                    continue;
+                }
+                refresh_deco(
+                    gl,
+                    &mut self.scene,
+                    (
+                        &mut self.deco,
+                        &mut self.deco_solid,
+                        &mut self.deco_pbox,
+                        &mut self.decos,
+                        &mut self.deco_base,
+                        &mut self.deco_bands,
+                    ),
+                    &mut self.timer,
+                    ws,
+                    state,
+                    s,
+                    &look,
+                )?;
+            }
+        }
+        // what changed since the frame before, and what this buffer needs drawn (damage.rs)
+        // BL1008: dirty frames already compare every scene item, including
+        // window commits and geometry. Only the pointer-only shortcut needs
+        // the periodic whole-frame safeguard for changes it did not inspect.
+        let stale = !full && self
+            .whole_at
+            .is_none_or(|t| t.elapsed() >= self.whole_every);
+        // the window overview, when it is on the GPU path: every thumbnail is a window snapshot at its pose, and the windows themselves
+        // are not drawn (the three window loops below skip them)
+        let ov_gpu = state.overview.is_some() && layers::overview_on_gpu();
+        let moves = if ov_gpu {
+            Self::overview_moves(&mut self.ov_snaps, state, s)
+        } else {
+            self.ov_snaps.clear();
+            motion::draws(
+                state,
+                s,
+                self.motion_now.unwrap_or_else(std::time::Instant::now),
+            )
+        };
+        let (bg_items, items) = self.scene_items(
+            state,
+            s,
+            size,
+            &look,
+            &order,
+            (cursor_at, at, cw, ch),
+            &moves,
+        );
+        let bg_changed = self.bg_sig != Some(bg_sig) || !self.scene.has_layer(BG, pw, ph);
+        let mut bg_damage: Option<Vec<Rect>> = None;
+        // the overview redraws the whole frame (the GPU's cost is small; its damage is every thumbnail and the scrim)
+        let forced = std::mem::take(&mut self.whole_next) || ov_gpu;
+        // D09: only the pointer moved (the backend marks every other change dirty, so `full` is false): the cursor's two
+        // places are the damage, found without the per-item diff, and the other items stay as the last full diff saw
+        // them, so anything that changed without a mark shows at the next one or at the once-a-second whole frame
+        let mut pointer_only = false;
+        let frame_damage: Option<Vec<Rect>> = 'damage: {
+            let (Some(prev), true) = (&self.prev_items, direct.is_some()) else {
+                break 'damage None;
+            };
+            if forced || stale || self.bg_sig.is_none() {
+                break 'damage None;
+            }
+            if !full && !bg_changed {
+                let cursor_id = 3u64 << 56;
+                let (Some(p), Some(c)) = (
+                    prev.last().filter(|i| i.id == cursor_id),
+                    items.last().filter(|i| i.id == cursor_id),
+                ) else {
+                    break 'damage None;
+                };
+                let mut d = Vec::new();
+                if p.key != c.key || p.rect != c.rect {
+                    damage::add(&mut d, p.rect);
+                    damage::add(&mut d, c.rect);
+                }
+                pointer_only = true;
+                break 'damage Some(d);
+            }
+            let by_item = damage::diff_by_item(prev, &items);
+            let mut d: Vec<Rect> = Vec::new();
+            for (_, r) in &by_item {
+                damage::add(&mut d, *r);
+            }
+            // the damage under each item: the background's, then every item before it
+            let mut under: Vec<(usize, Rect)> = by_item;
+            if bg_changed {
+                // the CPU composed the background again: where its surfaces changed, a blur's reach around them
+                // BL601: configurable backdrop blur radius from desktop.json glass tokens.
+                let pad = crate::shell::glass_blur_radius_for_output(state).max(crate::shell::glass::bar_blur_radius()).max(1) * s;
+                let mut b = Vec::new();
+                for r in damage::diff(&self.prev_bg, &bg_items) {
+                    damage::add(&mut b, damage::clip(damage::grow(r, pad), pw, ph));
+                }
+                if b.is_empty() {
+                    // it changed in a way no surface explains (the output's size or scale)
+                    break 'damage None;
+                }
+                for r in &b {
+                    damage::add(&mut d, *r);
+                    under.push((0, *r));
+                }
+                bg_damage = Some(b);
+            }
+            // a frosted panel is blurred from what lies under it: a change under it reaches all of it
+            if !state.display_modes.reduced_transparency {
+                for _ in 0..3 {
+                    let mut grew = false;
+                    for (k, it) in items.iter().enumerate() {
+                        if it.id >> 56 != 2 || self.frost.get(&it.id) != Some(&true) {
+                            continue;
+                        }
+                        let region = clip_to(it.rect, pw, ph);
+                        // BL601: configurable backdrop blur radius from desktop.json glass tokens.
+                        let reach = damage::grow(region, crate::shell::glass_blur_radius_for_output(state).max(crate::shell::glass::bar_blur_radius()).max(1) * s);
+                        if under
+                            .iter()
+                            .any(|(i, r)| *i < k && damage::touches(r, &reach))
+                            && !d.iter().any(|r| damage::contains(r, &region))
+                        {
+                            damage::add(&mut d, region);
+                            under.push((k, region));
+                            grew = true;
+                        }
+                    }
+                    if !grew {
+                        break;
+                    }
+                }
+            }
+            Some(d)
+        };
+        if pointer_only {
+            // only the cursor's entry is renewed
+            if let (Some(prev), Some(c)) = (self.prev_items.as_mut(), items.into_iter().last()) {
+                if let Some(last) = prev.last_mut() {
+                    *last = c;
+                }
+            }
+        } else {
+            self.prev_items = direct.is_some().then_some(items);
+        }
+        self.prev_bg = bg_items;
+        if direct.is_none() {
+            self.history.reset();
+        }
+        self.last_damage = frame_damage.clone();
+        self.history.push(frame_damage);
+        let plan = if direct.is_some() {
+            self.history.plan(buf, pw, ph)
+        } else {
+            damage::Plan::Full
+        };
+        if plan == damage::Plan::Nothing {
+            // this buffer already shows the scene: nothing is drawn, nothing is uploaded
+            self.history.drawn(buf);
+            self.skipped_frames += 1;
+            return Ok(());
+        }
+        self.timer.begin_frame(gl);
+        if bg_changed {
+            let t0 = std::time::Instant::now();
+            let px = crate::shell::compose_below(state, s)?;
+            self.timer.add_cpu(rastertime::Layer::BaseCpu, t0.elapsed());
+            let t0 = std::time::Instant::now();
+            // only the rows the background's changed surfaces reach, when the texture is there and only they changed
+            let rows = bg_damage
+                .filter(|_| self.scene.has_layer(BG, pw, ph))
+                .map(|v| {
+                    let y0 = v.iter().map(|r| r.y).min().unwrap_or(0).max(0) as u32;
+                    let y1 = v
+                        .iter()
+                        .map(|r| r.y + r.height as i32)
+                        .max()
+                        .unwrap_or(0)
+                        .max(0) as u32;
+                    (y0, y1.min(ph))
+                });
+            self.scene.upload_layer(gl, BG, &px, pw, ph, rows)?;
+            self.timer
+                .add_cpu(rastertime::Layer::UploadCpu, t0.elapsed());
+            self.bg_sig = Some(bg_sig);
+            self.base_frames += 1;
+        }
+        let mut keep: std::collections::HashSet<u64> = [BG].into();
+        if let Some(sl) = &slide {
+            // the outgoing picture, uploaded once per switch (the same Arc for all its frames)
+            let ptr = (std::sync::Arc::as_ptr(&sl.from) as usize, sl.from.0.len());
+            if self.uploaded.get(&WS_FROM) != Some(&ptr) || !self.scene.has_layer(WS_FROM, sl.from.1, sl.from.2) {
+                self.scene.upload_layer(gl, WS_FROM, &sl.from.0, sl.from.1, sl.from.2, None)?;
+                self.uploaded.insert(WS_FROM, ptr);
+            }
+            keep.insert(WS_FROM);
+        }
+        if let Some(tf) = &theme_fade {
+            let ptr = (std::sync::Arc::as_ptr(&tf.from) as usize, tf.from.0.len());
+            if self.uploaded.get(&TH_FROM) != Some(&ptr) || !self.scene.has_layer(TH_FROM, tf.from.1, tf.from.2) {
+                self.scene.upload_layer(gl, TH_FROM, &tf.from.0, tf.from.1, tf.from.2, None)?;
+                self.uploaded.insert(TH_FROM, ptr);
+            }
+            keep.insert(TH_FROM);
+        }
+        motion::upload_snapshots(
+            gl,
+            &mut self.scene,
+            &mut self.uploaded,
+            &mut self.timer,
+            &moves,
+        )?;
+        keep.extend(moves.iter().map(|m| m.layer));
+        match direct {
+            Some((tex, fb)) => self.scene.begin_layers_direct(gl, fb, tex, pw, ph),
+            None => self.scene.begin_layers(gl, pw, ph)?,
+        }
+        let passes: Vec<Option<Rect>> = match &plan {
+            damage::Plan::Rects(v) => v.iter().copied().map(Some).collect(),
+            _ => vec![None],
+        };
+        let clips: Vec<Rect> = match &plan {
+            damage::Plan::Rects(v) => v.clone(),
+            _ => Vec::new(),
+        };
+        if let damage::Plan::Rects(v) = &plan {
+            self.partial_frames += 1;
+            self.damage_px += v
+                .iter()
+                .map(|r| r.width as u64 * r.height as u64)
+                .sum::<u64>();
+        } else {
+            self.whole_frames += 1;
+            self.whole_at = Some(std::time::Instant::now());
+        }
+        let whole = Rect {
+            x: 0,
+            y: 0,
+            width: pw,
+            height: ph,
+        };
+        for pass in passes {
+            match pass {
+                Some(part) => self.scene.set_scissor(gl, part),
+                None => self.scene.clear_scissor(gl),
+            }
+            // row 919 (owner PC: 30 fps with one 4K window): what an opaque window covers is not drawn under it. The
+            // background goes around the largest opaque window, a decoration around its window's buffer.
+            let mut covers: std::collections::HashMap<crate::state::WindowId, Rect> =
+                Default::default();
+            let mut solid: std::collections::HashMap<crate::state::WindowId, Vec<Rect>> =
+                Default::default();
+            // the opaque bands of the title bars (frame pixels)
+            let mut titles: std::collections::HashMap<crate::state::WindowId, Rect> =
+                Default::default();
+            for ws in order.iter().filter_map(|id| state.windows.get(id))
+                .filter(|w| !ov_gpu && !w.minimized && !state.motion.active.contains_key(&w.id))
+            {
+                if let Some(Some(r)) = self.deco_solid.get(&ws.id) {
+                    titles.insert(ws.id, {
+                        let (gx, gy) = hosted_origin(ws, state, si);
+                        Rect {
+                            x: gx + r.x,
+                            y: gy + r.y,
+                            ..*r
+                        }
+                    });
+                }
+            }
+            for ws in order.iter().filter_map(|id| state.windows.get(id))
+                .filter(|w| !ov_gpu && !w.minimized && !state.motion.active.contains_key(&w.id))
+            {
+                let Some(cb) = &ws.client_pixels else {
+                    continue;
+                };
+                let opaque = match &ws.client_dmabuf {
+                    Some(d) => d.fourcc == crate::state::FOURCC_XRGB8888,
+                    None if ws.client_released => ws.client_opaque,
+                    None if !cb.pixels.is_empty() => *self
+                        .opaque
+                        .entry((ws.client_seq as usize, cb.pixels.len()))
+                        .or_insert_with(|| crate::window_opacity::client_is_opaque(ws)),
+                    None => false,
+                };
+                // a window that declared frosted regions (sankasi_vibrancy_v1) has transparent pixels there by contract (the material is
+                // drawn under them): it covers nothing, or the background would be left out under it and show black
+                let opaque = opaque && !state.vibrancy.contains_key(&ws.id)
+                    && crate::window_opacity::for_window(state, ws.id) >= 1.0;
+                if opaque {
+                    let (width, height) = client_draw_size(cb, ws.client_dest, s);
+                    // less the rows of its rounded corners: what shows outside them is drawn
+                    let (top, bottom) = crate::ssd::client_radii(ws);
+                    let (top, bottom) = (top * s, bottom * s);
+                    // the bands the buffer is drawn in (no cut corners in them): opaque to the last pixel
+                    let (gx, gy) = hosted_origin(ws, state, s as i32);
+                    solid.insert(
+                        ws.id,
+                        layers::rounded_bands(
+                            Rect {
+                                x: gx,
+                                y: gy,
+                                width,
+                                height,
+                            },
+                            (top, bottom),
+                        ),
+                    );
+                    covers.insert(
+                        ws.id,
+                        Rect {
+                            x: gx,
+                            y: gy + top as i32,
+                            width,
+                            height: height.saturating_sub(top + bottom),
+                        },
+                    );
+                }
+            }
+            self.opaque.retain(|k, _| {
+                state.windows.values().any(|w| {
+                    w.client_pixels
+                        .as_ref()
+                        .is_some_and(|c| (w.client_seq as usize, c.pixels.len()) == *k)
+                })
+            });
+            // A frosted title bar reads its entire backdrop, including pixels
+            // hidden by a later window. Keep those inputs painted: clipping them
+            // leaves old foreground pixels that bleed past the occluder's edge.
+            // BL4434: with the window acrylic the pane is the blur's reader: its title bar, and the whole window when its body may be glass
+            let blur_inputs: Vec<Rect> = order.iter().filter_map(|id| state.windows.get(id))
+                .filter(|ws| !ov_gpu && ws.chrome && !ws.minimized && !occluded.contains(&ws.id)
+                    && !state.motion.active.contains_key(&ws.id))
+                .filter_map(|ws| if crate::window_acrylic::acrylic_bar(ws) {
+                    crate::window_acrylic::blur_input(state, ws)
+                } else if !state.display_modes.reduced_transparency && look.bar_alpha < 255 && look.blur_radius > 0 {
+                    Some(crate::ssd::titlebar_rect(ws))
+                } else {
+                    None
+                })
+                .map(|tb| clip_to(Rect { x: tb.x * si, y: tb.y * si, width: tb.width * s, height: tb.height * s }, pw, ph))
+                .filter(|r| r.width > 0 && r.height > 0).collect();
+            // The background still skips opaque coverage outside blur inputs.
+            let mut holes: Vec<Rect> = covers.values()
+                .flat_map(|r| layers::around_all(*r, &blur_inputs)).collect();
+            holes.sort_by_key(|r| std::cmp::Reverse(r.width as u64 * r.height as u64));
+            self.timer.begin(gl, rastertime::Layer::Background);
+            let bg_parts = layers::around_all(whole, &holes);
+            self.last_bg_px = bg_parts
+                .iter()
+                .map(|r| r.width as u64 * r.height as u64)
+                .sum();
+            self.last_cover_px = (pw as u64 * ph as u64).saturating_sub(self.last_bg_px);
+            self.last_opaque = (
+                covers.len() as u32,
+                state.windows.values().filter(|w| !w.minimized).count() as u32,
+            );
+            for part in bg_parts {
+                if self.bg_blit && direct.is_some() {
+                    // D09: the blit is the default; a GL error from it (a driver without the copy) puts the quad back
+                    let blitted = self.scene.blit_layer_part(gl, BG, part);
+                    let gl_err = unsafe { glow::HasContext::get_error(gl) };
+                    if blitted.is_err() || gl_err != glow::NO_ERROR {
+                        eprintln!("D09: the background blit failed (gl error {gl_err:#x}); the quad draws it from now on");
+                        self.bg_blit = false;
+                        self.scene
+                            .draw_layer_part(gl, BG, whole, part, Blend::Opaque, size)?;
+                    }
+                } else {
+                    self.scene
+                        .draw_layer_part(gl, BG, whole, part, Blend::Opaque, size)?;
+                }
+            }
+            self.timer.end(gl);
+            if ov_gpu {
+                // the desktop recedes under the switcher overlay glass of the desktop picture (BL2596), made as the CPU frame makes it
+                let glass = crate::shell::overview::scrim_glass_gpu(state, (pw, ph), s);
+                if let Some((sig, img, alpha)) = glass {
+                    let lid = 7u64 << 56 | 1;
+                    if self.uploaded.get(&lid) != Some(&(sig as usize, (pw * ph) as usize)) || !self.scene.has_layer(lid, pw, ph) {
+                        self.scene.upload_layer(gl, lid, &img, pw, ph, None)?;
+                        self.uploaded.insert(lid, (sig as usize, (pw * ph) as usize));
+                    }
+                    keep.insert(lid);
+                    self.scene.draw_layer_faded(gl, lid, whole, alpha, size)?;
+                } else if let Some(c) = crate::shell::overview::scrim(state) {
+                    let lid = 7u64 << 56;
+                    if self.uploaded.get(&lid) != Some(&(u32::from_le_bytes(c) as usize, 4)) || !self.scene.has_layer(lid, 1, 1) {
+                        self.scene.upload_layer(gl, lid, &c, 1, 1, None)?;
+                        self.uploaded.insert(lid, (u32::from_le_bytes(c) as usize, 4));
+                    }
+                    keep.insert(lid);
+                    self.scene.draw_layer(gl, lid, whole, Blend::Premul, size)?;
+                }
+            }
+            // what lies under each layer so far: a layer client's blur is made again only when this changed
+            // (the screen area it covers, a hash of what it is) of each item drawn so far: a blur depends only on those
+            // that reach its region, so a window elsewhere changing does not blur a panel again
+            let mut under: Vec<(Rect, u64)> = Vec::new();
+            for (n, &id) in order.iter().enumerate() {
+                let Some(ws) = state.windows.get(&id) else {
+                    continue;
+                };
+                if let Some(md) = moves.iter().find(|m| m.window == Some(id)) {
+                    // in motion: its snapshot at the pose, not the window; its own textures stay for when it settles
+                    let lid = (1u64 << 56) | (id.0 << 2);
+                    keep.extend([lid, lid | 1, lid | 2, lid | 3]);
+                    self.timer.begin(gl, rastertime::Layer::Client);
+                    motion::draw_motion(gl, &mut self.scene, md, s, size)?;
+                    self.timer.end(gl);
+                    note_frame_path(id.0, "in motion: its snapshot");
+                    continue;
+                }
+                if ov_gpu {
+                    // a window the overview does not show (another workspace, filtered out): not drawn; its textures stay
+                    let lid = (1u64 << 56) | (id.0 << 2);
+                    keep.extend([lid, lid | 1, lid | 2, lid | 3]);
+                    continue;
+                }
+                if ws.minimized || occluded.contains(&id) {
+                    note_frame_path(id.0, if ws.minimized { "minimized" } else { "occluded by an opaque window above" });
+                    // its decoration textures stay: the cached key says they are current when it is restored (or uncovered)
+                    let lid = (1u64 << 56) | (id.0 << 2);
+                    keep.extend([lid, lid | 1, lid | 2, lid | 3]);
+                    continue;
+                }
+                // OR20 raster (owner PC, four maximised 4K windows: 24 ms): what the opaque windows above this one cover is
+                // not drawn here; a window under a maximised one costs its small strips, not a pass over the screen
+                let above_covers: Vec<Rect> = order[n + 1..]
+                    .iter()
+                    .flat_map(|o| covers.get(o).into_iter().chain(titles.get(o)))
+                    .flat_map(|r| layers::around_all(*r, &blur_inputs))
+                    .collect();
+                // what a buffer's bands may hide under: the covers and the bands of the opaque buffers above
+                let above_solid: Vec<Rect> = above_covers
+                    .iter()
+                    .copied()
+                    .chain(
+                        order[n + 1..]
+                            .iter()
+                            .filter_map(|o| solid.get(o))
+                            .flatten()
+                            .flat_map(|r| layers::around_all(*r, &blur_inputs)),
+                    )
+                    .collect();
+                let lid = (1u64 << 56) | (id.0 << 2);
+                let mut item_rect: Option<Rect> = None;
+                let (gx, gy) = hosted_origin(ws, state, si);
+                let dk = layers::deco_key(ws, s, &look);
+                // BL4411: the acrylic pane drawn under the title bar (and the body, when it is translucent): its rect, radii, and whether it
+                // includes the body
+                let mut acr_pane: Option<(Rect, (u32, u32), bool)> = None;
+                if let Some(((ox, oy), (dw, dh))) = self.deco[&id].1 {
+                    let r = Rect {
+                        x: gx + ox,
+                        y: gy + oy,
+                        width: dw,
+                        height: dh,
+                    };
+                    item_rect = Some(r);
+                    self.timer.begin(gl, rastertime::Layer::Deco);
+                    // the pieces of the decoration the opaque parts of the windows above leave (see `deco_pieces`)
+                    let (deco_pieces_v, culled_pieces) = deco_pieces(r, covers.get(&id).copied(), &above_covers, size);
+                    self.culled += culled_pieces;
+                    let mut split_bar = false;
+                    if crate::window_acrylic::acrylic_bar(ws) {
+                        let tb = crate::ssd::titlebar_rect(ws);
+                        let bar = Rect { x: tb.x * si, y: tb.y * si, width: tb.width * s, height: tb.height * s };
+                        let body = crate::state::window_pixels(ws)
+                            .filter(|cb| crate::window_acrylic::body_wanted(state, ws, &cb.pixels))
+                            .map(|cb| {
+                                let (bw, bh) = client_draw_size(&cb, ws.client_dest, s);
+                                Rect { x: gx, y: gy, width: bw, height: bh }
+                            });
+                        let pane = body.map_or(bar, |c| Rect { x: bar.x, y: bar.y, width: bar.width, height: ((c.y + c.height as i32) - bar.y).max(0) as u32 });
+                        let wr = crate::ssd::window_radius(ws) * s;
+                        let radii = (wr, if body.is_some() { crate::ssd::content_radius(ws) * s } else { 0 });
+                        if pane.width > 0 && pane.height > 0 && !layers::hidden_by(clip_to(pane, pw, ph), size, &above_covers) {
+                            draw_window_acrylic(gl, &mut self.scene, &mut self.timer, &mut self.blurs, state, ws, pane, radii, size, bg_sig, &under)?;
+                            keep.insert(acr_blur_id(id));
+                            keep.insert(ACR_CLOUD);
+                            if gpu_deco {
+                                for piece in deco_pieces_v.iter().copied() {
+                                    draw_deco_piece_gpu(
+                                        gl,
+                                        &mut self.scene,
+                                        (&self.deco_bar, &self.deco_solid, &mut self.deco_add_px),
+                                        ws,
+                                        (gx, gy),
+                                        lid,
+                                        piece,
+                                        &look,
+                                        s,
+                                        size,
+                                        DecoPhase::Under,
+                                    )?;
+                                }
+                                split_bar = true;
+                            }
+                            acr_pane = Some((pane, radii, body.is_some()));
+                        }
+                    }
+                    // a frosted title bar (BL676: bar alpha under 255, a blur radius) lies over the BLURRED desktop, as on the CPU
+                    // frame: the decoration's factor and offset images blend the bar over what is in the frame, so the frame under
+                    // the bar is made the blurred backdrop first (the blur is not affine, so it cannot live in those images)
+                    if ws.chrome
+                        && !state.display_modes.reduced_transparency
+                        && look.bar_alpha < 255
+                        && look.blur_radius > 0
+                    {
+                        let tb = crate::ssd::titlebar_rect(ws);
+                        let bar = Rect { x: tb.x * si, y: tb.y * si, width: tb.width * s, height: tb.height * s };
+                        let region = clip_to(bar, pw, ph);
+                        if region.width > 0 && region.height > 0 && !layers::hidden_by(region, size, &above_covers) {
+                            let vid = (3u64 << 56) | (id.0 << 4) | 15;
+                            let mut k = std::collections::hash_map::DefaultHasher::new();
+                            (bg_sig, region.x, region.y, region.width, region.height).hash(&mut k);
+                            // Under draws this window's own focus shadow/ring
+                            // before the blur, so those changes invalidate it too.
+                            (layers::deco_parts(ws, s, &look).0, crate::windows::motion::shadow_focus_mix(ws).to_bits()).hash(&mut k);
+                            for (ir, ih) in &under {
+                                if layers::reaches(*ir, region) {
+                                    ih.hash(&mut k);
+                                }
+                            }
+                            // the CPU blurs the frame as it is when it draws the bar: the window's shadow and ring are in it already, so
+                            // they are drawn first and the blur reads them (the bar images then go over the frosted backdrop)
+                            if gpu_deco {
+                                for piece in deco_pieces_v.iter().copied() {
+                                    draw_deco_piece_gpu(
+                                        gl,
+                                        &mut self.scene,
+                                        (&self.deco_bar, &self.deco_solid, &mut self.deco_add_px),
+                                        ws,
+                                        (gx, gy),
+                                        lid,
+                                        piece,
+                                        &look,
+                                        s,
+                                        size,
+                                        DecoPhase::Under,
+                                    )?;
+                                }
+                                split_bar = true;
+                            }
+                            // the blur is kept for the next frame (retain_layers forgets what is not in `keep`: without this it was made
+                            // again every frame)
+                            keep.insert(vid);
+                            self.timer.begin(gl, rastertime::Layer::Blur);
+                            // BL3984: this window's glass by focus state: regular (active) or thin (inactive)
+                            let wl = look.for_focus(crate::windows::motion::shadow_focus_mix(ws) >= 0.5);
+                            if self.scene.blur_scene(gl, vid, region, wl.blur_radius * s, k.finish())? {
+                                self.blurs += 1;
+                            }
+                            self.timer.begin(gl, rastertime::Layer::Deco);
+                            // BL639: the same neutral shell-bar backdrop material
+                            // as the CPU, under the sharp decoration texture.
+                            // BL2541: the title bar's material has no lift and no adaptation (rev1 2.1), and its grain (rev1 4.1)
+                            self.scene.set_vibrancy_noise(crate::shell::glass::backdrop_noise_amp("bar", look.dark) / 255.0);
+                            let k_weight = self.deco_bar.get(&id).and_then(|b| b.2).map(|(rel, sz)| {
+                                (lid | 1, Rect { x: gx + rel.0, y: gy + rel.1, width: sz.0, height: sz.1 }, wl.bar_alpha as f32 / 255.0)
+                            });
+                            let k_present = k_weight.is_some();
+                            // BL3822: the dark title bar's BL2253 tint clamp (the tint colour at `mix` over the blurred backdrop, under the sharp bar), measured on the
+                            // desktop and the windows under the bar as the other glass is
+                            // BL4266 ruling: the clamp measures the tint as painted, lifted by the focus lift (as the CPU bar does)
+                            let tb_tint = crate::shell::focus_transition::lifted(wl.bar_top, crate::shell::focus_transition::frame_lift(ws));
+                            let tb_clamp = (look.dark && wl.bar_alpha > 0).then(|| {
+                                let a = wl.bar_alpha as u32;
+                                let px = [(tb_tint[0] as u32 * a / 255) as u8, (tb_tint[1] as u32 * a / 255) as u8, (tb_tint[2] as u32 * a / 255) as u8, wl.bar_alpha];
+                                crate::shell::glass::measure_clamp_max(state, vid, bar, &px.repeat(12), look.dark, "bar", s, 17)
+                                    .map(|c| crate::shell::glass::titlebar_margin(c, wl.bar_alpha, look.dark))
+                            }).flatten();
+                            self.scene.draw_vibrancy(
+                                gl,
+                                vid,
+                                region,
+                                size,
+                                crate::shell::glass::material_saturation("bar"),
+                                tb_clamp.map_or([0, 0, 0], |c| c.tint),
+                                tb_clamp.map_or(0.0, |c| c.mix),
+                                0.0,
+                                0,
+                                bar,
+                                // with K as the weight the bar's own coverage (rounded top corners included) is the cut; without it
+                                // (the CPU-made decoration images) the window's corner radius is
+                                if k_present { (0, 0) } else { (crate::ssd::window_radius(ws) * s, 0) },
+                                // Frost follows shape coverage, independently of tint alpha.
+                                // K is normalized by its full material alpha in the shader.
+                                if wl.bar_alpha == 0 { 0.0 } else { 1.0 },
+                                k_weight,
+                            )?;
+                        }
+                    }
+                    // an opaque buffer covers the decoration's middle: only the strips around it (title bar, shadow)
+                    {
+                        for piece in deco_pieces_v.iter().copied() {
+                            self.deco_px += piece.width as u64 * piece.height as u64;
+                            if gpu_deco {
+                                draw_deco_piece_gpu(
+                                    gl,
+                                    &mut self.scene,
+                                    (&self.deco_bar, &self.deco_solid, &mut self.deco_add_px),
+                                    ws,
+                                    (gx, gy),
+                                    lid,
+                                    piece,
+                                    &look,
+                                    s,
+                                    size,
+                                    if split_bar { DecoPhase::Bar } else { DecoPhase::All },
+                                )?;
+                                continue;
+                            }
+                            let pbox = self.deco_pbox.get(&id).copied().flatten();
+                            let band = self.deco_solid.get(&id).copied().flatten();
+                            for (sub, pass) in layers::deco_passes(piece, r, pbox, band) {
+                                match pass {
+                                    layers::DecoPass::Mul => {
+                                        self.scene.draw_layer_part(
+                                            gl,
+                                            lid | 1,
+                                            r,
+                                            sub,
+                                            Blend::Mul,
+                                            size,
+                                        )?;
+                                    }
+                                    layers::DecoPass::Replace => {
+                                        self.deco_add_px += sub.width as u64 * sub.height as u64;
+                                        self.scene.draw_layer_part(
+                                            gl,
+                                            lid,
+                                            r,
+                                            sub,
+                                            Blend::Opaque,
+                                            size,
+                                        )?;
+                                    }
+                                    layers::DecoPass::Both => {
+                                        self.deco_add_px += sub.width as u64 * sub.height as u64;
+                                        self.scene.draw_layer_part(
+                                            gl,
+                                            lid | 1,
+                                            r,
+                                            sub,
+                                            Blend::Mul,
+                                            size,
+                                        )?;
+                                        self.scene.draw_layer_part(
+                                            gl,
+                                            lid,
+                                            r,
+                                            sub,
+                                            Blend::Add,
+                                            size,
+                                        )?;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    self.timer.end(gl);
+                    keep.insert(lid);
+                    keep.insert(lid | 1);
+                }
+                let radii = {
+                    let (t, b) = crate::ssd::client_radii(ws);
+                    (t * s, b * s)
+                };
+                let opacity = crate::window_opacity::for_window(state, id);
+                let mut ck = (0, 0);
+                // CG3: a dmabuf window: its buffer imported as it is, once per buffer
+                let mut drew = false;
+                if let (Some(d), Some(cb)) = (&ws.client_dmabuf, &ws.client_pixels) {
+                    ck = (std::sync::Arc::as_ptr(d) as usize, d.inode as usize);
+                    let frame_no = self.layered_frames;
+                    if !self.imported.contains_key(&d.inode) {
+                        match self.ctx.import_dmabuf(d) {
+                            Ok(i) => {
+                                self.imports += 1;
+                                self.imported.insert(d.inode, (i, frame_no));
+                            }
+                            Err(e) => {
+                                tracing::warn!(error = %e, "CG3: a window's dmabuf could not be imported; read by the CPU");
+                                self.last_import_error = Some(format!("{e:#}"));
+                            }
+                        }
+                    }
+                    if let Some((imp, used)) = self.imported.get_mut(&d.inode) {
+                        *used = frame_no;
+                        let (width, height) = client_draw_size(cb, ws.client_dest, s);
+                        let r = Rect { x: gx, y: gy, width, height };
+                        let tex = imp.tex;
+                        item_rect = Some(item_rect.map_or(r, |a| union_clip(a, r)));
+                        if layers::hidden_by(r, size, &above_covers) {
+                            self.culled += 1;
+                        } else {
+                            // its declared frosted regions (a GPU client's sidebar) go under it as for a shared-memory window
+                            draw_vibrancy_regions(
+                                gl,
+                                &mut self.scene,
+                                &mut self.timer,
+                                &mut self.blurs,
+                                state,
+                                &look,
+                                id,
+                                r,
+                                radii,
+                                size,
+                                bg_sig,
+                                BG,
+                                s,
+                            )?;
+                            self.timer.begin(gl, rastertime::Layer::Client);
+                            self.culled += self.scene.draw_rounded_opacity(
+                                &self.ctx.gl,
+                                tex,
+                                r,
+                                radii,
+                                size,
+                                covers.contains_key(&id) && !state.vibrancy.contains_key(&id),
+                                &above_solid,
+                                opacity as f32,
+                            )? as u64;
+                            self.timer.end(gl);
+                            self.zero_copy_draws += 1;
+                        }
+                        drew = true;
+                    }
+                }
+                if !drew {
+                    // OR20: a window whose CPU copy was freed has its texture; the pixels are read back only when it has none
+                    let resident = ws.client_released && {
+                        let (w, h) = ws
+                            .client_pixels
+                            .as_ref()
+                            .map_or((0, 0), |c| (c.width, c.height));
+                        ck = (ws.client_seq as usize, (w * h * 4) as usize);
+                        self.uploaded.get(&(lid | 2)) == Some(&ck)
+                            && self.scene.has_layer(lid | 2, w, h)
+                    };
+                    let pix = if resident {
+                        None
+                    } else {
+                        crate::state::window_pixels(ws)
+                    };
+                    let dims = match (&pix, resident, &ws.client_pixels) {
+                        (Some(cb), _, _) => Some((cb.width, cb.height, cb.scale)),
+                        (None, true, Some(cb)) => Some((cb.width, cb.height, cb.scale)),
+                        _ => None,
+                    };
+                    if let Some((cw, ch, csc)) = dims {
+                        if ck == (0, 0) {
+                            ck = (
+                                ws.client_seq as usize,
+                                pix.as_ref().map_or(0, |c| c.pixels.len()),
+                            );
+                        }
+                        let cid = lid | 2;
+                        let b = csc.max(1);
+                        let (width, height) = ws.client_pixels.as_ref()
+                            .map(|cb| client_draw_size(cb, ws.client_dest, s))
+                            .unwrap_or((cw * s / b, ch * s / b));
+                        let r = Rect { x: gx, y: gy, width, height };
+                        item_rect = Some(item_rect.map_or(r, |a| union_clip(a, r)));
+                        if layers::hidden_by(r, size, &above_covers) {
+                            note_frame_path(id.0, "shm window hidden by covers above");
+                            // under an opaque window above: neither uploaded nor drawn now; a texture already there stays (and is
+                            // uploaded afresh when the window shows again, its key being older than the commit)
+                            self.culled += 1;
+                            if self.scene.has_layer(cid, cw, ch) {
+                                keep.insert(cid);
+                            }
+                        } else {
+                            if self.uploaded.get(&cid) != Some(&ck)
+                                || !self.scene.has_layer(cid, cw, ch)
+                            {
+                                if let Some(cb) = &pix {
+                                    // row 919: only the rows the commit changed, when it follows the one uploaded
+                                    let rows = (self.uploaded.get(&cid)
+                                        == Some(&(ws.client_prev as usize, cb.pixels.len())))
+                                    .then_some(ws.client_rows)
+                                    .flatten()
+                                    .filter(|_| self.scene.has_layer(cid, cw, ch));
+                                    let t0 = std::time::Instant::now();
+                                    self.scene.upload_layer(gl, cid, &cb.pixels, cw, ch, rows)?;
+                                    self.timer
+                                        .add_cpu(rastertime::Layer::UploadCpu, t0.elapsed());
+                                    self.uploaded.insert(cid, ck);
+                                    // an app surface with semi-transparent pixels is frosted over its backdrop
+                                    self.frost.insert(cid, crate::shell::glass::has_translucency(&cb.pixels));
+                                    self.glass.insert(cid, crate::window_acrylic::has_glass(&cb.pixels));
+                                }
+                            }
+                            if self.scene.has_layer(cid, cw, ch) {
+                                note_frame_path(id.0, "shm window drawn (material pass next)");
+                                let tex = self.scene.layer_texture(cid)?;
+                                // BL4411: a window with translucent pixels shows the v7 acrylic (or its solid fallback) under them
+                                let acrylic = crate::window_acrylic::enabled()
+                                    && opacity >= 1.0
+                                    && !covers.contains_key(&id)
+                                    && !state.vibrancy.contains_key(&id)
+                                    && self.glass.get(&cid).copied().unwrap_or(false)
+                                    && !ws.fullscreen;
+                                if acrylic && !acr_pane.is_some_and(|p| p.2) {
+                                    draw_window_acrylic(gl, &mut self.scene, &mut self.timer, &mut self.blurs, state, ws, r, radii, size, bg_sig, &under)?;
+                                    keep.insert(acr_blur_id(id));
+                                    keep.insert(ACR_CLOUD);
+                                }
+                                // the window's declared frosted regions (its sidebar): the material under its own pixels
+                                draw_vibrancy_regions(
+                                    gl,
+                                    &mut self.scene,
+                                    &mut self.timer,
+                                    &mut self.blurs,
+                                    state,
+                                    &look,
+                                    id,
+                                    r,
+                                    radii,
+                                    size,
+                                    bg_sig,
+                                    BG,
+                                    s,
+                                )?;
+                                let region = clip_to(r, pw, ph);
+                                let frosted = !acrylic && opacity >= 1.0 && !state.display_modes.reduced_transparency
+                                    && !covers.contains_key(&id)
+                                    && self.frost.get(&cid).copied().unwrap_or(false)
+                                    && region.width > 0
+                                    && region.height > 0;
+                                if frosted {
+                                    // what the blur is made from: the background and the items drawn so far that reach its region
+                                    let mut k = std::collections::hash_map::DefaultHasher::new();
+                                    (bg_sig, region.x, region.y, region.width, region.height).hash(&mut k);
+                                    for (ir, ih) in &under {
+                                        if layers::reaches(*ir, region) {
+                                            ih.hash(&mut k);
+                                        }
+                                    }
+                                    self.timer.begin(gl, rastertime::Layer::Blur);
+                                    let radius = state.active_theme.colours.glass_blur_radius.max(1) * s;
+                                    if self.scene.blur_scene(gl, cid, region, radius, k.finish())? {
+                                        self.blurs += 1;
+                                    }
+                                    self.timer.begin(gl, rastertime::Layer::Glass);
+                                    self.scene.draw_glass(gl, cid, r, region, size, 1.0, radii, None, 0.0, None, 0.0)?;
+                                    self.timer.end(gl);
+                                } else {
+                                    self.timer.begin(gl, rastertime::Layer::Client);
+                                    self.scene.draw_rounded_opacity(
+                                        gl,
+                                        tex,
+                                        r,
+                                        radii,
+                                        size,
+                                        covers.contains_key(&id) && !state.vibrancy.contains_key(&id),
+                                        &above_solid,
+                                        opacity as f32,
+                                    )? as u64;
+                                    self.timer.end(gl);
+                                }
+                                if acrylic {
+                                    // the 1 px bright rim goes over the window's own pixels (the pane's edge, title bar included)
+                                    let t = crate::window_acrylic::active_tokens(look.dark);
+                                    let (rr, rad) = acr_pane.filter(|p| p.2).map_or((r, radii), |p| (p.0, p.1));
+                                    // BL4415: no rim on a maximized window, nor on a tiled window's edges at the screen's edge
+                                    if let Some(g) = crate::window_acrylic::rim_rect(ws, (rr.x, rr.y, rr.width, rr.height), size) {
+                                        let rr = Rect { x: g.0, y: g.1, width: g.2, height: g.3 };
+                                        self.scene.draw_acrylic(gl, None, Rect { x: 0, y: 0, width: 1, height: 1 }, ACR_CLOUD, rr, rad, size, &t, 0.0, true)?;
+                                    }
+                                } else if crate::window_acrylic::edge_is_rim(ws, &look) {
+                                    // BL4438: an opaque body under a glass title bar: the rim is the perimeter, along the bar and down the sides
+                                    if let Some(p) = acr_pane {
+                                        let t = crate::window_acrylic::active_tokens(look.dark);
+                                        let whole = (p.0.x, p.0.y, p.0.width, ((r.y + r.height as i32) - p.0.y).max(0) as u32);
+                                        if let Some(g) = crate::window_acrylic::rim_rect(ws, whole, size) {
+                                            let rr = Rect { x: g.0, y: g.1, width: g.2, height: g.3 };
+                                            self.scene.draw_acrylic(gl, None, Rect { x: 0, y: 0, width: 1, height: 1 }, ACR_CLOUD, rr, (p.1.0, radii.1), size, &t, 0.0, true)?;
+                                        }
+                                    }
+                                }
+                                keep.insert(cid);
+                            }
+                        }
+                    }
+                }
+                // a unified title row: the client's own pixels are the row; the compositor's round buttons are a small layer over its corner
+                if crate::ssd::unified(ws) {
+                    if let Some((zone, px, bw, bh)) = crate::shell::unified_controls_image(ws, s, &look) {
+                        let clid = lid | 3;
+                        let mut hh = std::collections::hash_map::DefaultHasher::new();
+                        px.hash(&mut hh);
+                        let ukey = (hh.finish() as usize, px.len());
+                        if self.uploaded.get(&clid) != Some(&ukey) || !self.scene.has_layer(clid, bw, bh) {
+                            self.scene.upload_layer(gl, clid, &px, bw, bh, None)?;
+                            self.uploaded.insert(clid, ukey);
+                        }
+                        keep.insert(clid);
+                        let rect = Rect { x: gx + (zone.x - ws.geometry.x) * si, y: gy + (zone.y - ws.geometry.y) * si, width: bw, height: bh };
+                        self.timer.begin(gl, rastertime::Layer::Overlay);
+                        self.scene.draw_layer(gl, clid, rect, Blend::Premul, size)?;
+                        self.timer.end(gl);
+                    }
+                }
+                // Real xdg_popup buffers are drawn after their parent, before
+                // the next window in stacking order, without window decorations.
+                for popup in &ws.popups {
+                    if crate::or10::should_exclude_from_capture(ws.protection, false) { continue; }
+                    let Some(cb) = &popup.client_pixels else { continue };
+                    let cid = (12u64 << 56) | popup.id.0;
+                    let key = (popup.client_seq as usize, cb.pixels.len());
+                    if self.uploaded.get(&cid) != Some(&key)
+                        || !self.scene.has_layer(cid, cb.width, cb.height) {
+                        self.scene.upload_layer(gl, cid, &cb.pixels, cb.width, cb.height, None)?;
+                        self.uploaded.insert(cid, key);
+                    }
+                    let rect = Rect {
+                        x: gx + (popup.position.0 - popup.window_geometry_offset.0) * si,
+                        y: gy + (popup.position.1 - popup.window_geometry_offset.1) * si,
+                        width: cb.width * s / cb.scale.max(1),
+                        height: cb.height * s / cb.scale.max(1),
+                    };
+                    self.scene.draw_layer(gl, cid, rect, Blend::Premul, size)?;
+                    keep.insert(cid);
+                    let mut hash = std::collections::hash_map::DefaultHasher::new();
+                    (popup.id.0, popup.client_seq, rect.x, rect.y).hash(&mut hash);
+                    under.push((rect, hash.finish()));
+                }
+                let modal = crate::portal_sheets::blocked(state, id);
+                if modal {
+                    const DIM_LAYER: u64 = 13u64 << 56;
+                    if !self.scene.has_layer(DIM_LAYER, 1, 1) {
+                        self.scene.upload_layer(gl, DIM_LAYER, &[0,0,0,crate::portal_sheets::DIM_ALPHA], 1, 1, None)?;
+                    }
+                    keep.insert(DIM_LAYER);
+                    let edge = crate::ssd::edge_rect(ws);
+                    let rect = Rect { x: gx + (edge.x-ws.geometry.x)*si,
+                        y: gy + (edge.y-ws.geometry.y)*si, width:edge.width*s, height:edge.height*s };
+                    let radius = crate::ssd::window_radius(ws)*s;
+                    let texture = self.scene.layer_texture(DIM_LAYER)?;
+                    self.scene.draw_rounded(gl, texture, rect, (radius,radius), size, false, &above_solid)?;
+                }
+                if let Some(r) = item_rect {
+                    // what a blur under a later panel or title bar reads: the decoration (its shadow reaches far) changes with its own
+                    // key, the window's pixels only where the window is: a repaint of the client must not make a bar or panel that
+                    // only its shadow reaches blur again
+                    let mut h = std::collections::hash_map::DefaultHasher::new();
+                    (id.0, dk, gx, gy, modal).hash(&mut h);
+                    under.push((r, h.finish()));
+                    let client = Rect { x: gx, y: gy, width: ws.geometry.width * s, height: ws.geometry.height * s };
+                    let mut h = std::collections::hash_map::DefaultHasher::new();
+                    (id.0, ck, gx, gy, modal).hash(&mut h);
+                    under.push((client, h.finish()));
+                }
+            }
+            for md in moves.iter().filter(|m| m.window.is_none()) {
+                self.timer.begin(gl, rastertime::Layer::Client);
+                motion::draw_motion(gl, &mut self.scene, md, s, size)?;
+                self.timer.end(gl);
+            }
+            if ov_gpu {
+                // the overview's strips, search field, labels and rings: small premultiplied images at their places
+                for (n, piece) in crate::shell::overview::pieces(state, pw, ph, s).into_iter().enumerate() {
+                    let lid = (7u64 << 56) | (2 + n as u64);
+                    let ukey = (piece.key as usize, piece.px.len());
+                    if self.uploaded.get(&lid) != Some(&ukey) || !self.scene.has_layer(lid, piece.rect.width, piece.rect.height) {
+                        self.scene.upload_layer(gl, lid, &piece.px, piece.rect.width, piece.rect.height, None)?;
+                        self.uploaded.insert(lid, ukey);
+                    }
+                    keep.insert(lid);
+                    self.timer.begin(gl, rastertime::Layer::Overlay);
+                    self.scene.draw_layer(gl, lid, piece.rect, Blend::Premul, size)?;
+                    self.timer.end(gl);
+                }
+            }
+            // BL1683: the workspace behind the switcher is dimmed by the same scrim as the CPU frame (a stretched one-pixel layer), under the layer clients above the windows
+            if state.switcher.as_ref().is_some_and(|sw| !sw.order.is_empty()) {
+                let lid = (15u64 << 56) | 1;
+                // BL1732: the scrim fades in over 140 ms as on the CPU frame (it was full strength at once), and never covers the top bar
+                let fade = crate::shell::switcher::scrim_progress(state, std::time::Instant::now());
+                let colour = [0, 0, 0, (crate::shell::switcher::SCRIM_ALPHA as f32 * fade).round() as u8];
+                let key = (u32::from_le_bytes(colour) as usize, 4);
+                if self.uploaded.get(&lid) != Some(&key) || !self.scene.has_layer(lid, 1, 1) {
+                    self.scene.upload_layer(gl, lid, &colour, 1, 1, None)?;
+                    self.uploaded.insert(lid, key);
+                }
+                keep.insert(lid);
+                self.timer.begin(gl, rastertime::Layer::Overlay);
+                // BL2497: not over the panel's own rectangle (what the panel frosts is the workspace as it is, the CPU frame leaves it so too)
+                if colour[3] > 0 {
+                    for part in crate::shell::switcher::scrim_parts(pw, ph, crate::shell::switcher::panel_rect(state, pw, ph, s), crate::shell::switcher::scrim_skip_rows(state)) {
+                        self.scene.draw_layer(gl, lid, part, Blend::Over, size)?;
+                    }
+                    // BL4076: the scrim over the wedges of the panel's box outside its rounded corners (a layer of its own per corner: black, alpha = the scrim's x the wedge's outside coverage)
+                    if let Some(panel) = crate::shell::switcher::panel_rect(state, pw, ph, s) {
+                        let radius = (crate::shell::switcher::R_PANEL * s as f32).round() as u32;
+                        for (n, (rect, mask)) in crate::shell::switcher::scrim_corner_wedges(panel, radius).into_iter().enumerate() {
+                            let wid = (15u64 << 56) | (2 + n as u64);
+                            let top = crate::shell::switcher::scrim_skip_rows(state) as i32;
+                            if rect.y < top {
+                                continue; // never over the top bar's rows
+                            }
+                            let px: Vec<u8> = mask.iter().flat_map(|m| [0, 0, 0, (colour[3] as u32 * *m as u32 / 255) as u8]).collect();
+                            let key = (colour[3] as usize + ((rect.width as usize) << 8) + ((n as usize) << 40), px.len());
+                            if self.uploaded.get(&wid) != Some(&key) || !self.scene.has_layer(wid, rect.width, rect.height) {
+                                self.scene.upload_layer(gl, wid, &px, rect.width, rect.height, None)?;
+                                self.uploaded.insert(wid, key);
+                            }
+                            keep.insert(wid);
+                            self.scene.draw_layer(gl, wid, rect, Blend::Premul, size)?;
+                        }
+                    }
+                }
+                self.timer.end(gl);
+            }
+            let mut above: Vec<_> = state
+                .shell_surfaces
+                .values()
+                .filter(|ss| {
+                    ss.visible && ss.client_drawn && ss.layer >= crate::shell::ABOVE_WINDOWS
+                })
+                .filter(|ss| ss.client_pixels.is_some() && state.surface_in_view(ss))
+                .collect();
+            above.sort_by_key(|ss| (ss.layer, ss.id.0));
+            let glass_on = !state.display_modes.reduced_transparency;
+            // BL1647: glass over glass nests to two levels; a deeper layer is drawn flat over what is composed
+            crate::shell::glass::begin_glass_stack();
+            crate::shell::note_glass_windows(state, s);
+            for ss in above {
+                let cb = ss.client_pixels.as_ref().unwrap();
+                let lid = (2u64 << 56) | ss.id.0;
+                // the commit's number, not the buffer's address (which the allocator reuses)
+                // BL2429: under Reduce Transparency a glass surface is uploaded as its tint at alpha 1.0
+                let solid = state.display_modes.reduced_transparency && crate::shell::glass::is_glass(ss.kind);
+                let key = (ss.buffer_seq as usize | ((solid as usize) << 62), cb.pixels.len());
+                if self.uploaded.get(&lid) != Some(&key)
+                    || !self.scene.has_layer(lid, cb.width, cb.height)
+                {
+                    // only the rows this commit changed, when it follows the one uploaded last
+                    let rows = (self.client_seq.get(&lid) == Some(&ss.buffer_prev) && !solid)
+                        .then_some(ss.buffer_rows)
+                        .flatten()
+                        .filter(|_| self.scene.has_layer(lid, cb.width, cb.height));
+                    let opaque = solid.then(|| crate::shell::glass::opaque_copy(&cb.pixels));
+                    let shown: &[u8] = opaque.as_deref().unwrap_or(&cb.pixels);
+                    let t0 = std::time::Instant::now();
+                    self.scene
+                        .upload_layer(gl, lid, shown, cb.width, cb.height, rows)?;
+                    self.timer
+                        .add_cpu(rastertime::Layer::UploadCpu, t0.elapsed());
+                    self.over_rows += rows.map_or(cb.height as u64, |(a, b)| (b - a) as u64);
+                    self.uploaded.insert(lid, key);
+                    self.client_seq.insert(lid, ss.buffer_seq);
+                    self.frost.insert(
+                        lid,
+                        crate::shell::glass::is_glass(ss.kind)
+                            && crate::shell::glass::has_translucency(shown),
+                    );
+                }
+                keep.insert(lid);
+                let r = layer_client_rect(ss, cb, s);
+                let region = clip_to(r, pw, ph);
+                let frosted = glass_on && self.frost[&lid] && region.width > 0 && region.height > 0
+                    && crate::shell::glass::push_glass_level(r) <= crate::shell::glass::MAX_BLUR_DEPTH;
+                if frosted {
+                    // what the blur is made from: the background and the items drawn so far that reach its region
+                    let mut k = std::collections::hash_map::DefaultHasher::new();
+                    (bg_sig, region.x, region.y, region.width, region.height).hash(&mut k);
+                    let mut now: Vec<(Rect, u64)> = Vec::new();
+                    for (ir, ih) in &under {
+                        if layers::reaches(*ir, region) {
+                            ih.hash(&mut k);
+                            now.push((*ir, *ih));
+                        }
+                    }
+                    // BL1983: what changed under the surface since its last blur: the rectangles of the items that came, went or
+                    // changed (None: the background changed, or nothing is known, and the blur is made whole)
+                    let changed = self.blur_under.get(&lid).filter(|(sig, _)| *sig == bg_sig).and_then(|(_, before)| {
+                        let moved: Vec<Rect> = now.iter().filter(|e| !before.contains(e)).chain(before.iter().filter(|e| !now.contains(e))).map(|e| e.0).collect();
+                        moved.into_iter().reduce(damage::bounding)
+                    });
+                    self.blur_under.insert(lid, (bg_sig, now));
+                    self.scene.backdrop_damage = changed.map(|r| vec![r]);
+                    self.timer.begin(gl, rastertime::Layer::Blur);
+                    let blurred = self.scene.blur_scene(
+                        gl,
+                        lid,
+                        region,
+                        // BL601: configurable backdrop blur radius from desktop.json glass tokens; the bar material blurs harder
+                        {
+                            let base_r = crate::shell::glass_blur_radius_for_output(state);
+                            crate::shell::glass::surface_blur_radius(ss.kind, &ss.namespace, base_r)
+                        } * s,
+                        k.finish(),
+                    );
+                    self.scene.backdrop_damage = None;
+                    if blurred? {
+                        self.blurs += 1;
+                    }
+                }
+                // Elevation belongs to the floating surface, independently of
+                // whether its client pixels need backdrop frost.
+                if glass_on {
+                    // the bar and its popovers float on e3 / e2 (the CPU frame draws the same, after the backdrop was read)
+                    if let Some(layers) = crate::shell::layer_shadow_for(ss.kind, &ss.namespace, state.windows_dark)
+                        .filter(|_| self.frost[&lid] || crate::shell::glass::has_coverage(&cb.pixels)) {
+                        let reach = crate::shell::shadow_reach(layers, s);
+                        let part = clip_to(
+                            Rect { x: r.x - reach, y: r.y - reach, width: r.width + 2 * reach as u32, height: r.height + 2 * reach as u32 },
+                            pw,
+                            ph,
+                        );
+                        let radius = (crate::shell::layer_corner_radius(ss.kind, &ss.namespace) * s as f64) as f32;
+                        let tint = crate::shell::SsdLook::for_state(state).shadow_tint;
+                        self.scene.draw_shadow_part(gl, r, radius, layers, tint, s, part, size, 1.0)?;
+                    }
+                }
+                if frosted {
+                    self.timer.begin(gl, rastertime::Layer::Glass);
+                    let named = crate::shell::glass::material_of(ss.kind, &ss.namespace);
+                    let bar = named.is_some_and(|n| n != "chrome");
+                    let saturation = named.map_or(1.0, crate::shell::glass::material_saturation);
+                    let noise = named.map_or(0.0, |n| crate::shell::glass::backdrop_noise_amp(n, look.dark) / 255.0);
+                    // BL2253: the tint clamp, measured on the desktop under the surface (the CPU frame measures the frame so far)
+                    let clamp = named.and_then(|n| crate::shell::glass::measure_clamp(state, ss.id.0, r, &cb.pixels, look.dark, n, s));
+                    // BL2495: the lift and the adaptation only for the Control Centre, the HUD's kind of material, and where the clamp cannot do it alone
+                    // (the Control Centre is the popover material now, `material_of`, so it has neither unless the clamp pulls)
+                    let adapt = (named.is_some_and(|n| n != "chrome" && crate::shell::glass::adapts_backdrop(n))
+                        || clamp.is_some_and(|c| c.pull))
+                    .then_some(look.dark);
+                    // BL4082: the level's surface lift, where the lifted tint keeps 4.5:1 text over the desktop under it (as the CPU frame decides)
+                    let lift = crate::shell::glass::lift_for(state, ss.id.0, r, &cb.pixels, look.dark, named, s, crate::shell::glass::dark_lift_amount(ss.kind, &ss.namespace, look.dark));
+                    self.scene.draw_glass(gl, lid, r, region, size, saturation, (0, 0), adapt, noise, clamp, lift)?;
+                } else {
+                    // a client's buffer: premultiplied
+                    self.timer.begin(gl, rastertime::Layer::Overlay);
+                    self.scene.draw_layer(gl, lid, r, Blend::Premul, size)?;
+                }
+                self.timer.end(gl);
+                let mut h = std::collections::hash_map::DefaultHasher::new();
+                (ss.id.0, key, r.x, r.y, r.width, r.height,
+                    crate::shell::glass::surface_blur_radius(ss.kind, &ss.namespace,
+                        crate::shell::glass_blur_radius_for_output(state)),
+                    glass_on, look.dark).hash(&mut h);
+                under.push((r, h.finish()));
+            }
+        }
+        // the Alt+Tab switcher, the snap layouts and Snap Assist: each a layer of its own over everything, its shadow under it (the
+        // switcher's and the picker's) and its glass frosted over what was drawn so far, as the bar's (the same blur and glass pass; the
+        // CPU frame blurs the same pixels and draws the same panel). The pictures change with the highlight, the pointer and their
+        // fade-in, so they are uploaded for every frame they are up (a fraction of the frame) and the blur is not kept between frames.
+        let glass_blur = state.active_theme.colours.glass_blur_radius.max(1) * s;
+        let reduced_transparency = state.display_modes.reduced_transparency;
+        let shadow_tint = crate::shell::SsdLook::for_state(state).shadow_tint;
+        let panels: [Option<(u64, Rect, Vec<u8>, u32, u32, f32, bool)>; 8] = [
+            crate::shell::switcher::panel_image(state, pw, ph, s)
+                .map(|(r, px, w, h)| (6u64 << 56, r, px, w, h, (crate::shell::switcher::R_PANEL * s as f32).round(), true)),
+            crate::shell::tile_picker::panel_image(state, s).map(|(r, px, w, h)| (8u64 << 56, r, px, w, h, 14.0 * s as f32, true)),
+            crate::shell::snap_assist::slot_image(state, s).map(|(r, px, w, h)| (9u64 << 56, r, px, w, h, 14.0 * s as f32, false)),
+            // BL2351: the HUD pill (a layer of its own, its shadow under it, its glass frosted over what was drawn so far)
+            crate::shell::osd::hud_image(state, pw, ph, s).map(|(r, px, w, h)| (10u64 << 56, r, px, w, h, r.height as f32 / 2.0, true)),
+            // BL2222: the keyboard window menu, its submenu and the hint pill of a window being moved or resized (popover and HUD materials)
+            crate::shell::winmenu::menu_image(state, s).map(|(r, px, w, h)| (11u64 << 56, r, px, w, h, 10.0 * s as f32, true)),
+            crate::shell::winmenu::submenu_image(state, s).map(|(r, px, w, h)| (12u64 << 56, r, px, w, h, 10.0 * s as f32, true)),
+            crate::shell::winmenu::pill_image(state, s).map(|(r, px, w, h)| (13u64 << 56, r, px, w, h, 8.0 * s as f32, true)),
+            // BL2570: the missing-app dialog (popover material, e4)
+            crate::shell::errors::dialog_image(state, s).map(|(r, px, w, h)| (16u64 << 56, r, px, w, h, crate::shell::errors::DIALOG_R * s as f32, true)),
+        ];
+        for (lid, panel, px, uw, uh, radius, shadow) in panels.into_iter().flatten() {
+            let region = clip_to(panel, pw, ph);
+            if region.width == 0 || region.height == 0 {
+                continue;
+            }
+            self.scene.upload_layer(gl, lid, &px, uw, uh, None)?;
+            keep.insert(lid);
+            if reduced_transparency {
+                self.timer.begin(gl, rastertime::Layer::Overlay);
+                self.scene.draw_layer(gl, lid, panel, Blend::Premul, size)?;
+                self.timer.end(gl);
+                continue;
+            }
+            // BL4076: the switcher panel has no shadow on the GPU path either, matching
+            // the CPU draw_at's BL4031 removal. The e4 shadow created a rectangular fringe
+            // outside the 18 px panel radius; the edge_definition line alone forms one soft
+            // boundary per depth-text-glass-rev1.md §4.2.
+            if shadow && lid != (6u64 << 56) {
+                let layers = crate::shell::elevation_layers_for(if lid == (16u64 << 56) { 4 } else { 3 }, state.windows_dark);
+                let reach = crate::shell::shadow_reach(layers, s);
+                let part = clip_to(
+                    Rect { x: panel.x - reach, y: panel.y - reach, width: panel.width + 2 * reach as u32, height: panel.height + 2 * reach as u32 },
+                    pw,
+                    ph,
+                );
+                self.scene.draw_shadow_part(gl, panel, radius, layers, shadow_tint, s, part, size, 1.0)?;
+            }
+            let mut k = std::collections::hash_map::DefaultHasher::new();
+            (bg_sig, region.x, region.y, region.width, region.height, self.layered_frames).hash(&mut k);
+            self.timer.begin(gl, rastertime::Layer::Blur);
+            let panel_blur = if lid == (6u64 << 56) {
+                crate::shell::switcher::blur_radius(state) * s
+            } else if lid == (10u64 << 56) || lid == (13u64 << 56) {
+                crate::shell::glass::material_blur("hud") * s
+            } else if lid == (11u64 << 56) || lid == (12u64 << 56) || lid == (16u64 << 56) {
+                crate::shell::glass::material_blur("popover") * s
+            } else { glass_blur };
+            if self.scene.blur_scene(gl, lid, region, panel_blur, k.finish())? {
+                self.blurs += 1;
+            }
+            self.timer.begin(gl, rastertime::Layer::Glass);
+            // the switcher's own material (depth-text-glass.md section 4.1): its saturation and grain over the backdrop
+            let (sat, noise) = if lid == (6u64 << 56) {
+                (crate::shell::glass::material_saturation("switcher"), crate::shell::glass::backdrop_noise_amp("switcher", look.dark) / 255.0)
+            } else if lid == (10u64 << 56) || lid == (13u64 << 56) {
+                (crate::shell::glass::material_saturation("hud"), crate::shell::glass::backdrop_noise_amp("hud", look.dark) / 255.0)
+            } else if lid == (11u64 << 56) || lid == (12u64 << 56) || lid == (16u64 << 56) {
+                (crate::shell::glass::material_saturation("popover"), crate::shell::glass::backdrop_noise_amp("popover", look.dark) / 255.0)
+            } else { (1.0, 0.0) };
+            // the HUD adapts its backdrop like the bar's popovers (the lift and the pull toward the theme); the switcher is under the
+            // workspace scrim instead
+            // the HUD adapts its backdrop like the bar's popovers (the lift and the pull toward the theme); the switcher is under the
+            // workspace scrim instead
+            // BL4076: pass the panel's corner radius so the GPU glass shader clips to the
+            // rounded rect. Passing (0, 0) drew a rectangular glass surface outside the 18 px
+            // panel radius, producing the visible square fringe reported by design defect-hunt.
+            let corners = if lid == (6u64 << 56) {
+                let r = (crate::shell::switcher::R_PANEL * s as f32).round() as u32;
+                (r, r)
+            } else {
+                (0, 0)
+            };
+            let adapt = (lid == (10u64 << 56)).then_some(look.dark);
+            self.scene.draw_glass(gl, lid, panel, region, size, sat, corners, adapt, noise, None, 0.0)?;
+            self.timer.end(gl);
+        }
+        // BL2568: the disk-full banner: opaque, no glass, over everything below the popovers
+        if let Some((r, px, uw, uh)) = crate::shell::errors::banner_image(state, s) {
+            let lid = 15u64 << 56;
+            self.scene.upload_layer(gl, lid, &px, uw, uh, None)?;
+            keep.insert(lid);
+            self.timer.begin(gl, rastertime::Layer::Overlay);
+            self.scene.draw_layer(gl, lid, r, Blend::Premul, size)?;
+            self.timer.end(gl);
+        }
+        // BL2222: the accent outline of a window being moved or resized from the keyboard menu: solid, over its frame, no glass
+        if let Some((r, px, uw, uh)) = crate::shell::winmenu::outline_image(state, s) {
+            let lid = 14u64 << 56;
+            self.scene.upload_layer(gl, lid, &px, uw, uh, None)?;
+            keep.insert(lid);
+            self.timer.begin(gl, rastertime::Layer::Overlay);
+            self.scene.draw_layer(gl, lid, r, Blend::Premul, size)?;
+            self.timer.end(gl);
+        }
+        // BL1254: the native layered path needs the same strong seam as CPU
+        // composition. Stretch a one-pixel straight-alpha texture, not a full
+        // screen overlay, and retain it only while the split is visible.
+        for (id, rect, colour) in crate::shell::tile_picker::divider_lines(state, s) {
+            let lid = (14u64 << 56) | id;
+            let key = (u32::from_le_bytes(colour) as usize, 4);
+            if self.uploaded.get(&lid) != Some(&key) || !self.scene.has_layer(lid, 1, 1) {
+                self.scene.upload_layer(gl, lid, &colour, 1, 1, None)?;
+                self.uploaded.insert(lid, key);
+            }
+            keep.insert(lid);
+            self.timer.begin(gl, rastertime::Layer::Overlay);
+            self.scene.draw_layer(gl, lid, rect, Blend::Over, size)?;
+            self.timer.end(gl);
+        }
+        for w in state.windows.values().filter(|w| w.client_released) {
+            keep.insert(readback::window_layer(w.id));
+        }
+        self.scene.retain_layers(gl, &keep);
+        // CG3: imports of buffers no window showed for 120 frames go (a client keeps two or three in turn)
+        let now = self.layered_frames;
+        let stale: Vec<u64> = self
+            .imported
+            .iter()
+            .filter(|(_, (_, u))| now.saturating_sub(*u) > 120)
+            .map(|(k, _)| *k)
+            .collect();
+        for k in stale {
+            if let Some((i, _)) = self.imported.remove(&k) {
+                self.ctx.release_dmabuf(i);
+            }
+        }
+        self.deco.retain(|id, _| state.windows.contains_key(id));
+        self.deco_solid
+            .retain(|id, _| state.windows.contains_key(id));
+        self.deco_pbox
+            .retain(|id, _| state.windows.contains_key(id));
+        self.deco_bar.retain(|id, _| state.windows.contains_key(id));
+        self.uploaded.retain(|k, _| keep.contains(k));
+        let (at, img, cw, ch) = crate::shell::cursor_image_for(state, s);
+        self.timer.begin(gl, rastertime::Layer::Cursor);
+        if direct.is_some() {
+            // the cursor goes on top inside each redrawn part (all of the frame when it was drawn whole)
+            let on: Vec<Rect> = clips
+                .iter()
+                .map(|c| {
+                    let x0 = c.x.max(cursor_at.x);
+                    let y0 = c.y.max(cursor_at.y);
+                    let x1 = (c.x + c.width as i32).min(cursor_at.x + cursor_at.width as i32);
+                    let y1 = (c.y + c.height as i32).min(cursor_at.y + cursor_at.height as i32);
+                    Rect {
+                        x: x0,
+                        y: y0,
+                        width: (x1 - x0).max(0) as u32,
+                        height: (y1 - y0).max(0) as u32,
+                    }
+                })
+                .filter(|r| r.width > 0 && r.height > 0)
+                .collect();
+            if clips.is_empty() || !on.is_empty() {
+                self.scene
+                    .finish_direct(gl, Some((at, &img, cw, ch)), &on)?;
+            } else {
+                self.scene.finish_direct(gl, None, &[])?;
+            }
+            self.history.drawn(buf);
+            // BL4417 diagnosis: SANKASI_GPU_DUMP=/dir writes the frame just built in the display buffer (ppm, at most 40 of them, the plan in the name)
+            if let Some(dir) = sankasi_env::var_os("SANKASI_GPU_DUMP") {
+                if let Target::Display(v) = &self.target {
+                    if let Some((fb, _)) = v.get(buf) {
+                        self.dump_display_frame(std::path::Path::new(&dir), *fb, (pw, ph), &plan);
+                    }
+                }
+            }
+        } else {
+            let fade_arg = theme_fade.as_ref().map(|tf| (TH_FROM, tf.alpha_old as f32));
+            let slide_arg = slide.as_ref().map(|sl| (WS_FROM, (sl.offset_frac * pw as f64) as f32, sl.alpha as f32));
+            // BL1639: the frames of the stationary windows, kept out of the slide
+            let keep: Vec<Rect> = if slide.is_some() {
+                crate::windows::collection::stationary_frames(state)
+                    .into_iter()
+                    .filter_map(|(x, y, w, h)| {
+                        let (x0, y0) = (x.max(0), y.max(0));
+                        let (x1, y1) = ((x + w as i32).min(pw as i32), (y + h as i32).min(ph as i32));
+                        (x1 > x0 && y1 > y0).then(|| Rect { x: x0, y: y0, width: (x1 - x0) as u32, height: (y1 - y0) as u32 })
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            self.scene
+                .finish_layers(gl, target, size, Some((at, &img, cw, ch)), slide_arg, fade_arg, &keep)?;
+            self.scene_built = true;
+        }
+        self.timer.end_frame(gl);
+        self.layered_frames += 1;
+        Ok(())
+    }
+
+    /// OR20: free the CPU copy of every window whose buffer has gone `release_after` without a commit, once the GPU holds
+    /// it (uploaded now when it is not, a window hidden under others included): the texture is what the screen shows, and
+    /// a CPU reader gets the pixels back from it (`state::window_pixels`). Only where the GPU path draws every frame
+    /// itself; dmabuf windows have no copy to free. Returns the number freed.
+    pub fn release_idle(&mut self, state: &mut CompositorState, now: std::time::Instant) -> usize {
+        if !layers::layered_ok(state) || state.output.render_size() != state.output.physical_size {
+            return 0;
+        }
+        self.idle.retain(|id, _| state.windows.contains_key(id));
+        let mut freed = 0;
+        let gl = &self.ctx.gl;
+        for ws in state.windows.values_mut() {
+            let Some(cb) = ws.client_pixels.as_mut() else {
+                continue;
+            };
+            if ws.client_released || ws.client_dmabuf.is_some() || cb.width == 0 || cb.height == 0 {
+                continue;
+            }
+            let len = (cb.width as usize) * (cb.height as usize) * 4;
+            if cb.pixels.len() != len {
+                continue;
+            }
+            let seen = self.idle.entry(ws.id).or_insert((ws.client_seq, now));
+            if seen.0 != ws.client_seq {
+                *seen = (ws.client_seq, now);
+            }
+            if now.saturating_duration_since(seen.1) < self.release_after {
+                continue;
+            }
+            let cid = readback::window_layer(ws.id);
+            let key = (ws.client_seq as usize, len);
+            if (self.uploaded.get(&cid) != Some(&key)
+                || !self.scene.has_layer(cid, cb.width, cb.height))
+                && self
+                    .scene
+                    .upload_layer(gl, cid, &cb.pixels, cb.width, cb.height, None)
+                    .is_err()
+            {
+                continue;
+            }
+            self.uploaded.insert(cid, key);
+            ws.client_opaque = cb.pixels.chunks_exact(4).all(|pixel| pixel[3] == 255);
+            cb.pixels = Vec::new();
+            ws.client_released = true;
+            freed += 1;
+        }
+        self.released += freed as u64;
+        freed
+    }
+
+    /// Give every window its CPU copy back (read from the textures): before the CPU draws windows (motion, the switcher,
+    /// a capture's frames) or when the GPU path is going away. Returns the number restored.
+    pub fn restore_all(&mut self, state: &mut CompositorState) -> usize {
+        self.idle.clear();
+        let mut n = 0;
+        for ws in state.windows.values_mut().filter(|w| w.client_released) {
+            if !crate::state::restore_pixels(ws) {
+                tracing::warn!(
+                    window = ws.id.0,
+                    "OR20: a freed window's pixels could not be read back"
+                );
+            }
+            n += 1;
+        }
+        n
+    }
+
+    /// Draw the windows in motion as they are at `t` (tests).
+    #[cfg(test)]
+    pub fn pin_motion_clock(&mut self, t: std::time::Instant) {
+        self.motion_now = Some(t);
+    }
+
+    /// How long a window must go uncommitted before its CPU copy is freed (tests).
+    #[cfg(test)]
+    pub fn set_release_after(&mut self, d: std::time::Duration) {
+        self.release_after = d;
+    }
+
+    /// BL4417 diagnosis: write the display buffer behind `fb` as a ppm (what the GPU really drew there, as read back from the hardware).
+    fn dump_display_frame(&self, dir: &std::path::Path, fb: glow::Framebuffer, size: (u32, u32), plan: &damage::Plan) {
+        static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        if n >= 40 {
+            return;
+        }
+        let (w, h) = size;
+        let mut px = vec![0u8; (w * h * 4) as usize];
+        unsafe {
+            let gl = &self.ctx.gl;
+            gl.bind_framebuffer(glow::FRAMEBUFFER, Some(fb));
+            gl.pixel_store_i32(glow::PACK_ALIGNMENT, 1);
+            gl.read_pixels(0, 0, w as i32, h as i32, glow::RGBA, glow::UNSIGNED_BYTE, glow::PixelPackData::Slice(Some(&mut px[..])));
+            gl.bind_framebuffer(glow::FRAMEBUFFER, None);
+        }
+        let kind = match plan {
+            damage::Plan::Full => "full".to_string(),
+            damage::Plan::Nothing => "nothing".to_string(),
+            damage::Plan::Rects(v) => format!("rects{}", v.len()),
+        };
+        let _ = std::fs::create_dir_all(dir);
+        // GL reads bottom-up: write the rows top-down
+        let mut out = Vec::with_capacity((w * h * 3) as usize + 32);
+        out.extend_from_slice(format!("P6\n{w} {h}\n255\n").as_bytes());
+        for y in (0..h).rev() {
+            for x in 0..w {
+                let i = ((y * w + x) * 4) as usize;
+                out.extend_from_slice(&px[i..i + 3]);
+            }
+        }
+        let _ = std::fs::write(dir.join(format!("frame-{n:03}-{kind}.ppm")), out);
+    }
+
+    /// The offscreen target's pixels (tests, the headless check).
+    pub fn read_offscreen(&self) -> Option<Vec<u8>> {
+        match &self.target {
+            Target::Offscreen(t) => Some(t.read(&self.ctx.gl)),
+            Target::Display(_) | Target::Readback { .. } => None,
+        }
+    }
+
+    /// SC9: NVIDIA non-GBM path — after finish_layers has drawn into the offscreen FBO,
+    /// glReadPixels the rendered frame and copy it into the mmap'd dumb buffer at `buf`.
+    /// Returns Ok(()) on success; the caller is responsible for calling this after every
+    /// frame when the target is Readback.
+    /// SC5: make this GPU path the one window pixels are read back from (a secondary output's path, created later,
+    /// registers itself; the primary takes the registration back, since the windows' textures it keeps are the ones the
+    /// CPU readers need).
+    pub fn reregister_readback(&self) {
+        readback::register(self.ctx.gl_read.clone(), self.scene.mirror.clone());
+    }
+
+    /// Inspect a display attachment only for self-check or explicit evidence.
+    /// Normal GBM presentation never calls this per-frame diagnostic read.
+    pub(crate) fn read_display(&self, slot: usize) -> Option<Vec<u8>> {
+        self.ctx.make_current().ok()?;
+        let Target::Display(buffers) = &self.target else {
+            return None;
+        };
+        let (fb, _) = buffers.get(slot)?;
+        let (w, h) = self.target_size;
+        let mut pixels = vec![0u8; w as usize * h as usize * 4];
+        unsafe {
+            self.ctx.gl.bind_framebuffer(glow::FRAMEBUFFER, Some(*fb));
+            self.ctx.gl.pixel_store_i32(glow::PACK_ALIGNMENT, 1);
+            self.ctx.gl.read_pixels(
+                0,
+                0,
+                w as i32,
+                h as i32,
+                glow::RGBA,
+                glow::UNSIGNED_BYTE,
+                glow::PixelPackData::Slice(Some(&mut pixels)),
+            );
+            let error = self.ctx.gl.get_error();
+            self.ctx.gl.bind_framebuffer(glow::FRAMEBUFFER, None);
+            if error != glow::NO_ERROR {
+                return None;
+            }
+        }
+        Some(pixels)
+    }
+    pub fn readback_into(&self, buf: usize) -> anyhow::Result<()> {
+        self.ctx.make_current()?;
+        let Target::Readback { fbo, tex: _, slots } = &self.target else {
+            if self.scanout_needs_finish {
+                // NVIDIA implicit fence export differs between driver versions.
+                // Finish rendering before handing this BO to KMS; no CPU pixels.
+                unsafe {self.ctx.gl.finish();}
+                let error=unsafe {self.ctx.gl.get_error()};
+                if error!=glow::NO_ERROR {anyhow::bail!("scanout rendering failed ({error:#x})");}
+            }
+            return Ok(()); // no CPU copy for a display target
+        };
+        let slot = slots
+            .get(buf)
+            .ok_or_else(|| anyhow::anyhow!("SC9: no readback slot for buffer {buf}"))?;
+        let (w, h) = (slot.width, slot.height);
+        let row_bytes = (w as usize).checked_mul(4).ok_or_else(|| anyhow::anyhow!("readback row size overflow"))?;
+        if w == 0 || h == 0 || w > i32::MAX as u32 || h > i32::MAX as u32
+            || (slot.pitch as usize) < row_bytes || slot.ptr.is_null() {
+            anyhow::bail!("invalid readback slot {w}x{h} with pitch {}", slot.pitch);
+        }
+        let n = row_bytes.checked_mul(h as usize).ok_or_else(|| anyhow::anyhow!("readback size overflow"))?;
+        // BL929: the frame is read into one scratch buffer that is kept between frames (a 8 MB `vec![0; n]` per frame was a page-fault
+        // and zeroing cost on every present), its alpha set to opaque there (cached memory), and then copied to the dumb buffer row
+        // by row with memcpy. The old loop wrote the four bytes of each of two million pixels one by one into write-combined memory.
+        thread_local! {
+            static SCRATCH: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) };
+        }
+        SCRATCH.with(|sc| -> anyhow::Result<()> {
+            let mut pixels = sc.borrow_mut();
+            if pixels.len() != n {
+                pixels.clear();
+                pixels.resize(n, 0);
+            }
+            let error = unsafe {
+                self.ctx.gl.bind_framebuffer(glow::FRAMEBUFFER, Some(*fbo));
+                self.ctx.gl.pixel_store_i32(glow::PACK_ALIGNMENT, 1);
+                self.readback_frames.set(self.readback_frames.get()+1);
+                self.ctx.gl.read_pixels(0, 0, w as i32, h as i32, glow::RGBA, glow::UNSIGNED_BYTE, glow::PixelPackData::Slice(Some(&mut pixels[..])));
+                let error = self.ctx.gl.get_error();
+                self.ctx.gl.bind_framebuffer(glow::FRAMEBUFFER, None);
+                error
+            };
+            if error != glow::NO_ERROR {
+                anyhow::bail!("GL readback failed ({error:#x}); scanout buffer was not changed");
+            }
+            // The vertex shader maps scene-top to GL row zero; glReadPixels therefore
+            // returns the first displayed row first on every conforming GL driver.
+            VIB_PROBES.with(|v| {
+                for (id, x, y, w) in v.borrow_mut().drain(..) {
+                    let row = (y.max(0) as usize * w_px_of(&slot.width)) + x.max(0) as usize;
+                    let mx = (0..w).filter_map(|i| pixels.get((row + i) * 4..(row + i) * 4 + 3)).map(|p| (p[0] as u32 + p[1] as u32 + p[2] as u32) / 3).max().unwrap_or(0);
+                    tracing::info!(window = id, strip_final = mx, "vibrancy: the same strip in the finished frame");
+                }
+            });
+            if SAVE_NEXT_READBACK.swap(false, std::sync::atomic::Ordering::Relaxed) {
+                if let Some(dir) = std::env::var_os("XDG_RUNTIME_DIR") {
+                    let path = std::path::Path::new(&dir).join("sankasi").join("gpu-frame.ppm");
+                    match write_ppm_atomic(&path, w, h, &pixels) {
+                        Ok(()) => tracing::info!(path = %path.display(), "the GPU readback frame was saved"),
+                        Err(e) => tracing::warn!(error = %e, "the GPU readback frame could not be saved"),
+                    }
+                }
+            }
+            // Convert in cached scratch memory, retaining BL929's row memcpy into
+            // write-combined scanout memory. DRM XRGB8888 stores B G R X, not RGBA.
+            for pixel in pixels.chunks_exact_mut(4) {
+                pixel.swap(0, 2);
+                pixel[3] = 0xff;
+            }
+            let pitch = slot.pitch as usize;
+            for y in 0..h as usize {
+                // SAFETY: the slot is a mapped dumb buffer of `pitch * h` bytes and `row_bytes <= pitch`
+                unsafe {
+                    std::ptr::copy_nonoverlapping(pixels.as_ptr().add(y * row_bytes), slot.ptr.add(y * pitch), row_bytes);
+                }
+            }
+            Ok(())
+        })?;
+        Ok(())
+    }
+}
+
+/// D09: the decoration made for the GPU's way: only the window's box (no pixel) and its title bar (an offset and a
+/// factor image of the bar's own rows, a hundred thousand pixels at 4K). The shadow and the ring are drawn from the
+/// window's numbers by `draw_deco_piece_gpu`, so a resize or a focus fade makes and uploads nothing of them.
+type DecoBarMaps<'a> = (
+    &'a mut std::collections::HashMap<crate::state::WindowId, (u64, Option<DecoPlace>)>,
+    &'a mut std::collections::HashMap<crate::state::WindowId, Option<Rect>>,
+    &'a mut std::collections::HashMap<crate::state::WindowId, Option<Rect>>,
+    &'a mut u64,
+    &'a mut std::collections::HashMap<crate::state::WindowId, (u64, u64, Option<DecoPlace>)>,
+    &'a mut u64,
+);
+
+fn w_px_of(w: &u32) -> usize {
+    *w as usize
+}
+
+fn refresh_deco_gpu(
+    gl: &glow::Context,
+    scene: &mut scene::Scene,
+    (deco, deco_solid, deco_pbox, decos, deco_bar, deco_bands): DecoBarMaps<'_>,
+    timer: &mut rastertime::RasterTimer,
+    ws: &crate::state::WindowState,
+    s: u32,
+    look: &crate::shell::SsdLook,
+) -> anyhow::Result<()> {
+    let id = ws.id;
+    let dk = layers::deco_key(ws, s, look);
+    if deco.get(&id).map(|d| d.0) == Some(dk) {
+        return Ok(());
+    }
+    let lid = (1u64 << 56) | (id.0 << 2);
+    let t0 = std::time::Instant::now();
+    let place = layers::deco_place(ws, s, look);
+    let (base, bar) = layers::bar_parts(ws, s, look);
+    let have = deco_bar.get(&id).copied();
+    if have.map(|b| (b.0, b.1)) != Some((base, bar)) {
+        let made = layers::window_bar(ws, s, look);
+        match made {
+            Some(b) => {
+                scene.upload_layer(gl, lid, &b.p, b.size.0, b.size.1, None)?;
+                scene.upload_layer(gl, lid | 1, &b.k, b.size.0, b.size.1, None)?;
+                // a hover, a press or a title is the bar alone; anything else the bar was made for is a new decoration
+                if have.is_some_and(|h| h.0 == base) {
+                    *deco_bands += 1;
+                } else {
+                    *decos += 1;
+                }
+                deco_solid.insert(id, b.solid);
+                deco_bar.insert(id, (base, bar, Some((b.rel, b.size))));
+            }
+            None => {
+                if have.is_none_or(|h| h.0 != base) {
+                    *decos += 1;
+                }
+                deco_solid.insert(id, None);
+                deco_bar.insert(id, (base, bar, None));
+            }
+        }
+    }
+    timer.add_cpu(rastertime::Layer::UploadCpu, t0.elapsed());
+    deco.insert(id, (dk, place));
+    deco_pbox.insert(id, None);
+    Ok(())
+}
+
+/// Which part of a window's decoration `draw_deco_piece_gpu` draws: all of it, or in two steps when the bar is frosted: the shadow
+/// and ring first (the blur under the bar reads them, as the CPU's does), then the bar.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum DecoPhase {
+    All,
+    Under,
+    Bar,
+}
+
+/// The pieces of a decoration (`r`, frame pixels) that remain after what an opaque buffer (`cover`) fills and what the opaque parts
+/// of the windows above (`above_covers`) hide, and how many parts were hidden altogether (the `culled` counter).
+fn deco_pieces(r: Rect, cover: Option<Rect>, above_covers: &[Rect], size: (u32, u32)) -> (Vec<Rect>, u64) {
+    let mut pieces = Vec::new();
+    let mut culled = 0;
+    for part in layers::around(r, cover) {
+        // only what the opaque parts of the windows above leave of it (a pile of maximised windows: the shadow's edge, not every
+        // title bar over the one above); fully occluded parts are culled before the expensive subdivision (OR6)
+        let rest = if layers::hidden_by(part, size, above_covers) {
+            Vec::new()
+        } else {
+            layers::around_all(part, above_covers)
+        };
+        if rest.is_empty() {
+            culled += 1;
+            continue;
+        }
+        pieces.extend(rest);
+    }
+    (pieces, culled)
+}
+
+/// D09: `piece` (frame pixels, inside the window's decoration box) of a window's decoration by the GPU, in the
+/// CPU's order: the shadow's factor, the ring and border, then the title bar (factor, offset). Where the title bar is opaque
+/// to the last pixel only its offset is drawn, replacing what is under it.
+#[allow(clippy::too_many_arguments)]
+fn draw_deco_piece_gpu(
+    gl: &glow::Context,
+    scene: &mut scene::Scene,
+    (deco_bar, deco_solid, deco_add_px): (
+        &std::collections::HashMap<crate::state::WindowId, (u64, u64, Option<DecoPlace>)>,
+        &std::collections::HashMap<crate::state::WindowId, Option<Rect>>,
+        &mut u64,
+    ),
+    ws: &crate::state::WindowState,
+    (gx, gy): (i32, i32),
+    lid: u64,
+    piece: Rect,
+    look: &crate::shell::SsdLook,
+    s: u32,
+    size: (u32, u32),
+    phase: DecoPhase,
+) -> anyhow::Result<()> {
+    use crate::windows::motion::ShadowStyle;
+    let si = s as i32;
+    let bar = deco_bar
+        .get(&ws.id)
+        .and_then(|b| b.2)
+        .map(|(rel, sz)| Rect {
+            x: gx + rel.0,
+            y: gy + rel.1,
+            width: sz.0,
+            height: sz.1,
+        });
+    let solid = deco_solid.get(&ws.id).copied().flatten().map(|r| Rect {
+        x: gx + r.x,
+        y: gy + r.y,
+        ..r
+    });
+    let solid_in = solid.and_then(|r| layers::intersect(piece, r));
+    let e = crate::ssd::edge_rect(ws);
+    let frame = Rect {
+        x: gx + (e.x - ws.geometry.x) * si,
+        y: gy + (e.y - ws.geometry.y) * si,
+        width: e.width * s,
+        height: e.height * s,
+    };
+    let style = ShadowStyle::of(ws, look);
+    let radius = crate::ssd::window_radius(ws);
+    // BL4438: a window whose perimeter is the acrylic rim has no border band: its shadow starts at the pane (as the CPU's draw_window_shadow)
+    let shadow_frame = if crate::window_acrylic::edge_is_rim(ws, look) {
+        let b = crate::ssd::border_w() * s;
+        Rect { x: frame.x + b as i32, y: frame.y + b as i32, width: frame.width.saturating_sub(2 * b), height: frame.height.saturating_sub(2 * b) }
+    } else {
+        frame
+    };
+    for part in layers::around(piece, solid_in) {
+        if !ws.fullscreen && phase != DecoPhase::Bar {
+            // a focus change eases between the unfocused (e3) and focused (e4) shadow: each at its weight, one over the other (the
+            // CPU's draw_window_shadow); at rest exactly one of them
+            if crate::windows::motion::casts_window_shadow(ws) {
+                let t = crate::windows::motion::shadow_focus_mix(ws);
+                let radius_px = (style.radius * s as f64) as f32;
+                let mut shadows: Vec<(crate::shell::ShadowLayers, f32)> = Vec::new();
+                if t >= 0.999 {
+                    shadows.push((look.shadow_for(ws, true), 1.0));
+                } else if t <= 0.001 {
+                    shadows.push((look.shadow_for(ws, false), 1.0));
+                } else {
+                    shadows.push((look.shadow_for(ws, false), (1.0 - t) as f32));
+                    shadows.push((look.shadow_for(ws, true), t as f32));
+                }
+                for (layers, strength) in shadows {
+                    scene.draw_shadow_part(gl, shadow_frame, radius_px, layers, look.shadow_tint, s, part, size, strength)?;
+                }
+            }
+            if radius > 0 && !crate::window_acrylic::edge_is_rim(ws, look) {
+                // Cross-fade endpoint pixels once; stacked translucent rings
+                // produce a nonlinear excursion between identical colours.
+                let mix = crate::windows::motion::shadow_focus_mix(ws);
+                let key = crate::shell::ssd_paint::focus_edge_key(s, radius, mix, look);
+                scene.draw_ring_part(
+                    gl,
+                    key,
+                    || crate::shell::ssd_paint::focus_edge_tile_rgba(s, radius, mix, look),
+                    frame,
+                    s,
+                    1.0,
+                    part,
+                    size,
+                )?;
+            }
+        }
+        if let Some(b) = bar.filter(|_| phase != DecoPhase::Under).and_then(|b| layers::intersect(part, b).map(|i| (b, i))) {
+            *deco_add_px += b.1.width as u64 * b.1.height as u64;
+            scene.draw_layer_part(gl, lid | 1, b.0, b.1, scene::Blend::Mul, size)?;
+            scene.draw_layer_part(gl, lid, b.0, b.1, scene::Blend::Add, size)?;
+        }
+    }
+    if let (Some(sol), Some(b)) = (solid_in.filter(|_| phase != DecoPhase::Under), bar) {
+        if let Some(i) = layers::intersect(sol, b) {
+            *deco_add_px += i.width as u64 * i.height as u64;
+            scene.draw_layer_part(gl, lid, b, i, scene::Blend::Opaque, size)?;
+        }
+    }
+    Ok(())
+}
+
+/// A window's decoration textures, made again when what they depend on changed, and the opaque band of its title bar.
+type DecoMaps<'a> = (
+    &'a mut std::collections::HashMap<crate::state::WindowId, (u64, Option<DecoPlace>)>,
+    &'a mut std::collections::HashMap<crate::state::WindowId, Option<Rect>>,
+    &'a mut std::collections::HashMap<crate::state::WindowId, Option<Rect>>,
+    &'a mut u64,
+    &'a mut std::collections::HashMap<crate::state::WindowId, u64>,
+    &'a mut u64,
+);
+
+#[allow(clippy::too_many_arguments)]
+fn refresh_deco(
+    gl: &glow::Context,
+    scene: &mut scene::Scene,
+    (deco, deco_solid, deco_pbox, decos, deco_base, deco_bands): DecoMaps<'_>,
+    timer: &mut rastertime::RasterTimer,
+    ws: &crate::state::WindowState,
+    state: &CompositorState,
+    s: u32,
+    look: &crate::shell::SsdLook,
+) -> anyhow::Result<()> {
+    let id = ws.id;
+    let lid = (1u64 << 56) | (id.0 << 2);
+    let si = s as i32;
+    let (gx, gy) = hosted_origin(ws, state, si);
+    let dk = layers::deco_key(ws, s, look);
+    let (base_key, _) = layers::deco_parts(ws, s, look);
+    // only what the title bar shows changed (a hover, a press, a title, tabs): its rows are made again and uploaded, not the
+    // shadow's megapixels (owner PC, 4K: 80 ms a hover on the CPU, 4 ms now)
+    if let (Some((old_dk, Some(place))), Some(_)) = (deco.get(&id).copied(), deco_base.get(&id)) {
+        if old_dk != dk && deco_base.get(&id) == Some(&base_key) {
+            if let Some(band) = layers::window_deco_band(ws, s, look, place.1) {
+                let t0 = std::time::Instant::now();
+                let (w, h) = band.size;
+                let wide = (w * 4) as usize;
+                let (y0, y1) = band.rows;
+                let ok = scene
+                    .upload_layer_rows(gl, lid, &band.p, (w, h), y0)
+                    .and_then(|()| scene.upload_layer_rows(gl, lid | 1, &band.k, (w, h), y0))
+                    .is_ok()
+                    && band.p.len() == wide * (y1 - y0) as usize;
+                timer.add_cpu(rastertime::Layer::UploadCpu, t0.elapsed());
+                if ok {
+                    *deco_bands += 1;
+                    deco.insert(id, (dk, Some(place)));
+                    deco_solid.insert(
+                        id,
+                        band.solid.map(|r| Rect {
+                            x: band.at.0 - gx + r.x,
+                            y: band.at.1 - gy + r.y,
+                            ..r
+                        }),
+                    );
+                    return Ok(());
+                }
+            }
+        }
+    }
+    if deco.get(&id).map(|d| d.0) != Some(dk) {
+        let t0 = std::time::Instant::now();
+        let mut band = None;
+        let mut pbox = None;
+        let place = match layers::window_deco(ws, s, look) {
+            Some(d) => {
+                scene.upload_layer(gl, lid, &d.p, d.size.0, d.size.1, None)?;
+                scene.upload_layer(gl, lid | 1, &d.k, d.size.0, d.size.1, None)?;
+                *decos += 1;
+                band = d.solid.map(|r| Rect {
+                    x: d.at.0 - gx + r.x,
+                    y: d.at.1 - gy + r.y,
+                    ..r
+                });
+                pbox = d.pbox;
+                Some(((d.at.0 - gx, d.at.1 - gy), d.size))
+            }
+            None => None,
+        };
+        timer.add_cpu(rastertime::Layer::UploadCpu, t0.elapsed());
+        deco.insert(id, (dk, place));
+        deco_base.insert(id, base_key);
+        deco_solid.insert(id, band);
+        deco_pbox.insert(id, pbox);
+    }
+    Ok(())
+}
+
+/// A whole layered frame is drawn at least this often, pointer moves or not.
+const WHOLE_EVERY: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// The smallest rectangle holding `a` and `b`.
+fn union_clip(a: Rect, b: Rect) -> Rect {
+    let (x0, y0) = (a.x.min(b.x), a.y.min(b.y));
+    let x1 = (a.x + a.width as i32).max(b.x + b.width as i32);
+    let y1 = (a.y + a.height as i32).max(b.y + b.height as i32);
+    Rect {
+        x: x0,
+        y: y0,
+        width: (x1 - x0) as u32,
+        height: (y1 - y0) as u32,
+    }
+}
+
+/// `r` clipped to a `w` x `h` frame.
+
+/// The vibrancy material of every frosted region a window declared (`sankasi_vibrancy_v1`), drawn under the window's own pixels:
+/// each region's backdrop is the desktop only (the background layer `bg_layer`, blurred again only when `bg_sig` or the region changed;
+/// never another window), then laid under the theme tint with a top highlight, cut to the window's rounded corners `radii`. `r` is the window's
+/// client rect (frame pixels). Shared by the shared-memory and the dmabuf window.
+#[allow(clippy::too_many_arguments)]
+fn draw_vibrancy_regions(
+    gl: &glow::Context,
+    scene: &mut scene::Scene,
+    timer: &mut rastertime::RasterTimer,
+    blurs: &mut u64,
+    state: &CompositorState,
+    look: &crate::shell::SsdLook,
+    id: crate::state::WindowId,
+    r: Rect,
+    radii: (u32, u32),
+    size: (u32, u32),
+    bg_sig: u64,
+    bg_layer: u64,
+    s: u32,
+) -> anyhow::Result<()> {
+    use std::hash::{Hash, Hasher};
+    if state.display_modes.reduced_transparency || crate::window_opacity::for_window(state, id) < 1.0 {
+        return Ok(());
+    }
+    let Some(regions) = state.vibrancy.get(&id) else {
+        return Ok(());
+    };
+    let (pw, ph) = size;
+    for (n, reg) in regions.iter().enumerate() {
+        let area = Rect {
+            x: r.x + reg.x * s as i32,
+            y: r.y + reg.y * s as i32,
+            width: reg.width * s,
+            height: reg.height * s,
+        };
+        let clipped = clip_to(intersect_rect(area, r), pw, ph);
+        if clipped.width == 0 || clipped.height == 0 {
+            continue;
+        }
+        let vid = (3u64 << 56) | (id.0 << 4) | n as u64;
+        let mut k = std::collections::hash_map::DefaultHasher::new();
+        (bg_sig, clipped.x, clipped.y, clipped.width, clipped.height).hash(&mut k);
+        // the test machine 26 Nov: the sidebar shows the windows under it although this draw reports success. Once a second, say what the frame holds at
+        // the region's corner before and after the material, so the next deploy shows whether the draw changes anything.
+        let probe = |gl: &glow::Context| -> [u8; 4] {
+            let mut px = [0u8; 4];
+            unsafe {
+                gl.pixel_store_i32(glow::PACK_ALIGNMENT, 1);
+                gl.read_pixels(clipped.x + 12, clipped.y + 12, 1, 1, glow::RGBA, glow::UNSIGNED_BYTE, glow::PixelPackData::Slice(Some(&mut px[..])));
+            }
+            px
+        };
+        // per window: a single global limit only ever probed the lowest window of the stack
+        static LAST_PROBE: std::sync::Mutex<Option<std::collections::HashMap<u64, std::time::Instant>>> = std::sync::Mutex::new(None);
+        let want_probe = {
+            let mut g = LAST_PROBE.lock().unwrap_or_else(|e| e.into_inner());
+            let m = g.get_or_insert_with(Default::default);
+            let due = m.get(&id.0).is_none_or(|t| t.elapsed() >= std::time::Duration::from_secs(1));
+            if due {
+                m.insert(id.0, std::time::Instant::now());
+            }
+            due
+        };
+        // the brightest pixel of a strip along the region's top (where the Terminal's tab text lies on the test machine), before the material, after it,
+        // and in the finished frame (`readback_into`): a bleed that appears only in the last number was drawn after the material
+        let strip = |gl: &glow::Context| -> u32 {
+            let w = 130usize.min(clipped.width.saturating_sub(90) as usize).max(1);
+            let mut px = vec![0u8; w * 4];
+            unsafe {
+                gl.pixel_store_i32(glow::PACK_ALIGNMENT, 1);
+                gl.read_pixels(clipped.x + 80, clipped.y + 12, w as i32, 1, glow::RGBA, glow::UNSIGNED_BYTE, glow::PixelPackData::Slice(Some(&mut px[..])));
+            }
+            px.chunks_exact(4).map(|p| p[0] as u32 + p[1] as u32 + p[2] as u32).max().unwrap_or(0) / 3
+        };
+        let before_strip = want_probe.then(|| strip(gl));
+        let before = want_probe.then(|| probe(gl));
+        timer.begin(gl, rastertime::Layer::Blur);
+        // BL3562: dispatch on material — 0 is sidebar, 1 is popover (blur-behind for overlays like Quick Look).
+        let (blur_r, saturate, tint, alpha, highlight, lift, adapt) = look.vibrancy_material(reg.material);
+        // the desktop (the background layer) only: another window under this one never shows, sharp or blurred
+        let made = (|| -> anyhow::Result<bool> {
+            let m = scene.blur_layer(gl, vid, bg_layer, clipped, blur_r.max(1) * s, k.finish())?;
+            timer.begin(gl, rastertime::Layer::Glass);
+            scene.set_vibrancy_material(lift, Some(look.dark), adapt);
+            scene.draw_vibrancy(gl, vid, clipped, size, saturate, tint, alpha, highlight, s, r, radii, 1.0, None)?;
+            Ok(m)
+        })();
+        let made_ok = made.is_ok();
+        match made {
+            Ok(m) => {
+                if m {
+                    *blurs += 1;
+                }
+            }
+            Err(e) => {
+                // the material could not be made: the region must still never show another window, so it takes the plain desktop
+                tracing::warn!(error = %e, window = id.0, "vibrancy: no material for a frosted region; the desktop is drawn there instead");
+                scene.draw_layer_part(gl, bg_layer, Rect { x: 0, y: 0, width: pw, height: ph }, clipped, scene::Blend::Opaque, size)?;
+            }
+        }
+        timer.end(gl);
+        if let Some(before) = before {
+            let after = probe(gl);
+            let after_strip = strip(gl);
+            VIB_PROBES.with(|v| if v.borrow().len() < 64 { v.borrow_mut().push((id.0, clipped.x + 80, clipped.y + 12, 130usize.min(clipped.width.saturating_sub(90) as usize).max(1))) });
+            tracing::info!(strip_before = before_strip, strip_after = after_strip, window = id.0, region = ?(clipped.x, clipped.y, clipped.width, clipped.height), client = ?(r.x, r.y, r.width, r.height), frame = ?size, ?before, ?after, tint = ?look.vib_tint, alpha = look.vib_alpha, ok = made_ok, "vibrancy: probe of a frosted region");
+        }
+    }
+    Ok(())
+}
+
+/// The part of `a` that lies inside `b`.
+fn intersect_rect(a: Rect, b: Rect) -> Rect {
+    let x0 = a.x.max(b.x);
+    let y0 = a.y.max(b.y);
+    let x1 = (a.x + a.width as i32).min(b.x + b.width as i32);
+    let y1 = (a.y + a.height as i32).min(b.y + b.height as i32);
+    Rect { x: x0, y: y0, width: (x1 - x0).max(0) as u32, height: (y1 - y0).max(0) as u32 }
+}
+
+/// A layer buffer may contain more pixels than its logical panel (wp_viewport).
+/// Use the destination for drawing, frost, shadows and damage on the same grid.
+fn layer_client_rect(ss: &crate::state::ShellSurfaceState, cb: &crate::state::ClientBufferPixels, scale: u32) -> Rect {
+    let (width, height) = client_draw_size(cb, ss.client_dest, scale);
+    Rect { x: ss.geometry.x * scale.max(1) as i32, y: ss.geometry.y * scale.max(1) as i32, width, height }
+}
+
+/// Drawing and occlusion must agree on a viewported buffer's logical bounds.
+fn client_draw_size(cb: &crate::state::ClientBufferPixels, dest: Option<(u32, u32)>, scale: u32) -> (u32, u32) {
+    let scale = scale.max(1);
+    if let Some((w, h)) = dest.filter(|&(w, h)| w > 0 && h > 0) {
+        (w.saturating_mul(scale), h.saturating_mul(scale))
+    } else {
+        let buffer_scale = cb.scale.max(1);
+        (cb.width * scale / buffer_scale, cb.height * scale / buffer_scale)
+    }
+}
+
+fn clip_to(r: Rect, w: u32, h: u32) -> Rect {
+    let x0 = r.x.clamp(0, w as i32);
+    let y0 = r.y.clamp(0, h as i32);
+    let x1 = (r.x + r.width as i32).clamp(0, w as i32);
+    let y1 = (r.y + r.height as i32).clamp(0, h as i32);
+    Rect {
+        x: x0,
+        y: y0,
+        width: (x1 - x0) as u32,
+        height: (y1 - y0) as u32,
+    }
+}
+
+/// How many sample points of two RGBA frames differ by more than `tol` in a channel (every `step`-th pixel of every
+/// `step`-th row), and how many were compared: the first-frame check of the GPU path against the CPU's frame.
+pub fn sample_mismatch(a: &[u8], b: &[u8], w: u32, h: u32, step: u32, tol: u8) -> (usize, usize) {
+    let (mut bad, mut n) = (0, 0);
+    let mut y = step / 2;
+    while y < h {
+        let mut x = (y * 7) % step;
+        while x < w {
+            let i = ((y * w + x) * 4) as usize;
+            if i + 3 < a.len() && i + 3 < b.len() {
+                n += 1;
+                if (0..3).any(|c| a[i + c].abs_diff(b[i + c]) > tol) {
+                    bad += 1;
+                }
+            }
+            x += step;
+        }
+        y += step;
+    }
+    (bad, n)
+}
+
+/// CG2: deterministic test scene rendered identically by both GPU and CPU paths.
+/// Contains solid fills, a horizontal gradient, an alpha-blended rectangle, and
+/// a simple text-like pattern. Returns RGBA pixel data at (w, h). The same
+/// function is used for both paths so the comparison is content-identical;
+/// only the rendering pipeline differs.
+pub fn cg2_test_scene(w: u32, h: u32) -> Vec<u8> {
+    let len = (w as usize) * (h as usize) * 4;
+    let mut px = vec![0u8; len];
+    // Region 1 (top third): solid dark blue fill — tests flat colour accuracy
+    // Region 2 (middle third): horizontal gradient R=0→255, G=128, B=x/2 — tests interpolation
+    // Region 3 (bottom third): checkerboard with alpha blend — tests blending and edges
+    let third = h / 3;
+    for y in 0..h {
+        for x in 0..w {
+            let i = ((y * w + x) * 4) as usize;
+            if y < third {
+                // Solid fill: dark blue (R=20, G=30, B=80)
+                px[i] = 20;
+                px[i + 1] = 30;
+                px[i + 2] = 80;
+                px[i + 3] = 255;
+            } else if y < third * 2 {
+                // Horizontal gradient
+                let r = (x * 255 / w.max(1)) as u8;
+                let b = ((x * 128 / w.max(1)) as u8).saturating_add(40);
+                px[i] = r;
+                px[i + 1] = 128;
+                px[i + 2] = b;
+                px[i + 3] = 255;
+            } else {
+                // Checkerboard with alpha-blended overlay rect in center
+                let check = ((x / 32) + (y / 32)) % 2 == 0;
+                let (base_r, base_g, base_b) = if check { (60, 60, 60) } else { (180, 180, 180) };
+                // Alpha-blended rect: center quarter of bottom third, semi-transparent green
+                let cx = w / 4..3 * w / 4;
+                let cy = 2 * third + third / 4..2 * third + 3 * third / 4;
+                if cx.contains(&x) && cy.contains(&y) {
+                    // Blend: src=(0, 200, 50, 128) over base
+                    let a = 128u16;
+                    let inv = 256 - a;
+                    px[i] = ((0 * a + base_r as u16 * inv) / 256) as u8;
+                    px[i + 1] = ((200 * a + base_g as u16 * inv) / 256) as u8;
+                    px[i + 2] = ((50 * a + base_b as u16 * inv) / 256) as u8;
+                    px[i + 3] = 255;
+                } else {
+                    px[i] = base_r;
+                    px[i + 1] = base_g;
+                    px[i + 2] = base_b;
+                    px[i + 3] = 255;
+                }
+            }
+        }
+    }
+    px
+}
+
+/// CG2: render the deterministic test scene through the GPU pipeline and read back
+/// the result. Uploads the test scene as the base texture, draws it through the
+/// scene shader (plain RGBA bytes plus display adjust, without an extra sRGB encode), then reads
+/// back via the same path used for live frames. Returns RGBA pixels or None on error.
+/// The legacy callback remains for API compatibility; failed GL reads must
+/// never be accepted using unrelated CPU memory. The live backend selects its
+/// free back-buffer slot explicitly via the helper.
+pub fn cg2_gpu_test_frame<F>(
+    g: &mut GpuCompositor,
+    w: u32,
+    h: u32,
+    read_xrgb_fn: F,
+) -> Option<Vec<u8>>
+where
+    F: FnOnce(u32, u32) -> Vec<u8>,
+{
+    cg2_gpu_test_frame_on(g, w, h, 0, read_xrgb_fn)
+}
+
+pub(crate) fn cg2_gpu_test_frame_on<F>(
+    g: &mut GpuCompositor,
+    w: u32,
+    h: u32,
+    slot: usize,
+    _read_xrgb_fn: F,
+) -> Option<Vec<u8>>
+where
+    F: FnOnce(u32, u32) -> Vec<u8>,
+{
+    g.ctx.make_current().ok()?;
+    if g.target_size != (w, h) {
+        return None;
+    }
+    let test_px = cg2_test_scene(w, h);
+    // Upload test scene as base texture and draw through the full pipeline
+    if g.scene
+        .upload_base(&g.ctx.gl, &test_px, w, h, None)
+        .is_err()
+    {
+        return None;
+    }
+    // The self-check replaced Scene's base texture. A subsequent cached
+    // non-layered desktop must upload its real base again before presentation.
+    g.base_sig = None;
+    let inputs = crate::gpu::scene::SceneInputs {
+        size: (w, h),
+        overlay: None,
+        cursor: None,
+        adjust: Default::default(),
+    };
+    let fb = match &g.target {
+        Target::Offscreen(t) => Some(t.fb),
+        Target::Display(fbs) => Some(fbs.get(slot)?.0),
+        Target::Readback { fbo, .. } => Some(*fbo),
+    };
+    if g.scene.draw(&g.ctx.gl, fb, &inputs).is_err() {
+        return None;
+    }
+    // Read and decode exactly what the live scanout uses. Never infer orientation
+    // from test-scene colors: correcting only the comparison could hide a broken display.
+    if let Target::Readback { slots, .. } = &g.target {
+        let readback_slot = slots.get(slot)?;
+        if (readback_slot.width, readback_slot.height) != (w, h) {
+            return None;
+        }
+        g.readback_into(slot).ok()?;
+        let mut px = vec![0u8; w as usize * h as usize * 4];
+        for y in 0..h as usize {
+            let row = unsafe {
+                std::slice::from_raw_parts(
+                    readback_slot.ptr.add(y * readback_slot.pitch as usize),
+                    w as usize * 4,
+                )
+            };
+            for (stored, rgba) in row
+                .chunks_exact(4)
+                .zip(px[y * w as usize * 4..(y + 1) * w as usize * 4].chunks_exact_mut(4))
+            {
+                rgba.copy_from_slice(&[stored[2], stored[1], stored[0], 255]);
+            }
+        }
+        return Some(px);
+    }
+    match &g.target {
+        Target::Offscreen(_) => g.read_offscreen(),
+        Target::Display(_) => g.read_display(slot),
+        Target::Readback { .. } => None,
+    }
+}
+/// CG2: render the deterministic test scene through the CPU path.
+/// Returns the raw test scene bytes unchanged. The GPU path uploads the
+/// base texture with `glow::RGBA` internal format (linear, no sRGB decode
+/// on sampling on NVIDIA GLES2), draws it through the compose shader into
+/// a linear RGBA8 readback FBO, and reads back via glReadPixels. Since
+/// both upload and readback are linear passthrough with no colour space
+/// conversion, the GPU output matches the input bytes exactly. The CPU
+/// reference therefore returns the same raw bytes — no gamma correction
+/// is applied on either side.
+pub fn cg2_cpu_test_frame(w: u32, h: u32) -> Vec<u8> {
+    cg2_test_scene(w, h)
+}
+
+/// CG2: like `sample_mismatch`, but a sample point where `before` and `after` (the CPU's frame drawn just before and just
+/// after the GPU's) differ is animating (a clock, a fade, a cursor blink) and is left out. Returns (bad, compared,
+/// excluded).
+pub fn sample_mismatch_stable(
+    got: &[u8],
+    before: &[u8],
+    after: &[u8],
+    w: u32,
+    h: u32,
+    step: u32,
+    tol: u8,
+) -> (usize, usize, usize) {
+    let (mut bad, mut n, mut skipped) = (0, 0, 0);
+    let mut y = step / 2;
+    while y < h {
+        let mut x = (y * 7) % step;
+        while x < w {
+            let i = ((y * w + x) * 4) as usize;
+            if i + 3 < got.len() && i + 3 < before.len() && i + 3 < after.len() {
+                if (0..3).any(|c| before[i + c].abs_diff(after[i + c]) > tol) {
+                    skipped += 1;
+                } else {
+                    n += 1;
+                    if (0..3).any(|c| got[i + c].abs_diff(before[i + c]) > tol) {
+                        bad += 1;
+                    }
+                }
+            }
+            x += step;
+        }
+        y += step;
+    }
+    (bad, n, skipped)
+}
+
+/// CG2: when the comparison fails, write the GPU frame, the CPU frame and a diff image (differing pixels red over a
+/// dimmed CPU frame) as PNGs into `dir`, and return a one-line summary of where the differences are (an 8 x 6 grid of
+/// the share of differing pixels per cell, the bounding box of the differences, the mean signed difference per
+/// channel). Pixels are XRGB bytes (B, G, R, X), as `read_xrgb` and the screenshot give them.
+pub fn dump_mismatch(
+    dir: &std::path::Path,
+    tag: &str,
+    got: &[u8],
+    want: &[u8],
+    w: u32,
+    h: u32,
+    tol: u8,
+) -> String {
+    let _ = std::fs::create_dir_all(dir);
+    let len = (w as usize) * (h as usize) * 4;
+    if got.len() < len || want.len() < len {
+        return format!(
+            "sizes differ: got {} want {} expected {len}",
+            got.len(),
+            want.len()
+        );
+    }
+    let mut diff = vec![0u8; len];
+    let (mut gx, mut gy) = ([[0u32; 8]; 6], [[0u32; 8]; 6]);
+    let (mut x0, mut y0, mut x1, mut y1) = (u32::MAX, u32::MAX, 0u32, 0u32);
+    let mut sum = [0i64; 3];
+    let mut cnt = 0i64;
+    for y in 0..h {
+        for x in 0..w {
+            let i = ((y * w + x) * 4) as usize;
+            let d = (0..3).any(|c| got[i + c].abs_diff(want[i + c]) > tol);
+            let cell = ((y * 6 / h) as usize, (x * 8 / w) as usize);
+            gy[cell.0][cell.1] += 1;
+            if d {
+                gx[cell.0][cell.1] += 1;
+                diff[i..i + 4].copy_from_slice(&[0, 0, 255, 255]);
+                x0 = x0.min(x);
+                y0 = y0.min(y);
+                x1 = x1.max(x);
+                y1 = y1.max(y);
+                for c in 0..3 {
+                    sum[c] += got[i + c] as i64 - want[i + c] as i64;
+                }
+                cnt += 1;
+            } else {
+                for c in 0..3 {
+                    diff[i + c] = want[i + c] / 3;
+                }
+                diff[i + 3] = 255;
+            }
+        }
+    }
+    // BL358: cg2_gpu_test_frame now returns proper RGBA (BGRX→RGBA conversion
+    // applied in the readback slot copy), so no channel swap is needed here.
+    // The CPU frame from cg2_cpu_test_frame is also RGBA. Extract RGB directly.
+    let save_gpu = |name: &str, px: &[u8]| {
+        let mut rgb = Vec::with_capacity((w as usize) * (h as usize) * 3);
+        for p in px[..len].chunks_exact(4) {
+            rgb.extend_from_slice(&[p[0], p[1], p[2]]);
+        }
+        if let Some(img) = image::RgbImage::from_raw(w, h, rgb) {
+            let _ = img.save(dir.join(format!("{tag}-{name}.png")));
+        }
+    };
+    let save_cpu = |name: &str, px: &[u8]| {
+        let mut rgb = Vec::with_capacity((w as usize) * (h as usize) * 3);
+        for p in px[..len].chunks_exact(4) {
+            rgb.extend_from_slice(&[p[0], p[1], p[2]]);
+        }
+        if let Some(img) = image::RgbImage::from_raw(w, h, rgb) {
+            let _ = img.save(dir.join(format!("{tag}-{name}.png")));
+        }
+    };
+    save_gpu("gpu", got);
+    save_cpu("cpu", want);
+    save_cpu("diff", &diff);
+    let mut grid = String::new();
+    for r in 0..6 {
+        for c in 0..8 {
+            let pct = if gy[r][c] == 0 {
+                0
+            } else {
+                gx[r][c] as u64 * 100 / gy[r][c] as u64
+            };
+            grid.push_str(&format!("{pct:3}"));
+        }
+        grid.push('/');
+    }
+    let mean = if cnt > 0 {
+        [sum[0] / cnt, sum[1] / cnt, sum[2] / cnt]
+    } else {
+        [0; 3]
+    };
+    format!(
+        "dump {}/{tag}-*.png; differing pixels {cnt} in box {x0},{y0}..{x1},{y1}; mean (B,G,R) gpu-cpu {mean:?}; % per cell (6 rows x 8 cols) {grid}",
+        dir.display()
+    )
+}
+
+#[cfg(test)]
+mod tests;

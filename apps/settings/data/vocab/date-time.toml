@@ -1,0 +1,24 @@
+# Search vocabulary for the date-time pane (docs/design/settings-host.md section 3.3): terms the pane answers to,
+# declared here rather than derived from its title. Each [[section]] has its own term set so search lands inside it.
+
+terms = ["time", "date", "timezone", "ntp", "clock", "calendar"]
+
+[[section]]
+name = "Time Zone"
+terms = []
+
+[[section]]
+name = "Automatic Time"
+terms = []
+
+[[section]]
+name = "NTP"
+terms = []
+
+[[section]]
+name = "24-Hour Clock"
+terms = []
+
+[[section]]
+name = "Date Format"
+terms = []

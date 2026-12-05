@@ -1,0 +1,16 @@
+{
+  "en_US.UTF-8": "America/New_York",
+  "en_GB.UTF-8": "Europe/London",
+  "de_DE.UTF-8": "Europe/Berlin",
+  "es_ES.UTF-8": "Europe/Madrid",
+  "fr_FR.UTF-8": "Europe/Paris",
+  "pt_BR.UTF-8": "America/Sao_Paulo",
+  "it_IT.UTF-8": "Europe/Rome",
+  "nl_NL.UTF-8": "Europe/Amsterdam",
+  "pl_PL.UTF-8": "Europe/Warsaw",
+  "ru_RU.UTF-8": "Europe/Moscow",
+  "ja_JP.UTF-8": "Asia/Tokyo",
+  "zh_CN.UTF-8": "Asia/Shanghai",
+  "ko_KR.UTF-8": "Asia/Seoul",
+  "ar_EG.UTF-8": "Africa/Cairo"
+}

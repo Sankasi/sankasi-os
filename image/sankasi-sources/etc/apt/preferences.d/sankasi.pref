@@ -1,0 +1,11 @@
+# BL109: Pin sankasi-* packages to the Sankasi OS repository.
+# Priority 900 ensures our repo wins for sankasi-* packages even when
+# Debian has a newer version. All other packages use Debian's default
+# priority (500), so Debian security and updates are unaffected.
+Package: sankasi-*
+Pin: origin ""
+Pin-Priority: 900
+
+Package: *
+Pin: release o=Sankasi OS
+Pin-Priority: 100

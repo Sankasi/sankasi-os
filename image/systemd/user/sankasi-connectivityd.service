@@ -1,0 +1,13 @@
+[Unit]
+Description=Sankasi OS connectivity watcher (captive portal login, offline state for the top bar)
+After=graphical-session.target
+PartOf=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/sankasi-connectivityd
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=default.target

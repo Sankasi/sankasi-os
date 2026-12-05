@@ -1,0 +1,29 @@
+[package]
+name = "sankasi-photos-app"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "Sankasi OS Photos: the window (docs/design/photos-weather-maps.md Part 1) over the library, albums and the Image Viewer hand-off, with the photo source behind a trait"
+
+[dependencies]
+sankasi-image-viewer = { path = "../image-viewer" }
+sankasi-photos = { path = "../../crates/sankasi-photos" }
+sankasi-appui = { path = "../../crates/sankasi-appui" }
+sankasi-toolkit = { path = "../../crates/sankasi-toolkit" }
+sankasi-ui = { path = "../../crates/sankasi-ui" }
+sankasi-a11y = { path = "../../crates/sankasi-a11y" }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+log = "0.4"
+zbus = { version = "4", default-features = false, features = ["tokio"] }
+tokio = { version = "1", features = ["rt"] }
+env_logger = "0.11"
+
+[dev-dependencies]
+tempfile = "3"
+sankasi-music = { path = "../../crates/sankasi-music" }
+
+[[bin]]
+name = "sankasi-photos"
+path = "src/main.rs"

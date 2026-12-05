@@ -1,0 +1,9 @@
+[package]
+name = "sankasi-cursor"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+build = "build.rs"
+description = "The Sankasi cursor theme loader (Xcursor files to pixels). Its own crate with no dependencies so the compositor can draw the pointer without linking the toolkit's SVG renderer (CG6)."
+
+[dependencies]

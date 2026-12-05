@@ -1,0 +1,22 @@
+[package]
+name = "sankasi-tessera"
+version = "0.1.0"
+edition = "2021"
+description = "Pure window arrangement decisions for Sankasi OS (TS rows): motion specs (TS22), quiet-view chrome (TS23), named refusals. No pixels, no capture, no compositor state."
+license = "Apache-2.0"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+sankasi-motion = { path = "../motion" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[[bin]]
+name = "sankasi-tessera-check"
+path = "src/bin/tessera_check.rs"
+
+[dev-dependencies]
+proptest = "1"
+serde_json = "1"

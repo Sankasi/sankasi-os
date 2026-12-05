@@ -1,0 +1,22 @@
+[Unit]
+Description=Sankasi Pane, the window policy service (OR8, docs/design/pane-split.md)
+
+[Service]
+Type=simple
+ExecStart=/usr/libexec/sankasi/sankasi-pane
+# restartable by design: a restart moves no window, and the compositor sends the windows again when Pane reconnects
+Restart=always
+RestartSec=1
+NoNewPrivileges=true
+RestrictSUIDSGID=true
+MemoryDenyWriteExecute=true
+LockPersonality=true
+SystemCallArchitectures=native
+RestrictRealtime=true
+# only its own Unix socket and files: no network
+RestrictAddressFamilies=AF_UNIX
+UMask=0077
+# no Private*, Protect* here: in a user unit they make a user namespace, which the compositor's peer check does not look through
+
+[Install]
+WantedBy=default.target graphical-session.target

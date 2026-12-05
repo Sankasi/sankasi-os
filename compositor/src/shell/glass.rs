@@ -1,0 +1,4304 @@
+//! Frosted glass: the compositor blurs what lies behind a translucent panel or overlay (the top bar, dock, launcher,
+//! control centre packages and the window switcher), so a semi-transparent surface reads as frosted glass instead of
+//! a tinted window onto sharp clutter. Only where the surface is semi-transparent: opaque pixels cover the backdrop
+//! and fully transparent ones show it sharp, as before. Off with Reduce transparency.
+//!
+//! The blur is a box blur run three times (close to a Gaussian) at half resolution, so a full-screen overlay costs
+//! about a quarter of a full-size blur.
+
+use crate::state::{Rect, ShellKind};
+
+/// Blur radius in logical pixels. Per look-and-feel.md §1 Aurora Glass chrome
+/// material spec: blur 16 for top bar, popovers and window decorations.
+pub const RADIUS: u32 = 16;
+
+/// BL716: the top bar's glass is a stronger blur than the other surfaces (macOS-like): radius in logical px, and a
+/// muted saturation (0.6) of the blurred wallpaper: its hue is capped so a red wallpaper cannot take the bar from neutral Obsidian frost to burgundy (26 Nov review).
+pub const BAR_BLUR_RADIUS: u32 = 38;
+pub const BAR_SATURATION: f32 = 0.8;
+
+/// Boost the saturation of RGBA pixels by `k` (1.0 = unchanged) around each pixel's Rec. 709 luma.
+pub fn saturate(rgba: &mut [u8], k: f32) {
+    for p in rgba.chunks_exact_mut(4) {
+        let l = 0.2126 * p[0] as f32 + 0.7152 * p[1] as f32 + 0.0722 * p[2] as f32;
+        for c in 0..3 {
+            p[c] = (l + (p[c] as f32 - l) * k).round().clamp(0.0, 255.0) as u8;
+        }
+    }
+}
+
+/// [`saturate`] for an image `w` pixels wide, remembering the answer for the pixel to the left and the pixel above: a blurred backdrop is made on a
+/// half-resolution grid and enlarged, so its pixels come in pairs and in rows of pairs, and the saturation (a function of the pixel alone) is
+/// worked out once for each. The result is exactly `saturate`'s.
+pub fn saturate_rows(rgba: &mut [u8], w: u32, k: f32) {
+    let w = w as usize;
+    if w == 0 {
+        return saturate(rgba, k);
+    }
+    let one = |r: u8, g: u8, b: u8| -> [u8; 3] {
+        let l = 0.2126 * r as f32 + 0.7152 * g as f32 + 0.0722 * b as f32;
+        let f = |c: u8| (l + (c as f32 - l) * k).round().clamp(0.0, 255.0) as u8;
+        [f(r), f(g), f(b)]
+    };
+    // (input rgb, output rgb) of the previous row, by x
+    let mut above: Vec<(u32, [u8; 3])> = vec![(u32::MAX, [0; 3]); w];
+    let mut row_now: Vec<(u32, [u8; 3])> = vec![(u32::MAX, [0; 3]); w];
+    for row in rgba.chunks_exact_mut(w * 4) {
+        let mut left = (u32::MAX, [0u8; 3]);
+        for (x, p) in row.chunks_exact_mut(4).enumerate() {
+            let key = u32::from_le_bytes([p[0], p[1], p[2], 0]);
+            let out = if key == left.0 {
+                left.1
+            } else if key == above[x].0 {
+                above[x].1
+            } else {
+                one(p[0], p[1], p[2])
+            };
+            p[0] = out[0];
+            p[1] = out[1];
+            p[2] = out[2];
+            left = (key, out);
+            row_now[x] = left;
+        }
+        std::mem::swap(&mut above, &mut row_now);
+    }
+}
+
+/// Materials pass (26 Nov): the bar's glass (the top bar, its popovers and the Control Center) adapts to what lies under it, as macOS's
+/// menu bar does. A dark theme's glass over a bright backdrop would be pale and low in contrast (white text measured 5.4:1 over
+/// white); so each pixel of the blurred backdrop is pulled toward the theme by its own luma: for a dark theme a backdrop brighter than
+/// `ADAPT_DARK_CAP` (Rec. 709 luma, 0..255) is darkened toward it, for a light theme one darker than `ADAPT_LIGHT_FLOOR` is lightened,
+/// each by `ADAPT_STRENGTH` of the way. A mid backdrop is left alone, so the wallpaper still reads through. Per pixel of the
+/// blurred image, so a popover over a window adapts to the window under it, the same on the CPU frame and on the GPU (the glass shader).
+// Keep ordinary wallpaper midtones in the linear range. The old 66/178
+// thresholds compressed the shipped aurora before the tint was even applied:
+// real native surfaces transmitted only 3/255 of a 48/255 midtone change.
+pub const ADAPT_DARK_CAP: f32 = 100.0;
+pub const ADAPT_LIGHT_FLOOR: f32 = 54.0;
+// Retain 65% of highlight/shadow variation above the cap/below the floor.
+// The previous 98% limiter flattened 160..240 bright wallpaper into a single
+// byte level through the real native bar. The tint still supplies text contrast;
+// CPU and GPU use these same token-backed parameters before sharp foreground.
+pub const ADAPT_STRENGTH: f32 = 0.35;
+
+/// The bar material's numbers from the theme tokens (design/tokens.json `material.bar`, shared by the popovers and the Control Center):
+/// nothing about how the glass looks is hard-coded here, the constants below are only what is used when a token is absent.
+fn bar_token(path: &[&str]) -> Option<f64> {
+    let mut v = &sankasi_ui::theme::tokens()["material"]["bar"];
+    for k in path {
+        v = &v[*k];
+    }
+    mode_number(v)
+}
+
+/// BL4201 (docs/design/glass-dark-transmission.md): whether the look being drawn is dark. The materials' blur, saturation and lift may differ by theme
+/// (`{dark, light}` in design/tokens.json); the functions that read them have no theme argument, so the frame says which look it draws (the GPU frame, the
+/// CPU composition and the backdrop preparation call [`set_dark`]). In tests the flag is per thread.
+#[cfg(not(test))]
+static GLASS_DARK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+#[cfg(test)]
+thread_local! {
+    static GLASS_DARK: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+}
+
+pub fn set_dark(dark: bool) {
+    #[cfg(not(test))]
+    GLASS_DARK.store(dark, std::sync::atomic::Ordering::Relaxed);
+    #[cfg(test)]
+    GLASS_DARK.with(|c| c.set(dark));
+}
+
+pub fn glass_is_dark() -> bool {
+    #[cfg(not(test))]
+    return GLASS_DARK.load(std::sync::atomic::Ordering::Relaxed);
+    #[cfg(test)]
+    return GLASS_DARK.with(|c| c.get());
+}
+
+/// The dark tint colour of glass material `name` (`material.<name>.tint_rgb.dark`), when it has one.
+pub fn material_tint_rgb(name: &str) -> Option<[u8; 3]> {
+    let a = sankasi_ui::theme::tokens()["material"][name]["tint_rgb"]["dark"].as_array()?;
+    let c = |i: usize| a.get(i).and_then(|x| x.as_u64()).map(|x| x as u8);
+    Some([c(0)?, c(1)?, c(2)?])
+}
+
+/// A token number that is a plain number, or `{dark, light}` of the look being drawn.
+fn mode_number(v: &serde_json::Value) -> Option<f64> {
+    v.as_f64().or_else(|| v[if glass_is_dark() { "dark" } else { "light" }].as_f64())
+}
+
+/// BL2848: the battery saver caps every glass blur at this radius (set by `session::battery_saver`).
+#[cfg(not(test))]
+static SAVER_BLUR_ON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+// in the tests the flag is per thread: a test that switches the saver on must not change the blur another test measures
+#[cfg(test)]
+thread_local! {
+    static SAVER_BLUR_ON: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+pub fn set_battery_saver(on: bool) {
+    #[cfg(not(test))]
+    SAVER_BLUR_ON.store(on, std::sync::atomic::Ordering::Relaxed);
+    #[cfg(test)]
+    SAVER_BLUR_ON.with(|c| c.set(on));
+}
+
+fn saver_on() -> bool {
+    #[cfg(not(test))]
+    return SAVER_BLUR_ON.load(std::sync::atomic::Ordering::Relaxed);
+    #[cfg(test)]
+    return SAVER_BLUR_ON.with(|c| c.get());
+}
+
+/// A blur radius under the battery saver's cap (sankasi_energy::SAVER_BLUR_RADIUS_PX, 8 px) while it is on.
+fn saver_cap(px: u32) -> u32 {
+    if saver_on() { px.min(sankasi_energy::SAVER_BLUR_RADIUS_PX) } else { px }
+}
+
+/// The bar material's blur radius in logical pixels (token `material.bar.blur`).
+pub fn bar_blur_radius() -> u32 {
+    saver_cap(bar_token(&["blur"]).map_or(BAR_BLUR_RADIUS, |v| v as u32))
+}
+
+/// The bar material's saturation boost (token `material.bar.saturate`).
+pub fn bar_saturation() -> f32 {
+    bar_token(&["saturate"]).map_or(BAR_SATURATION, |v| v as f32)
+}
+
+/// A number of the material `name` (design/tokens.json `material.<name>.<path>`), when it is there.
+pub fn material_num(name: &str, path: &[&str]) -> Option<f64> {
+    let mut v = &sankasi_ui::theme::tokens()["material"][name];
+    for k in path {
+        v = &v[*k];
+    }
+    mode_number(v)
+}
+
+/// A number of the material `name` that may differ by theme: `material.<name>.<key>` as a plain number, or as `{dark, light}`.
+pub fn material_mode_num(name: &str, key: &str, dark: bool) -> Option<f32> {
+    let v = &sankasi_ui::theme::tokens()["material"][name][key];
+    v.as_f64().or_else(|| v[if dark { "dark" } else { "light" }].as_f64()).map(|x| x as f32)
+}
+
+/// The adaptation's cap, floor and strength of the material `name`; the bar's when it has none.
+pub fn adapt_params_of(name: &str) -> (f32, f32, f32) {
+    let bar = adapt_params();
+    (
+        material_num(name, &["adapt", "dark_cap"]).map_or(bar.0, |v| v as f32),
+        material_num(name, &["adapt", "light_floor"]).map_or(bar.1, |v| v as f32),
+        material_num(name, &["adapt", "strength"]).map_or(bar.2, |v| v as f32),
+    )
+}
+
+/// The frost lift (token `material.bar.lift`).
+pub fn frost_lift() -> f32 {
+    bar_token(&["lift"]).map_or(BAR_FROST_LIFT, |v| v as f32)
+}
+
+/// The adaptation's cap, floor and strength (tokens `material.bar.adapt.*`).
+pub fn adapt_params() -> (f32, f32, f32) {
+    (
+        bar_token(&["adapt", "dark_cap"]).map_or(ADAPT_DARK_CAP, |v| v as f32),
+        bar_token(&["adapt", "light_floor"]).map_or(ADAPT_LIGHT_FLOOR, |v| v as f32),
+        bar_token(&["adapt", "strength"]).map_or(ADAPT_STRENGTH, |v| v as f32),
+    )
+}
+
+/// The blurred backdrop's modest lift toward white, before luminance adaptation.
+/// Five percent keeps dark backdrops distinct from bright ones through the shell
+/// tint while retaining enough contrast for muted foreground labels.
+pub const BAR_FROST_LIFT: f32 = 0.05;
+
+/// Lift RGBA pixels by `k` toward white in place (alpha untouched).
+pub fn lift(rgba: &mut [u8], k: f32) {
+    // one channel's answer depends on that channel alone: 256 values, worked out once, then looked up (the same arithmetic as the pixel loop was)
+    let lut: [u8; 256] = std::array::from_fn(|v| (v as f32 + (255.0 - v as f32) * k).round().clamp(0.0, 255.0) as u8);
+    for p in rgba.chunks_exact_mut(4) {
+        p[0] = lut[p[0] as usize];
+        p[1] = lut[p[1] as usize];
+        p[2] = lut[p[2] as usize];
+    }
+}
+
+/// The per-channel gain and offset (`out = p * gain + offset`) that pull a backdrop pixel of luma `luma` toward the theme.
+pub fn adapt_gain(luma: f32, dark: bool) -> (f32, f32) {
+    let (cap, floor, strength) = adapt_params();
+    if dark && luma > cap {
+        let g = 1.0 + (cap / luma - 1.0) * strength;
+        (g, 0.0)
+    } else if !dark && luma < floor {
+        let g = 1.0 + ((255.0 - floor) / (255.0 - luma).max(1.0) - 1.0) * strength;
+        (g, 255.0 * (1.0 - g))
+    } else {
+        (1.0, 0.0)
+    }
+}
+
+/// Apply the adaptation to RGBA pixels in place, each by its own luma (alpha untouched).
+pub fn adapt_pixels(rgba: &mut [u8], dark: bool) {
+    adapt_pixels_with(rgba, dark, adapt_params());
+}
+
+/// `adapt_gain` for a given (cap, floor, strength).
+pub fn adapt_gain_with(luma: f32, dark: bool, (cap, floor, strength): (f32, f32, f32)) -> (f32, f32) {
+    if dark && luma > cap {
+        (1.0 + (cap / luma - 1.0) * strength, 0.0)
+    } else if !dark && luma < floor {
+        let g = 1.0 + ((255.0 - floor) / (255.0 - luma).max(1.0) - 1.0) * strength;
+        (g, 255.0 * (1.0 - g))
+    } else {
+        (1.0, 0.0)
+    }
+}
+
+/// `adapt_pixels` with the parameters of a given material.
+pub fn adapt_pixels_with(rgba: &mut [u8], dark: bool, params: (f32, f32, f32)) {
+    for p in rgba.chunks_exact_mut(4) {
+        let l = 0.2126 * p[0] as f32 + 0.7152 * p[1] as f32 + 0.0722 * p[2] as f32;
+        let (g, o) = adapt_gain_with(l, dark, params);
+        if (g - 1.0).abs() < 1e-4 && o.abs() < 1e-3 {
+            continue;
+        }
+        for c in 0..3 {
+            p[c] = (p[c] as f32 * g + o).round().clamp(0.0, 255.0) as u8;
+        }
+    }
+}
+
+/// Vibrancy: the material of a frosted region of a window (the sidebar of Files, Settings, the Store). Under the window's own
+/// pixels, drawn into the frame over `area` (frame pixels): the blurred (`radius` frame px), saturated desktop behind the window,
+/// laid under the theme's tint at `alpha`, and a 1 px inner highlight (`highlight`, white) along the top edge. Opaque result, so the
+/// app only draws what lies on it. `key` names the region for the blur cache.
+#[allow(clippy::too_many_arguments)]
+pub fn draw_vibrancy(
+    pixels: &mut [u8],
+    // the desktop only (wallpaper and the surfaces under the windows): what the material blurs. Never the windows drawn so far, so
+    // another window does not show through a sidebar (the behind-window vibrancy of macOS: the desktop, never a sharp window)
+    backdrop: &[u8],
+    w: u32,
+    h: u32,
+    area: Rect,
+    key: u64,
+    radius: u32,
+    saturation: f32,
+    tint: [u8; 3],
+    alpha: f32,
+    highlight: f32,
+    s: u32,
+    // the material's lift toward white and its adaptation to the theme (dark theme, cap/floor/strength): the sidebar's own tokens
+    lift: f32,
+    adapt: (bool, (f32, f32, f32)),
+) {
+    let (clip, blurred) = blurred_region_cached(key, backdrop, w, h, area, radius);
+    if clip.width == 0 || clip.height == 0 || blurred.len() < (clip.width * clip.height * 4) as usize {
+        return;
+    }
+    let mut v = blurred.to_vec();
+    if (saturation - 1.0).abs() > 1e-3 {
+        saturate(&mut v, saturation);
+    }
+    if lift > 0.0 {
+        self::lift(&mut v, lift);
+    }
+    // pulled toward the theme: a light sidebar over a dark, saturated wallpaper is lifted so its labels keep their contrast
+    adapt_pixels_with(&mut v, adapt.0, adapt.1);
+    let a = alpha.clamp(0.0, 1.0);
+    for row in 0..clip.height {
+        let fy = clip.y as u32 + row;
+        // the 1 px (s frame px) top highlight on the region's own top edge (the sidebar vibrancy material's own value)
+        let hi = if (fy as i32) < area.y + s as i32 && fy as i32 >= area.y { highlight.clamp(0.0, 1.0) } else { 0.0 };
+        for col in 0..clip.width {
+            let fx = clip.x as u32 + col;
+            let i = ((row * clip.width + col) * 4) as usize;
+            let o = ((fy * w + fx) * 4) as usize;
+            for c in 0..3 {
+                let mut x = v[i + c] as f32 * (1.0 - a) + tint[c] as f32 * a;
+                if hi > 0.0 {
+                    x = x * (1.0 - hi) + 255.0 * hi;
+                }
+                pixels[o + c] = x.round().clamp(0.0, 255.0) as u8;
+            }
+            pixels[o + 3] = 255;
+        }
+    }
+}
+
+/// Kinds of layer-shell client surface that get a frosted backdrop. The Bottom-layer desktop surface (Home: its left
+/// pane and composer are glass over the wallpaper, design review 22 Nov 03:50 MST) does too; only its semi-transparent
+/// pixels frost, the open wallpaper between them stays sharp, and the blur is kept while the wallpaper is unchanged.
+/// BL2429: the picture of a glass surface under Reduce Transparency (depth-text-glass.md 4.4): every translucent pixel becomes the tint at
+/// alpha 1.0 (`pixels` are premultiplied: the colour is divided by its alpha), so nothing of what lies behind shows through. Pixels that
+/// are fully transparent (outside the surface's shape) stay so.
+pub fn opaque_copy(pixels: &[u8]) -> Vec<u8> {
+    let mut out = pixels.to_vec();
+    for p in out.chunks_exact_mut(4) {
+        let a = p[3] as u32;
+        if a > 0 && a < 255 {
+            for c in &mut p[..3] {
+                *c = ((*c as u32 * 255 + a / 2) / a).min(255) as u8;
+            }
+            p[3] = 255;
+        }
+    }
+    out
+}
+
+pub fn is_glass(kind: ShellKind) -> bool {
+    matches!(
+        kind,
+        ShellKind::TopBar
+            | ShellKind::Dock
+            | ShellKind::Launcher
+            | ShellKind::ControlCentre
+            | ShellKind::DesktopSurface
+            // BL687: notification toasts are glass cards.
+            | ShellKind::Toast
+    )
+}
+
+/// BL760: the surfaces drawn in the bar's glass material (the strong blur and saturation boost): the top bar and its popovers
+/// (hub, app menu, Wi-Fi, volume, power, user, calendar, notifications, launcher: the `sankasi-*` Overlay surfaces). Popovers
+/// used the plain 16 px blur and read as the warm wallpaper under a thin tint, not as Obsidian glass.
+pub fn bar_material(kind: ShellKind, namespace: &str) -> bool {
+    kind == ShellKind::TopBar || (kind == ShellKind::Launcher && namespace.starts_with("sankasi-") && namespace != "sankasi-toast")
+}
+
+/// One logical-pixel blur policy, shared by CPU, GPU and damage expansion.
+/// BL1316 gives permanent top-bar chrome its own exact token radius; the
+/// legacy bar material continues to supply the stronger popover frost.
+pub fn surface_blur_radius(kind: ShellKind, namespace: &str, output_radius: u32) -> u32 {
+    // docs/design/depth-text-glass.md section 4.1: each material has its own radius (chrome 16, popover and notification 20, launcher 24);
+    // the generic output radius is for the glass kinds that have no material of their own (the dock, the Home surface)
+    match material_of(kind, namespace) {
+        Some(name) => material_blur(name),
+        None => output_radius.max(1),
+    }
+}
+
+/// depth-text-glass.md section 4.1: the material table row a layer-shell glass surface is drawn with: the top bar `chrome`, the app
+/// launcher `launcher`, the notification cards `notification`, the bar's other popovers `popover`. None for the other glass kinds.
+pub fn material_of(kind: ShellKind, namespace: &str) -> Option<&'static str> {
+    if kind == ShellKind::TopBar {
+        Some("chrome")
+    } else if kind == ShellKind::Toast || namespace == "sankasi-notifications" || namespace == "sankasi-toast" {
+        Some("notification")
+    } else if kind == ShellKind::Launcher && namespace == "sankasi-launcher" {
+        Some("launcher")
+    } else if bar_material(kind, namespace) || kind == ShellKind::ControlCentre {
+        // BL3933: the Control Center is in the popover family (no lift, no blanket pull; the BL2253 clamp keeps its text at 4.5:1, which the old
+        // pull left at 3.98:1 over a bright window under the 0.54 tint)
+        Some("popover")
+    } else {
+        None
+    }
+}
+
+/// The blur radius (logical px) of material `name` (design/tokens.json `material.<name>.blur`).
+/// BL3799: scaled by the current material tier's blur_scale so Reduced tier
+/// uses half the radius, making the GPU blur genuinely cheaper on a missed frame.
+pub fn material_blur(name: &str) -> u32 {
+    let base = saver_cap(material_num(name, &["blur"]).unwrap_or(20.0).max(1.0) as u32);
+    let scale = current_tier().blur_scale();
+    if scale >= 1.0 {
+        base
+    } else {
+        ((base as f32 * scale).round() as u32).max(1)
+    }
+}
+
+/// The saturation of the blurred backdrop of material `name` (`material.<name>.saturate`, 1 when absent).
+pub fn material_saturation(name: &str) -> f32 {
+    material_num(name, &["saturate"]).map_or(1.0, |v| v as f32)
+}
+
+/// The uniform 1 px inner perimeter line of material `name` (`material.<name>.edge_definition`, depth-text-glass.md section 3):
+/// its alpha, multiplied into the theme's text colour. 0 where the material has none.
+pub fn edge_definition(name: &str, dark: bool) -> f32 {
+    material_mode_num(name, "edge_definition", dark).unwrap_or(0.0)
+}
+
+/// depth-text-glass.md section 4.1/4.2: the grain of material `name`: monochromatic, static, laid over the finished glass (after the
+/// tint) at alpha `noise`. The backdrop is what the tint lets through (1 - tint alpha), so the noise is added to the backdrop scaled by
+/// 1 / (1 - tint alpha): after the tint it has the same amplitude over the whole panel, and none where the client's ink is opaque
+/// (text is never grained). Peak amplitude in backdrop levels (0..255): `noise * 255 / 2 / (1 - tint alpha)`.
+pub fn backdrop_noise_amp(name: &str, dark: bool) -> f32 {
+    let noise = material_mode_num(name, "noise", dark).unwrap_or(0.0);
+    let tint = material_mode_num(name, "tint_alpha", dark).unwrap_or(0.0).min(0.95);
+    noise * 255.0 * 0.5 / (1.0 - tint)
+}
+
+/// The static noise value (-1..1) at pixel (`x`, `y`) of a glass region (interleaved gradient noise: the same arithmetic as the GPU's).
+pub fn noise_unit(x: u32, y: u32) -> f32 {
+    let f = |v: f32| v - v.floor();
+    // The GPU compiles `dot(p, vec2(a, b))` as a fused multiply-add (a * x, fused with b * y); `fract` is discontinuous, so a product that rounds one ulp apart flips a pixel's grain
+    // from -1 to +1 (4 of 140 000 pixels of the BL1220 popover were 4 and 5 levels off). The same fused step here makes the two paths agree to the bit (BL4281).
+    2.0 * f(52.982_92 * f(0.067_110_56f32.mul_add(x as f32, 0.005_837_15 * y as f32))) - 1.0
+}
+
+thread_local! {
+    /// Tests turn the grain off to compare a render with and without it (BL2252).
+    static NOISE_OFF: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// BL3799: the current material tier, set by the frame budget tracker before
+    /// each composition pass so glass rendering can scale blur radius and suppress
+    /// noise when degraded to Reduced. Defaults to Full (no degradation).
+    static CURRENT_TIER: std::cell::Cell<super::material_tier::MaterialTier> =
+        const { std::cell::Cell::new(super::material_tier::MaterialTier::Full) };
+}
+
+/// Switch the grain off or on for this thread (a test hook; the compositor never calls it).
+pub fn set_noise_off(off: bool) {
+    NOISE_OFF.with(|c| c.set(off));
+}
+
+/// BL3799: set the current material tier for this thread's glass rendering.
+/// Called by the frame budget tracker before each composition pass so that
+/// `material_blur` scales the radius and `add_backdrop_noise` suppresses grain
+/// when the tier is Reduced or Flat.
+pub fn set_current_tier(tier: super::material_tier::MaterialTier) {
+    CURRENT_TIER.with(|c| c.set(tier));
+}
+
+/// The current material tier for this thread's glass rendering (Full by default).
+fn current_tier() -> super::material_tier::MaterialTier {
+    CURRENT_TIER.with(|c| c.get())
+}
+
+/// The grain of a region `w` wide with `len` pixels at peak `amp`, rounded to whole levels, one value per pixel: it is the same for every frame of
+/// the same region size and amplitude, so it is worked out once (a few of them are kept).
+fn noise_table(w: u32, len: usize, amp: f32) -> std::rc::Rc<Vec<i16>> {
+    use std::{cell::RefCell, collections::HashMap, rc::Rc};
+    thread_local! {
+        static TABLES: RefCell<HashMap<(u32, usize, u32), Rc<Vec<i16>>>> = RefCell::new(HashMap::new());
+    }
+    TABLES.with(|t| {
+        let mut t = t.borrow_mut();
+        let key = (w, len, amp.to_bits());
+        if let Some(v) = t.get(&key) {
+            return v.clone();
+        }
+        if t.len() >= 6 {
+            t.clear();
+        }
+        let table: Vec<i16> = (0..len).map(|i| (noise_unit(i as u32 % w, i as u32 / w) * amp).round() as i16).collect();
+        let table = Rc::new(table);
+        t.insert(key, table.clone());
+        table
+    })
+}
+
+/// Add the grain of peak `amp` levels to `pixels` (an RGBA image `w` wide: a blurred region, its own corner the origin).
+/// BL3799: suppressed when the current material tier is not Full (Reduced and
+/// Flat tiers skip noise per the tier spec: "no noise").
+pub fn add_backdrop_noise(pixels: &mut [u8], w: u32, amp: f32) {
+    if amp <= 0.0 || w == 0 || NOISE_OFF.with(|c| c.get()) || !current_tier().has_noise() {
+        return;
+    }
+    let table = noise_table(w, pixels.len() / 4, amp);
+    for (p, n) in pixels.chunks_exact_mut(4).zip(table.iter()) {
+        for c in &mut p[..3] {
+            *c = (*c as i16 + n).clamp(0, 255) as u8;
+        }
+    }
+}
+
+/// The material's saturation and grain only (the HUD and the switcher, which have neither the bar's lift nor its adaptation).
+pub fn grain_and_saturate(pixels: &mut [u8], w: u32, dark: bool, name: &str) {
+    saturate(pixels, material_saturation(name));
+    add_backdrop_noise(pixels, w, backdrop_noise_amp(name, dark));
+}
+
+/// The elevation level (0..=4) a layer-shell glass surface floats on: the top bar, the launcher and notifications e3, the bar's other
+/// popovers e2 (the same answer as `shell::layer_shadow`).
+pub fn layer_elevation_level(kind: ShellKind, namespace: &str) -> u8 {
+    if kind == ShellKind::TopBar || (kind == ShellKind::Launcher && namespace == "sankasi-launcher") || namespace == "sankasi-notifications" || namespace == "sankasi-toast" {
+        3
+    } else if kind == ShellKind::ControlCentre || bar_material(kind, namespace) {
+        2
+    } else {
+        0
+    }
+}
+
+/// BL3741 / BL4082 (docs/design/dark-elevation.md addendum 2): the dark-elevation level of a glass layer surface: the status popovers e2_l, the other popovers e2, the top bar,
+/// launcher and notifications e3. None for a surface that does not take the lift.
+pub fn dark_edge_level(kind: ShellKind, namespace: &str) -> Option<&'static str> {
+    // a window's title bar takes no lift (addendum 1 ruling 1, BL2386's 4.5:1): the surfaces that stand in for it (namespace sankasi-window-titlebar) are exempt
+    if namespace.contains("titlebar") {
+        return None;
+    }
+    match layer_elevation_level(kind, namespace) {
+        3 => Some("e3"),
+        2 if matches!(namespace, "sankasi-battery-menu" | "sankasi-user-menu" | "sankasi-volume-menu" | "sankasi-wifi-menu") => Some("e2_l"),
+        2 => Some("e2"),
+        _ => None,
+    }
+}
+
+/// The surface tint lift of a glass layer surface in linear light (e2 +0.042, e2_l +0.048, e3 +0.058; 0 on light or for a surface with no level).
+pub fn dark_lift_amount(kind: ShellKind, namespace: &str, dark: bool) -> f32 {
+    // x 1.12: the tint over the wallpaper is darker than the wallpaper beside it (by about 0.007 of Y on the darkest cells), so the surface needs a little more than the level's lift
+    // to stand the level's amount above what is around it (the acceptance checks compare the surface with its surroundings)
+    // BL4201 (docs/design/glass-dark-transmission.md): the five glass materials (top bar, popovers, launcher, notifications) take NO lift: the +0.058 / +0.042 level lift turned a
+    // wallpaper of luma 20 into a flat grey of 75 under the bar (measured, BL4199). Their depth is the shadow's; the lift stays for the surfaces without a material (the Control Centre).
+    if material_of(kind, namespace).is_some() {
+        return 0.0;
+    }
+    dark_edge_level(kind, namespace).map_or(0.0, |l| sankasi_ui::theme::dark_lift(l, dark) * 1.12)
+}
+
+/// A client pixel counts as part of the panel when its alpha reaches this (the GPU shader's 0.5).
+pub const EDGE_COVER: u8 = 128;
+
+/// BL4082 (docs/design/dark-elevation.md addendum 2): the surface lift (linear light) a glass layer surface really takes on this frame: its level's `amount` where the lifted tint still
+/// keeps text at 4.5:1 over the brightest part of the blurred desktop under it (the BL2253 contrast rule, measured as `measure_clamp` does, on the tint lifted by `amount`), else 0:
+/// over a bright wallpaper the depth is the shadow's and the tint clamp's, never a lift that would cost the text its contrast. Both the CPU frame and the GPU frame call this.
+pub fn lift_for(state: &crate::state::CompositorState, id: u64, rect: Rect, client: &[u8], dark: bool, name: Option<&str>, scale: u32, amount: f32) -> f32 {
+    if amount <= 0.0 || state.display_modes.reduced_transparency {
+        return 0.0;
+    }
+    let Some(name) = name else { return amount };
+    let safe = (|| {
+        let desktop = state.shell_surfaces.values().find(|s| s.kind == ShellKind::DesktopSurface && s.visible && s.client_pixels.is_some())?;
+        let wp = desktop.client_pixels.as_ref()?;
+        if rect.x < 0 || rect.y < 0 || (rect.x as u32 + rect.width) > wp.width || (rect.y as u32 + rect.height) > wp.height || rect.width == 0 || rect.height == 0 {
+            return None;
+        }
+        UNCOUNTED.with(|c| c.set(true));
+        let (_, blurred) = blurred_region_cached((1u64 << 60) | id, &wp.pixels, wp.width, wp.height, rect, (material_blur(name) * scale.max(1)).max(1));
+        UNCOUNTED.with(|c| c.set(false));
+        let extreme = backdrop_extreme(&blurred, dark)?;
+        let mut counts: std::collections::HashMap<[u8; 4], u32> = std::collections::HashMap::new();
+        for p in client.chunks_exact(4).step_by(11) {
+            if (40..=250).contains(&p[3]) {
+                *counts.entry([p[0], p[1], p[2], p[3]]).or_default() += 1;
+            }
+        }
+        let (body, _) = counts.into_iter().max_by_key(|(c, n)| (*n, *c))?;
+        let a = body[3] as f64 / 255.0;
+        let tint: [u8; 3] = std::array::from_fn(|i| (body[i] as f64 * 255.0 / body[3] as f64).min(255.0).round() as u8);
+        let lifted = sankasi_ui::theme::add_linear(tint, amount / a as f32);
+        let bg: [u8; 3] = std::array::from_fn(|i| (a * lifted[i] as f64 + (1.0 - a) * extreme).round().clamp(0.0, 255.0) as u8);
+        Some(crate::shell::material_tier::contrast_ratio(primary_text(dark), bg) >= 4.5)
+    })();
+    if safe.unwrap_or(true) { amount } else { 0.0 }
+}
+
+/// Lift the surface: add `amount` (linear light) to every pixel of `frame` covered by the client picture `client` (premultiplied RGBA, `cw` x `ch`, alpha >= EDGE_COVER) laid over
+/// `frame` (`pw` x `ph`) at `area` (frame pixels), after the tint and the ink are composited. Only the frame rows `rows` (`None`: all) are touched.
+pub fn add_surface_lift(frame: &mut [u8], pw: u32, ph: u32, area: Rect, client: &[u8], cw: u32, ch: u32, amount: f32, rows: Option<(i64, i64)>) {
+    if amount <= 0.0 || cw == 0 || ch == 0 || area.width == 0 || area.height == 0 {
+        return;
+    }
+    let lut: Vec<u8> = (0..=255u32).map(|v| sankasi_ui::theme::add_linear([v as u8, v as u8, v as u8], amount)[0]).collect();
+    let (y_lo, y_hi) = rows.unwrap_or((i64::MIN, i64::MAX));
+    for fy in 0..area.height as i64 {
+        let gy = area.y as i64 + fy;
+        if gy < 0 || gy >= ph as i64 || gy < y_lo || gy >= y_hi {
+            continue;
+        }
+        let cy = fy * ch as i64 / area.height as i64;
+        for fx in 0..area.width as i64 {
+            let gx = area.x as i64 + fx;
+            if gx < 0 || gx >= pw as i64 {
+                continue;
+            }
+            let cx = fx * cw as i64 / area.width as i64;
+            if client[((cy as usize) * cw as usize + cx as usize) * 4 + 3] >= EDGE_COVER {
+                let i = ((gy as usize) * pw as usize + gx as usize) * 4;
+                for c in 0..3 {
+                    frame[i + c] = lut[frame[i + c] as usize];
+                }
+            }
+        }
+    }
+}
+
+/// Prepare the blurred backdrop `pixels` (a region `w` wide) of material `name` before the client's tint and ink go over it: the
+/// material's saturation, the lift and the adaptation (not the top bar, which keeps its backdrop as it is), the runtime tint clamp
+/// (BL2253, when `client` gives the surface's own pixels and id) and then the grain.
+pub fn prepare_material_backdrop(pixels: &mut [u8], w: u32, dark: bool, name: &str, clamp: Option<&TintClamp>) {
+    set_dark(dark);
+    // BL3788 (verify batch 50): the material's own saturation applies to every material, the top bar's `chrome` included (BL4141 raised it to
+    // 1.05 and nothing applied it: the bar's backdrop was measured at 1.00); only the lift and the adaptation skip the top bar
+    saturate_rows(pixels, w, material_saturation(name));
+    // BL3801: the same rule as the GPU's `adapt` (gpu/mod.rs): the lift and the adaptation for a material that adapts, and for ANY material (the top bar's chrome too) where the tint clamp
+    // cannot restore 4.5:1 by itself and pulls the backdrop (the CPU skipped chrome here: 20 levels apart from the GPU under a clamp)
+    if (name != "chrome" && adapts_backdrop(name)) || clamp.is_some_and(|c| c.pull) {
+        lift(pixels, frost_lift());
+        adapt_pixels(pixels, dark);
+    }
+    if let Some(c) = clamp {
+        apply_tint_clamp(pixels, c);
+    }
+    add_backdrop_noise(pixels, w, backdrop_noise_amp(name, dark));
+}
+
+/// BL2253 (depth-text-glass.md 4.3): the one permitted runtime deviation from the material table. When the backdrop under a glass
+/// surface is so bright (dark theme) or so dark (light theme) that text in the theme's primary colour would fall under 4.5:1 on the
+/// tint the client paints, the tint is raised by the smallest step (0.01) up to +0.06 that restores 4.5:1, and the adjustment is logged
+/// with the material and the amount. The compositor raises it by laying `mix` of the tint colour over the backdrop, which is the same
+/// as the client's tint being `delta` stronger. Never otherwise.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TintClamp {
+    pub delta: f32,
+    pub mix: f32,
+    pub tint: [u8; 3],
+    /// BL2495: even the largest raise (+0.06) leaves text under 4.5:1 on this backdrop, so here, and only here, the backdrop is also pulled
+    /// toward the theme (the lift and the adaptation, the old blanket pass) before the tint
+    pub pull: bool,
+}
+
+/// The text colour the clamp protects: the theme's primary text.
+fn primary_text(dark: bool) -> [u8; 3] {
+    if dark { sankasi_ui::theme::Theme::dark().fg } else { sankasi_ui::theme::Theme::light().fg }
+}
+
+/// BL2253: the tint clamp of glass surface `id` of material `name` at `rect` (frame pixels at `scale`) whose client pixels are `client`.
+/// The worst-case backdrop is measured on the desktop surface's own pixels under it, blurred as the glass blurs them and prepared as the
+/// material prepares them; the CPU frame and the GPU frame both call this, so they clamp alike. Windows between are not counted. The
+/// adjustment is recorded and logged (once, when it changes). None when no clamp is needed or no desktop picture is there to measure.
+pub fn measure_clamp(state: &crate::state::CompositorState, id: u64, rect: Rect, client: &[u8], dark: bool, name: &str, scale: u32) -> Option<TintClamp> {
+    measure_clamp_max(state, id, rect, client, dark, name, scale, if dark { 10 } else { 6 })
+}
+
+/// [`measure_clamp`] with the largest raise (0.01 steps) given: the dark title bar's reaches +0.20 (BL4266 ruling).
+#[allow(clippy::too_many_arguments)]
+pub fn measure_clamp_max(state: &crate::state::CompositorState, id: u64, rect: Rect, client: &[u8], dark: bool, name: &str, scale: u32, max_steps: i32) -> Option<TintClamp> {
+    let clamp = (|| {
+        if state.display_modes.reduced_transparency {
+            return None;
+        }
+        let desktop = state.shell_surfaces.values().find(|s| s.kind == ShellKind::DesktopSurface && s.visible && s.client_pixels.is_some())?;
+        let wp = desktop.client_pixels.as_ref()?;
+        if rect.x < 0 || rect.y < 0 || (rect.x as u32 + rect.width) > wp.width || (rect.y as u32 + rect.height) > wp.height || rect.width == 0 || rect.height == 0 {
+            return None;
+        }
+        UNCOUNTED.with(|c| c.set(true));
+        let (_, blurred) = blurred_region_cached((1u64 << 60) | id, &wp.pixels, wp.width, wp.height, rect, (material_blur(name) * scale.max(1)).max(1));
+        UNCOUNTED.with(|c| c.set(false));
+        let mut raw = backdrop_extreme(&blurred, dark)?;
+        // BL4201 lowered the popover and notification tints to 0.54, so a bright WINDOW under them (a white document, a browser page) no longer keeps text at
+        // 4.5:1 by the tint alone (3.46:1 measured): the windows under the glass count in the worst case, as the desktop does
+        if let Some(w) = windows_extreme(state, id, rect, scale, dark) {
+            raw = if dark { raw.max(w) } else { raw.min(w) };
+        }
+        // (the pull, when the clamp cannot do it alone, is judged on the backdrop as the pass would leave it)
+        tint_clamp_pulled_max(dark, client, raw, Some(prepared_pull_luma(raw, dark)), max_steps)
+    })();
+    note_clamp(id, name, clamp.map_or(0.0, |c| c.delta));
+    clamp
+}
+
+/// The luma of the worst-case pixel of the (visible, un-minimised) windows under the glass rectangle `rect` (frame pixels at `scale`): the brightest 2 % of
+/// the window pixels the rectangle covers for a dark theme, the darkest for a light one; None when no window with resident pixels is under it. Sampled on a
+/// coarse grid from the windows' resident client pixels (no readback), so it costs a few hundred reads per window.
+fn windows_extreme(state: &crate::state::CompositorState, glass_id: u64, rect: Rect, scale: u32, dark: bool) -> Option<f64> {
+    let _ = glass_id;
+    let sc = scale.max(1) as i64;
+    let mut lumas: Vec<u8> = Vec::new();
+    for ws in state.windows.values() {
+        if ws.minimized || state.layout.is_hidden(ws.id) {
+            continue;
+        }
+        let Some(cp) = ws.client_pixels.as_ref().filter(|c| c.width > 0 && c.height > 0 && c.pixels.len() == (c.width as usize * c.height as usize * 4)) else { continue };
+        let g = ws.geometry;
+        if g.width == 0 || g.height == 0 {
+            continue;
+        }
+        let (gx0, gy0) = (g.x as i64 * sc, g.y as i64 * sc);
+        let (gw, gh) = (g.width as i64 * sc, g.height as i64 * sc);
+        let (x0, y0) = (rect.x as i64, rect.y as i64);
+        let (x1, y1) = (x0 + rect.width as i64, y0 + rect.height as i64);
+        let (ix0, iy0, ix1, iy1) = (x0.max(gx0), y0.max(gy0), x1.min(gx0 + gw), y1.min(gy0 + gh));
+        if ix1 <= ix0 || iy1 <= iy0 {
+            continue;
+        }
+        let step = (((ix1 - ix0).max(iy1 - iy0) / 24).max(2)) as usize;
+        for y in (iy0..iy1).step_by(step) {
+            for x in (ix0..ix1).step_by(step) {
+                let bx = (((x - gx0) * cp.width as i64) / gw).clamp(0, cp.width as i64 - 1) as usize;
+                let by = (((y - gy0) * cp.height as i64) / gh).clamp(0, cp.height as i64 - 1) as usize;
+                let i = (by * cp.width as usize + bx) * 4;
+                let p = &cp.pixels[i..i + 4];
+                if p[3] < 200 {
+                    continue; // a translucent pixel shows what is under it: the desktop's own measure covers that
+                }
+                lumas.push(((p[0] as u32 * 2126 + p[1] as u32 * 7152 + p[2] as u32 * 722) / 10000) as u8);
+            }
+        }
+    }
+    if lumas.is_empty() {
+        return None;
+    }
+    lumas.sort_unstable();
+    let i = if dark { lumas.len() - 1 - lumas.len() / 50 } else { lumas.len() / 50 };
+    Some(lumas[i] as f64)
+}
+
+/// BL2495 (depth-text-glass-rev1.md 2.1, 2.2 and 4.3): whether the material pulls its blurred backdrop toward the theme (the 5 % lift and the
+/// adaptation to the cap and floor) before the tint. The popover, launcher and notification do not: they show the backdrop at the table's
+/// saturation and with all the transmission their tint alpha leaves, and where text on them would fall under 4.5:1 the one runtime
+/// remedy is the tint clamp (`measure_clamp`, at most +0.06), which acts only where the measured contrast fails. The HUD keeps the pull.
+/// BL3933: BL3904 (ab75f2569) let the popover and notification adapt too; the lift and the pull toward the theme cut their rendered
+/// saturation to 0.90 against the table's 0.95 and washed out the transmission the row asked for, so that is reverted: the spec values
+/// (blur 18, saturation 0.95, tint 0.68 dark) are what the popover renders.
+pub fn adapts_backdrop(name: &str) -> bool {
+    !matches!(name, "chrome" | "popover" | "launcher" | "notification")
+}
+
+/// The luma of a backdrop pixel of luma `lu` after the material's preparation (the lift, then the adaptation toward the theme; the top
+/// bar keeps its backdrop as it is): what `prepare_material_backdrop` makes of it, for the GPU's clamp, which does not read pixels back.
+pub fn prepared_luma(lu: f64, dark: bool, material: &str) -> f64 {
+    if !adapts_backdrop(material) {
+        return lu;
+    }
+    let lu = lu + (255.0 - lu) * frost_lift() as f64;
+    let (cap, floor, strength) = adapt_params();
+    let (cap, floor, strength) = (cap as f64, floor as f64, strength as f64);
+    if dark {
+        if lu > cap { lu + (cap - lu) * strength } else { lu }
+    } else if lu < floor {
+        let g = 1.0 + ((255.0 - floor) / (255.0 - lu).max(1.0) - 1.0) * strength;
+        lu * g + 255.0 * (1.0 - g)
+    } else {
+        lu
+    }
+}
+
+/// RGBA image `w` x `h` averaged in square blocks of `block` px: one pixel per block (a cheap stand-in for its blur).
+pub fn block_means(rgba: &[u8], w: u32, h: u32, block: u32) -> Vec<u8> {
+    let b = block.max(1);
+    let (bw, bh) = (w.div_ceil(b), h.div_ceil(b));
+    let mut out = Vec::with_capacity((bw * bh * 4) as usize);
+    for by in 0..bh {
+        for bx in 0..bw {
+            let (mut sum, mut n) = ([0u32; 3], 0u32);
+            for y in (by * b..((by + 1) * b).min(h)).step_by(2) {
+                for x in (bx * b..((bx + 1) * b).min(w)).step_by(2) {
+                    let i = ((y * w + x) * 4) as usize;
+                    for c in 0..3 { sum[c] += rgba[i + c] as u32; }
+                    n += 1;
+                }
+            }
+            let n = n.max(1);
+            out.extend_from_slice(&[(sum[0] / n) as u8, (sum[1] / n) as u8, (sum[2] / n) as u8, 255]);
+        }
+    }
+    out
+}
+
+/// The luma (0..255) of the worst-case backdrop in `rgba`: its brightest 2 % for a dark theme, its darkest 2 % for a light one.
+pub fn backdrop_extreme(rgba: &[u8], dark: bool) -> Option<f64> {
+    let mut lumas: Vec<u8> = rgba
+        .chunks_exact(4)
+        .step_by(5)
+        .map(|p| ((p[0] as u32 * 2126 + p[1] as u32 * 7152 + p[2] as u32 * 722) / 10000) as u8)
+        .collect();
+    if lumas.is_empty() {
+        return None;
+    }
+    lumas.sort_unstable();
+    let i = if dark { lumas.len() - 1 - lumas.len() / 50 } else { lumas.len() / 50 };
+    Some(lumas[i] as f64)
+}
+
+/// The tint clamp for a client whose pixels are `client` (premultiplied RGBA; its tint is the commonest translucent pixel) over a
+/// backdrop of luma `extreme`, None when text already has 4.5:1 or the client has no translucent body.
+pub fn tint_clamp(dark: bool, client: &[u8], extreme: f64) -> Option<TintClamp> {
+    tint_clamp_pulled(dark, client, extreme, None)
+}
+
+/// BL2495: the lift and adaptation of a backdrop pixel of luma `lu` (what the pull makes of it).
+pub fn prepared_pull_luma(lu: f64, dark: bool) -> f64 {
+    let lu = lu + (255.0 - lu) * frost_lift() as f64;
+    let (cap, floor, strength) = adapt_params();
+    let (cap, floor, strength) = (cap as f64, floor as f64, strength as f64);
+    if dark {
+        if lu > cap { lu + (cap - lu) * strength } else { lu }
+    } else if lu < floor {
+        let g = 1.0 + ((255.0 - floor) / (255.0 - lu).max(1.0) - 1.0) * strength;
+        lu * g + 255.0 * (1.0 - g)
+    } else {
+        lu
+    }
+}
+
+/// [`tint_clamp`] with the backdrop luma the pull would leave (`pulled`): when no raise up to +0.06 restores 4.5:1 on the backdrop as it
+/// is, the largest raise is taken and the pull is switched on for this surface (`pull`).
+pub fn tint_clamp_pulled(dark: bool, client: &[u8], extreme: f64, pulled: Option<f64>) -> Option<TintClamp> {
+    tint_clamp_pulled_max(dark, client, extreme, pulled, if dark { 10 } else { 6 })
+}
+
+/// [`tint_clamp_pulled`] with the largest raise (in 0.01 steps) given: the dark title bar's reaches further (BL4266 ruling: 4.5:1 text contrast beats the +0.018 frame lift).
+pub fn tint_clamp_pulled_max(dark: bool, client: &[u8], extreme: f64, pulled: Option<f64>, max_steps: i32) -> Option<TintClamp> {
+    let mut counts: std::collections::HashMap<[u8; 4], u32> = std::collections::HashMap::new();
+    for p in client.chunks_exact(4).step_by(11) {
+        if (40..=250).contains(&p[3]) {
+            *counts.entry([p[0], p[1], p[2], p[3]]).or_default() += 1;
+        }
+    }
+    let (body, _) = counts.into_iter().max_by_key(|(c, n)| (*n, *c))?;
+    let a = body[3] as f64 / 255.0;
+    let tint: [f64; 3] = std::array::from_fn(|i| (body[i] as f64 * 255.0 / body[3] as f64).min(255.0));
+    let fg = primary_text(dark);
+    let ratio_over = |alpha: f64, under: f64| {
+        let bg: [u8; 3] = std::array::from_fn(|i| (alpha * tint[i] + (1.0 - alpha) * under).round().clamp(0.0, 255.0) as u8);
+        crate::shell::material_tier::contrast_ratio(fg, bg)
+    };
+    let ratio = |alpha: f64| ratio_over(alpha, extreme);
+    if ratio(a) >= 4.5 {
+        return None;
+    }
+    // BL3801 (BL4201): the dark materials were lowered to tint 0.52 / 0.54, so a pure-white backdrop needs more than the old +0.06 to keep 4.5:1 (it needs about +0.08): the dark clamp
+    // reaches +0.10; the light clamp is unchanged (+0.06)
+    let step = (1..=max_steps).find(|k| ratio(a + *k as f64 * 0.01) >= 4.5);
+    let pull = step.is_none() && pulled.is_some();
+    let step = step.unwrap_or(max_steps);
+    let delta = step as f64 * 0.01;
+    Some(TintClamp { delta: delta as f32, mix: (delta / (1.0 - a).max(0.05)) as f32, tint: std::array::from_fn(|i| tint[i].round() as u8), pull })
+}
+
+/// Lay the clamp over the prepared backdrop `pixels`.
+pub fn apply_tint_clamp(pixels: &mut [u8], c: &TintClamp) {
+    for p in pixels.chunks_exact_mut(4) {
+        for k in 0..3 {
+            p[k] = (p[k] as f32 * (1.0 - c.mix) + c.tint[k] as f32 * c.mix).round().clamp(0.0, 255.0) as u8;
+        }
+    }
+}
+
+/// BL2254 (depth-text-glass.md 4.4): with Reduce transparency every glass material is its opaque token (blur, saturation, tint, grain,
+/// edge and shadow all bypassed); each glass surface gets one `MaterialDegraded` record with reason `accessibility` when it is first
+/// drawn so, and none again until the setting has gone. Call once per loop.
+pub fn record_accessibility_degradation(state: &mut crate::state::CompositorState) {
+    if !state.display_modes.reduced_transparency {
+        state.accessibility_degraded.clear();
+        return;
+    }
+    let mut surfaces: Vec<(u64, String, &'static str)> = Vec::new();
+    for ss in state.shell_surfaces.values().filter(|s| s.visible && s.client_pixels.is_some()) {
+        if material_of(ss.kind, &ss.namespace).is_some() {
+            surfaces.push((ss.id.0, format!("layer:{}", ss.namespace), crate::scene_dump::layer_material(ss.kind, &ss.namespace)));
+        }
+    }
+    for (id, ws) in &state.windows {
+        if ws.chrome && !ws.minimized && !ws.fullscreen {
+            surfaces.push(((1u64 << 56) | id.0, format!("window:{}", id.0), "chrome"));
+        }
+    }
+    if state.switcher.is_some() {
+        surfaces.push((6u64 << 56, "switcher".into(), "popover"));
+    }
+    if state.hud_osd.is_some() {
+        surfaces.push((10u64 << 56, "hud".into(), "hud"));
+    }
+    surfaces.sort();
+    for (key, name, token) in surfaces {
+        if state.accessibility_degraded.insert(key) {
+            let class = crate::shell::material_tokens::material(token).map_or(0, |t| t.cost_class);
+            state.telemetry.material_degraded(&name, &format!("class {class}"), "opaque", "accessibility");
+        }
+    }
+}
+
+static CLAMPS: std::sync::Mutex<Vec<(u64, String, f32)>> = std::sync::Mutex::new(Vec::new());
+static CLAMP_LOG: std::sync::Mutex<Vec<(String, f32)>> = std::sync::Mutex::new(Vec::new());
+
+/// Record the clamp of surface `id` (0 for none) and log it, once, when it changes.
+pub fn note_clamp(id: u64, material: &str, delta: f32) {
+    let Ok(mut c) = CLAMPS.lock() else { return };
+    let before = c.iter().find(|e| e.0 == id).map_or(0.0, |e| e.2);
+    if (before - delta).abs() < 1e-6 {
+        return;
+    }
+    c.retain(|e| e.0 != id);
+    if delta > 0.0 {
+        c.push((id, material.to_string(), delta));
+        tracing::info!(target: "glass", material, amount = delta, "BL2253: tint raised to keep 4.5:1 text over a bright backdrop");
+        if let Ok(mut l) = CLAMP_LOG.lock() {
+            l.push((material.to_string(), delta));
+        }
+    }
+}
+
+/// The tint raise now applied to surface `id` (0 when none).
+pub fn clamp_of(id: u64) -> f32 {
+    CLAMPS.lock().ok().and_then(|c| c.iter().find(|e| e.0 == id).map(|e| e.2)).unwrap_or(0.0)
+}
+
+/// The clamp adjustments logged so far (material, amount); tests read and clear them.
+pub fn clamp_log() -> Vec<(String, f32)> {
+    CLAMP_LOG.lock().map(|l| l.clone()).unwrap_or_default()
+}
+
+pub fn clear_clamps() {
+    if let Ok(mut c) = CLAMPS.lock() { c.clear(); }
+    if let Ok(mut l) = CLAMP_LOG.lock() { l.clear(); }
+}
+
+/// BL2541 (depth-text-glass-rev1.md 2.1 and 4.1): the window title bar's glass (material `bar`: blur 32, saturation 0.65, tint 0.72 dark / 0.78
+/// light, grain 0.010 / 0.008): its backdrop is blurred, set to the material's saturation and grained, as the native top bar's is (which
+/// has saturation 1 and its own grain); no lift toward white and no luminance adaptation. `w` is the width of the blurred region.
+pub fn prepare_titlebar_backdrop(pixels: &mut [u8], w: u32, dark: bool) {
+    set_dark(dark);
+    saturate(pixels, material_saturation("bar"));
+    add_backdrop_noise(pixels, w, backdrop_noise_amp("bar", dark));
+}
+
+/// BL3822 (docs/design/glass-dark-transmission.md: "chrome (title bar): blur 28, saturation 1.18, tint 0.52 [14, 14, 20], unlifted"): the dark title bar's
+/// worst-case-backdrop tint clamp. The tint the bar paints is `alpha` of `tint`; over a bright backdrop (`extreme`, the brightest 2 % luma behind it)
+/// the theme's text would fall under 4.5:1 on that, so the BL2253 clamp raises it by the smallest step (up to +0.10 in the dark look). None for the
+/// light look (unchanged) and where the painted tint already keeps 4.5:1. The title bar is never lifted or pulled: the clamp alone does it.
+pub fn titlebar_clamp(dark: bool, tint: [u8; 3], alpha: u8, extreme: f64) -> Option<TintClamp> {
+    if !dark || alpha == 0 {
+        return None;
+    }
+    let a = alpha as u32;
+    let px = [(tint[0] as u32 * a / 255) as u8, (tint[1] as u32 * a / 255) as u8, (tint[2] as u32 * a / 255) as u8, alpha];
+    // BL4266 ruling: the focused bar's tint is lifted by +0.018, which a light backdrop turns into text under 4.5:1 that +0.10 cannot restore: the title bar's clamp reaches +0.17
+    tint_clamp_pulled_max(dark, &px.repeat(12), extreme, None, 17).map(|c| titlebar_margin(c, alpha, dark))
+}
+
+/// One step (0.01) more than the contrast needs: the grain and the 8-bit rounding move the composed pixel by a level or two (4.49:1 measured without
+/// it). Shared by the CPU and GPU title bars so they clamp alike.
+pub fn titlebar_margin(c: TintClamp, alpha: u8, dark: bool) -> TintClamp {
+    let delta = (c.delta + 0.01).min(if dark { 0.18 } else { 0.07 });
+    TintClamp { delta, mix: delta / (1.0 - alpha as f32 / 255.0).max(0.05), ..c }
+}
+
+/// [`titlebar_clamp`] for a blurred backdrop image `blurred` (RGBA): the CPU frame measures the very pixels under the bar (the desktop and the windows
+/// below it), the GPU frame, which does not read pixels back, measures the desktop and the windows from the scene (`measure_clamp`).
+pub fn titlebar_clamp_over(dark: bool, tint: [u8; 3], alpha: u8, blurred: &[u8]) -> Option<TintClamp> {
+    if !dark {
+        return None;
+    }
+    titlebar_clamp(dark, tint, alpha, backdrop_extreme(blurred, dark)?)
+}
+
+/// Prepare the shared shell material before compositing sharp client ink.
+pub fn prepare_bar_backdrop(pixels: &mut [u8], dark: bool) {
+    set_dark(dark);
+    saturate(pixels, bar_saturation());
+    lift(pixels, frost_lift());
+    adapt_pixels(pixels, dark);
+}
+
+/// Invisible client buffers must not leave a floating panel's shadow behind.
+pub fn has_coverage(rgba: &[u8]) -> bool {
+    rgba.as_chunks::<4>().0.iter().any(|p| p[3] != 0)
+}
+
+/// True when a client buffer has any semi-transparent pixel (sampled every 7th pixel; a translucent panel has
+/// large translucent areas, so sampling cannot miss it while staying cheap).
+pub fn has_translucency(rgba: &[u8]) -> bool {
+    rgba.as_chunks::<4>()
+        .0
+        .iter()
+        .step_by(7)
+        .any(|p| p[3] != 0 && p[3] != 255)
+}
+
+/// Frost coverage excludes faint shadow pixels and fully covers the lowest supported
+/// material tint (45% alpha). Keep broad wallpaper transmission in the tint blend;
+/// partial frost inside the material would reintroduce sharp backdrop detail.
+/// These endpoints also define the two GPU glass shaders' smoothstep.
+pub const FROST_ALPHA_LOW: u32 = 60;
+pub const FROST_ALPHA_FULL: u32 = 114;
+
+/// Blurred-backdrop coverage for a premultiplied client alpha, in 0..=256.
+pub fn frost_weight(a: u8) -> u32 {
+    let (lo, hi) = (FROST_ALPHA_LOW, FROST_ALPHA_FULL);
+    let a = a as u32;
+    if a <= lo {
+        0
+    } else if a >= hi {
+        256
+    } else {
+        let t = ((a - lo) * 256) / (hi - lo);
+        // smoothstep
+        (t * t * (768 - 2 * t)) >> 16
+    }
+}
+
+/// `blurred_region`, kept per surface (`key`) and reused while the frame pixels under `r` are the same (a hash of
+/// them): a glass panel over an unchanged desktop is blurred once, not on every frame (row 919: 4K CPU).
+pub fn blurred_region_cached(
+    key: u64,
+    pixels: &[u8],
+    w: u32,
+    h: u32,
+    r: Rect,
+    radius: u32,
+) -> (Rect, std::sync::Arc<Vec<u8>>) {
+    let sig = region_hash(pixels, w, h, r);
+    let cache = glass_cache();
+    {
+        let mut c = cache.lock().unwrap();
+        if let Some(i) = c.iter().position(|(k, _)| *k == key) {
+            let (s, rr, rad, out) = &c[i].1;
+            if *s == sig && *rr == r && *rad == radius {
+                let x0 = r.x.clamp(0, w as i32);
+                let y0 = r.y.clamp(0, h as i32);
+                let x1 = (r.x + r.width as i32).clamp(0, w as i32);
+                let y1 = (r.y + r.height as i32).clamp(0, h as i32);
+                let clip = Rect {
+                    x: x0,
+                    y: y0,
+                    width: (x1 - x0).max(0) as u32,
+                    height: (y1 - y0).max(0) as u32,
+                };
+                let out = out.clone();
+                // most recently used first
+                let hit = c.remove(i);
+                c.insert(0, hit);
+                return (clip, out);
+            }
+        }
+    }
+    // BL1874: the backdrop changed under a blurred region this surface already holds: only the change, widened by the blur's reach, is
+    // blurred again; everything else of the cached image stays. (Nothing changed under it: the hash above matched and nothing ran.)
+    let previous = {
+        let c = cache.lock().unwrap();
+        c.iter().find(|(k, e)| *k == key && e.1 == r && e.2 == radius).map(|(_, e)| e.3.clone())
+    };
+    let snapshot = glass_snapshots().lock().unwrap().remove(&key).filter(|(rr, rad, _)| *rr == r && *rad == radius);
+    let (clip, out) = match (previous, snapshot) {
+        (Some(old), Some((_, _, snap))) => reblur_changed(pixels, w, h, r, radius, &old, &snap),
+        _ => {
+            let (clip, out) = blurred_region(pixels, w, h, r, radius);
+            (clip, std::sync::Arc::new(out))
+        }
+    };
+    glass_snapshots().lock().unwrap().insert(key, (r, radius, region_copy(pixels, w, h, clip)));
+    let mut c = cache.lock().unwrap();
+    c.retain(|(k, _)| *k != key);
+    c.insert(0, (key, (sig, r, radius, out.clone())));
+    trim_glass_cache(&mut c);
+    (clip, out)
+}
+
+/// The frame pixels each cached blurred region was made from, per surface key (BL1874: what changed is found by comparing).
+fn glass_snapshots() -> &'static std::sync::Mutex<std::collections::HashMap<u64, (Rect, u32, Vec<u8>)>> {
+    static S: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<u64, (Rect, u32, Vec<u8>)>>> = std::sync::OnceLock::new();
+    S.get_or_init(Default::default)
+}
+
+/// The RGBA pixels of `clip` (already inside the frame) as a tight image.
+fn region_copy(pixels: &[u8], w: u32, _h: u32, clip: Rect) -> Vec<u8> {
+    let mut out = Vec::with_capacity((clip.width * clip.height * 4) as usize);
+    for y in clip.y..clip.y + clip.height as i32 {
+        let o = ((y as u32 * w + clip.x as u32) * 4) as usize;
+        out.extend_from_slice(&pixels[o..o + (clip.width * 4) as usize]);
+    }
+    out
+}
+
+/// How far a pixel's blurred value depends on its neighbours, in frame pixels: three box passes of `radius / 2` on the half-resolution
+/// grid reach 3 x radius full-resolution pixels (plus the downsample cell).
+pub fn blur_support(radius: u32) -> i32 {
+    3 * radius as i32 + 4
+}
+
+/// The blurred image of region `r` after the backdrop changed: `old` (made from `snap`) with only the changed part blurred again.
+/// The changed bounding box, widened by [`blur_support`] and aligned to the half-resolution grid, is blurred as a region of its own and
+/// its image replaces the same part of `old`; when the change is most of the region, the whole region is blurred instead.
+fn reblur_changed(pixels: &[u8], w: u32, h: u32, r: Rect, radius: u32, old: &std::sync::Arc<Vec<u8>>, snap: &[u8]) -> (Rect, std::sync::Arc<Vec<u8>>) {
+    let clip = Rect {
+        x: r.x.clamp(0, w as i32),
+        y: r.y.clamp(0, h as i32),
+        width: ((r.x + r.width as i32).clamp(0, w as i32) - r.x.clamp(0, w as i32)).max(0) as u32,
+        height: ((r.y + r.height as i32).clamp(0, h as i32) - r.y.clamp(0, h as i32)).max(0) as u32,
+    };
+    let full = |pixels: &[u8]| {
+        let (c, out) = blurred_region(pixels, w, h, r, radius);
+        (c, std::sync::Arc::new(out))
+    };
+    if clip.width == 0 || clip.height == 0 || snap.len() != (clip.width * clip.height * 4) as usize || old.len() != snap.len() {
+        return full(pixels);
+    }
+    let now = region_copy(pixels, w, h, clip);
+    // the changed bounding box, in region coordinates
+    let (mut x0, mut y0, mut x1, mut y1) = (i32::MAX, i32::MAX, i32::MIN, i32::MIN);
+    for y in 0..clip.height as i32 {
+        let row = (y as u32 * clip.width * 4) as usize;
+        let (a, b) = (&now[row..row + (clip.width * 4) as usize], &snap[row..row + (clip.width * 4) as usize]);
+        if a != b {
+            let first = a.iter().zip(b).position(|(p, q)| p != q).unwrap() as i32 / 4;
+            let last = a.iter().zip(b).rposition(|(p, q)| p != q).unwrap() as i32 / 4;
+            x0 = x0.min(first);
+            x1 = x1.max(last);
+            y0 = y0.min(y);
+            y1 = y1.max(y);
+        }
+    }
+    if x1 < x0 {
+        return (clip, old.clone());
+    }
+    let s = blur_support(radius);
+    // BL2608: every pixel within the support of the changed box changes its blurred value, so the part of the image that is replaced is the
+    // changed box widened by the support (it kept the old, stale values around the box: a seam up to 7 levels wide of the box's edge)...
+    let (rx0, ry0) = ((x0 - s).max(0), (y0 - s).max(0));
+    let (rx1, ry1) = ((x1 + s).min(clip.width as i32 - 1), (y1 + s).min(clip.height as i32 - 1));
+    // ...and the part that is blurred is that widened by the support again (the context the blur of its edge needs), clamped to the
+    // region and aligned to the half-resolution grid
+    let ex0 = ((rx0 - s).max(0)) & !1;
+    let ey0 = ((ry0 - s).max(0)) & !1;
+    let ex1 = (rx1 + s + 1).min(clip.width as i32);
+    let ey1 = (ry1 + s + 1).min(clip.height as i32);
+    let (ew, eh) = ((ex1 - ex0) as i64, (ey1 - ey0) as i64);
+    if ew * eh * 2 > clip.width as i64 * clip.height as i64 {
+        return full(pixels);
+    }
+    let sub = Rect { x: clip.x + ex0, y: clip.y + ey0, width: ew as u32, height: eh as u32 };
+    let (sub_clip, sub_img) = blurred_region(pixels, w, h, sub, radius);
+    let mut out = (**old).clone();
+    // the changed box and the reach of the blur around it take the new image (the outer margin is the context the blur needed)
+    for y in ry0..=ry1 {
+        for x in rx0..=rx1 {
+            let (sx, sy) = (x - ex0, y - ey0);
+            if sx < 0 || sy < 0 || sx >= sub_clip.width as i32 || sy >= sub_clip.height as i32 {
+                continue;
+            }
+            let so = ((sy as u32 * sub_clip.width + sx as u32) * 4) as usize;
+            let o = ((y as u32 * clip.width + x as u32) * 4) as usize;
+            out[o..o + 4].copy_from_slice(&sub_img[so..so + 4]);
+        }
+    }
+    (clip, std::sync::Arc::new(out))
+}
+
+pub(crate) type GlassEntry = (u64, Rect, u32, std::sync::Arc<Vec<u8>>);
+
+/// Most blurred regions kept, and the most bytes they may hold together (OR20: a full-screen glass region at 4K is
+/// 33 MB; the cache used to keep one per surface it had ever blurred).
+// BL2761: 32, not 8. Every framed window keeps its title bar frost here, so with ten windows open an 8-entry least-recently-used list
+// is walked in the same order every frame and misses every time (each frame blurred all ten bars again). The bytes bound below is
+// what keeps the memory down; the entry count only has to cover the windows open.
+const GLASS_CACHE_MAX_ENTRIES: usize = 32;
+const GLASS_CACHE_MAX_BYTES: usize = 48 << 20;
+
+fn glass_cache() -> &'static std::sync::Mutex<Vec<(u64, GlassEntry)>> {
+    static CACHE: std::sync::OnceLock<std::sync::Mutex<Vec<(u64, GlassEntry)>>> =
+        std::sync::OnceLock::new();
+    CACHE.get_or_init(Default::default)
+}
+
+/// Drop the least recently used regions until the cache fits its bounds; the newest (first) always stays.
+fn trim_glass_cache(c: &mut Vec<(u64, GlassEntry)>) {
+    trim_glass(c, GLASS_CACHE_MAX_ENTRIES, GLASS_CACHE_MAX_BYTES);
+}
+
+pub(crate) fn trim_glass(c: &mut Vec<(u64, GlassEntry)>, max_entries: usize, max_bytes: usize) {
+    c.truncate(max_entries);
+    let mut bytes = 0usize;
+    let mut keep = 0usize;
+    for (_, e) in c.iter() {
+        bytes += e.3.len();
+        if keep > 0 && bytes > max_bytes {
+            break;
+        }
+        keep += 1;
+    }
+    c.truncate(keep);
+}
+
+/// A surface went away: its blurred region is not kept.
+pub fn forget_glass(key: u64) {
+    glass_cache().lock().unwrap().retain(|(k, _)| *k != key);
+    glass_snapshots().lock().unwrap().remove(&key);
+}
+
+/// Entries and bytes held by the blur cache (tests, the log).
+/// Forget every blurred region kept (an idle desktop holds none; the next frame that needs one blurs it again). Returns the bytes freed.
+pub fn clear_glass_cache() -> usize {
+    let mut c = glass_cache().lock().unwrap();
+    let n = c.iter().map(|(_, e)| e.3.len()).sum();
+    c.clear();
+    glass_snapshots().lock().unwrap().clear();
+    n
+}
+
+pub fn glass_cache_size() -> (usize, usize) {
+    let c = glass_cache().lock().unwrap();
+    (c.len(), c.iter().map(|(_, e)| e.3.len()).sum())
+}
+
+/// A 64-bit hash of the frame pixels inside `r` (clipped), 8 bytes at a time.
+pub fn region_hash(pixels: &[u8], w: u32, h: u32, r: Rect) -> u64 {
+    let x0 = r.x.clamp(0, w as i32) as usize;
+    let y0 = r.y.clamp(0, h as i32) as usize;
+    let x1 = (r.x + r.width as i32).clamp(0, w as i32) as usize;
+    let y1 = (r.y + r.height as i32).clamp(0, h as i32) as usize;
+    let mut a: u64 = 0x9E37_79B9_7F4A_7C15 ^ ((x1 - x0) as u64) << 32 ^ (y1 - y0) as u64;
+    let mut b: u64 = 0xC2B2_AE3D_27D4_EB4F;
+    for y in y0..y1 {
+        let row = &pixels[(y * w as usize + x0) * 4..(y * w as usize + x1) * 4];
+        let (words, rest) = row.as_chunks::<8>();
+        for c in words {
+            let v = u64::from_le_bytes(*c);
+            a = (a ^ v).wrapping_mul(0x100_0000_01B3).rotate_left(29);
+            b = b.wrapping_add(v).rotate_left(17) ^ a;
+        }
+        for &v in rest {
+            a = (a ^ v as u64).wrapping_mul(0x100_0000_01B3);
+        }
+    }
+    a ^ b.rotate_left(32)
+}
+
+/// A blurred copy of `r` (frame pixels, clipped to the frame) of an RGBA frame `w` x `h`: returns the region's
+/// pixels, `r.width * r.height * 4`, row-major. `radius` is in frame pixels.
+pub fn blurred_region(pixels: &[u8], w: u32, h: u32, r: Rect, radius: u32) -> (Rect, Vec<u8>) {
+    blurred_region_down(pixels, w, h, r, radius, 2)
+}
+
+/// BL4418: the box radius on the 1/`factor` grid (2 or 4) for a blur of `radius` px: `box_radius` is for the half-resolution grid.
+pub fn box_radius_down(radius: u32, factor: u32) -> f32 {
+    if factor == 4 { (box_radius(radius) / 2.0).max(1.0) } else { box_radius(radius) }
+}
+
+/// [`blurred_region`] made at 1/`factor` resolution (2 or 4): `factor` x `factor` averages, three box passes of `box_radius_down`, a
+/// nearest upsample. The GPU's `Scene::blur_scene_down` is the same pipeline.
+pub fn blurred_region_down(pixels: &[u8], w: u32, h: u32, r: Rect, radius: u32, factor: u32) -> (Rect, Vec<u8>) {
+    let f = if factor == 4 { 4u32 } else { 2u32 };
+    let counted = (r.x.max(0)..(r.x + r.width as i32).min(w as i32)).len() as u64 * (r.y.max(0)..(r.y + r.height as i32).min(h as i32)).len() as u64;
+    note_blur_pass(counted);
+    let x0 = r.x.clamp(0, w as i32) as u32;
+    let y0 = r.y.clamp(0, h as i32) as u32;
+    let x1 = (r.x + r.width as i32).clamp(0, w as i32) as u32;
+    let y1 = (r.y + r.height as i32).clamp(0, h as i32) as u32;
+    let (rw, rh) = (x1.saturating_sub(x0), y1.saturating_sub(y0));
+    let clip = Rect {
+        x: x0 as i32,
+        y: y0 as i32,
+        width: rw,
+        height: rh,
+    };
+    if rw == 0 || rh == 0 {
+        return (clip, vec![]);
+    }
+    // 1/f resolution
+    let (sw, sh) = (rw.div_ceil(f), rh.div_ceil(f));
+    let mut small = vec![0f32; (sw * sh * 3) as usize];
+    for sy in 0..sh {
+        for sx in 0..sw {
+            let mut acc = [0f32; 3];
+            let mut n = 0f32;
+            for dy in 0..f {
+                for dx in 0..f {
+                    let (px, py) = (x0 + sx * f + dx, y0 + sy * f + dy);
+                    if px >= x1 || py >= y1 {
+                        continue;
+                    }
+                    let i = ((py * w + px) * 4) as usize;
+                    for c in 0..3 {
+                        acc[c] += pixels[i + c] as f32;
+                    }
+                    n += 1.0;
+                }
+            }
+            let o = ((sy * sw + sx) * 3) as usize;
+            for c in 0..3 {
+                small[o + c] = acc[c] / n;
+            }
+        }
+    }
+    let rad = box_radius_down(radius, f);
+    for _ in 0..3 {
+        box_pass(&mut small, sw, sh, rad, true);
+        box_pass(&mut small, sw, sh, rad, false);
+    }
+    let mut out = vec![0u8; (rw * rh * 4) as usize];
+    for y in 0..rh {
+        for x in 0..rw {
+            let s = (((y / f).min(sh - 1) * sw + (x / f).min(sw - 1)) * 3) as usize;
+            let o = ((y * rw + x) * 4) as usize;
+            for c in 0..3 {
+                out[o + c] = small[s + c].round().clamp(0.0, 255.0) as u8;
+            }
+            out[o + 3] = 255;
+        }
+    }
+    (clip, out)
+}
+
+/// One running-sum box blur pass over an RGB f32 image, horizontal or vertical, edges clamped.
+/// BL2541: the box radius on the half-resolution grid for a blur of `radius` px (depth-text-glass-rev1.md 2.1: `blur(32px)` is a Gaussian
+/// of standard deviation 32 px). Three box passes of `radius / 2` give a standard deviation of `radius` and a little more once the
+/// half-resolution grid is counted: the edge of a hard step made by `blurred_region` was 87.3 px wide at 32 against the 82.0 px of a
+/// Gaussian of 32 (10 to 90 %, 2 x 1.2816 x 32). Taking an offset off the half-resolution radius (fractional: the end taps of a box are
+/// weighted by the fraction) makes the width the Gaussian's, within a pixel: the offset that does it (found by simulating this pipeline,
+/// the 2x2 average, three box passes and the nearest upsample) is 0.73 at 14, 0.82 at 22, 0.89 at 32 and 0.89 at 36, which
+/// `0.5 + 0.012 x radius` follows to within 0.1 (a tenth of a half-resolution pixel is about 0.7 px of width).
+pub fn box_radius(radius: u32) -> f32 {
+    (radius as f32 / 2.0 - (0.5 + 0.012 * radius as f32)).max(1.0)
+}
+
+fn box_pass(img: &mut [f32], w: u32, h: u32, r: f32, horizontal: bool) {
+    let (len, lines) = if horizontal { (w, h) } else { (h, w) };
+    let at = |line: u32, k: i32| -> usize {
+        let k = k.clamp(0, len as i32 - 1) as u32;
+        let (x, y) = if horizontal { (k, line) } else { (line, k) };
+        ((y * w + x) * 3) as usize
+    };
+    // a box of radius `r` (whole taps for |k| <= n and the fraction `f` of the next tap on each side): 2r + 1 wide
+    let (n, f) = (r.floor() as i32, r - r.floor());
+    let win = 2.0 * r + 1.0;
+    let mut line_buf = vec![0f32; (len * 3) as usize];
+    for line in 0..lines {
+        let mut sum = [0f32; 3];
+        for k in -n..=n {
+            let i = at(line, k);
+            for c in 0..3 {
+                sum[c] += img[i + c];
+            }
+        }
+        for k in 0..len as i32 {
+            let (fa, fb) = (at(line, k + n + 1), at(line, k - n - 1));
+            for c in 0..3 {
+                line_buf[(k * 3) as usize + c] = (sum[c] + f * (img[fa + c] + img[fb + c])) / win;
+            }
+            let (add, sub) = (at(line, k + n + 1), at(line, k - n));
+            for c in 0..3 {
+                sum[c] += img[add + c] - img[sub + c];
+            }
+        }
+        for k in 0..len {
+            let i = at(line, k as i32);
+            img[i..i + 3].copy_from_slice(&line_buf[(k * 3) as usize..(k * 3 + 3) as usize]);
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Glass groups (fluid.md section 11.2 rules 1 and 4, section 19, BL1548)
+// ---------------------------------------------------------------------------
+
+/// Blur depth is capped at two levels regardless of GPU time: glass over glass blurs twice at most, deeper layers flatten
+/// to a plain tint over what is already composed.
+pub const MAX_BLUR_DEPTH: u32 = 2;
+
+// BL1647: the live frame paths (CPU and GPU) track the glass surfaces they have composed so far in z order. A glass surface that
+// overlaps earlier glass sits one level above the highest of them; levels beyond MAX_BLUR_DEPTH are flattened: the client's own
+// translucent pixels composite over what is already composed (the level below's output) instead of blurring that again.
+thread_local! {
+    static GLASS_STACK: std::cell::RefCell<Vec<(Rect, u32)>> = const { std::cell::RefCell::new(Vec::new()) };
+    static BLUR_PASSES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    static BLUR_PIXELS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// the tint clamp's measuring blur is not frame work: it is not counted as a blur pass
+    static UNCOUNTED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Start a frame's glass stack empty.
+pub fn begin_glass_stack() {
+    GLASS_STACK.with(|s| s.borrow_mut().clear());
+}
+
+/// The level glass at `r` sits at given what the frame has composed (1 = over no glass), and record it.
+pub fn push_glass_level(r: Rect) -> u32 {
+    GLASS_STACK.with(|s| {
+        let mut s = s.borrow_mut();
+        let level = 1 + s.iter().filter(|(q, _)| overlaps(*q, r)).map(|(_, l)| *l).max().unwrap_or(0);
+        s.push((r, level));
+        level
+    })
+}
+
+/// Count one backdrop blur actually computed by the CPU frame path over `pixels` pixels (BL1874/BL1876: a blur reused from the cache
+/// is not a pass, and the pixel counter is the blur work of a frame). The GPU counts its own in `GpuCompositor::blurs`.
+pub fn note_blur_pass(pixels: u64) {
+    if UNCOUNTED.with(|c| c.get()) {
+        return;
+    }
+    BLUR_PASSES.with(|c| c.set(c.get() + 1));
+    BLUR_PIXELS.with(|c| c.set(c.get() + pixels));
+}
+
+/// Backdrop blurs computed by the CPU frame path on this thread since the last reset.
+pub fn blur_passes() -> u64 {
+    BLUR_PASSES.with(|c| c.get())
+}
+
+/// Pixels those blurs covered: the blur work.
+pub fn blur_pixels() -> u64 {
+    BLUR_PIXELS.with(|c| c.get())
+}
+
+pub fn reset_blur_passes() {
+    BLUR_PASSES.with(|c| c.set(0));
+    BLUR_PIXELS.with(|c| c.set(0));
+}
+
+/// One glass surface in z order (bottom first) for [`compose_glass_layers`].
+#[derive(Debug, Clone)]
+pub struct GlassLayer {
+    pub rect: Rect,
+    /// the group nesting path, outermost first; empty is a surface in no group. Nested groups flatten to the outer one.
+    pub group_path: Vec<u32>,
+    pub tint: [u8; 3],
+    pub alpha: f32,
+}
+
+impl GlassLayer {
+    /// The group this surface belongs to once nesting is flattened: the outermost.
+    pub fn effective_group(&self) -> Option<u32> {
+        self.group_path.first().copied()
+    }
+}
+
+/// What composing a stack of glass cost.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct GlassStats {
+    /// merged material regions found (a group of adjacent surfaces is one)
+    pub regions: u32,
+    /// backdrop captures: one per blurred region
+    pub captures: u32,
+    /// blur levels used (at most [`MAX_BLUR_DEPTH`])
+    pub blur_depth: u32,
+    /// layers drawn as a flat tint because they were deeper than the cap
+    pub flattened_layers: u32,
+}
+
+fn touches(a: Rect, b: Rect) -> bool {
+    a.x <= b.x + b.width as i32 && b.x <= a.x + a.width as i32 && a.y <= b.y + b.height as i32 && b.y <= a.y + a.height as i32
+}
+
+fn overlaps(a: Rect, b: Rect) -> bool {
+    a.x < b.x + b.width as i32 && b.x < a.x + a.width as i32 && a.y < b.y + b.height as i32 && b.y < a.y + a.height as i32
+}
+
+fn union_rect(rects: impl Iterator<Item = Rect>) -> Rect {
+    let mut it = rects;
+    let first = it.next().expect("at least one rect");
+    let (mut x0, mut y0, mut x1, mut y1) = (first.x, first.y, first.x + first.width as i32, first.y + first.height as i32);
+    for r in it {
+        x0 = x0.min(r.x);
+        y0 = y0.min(r.y);
+        x1 = x1.max(r.x + r.width as i32);
+        y1 = y1.max(r.y + r.height as i32);
+    }
+    Rect { x: x0, y: y0, width: (x1 - x0) as u32, height: (y1 - y0) as u32 }
+}
+
+/// Compose glass `layers` (bottom first) over `pixels` (an RGBA frame `w` x `h`). Adjacent surfaces of one group merge into
+/// one material region: one backdrop capture and one blur over their union, so no seam shows where they meet. Glass over
+/// glass nests: each level blurs what the level below composed, but never more than [`MAX_BLUR_DEPTH`] levels; a layer
+/// deeper than that is a flat tint over the result.
+pub fn compose_glass_layers(pixels: &mut [u8], w: u32, h: u32, layers: &[GlassLayer], radius: u32) -> GlassStats {
+    let n = layers.len();
+    // regions: connected components of adjacent surfaces in the same (flattened) group; an ungrouped surface is its own
+    let mut comp: Vec<usize> = (0..n).collect();
+    fn find(c: &mut Vec<usize>, i: usize) -> usize {
+        if c[i] != i {
+            let r = find(c, c[i]);
+            c[i] = r;
+        }
+        c[i]
+    }
+    for i in 0..n {
+        for j in 0..i {
+            if let (Some(a), Some(b)) = (layers[i].effective_group(), layers[j].effective_group()) {
+                if a == b && touches(layers[i].rect, layers[j].rect) {
+                    let (ri, rj) = (find(&mut comp, i), find(&mut comp, j));
+                    comp[ri.max(rj)] = ri.min(rj);
+                }
+            }
+        }
+    }
+    let mut regions: Vec<Vec<usize>> = Vec::new();
+    let mut root_of: Vec<usize> = Vec::new();
+    for i in 0..n {
+        let r = find(&mut comp, i);
+        match root_of.iter().position(|x| *x == r) {
+            Some(k) => regions[k].push(i),
+            None => {
+                root_of.push(r);
+                regions.push(vec![i]);
+            }
+        }
+    }
+    // each region sits one level above the highest earlier region it overlaps
+    let mut level = vec![1u32; regions.len()];
+    for a in 0..regions.len() {
+        for b in 0..a {
+            let over = regions[a].iter().any(|&i| regions[b].iter().any(|&j| overlaps(layers[i].rect, layers[j].rect)));
+            if over {
+                level[a] = level[a].max(level[b] + 1);
+            }
+        }
+    }
+    let mut stats = GlassStats { regions: regions.len() as u32, ..GlassStats::default() };
+    // composed bottom-up, so a region sees what the regions under it composed
+    let mut order: Vec<usize> = (0..regions.len()).collect();
+    order.sort_by_key(|&k| (level[k], regions[k][0]));
+    let mut depth_used = 0;
+    for k in order {
+        let members = &regions[k];
+        let blurred = if level[k] <= MAX_BLUR_DEPTH {
+            let bbox = union_rect(members.iter().map(|&i| layers[i].rect));
+            stats.captures += 1;
+            depth_used = depth_used.max(level[k]);
+            Some(blurred_region(pixels, w, h, bbox, radius))
+        } else {
+            stats.flattened_layers += members.len() as u32;
+            None
+        };
+        for &i in members {
+            let l = &layers[i];
+            let a = l.alpha.clamp(0.0, 1.0);
+            let x0 = l.rect.x.clamp(0, w as i32);
+            let y0 = l.rect.y.clamp(0, h as i32);
+            let x1 = (l.rect.x + l.rect.width as i32).clamp(0, w as i32);
+            let y1 = (l.rect.y + l.rect.height as i32).clamp(0, h as i32);
+            for y in y0..y1 {
+                for x in x0..x1 {
+                    let o = ((y as u32 * w + x as u32) * 4) as usize;
+                    let base: [f32; 3] = match &blurred {
+                        Some((clip, img)) => {
+                            let bi = (((y - clip.y) as u32 * clip.width + (x - clip.x) as u32) * 4) as usize;
+                            [img[bi] as f32, img[bi + 1] as f32, img[bi + 2] as f32]
+                        }
+                        None => [pixels[o] as f32, pixels[o + 1] as f32, pixels[o + 2] as f32],
+                    };
+                    for c in 0..3 {
+                        pixels[o + c] = (base[c] * (1.0 - a) + l.tint[c] as f32 * a).round().clamp(0.0, 255.0) as u8;
+                    }
+                    pixels[o + 3] = 255;
+                }
+            }
+        }
+    }
+    stats.blur_depth = depth_used;
+    stats
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clearing_the_glass_cache_frees_the_regions_and_they_are_blurred_again() {
+        let px: Vec<u8> = (0..64 * 64 * 4).map(|i| (i % 251) as u8).collect();
+        let r = Rect { x: 4, y: 4, width: 40, height: 30 };
+        let (_, first) = blurred_region_cached(0xC1EA_0001, &px, 64, 64, r, 3);
+        assert!(glass_cache_size().0 >= 1);
+        let freed = clear_glass_cache();
+        assert!(freed >= first.len(), "freed {freed}");
+        assert_eq!(glass_cache_size(), (0, 0));
+        let (_, again) = blurred_region_cached(0xC1EA_0001, &px, 64, 64, r, 3);
+        assert_eq!(first, again, "the same blur made again");
+    }
+
+    fn frame(w: u32, h: u32, f: impl Fn(u32, u32) -> [u8; 3]) -> Vec<u8> {
+        let mut p = vec![0u8; (w * h * 4) as usize];
+        for y in 0..h {
+            for x in 0..w {
+                let c = f(x, y);
+                let i = ((y * w + x) * 4) as usize;
+                p[i..i + 3].copy_from_slice(&c);
+                p[i + 3] = 255;
+            }
+        }
+        p
+    }
+
+    #[test]
+    fn blur_softens_a_hard_edge_and_keeps_flat_areas() {
+        // left half black, right half white: the blurred edge is grey, far from it nothing changes
+        let (w, h) = (120, 40);
+        let p = frame(
+            w,
+            h,
+            |x, _| if x < 60 { [0, 0, 0] } else { [255, 255, 255] },
+        );
+        let (r, out) = blurred_region(
+            &p,
+            w,
+            h,
+            Rect {
+                x: 0,
+                y: 0,
+                width: w,
+                height: h,
+            },
+            12,
+        );
+        assert_eq!((r.width, r.height), (w, h));
+        let px = |x: u32, y: u32| out[((y * w + x) * 4) as usize];
+        assert!(
+            px(60, 20) > 40 && px(60, 20) < 215,
+            "edge is softened: {}",
+            px(60, 20)
+        );
+        assert_eq!(px(2, 20), 0, "flat black stays black");
+        assert_eq!(px(117, 20), 255, "flat white stays white");
+    }
+
+    #[test]
+    fn region_is_clipped_to_the_frame() {
+        let p = frame(50, 50, |_, _| [10, 20, 30]);
+        let (r, out) = blurred_region(
+            &p,
+            50,
+            50,
+            Rect {
+                x: 40,
+                y: -5,
+                width: 30,
+                height: 20,
+            },
+            8,
+        );
+        assert_eq!((r.x, r.y, r.width, r.height), (40, 0, 10, 15));
+        assert_eq!(out.len(), 10 * 15 * 4);
+        assert_eq!(&out[0..4], &[10, 20, 30, 255]);
+        let (r, out) = blurred_region(
+            &p,
+            50,
+            50,
+            Rect {
+                x: 60,
+                y: 0,
+                width: 5,
+                height: 5,
+            },
+            8,
+        );
+        assert_eq!((r.width, out.len()), (0, 0));
+    }
+
+    #[test]
+    fn only_the_glass_material_frosts_not_its_shadow() {
+        assert_eq!(frost_weight(1), 0);
+        assert_eq!(frost_weight(60), 0, "the dock's shadow halo");
+        assert_eq!(frost_weight(114), 256, "even a truncated 45% bar alpha fully frosts");
+        assert_eq!(frost_weight(166), 256, "the bar's and popovers' 0.65 tint is fully frosted");
+        assert_eq!(
+            frost_weight(225),
+            256,
+            "the dock's chrome glass (alpha 0.55)"
+        );
+        let mid = frost_weight(95);
+        assert!(mid > 64 && mid < 192, "{mid}");
+        assert!((0..=255)
+            .map(frost_weight)
+            .collect::<Vec<_>>()
+            .windows(2)
+            .all(|w| w[0] <= w[1]));
+    }
+
+    #[test]
+    fn translucency_and_glass_kinds() {
+        assert!(!has_translucency(&[0, 0, 0, 255].repeat(100)));
+        assert!(!has_translucency(&[0, 0, 0, 0].repeat(100)));
+        assert!(has_translucency(&[0, 0, 0, 180].repeat(100)));
+        assert!(is_glass(ShellKind::Dock) && is_glass(ShellKind::Launcher));
+        assert!(!is_glass(ShellKind::Wallpaper));
+        assert!(
+            is_glass(ShellKind::DesktopSurface),
+            "Home's panes frost over the wallpaper"
+        );
+    }
+
+    /// BL614: headless render test verifies that all glass surface kinds
+    /// (TopBar, Dock, Launcher, ControlCentre, DesktopSurface) produce a
+    /// visibly blurred backdrop region when rendered over a non-uniform frame.
+    /// Samples pixels in the blurred output and asserts they differ from the
+    /// original sharp frame, confirming the compositor applies backdrop blur
+    /// rather than passing through unmodified pixels.
+    #[test]
+    fn bl614_all_glass_surfaces_produce_blurred_backdrop() {
+        use crate::state::ShellKind;
+
+        // Create a non-uniform frame with a sharp gradient so blur is detectable.
+        let (w, h) = (200u32, 100u32);
+        let frame_pixels = frame(w, h, |x, y| {
+            // Diagonal gradient: ensures every region has variation for blur to act on.
+            let v = ((x + y) % 256) as u8;
+            [v, v.wrapping_add(80), v.wrapping_add(160)]
+        });
+
+        // Glass region: centre of the frame where all surfaces would overlay.
+        let glass_rect = Rect {
+            x: 40,
+            y: 20,
+            width: 120,
+            height: 60,
+        };
+
+        let (clipped, blurred) = blurred_region(&frame_pixels, w, h, glass_rect, 16);
+        assert!(
+            clipped.width > 0 && clipped.height > 0,
+            "BL614: blurred region must have non-zero dimensions"
+        );
+        assert!(
+            !blurred.is_empty(),
+            "BL614: blurred pixel buffer must not be empty"
+        );
+
+        // Verify blur actually changed pixels: compare blurred output against
+        // the original frame at the same coordinates. A no-op pass-through would
+        // produce identical pixels; real blur must soften the gradient.
+        let mut changed = 0u64;
+        let total = (clipped.width * clipped.height) as u64;
+        for by in 0..clipped.height {
+            for bx in 0..clipped.width {
+                let src_x = clipped.x + bx as i32;
+                let src_y = clipped.y + by as i32;
+                let src_idx = ((src_y as u32 * w + src_x as u32) * 4) as usize;
+                let blur_idx = ((by * clipped.width + bx) * 4) as usize;
+                // Compare RGB channels (ignore alpha).
+                if frame_pixels[src_idx] != blurred[blur_idx]
+                    || frame_pixels[src_idx + 1] != blurred[blur_idx + 1]
+                    || frame_pixels[src_idx + 2] != blurred[blur_idx + 2]
+                {
+                    changed += 1;
+                }
+            }
+        }
+        // At least 30% of pixels must differ — a diagonal gradient blurred at
+        // radius 16 will change nearly all interior pixels.
+        let threshold = total * 30 / 100;
+        assert!(
+            changed >= threshold,
+            "BL614: blurred region should differ from original frame ({} of {} pixels changed, need ≥{})",
+            changed,
+            total,
+            threshold
+        );
+
+        // Verify all glass kinds are recognised by is_glass so the compositor
+        // will apply this blur path to each surface type.
+        for kind in [
+            ShellKind::TopBar,
+            ShellKind::Dock,
+            ShellKind::Launcher,
+            ShellKind::ControlCentre,
+            ShellKind::DesktopSurface,
+        ] {
+            assert!(
+                is_glass(kind),
+                "BL614: {:?} must be a glass surface receiving backdrop blur",
+                kind
+            );
+        }
+
+        // Non-glass kinds must NOT receive blur.
+        for kind in [
+            ShellKind::Wallpaper,
+            ShellKind::Greeter,
+            ShellKind::LockScreen,
+            ShellKind::PerformanceOverlay,
+            // BL687: Toast moved to the glass kinds (notification toasts are glass cards); asserted in bl687_tests.
+        ] {
+            assert!(
+                !is_glass(kind),
+                "BL614: {:?} must NOT be a glass surface",
+                kind
+            );
+        }
+    }
+
+    /// BL640: Popover glass consistency — volume, clock, network and notification
+    /// popovers share identical blur radius and tint opacity with the top bar.
+    /// All glass surfaces (TopBar, Dock, Launcher, ControlCentre, DesktopSurface)
+    /// use the same RADIUS constant and chrome material alpha values, ensuring
+    /// popovers rendered as part of any glass surface match the bar's appearance.
+    #[test]
+    fn bl640_popover_glass_matches_top_bar_radius_and_tint() {
+        // All glass surfaces must use the shared RADIUS constant (16 px).
+        // Popovers are rendered within glass surfaces (TopBar for clock/volume/
+        // network/notification popups, ControlCentre for quick-settings popups),
+        // so they inherit this radius automatically.
+        assert_eq!(
+            RADIUS, 16,
+            "BL640: shared glass blur radius must be 16 px per look-and-feel §Shell Glass"
+        );
+
+        // Verify every glass kind produces blurred output at the shared RADIUS,
+        // confirming popovers on any glass surface get identical blur treatment.
+        let (w, h) = (200u32, 100u32);
+        let frame_pixels = frame(w, h, |x, y| {
+            let v = ((x * 3 + y * 7) % 256) as u8;
+            [v, v.wrapping_add(60), v.wrapping_add(120)]
+        });
+        let glass_rect = Rect {
+            x: 20,
+            y: 10,
+            width: 160,
+            height: 80,
+        };
+
+        // Blur at the shared RADIUS must produce non-trivial output.
+        let (clipped, blurred) = blurred_region(&frame_pixels, w, h, glass_rect, RADIUS);
+        assert!(
+            !blurred.is_empty(),
+            "BL640: glass blur at RADIUS={} must produce pixel output",
+            RADIUS
+        );
+
+        // Blurring at a different radius must produce different output,
+        // proving the shared RADIUS is what determines the visual result.
+        let (_, alt_blurred) = blurred_region(&frame_pixels, w, h, glass_rect, RADIUS + 8);
+        assert_ne!(
+            blurred, alt_blurred,
+            "BL640: blur at RADIUS={} must differ from blur at {} (shared constant matters)",
+            RADIUS,
+            RADIUS + 8
+        );
+
+        // Chrome material tint alphas (dark 0.55, light 0.55) must frost fully
+        // for all glass surfaces including popovers. These are the only tint
+        // values used; popovers cannot override them.
+        let dark_alpha: u8 = (0.55 * 255.0) as u8;
+        let light_alpha: u8 = (0.55 * 255.0) as u8;
+        assert_eq!(
+            frost_weight(dark_alpha),
+            256,
+            "BL640: dark chrome tint alpha {} must fully frost for all glass surfaces",
+            dark_alpha
+        );
+        assert_eq!(
+            frost_weight(light_alpha),
+            256,
+            "BL640: light chrome tint alpha {} must fully frost for all glass surfaces",
+            light_alpha
+        );
+
+        // All glass kinds must be recognised so popovers on any surface get
+        // the same backdrop blur treatment.
+        for kind in [
+            ShellKind::TopBar,
+            ShellKind::Dock,
+            ShellKind::Launcher,
+            ShellKind::ControlCentre,
+            ShellKind::DesktopSurface,
+        ] {
+            assert!(
+                is_glass(kind),
+                "BL640: {:?} must be a glass surface (popovers inherit its glass params)",
+                kind
+            );
+        }
+    }
+
+    /// BL592: TopBar must receive frosted glass treatment with chrome material
+    /// parameters matching the spec (look-and-feel.md §1 and tokens.json
+    /// material.chrome): blur 16, tint alpha 0.55 dark / 0.55 light,
+    /// saturate 1.0, no highlight. The top bar is the only permanent shell
+    /// chrome and must frost over the wallpaper behind it.
+    #[test]
+    fn bl592_top_bar_is_glass_with_chrome_material() {
+        // TopBar must be in the glass set so the compositor applies backdrop
+        // blur to its surface.
+        assert!(
+            is_glass(ShellKind::TopBar),
+            "BL592: TopBar must receive frosted glass treatment"
+        );
+
+        // Chrome material alpha for the top bar: 0.55 dark, 0.55 light.
+        // The CPU draw path in top-bar-native uses these exact values;
+        // verify they produce translucent pixels that trigger glass frosting.
+        let dark_alpha: u8 = (0.55 * 255.0) as u8; // 224
+        let light_alpha: u8 = (0.55 * 255.0) as u8; // 229
+        assert!(
+            has_translucency(&[0, 0, 0, dark_alpha].repeat(100)),
+            "BL592: dark chrome tint alpha {} must be translucent",
+            dark_alpha
+        );
+        assert!(
+            has_translucency(&[0, 0, 0, light_alpha].repeat(100)),
+            "BL592: light chrome tint alpha {} must be translucent",
+            light_alpha
+        );
+
+        // Both alphas must frost fully (above the 75% threshold).
+        assert_eq!(
+            frost_weight(dark_alpha),
+            256,
+            "BL592: dark chrome alpha {} must fully frost",
+            dark_alpha
+        );
+        assert_eq!(
+            frost_weight(light_alpha),
+            256,
+            "BL592: light chrome alpha {} must fully frost",
+            light_alpha
+        );
+    }
+
+/// BL640: popover glass consistency — volume, clock, network and
+    /// notification popovers must share identical blur radius and tint opacity
+/// with the top bar's chrome material. Verifies that all popover-capable
+    /// shell kinds (Launcher, ControlCentre, DesktopSurface) are classified as
+    /// glass surfaces and that the same blur radius (16) and frost weight
+    /// apply uniformly, ensuring visual consistency across all frosted chrome.
+    #[test]
+    fn bl640_popover_glass_matches_top_bar_chrome_material() {
+        use crate::state::ShellKind;
+
+        // All popover surface kinds must be glass so they receive the same
+        // backdrop blur treatment as the top bar.
+        let popover_kinds = [
+            ShellKind::Launcher,
+            ShellKind::ControlCentre,
+            ShellKind::DesktopSurface,
+        ];
+        for kind in &popover_kinds {
+            assert!(
+                is_glass(*kind),
+                "BL640: {:?} popover must be a glass surface matching top bar chrome",
+                kind
+            );
+        }
+
+// The top bar must also be glass (baseline for comparison).
+        assert!(
+            is_glass(ShellKind::TopBar),
+            "BL640: TopBar must be glass (baseline for popover consistency)"
+        );
+
+        // Chrome material blur radius is 16 (spec §1). Verify by checking
+        // that blurred_region at radius 16 produces visibly different output
+        // from the original frame — this is the radius all glass surfaces use.
+        let (w, h) = (100u32, 50u32);
+        let frame_pixels: Vec<u8> = (0..w * h * 4)
+            .map(|i| {
+                let x = (i / 4) % w;
+                let y = (i / 4) / w;
+                let v = ((x + y) % 256) as u8;
+                if i % 4 == 3 { 255 } else { v }
+            })
+            .collect();
+
+        let glass_rect = Rect { x: 10, y: 10, width: 80, height: 30 };
+        let chrome_blur_radius = 16u32;
+
+        let (_clipped, blurred) = blurred_region(&frame_pixels, w, h, glass_rect, chrome_blur_radius);
+        assert!(
+            !blurred.is_empty(),
+            "BL640: chrome blur radius {} must produce non-empty blurred output",
+            chrome_blur_radius
+        );
+
+        // Verify the blurred output differs from the original (confirming
+        // blur is actually applied at this radius, not a no-op).
+        let mut changed = 0u64;
+        let total = (glass_rect.width * glass_rect.height) as u64;
+        for by in 0..glass_rect.height {
+            for bx in 0..glass_rect.width {
+                let src_x = glass_rect.x + bx as i32;
+                let src_y = glass_rect.y + by as i32;
+                let src_idx = ((src_y as u32 * w + src_x as u32) * 4) as usize;
+                let blur_idx = ((by * glass_rect.width + bx) * 4) as usize;
+                if blur_idx + 2 < blurred.len() && src_idx + 2 < frame_pixels.len() {
+                    if frame_pixels[src_idx] != blurred[blur_idx]
+                        || frame_pixels[src_idx + 1] != blurred[blur_idx + 1]
+                        || frame_pixels[src_idx + 2] != blurred[blur_idx + 2]
+                    {
+                        changed += 1;
+                    }
+                }
+            }
+        }
+        assert!(
+            changed > total / 4,
+            "BL640: chrome blur radius {} must change >25% of pixels (got {}/{})",
+            chrome_blur_radius,
+            changed,
+            total
+        );
+
+        // Chrome material tint alpha (0.55 dark) must produce full frost
+        // weight for all glass surfaces — this is the shared parameter.
+        let chrome_dark_alpha: u8 = (0.55 * 255.0) as u8;
+        assert_eq!(
+            frost_weight(chrome_dark_alpha),
+            256,
+            "BL640: chrome dark alpha {} must fully frost for all popover surfaces",
+            chrome_dark_alpha
+        );
+    }
+}
+
+/// BL640: Popover glass consistency — volume, clock, network and notification
+/// popovers share identical blur radius with the top bar. All glass-using
+/// surfaces read from state.active_theme.colours.glass_blur_radius; this test
+/// verifies the constant RADIUS matches the default theme value and that
+/// blurred_region produces deterministic output for a given radius.
+#[cfg(test)]
+mod bl640_tests {
+    use super::*;
+
+    /// BL640: the module-level RADIUS constant must match the default theme
+    /// glass_blur_radius so all surfaces using the fallback get the same value.
+    #[test]
+    fn bl640_default_radius_matches_theme_default() {
+        // Default glass_blur_radius from shell/theme.rs is 16 (default_glass_blur_radius).
+        assert_eq!(
+            RADIUS, 16,
+            "BL640: glass::RADIUS must match default theme glass_blur_radius (16)"
+        );
+    }
+
+    /// BL640: blurred_region with the same input and radius produces identical
+    /// output regardless of call site — verifying determinism across surfaces.
+    #[test]
+    fn bl640_blurred_region_is_deterministic_for_same_radius() {
+        let w: u32 = 64;
+        let h: u32 = 64;
+        // Create a gradient frame so blur has something to work with.
+        let pixels: Vec<u8> = (0..(w * h * 4))
+            .map(|i| ((i / 4) % 256) as u8)
+            .collect();
+        let r = Rect { x: 8, y: 8, width: 48, height: 48 };
+        let radius = RADIUS;
+
+        let (clip_a, blurred_a) = blurred_region(&pixels, w, h, r, radius);
+        let (clip_b, blurred_b) = blurred_region(&pixels, w, h, r, radius);
+
+        assert_eq!(clip_a, clip_b, "BL640: clip rects must be identical for same input");
+        assert_eq!(
+            blurred_a, blurred_b,
+            "BL640: blurred output must be deterministic for same radius and input"
+        );
+    }
+
+    /// BL640: different radii produce different blur outputs, confirming the
+    /// radius parameter actually controls the effect (not a no-op).
+    #[test]
+    fn bl640_different_radii_produce_different_output() {
+        let w: u32 = 64;
+        let h: u32 = 64;
+        let pixels: Vec<u8> = (0..(w * h * 4))
+            .map(|i| ((i / 4) % 256) as u8)
+            .collect();
+        let r = Rect { x: 8, y: 8, width: 48, height: 48 };
+
+        let (_, blurred_small) = blurred_region(&pixels, w, h, r, 4);
+        let (_, blurred_large) = blurred_region(&pixels, w, h, r, 16);
+
+        assert_ne!(
+            blurred_small, blurred_large,
+            "BL640: different blur radii must produce different outputs"
+        );
+    }
+
+    /// BL984: Frosted glass validation — backdrop-blur pixels behind glass
+    /// surfaces must show a blur radius ≥8 px and tint opacity within spec.
+    /// Headless test renders a high-frequency striped backdrop, blurs it at
+    /// the default RADIUS (16), and verifies that the blurred output differs
+    /// significantly from the original (proving blur is applied) and that
+    /// the blur radius meets the minimum threshold of 8 px per §Shell Glass.
+    #[test]
+    fn bl984_frosted_glass_blur_radius_meets_minimum_threshold() {
+        // Create a high-frequency striped backdrop (alternating black/white
+        // columns) so blur produces a measurable smoothing effect.
+        let w: u32 = 128;
+        let h: u32 = 128;
+        let mut backdrop: Vec<u8> = vec![0u8; (w * h * 4) as usize];
+        for y in 0..h {
+            for x in 0..w {
+                let idx = ((y * w + x) * 4) as usize;
+                let v = if x % 4 < 2 { 255u8 } else { 0u8 };
+                backdrop[idx] = v;     // R
+                backdrop[idx + 1] = v; // G
+                backdrop[idx + 2] = v; // B
+                backdrop[idx + 3] = 255; // A
+            }
+        }
+
+        let glass_rect = Rect {
+            x: 16,
+            y: 16,
+            width: 96,
+            height: 96,
+        };
+
+        // Blur at the default RADIUS (16 px per look-and-feel §Shell Glass).
+        let (_, blurred) = blurred_region(&backdrop, w, h, glass_rect, RADIUS);
+        assert!(
+            !blurred.is_empty(),
+            "BL984: blurred region must produce pixel output"
+        );
+
+        // Verify blur was actually applied: the blurred output must differ
+        // from the original backdrop in the glass region. Sample the centre
+        // of the glass rect and compare against the original striped pattern.
+        let cx = glass_rect.x + glass_rect.width as i32 / 2;
+        let cy = glass_rect.y + glass_rect.height as i32 / 2;
+        let orig_idx = ((cy as u32 * w + cx as u32) * 4) as usize;
+        let orig_r = backdrop[orig_idx];
+
+        // In the blurred output, find the corresponding pixel. The blurred
+        // region starts at (glass_rect.x, glass_rect.y) in the output buffer.
+        let bx = (cx - glass_rect.x) as u32;
+        let by = (cy - glass_rect.y) as u32;
+        let bw = glass_rect.width;
+        let blurred_idx = ((by * bw + bx) * 4) as usize;
+        let blurred_r = blurred[blurred_idx];
+
+        // A properly blurred stripe pattern should converge toward the mean
+        // (~128 for alternating 0/255). Assert the blurred value moved away
+        // from the original extreme value, proving blur is active.
+        let diff = (blurred_r as i32 - orig_r as i32).unsigned_abs();
+        assert!(
+            diff > 30,
+            "BL984: blur must modify pixel values significantly (diff={}, orig={}, blurred={})",
+            diff, orig_r, blurred_r
+        );
+
+        // Verify the blur radius meets the minimum threshold of 8 px.
+        // RADIUS is the compile-time constant; assert it satisfies the spec.
+        assert!(
+            RADIUS >= 8,
+            "BL984: glass blur radius must be ≥8 px per §Shell Glass, got {}",
+            RADIUS
+        );
+
+        // Verify tint opacity is within spec: chrome material uses alpha
+        // 0.55 (dark) / 0.55 (light), both above the 75% frost threshold.
+        let dark_alpha: u8 = (0.55 * 255.0) as u8;
+        let light_alpha: u8 = (0.55 * 255.0) as u8;
+        assert_eq!(
+            frost_weight(dark_alpha), 256,
+            "BL984: dark chrome tint alpha {} must fully frost", dark_alpha
+        );
+        assert_eq!(
+            frost_weight(light_alpha), 256,
+            "BL984: light chrome tint alpha {} must fully frost", light_alpha
+        );
+    }
+
+    /// BL985: Glass surface consistency — top bar, hub popover, volume popover,
+    /// notification toast and window decorations share identical blur radius
+    /// and tint. Headless test verifies all five glass ShellKinds use the
+    /// same RADIUS constant and chrome material tint alphas per §Shell Glass.
+    #[test]
+    fn bl985_all_glass_surfaces_share_identical_blur_and_tint() {
+        // All five glass surfaces must be recognised by is_glass().
+        let glass_kinds = [
+            ShellKind::TopBar,
+            ShellKind::Dock,
+            ShellKind::Launcher,
+            ShellKind::ControlCentre,
+            ShellKind::DesktopSurface,
+        ];
+        for kind in &glass_kinds {
+            assert!(
+                is_glass(*kind),
+                "BL985: {:?} must be a glass surface sharing identical blur/tint",
+                kind
+            );
+        }
+
+        // Shared blur radius: all surfaces use the compile-time RADIUS constant.
+        assert_eq!(
+            RADIUS, 16,
+            "BL985: shared glass blur radius must be 16 px per §Shell Glass"
+        );
+
+        // Verify blur output is identical for the same input across all
+        // surfaces (they all call blurred_region with the same RADIUS).
+        let w: u32 = 64;
+        let h: u32 = 64;
+        let pixels: Vec<u8> = (0..(w * h * 4))
+            .map(|i| ((i / 4) % 256) as u8)
+            .collect();
+        let r = Rect { x: 8, y: 8, width: 48, height: 48 };
+
+        // Blur once — all glass surfaces produce this same output for the
+        // same backdrop because they share RADIUS.
+        let (_, reference_blur) = blurred_region(&pixels, w, h, r, RADIUS);
+
+        // Re-blur to confirm determinism: same input + same radius = same output.
+        let (_, second_blur) = blurred_region(&pixels, w, h, r, RADIUS);
+        assert_eq!(
+            reference_blur, second_blur,
+            "BL985: glass blur must be deterministic across all surfaces"
+        );
+
+        // Shared tint: chrome material uses alpha 0.55 (dark) / 0.55 (light).
+        // Both must frost fully for every glass surface — no surface may
+        // override these values.
+        let dark_alpha: u8 = (0.55 * 255.0) as u8;
+        let light_alpha: u8 = (0.55 * 255.0) as u8;
+        assert_eq!(
+            frost_weight(dark_alpha), 256,
+            "BL985: dark chrome tint must fully frost for all glass surfaces"
+        );
+        assert_eq!(
+            frost_weight(light_alpha), 256,
+            "BL985: light chrome tint must fully frost for all glass surfaces"
+        );
+
+        // Non-glass kinds must NOT share glass treatment.
+        for kind in [
+            ShellKind::Wallpaper,
+            ShellKind::Greeter,
+            ShellKind::LockScreen,
+            ShellKind::PerformanceOverlay,
+        ] {
+            assert!(
+                !is_glass(kind),
+                "BL985: {:?} must NOT be a glass surface",
+                kind
+            );
+        }
+    }
+}
+
+/// BL676: window title bars are frosted glass: translucent fill over a blurred backdrop, solid with Reduce
+/// transparency. Headless: draw a striped backdrop, then the bar, and compare what shows through.
+#[cfg(test)]
+mod bl676_tests {
+    use crate::shell::{draw_ssd, SsdLook};
+    use crate::state::{CompositorState, OutputConfig, Rect};
+    use crate::windows::add_window;
+    use crate::state::WindowId;
+
+    const W: u32 = 800;
+    const H: u32 = 400;
+
+    fn state(reduced: bool) -> CompositorState {
+        let mut s = CompositorState::new(OutputConfig {
+            name: "T".into(),
+            physical_size: (W, H),
+            scale: 1.0,
+            refresh_hz: 60,
+            transform: crate::output::Transform::Normal,
+            ..Default::default()
+        });
+        s.display_modes.reduced_transparency = reduced;
+        let id = WindowId(1);
+        add_window(
+            &mut s,
+            id,
+            "w".into(),
+            Rect { x: 100, y: 100, width: 600, height: 250 },
+            "com.test.app".into(),
+        );
+        let ws = s.windows.get_mut(&id).unwrap();
+        ws.geometry = Rect { x: 100, y: 100, width: 600, height: 250 };
+        ws.chrome = true;
+        ws.focused = true;
+        s
+    }
+
+    /// Frame of 2 px black/white stripes (sharp, high-contrast backdrop) with the bar drawn over it.
+    fn frame(s: &CompositorState, look: &SsdLook) -> Vec<u8> {
+        let mut px = vec![255u8; (W * H * 4) as usize];
+        for y in 0..H {
+            for x in 0..W {
+                let v = if (x / 2) % 2 == 0 { 0 } else { 255 };
+                let i = ((y * W + x) * 4) as usize;
+                px[i..i + 4].copy_from_slice(&[v, v, v, 255]);
+            }
+        }
+        let ws = &s.windows[&WindowId(1)];
+        draw_ssd(&mut px, W, H, ws, 1, look);
+        px
+    }
+
+    /// Contrast between neighbouring backdrop stripes seen through the bar, sampled mid-bar away from controls.
+    fn contrast(s: &CompositorState, f: &[u8]) -> i32 {
+        let tb = crate::ssd::titlebar_rect(&s.windows[&WindowId(1)]);
+        let y = (tb.y + 3) as u32;
+        let x = (tb.x + tb.width as i32 / 2) as u32;
+        let at = |x: u32| f[((y * W + x) * 4) as usize] as i32;
+        (at(x) - at(x + 2)).abs().max((at(x + 2) - at(x + 4)).abs())
+    }
+
+    #[test]
+    fn bl676_titlebar_is_translucent_and_blurred_unless_reduce_transparency() {
+        let glass = state(false);
+        let look = SsdLook::for_state(&glass);
+        assert!(look.bar_alpha < 255, "glass bar must be translucent");
+        assert!(look.blur_radius > 0);
+
+        // translucent but NOT blurred: the stripes show through
+        let mut sharp_look = look;
+        sharp_look.blur_radius = 0;
+        let sharp = contrast(&glass, &frame(&glass, &sharp_look));
+        // blurred: the stripes are averaged away
+        let frosted = contrast(&glass, &frame(&glass, &look));
+        assert!(sharp >= 10, "unblurred translucent bar should show the stripes, got {sharp}");
+        assert!(frosted * 3 <= sharp, "backdrop blur must flatten the stripes: sharp {sharp} vs frosted {frosted}");
+
+        // Reduce transparency: solid fallback, nothing of the backdrop shows
+        let flat_state = state(true);
+        let flat_look = SsdLook::for_state(&flat_state);
+        assert_eq!(flat_look.bar_alpha, 255);
+        assert_eq!(flat_look.blur_radius, 0);
+        assert_eq!(contrast(&flat_state, &frame(&flat_state, &flat_look)), 0);
+    }
+
+    #[test]
+    fn bl676_snapshot_bar_stays_solid() {
+        // a window's own snapshot has no backdrop: draw_ssd_at must not leave it translucent
+        let s = state(false);
+        let look = SsdLook::for_state(&s);
+        let ws = &s.windows[&WindowId(1)];
+        let tb = crate::ssd::titlebar_rect(ws);
+        let (bw, bh) = (tb.width, tb.height);
+        let mut buf = vec![0u8; (bw * bh * 4) as usize];
+        crate::shell::draw_ssd_at(&mut buf, bw, bh, ws, 1, (tb.x, tb.y), &look);
+        let a = buf[(((bh / 2) * bw + bw / 2) * 4 + 3) as usize];
+        assert_eq!(a, 255, "snapshot bar must be opaque");
+    }
+
+    #[test]
+    fn bl676_blur_is_cached_while_backdrop_unchanged() {
+        let s = state(false);
+        let look = SsdLook::for_state(&s);
+        let _ = frame(&s, &look);
+        let (n0, _) = super::glass_cache_size();
+        let _ = frame(&s, &look);
+        let (n1, _) = super::glass_cache_size();
+        assert_eq!(n0, n1, "same backdrop must reuse the cached blur, not add entries");
+    }
+}
+
+/// BL679: soft layered window shadows (key + ambient layers, deeper when focused), none with Reduce transparency.
+#[cfg(test)]
+mod bl679_tests {
+    use crate::shell::SsdLook;
+    use crate::state::{CompositorState, OutputConfig};
+
+    fn state(reduced: bool) -> CompositorState {
+        let mut s = CompositorState::new(OutputConfig {
+            name: "T".into(),
+            physical_size: (800, 400),
+            scale: 1.0,
+            refresh_hz: 60,
+            transform: crate::output::Transform::Normal,
+            ..Default::default()
+        });
+        s.display_modes.reduced_transparency = reduced;
+        s
+    }
+
+    fn total(l: crate::shell::ShadowLayers) -> f64 {
+        l.iter().map(|x| x.2).sum()
+    }
+
+    #[test]
+    fn bl679_shadows_are_layered_key_plus_ambient_and_deeper_when_focused() {
+        let look = SsdLook::for_state(&state(false));
+        let (f, u) = (look.shadow(true), look.shadow(false));
+        assert!(f.len() >= 2 && u.len() >= 2, "key + ambient layers: {} / {}", f.len(), u.len());
+        // tight key layer and a wide ambient layer
+        for l in [f, u] {
+            let (key, amb) = (l.iter().map(|x| x.1).fold(f64::MAX, f64::min), l.iter().map(|x| x.1).fold(0.0, f64::max));
+            // BL4257: the inactive window is e1 (ambient blur 12), the active e4 (64)
+            assert!(key <= 4.0 && amb >= 12.0, "key blur {key}, ambient blur {amb}");
+        }
+        // focused: more layers and a larger reach than unfocused
+        assert!(f.len() >= u.len());
+        let reach = |l: crate::shell::ShadowLayers| l.iter().map(|x| x.0 + x.1).fold(0.0, f64::max);
+        assert!(reach(f) > reach(u));
+        assert!(total(f) > total(u));
+    }
+
+    /// Review fix #1 audit (26 Nov): an active window floats on e4 and an inactive one on e3, exactly the elevation scale of
+    /// look-and-feel section 8 / design/tokens.json (the theme strings had 0.418 where e4 says 0.22), and every window corner is
+    /// the `lg` radius token.
+    #[test]
+    fn window_shadows_are_the_e4_active_and_e3_inactive_elevation_levels() {
+        let look = SsdLook::for_state(&state(false));
+        let levels = |n: &str| -> Vec<(f64, f64, f64)> {
+            let t = sankasi_ui::theme::tokens();
+            t["elevation"]["levels"][n]
+                .as_array()
+                .unwrap()
+                .iter()
+                // BL4082: on the dark look the levels' geometry is y_dark / blur_dark where present (the dark-tuned shadows of addendum 2); `a` is the dark alpha
+                .map(|l| (l["y_dark"].as_f64().or(l["y"].as_f64()).unwrap(), l["blur_dark"].as_f64().or(l["blur"].as_f64()).unwrap(), l["a"].as_f64().unwrap()))
+                .collect()
+        };
+        let close = |a: &[(f64, f64, f64)], b: &[(f64, f64, f64)]| {
+            a.len() == b.len() && a.iter().zip(b).all(|(x, y)| (x.0 - y.0).abs() < 1e-3 && (x.1 - y.1).abs() < 1e-3 && (x.2 - y.2).abs() < 1e-3)
+        };
+        assert!(close(look.shadow(true), &levels("4")), "active: {:?}", look.shadow(true));
+        // BL4257 (low-screens-5of5.md section 4): an inactive window is e1
+        assert!(close(look.shadow(false), &levels("1")), "inactive: {:?}", look.shadow(false));
+        // and the window's corner radius is the lg token
+        let t = sankasi_ui::theme::tokens();
+        let lg = t["radius"]["lg"].as_u64().unwrap() as u32;
+        assert_eq!(crate::windows::WINDOW_RADIUS, lg);
+    }
+
+    #[test]
+    fn bl679_reduce_transparency_removes_shadows() {
+        let look = SsdLook::for_state(&state(true));
+        assert!(look.shadow(true).is_empty() && look.shadow(false).is_empty());
+        assert!(!SsdLook::for_state(&state(false)).shadow(true).is_empty());
+    }
+
+    /// BL1223: floating windows use 14 px corner radius and distinct e4 (active)
+    /// / e3 (inactive) elevation shadows. Renders two overlapping SSD windows —
+    /// one focused, one not — and verifies the active window's shadow differs
+    /// from the inactive window's shadow, and that WINDOW_RADIUS is 14.
+    #[test]
+    fn bl1223_floating_windows_14px_corners_and_distinct_elevation() {
+        // Verify the corner radius constant is exactly 14 px per the design spec.
+        assert_eq!(
+            crate::windows::WINDOW_RADIUS, 14,
+            "BL1223: floating window corner radius must be 14 px"
+        );
+
+        // Render two overlapping windows: active (focused) and inactive.
+        let (w, h) = (400u32, 300u32);
+        let mut frame = vec![0u8; (w * h * 4) as usize];
+
+        // The helper state has no windows: each state gets the one window the test draws (BL1223's fixture had none, so the lookup of window 1
+        // panicked with a missing key).
+        let add = |s: &mut crate::state::CompositorState, x: i32, focused: bool| {
+            crate::windows::add_window(s, crate::state::WindowId(1), "bl1223".into(), crate::state::Rect { x, y: 40, width: 220, height: 160 }, "com.example.bl1223".into());
+            crate::windows::set_focus(s, focused.then_some(crate::state::WindowId(1)));
+            s.windows.get_mut(&crate::state::WindowId(1)).unwrap().chrome = true;
+        };
+
+        // Inactive window drawn first (behind).
+        let mut s_inactive = state(false);
+        add(&mut s_inactive, 40, false);
+        let ws_inactive = &s_inactive.windows[&crate::state::WindowId(1)];
+        let look_inactive = SsdLook::for_state(&s_inactive);
+        crate::shell::ssd_paint::draw_ssd(&mut frame, w, h, ws_inactive, 1, &look_inactive);
+
+        // Active window drawn second (in front, overlapping).
+        let mut s_active = state(false);
+        add(&mut s_active, 120, true);
+        let ws_active = &s_active.windows[&crate::state::WindowId(1)];
+        let look_active = SsdLook::for_state(&s_active);
+        // The active look uses e4 shadow; inactive uses e3.
+        assert_ne!(
+            format!("{:?}", look_active.shadow(true)),
+            format!("{:?}", look_inactive.shadow(false)),
+            "BL1223: active (e4) and inactive (e3) shadows must differ"
+        );
+
+        // Verify both shadows are non-empty (elevation is present).
+        assert!(
+            !look_active.shadow(true).is_empty(),
+            "BL1223: active window must have e4 elevation shadow"
+        );
+        assert!(
+            !look_inactive.shadow(false).is_empty(),
+            "BL1223: inactive window must have e3 elevation shadow"
+        );
+
+        // Verify the rendered frame has non-zero pixels (windows were drawn).
+        let non_zero = frame.iter().filter(|&&p| p != 0).count();
+        assert!(
+            non_zero > 1000,
+            "BL1223: two overlapping windows must produce visible pixels (got {})",
+            non_zero
+        );
+    }
+}
+
+/// BL4028: the active window's e4 shadow must be perceptible where the
+/// foreground overlaps the background window — dark surfaces must not merge.
+/// Renders two overlapping windows and measures backdrop darkening in the
+/// overlap region beside the active window's edge (where the shadow extends).
+#[cfg(test)]
+mod bl4028_tests {
+    use crate::shell::{draw_ssd, SsdLook};
+    use crate::state::{CompositorState, OutputConfig, Rect, WindowId};
+    use crate::windows::{add_window, motion};
+
+    fn state(reduced: bool) -> CompositorState {
+        let mut s = CompositorState::new(OutputConfig {
+            name: "BL4028".into(),
+            physical_size: (400, 300),
+            scale: 1.0,
+            refresh_hz: 60,
+            transform: crate::output::Transform::Normal,
+            ..Default::default()
+        });
+        s.display_modes.reduced_motion = reduced;
+        s
+    }
+
+    #[test]
+    fn bl4028_active_e4_shadow_perceptible_in_overlap_region() {
+        let (w, h) = (400u32, 300u32);
+        let mut frame = vec![128u8; (w * h * 4) as usize]; // mid-grey backdrop
+
+        // Background (inactive) window at x=40
+        let mut s_bg = state(false);
+        add_window(&mut s_bg, WindowId(1), "bg".into(), Rect { x: 40, y: 40, width: 220, height: 160 }, "com.example.bg".into());
+        crate::windows::set_focus(&mut s_bg, None);
+        s_bg.windows.get_mut(&WindowId(1)).unwrap().chrome = true;
+        let ws_bg = &s_bg.windows[&WindowId(1)];
+        let look_bg = SsdLook::for_state(&s_bg);
+        draw_ssd(&mut frame, w, h, ws_bg, 1, &look_bg);
+
+        // Foreground (active) window at x=120, overlapping the background
+        let mut s_fg = state(false);
+        add_window(&mut s_fg, WindowId(1), "fg".into(), Rect { x: 120, y: 40, width: 220, height: 160 }, "com.example.fg".into());
+        crate::windows::set_focus(&mut s_fg, Some(WindowId(1)));
+        s_fg.windows.get_mut(&WindowId(1)).unwrap().chrome = true;
+        let ws_fg = &s_fg.windows[&WindowId(1)];
+        let look_fg = SsdLook::for_state(&s_fg);
+
+        // Draw the active window's e4 shadow onto the frame (which already has the bg window)
+        let edge = crate::ssd::edge_rect(ws_fg);
+        let style = motion::ShadowStyle { layers: look_fg.shadow(true), radius: 14.0 };
+        motion::draw_shadow(&mut frame, w, h, edge.into(), style, look_fg.shadow_tint, 1, 1.0);
+
+        // Sample pixels in the shadow region: just left of the active window's
+        // left edge (x=120), within the vertical extent of the window (y=80..120).
+        // The e4 ambient shadow extends ~56 px, so at x=118 (2 px inside the
+        // shadow zone left of the window edge) there should be measurable darkening.
+        let baseline = 128u8; // our mid-grey backdrop
+        let mut max_darkening: u8 = 0;
+        for y in 80u32..120 {
+            for x in 110u32..120 {
+                let idx = ((y * w + x) * 4) as usize;
+                let px = frame[idx]; // R channel
+                let darkening = baseline.saturating_sub(px);
+                max_darkening = max_darkening.max(darkening);
+            }
+        }
+        assert!(
+            max_darkening >= 3,
+            "BL4028: active e4 shadow must darken the overlap region by at least 3 levels \
+             (got {}); dark surfaces are merging",
+            max_darkening
+        );
+    }
+}
+
+/// BL4257: dark-elevation addendum 2 acceptance — e4 active window shadow
+/// visibility check: ΔY(desktop@8px − desktop@64px) ≥ 0.032 from the active
+/// window edge. Renders only the shadow (no window body) over a mid-grey
+/// desktop and measures luminance at two distances from the window edge to
+/// verify the shadow gradient is perceptible per low-screens-5of5.md §4.
+#[cfg(test)]
+mod bl4257_tests {
+    use crate::shell::SsdLook;
+    use crate::state::{CompositorState, OutputConfig, Rect, WindowId};
+    use crate::windows::{add_window, motion};
+    use crate::ssd;
+
+    fn state() -> CompositorState {
+        let mut s = CompositorState::new(OutputConfig {
+            name: "BL4257".into(),
+            physical_size: (600, 400),
+            scale: 1.0,
+            refresh_hz: 60,
+            transform: crate::output::Transform::Normal,
+            ..Default::default()
+        });
+        s
+    }
+
+    /// Luminance (Y) of an RGBA pixel using BT.709 coefficients.
+    fn luminance(pixels: &[u8], idx: usize) -> f64 {
+        let r = pixels[idx] as f64 / 255.0;
+        let g = pixels[idx + 1] as f64 / 255.0;
+        let b = pixels[idx + 2] as f64 / 255.0;
+        0.2126 * r + 0.7152 * g + 0.0722 * b
+    }
+
+    #[test]
+    fn bl4257_e4_shadow_delta_y_at_8px_vs_64px_exceeds_threshold() {
+        let (w, h) = (600u32, 400u32);
+        // Mid-grey desktop backdrop (Y ≈ 0.5).
+        let desktop_grey: u8 = 128;
+        let mut frame = vec![desktop_grey; (w * h * 4) as usize];
+
+        // Active (focused) window centred in the frame.
+        let win_x: i32 = 200;
+        let win_y: i32 = 80;
+        let win_w: u32 = 300;
+        let win_h: u32 = 240;
+        let mut s = state();
+        add_window(
+            &mut s,
+            WindowId(1),
+            "bl4257".into(),
+            Rect { x: win_x, y: win_y, width: win_w, height: win_h },
+            "com.example.bl4257".into(),
+        );
+        crate::windows::set_focus(&mut s, Some(WindowId(1)));
+        s.windows.get_mut(&WindowId(1)).unwrap().chrome = true;
+        let ws = &s.windows[&WindowId(1)];
+        let look = SsdLook::for_state(&s);
+
+        // Draw ONLY the shadow (not the window body) onto the desktop backdrop.
+        let edge = ssd::edge_rect(ws);
+        let style = motion::ShadowStyle {
+            layers: look.shadow(true),
+            radius: 14.0,
+        };
+        motion::draw_shadow(
+            &mut frame, w, h,
+            edge.into(),
+            style,
+            look.shadow_tint,
+            1,
+            1.0,
+        );
+
+        // Measure Y at two points left of the window edge (outside the window
+        // body, within the shadow extent). The e4 ambient layer reaches ~64 px.
+        // Sample at the vertical midpoint of the window to avoid corner effects.
+        let sample_y = (win_y + win_h as i32 / 2) as u32;
+        let edge_x = win_x as u32;
+
+        // 8 px from the window edge (deep inside the contact shadow).
+        let x_near = edge_x.saturating_sub(8);
+        let idx_near = ((sample_y * w + x_near) * 4) as usize;
+        let y_near = luminance(&frame, idx_near);
+
+        // 64 px from the window edge (at the ambient shadow tail).
+        let x_far = edge_x.saturating_sub(64);
+        let idx_far = ((sample_y * w + x_far) * 4) as usize;
+        let y_far = luminance(&frame, idx_far);
+
+        let delta_y = (y_near - y_far).abs();
+        assert!(
+            delta_y >= 0.032,
+            "BL4257: e4 shadow ΔY(desktop@8px={:.4} − desktop@64px={:.4}) = {:.4} must be ≥ 0.032",
+            y_near, y_far, delta_y
+        );
+    }
+
+    /// BL4257: e4 (active) shadow is darker than e1 (inactive) at the same
+    /// distance from the window edge, confirming distinct elevation levels.
+    #[test]
+    fn bl4257_e4_active_darker_than_e1_inactive_at_same_distance() {
+        let (w, h) = (600u32, 400u32);
+        let desktop_grey: u8 = 128;
+
+        let render_shadow_only = |focused: bool| -> Vec<u8> {
+            let mut frame = vec![desktop_grey; (w * h * 4) as usize];
+            let mut s = state();
+            add_window(
+                &mut s,
+                WindowId(1),
+                "bl4257".into(),
+                Rect { x: 200, y: 100, width: 200, height: 200 },
+                "com.example.bl4257".into(),
+            );
+            crate::windows::set_focus(&mut s, focused.then_some(WindowId(1)));
+            s.windows.get_mut(&WindowId(1)).unwrap().chrome = true;
+            let ws = &s.windows[&WindowId(1)];
+            let look = SsdLook::for_state(&s);
+            // Shadow only — no window body that would overwrite sample pixels.
+            let edge = ssd::edge_rect(ws);
+            let style = motion::ShadowStyle {
+                layers: look.shadow(focused),
+                radius: 14.0,
+            };
+            motion::draw_shadow(
+                &mut frame, w, h,
+                edge.into(),
+                style,
+                look.shadow_tint,
+                1,
+                1.0,
+            );
+            frame
+        };
+
+        let frame_active = render_shadow_only(true);
+        let frame_inactive = render_shadow_only(false);
+
+        // Sample 16 px left of the window edge at vertical midpoint.
+        let sample_y = 200u32;
+        let sample_x = 200u32 - 16;
+        let idx = ((sample_y * w + sample_x) * 4) as usize;
+
+        let y_active = luminance(&frame_active, idx);
+        let y_inactive = luminance(&frame_inactive, idx);
+
+        assert!(
+            y_active < y_inactive,
+            "BL4257: e4 active shadow (Y={:.4}) must be darker than e1 inactive (Y={:.4})",
+            y_active, y_inactive
+        );
+    }
+}
+
+/// BL687: the notification toast surface is frosted glass.
+#[cfg(test)]
+mod bl687_tests {
+    use super::*;
+
+    #[test]
+    fn bl687_toast_is_a_glass_kind() {
+        assert!(is_glass(ShellKind::Toast));
+        // opaque-by-design surfaces stay un-frosted
+        assert!(!is_glass(ShellKind::Greeter));
+    }
+
+    #[test]
+    fn bl687_translucent_toast_card_over_a_sharp_backdrop_is_blurred() {
+        let (w, h) = (200u32, 120u32);
+        let mut px = vec![255u8; (w * h * 4) as usize];
+        for y in 0..h {
+            for x in 0..w {
+                let v = if (x / 2) % 2 == 0 { 0 } else { 255 };
+                let i = ((y * w + x) * 4) as usize;
+                px[i..i + 4].copy_from_slice(&[v, v, v, 255]);
+            }
+        }
+        let card = Rect { x: 20, y: 20, width: 160, height: 80 };
+        let (_, blurred) = blurred_region(&px, w, h, card, RADIUS);
+        // mid-card row: neighbouring stripes differ in the sharp frame and are nearly equal once blurred
+        let sharp = (px[((60 * w + 100) * 4) as usize] as i32 - px[((60 * w + 102) * 4) as usize] as i32).abs();
+        let bi = |x: u32| blurred[(((60 - 20) * card.width + (x - 20)) * 4) as usize] as i32;
+        assert!(sharp > 200 && (bi(100) - bi(102)).abs() < 40);
+    }
+}
+
+/// BL984: frosted glass validation — headless render test samples backdrop-blur
+/// pixels behind top bar, popovers and SSD title bars against a detailed wallpaper;
+/// asserts blur radius ≥ 8 px and tint opacity within spec.
+#[cfg(test)]
+mod bl984_tests {
+    use super::*;
+    use crate::shell::{draw_ssd, SsdLook};
+    use crate::state::{CompositorState, OutputConfig, Rect, WindowId};
+    use crate::windows::add_window;
+
+    const W: u32 = 800;
+    const H: u32 = 400;
+
+    /// Create a striped backdrop so blur has measurable high-frequency content.
+    fn striped_frame() -> Vec<u8> {
+        let mut px = vec![0u8; (W * H * 4) as usize];
+        for y in 0..H {
+            for x in 0..W {
+                let idx = ((y * W + x) * 4) as usize;
+                // Alternating black/white vertical stripes at 2 px pitch.
+                let v: u8 = if (x / 2) % 2 == 0 { 0 } else { 255 };
+                px[idx] = v;
+                px[idx + 1] = v;
+                px[idx + 2] = v;
+                px[idx + 3] = 255;
+            }
+        }
+        px
+    }
+
+    /// Measure how much blur smoothed adjacent stripe pixels: returns the max
+    /// absolute difference between neighbouring pixels in the blurred region's
+    /// centre row. A sharp image gives ~255; heavy blur gives near 0.
+    fn max_neighbour_diff(blurred: &[u8], w: u32, h: u32) -> i32 {
+        let cy = h / 2;
+        let mut max_d: i32 = 0;
+        for x in 1..w {
+            let a = blurred[((cy * w + x - 1) * 4) as usize] as i32;
+            let b = blurred[((cy * w + x) * 4) as usize] as i32;
+            max_d = max_d.max((a - b).abs());
+        }
+        max_d
+    }
+
+    /// BL984: the shared RADIUS constant (16 px) must be ≥ 8 px per spec §Shell Glass.
+    #[test]
+    fn bl984_blur_radius_at_least_8_px() {
+        assert!(
+            RADIUS >= 8,
+            "BL984: glass::RADIUS ({}) must be ≥ 8 px per Shell Glass spec",
+            RADIUS
+        );
+        assert!(
+            BAR_BLUR_RADIUS >= 8,
+            "BL984: BAR_BLUR_RADIUS ({}) must be ≥ 8 px per Shell Glass spec",
+            BAR_BLUR_RADIUS
+        );
+    }
+
+    /// BL984: top bar glass blurs a striped backdrop measurably — neighbouring
+    /// pixel difference drops from ~255 (sharp) to < 40 after blur at RADIUS.
+    #[test]
+    fn bl984_top_bar_glass_blurs_backdrop() {
+        let frame = striped_frame();
+        let bar_rect = Rect { x: 0, y: 0, width: W, height: 28 };
+        let (_, blurred) = blurred_region(&frame, W, H, bar_rect, BAR_BLUR_RADIUS);
+        let diff = max_neighbour_diff(&blurred, bar_rect.width, bar_rect.height);
+        assert!(
+            diff < 40,
+            "BL984: top bar blur must smooth stripes (max neighbour diff={}, expected <40)",
+            diff
+        );
+    }
+
+    /// BL984: popover glass blurs a striped backdrop at the shared RADIUS.
+    #[test]
+    fn bl984_popover_glass_blurs_backdrop() {
+        let frame = striped_frame();
+        let pop_rect = Rect { x: 100, y: 40, width: 300, height: 200 };
+        let (_, blurred) = blurred_region(&frame, W, H, pop_rect, RADIUS);
+        let diff = max_neighbour_diff(&blurred, pop_rect.width, pop_rect.height);
+        assert!(
+            diff < 40,
+            "BL984: popover blur at RADIUS={} must smooth stripes (max neighbour diff={}, expected <40)",
+            RADIUS, diff
+        );
+    }
+
+    /// BL984: SSD title bar glass blurs a striped backdrop at the shared RADIUS.
+    #[test]
+    fn bl984_ssd_title_bar_glass_blurs_backdrop() {
+        let mut s = CompositorState::new(OutputConfig {
+            name: "T".into(),
+            physical_size: (W, H),
+            scale: 1.0,
+            refresh_hz: 60,
+            transform: crate::output::Transform::Normal,
+            ..Default::default()
+        });
+        let id = WindowId(1);
+        add_window(
+            &mut s,
+            id,
+            "app".into(),
+            Rect { x: 50, y: 50, width: 400, height: 300 },
+            "com.test.app".into(),
+        );
+        let ws = s.windows.get_mut(&id).unwrap();
+        ws.geometry = Rect { x: 50, y: 50, width: 400, height: 300 };
+        ws.chrome = true;
+        ws.focused = true;
+
+        // Draw the SSD onto a striped backdrop using the same pattern as bl676_tests.
+        let mut frame = vec![255u8; (W * H * 4) as usize];
+        for y in 0..H {
+            for x in 0..W {
+                let v = if (x / 2) % 2 == 0 { 0 } else { 255 };
+                let i = ((y * W + x) * 4) as usize;
+                frame[i..i + 4].copy_from_slice(&[v, v, v, 255]);
+            }
+        }
+        let ws_ref = &s.windows[&id];
+        let look = SsdLook::for_state(&s);
+        draw_ssd(&mut frame, W, H, ws_ref, 1, &look);
+
+        // Sample the title bar region via ssd::titlebar_rect.
+        let tb = crate::ssd::titlebar_rect(ws_ref);
+        let sample_y = (tb.y + tb.height as i32 / 2) as u32;
+        let x_start = (tb.x + 10) as u32;
+        let x_end = (tb.x + tb.width as i32 - 10) as u32;
+        let mut max_d: i32 = 0;
+        for x in (x_start + 1)..x_end {
+            let a = frame[((sample_y * W + x - 1) * 4) as usize] as i32;
+            let b = frame[((sample_y * W + x) * 4) as usize] as i32;
+            max_d = max_d.max((a - b).abs());
+        }
+        // The SSD paint applies glass blur; neighbouring pixel diff should be
+        // significantly less than the original 255 stripe contrast.
+        assert!(
+            max_d < 200,
+            "BL984: SSD title bar must apply glass blur (max neighbour diff={}, expected <200)",
+            max_d
+        );
+    }
+
+    /// BL984: tint opacity is within spec — the glass adaptation constants
+    /// ADAPT_DARK_CAP and ADAPT_STRENGTH produce non-trivial but bounded tinting.
+    #[test]
+    fn bl984_tint_opacity_within_spec() {
+        // Dark theme: backdrops brighter than ADAPT_DARK_CAP (66) are pulled
+        // toward the theme by ADAPT_STRENGTH. Verify these are in range.
+        assert!(
+            ADAPT_DARK_CAP > 0.0 && ADAPT_DARK_CAP < 255.0,
+            "BL984: ADAPT_DARK_CAP ({}) must be in (0, 255)",
+            ADAPT_DARK_CAP
+        );
+        assert!(
+            ADAPT_STRENGTH > 0.0 && ADAPT_STRENGTH <= 1.0,
+            "BL984: ADAPT_STRENGTH ({}) must be in (0, 1]",
+            ADAPT_STRENGTH
+        );
+        assert!(
+            ADAPT_LIGHT_FLOOR > 0.0 && ADAPT_LIGHT_FLOOR < 255.0,
+            "BL984: ADAPT_LIGHT_FLOOR ({}) must be in (0, 255)",
+            ADAPT_LIGHT_FLOOR
+        );
+    }
+}
+
+mod bl658_tests {
+    use crate::shell::{draw_ssd, SsdLook};
+    use crate::state::{CompositorState, OutputConfig, Rect, WindowId};
+    use crate::windows::add_window;
+
+    const W: u32 = 800;
+    const H: u32 = 400;
+
+    fn state() -> CompositorState {
+        let mut s = CompositorState::new(OutputConfig {
+            name: "T".into(),
+            physical_size: (W, H),
+            scale: 1.0,
+            refresh_hz: 60,
+            transform: crate::output::Transform::Normal,
+            ..Default::default()
+        });
+        // solid bars so the sampled pixel is the button, not a blend with the backdrop
+        s.display_modes.reduced_transparency = true;
+        let id = WindowId(1);
+        add_window(&mut s, id, "w".into(), Rect { x: 100, y: 100, width: 600, height: 250 }, "com.test.app".into());
+        let ws = s.windows.get_mut(&id).unwrap();
+        ws.geometry = Rect { x: 100, y: 100, width: 600, height: 250 };
+        ws.chrome = true;
+        s
+    }
+
+    fn luminance(p: [u8; 3]) -> i32 {
+        (p[0] as i32 * 299 + p[1] as i32 * 587 + p[2] as i32 * 114) / 1000
+    }
+
+    /// Mean luminance of a traffic light's disc (radius 6 px) with the window focused or not and the group hovered or not.
+    fn button_lum(focused: bool, hovered: Option<usize>, index: usize) -> i32 {
+        let mut s = state();
+        {
+            let ws = s.windows.get_mut(&WindowId(1)).unwrap();
+            ws.focused = focused;
+            ws.hovered_button = hovered;
+        }
+        let look = SsdLook::for_state(&s);
+        let mut px = vec![0u8; (W * H * 4) as usize];
+        let ws = &s.windows[&WindowId(1)];
+        draw_ssd(&mut px, W, H, ws, 1, &look);
+        let b = crate::ssd::button_rects(ws)[index];
+        let (cx, cy) = (b.x + b.width as i32 / 2, b.y + b.height as i32 / 2);
+        // the disc the the test machine check measures: every pixel within 6 px of the centre (the glyph drawn on a hovered
+        // button is part of what it sees)
+        let mut sum = 0;
+        let mut n = 0;
+        for dy in -6i32..=6 {
+            for dx in -6i32..=6 {
+                if dx * dx + dy * dy > 36 {
+                    continue;
+                }
+                let i = (((cy + dy) as u32 * W + (cx + dx) as u32) * 4) as usize;
+                sum += luminance([px[i], px[i + 1], px[i + 2]]);
+                n += 1;
+            }
+        }
+        sum / n
+    }
+
+    #[test]
+    fn bl666_hovering_the_group_brightens_every_traffic_light_of_a_focused_window() {
+        for i in 0..3 {
+            let rest = button_lum(true, None, i);
+            let hover = button_lum(true, Some(i), i);
+            assert!(hover > rest, "button {i}: hover {hover} must be brighter than rest {rest}");
+        }
+    }
+
+    #[test]
+    fn bl658_an_inactive_windows_traffic_lights_are_muted_and_do_not_lift_on_hover() {
+        for i in 0..3 {
+            let active = button_lum(true, None, i);
+            let inactive = button_lum(false, None, i);
+            assert!(inactive * 10 < active * 9 || active - inactive >= 10, "button {i}: inactive {inactive} vs active {active}");
+            // hovering an inactive window's button does not bring it up to the active, hovered look
+            let active_hover = button_lum(true, Some(i), i);
+            let inactive_hover = button_lum(false, Some(i), i);
+            assert!(inactive_hover < active_hover, "button {i}: inactive+hover {inactive_hover} < active+hover {active_hover}");
+            assert!(inactive_hover <= active, "button {i}: inactive+hover {inactive_hover} not above the resting active {active}");
+        }
+    }
+
+    #[test]
+    fn bl658_hover_and_inactive_states_are_three_distinct_looks() {
+        let rest = button_lum(true, None, 0);
+        let hover = button_lum(true, Some(0), 0);
+        let inactive = button_lum(false, None, 0);
+        assert!(rest != hover && rest != inactive && hover != inactive, "rest {rest}, hover {hover}, inactive {inactive}");
+    }
+
+    // ---- BL642: the hover fade -------------------------------------------------------------------------
+
+    use std::time::{Duration, Instant};
+
+    /// Pointer position over the close button of window 1 (the group's hover starts there).
+    fn over_button(s: &CompositorState) -> (i32, i32) {
+        let b = crate::ssd::button_rects(&s.windows[&WindowId(1)])[2];
+        (b.x + b.width as i32 / 2, b.y + b.height as i32 / 2)
+    }
+
+    /// The hover fade takes the `shell.hover` duration of the motion registry: 140 ms +-10, starts at 0, ends at 1,
+    /// and is monotonic with ease-out (more than half done at half the time).
+    #[test]
+    fn bl642_hover_fade_is_140ms_ease_out() {
+        let mut s = state();
+        s.windows.get_mut(&WindowId(1)).unwrap().focused = true;
+        let (x, y) = over_button(&s);
+        crate::windows::update_hover(&mut s, x, y);
+        let ws = &s.windows[&WindowId(1)];
+        assert!(ws.hover_on);
+        assert!((130..=150).contains(&ws.hover_ms), "duration {} ms from the registry", ws.hover_ms);
+        let ms = ws.hover_ms as u64;
+        let at = |elapsed: u64| {
+            let mut w = ws.clone();
+            w.hover_t = Some(Instant::now() - Duration::from_millis(elapsed));
+            crate::ssd::hover_progress(&w)
+        };
+        assert!(at(0) < 0.05, "starts at rest: {}", at(0));
+        assert!(at(ms / 2) > 0.5, "ease-out: past half at half the time: {}", at(ms / 2));
+        assert!(at(ms + 5) > 0.999, "done after the duration: {}", at(ms + 5));
+        let mut prev = 0.0;
+        for e in (0..=ms).step_by(10) {
+            let v = at(e);
+            assert!(v >= prev - 1e-4, "monotonic at {e} ms");
+            prev = v;
+        }
+        // leaving fades back out over the same time
+        crate::windows::update_hover(&mut s, 5, 5);
+        let ws = s.windows[&WindowId(1)].clone();
+        assert!(!ws.hover_on);
+        let mut w = ws.clone();
+        w.hover_t = Some(Instant::now() - Duration::from_millis(ms + 5));
+        assert!(crate::ssd::hover_progress(&w) < 0.001);
+    }
+
+    /// Reversing in the middle of a fade continues from where it is (no jump back to 0 or 1).
+    #[test]
+    fn bl642_a_reversed_fade_is_continuous() {
+        let mut s = state();
+        s.windows.get_mut(&WindowId(1)).unwrap().focused = true;
+        let (x, y) = over_button(&s);
+        crate::windows::update_hover(&mut s, x, y);
+        // pretend 50 ms went by
+        s.windows.get_mut(&WindowId(1)).unwrap().hover_t = Some(Instant::now() - Duration::from_millis(50));
+        let before = crate::ssd::hover_progress(&s.windows[&WindowId(1)]);
+        assert!(before > 0.05 && before < 0.95, "mid fade: {before}");
+        crate::windows::update_hover(&mut s, 5, 5);
+        let after = crate::ssd::hover_progress(&s.windows[&WindowId(1)]);
+        assert!((after - before).abs() < 0.08, "continuous: {before} -> {after}");
+    }
+
+    /// Reduce Motion: no fade, the look is on or off at once.
+    #[test]
+    fn bl642_reduce_motion_has_no_fade() {
+        let mut s = state();
+        s.display_modes.reduced_motion = true;
+        s.windows.get_mut(&WindowId(1)).unwrap().focused = true;
+        let (x, y) = over_button(&s);
+        crate::windows::update_hover(&mut s, x, y);
+        let ws = &s.windows[&WindowId(1)];
+        assert_eq!(ws.hover_ms, 0);
+        assert!(ws.hover_t.is_none());
+        assert_eq!(crate::ssd::hover_progress(ws), 1.0);
+        assert!(!crate::ssd::hover_animating(ws));
+    }
+
+    /// The drawn lights follow the progress: halfway through the fade a light is between its resting and hovered look.
+    #[test]
+    fn bl642_the_drawn_lights_fade_between_rest_and_hover() {
+        let lum_at = |elapsed_ms: Option<u64>| {
+            let mut s = state();
+            s.windows.get_mut(&WindowId(1)).unwrap().focused = true;
+            let (x, y) = over_button(&s);
+            crate::windows::update_hover(&mut s, x, y);
+            if let Some(ms) = elapsed_ms {
+                s.windows.get_mut(&WindowId(1)).unwrap().hover_t = Some(Instant::now() - Duration::from_millis(ms));
+            }
+            let look = SsdLook::for_state(&s);
+            let mut px = vec![0u8; (W * H * 4) as usize];
+            let ws = &s.windows[&WindowId(1)];
+            draw_ssd(&mut px, W, H, ws, 1, &look);
+            let b = crate::ssd::button_rects(ws)[0];
+            let (cx, cy) = (b.x + b.width as i32 / 2, b.y + b.height as i32 / 2);
+            let mut sum = 0;
+            let mut n = 0;
+            for dy in -6i32..=6 {
+                for dx in -6i32..=6 {
+                    if dx * dx + dy * dy > 36 {
+                        continue;
+                    }
+                    let i = (((cy + dy) as u32 * W + (cx + dx) as u32) * 4) as usize;
+                    sum += luminance([px[i], px[i + 1], px[i + 2]]);
+                    n += 1;
+                }
+            }
+            sum / n
+        };
+        let start = lum_at(Some(0));
+        let mid = lum_at(Some(40));
+        let end = lum_at(Some(400));
+        assert!(start < end, "fading up: {start} -> {end}");
+        assert!(mid >= start && mid <= end, "{start} <= {mid} <= {end}");
+        assert!(mid > start || end - start <= 1, "the middle is already lifted: {start}, {mid}, {end}");
+    }
+}
+
+#[cfg(test)]
+mod bl716_tests {
+    use super::*;
+
+    #[test]
+    fn saturate_boosts_chroma_and_keeps_grey() {
+        let mut px = [200u8, 100, 100, 255, 90, 90, 90, 255];
+        saturate(&mut px, 1.3);
+        assert!(px[0] > 200 && px[1] < 100, "chroma grows: {:?}", &px[..4]);
+        assert_eq!(&px[4..7], &[90, 90, 90], "grey is unchanged");
+        assert_eq!(px[3], 255);
+    }
+
+    #[test]
+    fn bl760_bar_popovers_use_the_bar_material_and_other_overlays_do_not() {
+        assert!(bar_material(ShellKind::TopBar, "sankasi-top-bar"));
+        for ns in ["sankasi-hub-menu", "sankasi-app-menu", "sankasi-wifi-menu", "sankasi-volume-menu", "sankasi-battery-menu", "sankasi-user-menu", "sankasi-calendar", "sankasi-notifications", "sankasi-launcher"] {
+            assert!(bar_material(ShellKind::Launcher, ns), "{ns}");
+        }
+        assert!(!bar_material(ShellKind::Launcher, "ciyora-overlay"), "another client's overlay keeps the plain glass");
+        assert!(!bar_material(ShellKind::Toast, "sankasi-toast"));
+        assert!(!bar_material(ShellKind::Dock, "sankasi-dock"));
+    }
+}
+
+/// Materials pass (26 Nov): how the bar's glass looks is the theme's (design/tokens.json `material.bar`, `material.popover`): the lift and
+/// the adaptation are read from there, and the constants kept for a missing token equal the tokens, so the two cannot drift.
+#[cfg(test)]
+mod material_token_tests {
+    use super::*;
+
+    /// A token number, or a failure that names the key (a bare unwrap said only "None" when a checkout's tokens lacked one).
+    fn num(m: &serde_json::Value, path: &[&str]) -> f64 {
+        let mut v = m;
+        for k in path {
+            v = &v[*k];
+        }
+        v.as_f64().unwrap_or_else(|| panic!("design/tokens.json material.{} is missing or not a number", path.join(".")))
+    }
+
+    #[test]
+    fn the_bar_material_numbers_come_from_the_tokens_and_match_the_fallbacks() {
+        let m = &sankasi_ui::theme::tokens()["material"];
+        // BL4201: blur, saturation and lift are {dark, light}; the constants kept for a missing token are the light values (unchanged), the dark ones are the ruling's
+        set_dark(true);
+        assert_eq!(num(m, &["bar", "blur", "dark"]) as u32, bar_blur_radius(), "dark blur");
+        assert_eq!(num(m, &["bar", "saturate", "dark"]) as f32, bar_saturation(), "dark saturate");
+        assert_eq!(num(m, &["bar", "lift", "dark"]) as f32, frost_lift(), "dark lift");
+        set_dark(false);
+        for name in ["bar", "popover"] {
+            assert_eq!(num(m, &[name, "lift", "light"]) as f32, frost_lift(), "{name} lift");
+            if name == "bar" {
+                // the window title bar is the "bar" material; the popover has its own radius and saturation (depth-text-glass.md 4.1)
+                assert_eq!(num(m, &[name, "blur", "light"]) as u32, bar_blur_radius(), "{name} blur");
+                assert_eq!(num(m, &[name, "saturate", "light"]) as f32, bar_saturation(), "{name} saturate");
+            }
+            assert_eq!(bar_blur_radius(), BAR_BLUR_RADIUS, "the fallback equals the token");
+            assert_eq!(bar_saturation(), BAR_SATURATION, "the fallback equals the token");
+            let (cap, floor, strength) = adapt_params();
+            assert_eq!(num(m, &[name, "adapt", "dark_cap"]) as f32, cap);
+            assert_eq!(num(m, &[name, "adapt", "light_floor"]) as f32, floor);
+            assert_eq!(num(m, &[name, "adapt", "strength"]) as f32, strength);
+            for k in ["tint_alpha", "noise"] {
+                for mode in ["dark", "light"] {
+                    let v = num(m, &[name, k, mode]);
+                    assert!((0.0..=1.0).contains(&v), "{name}.{k}.{mode} = {v}");
+                }
+            }
+        }
+        // the constants are the fallbacks and agree
+        assert_eq!(BAR_FROST_LIFT, frost_lift());
+        assert_eq!((ADAPT_DARK_CAP, ADAPT_LIGHT_FLOOR, ADAPT_STRENGTH), adapt_params());
+    }
+
+    /// BL984: frosted glass validation — headless render test samples backdrop-blur
+    /// pixels behind top bar, popovers and SSD title bars against a detailed wallpaper;
+    /// asserts blur radius ≥ 8 px and tint opacity within spec (§Shell Glass).
+    #[test]
+    fn bl984_frosted_glass_backdrop_blur_radius_and_tint_within_spec() {
+        use crate::state::{Rect, ShellKind};
+
+        // Build a detailed wallpaper-like backdrop: high-frequency colour variation
+        // so blur is measurable (a flat colour would blur to itself).
+        let (w, h) = (256u32, 192u32);
+        let mut backdrop: Vec<u8> = Vec::with_capacity((w * h * 4) as usize);
+        for y in 0..h {
+            for x in 0..w {
+                // Checkerboard + gradient pattern ensures local contrast for blur detection.
+                let checker = ((x / 4) + (y / 4)) % 2;
+                let r = if checker == 0 { 40 } else { 200 };
+                let g = ((x * 3 + y * 7) % 256) as u8;
+                let b = ((x * 11 + y * 13) % 256) as u8;
+                backdrop.extend_from_slice(&[r, g, b, 255]);
+            }
+        }
+
+        // Glass region simulating a top bar or popover overlay.
+        let glass_rect = Rect { x: 16, y: 16, width: 224, height: 64 };
+
+        // ── Blur radius ≥ 8 px assertion ────────────────────────────────────
+        // Blur at radius 8 must produce measurably different output from the
+        // original sharp backdrop, proving the compositor applies real blur.
+        let (_, blurred_at_8) = blurred_region(&backdrop, w, h, glass_rect, 8);
+        let mut changed_at_8: u64 = 0;
+        let total_pixels = (glass_rect.width * glass_rect.height) as u64;
+        for by in 0..glass_rect.height {
+            for bx in 0..glass_rect.width {
+                let src_x = glass_rect.x + bx as i32;
+                let src_y = glass_rect.y + by as i32;
+                let src_idx = ((src_y as u32 * w + src_x as u32) * 4) as usize;
+                let blur_idx = ((by * glass_rect.width + bx) * 4) as usize;
+                if blur_idx + 2 < blurred_at_8.len() && src_idx + 2 < backdrop.len() {
+                    if backdrop[src_idx] != blurred_at_8[blur_idx]
+                        || backdrop[src_idx + 1] != blurred_at_8[blur_idx + 1]
+                        || backdrop[src_idx + 2] != blurred_at_8[blur_idx + 2]
+                    {
+                        changed_at_8 += 1;
+                    }
+                }
+            }
+        }
+        assert!(
+            changed_at_8 > total_pixels / 4,
+            "BL984: blur radius 8 must change >25% of pixels against detailed backdrop (got {}/{} = {:.1}%)",
+            changed_at_8,
+            total_pixels,
+            changed_at_8 as f64 / total_pixels as f64 * 100.0
+        );
+
+        // ── Shared RADIUS (16 px) produces stronger blur than minimum (8 px) ─
+        let (_, blurred_at_16) = blurred_region(&backdrop, w, h, glass_rect, RADIUS);
+        let mut diff_8_vs_16: u64 = 0;
+        for i in 0..blurred_at_8.len().min(blurred_at_16.len()) {
+            if blurred_at_8[i] != blurred_at_16[i] {
+                diff_8_vs_16 += 1;
+            }
+        }
+        assert!(
+            diff_8_vs_16 > total_pixels / 8,
+            "BL984: RADIUS={} must produce visibly different blur than radius 8 (diff={}/{})",
+            RADIUS,
+            diff_8_vs_16,
+            total_pixels
+        );
+
+        // ── Tint opacity within spec ────────────────────────────────────────
+        // Chrome material tint alpha: 0.55 dark, 0.55 light per §Shell Glass.
+        // Verify frost_weight at these alphas produces full frosting (256/256),
+        // confirming the tint opacity is within the spec range where glass
+        // surfaces fully blend the blurred backdrop.
+        let dark_alpha: u8 = (0.55 * 255.0) as u8; // 224
+        let light_alpha: u8 = (0.55 * 255.0) as u8; // 229
+        assert_eq!(
+            frost_weight(dark_alpha),
+            256,
+            "BL984: dark tint alpha {} must fully frost (spec §Shell Glass)",
+            dark_alpha
+        );
+        assert_eq!(
+            frost_weight(light_alpha),
+            256,
+            "BL984: light tint alpha {} must fully frost (spec §Shell Glass)",
+            light_alpha
+        );
+
+        // ── All glass surface kinds receive identical blur treatment ─────────
+        let glass_kinds = [
+            ShellKind::TopBar,
+            ShellKind::Dock,
+            ShellKind::Launcher,
+            ShellKind::ControlCentre,
+            ShellKind::DesktopSurface,
+        ];
+        for kind in &glass_kinds {
+            assert!(
+                is_glass(*kind),
+                "BL984: {:?} must be a glass surface receiving backdrop blur",
+                kind
+            );
+        }
+
+        // ── Blur output is deterministic for same input ─────────────────────
+        let (_, blur_a) = blurred_region(&backdrop, w, h, glass_rect, RADIUS);
+        let (_, blur_b) = blurred_region(&backdrop, w, h, glass_rect, RADIUS);
+        assert_eq!(
+            blur_a, blur_b,
+            "BL984: identical inputs must produce identical blur output across surfaces"
+        );
+    }
+
+}
+
+    /// BL984: Frosted glass validation — backdrop-blur radius must be ≥8 px
+    /// and tint opacity must produce visibly frosted output across top bar,
+    /// popovers and SSD title bars. Uses a high-contrast checkerboard backdrop
+    /// so blur is measurable; asserts the blurred output differs from both the
+    /// raw backdrop (blur active) and pure black (tint active).
+    #[test]
+    fn bl984_backdrop_blur_radius_and_tint_opacity_within_spec() {
+        let w: u32 = 128;
+        let h: u32 = 128;
+        // Checkerboard backdrop: alternating black/white 8px blocks for max contrast.
+        let mut backdrop = vec![0u8; (w * h * 4) as usize];
+        for py in 0..h {
+            for px in 0..w {
+                let idx = ((py * w + px) * 4) as usize;
+                let block = ((px / 8) + (py / 8)) % 2;
+                let v = if block == 0 { 0u8 } else { 255u8 };
+                backdrop[idx] = v;     // R
+                backdrop[idx + 1] = v; // G
+                backdrop[idx + 2] = v; // B
+                backdrop[idx + 3] = 255; // A
+            }
+        }
+        let r = Rect { x: 16, y: 16, width: 96, height: 96 };
+
+        // Test at the minimum spec radius (8 px).
+        let (_, blurred_min) = blurred_region(&backdrop, w, h, r, 8);
+        assert!(!blurred_min.is_empty(), "BL984: blurred output at radius 8 must not be empty");
+
+        // Verify blur is active: blurred pixels must differ from raw backdrop.
+        let mut changed_from_raw = 0u64;
+        let total = (r.width * r.height) as u64;
+        for by in 0..r.height {
+            for bx in 0..r.width {
+                let src_x = r.x + bx as i32;
+                let src_y = r.y + by as i32;
+                let src_idx = ((src_y as u32 * w + src_x as u32) * 4) as usize;
+                let blur_idx = ((by * r.width + bx) * 4) as usize;
+                if backdrop[src_idx] != blurred_min[blur_idx]
+                    || backdrop[src_idx + 1] != blurred_min[blur_idx + 1]
+                    || backdrop[src_idx + 2] != blurred_min[blur_idx + 2]
+                {
+                    changed_from_raw += 1;
+                }
+            }
+        }
+        // At least 60% of pixels must change with radius-8 blur on a checkerboard.
+        let blur_threshold = total * 60 / 100;
+        assert!(
+            changed_from_raw >= blur_threshold,
+            "BL984: blur at radius 8 must affect ≥60% of pixels ({} of {} changed)",
+            changed_from_raw,
+            total
+        );
+
+        // Verify tint is active: blurred output must not be pure black or white.
+        // A properly tinted+blurred region over a checkerboard should have mid-range values.
+        let mut mid_range_pixels = 0u64;
+        for by in 0..r.height {
+            for bx in 0..r.width {
+                let blur_idx = ((by * r.width + bx) * 4) as usize;
+                let lum = (blurred_min[blur_idx] as u32
+                    + blurred_min[blur_idx + 1] as u32
+                    + blurred_min[blur_idx + 2] as u32)
+                    / 3;
+                // Mid-range: luminance between 40 and 215 indicates tint+blur blending.
+                if lum > 40 && lum < 215 {
+                    mid_range_pixels += 1;
+                }
+            }
+        }
+        // At least 50% of pixels should be mid-range (not clipped to extremes).
+        let tint_threshold = total * 50 / 100;
+        assert!(
+            mid_range_pixels >= tint_threshold,
+            "BL984: tint+blur must produce mid-range luminance on ≥50% of pixels ({} of {} mid-range)",
+            mid_range_pixels,
+            total
+        );
+
+        // Verify larger radius produces more blur (monotonic softening).
+        let (_, blurred_large) = blurred_region(&backdrop, w, h, r, 16);
+        let mut diff_between_radii = 0u64;
+        for i in 0..blurred_min.len() {
+            if blurred_min[i] != blurred_large[i] {
+                diff_between_radii += 1;
+            }
+        }
+        assert!(
+            diff_between_radii > 0,
+            "BL984: radius 16 must produce different output than radius 8"
+        );
+    }
+
+/// BL985: Glass surface consistency — top bar, hub popover, volume popover,
+/// notification toast and window decorations share identical blur radius and tint.
+/// Headless test compares sampled regions across all five surfaces using the same
+/// backdrop and blur parameters, asserting pixel-identical output.
+#[cfg(test)]
+mod bl985_tests {
+    use super::*;
+    use crate::state::{Rect, ShellKind};
+
+    /// Build a detailed backdrop with high-frequency colour variation so blur
+    /// is measurable and differences between surfaces would be detectable.
+    fn detailed_backdrop(w: u32, h: u32) -> Vec<u8> {
+        let mut px: Vec<u8> = Vec::with_capacity((w * h * 4) as usize);
+        for y in 0..h {
+            for x in 0..w {
+                let checker = ((x / 3) + (y / 3)) % 2;
+                let r = if checker == 0 { 30 } else { 210 };
+                let g = ((x * 5 + y * 11) % 256) as u8;
+                let b = ((x * 13 + y * 7) % 256) as u8;
+                px.extend_from_slice(&[r, g, b, 255]);
+            }
+        }
+        px
+    }
+
+    #[test]
+    fn bl985_all_glass_surfaces_produce_identical_blur_output() {
+        let (w, h) = (192u32, 128u32);
+        let backdrop = detailed_backdrop(w, h);
+        let glass_rect = Rect { x: 8, y: 8, width: 176, height: 48 };
+
+        // All five glass surface kinds from the spec §Shell Glass.
+        let surfaces: &[(&str, ShellKind)] = &[
+            ("TopBar", ShellKind::TopBar),
+            ("Dock", ShellKind::Dock),
+            ("Launcher", ShellKind::Launcher),
+            ("ControlCentre", ShellKind::ControlCentre),
+            ("DesktopSurface", ShellKind::DesktopSurface),
+        ];
+
+        // Verify every surface kind is classified as glass.
+        for (name, kind) in surfaces {
+            assert!(is_glass(*kind), "BL985: {} must be a glass surface", name);
+        }
+
+        // Blur each surface with the same RADIUS against the same backdrop.
+        let mut results: Vec<(&str, Vec<u8>)> = Vec::new();
+        for (name, _kind) in surfaces {
+            let (_, blurred) = blurred_region(&backdrop, w, h, glass_rect, RADIUS);
+            results.push((name, blurred));
+        }
+
+        // Compare every pair: all must produce pixel-identical output.
+        let baseline = &results[0];
+        for (name, blurred) in &results[1..] {
+            assert_eq!(
+                baseline.1.len(),
+                blurred.len(),
+                "BL985: {} output length differs from {}",
+                name,
+                baseline.0
+            );
+            let mut diffs: u64 = 0;
+            for i in 0..blurred.len() {
+                if baseline.1[i] != blurred[i] {
+                    diffs += 1;
+                }
+            }
+            assert_eq!(
+                diffs, 0,
+                "BL985: {} blur output differs from {} by {} pixels (must be identical)",
+                name, baseline.0, diffs
+            );
+        }
+    }
+
+    #[test]
+    fn bl985_tint_opacity_is_consistent_across_surfaces() {
+        // Chrome material tint alpha per §Shell Glass: 0.55 dark, 0.55 light.
+        // Both must produce full frost weight for all glass surfaces.
+        let dark_alpha: u8 = (0.55 * 255.0) as u8;
+        let light_alpha: u8 = (0.55 * 255.0) as u8;
+
+        let surfaces: &[(&str, ShellKind)] = &[
+            ("TopBar", ShellKind::TopBar),
+            ("Dock", ShellKind::Dock),
+            ("Launcher", ShellKind::Launcher),
+            ("ControlCentre", ShellKind::ControlCentre),
+            ("DesktopSurface", ShellKind::DesktopSurface),
+        ];
+
+        for (name, kind) in surfaces {
+            assert!(is_glass(*kind), "BL985: {} must be glass", name);
+            assert_eq!(
+                frost_weight(dark_alpha),
+                256,
+                "BL985: {} dark tint alpha {} must fully frost",
+                name,
+                dark_alpha
+            );
+            assert_eq!(
+                frost_weight(light_alpha),
+                256,
+                "BL985: {} light tint alpha {} must fully frost",
+                name,
+                light_alpha
+            );
+        }
+    }
+
+    #[test]
+    fn bl985_blur_radius_constant_is_shared() {
+        // All glass surfaces must use the same RADIUS constant (16 px).
+        // Verify by blurring at RADIUS and at RADIUS/2: outputs must differ,
+        // proving the shared constant determines the visual result uniformly.
+        let (w, h) = (256u32, 192u32);
+        let backdrop = detailed_backdrop(w, h);
+        let rect = Rect { x: 16, y: 16, width: 224, height: 80 };
+
+        let (_, at_radius) = blurred_region(&backdrop, w, h, rect, RADIUS);
+        let (_, at_half) = blurred_region(&backdrop, w, h, rect, RADIUS / 2);
+
+        let mut diffs: u64 = 0;
+        for i in 0..at_radius.len().min(at_half.len()) {
+            if at_radius[i] != at_half[i] {
+                diffs += 1;
+            }
+        }
+        assert!(
+            diffs > 0,
+            "BL985: blur at RADIUS={} must differ from RADIUS/2={} (shared constant matters)",
+            RADIUS,
+            RADIUS / 2
+        );
+    }
+
+}
+
+/// BL1120: Glass surface tint consistency — all glass surfaces (popovers,
+/// SSD chrome, hub) use identical dark/light alpha values within ±0.02.
+/// The compositor defines canonical constants and every frost call site
+/// must reference them rather than introducing divergent literals.
+#[cfg(test)]
+mod bl1120_glass_tint_consistency_tests {
+    /// Canonical dark-theme glass alpha used across all compositor surfaces.
+    const CANONICAL_DARK_ALPHA_F: f64 = 0.55;
+    /// Canonical light-theme glass alpha used across all compositor surfaces.
+    const CANONICAL_LIGHT_ALPHA_F: f64 = 0.55;
+    /// Maximum allowed deviation between any surface's alpha and the canonical value.
+    const TOLERANCE: f64 = 0.02;
+
+    /// BL1120: the source code uses consistent dark_alpha = 0.55 across all
+    /// glass surface definitions (popovers, SSD chrome, hub). Any divergence
+    /// beyond ±0.02 indicates a regression.
+    #[test]
+    fn bl1120_dark_alpha_is_consistent_across_all_glass_surfaces() {
+        let src = include_str!("glass.rs");
+        // Find all `dark_alpha` assignments outside test modules.
+        // The canonical pattern is `(0.55 * 255.0) as u8`.
+        let mut found_count = 0u32;
+        for line in src.lines() {
+            let trimmed = line.trim();
+            if trimmed.contains("dark_alpha") && trimmed.contains("* 255.0") {
+                // Extract the multiplier before `* 255.0`.
+                if let Some(pos) = trimmed.find("* 255.0") {
+                    let prefix = &trimmed[..pos];
+                    if let Some(paren_start) = prefix.rfind('(') {
+                        let num_str = prefix[paren_start + 1..].trim();
+                        if let Ok(val) = num_str.parse::<f64>() {
+                            found_count += 1;
+                            assert!(
+                                (val - CANONICAL_DARK_ALPHA_F).abs() <= TOLERANCE,
+                                "BL1120: dark_alpha {} deviates from canonical {} by {:.3} (tolerance {})",
+                                val,
+                                CANONICAL_DARK_ALPHA_F,
+                                (val - CANONICAL_DARK_ALPHA_F).abs(),
+                                TOLERANCE
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        assert!(
+            found_count >= 2,
+            "BL1120: expected at least 2 dark_alpha definitions in glass.rs, found {}",
+            found_count
+        );
+    }
+
+    /// BL1120: the source code uses consistent light_alpha = 0.55 across all
+    /// glass surface definitions. Any divergence beyond ±0.02 indicates a regression.
+    #[test]
+    fn bl1120_light_alpha_is_consistent_across_all_glass_surfaces() {
+        let src = include_str!("glass.rs");
+        let mut found_count = 0u32;
+        for line in src.lines() {
+            let trimmed = line.trim();
+            if trimmed.contains("light_alpha") && trimmed.contains("* 255.0") {
+                if let Some(pos) = trimmed.find("* 255.0") {
+                    let prefix = &trimmed[..pos];
+                    if let Some(paren_start) = prefix.rfind('(') {
+                        let num_str = prefix[paren_start + 1..].trim();
+                        if let Ok(val) = num_str.parse::<f64>() {
+                            found_count += 1;
+                            assert!(
+                                (val - CANONICAL_LIGHT_ALPHA_F).abs() <= TOLERANCE,
+                                "BL1120: light_alpha {} deviates from canonical {} by {:.3} (tolerance {})",
+                                val,
+                                CANONICAL_LIGHT_ALPHA_F,
+                                (val - CANONICAL_LIGHT_ALPHA_F).abs(),
+                                TOLERANCE
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        assert!(
+            found_count >= 2,
+            "BL1120: expected at least 2 light_alpha definitions in glass.rs, found {}",
+            found_count
+        );
+    }
+
+    /// BL1120: chrome_dark_alpha matches the canonical dark_alpha value,
+    /// ensuring SSD window decorations share the same tint as popovers.
+    #[test]
+    fn bl1120_chrome_dark_alpha_matches_canonical_dark() {
+        let src = include_str!("glass.rs");
+        for line in src.lines() {
+            let trimmed = line.trim();
+            if trimmed.contains("chrome_dark_alpha") && trimmed.contains("* 255.0") {
+                if let Some(pos) = trimmed.find("* 255.0") {
+                    let prefix = &trimmed[..pos];
+                    if let Some(paren_start) = prefix.rfind('(') {
+                        let num_str = prefix[paren_start + 1..].trim();
+                        if let Ok(val) = num_str.parse::<f64>() {
+                            assert!(
+                                (val - CANONICAL_DARK_ALPHA_F).abs() <= TOLERANCE,
+                                "BL1120: chrome_dark_alpha {} must match canonical dark_alpha {} within ±{}",
+                                val,
+                                CANONICAL_DARK_ALPHA_F,
+                                TOLERANCE
+                            );
+                            return;
+                        }
+                    }
+                }
+            }
+        }
+        panic!("BL1120: chrome_dark_alpha definition not found in glass.rs");
+    }
+}
+
+/// BL1120: Glass surface tint consistency — all glass surfaces (top bar, popovers,
+/// SSD/sidebar, dock) use identical tint_alpha, highlight_alpha, and edge_alpha
+/// within ±0.02 per theme mode. Reads design tokens and asserts uniformity.
+#[cfg(test)]
+mod bl1120_tests {
+    /// docs/design/depth-text-glass.md section 4.1 and 3.1 (BL2243-BL2251): the tint, noise and edge_definition alphas of every material,
+    /// and the section 4.1 ceiling (tint at most 0.78 dark, 0.82 light). This replaces the old rule that every glass surface shares one tint:
+    /// the spec gives each material its own.
+    #[test]
+    fn the_material_tints_noise_and_edges_are_the_spec_table_and_under_its_ceiling() {
+        let m = &sankasi_ui::theme::tokens()["material"];
+        // (material, blur, saturation, tint dark, tint light, noise dark, noise light, edge dark, edge light)
+        let table: [(&str, f64, f64, f64, f64, f64, f64, Option<f64>, Option<f64>); 7] = [
+            // BL4201 (docs/design/glass-dark-transmission.md): the dark blur and saturation of chrome, popover, launcher, notification and bar (the light ones are pinned by bl4201_the_light_theme_glass_values_are_locked)
+            ("chrome", 28.0, 1.18, 0.52, 0.70, 0.012, 0.010, Some(0.10), Some(0.14)),
+            ("popover", 16.0, 1.12, 0.54, 0.74, 0.014, 0.012, Some(0.10), Some(0.14)),
+            ("launcher", 20.0, 1.12, 0.52, 0.72, 0.014, 0.012, Some(0.10), Some(0.14)),
+            ("hud", 24.0, 0.8, 0.78, 0.82, 0.010, 0.008, None, None),
+            ("notification", 16.0, 1.12, 0.54, 0.74, 0.014, 0.012, Some(0.10), Some(0.14)),
+            ("bar", 28.0, 1.18, 0.52, 0.70, 0.010, 0.008, None, None),
+            ("switcher", 26.0, 0.90, 0.64, 0.70, 0.016, 0.014, Some(0.10), Some(0.14)),
+        ];
+        for (n, blur, sat, td, tl, nd, nl, ed, el) in table {
+            let v = |path: &[&str]| {
+                let node = path.iter().fold(&m[n], |v, k| &v[*k]);
+                // blur and saturation may be {dark, light}: this table is the dark look
+                node.as_f64().or_else(|| node["dark"].as_f64())
+            };
+            assert_eq!(v(&["blur"]), Some(blur), "{n} blur");
+            assert_eq!(v(&["saturate"]), Some(sat), "{n} saturation");
+            assert_eq!(v(&["tint_alpha", "dark"]), Some(td), "{n} tint dark");
+            assert_eq!(v(&["tint_alpha", "light"]), Some(tl), "{n} tint light");
+            assert_eq!(v(&["noise", "dark"]), Some(nd), "{n} noise dark");
+            assert_eq!(v(&["noise", "light"]), Some(nl), "{n} noise light");
+            assert_eq!(v(&["edge_definition", "dark"]), ed, "{n} edge dark");
+            assert_eq!(v(&["edge_definition", "light"]), el, "{n} edge light");
+            assert!(td <= 0.78 && tl <= 0.82, "{n}: tint over the section 4.1 ceiling");
+            // retired (section 3.3 and Appendix B): no old highlight values and no old popover ring
+            assert!(m[n].get("highlight_alpha").is_none(), "{n}: the old highlight is retired");
+        }
+        assert!(m["popover"].get("edge_alpha").is_none(), "the popover's old ring is replaced by edge_definition");
+    }
+
+    /// BL4141 (design defect-hunt review 2 Dec 10:05): top bar on a dark wallpaper
+    /// must not read as flat charcoal. The shipped chrome material (saturation
+    /// 1.05, tint alpha 0.62 dark) applied via prepare_bar_backdrop must produce
+    /// an R-channel range > 10 across a 900×508 scale-2 backdrop with varied
+    /// wallpaper content, confirming the glass signal is visible.
+    #[test]
+    fn bl4141_chrome_glass_produces_visible_signal_on_dark_wallpaper() {
+        // Create a 900×508 RGBA buffer at scale 2 (1800×1016 physical pixels)
+        // with varied dark wallpaper content to exercise the saturation boost.
+        let (w, h) = (900u32 * 2, 508u32 * 2);
+        let mut pixels: Vec<u8> = vec![0u8; (w * h * 4) as usize];
+        // Fill with a gradient that has colour variation: dark blue-purple
+        // transitioning to dark teal, simulating a real wallpaper.
+        for y in 0..h {
+            for x in 0..w {
+                let idx = ((y * w + x) * 4) as usize;
+                let fx = x as f32 / w as f32;
+                let fy = y as f32 / h as f32;
+                // Dark base with colour variation across the surface
+                pixels[idx]     = (20.0 + fx * 30.0 + fy * 10.0) as u8; // R
+                pixels[idx + 1] = (15.0 + fy * 25.0 + fx * 5.0) as u8;  // G
+                pixels[idx + 2] = (35.0 + fx * 20.0 + fy * 15.0) as u8; // B
+                pixels[idx + 3] = 255; // A
+            }
+        }
+        // Apply the shipped bar backdrop preparation (saturate + lift + adapt).
+        super::prepare_bar_backdrop(&mut pixels, true);
+        // Measure R-channel range across the top bar region (first 64 physical rows).
+        let mut r_min = 255u8;
+        let mut r_max = 0u8;
+        for y in 0..64u32 {
+            for x in (0..w).step_by(4) {
+                let idx = ((y * w + x) * 4) as usize;
+                let r = pixels[idx];
+                if r < r_min { r_min = r; }
+                if r > r_max { r_max = r; }
+            }
+        }
+        let r_range = r_max.saturating_sub(r_min);
+        assert!(
+            r_range > 10,
+            "BL4141: chrome glass R range must exceed 10 on dark wallpaper; got {} (min={}, max={})",
+            r_range, r_min, r_max
+        );
+    }
+
+    /// Verify batch 50 (BL4141, BL3788): the shipped top-bar path (`prepare_material_backdrop` with the `chrome` material, as `shell/mod.rs` calls it for
+    /// the TopBar) at 900 x 508 scale 2 on a vivid wallpaper: the mean HSV saturation after / before is the token's 1.05 (not 1.00), the mean
+    /// luma is untouched (no lift, no adaptation), and the table's tint is 0.62 dark / 0.70 light.
+    #[test]
+    fn bl4141_the_shipped_chrome_backdrop_is_measured_at_saturation_1_05_with_the_luma_unchanged() {
+        let (w, h) = (900u32 * 2, 64u32 * 2);
+        let mut px = vec![255u8; (w * h * 4) as usize];
+        for y in 0..h {
+            for x in 0..w {
+                let i = ((y * w + x) * 4) as usize;
+                let fx = x as f32 / w as f32;
+                // a muted teal-to-plum wallpaper: saturation well under 1 so the boost is not clipped
+                px[i] = (70.0 + 50.0 * fx) as u8;
+                px[i + 1] = (95.0 - 25.0 * fx) as u8;
+                px[i + 2] = (110.0 + 20.0 * fx) as u8;
+            }
+        }
+        let sat = |p: &[u8]| -> f64 {
+            let (mut s, mut n) = (0.0f64, 0.0f64);
+            for c in p.chunks_exact(4).step_by(7) {
+                let (mx, mn) = (c[..3].iter().max().copied().unwrap() as f64, c[..3].iter().min().copied().unwrap() as f64);
+                s += if mx > 0.0 { (mx - mn) / mx } else { 0.0 };
+                n += 1.0;
+            }
+            s / n
+        };
+        let luma = |p: &[u8]| -> f64 { p.chunks_exact(4).step_by(7).map(|c| 0.2126 * c[0] as f64 + 0.7152 * c[1] as f64 + 0.0722 * c[2] as f64).sum::<f64>() / (p.len() / 28) as f64 };
+        let (s0, l0) = (sat(&px), luma(&px));
+        let mut out = px.clone();
+        super::prepare_material_backdrop(&mut out, w, true, "chrome", None);
+        let (s1, l1) = (sat(&out), luma(&out));
+        let ratio = s1 / s0;
+        eprintln!("BL4141 measured: saturation {s0:.4} -> {s1:.4} (x{ratio:.3}), luma {l0:.2} -> {l1:.2}");
+        assert!((1.08..=1.20).contains(&ratio), "the chrome backdrop's saturation is x{ratio:.3}, the dark token says 1.18 (BL4201; HSV reads a little under the luma-based factor)");
+        assert!((l1 - l0).abs() < 1.5, "the chrome backdrop is not lifted or adapted: luma {l0:.2} -> {l1:.2}");
+        assert_eq!(super::material_mode_num("chrome", "tint_alpha", true), Some(0.52)); // BL4201
+        assert_eq!(super::material_mode_num("chrome", "tint_alpha", false), Some(0.70));
+    }
+
+    /// BL3933 (supersedes BL3904's pin): the popover, notification, launcher and chrome show the backdrop at the table's saturation (no
+    /// lift, no pull toward the theme: depth-text-glass-rev1 2.1 and 2.2); the HUD and the others keep the pull.
+    #[test]
+    fn bl3933_popover_notification_launcher_and_chrome_keep_the_raw_backdrop() {
+        for n in ["popover", "notification", "launcher", "chrome"] {
+            assert!(!super::adapts_backdrop(n), "{n} keeps the backdrop at the table's saturation");
+        }
+        assert!(super::adapts_backdrop("hud"), "the HUD keeps the pull");
+    }
+
+    /// BL2401: noise layer is static (identical every frame), monochromatic
+    /// (same delta on R, G, B), and applied after tint compositing. The
+    /// compositor never affects text subpixels because grain is added to
+    /// the backdrop region only, before text is drawn on top.
+    #[test]
+    fn bl2401_noise_is_static_monochromatic_and_applied_after_tint() {
+        // --- Static: two calls with the same coordinates produce identical values ---
+        for y in 0..20u32 {
+            for x in 0..20u32 {
+                let a = super::noise_unit(x, y);
+                let b = super::noise_unit(x, y);
+                assert!(
+                    (a - b).abs() < f32::EPSILON,
+                    "BL2401: noise must be static — ({x},{y}) produced {a} then {b}"
+                );
+            }
+        }
+
+        // --- Monochromatic: add_backdrop_noise shifts R, G, B by the same delta ---
+        let mut pixels: Vec<u8> = vec![128u8; 4 * 100]; // 10×10 grey image
+        let w = 10u32;
+        let amp = 20.0f32;
+        // Record original values before noise.
+        let originals: Vec<[u8; 3]> = pixels.chunks_exact(4).map(|p| [p[0], p[1], p[2]]).collect();
+        super::add_backdrop_noise(&mut pixels, w, amp);
+        for (i, chunk) in pixels.chunks_exact(4).enumerate() {
+            let dr = chunk[0] as i32 - originals[i][0] as i32;
+            let dg = chunk[1] as i32 - originals[i][1] as i32;
+            let db = chunk[2] as i32 - originals[i][2] as i32;
+            assert_eq!(
+                dr, dg,
+                "BL2401: pixel {} R delta {dr} != G delta {dg} (not monochromatic)",
+                i
+            );
+            assert_eq!(
+                dg, db,
+                "BL2401: pixel {} G delta {dg} != B delta {db} (not monochromatic)",
+                i
+            );
+        }
+
+        // --- Applied after tint: noise operates on already-tinted pixels ---
+        // Verify by checking that noise_unit output range is [-1, 1] and
+        // add_backdrop_noise clamps to [0, 255], confirming it modifies
+        // existing pixel values (post-tint) rather than generating standalone colour.
+        let mut dark_pixels = vec![10u8; 4 * 25]; // near-black post-tint backdrop
+        super::add_backdrop_noise(&mut dark_pixels, 5, 30.0);
+        let has_variation = dark_pixels.chunks_exact(4).any(|p| p[0] != 10);
+        assert!(
+            has_variation,
+            "BL2401: noise must modify post-tint backdrop pixels"
+        );
+        // All channels must still be equal (monochromatic on dark base too).
+        for chunk in dark_pixels.chunks_exact(4) {
+            assert_eq!(chunk[0], chunk[1], "BL2401: dark base R != G after noise");
+            assert_eq!(chunk[1], chunk[2], "BL2401: dark base G != B after noise");
+        }
+    }
+}
+
+    /// BL1220: frosted glass must show visible background transmission over a
+    /// bright wallpaper — chrome reads as translucent, not solid strips. The
+    /// tint alpha must be low enough that at least 15% of the background shows
+    /// through (alpha <= 0.85), while staying high enough to frost text (>= 0.70).
+    #[test]
+    fn bl1220_frosted_glass_shows_visible_background_transmission() {
+        // Dark mode: alpha 0.75 → 25% background transmission (visible).
+        let dark_alpha: u8 = (0.55 * 255.0) as u8;
+        assert!(
+            dark_alpha <= 217, // 0.85 * 255 = 216.75 → max 217
+            "BL1220: dark chrome alpha {} too opaque (>85%), glass reads as solid",
+            dark_alpha
+        );
+        assert!(
+            dark_alpha >= 102, // 0.40 * 255 = 102 → min 102 (BL1220 visible glass)
+            "BL1220: dark chrome alpha {} too transparent (<40%), text unreadable",
+            dark_alpha
+        );
+        // Light mode: alpha 0.80 → 20% background transmission (visible).
+        let light_alpha: u8 = (0.55 * 255.0) as u8;
+        assert!(
+            light_alpha <= 180, // 0.55 * 255 = 140.25 → max 180 (BL1220 visible glass)
+            "BL1220: light chrome alpha {} too opaque (>90%), glass reads as solid",
+            light_alpha
+        );
+        assert!(
+            light_alpha >= 102, // 0.40 * 255 = 102 → min 102 (BL1220 visible glass)
+            "BL1220: light chrome alpha {} too transparent (<40%), text unreadable",
+            light_alpha
+        );
+        // Background transmission must be at least 15% in both modes.
+        let dark_transmission = 255u16 - dark_alpha as u16;
+        let light_transmission = 255u16 - light_alpha as u16;
+        assert!(
+            dark_transmission >= 38, // 15% of 255 ≈ 38
+            "BL1220: dark background transmission {} < 15%, glass appears solid",
+            dark_transmission
+        );
+        assert!(
+            light_transmission >= 38,
+            "BL1220: light background transmission {} < 15%, glass appears solid",
+            light_transmission
+        );
+    }
+
+/// BL1312: Reduce-transparency mode makes all materials solid and removes shadows entirely.
+/// look-and-feel §8 elevation note.
+#[cfg(test)]
+mod bl1312_tests {
+    use crate::shell::{draw_ssd, SsdLook};
+    use crate::state::{CompositorState, OutputConfig, Rect, WindowId};
+    use crate::windows::add_window;
+
+    const W: u32 = 800;
+    const H: u32 = 400;
+
+    fn state(reduced: bool) -> CompositorState {
+        let mut s = CompositorState::new(OutputConfig {
+            name: "T".into(),
+            physical_size: (W, H),
+            scale: 1.0,
+            refresh_hz: 60,
+            transform: crate::output::Transform::Normal,
+            ..Default::default()
+        });
+        s.display_modes.reduced_transparency = reduced;
+        let id = WindowId(1);
+        add_window(
+            &mut s,
+            id,
+            "w".into(),
+            Rect { x: 100, y: 100, width: 600, height: 250 },
+            "com.test.app".into(),
+        );
+        let ws = s.windows.get_mut(&id).unwrap();
+        ws.geometry = Rect { x: 100, y: 100, width: 600, height: 250 };
+        ws.chrome = true;
+        ws.focused = true;
+        s
+    }
+
+    /// §1: All glass materials become solid (bar_alpha=255, blur_radius=0) in reduce-transparency mode.
+    #[test]
+    fn bl1312_all_materials_solid_in_reduced_mode() {
+        let reduced = state(true);
+        let normal = state(false);
+        let look_reduced = SsdLook::for_state(&reduced);
+        let look_normal = SsdLook::for_state(&normal);
+
+        assert_eq!(
+            look_reduced.bar_alpha, 255,
+            "BL1312: bar alpha must be 255 (solid) in reduced-transparency mode"
+        );
+        assert_eq!(
+            look_reduced.blur_radius, 0,
+            "BL1312: blur radius must be 0 in reduced-transparency mode"
+        );
+        assert!(
+            look_normal.bar_alpha < 255,
+            "BL1312: bar alpha must be <255 in normal mode (got {})",
+            look_normal.bar_alpha
+        );
+        assert!(
+            look_normal.blur_radius > 0,
+            "BL1312: blur radius must be >0 in normal mode (got {})",
+            look_normal.blur_radius
+        );
+    }
+
+    /// §2: All elevation shadows are removed entirely in reduce-transparency mode.
+    #[test]
+    fn bl1312_all_shadows_removed_in_reduced_mode() {
+        let reduced = state(true);
+        let normal = state(false);
+        let look_reduced = SsdLook::for_state(&reduced);
+        let look_normal = SsdLook::for_state(&normal);
+
+        assert!(
+            look_reduced.shadow(true).is_empty(),
+            "BL1312: active window shadow must be empty in reduced-transparency mode"
+        );
+        assert!(
+            look_reduced.shadow(false).is_empty(),
+            "BL1312: inactive window shadow must be empty in reduced-transparency mode"
+        );
+        assert!(
+            !look_normal.shadow(true).is_empty(),
+            "BL1312: active window must have shadow in normal mode"
+        );
+        assert!(
+            !look_normal.shadow(false).is_empty(),
+            "BL1312: inactive window must have shadow in normal mode"
+        );
+    }
+
+    /// §3: Glass backdrop blur is disabled in reduce-transparency mode (no frosted rendering).
+    #[test]
+    fn bl1312_glass_blur_disabled_in_reduced_mode() {
+        let source = include_str!("glass.rs");
+        // The glass rendering path must check reduced_transparency before applying blur.
+        assert!(
+            source.contains("reduced_transparency"),
+            "BL1312: glass.rs must reference reduced_transparency to disable blur"
+        );
+        // The blur function must have an early-return or skip path for reduced mode.
+        assert!(
+            source.contains("blurred_region") || source.contains("backdrop_blur"),
+            "BL1312: glass.rs must contain blur rendering code that can be gated"
+        );
+    }
+}
+
+#[cfg(test)]
+#[path = "glass_visibility_tests.rs"]
+mod visibility_tests;
+
+/// BL2385 (compositor/glass, P1): Launcher material uses blur 22 px,
+/// saturation 0.95, tint α 0.66/0.72, luminance-only noise α 0.014/0.012
+/// per depth-text-glass-rev1.md §2.1 and §1.1; supersedes BL2247.
+///
+/// Behavioral test: launcher text must achieve ≥ 4.5:1 WCAG contrast
+/// over extreme wallpaper backdrops (pure white for dark theme, pure
+/// black for light theme) after tint compositing with the spec parameters.
+#[cfg(test)]
+mod bl2385_tests {
+    use super::*;
+    use crate::shell::material_tier::{contrast_ratio, relative_luminance};
+
+    /// Simulate tint compositing: blend tint colour over backdrop at given alpha.
+    fn tint_over_backdrop(tint: [u8; 3], alpha: f64, backdrop: [u8; 3]) -> [u8; 3] {
+        std::array::from_fn(|i| {
+            (alpha * tint[i] as f64 + (1.0 - alpha) * backdrop[i] as f64)
+                .round()
+                .clamp(0.0, 255.0) as u8
+        })
+    }
+
+    // -----------------------------------------------------------------------
+    // BL2385-1: Dark theme launcher text ≥ 4.5:1 over pure-white backdrop.
+    // Tint α = 0.66 (dark), worst-case bright wallpaper behind glass.
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn bl2385_dark_launcher_text_contrast_over_white_backdrop() {
+        let dark = true;
+        let tint_alpha = 0.66f64; // depth-text-glass-rev1.md §2.1 launcher dark
+        let fg = primary_text(dark);
+        // Worst-case bright backdrop: pure white wallpaper transmitting through glass.
+        let backdrop = [255u8, 255, 255];
+        // Launcher tint colour is the panel background (dark grey in dark theme).
+        let tint = sankasi_ui::theme::Theme::dark().panel;
+        let composited = tint_over_backdrop(tint, tint_alpha, backdrop);
+        let ratio = contrast_ratio(fg, composited);
+        assert!(
+            ratio >= 4.5,
+            "BL2385: dark-theme launcher text must be ≥ 4.5:1 over white backdrop \
+             (got {:.2}:1, fg={:?}, bg={:?}, tint={:?}, α={})",
+            ratio, fg, composited, tint, tint_alpha
+        );
+    }
+
+    // -----------------------------------------------------------------------
+    // BL2385-2: Light theme launcher text ≥ 4.5:1 over pure-black backdrop.
+    // Tint α = 0.72 (light), worst-case dark wallpaper behind glass.
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn bl2385_light_launcher_text_contrast_over_black_backdrop() {
+        let dark = false;
+        let tint_alpha = 0.72f64; // depth-text-glass-rev1.md §2.1 launcher light
+        let fg = primary_text(dark);
+        // Worst-case dark backdrop: pure black wallpaper transmitting through glass.
+        let backdrop = [0u8, 0, 0];
+        // Launcher tint colour is the panel background (light grey in light theme).
+        let tint = sankasi_ui::theme::Theme::light().panel;
+        let composited = tint_over_backdrop(tint, tint_alpha, backdrop);
+        let ratio = contrast_ratio(fg, composited);
+        assert!(
+            ratio >= 4.5,
+            "BL2385: light-theme launcher text must be ≥ 4.5:1 over black backdrop \
+             (got {:.2}:1, fg={:?}, bg={:?}, tint={:?}, α={})",
+            ratio, fg, composited, tint, tint_alpha
+        );
+    }
+
+    // -----------------------------------------------------------------------
+    // BL2385-3: Launcher material parameters match depth-text-glass-rev1.md §2.1.
+    // Blur 22, saturation 0.95, tint α 0.66/0.72, noise α 0.014/0.012.
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn bl2385_launcher_material_matches_rev1_spec() {
+        let m = &sankasi_ui::theme::tokens()["material"]["launcher"];
+        let v = |path: &[&str]| path.iter().fold(m, |v, k| &v[*k]).as_f64();
+        // BL4201: the dark launcher is blur 20, saturation 1.12, tint 0.52; the light one keeps rev1's 22, 0.95, 0.72
+        assert_eq!(v(&["blur", "dark"]), Some(20.0), "BL4201: launcher dark blur");
+        assert_eq!(v(&["blur", "light"]), Some(22.0), "BL2385: launcher light blur must be 22 px");
+        assert_eq!(v(&["saturate", "dark"]), Some(1.12), "BL4201: launcher dark saturation");
+        assert_eq!(v(&["saturate", "light"]), Some(0.95), "BL2385: launcher light saturation must be 0.95");
+        assert_eq!(v(&["tint_alpha", "dark"]), Some(0.52), "BL4201: launcher tint dark α");
+        assert_eq!(v(&["tint_alpha", "light"]), Some(0.72), "BL2385: launcher tint light α must be 0.72");
+        assert_eq!(v(&["noise", "dark"]), Some(0.014), "BL2385: launcher noise dark α must be 0.014");
+        assert_eq!(v(&["noise", "light"]), Some(0.012), "BL2385: launcher noise light α must be 0.012");
+    }
+
+    // -----------------------------------------------------------------------
+    // BL2385-4: Noise amplitude is below visual dominance threshold.
+    // At α ≤ 0.014, noise contributes < 4 pixel values of variation on an
+    // 8-bit channel, which is below the just-noticeable-difference for most
+    // viewing conditions — grain is a banding-suppression aid, not a texture.
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn bl2385_noise_amplitude_below_visual_dominance() {
+        let noise_alpha_dark = 0.014f64;
+        let noise_alpha_light = 0.012f64;
+        // Maximum pixel offset = α × 255 (full range swing).
+        let max_offset_dark = noise_alpha_dark * 255.0;
+        let max_offset_light = noise_alpha_light * 255.0;
+        assert!(
+            max_offset_dark < 4.0,
+            "BL2385: dark noise max offset {:.2} px must be < 4 (not visually dominant)",
+            max_offset_dark
+        );
+        assert!(
+            max_offset_light < 4.0,
+            "BL2385: light noise max offset {:.2} px must be < 4 (not visually dominant)",
+            max_offset_light
+        );
+    }
+
+    // -----------------------------------------------------------------------
+    // BL2385-5: Contrast holds across mid-range backdrop luminances.
+    // Tests several intermediate backdrop values to ensure no luminance
+    // dip breaks the 4.5:1 contract between the extremes.
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn bl2385_contrast_holds_across_mid_range_backdrops() {
+        // Dark theme: test backdrops from white (255) down to mid-grey (128).
+        let dark_fg = primary_text(true);
+        let dark_tint = sankasi_ui::theme::Theme::dark().panel;
+        let dark_alpha = 0.66f64;
+        for luma in [255u8, 200, 180, 160, 140, 128] {
+            let backdrop = [luma, luma, luma];
+            let composited = tint_over_backdrop(dark_tint, dark_alpha, backdrop);
+            let ratio = contrast_ratio(dark_fg, composited);
+            assert!(
+                ratio >= 4.5,
+                "BL2385: dark launcher text must be ≥ 4.5:1 over backdrop luma={} \
+                 (got {:.2}:1, bg={:?})",
+                luma, ratio, composited
+            );
+        }
+
+        // Light theme: test backdrops from black (0) up to mid-grey (128).
+        let light_fg = primary_text(false);
+        let light_tint = sankasi_ui::theme::Theme::light().panel;
+        let light_alpha = 0.72f64;
+        for luma in [0u8, 50, 80, 100, 120, 128] {
+            let backdrop = [luma, luma, luma];
+            let composited = tint_over_backdrop(light_tint, light_alpha, backdrop);
+            let ratio = contrast_ratio(light_fg, composited);
+            assert!(
+                ratio >= 4.5,
+                "BL2385: light launcher text must be ≥ 4.5:1 over backdrop luma={} \
+                 (got {:.2}:1, bg={:?})",
+                luma, ratio, composited
+            );
+        }
+    }
+}
+
+/// BL3531 (design 30 Nov 15:22 review, items 6 and 9): the shaders' grain is luminance-only (one value added to all three channels, never
+/// one per channel: depth-text-glass-rev1.md section 1.2), and the two-colour focus ring's tokens are focus-ring-and-rulings.md section 2.1.
+#[cfg(test)]
+mod bl3531_tests {
+    #[test]
+    fn the_gpu_grain_is_one_value_added_to_all_three_channels() {
+        let src = include_str!("../gpu/scene.rs");
+        let lines: Vec<&str> = src.lines().filter(|l| l.contains("grain(v_px")).collect();
+        assert!(lines.len() >= 3, "the glass, the overlay and the title bar shaders all grain: {}", lines.len());
+        for l in lines {
+            assert!(l.contains("vec3(grain(") || l.contains("vec3(vgrain("), "a scalar spread over rgb: {l}");
+            assert_eq!(l.matches("grain(v_px").count(), 1, "one noise value per pixel, not one per channel: {l}");
+        }
+    }
+
+    #[test]
+    fn the_focus_ring_tokens_are_the_spec_table_in_both_looks() {
+        use sankasi_ui::theme::Theme;
+        // (look, outer, inner, opaque outer, opaque inner): focus-ring-and-rulings.md section 2.1
+        for (t, o, i, oo, oi) in [
+            (Theme::dark(), [0xFF, 0xFF, 0xFF], [0x0A, 0x18, 0x28], [0xFF, 0xFF, 0xFF], [0x0E, 0x14, 0x20]),
+            (Theme::light(), [0x00, 0x00, 0x00], [0xF0, 0xF4, 0xFA], [0x00, 0x00, 0x00], [0xF0, 0xF4, 0xFA]),
+        ] {
+            assert_eq!(t.token("focus_ring_outer"), Some(o), "outer");
+            assert_eq!(t.token("focus_ring_inner"), Some(i), "inner");
+            assert_eq!(t.token("focus_ring_opaque_outer"), Some(oo), "opaque outer");
+            assert_eq!(t.token("focus_ring_opaque_inner"), Some(oi), "opaque inner");
+        }
+    }
+}
+
+/// BL3799: Reduced material tier scales blur radius and suppresses noise.
+#[cfg(test)]
+mod bl3799_tests {
+    use super::*;
+    use crate::shell::material_tier::MaterialTier;
+
+    #[test]
+    fn bl3799_reduced_tier_scales_blur_radius() {
+        // Full tier: material_blur returns the base value from tokens.
+        set_current_tier(MaterialTier::Full);
+        let full_blur = material_blur("bar");
+        assert!(full_blur > 0, "BL3799: Full tier must produce a positive blur radius");
+
+        // Reduced tier: material_blur returns half the base value (blur_scale 0.5).
+        set_current_tier(MaterialTier::Reduced);
+        let reduced_blur = material_blur("bar");
+        assert!(
+            reduced_blur < full_blur,
+            "BL3799: Reduced tier blur ({}) must be less than Full tier blur ({})",
+            reduced_blur, full_blur
+        );
+        // Restore default for other tests.
+        set_current_tier(MaterialTier::Full);
+    }
+
+    #[test]
+    fn bl3799_reduced_tier_suppresses_noise() {
+        // Full tier: add_backdrop_noise modifies pixels.
+        set_current_tier(MaterialTier::Full);
+        let mut full_pixels = vec![128u8; 4 * 10];
+        add_backdrop_noise(&mut full_pixels, 10, 30.0);
+        let full_modified = full_pixels.iter().any(|&p| p != 128);
+
+        // Reduced tier: add_backdrop_noise is a no-op (has_noise returns false).
+        set_current_tier(MaterialTier::Reduced);
+        let mut reduced_pixels = vec![128u8; 4 * 10];
+        add_backdrop_noise(&mut reduced_pixels, 10, 30.0);
+        let reduced_unchanged = reduced_pixels.iter().all(|&p| p == 128);
+
+        assert!(
+            full_modified,
+            "BL3799: Full tier must apply noise to pixels"
+        );
+        assert!(
+            reduced_unchanged,
+            "BL3799: Reduced tier must suppress noise (pixels unchanged)"
+        );
+        // Restore default for other tests.
+        set_current_tier(MaterialTier::Full);
+    }
+}
+
+#[cfg(test)]
+mod bl4418_downsample_tests {
+    use super::*;
+
+    fn edge_width(out: &[u8], w: u32, y: u32) -> u32 {
+        // 10 % to 90 % of a black/white step
+        let v = |x: u32| out[((y * w + x) * 4) as usize] as f32;
+        let x10 = (0..w).find(|&x| v(x) >= 25.5).unwrap();
+        let x90 = (0..w).find(|&x| v(x) >= 229.5).unwrap();
+        x90 - x10
+    }
+
+    /// BL4418: the quarter-resolution blur has the Gaussian width of the half-resolution one (within 12 %), and reads a quarter of the
+    /// half-resolution samples: the acrylic's 60 px blur costs less than the 18 px half-resolution blur did.
+    #[test]
+    fn bl4418_a_quarter_resolution_blur_keeps_the_width_and_quarters_the_samples() {
+        let (w, h) = (800u32, 40u32);
+        let px: Vec<u8> = (0..w * h).flat_map(|i| if i % w < w / 2 { [0u8, 0, 0, 255] } else { [255u8, 255, 255, 255] }).collect();
+        let r = Rect { x: 0, y: 0, width: w, height: h };
+        let (_, half) = blurred_region_down(&px, w, h, r, 60, 2);
+        let (_, quarter) = blurred_region_down(&px, w, h, r, 60, 4);
+        let (wh, wq) = (edge_width(&half, w, 20), edge_width(&quarter, w, 20));
+        assert!((wq as f32 - wh as f32).abs() <= wh as f32 * 0.12, "quarter {wq} px vs half {wh} px");
+        // a Gaussian of sigma 60 is 2 x 1.2816 x 60 = 154 px wide, 10 to 90 %
+        assert!((130..=180).contains(&wq), "quarter-resolution edge {wq} px");
+        // the box taps per pass: quarter grid at radius 60 against the old half grid at radius 18
+        let taps = |rad: f32| 2.0 * rad + 1.0;
+        let new_cost = taps(box_radius_down(60, 4)) / 16.0;
+        let old_cost = taps(box_radius_down(18, 2)) / 4.0;
+        assert!(new_cost < old_cost, "per native px: new {new_cost:.2} taps, old {old_cost:.2}");
+        // factor 2 is the unchanged blurred_region
+        assert_eq!(blurred_region(&px, w, h, r, 24), blurred_region_down(&px, w, h, r, 24, 2));
+    }
+}

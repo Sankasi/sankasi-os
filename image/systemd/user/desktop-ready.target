@@ -1,0 +1,8 @@
+[Unit]
+Description=Sankasi Desktop Ready — fully interactive desktop (top-bar rendered, autostart apps launched, input responsive)
+Documentation=https://github.com/Sankasi/sankasi-os/blob/main/docs/design/fluid.md
+After=graphical-session.target sankasi-compositor.service
+Wants=sankasi-compositor.service
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,98 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 800" width="1200" height="800">
+  <defs>
+    <style>
+      .bg { fill: #090B0F; }
+      .window { fill: #15181D; }
+      .titlebar { fill: #191D23; }
+      .sidebar { fill: #101318; }
+      .surface { fill: #15181D; }
+      .border { stroke: #292E36; stroke-width: 1; fill: none; }
+      .divider { stroke: #303640; stroke-width: 1; }
+      .text-primary { fill: #F4F6F9; font-family: sans-serif; }
+      .text-secondary { fill: #AAB2BF; font-family: sans-serif; }
+      .text-muted { fill: #929CA8; font-family: sans-serif; }
+      .accent { fill: #3569BD; }
+      .hover { fill: #252A32; }
+      .selected { fill: #273A56; }
+      .btn-text { fill: #FFFFFF; font-family: sans-serif; font-size: 13px; }
+      .success { fill: #55C698; }
+      .coral { fill: #FF7479; }
+      .amber { fill: #E7B55E; }
+      .teal { fill: #55C698; }
+    </style>
+  </defs>
+  <rect class="bg" width="1200" height="800"/>
+  <rect class="window" x="40" y="40" width="1120" height="720" rx="8"/>
+  <rect class="border" x="40" y="40" width="1120" height="720" rx="8"/>
+  <rect class="titlebar" x="40" y="40" width="1120" height="28" rx="8"/>
+  <rect class="titlebar" x="40" y="60" width="1120" height="8"/>
+  <circle class="teal" cx="1118" cy="54" r="6"/>
+  <circle class="amber" cx="1104" cy="54" r="6"/>
+  <circle class="coral" cx="1090" cy="54" r="6"/>
+  <rect class="sidebar" x="40" y="68" width="220" height="692"/>
+  <line class="border" x1="260" y1="68" x2="260" y2="760"/>
+  <text class="text-muted" x="56" y="96" font-size="11" font-weight="600">SETTINGS</text>
+  <text class="text-secondary" x="64" y="120" font-size="13">Display</text>
+  <rect class="selected" x="48" y="128" width="204" height="30" rx="4"/>
+  <text class="text-primary" x="64" y="148" font-size="13" font-weight="600">Network</text>
+  <text class="text-secondary" x="64" y="168" font-size="13">Sound</text>
+  <text class="text-secondary" x="64" y="192" font-size="13">Power</text>
+  <text class="text-secondary" x="64" y="216" font-size="13">Users</text>
+  <text class="text-secondary" x="64" y="240" font-size="13">Wallpaper</text>
+  <text class="text-secondary" x="64" y="264" font-size="13">Keyboard</text>
+  <text class="text-secondary" x="64" y="288" font-size="13">Appearance</text>
+  <text class="text-secondary" x="64" y="312" font-size="13">About</text>
+  <text class="text-primary" x="290" y="108" font-size="20" font-weight="600">Network</text>
+  <!-- Wi-Fi section -->
+  <text class="text-muted" x="290" y="148" font-size="11" font-weight="600">WI-FI</text>
+  <rect class="surface" x="290" y="160" width="850" height="56" rx="6"/>
+  <rect class="border" x="290" y="160" width="850" height="56" rx="6"/>
+  <text class="text-primary" x="310" y="186" font-size="14">Wi-Fi</text>
+  <text class="text-success" x="310" y="204" font-size="12">Connected to HomeNetwork_5G</text>
+  <rect fill="#273A56" x="1060" y="176" width="40" height="22" rx="11"/>
+  <circle class="success" cx="1088" cy="187" r="9"/>
+  <!-- Available networks -->
+  <text class="text-muted" x="290" y="248" font-size="11" font-weight="600">AVAILABLE NETWORKS</text>
+  <g transform="translate(290,260)">
+    <rect class="hover" width="850" height="44" rx="4"/>
+    <text class="text-primary" x="20" y="28" font-size="13">Neighbour_WiFi</text>
+    <text class="text-muted" x="700" y="28" font-size="12">🔒 Strong</text>
+    <rect class="accent" x="780" y="10" width="60" height="24" rx="4"/>
+    <text class="btn-text" x="810" y="27" text-anchor="middle" font-size="11">Connect</text>
+  </g>
+  <g transform="translate(290,308)">
+    <rect class="surface" width="850" height="44" rx="4"/>
+    <text class="text-primary" x="20" y="28" font-size="13">CoffeeShop_Free</text>
+    <text class="text-muted" x="700" y="28" font-size="12">Open · Medium</text>
+    <rect fill="#292E36" x="780" y="10" width="60" height="24" rx="4"/>
+    <text class="text-secondary" x="810" y="27" text-anchor="middle" font-size="11">Connect</text>
+  </g>
+  <g transform="translate(290,356)">
+    <rect class="surface" width="850" height="44" rx="4"/>
+    <text class="text-primary" x="20" y="28" font-size="13">Guest_Network</text>
+    <text class="text-muted" x="700" y="28" font-size="12">🔒 Weak</text>
+    <rect fill="#292E36" x="780" y="10" width="60" height="24" rx="4"/>
+    <text class="text-secondary" x="810" y="27" text-anchor="middle" font-size="11">Connect</text>
+  </g>
+  <!-- Ethernet section -->
+  <text class="text-muted" x="290" y="436" font-size="11" font-weight="600">ETHERNET</text>
+  <rect class="surface" x="290" y="448" width="850" height="56" rx="6"/>
+  <rect class="border" x="290" y="448" width="850" height="56" rx="6"/>
+  <text class="text-primary" x="310" y="474" font-size="14">Wired Connection</text>
+  <text class="text-muted" x="310" y="492" font-size="12">Not connected</text>
+  <!-- VPN section -->
+  <text class="text-muted" x="290" y="540" font-size="11" font-weight="600">VPN</text>
+  <rect class="surface" x="290" y="552" width="850" height="56" rx="6"/>
+  <rect class="border" x="290" y="552" width="850" height="56" rx="6"/>
+  <text class="text-primary" x="310" y="578" font-size="14">VPN Connections</text>
+  <text class="text-muted" x="310" y="596" font-size="12">No VPN configured</text>
+  <rect class="accent" x="1040" y="566" width="80" height="28" rx="4"/>
+  <text class="btn-text" x="1080" y="585" text-anchor="middle" font-size="12">Add VPN</text>
+  <!-- Proxy section -->
+  <text class="text-muted" x="290" y="644" font-size="11" font-weight="600">PROXY</text>
+  <rect class="surface" x="290" y="656" width="850" height="48" rx="6"/>
+  <rect class="border" x="290" y="656" width="850" height="48" rx="6"/>
+  <text class="text-primary" x="310" y="682" font-size="14">Network Proxy</text>
+  <text class="text-muted" x="310" y="698" font-size="12">Disabled</text>
+</svg>

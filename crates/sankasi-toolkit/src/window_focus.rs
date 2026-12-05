@@ -1,0 +1,246 @@
+//! BL3764 (docs/design/dark-elevation.md addendum 3): the focus state of the application's window as a level, so the root panel fill can follow it. The window's xdg_toplevel
+//! `activated` state is recorded by the Wayland dispatch (`set_active`); `level` is the eased 0..1 (140 ms, the registry's `shell.hover` standard curve) the painters read.
+use crate::anim::HoverAnim;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
+use std::time::Instant;
+
+/// Whether the compositor has told this process its window's focus yet. Until it has (a headless frame, a test, the first instant of a window) the root fill is the theme's bg as it was:
+/// the lift follows a state that is known, not a guess.
+static KNOWN: AtomicBool = AtomicBool::new(false);
+
+fn state() -> &'static Mutex<HoverAnim> {
+    static S: std::sync::OnceLock<Mutex<HoverAnim>> = std::sync::OnceLock::new();
+    S.get_or_init(|| {
+        // a window starts active (the first frame is the focused look); the compositor's first configure says otherwise
+        let mut h = HoverAnim::new();
+        h.set(Some(0), Instant::now());
+        Mutex::new(h)
+    })
+}
+
+/// The window became active or inactive (xdg_toplevel `activated`).
+pub fn set_active(active: bool) {
+    KNOWN.store(true, Ordering::Relaxed);
+    SETTLED_EMITTED.store(false, Ordering::Relaxed);
+    state().lock().unwrap().set(active.then_some(0), Instant::now());
+}
+
+/// The focus level now: 1 active, 0 inactive, in between while it eases.
+pub fn level(now: Instant) -> f32 {
+    state().lock().unwrap().level(0, now)
+}
+
+/// Whether the level is still easing (the app keeps its frame tick while it is).
+pub fn animating(now: Instant) -> bool {
+    // BL4410: a hover fade keeps the frame tick too (the toolkit's wait loops and `needs_frame` read this)
+    state().lock().unwrap().animating(now) || crate::hover::animating(now)
+}
+
+static SETTLED_EMITTED: AtomicBool = AtomicBool::new(true);
+
+/// Whether the toolkit's wait loops should hand the app a redraw now: while the level eases, and once more when it has settled (so the final fill is drawn and the fade never stops half way).
+pub fn needs_frame(now: Instant) -> bool {
+    if !KNOWN.load(Ordering::Relaxed) {
+        return false;
+    }
+    if animating(now) {
+        SETTLED_EMITTED.store(false, Ordering::Relaxed);
+        return true;
+    }
+    !SETTLED_EMITTED.swap(true, Ordering::Relaxed)
+}
+
+/// Reduce motion: the level jumps.
+pub fn set_reduce_motion(on: bool) {
+    state().lock().unwrap().set_reduce_motion(on);
+}
+
+thread_local! {
+    static GLASS_KEY: std::cell::Cell<Option<[u8; 3]>> = const { std::cell::Cell::new(None) };
+    static GLASS_TARGET: std::cell::Cell<Option<(u32, u32)>> = const { std::cell::Cell::new(None) };
+    static GLASS_ROLES: std::cell::RefCell<Vec<[u8; 3]>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// BL4416: the colours of the theme's window surface roles (bg, panel, window, surface, sidebar): in a glass pass a large rectangle filled with one of
+/// them is the window's page, not a card, and takes the key colour like the root clear (apps that paint their page with a fill, not a clear).
+pub fn set_glass_roles(roles: Vec<[u8; 3]>) {
+    GLASS_ROLES.with(|r| *r.borrow_mut() = roles);
+}
+
+/// The key colour for a `w` x `h` px fill of colour `c` in a `total` px frame, when it is the page: a glass pass, a role colour, at least a sixth of
+/// the frame.
+pub fn glass_fill_key(c: [u8; 3], area_px: u64, total_px: u64) -> Option<[u8; 3]> {
+    let k = glass_key()?;
+    if area_px * 6 < total_px {
+        return None;
+    }
+    GLASS_ROLES.with(|r| r.borrow().contains(&c)).then_some(k)
+}
+
+/// BL4416: the pixel size of the frame a glass pass draws (`vibrancy::glass_argb` sets it): a whole-buffer `Renderer::clear` of that size is the
+/// window's root fill, so it takes the key colour like every other root fill, whatever the app clears with. Smaller or larger scratch
+/// renderers are not the window and keep the colour they ask for. `None` means any size.
+pub fn set_glass_target(size_px: Option<(u32, u32)>) {
+    GLASS_TARGET.with(|t| t.set(size_px));
+}
+
+/// The colour a whole-buffer clear of a `size_px` renderer must use in a glass pass, if it is the window being drawn as glass.
+pub fn glass_clear_key(size_px: (u32, u32)) -> Option<[u8; 3]> {
+    let k = glass_key()?;
+    match GLASS_TARGET.with(|t| t.get()) {
+        Some(t) if t != size_px => None,
+        _ => Some(k),
+    }
+}
+
+/// BL4411: draw the window as glass. While a key colour is set, every root fill (`window_bg`, `frame_fill`, `canvas`, `fill`, `root`) is that
+/// colour: an app that draws its frame twice, once with key black and once with key white, and turns the pair into premultiplied ARGB
+/// (`vibrancy::premultiplied_from_black_white`) gets a frame whose root background is alpha 0, so the compositor's acrylic shows through, with the
+/// text, icons, cards and controls drawn on it as they are. `None` (the default) is the opaque window.
+pub fn set_glass_key(key: Option<[u8; 3]>) {
+    GLASS_KEY.with(|k| k.set(key));
+}
+
+/// The key colour of the glass pass being drawn, if any.
+pub fn glass_key() -> Option<[u8; 3]> {
+    GLASS_KEY.with(|k| k.get())
+}
+
+/// BL4443 (design 5 Dec, design-review/bl4443-bl4446-design-0630/spec.md): the backing colour of a surface on the window material, BL4418's
+/// neutral tint (it replaces the v7 navy, which made the Terminal and the bands read blue).
+pub const BACKING_DARK: [u8; 3] = [0x1C, 0x20, 0x28];
+pub const BACKING_LIGHT: [u8; 3] = [0xF4, 0xF6, 0xFA];
+/// BL4443: the backing alpha per use, the same in both looks (design): a card, a band (toolbar, tab strip, header), a sidebar, dense text output
+/// (terminal, log, editor). The window root, ordinary content and empty states have none (alpha 0); a pixel gets at most one backing.
+pub const BACKING_CARD: f32 = 0.08;
+pub const BACKING_BAND: f32 = 0.22;
+pub const BACKING_SIDEBAR: f32 = 0.28;
+pub const BACKING_TEXT_OUTPUT: f32 = 0.40;
+
+/// The dense backing of a surface on the acrylic (a card, the footer band): BL4418's neutral tint (`BACKING_DARK` / `BACKING_LIGHT`) at
+/// `strength` alpha, as the key mixed toward the tint, so the black and white passes differ by exactly that alpha and the frame carries it as a
+/// real translucent fill. `None` outside a glass pass.
+pub fn glass_tint(theme: &sankasi_ui::theme::Theme, strength: f32) -> Option<[u8; 3]> {
+    let k = glass_key()?;
+    let (tint, a) = if theme.dark { (BACKING_DARK, strength) } else { (BACKING_LIGHT, strength) };
+    let m = |kc: u8, tc: u8| (kc as f32 + (tc as f32 - kc as f32) * a.clamp(0.0, 1.0)).round() as u8;
+    Some([m(k[0], tint[0]), m(k[1], tint[1]), m(k[2], tint[2])])
+}
+
+/// BL4122 (addendum 4): the root PAGE fill of an application window: the theme's `bg` with the page lift (`elevation.page_bg`, +0.000): pages are not lifted by focus any more, so
+/// the cards in them stay lighter than they are. (It was the bg lifted by the eased focus level, +0.074 / +0.028, in addendum 3.)
+pub fn window_bg(theme: &sankasi_ui::theme::Theme, now: Instant) -> [u8; 3] {
+    let _ = now;
+    if let Some(k) = glass_key() {
+        return k;
+    }
+    sankasi_ui::theme::page_bg(theme.token("bg").unwrap_or(theme.bg), theme.dark && !theme.hc)
+}
+
+/// BL4122: a window's outer FRAME / chrome fill: `base` lifted by the eased focus level between `elevation.window_bg.unfocused` (+0.000) and `focused` (+0.018); `base` until the
+/// focus is known and on the light theme. For what paints a frame; no page or canvas uses it.
+pub fn frame_fill(base: [u8; 3], theme: &sankasi_ui::theme::Theme, now: Instant) -> [u8; 3] {
+    if let Some(k) = glass_key() {
+        return k;
+    }
+    if !KNOWN.load(Ordering::Relaxed) {
+        return base;
+    }
+    sankasi_ui::theme::window_bg(base, level(now), theme.dark && !theme.hc)
+}
+
+/// BL4122: a content canvas fill (Terminal, editor): `base` with `elevation.window_canvas` (+0.000): Obsidian stays Obsidian, whatever the window's focus.
+pub fn canvas(base: [u8; 3], theme: &sankasi_ui::theme::Theme) -> [u8; 3] {
+    if let Some(k) = glass_key() {
+        return k;
+    }
+    sankasi_ui::theme::window_canvas(base, theme.dark && !theme.hc)
+}
+
+/// A root fill colour `base` (a theme role: bg, window, panel) lifted by the window's eased focus level on dark; `base` as it is until the focus is known and on the light theme.
+pub fn fill(base: [u8; 3], theme: &sankasi_ui::theme::Theme, now: Instant) -> [u8; 3] {
+    let _ = now;
+    if let Some(k) = glass_key() {
+        return k;
+    }
+    sankasi_ui::theme::page_bg(base, theme.dark && !theme.hc)
+}
+
+/// The root fill of an application window for apps that draw without a clock at hand: `fill` at now. One line at the app's root clear: `buf.clear(window_focus::root(bg, theme))`.
+pub fn root(base: [u8; 3], theme: &sankasi_ui::theme::Theme) -> [u8; 3] {
+    fill(base, theme, Instant::now())
+}
+
+/// The pure form of the fill: `base` at focus level `level` (0 unfocused .. 1 focused) on `theme`, whatever the window's state: what the painters compute, for tests.
+pub fn fill_at_level(base: [u8; 3], theme: &sankasi_ui::theme::Theme, level: f32) -> [u8; 3] {
+    sankasi_ui::theme::window_bg(base, level, theme.dark && !theme.hc)
+}
+
+#[cfg(test)]
+mod glass_tests {
+    use super::*;
+
+    /// BL4411: with a glass key every root fill is the key (so the black and white passes differ everywhere the root shows), and without
+    /// one the fills are the theme's.
+    #[test]
+    fn a_glass_key_replaces_every_root_fill() {
+        let theme = sankasi_ui::theme::Theme::dark();
+        let now = Instant::now();
+        let plain = [window_bg(&theme, now), fill(theme.bg, &theme, now), frame_fill(theme.bg, &theme, now), canvas(theme.bg, &theme), root(theme.bg, &theme)];
+        assert!(plain.iter().all(|c| *c != [255, 255, 255] && *c != [0, 0, 0]));
+        for key in [[0u8, 0, 0], [255, 255, 255]] {
+            set_glass_key(Some(key));
+            let got = [window_bg(&theme, now), fill(theme.bg, &theme, now), frame_fill(theme.bg, &theme, now), canvas(theme.bg, &theme), root(theme.bg, &theme)];
+            set_glass_key(None);
+            assert!(got.iter().all(|c| *c == key), "{got:?}");
+        }
+        assert_eq!(glass_key(), None);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    /// BL4122 (addendum 4): the FRAME fill eases monotonically over 140 ms from +0.018 (focused) to +0.000 (unfocused); a page and a canvas take no lift at all, in either state, on every
+    /// root role the apps clear with; the light theme is untouched.
+    #[test]
+    fn the_frame_eases_between_018_and_zero_and_pages_and_canvases_are_never_lifted() {
+        let theme = sankasi_ui::theme::Theme::dark();
+        let t0 = Instant::now();
+        set_active(true);
+        {
+            let mut g = state().lock().unwrap();
+            *g = HoverAnim::new();
+            g.set(Some(0), t0);
+        }
+        let y = |c: [u8; 3]| sankasi_ui::theme::luminance_y(c) as f64;
+        let base = theme.token("bg").unwrap_or(theme.bg);
+        let focused = frame_fill(base, &theme, t0 + Duration::from_secs(1));
+        assert!((y(focused) - y(base) - 0.018).abs() < 0.003, "focused frame lift: {}", y(focused) - y(base));
+        state().lock().unwrap().set(None, t0 + Duration::from_secs(1));
+        let mut last = y(focused);
+        for ms in (0..=140).step_by(10) {
+            let now = t0 + Duration::from_secs(1) + Duration::from_millis(ms);
+            let v = y(frame_fill(base, &theme, now));
+            assert!(v <= last + 1e-9, "monotonic at {ms} ms: {v} after {last}");
+            last = v;
+        }
+        let settled = frame_fill(base, &theme, t0 + Duration::from_secs(2));
+        assert!((y(settled) - y(base)).abs() < 0.001, "unfocused frame lift is zero: {}", y(settled) - y(base));
+        for role in ["bg", "window", "panel", "surface"] {
+            let b = theme.token(role).unwrap_or(theme.bg);
+            assert_eq!(root(b, &theme), b, "{role}: root");
+            assert_eq!(canvas(b, &theme), b, "{role}: canvas");
+            // fill_at_level is the FRAME fill (window_bg, +0.018 focused), not a page fill: a page's non-lift is asserted
+            // above through fill/root/canvas, which read elevation.page_bg (+0.000).
+            assert_ne!(fill_at_level(b, &theme, 1.0), b, "{role}: fill_at_level is the frame fill, lifted when focused");
+            assert_eq!(fill_at_level(b, &theme, 0.0), b, "{role}: the unfocused frame takes no lift");
+        }
+        assert_eq!(window_bg(&theme, t0), base);
+        let light = sankasi_ui::theme::Theme::light();
+        assert_eq!(frame_fill(light.token("bg").unwrap_or(light.bg), &light, t0 + Duration::from_secs(2)), light.token("bg").unwrap_or(light.bg));
+    }
+}

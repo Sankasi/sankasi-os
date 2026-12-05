@@ -1,0 +1,33 @@
+[package]
+name = "sankasi-welcome"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "Sankasi OS first-run welcome wizard (ws-astra2)"
+
+[dependencies]
+sankasi-toolkit = { path = "../../crates/sankasi-toolkit" }
+sankasi-ui = { path = "../../crates/sankasi-ui" }
+sankasi-motion = { path = "../../crates/motion" }
+image = { version = "0.24", default-features = false, features = ["png", "jpeg"] }
+log = "0.4"
+env_logger = "0.11"
+# BL300: libc for SIGPIPE ignore at startup (same as store/terminal)
+libc = "0.2"
+# BL426: serde for writing desktop.json in DesktopConfig format
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+zbus = { version = "4", default-features = false, features = ["tokio"] }
+# BL3037: the Wi-Fi step's state machine (sort, password, connect, timeout, skip)
+sankasi-oobe = { path = "../../crates/sankasi-oobe" }
+# BL3037: the window is published to AT-SPI (Orca reads the Wi-Fi list, password field and buttons)
+sankasi-a11y = { path = "../../crates/sankasi-a11y" }
+
+[dev-dependencies]
+fontdue = "0.9"
+png = "0.17"
+tempfile = "3"
+
+[[bin]]
+name = "sankasi-welcome"
+path = "src/main.rs"

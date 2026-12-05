@@ -1,0 +1,24 @@
+# The consent service's platform door: the people on this machine ask here, and who they are decides what they may do.
+# A socket unit, as the service's own group is the surface's and it holds no capability to set another.
+[Unit]
+Description=Sankasi consent service, platform door
+PartOf=sankasi-platform.target
+
+[Socket]
+Service=sankasi-permissions.service
+ListenStream=/run/sankasi/permissions.sock
+# S14: consent.sock for pc_checks/S14.sh. Group sankasi-surface: only the compositor
+# (setgid sankasi-surface) can bind this socket, proving the consent surface is trusted.
+# The platform door (permissions.sock above) uses group sankasi for app bridges.
+ListenStream=/run/sankasi/consent.sock
+SocketMode=0660
+SocketUser=root
+SocketGroup=sankasi-surface
+RemoveOnStop=yes
+# the test machine 20 Nov 10:23: SocketGroup applies to every ListenStream of this unit, so permissions.sock (the app door)
+# became sankasi-surface too and every app launch failed (broker connect PermissionDenied, Notes never opened from
+# Ask Sankasi). Give the app door back to group sankasi; consent.sock keeps sankasi-surface.
+ExecStartPost=/bin/chgrp sankasi /run/sankasi/permissions.sock
+
+[Install]
+WantedBy=sankasi-platform.target

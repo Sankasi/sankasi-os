@@ -1,0 +1,60 @@
+#!/usr/bin/python3 -I
+"""BL488: pkexec entry point; writes only Sankasi's fixed logind drop-in."""
+import os
+from pathlib import Path
+import sys
+import tempfile
+
+DESTINATION = Path('/etc/systemd/logind.conf.d/sankasi-power.conf')
+ACTIONS = {'ignore', 'suspend', 'hibernate', 'hybrid-sleep', 'poweroff', 'lock'}
+
+
+def validated_content(text):
+    if len(text) > 4096:
+        raise ValueError('power policy is too large')
+    lines = [line for line in text.splitlines() if line and not line.startswith('#')]
+    if len(lines) != 4 or lines[0] != '[Login]':
+        raise ValueError('expected one Login section and three power settings')
+    fields = dict(line.split('=', 1) for line in lines[1:])
+    if set(fields) != {'IdleAction', 'IdleActionSec', 'HandleLidSwitch'}:
+        raise ValueError('unexpected or repeated power settings')
+    if fields['IdleAction'] not in ACTIONS or fields['HandleLidSwitch'] not in ACTIONS:
+        raise ValueError('invalid power action')
+    secs = fields['IdleActionSec']
+    if not secs.isascii() or not secs.isdecimal() or not 0 <= int(secs) <= 604800:
+        raise ValueError('invalid idle timeout')
+    return ('# Written by Sankasi Settings\n[Login]\n'
+            f"IdleAction={fields['IdleAction']}\nIdleActionSec={int(secs)}\n"
+            f"HandleLidSwitch={fields['HandleLidSwitch']}\n")
+
+
+def write_dropin(destination, text):
+    content = validated_content(text)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    fd, name = tempfile.mkstemp(prefix='.sankasi-power-', dir=destination.parent)
+    try:
+        with os.fdopen(fd, 'w') as stream:
+            stream.write(content)
+            stream.flush()
+            os.fsync(stream.fileno())
+            os.fchmod(stream.fileno(), 0o644)
+        os.replace(name, destination)
+    finally:
+        Path(name).unlink(missing_ok=True)
+
+
+def main():
+    # Never accept another file, a caller-selected root, or unvalidated INI.
+    if len(sys.argv) != 2 or sys.argv[1] != str(DESTINATION):
+        raise ValueError('only the Sankasi logind drop-in may be written')
+    if os.geteuid() != 0:
+        raise PermissionError('administrator authorization is required')
+    write_dropin(DESTINATION, sys.stdin.read(4097))
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except (OSError, ValueError) as error:
+        print(f'sankasi-logind-helper: {error}', file=sys.stderr)
+        sys.exit(1)

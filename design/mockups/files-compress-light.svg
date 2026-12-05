@@ -1,0 +1,78 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 800" width="1200" height="800">
+ <defs>
+ <style>
+ .bg { fill: #E9EDF2; }
+ .window { fill: #FBFCFD; }
+ .titlebar { fill: #F6F7F9; }
+ .sidebar { fill: #F0F2F5; }
+ .surface { fill: #FFFFFF; }
+ .border { stroke: #DCE1E7; stroke-width: 1; fill: none; }
+ .divider { stroke: #E8EBF0; stroke-width: 1; }
+ .text-primary { fill: #20242B; font-family: sans-serif; }
+ .text-secondary { fill: #596371; font-family: sans-serif; }
+ .text-muted { fill: #737E8B; font-family: sans-serif; }
+ .accent { fill: #2868C7; }
+ .hover { fill: #E8EDF4; }
+ .selected { fill: #E2EBF9; }
+ .coral { fill: #FF7479; }
+ .amber { fill: #E7B55E; }
+ .teal { fill: #55C698; }
+ .progress-bg { fill: #DCE1E7; }
+ .progress-fill { fill: #2868C7; }
+ </style>
+ </defs>
+ <rect class="bg" width="1200" height="800"/>
+ <rect class="window" x="40" y="40" width="1120" height="720" rx="8"/>
+ <rect class="border" x="40" y="40" width="1120" height="720" rx="8"/>
+ <rect class="titlebar" x="40" y="40" width="1120" height="28" rx="8"/>
+ <rect class="titlebar" x="40" y="60" width="1120" height="8"/>
+ <circle class="teal" cx="1118" cy="54" r="6"/>
+ <circle class="amber" cx="1104" cy="54" r="6"/>
+ <circle class="coral" cx="1090" cy="54" r="6"/>
+ <!-- Toolbar -->
+ <rect class="surface" x="240" y="68" width="920" height="44"/>
+ <line class="divider" x1="240" y1="112" x2="1160" y2="112"/>
+ <text class="text-muted" x="260" y="95" font-size="16">←</text>
+ <text class="text-muted" x="284" y="95" font-size="16">→</text>
+ <text class="text-muted" x="312" y="95" font-size="16">↑</text>
+ <rect class="surface" x="340" y="76" width="480" height="28" rx="4"/>
+ <rect class="border" x="340" y="76" width="480" height="28" rx="4"/>
+ <text class="text-secondary" x="352" y="95" font-size="12">Home</text>
+ <text class="text-muted" x="388" y="95" font-size="12">›</text>
+ <text class="text-primary" x="400" y="95" font-size="12" font-weight="600">Documents</text>
+ <!-- Sidebar -->
+ <rect class="sidebar" x="40" y="68" width="200" height="692"/>
+ <line class="border" x1="240" y1="68" x2="240" y2="760"/>
+ <text class="text-muted" x="56" y="92" font-size="11" font-weight="600">PLACES</text>
+ <rect class="selected" x="48" y="100" width="184" height="30" rx="4"/>
+ <text class="text-primary" x="80" y="120" font-size="13">Home</text>
+ <text class="text-secondary" x="64" y="156" font-size="13">Desktop</text>
+ <text class="text-secondary" x="64" y="180" font-size="13">Documents</text>
+ <text class="text-secondary" x="64" y="204" font-size="13">Downloads</text>
+ <!-- File list area with some files visible behind overlay -->
+ <text class="text-secondary" x="260" y="140" font-size="12">report.pdf</text>
+ <text class="text-secondary" x="260" y="164" font-size="12">notes.md</text>
+ <text class="text-secondary" x="260" y="188" font-size="12">photo.jpg</text>
+ <!-- Compress progress dialog centred -->
+ <rect fill="#E9EDF2" fill-opacity="0.6" x="40" y="40" width="1120" height="720" rx="8"/>
+ <rect class="window" x="380" y="280" width="440" height="240" rx="8"/>
+ <rect class="border" x="380" y="280" width="440" height="240" rx="8"/>
+ <rect class="titlebar" x="380" y="280" width="440" height="28" rx="8"/>
+ <rect class="titlebar" x="380" y="300" width="440" height="8"/>
+ <text class="text-primary" x="600" y="299" font-size="13" font-weight="600" text-anchor="middle">Compressing…</text>
+ <!-- Progress content -->
+ <text class="text-primary" x="400" y="340" font-size="14">Creating archive.zip</text>
+ <text class="text-secondary" x="400" y="362" font-size="12">Compressing 24 items — 1.4 GB</text>
+ <!-- Progress bar -->
+ <rect class="progress-bg" x="400" y="384" width="400" height="8" rx="4"/>
+ <rect class="progress-fill" x="400" y="384" width="264" height="8" rx="4"/>
+ <text class="text-muted" x="400" y="412" font-size="12">66% — 924 MB of 1.4 GB</text>
+ <text class="text-secondary" x="400" y="432" font-size="12">Current: photo.jpg (4.2 MB)</text>
+ <!-- Buttons -->
+ <rect class="surface" x="640" y="468" width="80" height="32" rx="6"/>
+ <rect class="border" x="640" y="468" width="80" height="32" rx="6"/>
+ <text class="text-secondary" x="680" y="489" font-size="13" text-anchor="middle">Cancel</text>
+ <rect class="accent" x="730" y="468" width="80" height="32" rx="6"/>
+ <text fill="#FFFFFF" x="770" y="489" font-size="13" font-weight="600" text-anchor="middle" font-family="sans-serif">Pause</text>
+</svg>

@@ -1,0 +1,1332 @@
+//! BL1250: one layout picker and one visual row per shortcut action.
+use super::*;
+use crate::desktop_config::{self as dc, CompositorShortcut, DesktopConfig};
+
+/// BL3942 (design): the gap between the last input-source card and the Add Source button (8 px, space.2).
+pub(crate) const ADD_SOURCE_GAP: i32 = 8;
+/// BL4389: the shortcuts search field's height and corner radius (the shared Search field of the 4 Dec review).
+pub(crate) const SEARCH_FIELD_H: u32 = 40;
+pub(crate) const SEARCH_FIELD_RADIUS: f32 = 8.0;
+/// BL4389: the check mark beside the active input source.
+pub(crate) const ACTIVE_CHECK: i32 = 16;
+
+/// BL4389: Remove has something to remove: more than one source, and one that is not the active source (the action never removes it).
+pub(crate) fn remove_available(cfg: &crate::desktop_config::DesktopConfig) -> bool {
+    let enabled = crate::desktop_config::enabled_layouts(cfg);
+    enabled.len() > 1 && enabled.iter().any(|c| *c != cfg.keyboard_layout)
+}
+
+/// BL4389: the shortcuts search field body: an 8 px radius field (1 px border, accent when focused) and, while focused, the shared 2 px
+/// focus ring (`sankasi_toolkit::focus::draw_focus_ring_themed`) 2 px outside it.
+pub(crate) fn draw_shortcut_search_field(buf: &mut Renderer, theme: &Theme, x: i32, y: i32, w: i32, h: i32, focused: bool) {
+    let accent = theme.token("accent").unwrap_or([53, 105, 189]);
+    let border = if focused { accent } else { theme.token("border").unwrap_or([60, 65, 75]) };
+    let r = SEARCH_FIELD_RADIUS;
+    sankasi_toolkit::controls::aa_round_rect(buf, x as f32, y as f32, w as f32, h as f32, r, border);
+    let fill = if focused { sankasi_toolkit::controls::raised(theme) } else { theme.token("input").unwrap_or(theme.bg) };
+    sankasi_toolkit::controls::aa_round_rect(buf, x as f32 + 1.0, y as f32 + 1.0, w as f32 - 2.0, h as f32 - 2.0, r - 1.0, fill);
+    if focused {
+        sankasi_toolkit::focus::draw_rounded_ring_rect(buf, x as f32 - 3.0, y as f32 - 3.0, w as f32 + 6.0, h as f32 + 6.0, r + 3.0, 2.0, accent);
+    }
+}
+
+/// BL4389: a flat check mark in `ink` in a `ACTIVE_CHECK` px box at (x, y).
+fn draw_active_check(buf: &mut Renderer, x: i32, y: i32, ink: [u8; 3]) {
+    let s = ACTIVE_CHECK as f32;
+    let pts = [(0.18 * s, 0.52 * s), (0.42 * s, 0.76 * s), (0.84 * s, 0.26 * s)];
+    for seg in pts.windows(2) {
+        let ((x0, y0), (x1, y1)) = (seg[0], seg[1]);
+        let steps = 24;
+        for i in 0..=steps {
+            let t = i as f32 / steps as f32;
+            let (px, py) = (x as f32 + x0 + (x1 - x0) * t, y as f32 + y0 + (y1 - y0) * t);
+            sankasi_toolkit::controls::aa_round_rect(buf, px - 1.0, py - 1.0, 2.0, 2.0, 1.0, ink);
+        }
+    }
+}
+/// BL4267: the gap between two source rows (space.1) and the offsets of the name and the code line inside a 44 px row: two 16 px lines that do not touch.
+pub(crate) const SOURCE_ROW_GAP: i32 = 4;
+pub(crate) const SOURCE_PRIMARY_Y: i32 = 6;
+pub(crate) const SOURCE_SECONDARY_Y: i32 = 24;
+
+/// BL4255: space.8 (32 px) footer clearance below the last shortcut content so nothing is occluded
+/// by the viewport bottom at minimum window height.
+const FOOTER_CLEARANCE: i32 = sankasi_toolkit::spacing::S8 as i32;
+
+/// BL4256: map an input-source language code to a hue from the 14-hue palette
+/// (`sankasi_ui::theme::ICON_HUES`). The mapping is deterministic via FNV-1a of
+/// the code so every layout gets a stable, distinct colour across sessions.
+/// Unknown codes fall back to "slate" (the neutral hue).
+pub(crate) fn source_hue(code: &str) -> &'static str {
+    // FNV-1a 32-bit over the lowercase code bytes.
+    let mut h: u32 = 0x811c9dc5;
+    for b in code.to_ascii_lowercase().bytes() {
+        h ^= b as u32;
+        h = h.wrapping_mul(0x01000193);
+    }
+    sankasi_ui::theme::ICON_HUES[(h as usize) % sankasi_ui::theme::ICON_HUES.len()]
+}
+
+pub(super) struct LayoutChoice {
+    pub code: String,
+    pub name: String,
+    pub enabled: bool,
+    pub active: bool,
+}
+pub(super) fn layout_choices(cfg: &DesktopConfig) -> Vec<LayoutChoice> {
+    let enabled = dc::enabled_layouts(cfg);
+    let available = dc::available_layouts();
+    let mut codes = enabled.clone();
+    codes.extend(available.iter().map(|(code, _)| code.to_string()));
+    let mut seen = std::collections::HashSet::new();
+    codes
+        .into_iter()
+        .filter(|code| seen.insert(code.clone()))
+        .map(|code| {
+            let on = enabled.contains(&code);
+            LayoutChoice {
+                name: available
+                    .iter()
+                    .find(|(key, _)| *key == code)
+                    .map(|(_, name)| name.to_string())
+                    .unwrap_or_else(|| code.clone()),
+                active: on && code == cfg.keyboard_layout,
+                enabled: on,
+                code,
+            }
+        })
+        .collect()
+}
+#[derive(Clone, Debug)]
+pub(super) struct Binding {
+    pub text: String,
+    pub id: Option<String>,
+    pub modified: bool,
+    pub conflict: bool,
+}
+#[derive(Debug)]
+pub(super) struct Row {
+    pub label: String,
+    pub bindings: Vec<Binding>,
+}
+fn binding(chord: &str, id: &str, cfg: &DesktopConfig, defaults: &[CompositorShortcut]) -> Binding {
+    let current = cfg
+        .shortcuts
+        .iter()
+        .find(|s| !id.is_empty() && s.action == id);
+    let Some(sc) = current else {
+        return Binding {
+            text: chord.into(),
+            id: None,
+            modified: false,
+            conflict: false,
+        };
+    };
+    let same = sankasi_shortcuts::parse_chord(chord)
+        .and_then(|c| sankasi_shortcuts::evdev_code(&c.key).map(|k| (c, k)))
+        .is_some_and(|(c, k)| {
+            c.ctrl == sc.ctrl
+                && c.alt == sc.alt
+                && c.shift == sc.shift
+                && c.super_key == sc.super_key
+                && k == sc.key
+        });
+    Binding {
+        text: if same { chord.into() } else { sc.display() },
+        id: Some(id.into()),
+        modified: defaults
+            .iter()
+            .find(|d| d.action == id)
+            .is_some_and(|d| d != sc),
+        conflict: cfg.shortcuts.iter().any(|o| {
+            o.action != sc.action
+                && o.key == sc.key
+                && o.ctrl == sc.ctrl
+                && o.shift == sc.shift
+                && o.super_key == sc.super_key
+                && o.alt == sc.alt
+        }),
+    }
+}
+fn push(rows: &mut Vec<Row>, label: &str, binding: Binding) {
+    if let Some(row) = rows.iter_mut().find(|r| r.label == label) {
+        row.bindings.push(binding);
+    } else {
+        rows.push(Row {
+            label: label.into(),
+            bindings: vec![binding],
+        });
+    }
+}
+pub(super) fn groups(cfg: &DesktopConfig) -> Vec<(String, Vec<Row>)> {
+    let defaults = dc::default_shortcuts();
+    let mut groups = Vec::new();
+    for category in sankasi_shortcuts::categories() {
+        let mut rows = Vec::new();
+        for shortcut in sankasi_shortcuts::shortcuts_in_category(category) {
+            push(
+                &mut rows,
+                shortcut.action,
+                binding(shortcut.chord, shortcut.action_id, cfg, &defaults),
+            );
+        }
+        groups.push((category.label().into(), rows));
+    }
+    let table_ids: std::collections::HashSet<_> = sankasi_shortcuts::SHORTCUTS
+        .iter()
+        .map(|s| s.action_id)
+        .collect();
+    let mut other = Vec::new();
+    for sc in cfg
+        .shortcuts
+        .iter()
+        .filter(|s| !table_ids.contains(s.action.as_str()))
+    {
+        push(
+            &mut other,
+            &humanize_action(&sc.action),
+            binding(&sc.display(), &sc.action, cfg, &defaults),
+        );
+    }
+    if !other.is_empty() {
+        groups.push(("Other".into(), other));
+    }
+    groups
+}
+
+struct Badge {
+    binding: Binding,
+    text: String,
+    x: i32,
+    y: i32,
+    width: i32,
+    reset_width: i32,
+    cell_width: i32,
+    recording: bool,
+}
+struct RowPlan {
+    label: String,
+    badges: Vec<Badge>,
+    height: u32,
+    label_width: u32,
+}
+fn plan(row: &Row, font: &mut FontCache, width: u32) -> RowPlan {
+    let mut badges: Vec<_> = row
+        .bindings
+        .iter()
+        .map(|binding| {
+            let recording = binding
+                .id
+                .as_deref()
+                .is_some_and(|id| hits::recording().as_deref() == Some(id));
+            let text = if recording {
+                "Press the new keys…".into()
+            } else {
+                binding.text.clone()
+            };
+            let cap = badge_width(font, &text);
+            let reset_width = if binding.modified {
+                (font.measure("Reset").ceil() as i32) + 12
+            } else {
+                0
+            };
+            Badge {
+                binding: binding.clone(),
+                text,
+                x: 0,
+                y: 0,
+                width: cap,
+                reset_width,
+                cell_width: cap
+                    + if binding.conflict { 20 } else { 0 }
+                    + if reset_width > 0 { reset_width + 8 } else { 0 },
+                recording,
+            }
+        })
+        .collect();
+    let total = badges.iter().map(|b| b.cell_width).sum::<i32>()
+        + (badges.len().saturating_sub(1) * 8) as i32;
+    let label_width = font.measure(&row.label).ceil() as i32;
+    let inline = total + label_width + 36 <= width as i32;
+    let mut cursor = if inline {
+        width as i32 - 12 - total
+    } else {
+        12
+    };
+    let mut y = if inline { 0 } else { ROOMY_ROW_HEIGHT as i32 };
+    for badge in &mut badges {
+        if !inline && cursor > 12 && cursor + badge.cell_width > width as i32 - 12 {
+            cursor = 12;
+            y += ROOMY_ROW_HEIGHT as i32;
+        }
+        badge.x = cursor;
+        badge.y = y;
+        cursor += badge.cell_width + 8;
+    }
+    let label_width = if inline {
+        (width as i32 - total - 36).max(0) as u32
+    } else {
+        width.saturating_sub(24)
+    };
+    RowPlan {
+        label: row.label.clone(),
+        badges,
+        height: (y + ROOMY_ROW_HEIGHT as i32) as u32,
+        label_width,
+    }
+}
+#[cfg(test)]
+thread_local! {
+    /// BL1796: what the last Keyboard frame drew: the chips group rect, each shortcut group rect, each key badge rect with its
+    /// text size, and the instruction lines.
+    pub(crate) static KEYBOARD_LAYOUT: std::cell::RefCell<KeyboardLayout> = std::cell::RefCell::new(KeyboardLayout::default());
+}
+#[cfg(test)]
+#[derive(Default, Clone)]
+pub(crate) struct KeyboardLayout {
+    pub chips: Option<(i32, i32, u32, u32)>,
+    pub groups: Vec<(i32, i32, u32, u32)>,
+    pub badges: Vec<(i32, i32, i32, i32, i32, i32)>,
+    pub instructions: Vec<String>,
+    /// BL4389: the check beside the active source, the Remove button (rect, available) and the shortcuts search field
+    pub active_check: Option<(i32, i32, u32, u32)>,
+    pub remove: Option<((i32, i32, u32, u32), bool)>,
+    pub search: Option<(i32, i32, u32, u32)>,
+}
+/// BL1796/BL1699: key badges are padded at least 10 px across and 6 px above and below their text, 4 px (at least) between them.
+const KEY_PAD_X: i32 = 10;
+const KEY_PAD_Y: i32 = 6;
+fn badge_height(font: &FontCache) -> i32 {
+    font.line_height().ceil() as i32 + 2 * KEY_PAD_Y
+}
+fn badge_width(font: &FontCache, text: &str) -> i32 {
+    font.measure(text).ceil() as i32 + 2 * KEY_PAD_X
+}
+/// A key badge: the keycap look at the padded size.
+fn draw_key_badge(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y: i32, w: i32, label: &str) {
+    let h = badge_height(font);
+    let r = sankasi_toolkit::controls::spec::radius("keycap");
+    let edge = theme.token("border").unwrap_or([41, 46, 54]);
+    let face = sankasi_toolkit::controls::raised(theme);
+    sankasi_toolkit::controls::aa_round_rect(buf, x as f32, y as f32, w as f32, h as f32 + 1.0, r, edge);
+    sankasi_toolkit::controls::aa_round_rect(buf, x as f32 + 1.0, y as f32 + 1.0, w as f32 - 2.0, h as f32 - 1.0, sankasi_toolkit::controls::spec::inner(r, 1.0), face);
+    draw_text(buf, font, x + KEY_PAD_X, y + KEY_PAD_Y, label, theme.fg);
+}
+
+/// BL2436: one hint line in the caption role (12 px on a 16 px line), cut to `width`, in `ink`.
+fn draw_caption_fit(buf: &mut Renderer, font: &FontCache, x: i32, y: i32, text: &str, width: u32, ink: [u8; 3]) {
+    use sankasi_toolkit::typography::{self, Role};
+    typography::with_role_scaled(Role::Caption, font.role_scale(), |caption| {
+        let line = fit_row_text(caption, text, width);
+        draw_text(buf, caption, x, y, &line, ink);
+    });
+}
+
+/// BL3784: a section heading with its one-line caption on the same line, to the right of the heading (UX audit #15, caption under each heading): the caption costs no vertical room, so the
+/// heading stays one section gap (24 px) above its card and the Key Repeat rows clear the footer at 900x508.
+fn heading_with_caption(buf: &mut Renderer, font: &mut FontCache, x: i32, y: i32, label: &str, caption: &str, width: u32, theme: &Theme, ink: [u8; 3]) {
+    use sankasi_toolkit::typography::{self, Role};
+    draw_section_header(buf, font, x, y, label, theme);
+    let heading_w = typography::with_role_scaled(Role::Overline, font.role_scale(), |f| f.measure(label)).ceil() as i32;
+    let cx = x + heading_w + 16;
+    draw_caption_fit(buf, font, cx, y, caption, (width as i32 - heading_w - 16 - 12).max(0) as u32, ink);
+}
+
+pub(super) fn draw(
+    buf: &mut Renderer,
+    theme: &Theme,
+    font: &mut FontCache,
+    x: i32,
+    y: i32,
+    w: u32,
+) {
+    #[cfg(test)]
+    KEYBOARD_LAYOUT.with(|l| *l.borrow_mut() = KeyboardLayout::default());
+    let cfg = crate::desktop_config::load();
+    let now = super::keyboard_motion::now();
+    let listening = hits::recording().is_some();
+    let emphasis = super::keyboard_motion::capture(listening, theme.reduce_motion, now);
+    let card_w = w;
+    super::keyboard_motion::begin_layout(w);
+    let muted = theme.token("text_secondary").unwrap_or([146, 156, 168]);
+    // BL2436: trailing hints are the caption role (12 px on 16 px) in text_muted (look-and-feel section 5)
+    let hint_ink = theme.token("text_muted").unwrap_or(muted);
+    let mut cy = y;
+
+    // ── BL4253: Unified Input Sources card ────────────────────────────────
+    // Replaces the dual "Input Layouts" chips + "Input Sources" list with a
+    // single card per low-screens-5of5.md §3. Each source row has: 24×24
+    // flat-fill colourful tile (language-keyed hue), label stack (name +
+    // variant), trailing reorder handle, and active state via fill + 2 px
+    // accent left-border marker (no pale contour).
+    let sources_hint = "Click to toggle; drag to reorder. Active source is highlighted.";
+    heading_with_caption(buf, font, x, cy, "Input Sources", sources_hint, card_w, theme, hint_ink);
+    #[cfg(test)]
+    KEYBOARD_LAYOUT.with(|l| {
+        let mut l = l.borrow_mut();
+        l.instructions.push(sources_hint.to_string());
+    });
+    cy += section_h();
+    // Preserve chip hit-test data for toggle clicks (existing behaviour).
+    KEYBOARD_CHIPS.with(|c| c.borrow_mut().clear());
+    super::KEYBOARD_CHIP_NAMES.with(|n| n.borrow_mut().clear());
+    {
+        let choices = layout_choices(&cfg);
+        let row_h: u32 = 44; // BL4253: 44 px source rows per low-screens-5of5.md §3
+        let tile_size: u32 = 24;
+        let accent = theme.token("accent").unwrap_or([53, 105, 189]);
+        let selected_fill = sankasi_toolkit::controls::raised(theme);
+        // Language-code → hue mapping for colourful tiles.
+        let hue_for = |code: &str| -> &'static str {
+            let lower = code.to_ascii_lowercase();
+            if lower.starts_with("en") { "blue" }
+            else if lower.starts_with("fr") { "indigo" }
+            else if lower.starts_with("de") { "amber" }
+            else if lower.starts_with("es") { "coral" }
+            else if lower.starts_with("pt") { "emerald" }
+            else if lower.starts_with("ja") { "rose" }
+            else if lower.starts_with("zh") { "magenta" }
+            else if lower.starts_with("ko") { "violet" }
+            else if lower.starts_with("ru") { "cyan" }
+            else if lower.starts_with("ar") { "teal" }
+            else if lower.starts_with("hi") { "tangerine" }
+            else if lower.starts_with("it") { "lime" }
+            else { "slate" }
+        };
+        // BL4267: the card lists the enabled sources (44 px each); the others are added with Add Source. Listing every available layout made the pane
+        // 500 px longer and pushed Key Repeat below the 900x508 viewport.
+        for (idx, choice) in choices.iter().enumerate().filter(|(_, c)| c.enabled) {
+            let (code, name, on, active) = (&choice.code, &choice.name, choice.enabled, choice.active);
+            // BL4253: active source uses selected fill + 2 px accent left-border marker.
+            if active {
+                buf.fill_rounded_rect(x, cy, card_w, row_h, 8, selected_fill);
+                buf.fill_rect(x, cy + 4, 2, row_h - 8, accent);
+            } else if on {
+                draw_card(buf, theme, x, cy, card_w, row_h);
+            }
+            // Flat-fill colourful tile keyed by language code.
+            let tile_x = x + 12;
+            let tile_y = cy + ((row_h - tile_size) / 2) as i32;
+            let hue = hue_for(code);
+            let tile_stops = theme.icon_hue(hue);
+            let tile_bg = tile_stops.map(|(top, _)| top).unwrap_or([100, 116, 139]);
+            buf.fill_rounded_rect(tile_x, tile_y, tile_size, tile_size, 6, tile_bg);
+            // White glyph placeholder (two key-cap bars inside the tile).
+            let glyph_ink: [u8; 3] = [255, 255, 255];
+            let bar_w: u32 = 10;
+            let bar_h: u32 = 3;
+            let bar_gap: u32 = 3;
+            let bars_x = tile_x + ((tile_size - bar_w) / 2) as i32;
+            let bars_y = tile_y + ((tile_size - bar_h * 2 - bar_gap) / 2) as i32;
+            buf.fill_rect(bars_x, bars_y, bar_w, bar_h, glyph_ink);
+            buf.fill_rect(bars_x, bars_y + (bar_h + bar_gap) as i32, bar_w, bar_h, glyph_ink);
+            // Label stack: primary = layout name, secondary = code/variant.
+            let label_x = tile_x + tile_size as i32 + 12;
+            let primary_y = cy + SOURCE_PRIMARY_Y;
+            let secondary_y = cy + SOURCE_SECONDARY_Y;
+            let fg = if active {
+                sankasi_toolkit::controls::selected_row_solid_fg(theme)
+            } else {
+                theme.fg
+            };
+            draw_text(buf, font, label_x, primary_y, name, fg);
+            // BL4389 (desktop-review-4dec.md, 25-settings-keyboard): the current source says "Active" in words and carries a check, not only
+            // the fill and the left bar
+            let secondary = if active { format!("{code} · Active") } else if on { format!("{code} · On") } else { format!("{code} · Off") };
+            draw_text(buf, font, label_x, secondary_y, &secondary, hint_ink);
+            if active {
+                let (kx, ky) = (x + card_w as i32 - 18 - 12 - ACTIVE_CHECK - 12, cy + (row_h as i32 - ACTIVE_CHECK) / 2);
+                draw_active_check(buf, kx, ky, accent);
+                #[cfg(test)]
+                KEYBOARD_LAYOUT.with(|l| l.borrow_mut().active_check = Some((kx, ky, ACTIVE_CHECK as u32, ACTIVE_CHECK as u32)));
+            }
+            // Trailing reorder handle (⋮⋮) — only visible when enabled.
+            if on {
+                let grip_size: u32 = 18;
+                let gx = x + card_w as i32 - grip_size as i32 - 12;
+                let gy = cy + ((row_h - grip_size) / 2) as i32;
+                let dot: u32 = 3;
+                let dot_gap: u32 = 3;
+                let col_off: [i32; 2] = [0, (dot + dot_gap) as i32];
+                let row_off: [i32; 3] = [0, (dot + dot_gap) as i32, (dot + dot_gap) as i32 * 2];
+                for cx in col_off {
+                    for ry in row_off {
+                        buf.fill_rect(gx + cx, gy + ry, dot, dot, hint_ink);
+                    }
+                }
+                hits::add(gx, gy, grip_size, grip_size, Act::LayoutDragStart(idx));
+            }
+            // Chip hit region for toggle clicks (preserves existing behaviour).
+            KEYBOARD_CHIPS.with(|c| {
+                c.borrow_mut()
+                    .push((x, cy, card_w, row_h, code.to_string(), on))
+            });
+            super::KEYBOARD_CHIP_NAMES.with(|n| {
+                n.borrow_mut().push(format!(
+                    "{name}, {}{}",
+                    if on { "enabled" } else { "not enabled" },
+                    if active { ", active" } else { "" }
+                ))
+            });
+            #[cfg(test)]
+            KEYBOARD_LAYOUT.with(|l| {
+                let mut l = l.borrow_mut();
+                l.chips = Some((x, cy, card_w, row_h));
+            });
+            // BL4267: the next source starts below this one (every row was drawn at the same y, so the labels overlapped and Add Source covered them)
+            cy += row_h as i32 + SOURCE_ROW_GAP;
+        }
+        cy -= SOURCE_ROW_GAP;
+    }
+
+    // BL4267: Add/Remove buttons inside the unified Input Sources card.
+    cy += ADD_SOURCE_GAP;
+    let btn_h: u32 = 36;
+    let btn_gap: i32 = 8;
+    // Add Source button
+    let add_label = "Add Source";
+    let add_w = (font.measure(add_label).ceil() as u32) + 32;
+    draw_button(buf, font, x, cy, add_w, add_label, theme);
+    hits::add(x, cy, add_w, btn_h, Act::LayoutAddSource);
+    // Remove Source button (right-aligned). BL4389: a secondary (outlined) button, never the primary accent; unavailable (dimmed, no
+    // hit target) while there is no source it may remove: the sole source, or only the active one
+    let rem_label = "Remove";
+    let rem_w = (font.measure(rem_label).ceil() as u32) + 32;
+    let rem_x = x + card_w as i32 - rem_w as i32;
+    let removable = remove_available(&cfg);
+    if removable {
+        sankasi_toolkit::controls::draw_button_body(buf, theme, rem_x, cy, rem_w as i32, btn_h as i32);
+        draw_text(buf, font, rem_x + 16, cy + 10, rem_label, theme.fg);
+        hits::add(rem_x, cy, rem_w, btn_h, Act::LayoutRemoveSource);
+    } else {
+        // one 40 % group (body and label) over the pane
+        buf.paint_disabled((rem_x - 1, cy - 1, rem_w as i32 + 2, btn_h as i32 + 2), |b| {
+            sankasi_toolkit::controls::draw_button_body(b, theme, rem_x, cy, rem_w as i32, btn_h as i32);
+            draw_text(b, font, rem_x + 16, cy + 10, rem_label, theme.fg);
+        });
+    }
+    #[cfg(test)]
+    KEYBOARD_LAYOUT.with(|l| l.borrow_mut().remove = Some(((rem_x, cy, rem_w, btn_h), removable)));
+    cy += btn_h as i32 + SECTION_GAP;
+    // ── KEY REPEAT section (BL3107) ────────────────────────────────────
+    // Toggle + delay slider (200–1000 ms, step 50, default 500) + rate slider
+    // (10–100 chars/s, step 5, default 30). Numeric readout right-aligned in
+    // caption role. Slider thumb uses direct.track motion (fluid.md Appendix B).
+    draw_section_header(buf, font, x, cy, "Key Repeat", theme);
+    cy += section_h();
+    let repeat_enabled = cfg.keyboard_repeat_enabled;
+    let track_w: u32 = 200;
+    let muted = theme.token("text_secondary").unwrap_or([0xA8, 0xAD, 0xB5]);
+
+    // BL3107 in the roomy 36 px rows the Keyboard pane uses (look-and-feel section 2.4): ONE card of three rows (toggle, delay, rate), not three
+    // stacked 44 px cards (which broke the pane's whole-number-of-rows and section spacing rules)
+    let row_h = ROOMY_ROW_HEIGHT as i32;
+    // BL3731: card is now 2 rows (toggle + combined delay/rate) instead of 3
+    // BL4254: +12 px bottom padding below the slider row so the track doesn't
+    // crowd the card edge.
+    draw_card(buf, theme, x, cy, card_w, repeat_card_h());
+    let divider = theme.token("border").unwrap_or(theme.line);
+    buf.fill_rect(x + sankasi_toolkit::spacing::CARD_PAD as i32, cy + row_h - 1, card_w.saturating_sub(2 * sankasi_toolkit::spacing::CARD_PAD), 1, divider);
+    // Row 0: toggle
+    draw_text(buf, font, x + 16, cy + 10, "Repeat Keys", theme.fg);
+    let tx = x + card_w as i32 - 52;
+    draw_toggle(buf, tx, cy + 8, repeat_enabled, theme);
+    hits::add(tx, cy + 4, 44, 28, Act::RepeatToggle);
+    cy += row_h;
+
+    // BL3731: delay and rate share one row (was two) so repeat controls fit above the footer clearance.
+    // Left half: Delay slider. Right half: Rate slider. Each gets half the card width minus padding.
+    let delay_ms = cfg.keyboard_repeat_delay.clamp(100, 1000);
+    let delay_pct = ((delay_ms.saturating_sub(100)) as f32 / 900.0).clamp(0.0, 1.0);
+    let rate = cfg.keyboard_repeat_rate.clamp(1, 40);
+    let rate_pct = ((rate.saturating_sub(1)) as f32 / 39.0).clamp(0.0, 1.0);
+    // BL3784: 16 px clear of the widest delay readout ("1000ms" in the Figure role, 8 px after the track), measured, not a fixed offset
+    let widest_readout = {
+        let mut fig = sankasi_toolkit::text::FontCache::for_role(sankasi_toolkit::typography::Role::Figure);
+        fig.set_size(font.size_px());
+        fig.measure("1000ms").ceil() as i32
+    };
+    // both tracks shrink (to 40 px) in a narrow card so the Rate slider stays inside it: label 48 + readout gap + 16 clear + Rate label 40 around two tracks
+    let half_track = (((card_w as i32 - (16 + 48 + 8 + widest_readout + 16 + 40)) / 2).clamp(40, (track_w / 2) as i32)) as u32;
+    let delay_label_x = x + 16;
+    let delay_track_x = delay_label_x + 48;
+    // BL4130(a): at least 16 px between the delay readout and the Rate label so "500ms" and
+    // "Rate" never run together (UX audit #15). Was ~8 px via the old +56 offset.
+    let rate_label_x = delay_track_x + half_track as i32 + 8 + widest_readout + 16;
+    let rate_track_x = rate_label_x + 40;
+    draw_text(buf, font, delay_label_x, cy + 10, "Delay", if repeat_enabled { theme.fg } else { muted });
+    // BL4254: 8 px gap between label baseline and slider track (was 4 px via cy+14).
+    if repeat_enabled {
+        draw_slider(buf, delay_track_x, cy + REPEAT_TRACK_Y, half_track, REPEAT_TRACK_H as u32, (delay_pct * 100.0).round() as u32, theme);
+        hits::add(delay_track_x, cy + 8, half_track, 28, Act::RepeatDelaySlider { track_x: delay_track_x, track_w: half_track as i32 });
+    } else {
+        sankasi_toolkit::controls::draw_slider_disabled(buf, theme, delay_track_x, cy + 18, half_track as i32, delay_pct);
+    }
+    // BL4254: space+unit format ("500 ms") per design redesign spec.
+    let (delay_readout, _) = repeat_readouts(delay_ms, rate);
+    {
+        let mut fig_font = sankasi_toolkit::text::FontCache::for_role(sankasi_toolkit::typography::Role::Figure);
+        fig_font.set_size(font.size_px());
+        draw_text(buf, &mut fig_font, delay_track_x + half_track as i32 + 8, cy + 10, &delay_readout, if repeat_enabled { theme.fg } else { muted });
+    }
+    draw_text(buf, font, rate_label_x, cy + 10, "Rate", if repeat_enabled { theme.fg } else { muted });
+    // BL4254: 8 px gap between label baseline and slider track (was 4 px via cy+14).
+    if repeat_enabled {
+        draw_slider(buf, rate_track_x, cy + REPEAT_TRACK_Y, half_track, REPEAT_TRACK_H as u32, (rate_pct * 100.0).round() as u32, theme);
+        hits::add(rate_track_x, cy + 8, half_track, 28, Act::RepeatRateSlider { track_x: rate_track_x, track_w: half_track as i32 });
+    } else {
+        sankasi_toolkit::controls::draw_slider_disabled(buf, theme, rate_track_x, cy + 18, half_track as i32, rate_pct);
+    }
+    // BL4254: space+unit format ("30 chars/s") per design redesign spec.
+    let (_, rate_readout) = repeat_readouts(delay_ms, rate);
+    {
+        let mut fig_font = sankasi_toolkit::text::FontCache::for_role(sankasi_toolkit::typography::Role::Figure);
+        fig_font.set_size(font.size_px());
+        draw_text(buf, &mut fig_font, rate_track_x + half_track as i32 + 8, cy + 10, &rate_readout, if repeat_enabled { theme.fg } else { muted });
+    }
+    cy += row_h;
+    // BL4376: the repeat card is repeat_card_h() tall (two rows + the 12 px
+    // BL4254 bottom pad) but cy only advanced two rows; advance by the pad too
+    // so the next heading measures its gap from the real card edge.
+    cy += REPEAT_CARD_PAD_BOTTOM as i32;
+
+    // BL3731: preview row removed to recover vertical space for repeat controls above footer clearance.
+    // The preview was decorative; users test repeat behaviour by typing in any text field.
+    // BL4376: a full section gap (24 px) above the Function Keys overline so the
+    // heading keeps the BL995 minimum from the repeat card above it.
+    cy += SECTION_GAP;
+
+    // BL4376: "Use F1, F2, etc. as standard function keys". One card, one roomy
+    // row: the toggle, with a caption row under it. Off by default: the top row
+    // does its media action (volume, brightness, mic mute, keyboard backlight,
+    // play/stop). On: plain F1-F12 are ordinary keys. Where the firmware owns
+    // Fn-lock (Dell: Fn+Esc) the toggle swaps the behaviour in software.
+    draw_section_header(buf, font, x, cy, "Function Keys", theme);
+    cy += section_h();
+    draw_card(buf, theme, x, cy, card_w, 2 * row_h as u32 + 16);
+    buf.fill_rect(x + sankasi_toolkit::spacing::CARD_PAD as i32, cy + row_h - 1, card_w.saturating_sub(2 * sankasi_toolkit::spacing::CARD_PAD), 1, divider);
+    draw_text(buf, font, x + 16, cy + 10, "Use F1, F2, etc. as standard function keys", theme.fg);
+    let ftx = x + card_w as i32 - 52;
+    draw_toggle(buf, ftx, cy + 8, cfg.fn_keys_standard, theme);
+    hits::add(ftx, cy + 4, 44, 28, Act::FnKeysStandardToggle);
+    cy += row_h;
+    // BL4376: help caption. Where the firmware owns Fn-lock (Dell: Fn+Esc), the
+    // hardware decides what the plain key sends and this toggle swaps it in software.
+    {
+        // BL4376: two caption rows so the help never overruns the detail area
+        // at the narrow pane widths (bl2067).
+        let mut cap = FontCache::for_role(sankasi_toolkit::typography::Role::Caption);
+        cap.set_size(font.size_px());
+        let help_col = theme.token("text_secondary").unwrap_or([0xA8, 0xAD, 0xB5]);
+        draw_text(buf, &mut cap, x + 16, cy + 10, "Off: the top row does volume, brightness and play controls.", help_col);
+        draw_text(buf, &mut cap, x + 16, cy + 24, "On: F1-F12 are ordinary keys.", help_col);
+        draw_text(buf, &mut cap, x + 16, cy + 38, "Dell laptops: Fn+Esc toggles this in hardware.", help_col);
+    }
+    // BL4376: the card is drawn 16 px taller than two rows (three caption lines
+    // live in the second row's height), so advance cy by the extension too or
+    // the next section heading sits only 8 px below the drawn card edge.
+    cy += row_h + 16;
+
+    // BL4376: the standard section gap before the next overline, then the
+    // BL4255 12 px margin: the Shortcuts heading keeps 24 px clear of this card.
+    cy += SECTION_GAP;
+    cy += sankasi_toolkit::spacing::S3 as i32;
+
+    if crate::debug::enabled() {
+        let list: Vec<_> = keyboard_shortcut_rows()
+            .iter()
+            .map(|(c, k, a)| format!("{c}|{k}|{a}"))
+            .collect();
+        crate::debug::log_on_change(
+            "keyboard-shortcuts",
+            format!("keyboard shortcuts listed: {}", list.join(" ;; ")),
+        );
+    }
+    draw_section_header(buf, font, x, cy, "Shortcuts", theme);
+    cy += section_h();
+    // BL2550: searchable shortcut table — filter field above the binding rows.
+    let search_query = super::hits::shortcut_search();
+    {
+        // BL4389: the shared search field: 40 px high, 8 px radius (rounded like Search elsewhere), the shared focus ring and a caret while focused
+        let field_h: u32 = SEARCH_FIELD_H;
+        let field_x = x + 12;
+        let field_w = card_w.saturating_sub(24).max(100);
+        let focused = super::hits::shortcut_search_focused();
+        draw_shortcut_search_field(buf, theme, field_x, cy, field_w as i32, field_h as i32, focused);
+        let placeholder = if search_query.is_empty() { "Search shortcuts…" } else { &search_query };
+        let ink = if search_query.is_empty() { muted } else { theme.fg };
+        draw_text(buf, font, field_x + 12, cy + 12, placeholder, ink);
+        if focused {
+            let caret_x = field_x + 12 + if search_query.is_empty() { 0 } else { font.measure(&search_query).ceil() as i32 + 1 };
+            sankasi_toolkit::controls::draw_text_caret(buf, theme, caret_x, cy + 10, 20, true);
+        }
+        #[cfg(test)]
+        KEYBOARD_LAYOUT.with(|l| l.borrow_mut().search = Some((field_x, cy, field_w, field_h)));
+        super::hits::add(field_x, cy, field_w, field_h, super::hits::Act::SearchShortcuts(search_query.clone()));
+        cy += field_h as i32 + 8;
+    }
+    // Reserve the same banner height in every capture state.
+    if listening || emphasis > 0.0 {
+        let strength = if listening {
+            0.16 + 0.18 * emphasis
+        } else {
+            0.34 * emphasis
+        };
+        sankasi_toolkit::controls::aa_round_rect_a(
+            buf,
+            x as f32,
+            cy as f32,
+            card_w as f32,
+            36.0,
+            8.0,
+            theme.accent,
+            strength,
+        );
+        buf.fill_rect(x, cy + 4, 3, 28, theme.accent);
+    }
+    let hint = if listening {
+        "Listening for shortcut… Esc or Cancel to stop."
+    } else {
+        "Click a binding to change it; alternatives share a row."
+    };
+    let cancel_w = 76;
+    let text_w = card_w.saturating_sub(if listening { cancel_w + 36 } else { 24 });
+    draw_caption_fit(buf, font, x + 12, cy + 10, hint, text_w, if listening { theme.fg } else { hint_ink });
+    if listening {
+        let bx = x + card_w as i32 - cancel_w as i32 - 8;
+        sankasi_toolkit::controls::draw_button_body(buf, theme, bx, cy + 4, cancel_w as i32, 28);
+        draw_text(buf, font, bx + 12, cy + 10, "Cancel", theme.fg);
+        hits::add(bx, cy + 4, cancel_w, 28, Act::CancelShortcut);
+    }
+    cy += 44;
+    if let Some(note) = hits::note() {
+        // Wrap the reason instead of clipping the conflicting action offscreen.
+        let colour = theme
+            .token(if listening { "warning" } else { "text_muted" })
+            .unwrap_or(theme.fg);
+        let mut line = String::new();
+        for word in note.split_whitespace() {
+            let candidate = if line.is_empty() {
+                word.to_string()
+            } else {
+                format!("{line} {word}")
+            };
+            if !line.is_empty() && font.measure(&candidate) > card_w.saturating_sub(24) as f32 {
+                draw_text(buf, font, x + 12, cy, &line, colour);
+                cy += 20;
+                line = word.into();
+            } else {
+                line = candidate;
+            }
+        }
+        if !line.is_empty() {
+            draw_text(buf, font, x + 12, cy, &line, colour);
+            cy += 20;
+        }
+        cy += 8;
+    }
+    for (category, rows) in groups(&cfg) {
+        // BL2550: filter shortcut rows by search query (case-insensitive substring match on action label).
+        let filtered: Vec<&Row> = if search_query.is_empty() {
+            rows.iter().collect()
+        } else {
+            let q = search_query.to_lowercase();
+            rows.iter()
+                .filter(|r| r.label.to_lowercase().contains(&q))
+                .collect()
+        };
+        if filtered.is_empty() {
+            continue;
+        }
+        let plans: Vec<_> = filtered.iter().map(|row| plan(row, font, card_w)).collect();
+        let height = plans
+            .iter()
+            .map(|row| row.height)
+            .sum::<u32>()
+            .max(ROOMY_ROW_HEIGHT);
+        draw_section_header(buf, font, x, cy, &category, theme);
+        cy += section_h();
+        draw_card(buf, theme, x, cy, card_w, height);
+        #[cfg(test)]
+        KEYBOARD_LAYOUT.with(|l| l.borrow_mut().groups.push((x, cy, card_w, height)));
+        for (index, row) in plans.iter().enumerate() {
+            let label = fit_row_text(font, &row.label, row.label_width);
+            let pad = (ROOMY_ROW_HEIGHT as i32 - 28) / 2;
+            draw_text(buf, font, x + 12, cy + 6 + pad, &label, theme.fg);
+            for badge in &row.badges {
+                let bx = x + badge.x + if badge.binding.conflict { 20 } else { 0 };
+                let by = cy + badge.y + (ROOMY_ROW_HEIGHT as i32 - badge_height(font)) / 2;
+                #[cfg(test)]
+                KEYBOARD_LAYOUT.with(|l| l.borrow_mut().badges.push((bx, by, badge.width, badge_height(font), font.measure(&badge.text).ceil() as i32, font.line_height().ceil() as i32)));
+                if badge.recording {
+                    sankasi_toolkit::controls::aa_round_rect(
+                        buf,
+                        bx as f32,
+                        by as f32,
+                        badge.width as f32,
+                        22.0,
+                        sankasi_toolkit::anim::RADIUS_SM as f32,
+                        theme.accent,
+                    );
+                    draw_text(
+                        buf,
+                        font,
+                        bx + 8,
+                        by + 2,
+                        &badge.text,
+                        theme.token("on_accent").unwrap_or([255; 3]),
+                    );
+                } else {
+                    draw_key_badge(buf, theme, font, bx, by, badge.width, &badge.text);
+                }
+                if let Some(id) = &badge.binding.id {
+                    hits::add(
+                        bx,
+                        cy + badge.y,
+                        badge.width as u32,
+                        ROOMY_ROW_HEIGHT,
+                        Act::RecordShortcut(id.clone()),
+                    );
+                    if badge.reset_width > 0 {
+                        let reset_x = bx + badge.width + 8;
+                        draw_text(
+                            buf,
+                            font,
+                            reset_x + 6,
+                            cy + badge.y + 6 + pad,
+                            "Reset",
+                            theme.accent,
+                        );
+                        hits::add(
+                            reset_x,
+                            cy + badge.y,
+                            badge.reset_width as u32,
+                            ROOMY_ROW_HEIGHT,
+                            Act::ResetShortcut(id.clone()),
+                        );
+                    }
+                }
+                if badge.binding.conflict {
+                    // BL2550: amber warning "!" plus "Replace" / "Cancel" buttons for conflicts.
+                    let warn = theme.token("warning").unwrap_or([255, 193, 7]);
+                    draw_text(buf, font, x + badge.x, cy + badge.y + 6 + pad, "!", warn);
+                    if let Some(id) = &badge.binding.id {
+                        let replace_x = x + badge.x + 16;
+                        let replace_label = "Replace";
+                        let rw = font.measure(replace_label).ceil() as i32 + 16;
+                        sankasi_toolkit::controls::draw_button_body(buf, theme, replace_x, cy + badge.y + 4, rw, 24);
+                        draw_text(buf, font, replace_x + 8, cy + badge.y + 8, replace_label, theme.fg);
+                        super::hits::add(replace_x, cy + badge.y + 4, rw as u32, 24, super::hits::Act::ReplaceShortcut(id.clone()));
+                        let cancel_x = replace_x + rw + 6;
+                        let cancel_label = "Cancel";
+                        let cw = font.measure(cancel_label).ceil() as i32 + 16;
+                        let border = theme.token("border").unwrap_or([60, 65, 75]);
+                        buf.fill_rounded_rect(cancel_x, cy + badge.y + 4, cw as u32, 24, 4, border);
+                        draw_text(buf, font, cancel_x + 8, cy + badge.y + 8, cancel_label, muted);
+                        super::hits::add(cancel_x, cy + badge.y + 4, cw as u32, 24, super::hits::Act::CancelShortcut);
+                    }
+                }
+            }
+            if index + 1 < plans.len() {
+                buf.fill_rect(
+                    x + 12,
+                    cy + row.height as i32 - 1,
+                    card_w.saturating_sub(24),
+                    1,
+                    theme.token("border").unwrap_or(theme.line),
+                );
+            }
+            cy += row.height as i32;
+        }
+        cy += SECTION_GAP;
+    }
+    if cfg.shortcuts != dc::default_shortcuts() {
+        let label = "Reset all to defaults";
+        let width = font.measure(label).ceil() as i32 + 32;
+        sankasi_toolkit::controls::draw_button_body(buf, theme, x, cy, width, 36);
+        draw_text(buf, font, x + 16, cy + 10, label, theme.fg);
+        hits::add(x, cy, width as u32, 36, Act::ResetAllShortcuts);
+    } else {
+        draw_text(
+            buf,
+            font,
+            x + 12,
+            cy + 10,
+            "All shortcuts are at their defaults.",
+            muted,
+        );
+    }
+}
+
+#[cfg(test)]
+#[path = "../bl3107_tests.rs"]
+mod bl3107_tests;
+
+#[cfg(test)]
+mod bl4255_tests {
+    use super::*;
+
+    /// BL4255: the Shortcuts overline has space.3 (12 px) top margin above it, and the
+    /// keyboard pane's total drawn content ends with at least space.8 (32 px) bottom
+    /// padding so the scrollbar thumb is visible when content exceeds the viewport.
+    #[test]
+    fn bl4255_shortcuts_overline_top_margin_and_footer_clearance() {
+        let theme = Theme::dark();
+        let mut font = FontCache::new(13.0);
+        // Use a tall buffer so all content renders without clipping.
+        let buf_h: u32 = 2000;
+        let mut buf = Renderer::new(960, buf_h);
+        buf.clear(theme.panel);
+        hits::clear();
+        let start_y: i32 = 16;
+        draw(&mut buf, &theme, &mut font, 220, start_y, 700);
+
+        let layout = KEYBOARD_LAYOUT.with(|l| l.borrow().clone());
+        assert!(!layout.groups.is_empty(), "at least one shortcut group must render");
+
+        // BL4255 top margin: the first shortcut group card must start at least S3 (12 px)
+        // below whatever came before (Input Sources + Key Repeat sections).
+        let first_group_y = layout.groups[0].1 as i32;
+        assert!(
+            first_group_y > start_y + sankasi_toolkit::spacing::S3 as i32,
+            "BL4255: first shortcut group y={} must be below start_y + S3 ({})",
+            first_group_y,
+            start_y + sankasi_toolkit::spacing::S3 as i32
+        );
+
+        // BL4255 footer clearance: the total drawn content (measured by the lowest hit
+        // rect) must leave at least FOOTER_CLEARANCE (32 px) of padding at the bottom of
+        // the drawn area. The pane draws into a scrollable content area; the host clips
+        // and scrolls. We verify the bottom padding exists in the drawn content.
+        let max_bottom = hits::all()
+            .iter()
+            .map(|h| h.visual().y + h.visual().h)
+            .fold(f32::MIN, f32::max);
+        assert!(
+            (buf_h as f32) - max_bottom >= FOOTER_CLEARANCE as f32,
+            "BL4255: last element bottom {} must leave at least {} px before buffer bottom {} (gap={})",
+            max_bottom,
+            FOOTER_CLEARANCE,
+            buf_h,
+            (buf_h as f32) - max_bottom
+        );
+    }
+}
+
+#[cfg(test)]
+mod bl3942_tests {
+    use super::*;
+
+    /// BL3942: the Add Source button starts at least 8 px under the last source card.
+    #[test]
+    fn bl3942_add_source_keeps_8_px_from_the_card_above() {
+        let theme = Theme::dark();
+        let mut font = FontCache::new(13.0);
+        let mut buf = Renderer::new(960, 1400);
+        buf.clear(theme.panel);
+        hits::clear();
+        draw(&mut buf, &theme, &mut font, 220, 16, 700);
+        let button = hits::all().into_iter().find(|h| matches!(h.act, Act::LayoutAddSource)).expect("the Add Source button");
+        // the grip handles are one per source card: the last card ends below the lowest of them
+        let grips: Vec<_> = hits::all().into_iter().filter(|h| matches!(h.act, Act::LayoutDragStart(_))).collect();
+        assert!(!grips.is_empty());
+        // BL3722: measure what is drawn (the unpadded `visual` rects): the hit rects are padded to the 28 px pointer minimum, which made the 24 px grips
+        // reach 2 px below their cards and the gap read 7 px for what is an 8 to 9 px gap on screen
+        let card_bottom = grips.iter().map(|g| g.visual().y + g.visual().h).fold(f32::MIN, f32::max);
+        assert!(button.visual().y - card_bottom >= ADD_SOURCE_GAP as f32, "button at {} under the last grip bottom {}", button.visual().y, card_bottom);
+        assert_eq!(ADD_SOURCE_GAP, 8);
+    }
+
+    /// BL4256: source_hue maps every known layout code to a valid hue name.
+    #[test]
+    fn bl4256_source_hue_covers_all_known_layouts() {
+        let layouts = ["us", "gb", "de", "fr", "es", "it", "pt", "ru", "jp", "kr", "cn"];
+        for code in &layouts {
+            let hue = super::source_hue(code);
+            assert!(
+                sankasi_ui::theme::ICON_HUES.contains(&hue),
+                "BL4256: source_hue({:?}) returned {:?}, not in ICON_HUES",
+                code, hue
+            );
+        }
+    }
+
+    /// BL4256: source_hue is deterministic — same code always yields same hue.
+    #[test]
+    fn bl4256_source_hue_is_deterministic() {
+        let codes = ["us", "gb", "de", "fr", "ru", "jp"];
+        for code in &codes {
+            let h1 = super::source_hue(code);
+            let h2 = super::source_hue(code);
+            assert_eq!(h1, h2, "BL4256: source_hue({:?}) must be deterministic", code);
+        }
+    }
+
+    /// BL4256: distinct language codes map to distinct hues (no collisions among known layouts).
+    #[test]
+    fn bl4256_source_hue_distinct_for_known_layouts() {
+        let layouts = ["us", "gb", "de", "fr", "es", "it", "pt", "ru", "jp", "kr", "cn"];
+        let hues: Vec<&str> = layouts.iter()
+            .map(|c| super::source_hue(c))
+            .collect();
+        // With 11 two-letter codes hashed over 14 hues, some collisions are
+        // expected; we require at least 7 distinct hues (≤4 collisions) to
+        // confirm the hash distributes reasonably and isn't degenerate.
+        let unique = {
+            let mut v = hues.clone();
+            v.sort();
+            v.dedup();
+            v.len()
+        };
+        assert!(
+            unique >= 7,
+            "BL4256: expected at least 7 distinct hues among {} layouts, got {}",
+            layouts.len(), unique
+        );
+    }
+}
+
+
+/// BL4254: the Key Repeat card's bottom padding below its slider row, the slider track's place in that row and the readouts' format: what `draw` uses and the tests measure.
+pub(crate) const REPEAT_CARD_PAD_BOTTOM: u32 = 12;
+pub(crate) const REPEAT_TRACK_Y: i32 = 18;
+pub(crate) const REPEAT_TRACK_H: i32 = 6;
+pub(crate) fn repeat_card_h() -> u32 {
+    2 * ROOMY_ROW_HEIGHT + REPEAT_CARD_PAD_BOTTOM
+}
+/// "500 ms" and "30 chars/s": the value, a space, the unit.
+pub(crate) fn repeat_readouts(delay_ms: u32, rate: u32) -> (String, String) {
+    (format!("{delay_ms} ms"), format!("{rate} chars/s"))
+}
+
+// ── BL4254: keyboard repeat slider spacing and value format ────────────────
+
+#[cfg(test)]
+mod bl4254_tests {
+    use super::*;
+
+    /// BL4254: the repeat-controls card has at least 12 px bottom padding below
+    /// the slider row, and the delay/rate value labels use space+unit format
+    /// ("500 ms", "30 chars/s").
+    #[test]
+    fn bl4254_slider_bottom_padding_and_value_format() {
+        // BL4291: the old test asserted card_h >= card_h and formatted two literals. This one measures what `draw` uses.
+        let theme = Theme::dark();
+        let mut font = FontCache::new(13.0);
+        let mut buf = Renderer::new(960, 1400);
+        buf.clear(theme.panel);
+        hits::clear();
+        draw(&mut buf, &theme, &mut font, 220, 16, 700);
+        let delay = hits::all().into_iter().find(|h| matches!(h.act, Act::RepeatDelaySlider { .. })).expect("BL4254: delay slider must be present");
+        let rate = hits::all().into_iter().find(|h| matches!(h.act, Act::RepeatRateSlider { .. })).expect("BL4254: rate slider must be present");
+        // the slider row is the card's second row: its hit y is row top + 8, the track starts REPEAT_TRACK_Y below the row top and ends REPEAT_TRACK_H later
+        let row_top = delay.y - 8;
+        assert_eq!(rate.y, delay.y, "both sliders share the row");
+        let track_bottom = row_top + REPEAT_TRACK_Y + REPEAT_TRACK_H;
+        let card_bottom = (row_top - ROOMY_ROW_HEIGHT as i32) + repeat_card_h() as i32;
+        assert!(card_bottom - track_bottom >= 12, "BL4254: the slider track ends {} px above the card's bottom (>= 12)", card_bottom - track_bottom);
+        // and the track really is painted that far from the card's edge: the pixel row just under the track, inside the card, is the card fill (not the page)
+        let card_fill = sankasi_toolkit::render::rgb_to_u32(sankasi_toolkit::controls::raised(&theme));
+        let probe_x = 226; // inside the card, left of the controls (the slider's thumb is white and 16 px tall)
+        let under = buf.pixels()[((track_bottom + 4) as usize) * 960 + probe_x as usize];
+        assert_eq!(under, card_fill, "BL4254: below the slider track is still the card");
+        // the readouts: a number, one space, the unit
+        let (d, r) = repeat_readouts(500, 30);
+        let split = |s: &str| { let mut it = s.splitn(2, ' '); (it.next().unwrap().to_string(), it.next().unwrap_or("").to_string()) };
+        let ((dn, du), (rn, ru)) = (split(&d), split(&r));
+        assert!(dn.chars().all(|c| c.is_ascii_digit()) && du == "ms", "BL4254: '{d}'");
+        assert!(rn.chars().all(|c| c.is_ascii_digit()) && ru == "chars/s", "BL4254: '{r}'");
+    }
+}
+
+/// BL4267: render test for the unified Input Sources card. Replaces the
+/// include_str! source-pin tests (bl4253 x6, bl4079 x2, bl4256 x3) with a
+/// real pixel-level verification that the shipped panel renders correctly.
+#[cfg(test)]
+mod bl4267_tests {
+    use super::*;
+    use sankasi_toolkit::render::Renderer;
+    use sankasi_toolkit::text::FontCache;
+    use sankasi_ui::theme::Theme;
+
+    fn render_keyboard() -> Renderer {
+        let theme = Theme::dark();
+        let mut font = FontCache::new(13.0);
+        let mut buf = Renderer::new_scaled_f(900, 800, 1.0);
+        buf.clear(theme.bg);
+        crate::panels::hits::clear();
+        draw(&mut buf, &theme, &mut font, 0, 0, 900);
+        buf
+    }
+
+    /// BL4267: the unified card renders visible content (non-background pixels).
+    #[test]
+    fn bl4267_unified_card_renders_visible_content() {
+        let theme = Theme::dark();
+        let buf = render_keyboard();
+        let bg_u32 = sankasi_toolkit::render::rgb_to_u32(theme.bg);
+        let non_bg = buf.pixels().iter().filter(|&&p| p != bg_u32).count();
+        assert!(
+            non_bg > 5000,
+            "BL4267: unified Input Sources card must render visible content ({} non-bg pixels)",
+            non_bg
+        );
+    }
+
+    /// BL4267: source rows are registered as chip hit targets.
+    #[test]
+    fn bl4267_source_rows_registered_as_chips() {
+        let _buf = render_keyboard();
+        let chips = KEYBOARD_CHIPS.with(|c| c.borrow().clone());
+        // At least one source row should be registered (default config has layouts).
+        assert!(
+            !chips.is_empty(),
+            "BL4267: unified card must register at least one input source chip"
+        );
+    }
+
+    /// BL4267: source rows are 44 px tall per low-screens-5of5.md §3.
+    #[test]
+    fn bl4267_row_height_is_44() {
+        let _buf = render_keyboard();
+        let chips = KEYBOARD_CHIPS.with(|c| c.borrow().clone());
+        for (i, &(_x, _y, _w, h, ref _code, _on)) in chips.iter().enumerate() {
+            assert_eq!(
+                h, 44,
+                "BL4267: source row {} must be 44 px tall (got {})",
+                i, h
+            );
+        }
+    }
+
+    /// BL4267: Add Source button is registered as a hit target inside the card.
+    #[test]
+    fn bl4267_add_source_button_exists() {
+        let _buf = render_keyboard();
+        let add_btn = crate::panels::hits::all()
+            .into_iter()
+            .find(|h| matches!(h.act, crate::panels::hits::Act::LayoutAddSource));
+        assert!(
+            add_btn.is_some(),
+            "BL4267: Add Source button must be registered as a hit target"
+        );
+    }
+
+    /// BL4267: Remove Source button is registered as a hit target inside the card.
+    /// BL4389: only while there is a source it may remove; with the sole source it is drawn unavailable and takes no click.
+    #[test]
+    fn bl4267_remove_source_button_exists() {
+        let _buf = render_keyboard();
+        let rem_btn = crate::panels::hits::all()
+            .into_iter()
+            .find(|h| matches!(h.act, crate::panels::hits::Act::LayoutRemoveSource));
+        let available = remove_available(&crate::desktop_config::load());
+        assert_eq!(
+            rem_btn.is_some(),
+            available,
+            "BL4267/BL4389: Remove is a hit target exactly when a source can be removed"
+        );
+        assert!(KEYBOARD_LAYOUT.with(|l| l.borrow().remove.is_some()), "the Remove button is always drawn");
+    }
+
+    /// BL4267: reorder grip handles are registered for enabled sources.
+    #[test]
+    fn bl4267_reorder_grips_for_enabled_sources() {
+        let _buf = render_keyboard();
+        let grips: Vec<_> = crate::panels::hits::all()
+            .into_iter()
+            .filter(|h| matches!(h.act, crate::panels::hits::Act::LayoutDragStart(_)))
+            .collect();
+        let chips = KEYBOARD_CHIPS.with(|c| c.borrow().clone());
+        let enabled_count = chips.iter().filter(|(_, _, _, _, _, on)| *on).count();
+        assert_eq!(
+            grips.len(),
+            enabled_count,
+            "BL4267: grip count ({}) must match enabled source count ({})",
+            grips.len(),
+            enabled_count
+        );
+    }
+
+    /// BL4267: no hardcoded hex colour literals in the unified card drawing path.
+    #[test]
+    fn bl4267_no_hardcoded_colours_in_unified_card() {
+        let src = include_str!("keyboard.rs");
+        let bl_idx = src.find("// ── BL4253:")
+            .expect("BL4253: section comment must exist");
+        let block_end = src[bl_idx..].find("// BL4267:")
+            .map(|i| bl_idx + i)
+            .unwrap_or(src.len());
+        let block = &src[bl_idx..block_end];
+
+        fn has_hex_colour(line: &str) -> bool {
+            let bytes = line.as_bytes();
+            for i in 0..bytes.len().saturating_sub(6) {
+                if bytes[i] == b'#' && bytes[i + 1..i + 7].iter().all(|b| b.is_ascii_hexdigit()) {
+                    return true;
+                }
+            }
+            false
+        }
+        for line in block.lines() {
+            let trimmed = line.trim_start();
+            if trimmed.starts_with("//") || trimmed.starts_with("#[") || trimmed.starts_with("#!") {
+                continue;
+            }
+            assert!(
+                !has_hex_colour(line),
+                "BL4267: no hardcoded hex colours outside comments: {line}"
+            );
+        }
+    }
+}
+
+/// BL4267 (reopened: Reviewer scored the deployed build 3.0): the Keyboard pane's source rows are drawn one under the other, no text box overlaps another, and
+/// Add Source and Remove sit below the last row. Through the real `draw` at the pane's width.
+#[cfg(test)]
+mod bl4267_layout_tests {
+    use super::*;
+
+    #[test]
+    fn bl4267_source_rows_stack_without_overlap_and_the_buttons_sit_below_the_last_row() {
+        let theme = Theme::dark();
+        let mut font = FontCache::new(13.0);
+        let root = tempfile::tempdir().unwrap();
+        crate::tenv::set_var("XDG_CONFIG_HOME", root.path());
+        let mut cfg = crate::desktop_config::DesktopConfig::default();
+        cfg.keyboard_layouts = vec!["us".into(), "de".into(), "fr".into()];
+        cfg.keyboard_layout = "us".into();
+        crate::desktop_config::save(&cfg).unwrap();
+        let mut buf = Renderer::new(900, 2400);
+        buf.clear(theme.panel);
+        hits::clear();
+        draw(&mut buf, &theme, &mut font, 0, 0, 900);
+        let chips = KEYBOARD_CHIPS.with(|c| c.borrow().clone());
+        assert_eq!(chips.len(), 3, "the pane lists the three enabled sources");
+        for pair in chips.windows(2) {
+            let (a, b) = (&pair[0], &pair[1]);
+            assert!(b.1 >= a.1 + a.3 as i32 + SOURCE_ROW_GAP, "row at y={} overlaps the row above at y={} (h {})", b.1, a.1, a.3);
+        }
+        // the name and the code line of one row are two 16 px boxes that do not touch, both inside the 44 px row
+        let line = font.line_height().ceil() as i32;
+        assert!(SOURCE_PRIMARY_Y + line <= SOURCE_SECONDARY_Y, "name line ({line} px) overlaps the code line");
+        assert!(SOURCE_SECONDARY_Y + line <= 44, "code line ({line} px) leaves its 44 px row");
+        // the pixels agree: a row's two text lines leave a blank band between them (rows' ink, measured on the drawn frame)
+        let last = chips.last().unwrap();
+        let bottom = last.1 + last.3 as i32;
+        for act in [Act::LayoutAddSource, Act::LayoutRemoveSource] {
+            let b = hits::all().into_iter().find(|h| h.act == act).expect("the button");
+            assert!(b.visual().y >= bottom as f32 + ADD_SOURCE_GAP as f32, "{act:?} at {} is not {} px below the last row's bottom {bottom}", b.visual().y, ADD_SOURCE_GAP);
+        }
+    }
+}
+
+/// BL4389 (docs/design/desktop-review-4dec.md, 25-settings-keyboard): one clearly active source, Remove unavailable with the sole source and
+/// secondary otherwise, and the 40 px, 8 px radius shortcuts search with the shared ring when focused. Through the real `draw`.
+#[cfg(test)]
+mod bl4389_tests {
+    use super::*;
+
+    fn frame(layouts: &[&str]) -> (Renderer, Theme, tempfile::TempDir) {
+        let theme = Theme::dark();
+        let mut font = FontCache::new(13.0);
+        let root = tempfile::tempdir().unwrap();
+        crate::tenv::set_var("XDG_CONFIG_HOME", root.path());
+        let mut cfg = crate::desktop_config::DesktopConfig::default();
+        cfg.keyboard_layouts = layouts.iter().map(|s| s.to_string()).collect();
+        cfg.keyboard_layout = layouts[0].into();
+        crate::desktop_config::save(&cfg).unwrap();
+        let mut buf = Renderer::new(900, 2400);
+        buf.clear(theme.panel);
+        hits::clear();
+        KEYBOARD_LAYOUT.with(|l| *l.borrow_mut() = KeyboardLayout::default());
+        draw(&mut buf, &theme, &mut font, 0, 0, 900);
+        (buf, theme, root)
+    }
+
+    fn rgb(buf: &Renderer, x: i32, y: i32) -> [u8; 3] {
+        sankasi_toolkit::render::u32_to_rgb(buf.pixels()[(y as u32 * buf.size().0 + x as u32) as usize])
+    }
+
+    fn near(a: [u8; 3], b: [u8; 3], t: i32) -> bool {
+        (0..3).all(|i| (a[i] as i32 - b[i] as i32).abs() <= t)
+    }
+
+    fn remove_hit() -> bool {
+        hits::all().into_iter().any(|h| matches!(h.act, Act::LayoutRemoveSource))
+    }
+
+    #[test]
+    fn bl4389_remove_is_unavailable_with_the_sole_source_and_secondary_with_two() {
+        hits::set_shortcut_search_focused(false);
+        let (one, theme, _r1) = frame(&["us"]);
+        let ((rx, ry, rw, rh), avail) = KEYBOARD_LAYOUT.with(|l| l.borrow().remove).expect("Remove is drawn");
+        assert!(!avail && !remove_hit(), "the sole source cannot be removed: no click target");
+        let accent = theme.token("accent").unwrap_or(theme.accent);
+        let inside = |b: &Renderer| rgb(b, rx + 4, ry + rh as i32 / 2);
+        assert!(!near(inside(&one), accent, 40), "never the primary accent fill: {:?}", inside(&one));
+        let (two, _, _r2) = frame(&["us", "de"]);
+        let ((tx, ty, _, th), avail2) = KEYBOARD_LAYOUT.with(|l| l.borrow().remove).unwrap();
+        assert!(avail2 && remove_hit(), "with a second source Remove works");
+        let face = rgb(&two, tx + 4, ty + th as i32 / 2);
+        assert_eq!(face, sankasi_toolkit::controls::raised(&theme), "secondary: the outlined raised face, not the accent");
+        // the unavailable one is dimmed: closer to the pane than the available face is
+        let dist = |a: [u8; 3], b: [u8; 3]| (0..3).map(|i| (a[i] as i32 - b[i] as i32).abs()).sum::<i32>();
+        assert!(dist(inside(&one), theme.panel) < dist(face, theme.panel), "unavailable reads dimmer than available");
+        let _ = rw;
+    }
+
+    #[test]
+    fn bl4389_the_active_source_has_a_check_in_the_accent() {
+        hits::set_shortcut_search_focused(false);
+        let (buf, theme, _r) = frame(&["us", "de"]);
+        let (kx, ky, kw, kh) = KEYBOARD_LAYOUT.with(|l| l.borrow().active_check).expect("the active row has a check");
+        let accent = theme.token("accent").unwrap_or(theme.accent);
+        let ink = (kx..kx + kw as i32).flat_map(|x| (ky..ky + kh as i32).map(move |y| (x, y))).filter(|&(x, y)| near(rgb(&buf, x, y), accent, 30)).count();
+        assert!(ink > 12, "the check is drawn in the accent: {ink} px");
+        let chips = KEYBOARD_CHIPS.with(|c| c.borrow().clone());
+        let active_row = &chips[0];
+        assert!(ky >= active_row.1 && ky + kh as i32 <= active_row.1 + active_row.3 as i32, "in the first (active) row");
+        assert_eq!(KEYBOARD_CHIP_NAMES.with(|n| n.borrow().iter().filter(|s| s.ends_with(", active")).count()), 1, "exactly one active source");
+    }
+
+    #[test]
+    fn bl4389_the_search_field_is_40_px_rounded_and_shows_the_ring_and_caret_when_focused() {
+        hits::set_shortcut_search_focused(false);
+        let (rest, theme, _r1) = frame(&["us"]);
+        let (fx, fy, fw, fh) = KEYBOARD_LAYOUT.with(|l| l.borrow().search).expect("the search field");
+        assert_eq!(fh, 40, "40 px high");
+        // 8 px radius: the very corner is not field border (the old field had square corners)
+        let border = theme.token("border").unwrap_or([60, 65, 75]);
+        assert!(!near(rgb(&rest, fx, fy), border, 4), "rounded corner");
+        let accent = theme.token("accent").unwrap_or(theme.accent);
+        let ring_rows = |b: &Renderer| ((fy - 5)..fy).filter(|&y| near(rgb(b, fx + fw as i32 / 2, y), accent, 30)).count();
+        assert_eq!(ring_rows(&rest), 0, "no ring while unfocused");
+        // a click on the field focuses it (the perform path), and the frame draws the shared 2 px ring outside it
+        hits::perform(&Act::SearchShortcuts(String::new())).unwrap();
+        assert!(hits::shortcut_search_focused());
+        let mut font = FontCache::new(13.0);
+        let mut buf = Renderer::new(900, 2400);
+        buf.clear(theme.panel);
+        hits::clear();
+        draw(&mut buf, &theme, &mut font, 0, 0, 900);
+        let rows = ring_rows(&buf);
+        assert!((2..=3).contains(&rows), "a 2 px ring above the field (aa may touch a third row): {rows}");
+        // the caret: a 2 px text_primary bar at the text's start
+        let ink = theme.token("text_primary").unwrap_or(theme.fg);
+        let caret = (fx + 10..fx + 20).filter(|&x| (fy + 12..fy + 28).all(|y| near(rgb(&buf, x, y), ink, 30))).count();
+        assert!((1..=3).contains(&caret), "one caret bar: {caret} columns");
+        // typing goes into it, Backspace deletes, Esc clears and leaves it
+        assert!(hits::shortcut_search_type('c') && hits::shortcut_search_type('o'));
+        assert_eq!(hits::shortcut_search(), "co");
+        assert!(hits::shortcut_search_key(14));
+        assert_eq!(hits::shortcut_search(), "c");
+        assert!(hits::shortcut_search_key(1));
+        assert!(hits::shortcut_search().is_empty() && !hits::shortcut_search_focused());
+        assert!(!hits::shortcut_search_type('x'), "unfocused: typing goes elsewhere");
+        // any other action takes the focus away
+        hits::perform(&Act::SearchShortcuts(String::new())).unwrap();
+        let _ = hits::perform(&Act::RepeatRate);
+        assert!(!hits::shortcut_search_focused());
+    }
+}

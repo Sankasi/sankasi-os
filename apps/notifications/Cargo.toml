@@ -1,0 +1,48 @@
+[package]
+name = "sankasi-notifications"
+version = "0.1.0"
+edition = "2021"
+description = "org.freedesktop.Notifications D-Bus server with toast popups, notification list and Do Not Disturb for Sankasi OS"
+license = "Apache-2.0"
+
+[[bin]]
+name = "sankasi-notifications"
+path = "src/main.rs"
+
+[dependencies]
+# Shared toolkit (window, render, text, widgets, tokens)
+sankasi-toolkit = { path = "../../crates/sankasi-toolkit" }
+sankasi-motion = { path = "../../crates/motion" }
+sankasi-ui = { path = "../../crates/sankasi-ui" }
+sankasi-a11y = { path = "../../crates/sankasi-a11y" }
+
+# D-Bus server
+zbus = { version = "4", default-features = false, features = ["tokio"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync", "signal"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+# Utilities
+log = "0.4"
+env_logger = "0.11"
+anyhow = "1"
+wayland-client = "0.31"
+wayland-protocols-wlr = { version = "0.3", features = ["client"] }
+libc = "0.2"
+sankasi-app-discovery = { path = "../../crates/sankasi-app-discovery" }
+resvg = { version = "0.44", default-features = false, features = ["raster-images"] }
+usvg = { version = "0.44", default-features = false }
+tiny-skia = "0.11"
+png = "0.17"
+xkbcommon = "0.8"
+tempfile = "3"
+async-trait = "0.1"
+
+[dev-dependencies]
+# BL2260: the real drawn toast and centre go through the compositor's own CPU path
+sankasi-compositor = { path = "../../compositor" }
+serial_test = "3"
+sankasi-updates = { path = "../../crates/sankasi-updates" }
+png = "0.17"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "test-util"] }
+zbus = { version = "4", default-features = false, features = ["tokio"] }

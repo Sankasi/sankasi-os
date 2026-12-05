@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>org.sankasi.Settings</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT OR Apache-2.0</project_license>
+  <name>Sankasi Settings</name>
+  <summary>System preferences and configuration for Sankasi OS</summary>
+  <description>
+    <p>
+      System preferences and configuration panel for the Sankasi desktop.
+      Manage display settings, sound output and input devices, keyboard
+      layouts, wallpaper, network connections, power options, and
+      application defaults through a unified native Wayland interface.
+    </p>
+  </description>
+  <launchable type="desktop-id">sankasi-settings.desktop</launchable>
+ <url type="homepage">https://github.com/Sankasi/sankasi-os</url>
+  <developer id="org.sankasi">
+    <name>Sankasi OS Project</name>
+  </developer>
+  <categories>
+    <category>Settings</category>
+    <category>System</category>
+  </categories>
+  <provides>
+    <binary>sankasi-settings</binary>
+  </provides>
+  <content_rating type="oars-1.1"/>
+</component>

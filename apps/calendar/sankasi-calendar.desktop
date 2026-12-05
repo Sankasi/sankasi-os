@@ -1,0 +1,11 @@
+[Desktop Entry]
+Name=Calendar
+Comment=Events, reminders and .ics import
+Exec=/usr/bin/sankasi-calendar %f
+Icon=sankasi-calendar
+Terminal=false
+Type=Application
+Categories=Office;Calendar;
+StartupWMClass=sankasi-calendar
+MimeType=text/calendar;
+StartupNotify=true

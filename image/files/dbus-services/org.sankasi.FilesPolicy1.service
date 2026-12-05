@@ -1,0 +1,4 @@
+[D-BUS Service]
+Name=org.sankasi.FilesPolicy1
+Exec=/usr/libexec/sankasi/sankasi-files-policy
+User=root

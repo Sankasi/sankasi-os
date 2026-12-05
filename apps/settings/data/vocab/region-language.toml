@@ -1,0 +1,16 @@
+# Search vocabulary for the region-language pane (docs/design/settings-host.md section 3.3): terms the pane answers to,
+# declared here rather than derived from its title. Each [[section]] has its own term set so search lands inside it.
+
+terms = ["locale", "language", "region", "input source", "keyboard layout", "ibus", "localed"]
+
+[[section]]
+name = "Language"
+terms = []
+
+[[section]]
+name = "Input Sources"
+terms = []
+
+[[section]]
+name = "Keyboard Layout Preview"
+terms = []

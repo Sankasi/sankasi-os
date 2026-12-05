@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<protocol name="sankasi_toolbar_v1">
+  <copyright>
+    Copyright 2026 the Sankasi OS authors. Design review 12 Nov (DG-TB): the app menus live in the top bar, so the window's title bar is one row and the
+    app's toolbar actions sit in it, right-aligned before the window controls, with a "..." menu for the ones that do not fit. An
+    app tells the compositor which actions its window has; the compositor draws them in the title bar and says which one was
+    pressed. The compositor keeps no meaning of the actions: an id the app chose, a label and an icon name for it.
+    The same file is in compositor/protocols and engine/protocols (a test keeps them equal).
+  </copyright>
+
+  <interface name="sankasi_toolbar_manager_v1" version="1">
+    <description summary="toolbar actions of a window, for its title bar">
+      A global of the Sankasi compositor, offered to every client: the actions are the client's own window's, and what they say is
+      cut to a short label and an icon name by the compositor.
+    </description>
+    <request name="destroy" type="destructor"/>
+    <request name="get_toolbar">
+      <description summary="the toolbar of a window">
+        The toolbar of the window whose toplevel surface is `surface`. A surface that is not a toplevel gets a toolbar that
+        shows nowhere.
+      </description>
+      <arg name="id" type="new_id" interface="sankasi_toolbar_v1"/>
+      <arg name="surface" type="object" interface="wl_surface"/>
+    </request>
+  </interface>
+
+  <interface name="sankasi_toolbar_v1" version="1">
+    <description summary="the actions of one window">
+      The list is sent as begin, one add per action in order, and commit; it replaces what the window showed. The compositor keeps at
+      most 24 actions, a label of at most 48 characters and an icon name of at most 40.
+    </description>
+    <request name="destroy" type="destructor"/>
+    <request name="begin">
+      <description summary="start a new list">Drops what was added since the last commit.</description>
+    </request>
+    <request name="add">
+      <description summary="one action">
+        `id` is the client's own number for it, sent back in `activated`. An action with an icon shows the icon and says the label as
+        its name; one without shows the label. `flags` bit 0: disabled (drawn, does nothing).
+      </description>
+      <arg name="id" type="uint"/>
+      <arg name="label" type="string"/>
+      <arg name="icon" type="string"/>
+      <arg name="flags" type="uint"/>
+    </request>
+    <request name="commit">
+      <description summary="show the list">The list added since `begin` becomes the window's toolbar.</description>
+    </request>
+    <event name="activated">
+      <description summary="an action was pressed">The person pressed the action `id` (in the title bar or in its overflow menu).</description>
+      <arg name="id" type="uint"/>
+    </event>
+  </interface>
+</protocol>

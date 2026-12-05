@@ -1,0 +1,10 @@
+[Desktop Entry]
+Name=Crash Report
+Comment=Review and send a report about an app that stopped unexpectedly
+Exec=sankasi-crash-dialog
+Icon=sankasi-crash-dialog
+Terminal=false
+Type=Application
+NoDisplay=true
+Categories=System;
+StartupWMClass=sankasi-crash-dialog

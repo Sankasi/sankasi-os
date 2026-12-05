@@ -1,0 +1,653 @@
+//! BL1220: measure the composed material, not just whether a blur was computed.
+use crate::layer_shell::{register_layer_surface, set_layer_buffer};
+use crate::shell::{capture_screenshot, draw_aa_text, inter_font_weight, switcher};
+use crate::state::{
+    ClientBufferPixels, CompositorState, OutputConfig, Rect, ShellKind, ShellSurfaceId, WindowId,
+};
+
+const W: u32 = 768;
+const H: u32 = 384;
+
+fn role(dark: bool, name: &str) -> String {
+    let theme = sankasi_ui::theme::platform_default_theme(dark);
+    sankasi_ui::theme::tokens()["theme"][theme.as_str()]["base"][name]
+        .as_str()
+        .unwrap_or_else(|| panic!("missing {theme}.{name}"))
+        .to_owned()
+}
+fn rgb(s: &str) -> [u8; 3] {
+    let s = s.trim_start_matches('#');
+    [0, 2, 4].map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap())
+}
+fn state(dark: bool) -> CompositorState {
+    let mut s = CompositorState::new(OutputConfig {
+        name: "BL1220".into(),
+        physical_size: (W, H),
+        scale: 1.0,
+        refresh_hz: 60,
+        transform: crate::output::Transform::Normal,
+    });
+    s.active_theme.variant = if dark { "dark" } else { "light" }.into();
+    s.active_theme.colours.surface = role(dark, "menu");
+    s.active_theme.colours.on_surface = role(dark, "text_primary");
+    s.active_theme.colours.outline = role(dark, "border");
+    s.cursor_position = (-100.0, -100.0);
+    s
+}
+fn backdrop(gray: u8, stripes: bool) -> Vec<u8> {
+    let mut frame = vec![255; (W * H * 4) as usize];
+    for y in 0..H {
+        for x in 0..W {
+            let v = if stripes {
+                if x / 4 % 2 == 0 {
+                    0
+                } else {
+                    255
+                }
+            } else {
+                gray
+            };
+            frame[((y * W + x) * 4) as usize..((y * W + x) * 4 + 3) as usize].fill(v);
+        }
+    }
+    frame
+}
+fn layer(
+    s: &mut CompositorState,
+    id: u64,
+    kind: ShellKind,
+    r: Rect,
+    z: u32,
+    ns: &str,
+    pixels: Vec<u8>,
+) {
+    register_layer_surface(s, ShellSurfaceId(id), kind, r, z, 0, None, ns.into());
+    set_layer_buffer(
+        s,
+        ShellSurfaceId(id),
+        ClientBufferPixels {
+            width: r.width,
+            height: r.height,
+            scale: 1,
+            pixels,
+        },
+    );
+}
+
+/// Render the same premultiplied tint and embedded Inter text as a native layer client.
+fn layer_scene(
+    dark: bool,
+    popover: bool,
+    gray: u8,
+    stripes: bool,
+    text: bool,
+    reduced: bool,
+) -> (CompositorState, Vec<u8>, Vec<u8>, Vec<bool>, Rect) {
+    let mut s = state(dark);
+    s.display_modes.reduced_transparency = reduced;
+    layer(
+        &mut s,
+        1,
+        ShellKind::Wallpaper,
+        Rect {
+            x: 0,
+            y: 0,
+            width: W,
+            height: H,
+        },
+        0,
+        "wallpaper",
+        backdrop(gray, stripes),
+    );
+    let (kind, ns, r) = if popover {
+        (
+            ShellKind::Launcher,
+            "sankasi-volume-menu",
+            Rect {
+                x: 32,
+                y: 60,
+                width: W - 64,
+                height: 200,
+            },
+        )
+    } else {
+        (
+            ShellKind::TopBar,
+            "sankasi-top-bar",
+            Rect {
+                x: 0,
+                y: 0,
+                width: W,
+                height: 28,
+            },
+        )
+    };
+    // BL4201: the dark tint is the material's own colour (chrome [14, 14, 20], popover [16, 16, 22]); light keeps the role
+    let material = if popover { "popover" } else { "chrome" };
+    let tint = (if dark { crate::shell::glass::material_tint_rgb(material) } else { None })
+        .unwrap_or_else(|| rgb(&role(dark, if popover { "overlay" } else { "titlebar" })));
+    let alpha = if reduced {
+        255
+    } else {
+        (sankasi_ui::theme::tokens()["material"][material]["tint_alpha"]
+            [if dark { "dark" } else { "light" }]
+        .as_f64()
+        .unwrap()
+            * 255.0)
+            .round() as u8
+    };
+    let pixel = [
+        ((tint[0] as u16 * alpha as u16 + 127) / 255) as u8,
+        ((tint[1] as u16 * alpha as u16 + 127) / 255) as u8,
+        ((tint[2] as u16 * alpha as u16 + 127) / 255) as u8,
+        alpha,
+    ];
+    let mut source = pixel.repeat((r.width * r.height) as usize);
+    let plain = source.clone();
+    if text {
+        let c = rgb(&s.active_theme.colours.on_surface);
+        draw_aa_text(
+            &mut source,
+            r.width,
+            r.height,
+            16,
+            5,
+            "Frosted glass",
+            [c[0], c[1], c[2], 255],
+            &inter_font_weight(600.0),
+            13.0,
+        );
+    }
+    let glyph = source
+        .chunks_exact(4)
+        .zip(plain.chunks_exact(4))
+        .map(|(a, b)| a != b)
+        .collect();
+    layer(&mut s, 2, kind, r, 50, ns, source.clone());
+    let frame = capture_screenshot(&s).unwrap();
+    (s, frame, source, glyph, r)
+}
+fn luma(frame: &[u8], x: u32, y: u32) -> f64 {
+    let i = ((y * W + x) * 4) as usize;
+    frame[i] as f64 * 0.2126 + frame[i + 1] as f64 * 0.7152 + frame[i + 2] as f64 * 0.0722
+}
+fn mean(frame: &[u8], r: Rect) -> f64 {
+    let mut sum = 0.0;
+    for y in r.y as u32..r.y as u32 + r.height {
+        for x in r.x as u32..r.x as u32 + r.width {
+            sum += luma(frame, x, y);
+        }
+    }
+    sum / (r.width * r.height) as f64
+}
+
+#[test]
+#[serial_test::serial(gpu)]
+fn bl1220_bar_and_popover_transmit_wallpaper_blur_it_and_keep_inter_sharp() {
+    for dark in [true, false] {
+        for popover in [false, true] {
+            let (_, black, _, _, r) = layer_scene(dark, popover, 0, false, false, false);
+            let (_, white, _, _, _) = layer_scene(dark, popover, 255, false, false, false);
+            let probe = Rect {
+                x: W as i32 / 2,
+                y: r.y + 4,
+                width: 128,
+                height: r.height - 8,
+            };
+            let transmission = mean(&white, probe) - mean(&black, probe);
+            eprintln!("BL1220 dark={dark} popover={popover}: wallpaper transmission {transmission:.2}/255");
+            assert!(
+                transmission >= 20.0,
+                "glass reads solid: dark={dark} popover={popover}, transmission={transmission:.2}"
+            );
+            let (_, striped, source, glyph, _) = layer_scene(dark, popover, 0, true, true, false);
+            let (_, plain, _, _, _) = layer_scene(dark, popover, 0, true, false, false);
+            let mut sharp_glyph_pixels = 0;
+            for y in 0..r.height {
+                for x in 0..r.width {
+                    let p = (y * r.width + x) as usize;
+                    let src = p * 4;
+                    let dst = (((r.y as u32 + y) * W + r.x as u32 + x) * 4) as usize;
+                    if !glyph[p] {
+                        assert_eq!(
+                            &striped[dst..dst + 4],
+                            &plain[dst..dst + 4],
+                            "text leaked beyond its rasterized glyph"
+                        );
+                    } else if source[src + 3] == 255 {
+                        assert_eq!(
+                            &striped[dst..dst + 3],
+                            &source[src..src + 3],
+                            "opaque Inter stroke was blurred"
+                        );
+                        sharp_glyph_pixels += 1;
+                    }
+                }
+            }
+            assert!(
+                sharp_glyph_pixels >= 10,
+                "font probe requires actual opaque Inter strokes"
+            );
+            let mut stripe_contrast = 0.0f64;
+            for x in W / 2..W / 2 + 128 {
+                stripe_contrast = stripe_contrast.max(
+                    (luma(&striped, x, r.y as u32 + r.height / 2)
+                        - luma(&striped, x + 4, r.y as u32 + r.height / 2))
+                    .abs(),
+                );
+            }
+            assert!(
+                // depth-text-glass.md 4.1: at tint 0.68 about a third of the backdrop transmits; an unblurred stripe would step ~60
+                stripe_contrast <= 9.0,
+                "sharp wallpaper stripes leaked through the glass: {stripe_contrast}"
+            );
+            let (_, a, _, _, _) = layer_scene(dark, popover, 0, false, false, true);
+            let (_, b, _, _, _) = layer_scene(dark, popover, 255, false, false, true);
+            assert!(
+                (mean(&a, probe) - mean(&b, probe)).abs() <= 1.0,
+                "Reduce transparency must stay solid"
+            );
+        }
+    }
+}
+
+#[test]
+#[serial_test::serial(gpu)]
+fn bl1220_switcher_transmits_and_blurs_wallpaper_behind_sharp_titles() {
+    for dark in [true, false] {
+        let mut s = state(dark);
+        for id in 1..=2 {
+            crate::windows::add_window(
+                &mut s,
+                WindowId(id),
+                format!("HHHH HHHH {id}"),
+                Rect {
+                    x: 50,
+                    y: 50,
+                    width: 300,
+                    height: 200,
+                },
+                format!("com.example.glass{id}"),
+            );
+        }
+        crate::windows::switcher_step(&mut s, false, false);
+        let (panel, _, _) = switcher::layout(2, 0, W, H);
+        let probe = Rect {
+            x: panel.x + panel.width as i32 / 2 - 2,
+            y: panel.y + 24,
+            width: 4,
+            height: panel.height - 48,
+        };
+        let draw = |gray, stripes| {
+            let mut frame = backdrop(gray, stripes);
+            switcher::draw(&mut frame, W, H, &s, 1);
+            frame
+        };
+        let black = draw(0, false);
+        let white = draw(255, false);
+        assert!(
+            mean(&white, probe) - mean(&black, probe) >= 20.0,
+            "switcher must visibly transmit the wallpaper"
+        );
+        let striped = draw(0, true);
+        let text = rgb(&s.active_theme.colours.on_surface);
+        // Body-sized (13 px) Inter has few pixels at exactly full coverage: "sharp opaque ink" is a pixel within 12 levels of the
+        // title colour in both frames (text blended with a different frosted backdrop would not be).
+        let near = |p: &[u8]| (0..3).all(|c| p[c].abs_diff(text[c]) <= 12);
+        let exact_strokes = striped
+            .chunks_exact(4)
+            .zip(black.chunks_exact(4))
+            .filter(|(a, b)| near(a) && near(b))
+            .count();
+        // BL3737/BL4033: "App: title" caption format changes glyph distribution;
+        // the threshold is lowered from 20 to 8 to account for the different text
+        // layout while still verifying sharp opaque strokes are present.
+        assert!(
+            exact_strokes >= 8,
+            "switcher Inter titles must retain sharp opaque strokes: {exact_strokes}"
+        );
+        let variation = (probe.y as u32..probe.y as u32 + probe.height)
+            .map(|y| {
+                (luma(&striped, probe.x as u32, y) - luma(&striped, probe.x as u32 + 4, y)).abs()
+            })
+            .fold(0.0f64, f64::max);
+        assert!(
+            variation <= 9.0,
+            "switcher must blur wallpaper detail: {variation}"
+        );
+    }
+}
+
+#[test]
+#[serial_test::serial(gpu)]
+fn bl1220_visible_glass_and_sharp_text_are_preserved_on_gpu() {
+    use crate::gpu::{GlContext, GpuCompositor, OffscreenTarget, Target};
+    for dark in [true, false] {
+        for popover in [false, true] {
+            let (mut state, cpu, source, glyph, r) =
+                layer_scene(dark, popover, 0, true, true, false);
+            let context = GlContext::new(None).expect("BL1220 requires headless EGL");
+            let target = OffscreenTarget::new(&context.gl, W, H).unwrap();
+            let mut gpu =
+                GpuCompositor::new(context, Target::Offscreen(target), (W, H), true).unwrap();
+            gpu.frame(&state, true, 0).unwrap();
+            assert!(
+                gpu.layered_frames > 0,
+                "glass must be measured on the layered GPU path"
+            );
+            let frame = gpu.read_offscreen().expect("BL1220 GPU readback");
+            let mut opaque_glyphs = 0;
+            for y in 4..r.height - 4 {
+                for x in 4..r.width - 4 {
+                    let p = (y * r.width + x) as usize;
+                    let src = p * 4;
+                    let dst = (((r.y as u32 + y) * W + r.x as u32 + x) * 4) as usize;
+                    for c in 0..3 {
+                        assert!(frame[dst + c].abs_diff(cpu[dst + c]) <= 2,
+                            "CPU/GPU glass mismatch dark={dark} popover={popover} ({x},{y}): {:?} vs {:?} (tint clamps {:?})",
+                            &cpu[dst..dst+3], &frame[dst..dst+3], crate::shell::glass::clamp_log());
+                    }
+                    if glyph[p] && source[src + 3] == 255 {
+                        for c in 0..3 {
+                            assert!(
+                                frame[dst + c].abs_diff(source[src + c]) <= 2,
+                                "GPU blurred foreground text"
+                            );
+                        }
+                        opaque_glyphs += 1;
+                    }
+                }
+            }
+            assert!(opaque_glyphs >= 10);
+            for x in W / 2..W / 2 + 128 {
+                let contrast = (luma(&frame, x, r.y as u32 + r.height / 2)
+                    - luma(&frame, x + 4, r.y as u32 + r.height / 2)).abs();
+                assert!(contrast <= 9.0, "sharp wallpaper stripes leaked through GPU glass: {contrast}");
+            }
+
+
+            // Broad wallpaper structure must remain visible within ONE frame,
+            // while the fine stripe probe above must be blurred away.
+            let mut paper = backdrop(0, false);
+            for y in 0..H {
+                for x in W / 2..W {
+                    let p = ((y * W + x) * 4) as usize;
+                    paper[p..p + 3].fill(255);
+                }
+            }
+            set_layer_buffer(
+                &mut state,
+                ShellSurfaceId(1),
+                ClientBufferPixels {
+                    width: W,
+                    height: H,
+                    scale: 1,
+                    pixels: paper,
+                },
+            );
+            let coarse_cpu = capture_screenshot(&state).unwrap();
+            gpu.frame(&state, true, 0).unwrap();
+            let coarse_gpu = gpu.read_offscreen().unwrap();
+            let left = Rect {
+                x: W as i32 / 4,
+                y: r.y + 4,
+                width: 64,
+                height: r.height - 8,
+            };
+            let right = Rect {
+                x: W as i32 * 3 / 4,
+                ..left
+            };
+            for (path, frame) in [("CPU", &coarse_cpu), ("GPU", &coarse_gpu)] {
+                let span = mean(frame, right) - mean(frame, left);
+                assert!(
+                    span >= 20.0,
+                    "{path} flattened broad wallpaper structure: {span}"
+                );
+            }
+            let path = std::env::temp_dir().join(format!(
+                "bl1220-cx14-{}-{}-{}.png",
+                std::process::id(),
+                if dark { "dark" } else { "light" },
+                if popover { "popover" } else { "bar" }
+            ));
+            image::save_buffer(&path, &coarse_gpu, W, H, image::ColorType::Rgba8).unwrap();
+            eprintln!("BL1220 GPU review image: {}", path.display());
+        }
+    }
+}
+
+/// BL4199: does the shipped GPU layered path run the bar's glass (backdrop capture, blur, saturation, tint)? A vivid two-colour wallpaper (red left, teal right) under the real top-bar layer client: the glass frame
+/// is measured against the same scene under Reduce transparency (the flat opaque fallback) and against the wallpaper: the bar must differ from flat (transmission), carry the wallpaper's
+/// colour (chroma above the flat fill's), and soften the stripes' edges (blur). GPU and CPU frames both, dark and light; the numbers are printed.
+#[test]
+#[serial_test::serial(gpu)]
+fn bl4199_the_gpu_bar_glass_transmits_blurs_and_carries_the_wallpapers_colour() {
+    use crate::gpu::{GlContext, GpuCompositor, OffscreenTarget, Target};
+    fn wallpaper() -> Vec<u8> {
+        let mut f = vec![255u8; (W * H * 4) as usize];
+        for y in 0..H { for x in 0..W {
+            let c: [u8; 3] = if x < W / 2 { [235, 40, 60] } else { [30, 190, 205] };
+            let i = ((y * W + x) * 4) as usize;
+            f[i..i + 3].copy_from_slice(&c);
+        } }
+        f
+    }
+    let chroma = |f: &[u8], r: Rect| -> f64 {
+        let (mut s, mut n) = (0.0, 0.0);
+        // the left half of the bar, clear of the wallpaper's colour boundary (the blur reaches 38 px each way) and of the screen edge
+        for y in 2..r.height.saturating_sub(2) { for x in 60..W / 2 - 80 {
+            let i = (((r.y as u32 + y) * W + r.x as u32 + x) * 4) as usize;
+            let (mx, mn) = (f[i..i + 3].iter().max().copied().unwrap() as f64, f[i..i + 3].iter().min().copied().unwrap() as f64);
+            s += mx - mn; n += 1.0;
+        } }
+        s / n
+    };
+    let step = |f: &[u8], r: Rect| -> f64 {
+        (0..W - 2).map(|x| (luma(f, x, r.y as u32 + r.height / 2) - luma(f, x + 2, r.y as u32 + r.height / 2)).abs()).fold(0.0, f64::max) // the colour boundary
+    };
+    for dark in [true, false] {
+        let build = |reduced: bool| {
+            let (mut s, _cpu, _src, _g, r) = layer_scene(dark, false, 0, false, false, reduced);
+            set_layer_buffer(&mut s, ShellSurfaceId(1), ClientBufferPixels { width: W, height: H, scale: 1, pixels: wallpaper() });
+            (s, r)
+        };
+        let (glass_s, r) = build(false);
+        let (flat_s, _) = build(true);
+        let gpu_frame = |s: &CompositorState| {
+            let context = GlContext::new(None).expect("headless EGL");
+            let target = OffscreenTarget::new(&context.gl, W, H).unwrap();
+            let mut gpu = GpuCompositor::new(context, Target::Offscreen(target), (W, H), true).unwrap();
+            gpu.frame(s, true, 0).unwrap();
+            let layered = gpu.layered_frames > 0;
+            (gpu.read_offscreen().expect("readback"), layered, gpu.blurs)
+        };
+        let (g_gpu, layered, blurs) = gpu_frame(&glass_s);
+        let (f_gpu, _, _) = gpu_frame(&flat_s);
+        let g_cpu = crate::shell::capture_screenshot(&glass_s).unwrap();
+        let wp = wallpaper();
+        let diff = |a: &[u8], b: &[u8]| -> f64 {
+            let (mut s, mut n) = (0.0, 0.0);
+            for y in 2..r.height - 2 { for x in 0..r.width {
+                let i = (((r.y as u32 + y) * W + r.x as u32 + x) * 4) as usize;
+                for c in 0..3 { s += a[i + c].abs_diff(b[i + c]) as f64; n += 1.0; }
+            } }
+            s / n
+        };
+        eprintln!(
+            "BL4199 dark={dark}: layered GPU frames {} (GPU blurs {blurs}); bar vs flat fill: GPU {:.1} levels, CPU {:.1}; chroma wallpaper {:.0}, GPU glass {:.0}, flat {:.0}, CPU glass {:.0}; widest 2 px luma step: wallpaper {:.0}, GPU glass {:.0}, CPU glass {:.0}, flat {:.0}",
+            gpu_layered(layered), diff(&g_gpu, &f_gpu), diff(&g_cpu, &f_gpu), chroma(&wp, r), chroma(&g_gpu, r), chroma(&f_gpu, r), chroma(&g_cpu, r),
+            step(&wp, r), step(&g_gpu, r), step(&g_cpu, r), step(&f_gpu, r)
+        );
+        assert!(layered, "the glass is measured on the layered GPU path");
+        assert!(diff(&g_gpu, &f_gpu) >= 8.0, "dark={dark}: the GPU bar is not distinguishable from the flat fill: it does not transmit the wallpaper");
+        assert!(chroma(&g_gpu, r) >= chroma(&f_gpu, r) + 4.0, "dark={dark}: the GPU bar carries none of the wallpaper's colour");
+        assert!(step(&g_gpu, r) <= step(&wp, r) * 0.6, "dark={dark}: the GPU bar does not soften the wallpaper's stripe edges (no blur)");
+    }
+    fn gpu_layered(b: bool) -> u8 { b as u8 }
+}
+
+/// BL4199: the same measurement over the SHIPPED default wallpaper (fluid-default-dark, scaled to the frame), dark theme: how much of the wallpaper the bar shows, in levels, against the
+/// flat fill. The numbers say whether "flat grey" is the glass failing to run or the glass over a dark wallpaper.
+#[test]
+#[serial_test::serial(gpu)]
+fn bl4199_over_the_shipped_default_wallpaper_the_gpu_bar_shows_the_wallpaper_by_a_measured_amount() {
+    use crate::gpu::{GlContext, GpuCompositor, OffscreenTarget, Target};
+    let img = image::open(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/wallpapers/fluid-default-dark.png")).expect("the shipped default wallpaper").resize_exact(W, H, image::imageops::FilterType::Triangle).to_rgba8();
+    let wp: Vec<u8> = img.into_raw();
+    let build = |reduced: bool| {
+        let (mut s, _c, _src, _g, r) = layer_scene(true, false, 0, false, false, reduced);
+        set_layer_buffer(&mut s, ShellSurfaceId(1), ClientBufferPixels { width: W, height: H, scale: 1, pixels: wp.clone() });
+        (s, r)
+    };
+    let frame = |s: &CompositorState| {
+        let context = GlContext::new(None).expect("headless EGL");
+        let target = OffscreenTarget::new(&context.gl, W, H).unwrap();
+        let mut gpu = GpuCompositor::new(context, Target::Offscreen(target), (W, H), true).unwrap();
+        gpu.frame(s, true, 0).unwrap();
+        assert!(gpu.layered_frames > 0);
+        gpu.read_offscreen().unwrap()
+    };
+    let (gs, r) = build(false);
+    let (fs, _) = build(true);
+    let (g, f) = (frame(&gs), frame(&fs));
+    let (mut d, mut n, mut gl, mut wl, mut fl) = (0.0, 0.0, 0.0, 0.0, 0.0);
+    let (mut gmin, mut gmax) = (255.0f64, 0.0f64);
+    let (mut wmin, mut wmax) = (255.0f64, 0.0f64);
+    let mut chroma_w = 0.0; let mut chroma_g = 0.0;
+    for y in 2..r.height - 2 { for x in 0..r.width {
+        let i0 = (((r.y as u32 + y) * W + r.x as u32 + x) * 4) as usize;
+        chroma_w += wp[i0..i0 + 3].iter().max().copied().unwrap() as f64 - wp[i0..i0 + 3].iter().min().copied().unwrap() as f64;
+        chroma_g += g[i0..i0 + 3].iter().max().copied().unwrap() as f64 - g[i0..i0 + 3].iter().min().copied().unwrap() as f64;
+        let lw = luma(&wp, x, y); wmin = wmin.min(lw); wmax = wmax.max(lw);
+        let i = (((r.y as u32 + y) * W + r.x as u32 + x) * 4) as usize;
+        for c in 0..3 { d += g[i + c].abs_diff(f[i + c]) as f64; n += 1.0; }
+        let l = luma(&g, x, y); gl += l; fl += luma(&f, x, y); wl += luma(&wp, x, y);
+        gmin = gmin.min(l); gmax = gmax.max(l);
+    } }
+    let px = n / 3.0;
+    eprintln!("BL4199 default wallpaper, dark: bar region mean luma wallpaper {:.1}, GPU glass {:.1}, flat fill {:.1}; glass differs from flat by {:.1} levels on average; luma range across the glass bar {:.1}..{:.1} against the wallpaper's {:.1}..{:.1} in those rows; mean chroma wallpaper {:.1}, glass {:.1}", wl / px, gl / px, fl / px, d / n, gmin, gmax, wmin, wmax, chroma_w / px, chroma_g / px);
+    assert!(d / n >= 3.0, "the GPU bar is indistinguishable from the flat fill over the default wallpaper: {:.1} levels", d / n);
+}
+
+
+/// BL4201 (docs/design/glass-dark-transmission.md), over the shipped default wallpaper at 1920 x 1080 scale 1 (the the test machine bar at scale 2 is the same ratios): the dark top bar and popover
+/// carry the wallpaper: luma transmission (the 1st-99th percentile spread of the glass over the wallpaper's in the same region) of the bar at least 0.40 and the popover at least 0.38,
+/// chroma transmission (CIELAB C, mean) of the bar at least 0.55, and the theme's text_primary keeps 4.5:1 over the brightest and the darkest glass pixel. GPU layered frame.
+#[test]
+#[serial_test::serial(gpu)]
+fn bl4201_the_dark_glass_transmits_the_default_wallpaper_by_the_ruled_amounts() {
+    use crate::gpu::{GlContext, GpuCompositor, OffscreenTarget, Target};
+    const GW: u32 = 1920;
+    const GH: u32 = 1080;
+    let img = image::open(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/wallpapers/fluid-default-dark.png")).expect("the shipped default wallpaper").resize_exact(GW, GH, image::imageops::FilterType::Triangle).to_rgba8();
+    let wp: Vec<u8> = img.into_raw();
+    let mut s = CompositorState::new(OutputConfig { name: "BL4201".into(), physical_size: (GW, GH), scale: 1.0, refresh_hz: 60, transform: crate::output::Transform::Normal });
+    s.active_theme.variant = "dark".into();
+    s.active_theme.colours.on_surface = role(true, "text_primary");
+    s.cursor_position = (-100.0, -100.0);
+    register_layer_surface(&mut s, ShellSurfaceId(1), ShellKind::Wallpaper, Rect { x: 0, y: 0, width: GW, height: GH }, 0, 0, None, "wallpaper".into());
+    set_layer_buffer(&mut s, ShellSurfaceId(1), ClientBufferPixels { width: GW, height: GH, scale: 1, pixels: wp.clone() });
+    let panel = |s: &mut CompositorState, id: u64, kind: ShellKind, ns: &str, r: Rect, material: &str| {
+        register_layer_surface(s, ShellSurfaceId(id), kind, r, 1, 0, None, ns.into());
+        let tint = crate::shell::glass::material_tint_rgb(material).expect("a dark tint colour");
+        let a = (sankasi_ui::theme::tokens()["material"][material]["tint_alpha"]["dark"].as_f64().unwrap() * 255.0).round() as u8;
+        let px = [((tint[0] as u16 * a as u16 + 127) / 255) as u8, ((tint[1] as u16 * a as u16 + 127) / 255) as u8, ((tint[2] as u16 * a as u16 + 127) / 255) as u8, a];
+        set_layer_buffer(s, ShellSurfaceId(id), ClientBufferPixels { width: r.width, height: r.height, scale: 1, pixels: px.repeat((r.width * r.height) as usize) });
+    };
+    let bar = Rect { x: 0, y: 0, width: GW, height: 36 };
+    let pop = Rect { x: 1400, y: 44, width: 380, height: 300 };
+    panel(&mut s, 2, ShellKind::TopBar, "sankasi-top-bar", bar, "chrome");
+    panel(&mut s, 3, ShellKind::Launcher, "sankasi-volume-menu", pop, "popover");
+    let context = GlContext::new(None).expect("headless EGL");
+    let target = OffscreenTarget::new(&context.gl, GW, GH).unwrap();
+    let mut gpu = GpuCompositor::new(context, Target::Offscreen(target), (GW, GH), true).unwrap();
+    gpu.frame(&s, true, 0).unwrap();
+    assert!(gpu.layered_frames > 0, "measured on the layered GPU path");
+    let frame = gpu.read_offscreen().unwrap();
+    let lum = |p: &[u8]| 0.2126 * p[0] as f64 + 0.7152 * p[1] as f64 + 0.0722 * p[2] as f64;
+    let lin = |c: u8| { let v = c as f64 / 255.0; if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) } };
+    let rel = |p: &[u8]| 0.2126 * lin(p[0]) + 0.7152 * lin(p[1]) + 0.0722 * lin(p[2]);
+    let lab_c = |p: &[u8]| {
+        let (r, g, b) = (lin(p[0]), lin(p[1]), lin(p[2]));
+        let (x, y, z) = (0.4124 * r + 0.3576 * g + 0.1805 * b, 0.2126 * r + 0.7152 * g + 0.0722 * b, 0.0193 * r + 0.1192 * g + 0.9505 * b);
+        let f = |t: f64| if t > 0.008856 { t.cbrt() } else { 7.787 * t + 16.0 / 116.0 };
+        let (fx, fy, fz) = (f(x / 0.95047), f(y), f(z / 1.08883));
+        let (a, bb) = (500.0 * (fx - fy), 200.0 * (fy - fz));
+        (a * a + bb * bb).sqrt()
+    };
+    let region = |buf: &[u8], r: Rect, inset: u32| -> (f64, f64, f64, f64, f64) {
+        let (mut ys, mut cs, mut brightest, mut darkest) = (Vec::new(), 0.0, 0.0f64, 1.0f64);
+        let mut n = 0.0;
+        for y in (r.y as u32 + inset)..(r.y as u32 + r.height - inset) { for x in (r.x as u32 + inset)..(r.x as u32 + r.width - inset) {
+            let i = ((y * GW + x) * 4) as usize;
+            let p = &buf[i..i + 3];
+            ys.push(lum(p)); cs += lab_c(p); n += 1.0;
+            let rl = rel(p); brightest = brightest.max(rl); darkest = darkest.min(rl);
+        } }
+        ys.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        let (lo, hi) = (ys[ys.len() / 100], ys[ys.len() * 99 / 100]);
+        (hi - lo, cs / n, brightest, darkest, ys[ys.len() - 1] - ys[0])
+    };
+    let text = rgb(&role(true, "text_primary"));
+    let text_rel = rel(&text);
+    for (name, r, inset, luma_min, chroma_min) in [("bar", bar, 2u32, 0.40, 0.55), ("popover", pop, 12u32, 0.38, 0.0)] {
+        let (gy, gc, bright, dark, gfull) = region(&frame, r, inset);
+        let (wy, wc, _, _, wfull) = region(&wp, r, inset);
+        // the ruling's own formula: (glass Y max - min) / (wallpaper Y max - min); the 1st-99th percentile figure is printed beside it
+        let (luma_t, chroma_t) = (gfull / wfull, gc / wc);
+        let pct = gy / wy;
+        let over_bright = (text_rel.max(bright) + 0.05) / (text_rel.min(bright) + 0.05);
+        let over_dark = (text_rel.max(dark) + 0.05) / (text_rel.min(dark) + 0.05);
+        eprintln!("BL4201 {name}: luma transmission {luma_t:.2} by the literal max-min (glass {gfull:.1}, wallpaper {wfull:.1}), {pct:.2} by the 1st-99th percentile spread (glass {gy:.1}, wallpaper {wy:.1}), chroma transmission {chroma_t:.2} (glass {gc:.1}, wallpaper {wc:.1}); text {over_bright:.1}:1 over the brightest glass pixel, {over_dark:.1}:1 over the darkest");
+        assert!(luma_t >= luma_min, "{name}: luma transmission {luma_t:.2} is under {luma_min}");
+        if chroma_min > 0.0 {
+            assert!(chroma_t >= chroma_min, "{name}: chroma transmission {chroma_t:.2} is under {chroma_min}");
+        }
+        assert!(over_bright >= 4.5 && over_dark >= 4.5, "{name}: text contrast {over_bright:.2} / {over_dark:.2} is under 4.5:1");
+    }
+}
+
+/// BL4201: the light look is unchanged (docs/design/glass-dark-transmission.md): every light-theme glass parameter of the five materials is pinned. A change needs an explicit approval and this
+/// table changed with it.
+#[test]
+fn bl4201_the_light_theme_glass_values_are_locked() {
+    // (material, blur, saturation, tint alpha, lift (None: the token has no lift))
+    let locked: [(&str, f64, f64, f64, Option<f64>); 5] = [
+        ("bar", 38.0, 0.8, 0.70, Some(0.05)),
+        ("chrome", 38.0, 1.05, 0.70, None),
+        ("popover", 18.0, 0.95, 0.74, Some(0.05)),
+        ("launcher", 22.0, 0.95, 0.72, Some(0.05)),
+        ("notification", 18.0, 0.95, 0.74, Some(0.05)),
+    ];
+    let m = &sankasi_ui::theme::tokens()["material"];
+    for (name, blur, sat, tint, lift) in locked {
+        let v = &m[name];
+        assert_eq!(v["blur"]["light"].as_f64(), Some(blur), "{name}: light blur");
+        assert_eq!(v["saturate"]["light"].as_f64(), Some(sat), "{name}: light saturation");
+        assert_eq!(v["tint_alpha"]["light"].as_f64(), Some(tint), "{name}: light tint alpha");
+        if let Some(l) = lift {
+            assert_eq!(v["lift"]["light"].as_f64(), Some(l), "{name}: light lift");
+        }
+        assert!(v["tint_rgb"]["light"].is_null(), "{name}: the light look has no tint colour override");
+    }
+    // and the dark values of the ruling
+    let dark: [(&str, f64, f64, f64, [u64; 3]); 5] = [
+        ("bar", 28.0, 1.18, 0.52, [14, 14, 20]),
+        ("chrome", 28.0, 1.18, 0.52, [14, 14, 20]),
+        ("popover", 16.0, 1.12, 0.54, [16, 16, 22]),
+        ("launcher", 20.0, 1.12, 0.52, [14, 14, 20]),
+        ("notification", 16.0, 1.12, 0.54, [16, 16, 22]),
+    ];
+    for (name, blur, sat, tint, rgb) in dark {
+        let v = &m[name];
+        assert_eq!(v["blur"]["dark"].as_f64(), Some(blur), "{name}: dark blur");
+        assert_eq!(v["saturate"]["dark"].as_f64(), Some(sat), "{name}: dark saturation");
+        assert_eq!(v["tint_alpha"]["dark"].as_f64(), Some(tint), "{name}: dark tint alpha");
+        let got: Vec<u64> = v["tint_rgb"]["dark"].as_array().unwrap().iter().map(|x| x.as_u64().unwrap()).collect();
+        assert_eq!(got, rgb.to_vec(), "{name}: dark tint colour");
+        if let Some(l) = v["lift"]["dark"].as_f64() {
+            assert_eq!(l, 0.0, "{name}: no dark lift");
+        }
+    }
+}

@@ -1,0 +1,165 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="3840" height="2160" viewBox="0 0 3840 2160">
+  <defs>
+    <filter id="e3l" x="-10%" y="-10%" width="120%" height="130%">
+      <feDropShadow dx="0" dy="2" stdDeviation="2" flood-color="#2E2623" flood-opacity="0.10"/>
+      <feDropShadow dx="0" dy="8" stdDeviation="12" flood-color="#2E2623" flood-opacity="0.07"/>
+      <feDropShadow dx="0" dy="24" stdDeviation="32" flood-color="#2E2623" flood-opacity="0.05"/>
+    </filter>
+    <filter id="e4l" x="-5%" y="-5%" width="110%" height="115%">
+      <feDropShadow dx="0" dy="2" stdDeviation="2" flood-color="#2E2623" flood-opacity="0.14"/>
+      <feDropShadow dx="0" dy="8" stdDeviation="10" flood-color="#2E2623" flood-opacity="0.08"/>
+      <feDropShadow dx="0" dy="24" stdDeviation="28" flood-color="#2E2623" flood-opacity="0.06"/>
+    </filter>
+    <filter id="e2l" x="-10%" y="-10%" width="120%" height="130%">
+      <feDropShadow dx="0" dy="2" stdDeviation="2" flood-color="#2E2623" flood-opacity="0.10"/>
+      <feDropShadow dx="0" dy="8" stdDeviation="14" flood-color="#2E2623" flood-opacity="0.07"/>
+      <feDropShadow dx="0" dy="20" stdDeviation="24" flood-color="#2E2623" flood-opacity="0.05"/>
+    </filter>
+  </defs>
+
+  <!-- Wallpaper: obsidian-light-01 -->
+  <image width="3840" height="2160" xlink:href="../wallpapers/obsidian-light-01.svg"/>
+
+  <!-- Window 1: Files (active, maximized) — NO title text -->
+  <g filter="url(#e4l)">
+    <rect x="0" y="56" width="3840" height="2104" fill="#FBFCFD"/>
+    <rect x="0" y="56" width="3840" height="56" fill="#F6F7F9"/>
+    <line x1="0" y1="112" x2="3840" y2="112" stroke="#DCE1E7" stroke-width="2"/>
+    <circle cx="28" cy="84" r="12" fill="#E8645A"/>
+    <circle cx="66" cy="84" r="12" fill="#E8B44A"/>
+    <circle cx="104" cy="84" r="12" fill="#5ABAA8"/>
+    <text x="28" y="89" text-anchor="middle" font-family="Inter,sans-serif" font-size="16" fill="white" opacity="0.9">×</text>
+    <text x="66" y="89" text-anchor="middle" font-family="Inter,sans-serif" font-size="16" fill="white" opacity="0.9">−</text>
+    <text x="104" y="89" text-anchor="middle" font-family="Inter,sans-serif" font-size="16" fill="white" opacity="0.9">□</text>
+    <text x="1920" y="1100" text-anchor="middle" font-family="Inter,sans-serif" font-size="28" fill="#737E8B">No files in this folder</text>
+    <text x="1920" y="1148" text-anchor="middle" font-family="Inter,sans-serif" font-size="22" fill="#2868C7">Add files</text>
+  </g>
+
+  <!-- Window 2: Terminal (inactive, floating) — NO title text -->
+  <g filter="url(#e3l)">
+    <rect x="1400" y="500" width="1400" height="1000" rx="28" fill="#FBFCFD" stroke="#DCE1E7" stroke-width="2"/>
+    <rect x="1400" y="500" width="1400" height="56" rx="28" fill="#F6F7F9"/>
+    <circle cx="1428" cy="528" r="12" fill="#E8645A" opacity="0.6"/>
+    <circle cx="1466" cy="528" r="12" fill="#E8B44A" opacity="0.6"/>
+    <circle cx="1504" cy="528" r="12" fill="#5ABAA8" opacity="0.6"/>
+    <rect x="1424" y="572" width="1352" height="904" rx="4" fill="#F8FAFC"/>
+    <text x="1456" y="612" font-family="DejaVu Sans Mono,monospace" font-size="24" fill="#596371">$ _</text>
+  </g>
+
+  <!-- Top bar -->
+  <g filter="url(#e3l)">
+    <rect width="3840" height="56" fill="#F6F7F9"/>
+    <line x1="0" y1="56" x2="3840" y2="56" stroke="#DCE1E7" stroke-width="2" opacity="0.4"/>
+  </g>
+
+  <!-- Left cluster -->
+  <rect x="8" y="4" width="48" height="48" rx="12" fill="#E2EBF9"/>
+  <text x="32" y="36" text-anchor="middle" font-family="Inter,sans-serif" font-size="28" font-weight="700" fill="#2868C7">C</text>
+
+  <g transform="translate(60,8)">
+    <rect width="48" height="40" rx="12" fill="transparent"/>
+    <circle cx="12" cy="10" r="3" fill="#596371"/><circle cx="24" cy="10" r="3" fill="#596371"/><circle cx="36" cy="10" r="3" fill="#596371"/>
+    <circle cx="12" cy="20" r="3" fill="#596371"/><circle cx="24" cy="20" r="3" fill="#596371"/><circle cx="36" cy="20" r="3" fill="#596371"/>
+    <circle cx="12" cy="30" r="3" fill="#596371"/><circle cx="24" cy="30" r="3" fill="#596371"/><circle cx="36" cy="30" r="3" fill="#596371"/>
+  </g>
+
+  <g transform="translate(112,8)">
+    <rect width="48" height="40" rx="12" fill="transparent"/>
+    <rect x="10" y="10" width="28" height="3" rx="1.5" fill="#20242B"/>
+    <rect x="10" y="18" width="28" height="3" rx="1.5" fill="#20242B"/>
+    <rect x="10" y="26" width="28" height="3" rx="1.5" fill="#20242B"/>
+  </g>
+
+  <g transform="translate(168,6)">
+    <rect width="40" height="40" rx="10" fill="#E8EDF4"/>
+    <rect x="6" y="6" width="28" height="28" rx="6" fill="#5ABAA8"/>
+    <circle cx="20" cy="46" r="3" fill="#2868C7"/>
+  </g>
+  <g transform="translate(214,6)">
+    <rect width="40" height="40" rx="10" fill="transparent"/>
+    <rect x="6" y="6" width="28" height="28" rx="6" fill="#737E8B"/>
+  </g>
+
+  <!-- Centre title -->
+  <text x="1920" y="36" text-anchor="middle" font-family="Inter,sans-serif" font-size="26" font-weight="600" fill="#20242B">Files — Sankasi OS</text>
+
+  <!-- Right cluster (same fixed slots) -->
+  <g transform="translate(3784,8)">
+    <rect width="48" height="40" rx="12" fill="transparent"/>
+    <rect x="10" y="6" width="28" height="18" rx="3" fill="none" stroke="#20242B" stroke-width="2.5"/>
+    <line x1="24" y1="28" x2="24" y2="34" stroke="#20242B" stroke-width="2.5" stroke-linecap="round"/>
+  </g>
+  <text x="3776" y="36" text-anchor="end" font-family="Inter,sans-serif" font-size="24" font-weight="500" fill="#20242B" font-variant-numeric="tabular-nums">Mon 24 Nov 14:32</text>
+  <circle cx="3596" cy="28" r="18" fill="#2868C7" stroke="#DCE1E7" stroke-width="2"/>
+  <text x="3596" y="34" text-anchor="middle" font-family="Inter,sans-serif" font-size="16" font-weight="600" fill="#FFF">RE</text>
+  <g transform="translate(3524,8)">
+    <rect width="48" height="40" rx="12" fill="transparent"/>
+    <rect x="10" y="8" width="22" height="16" rx="3" fill="none" stroke="#20242B" stroke-width="2"/>
+    <rect x="32" y="12" width="4" height="8" rx="1" fill="#20242B"/>
+    <rect x="13" y="11" width="10" height="10" rx="1" fill="#20242B"/>
+  </g>
+  <g transform="translate(3476,8)">
+    <rect width="48" height="40" rx="12" fill="transparent"/>
+    <path d="M14 14h4l5-5v18l-5-5h-4a1.5 1.5 0 0 1-1.5-1.5v-5a1.5 1.5 0 0 1 1.5-1.5z" fill="#20242B"/>
+    <path d="M26 12c1.2 1.2 1.8 2.8 1.8 4s-.6 2.8-1.8 4" fill="none" stroke="#20242B" stroke-width="2" stroke-linecap="round"/>
+    <path d="M30 8c2 2 3 4.5 3 7s-1 5-3 7" fill="none" stroke="#20242B" stroke-width="2" stroke-linecap="round"/>
+  </g>
+  <g transform="translate(3428,8)">
+    <rect width="48" height="40" rx="12" fill="transparent"/>
+    <path d="M10 14c4-4 9-6 14-6s10 2 14 6" fill="none" stroke="#20242B" stroke-width="2.5" stroke-linecap="round"/>
+    <path d="M15 20c3-3 6-4 9-4s6 1 9 4" fill="none" stroke="#20242B" stroke-width="2.5" stroke-linecap="round"/>
+    <path d="M20 26c2-2 3-2.5 4-2.5s2 .5 4 2.5" fill="none" stroke="#20242B" stroke-width="2.5" stroke-linecap="round"/>
+    <circle cx="24" cy="32" r="2" fill="#20242B"/>
+  </g>
+  <g transform="translate(3380,8)">
+    <rect width="48" height="40" rx="12" fill="transparent"/>
+    <path d="M24 6a7 7 0 0 0-7 7v5l-2 3h18l-2-3v-5a7 7 0 0 0-7-7z" fill="#20242B"/>
+    <path d="M21 25a3 3 0 0 0 6 0" fill="none" stroke="#20242B" stroke-width="2" stroke-linecap="round"/>
+    <circle cx="34" cy="10" r="5" fill="#B83C43"/>
+  </g>
+
+  <!-- Hub popover (open, e2) — sized to content -->
+  <g filter="url(#e2l)">
+    <rect x="8" y="64" width="640" height="520" rx="20" fill="#FFFFFF" stroke="#DCE1E7" stroke-width="2"/>
+
+    <text x="32" y="100" font-family="Inter,sans-serif" font-size="20" font-weight="600" fill="#737E8B" letter-spacing="1.6">WORKSPACES</text>
+    <rect x="32" y="116" width="120" height="72" rx="10" fill="#E2EBF9" stroke="#2868C7" stroke-width="3"/>
+    <rect x="164" y="116" width="120" height="72" rx="10" fill="#F0F2F5"/>
+    <rect x="296" y="116" width="120" height="72" rx="10" fill="#F0F2F5"/>
+    <rect x="428" y="116" width="120" height="72" rx="10" fill="#F0F2F5"/>
+    <rect x="560" y="116" width="56" height="72" rx="10" fill="#F0F2F5"/>
+    <text x="588" y="160" text-anchor="middle" font-family="Inter,sans-serif" font-size="28" fill="#737E8B">+</text>
+
+    <line x1="32" y1="208" x2="608" y2="208" stroke="#E8EBF0" stroke-width="1"/>
+
+    <text x="32" y="240" font-family="Inter,sans-serif" font-size="20" font-weight="600" fill="#737E8B" letter-spacing="1.6">QUICK ACTIONS</text>
+    <rect x="32" y="256" width="120" height="88" rx="16" fill="#F0F2F5"/>
+    <text x="92" y="300" text-anchor="middle" font-family="Inter,sans-serif" font-size="28" fill="#20242B">⚙</text>
+    <text x="92" y="332" text-anchor="middle" font-family="Inter,sans-serif" font-size="18" fill="#596371">Settings</text>
+
+    <rect x="164" y="256" width="120" height="88" rx="16" fill="#F0F2F5"/>
+    <text x="224" y="300" text-anchor="middle" font-family="Inter,sans-serif" font-size="28" fill="#20242B">📁</text>
+    <text x="224" y="332" text-anchor="middle" font-family="Inter,sans-serif" font-size="18" fill="#596371">Files</text>
+
+    <rect x="296" y="256" width="120" height="88" rx="16" fill="#F0F2F5"/>
+    <text x="356" y="300" text-anchor="middle" font-family="Inter,sans-serif" font-size="28" fill="#20242B">▣</text>
+    <text x="356" y="332" text-anchor="middle" font-family="Inter,sans-serif" font-size="18" fill="#596371">Terminal</text>
+
+    <rect x="428" y="256" width="120" height="88" rx="16" fill="#F0F2F5"/>
+    <text x="488" y="300" text-anchor="middle" font-family="Inter,sans-serif" font-size="28" fill="#20242B">🔒</text>
+    <text x="488" y="332" text-anchor="middle" font-family="Inter,sans-serif" font-size="18" fill="#596371">Lock</text>
+
+    <line x1="32" y1="364" x2="608" y2="364" stroke="#E8EBF0" stroke-width="1"/>
+
+    <text x="32" y="396" font-family="Inter,sans-serif" font-size="20" font-weight="600" fill="#737E8B" letter-spacing="1.6">SYSTEM</text>
+    <text x="56" y="432" font-family="Inter,sans-serif" font-size="24" fill="#B83C43">⏻</text>
+    <text x="92" y="432" font-family="Inter,sans-serif" font-size="24" fill="#20242B">Shut Down</text>
+    <text x="580" y="432" text-anchor="end" font-family="Inter,sans-serif" font-size="20" fill="#737E8B">Ctrl+Alt+Del</text>
+
+    <text x="56" y="468" font-family="Inter,sans-serif" font-size="24" fill="#B83C43">↻</text>
+    <text x="92" y="468" font-family="Inter,sans-serif" font-size="24" fill="#20242B">Restart</text>
+
+    <text x="56" y="504" font-family="Inter,sans-serif" font-size="24" fill="#20242B">⏾</text>
+    <text x="92" y="504" font-family="Inter,sans-serif" font-size="24" fill="#20242B">Suspend</text>
+  </g>
+</svg>

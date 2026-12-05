@@ -1,0 +1,220 @@
+//! Shared glass look (BL923): the backdrop, soft shadows, rounded alpha blends, the glass panel, rings and the hero used by the
+//! installer and the Welcome app, so both have one copy of what makes a card look like glass over a lit background.
+
+use crate::render::{rgb_to_u32, u32_to_rgb, Renderer};
+use crate::text::{draw_text_baseline, FontCache};
+use sankasi_ui::theme::Theme;
+
+/// Radius of a panel (the `lg` role).
+pub const PANEL_RADIUS: u32 = 14;
+
+pub fn mix(a: [u8; 3], b: [u8; 3], t: f32) -> [u8; 3] {
+    let m = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t).round().clamp(0.0, 255.0) as u8;
+    [m(a[0], b[0]), m(a[1], b[1]), m(a[2], b[2])]
+}
+
+/// The left inset of row `dy` of an `h` high rounded rectangle with corner radius `r`.
+pub fn corner_inset(dy: i32, h: i32, r: i32) -> i32 {
+    let d = if dy < r { r - dy } else if dy >= h - r { dy - (h - r - 1) } else { return 0 };
+    let r = r as f32;
+    let x = (r * r - (d as f32 - 0.5).powi(2)).max(0.0).sqrt();
+    (r - x).ceil() as i32
+}
+
+/// Paint `c` over a rounded rectangle at `alpha` (what is under it shows through: the glass).
+pub fn blend_rounded(buf: &mut Renderer, x: i32, y: i32, w: u32, h: u32, r: u32, c: [u8; 3], alpha: f32) {
+    // SC5: on the physical grid at the exact (fractional) scale
+    let (bw, bh) = buf.size_px();
+    let (x0, y0) = (buf.px(x), buf.px(y));
+    let (x1, y1) = (buf.px(x + w as i32), buf.px(y + h as i32));
+    let (x, y, w, h, r) = (x0, y0, x1 - x0, y1 - y0, buf.px(r as i32));
+    let px = buf.pixels_mut();
+    for row in 0..h {
+        let yy = y + row;
+        if yy < 0 || yy >= bh as i32 {
+            continue;
+        }
+        let inset = corner_inset(row, h, r);
+        for xx in (x + inset).max(0)..(x + w - inset).min(bw as i32) {
+            let i = (yy as u32 * bw + xx as u32) as usize;
+            let d = u32_to_rgb(px[i]);
+            px[i] = rgb_to_u32(mix(d, c, alpha));
+        }
+    }
+}
+
+/// A soft shadow under a rounded rectangle: stacked, widening, fainter layers (what lifts a card off the backdrop).
+pub fn soft_shadow(buf: &mut Renderer, x: i32, y: i32, w: u32, h: u32, r: u32) {
+    for i in 0..10u32 {
+        let grow = i as i32 * 3;
+        let a = 0.045 * (1.0 - i as f32 / 10.0);
+        blend_rounded(buf, x - grow, y - grow / 2 + 10, w + grow as u32 * 2, h + grow as u32, r + grow as u32 / 2, [0, 0, 0], a);
+    }
+}
+
+/// The window backdrop: the theme's background lifted toward the top, and a soft accent glow behind the header, so the glass
+/// cards have something to be glass over (a flat fill made them look pasted on).
+pub fn paint_backdrop(buf: &mut Renderer, theme: &Theme) {
+    let (w, h) = buf.size();
+    let top = mix(theme.bg, theme.accent, 0.10);
+    let bottom = mix(theme.bg, [0, 0, 0], 0.25);
+    crate::anim::fill_vertical_gradient(buf, 0, 0, w, h, top, bottom);
+    // radial glow
+    let (gx, gy, gr) = (w as i32 / 2, 40i32, (w.min(1400) as f32 * 0.55) as i32);
+    let k = buf.scale() as i32;
+    let (bw, bh) = buf.size_px();
+    let px = buf.pixels_mut();
+    let (gxp, gyp, grp) = (gx * k, gy * k, gr * k);
+    for yy in 0..(gyp + grp).min(bh as i32) {
+        let dy = yy - gyp;
+        let span = (((grp * grp - dy * dy).max(0)) as f32).sqrt() as i32;
+        for xx in (gxp - span).max(0)..(gxp + span).min(bw as i32) {
+            let dx = xx - gxp;
+            let d = ((dx * dx + dy * dy) as f32).sqrt() / grp as f32;
+            let a = (1.0 - d).powi(2) * 0.16;
+            let i = (yy as u32 * bw + xx as u32) as usize;
+            let old = u32_to_rgb(px[i]);
+            px[i] = rgb_to_u32(mix(old, theme.accent, a));
+        }
+    }
+}
+
+/// Word-wrap `text` to `max_w` logical px in `font`.
+pub fn wrap_text(font: &FontCache, text: &str, max_w: f32) -> Vec<String> {
+    let mut lines = Vec::new();
+    let mut cur = String::new();
+    for word in text.split_whitespace() {
+        let cand = if cur.is_empty() { word.to_string() } else { format!("{cur} {word}") };
+        if font.measure(&cand) <= max_w || cur.is_empty() {
+            cur = cand;
+        } else {
+            lines.push(std::mem::take(&mut cur));
+            cur = word.to_string();
+        }
+    }
+    if !cur.is_empty() {
+        lines.push(cur);
+    }
+    lines
+}
+
+/// A progress ring: a track circle of outer radius `r` and thickness `thick`, filled clockwise from the top for `frac` (0..=1).
+/// Anti-aliased edges; all arguments logical px.
+pub fn ring(buf: &mut Renderer, cx: i32, cy: i32, r: i32, thick: i32, frac: f32, track: [u8; 3], fill: [u8; 3]) {
+    let k = buf.scale() as i32;
+    let (bw, bh) = buf.size_px();
+    let (cxp, cyp, ro, ri) = ((cx * k) as f32, (cy * k) as f32, (r * k) as f32, ((r - thick) * k) as f32);
+    let (x0, x1) = (((cxp - ro).floor() as i32 - 1).max(0), ((cxp + ro).ceil() as i32 + 1).min(bw as i32));
+    let (y0, y1) = (((cyp - ro).floor() as i32 - 1).max(0), ((cyp + ro).ceil() as i32 + 1).min(bh as i32));
+    let frac = frac.clamp(0.0, 1.0);
+    let px = buf.pixels_mut();
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let (dx, dy) = (x as f32 + 0.5 - cxp, y as f32 + 0.5 - cyp);
+            let d = (dx * dx + dy * dy).sqrt();
+            let cov = ((ro - d + 0.5).clamp(0.0, 1.0)) * ((d - ri + 0.5).clamp(0.0, 1.0));
+            if cov <= 0.0 {
+                continue;
+            }
+            // clockwise from 12 o'clock, 0..1
+            let mut t = dx.atan2(-dy) / std::f32::consts::TAU;
+            if t < 0.0 {
+                t += 1.0;
+            }
+            let col = if t <= frac { fill } else { track };
+            let i = (y as u32 * bw + x as u32) as usize;
+            px[i] = rgb_to_u32(mix(u32_to_rgb(px[i]), col, cov));
+        }
+    }
+}
+
+/// Concentric glowing rings and a soft glow behind the company mark: the hero of the first screen. The symbol (the `sankasi-logo`
+/// icon) is `size` px, centred on (cx, cy). Deterministic: the same picture every time.
+pub fn paint_hero(buf: &mut Renderer, theme: &Theme, cx: i32, cy: i32, size: i32) {
+    // glow
+    for i in 0..14 {
+        let r = size / 2 + 150 - i * 9;
+        let a = 0.012 + 0.006 * i as f32 / 14.0;
+        blend_rounded(buf, cx - r, cy - r, (r * 2) as u32, (r * 2) as u32, r as u32, theme.accent, a);
+    }
+    // rings
+    for (i, (rr, a)) in [(size / 2 + 34, 0.55f32), (size / 2 + 74, 0.30), (size / 2 + 118, 0.16), (size / 2 + 166, 0.08)].iter().enumerate() {
+        ring(buf, cx, cy, *rr, 2, 1.0, mix(theme.bg, theme.accent, *a), mix(theme.bg, theme.accent, *a));
+        // a bead on each ring at a different angle
+        let ang = 0.9 + i as f32 * 1.7;
+        let (bx, by) = (cx + (*rr as f32 * ang.cos()) as i32, cy + (*rr as f32 * ang.sin()) as i32);
+        blend_rounded(buf, bx - 4, by - 4, 8, 8, 4, theme.accent, 0.35 + *a * 0.5);
+    }
+    // no mark inside the rings: the old symbol is retired until the owner picks the new logo (the test laptop review, 3 Dec)
+}
+
+/// The company mark: the Sankasi logo (the `sankasi-logo` icon, one blue for both themes), `px` logical pixels, centred on `cx`
+/// with its top at `top`. Drawn only when the icon theme has it (the product name next to it stays live text). Returns whether it drew.
+pub fn draw_logo(buf: &mut Renderer, cx: i32, top: i32, px: u32) -> bool {
+    let k = buf.scale().max(1);
+    match crate::icon_theme::render_scaled("sankasi-logo", px, k, [0x24, 0x55, 0xF5]) {
+        Some(bmp) => {
+            crate::icons::blit_icon(buf, &bmp, cx - px as i32 / 2, top);
+            true
+        }
+        None => false,
+    }
+}
+
+
+/// A glass panel at (x, y, w, h): a soft shadow, a hairline border, the panel colour at 80 % over the backdrop and a 1 px highlight
+/// along the top edge. Returns the content area inside a 24 px padding.
+pub fn glass_panel(buf: &mut Renderer, theme: &Theme, x: i32, y: i32, w: u32, h: u32) -> (i32, i32, u32, u32) {
+    let radius = crate::controls::spec::radius("card");
+    let inset = crate::controls::spec::border();
+    soft_shadow(buf, x, y, w, h, radius.round() as u32);
+    crate::controls::aa_round_rect_a(buf, x as f32, y as f32, w as f32, h as f32, radius, theme.line, 0.9);
+    if w as f32 > 2.0 * inset && h as f32 > 2.0 * inset {
+        crate::controls::aa_round_rect_a(buf, x as f32 + inset, y as f32 + inset,
+            w as f32 - 2.0 * inset, h as f32 - 2.0 * inset,
+            crate::controls::spec::inner(radius, inset), mix(theme.panel, theme.bg, 0.15), if crate::window_focus::glass_key().is_some() { 0.0 } else { 0.80 });
+    }
+    blend_rounded(buf, x + radius as i32, y + 1, w.saturating_sub(radius as u32 * 2), 1, 0, [255, 255, 255], 0.14);
+    let pad = 24;
+    (x + pad, y + pad, w.saturating_sub(pad as u32 * 2), h.saturating_sub(pad as u32 * 2).max(1))
+}
+
+/// Draw `text` centred on `cx`; returns its width.
+pub fn text_centered(buf: &mut Renderer, font: &mut FontCache, cx: i32, top: i32, text: &str, c: [u8; 3]) -> f32 {
+    let w = font.measure(text);
+    let base = top + font.ascent().round() as i32;
+    draw_text_baseline(buf, font, cx - (w / 2.0) as i32, base, text, c);
+    w
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn panel_returns_its_padded_content_area_and_rounds_corners() {
+        let theme = Theme::dark();
+        let mut r = Renderer::new(300, 200);
+        paint_backdrop(&mut r, &theme);
+        let corner_before = r.pixels()[(21 * 300 + 21) as usize];
+        let (cx, cy, cw, ch) = glass_panel(&mut r, &theme, 20, 20, 240, 140);
+        assert_eq!((cx, cy, cw, ch), (44, 44, 192, 92));
+        let inside = r.pixels()[(90 * 300 + 140) as usize];
+        assert_ne!(inside, corner_before, "the panel covers the backdrop");
+        let corner_after = u32_to_rgb(r.pixels()[(21 * 300 + 21) as usize]);
+        let d = (0..3).map(|i| (corner_after[i] as i32 - u32_to_rgb(corner_before)[i] as i32).abs()).sum::<i32>();
+        assert!(d < 45, "the rounded corner keeps the backdrop (only the soft shadow touches it): {d}");
+    }
+
+    #[test]
+    fn text_renderable_tells_drawable_from_empty_boxes() {
+        assert!(crate::text::text_renderable("Deutsch Español Português Русский"));
+        assert!(!crate::text::text_renderable("\u{FFFF}"));
+    }
+
+    #[test]
+    fn wrap_and_ring_helpers_are_shared() {
+        let font = FontCache::new(14.0);
+        assert!(wrap_text(&font, "one two three four five six seven eight nine ten", 90.0).len() >= 3);
+    }
+}

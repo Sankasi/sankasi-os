@@ -1,0 +1,12 @@
+[package]
+name = "sankasi-slideshow"
+version = "0.1.0"
+edition = "2021"
+description = "BL2799: the folder wallpaper slideshow: pictures of a folder, their order, the interval range; shared by Settings and the compositor."
+license = "Apache-2.0"
+
+[lib]
+path = "src/lib.rs"
+
+[dev-dependencies]
+tempfile = "3"

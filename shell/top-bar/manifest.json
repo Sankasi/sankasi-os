@@ -1,0 +1,287 @@
+{
+  "id": "org.sankasi.top-bar",
+  "format": 3,
+  "kind": "app",
+  "name": "Top Bar",
+  "icon": "topbar",
+  "role": "shell",
+  "version": "2.0.0",
+  "description": "System top bar of the top-bar-only desktop (TB1-TB10): the hub mark (launcher, workspaces), the three-line menu (the focused app's File, Edit, View, Window, Help, Settings, Recent Apps, Lock, Restart, Shut Down), running and pinned app icons, the context title, notifications, Wi-Fi, battery or power, the user, date and time",
+  "publisher": "Sankasi OS",
+  "chrome": false,
+  "transparent": true,
+  "device": {
+    "capabilities": {
+      "required": [],
+      "optional": [
+        "mouse",
+        "keyboard",
+        "touch"
+      ]
+    },
+    "min_screen": {
+      "width": 280,
+      "height": 32
+    }
+  },
+  "entry_points": {
+    "phone": "ui/app.json",
+    "tablet": "ui/app.json",
+    "pc": "ui/app.json"
+  },
+  "permissions": [
+    "assistant.read",
+    "assistant.write",
+    "launcher.read",
+    "launcher.write",
+    "menu_bar.read",
+    "menu_bar.write",
+    "notification_centre.read",
+    "places.read",
+    "storage.read",
+    "storage.write",
+    "system_controls.read",
+    "system_controls.write",
+    "system_settings.write",
+    "windows.read",
+    "windows.write"
+  ],
+  "assistant_commands": [
+    {
+      "id": "pin_app_to_topbar",
+      "phrases": [
+        "pin {app_name} to top bar",
+        "add {app_name} to top bar",
+        "pin the {app_name} app to top bar"
+      ],
+      "params": {
+        "app_name": "string"
+      },
+      "plan": [
+        {
+          "action": "click",
+          "ref_id": "topbar-apps-button"
+        },
+        {
+          "action": "click",
+          "ref_id": "topbar-apps-search"
+        },
+        {
+          "action": "type",
+          "text": "{app_name}",
+          "ref_id": "topbar-apps-search"
+        },
+        {
+          "action": "click",
+          "ref_id": "topbar-apps-pin-{item.id}"
+        },
+        {
+          "action": "answer_or_act",
+          "text": "Pinned {app_name} to the top bar."
+        }
+      ],
+      "answer_or_act": "Pinning the app to the top bar for quick access."
+    },
+    {
+      "id": "pin_app_to_sidebar",
+      "phrases": [
+        "pin {app_name} to sidebar",
+        "add {app_name} to sidebar",
+        "pin the {app_name} app to sidebar"
+      ],
+      "params": {
+        "app_name": "string"
+      },
+      "plan": [
+        {
+          "action": "click",
+          "ref_id": "topbar-apps-button"
+        },
+        {
+          "action": "click",
+          "ref_id": "topbar-apps-search"
+        },
+        {
+          "action": "type",
+          "text": "{app_name}",
+          "ref_id": "topbar-apps-search"
+        },
+        {
+          "action": "click",
+          "ref_id": "topbar-apps-pin-{item.id}"
+        },
+        {
+          "action": "answer_or_act",
+          "text": "Pinned {app_name} to the sidebar."
+        }
+      ],
+      "answer_or_act": "Pinning the app to the sidebar for quick access."
+    },
+    {
+      "id": "open_sheaf_folder",
+      "phrases": [
+        "open downloads from top bar",
+        "fan out downloads folder",
+        "show downloads in top bar",
+        "open the downloads sheaf",
+        "fan the downloads cards"
+      ],
+      "params": {},
+      "plan": [
+        {
+          "action": "bridge",
+          "method": "sheaf.open",
+          "params": {
+            "path": "~/Downloads"
+          }
+        },
+        {
+          "action": "answer_or_act",
+          "text": "Opened Downloads folder from top bar."
+        }
+      ],
+      "answer_or_act": "Opening the downloads folder from the top bar."
+    },
+    {
+      "id": "search_from_topbar",
+      "phrases": [
+        "search from top bar",
+        "type in search bar",
+        "search in top bar",
+        "focus search",
+        "serch from topbar",
+        "start typing in the top bar search",
+        "top bar search input"
+      ],
+      "params": {},
+      "answer_or_act": "Focusing the top bar search input for your query.",
+      "plan": [
+        {
+          "action": "click",
+          "ref_id": "topbar-search-input"
+        },
+        {
+          "action": "answer_or_act",
+          "text": "Focused the top bar search input for your query."
+        }
+      ]
+    },
+    {
+      "id": "toggle_workspace",
+      "phrases": [
+        "switch workspace",
+        "change workspace",
+        "new workspace",
+        "workspace switcher",
+        "swtch workspace from top bar",
+        "open workspace picker in topbar",
+        "top bar workspace menu"
+      ],
+      "params": {},
+      "answer_or_act": "Opening the workspace switcher in the top bar.",
+      "plan": [
+        {
+          "action": "click",
+          "ref_id": "topbar-logo-menu"
+        },
+        {
+          "action": "answer_or_act",
+          "text": "Opened the workspace switcher in the top bar."
+        }
+      ]
+    },
+    {
+      "id": "open_control_centre",
+      "phrases": [
+        "open control centre",
+        "show control centre",
+        "open control centre from top bar",
+        "show quick settings from top bar",
+        "control center from top bar",
+        "quick settings panel from top bar",
+        "opn control centre from topbar",
+        "pull up quick settings in top bar",
+        "top bar control panel"
+      ],
+      "params": {},
+      "answer_or_act": "Opening the control centre from the top bar.",
+      "plan": [
+        {
+          "action": "click",
+          "ref_id": "topbar-control-centre"
+        },
+        {
+          "action": "answer_or_act",
+          "text": "Opened the control centre from the top bar."
+        }
+      ]
+    },
+    {
+      "id": "check_notifications",
+      "phrases": [
+        "check notifications",
+        "check notifications from top bar",
+        "show notifications in top bar",
+        "notification panel from top bar",
+        "unread notifications",
+        "chck notifications in topbar",
+        "open notification tray from top bar",
+        "top bar notification panel"
+      ],
+      "params": {},
+      "answer_or_act": "Opening the notification panel from the top bar.",
+      "plan": [
+        {
+          "action": "click",
+          "ref_id": "topbar-notifications"
+        },
+        {
+          "action": "answer_or_act",
+          "text": "Opened the notification panel from the top bar."
+        }
+      ]
+    },
+    {
+      "id": "stop_ai_task",
+      "phrases": [
+        "stop ai task",
+        "stop current task",
+        "abort ai action",
+        "stp ai task from topbar",
+        "top bar stop generating"
+      ],
+      "params": {},
+      "answer_or_act": "Stopping the current task.",
+      "plan": [
+        {
+          "action": "click",
+          "ref_id": "topbar-search-input"
+        },
+        {
+          "action": "answer_or_act",
+          "text": "Stopped the current task."
+        }
+      ]
+    }
+  ],
+  "data": {
+    "version": 1,
+    "schema": {
+      "collections": {
+        "rail_item": {
+          "fields": {
+            "id": "string",
+            "kind": "string",
+            "label": "string",
+            "icon": "string",
+            "pinned": "bool",
+            "running": "bool",
+            "badge": "string",
+            "path": "string",
+            "order": "int"
+          }
+        }
+      }
+    }
+  }
+}

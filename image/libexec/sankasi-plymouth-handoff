@@ -1,0 +1,23 @@
+#!/bin/sh
+# sankasi-plymouth-handoff: run `plymouth deactivate` or `plymouth quit [--retain-splash]` and leave a timestamped line before and
+# after in the journal (tag sankasi-plymouth-handoff), so the boot hand-off order can be read back after a reboot
+# (tools/pc3/check-boot-handoff.sh). Used by greetd.service (ExecStartPre), the compositor (after its first frame) and the late
+# safety net in plymouth-quit.service. $SANKASI_HANDOFF_WHO says which (compositor, safety-net, greetd); default "unknown".
+# SANKASI_PLYMOUTH_BIN and SANKASI_HANDOFF_LOGGER replace plymouth and logger (tests only).
+PLY="${SANKASI_PLYMOUTH_BIN:-/usr/bin/plymouth}"
+LOGGER="${SANKASI_HANDOFF_LOGGER:-logger}"
+WHO="${SANKASI_HANDOFF_WHO:-unknown}"
+case "${1:-}" in
+    deactivate|quit) ;;
+    *) echo "usage: sankasi-plymouth-handoff deactivate | quit [--retain-splash]" >&2; exit 2 ;;
+esac
+log() { "$LOGGER" -t sankasi-plymouth-handoff -p daemon.info "$*" >/dev/null 2>&1 || true; }
+log "$* begin by=$WHO"
+if [ -x "$PLY" ]; then
+    "$PLY" "$@"
+    rc=$?
+else
+    rc=127
+fi
+log "$* end rc=$rc by=$WHO"
+exit $rc

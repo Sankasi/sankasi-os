@@ -1,0 +1,98 @@
+[package]
+name = "sankasi-files"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "Sankasi OS native lightweight file manager"
+
+[dependencies]
+sankasi-env = { path = "../../crates/sankasi-env" }
+sankasi-files-cloud = { path = "../../crates/files-provider-cloud" }
+# Shared toolkit (window, render, text, widgets, tokens)
+sankasi-toolkit = { path = "../../crates/sankasi-toolkit" }
+sankasi-a11y = { path = "../../crates/sankasi-a11y" }
+# BL3562: blur-behind request types for Quick Look overlay glass blur.
+sankasi-blur-behind = { path = "../../crates/sankasi-blur-behind" }
+sankasi-ui = { path = "../../crates/sankasi-ui" }
+sankasi-appui = { path = "../../crates/sankasi-appui" }
+sankasi-files-index = { path = "../../crates/files-index" }
+sankasi-assistant = { path = "../assistant" }
+sankasi-files-helper = { path = "../files-helper" }
+inotify = { version = "0.9", default-features = false }
+
+# BL1617: archive listing inside the preview sandbox
+zip = { version = "2", default-features = false, features = ["deflate"] }
+flate2 = "1"
+# BL2034: AES-256-GCM and PBKDF2 for the encrypted transfer workflow (already in the lockfile for TLS)
+ring = "0.17"
+xz2 = "0.1"
+icu_collator = "1.5"
+icu_locid = "1.5"
+bzip2 = "0.4"
+
+# Filesystem operations
+walkdir = "2"
+tar = "0.4"
+shlex = "1.3"
+
+# SHA-256 for file checksums
+sha2 = "0.10"
+
+# Trash support (freedesktop spec)
+trash = "5"
+
+# MIME type detection for open-with-default-app
+mime_guess = "2"
+
+# statvfs for free space display
+libc = "0.2"
+sankasi-appmenu = { path = "../../crates/sankasi-appmenu" }
+
+# XBEL bookmark parsing for Recent/Starred sidebar entries
+quick-xml = "0.37"
+
+# Logging
+log = "0.4"
+env_logger = "0.11"
+
+# Image decoding for thumbnail generation (PNG, JPEG, GIF, BMP, WebP)
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "bmp", "webp"] }
+
+# BL2669: EXIF metadata extraction for image viewer metadata panel.
+# BL2667: EXIF orientation reading for image rotation
+kamadak-exif = "0.6"
+
+# Shared freedesktop thumbnail cache encoding, URI keys and atomic writes.
+md5 = "0.8"
+url = "2"
+png = "0.17"
+tempfile = "3"
+dirs = "6"
+
+# Set file mtime on generated thumbnails (freedesktop spec compliance)
+filetime = "0.2"
+
+# MD5 hashing for freedesktop thumbnail cache filenames (spec requires MD5 of URI)
+
+# PNG encoding with tEXt metadata for freedesktop thumbnail spec compliance
+
+# Persistent app state (last folder, view mode, window geometry)
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+zbus = { version = "4", default-features = false, features = ["tokio"] }
+sankasi-motion = { path = "../../crates/motion" }
+# BL2821: empty folder view accessibility and copy validation at runtime.
+sankasi-files-empty-folder = { path = "../../crates/sankasi-files-empty-folder" }
+
+[dev-dependencies]
+sankasi-test-timing = { path = "../../crates/test-timing" }
+sankasi-files-services = { path = "../files-services" }
+sankasi-files-empty-folder = { path = "../../crates/sankasi-files-empty-folder" }
+sankasi-provider-conformance = { path = "../../crates/provider-conformance" }
+sankasi-compositor = { path = "../../compositor" }
+serial_test = "3"
+
+[[bin]]
+name = "sankasi-files"
+path = "src/main.rs"

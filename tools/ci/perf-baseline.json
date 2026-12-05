@@ -1,0 +1,30 @@
+{
+  "_comment": "BL3179: Performance baseline metrics per release tag. Regressions >5% block merges unless waived.",
+  "_version": 1,
+  "_release_tag": "initial",
+  "_recorded_at": "2026-11-30T00:00:00Z",
+  "_hardware": "reference-workstation",
+  "_kernel": "pinned",
+  "_cpu_governor": "performance",
+  "_thermal_throttle": "disabled",
+  "metrics": {
+    "cold_start_ms": {
+      "sankasi-files": 180,
+      "sankasi-terminal": 120,
+      "sankasi-settings": 200,
+      "sankasi-store": 250,
+      "sankasi-browser": 280
+    },
+    "compositor_p99_frame_us": 14500,
+    "compositor_p99_synthetic_load_us": 14500,
+    "launcher_open_ms": 150,
+    "idle_rss_kb": {
+      "sankasi-files": 45000,
+      "sankasi-terminal": 35000,
+      "sankasi-settings": 50000,
+      "sankasi-store": 55000,
+      "sankasi-browser": 80000
+    }
+  },
+  "tolerance_pct": 5.0
+}

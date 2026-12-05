@@ -1,0 +1,18 @@
+#!/bin/sh
+# initramfs hook: put the Inter fonts the Sankasi Plymouth theme draws its live text with (the LUKS password prompt, messages)
+# into the initramfs, so the prompt is set in the system font and not the fallback. Without them the theme still works (Plymouth
+# falls back to DejaVu Sans, which its own hook ships).
+PREREQ="plymouth"
+prereqs() { echo "$PREREQ"; }
+case "$1" in
+    prereqs) prereqs; exit 0 ;;
+esac
+. /usr/share/initramfs-tools/hook-functions
+for f in Inter-Regular.ttf Inter-Medium.ttf Inter-SemiBold.ttf; do
+    src="/usr/share/fonts/truetype/sankasi/$f"
+    if [ -f "$src" ]; then
+        mkdir -p "$DESTDIR/usr/share/fonts/truetype/sankasi"
+        cp "$src" "$DESTDIR/usr/share/fonts/truetype/sankasi/$f"
+    fi
+done
+exit 0

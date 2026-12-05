@@ -1,0 +1,7 @@
+# Only the live DynamicUser may start its per-user service manager.
+auth required pam_deny.so
+account required pam_exec.so quiet seteuid /usr/libexec/sankasi/guest-account manager-account
+password required pam_deny.so
+session required pam_permit.so
+session optional pam_keyinit.so force revoke
+session optional pam_limits.so

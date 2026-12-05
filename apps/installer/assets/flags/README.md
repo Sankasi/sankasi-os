@@ -1,0 +1,1 @@
+Bundled from [flag-icons](https://github.com/lipis/flag-icons/tree/4612960fd030e9e37648ec0f0cd19a663e27831e/flags/4x3), commit `4612960fd030e9e37648ec0f0cd19a663e27831e`, under the MIT license in LICENSE. SVG files are unmodified and embedded in the installer; no network or emoji-font dependency at runtime. Flags identify the locale region alongside its readable language name.

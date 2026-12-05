@@ -1,0 +1,10 @@
+#!/bin/sh
+# BL3428: the rollback script and btrfs go into the initramfs.
+PREREQ=""
+prereqs() { echo "$PREREQ"; }
+case $1 in prereqs) prereqs; exit 0 ;; esac
+. /usr/share/initramfs-tools/hook-functions
+if [ -x /usr/bin/btrfs ] || [ -x /bin/btrfs ] || [ -x /sbin/btrfs ]; then
+    copy_exec "$(command -v btrfs)" /sbin/btrfs
+fi
+copy_exec /usr/libexec/sankasi/sankasi-update-rollback /usr/libexec/sankasi/sankasi-update-rollback

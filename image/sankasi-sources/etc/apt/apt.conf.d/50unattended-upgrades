@@ -1,0 +1,33 @@
+// BL188: Automatic security updates via unattended-upgrades.
+// Only Debian security repositories are enabled — no regular updates,
+// no backports, no third-party repos. This keeps systems patched against
+// CVEs without introducing feature changes or breaking updates.
+
+Unattended-Upgrade::Origins-Pattern {
+    // Debian security updates only.
+    "origin=Debian,codename=${distro_codename},label=Debian-Security";
+    "origin=Debian,codename=${distro_codename}-security,label=Debian-Security";
+};
+
+// Do not remove unused dependencies automatically (too aggressive).
+Unattended-Upgrade::Remove-Unused-Dependencies "false";
+
+// Do not remove unused kernel packages automatically.
+Unattended-Upgrade::Remove-Unused-Kernel-Packages "false";
+
+// Send email notification on upgrade (if mail is configured).
+// Unattended-Upgrade::Mail "root@localhost";
+
+// Log to /var/log/unattended-upgrades/
+Unattended-Upgrade::LogDir "/var/log/unattended-upgrades";
+
+// Enable verbose logging for debugging.
+// Unattended-Upgrade::VerboseLevels "3";
+
+// Automatically reboot if required by security updates.
+// Disabled by default — Sankasi shows a notification instead.
+Unattended-Upgrade::Automatic-Reboot "false";
+
+// Notify the user when a reboot is required after security updates.
+// The sankasi-notification-daemon reads this flag and posts a toast.
+Unattended-Upgrade::Automatic-Reboot-WithUsers "false";

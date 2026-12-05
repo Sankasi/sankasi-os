@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1920 1080" width="1920" height="1080">
+  <defs>
+    <style>
+      .text-primary { fill: #F4F6F9; font-family: sans-serif; }
+      .text-secondary { fill: #AAB2BF; font-family: sans-serif; }
+      .text-muted { fill: #929CA8; font-family: sans-serif; }
+      .accent { fill: #3569BD; }
+      .surface { fill: #15181D; }
+      .border { stroke: #292E36; stroke-width: 1; fill: none; }
+      .btn-text { fill: #FFFFFF; font-family: sans-serif; }
+      .wordmark { fill: #F4F6F9; font-family: sans-serif; font-weight: 300; letter-spacing: 8px; }
+      .success { fill: #55C698; }
+    </style>
+    <radialGradient id="bgGrad" cx="50%" cy="40%" r="70%">
+      <stop offset="0%" stop-color="#191D23"/>
+      <stop offset="100%" stop-color="#090B0F"/>
+    </radialGradient>
+  </defs>
+  <rect width="1920" height="1080" fill="url(#bgGrad)"/>
+  <rect width="1920" height="1080" fill="#090B0F" opacity="0.5"/>
+
+  <text class="wordmark" x="960" y="120" font-size="36" text-anchor="middle">SANKASI</text>
+
+  <circle fill="#3569BD" cx="900" cy="160" r="5"/>
+  <circle fill="#3569BD" cx="920" cy="160" r="5"/>
+  <circle fill="#3569BD" cx="940" cy="160" r="5"/>
+  <circle fill="#3569BD" cx="960" cy="160" r="5"/>
+  <circle fill="#3569BD" cx="980" cy="160" r="5"/>
+  <circle fill="#3569BD" cx="1000" cy="160" r="5"/>
+
+  <rect class="surface" x="560" y="200" width="800" height="680" rx="12"/>
+  <rect class="border" x="560" y="200" width="800" height="680" rx="12"/>
+
+  <!-- Success icon -->
+  <circle cx="960" cy="340" r="48" fill="#273A56"/>
+  <path d="M936 340l16 16 32-32" fill="none" stroke="#55C698" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <text class="text-primary" x="960" y="430" font-size="32" text-anchor="middle" font-weight="600">You're all set!</text>
+  <text class="text-secondary" x="960" y="466" font-size="16" text-anchor="middle">Welcome to Sankasi OS, Robin.</text>
+
+  <!-- Summary -->
+  <rect x="680" y="500" width="560" height="1" fill="#292E36"/>
+  <text class="text-muted" x="700" y="536" font-size="13">Language</text>
+  <text class="text-secondary" x="1220" y="536" font-size="13" text-anchor="end">English (UK)</text>
+  <text class="text-muted" x="700" y="562" font-size="13">Keyboard</text>
+  <text class="text-secondary" x="1220" y="562" font-size="13" text-anchor="end">English (UK)</text>
+  <text class="text-muted" x="700" y="588" font-size="13">Network</text>
+  <text class="text-secondary" x="1220" y="588" font-size="13" text-anchor="end">HomeNetwork_5G</text>
+  <text class="text-muted" x="700" y="614" font-size="13">Account</text>
+  <text class="text-secondary" x="1220" y="614" font-size="13" text-anchor="end">robin</text>
+  <text class="text-muted" x="700" y="640" font-size="13">Appearance</text>
+  <text class="text-secondary" x="1220" y="640" font-size="13" text-anchor="end">Dark</text>
+  <rect x="680" y="656" width="560" height="1" fill="#292E36"/>
+
+  <text class="text-muted" x="960" y="700" font-size="13" text-anchor="middle">Your desktop is ready. You can adjust these settings any time.</text>
+
+  <rect class="accent" x="820" y="780" width="280" height="48" rx="8"/>
+  <text class="btn-text" x="960" y="810" font-size="16" text-anchor="middle" font-weight="500">Start using Sankasi OS</text>
+</svg>

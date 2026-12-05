@@ -1,0 +1,16 @@
+[package]
+name = "topbar-review-renderer"
+version = "0.1.0"
+license = "Apache-2.0"
+edition = "2021"
+publish = false
+
+[[bin]]
+name = "render-topbar"
+path = "render_topbar_review.rs"
+
+[workspace]
+
+[dependencies]
+sankasi-ui = { path = "../../../crates/sankasi-ui" }
+tiny-skia = "0.11"

@@ -1,0 +1,25 @@
+[package]
+name = "sankasi-files-helper"
+version = "0.1.0"
+edition = "2021"
+description = "Privileged read-only directory helper for Files > Browse as administrator: org.sankasi.FilesHelper1 on the system bus, gated by polkit, callable only by the Files application."
+license = "Apache-2.0"
+
+[lib]
+name = "sankasi_files_helper"
+path = "src/lib.rs"
+
+[[bin]]
+name = "sankasi-files-helper"
+path = "src/main.rs"
+
+[dependencies]
+zbus = { version = "4", default-features = false, features = ["tokio"] }
+tokio = { version = "1", features = ["sync"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+libc = "0.2"
+sankasi-caller-identity = { path = "../../crates/caller-identity" }
+
+[dev-dependencies]
+tempfile = "3"

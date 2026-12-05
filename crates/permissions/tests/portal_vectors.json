@@ -1,0 +1,309 @@
+{
+"paths": [
+{
+"rel": "Documents",
+"trust": "sandboxed",
+"allowed": true
+},
+{
+"rel": "Documents/reports/a.txt",
+"trust": "sandboxed",
+"allowed": true
+},
+{
+"rel": "",
+"trust": "sandboxed",
+"allowed": false
+},
+{
+"rel": "",
+"trust": "host",
+"allowed": true
+},
+{
+"rel": "",
+"trust": "platform",
+"allowed": true
+},
+{
+"rel": ".ssh",
+"trust": "host",
+"allowed": false
+},
+{
+"rel": ".ssh/id_ed25519",
+"trust": "platform",
+"allowed": false
+},
+{
+"rel": ".ssh",
+"trust": "sandboxed",
+"allowed": false
+},
+{
+"rel": ".gnupg/x",
+"trust": "host",
+"allowed": false
+},
+{
+"rel": ".config/sankasi/privacy",
+"trust": "host",
+"allowed": false
+},
+{
+"rel": ".config/other",
+"trust": "host",
+"allowed": true
+},
+{
+"rel": ".config/other",
+"trust": "sandboxed",
+"allowed": false
+},
+{
+"rel": ".local/share/keyrings/login.keyring",
+"trust": "host",
+"allowed": false
+},
+{
+"rel": ".sshfoo",
+"trust": "host",
+"allowed": true
+},
+{
+"rel": "Documents/.hidden",
+"trust": "sandboxed",
+"allowed": false
+},
+{
+"rel": "Documents/.hidden",
+"trust": "host",
+"allowed": true
+},
+{
+"rel": "../other",
+"trust": "host",
+"allowed": false
+},
+{
+"rel": "a/../b",
+"trust": "host",
+"allowed": false
+},
+{
+"rel": ".netrc",
+"trust": "host",
+"allowed": false
+},
+{
+"rel": ".mozilla/firefox",
+"trust": "host",
+"allowed": false
+},
+{
+"rel": ".ssh/",
+"trust": "host",
+"allowed": false
+},
+{
+"rel": ".ssh/",
+"trust": "platform",
+"allowed": false
+},
+{
+"rel": ".ssh/",
+"trust": "sandboxed",
+"allowed": false
+},
+{
+"rel": "./.ssh/id_rsa",
+"trust": "host",
+"allowed": false
+},
+{
+"rel": "./.ssh/id_rsa",
+"trust": "platform",
+"allowed": false
+},
+{
+"rel": "./.ssh/id_rsa",
+"trust": "sandboxed",
+"allowed": false
+},
+{
+"rel": ".config//sankasi/x",
+"trust": "host",
+"allowed": false
+},
+{
+"rel": ".config//sankasi/x",
+"trust": "platform",
+"allowed": false
+},
+{
+"rel": ".config//sankasi/x",
+"trust": "sandboxed",
+"allowed": false
+},
+{
+"rel": "Documents/../.ssh",
+"trust": "host",
+"allowed": false
+},
+{
+"rel": "Documents/../.ssh",
+"trust": "platform",
+"allowed": false
+},
+{
+"rel": "Documents/../.ssh",
+"trust": "sandboxed",
+"allowed": false
+},
+{
+"rel": "a/./../.ssh",
+"trust": "host",
+"allowed": false
+},
+{
+"rel": "a/./../.ssh",
+"trust": "platform",
+"allowed": false
+},
+{
+"rel": "a/./../.ssh",
+"trust": "sandboxed",
+"allowed": false
+},
+{
+"rel": ".local/share/sankasi/keys/developer-signing.key",
+"trust": "host",
+"allowed": false
+},
+{
+"rel": ".local/share/sankasi/keys/developer-signing.key",
+"trust": "platform",
+"allowed": false
+},
+{
+"rel": ".local/share/sankasi/keys/developer-signing.key",
+"trust": "sandboxed",
+"allowed": false
+},
+{
+"rel": ".config/gh/hosts.yml",
+"trust": "host",
+"allowed": false
+},
+{
+"rel": ".config/gh/hosts.yml",
+"trust": "platform",
+"allowed": false
+},
+{
+"rel": ".config/gh/hosts.yml",
+"trust": "sandboxed",
+"allowed": false
+},
+{
+"rel": ".docker/config.json",
+"trust": "host",
+"allowed": false
+},
+{
+"rel": ".docker/config.json",
+"trust": "platform",
+"allowed": false
+},
+{
+"rel": ".docker/config.json",
+"trust": "sandboxed",
+"allowed": false
+},
+{
+"rel": ".npmrc",
+"trust": "host",
+"allowed": false
+},
+{
+"rel": ".npmrc",
+"trust": "platform",
+"allowed": false
+},
+{
+"rel": ".npmrc",
+"trust": "sandboxed",
+"allowed": false
+},
+{
+"rel": ".azure/accessTokens.json",
+"trust": "host",
+"allowed": false
+},
+{
+"rel": ".azure/accessTokens.json",
+"trust": "platform",
+"allowed": false
+},
+{
+"rel": ".azure/accessTokens.json",
+"trust": "sandboxed",
+"allowed": false
+},
+{
+"rel": ".vault-token",
+"trust": "host",
+"allowed": false
+},
+{
+"rel": ".vault-token",
+"trust": "platform",
+"allowed": false
+},
+{
+"rel": ".vault-token",
+"trust": "sandboxed",
+"allowed": false
+},
+{
+"rel": ".config/google-chrome/Default/Login Data",
+"trust": "host",
+"allowed": false
+},
+{
+"rel": ".config/google-chrome/Default/Login Data",
+"trust": "platform",
+"allowed": false
+},
+{
+"rel": ".config/google-chrome/Default/Login Data",
+"trust": "sandboxed",
+"allowed": false
+},
+{
+"rel": ".gnupg/private-keys-v1.d/k.key",
+"trust": "host",
+"allowed": false
+},
+{
+"rel": ".gnupg/private-keys-v1.d/k.key",
+"trust": "platform",
+"allowed": false
+},
+{
+"rel": ".gnupg/private-keys-v1.d/k.key",
+"trust": "sandboxed",
+"allowed": false
+},
+{
+"rel": ".config/ghost",
+"trust": "host",
+"allowed": true
+},
+{
+"rel": ".npmrcx",
+"trust": "host",
+"allowed": true
+}
+]
+}

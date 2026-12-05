@@ -1,0 +1,1525 @@
+//! A12: the Control Center: one glass panel from a bar button holding toggle tiles (Wi-Fi, Bluetooth, Do Not Disturb,
+//! Night Light, Airplane, Display), brightness and volume sliders, battery status, an output selector and a now-playing strip. This file is the data side
+//! (what each tile says, the layout, the keyboard order, the system reads and writes); draw.rs draws it from the same
+//! numbers, so drawing, clicks and tests cannot drift apart.
+
+use crate::popover_data::Row;
+
+pub const WIDTH: f32 = 340.0;
+pub const PAD: f32 = 12.0;
+pub const GAP: f32 = 8.0;
+pub const TILE_H: f32 = 60.0;
+pub const TILE_W: f32 = (WIDTH - PAD * 2.0 - GAP) / 2.0;
+pub const GROUP_H: f32 = 52.0;
+pub const MEDIA_H: f32 = 68.0;
+pub const RADIUS: f32 = 14.0;
+/// BL3084: long-press threshold (ms) on a tile to open its Settings pane instead of toggling.
+pub const LONG_PRESS_MS: u64 = 500;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tile {
+    Wifi,
+    Bluetooth,
+    Dnd,
+    NightLight,
+    Airplane,
+    Display,
+}
+
+pub const TILES: [Tile; 6] = [Tile::Wifi, Tile::Bluetooth, Tile::Dnd, Tile::NightLight, Tile::Airplane, Tile::Display];
+
+/// BL3476: duration of the edit-mode enter/exit animation (fast token, look-and-feel.md §9).
+pub const EDIT_MODE_ANIM_MS: u64 = 140;
+
+/// BL3476: edit-mode tile opacity (design decision in backlog row).
+pub const EDIT_TILE_OPACITY: f32 = 0.8;
+
+/// BL3476: edit-mode tile border width in px (dashed accent_primary per spec).
+pub const EDIT_BORDER_PX: f32 = 2.0;
+
+/// BL3476: the default tile order when no saved order exists in desktop.json.
+pub fn default_tile_order() -> Vec<Tile> {
+    TILES.to_vec()
+}
+
+/// BL3476: parse the saved CC tile order from desktop.json text.
+/// Returns the default order when the key is absent or malformed.
+pub fn parse_cc_tile_order(text: &str) -> Vec<Tile> {
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(text) else { return default_tile_order() };
+    let Some(arr) = v.get("cc_tile_order").and_then(|o| o.as_array()) else { return default_tile_order() };
+    let mut order: Vec<Tile> = Vec::new();
+    for item in arr {
+        if let Some(s) = item.as_str() {
+            if let Some(t) = tile_from_str(s) {
+                if !order.contains(&t) {
+                    order.push(t);
+                }
+            }
+        }
+    }
+    // Ensure all tiles are present even if the saved order is incomplete.
+    for t in TILES {
+        if !order.contains(&t) {
+            order.push(t);
+        }
+    }
+    order
+}
+
+/// BL3476: write the CC tile order into desktop.json text, preserving all other keys.
+pub fn with_cc_tile_order(text: &str, order: &[Tile]) -> String {
+    let mut v: serde_json::Value = serde_json::from_str(text)
+        .ok()
+        .filter(|v: &serde_json::Value| v.is_object())
+        .unwrap_or_else(|| serde_json::json!({}));
+    v["cc_tile_order"] = serde_json::json!(order.iter().map(|t| tile_to_str(*t)).collect::<Vec<_>>());
+    serde_json::to_string_pretty(&v).unwrap_or_else(|_| "{}".into())
+}
+
+/// BL3476: atomically persist the CC tile order to desktop.json.
+pub fn persist_cc_tile_order(order: &[Tile], path: &std::path::Path) -> std::io::Result<()> {
+    let old = std::fs::read_to_string(path).unwrap_or_default();
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, with_cc_tile_order(&old, order))?;
+    std::fs::rename(&tmp, path)
+}
+
+/// BL3476: reorder a tile from position `from` to `to` in the editable order.
+pub fn reorder_tiles(order: &mut Vec<Tile>, from: usize, to: usize) {
+    if from >= order.len() || to >= order.len() || from == to {
+        return;
+    }
+    let item = order.remove(from);
+    order.insert(to, item);
+}
+
+fn tile_to_str(t: Tile) -> &'static str {
+    match t {
+        Tile::Wifi => "wifi",
+        Tile::Bluetooth => "bluetooth",
+        Tile::Dnd => "dnd",
+        Tile::NightLight => "night_light",
+        Tile::Airplane => "airplane",
+        Tile::Display => "display",
+    }
+}
+
+fn tile_from_str(s: &str) -> Option<Tile> {
+    match s {
+        "wifi" => Some(Tile::Wifi),
+        "bluetooth" => Some(Tile::Bluetooth),
+        "dnd" => Some(Tile::Dnd),
+        "night_light" => Some(Tile::NightLight),
+        "airplane" => Some(Tile::Airplane),
+        "display" => Some(Tile::Display),
+        _ => None,
+    }
+}
+
+impl Tile {
+    pub fn title(self) -> &'static str {
+        match self {
+            Tile::Wifi => "Wi-Fi",
+            Tile::Bluetooth => "Bluetooth",
+            Tile::Dnd => "Do Not Disturb",
+            Tile::NightLight => "Night Light",
+            Tile::Airplane => "Airplane Mode",
+            Tile::Display => "Display",
+        }
+    }
+}
+
+/// The state of one tile: on (accent), off, or not available on this machine (dimmed, does nothing).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TileState {
+    On,
+    Off,
+    Unavailable,
+}
+
+/// What the panel knows about the system, read when it opens and updated by its own actions.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct CcData {
+    pub wifi_adapter: bool,
+    pub wifi_on: bool,
+    pub wifi_network: String,
+    pub wired: bool,
+    pub bt_available: bool,
+    pub bt_on: bool,
+    pub dnd: bool,
+    /// BL3120: unread notifications Do Not Disturb is holding back.
+    pub dnd_held: u32,
+    pub night: bool,
+    pub airplane: bool,
+    /// 0..=100; None without a backlight (a desktop monitor).
+    pub brightness: Option<u8>,
+    pub volume: u8,
+    pub muted: bool,
+    pub battery: Option<u8>,
+    pub charging: bool,
+    pub battery_time: String,
+    pub output_name: String,
+    pub mpris: bool,
+    pub playing: bool,
+    /// Night light colour temperature in Kelvin when it is on (0: unknown).
+    pub night_k: u32,
+    pub title: String,
+    pub artist: String,
+}
+
+impl CcData {
+    pub fn battery_status(&self) -> String {
+        match self.battery {
+            None => "No battery".into(),
+            Some(pct) => {
+                let status = if self.charging { "Charging" } else { "On battery" };
+                let time = if self.battery_time.is_empty() || self.battery_time == "unknown" {
+                    String::new()
+                } else { format!(" · {}", self.battery_time) };
+                format!("{}% · {status}{time}", pct.min(100))
+            }
+        }
+    }
+
+    pub fn tile_state(&self, t: Tile) -> TileState {
+        let on = |b: bool| if b { TileState::On } else { TileState::Off };
+        match t {
+            Tile::Wifi if !self.wifi_adapter => TileState::Unavailable,
+            // BL3122: Airplane Mode overrides the individual toggles: while it is on they are disabled, not just off
+            Tile::Wifi if self.airplane => TileState::Unavailable,
+            Tile::Wifi => on(self.wifi_on),
+            Tile::Bluetooth if !self.bt_available => TileState::Unavailable,
+            Tile::Bluetooth if self.airplane => TileState::Unavailable,
+            Tile::Bluetooth => on(self.bt_on),
+            Tile::Dnd => on(self.dnd),
+            Tile::NightLight => on(self.night),
+            Tile::Airplane => on(self.airplane),
+            Tile::Display => TileState::Off,
+        }
+    }
+
+    /// BL3122: the tooltip a tile shows on hover, when it has one: "All wireless disabled" on Airplane Mode while it is on.
+    pub fn tooltip(&self, t: Tile) -> Option<&'static str> {
+        (t == Tile::Airplane && self.airplane).then_some(crate::cc_visuals::AIRPLANE_TOOLTIP)
+    }
+
+    /// The second line of a tile.
+    pub fn subtitle(&self, t: Tile) -> String {
+        match (t, self.tile_state(t)) {
+            (Tile::Wifi, TileState::Unavailable) if self.airplane && self.wifi_adapter => "Airplane Mode".into(),
+            (Tile::Bluetooth, TileState::Unavailable) if self.airplane && self.bt_available => "Airplane Mode".into(),
+            (Tile::Wifi, TileState::Unavailable) => if self.wired { "Ethernet connected".into() } else { "No adapter".into() },
+            // BL3084: show connected SSID, "Not Connected" when on but no network, or "Off" when disabled.
+            (Tile::Wifi, TileState::On) => if self.wifi_network.is_empty() { "Not Connected".into() } else { self.wifi_network.clone() },
+            (Tile::Wifi, _) => "Off".into(),
+            (Tile::Bluetooth, TileState::Unavailable) => "No adapter".into(),
+            (Tile::Bluetooth, TileState::On) => "On".into(),
+            (Tile::Bluetooth, _) => "Off".into(),
+            (Tile::Dnd, TileState::On) if self.dnd_held > 0 => format!("{} held back", self.dnd_held),
+            (Tile::Dnd, TileState::On) => "Notifications silenced".into(),
+            (Tile::Dnd, _) => "Off".into(),
+            (Tile::NightLight, TileState::On) => if self.night_k > 0 { format!("{} K", self.night_k) } else { "On".into() },
+            (Tile::NightLight, _) => "Off".into(),
+            (Tile::Airplane, TileState::On) => "Radios off".into(),
+            (Tile::Airplane, _) => "Off".into(),
+            (Tile::Display, _) => "Mirror and arrange".into(),
+        }
+    }
+}
+
+/// Where everything sits, popup-local. The panel is as tall as its content (no now-playing strip without a player).
+#[derive(Clone, Debug, PartialEq)]
+pub struct CcLayout {
+    pub tiles: Vec<Row2>,
+    /// The expanded tile's detail list (under the tile grid), with its row height.
+    pub detail: Option<Row2>,
+    pub brightness: Row2,
+    pub volume: Row2,
+    pub output: Row2,
+    pub battery: Row2,
+    pub media: Option<Row2>,
+    pub height: f32,
+}
+
+/// A rectangle, popup-local logical px.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Row2 {
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+}
+
+impl Row2 {
+    pub fn contains(&self, x: f32, y: f32) -> bool {
+        sankasi_toolkit::pointer::contains(sankasi_toolkit::Rect { x:self.x,y:self.y,w:self.w,h:self.h }, x,y)
+    }
+}
+
+pub const DETAIL_ROW_H: f32 = 34.0;
+pub const DETAIL_PAD: f32 = 6.0;
+
+/// The chevron zone of a tile (its right edge): a click there expands the tile's detail list instead of toggling it.
+pub fn chevron_rect(t: &Row2) -> Row2 {
+    let inset = if t.h == crate::status_menu::TOGGLE_ROW_H { crate::status_menu::TOGGLE_W + 8.0 } else { 0.0 };
+    Row2 { x: t.x + t.w - 30.0 - inset, y: t.y, w: 30.0, h: t.h }
+}
+
+/// Layout with `detail_rows` rows of expanded detail (0 = none).
+pub fn layout_with(media: bool, detail_rows: usize) -> CcLayout {
+    // Wi-Fi, Bluetooth and DND use §2.4 full-width status rows. Keep the
+    // remaining feature tiles and all existing action/keyboard indices.
+    let row_h = crate::status_menu::TOGGLE_ROW_H;
+    let feature_top = PAD + 3.0 * (row_h + GAP);
+    let tiles: Vec<Row2> = (0..TILES.len()).map(|i| {
+        if i < 3 { Row2 { x: PAD, y: PAD + i as f32 * (row_h + GAP), w: WIDTH - 2.0 * PAD, h: row_h } }
+        else { let n = i - 3; Row2 {
+            x: PAD + (n % 2) as f32 * (TILE_W + GAP),
+            y: feature_top + (n / 2) as f32 * (TILE_H + GAP), w: TILE_W, h: TILE_H,
+        } }
+    }).collect();
+    let mut y = feature_top + (TILES.len() - 3).div_ceil(2) as f32 * (TILE_H + GAP);
+    let full = WIDTH - PAD * 2.0;
+    let detail = if detail_rows > 0 {
+        let r = Row2 { x: PAD, y, w: full, h: detail_rows as f32 * DETAIL_ROW_H + DETAIL_PAD * 2.0 };
+        y += r.h + GAP;
+        Some(r)
+    } else {
+        None
+    };
+    let brightness = Row2 { x: PAD, y, w: full, h: GROUP_H };
+    y += GROUP_H + GAP;
+    let volume = Row2 { x: PAD, y, w: full, h: GROUP_H };
+    y += GROUP_H + GAP;
+    let output = Row2 { x: PAD, y, w: full, h: GROUP_H };
+    y += GROUP_H + GAP;
+    let battery = Row2 { x: PAD, y, w: full, h: GROUP_H };
+    y += GROUP_H + GAP;
+    let media_r = if media {
+        let r = Row2 { x: PAD, y, w: full, h: MEDIA_H };
+        y += MEDIA_H + GAP;
+        Some(r)
+    } else {
+        None
+    };
+    CcLayout { tiles, detail, brightness, volume, output, battery, media: media_r, height: (y - GAP + PAD).ceil() }
+}
+
+/// `r` scaled about its centre (a pressed tile).
+pub fn scale_rect(r: &Row2, s: f32) -> Row2 {
+    let (w, h) = (r.w * s, r.h * s);
+    Row2 { x: r.x + (r.w - w) / 2.0, y: r.y + (r.h - h) / 2.0, w, h }
+}
+
+pub fn layout(media: bool) -> CcLayout {
+    layout_with(media, 0)
+}
+
+/// Row `i` of the detail list, popup-local.
+pub fn detail_row(d: &Row2, i: usize) -> Row2 {
+    Row2 { x: d.x + 6.0, y: d.y + DETAIL_PAD + i as f32 * DETAIL_ROW_H, w: d.w - 12.0, h: DETAIL_ROW_H }
+}
+
+/// The slider track inside a group: x, width and the y of its centre.
+pub fn slider_track(group: &Row2) -> (f32, f32, f32) {
+    (group.x + 44.0, group.w - 44.0 - 14.0, group.y + group.h - 18.0)
+}
+
+/// Media buttons inside the strip: previous, play/pause, next.
+pub fn media_buttons(m: &Row2) -> [Row2; 3] {
+    let s = 32.0;
+    let cx = m.x + m.w - 12.0 - s * 3.0 - 16.0;
+    [0, 1, 2].map(|i| Row2 { x: cx + i as f32 * (s + 8.0), y: m.y + (m.h - s) / 2.0, w: s, h: s })
+}
+
+/// Keyboard focus order: six tiles, brightness, volume, output device, then prev/play/next with a player.
+pub const FOCUS_BRIGHTNESS: usize = 6;
+pub const FOCUS_VOLUME: usize = 7;
+pub const FOCUS_OUTPUT: usize = 8;
+pub const FOCUS_PREV: usize = 9;
+
+pub fn focus_count(media: bool) -> usize {
+    if media { 12 } else { 9 }
+}
+
+/// The focus after an arrow key (evdev 103 up, 108 down, 105 left, 106 right).
+pub fn move_focus(cur: usize, key: u32, media: bool) -> usize {
+    let n = focus_count(media);
+    let cur = cur.min(n - 1);
+    match key {
+        108 => match cur {
+            0..=2 => cur + 1,
+            3 | 4 => 5,
+            5 => FOCUS_BRIGHTNESS,
+            FOCUS_BRIGHTNESS => FOCUS_VOLUME,
+            FOCUS_VOLUME => FOCUS_OUTPUT,
+            FOCUS_OUTPUT if media => FOCUS_PREV + 1,
+            c => c,
+        },
+        103 => match cur {
+            1 | 2 => cur - 1,
+            3 | 4 => 2,
+            5 => 3,
+            FOCUS_BRIGHTNESS => 5,
+            FOCUS_VOLUME => FOCUS_BRIGHTNESS,
+            FOCUS_OUTPUT => FOCUS_VOLUME,
+            c if c >= FOCUS_PREV => FOCUS_OUTPUT,
+            c => c,
+        },
+        106 => match cur {
+            3 => 4,
+            c if c >= FOCUS_PREV && c + 1 < n => c + 1,
+            c => c,
+        },
+        105 => match cur {
+            4 => 3,
+            c if c > FOCUS_PREV => c - 1,
+            c => c,
+        },
+        _ => cur,
+    }
+}
+
+// ---- detail lists ----
+
+/// What a detail row does when chosen.
+#[derive(Clone, Debug, PartialEq)]
+pub enum DetailAction {
+    None,
+    /// Join (or leave) a Wi-Fi network: ssid, secured, currently connected.
+    /// `enterprise`: the network asks for 802.1X (its security says so): joining opens the WPA-Enterprise dialog, not a password line (BL2719).
+    WifiNetwork { ssid: String, secured: bool, connected: bool, enterprise: bool },
+    /// Connect or disconnect a paired Bluetooth device.
+    BtDevice { mac: String, connected: bool },
+    NightTemperature(f32),
+    NightSchedule(&'static str),
+    /// Mirror the primary onto every other monitor (true) or give them their own desktop again (false).
+    Mirror(bool),
+    /// Open a Settings page (`--network`, `--bluetooth`, `--displays`).
+    Settings(&'static str),
+    /// BL2560: open the Connect to Hidden Network dialog.
+    HiddenNetwork,
+}
+
+/// BL2560: security type for hidden network connections.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SecurityType {
+    None,
+    Wpa2,
+    Wpa3,
+}
+
+impl SecurityType {
+    pub fn label(self) -> &'static str {
+        match self {
+            SecurityType::None => "None",
+            SecurityType::Wpa2 => "WPA2",
+            SecurityType::Wpa3 => "WPA3",
+        }
+    }
+}
+
+/// BL2560: maximum SSID length in bytes (IEEE 802.11).
+pub const SSID_MAX_BYTES: usize = 32;
+
+/// BL2560: validate an SSID for hidden network connection. Returns the byte
+/// length and whether it is within the valid range (1..=32 bytes UTF-8).
+pub fn validate_ssid(ssid: &str) -> (usize, bool) {
+    let len = ssid.len();
+    (len, !ssid.is_empty() && len <= SSID_MAX_BYTES)
+}
+
+/// BL2560: format the byte counter caption for the SSID field.
+/// Returns `(caption, is_over_limit)`.
+pub fn ssid_byte_counter(ssid: &str) -> (String, bool) {
+    let (len, valid) = validate_ssid(ssid);
+    (format!("{}/{}", len, SSID_MAX_BYTES), !valid && len > SSID_MAX_BYTES)
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct DetailRow {
+    pub label: String,
+    pub sub: String,
+    /// Marked as current (a check mark): the connected network, the chosen temperature.
+    pub current: bool,
+    pub action: DetailAction,
+}
+
+impl DetailRow {
+    fn new(label: &str, sub: &str, current: bool, action: DetailAction) -> Self {
+        DetailRow { label: label.into(), sub: sub.into(), current, action }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct BtDevice {
+    pub mac: String,
+    pub name: String,
+    pub connected: bool,
+    /// BL3079: battery percentage (0–100) if reported by the device; None otherwise.
+    pub battery: Option<u8>,
+}
+
+/// `bluetoothctl devices Paired` / `devices Connected` output: lines `Device AA:BB:CC:DD:EE:FF Name`.
+pub fn parse_bt_devices(paired: &str, connected: &str) -> Vec<BtDevice> {
+    let parse = |t: &str| -> Vec<(String, String)> {
+        t.lines()
+            .filter_map(|l| {
+                let rest = l.trim().strip_prefix("Device ")?;
+                let (mac, name) = rest.split_once(' ').unwrap_or((rest, ""));
+                (mac.len() == 17).then(|| (mac.to_string(), name.trim().to_string()))
+            })
+            .collect()
+    };
+    let conn: Vec<String> = parse(connected).into_iter().map(|d| d.0).collect();
+    parse(paired)
+        .into_iter()
+        .map(|(mac, name)| BtDevice { connected: conn.contains(&mac), name: if name.is_empty() { mac.clone() } else { name }, mac, battery: None })
+        .collect()
+}
+
+pub const MAX_NETWORKS: usize = 5;
+pub const MAX_DEVICES: usize = 5;
+
+/// Night light as the compositor reads it from desktop.json.
+#[derive(Clone, Debug, PartialEq)]
+pub struct NightCfg {
+    pub on: bool,
+    pub schedule: String,
+    pub kelvin: Option<f32>,
+    /// "HH:MM" window of a custom schedule.
+    pub start: String,
+    pub end: String,
+}
+
+impl Default for NightCfg {
+    fn default() -> Self {
+        NightCfg { on: false, schedule: String::new(), kelvin: None, start: String::new(), end: String::new() }
+    }
+}
+
+pub const NIGHT_DEFAULT_K: f32 = 3400.0;
+pub const NIGHT_PRESETS: [(&str, f32); 3] = [("Warm", 3400.0), ("Warmer", 2700.0), ("Candle", 2000.0)];
+
+pub fn night_cfg_from(json: &str) -> NightCfg {
+    let v: serde_json::Value = serde_json::from_str(json).unwrap_or(serde_json::Value::Null);
+    NightCfg {
+        on: v.get("night_light").and_then(|b| b.as_bool()).unwrap_or(false),
+        schedule: v.get("night_light_schedule").and_then(|s| s.as_str()).unwrap_or("").to_string(),
+        kelvin: v.get("night_light_temperature").and_then(|k| k.as_f64()).map(|k| k as f32),
+        start: v.get("night_light_start").and_then(|s| s.as_str()).unwrap_or("").to_string(),
+        end: v.get("night_light_end").and_then(|s| s.as_str()).unwrap_or("").to_string(),
+    }
+}
+
+/// Minutes since midnight of an "HH:MM" string.
+pub fn parse_hhmm(s: &str) -> Option<u32> {
+    let (h, m) = s.split_once(':')?;
+    let (h, m) = (h.trim().parse::<u32>().ok()?, m.trim().parse::<u32>().ok()?);
+    (h < 24 && m < 60).then_some(h * 60 + m)
+}
+
+impl NightCfg {
+    /// A custom schedule with a usable start and end.
+    fn custom_window(&self) -> Option<(u32, u32)> {
+        if self.schedule == "custom" { Some((parse_hhmm(&self.start)?, parse_hhmm(&self.end)?)) } else { None }
+    }
+
+    /// Whether the compositor's night light engine (a11, BL861) warms the display at `minute` of the day: schedule "off"
+    /// never; "sunset-to-sunrise" 20:00 to 07:00 (the engine uses latitude and longitude when they are set; the bar has no
+    /// sun maths and shows the fixed window); "custom" with times between them (across midnight); anything else the switch.
+    pub fn active_at_minute(&self, minute: u32) -> bool {
+        match self.schedule.as_str() {
+            "off" => false,
+            "sunset-to-sunrise" => minute >= 20 * 60 || minute < 7 * 60,
+            _ => match self.custom_window() {
+                Some((s, e)) if s <= e => minute >= s && minute < e,
+                Some((s, e)) => minute >= s || minute < e,
+                None => self.on,
+            },
+        }
+    }
+
+    pub fn active_at(&self, hour: u32) -> bool {
+        self.active_at_minute(hour * 60)
+    }
+
+    /// The schedule is the manual switch ("" or custom without times).
+    pub fn is_manual(&self) -> bool {
+        matches!(self.schedule.as_str(), "") || (self.schedule == "custom" && self.custom_window().is_none())
+    }
+
+    pub fn temperature(&self) -> f32 {
+        self.kelvin.unwrap_or(NIGHT_DEFAULT_K).clamp(1000.0, 6500.0)
+    }
+}
+
+/// The keys a manual toggle must write so the compositor obeys it: `night_light` itself, and the schedule cleared (manual)
+/// when a schedule would override the switch.
+pub fn night_toggle_keys(cur: &NightCfg, want_on: bool) -> Vec<(&'static str, serde_json::Value)> {
+    let mut v = vec![("night_light", serde_json::Value::Bool(want_on))];
+    if !cur.is_manual() {
+        v.push(("night_light_schedule", serde_json::Value::String(String::new())));
+    }
+    v
+}
+
+/// Merge `keys` into the desktop.json at `path`, keeping everything else (the compositor watches the file).
+pub fn write_desktop_keys_at(path: &std::path::Path, keys: &[(&str, serde_json::Value)]) -> Result<(), String> {
+    let mut v: serde_json::Value = std::fs::read_to_string(path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_else(|| serde_json::json!({}));
+    let o = v.as_object_mut().ok_or("desktop.json is not an object")?;
+    for (k, val) in keys {
+        o.insert((*k).into(), val.clone());
+    }
+    if let Some(p) = path.parent() {
+        std::fs::create_dir_all(p).map_err(|e| e.to_string())?;
+    }
+    std::fs::write(path, serde_json::to_string_pretty(&v).map_err(|e| e.to_string())?).map_err(|e| e.to_string())
+}
+
+/// One monitor as the compositor publishes it (`$XDG_RUNTIME_DIR/sankasi/outputs.json`).
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct OutputInfo {
+    pub name: String,
+    pub primary: bool,
+    pub mirrored: bool,
+}
+
+/// Parse the compositor's outputs.json.
+pub fn parse_outputs(json: &str) -> Vec<OutputInfo> {
+    let v: serde_json::Value = serde_json::from_str(json).unwrap_or(serde_json::Value::Null);
+    v.get("outputs")
+        .and_then(|a| a.as_array())
+        .map(|a| {
+            a.iter()
+                .filter_map(|o| {
+                    Some(OutputInfo {
+                        name: o.get("name")?.as_str()?.to_string(),
+                        primary: o.get("primary").and_then(|b| b.as_bool()).unwrap_or(false),
+                        mirrored: o.get("mirrored").and_then(|b| b.as_bool()).unwrap_or(false),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+pub fn read_outputs() -> Vec<OutputInfo> {
+    let rt = std::env::var_os("XDG_RUNTIME_DIR").map(std::path::PathBuf::from).unwrap_or_default();
+    std::fs::read_to_string(rt.join("sankasi").join("outputs.json")).map(|t| parse_outputs(&t)).unwrap_or_default()
+}
+
+/// The `mirrored_outputs` list to write to mirror (or stop mirroring) every monitor but the primary: the secondary names, or
+/// none. The first monitor listed is the primary when none says so.
+pub fn mirrored_list(outputs: &[OutputInfo], on: bool) -> Vec<String> {
+    if !on {
+        return Vec::new();
+    }
+    let primary = outputs.iter().position(|o| o.primary).unwrap_or(0);
+    outputs.iter().enumerate().filter(|(i, _)| *i != primary).map(|(_, o)| o.name.clone()).collect()
+}
+
+/// Everything the detail lists are built from.
+#[derive(Clone, Debug, Default)]
+pub struct DetailData {
+    pub networks: Vec<(String, u8, String, bool)>,
+    pub wifi_on: bool,
+    pub bt_devices: Vec<BtDevice>,
+    pub bt_on: bool,
+    pub night: NightCfg,
+    pub outputs: Vec<OutputInfo>,
+}
+
+/// The rows under an expanded tile.
+pub fn build_detail(t: Tile, d: &DetailData) -> Vec<DetailRow> {
+    match t {
+        Tile::Wifi => {
+            let mut rows: Vec<DetailRow> = if !d.wifi_on {
+                vec![DetailRow::new("Wi-Fi is off", "Turn it on to see networks", false, DetailAction::None)]
+            } else if d.networks.is_empty() {
+                vec![DetailRow::new("No networks found", "", false, DetailAction::None)]
+            } else {
+                d.networks
+                    .iter()
+                    .take(MAX_NETWORKS)
+                    .map(|(ssid, sig, sec, used)| {
+                        let secured = !(sec.is_empty() || sec == "--");
+                        let enterprise = is_enterprise_security(sec);
+                        DetailRow::new(
+                            ssid,
+                            &format!("{}{}", if enterprise { "Enterprise, " } else if secured { "Secured, " } else { "Open, " }, signal_word(*sig)),
+                            *used,
+                            DetailAction::WifiNetwork { ssid: ssid.clone(), secured, connected: *used, enterprise },
+                        )
+                    })
+                    .collect()
+            };
+            // BL2560: "Connect to Hidden Network" entry at the bottom of the Wi-Fi list.
+            rows.push(DetailRow::new("Connect to Hidden Network…", "", false, DetailAction::HiddenNetwork));
+            rows.push(DetailRow::new("Network settings", "", false, DetailAction::Settings("--network")));
+            rows
+        }
+        Tile::Bluetooth => {
+            let mut rows: Vec<DetailRow> = if !d.bt_on {
+                vec![DetailRow::new("Bluetooth is off", "Turn it on to connect devices", false, DetailAction::None)]
+            } else if d.bt_devices.is_empty() {
+                vec![DetailRow::new("No paired devices", "Pair one in Settings", false, DetailAction::None)]
+            } else {
+                d.bt_devices
+                    .iter()
+                    .take(MAX_DEVICES)
+                    .map(|b| {
+                        // BL3079: connected device shows name + battery %; paired-only shows "Paired".
+                        let sub = if b.connected {
+                            match b.battery {
+                                Some(pct) => format!("Connected · {}%", pct),
+                                None => "Connected".into(),
+                            }
+                        } else {
+                            "Paired".into()
+                        };
+                        DetailRow::new(&b.name, &sub, b.connected, DetailAction::BtDevice { mac: b.mac.clone(), connected: b.connected })
+                    })
+                    .collect()
+            };
+            // BL3079: "More" link opens full Settings Bluetooth pane.
+            rows.push(DetailRow::new("More", "", false, DetailAction::Settings("--bluetooth")));
+            rows
+        }
+        Tile::NightLight => {
+            let k = d.night.temperature();
+            let mut rows: Vec<DetailRow> = NIGHT_PRESETS
+                .iter()
+                .map(|(n, kk)| DetailRow::new(n, &format!("{} K", *kk as u32), (k - kk).abs() < 1.0, DetailAction::NightTemperature(*kk)))
+                .collect();
+            let sunset = d.night.schedule == "sunset-to-sunrise";
+            rows.push(DetailRow::new("Sunset to sunrise", "Automatic", sunset, DetailAction::NightSchedule("sunset-to-sunrise")));
+            rows.push(DetailRow::new("Manual", "Use the tile", d.night.is_manual(), DetailAction::NightSchedule("")));
+            rows
+        }
+        Tile::Display => {
+            let mut rows = Vec::new();
+            // mirroring needs a second monitor
+            if d.outputs.len() > 1 {
+                let secondary: Vec<&OutputInfo> = d.outputs.iter().filter(|o| !o.primary).collect();
+                let mirrored = !secondary.is_empty() && secondary.iter().all(|o| o.mirrored);
+                rows.push(DetailRow::new(
+                    "Mirror displays",
+                    if mirrored { "On: the others show this screen" } else { "Off" },
+                    mirrored,
+                    DetailAction::Mirror(!mirrored),
+                ));
+            }
+            rows.push(DetailRow::new("Arrange displays", "Position and resolution", false, DetailAction::Settings("--displays")));
+            rows
+        }
+        Tile::Dnd | Tile::Airplane => Vec::new(),
+    }
+}
+
+pub fn signal_word(sig: u8) -> &'static str {
+    match sig {
+        0..=24 => "weak",
+        25..=49 => "fair",
+        50..=74 => "good",
+        _ => "strong",
+    }
+}
+
+/// Whether a tile has a detail list (and so a chevron).
+pub fn has_detail(t: Tile) -> bool {
+    !matches!(t, Tile::Dnd | Tile::Airplane)
+}
+
+/// A character for a password typed on a US keyboard from an evdev code and Shift; None for other keys.
+pub fn password_char(key: u32, shift: bool) -> Option<char> {
+    let pick = |lo: &str, hi: &str, first: u32| -> Option<char> {
+        let i = (key.checked_sub(first)?) as usize;
+        (if shift { hi } else { lo }).chars().nth(i)
+    };
+    match key {
+        2..=11 => pick("1234567890", "!@#$%^&*()", 2),
+        12 => Some(if shift { '_' } else { '-' }),
+        13 => Some(if shift { '+' } else { '=' }),
+        16..=25 => pick("qwertyuiop", "QWERTYUIOP", 16),
+        26 => Some(if shift { '{' } else { '[' }),
+        27 => Some(if shift { '}' } else { ']' }),
+        30..=38 => pick("asdfghjkl", "ASDFGHJKL", 30),
+        39 => Some(if shift { ':' } else { ';' }),
+        40 => Some(if shift { '"' } else { '\'' }),
+        41 => Some(if shift { '~' } else { '`' }),
+        43 => Some(if shift { '|' } else { '\\' }),
+        44..=50 => pick("zxcvbnm", "ZXCVBNM", 44),
+        51 => Some(if shift { '<' } else { ',' }),
+        52 => Some(if shift { '>' } else { '.' }),
+        53 => Some(if shift { '?' } else { '/' }),
+        57 => Some(' '),
+        _ => None,
+    }
+}
+
+// ---- system reads and writes (all small CLI calls; every one is optional on a machine) ----
+
+/// `bluetoothctl show` text: (a controller exists, it is powered).
+pub fn parse_bluetooth(show: &str) -> (bool, bool) {
+    let has = show.lines().any(|l| l.trim_start().starts_with("Controller "));
+    let on = show.lines().any(|l| l.trim() == "Powered: yes");
+    (has, on)
+}
+
+/// `rfkill list` text: airplane mode is every radio soft-blocked (and at least one radio).
+pub fn parse_airplane(list: &str) -> bool {
+    let blocked: Vec<&str> = list.lines().filter(|l| l.trim_start().starts_with("Soft blocked:")).collect();
+    !blocked.is_empty() && blocked.iter().all(|l| l.contains("yes"))
+}
+
+/// The first backlight's level as a percent, from its `brightness` and `max_brightness` files' contents.
+pub fn backlight_percent(cur: &str, max: &str) -> Option<u8> {
+    let (c, m) = (cur.trim().parse::<f64>().ok()?, max.trim().parse::<f64>().ok()?);
+    if m <= 0.0 {
+        return None;
+    }
+    Some(((c / m) * 100.0).round().clamp(0.0, 100.0) as u8)
+}
+
+fn backlight_dir() -> Option<std::path::PathBuf> {
+    std::fs::read_dir("/sys/class/backlight").ok()?.flatten().map(|e| e.path()).find(|p| p.join("brightness").exists())
+}
+
+/// `display_brightness` (0.1..=1.0) in desktop.json as a percent: the compositor dims through the gamma ramp, so a monitor
+/// with no backlight still has a working brightness.
+pub fn display_brightness_from(json: &str) -> Option<u8> {
+    let v: serde_json::Value = serde_json::from_str(json).ok()?;
+    let b = v.get("display_brightness").and_then(|b| b.as_f64()).unwrap_or(1.0).clamp(0.1, 1.0);
+    Some((b * 100.0).round() as u8)
+}
+
+/// Backlight first, else the compositor's display brightness.
+pub fn read_brightness() -> Option<u8> {
+    read_backlight().or_else(|| display_brightness_from(&std::fs::read_to_string(crate::dbus::desktop_json_path()).unwrap_or_default()).or(Some(100)))
+}
+
+pub fn read_backlight() -> Option<u8> {
+    let d = backlight_dir()?;
+    backlight_percent(&std::fs::read_to_string(d.join("brightness")).ok()?, &std::fs::read_to_string(d.join("max_brightness")).ok()?)
+}
+
+pub fn set_brightness(percent: u8) -> Result<(), String> {
+    if read_backlight().is_none() {
+        let p = percent.clamp(10, 100);
+        return write_desktop_keys_at(&crate::dbus::desktop_json_path(), &[("display_brightness", serde_json::json!((p as f64 / 100.0 * 100.0).round() / 100.0))]);
+    }
+    let p = percent.clamp(1, 100);
+    let out = std::process::Command::new("brightnessctl").args(["set", &format!("{p}%")]).output().map_err(|e| format!("brightnessctl: {e}"))?;
+    if out.status.success() { Ok(()) } else { Err(String::from_utf8_lossy(&out.stderr).trim().to_string()) }
+}
+
+fn run_text(prog: &str, args: &[&str]) -> Option<String> {
+    let o = std::process::Command::new(prog).args(args).output().ok()?;
+    Some(String::from_utf8_lossy(&o.stdout).into_owned())
+}
+
+pub fn read_bluetooth() -> (bool, bool) {
+    run_text("bluetoothctl", &["show"]).map(|t| parse_bluetooth(&t)).unwrap_or((false, false))
+}
+
+pub fn set_bluetooth(on: bool) -> Result<(), String> {
+    run_text("bluetoothctl", &["power", if on { "on" } else { "off" }]).map(|_| ()).ok_or_else(|| "bluetoothctl not available".to_string())
+}
+
+/// BL2562: Airplane Mode is the rfkill block of every radio with its memory of the previous states (`sankasi_network::airplane`), the same
+/// one the status menu's row flips; "rfkill block all" had no memory, so turning it off woke radios that were off before.
+pub fn read_airplane() -> bool {
+    sankasi_network::airplane::Airplane::system().is_on()
+}
+
+pub fn set_airplane(on: bool) -> Result<(), String> {
+    sankasi_network::airplane::toggle_system(on)
+}
+
+/// `night_light` in desktop.json text.
+pub fn night_light_from(json: &str) -> bool {
+    serde_json::from_str::<serde_json::Value>(json).ok().and_then(|v| v.get("night_light").and_then(|b| b.as_bool())).unwrap_or(false)
+}
+
+pub fn read_night_cfg() -> NightCfg {
+    std::fs::read_to_string(crate::dbus::desktop_json_path()).map(|t| night_cfg_from(&t)).unwrap_or_default()
+}
+
+/// BL3079: parse battery percentage from `bluetoothctl info <mac>` output.
+/// Lines like `\tBattery Percentage: 0x59 (89)` or `\tBattery: 89%`.
+pub fn parse_bt_battery(info: &str) -> Option<u8> {
+    for line in info.lines() {
+        let trimmed = line.trim();
+        // Format: "Battery Percentage: 0xNN (DD)"
+        if let Some(rest) = trimmed.strip_prefix("Battery Percentage:") {
+            if let Some(paren) = rest.find('(') {
+                if let Some(end) = rest[paren..].find(')') {
+                    if let Ok(pct) = rest[paren + 1..paren + end].trim().parse::<u8>() {
+                        return Some(pct);
+                    }
+                }
+            }
+        }
+        // Format: "Battery: DD%"
+        if let Some(rest) = trimmed.strip_prefix("Battery:") {
+            let num = rest.trim().trim_end_matches('%').trim();
+            if let Ok(pct) = num.parse::<u8>() {
+                return Some(pct);
+            }
+        }
+    }
+    None
+}
+
+pub fn read_bt_devices() -> Vec<BtDevice> {
+    let paired = run_text("bluetoothctl", &["devices", "Paired"]).unwrap_or_default();
+    let connected = run_text("bluetoothctl", &["devices", "Connected"]).unwrap_or_default();
+    let mut devices = parse_bt_devices(&paired, &connected);
+    // BL3079: fetch battery percentage for each connected device.
+    for dev in devices.iter_mut() {
+        if dev.connected {
+            if let Some(info) = run_text("bluetoothctl", &["info", &dev.mac]) {
+                dev.battery = parse_bt_battery(&info);
+            }
+        }
+    }
+    devices
+}
+
+/// BL2719: whether an nmcli security string (`WPA2 802.1X`, `WPA1 WPA2 802.1X`) is WPA-Enterprise: the network asks for 802.1X credentials.
+pub fn is_enterprise_security(sec: &str) -> bool {
+    sec.split_whitespace().any(|w| w == "802.1X")
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Tests: the enterprise dialogs opened, as (program, arguments), instead of running anything.
+    pub(crate) static ENTERPRISE_OPENED: std::cell::RefCell<Vec<(String, Vec<String>)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// BL2719: open the WPA-Enterprise dialog (`sankasi-wifi-enterprise --ssid NAME`, apps/wifi-enterprise) for `ssid`, as Settings does for an
+/// enterprise network; the dialog makes the connection itself. Under test it records the call and runs nothing.
+pub fn open_enterprise_dialog(ssid: &str) -> Result<(), String> {
+    #[cfg(test)]
+    {
+        ENTERPRISE_OPENED.with(|o| o.borrow_mut().push(("sankasi-wifi-enterprise".into(), vec!["--ssid".into(), ssid.into()])));
+        return Ok(());
+    }
+    #[cfg(not(test))]
+    std::process::Command::new("sankasi-wifi-enterprise")
+        .arg("--ssid")
+        .arg(ssid)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| format!("The sign-in dialog could not open: {e}"))
+}
+
+/// Join a Wi-Fi network with NetworkManager; the password (when given) goes through stdin, never the command line.
+pub fn join_wifi(ssid: &str, password: Option<&str>) -> Result<(), String> {
+    use std::io::Write;
+    let mut cmd = std::process::Command::new("nmcli");
+    if password.is_some() {
+        cmd.arg("--ask");
+    }
+    cmd.args(["device", "wifi", "connect", ssid]);
+    cmd.stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
+    let mut child = cmd.spawn().map_err(|e| format!("nmcli: {e}"))?;
+    if let Some(mut si) = child.stdin.take() {
+        if let Some(pw) = password {
+            let _ = writeln!(si, "{pw}");
+        }
+    }
+    let out = child.wait_with_output().map_err(|e| e.to_string())?;
+    if out.status.success() {
+        Ok(())
+    } else {
+        let e = String::from_utf8_lossy(&out.stderr);
+        let e = if e.trim().is_empty() { String::from_utf8_lossy(&out.stdout).into_owned() } else { e.into_owned() };
+        Err(e.trim().to_string())
+    }
+}
+
+pub fn leave_wifi(ssid: &str) -> Result<(), String> {
+    let o = std::process::Command::new("nmcli").args(["connection", "down", "id", ssid]).output().map_err(|e| format!("nmcli: {e}"))?;
+    if o.status.success() { Ok(()) } else { Err(String::from_utf8_lossy(&o.stderr).trim().to_string()) }
+}
+
+pub fn bt_connect(mac: &str, connect: bool) -> Result<(), String> {
+    let o = std::process::Command::new("bluetoothctl").args([if connect { "connect" } else { "disconnect" }, mac]).output().map_err(|e| format!("bluetoothctl: {e}"))?;
+    let t = String::from_utf8_lossy(&o.stdout);
+    if t.contains("successful") || t.contains("Successful") { Ok(()) } else { Err(t.lines().last().unwrap_or("failed").trim().to_string()) }
+}
+
+pub fn read_night_light() -> bool {
+    std::fs::read_to_string(crate::dbus::desktop_json_path()).map(|t| night_light_from(&t)).unwrap_or(false)
+}
+
+/// Write `night_light` into the desktop.json at `path`, keeping every other key (the compositor watches the file).
+pub fn write_night_light_at(path: &std::path::Path, on: bool) -> Result<(), String> {
+    let mut v: serde_json::Value = std::fs::read_to_string(path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_else(|| serde_json::json!({}));
+    v.as_object_mut().ok_or("desktop.json is not an object")?.insert("night_light".into(), serde_json::Value::Bool(on));
+    if let Some(p) = path.parent() {
+        std::fs::create_dir_all(p).map_err(|e| e.to_string())?;
+    }
+    std::fs::write(path, serde_json::to_string_pretty(&v).map_err(|e| e.to_string())?).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn data() -> CcData {
+        CcData { wifi_adapter: true, wifi_on: true, wifi_network: "Home".into(), bt_available: true, bt_on: true, volume: 40, ..Default::default() }
+    }
+
+    #[test]
+    fn tile_states_follow_the_hardware_and_airplane_mode() {
+        let mut d = data();
+        assert_eq!(d.tile_state(Tile::Wifi), TileState::On);
+        assert_eq!(d.subtitle(Tile::Wifi), "Home");
+        d.airplane = true;
+        // BL3122: airplane mode overrides the individual toggles: the tiles are disabled while it is on
+        assert_eq!(d.tile_state(Tile::Wifi), TileState::Unavailable, "airplane mode disables the radios' tiles");
+        assert_eq!(d.tile_state(Tile::Bluetooth), TileState::Unavailable);
+        assert_eq!(d.tile_state(Tile::Airplane), TileState::On);
+        d.wifi_adapter = false;
+        d.wired = true;
+        assert_eq!(d.tile_state(Tile::Wifi), TileState::Unavailable);
+        assert_eq!(d.subtitle(Tile::Wifi), "Ethernet connected");
+        d.bt_available = false;
+        assert_eq!((d.tile_state(Tile::Bluetooth), d.subtitle(Tile::Bluetooth).as_str()), (TileState::Unavailable, "No adapter"));
+    }
+
+    #[test]
+    fn layout_is_toggle_rows_then_feature_grid_sliders_and_player() {
+        let l = layout(false);
+        assert_eq!(l.tiles.len(), 6);
+        assert!(l.tiles[0].x == l.tiles[1].x && l.tiles[1].y > l.tiles[0].y && l.tiles[2].y > l.tiles[1].y);
+        assert_eq!(l.tiles[0].h, 36.0);
+        assert!(l.tiles[3].x < l.tiles[4].x && l.tiles[3].y == l.tiles[4].y);
+        assert!(l.tiles[1].x + l.tiles[1].w <= WIDTH - PAD + 0.01);
+        assert!(l.brightness.y >= l.tiles[5].y + TILE_H && l.volume.y >= l.brightness.y + GROUP_H);
+        assert!(l.media.is_none());
+        let m = layout(true);
+        assert_eq!(m.height - l.height, MEDIA_H + GAP);
+        let md = m.media.unwrap();
+        assert!(md.y >= m.volume.y + GROUP_H && md.y + md.h + PAD <= m.height + 0.01);
+        for b in media_buttons(&md) {
+            assert!(b.x >= md.x && b.x + b.w <= md.x + md.w && b.y >= md.y && b.y + b.h <= md.y + md.h);
+        }
+        for (i, a) in l.tiles.iter().enumerate() {
+            for b in &l.tiles[i + 1..] {
+                assert!(a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y, "tiles overlap");
+            }
+        }
+    }
+
+    #[test]
+    fn keyboard_focus_walks_the_grid_the_sliders_and_the_player() {
+        assert_eq!(move_focus(0, 106, false), 0, "full-width toggle row has no right neighbour");
+        assert_eq!(move_focus(3, 106, false), 4);
+        assert_eq!(move_focus(4, 105, false), 3);
+        assert_eq!(move_focus(1, 106, false), 1, "no wrap off the right edge");
+        assert_eq!(move_focus(0, 108, false), 1);
+        assert_eq!(move_focus(1, 108, false), 2);
+        assert_eq!(move_focus(2, 108, false), 3);
+        assert_eq!(move_focus(5, 108, false), FOCUS_BRIGHTNESS);
+        assert_eq!(move_focus(FOCUS_BRIGHTNESS, 108, false), FOCUS_VOLUME);
+        assert_eq!(move_focus(FOCUS_VOLUME, 108, false), FOCUS_OUTPUT, "the output selector follows volume");
+        assert_eq!(move_focus(FOCUS_OUTPUT, 108, false), FOCUS_OUTPUT, "no player: output is last");
+        assert_eq!(move_focus(FOCUS_OUTPUT, 108, true), FOCUS_PREV + 1, "down onto the play button");
+        assert_eq!(move_focus(FOCUS_PREV + 1, 106, true), FOCUS_PREV + 2);
+        assert_eq!(move_focus(FOCUS_PREV + 1, 103, true), FOCUS_OUTPUT);
+        assert_eq!(move_focus(FOCUS_BRIGHTNESS, 103, false), 5);
+        assert_eq!(move_focus(4, 103, false), 2);
+        assert_eq!(move_focus(0, 103, false), 0);
+        assert_eq!(focus_count(true), 12);
+    }
+
+    #[test]
+    fn system_text_parsers() {
+        assert_eq!(parse_bluetooth("Controller AA:BB (public)\n\tPowered: yes\n"), (true, true));
+        assert_eq!(parse_bluetooth("Controller AA:BB (public)\n\tPowered: no\n"), (true, false));
+        assert_eq!(parse_bluetooth("No default controller available\n"), (false, false));
+        let both = "0: phy0: Wireless LAN\n\tSoft blocked: yes\n\tHard blocked: no\n1: hci0: Bluetooth\n\tSoft blocked: yes\n";
+        assert!(parse_airplane(both));
+        assert!(!parse_airplane(&both.replacen("Soft blocked: yes", "Soft blocked: no", 1)));
+        assert!(!parse_airplane(""), "no radios is not airplane mode");
+        assert_eq!(backlight_percent("750\n", "1500\n"), Some(50));
+        assert_eq!(backlight_percent("1", "0"), None);
+        assert!(night_light_from(r#"{"night_light":true}"#));
+        assert!(!night_light_from(r#"{"night_light":"yes"}"#) && !night_light_from("not json"));
+    }
+
+    #[test]
+    fn night_light_is_written_keeping_other_keys() {
+        let dir = std::env::temp_dir().join(format!("a12-cc-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("sankasi").join("desktop.json");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, r#"{"keyboard_layout":"de"}"#).unwrap();
+        write_night_light_at(&path, true).unwrap();
+        let t = std::fs::read_to_string(&path).unwrap();
+        assert!(night_light_from(&t) && t.contains("\"de\""));
+        write_night_light_at(&path, false).unwrap();
+        assert!(!night_light_from(&std::fs::read_to_string(&path).unwrap()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn detail_lists_per_tile() {
+        let d = DetailData {
+            outputs: vec![],
+            networks: vec![("Home".into(), 80, "WPA2".into(), true), ("Cafe".into(), 30, "--".into(), false), ("Neighbour".into(), 60, "WPA2".into(), false)],
+            wifi_on: true,
+            bt_devices: vec![BtDevice { mac: "AA:BB:CC:DD:EE:FF".into(), name: "Buds".into(), connected: true, battery: None }],
+            bt_on: true,
+            night: NightCfg { on: true, schedule: String::new(), kelvin: Some(2700.0), ..Default::default() },
+        };
+        let w = build_detail(Tile::Wifi, &d);
+        assert_eq!(w.len(), 5, "three networks, the hidden-network entry (BL2560) and the settings row");
+        assert!(w[0].current && w[0].sub == "Secured, strong");
+        assert_eq!(w[1].sub, "Open, fair");
+        assert_eq!(w[1].action, DetailAction::WifiNetwork { ssid: "Cafe".into(), secured: false, connected: false, enterprise: false });
+        assert_eq!(w[3].action, DetailAction::HiddenNetwork);
+        assert_eq!(w[4].action, DetailAction::Settings("--network"));
+        assert_eq!(build_detail(Tile::Wifi, &DetailData { wifi_on: false, ..d.clone() })[0].label, "Wi-Fi is off");
+        let b = build_detail(Tile::Bluetooth, &d);
+        assert_eq!((b[0].label.as_str(), b[0].sub.as_str(), b[0].current), ("Buds", "Connected", true));
+        assert_eq!(build_detail(Tile::Bluetooth, &DetailData { bt_devices: vec![], ..d.clone() })[0].label, "No paired devices");
+        let n = build_detail(Tile::NightLight, &d);
+        assert_eq!(n.iter().filter(|r| r.current).map(|r| r.label.as_str()).collect::<Vec<_>>(), ["Warmer", "Manual"]);
+        assert!(build_detail(Tile::Dnd, &d).is_empty() && !has_detail(Tile::Airplane) && has_detail(Tile::Wifi));
+        let many = DetailData { networks: (0..9).map(|i| (format!("n{i}"), 50, "WPA2".into(), false)).collect(), wifi_on: true, ..Default::default() };
+        assert_eq!(build_detail(Tile::Wifi, &many).len(), MAX_NETWORKS + 2, "the networks, the hidden-network entry (BL2560) and the settings row");
+    }
+
+    #[test]
+    fn detail_layout_pushes_the_rest_down() {
+        let a = layout_with(false, 0);
+        let b = layout_with(false, 4);
+        let d = b.detail.unwrap();
+        assert!(a.detail.is_none());
+        assert_eq!(d.y, a.tiles[5].y + TILE_H + GAP);
+        assert_eq!(b.brightness.y - a.brightness.y, d.h + GAP);
+        assert_eq!(b.height - a.height, d.h + GAP);
+        let r3 = detail_row(&d, 3);
+        assert!(r3.y + r3.h <= d.y + d.h);
+        let ch = chevron_rect(&a.tiles[0]);
+        assert_eq!(ch.x + ch.w + 8.0 + 36.0, a.tiles[0].x + a.tiles[0].w,
+            "detail hit target ends before the trailing status switch");
+    }
+
+    #[test]
+    fn bluetooth_device_parsing() {
+        let paired = "Device AA:BB:CC:DD:EE:FF Buds Pro\nDevice 11:22:33:44:55:66 Keyboard\nnoise\n";
+        let conn = "Device AA:BB:CC:DD:EE:FF Buds Pro\n";
+        let d = parse_bt_devices(paired, conn);
+        assert_eq!(d.len(), 2);
+        assert_eq!((d[0].name.as_str(), d[0].connected, d[1].connected), ("Buds Pro", true, false));
+    }
+
+    /// The night light the compositor applies: the schedule can override the toggle, so the toggle must write the schedule too.
+    #[test]
+    fn night_light_follows_the_compositor_rule_and_the_toggle_overrides_a_schedule() {
+        let j = |s: &str| night_cfg_from(s);
+        assert!(j(r#"{"night_light":true}"#).active_at(12));
+        assert!(!j(r#"{"night_light":true,"night_light_schedule":"off"}"#).active_at(12), "schedule off wins over the toggle");
+        assert!(j(r#"{"night_light":false,"night_light_schedule":"sunset-to-sunrise"}"#).active_at(21));
+        assert!(!j(r#"{"night_light":true,"night_light_schedule":"sunset-to-sunrise"}"#).active_at(12));
+        assert_eq!(j(r#"{"night_light_temperature":2700.0}"#).temperature(), 2700.0);
+        assert_eq!(j("{}").temperature(), 3400.0);
+        assert_eq!(j(r#"{"night_light_temperature":50.0}"#).temperature(), 1000.0, "clamped like the compositor");
+        let off = j(r#"{"night_light_schedule":"off"}"#);
+        let keys = night_toggle_keys(&off, true);
+        assert_eq!(keys.len(), 2);
+        assert_eq!(keys[1], ("night_light_schedule", serde_json::json!("")), "an off schedule would override the switch: cleared");
+        let timed = j(r#"{"night_light_schedule":"custom","night_light_start":"22:00","night_light_end":"06:30"}"#);
+        assert!(timed.active_at_minute(23 * 60) && timed.active_at_minute(5 * 60) && !timed.active_at_minute(12 * 60), "across midnight");
+        assert_eq!(night_toggle_keys(&timed, true).len(), 2, "a timed schedule is cleared by the toggle");
+        let untimed = j(r#"{"night_light":true,"night_light_schedule":"custom"}"#);
+        assert!(untimed.is_manual() && untimed.active_at(12), "custom without times is the switch");
+        assert_eq!(parse_hhmm("07:05"), Some(425));
+        assert_eq!(parse_hhmm("25:00"), None);
+        assert_eq!(night_toggle_keys(&j("{}"), true).len(), 1);
+        // written and read back through the same file the compositor watches
+        let dir = std::env::temp_dir().join(format!("a12-cc2-{}", std::process::id()));
+        let path = dir.join("desktop.json");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(&path, r#"{"night_light_schedule":"off","keyboard_layout":"de"}"#).unwrap();
+        write_desktop_keys_at(&path, &night_toggle_keys(&off, true)).unwrap();
+        let t = std::fs::read_to_string(&path).unwrap();
+        let c = night_cfg_from(&t);
+        assert!(c.active_at(12) && t.contains("\"de\""));
+        write_desktop_keys_at(&path, &[("night_light_temperature", serde_json::json!(2000.0))]).unwrap();
+        assert_eq!(night_cfg_from(&std::fs::read_to_string(&path).unwrap()).temperature(), 2000.0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn password_keys_cover_us_ascii() {
+        let typed = |keys: &[(u32, bool)]| -> String { keys.iter().filter_map(|(k, s)| password_char(*k, *s)).collect() };
+        assert_eq!(typed(&[(35, true), (18, false), (38, false), (38, false), (24, false)]), "Hello");
+        assert_eq!(typed(&[(2, true), (3, true), (4, true), (5, true)]), "!@#$");
+        assert_eq!(typed(&[(12, false), (12, true), (13, true), (53, true), (41, true)]), "-_+?~");
+        assert_eq!(password_char(28, false), None, "Return is not a character");
+        assert_eq!(password_char(57, false), Some(' '));
+    }
+
+    #[test]
+    fn brightness_falls_back_to_the_compositors_display_brightness() {
+        assert_eq!(display_brightness_from(r#"{"display_brightness":0.5}"#), Some(50));
+        assert_eq!(display_brightness_from("{}"), Some(100));
+        assert_eq!(display_brightness_from(r#"{"display_brightness":0.01}"#), Some(10), "clamped like the compositor");
+    }
+
+    #[test]
+    fn a_scaled_tile_keeps_its_centre() {
+        let r = Row2 { x: 10.0, y: 20.0, w: 100.0, h: 60.0 };
+        let s = scale_rect(&r, 0.95);
+        assert!((s.x + s.w / 2.0 - 60.0).abs() < 1e-4 && (s.y + s.h / 2.0 - 50.0).abs() < 1e-4);
+        assert!(s.w < r.w && s.h < r.h);
+        assert_eq!(scale_rect(&r, 1.0), r);
+    }
+
+    #[test]
+    fn mirror_row_is_shown_only_with_more_than_one_output() {
+        let one = DetailData { outputs: vec![OutputInfo { name: "DP-1".into(), primary: true, mirrored: false }], ..Default::default() };
+        let rows = build_detail(Tile::Display, &one);
+        assert_eq!(rows.len(), 1, "a single monitor has nothing to mirror");
+        assert!(rows.iter().all(|r| !matches!(r.action, DetailAction::Mirror(_))));
+        let two = |m: bool| DetailData {
+            outputs: vec![OutputInfo { name: "DP-1".into(), primary: true, mirrored: false }, OutputInfo { name: "HDMI-A-1".into(), primary: false, mirrored: m }],
+            ..Default::default()
+        };
+        let off = build_detail(Tile::Display, &two(false));
+        assert_eq!((off[0].label.as_str(), off[0].current, &off[0].action), ("Mirror displays", false, &DetailAction::Mirror(true)));
+        let on = build_detail(Tile::Display, &two(true));
+        assert!(on[0].current && on[0].action == DetailAction::Mirror(false), "on: the next click turns it off");
+        assert_eq!(on.len(), 2);
+    }
+
+    #[test]
+    fn outputs_json_and_the_mirrored_list() {
+        let j = r#"{"outputs":[{"name":"DP-1","primary":true,"mirrored":false},{"name":"HDMI-A-1","mirrored":true},{"name":"DP-2"}]}"#;
+        let o = parse_outputs(j);
+        assert_eq!(o.len(), 3);
+        assert!(o[0].primary && o[1].mirrored && !o[2].mirrored);
+        assert_eq!(mirrored_list(&o, true), vec!["HDMI-A-1".to_string(), "DP-2".to_string()], "every monitor but the primary");
+        assert!(mirrored_list(&o, false).is_empty());
+        assert!(parse_outputs("garbage").is_empty());
+        assert_eq!(mirrored_list(&[OutputInfo { name: "A".into(), primary: false, mirrored: false }, OutputInfo { name: "B".into(), primary: false, mirrored: false }], true), vec!["B".to_string()], "no primary named: the first is it");
+        // written where the compositor reads it, keeping other keys
+        let dir = std::env::temp_dir().join(format!("a12-mir-{}", std::process::id()));
+        let path = dir.join("desktop.json");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(&path, r#"{"keyboard_layout":"de"}"#).unwrap();
+        write_desktop_keys_at(&path, &[("mirrored_outputs", serde_json::json!(mirrored_list(&o, true)))]).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(v["mirrored_outputs"], serde_json::json!(["HDMI-A-1", "DP-2"]));
+        assert_eq!(v["keyboard_layout"], "de");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+/// Adjacent output by actual PipeWire node ID, with wraparound; no fabricated device.
+pub fn next_output(sinks: &[crate::dbus::AudioSink], forward: bool) -> Option<&str> {
+    if sinks.is_empty() { return None; }
+    let index = match sinks.iter().position(|s| s.is_default) {
+        Some(i) if forward => (i + 1) % sinks.len(),
+        Some(i) => (i + sinks.len() - 1) % sinks.len(),
+        None => 0,
+    };
+    Some(&sinks[index].id)
+}
+
+#[cfg(test)]
+mod bl1291_tests {
+    use super::*;
+    #[test]
+    fn bl1291_sections_are_separate_and_media_never_overlaps_them() {
+        for media in [true, false] {
+            for detail in [0, 1, 3] {
+                let layout = layout_with(media, detail);
+                let sections = [layout.brightness, layout.volume, layout.output, layout.battery];
+                for pair in sections.windows(2) { assert!(pair[0].y + pair[0].h + GAP <= pair[1].y); }
+                let bottom = layout.battery.y + layout.battery.h;
+                assert!(bottom + PAD <= layout.height);
+                if let Some(player) = layout.media { assert!(bottom + GAP <= player.y); }
+                assert_eq!(layout.output.h, GROUP_H);
+                assert!(layout.output.contains(layout.output.x + 20.0, layout.output.y + 20.0));
+            }
+        }
+        assert!(layout(true).height <= 600.0, "normal panel fits a 720p desktop");
+        assert_eq!(move_focus(FOCUS_VOLUME, 108, false), FOCUS_OUTPUT);
+        assert_eq!(move_focus(FOCUS_OUTPUT, 103, false), FOCUS_VOLUME);
+        assert_eq!(move_focus(FOCUS_PREV + 1, 103, true), FOCUS_OUTPUT);
+    }
+    #[test]
+    fn bl1291_battery_and_output_data_come_from_real_device_identity() {
+        let mut data = CcData::default();
+        assert_eq!(data.battery_status(), "No battery");
+        data.battery = Some(73); data.charging = true;
+        assert_eq!(data.battery_status(), "73% · Charging");
+        data.charging = false; data.battery_time = "2h 14m".into();
+        assert_eq!(data.battery_status(), "73% · On battery · 2h 14m");
+        let sink = |id: &str, current| crate::dbus::AudioSink { id: id.into(), name: format!("Device {id}"), is_default: current, ..Default::default() };
+        let sinks = [sink("42", true), sink("85", false), sink("97", false)];
+        assert_eq!(next_output(&sinks, true), Some("85"));
+        assert_eq!(next_output(&sinks, false), Some("97"));
+        assert_eq!(next_output(&[], true), None);
+        assert_eq!(next_output(&[sink("85", false)], false), Some("85"));
+    }
+
+    /// BL2560: SSID validation rejects empty and >32-byte inputs, accepts 1..=32 bytes.
+    #[test]
+    fn bl2560_ssid_validation_rejects_empty_and_over_32_bytes() {
+        let (len, valid) = validate_ssid("");
+        assert_eq!(len, 0);
+        assert!(!valid, "BL2560: empty SSID must be invalid");
+
+        // 33 ASCII bytes = 33 UTF-8 bytes → over limit.
+        let over = "a".repeat(33);
+        let (len, valid) = validate_ssid(&over);
+        assert_eq!(len, 33);
+        assert!(!valid, "BL2560: 33-byte SSID must be invalid");
+
+        // Exactly 32 bytes → valid.
+        let max = "b".repeat(32);
+        let (len, valid) = validate_ssid(&max);
+        assert_eq!(len, 32);
+        assert!(valid, "BL2560: 32-byte SSID must be valid");
+
+        // 1 byte → valid.
+        let (len, valid) = validate_ssid("x");
+        assert_eq!(len, 1);
+        assert!(valid, "BL2560: 1-byte SSID must be valid");
+    }
+
+    /// BL2560: byte counter shows "N/32" and flags over-limit with danger colour.
+    #[test]
+    fn bl2560_byte_counter_shows_count_and_flags_over_limit() {
+        let (caption, over) = ssid_byte_counter("hello");
+        assert_eq!(caption, "5/32", "BL2560: counter must show byte count");
+        assert!(!over, "BL2560: 5-byte SSID must not be over limit");
+
+        let (caption, over) = ssid_byte_counter(&"a".repeat(33));
+        assert_eq!(caption, "33/32");
+        assert!(over, "BL2560: 33-byte SSID must flag over limit (danger colour)");
+
+        let (caption, over) = ssid_byte_counter(&"b".repeat(12));
+        assert_eq!(caption, "12/32");
+        assert!(!over, "BL2560: 12-byte SSID must not be over limit");
+    }
+
+    /// BL2560: Wi-Fi detail rows include "Connect to Hidden Network…" entry.
+    #[test]
+    fn bl2560_wifi_detail_rows_include_hidden_network_entry() {
+        let data = DetailData {
+            networks: vec![("Home".into(), 80, "WPA2".into(), true)],
+            wifi_on: true,
+            ..Default::default()
+        };
+        let rows = build_detail(Tile::Wifi, &data);
+        let hidden = rows.iter().find(|r| r.label.contains("Hidden"));
+        assert!(hidden.is_some(), "BL2560: Wi-Fi list must include 'Connect to Hidden Network' row");
+        assert_eq!(hidden.unwrap().action, DetailAction::HiddenNetwork);
+    }
+
+    /// BL2560: SecurityType labels are correct for all variants.
+    #[test]
+    fn bl2560_security_type_labels() {
+        assert_eq!(SecurityType::None.label(), "None");
+        assert_eq!(SecurityType::Wpa2.label(), "WPA2");
+        assert_eq!(SecurityType::Wpa3.label(), "WPA3");
+    }
+}
+
+// ---------------------------------------------------------------------------
+// BL3084: quick-settings Wi-Fi tile — "Not Connected" subtitle, long-press
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod bl3084_tests {
+    use super::*;
+
+    #[test]
+    fn bl3084_wifi_subtitle_shows_not_connected_when_on_but_no_network() {
+        let d = CcData {
+            wifi_adapter: true,
+            wifi_on: true,
+            wifi_network: String::new(), // no connected network
+            ..Default::default()
+        };
+        assert_eq!(
+            d.subtitle(Tile::Wifi),
+            "Not Connected",
+            "BL3084: Wi-Fi on with no network must show 'Not Connected', not 'On' or 'Off'"
+        );
+    }
+
+    #[test]
+    fn bl3084_wifi_subtitle_shows_ssid_when_connected() {
+        let d = CcData {
+            wifi_adapter: true,
+            wifi_on: true,
+            wifi_network: "Home_Network".into(),
+            ..Default::default()
+        };
+        assert_eq!(
+            d.subtitle(Tile::Wifi),
+            "Home_Network",
+            "BL3084: Wi-Fi connected must show the SSID"
+        );
+    }
+
+    #[test]
+    fn bl3084_wifi_subtitle_shows_off_when_disabled() {
+        let d = CcData {
+            wifi_adapter: true,
+            wifi_on: false,
+            wifi_network: String::new(),
+            ..Default::default()
+        };
+        assert_eq!(
+            d.subtitle(Tile::Wifi),
+            "Off",
+            "BL3084: Wi-Fi disabled must show 'Off'"
+        );
+    }
+
+    #[test]
+    fn bl3084_long_press_ms_constant_is_500() {
+        assert_eq!(
+            LONG_PRESS_MS, 500,
+            "BL3084: long-press threshold must be 500 ms per spec"
+        );
+    }
+
+    #[test]
+    fn bl3084_wifi_tile_state_on_requires_adapter_and_not_airplane() {
+        let mut d = CcData {
+            wifi_adapter: true,
+            wifi_on: true,
+            airplane: false,
+            ..Default::default()
+        };
+        assert_eq!(d.tile_state(Tile::Wifi), TileState::On);
+        d.airplane = true;
+        assert_eq!(
+            d.tile_state(Tile::Wifi),
+            TileState::Unavailable,
+            "BL3084/BL3122: airplane mode disables the Wi-Fi tile (it was shown off)"
+        );
+        d.airplane = false;
+        d.wifi_adapter = false;
+        assert_eq!(
+            d.tile_state(Tile::Wifi),
+            TileState::Unavailable,
+            "BL3084: no adapter must show Unavailable"
+        );
+    }
+
+    // ---------------------------------------------------------------------------
+    // BL3476 Tests: Quick Settings edit mode tile order infrastructure
+    // ---------------------------------------------------------------------------
+
+    #[test]
+    fn bl3476_edit_mode_anim_is_140ms() {
+        assert_eq!(EDIT_MODE_ANIM_MS, 140, "BL3476: edit mode animation must be fast token (140 ms)");
+    }
+
+    #[test]
+    fn bl3476_edit_tile_opacity_is_08() {
+        assert!((EDIT_TILE_OPACITY - 0.8).abs() < 0.001, "BL3476: edit tile opacity must be 0.8");
+    }
+
+    #[test]
+    fn bl3476_edit_border_is_2px() {
+        assert!((EDIT_BORDER_PX - 2.0).abs() < 0.001, "BL3476: edit border must be 2 px");
+    }
+
+    #[test]
+    fn bl3476_default_order_contains_all_tiles() {
+        let order = default_tile_order();
+        assert_eq!(order.len(), TILES.len(), "BL3476: default order must have all tiles");
+        for t in TILES {
+            assert!(order.contains(&t), "BL3476: default order must contain {:?}", t);
+        }
+    }
+
+    #[test]
+    fn bl3476_parse_cc_tile_order_from_valid_json() {
+        let json = r#"{"cc_tile_order":["bluetooth","wifi","dnd","night_light","airplane","display"]}"#;
+        let order = parse_cc_tile_order(json);
+        assert_eq!(order[0], Tile::Bluetooth);
+        assert_eq!(order[1], Tile::Wifi);
+        assert_eq!(order.len(), 6, "BL3476: parsed order must have all 6 tiles");
+    }
+
+    #[test]
+    fn bl3476_parse_cc_tile_order_fills_missing_tiles() {
+        let json = r#"{"cc_tile_order":["wifi"]}"#;
+        let order = parse_cc_tile_order(json);
+        assert_eq!(order[0], Tile::Wifi);
+        assert_eq!(order.len(), 6, "BL3476: missing tiles must be appended");
+        for t in TILES {
+            assert!(order.contains(&t), "BL3476: all tiles must be present after parse");
+        }
+    }
+
+    #[test]
+    fn bl3476_parse_cc_tile_order_empty_json_returns_default() {
+        let order = parse_cc_tile_order("{}");
+        assert_eq!(order, default_tile_order(), "BL3476: empty JSON must return default order");
+    }
+
+    #[test]
+    fn bl3476_with_cc_tile_order_preserves_other_keys() {
+        let json = r#"{"theme":"dark","cc_tile_order":["wifi"],"other":42}"#;
+        let result = with_cc_tile_order(json, &default_tile_order());
+        let v: serde_json::Value = serde_json::from_str(&result).unwrap();
+        assert_eq!(v["theme"], "dark", "BL3476: other keys must be preserved");
+        assert_eq!(v["other"], 42);
+        assert!(v["cc_tile_order"].is_array());
+    }
+
+    #[test]
+    fn bl3476_reorder_tiles_moves_item() {
+        let mut order = default_tile_order();
+        let original_first = order[0];
+        reorder_tiles(&mut order, 0, 2);
+        assert_eq!(order[2], original_first, "BL3476: tile must move to target position");
+        assert_eq!(order.len(), TILES.len(), "BL3476: reorder must not change length");
+    }
+
+    #[test]
+    fn bl3476_reorder_tiles_noop_on_same_index() {
+        let mut order = default_tile_order();
+        let before = order.clone();
+        reorder_tiles(&mut order, 3, 3);
+        assert_eq!(order, before, "BL3476: same-index reorder must be noop");
+    }
+
+    #[test]
+    fn bl3476_persist_cc_tile_order_roundtrip() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("desktop.json");
+        std::fs::write(&path, r#"{"theme":"light"}"#).unwrap();
+        let mut order = default_tile_order();
+        order.swap(0, 5);
+        persist_cc_tile_order(&order, &path).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        let restored = parse_cc_tile_order(&text);
+        assert_eq!(restored, order, "BL3476: persisted order must survive roundtrip");
+        let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(v["theme"], "light", "BL3476: other keys must survive persist");
+    }
+}

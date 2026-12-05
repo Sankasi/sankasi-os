@@ -1,0 +1,13 @@
+[package]
+name = "sankasi-logs-viewer"
+version = "0.1.0"
+edition = "2021"
+description = "Logs Viewer with per-app filtering from .desktop files (BL2839)"
+license = "Apache-2.0"
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+sankasi-app-discovery = { path = "../sankasi-app-discovery" }
+chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }

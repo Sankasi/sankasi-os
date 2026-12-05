@@ -1,0 +1,282 @@
+{
+ "source": "Sankasi_OS_Complete_Light_Dark_Theme_Collection.pdf (owner, 13 Nov 2026)",
+ "default": {
+  "light": "sankasi-silver",
+  "dark": "obsidian-black"
+ },
+ "optional_brand_variants": [
+  "titanium-noir",
+  "forest-carbon"
+ ],
+ "status": {
+  "success": {
+   "light": "#20805A",
+   "dark": "#55C698"
+  },
+  "warning": {
+   "light": "#A56812",
+   "dark": "#E7B55E"
+  },
+  "error": {
+   "light": "#B83C43",
+   "dark": "#FF7479"
+  }
+ },
+ "rules": [
+  "themes change atmosphere, not layout or interaction",
+  "apps use role tokens, never raw hex",
+  "desktop is deepest layer > windows > floating layers",
+  "body text contrast >= 4.5:1 on its surface",
+  "never convey state by colour alone"
+ ],
+ "themes": {
+  "sankasi-silver": {
+   "name": "Sankasi Silver",
+   "mode": "light",
+   "collection": "Original",
+   "tokens": {
+    "desktop": "#E9EDF2",
+    "window": "#FBFCFD",
+    "title_bar": "#F6F7F9",
+    "sidebar": "#F0F2F5",
+    "surface": "#FFFFFF",
+    "dock": "#F8FAFC",
+    "popover": "#FFFFFF",
+    "input": "#F8FAFC",
+    "border": "#DCE1E7",
+    "divider": "#E8EBF0",
+    "text_primary": "#20242B",
+    "text_secondary": "#596371",
+    "text_muted": "#737E8B",
+    "hover": "#E8EDF4",
+    "selected": "#E2EBF9",
+    "accent": "#2868C7",
+    "button": "#2868C7",
+    "button_text": "#FFFFFF",
+    "focus_ring": "#4E83D7",
+    "text_link_on_glass": "#0B4F8A",
+    "text_link_on_glass_stacked": "#0A4274",
+    "text_link": "#0E5CA8",
+    "text_link_hover": "#083D6B",
+    "text_action": "#1B6AAF",
+    "text_action_hover": "#155A96",
+    "edge_definition": "#20242B"
+   }
+  },
+  "sankasi-graphite": {
+   "name": "Sankasi Graphite",
+   "mode": "dark",
+   "collection": "Original",
+   "tokens": {
+    "desktop": "#13161B",
+    "window": "#23262B",
+    "title_bar": "#262A30",
+    "sidebar": "#1D2126",
+    "surface": "#23262B",
+    "dock": "#2B3038",
+    "popover": "#30353D",
+    "input": "#30353D",
+    "border": "#3B424C",
+    "divider": "#343B45",
+    "text_primary": "#F5F6F8",
+    "text_secondary": "#B4BDC8",
+    "text_muted": "#8F9AA8",
+    "hover": "#333A44",
+    "selected": "#2E415C",
+    "accent": "#83AEF4",
+    "button": "#2868C7",
+    "button_text": "#FFFFFF",
+    "focus_ring": "#83AEF4"
+   }
+  },
+  "obsidian-black": {
+   "name": "Obsidian Black",
+   "mode": "dark",
+   "collection": "Deep Dark",
+   "tokens": {
+    "desktop": "#090B0F",
+    "window": "#15181D",
+    "title_bar": "#191D23",
+    "sidebar": "#101318",
+    "surface": "#15181D",
+    "dock": "#1B1F25",
+    "popover": "#21262E",
+    "input": "#21262E",
+    "border": "#292E36",
+    "divider": "#303640",
+    "text_primary": "#F4F6F9",
+    "text_secondary": "#AAB2BF",
+    "text_muted": "#929CA8",
+    "hover": "#252A32",
+    "selected": "#273A56",
+    "accent": "#3569BD",
+    "button": "#3569BD",
+    "button_text": "#FFFFFF",
+    "focus_ring": "#6F9BE6",
+    "text_link_on_glass": "#7EB8FF",
+    "text_link_on_glass_stacked": "#9CCAFF",
+    "text_link": "#6AAFE6",
+    "text_link_hover": "#A8D4FF",
+    "text_action": "#5A9FD4",
+    "text_action_hover": "#7AB8E8",
+    "edge_definition": "#F4F6F9"
+   }
+  },
+  "carbon-black": {
+   "name": "Carbon Black",
+   "mode": "dark",
+   "collection": "Deep Dark",
+   "tokens": {
+    "desktop": "#101113",
+    "window": "#1B1D20",
+    "title_bar": "#202226",
+    "sidebar": "#17191C",
+    "surface": "#1B1D20",
+    "dock": "#25282C",
+    "popover": "#292C31",
+    "input": "#292C31",
+    "border": "#33373C",
+    "divider": "#383B40",
+    "text_primary": "#F1F2F4",
+    "text_secondary": "#B7BBC2",
+    "text_muted": "#A8ADB5",
+    "hover": "#292C31",
+    "selected": "#343D4A",
+    "accent": "#3C6CB4",
+    "button": "#3C6CB4",
+    "button_text": "#FFFFFF",
+    "focus_ring": "#8FADE0"
+   }
+  },
+  "midnight-slate": {
+   "name": "Midnight Slate",
+   "mode": "dark",
+   "collection": "Deep Dark",
+   "tokens": {
+    "desktop": "#090E17",
+    "window": "#141B26",
+    "title_bar": "#192231",
+    "sidebar": "#0E1520",
+    "surface": "#141B26",
+    "dock": "#1B2534",
+    "popover": "#202B3C",
+    "input": "#202B3C",
+    "border": "#293447",
+    "divider": "#2C3849",
+    "text_primary": "#EFF3FA",
+    "text_secondary": "#BBC7D8",
+    "text_muted": "#A1B0C3",
+    "hover": "#202B3C",
+    "selected": "#273A56",
+    "accent": "#356CB7",
+    "button": "#356CB7",
+    "button_text": "#FFFFFF",
+    "focus_ring": "#88A8D9"
+   }
+  },
+  "titanium-noir": {
+   "name": "Titanium Noir",
+   "mode": "dark",
+   "collection": "Signature Noir",
+   "tokens": {
+    "desktop": "#0C0D0F",
+    "window": "#191B1E",
+    "title_bar": "#202226",
+    "sidebar": "#131518",
+    "surface": "#191B1E",
+    "dock": "#25282C",
+    "popover": "#25282C",
+    "input": "#25282C",
+    "border": "#383B40",
+    "divider": "#383B40",
+    "text_primary": "#F3F3F4",
+    "text_secondary": "#C4C8CD",
+    "text_muted": "#A6ABB1",
+    "hover": "#25282C",
+    "selected": "#343D47",
+    "accent": "#B1BECF",
+    "button": "#B1BECF",
+    "button_text": "#15181C",
+    "focus_ring": "#B1BECF"
+   }
+  },
+  "espresso-noir": {
+   "name": "Espresso Noir",
+   "mode": "dark",
+   "collection": "Signature Noir",
+   "tokens": {
+    "desktop": "#100D0B",
+    "window": "#211A17",
+    "title_bar": "#28201C",
+    "sidebar": "#17120F",
+    "surface": "#211A17",
+    "dock": "#302621",
+    "popover": "#302621",
+    "input": "#302621",
+    "border": "#463831",
+    "divider": "#463831",
+    "text_primary": "#F5EDE7",
+    "text_secondary": "#D3C1B5",
+    "text_muted": "#B9AAA0",
+    "hover": "#302621",
+    "selected": "#4A352A",
+    "accent": "#CBA383",
+    "button": "#CBA383",
+    "button_text": "#201711",
+    "focus_ring": "#CBA383"
+   }
+  },
+  "forest-carbon": {
+   "name": "Forest Carbon",
+   "mode": "dark",
+   "collection": "Signature Noir",
+   "tokens": {
+    "desktop": "#090F0E",
+    "window": "#16201D",
+    "title_bar": "#1B2823",
+    "sidebar": "#0E1714",
+    "surface": "#16201D",
+    "dock": "#24312B",
+    "popover": "#24312B",
+    "input": "#24312B",
+    "border": "#34463D",
+    "divider": "#34463D",
+    "text_primary": "#EDF5F0",
+    "text_secondary": "#C5D5CC",
+    "text_muted": "#A4B8AD",
+    "hover": "#24312B",
+    "selected": "#294738",
+    "accent": "#89B49C",
+    "button": "#89B49C",
+    "button_text": "#102018",
+    "focus_ring": "#89B49C"
+   }
+  },
+  "burgundy-shadow": {
+   "name": "Burgundy Shadow",
+   "mode": "dark",
+   "collection": "Signature Noir",
+   "tokens": {
+    "desktop": "#100C10",
+    "window": "#211A21",
+    "title_bar": "#2B222A",
+    "sidebar": "#171217",
+    "surface": "#211A21",
+    "dock": "#302730",
+    "popover": "#302730",
+    "input": "#302730",
+    "border": "#493A47",
+    "divider": "#493A47",
+    "text_primary": "#F5EFF4",
+    "text_secondary": "#D3C3D0",
+    "text_muted": "#BCAEBB",
+    "hover": "#302730",
+    "selected": "#493348",
+    "accent": "#C7A1BA",
+    "button": "#C7A1BA",
+    "button_text": "#22151E",
+    "focus_ring": "#C7A1BA"
+   }
+  }
+ }
+}

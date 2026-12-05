@@ -1,0 +1,4 @@
+#!/bin/sh
+# BL2109: polkit entry point. The native helper accepts exactly "off" or "on" with the five fixed key=value pairs
+# and writes /etc/sankasi/accessibility.json, which the greeter reads (BL1974). No caller path or shell fragment is executed.
+exec /usr/libexec/sankasi/sankasi-accessibility-helper "$@"

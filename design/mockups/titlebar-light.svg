@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1920 1080" width="1920" height="1080">
+  <defs>
+    <style>
+      .bg { fill: #F4F6F9; }
+      .surface { fill: #FFFFFF; }
+      .titlebar-top { fill: #F0F2F5; }
+      .titlebar-bottom { fill: #E8EBF0; }
+      .border { stroke: #D0D5DD; stroke-width: 1; fill: none; }
+      .text-title { fill: #1A1D23; font-family: Inter, sans-serif; font-size: 13px; font-weight: 500; }
+      .text-subtitle { fill: #6B7280; font-family: Inter, sans-serif; font-size: 11px; }
+      .glyph { fill: #6B7280; }
+      .ctl-close { fill: #FF7479; }
+      .ctl-max { fill: #E7B55E; }
+      .ctl-min { fill: #55C698; }
+      .highlight { fill: #3569BD; opacity: 0.15; }
+      .divider { stroke: #D0D5DD; stroke-width: 1; }
+      .ring { stroke: #3569BD; stroke-width: 1.5; fill: none; opacity: 0.3; }
+    </style>
+  </defs>
+  <!-- Desktop background -->
+  <rect class="bg" width="1920" height="1080"/>
+  <!-- Window shadow layers (simulated) -->
+  <rect x="298" y="148" width="1324" height="784" rx="10" fill="#000" opacity="0.08"/>
+  <rect x="299" y="149" width="1322" height="782" rx="10" fill="#000" opacity="0.05"/>
+  <!-- Window body -->
+  <rect class="surface" x="300" y="140" width="1320" height="780" rx="8"/>
+  <rect class="border" x="300" y="140" width="1320" height="780" rx="8"/>
+  <rect class="ring" x="299" y="139" width="1322" height="782" rx="9"/>
+  <!-- Title bar gradient (top to bottom) -->
+  <rect class="titlebar-top" x="300" y="140" width="1320" height="20" rx="8"/>
+  <rect class="titlebar-top" x="300" y="152" width="1320" height="8"/>
+  <rect class="titlebar-bottom" x="300" y="160" width="1320" height="16"/>
+  <!-- Bottom border of titlebar -->
+  <line class="divider" x1="300" y1="176" x2="1620" y2="176"/>
+  <!-- Traffic light buttons (left side, macOS-style per tokens) -->
+  <circle class="ctl-close" cx="322" cy="158" r="6"/>
+  <circle class="ctl-max" cx="342" cy="158" r="6"/>
+  <circle class="ctl-min" cx="362" cy="158" r="6"/>
+  <!-- Glyphs inside buttons (visible on hover in real impl, shown here for spec) -->
+  <text x="318" y="162" font-size="9" fill="#4A0E0E" font-family="Inter, sans-serif" font-weight="700">✕</text>
+  <text x="339" y="162" font-size="8" fill="#4A3A0E" font-family="Inter, sans-serif" font-weight="700">□</text>
+  <text x="359" y="162" font-size="8" fill="#0E3A1E" font-family="Inter, sans-serif" font-weight="700">−</text>
+  <!-- App icon (monogram fallback) -->
+  <rect fill="#E8EBF0" x="388" y="148" width="20" height="20" rx="4"/>
+  <text x="398" y="163" text-anchor="middle" font-size="12" fill="#6B7280" font-family="Inter, sans-serif">F</text>
+  <!-- Title + subtitle -->
+  <text class="text-title" x="418" y="163">document.txt — Files</text>
+  <!-- Tile button (right of title area) -->
+  <rect fill="#E8EBF0" x="1520" y="148" width="24" height="24" rx="4"/>
+  <text x="1532" y="165" text-anchor="middle" font-size="14" fill="#6B7280" font-family="Inter, sans-serif">⊞</text>
+  <!-- Highlight strip at top of active window -->
+  <rect class="highlight" x="300" y="140" width="1320" height="2" rx="1"/>
+  <!-- Content placeholder -->
+  <rect fill="#F8F9FB" x="320" y="196" width="1280" height="700" rx="4"/>
+  <text class="text-subtitle" x="960" y="546" text-anchor="middle" font-size="14" fill="#6B7280" font-family="Inter, sans-serif">Window content area</text>
+</svg>

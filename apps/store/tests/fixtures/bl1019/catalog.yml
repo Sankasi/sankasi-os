@@ -1,0 +1,199 @@
+---
+File: DEP-11
+Version: '1.0'
+Origin: debian-trixie-main
+---
+Type: desktop-application
+ID: com.play0ad.zeroad
+Package: 0ad
+ProjectLicense: GPL-2.0+ and CC-BY-SA
+Categories:
+- Game
+- StrategyGame
+Name:
+  C: 0 A.D.
+Summary:
+  C: Real-Time Strategy Game of Ancient Warfare
+Icon:
+  cached:
+  - name: 0ad_0ad.png
+    width: 64
+    height: 64
+---
+Type: desktop-application
+ID: org.mrpt._2dslamdemo.desktop
+Package: mrpt-apps
+Categories:
+- Science
+- Robotics
+- ArtificialIntelligence
+Name:
+  C: 2d-slam-demo
+Summary:
+  C: A didactic robotic SLAM simulator
+Icon:
+  cached:
+  - name: mrpt-apps_2d-slam-demo.png
+    width: 64
+    height: 64
+---
+Type: desktop-application
+ID: lomiri-tfamanager-app.desktop
+Package: lomiri-tfamanager-app
+Categories:
+- Utility
+Name:
+  C: 2FA Manager
+Summary:
+  C: Small Two Factor Authenticator manager app for Ubuntu Touch
+Icon:
+  cached:
+  - name: lomiri-tfamanager-app_logo.png
+    width: 64
+    height: 64
+---
+Type: desktop-application
+ID: 3dchess.desktop
+Package: 3dchess
+Categories:
+- Game
+- BoardGame
+Name:
+  C: 3D Chess
+Summary:
+  C: 3D chess for X11
+Icon:
+  cached:
+  - name: 3dchess_3dchess.png
+    width: 64
+    height: 64
+---
+Type: desktop-application
+ID: displaycal-3dlut-maker.desktop
+Package: displaycal
+Categories:
+- Graphics
+Name:
+  C: 3D LUT Maker
+Summary:
+  C: Generates 3D LUTs and ICC DeviceLink profiles
+Icon:
+  cached:
+  - name: displaycal_displaycal-3dlut-maker.png
+    width: 64
+    height: 64
+---
+Type: desktop-application
+ID: 3depict.desktop
+Package: 3depict
+Categories:
+- Science
+- DataVisualization
+Name:
+  C: 3depict
+Summary:
+  C: Valued point cloud visualisation and analysis
+Icon:
+  cached:
+  - name: 3depict_3depict.png
+    width: 64
+    height: 64
+---
+Type: desktop-application
+ID: 4Pane.desktop
+Package: 4pane
+Categories:
+- FileManager
+- Utility
+- System
+Name:
+  C: 4Pane
+Summary:
+  C: A four-pane file manager
+Icon:
+  cached:
+  - name: 4pane_4Pane.png
+    width: 64
+    height: 64
+---
+Type: desktop-application
+ID: io.github.ngc2023.a2d
+Package: a2d
+ProjectLicense: MIT and CC-BY-3.0
+Categories:
+- Utility
+- HamRadio
+Name:
+  C: a2d
+Summary:
+  C: APRS to DAPNET portal
+Icon:
+  cached:
+  - name: a2d_logo_a2d.png
+    width: 64
+    height: 64
+---
+Type: desktop-application
+ID: abe.desktop
+Package: abe
+Categories:
+- Game
+- AdventureGame
+Name:
+  C: Abe's Amazing Adventure
+Summary:
+  C: Side-scrolling game
+Icon:
+  cached:
+  - name: abe_abe.png
+    width: 64
+    height: 64
+---
+Type: desktop-application
+ID: abiword.desktop
+Package: abiword
+Categories:
+- Office
+- WordProcessor
+Name:
+  C: AbiWord
+Summary:
+  C: Compose, edit, and view documents
+Icon:
+  cached:
+  - name: abiword_abiword.png
+    width: 64
+    height: 64
+---
+Type: desktop-application
+ID: org.gtk.accerciser
+Package: accerciser
+ProjectLicense: BSD-3-Clause
+Categories:
+- Development
+- Accessibility
+Name:
+  C: Accerciser
+Summary:
+  C: Accessibility explorer for the GNOME desktop
+Icon:
+  cached:
+  - name: accerciser_accerciser.png
+    width: 64
+    height: 64
+---
+Type: desktop-application
+ID: acetoneiso.desktop
+Package: acetoneiso
+Categories:
+- AudioVideo
+- DiscBurning
+Name:
+  C: AcetoneISO
+Summary:
+  C: Toolbox for CDs/DVDs and images of it
+Icon:
+  cached:
+  - name: acetoneiso_Acetino2.png
+    width: 64
+    height: 64

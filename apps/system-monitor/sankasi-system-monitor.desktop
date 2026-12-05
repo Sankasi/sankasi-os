@@ -1,0 +1,12 @@
+[Desktop Entry]
+Name=System Monitor
+Comment=Processes, performance graphs and per-app energy
+Exec=/usr/bin/sankasi-system-monitor
+Icon=sankasi-system-monitor
+Terminal=false
+Type=Application
+Categories=System;Monitor;
+StartupWMClass=sankasi-system-monitor
+Keywords=processes;cpu;memory;disk;network;energy;task manager;
+StartupNotify=true
+X-Sankasi-Shortcuts=Ctrl+F=Search processes

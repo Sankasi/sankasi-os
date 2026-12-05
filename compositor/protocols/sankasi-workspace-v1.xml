@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<protocol name="sankasi_workspace_v1">
+  <copyright>
+    Copyright 2026 the Sankasi OS authors. Window audit item 7: the desktop's own surfaces (the dock) show the workspaces and switch
+    between them. The compositor's pane model owns the workspaces; this protocol only tells a trusted client how
+    many there are, which one is shown and how many windows each holds, and takes a request to show one or add one.
+    The same file is in compositor/protocols and engine/protocols (a test keeps them equal).
+  </copyright>
+
+  <interface name="sankasi_workspace_manager_v1" version="2">
+    <description summary="the workspace strip, for the desktop's own surfaces">
+      A global of the Sankasi compositor, offered only to the clients the shell broker connected (as layer shell
+      and the toplevel management protocol), since it tells how the user arranged their windows.
+    </description>
+    <request name="destroy" type="destructor"/>
+    <request name="switch">
+      <description summary="show a workspace">
+        Shows workspace `index` as a swipe or the keyboard would. An index past the strip is ignored.
+      </description>
+      <arg name="index" type="uint"/>
+    </request>
+    <request name="add">
+      <description summary="add a workspace and show it">
+        Appends an empty workspace to the strip and shows it.
+      </description>
+    </request>
+    <request name="move_window" since="2">
+      <description summary="put a window on a workspace">
+        Moves a window to workspace `index`. The window is named by the object id of its zwlr_foreign_toplevel_handle_v1
+        that this client holds (the id the client sees as `protocol_id`), so a client can only move a window it can see. An
+        id that is no window of this client's, an index past the strip, or a refusal of the pane model changes nothing.
+      </description>
+      <arg name="toplevel" type="uint" summary="object id of the window's foreign toplevel handle"/>
+      <arg name="index" type="uint" summary="the workspace to put it on"/>
+    </request>
+    <event name="state">
+      <description summary="the strip as it is now">
+        Sent when the manager is bound and whenever the count, the shown workspace or a workspace's windows
+        change. `windows` is an array of u32, one per workspace in strip order: how many windows it holds.
+      </description>
+      <arg name="active" type="uint" summary="the index of the shown workspace"/>
+      <arg name="windows" type="array"/>
+    </event>
+  </interface>
+</protocol>

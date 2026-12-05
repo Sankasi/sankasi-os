@@ -1,0 +1,5 @@
+[D-BUS Service]
+Name=org.sankasi.FilesHelper1
+Exec=/usr/bin/sankasi-files-helper
+User=root
+SystemdService=sankasi-files-helper.service

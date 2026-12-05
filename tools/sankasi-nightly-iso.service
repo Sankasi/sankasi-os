@@ -1,0 +1,25 @@
+[Unit]
+Description=Sankasi OS Nightly ISO Build (BL3797)
+Documentation=file:///srv/sankasi/tools/nightly-iso.sh
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+WorkingDirectory=/srv/sankasi
+ExecStart=/srv/sankasi/tools/nightly-iso.sh
+StandardOutput=journal
+StandardError=journal
+# mmdebstrap requires root; QEMU serial-marker test runs headless.
+# Timeout 4h: ISO build + QEMU boot test can take a while on first run.
+TimeoutStartSec=14400
+# Prevent concurrent builds from overlapping.
+LockPersonality=yes
+MemoryDenyWriteExecute=no
+ProtectSystem=full
+ReadWritePaths=/srv/sankasi/release/iso /tmp
+
+[Install]
+WantedBy=multi-user.target

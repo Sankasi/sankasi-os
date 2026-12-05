@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 800" width="1200" height="800">
+ <defs>
+ <style>
+ .bg { fill: #eceae8; }
+ .window { fill: #f6f4f2; }
+ .titlebar { fill: #fdfcfb; }
+ .sidebar { fill: #e0ddda; }
+ .surface { fill: #f6f4f2; }
+ .border { stroke: #d6d2ce; stroke-width: 1; fill: none; }
+ .divider { stroke: #d6d2ce; stroke-width: 1; }
+ .text-primary { fill: #211e1d; font-family: Inter, sans-serif; }
+ .text-secondary { fill: #5a5552; font-family: Inter, sans-serif; }
+ .text-muted { fill: #7a7471; font-family: Inter, sans-serif; }
+ .accent { fill: #c4381f; }
+ .accent-fg { fill: #ffffff; font-family: Inter, sans-serif; }
+ .icon-stroke { stroke: #7a7471; stroke-width: 2; fill: none; }
+ </style>
+ </defs>
+ <rect class="bg" width="1200" height="800"/>
+ <rect class="window" x="40" y="40" width="1120" height="720" rx="14"/>
+ <rect class="border" x="40" y="40" width="1120" height="720" rx="14"/>
+ <rect class="titlebar" x="40" y="40" width="1120" height="28" rx="14"/>
+ <rect class="titlebar" x="40" y="60" width="1120" height="8"/>
+ <!-- Sidebar -->
+ <rect class="sidebar" x="40" y="68" width="200" height="692"/>
+ <line class="border" x1="240" y1="68" x2="240" y2="760"/>
+ <text class="text-muted" x="56" y="92" font-size="11" font-weight="600">STORE</text>
+ <text class="text-primary" x="64" y="120" font-size="13">Explore</text>
+ <text class="text-secondary" x="64" y="148" font-size="13">Installed</text>
+ <text class="text-secondary" x="64" y="176" font-size="13">Updates</text>
+ <!-- Search bar with query that returned no results -->
+ <rect class="surface" x="260" y="80" width="880" height="36" rx="10"/>
+ <rect class="border" x="260" y="80" width="880" height="36" rx="10"/>
+ <text class="text-primary" x="276" y="103" font-size="13">quantum physics simulator</text>
+ <text class="text-muted" x="1120" y="103" font-size="13" text-anchor="end">✕</text>
+ <!-- No results empty state centred -->
+ <g transform="translate(700, 320)">
+ <circle class="icon-stroke" cx="-8" cy="-8" r="24"/>
+ <line class="icon-stroke" x1="10" y1="10" x2="30" y2="30" stroke-linecap="round"/>
+ </g>
+ <text class="text-primary" x="700" y="385" font-size="18" font-weight="500" text-anchor="middle">No apps found</text>
+ <text class="text-secondary" x="700" y="410" font-size="13" text-anchor="middle">No apps match "quantum physics simulator". Try a different search term.</text>
+ <rect class="accent" x="620" y="430" width="160" height="36" rx="10"/>
+ <text class="accent-fg" x="700" y="453" font-size="13" font-weight="500" text-anchor="middle">Clear Search</text>
+</svg>

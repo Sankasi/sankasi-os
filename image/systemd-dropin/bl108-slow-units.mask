@@ -1,0 +1,6 @@
+# BL108: only measured, optional work belongs here. QEMU blame found this
+# unit taking 962 ms before sysinit.target. Native ELF and interpreted scripts
+# do not need binfmt_misc's direct execution of .pyc/foreign binaries.
+# Do not mask D-Bus storage/colour services, accessibility, networking or
+# maintenance: masking a service also prevents its on-demand activation.
+systemd-binfmt.service

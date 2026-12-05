@@ -1,0 +1,21 @@
+[package]
+name = "sankasi-crash-dialog-window"
+version = "0.1.0"
+edition = "2021"
+description = "The crash dialog window (BL3295) with the opt-in checkbox (BL3297) and the report preview panel (BL3296): docs/design/crash-dialog.md"
+license = "Apache-2.0"
+
+[[bin]]
+name = "sankasi-crash-dialog"
+path = "src/main.rs"
+
+[dependencies]
+sankasi-toolkit = { path = "../../crates/sankasi-toolkit" }
+sankasi-ui = { path = "../../crates/sankasi-ui" }
+sankasi-appui = { path = "../../crates/sankasi-appui" }
+sankasi-a11y = { path = "../../crates/sankasi-a11y" }
+sankasi-crash-report = { path = "../../crates/sankasi-crash-report" }
+sankasi-crash-dialog = { path = "../../crates/sankasi-crash-dialog" }
+
+[dev-dependencies]
+tempfile = "3"

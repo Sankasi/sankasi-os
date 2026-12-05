@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "sankasi-terminal-profile.schema.json",
+  "title": "Sankasi Terminal profile",
+  "type": "object",
+  "required": ["name"],
+  "additionalProperties": false,
+  "properties": {
+    "name": { "type": "string", "minLength": 1, "maxLength": 64 },
+    "font_family": { "type": "string", "maxLength": 128 },
+    "font_size": { "type": "number", "minimum": 8, "maximum": 32 },
+    "color_palette": { "type": "string", "maxLength": 64 },
+    "shell": { "type": "string", "maxLength": 256 },
+    "cursor_style": { "type": "string", "enum": ["block", "bar", "underline"] },
+    "custom_palette": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "ansi": {
+          "type": "array",
+          "minItems": 16,
+          "maxItems": 16,
+          "items": { "$ref": "#/$defs/rgb" }
+        },
+        "foreground": { "$ref": "#/$defs/rgb" },
+        "background": { "$ref": "#/$defs/rgb" },
+        "cursor": { "$ref": "#/$defs/rgb" }
+      }
+    }
+  },
+  "$defs": {
+    "rgb": {
+      "type": "array",
+      "minItems": 3,
+      "maxItems": 3,
+      "items": { "type": "integer", "minimum": 0, "maximum": 255 }
+    }
+  }
+}

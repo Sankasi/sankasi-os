@@ -1,0 +1,69 @@
+#!/bin/sh
+# initramfs init-top script (runs before Plymouth starts, in init-premount): turns the accessibility kernel parameters and the display's
+# HDR flag into the marker files the Sankasi Plymouth theme looks for in its own directory (the script plugin cannot read the command
+# line or sysfs):
+#   sankasi.reduced_motion=1          ->  flag-reduced.png   (no fades, static dot instead of the spinner, 150 ms hand-off)
+#   sankasi.high_contrast=1 or an EDID that reports HDR (CTA-861 HDR static metadata block)
+#                                     ->  flag-contrast.png  (2 px white 30 % glass border, 12 % fill, full-strength text, lighter spinner)
+#   sankasi.splash_freeze=a|b|x       ->  flag-freeze-a|b|x.png (test hook: the theme stands still at dwell 1.0 s, 1.6 s, or 1.0 s with
+#                                         the hand-off half way through, so a headless render is a fixed frame)
+# The initramfs is a tmpfs, so nothing persists. A marker is a copy of a small theme image: the theme only tests that it loads.
+# For tests the inputs can be moved: SANKASI_THEME_DIR, SANKASI_CMDLINE (a file) and SANKASI_DRM_DIR (a sysfs-like tree).
+PREREQ=""
+prereqs() { echo "$PREREQ"; }
+case "$1" in
+    prereqs) prereqs; exit 0 ;;
+esac
+T="${SANKASI_THEME_DIR:-/usr/share/plymouth/themes/sankasi}"
+CMDLINE="${SANKASI_CMDLINE:-/proc/cmdline}"
+DRM="${SANKASI_DRM_DIR:-/sys/class/drm}"
+[ -f "$T/dot-100.png" ] || exit 0
+
+# Whether an EDID file holds the HDR static metadata data block: a CTA-861 extension (tag 0x02) whose data block collection has a
+# block of tag 7 (use extended tag) with extended tag 6. Pure sh: the bytes are read with od.
+edid_reports_hdr() {
+    hex=$(od -An -v -tx1 "$1" 2>/dev/null | tr -d '\n')
+    [ -n "$hex" ] || return 1
+    byte() { echo "$hex" | cut -d' ' -f$(($1 + 2)); }          # the output starts with a space, so field n+2 is byte n
+    n=$((0x$(byte 126)))
+    i=1
+    while [ "$i" -le "$n" ]; do
+        base=$((i * 128))
+        if [ "$((0x$(byte $base)))" -eq 2 ]; then              # a CTA-861 extension
+            end=$((base + 0x$(byte $((base + 2)))))              # where the detailed timings start: the data blocks end here
+            p=$((base + 4))
+            while [ "$p" -lt "$end" ]; do
+                hb=$((0x$(byte $p)))
+                tag=$((hb >> 5))
+                len=$((hb & 31))
+                if [ "$tag" -eq 7 ] && [ "$len" -ge 2 ] && [ "$((0x$(byte $((p + 1)))))" -eq 6 ]; then
+                    return 0
+                fi
+                p=$((p + len + 1))
+            done
+        fi
+        i=$((i + 1))
+    done
+    return 1
+}
+
+for w in $(cat "$CMDLINE" 2>/dev/null); do
+    case "$w" in
+        sankasi.reduced_motion=1) cp "$T/dot-100.png" "$T/flag-reduced.png" ;;
+        sankasi.high_contrast=1) cp "$T/dot-100.png" "$T/flag-contrast.png" ;;
+        sankasi.splash_freeze=a) cp "$T/dot-100.png" "$T/flag-freeze-a.png" ;;
+        sankasi.splash_freeze=b) cp "$T/dot-100.png" "$T/flag-freeze-b.png" ;;
+        sankasi.splash_freeze=x) cp "$T/dot-100.png" "$T/flag-freeze-x.png" ;;
+    esac
+done
+# an HDR display gets the high-contrast splash (splash-v2.md: "EDID HDR flag OR kernel param")
+if [ ! -f "$T/flag-contrast.png" ]; then
+    for e in "$DRM"/*/edid; do
+        [ -f "$e" ] || continue
+        if edid_reports_hdr "$e"; then
+            cp "$T/dot-100.png" "$T/flag-contrast.png"
+            break
+        fi
+    done
+fi
+exit 0

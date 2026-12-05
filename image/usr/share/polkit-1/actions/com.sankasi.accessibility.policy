@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+    "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<policyconfig>
+  <vendor>Sankasi OS</vendor>
+  <vendor_url>https://sankasi.com</vendor_url>
+
+  <!-- BL2109: authorize writing the sign-in screen's accessibility settings via sankasi-set-accessibility -->
+  <action id="com.sankasi.accessibility.set">
+    <description>Change the sign-in screen's motion and transparency settings</description>
+    <message>Authentication is required to change accessibility settings for the sign-in screen</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/bin/sankasi-set-accessibility</annotate>
+  </action>
+</policyconfig>

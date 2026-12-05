@@ -1,0 +1,532 @@
+//! BL1523: Settings > Display "Looks like" choices (docs/design/scaling-and-splash.md section 1, design spec).
+//!
+//! Each connected monitor shows five cards in a row: a miniature desktop whose windows are as large, in proportion, as they
+//! would be at that mode, and under it `Looks like W x H`. The middle one is the default (from the panel's PPI). Clicking a
+//! card applies it at once as a live preview with the 15 second Keep / Revert banner of the display preview, so a choice can
+//! never leave an unusable desktop. Only a click writes the scale (BL1525): drawing and focusing never do.
+//!
+//! The colours are the pane's own tokens; the thumbnail artwork (the miniature windows) is `design spec (pending)` and uses
+//! flat token fills.
+use super::*;
+use sankasi_ui::display_scale as ds;
+
+#[derive(Clone, Debug)]
+struct Block {
+    name: String,
+    native: (u32, u32),
+    mm: Option<(u32, u32)>,
+    scale: f64,
+}
+
+// design-pending (BL1806 interim): the layout values of the Looks like row. The folded row (one miniature, a stepper, Show all) is an
+// interim design that fixes the P0 regression of the five cards pushing Night Light out of the first view; design designs the final one.
+/// Padding inside the row's card, px.
+const ROW_PAD: i32 = 12;
+/// Gap between the five expanded cards, px.
+const CARD_GAP: i32 = 10;
+/// The folded row's miniature, px.
+const FOLDED_MINI: (i32, i32) = (96, 54);
+/// Gap between the folded miniature and its text column, px.
+const FOLDED_TEXT_GAP: i32 = 16;
+/// Stepper and Show all buttons: height, stepper width and the gaps between them, px.
+const STEP_BUTTON_H: i32 = 30;
+const STEP_BUTTON_W: i32 = 34;
+const STEP_GAP_NEXT: i32 = 8;
+const STEP_GAP_PREV: i32 = 6;
+/// Horizontal padding inside a text button, px.
+const BUTTON_TEXT_PAD: i32 = 24;
+/// The window of a miniature is drawn at this logical size, so a larger desktop shows a smaller window.
+const MINI_WINDOW: (f32, f32) = (640.0, 400.0);
+
+/// What one card drew (BL1748): its label, the tag under it and the secondary text under the selected one, and the width in
+/// device-independent pixels of its miniature's first window (proportional to the mode's logical width).
+#[derive(Clone, Debug, PartialEq)]
+pub struct DrawnCard {
+    pub name: String,
+    pub index: usize,
+    pub width: u32,
+    pub height: u32,
+    pub label: String,
+    pub tag: Option<&'static str>,
+    pub secondary: Option<String>,
+    pub selected: bool,
+    pub miniature_window_w: i32,
+    pub miniature_w: i32,
+}
+
+thread_local! {
+    /// Monitors whose five choices are shown; the others show the selected one with a stepper (BL1806).
+    static EXPANDED: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// The right edge of each monitor's row as drawn (its control column), for layout checks.
+    static EDGES: std::cell::RefCell<Vec<(String, i32)>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// The title (group header) each monitor's row drew: the words "Looks like" are said here once, not on every card.
+    static TITLES: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+    static DRAWN: std::cell::RefCell<Vec<DrawnCard>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// A monitor whose scale is none of its five modes (an older config, a script): the line saying what it is.
+    static CUSTOM: std::cell::RefCell<Vec<(String, String)>> = const { std::cell::RefCell::new(Vec::new()) };
+    static BLOCKS: std::cell::RefCell<Vec<Block>> = const { std::cell::RefCell::new(Vec::new()) };
+    static CARD_RECTS: std::cell::RefCell<Vec<(i32, i32, u32, u32)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// The cards of monitor `name` as drawn this frame, in order.
+pub fn drawn_cards(name: &str) -> Vec<DrawnCard> {
+    DRAWN.with(|d| d.borrow().iter().filter(|c| c.name == name).cloned().collect())
+}
+
+/// Show (or fold back to one) the five choices of monitor `name`.
+pub fn expand(name: &str, on: bool) {
+    EXPANDED.with(|e| {
+        let mut e = e.borrow_mut();
+        e.retain(|n| n != name);
+        if on {
+            e.push(name.to_string());
+        }
+    });
+}
+
+pub fn is_expanded(name: &str) -> bool {
+    EXPANDED.with(|e| e.borrow().iter().any(|n| n == name))
+}
+
+/// The action of the Show all / Show fewer button.
+pub fn toggle(name: &str) -> Result<String, String> {
+    if !BLOCKS.with(|b| b.borrow().iter().any(|b| b.name == name)) {
+        return Err("The selected display disconnected".into());
+    }
+    expand(name, !is_expanded(name));
+    Ok(format!("looks like {name} {}", if is_expanded(name) { "expanded" } else { "folded" }))
+}
+
+/// The right edge of monitor `name`'s row (its last card, or its Show all button), as drawn.
+pub fn row_right_edge(name: &str) -> Option<i32> {
+    EDGES.with(|e| e.borrow().iter().find(|(n, _)| n == name).map(|(_, x)| *x))
+}
+
+/// How many times `needle` occurs in the texts the Looks like rows drew (titles, labels, tags, secondary text).
+pub fn occurrences(needle: &str) -> usize {
+    let titles = TITLES.with(|t| t.borrow().iter().filter(|x| x.contains(needle)).count());
+    let cards = DRAWN.with(|d| {
+        d.borrow()
+            .iter()
+            .map(|c| [Some(c.label.as_str()), c.tag, c.secondary.as_deref()].iter().flatten().filter(|t| t.contains(needle)).count())
+            .sum::<usize>()
+    });
+    titles + cards
+}
+
+pub(super) fn begin_frame() {
+    TITLES.with(|d| d.borrow_mut().clear());
+    EDGES.with(|d| d.borrow_mut().clear());
+    DRAWN.with(|d| d.borrow_mut().clear());
+    CUSTOM.with(|b| b.borrow_mut().clear());
+    BLOCKS.with(|b| b.borrow_mut().clear());
+    CARD_RECTS.with(|b| b.borrow_mut().clear());
+}
+
+/// The rectangles of the Looks like cards as last drawn (tests, layout checks).
+pub fn card_rects() -> Vec<(i32, i32, u32, u32)> {
+    CARD_RECTS.with(|r| r.borrow().clone())
+}
+
+/// The line a monitor drew for a scale that is none of its five modes (`Custom 1536 x 864 @ 1.25x`), if it drew one.
+pub fn custom_label(name: &str) -> Option<String> {
+    CUSTOM.with(|c| c.borrow().iter().find(|(n, _)| n == name).map(|(_, t)| t.clone()))
+}
+
+/// The monitors that drew a Looks like row this frame.
+pub fn drawn_outputs() -> Vec<String> {
+    BLOCKS.with(|b| b.borrow().iter().map(|b| b.name.clone()).collect())
+}
+
+/// The mode of `modes` the display's current `scale` is (within 0.01), if any.
+pub fn current_index(modes: &[ds::LooksLike; 5], scale: f64) -> Option<usize> {
+    modes.iter().position(|m| (m.scale - scale).abs() < 0.01)
+}
+
+/// Pick `width` x `height` for monitor `name`: it must be one of the five modes the monitor drew this frame. Applied as a
+/// live preview with Keep / Revert through the display change path.
+pub fn choose(name: &str, width: u32, height: u32) -> Result<String, String> {
+    let block = BLOCKS
+        .with(|b| b.borrow().iter().find(|b| b.name == name).cloned())
+        .ok_or("The selected display disconnected")?;
+    let mode = ds::modes(block.native, block.mm)
+        .into_iter()
+        .find(|m| m.width == width && m.height == height)
+        .ok_or("Unknown display mode")?;
+    if (mode.scale - block.scale).abs() < 0.01 {
+        return Ok(format!("looks like {name} {}x{} (already in use)", mode.width, mode.height));
+    }
+    crate::display_change::output(name, crate::display_layout::ModeEdit::LooksLike(mode.width, mode.height, mode.scale))
+        .map(|_| format!("looks like {name} {}x{}", mode.width, mode.height))
+}
+
+/// BL2094: the desktop at `mode`, drawn with the live tokens at `out_w` x `out_h` pixels: the wallpaper (the theme's desktop
+/// colour washed toward the accent, as the live desktop shows it), the 24 logical px bar and two windows of fixed logical size
+/// (a 640 x 400 one and a smaller one), so a larger desktop shows smaller windows. The artwork of the windows is design-pending.
+pub(crate) fn desktop_scene(theme: &Theme, mode: &ds::LooksLike, out_w: u32, out_h: u32) -> Renderer {
+    let mut r = Renderer::new(out_w, out_h);
+    let k = out_w as f32 / mode.width as f32;
+    let bg = theme.token("bg").unwrap_or(theme.bg);
+    let panel = theme.token("panel").unwrap_or(theme.bg);
+    let raised = sankasi_toolkit::controls::raised(theme);
+    let line = theme.token("border").unwrap_or(theme.line);
+    sankasi_toolkit::anim::fill_vertical_gradient(&mut r, 0, 0, out_w, out_h, sankasi_toolkit::anim::mix(bg, theme.accent, 0.45), sankasi_toolkit::anim::mix(bg, theme.accent, 0.10));
+    let bar = ((24.0 * k).round() as i32).max(2);
+    sankasi_toolkit::anim::blend_rect(&mut r, 0, 0, out_w, bar as u32, raised, 0.70);
+    for (lx, ly, lw, lh) in [(48.0f32, 56.0f32, 640.0f32, 400.0f32), (320.0, 200.0, 480.0, 320.0)] {
+        let (wx, wy) = ((lx * k).round() as i32, (ly * k).round() as i32);
+        let ww = (((lw * k).round() as i32).max(2)).min(out_w as i32 - wx).max(0);
+        let wh = (((lh * k).round() as i32).max(2)).min(out_h as i32 - wy).max(0);
+        if ww > 0 && wh > 0 {
+            r.fill_rounded_rect(wx, wy, ww as u32, wh as u32, (6.0 * k).round().max(1.0) as u32, panel);
+            r.fill_rect(wx, wy, ww as u32, ((24.0 * k).round() as i32).clamp(1, wh) as u32, raised);
+            r.fill_rect(wx, wy, ww as u32, 1.max((k).round() as u32), line);
+        }
+    }
+    r
+}
+
+/// BL2094: `scene` averaged down by the integer factor `ss` (a box filter): a live downscaled render, not stored art.
+pub(crate) fn downscale(scene: &Renderer, ss: u32) -> Vec<[u8; 3]> {
+    let (sw, sh) = scene.size_px();
+    let (w, h) = (sw / ss, sh / ss);
+    let mut out = Vec::with_capacity((w * h) as usize);
+    for y in 0..h {
+        for x in 0..w {
+            let mut acc = [0u32; 3];
+            for dy in 0..ss {
+                for dx in 0..ss {
+                    let c = sankasi_toolkit::render::u32_to_rgb(scene.pixels()[((y * ss + dy) * sw + x * ss + dx) as usize]);
+                    for i in 0..3 {
+                        acc[i] += c[i] as u32;
+                    }
+                }
+            }
+            let n = ss * ss;
+            out.push([(acc[0] / n) as u8, (acc[1] / n) as u8, (acc[2] / n) as u8]);
+        }
+    }
+    out
+}
+
+/// The miniature's pixels for a `w` x `h` inner area: the desktop scene rendered at `ss` times that size and averaged down.
+pub(crate) fn miniature_pixels(theme: &Theme, mode: &ds::LooksLike, w: u32, h: u32, ss: u32) -> Vec<[u8; 3]> {
+    downscale(&desktop_scene(theme, mode, w * ss, h * ss), ss)
+}
+
+/// A card's miniature desktop: the live desktop at that mode rendered and downscaled into the card (BL2094), inside a
+/// hairline frame. Returns the width of its first window in the miniature's pixels.
+fn thumbnail(buf: &mut Renderer, theme: &Theme, x: i32, y: i32, w: i32, h: i32, mode: &ds::LooksLike) -> i32 {
+    let line = theme.token("border").unwrap_or(theme.line);
+    buf.fill_rounded_rect(x, y, w as u32, h as u32, 6, line);
+    let (iw, ih) = (w - 2, h - 2);
+    let pixels = miniature_pixels(theme, mode, iw as u32, ih as u32, 3);
+    let r = 5;
+    for py in 0..ih {
+        for px in 0..iw {
+            // the frame's rounded corners stay clear
+            let (cx, cy) = (px.min(iw - 1 - px), py.min(ih - 1 - py));
+            if cx < r && cy < r && (r - cx - 1).pow(2) + (r - cy - 1).pow(2) > r * r {
+                continue;
+            }
+            buf.fill_rect(x + 1 + px, y + 1 + py, 1, 1, pixels[(py * iw + px) as usize]);
+        }
+    }
+    let k = iw as f32 / mode.width as f32;
+    let wx = (48.0 * k).round() as i32;
+    (((640.0 * k).round() as i32).max(2)).min(iw - wx).max(0)
+}
+
+/// BL1901: a folded row's stepper button `name`/`(w, h)` is the previous or next scale: its accessible name, `None` for anything
+/// else (the miniature, a card of the expanded row).
+pub fn step_name(name: &str, w: u32, h: u32) -> Option<&'static str> {
+    if is_expanded(name) {
+        return None;
+    }
+    BLOCKS.with(|b| {
+        let b = b.borrow();
+        let blk = b.iter().find(|b| b.name == name)?;
+        let modes = ds::modes(blk.native, blk.mm);
+        let i = current_index(&modes, blk.scale)?;
+        let at = |j: usize| modes.get(j).is_some_and(|m| (m.width, m.height) == (w, h));
+        if i > 0 && at(i - 1) {
+            Some("Previous scale")
+        } else if at(i + 1) {
+            Some("Next scale")
+        } else {
+            None
+        }
+    })
+}
+
+/// BL1901: the accessible name of the Show all / Show fewer button: it says what it reveals.
+pub fn toggle_name(name: &str) -> &'static str {
+    if is_expanded(name) { "Show fewer scales" } else { "Show all scales" }
+}
+
+/// The stepper's chevron button: a small rounded button with a left or right chevron (design-pending artwork: the strokes of the
+/// pane's existing chevron, turned); returns its width.
+fn chevron_button(buf: &mut Renderer, theme: &Theme, x: i32, y: i32, w: i32, h: i32, right: bool, enabled: bool) -> i32 {
+    sankasi_toolkit::controls::draw_button_body(buf, theme, x, y, w, h);
+    let c = if enabled { theme.fg } else { theme.token("muted").unwrap_or(theme.mut_) };
+    let (cx, cy) = (x + w / 2, y + h / 2);
+    let kf = buf.scale_f();
+    let (ox0, oy0) = (buf.px(cx - 6), buf.px(cy - 6));
+    let n = (12.0 * kf).round() as i32;
+    let (bw, bh) = buf.size_px();
+    let s = if right { 1.0f32 } else { -1.0 };
+    let pixels = buf.pixels_mut();
+    for py in 0..n {
+        for px in 0..n {
+            let fx = (px as f32 + 0.5) / kf - 6.0;
+            let fy = (py as f32 + 0.5) / kf - 6.0;
+            // two strokes meeting at the point: (-2, -4) to (2, 0) to (-2, 4), mirrored for the left chevron
+            let d = super::point_line_dist(fx * s, fy, -2.0, -4.0, 2.0, 0.0).min(super::point_line_dist(fx * s, fy, 2.0, 0.0, -2.0, 4.0));
+            let alpha = ((1.5 - d) * kf).clamp(0.0, 1.0);
+            let (ax, ay) = (ox0 + px, oy0 + py);
+            if alpha <= 0.0 || ax < 0 || ay < 0 || ax >= bw as i32 || ay >= bh as i32 {
+                continue;
+            }
+            let i = (ay as u32 * bw + ax as u32) as usize;
+            let dst = sankasi_toolkit::render::u32_to_rgb(pixels[i]);
+            let mix = |a: u8, b: u8| (a as f32 * alpha + b as f32 * (1.0 - alpha)).round() as u8;
+            pixels[i] = sankasi_toolkit::render::rgb_to_u32([mix(c[0], dst[0]), mix(c[1], dst[1]), mix(c[2], dst[2])]);
+        }
+    }
+    w
+}
+
+/// The stepper and Show all buttons: a small rounded button with `text` centred; returns its width.
+fn small_button(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y: i32, h: i32, text: &str, min_w: i32, enabled: bool) -> i32 {
+    let w = (font.measure(text).ceil() as i32 + BUTTON_TEXT_PAD).max(min_w);
+    sankasi_toolkit::controls::draw_button_body(buf, theme, x, y, w, h);
+    let c = if enabled { theme.fg } else { theme.token("muted").unwrap_or(theme.mut_) };
+    draw_text(buf, font, x + (w - font.measure(text).ceil() as i32) / 2, y + (h - font.line_height().ceil() as i32) / 2, text, c);
+    w
+}
+
+/// One monitor's Looks like choice in its own card; returns the card's height. Folded (the default) it is one compact row: the
+/// selected mode's miniature, its size and scale, a stepper to the neighbouring modes and Show all. Shown, it is the five cards of
+/// docs/design/scaling-and-splash.md section 1, the words "Looks like" said once in the header (BL1806, BL1808). `heading` names the
+/// monitor when there are several. `native` is the mode the panel runs at, `mm` its physical size when known, `scale` the
+/// compositor's current one.
+pub(super) fn block(
+    buf: &mut Renderer,
+    theme: &Theme,
+    font: &mut FontCache,
+    x: i32,
+    y: i32,
+    w: u32,
+    name: &str,
+    heading: Option<&str>,
+    native: (u32, u32),
+    mm: Option<(u32, u32)>,
+    scale: f64,
+) -> i32 {
+    let modes = ds::modes(native, mm);
+    let selected = current_index(&modes, scale);
+    // no monitor known (name empty): the cards of a default panel are drawn, inert (no hits), like the old disabled field
+    if !name.is_empty() {
+        BLOCKS.with(|b| b.borrow_mut().push(Block { name: name.to_string(), native, mm, scale }));
+    }
+    let live = !name.is_empty();
+    let muted = theme.token("text_secondary").unwrap_or(theme.mut_);
+    let line_h = font.line_height().ceil() as i32;
+    let pad = ROW_PAD;
+    let title = heading.map(str::to_string).unwrap_or_else(|| "Looks like".to_string());
+    TITLES.with(|t| t.borrow_mut().push(title.clone()));
+    let expanded = live && is_expanded(name);
+    let h;
+    let right_edge;
+    if !expanded {
+        // ---- folded: one compact row ----
+        let (mw, mh) = FOLDED_MINI;
+        h = pad + mh + pad;
+        draw_card(buf, theme, x, y, w, h as u32);
+        let (mx, my) = (x + pad, y + pad);
+        let shown = selected.map(|i| modes[i]);
+        if shown.is_some() {
+            buf.fill_rounded_rect(mx - 3, my - 3, (mw + 6) as u32, (mh + 6) as u32, 8, theme.accent);
+        }
+        let mode_for_mini = shown.unwrap_or(modes[2]);
+        let miniature_window_w = thumbnail(buf, theme, mx, my, mw, mh, &mode_for_mini);
+        // the text column: the group's name, the size in use, the scale in secondary text
+        let tx = mx + mw + FOLDED_TEXT_GAP;
+        draw_text(buf, font, tx, my + 2, &title, muted);
+        let (value, secondary) = match shown {
+            Some(m) => (format!("{} \u{d7} {}", m.width, m.height), if m.default { format!("Default \u{b7} {}", m.detail()) } else { m.detail() }),
+            None => {
+                let (lw, lh) = ((native.0 as f64 / scale).round() as u32, (native.1 as f64 / scale).round() as u32);
+                let t = format!("Custom {lw} \u{d7} {lh} @ {}\u{d7}", format!("{scale:.2}").trim_end_matches('0').trim_end_matches('.'));
+                if live {
+                    CUSTOM.with(|c| c.borrow_mut().push((name.to_string(), t.clone())));
+                }
+                (format!("{lw} \u{d7} {lh}"), t)
+            }
+        };
+        draw_text(buf, font, tx, my + 2 + line_h + 2, &value, theme.fg);
+        draw_text(buf, font, tx, my + 2 + 2 * (line_h + 2), &secondary, muted);
+        // the stepper (previous, next) and Show all, right-aligned in the control column
+        let bh = STEP_BUTTON_H;
+        let by = y + (h - bh) / 2;
+        let all_w = font.measure("All scales").ceil() as i32 + BUTTON_TEXT_PAD;
+        let mut bx = x + w as i32 - pad - all_w;
+        let sw = STEP_BUTTON_W;
+        let toggle_x = bx;
+        small_button(buf, theme, font, bx, by, bh, "All scales", all_w, true); // BL1901: says what it reveals
+        bx -= STEP_GAP_NEXT + sw;
+        let next_x = bx;
+        bx -= STEP_GAP_PREV + sw;
+        let prev_x = bx;
+        let (prev, next) = match selected {
+            Some(i) => ((i > 0).then(|| modes[i - 1]), (i + 1 < 5).then(|| modes[i + 1])),
+            None => (None, None),
+        };
+        chevron_button(buf, theme, next_x, by, sw, bh, true, next.is_some());
+        chevron_button(buf, theme, prev_x, by, sw, bh, false, prev.is_some());
+        if live {
+            hits::add(toggle_x, by, all_w as u32, bh as u32, Act::LooksLikeToggle(name.to_string()));
+            if let Some(m) = next {
+                hits::add(next_x, by, sw as u32, bh as u32, Act::LooksLike(name.to_string(), m.width, m.height));
+            }
+            if let Some(m) = prev {
+                hits::add(prev_x, by, sw as u32, bh as u32, Act::LooksLike(name.to_string(), m.width, m.height));
+            }
+            if let Some(m) = shown {
+                hits::add(mx, my, mw as u32, mh as u32, Act::LooksLike(name.to_string(), m.width, m.height));
+            }
+            DRAWN.with(|d| {
+                if let Some(m) = shown {
+                    d.borrow_mut().push(DrawnCard {
+                        name: name.to_string(),
+                        index: selected.unwrap_or(0),
+                        width: m.width,
+                        height: m.height,
+                        label: format!("{} \u{d7} {}", m.width, m.height),
+                        tag: m.default.then_some("Default"),
+                        secondary: Some(m.detail()),
+                        selected: true,
+                        miniature_window_w,
+                        miniature_w: mw - 2,
+                    });
+                }
+            });
+        }
+        CARD_RECTS.with(|r| r.borrow_mut().push((mx, my, mw as u32, mh as u32)));
+        right_edge = x + w as i32 - pad;
+    } else {
+        // ---- the five cards ----
+        let gap = CARD_GAP;
+        let cw = ((w as i32 - 2 * pad - 4 * gap) / 5).max(40);
+        let th = cw * 9 / 16;
+        let head_h = line_h + 12;
+        let card_h = th + 8 + line_h + 4 + line_h;
+        h = pad + head_h + card_h + pad;
+        draw_card(buf, theme, x, y, w, h as u32);
+        // the header says "Looks like" once; Show fewer folds the row back
+        draw_text(buf, font, x + pad, y + pad + 6, &title, theme.fg);
+        let fewer_w = font.measure("Fewer scales").ceil() as i32 + BUTTON_TEXT_PAD;
+        let fx = x + w as i32 - pad - fewer_w;
+        small_button(buf, theme, font, fx, y + pad, 28, "Fewer scales", fewer_w, true);
+        hits::add(fx, y + pad, fewer_w as u32, 28, Act::LooksLikeToggle(name.to_string()));
+        let cy = y + pad + head_h;
+        for (i, m) in modes.iter().enumerate() {
+            let cx = x + pad + i as i32 * (cw + gap);
+            let is_sel = selected == Some(i);
+            let hover = hits::interaction(cx, cy, cw as u32, card_h as u32).hovered;
+            if is_sel {
+                buf.fill_rounded_rect(cx - 3, cy - 3, (cw + 6) as u32, (th + 6) as u32, 8, theme.accent);
+            } else if hover {
+                buf.fill_rounded_rect(cx - 2, cy - 2, (cw + 4) as u32, (th + 4) as u32, 8, theme.token("hover").unwrap_or(theme.line));
+            }
+            let miniature_window_w = thumbnail(buf, theme, cx, cy, cw, th, m);
+            // `W x H` under the card: the header already says Looks like
+            let label = format!("{} \u{d7} {}", m.width, m.height);
+            let ly = cy + th + 8;
+            draw_text(buf, font, cx, ly, &label, theme.fg);
+            // under the label: the Default tag, and for the selected card its size and scale in secondary text; the
+            // unselected cards carry no helper text
+            let ty = ly + line_h + 4;
+            let secondary = is_sel.then(|| m.detail());
+            DRAWN.with(|d| d.borrow_mut().push(DrawnCard {
+                name: name.to_string(),
+                index: i,
+                width: m.width,
+                height: m.height,
+                label: label.clone(),
+                tag: m.default.then_some("Default"),
+                secondary: secondary.clone(),
+                selected: is_sel,
+                miniature_window_w,
+                miniature_w: cw - 2,
+            }));
+            if is_sel {
+                let text = if m.default { format!("Default \u{b7} {}", m.detail()) } else { m.detail() };
+                draw_text(buf, font, cx, ty, &text, if m.default { theme.text_link() } else { muted });
+            } else if m.default {
+                draw_text(buf, font, cx, ty, "Default", muted);
+            }
+            hits::add(cx, cy, cw as u32, card_h as u32, Act::LooksLike(name.to_string(), m.width, m.height));
+            CARD_RECTS.with(|r| r.borrow_mut().push((cx, cy, cw as u32, card_h as u32)));
+        }
+        // a scale that is none of the five (a custom one from an older config) stays visible instead of selecting a preset
+        if selected.is_none() && scale.is_finite() && scale > 0.0 {
+            let (lw, lh) = ((native.0 as f64 / scale).round() as u32, (native.1 as f64 / scale).round() as u32);
+            let t = format!("Custom {lw} \u{d7} {lh} @ {}\u{d7}", format!("{scale:.2}").trim_end_matches('0').trim_end_matches('.'));
+            draw_text(buf, font, x + w as i32 / 2, y + pad + 6, &t, muted);
+            CUSTOM.with(|c| c.borrow_mut().push((name.to_string(), t)));
+        }
+        right_edge = x + pad + 4 * (cw + gap) + cw;
+    }
+    if live {
+        EDGES.with(|e| e.borrow_mut().push((name.to_string(), right_edge)));
+    }
+    h
+}
+
+/// Test support: which card of `name` is painted selected (the accent ring around its thumbnail), as `(width, height)`.
+#[cfg(test)]
+pub(crate) fn painted_selection(frame: &Renderer, theme: &Theme, name: &str) -> Vec<(u32, u32)> {
+    let stride = frame.size_px().0;
+    hits::all()
+        .into_iter()
+        .filter_map(|h| match h.act {
+            Act::LooksLike(n, w, hh) if n == name => {
+                // the ring is the accent filling 3 px around the thumbnail: probe just inside its left edge
+                let (px, py) = (frame.px(h.x - 2), frame.px(h.y + 6));
+                let pixel = frame.pixels()[(py as u32 * stride + px as u32) as usize];
+                (sankasi_toolkit::render::u32_to_rgb(pixel) == theme.accent).then_some((w, hh))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// Test support: assert monitor `name` paints scale `want` (percent): the card of the mode with that scale is selected, or
+/// for a scale that is none of the five modes no card is and the custom line says it.
+#[cfg(test)]
+pub(crate) fn assert_paints_scale(frame: &Renderer, theme: &Theme, name: &str, percent: u32) {
+    let want = percent as f64 / 100.0;
+    let picked = painted_selection(frame, theme, name);
+    let cards: Vec<_> = hits::all().into_iter().filter_map(|h| match h.act { Act::LooksLike(n, w, hh) if n == name => Some((w, hh)), _ => None }).collect();
+    if is_expanded(name) {
+        assert_eq!(cards.len(), 5, "{name}: five Looks like cards");
+    } else {
+        assert!(cards.len() <= 3, "{name}: folded: the one in use and its neighbours ({cards:?})");
+    }
+    let block = BLOCKS.with(|b| b.borrow().iter().find(|b| b.name == name).cloned()).expect("monitor drew a row");
+    let modes = ds::modes(block.native, block.mm);
+    match current_index(&modes, want) {
+        Some(i) => assert_eq!(picked, vec![(modes[i].width, modes[i].height)], "{name} must show live {percent}% as its selected card"),
+        None => {
+            assert!(picked.is_empty(), "{name}: a custom {percent}% must not select a preset ({picked:?})");
+            let t = custom_label(name).unwrap_or_else(|| panic!("{name}: a custom {percent}% must stay visible"));
+            let s = format!("{:.2}", want);
+            assert!(t.contains(s.trim_end_matches('0').trim_end_matches('.')), "{t} names {percent}%");
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "bl2094_tests.rs"]
+mod bl2094_tests;

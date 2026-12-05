@@ -1,0 +1,13 @@
+# BL2289: TEST-ONLY PAM service, the sankasi-test password check with pam_faillock in front: three failed attempts lock the user
+# out for 15 minutes, and then even the right password is refused until the record expires or is reset. The tally lives in
+# @DIR@/faillock, a private directory, never in /var/run/faillock. Never installed in the image or in any package; selected with
+# SANKASI_PAM_SERVICE=sankasi-test-faillock (see sankasi-test for how a test installs it).
+auth    required                    pam_faillock.so preauth dir=@DIR@/faillock deny=3 unlock_time=900
+auth    [success=2 default=ignore]  pam_exec.so quiet expose_authtok @DIR@/check-password.sh @DIR@/users.db
+auth    [default=die]               pam_faillock.so authfail dir=@DIR@/faillock deny=3 unlock_time=900
+auth    requisite                   pam_deny.so
+auth    sufficient                  pam_faillock.so authsucc dir=@DIR@/faillock deny=3 unlock_time=900
+auth    required                    pam_permit.so
+account required                    pam_permit.so
+session required                    pam_permit.so
+password required                   pam_deny.so

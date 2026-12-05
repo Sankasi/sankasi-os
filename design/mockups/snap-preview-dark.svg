@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1920 1080" width="1920" height="1080">
+  <defs>
+    <style>
+      .bg { fill: #090B0F; }
+      .surface { fill: #15181D; }
+      .titlebar-top { fill: #1E2228; }
+      .titlebar-bottom { fill: #191D23; }
+      .border { stroke: #292E36; stroke-width: 1; fill: none; }
+      .text-title { fill: #F4F6F9; font-family: Inter, sans-serif; font-size: 13px; font-weight: 500; }
+      .text-muted { fill: #929CA8; font-family: Inter, sans-serif; font-size: 11px; }
+      .ctl-close { fill: #FF7479; }
+      .ctl-max { fill: #E7B55E; }
+      .ctl-min { fill: #55C698; }
+      .divider { stroke: #303640; stroke-width: 1; }
+      .ring { stroke: #3569BD; stroke-width: 1.5; fill: none; opacity: 0.4; }
+      .panel-bg { fill: #181C22; opacity: 0.85; }
+      .panel-border { stroke: #5A5A64; stroke-width: 1; fill: none; }
+      .zone-outline { stroke: #5A5A64; stroke-width: 1; fill: none; opacity: 0.4; }
+      .zone-hover { fill: #3569BD; opacity: 0.43; }
+      .mini-window { fill: #3569BD; opacity: 0.78; }
+      .label-text { fill: #EBEBF0; font-family: Inter, sans-serif; font-size: 13px; }
+    </style>
+  </defs>
+  <!-- Desktop background -->
+  <rect class="bg" width="1920" height="1080"/>
+  <!-- Existing window (dimmed behind overlay) -->
+  <rect x="298" y="148" width="1324" height="784" rx="10" fill="#000" opacity="0.25"/>
+  <rect class="surface" x="300" y="140" width="1320" height="780" rx="8" opacity="0.6"/>
+  <rect class="border" x="300" y="140" width="1320" height="780" rx="8" opacity="0.6"/>
+  <rect class="titlebar-top" x="300" y="140" width="1320" height="20" rx="8" opacity="0.6"/>
+  <rect class="titlebar-top" x="300" y="152" width="1320" height="8" opacity="0.6"/>
+  <rect class="titlebar-bottom" x="300" y="160" width="1320" height="16" opacity="0.6"/>
+  <circle class="ctl-close" cx="322" cy="158" r="6" opacity="0.6"/>
+  <circle class="ctl-max" cx="342" cy="158" r="6" opacity="0.6"/>
+  <circle class="ctl-min" cx="362" cy="158" r="6" opacity="0.6"/>
+  <!-- Tile picker panel (frosted glass, centred below title bar tile button) -->
+  <!-- Panel: ~280x220 logical, positioned near tile button at x~1520 -->
+  <rect class="panel-bg" x="1380" y="180" width="280" height="240" rx="8"/>
+  <rect class="panel-border" x="1380" y="180" width="280" height="240" rx="8"/>
+  <!-- Zone grid: 3 columns x 2 rows of zones (halves, quarters, thirds representation) -->
+  <!-- Row 1: Left half, Right half, Full -->
+  <rect class="zone-outline" x="1396" y="196" width="80" height="60" rx="4"/>
+  <rect class="zone-outline" x="1484" y="196" width="80" height="60" rx="4"/>
+  <rect class="zone-outline" x="1572" y="196" width="80" height="60" rx="4"/>
+  <!-- Row 2: Top-left quarter, Top-right quarter, Bottom half -->
+  <rect class="zone-outline" x="1396" y="264" width="80" height="60" rx="4"/>
+  <rect class="zone-outline" x="1484" y="264" width="80" height="60" rx="4"/>
+  <rect class="zone-outline" x="1572" y="264" width="80" height="60" rx="4"/>
+  <!-- Hovered zone: top-right (index 1) lit with accent -->
+  <rect class="zone-hover" x="1484" y="196" width="80" height="60" rx="4"/>
+  <!-- Mini window preview inside hovered zone -->
+  <rect class="mini-window" x="1492" y="204" width="64" height="44" rx="3"/>
+  <!-- Zone label below grid -->
+  <text class="label-text" x="1520" y="350" text-anchor="middle" font-size="13">Snap: Right Half</text>
+  <!-- Annotation: tile button highlighted -->
+  <rect fill="#3569BD" x="1520" y="148" width="24" height="24" rx="4" opacity="0.3"/>
+  <text x="1532" y="165" text-anchor="middle" font-size="14" fill="#F4F6F9" font-family="Inter, sans-serif">⊞</text>
+</svg>

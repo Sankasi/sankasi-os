@@ -1,0 +1,12 @@
+[Desktop Entry]
+Name=Sankasi Welcome
+Comment=First-run setup wizard for Sankasi OS
+Exec=sankasi-welcome
+Icon=sankasi-welcome
+Terminal=false
+Type=Application
+Categories=System;
+StartupWMClass=sankasi-welcome
+StartupNotify=false
+NoDisplay=true
+X-Sankasi-Session-Service=true

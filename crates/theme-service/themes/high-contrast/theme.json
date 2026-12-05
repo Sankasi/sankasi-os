@@ -1,0 +1,40 @@
+{
+  "schema": 1,
+  "id": "high-contrast",
+  "name": "High Contrast",
+  "variant": "dark",
+  "colours": {
+    "accent": "#FFD700",
+    "surface": "#000000",
+    "surfaceAlt": "#1A1A1A",
+    "onSurface": "#FFFFFF",
+    "outline": "#FFFFFF",
+    "error": "#FF6B6B",
+    "glassTint": "#000000",
+    "glassOpacity": 1.0
+  },
+  "radii": {
+    "window": 4,
+    "button": 4,
+    "panel": 4,
+    "dialog": 4
+  },
+  "motion": {
+    "durationMs": 100,
+    "curve": "linear",
+    "reduceMotion": true
+  },
+  "typography": {
+    "family": "Sankasi Sans",
+    "scale": [
+      14,
+      16,
+      18,
+      22,
+      28,
+      36
+    ],
+    "lineHeight": 1.5,
+    "bodySize": 15.0
+  }
+}

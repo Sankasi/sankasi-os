@@ -1,0 +1,29 @@
+[package]
+name = "sankasi-update-checker"
+version = "0.1.0"
+edition = "2021"
+description = "Daily PackageKit update checker that posts notifications via sankasi-notifications for Sankasi OS"
+license = "Apache-2.0"
+
+[[bin]]
+name = "sankasi-update-checker"
+path = "src/main.rs"
+
+[dependencies]
+sankasi-env = { path = "../../crates/sankasi-env" }
+zbus = { version = "4", default-features = false, features = ["tokio"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+log = "0.4"
+env_logger = "0.11"
+anyhow = "1"
+futures-util = "0.3"
+sankasi-updates = { path = "../../crates/sankasi-updates" }
+# BL2848: the battery saver pauses the periodic check
+sankasi-energy = { path = "../../crates/sankasi-energy" }
+
+[dev-dependencies]
+tempfile = "3"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "test-util"] }
+zbus = { version = "4", default-features = false, features = ["tokio"] }

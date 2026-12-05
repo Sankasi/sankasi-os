@@ -1,0 +1,12 @@
+[package]
+name = "sankasi-backup"
+version = "0.1.0"
+license = "Apache-2.0"
+edition = "2021"
+description = "Sankasi OS scheduled backup via systemd user timer"
+
+[dependencies]
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+
+[dev-dependencies]
+tempfile = "3"

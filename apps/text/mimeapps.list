@@ -1,0 +1,5 @@
+[Default Applications]
+text/plain=sankasi-text.desktop
+# BL3471: the Settings deep links (xdg-open settings://pane/sound, sankasi-settings://sound)
+x-scheme-handler/sankasi-settings=sankasi-settings.desktop
+x-scheme-handler/settings=sankasi-settings.desktop

@@ -1,0 +1,2400 @@
+[
+  {
+    "label": "Display",
+    "keywords": [
+      "resolution",
+      "scale",
+      "refresh",
+      "night light",
+      "monitor"
+    ],
+    "panel": "Display",
+    "link": "sankasi-settings://display",
+    "category": "Displays",
+    "symbol": "desktop"
+  },
+  {
+    "label": "Monitor Arrangement",
+    "keywords": [
+      "display",
+      "resolution",
+      "scale",
+      "refresh",
+      "night light",
+      "monitor"
+    ],
+    "panel": "Display",
+    "link": "sankasi-settings://display/monitor-arrangement",
+    "category": "Displays",
+    "symbol": "desktop"
+  },
+  {
+    "label": "Resolution",
+    "keywords": [
+      "display",
+      "resolution",
+      "scale",
+      "refresh",
+      "night light",
+      "monitor"
+    ],
+    "panel": "Display",
+    "link": "sankasi-settings://display/resolution",
+    "category": "Displays",
+    "symbol": "desktop"
+  },
+  {
+    "label": "Refresh Rate",
+    "keywords": [
+      "display",
+      "resolution",
+      "scale",
+      "refresh",
+      "night light",
+      "monitor",
+      "hertz",
+      "hz",
+      "smoothness"
+    ],
+    "panel": "Display",
+    "link": "sankasi-settings://display/refresh-rate",
+    "category": "Displays",
+    "symbol": "desktop"
+  },
+  {
+    "label": "Scale",
+    "keywords": [
+      "display",
+      "resolution",
+      "scale",
+      "refresh",
+      "night light",
+      "monitor"
+    ],
+    "panel": "Display",
+    "link": "sankasi-settings://display/scale",
+    "category": "Displays",
+    "symbol": "desktop"
+  },
+  {
+    "label": "Night Light",
+    "keywords": [
+      "display",
+      "resolution",
+      "scale",
+      "refresh",
+      "night light",
+      "monitor",
+      "blue light",
+      "eye strain",
+      "warm colours",
+      "evening"
+    ],
+    "panel": "Display",
+    "link": "sankasi-settings://display/night-light",
+    "category": "Displays",
+    "symbol": "desktop"
+  },
+  {
+    "label": "Orientation",
+    "keywords": [
+      "display",
+      "resolution",
+      "scale",
+      "refresh",
+      "night light",
+      "monitor"
+    ],
+    "panel": "Display",
+    "link": "sankasi-settings://display/orientation",
+    "category": "Displays",
+    "symbol": "desktop"
+  },
+  {
+    "label": "Mirror Displays",
+    "keywords": [
+      "display",
+      "resolution",
+      "scale",
+      "refresh",
+      "night light",
+      "monitor"
+    ],
+    "panel": "Display",
+    "link": "sankasi-settings://display/mirror-displays",
+    "category": "Displays",
+    "symbol": "desktop"
+  },
+  {
+    "label": "Identify Displays",
+    "keywords": [
+      "display",
+      "resolution",
+      "scale",
+      "refresh",
+      "night light",
+      "monitor"
+    ],
+    "panel": "Display",
+    "link": "sankasi-settings://display/identify-displays",
+    "category": "Displays",
+    "symbol": "desktop"
+  },
+  {
+    "label": "Variable Refresh Rate",
+    "keywords": [
+      "display",
+      "resolution",
+      "scale",
+      "refresh",
+      "night light",
+      "monitor"
+    ],
+    "panel": "Display",
+    "link": "sankasi-settings://display/variable-refresh-rate",
+    "category": "Displays",
+    "symbol": "desktop"
+  },
+  {
+    "label": "Make Primary",
+    "keywords": [
+      "display",
+      "resolution",
+      "scale",
+      "refresh",
+      "night light",
+      "monitor"
+    ],
+    "panel": "Display",
+    "link": "sankasi-settings://display/make-primary",
+    "category": "Displays",
+    "symbol": "desktop"
+  },
+  {
+    "label": "Network",
+    "keywords": [
+      "wifi",
+      "wireless",
+      "ethernet",
+      "vpn",
+      "proxy"
+    ],
+    "panel": "Network",
+    "link": "sankasi-settings://network",
+    "category": "Network",
+    "symbol": "wifi"
+  },
+  {
+    "label": "Wired Connection",
+    "keywords": [
+      "network",
+      "wifi",
+      "wireless",
+      "ethernet",
+      "vpn",
+      "proxy"
+    ],
+    "panel": "Network",
+    "link": "sankasi-settings://network/wired-connection",
+    "category": "Network",
+    "symbol": "wifi"
+  },
+  {
+    "label": "Interface",
+    "keywords": [
+      "network",
+      "wifi",
+      "wireless",
+      "ethernet",
+      "vpn",
+      "proxy"
+    ],
+    "panel": "Network",
+    "link": "sankasi-settings://network/interface",
+    "category": "Network",
+    "symbol": "wifi"
+  },
+  {
+    "label": "IP address",
+    "keywords": [
+      "network",
+      "wifi",
+      "wireless",
+      "ethernet",
+      "vpn",
+      "proxy"
+    ],
+    "panel": "Network",
+    "link": "sankasi-settings://network/ip-address",
+    "category": "Network",
+    "symbol": "wifi"
+  },
+  {
+    "label": "Link speed",
+    "keywords": [
+      "network",
+      "wifi",
+      "wireless",
+      "ethernet",
+      "vpn",
+      "proxy"
+    ],
+    "panel": "Network",
+    "link": "sankasi-settings://network/link-speed",
+    "category": "Network",
+    "symbol": "wifi"
+  },
+  {
+    "label": "Wi-Fi",
+    "keywords": [
+      "network",
+      "wifi",
+      "wireless",
+      "ethernet",
+      "vpn",
+      "proxy",
+      "hotspot",
+      "ssid",
+      "wireless network"
+    ],
+    "panel": "Network",
+    "link": "sankasi-settings://network/wi-fi",
+    "category": "Network",
+    "symbol": "wifi"
+  },
+  {
+    "label": "Connected",
+    "keywords": [
+      "network",
+      "wifi",
+      "wireless",
+      "ethernet",
+      "vpn",
+      "proxy"
+    ],
+    "panel": "Network",
+    "link": "sankasi-settings://network/connected",
+    "category": "Network",
+    "symbol": "wifi"
+  },
+  {
+    "label": "Available Networks",
+    "keywords": [
+      "network",
+      "wifi",
+      "wireless",
+      "ethernet",
+      "vpn",
+      "proxy"
+    ],
+    "panel": "Network",
+    "link": "sankasi-settings://network/available-networks",
+    "category": "Network",
+    "symbol": "wifi"
+  },
+  {
+    "label": "Saved Networks",
+    "keywords": [
+      "network",
+      "wifi",
+      "wireless",
+      "ethernet",
+      "vpn",
+      "proxy"
+    ],
+    "panel": "Network",
+    "link": "sankasi-settings://network/saved-networks",
+    "category": "Network",
+    "symbol": "wifi"
+  },
+  {
+    "label": "Bluetooth",
+    "keywords": [
+      "pair",
+      "connect",
+      "device",
+      "headphones",
+      "speaker"
+    ],
+    "panel": "Bluetooth",
+    "link": "sankasi-settings://bluetooth",
+    "category": "Devices",
+    "symbol": "bluetooth"
+  },
+  {
+    "label": "Bluetooth",
+    "keywords": [
+      "bluetooth",
+      "pair",
+      "connect",
+      "device",
+      "headphones",
+      "speaker"
+    ],
+    "panel": "Bluetooth",
+    "link": "sankasi-settings://bluetooth/bluetooth",
+    "category": "Devices",
+    "symbol": "bluetooth"
+  },
+  {
+    "label": "Discoverable",
+    "keywords": [
+      "bluetooth",
+      "pair",
+      "connect",
+      "device",
+      "headphones",
+      "speaker"
+    ],
+    "panel": "Bluetooth",
+    "link": "sankasi-settings://bluetooth/discoverable",
+    "category": "Devices",
+    "symbol": "bluetooth"
+  },
+  {
+    "label": "Paired Devices",
+    "keywords": [
+      "bluetooth",
+      "pair",
+      "connect",
+      "device",
+      "headphones",
+      "speaker"
+    ],
+    "panel": "Bluetooth",
+    "link": "sankasi-settings://bluetooth/paired-devices",
+    "category": "Devices",
+    "symbol": "bluetooth"
+  },
+  {
+    "label": "Sound",
+    "keywords": [
+      "volume",
+      "mute",
+      "output",
+      "input",
+      "microphone",
+      "speaker"
+    ],
+    "panel": "Sound",
+    "link": "sankasi-settings://sound",
+    "category": "Sound and power",
+    "symbol": "volume-high"
+  },
+  {
+    "label": "Output Device",
+    "keywords": [
+      "sound",
+      "volume",
+      "mute",
+      "output",
+      "input",
+      "microphone",
+      "speaker"
+    ],
+    "panel": "Sound",
+    "link": "sankasi-settings://sound/output-device",
+    "category": "Sound and power",
+    "symbol": "volume-high"
+  },
+  {
+    "label": "Input Device",
+    "keywords": [
+      "sound",
+      "volume",
+      "mute",
+      "output",
+      "input",
+      "microphone",
+      "speaker"
+    ],
+    "panel": "Sound",
+    "link": "sankasi-settings://sound/input-device",
+    "category": "Sound and power",
+    "symbol": "volume-high"
+  },
+  {
+    "label": "Output Volume",
+    "keywords": [
+      "sound",
+      "volume",
+      "mute",
+      "output",
+      "input",
+      "microphone",
+      "speaker"
+    ],
+    "panel": "Sound",
+    "link": "sankasi-settings://sound/output-volume",
+    "category": "Sound and power",
+    "symbol": "volume-high"
+  },
+  {
+    "label": "Input Volume",
+    "keywords": [
+      "sound",
+      "volume",
+      "mute",
+      "output",
+      "input",
+      "microphone",
+      "speaker"
+    ],
+    "panel": "Sound",
+    "link": "sankasi-settings://sound/input-volume",
+    "category": "Sound and power",
+    "symbol": "volume-high"
+  },
+  {
+    "label": "Mute",
+    "keywords": [
+      "sound",
+      "volume",
+      "mute",
+      "output",
+      "input",
+      "microphone",
+      "speaker",
+      "silent",
+      "quiet"
+    ],
+    "panel": "Sound",
+    "link": "sankasi-settings://sound/mute",
+    "category": "Sound and power",
+    "symbol": "volume-high"
+  },
+  {
+    "label": "Test Sound",
+    "keywords": [
+      "sound",
+      "volume",
+      "mute",
+      "output",
+      "input",
+      "microphone",
+      "speaker"
+    ],
+    "panel": "Sound",
+    "link": "sankasi-settings://sound/test-sound",
+    "category": "Sound and power",
+    "symbol": "volume-high"
+  },
+  {
+    "label": "Power",
+    "keywords": [
+      "battery",
+      "suspend",
+      "sleep",
+      "shutdown",
+      "restart",
+      "lid"
+    ],
+    "panel": "Power",
+    "link": "sankasi-settings://power",
+    "category": "Sound and power",
+    "symbol": "battery-full"
+  },
+  {
+    "label": "Battery",
+    "keywords": [
+      "power",
+      "battery",
+      "suspend",
+      "sleep",
+      "shutdown",
+      "restart",
+      "lid"
+    ],
+    "panel": "Power",
+    "link": "sankasi-settings://power/battery",
+    "category": "Sound and power",
+    "symbol": "battery-full"
+  },
+  {
+    "label": "Suspend",
+    "keywords": [
+      "power",
+      "battery",
+      "suspend",
+      "sleep",
+      "shutdown",
+      "restart",
+      "lid"
+    ],
+    "panel": "Power",
+    "link": "sankasi-settings://power/suspend",
+    "category": "Sound and power",
+    "symbol": "battery-full"
+  },
+  {
+    "label": "Sleep",
+    "keywords": [
+      "power",
+      "battery",
+      "suspend",
+      "sleep",
+      "shutdown",
+      "restart",
+      "lid"
+    ],
+    "panel": "Power",
+    "link": "sankasi-settings://power/sleep",
+    "category": "Sound and power",
+    "symbol": "battery-full"
+  },
+  {
+    "label": "Shutdown",
+    "keywords": [
+      "power",
+      "battery",
+      "suspend",
+      "sleep",
+      "shutdown",
+      "restart",
+      "lid"
+    ],
+    "panel": "Power",
+    "link": "sankasi-settings://power/shutdown",
+    "category": "Sound and power",
+    "symbol": "battery-full"
+  },
+  {
+    "label": "Restart",
+    "keywords": [
+      "power",
+      "battery",
+      "suspend",
+      "sleep",
+      "shutdown",
+      "restart",
+      "lid"
+    ],
+    "panel": "Power",
+    "link": "sankasi-settings://power/restart",
+    "category": "Sound and power",
+    "symbol": "battery-full"
+  },
+  {
+    "label": "Lid Close Action",
+    "keywords": [
+      "power",
+      "battery",
+      "suspend",
+      "sleep",
+      "shutdown",
+      "restart",
+      "lid",
+      "laptop lid",
+      "close the lid"
+    ],
+    "panel": "Power",
+    "link": "sankasi-settings://power/lid-close-action",
+    "category": "Sound and power",
+    "symbol": "battery-full"
+  },
+  {
+    "label": "Power Button",
+    "keywords": [
+      "power",
+      "battery",
+      "suspend",
+      "sleep",
+      "shutdown",
+      "restart",
+      "lid"
+    ],
+    "panel": "Power",
+    "link": "sankasi-settings://power/power-button",
+    "category": "Sound and power",
+    "symbol": "battery-full"
+  },
+  {
+    "label": "Users",
+    "keywords": [
+      "account",
+      "password",
+      "avatar",
+      "admin",
+      "login"
+    ],
+    "panel": "Users",
+    "link": "sankasi-settings://users",
+    "category": "Accounts",
+    "symbol": "user"
+  },
+  {
+    "label": "Account",
+    "keywords": [
+      "users",
+      "account",
+      "password",
+      "avatar",
+      "admin",
+      "login"
+    ],
+    "panel": "Users",
+    "link": "sankasi-settings://users/account",
+    "category": "Accounts",
+    "symbol": "user"
+  },
+  {
+    "label": "Password",
+    "keywords": [
+      "users",
+      "account",
+      "password",
+      "avatar",
+      "admin",
+      "login"
+    ],
+    "panel": "Users",
+    "link": "sankasi-settings://users/password",
+    "category": "Accounts",
+    "symbol": "user"
+  },
+  {
+    "label": "Avatar",
+    "keywords": [
+      "users",
+      "account",
+      "password",
+      "avatar",
+      "admin",
+      "login"
+    ],
+    "panel": "Users",
+    "link": "sankasi-settings://users/avatar",
+    "category": "Accounts",
+    "symbol": "user"
+  },
+  {
+    "label": "Administrator",
+    "keywords": [
+      "users",
+      "account",
+      "password",
+      "avatar",
+      "admin",
+      "login"
+    ],
+    "panel": "Users",
+    "link": "sankasi-settings://users/administrator",
+    "category": "Accounts",
+    "symbol": "user"
+  },
+  {
+    "label": "Wallpaper",
+    "keywords": [
+      "background",
+      "desktop",
+      "image",
+      "picture"
+    ],
+    "panel": "Wallpaper",
+    "link": "sankasi-settings://wallpaper",
+    "category": "Personalisation",
+    "symbol": "image"
+  },
+  {
+    "label": "Background",
+    "keywords": [
+      "wallpaper",
+      "background",
+      "desktop",
+      "image",
+      "picture"
+    ],
+    "panel": "Wallpaper",
+    "link": "sankasi-settings://wallpaper/background",
+    "category": "Personalisation",
+    "symbol": "image"
+  },
+  {
+    "label": "Desktop",
+    "keywords": [
+      "wallpaper",
+      "background",
+      "desktop",
+      "image",
+      "picture"
+    ],
+    "panel": "Wallpaper",
+    "link": "sankasi-settings://wallpaper/desktop",
+    "category": "Personalisation",
+    "symbol": "image"
+  },
+  {
+    "label": "Slideshow",
+    "keywords": [
+      "wallpaper",
+      "background",
+      "desktop",
+      "image",
+      "picture"
+    ],
+    "panel": "Wallpaper",
+    "link": "sankasi-settings://wallpaper/slideshow",
+    "category": "Personalisation",
+    "symbol": "image"
+  },
+  {
+    "label": "Keyboard",
+    "keywords": [
+      "layout",
+      "shortcut",
+      "key",
+      "typing",
+      "input"
+    ],
+    "panel": "Keyboard",
+    "link": "sankasi-settings://keyboard",
+    "category": "Personalisation",
+    "symbol": "keyboard"
+  },
+  {
+    "label": "Layout",
+    "keywords": [
+      "keyboard",
+      "layout",
+      "shortcut",
+      "key",
+      "typing",
+      "input"
+    ],
+    "panel": "Keyboard",
+    "link": "sankasi-settings://keyboard/layout",
+    "category": "Personalisation",
+    "symbol": "keyboard"
+  },
+  {
+    "label": "Shortcut",
+    "keywords": [
+      "keyboard",
+      "layout",
+      "shortcut",
+      "key",
+      "typing",
+      "input"
+    ],
+    "panel": "Keyboard",
+    "link": "sankasi-settings://keyboard/shortcut",
+    "category": "Personalisation",
+    "symbol": "keyboard"
+  },
+  {
+    "label": "Key Repeat",
+    "keywords": [
+      "keyboard",
+      "layout",
+      "shortcut",
+      "key",
+      "typing",
+      "input",
+      "hold a key",
+      "repeat delay"
+    ],
+    "panel": "Keyboard",
+    "link": "sankasi-settings://keyboard/key-repeat",
+    "category": "Personalisation",
+    "symbol": "keyboard"
+  },
+  {
+    "label": "Typing",
+    "keywords": [
+      "keyboard",
+      "layout",
+      "shortcut",
+      "key",
+      "typing",
+      "input"
+    ],
+    "panel": "Keyboard",
+    "link": "sankasi-settings://keyboard/typing",
+    "category": "Personalisation",
+    "symbol": "keyboard"
+  },
+  {
+    "label": "Input Method",
+    "keywords": [
+      "keyboard",
+      "layout",
+      "shortcut",
+      "key",
+      "typing",
+      "input"
+    ],
+    "panel": "Keyboard",
+    "link": "sankasi-settings://keyboard/input-method",
+    "category": "Personalisation",
+    "symbol": "keyboard"
+  },
+  {
+    "label": "Compose Key",
+    "keywords": [
+      "keyboard",
+      "layout",
+      "shortcut",
+      "key",
+      "typing",
+      "input"
+    ],
+    "panel": "Keyboard",
+    "link": "sankasi-settings://keyboard/compose-key",
+    "category": "Personalisation",
+    "symbol": "keyboard"
+  },
+  {
+    "label": "Appearance",
+    "keywords": [
+      "theme",
+      "style",
+      "obsidian",
+      "black",
+      "dark",
+      "light",
+      "accent",
+      "colour",
+      "color",
+      "font",
+      "mode",
+      "appearance"
+    ],
+    "panel": "Appearance",
+    "link": "sankasi-settings://appearance",
+    "category": "Personalisation",
+    "symbol": "palette"
+  },
+  {
+    "label": "Appearance mode",
+    "keywords": [
+      "appearance",
+      "theme",
+      "style",
+      "obsidian",
+      "black",
+      "dark",
+      "light",
+      "accent",
+      "colour",
+      "color",
+      "font",
+      "mode",
+      "appearance",
+      "mode",
+      "dark",
+      "light",
+      "auto",
+      "automatic",
+      "night",
+      "appearance"
+    ],
+    "panel": "Appearance",
+    "link": "sankasi-settings://appearance/appearance-mode",
+    "category": "Personalisation",
+    "symbol": "palette"
+  },
+  {
+    "label": "Palette",
+    "keywords": [
+      "appearance",
+      "theme",
+      "style",
+      "obsidian",
+      "black",
+      "dark",
+      "light",
+      "accent",
+      "colour",
+      "color",
+      "font",
+      "mode",
+      "appearance",
+      "palette",
+      "theme",
+      "style",
+      "obsidian",
+      "black",
+      "colour scheme"
+    ],
+    "panel": "Appearance",
+    "link": "sankasi-settings://appearance/palette",
+    "category": "Personalisation",
+    "symbol": "palette"
+  },
+  {
+    "label": "Accent Colour",
+    "keywords": [
+      "appearance",
+      "theme",
+      "style",
+      "obsidian",
+      "black",
+      "dark",
+      "light",
+      "accent",
+      "colour",
+      "color",
+      "font",
+      "mode",
+      "appearance"
+    ],
+    "panel": "Appearance",
+    "link": "sankasi-settings://appearance/accent-colour",
+    "category": "Personalisation",
+    "symbol": "palette"
+  },
+  {
+    "label": "Text size",
+    "keywords": [
+      "appearance",
+      "theme",
+      "style",
+      "obsidian",
+      "black",
+      "dark",
+      "light",
+      "accent",
+      "colour",
+      "color",
+      "font",
+      "mode",
+      "appearance"
+    ],
+    "panel": "Appearance",
+    "link": "sankasi-settings://appearance/text-size",
+    "category": "Personalisation",
+    "symbol": "palette"
+  },
+  {
+    "label": "UI font",
+    "keywords": [
+      "appearance",
+      "theme",
+      "style",
+      "obsidian",
+      "black",
+      "dark",
+      "light",
+      "accent",
+      "colour",
+      "color",
+      "font",
+      "mode",
+      "appearance"
+    ],
+    "panel": "Appearance",
+    "link": "sankasi-settings://appearance/ui-font",
+    "category": "Personalisation",
+    "symbol": "palette"
+  },
+  {
+    "label": "Monospace font",
+    "keywords": [
+      "appearance",
+      "theme",
+      "style",
+      "obsidian",
+      "black",
+      "dark",
+      "light",
+      "accent",
+      "colour",
+      "color",
+      "font",
+      "mode",
+      "appearance"
+    ],
+    "panel": "Appearance",
+    "link": "sankasi-settings://appearance/monospace-font",
+    "category": "Personalisation",
+    "symbol": "palette"
+  },
+  {
+    "label": "Reduced motion",
+    "keywords": [
+      "appearance",
+      "theme",
+      "style",
+      "obsidian",
+      "black",
+      "dark",
+      "light",
+      "accent",
+      "colour",
+      "color",
+      "font",
+      "mode",
+      "appearance"
+    ],
+    "panel": "Appearance",
+    "link": "sankasi-settings://appearance/reduced-motion",
+    "category": "Personalisation",
+    "symbol": "palette"
+  },
+  {
+    "label": "High contrast",
+    "keywords": [
+      "appearance",
+      "theme",
+      "style",
+      "obsidian",
+      "black",
+      "dark",
+      "light",
+      "accent",
+      "colour",
+      "color",
+      "font",
+      "mode",
+      "appearance"
+    ],
+    "panel": "Appearance",
+    "link": "sankasi-settings://appearance/high-contrast",
+    "category": "Personalisation",
+    "symbol": "palette"
+  },
+  {
+    "label": "Reduce transparency",
+    "keywords": [
+      "appearance",
+      "theme",
+      "style",
+      "obsidian",
+      "black",
+      "dark",
+      "light",
+      "accent",
+      "colour",
+      "color",
+      "font",
+      "mode",
+      "appearance"
+    ],
+    "panel": "Appearance",
+    "link": "sankasi-settings://appearance/reduce-transparency",
+    "category": "Personalisation",
+    "symbol": "palette"
+  },
+  {
+    "label": "Large text",
+    "keywords": [
+      "appearance",
+      "theme",
+      "style",
+      "obsidian",
+      "black",
+      "dark",
+      "light",
+      "accent",
+      "colour",
+      "color",
+      "font",
+      "mode",
+      "appearance"
+    ],
+    "panel": "Appearance",
+    "link": "sankasi-settings://appearance/large-text",
+    "category": "Personalisation",
+    "symbol": "palette"
+  },
+  {
+    "label": "Cursor size",
+    "keywords": [
+      "appearance",
+      "theme",
+      "style",
+      "obsidian",
+      "black",
+      "dark",
+      "light",
+      "accent",
+      "colour",
+      "color",
+      "font",
+      "mode",
+      "appearance"
+    ],
+    "panel": "Appearance",
+    "link": "sankasi-settings://appearance/cursor-size",
+    "category": "Personalisation",
+    "symbol": "palette"
+  },
+  {
+    "label": "Mouse & Touchpad",
+    "keywords": [
+      "mouse",
+      "touchpad",
+      "pointer",
+      "speed",
+      "scroll",
+      "tap",
+      "natural scroll",
+      "libinput"
+    ],
+    "panel": "Mouse & Touchpad",
+    "link": "sankasi-settings://mouse-touchpad",
+    "category": "Personalisation",
+    "symbol": "mouse"
+  },
+  {
+    "label": "Pointer Speed",
+    "keywords": [
+      "mouse & touchpad",
+      "mouse",
+      "touchpad",
+      "pointer",
+      "speed",
+      "scroll",
+      "tap",
+      "natural scroll",
+      "libinput"
+    ],
+    "panel": "Mouse & Touchpad",
+    "link": "sankasi-settings://mouse-touchpad/pointer-speed",
+    "category": "Personalisation",
+    "symbol": "mouse"
+  },
+  {
+    "label": "Natural Scrolling",
+    "keywords": [
+      "mouse & touchpad",
+      "mouse",
+      "touchpad",
+      "pointer",
+      "speed",
+      "scroll",
+      "tap",
+      "natural scroll",
+      "libinput"
+    ],
+    "panel": "Mouse & Touchpad",
+    "link": "sankasi-settings://mouse-touchpad/natural-scrolling",
+    "category": "Personalisation",
+    "symbol": "mouse"
+  },
+  {
+    "label": "Tap to Click",
+    "keywords": [
+      "mouse & touchpad",
+      "mouse",
+      "touchpad",
+      "pointer",
+      "speed",
+      "scroll",
+      "tap",
+      "natural scroll",
+      "libinput"
+    ],
+    "panel": "Mouse & Touchpad",
+    "link": "sankasi-settings://mouse-touchpad/tap-to-click",
+    "category": "Personalisation",
+    "symbol": "mouse"
+  },
+  {
+    "label": "Two-finger Scroll",
+    "keywords": [
+      "mouse & touchpad",
+      "mouse",
+      "touchpad",
+      "pointer",
+      "speed",
+      "scroll",
+      "tap",
+      "natural scroll",
+      "libinput"
+    ],
+    "panel": "Mouse & Touchpad",
+    "link": "sankasi-settings://mouse-touchpad/two-finger-scroll",
+    "category": "Personalisation",
+    "symbol": "mouse"
+  },
+  {
+    "label": "Mouse Acceleration",
+    "keywords": [
+      "mouse & touchpad",
+      "mouse",
+      "touchpad",
+      "pointer",
+      "speed",
+      "scroll",
+      "tap",
+      "natural scroll",
+      "libinput"
+    ],
+    "panel": "Mouse & Touchpad",
+    "link": "sankasi-settings://mouse-touchpad/mouse-acceleration",
+    "category": "Personalisation",
+    "symbol": "mouse"
+  },
+  {
+    "label": "Privacy & Security",
+    "keywords": [
+      "lock",
+      "privacy",
+      "security",
+      "screen lock",
+      "idle"
+    ],
+    "panel": "Privacy & Security",
+    "link": "sankasi-settings://privacy-security",
+    "category": "Privacy",
+    "symbol": "shield"
+  },
+  {
+    "label": "Screen Lock",
+    "keywords": [
+      "privacy & security",
+      "lock",
+      "privacy",
+      "security",
+      "screen lock",
+      "idle"
+    ],
+    "panel": "Privacy & Security",
+    "link": "sankasi-settings://privacy-security/screen-lock",
+    "category": "Privacy",
+    "symbol": "shield"
+  },
+  {
+    "label": "Lock on Suspend",
+    "keywords": [
+      "privacy & security",
+      "lock",
+      "privacy",
+      "security",
+      "screen lock",
+      "idle"
+    ],
+    "panel": "Privacy & Security",
+    "link": "sankasi-settings://privacy-security/lock-on-suspend",
+    "category": "Privacy",
+    "symbol": "shield"
+  },
+  {
+    "label": "Idle Timeout",
+    "keywords": [
+      "privacy & security",
+      "lock",
+      "privacy",
+      "security",
+      "screen lock",
+      "idle"
+    ],
+    "panel": "Privacy & Security",
+    "link": "sankasi-settings://privacy-security/idle-timeout",
+    "category": "Privacy",
+    "symbol": "shield"
+  },
+  {
+    "label": "Show Notifications on Lock Screen",
+    "keywords": [
+      "privacy & security",
+      "lock",
+      "privacy",
+      "security",
+      "screen lock",
+      "idle"
+    ],
+    "panel": "Privacy & Security",
+    "link": "sankasi-settings://privacy-security/show-notifications-on-lock-screen",
+    "category": "Privacy",
+    "symbol": "shield"
+  },
+  {
+    "label": "Log Retention",
+    "keywords": [
+      "privacy & security",
+      "lock",
+      "privacy",
+      "security",
+      "screen lock",
+      "idle",
+      "logs",
+      "log",
+      "journal",
+      "retention",
+      "logs viewer"
+    ],
+    "panel": "Privacy & Security",
+    "link": "sankasi-settings://privacy-security/log-retention",
+    "category": "Privacy",
+    "symbol": "shield"
+  },
+  {
+    "label": "Ask Sankasi",
+    "keywords": [
+      "privacy & security",
+      "lock",
+      "privacy",
+      "security",
+      "screen lock",
+      "idle",
+      "assistant",
+      "ai",
+      "assistant",
+      "ask"
+    ],
+    "panel": "Privacy & Security",
+    "link": "sankasi-settings://privacy-security/ask-sankasi",
+    "category": "Privacy",
+    "symbol": "shield"
+  },
+  {
+    "label": "Biometrics",
+    "keywords": [
+      "fingerprint",
+      "biometric",
+      "touch",
+      "unlock",
+      "enroll",
+      "scan",
+      "reader",
+      "sensor"
+    ],
+    "panel": "Biometrics",
+    "link": "sankasi-settings://biometrics",
+    "category": "Privacy",
+    "symbol": "fingerprint"
+  },
+  {
+    "label": "Enrolled fingerprints",
+    "keywords": [
+      "biometrics",
+      "fingerprint",
+      "biometric",
+      "touch",
+      "unlock",
+      "enroll",
+      "scan",
+      "reader",
+      "sensor",
+      "remove",
+      "finger",
+      "print"
+    ],
+    "panel": "Biometrics",
+    "link": "sankasi-settings://biometrics/enrolled-fingerprints",
+    "category": "Privacy",
+    "symbol": "fingerprint"
+  },
+  {
+    "label": "Add fingerprint",
+    "keywords": [
+      "biometrics",
+      "fingerprint",
+      "biometric",
+      "touch",
+      "unlock",
+      "enroll",
+      "scan",
+      "reader",
+      "sensor",
+      "enrol",
+      "enroll",
+      "scan",
+      "touch the sensor"
+    ],
+    "panel": "Biometrics",
+    "link": "sankasi-settings://biometrics/add-fingerprint",
+    "category": "Privacy",
+    "symbol": "fingerprint"
+  },
+  {
+    "label": "Use fingerprint to unlock",
+    "keywords": [
+      "biometrics",
+      "fingerprint",
+      "biometric",
+      "touch",
+      "unlock",
+      "enroll",
+      "scan",
+      "reader",
+      "sensor",
+      "lock screen",
+      "login",
+      "unlock"
+    ],
+    "panel": "Biometrics",
+    "link": "sankasi-settings://biometrics/use-fingerprint-to-unlock",
+    "category": "Privacy",
+    "symbol": "fingerprint"
+  },
+  {
+    "label": "Date & Time",
+    "keywords": [
+      "time",
+      "date",
+      "timezone",
+      "ntp",
+      "clock",
+      "calendar"
+    ],
+    "panel": "Date & Time",
+    "link": "sankasi-settings://date-time",
+    "category": "Date and time",
+    "symbol": "clock"
+  },
+  {
+    "label": "Time Zone",
+    "keywords": [
+      "date & time",
+      "time",
+      "date",
+      "timezone",
+      "ntp",
+      "clock",
+      "calendar"
+    ],
+    "panel": "Date & Time",
+    "link": "sankasi-settings://date-time/time-zone",
+    "category": "Date and time",
+    "symbol": "clock"
+  },
+  {
+    "label": "Automatic Time",
+    "keywords": [
+      "date & time",
+      "time",
+      "date",
+      "timezone",
+      "ntp",
+      "clock",
+      "calendar"
+    ],
+    "panel": "Date & Time",
+    "link": "sankasi-settings://date-time/automatic-time",
+    "category": "Date and time",
+    "symbol": "clock"
+  },
+  {
+    "label": "NTP",
+    "keywords": [
+      "date & time",
+      "time",
+      "date",
+      "timezone",
+      "ntp",
+      "clock",
+      "calendar"
+    ],
+    "panel": "Date & Time",
+    "link": "sankasi-settings://date-time/ntp",
+    "category": "Date and time",
+    "symbol": "clock"
+  },
+  {
+    "label": "24-Hour Clock",
+    "keywords": [
+      "date & time",
+      "time",
+      "date",
+      "timezone",
+      "ntp",
+      "clock",
+      "calendar"
+    ],
+    "panel": "Date & Time",
+    "link": "sankasi-settings://date-time/24-hour-clock",
+    "category": "Date and time",
+    "symbol": "clock"
+  },
+  {
+    "label": "Date Format",
+    "keywords": [
+      "date & time",
+      "time",
+      "date",
+      "timezone",
+      "ntp",
+      "clock",
+      "calendar"
+    ],
+    "panel": "Date & Time",
+    "link": "sankasi-settings://date-time/date-format",
+    "category": "Date and time",
+    "symbol": "clock"
+  },
+  {
+    "label": "Region & Language",
+    "keywords": [
+      "locale",
+      "language",
+      "region",
+      "input source",
+      "keyboard layout",
+      "ibus",
+      "localed"
+    ],
+    "panel": "Region & Language",
+    "link": "sankasi-settings://region-language",
+    "category": "Date and time",
+    "symbol": "globe"
+  },
+  {
+    "label": "Language",
+    "keywords": [
+      "region & language",
+      "locale",
+      "language",
+      "region",
+      "input source",
+      "keyboard layout",
+      "ibus",
+      "localed"
+    ],
+    "panel": "Region & Language",
+    "link": "sankasi-settings://region-language/language",
+    "category": "Date and time",
+    "symbol": "globe"
+  },
+  {
+    "label": "Input Sources",
+    "keywords": [
+      "region & language",
+      "locale",
+      "language",
+      "region",
+      "input source",
+      "keyboard layout",
+      "ibus",
+      "localed"
+    ],
+    "panel": "Region & Language",
+    "link": "sankasi-settings://region-language/input-sources",
+    "category": "Date and time",
+    "symbol": "globe"
+  },
+  {
+    "label": "Keyboard Layout Preview",
+    "keywords": [
+      "region & language",
+      "locale",
+      "language",
+      "region",
+      "input source",
+      "keyboard layout",
+      "ibus",
+      "localed"
+    ],
+    "panel": "Region & Language",
+    "link": "sankasi-settings://region-language/keyboard-layout-preview",
+    "category": "Date and time",
+    "symbol": "globe"
+  },
+  {
+    "label": "About",
+    "keywords": [
+      "version",
+      "system",
+      "info",
+      "update",
+      "os",
+      "kernel"
+    ],
+    "panel": "About",
+    "link": "sankasi-settings://about",
+    "category": "Apps and system",
+    "symbol": "info"
+  },
+  {
+    "label": "OS Name",
+    "keywords": [
+      "about",
+      "version",
+      "system",
+      "info",
+      "update",
+      "os",
+      "kernel"
+    ],
+    "panel": "About",
+    "link": "sankasi-settings://about/os-name",
+    "category": "Apps and system",
+    "symbol": "info"
+  },
+  {
+    "label": "Version",
+    "keywords": [
+      "about",
+      "version",
+      "system",
+      "info",
+      "update",
+      "os",
+      "kernel"
+    ],
+    "panel": "About",
+    "link": "sankasi-settings://about/version",
+    "category": "Apps and system",
+    "symbol": "info"
+  },
+  {
+    "label": "Kernel",
+    "keywords": [
+      "about",
+      "version",
+      "system",
+      "info",
+      "update",
+      "os",
+      "kernel"
+    ],
+    "panel": "About",
+    "link": "sankasi-settings://about/kernel",
+    "category": "Apps and system",
+    "symbol": "info"
+  },
+  {
+    "label": "Check for Updates",
+    "keywords": [
+      "about",
+      "version",
+      "system",
+      "info",
+      "update",
+      "os",
+      "kernel"
+    ],
+    "panel": "About",
+    "link": "sankasi-settings://about/check-for-updates",
+    "category": "Apps and system",
+    "symbol": "info"
+  },
+  {
+    "label": "System Report",
+    "keywords": [
+      "about",
+      "version",
+      "system",
+      "info",
+      "update",
+      "os",
+      "kernel"
+    ],
+    "panel": "About",
+    "link": "sankasi-settings://about/system-report",
+    "category": "Apps and system",
+    "symbol": "info"
+  },
+  {
+    "label": "Accessibility",
+    "keywords": [
+      "sticky keys",
+      "slow keys",
+      "bounce keys",
+      "on-screen keyboard",
+      "osk",
+      "accessibility",
+      "a11y"
+    ],
+    "panel": "Accessibility",
+    "link": "sankasi-settings://accessibility",
+    "category": "Apps and system",
+    "symbol": "accessibility"
+  },
+  {
+    "label": "Sticky Keys",
+    "keywords": [
+      "accessibility",
+      "sticky keys",
+      "slow keys",
+      "bounce keys",
+      "on-screen keyboard",
+      "osk",
+      "accessibility",
+      "a11y"
+    ],
+    "panel": "Accessibility",
+    "link": "sankasi-settings://accessibility/sticky-keys",
+    "category": "Apps and system",
+    "symbol": "accessibility"
+  },
+  {
+    "label": "Slow Keys",
+    "keywords": [
+      "accessibility",
+      "sticky keys",
+      "slow keys",
+      "bounce keys",
+      "on-screen keyboard",
+      "osk",
+      "accessibility",
+      "a11y"
+    ],
+    "panel": "Accessibility",
+    "link": "sankasi-settings://accessibility/slow-keys",
+    "category": "Apps and system",
+    "symbol": "accessibility"
+  },
+  {
+    "label": "Bounce Keys",
+    "keywords": [
+      "accessibility",
+      "sticky keys",
+      "slow keys",
+      "bounce keys",
+      "on-screen keyboard",
+      "osk",
+      "accessibility",
+      "a11y"
+    ],
+    "panel": "Accessibility",
+    "link": "sankasi-settings://accessibility/bounce-keys",
+    "category": "Apps and system",
+    "symbol": "accessibility"
+  },
+  {
+    "label": "On-Screen Keyboard",
+    "keywords": [
+      "accessibility",
+      "sticky keys",
+      "slow keys",
+      "bounce keys",
+      "on-screen keyboard",
+      "osk",
+      "accessibility",
+      "a11y"
+    ],
+    "panel": "Accessibility",
+    "link": "sankasi-settings://accessibility/on-screen-keyboard",
+    "category": "Apps and system",
+    "symbol": "accessibility"
+  },
+  {
+    "label": "Apps",
+    "keywords": [
+      "installed",
+      "applications",
+      "uninstall",
+      "remove",
+      "package",
+      "size",
+      "dpkg"
+    ],
+    "panel": "Apps",
+    "link": "sankasi-settings://apps",
+    "category": "Apps and system",
+    "symbol": "shopping-bag"
+  },
+  {
+    "label": "Installed",
+    "keywords": [
+      "apps",
+      "installed",
+      "applications",
+      "uninstall",
+      "remove",
+      "package",
+      "size",
+      "dpkg"
+    ],
+    "panel": "Apps",
+    "link": "sankasi-settings://apps/installed",
+    "category": "Apps and system",
+    "symbol": "shopping-bag"
+  },
+  {
+    "label": "Size",
+    "keywords": [
+      "apps",
+      "installed",
+      "applications",
+      "uninstall",
+      "remove",
+      "package",
+      "size",
+      "dpkg"
+    ],
+    "panel": "Apps",
+    "link": "sankasi-settings://apps/size",
+    "category": "Apps and system",
+    "symbol": "shopping-bag"
+  },
+  {
+    "label": "Version",
+    "keywords": [
+      "apps",
+      "installed",
+      "applications",
+      "uninstall",
+      "remove",
+      "package",
+      "size",
+      "dpkg"
+    ],
+    "panel": "Apps",
+    "link": "sankasi-settings://apps/version",
+    "category": "Apps and system",
+    "symbol": "shopping-bag"
+  },
+  {
+    "label": "Remove",
+    "keywords": [
+      "apps",
+      "installed",
+      "applications",
+      "uninstall",
+      "remove",
+      "package",
+      "size",
+      "dpkg"
+    ],
+    "panel": "Apps",
+    "link": "sankasi-settings://apps/remove",
+    "category": "Apps and system",
+    "symbol": "shopping-bag"
+  },
+  {
+    "label": "Default Apps",
+    "keywords": [
+      "browser",
+      "editor",
+      "terminal",
+      "mime",
+      "xdg",
+      "open with"
+    ],
+    "panel": "Default Apps",
+    "link": "sankasi-settings://default-apps",
+    "category": "Apps and system",
+    "symbol": "settings"
+  },
+  {
+    "label": "Web Browser",
+    "keywords": [
+      "default apps",
+      "browser",
+      "editor",
+      "terminal",
+      "mime",
+      "xdg",
+      "open with"
+    ],
+    "panel": "Default Apps",
+    "link": "sankasi-settings://default-apps/web-browser",
+    "category": "Apps and system",
+    "symbol": "settings"
+  },
+  {
+    "label": "Mail Reader",
+    "keywords": [
+      "default apps",
+      "browser",
+      "editor",
+      "terminal",
+      "mime",
+      "xdg",
+      "open with"
+    ],
+    "panel": "Default Apps",
+    "link": "sankasi-settings://default-apps/mail-reader",
+    "category": "Apps and system",
+    "symbol": "settings"
+  },
+  {
+    "label": "Terminal",
+    "keywords": [
+      "default apps",
+      "browser",
+      "editor",
+      "terminal",
+      "mime",
+      "xdg",
+      "open with"
+    ],
+    "panel": "Default Apps",
+    "link": "sankasi-settings://default-apps/terminal",
+    "category": "Apps and system",
+    "symbol": "settings"
+  },
+  {
+    "label": "File Manager",
+    "keywords": [
+      "default apps",
+      "browser",
+      "editor",
+      "terminal",
+      "mime",
+      "xdg",
+      "open with"
+    ],
+    "panel": "Default Apps",
+    "link": "sankasi-settings://default-apps/file-manager",
+    "category": "Apps and system",
+    "symbol": "settings"
+  },
+  {
+    "label": "Calendar",
+    "keywords": [
+      "default apps",
+      "browser",
+      "editor",
+      "terminal",
+      "mime",
+      "xdg",
+      "open with"
+    ],
+    "panel": "Default Apps",
+    "link": "sankasi-settings://default-apps/calendar",
+    "category": "Apps and system",
+    "symbol": "settings"
+  },
+  {
+    "label": "Music",
+    "keywords": [
+      "default apps",
+      "browser",
+      "editor",
+      "terminal",
+      "mime",
+      "xdg",
+      "open with"
+    ],
+    "panel": "Default Apps",
+    "link": "sankasi-settings://default-apps/music",
+    "category": "Apps and system",
+    "symbol": "settings"
+  },
+  {
+    "label": "Video",
+    "keywords": [
+      "default apps",
+      "browser",
+      "editor",
+      "terminal",
+      "mime",
+      "xdg",
+      "open with"
+    ],
+    "panel": "Default Apps",
+    "link": "sankasi-settings://default-apps/video",
+    "category": "Apps and system",
+    "symbol": "settings"
+  },
+  {
+    "label": "Photos",
+    "keywords": [
+      "default apps",
+      "browser",
+      "editor",
+      "terminal",
+      "mime",
+      "xdg",
+      "open with"
+    ],
+    "panel": "Default Apps",
+    "link": "sankasi-settings://default-apps/photos",
+    "category": "Apps and system",
+    "symbol": "settings"
+  },
+  {
+    "label": "PDF Viewer",
+    "keywords": [
+      "default apps",
+      "browser",
+      "editor",
+      "terminal",
+      "mime",
+      "xdg",
+      "open with"
+    ],
+    "panel": "Default Apps",
+    "link": "sankasi-settings://default-apps/pdf-viewer",
+    "category": "Apps and system",
+    "symbol": "settings"
+  },
+  {
+    "label": "Text Editor",
+    "keywords": [
+      "default apps",
+      "browser",
+      "editor",
+      "terminal",
+      "mime",
+      "xdg",
+      "open with"
+    ],
+    "panel": "Default Apps",
+    "link": "sankasi-settings://default-apps/text-editor",
+    "category": "Apps and system",
+    "symbol": "settings"
+  },
+  {
+    "label": "Focus",
+    "keywords": [
+      "focus",
+      "do not disturb",
+      "dnd",
+      "allowed apps",
+      "notification filter",
+      "silent",
+      "priority"
+    ],
+    "panel": "Focus",
+    "link": "sankasi-settings://focus",
+    "category": "Apps and system",
+    "symbol": "moon"
+  },
+  {
+    "label": "Allowed Apps",
+    "keywords": [
+      "focus",
+      "focus",
+      "do not disturb",
+      "dnd",
+      "allowed apps",
+      "notification filter",
+      "silent",
+      "priority",
+      "app picker",
+      "bypass",
+      "whitelist"
+    ],
+    "panel": "Focus",
+    "link": "sankasi-settings://focus/allowed-apps",
+    "category": "Apps and system",
+    "symbol": "moon"
+  },
+  {
+    "label": "Schedule",
+    "keywords": [
+      "focus",
+      "focus",
+      "do not disturb",
+      "dnd",
+      "allowed apps",
+      "notification filter",
+      "silent",
+      "priority",
+      "time",
+      "weekday",
+      "automatic"
+    ],
+    "panel": "Focus",
+    "link": "sankasi-settings://focus/schedule",
+    "category": "Apps and system",
+    "symbol": "moon"
+  },
+  {
+    "label": "Notifications",
+    "keywords": [
+      "dnd",
+      "do not disturb",
+      "alert",
+      "toast",
+      "bell"
+    ],
+    "panel": "Notifications",
+    "link": "sankasi-settings://notifications",
+    "category": "Apps and system",
+    "symbol": "bell"
+  },
+  {
+    "label": "Do Not Disturb",
+    "keywords": [
+      "notifications",
+      "dnd",
+      "do not disturb",
+      "alert",
+      "toast",
+      "bell"
+    ],
+    "panel": "Notifications",
+    "link": "sankasi-settings://notifications/do-not-disturb",
+    "category": "Apps and system",
+    "symbol": "bell"
+  },
+  {
+    "label": "Show on Lock Screen",
+    "keywords": [
+      "notifications",
+      "dnd",
+      "do not disturb",
+      "alert",
+      "toast",
+      "bell"
+    ],
+    "panel": "Notifications",
+    "link": "sankasi-settings://notifications/show-on-lock-screen",
+    "category": "Apps and system",
+    "symbol": "bell"
+  },
+  {
+    "label": "Notification Sounds",
+    "keywords": [
+      "notifications",
+      "dnd",
+      "do not disturb",
+      "alert",
+      "toast",
+      "bell"
+    ],
+    "panel": "Notifications",
+    "link": "sankasi-settings://notifications/notification-sounds",
+    "category": "Apps and system",
+    "symbol": "bell"
+  },
+  {
+    "label": "Printers",
+    "keywords": [
+      "printer",
+      "cups",
+      "lpstat",
+      "ipp",
+      "print",
+      "queue",
+      "default",
+      "test page"
+    ],
+    "panel": "Printers",
+    "link": "sankasi-settings://printers",
+    "category": "Apps and system",
+    "symbol": "printer"
+  },
+  {
+    "label": "Default Printer",
+    "keywords": [
+      "printers",
+      "printer",
+      "cups",
+      "lpstat",
+      "ipp",
+      "print",
+      "queue",
+      "default",
+      "test page"
+    ],
+    "panel": "Printers",
+    "link": "sankasi-settings://printers/default-printer",
+    "category": "Apps and system",
+    "symbol": "printer"
+  },
+  {
+    "label": "Test Page",
+    "keywords": [
+      "printers",
+      "printer",
+      "cups",
+      "lpstat",
+      "ipp",
+      "print",
+      "queue",
+      "default",
+      "test page",
+      "alignment",
+      "print a sample"
+    ],
+    "panel": "Printers",
+    "link": "sankasi-settings://printers/test-page",
+    "category": "Apps and system",
+    "symbol": "printer"
+  },
+  {
+    "label": "Queue",
+    "keywords": [
+      "printers",
+      "printer",
+      "cups",
+      "lpstat",
+      "ipp",
+      "print",
+      "queue",
+      "default",
+      "test page"
+    ],
+    "panel": "Printers",
+    "link": "sankasi-settings://printers/queue",
+    "category": "Apps and system",
+    "symbol": "printer"
+  },
+  {
+    "label": "Add Printer",
+    "keywords": [
+      "printers",
+      "printer",
+      "cups",
+      "lpstat",
+      "ipp",
+      "print",
+      "queue",
+      "default",
+      "test page"
+    ],
+    "panel": "Printers",
+    "link": "sankasi-settings://printers/add-printer",
+    "category": "Apps and system",
+    "symbol": "printer"
+  },
+  {
+    "label": "Startup",
+    "keywords": [
+      "autostart",
+      "login",
+      "boot",
+      "boot menu",
+      "grub",
+      "shift",
+      "session",
+      "launch"
+    ],
+    "panel": "Startup",
+    "link": "sankasi-settings://startup",
+    "category": "Apps and system",
+    "symbol": "play"
+  },
+  {
+    "label": "Show boot menu",
+    "keywords": [
+      "startup",
+      "autostart",
+      "login",
+      "boot",
+      "boot menu",
+      "grub",
+      "shift",
+      "session",
+      "launch"
+    ],
+    "panel": "Startup",
+    "link": "sankasi-settings://startup/show-boot-menu",
+    "category": "Apps and system",
+    "symbol": "play"
+  },
+  {
+    "label": "Startup Applications",
+    "keywords": [
+      "startup",
+      "autostart",
+      "login",
+      "boot",
+      "boot menu",
+      "grub",
+      "shift",
+      "session",
+      "launch"
+    ],
+    "panel": "Startup",
+    "link": "sankasi-settings://startup/startup-applications",
+    "category": "Apps and system",
+    "symbol": "play"
+  },
+  {
+    "label": "Updates",
+    "keywords": [
+      "automatic",
+      "daily",
+      "weekly",
+      "manual",
+      "schedule",
+      "package",
+      "last checked"
+    ],
+    "panel": "Updates",
+    "link": "sankasi-settings://updates",
+    "category": "Apps and system",
+    "symbol": "refresh"
+  },
+  {
+    "label": "Automatic update checks",
+    "keywords": [
+      "updates",
+      "automatic",
+      "daily",
+      "weekly",
+      "manual",
+      "schedule",
+      "package",
+      "last checked"
+    ],
+    "panel": "Updates",
+    "link": "sankasi-settings://updates/automatic-update-checks",
+    "category": "Apps and system",
+    "symbol": "refresh"
+  },
+  {
+    "label": "Daily",
+    "keywords": [
+      "updates",
+      "automatic",
+      "daily",
+      "weekly",
+      "manual",
+      "schedule",
+      "package",
+      "last checked"
+    ],
+    "panel": "Updates",
+    "link": "sankasi-settings://updates/daily",
+    "category": "Apps and system",
+    "symbol": "refresh"
+  },
+  {
+    "label": "Weekly",
+    "keywords": [
+      "updates",
+      "automatic",
+      "daily",
+      "weekly",
+      "manual",
+      "schedule",
+      "package",
+      "last checked"
+    ],
+    "panel": "Updates",
+    "link": "sankasi-settings://updates/weekly",
+    "category": "Apps and system",
+    "symbol": "refresh"
+  },
+  {
+    "label": "Manual",
+    "keywords": [
+      "updates",
+      "automatic",
+      "daily",
+      "weekly",
+      "manual",
+      "schedule",
+      "package",
+      "last checked"
+    ],
+    "panel": "Updates",
+    "link": "sankasi-settings://updates/manual",
+    "category": "Apps and system",
+    "symbol": "refresh"
+  },
+  {
+    "label": "Last checked",
+    "keywords": [
+      "updates",
+      "automatic",
+      "daily",
+      "weekly",
+      "manual",
+      "schedule",
+      "package",
+      "last checked"
+    ],
+    "panel": "Updates",
+    "link": "sankasi-settings://updates/last-checked",
+    "category": "Apps and system",
+    "symbol": "refresh"
+  },
+  {
+    "label": "Open Store updates",
+    "keywords": [
+      "updates",
+      "automatic",
+      "daily",
+      "weekly",
+      "manual",
+      "schedule",
+      "package",
+      "last checked"
+    ],
+    "panel": "Updates",
+    "link": "sankasi-settings://updates/open-store-updates",
+    "category": "Apps and system",
+    "symbol": "refresh"
+  }
+]

@@ -1,0 +1,12 @@
+# BL3924: Focus mode vocabulary — search terms for the Focus pane.
+# Declared here rather than derived from its title (docs/design/settings-host.md section 3.3).
+
+terms = ["focus", "do not disturb", "dnd", "allowed apps", "notification filter", "silent", "priority"]
+
+[[section]]
+name = "Allowed Apps"
+terms = ["app picker", "bypass", "whitelist"]
+
+[[section]]
+name = "Schedule"
+terms = ["time", "weekday", "automatic"]

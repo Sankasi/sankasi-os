@@ -1,0 +1,487 @@
+//! The keyboard window menu's look (docs/design/window-menu.md, design): a popover-material menu of 32 px rows, a two-stroke focus ring on the
+//! chosen row and no fill, separators, a submenu of workspaces, and, while Move or Resize runs, a 2 px accent outline on the window and a
+//! HUD-material hint pill. Drawn into the CPU frame (`draw`) and as images for the GPU layers (`menu_image`, `submenu_image`, `pill_image`,
+//! `outline_image`); the model is `crate::window_menu`.
+use super::switcher::{fill_rr, frost_rr, stroke_rr};
+use crate::state::{CompositorState, Rect};
+use crate::window_menu::{Item, Mode};
+
+// BL4405 (design 4 Dec, 33-window-menu): 240 px at 100%, 36 px rows, opaque surface.
+pub const MENU_W: u32 = 240;
+pub const ROW_H: u32 = 36;
+pub const PAD_Y: u32 = 6;
+pub const SEP_GAP: u32 = 9;
+pub const SUB_W: u32 = 180;
+pub const R_MENU: f32 = 10.0;
+pub const EDGE: i32 = 8;
+
+fn hex(s: &str, fallback: [u8; 3]) -> [u8; 3] {
+    super::switcher::hex(s, fallback)
+}
+
+/// A role of the window menu in the theme's mode (design/tokens.json text_roles), the spec's own value when the token is missing.
+fn role(dark: bool, key: &str, fallback_dark: &str, fallback_light: &str) -> [u8; 3] {
+    let roles = &sankasi_ui::theme::tokens()["text_roles"][if dark { "dark" } else { "light" }];
+    hex(roles[key].as_str().unwrap_or(if dark { fallback_dark } else { fallback_light }), [200, 200, 200])
+}
+
+/// Where everything is, in logical px.
+#[derive(Debug, Clone)]
+pub struct Layout {
+    pub menu: Rect,
+    /// (item, its row)
+    pub rows: Vec<(Item, Rect)>,
+    /// the y of each separator line
+    pub separators: Vec<i32>,
+    /// the submenu and its workspace rows
+    pub sub: Option<(Rect, Vec<Rect>)>,
+}
+
+/// The separators come after Resize and after Always on top.
+fn separator_after(item: Item) -> bool {
+    matches!(item, Item::Resize | Item::AlwaysOnTop)
+}
+
+/// BL4405: the height of the menu with the items shown now (Move to display is hidden with one display).
+pub fn menu_height(state: &CompositorState) -> u32 {
+    let n = crate::window_menu::visible_items(state).len() as u32;
+    2 * PAD_Y + n * ROW_H + 2 * SEP_GAP
+}
+
+/// The menu's place: anchored to the title bar's left edge, 4 px below it, kept 8 px from the screen's edges.
+/// BL4271: anchored to the title bar left inset per docs/design/window-menu.md §1, replacing the
+/// centred positioning (BL3374) that placed the menu at ~x=480 regardless of window position.
+/// BL4426: how far in from the window frame's left edge (the title bar's) the menu starts.
+pub const MENU_INSET: i32 = 8;
+
+pub fn layout(state: &CompositorState) -> Option<Layout> {
+    let menu = state.window_menu.as_ref().filter(|m| matches!(m.mode, Mode::Menu | Mode::Workspaces(_)))?;
+    let ws = state.windows.get(&menu.window)?;
+    let (ow, oh) = state.output.logical_size();
+    let tb = crate::ssd::titlebar_rect(ws);
+    let h = menu_height(state);
+    // BL4271: anchor under the title bar's left edge; BL4426 (design 4 Dec 17:39, 33-window-menu: "multiple enclosure strokes create a heavy
+    // frame, especially beside the already luminous window edge"): MENU_INSET px in from it, so the menu's edge ring is not a second frame
+    // just inside the window's own edge
+    let mut x = tb.x + MENU_INSET;
+    let mut y = tb.y + tb.height as i32 + 4;
+    x = x.min(ow as i32 - EDGE - MENU_W as i32).max(EDGE);
+    if y + h as i32 > oh as i32 - EDGE {
+        y = (oh as i32 - EDGE - h as i32).max(EDGE);
+    }
+    let rect = Rect { x, y, width: MENU_W, height: h };
+    let mut rows = Vec::new();
+    let mut separators = Vec::new();
+    let mut cy = y + PAD_Y as i32;
+    // BL4405: hidden items (Move to display with one display) leave the menu entirely rather than showing disabled.
+    for item in Item::ALL.iter().copied().filter(|i| crate::window_menu::visible(state, *i)) {
+        rows.push((item, Rect { x, y: cy, width: MENU_W, height: ROW_H }));
+        cy += ROW_H as i32;
+        if separator_after(item) {
+            separators.push(cy + 4);
+            cy += SEP_GAP as i32;
+        }
+    }
+    // the submenu: 4 px to the right of the menu (to the left when it would leave the screen), top-aligned to its parent row
+    let sub = match menu.mode {
+        Mode::Workspaces(_) => {
+            let parent = rows.iter().find(|r| r.0 == Item::MoveToWorkspace).map(|r| r.1)?;
+            let n = state.pane.workspaces().len().max(1) as u32;
+            let sh = 2 * PAD_Y + n * ROW_H;
+            let mut sx = x + MENU_W as i32 + 4;
+            if sx + SUB_W as i32 > ow as i32 - EDGE {
+                sx = x - 4 - SUB_W as i32;
+            }
+            let mut sy = parent.y;
+            if sy + sh as i32 > oh as i32 - EDGE {
+                sy = (oh as i32 - EDGE - sh as i32).max(EDGE);
+            }
+            let srect = Rect { x: sx, y: sy, width: SUB_W, height: sh };
+            let srows = (0..n).map(|i| Rect { x: sx, y: sy + PAD_Y as i32 + (i * ROW_H) as i32, width: SUB_W, height: ROW_H }).collect();
+            Some((srect, srows))
+        }
+        _ => None,
+    };
+    Some(Layout { menu: rect, rows, separators, sub })
+}
+
+/// 0..1: how far the 140 ms open (or 120 ms submenu) fade has got; 1 under Reduce motion.
+fn open_progress(state: &CompositorState, ms: f32) -> f32 {
+    if crate::windows::motion::reduced(state) {
+        return 1.0;
+    }
+    let Some(m) = state.window_menu.as_ref() else { return 1.0 };
+    let t = (m.opened.elapsed().as_millis() as f32 / ms).clamp(0.0, 1.0);
+    // standard ease (cubic-bezier 0.2, 0, 0, 1), close to an ease-out
+    1.0 - (1.0 - t).powi(3)
+}
+
+/// docs/design/window-menu.md 8: the menu opens over 140 ms with its height scaled 0.96 to 1.0 from the top-left corner (the submenu its width,
+/// over 120 ms, from the left edge) and its opacity 0 to 1; `(scale, opacity)` now, `(1, 1)` under Reduce motion and once it is open.
+pub fn open_scale(state: &CompositorState, ms: f32) -> (f32, f32) {
+    let p = open_progress(state, ms);
+    (0.96 + 0.04 * p, p)
+}
+
+/// True while the open animation of the menu, its submenu or the hint pill is still running (the main loop keeps drawing).
+pub fn animating(state: &CompositorState) -> bool {
+    if crate::windows::motion::reduced(state) {
+        return false;
+    }
+    state.window_menu.as_ref().is_some_and(|m| m.opened.elapsed().as_millis() < 145)
+}
+
+/// `rect` with its height (`vertical`) or width scaled by `k` from its top-left corner.
+fn scaled_rect(r: Rect, k: f32, vertical: bool) -> Rect {
+    if vertical { Rect { height: (r.height as f32 * k).round() as u32, ..r } } else { Rect { width: (r.width as f32 * k).round() as u32, ..r } }
+}
+
+/// A row or separator position inside `panel` scaled by `k` from the panel's top-left corner, along y (`vertical`) or x.
+fn scaled_in(panel: Rect, r: Rect, k: f32, vertical: bool) -> Rect {
+    if vertical {
+        Rect { y: panel.y + ((r.y - panel.y) as f32 * k).round() as i32, height: (r.height as f32 * k).round() as u32, ..r }
+    } else {
+        Rect { x: panel.x + ((r.x - panel.x) as f32 * k).round() as i32, width: (r.width as f32 * k).round() as u32, ..r }
+    }
+}
+
+/// The menu panel's rect, its rows and separators as the open animation has them now (logical px).
+fn animated_menu(state: &CompositorState, lay: &Layout) -> (Rect, Vec<RowSpec>, Vec<i32>, f32) {
+    let (k, a) = open_scale(state, 140.0);
+    let mut rows = menu_rows(state, lay);
+    for r in &mut rows {
+        r.rect = scaled_in(lay.menu, r.rect, k, true);
+    }
+    let seps = lay.separators.iter().map(|y| lay.menu.y + ((y - lay.menu.y) as f32 * k).round() as i32).collect();
+    (scaled_rect(lay.menu, k, true), rows, seps, a)
+}
+
+fn animated_submenu(state: &CompositorState, lay: &Layout) -> Option<(Rect, Vec<RowSpec>, f32)> {
+    let (srect, _) = lay.sub.clone()?;
+    let (k, a) = open_scale(state, 120.0);
+    let mut rows = sub_rows(state, lay);
+    for r in &mut rows {
+        r.rect = scaled_in(srect, r.rect, k, false);
+    }
+    Some((scaled_rect(srect, k, false), rows, a))
+}
+
+/// The mode outline's and the pill's rects (logical px): the window's frame, and the pill centred on it 16 px above its bottom edge.
+pub fn mode_rects(state: &CompositorState) -> Option<(Rect, u32, Rect, &'static str)> {
+    let menu = state.window_menu.as_ref()?;
+    let (label, _) = match menu.mode {
+        Mode::Moving(_) => ("Move", ()),
+        Mode::Resizing(_) => ("Resize", ()),
+        _ => return None,
+    };
+    let ws = state.windows.get(&menu.window)?;
+    let frame = crate::windows::motion::frame_of(ws);
+    let radius = crate::ssd::window_radius(ws);
+    let text = pill_text(label);
+    let px = 12.0;
+    let tw = text_width(&text, px);
+    let (pw, ph) = ((tw.ceil() as u32) + 16, 16 + 12);
+    let pill = Rect { x: frame.x + (frame.width as i32 - pw as i32) / 2, y: frame.y + frame.height as i32 - 16 - ph as i32, width: pw, height: ph };
+    Some((frame, radius, pill, label))
+}
+
+fn pill_text(label: &str) -> String {
+    // the key glyphs the font has: the arrows are in Inter, the return and cross marks may not be
+    let font = super::inter_font();
+    use ab_glyph::Font;
+    let keep = |s: &str| s.chars().filter(|c| font.glyph_id(*c).0 != 0 || *c == ' ').collect::<String>();
+    format!("{label} \u{b7} {} \u{b7} Enter {} Esc {}", keep("\u{2191}\u{2193}\u{2190}\u{2192}"), keep("\u{21b5}"), keep("\u{2715}")).replace("  ", " ").trim().to_string()
+}
+
+fn text_width(text: &str, px: f32) -> f32 {
+    use ab_glyph::{Font, ScaleFont};
+    let font = super::inter_font();
+    let sf = font.as_scaled(px);
+    text.chars().map(|c| sf.h_advance(font.glyph_id(c))).sum()
+}
+
+/// The ring colours for the chosen row: the two-stroke pair of the theme (the opaque pair under Reduce transparency), one solid colour
+/// under Increased contrast (focus-ring-and-rulings.md).
+fn ring(state: &CompositorState, dark: bool) -> ([u8; 3], [u8; 3]) {
+    let roles = &sankasi_ui::theme::tokens()["text_roles"][if dark { "dark" } else { "light" }];
+    let (ko, ki) = if state.display_modes.reduced_transparency { ("focus_ring_opaque_outer", "focus_ring_opaque_inner") } else { ("focus_ring_outer", "focus_ring_inner") };
+    let get = |k: &str, d: [u8; 3]| roles[k].as_str().map(|s| hex(s, d)).unwrap_or(d);
+    let (o, i) = (get(ko, if dark { [255, 255, 255] } else { [0, 0, 0] }), get(ki, if dark { [10, 24, 40] } else { [240, 244, 250] }));
+    if state.display_modes.increased_contrast { (o, o) } else { (o, i) }
+}
+
+/// Draw one popover-material panel (the menu or the submenu) of `rect` (logical) with its rows into `pixels`, a `w` x `h` part of the frame
+/// at `origin` (physical px); `backdrop`: its shadow and frost go into `pixels` too (a frame), or not (a transparent image).
+#[allow(clippy::too_many_arguments)]
+fn draw_panel(pixels: &mut [u8], w: u32, h: u32, state: &CompositorState, scale: u32, origin: (i32, i32), backdrop: bool, rect: Rect, rows: &[RowSpec], separators: &[i32], alpha: f32, radius: f32) {
+    let s = scale.max(1) as i32;
+    let sf = s as f32;
+    let dark = state.windows_dark;
+    let c = &state.active_theme.colours;
+    let (surface, accent, on) = (hex(&c.surface, [24, 26, 32]), hex(&c.accent, [53, 105, 189]), hex(&c.on_surface, [241, 243, 244]));
+    let reduced = state.display_modes.reduced_transparency;
+    let sc = |r: Rect| Rect { x: r.x * s - origin.0, y: r.y * s - origin.1, width: r.width * s as u32, height: r.height * s as u32 };
+    let panel = sc(rect);
+    let al = |v: f32| (v * alpha).round().clamp(0.0, 255.0) as u8;
+    if !reduced && backdrop {
+        let tint = super::SsdLook::for_state(state).shadow_tint;
+        if alpha >= 0.999 {
+            super::elevation::draw_for(pixels, w, h, crate::windows::motion::FRect { x: panel.x as f64, y: panel.y as f64, w: panel.width as f64, h: panel.height as f64 }, (radius * sf) as f64, 3, dark, sf as f64, tint, 1.0);
+        }
+        frost_rr(pixels, w, h, panel, radius * sf, super::glass::material_blur("popover") * s as u32, alpha);
+    }
+    // BL4405 (design 4 Dec, 33-window-menu): opaque #20262E surface, no frost or translucency, so wallpaper content never bleeds through.
+    let tint_alpha = 1.0;
+    fill_rr(pixels, w, h, panel, radius * sf, surface, al(255.0));
+    if reduced {
+        stroke_rr(pixels, w, h, panel, radius * sf, sf, hex(&c.outline, [90, 90, 100]), al(36.0));
+    } else {
+        let e = (super::glass::edge_definition("popover", dark) * 255.0).round();
+        let inner = Rect { x: panel.x + s, y: panel.y + s, width: panel.width.saturating_sub(2 * s as u32), height: panel.height.saturating_sub(2 * s as u32) };
+        // BL1458: concentric nested corner per spec §7 radii rule.
+        let inner_r = sankasi_ui::fx::concentric_radius(radius * sf, sf);
+        stroke_rr(pixels, w, h, inner, inner_r, sf, on, al(e));
+    }
+    // separators: 1 px border_subtle, 8 px in from the edges
+    let subtle = role(dark, "border_subtle", "#2E3239", "#DDE0E5");
+    for y in separators {
+        let line = Rect { x: (rect.x + 8) * s - origin.0, y: *y * s - origin.1, width: (rect.width - 16) * s as u32, height: s as u32 };
+        fill_rr(pixels, w, h, line, 0.0, subtle, al(255.0));
+    }
+    let font = super::inter_font();
+    let (secondary, disabled, destructive) = (
+        role(dark, "text_secondary", "#A8ADB5", "#5F6672"),
+        role(dark, "text_disabled", "#7A7F88", "#9DA2AB"),
+        role(dark, "text_destructive", "#D94F4F", "#C43B3B"),
+    );
+    let px = 13.0 * sf;
+    let (ring_outer, ring_inner) = ring(state, dark);
+    for row in rows {
+        let r = sc(row.rect);
+        let colour = if !row.enabled { disabled } else if row.destructive { destructive } else { on };
+        let line_h = (px * 1.2).ceil() as i32;
+        let ty = r.y + (r.height as i32 - line_h) / 2;
+        let mut tx = r.x + 12 * s;
+        // BL3375 (always-on-top-pin.md 1.6): the checked row is the opaque `selected` surface with a narrow accent marker on its leading edge
+        if row.pin == Some(true) {
+            let look = super::SsdLook::for_state(state);
+            fill_rr(pixels, w, h, Rect { x: r.x + 4 * s, y: r.y, width: r.width.saturating_sub(8 * s as u32), height: r.height }, 5.0 * sf, look.pin_selected, al(255.0));
+            fill_rr(pixels, w, h, Rect { x: r.x + 4 * s, y: r.y + 6 * s, width: 3 * s as u32, height: r.height.saturating_sub(12 * s as u32) }, 1.5 * sf, accent, al(255.0));
+        }
+        if let Some(checked) = row.pin {
+            // the 18 px pin, outline unchecked and solid checked, in the primary text colour
+            let side = (18 * s) as u32;
+            if let Some(img) = super::ssd_paint::pin_glyph(side, checked, on) {
+                let (ix, iy) = (tx, r.y + (r.height as i32 - side as i32) / 2);
+                for (i, p) in img.pixels().iter().enumerate() {
+                    if p.alpha() == 0 {
+                        continue;
+                    }
+                    let (x, y) = (ix + (i as u32 % side) as i32, iy + (i as u32 / side) as i32);
+                    let c = p.demultiply();
+                    super::switcher::blend_px(pixels, w, h, x, y, [c.red(), c.green(), c.blue()], alpha * c.alpha() as f32 / 255.0);
+                }
+            }
+            tx += 26 * s;
+        }
+        // the 6 px accent dot of the current workspace, or the 12 px check of a toggle that is on; the text moves right 20 px for it
+        if row.dot {
+            let d = Rect { x: tx, y: r.y + (r.height as i32 - 6 * s) / 2, width: 6 * s as u32, height: 6 * s as u32 };
+            fill_rr(pixels, w, h, d, 3.0 * sf, accent, al(255.0));
+            tx += 20 * s;
+        } else if row.check {
+            draw_check(pixels, w, h, tx, r.y + (r.height as i32 - 12 * s) / 2, s, accent, alpha);
+            tx += 20 * s;
+        }
+        super::draw_aa_text(pixels, w, h, tx.max(0) as u32, ty.max(0) as u32, &row.label, [colour[0], colour[1], colour[2], al(255.0)], &font, px);
+        if row.pin.is_some() {
+            // the shortcut, caption size, in the muted text colour, at the trailing edge
+            let sp = 12.0 * sf;
+            let sw = text_width("Alt+F5", sp);
+            super::draw_aa_text(pixels, w, h, (r.x + r.width as i32 - 12 * s - sw.ceil() as i32).max(0) as u32, (r.y + (r.height as i32 - (sp * 1.2).ceil() as i32) / 2).max(0) as u32, "Alt+F5", [secondary[0], secondary[1], secondary[2], al(255.0)], &font, sp);
+        }
+        if row.submenu {
+            draw_chevron(pixels, w, h, r.x + r.width as i32 - 12 * s - 8 * s, r.y + (r.height as i32 - 8 * s) / 2, s, secondary, alpha);
+        }
+        if row.selected {
+            // the two-stroke ring inset into the row: 1 px outer, 1 px inner, no fill
+            let ringr = Rect { x: r.x + 4 * s, y: r.y, width: r.width.saturating_sub(8 * s as u32), height: r.height };
+            stroke_rr(pixels, w, h, ringr, 5.0 * sf, sf, ring_outer, al(255.0));
+            let inner = Rect { x: ringr.x + s, y: ringr.y + s, width: ringr.width.saturating_sub(2 * s as u32), height: ringr.height.saturating_sub(2 * s as u32) };
+            stroke_rr(pixels, w, h, inner, 4.0 * sf, sf, ring_inner, al(255.0));
+        }
+    }
+}
+
+/// A 12 x 12 px check mark (two strokes), `s` px per logical px.
+fn draw_check(pixels: &mut [u8], w: u32, h: u32, x: i32, y: i32, s: i32, c: [u8; 3], alpha: f32) {
+    let seg = |pixels: &mut [u8], (x0, y0): (f32, f32), (x1, y1): (f32, f32)| {
+        let steps = ((x1 - x0).abs().max((y1 - y0).abs()) * 2.0 * s as f32) as i32;
+        for i in 0..=steps.max(1) {
+            let t = i as f32 / steps.max(1) as f32;
+            let (px, py) = (x as f32 + (x0 + (x1 - x0) * t) * s as f32, y as f32 + (y0 + (y1 - y0) * t) * s as f32);
+            for dy in 0..s.max(1) + 1 {
+                for dx in 0..s.max(1) + 1 {
+                    super::switcher::blend_px(pixels, w, h, px as i32 + dx - s / 2, py as i32 + dy - s / 2, c, alpha * 0.9);
+                }
+            }
+        }
+    };
+    seg(pixels, (1.5, 6.5), (4.5, 9.5));
+    seg(pixels, (4.5, 9.5), (10.5, 2.5));
+}
+
+/// An 8 x 8 px chevron pointing right.
+fn draw_chevron(pixels: &mut [u8], w: u32, h: u32, x: i32, y: i32, s: i32, c: [u8; 3], alpha: f32) {
+    for i in 0..=8 * s {
+        let d = if i <= 4 * s { i } else { 8 * s - i };
+        for t in 0..s.max(1) {
+            super::switcher::blend_px(pixels, w, h, x + (2 * s * 3 / 4) + d - 2 * s + t, y + i, c, alpha * 0.9);
+        }
+    }
+}
+
+struct RowSpec {
+    rect: Rect,
+    label: String,
+    enabled: bool,
+    selected: bool,
+    destructive: bool,
+    submenu: bool,
+    /// a toggle that is on
+    check: bool,
+    /// the current workspace
+    dot: bool,
+    /// BL3375: the Always on Top row: Some(checked): the pin icon leads, `Alt+F5` trails, and a checked row has the `selected` surface and an accent marker
+    pin: Option<bool>,
+}
+
+fn menu_rows(state: &CompositorState, lay: &Layout) -> Vec<RowSpec> {
+    let Some(menu) = state.window_menu.as_ref() else { return Vec::new() };
+    let Some(ws) = state.windows.get(&menu.window) else { return Vec::new() };
+    lay.rows
+        .iter()
+        .enumerate()
+        .map(|(i, (item, rect))| RowSpec {
+            rect: *rect,
+            label: item.label(ws.maximized).to_string(),
+            enabled: crate::window_menu::enabled(state, menu.window, *item),
+            selected: i == menu.index && matches!(menu.mode, Mode::Menu | Mode::Workspaces(_)) && !matches!(menu.mode, Mode::Workspaces(_)) || (i == menu.index && matches!(menu.mode, Mode::Workspaces(_))),
+            destructive: *item == Item::Close,
+            submenu: *item == Item::MoveToWorkspace,
+            check: *item == Item::AlwaysOnTop && crate::windows::is_always_on_top(state, menu.window),
+            pin: (*item == Item::AlwaysOnTop).then(|| crate::windows::is_always_on_top(state, menu.window)),
+            dot: false,
+        })
+        .collect()
+}
+
+fn sub_rows(state: &CompositorState, lay: &Layout) -> Vec<RowSpec> {
+    let Some(menu) = state.window_menu.as_ref() else { return Vec::new() };
+    let Some((_, rows)) = lay.sub.as_ref() else { return Vec::new() };
+    let names = state.pane.workspace_names();
+    let here = crate::windows::window_workspace(state, menu.window);
+    let chosen = if let Mode::Workspaces(j) = menu.mode { Some(j) } else { None };
+    rows.iter()
+        .enumerate()
+        .map(|(i, r)| RowSpec {
+            rect: *r,
+            label: format!("Workspace {}", names.get(i).cloned().unwrap_or_default()),
+            enabled: i != here,
+            selected: Some(i) == chosen,
+            destructive: false,
+            submenu: false,
+            check: false,
+            pin: None,
+            dot: i == here,
+        })
+        .collect()
+}
+
+/// The menu, its submenu, the mode outline and the pill into the CPU frame `pixels` (physical px, `scale` per logical px).
+pub fn draw(pixels: &mut [u8], w: u32, h: u32, state: &CompositorState, scale: u32) {
+    draw_outline(pixels, w, h, state, scale, (0, 0));
+    if let Some(lay) = layout(state) {
+        let (rect, rows, seps, a) = animated_menu(state, &lay);
+        draw_panel(pixels, w, h, state, scale, (0, 0), true, rect, &rows, &seps, a, R_MENU);
+        if let Some((srect, srows, sa)) = animated_submenu(state, &lay) {
+            draw_panel(pixels, w, h, state, scale, (0, 0), true, srect, &srows, &[], sa, R_MENU);
+        }
+    }
+    draw_pill(pixels, w, h, state, scale, (0, 0), true);
+}
+
+/// The outline of the window in Move or Resize: 2 px of `accent` on the outer edge of its frame, solid, no shadow.
+fn draw_outline(pixels: &mut [u8], w: u32, h: u32, state: &CompositorState, scale: u32, origin: (i32, i32)) {
+    let Some((frame, radius, _, _)) = mode_rects(state) else { return };
+    let s = scale.max(1) as i32;
+    let accent = hex(&state.active_theme.colours.accent, [53, 105, 189]);
+    let r = Rect { x: frame.x * s - origin.0, y: frame.y * s - origin.1, width: frame.width * s as u32, height: frame.height * s as u32 };
+    stroke_rr(pixels, w, h, r, (radius as i32 * s) as f32, 2.0 * s as f32, accent, 255);
+}
+
+fn draw_pill(pixels: &mut [u8], w: u32, h: u32, state: &CompositorState, scale: u32, origin: (i32, i32), backdrop: bool) {
+    let Some((_, _, pill, label)) = mode_rects(state) else { return };
+    let s = scale.max(1) as i32;
+    let sf = s as f32;
+    let dark = state.windows_dark;
+    let c = &state.active_theme.colours;
+    let (surface, on) = (hex(&c.surface, [24, 26, 32]), hex(&c.on_surface, [241, 243, 244]));
+    let reduced = state.display_modes.reduced_transparency;
+    let alpha = {
+        // the pill fades in over 120 ms
+        if crate::windows::motion::reduced(state) { 1.0 } else {
+            state.window_menu.as_ref().map_or(1.0, |m| (m.opened.elapsed().as_millis() as f32 / 120.0).clamp(0.0, 1.0))
+        }
+    };
+    let r = Rect { x: pill.x * s - origin.0, y: pill.y * s - origin.1, width: pill.width * s as u32, height: pill.height * s as u32 };
+    if !reduced && backdrop {
+        frost_rr(pixels, w, h, r, 8.0 * sf, super::glass::material_blur("hud") * s as u32, alpha);
+    }
+    let tint = if reduced { 1.0 } else { super::glass::material_mode_num("hud", "tint_alpha", dark).unwrap_or(0.78) };
+    fill_rr(pixels, w, h, r, 8.0 * sf, surface, (tint * 255.0 * alpha).round() as u8);
+    let font = super::inter_font();
+    let px = 12.0 * sf;
+    let ty = r.y + (r.height as i32 - (px * 1.2).ceil() as i32) / 2;
+    super::draw_aa_text(pixels, w, h, (r.x + 8 * s).max(0) as u32, ty.max(0) as u32, &pill_text(label), [on[0], on[1], on[2], (255.0 * alpha).round() as u8], &font, px);
+}
+
+/// The menu as a premultiplied image of its own and where it goes (physical px), for the GPU, which draws the shadow and the glass.
+pub fn menu_image(state: &CompositorState, scale: u32) -> Option<(Rect, Vec<u8>, u32, u32)> {
+    let lay = layout(state)?;
+    let s = scale.max(1);
+    let (rect, rows, seps, a) = animated_menu(state, &lay);
+    let r = Rect { x: rect.x * s as i32, y: rect.y * s as i32, width: rect.width * s, height: rect.height * s };
+    let mut px = vec![0u8; (r.width * r.height * 4) as usize];
+    draw_panel(&mut px, r.width, r.height, state, s, (r.x, r.y), false, rect, &rows, &seps, a, R_MENU);
+    Some((r, px, r.width, r.height))
+}
+
+pub fn submenu_image(state: &CompositorState, scale: u32) -> Option<(Rect, Vec<u8>, u32, u32)> {
+    let lay = layout(state)?;
+    let s = scale.max(1);
+    let (srect, rows, a) = animated_submenu(state, &lay)?;
+    let r = Rect { x: srect.x * s as i32, y: srect.y * s as i32, width: srect.width * s, height: srect.height * s };
+    let mut px = vec![0u8; (r.width * r.height * 4) as usize];
+    draw_panel(&mut px, r.width, r.height, state, s, (r.x, r.y), false, srect, &rows, &[], a, R_MENU);
+    Some((r, px, r.width, r.height))
+}
+
+pub fn pill_image(state: &CompositorState, scale: u32) -> Option<(Rect, Vec<u8>, u32, u32)> {
+    let (_, _, pill, _) = mode_rects(state)?;
+    let s = scale.max(1);
+    let r = Rect { x: pill.x * s as i32, y: pill.y * s as i32, width: pill.width * s, height: pill.height * s };
+    let mut px = vec![0u8; (r.width * r.height * 4) as usize];
+    draw_pill(&mut px, r.width, r.height, state, s, (r.x, r.y), false);
+    Some((r, px, r.width, r.height))
+}
+
+/// The outline alone, an image the size of the window's frame, for the GPU.
+pub fn outline_image(state: &CompositorState, scale: u32) -> Option<(Rect, Vec<u8>, u32, u32)> {
+    let (frame, _, _, _) = mode_rects(state)?;
+    let s = scale.max(1);
+    let r = Rect { x: frame.x * s as i32, y: frame.y * s as i32, width: frame.width * s, height: frame.height * s };
+    let mut px = vec![0u8; (r.width * r.height * 4) as usize];
+    draw_outline(&mut px, r.width, r.height, state, s, (r.x, r.y));
+    Some((r, px, r.width, r.height))
+}

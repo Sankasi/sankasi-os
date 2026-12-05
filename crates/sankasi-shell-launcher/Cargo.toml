@@ -1,0 +1,9 @@
+[package]
+name = "sankasi-shell-launcher"
+version = "0.1.0"
+license = "Apache-2.0"
+edition = "2021"
+
+[dependencies]
+sankasi-calendar = { path = "../sankasi-calendar" }
+chrono = { version = "0.4", default-features = false, features = ["serde"] }

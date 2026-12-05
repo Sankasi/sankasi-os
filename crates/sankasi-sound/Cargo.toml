@@ -1,0 +1,12 @@
+[package]
+name = "sankasi-sound"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "Sankasi sound theme lookup and play_event(name): honours the sound-effects setting, no audio library linked"
+
+[dependencies]
+serde_json = "1"
+
+[dev-dependencies]
+serial_test = "3"

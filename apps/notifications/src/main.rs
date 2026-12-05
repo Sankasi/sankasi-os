@@ -1,0 +1,1709 @@
+//! Sankasi Notifications — org.freedesktop.Notifications D-Bus server with toast popups.
+//!
+//! Provides:
+//! - D-Bus server on session bus (org.freedesktop.Notifications)
+//! - Toast popups drawn in bottom-right corner using theme tokens (Design mockup 01450d1)
+//! - (the Notification Centre panel is the top bar's popover, shell/top-bar-native; BL2374)
+//! - Notification list accessible via Unix socket for the top bar bell
+//! - Do Not Disturb mode (suppresses toasts, critical always shows)
+//!
+//! Socket path: $XDG_RUNTIME_DIR/sankasi-notifications.sock (the daemon runs as the user: /run is not writable for it)
+//! Protocol: JSON-encoded BarRequest → BarResponse (see model.rs)
+
+mod battery_monitor;
+mod dbus_server;
+mod announce;
+mod appicon;
+mod avoid;
+mod focus;
+mod grouping;
+mod layer_ui;
+mod model;
+#[cfg(test)]
+mod bl1357_tests;
+#[cfg(test)]
+mod bl2243_tests;
+mod reply;
+mod toast_keys;
+#[cfg(test)]
+mod bl2189_bl2190_tests;
+#[cfg(test)]
+mod bl3367_bl3371_tests;
+#[cfg(test)]
+mod bl2260_tests;
+#[cfg(test)]
+mod bl2590_tests;
+#[cfg(test)]
+mod bl3120_tests;
+#[cfg(test)]
+mod bl2934_soak_tests;
+#[cfg(test)]
+mod bl2574_tests;
+
+// ---------------------------------------------------------------------------
+// BL3423 tests: idle CPU near zero — notifications app idle timeout
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+#[path = "bl3423_tests.rs"]
+mod bl3423_tests;
+mod swipe;
+mod prefs;
+// BL581: thermal throttling notification via sysfs thermal zones.
+mod thermal_monitor;
+
+use log::info;
+use sankasi_toolkit::render::Renderer;
+use sankasi_toolkit::text::FontCache;
+use sankasi_ui::theme::Theme;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::UnixListener;
+
+use crate::model::{BarRequest, BarResponse, NotificationStore};
+
+/// The runtime directory the activation requests go to: `$XDG_RUNTIME_DIR` (`/tmp` when unset). Under test each thread has its own,
+/// set with `set_test_runtime_dir`, so parallel tests never share (or rewrite) a process-wide variable.
+pub fn runtime_dir() -> String {
+    #[cfg(test)]
+    if let Some(d) = TEST_RUNTIME_DIR.with(|d| d.borrow().clone()) {
+        return d;
+    }
+    std::env::var("XDG_RUNTIME_DIR").unwrap_or_else(|_| "/tmp".into())
+}
+
+#[cfg(test)]
+thread_local! {
+    static TEST_RUNTIME_DIR: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+/// This test thread's own runtime directory.
+#[cfg(test)]
+pub fn set_test_runtime_dir(dir: &std::path::Path) {
+    TEST_RUNTIME_DIR.with(|d| *d.borrow_mut() = Some(dir.to_string_lossy().into_owned()));
+}
+
+/// Where the socket is when `$XDG_RUNTIME_DIR` is not set.
+const FALLBACK_SOCKET_PATH: &str = "/run/sankasi-notifications.sock";
+
+/// The default socket path: in the user's runtime directory. The daemon runs as the logged-in user, so it could not bind under
+/// /run (the test machine 26 Nov: "Socket listener error: Permission denied", and the bar's bell and notification centre stayed empty).
+pub fn default_socket_path(xdg_runtime_dir: Option<&str>) -> String {
+    match xdg_runtime_dir.filter(|d| !d.is_empty()) {
+        Some(d) => format!("{}/sankasi-notifications.sock", d.trim_end_matches('/')),
+        None => FALLBACK_SOCKET_PATH.to_string(),
+    }
+}
+
+/// The socket path: `$SANKASI_NOTIFICATIONS_SOCKET` when set (tests), else the default in the runtime directory. The top bar
+/// and the update checker compute the same path.
+fn socket_path() -> String {
+    std::env::var("SANKASI_NOTIFICATIONS_SOCKET")
+        .ok()
+        .filter(|p| !p.is_empty())
+        .unwrap_or_else(|| default_socket_path(std::env::var("XDG_RUNTIME_DIR").ok().as_deref()))
+}
+
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    {
+        // zbus logs every message it reads and writes at INFO: the top bar's reached 29.9 GB on the test machine (26 Nov). zbus and tracing stay at warn
+        // unless RUST_LOG names zbus itself.
+        let mut b = env_logger::Builder::from_default_env();
+        if !std::env::var("RUST_LOG").is_ok_and(|v| v.contains("zbus")) {
+            b.parse_filters("zbus=warn,tracing=warn");
+        }
+        b.init();
+    }
+    info!("sankasi-notifications starting");
+
+    let store = NotificationStore::new();
+
+    // Spawn D-Bus server task.
+    let dbus_store = store.clone();
+    let dbus_handle = tokio::spawn(async move {
+        if let Err(e) = dbus_server::serve(dbus_store).await {
+            log::error!("D-Bus server error: {}", e);
+        }
+    });
+
+    // Spawn socket listener task for top bar communication.
+    let socket_store = store.clone();
+    let socket_handle = tokio::spawn(async move {
+        if let Err(e) = run_socket_listener(socket_store).await {
+            log::error!("Socket listener error: {}", e);
+        }
+    });
+
+    // Focus modes: enforced from desktop.json, the schedule and the sharing / full-screen signals.
+    tokio::spawn(run_focus_watcher(store.clone()));
+
+    // Run toast UI on the main thread (Wayland window).
+    let ui_store = store.clone();
+    let ui_handle = tokio::task::spawn_blocking(move || {
+        run_toast_ui(ui_store);
+    });
+
+    // The D-Bus service is the daemon: it ends the process. The bar socket and the toast window are helpers; when
+    // one cannot run (no Wayland display, /run not writable) the notifications are still taken and kept in history,
+    // so that is logged, not fatal (it used to end the whole daemon, which made the service vanish from the bus).
+    tokio::spawn(async move {
+        let _ = socket_handle.await;
+        info!("Socket listener exited");
+    });
+    tokio::spawn(async move {
+        let _ = ui_handle.await;
+        info!("Toast UI exited");
+    });
+    let _ = dbus_handle.await;
+    info!("D-Bus server exited");
+
+    // Clean up socket file.
+    let _ = std::fs::remove_file(socket_path());
+
+    info!("sankasi-notifications exiting");
+    Ok(())
+}
+
+/// Run the Unix socket listener for top bar queries.
+async fn run_socket_listener(store: NotificationStore) -> anyhow::Result<()> {
+    // Remove stale socket file.
+    let path = socket_path();
+    let _ = std::fs::remove_file(&path);
+
+    let listener = UnixListener::bind(&path)?;
+    info!("Socket listener ready at {}", path);
+
+    loop {
+        let (mut stream, _) = listener.accept().await?;
+        let store = store.clone();
+
+        tokio::spawn(async move {
+            let mut buf = vec![0u8; 4096];
+            let n = match stream.read(&mut buf).await {
+                Ok(n) if n > 0 => n,
+                _ => return,
+            };
+
+            let req: BarRequest = match serde_json::from_slice(&buf[..n]) {
+                Ok(r) => r,
+                Err(e) => {
+                    let resp = BarResponse::Error(format!("invalid request: {}", e));
+                    let json = serde_json::to_vec(&resp).unwrap_or_default();
+                    let _ = stream.write_all(&json).await;
+                    return;
+                }
+            };
+
+            let resp = handle_bar_request(&store, req);
+            let json = serde_json::to_vec(&resp).unwrap_or_default();
+            let _ = stream.write_all(&json).await;
+        });
+    }
+}
+
+/// Handle a single bar request and return the response.
+fn handle_bar_request(store: &NotificationStore, req: BarRequest) -> BarResponse {
+    match req {
+        BarRequest::GetNotifications => {
+            BarResponse::Notifications(store.all_notifications())
+        }
+        BarRequest::MarkRead(id) => {
+            store.mark_read(id);
+            BarResponse::Ok
+        }
+        BarRequest::ClearAll => {
+            store.clear_all();
+            BarResponse::Ok
+        }
+        BarRequest::ClearApp(app) => {
+            store.clear_app(&app);
+            BarResponse::Ok
+        }
+        // BL466: clear a single notification from history (and dismiss its toast if still showing).
+        BarRequest::ClearOne(id) => {
+            store.remove_notification(id);
+            BarResponse::Ok
+        }
+        BarRequest::GetDnd => {
+            BarResponse::DndState(store.dnd_effective())
+        }
+        BarRequest::GetSuppressed => BarResponse::Suppressed(store.dnd_suppressed()),
+        BarRequest::SetDnd(enabled) => {
+            store.set_dnd(enabled);
+            BarResponse::Ok
+        }
+        BarRequest::DismissToast(id) => {
+            store.dismiss_toast(id);
+            BarResponse::Ok
+        }
+        BarRequest::GetToasts => {
+            // ones that already ran out are closed first
+            let shown = store.display_toasts();
+            BarResponse::Toasts(shown.iter().filter(|(_, closing)| closing.is_none()).map(|(n, _)| (n.id, store.toast_paused(n.id))).collect())
+        }
+        BarRequest::GetFocus => {
+            let cfg = focus::parse(&std::fs::read_to_string(prefs::desktop_json_path()).unwrap_or_default());
+            let active = store.focus_info();
+            let manual = active.as_ref().is_some_and(|a| cfg.active.as_deref() == Some(a.id.as_str()));
+            BarResponse::Focus { active, manual, profiles: cfg.profiles.iter().map(|p| p.info()).collect() }
+        }
+        BarRequest::SetFocus(id) => {
+            match write_focus_active(&prefs::desktop_json_path(), id.as_deref()) {
+                Ok(()) => {
+                    focus_tick(store);
+                    BarResponse::Ok
+                }
+                Err(e) => BarResponse::Error(e),
+            }
+        }
+        // BL185: Invoke a notification action, focusing/opening the sending app.
+        // Writes an activation request file that the compositor polls via
+        // take_activation_requests(), which calls activate_app(app_id).
+        BarRequest::Reply(id, text) => {
+            dbus_server::emit(dbus_server::Out::Replied(id, text));
+            dbus_server::emit(dbus_server::Out::Action(id, reply::ACTION_KEY.into()));
+            store.mark_read(id);
+            store.dismiss_toast(id);
+            BarResponse::Ok
+        }
+        BarRequest::InvokeAction(id, _action_key) => {
+            dbus_server::emit(dbus_server::Out::Action(id, _action_key.clone()));
+            let notifs = store.all_notifications();
+            if let Some(n) = notifs.iter().find(|n| n.id == id) {
+                let app_id = &n.app_name;
+                if !app_id.is_empty() {
+                    let rt = runtime_dir();
+                    let dir = std::path::PathBuf::from(&rt).join("sankasi").join("activate");
+                    let _ = std::fs::create_dir_all(&dir);
+                    let _ = std::fs::write(dir.join(app_id), "");
+                    log::info!("BL185: activation request written for app '{}'", app_id);
+                }
+            }
+            BarResponse::Ok
+        }
+    }
+}
+
+/// Write (or clear) `focus_active` in the desktop.json at `path`, keeping every other key.
+fn write_focus_active(path: &std::path::Path, id: Option<&str>) -> Result<(), String> {
+    let mut v: serde_json::Value = std::fs::read_to_string(path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_else(|| serde_json::json!({}));
+    let o = v.as_object_mut().ok_or("desktop.json is not an object")?;
+    match id {
+        Some(id) => {
+            o.insert("focus_active".into(), serde_json::json!(id));
+        }
+        None => {
+            o.remove("focus_active");
+        }
+    }
+    if let Some(p) = path.parent() {
+        std::fs::create_dir_all(p).map_err(|e| e.to_string())?;
+    }
+    std::fs::write(path, serde_json::to_string_pretty(&v).map_err(|e| e.to_string())?).map_err(|e| e.to_string())
+}
+
+/// Work out the Focus in force from the desktop.json text, the local time and the signals, and switch the store to it. Returns the
+/// id of the summary notification when a Focus that ended posted one.
+fn focus_apply(store: &NotificationStore, desktop_json: &str, weekday: u8, minutes: u16, sig: &focus::Signals) -> Option<u32> {
+    let cfg = focus::parse(desktop_json);
+    let next = focus::evaluate(&cfg, weekday, minutes, sig).cloned();
+    store.set_focus(next, cfg.summary)
+}
+
+/// One pass of the Focus watcher: read the file and the signals, apply.
+fn focus_tick(store: &NotificationStore) {
+    let (wd, mins) = focus::local_now();
+    let text = std::fs::read_to_string(prefs::desktop_json_path()).unwrap_or_default();
+    // BL1828: the Do Not Disturb schedule Settings wrote
+    if let Some(s) = prefs::Prefs::parse(&text).dnd_schedule {
+        store.set_dnd_schedule(s);
+    }
+    let sig = focus::read_signals();
+    // BL2783: auto-enable DND during screen sharing when no focus mode is active.
+    store.apply_screen_share_dnd(sig.screen_capture);
+    if focus_apply(store, &text, wd, mins, &sig).is_some() {
+        info!("focus: ended, summary posted");
+    }
+}
+
+/// Every two seconds: a mode turned on in the Control Center or Settings, a schedule coming round, sharing starting or a
+/// full-screen app taking focus all change the Focus in force.
+async fn run_focus_watcher(store: NotificationStore) {
+    loop {
+        let s = store.clone();
+        // BL2190: toasts that came and went since the last pass (and the centre's items) are in the accessibility tree
+        let _ = tokio::task::spawn_blocking(move || {
+            focus_tick(&s);
+            announce::sync(&s);
+        })
+        .await;
+        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+    }
+}
+
+/// Run the toast popup UI window.
+/// BL185: Activate the sending app by writing its app_name to the compositor's
+/// activate socket (`$XDG_RUNTIME_DIR/sankasi/activate/<app_name>`). The compositor
+/// picks up this file on its next tick and focuses the matching window.
+fn activate_app_by_name(app_name: &str) {
+    if app_name.is_empty() {
+        return;
+    }
+    let Some(rt) = std::env::var_os("XDG_RUNTIME_DIR") else {
+        return;
+    };
+    let dir = std::path::PathBuf::from(rt).join("sankasi").join("activate");
+    let _ = std::fs::create_dir_all(&dir);
+    let path = dir.join(app_name);
+    // Touch the file — contents are irrelevant, only the filename matters.
+    let _ = std::fs::write(&path, b"");
+    log::info!("BL185: activated app '{}' via compositor socket", app_name);
+}
+
+/// The plain-window fallback is for other desktops only.
+fn fallback_window_allowed(xdg_current_desktop: Option<&str>) -> bool {
+    !xdg_current_desktop.is_some_and(|d| d.split(':').any(|p| p.eq_ignore_ascii_case("sankasi")))
+}
+
+fn run_toast_ui(store: NotificationStore) {
+    // BL687: prefer the layer-shell toast surface (frosted by the compositor); fall back to a plain window.
+    if layer_ui::run(store.clone()) {
+        return;
+    }
+    // In a Sankasi session the plain 380x500 window would be maximised like any app (seen on a VM first login, where the
+    // layer shell was refused because the binary was not root-owned): no window, a log line. Notifications still reach the
+    // history and the bar.
+    if !fallback_window_allowed(std::env::var("XDG_CURRENT_DESKTOP").ok().as_deref()) {
+        log::warn!("toast: no layer shell in a Sankasi session: no toast window (notifications still go to the history)");
+        return;
+    }
+    use sankasi_toolkit::window::{Window, WindowConfig, WindowEvent};
+
+    // Live theme: re-reads ~/.config/sankasi/look each frame so Notifications
+    // switches between light/dark without restart when desktop.json changes.
+    let mut theme = sankasi_ui::theme::current_theme();
+
+    // Toast area: bottom-right corner, 380px wide, enough height for 5 toasts.
+    let toast_w: u32 = 380;
+    let toast_h: u32 = 500;
+
+    let mut window = match Window::new(WindowConfig {
+        title: "Sankasi Notifications".into(),
+        width: toast_w,
+        height: toast_h,
+        app_id: "sankasi-notifications".into(),
+    }) {
+        Ok(w) => w,
+        Err(e) => {
+            log::warn!("Could not create toast window (headless?): {}", e);
+            return;
+        }
+    };
+
+    let mut renderer = Renderer::new(toast_w, toast_h);
+    let mut font = FontCache::new(13.0);
+
+    // BL185: track pointer position for click-to-activate on notification toasts.
+    let mut pointer_x: f64 = 0.0;
+    let mut pointer_y: f64 = 0.0;
+    // BL687: when each toast first appeared, for the 200 ms slide-in.
+    let mut first_seen: std::collections::HashMap<u32, std::time::Instant> = std::collections::HashMap::new();
+
+    while !window.is_closed() {
+        // BL3423: frames at ~60 Hz while a toast is up (slide-in, expiry); otherwise wake at most once a second.
+        let events = window.wait_events_or_fds(&[], if store.active_toasts().is_empty() { 1000 } else { 16 });
+        let mut needs_redraw = false;
+
+        for ev in &events {
+            needs_redraw |= renderer.press.event(ev);
+            match ev {
+                WindowEvent::RedrawNeeded | WindowEvent::Resized { .. } => {
+                    needs_redraw = true;
+                }
+                WindowEvent::PointerMotion { x, y } => {
+                    pointer_x = *x;
+                    pointer_y = *y;
+                }
+                // BL185: clicking a toast body activates the sending app.
+                // Close button region is excluded (top-right 24×24 of each toast).
+                WindowEvent::PointerButton { button: 0x110, pressed: true } => {
+                    let toasts = store.active_toasts();
+                    let margin: u32 = 16;
+                    let item_h: u32 = 80;
+                    let gap: u32 = 12;
+                    let tw = toast_w.saturating_sub(32);
+                    let px = pointer_x as i32;
+                    let py = pointer_y as i32;
+                    // BL687: newest first, stacked down from the top-right corner.
+                    for (i, notif) in toasts.iter().rev().enumerate().take(model::MAX_TOASTS) {
+                        let ty = model::toast_slot_y(i, margin as i32, item_h as i32, gap as i32);
+                        if ty + item_h as i32 > toast_h as i32 {
+                            break;
+                        }
+                        let tx = margin as i32;
+                        // Hit test: inside this toast's rect.
+                        if px >= tx && px < tx + tw as i32
+                            && py >= ty && py < ty + item_h as i32
+                        {
+                            // Exclude close button region (top-right 24×24).
+                            let (close_x,close_y,close_w,close_h) = toast_close_rect((tx,ty,tw,item_h));
+                            if px >= close_x && px < close_x + close_w as i32
+                                && py >= close_y && py < close_y + close_h as i32
+                            {
+                                // Clicked the close button — dismiss instead.
+                                store.dismiss_toast(notif.id);
+                                needs_redraw = true;
+                            } else {
+                                // Clicked the toast body — activate the sending app.
+                                activate_app_by_name(&notif.app_name);
+                            }
+                            break;
+                        }
+                    }
+                }
+                WindowEvent::Closed => break,
+                _ => {}
+            }
+        }
+
+        if needs_redraw || !store.active_toasts().is_empty() {
+            // Live theme switch: re-read platform look file on every redraw.
+            theme = sankasi_ui::theme::current_theme();
+            let now = std::time::Instant::now();
+            let live: Vec<u32> = store.active_toasts().iter().map(|n| n.id).collect();
+            first_seen.retain(|id, _| live.contains(id));
+            for id in &live {
+                first_seen.entry(*id).or_insert(now);
+            }
+            let ages: std::collections::HashMap<u32, u64> = first_seen
+                .iter()
+                .map(|(id, t)| (*id, now.duration_since(*t).as_millis() as u64))
+                .collect();
+            draw_toasts_at(&mut renderer, &theme, &mut font, &store, &ages);
+        }
+    }
+}
+
+/// Toast card corner radius: token `radius.lg`.
+pub const TOAST_RADIUS: u32 = 14;
+const TOAST_PILL_PAD: i32 = 10;
+
+/// BL2555 (5.1): the face behind a ghost button: the `hover` fill under the pointer, the `selected` one while it is pressed (radius sm).
+pub fn ghost_face(buf: &mut Renderer, theme: &Theme, rect: (i32, i32, i32, i32), radius: u32) {
+    let st = buf.press.state(rect);
+    let token = if st.pressed {
+        "selected"
+    } else if st.hovered {
+        "hover"
+    } else {
+        return;
+    };
+    let (x, y, w, h) = rect;
+    buf.fill_rounded_rect(x, y, w.max(0) as u32, h.max(0) as u32, radius, theme.token(token).unwrap_or(theme.hover));
+}
+
+/// BL2555: how much taller a toast card is when it carries the action row (12 px under the body, the 28 px buttons, 16 px padding):
+/// the buttons sit below the body text and never over it.
+pub const ACTION_EXTRA_H: i32 = 24;
+
+/// BL2555: how much taller than the 80 px base the card of `n` is: the reply field's row while it is being written, the action row
+/// when it has actions.
+pub fn toast_extra_h(n: &model::Notification, replying: bool) -> i32 {
+    if let Some(c) = &n.card {
+        return card_h(c) - 80;
+    }
+    if replying {
+        reply::EXTRA_H
+    } else if !toast_action_labels(n).is_empty() {
+        ACTION_EXTRA_H
+    } else {
+        0
+    }
+}
+
+/// BL3368: `toast_extra_h` while the reply field opens or collapses: the card is the action row's height when the field is shut and the field's when
+/// it is open, and `reply.frac` of the way between while it moves.
+pub fn toast_extra_h_frac(n: &model::Notification, reply: Option<&reply::Reply>) -> i32 {
+    match reply {
+        None => toast_extra_h(n, false),
+        Some(r) => {
+            let from = ACTION_EXTRA_H as f32;
+            (from + (reply::EXTRA_H as f32 - from) * r.frac.clamp(0.0, 1.0)).round() as i32
+        }
+    }
+}
+
+/// BL2574: the height of a device card: 12 px padding, the 20 px title, then the path (18) and the 28 px buttons (mounted), the progress
+/// row (16) and the disabled button (writing), or the one line of text (safe to remove), 12 px padding.
+pub fn card_h(c: &model::Card) -> i32 {
+    match c.kind.as_str() {
+        model::CARD_MOUNTED => 12 + 20 + 18 + 8 + 28 + 12,
+        model::CARD_WRITING => 12 + 20 + 8 + 16 + 8 + 28 + 12,
+        _ => 12 + 20 + 18 + 12,
+    }
+}
+
+/// The action labels a toast shows as buttons (at most two; the "default" action is the card click itself).
+pub fn toast_action_labels(n: &model::Notification) -> Vec<String> {
+    n.actions
+        .chunks(2)
+        .filter(|p| p.len() == 2 && p[0] != "default" && !p[1].is_empty())
+        .take(2)
+        .map(|p| action_label(&p[1]))
+        .collect()
+}
+
+/// BL2555 (docs/design/installer-and-notifications.md 5.1): an action label is cut at 12 characters with an ellipsis (the 12th
+/// character is the ellipsis).
+pub const ACTION_LABEL_MAX: usize = 12;
+
+pub fn action_label(label: &str) -> String {
+    if label.chars().count() <= ACTION_LABEL_MAX {
+        return label.to_string();
+    }
+    label.chars().take(ACTION_LABEL_MAX - 1).collect::<String>() + "\u{2026}"
+}
+
+/// The action key for the i-th shown action button (same filter as `toast_action_labels`).
+pub fn toast_action_keys(n: &model::Notification) -> Vec<String> {
+    n.actions.chunks(2).filter(|p| p.len() == 2 && p[0] != "default" && !p[1].is_empty()).take(2).map(|p| p[0].clone()).collect()
+}
+
+/// The 28 px dismiss target surrounds the smaller cross and stays inside the card.
+pub fn toast_close_rect((x,y,w,_h): (i32,i32,u32,u32)) -> (i32,i32,u32,u32) {
+    (x + w as i32 - 28, y + 8, 28, 28)
+}
+
+/// BL2574: the buttons of a device card: 28 px high, at least 64 px wide, radius sm, 8 px apart, right-aligned along the bottom (16 px
+/// from the right edge, 12 px from the bottom). Any other toast keeps its left-aligned pills.
+pub fn toast_action_rects_for(n: &model::Notification, card: (i32, i32, u32, u32), label_widths: &[i32]) -> Vec<(i32, i32, u32, u32)> {
+    if n.card.is_none() {
+        return toast_action_rects(card, label_widths);
+    }
+    let widths: Vec<i32> = label_widths.iter().map(|lw| (lw + 2 * TOAST_PILL_PAD).max(64)).collect();
+    let total: i32 = widths.iter().sum::<i32>() + 8 * (widths.len() as i32 - 1).max(0);
+    let mut x = card.0 + card.2 as i32 - 16 - total;
+    widths.iter().map(|w| { let r = (x, card.1 + card.3 as i32 - 12 - 28, *w as u32, 28u32); x += w + 8; r }).collect()
+}
+
+/// BL2574: the rotation (degrees clockwise) of the writing spinner for a clock in ms: one turn per 1000 ms, still under reduced motion.
+pub fn spinner_angle(now_ms: u64, reduce_motion: bool) -> f32 {
+    if reduce_motion { 0.0 } else { (now_ms % 1000) as f32 * 0.36 }
+}
+
+/// Rectangles (x, y, w, h) of the action pills on a card `(x, y, w, h)` for label widths, left-aligned under the text.
+pub fn toast_action_rects(card: (i32, i32, u32, u32), label_widths: &[i32]) -> Vec<(i32, i32, u32, u32)> {
+    let mut x = card.0 + 62;
+    label_widths
+        .iter()
+        .map(|lw| {
+            let w = (lw + 2 * TOAST_PILL_PAD).max(48);
+            let r = (x, card.1 + card.3 as i32 - 16 - 28, w as u32, 28u32);
+            x += w + 8;
+            r
+        })
+        .collect()
+}
+
+/// `text` cut with an ellipsis so it is at most `max_w` px wide.
+fn fit_text(font: &FontCache, text: &str, max_w: i32) -> String {
+    if font.measure(text) as i32 <= max_w {
+        return text.to_string();
+    }
+    let mut out: Vec<char> = text.chars().collect();
+    while !out.is_empty() {
+        out.pop();
+        let cand: String = out.iter().collect::<String>() + "\u{2026}";
+        if font.measure(&cand) as i32 <= max_w {
+            return cand;
+        }
+    }
+    "\u{2026}".into()
+}
+
+/// Draw active toast popups stacked from the bottom-right (Design mockup layout).
+fn draw_toasts(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, store: &NotificationStore) {
+    draw_toasts_at(buf, theme, font, store, &std::collections::HashMap::new());
+}
+
+/// `draw_toasts` with each toast's age (ms since it appeared) for the slide-in; an unknown age is settled.
+fn draw_toasts_at(
+    buf: &mut Renderer,
+    theme: &Theme,
+    font: &mut FontCache,
+    store: &NotificationStore,
+    ages: &std::collections::HashMap<u32, u64>,
+) {
+    draw_toasts_with(buf, theme, font, store, ages, &std::collections::HashMap::new(), None, None, None);
+}
+
+/// `draw_toasts_at` with each card moved sideways by its offset (a card being swiped away or springing back).
+fn draw_toasts_with(
+    buf: &mut Renderer,
+    theme: &Theme,
+    font: &mut FontCache,
+    store: &NotificationStore,
+    ages: &std::collections::HashMap<u32, u64>,
+    offsets: &std::collections::HashMap<u32, i32>,
+    reply: Option<&reply::Reply>,
+    key_focus: Option<&toast_keys::Focus>,
+    // BL2367: paint the card (its 1 px ring and its fill) in this one colour instead of border and surface: the layer surface draws
+    // the frame twice, over two different card colours, to tell the card's own material (translucent) from the text, icons and
+    // buttons on it (opaque)
+    card_fill: Option<[u8; 3]>,
+) {
+    let (w, h) = buf.size();
+    let bg = theme.token("bg").unwrap_or(theme.bg);
+    buf.clear(bg);
+
+    // the closing ones too (toast.exit): they are drawn at their fading alpha by the layer surface
+    // while a reply is being written the toast holding it is the only one shown
+    let toasts: Vec<_> = store.display_toasts().into_iter().rev().map(|(n, _)| n).filter(|n| reply.is_none_or(|r| r.id == n.id)).collect();
+    let surface = theme.token("surface").unwrap_or(theme.panel);
+    let fg = theme.fg;
+    let secondary = theme.token("secondary").unwrap_or(theme.mut_);
+    let muted = theme.token("muted").unwrap_or(theme.mut_);
+    let accent = theme.token("accent").unwrap_or([53, 105, 189]);
+    // BL2367 (depth-text-glass-rev1.md 3.1): small action labels and links are the text_action role, not the raw accent
+    let action_ink = theme.token("text_link_on_glass").or_else(|| theme.token("text_action")).unwrap_or(accent);
+    let border = theme.token("border").unwrap_or([41, 46, 54]);
+    let success = theme.token("success").unwrap_or([85, 198, 152]);
+    let warning = theme.token("warning").unwrap_or([231, 181, 94]);
+
+    // Toast dimensions per Design mockup: 380×80 px, 12px gap, 16px margin.
+    let toast_w: u32 = w.saturating_sub(32);
+    let toast_h: u32 = 80;
+    let gap: u32 = 12;
+    let margin: u32 = 16;
+
+    // BL687: newest first, stacked down from the top-right corner, each sliding in from the right in 200 ms.
+    let mut next_ty = margin as i32;
+    for (i, notif) in toasts.iter().rev().enumerate().take(model::MAX_TOASTS) {
+        let _ = i;
+        // BL2555: cards are as tall as their content: the action row or the reply field adds to the 80 px base
+        let extra_now = toast_extra_h_frac(notif, reply.filter(|r| r.id == notif.id));
+        let ty = next_ty;
+        next_ty += toast_h as i32 + extra_now + gap as i32;
+        if ty + toast_h as i32 + extra_now > h as i32 {
+            break;
+        }
+        let slide = model::toast_slide_x(
+            ages.get(&notif.id).copied().unwrap_or(model::TOAST_DONE_MS),
+            w as i32,
+            theme.reduce_motion,
+        );
+        let margin = margin as i32 + slide + offsets.get(&notif.id).copied().unwrap_or(0);
+        let replying = reply.filter(|r| r.id == notif.id);
+        // the card holding the reply field is taller
+        let toast_h = (toast_h as i32 + extra_now).max(0) as u32;
+
+        // Glass card: 1 px border ring, radius lg (14), the surface inside; the layer surface rounds and fades it.
+        let (cx, cw) = (margin as i32, toast_w);
+        buf.fill_rounded_rect(cx, ty, cw, toast_h, TOAST_RADIUS, card_fill.unwrap_or(border));
+        buf.fill_rounded_rect(cx + 1, ty + 1, cw - 2, toast_h - 2, TOAST_RADIUS - 1, card_fill.unwrap_or(surface));
+
+        // BL2574: a USB drive's card has its own content (docs/design/audio-usb-devices.md): glyph or spinner, title, path or progress, ghost buttons
+        if let Some(card) = &notif.card {
+            draw_device_card(buf, theme, font, notif, card, (cx, ty, cw, toast_h), key_focus, card_fill.unwrap_or(surface));
+            draw_text(buf, font, "×", margin as i32 + toast_w as i32 - 24, ty + 12, muted);
+            continue;
+        }
+
+        // App badge: 36 x 36 rounded tile (radius 10) with the app's initial, coloured by urgency.
+        let (icon_x, icon_y) = (cx + 14, ty + 14);
+        let icon_colour = match notif.urgency {
+            model::Urgency::Critical => [215, 110, 123],
+            model::Urgency::Normal => accent,
+            model::Urgency::Low => muted,
+        };
+        // the app's own icon on a quiet plate; the letter tile only when no icon can be found
+        match appicon::icon_for(&notif.app_name, &notif.icon, 28) {
+            Some(ic) => {
+                buf.fill_rounded_rect(icon_x, icon_y, 36, 36, 10, border);
+                let (bw, bh) = buf.size();
+                appicon::blit(buf.pixels_mut(), bw, bh, &ic, icon_x + 4, icon_y + 4);
+            }
+            None => {
+                buf.fill_rounded_rect(icon_x, icon_y, 36, 36, 10, icon_colour);
+                let initial: String = notif.app_name.chars().find(|c| c.is_alphanumeric()).map(|c| c.to_uppercase().to_string()).unwrap_or_else(|| "!".into());
+                let iw = font.measure(&initial) as i32;
+                draw_text(buf, font, &initial, icon_x + (36 - iw) / 2, icon_y + 9, [255, 255, 255]);
+            }
+        }
+
+        let text_x = cx + 62;
+        let has_actions = !toast_action_labels(notif).is_empty() && replying.is_none();
+        // Title (left) and the time (right, muted, before the close button).
+        let time_str = format_relative_time(notif.timestamp);
+        let text_scale = font.role_scale();
+        let tw = sankasi_toolkit::typography::with_role_scaled(sankasi_toolkit::typography::Role::Caption,text_scale,|caption| {
+            let tw=caption.measure(&time_str) as i32;
+            draw_text(buf,caption,&time_str,cx+cw as i32-34-tw,ty+12,muted);tw
+        });
+        let title_max = (cw as i32 - 62 - 34 - tw - 8).max(40);
+        sankasi_toolkit::typography::with_role_scaled(sankasi_toolkit::typography::Role::Headline,text_scale,|headline| {
+            draw_text(buf,headline,&fit_text(headline,&notif.summary,title_max),text_x,ty+12,fg);
+        });
+
+        // Body, one line, ellipsised to the card width; higher when action buttons take the bottom row.
+        let body_max = cw as i32 - 62 - 16;
+        let body_y = if has_actions { ty + 34 } else { ty + 34 };
+        if !notif.body.is_empty() {
+            draw_text(buf, font, &fit_text(font, &notif.body, body_max), text_x, body_y, secondary);
+        }
+
+        // Action buttons: pills, radius 10, the neutral hover fill.
+        let labels = toast_action_labels(notif);
+        let widths: Vec<i32> = sankasi_toolkit::typography::with_role_scaled(sankasi_toolkit::typography::Role::Headline,
+            text_scale,|headline| labels.iter().map(|l| headline.measure(l) as i32).collect());
+        let pill_fill = theme.token("hover").unwrap_or(border);
+        // BL2555 (docs/design/installer-and-notifications.md 5.1): ghost buttons, 28 px tall: no fill and no border at rest, the label in
+        // the accent family: `text_link_on_glass` (depth-text-glass-rev1 3.2: a fill-less action on glass), because the raw accent measures
+        // 2.8 to 4.2:1 on the glass card and BL2260 holds action text to 4.5:1; the neutral face (radius sm, 6 px) only while pressed
+        if replying.is_none() {
+            let pill_keys = toast_action_keys(notif);
+            for (pi, ((x, y, w, h), label)) in toast_action_rects_for(notif, (cx, ty, cw, toast_h), &widths).into_iter().zip(labels.iter()).enumerate() {
+                ghost_face(buf, theme, (x, y, w as i32, h as i32), 6);
+                // BL3367: Enter on a focused button shows the pressed face (the `selected` fill a pointer press shows) for the instant token
+                if key_focus.is_some_and(|f| f.pressed && f.id == notif.id && f.action.as_deref() == pill_keys.get(pi).map(String::as_str)) {
+                    buf.fill_rounded_rect(x, y, w, h, 6, theme.token("selected").unwrap_or(theme.hover));
+                }
+                sankasi_toolkit::typography::with_role_scaled(sankasi_toolkit::typography::Role::Headline,text_scale,
+                    |headline| draw_text(buf,headline,label,x+TOAST_PILL_PAD,y+2,action_ink));
+            }
+        }
+
+        // BL2189: the keyboard focus ring (docs/design/focus-ring-and-rulings.md: two strokes, flush to the element) on the
+        // toast, or on the action button that has the focus
+        if let Some(f) = key_focus.filter(|f| f.id == notif.id) {
+            match &f.action {
+                None => sankasi_toolkit::focus::draw_focus_ring_themed(buf, cx as f32, ty as f32, cw as f32, toast_h as f32, TOAST_RADIUS as f32, theme),
+                Some(key) => {
+                    let pills = toast_action_rects_for(notif, (cx, ty, cw, toast_h), &widths);
+                    if let Some(&(x, y, w, h)) = toast_action_keys(notif).iter().position(|k| k == key).and_then(|i| pills.get(i)) {
+                        sankasi_toolkit::focus::draw_focus_ring_themed(buf, x as f32, y as f32, w as f32, h as f32, (h / 2) as f32, theme);
+                    }
+                }
+            }
+        }
+
+        // The reply field and its Send button along the bottom of the taller card.
+        if let Some(r) = replying.filter(|r| !r.closing) {
+            let (field, send) = reply::field_rects((cx, ty, cw, toast_h));
+            let field_bg = theme.token("input_bg").unwrap_or(bg);
+            // BL3368: the field takes the focus ring, 2 px (look-and-feel section 4)
+            buf.fill_rounded_rect(field.0, field.1, field.2, field.3, 10, accent);
+            buf.fill_rounded_rect(field.0 + 2, field.1 + 2, field.2 - 4, field.3 - 4, 8, field_bg);
+            let max_w = field.2 as f32 - 24.0;
+            let shown = reply::visible_tail(&r.text, max_w, &|t: &str| font.measure(t));
+            let text_y = field.1 + 8;
+            if r.text.is_empty() {
+                draw_text(buf, font, "Write a reply\u{2026}", field.0 + 12, text_y, muted);
+            } else {
+                draw_text(buf, font, &shown, field.0 + 12, text_y, fg);
+            }
+            // the caret, after the last character
+            let caret_x = field.0 + 12 + font.measure(&shown) as i32 + 1;
+            buf.fill_rect(caret_x.min(field.0 + field.2 as i32 - 6), field.1 + 7, 1, 18, accent);
+            let send_fill = if r.can_send() { accent } else { pill_fill };
+            let send_fill = if r.can_send() { sankasi_toolkit::press::fill(buf,theme,(send.0,send.1,send.2 as i32,send.3 as i32),send_fill,true) } else { send_fill };
+            buf.fill_rounded_rect(send.0, send.1, send.2, send.3, 10, send_fill);
+            sankasi_toolkit::typography::with_role_scaled(sankasi_toolkit::typography::Role::Headline,text_scale,|headline| {
+                let sw=headline.measure("Send") as i32;
+                draw_text(buf,headline,"Send",send.0+(send.2 as i32-sw)/2,send.1+8,if r.can_send() { [255,255,255] } else {muted});
+            });
+        }
+
+        // Close button (× symbol, right-aligned).
+        draw_text(buf, font, "×", margin as i32 + toast_w as i32 - 24, ty + 12, muted);
+    }
+
+    // If no active toasts, show empty state.
+    if toasts.is_empty() {
+        draw_text(buf, font, "No notifications", (w / 2 - 50) as i32, (h / 2 - 8) as i32, muted);
+    }
+}
+
+/// BL2574 (docs/design/audio-usb-devices.md): the content of a USB card in its state.
+#[allow(clippy::too_many_arguments)]
+fn draw_device_card(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, n: &model::Notification, card: &model::Card, rect: (i32, i32, u32, u32), key_focus: Option<&toast_keys::Focus>, face: [u8; 3]) {
+    let (cx, ty, cw, ch) = rect;
+    let fg = theme.fg;
+    let secondary = theme.token("secondary").unwrap_or(theme.mut_);
+    let muted = theme.token("muted").unwrap_or(theme.mut_);
+    let accent = theme.token("accent").unwrap_or([53, 105, 189]);
+    let border = theme.token("border").unwrap_or([41, 46, 54]);
+    let action_ink = theme.token("text_link_on_glass").or_else(|| theme.token("text_action")).unwrap_or(accent);
+    let text_scale = font.role_scale();
+    let (icon_x, icon_y) = (cx + 16, ty + 13);
+    let text_x = cx + 16 + 18 + 8;
+    let writing = card.kind == model::CARD_WRITING;
+    // the leading mark: the plug, the spinner (busy with no figure), or the tick in a circle
+    let mut icons = sankasi_toolkit::icons::IconCache::new();
+    icons.set_scale(buf.scale().max(1));
+    if writing && card.progress.is_none() {
+        let now_ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
+        draw_spinner(buf, icon_x + 9, icon_y + 9, accent, spinner_angle(now_ms, theme.reduce_motion));
+    } else {
+        let (name, ink) = if card.kind == model::CARD_SAFE { ("check-circle", accent) } else { ("usb", fg) };
+        if let Some(bmp) = icons.get(name, 18, ink) {
+            sankasi_toolkit::icons::blit_icon(buf, &bmp, icon_x, icon_y);
+        }
+    }
+    let title_max = (cw as i32 - 42 - 16 - 20).max(40);
+    sankasi_toolkit::typography::with_role_scaled(sankasi_toolkit::typography::Role::Headline, text_scale, |headline| {
+        draw_text(buf, headline, &fit_text(headline, &n.summary, title_max), text_x, ty + 12, fg);
+    });
+    match card.kind.as_str() {
+        model::CARD_MOUNTED => {
+            // the mount point, monospaced and muted
+            sankasi_toolkit::typography::with_role_scaled(sankasi_toolkit::typography::Role::Mono, text_scale, |mono| {
+                draw_text(buf, mono, &fit_text(mono, &card.path, title_max), text_x, ty + 32, muted);
+            });
+        }
+        model::CARD_WRITING => {
+            if let Some(p) = card.progress {
+                // the determinate bar: 200 x 6, the pill track in `border`, the fill in `accent`, the percentage 8 px after it
+                let (bx, by) = (text_x, ty + 12 + 20 + 8 + 5);
+                buf.fill_rounded_rect(bx, by, 200, 6, 3, border);
+                let fill = (200 * p.min(100) as u32 / 100).max(if p > 0 { 6 } else { 0 });
+                if fill > 0 {
+                    buf.fill_rounded_rect(bx, by, fill, 6, 3, accent);
+                }
+                sankasi_toolkit::typography::with_role_scaled(sankasi_toolkit::typography::Role::Caption, text_scale, |caption| {
+                    draw_text(buf, caption, &format!("{p}%"), bx + 200 + 8, ty + 12 + 20 + 8, fg);
+                });
+            }
+        }
+        _ => {
+            draw_text(buf, font, &fit_text(font, &n.body, title_max), text_x, ty + 32, secondary);
+        }
+    }
+    // the buttons: ghost, a 1 px `border` stroke, the label in the action ink; Eject out of reach while writing (40 %, no hover, no ring)
+    let labels: Vec<String> = if card.kind == model::CARD_WRITING { vec!["Eject".into()] } else { toast_action_labels(n) };
+    let widths: Vec<i32> = sankasi_toolkit::typography::with_role_scaled(sankasi_toolkit::typography::Role::Headline, text_scale, |headline| labels.iter().map(|l| headline.measure(l) as i32).collect());
+    let disabled = card.kind == model::CARD_WRITING;
+    let shown = if card.kind == model::CARD_SAFE { Vec::new() } else { toast_action_rects_for(n, rect, &widths) };
+    for ((x, y, w, h), label) in shown.into_iter().zip(labels.iter()) {
+        let (ring, ink) = if disabled {
+            (sankasi_toolkit::anim::mix(face, border, 0.4), sankasi_toolkit::anim::mix(face, action_ink, 0.4))
+        } else {
+            ghost_face(buf, theme, (x, y, w as i32, h as i32), 6);
+            (border, action_ink)
+        };
+        sankasi_toolkit::focus::draw_rounded_ring_rect(buf, x as f32, y as f32, w as f32, h as f32, 6.0, 1.0, ring);
+        sankasi_toolkit::typography::with_role_scaled(sankasi_toolkit::typography::Role::Headline, text_scale, |headline| {
+            let lw = headline.measure(label) as i32;
+            draw_text(buf, headline, label, x + (w as i32 - lw) / 2, y + 2, ink);
+        });
+    }
+    if let Some(f) = key_focus.filter(|f| f.id == n.id) {
+        match &f.action {
+            None => sankasi_toolkit::focus::draw_focus_ring_themed(buf, cx as f32, ty as f32, cw as f32, ch as f32, TOAST_RADIUS as f32, theme),
+            Some(key) if !disabled => {
+                let pills = toast_action_rects_for(n, rect, &widths);
+                if let Some(&(x, y, w, h)) = toast_action_keys(n).iter().position(|k| k == key).and_then(|i| pills.get(i)) {
+                    sankasi_toolkit::focus::draw_focus_ring_themed(buf, x as f32, y as f32, w as f32, h as f32, 6.0, theme);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// BL2574: the busy spinner: an 18 px circle's 270 degree arc, 2 px wide in `colour`, its gap starting at `angle` (degrees clockwise from up).
+pub fn draw_spinner(buf: &mut Renderer, cx: i32, cy: i32, colour: [u8; 3], angle: f32) {
+    let k = buf.scale_f();
+    let (bw, bh) = buf.size_px();
+    let (r_out, r_in) = (9.0 * k, 7.0 * k);
+    let (ox, oy) = (cx as f32 * k, cy as f32 * k);
+    let px = buf.pixels_mut();
+    for y in ((oy - r_out - 1.0).floor() as i32).max(0)..((oy + r_out + 1.0).ceil() as i32).min(bh as i32) {
+        for x in ((ox - r_out - 1.0).floor() as i32).max(0)..((ox + r_out + 1.0).ceil() as i32).min(bw as i32) {
+            let (dx, dy) = (x as f32 + 0.5 - ox, y as f32 + 0.5 - oy);
+            let d = (dx * dx + dy * dy).sqrt();
+            let ring = (0.5 - (d - r_out)).clamp(0.0, 1.0).min((0.5 + (d - r_in)).clamp(0.0, 1.0));
+            if ring <= 0.0 {
+                continue;
+            }
+            // clockwise angle from up, relative to the start of the gap: the arc is the first 270 degrees after the gap
+            let a = (dx.atan2(-dy).to_degrees() + 360.0 - angle).rem_euclid(360.0);
+            if a < 90.0 {
+                continue;
+            }
+            let i = (y as u32 * bw + x as u32) as usize;
+            let under = sankasi_toolkit::render::u32_to_rgb(px[i]);
+            px[i] = sankasi_toolkit::render::rgb_to_u32(sankasi_toolkit::anim::mix(under, colour, ring));
+        }
+    }
+}
+
+/// Format a unix timestamp into a relative time string.
+fn format_relative_time(ts: u64) -> String {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+
+    let diff = now.saturating_sub(ts);
+    if diff < 60 {
+        "Just now".into()
+    } else if diff < 3600 {
+        format!("{} minutes ago", diff / 60)
+    } else if diff < 86400 {
+        format!("{} hours ago", diff / 3600)
+    } else if diff < 172800 {
+        "Yesterday".into()
+    } else {
+        format!("{} days ago", diff / 86400)
+    }
+}
+
+/// Format a unix timestamp into a short time string (HH:MM).
+fn format_time(ts: u64) -> String {
+    let secs = ts % 86400;
+    let hours = (secs / 3600) % 24;
+    let mins = (secs / 60) % 60;
+    format!("{:02}:{:02}", hours, mins)
+}
+
+fn draw_text(buf: &mut Renderer, font: &mut FontCache, text: &str, x: i32, y: i32, colour: [u8; 3]) {
+    let baseline_y = y + font.ascent().round() as i32;
+    sankasi_toolkit::text::draw_text_baseline(buf, font, x, baseline_y, text, colour);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{NotificationStore, Urgency};
+    use sankasi_toolkit::render::Renderer;
+    use sankasi_ui::theme::Theme;
+
+    #[test]
+    fn headless_render_dark_produces_pixels() {
+        let theme = Theme::dark();
+        let mut font = FontCache::new(13.0);
+        let mut buf = Renderer::new(380, 500);
+        let store = NotificationStore::new_ephemeral();
+
+        store.add("Firefox".into(), "Download complete".into(), "file.pdf saved".into(), String::new(), Urgency::Normal);
+        store.add("System".into(), "Update available".into(), "Sankasi OS 1.3".into(), String::new(), Urgency::Critical);
+
+        draw_toasts(&mut buf, &theme, &mut font, &store);
+
+        let bg = sankasi_toolkit::render::rgb_to_u32(theme.token("bg").unwrap_or(theme.bg));
+        let non_bg = buf.pixels().iter().filter(|&&p| p != bg).count();
+        assert!(non_bg > 0, "dark toast render produced only background pixels");
+    }
+
+    #[test]
+    fn headless_render_light_produces_pixels() {
+        let theme = Theme::light();
+        let mut font = FontCache::new(13.0);
+        let mut buf = Renderer::new(380, 500);
+        let store = NotificationStore::new_ephemeral();
+
+        store.add("Terminal".into(), "Build finished".into(), "0 errors".into(), String::new(), Urgency::Low);
+
+        draw_toasts(&mut buf, &theme, &mut font, &store);
+
+        let bg = sankasi_toolkit::render::rgb_to_u32(theme.token("bg").unwrap_or(theme.bg));
+        let non_bg = buf.pixels().iter().filter(|&&p| p != bg).count();
+        assert!(non_bg > 0, "light toast render produced only background pixels");
+    }
+
+    #[test]
+    fn png_snapshot_dark_with_toasts() {
+        let theme = Theme::dark();
+        let mut font = FontCache::new(13.0);
+        let mut buf = Renderer::new(380, 500);
+        let store = NotificationStore::new_ephemeral();
+
+        store.add("GIMP".into(), "Export complete".into(), "image.png saved to ~/Pictures".into(), String::new(), Urgency::Normal);
+        store.add("System".into(), "Battery low".into(), "15% remaining".into(), String::new(), Urgency::Critical);
+        store.add("Thunderbird".into(), "New message".into(), "From: alice@example.com".into(), String::new(), Urgency::Normal);
+
+        draw_toasts(&mut buf, &theme, &mut font, &store);
+
+        let mut png_data = Vec::new();
+        {
+            use png::{Encoder, ColorType};
+            let mut encoder = Encoder::new(&mut png_data, 380, 500);
+            encoder.set_color(ColorType::Rgb);
+            encoder.set_depth(png::BitDepth::Eight);
+            let mut writer = encoder.write_header().unwrap();
+            let rgb: Vec<u8> = buf.pixels().iter().flat_map(|&p| {
+                vec![((p >> 16) & 0xFF) as u8, ((p >> 8) & 0xFF) as u8, (p & 0xFF) as u8]
+            }).collect();
+            writer.write_image_data(&rgb).unwrap();
+        }
+        assert!(png_data.len() > 500, "dark toast PNG should be non-trivial ({} bytes)", png_data.len());
+    }
+
+    #[test]
+    fn png_snapshot_light_with_toasts() {
+        let theme = Theme::light();
+        let mut font = FontCache::new(13.0);
+        let mut buf = Renderer::new(380, 500);
+        let store = NotificationStore::new_ephemeral();
+
+        store.add("Files".into(), "Copy complete".into(), "42 files copied".into(), String::new(), Urgency::Normal);
+
+        draw_toasts(&mut buf, &theme, &mut font, &store);
+
+        let mut png_data = Vec::new();
+        {
+            use png::{Encoder, ColorType};
+            let mut encoder = Encoder::new(&mut png_data, 380, 500);
+            encoder.set_color(ColorType::Rgb);
+            encoder.set_depth(png::BitDepth::Eight);
+            let mut writer = encoder.write_header().unwrap();
+            let rgb: Vec<u8> = buf.pixels().iter().flat_map(|&p| {
+                vec![((p >> 16) & 0xFF) as u8, ((p >> 8) & 0xFF) as u8, (p & 0xFF) as u8]
+            }).collect();
+            writer.write_image_data(&rgb).unwrap();
+        }
+        assert!(png_data.len() > 500, "light toast PNG should be non-trivial ({} bytes)", png_data.len());
+    }
+
+    #[test]
+    fn colours_come_from_tokens() {
+        let theme = Theme::dark();
+        assert!(theme.token("bg").is_some());
+        assert!(theme.token("fg").is_some());
+        assert!(theme.token("accent").is_some());
+        assert!(theme.token("panel").is_some());
+    }
+
+    #[test]
+    fn empty_store_renders_without_panic() {
+        let theme = Theme::dark();
+        let mut font = FontCache::new(13.0);
+        let mut buf = Renderer::new(380, 500);
+        let store = NotificationStore::new_ephemeral();
+
+        draw_toasts(&mut buf, &theme, &mut font, &store);
+        // Should not panic; renders "No notifications" text.
+    }
+
+    #[test]
+    fn max_five_toasts_rendered() {
+        let theme = Theme::dark();
+        let mut font = FontCache::new(13.0);
+        let mut buf = Renderer::new(380, 500);
+        let store = NotificationStore::new_ephemeral();
+
+        for i in 0..10 {
+            store.add("app".into(), format!("msg {}", i), String::new(), String::new(), Urgency::Normal);
+        }
+
+        draw_toasts(&mut buf, &theme, &mut font, &store);
+        // Should not panic even with 10 notifications (only the 3 newest are kept, BL687).
+    }
+
+    #[test]
+    fn handle_bar_request_get_notifications() {
+        let store = NotificationStore::new_ephemeral();
+        store.add("app".into(), "test".into(), String::new(), String::new(), Urgency::Normal);
+
+        let resp = handle_bar_request(&store, BarRequest::GetNotifications);
+        match resp {
+            BarResponse::Notifications(n) => assert_eq!(n.len(), 1),
+            _ => panic!("expected Notifications response"),
+        }
+    }
+
+    #[test]
+    fn handle_bar_request_dnd_toggle() {
+        let store = NotificationStore::new_ephemeral();
+        assert!(!store.dnd());
+
+        let resp = handle_bar_request(&store, BarRequest::SetDnd(true));
+        assert!(matches!(resp, BarResponse::Ok));
+        assert!(store.dnd());
+
+        let resp = handle_bar_request(&store, BarRequest::GetDnd);
+        match resp {
+            BarResponse::DndState(dnd) => assert!(dnd),
+            _ => panic!("expected DndState response"),
+        }
+    }
+
+    #[test]
+    fn handle_bar_request_mark_read_and_clear() {
+        let store = NotificationStore::new_ephemeral();
+        store.add("a".into(), "1".into(), String::new(), String::new(), Urgency::Normal);
+        store.add("b".into(), "2".into(), String::new(), String::new(), Urgency::Normal);
+        assert_eq!(store.unread_count(), 2);
+
+        handle_bar_request(&store, BarRequest::MarkRead(1));
+        assert_eq!(store.unread_count(), 1);
+
+        handle_bar_request(&store, BarRequest::ClearAll);
+        assert_eq!(store.unread_count(), 0);
+        assert_eq!(store.all_notifications().len(), 0);
+    }
+
+    #[test]
+    fn handle_bar_request_dismiss_toast() {
+        let store = NotificationStore::new_ephemeral();
+        store.add("a".into(), "1".into(), String::new(), String::new(), Urgency::Normal);
+        store.add("b".into(), "2".into(), String::new(), String::new(), Urgency::Normal);
+        assert_eq!(store.active_toasts().len(), 2);
+
+        handle_bar_request(&store, BarRequest::DismissToast(1));
+        assert_eq!(store.active_toasts().len(), 1);
+        assert_eq!(store.active_toasts()[0].id, 2);
+    }
+
+    /// Fake D-Bus client test: simulates notify-send style notification delivery
+    /// by calling the interface methods directly (no real D-Bus needed).
+    #[test]
+    #[serial_test::serial]
+    fn fake_dbus_client_notify_send_style() {
+        let store = NotificationStore::new_ephemeral();
+        let iface = dbus_server::NotificationsInterface::new(store.clone());
+        let rt = tokio::runtime::Runtime::new().unwrap();
+
+        // Simulate: notify-send "Hello" "World" --app-name="TestApp"
+        let id = rt.block_on(iface.notify(
+            "TestApp".into(),
+            0,
+            "dialog-information".into(),
+            "Hello".into(),
+            "World".into(),
+            vec![],
+            std::collections::HashMap::new(),
+            5000,
+        ));
+        assert_eq!(id, 1);
+
+        // Verify notification was stored.
+        let notifs = store.all_notifications();
+        assert_eq!(notifs.len(), 1);
+        assert_eq!(notifs[0].app_name, "TestApp");
+        assert_eq!(notifs[0].summary, "Hello");
+        assert_eq!(notifs[0].body, "World");
+
+        // Toast should be visible.
+        assert_eq!(store.active_toasts().len(), 1);
+
+        // Simulate: notify-send --replace-id=1 "Updated" "Content"
+        let id2 = rt.block_on(iface.notify(
+            "TestApp".into(),
+            1, // replaces_id
+            "".into(),
+            "Updated".into(),
+            "Content".into(),
+            vec![],
+            std::collections::HashMap::new(),
+            -1,
+        ));
+        assert_eq!(id2, 1); // same ID reused
+
+        let notifs = store.all_notifications();
+        assert_eq!(notifs.len(), 1); // still one notification
+        assert_eq!(notifs[0].summary, "Updated");
+
+        // Close it.
+        rt.block_on(iface.close_notification(1));
+        assert_eq!(store.active_toasts().len(), 0);
+    }
+
+    /// Test that multiple rapid notifications produce correct ordering.
+    #[test]
+    #[serial_test::serial]
+    fn rapid_notifications_ordered_correctly() {
+        let store = NotificationStore::new_ephemeral();
+        let iface = dbus_server::NotificationsInterface::new(store.clone());
+        let rt = tokio::runtime::Runtime::new().unwrap();
+
+        // BL1829: four is the most that pop up one by one; the fifth unread from one app becomes one summary popup
+        for i in 0..4 {
+            rt.block_on(iface.notify(
+                "app".into(),
+                0,
+                "".into(),
+                format!("Message {}", i),
+                "".into(),
+                vec![],
+                std::collections::HashMap::new(),
+                -1,
+            ));
+        }
+
+        let toasts = store.active_toasts();
+        // BL687: the toast stack holds at most 3 (was 5); the oldest drop off.
+        assert_eq!(toasts.len(), 3);
+        // Most recent should be last in toast queue.
+        assert_eq!(toasts[2].summary, "Message 3");
+        assert_eq!(toasts[0].summary, "Message 1");
+
+        // History should have most recent first.
+        let history = store.all_notifications();
+        assert_eq!(history[0].summary, "Message 3");
+        assert_eq!(history[3].summary, "Message 0");
+
+        // BL1829: the fifth replaces the popups with one summary; history keeps all five
+        rt.block_on(iface.notify("app".into(), 0, "".into(), "Message 4".into(), "".into(), vec![], std::collections::HashMap::new(), -1));
+        let toasts = store.active_toasts();
+        assert_eq!(toasts.len(), 1);
+        assert_eq!(toasts[0].summary, "5 new notifications");
+        assert_eq!(store.all_notifications().len(), 5);
+        assert_eq!(store.all_notifications()[0].summary, "Message 4");
+    }
+
+    #[test]
+    fn format_time_produces_valid_string() {
+        let s = format_time(0);
+        assert_eq!(s, "00:00");
+
+        let s2 = format_time(3661); // 1 hour, 1 minute, 1 second
+        assert_eq!(s2, "01:01");
+
+        let s3 = format_time(86399); // 23:59:59
+        assert_eq!(s3, "23:59");
+    }
+
+
+    #[test]
+    fn toast_timeout_dismisses_via_store() {
+        let store = NotificationStore::new_ephemeral();
+        let (id, show) = store.add("App".into(), "Timeout test".into(), "Should dismiss".into(), String::new(), Urgency::Normal);
+        assert!(show);
+        assert_eq!(store.active_toasts().len(), 1);
+
+        // Simulate timeout dismissal.
+        store.dismiss_toast(id);
+        assert_eq!(store.active_toasts().len(), 0);
+    }
+
+    #[test]
+    fn toast_actions_dismiss_individual() {
+        let store = NotificationStore::new_ephemeral();
+        store.add("A".into(), "First".into(), "".into(), String::new(), Urgency::Normal);
+        store.add("B".into(), "Second".into(), "".into(), String::new(), Urgency::Normal);
+        store.add("C".into(), "Third".into(), "".into(), String::new(), Urgency::Normal);
+        assert_eq!(store.active_toasts().len(), 3);
+
+        // Dismiss middle toast.
+        let toasts = store.active_toasts();
+        let mid_id = toasts[1].id;
+        store.dismiss_toast(mid_id);
+
+        let remaining = store.active_toasts();
+        assert_eq!(remaining.len(), 2);
+        assert!(remaining.iter().all(|t| t.id != mid_id));
+    }
+
+    #[test]
+    fn format_relative_time_edge_cases() {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+
+        // Just now (< 60 seconds).
+        assert_eq!(format_relative_time(now), "Just now");
+
+        // Minutes ago.
+        assert_eq!(format_relative_time(now - 300), "5 minutes ago");
+
+        // Hours ago.
+        assert_eq!(format_relative_time(now - 7200), "2 hours ago");
+
+        // Future timestamp (should not panic).
+        let future = format_relative_time(now + 3600);
+        assert!(!future.is_empty());
+    }
+
+// ---------------------------------------------------------------------------
+    // BL185: Clicking a notification action focuses the sending app.
+    // ---------------------------------------------------------------------------
+
+    #[test]
+    fn bl185_invoke_action_writes_activation_request_file() {
+        use crate::model::{BarRequest, BarResponse};
+
+        let store = NotificationStore::new_ephemeral();
+        let (id, _) = store.add_full(
+            "TestApp".into(),
+            "Test Summary".into(),
+            "Test Body".into(),
+            String::new(),
+            Urgency::Normal,
+            vec!["action1".into(), "Action One".into()],
+            -1,
+        );
+
+        // Use a temp dir as XDG_RUNTIME_DIR so we don't pollute the real one.
+        let tmp = tempfile::tempdir().unwrap();
+        set_test_runtime_dir(tmp.path());
+
+        let resp = handle_bar_request(&store, BarRequest::InvokeAction(id, "action1".into()));
+        assert!(matches!(resp, BarResponse::Ok), "InvokeAction should return Ok");
+
+        // Verify the activation request file was written with the correct app name.
+        let activate_dir = tmp.path().join("sankasi").join("activate");
+        let activate_file = activate_dir.join("TestApp");
+        assert!(
+            activate_file.exists(),
+            "activation request file must exist at {:?} for app 'TestApp'",
+            activate_file
+        );
+
+        // Restore env.
+    }
+
+    #[test]
+    fn bl185_invoke_action_nonexistent_notification_does_not_panic() {
+        use crate::model::{BarRequest, BarResponse};
+
+        let store = NotificationStore::new_ephemeral();
+        let tmp = tempfile::tempdir().unwrap();
+        set_test_runtime_dir(tmp.path());
+
+        // Invoke on a non-existent ID should still return Ok without panicking.
+        let resp = handle_bar_request(&store, BarRequest::InvokeAction(99999, "action".into()));
+        assert!(matches!(resp, BarResponse::Ok));
+
+        // No activation file should be written.
+        let activate_dir = tmp.path().join("sankasi").join("activate");
+        assert!(
+            !activate_dir.exists() || activate_dir.read_dir().unwrap().next().is_none(),
+            "no activation file should be written for non-existent notification"
+        );
+
+    }
+
+    #[test]
+    fn bl185_invoke_action_with_actions_from_notify_send_style() {
+        use crate::model::{BarRequest, BarResponse};
+
+        let store = NotificationStore::new_ephemeral();
+        // Simulate notify-send --app-name="Firefox" "Download complete" "file.pdf saved"
+        //   --action="open=Open File" --action="folder=Open Folder"
+        let (id, _) = store.add_full(
+            "Firefox".into(),
+            "Download complete".into(),
+            "file.pdf saved".into(),
+            "firefox".into(),
+            Urgency::Normal,
+            vec![
+                "open".into(), "Open File".into(),
+                "folder".into(), "Open Folder".into(),
+            ],
+            -1,
+        );
+
+        let tmp = tempfile::tempdir().unwrap();
+        set_test_runtime_dir(tmp.path());
+
+        // Invoke the "open" action.
+        let resp = handle_bar_request(&store, BarRequest::InvokeAction(id, "open".into()));
+        assert!(matches!(resp, BarResponse::Ok));
+
+        let activate_file = tmp.path().join("sankasi").join("activate").join("Firefox");
+        assert!(
+            activate_file.exists(),
+            "activation request must be written for Firefox when action is invoked"
+        );
+
+    }
+
+    /// BL2555: a label is cut at 12 characters with an ellipsis (the twelfth character), shorter ones are untouched.
+    /// BL2555 (docs/design/installer-and-notifications.md 5.1): the card grows to hold the action row: the buttons sit 12 px under the body
+    /// text, 16 px above the card's bottom edge, and nothing they or the text draw intersects; the pointer over a button gives it the
+    /// `hover` face (radius sm), pressed the `selected` one.
+    #[test]
+    fn bl2555_the_card_holds_the_action_row_below_the_body_and_the_hover_face_shows() {
+        let store = NotificationStore::new_ephemeral();
+        store.add_full("Mail".into(), "Hi there".into(), "A line of body text for the card".into(), String::new(), Urgency::Normal,
+            vec!["reply".into(), "Mark all as done".into(), "x".into(), "Archive".into()], -1);
+        let n = store.display_toasts()[0].0.clone();
+        assert_eq!(toast_extra_h(&n, false), ACTION_EXTRA_H);
+        for theme in [Theme::dark(), Theme::light()] {
+            let mut font = FontCache::new(13.0);
+            let card = layer_ui::card_rects_full(1, layer_ui::SURFACE_W, &[1000], false, &[], &[ACTION_EXTRA_H])[0];
+            assert_eq!(card.3, 80 + ACTION_EXTRA_H as u32);
+            let widths: Vec<i32> = toast_action_labels(&n).iter().map(|l| font.measure(l) as i32).collect();
+            let pills = toast_action_rects(card, &widths);
+            assert_eq!(pills.len(), 2);
+            let body = (card.0 + 62, card.1 + 34, card.2 as i32 - 62 - 16, 18);
+            for p in &pills {
+                assert!(p.1 >= body.1 + body.3 + 8, "the buttons start below the body line: {p:?} vs {body:?}");
+                assert_eq!(p.1 + p.3 as i32, card.1 + card.3 as i32 - 16, "16 px of padding under the buttons");
+                assert!(!(p.0 < body.0 + body.2 && body.0 < p.0 + p.2 as i32 && p.1 < body.1 + body.3 && body.1 < p.1 + p.3 as i32), "buttons and body do not intersect");
+            }
+            let mut draw = |pointer: Option<(i32, i32, bool)>| {
+                let mut buf = Renderer::new(layer_ui::SURFACE_W, layer_ui::SURFACE_H);
+                if let Some((x, y, down)) = pointer {
+                    use sankasi_toolkit::window::WindowEvent;
+                    buf.press.event(&WindowEvent::PointerMotion { x: x as f64, y: y as f64 });
+                    if down {
+                        buf.press.event(&WindowEvent::PointerButton { button: 0x110, pressed: true });
+                    }
+                }
+                draw_toasts_at(&mut buf, &theme, &mut font, &store, &std::collections::HashMap::from([(n.id, 1000u64)]));
+                buf
+            };
+            let at = |b: &Renderer, x: i32, y: i32| b.pixels()[(y as u32 * layer_ui::SURFACE_W + x as u32) as usize];
+            let p = pills[0];
+            let corner = (p.0 + 3, p.1 + p.3 as i32 - 4); // inside the button, clear of the label
+            let rest = draw(None);
+            let (hx, hy) = (p.0 + p.2 as i32 / 2, p.1 + p.3 as i32 / 2);
+            let hover = draw(Some((hx, hy, false)));
+            let pressed = draw(Some((hx, hy, true)));
+            let tok = |name: &str| sankasi_toolkit::render::rgb_to_u32(theme.token(name).unwrap_or(theme.hover));
+            assert_ne!(at(&rest, corner.0, corner.1), tok("hover"), "no face at rest");
+            assert_eq!(at(&hover, corner.0, corner.1), tok("hover"), "the hover face under the pointer");
+            assert_eq!(at(&pressed, corner.0, corner.1), tok("selected"), "the selected face while pressed");
+            // the ink of the text column and of the button row do not overlap: the rows between them are empty
+            let surface = at(&rest, card.0 + 62 + 4, card.1 + card.3 as i32 - 6);
+            let gap_y = body.1 + body.3 + 2;
+            assert!((card.0 + 62..card.0 + 62 + 200).all(|x| at(&rest, x, gap_y) == surface), "the gap between the body and the buttons is empty");
+        }
+    }
+
+    #[test]
+    fn bl2555_action_labels_are_cut_at_12_characters_with_an_ellipsis() {
+        assert_eq!(action_label("Reply"), "Reply");
+        assert_eq!(action_label("Exactly12chr"), "Exactly12chr");
+        assert_eq!(action_label("Mark all as done"), "Mark all as\u{2026}");
+        assert_eq!(action_label("Mark all as done").chars().count(), 12);
+        let store = NotificationStore::new_ephemeral();
+        store.add_full("Mail".into(), "Hi".into(), "b".into(), String::new(), Urgency::Normal,
+            vec!["a".into(), "Mark all as done".into(), "b".into(), "Reply".into(), "c".into(), "Third".into()], -1);
+        let n = store.display_toasts()[0].0.clone();
+        assert_eq!(toast_action_labels(&n), vec!["Mark all as\u{2026}".to_string(), "Reply".to_string()], "two buttons at most, labels cut");
+    }
+
+    #[test]
+    fn toast_shows_initial_tile_and_action_pills() {
+        let theme = Theme::dark();
+        let mut font = FontCache::new(13.0);
+        let store = NotificationStore::new_ephemeral();
+        store.add_full("Firefox".into(), "Download complete".into(), "file.pdf saved".into(), String::new(), Urgency::Normal,
+            vec!["open".into(), "Open File".into(), "default".into(), "x".into()], -1);
+        let n = store.display_toasts()[0].0.clone();
+        assert_eq!(toast_action_labels(&n), vec!["Open File".to_string()], "the default action is not a button");
+        assert_eq!(toast_action_keys(&n), vec!["open".to_string()]);
+        let mut buf = Renderer::new(layer_ui::SURFACE_W, layer_ui::SURFACE_H);
+        draw_toasts_at(&mut buf, &theme, &mut font, &store, &std::collections::HashMap::new());
+        let rect = layer_ui::card_rects_full(1, layer_ui::SURFACE_W, &[1000], false, &[], &[ACTION_EXTRA_H])[0];
+        let pill = toast_action_rects(rect, &[font.measure("Open File") as i32])[0];
+        let at = |x: i32, y: i32| buf.pixels()[(y as u32 * layer_ui::SURFACE_W + x as u32) as usize];
+        let surface = at(rect.0 + rect.2 as i32 / 2, rect.1 + 40);
+        // BL2555: a ghost button: the card's own surface behind it, the label drawn in it
+        assert_eq!(at(pill.0 + 2, pill.1 + 24), at(pill.0 - 6, pill.1 + 24), "the ghost button has no fill of its own");
+        let label_ink = (pill.1..pill.1 + pill.3 as i32).flat_map(|y| (pill.0..pill.0 + pill.2 as i32).map(move |x| (x, y))).filter(|&(x, y)| at(x, y) != surface).count();
+        assert!(label_ink > 20, "the label is drawn in the button ({label_ink} px)");
+        // the 36 px tile is accent coloured at its middle edge, not the card surface
+        assert_ne!(at(rect.0 + 16, rect.1 + 20), surface);
+        assert_eq!(buf.pixels().len(), (layer_ui::SURFACE_W * layer_ui::SURFACE_H) as usize);
+    }
+
+    #[test]
+    fn a_focus_holds_back_what_it_does_not_allow_and_summarises_when_it_ends() {
+        let store = NotificationStore::new_ephemeral();
+        let sig = focus::Signals::default();
+        let work = r#"{"focus_active":"work","focus_profiles":[{"id":"work","name":"Work","icon":"briefcase","allowed_apps":["calendar"],"allowed_people":["alice"]}]}"#;
+        assert!(focus_apply(&store, work, 2, 600, &sig).is_none());
+        assert_eq!(store.focus_info().unwrap().id, "work");
+        let (_, shown) = store.add_full_opts("Slack".into(), "Build done".into(), "".into(), "".into(), Urgency::Normal, vec![], -1, true);
+        assert!(!shown, "slack is not allowed");
+        store.add_full_opts("Slack".into(), "Another".into(), "".into(), "".into(), Urgency::Normal, vec![], -1, true);
+        let (_, shown) = store.add_full_opts("Calendar".into(), "Standup".into(), "".into(), "".into(), Urgency::Normal, vec![], -1, true);
+        assert!(shown, "calendar is allowed");
+        let (_, shown) = store.add_full_opts("Chat".into(), "alice: lunch?".into(), "".into(), "".into(), Urgency::Normal, vec![], -1, true);
+        assert!(shown, "alice is allowed");
+        let (_, shown) = store.add_full_opts("Disk".into(), "Almost full".into(), "".into(), "".into(), Urgency::Critical, vec![], -1, true);
+        assert!(shown, "critical passes");
+        assert_eq!(store.focus_held(), vec![("Slack".to_string(), 2)]);
+        // history keeps everything
+        assert_eq!(store.all_notifications().len(), 5);
+        // the Focus ends: one summary toast
+        let id = focus_apply(&store, "{}", 2, 600, &sig).expect("a summary is posted");
+        assert!(store.focus_info().is_none() && store.focus_held().is_empty());
+        let toasts = store.active_toasts();
+        let sum = toasts.iter().find(|n| n.id == id).expect("the summary is a toast");
+        assert_eq!(sum.app_name, "Focus");
+        assert_eq!(sum.summary, "2 notifications held back during Work");
+        assert_eq!(sum.body, "Slack (2)");
+        // after the Focus everything shows again
+        let (_, shown) = store.add_full_opts("Slack".into(), "Later".into(), "".into(), "".into(), Urgency::Normal, vec![], -1, true);
+        assert!(shown);
+    }
+
+    #[test]
+    fn switching_focus_modes_summarises_the_first_and_no_summary_when_nothing_was_held_or_it_is_off() {
+        let store = NotificationStore::new_ephemeral();
+        let sig = focus::Signals::default();
+        let a = r#"{"focus_active":"personal"}"#;
+        let b = r#"{"focus_active":"work"}"#;
+        focus_apply(&store, a, 0, 0, &sig);
+        assert!(focus_apply(&store, b, 0, 0, &sig).is_none(), "nothing was held: no summary");
+        assert_eq!(store.focus_info().unwrap().id, "work");
+        store.add_full_opts("Mail2".into(), "x".into(), "".into(), "".into(), Urgency::Normal, vec![], -1, true);
+        assert!(focus_apply(&store, r#"{"focus_active":"personal","focus_summary":false}"#, 0, 0, &sig).is_none(), "summary switched off");
+        // starting a Focus clears the toasts on screen
+        let s2 = NotificationStore::new_ephemeral();
+        s2.add_full_opts("A".into(), "shown".into(), "".into(), "".into(), Urgency::Normal, vec![], -1, true);
+        assert_eq!(s2.active_toasts().len(), 1);
+        focus_apply(&s2, b, 0, 0, &sig);
+        assert!(s2.active_toasts().is_empty());
+    }
+
+    #[test]
+    fn screen_sharing_and_a_schedule_turn_a_focus_on_by_themselves() {
+        let store = NotificationStore::new_ephemeral();
+        let share = focus::Signals { screen_capture: true, fullscreen_focused: false };
+        focus_apply(&store, "{}", 1, 600, &share);
+        assert_eq!(store.focus_info().unwrap().id, "presenting");
+        focus_apply(&store, "{}", 1, 600, &focus::Signals::default());
+        assert!(store.focus_info().is_none(), "ends with the sharing");
+        let sched = r#"{"focus_profiles":[{"id":"night","name":"Night","icon":"moon","schedule":{"start":"22:00","end":"07:00","days":[]}}]}"#;
+        focus_apply(&store, sched, 3, 23 * 60, &focus::Signals::default());
+        assert_eq!(store.focus_info().unwrap().id, "night");
+        focus_apply(&store, sched, 3, 12 * 60, &focus::Signals::default());
+        assert!(store.focus_info().is_none());
+    }
+
+    #[test]
+    fn set_focus_writes_focus_active_keeping_the_other_keys() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("desktop.json");
+        std::fs::write(&p, r#"{"do_not_disturb":true,"scale":2}"#).unwrap();
+        write_focus_active(&p, Some("sleep")).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap();
+        assert_eq!((v["focus_active"].as_str(), v["scale"].as_i64(), v["do_not_disturb"].as_bool()), (Some("sleep"), Some(2), Some(true)));
+        write_focus_active(&p, None).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap();
+        assert!(v.get("focus_active").is_none() && v["scale"] == 2);
+        write_focus_active(&dir.path().join("new/desktop.json"), Some("work")).unwrap();
+    }
+
+    /// BL2780: an app in a focus mode's allowed_apps list passes filtering;
+    /// an app not in the list is blocked. This tests the exact code path
+    /// that processes real notifications through focus::allows().
+    #[test]
+    fn bl2780_firefox_in_work_allowed_list_passes_filtering() {
+        let json = r#"{"focus_active":"work","focus_profiles":[{"id":"work","name":"Work",
+            "icon":"briefcase","allowed_apps":["firefox","calendar"],"allowed_people":[],
+            "allow_critical":true}]}"#;
+        let cfg = focus::parse(json);
+        let profile = focus::evaluate(&cfg, 1, 600, &focus::Signals::default()).unwrap();
+        assert!(focus::allows(profile, "firefox", "Test", "body", false),
+            "BL2780: firefox must pass Work mode filtering when in allowed_apps");
+        assert!(!focus::allows(profile, "discord", "Test", "body", false),
+            "BL2780: discord must be blocked by Work mode when not in allowed_apps");
+    }
+
+    #[test]
+    fn the_default_socket_is_in_the_runtime_dir_not_in_run() {
+        assert_eq!(default_socket_path(Some("/run/user/1000")), "/run/user/1000/sankasi-notifications.sock");
+        assert_eq!(default_socket_path(Some("/run/user/1000/")), "/run/user/1000/sankasi-notifications.sock");
+        assert_eq!(default_socket_path(None), "/run/sankasi-notifications.sock");
+        assert_eq!(default_socket_path(Some("")), "/run/sankasi-notifications.sock");
+    }
+
+    #[test]
+    fn a_reply_goes_out_as_notification_replied_and_closes_the_toast() {
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        dbus_server::set_sink(Some(tx));
+        let store = NotificationStore::new_ephemeral();
+        let (id, _) = store.add_full("Chat".into(), "Alice".into(), "lunch?".into(), String::new(), Urgency::Normal, vec!["inline-reply".into(), "Reply".into()], -1);
+        assert!(matches!(handle_bar_request(&store, BarRequest::Reply(id, "sure, 12:30".into())), BarResponse::Ok));
+        dbus_server::set_sink(None);
+        let mut got = Vec::new();
+        while let Ok(o) = rx.try_recv() {
+            got.push(o);
+        }
+        assert!(got.contains(&dbus_server::Out::Replied(id, "sure, 12:30".into())), "{got:?}");
+        assert!(got.contains(&dbus_server::Out::Action(id, "inline-reply".into())));
+        assert!(store.active_toasts().is_empty(), "the toast closed");
+        assert!(store.all_notifications().iter().find(|n| n.id == id).is_some_and(|n| n.read), "and it is read");
+    }
+
+    #[test]
+    fn an_inline_reply_toast_grows_a_field_and_a_send_button() {
+        let theme = Theme::dark();
+        let mut font = FontCache::new(13.0);
+        let store = NotificationStore::new_ephemeral();
+        let (id, _) = store.add_full("Chat".into(), "Alice".into(), "lunch?".into(), String::new(), Urgency::Normal, vec!["inline-reply".into(), "Reply".into()], 0);
+        let n = store.display_toasts()[0].0.clone();
+        assert!(reply::has_inline_reply(&n));
+        let (w, h) = (layer_ui::SURFACE_W, layer_ui::SURFACE_H);
+        let mut render = |r: Option<&reply::Reply>| {
+            let mut buf = Renderer::new(w, h);
+            draw_toasts_with(&mut buf, &theme, &mut font, &store, &std::collections::HashMap::new(), &std::collections::HashMap::new(), r, None, None);
+            buf.pixels().to_vec()
+        };
+        let plain = render(None);
+        let empty = reply::Reply::new(id);
+        let mut typed = reply::Reply::new(id);
+        typed.insert("sure");
+        let (a, b) = (render(Some(&empty)), render(Some(&typed)));
+        let card = layer_ui::card_rects_full(1, w, &[1000], false, &[], &[reply::EXTRA_H])[0];
+        assert_eq!(card.3, 80 + reply::EXTRA_H as u32, "the card is taller by the field row");
+        let (field, send) = reply::field_rects(card);
+        let at = |f: &[u32], x: i32, y: i32| f[(y as u32 * w + x as u32) as usize];
+        assert_ne!(plain, a, "the reply view differs from the plain toast");
+        // the plain toast has no card below its 80 px; the reply card does
+        assert_ne!(at(&plain, field.0 + 40, field.1 + 16), at(&a, field.0 + 40, field.1 + 16), "the field area is part of the card now");
+        // the field has an accent hairline
+        let edge = sankasi_toolkit::render::unpack(at(&a, field.0 + field.2 as i32 / 2, field.1));
+        assert!(edge[2] > edge[0] + 30, "accent edge on the field: {edge:?}");
+        // the Send button is accent once there is something to send, neutral before
+        let sa = sankasi_toolkit::render::unpack(at(&a, send.0 + 4, send.1 + 16));
+        let sb = sankasi_toolkit::render::unpack(at(&b, send.0 + 4, send.1 + 16));
+        assert!(sb[2] > sb[0] + 30 && sa != sb, "send is accent with text: empty {sa:?} typed {sb:?}");
+        // typed text puts light pixels inside the field
+        let inked = |f: &[u32]| (field.0 + 8..field.0 + 80).any(|x| (field.1 + 6..field.1 + 26).any(|y| { let p = sankasi_toolkit::render::unpack(at(f, x, y)); p[0] > 200 && p[1] > 200 }));
+        assert!(inked(&b), "the typed text is drawn");
+        // the inline-reply pill is not drawn while the field is open (it is the field now)
+        let pill = toast_action_rects((16, 16, 348, 80 + ACTION_EXTRA_H as u32), &[font.measure("Reply") as i32])[0];
+        let differs = (pill.1..pill.1 + pill.3 as i32).any(|y| (pill.0..pill.0 + pill.2 as i32).any(|x| at(&plain, x, y) != at(&a, x, y)));
+        assert!(differs, "the button area differs once the field replaced it");
+    }
+
+    #[test]
+    fn get_toasts_lists_the_toasts_on_screen_and_which_are_paused() {
+        let store = NotificationStore::new_ephemeral();
+        let (a, _) = store.add_full("A".into(), "one".into(), "".into(), "".into(), Urgency::Normal, vec![], 0);
+        let (b, _) = store.add_full("B".into(), "two".into(), "".into(), "".into(), Urgency::Normal, vec![], 0);
+        store.hover_toast(Some(b));
+        let BarResponse::Toasts(mut t) = handle_bar_request(&store, BarRequest::GetToasts) else { panic!("a Toasts answer") };
+        t.sort();
+        assert_eq!(t, vec![(a, false), (b, true)]);
+        store.dismiss_toast(a);
+        let BarResponse::Toasts(t) = handle_bar_request(&store, BarRequest::GetToasts) else { panic!() };
+        assert_eq!(t, vec![(b, true)], "a closing toast is not listed");
+    }
+
+    #[test]
+    fn the_plain_toast_window_is_never_opened_in_a_sankasi_session() {
+        assert!(!fallback_window_allowed(Some("sankasi")));
+        assert!(!fallback_window_allowed(Some("Sankasi:GNOME")));
+        assert!(fallback_window_allowed(Some("GNOME")));
+        assert!(fallback_window_allowed(None));
+    }
+}
+
+#[cfg(test)]
+#[path = "../../../tools/test-support/bl1347.rs"]
+mod bl1347_support;
+
+#[test]
+fn bl1347_notification_action_uses_selected_pixels() {
+ for t in [Theme::dark(),Theme::light()] {
+  let store=NotificationStore::new_ephemeral();
+  let (id,_)=store.add_full("Fixture".into(),"Ready".into(),"Result".into(),String::new(),model::Urgency::Normal,vec!["open".into(),"Open File".into()],-1);
+  let mut font=FontCache::new(13.0);
+  let card=layer_ui::card_rects_full(1,layer_ui::SURFACE_W,&[1000],t.reduce_motion,&[],&[ACTION_EXTRA_H])[0];
+  let r=toast_action_rects(card,&[font.measure("Open File") as i32])[0];
+  let ages=std::collections::HashMap::from([(id,1000)]);
+  bl1347_support::exercise(if t.dark {"notification-dark"} else {"notification-light"},&t,(r.0,r.1,r.2 as i32,r.3 as i32),(layer_ui::SURFACE_W,layer_ui::SURFACE_H),
+   |b| draw_toasts_at(b,&t,&mut font,&store,&ages));
+ }
+}

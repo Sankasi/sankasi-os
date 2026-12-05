@@ -1,0 +1,114 @@
+[
+  {
+    "name": "single-safe",
+    "clipboard": "git status",
+    "config": {
+      "paste_confirm_lines": 2
+    },
+    "confirm": false
+  },
+  {
+    "name": "two-lines-lf",
+    "clipboard": "echo first\necho second",
+    "config": {
+      "paste_confirm_lines": 2
+    },
+    "confirm": true
+  },
+  {
+    "name": "two-lines-cr",
+    "clipboard": "echo first\recho second",
+    "config": {
+      "paste_confirm_lines": 2
+    },
+    "confirm": true
+  },
+  {
+    "name": "two-lines-crlf",
+    "clipboard": "echo first\r\necho second",
+    "config": {
+      "paste_confirm_lines": 2
+    },
+    "confirm": true
+  },
+  {
+    "name": "trailing-return-lf",
+    "clipboard": "echo first\n",
+    "config": {
+      "paste_confirm_lines": 2
+    },
+    "confirm": false
+  },
+  {
+    "name": "trailing-return-cr",
+    "clipboard": "echo first\r",
+    "config": {
+      "paste_confirm_lines": 2
+    },
+    "confirm": false
+  },
+  {
+    "name": "sudo-in-command-chain",
+    "clipboard": "echo ready; sudo --version",
+    "config": {
+      "paste_confirm_lines": 2
+    },
+    "confirm": true
+  },
+  {
+    "name": "sudo-with-tab",
+    "clipboard": "sudo\t--version",
+    "config": {
+      "paste_confirm_lines": 2
+    },
+    "confirm": true
+  },
+  {
+    "name": "sudo-only",
+    "clipboard": "sudo",
+    "config": {
+      "paste_confirm_lines": 2
+    },
+    "confirm": true
+  },
+  {
+    "name": "sudo-uppercase",
+    "clipboard": "echo ready && SUDO --version",
+    "config": {
+      "paste_confirm_lines": 0
+    },
+    "confirm": true
+  },
+  {
+    "name": "crlf-counted-once",
+    "clipboard": "one\r\ntwo",
+    "config": {
+      "paste_confirm_lines": 3
+    },
+    "confirm": false
+  },
+  {
+    "name": "configured-three-lines",
+    "clipboard": "one\r\ntwo\rthree",
+    "config": {
+      "paste_confirm_lines": 3
+    },
+    "confirm": true
+  },
+  {
+    "name": "line-check-disabled",
+    "clipboard": "one\ntwo\nthree",
+    "config": {
+      "paste_confirm_lines": 0
+    },
+    "confirm": false
+  },
+  {
+    "name": "one-line-threshold",
+    "clipboard": "git status",
+    "config": {
+      "paste_confirm_lines": 1
+    },
+    "confirm": true
+  }
+]

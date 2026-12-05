@@ -1,0 +1,168 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="3840" height="2160" viewBox="0 0 3840 2160">
+  <defs>
+    <filter id="e3" x="-10%" y="-10%" width="120%" height="130%">
+      <feDropShadow dx="0" dy="2" stdDeviation="2" flood-color="#000" flood-opacity="0.18"/>
+      <feDropShadow dx="0" dy="8" stdDeviation="12" flood-color="#000" flood-opacity="0.10"/>
+      <feDropShadow dx="0" dy="24" stdDeviation="32" flood-color="#000" flood-opacity="0.08"/>
+    </filter>
+    <filter id="e4" x="-5%" y="-5%" width="110%" height="115%">
+      <feDropShadow dx="0" dy="2" stdDeviation="2" flood-color="#000" flood-opacity="0.20"/>
+      <feDropShadow dx="0" dy="8" stdDeviation="10" flood-color="#000" flood-opacity="0.12"/>
+      <feDropShadow dx="0" dy="24" stdDeviation="28" flood-color="#000" flood-opacity="0.10"/>
+    </filter>
+    <filter id="e2" x="-10%" y="-10%" width="120%" height="130%">
+      <feDropShadow dx="0" dy="2" stdDeviation="2" flood-color="#000" flood-opacity="0.14"/>
+      <feDropShadow dx="0" dy="8" stdDeviation="14" flood-color="#000" flood-opacity="0.10"/>
+      <feDropShadow dx="0" dy="20" stdDeviation="24" flood-color="#000" flood-opacity="0.08"/>
+    </filter>
+  </defs>
+
+  <image width="3840" height="2160" xlink:href="../wallpapers/obsidian-dark-01.svg"/>
+
+  <!-- Window 1: Files (active, maximized) — NO title text -->
+  <g filter="url(#e4)">
+    <rect x="0" y="56" width="3840" height="2104" fill="#15181D"/>
+    <rect x="0" y="56" width="3840" height="56" fill="#191D23"/>
+    <line x1="0" y1="112" x2="3840" y2="112" stroke="#292E36" stroke-width="2"/>
+    <circle cx="28" cy="84" r="12" fill="#E8645A"/>
+    <circle cx="66" cy="84" r="12" fill="#E8B44A"/>
+    <circle cx="104" cy="84" r="12" fill="#5ABAA8"/>
+    <text x="1920" y="1100" text-anchor="middle" font-family="Inter,sans-serif" font-size="28" fill="#929CA8">No files in this folder</text>
+  </g>
+
+  <!-- Window 2: Terminal (inactive, floating) — NO title text -->
+  <g filter="url(#e3)">
+    <rect x="1400" y="500" width="1400" height="1000" rx="28" fill="#15181D" stroke="#292E36" stroke-width="2"/>
+    <rect x="1400" y="500" width="1400" height="56" rx="28" fill="#191D23"/>
+    <circle cx="1428" cy="528" r="12" fill="#E8645A" opacity="0.6"/>
+    <circle cx="1466" cy="528" r="12" fill="#E8B44A" opacity="0.6"/>
+    <circle cx="1504" cy="528" r="12" fill="#5ABAA8" opacity="0.6"/>
+    <rect x="1424" y="572" width="1352" height="904" rx="4" fill="#0D1014"/>
+    <text x="1456" y="612" font-family="DejaVu Sans Mono,monospace" font-size="24" fill="#AAB2BF">$ _</text>
+  </g>
+
+  <!-- Top bar -->
+  <g filter="url(#e3)">
+    <rect width="3840" height="56" fill="#191D23"/>
+    <line x1="0" y1="56" x2="3840" y2="56" stroke="#292E36" stroke-width="2" opacity="0.4"/>
+  </g>
+
+  <!-- Left cluster -->
+  <rect x="8" y="4" width="48" height="48" rx="12" fill="transparent"/>
+  <text x="32" y="36" text-anchor="middle" font-family="Inter,sans-serif" font-size="28" font-weight="700" fill="#F4F6F9">C</text>
+
+  <!-- Nine-dots (selected = open) -->
+  <rect x="60" y="4" width="48" height="48" rx="12" fill="#273A56"/>
+  <circle cx="72" cy="18" r="3" fill="#F4F6F9"/><circle cx="84" cy="18" r="3" fill="#F4F6F9"/><circle cx="96" cy="18" r="3" fill="#F4F6F9"/>
+  <circle cx="72" cy="28" r="3" fill="#F4F6F9"/><circle cx="84" cy="28" r="3" fill="#F4F6F9"/><circle cx="96" cy="28" r="3" fill="#F4F6F9"/>
+  <circle cx="72" cy="38" r="3" fill="#F4F6F9"/><circle cx="84" cy="38" r="3" fill="#F4F6F9"/><circle cx="96" cy="38" r="3" fill="#F4F6F9"/>
+
+  <g transform="translate(112,8)">
+    <rect width="48" height="40" rx="12" fill="transparent"/>
+    <rect x="10" y="10" width="28" height="3" rx="1.5" fill="#F4F6F9"/>
+    <rect x="10" y="18" width="28" height="3" rx="1.5" fill="#F4F6F9"/>
+    <rect x="10" y="26" width="28" height="3" rx="1.5" fill="#F4F6F9"/>
+  </g>
+
+  <g transform="translate(168,6)">
+    <rect width="40" height="40" rx="10" fill="#252A32"/>
+    <rect x="6" y="6" width="28" height="28" rx="6" fill="#5ABAA8"/>
+    <circle cx="20" cy="46" r="3" fill="#3569BD"/>
+  </g>
+
+  <!-- Centre title -->
+  <text x="1920" y="36" text-anchor="middle" font-family="Inter,sans-serif" font-size="26" font-weight="600" fill="#F4F6F9">Files — Sankasi OS</text>
+
+  <!-- Right cluster -->
+  <g transform="translate(3784,8)">
+    <rect width="48" height="40" rx="12" fill="transparent"/>
+    <rect x="10" y="6" width="28" height="18" rx="3" fill="none" stroke="#F4F6F9" stroke-width="2.5"/>
+    <line x1="24" y1="28" x2="24" y2="34" stroke="#F4F6F9" stroke-width="2.5" stroke-linecap="round"/>
+  </g>
+  <text x="3776" y="36" text-anchor="end" font-family="Inter,sans-serif" font-size="24" font-weight="500" fill="#F4F6F9" font-variant-numeric="tabular-nums">Mon 24 Nov 14:32</text>
+  <circle cx="3596" cy="28" r="18" fill="#3569BD" stroke="#292E36" stroke-width="2"/>
+  <text x="3596" y="34" text-anchor="middle" font-family="Inter,sans-serif" font-size="16" font-weight="600" fill="#FFF">RE</text>
+  <g transform="translate(3524,8)"><rect width="48" height="40" rx="12" fill="transparent"/><rect x="10" y="8" width="22" height="16" rx="3" fill="none" stroke="#F4F6F9" stroke-width="2"/><rect x="32" y="12" width="4" height="8" rx="1" fill="#F4F6F9"/><rect x="13" y="11" width="10" height="10" rx="1" fill="#F4F6F9"/></g>
+  <g transform="translate(3476,8)"><rect width="48" height="40" rx="12" fill="transparent"/><path d="M14 14h4l5-5v18l-5-5h-4a1.5 1.5 0 0 1-1.5-1.5v-5a1.5 1.5 0 0 1 1.5-1.5z" fill="#F4F6F9"/><path d="M26 12c1.2 1.2 1.8 2.8 1.8 4s-.6 2.8-1.8 4" fill="none" stroke="#F4F6F9" stroke-width="2" stroke-linecap="round"/></g>
+  <g transform="translate(3428,8)"><rect width="48" height="40" rx="12" fill="transparent"/><path d="M10 14c4-4 9-6 14-6s10 2 14 6" fill="none" stroke="#F4F6F9" stroke-width="2.5" stroke-linecap="round"/><path d="M15 20c3-3 6-4 9-4s6 1 9 4" fill="none" stroke="#F4F6F9" stroke-width="2.5" stroke-linecap="round"/><circle cx="24" cy="32" r="2" fill="#F4F6F9"/></g>
+  <g transform="translate(3380,8)"><rect width="48" height="40" rx="12" fill="transparent"/><path d="M24 6a7 7 0 0 0-7 7v5l-2 3h18l-2-3v-5a7 7 0 0 0-7-7z" fill="#F4F6F9"/><circle cx="34" cy="10" r="5" fill="#FF7479"/></g>
+
+  <!-- Nine-dots Launcher popover (open, e2) — 7 columns, 72x88 tiles -->
+  <g filter="url(#e2)">
+    <rect x="60" y="64" width="1120" height="960" rx="20" fill="#21262E" stroke="#292E36" stroke-width="2"/>
+
+    <!-- Search field (pill) -->
+    <rect x="84" y="84" width="1072" height="48" rx="24" fill="#30353D"/>
+    <text x="116" y="114" font-family="Inter,sans-serif" font-size="24" fill="#929CA8">Search apps…</text>
+
+    <!-- App grid: 7 cols × 5 rows visible, 72×88 tiles, 16px gap, 32px padding -->
+    <!-- Row 1 -->
+    <g transform="translate(92,156)">
+      <rect width="128" height="160" rx="16" fill="#252A32"/><text x="64" y="80" text-anchor="middle" font-family="Inter,sans-serif" font-size="40" fill="#F4F6F9">📁</text><text x="64" y="120" text-anchor="middle" font-family="Inter,sans-serif" font-size="20" fill="#AAB2BF">Files</text>
+    </g>
+    <g transform="translate(236,156)">
+      <rect width="128" height="160" rx="16" fill="#252A32"/><text x="64" y="80" text-anchor="middle" font-family="Inter,sans-serif" font-size="40" fill="#F4F6F9">⚙</text><text x="64" y="120" text-anchor="middle" font-family="Inter,sans-serif" font-size="20" fill="#AAB2BF">Settings</text>
+    </g>
+    <g transform="translate(380,156)">
+      <rect width="128" height="160" rx="16" fill="#252A32"/><text x="64" y="80" text-anchor="middle" font-family="Inter,sans-serif" font-size="40" fill="#F4F6F9">▣</text><text x="64" y="120" text-anchor="middle" font-family="Inter,sans-serif" font-size="20" fill="#AAB2BF">Terminal</text>
+    </g>
+    <g transform="translate(524,156)">
+      <rect width="128" height="160" rx="16" fill="#252A32"/><text x="64" y="80" text-anchor="middle" font-family="Inter,sans-serif" font-size="40" fill="#F4F6F9">🌐</text><text x="64" y="120" text-anchor="middle" font-family="Inter,sans-serif" font-size="20" fill="#AAB2BF">Browser</text>
+    </g>
+    <g transform="translate(668,156)">
+      <rect width="128" height="160" rx="16" fill="#252A32"/><text x="64" y="80" text-anchor="middle" font-family="Inter,sans-serif" font-size="40" fill="#F4F6F9">📝</text><text x="64" y="120" text-anchor="middle" font-family="Inter,sans-serif" font-size="20" fill="#AAB2BF">Editor</text>
+    </g>
+    <g transform="translate(812,156)">
+      <rect width="128" height="160" rx="16" fill="#252A32"/><text x="64" y="80" text-anchor="middle" font-family="Inter,sans-serif" font-size="40" fill="#F4F6F9">🎵</text><text x="64" y="120" text-anchor="middle" font-family="Inter,sans-serif" font-size="20" fill="#AAB2BF">Music</text>
+    </g>
+    <g transform="translate(956,156)">
+      <rect width="128" height="160" rx="16" fill="#252A32"/><text x="64" y="80" text-anchor="middle" font-family="Inter,sans-serif" font-size="40" fill="#F4F6F9">📷</text><text x="64" y="120" text-anchor="middle" font-family="Inter,sans-serif" font-size="20" fill="#AAB2BF">Photos</text>
+    </g>
+
+    <!-- Row 2 -->
+    <g transform="translate(92,332)">
+      <rect width="128" height="160" rx="16" fill="#252A32"/><text x="64" y="80" text-anchor="middle" font-family="Inter,sans-serif" font-size="40" fill="#F4F6F9">📧</text><text x="64" y="120" text-anchor="middle" font-family="Inter,sans-serif" font-size="20" fill="#AAB2BF">Mail</text>
+    </g>
+    <g transform="translate(236,332)">
+      <rect width="128" height="160" rx="16" fill="#252A32"/><text x="64" y="80" text-anchor="middle" font-family="Inter,sans-serif" font-size="40" fill="#F4F6F9">📅</text><text x="64" y="120" text-anchor="middle" font-family="Inter,sans-serif" font-size="20" fill="#AAB2BF">Calendar</text>
+    </g>
+    <g transform="translate(380,332)">
+      <rect width="128" height="160" rx="16" fill="#252A32"/><text x="64" y="80" text-anchor="middle" font-family="Inter,sans-serif" font-size="40" fill="#F4F6F9">🧮</text><text x="64" y="120" text-anchor="middle" font-family="Inter,sans-serif" font-size="20" fill="#AAB2BF">Calculator</text>
+    </g>
+    <g transform="translate(524,332)">
+      <rect width="128" height="160" rx="16" fill="#252A32"/><text x="64" y="80" text-anchor="middle" font-family="Inter,sans-serif" font-size="40" fill="#F4F6F9">🗺</text><text x="64" y="120" text-anchor="middle" font-family="Inter,sans-serif" font-size="20" fill="#AAB2BF">Maps</text>
+    </g>
+    <g transform="translate(668,332)">
+      <rect width="128" height="160" rx="16" fill="#252A32"/><text x="64" y="80" text-anchor="middle" font-family="Inter,sans-serif" font-size="40" fill="#F4F6F9">🎬</text><text x="64" y="120" text-anchor="middle" font-family="Inter,sans-serif" font-size="20" fill="#AAB2BF">Videos</text>
+    </g>
+    <g transform="translate(812,332)">
+      <rect width="128" height="160" rx="16" fill="#252A32"/><text x="64" y="80" text-anchor="middle" font-family="Inter,sans-serif" font-size="40" fill="#F4F6F9">📞</text><text x="64" y="120" text-anchor="middle" font-family="Inter,sans-serif" font-size="20" fill="#AAB2BF">Calls</text>
+    </g>
+    <g transform="translate(956,332)">
+      <rect width="128" height="160" rx="16" fill="#252A32"/><text x="64" y="80" text-anchor="middle" font-family="Inter,sans-serif" font-size="40" fill="#F4F6F9">💬</text><text x="64" y="120" text-anchor="middle" font-family="Inter,sans-serif" font-size="20" fill="#AAB2BF">Messages</text>
+    </g>
+
+    <!-- Row 3 -->
+    <g transform="translate(92,508)">
+      <rect width="128" height="160" rx="16" fill="#252A32"/><text x="64" y="80" text-anchor="middle" font-family="Inter,sans-serif" font-size="40" fill="#F4F6F9">🔒</text><text x="64" y="120" text-anchor="middle" font-family="Inter,sans-serif" font-size="20" fill="#AAB2BF">Passwords</text>
+    </g>
+    <g transform="translate(236,508)">
+      <rect width="128" height="160" rx="16" fill="#252A32"/><text x="64" y="80" text-anchor="middle" font-family="Inter,sans-serif" font-size="40" fill="#F4F6F9">📊</text><text x="64" y="120" text-anchor="middle" font-family="Inter,sans-serif" font-size="20" fill="#AAB2BF">Sheets</text>
+    </g>
+    <g transform="translate(380,508)">
+      <rect width="128" height="160" rx="16" fill="#252A32"/><text x="64" y="80" text-anchor="middle" font-family="Inter,sans-serif" font-size="40" fill="#F4F6F9">🎨</text><text x="64" y="120" text-anchor="middle" font-family="Inter,sans-serif" font-size="20" fill="#AAB2BF">Draw</text>
+    </g>
+    <g transform="translate(524,508)">
+      <rect width="128" height="160" rx="16" fill="#252A32"/><text x="64" y="80" text-anchor="middle" font-family="Inter,sans-serif" font-size="40" fill="#F4F6F9">📖</text><text x="64" y="120" text-anchor="middle" font-family="Inter,sans-serif" font-size="20" fill="#AAB2BF">Reader</text>
+    </g>
+    <g transform="translate(668,508)">
+      <rect width="128" height="160" rx="16" fill="#252A32"/><text x="64" y="80" text-anchor="middle" font-family="Inter,sans-serif" font-size="40" fill="#F4F6F9">⏱</text><text x="64" y="120" text-anchor="middle" font-family="Inter,sans-serif" font-size="20" fill="#AAB2BF">Clock</text>
+    </g>
+    <g transform="translate(812,508)">
+      <rect width="128" height="160" rx="16" fill="#252A32"/><text x="64" y="80" text-anchor="middle" font-family="Inter,sans-serif" font-size="40" fill="#F4F6F9">🎙</text><text x="64" y="120" text-anchor="middle" font-family="Inter,sans-serif" font-size="20" fill="#AAB2BF">Recorder</text>
+    </g>
+    <g transform="translate(956,508)">
+      <rect width="128" height="160" rx="16" fill="#252A32"/><text x="64" y="80" text-anchor="middle" font-family="Inter,sans-serif" font-size="40" fill="#F4F6F9">🛒</text><text x="64" y="120" text-anchor="middle" font-family="Inter,sans-serif" font-size="20" fill="#AAB2BF">Store</text>
+    </g>
+  </g>
+</svg>

@@ -1,0 +1,88 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1920 1080" width="1920" height="1080">
+  <defs>
+    <style>
+      .text-primary { fill: #F4F6F9; font-family: Inter, sans-serif; }
+      .text-secondary { fill: #AAB2BF; font-family: Inter, sans-serif; }
+      .text-muted { fill: #929CA8; font-family: Inter, sans-serif; }
+      .accent { fill: #3569BD; }
+      .selected { fill: #273A56; }
+      .surface { fill: #15181D; }
+      .border { stroke: #292E36; stroke-width: 1; fill: none; }
+      .btn-text { fill: #FFFFFF; font-family: Inter, sans-serif; }
+      .wordmark { fill: #F4F6F9; font-family: Inter, sans-serif; font-weight: 300; letter-spacing: 8px; }
+      .step-done { fill: #3569BD; }
+      .step-current { fill: #3569BD; }
+      .step-pending { fill: #292E36; }
+      .card-bg { fill: #1B1F25; }
+      .icon-circle { fill: #252A32; }
+    </style>
+    <radialGradient id="bgGrad" cx="50%" cy="40%" r="70%">
+      <stop offset="0%" stop-color="#191D23"/>
+      <stop offset="100%" stop-color="#090B0F"/>
+    </radialGradient>
+  </defs>
+  <rect width="1920" height="1080" fill="url(#bgGrad)"/>
+  <rect width="1920" height="1080" fill="#090B0F" opacity="0.5"/>
+
+  <!-- Wordmark -->
+  <text class="wordmark" x="960" y="100" font-size="36" text-anchor="middle">SANKASI</text>
+
+  <!-- Progress dots (step 3 of 5 active) -->
+  <circle class="step-done" cx="900" cy="140" r="5"/>
+  <circle class="step-done" cx="920" cy="140" r="5"/>
+  <circle class="step-current" cx="940" cy="140" r="5"/>
+  <circle class="step-pending" cx="960" cy="140" r="5"/>
+  <circle class="step-pending" cx="980" cy="140" r="5"/>
+
+  <!-- Card -->
+  <rect class="surface" x="560" y="180" width="800" height="720" rx="12"/>
+  <rect class="border" x="560" y="180" width="800" height="720" rx="12"/>
+
+  <!-- Title -->
+  <text class="text-primary" x="960" y="240" font-size="28" text-anchor="middle" font-weight="600">Set up your account</text>
+  <text class="text-secondary" x="960" y="270" font-size="14" text-anchor="middle">Create a local user or sign in with your existing account</text>
+
+  <!-- Account option cards -->
+  <!-- Local account (selected) -->
+  <rect class="selected" x="620" y="310" width="680" height="80" rx="8"/>
+  <rect class="border" x="620" y="310" width="680" height="80" rx="8"/>
+  <circle class="icon-circle" cx="660" cy="350" r="20"/>
+  <text x="660" y="356" text-anchor="middle" font-size="18" fill="#AAB2BF" font-family="Inter, sans-serif">👤</text>
+  <text class="text-primary" x="700" y="342" font-size="15" font-weight="500">Local Account</text>
+  <text class="text-muted" x="700" y="362" font-size="12">Create a new user on this device</text>
+  <text class="text-primary" x="1260" y="354" font-size="16" text-anchor="end">✓</text>
+
+  <!-- Online account -->
+  <rect class="card-bg" x="620" y="400" width="680" height="80" rx="8"/>
+  <rect class="border" x="620" y="400" width="680" height="80" rx="8"/>
+  <circle class="icon-circle" cx="660" cy="440" r="20"/>
+  <text x="660" y="446" text-anchor="middle" font-size="18" fill="#AAB2BF" font-family="Inter, sans-serif">☁</text>
+  <text class="text-primary" x="700" y="432" font-size="15" font-weight="500">Online Account</text>
+  <text class="text-muted" x="700" y="452" font-size="12">Sign in with Google, Microsoft, or Nextcloud</text>
+
+  <!-- Guest session -->
+  <rect class="card-bg" x="620" y="490" width="680" height="80" rx="8"/>
+  <rect class="border" x="620" y="490" width="680" height="80" rx="8"/>
+  <circle class="icon-circle" cx="660" cy="530" r="20"/>
+  <text x="660" y="536" text-anchor="middle" font-size="18" fill="#AAB2BF" font-family="Inter, sans-serif">🚪</text>
+  <text class="text-primary" x="700" y="522" font-size="15" font-weight="500">Guest Session</text>
+  <text class="text-muted" x="700" y="542" font-size="12">Temporary session, no data saved</text>
+
+  <!-- Form fields (for local account) -->
+  <text class="text-muted" x="620" y="610" font-size="12" font-weight="600">FULL NAME</text>
+  <rect fill="#21262E" x="620" y="618" width="680" height="40" rx="6"/>
+  <rect class="border" x="620" y="618" width="680" height="40" rx="6"/>
+  <text class="text-primary" x="636" y="644" font-size="14">Jane Doe</text>
+
+  <text class="text-muted" x="620" y="680" font-size="12" font-weight="600">USERNAME</text>
+  <rect fill="#21262E" x="620" y="688" width="680" height="40" rx="6"/>
+  <rect class="border" x="620" y="688" width="680" height="40" rx="6"/>
+  <text class="text-primary" x="636" y="714" font-size="14">jane</text>
+
+  <!-- Navigation buttons -->
+  <rect fill="#292E36" x="620" y="820" width="120" height="40" rx="6"/>
+  <text class="text-secondary" x="680" y="846" font-size="14" text-anchor="middle">Back</text>
+  <rect class="accent" x="1180" y="820" width="120" height="40" rx="6"/>
+  <text class="btn-text" x="1240" y="846" font-size="14" text-anchor="middle">Continue</text>
+</svg>

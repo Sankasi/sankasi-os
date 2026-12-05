@@ -1,0 +1,32 @@
+# Search vocabulary for the power pane (docs/design/settings-host.md section 3.3): terms the pane answers to,
+# declared here rather than derived from its title. Each [[section]] has its own term set so search lands inside it.
+
+terms = ["battery", "suspend", "sleep", "shutdown", "restart", "lid"]
+
+[[section]]
+name = "Battery"
+terms = []
+
+[[section]]
+name = "Suspend"
+terms = []
+
+[[section]]
+name = "Sleep"
+terms = []
+
+[[section]]
+name = "Shutdown"
+terms = []
+
+[[section]]
+name = "Restart"
+terms = []
+
+[[section]]
+name = "Lid Close Action"
+terms = ["laptop lid", "close the lid"]
+
+[[section]]
+name = "Power Button"
+terms = []

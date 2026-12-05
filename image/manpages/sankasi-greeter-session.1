@@ -1,0 +1,13 @@
+.TH SANKASI-GREETER-SESSION 1 "November 2026" "Sankasi OS" "User Commands"
+.SH NAME
+sankasi-greeter-session \- session launcher for the Sankasi greeter
+.SH SYNOPSIS
+.B sankasi-greeter-session
+.SH DESCRIPTION
+.B sankasi-greeter-session
+is invoked by greetd after successful authentication to start the user's
+Wayland session. It sets up environment variables and launches the
+compositor via the configured session script.
+.SH SEE ALSO
+.BR sankasi-greeter (1),
+.BR sankasi-compositor (1)

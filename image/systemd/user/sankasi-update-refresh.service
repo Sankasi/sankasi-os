@@ -1,0 +1,9 @@
+[Unit]
+Description=Sankasi OS hourly PackageKit metadata and Store badge refresh
+After=graphical-session.target
+PartOf=graphical-session.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/sankasi-update-checker --refresh-cache
+TimeoutStartSec=8min

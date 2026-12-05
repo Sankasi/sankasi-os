@@ -1,0 +1,7 @@
+#!/bin/sh
+# BL522: polkit entry point. The native helper rejects an invalid username,
+# checks NSS with getent passwd, and updates /etc/greetd/config.toml plus the
+# active /etc/greetd/sankasi.toml [initial_session] and /etc/sankasi/autologin.
+# With no argument it removes initial_session and the persistent flag.
+# No caller-provided path or shell fragment is executed.
+exec /usr/libexec/sankasi/sankasi-autologin-helper "$@"

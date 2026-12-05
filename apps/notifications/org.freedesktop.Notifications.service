@@ -1,0 +1,3 @@
+[D-BUS Service]
+Name=org.freedesktop.Notifications
+Exec=/usr/bin/env RUST_LOG=info,zbus=warn,tracing=warn /usr/bin/sankasi-notifications

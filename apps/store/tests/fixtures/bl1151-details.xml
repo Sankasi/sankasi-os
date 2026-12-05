@@ -1,0 +1,13 @@
+<components><component type="desktop-application">
+  <id>org.example.DetailFixture</id>
+  <name>Detail Fixture</name><summary>Write and share documents</summary>
+  <pkgname>detail-fixture</pkgname><version>2.4.0</version>
+  <description><p>Compose <em>clear</em> documents.</p><ul><li>Save drafts.</li><li>Export files.</li></ul></description>
+  <categories><category>Office</category></categories>
+  <project_license>MIT</project_license>
+  <screenshots>
+    <screenshot type="default"><caption>Editor</caption><image type="source" width="640" height="360">https://example.test/bl1151-editor.png</image></screenshot>
+    <screenshot><caption>Preview</caption><image type="source" width="640" height="360">https://example.test/bl1151-preview.png</image></screenshot>
+  </screenshots>
+  <releases><release version="2.4.0" date="2026-11-20"><description><p>Faster <em>search</em>.</p></description></release></releases>
+</component></components>

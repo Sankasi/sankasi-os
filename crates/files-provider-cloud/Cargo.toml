@@ -1,0 +1,17 @@
+[package]
+name = "sankasi-files-cloud"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "Cloud storage provider for Files: WebDAV (Nextcloud-style) with PROPFIND listing, etag tracking, a per-account cache, on-demand placeholders, offline pins, conflicts, quota, resume and metered-link pause"
+
+[dependencies]
+ureq = "2"
+roxmltree = "0.20"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+libc = "0.2"
+
+[dev-dependencies]
+tempfile = "3"
+sankasi-provider-conformance = { path = "../provider-conformance" }

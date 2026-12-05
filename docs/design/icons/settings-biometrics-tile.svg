@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40">
+  <defs>
+    <linearGradient id="g" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#3569BD"/>
+      <stop offset="1" stop-color="#2B5799"/>
+    </linearGradient>
+  </defs>
+  <rect width="40" height="40" rx="8.8" fill="url(#g)"/>
+  <!-- Glyph bounding box: 24.4 x 24.4 centred at (20,20). Scale = 24.4 / original_bbox.
+       Original glyph paths span ~17 px in a 24x24 local frame translated to (8,8),
+       giving an original bbox of ~28.2 px after the 1.35 scale. Target scale =
+       24.4 / 28.2 ≈ 0.865 relative to the shipped 1.35, i.e. 1.167 absolute.
+       We re-derive from the base 24x24 path set at native size (bbox ~17 px)
+       and apply scale = 24.4 / 17 ≈ 1.435, centred via translate. -->
+  <g transform="translate(20,20) scale(1.435) translate(-12,-12)" fill="none" stroke="#FFFFFF" stroke-width="1.742" stroke-linecap="round" stroke-linejoin="round">
+    <!-- Outer arc -->
+    <path d="M7.5 4.5C9 3 10.5 2.5 12 2.5s3 .5 4.5 2"/>
+    <!-- Middle arc -->
+    <path d="M6 8c1.5-2 3.5-3 6-3s4.5 1 6 3"/>
+    <!-- Inner arch -->
+    <path d="M8 12c1-1.5 2.5-2.5 4-2.5s3 1 4 2.5"/>
+    <!-- Centre stem -->
+    <path d="M12 9.5v7"/>
+    <!-- Left ridge -->
+    <path d="M5.5 14c1 2 3 3.5 6.5 3.5"/>
+    <!-- Right ridge -->
+    <path d="M18.5 14c-1 2-3 3.5-6.5 3.5"/>
+    <!-- Bottom left curl -->
+    <path d="M7 18.5c1.5 1.5 3 2.5 5 2.5"/>
+    <!-- Bottom right curl -->
+    <path d="M17 18.5c-1.5 1.5-3 2.5-5 2.5"/>
+  </g>
+</svg>

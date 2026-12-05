@@ -1,0 +1,11 @@
+[Desktop Entry]
+Name=Weather
+Comment=Current conditions and the forecast for your places
+Exec=/usr/bin/sankasi-weather
+Icon=sankasi-weather
+Terminal=false
+Type=Application
+Categories=Utility;X-Weather;
+StartupWMClass=sankasi-weather
+StartupNotify=true
+X-Sankasi-Shortcuts=Ctrl+R=Refresh

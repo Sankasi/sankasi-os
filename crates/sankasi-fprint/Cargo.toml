@@ -1,0 +1,12 @@
+[package]
+name = "sankasi-fprint"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "The fingerprint reader through fprintd (net.reactivated.Fprint on the system bus): reader state, enrolled fingers, enrolling and verifying, behind a trait so the Settings pane and the lock screen test with a fake"
+
+[dependencies]
+zbus = { version = "4", default-features = false, features = ["tokio"] }
+tokio = { version = "1", features = ["rt", "time"] }
+futures-util = { version = "0.3", default-features = false }
+log = "0.4"

@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>org.sankasi.Files</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT OR Apache-2.0</project_license>
+  <name>Sankasi Files</name>
+  <summary>Lightweight file manager for Sankasi OS</summary>
+  <description>
+    <p>
+      Lightweight file browser for the Sankasi desktop shell. Browse
+      directories, manage files with copy, move, rename and delete
+      operations, view thumbnails for images, and navigate with keyboard
+      shortcuts. Built on the shared sankasi-toolkit rendering stack
+      with native Wayland support.
+    </p>
+  </description>
+  <launchable type="desktop-id">sankasi-files.desktop</launchable>
+ <url type="homepage">https://github.com/Sankasi/sankasi-os</url>
+  <developer id="org.sankasi">
+    <name>Sankasi OS Project</name>
+  </developer>
+  <categories>
+    <category>FileManager</category>
+    <category>System</category>
+  </categories>
+  <provides>
+    <binary>sankasi-files</binary>
+  </provides>
+  <content_rating type="oars-1.1"/>
+</component>

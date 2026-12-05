@@ -1,0 +1,234 @@
+name: Release
+
+# Builds every .deb and the installable ISO on a GitHub-hosted runner (inside debian:trixie containers),
+# then uploads the ISO, SHA256SUMS and a tarball of the debs to a DRAFT GitHub Release whose notes come from
+# .github/release-template.md. Publish the draft by hand.
+# Tags: v0.1.0-alpha.1 style. -alpha/-beta/-rc tags become pre-releases; no v0.x release is marked "latest".
+#
+# Optional repository secrets (the build works without them; see README "Building"):
+#   APT_SIGNING_KEY             ASCII-armoured private key that signs the apt repo; its public half is
+#                               shipped in sankasi-core and SHA256SUMS.asc is made with it
+#   APT_SIGNING_KEY_PASSPHRASE  its passphrase, if it has one
+# Optional repository variables:
+#   APT_REPO_URL                apt repo URL baked into the image (default: the placeholder in image/)
+#   APT_PUBLISH = 'true'        also publish the debs as an apt repo on GitHub Pages (tag builds only)
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag for the draft, e.g. v0.1.0-alpha.1 (empty: v0.0.0-ci.<run number>)'
+        required: false
+        default: ''
+      profile:
+        description: 'ci = thin LTO, 16 codegen units (faster); full = the release profile in Cargo.toml (fat LTO)'
+        type: choice
+        options: [ci, full]
+        default: ci
+      boot_test:
+        description: 'Run the QEMU/OVMF boot test of the ISO (slow without KVM)'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  TRIXIE_IMAGE: debian:trixie
+
+jobs:
+  build:
+    name: Debs + ISO
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    permissions:
+      contents: write
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+    env:
+      PROFILE: ${{ github.event_name == 'push' && 'full' || inputs.profile }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # tags and history for "Changes since last release"
+
+      - name: Free disk space
+        run: bash .github/ci/free-disk.sh
+
+      - name: Release metadata
+        id: meta
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = push ]; then tag="${GITHUB_REF_NAME}";
+          elif [ -n "$INPUT_TAG" ]; then tag="$INPUT_TAG";
+          else tag="v0.0.0-ci.${GITHUB_RUN_NUMBER}"; fi
+          case "$tag" in v[0-9]*) ;; *) echo "::error::tag must look like v0.1.0 or v0.1.0-alpha.1: $tag"; exit 1 ;; esac
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "RELEASE_NAME=${tag#v}" >> "$GITHUB_ENV"
+          echo "Release tag: $tag, cargo profile: $PROFILE"
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo registry and target
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: release-trixie-${{ env.PROFILE }}
+          cache-on-failure: true
+
+      - name: Pull build image
+        run: docker pull -q "$TRIXIE_IMAGE"
+
+      - name: Build debs (debian:trixie)
+        env:
+          APT_SIGNING_KEY: ${{ secrets.APT_SIGNING_KEY }}
+          APT_SIGNING_KEY_PASSPHRASE: ${{ secrets.APT_SIGNING_KEY_PASSPHRASE }}
+          SANKASI_APT_REPO: ${{ vars.APT_REPO_URL }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/srv-sankasi" out
+          profile_env=(-e CARGO_PROFILE_RELEASE_DEBUG=line-tables-only)
+          if [ "$PROFILE" = ci ]; then
+            profile_env+=(-e CARGO_PROFILE_RELEASE_LTO=thin -e CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16)
+          fi
+          repo_env=()
+          [ -n "$SANKASI_APT_REPO" ] && repo_env=(-e SANKASI_APT_REPO)
+          docker run --rm \
+            -v "$GITHUB_WORKSPACE:/src" \
+            -v "$RUNNER_TEMP/srv-sankasi:/srv/sankasi" \
+            -v "$HOME/.cargo:/opt/cargo" -v "$HOME/.rustup:/opt/rustup" \
+            -e CARGO_HOME=/opt/cargo -e RUSTUP_HOME=/opt/rustup -e PATH=/opt/cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+            -e CARGO_TERM_COLOR=always -e CARGO_INCREMENTAL=0 \
+            -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" \
+            -e APT_SIGNING_KEY -e APT_SIGNING_KEY_PASSPHRASE \
+            "${profile_env[@]}" "${repo_env[@]}" \
+            "$TRIXIE_IMAGE" bash /src/.github/ci/build-debs.sh
+          df -h /
+
+      - name: Build ISO (debian:trixie, privileged)
+        env:
+          BOOT_TEST: ${{ inputs.boot_test || false }}
+          SANKASI_APT_REPO: ${{ vars.APT_REPO_URL }}
+        run: |
+          repo_env=()
+          [ -n "$SANKASI_APT_REPO" ] && repo_env=(-e SANKASI_APT_REPO)
+          docker run --rm --privileged \
+            -v "$GITHUB_WORKSPACE:/src" \
+            -v "$RUNNER_TEMP/srv-sankasi:/srv/sankasi" \
+            -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" -e BOOT_TEST -e RELEASE_NAME \
+            "${repo_env[@]}" \
+            "$TRIXIE_IMAGE" bash /src/.github/ci/build-iso.sh
+          cat out/build-info
+          df -h /
+
+      - name: Remove signing material
+        if: always()
+        run: sudo rm -rf "$RUNNER_TEMP/srv-sankasi"
+
+      - name: Release notes (.github/release-template.md)
+        id: notes
+        env:
+          TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          . out/build-info
+          python3 .github/ci/release-notes.py "$TAG" "$iso" "$iso_mib" "$debs" | tee -a "$GITHUB_OUTPUT"
+
+      - name: Upload to a draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          TITLE: ${{ steps.notes.outputs.title }}
+          PRERELEASE: ${{ steps.notes.outputs.prerelease }}
+          LATEST: ${{ steps.notes.outputs.latest }}
+        run: |
+          flags=(--draft --latest="$LATEST")
+          [ "$PRERELEASE" = true ] && flags+=(--prerelease)
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --title "$TITLE" --notes-file out/release-notes.md "${flags[@]}"
+            gh release upload "$TAG" out/release/* --clobber
+          else
+            gh release create "$TAG" --target "$GITHUB_SHA" --title "$TITLE" \
+              --notes-file out/release-notes.md "${flags[@]}" out/release/*
+          fi
+          {
+            echo "### Draft release: $TITLE ($TAG, pre-release: $PRERELEASE)"
+            echo
+            echo "| File | Size |"
+            echo "|---|---|"
+            for f in out/release/*; do echo "| $(basename "$f") | $(du -h "$f" | cut -f1) |"; done
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  publish-apt:
+    name: Publish apt repo (GitHub Pages)
+    needs: build
+    # off by default: set the repository variable APT_PUBLISH to 'true' to enable (tag builds only)
+    if: vars.APT_PUBLISH == 'true' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - name: Check signing secret
+        id: check
+        env:
+          HAS_KEY: ${{ secrets.APT_SIGNING_KEY != '' }}
+        run: |
+          if [ "$HAS_KEY" != true ]; then
+            echo "::notice::APT_SIGNING_KEY is not set: the apt repo is not published (an unsigned repo is never published)"
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Checkout
+        if: steps.check.outputs.skip != 'true'
+        uses: actions/checkout@v4
+
+      - name: Download the release debs
+        if: steps.check.outputs.skip != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.build.outputs.tag }}
+        run: |
+          gh release download "$TAG" --pattern '*-debs-amd64.tar' --dir dl
+          mkdir -p debs && tar -C debs -xf dl/*-debs-amd64.tar
+
+      - name: Build the signed repo (debian:trixie)
+        if: steps.check.outputs.skip != 'true'
+        env:
+          APT_SIGNING_KEY: ${{ secrets.APT_SIGNING_KEY }}
+          APT_SIGNING_KEY_PASSPHRASE: ${{ secrets.APT_SIGNING_KEY_PASSPHRASE }}
+          PUBLIC_URL: ${{ vars.APT_REPO_URL }}
+        run: |
+          docker run --rm -v "$GITHUB_WORKSPACE:/src" -w /src \
+            -e APT_SIGNING_KEY -e APT_SIGNING_KEY_PASSPHRASE -e PUBLIC_URL -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" \
+            debian:trixie bash -c '
+              set -euo pipefail
+              apt-get update -qq && apt-get install -y -qq --no-install-recommends apt-utils gnupg python3 dpkg-dev >/dev/null
+              export SANKASI_APT_DIR=/src/public SANKASI_APT_KEY_DIR=/tmp/apt-key REQUIRE_REAL_KEY=1
+              bash .github/ci/setup-apt-key.sh
+              SANKASI_APT_PUBLIC_URL="${PUBLIC_URL:-https://apt.example.org}" bash image/publish-apt.sh debs/*.deb
+              GNUPGHOME=/tmp/apt-key gpg --batch --export > public/sankasi-archive-keyring.gpg
+              rm -rf /tmp/apt-key
+              chown -R "$HOST_UID:$HOST_GID" public'
+
+      - name: Upload Pages artifact
+        if: steps.check.outputs.skip != 'true'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: public
+
+      - name: Deploy to GitHub Pages
+        if: steps.check.outputs.skip != 'true'
+        id: deploy
+        uses: actions/deploy-pages@v4

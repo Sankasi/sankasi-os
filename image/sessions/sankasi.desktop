@@ -1,0 +1,7 @@
+[Desktop Entry]
+Name=Sankasi
+Comment=Sankasi OS lightweight Wayland desktop
+Exec=/usr/libexec/sankasi/start-session.sh
+Type=Application
+DesktopNames=sankasi;Wayland
+Categories=System;

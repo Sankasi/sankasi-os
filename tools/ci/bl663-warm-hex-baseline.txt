@@ -1,0 +1,30 @@
+apps/files/src/main.rs:1642:    /// BL615: Obsidian Black surface roles — no warm #121110 or #1A1918 pixels in rendered frame.
+apps/files/src/main.rs:1658:            assert_ne!(px, warm_121110, "BL615: warm #121110 pixel at offset {}", i);
+apps/files/src/main.rs:1659:            assert_ne!(px, warm_1a1918, "BL615: warm #1A1918 pixel at offset {}", i);
+apps/files/src/view.rs:1916:        // Verify no orange (#F05A38) or brown (#3C231D) pixels exist in the
+apps/settings/src/main.rs:1175:        // not #F05A38 orange which fails at 3.4:1 per design review screenshot 2.
+apps/settings/src/main.rs:1304:    /// contain any pixels matching the banned warm legacy hex values #121110 or
+apps/settings/src/main.rs:1305:    /// #1A1918. These were replaced by window/sidebar tokens; their presence in
+apps/settings/src/main.rs:1421:    /// must meet WCAG AA 4.5:1 contrast ratio. The legacy #F05A38 orange
+apps/settings/src/main.rs:516:    // not #F05A38 orange which fails at 3.4:1 per design review screenshot 2.
+apps/settings/src/main.rs:931:    /// BL615: Obsidian Black surface roles — no warm #121110 or #1A1918 pixels in rendered frame.
+apps/settings/src/main.rs:943:        // Warm hex values that must not appear: #121110 = [18,17,16], #1A1918 = [26,25,24].
+apps/settings/src/main.rs:949:                "BL615: warm #121110 pixel found at offset {}", i
+apps/settings/src/main.rs:953:                "BL615: warm #1A1918 pixel found at offset {}", i
+apps/settings/src/panels/mod.rs:5551:    /// BL615: Obsidian Black surface roles — no warm hex (#1a1918) pixels
+apps/settings/src/panels/mod.rs:5553:    /// The top-level "window" token was changed from #1a1918 to #202831;
+apps/settings/src/panels/mod.rs:5566:        // Warm hex #1a1918 = RGB(26, 25, 24). Check every pixel.
+apps/settings/src/panels/mod.rs:5582:            "BL615: found {} pixels with warm hex #1a1918 in Settings display pane; expected 0 after token replacement",
+apps/settings/src/panels/mod.rs:5595:    /// #121110 = [18, 17, 16], #1A1918 = [26, 25, 24]
+apps/settings/src/panels/mod.rs:5597:        [18, 17, 16],   // #121110
+apps/settings/src/panels/mod.rs:5598:        [26, 25, 24],   // #1A1918
+apps/settings/src/panels/mod.rs:5603:    /// pixels matching #121110 or #1A1918.
+apps/settings/src/panels/mod.rs:6230:        // The banned orange #F05A38 from the design review must fail WCAG AA
+apps/terminal/src/main.rs:1157:    /// BL615: Obsidian Black surface roles — no warm #121110 or #1A1918 pixels in rendered frame.
+apps/terminal/src/main.rs:1170:            assert_ne!(px, warm_121110, "BL615: warm #121110 pixel at offset {}", i);
+apps/terminal/src/main.rs:1171:            assert_ne!(px, warm_1a1918, "BL615: warm #1A1918 pixel at offset {}", i);
+apps/welcome/src/lib.rs:1415:    /// BL615: Obsidian Black surface roles — no warm #121110 or #1A1918 pixels in rendered frame.
+apps/welcome/src/lib.rs:1429:            assert_ne!(px, warm_121110, "BL615: warm #121110 pixel at offset {}", i);
+apps/welcome/src/lib.rs:1430:            assert_ne!(px, warm_1a1918, "BL615: warm #1A1918 pixel at offset {}", i);
+apps/welcome/src/lib.rs:2193:    /// #F05A38. Samples the rendered button fill, on every step.
+apps/welcome/src/lib.rs:2211:            assert_eq!(orange_px, 0, "step {:?}: no #F05A38", state.step);

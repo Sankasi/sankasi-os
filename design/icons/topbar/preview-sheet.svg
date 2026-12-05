@@ -1,0 +1,144 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 480" width="640" height="480">
+  <rect width="640" height="480" fill="#090B0F"/>
+  <text x="320" y="30" text-anchor="middle" font-family="sans-serif" font-size="14" fill="#AAB2BF">Sankasi OS — Top Bar Icon Set (Obsidian Black)</text>
+
+  <!-- Row 1: nine-dots, app-menu, wifi-on, wifi-weak -->
+  <g transform="translate(40,50)">
+    <rect width="120" height="80" rx="6" fill="#15181D" stroke="#292E36" stroke-width="1"/>
+    <svg x="50" y="10" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="#F4F6F9" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+      <circle cx="5" cy="5" r="1.5"/><circle cx="10" cy="5" r="1.5"/><circle cx="15" cy="5" r="1.5"/>
+      <circle cx="5" cy="10" r="1.5"/><circle cx="10" cy="10" r="1.5"/><circle cx="15" cy="10" r="1.5"/>
+      <circle cx="5" cy="15" r="1.5"/><circle cx="10" cy="15" r="1.5"/><circle cx="15" cy="15" r="1.5"/>
+    </svg>
+    <text x="60" y="55" text-anchor="middle" font-family="sans-serif" font-size="9" fill="#929CA8">nine-dots</text>
+  </g>
+  <g transform="translate(180,50)">
+    <rect width="120" height="80" rx="6" fill="#15181D" stroke="#292E36" stroke-width="1"/>
+    <svg x="50" y="10" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="#F4F6F9" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+      <line x1="3" y1="5" x2="17" y2="5"/><line x1="3" y1="10" x2="17" y2="10"/><line x1="3" y1="15" x2="17" y2="15"/>
+    </svg>
+    <text x="60" y="55" text-anchor="middle" font-family="sans-serif" font-size="9" fill="#929CA8">app-menu</text>
+  </g>
+  <g transform="translate(320,50)">
+    <rect width="120" height="80" rx="6" fill="#15181D" stroke="#292E36" stroke-width="1"/>
+    <svg x="50" y="10" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="#F4F6F9" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M3.5 7.5C5.5 5.5 8 4 10 4s4.5 1.5 6.5 3.5"/>
+      <path d="M5.5 10C7 8.5 8.5 7.5 10 7.5s3 1 4.5 2.5"/>
+      <path d="M7.5 12.5C8.5 11.5 9.2 11 10 11s1.5.5 2.5 1.5"/>
+      <circle cx="10" cy="15.5" r="1" fill="#F4F6F9" stroke="none"/>
+    </svg>
+    <text x="60" y="55" text-anchor="middle" font-family="sans-serif" font-size="9" fill="#929CA8">wifi-on</text>
+  </g>
+  <g transform="translate(460,50)">
+    <rect width="120" height="80" rx="6" fill="#15181D" stroke="#292E36" stroke-width="1"/>
+    <svg x="50" y="10" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="#F4F6F9" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M3.5 7.5C5.5 5.5 8 4 10 4s4.5 1.5 6.5 3.5" opacity="0.25"/>
+      <path d="M5.5 10C7 8.5 8.5 7.5 10 7.5s3 1 4.5 2.5" opacity="0.25"/>
+      <path d="M7.5 12.5C8.5 11.5 9.2 11 10 11s1.5.5 2.5 1.5"/>
+      <circle cx="10" cy="15.5" r="1" fill="#F4F6F9" stroke="none"/>
+    </svg>
+    <text x="60" y="55" text-anchor="middle" font-family="sans-serif" font-size="9" fill="#929CA8">wifi-weak</text>
+  </g>
+
+  <!-- Row 2: wifi-off, volume-high, volume-low, volume-muted -->
+  <g transform="translate(40,150)">
+    <rect width="120" height="80" rx="6" fill="#15181D" stroke="#292E36" stroke-width="1"/>
+    <svg x="50" y="10" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="#F4F6F9" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M3.5 7.5C5.5 5.5 8 4 10 4s4.5 1.5 6.5 3.5" opacity="0.3"/>
+      <path d="M5.5 10C7 8.5 8.5 7.5 10 7.5s3 1 4.5 2.5" opacity="0.3"/>
+      <path d="M7.5 12.5C8.5 11.5 9.2 11 10 11s1.5.5 2.5 1.5" opacity="0.3"/>
+      <circle cx="10" cy="15.5" r="1" fill="#F4F6F9" stroke="none" opacity="0.3"/>
+      <line x1="3" y1="3" x2="17" y2="17"/>
+    </svg>
+    <text x="60" y="55" text-anchor="middle" font-family="sans-serif" font-size="9" fill="#929CA8">wifi-off</text>
+  </g>
+  <g transform="translate(180,150)">
+    <rect width="120" height="80" rx="6" fill="#15181D" stroke="#292E36" stroke-width="1"/>
+    <svg x="50" y="10" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="#F4F6F9" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M3 7.5h2.5l3.5-3v11l-3.5-3H3a1 1 0 0 1-1-1v-3a1 1 0 0 1 1-1z"/>
+      <path d="M13 7.5c.8.8 1.2 1.8 1.2 2.5s-.4 1.7-1.2 2.5"/>
+      <path d="M15.5 5c1.5 1.5 2.3 3.2 2.3 5s-.8 3.5-2.3 5"/>
+    </svg>
+    <text x="60" y="55" text-anchor="middle" font-family="sans-serif" font-size="9" fill="#929CA8">volume-high</text>
+  </g>
+  <g transform="translate(320,150)">
+    <rect width="120" height="80" rx="6" fill="#15181D" stroke="#292E36" stroke-width="1"/>
+    <svg x="50" y="10" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="#F4F6F9" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M3 7.5h2.5l3.5-3v11l-3.5-3H3a1 1 0 0 1-1-1v-3a1 1 0 0 1 1-1z"/>
+      <path d="M13 7.5c.8.8 1.2 1.8 1.2 2.5s-.4 1.7-1.2 2.5"/>
+    </svg>
+    <text x="60" y="55" text-anchor="middle" font-family="sans-serif" font-size="9" fill="#929CA8">volume-low</text>
+  </g>
+  <g transform="translate(460,150)">
+    <rect width="120" height="80" rx="6" fill="#15181D" stroke="#292E36" stroke-width="1"/>
+    <svg x="50" y="10" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="#F4F6F9" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M3 7.5h2.5l3.5-3v11l-3.5-3H3a1 1 0 0 1-1-1v-3a1 1 0 0 1 1-1z"/>
+      <line x1="14" y1="8" x2="18" y2="12"/><line x1="18" y1="8" x2="14" y2="12"/>
+    </svg>
+    <text x="60" y="55" text-anchor="middle" font-family="sans-serif" font-size="9" fill="#929CA8">volume-muted</text>
+  </g>
+
+  <!-- Row 3: battery-full, battery-medium, battery-low, battery-charging -->
+  <g transform="translate(40,250)">
+    <rect width="120" height="80" rx="6" fill="#15181D" stroke="#292E36" stroke-width="1"/>
+    <svg x="50" y="10" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="#F4F6F9" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+      <rect x="2" y="5" width="14" height="10" rx="1.5"/>
+      <path d="M16 8h1.5a.5.5 0 0 1 .5.5v3a.5.5 0 0 1-.5.5H16"/>
+      <rect x="4" y="7" width="10" height="6" rx=".5" fill="#F4F6F9" stroke="none"/>
+    </svg>
+    <text x="60" y="55" text-anchor="middle" font-family="sans-serif" font-size="9" fill="#929CA8">battery-full</text>
+  </g>
+  <g transform="translate(180,250)">
+    <rect width="120" height="80" rx="6" fill="#15181D" stroke="#292E36" stroke-width="1"/>
+    <svg x="50" y="10" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="#F4F6F9" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+      <rect x="2" y="5" width="14" height="10" rx="1.5"/>
+      <path d="M16 8h1.5a.5.5 0 0 1 .5.5v3a.5.5 0 0 1-.5.5H16"/>
+      <rect x="4" y="7" width="6" height="6" rx=".5" fill="#F4F6F9" stroke="none"/>
+    </svg>
+    <text x="60" y="55" text-anchor="middle" font-family="sans-serif" font-size="9" fill="#929CA8">battery-med</text>
+  </g>
+  <g transform="translate(320,250)">
+    <rect width="120" height="80" rx="6" fill="#15181D" stroke="#292E36" stroke-width="1"/>
+    <svg x="50" y="10" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="#F4F6F9" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+      <rect x="2" y="5" width="14" height="10" rx="1.5"/>
+      <path d="M16 8h1.5a.5.5 0 0 1 .5.5v3a.5.5 0 0 1-.5.5H16"/>
+      <rect x="4" y="7" width="3" height="6" rx=".5" fill="#F4F6F9" stroke="none"/>
+    </svg>
+    <text x="60" y="55" text-anchor="middle" font-family="sans-serif" font-size="9" fill="#929CA8">battery-low</text>
+  </g>
+  <g transform="translate(460,250)">
+    <rect width="120" height="80" rx="6" fill="#15181D" stroke="#292E36" stroke-width="1"/>
+    <svg x="50" y="10" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="#F4F6F9" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+      <rect x="2" y="5" width="14" height="10" rx="1.5"/>
+      <path d="M16 8h1.5a.5.5 0 0 1 .5.5v3a.5.5 0 0 1-.5.5H16"/>
+      <path d="M10 7l-2 3h2l-1 3 3-4h-2l1-2z" fill="#F4F6F9" stroke="none"/>
+    </svg>
+    <text x="60" y="55" text-anchor="middle" font-family="sans-serif" font-size="9" fill="#929CA8">battery-chg</text>
+  </g>
+
+  <!-- Row 4: power, notifications, show-desktop -->
+  <g transform="translate(40,350)">
+    <rect width="120" height="80" rx="6" fill="#15181D" stroke="#292E36" stroke-width="1"/>
+    <svg x="50" y="10" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="#F4F6F9" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M10 3v5"/><path d="M14.5 5.5a7 7 0 1 1-9 0"/>
+    </svg>
+    <text x="60" y="55" text-anchor="middle" font-family="sans-serif" font-size="9" fill="#929CA8">power</text>
+  </g>
+  <g transform="translate(180,350)">
+    <rect width="120" height="80" rx="6" fill="#15181D" stroke="#292E36" stroke-width="1"/>
+    <svg x="50" y="10" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="#F4F6F9" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M10 2a5 5 0 0 0-5 5v3l-1.5 2h13L15 10V7a5 5 0 0 0-5-5z"/>
+      <path d="M8 17a2 2 0 0 0 4 0"/>
+    </svg>
+    <text x="60" y="55" text-anchor="middle" font-family="sans-serif" font-size="9" fill="#929CA8">notifications</text>
+  </g>
+  <g transform="translate(320,350)">
+    <rect width="120" height="80" rx="6" fill="#15181D" stroke="#292E36" stroke-width="1"/>
+    <svg x="50" y="10" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="#F4F6F9" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+      <rect x="2" y="3" width="16" height="11" rx="1.5"/>
+      <line x1="2" y1="17" x2="18" y2="17"/>
+    </svg>
+    <text x="60" y="55" text-anchor="middle" font-family="sans-serif" font-size="9" fill="#929CA8">show-desktop</text>
+  </g>
+</svg>

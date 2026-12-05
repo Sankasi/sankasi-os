@@ -1,0 +1,22 @@
+[package]
+name = "sankasi-document-viewer"
+version = "0.1.0"
+edition = "2021"
+description = "Document viewer for Sankasi OS with Ctrl+F search, pill badge results, and debounced match counting"
+license = "Apache-2.0"
+
+[lib]
+name = "sankasi_document_viewer"
+path = "src/lib.rs"
+
+[[bin]]
+name = "sankasi-document-viewer"
+path = "src/main.rs"
+
+[dependencies]
+log = "0.4"
+sankasi-toolkit = { path = "../../crates/sankasi-toolkit" }
+sankasi-ui = { path = "../../crates/sankasi-ui" }
+
+[dev-dependencies]
+tempfile = "3"

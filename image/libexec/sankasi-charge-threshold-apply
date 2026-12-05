@@ -1,0 +1,67 @@
+#!/usr/bin/python3 -I
+"""BL3715: boot-time re-apply of battery charge thresholds from desktop.json."""
+import json
+import os
+import sys
+from pathlib import Path
+
+DESKTOP_JSON = Path.home() / '.config' / 'sankasi' / 'desktop.json'
+
+
+def find_battery():
+    base = Path('/sys/class/power_supply')
+    if not base.exists():
+        return None, None
+    for entry in sorted(base.iterdir()):
+        if not entry.name.startswith('BAT'):
+            continue
+        start = entry / 'charge_control_start_threshold'
+        end = entry / 'charge_control_end_threshold'
+        if start.exists() and end.exists():
+            return start, end
+    return None, None
+
+
+def main():
+    if os.geteuid() != 0:
+        print('sankasi-charge-threshold-apply: must run as root', file=sys.stderr)
+        sys.exit(1)
+
+    if not DESKTOP_JSON.exists():
+        return  # No config yet; nothing to apply.
+
+    try:
+        cfg = json.loads(DESKTOP_JSON.read_text())
+    except (json.JSONDecodeError, OSError) as e:
+        print(f'sankasi-charge-threshold-apply: {e}', file=sys.stderr)
+        sys.exit(1)
+
+    start = cfg.get('battery_charge_threshold_start', 0)
+    end = cfg.get('battery_charge_threshold_stop', 0)
+
+    # 0 means disabled; skip if either is 0 or invalid.
+    if not isinstance(start, int) or not isinstance(end, int):
+        return
+    if start <= 0 or end <= 0:
+        return
+    if start > 100 or end > 100:
+        return
+    if start >= end:
+        print(f'sankasi-charge-threshold-apply: start ({start}) >= end ({end}), skipping',
+              file=sys.stderr)
+        return
+
+    start_path, end_path = find_battery()
+    if start_path is None:
+        return  # No supported battery; silent exit.
+
+    try:
+        start_path.write_text(str(start))
+        end_path.write_text(str(end))
+    except OSError as e:
+        print(f'sankasi-charge-threshold-apply: {e}', file=sys.stderr)
+        sys.exit(1)
+
+
+if __name__ == '__main__':
+    main()

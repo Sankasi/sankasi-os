@@ -1,0 +1,32 @@
+[package]
+name = "sankasi-camera"
+version = "0.1.0"
+edition = "2021"
+description = "Camera app for Sankasi OS with live preview, letterbox padding, adaptive framerate and resolution selection"
+license = "Apache-2.0"
+
+[lib]
+name = "sankasi_camera"
+path = "src/lib.rs"
+
+[[bin]]
+name = "sankasi-camera"
+path = "src/main.rs"
+
+[dependencies]
+log = "0.4"
+sankasi-toolkit = { path = "../../crates/sankasi-toolkit" }
+sankasi-ui = { path = "../../crates/sankasi-ui" }
+sankasi-a11y = { path = "../../crates/sankasi-a11y" }
+sankasi-appui = { path = "../../crates/sankasi-appui" }
+sankasi-camera-mirror = { path = "../../crates/sankasi-camera-mirror" }
+sankasi-sound = { path = "../../crates/sankasi-sound" }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+kamadak-exif = "0.6"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+serde_json = "1"
+libc = "0.2"
+zbus = { version = "4", default-features = false, features = ["tokio"] }
+
+[dev-dependencies]
+tempfile = "3"

@@ -1,0 +1,404 @@
+//! The glass as it is applied on screen, read back from pixels on both paths (the CPU frame and the layered GPU frame): for each material
+//! over flat, edge and detailed backdrops, the blur (as the standard deviation of a measured edge), the tint alpha (from a black and a
+//! white backdrop), the saturation, the grain (peak, deviation, chroma) and the inner edge line, against depth-text-glass-rev1.md section 2.1
+//! and 3.1 and design-review/design-grain/spec.md. `GLASS_TABLE=1 cargo test ... -- --nocapture` prints the table.
+use super::*;
+use crate::state::{ClientBufferPixels, OutputConfig, Rect, ShellKind, ShellSurfaceId};
+
+const W: u32 = 960;
+const H: u32 = 540;
+
+type Plate = Box<dyn Fn(u32, u32) -> [u8; 3]>;
+
+thread_local! {
+    /// Reduce motion on for the scenes built (a test sets it and puts it back).
+    static REDUCE_MOTION: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+fn flat(c: [u8; 3]) -> Plate {
+    Box::new(move |_, _| c)
+}
+
+/// 0 left of `x`, 255 right of it.
+fn step(x: u32) -> Plate {
+    Box::new(move |px, _| if px < x { [0; 3] } else { [255; 3] })
+}
+
+struct Probe {
+    name: &'static str,
+    kind: ShellKind,
+    ns: &'static str,
+    rect: Rect,
+    /// a row (output px) clear of anything but glass, and the x span measured
+    row: u32,
+    /// the region measured, when not the middle of the panel
+    inner: Option<Rect>,
+    switcher: bool,
+}
+
+fn probes() -> Vec<Probe> {
+    let panel = Rect { x: 200, y: 100, width: 520, height: 300 };
+    let bar = Rect { x: 0, y: 0, width: W, height: 28 };
+    let mut v = vec![
+        Probe { name: "chrome", kind: ShellKind::TopBar, ns: "sankasi-top-bar", rect: bar, row: 14, inner: None, switcher: false },
+        Probe { name: "popover", kind: ShellKind::Launcher, ns: "sankasi-volume-menu", rect: panel, row: 250, inner: None, switcher: false },
+        Probe { name: "launcher", kind: ShellKind::Launcher, ns: "sankasi-launcher", rect: panel, row: 250, inner: None, switcher: false },
+        Probe { name: "notification", kind: ShellKind::Launcher, ns: "sankasi-notifications", rect: panel, row: 250, inner: None, switcher: false },
+    ];
+    // the Alt+Tab switcher: its panel, measured in the band above the tiles
+    let mut s = switcher_state(true, &flat([0; 3]));
+    let r = crate::shell::switcher::panel_rect(&s, W, H, 1).expect("the switcher panel");
+    s.switcher = None;
+    v.push(Probe { name: "switcher", kind: ShellKind::Launcher, ns: "switcher", rect: r, row: r.y as u32 + 6,
+        inner: Some(Rect { x: r.x + r.width as i32 / 2 - 60, y: r.y + 4, width: 120, height: 5 }), switcher: true });
+    v
+}
+
+fn switcher_state(dark: bool, plate: &Plate) -> CompositorState {
+    let mut s = CompositorState::new(OutputConfig { name: "GLASS".into(), physical_size: (W, H), scale: 1.0, ..Default::default() });
+    s.display_modes.reduced_motion = true;
+    s.cursor_position = (-50.0, -50.0);
+    s.windows_dark = dark;
+    s.active_theme.variant = if dark { "dark".into() } else { "light".into() };
+    let wall: Vec<u8> = (0..W * H).flat_map(|i| { let c = plate(i % W, i / W); [c[0], c[1], c[2], 255] }).collect();
+    crate::layer_shell::register_layer_surface(&mut s, ShellSurfaceId(1), ShellKind::DesktopSurface, Rect { x: 0, y: 0, width: W, height: H }, 1, 0, None, "plate".into());
+    crate::layer_shell::set_layer_buffer(&mut s, ShellSurfaceId(1), ClientBufferPixels { width: W, height: H, scale: 1, pixels: wall });
+    for id in [1u64, 2] {
+        crate::windows::add_window(&mut s, crate::state::WindowId(id), format!("w{id}"), Rect { x: 20, y: 40, width: 300, height: 200 }, "app".into());
+        s.windows.get_mut(&crate::state::WindowId(id)).unwrap().minimized = true;
+    }
+    s.switcher = Some(crate::state::Switcher { order: vec![crate::state::WindowId(1), crate::state::WindowId(2)], index: 0, from: 0, moved: None, same_app: false, opened: std::time::Instant::now() - std::time::Duration::from_secs(2), peek_hover: None, peek_active: false });
+    s
+}
+
+fn scene(p: &Probe, dark: bool, plate: &Plate) -> CompositorState {
+    if p.switcher {
+        return switcher_state(dark, plate);
+    }
+    let mut s = CompositorState::new(OutputConfig { name: "GLASS".into(), physical_size: (W, H), scale: 1.0, ..Default::default() });
+    let rm = REDUCE_MOTION.with(|c| c.get());
+    s.display_modes.reduced_motion = rm;
+    s.active_theme.motion.reduce_motion = rm;
+    s.cursor_position = (-50.0, -50.0);
+    s.windows_dark = dark;
+    s.active_theme.variant = if dark { "dark".into() } else { "light".into() };
+    let wall: Vec<u8> = (0..W * H).flat_map(|i| { let c = plate(i % W, i / W); [c[0], c[1], c[2], 255] }).collect();
+    crate::layer_shell::register_layer_surface(&mut s, ShellSurfaceId(1), ShellKind::DesktopSurface, Rect { x: 0, y: 0, width: W, height: H }, 1, 0, None, "plate".into());
+    crate::layer_shell::set_layer_buffer(&mut s, ShellSurfaceId(1), ClientBufferPixels { width: W, height: H, scale: 1, pixels: wall });
+    let alpha = crate::shell::glass::material_mode_num(p.name, "tint_alpha", dark).unwrap();
+    let a = (alpha * 255.0).round() as u32;
+    let tint: [u32; 3] = if dark { [14, 18, 22] } else { [245, 246, 249] };
+    let px = [(tint[0] * a / 255) as u8, (tint[1] * a / 255) as u8, (tint[2] * a / 255) as u8, a as u8];
+    crate::layer_shell::register_layer_surface(&mut s, ShellSurfaceId(2), p.kind, p.rect, 50, 0, None, p.ns.into());
+    crate::layer_shell::set_layer_buffer(&mut s, ShellSurfaceId(2), ClientBufferPixels { width: p.rect.width, height: p.rect.height, scale: 1, pixels: px.repeat((p.rect.width * p.rect.height) as usize) });
+    s
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Path {
+    Cpu,
+    Gpu,
+}
+
+fn render(path: Path, s: &CompositorState, g: &mut Option<GpuCompositor>) -> Vec<u8> {
+    match path {
+        Path::Cpu => capture_screenshot(s).unwrap(),
+        Path::Gpu => {
+            let g = g.as_mut().expect("surfaceless EGL");
+            g.frame(s, true, 0).unwrap();
+            g.read_offscreen().unwrap()
+        }
+    }
+}
+
+fn at(f: &[u8], x: u32, y: u32) -> [f64; 3] {
+    let i = ((y * W + x) * 4) as usize;
+    [f[i] as f64, f[i + 1] as f64, f[i + 2] as f64]
+}
+
+fn luma(c: [f64; 3]) -> f64 {
+    0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
+}
+
+/// The region's per-pixel samples (RGB).
+fn region(f: &[u8], r: Rect) -> Vec<[f64; 3]> {
+    let mut v = vec![];
+    for y in r.y as u32..r.y as u32 + r.height {
+        for x in r.x as u32..r.x as u32 + r.width {
+            v.push(at(f, x, y));
+        }
+    }
+    v
+}
+
+fn mean(v: &[[f64; 3]]) -> [f64; 3] {
+    let n = v.len() as f64;
+    let mut s = [0.0; 3];
+    for c in v {
+        for i in 0..3 {
+            s[i] += c[i] / n;
+        }
+    }
+    s
+}
+
+#[derive(Debug, Default, Clone)]
+struct Applied {
+    blur_sigma: f64,
+    tint_alpha: f64,
+    low_transmission: f64,
+    high_transmission: f64,
+    saturation: f64,
+    grain_peak: f64,
+    grain_std: f64,
+    grain_chroma: f64,
+    edge_alpha: f64,
+}
+
+fn interior(p: &Probe) -> Rect {
+    if let Some(r) = p.inner {
+        return r;
+    }
+    // away from the edges and the corners, inside the glass
+    let r = p.rect;
+    let m = if r.height > 100 { 60 } else { 6 };
+    Rect { x: r.x + 120.min(r.width as i32 / 4), y: r.y + m, width: r.width.saturating_sub(240).max(100), height: r.height.saturating_sub(2 * m as u32).max(8) }
+}
+
+fn measure(p: &Probe, dark: bool, path: Path, g: &mut Option<GpuCompositor>) -> Applied {
+    let mut out = Applied::default();
+    let inner = interior(p);
+    // transmission: the slope of the frame's luma against the backdrop's, over a low stretch (0 to 64: the lift only) and a high one
+    // (192 to 255: the adaptation toward the theme, and the tint clamp). The tint alone would give 1 - tint alpha for both.
+    let lum_of = |level: u8, g: &mut Option<GpuCompositor>| luma(mean(&region(&render(path, &scene(p, dark, &flat([level; 3])), g), inner)));
+    let (l0, l64, l192, l255) = (lum_of(0, g), lum_of(64, g), lum_of(192, g), lum_of(255, g));
+    out.tint_alpha = 1.0 - (l64 - l0) / 64.0;
+    out.high_transmission = (l255 - l192) / 63.0;
+    out.low_transmission = (l64 - l0) / 64.0;
+    // saturation: a saturated backdrop; its contribution is the frame less the frame over black, over what the tint lets through
+    let c = [200.0, 60.0, 60.0];
+    let b = mean(&region(&render(path, &scene(p, dark, &flat([0; 3])), g), inner));
+    let o = mean(&region(&render(path, &scene(p, dark, &flat([200, 60, 60])), g), inner));
+    let through = 1.0 - crate::shell::glass::material_mode_num(p.name, "tint_alpha", dark).unwrap_or(0.0) as f64;
+    let contrib: Vec<f64> = (0..3).map(|i| (o[i] - b[i]) / through).collect();
+    let chroma = |x: &[f64]| ((x[0] - luma([x[0], x[1], x[2]])).powi(2) + (x[1] - luma([x[0], x[1], x[2]])).powi(2) + (x[2] - luma([x[0], x[1], x[2]])).powi(2)).sqrt();
+    out.saturation = chroma(&contrib) / chroma(&c);
+    // grain: a flat mid grey; deviation of the pixels from their mean, per channel
+    let f = render(path, &scene(p, dark, &flat([128; 3])), g);
+    let v = region(&f, inner);
+    let m = mean(&v);
+    let ml = luma(m);
+    out.grain_peak = v.iter().map(|c| (luma(*c) - ml).abs()).fold(0.0, f64::max);
+    out.grain_std = (v.iter().map(|c| (luma(*c) - ml).powi(2)).sum::<f64>() / v.len() as f64).sqrt();
+    out.grain_chroma = v.iter().map(|c| { let d = [c[0] - m[0], c[1] - m[1], c[2] - m[2]]; (d[0] - d[1]).abs().max((d[1] - d[2]).abs()) }).fold(0.0, f64::max);
+    // edge line: the pixels in from the left edge at mid height against the interior (dark theme: lighter, by the text colour at alpha)
+    let y = p.rect.y as u32 + p.rect.height / 2;
+    let x0 = p.rect.x as u32;
+    let base = luma(at(&f, x0 + 12, y));
+    let fg = if dark { 245.0 } else { 20.0 };
+    out.edge_alpha = (0..4).map(|d| (luma(at(&f, x0 + d, y)) - base) / (fg - base)).fold(0.0, |a: f64, v| if v.abs() > a.abs() { v } else { a });
+    // blur: a hard step through the middle of the panel; the 10 to 90 % width of the measured edge is 2.563 sigma
+    let cx = p.rect.x as u32 + p.rect.width / 2;
+    let f = render(path, &scene(p, dark, &step(cx)), g);
+    let row = p.row;
+    // the profile is the mean of five rows (the grain moves single pixels by a level or two, which is a few percent of a 10 to 90 % width)
+    let lrow = |x: u32| (0..5).map(|d| luma(at(&f, x, row - 2 + d))).sum::<f64>() / 5.0;
+    let (lo, hi) = (lrow(cx - 100.min(p.rect.width / 2 - 4)), lrow(cx + 100.min(p.rect.width / 2 - 4)));
+    let norm = |x: u32| (lrow(x) - lo) / (hi - lo);
+    let find = |t: f64| {
+        let mut prev = (cx - 100.min(p.rect.width / 2 - 4), norm(cx - 100.min(p.rect.width / 2 - 4)));
+        for x in cx - 100.min(p.rect.width / 2 - 4)..cx + 100.min(p.rect.width / 2 - 4) {
+            let n = norm(x);
+            if n >= t && prev.1 < t {
+                return prev.0 as f64 + (t - prev.1) / (n - prev.1) * (x as f64 - prev.0 as f64);
+            }
+            prev = (x, n);
+        }
+        f64::NAN
+    };
+    out.blur_sigma = (find(0.9) - find(0.1)) / 2.563;
+    out
+}
+
+#[test]
+#[serial_test::serial(gpu)]
+fn glass_applied_values_on_both_paths() {
+    let mut g = gpu(W, H);
+    let paths: Vec<Path> = if g.is_some() { vec![Path::Cpu, Path::Gpu] } else { vec![Path::Cpu] };
+    for dark in [true, false] {
+        for p in probes() {
+            let spec = |k: &str| crate::shell::glass::material_mode_num(p.name, k, dark).unwrap_or(f32::NAN) as f64;
+            eprintln!("GLASS {} {} spec: blur {} sat {} tint {} noise {} edge {}", p.name, if dark { "dark" } else { "light" },
+                crate::shell::glass::material_blur(p.name), crate::shell::glass::material_saturation(p.name), spec("tint_alpha"), spec("noise"), crate::shell::glass::edge_definition(p.name, dark));
+            for path in &paths {
+                let a = measure(&p, dark, *path, &mut g);
+                eprintln!("GLASS {} {} {:?}: blur sigma {:.1} tint(from 0..64) {:.3} transmit low {:.3} high {:.3} sat {:.2} grain peak {:.2} std {:.2} chroma {:.1} edge {:.3}", p.name, if dark { "dark" } else { "light" }, path,
+                    a.blur_sigma, a.tint_alpha, a.low_transmission, a.high_transmission, a.saturation, a.grain_peak, a.grain_std, a.grain_chroma, a.edge_alpha);
+                // what must hold on both paths (depth-text-glass-rev1.md 1 and 2.1): the blur at the table radius, within 12 % (the measured edge of a
+                // three-pass box blur reads a few percent wide), the grain no higher than the table's alpha and luminance-only, the
+                // low-backdrop transmission the tint leaves (less the 5 % lift), and the switcher's edge line at its alpha
+                let spec_blur = crate::shell::glass::material_blur(p.name) as f64;
+                assert!(a.blur_sigma > spec_blur * 0.95 && a.blur_sigma < spec_blur * 1.05, "{} {:?}: blur sigma {:.1} against the table's {spec_blur}", p.name, path, a.blur_sigma);
+                let noise = crate::shell::glass::material_mode_num(p.name, "noise", dark).unwrap() as f64;
+                assert!(a.grain_peak <= noise * 255.0 * 0.5 + 1.0, "{} {:?}: grain peak {:.2} levels above the table's alpha {noise}", p.name, path, a.grain_peak);
+                assert!(a.grain_chroma <= 1.0, "{} {:?}: the grain is luminance only (colour spread {:.1})", p.name, path, a.grain_chroma);
+                // depth-text-glass-rev1.md 2.1 and 4.3 (BL2495, BL2497): the popover, launcher, notification and switcher show the backdrop at the
+                // table's saturation and with the transmission their tint leaves; the only runtime remedy is the tint clamp (at most +0.06), which
+                // only a backdrop that fails 4.5:1 text contrast triggers
+                if p.name != "chrome" {
+                    let want_sat = crate::shell::glass::material_saturation(p.name) as f64;
+                    assert!((a.saturation - want_sat).abs() < 0.03, "{} {} {:?}: saturation {:.2} against the table's {want_sat}", p.name, if dark { "dark" } else { "light" }, path, a.saturation);
+                }
+                if dark {
+                    let want = 1.0 - spec("tint_alpha");
+                    assert!((a.low_transmission - want).abs() < 0.03, "{} {:?}: dark transmission over a dark backdrop {:.3} against the table's {want:.3}", p.name, path, a.low_transmission);
+                    // over a bright backdrop (the slope between a 192 and a 255 backdrop): all of it, less what the clamp may take. The clamp is a step, not a
+                    // slope: it raises the tint (BL3801/BL4201: up to +0.10 in the dark look, tint 0.52 / 0.54 need about +0.08 over pure white) only on the
+                    // brighter of the two, so across the 63 levels the slope falls by raise x (255 - tint) / 63, about 0.37 for +0.10; the chrome, where even that is
+                    // not enough, is also pulled toward the theme (BL2495), which only lowers it further (it stays above the floor)
+                    let floor = want - 0.10 * (255.0 - 20.0) / 63.0 - 0.03;
+                    assert!(a.high_transmission >= floor, "{} {:?}: dark transmission over a bright backdrop {:.3} against the table's {want:.3} (floor {floor:.3}: the clamp may take 0.10)", p.name, path, a.high_transmission);
+                }
+                if p.name == "switcher" && dark {
+                    // BL4082 (dark-elevation addendum 2): the dark look's 1 px edge is RESCINDED, depth is the lift and the shadow; no line is drawn
+                    assert!(a.edge_alpha.abs() < 0.02, "switcher {:?}: no edge line in the dark look, measured {:.3}", path, a.edge_alpha);
+                }
+            }
+        }
+    }
+}
+
+fn wallpaper_plate() -> Plate {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/wallpapers/fluid-default-dark.png");
+    let img = image::open(path).expect("the default wallpaper").to_rgb8();
+    let img = image::imageops::resize(&img, W, H, image::imageops::FilterType::Triangle);
+    Box::new(move |x, y| img.get_pixel(x, y).0)
+}
+
+/// A window full of text-like detail: 2 px strokes of changing length on a light page, with a darker sidebar.
+fn detail_plate() -> Plate {
+    Box::new(|x, y| {
+        let line = y / 14;
+        let in_line = y % 14 < 9;
+        let h = (line.wrapping_mul(2654435761) >> 7) % 97 + 120;
+        let on = in_line && (x % 7 < 4) && x > 260 && (x * 3 + line * 11) % 251 < h * 2 / 3;
+        if x < 260 { [52, 58, 70] } else if on { [28, 30, 36] } else { [226, 228, 232] }
+    })
+}
+
+/// Pearson correlation of two equal-length series (0 when either is flat).
+fn pearson(a: &[f64], b: &[f64]) -> f64 {
+    let n = a.len() as f64;
+    let (ma, mb) = (a.iter().sum::<f64>() / n, b.iter().sum::<f64>() / n);
+    let (mut sab, mut saa, mut sbb) = (0.0, 0.0, 0.0);
+    for (x, y) in a.iter().zip(b) {
+        sab += (x - ma) * (y - mb);
+        saa += (x - ma).powi(2);
+        sbb += (y - mb).powi(2);
+    }
+    if saa < 1e-9 || sbb < 1e-9 { 0.0 } else { sab / (saa * sbb).sqrt() }
+}
+
+/// How the panel interior follows the blurred and the unblurred backdrop (a frame with the surface, one without): frost is the first
+/// being high and the second being lower; over a backdrop with no structure at the blur's scale they are alike.
+fn frost(shown: &[u8], hidden: &[u8], r: Rect, radius: u32) -> (f64, f64, f64, f64) {
+    let (clip, blurred) = crate::shell::glass::blurred_region(hidden, W, H, r, radius);
+    let (mut a, mut sharp, mut soft) = (vec![], vec![], vec![]);
+    for y in 40..clip.height.saturating_sub(40) {
+        for x in 40..clip.width.saturating_sub(40) {
+            let i = ((y * clip.width + x) * 4) as usize;
+            let (gx, gy) = (clip.x as u32 + x, clip.y as u32 + y);
+            a.push(luma(at(shown, gx, gy)));
+            sharp.push(luma(at(hidden, gx, gy)));
+            soft.push(luma([blurred[i] as f64, blurred[i + 1] as f64, blurred[i + 2] as f64]));
+        }
+    }
+    let sd = |v: &[f64]| { let m = v.iter().sum::<f64>() / v.len() as f64; (v.iter().map(|x| (x - m).powi(2)).sum::<f64>() / v.len() as f64).sqrt() };
+    (pearson(&a, &soft), pearson(&a, &sharp), sd(&a), sd(&sharp))
+}
+
+#[test]
+#[serial_test::serial(gpu)]
+fn glass_frost_over_the_wallpaper_and_over_a_detailed_window() {
+    let mut g = gpu(W, H);
+    for (plate_name, plate) in [("v5 wallpaper", wallpaper_plate as fn() -> Plate), ("detailed window", detail_plate)] {
+        for p in probes().into_iter().filter(|p| p.name == "popover" || p.name == "launcher") {
+            for dark in [true, false] {
+                let s = scene(&p, dark, &plate());
+                let mut t = scene(&p, dark, &plate());
+                t.shell_surfaces.get_mut(&ShellSurfaceId(2)).unwrap().visible = false;
+                let hidden = capture_screenshot(&t).unwrap();
+                let radius = crate::shell::glass::material_blur(p.name);
+                for path in if g.is_some() { vec![Path::Cpu, Path::Gpu] } else { vec![Path::Cpu] } {
+                    let shown = render(path, &s, &mut g);
+                    let (soft, sharp, interior, backdrop) = frost(&shown, &hidden, p.rect, radius);
+                    eprintln!("FROST {plate_name} {} {} {:?}: corr(blurred) {soft:.3} corr(unblurred) {sharp:.3} interior std {interior:.2} backdrop std {backdrop:.2}", p.name, if dark { "dark" } else { "light" }, path);
+                    if plate_name == "detailed window" {
+                        assert!(soft > sharp + 0.3, "{} {:?}: over a detailed window the interior follows the blurred backdrop ({soft:.3}) and not the sharp one ({sharp:.3})", p.name, path);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The tint alpha the eye gets from a live frame: over the real wallpaper, frame = a * tint + (1 - a) * blurred backdrop, so the slope of
+/// the frame's luma against the blurred backdrop's is 1 - a. The top bar has no lift, adaptation or saturation, so its slope is exact;
+/// the clamp's raise (depth-text-glass-rev1.md 2.2, at most +0.06) is printed beside it.
+#[test]
+#[serial_test::serial(gpu)]
+fn glass_effective_tint_of_the_bar_over_the_v5_wallpaper() {
+    let mut g = gpu(W, H);
+    let paths: Vec<Path> = if g.is_some() { vec![Path::Cpu, Path::Gpu] } else { vec![Path::Cpu] };
+    for dark in [true, false] {
+        let p = probes().into_iter().find(|p| p.name == "chrome").unwrap();
+        let mut hidden_s = scene(&p, dark, &wallpaper_plate());
+        hidden_s.shell_surfaces.get_mut(&ShellSurfaceId(2)).unwrap().visible = false;
+        let hidden = capture_screenshot(&hidden_s).unwrap();
+        let radius = crate::shell::glass::material_blur("chrome");
+        let (clip, blurred) = crate::shell::glass::blurred_region(&hidden, W, H, p.rect, radius);
+        let s = scene(&p, dark, &wallpaper_plate());
+        let cb = s.shell_surfaces[&ShellSurfaceId(2)].client_pixels.clone().unwrap();
+        let clamp = crate::shell::glass::measure_clamp(&s, 2, p.rect, &cb.pixels, dark, "chrome", 1);
+        for path in &paths {
+            let f = render(*path, &s, &mut g);
+            let (mut sx, mut sy, mut sxx, mut sxy, mut n) = (0.0, 0.0, 0.0, 0.0, 0.0);
+            for y in 3..clip.height.saturating_sub(3) {
+                for x in 60..clip.width.saturating_sub(60) {
+                    let i = ((y * clip.width + x) * 4) as usize;
+                    let xl = luma([blurred[i] as f64, blurred[i + 1] as f64, blurred[i + 2] as f64]);
+                    let yl = luma(at(&f, clip.x as u32 + x, clip.y as u32 + y));
+                    sx += xl; sy += yl; sxx += xl * xl; sxy += xl * yl; n += 1.0;
+                }
+            }
+            let slope = (n * sxy - sx * sy) / (n * sxx - sx * sx);
+            let table = crate::shell::glass::material_mode_num("chrome", "tint_alpha", dark).unwrap() as f64;
+            // the tint the eye gets is the table's plus what the clamp raised where the wallpaper is bright enough to need it (BL2253, up to +0.10 dark)
+            let raised = clamp.map_or(0.0, |c| c.delta as f64);
+            // (BL4201: the dark bar saturates its backdrop 1.18, which moves the luma of the coloured wallpaper the slope is read against, so the slope is not
+            // exact any more: within 0.06 of the table's tint plus the clamp's raise)
+            let tol = if dark { 0.06 } else { 0.015 };
+            assert!((1.0 - slope - table - raised).abs() < tol, "the top bar's applied tint alpha {:.3} against the table's {table} + the clamp's {raised:.3} ({} {:?}): depth-text-glass-rev1.md 2.1", 1.0 - slope, if dark { "dark" } else { "light" }, path);
+            eprintln!("TINT chrome {} {:?}: slope {slope:.3} so effective tint alpha {:.3} (table {:.2}); clamp raise {:?}", if dark { "dark" } else { "light" }, path, 1.0 - slope,
+                crate::shell::glass::material_mode_num("chrome", "tint_alpha", dark).unwrap(), clamp.map(|c| c.delta));
+        }
+    }
+}
+
+/// BL2496 (BL1023 as reopened): Reduce motion is not Reduce transparency. With Reduce motion on, the popover and the launcher still blur the
+/// backdrop at the table's radius on the CPU frame and on the GPU frame (measured from a hard edge), and keep their saturation.
+#[test]
+#[serial_test::serial(gpu)]
+fn glass_reduce_motion_keeps_the_blur_on_both_paths() {
+    let mut g = gpu(W, H);
+    REDUCE_MOTION.with(|c| c.set(true));
+    for p in probes().into_iter().filter(|p| p.name == "popover" || p.name == "launcher") {
+        for path in if g.is_some() { vec![Path::Cpu, Path::Gpu] } else { vec![Path::Cpu] } {
+            let a = measure(&p, true, path, &mut g);
+            let spec_blur = crate::shell::glass::material_blur(p.name) as f64;
+            eprintln!("REDUCE MOTION {} {:?}: blur sigma {:.1} (table {spec_blur}), saturation {:.2}", p.name, path, a.blur_sigma, a.saturation);
+            assert!(a.blur_sigma > spec_blur * 0.95 && a.blur_sigma < spec_blur * 1.05, "{} {:?}: with Reduce motion on, the blur sigma is {:.1} against the table's {spec_blur}", p.name, path, a.blur_sigma);
+        }
+    }
+    REDUCE_MOTION.with(|c| c.set(false));
+}

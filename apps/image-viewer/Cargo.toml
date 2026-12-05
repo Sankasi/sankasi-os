@@ -1,0 +1,21 @@
+[package]
+name = "sankasi-image-viewer"
+version = "0.1.0"
+license = "Apache-2.0"
+edition = "2024"
+
+[[bin]]
+name = "sankasi-image-viewer"
+path = "src/main.rs"
+
+[dependencies]
+sankasi-a11y = { path = "../../crates/sankasi-a11y" }
+sankasi-appui = { path = "../../crates/sankasi-appui" }
+zbus = { version = "4", default-features = false, features = ["tokio"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+sankasi-toolkit = { path = "../../crates/sankasi-toolkit" }
+sankasi-ui = { path = "../../crates/sankasi-ui" }
+url = "2"
+tempfile = "3"
+kamadak-exif = "0.6"
+sha2 = "0.10"

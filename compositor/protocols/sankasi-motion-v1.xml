@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<protocol name="sankasi_motion_v1">
+  <copyright>
+    Copyright 2026 the Sankasi OS authors. CG10 retained animations: a client declares how its surface comes and goes; the compositor
+    plays that on its own clock from the surface's last buffer, so a client that is busy, stalled or gone never
+    stutters it. The same file is in compositor/protocols and engine/protocols (a test keeps them equal).
+  </copyright>
+
+  <interface name="sankasi_motion_manager_v1" version="1">
+    <description summary="declare enter and exit motion for surfaces">
+      A global of the Sankasi compositor. A client asks for one sankasi_surface_motion_v1 per wl_surface (a layer
+      surface or an xdg_toplevel's surface) and declares its motion there, best before the surface's first buffer.
+    </description>
+    <request name="destroy" type="destructor"/>
+    <request name="get_motion">
+      <arg name="id" type="new_id" interface="sankasi_surface_motion_v1"/>
+      <arg name="surface" type="object" interface="wl_surface"/>
+    </request>
+  </interface>
+
+  <interface name="sankasi_surface_motion_v1" version="1">
+    <description summary="the declared motion of one surface">
+      The enter motion plays when the surface shows its first buffer; the exit motion plays when the surface is
+      destroyed or its client goes away, from the last buffer it showed. Both run on the compositor's clock: the
+      client draws nothing for them and need not answer frame callbacks. Input goes to the surface's final place
+      at once. With Reduce motion every effect is a short fade.
+    </description>
+    <enum name="effect">
+      <entry name="none" value="0" summary="no motion: appear and disappear at once"/>
+      <entry name="default" value="1" summary="the compositor's motion for this kind of surface"/>
+      <entry name="fade" value="2" summary="opacity only"/>
+      <entry name="rise" value="3" summary="from below (enter) or down out of sight (exit), with a fade"/>
+      <entry name="drop" value="4" summary="from above (enter) or up out of sight (exit), with a fade"/>
+      <entry name="scale" value="5" summary="from 96 percent size about the centre, with a fade"/>
+    </enum>
+    <request name="destroy" type="destructor">
+      <description summary="stop declaring">The declarations stay in force for the surface.</description>
+    </request>
+    <request name="set_enter">
+      <arg name="effect" type="uint" enum="effect"/>
+      <arg name="duration_ms" type="uint" summary="0 for the effect's own timing; clamped to 60..1000"/>
+    </request>
+    <request name="set_exit">
+      <arg name="effect" type="uint" enum="effect"/>
+      <arg name="duration_ms" type="uint" summary="0 for the effect's own timing; clamped to 60..1000"/>
+    </request>
+  </interface>
+</protocol>

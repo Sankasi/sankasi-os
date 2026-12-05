@@ -1,0 +1,4 @@
+[D-BUS Service]
+Name=org.freedesktop.impl.portal.desktop.sankasi
+Exec=/usr/bin/env RUST_LOG=info,zbus=warn,tracing=warn /usr/bin/xdg-desktop-portal-sankasi
+SystemdService=xdg-desktop-portal-sankasi.service

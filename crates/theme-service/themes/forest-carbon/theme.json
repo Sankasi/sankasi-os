@@ -1,0 +1,40 @@
+{
+  "schema": 1,
+  "id": "forest-carbon",
+  "name": "Forest Carbon",
+  "variant": "dark",
+  "colours": {
+    "accent": "#89B49C",
+    "surface": "#16201D",
+    "surfaceAlt": "#0E1714",
+    "onSurface": "#EDF5F0",
+    "outline": "#34463D",
+    "error": "#D67C7C",
+    "glassTint": "#24312B",
+    "glassOpacity": 0.82
+  },
+  "radii": {
+    "window": 8,
+    "button": 6,
+    "panel": 10,
+    "dialog": 12
+  },
+  "motion": {
+    "durationMs": 200,
+    "curve": "ease-out-cubic",
+    "reduceMotion": false
+  },
+  "typography": {
+    "family": "Sankasi Sans",
+    "scale": [
+      12,
+      14,
+      16,
+      20,
+      24,
+      32
+    ],
+    "lineHeight": 1.4,
+    "bodySize": 13.0
+  }
+}

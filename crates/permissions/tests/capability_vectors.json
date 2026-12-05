@@ -1,0 +1,387 @@
+{
+ "$comment": "D4: the capability grammar <object>.<action>[@once|@session:<id>|@until:<unix>], the ceiling and the one decision. platform/permissions/src/capability.rs and ciy/permissions.py both pass these.",
+ "parse": [
+  {
+   "text": "files.read",
+   "ok": true
+  },
+  {
+   "text": "files.read@once",
+   "ok": true
+  },
+  {
+   "text": "files.read@session:s-1.a",
+   "ok": true
+  },
+  {
+   "text": "files.read@until:1731000000",
+   "ok": true
+  },
+  {
+   "text": "metadata.layout.write@until:0",
+   "ok": true
+  },
+  {
+   "text": "files",
+   "ok": false
+  },
+  {
+   "text": "files@once",
+   "ok": false
+  },
+  {
+   "text": "files.read@",
+   "ok": false
+  },
+  {
+   "text": "files.read@later",
+   "ok": false
+  },
+  {
+   "text": "files.read@session:",
+   "ok": false
+  },
+  {
+   "text": "files.read@session:a b",
+   "ok": false
+  },
+  {
+   "text": "files.read@until:",
+   "ok": false
+  },
+  {
+   "text": "files.read@until:-1",
+   "ok": false
+  },
+  {
+   "text": "files.read@until:12x",
+   "ok": false
+  },
+  {
+   "text": "files.read@until:99999999999999999999999",
+   "ok": false
+  },
+  {
+   "text": "admin.read@once",
+   "ok": false
+  },
+  {
+   "text": "files.read@once@once",
+   "ok": false
+  },
+  {
+   "text": "files.delete@once",
+   "ok": false
+  },
+  {
+   "text": "files.read@Once",
+   "ok": false
+  },
+  {
+   "text": "files.read@session:xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "ok": false
+  }
+ ],
+ "within": [
+  {
+   "ceiling": [
+    "files.read"
+   ],
+   "cap": "files.docs.read@once",
+   "ok": true
+  },
+  {
+   "ceiling": [
+    "files.read"
+   ],
+   "cap": "files.write@once",
+   "ok": false
+  },
+  {
+   "ceiling": [],
+   "cap": "files.read",
+   "ok": false
+  },
+  {
+   "ceiling": [
+    "metadata.write"
+   ],
+   "cap": "metadata.layout.write@until:5",
+   "ok": true
+  },
+  {
+   "ceiling": [
+    "files.docs.read"
+   ],
+   "cap": "files.read",
+   "ok": false
+  }
+ ],
+ "decide": [
+  {
+   "why": "nothing said",
+   "ceiling": [
+    "files.read"
+   ],
+   "rules": [],
+   "want": "files.read",
+   "session": "s1",
+   "now": 100,
+   "decision": "unset"
+  },
+  {
+   "why": "a yes never reaches past the signed manifest",
+   "ceiling": [],
+   "rules": [
+    {
+     "allow": true,
+     "cap": "files.read"
+    }
+   ],
+   "want": "files.read",
+   "session": "s1",
+   "now": 100,
+   "decision": "ceiling"
+  },
+  {
+   "why": "a later no wins",
+   "ceiling": [
+    "files.read"
+   ],
+   "rules": [
+    {
+     "allow": true,
+     "cap": "files.read"
+    },
+    {
+     "allow": false,
+     "cap": "files.read"
+    }
+   ],
+   "want": "files.read",
+   "session": "s1",
+   "now": 100,
+   "decision": "denied:1"
+  },
+  {
+   "why": "an earlier no wins too: order never matters",
+   "ceiling": [
+    "files.read"
+   ],
+   "rules": [
+    {
+     "allow": false,
+     "cap": "files.read"
+    },
+    {
+     "allow": true,
+     "cap": "files.read"
+    }
+   ],
+   "want": "files.read",
+   "session": "s1",
+   "now": 100,
+   "decision": "denied:0"
+  },
+  {
+   "why": "a broad no wins over a narrow yes",
+   "ceiling": [
+    "files.read"
+   ],
+   "rules": [
+    {
+     "allow": true,
+     "cap": "files.docs.read"
+    },
+    {
+     "allow": false,
+     "cap": "files.read"
+    }
+   ],
+   "want": "files.docs.read",
+   "session": "s1",
+   "now": 100,
+   "decision": "denied:1"
+  },
+  {
+   "why": "a narrow no wins over a broad yes",
+   "ceiling": [
+    "files.read"
+   ],
+   "rules": [
+    {
+     "allow": true,
+     "cap": "files.read"
+    },
+    {
+     "allow": false,
+     "cap": "files.docs.read"
+    }
+   ],
+   "want": "files.docs.read",
+   "session": "s1",
+   "now": 100,
+   "decision": "denied:1"
+  },
+  {
+   "why": "and holds only where it reaches",
+   "ceiling": [
+    "files.read"
+   ],
+   "rules": [
+    {
+     "allow": true,
+     "cap": "files.read"
+    },
+    {
+     "allow": false,
+     "cap": "files.docs.read"
+    }
+   ],
+   "want": "files.pics.read",
+   "session": "s1",
+   "now": 100,
+   "decision": "allowed:0"
+  },
+  {
+   "why": "an expired no counts for nothing",
+   "ceiling": [
+    "files.read"
+   ],
+   "rules": [
+    {
+     "allow": false,
+     "cap": "files.read@until:100"
+    },
+    {
+     "allow": true,
+     "cap": "files.read"
+    }
+   ],
+   "want": "files.read",
+   "session": "s1",
+   "now": 100,
+   "decision": "allowed:1"
+  },
+  {
+   "why": "nor an expired yes",
+   "ceiling": [
+    "files.read"
+   ],
+   "rules": [
+    {
+     "allow": true,
+     "cap": "files.read@until:100"
+    }
+   ],
+   "want": "files.read",
+   "session": "s1",
+   "now": 100,
+   "decision": "unset"
+  },
+  {
+   "why": "a yes in force",
+   "ceiling": [
+    "files.read"
+   ],
+   "rules": [
+    {
+     "allow": true,
+     "cap": "files.read@until:101"
+    }
+   ],
+   "want": "files.read",
+   "session": "s1",
+   "now": 100,
+   "decision": "allowed:0"
+  },
+  {
+   "why": "another session's no is not this one's",
+   "ceiling": [
+    "files.read"
+   ],
+   "rules": [
+    {
+     "allow": false,
+     "cap": "files.read@session:s2"
+    },
+    {
+     "allow": true,
+     "cap": "files.read@session:s1"
+    }
+   ],
+   "want": "files.read",
+   "session": "s1",
+   "now": 100,
+   "decision": "allowed:1"
+  },
+  {
+   "why": "read never grants write",
+   "ceiling": [
+    "files.read",
+    "files.write"
+   ],
+   "rules": [
+    {
+     "allow": true,
+     "cap": "files.read"
+    }
+   ],
+   "want": "files.write",
+   "session": "s1",
+   "now": 100,
+   "decision": "unset"
+  },
+  {
+   "why": "a no to writing leaves reading",
+   "ceiling": [
+    "files.read",
+    "files.write"
+   ],
+   "rules": [
+    {
+     "allow": false,
+     "cap": "files.write"
+    },
+    {
+     "allow": true,
+     "cap": "files.read"
+    }
+   ],
+   "want": "files.read",
+   "session": "s1",
+   "now": 100,
+   "decision": "allowed:1"
+  },
+  {
+   "why": "a once yes, until its keeper records it used",
+   "ceiling": [
+    "camera.read"
+   ],
+   "rules": [
+    {
+     "allow": true,
+     "cap": "camera.read@once"
+    }
+   ],
+   "want": "camera.read",
+   "session": "s1",
+   "now": 100,
+   "decision": "allowed:0"
+  },
+  {
+   "why": "outside the ceiling is said first",
+   "ceiling": [],
+   "rules": [
+    {
+     "allow": false,
+     "cap": "files.read@until:5000"
+    }
+   ],
+   "want": "files.read",
+   "session": "s1",
+   "now": 10,
+   "decision": "ceiling"
+  }
+ ]
+}

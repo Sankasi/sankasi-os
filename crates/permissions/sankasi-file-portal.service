@@ -1,0 +1,16 @@
+[Unit]
+Description=Sankasi file portal for this person's session (F12)
+
+[Service]
+Type=simple
+ExecStart=/usr/libexec/sankasi/sankasi-file-portal
+Restart=on-failure
+RestartSec=2
+NoNewPrivileges=true
+RestrictSUIDSGID=true
+MemoryDenyWriteExecute=true
+LockPersonality=true
+SystemCallArchitectures=native
+RestrictRealtime=true
+# no Private* here: in a user unit they make a user namespace, and the consent service refuses a peer in one
+

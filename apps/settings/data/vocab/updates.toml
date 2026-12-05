@@ -1,0 +1,28 @@
+# Search vocabulary for the updates pane (docs/design/settings-host.md section 3.3): terms the pane answers to,
+# declared here rather than derived from its title. Each [[section]] has its own term set so search lands inside it.
+
+terms = ["automatic", "daily", "weekly", "manual", "schedule", "package", "last checked"]
+
+[[section]]
+name = "Automatic update checks"
+terms = []
+
+[[section]]
+name = "Daily"
+terms = []
+
+[[section]]
+name = "Weekly"
+terms = []
+
+[[section]]
+name = "Manual"
+terms = []
+
+[[section]]
+name = "Last checked"
+terms = []
+
+[[section]]
+name = "Open Store updates"
+terms = []

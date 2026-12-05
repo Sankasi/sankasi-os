@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist>
+  <schema id="org.sankasi.interface" path="/org/sankasi/interface/">
+    <key name="text-scale-factor" type="d">
+      <default>1.0</default>
+      <summary>Text scaling factor</summary>
+      <description>Scales all UI text. Valid values: 1.0, 1.15, 1.3, 1.5, 2.0.</description>
+    </key>
+  </schema>
+</schemalist>

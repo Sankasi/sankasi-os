@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist>
+ <schema id="org.sankasi.privacy" path="/org/sankasi/privacy/">
+ <key name="send-usage-stats" type="b">
+ <default>false</default>
+ <summary>Send anonymous usage statistics</summary>
+ <description>Help improve Sankasi OS with anonymised telemetry. Default off.</description>
+ </key>
+ <key name="enable-location-services" type="b">
+ <default>false</default>
+ <summary>Enable location services</summary>
+ <description>Allow apps to request your location when needed. Default off.</description>
+ </key>
+ <key name="allow-crash-reports" type="b">
+ <default>true</default>
+ <summary>Allow crash reports</summary>
+ <description>Automatically send crash data to help fix bugs. Default on.</description>
+ </key>
+ </schema>
+</schemalist>

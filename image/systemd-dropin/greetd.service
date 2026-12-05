@@ -1,0 +1,36 @@
+# Sankasi OS greetd.service: a full replacement of Debian's /usr/lib/systemd/system/greetd.service, installed in /etc/systemd/system.
+#
+# Why a whole unit and not a drop-in: Debian's unit says `After=systemd-user-sessions.service plymouth-quit-wait.service`, and
+# plymouth-quit-wait.service runs `plymouth --wait`, which does not finish until Plymouth has quit. A drop-in cannot take that
+# ordering away: on systemd 257 an empty `After=` in a drop-in does NOT reset the list of the unit file (measured on the test machine 26 Nov: the
+# greeter started 25 s late, when the safety net finally quit Plymouth, and `systemctl show greetd.service -p After` still listed
+# plymouth-quit-wait.service). Only a unit file of higher priority replaces it.
+#
+# Differences from Debian's: no ordering after plymouth-quit-wait.service, and after plymouth-start.service instead (so the splash
+# is up before the greeter's compositor asks for the display). Everything else is Debian's. The greetd configuration path is set
+# in greetd.service.d/sankasi.conf and Plymouth is deactivated in greetd.service.d/plymouth-handoff.conf (both drop-ins still apply).
+[Unit]
+Description=Greeter daemon
+After=systemd-user-sessions.service plymouth-start.service
+After=getty@tty7.service
+Conflicts=getty@tty7.service
+
+[Service]
+Type=simple
+# BL4361: end the stale greeter sessions (and their sankasi-compositor holding DRM
+# master) before greetd starts the new one, so a unit restart after a package
+# upgrade cannot leave the old greeter on screen with the new compositor failing
+# SETCRTC.
+ExecStartPre=/usr/libexec/sankasi/sankasi-greetd-session-cleanup
+ExecStart=greetd
+IgnoreSIGPIPE=no
+SendSIGHUP=yes
+TimeoutStopSec=30s
+KeyringMode=shared
+Restart=always
+RestartSec=1
+StartLimitBurst=5
+StartLimitInterval=30
+
+[Install]
+Alias=display-manager.service

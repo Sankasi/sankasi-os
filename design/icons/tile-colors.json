@@ -1,0 +1,149 @@
+{
+  "_doc": "Owner order 3 Nov: each app icon sits on a rounded TILE with its own background colour. Data, not code: the compositor and shell read this (theme table, platform-customizable per user/tenant, see docs/design/desktop-on-platform.md). Glyph = the owner's no-shadow line icon rendered in white (glyph_color) on the tile so it always reads; tile = a soft vertical gradient from 'top' to 'bottom'. No yellow, no purple/blue-violet defaults, no neon: every colour below is a calm mid-saturation hue. Contrast white-on-tile >= 4.5:1 is checked by tests.",
+  "tile": {
+    "radius_ratio": 0.22,
+    "size_pt": 64,
+    "glyph_scale": 0.58,
+    "glyph_color": "#FFFFFF",
+    "specular_top": "rgba(255,255,255,0.18)",
+    "hairline": "rgba(255,255,255,0.14)"
+  },
+  "apps": {
+    "launcher": {
+      "top": "#1F8377",
+      "bottom": "#146B63"
+    },
+    "files": {
+      "top": "#1E6FF4",
+      "bottom": "#1D4ED8"
+    },
+    "terminal": {
+      "top": "#475569",
+      "bottom": "#1E293B"
+    },
+    "browser": {
+      "top": "#0A79AB",
+      "bottom": "#0369A1"
+    },
+    "mail": {
+      "top": "#2563EB",
+      "bottom": "#1E40AF"
+    },
+    "calendar": {
+      "top": "#E61313",
+      "bottom": "#B91C1C"
+    },
+    "notes": {
+      "top": "#C25205",
+      "bottom": "#C2410C"
+    },
+    "photos": {
+      "top": "#D71675",
+      "bottom": "#BE185D"
+    },
+    "image-viewer": {
+      "top": "#C2540A",
+      "bottom": "#9A3F06",
+      "source": "A4 5 Dec (BL4444): the Image Viewer tile, an amber-orange no other app uses; white glyph at least 4.5:1 on both stops (not yet reviewed by astra)"
+    },
+    "music": {
+      "top": "#E11D48",
+      "bottom": "#9F1239"
+    },
+    "videos": {
+      "top": "#DC2626",
+      "bottom": "#7F1D1D"
+    },
+    "store": {
+      "top": "#E00C31",
+      "bottom": "#BE123C"
+    },
+    "settings": {
+      "top": "#64748B",
+      "bottom": "#334155"
+    },
+    "ai": {
+      "top": "#067C98",
+      "bottom": "#155E75"
+    },
+    "calculator": {
+      "top": "#11843C",
+      "bottom": "#166534"
+    },
+    "camera": {
+      "top": "#0B857A",
+      "bottom": "#115E59"
+    },
+    "clock": {
+      "top": "#047F94",
+      "bottom": "#0E7490"
+    },
+    "contacts": {
+      "top": "#1E6FF4",
+      "bottom": "#1E3A8A"
+    },
+    "maps": {
+      "top": "#16823E",
+      "bottom": "#15803D"
+    },
+    "weather": {
+      "top": "#067BAF",
+      "bottom": "#0369A1"
+    },
+    "editor": {
+      "top": "#2563EB",
+      "bottom": "#1D4ED8"
+    },
+    "archive": {
+      "top": "#B45309",
+      "bottom": "#78350F"
+    },
+    "trash": {
+      "top": "#6B7280",
+      "bottom": "#374151"
+    },
+    "help": {
+      "top": "#C2410C",
+      "bottom": "#7C2D12"
+    },
+    "screenshot": {
+      "top": "#0D8073",
+      "bottom": "#0F766E"
+    },
+    "code": {
+      "top": "#0B875E",
+      "bottom": "#047857"
+    },
+    "phone": {
+      "top": "#16823E",
+      "bottom": "#166534"
+    },
+    "wallet": {
+      "top": "#0F766E",
+      "bottom": "#134E4A"
+    },
+    "games": {
+      "top": "#E61313",
+      "bottom": "#991B1B"
+    },
+    "text": {
+      "top": "#9B4C35",
+      "bottom": "#7F3D2D",
+      "source": "astra's pick, 4 Dec 2026 (BL4422, /srv/sankasi/design-review/bl4422-tiles-2015/spec.md): white glyph at least 4.5:1 on both stops"
+    },
+    "welcome": {
+      "top": "#21804F",
+      "bottom": "#17663D",
+      "source": "astra's pick, 4 Dec 2026 (BL4422, /srv/sankasi/design-review/bl4422-tiles-2015/spec.md): white glyph at least 4.5:1 on both stops"
+    },
+    "installer": {
+      "top": "#087F8C",
+      "bottom": "#086672",
+      "source": "astra's pick, 4 Dec 2026 (BL4422, /srv/sankasi/design-review/bl4422-tiles-2015/spec.md): white glyph at least 4.5:1 on both stops"
+    }
+  },
+  "default": {
+    "top": "#64748B",
+    "bottom": "#334155"
+  }
+}

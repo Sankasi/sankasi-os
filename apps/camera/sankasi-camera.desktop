@@ -1,0 +1,11 @@
+[Desktop Entry]
+Name=Camera
+Comment=Take photos and record video
+Exec=/usr/bin/sankasi-camera
+Icon=sankasi-camera
+Terminal=false
+Type=Application
+Categories=Graphics;Photography;
+StartupWMClass=sankasi-camera
+StartupNotify=true
+X-Sankasi-Shortcuts=Space=Shutter;M=Mirror;G=Grid;V=Video;P=Photo

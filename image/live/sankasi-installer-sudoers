@@ -1,0 +1,4 @@
+# Sankasi OS live image only (BL4318): the installer session runs as _greetd (the compositor refuses root) and raises just the installer to root.
+Defaults:_greetd env_keep += "WAYLAND_DISPLAY XDG_RUNTIME_DIR RUST_LOG SANKASI_GREETER_MODE SANKASI_ALLOW_USER_SCREENCOPY"
+Defaults:_greetd !requiretty
+_greetd ALL=(root) NOPASSWD: /usr/libexec/sankasi/installer-as-root, /usr/libexec/sankasi/installer-terminal

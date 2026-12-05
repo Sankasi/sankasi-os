@@ -1,0 +1,140 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 800" width="1200" height="800">
+  <defs>
+    <style>
+      .bg { fill: #090B0F; }
+      .window { fill: #15181D; }
+      .titlebar { fill: #191D23; }
+      .sidebar { fill: #101318; }
+      .surface { fill: #15181D; }
+      .card { fill: #1B1F25; }
+      .border { stroke: #292E36; stroke-width: 1; fill: none; }
+      .divider { stroke: #303640; stroke-width: 1; }
+      .text-primary { fill: #F4F6F9; font-family: Inter, sans-serif; }
+      .text-secondary { fill: #AAB2BF; font-family: Inter, sans-serif; }
+      .text-muted { fill: #929CA8; font-family: Inter, sans-serif; }
+      .accent { fill: #3569BD; }
+      .hover { fill: #252A32; }
+      .selected { fill: #273A56; }
+      .btn-text { fill: #FFFFFF; font-family: Inter, sans-serif; font-size: 13px; }
+      .coral { fill: #FF7479; }
+      .amber { fill: #E7B55E; }
+      .teal { fill: #55C698; }
+      .icon-bg { fill: #252A32; }
+      .ok { fill: #55C698; }
+    </style>
+  </defs>
+  <rect class="bg" width="1200" height="800"/>
+  <rect class="window" x="40" y="40" width="1120" height="720" rx="8"/>
+  <rect class="border" x="40" y="40" width="1120" height="720" rx="8"/>
+  <rect class="titlebar" x="40" y="40" width="1120" height="28" rx="8"/>
+  <rect class="titlebar" x="40" y="60" width="1120" height="8"/>
+  <circle class="teal" cx="1118" cy="54" r="6"/>
+  <circle class="amber" cx="1104" cy="54" r="6"/>
+  <circle class="coral" cx="1090" cy="54" r="6"/>
+  <!-- Sidebar -->
+  <rect class="sidebar" x="40" y="68" width="200" height="692"/>
+  <line class="border" x1="240" y1="68" x2="240" y2="760"/>
+  <rect fill="#21262E" x="52" y="80" width="176" height="32" rx="6"/>
+  <text class="text-muted" x="68" y="101" font-size="13">Search apps…</text>
+  <text class="text-secondary" x="64" y="144" font-size="13">Discover</text>
+  <text class="text-secondary" x="64" y="172" font-size="13">Installed</text>
+  <rect class="selected" x="48" y="180" width="184" height="30" rx="4"/>
+  <text class="text-primary" x="64" y="200" font-size="13" font-weight="600">Updates</text>
+  <line class="divider" x1="52" y1="224" x2="228" y2="224"/>
+  <text class="text-muted" x="56" y="248" font-size="11" font-weight="600">CATEGORIES</text>
+  <text class="text-secondary" x="64" y="270" font-size="13">Productivity</text>
+  <text class="text-secondary" x="64" y="292" font-size="13">Internet</text>
+  <text class="text-secondary" x="64" y="314" font-size="13">Graphics</text>
+  <text class="text-secondary" x="64" y="336" font-size="13">Media</text>
+  <text class="text-secondary" x="64" y="358" font-size="13">Development</text>
+  <text class="text-secondary" x="64" y="380" font-size="13">System</text>
+  <!-- Main content -->
+  <text class="text-primary" x="270" y="104" font-size="20" font-weight="600">Updates</text>
+  <text class="text-muted" x="270" y="124" font-size="12">3 updates available</text>
+  <!-- Update all button -->
+  <rect class="accent" x="1020" y="84" width="110" height="32" rx="6"/>
+  <text class="btn-text" x="1075" y="105" text-anchor="middle" font-weight="600">Update All</text>
+  <!-- Update row 1: Firefox -->
+  <g transform="translate(270,148)">
+    <rect class="card" width="860" height="80" rx="6"/>
+    <rect class="border" width="860" height="80" rx="6"/>
+    <rect class="icon-bg" x="12" y="16" width="48" height="48" rx="10"/>
+    <text x="36" y="48" text-anchor="middle" font-size="24">🦊</text>
+    <text class="text-primary" x="76" y="36" font-size="13" font-weight="600">Firefox Browser</text>
+    <text class="text-muted" x="76" y="54" font-size="11">Mozilla Foundation · Internet</text>
+    <text class="text-secondary" x="76" y="70" font-size="12">Security patches and performance improvements</text>
+    <text class="text-muted" x="680" y="36" font-size="12">v132.0 → v133.0</text>
+    <text class="text-muted" x="680" y="54" font-size="11">142 MB</text>
+    <rect class="accent" x="780" y="24" width="68" height="28" rx="4"/>
+    <text class="btn-text" x="814" y="43" text-anchor="middle" font-size="12">Update</text>
+  </g>
+  <!-- Update row 2: LibreOffice Writer -->
+  <g transform="translate(270,236)">
+    <rect class="card" width="860" height="80" rx="6"/>
+    <rect class="border" width="860" height="80" rx="6"/>
+    <rect class="icon-bg" x="12" y="16" width="48" height="48" rx="10"/>
+    <text x="36" y="48" text-anchor="middle" font-size="24">📝</text>
+    <text class="text-primary" x="76" y="36" font-size="13" font-weight="600">LibreOffice Writer</text>
+    <text class="text-muted" x="76" y="54" font-size="11">The Document Foundation · Productivity</text>
+    <text class="text-secondary" x="76" y="70" font-size="12">Bug fixes for document formatting and export</text>
+    <text class="text-muted" x="680" y="36" font-size="12">v24.8.3 → v24.8.4</text>
+    <text class="text-muted" x="680" y="54" font-size="11">86 MB</text>
+    <rect class="accent" x="780" y="24" width="68" height="28" rx="4"/>
+    <text class="btn-text" x="814" y="43" text-anchor="middle" font-size="12">Update</text>
+  </g>
+  <!-- Update row 3: GIMP -->
+  <g transform="translate(270,324)">
+    <rect class="card" width="860" height="80" rx="6"/>
+    <rect class="border" width="860" height="80" rx="6"/>
+    <rect class="icon-bg" x="12" y="16" width="48" height="48" rx="10"/>
+    <text x="36" y="48" text-anchor="middle" font-size="24">🎨</text>
+    <text class="text-primary" x="76" y="36" font-size="13" font-weight="600">GIMP</text>
+    <text class="text-muted" x="76" y="54" font-size="11">GIMP Team · Graphics</text>
+    <text class="text-secondary" x="76" y="70" font-size="12">New filter engine and improved tablet support</text>
+    <text class="text-muted" x="680" y="36" font-size="12">v2.10.38 → v2.10.40</text>
+    <text class="text-muted" x="680" y="54" font-size="11">210 MB</text>
+    <rect class="accent" x="780" y="24" width="68" height="28" rx="4"/>
+    <text class="btn-text" x="814" y="43" text-anchor="middle" font-size="12">Update</text>
+  </g>
+  <!-- Up to date section -->
+  <line class="divider" x1="270" y1="430" x2="1130" y2="430"/>
+  <text class="text-muted" x="270" y="462" font-size="11" font-weight="600">UP TO DATE</text>
+  <g transform="translate(270,476)">
+    <rect class="icon-bg" x="0" y="0" width="32" height="32" rx="6"/>
+    <text x="16" y="22" text-anchor="middle" font-size="16">▣</text>
+    <text class="text-secondary" x="44" y="14" font-size="13">Terminal</text>
+    <text class="text-muted" x="44" y="30" font-size="11">v1.2.0 · Sankasi OS</text>
+    <text class="ok" x="860" y="20" font-size="12" text-anchor="end">Up to date</text>
+  </g>
+  <g transform="translate(270,516)">
+    <rect class="icon-bg" x="0" y="0" width="32" height="32" rx="6"/>
+    <text x="16" y="22" text-anchor="middle" font-size="16">🎬</text>
+    <text class="text-secondary" x="44" y="14" font-size="13">VLC Media Player</text>
+    <text class="text-muted" x="44" y="30" font-size="11">v3.0.21 · VideoLAN</text>
+    <text class="ok" x="860" y="20" font-size="12" text-anchor="end">Up to date</text>
+  </g>
+  <g transform="translate(270,556)">
+    <rect class="icon-bg" x="0" y="0" width="32" height="32" rx="6"/>
+    <text x="16" y="22" text-anchor="middle" font-size="16">📁</text>
+    <text class="text-secondary" x="44" y="14" font-size="13">Files</text>
+    <text class="text-muted" x="44" y="30" font-size="11">v1.4.2 · Sankasi OS</text>
+    <text class="ok" x="860" y="20" font-size="12" text-anchor="end">Up to date</text>
+  </g>
+  <g transform="translate(270,596)">
+    <rect class="icon-bg" x="0" y="0" width="32" height="32" rx="6"/>
+    <text x="16" y="22" text-anchor="middle" font-size="16">⚙</text>
+    <text class="text-secondary" x="44" y="14" font-size="13">Settings</text>
+    <text class="text-muted" x="44" y="30" font-size="11">v2.1.0 · Sankasi OS</text>
+    <text class="ok" x="860" y="20" font-size="12" text-anchor="end">Up to date</text>
+  </g>
+  <g transform="translate(270,636)">
+    <rect class="icon-bg" x="0" y="0" width="32" height="32" rx="6"/>
+    <text x="16" y="22" text-anchor="middle" font-size="16">🛒</text>
+    <text class="text-secondary" x="44" y="14" font-size="13">App Store</text>
+    <text class="text-muted" x="44" y="30" font-size="11">v1.0.3 · Sankasi OS</text>
+    <text class="ok" x="860" y="20" font-size="12" text-anchor="end">Up to date</text>
+  </g>
+  <!-- Last checked -->
+  <text class="text-muted" x="270" y="700" font-size="11">Last checked: Mon 24 Nov 2026, 14:30</text>
+</svg>

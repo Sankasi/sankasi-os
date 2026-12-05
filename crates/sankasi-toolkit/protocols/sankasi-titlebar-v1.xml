@@ -1,0 +1,95 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<protocol name="sankasi_titlebar_v1">
+  <copyright>
+    Copyright 2026 the Sankasi OS authors. Design rule (unified title bar, 12-14 Nov): the window's title bar is a compact toolbar and the app's own header
+    row merges into it, so a window has no empty 28 px row holding only the round buttons. A client that wants this says so: its
+    surface then includes the title row (the first `row_height` pixels), the compositor draws no title bar of its own, and the three
+    round buttons (coral, amber, teal) are drawn by the compositor ABOVE the client's pixels in the corner the `buttons` event names.
+    The client lays its search field, tabs and view toggles out in the rest of the row and keeps clear of the `inset` pixels on the
+    buttons' side. Pointer presses in the row that are not on a button go to the client, which starts a window move with
+    xdg_toplevel.move where the person grabs an empty part of the row. The compositor still owns the buttons (close, minimise, maximise
+    and the snap layouts that hover on maximise open).
+    The same file is in compositor/protocols and crates/sankasi-toolkit/protocols (a test keeps them equal).
+  </copyright>
+
+  <interface name="sankasi_titlebar_manager_v1" version="2">
+    <description summary="the unified title bar of a window">
+      A global of the Sankasi compositor, offered to every client: the title bar is the client's own window's.
+    </description>
+    <request name="destroy" type="destructor"/>
+    <request name="get_titlebar">
+      <description summary="the title bar of a window">
+        The title bar of the window whose toplevel surface is `surface`. A surface that is not a toplevel gets an object that does nothing.
+      </description>
+      <arg name="id" type="new_id" interface="sankasi_titlebar_v1"/>
+      <arg name="surface" type="object" interface="wl_surface"/>
+    </request>
+  </interface>
+
+  <interface name="sankasi_titlebar_v1" version="2">
+    <description summary="one window's title row">
+      Sent first: `buttons`. The client answers with `set_unified` (before its first buffer, or later) and draws the row; `set_unified`
+      applies from the next commit of the surface. The compositor sends `buttons` again when the side changes (Settings > Desktop >
+      Window buttons) or the window is maximised (the row keeps its height).
+    </description>
+    <request name="destroy" type="destructor"/>
+    <request name="set_unified">
+      <description summary="the surface includes the title row">
+        From now on the first `row_height` pixels of the surface are the title row: the compositor draws no title bar above it and
+        puts the round buttons over the row's corner. `inset` is the width, in surface pixels, the client keeps clear of the buttons
+        on their side (at least the `inset` of the last `buttons` event; the compositor raises a smaller one to it).
+      </description>
+      <arg name="inset" type="uint"/>
+    </request>
+    <request name="set_conventional">
+      <description summary="back to the compositor's title bar">The compositor draws its own title bar above the surface again.</description>
+    </request>
+    <enum name="style">
+      <description summary="docs/design/fluid.md section 12.4">Three title bar styles. Heights are the compositor's.</description>
+      <entry name="expanded" value="0"/>
+      <entry name="unified" value="1"/>
+      <entry name="compact" value="2"/>
+    </enum>
+    <enum name="material">
+      <entry name="chrome" value="0"/>
+      <entry name="window_background" value="1"/>
+    </enum>
+    <request name="set_style">
+      <description summary="expanded, unified or compact">Applies from the next commit. unified is the same as set_unified; compact keeps the 28 px bar.</description>
+      <arg name="style" type="uint" enum="style"/>
+    </request>
+    <request name="set_transparent">
+      <description summary="content reads through the bar">1: the surface includes the title row and the content shows through it, under the bar's chrome material. 0: an opaque bar above the surface.</description>
+      <arg name="transparent" type="uint"/>
+    </request>
+    <request name="set_title_visible">
+      <description summary="show or hide the title">0 hides the title text in the bar; the round buttons stay where they are.</description>
+      <arg name="visible" type="uint"/>
+    </request>
+    <request name="set_material">
+      <description summary="the bar's material">window_background asked together with a transparent bar is coerced to chrome (a transparent bar over content needs chrome) and logged.</description>
+      <arg name="material" type="uint" enum="material"/>
+    </request>
+    <request name="set_row_height" since="2">
+      <description summary="this window's title row is taller than the default 28 px">
+        BL3768: the height of the unified title row in surface pixels (28 to 64; the default and the least). The round buttons stay
+        centred in it. Send it before `set_unified` (applies from the same commit), or later to change it; the compositor answers with
+        `buttons` carrying the new `row_height`. A client that never sends it keeps the 28 px row; a client bound at version 1 cannot.
+      </description>
+      <arg name="height" type="uint"/>
+    </request>
+    <enum name="side">
+      <entry name="left" value="0"/>
+      <entry name="right" value="1"/>
+    </enum>
+    <event name="buttons">
+      <description summary="where the round buttons are">
+        `side` is the corner they stand in, `inset` the width the client keeps clear there (the buttons and the gap after them), and
+        `row_height` the title row's height in surface pixels. The buttons are circles in 20 px hit areas centred in the row.
+      </description>
+      <arg name="side" type="uint" enum="side"/>
+      <arg name="inset" type="uint"/>
+      <arg name="row_height" type="uint"/>
+    </event>
+  </interface>
+</protocol>

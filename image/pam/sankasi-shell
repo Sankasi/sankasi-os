@@ -1,0 +1,13 @@
+#%PAM-1.0
+# PAM service for Sankasi OS lock screen and greeter.
+# Shared between compositor lock (session/idle_lock) and native greeter (apps/greeter).
+#
+# BL492: gnome-keyring integration — pam_gnome_keyring.so unlocks the user's
+# Secret Service keyring with the login password so Firefox, NetworkManager
+# and other apps can store/retrieve secrets without a second prompt.
+auth       optional     pam_gnome_keyring.so
+auth       include      common-auth
+account    include      common-account
+password   include      common-password
+session    include      common-session
+session    optional     pam_gnome_keyring.so auto_start

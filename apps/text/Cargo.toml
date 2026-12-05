@@ -1,0 +1,25 @@
+[package]
+name = "sankasi-text"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "Sankasi OS native text editor with autosave recovery (BL291)"
+
+[dependencies]
+sankasi-env = { path = "../../crates/sankasi-env" }
+sankasi-appmenu = { path = "../../crates/sankasi-appmenu" }
+sankasi-toolkit = { path = "../../crates/sankasi-toolkit" }
+sankasi-ui = { path = "../../crates/sankasi-ui" }
+log = "0.4"
+serde_json = "1"
+env_logger = "0.11"
+regex = "1"
+zbus = { version = "4", default-features = false, features = ["tokio"] }
+
+[dev-dependencies]
+tempfile = "3"
+sankasi-compositor = { path = "../../compositor" }
+
+[[bin]]
+name = "sankasi-text"
+path = "src/main.rs"

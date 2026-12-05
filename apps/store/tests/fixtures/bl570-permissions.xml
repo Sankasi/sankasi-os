@@ -1,0 +1,9 @@
+<components>
+  <component type="desktop-application">
+    <id>org.sankasi.PermissionFixture</id>
+    <pkgname>permission-fixture</pkgname>
+    <name>Permission Fixture</name>
+    <summary>Fixture for reviewing declared app access</summary>
+    <custom><value key="X-Sankasi-Permissions"> network, camera, filesystem, network </value></custom>
+  </component>
+</components>

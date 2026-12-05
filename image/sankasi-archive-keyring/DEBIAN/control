@@ -1,0 +1,12 @@
+Package: sankasi-archive-keyring
+Version: 0.1.0
+Architecture: all
+Maintainer: Sankasi OS Project <hello@sankasi.com>
+Installed-Size: 12
+Depends: gnupg
+Section: misc
+Priority: optional
+Description: GPG keyring for the Sankasi OS apt repository
+ Provides /usr/share/keyrings/sankasi-archive-keyring.gpg so that
+ sources.list entries can use Signed-By to trust the local Sankasi
+ package repository at https://apt.example.org/.

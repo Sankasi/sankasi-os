@@ -1,0 +1,26 @@
+[package]
+name = "sankasi-weather-app"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "Sankasi OS Weather: the window (docs/design/photos-weather-maps.md Part 2) over the forecast, units and location models, with the data source behind a trait"
+
+[dependencies]
+sankasi-weather = { path = "../../crates/sankasi-weather" }
+sankasi-weather-units = { path = "../../crates/sankasi-weather-units" }
+sankasi-appui = { path = "../../crates/sankasi-appui" }
+sankasi-toolkit = { path = "../../crates/sankasi-toolkit" }
+sankasi-ui = { path = "../../crates/sankasi-ui" }
+sankasi-a11y = { path = "../../crates/sankasi-a11y" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+log = "0.4"
+env_logger = "0.11"
+
+[dev-dependencies]
+tempfile = "3"
+serial_test = "3"
+
+[[bin]]
+name = "sankasi-weather"
+path = "src/main.rs"

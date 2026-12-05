@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1920 1080" width="1920" height="1080">
+ <defs>
+ <style>
+ .text-primary { fill: #f0edea; font-family: Inter, sans-serif; }
+ .text-secondary { fill: #bab2ad; font-family: Inter, sans-serif; }
+ .text-muted { fill: #8a8480; font-family: Inter, sans-serif; }
+ .accent { fill: #f05a38; }
+ .surface { fill: #1a1918; }
+ .border { stroke: #34312f; stroke-width: 1; fill: none; }
+ .btn-text { fill: #1a0a06; font-family: Inter, sans-serif; font-weight: 500; }
+ .clock { fill: #f0edea; font-family: Inter, sans-serif; font-weight: 200; }
+ .date { fill: #bab2ad; font-family: Inter, sans-serif; font-weight: 400; }
+ .panel-bg { fill: #1a1918; opacity: 0.85; }
+ .panel-border { stroke: #34312f; stroke-width: 1; fill: none; }
+ .input-bg { fill: #2c2a28; }
+ .avatar-ring { stroke: #f05a38; stroke-width: 2; fill: none; opacity: 0.5; }
+ .avatar-fill { fill: #2c2a28; }
+ .status-dot { fill: #86c262; }
+ </style>
+ <radialGradient id="bgGrad" cx="50%" cy="40%" r="70%">
+ <stop offset="0%" stop-color="#1a1918"/>
+ <stop offset="100%" stop-color="#121110"/>
+ </radialGradient>
+ </defs>
+ <!-- Darkened wallpaper -->
+ <rect width="1920" height="1080" fill="url(#bgGrad)"/>
+ <rect width="1920" height="1080" fill="#070606" opacity="0.55"/>
+
+ <!-- Large clock -->
+ <text class="clock" x="960" y="340" font-size="96" text-anchor="middle">09:42</text>
+ <text class="date" x="960" y="385" font-size="20" text-anchor="middle">Tuesday, 25 November</text>
+
+ <!-- Unlock panel (lock_card radius xl=20) -->
+ <rect class="panel-bg" x="660" y="440" width="600" height="280" rx="20"/>
+ <rect class="panel-border" x="660" y="440" width="600" height="280" rx="20"/>
+
+ <!-- Avatar with accent ring -->
+ <circle class="avatar-fill" cx="960" cy="490" r="32"/>
+ <circle class="avatar-ring" cx="960" cy="490" r="34"/>
+ <text class="text-primary" x="960" y="498" font-size="18" text-anchor="middle" font-weight="600">RE</text>
+
+ <!-- Username + status -->
+ <text class="text-primary" x="960" y="548" font-size="16" text-anchor="middle" font-weight="500">Robin Example</text>
+ <circle class="status-dot" cx="1048" cy="543" r="4"/>
+
+ <!-- Password field (field radius md=10) -->
+ <rect class="input-bg" x="740" y="570" width="440" height="40" rx="10"/>
+ <rect class="border" x="740" y="570" width="440" height="40" rx="10"/>
+ <text class="text-muted" x="756" y="596" font-size="13">Password to unlock</text>
+ <!-- Lock icon in field -->
+ <text class="text-muted" x="1156" y="596" font-size="13">🔒</text>
+
+ <!-- Unlock button (control radius md=10) -->
+ <rect class="accent" x="840" y="628" width="240" height="38" rx="10"/>
+ <text class="btn-text" x="960" y="653" font-size="13" text-anchor="middle">Unlock</text>
+
+ <!-- Session info -->
+ <text class="text-muted" x="960" y="694" font-size="11" text-anchor="middle">Session: Sankasi OS · Last active 12 min ago</text>
+
+ <!-- Bottom hints -->
+ <text class="text-muted" x="960" y="1040" font-size="12" text-anchor="middle">Press Esc to switch user · Ctrl+Alt+Del to restart</text>
+
+ <!-- Top-right status indicators -->
+ <text class="text-muted" x="1860" y="28" font-size="12" text-anchor="end">Wi-Fi ● 78%</text>
+</svg>

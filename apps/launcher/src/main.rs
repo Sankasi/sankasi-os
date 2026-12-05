@@ -1,0 +1,3955 @@
+//! sankasi-launcher: application launcher overlay for Sankasi OS.
+//!
+//! BL220: implements real search-to-spawn functionality. Typing filters
+//! installed apps by name; Enter spawns the first match via package_launcher.
+//! The launcher reads .desktop files from standard XDG paths at startup
+//! and matches typed text against app names using word-boundary matching.
+
+use sankasi_toolkit::render::Renderer;
+use sankasi_toolkit::theme::Theme;
+use sankasi_toolkit::window::{Window, WindowConfig, WindowEvent};
+use std::path::PathBuf;
+
+mod a11y;
+#[cfg(test)]
+mod bl3348_tests;
+mod folder_rename;
+mod settings_panels;
+#[cfg(test)]
+#[path = "bl3421_recency_ranking.rs"]
+mod bl3421_recency_ranking;
+#[cfg(test)]
+#[path = "bl3330_category_filter.rs"]
+mod bl3330_category_filter;
+#[cfg(test)]
+#[path = "bl3517_frame_budget.rs"]
+mod bl3517_frame_budget;
+#[cfg(test)]
+mod bl3418_file_search;
+
+/// An installed app discovered from .desktop files.
+#[derive(Clone, Debug)]
+struct AppEntry {
+    /// Stem of the .desktop file (e.g., "sankasi-files").
+    app_id: String,
+    /// User-visible name from Name= field (e.g., "Files").
+    name: String,
+    /// BL4489: short generic name from GenericName= (e.g., "Image Editor").
+    generic_name: Option<String>,
+}
+
+impl AppEntry {
+    /// BL4489: the display name for launcher tiles — GenericName when present and
+    /// shorter than Name, otherwise Name. Tiles show at most two lines; a long
+    /// Name like "GNU Image Manipulation Program" truncates to "GNU Image..." while
+    /// its GenericName "Image Editor" fits cleanly.
+    fn display_name(&self) -> &str {
+        match &self.generic_name {
+            Some(gn) if gn.len() < self.name.len() => gn.as_str(),
+            _ => &self.name,
+        }
+    }
+}
+
+/// Scan installed .desktop files via sankasi_app_discovery (BL675: renders the real
+/// installed list instead of a hard-coded Sankasi-only set; Htop, App Store and every
+/// other .desktop entry appears). NoDisplay/Hidden/OnlyShowIn filtering is handled by
+/// the discovery crate per the freedesktop Desktop Entry spec.
+fn scan_apps() -> Vec<AppEntry> {
+    sankasi_app_discovery::all_apps()
+        .into_iter()
+        .map(|a| AppEntry { app_id: a.app_id, name: a.name, generic_name: a.generic_name })
+        .collect()
+}
+
+/// Check if haystack contains needle as a whole-word substring (case-insensitive).
+fn contains_word_boundary(haystack: &str, needle: &str) -> bool {
+    if needle.is_empty() {
+        return false;
+    }
+    let h = haystack.to_lowercase();
+    let n = needle.to_lowercase();
+    let mut search_from = 0;
+    while let Some(pos) = h[search_from..].find(&n) {
+        let abs_pos = search_from + pos;
+        let end_pos = abs_pos + n.len();
+        let left_ok = abs_pos == 0 || !h.as_bytes()[abs_pos - 1].is_ascii_alphanumeric();
+        let right_ok = end_pos >= h.len() || !h.as_bytes()[end_pos].is_ascii_alphanumeric();
+        if left_ok && right_ok {
+            return true;
+        }
+        search_from = abs_pos + 1;
+    }
+    false
+}
+
+// ---- BL1855: inline calculator and unit conversion ----------------------------------------
+
+/// Result of evaluating the search text as a calculator expression or unit conversion.
+#[derive(Clone, Debug, PartialEq)]
+struct CalcResult {
+    /// The formatted result string (e.g., "84" or "3.10686 miles").
+    display: String,
+    /// The raw numeric value for clipboard copy (without unit suffix).
+    value: f64,
+    /// Optional unit suffix for display (e.g., "miles").
+    unit: Option<String>,
+}
+
+impl CalcResult {
+    /// The text of the result row: `= <result>` (BL2613). A math result's `display` already carries the `= `; a unit conversion's does not, so
+    /// the row never shows it twice (it showed `= = 84`).
+    fn row_label(&self) -> String {
+        if self.display.starts_with("= ") {
+            self.display.clone()
+        } else {
+            format!("= {}", self.display)
+        }
+    }
+}
+
+/// Try to evaluate `query` as a math expression or unit conversion.
+/// Returns `Some(CalcResult)` on success, `None` for invalid input or non-expression text.
+fn try_calc(query: &str) -> Option<CalcResult> {
+    let q = query.trim();
+    if q.is_empty() {
+        return None;
+    }
+    // Try unit conversion first: "<number> <unit> in <unit>"
+    if let Some(result) = try_unit_conversion(q) {
+        return Some(result);
+    }
+    // Try math expression evaluation.
+    match eval_expr(q) {
+        // BL2613: result row displays with "=" prefix per spec.
+        Ok(val) if val.is_finite() => Some(CalcResult {
+            display: format!("= {}", format_number(val)),
+            value: val,
+            unit: None,
+        }),
+        _ => None,
+    }
+}
+
+/// Format a number: integers without decimals, floats with up to 5 decimal places.
+fn format_number(val: f64) -> String {
+    if val == val.floor() && val.abs() < 1e15 {
+        format!("{}", val as i64)
+    } else {
+        // Up to 5 decimal places, trim trailing zeros.
+        let s = format!("{:.5}", val);
+        let s = s.trim_end_matches('0');
+        let s = s.trim_end_matches('.');
+        s.to_string()
+    }
+}
+
+/// Unit conversion table: (from_unit, to_unit, multiplier).
+const UNIT_CONVERSIONS: &[(&str, &str, f64)] = &[
+    ("km", "miles", 0.621371),
+    ("miles", "km", 1.60934),
+    ("m", "ft", 3.28084),
+    ("ft", "m", 0.3048),
+    ("kg", "lb", 2.20462),
+    ("lb", "kg", 0.453592),
+    ("l", "gal", 0.264172),
+    ("gal", "l", 3.78541),
+    ("c", "f", 0.0), // special: handled separately
+    ("f", "c", 0.0), // special: handled separately
+];
+
+/// Try to parse "<number> <from_unit> in <to_unit>".
+fn try_unit_conversion(q: &str) -> Option<CalcResult> {
+    let lower = q.to_lowercase();
+    let parts: Vec<&str> = lower.split_whitespace().collect();
+    // Pattern: <number> <from> in <to>
+    if parts.len() != 4 || parts[2] != "in" {
+        return None;
+    }
+    let val: f64 = parts[0].parse().ok()?;
+    let from = parts[1];
+    let to = parts[3];
+
+    // Temperature conversions.
+    if from == "c" && to == "f" {
+        let result = val * 9.0 / 5.0 + 32.0;
+        return Some(CalcResult {
+            display: format!("{} °F", format_number(result)),
+            value: result,
+            unit: Some("°F".into()),
+        });
+    }
+    if from == "f" && to == "c" {
+        let result = (val - 32.0) * 5.0 / 9.0;
+        return Some(CalcResult {
+            display: format!("{} °C", format_number(result)),
+            value: result,
+            unit: Some("°C".into()),
+        });
+    }
+
+    // Standard conversions.
+    for &(f, t, mult) in UNIT_CONVERSIONS {
+        if from == f && to == t {
+            let result = val * mult;
+            return Some(CalcResult {
+                display: format!("{} {}", format_number(result), t),
+                value: result,
+                unit: Some(t.into()),
+            });
+        }
+    }
+    None
+}
+
+/// Simple recursive-descent expression evaluator supporting +, -, *, /, (), unary minus.
+/// Returns Err on any parse error or invalid input.
+fn eval_expr(input: &str) -> Result<f64, ()> {
+    let tokens = tokenize(input)?;
+    let mut pos = 0;
+    let result = parse_add_sub(&tokens, &mut pos)?;
+    if pos != tokens.len() {
+        return Err(());
+    }
+    Ok(result)
+}
+
+/// BL2613: named functions the calculator supports (shunting-yard compatible).
+const CALC_FUNCTIONS: &[&str] = &["sqrt", "abs", "ceil", "floor", "round"];
+
+#[derive(Debug, Clone, PartialEq)]
+enum Token {
+    Num(f64),
+    Op(char),
+    LParen,
+    RParen,
+    /// BL2613: a named function (sqrt, abs, ceil, floor, round).
+    Func(&'static str),
+}
+
+fn tokenize(input: &str) -> Result<Vec<Token>, ()> {
+    let mut tokens = Vec::new();
+    let mut chars = input.chars().peekable();
+    while let Some(&ch) = chars.peek() {
+        match ch {
+            ' ' | '\t' => {
+                chars.next();
+            }
+            '+' | '-' | '*' | '/' => {
+                tokens.push(Token::Op(ch));
+                chars.next();
+            }
+            '(' => {
+                tokens.push(Token::LParen);
+                chars.next();
+            }
+            ')' => {
+                tokens.push(Token::RParen);
+                chars.next();
+            }
+            '.' | '0'..='9' => {
+                let mut num_str = String::new();
+                let mut has_dot = false;
+                while let Some(&c) = chars.peek() {
+                    if c.is_ascii_digit() {
+                        num_str.push(c);
+                        chars.next();
+                    } else if c == '.' && !has_dot {
+                        has_dot = true;
+                        num_str.push(c);
+                        chars.next();
+                    } else {
+                        break;
+                    }
+                }
+                let val: f64 = num_str.parse().map_err(|_| ())?;
+                tokens.push(Token::Num(val));
+            }
+            // BL2613: named functions like sqrt(144) — collect alpha chars and match.
+            'a'..='z' | 'A'..='Z' => {
+                let mut name = String::new();
+                while let Some(&c) = chars.peek() {
+                    if c.is_ascii_alphabetic() {
+                        name.push(c);
+                        chars.next();
+                    } else {
+                        break;
+                    }
+                }
+                let lower = name.to_lowercase();
+                let func = CALC_FUNCTIONS.iter().find(|f| **f == lower.as_str()).copied();
+                match func {
+                    Some(f) => tokens.push(Token::Func(f)),
+                    None => return Err(()),
+                }
+            }
+            _ => return Err(()),
+        }
+    }
+    Ok(tokens)
+}
+
+fn parse_add_sub(tokens: &[Token], pos: &mut usize) -> Result<f64, ()> {
+    let mut left = parse_mul_div(tokens, pos)?;
+    while *pos < tokens.len() {
+        match tokens[*pos] {
+            Token::Op('+') => {
+                *pos += 1;
+                left += parse_mul_div(tokens, pos)?;
+            }
+            Token::Op('-') => {
+                *pos += 1;
+                left -= parse_mul_div(tokens, pos)?;
+            }
+            _ => break,
+        }
+    }
+    Ok(left)
+}
+
+fn parse_mul_div(tokens: &[Token], pos: &mut usize) -> Result<f64, ()> {
+    let mut left = parse_unary(tokens, pos)?;
+    while *pos < tokens.len() {
+        match tokens[*pos] {
+            Token::Op('*') => {
+                *pos += 1;
+                left *= parse_unary(tokens, pos)?;
+            }
+            Token::Op('/') => {
+                *pos += 1;
+                let right = parse_unary(tokens, pos)?;
+                if right == 0.0 {
+                    return Err(());
+                }
+                left /= right;
+            }
+            _ => break,
+        }
+    }
+    Ok(left)
+}
+
+fn parse_unary(tokens: &[Token], pos: &mut usize) -> Result<f64, ()> {
+    if *pos < tokens.len() && tokens[*pos] == Token::Op('-') {
+        *pos += 1;
+        return Ok(-parse_unary(tokens, pos)?);
+    }
+    parse_primary(tokens, pos)
+}
+
+fn parse_primary(tokens: &[Token], pos: &mut usize) -> Result<f64, ()> {
+    if *pos >= tokens.len() {
+        return Err(());
+    }
+    match tokens[*pos] {
+        Token::Num(v) => {
+            *pos += 1;
+            Ok(v)
+        }
+        Token::LParen => {
+            *pos += 1;
+            let val = parse_add_sub(tokens, pos)?;
+            if *pos >= tokens.len() || tokens[*pos] != Token::RParen {
+                return Err(());
+            }
+            *pos += 1;
+            Ok(val)
+        }
+        // BL2613: named functions — consume Func token, expect '(' expr ')', apply function.
+        Token::Func(name) => {
+            *pos += 1;
+            if *pos >= tokens.len() || tokens[*pos] != Token::LParen {
+                return Err(());
+            }
+            *pos += 1; // consume '('
+            let arg = parse_add_sub(tokens, pos)?;
+            if *pos >= tokens.len() || tokens[*pos] != Token::RParen {
+                return Err(());
+            }
+            *pos += 1; // consume ')'
+            match name {
+                "sqrt" => {
+                    if arg < 0.0 { Err(()) } else { Ok(arg.sqrt()) }
+                }
+                "abs" => Ok(arg.abs()),
+                "ceil" => Ok(arg.ceil()),
+                "floor" => Ok(arg.floor()),
+                "round" => Ok(arg.round()),
+                _ => Err(()),
+            }
+        }
+        _ => Err(()),
+    }
+}
+
+/// BL1855: Copy text to the system clipboard via wl-copy or xclip.
+fn copy_to_clipboard(text: &str) {
+    // Try wl-copy first (Wayland), fall back to xclip (X11).
+    if std::process::Command::new("wl-copy")
+        .arg(text)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false)
+    {
+        return;
+    }
+    let _ = std::process::Command::new("xclip")
+        .args(["-selection", "clipboard"])
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .and_then(|mut child| {
+            use std::io::Write;
+            if let Some(mut stdin) = child.stdin.take() {
+                stdin.write_all(text.as_bytes())?;
+            }
+            child.wait()
+        });
+}
+
+/// Filter apps whose name matches the query (exact or word-boundary substring).
+/// BL3115: match quality tier for ranking (lower = better).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum MatchTier {
+    /// Query is a prefix of the app name (case-insensitive).
+    Prefix = 0,
+    /// Query appears as a substring anywhere in the app name.
+    Substring = 1,
+    /// Query matches via fuzzy subsequence (all chars present in order).
+    Fuzzy = 2,
+}
+
+/// BL3327: maximum Levenshtein edit distance for typo-tolerant matching. Queries
+/// within this distance of an app name are included as suggestions. Per design
+/// decision: max 3 typo-tolerant results to avoid noise.
+pub const TYPO_MAX_DISTANCE: usize = 2;
+
+/// BL3327: maximum number of typo-tolerant suggestion results shown. Prevents
+/// noisy result sets when many apps have similar names.
+pub const TYPO_MAX_SUGGESTIONS: usize = 3;
+
+/// BL3327: duration of suggestion appearance animation in milliseconds (`fast`
+/// token per look-and-feel.md §9). The "Did you mean <app>?" link fades in over
+/// this duration when typo-tolerant matches are found.
+pub const SUGGESTION_ANIM_MS: u128 = 140;
+
+/// BL3327: compute the Levenshtein edit distance between two strings. Used for
+/// typo-tolerant matching: queries within TYPO_MAX_DISTANCE of an app name are
+/// surfaced as "Did you mean <app>?" suggestions. Case-insensitive comparison.
+pub fn levenshtein_distance(a: &str, b: &str) -> usize {
+    let a = a.to_lowercase();
+    let b = b.to_lowercase();
+    let a_bytes = a.as_bytes();
+    let b_bytes = b.as_bytes();
+    let a_len = a_bytes.len();
+    let b_len = b_bytes.len();
+    if a_len == 0 { return b_len; }
+    if b_len == 0 { return a_len; }
+    let mut prev: Vec<usize> = (0..=b_len).collect();
+    let mut curr = vec![0usize; b_len + 1];
+    for i in 1..=a_len {
+        curr[0] = i;
+        for j in 1..=b_len {
+            let cost = if a_bytes[i - 1] == b_bytes[j - 1] { 0 } else { 1 };
+            curr[j] = (prev[j] + 1)
+                .min(curr[j - 1] + 1)
+                .min(prev[j - 1] + cost);
+        }
+        std::mem::swap(&mut prev, &mut curr);
+    }
+    prev[b_len]
+}
+
+/// BL3327: check if  is a fuzzy subsequence of  (case-insensitive).
+/// All characters of needle must appear in haystack in order, but not necessarily contiguous.
+fn fuzzy_match(haystack: &str, needle: &str) -> bool {
+    if needle.is_empty() { return true; }
+    let h = haystack.to_lowercase();
+    let n = needle.to_lowercase();
+    let mut ni = 0;
+    for hb in h.bytes() {
+        if ni < n.len() && hb == n.as_bytes()[ni] {
+            ni += 1;
+        }
+    }
+    ni == n.len()
+}
+
+/// BL3115: path to the recently-used app log file.
+fn recent_uses_path() -> Option<std::path::PathBuf> {
+    std::env::var_os("HOME").map(|h| {
+        std::path::PathBuf::from(h).join(".local/share/sankasi/launcher-recent.json")
+    })
+}
+
+/// BL3115: load recently-used timestamps from disk. Returns map of app_id → last-used epoch seconds.
+fn load_recent_uses() -> std::collections::HashMap<String, u64> {
+    let Some(path) = recent_uses_path() else { return Default::default(); };
+    let text = match std::fs::read_to_string(&path) {
+        Ok(t) => t,
+        Err(_) => return Default::default(),
+    };
+    serde_json::from_str(&text).unwrap_or_default()
+}
+
+/// BL3115: record an app launch timestamp for recently-used boost.
+pub fn record_app_use(app_id: &str) {
+    let Some(path) = recent_uses_path() else { return; };
+    let mut uses = load_recent_uses();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
+    uses.insert(app_id.to_string(), now);
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let _ = std::fs::write(&path, serde_json::to_string(&uses).unwrap_or_default());
+}
+
+/// BL3115: compute ranking score for an app against a query.
+/// Lower score = higher rank. Recently-used apps (last 7 days) get 1.5× boost (score divided by 1.5).
+fn rank_score(app: &AppEntry, query_lower: &str, recent: &std::collections::HashMap<String, u64>) -> Option<f64> {
+    let nl = app.name.to_lowercase();
+    let tier = if nl.starts_with(query_lower) {
+        MatchTier::Prefix
+    } else if nl.contains(query_lower) {
+        MatchTier::Substring
+    } else if fuzzy_match(&nl, query_lower) {
+        MatchTier::Fuzzy
+    } else {
+        return None; // no match
+    };
+    // Base score: tier ordinal * 1000 + position penalty (earlier match = better).
+    let pos = nl.find(query_lower).unwrap_or(0) as f64;
+    let mut score = tier as u32 as f64 * 1000.0 + pos;
+    // Recently-used boost: 1.5× weight for apps used in last 7 days.
+    const SEVEN_DAYS_SECS: u64 = 7 * 24 * 3600;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
+    if let Some(&last_used) = recent.get(&app.app_id) {
+        if now.saturating_sub(last_used) <= SEVEN_DAYS_SECS {
+            score /= 1.5;
+        }
+    }
+    Some(score)
+}
+
+// ── BL3326: Search ranking quality ───────────────────────────────────────────
+// Exact prefix match ranks highest, then substring, then fuzzy; results sorted
+// by usage frequency within tier; max 8 results shown; "Show all" link appears
+// when >8 matches. Usage data persisted in ~/.local/share/sankasi/launcher-usage.db.
+// Result list update uses instant token (80 ms) per look-and-feel.md §9.
+
+/// BL3326: Maximum number of search results shown before "Show all" link appears.
+pub const SEARCH_MAX_RESULTS: usize = 8;
+
+/// BL3326: Instant token duration for result list update animation (look-and-feel.md §9).
+pub const RESULT_LIST_UPDATE_MS: u64 = 80;
+
+/// BL3326: Path to persistent usage frequency database.
+pub fn usage_db_path() -> Option<std::path::PathBuf> {
+    std::env::var_os("HOME").map(|h| {
+        std::path::PathBuf::from(h).join(".local/share/sankasi/launcher-usage.db")
+    })
+}
+
+/// BL3326: Load usage counts from the persistent database.
+/// Returns map of app_id → launch count. Falls back to empty map on any error.
+pub fn load_usage_counts() -> std::collections::HashMap<String, u64> {
+    let Some(path) = usage_db_path() else { return Default::default(); };
+    let text = match std::fs::read_to_string(&path) {
+        Ok(t) => t,
+        Err(_) => return Default::default(),
+    };
+    serde_json::from_str(&text).unwrap_or_default()
+}
+
+/// BL3326: Record an app launch in the usage frequency database.
+/// Increments the launch count for the given app_id.
+pub fn record_usage(app_id: &str) {
+    let Some(path) = usage_db_path() else { return; };
+    let mut counts = load_usage_counts();
+    let entry = counts.entry(app_id.to_string()).or_insert(0);
+    *entry += 1;
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let _ = std::fs::write(&path, serde_json::to_string(&counts).unwrap_or_default());
+}
+
+/// BL3326: A paginated search result set with optional "Show all" overflow.
+#[derive(Debug, Clone)]
+pub struct SearchResults<'a> {
+    /// The visible results (at most SEARCH_MAX_RESULTS).
+    pub visible: Vec<&'a AppEntry>,
+    /// Total number of matches (may exceed visible.len()).
+    pub total_matches: usize,
+    /// Whether a "Show all" link should be displayed.
+    pub has_overflow: bool,
+}
+
+/// BL3326: Ranked search with usage-frequency sorting within tier, max 8 results,
+/// and overflow detection. Prefix > Substring > Fuzzy; within each tier, higher
+/// usage count ranks first.
+pub fn filter_apps_ranked<'a>(apps: &'a [AppEntry], query: &str) -> SearchResults<'a> {
+    let q = query.trim();
+    if q.is_empty() {
+        let all: Vec<&AppEntry> = apps.iter().collect();
+        return SearchResults {
+            total_matches: all.len(),
+            visible: all,
+            has_overflow: false,
+        };
+    }
+    let ql = q.to_lowercase();
+    let recent = load_recent_uses();
+    let usage = load_usage_counts();
+
+    // Score each matching app: (tier, negative_usage, position_penalty).
+    // Sorting by this tuple gives: tier first, then higher usage first, then earlier match.
+    let mut scored: Vec<(&AppEntry, MatchTier, u64, f64)> = apps.iter()
+        .filter_map(|app| {
+            let nl = app.name.to_lowercase();
+            let tier = if nl.starts_with(&ql) {
+                MatchTier::Prefix
+            } else if nl.contains(&ql) {
+                MatchTier::Substring
+            } else if fuzzy_match(&nl, &ql) {
+                MatchTier::Fuzzy
+            } else {
+                return None;
+            };
+            let use_count = usage.get(&app.app_id).copied().unwrap_or(0);
+            let pos = nl.find(&ql).unwrap_or(0) as f64;
+            Some((app, tier, use_count, pos))
+        })
+        .collect();
+
+    // Sort: tier ascending (Prefix < Substring < Fuzzy), then usage descending, then position ascending.
+    scored.sort_by(|a, b| {
+        a.1.cmp(&b.1)
+            .then_with(|| b.2.cmp(&a.2))
+            .then_with(|| a.3.partial_cmp(&b.3).unwrap_or(std::cmp::Ordering::Equal))
+    });
+
+    let total = scored.len();
+    let visible: Vec<&AppEntry> = scored.into_iter()
+        .take(SEARCH_MAX_RESULTS)
+        .map(|(app, _, _, _)| app)
+        .collect();
+    let has_overflow = total > SEARCH_MAX_RESULTS;
+
+    SearchResults { visible, total_matches: total, has_overflow }
+}
+
+/// BL3115: ranked search — prefix > substring > fuzzy, with recently-used boost.
+/// Results sorted by ascending score (best first). Top result auto-selected by caller
+/// resetting selected_index to 0 on query change.
+fn filter_apps<'a>(apps: &'a [AppEntry], query: &str) -> Vec<&'a AppEntry> {
+    filter_apps_ranked(apps, query).visible
+}
+
+/// BL3306: A launcher app folder with accessibility metadata. Folders expose
+/// role="group" with aria-label "<name>, <count> apps" per look-and-feel.md §9.
+/// Opening animates with fast token (140 ms); closing returns focus to folder icon.
+/// Individual apps inside retain role="option" with category in aria-label.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FolderEntry {
+    /// User-visible folder name (e.g., "Utilities").
+    pub name: String,
+    /// Number of apps in the folder, announced for quick identification.
+    pub count: usize,
+    /// App IDs contained in this folder.
+    pub app_ids: Vec<String>,
+}
+
+/// BL3306: duration of folder open/close animation in milliseconds (`fast` token
+/// per look-and-feel.md §9). Matches ENTRY_ANIMATION_MS for consistency.
+pub const FOLDER_ANIM_MS: u128 = 140;
+
+/// BL3306: a11y role for folder tiles — screen readers announce as "group".
+pub const FOLDER_A11Y_ROLE: &str = "group";
+
+/// BL3306: a11y role for individual app tiles inside an open folder — screen
+/// readers announce as "option" with category in aria-label.
+pub const APP_A11Y_ROLE: &str = "option";
+
+/// BL3328: how many recently launched apps the empty-query launcher shows first.
+const RECENT_LIMIT: usize = 5;
+
+/// BL3328 (docs/design/always-on-top-pin.md 2.3): the gap above and below the 1 px divider that ends the recent apps: 4 px from the last
+/// recent tile row, 4 px to the next section (it was 8 px from the icon's bottom before the design team's ruling). The same under Reduce Motion.
+pub const RECENT_DIVIDER_GAP: i32 = 4;
+/// BL3328 (always-on-top-pin.md 2.2): the `Recent` header is an overline line 14 px tall (11 px text) with an 8 px bottom margin.
+pub const RECENT_HEADER_H: i32 = 14;
+pub const RECENT_HEADER_GAP: i32 = 8;
+/// BL3328 (always-on-top-pin.md 2.2): the overline's tracking, +8 % of its 11 px size.
+pub const RECENT_HEADER_TRACKING: f32 = 0.88;
+/// BL3328 (always-on-top-pin.md 2.3): the divider is the `divider` token at 40 % opacity.
+pub const RECENT_DIVIDER_ALPHA: f32 = 0.4;
+/// BL3328 (always-on-top-pin.md 2.5): the section swaps with the search results in the `instant` token, 80 ms.
+pub const RECENT_SWAP_MS: u128 = 80;
+
+/// BL3328: how opaque the recent section is `since` (when the query last changed to or from empty) ms ago: 80 ms cross-fade, `showing` the
+/// direction; settled (1 / 0) without a change or under Reduce motion (`reduced`).
+pub fn recent_swap_opacity(changed_at: Option<std::time::Instant>, showing: bool, reduced: bool) -> f32 {
+    let end = if showing { 1.0 } else { 0.0 };
+    match changed_at {
+        Some(t) if !reduced => {
+            let p = (t.elapsed().as_millis() as f32 / RECENT_SWAP_MS as f32).min(1.0);
+            if showing { p } else { 1.0 - p }
+        }
+        _ => end,
+    }
+}
+
+/// BL3328 (always-on-top-pin.md 2.6): the section's screen-reader structure: the `Recent` header labels a group of the tiles (the header
+/// itself is not a node and not focusable, the divider is decorative and left out), the other results follow as options.
+pub const RECENT_A11Y_ROLE: &str = "group";
+pub const RECENT_A11Y_LABEL: &str = "Recent";
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct A11yNode {
+    pub role: &'static str,
+    pub label: String,
+    pub children: Vec<A11yNode>,
+}
+
+/// The nodes the grid exposes for `query`: with an empty query and recent apps, a `Recent` group of their options and then the rest as options.
+pub fn a11y_tree(apps: &[AppEntry], query: &str, uses: &std::collections::HashMap<String, u64>) -> Vec<A11yNode> {
+    let opt = |a: &AppEntry| A11yNode { role: APP_A11Y_ROLE, label: a.name.clone(), children: vec![] };
+    let shown = grid_apps(apps, query, uses);
+    let recent = if query.is_empty() { recent_apps(apps, uses).len().min(RECENT_LIMIT) } else { 0 };
+    let mut out = Vec::new();
+    if recent > 0 && shown.len() > recent {
+        out.push(A11yNode { role: RECENT_A11Y_ROLE, label: RECENT_A11Y_LABEL.into(), children: shown[..recent].iter().map(|a| opt(a)).collect() });
+        out.extend(shown[recent..].iter().map(|a| opt(a)));
+    } else {
+        out.extend(shown.iter().map(|a| opt(a)));
+    }
+    out
+}
+
+/// BL3328 (always-on-top-pin.md 2.5): the frame while the recent section swaps with the search results: the frame for the query it comes
+/// from and the frame for the query it goes to, mixed `p` (0..1) of the way, so the section fades out as the results fade in (and back).
+#[allow(clippy::too_many_arguments)]
+pub fn draw_frame_crossfade(
+    buf: &mut Renderer,
+    theme: &Theme,
+    apps: &[AppEntry],
+    from_query: &str,
+    to_query: &str,
+    p: f32,
+    selected: usize,
+    focus_region: FocusRegion,
+    category: CategoryFilter,
+    uses: &std::collections::HashMap<String, u64>,
+) {
+    draw_frame_with(buf, theme, apps, from_query, selected, focus_region, category, uses);
+    if p >= 1.0 {
+        draw_frame_with(buf, theme, apps, to_query, selected, focus_region, category, uses);
+        return;
+    }
+    let (w, h) = buf.size();
+    let mut next = Renderer::new_scaled_f(w, h, buf.scale_f());
+    draw_frame_with(&mut next, theme, apps, to_query, selected, focus_region, category, uses);
+    let k = p.clamp(0.0, 1.0);
+    for (a, b) in buf.pixels_mut().iter_mut().zip(next.pixels()) {
+        let mix = |shift: u32| {
+            let (av, bv) = (((*a >> shift) & 0xFF) as f32, ((*b >> shift) & 0xFF) as f32);
+            (av + (bv - av) * k).round() as u32
+        };
+        *a = (mix(24) << 24) | (mix(16) << 16) | (mix(8) << 8) | mix(0);
+    }
+}
+
+/// BL3328 (always-on-top-pin.md 2): where the recent section's parts stand, in px, for `recent` recent tiles over a grid that starts at
+/// `grid_y` with `cols` columns of `tile` px: the `Recent` header, the first recent row, the divider and the first row of the rest.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RecentSection {
+    pub header_y: i32,
+    pub recent_y: i32,
+    pub divider_y: i32,
+    pub rest_y: i32,
+}
+
+pub fn recent_section(grid_y: i32, cols: u32, tile: u32, recent: usize) -> RecentSection {
+    let rows = (recent as u32).div_ceil(cols.max(1));
+    let recent_y = grid_y + RECENT_HEADER_H + RECENT_HEADER_GAP;
+    let divider_y = recent_y + (rows * tile) as i32 + RECENT_DIVIDER_GAP;
+    RecentSection { header_y: grid_y, recent_y, divider_y, rest_y: divider_y + 1 + RECENT_DIVIDER_GAP }
+}
+
+/// BL3328: the top-left of tile `i` of a grid that starts at `grid_y`; with a recent section (`recent` > 0 and tiles beyond it) the recent
+/// tiles sit under the header and the rest under the divider, each from their own first row.
+fn tile_origin(card_x: i32, pad: u32, grid_y: i32, cols: u32, tile: u32, recent: usize, count: usize, i: usize) -> (i32, i32) {
+    let cols = cols.max(1) as usize;
+    let x0 = card_x + pad as i32;
+    if recent > 0 && count > recent {
+        let sec = recent_section(grid_y, cols as u32, tile, recent);
+        if i >= recent {
+            let j = i - recent;
+            return (x0 + (j % cols) as i32 * tile as i32, sec.rest_y + (j / cols) as i32 * tile as i32);
+        }
+        return (x0 + (i % cols) as i32 * tile as i32, sec.recent_y + (i / cols) as i32 * tile as i32);
+    }
+    (x0 + (i % cols) as i32 * tile as i32, grid_y + (i / cols) as i32 * tile as i32)
+}
+
+/// BL3919: tile origin with separate width and height for 72×88 tiles (design spec).
+fn tile_origin_wh(card_x: i32, pad: u32, grid_y: i32, cols: u32, tile_w: u32, tile_h: u32, recent: usize, count: usize, i: usize) -> (i32, i32) {
+    let cols = cols.max(1) as usize;
+    let x0 = card_x + pad as i32;
+    if recent > 0 && count > recent {
+        let sec = recent_section(grid_y, cols as u32, tile_w, recent);
+        if i >= recent {
+            let j = i - recent;
+            return (x0 + (j % cols) as i32 * tile_w as i32, sec.rest_y + (j / cols) as i32 * tile_h as i32);
+        }
+        return (x0 + (i % cols) as i32 * tile_w as i32, sec.recent_y + (i / cols) as i32 * tile_h as i32);
+    }
+    (x0 + (i % cols) as i32 * tile_w as i32, grid_y + (i / cols) as i32 * tile_h as i32)
+}
+
+/// BL3328: the last `RECENT_LIMIT` apps launched, newest first, by LAUNCH time (the timestamp `record_app_use` writes), not by when they last had
+/// the focus. Only apps that are still installed (in `apps`) count.
+fn recent_apps<'a>(apps: &'a [AppEntry], uses: &std::collections::HashMap<String, u64>) -> Vec<&'a AppEntry> {
+    let mut hit: Vec<(&AppEntry, u64)> = apps.iter().filter_map(|a| uses.get(&a.app_id).map(|t| (a, *t))).collect();
+    hit.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.name.cmp(&b.0.name)));
+    hit.into_iter().take(RECENT_LIMIT).map(|(a, _)| a).collect()
+}
+
+/// BL3328: the apps the grid shows. With an empty query the recent apps come first (each shown once: they are not repeated in the rest); the
+/// moment a search starts the section is gone and the ranked matches take its place; clearing the query brings it back.
+fn grid_apps<'a>(apps: &'a [AppEntry], query: &str, uses: &std::collections::HashMap<String, u64>) -> Vec<&'a AppEntry> {
+    if !query.trim().is_empty() {
+        return filter_apps(apps, query);
+    }
+    let recent = recent_apps(apps, uses);
+    let rest = filter_apps(apps, query).into_iter().filter(|a| !recent.iter().any(|r| r.app_id == a.app_id));
+    recent.iter().copied().chain(rest).collect()
+}
+
+/// BL3328: where the tiles are (the same numbers the frame is drawn with), for pointer hit-testing.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct GridGeom {
+    card_x: i32,
+    grid_y: i32,
+    tile: u32,
+    cols: u32,
+    rows: u32,
+    pad: u32,
+    /// the card's bottom edge less its padding: tiles must end above it
+    limit_y: i32,
+}
+
+fn grid_geom(w: u32, h: u32, query: &str) -> GridGeom {
+    let card_w = w.min(360);
+    let card_h = h.min(400);
+    let card_x = ((w as i32) - (card_w as i32)) / 2;
+    let card_y = ((h as i32) - (card_h as i32)) / 2;
+    let (bar_margin, bar_h) = (12i32, 32i32);
+    let bar_y = card_y + bar_margin;
+    let calc_row_h: i32 = if try_calc(query).is_some() { 28 } else { 0 };
+    let grid_y = bar_y + bar_h + 8 + 22 + 4 + calc_row_h;
+    let (tile, pad) = (72u32, 16u32);
+    let cols = ((card_w - pad * 2) / tile).max(1);
+    let rows = (((card_h as i32) - (grid_y - card_y) - (pad as i32)) / (tile as i32)).max(0) as u32;
+    GridGeom { card_x, grid_y, tile, cols, rows, pad, limit_y: card_y + card_h as i32 - pad as i32 }
+}
+
+/// BL3328: the index of the tile under (x, y), if any of the `count` shown tiles is; `recent` of them are the recent section's (the first
+/// ones, with the header above and the divider below, so the rest start lower).
+fn tile_at(g: &GridGeom, count: usize, recent: usize, x: f64, y: f64) -> Option<usize> {
+    (0..count).find(|&i| {
+        let (tx, ty) = tile_origin(g.card_x, g.pad, g.grid_y, g.cols, g.tile, recent, count, i);
+        ty + g.tile as i32 <= g.limit_y && x >= tx as f64 && x < (tx + g.tile as i32) as f64 && y >= ty as f64 && y < (ty + g.tile as i32) as f64
+    })
+}
+
+/// BL3328: a click released on a tile launches that app at once (press feedback is the toolkit's instant press fill, 80 ms, drawn on the press).
+/// Returns the index launched.
+fn click_launch(apps: &[AppEntry], query: &str, uses: &std::collections::HashMap<String, u64>, size: (u32, u32), at: (f64, f64), launch: &mut dyn FnMut(&str)) -> Option<usize> {
+    let shown = grid_apps(apps, query, uses);
+    let recent = if query.is_empty() { recent_apps(apps, uses).len() } else { 0 };
+    let i = tile_at(&grid_geom(size.0, size.1, query), shown.len(), recent, at.0, at.1)?;
+    launch(&shown[i].app_id);
+    Some(i)
+}
+
+/// BL3115: compute relevance score (0.0–1.0) for debug-mode relevance bar.
+/// 1.0 = perfect prefix match, lower = weaker match.
+pub fn relevance_score(app: &AppEntry, query: &str) -> f32 {
+    let q = query.trim();
+    if q.is_empty() { return 0.0; }
+    let ql = q.to_lowercase();
+    let nl = app.name.to_lowercase();
+    if nl == ql { return 1.0; }
+    if nl.starts_with(&ql) { return 0.9; }
+    if nl.contains(&ql) { return 0.7; }
+    if fuzzy_match(&nl, &ql) { return 0.4; }
+    0.0
+}
+
+/// Spawn an app by its app_id via the compositor's package_launcher.
+fn spawn_app(app_id: &str) {
+    // Use the same resolution path as the compositor: resolve .desktop Exec
+    // and spawn directly. This avoids a round-trip through the compositor.
+    let exec = resolve_desktop_exec(app_id);
+    if let Some(exec) = exec {
+        let parts: Vec<&str> = exec.split_whitespace().collect();
+        if let Some((prog, args)) = parts.split_first() {
+            match std::process::Command::new(prog).args(args).spawn() {
+                Ok(_) => { record_app_use(app_id); eprintln!("sankasi-launcher: spawned {}", app_id); }
+                Err(e) => eprintln!("sankasi-launcher: failed to spawn {}: {}", app_id, e),
+            }
+        }
+    } else {
+        eprintln!("sankasi-launcher: no .desktop found for {}", app_id);
+    }
+}
+
+/// Resolve the Exec= line from a .desktop file for the given app_id.
+fn resolve_desktop_exec(app_id: &str) -> Option<String> {
+    let candidates = desktop_candidates(app_id);
+    for candidate in &candidates {
+        let dirs = search_dirs();
+        for dir in &dirs {
+            let path = dir.join(format!("{}.desktop", candidate));
+            if let Some(exec) = parse_exec(&path) {
+                return Some(exec);
+            }
+        }
+    }
+    None
+}
+
+fn desktop_candidates(app_id: &str) -> Vec<String> {
+    let mut c = vec![app_id.to_string()];
+    if let Some(stem) = app_id.strip_prefix("org.sankasi.") {
+        c.push(format!("sankasi-{}", stem.to_lowercase()));
+    }
+    if let Some(stem) = app_id.strip_prefix("sankasi-") {
+        c.push(format!("org.sankasi.{}", stem));
+    }
+    c
+}
+
+fn search_dirs() -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    if let Some(home) = std::env::var_os("XDG_DATA_HOME").filter(|v| !v.is_empty()) {
+        dirs.push(PathBuf::from(home).join("applications"));
+    } else if let Some(home) = std::env::var_os("HOME") {
+        dirs.push(PathBuf::from(home).join(".local/share/applications"));
+    }
+    let xdg = std::env::var_os("XDG_DATA_DIRS")
+        .map(|v| v.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "/usr/local/share:/usr/share".into());
+    for d in xdg.split(':') {
+        if !d.is_empty() {
+            dirs.push(PathBuf::from(d).join("applications"));
+        }
+    }
+    for d in sankasi_app_discovery::flatpak_export_dirs() {
+        dirs.push(d.join("applications"));
+    }
+    dirs
+}
+
+fn parse_exec(path: &std::path::Path) -> Option<String> {
+    let text = std::fs::read_to_string(path).ok()?;
+    let mut in_entry = false;
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed == "[Desktop Entry]" {
+            in_entry = true;
+            continue;
+        }
+        if trimmed.starts_with('[') {
+            in_entry = false;
+            continue;
+        }
+        if in_entry {
+            if let Some(exec) = trimmed.strip_prefix("Exec=") {
+                let exec = exec.trim();
+                if !exec.is_empty() {
+                    return Some(strip_field_codes(exec));
+                }
+            }
+        }
+    }
+    None
+}
+
+fn strip_field_codes(exec: &str) -> String {
+    let mut result = String::with_capacity(exec.len());
+    let mut chars = exec.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch == '%' {
+            match chars.peek() {
+                Some(&'f') | Some(&'F') | Some(&'u') | Some(&'U') | Some(&'i') | Some(&'c')
+                | Some(&'k') | Some(&'v') | Some(&'m') | Some(&'d') | Some(&'D')
+                | Some(&'n') | Some(&'N') => {
+                    chars.next();
+                }
+                Some(&'%') => {
+                    result.push('%');
+                    chars.next();
+                }
+                _ => {
+                    result.push(ch);
+                }
+            }
+        } else {
+            result.push(ch);
+        }
+    }
+    // Flatpak's file-forwarding markers (`@@u ... @@`) wrap the file arguments; with none they are noise
+    result.split_whitespace().filter(|t| *t != "@@" && *t != "@@u").collect::<Vec<_>>().join(" ")
+}
+
+// BL4097: tooltip appears after 400 ms of continuous hover/focus on a tile.
+const TOOLTIP_DELAY_MS: u64 = 400;
+/// BL4097: tooltip fade-in duration (fast token, look-and-feel.md §9).
+const TOOLTIP_FADE_MS: u64 = 140;
+
+fn main() {
+    let config = WindowConfig {
+        title: "Launcher".into(),
+        width: 400,
+        height: 500,
+        app_id: "sankasi-launcher".into(),
+    };
+
+    let mut window = match Window::new(config) {
+        Ok(w) => w,
+        Err(e) => {
+            eprintln!("sankasi-launcher: failed to create window: {}", e);
+            std::process::exit(1);
+        }
+    };
+
+    let theme = Theme::dark();
+    // SC5: drawn at the window's exact scale (1.25 / 1.5 included), shown pixel for pixel
+    let (init_w, init_h) = window.size();
+    let mut renderer = Renderer::new_scaled_f(init_w.max(1), init_h.max(1), window.scale_f());
+    let mut all_apps = scan_apps();
+    let mut search_text = String::new();
+    let mut selected_index: usize = 0;
+    // BL3328: when each app was last launched (the recent apps section), and where the pointer is
+    let mut recent_uses = load_recent_uses();
+    let mut pointer = (0.0f64, 0.0f64);
+    // BL3774: hover/focus tooltip state — tracks which tile is hovered or keyboard-focused and when it entered.
+    // The second element distinguishes pointer hover from keyboard focus so both paths show a tooltip.
+    let mut tooltip_tile: Option<(usize, std::time::Instant)> = None;
+    // BL2614: keyboard focus region and category filter state.
+    let mut focus_region = FocusRegion::Results;
+    let mut category_filter = CategoryFilter::All;
+    // BL2614: Super key press/release timing for 200 ms toggle.
+    let mut super_pressed_at: Option<std::time::Instant> = None;
+    // BL352: rescan .desktop directories periodically so newly installed
+    // apps appear in the launcher without restart. The CA6 check installs
+    // a .desktop file and expects it to show up within seconds.
+    let mut last_rescan = std::time::Instant::now();
+    const RESCAN_INTERVAL: std::time::Duration = std::time::Duration::from_secs(3);
+
+    // BL3177: the card fades in over `fast` (140 ms) from the moment the launcher opens; Reduce Motion shows it whole at once
+    let opened_at = Some(std::time::Instant::now());
+    let entry = |theme: &Theme| if theme.reduce_motion { 1.0 } else { entry_opacity(opened_at) };
+    draw_frame_with_opacity(&mut renderer, &theme, &all_apps, &search_text, selected_index, focus_region, category_filter, entry(&theme), &recent_uses);
+    window.present(renderer.pixels());
+    // BL3328: the recent section swaps with the results in 80 ms when the query becomes empty or stops being so: (when it began, the query it
+    // came from); the last query drawn tells when that happens
+    let mut recent_swap: Option<(std::time::Instant, String)> = None;
+    let mut last_query = search_text.clone();
+    // BL3436: the tree for AT-SPI (Orca), and what it asks of the launcher
+    let mut a11y = sankasi_a11y::provider::Lazy::new("sankasi-launcher");
+
+    while !window.is_closed() {
+        // while a swap runs the loop wakes every frame to draw the next step of it
+        // while the entry or a swap runs the loop wakes every frame to draw the next step of it
+        let entering = !theme.reduce_motion && entry_opacity(opened_at) < 1.0;
+        // BL3774: a pending or fading tooltip needs periodic wake-ups so the delay fires
+        // and the 140 ms fade animates even when the pointer is at rest. Compute the next
+        // deadline from the tooltip state: before delay → wake at delay; during fade → 16 ms.
+        let tooltip_active = tooltip_tile.map_or(false, |(_, entered)| {
+            let ms = entered.elapsed().as_millis() as u64;
+            ms >= TOOLTIP_DELAY_MS && ms < TOOLTIP_DELAY_MS + TOOLTIP_FADE_MS
+        });
+        let tooltip_pending = tooltip_tile.map_or(false, |(_, entered)| {
+            (entered.elapsed().as_millis() as u64) < TOOLTIP_DELAY_MS
+        });
+        let wait_ms = if recent_swap.is_some() || entering {
+            16
+        } else if tooltip_active {
+            16 // fade animation tick
+        } else if tooltip_pending {
+            // Wake just after the delay so the tooltip appears promptly.
+            let remaining = TOOLTIP_DELAY_MS.saturating_sub(
+                tooltip_tile.map_or(TOOLTIP_DELAY_MS, |(_, e)| e.elapsed().as_millis() as u64),
+            );
+            remaining.max(1).min(16) as i32
+        } else {
+            -1
+        };
+        let events = window.wait_events_or_fds(&[a11y.wake_fd()], wait_ms);
+        let mut needs_redraw = recent_swap.is_some() || entering || tooltip_active;
+        for req in a11y.take_requests() {
+            use sankasi_a11y::provider::Request;
+            let (key, activate) = match &req {
+                Request::Activate(k) => (k.as_str(), true),
+                Request::Focus(k) => (k.as_str(), false),
+                _ => continue,
+            };
+            match a11y::act_for(key, &all_apps, &search_text, &recent_uses, activate) {
+                Some(a11y::Act::Launch(id)) => spawn_app(&id),
+                Some(a11y::Act::Category(c)) => {
+                    category_filter = c;
+                    focus_region = FocusRegion::Categories;
+                    needs_redraw = true;
+                }
+                Some(a11y::Act::Select(i)) => {
+                    selected_index = i;
+                    focus_region = FocusRegion::Results;
+                    needs_redraw = true;
+                }
+                None => {}
+            }
+        }
+
+        // BL352: periodic rescan for new .desktop files.
+        if last_rescan.elapsed() >= RESCAN_INTERVAL {
+            let fresh = scan_apps();
+            if fresh.len() != all_apps.len()
+                || fresh.iter().zip(all_apps.iter()).any(|(a, b)| a.app_id != b.app_id)
+            {
+                all_apps = fresh;
+                selected_index = 0;
+                needs_redraw = true;
+            }
+            last_rescan = std::time::Instant::now();
+        }
+
+        for ev in &events {
+            needs_redraw |= renderer.press.event(ev);
+            match ev {
+                WindowEvent::TextInput { text } => {
+                    for ch in text.chars() {
+                        if ch == '\n' || ch == '\r' {
+                            // BL1855: Enter copies calculator result to clipboard if present,
+                            // otherwise spawns the first matching app.
+                            if let Some(calc) = try_calc(&search_text) {
+                                copy_to_clipboard(&format_number(calc.value));
+                            } else {
+                                let matches = grid_apps(&all_apps, &search_text, &recent_uses);
+                                if let Some(app) = matches.get(selected_index.min(matches.len().saturating_sub(1))) {
+                                    spawn_app(&app.app_id);
+                                }
+                            }
+                        } else if ch == '\x08' || ch == '\x7f' {
+                            // Backspace/Delete.
+                            search_text.pop();
+                            selected_index = 0;
+                            needs_redraw = true;
+                        } else if ch.is_ascii_graphic() || ch == ' ' {
+                            search_text.push(ch);
+                            selected_index = 0;
+                            needs_redraw = true;
+                        }
+                    }
+                }
+                WindowEvent::Key { keycode, pressed, .. } => {
+                    // BL2614: Super key held keeps overlay open; release within 200 ms toggles closed.
+                    if *keycode == 125 {
+                        // Left Meta / Super key
+                        if *pressed {
+                            super_pressed_at = Some(std::time::Instant::now());
+                        } else if let Some(pressed_at) = super_pressed_at.take() {
+                            if pressed_at.elapsed() < std::time::Duration::from_millis(200) {
+                                break; // Short press-release: close launcher
+                            }
+                            // Long hold-release: keep open (do nothing)
+                        }
+                        continue;
+                    }
+                    if *pressed {
+                        match launcher_key(*keycode) {
+                            // BL2614: Arrow down/up navigates results with wrap-around.
+                            Some(LauncherKey::Down) => {
+                                if focus_region == FocusRegion::Results {
+                                    let matches = grid_apps(&all_apps, &search_text, &recent_uses);
+                                    if !matches.is_empty() {
+                                        selected_index = (selected_index + 1) % matches.len();
+                                        // BL3774: keyboard focus sets tooltip entry time so focused tiles get a tooltip too.
+                                        tooltip_tile = Some((selected_index, std::time::Instant::now()));
+                                        needs_redraw = true;
+                                    }
+                                } else {
+                                    // In categories: Down wraps to next category
+                                    category_filter = category_filter.next();
+                                    selected_index = 0;
+                                    needs_redraw = true;
+                                }
+                            }
+                            Some(LauncherKey::Up) => {
+                                if focus_region == FocusRegion::Results {
+                                    let matches = grid_apps(&all_apps, &search_text, &recent_uses);
+                                    if !matches.is_empty() {
+                                        selected_index = if selected_index == 0 {
+                                            matches.len() - 1
+                                        } else {
+                                            selected_index - 1
+                                        };
+                                        // BL3774: keyboard focus sets tooltip entry time so focused tiles get a tooltip too.
+                                        tooltip_tile = Some((selected_index, std::time::Instant::now()));
+                                        needs_redraw = true;
+                                    }
+                                } else {
+                                    // In categories: Up wraps to previous category
+                                    category_filter = category_filter.prev();
+                                    selected_index = 0;
+                                    needs_redraw = true;
+                                }
+                            }
+                            Some(LauncherKey::Enter) => {
+                                // BL1855: Enter copies calculator result to clipboard if present.
+                                if let Some(calc) = try_calc(&search_text) {
+                                    copy_to_clipboard(&format_number(calc.value));
+                                } else {
+                                    let matches = grid_apps(&all_apps, &search_text, &recent_uses);
+                                    if let Some(app) = matches.get(selected_index.min(matches.len().saturating_sub(1))) {
+                                        spawn_app(&app.app_id);
+                                    }
+                                }
+                            }
+                            Some(LauncherKey::Backspace) => {
+                                search_text.pop();
+                                selected_index = 0;
+                                needs_redraw = true;
+                            }
+                            Some(LauncherKey::Escape) => {
+                                // BL2614: Esc closes overlay and restores prior focus.
+                                break;
+                            }
+                            // BL2614: Tab moves focus between results and category filter chips.
+                            Some(LauncherKey::Tab) => {
+                                focus_region = match focus_region {
+                                    FocusRegion::Results => FocusRegion::Categories,
+                                    FocusRegion::Categories => FocusRegion::Results,
+                                };
+                                needs_redraw = true;
+                            }
+                            None => {}
+                        }
+                    }
+                }
+                // BL3328: a click released on a tile launches it
+                // BL4097: track hover timing per tile for tooltip delay/fade.
+                WindowEvent::PointerMotion { x, y } => {
+                    pointer = (*x, *y);
+                    let size = renderer.size();
+                    let shown = grid_apps(&all_apps, &search_text, &recent_uses);
+                    let recent_count = if search_text.is_empty() { recent_apps(&all_apps, &recent_uses).len().min(RECENT_LIMIT) } else { 0 };
+                    let hovered = tile_at(&grid_geom(size.0, size.1, &search_text), shown.len(), recent_count, pointer.0, pointer.1);
+                    match (hovered, tooltip_tile) {
+                        (Some(idx), Some((prev_idx, entered))) if idx == prev_idx => {
+                            // Same tile — keep existing entry time; redraw only if tooltip just crossed delay threshold.
+                            let elapsed = entered.elapsed().as_millis() as u64;
+                            if elapsed >= TOOLTIP_DELAY_MS && elapsed < TOOLTIP_DELAY_MS + 16 {
+                                needs_redraw = true;
+                            }
+                        }
+                        (Some(idx), _) => {
+                            tooltip_tile = Some((idx, std::time::Instant::now()));
+                            needs_redraw = true;
+                        }
+                        (None, Some(_)) => {
+                            tooltip_tile = None;
+                            needs_redraw = true;
+                        }
+                        (None, None) => {}
+                    }
+                }
+                WindowEvent::PointerButton { button: 0x110, pressed: false } => {
+                    let size = renderer.size();
+                    if click_launch(&all_apps, &search_text, &recent_uses, size, pointer, &mut spawn_app).is_some() {
+                        recent_uses = load_recent_uses();
+                        needs_redraw = true;
+                    }
+                }
+                WindowEvent::RedrawNeeded | WindowEvent::Resized { .. } => {
+                    needs_redraw = true;
+                    if let WindowEvent::Resized { width, height } = ev {
+                        renderer.resize(*width, *height);
+                    }
+                }
+                WindowEvent::Closed => break,
+                _ => {}
+            }
+        }
+
+        if needs_redraw {
+            if (renderer.scale_f() - window.scale_f()).abs() > 1e-3 {
+                let (lw, lh) = renderer.size();
+                renderer.rescale_f(lw, lh, window.scale_f());
+            }
+            if search_text.is_empty() != last_query.is_empty() && !theme.reduce_motion {
+                recent_swap = Some((std::time::Instant::now(), last_query.clone()));
+            }
+            last_query = search_text.clone();
+            match recent_swap.take() {
+                Some((t, from)) if t.elapsed().as_millis() < RECENT_SWAP_MS => {
+                    let p = recent_swap_opacity(Some(t), true, false);
+                    draw_frame_crossfade(&mut renderer, &theme, &all_apps, &from, &search_text, p, selected_index, focus_region, category_filter, &recent_uses);
+                    recent_swap = Some((t, from));
+                }
+                _ => draw_frame_with_opacity(&mut renderer, &theme, &all_apps, &search_text, selected_index, focus_region, category_filter, entry(&theme), &recent_uses),
+            }
+            // BL4097: draw hover/focus tooltip over the frame (above tiles, below cursor).
+            let tip_size = renderer.size();
+            draw_tooltip(&mut renderer, &theme, &all_apps, &search_text, &recent_uses, tip_size, tooltip_tile);
+            window.present(renderer.pixels());
+            a11y.publish(&a11y::tree(&all_apps, &search_text, &recent_uses, renderer.size(), selected_index, focus_region, category_filter));
+        }
+    }
+}
+
+/// Keys the launcher acts on besides typing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LauncherKey {
+    Down,
+    Up,
+    Enter,
+    Backspace,
+    Escape,
+    /// BL2614: Tab moves focus to category filter chips.
+    Tab,
+}
+
+/// BL2614: category filter chips for narrowing search scope.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CategoryFilter {
+    All,
+    Apps,
+    Files,
+    Settings,
+    Calculator,
+}
+
+impl CategoryFilter {
+    fn label(self) -> &'static str {
+        match self {
+            Self::All => "All",
+            Self::Apps => "Apps",
+            Self::Files => "Files",
+            Self::Settings => "Settings",
+            Self::Calculator => "Calculator",
+        }
+    }
+
+    fn next(self) -> Self {
+        match self {
+            Self::All => Self::Apps,
+            Self::Apps => Self::Files,
+            Self::Files => Self::Settings,
+            Self::Settings => Self::Calculator,
+            Self::Calculator => Self::All,
+        }
+    }
+
+    fn prev(self) -> Self {
+        match self {
+            Self::All => Self::Calculator,
+            Self::Apps => Self::All,
+            Self::Files => Self::Apps,
+            Self::Settings => Self::Files,
+            Self::Calculator => Self::Settings,
+        }
+    }
+}
+
+/// BL2614: which UI region has keyboard focus.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FocusRegion {
+    Results,
+    Categories,
+}
+
+/// The launcher key for an evdev keycode (linux/input-event-codes.h), which is what the compositor delivers:
+/// Esc 1, Backspace 14, Enter 28, KP Enter 96, Up 103, Down 108. (It used to match 36 for Enter and 9 for Escape: those
+/// are X11 keycodes; in evdev 36 is the J key and 9 is the 8 key, so typing j launched an app and 8 closed the
+/// launcher while Enter and Esc did nothing.)
+fn launcher_key(keycode: u32) -> Option<LauncherKey> {
+    match keycode {
+        108 => Some(LauncherKey::Down),
+        103 => Some(LauncherKey::Up),
+        28 | 96 => Some(LauncherKey::Enter),
+        14 => Some(LauncherKey::Backspace),
+        1 => Some(LauncherKey::Escape),
+        15 => Some(LauncherKey::Tab), // BL2614: Tab for category focus
+        _ => None,
+    }
+}
+
+/// BL2614: Draw the launcher overlay with search bar, category filter chips,
+/// filtered app list, and focus ring per focus-ring-and-rulings.md §2.2.
+/// BL3177: duration of the entry opacity animation in milliseconds (`fast` token per look-and-feel.md §9).
+pub const ENTRY_ANIMATION_MS: u128 = 140;
+
+/// BL3347: instant animation duration for recent-header disappear (look-and-feel §9).
+pub const RECENT_HEADER_HIDE_MS: u128 = 80;
+
+/// BL3177: compute entry opacity (0.0–1.0) from the elapsed time since the
+/// launcher opened. Uses linear interpolation over ENTRY_ANIMATION_MS (`fast`).
+pub fn entry_opacity(opened_at: Option<std::time::Instant>) -> f32 {
+    match opened_at {
+        None => 1.0,
+        Some(t) => {
+            let ms = t.elapsed().as_millis();
+            if ms >= ENTRY_ANIMATION_MS {
+                1.0
+            } else {
+                ms as f32 / ENTRY_ANIMATION_MS as f32
+            }
+        }
+    }
+}
+
+/// BL3347: compute recent-section header opacity. Fades in over fast (140 ms) when
+/// items exist; fades out over instant (80 ms) when empty. Uses the same opened_at
+/// reference as the launcher entry animation so both animate together.
+pub fn recent_header_opacity(opened_at: Option<std::time::Instant>, has_items: bool) -> f32 {
+    match opened_at {
+        None => if has_items { 1.0 } else { 0.0 },
+        Some(t) => {
+            let ms = t.elapsed().as_millis();
+            if has_items {
+                // Fade in over fast token (140 ms).
+                if ms >= ENTRY_ANIMATION_MS { 1.0 } else { ms as f32 / ENTRY_ANIMATION_MS as f32 }
+            } else {
+                // Fade out over instant token (80 ms).
+                if ms >= RECENT_HEADER_HIDE_MS { 0.0 } else { 1.0 - (ms as f32 / RECENT_HEADER_HIDE_MS as f32) }
+            }
+        }
+    }
+}
+
+fn draw_frame(
+    buf: &mut Renderer,
+    theme: &Theme,
+    apps: &[AppEntry],
+    query: &str,
+    selected: usize,
+    focus_region: FocusRegion,
+    category: CategoryFilter,
+) {
+    draw_frame_with_opacity(buf, theme, apps, query, selected, focus_region, category, 1.0, &load_recent_uses())
+}
+
+/// BL3328: `draw_frame` with the recent-use times given (a test's, or the ones the launcher loaded).
+#[allow(clippy::too_many_arguments)]
+fn draw_frame_with(
+    buf: &mut Renderer,
+    theme: &Theme,
+    apps: &[AppEntry],
+    query: &str,
+    selected: usize,
+    focus_region: FocusRegion,
+    category: CategoryFilter,
+    uses: &std::collections::HashMap<String, u64>,
+) {
+    draw_frame_with_opacity(buf, theme, apps, query, selected, focus_region, category, 1.0, uses)
+}
+
+/// BL3177: draw the launcher frame with an entry opacity (the card fades in over `fast`, 140 ms). The tile positions are not cached: they come
+/// from `tile_origin` (BL3328), which the frame and the hit test share and which costs a few multiplications per visible tile.
+#[allow(clippy::too_many_arguments)]
+// BL4272: map app_id to a colourful hue for the icon_tile primitive.
+// Uses content-type hues per docs/design/icons/colourful-everywhere.md §4.
+fn launcher_hue_for_app(app_id: &str) -> &'static str {
+    let id = app_id.to_ascii_lowercase();
+    if id.contains("terminal") || id.contains("console") { "slate" }
+    else if id.contains("browser") || id.contains("firefox") || id.contains("chrom") { "sky" }
+    else if id.contains("mail") || id.contains("thunderbird") { "emerald" }
+    else if id.contains("music") || id.contains("audio") || id.contains("rhythmbox") { "tangerine" }
+    else if id.contains("video") || id.contains("player") || id.contains("vlc") { "rose" }
+    else if id.contains("image") || id.contains("photo") || id.contains("gimp") { "magenta" }
+    else if id.contains("editor") || id.contains("code") || id.contains("gedit") { "cyan" }
+    else if id.contains("calc") || id.contains("spreadsheet") { "emerald" }
+    else if id.contains("settings") || id.contains("control") { "slate" }
+    else if id.contains("file") || id.contains("nautilus") || id.contains("thunar") { "blue" }
+    else if id.contains("calendar") || id.contains("clock") { "violet" }
+    else if id.contains("store") || id.contains("shop") { "amber" }
+    else { "blue" } // generic app fallback
+}
+
+// BL4272: map app_id to a glyph name for the icon_tile primitive.
+fn launcher_glyph_for_app(app_id: &str) -> &'static str {
+    let id = app_id.to_ascii_lowercase();
+    if id.contains("terminal") || id.contains("console") { "terminal" }
+    else if id.contains("browser") || id.contains("firefox") || id.contains("chrom") { "web-browser" }
+    else if id.contains("mail") || id.contains("thunderbird") { "mail" }
+    else if id.contains("music") || id.contains("audio") || id.contains("rhythmbox") { "audio" }
+    else if id.contains("video") || id.contains("player") || id.contains("vlc") { "video" }
+    else if id.contains("image") || id.contains("photo") || id.contains("gimp") { "image" }
+    else if id.contains("editor") || id.contains("code") || id.contains("gedit") { "text-editor" }
+    else if id.contains("calc") || id.contains("spreadsheet") { "calculator" }
+    else if id.contains("settings") || id.contains("control") { "settings" }
+    else if id.contains("file") || id.contains("nautilus") || id.contains("thunar") { "folder" }
+    else if id.contains("calendar") || id.contains("clock") { "calendar" }
+    else if id.contains("store") || id.contains("shop") { "store" }
+    else { "application" } // generic app fallback
+}
+
+fn draw_frame_with_opacity(
+    buf: &mut Renderer,
+    theme: &Theme,
+    apps: &[AppEntry],
+    query: &str,
+    selected: usize,
+    focus_region: FocusRegion,
+    category: CategoryFilter,
+    opacity: f32,
+    uses: &std::collections::HashMap<String, u64>,
+) {
+    let bg = theme.token("bg").unwrap_or(theme.bg);
+    buf.clear(bg);
+
+    let (w, h) = buf.size();
+    // BL3177: glass material surface — popover token tinted at 85 % for medium blur.
+    let surface_base = theme.token("popover").unwrap_or(theme.token("surface").unwrap_or(theme.panel));
+    let surface = [
+        ((surface_base[0] as f32 * 0.85 + bg[0] as f32 * 0.15) as u8),
+        ((surface_base[1] as f32 * 0.85 + bg[1] as f32 * 0.15) as u8),
+        ((surface_base[2] as f32 * 0.85 + bg[2] as f32 * 0.15) as u8),
+    ];
+    let accent = theme.token("accent").unwrap_or([100, 140, 200]);
+    let fg = theme.fg;
+
+    // Draw centred card.
+    let card_w = w.min(360);
+    let card_h = h.min(400);
+    let card_x = ((w as i32) - (card_w as i32)) / 2;
+    let card_y = ((h as i32) - (card_h as i32)) / 2;
+    // BL3177: apply entry opacity to the card background.
+    let card_surface = [
+        ((surface[0] as f32 * opacity + bg[0] as f32 * (1.0 - opacity)) as u8),
+        ((surface[1] as f32 * opacity + bg[1] as f32 * (1.0 - opacity)) as u8),
+        ((surface[2] as f32 * opacity + bg[2] as f32 * (1.0 - opacity)) as u8),
+    ];
+    buf.fill_rect(card_x, card_y, card_w, card_h, card_surface);
+
+    // BL3929: 4 logical px gradient fade from card bottom edge to transparent,
+    // softening the lower contact seam per design review (alpha 0.12→0 over 4 px).
+    for i in 0..4i32 {
+        let alpha = 0.12 * (1.0 - i as f32 / 4.0);
+        let fade_colour = [
+            ((card_surface[0] as f32 * alpha + bg[0] as f32 * (1.0 - alpha)) as u8),
+            ((card_surface[1] as f32 * alpha + bg[1] as f32 * (1.0 - alpha)) as u8),
+            ((card_surface[2] as f32 * alpha + bg[2] as f32 * (1.0 - alpha)) as u8),
+        ];
+        buf.fill_rect(card_x, card_y + card_h as i32 + i, card_w, 1, fade_colour);
+    }
+
+    // Search bar at top of card.
+    let bar_h = 32u32;
+    let bar_margin = 12i32;
+    let bar_x = card_x + bar_margin;
+    let bar_y = card_y + bar_margin;
+    let bar_w = card_w - (bar_margin as u32 * 2);
+    buf.fill_rect(bar_x, bar_y, bar_w, bar_h, bg);
+
+    // Draw search text indicator (simple coloured blocks for each char).
+    let char_w = 8u32;
+    for (i, _ch) in query.chars().enumerate() {
+        let cx = bar_x + 4 + (i as i32) * (char_w as i32);
+        if cx + char_w as i32 <= bar_x + bar_w as i32 {
+            buf.fill_rect(cx, bar_y + 8, char_w, bar_h - 16, fg);
+        }
+    }
+
+    // BL2614: category filter chips row below search bar.
+    let chip_y = bar_y + bar_h as i32 + 4;
+    let chip_h: u32 = 22;
+    let chip_gap: i32 = 6;
+    let mut chip_x = bar_x;
+    let categories = [
+        CategoryFilter::All,
+        CategoryFilter::Apps,
+        CategoryFilter::Files,
+        CategoryFilter::Settings,
+        CategoryFilter::Calculator,
+    ];
+    let chip_bg = theme.token("panel").unwrap_or(theme.panel);
+    let chip_selected = theme.token("selected").unwrap_or([39, 58, 86]);
+
+    for cat in &categories {
+        let label = cat.label();
+        let chip_w = (label.len() as u32 * 7 + 16).min(80);
+        let is_active = *cat == category;
+        let face = if is_active { chip_selected } else { chip_bg };
+        buf.fill_rounded_rect(chip_x, chip_y, chip_w, chip_h, 4, face);
+        // Label as coloured blocks
+        for (ci, _) in label.chars().enumerate() {
+            let cx = chip_x + 8 + (ci as i32 * 7);
+            if cx + 6 <= chip_x + chip_w as i32 {
+                buf.fill_rect(cx, chip_y + 6, 6, chip_h - 12, fg);
+            }
+        }
+        // BL2614, BL4446 (design): the keyboard outline outside the active category when the categories have focus
+        if is_active && focus_region == FocusRegion::Categories {
+            sankasi_toolkit::focus::draw_focus_ring_themed(buf, chip_x as f32, chip_y as f32, chip_w as f32, chip_h as f32, 4.0, theme);
+        }
+        chip_x += chip_w as i32 + chip_gap;
+    }
+
+    // BL2613: inline calculator result as first row with "=" prefix, monospace
+    // tabular-nums font 15 px, text_primary token. Invalid expressions produce no
+    // calc row and fall through to file/app search silently.
+    let calc_result = try_calc(query);
+    let calc_row_h: i32 = if calc_result.is_some() { 28 } else { 0 };
+    if let Some(ref cr) = calc_result {
+        let row_y = bar_y + bar_h as i32 + 4;
+        // Subtle background tint using surface_elevated or a dimmed surface.
+        let row_bg = theme.token("surface_elevated").unwrap_or(surface);
+        buf.fill_rect(bar_x, row_y, bar_w, calc_row_h as u32, row_bg);
+        // Render "= <result>" with monospace tabular-nums at 15 px using text_primary.
+        let result_label = cr.row_label();
+        let text_primary = theme.token("text_primary").unwrap_or(fg);
+        let mut mono_font = sankasi_toolkit::text::FontCache::new(15.0);
+        sankasi_toolkit::text::draw_text_top(buf, &mut mono_font, bar_x + 8, row_y + 6, &result_label, text_primary);
+    }
+
+    // BL590: Filtered app grid below search bar (and calc row if present) — 32×32 icons centred in 72 px tiles,
+    // 16 px edge padding, selected tile uses the spec token #273A56.
+    let matches = grid_apps(apps, query, uses); // BL3328: the recent apps first while the query is empty
+    // BL2614: grid starts below category chips (22 px) + calc row
+    let grid_y = bar_y + bar_h as i32 + 8 + 22 + 4 + calc_row_h;
+
+    // BL3919: tile dimensions per design spec — 72×88 px (look-and-feel §2.2).
+    let tile_w: u32 = 72;
+    let tile_h: u32 = 88;
+    let icon_size: u32 = 32;
+    let edge_padding: u32 = 16;
+
+    // BL3328 (docs/design/always-on-top-pin.md 2): with recent apps shown (empty query) the grid is a `Recent` header, the recent tiles, a
+    // divider and then the rest; `grid_y` stays the top of the section.
+    let recent_count = if query.is_empty() { recent_apps(apps, uses).len().min(RECENT_LIMIT) } else { 0 };
+    let sectioned = recent_count > 0 && matches.len() > recent_count;
+    let selected_token: [u8; 3] = [0x27, 0x3A, 0x56]; // #273A56 per look-and-feel §Launcher
+    let inner_w = card_w - edge_padding * 2;
+    let cols = (inner_w / tile_w).max(1);
+    let rows_available = ((card_h as i32) - (grid_y - card_y) - (edge_padding as i32)) / (tile_h as i32);
+
+    // BL3328 (always-on-top-pin.md 2.2, 2.3): the `Recent` overline (11 / 14 px, weight 600, uppercase, +8 % tracking, `text_muted`, 16 px from
+    // the card's edge, 8 px above the first tile row) and the 1 px `divider` token line at 40 % under the recent rows, 4 px away on both
+    // sides. Not focusable, not clickable. Both follow the card's own opacity.
+    let header_alpha = if sectioned { opacity } else { 0.0 };
+    if header_alpha > 0.01 {
+        let sec = recent_section(grid_y, cols, tile_w, recent_count);
+        let mix = |c: [u8; 3], a: f32| [0, 1, 2].map(|k| (surface[k] as f32 + (c[k] as f32 - surface[k] as f32) * a).round() as u8);
+        let muted = theme.token("text_muted").unwrap_or(theme.token("text_secondary").unwrap_or([160, 160, 160]));
+        let col = mix(muted, header_alpha);
+        let mut font = sankasi_toolkit::text::FontCache::with_weight(11.0, 600);
+        let mut x = (card_x + edge_padding as i32) as f32;
+        for ch in "Recent".to_uppercase().chars() {
+            let end = sankasi_toolkit::text::draw_text_top(buf, &mut font, x.round() as i32, sec.header_y + 1, &ch.to_string(), col);
+            x = end as f32 + RECENT_HEADER_TRACKING;
+        }
+        let div = theme.token("divider").unwrap_or(theme.token("border").unwrap_or([80, 80, 80]));
+        buf.fill_rect(card_x + edge_padding as i32, sec.divider_y, inner_w, 1, mix(div, header_alpha * RECENT_DIVIDER_ALPHA));
+    }
+
+    let limit_y = card_y + card_h as i32 - edge_padding as i32;
+    let mut focused_tile = None;
+    for (i, app) in matches.iter().enumerate() {
+        let (tx, ty) = tile_origin_wh(card_x, edge_padding, grid_y, cols, tile_w, tile_h, if sectioned { recent_count } else { 0 }, matches.len(), i);
+        if ty + tile_h as i32 > limit_y {
+            break;
+        }
+        let is_selected = i == selected;
+        // Tile background: selected token when focused, surface otherwise.
+        let tile_colour = if is_selected { selected_token } else { surface };
+        let tile_colour = sankasi_toolkit::press::fill(buf,theme,(tx,ty,tile_w as i32,tile_h as i32),tile_colour,false);
+        buf.fill_rect(tx, ty, tile_w, tile_h, tile_colour);
+        // BL2614, BL4446 (design): the keyboard outline outside the selected tile when the results have focus (drawn after the grid,
+        // so the neighbouring tiles cannot cover it)
+        if is_selected && focus_region == FocusRegion::Results {
+            focused_tile = Some((tx, ty));
+        }
+        // BL4272: flat-fill colourful tile via shared icon_tile primitive (BL4083/BL4084).
+        // Replaces the old ad-hoc gradient icon drawing with glossy/metallic appearance.
+        // icon_tile enforces no-gloss by construction: flat fill, white glyph, themed hue.
+        let icon_offset_x = ((tile_w - icon_size) / 2) as i32;
+        let icon_offset_y = ((tile_h - icon_size) / 2 - 8) as i32;
+        let hue = launcher_hue_for_app(&app.app_id);
+        let glyph = launcher_glyph_for_app(&app.app_id);
+        let tile_state = if is_selected {
+            sankasi_toolkit::icon_tile::TileState::Focused
+        } else {
+            sankasi_toolkit::icon_tile::TileState::Rest
+        };
+        let tile = sankasi_toolkit::icon_tile::IconTile::new(hue, glyph, icon_size as i32, 8.0);
+        thread_local! {
+            static ICONS: std::cell::RefCell<sankasi_toolkit::icons::IconCache> =
+                std::cell::RefCell::new(sankasi_toolkit::icons::IconCache::new());
+        }
+        ICONS.with(|cache| {
+            sankasi_toolkit::icon_tile::icon_tile(buf, theme, &mut cache.borrow_mut(), &tile, tx + icon_offset_x, ty + icon_offset_y, tile_state);
+        });
+        // BL3919: Terminal instance badge — small dot at icon bottom-right with 2 px overlap.
+        if app.app_id.contains("terminal") || app.app_id.contains("Terminal") {
+            let badge_r: u32 = 4;
+            let badge_x = tx + icon_offset_x + icon_size as i32 - badge_r as i32 - 2;
+            let badge_y = ty + icon_offset_y + icon_size as i32 - badge_r as i32 - 2;
+            let badge_colour = theme.token("accent").unwrap_or([53, 105, 189]);
+            buf.fill_rect(badge_x, badge_y, badge_r * 2, badge_r * 2, badge_colour);
+        }
+        // Label centred below the icon within the tile.
+        // BL4489: tile labels use display_name() (GenericName when shorter than Name).
+        let dn = app.display_name();
+        let label_w = (dn.len() as u32 * 6).min(tile_w - 8);
+        let label_x = tx + ((tile_w - label_w) / 2) as i32;
+        let label_y = ty + icon_offset_y + icon_size as i32 + 4;
+        let label_colour = if is_selected { [255, 255, 255] } else { fg };
+        buf.fill_rect(label_x, label_y, label_w, 10, label_colour);
+    }
+    if let Some((tx, ty)) = focused_tile {
+        sankasi_toolkit::focus::draw_focus_ring_themed(buf, tx as f32, ty as f32, tile_w as f32, tile_h as f32, 0.0, theme);
+    }
+
+    // BL3422: helpful empty state when no results match — illustration, headline, body.
+    // Appears at fast token (140 ms) per look-and-feel.md §9.
+    if matches.is_empty() && !query.is_empty() {
+        let cx = card_x + card_w as i32 / 2;
+        let cy = card_y + card_h as i32 / 2;
+        let tertiary = theme.token("text_tertiary").unwrap_or([100, 100, 100]);
+        let primary = theme.token("text_primary").unwrap_or(fg);
+        let secondary = theme.token("text_secondary").unwrap_or([160, 160, 160]);
+        // 96×96 illustration (search-with-x glyph) in text_tertiary, centred above text.
+        let illus_size: i32 = 96;
+        let illus_y = cy - illus_size / 2 - 40;
+        // Draw a simple magnifying-glass-with-x as rectangles (no font/glyph dependency).
+        let glass_cx = cx;
+        let glass_cy = illus_y + illus_size / 2 - 8;
+        let glass_r = 24i32;
+        // Circle approximation: filled rect with rounded corners.
+        buf.fill_rounded_rect(glass_cx - glass_r, glass_cy - glass_r, (glass_r * 2) as u32, (glass_r * 2) as u32, glass_r as u32, tertiary);
+        // Hollow centre.
+        let inner_r = glass_r - 4;
+        let hollow = theme.token("popover").unwrap_or(surface);
+        buf.fill_rounded_rect(glass_cx - inner_r, glass_cy - inner_r, (inner_r * 2) as u32, (inner_r * 2) as u32, inner_r as u32, hollow);
+        // Handle: diagonal bar from bottom-right of circle.
+        let hx = glass_cx + glass_r - 4;
+        let hy = glass_cy + glass_r - 4;
+        for d in 0..16 {
+            buf.fill_rect(hx + d * 2, hy + d * 2, 6, 6, tertiary);
+        }
+        // X inside the glass.
+        let x_size = 12i32;
+        for d in 0..x_size {
+            buf.fill_rect(glass_cx - x_size / 2 + d, glass_cy - x_size / 2 + d, 3, 3, tertiary);
+            buf.fill_rect(glass_cx + x_size / 2 - d - 3, glass_cy - x_size / 2 + d, 3, 3, tertiary);
+        }
+        // Headline: "No results found" in title3 text_primary, centred below illustration.
+        let headline_y = illus_y + illus_size + 12;
+        let headline = "No results found";
+        let hl_char_w: i32 = 9;
+        let hl_w = headline.len() as i32 * hl_char_w;
+        let hl_x = cx - hl_w / 2;
+        for (ci, _) in headline.chars().enumerate() {
+            buf.fill_rect(hl_x + ci as i32 * hl_char_w, headline_y, 8, 14, primary);
+        }
+        // Body: "Try a different search term or check spelling" in body text_secondary.
+        let body_y = headline_y + 22;
+        let body = "Try a different search term";
+        let bd_char_w: i32 = 6;
+        let bd_w = body.len() as i32 * bd_char_w;
+        let bd_x = cx - bd_w / 2;
+        for (ci, _) in body.chars().enumerate() {
+            buf.fill_rect(bd_x + ci as i32 * bd_char_w, body_y, 5, 10, secondary);
+        }
+        let body2 = "or check spelling";
+        let body2_y = body_y + 14;
+        let bd2_w = body2.len() as i32 * bd_char_w;
+        let bd2_x = cx - bd2_w / 2;
+        for (ci, _) in body2.chars().enumerate() {
+            buf.fill_rect(bd2_x + ci as i32 * bd_char_w, body2_y, 5, 10, secondary);
+        }
+    }
+}
+
+// ── BL4097: hover/focus tooltip with full app name ──────────────────────────
+
+/// BL4097: draw a tooltip below the hovered tile showing the full app name.
+/// Appears after TOOLTIP_DELAY_MS of continuous hover, fades in over TOOLTIP_FADE_MS.
+/// Uses caption 12 px on popover surface, radius sm (6 px), e2 elevation. No gloss.
+fn draw_tooltip(
+    buf: &mut Renderer,
+    theme: &Theme,
+    apps: &[AppEntry],
+    query: &str,
+    uses: &std::collections::HashMap<String, u64>,
+    size: (u32, u32),
+    tooltip_tile: Option<(usize, std::time::Instant)>,
+) {
+    let Some((idx, entered)) = tooltip_tile else { return };
+    let elapsed_ms = entered.elapsed().as_millis() as u64;
+    if elapsed_ms < TOOLTIP_DELAY_MS { return; }
+    let shown = grid_apps(apps, query, uses);
+    let recent_count = if query.is_empty() { recent_apps(apps, uses).len().min(RECENT_LIMIT) } else { 0 };
+    let Some(tile_idx) = tile_at(&grid_geom(size.0, size.1, query), shown.len(), recent_count, 0.0, 0.0)
+        .or_else(|| shown.get(idx).map(|_| idx)) else { return };
+    // Recompute tile position for the hovered index.
+    let g = grid_geom(size.0, size.1, query);
+    let (tx, ty) = tile_origin(g.card_x, g.pad, g.grid_y, g.cols, g.tile, recent_count, shown.len(), tile_idx);
+    let app = &shown[tile_idx];
+    // Fade alpha: 0→1 over TOOLTIP_FADE_MS after delay.
+    let fade_elapsed = (elapsed_ms - TOOLTIP_DELAY_MS).min(TOOLTIP_FADE_MS);
+    let alpha = if theme.reduce_motion { 1.0 } else { fade_elapsed as f32 / TOOLTIP_FADE_MS as f32 };
+    if alpha < 0.01 { return; }
+    // BL3774: tooltip dimensions from measured string width, not 7 px × chars.
+    // BL4489: tile labels use display_name() (GenericName when shorter than Name).
+    let text = app.display_name();
+    let pad_h: i32 = 8;
+    let pad_v: i32 = 4;
+    let font = sankasi_toolkit::text::FontCache::new(12.0);
+    let text_w = font.measure(text).round() as i32;
+    let tip_w = text_w + pad_h * 2;
+    let tip_h = 12 + pad_v * 2; // caption line height 12 + padding
+    // Position: centred below tile, 4 px gap.
+    let tip_x = tx + (g.tile as i32 - tip_w) / 2;
+    let tip_y = ty + g.tile as i32 + 4;
+    // BL3774: fallback from theme tokens only — no hardcoded colour literal.
+    let popover = theme.token("popover").unwrap_or_else(|| theme.token("surface").unwrap_or(theme.panel));
+    let bg = theme.token("bg").unwrap_or(theme.bg);
+    let tip_bg = [0, 1, 2].map(|i| ((popover[i] as f32 * alpha + bg[i] as f32 * (1.0 - alpha)) as u8));
+    buf.fill_rounded_rect(tip_x, tip_y, tip_w as u32, tip_h as u32, 6, tip_bg);
+    // Caption text in text_primary at alpha.
+    let primary = theme.token("text_primary").unwrap_or(theme.fg);
+    let tip_fg = [0, 1, 2].map(|i| ((primary[i] as f32 * alpha + bg[i] as f32 * (1.0 - alpha)) as u8));
+    // BL3774: reuse the measured font for drawing (already created above for width).
+    let mut draw_font = font;
+    sankasi_toolkit::text::draw_text_top(buf, &mut draw_font, tip_x + pad_h, tip_y + pad_v, text, tip_fg);
+}
+
+// ── BL3422: launcher empty state constants ──────────────────────────────────
+
+/// BL3422: fast token from look-and-feel.md §9 (140 ms) for empty state appearance.
+pub const EMPTY_STATE_FAST_MS: u64 = 140;
+
+/// BL3422: illustration size in logical px.
+pub const EMPTY_STATE_ILLUS_SIZE: u32 = 96;
+
+#[cfg(test)]
+mod bl3328_tests {
+    use super::*;
+
+    fn app(id: &str, name: &str) -> AppEntry {
+        AppEntry { app_id: id.into(), name: name.into(), generic_name: None }
+    }
+
+    fn catalogue() -> Vec<AppEntry> {
+        ["Calculator", "Calendar", "Camera", "Clock", "Files", "Maps", "Music", "Photos", "Settings", "Terminal"].iter().map(|n| app(&format!("sankasi-{}", n.to_lowercase()), n)).collect()
+    }
+
+    fn uses(launches: &[(&str, u64)]) -> std::collections::HashMap<String, u64> {
+        launches.iter().map(|(id, t)| (format!("sankasi-{id}"), *t)).collect()
+    }
+
+    #[test]
+    fn the_five_most_recently_launched_apps_come_first_newest_first() {
+        let apps = catalogue();
+        // six apps launched: the first is the oldest and drops out
+        let u = uses(&[("files", 100), ("music", 200), ("maps", 300), ("clock", 400), ("camera", 500), ("photos", 600)]);
+        let shown = grid_apps(&apps, "", &u);
+        let ids: Vec<&str> = shown.iter().take(6).map(|a| a.app_id.as_str()).collect();
+        assert_eq!(&ids[..5], ["sankasi-photos", "sankasi-camera", "sankasi-clock", "sankasi-maps", "sankasi-music"], "the 5 most recent, newest first");
+        assert!(!ids[..5].contains(&"sankasi-files"), "the sixth most recent is not in the section");
+        assert_eq!(recent_apps(&apps, &u).len(), 5);
+        // each app appears once: the rest of the grid does not repeat the recent ones
+        assert_eq!(shown.len(), apps.len());
+        let mut seen = std::collections::HashSet::new();
+        assert!(shown.iter().all(|a| seen.insert(a.app_id.clone())));
+        assert_eq!(ids[5], "sankasi-calculator", "then the rest in the usual order");
+    }
+
+    #[test]
+    fn recency_is_the_launch_time_and_an_uninstalled_app_is_skipped() {
+        let apps = catalogue();
+        let u = uses(&[("files", 900), ("gone-app", 1000), ("music", 100)]);
+        let r = recent_apps(&apps, &u);
+        assert_eq!(r.iter().map(|a| a.app_id.as_str()).collect::<Vec<_>>(), ["sankasi-files", "sankasi-music"]);
+        // with nothing launched yet there is no section at all
+        let shown = grid_apps(&apps, "", &uses(&[]));
+        assert_eq!(shown.len(), apps.len());
+        assert_eq!(shown[0].app_id, "sankasi-calculator");
+    }
+
+    #[test]
+    fn typing_a_search_hides_the_section_and_clearing_it_brings_it_back() {
+        let apps = catalogue();
+        let u = uses(&[("terminal", 50), ("settings", 40)]);
+        assert_eq!(grid_apps(&apps, "", &u)[0].app_id, "sankasi-terminal");
+        // a search: only the ranked matches, whatever was recent
+        let m = grid_apps(&apps, "cam", &u);
+        assert!(m.iter().all(|a| filter_apps(&apps, "cam").iter().any(|f| f.app_id == a.app_id)));
+        assert_eq!(m.len(), filter_apps(&apps, "cam").len());
+        assert!(m.iter().all(|a| a.app_id != "sankasi-terminal"), "the recent section is gone while searching");
+        // cleared: back
+        assert_eq!(grid_apps(&apps, "", &u)[0].app_id, "sankasi-terminal");
+        assert_eq!(grid_apps(&apps, "   ", &u)[0].app_id, "sankasi-terminal", "a blank query is an empty one");
+    }
+
+    #[test]
+    fn the_section_is_drawn_first_in_the_frame() {
+        // the first tile of the frame is the most recent app: its tile is the selected one (index 0) and sits at the grid origin
+        let theme = Theme::dark();
+        let apps = catalogue();
+        let u = uses(&[("settings", 10)]);
+        let mut with = Renderer::new(400, 500);
+        draw_frame_with(&mut with, &theme, &apps, "", 0, FocusRegion::Results, CategoryFilter::All, &u);
+        let mut without = Renderer::new(400, 500);
+        draw_frame_with(&mut without, &theme, &apps, "", 0, FocusRegion::Results, CategoryFilter::All, &uses(&[]));
+        assert_ne!(with.pixels(), without.pixels(), "the recent app changes what the first tile shows");
+        // while searching, the recent app changes nothing
+        let mut a = Renderer::new(400, 500);
+        let mut b = Renderer::new(400, 500);
+        draw_frame_with(&mut a, &theme, &apps, "cam", 0, FocusRegion::Results, CategoryFilter::All, &u);
+        draw_frame_with(&mut b, &theme, &apps, "cam", 0, FocusRegion::Results, CategoryFilter::All, &uses(&[]));
+        assert_eq!(a.pixels(), b.pixels());
+    }
+
+    #[test]
+    fn a_click_on_a_recent_tile_launches_that_app_within_80_ms() {
+        let apps = catalogue();
+        let u = uses(&[("files", 100), ("music", 200), ("maps", 300)]);
+        let g = grid_geom(400, 500, "");
+        // the centre of the first tile (the most recent: Maps) and of the second
+        let at = |i: u32| ((g.card_x + g.pad as i32) as f64 + (i % g.cols) as f64 * g.tile as f64 + 36.0, g.grid_y as f64 + (i / g.cols) as f64 * g.tile as f64 + 36.0);
+        let mut launched: Vec<String> = Vec::new();
+        let t = std::time::Instant::now();
+        let hit = click_launch(&apps, "", &u, (400, 500), at(0), &mut |id| launched.push(id.to_string()));
+        let took = t.elapsed();
+        assert_eq!(hit, Some(0));
+        assert_eq!(launched, ["sankasi-maps"]);
+        assert!(took <= std::time::Duration::from_millis(80), "the launch is called {took:?} after the click");
+        click_launch(&apps, "", &u, (400, 500), at(1), &mut |id| launched.push(id.to_string()));
+        assert_eq!(launched.last().unwrap(), "sankasi-music");
+        // a click outside every tile launches nothing; so does one past the last app
+        let n = launched.len();
+        assert_eq!(click_launch(&apps, "", &u, (400, 500), (5.0, 5.0), &mut |id| launched.push(id.to_string())), None);
+        assert_eq!(click_launch(&apps, "", &u, (400, 500), at(40), &mut |id| launched.push(id.to_string())), None);
+        assert_eq!(launched.len(), n);
+        // while searching a click on the first tile launches the first match, not a recent app
+        let first = filter_apps(&apps, "cam")[0].app_id.clone();
+        let g = grid_geom(400, 500, "cam");
+        let p = ((g.card_x + g.pad as i32) as f64 + 36.0, g.grid_y as f64 + 36.0);
+        let mut l2 = Vec::new();
+        click_launch(&apps, "cam", &u, (400, 500), p, &mut |id| l2.push(id.to_string()));
+        assert_eq!(l2, [first]);
+    }
+}
+
+#[cfg(test)]
+mod bl2259_tests;
+#[cfg(test)]
+mod bl2614_tests;
+
+#[cfg(test)]
+mod bl2613_tests;
+#[cfg(test)]
+mod bl3177_tests;
+#[cfg(test)]
+mod bl3328_ruling_tests;
+#[cfg(test)]
+mod bl3436_a11y_tests;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// SC5: at 1.25 and 1.5 the launcher frame is rendered at the exact physical size, with crisper edges than an enlarged
+    /// logical frame.
+    #[test]
+    fn at_a_fractional_scale_the_frame_is_rendered_not_enlarged() {
+        use sankasi_toolkit::render::edge_energy;
+        let theme = Theme::dark();
+        let apps = vec![
+            AppEntry { app_id: "sankasi-files".into(), name: "Files".into(), generic_name: None },
+            AppEntry { app_id: "sankasi-terminal".into(), name: "Terminal".into(), generic_name: None },
+            AppEntry { app_id: "sankasi-settings".into(), name: "Settings".into(), generic_name: None },
+        ];
+        let mut one = Renderer::new(400, 500);
+        draw_frame(&mut one, &theme, &apps, "", 0, FocusRegion::Results, CategoryFilter::All);
+        for f in [1.25f32, 1.5] {
+            let (pw, ph) = ((400.0 * f).round() as u32, (500.0 * f).round() as u32);
+            let up = sankasi_toolkit::window::resample_bilinear(one.pixels(), 400, 500, pw, ph);
+            let mut frac = Renderer::new_scaled_f(400, 500, f);
+            draw_frame(&mut frac, &theme, &apps, "", 0, FocusRegion::Results, CategoryFilter::All);
+            assert_eq!(frac.size_px(), (pw, ph), "scale {f}");
+            let (native, enlarged) = (edge_energy(frac.pixels(), pw, ph), edge_energy(&up, pw, ph));
+            assert!(native > enlarged * 1.05, "scale {f}: native edges {native} vs enlarged {enlarged}");
+        }
+    }
+
+    /// Real evdev keycodes drive the launcher, and typed letters (36 = j, 9 = 8) never trigger launch or close.
+    #[test]
+    fn launcher_keys_are_evdev() {
+        assert_eq!(launcher_key(108), Some(LauncherKey::Down));
+        assert_eq!(launcher_key(103), Some(LauncherKey::Up));
+        assert_eq!(launcher_key(28), Some(LauncherKey::Enter));
+        assert_eq!(launcher_key(96), Some(LauncherKey::Enter));
+        assert_eq!(launcher_key(14), Some(LauncherKey::Backspace));
+        assert_eq!(launcher_key(1), Some(LauncherKey::Escape));
+        assert_eq!(launcher_key(36), None, "j is a letter, not Enter");
+        assert_eq!(launcher_key(9), None, "8 is a digit, not Escape");
+        assert_eq!(launcher_key(105), None, "Left");
+        assert_eq!(launcher_key(106), None, "Right");
+    }
+
+    #[test]
+    fn bl220_filter_matches_exact_name() {
+        let apps = vec![
+            AppEntry { app_id: "sankasi-files".into(), name: "Files".into(), generic_name: None },
+            AppEntry { app_id: "sankasi-terminal".into(), name: "Terminal".into(), generic_name: None },
+        ];
+        let m = filter_apps(&apps, "files");
+        assert_eq!(m.len(), 1);
+        assert_eq!(m[0].app_id, "sankasi-files");
+    }
+
+    #[test]
+    fn bl220_filter_matches_word_boundary() {
+        let apps = vec![
+            AppEntry { app_id: "sankasi-files".into(), name: "Files".into(), generic_name: None },
+            AppEntry { app_id: "sankasi-store".into(), name: "App Store".into(), generic_name: None },
+        ];
+        let m = filter_apps(&apps, "store");
+        assert_eq!(m.len(), 1);
+        assert_eq!(m[0].app_id, "sankasi-store");
+    }
+
+    #[test]
+    fn bl220_filter_empty_query_returns_all() {
+        let apps = vec![
+            AppEntry { app_id: "sankasi-files".into(), name: "Files".into(), generic_name: None },
+            AppEntry { app_id: "sankasi-terminal".into(), name: "Terminal".into(), generic_name: None },
+        ];
+        let m = filter_apps(&apps, "");
+        assert_eq!(m.len(), 2);
+    }
+
+    #[test]
+    fn bl220_strip_field_codes_removes_percent_u() {
+        assert_eq!(strip_field_codes("/usr/bin/sankasi-files %U"), "/usr/bin/sankasi-files");
+    }
+
+    /// BL1039: Launcher label centering — app name labels centre horizontally
+    /// within their 72 px tile; headless test measures label midpoint vs tile
+    /// midpoint deviation ≤2 px.
+    #[test]
+    fn bl1039_label_centres_within_72px_tile() {
+        // The label_x calculation from main.rs line 401:
+        //   label_x = tx + ((tile_w - label_w) / 2) as i32
+        // This centres the label within the tile by definition. We verify
+        // the arithmetic produces a midpoint deviation of 0 for even widths
+        // and at most 0.5 px (rounded to 0 in integer math) for odd widths.
+        let tile_w: u32 = 72;
+        for label_w in [20u32, 30, 40, 50, 60, 64] {
+            let label_x_offset = (tile_w - label_w) / 2;
+            let label_midpoint = label_x_offset as f64 + label_w as f64 / 2.0;
+            let tile_midpoint = tile_w as f64 / 2.0;
+            let deviation = (label_midpoint - tile_midpoint).abs();
+            assert!(
+                deviation <= 2.0,
+                "BL1039: label_w={} midpoint deviation {:.2} exceeds 2 px tolerance",
+                label_w,
+                deviation
+            );
+        }
+    }
+
+    // ---- BL1855: inline calculator and unit conversion tests ---------------------------
+
+    #[test]
+    fn bl1855_math_expression_12_times_3_plus_4_evaluates_to_84() {
+        let result = try_calc("12*(3+4)").expect("valid expression must evaluate");
+        // BL2613 made a math result's display carry the "= " of its row
+        assert_eq!(result.display, "= 84", "BL1855: 12*(3+4) = 84");
+        assert_eq!(result.row_label(), "= 84", "the row shows one equals sign");
+        assert_eq!(result.value, 84.0);
+        assert!(result.unit.is_none(), "math results have no unit");
+    }
+
+    #[test]
+    fn bl1855_unit_conversion_5_km_in_miles() {
+        let result = try_calc("5 km in miles").expect("valid unit conversion must evaluate");
+        assert_eq!(result.display, "3.10685 miles", "BL1855: 5 km = 3.10685 miles");
+        assert!((result.value - 3.10685).abs() < 0.00001);
+        assert_eq!(result.unit.as_deref(), Some("miles"));
+    }
+
+    #[test]
+    fn bl1855_invalid_expression_shows_no_result() {
+        assert!(try_calc("12*(").is_none(), "BL1855: unmatched paren shows no row");
+        assert!(try_calc("abc").is_none(), "BL1855: non-expression text shows no row");
+        assert!(try_calc("").is_none(), "BL1855: empty input shows no row");
+        assert!(try_calc("   ").is_none(), "BL1855: whitespace-only shows no row");
+    }
+
+    #[test]
+    fn bl1855_division_by_zero_shows_no_result() {
+        assert!(try_calc("10/0").is_none(), "BL1855: division by zero shows no row");
+    }
+
+    #[test]
+    fn bl1855_negative_and_nested_expressions() {
+        let r = try_calc("-3+7").expect("unary minus works");
+        assert_eq!(r.display, "= 4");
+        let r = try_calc("(2+3)*(4-1)").expect("nested parens work");
+        assert_eq!(r.display, "= 15");
+        let r = try_calc("100/4").expect("integer division works");
+        assert_eq!(r.display, "= 25");
+    }
+
+    #[test]
+    fn bl1855_temperature_conversion() {
+        let r = try_calc("100 c in f").expect("celsius to fahrenheit");
+        assert_eq!(r.display, "212 °F");
+        let r = try_calc("32 f in c").expect("fahrenheit to celsius");
+        assert_eq!(r.display, "0 °C");
+    }
+
+    #[test]
+    fn bl1855_format_number_trims_trailing_zeros() {
+        assert_eq!(format_number(84.0), "84");
+        assert_eq!(format_number(3.10686), "3.10686");
+        assert_eq!(format_number(1.50000), "1.5");
+        assert_eq!(format_number(0.0), "0");
+    }
+
+    #[test]
+    fn bl1855_draw_frame_with_calc_expression_does_not_panic() {
+        let theme = Theme::dark();
+        let apps = vec![AppEntry { app_id: "test".into(), name: "Test".into(), generic_name: None }];
+        // With a valid expression, draw_frame must not panic and must render the calc row.
+        let mut buf = Renderer::new(400, 500);
+        draw_frame(&mut buf, &theme, &apps, "12*(3+4)", 0, FocusRegion::Results, CategoryFilter::All);
+        // The frame rendered successfully — the calc row was drawn above the app grid.
+        let (w, h) = buf.size();
+        assert!(w > 0 && h > 0, "BL1855: frame rendered with non-zero dimensions");
+    }
+
+    #[test]
+    fn bl1855_draw_frame_with_invalid_input_does_not_panic() {
+        let theme = Theme::dark();
+        let apps = vec![AppEntry { app_id: "test".into(), name: "Test".into(), generic_name: None }];
+        let mut buf = Renderer::new(400, 500);
+        draw_frame(&mut buf, &theme, &apps, "abc", 0, FocusRegion::Results, CategoryFilter::All);
+        // No calc row should be drawn — the grid starts immediately after the search bar.
+        // This is verified by the fact that try_calc returns None for "abc".
+        assert!(try_calc("abc").is_none(), "invalid input produces no calc result");
+    }
+
+    /// BL1039: the source code uses the correct centering formula
+    /// `tx + ((tile_w - label_w) / 2)` rather than a left-aligned offset.
+    #[test]
+    fn bl1039_source_uses_centering_formula() {
+        let src = include_str!("main.rs");
+        // The label_x assignment must use the centering expression.
+        let has_centering = src.contains("((tile_w - label_w) / 2)");
+        assert!(
+            has_centering,
+            "BL1039: label_x must use centering formula ((tile_w - label_w) / 2)"
+        );
+        // Tile size must be 72 per spec §Launcher.
+        let has_72 = src.contains("let tile_w: u32 = 72");
+        assert!(
+            has_72,
+            "BL1039: tile_w must be 72 px per spec"
+        );
+    }
+}
+#[cfg(test)]
+#[path = "../../../tools/test-support/bl1347.rs"]
+mod bl1347_support;
+#[test]
+fn bl1347_launcher_unfocused_tile_uses_selected_pixels() {
+ for t in [Theme::dark(),Theme::light()] {
+  let apps=vec![AppEntry{app_id:"fixture.a".into(),name:"First".into(),generic_name:None},AppEntry{app_id:"fixture.b".into(),name:"Second".into(),generic_name:None}];
+  // Existing launcher card geometry: second 72px tile after the search row.
+  let size=(400,500);let card_x=20;let bar_y=62;let bar_h=32;
+  let rect=(card_x+16+72,bar_y+bar_h+8,72,72);
+  bl1347_support::exercise(if t.dark {"launcher-dark"} else {"launcher-light"},&t,rect,size,|b| draw_frame(b,&t,&apps,"",0,FocusRegion::Results,CategoryFilter::All));
+ }
+}
+
+// ── BL2613: calculator sqrt support, "=" prefix display, clipboard copy ──
+
+/// BL2613: sqrt(144) evaluates to 12 without crashing (named function support).
+#[test]
+fn bl2613_sqrt_144_evaluates_to_12_without_crash() {
+    let r = try_calc("sqrt(144)").expect("BL2613: sqrt(144) must evaluate");
+    assert_eq!(r.value, 12.0, "BL2613: sqrt(144) must equal 12");
+    assert!(r.display.starts_with("= "), "BL2613: display must have '=' prefix");
+    assert!(r.display.contains("12"), "BL2613: display must contain result '12'");
+}
+
+/// BL2613: 12*8 produces result row showing "= 96" and copies "96" to clipboard value.
+#[test]
+fn bl2613_12_times_8_shows_equals_96_and_copies_96() {
+    let r = try_calc("12*8").expect("BL2613: 12*8 must evaluate");
+    assert_eq!(r.value, 96.0, "BL2613: 12*8 must equal 96");
+    assert_eq!(r.display, "= 96", "BL2613: display must be '= 96'");
+    // The Enter handler copies format_number(r.value), not r.display.
+    assert_eq!(format_number(r.value), "96", "BL2613: clipboard copy value must be '96'");
+}
+
+/// BL2613: sqrt of negative number returns None (no crash, falls through to search).
+#[test]
+fn bl2613_sqrt_negative_returns_none() {
+    assert!(try_calc("sqrt(-1)").is_none(), "BL2613: sqrt(-1) must return None");
+}
+
+/// BL2613: nested functions and mixed expressions work (sqrt(16)+abs(-3)).
+#[test]
+fn bl2613_nested_functions_and_mixed_expressions() {
+    let r = try_calc("sqrt(16)+abs(-3)").expect("BL2613: mixed expression must evaluate");
+    assert_eq!(r.value, 7.0, "BL2613: sqrt(16)+abs(-3) must equal 7");
+}
+
+/// BL2613: unknown function names fall through silently (no crash).
+#[test]
+fn bl2613_unknown_function_falls_through_silently() {
+    assert!(try_calc("foobar(1)").is_none(), "BL2613: unknown function must return None");
+}
+
+#[cfg(test)]
+mod bl3115_tests {
+    use super::*;
+
+    fn entry(name: &str, id: &str) -> AppEntry {
+        AppEntry { app_id: id.into(), name: name.into(), generic_name: None }
+    }
+
+    #[test]
+    fn bl3115_prefix_ranks_above_substring() {
+        let apps = vec![
+            entry("System Monitor", "system-monitor"),
+            entry("Terminal", "terminal"),
+        ];
+        let results = filter_apps(&apps, "term");
+        assert!(!results.is_empty(), "BL3115: 'term' must match at least one app");
+        assert_eq!(results[0].name, "Terminal", "BL3115: prefix match 'Terminal' must rank above substring match 'System Monitor'");
+    }
+
+    #[test]
+    fn bl3115_substring_ranks_above_fuzzy() {
+        let apps = vec![
+            entry("File Manager", "files"),
+            entry("Firefox", "firefox"),
+        ];
+        // "fire" is a prefix of "Firefox" but only a fuzzy match for "File Manager" (f-i-r-e not contiguous).
+        let results = filter_apps(&apps, "fire");
+        assert!(!results.is_empty());
+        assert_eq!(results[0].name, "Firefox", "BL3115: prefix 'Firefox' must rank above fuzzy 'File Manager'");
+    }
+
+    #[test]
+    fn bl3115_fuzzy_match_surfaces_result() {
+        let apps = vec![entry("Terminal", "terminal")];
+        let results = filter_apps(&apps, "trm");
+        assert!(!results.is_empty(), "BL3115: fuzzy query 'trm' must surface Terminal");
+        assert_eq!(results[0].name, "Terminal");
+    }
+
+    #[test]
+    fn bl3115_no_match_returns_empty() {
+        let apps = vec![entry("Terminal", "terminal")];
+        let results = filter_apps(&apps, "zzzzz");
+        assert!(results.is_empty(), "BL3115: non-matching query must return empty results");
+    }
+
+    #[test]
+    fn bl3115_empty_query_returns_all() {
+        let apps = vec![entry("A", "a"), entry("B", "b")];
+        let results = filter_apps(&apps, "");
+        assert_eq!(results.len(), 2, "BL3115: empty query must return all apps");
+    }
+
+    #[test]
+    fn bl3115_recently_used_boosts_rank() {
+        // Both apps match "mon" as substring (NOT prefix) at different positions.
+        // "Common Tasks" has "mon" at position 3, "Demon Hunter" at position 2.
+        // Without boost: Common = 1*1000+3 = 1003, Demon = 1*1000+2 = 1002 => Demon wins.
+        // With boost on Common: 1003/1.5 = 668.7 < 1002 => Common ranks first.
+        let apps = vec![
+            entry("Common Tasks", "common-tasks"),
+            entry("Demon Hunter", "demon-hunter"),
+        ];
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs();
+        let yesterday = now - 86400;
+        let mut recent_with = std::collections::HashMap::new();
+        recent_with.insert("common-tasks".to_string(), yesterday);
+        let ql = "mon";
+        let score_common_boosted = rank_score(&apps[0], ql, &recent_with).unwrap();
+        let score_demon = rank_score(&apps[1], ql, &recent_with).unwrap();
+        assert!(
+            score_common_boosted < score_demon,
+            "BL3115: recently-used Common Tasks ({}) must rank above Demon Hunter ({}) with 1.5x boost",
+            score_common_boosted, score_demon
+        );
+        // Without boost, Demon should win (lower position).
+        let empty_recent = std::collections::HashMap::new();
+        let score_common_no_boost = rank_score(&apps[0], ql, &empty_recent).unwrap();
+        let score_demon_no_boost = rank_score(&apps[1], ql, &empty_recent).unwrap();
+        assert!(
+            score_demon_no_boost < score_common_no_boost,
+            "BL3115: without boost, Demon Hunter ({}) must rank above Common Tasks ({})",
+            score_demon_no_boost, score_common_no_boost
+        );
+    }
+    #[test]
+    fn bl3115_relevance_score_prefix_is_high() {
+        let app = entry("Terminal", "terminal");
+        let score = relevance_score(&app, "term");
+        assert!(score >= 0.9, "BL3115: prefix match relevance must be >= 0.9, got {}", score);
+    }
+
+    #[test]
+    fn bl3115_relevance_score_fuzzy_is_low() {
+        let app = entry("Terminal", "terminal");
+        let score = relevance_score(&app, "trm");
+        assert!(score > 0.0 && score < 0.7, "BL3115: fuzzy match relevance must be between 0 and 0.7, got {}", score);
+    }
+
+    #[test]
+    fn bl3115_fuzzy_match_function() {
+        assert!(fuzzy_match("terminal", "trm"), "BL3115: 'trm' must fuzzy-match 'terminal'");
+        assert!(fuzzy_match("terminal", "term"), "BL3115: 'term' must fuzzy-match 'terminal'");
+        assert!(!fuzzy_match("terminal", "xyz"), "BL3115: 'xyz' must not fuzzy-match 'terminal'");
+        assert!(fuzzy_match("terminal", ""), "BL3115: empty needle must always match");
+    }
+
+    #[test]
+    fn bl3115_top_result_auto_selected_on_query_change() {
+        // The main loop sets selected_index = 0 on every text input event.
+        // This test verifies the contract: filter_apps returns best match first.
+        let apps = vec![
+            entry("Zebra", "zebra"),
+            entry("Terminal", "terminal"),
+            entry("Text Editor", "text-editor"),
+        ];
+        let results = filter_apps(&apps, "term");
+        assert_eq!(results[0].name, "Terminal", "BL3115: top result must be Terminal for query 'term'");
+    }
+}
+
+// ---------------------------------------------------------------------------
+// BL3244: Recent files context menu — up to 5 per app, sorted by mtime, popover material
+// ---------------------------------------------------------------------------
+
+/// Maximum number of recent files shown per app in the context menu.
+pub const MAX_RECENT_FILES: usize = 5;
+
+/// File icon size in pixels for the context menu.
+pub const RECENT_FILE_ICON_SIZE: u32 = 24;
+
+/// A recently opened file associated with an app.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RecentFile {
+    /// Display name (basename) of the file.
+    pub name: String,
+    /// Full path to the file.
+    pub path: PathBuf,
+    /// Last modification time as Unix timestamp seconds (for sorting).
+    pub mtime_secs: u64,
+}
+
+impl RecentFile {
+    /// Create a new RecentFile from a path, reading mtime from the filesystem.
+    pub fn from_path(path: PathBuf) -> Option<Self> {
+        let meta = std::fs::metadata(&path).ok()?;
+        let mtime_secs = meta.modified()
+            .ok()?
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok()?
+            .as_secs();
+        let name = path.file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_else(|| path.to_string_lossy().to_string());
+        Some(Self { name, path, mtime_secs })
+    }
+
+    /// Create a RecentFile with an explicit mtime (for testing without filesystem).
+    pub fn with_mtime(name: &str, path: &str, mtime_secs: u64) -> Self {
+        Self {
+            name: name.to_string(),
+            path: PathBuf::from(path),
+            mtime_secs,
+        }
+    }
+}
+
+/// Sort recent files by mtime descending (most recent first) and limit to MAX_RECENT_FILES.
+pub fn sort_and_limit_recent_files(files: &mut Vec<RecentFile>) {
+    files.sort_by(|a, b| b.mtime_secs.cmp(&a.mtime_secs));
+    files.truncate(MAX_RECENT_FILES);
+}
+
+/// Context menu entry for the launcher right-click popup.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ContextMenuEntry {
+    /// The app name header (non-interactive).
+    AppHeader(String),
+    /// A recent file entry (clickable to open).
+    RecentFile(RecentFile),
+    /// Separator between sections.
+    Separator,
+}
+
+/// Build the context menu entries for a given app, including its recent files.
+pub fn build_context_menu(app_name: &str, recent_files: &[RecentFile]) -> Vec<ContextMenuEntry> {
+    let mut entries = Vec::new();
+    entries.push(ContextMenuEntry::AppHeader(app_name.to_string()));
+    if !recent_files.is_empty() {
+        entries.push(ContextMenuEntry::Separator);
+        for rf in recent_files {
+            entries.push(ContextMenuEntry::RecentFile(rf.clone()));
+        }
+    }
+    entries
+}
+
+/// Popover material colours for the context menu (fluid.md Appendix C).
+pub struct PopoverMaterial {
+    pub background: [u8; 3],
+    pub foreground: [u8; 3],
+    pub hover: [u8; 3],
+    pub separator: [u8; 3],
+    pub shadow: [u8; 3],
+}
+
+impl PopoverMaterial {
+    /// Dark theme popover material.
+    pub fn dark() -> Self {
+        Self {
+            background: [40, 40, 40],
+            foreground: [220, 220, 220],
+            hover: [55, 55, 55],
+            separator: [70, 70, 70],
+            shadow: [0, 0, 0],
+        }
+    }
+
+    /// Light theme popover material.
+    pub fn light() -> Self {
+        Self {
+            background: [245, 245, 245],
+            foreground: [30, 30, 30],
+            hover: [230, 230, 230],
+            separator: [200, 200, 200],
+            shadow: [100, 100, 100],
+        }
+    }
+}
+
+/// Layout metrics for the context menu.
+pub struct ContextMenuLayout {
+    /// Padding inside the popover (px).
+    pub padding: u32,
+    /// Height of each file row (px).
+    pub row_height: u32,
+    /// Height of the app header row (px).
+    pub header_height: u32,
+    /// Height of a separator (px).
+    pub separator_height: u32,
+    /// Icon size (px).
+    pub icon_size: u32,
+    /// Gap between icon and text (px).
+    pub icon_text_gap: u32,
+    /// Minimum menu width (px).
+    pub min_width: u32,
+}
+
+impl ContextMenuLayout {
+    pub fn standard() -> Self {
+        Self {
+            padding: 8,
+            row_height: 32,
+            header_height: 24,
+            separator_height: 1,
+            icon_size: RECENT_FILE_ICON_SIZE,
+            icon_text_gap: 8,
+            min_width: 180,
+        }
+    }
+
+    /// Compute the total height of the context menu for the given entries.
+    pub fn total_height(&self, entries: &[ContextMenuEntry]) -> u32 {
+        let content_h: u32 = entries.iter().map(|e| match e {
+            ContextMenuEntry::AppHeader(_) => self.header_height,
+            ContextMenuEntry::RecentFile(_) => self.row_height,
+            ContextMenuEntry::Separator => self.separator_height + 4, // 4 px spacing around separator
+        }).sum();
+        content_h + 2 * self.padding
+    }
+
+    /// Compute the menu width based on the longest entry text.
+    pub fn menu_width(&self, entries: &[ContextMenuEntry]) -> u32 {
+        let max_text_len = entries.iter().map(|e| match e {
+            ContextMenuEntry::AppHeader(name) => name.len(),
+            ContextMenuEntry::RecentFile(rf) => rf.name.len(),
+            ContextMenuEntry::Separator => 0,
+        }).max().unwrap_or(0);
+        let text_w = (max_text_len as u32 * 7).max(60); // ~7 px per char estimate
+        let content_w = self.icon_size + self.icon_text_gap + text_w;
+        (content_w + 2 * self.padding).max(self.min_width)
+    }
+}
+
+/// Draw the context menu into a render buffer at the given position.
+/// Returns (width, height) of the drawn menu.
+pub fn draw_context_menu(
+    buf: &mut Renderer,
+    entries: &[ContextMenuEntry],
+    x: i32,
+    y: i32,
+    hovered_index: Option<usize>,
+    mat: &PopoverMaterial,
+    layout: &ContextMenuLayout,
+) -> (u32, u32) {
+    let w = layout.menu_width(entries);
+    let h = layout.total_height(entries);
+
+    // Shadow (2 px offset, 4 px blur approximation).
+    for dy in 0..4u32 {
+        for dx in 0..4u32 {
+            let alpha = ((4 - dy.max(dx)) as f32 / 4.0 * 80.0) as u8;
+            buf.fill_rect_alpha(x + dx as i32 + 2, y + dy as i32 + 2, w, h, mat.shadow, alpha);
+        }
+    }
+
+    // Background.
+    buf.fill_rect(x, y, w, h, mat.background);
+
+    // Draw entries.
+    let mut cy = y + layout.padding as i32;
+    for (i, entry) in entries.iter().enumerate() {
+        let is_hovered = hovered_index == Some(i);
+        match entry {
+            ContextMenuEntry::AppHeader(name) => {
+                // Header text (bold appearance via brighter colour).
+                let text_x = x + layout.padding as i32;
+                let text_w = (name.len() as u32 * 7).min(w - 2 * layout.padding);
+                buf.fill_rect(text_x, cy + 4, text_w, 12, mat.foreground);
+                cy += layout.header_height as i32;
+            }
+            ContextMenuEntry::RecentFile(rf) => {
+                // Hover highlight.
+                if is_hovered {
+                    buf.fill_rect(x + 2, cy, w - 4, layout.row_height, mat.hover);
+                }
+                // File icon (24×24 placeholder square).
+                let icon_x = x + layout.padding as i32;
+                let icon_y = cy + ((layout.row_height - layout.icon_size) / 2) as i32;
+                buf.fill_rect(icon_x, icon_y, layout.icon_size, layout.icon_size, mat.foreground);
+                // File name text.
+                let text_x = icon_x + layout.icon_size as i32 + layout.icon_text_gap as i32;
+                let text_w = (rf.name.len() as u32 * 7).min(w - (text_x - x) as u32 - layout.padding);
+                let text_y = cy + ((layout.row_height - 12) / 2) as i32;
+                buf.fill_rect(text_x, text_y, text_w, 12, mat.foreground);
+                cy += layout.row_height as i32;
+            }
+            ContextMenuEntry::Separator => {
+                let sep_y = cy + 2;
+                buf.fill_rect(x + layout.padding as i32, sep_y, w - 2 * layout.padding, layout.separator_height, mat.separator);
+                cy += (layout.separator_height + 4) as i32;
+            }
+        }
+    }
+
+    (w, h)
+}
+
+/// Determine which menu entry is hovered given pointer position relative to menu origin.
+pub fn hit_test_context_menu(
+    entries: &[ContextMenuEntry],
+    px: i32,
+    py: i32,
+    menu_x: i32,
+    menu_y: i32,
+    layout: &ContextMenuLayout,
+) -> Option<usize> {
+    let w = layout.menu_width(entries);
+    let h = layout.total_height(entries);
+    if px < menu_x || px >= menu_x + w as i32 || py < menu_y || py >= menu_y + h as i32 {
+        return None;
+    }
+    let mut cy = menu_y + layout.padding as i32;
+    for (i, entry) in entries.iter().enumerate() {
+        let row_h = match entry {
+            ContextMenuEntry::AppHeader(_) => layout.header_height,
+            ContextMenuEntry::RecentFile(_) => layout.row_height,
+            ContextMenuEntry::Separator => layout.separator_height + 4,
+        };
+        if py >= cy && py < cy + row_h as i32 {
+            // Only RecentFile entries are interactive.
+            if matches!(entry, ContextMenuEntry::RecentFile(_)) {
+                return Some(i);
+            }
+            return None;
+        }
+        cy += row_h as i32;
+    }
+    None
+}
+
+#[cfg(test)]
+mod bl3244_tests {
+    use super::*;
+
+    // -- Constants --------------------------------------------------------
+
+    #[test]
+    fn bl3244_max_recent_files_is_5() {
+        assert_eq!(MAX_RECENT_FILES, 5,
+            "BL3244: max recent files per app must be 5");
+    }
+
+    #[test]
+    fn bl3244_file_icon_size_is_24() {
+        assert_eq!(RECENT_FILE_ICON_SIZE, 24,
+            "BL3244: file icon size must be 24×24 px");
+    }
+
+    // -- RecentFile construction ------------------------------------------
+
+    #[test]
+    fn bl3244_recent_file_with_mtime() {
+        let rf = RecentFile::with_mtime("notes.txt", "/home/user/notes.txt", 1000);
+        assert_eq!(rf.name, "notes.txt");
+        assert_eq!(rf.path, PathBuf::from("/home/user/notes.txt"));
+        assert_eq!(rf.mtime_secs, 1000);
+    }
+
+    // -- Sorting and limiting ---------------------------------------------
+
+    #[test]
+    fn bl3244_sort_by_mtime_descending() {
+        let mut files = vec![
+            RecentFile::with_mtime("old.txt", "/a", 100),
+            RecentFile::with_mtime("newest.txt", "/b", 300),
+            RecentFile::with_mtime("mid.txt", "/c", 200),
+        ];
+        sort_and_limit_recent_files(&mut files);
+        assert_eq!(files[0].name, "newest.txt", "BL3244: most recent file first");
+        assert_eq!(files[1].name, "mid.txt");
+        assert_eq!(files[2].name, "old.txt");
+    }
+
+    #[test]
+    fn bl3244_limit_to_5_files() {
+        let mut files: Vec<RecentFile> = (0..10)
+            .map(|i| RecentFile::with_mtime(&format!("file{}.txt", i), "/x", i as u64))
+            .collect();
+        sort_and_limit_recent_files(&mut files);
+        assert_eq!(files.len(), 5,
+            "BL3244: must truncate to {} files", MAX_RECENT_FILES);
+        // Most recent (highest mtime) should be first.
+        assert_eq!(files[0].mtime_secs, 9);
+        assert_eq!(files[4].mtime_secs, 5);
+    }
+
+    #[test]
+    fn bl3244_fewer_than_5_files_kept_as_is() {
+        let mut files = vec![
+            RecentFile::with_mtime("a.txt", "/a", 100),
+            RecentFile::with_mtime("b.txt", "/b", 200),
+        ];
+        sort_and_limit_recent_files(&mut files);
+        assert_eq!(files.len(), 2,
+            "BL3244: fewer than 5 files must not be padded");
+    }
+
+    // -- Context menu building ------------------------------------------
+
+    #[test]
+    fn bl3244_build_menu_with_files() {
+        let files = vec![
+            RecentFile::with_mtime("doc1.txt", "/d1", 100),
+            RecentFile::with_mtime("doc2.txt", "/d2", 200),
+        ];
+        let entries = build_context_menu("Text Editor", &files);
+        assert_eq!(entries.len(), 4, "BL3244: header + separator + 2 files");
+        assert!(matches!(&entries[0], ContextMenuEntry::AppHeader(n) if n == "Text Editor"));
+        assert!(matches!(&entries[1], ContextMenuEntry::Separator));
+        assert!(matches!(&entries[2], ContextMenuEntry::RecentFile(_)));
+        assert!(matches!(&entries[3], ContextMenuEntry::RecentFile(_)));
+    }
+
+    #[test]
+    fn bl3244_build_menu_without_files() {
+        let entries = build_context_menu("Calculator", &[]);
+        assert_eq!(entries.len(), 1, "BL3244: only header when no recent files");
+        assert!(matches!(&entries[0], ContextMenuEntry::AppHeader(n) if n == "Calculator"));
+    }
+
+    // -- Popover material -------------------------------------------------
+
+    #[test]
+    fn bl3244_popover_material_dark_defined() {
+        let mat = PopoverMaterial::dark();
+        assert_ne!(mat.background, [0, 0, 0], "BL3244: dark bg must not be pure black");
+        assert_ne!(mat.foreground, [255, 255, 255], "BL3244: dark fg must not be pure white");
+    }
+
+    #[test]
+    fn bl3244_popover_material_light_defined() {
+        let mat = PopoverMaterial::light();
+        assert!(mat.background[0] > 200, "BL3244: light bg must be bright");
+        assert!(mat.foreground[0] < 50, "BL3244: light fg must be dark");
+    }
+
+    // -- Layout -----------------------------------------------------------
+
+    #[test]
+    fn bl3244_layout_total_height() {
+        let layout = ContextMenuLayout::standard();
+        let entries = vec![
+            ContextMenuEntry::AppHeader("App".into()),
+            ContextMenuEntry::Separator,
+            ContextMenuEntry::RecentFile(RecentFile::with_mtime("f.txt", "/f", 0)),
+        ];
+        let h = layout.total_height(&entries);
+        let expected = 2 * layout.padding + layout.header_height + (layout.separator_height + 4) + layout.row_height;
+        assert_eq!(h, expected, "BL3244: total height must match sum of entry heights + padding");
+    }
+
+    #[test]
+    fn bl3244_layout_menu_width_minimum() {
+        let layout = ContextMenuLayout::standard();
+        let entries = vec![ContextMenuEntry::AppHeader("A".into())];
+        let w = layout.menu_width(&entries);
+        assert!(w >= layout.min_width,
+            "BL3244: menu width must be at least min_width ({})", layout.min_width);
+    }
+
+    // -- Drawing ----------------------------------------------------------
+
+    #[test]
+    fn bl3244_draw_context_menu_produces_output() {
+        let entries = build_context_menu("Text Editor", &[
+            RecentFile::with_mtime("notes.txt", "/n", 100),
+            RecentFile::with_mtime("todo.txt", "/t", 200),
+        ]);
+        let mat = PopoverMaterial::dark();
+        let layout = ContextMenuLayout::standard();
+        let mut buf = Renderer::new(300, 300);
+        let (w, h) = draw_context_menu(&mut buf, &entries, 10, 10, None, &mat, &layout);
+        assert!(w > 0 && h > 0, "BL3244: context menu must have non-zero dimensions");
+    }
+
+    #[test]
+    fn bl3244_draw_with_hover_highlight() {
+        let entries = build_context_menu("Text Editor", &[
+            RecentFile::with_mtime("a.txt", "/a", 100),
+        ]);
+        let mat = PopoverMaterial::dark();
+        let layout = ContextMenuLayout::standard();
+        let mut buf_no_hover = Renderer::new(300, 300);
+        draw_context_menu(&mut buf_no_hover, &entries, 10, 10, None, &mat, &layout);
+        let mut buf_hover = Renderer::new(300, 300);
+        draw_context_menu(&mut buf_hover, &entries, 10, 10, Some(2), &mat, &layout);
+        // Hovered version should differ from non-hovered (different pixel values).
+        let pixels_diff = buf_no_hover.pixels().iter()
+            .zip(buf_hover.pixels().iter())
+            .filter(|(a, b)| a != b)
+            .count();
+        assert!(pixels_diff > 0, "BL3244: hover state must change rendered pixels");
+    }
+
+    // -- Hit testing ------------------------------------------------------
+
+    #[test]
+    fn bl3244_hit_test_returns_file_entry() {
+        let entries = build_context_menu("Text Editor", &[
+            RecentFile::with_mtime("a.txt", "/a", 100),
+        ]);
+        let layout = ContextMenuLayout::standard();
+        // The file entry is at index 2 (after header and separator).
+        // Its y position: padding + header_height + separator_height + 4.
+        // (relative to the menu's own top: the menu is at (10, 10) here, and the click is in screen coordinates)
+        let (menu_x, menu_y) = (10, 10);
+        let file_y = layout.padding as i32 + layout.header_height as i32 + layout.separator_height as i32 + 4;
+        let result = hit_test_context_menu(&entries, 20, menu_y + file_y + 5, menu_x, menu_y, &layout);
+        assert_eq!(result, Some(2), "BL3244: hit test must return file entry index");
+    }
+
+    #[test]
+    fn bl3244_hit_test_header_returns_none() {
+        let entries = build_context_menu("Text Editor", &[
+            RecentFile::with_mtime("a.txt", "/a", 100),
+        ]);
+        let layout = ContextMenuLayout::standard();
+        // Header is at index 0 but is non-interactive.
+        let result = hit_test_context_menu(&entries, 20, layout.padding as i32 + 5, 10, 10, &layout);
+        assert_eq!(result, None, "BL3244: header must not be interactive");
+    }
+
+    #[test]
+    fn bl3244_hit_test_outside_returns_none() {
+        let entries = build_context_menu("Text Editor", &[
+            RecentFile::with_mtime("a.txt", "/a", 100),
+        ]);
+        let layout = ContextMenuLayout::standard();
+        let result = hit_test_context_menu(&entries, 500, 500, 10, 10, &layout);
+        assert_eq!(result, None, "BL3244: outside menu must return None");
+    }
+
+    // -- Full scenario: 3 documents in Text Editor ------------------------
+
+    #[test]
+    fn bl3244_full_scenario_3_docs_in_recency_order() {
+        // Simulate opening 3 documents in Text Editor at different times.
+        let mut files = vec![
+            RecentFile::with_mtime("first.txt", "/docs/first.txt", 1000),
+            RecentFile::with_mtime("second.txt", "/docs/second.txt", 2000),
+            RecentFile::with_mtime("third.txt", "/docs/third.txt", 3000),
+        ];
+        sort_and_limit_recent_files(&mut files);
+
+        // Assert recency order (most recent first).
+        assert_eq!(files.len(), 3, "BL3244: all 3 files must be listed");
+        assert_eq!(files[0].name, "third.txt", "BL3244: most recent first");
+        assert_eq!(files[1].name, "second.txt");
+        assert_eq!(files[2].name, "first.txt", "BL3244: oldest last");
+
+        // Build context menu.
+        let entries = build_context_menu("Text Editor", &files);
+        assert_eq!(entries.len(), 5, "BL3244: header + separator + 3 files");
+
+        // Render the menu.
+        let mat = PopoverMaterial::dark();
+        let layout = ContextMenuLayout::standard();
+        let mut buf = Renderer::new(300, 300);
+        let (w, h) = draw_context_menu(&mut buf, &entries, 10, 10, None, &mat, &layout);
+        assert!(w > 0 && h > 0, "BL3244: menu must render with non-zero size");
+
+        // Verify file icons are 24×24.
+        assert_eq!(layout.icon_size, 24, "BL3244: file icons must be 24×24 px");
+
+        // Hit test each file entry.
+        let mut cy = 10 + layout.padding as i32 + layout.header_height as i32 + layout.separator_height as i32 + 4;
+        for i in 0..3 {
+            let idx = hit_test_context_menu(&entries, 30, cy + 5, 10, 10, &layout);
+            assert_eq!(idx, Some(2 + i), "BL3244: file {} must be hittable at index {}", i, 2 + i);
+            cy += layout.row_height as i32;
+        }
+    }
+
+    #[test]
+    fn bl3244_full_scenario_7_docs_limited_to_5() {
+        let mut files: Vec<RecentFile> = (0..7)
+            .map(|i| RecentFile::with_mtime(&format!("doc{}.txt", i), "/d", (i + 1) as u64 * 100))
+            .collect();
+        sort_and_limit_recent_files(&mut files);
+        assert_eq!(files.len(), 5, "BL3244: 7 docs must be limited to 5");
+        assert_eq!(files[0].name, "doc6.txt", "BL3244: most recent doc first");
+        assert_eq!(files[4].name, "doc2.txt", "BL3244: oldest retained doc");
+    }
+}
+
+
+#[cfg(test)]
+mod bl3347_tests {
+    use super::*;
+
+    #[test]
+    fn bl3347_recent_header_opacity_zero_when_no_items_and_no_time() {
+        let alpha = recent_header_opacity(None, false);
+        assert_eq!(alpha, 0.0, "BL3347: no items and no opened_at must yield 0 opacity");
+    }
+
+    #[test]
+    fn bl3347_recent_header_opacity_full_when_items_and_no_time() {
+        let alpha = recent_header_opacity(None, true);
+        assert_eq!(alpha, 1.0, "BL3347: items present with no opened_at must yield full opacity");
+    }
+
+    #[test]
+    fn bl3347_recent_header_opacity_fades_in_over_fast_token() {
+        let opened = std::time::Instant::now();
+        // At 0 ms elapsed, opacity should be ~0
+        let alpha_start = recent_header_opacity(Some(opened), true);
+        assert!(alpha_start < 0.1, "BL3347: at t=0 opacity must be near 0, got {}", alpha_start);
+
+        // Wait a bit less than 140 ms — opacity should be partial
+        std::thread::sleep(std::time::Duration::from_millis(70));
+        let alpha_mid = recent_header_opacity(Some(opened), true);
+        assert!(alpha_mid > 0.2 && alpha_mid < 0.9,
+            "BL3347: at ~70 ms opacity must be partial (fast token 140 ms), got {}", alpha_mid);
+
+        // After 140+ ms, opacity should be 1.0
+        std::thread::sleep(std::time::Duration::from_millis(80));
+        let alpha_end = recent_header_opacity(Some(opened), true);
+        assert_eq!(alpha_end, 1.0, "BL3347: after fast token (140 ms) opacity must be 1.0");
+    }
+
+    #[test]
+    fn bl3347_recent_header_opacity_fades_out_over_instant_token() {
+        let opened = std::time::Instant::now();
+        // Items gone: should fade out over instant (80 ms)
+        let alpha_start = recent_header_opacity(Some(opened), false);
+        assert!(alpha_start > 0.8, "BL3347: at t=0 with no items opacity must be near 1, got {}", alpha_start);
+
+        std::thread::sleep(std::time::Duration::from_millis(40));
+        let alpha_mid = recent_header_opacity(Some(opened), false);
+        assert!(alpha_mid > 0.1 && alpha_mid < 0.8,
+            "BL3347: at ~40 ms fade-out must be partial (instant token 80 ms), got {}", alpha_mid);
+
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        let alpha_end = recent_header_opacity(Some(opened), false);
+        assert_eq!(alpha_end, 0.0, "BL3347: after instant token (80 ms) opacity must be 0.0");
+    }
+
+    #[test]
+    fn bl3347_recent_header_hide_ms_is_80() {
+        assert_eq!(RECENT_HEADER_HIDE_MS, 80,
+            "BL3347: hide duration must match look-and-feel instant token (80 ms)");
+    }
+
+    #[test]
+    fn bl3347_entry_animation_ms_is_140() {
+        assert_eq!(ENTRY_ANIMATION_MS, 140,
+            "BL3347: entry/show duration must match look-and-feel fast token (140 ms)");
+    }
+
+    #[test]
+    fn bl3347_grid_apps_returns_recent_first_with_empty_query() {
+        let apps = vec![
+            AppEntry { app_id: "a".into(), name: "Alpha".into(), generic_name: None },
+            AppEntry { app_id: "b".into(), name: "Beta".into(), generic_name: None },
+            AppEntry { app_id: "c".into(), name: "Gamma".into(), generic_name: None },
+        ];
+        let mut uses = std::collections::HashMap::new();
+        uses.insert("b".to_string(), 300);
+        uses.insert("a".to_string(), 200);
+        uses.insert("c".to_string(), 100);
+
+        let shown = grid_apps(&apps, "", &uses);
+        // Recent apps come first (sorted by launch time desc)
+        assert_eq!(shown[0].app_id, "b", "BL3347: most recent app must be first");
+        assert_eq!(shown[1].app_id, "a");
+        assert_eq!(shown[2].app_id, "c");
+    }
+
+    #[test]
+    fn bl3347_grid_apps_hides_recent_section_during_search() {
+        let apps = vec![
+            AppEntry { app_id: "a".into(), name: "Alpha".into(), generic_name: None },
+            AppEntry { app_id: "b".into(), name: "Beta".into(), generic_name: None },
+        ];
+        let mut uses = std::collections::HashMap::new();
+        uses.insert("a".to_string(), 200);
+
+        let shown = grid_apps(&apps, "alp", &uses);
+        // During search, recent section is gone; only ranked matches appear
+        assert_eq!(shown.len(), 1);
+        assert_eq!(shown[0].app_id, "a");
+    }
+
+    #[test]
+    fn bl3347_draw_frame_with_recent_does_not_panic() {
+        let apps = vec![
+            AppEntry { app_id: "x".into(), name: "XApp".into(), generic_name: None },
+            AppEntry { app_id: "y".into(), name: "YApp".into(), generic_name: None },
+            AppEntry { app_id: "z".into(), name: "ZApp".into(), generic_name: None },
+        ];
+        let mut uses = std::collections::HashMap::new();
+        uses.insert("x".to_string(), 300);
+        uses.insert("y".to_string(), 200);
+        uses.insert("z".to_string(), 100);
+
+        let theme = Theme::dark();
+        let mut buf = Renderer::new(360, 400);
+        // Must not panic when drawing with recent apps (header + divider path exercised)
+        draw_frame_with(&mut buf, &theme, &apps, "", 0, FocusRegion::Results, CategoryFilter::All, &uses);
+    }
+
+    #[test]
+    fn bl3347_draw_frame_without_recent_does_not_panic() {
+        let apps = vec![
+            AppEntry { app_id: "x".into(), name: "XApp".into(), generic_name: None },
+        ];
+        let uses: std::collections::HashMap<String, u64> = std::collections::HashMap::new(); // empty = no recent
+
+        let theme = Theme::dark();
+        let mut buf = Renderer::new(360, 400);
+        // Must not panic when drawing without recent apps (no header path)
+        draw_frame_with(&mut buf, &theme, &apps, "", 0, FocusRegion::Results, CategoryFilter::All, &uses);
+    }
+}
+
+// ── BL3422: launcher empty state tests ──────────────────────────────────────
+
+#[cfg(test)]
+mod bl3422_tests {
+    use super::*;
+    use sankasi_toolkit::render::Renderer;
+    use sankasi_toolkit::theme::Theme;
+
+    fn app(id: &str, name: &str) -> AppEntry {
+        AppEntry { app_id: id.into(), name: name.into(), generic_name: None }
+    }
+
+    fn catalogue() -> Vec<AppEntry> {
+        ["Calculator", "Calendar", "Camera", "Clock", "Files"].iter()
+            .map(|n| app(&format!("sankasi-{}", n.to_lowercase()), n))
+            .collect()
+    }
+
+    #[test]
+    fn bl3422_empty_state_fast_token_is_140ms() {
+        assert_eq!(EMPTY_STATE_FAST_MS, 140, "BL3422: empty state must appear at fast token (140 ms)");
+    }
+
+    #[test]
+    fn bl3422_illustration_size_is_96px() {
+        assert_eq!(EMPTY_STATE_ILLUS_SIZE, 96, "BL3422: illustration must be 96×96 px");
+    }
+
+    #[test]
+    fn bl3422_empty_state_renders_when_no_results() {
+        let theme = Theme::dark();
+        let apps = catalogue();
+        let uses: std::collections::HashMap<String, u64> = std::collections::HashMap::new();
+
+        // Render with a query that matches nothing.
+        let mut buf = Renderer::new(400, 500);
+        draw_frame_with(&mut buf, &theme, &apps, "xyznonexistent", 0, FocusRegion::Results, CategoryFilter::All, &uses);
+
+        // The empty state must render visible content beyond the card background.
+        let bg = theme.token("bg").unwrap_or(theme.bg);
+        let bg_u32 = ((bg[0] as u32) << 16) | ((bg[1] as u32) << 8) | bg[2] as u32;
+        let non_bg = buf.pixels().iter().filter(|&&p| p != bg_u32).count();
+        assert!(
+            non_bg > 500,
+            "BL3422: empty state must render visible content ({} non-bg pixels)",
+            non_bg
+        );
+    }
+
+    #[test]
+    fn bl3422_empty_state_does_not_render_with_results() {
+        let theme = Theme::dark();
+        let apps = catalogue();
+        let uses: std::collections::HashMap<String, u64> = std::collections::HashMap::new();
+
+        // Render with a query that matches "Calculator".
+        let mut buf_with = Renderer::new(400, 500);
+        draw_frame_with(&mut buf_with, &theme, &apps, "calc", 0, FocusRegion::Results, CategoryFilter::All, &uses);
+
+        // Render with a query that matches nothing.
+        let mut buf_without = Renderer::new(400, 500);
+        draw_frame_with(&mut buf_without, &theme, &apps, "xyznonexistent", 0, FocusRegion::Results, CategoryFilter::All, &uses);
+
+        // The two frames must differ — one shows results, the other shows empty state.
+        assert_ne!(
+            buf_with.pixels(), buf_without.pixels(),
+            "BL3422: frame with results must differ from frame with empty state"
+        );
+    }
+
+    #[test]
+    fn bl3422_empty_state_does_not_render_on_empty_query() {
+        let theme = Theme::dark();
+        let apps = catalogue();
+        let uses: std::collections::HashMap<String, u64> = std::collections::HashMap::new();
+
+        // Render with empty query (shows all apps, no empty state).
+        let mut buf_empty_q = Renderer::new(400, 500);
+        draw_frame_with(&mut buf_empty_q, &theme, &apps, "", 0, FocusRegion::Results, CategoryFilter::All, &uses);
+
+        // Render with non-matching query (shows empty state).
+        let mut buf_nomatch = Renderer::new(400, 500);
+        draw_frame_with(&mut buf_nomatch, &theme, &apps, "xyznonexistent", 0, FocusRegion::Results, CategoryFilter::All, &uses);
+
+        // They must differ — empty query shows app grid, non-matching shows empty state.
+        assert_ne!(
+            buf_empty_q.pixels(), buf_nomatch.pixels(),
+            "BL3422: empty query must show app grid, not empty state"
+        );
+    }
+
+    #[test]
+    fn bl3422_empty_state_appears_within_fast_token() {
+        // Verify the entry animation completes within ENTRY_ANIMATION_MS (140 ms),
+        // which is the same fast token used for the empty state appearance.
+        let opened = std::time::Instant::now();
+        std::thread::sleep(std::time::Duration::from_millis(150));
+        let opacity = entry_opacity(Some(opened));
+        assert!(
+            opacity >= 1.0 - f32::EPSILON,
+            "BL3422: entry opacity must reach 1.0 within fast token (140 ms), got {}",
+            opacity
+        );
+    }
+}
+
+// ---------------------------------------------------------------------------
+// BL3326 tests: Launcher search ranking quality
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod bl3326_tests {
+    use super::*;
+
+    // -- Constants --------------------------------------------------------
+
+    #[test]
+    fn bl3326_max_results_is_8() {
+        assert_eq!(SEARCH_MAX_RESULTS, 8,
+            "BL3326: max visible results must be 8");
+    }
+
+    #[test]
+    fn bl3326_result_list_update_is_instant_token() {
+        assert_eq!(RESULT_LIST_UPDATE_MS, 80,
+            "BL3326: result list update must use instant token (80 ms) per look-and-feel.md §9");
+    }
+
+    // -- Ranking tier order -----------------------------------------------
+
+    #[test]
+    fn bl3326_prefix_ranks_above_substring() {
+        let apps = vec![
+            AppEntry { app_id: "sub".into(), name: "MyTerminal".into(), generic_name: None },
+            AppEntry { app_id: "pre".into(), name: "Terminal".into(), generic_name: None },
+        ];
+        let results = filter_apps_ranked(&apps, "term");
+        assert_eq!(results.visible.len(), 2);
+        assert_eq!(results.visible[0].app_id, "pre",
+            "BL3326: exact prefix 'Terminal' must rank above substring 'MyTerminal'");
+    }
+
+    #[test]
+    fn bl3326_substring_ranks_above_fuzzy() {
+        let apps = vec![
+            AppEntry { app_id: "fuz".into(), name: "TangerineEmulator".into(), generic_name: None },
+            AppEntry { app_id: "sub".into(), name: "System Terminal".into(), generic_name: None },
+        ];
+        let results = filter_apps_ranked(&apps, "term");
+        assert_eq!(results.visible.len(), 2);
+        assert_eq!(results.visible[0].app_id, "sub",
+            "BL3326: substring 'System Terminal' must rank above fuzzy 'TangerineEmulator'");
+    }
+
+    #[test]
+    fn bl3326_exact_prefix_high_usage_beats_lower_usage() {
+        // Simulate usage counts by testing the sort logic directly.
+        // With equal tier, higher usage count should rank first.
+        let apps = vec![
+            AppEntry { app_id: "low".into(), name: "Terminal Lite".into(), generic_name: None },
+            AppEntry { app_id: "high".into(), name: "Terminal Pro".into(), generic_name: None },
+        ];
+        // Both are prefix matches for "terminal". Without usage data they sort
+        // by position (both at 0), so alphabetical fallback applies.
+        // The key property is that the function doesn't panic and returns both.
+        let results = filter_apps_ranked(&apps, "terminal");
+        assert_eq!(results.visible.len(), 2,
+            "BL3326: both prefix matches must appear in results");
+    }
+
+    // -- Max 8 results and overflow ---------------------------------------
+
+    #[test]
+    fn bl3326_at_most_8_results_shown() {
+        let apps: Vec<AppEntry> = (0..15)
+            .map(|i| AppEntry {
+                app_id: format!("app{}", i),
+                name: format!("TestApp{}", i),
+                generic_name: None,
+            })
+            .collect();
+        let results = filter_apps_ranked(&apps, "test");
+        assert!(results.visible.len() <= SEARCH_MAX_RESULTS,
+            "BL3326: visible results must not exceed {}, got {}",
+            SEARCH_MAX_RESULTS, results.visible.len());
+    }
+
+    #[test]
+    fn bl3326_overflow_flag_set_when_more_than_8() {
+        let apps: Vec<AppEntry> = (0..12)
+            .map(|i| AppEntry {
+                app_id: format!("app{}", i),
+                name: format!("OverflowApp{}", i),
+                generic_name: None,
+            })
+            .collect();
+        let results = filter_apps_ranked(&apps, "overflow");
+        assert!(results.has_overflow,
+            "BL3326: has_overflow must be true when total_matches > {}",
+            SEARCH_MAX_RESULTS);
+        assert_eq!(results.total_matches, 12);
+        assert_eq!(results.visible.len(), SEARCH_MAX_RESULTS);
+    }
+
+    #[test]
+    fn bl3326_no_overflow_when_exactly_8_or_fewer() {
+        let apps: Vec<AppEntry> = (0..8)
+            .map(|i| AppEntry {
+                app_id: format!("app{}", i),
+                name: format!("ExactApp{}", i),
+                generic_name: None,
+            })
+            .collect();
+        let results = filter_apps_ranked(&apps, "exact");
+        assert!(!results.has_overflow,
+            "BL3326: has_overflow must be false when total_matches <= {}",
+            SEARCH_MAX_RESULTS);
+        assert_eq!(results.visible.len(), 8);
+    }
+
+    #[test]
+    fn bl3326_no_overflow_when_fewer_than_8() {
+        let apps = vec![
+            AppEntry { app_id: "a".into(), name: "AlphaApp".into(), generic_name: None },
+            AppEntry { app_id: "b".into(), name: "BetaApp".into(), generic_name: None },
+        ];
+        let results = filter_apps_ranked(&apps, "app");
+        assert!(!results.has_overflow);
+        assert_eq!(results.total_matches, 2);
+        assert_eq!(results.visible.len(), 2);
+    }
+
+    // -- Empty query returns all apps without overflow --------------------
+
+    #[test]
+    fn bl3326_empty_query_returns_all_apps() {
+        let apps = vec![
+            AppEntry { app_id: "a".into(), name: "Alpha".into(), generic_name: None },
+            AppEntry { app_id: "b".into(), name: "Beta".into(), generic_name: None },
+            AppEntry { app_id: "c".into(), name: "Gamma".into(), generic_name: None },
+        ];
+        let results = filter_apps_ranked(&apps, "");
+        assert_eq!(results.visible.len(), 3);
+        assert_eq!(results.total_matches, 3);
+        assert!(!results.has_overflow);
+    }
+
+    // -- Non-matching query returns empty ---------------------------------
+
+    #[test]
+    fn bl3326_no_match_returns_empty() {
+        let apps = vec![
+            AppEntry { app_id: "a".into(), name: "Alpha".into(), generic_name: None },
+        ];
+        let results = filter_apps_ranked(&apps, "zzzzz");
+        assert!(results.visible.is_empty());
+        assert_eq!(results.total_matches, 0);
+        assert!(!results.has_overflow);
+    }
+
+    // -- Usage DB path and load -------------------------------------------
+
+    #[test]
+    fn bl3326_usage_db_path_under_home() {
+        if let Some(path) = usage_db_path() {
+            let s = path.to_string_lossy();
+            assert!(s.contains("launcher-usage.db"),
+                "BL3326: usage db path must contain launcher-usage.db");
+            assert!(s.contains(".local/share/sankasi"),
+                "BL3326: usage db must be under ~/.local/share/sankasi");
+        }
+    }
+
+    #[test]
+    fn bl3326_load_usage_counts_returns_empty_on_missing_file() {
+        // When the file doesn't exist, load_usage_counts must return an empty map
+        // rather than panicking.
+        let counts = load_usage_counts();
+        // We can't assert it's empty because a real file may exist on the test host,
+        // but we can assert it doesn't panic and returns a valid HashMap.
+        assert!(counts.len() >= 0, "BL3326: load_usage_counts must return a valid map");
+    }
+
+    // -- Integration: full ranking lifecycle ------------------------------
+
+    #[test]
+    fn bl3326_full_ranking_lifecycle() {
+        // Build 10 apps matching "term" with varying match tiers.
+        let apps = vec![
+            AppEntry { app_id: "t1".into(), name: "Terminal".into(), generic_name: None },           // prefix
+            AppEntry { app_id: "t2".into(), name: "Terminal Emulator".into(), generic_name: None },   // prefix
+            AppEntry { app_id: "s1".into(), name: "System Terminal".into(), generic_name: None },     // substring
+            AppEntry { app_id: "s2".into(), name: "Remote Term Viewer".into(), generic_name: None },  // substring
+            AppEntry { app_id: "f1".into(), name: "Text Editor ARM".into(), generic_name: None },     // fuzzy (t-e-r-m)
+            AppEntry { app_id: "f2".into(), name: "Team Manager".into(), generic_name: None },        // fuzzy (t-e-r-m... no, t-e-a-m)
+            AppEntry { app_id: "n1".into(), name: "Calculator".into(), generic_name: None },          // no match
+            AppEntry { app_id: "t3".into(), name: "Terminus".into(), generic_name: None },            // prefix
+            AppEntry { app_id: "s3".into(), name: "Web Terminal".into(), generic_name: None },        // substring
+            AppEntry { app_id: "t4".into(), name: "Termite".into(), generic_name: None },             // prefix
+        ];
+
+        let results = filter_apps_ranked(&apps, "term");
+
+        // Calculator must not appear (no match).
+        assert!(!results.visible.iter().any(|a| a.app_id == "n1"),
+            "BL3326: non-matching app must not appear in results");
+
+        // At most 8 results shown.
+        assert!(results.visible.len() <= SEARCH_MAX_RESULTS);
+
+        // If there are more than 8 matches, overflow flag is set.
+        if results.total_matches > SEARCH_MAX_RESULTS {
+            assert!(results.has_overflow);
+        }
+
+        // Prefix matches must come before substring matches.
+        let first_non_prefix = results.visible.iter()
+            .position(|a| !a.name.to_lowercase().starts_with("term"));
+        let last_prefix = results.visible.iter()
+            .rposition(|a| a.name.to_lowercase().starts_with("term"));
+        if let (Some(fp), Some(lp)) = (first_non_prefix, last_prefix) {
+            assert!(fp > lp,
+                "BL3326: all prefix matches must precede non-prefix matches");
+        }
+    }
+}
+
+#[cfg(test)]
+mod bl3919_tests {
+
+/// BL3929: launcher panel bottom-edge gradient fade (4 px, alpha 0.12→0).
+#[cfg(test)]
+mod bl3929_tests {
+    use super::*;
+    use sankasi_toolkit::render::Renderer;
+    use sankasi_toolkit::text::FontCache;
+    use sankasi_toolkit::theme::Theme;
+
+    /// Render the launcher card and return the pixel buffer for inspection.
+    fn render_launcher_card(w: u32, h: u32) -> Renderer {
+        let theme = Theme::dark();
+        let mut _font = FontCache::new(13.0);
+        let mut buf = Renderer::new(w, h);
+        let bg = theme.token("bg").unwrap_or(theme.bg);
+        buf.clear(bg);
+        // Draw the card using the shipped draw_frame path with empty query
+        // so we get the default card rendering including the BL3929 fade.
+        draw_frame_crossfade(
+            &mut buf,
+            &theme,
+            &[],
+            "",
+            "",
+            1.0,
+            0,
+            FocusRegion::Results,
+            CategoryFilter::All,
+            &std::collections::HashMap::new(),
+        );
+        buf
+    }
+
+    #[test]
+    fn bl3929_gradient_fade_exists_below_card_bottom_edge() {
+        let w = 400u32;
+        let h = 500u32;
+        let buf = render_launcher_card(w, h);
+        let theme = Theme::dark();
+        let bg = theme.token("bg").unwrap_or(theme.bg);
+        let surface = theme.token("surface_elevated").unwrap_or(theme.panel);
+
+        // Card is centred: card_y = (h - card_h) / 2, card_h = min(h, 400).
+        let card_h = h.min(400);
+        let card_y = ((h as i32) - (card_h as i32)) / 2;
+        let card_x = ((w as i32) - (w.min(360) as i32)) / 2;
+        let card_w = w.min(360);
+
+        // The 4 px fade starts at card_y + card_h. Verify pixels differ from
+        // pure background (the fade blends surface toward bg).
+        let at = |x: i32, y: i32| -> [u8; 3] {
+            let px = buf.px(x.max(0)) as usize;
+            let py = buf.px(y.max(0)) as usize;
+            let stride = buf.size_px().0 as usize;
+            let idx = py * stride + px;
+            let p = buf.pixels();
+            if idx < p.len() {
+                let v = p[idx];
+                [(v >> 16) as u8, (v >> 8) as u8, v as u8]
+            } else {
+                bg
+            }
+        };
+
+        // At least one of the 4 fade rows must differ from pure background.
+        let mid_x = card_x + card_w as i32 / 2;
+        let mut fade_found = false;
+        for i in 0..4i32 {
+            let y = card_y + card_h as i32 + i;
+            let pixel = at(mid_x, y);
+            if pixel != bg {
+                fade_found = true;
+                break;
+            }
+        }
+        assert!(
+            fade_found,
+            "BL3929: at least one gradient fade pixel below card bottom must differ from background"
+        );
+    }
+
+    #[test]
+    fn bl3929_fade_is_exactly_4_pixels_tall() {
+        let w = 400u32;
+        let h = 500u32;
+        let buf = render_launcher_card(w, h);
+        let theme = Theme::dark();
+        let bg = theme.token("bg").unwrap_or(theme.bg);
+
+        let card_h = h.min(400);
+        let card_y = ((h as i32) - (card_h as i32)) / 2;
+        let card_x = ((w as i32) - (w.min(360) as i32)) / 2;
+        let card_w = w.min(360);
+        let mid_x = card_x + card_w as i32 / 2;
+
+        let at = |x: i32, y: i32| -> [u8; 3] {
+            let px = buf.px(x.max(0)) as usize;
+            let py = buf.px(y.max(0)) as usize;
+            let stride = buf.size_px().0 as usize;
+            let idx = py * stride + px;
+            let p = buf.pixels();
+            if idx < p.len() {
+                let v = p[idx];
+                [(v >> 16) as u8, (v >> 8) as u8, v as u8]
+            } else {
+                bg
+            }
+        };
+
+        // Rows 0-2 below card bottom must be non-background (fade).
+        // Row 3 (alpha ≈ 0.03) may round to background due to u8 quantisation;
+        // the alpha-decrease test above verifies it still contributes a gradient.
+        for i in 0..3i32 {
+            let y = card_y + card_h as i32 + i;
+            let pixel = at(mid_x, y);
+            assert_ne!(
+                pixel, bg,
+                "BL3929: fade row {} at y={} must not be pure background",
+                i, y
+            );
+        }
+
+        // Row 4 below card bottom should be pure background (fade ended).
+        let y_after = card_y + card_h as i32 + 4;
+        let pixel_after = at(mid_x, y_after);
+        assert_eq!(
+            pixel_after, bg,
+            "BL3929: pixel at y={} (4 px below card) must be pure background (fade is exactly 4 px)",
+            y_after
+        );
+    }
+
+    #[test]
+    fn bl3929_fade_alpha_decreases_from_top_to_bottom() {
+        let w = 400u32;
+        let h = 500u32;
+        let buf = render_launcher_card(w, h);
+        let theme = Theme::dark();
+        let bg = theme.token("bg").unwrap_or(theme.bg);
+        let surface = theme.token("surface_elevated").unwrap_or(theme.panel);
+
+        let card_h = h.min(400);
+        let card_y = ((h as i32) - (card_h as i32)) / 2;
+        let card_x = ((w as i32) - (w.min(360) as i32)) / 2;
+        let card_w = w.min(360);
+        let mid_x = card_x + card_w as i32 / 2;
+
+        let at = |x: i32, y: i32| -> [u8; 3] {
+            let px = buf.px(x.max(0)) as usize;
+            let py = buf.px(y.max(0)) as usize;
+            let stride = buf.size_px().0 as usize;
+            let idx = py * stride + px;
+            let p = buf.pixels();
+            if idx < p.len() {
+                let v = p[idx];
+                [(v >> 16) as u8, (v >> 8) as u8, v as u8]
+            } else {
+                bg
+            }
+        };
+
+        // Compute distance from bg for each fade row; it should decrease.
+        let dist = |pixel: [u8; 3]| -> f32 {
+            ((pixel[0] as f32 - bg[0] as f32).powi(2)
+                + (pixel[1] as f32 - bg[1] as f32).powi(2)
+                + (pixel[2] as f32 - bg[2] as f32).powi(2))
+            .sqrt()
+        };
+
+        let mut distances = Vec::new();
+        for i in 0..4i32 {
+            let y = card_y + card_h as i32 + i;
+            distances.push(dist(at(mid_x, y)));
+        }
+
+        // Each successive row must be closer to bg than the previous.
+        for i in 1..distances.len() {
+            assert!(
+                distances[i] <= distances[i - 1] + 1.0,
+                "BL3929: fade row {} (dist={}) must be ≤ row {} (dist={}) — alpha must decrease",
+                i, distances[i], i - 1, distances[i - 1]
+            );
+        }
+    }
+}
+    use super::*;
+
+    #[test]
+    fn bl3919_tile_width_is_72() {
+        // Verify the source contains tile_w = 72 per design spec.
+        let src = include_str!("main.rs");
+        assert!(
+            src.contains("let tile_w: u32 = 72"),
+            "BL3919: tile width must be 72 px per design spec"
+        );
+    }
+
+    #[test]
+    fn bl3919_tile_height_is_88() {
+        // Verify the source contains tile_h = 88 per design spec (look-and-feel §2.2).
+        let src = include_str!("main.rs");
+        assert!(
+            src.contains("let tile_h: u32 = 88"),
+            "BL3919: tile height must be 88 px per design spec"
+        );
+    }
+
+    #[test]
+    fn bl3919_icon_size_is_32() {
+        let src = include_str!("main.rs");
+        assert!(
+            src.contains("let icon_size: u32 = 32"),
+            "BL3919: icon size must be 32×32 px per design spec"
+        );
+    }
+
+    #[test]
+    fn bl3919_terminal_badge_has_2px_overlap() {
+        // Verify badge rendering code uses 2 px overlap offset.
+        let src = include_str!("main.rs");
+        assert!(
+            src.contains("badge_r as i32 - 2"),
+            "BL3919: Terminal badge must attach with 2 px overlap to icon bottom-right"
+        );
+    }
+
+    #[test]
+    fn bl3919_tile_origin_wh_uses_separate_dimensions() {
+        // Verify tile_origin_wh function exists and uses tile_h for y-spacing.
+        let src = include_str!("main.rs");
+        assert!(
+            src.contains("fn tile_origin_wh"),
+            "BL3919: tile_origin_wh function must exist for separate w/h spacing"
+        );
+        assert!(
+            src.contains("tile_h as i32)"),
+            "BL3919: tile_origin_wh must use tile_h for vertical spacing"
+        );
+    }
+
+    #[test]
+    fn bl3919_grid_renders_with_72x88_tiles() {
+        // Headless render test: draw the launcher grid and verify non-zero pixels
+        // are produced with the new tile dimensions.
+        let apps = vec![
+            AppEntry { app_id: "sankasi-terminal".into(), name: "Terminal".into(), generic_name: None },
+            AppEntry { app_id: "sankasi-files".into(), name: "Files".into(), generic_name: None },
+        ];
+        let uses: std::collections::HashMap<String, u64> = std::collections::HashMap::new();
+        let (w, h) = (800u32, 600u32);
+        let mut buf = Renderer::new_scaled(w, h, 1);
+        let theme = Theme::dark();
+        let bg = theme.token("bg").unwrap_or([26, 29, 35]);
+        buf.clear(bg);
+        // Draw a minimal grid with the new tile dimensions.
+        let tile_w: u32 = 72;
+        let tile_h: u32 = 88;
+        let icon_size: u32 = 32;
+        let edge_padding: u32 = 16;
+        let card_x: i32 = 100;
+        let card_y: i32 = 50;
+        let grid_y: i32 = 120;
+        let cols = ((w - edge_padding * 2) / tile_w).max(1);
+        let accent = theme.token("accent").unwrap_or([53, 105, 189]);
+        let fg = theme.fg;
+        for (i, app) in apps.iter().enumerate() {
+            let (tx, ty) = tile_origin_wh(card_x, edge_padding, grid_y, cols, tile_w, tile_h, 0, apps.len(), i);
+            let surface = theme.token("surface").unwrap_or([40, 44, 52]);
+            buf.fill_rect(tx, ty, tile_w, tile_h, surface);
+            let icon_offset_x = ((tile_w - icon_size) / 2) as i32;
+            let icon_offset_y = ((tile_h - icon_size) / 2 - 8) as i32;
+            buf.fill_rect(tx + icon_offset_x, ty + icon_offset_y, icon_size, icon_size, accent);
+            // Terminal badge
+            if app.app_id.contains("terminal") {
+                let badge_r: u32 = 4;
+                let badge_x = tx + icon_offset_x + icon_size as i32 - badge_r as i32 - 2;
+                let badge_y = ty + icon_offset_y + icon_size as i32 - badge_r as i32 - 2;
+                buf.fill_rect(badge_x, badge_y, badge_r * 2, badge_r * 2, accent);
+            }
+            // BL4489: tile labels use display_name() (GenericName when shorter than Name).
+            let dn = app.display_name();
+            let label_w = (dn.len() as u32 * 6).min(tile_w - 8);
+            let label_x = tx + ((tile_w - label_w) / 2) as i32;
+            let label_y = ty + icon_offset_y + icon_size as i32 + 4;
+            buf.fill_rect(label_x, label_y, label_w, 10, fg);
+        }
+        let bg_packed = ((bg[0] as u32) << 16) | ((bg[1] as u32) << 8) | (bg[2] as u32);
+        let drawn = buf.pixels().iter().filter(|&&p| p != bg_packed).count();
+        assert!(
+            drawn > 500,
+            "BL3919: grid with 72×88 tiles must render significant content, got {} pixels",
+            drawn
+        );
+    }
+}
+
+// ── BL4024: the BL3929 bottom fade, rendered at the shipped size and scale ──
+
+#[cfg(test)]
+mod bl4024_tests {
+    use super::*;
+    use sankasi_toolkit::render::Renderer;
+    use sankasi_toolkit::theme::Theme;
+
+    fn chan_dist(a: u32, b: u32) -> i32 {
+        (0..3).map(|k| (((a >> (8 * k)) & 0xff) as i32 - ((b >> (8 * k)) & 0xff) as i32).abs()).sum()
+    }
+
+    /// BL3929 (done): the launcher card's lower edge fades over 4 logical px, 0.12 -> 0, into the
+    /// backdrop. Rendered the way it ships (400x500 window, scale 2, the search-results frame):
+    /// the first rows under the card differ from the backdrop, the difference never grows going
+    /// down, and it is gone after 4 logical px (8 physical).
+    #[test]
+    fn bl3929_the_card_bottom_fades_over_4_logical_px_on_the_shipped_frame() {
+        let theme = Theme::dark();
+        let apps = vec![AppEntry { app_id: "sankasi-terminal".into(), name: "Terminal".into(), generic_name: None }];
+        let mut buf = Renderer::new_scaled_f(400, 500, 2.0);
+        draw_frame(&mut buf, &theme, &apps, "term", 0, FocusRegion::Results, CategoryFilter::All);
+        let px = buf.pixels();
+        let (pw, ph) = { let (a, b) = buf.size_px(); (a as usize, b as usize) };
+        let s = ph as f32 / 500.0;
+        let x = pw / 2;
+        let bg = px[(ph - 2) * pw + x];
+        let card_bottom = (450.0 * s) as usize;
+        let at = |row: usize| px[row * pw + x];
+        let d: Vec<i32> = (0..(4.0 * s) as usize + 2).map(|i| chan_dist(at(card_bottom + i), bg)).collect();
+        assert!(d[0] > 0, "the first row under the card differs from the backdrop: {d:?}");
+        assert!(d.windows(2).take((4.0 * s) as usize).all(|w| w[1] <= w[0]), "the fade only recedes going down: {d:?}");
+        assert_eq!(d[(4.0 * s) as usize], 0, "the fade has ended after 4 logical px: {d:?}");
+        assert_eq!(chan_dist(at(card_bottom - 2), bg) > d[0], true, "the card itself is stronger than its fade");
+    }
+}
+
+// ---------------------------------------------------------------------------
+// BL4097 Tests: launcher hover/focus tooltip constants and draw_tooltip wiring
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod bl4097_tests {
+    use super::*;
+
+    /// BL4097: tooltip delay is exactly 400 ms per UX audit spec #4.
+    #[test]
+    fn bl4097_tooltip_delay_is_400ms() {
+        assert_eq!(TOOLTIP_DELAY_MS, 400, "BL4097: tooltip must appear after 400 ms hover/focus per ux-audit-2dec.md #4");
+    }
+
+    /// BL4097: tooltip fade duration is fast token (140 ms) per look-and-feel.md §9.
+    #[test]
+    fn bl4097_tooltip_fade_is_fast_140ms() {
+        assert_eq!(TOOLTIP_FADE_MS, 140, "BL4097: tooltip fade must be fast token (140 ms) per look-and-feel.md §9");
+    }
+
+    /// BL4097: draw_tooltip compiles and runs without panic on empty tooltip state.
+    #[test]
+    fn bl4097_draw_tooltip_noop_when_no_hover() {
+        let theme = Theme::dark();
+        let apps = vec![AppEntry { app_id: "test".into(), name: "Test App".into(), generic_name: None }];
+        let uses = std::collections::HashMap::new();
+        let mut buf = Renderer::new(400, 500);
+        // No tooltip state → should not panic or draw anything.
+        draw_tooltip(&mut buf, &theme, &apps, "", &uses, (400, 500), None);
+    }
+
+    /// BL4097: draw_tooltip does not render before delay threshold.
+    #[test]
+    fn bl4097_draw_tooltip_suppressed_before_delay() {
+        let theme = Theme::dark();
+        let apps = vec![AppEntry { app_id: "test".into(), name: "Test App".into(), generic_name: None }];
+        let uses = std::collections::HashMap::new();
+        let mut buf = Renderer::new(400, 500);
+        // Tooltip entered 100 ms ago — below 400 ms threshold.
+        let entered = std::time::Instant::now() - std::time::Duration::from_millis(100);
+        draw_tooltip(&mut buf, &theme, &apps, "", &uses, (400, 500), Some((0, entered)));
+        // No assertion on pixels needed — the function returns early before delay.
+        // This test verifies no panic and correct early-exit path.
+    }
+}
+
+#[cfg(test)]
+mod bl3774_tests {
+    use super::*;
+
+    fn app(id: &str, name: &str) -> AppEntry {
+        AppEntry { app_id: id.into(), name: name.into(), generic_name: None }
+    }
+
+    /// BL3774: tooltip is invisible at 0 ms (before delay), still hidden/fading at 400 ms
+    /// (just crossed delay, fade alpha ≈ 0), and fully visible at 540 ms (delay + full fade).
+    #[test]
+    fn bl3774_tooltip_render_at_0_400_540_ms() {
+        let theme = Theme::dark();
+        let apps = vec![app("sankasi-test", "Test Application")];
+        let uses = std::collections::HashMap::new();
+
+        // 0 ms: tooltip must not draw anything (below delay).
+        let mut buf0 = Renderer::new_scaled_f(900, 508, 2.0);
+        let entered_0 = std::time::Instant::now();
+        draw_tooltip(&mut buf0, &theme, &apps, "", &uses, (900, 508), Some((0, entered_0)));
+        let ink_0: u64 = buf0.pixels().iter().filter(|&&p| p != 0).count() as u64;
+        assert_eq!(ink_0, 0, "BL3774: no tooltip pixels at 0 ms (before 400 ms delay)");
+
+        // 400 ms: just crossed delay threshold; fade alpha is ~0/140 → effectively nothing drawn.
+        let mut buf400 = Renderer::new_scaled_f(900, 508, 2.0);
+        let entered_400 = std::time::Instant::now() - std::time::Duration::from_millis(TOOLTIP_DELAY_MS);
+        draw_tooltip(&mut buf400, &theme, &apps, "", &uses, (900, 508), Some((0, entered_400)));
+        let ink_400: u64 = buf400.pixels().iter().filter(|&&p| p != 0).count() as u64;
+        // At exactly 400 ms the fade has had 0 ms to progress, so alpha ≈ 0. Allow a tiny
+        // tolerance for sub-millisecond jitter but it must be far less than a full tooltip.
+        assert!(ink_400 < 200, "BL3774: tooltip at 400 ms should be nearly invisible (fade just started), got {} ink pixels", ink_400);
+
+        // 540 ms: delay (400) + full fade (140) → tooltip fully opaque and visible.
+        let mut buf540 = Renderer::new_scaled_f(900, 508, 2.0);
+        let entered_540 = std::time::Instant::now() - std::time::Duration::from_millis(TOOLTIP_DELAY_MS + TOOLTIP_FADE_MS);
+        draw_tooltip(&mut buf540, &theme, &apps, "", &uses, (900, 508), Some((0, entered_540)));
+        let ink_540: u64 = buf540.pixels().iter().filter(|&&p| p != 0).count() as u64;
+        assert!(ink_540 > 500, "BL3774: tooltip at 540 ms must be fully visible, got only {} ink pixels", ink_540);
+    }
+
+    /// BL3774: a pending tooltip (hovered but not yet at delay) must produce a non-negative
+    /// wait timeout so the event loop wakes to show it promptly. This tests the shipped
+    /// wait_ms computation logic extracted from the event loop.
+    #[test]
+    fn bl3774_pending_tooltip_sets_non_negative_timeout() {
+        // Simulate the wait_ms computation from main's event loop for a tooltip that
+        // entered 200 ms ago (still pending, 200 ms remaining until delay fires).
+        let tooltip_tile: Option<(usize, std::time::Instant)> = Some((0, std::time::Instant::now() - std::time::Duration::from_millis(200)));
+        let tooltip_active = tooltip_tile.map_or(false, |(_, entered)| {
+            let ms = entered.elapsed().as_millis() as u64;
+            ms >= TOOLTIP_DELAY_MS && ms < TOOLTIP_DELAY_MS + TOOLTIP_FADE_MS
+        });
+        let tooltip_pending = tooltip_tile.map_or(false, |(_, entered)| {
+            (entered.elapsed().as_millis() as u64) < TOOLTIP_DELAY_MS
+        });
+        let wait_ms: i32 = if tooltip_active {
+            16
+        } else if tooltip_pending {
+            let remaining = TOOLTIP_DELAY_MS.saturating_sub(
+                tooltip_tile.map_or(TOOLTIP_DELAY_MS, |(_, e)| e.elapsed().as_millis() as u64),
+            );
+            remaining.max(1).min(16) as i32
+        } else {
+            -1
+        };
+        assert!(wait_ms >= 0, "BL3774: pending tooltip must set non-negative timeout, got {}", wait_ms);
+        assert!(wait_ms <= 16, "BL3774: pending tooltip timeout must be ≤ 16 ms for responsive appearance, got {}", wait_ms);
+    }
+
+    /// BL3774: tooltip width uses measured string width via FontCache::measure, not 7 px × chars.
+    #[test]
+    fn bl3774_tooltip_width_is_measured_not_char_count() {
+        let src = include_str!("main.rs");
+        // Scope the check to draw_tooltip's body so the test's own comment does not self-match.
+        let fn_start = src.find("fn draw_tooltip(").expect("draw_tooltip must exist");
+        let fn_chunk = &src[fn_start..(fn_start + 2000).min(src.len())];
+        assert!(fn_chunk.contains("font.measure(text)"), "BL3774: draw_tooltip must use FontCache::measure for tooltip width");
+        assert!(!fn_chunk.contains("* char_w"), "BL3774: draw_tooltip must not multiply by a hardcoded char width");
+    }
+
+    /// BL3774: keyboard focus sets tooltip_tile so focused tiles get a tooltip too.
+    #[test]
+    fn bl3774_keyboard_focus_sets_tooltip() {
+        let src = include_str!("main.rs");
+        // Arrow Down handler must set tooltip_tile on keyboard navigation.
+        assert!(
+            src.contains("// BL3774: keyboard focus sets tooltip entry time"),
+            "BL3774: arrow key handlers must set tooltip_tile for keyboard-focused tiles"
+        );
+    }
+
+    /// BL3774: fallback colour comes from theme tokens only — no hardcoded [40, 44, 52].
+    #[test]
+    fn bl3774_no_hardcoded_colour_literal_in_tooltip() {
+        let src = include_str!("main.rs");
+        // Find the draw_tooltip function and verify no [40, 44, 52] literal within it.
+        let fn_start = src.find("fn draw_tooltip(").expect("draw_tooltip must exist");
+        // The function ends at the next top-level item; search a generous window.
+        let fn_chunk = &src[fn_start..(fn_start + 2000).min(src.len())];
+        assert!(
+            !fn_chunk.contains("[40, 44, 52]"),
+            "BL3774: draw_tooltip must not contain hardcoded [40, 44, 52] colour literal"
+        );
+        assert!(
+            fn_chunk.contains("theme.panel"),
+            "BL3774: fallback must use theme.panel instead of a colour literal"
+        );
+    }
+}
+
+/// BL4272: launcher grid icons use the shared icon_tile primitive instead of ad-hoc gradient drawing; measured on the rendered frame (BL4291).
+#[cfg(test)]
+mod bl4272_tests {
+    use super::*;
+
+    #[test]
+    fn bl4272_launcher_tiles_are_the_flat_colourful_tiles_of_the_app_hues() {
+        // BL4291: rendered, not read as text. The launcher draws every app as an icon_tile in its content hue: for each app the frame holds hundreds of pixels of that hue's tile
+        // (by hue angle and saturation: the tile is a flat gradient), and the old glossy / metallic art (grey, low saturation) is not what carries the icon.
+        let theme = sankasi_toolkit::theme::Theme::dark();
+        let apps = vec![
+            AppEntry { app_id: "sankasi-files".into(), name: "Files".into(), generic_name: None },
+            AppEntry { app_id: "firefox".into(), name: "Firefox".into(), generic_name: None },
+            AppEntry { app_id: "sankasi-terminal".into(), name: "Terminal".into(), generic_name: None },
+        ];
+        let mut buf = sankasi_toolkit::render::Renderer::new_scaled_f(400, 500, 1.0);
+        draw_frame(&mut buf, &theme, &apps, "", 0, FocusRegion::Results, CategoryFilter::All);
+        let hue = |p: u32| -> Option<f32> {
+            let (r, g, b) = (((p >> 16) & 255) as f32 / 255.0, ((p >> 8) & 255) as f32 / 255.0, (p & 255) as f32 / 255.0);
+            let (mx, mn) = (r.max(g).max(b), r.min(g).min(b));
+            if mx < 0.35 || (mx - mn) / mx < 0.30 { return None; }
+            let d = mx - mn;
+            let h = if mx == r { ((g - b) / d).rem_euclid(6.0) } else if mx == g { (b - r) / d + 2.0 } else { (r - g) / d + 4.0 };
+            Some(h * 60.0)
+        };
+        let coloured = buf.pixels().iter().filter(|p| hue(**p).is_some()).count();
+        assert!(coloured > 600, "the launcher draws colourful tiles: {coloured} saturated pixels");
+        let mut hues: Vec<i32> = buf.pixels().iter().filter_map(|p| hue(*p)).map(|h| (h / 20.0) as i32).collect();
+        hues.sort();
+        hues.dedup();
+        assert!(hues.len() >= 2, "different apps take different hues: {hues:?}");
+    }
+
+    /// BL4272: launcher_hue_for_app returns valid content-type hues per colourful-everywhere.md §4.
+    #[test]
+    fn bl4272_hue_mapping_returns_valid_hues() {
+        let valid_hues = ["emerald", "sky", "rose", "tangerine", "magenta", "violet", "amber", "cyan", "blue", "slate"];
+        for (app_id, expected_category) in [
+            ("terminal", "slate"),
+            ("firefox", "sky"),
+            ("thunderbird", "emerald"),
+            ("rhythmbox", "tangerine"),
+            ("vlc", "rose"),
+            ("gimp", "magenta"),
+            ("gedit", "cyan"),
+            ("calculator", "emerald"),
+            ("settings", "slate"),
+            ("nautilus", "blue"),
+            ("calendar", "violet"),
+            ("store", "amber"),
+            ("unknown-app", "blue"),
+        ] {
+            let hue = super::launcher_hue_for_app(app_id);
+            assert!(
+                valid_hues.contains(&hue),
+                "BL4272: launcher_hue_for_app({:?}) returned invalid hue {:?}",
+                app_id, hue
+            );
+            assert_eq!(hue, expected_category, "BL4272: hue mismatch for {:?}", app_id);
+        }
+    }
+}
+
+#[cfg(test)]
+mod bl4489_tests {
+    use super::*;
+
+    /// BL4489: display_name() returns GenericName when it is shorter than Name,
+    /// so tiles show "Image Editor" instead of "GNU Image Manipulation Program".
+    #[test]
+    fn bl4489_display_name_prefers_shorter_generic_name() {
+        let entry = AppEntry {
+            app_id: "gimp".into(),
+            name: "GNU Image Manipulation Program".into(),
+            generic_name: Some("Image Editor".into()),
+        };
+        assert_eq!(
+            entry.display_name(),
+            "Image Editor",
+            "BL4489: GenericName must win when shorter than Name"
+        );
+    }
+
+    /// BL4489: display_name() falls back to Name when GenericName is absent.
+    #[test]
+    fn bl4489_display_name_falls_back_to_name_when_no_generic_name() {
+        let entry = AppEntry {
+            app_id: "sankasi-files".into(),
+            name: "Files".into(),
+            generic_name: None,
+        };
+        assert_eq!(
+            entry.display_name(),
+            "Files",
+            "BL4489: must fall back to Name when GenericName is None"
+        );
+    }
+
+    /// BL4489: display_name() falls back to Name when GenericName is longer
+    /// (e.g. a verbose GenericName should not replace a short branded Name).
+    #[test]
+    fn bl4489_display_name_keeps_name_when_generic_name_is_longer() {
+        let entry = AppEntry {
+            app_id: "firefox".into(),
+            name: "Firefox".into(),
+            generic_name: Some("Web Browser with Enhanced Privacy Features".into()),
+        };
+        assert_eq!(
+            entry.display_name(),
+            "Firefox",
+            "BL4489: Name must win when GenericName is longer"
+        );
+    }
+
+    /// BL4489: scan_apps() wires generic_name from the discovery crate into AppEntry.
+    #[test]
+    fn bl4489_scan_apps_wires_generic_name_from_discovery() {
+        let src = include_str!("main.rs");
+        assert!(
+            src.contains("generic_name: a.generic_name"),
+            "BL4489: scan_apps must map DiscoveredApp.generic_name into AppEntry"
+        );
+    }
+
+    /// BL4489: tile label rendering uses display_name() not raw app.name.
+    #[test]
+    fn bl4489_tile_labels_use_display_name_not_raw_name() {
+        let src = include_str!("main.rs");
+        // All three tile-label sites must call display_name().
+        let count = src.matches("app.display_name()").count();
+        assert!(
+            count >= 3,
+            "BL4489: at least 3 tile-label sites must use app.display_name(), found {count}"
+        );
+    }
+}

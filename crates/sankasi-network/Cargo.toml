@@ -1,0 +1,21 @@
+[package]
+name = "sankasi-network"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "Sankasi network policy without a window: captive-portal probing, 802.1X settings, airplane mode over rfkill, and the offline state"
+
+[dependencies]
+serde_json = "1"
+libc = "0.2"
+zbus = { version = "4", default-features = false, features = ["tokio"] }
+tokio = { version = "1", features = ["rt", "macros", "time", "sync"] }
+futures-util = "0.3"
+
+[dev-dependencies]
+tempfile = "3"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync", "process"] }
+
+[[bin]]
+name = "sankasi-connectivityd"
+path = "src/bin/sankasi-connectivityd.rs"

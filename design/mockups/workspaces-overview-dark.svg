@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1920 1080" width="1920" height="1080">
+  <defs>
+    <style>
+      .bg { fill: #121110; }
+      .overlay { fill: #121110; opacity: 0.7; }
+      .ws-thumb { fill: #1a1918; stroke: #34312f; stroke-width: 1; }
+      .ws-thumb-active { fill: #1a1918; stroke: #f05a38; stroke-width: 2; }
+      .ws-label { fill: #f0edea; font-family: Inter, sans-serif; font-size: 14px; font-weight: 500; text-anchor: middle; }
+      .ws-sublabel { fill: #bab2ad; font-family: Inter, sans-serif; font-size: 11px; text-anchor: middle; }
+      .add-btn { fill: #2c2a28; stroke: #34312f; stroke-width: 1; }
+      .add-text { fill: #bab2ad; font-family: Inter, sans-serif; font-size: 24px; text-anchor: middle; }
+      .win-preview { fill: #2c2a28; rx: 4; }
+      .win-titlebar { fill: #232120; rx: 4; }
+      .topbar-hint { fill: #1a1918; opacity: 0.5; }
+    </style>
+  </defs>
+  <!-- Desktop background -->
+  <rect class="bg" width="1920" height="1080"/>
+  <!-- Semi-transparent overlay -->
+  <rect class="overlay" width="1920" height="1080"/>
+  <!-- Top bar hint (dimmed) -->
+  <rect class="topbar-hint" x="0" y="0" width="1920" height="28"/>
+  <!-- Workspace thumbnails row: 4 workspaces + add button, centred vertically -->
+  <!-- Each thumb: 360x200, gap 24, total = 4*360 + 3*24 + 24 + 120 = 1584 -->
+  <!-- Start x = (1920 - 1584) / 2 = 168, y = (1080 - 200) / 2 - 40 = 360 -->
+  <!-- Workspace 1 (active) -->
+  <rect class="ws-thumb-active" x="168" y="360" width="360" height="200" rx="14"/>
+  <rect class="win-preview" x="188" y="380" width="140" height="90"/>
+  <rect class="win-titlebar" x="188" y="380" width="140" height="16"/>
+  <rect class="win-preview" x="348" y="400" width="160" height="100"/>
+  <rect class="win-titlebar" x="348" y="400" width="160" height="16"/>
+  <text class="ws-label" x="348" y="590">Workspace 1</text>
+  <text class="ws-sublabel" x="348" y="608">2 windows</text>
+  <!-- Workspace 2 -->
+  <rect class="ws-thumb" x="552" y="360" width="360" height="200" rx="14"/>
+  <rect class="win-preview" x="572" y="385" width="180" height="110"/>
+  <rect class="win-titlebar" x="572" y="385" width="180" height="16"/>
+  <text class="ws-label" x="732" y="590">Workspace 2</text>
+  <text class="ws-sublabel" x="732" y="608">1 window</text>
+  <!-- Workspace 3 -->
+  <rect class="ws-thumb" x="936" y="360" width="360" height="200" rx="14"/>
+  <rect class="win-preview" x="956" y="380" width="120" height="80"/>
+  <rect class="win-titlebar" x="956" y="380" width="120" height="16"/>
+  <rect class="win-preview" x="1096" y="390" width="130" height="85"/>
+  <rect class="win-titlebar" x="1096" y="390" width="130" height="16"/>
+  <rect class="win-preview" x="1020" y="440" width="100" height="70"/>
+  <rect class="win-titlebar" x="1020" y="440" width="100" height="16"/>
+  <text class="ws-label" x="1116" y="590">Workspace 3</text>
+  <text class="ws-sublabel" x="1116" y="608">3 windows</text>
+  <!-- Workspace 4 (empty) -->
+  <rect class="ws-thumb" x="1320" y="360" width="360" height="200" rx="14"/>
+  <text class="ws-label" x="1500" y="590">Workspace 4</text>
+  <text class="ws-sublabel" x="1500" y="608">Empty</text>
+  <!-- Add workspace button -->
+  <rect class="add-btn" x="1704" y="360" width="120" height="200" rx="14"/>
+  <text class="add-text" x="1764" y="468">+</text>
+</svg>

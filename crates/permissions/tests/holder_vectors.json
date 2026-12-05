@@ -1,0 +1,66 @@
+{
+"comment": "S1: holder-bound handles. Both the Rust service (caller-identity Handles, service::Shown) and the Python mirror (sankasi_agent/consent.py) run these. Actors are separate processes of one user. A grant is issued to a named process before anyone uses it (no first-use claim); what a surface is shown belongs to that surface process.",
+"grants": [
+  {"name": "only the named process holds a grant, whoever comes first",
+   "steps": [
+     {"op": "issue", "to": "app", "as": "g1"},
+     {"op": "use", "by": "thief", "handle": "g1", "expect": false},
+     {"op": "visible", "by": "thief", "handle": "g1", "expect": false},
+     {"op": "use", "by": "app", "handle": "g1", "expect": true},
+     {"op": "visible", "by": "app", "handle": "g1", "expect": true},
+     {"op": "use", "by": "thief", "handle": "g1", "expect": false}
+   ]},
+  {"name": "a grant dies with its process and is not handed to the next to ask",
+   "steps": [
+     {"op": "issue", "to": "app", "as": "g1"},
+     {"op": "use", "by": "app", "handle": "g1", "expect": true},
+     {"op": "exit", "who": "app"},
+     {"op": "use", "by": "thief", "handle": "g1", "expect": false},
+     {"op": "use", "by": "thief", "handle": "g1", "expect": false}
+   ]},
+  {"name": "two grants, two holders, and releasing one holder leaves the other",
+   "steps": [
+     {"op": "issue", "to": "app", "as": "g1"},
+     {"op": "issue", "to": "thief", "as": "g2"},
+     {"op": "use", "by": "app", "handle": "g2", "expect": false},
+     {"op": "release", "who": "app", "count": 1},
+     {"op": "use", "by": "app", "handle": "g1", "expect": false},
+     {"op": "use", "by": "thief", "handle": "g2", "expect": true}
+   ]}
+],
+"shown": [
+  {"name": "what one surface was shown is not shown to or answered by another",
+   "steps": [
+     {"op": "may_see", "ref": "q1", "by": "s1", "expect": true},
+     {"op": "show", "ref": "q1", "to": "s1"},
+     {"op": "may_see", "ref": "q1", "by": "s2", "expect": false},
+     {"op": "held", "ref": "q1", "by": "s2", "expect": false},
+     {"op": "held", "ref": "q1", "by": "s1", "expect": true},
+     {"op": "show", "ref": "q1", "to": "s2"},
+     {"op": "held", "ref": "q1", "by": "s2", "expect": false},
+     {"op": "held", "ref": "q1", "by": "s1", "expect": true}
+   ]},
+  {"name": "a surface that lets go of its door hands its questions on at once, its process still alive",
+   "steps": [
+     {"op": "show", "ref": "q1", "to": "s1"},
+     {"op": "show", "ref": "r1", "to": "s1"},
+     {"op": "may_see", "ref": "q1", "by": "s2", "expect": false},
+     {"op": "release", "who": "s1"},
+     {"op": "may_see", "ref": "q1", "by": "s2", "expect": true},
+     {"op": "may_see", "ref": "r1", "by": "s2", "expect": true},
+     {"op": "held", "ref": "q1", "by": "s1", "expect": false},
+     {"op": "show", "ref": "q1", "to": "s2"},
+     {"op": "held", "ref": "q1", "by": "s2", "expect": true}
+   ]},
+  {"name": "a surface that exits hands its questions on, and an answered one is done",
+   "steps": [
+     {"op": "show", "ref": "q1", "to": "s1"},
+     {"op": "show", "ref": "q2", "to": "s2"},
+     {"op": "exit", "who": "s1"},
+     {"op": "may_see", "ref": "q1", "by": "s2", "expect": true},
+     {"op": "done", "ref": "q2"},
+     {"op": "held", "ref": "q2", "by": "s2", "expect": false},
+     {"op": "may_see", "ref": "q2", "by": "s3", "expect": true}
+   ]}
+]
+}

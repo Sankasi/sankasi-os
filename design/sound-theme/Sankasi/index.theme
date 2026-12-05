@@ -1,0 +1,7 @@
+[Sound Theme]
+Name=Sankasi
+Comment=Sankasi OS event sounds: short, soft and synthesised (CC0)
+Directories=stereo
+
+[stereo]
+OutputProfile=stereo

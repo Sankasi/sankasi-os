@@ -1,0 +1,24 @@
+---
+File: DEP-11
+Version: '0.12'
+Origin: fixture
+---
+Type: desktop-application
+ID: org.example.DepHistory
+Package: dep-history
+Name:
+  C: History
+Releases:
+- version: '2.0'
+  type: stable
+  unix-timestamp: 1735689600
+  date: 1999-01-01
+  description:
+    C: >-
+      <p>New notes.</p>
+      <ul><li>Fixed a bug.</li></ul>
+    fr: Texte ignoré
+- version: '1.0'
+  date: 2024-01-01
+  description:
+    C: '<p>Old notes.</p>'

@@ -1,0 +1,145 @@
+[workspace]
+resolver = "2"
+# BL553: vendored library is a dependency, not an application workspace member.
+exclude = ["compositor/third_party/smithay"]
+# SB7: legacy package registry crates removed — apps are ordinary
+# .deb packages discovered via .desktop files (CA6). The glob is replaced with an explicit
+# list so those crates cannot re-enter the workspace accidentally; the regression test in
+# compositor/src/installed_app.rs also guards against this.
+members = [
+    "crates/sankasi-env",
+    "compositor",
+    "compositor/decode",
+    "compositor/desktop-actions",
+"apps/desktop",
+"apps/files",
+    "apps/assistant",
+    "apps/files-helper",
+    "apps/files-services",
+    "apps/greeter",
+    "apps/hub",
+    "apps/installer",
+    "apps/launcher",
+        "apps/notifications",
+    "apps/polkit-agent",
+    "apps/portal",
+    "apps/print-dialog",
+    "apps/settings",
+    "apps/store",
+ "apps/system-monitor",
+ "apps/crash-dialog",
+"apps/screenshot",
+"apps/terminal",
+    "apps/text",
+    "apps/calculator",
+    "apps/calendar",
+    "apps/clock",
+    "apps/update-checker",
+    "apps/help",
+    "apps/welcome",
+"apps/wifi-enterprise",
+    "apps/image-viewer",
+    "apps/media-player",
+    "apps/camera",
+"apps/document-viewer",
+    "crates/caller-identity",
+    "crates/files-index",
+    "crates/sankasi-a11y",
+    "crates/sankasi-system-errors",
+    "crates/sankasi-calculator",
+    "crates/sankasi-calendar",
+    "crates/sankasi-clock",
+    "crates/sankasi-greetd-ipc",
+    "crates/sankasi-appui",
+    "crates/sankasi-appmenu",
+    "crates/sankasi-print",
+    "crates/motion",
+    "crates/pane",
+    "crates/permissions",
+    "crates/provider-conformance",
+    "crates/files-provider-cloud",
+    "crates/prewarm",
+    "crates/test-timing",
+    "crates/sankasi-cursor",
+    "crates/sankasi-avatars",
+    "crates/sankasi-toolkit",
+    "crates/sankasi-network",
+    "crates/sankasi-sound",
+    "crates/sankasi-app-discovery",
+    "crates/sankasi-updates",
+ "crates/sankasi-status-menus",
+    "crates/sankasi-shortcuts",
+    "crates/sankasi-solar",
+    "crates/sankasi-slideshow",
+    "crates/sankasi-backup",
+    "crates/sankasi-focus",
+    "crates/sankasi-live-session",
+    "crates/sankasi-clipboard-image",
+    "crates/sankasi-wallpaper-dynamic",
+    "crates/sankasi-cpu-compose",
+    "crates/sankasi-blur-behind",
+    "crates/sankasi-end-process",
+    "crates/sankasi-clipboard-panel",
+"crates/sankasi-font-install",
+"crates/sankasi-default-apps-reset",
+    "crates/sankasi-wallpaper-per-display",
+    "crates/sankasi-repair-install",
+    "crates/sankasi-screen-reader",
+ "crates/sankasi-settings-permission-denied",
+ "crates/sankasi-recovery-mode",
+    "crates/sankasi-crash-dialog",
+    "crates/sankasi-crash-report",
+    "crates/sankasi-logs",
+    "apps/logs-viewer",
+    "crates/sankasi-notification-a11y",
+ "crates/sankasi-weather",
+ "crates/sankasi-weather-cache",
+ "crates/sankasi-logs-viewer",
+ "crates/sankasi-lock-clock-contrast",
+    "crates/sankasi-document-zoom",
+    "crates/sankasi-camera-mirror",
+    "crates/sankasi-document-highlight",
+    "crates/sankasi-files-empty-folder",
+    "crates/sankasi-dock-defaults",
+    "crates/sankasi-shell-launcher",
+    "crates/sankasi-media-fullscreen",
+    "crates/sankasi-oobe",
+    "crates/sankasi-fprint",
+    "crates/sankasi-energy",
+    "crates/sankasi-memory-pressure",
+ "crates/sankasi-photos",
+    "crates/sankasi-suspend",
+    "crates/sankasi-preinstall-manifest",
+    "crates/sankasi-weather-units",
+    "crates/sankasi-ui",
+    "crates/system-objects",
+    "crates/tessera",
+    "crates/theme-service",
+    "shell/top-bar-native",
+    "crates/sankasi-music",
+    "apps/music",
+    "apps/maps",
+    "apps/photos",
+    "apps/weather",
+    "design/icon-theme",
+]
+
+# S27: upstream wayland-backend 0.3.17 (the newest) panics on a wl_registry.bind with a null interface string; one branch is
+# patched, see compositor/third_party/wayland-backend/SANKASI-PATCH.md.
+[patch.crates-io]
+# BL553: explicitly notify tablet-v2 resources before retiring their seat records.
+smithay = { path = "compositor/third_party/smithay" }
+wayland-backend = { path = "compositor/third_party/wayland-backend" }
+
+[profile.release]
+# BL493: generate full DWARF debug info so build-deb.sh can extract it into
+# -dbgsym packages before stripping. The final shipped binaries are still
+# stripped (smaller); the debug files live under /usr/lib/debug/.build-id/.
+debug = 2
+lto = true
+# Size optimizations: single codegen unit enables better cross-crate optimization
+# with LTO. Stripping is done by build-deb.sh after extracting debug symbols.
+# panic=abort is NOT set here because compositor GPU tests rely on catch_unwind
+# for pixel-comparison assertions; it can be enabled per-app if needed.
+codegen-units = 1
+strip = false

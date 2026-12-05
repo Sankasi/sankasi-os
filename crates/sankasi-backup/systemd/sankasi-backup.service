@@ -1,0 +1,13 @@
+[Unit]
+Description=Sankasi OS Scheduled Backup Service
+Documentation=man:sankasi-backup(8)
+After=local-fs.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/sankasi-backup run
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=default.target

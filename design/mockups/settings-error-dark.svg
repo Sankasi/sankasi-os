@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 800" width="1200" height="800">
+ <defs>
+ <style>
+ .bg { fill: #121110; }
+ .window { fill: #1a1918; }
+ .titlebar { fill: #232120; }
+ .sidebar { fill: #0b0a0a; }
+ .surface { fill: #1a1918; }
+ .border { stroke: #34312f; stroke-width: 1; fill: none; }
+ .divider { stroke: #34312f; stroke-width: 1; }
+ .text-primary { fill: #f0edea; font-family: Inter, sans-serif; }
+ .text-secondary { fill: #bab2ad; font-family: Inter, sans-serif; }
+ .text-muted { fill: #8a8480; font-family: Inter, sans-serif; }
+ .accent { fill: #f05a38; }
+ .accent-fg { fill: #1a0a06; font-family: Inter, sans-serif; }
+ .danger { fill: #f0607a; }
+ .icon-stroke { stroke: #8a8480; stroke-width: 2; fill: none; }
+ </style>
+ </defs>
+ <rect class="bg" width="1200" height="800"/>
+ <rect class="window" x="40" y="40" width="1120" height="720" rx="14"/>
+ <rect class="border" x="40" y="40" width="1120" height="720" rx="14"/>
+ <rect class="titlebar" x="40" y="40" width="1120" height="28" rx="14"/>
+ <rect class="titlebar" x="40" y="60" width="1120" height="8"/>
+ <!-- Sidebar -->
+ <rect class="sidebar" x="40" y="68" width="200" height="692"/>
+ <line class="border" x1="240" y1="68" x2="240" y2="760"/>
+ <text class="text-muted" x="56" y="92" font-size="11" font-weight="600">SETTINGS</text>
+ <text class="text-secondary" x="64" y="120" font-size="13">Network</text>
+ <text class="text-secondary" x="64" y="148" font-size="13">Bluetooth</text>
+ <text class="text-secondary" x="64" y="176" font-size="13">Appearance</text>
+ <text class="text-secondary" x="64" y="204" font-size="13">Sound</text>
+ <text class="text-secondary" x="64" y="232" font-size="13">Privacy &amp; Power</text>
+ <text class="text-secondary" x="64" y="260" font-size="13">Users</text>
+ <text class="text-secondary" x="64" y="288" font-size="13">Printers</text>
+ <text class="text-secondary" x="64" y="316" font-size="13">Date &amp; Time</text>
+ <text class="text-secondary" x="64" y="344" font-size="13">Default Apps</text>
+ <text class="text-secondary" x="64" y="372" font-size="13">About</text>
+ <!-- Error state centred in content area -->
+ <!-- Warning triangle icon -->
+ <g transform="translate(700, 310)">
+ <path class="icon-stroke" d="M0,-30 L30,22 L-30,22 Z" stroke="#f0607a" stroke-linejoin="round"/>
+ <line x1="0" y1="-10" x2="0" y2="8" stroke="#f0607a" stroke-width="3" stroke-linecap="round"/>
+ <circle cx="0" cy="16" r="2" fill="#f0607a"/>
+ </g>
+ <text class="text-primary" x="700" y="385" font-size="18" font-weight="500" text-anchor="middle">Something went wrong</text>
+ <text class="text-secondary" x="700" y="410" font-size="13" text-anchor="middle">Settings could not load this pane. Check system logs or try again.</text>
+ <!-- Action button: retry -->
+ <rect class="accent" x="620" y="430" width="160" height="36" rx="10"/>
+ <text class="accent-fg" x="700" y="453" font-size="13" font-weight="500" text-anchor="middle">Try Again</text>
+</svg>

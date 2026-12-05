@@ -1,0 +1,5 @@
+[Desktop Entry]
+Type=Application
+Name=Fixture C
+Exec=sh -c "echo C >> /tmp/sk-bl2273-autostart.log"
+OnlyShowIn=KDE;

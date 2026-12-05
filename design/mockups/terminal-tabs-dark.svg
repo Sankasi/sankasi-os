@@ -1,0 +1,72 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 800" width="1200" height="800">
+  <defs>
+    <style>
+      .bg { fill: #090B0F; }
+      .window { fill: #0C0E12; }
+      .titlebar { fill: #191D23; }
+      .border { stroke: #292E36; stroke-width: 1; fill: none; }
+      .text-primary { fill: #F4F6F9; font-family: monospace; }
+      .text-muted { fill: #929CA8; font-family: monospace; }
+      .text-green { fill: #55C698; font-family: monospace; }
+      .text-blue { fill: #83AEF4; font-family: monospace; }
+      .text-yellow { fill: #E7B55E; font-family: monospace; }
+      .coral { fill: #FF7479; }
+      .amber { fill: #E7B55E; }
+      .teal { fill: #55C698; }
+      .tab-active { fill: #15181D; }
+      .tab-inactive { fill: #191D23; }
+      .tab-hover { fill: #252A32; }
+      .cursor { fill: #F4F6F9; }
+    </style>
+  </defs>
+  <rect class="bg" width="1200" height="800"/>
+  <rect class="window" x="40" y="40" width="1120" height="720" rx="8"/>
+  <rect class="border" x="40" y="40" width="1120" height="720" rx="8"/>
+  <!-- Title bar 28px -->
+  <rect class="titlebar" x="40" y="40" width="1120" height="28" rx="8"/>
+  <rect class="titlebar" x="40" y="60" width="1120" height="8"/>
+  <circle class="teal" cx="1118" cy="54" r="6"/>
+  <circle class="amber" cx="1104" cy="54" r="6"/>
+  <circle class="coral" cx="1090" cy="54" r="6"/>
+  <!-- Tab bar with multiple tabs -->
+  <!-- Active tab -->
+  <rect class="tab-active" x="40" y="68" width="180" height="32"/>
+  <text class="text-primary" x="56" y="89" font-size="12">robin@sankasi:~</text>
+  <text class="text-muted" x="204" y="89" font-size="12">×</text>
+  <!-- Inactive tab 2 -->
+  <rect class="tab-inactive" x="220" y="68" width="140" height="32"/>
+  <text class="text-muted" x="236" y="89" font-size="12">htop</text>
+  <text class="text-muted" x="344" y="89" font-size="12">×</text>
+  <!-- Inactive tab 3 (hover state) -->
+  <rect class="tab-hover" x="360" y="68" width="160" height="32"/>
+  <text class="text-secondary" x="376" y="89" font-size="12" fill="#AAB2BF">cargo build</text>
+  <text class="text-muted" x="504" y="89" font-size="12">×</text>
+  <!-- Inactive tab 4 -->
+  <rect class="tab-inactive" x="520" y="68" width="120" height="32"/>
+  <text class="text-muted" x="536" y="89" font-size="12">vim config.rs</text>
+  <text class="text-muted" x="624" y="89" font-size="12">×</text>
+  <!-- New tab button -->
+  <rect class="tab-inactive" x="640" y="68" width="36" height="32"/>
+  <text class="text-muted" x="652" y="89" font-size="14">+</text>
+  <line stroke="#292E36" x1="40" y1="100" x2="1160" y2="100"/>
+  <!-- Terminal content for active tab -->
+  <text class="text-green" x="60" y="130" font-size="13">robin@sankasi</text><text class="text-primary" x="196" y="130" font-size="13">:</text><text class="text-blue" x="204" y="130" font-size="13">~</text><text class="text-primary" x="216" y="130" font-size="13">$ cargo test -p sankasi-files 2>&amp;1 | tail -8</text>
+  <text class="text-yellow" x="60" y="152" font-size="13">   Compiling sankasi-files v0.1.0 (/data/wt-sk/astra2/apps/files)</text>
+  <text class="text-yellow" x="60" y="170" font-size="13">    Finished test [unoptimized + debuginfo] target(s) in 3.2s</text>
+  <text class="text-yellow" x="60" y="188" font-size="13">     Running unittests src/main.rs (target/debug/deps/sankasi_files-abc123)</text>
+  <text class="text-primary" x="60" y="214" font-size="13">running 23 tests</text>
+  <text class="text-green" x="60" y="232" font-size="13">test model::tests::navigate_up_from_root ... ok</text>
+  <text class="text-green" x="60" y="250" font-size="13">test model::tests::trash_and_restore ... ok</text>
+  <text class="text-green" x="60" y="268" font-size="13">test model::tests::copy_paste_files ... ok</text>
+  <text class="text-green" x="60" y="286" font-size="13">test model::tests::rename_selected ... ok</text>
+  <text class="text-green" x="60" y="304" font-size="13">test view::tests::list_row_click_selects ... ok</text>
+  <text class="text-green" x="60" y="322" font-size="13">test view::tests::grid_card_renders_icon ... ok</text>
+  <text class="text-green" x="60" y="340" font-size="13">test view::tests::breadcrumb_segments ... ok</text>
+  <text class="text-primary" x="60" y="366" font-size="13">test result: </text><text class="text-green" x="148" y="366" font-size="13">ok</text><text class="text-primary" x="164" y="366" font-size="13">. 23 passed; 0 failed; 0 ignored</text>
+  <text class="text-green" x="60" y="396" font-size="13">robin@sankasi</text><text class="text-primary" x="196" y="396" font-size="13">:</text><text class="text-blue" x="204" y="396" font-size="13">~</text><text class="text-primary" x="216" y="396" font-size="13">$ </text>
+  <rect class="cursor" x="228" y="384" width="8" height="16" opacity="0.8"/>
+  <!-- Scrollbar -->
+  <rect fill="#191D23" x="1148" y="100" width="12" height="660" rx="6"/>
+  <rect fill="#292E36" x="1148" y="100" width="12" height="180" rx="6"/>
+</svg>

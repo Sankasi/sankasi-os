@@ -1,0 +1,12 @@
+[Unit]
+Description=Sankasi Files policy service (managed.json writer, session bus activated)
+
+[Service]
+Type=dbus
+BusName=org.sankasi.FilesPolicy1
+ExecStart=/usr/bin/sankasi-files-policy
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ReadWritePaths=%h/.config/sankasi/files
+RestrictAddressFamilies=AF_UNIX

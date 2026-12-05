@@ -1,0 +1,16 @@
+# Search vocabulary for the Fonts pane (docs/design/settings-host.md section 3.3): terms the pane answers to,
+# declared here rather than derived from its title. Each [[section]] has its own term set so search lands inside it.
+
+terms = ["font", "fonts", "typeface", "install", "hinting", "antialiasing", "rendering"]
+
+[[section]]
+name = "Install Font"
+terms = ["install", "add", "import", "ttf", "otf", "woff", "woff2", "font file"]
+
+[[section]]
+name = "Installed Fonts"
+terms = ["installed", "user", "list", "remove", "delete", "uninstall"]
+
+[[section]]
+name = "Font Rendering"
+terms = ["hinting", "antialiasing", "subpixel", "grayscale", "rendering", "quality", "smoothing"]

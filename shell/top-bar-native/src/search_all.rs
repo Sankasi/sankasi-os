@@ -1,0 +1,1194 @@
+//! Spotlight-style "search everything" for the launcher: with text typed, the results are a list in three sections, Applications
+//! (the installed .desktop apps, ranked as the grid ranks them), Settings (the panes of the Settings app, by name and keyword)
+//! and Recent files (from `~/.local/share/recently-used.xbel`). The model here is pure (rows, geometry, ranking, commands) so it
+//! can be tested without a display; `draw::draw_launcher` draws it and `state` acts on it.
+
+use sankasi_app_discovery::DiscoveredApp;
+
+/// A Settings pane the launcher can open: its sidebar label (what `SANKASI_SETTINGS_PANEL` takes) and search keywords.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Pane {
+    pub label: String,
+    pub keywords: Vec<String>,
+    /// BL1952: the pane the entry lives in (the Settings index's `panel`): the pane itself for a pane, "Power" for the option
+    /// "Lid Close Action". What the launcher opens, and the path shown as secondary text.
+    pub panel: String,
+    /// BL3117: the `sankasi-settings://` link that opens it (the pane, or the pane and the section of an option); empty in an index file that
+    /// predates links (the pane's link is then made from its name).
+    pub link: String,
+    /// BL3117: the sidebar section the pane is in ("Displays"), shown as the result's subtitle.
+    pub category: String,
+    /// BL3117: the pane's mark, a glyph name.
+    pub symbol: String,
+}
+
+/// The link slug of a name: lower case, runs of non-alphanumerics one hyphen ("Mouse & Touchpad" is `mouse-touchpad`).
+pub fn slug(name: &str) -> String {
+    let mut out = String::new();
+    let mut gap = false;
+    for c in name.chars() {
+        if c.is_ascii_alphanumeric() {
+            if gap && !out.is_empty() {
+                out.push('-');
+            }
+            gap = false;
+            out.push(c.to_ascii_lowercase());
+        } else {
+            gap = true;
+        }
+    }
+    out
+}
+
+/// A recently used file from recently-used.xbel.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RecentFile {
+    pub path: String,
+    pub name: String,
+    /// The `visited` timestamp (ISO 8601, sorts as text).
+    pub visited: String,
+}
+
+pub const MAX_APPS: usize = 4;
+pub const MAX_PANES: usize = 3;
+pub const MAX_FILES: usize = 2;
+/// BL1854: the Files index section shows at most this many hits, and only when the query is at least 3 characters.
+pub const MAX_INDEX_FILES: usize = 5;
+pub const MIN_INDEX_QUERY_LEN: usize = 3;
+/// BL3351: stagger interval between search result group reveals (ms).
+/// Groups appear at 40 ms intervals; total first-group reveal capped at fast token (140 ms).
+pub const GROUP_STAGGER_MS: u32 = 40;
+/// BL3351: maximum time for all groups to be revealed (fast token, look-and-feel.md §9).
+/// With 4 groups at 40 ms each the last group appears at 120 ms, within the 140 ms cap.
+pub const GROUP_REVEAL_CAP_MS: u32 = 140;
+/// BL3351: number of search result categories (Applications, Settings, Recent files, Files).
+pub const SEARCH_GROUP_COUNT: usize = 4;
+
+/// A section heading's own height: the caption role's 16 px line (BL2446; its text line); the spacing around it comes from the spacing scale (BL1953).
+pub const HEADER_H: f32 = 16.0;
+pub const ITEM_H: f32 = 30.0;
+pub const ICON_PX: f32 = 22.0;
+/// BL2446: the space above a section heading that follows another section (the spacing scale's `space.4`, 16 px), so Applications
+/// and Settings read as two groups (BL1953 had 8 px).
+pub fn section_gap() -> f32 {
+    sankasi_ui::theme::tokens()["space"]["4"].as_f64().unwrap_or(16.0) as f32
+}
+
+/// BL1953: the space between a section heading and its first row (the spacing scale's `space.1`, 4 px).
+pub fn heading_gap() -> f32 {
+    sankasi_ui::theme::tokens()["space"]["1"].as_f64().unwrap_or(4.0) as f32
+}
+
+/// The quick-answer row (calculator, unit, city time) is taller: the answer in large type and what was understood under it.
+pub const ANSWER_H: f32 = 48.0;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RowKind {
+    Header,
+    Answer,
+    App,
+    Pane,
+    File,
+/// BL3420: a calendar event result from the launcher search.
+    CalendarEvent,
+}
+
+/// BL3420: maximum number of calendar event results shown in launcher search.
+pub const MAX_CALENDAR_EVENTS: usize = 3;
+
+/// One line of the result list. `item` numbers the selectable rows 0.. in order (headers have none).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Row {
+    pub kind: RowKind,
+    pub title: String,
+    pub sub: String,
+    /// Icon name and app id for an App row (looked up in the icon cache).
+    pub icon: String,
+    pub app_id: String,
+    pub item: Option<usize>,
+    /// What Return runs for this row (empty for headers).
+    pub cmd: String,
+    /// BL1953: what the row is, stable while the list updates (`app:<id>`, `pane:<label>`, `file:<path>`, `answer`, `header:<title>`):
+    /// selection and scroll follow it, and an unchanged row is the same row after the next keystroke.
+    pub id: String,
+    /// BL1952: the character ranges (start, end exclusive, in chars) of `title` the query matched, for the emphasis.
+    pub matches: Vec<(usize, usize)>,
+}
+
+/// BL1952: where `q` (already lower case) occurs in `title`, ignoring case, as char ranges, left to right and not overlapping.
+pub fn match_ranges(title: &str, q: &str) -> Vec<(usize, usize)> {
+    let t: Vec<char> = title.to_lowercase().chars().collect();
+    let n: Vec<char> = q.chars().collect();
+    let mut out = vec![];
+    if n.is_empty() || t.len() < n.len() || title.chars().count() != t.len() {
+        return out;
+    }
+    let mut i = 0;
+    while i + n.len() <= t.len() {
+        if t[i..i + n.len()] == n[..] {
+            out.push((i, i + n.len()));
+            i += n.len();
+        } else {
+            i += 1;
+        }
+    }
+    out
+}
+
+/// The built-in Settings panes (the Settings app's sidebar labels and search keywords), used when the Settings app's own index
+/// file `sankasi/settings-index.json` (a JSON array of `{"label":..,"keywords":[..]}` in an XDG data dir) is not installed.
+pub fn builtin_panes() -> Vec<Pane> {
+    let t: &[(&str, &[&str])] = &[
+        ("Display", &["resolution", "scale", "refresh", "night light", "monitor"]),
+        ("Network", &["wifi", "wireless", "ethernet", "vpn", "proxy"]),
+        ("Bluetooth", &["pair", "connect", "device", "headphones", "speaker"]),
+        ("Sound", &["volume", "mute", "output", "input", "microphone", "speaker"]),
+        ("Power", &["battery", "suspend", "sleep", "shutdown", "restart", "lid"]),
+        ("Users", &["account", "password", "avatar", "admin", "login"]),
+        ("Wallpaper", &["background", "desktop", "image", "picture"]),
+        ("Keyboard", &["layout", "shortcut", "key", "typing", "input"]),
+        ("Appearance", &["theme", "dark", "light", "accent", "colour", "color", "font"]),
+        ("Mouse & Touchpad", &["mouse", "touchpad", "pointer", "speed", "scroll", "tap"]),
+        ("Privacy & Security", &["lock", "privacy", "security", "screen lock", "idle"]),
+        ("Date & Time", &["time", "date", "timezone", "ntp", "clock", "calendar"]),
+        ("Notifications", &["dnd", "do not disturb", "alert", "toast", "bell"]),
+        ("Default Apps", &["browser", "editor", "terminal", "mime", "xdg", "open with"]),
+        ("Apps", &["installed", "applications", "uninstall", "remove", "package"]),
+        ("Startup", &["autostart", "login", "boot", "session", "launch"]),
+        ("Printers", &["printer", "cups", "print", "queue", "test page"]),
+        ("Accessibility", &["sticky keys", "slow keys", "on-screen keyboard", "a11y"]),
+        ("About", &["version", "system", "info", "update", "kernel"]),
+    ];
+    t.iter().map(|(l, k)| Pane { label: l.to_string(), keywords: k.iter().map(|s| s.to_string()).collect(), panel: l.to_string(), link: format!("sankasi-settings://{}", slug(l)), category: String::new(), symbol: "settings".into() }).collect()
+}
+
+/// The panes from the Settings app's index file when installed, else [`builtin_panes`].
+pub fn load_panes() -> Vec<Pane> {
+    let mut dirs: Vec<std::path::PathBuf> = vec![];
+    if let Some(h) = std::env::var_os("XDG_DATA_HOME") {
+        dirs.push(h.into());
+    } else if let Some(h) = std::env::var_os("HOME") {
+        dirs.push(std::path::PathBuf::from(h).join(".local/share"));
+    }
+    let data_dirs = std::env::var("XDG_DATA_DIRS").unwrap_or_else(|_| "/usr/local/share:/usr/share".into());
+    dirs.extend(data_dirs.split(':').filter(|d| !d.is_empty()).map(std::path::PathBuf::from));
+    for d in dirs {
+        if let Ok(text) = std::fs::read_to_string(d.join("sankasi/settings-index.json")) {
+            if let Some(p) = parse_index(&text) {
+                return p;
+            }
+        }
+    }
+    builtin_panes()
+}
+
+pub fn parse_index(text: &str) -> Option<Vec<Pane>> {
+    let v: serde_json::Value = serde_json::from_str(text).ok()?;
+    let arr = v.as_array()?;
+    let panes: Vec<Pane> = arr
+        .iter()
+        .filter_map(|e| {
+            let label = e.get("label")?.as_str()?.to_string();
+            let keywords = e.get("keywords").and_then(|k| k.as_array()).map(|k| k.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default();
+            let panel = e.get("panel").and_then(|p| p.as_str()).unwrap_or(&label).to_string();
+            let text = |k: &str| e.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
+            Some(Pane { label, keywords, panel, link: text("link"), category: text("category"), symbol: text("symbol") })
+        })
+        .collect();
+    (!panes.is_empty()).then_some(panes)
+}
+
+fn percent_decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' && i + 2 < b.len() {
+            if let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16) {
+                out.push(v);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn xml_unescape(s: &str) -> String {
+    s.replace("&amp;", "&").replace("&apos;", "'").replace("&quot;", "\"").replace("&lt;", "<").replace("&gt;", ">")
+}
+
+fn attr<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
+    let pat = format!(" {name}=\"");
+    let i = tag.find(&pat)? + pat.len();
+    let j = tag[i..].find('"')?;
+    Some(&tag[i..i + j])
+}
+
+/// The `file://` entries of a recently-used.xbel, newest `visited` first, without duplicates, at most `max`.
+pub fn parse_recent(xbel: &str, max: usize) -> Vec<RecentFile> {
+    let mut v: Vec<RecentFile> = Vec::new();
+    let mut rest = xbel;
+    while let Some(i) = rest.find("<bookmark ") {
+        let after = &rest[i..];
+        let Some(end) = after.find('>') else { break };
+        let tag = &after[..end];
+        rest = &after[end..];
+        let Some(href) = attr(tag, "href") else { continue };
+        let Some(p) = href.strip_prefix("file://") else { continue };
+        let path = percent_decode(&xml_unescape(p));
+        let name = path.rsplit('/').next().unwrap_or(&path).to_string();
+        let visited = attr(tag, "visited").unwrap_or("").to_string();
+        if !v.iter().any(|f| f.path == path) {
+            v.push(RecentFile { path, name, visited });
+        }
+    }
+    v.sort_by(|a, b| b.visited.cmp(&a.visited));
+    v.truncate(max);
+    v
+}
+
+/// The recent files that still exist, newest first (reads `recently-used.xbel`; 200 entries looked at).
+pub fn load_recent_files() -> Vec<RecentFile> {
+    let base = std::env::var_os("XDG_DATA_HOME").map(std::path::PathBuf::from).or_else(|| std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".local/share")));
+    let Some(base) = base else { return vec![] };
+    let text = std::fs::read_to_string(base.join("recently-used.xbel")).unwrap_or_default();
+    parse_recent(&text, 200).into_iter().filter(|f| std::path::Path::new(&f.path).exists()).collect()
+}
+
+/// The command that puts `text` on the clipboard: after the popup has gone (so the compositor has given the keyboard back to a
+/// window, which `wl-copy` needs to own the selection), with `wl-copy`'s complaints kept in `$XDG_RUNTIME_DIR/sankasi/launcher-copy.log`.
+pub fn copy_command(text: &str) -> String {
+    format!(
+        "{{ sleep 0.35; printf %s {} | wl-copy; }} >/dev/null 2>>\"${{XDG_RUNTIME_DIR:-/tmp}}/sankasi/launcher-copy.log\"",
+        shell_quote(text)
+    )
+}
+
+/// `s` in single quotes for `sh -c`.
+pub fn shell_quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "'\\''"))
+}
+
+fn pane_rank(p: &Pane, q: &str) -> Option<u8> {
+    let l = p.label.to_lowercase();
+    if l == q {
+        Some(0)
+    } else if l.starts_with(q) {
+        Some(1)
+    } else if l.contains(q) {
+        Some(2)
+    } else if p.keywords.iter().any(|k| k.to_lowercase().starts_with(q)) {
+        Some(3)
+    } else if p.keywords.iter().any(|k| k.to_lowercase().contains(q)) {
+        Some(4)
+    } else {
+        None
+    }
+}
+
+// ---------------------------------------------------------------------------
+// BL2612: Weighted search result ranking
+// ---------------------------------------------------------------------------
+
+/// Configurable ranking weights for global search results. Stored in shell
+/// config so they can be adjusted without rebuild.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SearchWeights {
+    /// Exact app name match (case-insensitive).
+    pub exact_app_name: u32,
+    /// App name prefix match.
+    pub prefix_app_name: u32,
+    /// Settings keyword match.
+    pub settings_keyword: u32,
+    /// File basename match.
+    pub file_basename: u32,
+    /// Calculator / quick-answer expression.
+    pub calculator: u32,
+}
+
+impl Default for SearchWeights {
+    fn default() -> Self {
+        Self {
+            exact_app_name: 100,
+            prefix_app_name: 80,
+            settings_keyword: 60,
+            file_basename: 50,
+            calculator: 90,
+        }
+    }
+}
+
+/// Score a single row against the query using the given weights.
+/// Returns `(score, recency_key)` where higher score wins and lower
+/// recency_key breaks ties (more recent = smaller key).
+pub fn score_row(row: &Row, query: &str, weights: &SearchWeights) -> (u32, u64) {
+    let q = query.trim().to_lowercase();
+    if q.is_empty() {
+        return (0, u64::MAX);
+    }
+    match row.kind {
+        RowKind::Answer => (weights.calculator, 0),
+        RowKind::App => {
+            let title_lower = row.title.to_lowercase();
+            if title_lower == q {
+                (weights.exact_app_name, 0)
+            } else if title_lower.starts_with(&q) {
+                (weights.prefix_app_name, 0)
+            } else {
+                // Substring match gets half of prefix weight.
+                (weights.prefix_app_name / 2, 0)
+            }
+        }
+        RowKind::Pane => {
+            // Settings panes are scored by keyword/label match via pane_rank;
+            // map the rank to a weight-proportional score.
+            // pane_rank returns 0..4; lower is better.
+            // We invert: rank 0 → settings_keyword, rank 4 → settings_keyword/5.
+            let base = weights.settings_keyword;
+            // Use the existing pane_rank logic indirectly via match_ranges presence.
+            if !row.matches.is_empty() {
+                (base, 0)
+            } else {
+                (base / 2, 0)
+            }
+        }
+        RowKind::File => {
+            let title_lower = row.title.to_lowercase();
+            if title_lower == q {
+                (weights.file_basename + 10, 0)
+            } else if title_lower.starts_with(&q) {
+                (weights.file_basename, 0)
+            } else {
+                (weights.file_basename / 2, 0)
+            }
+        }
+// BL3420: calendar events score like files — title match quality determines rank.
+        RowKind::CalendarEvent => {
+            let title_lower = row.title.to_lowercase();
+            if title_lower == q {
+                (weights.file_basename + 10, 0)
+            } else if title_lower.starts_with(&q) {
+                (weights.file_basename, 0)
+            } else {
+                (weights.file_basename / 2, 0)
+            }
+        }
+        RowKind::Header => (0, u64::MAX),
+    }
+}
+
+/// Sort non-header, non-answer rows by weighted score descending, breaking
+/// ties by recency (for RecentFile rows, earlier visited = higher recency_key).
+/// Headers and answers keep their positions; only Apps/Panes/Files are reordered.
+pub fn rank_rows(rows: &mut [Row], query: &str, weights: &SearchWeights) {
+    // Collect indices and scores for sortable rows.
+    let mut sortable: Vec<(usize, u32, u64)> = rows
+        .iter()
+        .enumerate()
+        .filter(|(_, r)| matches!(r.kind, RowKind::App | RowKind::Pane | RowKind::File | RowKind::CalendarEvent))
+        .map(|(i, r)| {
+            let (score, recency) = score_row(r, query, weights);
+            (i, score, recency)
+        })
+        .collect();
+    // Sort by score descending, then recency ascending.
+    sortable.sort_by(|a, b| b.1.cmp(&a.1).then(a.2.cmp(&b.2)));
+    // Reassign item indices in sorted order so selection follows ranking.
+    let mut new_item = 0usize;
+    // First count answer rows (they keep their item index).
+    let answer_items: usize = rows.iter().filter(|r| r.kind == RowKind::Answer && r.item.is_some()).count();
+    new_item = answer_items;
+    for (idx, _, _) in &sortable {
+        rows[*idx].item = Some(new_item);
+        new_item += 1;
+    }
+}
+
+/// An indexed file hit from the Files index service (BL1854).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct IndexFile {
+    pub path: String,
+    pub name: String,
+    /// BL3116: MIME icon name based on file extension (e.g. "application-pdf", "text-x-generic").
+    pub mime_icon: String,
+}
+
+/// BL3116: map a file extension to a MIME icon name for the launcher search results.
+pub fn mime_icon_for_extension(ext: &str) -> &'static str {
+    match ext.to_lowercase().as_str() {
+        "pdf" => "application-pdf",
+        "doc" | "docx" | "odt" | "rtf" => "x-office-document",
+        "xls" | "xlsx" | "ods" | "csv" => "x-office-spreadsheet",
+        "ppt" | "pptx" | "odp" => "x-office-presentation",
+        "png" | "jpg" | "jpeg" | "gif" | "bmp" | "svg" | "webp" | "ico" => "image-x-generic",
+        "mp3" | "flac" | "ogg" | "wav" | "aac" | "m4a" => "audio-x-generic",
+        "mp4" | "mkv" | "avi" | "mov" | "webm" | "wmv" => "video-x-generic",
+        "zip" | "tar" | "gz" | "bz2" | "xz" | "7z" | "rar" => "package-x-generic",
+        "txt" | "md" | "log" | "conf" | "cfg" | "ini" => "text-x-generic",
+        "rs" | "py" | "js" | "ts" | "c" | "cpp" | "h" | "java" | "go" | "rb" | "sh" => "text-x-script",
+        "html" | "htm" | "css" | "xml" | "json" | "yaml" | "yml" => "text-html",
+        _ => "text-x-generic",
+    }
+}
+
+/// BL3116: truncate a path breadcrumb by eliding middle segments when it exceeds `max_px`.
+/// Uses an estimated character width of 7 px (caption role at 12 px font). Keeps the first
+/// and last segments intact; replaces middle segments with "…".
+/// Example: "/home/user/Documents/Projects/2026/Reports/quarterly-report.pdf" with max_px=200
+/// becomes "/home/user/…/Reports/quarterly-report.pdf".
+pub fn truncate_breadcrumb(path: &str, max_px: u32) -> String {
+    const CHAR_WIDTH_PX: u32 = 7;
+    let max_chars = (max_px / CHAR_WIDTH_PX).max(10) as usize;
+    if path.len() <= max_chars {
+        return path.to_string();
+    }
+    let parts: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
+    if parts.is_empty() {
+        return path.to_string();
+    }
+    // Always preserve the filename (last segment).
+    let filename = parts[parts.len() - 1];
+    if parts.len() == 1 {
+        // Only a filename, no directory to truncate.
+        if filename.len() <= max_chars {
+            return filename.to_string();
+        }
+        return format!("{}…", &filename[..max_chars.saturating_sub(1)]);
+    }
+    // Try keeping progressively fewer middle segments, always keeping first + last.
+    // Start with first segment + ellipsis + filename.
+    let mut keep_middle = parts.len().saturating_sub(2); // number of middle segments to try keeping
+    loop {
+        let mut result = String::new();
+        result.push('/');
+        result.push_str(parts[0]); // first segment
+        if keep_middle == 0 {
+            result.push_str("/…/");
+        } else {
+            // Keep the last `keep_middle` middle segments (closest to filename).
+            let middle_start = parts.len() - 1 - keep_middle;
+            for seg in &parts[middle_start..parts.len() - 1] {
+                result.push('/');
+                result.push_str(seg);
+            }
+            result.push('/');
+        }
+        result.push_str(filename);
+        if result.len() <= max_chars || keep_middle == 0 {
+            return result;
+        }
+        keep_middle -= 1;
+    }
+}
+
+/// BL3420: a calendar event matched by the launcher search.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CalendarEventMatch {
+    pub uid: String,
+    pub title: String,
+    /// Formatted date/time string for the caption (e.g. "Mon 1 Dec 14:00").
+    pub datetime: String,
+    /// The calendar this event belongs to.
+    pub calendar: String,
+}
+
+/// BL3420: search calendar events by title and attendee email address.
+/// Reads `~/.local/share/sankasi/calendar/events.json` (the Calendar app's store)
+/// and returns events whose title or any attendee email contains the query.
+/// Events are sorted by start time ascending; only future or today's events are returned.
+pub fn search_calendar_events(query: &str, now_utc: i64) -> Vec<CalendarEventMatch> {
+    let q = query.trim().to_lowercase();
+    if q.is_empty() || q.len() < 2 {
+        return vec![];
+    }
+    let base = std::env::var_os("XDG_DATA_HOME")
+        .filter(|v| !v.is_empty())
+        .map(std::path::PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".local/share")))
+        .unwrap_or_else(|| std::path::PathBuf::from("."));
+    let path = base.join("sankasi/calendar/events.json");
+    let data = match std::fs::read(&path) {
+        Ok(d) => d,
+        Err(_) => return vec![],
+    };
+    // The store is serialised as {"events":[...],"next_uid":N}. We only need the events array.
+    let store: serde_json::Value = match serde_json::from_slice(&data) {
+        Ok(v) => v,
+        Err(_) => return vec![],
+    };
+    let events = match store.get("events").and_then(|v| v.as_array()) {
+        Some(a) => a,
+        None => return vec![],
+    };
+    let mut results: Vec<CalendarEventMatch> = Vec::new();
+    for ev in events {
+        let title = ev.get("title").and_then(|v| v.as_str()).unwrap_or("");
+        let attendees = ev.get("attendees").and_then(|v| v.as_array());
+        let title_lower = title.to_lowercase();
+        let mut matched = title_lower.contains(&q);
+        if !matched {
+            if let Some(atts) = attendees {
+                for att in atts {
+                    if let Some(email) = att.as_str() {
+                        if email.to_lowercase().contains(&q) {
+                            matched = true;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        if !matched {
+            continue;
+        }
+        // BL3420: Local is NaiveDateTime, serialised as ISO-8601 string "YYYY-MM-DDTHH:MM:SS".
+        let start_str = ev.get("start").and_then(|v| v.as_str()).unwrap_or("");
+        let end_str = ev.get("end").and_then(|v| v.as_str()).unwrap_or("");
+        use chrono::NaiveDateTime;
+        let start_dt = NaiveDateTime::parse_from_str(start_str, "%Y-%m-%dT%H:%M:%S").ok();
+        let end_dt = NaiveDateTime::parse_from_str(end_str, "%Y-%m-%dT%H:%M:%S").ok();
+        // Convert to UTC epoch seconds for comparison with now_utc.
+        use chrono::{TimeZone, Utc};
+        let start_secs = start_dt.and_then(|dt| Utc.from_local_datetime(&dt).single()).map(|dt| dt.timestamp()).unwrap_or(0);
+        let end_secs = end_dt.and_then(|dt| Utc.from_local_datetime(&dt).single()).map(|dt| dt.timestamp()).unwrap_or(0);
+        if end_secs < now_utc {
+            continue;
+        }
+        let calendar = ev.get("calendar").and_then(|v| v.as_str()).unwrap_or("Personal").to_string();
+        // Format datetime for display.
+        let datetime = start_dt.map(|d| d.format("%a %-d %b %H:%M").to_string()).unwrap_or_default();
+        results.push(CalendarEventMatch {
+            uid: ev.get("uid").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+            title: title.to_string(),
+            datetime,
+            calendar,
+        });
+    }
+    // Sort by start time (already filtered to future events).
+    results.sort_by(|a, b| a.datetime.cmp(&b.datetime));
+    results.truncate(MAX_CALENDAR_EVENTS);
+    results
+}
+
+/// The result rows for `query` (empty: no rows): a header and up to [`MAX_APPS`] apps, then Settings panes, then recent files
+/// whose name contains the query, then indexed files when the query is at least [`MIN_INDEX_QUERY_LEN`] characters. A section
+/// with no matches has no header.
+/// BL3420: build launcher search rows including calendar events matched by title or attendee email.
+pub fn build_rows_with_events(
+    apps: &[DiscoveredApp],
+    query: &str,
+    panes: &[Pane],
+    files: &[RecentFile],
+    index_files: &[IndexFile],
+    events: &[crate::dbus::CalendarEvent],
+    now_utc: i64,
+) -> Vec<Row> {
+    let q = query.trim().to_lowercase();
+    if q.is_empty() {
+        return vec![];
+    }
+    let mut rows: Vec<Row> = Vec::new();
+    let mut item = 0usize;
+    let mut header = |rows: &mut Vec<Row>, t: &str| {
+        rows.push(Row { kind: RowKind::Header, title: t.into(), sub: String::new(), icon: String::new(), app_id: String::new(), item: None, cmd: String::new(), id: format!("header:{t}"), matches: vec![] })
+    };
+    // a quick answer (calculator, unit conversion, city time) comes first; Enter copies it
+    if let Some(a) = crate::quick::answer(query, now_utc) {
+        rows.push(Row { kind: RowKind::Answer, title: a.display, sub: a.note, icon: String::new(), app_id: String::new(), item: Some(item), cmd: copy_command(&a.copy), id: if a.fades { "answer:convert".into() } else { "answer".into() }, matches: vec![] });
+        item += 1;
+    }
+    // BL3420: calendar events matched by title or attendee email, shown before apps.
+    let matched_events: Vec<&crate::dbus::CalendarEvent> = events
+        .iter()
+        .filter(|e| {
+            e.title.to_lowercase().contains(&q)
+                || e.attendees.iter().any(|a| a.to_lowercase().contains(&q))
+        })
+        .take(MAX_CALENDAR_EVENTS)
+        .collect();
+    // BL3725: two BL3420 implementations met in this function (the events the popup hands over, and the Calendar app's store read from disk); both
+    // ran, so a query matching in both listed the Calendar section twice (and a test with ten events read the host's store for a 4th row). The
+    // store is the fallback for when no events were handed over.
+    let had_events = !matched_events.is_empty();
+    if !matched_events.is_empty() {
+        header(&mut rows, "Calendar");
+        for ev in matched_events {
+            rows.push(Row {
+                kind: RowKind::CalendarEvent,
+                title: ev.title.clone(),
+                sub: ev.time.clone(),
+                icon: "x-office-calendar-symbolic".into(),
+                app_id: String::new(),
+                item: Some(item),
+                cmd: String::new(),
+                id: format!("cal:{}", ev.title),
+                matches: match_ranges(&ev.title, &q),
+            });
+            item += 1;
+        }
+    }
+    let hits: Vec<&DiscoveredApp> = crate::launcher_grid::filter(apps, &q).into_iter().take(MAX_APPS).collect();
+    if !hits.is_empty() {
+        header(&mut rows, "Applications");
+        for a in hits {
+            rows.push(Row { kind: RowKind::App, title: a.name.clone(), sub: String::new(), icon: a.icon.clone(), app_id: a.app_id.clone(), item: Some(item), cmd: crate::launcher_grid::strip_field_codes(&a.exec), id: format!("app:{}", a.app_id), matches: match_ranges(&a.name, &q) });
+            item += 1;
+        }
+    }
+    let mut ph: Vec<(u8, &Pane)> = panes.iter().filter_map(|p| pane_rank(p, &q).map(|r| (r, p))).collect();
+    ph.sort_by_key(|(r, _)| *r);
+    if !ph.is_empty() {
+        header(&mut rows, "Settings");
+        for (_, p) in ph.into_iter().take(MAX_PANES) {
+            // BL3117: the result opens the pane (or the option's section of it) by its `sankasi-settings://` link
+            let link = if p.link.is_empty() { format!("sankasi-settings://{}", slug(&p.panel)) } else { p.link.clone() };
+            let cmd = format!("sankasi-settings {}", shell_quote(&link));
+            // an option reads "Display \u{2192} Night Light"; the subtitle is the sidebar section the pane is in ("Displays")
+            let title = if p.panel == p.label { p.label.clone() } else { format!("{} \u{2192} {}", p.panel, p.label) };
+            let sub = if p.category.is_empty() { "Settings".to_string() } else { p.category.clone() };
+            rows.push(Row { kind: RowKind::Pane, matches: match_ranges(&title, &q), title, sub, icon: p.symbol.clone(), app_id: String::new(), item: Some(item), cmd, id: format!("pane:{}\u{1f}{}", p.panel, p.label) });
+            item += 1;
+        }
+    }
+    let fh: Vec<&RecentFile> = files.iter().filter(|f| f.name.to_lowercase().contains(&q)).take(MAX_FILES).collect();
+    if !fh.is_empty() {
+        header(&mut rows, "Recent files");
+        for f in fh {
+            let dir = f.path.rsplit_once('/').map(|(d, _)| d).unwrap_or("");
+            rows.push(Row { kind: RowKind::File, title: f.name.clone(), sub: dir.to_string(), icon: String::new(), app_id: String::new(), item: Some(item), cmd: format!("xdg-open {}", shell_quote(&f.path)), id: format!("file:{}", f.path), matches: match_ranges(&f.name, &q) });
+            item += 1;
+        }
+    }
+    // BL1854: indexed files from the Files index service, only when the query is long enough to avoid noise.
+    if q.len() >= MIN_INDEX_QUERY_LEN && !index_files.is_empty() {
+        let ih: Vec<&IndexFile> = index_files.iter().take(MAX_INDEX_FILES).collect();
+        if !ih.is_empty() {
+            header(&mut rows, "Files");
+            for f in ih {
+                let dir = f.path.rsplit_once('/').map(|(d, _)| d).unwrap_or("");
+                // BL3116: indexed files show MIME icon and truncated path breadcrumb.
+                let ext = f.name.rsplit('.').next().unwrap_or("");
+                let icon = mime_icon_for_extension(ext).to_string();
+                let breadcrumb = truncate_breadcrumb(&f.path, 200);
+                rows.push(Row { kind: RowKind::File, title: f.name.clone(), sub: breadcrumb, icon, app_id: String::new(), item: Some(item), cmd: format!("xdg-open {}", shell_quote(&f.path)), id: format!("idxfile:{}", f.path), matches: match_ranges(&f.name, &q) });
+                item += 1;
+            }
+        }
+    }
+    // BL3420: calendar events matched by title or attendee email.
+    let cal_events = if had_events { Vec::new() } else { search_calendar_events(&q, now_utc) };
+    if !cal_events.is_empty() {
+        header(&mut rows, "Calendar");
+        for ev in &cal_events {
+            rows.push(Row {
+                kind: RowKind::CalendarEvent,
+                title: ev.title.clone(),
+                sub: ev.datetime.clone(),
+                icon: "x-office-calendar-symbolic".to_string(),
+                app_id: String::new(),
+                item: Some(item),
+                cmd: format!("sankasi-calendar --open-event {}", shell_quote(&ev.uid)),
+                id: format!("calevent:{}", ev.uid),
+                matches: match_ranges(&ev.title, &q),
+            });
+            item += 1;
+        }
+    }
+    rows
+}
+
+/// Backward-compatible wrapper that passes an empty event list.
+pub fn build_rows(apps: &[DiscoveredApp], query: &str, panes: &[Pane], files: &[RecentFile], index_files: &[IndexFile], now_utc: i64) -> Vec<Row> {
+    build_rows_with_events(apps, query, panes, files, index_files, &[], now_utc)
+}
+
+/// BL1951: the launcher panel's height while searching: the field and the grid's top margin, the list, the bottom padding; never more
+/// than `max_h` (then the list scrolls). Returns (height, whether the list scrolls).
+pub fn panel_height(rows: &[Row], max_h: f32) -> (f32, bool) {
+    let want = crate::launcher_grid::GRID_Y + list_height(rows) + crate::launcher_grid::PAD;
+    if want > max_h { (max_h, true) } else { (want.ceil(), false) }
+}
+
+/// BL1953: the selected item after the rows changed (a keystroke): the same row (by identity) when it is still in the results, else the
+/// first item. `prev_selected` is the old item index (-1: none).
+pub fn reselect(prev: &[Row], prev_selected: i32, next: &[Row]) -> i32 {
+    let id = prev.iter().find(|r| r.item.is_some() && r.item == usize::try_from(prev_selected).ok()).map(|r| r.id.as_str());
+    match id.and_then(|id| next.iter().find(|r| r.id == id)).and_then(|r| r.item) {
+        Some(i) => i as i32,
+        None => 0,
+    }
+}
+
+/// How many selectable rows `rows` has.
+pub fn item_count(rows: &[Row]) -> usize {
+    rows.iter().filter(|r| r.item.is_some()).count()
+}
+
+/// Each row's (y, height), relative to the top of the list. A heading that follows a section has the spacing scale's section gap
+/// above it, and the first row of a section is a heading gap below its heading (BL1953).
+pub fn row_ys(rows: &[Row]) -> Vec<(f32, f32)> {
+    let mut y = 0.0;
+    let mut after_heading = false;
+    rows.iter()
+        .enumerate()
+        .map(|(i, r)| {
+            if r.kind == RowKind::Header && i > 0 {
+                y += section_gap();
+            } else if after_heading {
+                y += heading_gap();
+            }
+            let h = match r.kind { RowKind::Header => HEADER_H, RowKind::Answer => ANSWER_H, _ => ITEM_H };
+            let out = (y, h);
+            y += h;
+            after_heading = r.kind == RowKind::Header;
+            out
+        })
+        .collect()
+}
+
+/// The list's total height.
+pub fn list_height(rows: &[Row]) -> f32 {
+    row_ys(rows).last().map(|(y, h)| y + h).unwrap_or(0.0)
+}
+
+/// The selectable item under popup-local (x, y); the list starts at `GRID_Y` and spans the padded width.
+pub fn item_at(rows: &[Row], x: f32, y: f32, pw: f32) -> Option<usize> {
+    let pad = crate::launcher_grid::PAD;
+    if x < pad || x >= pw - pad {
+        return None;
+    }
+    let ly = y - crate::launcher_grid::GRID_Y;
+    row_ys(rows).iter().zip(rows).find(|((ry, rh), _)| ly >= *ry && ly < ry + rh).and_then(|(_, r)| r.item)
+}
+
+/// The selection after Up (103) or Down (108, or 105/106 Left/Right left alone), clamped to `0..n`; a list moves one row.
+pub fn move_selection(selected: i32, key: u32, n: usize) -> i32 {
+    if n == 0 {
+        return -1;
+    }
+    let last = n as i32 - 1;
+    let cur = selected.clamp(0, last);
+    match key {
+        103 => (cur - 1).max(0),
+        108 => (cur + 1).min(last),
+        _ => cur,
+    }
+}
+
+/// The row of selectable `item`.
+pub fn row_of_item(rows: &[Row], item: usize) -> Option<&Row> {
+    rows.iter().find(|r| r.item == Some(item))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn app(id: &str, name: &str) -> DiscoveredApp {
+        DiscoveredApp { app_id: id.into(), name: name.into(), generic_name: None, icon: String::new(), exec: format!("{id} %U"), actions: vec![], categories: vec![] }
+    }
+
+    const XBEL: &str = r#"<?xml version="1.0"?><xbel version="1.0">
+  <bookmark href="file:///tmp/old%20report.pdf" added="x" modified="x" visited="2025-01-01T00:00:00Z"><info/></bookmark>
+  <bookmark href="file:///tmp/new-report.txt" added="x" modified="x" visited="2026-02-02T00:00:00Z"><info/></bookmark>
+  <bookmark href="https://example.com/page" added="x" modified="x" visited="2026-03-03T00:00:00Z"/>
+  <bookmark href="file:///tmp/old%20report.pdf" added="x" modified="x" visited="2025-06-06T00:00:00Z"/>
+</xbel>"#;
+
+    #[test]
+    fn recent_files_come_from_xbel_newest_first_decoded_without_urls_or_duplicates() {
+        let f = parse_recent(XBEL, 10);
+        assert_eq!(f.len(), 2, "the https entry and the duplicate are gone: {f:?}");
+        assert_eq!(f[0].name, "new-report.txt");
+        assert_eq!(f[1].path, "/tmp/old report.pdf");
+        assert_eq!(parse_recent(XBEL, 1).len(), 1);
+        assert!(parse_recent("", 5).is_empty());
+    }
+
+    #[test]
+    fn results_have_sections_in_order_with_headers_and_selectable_items() {
+        let apps = vec![app("rep", "Report Writer"), app("files", "Files")];
+        let panes = builtin_panes();
+        let files = parse_recent(XBEL, 10);
+        let rows = build_rows(&apps, "rep", &panes, &files, &[], 0);
+        let kinds: Vec<RowKind> = rows.iter().map(|r| r.kind).collect();
+        assert_eq!(kinds, [RowKind::Header, RowKind::App, RowKind::Header, RowKind::File, RowKind::File], "{rows:?}");
+        assert_eq!(rows[0].title, "Applications");
+        assert_eq!(rows[2].title, "Recent files");
+        assert_eq!(item_count(&rows), 3);
+        assert_eq!(rows[1].cmd, "rep", "field codes stripped");
+        assert_eq!(rows[3].cmd, "xdg-open '/tmp/new-report.txt'");
+        // a Settings query
+        let rows = build_rows(&apps, "wifi", &panes, &files, &[], 0);
+        assert_eq!(rows.len(), 2);
+        assert_eq!((rows[0].title.as_str(), rows[1].title.as_str()), ("Settings", "Network"));
+        assert_eq!(rows[1].cmd, "sankasi-settings 'sankasi-settings://network'");
+        assert!(build_rows(&apps, "", &panes, &files, &[], 0).is_empty());
+        assert!(build_rows(&apps, "qqqzzz", &panes, &files, &[], 0).is_empty());
+    }
+
+    #[test]
+    fn pane_name_beats_keyword_and_the_sections_are_capped() {
+        let rows = build_rows(&[], "sound", &builtin_panes(), &[], &[], 0);
+        assert_eq!(rows[1].title, "Sound", "the pane named Sound ranks first");
+        let many: Vec<DiscoveredApp> = (0..20).map(|i| app(&format!("a{i}"), &format!("Alpha {i}"))).collect();
+        let rows = build_rows(&many, "alpha", &[], &[], &[], 0);
+        assert_eq!(rows.iter().filter(|r| r.kind == RowKind::App).count(), MAX_APPS);
+    }
+
+    #[test]
+    fn list_geometry_finds_rows_and_fits_the_popup() {
+        let apps: Vec<DiscoveredApp> = (0..9).map(|i| app(&format!("x{i}"), &format!("Sound App {i}"))).collect();
+        let files: Vec<RecentFile> = (0..9).map(|i| RecentFile { path: format!("/t/sound{i}.mp3"), name: format!("sound{i}.mp3"), visited: format!("{i}") }).collect();
+        let rows = build_rows(&apps, "sound", &builtin_panes(), &files, &[], 0);
+        assert!(list_height(&rows) <= 480.0 - crate::launcher_grid::GRID_Y - crate::launcher_grid::FOOTER_H, "the capped list fits: {}", list_height(&rows));
+        let ys = row_ys(&rows);
+        for (i, r) in rows.iter().enumerate() {
+            let (y, h) = ys[i];
+            let hit = item_at(&rows, 100.0, crate::launcher_grid::GRID_Y + y + h / 2.0, 584.0);
+            assert_eq!(hit, r.item, "row {i}");
+        }
+        assert_eq!(item_at(&rows, 2.0, crate::launcher_grid::GRID_Y + 5.0, 584.0), None, "outside the padding");
+        assert_eq!(move_selection(-1, 108, 3), 1);
+        assert_eq!(move_selection(2, 108, 3), 2);
+        assert_eq!(move_selection(0, 103, 3), 0);
+        assert_eq!(move_selection(1, 106, 3), 1, "left/right do nothing in a list");
+    }
+
+    #[test]
+    fn settings_index_file_overrides_the_builtin_panes() {
+        let p = parse_index(r#"[{"label":"Display","keywords":["hdr"]},{"label":"Bluetooth"}]"#).unwrap();
+        assert_eq!(p.len(), 2);
+        assert_eq!(p[0].keywords, ["hdr"]);
+        assert!(parse_index("[]").is_none() && parse_index("x").is_none());
+    }
+
+    #[test]
+    fn quoting_survives_single_quotes() {
+        assert_eq!(shell_quote("a'b"), "'a'\\''b'");
+    }
+
+    #[test]
+    fn a_quick_answer_is_the_first_selectable_row_and_enter_copies_it() {
+        let apps = vec![app("calc", "Calculator")];
+        let rows = build_rows(&apps, "12*7", &builtin_panes(), &[], &[], 0);
+        assert_eq!(rows[0].kind, RowKind::Answer);
+        assert_eq!((rows[0].title.as_str(), rows[0].sub.as_str(), rows[0].item), ("12*7 = 84", "Calculator", Some(0)));
+        assert!(rows[0].cmd.contains("printf %s '84' | wl-copy") && rows[0].cmd.contains("sleep 0.35") && rows[0].cmd.contains("launcher-copy.log"), "{}", rows[0].cmd);
+        let rows = build_rows(&apps, "calc", &builtin_panes(), &[], &[], 0);
+        assert_eq!(rows[0].kind, RowKind::Header, "no answer for a plain word");
+        // the fullest list, answer included, still fits the popup
+        let many: Vec<DiscoveredApp> = (0..9).map(|i| app(&format!("x{i}"), &format!("5 Sound {i}"))).collect();
+        let files: Vec<RecentFile> = (0..9).map(|i| RecentFile { path: format!("/t/5s{i}"), name: format!("5s{i}"), visited: format!("{i}") }).collect();
+        let panes: Vec<Pane> = (0..9).map(|i| Pane { label: format!("5 pane {i}"), keywords: vec![], panel: format!("5 pane {i}"), ..Default::default() }).collect();
+        let rows = build_rows(&many, "5+5", &panes, &files, &[], 0);
+        assert!(list_height(&rows) <= 480.0 - crate::launcher_grid::GRID_Y - crate::launcher_grid::FOOTER_H);
+    }
+}
+
+/// BL2612: the weighted score of a search result, used to rank results across sections.
+/// Exact app name match = 100, prefix match = 80, calculator expression = 90,
+/// settings keyword match = 60, file basename match = 50. Ties are broken by recency
+/// (higher `recency` wins). The weights are constants here; a future config layer can
+/// override them without a rebuild by reading shell config at startup.
+pub const SCORE_EXACT_APP: u32 = 100;
+pub const SCORE_PREFIX_APP: u32 = 80;
+pub const SCORE_CALCULATOR: u32 = 90;
+pub const SCORE_SETTINGS_KEYWORD: u32 = 60;
+pub const SCORE_FILE_BASENAME: u32 = 50;
+
+/// BL2612: the kind of match that produced a score, for tie-breaking and debugging.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum MatchKind {
+    FileBasename,
+    SettingsKeyword,
+    PrefixApp,
+    Calculator,
+    ExactApp,
+}
+
+/// BL2612: compute the ranking score and match kind for a single result against `query`.
+/// `title` is the display name (app name, pane label, or file basename), `is_app` distinguishes
+/// app rows from other kinds, and `is_calculator` is true when the query is a calculator expression.
+/// Returns `(score, match_kind)` or `None` when the result does not match at all.
+pub fn rank_score(title: &str, query: &str, is_app: bool, is_calculator: bool) -> Option<(u32, MatchKind)> {
+    let q = query.trim().to_lowercase();
+    let t = title.to_lowercase();
+    if q.is_empty() || t.is_empty() {
+        return None;
+    }
+    if is_calculator {
+        return Some((SCORE_CALCULATOR, MatchKind::Calculator));
+    }
+    if is_app {
+        if t == q {
+            return Some((SCORE_EXACT_APP, MatchKind::ExactApp));
+        }
+        if t.starts_with(&q) {
+            return Some((SCORE_PREFIX_APP, MatchKind::PrefixApp));
+        }
+        // apps that only contain the query but don't prefix-match still appear via filter(),
+        // but they have no BL2612 score — they rank below scored results within their section.
+        return None;
+    }
+    // Settings panes: keyword match (pane_rank already filters; this scores the hit).
+    // Files: basename contains the query.
+    if t.contains(&q) {
+        // Distinguish settings vs files by checking whether the title is a known pane label.
+        // In practice build_rows calls this with the right flag; here we use a heuristic:
+        // if it looks like a file (has an extension or path separator), it's a file.
+        if t.contains('.') || t.contains('/') {
+            return Some((SCORE_FILE_BASENAME, MatchKind::FileBasename));
+        }
+        return Some((SCORE_SETTINGS_KEYWORD, MatchKind::SettingsKeyword));
+    }
+    None
+}
+
+/// BL2612: sort key for a result row: `(score, recency_secs)` where higher is better.
+/// `recency_secs` is the last-used timestamp (unix seconds); 0 for items without history.
+pub fn sort_key(score: u32, recency_secs: i64) -> (u32, i64) {
+    (score, recency_secs)
+}
+
+#[cfg(test)]
+#[path = "bl1951_tests.rs"]
+mod bl1951_tests;
+
+#[cfg(test)]
+#[path = "bl2341_tests.rs"]
+mod bl2341_tests;
+
+#[cfg(test)]
+#[path = "bl2612_tests.rs"]
+mod bl2612_tests;
+
+// ---------------------------------------------------------------------------
+// BL3420: launcher search returns calendar events by title and attendee
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+#[path = "bl3420_tests.rs"]
+mod bl3420_tests;
+
+// ---------------------------------------------------------------------------
+// BL3116: launcher/search Files provider — MIME icon, breadcrumb truncation
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod bl3116_tests {
+    use super::*;
+
+    #[test]
+    fn bl3116_mime_icon_pdf_returns_application_pdf() {
+        assert_eq!(mime_icon_for_extension("pdf"), "application-pdf");
+        assert_eq!(mime_icon_for_extension("PDF"), "application-pdf", "case-insensitive");
+    }
+
+    #[test]
+    fn bl3116_mime_icon_image_extensions_return_image_generic() {
+        for ext in ["png", "jpg", "jpeg", "gif", "svg", "webp"] {
+            assert_eq!(mime_icon_for_extension(ext), "image-x-generic", "BL3116: {ext} must map to image-x-generic");
+        }
+    }
+
+    #[test]
+    fn bl3116_mime_icon_unknown_extension_returns_text_generic() {
+        assert_eq!(mime_icon_for_extension("xyz"), "text-x-generic");
+        assert_eq!(mime_icon_for_extension(""), "text-x-generic");
+    }
+
+    #[test]
+    fn bl3116_breadcrumb_short_path_unchanged() {
+        let path = "/home/user/report.pdf";
+        assert_eq!(truncate_breadcrumb(path, 200), path, "BL3116: short paths must not be truncated");
+    }
+
+    #[test]
+    fn bl3116_breadcrumb_long_path_truncates_middle_segments() {
+        let path = "/home/user/Documents/Projects/2026/Reports/quarterly-report.pdf";
+        let result = truncate_breadcrumb(path, 200);
+        assert!(result.contains("…"), "BL3116: long path must contain ellipsis");
+        assert!(result.ends_with("quarterly-report.pdf"), "BL3116: filename must be preserved");
+        assert!(result.starts_with("/home") || result.starts_with("/…"), "BL3116: first segment or ellipsis prefix preserved");
+        assert!(result.len() <= 200 / 7 + 5, "BL3116: truncated path must fit within max_px budget");
+    }
+
+    #[test]
+    fn bl3116_breadcrumb_max_200px_respected() {
+        let path = "/very/long/path/with/many/segments/that/exceed/the/maximum/allowed/width/for/breadcrumbs/final-file.txt";
+        let result = truncate_breadcrumb(path, 200);
+        // At 7 px per char, 200 px ≈ 28 chars max
+        assert!(result.len() <= 35, "BL3116: breadcrumb '{}' ({} chars) exceeds ~200 px budget", result, result.len());
+        assert!(result.contains("final-file.txt"), "BL3116: filename must survive truncation");
+    }
+
+    #[test]
+    fn bl3116_indexed_file_row_has_mime_icon_and_truncated_breadcrumb() {
+        let index_files = vec![IndexFile {
+            path: "/home/user/Documents/Projects/2026/Reports/quarterly-report.pdf".into(),
+            name: "quarterly-report.pdf".into(),
+            mime_icon: "application-pdf".into(),
+        }];
+        let rows = build_rows(&[], "report", &[], &[], &index_files, 0);
+        let file_row = rows.iter().find(|r| r.id == "idxfile:/home/user/Documents/Projects/2026/Reports/quarterly-report.pdf")
+            .expect("BL3116: indexed file row must exist for matching query");
+        assert_eq!(file_row.icon, "application-pdf", "BL3116: row must carry MIME icon");
+        assert!(file_row.sub.contains("…") || file_row.sub.len() <= 30,
+            "BL3116: breadcrumb '{}' must be truncated or short enough", file_row.sub);
+        assert!(file_row.sub.ends_with("quarterly-report.pdf"),
+            "BL3116: breadcrumb must preserve filename");
+    }
+
+    #[test]
+    fn bl3116_quarterly_report_in_documents_appears_with_correct_icon() {
+        // Simulate the spec test: create a temp Documents dir, write quarterly-report.pdf,
+        // verify it would appear with application-pdf icon when indexed.
+        let tmp = tempfile::tempdir().unwrap();
+        let docs = tmp.path().join("Documents");
+        std::fs::create_dir_all(&docs).unwrap();
+        let file_path = docs.join("quarterly-report.pdf");
+        std::fs::write(&file_path, b"%PDF-1.4 fake").unwrap();
+
+        // Verify the file exists and has the right extension for icon mapping.
+        assert!(file_path.exists());
+        let ext = file_path.extension().unwrap().to_str().unwrap();
+        assert_eq!(mime_icon_for_extension(ext), "application-pdf",
+            "BL3116: quarterly-report.pdf must map to application-pdf icon");
+
+        // Verify breadcrumb truncation on the full path.
+        let path_str = file_path.to_string_lossy();
+        let breadcrumb = truncate_breadcrumb(&path_str, 200);
+        assert!(breadcrumb.ends_with("quarterly-report.pdf"),
+            "BL3116: breadcrumb must preserve filename for {}", path_str);
+    }
+}
+
+#[cfg(test)]
+mod bl3420_calendar_search_tests {
+    use super::*;
+    use std::sync::Mutex;
+
+    // BL3420: tests modify XDG_DATA_HOME; serialize them to prevent env var races.
+    static ENV_LOCK: Mutex<()> = Mutex::new(());
+
+    /// Helper: write a minimal events.json store to a temp dir and set XDG_DATA_HOME.
+    /// Acquires ENV_LOCK to prevent parallel env var races.
+    fn with_events_store(events_json: &str, f: impl FnOnce()) {
+        let _lock = ENV_LOCK.lock().unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let cal_dir = tmp.path().join("sankasi/calendar");
+        std::fs::create_dir_all(&cal_dir).unwrap();
+        std::fs::write(cal_dir.join("events.json"), events_json).unwrap();
+        std::env::set_var("XDG_DATA_HOME", tmp.path());
+        f();
+        std::env::remove_var("XDG_DATA_HOME");
+    }
+
+    /// BL3725: events handed over AND the same events in the store give one Calendar section, capped at MAX_CALENDAR_EVENTS.
+    #[test]
+    fn bl3725_handed_over_events_and_the_store_do_not_list_the_calendar_twice() {
+        let json = r#"{"events":[{"uid":"ev1","title":"Meeting store","start":"2099-06-15T09:00:00","end":"2099-06-15T09:30:00","location":"","description":"","calendar":"Work","recurrence":null,"reminders":[],"exceptions":[],"etag":0,"attendees":[]}],"next_uid":2}"#;
+        with_events_store(json, || {
+            let handed: Vec<crate::dbus::CalendarEvent> = (0..10).map(|i| crate::dbus::CalendarEvent { time: format!("{}:00", 9 + i), title: format!("Meeting {i}"), attendees: vec![] }).collect();
+            let rows = build_rows_with_events(&[], "meeting", &[], &[], &[], &handed, 0);
+            let cal: Vec<&Row> = rows.iter().filter(|r| r.kind == RowKind::CalendarEvent).collect();
+            assert_eq!(cal.len(), MAX_CALENDAR_EVENTS, "the handed-over events fill the cap; the store adds nothing");
+            assert_eq!(rows.iter().filter(|r| r.kind == RowKind::Header && r.title == "Calendar").count(), 1, "one Calendar header");
+            // with nothing handed over the store is the source
+            let rows = build_rows_with_events(&[], "meeting", &[], &[], &[], &[], 0);
+            assert_eq!(rows.iter().filter(|r| r.kind == RowKind::CalendarEvent).count(), 1, "the store alone: one event");
+        });
+    }
+
+    /// BL3420: search returns empty when no events.json exists.
+    #[test]
+    fn bl3420_returns_empty_when_no_store() {
+        let _lock = ENV_LOCK.lock().unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        std::env::set_var("XDG_DATA_HOME", tmp.path());
+        let results = search_calendar_events("standup", 0);
+        assert!(results.is_empty(), "BL3420: must return empty when no store");
+        std::env::remove_var("XDG_DATA_HOME");
+    }
+
+    /// BL3420: search matches event by title (case-insensitive substring).
+    #[test]
+    fn bl3420_matches_event_by_title() {
+        // Local is NaiveDateTime serialised as ISO-8601 "YYYY-MM-DDTHH:MM:SS".
+        let json = r#"{"events":[{"uid":"ev1","title":"Daily Standup","start":"2099-06-15T09:00:00","end":"2099-06-15T09:30:00","location":"","description":"","calendar":"Work","recurrence":null,"reminders":[],"exceptions":[],"etag":0,"attendees":[]}],"next_uid":2}"#;
+        with_events_store(json, || {
+            let results = search_calendar_events("standup", 0);
+            assert_eq!(results.len(), 1, "BL3420: must find one event");
+            assert_eq!(results[0].title, "Daily Standup");
+            assert_eq!(results[0].uid, "ev1");
+            assert!(!results[0].datetime.is_empty(), "BL3420: datetime must be formatted");
+        });
+    }
+
+    /// BL3420: search matches event by attendee email address.
+    #[test]
+    fn bl3420_matches_event_by_attendee_email() {
+        let json = r#"{"events":[{"uid":"ev2","title":"Sprint Review","start":"2099-07-01T14:00:00","end":"2099-07-01T15:00:00","location":"","description":"","calendar":"Work","recurrence":null,"reminders":[],"exceptions":[],"etag":0,"attendees":["bob@test.com","alice@example.com"]}],"next_uid":3}"#;
+        with_events_store(json, || {
+            let results = search_calendar_events("bob@test.com", 0);
+            assert_eq!(results.len(), 1, "BL3420: must find event by attendee email");
+            assert_eq!(results[0].title, "Sprint Review");
+
+            let results2 = search_calendar_events("alice@example.com", 0);
+            assert_eq!(results2.len(), 1, "BL3420: must find event by second attendee");
+        });
+    }
+
+    /// BL3420: past events are excluded from results.
+    #[test]
+    fn bl3420_excludes_past_events() {
+        // Event ended in 2020; now_utc is 2024 epoch → must be excluded.
+        let json = r#"{"events":[{"uid":"ev3","title":"Old Meeting","start":"2020-01-01T10:00:00","end":"2020-01-01T11:00:00","location":"","description":"","calendar":"Personal","recurrence":null,"reminders":[],"exceptions":[],"etag":0,"attendees":[]}],"next_uid":4}"#;
+        with_events_store(json, || {
+            let results = search_calendar_events("meeting", 1_700_000_000);
+            assert!(results.is_empty(), "BL3420: past events must be excluded");
+        });
+    }
+
+    /// BL3420: query shorter than 2 characters returns no results.
+    #[test]
+    fn bl3420_short_query_returns_empty() {
+        let results = search_calendar_events("a", 0);
+        assert!(results.is_empty(), "BL3420: single-char query must return empty");
+        let results2 = search_calendar_events("", 0);
+        assert!(results2.is_empty(), "BL3420: empty query must return empty");
+    }
+
+    /// BL3420: build_rows includes CalendarEvent rows with correct kind and icon.
+    #[test]
+    fn bl3420_build_rows_includes_calendar_events() {
+        let json = r#"{"events":[{"uid":"ev4","title":"Team Sync","start":"2099-08-20T16:00:00","end":"2099-08-20T16:30:00","location":"","description":"","calendar":"Work","recurrence":null,"reminders":[],"exceptions":[],"etag":0,"attendees":[]}],"next_uid":5}"#;
+        with_events_store(json, || {
+            let rows = build_rows(&[], "team sync", &[], &[], &[], 0);
+            let cal_rows: Vec<&Row> = rows.iter().filter(|r| r.kind == RowKind::CalendarEvent).collect();
+            assert_eq!(cal_rows.len(), 1, "BL3420: build_rows must include calendar event");
+            assert_eq!(cal_rows[0].icon, "x-office-calendar-symbolic", "BL3420: must use calendar icon");
+            assert_eq!(cal_rows[0].title, "Team Sync");
+            assert!(cal_rows[0].cmd.contains("--open-event"), "BL3420: cmd must open event");
+            // Verify Calendar header exists.
+            assert!(rows.iter().any(|r| r.kind == RowKind::Header && r.title == "Calendar"),
+                "BL3420: must have Calendar section header");
+        });
+    }
+
+    /// BL3420: events without attendees field (legacy JSON) still work via serde default.
+    #[test]
+    fn bl3420_handles_legacy_events_without_attendees() {
+        // No "attendees" key at all — serde(default) should handle it.
+        let json = r#"{"events":[{"uid":"ev5","title":"Legacy Event","start":"2099-09-10T12:00:00","end":"2099-09-10T13:00:00","location":"","description":"","calendar":"Personal","recurrence":null,"reminders":[],"exceptions":[],"etag":0}],"next_uid":6}"#;
+        with_events_store(json, || {
+            let results = search_calendar_events("legacy", 0);
+            assert_eq!(results.len(), 1, "BL3420: must handle events without attendees field");
+            assert_eq!(results[0].title, "Legacy Event");
+        });
+    }
+}

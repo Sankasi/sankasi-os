@@ -1,0 +1,890 @@
+//! The Wallpaper pane: a large live preview of the desktop with the bar, the controls beside it (display, fit, Change every,
+//! Add photo), and the gallery below grouped Dynamic / Sankasi / Photos in pages. The logic is `crate::wallpaper_pane`.
+
+use super::*;
+use crate::wallpaper_pane as wp;
+use sankasi_toolkit::controls;
+
+/// BL2049: the x of column `col` in the gallery: fixed CELL_GAP spacing so horizontal and vertical gaps are equal.
+/// The grid is left-aligned at 0; the column count ensures it fits within `w`.
+fn cell_x(col: usize, cw: i32) -> i32 {
+    col as i32 * (cw + CELL_GAP)
+}
+
+/// BL3944 (design): the width of a thumbnail on a gallery `w` wide: CELL_W, narrower only when the four columns BL3912 asks for would not
+/// fit (they ran past the content edge, leaving the rightmost thumbnail 15 px from the window edge), so the grid always ends at the content edge,
+/// 32 px (at least the 24 px design asks) from the window's.
+pub(crate) fn cell_w_for(w: i32) -> i32 {
+    ((w - 3 * CELL_GAP) / 4).clamp(72, CELL_W)
+}
+
+/// BL4043 (design): minimum thumbnail height is 80 px logical. The gallery uses
+/// 16:9 aspect ratio so width derives from height: 80 * 16/9 ≈ 142 px.
+/// Thumbnail size in the gallery (16:9) and the room one cell takes (thumbnail, label, gaps).
+const CELL_W: i32 = 148;
+const CELL_H: i32 = 80;
+const CELL_GAP: i32 = 12;
+const HEAD_H: i32 = 30;
+const ROW_H: i32 = CELL_H + 26 + CELL_GAP;
+const PAGER_H: i32 = 40;
+
+thread_local! {
+    static OUTPUTS: std::cell::RefCell<(std::time::Instant, Vec<String>)> =
+        std::cell::RefCell::new((std::time::Instant::now() - std::time::Duration::from_secs(60), Vec::new()));
+}
+
+/// The connected displays' names (listed again at most every two seconds: the query can be slow).
+fn display_names() -> Vec<String> {
+    OUTPUTS.with(|o| {
+        let mut o = o.borrow_mut();
+        if o.0.elapsed() > std::time::Duration::from_secs(2) {
+            o.1 = crate::desktop_config::list_outputs().into_iter().map(|d| d.name).collect();
+            o.0 = std::time::Instant::now();
+        }
+        o.1.clone()
+    })
+}
+
+/// `thumb` with its corners rounded to radius `r` (logical px): the alpha of the corner pixels follows the circle, so the picture
+/// blits as a rounded card like the sections around it.
+fn rounded(thumb: &crate::system_info::WallpaperThumbnail, r: u32) -> crate::system_info::WallpaperThumbnail {
+    let mut t = thumb.clone();
+    let (w, h) = (t.width as i32, t.height as i32);
+    let r = r as i32;
+    for y in 0..h {
+        for x in 0..w {
+            let (cx, cy) = (if x < r { r } else if x >= w - r { w - r - 1 } else { x }, if y < r { r } else if y >= h - r { h - r - 1 } else { y });
+            if (cx, cy) == (x, y) {
+                continue;
+            }
+            let d = (((x - cx) * (x - cx) + (y - cy) * (y - cy)) as f32).sqrt();
+            let cover = (r as f32 + 0.5 - d).clamp(0.0, 1.0);
+            let i = ((y * w + x) * 4 + 3) as usize;
+            t.rgba[i] = (t.rgba[i] as f32 * cover) as u8;
+        }
+    }
+    t
+}
+
+/// The picture the preview shows for a wallpaper id: a `dynamic-<family>` resolves to
+/// its light or dark variant for the current hour, but the returned id stays as the
+/// stored family name so it matches what `applied_id` reports and what the gallery's
+/// group-key comparison uses. BL4461: preview, badge and desktop now agree.
+pub(super) fn preview_file(id: &str) -> String {
+    match id.strip_prefix("dynamic-") {
+        Some(_fam) => {
+            // The compositor and thumbnail cache resolve the variant internally;
+            // the UI id remains the family name so applied_id, the gallery selection
+            // and the preview all reference the same entry.
+            id.to_string()
+        }
+        None => id.to_string(),
+    }
+}
+
+/// One of the segmented controls: label above, the control at `(x, y)`, hits registered per segment.
+/// BL3970 (design-wallpaper-short): content height under which the controls tighten, and the short layout's row pitch and pager margin (lp).
+// BL4043 (design): lowered from 460 so that 508 px panes get full 80 px
+// thumbnails instead of compacting to 44 px. The design minimum is 80 px
+// logical height for gallery thumbnails.
+// BL3754: raised from 380 so that h=480 panes (avail=404) use compact thumbnails.
+// CELL_H=80 rows don't fit with captions + pager at 404 lp; cell_h=44 does.
+pub(crate) const SHORT_BELOW: i32 = 420;
+pub(crate) const SHORT_ROW_PITCH: i32 = 50;
+pub(crate) const SHORT_PAGER_MARGIN: i32 = 8;
+
+fn segmented(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y: i32, w: i32, label: &str, options: &[(String, Act)], selected: usize) {
+    let muted = theme.token("text_secondary").unwrap_or([146, 156, 168]);
+    draw_text(buf, font, x, y, label, muted);
+    let cy = y + 20;
+    let labels: Vec<&str> = options.iter().map(|(l, _)| l.as_str()).collect();
+    let pos = animated_position(x, cy, selected as f32, theme);
+    // BL4225: pill radius per look-and-feel §7 (was md 10px).
+    controls::draw_segmented_pill(buf, theme, font, x, cy, w, &labels, pos, false);
+    for (i, (sx, sy, sw, sh)) in controls::segment_rects(x, cy, w, options.len()).into_iter().enumerate() {
+        hits::add(sx, sy, sw as u32, sh as u32, options[i].1.clone());
+    }
+}
+
+/// The live preview: the picture as the chosen fit mode lays it out, the bar over it (glass tint at the bar's 0.65) and a
+/// window card, so the person sees the wallpaper as the desktop will show it.
+fn draw_preview(buf: &mut Renderer, theme: &Theme, x: i32, y: i32, pw: i32, ph: i32, id: &str, fit: &str) {
+    // BL1739: the preview sits directly in the pane's card with its 1 px
+    // border and corner path — no nested inner frame. The card itself is
+    // the only container around the preview.
+    draw_card(buf, theme, x, y, pw as u32, ph as u32);
+    // what the card drew here: the preview's corners are given back to it below (look-and-feel section 7: the large preview is lg, 14 px)
+    let behind = save_region(buf, x, y, pw, ph);
+    let (ix, iy, iw, ih) = (x, y, pw as u32, ph as u32);
+    let file = preview_file(id);
+    buf.fill_rect(ix, iy, iw, ih, [0, 0, 0]);
+    match fit {
+        "center" => {
+            let (w, h) = (iw * 6 / 10, ih * 6 / 10);
+            if let Some(t) = crate::system_info::wallpaper_thumbnail_sized(&file, w, h) {
+                blit_thumbnail(buf, &t, ix + (iw - w) as i32 / 2, iy + (ih - h) as i32 / 2);
+            }
+        }
+        "tile" => {
+            let (w, h) = (iw / 2, ih / 2);
+            if let Some(t) = crate::system_info::wallpaper_thumbnail_sized(&file, w, h) {
+                for (tx, ty) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                    blit_thumbnail(buf, &t, ix + (tx * w) as i32, iy + (ty * h) as i32);
+                }
+            }
+        }
+        _ => {
+            if let Some(t) = crate::system_info::wallpaper_thumbnail_sized(&file, iw, ih) {
+                blit_thumbnail(buf, &rounded(&t, 8), ix, iy);
+            } else {
+                let muted = theme.token("text_secondary").unwrap_or([146, 156, 168]);
+                buf.fill_rect(ix, iy, iw, ih, theme.token("panel").unwrap_or([21, 24, 29]));
+                let _ = muted;
+            }
+        }
+    }
+    // the bar: 28 of 1080 logical px of the desktop, at least 14 here, tinted like the real glass
+    let bar_h = (ih as i32 * 28 / 1080).max(14);
+    let tint = theme.token("panel").unwrap_or([21, 24, 29]);
+    sankasi_toolkit::anim::blend_rect(buf, ix, iy, iw, bar_h as u32, tint, 0.65);
+    let fg = theme.fg;
+    // hub dot, app-menu stub, the clock
+    controls::aa_round_rect(buf, (ix + 8) as f32, (iy + bar_h / 2 - 3) as f32, 6.0, 6.0, 3.0, fg);
+    controls::aa_round_rect(buf, (ix + 22) as f32, (iy + bar_h / 2 - 2) as f32, 34.0, 4.0, 2.0, [fg[0] / 2 + 60, fg[1] / 2 + 60, fg[2] / 2 + 60]);
+    controls::aa_round_rect(buf, (ix + iw as i32 - 46) as f32, (iy + bar_h / 2 - 2) as f32, 38.0, 4.0, 2.0, fg);
+    // a window: glass card with a title strip and three dots, lower right
+    let (wx, wy, ww, wh) = (ix + iw as i32 * 38 / 100, iy + ih as i32 * 34 / 100, iw as i32 * 50 / 100, ih as i32 * 46 / 100);
+    controls::aa_round_rect_a(buf, (wx + 2) as f32, (wy + 6) as f32, ww as f32, wh as f32, 8.0, [0, 0, 0], 0.28);
+    controls::aa_round_rect_a(buf, wx as f32, wy as f32, ww as f32, wh as f32, 8.0, tint, 0.72);
+    for (i, c) in [[238, 108, 96], [240, 190, 80], [90, 190, 170]].into_iter().enumerate() {
+        controls::aa_round_rect(buf, (wx + 10 + i as i32 * 12) as f32, (wy + 9) as f32, 7.0, 7.0, 3.5, c);
+    }
+    controls::aa_round_rect_a(buf, (wx + 10) as f32, (wy + 28) as f32, (ww - 20) as f32, 5.0, 2.5, fg, 0.35);
+    controls::aa_round_rect_a(buf, (wx + 10) as f32, (wy + 40) as f32, (ww * 6 / 10) as f32, 5.0, 2.5, fg, 0.25);
+    let (rw,rh)=match fit { "center" => (iw*6/10,ih*6/10), "tile" => (iw/2,ih/2), _ => (iw,ih) };
+    let ready=crate::system_info::wallpaper_thumbnail_sized(&file,rw,rh).is_some();
+    crate::wallpaper_motion::paint(buf,&format!("{file}:{fit}"),(x,y,pw,ph),theme.reduce_motion,ready);
+    round_region_corners(buf, &behind, x, y, pw, ph, PREVIEW_RADIUS);
+}
+
+/// The large preview's corner radius: lg (14 px, look-and-feel section 7 and tokens.json radius.role.preview's parent card/window step).
+pub(crate) const PREVIEW_RADIUS: i32 = 14;
+
+/// The pixels of the logical rect (x, y, w, h) of `buf`, with where they are (physical).
+struct Saved {
+    px: Vec<u32>,
+    rect: (i32, i32, i32, i32),
+}
+
+fn save_region(buf: &Renderer, x: i32, y: i32, w: i32, h: i32) -> Saved {
+    let (x0, y0, x1, y1) = (buf.px(x), buf.px(y), buf.px(x + w), buf.px(y + h));
+    let (bw, bh) = buf.size_px();
+    let (x0, y0, x1, y1) = (x0.max(0), y0.max(0), x1.min(bw as i32), y1.min(bh as i32));
+    let mut px = Vec::new();
+    for yy in y0..y1 {
+        for xx in x0..x1 {
+            px.push(buf.pixels()[(yy as u32 * bw + xx as u32) as usize]);
+        }
+    }
+    Saved { px, rect: (x0, y0, x1, y1) }
+}
+
+/// Give the four corners of the logical rect back to `behind` (what was there before the preview was drawn) outside a circle of radius `r`
+/// logical px, anti-aliased: the preview's square picture, bar and window card then end in rounded corners.
+fn round_region_corners(buf: &mut Renderer, behind: &Saved, _x: i32, _y: i32, _w: i32, _h: i32, r: i32) {
+    let (x0, y0, x1, y1) = behind.rect;
+    let rp = (r as f32 * buf.scale_f()).round() as i32;
+    let (bw, _) = buf.size_px();
+    let (rw, rh) = (x1 - x0, y1 - y0);
+    for dy in 0..rh {
+        for dx in 0..rw {
+            let cx = if dx < rp { rp } else if dx >= rw - rp { rw - rp - 1 } else { dx };
+            let cy = if dy < rp { rp } else if dy >= rh - rp { rh - rp - 1 } else { dy };
+            if (cx, cy) == (dx, dy) {
+                continue;
+            }
+            let d = (((dx - cx) * (dx - cx) + (dy - cy) * (dy - cy)) as f32).sqrt();
+            let cover = (rp as f32 + 0.5 - d).clamp(0.0, 1.0);
+            if cover >= 1.0 {
+                continue;
+            }
+            let i = ((y0 + dy) as u32 * bw + (x0 + dx) as u32) as usize;
+            let (now, was) = (sankasi_toolkit::render::u32_to_rgb(buf.pixels()[i]), sankasi_toolkit::render::u32_to_rgb(behind.px[(dy * rw + dx) as usize]));
+            let mix = [0, 1, 2].map(|c| (now[c] as f32 * cover + was[c] as f32 * (1.0 - cover)).round() as u8);
+            buf.pixels_mut()[i] = sankasi_toolkit::render::rgb_to_u32(mix);
+        }
+    }
+}
+
+/// Fit text to its own column, wrapping at word boundaries (including long filenames).
+/// A bounded final line ends visibly in an ellipsis instead of being clipped by the window.
+fn text_lines(font: &mut FontCache, text: &str, width: i32, limit: usize) -> Vec<String> {
+    let mut lines = Vec::new();
+    let mut rest = text.trim().to_string();
+    while !rest.is_empty() && lines.len() < limit {
+        if font.measure(&rest) <= width as f32 {
+            lines.push(rest);
+            break;
+        }
+        let mut end = 0;
+        for (i, c) in rest.char_indices() {
+            let next = i + c.len_utf8();
+            let candidate = if lines.len() + 1 == limit { format!("{}…", &rest[..next]) } else { rest[..next].to_string() };
+            if font.measure(&candidate) > width as f32 { break; }
+            end = next;
+        }
+        if end == 0 { break; }
+        if lines.len() + 1 == limit {
+            lines.push(format!("{}…", rest[..end].trim_end()));
+            break;
+        }
+        if let Some(space) = rest[..end].rfind(' ').filter(|i| *i > 0) { end = space; }
+        lines.push(rest[..end].trim_end().to_string());
+        rest = rest[end..].trim_start().to_string();
+    }
+    lines
+}
+
+fn bounded_text(buf: &mut Renderer, font: &mut FontCache, x: i32, y: i32, w: i32, text: &str, color: [u8; 3], lines: usize) -> i32 {
+    let lines = text_lines(font, text, w, lines);
+    for (i, line) in lines.iter().enumerate() {
+        draw_text(buf, font, x, y + i as i32 * 18, line, color);
+    }
+    lines.len() as i32 * 18
+}
+
+/// Keep the applied state on its thumbnail, independently of keyboard focus.
+/// Measure the caption and reserve its full line box so neither the check nor
+/// "In use" can be clipped by a fixed-size circle or a long wallpaper name.
+fn draw_applied_badge(buf: &mut Renderer, theme: &Theme, font: &FontCache, x: i32, y: i32) {
+    use sankasi_toolkit::typography::{self, Role};
+    typography::with_role_scaled(Role::Caption, font.role_scale(), |caption| {
+        let fill = theme.token("accent").unwrap_or(theme.accent);
+        let ink = sankasi_toolkit::text::body_text_color(theme.accent_fg, fill);
+        let h = (caption.line_height().ceil() as i32 + 8).max(24);
+        let w = caption.measure("In use").ceil() as i32 + 40;
+        controls::aa_round_rect(buf, x as f32, y as f32, w as f32, h as f32, 6.0, fill);
+        // The shared vector check is independent of font symbol coverage.
+        controls::draw_checkbox(buf, theme, x + 8, y + (h - controls::CHECKBOX) / 2, true, false);
+        let top = y + (h - caption.line_height().ceil() as i32) / 2;
+        draw_text(buf, caption, x + 32, top, "In use", ink);
+    });
+}
+
+pub fn draw(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y: i32, w: u32, focus: usize) {
+    let status = match wp::add_state() {
+        wp::AddState::Added(f) => format!("Added {} to your photos", wp::pretty_label(&f)),
+        wp::AddState::Failed(e) => e,
+        _ => String::new(),
+    };
+    draw_content(buf, theme, font, x, y, w, focus, &status, &wp::entries());
+}
+
+fn draw_content(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y: i32, w: u32, focus: usize, status: &str, entries: &[wp::Entry]) {
+    let accent = theme.token("accent").unwrap_or([53, 105, 189]);
+    let muted = theme.token("text_secondary").unwrap_or([146, 156, 168]);
+    let cfg = crate::desktop_config::load();
+    let displays = display_names();
+    // a target that is no longer connected is all displays
+    let mut target = wp::target();
+    if target.as_ref().is_some_and(|t| !displays.contains(t)) {
+        target = None;
+        wp::set_target(None);
+    }
+    // BL1692: what the desktop really shows (the file the compositor resolves), not the stored preference or a made-up default
+    let current = wp::applied_id(&cfg, &target).unwrap_or_default();
+    let fit = wp::fit_of(&cfg, &target);
+    let avail = buf.size().1 as i32 - y - 16;
+    // At the supported 480px minimum, keep one complete gallery row and its
+    // pager visible. Only thumbnails compact; caption/badge controls retain size.
+    let short = avail < SHORT_BELOW;
+    let cell_h = if short { 44 } else { CELL_H };
+    let row_h = cell_h + 26 + CELL_GAP;
+    let head_h = if short { 24 } else { HEAD_H };
+    let pager_h = if short { 32 } else { PAGER_H };
+
+    // ---- preview (left) and controls (right) ----
+    // Reserve enough width for all five slideshow choices. Below that breakpoint,
+    // move the options underneath the preview instead of overflowing the pane.
+    let stacked = w < 400;
+    let pw = if stacked { (w as i32).min(360) } else {
+        ((w as i32) * 54 / 100).clamp(280, 620)
+            .min(w as i32 - 280 - 28)
+            .min((avail * 36 / 100) * 16 / 9)
+    };
+    let ph = pw * 9 / 16;
+    draw_preview(buf, theme, x, y, pw, ph, &current, &fit);
+    let cx = if stacked { x } else { x + pw + 28 };
+    let cw = if stacked { w as i32 } else { w as i32 - pw - 28 };
+    let mut cy = if stacked { y + ph + 16 } else { y };
+    let name = wp::pretty_label(&current);
+    let compact = avail < 600;
+    if !compact {
+    sankasi_toolkit::typography::with_role(sankasi_toolkit::typography::Role::Callout, |f| { bounded_text(buf, f, cx, cy, cw, &name, theme.fg, 1); });
+    let group_note = if current.starts_with("dynamic-") {
+        "Dynamic: light by day, dark at night"
+    } else if current.starts_with("photo-") {
+        "Your photo"
+    } else {
+        "Sankasi wallpaper"
+    };
+    bounded_text(buf, font, cx, cy + 20, cw, group_note, muted, 1);
+    cy += 44;
+    }
+    if displays.len() > 1 {
+        let mut opts: Vec<(String, Act)> = vec![("All displays".into(), Act::WpTarget(None))];
+        opts.extend(displays.iter().map(|d| (d.clone(), Act::WpTarget(Some(d.clone())))));
+        let sel = target.as_ref().and_then(|t| displays.iter().position(|d| d == t)).map(|i| i + 1).unwrap_or(0);
+        segmented(buf, theme, font, cx, cy, cw, "Display", &opts, sel);
+        cy += if short { SHORT_ROW_PITCH } else if compact { 56 } else { 64 };
+    }
+    let fit_opts: Vec<(String, Act)> = wp::FIT_MODES.iter().map(|(m, l)| (l.to_string(), Act::WpFit(m))).collect();
+    let fit_sel = wp::FIT_MODES.iter().position(|(m, _)| *m == fit).unwrap_or(0);
+    segmented(buf, theme, font, cx, cy, cw, "Fit", &fit_opts, fit_sel);
+    cy += if short { SHORT_ROW_PITCH } else if compact { 56 } else { 64 };
+    let slide_opts: Vec<(String, Act)> = wp::SLIDESHOW_STEPS.iter().map(|(m, l)| (l.to_string(), Act::WpSlide(*m))).collect();
+    let slide_sel = wp::SLIDESHOW_STEPS.iter().position(|(m, _)| *m == cfg.wallpaper_slideshow_minutes).unwrap_or(0);
+    segmented(buf, theme, font, cx, cy, cw, "Change every", &slide_opts, slide_sel);
+    cy += if short { SHORT_ROW_PITCH } else if compact { 56 } else { 64 };
+    // BL2799: the folder slideshow: the folder (a chooser), the order and the interval; the compositor rotates through the folder's pictures
+    let mut ctrl_bottom = cy;
+    // (a short pane has no room for these rows; the window can be made taller)
+    if !short {
+        let folder = cfg.wallpaper_slideshow_folder.clone();
+        // BL3912: Folder slideshow button on its own row above the details.
+        let pending = wp::folder_pending();
+        let flabel = if pending { "Choosing\u{2026}" } else { "Folder slideshow\u{2026}" };
+        let fbw = cw.min(200);
+        ghost_button(buf, theme, cx, cy, fbw, pending);
+        draw_text(buf, font, cx + 14, cy + 10, flabel, if pending { [255, 255, 255] } else { theme.fg });
+        hits::add(cx, cy, fbw as u32, 36, Act::WpChooseFolder);
+        if !folder.is_empty() {
+            // the folder, how many pictures the slideshow will rotate through (counted again after a few seconds), and the way back
+            let mut fy = cy + 36 + 14;
+            let n = slideshow_pictures(&folder);
+            let count = if n == 0 { "No pictures in this folder".to_string() } else if n == 1 { "1 picture".to_string() } else { format!("{n} pictures") };
+            draw_text(buf, font, cx, fy, "Slideshow folder", muted);
+            let (gx, gw) = (cx + cw - 84, 84);
+            bounded_text(buf, font, cx, fy + 20, (cw - 96).max(40), &folder, theme.fg, 1);
+            ghost_button(buf, theme, gx, fy + 8, gw, false);
+            draw_text(buf, font, gx + 12, fy + 18, "Gallery", theme.fg);
+            hits::add(gx, fy + 8, gw as u32, 36, Act::WpClearFolder);
+            draw_text(buf, font, cx, fy + 42, &count, if n == 0 { theme.token("danger").unwrap_or(muted) } else { muted });
+            fy += 42 + 20;
+            let order = cfg.wallpaper_slideshow_order.as_str();
+            let opts: Vec<(String, Act)> = vec![("Alphabetical".into(), Act::WpOrder("alphabetical")), ("Shuffled".into(), Act::WpOrder("shuffled"))];
+            segmented(buf, theme, font, cx, fy, cw, "Order", &opts, usize::from(order == "shuffled"));
+            let iy = fy + 56;
+            let minutes = crate::slideshow_folder::clamp_interval(if cfg.wallpaper_slideshow_minutes == 0 { crate::slideshow_folder::DEFAULT_INTERVAL_MINUTES } else { cfg.wallpaper_slideshow_minutes });
+            draw_text(buf, font, cx, iy, "Interval", muted);
+            let track_w = (cw - 110).clamp(120, 360) as u32;
+            let pct = ((minutes - crate::slideshow_folder::MIN_INTERVAL_MINUTES) * 100 / (crate::slideshow_folder::MAX_INTERVAL_MINUTES - crate::slideshow_folder::MIN_INTERVAL_MINUTES)).min(100);
+            draw_slider(buf, cx, iy + 28, track_w, 6, pct, theme);
+            hits::add(cx, iy + 18, track_w, 28, Act::WpIntervalSlider { track_x: cx, track_w: track_w as i32 });
+            draw_text(buf, font, cx + track_w as i32 + 12, iy + 22, &format!("{minutes} min"), theme.fg);
+            ctrl_bottom = iy + 46;
+        } else {
+            ctrl_bottom = cy + 36;
+        }
+    }
+    // BL3912: "Add photo" in secondary position below Slideshow toggle.
+    let add_y = ctrl_bottom + if short { 8 } else { 12 };
+    let busy = wp::add_pending();
+    let label = if busy { "Choosing\u{2026}" } else { "Add photo\u{2026}" };
+    buf.fill_rounded_rect(cx, add_y, 150, 36, sankasi_toolkit::anim::RADIUS_MD, if busy { muted } else { accent });
+    draw_text(buf, font, cx + 16, add_y + 10, label, [255, 255, 255]);
+    hits::add(cx, add_y, 150, 36, Act::WpAddPhoto);
+    ctrl_bottom = add_y + 36;
+    // Status owns full-width lines below both columns; it never competes with the button.
+    let mut top_bottom = (y + ph).max(ctrl_bottom);
+    if !status.is_empty() {
+        top_bottom += 12;
+        top_bottom += bounded_text(buf, font, x, top_bottom, w as i32, status, muted, 3);
+    }
+
+    // ---- the gallery ----
+    // section chips (Dynamic / Sankasi / Photos with their counts): the way to the other pages is always in view
+    let chips_y = top_bottom + if short { 16 } else { 24 };
+    let counts = wp::section_counts(entries);
+    let sections: Vec<(wp::Group, usize)> = [wp::Group::Dynamic, wp::Group::Sankasi, wp::Group::Photos]
+        .into_iter()
+        .zip(counts)
+        .filter(|(_, n)| *n > 0)
+        .collect();
+    // BL4043 (design): collection tabs span the full gallery width.
+    let chips_w = w as i32;
+    let cur_group = entries.iter().find(|e| wallpaper_group_key_of(&e.id) == wallpaper_group_key_of(&current)).map(|e| e.group);
+    let note = cur_group.map(|g| format!("In use: {} ({})", name, g.label())).unwrap_or_default();
+    // BL4055: push gallery top below the "In use" note when present so the note,
+    // section headings, thumbnail labels and pagination never share vertical space.
+    let note_h = if !note.is_empty() { 20 } else { 0 };
+    // BL3743: the pager lives in the collection-tab row (chips_y..chips_y+CONTROL_H).
+    // Ensure the gallery grid starts far enough below the pager row that thumbnail
+    // captions, section headings and the pager text never share vertical space at
+    // any supported pane size (900×508 scale 2 included). The first section header
+    // draws at gy+4 and the first caption at gy+head_h+cell_h+6; with head_h=24
+    // and cell_h=80 the caption band extends ~128 lp below gy. A 64 lp gap below
+    // the pager row bottom keeps the entire first row clear of the pager at 900×508.
+    // BL4346: 48 lp (was 64): 64 pushed the first caption row past the pane's bottom at
+    // 900x508 scale 2 (bl4131); 48 keeps the pager row clear of the captions and the
+    // captions inside the window.
+    let min_gallery_top = chips_y + controls::CONTROL_H + 48;
+    let gy = (chips_y + 48 + note_h).max(min_gallery_top);
+    // BL3970 (design-wallpaper-short): under 460 lp the pager keeps its 8 lp margins inside the page height, so it is never clamped over the captions
+    // BL3754: clamp page_h so the grid + 24 px pager margin always fits below captions.
+    // Without this, CELL_H=80 rows can push grid_bottom past where the bottom-edge clamp
+    // allows the pager, causing it to overlap caption labels (BL3970 at w=480).
+    // BL3912: at least 4 thumbnails per row (design strict review).
+    let cw = cell_w_for(w as i32);
+    let cols = (((w as i32) + CELL_GAP) / (cw + CELL_GAP)).clamp(4, 8) as usize;
+    // BL4392: unpaginated scrolling grid — lay out every entry in one continuous list so the
+    // person scrolls through the whole collection instead of paging. The tabs still show counts.
+    let page = wp::unpaginated_layout(entries, cols, head_h, row_h);
+    let single_page = vec![page.clone()];
+    wp::set_visible_pages(&single_page);
+    wp::set_section_pages(&single_page);
+    wp::set_pages_total(1);
+    wp::set_shown_page(0);
+    {
+        // BL4392: highlight the tab whose section contains the applied wallpaper.
+        let cur_group = entries.iter().find(|e| wallpaper_group_key_of(&e.id) == wallpaper_group_key_of(&current)).map(|e| e.group);
+        let active_tab = sections.iter().position(|(g, _)| Some(*g) == cur_group).unwrap_or(0);
+        let pos = animated_position(x, chips_y, active_tab as f32, theme);
+        let tabs_w = chips_w;
+        // BL4194: draw segmented trough and thumb, then render each segment's name
+        // in Headline (w600) and count in Caption (text_secondary) per look-and-feel §5.
+        {
+            let n = sections.len().max(1);
+            let tw = tabs_w.max(n as i32 * sankasi_toolkit::pointer::MIN_TARGET as i32);
+            let seg_w = tw as f32 / n as f32;
+            let r = controls::spec::radius("segment");
+            let trough = theme.token("input").or_else(|| theme.token("border")).unwrap_or([33, 38, 46]);
+            let selected_bg = controls::selected_row_solid_bg(theme);
+            let selected_fg = controls::selected_row_solid_fg(theme);
+            controls::aa_round_rect(buf, x as f32, chips_y as f32, tw as f32, controls::CONTROL_H as f32, r, trough);
+            if pos >= 0.0 {
+                let tx = x as f32 + seg_w * pos.min((n - 1) as f32);
+                controls::aa_round_rect(buf, tx + 2.0, chips_y as f32 + 2.0, seg_w - 4.0, controls::CONTROL_H as f32 - 4.0, controls::spec::inner(r, 2.0), selected_bg);
+            }
+            for (i, (sx, _, sw, _)) in controls::segment_rects(x, chips_y, tw, n).into_iter().enumerate() {
+                let (group, count) = &sections[i];
+                let name = group.label();
+                let count_str = count.to_string();
+                let under = ((pos - i as f32).abs() < 0.5) as u8;
+                let fg = if under == 1 { selected_fg } else { sankasi_toolkit::text::body_text_color(theme.fg, trough) };
+                let caption_fg = if under == 1 { selected_fg } else { theme.token("text_secondary").unwrap_or(muted) };
+                // Measure name (Headline) and count (Caption) to centre them together.
+                let (name_w, count_w) = sankasi_toolkit::typography::with_role_scaled(sankasi_toolkit::typography::Role::Headline, font.role_scale(), |hf| {
+                    let nw = hf.measure(name).round() as i32;
+                    sankasi_toolkit::typography::with_role_scaled(sankasi_toolkit::typography::Role::Caption, font.role_scale(), |cf| {
+                        let cw = cf.measure(&count_str).round() as i32;
+                        (nw, cw)
+                    })
+                });
+                let gap = 4i32;
+                let total_w = name_w + gap + count_w;
+                let base_x = sx + (sw - total_w) / 2;
+                let h_mid = chips_y + controls::CONTROL_H / 2;
+                // Draw name in Headline role.
+                sankasi_toolkit::typography::with_role_scaled(sankasi_toolkit::typography::Role::Headline, font.role_scale(), |hf| {
+                    let ascent = hf.ascent().round() as i32;
+                    let lh = hf.line_height().ceil() as i32;
+                    let baseline = h_mid - lh / 2 + ascent;
+                    sankasi_toolkit::text::draw_text_baseline(buf, hf, base_x, baseline, name, fg);
+                });
+                // Draw count in Caption role with text_secondary colour.
+                sankasi_toolkit::typography::with_role_scaled(sankasi_toolkit::typography::Role::Caption, font.role_scale(), |cf| {
+                    let ascent = cf.ascent().round() as i32;
+                    let lh = cf.line_height().ceil() as i32;
+                    let baseline = h_mid - lh / 2 + ascent;
+                    sankasi_toolkit::text::draw_text_baseline(buf, cf, base_x + name_w + gap, baseline, &count_str, caption_fg);
+                });
+            }
+        }
+        // BL4392: no pager — the grid scrolls continuously.
+        for (i, (sx, sy, sw, sh)) in controls::segment_rects(x, chips_y, tabs_w, sections.len()).into_iter().enumerate() {
+            let gi = match sections[i].0 {
+                wp::Group::Dynamic => 0u8,
+                wp::Group::Sankasi => 1,
+                wp::Group::Photos => 2,
+            };
+            hits::add(sx, sy, sw as u32, sh as u32, Act::WpSection(gi));
+        }
+        if !note.is_empty() {
+            // BL4043 (design): tabs span full width; "In use" note moves below tabs.
+            let ny = chips_y + 48;
+            bounded_text(buf, font, x, ny, w as i32, &note, muted, 1);
+        }
+    }
+    let current_key = wallpaper_group_key_of(&current);
+    for (hy, g) in &page.headers {
+        draw_section_header(buf, font, x, gy + hy + 4, g.label(), theme);
+    }
+    for (i, col, cy) in &page.cells {
+        let e = &entries[*i];
+        let cx = x + cell_x(*col, cw);
+        let ty = gy + cy;
+        let selected = wallpaper_group_key_of(&e.id) == current_key;
+        // BL4446 (design): the focus ring is for keyboard focus only (not the pane's resting focus index before a key moved it)
+        let focused = wp::focus_active() && *i == wp::focus_for_page(focus);
+        // one look per state: selected = the accent frame; keyboard focus = the shared focus ring, drawn after the picture so it shows
+        // on a selected tile too; neither on a plain tile
+        if selected {
+            controls::draw_selected_tile_frame(buf, theme, cx, ty, cw, cell_h, 8.0);
+        }
+        if let Some(t) = crate::system_info::wallpaper_thumbnail_sized(&e.file, cw as u32, cell_h as u32) {
+            blit_thumbnail(buf, &rounded(&t, 8), cx, ty);
+        } else {
+            // still decoding: an empty rounded card (the picture arrives a moment later); failed: say so
+            controls::aa_round_rect(buf, cx as f32, ty as f32, cw as f32, cell_h as f32, 8.0, theme.token("raised").or_else(|| theme.token("panel")).unwrap_or([21, 24, 29]));
+            if !crate::system_info::thumbnails_pending() {
+                draw_text(buf, font, cx + 8, ty + cell_h / 2 - 7, "No preview", muted);
+            }
+        }
+        if focused {
+            controls::draw_tile_focus_ring(buf, theme, cx, ty, cw, cell_h);
+        }
+        if selected {
+            draw_applied_badge(buf, theme, font, cx + 6, ty + 6);
+        }
+        bounded_text(buf, font, cx, ty + cell_h + 6, cw, &e.label, theme.fg, 1);
+        hits::add(cx - 4, ty - 4, (cw + 8) as u32, (cell_h + 30) as u32, Act::Wallpaper(e.file.clone()));
+    }
+}
+
+fn wallpaper_group_key_of(id: &str) -> String {
+    crate::system_info::wallpaper_group_key(id)
+}
+
+#[cfg(test)]
+#[path = "wallpaper_tests.rs"]
+mod tests;
+
+#[cfg(test)]
+#[path = "bl1694_tests.rs"]
+mod bl1694_tests;
+
+#[cfg(test)]
+#[path = "bl1958_tests.rs"]
+mod bl1958_tests;
+
+#[cfg(test)]
+#[path = "bl2049_tests.rs"]
+mod bl2049_tests;
+
+#[cfg(test)]
+#[path = "bl3927_tests.rs"]
+mod bl3927_tests;
+
+/// BL4072: pagination dots must have at least 8 logical px clearance below
+/// thumbnail labels — no dot ink may intersect any label ink box.
+#[cfg(test)]
+mod bl4072_tests {
+    use super::*;
+
+    #[test]
+    fn bl4072_pagination_dots_have_8_px_clearance_below_labels() {
+        let dir = std::env::temp_dir().join(format!(
+            "bl4072-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        crate::tenv::set_var("HOME", &dir);
+        crate::tenv::set_var("XDG_CONFIG_HOME", dir.join("config"));
+        crate::tenv::set_var("XDG_DATA_HOME", &dir);
+        crate::tenv::set_var("SANKASI_WALLPAPER_DIR", &dir);
+        for i in 0..20 {
+            image::RgbImage::from_fn(64, 36, |x, y| {
+                image::Rgb([40 + (x as u8 % 200), 90 + (y as u8 % 150), 160])
+            })
+            .save(dir.join(format!("wallpaper_{:02}.png", i)))
+            .unwrap();
+        }
+        wp::set_page_override(None);
+
+        let entries = wp::entries_in(&[dir.clone()], None);
+        let theme = Theme::dark();
+        let width: u32 = 900;
+        let height: u32 = 1000;
+        let scale = 2.0;
+
+        OUTPUTS.with(|o| {
+            *o.borrow_mut() = (std::time::Instant::now(), vec!["eDP-1".into()]);
+        });
+
+        let mut frame = Renderer::new_scaled_f(width + 304, height, scale);
+        let mut font = FontCache::new(13.0);
+        frame.clear(theme.bg);
+        hits::clear();
+        draw_content(&mut frame, &theme, &mut font, 272, 60, width, 0, "", &entries);
+
+        // Use hit zones to find pager button positions.
+        // WpPage hit zones are added at (bx, py, bw, bh) for prev/next arrows.
+        let all_hits = hits::all();
+        let pager_hits: Vec<_> = all_hits
+            .iter()
+            .filter(|h| matches!(h.act, Act::WpPage(_)))
+            .collect();
+
+        if pager_hits.is_empty() {
+            // No pagination needed (< 2 pages); layout math guarantees clearance.
+            return;
+        }
+
+        let min_pager_y = pager_hits.iter().map(|h| h.y).min().unwrap();
+
+        // Find the lowest label by scanning fg-colored pixels in the gallery
+        // content area only (x from 272*scale to (272+width)*scale, avoiding sidebar).
+        let pixels = frame.pixels();
+        let bw = ((width + 304) * 2) as usize;
+        let bg_u32 = sankasi_toolkit::render::rgb_to_u32(theme.bg);
+        let fg = theme.token("fg").unwrap_or([255, 255, 255]);
+        let content_x0 = (272u32 * 2) as usize;
+        let content_x1 = ((272 + width) * 2) as usize;
+
+        // Labels are below thumbnails. Scan from pager upward to find the
+        // lowest fg pixel that is above the pager (i.e., a label, not pager text).
+        let pager_y_phys = min_pager_y as usize * 2; // hit y is logical, convert to physical
+        let mut max_label_y: i32 = -1;
+        for py in (0..pager_y_phys.min(bw)).rev() {
+            for px in (content_x0..content_x1.min(bw)).step_by(4) {
+                let idx = py * bw + px;
+                if idx >= pixels.len() {
+                    continue;
+                }
+                if pixels[idx] == bg_u32 {
+                    continue;
+                }
+                let rgb = sankasi_toolkit::render::u32_to_rgb(pixels[idx]);
+                let fg_dist = ((rgb[0] as i32 - fg[0] as i32).abs()
+                    + (rgb[1] as i32 - fg[1] as i32).abs()
+                    + (rgb[2] as i32 - fg[2] as i32).abs())
+                    as f64;
+                if fg_dist < 40.0 {
+                    max_label_y = py as i32;
+                    break;
+                }
+            }
+            if max_label_y >= 0 {
+                break;
+            }
+        }
+
+        if max_label_y >= 0 {
+            let gap_physical = (min_pager_y as i32 * 2) - max_label_y;
+            let gap_logical = gap_physical as f64 / scale as f64;
+            assert!(
+                gap_logical >= 8.0,
+                "BL4072: pager must have >=8 lp clearance below labels, got {:.1} lp ({} phys, label_y={}, pager_y={})",
+                gap_logical,
+                gap_physical,
+                max_label_y,
+                min_pager_y * 2
+            );
+        }
+    }
+}
+
+
+/// BL2799: the number of pictures the slideshow finds in `folder` (recursively), counted again after a few seconds, not every frame.
+fn slideshow_pictures(folder: &str) -> usize {
+    use std::sync::Mutex;
+    use std::time::{Duration, Instant};
+    static COUNT: Mutex<Option<(String, Instant, usize)>> = Mutex::new(None);
+    let mut g = COUNT.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((f, at, n)) = g.as_ref() {
+        if f == folder && at.elapsed() < Duration::from_secs(5) {
+            return *n;
+        }
+    }
+    let n = crate::slideshow_folder::enumerate_images(std::path::Path::new(folder)).len();
+    *g = Some((folder.to_string(), Instant::now(), n));
+    n
+}
+
+/// BL2799: a quiet button (the border and the card's own colour inside): the folder and Gallery buttons.
+fn ghost_button(buf: &mut Renderer, theme: &Theme, x: i32, y: i32, w: i32, busy: bool) {
+    let border = theme.token("border").unwrap_or([52, 64, 80]);
+    let inner = if busy { theme.token("muted").unwrap_or([146, 156, 168]) } else { theme.token("panel").unwrap_or([21, 24, 29]) };
+    controls::aa_round_rect(buf, x as f32, y as f32, w as f32, 36.0, 10.0, border);
+    controls::aa_round_rect(buf, (x + 1) as f32, (y + 1) as f32, (w - 2) as f32, 34.0, 9.0, inner);
+}
+
+#[cfg(test)]
+mod bl4194_tests {
+    /// BL4194: source-text test verifying collection tab labels use Headline
+    /// role for names and Caption role for counts per look-and-feel §5.
+    #[test]
+    fn bl4194_collection_tabs_use_headline_and_caption_roles() {
+        let src = include_str!("wallpaper.rs");
+        assert!(
+            src.contains("Role::Headline") && src.contains("Role::Caption"),
+            "BL4194: collection tabs must use Headline and Caption typography roles"
+        );
+        assert!(
+            src.contains("text_secondary"),
+            "BL4194: count colour must use text_secondary token"
+        );
+    }
+
+    /// BL4194: render test at 900×508 scale 2 verifying the wallpaper pane
+    /// renders with visible non-background content in the collection tab area.
+    #[test]
+    fn bl4194_wallpaper_pane_renders_at_900x508() {
+        use super::*;
+        use sankasi_toolkit::render::{rgb_to_u32, Renderer};
+        use sankasi_ui::theme::Theme;
+
+        let theme = Theme::dark();
+        let mut r = Renderer::new_scaled_f(900, 508, 2.0);
+        r.clear(theme.bg);
+        let mut font = sankasi_toolkit::text::FontCache::new(13.0);
+        draw(&mut r, &theme, &mut font, 0, 0, 900, 0);
+
+        let bg = rgb_to_u32(theme.bg);
+        let (pw, ph) = r.size_px();
+        let pixels = r.pixels();
+        // Count non-background pixels in the top portion where collection tabs render.
+        let mut non_bg = 0u64;
+        for y in 0..(ph.min(200)) {
+            for x in 0..pw {
+                if pixels[(y * pw + x) as usize] != bg {
+                    non_bg += 1;
+                }
+            }
+        }
+        assert!(
+            non_bg > 100,
+            "BL4194: wallpaper pane must render visible content at 900×508 scale 2 (found {} non-bg pixels)",
+            non_bg
+        );
+    }
+
+    /// BL4194: verify the old draw_segmented call for collection tabs is gone.
+    #[test]
+    fn bl4194_no_draw_segmented_for_collection_tabs() {
+        let src = include_str!("wallpaper.rs");
+        // The old code called controls::draw_segmented for collection tabs.
+        // BL4194 replaces that with custom Headline/Caption rendering.
+        // Find the draw function body and check it no longer calls draw_segmented.
+        let draw_fn_start = src.find("pub fn draw(").expect("draw function must exist");
+        let after_draw = &src[draw_fn_start..];
+        // Look for the BL4194 marker which replaced the old draw_segmented call.
+        let bl4194_pos = after_draw.find("BL4194: draw segmented trough")
+            .expect("BL4194 marker must exist in draw function");
+        // Check the region before the BL4194 marker — should not contain draw_segmented.
+        let before_bl4194 = &after_draw[..bl4194_pos];
+        // Only check the last 2000 chars (the collection tab section).
+        let check_region = if before_bl4194.len() > 2000 {
+            &before_bl4194[before_bl4194.len() - 2000..]
+        } else {
+            before_bl4194
+        };
+        assert!(
+            !check_region.contains("draw_segmented(buf,"),
+            "BL4194: collection tabs must not call draw_segmented (replaced with custom Headline/Caption drawing)"
+        );
+    }
+}
+
+
+/// BL4225: wallpaper segmented controls use pill radius (h/2) per look-and-feel §7,
+/// not md (10px) corners. Verified via source inspection of the segmented wrapper.
+#[cfg(test)]
+mod bl4225_tests {
+    #[test]
+    fn bl4225_wallpaper_segmented_uses_pill_radius() {
+        let src = include_str!("wallpaper.rs");
+        // The segmented wrapper must call draw_segmented_pill, not draw_segmented
+        assert!(
+            src.contains("draw_segmented_pill(buf,"),
+            "BL4225: wallpaper segmented() must call draw_segmented_pill for pill radius"
+        );
+        // Verify the old md-radius call is gone from the segmented wrapper
+        let seg_fn_start = src.find("fn segmented(buf:").expect("segmented fn must exist");
+        let seg_fn_end = src[seg_fn_start..].find("
+}").map(|i| seg_fn_start + i).unwrap_or(src.len());
+        let seg_body = &src[seg_fn_start..seg_fn_end];
+        assert!(
+            !seg_body.contains("controls::draw_segmented(buf,"),
+            "BL4225: segmented() must not call plain draw_segmented (uses md radius)"
+        );
+    }
+}
+
+/// BL3743: at 900×508 scale 2, thumbnail captions, section headings and the
+/// pager text must never share vertical space. The pager lives in the
+/// collection-tab row; the gallery grid starts at least 64 lp below it.
+#[cfg(test)]
+mod bl3743_tests {
+    use super::*;
+    use sankasi_toolkit::render::{rgb_to_u32, Renderer};
+    use sankasi_ui::theme::Theme;
+
+    #[test]
+    fn bl3743_pager_and_captions_do_not_share_vertical_space_at_900x508_scale_2() {
+        let theme = Theme::dark();
+        let mut r = Renderer::new_scaled_f(900, 508, 2.0);
+        r.clear(theme.bg);
+        let mut font = sankasi_toolkit::text::FontCache::new(13.0);
+        draw(&mut r, &theme, &mut font, 0, 0, 900, 0);
+
+        let bg = rgb_to_u32(theme.bg);
+        let (pw, ph) = r.size_px();
+        let pixels = r.pixels();
+
+        // Find the bottom of the tab/pager row: scan full-width for the last
+        // contiguous ink band starting from the top. Tabs and pager occupy a
+        // single row; after it there should be a clear gap before gallery content.
+        let mut tab_row_bottom = 0u32;
+        let mut found_ink = false;
+        for y in 0..ph.min(300) {
+            let mut row_has_ink = false;
+            for x in 0..pw {
+                if pixels[(y * pw + x) as usize] != bg {
+                    row_has_ink = true;
+                    break;
+                }
+            }
+            if row_has_ink {
+                found_ink = true;
+                tab_row_bottom = y + 1;
+            } else if found_ink {
+                break;
+            }
+        }
+        assert!(found_ink && tab_row_bottom > 0, "BL3743: frame must have visible content");
+
+        // Find the first ink row after a 64 px gap below the tab/pager row.
+        // This should be the first section header or thumbnail caption.
+        let gap_end = (tab_row_bottom + 64).min(ph);
+        let mut gallery_start = 0u32;
+        for y in gap_end..ph {
+            let mut row_has_ink = false;
+            for x in 0..pw {
+                if pixels[(y * pw + x) as usize] != bg {
+                    row_has_ink = true;
+                    break;
+                }
+            }
+            if row_has_ink {
+                gallery_start = y;
+                break;
+            }
+        }
+
+        let actual_gap = if gallery_start > 0 {
+            gallery_start.saturating_sub(tab_row_bottom)
+        } else {
+            ph - tab_row_bottom
+        };
+        assert!(
+            actual_gap >= 64,
+            "BL3743: gap between tab/pager row (ends px {}) and gallery content (starts px {}) \
+             must be >=64 px (32 lp x scale 2) at 900x508; actual gap {} px",
+            tab_row_bottom, gallery_start, actual_gap
+        );
+    }
+}

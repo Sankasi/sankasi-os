@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 800" width="1200" height="800">
+  <defs>
+    <style>
+      .bg { fill: #E9EDF2; }
+      .window { fill: #FBFCFD; }
+      .titlebar { fill: #F6F7F9; }
+      .border { stroke: #DCE1E7; stroke-width: 1; fill: none; }
+      .text-primary { fill: #20242B; font-family: monospace; }
+      .text-muted { fill: #737E8B; font-family: monospace; }
+      .text-green { fill: #20805A; font-family: monospace; }
+      .text-blue { fill: #2868C7; font-family: monospace; }
+      .text-yellow { fill: #A56812; font-family: monospace; }
+      .coral { fill: #FF7479; }
+      .amber { fill: #E7B55E; }
+      .teal { fill: #55C698; }
+      .tab-active { fill: #FFFFFF; }
+      .tab-inactive { fill: #F6F7F9; }
+      .cursor { fill: #20242B; }
+      .selection { fill: #2868C7; opacity: 0.3; }
+      .label { fill: #737E8B; font-family: sans-serif; font-size: 11px; }
+    </style>
+  </defs>
+  <rect class="bg" width="1200" height="800"/>
+  <text class="label" x="60" y="28">State: Text Selection (Ctrl+Shift+C to copy)</text>
+  <rect class="window" x="40" y="40" width="1120" height="720" rx="8"/>
+  <rect class="border" x="40" y="40" width="1120" height="720" rx="8"/>
+  <rect class="titlebar" x="40" y="40" width="1120" height="28" rx="8"/>
+  <rect class="titlebar" x="40" y="60" width="1120" height="8"/>
+  <circle class="teal" cx="1118" cy="54" r="6"/>
+  <circle class="amber" cx="1104" cy="54" r="6"/>
+  <circle class="coral" cx="1090" cy="54" r="6"/>
+  <!-- Tab bar -->
+  <rect class="tab-active" x="40" y="68" width="200" height="32"/>
+  <text class="text-primary" x="60" y="89" font-size="12">robin@sankasi:~</text>
+  <text class="text-muted" x="220" y="89" font-size="12">×</text>
+  <rect class="tab-inactive" x="240" y="68" width="160" height="32"/>
+  <text class="text-muted" x="260" y="89" font-size="12">htop</text>
+  <text class="text-muted" x="380" y="89" font-size="12">×</text>
+  <rect class="tab-inactive" x="400" y="68" width="40" height="32"/>
+  <text class="text-muted" x="414" y="89" font-size="14">+</text>
+  <line stroke="#DCE1E7" x1="40" y1="100" x2="1160" y2="100"/>
+  <!-- Terminal content with selection highlight -->
+  <text class="text-green" x="60" y="130" font-size="13">robin@sankasi</text><text class="text-primary" x="196" y="130" font-size="13">:</text><text class="text-blue" x="204" y="130" font-size="13">~</text><text class="text-primary" x="216" y="130" font-size="13">$ cat /etc/os-release</text>
+  <text class="text-primary" x="60" y="152" font-size="13">PRETTY_NAME="Sankasi OS 1.2"</text>
+  <!-- Selection rectangle spanning lines 3-5 -->
+  <rect class="selection" x="56" y="158" width="480" height="54" rx="2"/>
+  <text class="text-primary" x="60" y="170" font-size="13">NAME="Sankasi OS"</text>
+  <text class="text-primary" x="60" y="188" font-size="13">VERSION_ID="1.2"</text>
+  <text class="text-primary" x="60" y="206" font-size="13">VERSION="1.2 (Astra)"</text>
+  <text class="text-primary" x="60" y="224" font-size="13">ID=sankasi</text>
+  <text class="text-primary" x="60" y="242" font-size="13">ID_LIKE=debian</text>
+  <text class="text-primary" x="60" y="260" font-size="13">HOME_URL="https://sankasi.org"</text>
+  <text class="text-primary" x="60" y="278" font-size="13">BUG_REPORT_URL="https://sankasi.org/bugs"</text>
+  <text class="text-green" x="60" y="308" font-size="13">robin@sankasi</text><text class="text-primary" x="196" y="308" font-size="13">:</text><text class="text-blue" x="204" y="308" font-size="13">~</text><text class="text-primary" x="216" y="308" font-size="13">$ </text>
+  <rect class="cursor" x="228" y="296" width="8" height="16" opacity="0.8"/>
+  <!-- Scrollbar -->
+  <rect fill="#E8EBF0" x="1148" y="100" width="12" height="660" rx="6"/>
+  <rect fill="#DCE1E7" x="1148" y="100" width="12" height="200" rx="6"/>
+</svg>

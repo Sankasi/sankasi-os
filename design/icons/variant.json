@@ -1,0 +1,9 @@
+{
+ "appicon_variant": "ciyora",
+ "choices": {
+  "3d-interim": "Sankasi-3D-interim: glossy 3D app icons built from Fluent Emoji 3D art (MIT). TEMPORARY until builder W85's original premium set lands.",
+  "ciyora": "Sankasi: the W85 astra premium app icons (design/icons3d, lacquered SVG-sourced set; design/appicons.py keeps the flat vector icons as fallback)",
+  "whitesur": "WhiteSur: vinceliuice/WhiteSur-icon-theme (GPL-3.0), source SVGs shipped unchanged in design/icons/whitesur/. Apple-logo icons excluded; neutral alternatives used instead."
+ },
+ "how_to_switch": "Change appicon_variant to \"whitesur\", \"ciyora\" or \"3d-interim\", then rebuild the engine (cargo build) and the theme (theme/build.py). The engine (fx.rs draw_appicon), the icon theme name (theme/sankasi_theme/icons.py theme_name()) and the packages (sankasi-icon-theme) all read this file. WhiteSur app ID mappings are in design/icons/whitesur/app-icon-map.json."
+}

@@ -1,0 +1,8 @@
+[Unit]
+Description=Sankasi OS Trash retention: delete items older than the Settings rule
+After=graphical-session.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/sankasi-files --purge-trash
+TimeoutStartSec=5min

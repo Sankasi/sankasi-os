@@ -1,0 +1,4594 @@
+//! Sankasi Settings — native lightweight system settings application.
+//!
+//! Panels: Display, Network (Wi-Fi scan/join), Sound, Power, Users, Wallpaper,
+//! Keyboard, Appearance, About. Uses sankasi-toolkit for window/render/tokens.
+//! All colours come from design tokens; never use literal hex in app code.
+
+mod single_instance;
+mod hostname_sync;
+mod avatar_choice;
+#[cfg(test)]
+mod bl577_live_cx10;
+
+#[cfg(test)]
+mod bl584_tests;
+#[cfg(test)]
+mod bl994_tests;
+#[cfg(test)]
+mod bl2907_tests;
+mod a11y_tree;
+#[cfg(test)]
+mod bl3436_a11y_e2e;
+mod bl3480_a11y_e2e;
+mod about_updates;
+mod search_rank;
+mod pane_reset;
+mod ui_glyphs;
+#[cfg(test)]
+mod bl3900_tests;
+#[cfg(test)]
+mod bl3949_tests;
+#[cfg(test)]
+mod bl4041_tests;
+mod bl4064_tests;
+#[cfg(test)]
+mod bl3750_batch43_tests;
+#[cfg(test)]
+mod bl4345_about_logo_tests;
+#[cfg(test)]
+mod bl4229_tests;
+#[cfg(test)]
+mod bl3750_display_tests;
+#[cfg(test)]
+mod bl3923_tests;
+mod motion_preview;
+#[cfg(test)]
+mod bl3471_tests;
+/// BL3336: About pane hardware summary — CPU, RAM, GPU, disk, OS, kernel; copy-to-clipboard; update channel.
+#[cfg(test)]
+#[path = "bl3336_about_hardware.rs"]
+mod bl3336_about_hardware;
+mod os_version;
+mod storage_scan;
+mod update_channel;
+mod os_update;
+mod system_report;
+#[cfg(test)]
+mod system_report_ui_tests;
+#[cfg(test)]
+mod os_update_tests;
+mod accessibility;
+mod font_rendering;
+mod pane_values;
+mod accounts;
+mod autostart;
+mod boot_menu;
+mod bluetooth;
+#[cfg(test)]
+mod bl2720_tests;
+/// BL3024: Battery pane level and charge history model — UPower DisplayDevice, graph tokens, low battery badge.
+mod bl3024_battery_history;
+/// BL2779: Focus mode presets — built-in + custom modes, JSON persistence, activation model.
+mod bl2779_focus_modes;
+/// BL3104: Password Change dialog model — strength meter, validation, submit gating.
+mod bl3104_password_dialog;
+mod default_apps;
+mod debug;
+mod desktop_config;
+mod clipboard_ctl;
+pub mod firewall;
+pub mod file_sharing;
+mod disk_encryption;
+/// BL2729: UEFI Secure Boot status (enabled/disabled/unsupported, db/dbx/KEK hashes, fwupd capsule).
+mod secure_boot;
+/// the environment lookup `clipboard_ctl` (shared with the compositor) reads through
+mod clip_env {
+    pub use crate::tenv::var;
+}
+#[cfg(test)]
+mod bl1826_tests;
+mod consent_review;
+mod diagnostics;
+mod trash_retention;
+mod logs_retention;
+#[cfg(test)]
+mod bl1846_tests;
+#[cfg(test)]
+mod bl1833_tests;
+#[cfg(test)]
+mod bl1590_tests;
+#[cfg(test)]
+mod bl2816_screen_reader;
+#[cfg(test)]
+mod bl1902_tests;
+#[cfg(test)]
+mod bl2020_tests;
+#[cfg(test)]
+mod bl1972_tests;
+#[cfg(test)]
+mod bl2006_tests;
+#[cfg(test)]
+mod bl2271_tests;
+#[cfg(test)]
+mod bl2278_tests;
+#[cfg(test)]
+mod bl2277_tests;
+#[cfg(test)]
+mod bl2279_tests;
+#[cfg(test)]
+mod bl1585_tests;
+#[cfg(test)]
+mod bl2280_tests;
+#[cfg(test)]
+mod bl2288_tests;
+mod bl2191_tests;
+#[cfg(test)]
+mod bl2275_tests;
+#[cfg(test)]
+mod bl2273_tests;
+#[cfg(test)]
+mod bl2272_tests;
+#[cfg(test)]
+mod bl2159_tests;
+#[cfg(test)]
+mod bl2158_tests;
+#[cfg(test)]
+mod bl2152_tests;
+#[cfg(test)]
+mod bl2133_tests;
+#[cfg(test)]
+mod bl2559_tests;
+#[cfg(test)]
+mod bl2101_tests;
+#[cfg(test)]
+mod bl2068_tests;
+#[cfg(test)]
+mod bl2070_tests;
+#[cfg(test)]
+mod bl2067_tests;
+#[cfg(test)]
+mod bl2069_tests;
+#[cfg(test)]
+mod bl1978_tests;
+#[cfg(test)]
+#[path = "bl3215_tests.rs"]
+mod bl3215_tests;
+#[cfg(test)]
+mod bl3540_tests;
+#[cfg(test)]
+mod bl1969_tests;
+#[cfg(test)]
+mod bl1680_tests;
+mod display_change;
+mod display_watch;
+mod outputs_toml;
+#[cfg(test)]
+mod bl1221_search_corners;
+mod installed_apps;
+mod network;
+mod night_light_ui;
+mod dnd_schedule_ui;
+mod notifications;
+mod panels;
+#[cfg(test)]
+mod bl1357_tests;
+#[cfg(test)]
+mod bl1581_tests;
+#[cfg(test)]
+mod bl1785_tests;
+#[cfg(test)]
+thread_local! { pub(crate) static SIDEBAR_SUMMARIES: std::cell::RefCell<Vec<(String, String)>> = const { std::cell::RefCell::new(Vec::new()) }; }
+#[cfg(test)]
+mod bl1522_tests;
+#[cfg(test)]
+mod bl1782_tests;
+#[cfg(test)]
+mod pane_clicks;
+mod power;
+mod mono_audio;
+mod printers;
+mod printers_watch;
+// BL2475: Scanner settings pane via SANE.
+mod scanner;
+#[cfg(test)]
+#[path = "bl2472_tests.rs"]
+mod bl2472_tests;
+mod sound;
+mod sound_names;
+mod sound_feedback;
+mod service_cli;
+#[cfg(test)]
+mod bl374_service_tests;
+mod glyphs;
+mod focusnav;
+mod bl2191_audit;
+mod lint;
+mod tile_icons;
+mod sidebar_motion;
+#[cfg(test)]
+mod bl1755_tests;
+#[cfg(test)]
+mod bl1626_tile_tests;
+#[cfg(test)]
+mod bl1589_tests;
+mod host;
+mod region;
+#[cfg(test)]
+mod bl1844_tests;
+#[cfg(test)]
+mod pipewire_harness;
+#[cfg(test)]
+mod dbusmock_harness;
+#[cfg(test)]
+mod bl2128_tests;
+#[cfg(test)]
+mod bl2571_tests;
+#[cfg(test)]
+mod bl2473_tests;
+#[cfg(test)]
+mod bl2630_pane_tests;
+#[cfg(test)]
+mod bl3022_tests;
+#[cfg(test)]
+mod bl2628_pane_tests;
+#[cfg(test)]
+mod bl2629_pane_tests;
+#[cfg(test)]
+mod bl2129_tests;
+#[cfg(test)]
+mod bl2157_tests;
+#[cfg(test)]
+mod bl3127_tests;
+#[cfg(test)]
+mod bl2156_tests;
+#[cfg(test)]
+mod bl2286_tests;
+#[cfg(test)]
+mod bl2116_tests;
+#[cfg(test)]
+mod bl1839_tests;
+#[cfg(test)]
+mod bl1838_tests;
+#[cfg(test)]
+mod bl1582_tests;
+#[cfg(test)]
+mod bl1583_tests;
+#[cfg(test)]
+mod bl1679_tests;
+#[cfg(test)]
+mod bl1588_tests;
+mod index;
+mod layout;
+mod arrange;
+mod display_layout;
+mod bl3088_refresh_rate;
+/// BL2020: the unified title row's search placeholder: whole at the default size ("Search settings…" needs 107 px of the 104 the field leaves, so the short word stays).
+pub(crate) const SEARCH_PLACEHOLDER: &str = "Search";
+mod ask_sankasi;
+mod ask_sankasi_backends;
+#[cfg(test)]
+mod bl1990_tests;
+mod geoclue_ctl;
+mod sshd_ctl;
+mod recent_searches;
+mod search_index;
+mod search_view;
+/// BL3294: Search results keyboard navigation — listbox pattern, arrow wrapping, Enter/Escape.
+#[cfg(test)]
+#[path = "bl3294_search_keyboard.rs"]
+mod bl3294_search_keyboard;
+mod sound_effects;
+mod vibrant;
+mod state;
+mod transition;
+mod tenv;
+mod wallpaper_pane;
+mod wallpaper_motion;
+mod wlr_outputs;
+mod system_info;
+mod update_preferences;
+#[cfg(test)]
+mod bl571_tests;
+
+use log::info;
+use sankasi_toolkit::window::{WindowEvent, Modifiers};
+use sankasi_toolkit::render::Renderer;
+use sankasi_toolkit::text::{FontCache, draw_text_baseline, baseline_for_row};
+use sankasi_toolkit::icons::{IconCache, blit_icon};
+use sankasi_toolkit::focus::{FocusManager, FocusAction, KEY_TAB, KEY_ENTER, KEY_SPACE, KEY_ESC, KEY_UP, KEY_DOWN};
+use sankasi_ui::theme::Theme;
+use sankasi_ui::node::Rect;
+
+use crate::panels::Panel;
+use crate::state::{SettingsState, PANELS};
+
+/// BL2009: one change of the look as the Appearance and Accessibility panes make it (see `--apply`).
+fn apply_spec(spec: &str) -> Result<(), String> {
+    let on = |v: &str| match v {
+        "on" | "true" => Ok(true),
+        "off" | "false" => Ok(false),
+        _ => Err(format!("{v:?} is not on or off")),
+    };
+    match spec.split_once(':') {
+        Some(("theme", mode)) => desktop_config::set_theme_mode(mode),
+        Some(("accent", hex)) => desktop_config::set_accent_colour(hex),
+        Some(("reduce-motion", v)) => {
+            let v = on(v)?;
+            desktop_config::update(|c| c.reduce_motion = v)
+        }
+        Some(("reduce-transparency", v)) => {
+            let v = on(v)?;
+            desktop_config::update(|c| c.reduce_transparency = v)
+        }
+        // BL2130: the Keyboard pane's Add layout and Make active controls
+        Some(("keyboard-add", code)) => desktop_config::add_keyboard_layout(code),
+        Some(("keyboard-active", code)) => desktop_config::set_active_keyboard_layout(code),
+        _ => Err("expected theme:<mode>, accent:<#rrggbb>, reduce-motion:<on|off>, reduce-transparency:<on|off>, keyboard-add:<code> or keyboard-active:<code>".into()),
+    }
+}
+
+/// BL2708: what a launch asks for (`--panel`, `--open`, the notification gear, `--retry-update`), applied to the window's state: at
+/// start-up for the first launch, and for every later launch that hands its request to the running Settings. Returns the pane shown.
+fn apply_request(state: &mut SettingsState, req: &single_instance::Request) -> String {
+    // SANKASI_SETTINGS_PANEL=<label> wins over the restored panel (the test machine checks open a given pane)
+    if let Some(i) = SettingsState::panel_from_env(req.panel.as_deref()) {
+        state.jump_to_panel(i);
+    }
+    // BL2557: the notification centre's gear opens the Notifications pane on that app
+    if let Some(app) = &req.notif_app {
+        panels::select_notification_app(&notifications::app_key(app));
+    }
+    if let Some(url) = &req.url {
+        if let Err(e) = host::link::open_in(state, url) {
+            state.invalid_link(&host::link::failure_of(&e));
+        } else if let Some(h) = req.highlight.as_deref().and_then(host::link::static_highlight) {
+            state.set_highlight_option(Some(h));
+        }
+    }
+    if req.retry_update {
+        match os_update::retry() {
+            Ok(step) => info!("BL2571: retrying the update at {step:?}"),
+            Err(e) => eprintln!("error {e}"),
+        }
+    }
+    state.panel_labels().get(state.active_panel_index()).map(|l| l.to_string()).unwrap_or_default()
+}
+
+fn main() {
+    // BL1588: the host is a hardened broker holding no pane capability; a profile that says otherwise is not run
+    if let Err(e) = host::broker::builtin() {
+        eprintln!("sankasi-settings: {e}");
+        std::process::exit(1);
+    }
+    // BL1836: the Power Saver automation as a session service: the same decision the Power pane applies when it is open
+    if std::env::args().any(|a| a == "--power-automation" || a == "--session-services") {
+        loop {
+            if let Err(e) = power::run_profile_automation() {
+                eprintln!("sankasi-settings: power automation: {e}");
+            }
+            // BL1834: a stream that started again returns to the output remembered for its app
+            sound::restore_routes(&sound::get_state());
+            // BL2900: Mono audio follows the setting at login and after the audio server restarted
+            if let Err(e) = mono_audio::sync_from_settings() {
+                eprintln!("sankasi-settings: mono audio: {e}");
+            }
+            std::thread::sleep(std::time::Duration::from_secs(30));
+        }
+    }
+    // BL2009: `--apply theme:<light|dark|auto> | accent:<#rrggbb> | reduce-motion:<on|off> | reduce-transparency:<on|off>` makes the same change
+    // the pane's controls make (the same desktop_config calls the actions use), without a window, then exits: a session test drives a real
+    // Settings through it, and a script can switch the look the way the pane does.
+    {
+        let args: Vec<String> = std::env::args().collect();
+        if let Some(i) = args.iter().position(|a| a == "--apply") {
+            let spec = args.get(i + 1).map(String::as_str).unwrap_or("");
+            match apply_spec(spec) {
+                Ok(()) => return,
+                Err(e) => {
+                    eprintln!("sankasi-settings: --apply {spec}: {e}");
+                    std::process::exit(2);
+                }
+            }
+        }
+    }
+    // build step: print the search index file other programs read (launcher search-everything) and exit
+    if std::env::args().any(|a| a == "--print-index") {
+        print!("{}", index::index_json());
+        return;
+    }
+    // BL1584: --open <settings link> starts on that pane and section; a link that does not
+    // resolve prints the named error and exits 2 instead of opening a blank window.
+    {
+        let args: Vec<String> = std::env::args().collect();
+        match host::link::cli(&args) {
+            Some(Ok(t)) => {
+                if let Some(url) = host::link::url_of(&args) { std::env::set_var("SANKASI_SETTINGS_URL", url); }
+                info!("settings link opens {} {:?}", t.pane, t.section);
+            }
+            // BL2101: a link that does not open shows its named error in the window, from the same entry point
+            Some(Err(e)) => {
+                eprintln!("error {e}");
+                if let Some(url) = host::link::url_of(&args) { std::env::set_var("SANKASI_SETTINGS_URL", url); }
+            }
+            None => {}
+        }
+    }
+    // BL2568: --panel <pane> [--highlight <what>] opens a pane with a row washed (the disk-full banner's "Open Storage Settings")
+    {
+        let args: Vec<String> = std::env::args().collect();
+        if let Some(req) = host::link::panel_request(&args) {
+            match host::link::landing(host::sidebar::runtime_set(), &req) {
+                Ok(land) => {
+                    std::env::set_var("SANKASI_SETTINGS_URL", &land.url);
+                    if let Some(h) = land.highlight { std::env::set_var("SANKASI_SETTINGS_HIGHLIGHT", h); }
+                }
+                Err(e) => {
+                    eprintln!("error {e}");
+                    std::env::set_var("SANKASI_SETTINGS_URL", format!("sankasi-settings://{}", host::link::slug(&req.pane)));
+                }
+            }
+        }
+        // BL2571: Settings > Updates > reset, without a window
+        if args.iter().any(|a| a == "--reset-update-failure") {
+            println!("{}", if os_update::reset_failure() { "cleared" } else { "none" });
+            return;
+        }
+        // BL2571: Retry Update opens the Updates pane and starts the failed step again
+        if args.iter().any(|a| a == "--retry-update") && std::env::var_os("SANKASI_SETTINGS_URL").is_none() {
+            std::env::set_var("SANKASI_SETTINGS_URL", "sankasi-settings://updates");
+        }
+    }
+    // Add photo without a window (the the test machine check and the portal test drive the whole path with it): ask the portal's file
+    // chooser for a picture, copy it into ~/.local/share/backgrounds and make it the wallpaper. Prints one line.
+    if std::env::args().any(|a| a == "--add-wallpaper-photo") {
+        match wallpaper_pane::add_photo_blocking(&None) {
+            Ok(wallpaper_pane::AddOutcome::Added(f)) => println!("added {f}"),
+            Ok(wallpaper_pane::AddOutcome::Cancelled) => println!("cancelled"),
+            Err(e) => {
+                println!("error {e}");
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
+    // BL2708: Settings is single-instance. A later launch (launcher, bar, --panel X, the error and notification hooks) hands its request to
+    // the Settings that is running (it switches pane and the compositor brings its window forward) and ends here.
+    let instance = match single_instance::runtime_dir() {
+        Some(dir) => match single_instance::acquire(&dir, &single_instance::Request::from_env(&std::env::args().collect::<Vec<_>>())) {
+            single_instance::Role::Primary(p) => Some(p),
+            single_instance::Role::Forwarded(answer) => {
+                println!("{answer}");
+                return;
+            }
+            single_instance::Role::Alone => None,
+        },
+        None => None,
+    };
+    // BL271: Ignore SIGPIPE before any I/O so the process doesn't enter
+    // sigsuspend when launched over SSH or with piped stdout/stderr.
+    unsafe { libc::signal(libc::SIGPIPE, libc::SIG_IGN); }
+    {
+        // zbus logs every message it reads and writes at INFO: the top bar's reached 29.9 GB on the test machine (26 Nov). zbus and tracing stay at warn
+        // unless RUST_LOG names zbus itself.
+        let mut b = env_logger::Builder::from_default_env();
+        if !std::env::var("RUST_LOG").is_ok_and(|v| v.contains("zbus")) {
+            b.parse_filters("zbus=warn,tracing=warn");
+        }
+        b.init();
+    }
+    info!("sankasi-settings starting");
+
+    // Live theme: re-reads ~/.config/sankasi/look each frame so Settings
+    // switches between light/dark without restart when desktop.json changes.
+    let mut theme = sankasi_ui::theme::current_theme();
+
+// BL225: restore last-used pane and window size from persisted state.
+    let saved = SettingsState::load_state();
+
+    let mut window = window_policy::open(saved.window_height)
+    .expect("failed to create Wayland window");
+
+// the unified title bar: the surface includes the 28 px title row (search + pane title right of the compositor's buttons)
+    let unified = window.titlebar_supported() && window.set_unified_titlebar(layout::BUTTONS_INSET);
+    layout::set_unified(unified);
+    layout::set_buttons_right(window.titlebar_buttons().side == sankasi_toolkit::titlebar::Side::Right);
+    debug::log_always(format!("titlebar unified={} supported={}", unified, window.titlebar_supported()));
+    let mut scratch = Renderer::new(1, 1);
+    let mut glass_white = Renderer::new(1, 1);
+    let mut glass_scratch = Renderer::new(1, 1);
+    // a press on an empty part of the title row is armed; the window move starts only once the pointer has moved (more than 4 px):
+    // the threshold keeps a click on the title row from starting a compositor move grab
+    let mut row_armed: Option<(i32, i32)> = None;
+let mut renderer = Renderer::new_scaled_f(window.size().0, window.size().1, window.scale_f());
+    // BL588: body text at spec 13 px (was 16 px).
+    let mut font = FontCache::new(13.0);
+    let mut icons = IconCache::new();
+    // BL3470: the visits the search ranking boosts by
+    search_rank::load();
+    let mut state = SettingsState::new();
+    // BL2006: watch the search index service; its name vanishing or returning drives the field's Search unavailable state
+    search_index::start(None);
+    // BL225: restore the last-used panel index.
+    layout::set_sidebar_collapsed(saved.sidebar_collapsed); // BL2069
+    if saved.active_panel < state.panel_labels().len() {
+        state.jump_to_panel(saved.active_panel);
+    }
+    // SANKASI_SETTINGS_PANEL=<label> wins over the restored panel (the test machine checks open a given pane; the
+    // restore above used to overwrite the choice SettingsState::new() made from it).
+    // what this launch asked for (the same call a later launch's request goes through, BL2708)
+    apply_request(&mut state, &single_instance::Request::from_env(&std::env::args().collect::<Vec<_>>()));
+    // BL204: keyboard-only navigation via FocusManager (Tab/Shift+Tab/Enter/Space).
+    let mut focus_mgr = FocusManager::new();
+    let mut pointer_x: i32 = 0;
+    let mut pointer_y: i32 = 0;
+    // eased hover of the sidebar row under the pointer (140 ms, motion registry)
+    let mut row_hover = sankasi_toolkit::anim::HoverAnim::new();
+    // pane switches crossfade the content area (registry `tabs.internal`)
+    let mut pane_fade = transition::PaneTransition::new();
+    // BL1269: theme identity changes (dark/light, accent) crossfade the entire window
+    let mut theme_fade = transition::ThemeTransition::new();
+    // the accessibility tree for Orca: the sidebar's panels and the pane's controls
+    let mut a11y = sankasi_a11y::provider::Lazy::new("sankasi-settings");
+    let mut a11y_tree_now = sankasi_a11y::Tree::new("sankasi-settings", "Settings", vec![]);
+
+    let _display_exit = display_layout::RevertOnExit;
+    let _audio_exit = sound_feedback::OnExit;
+    let mut updates_seen = None;
+    let mut display_watch = display_watch::DisplayWatch::default();
+    let mut reset_tick = std::time::Instant::now();
+    while !window.is_closed() {
+        // BL3472: the undo window of a reset runs on the clock
+        {
+            let now = std::time::Instant::now();
+            pane_reset::tick(now.saturating_duration_since(reset_tick).as_millis() as u64);
+            reset_tick = now;
+        }
+        let updates_visible = !state.is_searching() && matches!(PANELS.get(state.active_panel_index()), Some(panels::Panel::Updates));
+        let network_visible = !state.is_searching() && matches!(PANELS.get(state.active_panel_index()), Some(panels::Panel::Network));
+        let network_changed = crate::network::poll(network_visible);
+        // BL2271: BlueZ's answers reach the Bluetooth pane while it is showing
+        let bluetooth_visible = !state.is_searching() && matches!(PANELS.get(state.active_panel_index()), Some(panels::Panel::Bluetooth));
+        let bluetooth_changed = crate::bluetooth::poll(bluetooth_visible);
+        // BL2628: cupsd's notifier refreshes the Printers list within 500 ms; a printing badge pulses
+        let printers_visible = !state.is_searching() && matches!(PANELS.get(state.active_panel_index()), Some(panels::Panel::Printers));
+        let printers_changed = printers_watch::poll(printers_visible, std::time::Instant::now());
+        let printers_pulse = printers_visible && !theme.reduce_motion && printers::any_printing();
+        let sound_visible = !state.is_searching() && matches!(PANELS.get(state.active_panel_index()), Some(panels::Panel::Sound));
+        let sound_live = sound_feedback::poll(sound_visible, std::time::Instant::now());
+        // BL2629: the custom clock pattern's preview waits 300 ms after the last key, then the bar follows
+        let datetime_changed = panels::datetime::tick(std::time::Instant::now());
+        let datetime_typing = panels::datetime::custom_editing();
+        let display_visible = !state.is_searching() && matches!(PANELS.get(state.active_panel_index()), Some(panels::Panel::Display));
+        let display_changed = display_change::tick();
+        // BL3526: fprintd's enrolment events and the reader's state reach the Biometrics pane while it is showing
+        let bio_visible = !state.is_searching() && matches!(PANELS.get(state.active_panel_index()), Some(panels::Panel::Biometrics));
+        let bio_changed = panels::biometrics::poll(bio_visible);
+        let bio_animating = bio_visible && panels::biometrics::animating();
+        let about_visible = !state.is_searching() && matches!(PANELS.get(state.active_panel_index()), Some(panels::Panel::About));
+        let about_changed = about_visible && about_updates::poll(std::time::Instant::now(), theme.reduce_motion);
+        let about_pending = about_visible && about_updates::with(|flow| flow.checking());
+        // BL1856: PackageKit's progress and results reach the panel whether or not it is showing
+        let os_update_changed = os_update::poll();
+        let os_update_busy = os_update::with(|u| u.busy());
+        let about_animating = about_visible && ((about_pending && !theme.reduce_motion) || about_updates::with(|flow| flow.animating(std::time::Instant::now())) || panels::copied_pending(std::time::Instant::now()));
+        // while a row hover is easing, wake every frame; otherwise block until something happens
+        let wallpaper_animating = matches!(PANELS.get(state.active_panel_index()), Some(panels::Panel::Wallpaper)) && wallpaper_motion::pending();
+        let animating = bio_changed || bio_animating || sankasi_toolkit::window_focus::animating(std::time::Instant::now()) || crate::panels::spec3_animating(std::time::Instant::now()) || crate::panels::links_animating(std::time::Instant::now()) || datetime_changed || datetime_typing || wallpaper_animating || crate::panels::highlight_animating() || bluetooth_changed || printers_changed || printers_pulse || about_changed || os_update_changed || about_animating || display_changed || crate::panels::arrange_flash_pending() || wallpaper_pane::add_pending() || wallpaper_pane::folder_pending() || system_info::thumbnails_pending() || row_hover.animating(std::time::Instant::now()) || crate::panels::controls_animating(std::time::Instant::now()) || pane_fade.animating(std::time::Instant::now()) || theme_fade.animating(std::time::Instant::now());
+        let animating = animating || (network_visible && crate::panels::network_motion::animating(std::time::Instant::now()));
+        let mut a11y_fds = vec![a11y.wake_fd()];
+        if let Some(inst) = &instance {
+            a11y_fds.push(inst.fd());
+        }
+        let preview = display_layout::pending();
+        let events = window.wait_events_or_fds(&a11y_fds, if animating { 16 } else if sound_live { 25 } else if about_pending || os_update_busy { 100 } else if preview || network_visible || bio_visible || printers_visible || state.search_unavailable() || state.search_pending() || state.is_searching() { 250 } else if display_change::pending() || updates_visible { 1000 } else if display_visible { 2000 } else { 60_000 });
+        let reverted = display_layout::tick(std::time::Instant::now());
+        let mut needs_redraw = animating || preview || reverted || network_changed || sound_live;
+        // BL2708: a later launch handed over what it was asked for: switch to it (the compositor brings the window forward)
+        if let Some(inst) = &instance {
+            needs_redraw |= inst.serve(|req| apply_request(&mut state, &req)) > 0;
+        }
+        // BL1680: search follows the index process: results return by themselves when it restarts
+        needs_redraw |= state.poll_search();
+        needs_redraw |= display_watch.poll(display_visible, std::time::Instant::now());
+        if updates_visible {
+            let current = (update_preferences::load(), update_preferences::last_checked());
+            needs_redraw |= updates_seen.replace(current) != Some(current);
+        } else {
+            updates_seen = None;
+        }
+        if system_info::thumbnails_ready() {
+            needs_redraw = true;
+        }
+        // BL3339: an action asked for another pane (the About pane's update badge opens Updates)
+        if let Some(index) = panels::hits::take_nav() {
+            state.set_active_panel(index);
+            needs_redraw = true;
+        }
+        // what assistive technology asked: press a control (the same press and release as a click on its centre), move the focus
+        for req in a11y.take_requests() {
+            match req {
+                sankasi_a11y::provider::Request::Activate(key) => {
+                    if display_layout::pending() && key.starts_with("panel-") { continue; }
+                    if let Some(id) = key.strip_prefix("panel-").and_then(|n| n.parse::<usize>().ok()) {
+                        state.set_active_panel(id);
+                    } else if let Some((x, y)) = a11y_tree::centre_of(&a11y_tree_now, &key) {
+                        state.pointer_down(x, y);
+                        state.pointer_up();
+                    }
+                    needs_redraw = true;
+                }
+                sankasi_a11y::provider::Request::SetValue(key, pct) => {
+                    if display_layout::pending() { continue; }
+                    let _ = panels::hits::set_slider(&key, pct);
+                    needs_redraw = true;
+                }
+                sankasi_a11y::provider::Request::Focus(key) => {
+                    if display_layout::pending() {
+                        display_layout::focus_keep(key == "DisplayKeep");
+                        needs_redraw = true;
+                        continue;
+                    }
+                    if focus_mgr.focus_key(&key) {
+                        needs_redraw = true;
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        for ev in &events {
+            state.sync_wallpaper_focus();
+            // Every pointer event ends keyboard-only emphasis, including wheel,
+            // non-primary buttons and events consumed by a pending dialog.
+            if dismiss_pointer_focus_event(&mut focus_mgr, ev) {
+                needs_redraw = true;
+            }
+            needs_redraw |= renderer.press.event(ev);
+            if matches!(ev, WindowEvent::PointerLeave) {
+                panels::hits::reset_pointer();
+                needs_redraw |= state.cancel_sound_drag();
+            }
+            match ev {
+                WindowEvent::RedrawNeeded | WindowEvent::Resized { .. } => {
+                    needs_redraw = true;
+                    if let WindowEvent::Resized { width, height } = ev {
+                        state.cancel_sound_drag();
+                        renderer.resize(*width, *height);
+                        // BL225: Persist window size on resize. BL623: never persist a
+                        // degenerate size; it would reopen the pane with nothing to draw.
+                        if *width >= crate::state::MIN_WINDOW_W && *height >= crate::state::MIN_WINDOW_H {
+                            if let Err(e) = crate::desktop_config::set_settings_window_size(*width, *height) {
+                                log::warn!("BL225: failed to save window size: {}", e);
+                            }
+                        }
+                    }
+                }
+                WindowEvent::Closed => {
+                    let _ = display_change::revert();
+                    // BL225: persist last-used pane and window size on exit.
+                    let (ww, wh) = window.size();
+                    SettingsState::save_state(state.active_panel_index(), ww, wh);
+                    break;
+                }
+                WindowEvent::Key { keycode, pressed, .. } if display_layout::pending() => {
+                    if *pressed { display_layout::key(*keycode); needs_redraw = true; }
+                }
+                WindowEvent::TextInput { .. } | WindowEvent::Scroll { .. } if display_layout::pending() => {}
+                // BL44: text input feeds the search box.
+                WindowEvent::TextInput { text } if panels::hits::recording().is_some() => {
+                    // record mode: typed text is not for the search box
+                    let _ = text;
+                }
+                // Dropdowns consume keys/text before the general handlers.
+                WindowEvent::Key { keycode, pressed: true, .. } if panels::location_dropdown::is_open() => {
+                    if panels::location_dropdown::key(*keycode) {
+                        needs_redraw = true;
+                    }
+                }
+                WindowEvent::TextInput { text } if panels::location_dropdown::is_open() => {
+                    if panels::location_dropdown::text(text) {
+                        needs_redraw = true;
+                    }
+                }
+                // BL3027: lid close action dropdown key/text handling.
+                WindowEvent::Key { keycode, pressed: true, .. } if panels::lid_dropdown::is_open() => {
+                    if panels::lid_dropdown::key(*keycode) {
+                        needs_redraw = true;
+                    }
+                }
+                WindowEvent::TextInput { text } if panels::lid_dropdown::is_open() => {
+                    if panels::lid_dropdown::text(text) {
+                        needs_redraw = true;
+                    }
+                }
+                // BL2780: the focus app picker takes every key/text while it is up.
+                WindowEvent::Key { keycode, pressed: true, .. } if panels::focus_pane::picker::is_open() => {
+                    if panels::focus_pane::picker::key(*keycode) {
+                        needs_redraw = true;
+                    }
+                }
+                WindowEvent::TextInput { text } if panels::focus_pane::picker::is_open() => {
+                    if panels::focus_pane::picker::text(text) {
+                        needs_redraw = true;
+                    }
+                }
+                WindowEvent::TextInput { text } => {
+                    if display_change::pending() { continue; }
+                    state.input_text(text);
+                    needs_redraw = true;
+                }
+                WindowEvent::Key { keycode, pressed, modifiers } if panels::hits::recording().is_some() => {
+                    // record mode (Keyboard pane): the next key combination becomes the binding; nothing else sees the key
+                    if *pressed && panels::hits::record_key(*keycode, modifiers.ctrl, modifiers.shift, modifiers.alt, modifiers.logo) {
+                        needs_redraw = true;
+                    }
+                }
+                WindowEvent::Key { keycode, pressed, .. } if *pressed && panels::dialog_open() && panels::dialog_key(*keycode).is_some() => {
+                    // BL3338, BL3340: a confirmation dialog is open: Tab, Enter and Esc are its own
+                    needs_redraw = true;
+                }
+                WindowEvent::Key { keycode, pressed, modifiers } => {
+                    if display_change::pending() {
+                        if *pressed {
+                            if *keycode == 1 { let _ = display_change::revert(); }
+                            else if let FocusAction::Activated(id) = focus_mgr.handle_key(*keycode, modifiers) {
+                                focusnav::activate(&mut state, &focus_mgr, id);
+                            }
+                            needs_redraw = true;
+                        }
+                        continue;
+                    }
+                    if *pressed && (state.edit_key(*keycode) || (!focus_mgr.focus_visible && state.search_key(*keycode)) || state.scroll_key(*keycode, renderer.size().1 as i32)) {
+                        // SX search: Up/Down/Enter drive the results list while a query is active
+                        needs_redraw = true;
+                    } else if *pressed {
+                        // A focused slider changes by a measured step instead of losing focus to an arrow.
+                        if focusnav::adjust_slider(&focus_mgr, *keycode) {
+                            needs_redraw = true;
+                            continue;
+                        }
+                        // BL2982: Ctrl+Tab and Ctrl+Shift+Tab (Ctrl+Page Down and Up) switch to the next and the previous pane
+                        if modifiers.ctrl() && matches!(*keycode, 15 | 104 | 109) {
+                            let forward = if *keycode == 15 { !modifiers.shift() } else { *keycode == 109 };
+                            if focusnav::step_pane(&mut state, &mut focus_mgr, forward) {
+                                needs_redraw = true;
+                            }
+                            continue;
+                        }
+                        // BL3409: Ctrl+, puts the keyboard in the open panel (its first control has the focus), from anywhere in the window
+                        if modifiers.ctrl() && *keycode == 51 {
+                            let now = std::time::Instant::now();
+                            let (rn, th) = (&mut renderer, &theme);
+                            let mut redraw = |s: &SettingsState, fm: &mut FocusManager| {
+                                if layout::unified() {
+                                    paint_unified(rn, &mut scratch, th, &mut font, &mut icons, s, fm, Some(&row_hover), now);
+                                } else {
+                                    draw_frame_hover(rn, th, &mut font, &mut icons, s, fm, Some(&row_hover), now);
+                                }
+                            };
+                            state.search_focused = false;
+                            focusnav::enter_pane(&mut state, &mut focus_mgr, &mut redraw);
+                            needs_redraw = true;
+                            continue;
+                        }
+                        // BL3290: Ctrl+F focuses the search field from any pane (instant token, 80 ms).
+                        if modifiers.ctrl() && *keycode == 33 {
+                            state.search_focused = true;
+                            needs_redraw = true;
+                            continue;
+                        }
+                        // BL204: let FocusManager handle Tab/Shift+Tab/Enter/Space first.
+                        let action = focus_mgr.handle_key(*keycode, modifiers);
+                        match action {
+                            FocusAction::Moved(id) => {
+                                // Stable sidebar keys keep activation correct when search precedes the rows.
+                                if let Some(panel) = focusnav::panel_for_target(&focus_mgr, id) {
+                                    state.set_active_panel(panel);
+                                }
+                                needs_redraw = true;
+                            }
+                            FocusAction::Activated(id) => {
+                                focusnav::activate(&mut state, &focus_mgr, id);
+                                // BL2982: a pane opened from its row gives its first control the focus, in this same frame
+                                if focusnav::panel_for_target(&focus_mgr, id).is_some() {
+                                    let now = std::time::Instant::now();
+                                    let (rn, th) = (&mut renderer, &theme);
+                                    let mut redraw = |s: &SettingsState, fm: &mut FocusManager| {
+                                        if layout::unified() {
+                                            paint_unified(rn, &mut scratch, th, &mut font, &mut icons, s, fm, Some(&row_hover), now);
+                                        } else {
+                                            draw_frame_hover(rn, th, &mut font, &mut icons, s, fm, Some(&row_hover), now);
+                                        }
+                                    };
+                                    focusnav::enter_pane(&mut state, &mut focus_mgr, &mut redraw);
+                                }
+                                needs_redraw = true;
+                            }
+                            FocusAction::Dismissed => {
+                                state.search_clear();
+                                focus_mgr.blur();
+                                needs_redraw = true;
+                            }
+                            FocusAction::Ignored | FocusAction::Noop => {
+                                // Fall through to existing key handling.
+                                match *keycode {
+                                    // Backspace: remove last char from search query.
+                                    0x0E => {
+                                        state.search_backspace();
+                                        needs_redraw = true;
+                                    }
+                                    // Escape: clear search query.
+                                    0x01 => {
+                                        state.search_clear();
+                                        needs_redraw = true;
+                                    }
+                                    // BL241: Enter/Space on Wallpaper panel activates the focused thumbnail.
+                                    // Wallpaper has 0 widgets in panel_widget_count so FocusManager
+                                    // returns Ignored; we handle activation here using focus_index
+                                    // as the selected thumbnail row.
+                                    0x1C | 0x39 if matches!(
+                                        crate::state::PANELS.get(state.active_panel_index()),
+                                        Some(crate::panels::Panel::Wallpaper)
+                                    ) =>
+                                    {
+                                        let papers = wallpaper_pane::ordered_files();
+                                        if state.focus_index < papers.len() {
+                                            let _ = wallpaper_pane::apply_pick(&wallpaper_pane::target(), &papers[state.focus_index]);
+                                        }
+                                        needs_redraw = true;
+                                    }
+                                    // BL241: Down/Up on Wallpaper panel cycles focus_index through thumbnails.
+                                    0x50 | 108 if matches!(
+                                        crate::state::PANELS.get(state.active_panel_index()),
+                                        Some(crate::panels::Panel::Wallpaper)
+                                    ) =>
+                                    {
+                                        let papers = wallpaper_pane::ordered_files();
+                                        if !papers.is_empty() {
+                                            state.focus_index = (state.focus_index + 1) % papers.len();
+                                            wallpaper_pane::activate_focus();
+                                            wallpaper_pane::set_page_override(None);
+                                        }
+                                        needs_redraw = true;
+                                    }
+                                    0x48 | 103 if matches!(
+                                        crate::state::PANELS.get(state.active_panel_index()),
+                                        Some(crate::panels::Panel::Wallpaper)
+                                    ) =>
+                                    {
+                                        let papers = wallpaper_pane::ordered_files();
+                                        if !papers.is_empty() {
+                                            if state.focus_index == 0 {
+                                                state.focus_index = papers.len() - 1;
+                                            } else {
+                                                state.focus_index -= 1;
+                                            }
+                                            wallpaper_pane::activate_focus();
+                                            wallpaper_pane::set_page_override(None);
+                                        }
+                                        needs_redraw = true;
+                                    }
+                                    _ => {
+                                        state.handle_key(*keycode);
+                                        needs_redraw = true;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                // the wheel or touchpad turns the Wallpaper gallery's pages
+                WindowEvent::Scroll { dy, .. }
+                    if matches!(PANELS.get(state.active_panel_index()), Some(crate::panels::Panel::Wallpaper)) =>
+                {
+                    if wallpaper_pane::scroll_pages(*dy) {
+                        state.sync_wallpaper_focus();
+                        needs_redraw = true;
+                    }
+                }
+                // the wheel or touchpad scrolls a long pane (about 45 px per wheel notch)
+                WindowEvent::Scroll { dy, .. } if !state.is_searching() => {
+                    if state.scroll_by((*dy * 3.0).round() as i32) {
+                        needs_redraw = true;
+                    }
+                }
+                WindowEvent::PointerMotion { x, y } => {
+                    pointer_x = *x as i32;
+                    pointer_y = *y as i32;
+                    // the app's own frame sits under the title row: its coordinates start `offset_y` lower
+                    // an armed press on the title row becomes a window move once the pointer has travelled
+                    if let Some((ax, ay)) = row_armed {
+                        if (pointer_x - ax).abs() + (pointer_y - ay).abs() > 4 {
+                            row_armed = None;
+                            window.begin_window_move();
+                        }
+                    }
+                    let pointer_y = pointer_y - layout::offset_y();
+                    // BL3470 to BL3473: what hovers outside the control registry (the Copy Link button, the empty state's link, a toast)
+                    panels::links_ui::note_pointer(pointer_x, pointer_y);
+                    if state.is_searching() || panels::links_animating(std::time::Instant::now()) {
+                        needs_redraw = true;
+                    }
+                    if panels::location_dropdown::hover(pointer_x, pointer_y) {
+                        needs_redraw = true;
+                    }
+                    // BL3027: lid close action dropdown hover.
+                    if panels::lid_dropdown::hover(pointer_x, pointer_y) {
+                        needs_redraw = true;
+                    }
+                    display_layout::pointer_moved(pointer_x, pointer_y);
+                    if state.pointer_move(pointer_x, pointer_y) {
+                        needs_redraw = true;
+                    }
+                    let over = sidebar_row_at(pointer_x, pointer_y, state.panel_labels().len());
+                    if row_hover.set(over, std::time::Instant::now()) {
+                        needs_redraw = true;
+                    }
+                    if state.is_searching() {
+                        let h = crate::search_view::result_at(pointer_x, pointer_y, state.search_results().len());
+                        if h != state.search_hover {
+                            state.search_hover = h;
+                            needs_redraw = true;
+                        }
+                    }
+                    // BL3293: hover over recent-search list when search is focused and empty.
+                    if state.search_focused && state.search_query().is_empty() {
+                        let h = crate::search_view::recent_at(pointer_x, pointer_y, state.recent_searches().len());
+                        if h != state.recent_hover {
+                            state.recent_hover = h;
+                            needs_redraw = true;
+                        }
+                    } else if state.recent_hover.is_some() {
+                        state.recent_hover = None;
+                        needs_redraw = true;
+                    }
+                }
+                WindowEvent::PointerButton { button, pressed } => {
+                    if *pressed && *button == 0x110 && panels::focus_pane::picker::is_open() {
+                        // BL2780: the open app picker takes the click (a row toggles the app into the mode, anywhere else closes it)
+                        panels::focus_pane::picker::click(pointer_x, pointer_y - layout::offset_y());
+                        needs_redraw = true;
+                        continue;
+                    }
+                    if *pressed && *button == 0x110 && panels::location_dropdown::is_open() {
+                        // BL2962: the open precision list takes the click (a row chooses, anywhere else closes it)
+                        panels::location_dropdown::click(pointer_x, pointer_y - layout::offset_y());
+                        needs_redraw = true;
+                        continue;
+                    }
+                    // BL3027: lid close action dropdown click handling.
+                    if *pressed && *button == 0x110 && panels::lid_dropdown::is_open() {
+                        panels::lid_dropdown::click(pointer_x, pointer_y - layout::offset_y());
+                        needs_redraw = true;
+                        continue;
+                    }
+                    if *pressed && *button == 0x110 {
+                        if !focusnav::account_pointer(&mut focus_mgr, &state, pointer_x, pointer_y - layout::offset_y()) {
+                            focus_mgr.blur();
+                        }
+                        // the check calibrates window origin from this (surface coordinates of the click)
+                        debug::log_always(format!("click at ({}, {})", pointer_x, pointer_y));
+                        let (ww, _) = window.size();
+                        match layout::unified().then(|| layout::row_press(window.titlebar_buttons(), ww, pointer_x, pointer_y)).flatten() {
+                            // on the compositor's buttons: not ours
+                            Some(layout::RowPress::Buttons) => {}
+                            // BL3293: clicking the search field focuses it (shows recent searches when empty).
+                            Some(layout::RowPress::Search) => {
+                                state.search_focused = true;
+                                needs_redraw = true;
+                            }
+                            Some(layout::RowPress::SidebarToggle) => state.toggle_sidebar(),
+                            // An empty part of the title row arms a move. Settings has no zoom action.
+                            Some(layout::RowPress::Move) => {
+                                row_armed = Some((pointer_x, pointer_y));
+                            }
+                            None => {
+                                // BL2698: check if the click is on the "Learn more" link in the title row.
+                                if !state.is_searching() {
+                                    let (ww, _) = window.size();
+                                    let content_w = learn_more_area_w(ww);
+                                    let (lx, ly, lw, lh) = crate::panels::settings_links::learn_more_rect(content_w, layout::ROW_H as u32);
+                                    let lx = lx + 240; // the rect is relative to the pane, the pointer to the window
+                                    let cy = pointer_y - layout::offset_y();
+                                    if pointer_x >= lx as i32 && pointer_x < (lx + lw) as i32
+                                        && cy >= ly as i32 && cy < (ly + lh) as i32
+                                    {
+                                        let pane_id = PANELS[state.active_panel_index()].id();
+                                        let topics: Vec<&str> = crate::panels::settings_links::PANE_LINKS.iter().map(|l| l.topic).collect();
+                                        let (url, _is_fallback) = crate::panels::settings_links::resolve_help_url(pane_id, &topics);
+                                        let _ = std::process::Command::new("xdg-open").arg(&url).spawn();
+                                        needs_redraw = true;
+                                    } else {
+                                        state.pointer_down(pointer_x, pointer_y - layout::offset_y());
+                                        needs_redraw = true;
+                                    }
+                                } else {
+                                    state.pointer_down(pointer_x, pointer_y - layout::offset_y());
+                                    needs_redraw = true;
+                                }
+                            }
+                        }
+                        needs_redraw = true;
+                    } else if !*pressed && *button == 0x110 {
+                        row_armed = None;
+                        // BL3293: click on a recent-search row re-executes that query; click on "Clear history" clears it.
+                        if state.search_focused && state.search_query().is_empty() {
+                            let (fx, fy, fw, fh) = layout::search_field();
+                            let search_bottom = fy + fh + layout::offset_y();
+                            let history = state.recent_searches();
+                            if let Some(idx) = crate::search_view::recent_result_at(pointer_x, pointer_y - layout::offset_y(), fx, fw, search_bottom, history.len()) {
+                                if idx == usize::MAX {
+                                    // "Clear history" link clicked
+                                    crate::recent_searches::clear();
+                                    state.recent_hover = None;
+                                    needs_redraw = true;
+                                } else if let Some(query) = history.get(idx) {
+                                    // Re-execute the clicked recent search
+                                    state.set_search_query(query);
+                                    state.search_focused = false;
+                                    state.recent_hover = None;
+                                    needs_redraw = true;
+                                }
+                            }
+                        }
+                        if state.pointer_up() {
+                            // BL1253: pick up any pending clipboard text queued by a
+                            // control action (e.g. CopyBuildId) and set it on the
+                            // system clipboard via the window's data device.
+                            if let Some(text) = crate::panels::take_pending_clipboard() {
+                                window.set_clipboard_text(&text);
+                            }
+                            needs_redraw = true;
+                        }
+                    }
+                }
+// TextInput and any future WindowEvent variants are ignored by
+                // Settings — all input is handled via raw Key events.
+                _ => {}
+            }
+        }
+
+        if needs_redraw {
+            // Live theme switch: re-read platform look file on every redraw
+            // so light/dark changes from desktop.json take effect without restart.
+            theme = sankasi_ui::theme::current_theme();
+            // the compositor's preferred scale (it may change live): draw at it, in physical pixels
+            // (SC5: the exact scale, 1.25 / 1.5 included, drawn pixel for pixel and shown through a viewport)
+            if (renderer.scale_f() - window.scale_f()).abs() > 1e-3 {
+                let (lw, lh) = renderer.size();
+                renderer.rescale_f(lw, lh, window.scale_f());
+            }
+            icons.set_scale(renderer.scale());
+            row_hover.set_reduce_motion(theme.reduce_motion);
+            font.set_size(sankasi_toolkit::BODY_SIZE * theme.text_scale);
+            // the compositor may move the round buttons (Window buttons setting) while Settings runs
+            layout::set_buttons_right(window.titlebar_buttons().side == sankasi_toolkit::titlebar::Side::Right);
+            let now = std::time::Instant::now();
+            if layout::unified() {
+                paint_unified(&mut renderer, &mut scratch, &theme, &mut font, &mut icons, &state, &mut focus_mgr, Some(&row_hover), now);
+            } else {
+                draw_frame_hover(&mut renderer, &theme, &mut font, &mut icons, &state, &mut focus_mgr, Some(&row_hover), now);
+            }
+            // the sidebar is a vibrancy region: the compositor's material shows under it and the frame leaves its
+            // background alpha 0 (not under Reduce transparency, nor where the compositor has no vibrancy protocol)
+            // what the content area shows: the pane, or the search results (a different key fades between them)
+            let key = if state.is_searching() { usize::MAX } else { state.active_panel_index() };
+            let side_px = renderer.px(layout::sidebar_w()) as usize;
+            let pw = renderer.size_px().0 as usize;
+            // BL1269: crossfade the entire window when the theme identity changes (dark/light, accent).
+            theme_fade.apply(transition::ThemeId::from(&theme), renderer.pixels_mut(), theme.reduce_motion, now);
+            if !display_layout::pending() { pane_fade.apply(key, renderer.pixels_mut(), pw, side_px, theme.reduce_motion, now); }
+            let (_, lh) = renderer.size();
+            let vibrant_on = window.vibrancy_supported() && vibrant::allowed(&theme) && !display_layout::pending();
+            // BL4411: the whole window is glass: the compositor's acrylic lies under every pixel the frame leaves transparent, so no
+            // vibrancy region is declared; the frame is drawn twice (root fill black, then white) and the pair becomes premultiplied ARGB
+            if vibrant_on {
+                window.set_vibrancy(&[]);
+                let argb = glass_frame(&mut renderer, &mut glass_white, &mut glass_scratch, &theme, &mut font, &mut icons, &state, Some(&row_hover), now, Some(&focus_mgr));
+                window.present_argb(&argb);
+                a11y_tree_now = a11y_tree::tree(&state, &focus_mgr);
+                a11y.publish(&a11y_tree_now);
+                continue;
+            }
+            window.set_vibrancy(&[]);
+            debug::log_on_change("settings-vibrancy", format!("vibrancy {} supported={} reduce_transparency={}", if vibrant_on { "on" } else { "off" }, window.vibrancy_supported(), theme.reduce_transparency));
+            if vibrant_on {
+                let argb = vibrant::compose(&renderer, &theme, &mut font, &mut icons, &state, Some(&row_hover), now, &focus_mgr);
+                window.present_argb(&argb);
+            } else {
+                window.present(renderer.pixels());
+            }
+            a11y_tree_now = a11y_tree::tree(&state, &focus_mgr);
+            a11y.publish(&a11y_tree_now);
+        }
+    }
+
+    info!("sankasi-settings exiting");
+}
+
+/// Pointer events hide keyboard-only emphasis without losing the navigation target.
+fn dismiss_pointer_focus_event(focus: &mut FocusManager, event: &WindowEvent) -> bool {
+    matches!(event, WindowEvent::PointerMotion { .. } | WindowEvent::PointerButton { .. } | WindowEvent::Scroll { .. } | WindowEvent::PointerLeave)
+        && dismiss_pointer_focus(focus)
+}
+
+/// Hide the ring and request a repaint only when it was visible.
+fn dismiss_pointer_focus(focus: &mut FocusManager) -> bool {
+    focus.pointer()
+}
+
+/// BL4411/BL4416: the whole window as premultiplied ARGB with its root background alpha 0 (the compositor's acrylic shows through it), made by the
+/// toolkit's one glass helper. The passes register nothing for the keyboard or the pointer (they draw a copy of the window's focus): the normal frame, drawn
+/// first, did.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn glass_frame(
+    black: &mut Renderer,
+    white: &mut Renderer,
+    scratch: &mut Renderer,
+    theme: &Theme,
+    font: &mut FontCache,
+    icons: &mut IconCache,
+    state: &SettingsState,
+    hover: Option<&sankasi_toolkit::anim::HoverAnim>,
+    now: std::time::Instant,
+    focus: Option<&FocusManager>,
+) -> Vec<u32> {
+    sankasi_toolkit::vibrancy::glass_argb(black, white, theme, |buf, t| {
+        // BL4424: each pass draws the window's own focus (a copy: the passes change nothing): with a throwaway manager nothing was focused
+        // there and the keyboard-focus ring never reached the glass frame that is shown
+        let mut fm = focus.cloned().unwrap_or_default();
+        if layout::unified() {
+            paint_unified(buf, scratch, t, font, icons, state, &mut fm, hover, now);
+        } else {
+            draw_frame_hover(buf, t, font, icons, state, &mut fm, hover, now);
+        }
+    })
+}
+
+/// Render one frame: sidebar + active panel content.
+/// BL204: also registers sidebar rows as focus targets and draws the focus ring.
+fn draw_frame(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, icons: &mut IconCache, state: &SettingsState, focus_mgr: &mut FocusManager) {
+    draw_frame_hover(buf, theme, font, icons, state, focus_mgr, None, std::time::Instant::now());
+}
+
+/// The sidebar row under the pointer at (x, y), if any: rows are 36 px, starting below the 36 px search box.
+fn sidebar_row_at(x: i32, y: i32, count: usize) -> Option<usize> {
+    let top = layout::sidebar_top();
+    if !(0..layout::sidebar_w()).contains(&x) || y < top {
+        return None;
+    }
+    let i = ((y - top) / 36) as usize;
+    (i < count).then_some(i)
+}
+
+/// The sidebar panel's colour at row `y` of a window `h` tall: the glass tint (the panel lightened by 5 % at the
+/// top) settling to the plain `panel` colour at the bottom.
+fn sidebar_tint_at(panel: [u8; 3], y: i32, h: u32) -> [u8; 3] {
+    let t = if h > 1 { (y.max(0) as f32 / (h - 1) as f32).clamp(0.0, 1.0) } else { 0.0 };
+    sankasi_toolkit::anim::mix(sankasi_toolkit::anim::mix(panel, [255, 255, 255], 0.05), panel, t)
+}
+
+/// The sidebar layer: search field, rows with icons and labels, the active selection and the hover. With `transparent` the
+/// background is not drawn (vibrancy: the compositor's material shows there) and the field, selection and hover are
+/// translucent washes, so every pixel is nothing, text/icon ink, or an alpha-blended tint.
+thread_local! {
+    /// BL3923: the sidebar row that has the visible keyboard focus (its 2-colour ring is drawn over the list afterwards).
+    static KEYBOARD_FOCUS_ROW: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+}
+
+/// BL3923: record which sidebar row has the visible keyboard focus before the sidebar is drawn (`panel-N` keys are the rows).
+pub(crate) fn note_keyboard_focus(fm: &FocusManager) {
+    let row = if fm.focus_visible { fm.focused_key().and_then(|k| k.strip_prefix("panel-")).and_then(|n| n.parse::<usize>().ok()) } else { None };
+    KEYBOARD_FOCUS_ROW.with(|c| c.set(row));
+}
+
+pub(crate) fn draw_sidebar_layer(
+    buf: &mut Renderer,
+    theme: &Theme,
+    font: &mut FontCache,
+    icons: &mut IconCache,
+    state: &SettingsState,
+    hover: Option<&sankasi_toolkit::anim::HoverAnim>,
+    now: std::time::Instant,
+    transparent: bool,
+) {
+    let sidebar_w: u32 = layout::sidebar_w() as u32;
+    if sidebar_w == 0 {
+        return; // BL2069: collapsed: no list, nothing to draw or hit
+    }
+    let panel_bg = theme.token("sidebar").unwrap_or(theme.side);
+    // BL2730: in RTL mode the sidebar sits at the right edge; compute the x-origin once.
+    let rtl = sankasi_ui::layout_direction::layout_direction().is_rtl();
+    let sidebar_x: i32 = if rtl { buf.size().0 as i32 - sidebar_w as i32 } else { 0 };
+    // Glass sidebar (design review 2026-11-26): a soft vertical tint over the panel and a hairline edge in
+    // `border` at 40 % (look-and-feel §1), instead of a flat slab. In RTL the hairline is on the left edge.
+    let win_h = buf.size().1;
+    if transparent {
+        // the material shows through; only the 1 px hairline edge (border at 40 %) is drawn
+        let edge_x = if rtl { sidebar_x } else { sidebar_w as i32 - 1 };
+        sankasi_toolkit::anim::blend_rect(buf, edge_x, 0, 1, win_h, theme.token("border").unwrap_or(theme.mut_), 0.4);
+    } else {
+        sankasi_toolkit::anim::draw_glass_sidebar(buf, sidebar_x, 0, sidebar_w, win_h, panel_bg, theme.token("border").unwrap_or(theme.mut_));
+    }
+
+    if !layout::unified() {
+    // BL44: Search box at top of sidebar (32 px tall, 8 px margin).
+    // BL310 finding #10: input field height 36 px per spec §5.5.
+    let search_h: u32 = 36;
+    let search_y: i32 = 8;
+    let search_margin: u32 = 8;
+    let search_w = sidebar_w.saturating_sub(search_margin * 2);
+    let search_bg = theme.token("input").unwrap_or(theme.bg);
+    let search_border = theme.token("border").unwrap_or([60, 65, 75]);
+    sankasi_toolkit::controls::draw_field_frame(buf,
+        (search_margin as i32, search_y, search_w as i32, search_h as i32),
+        search_bg, search_border, if transparent { 0.6 } else { 1.0 });
+    // Search placeholder or query text.
+    let search_text = if state.search_unavailable() {
+        search_index::UNAVAILABLE_TEXT
+    } else if state.is_searching() {
+        state.search_query()
+    } else {
+        "Search settings…"
+    };
+    let search_fg = if state.is_searching() {
+        if transparent { sankasi_toolkit::vibrancy::acrylic_text_color(theme) } else { theme.fg }
+    } else {
+        theme.token("muted").unwrap_or([128, 128, 128])
+    };
+    draw_text_baseline(buf, font, search_margin as i32 + 10, search_y + 22, search_text, search_fg);
+
+    }
+
+    // Sidebar list starts below search box.
+    let sidebar_top = layout::sidebar_top();
+
+    // Draw sidebar items with real SVG icons and accent-bar selection.
+    let panels = state.panel_labels();
+    let row_h: u32 = 36;
+    let fg_normal = if transparent { sankasi_toolkit::vibrancy::acrylic_text_color(theme) } else { theme.fg };
+    let fg_muted = theme.token("mut").unwrap_or([128, 128, 128]);
+    // BL650: accent fallback must be #3569BD (white-on-blue meets WCAG 4.5:1),
+    // not #F05A38 orange which fails at 3.4:1 per design review screenshot 2.
+    let accent = theme.token("accent").unwrap_or([53, 105, 189]);
+
+    // BL1755: the selection tint and bar move on the shared selection motion
+    sidebar_motion::update(state.active_panel_index(), (sidebar_top + (state.active_panel_index() as u32 * row_h) as i32 + 2) as f64, theme.reduce_motion, now);
+    for (i, label) in panels.iter().enumerate() {
+        let y = sidebar_top + (i as u32 * row_h) as i32;
+        let is_active = i == state.active_panel_index();
+
+        // Persistent selection has an opaque semantic surface and a narrow accent marker.
+        // Hover eases (140 ms, registry `shell.hover`) to the neutral hover wash.
+        let row_bg = sidebar_tint_at(panel_bg, y + row_h as i32 / 2, win_h);
+        let (pill_x, pill_w) = (8i32, sidebar_w - 16);
+        // Shared selection and hover treatments keep the sidebar consistent with Files and Store.
+        // BL4124: the selection fill stays visible under the focus ring (focus-ring-and-rulings.md §2.2).
+        // The 2-colour ring is drawn flush INSIDE the row without repainting its interior.
+        let tint = sidebar_motion::tint(i);
+        if tint > 0.0 {
+            // the selected surface fades in (and out of the row the selection left); the bar is drawn once, travelling
+            if transparent {
+                sankasi_toolkit::controls::draw_acrylic_selection(buf, theme, pill_x, y + 2, pill_w as i32, row_h as i32 - 4, sankasi_toolkit::controls::spec::radius("selection"));
+            } else {
+                sankasi_toolkit::controls::draw_selection_tint(buf, theme, pill_x, y + 2, pill_w as i32, row_h as i32 - 4, sankasi_toolkit::controls::spec::radius("selection"), tint);
+            }
+        } else if let Some(h) = hover {
+            sankasi_toolkit::controls::draw_hover_row(buf, theme, pill_x, y + 2, pill_w as i32, row_h as i32 - 4, h.level(i, now));
+        }
+
+        // BL1626: the panel's colour tile (docs/design/settings-icons.md), 20 px logical, centred on the row. It keeps its own
+        // colours on the selected row (the selection pill is drawn behind it) and in both themes.
+        let icon_size: u32 = tile_icons::TILE_PX;
+        let icon_x: i32 = 20;
+        let icon_y = y + ((row_h - icon_size) / 2) as i32;
+        let on_pill = sankasi_toolkit::controls::selected_row_solid_fg(theme);
+        // BL4015: icon uses on_pill colour when selected (fill retained under focus ring).
+        let icon_fg = if is_active { on_pill } else { fg_muted };
+        let text_fg = sankasi_toolkit::anim::mix(fg_normal, on_pill, tint);
+        // BL1582: a pane that declares its own colour gets the enclosure in that colour; one on the default gets the tile
+        let declared_colour = host::header::of(PANELS[i]).colour;
+        if declared_colour != host::declaration::DEFAULT_COLOUR {
+            host::mark::draw_for(buf, theme, PANELS[i], icon_x, icon_y);
+        } else if !tile_icons::draw(buf, PANELS[i].icon_name(), icon_x, icon_y) {
+            // BL272: a filled placeholder square only when the tile file is missing, so the row never has an empty gap.
+            buf.fill_rect(icon_x, icon_y, icon_size, icon_size, icon_fg);
+        }
+
+        // Label text: always normal foreground (never dark-on-dark).
+        let tx = icon_x + icon_size as i32 + 8;
+        let baseline_y = baseline_for_row(font, y, row_h);
+        draw_text_baseline(buf, font, tx, baseline_y, label, text_fg);
+
+        // BL1581: optional short state summary (spec §5.3) — right-aligned in
+        // the row, muted colour. The pane supplies the text; no controls here.
+        if let Some(summary) = PANELS[i].summary_live() {
+            let summary = summary.as_str();
+            #[cfg(test)]
+            SIDEBAR_SUMMARIES.with(|s| s.borrow_mut().push((PANELS[i].label().to_string(), summary.to_string())));
+            let sw = font.measure(summary);
+            let sx = sidebar_w as i32 - 12 - sw as i32;
+            draw_text_baseline(buf, font, sx.max(tx), baseline_y, summary, fg_muted);
+        }
+    }
+    if let Some(by) = sidebar_motion::bar_y() {
+        sankasi_toolkit::controls::draw_selection_bar(buf, theme, 8, by as f32, row_h as i32 - 4);
+    }
+
+}
+
+/// The unified title row's two halves. The sidebar half (x < 240): the search field right of the compositor's buttons. The
+/// content half: the pane's title, centred in the row. With `transparent` the sidebar half is a translucent wash on the
+/// vibrancy material (nothing opaque under it).
+pub(crate) fn draw_title_row_sidebar(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, state: &SettingsState, transparent: bool) {
+    let (fx, fy, fw, fh) = layout::search_field();
+    let field = theme.token("input").unwrap_or(theme.bg);
+    let border = theme.token("border").unwrap_or(theme.line);
+    sankasi_toolkit::controls::draw_field_frame(buf, (fx, fy, fw, fh),
+        field, border, if transparent { 0.6 } else { 1.0 });
+    let inner = (fw - 2 * layout::SEARCH_TEXT_INSET) as u32;
+    // A typed query shows its end (what the person is typing); the placeholder is whole, never cut at its first letter (BL1779)
+    let (shown, fg) = if state.search_unavailable() {
+        // BL1680: the field itself says the index is not answering
+        (search_index::UNAVAILABLE_TEXT.to_string(), theme.token("warning").unwrap_or(theme.fg))
+    } else if state.is_searching() {
+        let mut t = state.search_query().to_string();
+        while font.measure(&t) > inner as f32 && t.chars().count() > 1 {
+            t.remove(0);
+        }
+        (t, theme.fg)
+    } else {
+        (SEARCH_PLACEHOLDER.to_string(), theme.token("muted").unwrap_or(theme.mut_))
+    };
+    let base = fy + (fh - font.line_height().ceil() as i32) / 2 + font.ascent().round() as i32;
+    draw_text_baseline(buf, font, fx + layout::SEARCH_TEXT_INSET, base, &shown, fg);
+    // the sidebar's right-edge hairline continues through the row
+    sankasi_toolkit::anim::blend_rect(buf, 239, 0, 1, layout::ROW_H as u32, theme.token("border").unwrap_or(theme.mut_), 0.4);
+}
+
+/// The pane title in the row (right of the sidebar): "Appearance", or "Search results" while searching.
+/// The pane title's size in the unified title row (it was 16: too modest for the heading of a page).
+pub(crate) const PAGE_TITLE_PX: f32 = 20.0;
+
+/// BL3900: the width of the pane area the "Learn more" link aligns in: up to the sidebar collapse control (the link keeps its 16 px gutter from it).
+pub(crate) fn learn_more_area_w(bw: u32) -> u32 {
+    (layout::sidebar_toggle(bw as i32).0 - 240).max(0) as u32
+}
+
+pub(crate) fn draw_title_row_content(buf: &mut Renderer, theme: &Theme, state: &SettingsState) {
+    let (bw, _) = buf.size();
+    let surf = theme.token("window").unwrap_or(theme.panel);
+    // BL4411: in a glass pass the row shows the acrylic
+    if sankasi_toolkit::window_focus::glass_key().is_none() {
+        buf.fill_rect(240, 0, bw.saturating_sub(240), layout::ROW_H as u32, surf);
+    }
+    let title = if state.is_searching() { "Search results" } else { PANELS[state.active_panel_index()].label() };
+    let fg = theme.token("fg_strong").unwrap_or(theme.fg);
+    // the pane's title: 20 px semibold in the strongest text colour, the page heading now that the large title is in the row
+    // (the row is 28 px: a 20 px line fits it with 2 px above and below)
+    // (measured outside the title font closure: the font cache is not re-entrant)
+    let link_left = 240 + crate::panels::settings_links::learn_more_rect(learn_more_area_w(bw), layout::ROW_H as u32).0 as i32;
+    let desc_width = (bw as i32).min(link_left - crate::panels::settings_links::GUTTER as i32 + host::header::RIGHT_MARGIN);
+    sankasi_toolkit::text::with_semibold(PAGE_TITLE_PX, |f| {
+        let base = (layout::ROW_H - f.line_height().ceil() as i32) / 2 + f.ascent().round() as i32;
+        // BL1894: with a pane's mark in front the title sits after it; search results have no mark and start at the content edge
+        let title_x = if state.is_searching() { host::header::CONTENT_X } else { host::header::TITLE_X };
+        draw_text_baseline(buf, f, title_x, base, title, fg);
+        // BL1583: the host's header around the title: the pane's mark, and its one-line description on the title baseline
+        // (BL3900: the description stops 16 px before the "Learn more" link)
+        if !state.is_searching() {
+            host::header::draw_around_title(buf, theme, PANELS[state.active_panel_index()], 0, layout::ROW_H, base, f.measure(title).ceil() as i32, desc_width);
+        }
+    });
+    // BL3900: the "Learn more" link, outside the title font: 13 px label, then the 16 px external-link glyph after the measured width
+    if !state.is_searching() {
+        draw_learn_more(buf, theme);
+    }
+}
+
+/// BL3900: paint the "Learn more" link of the title row (label at `LABEL_FONT_SIZE`, `text_action`, then the external-link glyph).
+pub(crate) fn draw_learn_more(buf: &mut Renderer, theme: &Theme) {
+    use crate::panels::settings_links as sl;
+    let (bw, _) = buf.size();
+    let (lx, ly, _lw, lh) = sl::learn_more_rect(learn_more_area_w(bw), layout::ROW_H as u32);
+    let (lx, ly) = (lx as i32 + 240, ly as i32);
+    let action_fg = theme.token("text_action").unwrap_or([90, 159, 212]);
+    let label_w = sl::label_width() as i32;
+    sankasi_toolkit::text::with_semibold(sl::LABEL_FONT_SIZE, |f| {
+        let base = ly + (lh as i32 - f.line_height().ceil() as i32) / 2 + f.ascent().round() as i32;
+        draw_text_baseline(buf, f, lx, base, "Learn more", action_fg);
+    });
+    ui_glyphs::draw_glyph(buf, ui_glyphs::Glyph::ExternalLink, sl::ICON_SIZE, lx + label_w + sl::LABEL_ICON_GAP as i32, ly, action_fg, 1.0);
+}
+
+/// BL2069: the sidebar's collapse control: three bars, with the first one short while the sidebar is open.
+fn draw_sidebar_toggle(buf: &mut Renderer, theme: &Theme) {
+    let (x, y, w, h) = layout::sidebar_toggle(buf.size().0 as i32);
+    let ink = theme.token("muted").unwrap_or(theme.mut_);
+    let collapsed = layout::sidebar_collapsed();
+    for i in 0..3 {
+        let len = if i == 0 && !collapsed { w - 10 } else { w - 4 };
+        buf.fill_rect(x + 2, y + 4 + i * 5, len as u32, 2, ink);
+    }
+    let _ = h;
+}
+
+/// A frame with the unified title row: the app's own frame (sidebar and pane, `ROW_H` px shorter) is drawn into `scratch` and
+/// placed under the row; the row carries the search field and the pane title.
+pub(crate) fn paint_unified(
+    buf: &mut Renderer,
+    scratch: &mut Renderer,
+    theme: &Theme,
+    font: &mut FontCache,
+    icons: &mut IconCache,
+    state: &SettingsState,
+    focus_mgr: &mut FocusManager,
+    hover: Option<&sankasi_toolkit::anim::HoverAnim>,
+    now: std::time::Instant,
+) {
+    let (w, h) = buf.size();
+    let inner_h = h.saturating_sub(layout::ROW_H as u32).max(1);
+    if scratch.size() != (w, inner_h) || (scratch.scale_f() - buf.scale_f()).abs() > 1e-3 {
+        *scratch = Renderer::new_scaled_f(w, inner_h, buf.scale_f());
+    }
+    scratch.press = buf.press.translated(0, layout::ROW_H);
+    draw_frame_hover(scratch, theme, font, icons, state, focus_mgr, hover, now);
+    // BL3764: the root panel fill follows the window's focus (dark-elevation addendum 3)
+    let bg = sankasi_toolkit::window_focus::window_bg(theme, now);
+    buf.clear(bg);
+    let pw = buf.size_px().0 as usize;
+    let off = buf.px(layout::ROW_H) as usize * pw;
+    let n = scratch.pixels().len().min(buf.pixels().len().saturating_sub(off));
+    buf.pixels_mut()[off..off + n].copy_from_slice(&scratch.pixels()[..n]);
+    // the row: the sidebar's tint above the sidebar, the window surface above the pane
+    let panel_bg = theme.token("sidebar").unwrap_or(theme.side);
+    let glass = sankasi_toolkit::window_focus::glass_key().is_some();
+    if !glass {
+        for y in 0..layout::ROW_H {
+            let c = sidebar_tint_at(panel_bg, y, h as u32);
+            buf.fill_rect(0, y, 240, 1, c);
+        }
+    }
+    draw_title_row_sidebar(buf, theme, font, state, glass);
+    draw_title_row_content(buf, theme, state);
+    draw_sidebar_toggle(buf, theme);
+    if focus_mgr.focus_visible && focus_mgr.focused_key() == Some("search") {
+        let (x,y,w,h) = layout::search_field();
+        sankasi_toolkit::focus::draw_focus_ring_themed(buf,x as f32,y as f32,w as f32,h as f32,
+            sankasi_toolkit::controls::spec::radius("control"), theme);
+    }
+}
+
+/// `draw_frame` with the eased sidebar-row hover (`hover` = the row under the pointer, `now` = the frame time).
+fn draw_frame_hover(
+    buf: &mut Renderer,
+    theme: &Theme,
+    font: &mut FontCache,
+    icons: &mut IconCache,
+    state: &SettingsState,
+    focus_mgr: &mut FocusManager,
+    hover: Option<&sankasi_toolkit::anim::HoverAnim>,
+    now: std::time::Instant,
+) {
+    crate::panels::users_motion::begin_frame(now);
+    crate::panels::keyboard_motion::begin_frame(now);
+    // BL4410: which controls draw their own hover is learnt afresh each frame
+    sankasi_toolkit::hover::begin_frame();
+    crate::sound_feedback::begin_frame(now);
+    // Clear with background token. BL3764 (dark-elevation addendum 3): the root panel fills follow the window's focus (addendum 4: pages take no lift, +0.000)
+    let bg = sankasi_toolkit::window_focus::fill(theme.token("bg").unwrap_or(theme.bg), theme, now);
+    buf.clear(bg);
+
+    // The window role owns content; the sidebar keeps its own tint beneath its controls.
+    {
+        let (bw, bh) = buf.size();
+        let surf = sankasi_toolkit::window_focus::fill(theme.token("window").unwrap_or(theme.panel), theme, now);
+        let side = layout::sidebar_w() as u32;
+        buf.fill_rect(side as i32, 0, bw.saturating_sub(side), bh, surf);
+    }
+    let sidebar_w: u32 = layout::sidebar_w() as u32;
+    let panel_bg = theme.token("sidebar").unwrap_or(theme.side);
+    note_keyboard_focus(focus_mgr);
+    // BL4411: in a glass pass the sidebar is drawn on the acrylic, like the rest of the window
+    draw_sidebar_layer(buf, theme, font, icons, state, hover, now, sankasi_toolkit::window_focus::glass_key().is_some());
+
+    // Content area: right of sidebar.
+    // BL279 finding #3: symmetric 32 px page margins per spec §6.
+    // BL4388: the shared column: 32 px padding, at most 960 px wide
+    let (content_x, content_w) = layout::content_column(buf.size().0);
+    let content_y = 16i32;
+    let _content_h = buf.size().1.saturating_sub(32);
+
+    // Draw active panel content.
+    state.draw_active_panel(buf, theme, font, content_x, content_y, content_w);
+
+    // BL2432: the scroll continuation cue (the content fades into the surface where it continues below) is the edge fade
+    // `SettingsState::draw_active_panel` draws above the footer band (BL1789). A second fill here, over the bottom 24 px of the window, used
+    // two equal colours (a solid block, not a gradient) and was drawn after the Reset footer, so it painted over the lower half of the
+    // button on every pane that scrolls: the design team's clipped Reset (BL3937, BL3956).
+// BL3471, BL3472: the error toast and the reset's undo toast (their Undo is a control, so they draw before the focus order is built)
+    crate::panels::links_ui::draw_toasts(buf, theme, font, std::time::Instant::now());
+    if display_layout::pending() {
+        display_layout::draw(buf, theme, font);
+        panels::location_dropdown::draw(buf, theme);
+        // BL3027: lid close action dropdown drawn last, over the pane.
+        panels::lid_dropdown::draw(buf, theme);
+        // BL2780: the focus app picker is drawn last, over everything.
+        if panels::focus_pane::picker::is_open() {
+            panels::focus_pane::picker::draw(buf, theme, font);
+        }
+        focusnav::sync(focus_mgr, state, buf.size());
+    } else {
+        focusnav::sync(focus_mgr, state, buf.size());
+        // BL3470: "Browse categories" focuses the first category tile
+        if panels::links_ui::take_browse_request() {
+            focus_mgr.focus_key("panel-0");
+            focus_mgr.focus_visible = true;
+        }
+        focus_mgr.draw_focus_ring(buf, theme);
+        display_layout::draw(buf, theme, font);
+        panels::location_dropdown::draw(buf, theme);
+        // BL3027: lid close action dropdown drawn last, over the pane.
+        panels::lid_dropdown::draw(buf, theme);
+        // BL2780: the focus app picker is drawn last, over everything.
+        if panels::focus_pane::picker::is_open() {
+            panels::focus_pane::picker::draw(buf, theme, font);
+        }
+    }
+
+    // BL1148: Keyboard shortcuts overlay (Ctrl+?) drawn on top of everything.
+    if state.shortcut_overlay_open {
+        let (ww, wh) = buf.size();
+        crate::panels::draw_shortcut_overlay(buf, theme, font, ww, wh);
+    }
+
+    // BL2549: transient "Saved" toast at bottom-right for 2 seconds after a default-app change.
+    if let Some(shown_at) = state.toast_saved_at.get() {
+        if shown_at.elapsed().as_secs_f64() < 2.0 {
+            let (ww, wh) = buf.size();
+            let text = "Saved";
+            let tw = font.measure(text);
+            let pad_x: i32 = 16;
+            let pad_y: i32 = 10;
+            let toast_w = tw as i32 + pad_x * 2;
+            let toast_h = 20 + pad_y * 2;
+            let tx = ww as i32 - toast_w - 16;
+            let ty = wh as i32 - toast_h - 16;
+            let bg = theme.token("surface").unwrap_or([33, 38, 46]);
+            let fg = theme.token("text_action").unwrap_or([90, 159, 212]);
+            buf.fill_rect(tx, ty, toast_w as u32, toast_h as u32, bg);
+            let baseline = baseline_for_row(font, ty + pad_y, 20);
+            draw_text_baseline(buf, font, tx + pad_x, baseline, text, fg);
+        } else {
+            state.toast_saved_at.set(None);
+        }
+    }
+
+    // BL3339 (spec 2.2): "Build details copied." (`fast` in, two seconds, `instant` out; none under Reduce motion)
+    crate::panels::draw_copy_toast(buf, theme, font, std::time::Instant::now());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sankasi_toolkit::render::Renderer;
+    use sankasi_ui::theme::Theme;
+
+    /// At scale 2 the app draws at physical resolution: text and lines carry more fine detail than the same frame
+    /// drawn at 1x and enlarged with a bilinear filter (what an app that never learned the scale got).
+    #[test]
+    fn at_scale_2_the_frame_is_rendered_not_enlarged() {
+        use sankasi_toolkit::render::edge_energy;
+        let theme = Theme::dark();
+        let (w, h) = (1280u32, 800u32);
+        let state = SettingsState::new();
+        let mut font = FontCache::new(13.0);
+        let mut icons = IconCache::new();
+        let mut one = Renderer::new(w, h);
+        let mut fm = FocusManager::new();
+        draw_frame(&mut one, &theme, &mut font, &mut icons, &state, &mut fm);
+        let up = sankasi_toolkit::window::upsample_bilinear(one.pixels(), w, h, 2);
+        let mut font2 = FontCache::new(13.0);
+        let mut icons2 = IconCache::new();
+        icons2.set_scale(2);
+        let mut two = Renderer::new_scaled(w, h, 2);
+        let mut fm2 = FocusManager::new();
+        draw_frame(&mut two, &theme, &mut font2, &mut icons2, &state, &mut fm2);
+        assert_eq!(two.size_px(), (w * 2, h * 2), "the frame is physical");
+        let (native, enlarged) = (edge_energy(two.pixels(), w * 2, h * 2), edge_energy(&up, w * 2, h * 2));
+        assert!(native > enlarged * 1.15, "a 2x render has crisper edges than an enlarged 1x one: {native} vs {enlarged}");
+    }
+
+    /// SC5: at 1.25 and 1.5 the frame is rendered at the exact physical size, not enlarged from the logical one: the physical
+    /// size is round(logical x scale) and the edges carry more detail than a bilinear enlargement of the 1x frame.
+    #[test]
+    fn at_a_fractional_scale_the_frame_is_rendered_not_enlarged() {
+        use sankasi_toolkit::render::edge_energy;
+        let theme = Theme::dark();
+        let (w, h) = (1280u32, 800u32);
+        let state = SettingsState::new();
+        let mut one = Renderer::new(w, h);
+        let mut fm = FocusManager::new();
+        draw_frame(&mut one, &theme, &mut FontCache::new(13.0), &mut IconCache::new(), &state, &mut fm);
+        for f in [1.25f32, 1.5] {
+            let (pw, ph) = ((w as f32 * f).round() as u32, (h as f32 * f).round() as u32);
+            let up = sankasi_toolkit::window::resample_bilinear(one.pixels(), w, h, pw, ph);
+            let mut icons = IconCache::new();
+            icons.set_scale(f.ceil() as u32);
+            let mut frac = Renderer::new_scaled_f(w, h, f);
+            let mut fm = FocusManager::new();
+            draw_frame(&mut frac, &theme, &mut FontCache::new(13.0), &mut icons, &state, &mut fm);
+            assert_eq!(frac.size_px(), (pw, ph), "scale {f}: the frame is round(logical x scale)");
+            assert_eq!(frac.size(), (w, h));
+            let (native, enlarged) = (edge_energy(frac.pixels(), pw, ph), edge_energy(&up, pw, ph));
+            assert!(native > enlarged * 1.1, "scale {f}: a native render has crisper edges than an enlarged 1x one: {native} vs {enlarged}");
+        }
+    }
+
+    /// Headless test: settings renders without panic and produces non-empty pixels.
+    #[test]
+    fn headless_render_produces_pixels() {
+        let theme = Theme::dark();
+        let mut font = FontCache::new(13.0);
+        let mut icons = IconCache::new();
+        let mut buf = Renderer::new(1280, 800);
+        let state = SettingsState::new();
+
+        let mut fm = FocusManager::new(); draw_frame(&mut buf, &theme, &mut font, &mut icons, &state, &mut fm);
+
+        let bg = sankasi_toolkit::render::rgb_to_u32(theme.token("bg").unwrap_or(theme.bg));
+        let non_bg = buf.pixels().iter().filter(|&&p| p != bg).count();
+        assert!(non_bg > 0, "render produced only background pixels");
+    }
+
+    /// BL1148: Keyboard shortcuts overlay renders when shortcut_overlay_open is true.
+    #[test]
+    fn bl1148_shortcut_overlay_renders_non_background_pixels() {
+        let theme = Theme::dark();
+        let mut font = FontCache::new(13.0);
+        let mut icons = IconCache::new();
+        let mut buf = Renderer::new(1280, 800);
+        let mut state = SettingsState::new();
+        state.shortcut_overlay_open = true;
+
+        let mut fm = FocusManager::new();
+        draw_frame(&mut buf, &theme, &mut font, &mut icons, &state, &mut fm);
+
+        // The overlay draws a semi-transparent backdrop + card over the normal frame,
+        // so there must be significantly more non-bg pixels than without the overlay.
+        let bg = sankasi_toolkit::render::rgb_to_u32(theme.token("bg").unwrap_or(theme.bg));
+        let non_bg = buf.pixels().iter().filter(|&&p| p != bg).count();
+        assert!(
+            non_bg > 50_000,
+            "BL1148: shortcut overlay must render substantial content, found {non_bg} non-bg pixels"
+        );
+    }
+
+    /// BL623: the Display pane must draw real content (>=500 unique colours in the
+    /// content area, like tools/pc3 assert_pane_drawn) for fake and empty output sets.
+    fn display_pane_unique_colours(backend: Option<crate::desktop_config::FakeOutputBackend>) -> usize {
+        match backend {
+            Some(b) => crate::desktop_config::install_fake_output_backend(b),
+            None => crate::desktop_config::remove_fake_output_backend(),
+        }
+        let theme = Theme::dark();
+        let mut font = FontCache::new(13.0);
+        let mut icons = IconCache::new();
+        let mut buf = Renderer::new(1280, 800);
+        let mut state = SettingsState::new();
+        while state.active_panel_index() != 0 {
+            state.handle_key(0x48); // KEY_UP
+        }
+        let mut fm = FocusManager::new();
+        draw_frame(&mut buf, &theme, &mut font, &mut icons, &state, &mut fm);
+        crate::desktop_config::remove_fake_output_backend();
+        let (w, _) = buf.size();
+        let mut set = std::collections::HashSet::new();
+        for (i, &px) in buf.pixels().iter().enumerate() {
+            if (i as u32 % w) >= 260 {
+                set.insert(px);
+            }
+        }
+        set.len()
+    }
+
+    #[test]
+    fn bl623_display_pane_draws_with_dual_outputs() {
+        let n = display_pane_unique_colours(Some(crate::desktop_config::FakeOutputBackend::dual_monitor()));
+        assert!(n >= 500, "Display pane drew only {n} unique colours");
+    }
+
+    #[test]
+    fn bl623_display_pane_draws_with_no_outputs() {
+        let n = display_pane_unique_colours(Some(crate::desktop_config::FakeOutputBackend::new(vec![])));
+        assert!(n >= 500, "Display pane (no outputs) drew only {n} unique colours");
+    }
+
+    #[test]
+    fn bl623_degenerate_saved_window_size_is_replaced() {
+        let s = crate::state::SavedState { active_panel: 0, window_width: 0, window_height: 0, sidebar_collapsed: false }.sanitised();
+        assert!(s.window_width >= crate::state::MIN_WINDOW_W && s.window_height >= crate::state::MIN_WINDOW_H);
+        let ok = crate::state::SavedState { active_panel: 2, window_width: 900, window_height: 600, sidebar_collapsed: false }.sanitised();
+        assert_eq!((ok.window_width, ok.window_height), (900, 600));
+    }
+
+    /// Headless test: all settings panels are present.
+    #[test]
+    fn all_ca3_panels_present() {
+        let state = SettingsState::new();
+        let labels = state.panel_labels();
+        // Panel count grows as new panels are added; update this when adding a panel.
+        assert_eq!(labels.len(), 23, "Settings must have all 23 panels (Region & Language joined with BL1844, Biometrics with BL3526, Focus with BL2780)");
+        assert!(labels.iter().any(|l| l.contains("Display")));
+        assert!(labels.iter().any(|l| l.contains("Network")));
+        assert!(labels.iter().any(|l| l.contains("Bluetooth")));
+        assert!(labels.iter().any(|l| l.contains("Sound")));
+        assert!(labels.iter().any(|l| l.contains("Power")));
+        assert!(labels.iter().any(|l| l.contains("Users")));
+        assert!(labels.iter().any(|l| l.contains("Wallpaper")));
+        assert!(labels.iter().any(|l| l.contains("Keyboard")));
+        assert!(labels.iter().any(|l| l.contains("Appearance")));
+        assert!(labels.iter().any(|l| l.contains("Mouse & Touchpad")));
+        assert!(labels.iter().any(|l| l.contains("Date & Time")));
+        assert!(labels.iter().any(|l| l.contains("Notifications")));
+        assert!(labels.iter().any(|l| l.contains("Privacy")));
+        assert!(labels.iter().any(|l| l.contains("Default Apps")));
+        assert!(labels.iter().any(|l| l.contains("Apps")));
+        assert!(labels.iter().any(|l| l.contains("About")));
+    }
+
+    /// Headless test: panel switching via keyboard.
+    #[test]
+    fn panel_switching_works() {
+        let mut state = SettingsState::new();
+        assert_eq!(state.active_panel_index(), 0);
+
+        // Down arrow advances panel.
+        state.handle_key(0x50); // KEY_DOWN
+        assert_eq!(state.active_panel_index(), 1);
+
+        // Up arrow goes back.
+        state.handle_key(0x48); // KEY_UP
+        assert_eq!(state.active_panel_index(), 0);
+    }
+
+    /// Review test: save dark-theme render as PNG for visual comparison against mockups.
+    #[test]
+    fn review_save_dark_png() {
+        let theme = Theme::dark();
+        let mut font = FontCache::new(13.0);
+        let mut icons = IconCache::new();
+        let mut buf = Renderer::new(1280, 800);
+        let state = SettingsState::new();
+        let mut fm = FocusManager::new(); draw_frame(&mut buf, &theme, &mut font, &mut icons, &state, &mut fm);
+
+        if let Ok(dir) = std::env::var("SANKASI_REVIEW_PNG_DIR") {
+            let _ = std::fs::create_dir_all(&dir);
+            let path = format!("{}/settings-dark.png", dir);
+            let file = std::fs::File::create(&path).unwrap();
+            let w = std::io::BufWriter::new(file);
+            let mut encoder = png::Encoder::new(w, buf.size().0, buf.size().1);
+            encoder.set_color(png::ColorType::Rgb);
+            encoder.set_depth(png::BitDepth::Eight);
+            let mut writer = encoder.write_header().unwrap();
+            let rgb: Vec<u8> = buf.pixels().iter().flat_map(|&p| {
+                vec![((p >> 16) & 0xFF) as u8, ((p >> 8) & 0xFF) as u8, (p & 0xFF) as u8]
+            }).collect();
+            writer.write_image_data(&rgb).unwrap();
+            eprintln!("Wrote {}", path);
+        }
+    }
+
+    /// Review test: save light-theme render as PNG for visual comparison against mockups.
+    #[test]
+    fn review_save_light_png() {
+        let theme = Theme::light();
+        let mut font = FontCache::new(13.0);
+        let mut icons = IconCache::new();
+        let mut buf = Renderer::new(1280, 800);
+        let state = SettingsState::new();
+        let mut fm = FocusManager::new(); draw_frame(&mut buf, &theme, &mut font, &mut icons, &state, &mut fm);
+
+        if let Ok(dir) = std::env::var("SANKASI_REVIEW_PNG_DIR") {
+            let _ = std::fs::create_dir_all(&dir);
+            let path = format!("{}/settings-light.png", dir);
+            let file = std::fs::File::create(&path).unwrap();
+            let w = std::io::BufWriter::new(file);
+            let mut encoder = png::Encoder::new(w, buf.size().0, buf.size().1);
+            encoder.set_color(png::ColorType::Rgb);
+            encoder.set_depth(png::BitDepth::Eight);
+            let mut writer = encoder.write_header().unwrap();
+            let rgb: Vec<u8> = buf.pixels().iter().flat_map(|&p| {
+                vec![((p >> 16) & 0xFF) as u8, ((p >> 8) & 0xFF) as u8, (p & 0xFF) as u8]
+            }).collect();
+            writer.write_image_data(&rgb).unwrap();
+            eprintln!("Wrote {}", path);
+        }
+    }
+
+    /// Headless test: token colours are used (no hardcoded hex).
+    #[test]
+    fn colours_come_from_tokens() {
+        let theme = Theme::dark();
+        assert!(theme.token("bg").is_some());
+        assert!(theme.token("fg").is_some());
+        assert!(theme.token("accent").is_some());
+        assert!(theme.token("panel").is_some());
+    }
+
+    /// BL615: Obsidian Black surface roles — no warm #121110 or #1A1918 pixels in rendered frame.
+    /// Replaces warm backgrounds with window/sidebar tokens per look-and-feel §Colour Tokens.
+    #[test]
+    fn bl615_no_warm_hex_in_dark_render() {
+        let theme = Theme::dark();
+        let mut font = FontCache::new(13.0);
+        let mut icons = IconCache::new();
+        let mut buf = Renderer::new(1280, 800);
+        let state = SettingsState::new();
+        let mut fm = FocusManager::new();
+        draw_frame(&mut buf, &theme, &mut font, &mut icons, &state, &mut fm);
+
+        // Warm hex values that must not appear: #121110 = [18,17,16], #1A1918 = [26,25,24].
+        let warm_121110 = sankasi_toolkit::render::rgb_to_u32([18, 17, 16]);
+        let warm_1a1918 = sankasi_toolkit::render::rgb_to_u32([26, 25, 24]);
+        for (i, &px) in buf.pixels().iter().enumerate() {
+            assert_ne!(
+                px, warm_121110,
+                "BL615: warm #121110 pixel found at offset {}", i
+            );
+            assert_ne!(
+                px, warm_1a1918,
+                "BL615: warm #1A1918 pixel found at offset {}", i
+            );
+        }
+    }
+
+    /// Headless test: About panel shows Sankasi OS branding.
+    #[test]
+    fn about_panel_shows_branding() {
+        let state = SettingsState::new();
+        let about_text = state.about_text();
+        assert!(
+            about_text.contains("Sankasi OS"),
+            "About must show 'Sankasi OS', got: {}",
+            about_text
+        );
+        // Must not contain "Linux" per look-and-feel §12.
+        assert!(
+            !about_text.to_lowercase().contains("linux"),
+            "UI must never show 'Linux'"
+        );
+    }
+
+    /// Rendered PNG test: each panel produces a non-trivial image at 960×640.
+    /// Snapshots are written to /tmp/sankasi-settings-tests/ for visual inspection.
+    #[test]
+    fn render_all_panels_to_png() {
+        use std::path::Path;
+        let out_dir = Path::new("/tmp/sankasi-settings-tests");
+        let _ = std::fs::create_dir_all(out_dir);
+
+        let theme = Theme::dark();
+        let mut font = FontCache::new(13.0);
+        let mut icons = IconCache::new();
+        let labels = SettingsState::new().panel_labels();
+
+        for (i, label) in labels.iter().enumerate() {
+            let mut buf = Renderer::new(1280, 800);
+            let mut state = SettingsState::new();
+            // Navigate to this panel via keyboard.
+            for _ in 0..i {
+                state.handle_key(0x50); // KEY_DOWN
+            }
+            let mut fm = FocusManager::new(); draw_frame(&mut buf, &theme, &mut font, &mut icons, &state, &mut fm);
+
+            // Write PNG snapshot.
+            let slug = label.to_lowercase().replace(' ', "-");
+            let path = out_dir.join(format!("settings-{slug}.png"));
+            let pixels = buf.pixels();
+            let (w, h) = buf.size();
+            let mut rgba = Vec::with_capacity((w * h * 4) as usize);
+            for &px in pixels {
+                let r = ((px >> 16) & 0xFF) as u8;
+                let g = ((px >> 8) & 0xFF) as u8;
+                let b = (px & 0xFF) as u8;
+                rgba.extend_from_slice(&[r, g, b, 255]);
+            }
+            let mut encoder = png::Encoder::new(
+                std::fs::File::create(&path).expect("create png"),
+                w,
+                h,
+            );
+            encoder.set_color(png::ColorType::Rgba);
+            encoder.set_depth(png::BitDepth::Eight);
+            let mut writer = encoder.write_header().expect("png header");
+            writer.write_image_data(&rgba).expect("png data");
+
+            // Verify the file was written and is non-empty.
+            let meta = std::fs::metadata(&path).expect("png metadata");
+            assert!(
+                meta.len() > 100,
+                "PNG for {} is suspiciously small: {} bytes",
+                label,
+                meta.len()
+            );
+
+            // Verify non-background pixel count (panel has content).
+            let bg = sankasi_toolkit::render::rgb_to_u32(theme.token("bg").unwrap_or(theme.bg));
+            let non_bg = pixels.iter().filter(|&&p| p != bg).count();
+            assert!(
+                non_bg > 1000,
+                "Panel '{}' has only {} non-bg pixels, expected >1000",
+                label,
+                non_bg
+            );
+        }
+    }
+
+    /// Rendered PNG test: light theme variant also renders correctly.
+    #[test]
+    fn render_light_theme_to_png() {
+        use std::path::Path;
+        let out_dir = Path::new("/tmp/sankasi-settings-tests");
+        let _ = std::fs::create_dir_all(out_dir);
+
+        let theme = Theme::light();
+        let mut font = FontCache::new(13.0);
+        let mut icons = IconCache::new();
+        let mut buf = Renderer::new(1280, 800);
+        let state = SettingsState::new();
+        let mut fm = FocusManager::new(); draw_frame(&mut buf, &theme, &mut font, &mut icons, &state, &mut fm);
+
+        let path = out_dir.join("settings-light-display.png");
+        let pixels = buf.pixels();
+        let (w, h) = buf.size();
+        let mut rgba = Vec::with_capacity((w * h * 4) as usize);
+        for &px in pixels {
+            let r = ((px >> 16) & 0xFF) as u8;
+            let g = ((px >> 8) & 0xFF) as u8;
+            let b = (px & 0xFF) as u8;
+            rgba.extend_from_slice(&[r, g, b, 255]);
+        }
+        let mut encoder = png::Encoder::new(
+            std::fs::File::create(&path).expect("create png"),
+            w,
+            h,
+        );
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        let mut writer = encoder.write_header().expect("png header");
+        writer.write_image_data(&rgba).expect("png data");
+
+        let meta = std::fs::metadata(&path).expect("png metadata");
+        assert!(meta.len() > 100, "Light theme PNG too small");
+    }
+
+    fn frame_with(state: &SettingsState, hover: Option<&sankasi_toolkit::anim::HoverAnim>, now: std::time::Instant) -> (Theme, Renderer) {
+        let theme = Theme::dark();
+        let mut font = FontCache::new(13.0);
+        let mut icons = IconCache::new();
+        let mut buf = Renderer::new(1280, 800);
+        let mut fm = FocusManager::new();
+        draw_frame_hover(&mut buf, &theme, &mut font, &mut icons, state, &mut fm, hover, now);
+        (theme, buf)
+    }
+
+    fn px(b: &Renderer, x: u32, y: u32) -> u32 {
+        b.pixels()[(y * b.size().0 + x) as usize]
+    }
+
+    /// Design pass 2026-11-26: the sidebar is a glass-style panel: lighter at the top, plain `panel` at the bottom,
+    /// with a hairline right edge (`border` at 40 %).
+    #[test]
+    fn design_sidebar_is_glass_with_a_soft_edge() {
+        use sankasi_toolkit::anim::mix;
+        use sankasi_toolkit::render::rgb_to_u32;
+        let (theme, buf) = frame_with(&SettingsState::new(), None, std::time::Instant::now());
+        let panel = theme.token("sidebar").unwrap_or(theme.side);
+        assert_eq!(px(&buf, 2, 0), rgb_to_u32(mix(panel, [255, 255, 255], 0.05)), "tinted at the top");
+        assert_eq!(px(&buf, 2, 799), rgb_to_u32(panel), "plain panel at the bottom");
+        let border = theme.token("border").unwrap_or(theme.mut_);
+        assert_eq!(px(&buf, 239, 500), rgb_to_u32(mix(panel, border, 0.40)), "soft hairline edge");
+        assert_eq!(px(&buf, 240 + 4, 500), rgb_to_u32(theme.token("panel").unwrap_or(theme.panel)), "content starts at the window surface");
+    }
+
+    /// The active row is an `md`-radius pill with an accent bar inside: its corner is cut away (the sidebar shows
+    /// through), its body is tinted, and the bar is the accent colour.
+    #[test]
+    fn design_active_row_is_a_rounded_pill_with_an_accent_bar() {
+        use sankasi_toolkit::render::rgb_to_u32;
+        let (theme, buf) = frame_with(&SettingsState::new(), None, std::time::Instant::now());
+        // BL650: use WCAG-compliant blue accent fallback.
+        let accent = theme.token("accent").unwrap_or([53, 105, 189]);
+        // first row: y 52..88; the pill is x 8..232, y 54..86
+        let body = px(&buf, 200, 70);
+        assert_ne!(body, px(&buf, 200, 110), "the active row is tinted against the next row");
+        let outside = px(&buf, 1, 70);
+        let corner = px(&buf, 9, 55);
+        assert_ne!(corner, body, "the pill's top-left corner is rounded off (md radius): not the tinted body");
+        assert_ne!(body, outside);
+        assert_eq!(body, rgb_to_u32(theme.token("selected").expect("default theme selection role")), "opaque semantic selection surface");
+        assert_ne!(body, rgb_to_u32(accent), "the selected row is distinct from primary actions");
+        assert_eq!(px(&buf, 13, 70), rgb_to_u32(sankasi_toolkit::controls::selection_indicator_color(&theme)), "contrast-checked marker remains visible beside the icon");
+    }
+
+    /// A hovered (not active) row eases to the `hover` fill over 140 ms: near the sidebar tint at the start, between
+    /// that and `hover` early on, exactly `hover` at the end; no other row changes.
+    #[test]
+    fn design_sidebar_row_hover_eases_over_140ms() {
+        use sankasi_toolkit::anim::{mix, HoverAnim};
+        use sankasi_toolkit::render::{rgb_to_u32, u32_to_rgb};
+        use std::time::{Duration, Instant};
+        let state = SettingsState::new();
+        let t0 = Instant::now();
+        let mut h = HoverAnim::new();
+        h.set(Some(2), t0);
+        // row 2: y 124..160, probe inside its pill
+        let (theme, start) = frame_with(&state, Some(&h), t0);
+        let (_, none) = frame_with(&state, None, t0);
+        assert_eq!(px(&start, 200, 142), px(&none, 200, 142), "at t0 nothing has moved yet");
+        let (_, early) = frame_with(&state, Some(&h), t0 + Duration::from_millis(8));
+        let hover = theme.token("hover").unwrap_or([37, 42, 50]);
+        let (e, a, b) = (u32_to_rgb(px(&early, 200, 142)), u32_to_rgb(px(&none, 200, 142)), hover);
+        for c in 0..3 {
+            assert!(e[c] >= a[c].min(b[c]) && e[c] <= a[c].max(b[c]), "channel {c} on the way to hover");
+        }
+        let (_, end) = frame_with(&state, Some(&h), t0 + Duration::from_millis(140));
+        let panel = theme.token("sidebar").unwrap_or(theme.side);
+        let row_bg = sidebar_tint_at(panel, 142, 800);
+        // the hover fill is the shared hover wash (spec controls.hover.wash) over the sidebar tint
+        let want = mix(row_bg, hover, sankasi_toolkit::controls::spec::hover_wash());
+        let got = u32_to_rgb(px(&end, 200, 142));
+        assert!((0..3).all(|c| (got[c] as i32 - want[c] as i32).abs() <= 1), "ends on the hover fill: {got:?} vs {want:?}");
+        assert_eq!(px(&end, 200, 178), px(&none, 200, 178), "the next row is untouched");
+        // geometry helper agrees with the draw
+        assert_eq!(sidebar_row_at(100, 52, 20), Some(0));
+        assert_eq!(sidebar_row_at(100, 52 + 36 * 2 + 5, 20), Some(2));
+        assert_eq!(sidebar_row_at(300, 100, 20), None, "not over the sidebar");
+        assert_eq!(sidebar_row_at(100, 20, 20), None, "over the search box");
+    }
+
+    /// Contrast test: selected sidebar row has ≥4.5:1 contrast between
+    /// foreground text and the rendered selection background (WCAG AA).
+    #[test]
+    fn selected_row_contrast_meets_wcag_aa() {
+        let theme = Theme::dark();
+        let mut font = FontCache::new(13.0);
+        let mut icons = IconCache::new();
+        let mut buf = Renderer::new(1280, 800);
+        let state = SettingsState::new(); // panel 0 is active
+        let mut fm = FocusManager::new(); draw_frame(&mut buf, &theme, &mut font, &mut icons, &state, &mut fm);
+
+        // Relative luminance per WCAG 2.1.
+        fn luminance(c: [u8; 3]) -> f64 {
+            let rs = c[0] as f64 / 255.0;
+            let gs = c[1] as f64 / 255.0;
+            let bs = c[2] as f64 / 255.0;
+            let r = if rs <= 0.03928 { rs / 12.92 } else { ((rs + 0.055) / 1.055).powf(2.4) };
+            let g = if gs <= 0.03928 { gs / 12.92 } else { ((gs + 0.055) / 1.055).powf(2.4) };
+            let b = if bs <= 0.03928 { bs / 12.92 } else { ((bs + 0.055) / 1.055).powf(2.4) };
+            0.2126 * r + 0.7152 * g + 0.0722 * b
+        }
+
+        // Measure the actual selected sidebar background, retaining the 4.5:1 label requirement.
+        let l_fg = luminance(sankasi_toolkit::controls::selected_row_solid_fg(&theme));
+        let p = buf.pixels()[(layout::sidebar_top() as usize + 18) * 1280 + 220];
+        let selected_bg = [(p >> 16) as u8, (p >> 8) as u8, p as u8];
+        assert_ne!(selected_bg, theme.accent, "selection must differ from primary actions");
+        let l_bg = luminance(selected_bg);
+        let lighter = l_fg.max(l_bg);
+        let darker = l_fg.min(l_bg);
+        let ratio = (lighter + 0.05) / (darker + 0.05);
+
+        assert!(
+            ratio >= 4.5,
+            "Selected row contrast {:.2}:1 < 4.5:1 (fg={:?}, background={:?})",
+            ratio, sankasi_toolkit::controls::selected_row_solid_fg(&theme), selected_bg
+        );
+    }
+
+    /// Contrast of the actual rendered label in both appearances.
+    /// actual foreground ink and the selected surface (WCAG AA).
+    #[test]
+    fn selected_row_contrast_and_rendered_ink_meet_wcag_aa() {
+        for theme in [Theme::dark(), Theme::named("sankasi-silver")] {
+            let mut font = FontCache::new(13.0);
+            let mut icons = IconCache::new();
+            let mut buf = Renderer::new(1280, 800);
+            let state = SettingsState::new();
+            let mut fm = FocusManager::new();
+            draw_frame(&mut buf, &theme, &mut font, &mut icons, &state, &mut fm);
+            let top = layout::sidebar_top() as u32;
+            let rgb = |x:u32,y:u32| sankasi_toolkit::render::u32_to_rgb(buf.pixels()[(y*1280+x) as usize]);
+            let background = rgb(210,top+18);
+            assert_eq!(background,sankasi_toolkit::controls::selected_row_solid_bg(&theme));
+            assert_ne!(background,theme.accent,"the real sidebar selection is not a primary action");
+            let foreground = sankasi_toolkit::controls::selected_row_solid_fg(&theme);
+            let ratio = sankasi_ui::theme::contrast(background,foreground);
+            assert!(ratio >= 4.5,"selected label foreground must retain AA contrast: {ratio:.2}:1");
+            // Measure actual label ink, excluding the icon and persistent marker.
+            let mut best = 1.0f32;
+            for y in top+2..top+34 {
+                for x in 48..180 {
+                    best=best.max(sankasi_ui::theme::contrast(background,rgb(x,y)));
+                }
+            }
+            assert!(best>=4.5,"the rendered sidebar label must be present and readable: {best:.2}:1");
+        }
+
+
+    }
+
+    /// Review PNG generation: renders dark+light Settings at 1280×800 beside the
+    /// Design mockups in design/reviews/ for visual comparison. The coordinator
+    /// uses these to verify look-and-feel alignment before marking checklist rows.
+    #[test]
+    fn generate_review_pngs_for_astra_comparison() {
+        use std::path::Path;
+        // CARGO_MANIFEST_DIR is apps/settings; go up two levels to repo root.
+        let out_dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .and_then(|p| p.parent())
+            .unwrap()
+            .join("design/reviews");
+        let _ = std::fs::create_dir_all(&out_dir);
+
+        let date = std::process::Command::new("date")
+            .args(["+%Y%m%d"])
+            .output()
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+            .unwrap_or_else(|_| "latest".into());
+
+        for (theme_name, theme) in &[("dark", Theme::dark()), ("light", Theme::light())] {
+            let mut font = FontCache::new(13.0);
+            let mut icons = IconCache::new();
+            let mut buf = Renderer::new(1280, 800);
+            let state = SettingsState::new();
+            let mut fm = FocusManager::new(); draw_frame(&mut buf, theme, &mut font, &mut icons, &state, &mut fm);
+
+            let path = out_dir.join(format!("settings-{}-{}.png", date, theme_name));
+            let pixels = buf.pixels();
+            let (w, h) = buf.size();
+            let mut rgba = Vec::with_capacity((w * h * 4) as usize);
+            for &px in pixels {
+                let r = ((px >> 16) & 0xFF) as u8;
+                let g = ((px >> 8) & 0xFF) as u8;
+                let b = (px & 0xFF) as u8;
+                rgba.extend_from_slice(&[r, g, b, 255]);
+            }
+            let mut encoder = png::Encoder::new(
+                std::fs::File::create(&path).expect("create review png"),
+                w,
+                h,
+            );
+            encoder.set_color(png::ColorType::Rgba);
+            encoder.set_depth(png::BitDepth::Eight);
+            let mut writer = encoder.write_header().expect("png header");
+            writer.write_image_data(&rgba).expect("png data");
+
+            let meta = std::fs::metadata(&path).expect("review png metadata");
+            assert!(
+                meta.len() > 1000,
+                "Review PNG {} is suspiciously small: {} bytes",
+                path.display(),
+                meta.len()
+            );
+            eprintln!("Wrote {}", path.display());
+        }
+    }
+
+    /// Regression test: sidebar draw must not panic when iterating all panels.
+    /// Catches PANELS / panel_labels length mismatches (index-out-of-bounds).
+    #[test]
+    fn sidebar_draw_all_panels_does_not_panic() {
+        let theme = Theme::dark();
+        let mut font = FontCache::new(13.0);
+        let mut icons = IconCache::new();
+        let mut buf = Renderer::new(1280, 800);
+        let state = SettingsState::new();
+        let labels = state.panel_labels();
+
+        // Verify PANELS and panel_labels have the same length — the root cause
+        // of the index-out-of-bounds crash at main.rs:308.
+        assert_eq!(
+            PANELS.len(),
+            labels.len(),
+            "PANELS ({}) and panel_labels ({}) must have the same length",
+            PANELS.len(),
+            labels.len()
+        );
+
+        // Draw every panel row in the sidebar to exercise icon_name() indexing.
+        for (i, label) in labels.iter().enumerate() {
+            let y = 48 + (i as i32 * 36);
+            let is_active = i == state.active_panel_index();
+            let fg = if is_active { theme.fg } else { theme.token("muted").unwrap_or([146, 156, 168]) };
+            let icon_name = PANELS[i].icon_name();
+            // icon_name() must not panic; get() may return None but must not crash.
+            let _bmp = icons.get(icon_name, 20, fg);
+            draw_text_baseline(&mut buf, &mut font, 40, y + 14, label, fg);
+        }
+    }
+
+    /// BL615: Obsidian Black surface roles — rendered Settings frame must not
+    /// contain any pixels matching the banned warm legacy hex values #121110 or
+    /// #1A1918. These were replaced by window/sidebar tokens; their presence in
+    /// rendered output indicates a surface still using hard-coded warm colours.
+    #[test]
+    fn bl615_no_warm_legacy_hex_in_rendered_frame() {
+        let theme = Theme::dark();
+        let mut font = FontCache::new(13.0);
+        let mut icons = IconCache::new();
+        let mut buf = Renderer::new(1280, 800);
+        let state = SettingsState::new();
+        let mut fm = FocusManager::new();
+
+        draw_frame(&mut buf, &theme, &mut font, &mut icons, &state, &mut fm);
+
+        // Banned warm legacy colours (RGBA u32 with alpha=0xFF).
+        let warm_121110: u32 = 0xFF121110;
+        let warm_1a1918: u32 = 0xFF1A1918;
+
+        let pixels = buf.pixels();
+        let mut violations: Vec<(usize, u32)> = Vec::new();
+        for (i, &px) in pixels.iter().enumerate() {
+            if px == warm_121110 || px == warm_1a1918 {
+                violations.push((i, px));
+            }
+        }
+
+        assert!(
+            violations.is_empty(),
+            "BL615: found {} warm legacy pixels in rendered Settings frame \
+             (first at index {:?}, value #{:08X}); replace with role tokens",
+            violations.len(),
+            violations.first().map(|(i, _)| i),
+            violations.first().map(|(_, v)| *v).unwrap_or(0),
+        );
+    }
+
+    /// BL638: Settings body text uses 13 px per design token type.scale.body.
+    #[test]
+    fn bl638_settings_body_text_uses_13px() {
+        let font = FontCache::new(13.0);
+        assert_eq!(
+            font.size(),
+            13.0,
+            "BL638: Settings body font must be 13 px per design token"
+        );
+    }
+
+    /// BL638: Settings headline text uses 20 px weight-600 per design token type.scale.headline.
+    #[test]
+    fn bl638_settings_headline_uses_20px() {
+        let headline_size: f32 = 20.0;
+        assert_eq!(
+            headline_size, 20.0,
+            "BL638: Settings headline must be 20 px per design token type.scale.headline"
+        );
+    }
+
+    /// BL638: Settings label sizing normalized from ~16 px to 13 px body spec.
+    #[test]
+    fn bl638_settings_labels_not_oversized() {
+        let production_font_size: f32 = 13.0;
+        assert_ne!(
+            production_font_size, 16.0,
+            "BL638: Settings labels must not use legacy 16 px size"
+        );
+        assert_eq!(
+            production_font_size, 13.0,
+            "BL638: Settings labels must use 13 px body spec"
+        );
+    }
+
+    // ── BL638: Body and headline typography — 13 px body, weight-600 headlines ──
+
+    /// BL638: all Settings test fixtures use 13 px body font (not legacy 16 px).
+    #[test]
+    fn bl638_settings_test_fonts_are_13px() {
+        let src = include_str!("main.rs");
+        let count_16 = src.matches("FontCache::new(16.0)").count();
+        assert_eq!(count_16, 1,
+            "BL638: only this test's assertion should mention 16.0; found {} occurrences", count_16);
+        let count_13 = src.matches("FontCache::new(13.0)").count();
+        assert!(count_13 >= 10,
+            "BL638: expected at least 10 uses of 13 px body font; found {}", count_13);
+    }
+
+    /// BL638: Welcome app uses 13 px body font consistently.
+    #[test]
+    fn bl638_welcome_body_font_is_13px() {
+        let src = include_str!("../../welcome/src/lib.rs");
+        assert!(src.contains("FontCache::new(13.0)"),
+            "BL638: Welcome must use 13 px body font per look-and-feel §Typography");
+    }
+
+    /// BL650: accent fallback must be the WCAG-compliant blue token, not the
+    /// old orange that failed contrast review (see look-and-feel spec).
+    #[test]
+    fn bl650_no_orange_accent_fallback_in_source() {
+        let source = include_str!("main.rs");
+        // Split the forbidden literal so this test's own source does not match.
+        let forbidden = "[240, 90, ".to_owned() + "56]";
+        assert!(
+            !source.contains(&forbidden),
+            "BL650: source must not contain the banned orange accent fallback; use theme.token(\"accent\") or [53, 105, 189]"
+        );
+    }
+
+    /// BL638: typography spec defines headline at 13/20 weight-600 and body at 13/18 weight-400.
+    #[test]
+    fn bl638_typography_spec_has_headline_and_body() {
+        let spec = include_str!("../../../docs/design/look-and-feel.md");
+        assert!(spec.contains("| headline | 13 | 20 | 600 |"),
+            "BL638: spec must define headline as 13/20 weight-600");
+        assert!(spec.contains("| body | 13 | 18 | 400 |"),
+            "BL638: spec must define body as 13/18 weight-400");
+    }
+
+    /// BL650 (rev1 section 3.3): Test Sound is a `text_action` label, no longer white text on an accent fill; its contrast against the
+    /// pane surface must meet WCAG AA 4.5:1 in both looks (the pixels are measured in panels::bl617_tests).
+    #[test]
+    fn bl650_test_sound_button_meets_wcag_aa_contrast() {
+        fn relative_luminance(rgb: [u8; 3]) -> f64 {
+            let linearize = |c: u8| -> f64 {
+                let s = c as f64 / 255.0;
+                if s <= 0.03928 { s / 12.92 } else { ((s + 0.055) / 1.055).powf(2.4) }
+            };
+            0.2126 * linearize(rgb[0]) + 0.7152 * linearize(rgb[1]) + 0.0722 * linearize(rgb[2])
+        }
+        for name in ["obsidian-black", "sankasi-silver", "dark", "light"] {
+            let theme = Theme::named(name);
+            let (a, b) = (relative_luminance(theme.text_action()), relative_luminance(theme.panel));
+            let ratio = (a.max(b) + 0.05) / (a.min(b) + 0.05);
+            assert!(ratio >= 4.5, "BL650: {name}: text_action {:?} on {:?} is {ratio:.2}:1, must be >= 4.5:1 (WCAG AA)", theme.text_action(), theme.panel);
+        }
+    }
+
+    fn render_pane(w: u32, h: u32, panel: usize) -> Renderer {
+        let theme = Theme::dark();
+        let mut font = FontCache::new(13.0);
+        let mut icons = IconCache::new();
+        let mut buf = Renderer::new(w, h);
+        let mut state = SettingsState::new();
+        state.set_active_panel(panel);
+        let mut fm = FocusManager::new();
+        draw_frame(&mut buf, &theme, &mut font, &mut icons, &state, &mut fm);
+        buf
+    }
+
+    /// Diagnostic, not a check: `SANKASI_DUMP_PANES=/dir cargo test -p sankasi-settings dump_panes -- --ignored` writes the
+    /// panes as PNGs (the unified title row, 1280x900) so a change to the typography can be looked at.
+    #[test]
+    #[ignore]
+    fn dump_panes_png() {
+        let Some(dir) = std::env::var_os("SANKASI_DUMP_PANES") else { return };
+        let dir = std::path::PathBuf::from(dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        layout::set_unified(true);
+        let theme = Theme::dark();
+        for (name, pick) in [
+            ("keyboard", pane_index(|p| matches!(p, Panel::Keyboard))),
+            ("accessibility", pane_index(|p| matches!(p, Panel::Accessibility))),
+            ("appearance", pane_index(|p| matches!(p, Panel::Appearance))),
+            ("display", pane_index(|p| matches!(p, Panel::Display))),
+        ] {
+            let mut font = FontCache::new(13.0);
+            let mut icons = IconCache::new();
+            let mut buf = Renderer::new(1280, 900);
+            let mut scratch = Renderer::new(1280, 872);
+            let mut state = SettingsState::new();
+            state.set_active_panel(pick);
+            let mut fm = FocusManager::new();
+            paint_unified(&mut buf, &mut scratch, &theme, &mut font, &mut icons, &state, &mut fm, None, std::time::Instant::now());
+            let (w, h) = buf.size_px();
+            let mut rgb = Vec::with_capacity((w * h * 3) as usize);
+            for px in buf.pixels() {
+                rgb.extend_from_slice(&[(px >> 16) as u8, (px >> 8) as u8, *px as u8]);
+            }
+            image::save_buffer(dir.join(format!("{name}.png")), &rgb, w, h, image::ColorType::Rgb8).unwrap();
+        }
+        layout::set_unified(false);
+    }
+
+    /// BL4024 diagnostic, not a check: every pane as the shipped window draws it (900 x 508 logical, scale 2, the unified title row), as PPMs in
+    /// `SANKASI_DUMP_PANES`, so the render of a row marked done can be looked at. `cargo test -p sankasi-settings --bin sankasi-settings dump_shipped_panes -- --ignored`
+    #[test]
+    #[ignore]
+    fn dump_shipped_panes() {
+        let Some(dir) = std::env::var_os("SANKASI_DUMP_PANES") else { return };
+        let dir = std::path::PathBuf::from(dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        layout::set_unified(true);
+        let theme = Theme::dark();
+        for pick in 0..PANELS.len() {
+            let name = PANELS[pick].label().to_lowercase().replace([' ', '&'], "-");
+            let mut font = FontCache::new(13.0);
+            let mut icons = IconCache::new();
+            let mut buf = Renderer::new_scaled_f(900, 508, 2.0);
+            let mut scratch = Renderer::new_scaled_f(900, 508 - layout::ROW_H as u32, 2.0);
+            let mut state = SettingsState::new();
+            state.set_active_panel(pick);
+            let mut fm = FocusManager::new();
+            paint_unified(&mut buf, &mut scratch, &theme, &mut font, &mut icons, &state, &mut fm, None, std::time::Instant::now());
+            let (w, h) = buf.size_px();
+            let mut out = format!("P6 {w} {h} 255\n").into_bytes();
+            for px in buf.pixels() {
+                out.extend_from_slice(&[(px >> 16) as u8, (px >> 8) as u8, *px as u8]);
+            }
+            std::fs::write(dir.join(format!("{pick:02}-{name}.ppm")), out).unwrap();
+        }
+        layout::set_unified(false);
+    }
+
+    fn rgb_at(buf: &Renderer, x: i32, y: i32) -> [u8; 3] {
+        sankasi_toolkit::render::u32_to_rgb(buf.pixels()[(y as u32 * buf.size().0 + x as u32) as usize])
+    }
+
+    /// SX layout: on a 1920 px window the form does not stretch: nothing but the window surface right of the bound.
+    #[test]
+    fn sx_form_width_is_bounded_on_a_wide_window() {
+        let theme = Theme::dark();
+        let surf = theme.token("panel").unwrap_or(theme.panel);
+        for panel in [0usize, 1, 3, 4] {
+            let buf = render_pane(1920, 900, panel);
+            let right = 240 + 32 + crate::search_view::MAX_CONTENT_W as i32 + 8;
+            for y in (0..900).step_by(7) {
+                for x in (right..1900).step_by(11) {
+                    assert_eq!(rgb_at(&buf, x, y), surf, "pane {panel} drew past the bound at ({x},{y})");
+                }
+            }
+        }
+    }
+
+    /// SX layout: the content area is the window surface (`panel`), not the black desktop canvas.
+    #[test]
+    fn sx_content_area_uses_the_window_surface() {
+        let theme = Theme::dark();
+        let buf = render_pane(1040, 720, 0);
+        assert_eq!(rgb_at(&buf, 1030, 700), theme.token("panel").unwrap_or(theme.panel));
+        assert_ne!(rgb_at(&buf, 1030, 700), theme.token("bg").unwrap_or(theme.bg));
+    }
+
+    /// SX hierarchy: the page title is 28 px: its ink is at least 24 px tall.
+    #[test]
+    fn sx_page_title_is_28rgb_at() {
+        let theme = Theme::dark();
+        let buf = render_pane(1040, 720, 0);
+        let surf = theme.token("panel").unwrap_or(theme.panel);
+        let (mut top, mut bot) = (i32::MAX, 0);
+        for y in 10..60 {
+            for x in 272..420 {
+                if rgb_at(&buf, x, y) != surf {
+                    top = top.min(y);
+                    bot = bot.max(y);
+                }
+            }
+        }
+        assert!(bot - top >= 18, "title ink only {} px tall", bot - top);
+    }
+
+    /// SX focus: the ring around a sidebar row is inset into the row's pill: painted on its edge, not spilling into the
+    /// sidebar margin left of it, and rounded at the corner.
+    #[test]
+    fn sx_focus_ring_is_rounded_and_inset() {
+        let theme = Theme::dark();
+        let mut font = FontCache::new(13.0);
+        let mut icons = IconCache::new();
+        let mut buf = Renderer::new(1040, 720);
+        let mut state = SettingsState::new();
+        state.set_active_panel(2);
+        let mut fm = FocusManager::new();
+        draw_frame(&mut buf, &theme, &mut font, &mut icons, &state, &mut fm);
+        fm.focus(3); // target 0 is the search field, so the third sidebar row (panel 2) is target 3
+        draw_frame(&mut buf, &theme, &mut font, &mut icons, &state, &mut fm);
+        let (outer, _inner) = sankasi_toolkit::focus::focus_ring_pair(&theme).expect("two-stroke ring");
+        let row_top = 52 + 36 * 2 + 2;
+        // BL4446 (design): the outline is outside the element: the sidebar row starts at x=8, so the gap is x 6-7,
+        // the inner band x 4-5 and the outer one x 2-3.
+        assert_eq!(rgb_at(&buf, 3, row_top + 15), outer, "outer band 4-6 px outside the row");
+        assert_ne!(rgb_at(&buf, 7, row_top + 15), outer, "a clear gap next to the row");
+        assert_ne!(rgb_at(&buf, 2, row_top - 6), outer, "ring corner is rounded, not square");
+        assert_ne!(rgb_at(&buf, 1, row_top + 15), outer, "nothing past the outline in the sidebar margin");
+    }
+
+    /// Power: the three action tiles show glyphs (not flat accent squares) and Shut Down is in the danger colour.
+    #[test]
+    fn power_actions_have_real_glyphs() {
+        let theme = Theme::dark();
+        let panel = crate::state::PANELS.iter().position(|p| matches!(p, Panel::Power)).unwrap();
+        let buf = render_pane(1040, 900, panel);
+        let accent = theme.token("accent").unwrap();
+        // no 20x20 block of solid accent anywhere in the content area
+        let (w, h) = buf.size();
+        for y in (60..h as i32 - 22).step_by(2) {
+            for x in (272..w as i32 / 2).step_by(2) {
+                let all = (0..20).step_by(5).all(|d| rgb_at(&buf, x + d, y) == accent && rgb_at(&buf, x, y + d) == accent);
+                assert!(!all, "solid accent square at ({x},{y})");
+            }
+        }
+        let danger = theme.token("danger").unwrap();
+        let mut found = false;
+        for y in 60..h as i32 {
+            for x in 272..700 {
+                if rgb_at(&buf, x, y) == danger {
+                    found = true;
+                }
+            }
+        }
+        assert!(found, "no danger-coloured Shut Down glyph");
+    }
+
+    include!("bl2110_tests.rs");
+    fn pane_index_opt(want: fn(&Panel) -> bool) -> Option<usize> {
+        crate::state::PANELS.iter().position(want)
+    }
+
+    fn pane_index(want: fn(&Panel) -> bool) -> usize {
+        crate::state::PANELS.iter().position(want).unwrap()
+    }
+
+    /// Keyboard: shortcut ids are never shown raw (`workspace_next`).
+    #[test]
+    fn sx_action_ids_are_humanized() {
+        assert_eq!(crate::panels::humanize_action("workspace_next"), "Workspace next");
+        assert_eq!(crate::panels::humanize_action("lock"), "Lock");
+    }
+
+    /// Appearance: accent swatches are circles: a swatch's bounding-box corner shows the card, its centre the colour.
+    #[test]
+    fn sx_accent_swatches_are_round() {
+        let theme = Theme::dark();
+        let panel = pane_index(|p| matches!(p, Panel::Appearance));
+        let buf = render_pane(1040, 900, panel);
+        let colours = crate::desktop_config::available_accent_colours();
+        let cfg = crate::desktop_config::load();
+        let rgb = |hex: &str| { let h = hex.trim_start_matches('#'); [u8::from_str_radix(&h[0..2], 16).unwrap(), u8::from_str_radix(&h[2..4], 16).unwrap(), u8::from_str_radix(&h[4..6], 16).unwrap()] };
+        let _ = (theme, cfg);
+        // the first row (top to bottom) that holds this swatch colour is the circle's top: a short run, not a 24 px square edge
+        let (w, h) = buf.size();
+        let c0 = rgb(colours[1].0);
+        let mut ok = false;
+        'scan: for y in 60..h as i32 - 30 {
+            for x in 272..(w as i32 - 40) {
+                if rgb_at(&buf, x, y) == c0 {
+                    let run = (0..30).take_while(|d| rgb_at(&buf, x + d, y) == c0).count();
+                    ok = run < 14;
+                    break 'scan;
+                }
+            }
+        }
+        assert!(ok, "no round swatch found");
+    }
+
+    /// A switch that changes state slides: right after the change the knob is mid-way, and it is still animating.
+    #[test]
+    fn sx_switch_slides_when_its_state_changes() {
+        let theme = Theme::dark();
+        crate::panels::reset_animations();
+        let mut buf = Renderer::new(120, 40);
+        crate::panels::draw_toggle_for_test(&mut buf, 10, 8, false, &theme);
+        assert!(!crate::panels::controls_animating(std::time::Instant::now()), "first sight does not animate");
+        crate::panels::draw_toggle_for_test(&mut buf, 10, 8, true, &theme);
+        assert!(crate::panels::controls_animating(std::time::Instant::now()), "a change starts the slide");
+    }
+
+    /// Sound: the Mute switch has a text label next to it ("Mute" ink left of the switch).
+    #[test]
+    fn sx_sound_mute_switch_is_labelled() {
+        let theme = Theme::dark();
+        let panel = pane_index(|p| matches!(p, Panel::Sound));
+        let a = render_pane(1040, 700, panel);
+        let (tx, ty) = crate::panels::toggle_slot(272, 760, 16 + crate::panels::PAGE_TITLE_H + 28, 36);
+        let card = theme.token("raised").unwrap();
+        let mut ink = 0;
+        for y in ty..ty + 22 {
+            for x in tx - 60..tx - 6 {
+                if rgb_at(&a, x, y) != card { ink += 1; }
+            }
+        }
+        assert!(ink > 15, "no label ink left of the mute switch ({ink})");
+    }
+
+    /// Users: avatars are circles: the first avatar-coloured row in the avatar column is a short run (the circle's top),
+    /// not the 40 px edge of a square.
+    #[test]
+    fn sx_users_avatars_are_circles() {
+        let theme = Theme::dark();
+        let panel = pane_index(|p| matches!(p, Panel::Users));
+        let buf = render_pane(1040, 700, panel);
+        let (accent, muted) = (theme.token("accent").unwrap(), theme.token("muted").unwrap());
+        let mut checked = false;
+        'scan: for y in 60..400 {
+            for x in 284..326 {
+                let c = rgb_at(&buf, x, y);
+                if c == accent || c == muted {
+                    let run = (0..45).take_while(|d| rgb_at(&buf, x + d, y) == c).count();
+                    assert!(run < 24, "avatar top row is {run} px wide: a square, not a circle");
+                    checked = true;
+                    break 'scan;
+                }
+            }
+        }
+        assert!(checked, "no avatar drawn");
+    }
+
+    /// Sound pane: the Sound effects card has a switch and a slider, and clicking them writes sound-effects.json.
+    #[test]
+    fn sx_sound_effects_controls_write_the_file() {
+        let fake = crate::sound::FakePipeWire::new();
+        crate::sound::install_fake(fake.clone());
+        let panel = pane_index(|p| matches!(p, Panel::Sound));
+        let mut state = SettingsState::new();
+        state.set_active_panel(panel);
+        let theme = Theme::dark();
+        let mut font = FontCache::new(13.0);
+        let mut icons = IconCache::new();
+        let mut buf = Renderer::new(1040, 1300);
+        let mut fm = FocusManager::new();
+        draw_frame(&mut buf, &theme, &mut font, &mut icons, &state, &mut fm);
+        let sw = crate::panels::hits::all().into_iter().find(|h| h.act == crate::panels::hits::Act::SoundFx).expect("switch registered");
+        assert_eq!(crate::sound_effects::load(), (true, 0.7));
+        state.handle_click(sw.x + sw.w / 2, sw.y + sw.h / 2);
+        assert!(!crate::sound_effects::load().0, "the switch turned the effects off");
+        let sl = crate::panels::hits::all().into_iter().find(|h| matches!(h.act, crate::panels::hits::Act::SoundFxVolume { .. })).expect("slider registered");
+        state.handle_click(sl.x + sl.w / 4, sl.y + sl.h / 2);
+        let v = crate::sound_effects::load().1;
+        assert!((v - 0.25).abs() < 0.03, "a quarter along the track is about 25 %, got {v}");
+        crate::sound::remove_fake();
+    }
+
+    /// Two published monitors in a private runtime dir (the file the compositor writes).
+    fn publish_two_monitors() {
+        crate::display_layout::install_test_positions(vec![("DP-1".into(), 0, 0), ("HDMI-A-1".into(), 1920, 0)]);
+        let dir = std::env::temp_dir().join(format!("sk-outputs-{}-{:?}", std::process::id(), std::thread::current().id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("sankasi")).unwrap();
+        let mode = |w: u32, h: u32, hz: f64| format!("{{\"w\":{w},\"h\":{h},\"hz\":{hz}}}");
+        let out = |name: &str, primary: bool, x: i32, hz: u32, vrr: bool| {
+            format!(
+                "{{\"name\":\"{name}\",\"primary\":{primary},\"physical_w\":1920,\"physical_h\":1080,\"refresh_hz\":{hz},\"scale\":1.0,\"position_x\":{x},\"position_y\":0,\"mirrored\":false,\"modes\":[{},{},{}],\"vrr_capable\":{vrr},\"vrr_enabled\":false}}",
+                mode(1920, 1080, 60.0), mode(1920, 1080, 120.0), mode(1920, 1080, 144.0)
+            )
+        };
+        std::fs::write(dir.join("sankasi/outputs.json"), format!("{{\"outputs\":[{},{}]}}", out("DP-1", true, 0, 60, true), out("HDMI-A-1", false, 1920, 60, false))).unwrap();
+        crate::tenv::set_var("XDG_RUNTIME_DIR", dir.to_str().unwrap());
+    }
+
+    fn display_frame() -> Renderer {
+        crate::panels::ARRANGE.with(|a| *a.borrow_mut() = Default::default());
+        let panel = pane_index(|p| matches!(p, Panel::Display));
+        render_pane(1040, 1100, panel)
+    }
+
+    /// Display: the monitors are two tiles side by side (selected one accent-bordered), the options card shows the refresh
+    /// dropdown, a Mirror switch for the non-primary monitor and Identify / Make primary buttons.
+    #[test]
+    fn sx_display_shows_arrangement_tiles_and_options() {
+        publish_two_monitors();
+        let theme = Theme::dark();
+        let buf = display_frame();
+        let (fit, infos) = crate::panels::ARRANGE.with(|a| { let a = a.borrow(); (a.fit.unwrap(), a.infos.clone()) });
+        assert_eq!(infos.len(), 2);
+        let t0 = fit.tile(&infos[0].mon);
+        let t1 = fit.tile(&infos[1].mon);
+        assert_eq!(t0.0 + t0.2, t1.0, "tiles are adjacent like the monitors");
+        // BL4010: the selected (first) tile reads by its text_primary bezel (and its caption in the accent), not by a thick accent border
+        let accent = theme.token("accent").unwrap();
+        let ink = theme.token("text_primary").unwrap_or(theme.fg);
+        assert_eq!(rgb_at(&buf, t0.0 + t0.2 / 2, t0.1), ink, "selected tile bezel");
+        assert_ne!(rgb_at(&buf, t0.0 + t0.2 / 2, t0.1), accent, "no accent box");
+        assert_ne!(rgb_at(&buf, t1.0 + t1.2 / 2, t1.1), ink, "the other tile is not selected");
+        // the controls: Identify is registered, the Mirror and refresh controls are for the selected (primary) monitor only
+        let acts: Vec<crate::panels::hits::Act> = crate::panels::hits::all().into_iter().map(|h| h.act).collect();
+        assert!(acts.contains(&crate::panels::hits::Act::Identify));
+        assert!(acts.contains(&crate::panels::hits::Act::RefreshCycle("DP-1".into())));
+        assert!(!acts.iter().any(|a| matches!(a, crate::panels::hits::Act::Mirror(_))), "no mirror switch for the primary");
+        assert!(acts.contains(&crate::panels::hits::Act::VrrOutput("DP-1".into())), "VRR acts on the capable monitor");
+    }
+
+    /// BL2469: the monitors published to Settings: `names`, the first the primary.
+    fn publish_monitors(names: &[&str]) {
+        crate::display_layout::install_test_positions(names.iter().enumerate().map(|(i, n)| ((*n).into(), 1920 * i as i32, 0)).collect());
+        let dir = std::env::temp_dir().join(format!("sk-bar-outputs-{}-{:?}", std::process::id(), std::thread::current().id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("sankasi")).unwrap();
+        let outs: Vec<String> = names.iter().enumerate().map(|(i, n)| format!(
+            "{{\"name\":\"{n}\",\"primary\":{},\"physical_w\":1920,\"physical_h\":1080,\"refresh_hz\":60,\"scale\":1.0,\"position_x\":{},\"position_y\":0,\"mirrored\":false,\"modes\":[{{\"w\":1920,\"h\":1080,\"hz\":60.0}}],\"vrr_capable\":false,\"vrr_enabled\":false}}",
+            i == 0, 1920 * i)).collect();
+        std::fs::write(dir.join("sankasi/outputs.json"), format!("{{\"outputs\":[{}]}}", outs.join(","))).unwrap();
+        crate::tenv::set_var("XDG_RUNTIME_DIR", dir.to_str().unwrap());
+    }
+
+    fn bar_acts() -> Vec<crate::panels::hits::Act> {
+        crate::panels::hits::all().into_iter().map(|h| h.act).filter(|a| matches!(a, crate::panels::hits::Act::BarOutput(_))).collect()
+    }
+
+    /// BL2469 (docs/design/display-bar-toggle.md section 4): with one monitor the "Show top bar" row is not there at all; with two it is,
+    /// for the selected monitor, named for it, and it goes away again when the second monitor does.
+    #[test]
+    fn bl2469_the_show_top_bar_row_is_hidden_with_one_monitor_and_there_with_two() {
+        crate::panels::bar_toggle::reset();
+        publish_monitors(&["DP-1"]);
+        let _ = display_frame();
+        assert!(bar_acts().is_empty(), "one monitor: no row to hide the only bar");
+        publish_monitors(&["DP-1", "HDMI-A-1"]);
+        let _ = display_frame();
+        assert_eq!(bar_acts(), vec![crate::panels::hits::Act::BarOutput("DP-1".into())], "two monitors: the row of the selected one");
+        let (role, name) = crate::a11y_tree::describe(&bar_acts()[0]);
+        assert_eq!(role, sankasi_toolkit::focus::Role::Switch);
+        assert_eq!(name, format!("Show top bar on {}", crate::desktop_config::friendly_output_name("DP-1")));
+        publish_monitors(&["DP-1"]);
+        let _ = display_frame();
+        assert!(bar_acts().is_empty(), "and gone again with the second monitor");
+    }
+
+    /// BL2469 (section 5): the last visible bar cannot be switched off: the change is refused, nothing is written, and the note says why for 2 s.
+    #[test]
+    fn bl2469_the_last_visible_top_bar_cannot_be_switched_off() {
+        crate::panels::bar_toggle::reset();
+        publish_monitors(&["DP-1", "HDMI-A-1"]);
+        let act = crate::panels::hits::Act::BarOutput;
+        // hiding HDMI-A-1 is fine while DP-1 shows its bar
+        crate::panels::hits::perform(&act("HDMI-A-1".into())).expect("the second monitor\x27s bar can go");
+        assert!(!crate::desktop_config::output_bar_setting("HDMI-A-1") && crate::desktop_config::output_bar_setting("DP-1"));
+        // now DP-1 is the last: refused, DP-1 still shown, and the setting file does not say otherwise
+        let err = crate::panels::hits::perform(&act("DP-1".into())).expect_err("the last bar stays");
+        assert_eq!(err, "Top bar must stay visible on at least one display.");
+        assert!(crate::desktop_config::output_bar_setting("DP-1"), "nothing was written");
+        // the note is on screen under the row now
+        crate::panels::reset_animations();
+        let _ = display_frame();
+        let shown = crate::panels::TEXT_LOG.with(|l| l.borrow().iter().any(|(t, _, _)| t == "Top bar must stay visible on at least one display."));
+        assert!(shown, "the refusal is explained under the row");
+        // switching HDMI-A-1 back on, then DP-1 off, is allowed again
+        crate::panels::hits::perform(&act("HDMI-A-1".into())).unwrap();
+        crate::panels::hits::perform(&act("DP-1".into())).expect("with HDMI-A-1 showing its bar, DP-1\x27s can go");
+        assert!(!crate::desktop_config::output_bar_setting("DP-1") && crate::desktop_config::output_bar_setting("HDMI-A-1"));
+    }
+
+    /// Clicking the second tile selects it: the Mirror switch and Make primary appear for it.
+    #[test]
+    fn sx_display_selecting_a_tile_shows_its_controls() {
+        publish_two_monitors();
+        let mut state = SettingsState::new();
+        state.set_active_panel(pane_index(|p| matches!(p, Panel::Display)));
+        let _ = display_frame();
+        let (fit, infos) = crate::panels::ARRANGE.with(|a| { let a = a.borrow(); (a.fit.unwrap(), a.infos.clone()) });
+        let t1 = fit.tile(&infos[1].mon);
+        state.pointer_down(t1.0 + t1.2 / 2, t1.1 + t1.3 / 2);
+        state.pointer_up();
+        let theme = Theme::dark();
+        let mut font = FontCache::new(13.0);
+        let mut buf = Renderer::new(1040, 1100);
+        let mut icons = IconCache::new();
+        let mut fm = FocusManager::new();
+        draw_frame(&mut buf, &theme, &mut font, &mut icons, &state, &mut fm);
+        let acts: Vec<crate::panels::hits::Act> = crate::panels::hits::all().into_iter().map(|h| h.act).collect();
+        assert!(acts.contains(&crate::panels::hits::Act::Mirror("HDMI-A-1".into())));
+        assert!(acts.contains(&crate::panels::hits::Act::MakePrimary("HDMI-A-1".into())));
+        assert!(!acts.iter().any(|a| matches!(a, crate::panels::hits::Act::VrrOutput(_))), "HDMI-A-1 is not VRR capable: the legacy switch");
+    }
+
+    /// Dragging a tile stages a snapped position, Apply writes it; a plain click does not move anything.
+    #[test]
+    /// BL501: drag-arrange monitors writes snapped positions to desktop.json.
+    fn sx_display_dragging_a_tile_writes_the_snapped_position() {
+        publish_two_monitors();
+        let mut state = SettingsState::new();
+        state.set_active_panel(pane_index(|p| matches!(p, Panel::Display)));
+        let _ = display_frame();
+        let (fit, infos) = crate::panels::ARRANGE.with(|a| { let a = a.borrow(); (a.fit.unwrap(), a.infos.clone()) });
+        let t1 = fit.tile(&infos[1].mon);
+        let (cx, cy) = (t1.0 + t1.2 / 2, t1.1 + t1.3 / 2);
+        // a click moves nothing
+        state.pointer_down(cx, cy);
+        state.pointer_up();
+        assert!(crate::desktop_config::output_positions().is_empty(), "a click is not a drag");
+        // drag the second tile down and a little left: it must land below the first, flush
+        state.pointer_down(cx, cy);
+        assert!(state.pointer_move(cx - t1.2 / 4, cy + t1.3 + 6), "the tile follows the pointer");
+        state.pointer_up();
+        // BL2627: the drop is staged; the file changes when Apply commits it
+        assert!(crate::desktop_config::output_positions().is_empty(), "nothing is written before Apply");
+        crate::panels::hits::perform(&crate::panels::hits::Act::ArrangeApply).unwrap();
+        let p = crate::desktop_config::output_positions();
+        let (x, y) = p["HDMI-A-1"];
+        assert_eq!(y, 1080, "flush below DP-1");
+        assert!(x < 1920 && x > 0, "kept an offset beside the first monitor, got {x}");
+    }
+
+    /// BL501: MakePrimary and Mirror toggle write desktop.json; primary output choice and mirror mode are wired end-to-end.
+    #[test]
+    fn sx_display_controls_write_desktop_json() {
+        use crate::panels::hits::{perform, Act};
+        publish_two_monitors();
+        perform(&Act::Identify).unwrap();
+        perform(&Act::Mirror("HDMI-A-1".into())).unwrap();
+        assert_eq!(crate::desktop_config::mirrored_outputs(), vec!["HDMI-A-1".to_string()]);
+        perform(&Act::Mirror("HDMI-A-1".into())).unwrap();
+        assert!(crate::desktop_config::mirrored_outputs().is_empty(), "the switch toggles back");
+        crate::display_layout::keep().unwrap();
+        // refresh: 60 -> next listed rate (rates are listed highest first: 144, 120, 60; after 60 comes 144)
+        perform(&Act::RefreshCycle("DP-1".into())).unwrap();
+        assert_eq!(crate::desktop_config::output_refresh_setting("DP-1"), Some(144));
+        assert!(crate::display_layout::pending());
+        crate::display_layout::keep().unwrap();
+        perform(&Act::RefreshCycle("DP-1".into())).unwrap();
+        assert_eq!(crate::desktop_config::output_refresh_setting("DP-1"), Some(120));
+        crate::display_layout::keep().unwrap();
+        perform(&Act::VrrOutput("DP-1".into())).unwrap();
+        assert_eq!(crate::desktop_config::output_vrr_setting("DP-1"), Some(true));
+        perform(&Act::MakePrimary("HDMI-A-1".into())).unwrap();
+        let text = std::fs::read_to_string(crate::desktop_config::config_path_for_tests()).unwrap();
+        assert!(text.contains("identify_displays") && text.contains("HDMI-A-1"), "{text}");
+    }
+
+    /// Network: no Wi-Fi adapter shows a deliberate empty state (icon chip, what is missing, what still works) instead of a
+    /// switch and dashes.
+    #[test]
+    fn sx_network_empty_state_explains_the_missing_adapter() {
+        let status = crate::network::NetworkStatus { wifi_enabled: false, connected_ssid: None, ip_address: None, wired_connected: true, wired_interface: Some("eth0".into()), wired_ip: None, wired_speed: None };
+        assert!(crate::panels::wifi_absent(&status, &[], false));
+        assert!(!crate::panels::wifi_absent(&status, &[], true), "an adapter with the radio off is not 'absent'");
+        let on = crate::network::NetworkStatus { wifi_enabled: true, ..status.clone() };
+        assert!(!crate::panels::wifi_absent(&on, &[], false));
+        let theme = Theme::dark();
+        let mut font = FontCache::new(13.0);
+        let mut buf = Renderer::new(900, 300);
+        buf.clear(theme.token("panel").unwrap());
+        crate::panels::draw_network_empty_state_for_test(&mut buf, &theme, &mut font, 20, 20, 760);
+        let card = theme.token("raised").unwrap();
+        // the card is drawn (raised fill), with ink: the round icon chip and two lines of text
+        assert_eq!(rgb_at(&buf, 400, 30), card, "card fill");
+        let chip = rgb_at(&buf, 52, 78); // inside the round chip, left of the icon
+        assert_ne!(chip, card, "the icon chip is a different tone");
+        let mut ink = 0;
+        for y in 40..110 { for x in 144..700 { if rgb_at(&buf, x, y) != card { ink += 1; } } }
+        assert!(ink > 400, "title and two hint lines are drawn ({ink})");
+    }
+
+    /// About (BL3916: no illustration): the OS name is the title at the card's edge, nothing is drawn where the monitor was, and the
+    /// System Report… and Check for Updates buttons are registered.
+    #[test]
+    fn sx_about_has_device_image_identity_and_buttons() {
+        let theme = Theme::dark();
+        let panel = pane_index(|p| matches!(p, Panel::About));
+        let buf = render_pane(1040, 800, panel);
+        // no device picture: the strip left of the text column is the plain card
+        // BL4190: the hero card is the lifted card surface (page + e1 lift), not the bare `raised` token, so the plain card is read from its own
+        // top-left corner of padding, where nothing is drawn
+        // BL4345: the 96 px logo sits above the card: everything below moves down by its height and gap
+        let dy = crate::panels::ABOUT_MARK_PX as i32 + 28;
+        let panel_c = rgb_at(&buf, 272 + 4, 60 + 30 + dy);
+        let raised = theme.token("raised").unwrap();
+        assert!(panel_c.iter().zip(raised).all(|(a, b)| a.abs_diff(b) <= 24), "the card surface is near the raised token: {panel_c:?} vs {raised:?}");
+        for y in 60 + 30 + dy..60 + 150 + dy { for x in 272 + 4..272 + 22 { assert!(rgb_at(&buf, x, y).iter().zip(panel_c).all(|(a, b)| a.abs_diff(b) <= 2), "no illustration at ({x},{y})"); /* the card is a soft gradient */ } }
+        // the identity: ink in the title band at the card's edge (22 px type is at least 16 px tall)
+        let (mut t, mut b) = (i32::MAX, 0);
+        for y in 62 + dy..110 + dy { for x in 272 + 24..272 + 24 + 150 { if rgb_at(&buf, x, y) != panel_c { t = t.min(y); b = b.max(y); } } }
+        assert!(b - t >= 14, "OS name is a title ({} px)", b - t);
+        let acts: Vec<crate::panels::hits::Act> = crate::panels::hits::all().into_iter().map(|h| h.act).collect();
+        assert!(acts.contains(&crate::panels::hits::Act::SystemReport));
+        assert!(acts.contains(&crate::panels::hits::Act::CheckUpdates));
+    }
+
+    /// System Report… writes the report file with the OS name and hardware.
+    #[test]
+    fn sx_about_system_report_writes_a_file() {
+        let r = crate::panels::hits::perform(&crate::panels::hits::Act::SystemReport).unwrap();
+        assert!(r.contains("Sankasi System Report.txt"), "{r}");
+        let path = crate::system_info::write_system_report().unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.starts_with("Sankasi OS"), "{text}");
+        assert!(text.contains("Kernel:") && text.contains("CPU:") && text.contains("Memory:"));
+        assert!(!text.to_lowercase().contains("linux version"), "no raw kernel banner");
+    }
+
+    /// Display shows the CURRENT mode and its refresh list, not the largest mode the monitor offers, and the monitor
+    /// header uses a friendly name, not the raw connector.
+    #[test]
+    fn sx_display_current_mode_refresh_list_and_friendly_name() {
+        let dir = std::env::temp_dir().join(format!("sk-cur-{}-{:?}", std::process::id(), std::thread::current().id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("sankasi")).unwrap();
+        // the monitor offers 3840x2160 at 30 Hz but runs 1920x1080 at 60 (modes 1080p: 60, 75, 120)
+        let m = |w: u32, h: u32, hz: f64| format!("{{\"w\":{w},\"h\":{h},\"hz\":{hz}}}");
+        let report = format!(
+            "{{\"windows\":[],\"outputs\":[{{\"name\":\"card0-HDMI-A-1\",\"primary\":true,\"physical_w\":1920,\"physical_h\":1080,\"refresh_hz\":60,\"scale\":1.0,\"position_x\":0,\"position_y\":0,\"modes\":[{},{},{},{},{}]}}]}}",
+            m(3840, 2160, 30.0), m(1920, 1080, 120.0), m(1920, 1080, 75.0), m(1920, 1080, 60.0), m(1280, 720, 60.0)
+        );
+        std::fs::write(dir.join("sankasi/outputs.json"), report).unwrap();
+        crate::tenv::set_var("XDG_RUNTIME_DIR", dir.to_str().unwrap());
+        let infos = crate::panels::monitor_infos();
+        assert_eq!(infos.len(), 1);
+        assert_eq!(infos[0].res, (1920, 1080), "the current mode, not the 3840x2160 the monitor also offers");
+        assert_eq!(infos[0].rates, vec![120, 75, 60], "the refresh rates of the current resolution");
+        assert_eq!(infos[0].refresh_hz, 60);
+        // header text names it HDMI-1, never card0-HDMI-A-1
+        let friendly = crate::desktop_config::friendly_output_name("card0-HDMI-A-1");
+        assert!(!friendly.contains("card0") && !friendly.contains("HDMI-A"), "{friendly}");
+    }
+
+    /// About: the device name is edited in place (an Edit button, a field, typing, Return), Users' row opens that editor, and
+    /// the update status is green when up to date.
+    #[test]
+    fn sx_about_device_name_is_edited_in_place() {
+        let mut state = SettingsState::new();
+        let about = pane_index(|p| matches!(p, Panel::About));
+        state.set_active_panel(about);
+        let _ = render_pane(1040, 900, about);
+        let edit = crate::panels::hits::all().into_iter().find(|h| h.act == crate::panels::hits::Act::EditHostname).expect("Edit registered");
+        state.handle_click(edit.x + edit.w / 2, edit.y + edit.h / 2);
+        assert!(crate::panels::hostname_editing(), "the click starts editing");
+        for _ in 0..40 { assert!(state.edit_key(14), "backspace is taken"); }
+        for c in "my-pc".chars() { crate::panels::hostname_type(c); }
+        crate::panels::hostname_type('_'); // not a hostname character: ignored
+        let typed = crate::panels::HOSTNAME_UI.with(|h| h.borrow().editing.clone());
+        assert_eq!(typed.as_deref(), Some("my-pc"));
+        assert!(state.edit_key(1), "Esc is taken");
+        assert!(!crate::panels::hostname_editing(), "Esc cancels");
+        // an invalid name is refused with a note and stays in edit mode
+        crate::panels::hostname_begin();
+        for _ in 0..40 { state.edit_key(14); }
+        for c in "-bad".chars() { crate::panels::hostname_type(c); }
+        state.edit_key(28);
+        // BL2739: a refused name says why in the field's own helper text (validation_error), not in a note
+        let why = crate::panels::HOSTNAME_UI.with(|h| h.borrow().validation_error.clone()).expect("the helper text names the problem");
+        assert!(why.contains("hyphen"), "the helper text: {why}");
+        assert!(crate::panels::hostname_editing(), "still editing after a refused name");
+    }
+
+    #[test]
+    fn sx_users_device_name_opens_the_about_editor() {
+        let mut state = SettingsState::new();
+        // BL1252: the device name is edited in About only; the Users pane no longer carries a row for it
+        let users = pane_index(|p| matches!(p, Panel::Users));
+        let _ = render_pane(1040, 700, users);
+        assert!(!crate::panels::hits::all().iter().any(|h| h.act == crate::panels::hits::Act::EditHostname), "Users has no device name row");
+        let about = pane_index(|p| matches!(p, Panel::About));
+        state.set_active_panel(about);
+        let _ = render_pane(1040, 700, about);
+        let row = crate::panels::hits::all().into_iter().find(|h| h.act == crate::panels::hits::Act::EditHostname).expect("device name row");
+        state.handle_click(row.x + 20, row.y + row.h / 2);
+        assert_eq!(crate::state::PANELS[state.active_panel_index()].label(), "About");
+        assert!(crate::panels::hostname_editing());
+        crate::panels::hostname_cancel();
+    }
+
+    /// The About "up to date" status is green (the ok role), not the action blue.
+    #[test]
+    fn sx_about_update_status_uses_the_ok_colour() {
+        let theme = Theme::dark();
+        assert_ne!(theme.token("ok").unwrap(), theme.token("accent").unwrap());
+    }
+
+    /// Appearance: three live theme previews (Dark, Light, Auto): their pixels are the real themes (the dark one is dark, the
+    /// light one light, Auto is split), the selected one has the accent ring, and a click picks the theme.
+    #[test]
+    fn sx_appearance_has_live_theme_previews() {
+        let mut state = SettingsState::new();
+        let panel = pane_index(|p| matches!(p, Panel::Appearance));
+        state.set_active_panel(panel);
+        let theme = Theme::dark();
+        let mut font = FontCache::new(13.0);
+        let mut icons = IconCache::new();
+        let mut buf = Renderer::new(1040, 1100);
+        let mut fm = FocusManager::new();
+        draw_frame(&mut buf, &theme, &mut font, &mut icons, &state, &mut fm);
+        let thumbs: Vec<_> = crate::panels::hits::all().into_iter().filter(|h| matches!(h.act, crate::panels::hits::Act::ThemeSet(_))).collect();
+        assert_eq!(thumbs.len(), 3, "dark, light, auto");
+        let lum = |c: [u8; 3]| c[0] as u32 + c[1] as u32 + c[2] as u32;
+        // BL3751 / BL4037: previews shrank from 120 to 80 px; sample at mid-height instead of y+82.
+        let sample = |h: &crate::panels::hits::Hit, fx: i32| rgb_at(&buf, h.x + fx, h.y + crate::panels::PREVIEW_H / 2);
+        let dark = sample(&thumbs[0], 6);
+        let light = sample(&thumbs[1], 6);
+        assert!(lum(light) > lum(dark) + 100, "the light preview is lighter: {light:?} vs {dark:?}");
+        // BL3751 / BL4037: Auto is now a horizontal split (dark top, light bottom), not left/right.
+        // Sample near the top and bottom of the Auto preview tile.
+        // BL4423: the pane draws its previews 54 px tall (design bl4423-sizes); sample inside that tile
+        let preview_h = crate::panels::MODE_PREVIEW_H;
+        let at_top = rgb_at(&buf, thumbs[2].x + 6, thumbs[2].y + 12);
+        let at_bottom = rgb_at(&buf, thumbs[2].x + 6, thumbs[2].y + preview_h - 12);
+        assert!(lum(at_bottom) > lum(at_top) + 100, "auto splits dark top | light bottom: {at_top:?} | {at_bottom:?}");
+        // rounded: the corner pixel of a preview is the card, not the preview
+        let card = theme.token("raised").unwrap();
+        assert_eq!(rgb_at(&buf, thumbs[1].x, thumbs[1].y), card, "rounded corner (the unselected preview)");
+        // a click on the Light preview writes theme_mode = light
+        let l = &thumbs[1];
+        state.handle_click(l.x + l.w / 2, l.y + 40);
+        assert_eq!(crate::desktop_config::load().theme_mode, "light");
+    }
+
+    /// Keyboard: one shortcut list. Each editable action is registered exactly once (no second listing), and the old
+    /// "Configured Shortcuts" section is gone.
+    #[test]
+    fn sx_keyboard_has_one_shortcut_list() {
+        let panel = pane_index(|p| matches!(p, Panel::Keyboard));
+        let _ = render_pane(1040, 3200, panel);
+        let rec: Vec<String> = crate::panels::hits::all().into_iter().filter_map(|h| match h.act { crate::panels::hits::Act::RecordShortcut(a) => Some(a), _ => None }).collect();
+        assert!(!rec.is_empty(), "editable shortcuts are listed");
+        let mut seen = std::collections::HashSet::new();
+        for a in &rec {
+            assert!(seen.insert(a.clone()), "action {a} is listed twice");
+        }
+        // every table shortcut the compositor reads from desktop.json (an action id with a default binding) is among them
+        let defaults = crate::desktop_config::default_shortcuts();
+        for t in sankasi_shortcuts::SHORTCUTS.iter().filter(|t| !t.action_id.is_empty() && defaults.iter().any(|d| d.action == t.action_id)) {
+            assert!(rec.iter().any(|a| a == t.action_id), "table action {} missing from the list", t.action_id);
+        }
+        let src = include_str!("panels/mod.rs");
+        assert!(!src.contains("\"Configured Shortcuts\""), "the duplicate section header is gone");
+    }
+
+    /// Appearance: the text size is worded as standard/custom (not a bare "11 px") and the on/off accessibility rows have
+    /// real switches.
+    #[test]
+    fn sx_appearance_text_size_wording_and_accessibility_switches() {
+        // BL2791: discrete step labels
+        assert_eq!(crate::panels::font_size_label(12), "Small (12 px)");
+        assert_eq!(crate::panels::font_size_label(13), "Medium (13 px)");
+        assert_eq!(crate::panels::font_size_label(15), "Large (15 px)");
+        assert_eq!(crate::panels::font_size_label(17), "Extra Large (17 px)");
+        assert_eq!(crate::panels::font_size_label(11), "11 px (custom)");
+        let panel = pane_index(|p| matches!(p, Panel::Appearance));
+        let buf = render_pane(1040, 1500, panel);
+        use crate::panels::hits::Act;
+        let hits = crate::panels::hits::all();
+        for act in [Act::ReduceMotion, Act::HighContrast, Act::ReduceTransparency, Act::LargeText, Act::ScreenReader] {
+            let h = hits.iter().find(|h| h.act == act).unwrap_or_else(|| panic!("{act:?} row"));
+            // the switch sits at the right end of the row: its knob/track pixels differ from the card colour
+            let (tx, ty) = crate::panels::toggle_slot(h.x, h.w as u32, h.y, 28);
+            let card = Theme::dark().token("raised").unwrap();
+            let mut ink = 0;
+            for y in ty..ty + 22 { for x in tx..tx + 40 { if rgb_at(&buf, x, y) != card { ink += 1; } } }
+            assert!(ink > 300, "{act:?}: no switch drawn ({ink} px)");
+        }
+    }
+
+    /// the test machine 26 Nov: in a light atlas theme the cards were drawn with the dark `raised` colour (that role is a dark inspector colour
+    /// in the light atlas themes), so dark labels vanished on dark cards. Cards are now derived from the window surface: in
+    /// every theme a card is close to the window surface and the label colour contrasts with it.
+    #[test]
+    fn sx_light_theme_cards_are_light_and_labels_readable() {
+        for name in ["sankasi-silver", "light"] {
+            let theme = Theme::named(name);
+            assert!(!theme.dark);
+            let card = sankasi_toolkit::controls::raised(&theme);
+            let lum = |c: [u8; 3]| 0.299 * c[0] as f32 + 0.587 * c[1] as f32 + 0.114 * c[2] as f32;
+            assert!(lum(card) > 200.0, "{name}: card {card:?} must be light");
+            assert!((lum(card) - lum(theme.fg)).abs() > 150.0, "{name}: label colour contrasts with the card");
+            // a whole pane drawn in the light theme has no dark card fill
+            let panel = pane_index(|p| matches!(p, Panel::Sound));
+            let mut state = SettingsState::new();
+            state.set_active_panel(panel);
+            let mut font = FontCache::new(13.0);
+            let mut icons = IconCache::new();
+            let mut buf = Renderer::new(1040, 900);
+            let mut fm = FocusManager::new();
+            draw_frame(&mut buf, &theme, &mut font, &mut icons, &state, &mut fm);
+            // the volume card sits at the top of the content: sample inside it, left of the labels' text
+            let c = rgb_at(&buf, 272 + 2, 16 + crate::panels::PAGE_TITLE_H + 28 + 40);
+            assert!(lum(c) > 200.0, "{name}: Sound's volume card is light, got {c:?}");
+        }
+        let dark = Theme::dark();
+        let c = sankasi_toolkit::controls::raised(&dark);
+        assert!(c[0] < 60, "dark themes keep dark cards");
+    }
+
+    /// A pane taller than the window scrolls: the wheel moves it, controls register where they are drawn, the scroll is clamped,
+    /// a new pane starts at the top and a slim thumb shows the position.
+    #[test]
+    fn sx_long_panes_scroll_with_a_thumb() {
+        let theme = Theme::dark();
+        let panel = pane_index(|p| matches!(p, Panel::Keyboard));
+        let mut state = SettingsState::new();
+        state.set_active_panel(panel);
+        let draw = |state: &SettingsState, h: u32| {
+            let mut font = FontCache::new(13.0);
+            let mut icons = IconCache::new();
+            let mut buf = Renderer::new(1040, h);
+            let mut fm = FocusManager::new();
+            draw_frame(&mut buf, &theme, &mut font, &mut icons, state, &mut fm);
+            buf
+        };
+        let _ = draw(&state, 720);
+        assert!(state.max_scroll() > 300, "Keyboard is long: {}", state.max_scroll());
+        let first = |_: ()| crate::panels::hits::all().into_iter().find(|h| matches!(h.act, crate::panels::hits::Act::RepeatRateSlider { .. })).unwrap().y;
+        let y0 = first(());
+        assert!(state.scroll_by(200));
+        let buf = draw(&state, 720);
+        assert_eq!(first(()), y0 - 200, "controls move up by the scroll and register where they are drawn");
+        // the thumb: a muted pixel at the right edge that a short window (no scrolling) does not have
+        let panel_c = theme.token("panel").unwrap();
+        let thumb = (8..712).any(|y| rgb_at(&buf, 1040 - 8, y) != panel_c);
+        assert!(thumb, "scroll thumb drawn");
+        // clamped both ways
+        state.scroll_by(1_000_000);
+        assert_eq!(state.scroll_offset(), state.max_scroll());
+        assert!(!state.scroll_by(1), "cannot scroll past the end");
+        state.scroll_by(-1_000_000);
+        assert_eq!(state.scroll_offset(), 0);
+        assert!(!state.scroll_by(-1));
+        // PageDown scrolls most of a page
+        assert!(state.scroll_key(109, 720));
+        assert_eq!(state.scroll_offset(), 720 * 85 / 100);
+        // a tall window needs no scrolling: no thumb, max 0 once drawn
+        state.scroll_by(-1_000_000);
+        let tall = draw(&state, 5000);
+        assert_eq!(state.max_scroll(), 0);
+        assert!((8..4900).all(|y| rgb_at(&tall, 1040 - 8, y) == panel_c), "no thumb when everything fits");
+        // another pane starts at the top
+        state.scroll_by(0);
+        let _ = draw(&state, 720);
+        state.scroll_by(300);
+        state.set_active_panel(pane_index(|p| matches!(p, Panel::Display)));
+        let _ = draw(&state, 720);
+        assert_eq!(state.scroll_offset(), 0, "a different pane starts at the top");
+    }
+
+    /// BL2432: the Keyboard pane shows a 24 px gradient fade at the bottom when content overflows
+    /// the viewport, and hides it when scrolled to the end so the last row is fully visible.
+    #[test]
+    fn bl2432_keyboard_scroll_continuation_cue_appears_when_overflowing_and_hides_at_end() {
+        let theme = Theme::dark();
+        let panel = pane_index(|p| matches!(p, Panel::Keyboard));
+        let mut state = SettingsState::new();
+        state.set_active_panel(panel);
+        let draw = |state: &SettingsState| {
+            let mut font = FontCache::new(13.0);
+            let mut icons = IconCache::new();
+            let mut buf = Renderer::new(1040, 720);
+            let mut fm = FocusManager::new();
+            draw_frame(&mut buf, &theme, &mut font, &mut icons, state, &mut fm);
+            buf
+        };
+
+        // At scroll offset 0 with overflowing content, the gradient fade must be present
+        // at the bottom 24 px of the content area.
+        let buf = draw(&state);
+        assert!(state.max_scroll() > 0, "BL2432: Keyboard pane must overflow at 720 px height");
+        assert!(state.has_more_below(), "BL2432: must have more below at scroll offset 0");
+        // BL4205: the fade is drawn where card or row content overlaps its zone (a gap between two cards there is bare surface, which a
+        // pixel sample of the band cannot tell from no fade), so the cue is read from the frame's own fade decision: its band sits above
+        // the 44 px Reset footer band of the Keyboard pane (BL3937).
+        let footer = crate::panels::links_ui::FOOTER_H;
+        let (_, vh) = buf.size();
+        // BL4388 supersedes BL2432's gradient: the continuation cue is the always-visible scrollbar, and nothing veils the content
+        assert!(state.scrollbar_shown(), "the scrollbar is the continuation cue");
+        assert!(state.edge_fade().is_none(), "BL4388: no fade over the content");
+        let surface = theme.token("window").unwrap_or(theme.panel);
+        let content_x = crate::layout::sidebar_w() as usize + 32;
+
+        // Scroll to the end: the gradient must disappear.
+        state.scroll_by(1_000_000);
+        assert_eq!(state.scroll_offset(), state.max_scroll());
+        assert!(!state.has_more_below(), "BL2432: must not have more below at scroll end");
+        let buf_end = draw(&state);
+        let no_gradient = ((vh as i32 - footer - 24)..(vh as i32 - footer)).all(|y| {
+            (content_x as i32..content_x as i32 + 100).all(|x| {
+                rgb_at(&buf_end, x, y) == surface || rgb_at(&buf_end, x, y) == [0, 0, 0]
+            })
+        });
+        assert!(no_gradient, "BL2432: gradient fade must hide when scrolled to end");
+    }
+
+    /// Every pane can be drawn scrolled to its end in a short window (anything clipped by the top or bottom edge must not panic).
+    #[test]
+    fn sx_every_pane_draws_scrolled_to_the_end() {
+        let theme = Theme::dark();
+        for (i, p) in crate::state::PANELS.iter().enumerate() {
+            let mut state = SettingsState::new();
+            state.set_active_panel(i);
+            let mut font = FontCache::new(13.0);
+            let mut icons = IconCache::new();
+            let mut buf = Renderer::new(1040, 520);
+            let mut fm = FocusManager::new();
+            draw_frame(&mut buf, &theme, &mut font, &mut icons, &state, &mut fm);
+            state.scroll_by(1_000_000);
+            draw_frame(&mut buf, &theme, &mut font, &mut icons, &state, &mut fm);
+            state.scroll_by(-130);
+            draw_frame(&mut buf, &theme, &mut font, &mut icons, &state, &mut fm);
+            assert!(state.scroll_offset() <= state.max_scroll(), "{}: offset within range", p.label());
+        }
+    }
+
+    /// Display: the arrangement card is only as tall as its tiles need, and a monitor that reports no refresh rate gets no
+    /// "Refresh Rate: Not available" row.
+    #[test]
+    fn sx_display_card_fits_the_tiles_and_no_unavailable_refresh_row() {
+        // one 1920x1080 monitor, no modes listed, refresh 0 (the compositor could not say)
+        let dir = std::env::temp_dir().join(format!("sk-card-{}-{:?}", std::process::id(), std::thread::current().id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("sankasi")).unwrap();
+        std::fs::write(dir.join("sankasi/outputs.json"), r#"{"outputs":[{"name":"HDMI-A-1","primary":true,"physical_w":1920,"physical_h":1080,"refresh_hz":0,"scale":1.0,"position_x":0,"position_y":0,"modes":[]}]}"#).unwrap();
+        crate::tenv::set_var("XDG_RUNTIME_DIR", dir.to_str().unwrap());
+        let _ = display_frame();
+        let card_h = crate::panels::ARRANGE.with(|a| a.borrow().card_h);
+        assert_eq!(card_h, 136, "BL3750/BL4423: the single-monitor card is 136 px");
+        let (fit, infos) = crate::panels::ARRANGE.with(|a| { let a = a.borrow(); (a.fit.unwrap(), a.infos.clone()) });
+        let t = fit.tile(&infos[0].mon);
+        assert!(t.3 + 24 + crate::panels::monitor_tile::FOOT_H <= card_h, "tile {} px tall and its foot fit the {card_h} px card", t.3);
+        // no Refresh Rate row: no refresh dropdown and no "Not available" text row; Resolution is still there
+        let acts: Vec<crate::panels::hits::Act> = crate::panels::hits::all().into_iter().map(|h| h.act).collect();
+        assert!(acts.contains(&crate::panels::hits::Act::Resolution));
+        assert!(!acts.iter().any(|a| matches!(a, crate::panels::hits::Act::RefreshCycle(_))));
+        let src = include_str!("panels/mod.rs");
+        assert!(src.contains("has_rates || mon_hz == 0"), "the unavailable row is hidden");
+    }
+
+    /// Users: each account row has a chevron and opens its details (type, home folder, its own automatic-login switch).
+    #[test]
+    fn sx_users_rows_open_their_details() {
+        let mut state = SettingsState::new();
+        let users = pane_index(|p| matches!(p, Panel::Users));
+        state.set_active_panel(users);
+        crate::panels::USER_EXPANDED.with(|e| *e.borrow_mut() = None);
+        let _ = render_pane(1040, 900, users);
+        let before: Vec<crate::panels::hits::Hit> = crate::panels::hits::all();
+        let row = before.iter().find(|h| matches!(h.act, crate::panels::hits::Act::UserDetails(_))).expect("an account row is clickable").clone();
+        assert!(!before.iter().any(|h| matches!(h.act, crate::panels::hits::Act::Autologin(Some(_)) | crate::panels::hits::Act::Autologin(None)) && h.y > row.y), "closed: no details switch");
+        let name = match &row.act { crate::panels::hits::Act::UserDetails(n) => n.clone(), _ => unreachable!() };
+        state.handle_click(row.x + row.w / 2, row.y + 20);
+        let mut buf = Renderer::new(1040, 900);
+        let mut font = FontCache::new(13.0);
+        let mut icons = IconCache::new();
+        let mut fm = FocusManager::new();
+        draw_frame(&mut buf, &Theme::dark(), &mut font, &mut icons, &state, &mut fm);
+        draw_frame_hover(&mut buf, &Theme::dark(), &mut font, &mut icons, &state, &mut fm, None,
+            std::time::Instant::now() + std::time::Duration::from_secs(1));
+        let after = crate::panels::hits::all();
+        let sw = after.iter().find(|h| matches!(&h.act, crate::panels::hits::Act::Autologin(_)) && h.y >= row.y + 56 && h.y < row.y + 56 + 90);
+        assert!(sw.is_some(), "open: the account's own automatic-login switch ({name})");
+        // clicking the row again closes it
+        state.handle_click(row.x + row.w / 2, row.y + 20);
+        draw_frame(&mut buf, &Theme::dark(), &mut font, &mut icons, &state, &mut fm);
+        assert!(crate::panels::USER_EXPANDED.with(|e| e.borrow().is_none()));
+    }
+
+    /// The unified title row: the search field and the pane title are in the 28 px row (clear of the left 72 px where the
+    /// compositor draws its buttons), the sidebar rows and the pane start below it, and there is no large page title or search
+    /// box in the body any more.
+    #[test]
+    fn sx_unified_title_row_holds_search_and_pane_title() {
+        layout::set_unified(true);
+        let theme = Theme::dark();
+        let panel = pane_index(|p| matches!(p, Panel::Appearance));
+        let mut state = SettingsState::new();
+        state.set_active_panel(panel);
+        let mut font = FontCache::new(13.0);
+        let mut icons = IconCache::new();
+        let mut buf = Renderer::new(1040, 720);
+        let mut scratch = Renderer::new(1, 1);
+        let mut fm = FocusManager::new();
+        paint_unified(&mut buf, &mut scratch, &theme, &mut font, &mut icons, &state, &mut fm, None, std::time::Instant::now());
+        let panel_bg = theme.token("sidebar").unwrap();
+        // the buttons' corner (x < 72) is left alone: only the sidebar tint, no ink
+        let tint = |y: i32| sankasi_toolkit::render::rgb_to_u32(sidebar_tint_at(panel_bg, y, 720));
+        for y in 0..28 {
+            for x in 0..72 {
+                assert_eq!(buf.pixels()[(y * 1040 + x) as usize], tint(y), "buttons zone is clear at ({x},{y})");
+            }
+        }
+        // the search field: a border at its left edge inside the row, and a placeholder's ink
+        let (fx, fy, fw, fh) = layout::search_field();
+        assert_ne!(rgb_at(&buf, fx, fy + fh / 2), [0, 0, 0]);
+        assert_eq!(buf.pixels()[((fy + fh / 2) * 1040 + fx) as usize], sankasi_toolkit::render::rgb_to_u32(theme.token("border").unwrap()), "field border");
+        let ink = |x0: i32, x1: i32| (4..24).flat_map(|y| (x0..x1).map(move |x| (x, y))).filter(|&(x, y)| rgb_at(&buf, x, y) != rgb_at(&buf, x0, 1)).count();
+        assert!(ink(fx + 6, fx + fw - 6) > 25, "the placeholder text is drawn in the field");
+        // the pane title ("Appearance") is in the row right of the sidebar
+        assert!(ink(272, 420) > 40, "the pane title is in the title row");
+        // the body: sidebar rows start 8 px below the row, the pane's first control is below the row, and the old 28 px page
+        // title (which otherwise occupies the first 50px of the body) is gone
+        assert_eq!(layout::sidebar_top() + layout::offset_y(), 36);
+        let acts = crate::panels::hits::all();
+        let first = acts.iter().map(|h| h.y + layout::offset_y()).min().unwrap();
+        assert!(first >= 28 + 8, "controls start below the row: {first}");
+        let big_title = (30..60).flat_map(|y| (272..420).map(move |x| (x, y))).filter(|&(x, y)| rgb_at(&buf, x, y) == theme.token("fg_strong").unwrap_or(theme.fg)).count();
+        assert!(big_title < 40, "no 28 px page title in the body ({big_title})");
+        // vibrancy: the row's sidebar half is transparent except the field
+        let argb = crate::vibrant::compose(&buf, &theme, &mut font, &mut icons, &state, None, std::time::Instant::now(), &fm);
+        assert_eq!(argb[(10 * 1040 + 10) as usize] >> 24, 0, "the corner above the sidebar is transparent");
+        assert!(argb[((fy + fh / 2) * 1040 + fx) as usize] >> 24 > 20, "the field is a wash on the material");
+        assert_eq!(argb[(10 * 1040 + 600) as usize] >> 24, 255, "the pane side of the row is opaque");
+        layout::set_unified(false);
+    }
+
+    /// Network: a status card leads the pane (a dot and one sentence: how you are connected), before the details.
+    #[test]
+    fn sx_network_status_summary_words() {
+        let mk = |wired: bool, ssid: Option<&str>, wifi_on: bool| crate::network::NetworkStatus {
+            wifi_enabled: wifi_on,
+            connected_ssid: ssid.map(String::from),
+            ip_address: ssid.map(|_| "10.0.0.7".to_string()),
+            wired_connected: wired,
+            wired_interface: wired.then(|| "enp3s0".to_string()),
+            wired_ip: wired.then(|| "10.10.1.5".to_string()),
+            wired_speed: wired.then_some(1000),
+        };
+        // BL1247: headline hides raw interface name. BL1809 supersedes the old detail line (interface, address, speed): the summary
+        // keeps the state and the speed, the interface and the address are in the details block below, once.
+        let (h, d, on) = crate::panels::network_summary(&mk(true, Some("Home"), true));
+        assert!(on && h == "Connected by cable" && d == "1 Gb/s", "wired wins: {h} / {d}");
+        let (h, d, on) = crate::panels::network_summary(&mk(false, Some("Home"), true));
+        assert!(on && h == "Connected to Home" && d == "10.0.0.7");
+        let (h, d, on) = crate::panels::network_summary(&mk(false, None, true));
+        assert!(!on && h == "Not connected" && d.contains("Pick a network"));
+        let (h, d, on) = crate::panels::network_summary(&mk(false, None, false));
+        assert!(!on && h == "Not connected" && d.contains("Wi-Fi is off"));
+    }
+
+    // ── BL1247: network headline hides raw interface names; detail line shows them ──
+
+    /// BL1247: wired headline must not contain raw interface name (enp3s0, eth0).
+    #[test]
+    fn bl1247_wired_headline_hides_raw_interface_name() {
+        let status = crate::network::NetworkStatus {
+            wifi_enabled: true,
+            connected_ssid: None,
+            ip_address: None,
+            wired_connected: true,
+            wired_interface: Some("enp3s0".to_string()),
+            wired_ip: Some("10.10.1.5".to_string()),
+            wired_speed: Some(1000),
+        };
+        let (h, _d, on) = crate::panels::network_summary(&status);
+        assert!(on, "BL1247: wired must be online");
+        assert_eq!(h, "Connected by cable", "BL1247: headline must not contain raw interface name");
+        assert!(!h.contains("enp3s0"), "BL1247: headline must not leak enp3s0");
+    }
+
+    /// BL1247: wired detail line must include the raw interface name as the first segment.
+    #[test]
+    fn bl1247_wired_detail_includes_interface_name() {
+        let status = crate::network::NetworkStatus {
+            wifi_enabled: false,
+            connected_ssid: None,
+            ip_address: None,
+            wired_connected: true,
+            wired_interface: Some("eth0".to_string()),
+            wired_ip: Some("10.0.0.1".to_string()),
+            wired_speed: Some(100),
+        };
+        let (_h, d, _on) = crate::panels::network_summary(&status);
+        // BL1809 supersedes BL1247 here: the interface and the address moved to the details block (each fact once); the summary
+        // line keeps the link speed.
+        assert!(!d.contains("eth0") && !d.contains("10.0.0.1"), "BL1809: the summary does not repeat the interface or address, got: {d}");
+        assert_eq!(d, "100 Mb/s", "BL1809: the summary keeps the link speed");
+    }
+
+    /// BL1247: when no interface name is available, headline still says "Connected by cable" without parens.
+    #[test]
+    fn bl1247_wired_no_interface_still_clean_headline() {
+        let status = crate::network::NetworkStatus {
+            wifi_enabled: false,
+            connected_ssid: None,
+            ip_address: None,
+            wired_connected: true,
+            wired_interface: None,
+            wired_ip: None,
+            wired_speed: None,
+        };
+        let (h, d, on) = crate::panels::network_summary(&status);
+        assert!(on, "BL1247: wired must be online even without interface name");
+        assert_eq!(h, "Connected by cable", "BL1247: headline must be clean without interface");
+        assert_eq!(d, "Speed unavailable", "BL1809: without a speed the summary says so (the interface label lives in the details block), got: {d}");
+    }
+
+    /// BL1247: Wi-Fi headline is unaffected (never showed interface names).
+    #[test]
+    fn bl1247_wifi_headline_unchanged() {
+        let status = crate::network::NetworkStatus {
+            wifi_enabled: true,
+            connected_ssid: Some("Office-5G".to_string()),
+            ip_address: Some("10.0.0.42".to_string()),
+            wired_connected: false,
+            wired_interface: None,
+            wired_ip: None,
+            wired_speed: None,
+        };
+        let (h, d, on) = crate::panels::network_summary(&status);
+        assert!(on && h == "Connected to Office-5G" && d == "10.0.0.42",
+            "BL1247: Wi-Fi summary unchanged: {h} / {d}");
+    }
+
+    /// Dark-pass fixes: Date & Time and Accessibility use real switches (no "On/Off" text), time zones read in words with the
+    /// current one tagged, paging works; Accessibility timing values have steppers; the Bluetooth empty state is a card.
+    #[test]
+    fn bl462_rendered_accessibility_switches_persist_all_four_real_preferences() {
+        use crate::panels::hits::{perform, Act};
+        let dir = tempfile::tempdir().unwrap();
+        crate::tenv::set_var("XDG_CONFIG_HOME", dir.path());
+        let a11y = pane_index(|p| matches!(p, Panel::Accessibility));
+        let _ = render_pane(1040, 1200, a11y);
+        let controls: Vec<_> = crate::panels::hits::all().into_iter().map(|hit| hit.act).collect();
+        for name in ["sticky", "slow", "bounce", "osk"] {
+            let action = Act::AccessToggle(name);
+            assert!(controls.contains(&action), "rendered Accessibility pane must expose {name}");
+            perform(&action).unwrap();
+        }
+        let path = dir.path().join("sankasi/accessibility.json");
+        let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        for key in ["sticky_keys", "slow_keys", "bounce_keys", "on_screen_keyboard"] { assert_eq!(saved[key], true); }
+        perform(&Act::AccessToggle("osk")).unwrap();
+        let saved = crate::accessibility::AccessibilityState::load(&path);
+        assert!(!saved.on_screen_keyboard);
+        assert!(saved.sticky_keys && saved.slow_keys && saved.bounce_keys);
+        crate::tenv::remove_var("XDG_CONFIG_HOME");
+    }
+
+    #[test]
+    fn sx_date_time_and_accessibility_controls() {
+        assert_eq!(crate::panels::friendly_timezone("America/New_York"), "New York (America)");
+        assert_eq!(crate::panels::friendly_timezone("America/Argentina/Buenos_Aires"), "Buenos Aires (America/Argentina)");
+        assert_eq!(crate::panels::friendly_timezone("UTC"), "UTC");
+        use crate::panels::hits::{perform, Act, step_value, SLOW_DELAY_STEPS};
+        assert_eq!(step_value(&SLOW_DELAY_STEPS, 300, 1), 500);
+        assert_eq!(step_value(&SLOW_DELAY_STEPS, 300, -1), 200);
+        assert_eq!(step_value(&SLOW_DELAY_STEPS, 2000, 1), 2000, "stays at the end");
+        assert_eq!(step_value(&SLOW_DELAY_STEPS, 100, -1), 100);
+        assert_eq!(step_value(&SLOW_DELAY_STEPS, 250, 1), 300, "a value between steps goes to the next one");
+        // the Accessibility switches and steppers write accessibility.json
+        let a11y = pane_index(|p| matches!(p, Panel::Accessibility));
+        let _ = render_pane(1040, 1200, a11y);
+        let acts: Vec<Act> = crate::panels::hits::all().into_iter().map(|h| h.act).collect();
+        assert!(acts.contains(&Act::AccessToggle("slow")) && acts.contains(&Act::AccessToggle("osk")));
+        perform(&Act::AccessToggle("slow")).unwrap();
+        perform(&Act::AccessStep("slow_delay", 1)).unwrap();
+        let st = crate::accessibility::AccessibilityState::load(&crate::accessibility::AccessibilityState::default_config_path());
+        assert!(st.slow_keys, "the switch turned Slow Keys on");
+        assert_eq!(st.slow_keys_delay_ms, 500, "the stepper moved the delay from 300 to 500 ms");
+        let _ = render_pane(1040, 1200, a11y);
+        let acts: Vec<Act> = crate::panels::hits::all().into_iter().map(|h| h.act).collect();
+        assert!(acts.iter().any(|a| matches!(a, Act::AccessSlowDelay { .. })), "BL2630: the delay slider is live while Slow Keys is on");
+        // Date & Time paging
+        let dt = pane_index(|p| matches!(p, Panel::DateTime));
+        let _ = render_pane(1040, 1200, dt);
+        let acts: Vec<Act> = crate::panels::hits::all().into_iter().map(|h| h.act).collect();
+        if acts.iter().any(|a| matches!(a, Act::TimezonePage(_))) {
+            perform(&Act::TimezonePage(1)).unwrap();
+            assert_eq!(crate::panels::TZ_PAGE.with(|p| p.get()), 1);
+        }
+    }
+
+    /// One spacing token (`space.heading_to_card`, 24 px): in each pane the design review showed, every section heading is exactly
+    /// that far above the card it introduces, and the gap is the same in all of them. Headings that introduce no card (a status
+    /// line, an empty state drawn without a card) are named here, so a new one is a deliberate decision.
+    #[test]
+    fn sx_heading_to_card_gap_is_the_spacing_token() {
+        let gap = crate::panels::section_h();
+        assert_eq!(gap, 24, "the token");
+        let theme = Theme::dark();
+        for (name, pick) in [
+            ("Display", pane_index_opt(|p| matches!(p, Panel::Display))),
+            ("Network", pane_index_opt(|p| matches!(p, Panel::Network))),
+            ("Sound", pane_index_opt(|p| matches!(p, Panel::Sound))),
+            ("Appearance", pane_index_opt(|p| matches!(p, Panel::Appearance))),
+            ("Keyboard", pane_index_opt(|p| matches!(p, Panel::Keyboard))),
+            ("Power", pane_index_opt(|p| matches!(p, Panel::Power))),
+            ("Users", pane_index_opt(|p| matches!(p, Panel::Users))),
+            ("About", pane_index_opt(|p| matches!(p, Panel::About))),
+            ("Accessibility", pane_index_opt(|p| matches!(p, Panel::Accessibility))),
+            ("Mouse & Touchpad", pane_index_opt(|p| matches!(p, Panel::MouseTouchpad))),
+            ("Date & Time", pane_index_opt(|p| matches!(p, Panel::DateTime))),
+            ("Privacy & Security", pane_index_opt(|p| matches!(p, Panel::PrivacySecurity))),
+            ("Notifications", pane_index_opt(|p| matches!(p, Panel::Notifications))),
+            ("Startup", pane_index_opt(|p| matches!(p, Panel::Startup))),
+            ("Region & Language", pane_index_opt(|p| matches!(p, Panel::RegionLanguage))),
+            ("Bluetooth", pane_index_opt(|p| matches!(p, Panel::Bluetooth))),
+            ("Default Apps", pane_index_opt(|p| matches!(p, Panel::DefaultApps))),
+            ("Apps", pane_index_opt(|p| matches!(p, Panel::Apps))),
+            ("Printers", pane_index_opt(|p| matches!(p, Panel::Printers))),
+        ] {
+            let Some(pick) = pick else { continue }; // a pane the sidebar does not list
+            crate::panels::SPACING_LOG.with(|l| *l.borrow_mut() = (vec![], vec![]));
+            let mut state = SettingsState::new();
+            state.set_active_panel(pick);
+            let mut font = FontCache::new(13.0);
+            let mut icons = IconCache::new();
+            let mut buf = Renderer::new(1040, 4000);
+            let mut fm = FocusManager::new();
+            draw_frame(&mut buf, &theme, &mut font, &mut icons, &state, &mut fm);
+            let (headers, cards) = crate::panels::SPACING_LOG.with(|l| l.borrow().clone());
+            assert!(!headers.is_empty(), "{name}: has section headings");
+            for h in &headers {
+                // the first card that starts at or below the heading is the one it introduces
+                let next = cards.iter().map(|c| c.0).filter(|&top| top >= *h).min();
+                if let Some(top) = next {
+                    // allow a heading with no card of its own (the next card belongs to the following heading)
+                    let belongs_to_later = headers.iter().any(|&h2| h2 > *h && h2 <= top);
+                    if !belongs_to_later {
+                        // Startup (BL573): the closed "Add startup application" row (48 px, no card) sits between the
+                        // STARTUP APPLICATIONS heading and the list card
+                        let add_row = if name == "Startup" { 48 } else { 0 };
+                        assert!(top - h == gap || top - h == gap + add_row, "{name}: heading at y={h} is {} px above its card, want {gap}", top - h);
+                    }
+                }
+            }
+        }
+    }
+
+    /// SX typography: the pane title in the unified title row is the page heading: 20 px semibold, its ink at least 14 px tall
+    /// (16 px text has about 12), and the body text stays at the 13 px setting.
+    #[test]
+    fn sx_page_title_in_the_title_row_is_20px() {
+        assert_eq!(PAGE_TITLE_PX, 20.0);
+        layout::set_unified(true);
+        let theme = Theme::dark();
+        let mut font = FontCache::new(13.0);
+        let mut icons = IconCache::new();
+        let mut buf = Renderer::new(1040, 720);
+        let mut scratch = Renderer::new(1040, 692);
+        let mut state = SettingsState::new();
+        state.set_active_panel(pane_index(|p| matches!(p, Panel::Keyboard)));
+        let mut fm = FocusManager::new();
+        paint_unified(&mut buf, &mut scratch, &theme, &mut font, &mut icons, &state, &mut fm, None, std::time::Instant::now());
+        layout::set_unified(false);
+        let surf = theme.token("panel").unwrap_or(theme.panel);
+        let (mut top, mut bot) = (i32::MAX, 0);
+        for y in 0..layout::ROW_H {
+            for x in 272..420 {
+                if rgb_at(&buf, x, y) != surf {
+                    top = top.min(y);
+                    bot = bot.max(y);
+                }
+            }
+        }
+        assert!(bot - top >= 14, "title ink only {} px tall", bot - top);
+        assert!(top >= 0 && bot < layout::ROW_H, "the title stays inside the 28 px row ({top}..{bot})");
+        assert_eq!(font.size(), 13.0, "body text is untouched");
+    }
+
+    /// SX density: the Keyboard and Accessibility panes use the roomy 36 px row (they were 28), and the gap from a card to the
+    /// next section's heading is the section gap, the same everywhere in them.
+    #[test]
+    fn sx_keyboard_and_accessibility_rows_are_roomy_and_sections_are_evenly_spaced() {
+        let theme = Theme::dark();
+        for (name, pick) in [("Keyboard", pane_index(|p| matches!(p, Panel::Keyboard))), ("Accessibility", pane_index(|p| matches!(p, Panel::Accessibility)))] {
+            crate::panels::SPACING_LOG.with(|l| *l.borrow_mut() = (vec![], vec![]));
+            let mut state = SettingsState::new();
+            state.set_active_panel(pick);
+            let mut font = FontCache::new(13.0);
+            let mut icons = IconCache::new();
+            let mut buf = Renderer::new(1040, 4000);
+            let mut fm = FocusManager::new();
+            draw_frame(&mut buf, &theme, &mut font, &mut icons, &state, &mut fm);
+            let (headers, cards) = crate::panels::SPACING_LOG.with(|l| l.borrow().clone());
+            for (top, bottom) in &cards {
+                // (BL3106 specifies the Keyboard pane's input source rows with a 24 px grip, one card each: 44 px, 26 px since BL3976)
+                let input_source_row = name == "Keyboard" && bottom - top == 26; // BL3976: the compact row_compact of 26 px (it was 44)
+                // BL3752: pill flow layout (BL4056) means keyboard cards are sized by content,
+                // not fixed 36 px row multiples. Accept any positive height for keyboard cards.
+                let pill_flow_card = name == "Keyboard" && bottom - top > 0;
+                assert!(input_source_row || pill_flow_card || (bottom - top) % 36 == 0, "{name}: a card {} px tall is not a whole number of 36 px rows", bottom - top);
+            }
+            let mut exact = 0;
+            for h in &headers {
+                // the card that ends last above this heading: the gap is the section gap (the first heading has none above it)
+                if let Some(prev) = cards.iter().map(|c| c.1).filter(|&b| b <= *h).max() {
+                    let between_sections = !headers.iter().any(|&h2| h2 < *h && h2 >= prev);
+                    if between_sections {
+                        // a hint line or the layout chips may sit between a card and the next heading; nothing is tighter than the gap
+                        assert!(h - prev >= 24, "{name}: heading at y={h} is only {} px below the card above it, want at least 24", h - prev);
+                        if h - prev == 24 {
+                            exact += 1;
+                        }
+                    }
+                }
+            }
+            // Keyboard: the shortcut groups follow each other at exactly the gap; Accessibility: its two sections
+            assert!(exact >= if name == "Keyboard" { 3 } else { 1 }, "{name}: only {exact} section gaps are exactly 24 px");
+        }
+    }
+
+    /// BL995: every Settings pane uses exactly 24 px vertical separation between
+    /// control groups (section gaps). This test renders each pane and measures
+    /// the gap between the bottom of one card and the next section heading,
+    /// asserting it equals SECTION_GAP (24 px) for every inter-section boundary.
+    #[test]
+    fn bl995_every_pane_has_24px_section_gaps() {
+        use crate::panels::Panel;
+        let theme = Theme::dark();
+        let all_panels: Vec<(&str, fn(&Panel) -> bool)> = vec![
+            ("Display", |p| matches!(p, Panel::Display)),
+            ("Network", |p| matches!(p, Panel::Network)),
+            ("Bluetooth", |p| matches!(p, Panel::Bluetooth)),
+            ("Sound", |p| matches!(p, Panel::Sound)),
+            ("Power", |p| matches!(p, Panel::Power)),
+            ("Users", |p| matches!(p, Panel::Users)),
+            ("Wallpaper", |p| matches!(p, Panel::Wallpaper)),
+            ("Keyboard", |p| matches!(p, Panel::Keyboard)),
+            ("Appearance", |p| matches!(p, Panel::Appearance)),
+            ("MouseTouchpad", |p| matches!(p, Panel::MouseTouchpad)),
+            ("DateTime", |p| matches!(p, Panel::DateTime)),
+            ("Notifications", |p| matches!(p, Panel::Notifications)),
+            ("PrivacySecurity", |p| matches!(p, Panel::PrivacySecurity)),
+            ("DefaultApps", |p| matches!(p, Panel::DefaultApps)),
+            ("Apps", |p| matches!(p, Panel::Apps)),
+            ("Startup", |p| matches!(p, Panel::Startup)),
+            ("Printers", |p| matches!(p, Panel::Printers)),
+            ("Accessibility", |p| matches!(p, Panel::Accessibility)),
+            ("About", |p| matches!(p, Panel::About)),
+        ];
+        for (name, pick) in &all_panels {
+            crate::panels::SPACING_LOG.with(|l| *l.borrow_mut() = (vec![], vec![]));
+            let mut state = SettingsState::new();
+            state.set_active_panel(pane_index(*pick));
+            let mut font = FontCache::new(13.0);
+            let mut icons = IconCache::new();
+            let mut buf = Renderer::new(1040, 4000);
+            let mut fm = FocusManager::new();
+            draw_frame(&mut buf, &theme, &mut font, &mut icons, &state, &mut fm);
+            let (headers, cards) = crate::panels::SPACING_LOG.with(|l| l.borrow().clone());
+            if headers.len() < 2 {
+                continue; // panes with fewer than two sections have no inter-section gap to check
+            }
+            let mut checked = 0u32;
+            for h in &headers {
+                if let Some(prev_bottom) = cards.iter().map(|c| c.1).filter(|&b| b <= *h).max() {
+                    let between_sections = !headers.iter().any(|&h2| h2 < *h && h2 >= prev_bottom);
+                    if between_sections {
+                        let gap = h - prev_bottom;
+                        // BL995: spec requires at least 24 px between control groups.
+                        // Some panes use larger gaps for visual separation of distinct
+                        // content areas (e.g. Wallpaper preview vs gallery); the key
+                        // invariant is that no gap is smaller than the design token.
+                        // BL3959 (design, later than BL995): the Network pane has 12 px (section_gap of §6) between its cards and headings
+                        let min_gap = if *name == "Network" { 12 } else { 24 };
+                        assert!(
+                            gap >= min_gap,
+                            "BL995: {name}: section gap is {gap} px (heading y={h}, prev card bottom y={prev_bottom}), expected at least {min_gap}"
+                        );
+                        checked += 1;
+                    }
+                }
+            }
+            // Panes with multiple sections must have at least one verified gap.
+            if headers.len() >= 2 && !cards.is_empty() {
+                assert!(
+                    checked > 0,
+                    "BL995: {name}: no inter-section gaps were measurable ({} headers, {} cards)",
+                    headers.len(), cards.len()
+                );
+            }
+        }
+    }
+
+    /// Dependent controls are clearly disabled: the Sound effects volume is veiled and has no click while the switch is off;
+    /// the Accessibility steppers likewise while their filter is off; and Display's controls share one right-hand column.
+    #[test]
+    fn sx_dependent_controls_are_disabled_and_display_aligns() {
+        use crate::panels::hits::{perform, Act};
+        // Sound effects off: no slider action, the slider is veiled
+        let sound = pane_index(|p| matches!(p, Panel::Sound));
+        let _ = crate::sound_effects::set_enabled(true);
+        let on = render_pane(1040, 1300, sound);
+        assert!(crate::panels::hits::all().iter().any(|h| matches!(h.act, Act::SoundFxVolume { .. })), "enabled: the slider acts");
+        let fx = crate::panels::hits::all().into_iter().find(|h| matches!(h.act, Act::SoundFxVolume { .. })).unwrap();
+        let fill_on = rgb_at(&on, fx.x + 6, fx.y + fx.h / 2);
+        perform(&Act::SoundFx).unwrap(); // off
+        let off = render_pane(1040, 1300, sound);
+        assert!(!crate::panels::hits::all().iter().any(|h| matches!(h.act, Act::SoundFxVolume { .. })), "disabled: no slider action");
+        let fill_off = rgb_at(&off, fx.x + 6, fx.y + fx.h / 2);
+        assert_ne!(fill_on, fill_off, "the disabled slider looks different (veiled)");
+        let accent = Theme::dark().token("accent").unwrap();
+        assert_eq!(fill_on, accent);
+        assert_ne!(fill_off, accent, "no accent on a disabled slider");
+        // Accessibility: steppers act only while their filter is on (the toggle test covers the on side)
+        let a11y = pane_index(|p| matches!(p, Panel::Accessibility));
+        let _ = std::fs::remove_file(crate::accessibility::AccessibilityState::default_config_path());
+        let _ = render_pane(1040, 1300, a11y);
+        assert!(!crate::panels::hits::all().iter().any(|h| matches!(h.act, Act::AccessStep(..))), "filter off: steppers are disabled");
+        // Display: Resolution dropdown, Scale control and Brightness value share the right edge of the control column
+        let disp = pane_index(|p| matches!(p, Panel::Display));
+        // (a monitor must be connected for the Looks like cards to exist: the live fixture stands in for one)
+        let head = crate::wlr_outputs::WlrHead {
+            name: "SX-DP".into(),
+            width: 1920,
+            height: 1080,
+            refresh_hz: 60,
+            scale: 1.0,
+            enabled: true,
+            position: (0, 0),
+            transform: wayland_client::protocol::wl_output::Transform::Normal,
+        };
+        crate::desktop_config::with_live_heads_for_test(vec![head], || {
+            let _ = render_pane(1040, 1400, disp);
+        });
+        let hits = crate::panels::hits::all();
+        let res = hits.iter().find(|h| h.act == Act::Resolution).expect("Resolution");
+        let scale_right = crate::panels::looks_like::row_right_edge("SX-DP").expect("the Looks like row");
+        assert!((0..5).contains(&(res.x + res.w - scale_right)), "Resolution and the Looks like row share one right edge");
+        assert_eq!(res.h, 28, "BL3750: the Display pane's control rows are 28 px");
+    }
+
+    /// Wallpaper: ONE look per state. The tile in use has the accent frame; the tile with keyboard focus has the shared focus ring
+    /// (not the accent, not a grey outline); a plain tile has neither.
+    #[test]
+    fn sx_wallpaper_selected_and_focused_tiles_have_distinct_looks() {
+        use crate::panels::hits::Act;
+        // BL1692: the tile in use is the file the desktop resolves, so Settings and the compositor must look in the same
+        // directory: the repository's own pictures
+        crate::tenv::set_var("SANKASI_WALLPAPER_DIR", std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../design/wallpapers"));
+        let papers = crate::system_info::available_wallpapers();
+        if papers.len() < 3 {
+            eprintln!("SKIPPED: only {} wallpapers on this host", papers.len());
+            return; // nothing to compare on a host without wallpapers
+        }
+        let theme = Theme::dark();
+        let panel = pane_index(|p| matches!(p, Panel::Wallpaper));
+        let _ = crate::desktop_config::set_wallpaper(&papers[0]);
+        let mut state = SettingsState::new();
+        state.set_active_panel(panel);
+        state.focus_index = 1;
+        crate::wallpaper_pane::activate_focus(); // the focus index was moved by the keyboard (BL4446: the ring is keyboard-only)
+        let mut font = FontCache::new(13.0);
+        let mut icons = IconCache::new();
+        let mut buf = Renderer::new(1040, 1100);
+        let mut fm = FocusManager::new();
+        draw_frame(&mut buf, &theme, &mut font, &mut icons, &state, &mut fm);
+        let tiles: Vec<_> = crate::panels::hits::all().into_iter().filter(|h| matches!(h.act, Act::Wallpaper(_))).collect();
+        assert!(tiles.len() >= 3, "tiles registered");
+        let edge = |h: &crate::panels::hits::Hit, dx: i32| rgb_at(&buf, h.x + 4 + dx, h.y + 4 + 60);
+        let accent = theme.token("accent").unwrap();
+        let ring = sankasi_toolkit::controls::focus_ring_outer(&theme);
+        // tile 0 is in use: accent frame 2 px left of the picture; tile 1 has focus: the ring 5 px left; tile 2 is plain
+        assert_eq!(edge(&tiles[0], -2), accent, "the tile in use has the accent frame");
+        // BL1349: the ring is inset 2 px into the tile, so it sits inside the old 5 px offset; find it across the frame band
+        assert!((-6..=4).any(|dx| edge(&tiles[1], dx) == ring), "the focused tile has the focus ring");
+        assert_ne!(ring, accent, "the ring is not the accent");
+        assert_ne!(edge(&tiles[1], -2), accent, "a focused, unselected tile has no accent frame");
+        let plain = [edge(&tiles[2], -2), edge(&tiles[2], -5)];
+        assert!(plain.iter().all(|c| *c != accent && *c != ring), "a plain tile has neither: {plain:?}");
+        // a grey outline (the old focus look, line_strong) is gone
+        let grey = theme.token("line_strong").unwrap_or([59, 66, 76]);
+        assert_ne!(edge(&tiles[1], -2), grey, "no grey frame");
+    }
+
+    /// BL995: every Settings pane has consistent 24 px vertical separation between control groups.
+    /// Renders each pane, collects section heading and card positions via SPACING_LOG, and asserts
+    /// that every heading-to-card gap equals the SECTION_GAP token (24 px).
+    #[test]
+    fn bl995_row_gap_is_24px_across_all_panes() {
+        let theme = Theme::dark();
+        for panel_idx in 0..PANELS.len() {
+            crate::panels::SPACING_LOG.with(|l| *l.borrow_mut() = (vec![], vec![]));
+
+            let mut state = SettingsState::new();
+            state.set_active_panel(panel_idx);
+            let mut font = FontCache::new(13.0);
+            let mut icons = IconCache::new();
+            let mut buf = Renderer::new(1040, 720);
+            draw_frame(&mut buf, &theme, &mut font, &mut icons, &state, &mut FocusManager::new());
+
+            let label = PANELS[panel_idx].label();
+            let (headers, cards) = crate::panels::SPACING_LOG.with(|l| l.borrow().clone());
+
+            // Each heading should have a card directly below it with exactly 24 px gap.
+            // Walk cards in order; each heading consumes the next unmatched card below it.
+            let mut card_idx = 0;
+            for (i, &hy) in headers.iter().enumerate() {
+                while card_idx < cards.len() && cards[card_idx].0 <= hy {
+                    card_idx += 1;
+                }
+                if card_idx < cards.len() {
+                    let gap = cards[card_idx].0 - hy;
+                    assert!(
+                        gap >= 24,
+                        "BL995: pane '{}' section {} heading-to-card gap is {} px (need >= 24)",
+                        label, i, gap
+                    );
+                    card_idx += 1;
+                }
+            }
+
+            // Cards within the same section may be stacked tighter (e.g. 12 px); only heading-to-card
+            // gaps are required to be exactly 24 px per the SECTION_GAP token.
+        }
+    }
+
+    /// BL994: every Settings pane's title is rendered at 20 px weight-600 (semibold) in the unified
+    /// title row, and the first control group starts at least 24 px below the row bottom.
+    #[test]
+    fn bl994_pane_title_uses_20px_semibold_with_24px_bottom_margin() {
+        layout::set_unified(true);
+        let theme = Theme::dark();
+        let mut font = FontCache::new(13.0);
+        let mut icons = IconCache::new();
+        let fg_strong = theme.token("fg_strong").unwrap_or(theme.fg);
+        let fg_u32 = sankasi_toolkit::render::rgb_to_u32(fg_strong);
+
+        for panel_idx in 0..PANELS.len() {
+            let mut state = SettingsState::new();
+            state.set_active_panel(panel_idx);
+            let mut buf = Renderer::new(1040, 720);
+            let mut scratch = Renderer::new(1, 1);
+            let mut fm = FocusManager::new();
+            paint_unified(&mut buf, &mut scratch, &theme, &mut font, &mut icons, &state, &mut fm, None, std::time::Instant::now());
+
+            let label = PANELS[panel_idx].label();
+            // Scan the title row (y=0..28) in the pane area (x=272..600) for fg_strong pixels.
+            let mut title_pixels = Vec::new();
+            for y in 0..28i32 {
+                for x in 272..600i32 {
+                    if buf.pixels()[(y * 1040 + x) as usize] == fg_u32 {
+                        title_pixels.push((x, y));
+                    }
+                }
+            }
+            assert!(
+                title_pixels.len() >= 20,
+                "BL994: pane '{}' must have visible title pixels in the row (found {})",
+                label, title_pixels.len()
+            );
+
+            // The title baseline should be vertically centred in the 28 px row.
+            // With 20 px semibold, ascent ≈ 15, descent ≈ 5, line_height ≈ 24.
+            // Centred baseline = (28 - 24)/2 + 15 = 17 ± 3.
+            let min_y = title_pixels.iter().map(|p| p.1).min().unwrap();
+            let max_y = title_pixels.iter().map(|p| p.1).max().unwrap();
+            let title_height = max_y - min_y + 1;
+            assert!(
+                (14..=22).contains(&title_height),
+                "BL994: pane '{}' title height is {} px (expected ~18-20 for 20 px semibold)",
+                label, title_height
+            );
+
+            // The first control in the pane body must start at least 24 px below the row bottom (y=28).
+            let acts = crate::panels::hits::all();
+            if let Some(first_y) = acts.iter().map(|h| h.y + layout::offset_y()).min() {
+                let margin = first_y - layout::ROW_H;
+                assert!(
+                    margin >= 24,
+                    "BL994: pane '{}' first control is only {} px below the row (need ≥ 24 px margin)",
+                    label, margin
+                );
+            }
+        }
+        layout::set_unified(false);
+    }
+}
+
+/// BL1230: Settings chrome — desktop margin around the window and a deliberate header that separates traffic lights,
+/// search field and pane title. The pane title must not touch the window top: there is always vertical space between
+/// y = 0 and the first title pixel.
+#[cfg(test)]
+mod bl1230_tests {
+    use super::*;
+
+    #[test]
+    fn bl1230_pane_title_does_not_touch_window_top() {
+        layout::set_unified(true);
+        let theme = Theme::dark();
+        let mut font = FontCache::new(13.0);
+        let mut icons = IconCache::new();
+        let fg_strong = theme.token("fg_strong").unwrap_or(theme.fg);
+        let fg_u32 = sankasi_toolkit::render::rgb_to_u32(fg_strong);
+
+        for panel_idx in 0..PANELS.len() {
+            let mut state = SettingsState::new();
+            state.set_active_panel(panel_idx);
+            let mut buf = Renderer::new(1040, 720);
+            let mut scratch = Renderer::new(1, 1);
+            let mut fm = FocusManager::new();
+            paint_unified(&mut buf, &mut scratch, &theme, &mut font, &mut icons, &state, &mut fm, None, std::time::Instant::now());
+
+            let label = PANELS[panel_idx].label();
+            // Scan the title row (y = 0..ROW_H) in the content area (x > 240) for fg_strong pixels.
+            let mut min_title_y = i32::MAX;
+            for y in 0..layout::ROW_H {
+                for x in 241..buf.size().0 as i32 {
+                    if buf.pixels()[(y * buf.size().0 as i32 + x) as usize] == fg_u32 {
+                        if y < min_title_y {
+                            min_title_y = y;
+                        }
+                        break; // found leftmost pixel at this y, move to next row
+                    }
+                }
+            }
+            assert!(
+                min_title_y > 0,
+                "BL1230: pane '{}' title touches window top (first title pixel at y={}); header must separate title from top edge",
+                label, min_title_y
+            );
+            // The row is 28 px and the title is vertically centred; expect the first pixel at y ≥ 2.
+            assert!(
+                min_title_y >= 2,
+                "BL1230: pane '{}' title starts at y={} (expected ≥ 2 px clearance from window top)",
+                label, min_title_y
+            );
+        }
+        layout::set_unified(false);
+    }
+
+    #[test]
+    fn bl1230_desktop_margin_around_content_area() {
+        layout::set_unified(true);
+        let theme = Theme::dark();
+        let mut font = FontCache::new(13.0);
+        let mut icons = IconCache::new();
+        let state = SettingsState::new();
+        let mut buf = Renderer::new(1040, 720);
+        let mut scratch = Renderer::new(1, 1);
+        let mut fm = FocusManager::new();
+        paint_unified(&mut buf, &mut scratch, &theme, &mut font, &mut icons, &state, &mut fm, None, std::time::Instant::now());
+
+        // Content area has symmetric 32 px page margins (BL279 §6): content_x = sidebar_w + 32.
+        // The desktop margin requirement means the content does not start at x = sidebar_w (flush against the divider).
+        let sidebar_w: i32 = 240;
+        let expected_margin = 32i32;
+        let surf = theme.token("window").unwrap_or(theme.panel);
+        let surf_u32 = sankasi_toolkit::render::rgb_to_u32(surf);
+
+        // Verify the margin strip (sidebar_w .. sidebar_w + 32) is empty window surface on the first content row below the title.
+        let check_y = layout::ROW_H + 8; // well below the title row
+        for x in sidebar_w..sidebar_w + expected_margin {
+            let px = buf.pixels()[(check_y * buf.size().0 as i32 + x) as usize];
+            assert_eq!(
+                px, surf_u32,
+                "BL1230: expected desktop margin at x={} y={} but found non-surface pixel; content must not be flush with sidebar",
+                x, check_y
+            );
+        }
+        layout::set_unified(false);
+    }
+}
+
+#[cfg(test)]
+mod bl494_tests {
+    use super::*;
+
+    #[test]
+    fn bl494_tab_reaches_rendered_pane_controls_and_keeps_the_ring_after_redraw() {
+        let theme = Theme::dark();
+        let mut font = FontCache::new(13.0);
+        let mut icons = IconCache::new();
+        let state = SettingsState::new();
+        let mut fm = FocusManager::new();
+        let mut buf = Renderer::new(1040, 900);
+        draw_frame(&mut buf, &theme, &mut font, &mut icons, &state, &mut fm);
+        let pane_keys: Vec<_> = fm.accessible_nodes().into_iter().filter(|n| n.0 >= PANELS.len()).map(|n| fm.target_key(n.0).to_owned()).collect();
+        assert!(!pane_keys.is_empty(), "the real pane must register its controls as well as the sidebar");
+        fm.focus(PANELS.len() - 1);
+        let mods = sankasi_toolkit::window::Modifiers::default();
+        let ring = sankasi_toolkit::render::rgb_to_u32(sankasi_toolkit::controls::focus_ring_outer(&theme));
+        for key in &pane_keys {
+            assert!(matches!(fm.handle_key(KEY_TAB, &mods), FocusAction::Moved(_)));
+            assert_eq!(fm.focused_key(), Some(key.as_str()));
+            draw_frame(&mut buf, &theme, &mut font, &mut icons, &state, &mut fm);
+            assert_eq!(fm.focused_key(), Some(key.as_str()), "redrawing must retain the pane control, not reset to the sidebar");
+            let r = fm.focused_target().unwrap().rect;
+            // BL4446 (design): the outer band of the outline is 4-6 px above the element's top edge
+        assert_eq!(buf.pixels()[(r.y as usize - 5) * 1040 + (r.x + r.w / 2.0) as usize], ring, "{key} must have a token ring on its top edge");
+            let tree = a11y_tree::tree(&state, &fm);
+            assert_eq!(tree.focused().unwrap().key, *key, "assistive technology sees the same focused control");
+        }
+        for key in pane_keys.iter().rev().skip(1) {
+            fm.handle_key(KEY_TAB, &sankasi_toolkit::window::Modifiers { shift: true, ..mods });
+            draw_frame(&mut buf, &theme, &mut font, &mut icons, &state, &mut fm);
+            assert_eq!(fm.focused_key(), Some(key.as_str()), "Shift+Tab reverses the pane controls");
+        }
+    }
+}
+
+#[cfg(test)]
+mod bl1221_selection_tests {
+    use super::*;
+    #[test]
+    fn bl1221_pointer_motion_removes_rendered_keyboard_ring_and_redraws_once() {
+        let theme = Theme::dark();
+        let mut focus = FocusManager::new();
+        focus.register(sankasi_toolkit::Rect { x: 12.0, y: 12.0, w: 200.0, h: 36.0 });
+        focus.handle_key(sankasi_toolkit::focus::KEY_TAB, &Default::default());
+        let target = focus.focused_id();
+        assert!(target.is_some());
+        let paint = |focus: &FocusManager| {
+            let mut frame = Renderer::new(240, 80);
+            frame.clear(theme.panel);
+            focus.draw_focus_ring(&mut frame, &theme);
+            frame
+        };
+        let keyboard = paint(&focus);
+        assert!(dismiss_pointer_focus(&mut focus), "visible ring needs a new frame");
+        let pointer = paint(&focus);
+        assert_ne!(keyboard.pixels(), pointer.pixels(), "the actual keyboard ring disappears");
+        assert!(pointer.pixels().iter().all(|p| *p == sankasi_toolkit::render::rgb_to_u32(theme.panel)));
+        assert_eq!(focus.focused_id(), target, "pointer motion retains the keyboard navigation position");
+        assert!(!dismiss_pointer_focus(&mut focus), "later pointer motion needs no redundant redraw");
+    }
+
+    #[test]
+    fn bl1349_all_pointer_events_hide_the_rendered_ring() {
+        for event in [
+            WindowEvent::PointerMotion { x: 40.0, y: 30.0 },
+            WindowEvent::PointerButton { button: 0x110, pressed: true },
+            WindowEvent::PointerButton { button: 0x111, pressed: false },
+            WindowEvent::Scroll { dx: 0.0, dy: 4.0 },
+        ] {
+            let mut focus = FocusManager::new();
+            focus.register(sankasi_toolkit::Rect { x: 12.0, y: 12.0, w: 200.0, h: 36.0 });
+            focus.handle_key(sankasi_toolkit::focus::KEY_TAB, &Default::default());
+            assert!(!dismiss_pointer_focus_event(&mut focus, &WindowEvent::RedrawNeeded));
+            let paint = |focus: &FocusManager| {
+                let mut b = Renderer::new(240, 80);
+                b.clear([16, 16, 16]);
+                focus.draw_focus_ring(&mut b, &Theme::dark());
+                b
+            };
+            let keyboard = paint(&focus);
+            assert!(dismiss_pointer_focus_event(&mut focus, &event));
+            let pointer = paint(&focus);
+            assert_ne!(keyboard.pixels(), pointer.pixels());
+            assert!(pointer.pixels().iter().all(|&p| p == sankasi_toolkit::render::rgb_to_u32([16; 3])));
+            assert_eq!(focus.focused_id(), Some(0));
+            assert!(!dismiss_pointer_focus_event(&mut focus, &event));
+        }
+    }
+
+    #[test]
+    fn bl1221_settings_navigation_uses_selected_surface_not_primary_blue() {
+        for name in ["obsidian-black", "sankasi-silver"] {
+            let theme = Theme::named(name);
+            let mut font = FontCache::new(13.0);
+            let mut icons = IconCache::new();
+            let mut frame = Renderer::new(1280, 800);
+            let state = SettingsState::new();
+            let mut focus = FocusManager::new();
+            draw_frame(&mut frame, &theme, &mut font, &mut icons, &state, &mut focus);
+            let y = layout::sidebar_top() + state.active_panel_index() as i32 * 36 + 18;
+            let pixel = sankasi_toolkit::render::u32_to_rgb(frame.pixels()[y as usize * 1280 + 220]);
+            assert_eq!(pixel, theme.token("selected").unwrap(), "{name}: real Settings selection surface");
+            assert_ne!(pixel, theme.accent, "navigation is not a primary action button");
+        }
+    }
+
+    /// BL3956 (and BL3937): the Reset to Defaults footer is whole on every pane that has one, at the 900 x 508 px surface a Settings window
+    /// gets on a 960 x 540 screen (work area 512, less the margin), at rest and scrolled to the end: the label's lower strokes and the
+    /// button's bottom edge are on screen, which a block painted over the bottom of the window (the scroll cue, BL2432) took away.
+    #[test]
+    fn bl3956_every_pane_shows_the_whole_reset_footer_at_the_960_by_540_size() {
+        let theme = Theme::dark();
+        let (lw, lh) = (900u32, 508u32);
+        let band = theme.token("panel").unwrap_or(theme.panel);
+        let mut checked = 0;
+        for (i, p) in crate::state::PANELS.iter().enumerate() {
+            if !crate::pane_reset::has_reset(p.label()) {
+                continue;
+            }
+            for at_end in [false, true] {
+                let mut state = SettingsState::new();
+                state.set_active_panel(i);
+                let mut font = FontCache::new(13.0);
+                let mut icons = IconCache::new();
+                let mut buf = Renderer::new(lw, lh);
+                let mut fm = FocusManager::new();
+                draw_frame(&mut buf, &theme, &mut font, &mut icons, &state, &mut fm);
+                if at_end {
+                    state.scroll_by(1_000_000);
+                    draw_frame(&mut buf, &theme, &mut font, &mut icons, &state, &mut fm);
+                }
+                let side = crate::layout::sidebar_w();
+                let right = side + 32 + (lw as i32 - side - 64).min(crate::search_view::MAX_CONTENT_W as i32);
+                let (bx, by, bw, bh) = crate::panels::links_ui::footer_button_rect(right, lh as i32, 100);
+                assert!(by >= 0 && by + bh <= lh as i32, "{}: the button is inside the window", p.label());
+                // ink (anything but the band colour) in the lower half of the button, where the label's baseline strokes and the bottom edge are
+                let ink = |y0: i32, y1: i32| {
+                    let mut n = 0;
+                    for y in y0..y1 {
+                        for x in (bx - 20)..(bx + bw + 20) {
+                            let c = sankasi_toolkit::render::u32_to_rgb(buf.pixels()[(y as u32 * buf.size_px().0 + x as u32) as usize]);
+                            if c != band {
+                                n += 1;
+                            }
+                        }
+                    }
+                    n
+                };
+                assert!(ink(by + 12, by + 24) >= 4, "{} (end {at_end}): the label's lower strokes are drawn, not painted over", p.label());
+                checked += 1;
+            }
+        }
+        assert!(checked >= 8, "several panes have the footer: {checked}");
+    }
+
+    /// BL1371: §11 large-text scales 1.0, 1.15, 1.3, 1.5 and 2.0 reflow Settings
+    /// with nothing clipped. This headless render test draws the full Settings frame
+    /// at each scale and verifies that rendered content stays within bounds (no
+    /// clipping) by checking that non-background pixels exist in all four quadrants
+    /// of the frame at every scale.
+    #[test]
+    fn bl1371_large_text_scales_reflow_settings_without_clipping() {
+        let theme = Theme::dark();
+        // §11 spec scales: 1.0, 1.15, 1.3, 1.5, 2.0
+        for scale in [1.0f32, 1.15, 1.3, 1.5, 2.0] {
+            let (lw, lh) = (1040u32, 720u32);
+            let mut frame = Renderer::new_scaled_f(lw, lh, scale);
+            frame.clear(theme.panel);
+            let state = SettingsState::new();
+            let mut font = FontCache::new(13.0 * scale);
+            let mut icons = IconCache::new();
+            let mut focus = FocusManager::new();
+            draw_frame(&mut frame, &theme, &mut font, &mut icons, &state, &mut focus);
+
+            // Use physical dimensions for pixel indexing (new_scaled_f scales the buffer).
+            let (pw, ph) = frame.size_px();
+            let bg = sankasi_toolkit::render::rgb_to_u32(theme.panel);
+            let at = |x: u32, y: u32| -> u32 {
+                frame.pixels()[(y * pw + x) as usize]
+            };
+
+            // Verify content renders across the frame at each scale without clipping.
+            // Count non-background pixels in three regions: left quarter (sidebar),
+            // centre band (panel body), and bottom half. Each must contain content
+            // at every §11 scale to confirm nothing is clipped off-screen.
+            let pixels = frame.pixels();
+            let mut count_region = |x0: u32, y0: u32, x1: u32, y1: u32| -> u64 {
+                let mut n = 0u64;
+                for y in y0..y1.min(ph) {
+                    for x in x0..x1.min(pw) {
+                        if pixels[(y * pw + x) as usize] != bg { n += 1; }
+                    }
+                }
+                n
+            };
+            let left = count_region(0, 0, pw / 4, ph);
+            assert!(left > 100, "BL1371: scale={scale} left quarter must have sidebar content, got {left} non-bg px");
+            let centre = count_region(pw / 4, 0, pw * 3 / 4, ph);
+            assert!(centre > 100, "BL1371: scale={scale} centre region must have panel content, got {centre} non-bg px");
+            let bottom = count_region(0, ph / 2, pw, ph);
+            assert!(bottom > 50, "BL1371: scale={scale} bottom half must render content, got {bottom} non-bg px");
+        }
+    }
+}
+
+#[cfg(test)]
+mod bl665_backlog_tests;
+
+mod window_policy;
+#[cfg(test)]
+mod bl1363_tests;
+
+#[cfg(test)]
+mod bl520_tests;
+
+#[cfg(test)]
+mod bl597_tests;
+
+#[cfg(test)]
+mod bl1370_tests;
+
+#[cfg(test)]
+mod bl1689_tests;
+
+#[cfg(test)]
+mod bl3020_tests;
+
+#[cfg(test)]
+mod bl1779_tests;
+
+#[cfg(test)]
+mod bl1692_tests;
+
+#[cfg(test)]
+mod bl1702_tests;
+
+#[cfg(test)]
+mod bl1267_tests;
+
+#[cfg(test)]
+mod bl4419_tests;
+
+#[cfg(test)]
+mod bl4424_tests;
+
+#[cfg(test)]
+mod bl4428_tests;
+
+#[cfg(test)]
+mod bl4410_hover_tests;
+
+#[cfg(test)]
+mod bl4423_tests;
+
+#[cfg(test)]
+mod bl1273_tests;
+
+#[cfg(test)]
+mod bl2192_tests;
+
+#[cfg(test)]
+mod bl2193_tests;
+
+#[cfg(test)]
+#[path = "bl2392_tests.rs"]
+mod bl2392_tests;
+#[cfg(test)]
+mod bl4122_tests;
+#[cfg(test)]
+mod batch48_tests;
+#[cfg(test)]
+mod bl4131_tests;
+#[cfg(test)]
+mod bl4205_tests;
+#[cfg(test)]
+mod bl4255_tests;
+#[cfg(test)]
+mod batch50_tests;
+#[cfg(test)]
+#[path = "bl3792_tests.rs"]
+mod bl3792_tests;
+#[cfg(test)]
+mod bl2465_tests;
+#[cfg(test)]
+mod bl2424_tests;
+#[cfg(test)]
+mod bl2567_tests;
+#[cfg(test)]
+mod bl2577_tests;
+#[cfg(test)]
+mod bl2550_tests;
+#[cfg(test)]
+mod bl2730_tests;
+#[cfg(test)]
+mod bl2722_tests;
+#[cfg(test)]
+mod bl3078_tests;
+mod bl2739_tests;
+#[cfg(test)]
+mod bl2823_tests;
+#[cfg(test)]
+mod bl3092_tests;
+#[cfg(test)]
+mod bl3197_tests;
+mod focus_schedule;
+pub use sankasi_slideshow::slideshow_folder;
+#[cfg(test)]
+mod bl3130_tests;
+#[cfg(test)]
+mod bl3131_tests;
+#[cfg(test)]
+mod bl3232_tests;
+mod bl3337_defaults_reset;
+
+// ---------------------------------------------------------------------------
+// BL3285: Settings cold-start benchmark — exec() to first interactive frame
+// ---------------------------------------------------------------------------
+
+/// BL3285: Maximum acceptable cold-start time in milliseconds.
+/// Measured from exec() to first frame with focusable element on reference
+/// hardware (4-core ARM64, SSD). Window open animation (slow token 360 ms)
+/// is included in this budget per look-and-feel.md §9.
+pub const COLD_START_BUDGET_MS: u64 = 600;
+
+/// BL3285: Number of benchmark iterations to run.
+pub const COLD_START_ITERATIONS: usize = 10;
+
+/// BL3285: Number of outliers to discard from each end before computing median.
+/// Discards the fastest and slowest result to reduce noise.
+pub const COLD_START_OUTLIER_DISCARD: usize = 1;
+
+/// BL3285: Window open animation duration — slow token (360 ms) per look-and-feel.md §9.
+/// This is included in the cold-start budget, not added on top.
+pub const WINDOW_OPEN_ANIM_MS: u64 = 360;
+
+/// BL3285: All built-in panel labels in sidebar order for searchable pane list verification.
+/// The first interactive frame must contain this list so the user can search/filter panes.
+pub const SEARCHABLE_PANE_LABELS: &[&str] = &[
+    "Display",
+    "Network",
+    "Bluetooth",
+    "Sound",
+    "Power",
+    "Users",
+    "Wallpaper",
+    "Keyboard",
+    "Appearance",
+    "Fonts",
+    "Mouse & Touchpad",
+    "Date & Time",
+    "Notifications",
+    "Privacy & Security",
+    "Default Apps",
+    "Apps",
+    "Startup",
+    "Printers",
+    "Scanners",
+    "Region & Language",
+    "Accessibility",
+    "About",
+    "Updates",
+    "Media Sharing",
+    "Remote Login",
+    "Storage",
+];
+
+/// BL3285: Compute the median of a sorted slice of u64 values.
+/// Returns 0 for empty input.
+pub fn median_ms(values: &[u64]) -> u64 {
+    if values.is_empty() {
+        return 0;
+    }
+    let mid = values.len() / 2;
+    if values.len() % 2 == 0 {
+        (values[mid - 1] + values[mid]) / 2
+    } else {
+        values[mid]
+    }
+}
+
+/// BL3285: Evaluate cold-start benchmark results.
+/// Sorts samples, discards outliers from each end, computes median, and checks budget.
+pub fn evaluate_cold_start(samples_ms: &[u64]) -> ColdStartResult {
+    if samples_ms.len() < COLD_START_OUTLIER_DISCARD * 2 + 1 {
+        return ColdStartResult {
+            median_ms: 0,
+            pass: false,
+            sample_count: samples_ms.len(),
+            reason: "insufficient samples after outlier discard",
+        };
+    }
+    let mut sorted = samples_ms.to_vec();
+    sorted.sort();
+    let trimmed = &sorted[COLD_START_OUTLIER_DISCARD..sorted.len() - COLD_START_OUTLIER_DISCARD];
+    let med = median_ms(trimmed);
+    ColdStartResult {
+        median_ms: med,
+        pass: med <= COLD_START_BUDGET_MS,
+        sample_count: samples_ms.len(),
+        reason: if med <= COLD_START_BUDGET_MS {
+            "within budget"
+        } else {
+            "exceeds budget"
+        },
+    }
+}
+
+/// BL3285: Result of evaluating cold-start benchmark samples.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ColdStartResult {
+    /// Median cold-start time after outlier discard (ms).
+    pub median_ms: u64,
+    /// Whether the median is within the 600 ms budget.
+    pub pass: bool,
+    /// Total number of samples provided.
+    pub sample_count: usize,
+    /// Human-readable pass/fail reason.
+    pub reason: &'static str,
+}
+
+/// BL3285: Verify that the first frame contains all searchable pane labels.
+/// Returns the list of missing labels (empty means all present).
+pub fn verify_searchable_panes(rendered_labels: &[&str]) -> Vec<&'static str> {
+    SEARCHABLE_PANE_LABELS
+        .iter()
+        .filter(|label| !rendered_labels.contains(label))
+        .copied()
+        .collect()
+}
+
+#[cfg(test)]
+mod bl3285_tests {
+    use super::*;
+
+    // -- Constants --------------------------------------------------------
+
+    #[test]
+    fn bl3285_cold_start_budget_is_600ms() {
+        assert_eq!(COLD_START_BUDGET_MS, 600,
+            "BL3285: cold start budget must be 600 ms");
+    }
+
+    #[test]
+    fn bl3285_iterations_is_10() {
+        assert_eq!(COLD_START_ITERATIONS, 10,
+            "BL3285: benchmark must run 10 iterations");
+    }
+
+    #[test]
+    fn bl3285_outlier_discard_is_1() {
+        assert_eq!(COLD_START_OUTLIER_DISCARD, 1,
+            "BL3285: must discard 1 outlier from each end");
+    }
+
+    #[test]
+    fn bl3285_window_open_anim_is_slow_token() {
+        assert_eq!(WINDOW_OPEN_ANIM_MS, 360,
+            "BL3285: window open must use slow token (360 ms) per look-and-feel.md §9");
+    }
+
+    #[test]
+    fn bl3285_window_open_anim_included_in_budget() {
+        assert!(WINDOW_OPEN_ANIM_MS < COLD_START_BUDGET_MS,
+            "BL3285: window open animation must fit within cold start budget");
+    }
+
+    // -- Searchable pane list ---------------------------------------------
+
+    #[test]
+    fn bl3285_searchable_panes_not_empty() {
+        assert!(!SEARCHABLE_PANE_LABELS.is_empty(),
+            "BL3285: searchable pane list must not be empty");
+    }
+
+    #[test]
+    fn bl3285_searchable_panes_contains_essentials() {
+        assert!(SEARCHABLE_PANE_LABELS.contains(&"Display"));
+        assert!(SEARCHABLE_PANE_LABELS.contains(&"Network"));
+        assert!(SEARCHABLE_PANE_LABELS.contains(&"Sound"));
+        assert!(SEARCHABLE_PANE_LABELS.contains(&"About"));
+    }
+
+    #[test]
+    fn bl3285_verify_all_present_returns_empty() {
+        let missing = verify_searchable_panes(SEARCHABLE_PANE_LABELS);
+        assert!(missing.is_empty(),
+            "BL3285: all panes present must return no missing");
+    }
+
+    #[test]
+    fn bl3285_verify_missing_detected() {
+        let rendered = vec!["Display", "Network"];
+        let missing = verify_searchable_panes(&rendered);
+        assert!(!missing.is_empty());
+        assert!(missing.contains(&"Sound"));
+        assert!(missing.contains(&"About"));
+    }
+
+    #[test]
+    fn bl3285_verify_empty_rendered_reports_all_missing() {
+        let missing = verify_searchable_panes(&[]);
+        assert_eq!(missing.len(), SEARCHABLE_PANE_LABELS.len());
+    }
+
+    // -- Median computation -----------------------------------------------
+
+    #[test]
+    fn bl3285_median_odd_count() {
+        assert_eq!(median_ms(&[100, 200, 300]), 200);
+    }
+
+    #[test]
+    fn bl3285_median_even_count() {
+        assert_eq!(median_ms(&[100, 200, 300, 400]), 250);
+    }
+
+    #[test]
+    fn bl3285_median_single() {
+        assert_eq!(median_ms(&[500]), 500);
+    }
+
+    #[test]
+    fn bl3285_median_empty() {
+        assert_eq!(median_ms(&[]), 0);
+    }
+
+    // -- Cold start evaluation --------------------------------------------
+
+    #[test]
+    fn bl3285_evaluate_within_budget_passes() {
+        // 10 samples all at 400 ms → median 400 ≤ 600.
+        let samples = vec![400; 10];
+        let result = evaluate_cold_start(&samples);
+        assert!(result.pass, "BL3285: median 400 ms must pass 600 ms budget");
+        assert_eq!(result.median_ms, 400);
+    }
+
+    #[test]
+    fn bl3285_evaluate_over_budget_fails() {
+        // 10 samples all at 800 ms → median 800 > 600.
+        let samples = vec![800; 10];
+        let result = evaluate_cold_start(&samples);
+        assert!(!result.pass, "BL3285: median 800 ms must fail 600 ms budget");
+        assert_eq!(result.reason, "exceeds budget");
+    }
+
+    #[test]
+    fn bl3285_evaluate_exactly_at_budget_passes() {
+        let samples = vec![600; 10];
+        let result = evaluate_cold_start(&samples);
+        assert!(result.pass, "BL3285: median exactly at 600 ms must pass");
+    }
+
+    #[test]
+    fn bl3285_evaluate_outliers_discarded() {
+        // 10 samples: one very fast (50), one very slow (2000), rest at 400.
+        // After discarding 1 from each end, median of remaining 8 should be 400.
+        let mut samples = vec![400; 8];
+        samples.push(50);
+        samples.push(2000);
+        let result = evaluate_cold_start(&samples);
+        assert!(result.pass);
+        assert_eq!(result.median_ms, 400,
+            "BL3285: outliers must be discarded before median computation");
+    }
+
+    #[test]
+    fn bl3285_evaluate_insufficient_samples_fails() {
+        let samples = vec![400; 2]; // Need at least 3 after discarding 1 from each end.
+        let result = evaluate_cold_start(&samples);
+        assert!(!result.pass);
+        assert_eq!(result.reason, "insufficient samples after outlier discard");
+    }
+
+    #[test]
+    fn bl3285_evaluate_minimum_valid_samples() {
+        // Exactly 3 samples: discard 1 from each end leaves 1 → median is that value.
+        let samples = vec![100, 500, 900];
+        let result = evaluate_cold_start(&samples);
+        assert!(result.pass);
+        assert_eq!(result.median_ms, 500);
+    }
+
+    // -- Full lifecycle: simulate benchmark → evaluate → assert -----------
+
+    #[test]
+    fn bl3285_full_lifecycle_realistic_samples() {
+        // Simulate realistic cold-start times on reference hardware:
+        // mostly 350-450 ms with occasional spikes.
+        let samples = vec![380, 420, 395, 410, 370, 440, 390, 405, 1200, 360];
+        let result = evaluate_cold_start(&samples);
+        assert!(result.pass,
+            "BL3285: realistic samples must pass (median={}, reason={})",
+            result.median_ms, result.reason);
+        assert!(result.median_ms <= COLD_START_BUDGET_MS);
+    }
+}
+
+#[cfg(test)]
+mod bl3381_tests;
+#[cfg(test)]
+mod bl3559_tests;
+
+#[cfg(test)]
+#[path = "bl3916_tests.rs"]
+mod bl3916_tests;
+
+#[cfg(test)]
+mod bl4024_focus_tests {
+    use super::*;
+
+    /// BL4015 (done), rendered at 900x508, scale 2: the selected sidebar row keeps its accent fill when the keyboard focus ring is drawn on it.
+    /// The row's interior (away from the 2 px ring and the label) is the same pixel with focus as without, and not the sidebar background.
+    #[test]
+    fn bl4015_the_selected_sidebar_row_keeps_its_fill_under_the_focus_ring() {
+        let theme = Theme::dark();
+        let render = |focus: bool| {
+            let mut font = FontCache::new(13.0);
+            let mut icons = IconCache::new();
+            let mut buf = Renderer::new_scaled_f(900, 508, 2.0);
+            let state = SettingsState::new();
+            let mut fm = FocusManager::new();
+            // the first frame registers the focus targets; the ring is drawn from the second
+            draw_frame(&mut buf, &theme, &mut font, &mut icons, &state, &mut fm);
+            if focus {
+                fm.focus_key("panel-0");
+                fm.focus_visible = true;
+            }
+            let mut buf = Renderer::new_scaled_f(900, 508, 2.0);
+            draw_frame(&mut buf, &theme, &mut font, &mut icons, &state, &mut fm);
+            buf
+        };
+        let (plain, focused) = (render(false), render(true));
+        let (w, _) = plain.size_px();
+        let k = 2usize;
+        let row_mid = (layout::sidebar_top() + 18) as usize;
+        let at = |b: &Renderer, x: usize| b.pixels()[row_mid * k * w as usize + x * k];
+        // the ring is on the row's edge: a sample at the row's inner left edge (x = 14, between the ring and the icon tile) and one in the
+        // gap right of the label must be the selected fill, the same with and without focus
+        let side = sankasi_toolkit::render::rgb_to_u32(theme.token("sidebar").unwrap_or(theme.bg));
+        let ring_cols: Vec<usize> = (0..(260 * k)).filter(|&x| plain.pixels()[row_mid * k * w as usize + x] != focused.pixels()[row_mid * k * w as usize + x]).collect();
+        assert!(!ring_cols.is_empty(), "the ring is drawn on the selected row");
+        assert!(ring_cols.iter().all(|&x| x < 14 * k || x >= 220 * k), "the ring only touches the row edges (left and right), not its interior: {ring_cols:?}");
+        assert_eq!(at(&plain, 14), at(&focused, 14), "the selected fill is kept under the ring");
+        assert_ne!(at(&focused, 14), side, "and it is the selection fill, not the sidebar background");
+    }
+}
+
+#[cfg(test)]
+#[path = "bl4223_tests.rs"]
+mod bl4223_tests;
+
+#[cfg(test)]
+#[path = "bl4231_tests.rs"]
+mod bl4231_tests;

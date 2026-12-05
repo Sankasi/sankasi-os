@@ -1,0 +1,10 @@
+# Sankasi OS trusted shell clients (CG11 post-SB7)
+# One basename per line. Must be root-owned, non-writable, under /usr/bin or /usr/libexec/sankasi.
+sankasi-top-bar
+sankasi-greeter
+sankasi-lock
+sankasi-session
+compositor-panels
+sankasi-notifications
+sankasi-polkit-agent
+sankasi-hub

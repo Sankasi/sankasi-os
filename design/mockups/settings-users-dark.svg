@@ -1,0 +1,89 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 800" width="1200" height="800">
+  <defs>
+    <style>
+      .bg { fill: #090B0F; }
+      .window { fill: #15181D; }
+      .titlebar { fill: #191D23; }
+      .sidebar { fill: #101318; }
+      .surface { fill: #15181D; }
+      .border { stroke: #292E36; stroke-width: 1; fill: none; }
+      .text-primary { fill: #F4F6F9; font-family: sans-serif; }
+      .text-secondary { fill: #AAB2BF; font-family: sans-serif; }
+      .text-muted { fill: #929CA8; font-family: sans-serif; }
+      .accent { fill: #3569BD; }
+      .hover { fill: #252A32; }
+      .selected { fill: #273A56; }
+      .btn-text { fill: #FFFFFF; font-family: sans-serif; font-size: 13px; }
+      .coral { fill: #FF7479; }
+      .amber { fill: #E7B55E; }
+      .teal { fill: #55C698; }
+    </style>
+  </defs>
+  <rect class="bg" width="1200" height="800"/>
+  <rect class="window" x="40" y="40" width="1120" height="720" rx="8"/>
+  <rect class="border" x="40" y="40" width="1120" height="720" rx="8"/>
+  <rect class="titlebar" x="40" y="40" width="1120" height="28" rx="8"/>
+  <rect class="titlebar" x="40" y="60" width="1120" height="8"/>
+  <circle class="teal" cx="1118" cy="54" r="6"/>
+  <circle class="amber" cx="1104" cy="54" r="6"/>
+  <circle class="coral" cx="1090" cy="54" r="6"/>
+  <rect class="sidebar" x="40" y="68" width="220" height="692"/>
+  <line class="border" x1="260" y1="68" x2="260" y2="760"/>
+  <text class="text-muted" x="56" y="96" font-size="11" font-weight="600">SETTINGS</text>
+  <text class="text-secondary" x="64" y="120" font-size="13">Display</text>
+  <text class="text-secondary" x="64" y="144" font-size="13">Network</text>
+  <text class="text-secondary" x="64" y="168" font-size="13">Sound</text>
+  <text class="text-secondary" x="64" y="192" font-size="13">Power</text>
+  <rect class="selected" x="48" y="200" width="204" height="30" rx="4"/>
+  <text class="text-primary" x="64" y="220" font-size="13" font-weight="600">Users</text>
+  <text class="text-secondary" x="64" y="240" font-size="13">Wallpaper</text>
+  <text class="text-secondary" x="64" y="264" font-size="13">Keyboard</text>
+  <text class="text-secondary" x="64" y="288" font-size="13">Appearance</text>
+  <text class="text-secondary" x="64" y="312" font-size="13">About</text>
+  <text class="text-primary" x="290" y="108" font-size="20" font-weight="600">Users</text>
+  <!-- Current user card -->
+  <text class="text-muted" x="290" y="148" font-size="11" font-weight="600">CURRENT USER</text>
+  <rect class="surface" x="290" y="160" width="850" height="100" rx="6"/>
+  <rect class="border" x="290" y="160" width="850" height="100" rx="6"/>
+  <circle fill="#273A56" cx="340" cy="210" r="32"/>
+  <text class="text-primary" x="340" y="216" font-size="20" text-anchor="middle" font-weight="600">RE</text>
+  <text class="text-primary" x="390" y="200" font-size="16" font-weight="600">Robin Example</text>
+  <text class="text-secondary" x="390" y="220" font-size="13">robin · Administrator</text>
+  <text class="text-muted" x="390" y="240" font-size="12">Logged in since today 08:15</text>
+  <rect class="accent" x="1020" y="194" width="100" height="32" rx="5"/>
+  <text class="btn-text" x="1070" y="215" text-anchor="middle">Edit Profile</text>
+  <!-- Account details -->
+  <text class="text-muted" x="290" y="300" font-size="11" font-weight="600">ACCOUNT DETAILS</text>
+  <text class="text-primary" x="290" y="328" font-size="14">Full Name</text>
+  <rect class="surface" x="480" y="312" width="400" height="32" rx="5"/>
+  <rect class="border" x="480" y="312" width="400" height="32" rx="5"/>
+  <text class="text-primary" x="496" y="333" font-size="13">Robin Example</text>
+  <text class="text-primary" x="290" y="372" font-size="14">Username</text>
+  <rect class="surface" x="480" y="356" width="400" height="32" rx="5"/>
+  <rect class="border" x="480" y="356" width="400" height="32" rx="5"/>
+  <text class="text-muted" x="496" y="377" font-size="13">robin</text>
+  <text class="text-primary" x="290" y="416" font-size="14">Account Type</text>
+  <rect class="surface" x="480" y="400" width="400" height="32" rx="5"/>
+  <rect class="border" x="480" y="400" width="400" height="32" rx="5"/>
+  <text class="text-primary" x="496" y="421" font-size="13">Administrator</text>
+  <text class="text-muted" x="890" y="421" font-size="12">▾</text>
+  <!-- Password section -->
+  <text class="text-muted" x="290" y="472" font-size="11" font-weight="600">PASSWORD</text>
+  <text class="text-primary" x="290" y="500" font-size="14">Password</text>
+  <rect class="surface" x="480" y="484" width="400" height="32" rx="5"/>
+  <rect class="border" x="480" y="484" width="400" height="32" rx="5"/>
+  <text class="text-muted" x="496" y="505" font-size="13">••••••••••••</text>
+  <rect fill="#292E36" x="890" y="488" width="80" height="24" rx="4"/>
+  <text class="text-secondary" x="930" y="505" text-anchor="middle" font-size="12">Change</text>
+  <!-- Auto login toggle -->
+  <text class="text-muted" x="290" y="556" font-size="11" font-weight="600">LOGIN OPTIONS</text>
+  <text class="text-primary" x="290" y="580" font-size="14">Automatic Login</text>
+  <text class="text-secondary" x="290" y="600" font-size="12">Log in without entering a password</text>
+  <rect fill="#292E36" x="290" y="616" width="40" height="22" rx="11"/>
+  <circle fill="#929CA8" cx="302" cy="627" r="9"/>
+  <text class="text-muted" x="342" y="632" font-size="12">Off</text>
+  <!-- Add user button -->
+  <rect class="accent" x="290" y="672" width="120" height="34" rx="5"/>
+  <text class="btn-text" x="350" y="694" text-anchor="middle" font-size="13">Add User</text>
+</svg>

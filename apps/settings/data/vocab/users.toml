@@ -1,0 +1,20 @@
+# Search vocabulary for the users pane (docs/design/settings-host.md section 3.3): terms the pane answers to,
+# declared here rather than derived from its title. Each [[section]] has its own term set so search lands inside it.
+
+terms = ["account", "password", "avatar", "admin", "login"]
+
+[[section]]
+name = "Account"
+terms = []
+
+[[section]]
+name = "Password"
+terms = []
+
+[[section]]
+name = "Avatar"
+terms = []
+
+[[section]]
+name = "Administrator"
+terms = []

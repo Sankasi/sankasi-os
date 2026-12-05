@@ -1,0 +1,12 @@
+[Unit]
+Description=Empty the Trash when the session ends, if the Files preference says so (BL2632)
+After=graphical-session.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/true
+ExecStop=/usr/bin/sankasi-files --purge-trash --logout
+
+[Install]
+WantedBy=default.target

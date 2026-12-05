@@ -1,0 +1,13 @@
+.TH SANKASI-LOGS-VIEWER 1 "November 2026" "Sankasi OS" "User Commands"
+.SH NAME
+sankasi-logs-viewer \- the journal in a filterable table for the Sankasi desktop
+.SH SYNOPSIS
+.B sankasi-logs-viewer
+.SH DESCRIPTION
+.B sankasi-logs-viewer
+shows the journal's entries (read with journalctl) in a table filtered by priority, source, time range and free text. An app
+selected from the installed apps shows its own entries, the newest 1000 lines with a red bar at a crash and a green bar at a restart;
+Open Full Log removes the limit. The view can be refreshed automatically and exported as text or JSON to the Downloads folder.
+Without membership of the adm or systemd-journal group only the entries of the person's own session are shown.
+.SH SEE ALSO
+.BR journalctl (1)

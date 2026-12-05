@@ -1,0 +1,11 @@
+[Unit]
+Description=Sankasi OS Calendar reminders (notifications with Snooze, missed ones at login)
+After=graphical-session.target
+
+[Service]
+ExecStart=/usr/bin/sankasi-calendar --reminders-daemon
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

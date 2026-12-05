@@ -1,0 +1,121 @@
+[package]
+name = "sankasi-settings"
+default-run = "sankasi-settings"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "Sankasi OS native lightweight settings application"
+
+[dependencies]
+sankasi-env = { path = "../../crates/sankasi-env" }
+# BL3526: the Biometrics pane talks to fprintd through this client (tests use its fake)
+sankasi-fprint = { path = "../../crates/sankasi-fprint" }
+# BL3338: the duplicate-files suggestion hashes file contents
+sha2 = "0.10"
+sankasi-assistant = { path = "../assistant" }
+sankasi-files-cloud = { path = "../../crates/files-provider-cloud" }
+sankasi-motion = { path = "../../crates/motion" }
+# Shared toolkit (window, render, text, widgets, tokens)
+sankasi-toolkit = { path = "../../crates/sankasi-toolkit" }
+sankasi-suspend = { path = "../../crates/sankasi-suspend" }
+sankasi-appui = { path = "../../crates/sankasi-appui" }
+sankasi-avatars = { path = "../../crates/sankasi-avatars" }
+sankasi-a11y = { path = "../../crates/sankasi-a11y" }
+sankasi-crash-report = { path = "../../crates/sankasi-crash-report" }
+sankasi-ui = { path = "../../crates/sankasi-ui" }
+# BL2472: the print queue (IPP to CUPS)
+sankasi-print = { path = "../../crates/sankasi-print" }
+# BL2687: scheduled backup timer management and status display
+sankasi-backup = { path = "../../crates/sankasi-backup" }
+# BL3582: Focus mode app picker and allowed-apps editor (crate wired into Settings binary)
+sankasi-focus = { path = "../../crates/sankasi-focus" }
+
+# Shared shortcuts table (WN6: single source of truth)
+sankasi-shortcuts = { path = "../../crates/sankasi-shortcuts" }
+sankasi-solar = { path = "../../crates/sankasi-solar" }
+sankasi-slideshow = { path = "../../crates/sankasi-slideshow" }
+sankasi-updates = { path = "../../crates/sankasi-updates" }
+sankasi-system-errors = { path = "../../crates/sankasi-system-errors" }
+sankasi-preinstall-manifest = { path = "../../crates/sankasi-preinstall-manifest" }
+
+# Logging
+log = "0.4"
+env_logger = "0.11"
+
+# D-Bus for system integration (NetworkManager, PulseAudio, UPower, etc.)
+zbus = { version = "4", default-features = false, features = ["tokio"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
+futures-util = { version = "0.3", default-features = false }
+
+# Serialisation for persisted settings
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# Preserve greetd tables/comments while editing only initial_session.
+toml_edit = "=0.22.27"
+# Atomic accessibility preference writes, read live by the input seat
+tempfile = "3"
+
+# System calls (gethostname)
+libc = "0.2"
+
+# PNG decoding for wallpaper thumbnails
+png = "0.17"
+# BL695: wallpaper thumbnails (PNG and JPEG)
+image = { version = "0.24", default-features = false, features = ["png", "jpeg"] }
+
+# BL623: wlr-output-management client for real output mode/scale
+wayland-client = "0.31"
+wayland-protocols-wlr = { version = "0.3", features = ["client"] }
+
+[dev-dependencies]
+sankasi-test-timing = { path = "../../crates/test-timing" }
+# BL1833: the real Permission Broker (and its signed-package fixture) behind the Privacy toggles
+sankasi-permissions = { path = "../../crates/permissions" }
+ed25519-dalek = { version = "2", features = ["rand_core"] }
+hex = "0.4"
+# BL1370: render persisted Settings choices through the actual compositor.
+sankasi-compositor = { path = "../../compositor" }
+# the real portal backend, for the Add photo test through the real xdg-desktop-portal frontend
+sankasi-portal = { path = "../portal" }
+# BL2130: a real Wayland client (xdg window, wl_keyboard) and its own xkb state for the layout switching session test
+wayland-protocols = { version = "0.32", features = ["client"] }
+xkbcommon = "0.8"
+# BL2303: volume popover state for audio server sync tests
+sankasi-status-menus = { path = "../../crates/sankasi-status-menus" }
+
+[features]
+# BL1799: `panes` is the whole application (the host and every pane); `host-only` is the host without panes: the declarations,
+# ordering, resolution, vocabulary, deep links, failure handling, broker and roaming, which is what the size budget of
+# docs/design/settings-host.md section 4.1 measures.
+default = ["panes"]
+panes = []
+host-only = []
+
+[[bin]]
+name = "sankasi-settings"
+path = "src/main.rs"
+required-features = ["panes"]
+
+[[bin]]
+name = "sankasi-settings-host"
+path = "src/bin/sankasi-settings-host.rs"
+required-features = ["host-only"]
+# BL665: exercise the real Settings output-management client over a private socket.
+[dev-dependencies.wayland-server]
+version = "0.31"
+
+[dev-dependencies.wayland-protocols-wlr]
+version = "0.3"
+features = ["server"]
+
+[[bin]]
+name = "sankasi-accessibility-helper"
+path = "src/bin/sankasi-accessibility-helper.rs"
+
+[[bin]]
+name = "sankasi-autologin-helper"
+path = "src/bin/sankasi-autologin-helper.rs"
+
+[[bin]]
+name = "sankasi-pane-index"
+path = "src/bin/sankasi-pane-index.rs"

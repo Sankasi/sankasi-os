@@ -1,0 +1,46 @@
+[package]
+name = "sankasi-desktop"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "Sankasi OS desktop icon layer (Wayland layer-shell Bottom client): icons on a grid, the sheaf, the desktop context menu"
+
+[lib]
+name = "sankasi_desktop"
+path = "src/lib.rs"
+
+[[bin]]
+name = "sankasi-desktop"
+path = "src/main.rs"
+
+[dependencies]
+sankasi-env = { path = "../../crates/sankasi-env" }
+# the sheaf model (state machine, arc, hit grid, gestures, keys, menu)
+sankasi-desktop-actions = { path = "../../compositor/desktop-actions" }
+sankasi-toolkit = { path = "../../crates/sankasi-toolkit" }
+sankasi-ui = { path = "../../crates/sankasi-ui" }
+sankasi-app-discovery = { path = "../../crates/sankasi-app-discovery" }
+sankasi-a11y = { path = "../../crates/sankasi-a11y" }
+
+# Wayland layer-shell client (the same stack as the top bar)
+smithay-client-toolkit = { version = "0.19", default-features = false, features = ["calloop"] }
+wayland-client = "0.31"
+wayland-backend = { path = "../../compositor/third_party/wayland-backend" }
+calloop = "0.13"
+calloop-wayland-source = "0.3"
+
+# the card and tablet painters of compositor/src/shell are included by path (src/shell.rs) and draw with ab_glyph
+ab_glyph = "0.2"
+sankasi-motion = { path = "../../crates/motion" }
+png = "0.17"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+url = "2"
+log = "0.4"
+env_logger = "0.11"
+anyhow = "1"
+libc = "0.2"
+
+[dev-dependencies]
+sankasi-compositor = { path = "../../compositor" }
+tempfile = "3"

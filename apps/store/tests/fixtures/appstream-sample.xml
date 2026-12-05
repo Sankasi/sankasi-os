@@ -1,0 +1,147 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Real AppStream fixture data for AS2 testing.
+     Mirrors the structure produced by appstream-generator on Debian 13. -->
+<components version="0.14">
+  <component type="desktop-application">
+    <id>org.gimp.GIMP.desktop</id>
+    <name>GIMP</name>
+    <summary>Create images and edit photographs</summary>
+    <description>
+      <p>GIMP is an acronym for GNU Image Manipulation Program. It is used as a free alternative to Adobe Photoshop.</p>
+      <p>GIMP provides tools for photo retouching, image composition, and image authoring. It supports many file formats including JPEG, PNG, TIFF, and PSD.</p>
+    </description>
+    <pkgname>gimp</pkgname>
+    <categories>
+      <category>Graphics</category>
+      <category>RasterGraphics</category>
+      <category>GTK</category>
+    </categories>
+    <icon><name>gimp</name></icon>
+    <screenshots>
+      <screenshot type="default">
+        <image>https://www.gimp.org/screenshots/gimp-main-window.png</image>
+        <caption>Main editing window</caption>
+      </screenshot>
+      <screenshot>
+        <image>https://www.gimp.org/screenshots/gimp-layer-dialog.png</image>
+        <caption>Layer dialog with blending modes</caption>
+      </screenshot>
+    </screenshots>
+    <version>2.10.38</version>
+    <url type="homepage">https://www.gimp.org/</url>
+    <project_license>GPL-3.0-or-later</project_license>
+    <developer_name>The GIMP Team</developer_name>
+    <content_rating type="oars-1.1"/>
+  </component>
+
+  <component type="desktop-application">
+    <id>org.mozilla.firefox.desktop</id>
+    <name>Firefox</name>
+    <summary>Browse the World Wide Web</summary>
+    <description>
+      <p>Mozilla Firefox is a free and open-source web browser developed by the Mozilla Foundation. It uses the Gecko rendering engine to display web pages.</p>
+      <p>Firefox includes features such as tabbed browsing, spell checking, incremental find, live bookmarking, and an integrated download manager.</p>
+    </description>
+    <pkgname>firefox-esr</pkgname>
+    <categories>
+      <category>Network</category>
+      <category>WebBrowser</category>
+    </categories>
+    <icon><name>firefox-esr</name></icon>
+    <screenshots>
+      <screenshot type="default">
+        <image>https://screenshots.debian.net/shrine/screenshot/19984/simage/large-16782a5d.png</image>
+        <caption>Firefox showing a web page</caption>
+      </screenshot>
+    </screenshots>
+    <version>128.5.0esr</version>
+    <url type="homepage">https://www.mozilla.org/firefox/</url>
+    <project_license>MPL-2.0</project_license>
+    <developer_name>Mozilla</developer_name>
+  </component>
+
+  <component type="desktop-application">
+    <id>org.libreoffice.writer.desktop</id>
+    <name>LibreOffice Writer</name>
+    <summary>Write and edit documents</summary>
+    <description>
+      <p>LibreOffice Writer is a powerful word processor for creating professional documents, reports, newsletters, and brochures.</p>
+    </description>
+    <pkgname>libreoffice-writer</pkgname>
+    <categories>
+      <category>Office</category>
+      <category>WordProcessor</category>
+    </categories>
+    <icon><name>libreoffice-writer</name></icon>
+    <screenshots>
+      <screenshot type="default">
+        <image>https://screenshots.debian.net/shrine/screenshot/14256/simage/large-abc123.png</image>
+        <caption>Writer document editing view</caption>
+      </screenshot>
+    </screenshots>
+    <version>24.8.4</version>
+    <url type="homepage">https://www.libreoffice.org/</url>
+    <project_license>MPL-2.0</project_license>
+    <developer_name>The Document Foundation</developer_name>
+  </component>
+
+  <component type="desktop-application">
+    <id>org.videolan.VLC.desktop</id>
+    <name>VLC media player</name>
+    <summary>Read, capture, stream your multimedia content</summary>
+    <description>
+      <p>VLC is a free and open source cross-platform multimedia player and framework that plays most multimedia files as well as DVDs, Audio CDs, VCDs, and various streaming protocols.</p>
+    </description>
+    <pkgname>vlc</pkgname>
+    <categories>
+      <category>AudioVideo</category>
+      <category>Player</category>
+    </categories>
+    <icon><name>vlc</name></icon>
+    <screenshots/>
+    <version>3.0.21</version>
+    <url type="homepage">https://www.videolan.org/vlc/</url>
+    <project_license>GPL-2.0-or-later</project_license>
+    <developer_name>VideoLAN</developer_name>
+  </component>
+
+  <component type="desktop-application">
+    <id>org.gnome.Calculator.desktop</id>
+    <name>Calculator</name>
+    <summary>Perform arithmetic, scientific or financial calculations</summary>
+    <description>
+      <p>GNOME Calculator is an application that solves mathematical equations. It supports basic, advanced, financial, and programming modes.</p>
+    </description>
+    <pkgname>gnome-calculator</pkgname>
+    <categories>
+      <category>Utility</category>
+      <category>Calculator</category>
+    </categories>
+    <icon><name>accessories-calculator</name></icon>
+    <screenshots>
+      <screenshot type="default">
+        <image>https://gitlab.gnome.org/GNOME/gnome-calculator/-/raw/main/data/screenshots/basic-mode.png</image>
+        <caption>Basic calculation mode</caption>
+      </screenshot>
+      <screenshot>
+        <image>https://gitlab.gnome.org/GNOME/gnome-calculator/-/raw/main/data/screenshots/scientific-mode.png</image>
+        <caption>Scientific calculation mode</caption>
+      </screenshot>
+      <screenshot>
+        <image>https://gitlab.gnome.org/GNOME/gnome-calculator/-/raw/main/data/screenshots/programming-mode.png</image>
+        <caption>Programming mode with base conversion</caption>
+      </screenshot>
+    </screenshots>
+    <version>46.0</version>
+    <url type="homepage">https://wiki.gnome.org/Apps/Calculator</url>
+    <project_license>GPL-3.0-or-later</project_license>
+    <developer_name>GNOME Project</developer_name>
+  </component>
+
+  <!-- Non-desktop component that should be filtered out -->
+  <component type="font">
+    <id>dejavu-sans-fonts</id>
+    <name>DejaVu Sans</name>
+    <pkgname>fonts-dejavu-core</pkgname>
+  </component>
+</components>

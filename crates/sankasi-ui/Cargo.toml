@@ -1,0 +1,21 @@
+[package]
+name = "sankasi-ui"
+version = "0.1.0"
+edition = "2021"
+description = "The slice of the old sankasi-ui engine the compositor draws with: theme tokens, vector app icons, Rect. No widgets, no layout, no bridge."
+license = "Apache-2.0"
+
+[lib]
+name = "sankasi_ui"
+path = "src/lib.rs"
+
+[dependencies]
+tiny-skia = "0.11"
+serde_json = { version = "1", features = ["preserve_order"] }
+libc = "0.2"
+
+[dev-dependencies]
+tempfile = "3"
+# Parse actual Rust items so test declarations cannot hide later UI code.
+syn = { version = "2", features = ["full", "visit"] }
+proc-macro2 = "1"

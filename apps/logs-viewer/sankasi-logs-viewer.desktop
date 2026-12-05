@@ -1,0 +1,13 @@
+[Desktop Entry]
+Name=Logs Viewer
+GenericName=Journal
+Comment=System and app logs from the journal
+Exec=/usr/bin/sankasi-logs-viewer
+Icon=sankasi-logs-viewer
+Terminal=false
+Type=Application
+Categories=System;Monitor;
+StartupWMClass=sankasi-logs-viewer
+Keywords=logs;journal;journald;errors;crash;diagnostics;messages;
+StartupNotify=true
+X-Sankasi-Shortcuts=Ctrl+F=Search logs

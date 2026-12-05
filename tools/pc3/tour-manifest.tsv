@@ -1,0 +1,41 @@
+# BL4456: the fixed screen list of the apps tour (tools/pc3/tour-apps.sh). One row per screen: screen key, app id, state ("-": the app as it
+# opens), the sk-press chords that reach the state. The tour captures exactly these screens, every run, so astra scores the same screens
+# and each against its own history (tools/pc3/review-history.py). Add a row to review a new screen; never drop one to hide a score.
+# The key is the capture's file name without its tour index (NN-<key>.png). Welcome's steps come from its own --tour renderer.
+sankasi-calendar	sankasi-calendar	-	
+sankasi-calendar-next	sankasi-calendar	next	Right
+sankasi-camera	sankasi-camera	-	
+sankasi-clock	sankasi-clock	-	
+sankasi-files	sankasi-files	-	
+sankasi-files-dialog	sankasi-files	dialog	ctrl+shift+n
+sankasi-files-sidebar	sankasi-files	sidebar	Down Down
+sankasi-image-viewer	sankasi-image-viewer	-	
+sankasi-image-viewer-zoom	sankasi-image-viewer	zoom	plus
+sankasi-logs-viewer	sankasi-logs-viewer	-	
+sankasi-logs-viewer-search	sankasi-logs-viewer	search	ctrl+f
+sankasi-maps	sankasi-maps	-	
+sankasi-maps-search	sankasi-maps	search	ctrl+f
+sankasi-music	sankasi-music	-	
+sankasi-music-search	sankasi-music	search	ctrl+f
+sankasi-photos	sankasi-photos	-	
+sankasi-photos-open	sankasi-photos	open	ctrl+o
+sankasi-settings	sankasi-settings	-	
+sankasi-settings-pane2	sankasi-settings	pane2	Tab Down
+sankasi-settings-pane3	sankasi-settings	pane3	Down Down
+sankasi-store	sankasi-store	-	
+sankasi-store-search	sankasi-store	search	ctrl+f
+sankasi-system-monitor	sankasi-system-monitor	-	
+sankasi-terminal	sankasi-terminal	-	
+sankasi-terminal-tabs	sankasi-terminal	tabs	ctrl+shift+t
+sankasi-text	sankasi-text	-	
+sankasi-text-open	sankasi-text	open	ctrl+o
+sankasi-weather	sankasi-weather	-	
+sankasi-welcome-01-language	sankasi-welcome	01-language	
+sankasi-welcome-02-keyboard	sankasi-welcome	02-keyboard	
+sankasi-welcome-03-appearance	sankasi-welcome	03-appearance	
+sankasi-welcome-04-wallpaper	sankasi-welcome	04-wallpaper	
+sankasi-welcome-05-accessibility	sankasi-welcome	05-accessibility	
+sankasi-welcome-06-privacy	sankasi-welcome	06-privacy	
+sankasi-welcome-07-wifi	sankasi-welcome	07-wifi	
+sankasi-welcome-08-account	sankasi-welcome	08-account	
+sankasi-welcome-09-done	sankasi-welcome	09-done	

@@ -1,0 +1,25 @@
+.TH SANKASI-COMPOSITOR 1 "November 2026" "Sankasi OS" "User Commands"
+.SH NAME
+sankasi-compositor \- Wayland compositor for Sankasi OS
+.SH SYNOPSIS
+.B sankasi-compositor
+.RI [ OPTIONS ]
+.SH DESCRIPTION
+.B sankasi-compositor
+is the native Wayland compositor for Sankasi OS. It manages window layout,
+input routing, output configuration, and protocol extensions including
+xdg-shell, layer-shell, and session-lock.
+.SH OPTIONS
+.TP
+.B \-\-headless
+Run without a real GPU/display (for testing).
+.TP
+.B \-\-config FILE
+Path to desktop.json configuration file.
+.SH FILES
+.TP
+.I /etc/sankasi/desktop.json
+System-wide compositor configuration.
+.SH SEE ALSO
+.BR sankasi-top-bar (1),
+.BR compose-headless (1)

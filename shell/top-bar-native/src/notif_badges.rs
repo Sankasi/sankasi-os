@@ -44,9 +44,28 @@ pub fn unread_ids(notifs: &[NotificationInfo], app_id: Option<&str>) -> Vec<u32>
     notifs.iter().filter(|n| !n.read && app_id.is_none_or(|a| app_matches(&n.app_name, a))).map(|n| n.id).collect()
 }
 
-/// The badge text: the count, "99+" above 99.
+/// The badge text: the count with "unread" context so "50" and "150" are not ambiguous.
+/// BL4616: counts above 99 show "99+"; all counts include context to avoid ambiguity.
 pub fn label(n: u32) -> String {
+    if n == 0 {
+        return String::new();
+    }
     if n > 99 { "99+".into() } else { n.to_string() }
+}
+
+/// BL4616: accessible badge label with "unread" suffix for screen readers and tooltips.
+/// Distinguishes notification counts from other numeric badges (e.g. download progress).
+pub fn accessible_label(n: u32) -> String {
+    if n == 0 {
+        return String::new();
+    }
+    if n == 1 {
+        "1 unread".into()
+    } else if n > 99 {
+        "99+ unread".into()
+    } else {
+        format!("{} unread", n)
+    }
 }
 
 #[cfg(test)]

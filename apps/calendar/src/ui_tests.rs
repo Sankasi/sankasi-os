@@ -527,12 +527,14 @@ fn bl3148_week_view_renders_week_number_in_gutter() {
     u.view = View::Week;
     u.cursor = chrono::NaiveDate::from_ymd_opt(2027, 1, 4).unwrap(); // ISO week 1
     let (buf, theme) = frame(&mut u, (W, H));
-    // Week view gutter should have rendered content (week number).
-    // Scan the entire left gutter column (x=0..32) in the header area for any non-bg pixel.
+    // BL4604 fix: the week gutter is drawn at x=sx..sx+32 where sx=SIDEBAR_W
+    // when the sidebar is visible (W=960 >= MIN_SIZE.0=800). The old test
+    // scanned x=0..32 which is inside the sidebar, not the gutter.
+    let sx = crate::ui::SIDEBAR_W;
     let bg = tok(&theme, "panel");
     let mut found_text = false;
     'outer: for y in 44..(44 + 28) {
-        for x in 0..32i32 {
+        for x in sx..(sx + 32) {
             if pixel(&buf, x, y) != bg {
                 found_text = true;
                 break 'outer;

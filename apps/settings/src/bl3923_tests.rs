@@ -48,7 +48,7 @@ fn bl3923_keyboard_focused_selected_row_drops_the_selection_fill_and_keeps_the_m
     // The accent marker is drawn by draw_selection_bar; scan for it past the ring.
     let ring_row: Vec<[u8; 3]> = (2..18).map(|x| rgb_at(&focused, x, y + 16)).collect();
     assert_eq!(ring_row[0], [255, 255, 255], "the outer ring stroke is drawn");
-    assert_eq!(ring_row[2], [0, 0, 0], "the inner ring stroke is drawn");
+    assert_eq!(ring_row[2], [10, 24, 40], "the inner ring stroke is drawn");
     // The accent marker (#5783C8 = [87,131,200]) should appear somewhere in the sampled row.
     let marker = [87u8, 131, 200];
     let has_marker = ring_row.iter().any(|px| *px == marker);

@@ -638,7 +638,7 @@ fn bl1622_a11y_screen_reader_every_control_and_every_file_has_a_name_and_a_role(
         crate::draw_frame(&mut frame, &sankasi_ui::theme::Theme::dark(), &mut FontCache::new(13.0), &mut IconCache::new(), &model, &Sidebar::new(), &Toolbar::new(), &content);
         let mut focus = FilesFocus::new();
         focus.sync();
-        let tree = a11y_tree::tree(&model, &content, &focus, frame.size());
+        let tree = a11y_tree::tree(&model, &content, &focus, frame.size(), &crate::sidebar::Sidebar::new());
         assert!(!tree.nodes.is_empty());
         for n in &tree.nodes {
             assert!(!n.name.trim().is_empty(), "node {:?} has no accessible name", n.key);

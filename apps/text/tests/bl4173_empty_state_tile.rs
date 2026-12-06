@@ -19,7 +19,7 @@ fn bl4173_uses_cyan_icon_hue() {
     let src = include_str!("../src/app.rs");
     // Anchor on implementation comment, not struct field comment.
     let pos = src.find("BL4173: empty document state").unwrap_or(0);
-    let block = &src[pos..pos.min(src.len()).saturating_add(1600)];
+    let block = &src[pos..pos.min(src.len()).saturating_add(2400)];
     assert!(
         block.contains("IconTile::new(\"cyan\", \"file-text\"") && block.contains("icon_tile_faded"),
         "BL4173: empty state tile must be the cyan toolkit tile with a document glyph"
@@ -32,7 +32,7 @@ fn bl4173_uses_cyan_icon_hue() {
 fn bl4173_tile_size_is_48() {
     let src = include_str!("../src/app.rs");
     let pos = src.find("BL4173: empty document state").unwrap_or(0);
-    let block = &src[pos..pos.min(src.len()).saturating_add(800)];
+    let block = &src[pos..pos.min(src.len()).saturating_add(2400)];
     assert!(
         block.contains("48i32") || block.contains("48 i32"),
         "BL4173: tile size must be 48 px"

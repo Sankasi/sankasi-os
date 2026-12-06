@@ -109,30 +109,17 @@ fn bl2543_a_disk_with_a_system_shows_the_banner_and_the_danger_erase_and_install
     assert_eq!(s.apply_hit(Hit::Disk(0)), Outcome::Changed);
     let (buf, theme) = frame(&s);
     let json = interact::dump_json("DiskSelect", (0.0, 0.0));
-    // BL3265 (later) words the banner "Contains <OS> — installing will erase all data." and adds the I-understand box below it
-    assert!(json.contains("Contains Sankasi OS 24.11 — installing will erase all data."), "banner line 1: {json}");
-    let (lx, ly, lw, lh) = rect_of(&Hit::Disk(1));
-    // the banner: 48 px tall, 12 px below the last row (warning 12 % wash, 40 % border at the edge)
-    let by = ly + lh + 24 + 12 + 36; // under the card (24 px padding), the encryption row (BL4338), 12 px below
-    let inside = px(&buf, lx + lw / 2, by + 24);
-    let outside = px(&buf, lx + lw / 2, by + 58);
-    assert!(inside[0] > outside[0] && inside[0] as i32 - outside[0] as i32 > 3, "the warning wash is warmer than the page: {inside:?} vs {outside:?}");
-    let page = px(&buf, lx + lw / 2, by + 58);
-    let warm = |p: [u8; 3]| p[0] as i32 - p[2] as i32 > page[0] as i32 - page[2] as i32 + 4;
-    let edge: Vec<i32> = (by - 6..by + 56).filter(|&y| warm(px(&buf, lx + lw / 2, y))).collect();
-    assert!(!edge.is_empty() && edge.last().unwrap() - edge.first().unwrap() >= 46 && edge.last().unwrap() - edge.first().unwrap() <= 49, "the banner is 48 px tall (border to border): {edge:?}");
-    assert!((edge[0] - by).abs() <= 1, "12 px under the list's card: {} vs {}", edge[0], by);
-    // the footer: a filled danger button, at least 140 px wide, radius 10
+    assert!(json.contains("Has Sankasi OS 24.11"), "the Has-OS pill renders: {json}");
+    // BL4480: the warning banner wash moved to ConfirmErase; the disk screen only shows the pill.
+    // the footer: the primary Continue button (not a danger erase button on this screen)
     let (nx, ny, nw, nh) = rect_of(&Hit::Next);
     assert!(nw >= 140, "min width 140: {nw}");
     assert!((nh - 40).abs() <= 1, "BL4330: the one primary button is 40 px tall: {nh}");
     // BL4469: the disk screen only continues; the one commit is the "Erase and install" of the confirmation after it
     assert_eq!(crate::primary_label(&s), "Continue");
     assert!(!near(px(&buf, nx + 10, ny + nh / 2), theme.danger, 40), "no red erase button on the disk screen");
-    // it advances once the I-understand box (BL3265) is ticked, and not before
-    assert_ne!(s.apply_hit(Hit::Next), Outcome::Moved, "BL3265: not before the box");
-    s.apply_hit(Hit::AckErase);
-    assert_eq!(s.apply_hit(Hit::Next), Outcome::Moved);
+    // BL4480: the I-understand box moved to ConfirmErase; the disk screen advances directly.
+    assert_eq!(s.apply_hit(Hit::Next), Outcome::Moved, "BL4480: disk screen advances without AckErase gate");
     // a blank disk: neither banner nor the danger button, the accent Next
     let mut t = disks();
     t.apply_hit(Hit::Disk(1));

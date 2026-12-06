@@ -21,7 +21,8 @@ fn tokens_of(name: &str) -> BTreeMap<String, String> {
 fn both() -> [(&'static str, Theme, [&'static str; 4]); 2] {
     [
         ("obsidian-black", Theme::dark(), ["#6AAFE6", "#7EB8FF", "#9CCAFF", "#A8D4FF"]),
-        ("sankasi-silver", Theme::light(), ["#0E5CA8", "#0B4F8A", "#0A4274", "#083D6B"]),
+        // BL4601: light text_link updated to #0b59a5 per design/tokens.json (was #0E5CA8 in stale tools/pc3/sankasi-themes.json)
+        ("sankasi-silver", Theme::light(), ["#0b59a5", "#0B4F8A", "#0A4274", "#083D6B"]),
     ]
 }
 

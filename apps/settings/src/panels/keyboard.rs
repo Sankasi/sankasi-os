@@ -603,7 +603,17 @@ pub(super) fn draw(
     // Fn-lock (Dell: Fn+Esc) the toggle swaps the behaviour in software.
     draw_section_header(buf, font, x, cy, "Function Keys", theme);
     cy += section_h();
-    draw_card(buf, theme, x, cy, card_w, 2 * row_h as u32 + 16);
+    // BL4614: the Function Keys card holds one toggle row plus three caption
+    // lines of help text. At 1920×1080 the old fixed 2*row_h+16 height let
+    // the third caption line bleed past the card edge. Compute the real
+    // height from the caption content: three lines at caption line-height
+    // with 4 px gaps, plus 8 px bottom padding inside the card.
+    let fn_help_line_h: i32 = 14; // caption role line height at default size
+    let fn_help_lines: i32 = 3;
+    let fn_help_gap: i32 = 4;
+    let fn_help_bottom_pad: i32 = 8;
+    let fn_card_h = row_h as u32 + (fn_help_lines * fn_help_line_h + (fn_help_lines - 1) * fn_help_gap + fn_help_bottom_pad) as u32;
+    draw_card(buf, theme, x, cy, card_w, fn_card_h);
     buf.fill_rect(x + sankasi_toolkit::spacing::CARD_PAD as i32, cy + row_h - 1, card_w.saturating_sub(2 * sankasi_toolkit::spacing::CARD_PAD), 1, divider);
     draw_text(buf, font, x + 16, cy + 10, "Use F1, F2, etc. as standard function keys", theme.fg);
     let ftx = x + card_w as i32 - 52;
@@ -613,19 +623,16 @@ pub(super) fn draw(
     // BL4376: help caption. Where the firmware owns Fn-lock (Dell: Fn+Esc), the
     // hardware decides what the plain key sends and this toggle swaps it in software.
     {
-        // BL4376: two caption rows so the help never overruns the detail area
-        // at the narrow pane widths (bl2067).
         let mut cap = FontCache::for_role(sankasi_toolkit::typography::Role::Caption);
         cap.set_size(font.size_px());
         let help_col = theme.token("text_secondary").unwrap_or([0xA8, 0xAD, 0xB5]);
-        draw_text(buf, &mut cap, x + 16, cy + 10, "Off: the top row does volume, brightness and play controls.", help_col);
-        draw_text(buf, &mut cap, x + 16, cy + 24, "On: F1-F12 are ordinary keys.", help_col);
-        draw_text(buf, &mut cap, x + 16, cy + 38, "Dell laptops: Fn+Esc toggles this in hardware.", help_col);
+        draw_text(buf, &mut cap, x + 16, cy + 4, "Off: the top row does volume, brightness and play controls.", help_col);
+        draw_text(buf, &mut cap, x + 16, cy + 4 + fn_help_line_h + fn_help_gap, "On: F1-F12 are ordinary keys.", help_col);
+        draw_text(buf, &mut cap, x + 16, cy + 4 + 2 * (fn_help_line_h + fn_help_gap), "Dell laptops: Fn+Esc toggles this in hardware.", help_col);
     }
-    // BL4376: the card is drawn 16 px taller than two rows (three caption lines
-    // live in the second row's height), so advance cy by the extension too or
-    // the next section heading sits only 8 px below the drawn card edge.
-    cy += row_h + 16;
+    // BL4614: advance cy by the full card height so the next section heading
+    // measures its gap from the real card edge, not a guessed offset.
+    cy += (fn_card_h as i32) - row_h;
 
     // BL4376: the standard section gap before the next overline, then the
     // BL4255 12 px margin: the Shortcuts heading keeps 24 px clear of this card.

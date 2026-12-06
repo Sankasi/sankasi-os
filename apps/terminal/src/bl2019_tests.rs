@@ -58,7 +58,7 @@ fn bl2019_tabs_new_tab_and_both_splits_are_one_band_and_there_is_no_second_one()
     }
     // BL4108: the new-tab button follows the last tab, 28 x 28, centred in the band
     let (nx, ny, nw, nh) = tabs.new_tab_rect(W);
-    assert_eq!((nw, nh, ny), (28, 28, 4), "the + button is in the band");
+    assert_eq!((nw, nh, ny), (32, 32, 2), "the + button is in the band");
     assert!(ink_in(&buf, strip, (nx, ny, nw, nh)) > 10, "the + button is painted");
     let first = tabs::tab_bar_hit_in(INSET as f64 + 10.0, 10.0, tabs.len(), INSET, BAR_H);
     assert_eq!(first, Some((0, false)), "the first tab is in the same band, clear of the compositor's buttons");

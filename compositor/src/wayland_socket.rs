@@ -538,6 +538,14 @@ pub(crate) mod server {
             PositionerState,
             Option<u32>,
         )>,
+        /// BL4509: pending popup creations whose parent is a layer surface,
+        /// drained into CompositorState.layer_popups by drain_pending_buffers.
+        pub pending_layer_popups: Vec<(
+            crate::state::WindowId,
+            crate::state::ShellSurfaceId,
+            PositionerState,
+            Option<u32>,
+        )>,
         /// DP2: popup grab acquired this frame, drained into CompositorState.popup_grab.
         pub pending_popup_grab: Option<crate::state::WindowId>,
         /// w159: monotonic serial counter for pointer events.
@@ -1319,6 +1327,7 @@ pub(crate) mod server {
                                 primary_selection_state,
                 popup_surfaces: std::collections::HashMap::new(),
                 pending_popups: Vec::new(),
+                pending_layer_popups: Vec::new(),
                 pending_popup_grab: None,
                 pointer_serial: Serial::from(0u32),
                 start_time: std::time::Instant::now(),
@@ -4249,14 +4258,26 @@ pub(crate) mod server {
                 self.pending_popups.push((id, parent, positioner, None));
                 self.wayland_dirty = true;
             } else {
-                // Keep configuring untracked parents (for example nested popup
-                // surfaces); their initial handshake must not stall the client.
-                surface.with_pending_state(|pending| {
-                    pending.geometry = positioner.get_geometry();
-                    pending.positioner = positioner;
+                // BL4509: check if parent is a layer surface (e.g. top bar).
+                let layer_parent = surface.get_parent_surface().and_then(|ps| {
+                    self.layer_surfaces
+                        .iter()
+                        .find(|(_, s)| **s == ps)
+                        .map(|(sid, _)| *sid)
                 });
-                let _ = surface.send_configure();
-                warn!(window_id = id.0, "xdg_popup has no known parent toplevel");
+                if let Some(layer_parent_id) = layer_parent {
+                    self.pending_layer_popups.push((id, layer_parent_id, positioner, None));
+                    self.wayland_dirty = true;
+                } else {
+                    // Keep configuring untracked parents (for example nested popup
+                    // surfaces); their initial handshake must not stall the client.
+                    surface.with_pending_state(|pending| {
+                        pending.geometry = positioner.get_geometry();
+                        pending.positioner = positioner;
+                    });
+                    let _ = surface.send_configure();
+                    warn!(window_id = id.0, "xdg_popup has no known parent toplevel or layer surface");
+                }
             }
         }
 
@@ -8860,6 +8881,42 @@ pub(crate) mod server {
                 state.wayland_dirty = true;
             }
             self.state.pending_popups = waiting_popups;
+            // BL4509: drain pending layer-surface popup creations.
+            let mut waiting_layer_popups = Vec::new();
+            for (popup_id, parent_layer_id, positioner, token) in self.state.pending_layer_popups.drain(..) {
+                let Some(surface) = self.state.popup_surfaces.get(&popup_id).filter(|s| s.alive()) else {
+                    continue;
+                };
+                let Some(layer) = state.shell_surfaces.get(&parent_layer_id) else {
+                    waiting_layer_popups.push((popup_id, parent_layer_id, positioner, token));
+                    continue;
+                };
+                let parent_rect = layer.geometry;
+                let geometry = popup_geometry(state, parent_rect, positioner);
+                surface.with_pending_state(|pending| {
+                    pending.geometry = geometry;
+                    pending.positioner = positioner;
+                });
+                let geom = crate::state::Rect {
+                    x: geometry.loc.x, y: geometry.loc.y,
+                    width: geometry.size.w.max(1) as u32,
+                    height: geometry.size.h.max(1) as u32,
+                };
+                let pos = (geom.x, geom.y);
+                state.layer_popups.push(crate::state::LayerPopupState {
+                    id: popup_id,
+                    parent: parent_layer_id,
+                    geometry: geom,
+                    position: pos,
+                });
+                if let Some(token) = token {
+                    surface.send_repositioned(token);
+                } else {
+                    let _ = surface.send_configure();
+                }
+                state.wayland_dirty = true;
+            }
+            self.state.pending_layer_popups = waiting_layer_popups;
             // DP2: drain pending popup grab into CompositorState.popup_grab.
             if let Some(grab_id) = self.state.pending_popup_grab.take() {
                 state.popup_grab = Some(grab_id);

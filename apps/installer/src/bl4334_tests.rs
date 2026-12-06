@@ -164,6 +164,8 @@ fn bl4340_to_bl4344_the_last_contrast_and_copy_fixes() {
     s.disks = one_disk();
     s.selected_disk = Some(0);
     s.erase_confirmation = "ERASE".into();
+    // BL4480: ConfirmErase gates its Next button on erase_acknowledged (consent checkbox).
+    s.erase_acknowledged = true;
     let ready = drawn(&s, 1280, 800);
     assert!(count_colour(&ready, 1280, 800, [0x11, 0x18, 0x27]) > 20, "the enabled button's label is #111827");
     // BL4341: the unchecked encryption box has an #8995A6 border; BL4342: the metadata is #C7CDD6

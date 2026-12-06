@@ -506,4 +506,4 @@ mod bl3104_password_dialog;
 #[cfg(test)]
 #[path = "bl3108_shortcuts_editor.rs"]
 mod bl3108_shortcuts_editor;
-mod bl4584_text_scaling_reflow;
+pub mod bl4584_text_scaling_reflow;

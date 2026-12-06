@@ -173,3 +173,24 @@ fn bl4507_workspace_previews_are_16x9_landscape_with_sharp_source() {
         expected_aspect
     );
 }
+
+/// BL1410: workspace tiles in hub_layout are exactly 64×40 px.
+#[test]
+fn bl1410_workspace_tiles_are_64x40_in_hub_layout() {
+    let layout = hub_layout(4, 600.0);
+    assert!(!layout.workspaces.is_empty(), "BL1410: hub must have workspace tiles");
+    for (i, tile) in layout.workspaces.iter().enumerate() {
+        assert_eq!(tile.w, 64.0, "BL1410: tile {} width must be 64", i);
+        assert_eq!(tile.h, 40.0, "BL1410: tile {} height must be 40", i);
+    }
+}
+
+/// BL1410: hub_row_layout keeps tiles at 64×40 in narrow popups.
+#[test]
+fn bl1410_hub_row_layout_keeps_64x40_tiles() {
+    let layout = hub_row_layout(6, 320.0, 2);
+    for (i, tile) in layout.workspaces.iter().enumerate() {
+        assert_eq!(tile.w, 64.0, "BL1410: row tile {} width must be 64", i);
+        assert_eq!(tile.h, 40.0, "BL1410: row tile {} height must be 40", i);
+    }
+}

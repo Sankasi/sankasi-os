@@ -25,6 +25,27 @@ pub fn post_update_notification(summary: &str, body: &str, count: usize) -> anyh
     Ok(())
 }
 
+/// BL2834: Post a "restart required" notification with Restart now, Schedule and Later actions.
+/// The notification stays until dismissed (expire_ms = 0) so the user can act on it at any time.
+pub fn post_restart_required_notification() -> anyhow::Result<()> {
+    const RESTART_ACTIONS: &[(&str, &str)] = &[
+        ("restart-now", "Restart now"),
+        ("schedule-restart", "Schedule"),
+        ("later", "Later"),
+    ];
+    let id = sankasi_updates::notify::notify(&sankasi_updates::notify::Note {
+        app: "Sankasi Update Checker",
+        icon: "system-software-update",
+        summary: "Restart required",
+        body: "An update has been installed. Restart to apply it.",
+        actions: RESTART_ACTIONS,
+        expire_ms: 0, // stays until dismissed
+        update_count: None,
+    })?;
+    log::info!("Restart-required notification posted (id={})", id);
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     #[test]

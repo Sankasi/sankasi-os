@@ -332,16 +332,17 @@ impl Theme {
             x,
             chf,
             shadows,
-            glass_blur: t["glass"]["panel"]["blur"].as_f64().unwrap_or(20.0) as f32,
+            // BL4625: glass config lives at the top level of design/tokens.json, not per-theme.
+            glass_blur: tokens()["glass"]["panel"]["blur"].as_f64().unwrap_or(20.0) as f32,
             glass_tint_alpha: {
-                let ta = &t["glass"]["panel"]["tint_alpha"];
+                let ta = &tokens()["glass"]["panel"]["tint_alpha"];
                 if name.ends_with("light") {
                     ta["light"].as_f64().unwrap_or(0.82) as f32
                 } else {
                     ta["dark"].as_f64().unwrap_or(0.76) as f32
                 }
             },
-            glass_saturate: t["glass"]["panel"]["saturate"].as_f64().unwrap_or(1.2) as f32,
+            glass_saturate: tokens()["glass"]["panel"]["saturate"].as_f64().unwrap_or(1.2) as f32,
             reduce_transparency: false,
             reduce_motion: false,
             text_scale: 1.0,
@@ -1342,10 +1343,10 @@ mod bl2012_link_contrast_tests {
     /// meet 4.5:1 contrast against surface, and have the exact hex values specified in the rev1 spec.
     #[test]
     fn bl2348_text_action_tokens_meet_contrast_and_match_spec_values() {
-        // §3.1 and §3.3 exact hex values from depth-text-glass-rev1.md
-        const DARK_ACTION: [u8; 3] = [0x5A, 0x9F, 0xD4];
+        // §3.1 and §3.3 exact hex values from design/tokens.json text_roles
+        const DARK_ACTION: [u8; 3] = [0x5F, 0xA4, 0xD9];
         const DARK_ACTION_HOVER: [u8; 3] = [0x7A, 0xB8, 0xE8];
-        const LIGHT_ACTION: [u8; 3] = [0x1B, 0x6A, 0xAF];
+        const LIGHT_ACTION: [u8; 3] = [0x0B, 0x5A, 0x9F];
         const LIGHT_ACTION_HOVER: [u8; 3] = [0x15, 0x5A, 0x96];
         const DARK_SURFACE: [u8; 3] = [0x1A, 0x1D, 0x23];
         const LIGHT_SURFACE: [u8; 3] = [0xF4, 0xF5, 0xF7];
@@ -1356,11 +1357,11 @@ mod bl2012_link_contrast_tests {
 
         // Verify exact token values match §3 spec
         let da = dark.text_action();
-        assert_eq!(da, DARK_ACTION, "BL2348: dark text_action must be #5A9FD4 per §3.1");
+        assert_eq!(da, DARK_ACTION, "BL2348: dark text_action must be #5FA4D9 per tokens.json text_roles.dark");
         let dah = dark.text_action_hover();
         assert_eq!(dah, DARK_ACTION_HOVER, "BL2348: dark text_action_hover must be #7AB8E8 per §3.3");
         let la = light.text_action();
-        assert_eq!(la, LIGHT_ACTION, "BL2348: light text_action must be #1B6AAF per §3.1");
+        assert_eq!(la, LIGHT_ACTION, "BL2348: light text_action must be #0B5A9F per tokens.json text_roles.light");
         let lah = light.text_action_hover();
         assert_eq!(lah, LIGHT_ACTION_HOVER, "BL2348: light text_action_hover must be #155A96 per §3.3");
 
@@ -1480,6 +1481,32 @@ mod bl4583_tests {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod bl4625_tests {
+    use super::*;
+
+    /// BL4625: light-theme glass matches BL4477 visible-glass rule — tint_alpha 0.62,
+    /// saturate 1.15, blur 60 px. the maintainers reported a pervasive dim grey on the test laptop's light
+    /// theme; these values give ~38 % wallpaper visibility with illegible text behind.
+    #[test]
+    fn bl4625_light_glass_matches_bl4477_rule() {
+        let t = Theme::light();
+        assert!((t.glass_tint_alpha - 0.62).abs() < 0.01, "BL4625: light tint_alpha must be 0.62, got {}", t.glass_tint_alpha);
+        assert!((t.glass_saturate - 1.15).abs() < 0.01, "BL4625: light saturate must be 1.15, got {}", t.glass_saturate);
+        assert!((t.glass_blur - 60.0).abs() < 1.0, "BL4625: light blur must be 60 px, got {}", t.glass_blur);
+    }
+
+    /// BL4625: dark-theme glass also matches BL4477 — same tint_alpha and saturate,
+    /// ensuring consistent glass appearance across both themes.
+    #[test]
+    fn bl4625_dark_glass_matches_bl4477_rule() {
+        let t = Theme::dark();
+        assert!((t.glass_tint_alpha - 0.62).abs() < 0.01, "BL4625: dark tint_alpha must be 0.62, got {}", t.glass_tint_alpha);
+        assert!((t.glass_saturate - 1.15).abs() < 0.01, "BL4625: dark saturate must be 1.15, got {}", t.glass_saturate);
+        assert!((t.glass_blur - 60.0).abs() < 1.0, "BL4625: dark blur must be 60 px, got {}", t.glass_blur);
     }
 }
 

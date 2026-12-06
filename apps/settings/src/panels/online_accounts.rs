@@ -199,9 +199,36 @@ pub(super) fn draw(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i
         hits::add(x + w as i32 - 12 - bw as i32, ry + 2, bw, 32, Act::OnlineRemoveAsk(a.id.clone()));
     }
     cy += rows * 36 + 12;
-    let bw = font.measure("Add online account").ceil() as u32 + 32;
-    // the secondary action: "Add User" in the Users pane is the primary one (look-and-feel section 4)
-    draw_secondary_button(buf, font, x, cy, bw, "Add online account", theme);
-    hits::add(x, cy, bw, 36, Act::OnlineAdd);
-    cy + 36 + 24 - y
+    let add_label = "Add online account";
+    let bw = font.measure(add_label).ceil() as u32 + 32;
+    // BL4626: check capability; render proper disabled style with reason line when
+    // online accounts are not available, instead of a broken-looking control.
+    let cap = crate::host::capability::control_state("accounts", "online.add");
+    match &cap {
+        crate::host::capability::ControlState::Enabled => {
+            // the secondary action: "Add User" in the Users pane is the primary one (look-and-feel section 4)
+            draw_secondary_button(buf, font, x, cy, bw, add_label, theme);
+            hits::add(x, cy, bw, 36, Act::OnlineAdd);
+            cy + 36 + 24 - y
+        }
+        crate::host::capability::ControlState::Disabled { reason } => {
+            sankasi_toolkit::controls::draw_button_disabled(buf, theme, x, cy, bw as i32, 36);
+            sankasi_toolkit::typography::with_role_scaled(
+                sankasi_toolkit::typography::Role::Headline,
+                font.role_scale(),
+                |f| draw_text(buf, f, x + 12, cy + 10, add_label, theme.mut_),
+            );
+            // BL4626: reason line below the disabled button explaining why it is unavailable.
+            let reason_y = cy + 36 + 4;
+            draw_text(
+                buf,
+                font,
+                x,
+                reason_y,
+                reason.as_str(),
+                theme.token("warning").unwrap_or([237, 170, 56]),
+            );
+            reason_y + 18 + 24 - y
+        }
+    }
 }

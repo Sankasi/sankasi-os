@@ -316,7 +316,7 @@ fn bl1245_button_sides_and_sidebar_alpha_keep_the_shared_header_safe() {
                     }
                 }
                 let focus = focusnav::FilesFocus::new();
-                let tree = a11y_tree::tree(&model, &content, &focus, (640, 480));
+                let tree = a11y_tree::tree(&model, &content, &focus, (640, 480), &crate::sidebar::Sidebar::new());
                 let forward = tree
                     .nodes
                     .iter()

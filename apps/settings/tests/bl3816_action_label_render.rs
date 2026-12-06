@@ -68,13 +68,13 @@ fn bl3816_light_action_label_has_4_5_contrast_on_card() {
     assert_eq!(c, action_colour, "BL3816: light rendered pixel must match text_action");
 }
 
-/// BL3816: text_action token value matches spec (#5A9FD4 dark, #1B6AAF light).
+/// BL3816: text_action token value matches spec (#5FA4D9 dark, #0B5A9F light).
 #[test]
 fn bl3816_text_action_token_values_match_spec() {
     let dark = Theme::dark();
     let light = Theme::light();
-    assert_eq!(dark.text_action(), [0x5A, 0x9F, 0xD4], "BL3816: dark text_action must be #5A9FD4");
-    assert_eq!(light.text_action(), [0x1B, 0x6A, 0xAF], "BL3816: light text_action must be #1B6AAF");
+    assert_eq!(dark.text_action(), [0x5F, 0xA4, 0xD9], "BL3816: dark text_action must be #5FA4D9");
+    assert_eq!(light.text_action(), [0x0B, 0x5A, 0x9F], "BL3816: light text_action must be #0B5A9F");
 }
 
 /// BL3816: text_action_hover is distinct from text_action.

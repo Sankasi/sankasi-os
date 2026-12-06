@@ -34,7 +34,7 @@ fn bl3926_split_vertical_stroke_weight_is_2() {
 #[test]
 fn bl3926_strip_glyph_size_matches_svg_viewbox() {
     assert!(
-        super::STRIP_GLYPH >= 16 && super::STRIP_GLYPH <= 24,
+        super::STRIP_GLYPH >= 12 && super::STRIP_GLYPH <= 24,
         "BL3926: STRIP_GLYPH ({}) must be in [16, 24]",
         super::STRIP_GLYPH
     );

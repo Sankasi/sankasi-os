@@ -21,8 +21,9 @@ fn every_token_is_substituted_with_one_audit_record() {
         assert_eq!((rec.token.as_str(), rec.setting), (t.name.as_str(), "reduce_motion"));
         let expected = match t.name.as_str() {
             "instant" | "light.fade" | "light.settle" | "tracking" => (ReducedMode::Same, None),
+            // BL4585: reduce_motion caps crossfades at 100 ms (fade_ms base 120 min 100)
             "geometry.standard" | "geometry.quick" | "geometry.emphasis" | "geometry.overview" => {
-                (ReducedMode::CrossFade, Some(Motion::CrossFade { ms: 120.0 }))
+                (ReducedMode::CrossFade, Some(Motion::CrossFade { ms: 100.0 }))
             }
             "direct.track" => (ReducedMode::Follow1To1, Some(Motion::FollowOneToOne)),
             "direct.rubber" => (ReducedMode::Clamp, Some(Motion::ClampAtLimit)),

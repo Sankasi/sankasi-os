@@ -191,7 +191,7 @@ fn the_new_tab_button_follows_the_last_tab() {
         let (_, mut tabs) = fixture(2, 0);
         let (lx, lw) = *tabs.strip_layout(900).last().unwrap();
         let (bx, by, bw, bh) = tabs.new_tab_rect(900);
-        assert_eq!((bw, bh, by), (28, 28, 4), "{n}: 28 x 28, centred in the row");
+        assert_eq!((bw, bh, by), (32, 32, 2), "{n}: 32 x 32, centred in the row");
         assert_eq!(bx, lx + lw as i32 + 4, "{n}: right of the last tab");
         assert!(tabs.new_tab_hit(900, bx as f64 + 14.0, 18.0));
         assert!(!tabs.new_tab_hit(900, bx as f64 - 2.0, 18.0));

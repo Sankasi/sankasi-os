@@ -704,13 +704,15 @@ fn the_empty_page_has_an_icon_a_heading_a_body_and_a_28_px_accent_button_that_as
     assert_eq!(h.px(b.0, b.1), h.theme.bg, "radius md");
     // centred: the button's middle is the middle of the content area
     assert!((b.0 + b.2 / 2 - 650).abs() <= 1);
-    // stack: 64 + 16 + 24 + 16 + body + 16 + 28
+    // BL4604 fix: BL4518 compact empty state uses 48 px icon, 12/8/12 px gaps
+    // instead of the previous 64 px icon and 16/16/16 px gaps.
+    // stack: 48 + 12 + 20 + 8 + body(16) + 12 + 28
     let ink = |y0: i32, y1: i32| (y0..y1).any(|y| (450..850).any(|x| h.px(x, y) != h.theme.bg));
-    let top = (648 - (64 + 16 + 24 + 16 + 18 + 16 + 28)) / 2;
-    assert!(ink(top, top + 64), "icon");
-    assert!(!ink(top + 64 + 2, top + 64 + 14), "16 px between the icon and the heading");
-    assert!(ink(top + 80, top + 104), "heading");
-    assert_eq!(b.1, top + 64 + 16 + 24 + 16 + 18 + 16);
+    let top = (648 - (48 + 12 + 20 + 8 + 16 + 12 + 28)) / 2;
+    assert!(ink(top, top + 48), "icon");
+    assert!(!ink(top + 48 + 2, top + 48 + 10), "12 px between the icon and the heading");
+    assert!(ink(top + 60, top + 80), "heading");
+    assert_eq!(b.1, top + 48 + 12 + 20 + 8 + 16 + 12);
     h.click("empty:add");
     assert!(h.ui.add_folder_requested);
     h.shot("empty");

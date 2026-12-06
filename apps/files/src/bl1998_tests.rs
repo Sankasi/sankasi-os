@@ -304,7 +304,7 @@ fn ctrl_s_saves_escape_asks_only_when_dirty_ctrl_f_jumps_to_a_match_and_an_error
     let content = crate::view::ContentView::new();
     let mut focus = crate::focusnav::FilesFocus::new();
     focus.sync();
-    let tree = crate::a11y_tree::tree(&l.w.model, &content, &focus, (crate::batch2_harness::W, crate::batch2_harness::H));
+    let tree = crate::a11y_tree::tree(&l.w.model, &content, &focus, (crate::batch2_harness::W, crate::batch2_harness::H), &crate::sidebar::Sidebar::new());
     assert!(tree.nodes.iter().any(|n| n.key == "transfer-status" && n.name.starts_with("Error on line 3:")), "the newest announcement is a live node");
     let _ = ActiveDialog::Panel;
 }

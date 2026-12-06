@@ -384,6 +384,11 @@ impl Sidebar {
         self.places.iter().filter(|p| p.path.starts_with(crate::saved_search::SCHEME)).map(|p| (p.label.clone(), p.path.to_string_lossy().into_owned())).collect()
     }
 
+    /// BL4615: the place labels in display order, for the accessibility tree when the sidebar is collapsed.
+    pub fn place_labels(&self) -> Vec<String> {
+        self.places.iter().map(|p| p.label.clone()).collect()
+    }
+
     /// BL1933: the rows as (label, path), for tests.
     #[cfg(test)]
     pub fn places_for_test(&self) -> Vec<(String, PathBuf)> {

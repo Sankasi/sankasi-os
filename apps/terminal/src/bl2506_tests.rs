@@ -96,10 +96,10 @@ fn bl2506_osc8_hyperlink_stores_url_and_copy_link_address_in_context_menu() {
         [106, 175, 230],
         "BL2506: dark text_link must be #6AAFE6"
     );
-    // Light theme text_link is [14, 92, 168] per current theme definition.
+    // Light theme text_link is [11, 89, 165] per current theme definition.
     assert_eq!(
         light_link.unwrap(),
-        [14, 92, 168],
+        [11, 89, 165],
         "BL2506: light text_link must match the theme's defined value"
     );
 

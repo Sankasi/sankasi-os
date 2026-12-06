@@ -21,8 +21,8 @@ fn bl2618_privacy_step_has_three_rows_at_36px_height() {
     );
     for (i, item) in items.iter().enumerate() {
         assert_eq!(
-            item.h, 72,
-            "BL2618: row {} height must be the 72 px two-line row (BL4441), got {}",
+            item.h, 88,
+            "BL2618: row {} height must be 88 px (BL4508 comfortable readability), got {}",
             i, item.h
         );
     }

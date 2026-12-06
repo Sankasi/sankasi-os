@@ -600,8 +600,9 @@ pub fn notif_group_overflow_rect(w: f32, top: f32) -> (f32, f32, f32, f32) {
     (w - PAD - 8.0 - NOTIF_COUNT_PILL_W - 6.0 - NOTIF_OVERFLOW_W, cy, NOTIF_OVERFLOW_W, ch)
 }
 
-/// BL3987: the History button row at the bottom of the notification list.
-pub const NOTIF_HISTORY_H: f32 = 28.0;
+/// BL4616: the History button row matches the tab strip height (32 px) so tabs
+/// and history controls are visually balanced — previously 28 px looked smaller.
+pub const NOTIF_HISTORY_H: f32 = crate::today::TAB_H;
 /// BL4128: the History button sits section_gap (12 px) below the last group's
 /// content, so the panel height follows its content instead of leaving an
 /// empty middle. `ph` is the panel height; the History button is placed at
@@ -966,8 +967,8 @@ pub struct HubLayout {
 // vertically relative to the real output proportions. With a full label
 // ("Workspace 1", etc.) rendered below each tile. The search field is 360 × 40 px
 // and sits 24 px beneath the workspace row.
-pub const WORKSPACE_PREVIEW_W: f32 = 128.0;
-pub const WORKSPACE_PREVIEW_H: f32 = 72.0;
+pub const WORKSPACE_PREVIEW_W: f32 = 64.0;
+pub const WORKSPACE_PREVIEW_H: f32 = 40.0;
 pub const WORKSPACE_LABEL_H: f32 = 18.0;
 pub const OVERVIEW_SEARCH_W: f32 = 360.0;
 pub const OVERVIEW_SEARCH_H: f32 = 40.0;
@@ -976,9 +977,9 @@ pub const OVERVIEW_SEARCH_GAP: f32 = 24.0;
 pub fn hub_layout(workspace_count: usize, popup_w: f32) -> HubLayout {
     let n = workspace_count.min(HUB_MAX_WORKSPACES);
     let avail = popup_w - 2.0 * HUB_PAD;
-    // BL4397: fixed 112 px previews; when the popup is narrower than the full set,
+    // BL4397: fixed 64×40 previews; when the popup is narrower than the full set,
     // the existing horizontal-scroll clip keeps every tile reachable.
-    let gap = 8.0;
+    let gap = 6.0;
     let w = WORKSPACE_PREVIEW_W.min(avail);
     let mut y = 16.0;
     let workspaces_label_y = y;
@@ -1012,9 +1013,9 @@ pub fn hub_row_layout(workspace_count: usize, popup_w: f32, focus: usize) -> Hub
     let n = layout.workspaces.len();
     let tw = WORKSPACE_PREVIEW_W;
     let th = WORKSPACE_PREVIEW_H;
-    let pitch = tw + 8.0; // tile width + gap
+    let pitch = tw + 6.0; // tile width + gap
     let width = (popup_w - 2.0 * HUB_PAD).max(0.0);
-    let content_width = (n + 1) as f32 * pitch - 8.0;
+    let content_width = (n + 1) as f32 * pitch - 6.0;
     let offset = ((focus.min(n) as f32 * pitch + tw) - width)
         .max(0.0).min((content_width - width).max(0.0));
     let y = layout.plus.y;

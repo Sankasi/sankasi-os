@@ -46,7 +46,10 @@ fn a_forty_character_title_renders_on_two_lines_and_exposes_its_full_text_as_the
             let (x0, x1) = (cx + 76, cx + cw - 20);
             let long = frame(&state_with(FORTY), &theme, scale);
             let short = frame(&state_with("Files"), &theme, scale);
-            let rows = |b: &Renderer| ink_rows(b, scale, x0, x1, cy + 6, cy + 36, raised);
+            // BL4600: BL4514 compacted card title positions — single-line at cy+12,
+            // two-line at cy+6 and cy+22, line height 16. Scan cy+4..cy+28 to cover
+            // both cases without catching the origin line at cy+30/38.
+            let rows = |b: &Renderer| ink_rows(b, scale, x0, x1, cy + 4, cy + 28, raised);
             let (long_rows, short_rows) = (rows(&long), rows(&short));
             let bands = |r: &[i32]| r.windows(2).filter(|w| w[1] - w[0] > 1).count() + usize::from(!r.is_empty());
             assert_eq!(bands(&long_rows), 2, "the long title paints two text lines at scale {scale}: rows {long_rows:?}");

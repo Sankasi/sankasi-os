@@ -21,7 +21,8 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 . "${SCRIPT_DIR}/bar-layout.sh"
 
 SCREENSHOT_DIR="$HOME/Pictures/Screenshots"
-SOCK_PATH="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/sankasi/compositor.sock"
+# BL4451: use runtime_dir helper for compositor socket path (sankasi/sankasi fallback).
+SOCK_PATH=$(python3 -I -c "from runtime_dir import compositor_sock; print(compositor_sock())")
 mkdir -p "$SCREENSHOT_DIR"
 fail() { echo "FAIL $ROW $1"; exit 1; }
 
@@ -36,9 +37,11 @@ BAR_PROCS=$(pgrep -x sankasi-top-bar | wc -l)
 SHOT="$SCREENSHOT_DIR/tb1-bar-only-shell-$(date +%s).png"
 timeout 10 grim "$SHOT" 2>/dev/null
 
-RESULT=$(python3 -I - "$SOCK_PATH" "$BAR_LAYOUT_FILE" "$SHOT" <<'PY'
+RESULT=$(python3 -I - "$BAR_LAYOUT_FILE" "$SHOT" <<'PY'
 import json, re, socket, sys, os
-sock, layout_file, shot = sys.argv[1:4]
+from runtime_dir import compositor_sock  # BL4451
+layout_file, shot = sys.argv[1:3]
+sock = compositor_sock()
 s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM); s.settimeout(5)
 try:
     s.connect(sock)

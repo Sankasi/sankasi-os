@@ -842,7 +842,9 @@ mod tests {
             let (cx, cy, _, _) = crate::browse_model::card_rect_w(slot, 1200);
             assert_ne!(rgb(&b, cx + 40, cy + 38), raised, "slot {slot}: the icon block");
             assert_ne!(rgb(&b, cx + 20, cy + 76), raised, "slot {slot}: a text line");
-            assert_eq!(rgb(&b, cx + 190, cy + 130), raised, "slot {slot}: card surface");
+            // BL4600: BL4514 reduced CARD_H from 160 to 128; cy+130 was outside the card.
+            // Sample near bottom-right of the 128px card, away from skeleton elements at y+14/72/90/116.
+            assert_eq!(rgb(&b, cx + 190, cy + 100), raised, "slot {slot}: card surface");
         }
         s.catalog_status.refreshing = false;
         assert!(!s.is_loading(), "not loading once the fetch ended");
@@ -858,7 +860,9 @@ mod tests {
         let (gx, gy, _, _) = crate::browse_model::card_rect_w(0, 1200);
         let lit = (gx..gx + 700).any(|x| (gy..gy + 450).any(|y| rgb(&b, x, y) == theme.fg));
         assert!(lit, "the empty state's title in the foreground colour");
-        assert_eq!(rgb(&b, gx + 30, gy + 400), crate::design::card_fill(&theme), "on a card panel");
+        // BL4600: BL4514 reduced CARD_H from 160 to 128; gy+400 was outside the grid.
+ // Sample within the first card row of the empty-state panel (CARD_H=128).
+ assert_eq!(rgb(&b, gx + 30, gy + 100), crate::design::card_fill(&theme), "on a card panel");
     }
 
     /// Design pass: an install in flight shows the progress bar (accent fill) on the card instead of the button.
@@ -1495,12 +1499,17 @@ mod bl1356_spacing_tests {
             let edges: Vec<_> = (200..550).filter(|&x| rgb(x, 120) == line).collect();
             let left = *edges.first().unwrap(); let right = *edges.last().unwrap() + 1;
             assert_eq!(left - 200, 32, "actual card border starts 32px after sidebar");
-            let bottom = (140..240).filter(|&y| rgb((left + right) / 2, y) == line).max().unwrap() + 1;
-            let rows: Vec<_> = (140..230).filter(|&y| (right-90..right).filter(|&x| rgb(x, y) == theme.accent).count() > 12).collect();
-            assert_eq!(rows.len(), 28, "actual Install pill height uses the standard row token");
+            // BL4600: BL4514 reduced CARD_H from 160 to 128; the Install pill sits at
+            // cy + CARD_H - CARD_PAD - ROW = 40+128-12-28 = 128, spanning y=128..156.
+            // Scan within the card bounds (cy..cy+CARD_H = 40..168) instead of the old 140..230.
+            let card_bottom = (40 + crate::browse_model::CARD_H) as usize;
+            let bottom = (40usize..card_bottom + 10).filter(|&y| rgb((left + right) / 2, y) == line).max().unwrap() + 1;
+            let rows: Vec<_> = (40usize..card_bottom).filter(|&y| ((right - 90) as usize..right as usize).filter(|&x| rgb(x, y) == theme.accent).count() > 12).collect();
+            let pill_h = sankasi_toolkit::spacing::ROW as usize;
+            assert_eq!(rows.len(), pill_h, "actual Install pill height uses the standard row token ({pill_h}px)");
             assert_eq!(bottom - (*rows.last().unwrap() + 1), 12, "actual bottom card padding");
-            let columns: Vec<_> = (right-100..right).filter(|&x| (rows[0]..rows[0]+28).filter(|&y| rgb(x, y) == theme.accent).count() > 8).collect();
-            assert_eq!(right - (*columns.last().unwrap() + 1), 12, "actual right card padding");
+            let columns: Vec<_> = ((right - 100) as usize..right as usize).filter(|&x| (rows[0]..rows[0] + pill_h).filter(|&y| rgb(x, y) == theme.accent).count() > 8).collect();
+            assert_eq!(right as usize - (*columns.last().unwrap() + 1), 12, "actual right card padding");
             let (w, h) = image.size_px();
             let mut ppm = format!("P6\n{w} {h}\n255\n").into_bytes();
             ppm.extend(image.pixels().iter().flat_map(|&p| sankasi_toolkit::render::u32_to_rgb(p)));

@@ -276,3 +276,81 @@ fn bl3750_check8_the_number_badge_is_a_20_px_circle_6_px_in_below_the_strip() {
         assert!(!is_badge(left + 1, top + 1), "tile {i}: the corner outside the circle is the screen");
     }
 }
+
+/// BL4618: at 1920x1080 @2x (the design review size), the last control in EVERY pane
+/// scrolls fully above the Reset to Defaults footer. The footer band is FOOTER_H (44 px)
+/// at the bottom of the viewport; content must end at or above viewport_height - FOOTER_H - 32
+/// (the 32 px clearance). This catches regressions where new content is added to a pane
+/// without updating note_bottom calls, causing the last control to clip under the footer.
+#[test]
+fn bl4618_every_pane_last_control_scrolls_above_footer_at_1920x1080_scale_2() {
+    let positions: Vec<(String, i32, i32)> = vec![("DP-1".into(), 0, 0)];
+    let heads = vec![head("DP-1", 1920, 1080, (0, 0))];
+    crate::desktop_config::with_live_heads_for_test(heads, || {
+        crate::display_layout::install_test_positions(positions);
+        let theme = Theme::dark();
+        let mut font = FontCache::new(13.0);
+        let mut icons = IconCache::new();
+        let mut fm = FocusManager::new();
+        panels::ARRANGE.with(|a| *a.borrow_mut() = panels::ArrangeUi::default());
+        let (lw, lh) = (1920u32, 1080u32);
+        let footer_h = panels::links_ui::FOOTER_H as u32;
+        let side = crate::layout::sidebar_w() as usize;
+
+        // Built-in pane labels (from host/sidebar.rs SIDEBAR_ORDER). Contributed panes
+        // are appended at runtime and have their own layout contracts, so we skip them.
+        const BUILTIN_LABELS: [&str; 23] = [
+            "Display", "Network", "Bluetooth", "Sound", "Power", "Users", "Wallpaper",
+            "Keyboard", "Appearance", "Mouse & Touchpad", "Privacy & Security",
+            "Biometrics", "Date & Time", "Region & Language", "About", "Accessibility",
+            "Apps", "Default Apps", "Focus", "Notifications", "Printers", "Startup",
+            "Updates",
+        ];
+        for (pane_idx, panel) in crate::state::PANELS.iter().enumerate() {
+            let label = panel.label();
+            // Skip contributed/third-party panes — they have their own layout contracts.
+            if !BUILTIN_LABELS.contains(&label) {
+                continue;
+            }
+            // BL4618: compute per-pane limit matching state.rs scroll formula.
+            // Panes with a Reset footer use FOOTER_H inset + 32 px clearance;
+            // panes without one use bottom_pad (32) inset + SCROLL_END_PAD (24) clearance.
+            let has_footer = crate::pane_reset::has_reset(label);
+            let (bottom_inset, clearance) = if has_footer {
+                (footer_h, 32u32)
+            } else {
+                (32u32, crate::layout::SCROLL_END_PAD as u32)
+            };
+            let limit = lh - bottom_inset - clearance;
+            panels::hits::clear();
+            panels::reset_content_bottom();
+            let mut state = SettingsState::new();
+            state.set_active_panel(pane_idx);
+            let mut buf = Renderer::new_scaled_f(lw, lh, 2.0);
+            draw_frame(&mut buf, &theme, &mut font, &mut icons, &state, &mut fm);
+            // Scroll to end and redraw so max_scroll is computed and content_bottom is tracked.
+            state.scroll_by(1_000_000);
+            draw_frame(&mut buf, &theme, &mut font, &mut icons, &state, &mut fm);
+            // Scan for the last non-background pixel in the content area (above the footer band).
+            let (pw, _) = buf.size_px();
+            let bg = sankasi_toolkit::render::rgb_to_u32(theme.panel);
+            let mut last_ink_y: u32 = 0;
+            let scan_bottom = (lh - footer_h) * 2; // physical pixels above footer band
+            for y in (0..scan_bottom).rev() {
+                for x in ((side + 32) * 2)..((side + 32 + 560) * 2) {
+                    if buf.pixels()[y as usize * pw as usize + x as usize] != bg {
+                        last_ink_y = y / 2; // back to logical
+                        break;
+                    }
+                }
+                if last_ink_y > 0 {
+                    break;
+                }
+            }
+            assert!(
+                last_ink_y <= limit,
+                "BL4618: pane '{label}' (index {pane_idx}): last content pixel at y={last_ink_y} exceeds footer clearance limit {limit} (viewport {lh}, bottom_inset {bottom_inset}, clearance {clearance}, has_footer {has_footer})"
+            );
+        }
+    });
+}

@@ -25,7 +25,7 @@ fn tree_of(w: &mut Win) -> Tree {
     w.draw();
     let mut focus = crate::focusnav::FilesFocus::new();
     focus.sync();
-    crate::a11y_tree::tree(&w.model, &w.content, &focus, (W, H))
+    crate::a11y_tree::tree(&w.model, &w.content, &focus, (W, H), &crate::sidebar::Sidebar::new())
 }
 
 fn announced(t: &Tree) -> String {

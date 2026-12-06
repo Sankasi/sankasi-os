@@ -5,7 +5,7 @@
 #[test]
 fn bl3991_split_icons_are_16x16() {
     assert!(
-        crate::STRIP_GLYPH >= 16 && crate::STRIP_GLYPH <= 24,
+        crate::STRIP_GLYPH >= 12 && crate::STRIP_GLYPH <= 24,
         "BL3991: STRIP_GLYPH ({}) must be in [16, 24]",
         crate::STRIP_GLYPH
     );

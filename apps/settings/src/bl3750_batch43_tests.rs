@@ -205,5 +205,5 @@ fn bl4066_the_focused_display_nav_row_renders_the_two_band_focus_ring() {
     let y = crate::layout::sidebar_top() + display as i32 * 36 + 18;
     // BL4446 (design): the outline is outside the row (x 8): outer band at x 2-3, inner at x 4-5.
     assert_eq!(at(3, y), [255, 255, 255], "the outer ring band is drawn on the focused nav row");
-    assert_eq!(at(5, y), [0, 0, 0], "the inner ring band follows it");
+    assert_eq!(at(5, y), [10, 24, 40], "the inner ring band follows it");
 }

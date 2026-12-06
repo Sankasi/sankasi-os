@@ -1385,6 +1385,15 @@ pub struct PendingKeyEvent {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ShellSurfaceId(pub u64);
 
+/// BL4509: popup parented to a layer surface (e.g. top bar menu).
+#[derive(Debug, Clone)]
+pub struct LayerPopupState {
+    pub id: WindowId,
+    pub parent: ShellSurfaceId,
+    pub geometry: Rect,
+    pub position: (i32, i32),
+}
+
 /// Geometry rectangle shared across all modules.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Rect {
@@ -2812,6 +2821,8 @@ pub struct CompositorState {
     pub content_labels: HashMap<WindowId, sankasi_permissions::transfer::Label>,
     /// All shell surfaces. Key = ShellSurfaceId.
     pub shell_surfaces: HashMap<ShellSurfaceId, ShellSurfaceState>,
+    /// BL4509: popups parented to layer surfaces (e.g. top bar menus).
+    pub layer_popups: Vec<LayerPopupState>,
     /// OR14: pending xdg-activation requests awaiting first buffer commit or 10 s timeout.
     /// Keyed by activation token string; value carries app_id and start time for busy cursor.
     pub pending_activations: HashMap<String, PendingActivation>,
@@ -4025,6 +4036,7 @@ impl CompositorState {
             data_labels: HashMap::new(),
             content_labels: HashMap::new(),
             shell_surfaces: HashMap::new(),
+            layer_popups: Vec::new(),
             // OR14: no pending activations at startup; populated by XdgActivationHandler.
             pending_activations: HashMap::new(),
             clipboard_manager: crate::seat::clipboard::ClipboardManager::new(),

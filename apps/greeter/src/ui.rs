@@ -3963,10 +3963,12 @@ mod bl4465_tests {
         let r = alice_tile.3 as i32 / 2;
         let cx = alice_tile.1 + r;
         let cy = alice_tile.2 + r;
-        // BL4465 debug showed the focus ring stroke lands at r+3..r+4 with colour ~[149,195,246].
-        // Sample at r+3 (the inner edge of the 2 px stroke centred at r+3).
-        let ring_x = (cx + r + 3) as usize;
-        let ring_y = cy as usize;
+        // BL4604 fix: the stroke_rr bounding rect is a square with rounded corners;
+        // sampling at the horizontal extreme (cx + r + 3) lands near the corner where
+        // anti-aliased coverage drops to near-zero. Sample at the vertical midpoint
+        // of the stroke (cy - r - 2) where the rounded rect has full coverage.
+        let ring_x = cx as usize;
+        let ring_y = (cy - r - 2) as usize;
         let (bw_px, _) = buf.size_px();
         let stride = bw_px as usize;
         let px = buf.pixels();

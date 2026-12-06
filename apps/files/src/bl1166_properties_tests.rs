@@ -60,7 +60,7 @@ fn bl1166_real_file_properties_fields_are_visible_readable_and_match_live_metada
                 &content,
             );
             focus.sync();
-            let tree = a11y_tree::tree(&model, &content, &focus, frame.size());
+            let tree = a11y_tree::tree(&model, &content, &focus, frame.size(), &crate::sidebar::Sidebar::new());
             for (key, expected) in [
                 ("kind", "Text File"),
                 ("size", "8,192 bytes (8 KB)"),
@@ -233,7 +233,7 @@ fn bl1166_special_permissions_remain_accurate_after_the_permissions_tab_edits_th
     );
     let mut focus = FilesFocus::new();
     focus.sync();
-    let tree = a11y_tree::tree(&model, &content, &focus, frame.size());
+    let tree = a11y_tree::tree(&model, &content, &focus, frame.size(), &crate::sidebar::Sidebar::new());
     let field = tree
         .nodes
         .iter()
@@ -253,7 +253,7 @@ fn bl1166_special_permissions_remain_accurate_after_the_permissions_tab_edits_th
         &content,
     );
     focus.sync();
-    let closed = a11y_tree::tree(&model, &content, &focus, frame.size());
+    let closed = a11y_tree::tree(&model, &content, &focus, frame.size(), &crate::sidebar::Sidebar::new());
     assert!(
         closed.nodes.iter().all(|n| !n.key.starts_with("property-")),
         "closed modal must not leave stale property fields"

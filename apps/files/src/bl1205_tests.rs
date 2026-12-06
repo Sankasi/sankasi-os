@@ -161,7 +161,7 @@ impl Window {
         self.draw();
         let mut focus = crate::focusnav::FilesFocus::new();
         focus.sync();
-        let tree = crate::a11y_tree::tree(&self.model, &self.content, &focus, (1100, 1000));
+        let tree = crate::a11y_tree::tree(&self.model, &self.content, &focus, (1100, 1000), &crate::sidebar::Sidebar::new());
         let field = tree
             .nodes
             .iter()

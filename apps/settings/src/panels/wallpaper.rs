@@ -517,10 +517,27 @@ fn draw_content(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32,
         }
     }
     let current_key = wallpaper_group_key_of(&current);
+    // BL4618: the Wallpaper pane is excluded from host scrolling (state.rs sets
+    // scrolls=false for Panel::Wallpaper), so note_bottom alone cannot prevent
+    // content from drawing into the footer band. Clip gallery cells whose bottom
+    // edge (thumbnail + caption) would extend past the viewport minus the Reset
+    // footer band and clearance. The pane's own internal scroll handles the rest.
+    let view_h = buf.size().1 as i32;
+    let footer = if crate::pane_reset::has_reset("Wallpaper") { crate::panels::links_ui::FOOTER_H } else { 0 };
+    let gallery_bottom = view_h - footer - 32; // 32 px clearance per look-and-feel §6
     for (hy, g) in &page.headers {
-        draw_section_header(buf, font, x, gy + hy + 4, g.label(), theme);
+        let header_y = gy + hy + 4;
+        if header_y + head_h > gallery_bottom {
+            continue;
+        }
+        draw_section_header(buf, font, x, header_y, g.label(), theme);
     }
     for (i, col, cy) in &page.cells {
+        let ty = gy + cy;
+        // Skip cells whose bottom (thumbnail + caption line) exceeds the footer clearance.
+        if ty + cell_h + 26 > gallery_bottom {
+            continue;
+        }
         let e = &entries[*i];
         let cx = x + cell_x(*col, cw);
         let ty = gy + cy;
@@ -549,6 +566,15 @@ fn draw_content(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32,
         }
         bounded_text(buf, font, cx, ty + cell_h + 6, cw, &e.label, theme.fg, 1);
         hits::add(cx - 4, ty - 4, (cw + 8) as u32, (cell_h + 30) as u32, Act::Wallpaper(e.file.clone()));
+    }
+    // BL4618: track the gallery grid bottom so the scroll max keeps every
+    // thumbnail and its caption above the Reset-to-Defaults footer band.
+    if let Some(last) = page.cells.last() {
+        let (_i, _col, cy) = *last;
+        note_bottom(gy + cy + cell_h + 26);
+    } else {
+        // no entries: the controls/status are the last content
+        note_bottom(top_bottom);
     }
 }
 

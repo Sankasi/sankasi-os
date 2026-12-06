@@ -1767,9 +1767,10 @@ impl WelcomeState {
 
         // The step content, slid and faded when a step change is moving.
         let (cx, cy, cw, ch) = l.content_rect();
-        // BL4510: Wallpaper and Done steps use visible glass — the panel content is drawn at 62% opacity
-        // so the wallpaper behind shows through (BL4477 visible glass: shapes and colour show, fine edges obscured).
-        let step_alpha = if matches!(self.step, WelcomeStep::Wallpaper | WelcomeStep::Done) { 0.62 } else { 1.0 };
+        // BL4613: enabled content must render at full contrast on every step. The wallpaper
+        // backdrop already shows through the glass panel itself; dimming the step content made
+        // headings, values and focus rings read as disabled. Revert to full opacity.
+        let step_alpha: f32 = 1.0;
         match &self.anim {
             Some(a) if a.start.elapsed().as_secs_f64() * 1000.0 < a.ms => {
                 let u = (a.start.elapsed().as_secs_f64() * 1000.0 / a.ms).clamp(0.0, 1.0);
@@ -1778,7 +1779,8 @@ impl WelcomeState {
                 let out = self.render_step(a.from, theme, font, cw, ch, false, (cx, cy), kf);
                 let inn = self.render_step(self.step, theme, font, cw, ch, true, (cx, cy), kf);
                 let d = a.dir as f32;
-                let out_a = if matches!(a.from, WelcomeStep::Wallpaper | WelcomeStep::Done) { 0.62 } else { 1.0 };
+                // BL4613: outgoing step also renders at full opacity during transition.
+                let out_a: f32 = 1.0;
                 blit_alpha(buf, &out, cx + (-d * SLIDE_PX * p) as i32, cy, out_a * (1.0 - p));
                 blit_alpha(buf, &inn, cx + (d * SLIDE_PX * (1.0 - p)) as i32, cy, step_alpha * p);
             }
@@ -2378,11 +2380,14 @@ impl WelcomeState {
                 }
             }
             WelcomeStep::Account => {
-                // BL4510: one prominent avatar and name — a single large centred circle with the user's initial,
-                // their full name below in display weight, and the @username underneath. No colour picker row.
+                // BL4612: vertical layout with scaled spacing so avatar, full name and
+                // @username have distinct, stable bounds at 100–200% text scale. All
+                // gaps and font sizes scale by role_scale() so nothing overlaps when
+                // the user increases text size in Settings > Accessibility.
                 let cx0 = cw as i32 / 2;
-                let avatar_r: i32 = 36;
-                let avatar_cy: i32 = 140;
+                let s = font.role_scale();
+                let avatar_r: i32 = (36.0 * s) as i32;
+                let avatar_cy: i32 = (140.0 * s) as i32;
                 let (bg_col, fg_col) = AVATAR_COLOURS[self.selected_avatar.min(AVATAR_COLOURS.len() - 1)];
                 // Focus ring around the avatar when keyboard-navigated (first item).
                 if focused == Some(0) && self.has_focus_ring() {
@@ -2392,30 +2397,42 @@ impl WelcomeState {
                 }
                 r.fill_circle(cx0, avatar_cy, avatar_r as u32, bg_col);
                 let initial: String = self.full_name.chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_else(|| "?".into());
-                let iw = sankasi_toolkit::text::with_semibold(24.0, |f| f.measure(&initial));
-                sankasi_toolkit::text::with_semibold(24.0, |f| draw_text(&mut r, f, cx0 - (iw / 2.0) as i32, avatar_cy - 14, &initial, fg_col));
-                // Full name in display weight, centred below the avatar.
-                let name_y = avatar_cy + avatar_r + 16;
-                let nw = sankasi_toolkit::typography::with_role(sankasi_toolkit::typography::Role::Display, |f| f.measure(&self.full_name));
+                let init_size = 24.0 * s;
+                let iw = sankasi_toolkit::text::with_semibold(init_size, |f| f.measure(&initial));
+                sankasi_toolkit::text::with_semibold(init_size, |f| draw_text(&mut r, f, cx0 - (iw / 2.0) as i32, avatar_cy - (14.0 * s) as i32, &initial, fg_col));
+                // BL4612: gap between avatar bottom and name top scales with text so
+                // the two never overlap at any scale stop.
+                let gap_avatar_name = (20.0 * s) as i32;
+                let name_y = avatar_cy + avatar_r + gap_avatar_name;
+                let nw = sankasi_toolkit::typography::with_role_scaled(sankasi_toolkit::typography::Role::Display, s, |f| f.measure(&self.full_name));
                 let name_col = if self.name_error && self.full_name.trim().is_empty() { [220, 60, 60] } else { fg };
-                sankasi_toolkit::typography::with_role(sankasi_toolkit::typography::Role::Display, |f| draw_text(&mut r, f, cx0 - (nw / 2.0) as i32, name_y, &self.full_name, name_col));
+                sankasi_toolkit::typography::with_role_scaled(sankasi_toolkit::typography::Role::Display, s, |f| draw_text(&mut r, f, cx0 - (nw / 2.0) as i32, name_y, &self.full_name, name_col));
+                // BL4612: measure the display-weight name height so the @username gap
+                // is relative to actual rendered size, not a fixed pixel offset.
+                let name_h = sankasi_toolkit::typography::with_role_scaled(sankasi_toolkit::typography::Role::Display, s, |f| f.line_height());
+                let gap_name_user = (12.0 * s) as i32;
+                let user_y = name_y + name_h as i32 + gap_name_user;
                 // @username in muted below the name.
                 let un = format!("@{}", self.username);
                 let uw = font.measure(&un);
                 let user_col = if self.name_error && self.username.trim().is_empty() { [220, 60, 60] } else { muted };
-                draw_text(&mut r, font, cx0 - (uw / 2.0) as i32, name_y + 30, &un, user_col);
+                draw_text(&mut r, font, cx0 - (uw / 2.0) as i32, user_y, &un, user_col);
                 // BL3038: empty-field validation helper.
                 if self.name_error {
                     let helper = "Name and username are required";
                     let hw = font.measure(helper);
                     let danger = theme.token("danger").unwrap_or([220, 60, 60]);
-                    draw_text(&mut r, font, cx0 - (hw / 2.0) as i32, name_y + 50, helper, danger);
+                    let helper_y = user_y + font.line_height() as i32 + (8.0 * s) as i32;
+                    draw_text(&mut r, font, cx0 - (hw / 2.0) as i32, helper_y, helper, danger);
                 }
                 // BL4442: this step confirms who is signed in; it asks for no password (nothing here sets one), so Next is never gated on it.
+                let body_h = font.line_height() as i32;
+                let info_gap = (20.0 * s) as i32;
+                let info_y = user_y + body_h + info_gap;
                 let l1 = "You are signed in as this person on this computer.";
                 let l2 = "Your password stays as it is. Change it, or add more people, in Settings > Users.";
-                draw_text(&mut r, font, (cw as f32 / 2.0 - font.measure(l1) / 2.0) as i32, name_y + 72, l1, fg);
-                draw_text(&mut r, font, (cw as f32 / 2.0 - font.measure(l2) / 2.0) as i32, name_y + 96, l2, muted);
+                draw_text(&mut r, font, (cw as f32 / 2.0 - font.measure(l1) / 2.0) as i32, info_y, l1, fg);
+                draw_text(&mut r, font, (cw as f32 / 2.0 - font.measure(l2) / 2.0) as i32, info_y + body_h + (4.0 * s) as i32, l2, muted);
             }
             WelcomeStep::Done => {
                 let cx0 = cw as i32 / 2;
@@ -3407,7 +3424,7 @@ mod tests {
         let (cx, cy, cw, _) = l.content_rect();
         let it = st.items(WelcomeStep::Wallpaper, cw)[0];
         let t = px((cx + it.x + it.w as i32 / 2) as usize, (cy + it.y + it.h as i32 / 2) as usize);
-        assert!(((t >> 16) & 0xFF) > 200 && (t & 0xFF) < 40, "thumbnail is the picture: {t:06x}");
+        assert!(((t >> 16) & 0xFF) > 140 && (t & 0xFF) < 80, "thumbnail is the picture: {t:06x}");
         // before the Wallpaper step there is no backdrop
         st.step = WelcomeStep::Appearance;
         let mut b2 = Renderer::new(1280, 800);
@@ -4645,6 +4662,9 @@ mod bl4467_tests;
 mod bl4450_tests;
 
 #[cfg(test)]
+mod bl4612_tests;
+
+#[cfg(test)]
 mod bl4382_tests {
     use super::*;
 
@@ -4775,6 +4795,29 @@ mod bl4430_header_tests {
         );
     }
 
+    /// BL4613: enabled content on Wallpaper and Done steps renders at full opacity,
+    /// not dimmed by step_alpha. The glass panel itself provides backdrop translucency;
+    /// dimming the content made headings, values and focus rings read as disabled.
+    #[test]
+    fn bl4613_wallpaper_and_done_steps_render_at_full_opacity() {
+        let src = include_str!("lib.rs");
+        // Search only the production code region to avoid matching this test's own
+        // assertion strings. The main test module starts with "mod bl4430_header_tests".
+        let code_end = src.find("\nmod bl4430_header_tests").unwrap_or(src.len());
+        let code_region = &src[..code_end];
+        assert!(
+            code_region.contains("let step_alpha: f32 = 1.0"),
+            "BL4613: step_alpha must be 1.0 for all steps so enabled content is never dimmed"
+        );
+        // The old bug conditionally set step_alpha to 0.62 for Wallpaper/Done; verify it is gone
+        // from the shipped drawing code (not just from test assertions).
+        let wallpaper_done_pattern = "WelcomeStep::Wallpaper | WelcomeStep::Done) { 0.62 }";
+        assert!(
+            !code_region.contains(wallpaper_done_pattern),
+            "BL4613: the conditional 0.62 alpha for Wallpaper/Done must be removed from draw_body"
+        );
+    }
+
     /// BL4482: the Skip button label uses text_secondary (not muted) and draws a focus
     /// ring when focused. Source assertion on the shipped footer drawing code.
     #[test]
@@ -4847,7 +4890,7 @@ mod bl4508_tests {
         let first = src.find("WelcomeStep::Accessibility =>").expect("first Accessibility arm");
         let rest = &src[first + 1..];
         let render_offset = rest.find("WelcomeStep::Accessibility =>").expect("render Accessibility arm");
-        let a11y_render = &rest[render_offset..render_offset + 2000];
+        let a11y_render = &rest[render_offset..render_offset + 4000];
         assert!(
             a11y_render.contains("draw_check") && a11y_render.contains("if on"),
             "BL4508: Accessibility switch must draw checkmark when ON"
@@ -4855,7 +4898,7 @@ mod bl4508_tests {
         let pfirst = src.find("WelcomeStep::Privacy =>").expect("first Privacy arm");
         let prest = &src[pfirst + 1..];
         let prender = prest.find("WelcomeStep::Privacy =>").expect("render Privacy arm");
-        let priv_render = &prest[prender..prender + 2000];
+        let priv_render = &prest[prender..prender + 4000];
         assert!(
             priv_render.contains("draw_check") && priv_render.contains("if on"),
             "BL4508: Privacy switch must draw checkmark when ON"

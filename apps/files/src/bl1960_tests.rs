@@ -27,7 +27,7 @@ fn tree_of(w: &Win) -> sankasi_a11y::Tree {
     let content = crate::view::ContentView::new();
     let mut focus = crate::focusnav::FilesFocus::new();
     focus.sync();
-    crate::a11y_tree::tree(&w.model, &content, &focus, (crate::batch2_harness::W, crate::batch2_harness::H))
+    crate::a11y_tree::tree(&w.model, &content, &focus, (crate::batch2_harness::W, crate::batch2_harness::H), &crate::sidebar::Sidebar::new())
 }
 
 #[test]

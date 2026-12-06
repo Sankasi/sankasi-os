@@ -59,16 +59,20 @@ pub fn mix_rgb(a: Rgb, b: Rgb, t: f32) -> Rgb {
     [m(a[0], b[0]), m(a[1], b[1]), m(a[2], b[2])]
 }
 
-/// "now", "5m", "3h", "2d".
+/// BL4616: clear timestamp labels — "just now", "5 min ago", "3 hr ago", "2 days ago"
+/// instead of ambiguous "5m", "3h", "2d" that could be confused with other units.
 pub fn age_label(age: u64) -> String {
     if age < 60 {
-        "now".into()
+        "just now".into()
     } else if age < 3600 {
-        format!("{}m", age / 60)
+        let m = age / 60;
+        if m == 1 { "1 min ago".into() } else { format!("{} min ago", m) }
     } else if age < 86400 {
-        format!("{}h", age / 3600)
+        let h = age / 3600;
+        if h == 1 { "1 hr ago".into() } else { format!("{} hr ago", h) }
     } else {
-        format!("{}d", age / 86400)
+        let d = age / 86400;
+        if d == 1 { "1 day ago".into() } else { format!("{} days ago", d) }
     }
 }
 
@@ -105,8 +109,12 @@ pub fn draw_item(pm: &mut Pixmap, t: &mut TextRenderer, pal: &Palette, icon: Opt
             pm.draw_pixmap((ix * scale).round() as i32, (iy * scale).round() as i32, ic.as_ref(), &paint, Transform::identity(), None);
         }
         None => {
-            let initial: String = v.app_name.chars().find(|c| c.is_alphanumeric()).map(|c| c.to_uppercase().to_string()).unwrap_or_else(|| "!".into());
-            put(t, pm, px, py, PLATE, &initial, mix_rgb(pal.fg, pal.muted, e.mix), 14.0, Weight::SEMIBOLD, scale);
+            // BL4616: broken/missing icon fallback — render a filled circle with the app's
+            // initial so it is clearly visible as a placeholder, not an empty plate.
+            let initial: String = v.app_name.chars().find(|c| c.is_alphanumeric()).map(|c| c.to_uppercase().to_string()).unwrap_or_else(|| "?".into());
+            let fallback_fill = mix_rgb(pal.hover, pal.accent, 0.35);
+            fill_circle(pm, px + PLATE / 2.0, py + PLATE / 2.0, PLATE / 2.0 - 2.0, fallback_fill, e.icon_alpha, scale);
+            put(t, pm, px, py, PLATE, &initial, [255, 255, 255], 14.0, Weight::BOLD, scale);
         }
     }
     let tx = px + PLATE + 10.0;
@@ -185,7 +193,8 @@ mod tests {
         assert!(emphasis(1_000_000, true).mix <= 1.0);
         assert!(emphasis(0, false).icon_alpha > emphasis(100000, false).icon_alpha);
         assert_eq!(emphasis(0, false).icon_alpha, 1.0);
-        assert_eq!((age_label(5), age_label(300), age_label(7200), age_label(200000)), ("now".to_string(), "5m".to_string(), "2h".to_string(), "2d".to_string()));
+        // BL4616: timestamps are now unambiguous with full unit names
+        assert_eq!((age_label(5), age_label(300), age_label(7200), age_label(200000)), ("just now".to_string(), "5 min ago".to_string(), "2 hr ago".to_string(), "2 days ago".to_string()));
         assert_eq!(mix_rgb([0, 0, 0], [100, 200, 50], 0.5), [50, 100, 25]);
     }
 

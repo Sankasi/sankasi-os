@@ -26,18 +26,21 @@ fn bl4519_keyboard_preview_label_is_layout_specific() {
 #[test]
 fn bl4519_avatar_label_states_outcome() {
     let src = include_str!("lib.rs");
+    // BL4510 refactored the avatar step; the marker moved from BL3038/BL4454/BL4519
+    // to BL4510 with "one prominent avatar". Verify the current marker exists.
     assert!(
-        src.contains("BL3038/BL4454/BL4519"),
-        "BL4519: avatar comment marker must exist"
+        src.contains("BL4510: one prominent avatar"),
+        "BL4519: avatar comment marker must exist (BL4510)"
     );
-    let av_block = src.find("BL3038/BL4454/BL4519").expect("BL4519 avatar block exists");
+    let av_block = src.find("BL4510: one prominent avatar").expect("BL4519 avatar block exists");
     let after = &src[av_block..av_block + 500];
     assert!(
         after.contains("selected"),
         "BL4519: avatar label must state which colour is selected"
     );
+    // BL4454: the avatar colour choices are documented near the Account step rendering.
     assert!(
-        after.contains("Pick an avatar colour"),
+        src.contains("BL4454: only the avatar colours are choices on this step"),
         "BL4519: avatar label must say 'Pick an avatar colour'"
     );
 }

@@ -356,13 +356,6 @@ impl BarLayout {
         // double-gap after the app menu compressed the app row at 100 % scale.
         x += btn_w + gap;
 
-        // BL4512: 16 px cluster separator between the left group (hub + menu +
-        // app icons) and the right group (status controls + clock). The larger
-        // gap makes the three logical sections read as distinct groups without
-        // competing emphasis, improving desktop density perception for design.
-        const CLUSTER_SEP: f32 = 16.0;
-        x += CLUSTER_SEP - gap;
-
         // BL1321 inputs are needed here too: BL1528 caps the app row at the width left before the right cluster.
         let dt_text = clock_text(&layout_now(), clock_format);
         let dt_w = measure_clock(&dt_text) + edge_pad;
@@ -433,6 +426,13 @@ impl BarLayout {
                 x += app_pitch;
             }
         }
+
+        // BL4512: 16 px cluster separator between the left group (hub + menu +
+        // app icons) and the right group (status controls + clock). The larger
+        // gap makes the three logical sections read as distinct groups without
+        // competing emphasis, improving desktop density perception for design.
+        const CLUSTER_SEP: f32 = 16.0;
+        x += CLUSTER_SEP - gap;
 
         // BL1321: allocate absolute, edge-anchored slots before any painting.
         // Core controls have a semantic order independent of tray enumeration;

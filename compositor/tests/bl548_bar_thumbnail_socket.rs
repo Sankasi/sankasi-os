@@ -63,11 +63,12 @@ fn state() -> CompositorState {
         };
         w.chrome = false;
         w.fullscreen = true;
+        // BL4604 fix: BL4507 increased compositor capture to 192×108 (was 64×40).
         w.client_pixels = Some(ClientBufferPixels {
-            width: 64,
-            height: 40,
+            width: 192,
+            height: 108,
             scale: 1,
-            pixels: color.repeat(64 * 40),
+            pixels: color.repeat(192 * 108),
         });
         w.client_seq = id;
         windows::set_window_workspace(&mut s, WindowId(id), Some(workspace));
@@ -116,9 +117,10 @@ fn images(answer: &str) -> Vec<Vec<u8>> {
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(words.next().unwrap())
         .unwrap();
-    assert_eq!(bytes.len(), count * 64 * 40 * 4);
+    // BL4604 fix: BL4507 increased compositor capture to 192×108 (was 64×40).
+    assert_eq!(bytes.len(), count * 192 * 108 * 4);
     bytes
-        .chunks_exact(64 * 40 * 4)
+        .chunks_exact(192 * 108 * 4)
         .map(|c| c.to_vec())
         .collect()
 }

@@ -37,7 +37,7 @@ fn bl2437_restart_and_shut_down_labels_use_text_destructive_and_suspend_keeps_th
         hits::clear();
         draw_power(&mut buf, &theme, &mut FontCache::new(13.0), 272, 36, 700);
         let destructive = theme.token("text_destructive").unwrap();
-        assert_eq!(destructive, if theme.dark { [0xD9, 0x4F, 0x4F] } else { [0xC4, 0x3B, 0x3B] });
+        assert_eq!(destructive, if theme.dark { [0xD9, 0x4F, 0x4F] } else { [0xAB, 0x22, 0x22] });
         assert_eq!(ink_of("Restart"), destructive);
         assert_eq!(ink_of("Shut Down"), destructive);
         assert_eq!(ink_of("Suspend"), theme.fg);

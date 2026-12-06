@@ -16,7 +16,7 @@ fn files_tree() -> sankasi_a11y::Tree {
     let content = crate::view::ContentView::new();
     let mut focus = crate::focusnav::FilesFocus::new();
     focus.sync();
-    crate::a11y_tree::tree(&w.model, &content, &focus, (W, H))
+    crate::a11y_tree::tree(&w.model, &content, &focus, (W, H), &crate::sidebar::Sidebar::new())
 }
 
 /// The app half: serves the real tree (run by the driver below).

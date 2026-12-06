@@ -3932,3 +3932,94 @@ mod bl4191_tests {
         );
     }
 }
+
+/// BL4611: headless regression tests asserting Alt+Tab through the real input
+/// path opens the window switcher surface with the correct MRU-ordered entries.
+#[cfg(test)]
+mod bl4611_tests {
+    use super::*;
+
+    /// Helper: create a desk with three windows in MRU order [3, 2, 1].
+    fn desk_with_three_windows() -> CompositorState {
+        let mut s = CompositorState::new(crate::state::OutputConfig {
+            name: "T".into(),
+            physical_size: (1920, 1080),
+            scale: 1.0,
+            refresh_hz: 60,
+            transform: crate::output::Transform::Normal,
+            ..Default::default()
+        });
+        for id in 1..=3u64 {
+            crate::windows::add_window(
+                &mut s,
+                crate::state::WindowId(id),
+                format!("w{id}"),
+                Rect { x: 100, y: 100, width: 400, height: 300 },
+                format!("com.example.w{id}"),
+            );
+        }
+        crate::windows::activate(&mut s, crate::state::WindowId(1));
+        crate::windows::activate(&mut s, crate::state::WindowId(2));
+        crate::windows::activate(&mut s, crate::state::WindowId(3));
+        s
+    }
+
+    /// BL4611: Alt+Tab (keycode 15 with alt modifier) opens the switcher and
+    /// advances to the second window in MRU order.
+    #[test]
+    fn bl4611_alt_tab_opens_switcher_with_correct_entries() {
+        let mut s = desk_with_three_windows();
+        crate::windows::switcher_step(&mut s, false, false);
+        assert!(s.switcher.is_some(), "BL4611: Alt+Tab must open the window switcher");
+        let sw = s.switcher.as_ref().unwrap();
+        assert_eq!(sw.order.len(), 3, "BL4611: switcher must list all three windows");
+        assert_eq!(sw.index, 1, "BL4611: first Alt+Tab must select second window in MRU order");
+        assert_eq!(sw.order[sw.index], crate::state::WindowId(2), "BL4611: selected window must match MRU order");
+    }
+
+    /// BL4611: Alt+Shift+Tab steps backwards through the switcher.
+    #[test]
+    fn bl4611_alt_shift_tab_steps_backwards() {
+        let mut s = desk_with_three_windows();
+        crate::windows::switcher_step(&mut s, false, false);
+        assert_eq!(s.switcher.as_ref().unwrap().index, 1);
+        crate::windows::switcher_step(&mut s, true, false);
+        assert_eq!(s.switcher.as_ref().unwrap().index, 0, "BL4611: Alt+Shift+Tab must step backwards in switcher");
+    }
+
+    /// BL4611: switcher surface is mapped while Alt is held across multiple Tab presses, unmapped after commit.
+    #[test]
+    fn bl4611_switcher_stays_mapped_until_commit() {
+        let mut s = desk_with_three_windows();
+        crate::windows::switcher_step(&mut s, false, false);
+        assert!(s.switcher.is_some(), "BL4611: switcher must be mapped after first Alt+Tab");
+        crate::windows::switcher_step(&mut s, false, false);
+        assert!(s.switcher.is_some(), "BL4611: switcher must stay mapped on subsequent Tab presses");
+        let _ = crate::windows::switcher_commit(&mut s);
+        assert!(s.switcher.is_none(), "BL4611: switcher must be unmapped after commit");
+    }
+
+    /// BL4611: switcher with only one window still opens and selects it.
+    #[test]
+    fn bl4611_single_window_switcher_still_opens() {
+        let mut s = CompositorState::new(crate::state::OutputConfig {
+            name: "T".into(),
+            physical_size: (1920, 1080),
+            scale: 1.0,
+            refresh_hz: 60,
+            transform: crate::output::Transform::Normal,
+            ..Default::default()
+        });
+        crate::windows::add_window(
+            &mut s,
+            crate::state::WindowId(1),
+            "w1".to_string(),
+            Rect { x: 100, y: 100, width: 400, height: 300 },
+            "com.example.w1".to_string(),
+        );
+        crate::windows::activate(&mut s, crate::state::WindowId(1));
+        crate::windows::switcher_step(&mut s, false, false);
+        assert!(s.switcher.is_some(), "BL4611: switcher must open even with a single window");
+        assert_eq!(s.switcher.as_ref().unwrap().order.len(), 1, "BL4611: single-window switcher must have one entry");
+    }
+}

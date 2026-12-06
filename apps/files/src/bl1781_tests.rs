@@ -82,7 +82,12 @@ fn the_sidebar_entries_read_as_two_different_places() {
     let theme = sankasi_ui::theme::Theme::dark();
     let mut f = sankasi_toolkit::render::Renderer::new_scaled_f(260, 900, 1.0);
     f.clear(theme.bg);
-    crate::sidebar::Sidebar::new().draw(&mut f, &theme, &mut sankasi_toolkit::text::FontCache::new(13.0), &mut sankasi_toolkit::icons::IconCache::new(), 0, 260, None);
+    // BL4401: Overview is under the Tools disclosure; expand it on w.sidebar so both
+    // the label check and the click dispatch see the utility rows.
+    w.sidebar.tools_expanded = true;
+    w.draw();
+    controls::clear();
+    w.sidebar.draw(&mut f, &theme, &mut sankasi_toolkit::text::FontCache::new(13.0), &mut sankasi_toolkit::icons::IconCache::new(), 0, 260, None);
     let labels: Vec<String> = controls::all().into_iter().filter_map(|h| match h.act { Act::Place(_, l) => Some(l), _ => None }).collect();
     assert!(labels.contains(&"Overview".to_string()) && labels.contains(&"Home".to_string()), "{labels:?}");
     assert!(!labels.iter().any(|l| l == "Home screen"), "{labels:?}");

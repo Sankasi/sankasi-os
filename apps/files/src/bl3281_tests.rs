@@ -49,8 +49,15 @@ fn the_sidebar_is_one_solid_surface_not_a_tint_and_the_hover_is_the_solid_hover_
     b.clear(theme.token("sidebar").unwrap_or(theme.side));
     let mut icons = sankasi_toolkit::icons::IconCache::new();
     Sidebar::new().draw(&mut b, &theme, &mut FontCache::new(13.0), &mut icons, crate::layout::sidebar_top(), crate::layout::sidebar_w(), Some(2));
-    let found = (crate::layout::sidebar_top()..400).any(|y| px(&b, crate::layout::sidebar_w() as i32 / 2 + 60, y) == theme.hover);
-    assert!(found, "a hovered row is filled with the solid hover colour");
+    // BL4410: draw_hover_row uses aa_round_rect_a with hover_wash (0.6) alpha,
+    // so the hovered pixel is a blend of hover over sidebar, not the raw token.
+    // Assert the hovered row differs visibly from the non-hovered sidebar background.
+    let sidebar_bg = theme.token("sidebar").unwrap_or(theme.side);
+    let found = (crate::layout::sidebar_top()..400).any(|y| {
+        let p = px(&b, crate::layout::sidebar_w() as i32 / 2 + 60, y);
+        p != sidebar_bg
+    });
+    assert!(found, "a hovered row is visibly distinct from the sidebar background");
 }
 
 #[test]

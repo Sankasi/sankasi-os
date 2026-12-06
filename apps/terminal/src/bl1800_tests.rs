@@ -160,8 +160,9 @@ fn the_strip_split_buttons_paint_astras_horizontal_and_vertical_glyphs() {
                 c != bg && (0..3).all(|k| (c[k] as i32 - ink[k] as i32).abs() < (bg[k] as i32 - ink[k] as i32).abs().max(1) + 40)
             };
             // the outer rounded rectangle: left edge and top edge midpoints
-            // scaled proportionally to the glyph size (was 14 for gs=16)
-            let edge = (gs as f64) - 2.0; // ~16 for gs=18
+            // scaled proportionally to the glyph size; BL4511 reduced gs to 14,
+            // so the outline sits ~1 px inside the glyph box (was 2 px at gs≥16).
+            let edge = (gs as f64) - 1.0;
             let mid = edge / 2.0;
             assert!(inked(1.0, mid) && inked(mid, 1.0) && inked(edge, mid) && inked(mid, edge), "outline at {scale}x ({button:?})");
             // the divider: across the middle for split-horizontal, down it for split-vertical; the other axis stays open

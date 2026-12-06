@@ -420,9 +420,10 @@ fn bl4046_the_lock_after_idle_guidance_is_8_px_under_its_row_inside_the_card_at_
     let rows: Vec<(String, [u8; 3], i32)> = TEXT_LOG.with(|l| l.borrow().clone());
     let y_of = |t: &str| rows.iter().find(|(s, _, _)| s.starts_with(t)).map(|r| r.2).unwrap_or_else(|| panic!("{t} is drawn: {:?}", rows.iter().map(|r| &r.0).collect::<Vec<_>>()));
     // BL4393: label renamed from "Lock after idle" to "Lock after inactivity"; note text updated too.
- let (lock_y, note_y, susp_y) = (y_of("Lock after inactivity"), y_of("Timings apply per step"), y_of("Suspend when idle"));
+ // BL4515: the note sits 8 px below the subtitle ("Require password to resume"), not the label.
+    let (sub_y, note_y, susp_y) = (y_of("Require password to resume"), y_of("Timings apply per step"), y_of("Suspend when idle"));
     let lh = font.line_height().ceil() as i32;
-    assert_eq!(note_y - (lock_y + lh), 8, "the note starts 8 px under the Lock after idle label's text box");
+    assert_eq!(note_y - (sub_y + lh), 8, "the note starts 8 px under the subtitle's text box");
     assert!(susp_y > note_y + lh, "and the Suspend row is under the note: {susp_y} vs {note_y}");
     // pixels: the note's ink is inside the idle card (card fill left and right of it), above the Suspend row's ink
     let k = 2;

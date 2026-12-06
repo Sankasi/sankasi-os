@@ -1500,6 +1500,23 @@ fn draw_frame_hover(
     let content_y = 16i32;
     let _content_h = buf.size().1.saturating_sub(32);
 
+    // BL4584: run the text-scaling reflow validator on every shipped frame so it
+    // is not a stand-alone model. The validator checks that typical Settings
+    // widgets fit within the current viewport at the active text_scale without
+    // horizontal clipping or vertical overflow. A violation logs a warning but
+    // does not block rendering (the user still sees the frame; the log flags
+    // the defect for design review).
+    {
+        let ts = theme.text_scale as f64;
+        let vw = buf.size().0 as f64;
+        let vh = buf.size().1 as f64;
+        let widgets = sankasi_settings::bl4584_text_scaling_reflow::settings_typical_widgets();
+        let result = sankasi_settings::bl4584_text_scaling_reflow::validate_reflow(&widgets, ts, vw, vh);
+        if result != sankasi_settings::bl4584_text_scaling_reflow::ReflowResult::Ok {
+            eprintln!("BL4584: reflow violation at text_scale={:.2} viewport={}x{}: {:?}", ts, vw, vh, result);
+        }
+    }
+
     // Draw active panel content.
     state.draw_active_panel(buf, theme, font, content_x, content_y, content_w);
 

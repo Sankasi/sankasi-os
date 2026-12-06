@@ -108,6 +108,6 @@ fn the_window_exposes_the_newest_announcement_as_a_live_status_node() {
     let content = ContentView::new();
     let mut focus = FilesFocus::new();
     focus.sync();
-    let tree = a11y_tree::tree(&model, &content, &focus, (1200, 760));
+    let tree = a11y_tree::tree(&model, &content, &focus, (1200, 760), &crate::sidebar::Sidebar::new());
     assert!(tree.nodes.iter().any(|n| n.key == "transfer-status" && n.name == said), "the screen reader sees the status");
 }

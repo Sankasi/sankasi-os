@@ -1,8 +1,12 @@
 #!/bin/bash
-# design review 26 Nov 08:00: capture EVERY main screen of Sankasi OS on the test machine for the Reviewer design review.
+# design review 26 Nov 08:00: capture EVERY main screen of Sankasi OS for the Reviewer design review.
 # BL1731: the captures are listed in tour-manifest.json (next to this script; screen id, launch action, settle time).
-# Runs on the test machine (sankasi session). Writes ~/tour/NN-name.png. Opens each surface, waits, grabs with grim, closes it.
-export XDG_RUNTIME_DIR=/run/user/1001 WAYLAND_DISPLAY=wayland-0 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1001/bus
+# Works on any host: set TOUR_UID, TOUR_USER, TOUR_HOME before running to override defaults (the test machine: 1001/sankasi).
+# Writes ~/tour/NN-name.png. Opens each surface, waits, grabs with grim, closes it.
+: "${TOUR_UID:=$(id -u)}"
+: "${TOUR_USER:=$(id -un)}"
+: "${TOUR_HOME:=$HOME}"
+export XDG_RUNTIME_DIR="/run/user/${TOUR_UID}" WAYLAND_DISPLAY=wayland-0 DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/${TOUR_UID}/bus"
 HERE=$(cd "$(dirname "$0")" && pwd)
 MANIFEST=${TOUR_MANIFEST:-$HERE/tour-manifest.json}
 # BL1818: --dry-run lists the captures (id, action, argument) without touching the machine
@@ -58,12 +62,18 @@ if ! keep_unlocked; then
   exit 2
 fi
 # BL2051: the previous tour is kept as ~/tour-prev (TOUR_PREV in tests) so the pack can list what did not change
-T=~/tour; PREV=${TOUR_PREV:-${T}-prev}
+T="${TOUR_HOME}/tour"; PREV=${TOUR_PREV:-${T}-prev}
 if [ -d "$T" ]; then rm -rf "$PREV"; mv "$T" "$PREV"; fi
-mkdir -p "$T"; cd ~/sk-checks || exit 1
+mkdir -p "$T"
+# BL4627: the tour runs from $HERE (tools/pc3/) so it works on any host — the test machine had
+# ~/sk-checks with symlinks/copies of these tools, but the test laptop (uid 1000) does not.
+# All helpers (sk-press, sk-click.py, bar-layout.sh, pc3-input-lock.sh) are found
+# via $HERE or PATH; no host-specific working directory is required.
+cd "$HERE" || exit 1
 . ./pc3-input-lock.sh 2>/dev/null || true
 # wake: a bare Shift tap is input, so the 120 s idle dim (power_mgr DIM_LEVEL 0.35) never darkens a capture (a2, 26 Nov 19:20)
-wake() { timeout 5 ./sk-press shift >/dev/null 2>&1 || timeout 5 /usr/local/bin/sk-press shift >/dev/null 2>&1; }
+# BL4627: sk-press lives in $HERE (tools/pc3/); fall back to PATH for hosts that install it globally.
+wake() { timeout 5 "$HERE/sk-press" shift >/dev/null 2>&1 || timeout 5 sk-press shift >/dev/null 2>&1 || timeout 5 /usr/local/bin/sk-press shift >/dev/null 2>&1; }
 # The tour never presses Print: since BL1820 Print opens the capture toolbar. Captures are grim's full-screen grabs of the output.
 # BL2039: the session's build: the sankasi-core package version (`1:0.1.0+<UTC commit time>.g<sha>`); TOUR_BUILD names another, for tests.
 tbuild() { if [ -n "${TOUR_BUILD:-}" ]; then echo "$TOUR_BUILD"; else dpkg-query -W -f='${Version}' sankasi-core 2>/dev/null; fi; }
@@ -169,7 +179,7 @@ open_search() { open_launcher; for c in $(echo "$arg" | sed 's/./& /g'); do key 
 # the Display focus ring of the 2.5/5 tour were clicks that missed. pc3-click.py does the conversion when it is deployed next to this script (with pc3_px.py);
 # otherwise the same conversion is done here, from the output size in the inspect report; with no size NO click is sent (never one at an unconverted place).
 click() {
-  # (the tour runs from ~/sk-checks, but the review copies the tools next to this script, in $HERE: look in both)
+  # BL4627: the tour runs from $HERE (tools/pc3/); look there first, then cwd for backwards compat.
   # BL4509: propagate the exit code so callers can distinguish click-delivery failure from popover-not-yet-open.
   # Previously `return` without $? masked pc3-click.py failures, causing silent retries that never succeeded.
   local d rc; for d in . "$HERE"; do
@@ -203,7 +213,8 @@ EOFPY
 # a key is held 0.3 s; a bare Super is a TAP (BL2641: Super held 300 ms shows the shortcut overlay, and its release is then not a tap, so
 # the launcher did not open: 02-launcher-search and 03-launcher-grid failed with "the launcher is not open")
 key() { local hold=0.3; [ "$1" = super ] && hold=0.08
-  timeout 20 ./sk-press --settle 0.3 --hold "$hold" "$@" >/dev/null 2>&1 || timeout 20 /usr/local/bin/sk-press "$@" >/dev/null 2>&1; }
+  # BL4627: sk-press lives in $HERE; fall back to PATH for hosts that install it globally.
+  timeout 20 "$HERE/sk-press" --settle 0.3 --hold "$hold" "$@" >/dev/null 2>&1 || timeout 20 sk-press --settle 0.3 --hold "$hold" "$@" >/dev/null 2>&1 || timeout 20 /usr/local/bin/sk-press --settle 0.3 --hold "$hold" "$@" >/dev/null 2>&1; }
 # BL1976: the terminal's cursor blinks, and a grab in its off phase has no cursor (review 2026-11-28-0017: absent in 11-terminal, present in
 # 30-two-windows): the tour starts it with a steady cursor, so a capture always has one
 steady() { if [ "$(basename "$1")" = sankasi-terminal ]; then env SANKASI_TERM_CURSOR_BLINK=0 "$@"; else "$@"; fi; }
@@ -269,9 +280,9 @@ while IFS=$'\t' read -r -u 3 id action arg settle expect; do
         esac
         # BL4509: verify the bar process is alive before clicking — a dead bar means clicks land on the desktop
         # and no popover can ever open. Log the failure so the design runner output identifies the root cause.
-        if ! pgrep -x top-bar-native >/dev/null 2>&1; then
-          echo "tour: BAR $arg FAIL — top-bar-native not running, click cannot reach bar" >&2
-          contam "$id" "top-bar-native not running"
+        if ! pgrep -x sankasi-top-bar >/dev/null 2>&1; then
+          echo "tour: BAR $arg FAIL — sankasi-top-bar not running, click cannot reach bar" >&2
+          contam "$id" "sankasi-top-bar not running"
         else
         # a click that closes the previous popover (still fading out) or lands before the bar is ready opens nothing (04-bar-datetime, 1 Dec):
         # when the expected popup does not appear after the click, close what is open and click again, up to three times
@@ -300,7 +311,8 @@ while IFS=$'\t' read -r -u 3 id action arg settle expect; do
       cmd=${arg%@*}; ks=${arg##*@}
       ( steady env $cmd >/dev/null 2>&1 & echo $! > /tmp/tour.pid ); sleep 4
       # the keys go in as taps through sk-click's device (sk-press has no bare Tab: it typed a backtick on the test machine); names in lower case: tab, down, space
-      for k in $ks; do timeout 20 python3 -I ./sk-click.py seq "tap:$k" wait:300 >/dev/null 2>&1; sleep 0.6; done
+      # BL4627: sk-click.py lives in $HERE; works on any host.
+      for k in $ks; do timeout 20 python3 -I "$HERE/sk-click.py" seq "tap:$k" wait:300 >/dev/null 2>&1; sleep 0.6; done
       cap "$id" "$settle" clean; kill "$(cat /tmp/tour.pid)" 2>/dev/null; pkill -x "$(basename "${cmd##* }" | cut -c1-15)" 2>/dev/null; sleep 1 ;;
     tabs)
       # BL4511: open the terminal and send Ctrl+Shift+T to create a real second tab for the tour capture
@@ -354,7 +366,8 @@ while IFS=$'\t' read -r -u 3 id action arg settle expect; do
       clean_up; ( sankasi-files >/dev/null 2>&1 & echo $! > /tmp/t1 ); sleep 3; ( sankasi-files >/dev/null 2>&1 & echo $! > /tmp/t2 ); sleep 4
       keep_unlocked || contam "$id" "the lock screen is up and could not be dismissed"
       for try in 1 2 3; do
-        ( timeout 25 python3 -I ./sk-click.py seq down:alt tap:tab wait:7000 up:alt >/dev/null 2>&1 & )
+        # BL4627: sk-click.py lives in $HERE; works on any host.
+        ( timeout 25 python3 -I "$HERE/sk-click.py" seq down:alt tap:tab wait:7000 up:alt >/dev/null 2>&1 & )
         if wait_for_popup "sankasi-switcher" 0.4 12; then break; fi
         key Escape; sleep 1
       done
@@ -373,7 +386,8 @@ while IFS=$'\t' read -r -u 3 id action arg settle expect; do
       # BL4498: verify the switcher surface is mapped before grim; retry up to 3 times
       keep_unlocked || contam "$id" "the lock screen is up and could not be dismissed"
       for try in 1 2 3; do
-        ( timeout 25 python3 -I ./sk-click.py seq down:alt tap:tab wait:7000 up:alt >/dev/null 2>&1 & )
+        # BL4627: sk-click.py lives in $HERE; works on any host.
+        ( timeout 25 python3 -I "$HERE/sk-click.py" seq down:alt tap:tab wait:7000 up:alt >/dev/null 2>&1 & )
         if wait_for_popup "sankasi-switcher" 0.4 12; then break; fi
         key Escape; sleep 1
       done

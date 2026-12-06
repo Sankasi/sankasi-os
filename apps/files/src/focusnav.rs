@@ -530,9 +530,11 @@ mod bl990_focus_ring_radius {
         f.fm.draw_focus_ring(&mut buf, &theme);
         // BL4446: the outline is outside the first target (8,8,28,28), concentric with its 4 px corner: at (6,7) the inner (black)
         // stroke passes through fully (a larger radius would put it further out).
+        // BL4446: the outline uses focus_outline_colors(theme), not the raw constant.
+        let (_, outline_inner) = sankasi_toolkit::focus::focus_outline_colors(&theme);
         let corner_px = buf.pixels()[(7 * 200 + 6) as usize];
         assert_eq!(
-            corner_px, sankasi_toolkit::render::rgb_to_u32(sankasi_toolkit::focus::FOCUS_OUTLINE_INNER),
+            corner_px, sankasi_toolkit::render::rgb_to_u32(outline_inner),
             "BL990: 4 px radius ring must reach the corner pixel"
         );
         let _ = bg;

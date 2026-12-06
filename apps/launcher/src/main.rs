@@ -1106,7 +1106,10 @@ fn main() {
                 _ => continue,
             };
             match a11y::act_for(key, &all_apps, &search_text, &recent_uses, activate) {
-                Some(a11y::Act::Launch(id)) => spawn_app(&id),
+                Some(a11y::Act::Launch(id)) => {
+                    spawn_app(&id);
+                    break; // BL4591: close launcher after a11y-triggered launch
+                }
                 Some(a11y::Act::Category(c)) => {
                     category_filter = c;
                     focus_region = FocusRegion::Categories;
@@ -1148,6 +1151,7 @@ fn main() {
                                 let matches = grid_apps(&all_apps, &search_text, &recent_uses);
                                 if let Some(app) = matches.get(selected_index.min(matches.len().saturating_sub(1))) {
                                     spawn_app(&app.app_id);
+                                    break; // BL4591: close launcher after Enter-key launch
                                 }
                             }
                         } else if ch == '\x08' || ch == '\x7f' {
@@ -1223,6 +1227,7 @@ fn main() {
                                     let matches = grid_apps(&all_apps, &search_text, &recent_uses);
                                     if let Some(app) = matches.get(selected_index.min(matches.len().saturating_sub(1))) {
                                         spawn_app(&app.app_id);
+                                        break; // BL4591: close launcher after Enter-key launch
                                     }
                                 }
                             }
@@ -1277,8 +1282,7 @@ fn main() {
                 WindowEvent::PointerButton { button: 0x110, pressed: false } => {
                     let size = renderer.size();
                     if click_launch(&all_apps, &search_text, &recent_uses, size, pointer, &mut spawn_app).is_some() {
-                        recent_uses = load_recent_uses();
-                        needs_redraw = true;
+                        break; // BL4591: close launcher after click launch
                     }
                 }
                 WindowEvent::RedrawNeeded | WindowEvent::Resized { .. } => {

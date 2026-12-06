@@ -19,6 +19,7 @@ pub fn tree(
     content: &ContentView,
     focus: &FilesFocus,
     size: (u32, u32),
+    sidebar: &crate::sidebar::Sidebar,
 ) -> Tree {
     let mut tree = Tree::from_focus_manager("sankasi-files", "Files", &focus.fm).with_text(
         "Search",
@@ -70,6 +71,26 @@ pub fn tree(
         enabled: true, focused: false, parent: None, selected: false,
         text: None, value: None,
     });
+    // BL4615: when the sidebar is collapsed (half-width / tiled), each place row gets an accessible
+    // name so screen readers can identify "Home", "Documents", etc. from the icon-only strip.
+    if crate::layout::collapsed() {
+        let sw = crate::layout::sidebar_w() as f32;
+        let sidebar_top = crate::layout::sidebar_top() as f32;
+        for (i, label) in sidebar.place_labels().into_iter().enumerate() {
+            tree.nodes.push(Node {
+                key: format!("sidebar-place-{i}"),
+                role: Role::Button,
+                name: label,
+                bounds: Rect { x: 0.0, y: sidebar_top + 24.0 + i as f32 * 36.0, w: sw, h: 36.0 },
+                enabled: true,
+                focused: false,
+                parent: None,
+                selected: false,
+                text: None,
+                value: None,
+            });
+        }
+    }
     // BL2815: live region announces selection count on multi-select.
     let sel_count = model.selection_count();
     if sel_count > 1 {
@@ -391,5 +412,65 @@ mod bl3163_tests {
             INSTANT_MS, 80,
             "BL3163: keyboard activation feedback must use instant token (80 ms)"
         );
+    }
+}
+
+#[cfg(test)]
+mod bl4615_tests {
+    use super::*;
+    use crate::focusnav::FilesFocus;
+    use crate::model::FileModel;
+    use crate::sidebar::Sidebar;
+    use crate::view::ContentView;
+
+    /// BL4615: when the sidebar is collapsed (half-width / tiled), each place row has an
+    /// accessible name in the a11y tree so screen readers can identify "Home", "Documents", etc.
+    #[test]
+    fn bl4615_collapsed_sidebar_places_have_accessible_names() {
+        // Set window width below collapse threshold (1000 px) to trigger collapsed layout.
+        crate::layout::set_window_w(960);
+        assert!(crate::layout::collapsed(), "precondition: 960 px triggers collapsed sidebar");
+
+        let model = FileModel::new();
+        let content = ContentView::new();
+        let focus = FilesFocus::new();
+        let sidebar = Sidebar::new();
+        let size = (960u32, 800u32);
+
+        let t = tree(&model, &content, &focus, size, &sidebar);
+
+        // Every built-in place must appear as a named node in the tree.
+        let place_labels = sidebar.place_labels();
+        assert!(!place_labels.is_empty(), "sidebar must have at least one place");
+        for (i, label) in place_labels.iter().enumerate() {
+            let key = format!("sidebar-place-{i}");
+            let node = t.nodes.iter().find(|n| n.key == key)
+                .unwrap_or_else(|| panic!("BL4615: missing a11y node {key} for place '{label}'"));
+            assert_eq!(node.name, *label, "BL4615: node {key} name must be '{label}', got '{}'", node.name);
+            assert!(node.enabled, "BL4615: node {key} must be enabled");
+        }
+
+        // Restore default window width so other tests are unaffected.
+        crate::layout::set_window_w(0);
+    }
+
+    /// BL4615: when the sidebar is NOT collapsed, no sidebar-place nodes appear (the labels
+    /// are already visible as text in the expanded sidebar).
+    #[test]
+    fn bl4615_expanded_sidebar_has_no_place_nodes() {
+        crate::layout::set_window_w(1920);
+        assert!(!crate::layout::collapsed(), "precondition: 1920 px keeps sidebar expanded");
+
+        let model = FileModel::new();
+        let content = ContentView::new();
+        let focus = FilesFocus::new();
+        let sidebar = Sidebar::new();
+        let size = (1920u32, 1080u32);
+
+        let t = tree(&model, &content, &focus, size, &sidebar);
+        let place_nodes: Vec<_> = t.nodes.iter().filter(|n| n.key.starts_with("sidebar-place-")).collect();
+        assert!(place_nodes.is_empty(), "BL4615: expanded sidebar must not emit sidebar-place nodes, found {}", place_nodes.len());
+
+        crate::layout::set_window_w(0);
     }
 }

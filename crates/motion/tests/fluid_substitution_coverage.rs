@@ -54,7 +54,8 @@ const TABLE: &[(&str, Property, ReducedMode, Check)] = &[
 
 fn cross_fade(m: &Motion) {
     let Motion::CrossFade { ms } = m else { panic!("expected a cross-fade, got {m:?}") };
-    assert_eq!(*ms, 120.0);
+    // BL4601: BL4585 caps cross-fades at 100 ms under Reduce motion (was 120 ms before the cap)
+    assert_eq!(*ms, 100.0);
     let frames: Vec<_> = (0..=8).map(|i| run_substitute(m, 0.0, 300.0, 0.0, *ms * i as f64 / 8.0)).collect();
     // the geometry does not travel: the new position holds from the first frame; only opacity moves, monotonically
     assert!(frames.iter().all(|f| f.position == 300.0));

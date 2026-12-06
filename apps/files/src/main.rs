@@ -1352,7 +1352,7 @@ fn main() {
             }
             ffocus.sync();
             // the accessibility tree (role, name, bounds, focus of every control) for Orca and the AI driver
-            let tree = a11y_tree::tree(&model, &content, &ffocus, renderer.size());
+            let tree = a11y_tree::tree(&model, &content, &ffocus, renderer.size(), &sidebar);
             a11y.publish(&tree);
             a11y_pub.publish(&tree);
             ffocus.draw_focus_ring(&mut renderer, &theme);

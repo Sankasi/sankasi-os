@@ -4805,6 +4805,11 @@ impl InputSeat {
                 crate::window_menu::close(state);
             }
         }
+        // BL4611: Alt+Tab opens or steps the window switcher; Alt+Shift+Tab steps backwards.
+        if modifiers.alt && !modifiers.ctrl && !modifiers.super_key && keycode == 15 {
+            crate::windows::switcher_step(state, modifiers.shift, false);
+            return KeyAction::Dispatched(WindowId(0));
+        }
         // BL2570: the focused missing-app dialog takes its keys
         if !overview_chord && crate::shell::errors::key(state, keycode) {
             return KeyAction::Dispatched(WindowId(0));

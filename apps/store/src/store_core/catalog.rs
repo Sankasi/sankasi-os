@@ -483,10 +483,12 @@ impl Catalog {
                                     char_hits += 1;
                                 }
                             }
-                            // Require at least 75% of query characters to appear in some field.
-                            // This tolerates one wrong/missing char in short queries while avoiding
-                            // false positives on unrelated apps.
-                            let threshold = (q.len() as u32 * 3 + 3) / 4; // ceil(0.75 * len)
+                            // BL4600: require at least 85% of query characters to appear in
+                            // some field. The previous 75% threshold was too loose for long
+                            // nonsense queries ("nonexistent-app-xyz") whose common letters
+                            // matched many apps. 85% tolerates one wrong/missing char in
+                            // queries up to ~7 chars while rejecting unrelated strings.
+                            let threshold = (q.len() as u32 * 17 + 19) / 20; // ceil(0.85 * len)
                             if char_hits < threshold { continue; }
                         }
                         let score: usize = if name_lower == &q { 0 }

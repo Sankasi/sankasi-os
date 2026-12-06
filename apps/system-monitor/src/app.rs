@@ -20,7 +20,7 @@ pub fn run() {
     let mon = Monitor::new(Box::new(ProcReader::new("/proc")), Box::new(SysfsBattery::system()));
     let mut ui = MonitorUi::new(mon);
     let start = Instant::now();
-    let mut theme = sankasi_ui::theme::current_theme();
+    let mut theme;
     let mut fonts = Fonts::new();
     let mut scale = window.scale_f();
     let (mut lw, mut lh) = SIZE;

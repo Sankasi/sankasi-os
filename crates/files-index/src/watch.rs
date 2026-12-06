@@ -33,6 +33,7 @@ pub struct Watcher {
     queue_cap: usize,
     overflow: bool,
     mounts: u64,
+    #[allow(clippy::type_complexity)]
     on_new: Option<Box<dyn FnMut(&Path) + Send>>,
 }
 

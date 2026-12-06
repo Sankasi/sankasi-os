@@ -105,6 +105,20 @@ The owner: "with frosted glass i dont want to see transparent desktop. make it t
 
 **Text halo.** With the .18 cap, white text keeps 4.5:1 on the material alone; the halo the apps lay under white ink (toolkit `vibrancy::text_halo`) is no longer needed for contrast and can be removed in the apps (not part of this compositor change).
 
+### Visible glass (BL4477, design review 5 Dec on the test laptop; design approved): these replace two of the thick-frost values
+
+The owner, on the test laptop in the light theme over a warm, busy wallpaper: "but where is glassy window?" At 18% the frost read as white paper. The middle ground: what lies behind shows through clearly as soft, blurred shapes and colour (it reads as glass), but no text, icon or edge behind is legible. Design (Reviewer) chose candidate 2 for both themes over fjord.jpg with Files behind Settings, GPU and CPU (renders and verdict: `/srv/sankasi/design-review/visible-glass-bl4477/`):
+
+| Token | Azure / dark | Daylight / light |
+|---|---|---|
+| Saturation | 1.15 | 1.15 |
+| Wallpaper (what is behind) | 38% | 38% |
+| Tint | 62% RGB (28, 32, 40) | 62% RGB (244, 246, 250) |
+
+The dark luminance cap is .15 (with more of the backdrop through, .18 let white text fall to 4.45:1 over the brightest desktops); white text keeps 4.5:1. The light luminance floor is .35 (#102C50 text at least 5.3:1): at .47 it flattened the backdrop's midtones back into paper. Everything else in the thick-frost table stays (lift 2%, blur 60 px at 1/4 resolution, clouds .005; rim, corners, shadow).
+
+**Legibility rule (coordinator ruling, 5 Dec).** The owner's request supersedes BL4418's "nothing behind legible": shapes and colour show through as a soft blur, but no text or fine edge behind is legible. Tests: a page of text behind leaves under 1.05:1 of local contrast in any 16 px patch; a hard edge behind changes under 5% of luminance over any 8 px.
+
 ### Design rulings, 5 Dec (BL4415; renders and verdict: `/srv/sankasi/design-review/bl4415-design-0421/`)
 
 **Tiled title bars.** Side-by-side tiled windows share one fully opaque, 1 logical px divider. Its RGB is [48,54,64] for dark glass, [63,66,74] for the dark opaque fallback, and [232,235,240] for both light modes. Reduce transparency and Increase contrast use the opaque fallback. The divider differs from each adjacent title bar by an absolute RGB channel-difference sum of at least 30 (the earlier chrome's "at least 60" is replaced); for backdrop variation it is adjusted only as far as needed to keep that separation. (Implemented: `window_acrylic::TILED_DIVIDER_DARK_SOLID`, test `bl4415_tiled_title_bars_keep_a_visible_shared_edge_over_the_acrylic`.)

@@ -61,8 +61,8 @@ pub fn draw(
     let accent_fg = theme.accent_fg;
     let hover = theme.hover;
     let line = theme.line;
-    let selected = theme.token("selected").unwrap_or([0x27, 0x3A, 0x56]);
-    let ok = theme.ok;
+    let _selected = theme.token("selected").unwrap_or([0x27, 0x3A, 0x56]);
+    let _ok = theme.ok;
 
     // ── Sidebar ────────────────────────────────────────────────────────
     let sb_x = x_off;

@@ -39,6 +39,7 @@ pub fn load(path: &Path) -> Flags {
 }
 
 /// The greeter's theme: Obsidian Black with the system's motion and transparency flags.
+#[cfg(test)]
 pub fn theme(path: &Path) -> Theme {
     let mut t = Theme::dark();
     apply_theme(load(path), &mut t);

@@ -99,10 +99,10 @@ fn paint_button(
             .token("accent_press")
             .unwrap_or_else(|| crate::anim::mix(accent, [0, 0, 0], 0.16))
     } else {
-        let selected = theme
+        
+        theme
             .token("selected")
-            .unwrap_or_else(|| crate::anim::mix(hover, theme.fg, 0.12));
-        selected
+            .unwrap_or_else(|| crate::anim::mix(hover, theme.fg, 0.12))
     };
     let (face, border, fg) = {
         let mut face = if state.pressed {

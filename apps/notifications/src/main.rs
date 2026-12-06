@@ -667,8 +667,8 @@ fn draw_toasts_with(
     // BL2367 (depth-text-glass-rev1.md 3.1): small action labels and links are the text_action role, not the raw accent
     let action_ink = theme.token("text_link_on_glass").or_else(|| theme.token("text_action")).unwrap_or(accent);
     let border = theme.token("border").unwrap_or([41, 46, 54]);
-    let success = theme.token("success").unwrap_or([85, 198, 152]);
-    let warning = theme.token("warning").unwrap_or([231, 181, 94]);
+    let _success = theme.token("success").unwrap_or([85, 198, 152]);
+    let _warning = theme.token("warning").unwrap_or([231, 181, 94]);
 
     // Toast dimensions per Design mockup: 380×80 px, 12px gap, 16px margin.
     let toast_w: u32 = w.saturating_sub(32);

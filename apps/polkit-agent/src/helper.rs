@@ -69,7 +69,7 @@ impl HelperLauncher for RealHelper {
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::null())
             .spawn()?;
-        let out = BufReader::new(child.stdout.take().ok_or_else(|| std::io::Error::new(std::io::ErrorKind::Other, "no stdout"))?);
+        let out = BufReader::new(child.stdout.take().ok_or_else(|| std::io::Error::other("no stdout"))?);
         let mut s = ProcessSession { child, out };
         s.write_line(&format!("{}\n", cookie))?; // the cookie is the first line the helper reads
         Ok(Box::new(s))

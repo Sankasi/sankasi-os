@@ -77,7 +77,7 @@ pub fn is_live_session() -> bool {
 
 /// Check whether a given app ID is disabled in live session.
 pub fn is_app_disabled_in_live(app_id: &str) -> bool {
-    DISABLED_APPS.iter().any(|&id| id == app_id)
+    DISABLED_APPS.contains(&app_id)
 }
 
 /// Get the tooltip for a disabled app (if applicable).

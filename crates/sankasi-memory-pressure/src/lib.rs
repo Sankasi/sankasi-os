@@ -58,7 +58,7 @@ pub fn default_dir() -> Option<PathBuf> {
 /// Percent of RAM in use from `/proc/meminfo` text: (MemTotal - MemAvailable) / MemTotal.
 pub fn usage_pct(meminfo: &str) -> Option<f64> {
     let field = |name: &str| -> Option<f64> {
-        meminfo.lines().find_map(|l| l.strip_prefix(name)?.trim().split_whitespace().next()?.parse::<f64>().ok())
+        meminfo.lines().find_map(|l| l.strip_prefix(name)?.split_whitespace().next()?.parse::<f64>().ok())
     };
     let total = field("MemTotal:")?;
     let avail = field("MemAvailable:")?;
@@ -119,7 +119,7 @@ pub const RESUME_AVAILABLE_KB: u64 = 400 * 1024;
 
 /// `MemAvailable` in kB from `/proc/meminfo` text.
 pub fn available_kb(meminfo: &str) -> Option<u64> {
-    meminfo.lines().find_map(|l| l.strip_prefix("MemAvailable:")?.trim().split_whitespace().next()?.parse::<u64>().ok())
+    meminfo.lines().find_map(|l| l.strip_prefix("MemAvailable:")?.split_whitespace().next()?.parse::<u64>().ok())
 }
 
 /// `available_kb` of this machine now.

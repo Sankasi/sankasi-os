@@ -1121,13 +1121,11 @@ impl Sidebar {
             crate::controls::add(card_x, other_y, card_w, 36, crate::controls::Act::NetworkOpen);
         }
         net_row(buf, font, icons, theme, card_x, other_y, card_w, "Other Locations", secondary, line);
-        let viewport_h = (visible_bottom - visible_top).max(0);
-        let total = self.content_height();
-        if total > viewport_h && viewport_h > 24 {
-            let thumb_h = (viewport_h * viewport_h / total).max(24);
-            let thumb_y = visible_top + self.scroll_y * (viewport_h - thumb_h) / (total - viewport_h);
-            buf.fill_rounded_rect(width as i32 - 4, thumb_y, 2, thumb_h as u32, 1, muted);
-        }
+        // BL4513: the right edge reads as a divider,​ not a bright oversized scrollbar.︇
+        // A 1 px line in the `line` token separates the sidebar from the content area;
+        // no thumb is drawn regardless of scroll position.
+        let line_c = theme.token("line").unwrap_or(theme.line);
+        buf.fill_rect(width as i32 - 1, visible_top, 1, (visible_bottom - visible_top) as u32, line_c);
     }
 }
 
@@ -3433,4 +3431,81 @@ mod bl4250_tests {
         }
     }
 
+}
+
+#[cfg(test)]
+mod bl4513_tests {
+    use super::*;
+    use sankasi_toolkit::render::Renderer;
+    use sankasi_ui::theme::Theme;
+
+    /// BL4513: the sidebar's right edge renders as a 1 px divider line in the
+    /// `line` token, not a bright oversized scrollbar thumb. The test renders
+    /// a sidebar with enough content to scroll and verifies that the rightmost
+    /// column is a uniform 1 px line (not a variable-height thumb).
+    #[test]
+    fn bl4513_sidebar_right_edge_is_a_1px_divider_not_a_scrollbar_thumb() {
+        let theme = Theme::dark();
+        let mut font = FontCache::new(13.0);
+        let mut icons = sankasi_toolkit::icons::IconCache::new();
+        let width: u32 = 200;
+        let height: u32 = 300;
+        let mut buf = Renderer::new(width, height);
+        buf.clear(theme.panel);
+
+        // Build a sidebar with enough places to require scrolling
+        let mut sidebar = Sidebar::new();
+        for i in 0..20 {
+            sidebar.places.push(Place {
+                label: format!("Place {i}"),
+                path: format!("/place/{i}").into(),
+            });
+        }
+        sidebar.draw(&mut buf, &theme, &mut font, &mut icons, 0, width, None);
+
+        let w = buf.size_px().0 as usize;
+        let px = buf.pixels();
+        let line_c = sankasi_toolkit::render::rgb_to_u32(
+            theme.token("line").unwrap_or(theme.line),
+        );
+        let panel_c = sankasi_toolkit::render::rgb_to_u32(theme.panel);
+
+        // The rightmost column (x = width - 1) must be the line colour, not panel
+        let right_x = width as usize - 1;
+        let mut line_count = 0u32;
+        for y in 0..height as usize {
+            let p = px[y * w + right_x];
+            if p == line_c {
+                line_count += 1;
+            }
+        }
+        assert!(
+            line_count >= height / 2,
+            "BL4513: right edge must be a continuous divider line; only {line_count}/{} pixels matched line colour",
+            height
+        );
+
+        // The second-to-right column must NOT be the line colour (it's panel or content)
+        let inner_x = width as usize - 2;
+        let mut inner_line_count = 0u32;
+        for y in 0..height as usize {
+            if px[y * w + inner_x] == line_c {
+                inner_line_count += 1;
+            }
+        }
+        assert!(
+            inner_line_count < height / 4,
+            "BL4513: divider must be exactly 1 px wide; {inner_line_count} inner pixels also matched line colour"
+        );
+    }
+
+    /// BL4513: the restore banner is compact (36 px, was 48).
+    #[test]
+    fn bl4513_restore_banner_is_compact_at_36px() {
+        assert_eq!(
+            crate::banner::HEIGHT,
+            36,
+            "BL4513: the restore banner must be 36 px tall (compact)"
+        );
+    }
 }

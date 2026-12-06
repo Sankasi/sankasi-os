@@ -117,7 +117,7 @@ impl FolderModel {
                 continue;
             }
             let md = e.metadata().ok();
-            let is_dir = md.as_ref().map_or(false, |m| m.is_dir());
+            let is_dir = md.as_ref().is_some_and(|m| m.is_dir());
             let path = e.path();
             items.push(ItemMeta { kind: Kind::of(&path, is_dir), modified: md.and_then(|m| m.modified().ok()), name, path });
         }
@@ -154,7 +154,7 @@ impl FolderModel {
     /// If the directory changed since the last enumeration, read it again in place and return the new item count.
     /// Nothing is read when nothing changed.
     pub fn refresh_if_changed(&mut self) -> Option<usize> {
-        let changed = self.watch.as_ref().map_or(false, |w| w.drain());
+        let changed = self.watch.as_ref().is_some_and(|w| w.drain());
         if !changed {
             return None;
         }

@@ -225,7 +225,7 @@ impl HubState {
             draw_text(
                 buf, font,
                 (cx + qa_size / 2 - 4) as i32,
-                (cy + 12) as i32,
+                cy + 12,
                 &qa.icon_letter.to_string(),
                 fg,
             );

@@ -13,6 +13,7 @@ mod bl613_footer_tests;
 mod bl1738_tests;
 #[cfg(test)]
 mod bl4449_tests;
+mod bl4581_tests;
 #[cfg(test)]
 mod bl4410_hover_tests;
 #[cfg(test)]

@@ -12,6 +12,7 @@
 //! is not hidden (a mixed selection shows `Present As` disabled), and `Content` is disabled while `Present As` is Folder.
 
 use super::desktop::{SheafDesktop, SheafId};
+#[cfg(test)]
 use super::state::SheafState;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

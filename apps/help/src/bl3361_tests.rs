@@ -198,7 +198,7 @@ fn bl3361_crossfade_progress_reaches_one() {
     let mut s = HelpState::new();
     nav(&mut s, 0, 0);
     let p = s.crossfade_progress();
-    assert!(p >= 0.0 && p <= 1.0, "progress must be in [0, 1]");
+    assert!((0.0..=1.0).contains(&p), "progress must be in [0, 1]");
 
     std::thread::sleep(std::time::Duration::from_millis(CROSSFADE_MS + 10));
     assert!(

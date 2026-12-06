@@ -8580,15 +8580,15 @@ mod bl1162_tests {
         );
     }
 
-    /// BL4397: workspace previews are 112 × 72 px with a full "Workspace N" label beneath
+    /// BL4507: workspace previews are 128 × 72 px (16:9 landscape) with a full "Workspace N" label beneath
     /// each tile (never truncated to "Workspa..."), and a 360 × 40 px search field sits
     /// 24 px below the labels. Verified through the shipped layout constants and the
     /// draw_hub_workspace_row source path.
     #[test]
-    fn bl4397_workspace_previews_are_112x72_with_full_labels_and_search_field() {
+    fn bl4507_workspace_previews_are_128x72_with_full_labels_and_search_field() {
         use crate::popover_data as pd;
         // Layout constants match the desktop review spec exactly.
-        assert_eq!(pd::WORKSPACE_PREVIEW_W, 112.0, "BL4397: preview width is 112 px");
+        assert_eq!(pd::WORKSPACE_PREVIEW_W, 128.0, "BL4507: preview width is 128 px (16:9 landscape)");
         assert_eq!(pd::WORKSPACE_PREVIEW_H, 72.0, "BL4397: preview height is 72 px");
         assert_eq!(pd::OVERVIEW_SEARCH_W, 360.0, "BL4397: search field width is 360 px");
         assert_eq!(pd::OVERVIEW_SEARCH_H, 40.0, "BL4397: search field height is 40 px");

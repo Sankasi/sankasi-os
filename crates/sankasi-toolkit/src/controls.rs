@@ -5,7 +5,7 @@
 //!
 //! Geometry: standard control height from space.row (28), radius 8-10; switch 40 x 22. Logical px scale with the buffer.
 
-use crate::focus::{draw_focus_ring_rect, draw_focus_ring_themed};
+use crate::focus::draw_focus_ring_themed;
 use crate::render::{rgb_to_u32, u32_to_rgb, Renderer};
 use crate::text::{body_text_color, draw_text_baseline, FontCache};
 use sankasi_ui::theme::Theme;
@@ -102,9 +102,9 @@ pub fn draw_checkbox(buf: &mut Renderer, theme: &Theme, x: i32, y: i32, checked:
     let r = spec::radius("check");
     let (xf, yf, s) = (x as f32, y as f32, CHECKBOX as f32);
     // BL4410: a hover halo around the box
-    let level = crate::hover::level(buf, (x, y, CHECKBOX as i32, CHECKBOX as i32), theme.reduce_motion);
+    let level = crate::hover::level(buf, (x, y, CHECKBOX, CHECKBOX), theme.reduce_motion);
     if level > 0.0 {
-        crate::hover::control_fill(buf, theme, x - 4, y - 4, CHECKBOX as i32 + 8, CHECKBOX as i32 + 8, r + 4.0, level, false);
+        crate::hover::control_fill(buf, theme, x - 4, y - 4, CHECKBOX + 8, CHECKBOX + 8, r + 4.0, level, false);
     }
     if checked {
         aa_round_rect(buf, xf, yf, s, s, r, accent);
@@ -638,9 +638,9 @@ pub fn draw_switch(buf: &mut Renderer, theme: &Theme, x: i32, y: i32, t: f32, fo
     let off = theme.token("switch_off").unwrap_or([146, 156, 168]);
     let on = theme.token("accent").unwrap_or([53, 105, 189]);
     // BL4410: a hover halo around the switch
-    let level = crate::hover::level(buf, (x, y, SWITCH_W as i32, SWITCH_H as i32), theme.reduce_motion);
+    let level = crate::hover::level(buf, (x, y, SWITCH_W, SWITCH_H), theme.reduce_motion);
     if level > 0.0 {
-        crate::hover::control_fill(buf, theme, x - 3, y - 3, SWITCH_W as i32 + 6, SWITCH_H as i32 + 6, (SWITCH_H as f32 + 6.0) / 2.0, level, false);
+        crate::hover::control_fill(buf, theme, x - 3, y - 3, SWITCH_W + 6, SWITCH_H + 6, (SWITCH_H as f32 + 6.0) / 2.0, level, false);
     }
     aa_round_rect(buf, x as f32, y as f32, SWITCH_W as f32, SWITCH_H as f32, spec::radius("switch"), lerp(off, on, t));
     let kx = x as f32 + 2.0 + 18.0 * t.clamp(0.0, 1.0) + 9.0;

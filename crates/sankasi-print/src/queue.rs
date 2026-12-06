@@ -122,7 +122,7 @@ pub fn media_pwg(label: &str) -> String {
 pub fn page_ranges(text: &str) -> Option<Vec<(i32, i32)>> {
     let mut out = vec![];
     for part in text.split(',').map(str::trim).filter(|p| !p.is_empty()) {
-        let (a, b) = match part.split_once(|c| c == '-' || c == '\u{2013}') {
+        let (a, b) = match part.split_once(['-', '\u{2013}']) {
             Some((a, b)) => (a.trim().parse::<i32>().ok()?, b.trim().parse::<i32>().ok()?),
             None => {
                 let n = part.parse::<i32>().ok()?;

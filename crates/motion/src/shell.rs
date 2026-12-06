@@ -1079,20 +1079,13 @@ impl AlertNudge {
 /// `opacity()` at each presentation time; the value ramps from 0 → 1 over the
 /// event duration and back when the pointer leaves or focus moves away.
 #[derive(Debug, Clone)]
+#[derive(Default)]
 pub struct HoverFocus {
     t: Option<Transition>,
     /// current opacity 0..1
     active: bool,
 }
 
-impl Default for HoverFocus {
-    fn default() -> Self {
-        HoverFocus {
-            t: None,
-            active: false,
-        }
-    }
-}
 
 impl HoverFocus {
     pub fn new() -> Self {
@@ -1147,19 +1140,12 @@ impl HoverFocus {
 /// Uses the `shell.press_close` event (80 ms ease-in). The value ramps from
 /// 0 → 1 over the event duration and resets when released.
 #[derive(Debug, Clone)]
+#[derive(Default)]
 pub struct PressClose {
     t: Option<Transition>,
     pressed: bool,
 }
 
-impl Default for PressClose {
-    fn default() -> Self {
-        PressClose {
-            t: None,
-            pressed: false,
-        }
-    }
-}
 
 impl PressClose {
     pub fn new() -> Self {

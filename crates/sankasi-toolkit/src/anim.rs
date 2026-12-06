@@ -25,7 +25,8 @@ pub fn mix(a: [u8; 3], b: [u8; 3], t: f32) -> [u8; 3] {
     ]
 }
 
-/// The hover event's duration and curve from the motion registry (reduced motion: no animation).
+/// The hover transition plan from the motion registry (test helper).
+#[cfg(test)]
 fn hover_plan() -> (f64, sankasi_motion::Curve) {
     event_plan("shell.hover")
 }

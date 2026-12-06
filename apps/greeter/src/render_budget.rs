@@ -26,6 +26,7 @@ pub const REGRESSION_THRESHOLD_MS: u64 = 50;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RenderMilestone {
     /// Display manager handoff complete (greeter process started).
+    #[cfg(test)]
     Handoff,
     /// Wallpaper decoded and ready for compositing.
     WallpaperDecoded,
@@ -60,6 +61,7 @@ impl RenderBudgetProbe {
 
     /// Create a probe with an explicit handoff timestamp (for testing or when
     /// handoff occurred before probe creation).
+    #[cfg(test)]
     pub fn with_handoff(handoff_time: Instant) -> Self {
         Self {
             handoff_time,
@@ -79,6 +81,7 @@ impl RenderBudgetProbe {
     }
 
     /// Record a milestone with an explicit timestamp (for testing).
+    #[cfg(test)]
     pub fn mark_at(&mut self, milestone: RenderMilestone, time: Instant) {
         if !self.finalized {
             self.milestones.push((milestone, time));
@@ -99,6 +102,7 @@ impl RenderBudgetProbe {
 
     /// Time spent between two consecutive milestones, in milliseconds.
     /// Returns None if either milestone isn't recorded.
+    #[cfg(test)]
     pub fn segment_ms(&self, from: RenderMilestone, to: RenderMilestone) -> Option<u64> {
         let from_time = self.milestones.iter().find(|(m, _)| *m == from).map(|(_, t)| t);
         let to_time = self.milestones.iter().find(|(m, _)| *m == to).map(|(_, t)| t);
@@ -141,6 +145,7 @@ impl RenderBudgetProbe {
     /// Whether a regression exceeds the threshold that blocks merge.
     /// `baseline_ms` is the previously-measured time-to-interactive.
     /// Returns true if the current measurement exceeds baseline by more than the threshold.
+    #[cfg(test)]
     pub fn regression_blocks_merge(&self, baseline_ms: u64) -> bool {
         match self.elapsed_ms() {
             Some(current) => current > baseline_ms + REGRESSION_THRESHOLD_MS,
@@ -149,16 +154,19 @@ impl RenderBudgetProbe {
     }
 
     /// The number of milestones recorded.
+    #[cfg(test)]
     pub fn milestone_count(&self) -> usize {
         self.milestones.len()
     }
 
     /// Whether the probe has been finalized (first focusable marked).
+    #[cfg(test)]
     pub fn is_finalized(&self) -> bool {
         self.finalized
     }
 
     /// Get all recorded milestones as a slice.
+    #[cfg(test)]
     pub fn milestones(&self) -> &[(RenderMilestone, Instant)] {
         &self.milestones
     }

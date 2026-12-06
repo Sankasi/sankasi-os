@@ -23,7 +23,7 @@ fn live(id: WindowId, app: &str, minimized: bool) -> LiveWindow {
 /// Two workspaces: files (1) on workspace 1, mail (2) tiled left and notes (3) unassigned, both on the active workspace 0; 3 minimised.
 fn scene() -> (PaneModel, Vec<LiveWindow>) {
     let mut m = PaneModel::new();
-    m.add_workspace();
+    let _ = m.add_workspace();
     for (id, app) in [
         (1, "org.sankasi.files"),
         (2, "org.sankasi.mail"),

@@ -143,7 +143,7 @@ impl RadioBackend for RfkillDevice {
         if fs::metadata(&self.path)?.is_file() {
             // a stand-in file (the tests'): apply the change to its device list the way the kernel applies CHANGE_ALL to its devices
             let mut bytes = fs::read(&self.path)?;
-            for e in bytes.chunks_exact_mut(EVENT_SIZE).filter(|e| e[4] == radio.rfkill_type() && e[5] == OP_ADD) {
+            for e in bytes.as_chunks_mut::<{ EVENT_SIZE }>().0.iter_mut().filter(|e| e[4] == radio.rfkill_type() && e[5] == OP_ADD) {
                 e[6] = blocked as u8;
             }
             return fs::write(&self.path, bytes);

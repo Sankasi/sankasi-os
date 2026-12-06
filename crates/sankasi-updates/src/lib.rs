@@ -156,11 +156,25 @@ pub fn reboot_required() -> Option<Vec<String>> {
     reboot_required_in(std::path::Path::new("/var/run"))
 }
 
-/// `epoch` seconds (UTC) as "YYYY-MM-DD HH:MM" (days-to-civil conversion; the old display approximated 30-day months).
+/// BL4514: `epoch` seconds (UTC) as "YYYY-MM-DD HH:MM" in the user's local time zone.
+/// Previously displayed raw UTC without labelling it, causing inconsistent timestamps across views.
+/// Now converts to local time via libc localtime_r so all Store timestamps share one zone.
 pub fn format_timestamp(epoch: u64) -> String {
+    // Convert epoch to local civil time using libc localtime_r.
+    let t = epoch as libc::time_t;
+    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+    let ok = unsafe { libc::localtime_r(&t, &mut tm) };
+    if !ok.is_null() {
+        let y = tm.tm_year + 1900;
+        let m = tm.tm_mon + 1;
+        let d = tm.tm_mday;
+        let h = tm.tm_hour;
+        let min = tm.tm_min;
+        return format!("{y:04}-{m:02}-{d:02} {h:02}:{min:02}");
+    }
+    // Fallback: pure-UTC civil conversion (Howard Hinnant) when localtime_r fails.
     let days = (epoch / 86_400) as i64;
     let secs = epoch % 86_400;
-    // civil from days (Howard Hinnant)
     let z = days + 719_468;
     let era = z.div_euclid(146_097);
     let doe = z.rem_euclid(146_097);
@@ -399,10 +413,12 @@ pub fn notified_packages_in(json: &str) -> Vec<String> {
 
 /// How often the background check runs (the Store's Check for updates setting, `~/.config/sankasi/auto-updates.json`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Default)]
 pub enum Schedule {
     /// BL3466: every 4 hours
     Hours4,
     /// BL3466: every 6 hours, the default
+    #[default]
     Hours6,
     /// BL3466: every 12 hours
     Hours12,
@@ -412,19 +428,16 @@ pub enum Schedule {
     Manual,
 }
 
-impl Default for Schedule {
-    fn default() -> Self { Self::Hours6 }
-}
 
 impl Schedule {
     /// From the config file's text (`{"schedule":"weekly"}`); daily when absent.
     pub fn from_config(text: &str) -> Schedule {
         serde_json::from_str::<serde_json::Value>(text).ok()
-            .and_then(|v| v.get("schedule").and_then(|s| s.as_str()).map(Self::from_str))
+            .and_then(|v| v.get("schedule").and_then(|s| s.as_str()).map(Self::parse_schedule))
             .unwrap_or_default()
     }
 
-    pub fn from_str(value: &str) -> Self {
+    pub fn parse_schedule(value: &str) -> Self {
         match value {
             "4h" => Self::Hours4,
             "6h" => Self::Hours6,
@@ -434,6 +447,12 @@ impl Schedule {
             "manual" => Self::Manual,
             _ => Self::default(),
         }
+    }
+
+    /// Backward-compatible alias for [`Self::parse_schedule`]; kept because external
+    /// callers (e.g. `sankasi-store` tests) still reference this name.
+    pub fn from_str(value: &str) -> Self {
+        Self::parse_schedule(value)
     }
 
     /// The choices Settings offers (BL3466).

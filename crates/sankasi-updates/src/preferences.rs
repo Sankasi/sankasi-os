@@ -6,8 +6,10 @@ use std::{io, path::{Path, PathBuf}};
 /// BL2830: Update channel selection for release streams.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
+#[derive(Default)]
 pub enum UpdateChannel {
     /// Production-ready releases.
+    #[default]
     Stable,
     /// Release candidates, may contain bugs.
     Testing,
@@ -15,11 +17,6 @@ pub enum UpdateChannel {
     Development,
 }
 
-impl Default for UpdateChannel {
-    fn default() -> Self {
-        UpdateChannel::Stable
-    }
-}
 
 impl UpdateChannel {
     /// All channels in display order.

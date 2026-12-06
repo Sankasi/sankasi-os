@@ -30,6 +30,12 @@ pub struct IconCache {
     scale: u32,
 }
 
+impl Default for IconCache {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl IconCache {
     /// Load icon path data from the embedded icons.json manifest.
     pub fn new() -> Self {
@@ -247,7 +253,7 @@ fn rasterize_icon(path_d: &str, size_px: u32, scale: u32, fg: [u8; 3]) -> Option
 
     // Tint: replace black strokes with the foreground colour, preserving alpha.
     let pixels = pixmap.data_mut();
-    for chunk in pixels.chunks_exact_mut(4) {
+    for chunk in pixels.as_chunks_mut::<4>().0 {
         let a = chunk[3];
         if a > 0 {
             chunk[0] = fg[0]; // R
@@ -278,7 +284,7 @@ pub fn svg_icon(svg: &str, size: u32, scale: u32, fg: [u8; 3]) -> Option<IconBit
         Transform::from_scale(k, k).post_translate((side as f32 - ts.width() * k) / 2.0, (side as f32 - ts.height() * k) / 2.0),
         &mut pixmap.as_mut(),
     );
-    for c in pixmap.data_mut().chunks_exact_mut(4) {
+    for c in pixmap.data_mut().as_chunks_mut::<4>().0 {
         if c[3] > 0 {
             // tiny-skia is premultiplied black here: only alpha carries information, colour is the tint
             c[0] = fg[0];

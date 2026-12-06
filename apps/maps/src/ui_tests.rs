@@ -794,3 +794,64 @@ fn bl4410_every_control_shows_one_hover_with_the_pointer_over_it() {
     let doubled: Vec<&String> = own.iter().filter(|id| !crate::ui::HOVER_OWN.iter().any(|p| id.starts_with(p))).collect();
     assert!(doubled.is_empty(), "controls with a hover fill of their own must be in HOVER_OWN (or they get the lift too): {doubled:?}");
 }
+
+#[cfg(test)]
+mod bl4506_tests {
+    use super::*;
+
+    /// BL4506: the no-map card's "Choose map source" button is wider than the
+    /// secondary "Try again" button, confirming it is the primary action.
+    #[test]
+    fn bl4506_source_button_is_wider_than_retry() {
+        let (_, source, retry) = MapsUi::no_map_rects(800, 600);
+        assert!(
+            source.2 > retry.2,
+            "BL4506: source button width {} must exceed retry width {}",
+            source.2, retry.2
+        );
+    }
+
+    /// BL4506: zoom buttons are not drawn in the no-map state. Source assertion
+    /// on the shipped draw path confirms the gate exists.
+    #[test]
+    fn bl4506_zoom_buttons_hidden_in_no_map_state() {
+        let src = include_str!("ui.rs");
+        let draw_zoom_site = src.find("self.draw_zoom(buf, theme, fonts, w, h, lift, &mut items)")
+            .expect("draw_zoom call exists");
+        // Look backwards from the draw_zoom call for the no_map gate.
+        let before = &src[draw_zoom_site.saturating_sub(300)..draw_zoom_site];
+        assert!(
+            before.contains("!self.no_map"),
+            "BL4506: draw_zoom must be gated by !self.no_map"
+        );
+    }
+
+    /// BL4506: the no-map card labels default coordinates so the person knows
+    /// where the map would centre once a source is configured.
+    #[test]
+    fn bl4506_no_map_card_labels_default_coordinates() {
+        let src = include_str!("ui.rs");
+        let no_map_fn = src.find("fn draw_no_map").expect("draw_no_map exists");
+        let block = &src[no_map_fn..no_map_fn + 2000];
+        assert!(
+            block.contains("Default:") && block.contains("cam.center.lat") && block.contains("cam.center.lon"),
+            "BL4506: draw_no_map must label default coordinates via cam.center.lat/cam.center.lon"
+        );
+    }
+
+    /// BL4506: retry button is only registered when online. Source assertion
+    /// confirms the gate wraps the retry registration.
+    #[test]
+    fn bl4506_retry_only_when_online() {
+        let src = include_str!("ui.rs");
+        let no_map_fn = src.find("fn draw_no_map").expect("draw_no_map exists");
+        let block = &src[no_map_fn..no_map_fn + 2500];
+        // Find the retry registration and check it is inside an if self.online() block.
+        let retry_reg = block.find("\"map:retry\"").expect("retry registration exists");
+        let before_retry = &block[retry_reg.saturating_sub(400)..retry_reg];
+        assert!(
+            before_retry.contains("self.online()"),
+            "BL4506: retry button must be gated by self.online()"
+        );
+    }
+}

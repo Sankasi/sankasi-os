@@ -136,6 +136,20 @@ close_launcher() {
     key Escape; sleep 1; s=$(tstate); [ -z "$s" ] && return 0; case "$s" in *sankasi-launcher*) ;; *) return 0 ;; esac
   done
 }
+# BL4498: wait for a specific popup namespace to appear in the compositor inspect report, polling up to MAX_TRIES times
+# with SETTLE seconds between attempts. Returns 0 when the namespace appears, 1 on timeout. The bar popover click can land
+# before the surface is mapped (the previous popover is still fading out, or the session is settling after login), so the
+# tour must verify the target surface is actually open before grim.
+wait_for_popup() {
+  local ns=$1 settle=${2:-0.4} max_tries=${3:-8} i s pops
+  for i in $(seq 1 "$max_tries"); do
+    s=$(tstate_clean); [ -z "$s" ] && { sleep "$settle"; continue; }
+    pops=${s##*popups=}
+    case ",$pops," in *",$ns,"*) return 0 ;; esac
+    sleep "$settle"
+  done
+  return 1
+}
 # cap ID SETTLE WANT: grab, then check the state
 cap() { shot "$1" "$2"; check "$1" "$3"; }
 # cap_retry ID SETTLE WANT REOPEN (BL1955): grab, and when the screen is not what the step wants (the grid not open, no app tile) remove
@@ -156,10 +170,16 @@ open_search() { open_launcher; for c in $(echo "$arg" | sed 's/./& /g'); do key 
 # otherwise the same conversion is done here, from the output size in the inspect report; with no size NO click is sent (never one at an unconverted place).
 click() {
   # (the tour runs from ~/sk-checks, but the review copies the tools next to this script, in $HERE: look in both)
-  local d; for d in . "$HERE"; do
-    if [ -f "$d/pc3-click.py" ] && [ -f "$d/pc3_px.py" ] && [ -f "$d/sk-click.py" ]; then timeout 20 python3 -I "$d/pc3-click.py" click "$1" "$2" >/dev/null 2>&1; return; fi
+  # BL4509: propagate the exit code so callers can distinguish click-delivery failure from popover-not-yet-open.
+  # Previously `return` without $? masked pc3-click.py failures, causing silent retries that never succeeded.
+  local d rc; for d in . "$HERE"; do
+    if [ -f "$d/pc3-click.py" ] && [ -f "$d/pc3_px.py" ] && [ -f "$d/sk-click.py" ]; then
+      timeout 20 python3 -I "$d/pc3-click.py" click "$1" "$2" >/dev/null 2>&1; rc=$?
+      [ "$rc" -eq 0 ] || echo "tour: click($1,$2) failed via pc3-click.py (exit $rc)" >&2
+      return "$rc"
+    fi
   done
-  timeout 20 python3 -I - "$1" "$2" >/dev/null 2>&1 <<'EOFPY'
+  timeout 20 python3 -I - "$1" "$2" >/dev/null 2>&1 <<'EOFPY'; rc=$?
 import json, os, socket, subprocess, sys
 x, y = float(sys.argv[1]), float(sys.argv[2])
 sk = os.path.join(os.getcwd(), "sk-click.py")
@@ -177,6 +197,8 @@ if not (lw and lh):
     sys.exit(1)
 sys.exit(subprocess.run([sys.executable, "-I", sk, "click", str(round(x * 1920 / lw)), str(round(y * 1080 / lh))]).returncode)
 EOFPY
+  [ "$rc" -eq 0 ] || echo "tour: click($1,$2) failed via inline fallback (exit $rc)" >&2
+  return "$rc"
 }
 # a key is held 0.3 s; a bare Super is a TAP (BL2641: Super held 300 ms shows the shortcut overlay, and its release is then not a tap, so
 # the launcher did not open: 02-launcher-search and 03-launcher-grid failed with "the launcher is not open")
@@ -192,6 +214,13 @@ bxx() { bx "$1" 2>/dev/null | awk '{print $1}'; }
 Y=${BAR_CENTRE_Y:-14}
 
 for a in sankasi-terminal sankasi-files sankasi-settings sankasi-store xterm; do pkill -x "${a:0:15}"; done; sleep 2
+# BL4498: wait for the session to settle after login before any capture. The compositor inspect socket may not be
+# ready immediately after greetd hands off the session, and bar popovers clicked before the surface tree is populated
+# silently fail to open. Poll until the inspect report returns a valid state (up to 10 s).
+for _settle_i in $(seq 1 20); do
+  [ -n "$(tstate)" ] && break
+  sleep 0.5
+done
 clean_up
 # one tab-separated line per step: id action arg settle
 STEPS=$(mktemp)
@@ -226,14 +255,43 @@ while IFS=$'\t' read -r -u 3 id action arg settle expect; do
       kill "$(cat /tmp/tour-ov.pid)" 2>/dev/null; sleep 1 ;;
     bar) x=$(bxx "$arg")
       [ -n "$x" ] && {
+        # BL4498: map the bar item name to its compositor inspect namespace so wait_for_popup can verify the
+        # correct surface opened before grim. The previous retry loop only checked "any popup", which missed
+        # cases where the wrong popover was still fading out or the session hadn't settled after login.
+        local ns=""
+        case "$arg" in
+          datetime) ns=sankasi-calendar ;;
+          notifications) ns=sankasi-notifications ;;
+          wifi) ns=sankasi-wifi-menu ;;
+          volume) ns=sankasi-volume-menu ;;
+          power) ns=sankasi-battery-menu ;;
+          user) ns=sankasi-user-menu ;;
+        esac
+        # BL4509: verify the bar process is alive before clicking — a dead bar means clicks land on the desktop
+        # and no popover can ever open. Log the failure so the design runner output identifies the root cause.
+        if ! pgrep -x top-bar-native >/dev/null 2>&1; then
+          echo "tour: BAR $arg FAIL — top-bar-native not running, click cannot reach bar" >&2
+          contam "$id" "top-bar-native not running"
+        else
         # a click that closes the previous popover (still fading out) or lands before the bar is ready opens nothing (04-bar-datetime, 1 Dec):
-        # when no popover is up after the click, close what is open and click again, up to three times
+        # when the expected popup does not appear after the click, close what is open and click again, up to three times
         for try in 1 2 3; do
-          click "$x" "$Y"
-          for w in 1 2 3 4 5 6; do case "$(tstate_clean)" in ""|*popups=-) sleep 0.4 ;; *) break ;; esac; done
-          case "$(tstate_clean)" in ""|*popups=-) [ "$expect" = popup ] && { clean_up; continue; } ;; esac
-          break
+          if ! click "$x" "$Y"; then
+            echo "tour: BAR $arg try=$try click delivery failed (exit $?), will retry" >&2
+            sleep 0.5; continue
+          fi
+          if [ -n "$ns" ]; then
+            wait_for_popup "$ns" 0.4 8 && break
+            # the expected popup did not appear: dismiss whatever is open and retry
+            echo "tour: BAR $arg try=$try popup $ns not found after click, cleaning up" >&2
+            clean_up
+          else
+            for w in 1 2 3 4 5 6; do case "$(tstate_clean)" in ""|*popups=-) sleep 0.4 ;; *) break ;; esac; done
+            case "$(tstate_clean)" in ""|*popups=-) [ "$expect" = popup ] && { clean_up; continue; } ;; esac
+            break
+          fi
         done
+        fi
         cap "$id" "$settle" "$expect"; key Escape; sleep 1; } ;;
     app) app "$id" "$settle" "$arg" ;;
     appenv) app "$id" "$settle" env $arg; pkill -x "$(basename "${arg##* }" | cut -c1-15)" 2>/dev/null ;;
@@ -244,10 +302,20 @@ while IFS=$'\t' read -r -u 3 id action arg settle expect; do
       # the keys go in as taps through sk-click's device (sk-press has no bare Tab: it typed a backtick on the test machine); names in lower case: tab, down, space
       for k in $ks; do timeout 20 python3 -I ./sk-click.py seq "tap:$k" wait:300 >/dev/null 2>&1; sleep 0.6; done
       cap "$id" "$settle" clean; kill "$(cat /tmp/tour.pid)" 2>/dev/null; pkill -x "$(basename "${cmd##* }" | cut -c1-15)" 2>/dev/null; sleep 1 ;;
+    tabs)
+      # BL4511: open the terminal and send Ctrl+Shift+T to create a real second tab for the tour capture
+      clean_up; ( steady sankasi-terminal >/dev/null 2>&1 & echo $! > /tmp/tour.pid ); sleep 4
+      key ctrl+shift+t; sleep 1
+      cap "$id" "$settle" clean; kill "$(cat /tmp/tour.pid)" 2>/dev/null; pkill -x sankasi-terminal 2>/dev/null; sleep 1 ;;
     window-menu)
-      # the Alt+Space window menu of a Files window
+      # BL4498: the Alt+Space window menu of a Files window — verify the menu surface is mapped before grim
       clean_up; ( sankasi-files >/dev/null 2>&1 & echo $! > /tmp/tour.pid ); sleep 4
-      key alt+space; cap "$id" "$settle" clean; key Escape; sleep 1
+      for try in 1 2 3; do
+        key alt+space
+        if wait_for_popup "sankasi-window-menu" 0.4 8; then break; fi
+        key Escape; sleep 1
+      done
+      cap "$id" "$settle" clean; key Escape; sleep 1
       kill "$(cat /tmp/tour.pid)" 2>/dev/null; sleep 1 ;;
     notifications)
       # the bell popover with two or more notifications in it: sent, the toasts allowed to go, then the bell opened
@@ -256,7 +324,14 @@ while IFS=$'\t' read -r -u 3 id action arg settle expect; do
         notify-send -p -t 2000 -a "Tour" "Second notification" "The second, a different summary"
         notify-send -p -t 2000 -a "Tour" "Third notification" "And a third"; } 2>/dev/null)
       sleep 9; x=$(bxx notifications)
-      if [ -n "$x" ]; then click "$x" "$Y"; cap "$id" "$settle" popup; key Escape; sleep 1; clean_up
+      if [ -n "$x" ]; then
+        # BL4498: verify the notifications popup is mapped before grim; retry up to 3 times
+        for try in 1 2 3; do
+          click "$x" "$Y"
+          if wait_for_popup "sankasi-notifications" 0.4 8; then break; fi
+          clean_up
+        done
+        cap "$id" "$settle" popup; key Escape; sleep 1; clean_up
         # the notifications are closed again (their toasts, and the entries of this step), so the next captures show the desktop as it is
         for n in $nids; do gdbus call --session --dest org.freedesktop.Notifications --object-path /org/freedesktop/Notifications --method org.freedesktop.Notifications.CloseNotification "$n" >/dev/null 2>&1; done; sleep 2
       else contam "$id" "the bell is not on the bar"; fi ;;
@@ -275,10 +350,15 @@ while IFS=$'\t' read -r -u 3 id action arg settle expect; do
       key Escape; sleep 1
       keep_unlocked || contam "$id" "the session could not be unlocked after the user picker" ;;
     switcher-files)
-      # two Files windows: the switcher captions them apart (same-app captions)
+      # BL4498: two Files windows — verify the switcher surface is mapped before grim
       clean_up; ( sankasi-files >/dev/null 2>&1 & echo $! > /tmp/t1 ); sleep 3; ( sankasi-files >/dev/null 2>&1 & echo $! > /tmp/t2 ); sleep 4
       keep_unlocked || contam "$id" "the lock screen is up and could not be dismissed"
-      ( timeout 25 python3 -I ./sk-click.py seq down:alt tap:tab wait:7000 up:alt >/dev/null 2>&1 & ); sleep "$settle"
+      for try in 1 2 3; do
+        ( timeout 25 python3 -I ./sk-click.py seq down:alt tap:tab wait:7000 up:alt >/dev/null 2>&1 & )
+        if wait_for_popup "sankasi-switcher" 0.4 12; then break; fi
+        key Escape; sleep 1
+      done
+      sleep "$settle"
       timeout 10 grim "$T/$id.png"; record "$id"; reject_if_ui "$id"
       [ "$(tlock)" != locked ] || { rm -f "$T/$id.png" "$T/$id.build.json"; contam "$id" "the lock screen was up when the capture was taken: the capture is rejected"; }
       sleep 4
@@ -290,9 +370,14 @@ while IFS=$'\t' read -r -u 3 id action arg settle expect; do
       key super+left; sleep 1; key alt+tab; sleep 1; key super+right; sleep 1.5
       cap "$id" "$settle" clean ;;
     switcher)
-      # sk-click needs ~2.5 s to create its device (a14, 26 Nov): hold Alt 7 s, shoot at 5 s
+      # BL4498: verify the switcher surface is mapped before grim; retry up to 3 times
       keep_unlocked || contam "$id" "the lock screen is up and could not be dismissed"
-      ( timeout 25 python3 -I ./sk-click.py seq down:alt tap:tab wait:7000 up:alt >/dev/null 2>&1 & ); sleep "$settle"
+      for try in 1 2 3; do
+        ( timeout 25 python3 -I ./sk-click.py seq down:alt tap:tab wait:7000 up:alt >/dev/null 2>&1 & )
+        if wait_for_popup "sankasi-switcher" 0.4 12; then break; fi
+        key Escape; sleep 1
+      done
+      sleep "$settle"
       timeout 10 grim "$T/$id.png"; record "$id"; reject_if_ui "$id"
       [ "$(tlock)" != locked ] || { rm -f "$T/$id.png" "$T/$id.build.json"; contam "$id" "the lock screen was up when the capture was taken: the capture is rejected"; }
       sleep 4

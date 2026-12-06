@@ -2346,7 +2346,7 @@ pub fn drag_divider(
         right: TilePlacement {
             x: clamped,
             y: pair.right.y,
-            width: (usable_rect.x as i32 + usable_rect.width as i32 - clamped) as u32,
+            width: (usable_rect.x + usable_rect.width as i32 - clamped) as u32,
             height: pair.right.height,
         },
         divider_x: clamped,
@@ -2374,7 +2374,7 @@ pub fn pair_halves(
         right: TilePlacement {
             x: div,
             y: usable_rect.y,
-            width: (usable_rect.x as i32 + usable_rect.width as i32 - div) as u32,
+            width: (usable_rect.x + usable_rect.width as i32 - div) as u32,
             height: usable_rect.height,
         },
         divider_x: div,
@@ -2435,7 +2435,7 @@ pub fn share_at_with_mins(
         right: TilePlacement {
             x: div,
             y: usable_rect.y,
-            width: (usable_rect.x as i32 + usable_rect.width as i32 - div) as u32,
+            width: (usable_rect.x + usable_rect.width as i32 - div) as u32,
             height: usable_rect.height,
         },
         divider_x: div,

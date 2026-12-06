@@ -273,17 +273,17 @@ pub extern "C" fn sankasi_quiet_state_exit(s: *mut QuietState) {
 
 #[no_mangle]
 pub extern "C" fn sankasi_quiet_state_chrome_revealed(s: *const QuietState) -> bool {
-    unsafe { s.as_ref() }.map_or(false, |q| q.chrome_revealed())
+    unsafe { s.as_ref() }.is_some_and(|q| q.chrome_revealed())
 }
 
 #[no_mangle]
 pub extern "C" fn sankasi_quiet_state_chrome_receded(s: *const QuietState) -> bool {
-    unsafe { s.as_ref() }.map_or(false, |q| q.chrome_receded())
+    unsafe { s.as_ref() }.is_some_and(|q| q.chrome_receded())
 }
 
 #[no_mangle]
 pub extern "C" fn sankasi_quiet_state_update_pointer(s: *mut QuietState, px: f64, py: f64) -> bool {
-    unsafe { s.as_mut() }.map_or(false, |q| q.update_pointer(px, py))
+    unsafe { s.as_mut() }.is_some_and(|q| q.update_pointer(px, py))
 }
 
 /// RevealEdge variant tag for C callers: 0=None, 1=Top, 2=Bottom, 3=Left, 4=Right.

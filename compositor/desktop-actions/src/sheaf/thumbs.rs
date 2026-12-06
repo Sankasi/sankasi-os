@@ -7,7 +7,7 @@
 
 use super::folder::{ItemMeta, Kind};
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// Cards at interactive priority.
 pub const INTERACTIVE_CARDS: usize = 4;
@@ -22,7 +22,7 @@ pub type RequestId = u64;
 
 /// The service that makes thumbnails. A request that is cancelled before it ran produces nothing.
 pub trait Thumbnailer {
-    fn request(&mut self, path: &PathBuf, priority: Priority) -> RequestId;
+    fn request(&mut self, path: &Path, priority: Priority) -> RequestId;
     fn cancel(&mut self, id: RequestId);
 }
 
@@ -129,9 +129,9 @@ pub(crate) mod fake {
     }
 
     impl Thumbnailer for DelayedThumbnailer {
-        fn request(&mut self, path: &PathBuf, priority: Priority) -> RequestId {
+        fn request(&mut self, path: &Path, priority: Priority) -> RequestId {
             self.next += 1;
-            self.requests.push((self.next, path.clone(), priority));
+            self.requests.push((self.next, path.to_path_buf(), priority));
             self.next
         }
         fn cancel(&mut self, id: RequestId) {

@@ -127,7 +127,7 @@ pub fn post_download_progress(
             let (app, icon, summary, body, actions, expire_ms, replace_id, pct) = owned;
             let call = async {
                 let conn = zbus::Connection::session().await?;
-                let mut hints: HashMap<&str, Value<'_>> = HashMap::from([
+                let hints: HashMap<&str, Value<'_>> = HashMap::from([
                     ("urgency", Value::U8(1)),
                     ("transient", Value::Bool(false)),
                     ("x-sankasi-card", Value::Str(CARD_UPDATE_DOWNLOAD.into())),

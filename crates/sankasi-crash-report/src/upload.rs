@@ -54,6 +54,7 @@ impl TlsTransport {
         for c in extra_roots {
             let _ = roots.add(c);
         }
+        #[allow(deprecated)]
         let provider = Arc::new(rustls::crypto::ring::default_provider());
         let config = rustls::ClientConfig::builder_with_provider(provider)
             .with_protocol_versions(&[&rustls::version::TLS13])

@@ -26,7 +26,10 @@ pub(crate) fn scene(dark: bool, scale: u32) -> CompositorState {
     let mut wallpaper = Vec::new();
     for _y in 0..400 * scale {
         for x in 0..640 * scale {
-            let low = if x < 320 * scale { 56i32 } else { 88 };
+            // BL4477: light midtones lie above the Daylight luminance floor (.47) once 38% of the backdrop shows through, so the step is
+            // measured, not floored; dark keeps 56/88 under the Azure cap
+            let base = if dark { 56i32 } else { 136 };
+            let low = if x < 320 * scale { base } else { base + 32 };
             let detail = if (x / (4 * scale)) % 2 == 0 { -8 } else { 8 };
             let v = (low + detail) as u8;
             wallpaper.extend_from_slice(&[v, v, v, 255]);

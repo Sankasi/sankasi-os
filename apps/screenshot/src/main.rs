@@ -11,7 +11,6 @@
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
 
 /// Screenshot capture mode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -93,7 +92,7 @@ pub fn save_png(path: &Path, width: u32, height: u32, rgba_data: &[u8]) -> io::R
             raw.extend_from_slice(&rgba_data[row_start..row_end]);
         } else {
             // Pad with zeros if data is shorter than expected
-            raw.extend(std::iter::repeat(0u8).take(width as usize * 4));
+            raw.extend(std::iter::repeat_n(0u8, width as usize * 4));
         }
     }
     // Compress with zlib (store-only for simplicity in tests)
@@ -260,8 +259,7 @@ pub fn capture_with_result(
             CaptureMode::ActiveWindow => (800u32, 600u32),
         };
         let pixel_count = (w * h) as usize;
-        let rgba: Vec<u8> = std::iter::repeat([255, 0, 0, 255])
-            .take(pixel_count)
+        let rgba: Vec<u8> = std::iter::repeat_n([255, 0, 0, 255], pixel_count)
             .flatten()
             .collect();
         save_png(&path, w, h, &rgba)?;
@@ -307,7 +305,7 @@ pub fn capture_with_result(
             let summary = "Screenshot failed".to_string();
             let body = format!("Could not capture screenshot: {}", e);
             let _ = notifications.notify(&summary, &body, &[]);
-            let notification = Some(RecordedNotification {
+            let _notification = Some(RecordedNotification {
                 summary,
                 body,
                 actions: vec![],
@@ -553,6 +551,12 @@ pub struct OptionsUi {
 }
 
 const OPTION_COUNT: usize = 4;
+
+impl Default for OptionsUi {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 
 impl OptionsUi {
     pub fn new() -> Self {
@@ -823,7 +827,7 @@ mod bl2294_tests {
     impl ClipboardService for FakeClipboard {
         fn set_image(&self, png_data: &[u8]) -> io::Result<()> {
             if self.should_fail {
-                return Err(io::Error::new(io::ErrorKind::Other, "clipboard unavailable"));
+                return Err(io::Error::other("clipboard unavailable"));
             }
             *self.last_image.borrow_mut() = Some(png_data.to_vec());
             Ok(())
@@ -1127,7 +1131,7 @@ mod bl2169_tests {
     impl ClipboardService for FakeClipboard {
         fn set_image(&self, _png_data: &[u8]) -> io::Result<()> {
             if self.should_fail {
-                return Err(io::Error::new(io::ErrorKind::Other, "clipboard unavailable"));
+                return Err(io::Error::other("clipboard unavailable"));
             }
             Ok(())
         }

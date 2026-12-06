@@ -3,7 +3,6 @@
 //! user card expands with password field per lock-switch-user.md §1-2 geometry. Test: create 10
 //! users, verify greeter renders 8 visible with scroll affordance and selection expands correct card.
 
-use super::*;
 use crate::login::{GreeterUser, LoginState, SessionChoice, SessionType};
 use crate::ui::{Action, GreeterUi};
 use sankasi_toolkit::render::Renderer;

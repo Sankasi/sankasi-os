@@ -57,6 +57,7 @@ pub enum Outcome {
 
 /// The Report button: with `consent` (this report's own checkbox) the report goes now, or into the queue when offline, no server is set up or
 /// the upload fails for a reason that may pass.
+#[allow(clippy::too_many_arguments)]
 pub fn submit(report: &Report, consent: bool, ctx: &Context, sys: &dyn SystemSource, transport: &dyn Transport, net: &dyn Network, queue: &Queue, url: Option<&str>, now: u64) -> Result<Outcome, SubmitError> {
     if !consent {
         return Err(SubmitError::NoConsent);

@@ -6,6 +6,7 @@ license = "Apache-2.0"
 description = "What apt says is upgradable, grouped and sized, with changelogs and the restart flag: shared by the Store's Updates tab and the background update checker"
 
 [dependencies]
+libc = "0.2"
 sankasi-env = { path = "../sankasi-env" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

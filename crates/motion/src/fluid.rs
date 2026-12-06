@@ -21,11 +21,21 @@ pub enum Family {
 pub enum Kind {
     Instant,
     /// a fixed duration on a named curve (`curve` is None when the table gives only a duration)
-    Duration { ms: f64, curve: Option<String> },
+    Duration {
+        ms: f64,
+        curve: Option<String>,
+    },
     /// a spring: response seconds and a damping ratio (a bounce token carries `bounce` and its ratio is `1 - bounce`)
-    Spring { response: f64, damping: Option<f64>, bounce: Option<f64>, max_bounce: f64 },
+    Spring {
+        response: f64,
+        damping: Option<f64>,
+        bounce: Option<f64>,
+        max_bounce: f64,
+    },
     /// edge resistance: the ratio decays past the limit with this constant, in pixels
-    Rubber { decay_px: f64 },
+    Rubber {
+        decay_px: f64,
+    },
 }
 
 /// The Reduce-motion substitute named in the table (section 15).
@@ -56,8 +66,12 @@ impl FluidToken {
     /// The token's damping ratio, when it is a spring (bounce tokens: `1 - bounce`; no damping given: critical).
     pub fn damping_ratio(&self) -> Option<f64> {
         match &self.kind {
-            Kind::Spring { damping: Some(d), .. } => Some(*d),
-            Kind::Spring { bounce: Some(b), .. } => Some(1.0 - b),
+            Kind::Spring {
+                damping: Some(d), ..
+            } => Some(*d),
+            Kind::Spring {
+                bounce: Some(b), ..
+            } => Some(1.0 - b),
             Kind::Spring { .. } => Some(1.0),
             _ => None,
         }
@@ -66,21 +80,30 @@ impl FluidToken {
     /// The spring of a spring token, with its overshoot policy from the bounce cap.
     pub fn spring(&self) -> Option<crate::spring::Spring> {
         match &self.kind {
-            Kind::Spring { response, max_bounce, .. } => {
-                Some(crate::spring::Spring::classic(*response, self.damping_ratio()?).with_overshoot(*max_bounce > 0.0))
-            }
+            Kind::Spring {
+                response,
+                max_bounce,
+                ..
+            } => Some(
+                crate::spring::Spring::classic(*response, self.damping_ratio()?)
+                    .with_overshoot(*max_bounce > 0.0),
+            ),
             _ => None,
         }
     }
 }
 
 fn num(v: &Value, key: &str, token: &str) -> Result<f64, String> {
-    v[key].as_f64().ok_or_else(|| format!("fluid token '{token}': {key} is not a number"))
+    v[key]
+        .as_f64()
+        .ok_or_else(|| format!("fluid token '{token}': {key} is not a number"))
 }
 
 /// Parse the `fluid_tokens` table of a motion.json document, in document order.
 pub fn parse(root: &Value) -> Result<Vec<FluidToken>, String> {
-    let table = root["fluid_tokens"].as_object().ok_or("motion.json: missing 'fluid_tokens' object")?;
+    let table = root["fluid_tokens"]
+        .as_object()
+        .ok_or("motion.json: missing 'fluid_tokens' object")?;
     let mut out = Vec::new();
     for (name, t) in table {
         if name.starts_with('$') {
@@ -95,9 +118,10 @@ pub fn parse(root: &Value) -> Result<Vec<FluidToken>, String> {
         };
         let kind = match t["kind"].as_str() {
             Some("instant") => Kind::Instant,
-            Some("duration") => {
-                Kind::Duration { ms: num(t, "ms", name)?, curve: t["curve"].as_str().map(str::to_string) }
-            }
+            Some("duration") => Kind::Duration {
+                ms: num(t, "ms", name)?,
+                curve: t["curve"].as_str().map(str::to_string),
+            },
             Some("spring") => {
                 let response = num(t, "response", name)?;
                 if response <= 0.0 {
@@ -110,7 +134,9 @@ pub fn parse(root: &Value) -> Result<Vec<FluidToken>, String> {
                     max_bounce: t["max_bounce"].as_f64().unwrap_or(0.0),
                 }
             }
-            Some("rubber") => Kind::Rubber { decay_px: num(t, "decay_px", name)? },
+            Some("rubber") => Kind::Rubber {
+                decay_px: num(t, "decay_px", name)?,
+            },
             other => return Err(format!("fluid token '{name}': unknown kind {other:?}")),
         };
         let reduced = match t["reduced"]["mode"].as_str() {
@@ -120,9 +146,18 @@ pub fn parse(root: &Value) -> Result<Vec<FluidToken>, String> {
             Some("clamp") => ReducedMode::Clamp,
             Some("timer") => ReducedMode::Timer,
             Some("instant_swap") => ReducedMode::InstantSwap,
-            other => return Err(format!("fluid token '{name}': unknown reduced mode {other:?}")),
+            other => {
+                return Err(format!(
+                    "fluid token '{name}': unknown reduced mode {other:?}"
+                ))
+            }
         };
-        out.push(FluidToken { name: name.clone(), family, kind, reduced });
+        out.push(FluidToken {
+            name: name.clone(),
+            family,
+            kind,
+            reduced,
+        });
     }
     Ok(out)
 }
@@ -160,8 +195,12 @@ impl Property {
     /// The family a token must belong to for this property: light or geometry.
     pub fn family(self) -> Family {
         match self {
-            Property::Opacity | Property::Color | Property::Tint | Property::BlurRadius => Family::Light,
-            Property::Position | Property::Size | Property::CornerRadius | Property::Layout => Family::Geometry,
+            Property::Opacity | Property::Color | Property::Tint | Property::BlurRadius => {
+                Family::Light
+            }
+            Property::Position | Property::Size | Property::CornerRadius | Property::Layout => {
+                Family::Geometry
+            }
         }
     }
 }
@@ -186,7 +225,10 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { max_duration_ms: 1000.0, reduce_motion: false }
+        Settings {
+            max_duration_ms: 1000.0,
+            reduce_motion: false,
+        }
     }
 }
 
@@ -195,17 +237,26 @@ impl Default for Settings {
 pub enum Motion {
     /// applies at once
     Instant,
-    Duration { ms: f64, curve: Option<String> },
+    Duration {
+        ms: f64,
+        curve: Option<String>,
+    },
     Spring(crate::spring::Spring),
-    Rubber { decay_px: f64 },
+    Rubber {
+        decay_px: f64,
+    },
     /// an opacity cross-fade of `ms` (the geometry does not move)
-    CrossFade { ms: f64 },
+    CrossFade {
+        ms: f64,
+    },
     /// Reduce motion, direct.track: follow the pointer at ratio 1:1 with no settle
     FollowOneToOne,
     /// Reduce motion, direct.rubber: clamp at the limit
     ClampAtLimit,
     /// Reduce motion, spring.load: fire after `ms` with no motion
-    Timer { ms: f64 },
+    Timer {
+        ms: f64,
+    },
     /// Reduce motion, micro.symbol: swap with no animation
     InstantSwap,
 }
@@ -235,7 +286,13 @@ fn fade_ms(settings: &Settings) -> f64 {
         Some(Kind::Duration { ms, .. }) => *ms,
         _ => 120.0,
     };
-    base.min(settings.max_duration_ms)
+    // BL4585: under Reduce motion, crossfades must be 100 ms or less.
+    let capped = if settings.reduce_motion {
+        base.min(100.0)
+    } else {
+        base
+    };
+    capped.min(settings.max_duration_ms)
 }
 
 /// The duration, in milliseconds, of an Appendix B duration token (`light.fade`, `light.settle`, `micro.symbol`); a call site that
@@ -271,15 +328,22 @@ pub fn resolve(name: &str, property: Property, settings: &Settings) -> Result<Re
     }
     let motion = match &t.kind {
         Kind::Instant => Motion::Instant,
-        Kind::Duration { ms, curve } => Motion::Duration { ms: *ms, curve: curve.clone() },
-        Kind::Rubber { decay_px } => Motion::Rubber { decay_px: *decay_px },
+        Kind::Duration { ms, curve } => Motion::Duration {
+            ms: *ms,
+            curve: curve.clone(),
+        },
+        Kind::Rubber { decay_px } => Motion::Rubber {
+            decay_px: *decay_px,
+        },
         Kind::Spring { .. } => {
             let spring = t.spring().expect("spring token");
             let settle_ms = spring.settling_time() * 1000.0;
             if settle_ms > settings.max_duration_ms {
                 return Ok(Resolution {
                     token: name.to_string(),
-                    motion: Motion::CrossFade { ms: fade_ms(settings) },
+                    motion: Motion::CrossFade {
+                        ms: fade_ms(settings),
+                    },
                     degraded_to_fade: true,
                     substitution: None,
                 });
@@ -287,7 +351,12 @@ pub fn resolve(name: &str, property: Property, settings: &Settings) -> Result<Re
             Motion::Spring(spring)
         }
     };
-    Ok(Resolution { token: name.to_string(), motion, degraded_to_fade: false, substitution: None })
+    Ok(Resolution {
+        token: name.to_string(),
+        motion,
+        degraded_to_fade: false,
+        substitution: None,
+    })
 }
 
 /// One sampled frame of a resolved token's substitute: where the property is and how opaque the surface is.
@@ -304,13 +373,41 @@ pub struct Frame {
 /// through intermediate positions: the cross-fade changes opacity only and the new position holds from the first frame.
 pub fn run_substitute(motion: &Motion, from: f64, to: f64, limit: f64, t_ms: f64) -> Frame {
     match motion {
-        Motion::CrossFade { ms } => Frame { position: to, opacity: (t_ms / ms.max(1.0)).clamp(0.0, 1.0), fired: false },
-        Motion::FollowOneToOne => Frame { position: to, opacity: 1.0, fired: false },
-        Motion::ClampAtLimit => Frame { position: to.min(limit), opacity: 1.0, fired: false },
-        Motion::Timer { ms } => Frame { position: from, opacity: 1.0, fired: t_ms >= *ms },
-        Motion::InstantSwap | Motion::Instant => Frame { position: to, opacity: 1.0, fired: false },
-        Motion::Duration { ms, .. } => Frame { position: from, opacity: (t_ms / ms.max(1.0)).clamp(0.0, 1.0), fired: false },
-        Motion::Spring(_) | Motion::Rubber { .. } => Frame { position: to, opacity: 1.0, fired: false },
+        Motion::CrossFade { ms } => Frame {
+            position: to,
+            opacity: (t_ms / ms.max(1.0)).clamp(0.0, 1.0),
+            fired: false,
+        },
+        Motion::FollowOneToOne => Frame {
+            position: to,
+            opacity: 1.0,
+            fired: false,
+        },
+        Motion::ClampAtLimit => Frame {
+            position: to.min(limit),
+            opacity: 1.0,
+            fired: false,
+        },
+        Motion::Timer { ms } => Frame {
+            position: from,
+            opacity: 1.0,
+            fired: t_ms >= *ms,
+        },
+        Motion::InstantSwap | Motion::Instant => Frame {
+            position: to,
+            opacity: 1.0,
+            fired: false,
+        },
+        Motion::Duration { ms, .. } => Frame {
+            position: from,
+            opacity: (t_ms / ms.max(1.0)).clamp(0.0, 1.0),
+            fired: false,
+        },
+        Motion::Spring(_) | Motion::Rubber { .. } => Frame {
+            position: to,
+            opacity: 1.0,
+            fired: false,
+        },
     }
 }
 
@@ -321,14 +418,21 @@ pub fn run_substitute(motion: &Motion, from: f64, to: f64, limit: f64, t_ms: f64
 fn substitute(t: &FluidToken, settings: &Settings) -> Resolution {
     let motion = match t.reduced {
         ReducedMode::Same => match &t.kind {
-            Kind::Duration { ms, curve } => Motion::Duration { ms: *ms, curve: curve.clone() },
+            Kind::Duration { ms, curve } => Motion::Duration {
+                ms: *ms,
+                curve: curve.clone(),
+            },
             _ => Motion::Instant,
         },
-        ReducedMode::CrossFade => Motion::CrossFade { ms: fade_ms(settings) },
+        ReducedMode::CrossFade => Motion::CrossFade {
+            ms: fade_ms(settings),
+        },
         ReducedMode::Follow1To1 => Motion::FollowOneToOne,
         ReducedMode::Clamp => Motion::ClampAtLimit,
         ReducedMode::Timer => match &t.kind {
-            Kind::Spring { response, .. } => Motion::Timer { ms: response * 1000.0 },
+            Kind::Spring { response, .. } => Motion::Timer {
+                ms: response * 1000.0,
+            },
             _ => Motion::Timer { ms: 0.0 },
         },
         ReducedMode::InstantSwap => Motion::InstantSwap,
@@ -337,6 +441,136 @@ fn substitute(t: &FluidToken, settings: &Settings) -> Resolution {
         token: t.name.clone(),
         motion,
         degraded_to_fade: false,
-        substitution: Some(AccessibilitySubstituted { token: t.name.clone(), setting: "reduce_motion", substitute: t.reduced }),
+        substitution: Some(AccessibilitySubstituted {
+            token: t.name.clone(),
+            setting: "reduce_motion",
+            substitute: t.reduced,
+        }),
+    }
+}
+
+/// BL4585: tests asserting animation durations under Reduce motion (≤100 ms
+/// crossfades, no zoom/slide) and verifying the reduce_transparency setting
+/// is respected by glass surfaces.
+#[cfg(test)]
+mod bl4585_tests {
+    use super::*;
+
+    /// BL4585: under Reduce motion, fade_ms caps crossfades at 100 ms even when
+    /// the light.fade token or max_duration_ms would allow longer.
+    #[test]
+    fn bl4585_reduce_motion_caps_crossfade_at_100ms() {
+        let settings = Settings {
+            max_duration_ms: 1000.0,
+            reduce_motion: true,
+        };
+        let ms = fade_ms(&settings);
+        assert!(
+            ms <= 100.0,
+            "BL4585: reduce_motion crossfade must be ≤100 ms, got {ms}"
+        );
+    }
+
+    /// BL4585: without Reduce motion, fade_ms uses the full token duration
+    /// (the default fallback is 120 ms).
+    #[test]
+    fn bl4585_normal_motion_allows_full_fade_duration() {
+        let settings = Settings {
+            max_duration_ms: 1000.0,
+            reduce_motion: false,
+        };
+        let ms = fade_ms(&settings);
+        assert!(
+            ms >= 100.0,
+            "BL4585: normal motion should allow ≥100 ms fade, got {ms}"
+        );
+    }
+
+    /// BL4585: reduce_motion with a low max_duration_ms still respects the cap.
+    #[test]
+    fn bl4585_reduce_motion_respects_max_duration_cap() {
+        let settings = Settings {
+            max_duration_ms: 50.0,
+            reduce_motion: true,
+        };
+        let ms = fade_ms(&settings);
+        assert!(
+            ms <= 50.0,
+            "BL4585: max_duration_ms cap must apply under reduce_motion, got {ms}"
+        );
+    }
+
+    /// BL4585: CrossFade substitute under reduce_motion produces a duration ≤100 ms.
+    #[test]
+    fn bl4585_crossfade_substitute_under_reduce_motion_is_short() {
+        // Find any token with CrossFade reduced mode to test substitution.
+        let tokens = super::tokens();
+        let crossfade_token = tokens.iter().find(|t| t.reduced == ReducedMode::CrossFade);
+        if let Some(t) = crossfade_token {
+            let settings = Settings {
+                max_duration_ms: 1000.0,
+                reduce_motion: true,
+            };
+            let res = substitute(t, &settings);
+            if let Motion::CrossFade { ms } = res.motion {
+                assert!(
+                    ms <= 100.0,
+                    "BL4585: CrossFade substitute for '{}' must be ≤100 ms under reduce_motion, got {ms}",
+                    t.name
+                );
+            }
+        }
+    }
+
+    /// BL4585: InstantSwap and Timer substitutes under reduce_motion produce no
+    /// geometry animation (position jumps to target immediately).
+    #[test]
+    fn bl4585_instant_swap_has_no_geometry_animation() {
+        let frame = run_substitute(&Motion::InstantSwap, 0.0, 100.0, 100.0, 0.0);
+        assert_eq!(
+            frame.position, 100.0,
+            "BL4585: InstantSwap must jump to target immediately"
+        );
+    }
+
+    /// BL4585: Timer substitute fires only after its configured duration, with
+    /// no intermediate position change.
+    #[test]
+    fn bl4585_timer_substitute_stays_at_start_until_fired() {
+        let frame_before = run_substitute(&Motion::Timer { ms: 200.0 }, 0.0, 100.0, 200.0, 50.0);
+        assert_eq!(
+            frame_before.position, 0.0,
+            "BL4585: Timer must not move before firing"
+        );
+        assert!(!frame_before.fired, "BL4585: Timer must not fire early");
+        let frame_after = run_substitute(&Motion::Timer { ms: 200.0 }, 0.0, 100.0, 200.0, 200.0);
+        assert!(frame_after.fired, "BL4585: Timer must fire at its duration");
+    }
+
+    /// BL4585: Settings default has reduce_motion off.
+    #[test]
+    fn bl4585_settings_default_reduce_motion_is_off() {
+        let s = Settings::default();
+        assert!(
+            !s.reduce_motion,
+            "BL4585: reduce_motion must default to false"
+        );
+    }
+
+    /// BL4585: CrossFade opacity ramps linearly from 0 to 1 over the configured ms.
+    #[test]
+    fn bl4585_crossfade_opacity_ramps_linearly() {
+        let frame_mid = run_substitute(&Motion::CrossFade { ms: 100.0 }, 0.0, 1.0, 100.0, 50.0);
+        assert!(
+            (frame_mid.opacity - 0.5).abs() < 0.01,
+            "BL4585: CrossFade at 50% time should have ~0.5 opacity, got {}",
+            frame_mid.opacity
+        );
+        let frame_end = run_substitute(&Motion::CrossFade { ms: 100.0 }, 0.0, 1.0, 100.0, 100.0);
+        assert!(
+            (frame_end.opacity - 1.0).abs() < 0.01,
+            "BL4585: CrossFade at 100% time should have ~1.0 opacity, got {}",
+            frame_end.opacity
+        );
     }
 }

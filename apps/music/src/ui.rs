@@ -1113,19 +1113,19 @@ impl MusicUi {
         text_mid(buf, &mut fonts.caption, cx, by + 4 + 8, &eta, tok(theme, "text_muted"));
     }
 
-    // BL3404: empty-state layout uses shared constants from sankasi-toolkit::anim so Music,
-    // Files and Photos are pixel-aligned within 2 px. Icon 64×64 text_tertiary, headline 20 px
-    // w600 text_primary 16 px below, body 13 px text_secondary 8 px below, button 36 px tall
-    // 24 px below; fade-in uses slow token (360 ms) per look-and-feel.md §9.
+    // BL4518: compact empty state — smaller icon (48 px) and tighter spacing so the
+    // idle view fits comfortably in the default window without dominating it. The
+    // disabled transport controls (BL4447) remain clearly dimmed at 40 % ink.
+    // Fade-in uses slow token (360 ms) per look-and-feel.md §9.
     fn draw_empty(&mut self, buf: &mut Renderer, theme: &Theme, fonts: &mut Fonts, c: Rect, items: &mut Vec<FocusItem>) {
-        // docs/design/music.md (empty library): 64 px icon, 16 px, the 24 px title3 line, 16 px, 18 px body lines, 16 px, a 28 px button
-        // (BL3527; the shared BL3404 values of sankasi_toolkit::anim stay for Files and Photos)
-        const EMPTY_ICON_PX: u32 = 64;
-        const EMPTY_ICON_TO_HEADLINE: i32 = 16;
-        const EMPTY_HEADLINE_PX: i32 = 24;
-        const EMPTY_HEADLINE_TO_BODY: i32 = 16;
-        const EMPTY_BODY_PX: i32 = 18;
-        const EMPTY_BODY_TO_BUTTON: i32 = 16;
+        // BL4518 compact layout: 48 px icon, 12 px gap, 20 px headline, 8 px gap,
+        // 16 px body lines, 12 px gap, 28 px button. Total ~140 px vs previous ~196 px.
+        const EMPTY_ICON_PX: u32 = 48;
+        const EMPTY_ICON_TO_HEADLINE: i32 = 12;
+        const EMPTY_HEADLINE_PX: i32 = 20;
+        const EMPTY_HEADLINE_TO_BODY: i32 = 8;
+        const EMPTY_BODY_PX: i32 = 16;
+        const EMPTY_BODY_TO_BUTTON: i32 = 12;
         const EMPTY_BUTTON_H: i32 = 28;
         let heading = "Your library is empty";
         let body = "Add a folder with your music and it will appear here.";

@@ -580,7 +580,11 @@ impl MapsUi {
         let p = self.sheet_progress();
         let sheet_h = self.sheet_h(h);
         let lift = if self.sheet != Sheet::None { (sheet_h as f64 * p) as i32 } else { 0 };
-        self.draw_zoom(buf, theme, fonts, w, h, lift, &mut items);
+        // BL4506: zoom buttons are not meaningful without a map source; hide them
+        // in the no-map state so the card's primary action is unambiguous.
+        if !self.no_map {
+            self.draw_zoom(buf, theme, fonts, w, h, lift, &mut items);
+        }
         // BL3156: attribution overlay in bottom-right corner, caption 12 px text_secondary on glass.
         // Scale bar rendered first (above overlay) so the overlay never obscures it.
         if !self.no_map {
@@ -1308,30 +1312,52 @@ impl MapsUi {
 
     /// BL4440: the "no map" state: a card in the middle of the window that says why there is no map and offers the way out (try again, or
     /// choose a map source).
+    /// BL4506: the no-map card layout. Returns (card, source_button, retry_button).
+    /// "Choose map source" is the primary action (centred, accent-filled); retry is
+    /// secondary and only meaningful when online; zoom buttons are not drawn in this
+    /// state. The card also labels the default coordinates so the person knows where
+    /// the map would centre once a source is configured.
     pub fn no_map_rects(w: i32, h: i32) -> (Rect, Rect, Rect) {
-        let (cw, ch) = (420.min(w - 2 * MARGIN), 168);
+        let (cw, ch) = (420.min(w - 2 * MARGIN), 220);
         let card = ((w - cw) / 2, (h - ch) / 2, cw, ch);
-        let retry = (card.0 + 24, card.1 + ch - 24 - 36, 120, 36);
-        let source = (retry.0 + retry.2 + 12, retry.1, 180, 36);
-        (card, retry, source)
+        // BL4506: source button is the primary action — full card width minus padding.
+        let source_w = cw - 48;
+        let source = (card.0 + 24, card.1 + ch - 24 - 40, source_w, 40);
+        // Retry is secondary — narrower, centred below source.
+        let retry_w = 140.min(source_w);
+        let retry = (card.0 + (cw - retry_w) / 2, source.1 - 12 - 32, retry_w, 32);
+        (card, source, retry)
     }
 
     fn draw_no_map(&mut self, buf: &mut Renderer, theme: &Theme, fonts: &mut Fonts, w: i32, h: i32, items: &mut Vec<FocusItem>) {
-        let (card, retry, source) = Self::no_map_rects(w, h);
+        let (card, source, retry) = Self::no_map_rects(w, h);
         sankasi_toolkit::elevation::shadow(buf, theme, 2, card.0, card.1, card.2, card.3, 14.0, 1.0);
         rrect(buf, card, 14.0, elevated(theme));
         aa_round_rect_a(buf, card.0 as f32, card.1 as f32, card.2 as f32, card.3 as f32, 14.0, theme.line, 0.5);
         text(buf, &mut fonts.title3, card.0 + 24, card.1 + 22, "No map to show", tok(theme, "text_primary"));
         let body = if self.online() { "No map service is set up, so there are no map tiles." } else { "You are offline and no map tiles are saved here." };
         text_fit(buf, &mut fonts.body, card.0 + 24, card.1 + 58, body, card.2 - 48, tok(theme, "text_secondary"));
-        button(buf, theme, fonts, retry, "Try again", Kind::Primary, 10.0, self.hover_level("map:retry") > 0.0);
-        self.reg(items, retry, "map:retry", "Try again", FRole::Button, 10.0);
-        stroke(buf, source, 10.0, tok(theme, "border"), elevated(theme));
-        if self.hover_level("map:source") > 0.0 {
-            rrect_a(buf, (source.0 + 1, source.1 + 1, source.2 - 2, source.3 - 2), 9.0, tok(theme, "hover"), self.hover_level("map:source"));
-        }
-        text_center(buf, &mut fonts.headline, source, "Choose map source", tok(theme, "text_action"));
+        // BL4506: label default coordinates so the person knows where the map centres.
+        let coords = format!("Default: {:.4}°, {:.4}°", self.cam.center.lat, self.cam.center.lon);
+        text_center(buf, &mut fonts.caption, (card.0, card.1 + 90, card.2, 18), &coords, tok(theme, "text_muted"));
+        // BL4506: "Choose map source" is the primary action — accent-filled, prominent.
+        let accent = tok(theme, "accent");
+        let accent_fg = tok(theme, "accent_fg");
+        let source_hover = self.hover_level("map:source") > 0.0;
+        let source_fill = if source_hover {
+            sankasi_toolkit::anim::mix(accent, [255, 255, 255], 0.12)
+        } else {
+            accent
+        };
+        rrect(buf, source, 10.0, source_fill);
+        text_center(buf, &mut fonts.headline, source, "Choose map source", accent_fg);
         self.reg(items, source, "map:source", "Choose map source", FRole::Button, 10.0);
+        // BL4506: retry is secondary and only shown when online (meaningful).
+        if self.online() {
+            let retry_hover = self.hover_level("map:retry") > 0.0;
+            button(buf, theme, fonts, retry, "Try again", Kind::Secondary, 10.0, retry_hover);
+            self.reg(items, retry, "map:retry", "Try again", FRole::Button, 10.0);
+        }
     }
 
     /// BL4440: tiles are on their way: a small "Loading map" chip under the search row

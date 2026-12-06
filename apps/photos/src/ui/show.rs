@@ -359,7 +359,7 @@ if let Some(m) = &self.music {
         let (w, h) = self.size;
         let bg = tok(theme, "surface");
         let (bw, bh) = buf.size_px();
-        let scale = buf.scale_f();
+        let _scale = buf.scale_f();
         // BL3451: wire transition_within_budget into the shipped binary's draw path
         // so the crate is reached at runtime (fixes WIRING-FAIL).
         if let Some(s) = self.show.as_ref() {

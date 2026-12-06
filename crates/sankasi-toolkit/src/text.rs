@@ -156,6 +156,7 @@ pub struct GlyphBitmap {
 /// - `ymin`: vertical offset from baseline to BOTTOM of bitmap (negative = below baseline)
 /// - The bitmap's top-left pixel is drawn at `(cursor_x + xmin, baseline_y - ymin - height)`
 ///   because ymin measures from baseline to the bottom edge, so subtracting height gives the top.
+///
 /// This ensures all glyphs share one baseline regardless of ascenders or descenders.
 pub struct FontCache {
     font: Cow<'static, Font>,
@@ -545,6 +546,7 @@ pub fn with_scaled_font_f<R>(font: &FontCache, k: f32, f: impl FnOnce(&mut FontC
 }
 
 thread_local! {
+    #[allow(clippy::type_complexity)]
     static SCALED_CACHES: std::cell::RefCell<HashMap<(u32, u16, usize, Option<crate::typography::Role>, bool), FontCache>> = std::cell::RefCell::new(HashMap::new());
 }
 

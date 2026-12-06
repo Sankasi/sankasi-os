@@ -28,7 +28,7 @@ pub fn round_rect_path(scale: f32, x: f32, y: f32, w: f32, h: f32, r: f32) -> Op
     if w <= 0.0 || h <= 0.0 {
         return None;
     }
-    let k = 0.552_284_75 * r;
+    let k = 0.552_284_8 * r;
     let mut pb = PathBuilder::new();
     pb.move_to(x + r, y);
     pb.line_to(x + w - r, y);

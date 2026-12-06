@@ -65,6 +65,7 @@ pub fn stroke_rr(buf: &mut Renderer, r: (f32, f32, f32, f32), rad: f32, thick: f
 }
 
 /// A logical rect on the physical grid of `buf` (edges at round(x * scale), so neighbours share an edge).
+#[cfg(test)]
 pub fn phys_rect(buf: &Renderer, rect: (i32, i32, u32, u32)) -> (i32, i32, u32, u32) {
     let (x0, y0) = (buf.px(rect.0), buf.px(rect.1));
     let (x1, y1) = (buf.px(rect.0 + rect.2 as i32), buf.px(rect.1 + rect.3 as i32));
@@ -73,6 +74,7 @@ pub fn phys_rect(buf: &Renderer, rect: (i32, i32, u32, u32)) -> (i32, i32, u32, 
 
 /// Round the corners of a card already painted over `saved` (the pixels of `rect` before it was painted, row-major):
 /// outside the rounded shape the original backdrop is put back, blended at the anti-aliased edge.
+#[cfg(test)]
 pub fn round_card(buf: &mut Renderer, rect: (i32, i32, u32, u32), rad: f32, saved: &[u32]) {
     let (w, h) = buf.size_px();
     let rad = rad * buf.scale_f();
@@ -98,6 +100,7 @@ pub fn round_card(buf: &mut Renderer, rect: (i32, i32, u32, u32), rad: f32, save
 }
 
 /// The pixels of `rect` (clamped to the buffer; outside pixels read as 0), row-major, for `round_card`.
+#[cfg(test)]
 pub fn save_rect(buf: &Renderer, rect: (i32, i32, u32, u32)) -> Vec<u32> {
     let (w, h) = buf.size_px();
     let rect = phys_rect(buf, rect);

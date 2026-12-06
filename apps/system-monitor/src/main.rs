@@ -28,11 +28,7 @@ mod ui_tests;
 // BL2679: end-process protocol constants and classification helpers.
 // BL2679: end-process protocol constants and classification helpers.
 // BL3067: confirmation popover dialog model for End Process.
-use sankasi_end_process::{
-    ConfirmButtonStyle, ConfirmDialog, ConfirmOutcome, CONFIRM_DIALOG_ENTER_MS,
-    CONFIRM_DIALOG_WIDTH_PX, CONFIRM_WARNING_ICON_SIZE_PX, FORCE_QUIT_TIMEOUT_SECS, SIGKILL,
-    SIGTERM,
-};
+use sankasi_end_process::ConfirmDialog;
 
 // ---------------------------------------------------------------------------
 // Process info
@@ -537,7 +533,7 @@ pub fn draw_table_rows(
 ) -> u32 {
     let row_h = metrics.text_row_physical_height;
     let mut y = table_y;
-    for i in 0..row_count {
+    for _i in 0..row_count {
         // Draw a horizontal separator at the top of each row
         buf.hline(table_x, table_x + table_w, y, separator_color[0], separator_color[1], separator_color[2], 255);
         // Draw a small indicator block to represent text content
@@ -615,8 +611,6 @@ impl SystemStats {
 /// In production the root is `/proc`; in tests it is a temp directory.
 pub struct ProcReader {
     root: PathBuf,
-    /// Clock ticks per second (sysconf(_SC_CLK_TCK)). Default 100.
-    clk_tck: u64,
 }
 
 /// BL4445 (design apps review 05:03: process names shortened to "sankasi-composit", "sankasi-system-", "sankasi-notific" in a wide column):
@@ -641,19 +635,12 @@ impl ProcReader {
     pub fn new(root: impl Into<PathBuf>) -> Self {
         Self {
             root: root.into(),
-            clk_tck: 100,
         }
     }
 
     /// Whether this reads the machine's own /proc (signals only go out then).
     pub fn is_live(&self) -> bool {
         self.root == Path::new("/proc")
-    }
-
-    #[cfg(test)]
-    pub fn with_clk_tck(mut self, tck: u64) -> Self {
-        self.clk_tck = tck;
-        self
     }
 
     /// List every numeric directory under root as a potential PID.
@@ -914,7 +901,7 @@ fn parse_vm_rss(status: &str) -> Option<u64> {
 }
 
 /// BL2678: parse the real UID from /proc/<pid>/status Uid line.
-/// Format: "Uid:	real	effective	saved	filesystem"
+/// Format: "Uid:    real    effective    saved    filesystem"
 fn parse_uid(status: &str) -> Option<u32> {
     for line in status.lines() {
         if let Some(rest) = line.strip_prefix("Uid:") {
@@ -1444,7 +1431,7 @@ pub fn build_app_tree(
     let mut rows = Vec::new();
     for &pid in &root_pids {
         if let Some(proc) = by_pid.get(&pid) {
-            build_subtree(*proc, &children_of, cpu_map, 0, &mut rows);
+            build_subtree(proc, &children_of, cpu_map, 0, &mut rows);
         }
     }
 
@@ -3484,7 +3471,7 @@ pub fn draw_memory_graph(
     // Draw filled areas bottom-to-top: free → cached → used.
     for i in 0..n {
         let x = graph_x + (i as f64 * x_step).round() as u32;
-        let (used, cached, free, _swap) = samples[i];
+        let (_used, cached, free, _swap) = samples[i];
         // Free area: from bottom up to free fraction.
         let free_top = graph_y + graph_h - (free * graph_h as f64).round() as u32;
         for y in free_top..graph_y + graph_h {
@@ -3761,7 +3748,7 @@ cpu1 750 150 225 6000 375 75 37 0
         fp.write_meminfo(8_000_000, 6_000_000);
         fp.write_diskstats(&[]);
         fp.write_net_dev(&[]);
-        let reader = ProcReader::new(fp.root());
+        let _reader = ProcReader::new(fp.root());
         let snap1_content = std::fs::read_to_string(fp.root().join("stat")).unwrap();
         let cores1 = parse_per_core_ticks(&snap1_content);
 
@@ -4599,6 +4586,12 @@ pub struct NetTooltip {
     pub shown_at: Option<std::time::Instant>,
 }
 
+impl Default for NetTooltip {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl NetTooltip {
     pub fn new() -> Self {
         Self { visible: false, hover_x: 0, upload_kbps: 0.0, download_kbps: 0.0, shown_at: None }
@@ -4844,7 +4837,7 @@ mod bl3068_tests {
         assert_eq!(inner[2], bg[2], "tooltip bg B channel");
         assert!(inner[3] > 0, "tooltip bg must be opaque");
         // Check e2 shadow exists (2 px offset).
-        let shadow = net_graph_tokens::E2_SHADOW;
+        let _shadow = net_graph_tokens::E2_SHADOW;
         let sp = buf.get_pixel(tx + 2, ty + th + 1);
         // Shadow is below-right; check the pixel at (tx+2, ty+2) which is the shadow's top-left.
         let sp2 = buf.get_pixel(tx + 2, ty + 2);
@@ -5408,7 +5401,7 @@ mod bl3065_tests {
         // Verify accent stroke exists.
         let mid_x = gx + gw / 2;
         let mid_y = gy + gh / 2;
-        let px = buf.get_pixel(mid_x, mid_y);
+        let _px = buf.get_pixel(mid_x, mid_y);
         // The pixel may or may not be exactly at the line depending on sample values,
         // but we can verify the graph area has non-transparent pixels.
         let mut has_accent = false;

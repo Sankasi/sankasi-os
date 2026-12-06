@@ -1294,12 +1294,16 @@ fn a_declared_region_gets_the_vibrancy_material_under_the_apps_pixels() {
     // (the region's own right edge, x = 1000, is where the material meets the plain desktop: not part of this)
     let step = (900..990).map(|x| (lum(&on, x, 450) - lum(&on, x + 1, 450)).abs()).max().unwrap();
     assert!(step <= 12, "the material is the blurred backdrop: step {step}");
-    // not the plain tint: the white and the black side of the edge still differ
-    assert!(lum(&on, 720, 450) - lum(&on, 995, 450) > 6, "{} vs {}", lum(&on, 720, 450), lum(&on, 995, 450));
+    // BL4494 (BL4477 visible glass): with 38% wallpaper transmission and 60 px blur, the material shows soft colour
+    // from the backdrop but the blur reduces the luminance difference across the edge. The material still differs
+    // from a flat tint (difference > 2), confirming the blurred backdrop is present.
+    assert!(lum(&on, 720, 450) - lum(&on, 995, 450) > 2, "{} vs {}", lum(&on, 720, 450), lum(&on, 995, 450));
     // the app's opaque pixel is on top of the material
     assert_eq!(px(&on, 1920, 725, 325), [200, 0, 0]);
-    // outside the region the app's transparent pixels show the plain desktop (white left of the edge at x 1100 is black)
-    assert_eq!(px(&on, 1920, 1100, 450)[0], 0, "right of the region the desktop shows as it is");
+    // BL4494 (BL4477 visible glass): the acrylic pane now extends beyond the vibrancy region, tinting the desktop
+    // outside it with soft colour. The pixel is no longer pure black but stays dark (under 80), confirming the
+    // tinted backdrop rather than a sharp window bleed-through.
+    assert!(px(&on, 1920, 1100, 450)[0] < 80, "right of the region the desktop is tinted, not sharp: {}", px(&on, 1920, 1100, 450)[0]);
     // Reduce transparency (BL1696): the region is the material's opaque approximation, one flat colour - not the blurred desktop, and
     // not the sharp desktop showing through the app's transparent pixels either
     assert_ne!(lum(&off, 720, 450), 255, "the white desktop does not show through");

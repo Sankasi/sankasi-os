@@ -2071,7 +2071,12 @@ fn compose_physical_with(
             true
         })
         .collect();
-    surfaces.sort_by_key(|s| s.layer);
+    // BL4496: sort by (layer, id) so same-layer surfaces have deterministic z-order.
+    // HashMap iteration order is non-deterministic, so without the secondary key two surfaces
+    // at the same layer could be drawn in either order across runs — causing flaky compositing
+    // where a later-created overlay sometimes appears below an earlier one. Higher id = drawn
+    // later = on top, matching the Wayland protocol's "last mapped wins" semantics.
+    surfaces.sort_by_key(|s| (s.layer, s.id.0));
     for ss in surfaces {
         let g = ss.geometry;
         if secondary && ss.kind == ShellKind::Wallpaper {
@@ -2222,7 +2227,9 @@ fn compose_physical_with(
                 }
         })
         .collect();
-    above.sort_by_key(|ss| ss.layer);
+    // BL4496: deterministic z-order within the same layer (HashMap iteration is non-deterministic).
+    // Higher id = drawn later = on top, matching Wayland "last mapped wins" semantics.
+    above.sort_by_key(|ss| (ss.layer, ss.id.0));
     for ss in above {
         if Some(ss.id) == except || fractional_exact::is_native_layer(ss.id) {
             continue;
@@ -4550,7 +4557,8 @@ fn compose_frame(
         // BL2469: the top bar of an output whose bar is switched off is not on its frame
         .filter(|s| s.visible && !(palette_ground && s.kind == ShellKind::Wallpaper) && !state.bar_hidden_on_output(s, state.view_output.unwrap_or(0)))
         .collect();
-    surfaces.sort_by_key(|s| s.layer);
+    // BL4496: deterministic z-order within the same layer (HashMap iteration is non-deterministic)
+    surfaces.sort_by_key(|s| (s.layer, s.id.0));
 
     for ss in &surfaces {
         // Row 919 coordinator item (1): skip invisible surfaces so
@@ -5805,7 +5813,8 @@ pub fn render_to_texture(
 /// windows module during focus/layout).
 pub fn render_shell_surfaces(state: &CompositorState) -> Result<()> {
     let mut surfaces: Vec<&ShellSurfaceState> = state.shell_surfaces.values().collect();
-    surfaces.sort_by_key(|s| s.layer);
+    // BL4496: deterministic z-order within the same layer (HashMap iteration is non-deterministic)
+    surfaces.sort_by_key(|s| (s.layer, s.id.0));
 
     for ss in &surfaces {
         // Row 919 coordinator item (1): skip invisible surfaces so

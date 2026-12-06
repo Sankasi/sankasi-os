@@ -20,7 +20,7 @@ pub struct Limits {
     pub allow_exec: bool,
 }
 
-/// Pid of the most recent helper started by this thread (tests check it is gone).
+// Pid of the most recent helper started by this thread (tests check it is gone).
 thread_local! {
     pub static LAST_PID: std::cell::Cell<i32> = const { std::cell::Cell::new(0) };
 }

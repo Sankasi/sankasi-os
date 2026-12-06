@@ -8,8 +8,11 @@ use std::{
     sync::{mpsc, Mutex},
     time::Duration,
 };
-pub const WIDTH: u32 = 64;
-pub const HEIGHT: u32 = 40;
+// BL4507: 192×108 matches the 16:9 output aspect (1920×1080) and provides sharp
+// previews at @2x (the bar displays tiles at 124×70 logical → 248×140 physical,
+// so 192×108 is a ~1.3× source that avoids the previous 3.4× upscale from 64×40).
+pub const WIDTH: u32 = 192;
+pub const HEIGHT: u32 = 108;
 pub const MAX_WORKSPACES: usize = 128;
 type Request = (Option<OutputId>, mpsc::SyncSender<String>);
 static REQUESTS: Mutex<Vec<Request>> = Mutex::new(Vec::new());

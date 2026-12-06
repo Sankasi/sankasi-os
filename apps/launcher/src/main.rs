@@ -1709,14 +1709,46 @@ fn draw_frame_with_opacity(
             let badge_colour = theme.token("accent").unwrap_or([53, 105, 189]);
             buf.fill_rect(badge_x, badge_y, badge_r * 2, badge_r * 2, badge_colour);
         }
-        // Label centred below the icon within the tile.
+        // BL4504: two-line label wrap with consistent size. Long names that
+        // exceed the tile width wrap to a second line instead of truncating
+        // with "...". Both lines use the same font size and are centred
+        // horizontally within the tile. The label area has a fixed height
+        // (two lines × 10 px + 2 px gap = 22 px) so every tile's icon and
+        // badge sit at the same vertical position regardless of name length.
         // BL4489: tile labels use display_name() (GenericName when shorter than Name).
         let dn = app.display_name();
-        let label_w = (dn.len() as u32 * 6).min(tile_w - 8);
-        let label_x = tx + ((tile_w - label_w) / 2) as i32;
-        let label_y = ty + icon_offset_y + icon_size as i32 + 4;
+        let char_w: u32 = 6;
+        let line_h: u32 = 10;
+        let line_gap: u32 = 2;
+        let max_label_w = tile_w.saturating_sub(8);
+        let chars_per_line = (max_label_w / char_w).max(1) as usize;
         let label_colour = if is_selected { [255, 255, 255] } else { fg };
-        buf.fill_rect(label_x, label_y, label_w, 10, label_colour);
+        // Split into at most two lines at word boundaries when possible.
+        let (line1, line2): (&str, &str) = if dn.len() <= chars_per_line {
+            (dn, "")
+        } else {
+            // Try to break at the last space within the first line's capacity.
+            let truncated = &dn[..chars_per_line.min(dn.len())];
+            if let Some(sp) = truncated.rfind(' ') {
+                (&dn[..sp], &dn[sp + 1..])
+            } else {
+                // No word boundary — hard-break at chars_per_line.
+                (truncated, &dn[chars_per_line.min(dn.len())..])
+            }
+        };
+        // Truncate line2 to fit one line (safety for very long names).
+        let line2_display = if line2.len() > chars_per_line { &line2[..chars_per_line] } else { line2 };
+        let label_base_y = ty + icon_offset_y + icon_size as i32 + 4;
+        // Line 1 — always drawn.
+        let l1_w = (line1.len() as u32 * char_w).min(max_label_w);
+        let l1_x = tx + ((tile_w - l1_w) / 2) as i32;
+        buf.fill_rect(l1_x, label_base_y, l1_w, line_h, label_colour);
+        // Line 2 — only when the name wrapped.
+        if !line2_display.is_empty() {
+            let l2_w = (line2_display.len() as u32 * char_w).min(max_label_w);
+            let l2_x = tx + ((tile_w - l2_w) / 2) as i32;
+            buf.fill_rect(l2_x, label_base_y + line_h as i32 + line_gap as i32, l2_w, line_h, label_colour);
+        }
     }
     if let Some((tx, ty)) = focused_tile {
         sankasi_toolkit::focus::draw_focus_ring_themed(buf, tx as f32, ty as f32, tile_w as f32, tile_h as f32, 0.0, theme);
@@ -3805,7 +3837,7 @@ mod bl3774_tests {
         // Find the draw_tooltip function and verify no [40, 44, 52] literal within it.
         let fn_start = src.find("fn draw_tooltip(").expect("draw_tooltip must exist");
         // The function ends at the next top-level item; search a generous window.
-        let fn_chunk = &src[fn_start..(fn_start + 2000).min(src.len())];
+        let fn_chunk = &src[fn_start..(fn_start + 3000).min(src.len())];
         assert!(
             !fn_chunk.contains("[40, 44, 52]"),
             "BL3774: draw_tooltip must not contain hardcoded [40, 44, 52] colour literal"
@@ -3950,6 +3982,88 @@ mod bl4489_tests {
         assert!(
             count >= 3,
             "BL4489: at least 3 tile-label sites must use app.display_name(), found {count}"
+        );
+    }
+}
+
+mod bl4504_tests {
+    use super::*;
+
+    /// BL4504: long names that exceed one line's character capacity wrap to a
+    /// second line instead of truncating with "...". The split prefers word
+    /// boundaries so labels remain readable.
+    #[test]
+    fn bl4504_long_names_wrap_to_two_lines_at_word_boundary() {
+        // Tile width is 72 px, char_w is 6 px, max_label_w = 72 - 8 = 64 px,
+        // chars_per_line = 64 / 6 = 10. A name longer than 10 chars must wrap.
+        let dn = "GNU Image Manipulation Program";
+        let char_w: u32 = 6;
+        let max_label_w: u32 = 72u32.saturating_sub(8);
+        let chars_per_line = (max_label_w / char_w).max(1) as usize;
+        assert!(dn.len() > chars_per_line, "precondition: name exceeds one line");
+        // Simulate the wrap logic from draw_frame_with_opacity.
+        let truncated = &dn[..chars_per_line.min(dn.len())];
+        let (line1, line2) = if let Some(sp) = truncated.rfind(' ') {
+            (&dn[..sp], &dn[sp + 1..])
+        } else {
+            (truncated, &dn[chars_per_line.min(dn.len())..])
+        };
+        assert!(!line1.is_empty(), "BL4504: first line must not be empty");
+        assert!(!line2.is_empty(), "BL4504: second line must not be empty for long names");
+        assert!(line1.len() <= chars_per_line, "BL4504: first line must fit within tile width");
+        // Line 2 may exceed chars_per_line (it gets truncated in rendering), but
+        // the important thing is that content is preserved, not discarded.
+        let total_covered = line1.len() + line2.len() + 1; // +1 for the space
+        assert_eq!(total_covered, dn.len(), "BL4504: both lines together must cover the full name");
+    }
+
+    /// BL4504: short names that fit within one line do NOT produce a second line.
+    #[test]
+    fn bl4504_short_names_stay_on_one_line() {
+        let dn = "Files";
+        let char_w: u32 = 6;
+        let max_label_w: u32 = 72u32.saturating_sub(8);
+        let chars_per_line = (max_label_w / char_w).max(1) as usize;
+        assert!(dn.len() <= chars_per_line, "precondition: name fits one line");
+        // When name fits, line2 should be empty.
+        let (_line1, line2): (&str, &str) = if dn.len() <= chars_per_line {
+            (dn, "")
+        } else {
+            ("should not reach", "should not reach")
+        };
+        assert!(line2.is_empty(), "BL4504: short names must not produce a second line");
+    }
+
+    /// BL4504: the tile label rendering code implements two-line wrap (not
+    /// single-line truncation). Verified by source inspection.
+    #[test]
+    fn bl4504_tile_rendering_uses_two_line_wrap() {
+        let src = include_str!("main.rs");
+        assert!(
+            src.contains("line2_display"),
+            "BL4504: tile rendering must implement two-line label wrap"
+        );
+        assert!(
+            src.contains("line_gap"),
+            "BL4504: two-line labels must have a consistent gap between lines"
+        );
+    }
+
+    /// BL4504: badges anchor to the icon corner using the icon's actual
+    /// dimensions, not a fixed offset from the tile edge. Verified by source
+    /// inspection of the badge positioning code.
+    #[test]
+    fn bl4504_badge_anchors_to_icon_corner() {
+        let src = include_str!("main.rs");
+        // Badge position must reference icon_offset and icon_size (the icon's
+        // actual bounds), not just tile_w or hardcoded coordinates.
+        assert!(
+            src.contains("icon_offset_x + icon_size as i32 - badge_r as i32 - 2"),
+            "BL4504: badge x must anchor to icon right edge with 2 px overlap"
+        );
+        assert!(
+            src.contains("icon_offset_y + icon_size as i32 - badge_r as i32 - 2"),
+            "BL4504: badge y must anchor to icon bottom edge with 2 px overlap"
         );
     }
 }

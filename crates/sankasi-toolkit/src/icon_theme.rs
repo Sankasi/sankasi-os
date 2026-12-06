@@ -173,7 +173,7 @@ fn render_data(data: &[u8], symbolic: bool, logical: u32, scale: u32, tint: [u8;
         .post_translate((px as f32 - size.width() * s) / 2.0, (px as f32 - size.height() * s) / 2.0);
     resvg::render(&tree, t, &mut pm.as_mut());
     let mut out = pm.take();
-    for c in out.chunks_exact_mut(4) {
+    for c in out.as_chunks_mut::<4>().0 {
         let a = c[3];
         if symbolic {
             if a > 0 {
@@ -183,8 +183,8 @@ fn render_data(data: &[u8], symbolic: bool, logical: u32, scale: u32, tint: [u8;
             }
         } else if a > 0 && a < 255 {
             // tiny-skia is premultiplied; the blit wants straight alpha
-            for k in 0..3 {
-                c[k] = ((c[k] as u32 * 255 + a as u32 / 2) / a as u32).min(255) as u8;
+            for ch in &mut c[..3] {
+                *ch = ((*ch as u32 * 255 + a as u32 / 2) / a as u32).min(255) as u8;
             }
         }
     }

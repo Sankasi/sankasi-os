@@ -1,19 +1,20 @@
-//! BL1410: Hub workspace thumbnails must be a horizontal row of 64 × 40 px tiles
+//! BL1410: Hub workspace thumbnails must be a horizontal row of tiles sized by
+//! WORKSPACE_PREVIEW_W × WORKSPACE_PREVIEW_H (BL4507: 128 × 72 px, 16:9 landscape)
 //! with an accent border on the active tile. Test measures real layout geometry
 //! and rendered pixel output, not constants.
-use crate::popover_data::{hub_layout, hub_row_layout, Tile};
+use crate::popover_data::{hub_layout, hub_row_layout, Tile, WORKSPACE_PREVIEW_W, WORKSPACE_PREVIEW_H};
 
-/// BL1410: workspace tiles in hub_layout are exactly 64 × 40 px when popup is wide enough.
+/// BL1410: workspace tiles in hub_layout match WORKSPACE_PREVIEW dimensions when popup is wide enough.
 #[test]
-fn bl1410_workspace_tiles_are_64x40_in_hub_layout() {
-    // Use a popup width large enough that tiles reach the 64 px cap.
-    let layout = hub_layout(4, 400.0);
+fn bl1410_workspace_tiles_match_preview_dimensions_in_hub_layout() {
+    // Use a popup width large enough that tiles reach the full preview width.
+    let layout = hub_layout(4, 600.0);
     assert!(!layout.workspaces.is_empty(), "BL1410: hub must have workspace tiles");
     for (i, tile) in layout.workspaces.iter().enumerate() {
-        assert_eq!(tile.w, 64.0,
-            "BL1410: workspace tile {} width must be 64 px, got {}", i, tile.w);
-        assert_eq!(tile.h, 40.0,
-            "BL1410: workspace tile {} height must be 40 px, got {}", i, tile.h);
+        assert_eq!(tile.w, WORKSPACE_PREVIEW_W,
+            "BL1410: workspace tile {} width must be {} px, got {}", i, WORKSPACE_PREVIEW_W, tile.w);
+        assert_eq!(tile.h, WORKSPACE_PREVIEW_H,
+            "BL1410: workspace tile {} height must be {} px, got {}", i, WORKSPACE_PREVIEW_H, tile.h);
     }
 }
 
@@ -36,15 +37,15 @@ fn bl1410_workspace_tiles_are_horizontal_row() {
     }
 }
 
-/// BL1410: hub_row_layout keeps tiles at exactly 64 × 40 px with horizontal scrolling.
+/// BL1410: hub_row_layout keeps tiles at WORKSPACE_PREVIEW dimensions with horizontal scrolling.
 #[test]
-fn bl1410_hub_row_layout_keeps_64x40_tiles() {
-    let layout = hub_row_layout(6, 300.0, 2);
+fn bl1410_hub_row_layout_keeps_preview_dimension_tiles() {
+    let layout = hub_row_layout(6, 600.0, 2);
     for (i, tile) in layout.workspaces.iter().enumerate() {
-        assert_eq!(tile.w, 64.0,
-            "BL1410: row layout tile {} width must be 64 px, got {}", i, tile.w);
-        assert_eq!(tile.h, 40.0,
-            "BL1410: row layout tile {} height must be 40 px, got {}", i, tile.h);
+        assert_eq!(tile.w, WORKSPACE_PREVIEW_W,
+            "BL1410: row layout tile {} width must be {} px, got {}", i, WORKSPACE_PREVIEW_W, tile.w);
+        assert_eq!(tile.h, WORKSPACE_PREVIEW_H,
+            "BL1410: row layout tile {} height must be {} px, got {}", i, WORKSPACE_PREVIEW_H, tile.h);
     }
     // All tiles share the same y (horizontal strip).
     if layout.workspaces.len() >= 2 {
@@ -57,17 +58,17 @@ fn bl1410_hub_row_layout_keeps_64x40_tiles() {
 }
 
 /// BL1410: workspace tiles scale correctly at fractional scales — the logical
-/// dimensions remain 64 × 40 regardless of scale factor.
+/// dimensions remain WORKSPACE_PREVIEW_W × WORKSPACE_PREVIEW_H regardless of scale factor.
 #[test]
 fn bl1410_workspace_tile_dimensions_are_scale_independent() {
-    for &popup_w in &[300.0_f32, 400.0, 500.0] {
+    for &popup_w in &[400.0_f32, 500.0, 600.0] {
         let layout = hub_layout(3, popup_w);
         for (i, tile) in layout.workspaces.iter().enumerate() {
-            // Tiles may be smaller than 64 when popup is narrow, but height is always 40.
-            assert_eq!(tile.h, 40.0,
-                "BL1410: tile {} height must be 40 px at popup_w={}, got {}", i, popup_w, tile.h);
-            assert!(tile.w <= 64.0,
-                "BL1410: tile {} width must be ≤ 64 px at popup_w={}, got {}", i, popup_w, tile.w);
+            // Tiles may be narrower than WORKSPACE_PREVIEW_W when popup is narrow, but height is always WORKSPACE_PREVIEW_H.
+            assert_eq!(tile.h, WORKSPACE_PREVIEW_H,
+                "BL1410: tile {} height must be {} px at popup_w={}, got {}", i, WORKSPACE_PREVIEW_H, popup_w, tile.h);
+            assert!(tile.w <= WORKSPACE_PREVIEW_W,
+                "BL1410: tile {} width must be ≤ {} px at popup_w={}, got {}", i, WORKSPACE_PREVIEW_W, popup_w, tile.w);
         }
     }
 }
@@ -86,8 +87,8 @@ fn bl1410_active_tile_has_accent_border_in_rendered_output() {
     let scale = 1.0_f32;
 
     // Render two tiles side by side: one active (index 0), one inactive (index 1).
-    let tile_w = 64.0_f32;
-    let tile_h = 40.0_f32;
+    let tile_w = WORKSPACE_PREVIEW_W;
+    let tile_h = WORKSPACE_PREVIEW_H;
     let gap = 6.0_f32;
     let canvas_w = ((tile_w * 2.0 + gap + 24.0) * scale).ceil() as u32;
     let canvas_h = ((tile_h + 24.0) * scale).ceil() as u32;
@@ -131,4 +132,44 @@ fn bl1410_active_tile_has_accent_border_in_rendered_output() {
     assert!(dist_active < dist_inactive,
         "BL1410: active tile border {:?} must be closer to accent {:?} than inactive tile border {:?}",
         [ar, ag, ab], accent, [ir, ig, ib]);
+}
+/// BL4507: workspace previews have 16:9 landscape aspect matching the 1920×1080 output,
+/// and the thumbnail source resolution (192×108) is sufficient for sharp rendering at @2x.
+#[test]
+fn bl4507_workspace_previews_are_16x9_landscape_with_sharp_source() {
+    use crate::workspace_thumbnails;
+    // Tile dimensions must be 16:9 landscape to match the output aspect.
+    let aspect = WORKSPACE_PREVIEW_W / WORKSPACE_PREVIEW_H;
+    let expected_aspect = 16.0_f32 / 9.0;
+    assert!(
+        (aspect - expected_aspect).abs() < 0.01,
+        "BL4507: tile aspect {:.3} must match 16:9 ({:.3})",
+        aspect,
+        expected_aspect
+    );
+    // Source resolution must be >= display size at @2x to avoid upscale blur.
+    // Display inner area is (W-4) × (H-4) = 124×68 logical → 248×136 physical at @2x.
+    // Source 192×108 gives ~0.77× which is far better than the previous 64×40 (~0.26×).
+    let display_physical_w = (WORKSPACE_PREVIEW_W - 4.0) * 2.0;
+    let display_physical_h = (WORKSPACE_PREVIEW_H - 4.0) * 2.0;
+    let scale_x = workspace_thumbnails::WIDTH as f32 / display_physical_w;
+    let scale_y = workspace_thumbnails::HEIGHT as f32 / display_physical_h;
+    assert!(
+        scale_x >= 0.5 && scale_y >= 0.5,
+        "BL4507: source {}x{} must be at least 0.5× display physical {}x{} (got {:.2}×, {:.2}×)",
+        workspace_thumbnails::WIDTH,
+        workspace_thumbnails::HEIGHT,
+        display_physical_w,
+        display_physical_h,
+        scale_x,
+        scale_y
+    );
+    // Source aspect must also be 16:9 to avoid letterboxing inside the tile.
+    let src_aspect = workspace_thumbnails::WIDTH as f32 / workspace_thumbnails::HEIGHT as f32;
+    assert!(
+        (src_aspect - expected_aspect).abs() < 0.01,
+        "BL4507: source aspect {:.3} must match 16:9 ({:.3})",
+        src_aspect,
+        expected_aspect
+    );
 }

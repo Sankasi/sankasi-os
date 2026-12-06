@@ -109,7 +109,7 @@ pub struct HistoryPage {
 /// descending before slicing.
 pub fn paginate(all_entries: &[HistoryEntry], page_index: usize) -> HistoryPage {
     let mut sorted: Vec<&HistoryEntry> = all_entries.iter().collect();
-    sorted.sort_by(|a, b| b.timestamp.cmp(&a.timestamp));
+    sorted.sort_by_key(|e| std::cmp::Reverse(e.timestamp));
 
     let total = sorted.len();
     let start = page_index * PAGE_SIZE;
@@ -142,7 +142,7 @@ pub fn load_history(path: &std::path::Path) -> Vec<HistoryEntry> {
 /// Saves history entries to a JSON file atomically (write to temp, rename).
 pub fn save_history(path: &std::path::Path, entries: &[HistoryEntry]) -> std::io::Result<()> {
     let json = serde_json::to_string_pretty(entries)
-        .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
+        .map_err(std::io::Error::other)?;
     let tmp = path.with_extension("tmp");
     std::fs::write(&tmp, json.as_bytes())?;
     std::fs::rename(&tmp, path)?;

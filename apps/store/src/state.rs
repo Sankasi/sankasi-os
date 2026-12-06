@@ -8,7 +8,6 @@
 #[path = "bl613_timing_tests.rs"]
 mod bl613_timing_tests;
 
-use crate::dbus::appstream_loader::load_appstream_catalog;
 use crate::store_core::appstream::{AppInfo, CategoriesWrapper, ScreenshotsWrapper};
 use crate::store_core::catalog::Catalog;
 

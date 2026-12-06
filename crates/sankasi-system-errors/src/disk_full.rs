@@ -77,7 +77,7 @@ impl Monitor {
 
     /// Whether the disk is due to be looked at at `now` (seconds on any steady clock).
     pub fn due(&self, now: u64) -> bool {
-        self.last_poll.map_or(true, |t| now.saturating_sub(t) >= POLL_SECS)
+        self.last_poll.is_none_or(|t| now.saturating_sub(t) >= POLL_SECS)
     }
 
     /// Feed one reading (`free` bytes at `now`). Appears below `FULL_BELOW`; once up it stays until `free` is above `CLEAR_ABOVE`.

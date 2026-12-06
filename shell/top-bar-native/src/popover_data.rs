@@ -961,10 +961,12 @@ pub struct HubLayout {
     pub height: f32,
 }
 
-/// BL4397: workspace preview size — 112 × 72 px per the desktop review, with a full label
-/// ("Workspace 1", etc.) rendered below each tile. The search field is 360 × 40 px and sits
-/// 24 px beneath the workspace row.
-pub const WORKSPACE_PREVIEW_W: f32 = 112.0;
+// BL4507: workspace preview size — 128 × 72 px gives a 16:9 landscape aspect that
+// matches the 1920×1080 output. The previous 112×72 (1.56:1) stretched content
+// vertically relative to the real output proportions. With a full label
+// ("Workspace 1", etc.) rendered below each tile. The search field is 360 × 40 px
+// and sits 24 px beneath the workspace row.
+pub const WORKSPACE_PREVIEW_W: f32 = 128.0;
 pub const WORKSPACE_PREVIEW_H: f32 = 72.0;
 pub const WORKSPACE_LABEL_H: f32 = 18.0;
 pub const OVERVIEW_SEARCH_W: f32 = 360.0;
@@ -1003,22 +1005,24 @@ pub fn hub_layout(workspace_count: usize, popup_w: f32) -> HubLayout {
     HubLayout { workspaces_label_y, workspaces, workspace_clip: None, plus, divider_1_y, launch_label_y, launch, divider_2_y, system_label_y, system, height: y }
 }
 
-/// BL1326: keep thumbnails at 64 × 40 and pan the single row to reveal its
-/// focused tile. The base layout supplies the unchanged Launch/System sections;
-/// the workspace-only chooser deliberately keeps its existing wrapping policy.
+// BL4507: row layout uses the same 128×72 preview dimensions as the main hub,
+// panning the single row to reveal the focused tile. The pitch is tile width + gap.
 pub fn hub_row_layout(workspace_count: usize, popup_w: f32, focus: usize) -> HubLayout {
     let mut layout = hub_layout(workspace_count, popup_w);
     let n = layout.workspaces.len();
+    let tw = WORKSPACE_PREVIEW_W;
+    let th = WORKSPACE_PREVIEW_H;
+    let pitch = tw + 8.0; // tile width + gap
     let width = (popup_w - 2.0 * HUB_PAD).max(0.0);
-    let content_width = (n + 1) as f32 * 70.0 - 6.0;
-    let offset = ((focus.min(n) as f32 * 70.0 + 64.0) - width)
+    let content_width = (n + 1) as f32 * pitch - 8.0;
+    let offset = ((focus.min(n) as f32 * pitch + tw) - width)
         .max(0.0).min((content_width - width).max(0.0));
     let y = layout.plus.y;
-    let tile = |index: usize| Tile { x: HUB_PAD + index as f32 * 70.0 - offset,
-        y, w: 64.0, h: 40.0 };
+    let tile = |index: usize| Tile { x: HUB_PAD + index as f32 * pitch - offset,
+        y, w: tw, h: th };
     layout.workspaces = (0..n).map(tile).collect();
     layout.plus = tile(n);
-    layout.workspace_clip = Some(Tile { x: HUB_PAD, y, w: width, h: 40.0 });
+    layout.workspace_clip = Some(Tile { x: HUB_PAD, y, w: width, h: th });
     layout
 }
 

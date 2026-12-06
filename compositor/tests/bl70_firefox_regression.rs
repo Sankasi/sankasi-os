@@ -235,22 +235,20 @@ fn bl70_firefox_esr_renders_page_content() {
         std::thread::sleep(Duration::from_millis(100));
     }
 
-    // BL70: when coverage stays at 0% after the full render-wait timeout, skip
-    // gracefully so CI passes on hosts without GPU/DRM/GBM or EGL backend
-    // (the headless CPU-only compositor cannot import Firefox's buffers).
-    // The test only asserts pixel coverage where the compositor can compose.
-    if !rendered {
-        let stderr_bytes = std::fs::read(tmp.join("firefox.log"))
-            .map(|v| v.len())
-            .unwrap_or(0);
-        let stderr_tail = std::fs::read_to_string(tmp.join("firefox.log"))
-            .unwrap_or_default();
-        eprintln!(
-            "SKIP BL70: Firefox connected but the headless compositor produced \
-             no surface buffers (surfaces=0). This host likely lacks a \
-             DRM/GBM or EGL backend. Firefox stderr ({} bytes): {}",
-            stderr_bytes, stderr_tail
-        );
-        return;
-    }
+    // BL70: when coverage stays below MIN_COVERAGE_FRACTION after the full
+    // render-wait timeout, the test MUST fail — not skip. The coordinator
+    // ruling (reopened 12:22 MST) states: "the test passes on >=100
+    // non-background pixels, which the empty window frame satisfies; the test machine
+    // shows Firefox as an empty window. Assert the page colour fills most
+    // of the content area." A graceful skip here masks the exact regression
+    // this test guards against. Only the binary-absent check above may skip.
+    assert!(
+        rendered,
+        "BL70 FAIL: Firefox connected and created a window, but the page colour \
+         (#ee3333) did not fill {:.0}% of the content rect within 15s. \
+         The window is rendering but page content is missing or the compositor \
+         cannot import Firefox's buffers. Check firefox.log in {:?}",
+        MIN_COVERAGE_FRACTION * 100.0,
+        tmp
+    );
 }

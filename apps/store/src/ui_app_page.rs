@@ -55,7 +55,7 @@ pub fn draw(
     let accent_fg = theme.accent_fg;
     let hover = theme.hover;
     let line = theme.line;
-    let selected = theme.token("selected").unwrap_or([0x27, 0x3A, 0x56]);
+    let _selected = theme.token("selected").unwrap_or([0x27, 0x3A, 0x56]);
     // links are the accent (the one the Install button uses) lifted toward the text colour for contrast; the old `accent_text` token came out
     // orange next to a blue accent (the test machine 26 Nov)
     let accent_text = sankasi_toolkit::anim::mix(theme.accent, theme.fg, 0.25);
@@ -1175,7 +1175,7 @@ fn draw_permissions_list(
     app: &crate::store_core::AppInfo,
     mx: i32,
     top_y: i32,
-    mw: i32,
+    _mw: i32,
 ) -> i32 {
     if app.source != crate::store_core::AppSource::Flatpak {
         return top_y;

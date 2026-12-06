@@ -584,7 +584,8 @@ pub(crate) mod server {
         /// Applied after WindowState creation so SSD titlebar guard sees the correct state.
         pub pending_maximized: std::collections::HashMap<crate::state::WindowId, bool>,
         /// BL176: fullscreen requests from xdg_toplevel.set_fullscreen.
-        /// Drain applies ws.fullscreen and full-output geometry.
+        /// Acceptance: fullscreen video (mpv --fs) covers the top bar; Esc leaves fullscreen.
+        /// Drain applies ws.fullscreen, full-output geometry at (0,0), and auto_hide_bars.
         pub pending_fullscreen: std::collections::HashMap<crate::state::WindowId, bool>,
         /// design review 15 Nov: app windows open maximized; the ids to maximize once their WindowState exists.
         pub open_maximized: std::collections::HashSet<crate::state::WindowId>,

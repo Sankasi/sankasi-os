@@ -3,7 +3,7 @@
 //! the forecast types, the stale caption and the location permission and source come from the crates `sankasi-weather`,
 //! `sankasi-weather-units` and its `bl2893_location`.
 use sankasi_weather::{DailyEntry, ForecastData, HourlyEntry};
-use sankasi_weather_units::bl2893_location::{LocationPermission, LocationSource};
+use sankasi_weather_units::bl2893_location::LocationPermission;
 use sankasi_weather_units::{TempUnit, WeatherPreferences, WindUnit};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -252,35 +252,6 @@ impl WeatherProviderKind {
     }
 }
 
-/// BL3157: store or retrieve the weather API key from libsecret via `secret-tool`.
-/// Uses application="sankasi-weather" and attribute "provider" to namespace the key.
-pub fn store_weather_api_key(key: &str) -> Result<(), String> {
-    use std::io::Write;
-    let mut c = std::process::Command::new("secret-tool")
-        .args([
-            "store", "--label", "Weather: API key",
-            "application", "sankasi-weather",
-            "provider", "custom",
-        ])
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-        .map_err(|e| format!("The secret service is not available: {e}"))?;
-    c.stdin.take().ok_or("no stdin")?.write_all(key.as_bytes()).map_err(|e| e.to_string())?;
-    let st = c.wait().map_err(|e| e.to_string())?;
-    if st.success() { Ok(()) } else { Err("The secret service refused to store the key.".into()) }
-}
-
-/// BL3157: look up the weather API key from libsecret.
-pub fn lookup_weather_api_key() -> Option<String> {
-    let o = std::process::Command::new("secret-tool")
-        .args(["lookup", "application", "sankasi-weather", "provider", "custom"])
-        .output()
-        .ok()?;
-    (o.status.success() && !o.stdout.is_empty()).then(|| String::from_utf8_lossy(&o.stdout).trim().to_string())
-}
-
 /// Open-Meteo over `curl` (no key needed). Not used by tests.
 pub struct OpenMeteo;
 
@@ -364,13 +335,6 @@ pub struct FixtureLocation;
 impl LocationService for FixtureLocation {
     fn locate(&mut self) -> Option<(f64, f64, f64, String)> {
         Some((13.0827, 80.2707, 120.0, "Chennai".into()))
-    }
-}
-
-pub fn source_of(p: &Place, accuracy_m: f64) -> LocationSource {
-    match p.source {
-        PlaceSource::Auto => LocationSource::Auto { lat: p.lat, lon: p.lon, accuracy_m },
-        PlaceSource::Manual => LocationSource::Manual { city: p.name.clone() },
     }
 }
 

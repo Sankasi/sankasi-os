@@ -518,6 +518,8 @@ pub enum Action {
     WifiRescan,
     /// BL4454: choose an avatar colour on the Account step.
     Avatar(usize),
+    /// BL4567: navigate from the Done/summary page back to a specific step.
+    SummaryLink(WelcomeStep),
 }
 
 /// A selectable thing on a step, in content-local logical pixels.
@@ -588,9 +590,7 @@ const ACCENT_ROW_DY: i32 = 200 + 56;
 /// BL4442: the empty-state card of the Wi-Fi step (nothing scanned yet or nothing found) and the width of its skip button.
 const WIFI_EMPTY_H: i32 = 148;
 /// BL4454: the avatar row of the Account step: circle diameter, gap and top (content coordinates).
-const AVATAR_D: i32 = 32;
-const AVATAR_GAP: i32 = 8;
-const AVATAR_TOP: i32 = 100 + 34;
+// BL4510: AVATAR_D, AVATAR_GAP and AVATAR_TOP retired — the Account step now uses one prominent 72 px avatar.
 
 impl Layout {
     pub fn new(w: u32, h: u32) -> Layout {
@@ -1389,6 +1389,8 @@ impl WelcomeState {
             Action::WifiSkip => self.wifi_skip(),
             Action::WifiRescan => self.scan_wifi(),
             Action::Avatar(i) => self.selected_avatar = i.min(AVATAR_COLOURS.len() - 1),
+            // BL4567: navigate from the Done/summary page back to a specific step.
+            Action::SummaryLink(step) => self.go(step),
         }
         if self.persist {
             let _ = self.write_desktop_config();
@@ -1522,14 +1524,15 @@ impl WelcomeState {
             }
             // BL2620: accessibility toggle rows identical to privacy step layout.
             WelcomeStep::Accessibility => {
+                // BL4508: taller cards (88 px) for comfortable readability at 1920×1080.
                 for i in 0..A11Y_SWITCHES.len() {
-                    v.push(Item { x: x0, y: top + i as i32 * 80, w: iw, h: 72, action: Action::A11yToggle(i) });
+                    v.push(Item { x: x0, y: top + i as i32 * 96, w: iw, h: 88, action: Action::A11yToggle(i) });
                 }
             }
-            // BL2618: privacy recap rows are 36 px tall with 4 px gap.
+            // BL2618: privacy recap rows are 36 px tall with 4 px gap. BL4508: taller cards (88 px) for comfortable readability.
             WelcomeStep::Privacy => {
                 for i in 0..PRIVACY.len() {
-                    v.push(Item { x: x0, y: top + i as i32 * 80, w: iw, h: 72, action: Action::Toggle(i) });
+                    v.push(Item { x: x0, y: top + i as i32 * 96, w: iw, h: 88, action: Action::Toggle(i) });
                 }
             }
             WelcomeStep::Wifi => {
@@ -1541,20 +1544,46 @@ impl WelcomeState {
                     v.push(Item { x: x0 + 248, y: py, w: 64, h: 32, action: Action::WifiShow });
                     v.push(Item { x: x0 + 320, y: py, w: 88, h: 32, action: Action::WifiConnect });
                 }
+                // BL4510: the rescan button is centred in the compact empty-state card.
                 if self.wifi_visible() == 0 && !self.wifi_entering() {
-                    v.push(Item { x: x0 + 20, y: 112 + 100, w: 130, h: 32, action: Action::WifiRescan });
+                    let card_w = (iw as f32 * 0.7).round() as u32;
+                    let card_x = x0 + (iw as i32 - card_w as i32) / 2;
+                    let btn_w = 130u32;
+                    let btn_x = card_x + (card_w as i32 - btn_w as i32) / 2;
+                    let btn_y = 112 + 8 + WIFI_EMPTY_H as i32 - 42;
+                    v.push(Item { x: btn_x, y: btn_y, w: btn_w, h: 32, action: Action::WifiRescan });
                 }
             }
-            // BL4454: the avatar colours are choices like any other: pointer, keyboard focus and a name
+            // BL4510: one prominent avatar — a single large centred circle (72 px diameter) for keyboard focus and pointer hover.
             WelcomeStep::Account => {
-                let (d, gap) = (AVATAR_D, AVATAR_GAP);
-                let total = AVATAR_COLOURS.len() as i32 * (d + gap) - gap;
-                let start = cw as i32 / 2 - total / 2;
-                for i in 0..AVATAR_COLOURS.len() {
-                    v.push(Item { x: start + i as i32 * (d + gap), y: AVATAR_TOP, w: d as u32, h: d as u32, action: Action::Avatar(i) });
+                let d = 72i32;
+                let cx = cw as i32 / 2 - d / 2;
+                v.push(Item { x: cx, y: 140 - d / 2, w: d as u32, h: d as u32, action: Action::Avatar(self.selected_avatar) });
+            }
+            // BL4567: each summary row is clickable and navigates back to its step.
+            WelcomeStep::Done => {
+                let rows = self.summary_rows();
+                // BL4567: items() has no ch; use 680 (the unified virtual height).
+                let (top, row_h, _roomy) = Self::summary_layout(680, rows.len());
+                let lw = cw - 2 * PAD as u32;
+                // Map summary row index to the step it represents.
+                let step_for_row = [
+                    WelcomeStep::Language,
+                    WelcomeStep::Keyboard,
+                    WelcomeStep::Appearance,
+                    WelcomeStep::Wallpaper,
+                    WelcomeStep::Accessibility,
+                    WelcomeStep::Privacy,
+                    WelcomeStep::Wifi,
+                    WelcomeStep::Account,
+                ];
+                for (i, _row) in rows.iter().enumerate() {
+                    if let Some(&step) = step_for_row.get(i) {
+                        let y = top + 1 + i as i32 * row_h;
+                        v.push(Item { x: PAD, y, w: lw, h: row_h as u32, action: Action::SummaryLink(step) });
+                    }
                 }
             }
-            WelcomeStep::Done => {}
         }
         v
     }
@@ -1738,6 +1767,9 @@ impl WelcomeState {
 
         // The step content, slid and faded when a step change is moving.
         let (cx, cy, cw, ch) = l.content_rect();
+        // BL4510: Wallpaper and Done steps use visible glass — the panel content is drawn at 62% opacity
+        // so the wallpaper behind shows through (BL4477 visible glass: shapes and colour show, fine edges obscured).
+        let step_alpha = if matches!(self.step, WelcomeStep::Wallpaper | WelcomeStep::Done) { 0.62 } else { 1.0 };
         match &self.anim {
             Some(a) if a.start.elapsed().as_secs_f64() * 1000.0 < a.ms => {
                 let u = (a.start.elapsed().as_secs_f64() * 1000.0 / a.ms).clamp(0.0, 1.0);
@@ -1746,12 +1778,13 @@ impl WelcomeState {
                 let out = self.render_step(a.from, theme, font, cw, ch, false, (cx, cy), kf);
                 let inn = self.render_step(self.step, theme, font, cw, ch, true, (cx, cy), kf);
                 let d = a.dir as f32;
-                blit_alpha(buf, &out, cx + (-d * SLIDE_PX * p) as i32, cy, 1.0 - p);
-                blit_alpha(buf, &inn, cx + (d * SLIDE_PX * (1.0 - p)) as i32, cy, p);
+                let out_a = if matches!(a.from, WelcomeStep::Wallpaper | WelcomeStep::Done) { 0.62 } else { 1.0 };
+                blit_alpha(buf, &out, cx + (-d * SLIDE_PX * p) as i32, cy, out_a * (1.0 - p));
+                blit_alpha(buf, &inn, cx + (d * SLIDE_PX * (1.0 - p)) as i32, cy, step_alpha * p);
             }
             _ => {
                 let s = self.render_step(self.step, theme, font, cw, ch, true, (cx, cy), buf.scale_f());
-                blit_alpha(buf, &s, cx, cy, 1.0);
+                blit_alpha(buf, &s, cx, cy, step_alpha);
             }
         }
 
@@ -1999,22 +2032,52 @@ impl WelcomeState {
                     }
                 }
                 // the preview: the three letter rows of the layout under the pointer, else the focused one, else the chosen one
+                // BL4519: layout-specific keyboard preview — the label names the exact layout
+                // being previewed so the next action (select a different layout) is clear.
                 let shown = hover.or(if focused.is_some() && self.has_focus_ring() { focused } else { None }).unwrap_or(self.selected_keyboard).min(KEYBOARD_LAYOUTS.len() - 1);
                 let py = 112 + 3 * 96 + 8;
-                let cap = format!("Preview: {}", KEYBOARD_LAYOUTS[shown].1);
+                let (code, name) = KEYBOARD_LAYOUTS[shown];
+                let cap = format!("{} ({}) keyboard preview", name, code.to_uppercase());
                 draw_text(&mut r, font, PAD, py, &cap, muted);
                 let rows = key_rows(shown);
+                // BL4567: keys unique to this layout (not present in US QWERTY) are
+                // highlighted with the accent colour so similar layouts can be told apart.
+                let us_keys: std::collections::HashSet<&str> = key_rows(0).iter().flat_map(|r| r.iter()).copied().collect();
                 let (kw, kh, kg) = (40i32, 32i32, 6i32);
                 for (ri, row) in rows.iter().enumerate() {
                     let rw = row.len() as i32 * (kw + kg) - kg;
-                    let x0 = (cw as i32 - rw) / 2 + [0, 14, 34][ri];
+                    let x0 = (cw as i32 - rw) / 2 + [0, 14, 34][ri.min(2)];
                     for (ci, key) in row.iter().enumerate() {
                         let kx = x0 + ci as i32 * (kw + kg);
                         let ky = py + 26 + ri as i32 * (kh + kg);
-                        round_box(&mut r, kx, ky, kw as u32, kh as u32, 6, input_bg, border);
+                        let is_distinguishing = !us_keys.contains(key);
+                        let key_bg = if is_distinguishing { accent } else { input_bg };
+                        let key_fg = if is_distinguishing { [255, 255, 255] } else { fg };
+                        round_box(&mut r, kx, ky, kw as u32, kh as u32, 6, key_bg, border);
                         let tw = font.measure(key);
-                        draw_text(&mut r, font, kx + (kw - tw as i32) / 2, ky + 9, key, fg);
+                        draw_text(&mut r, font, kx + (kw - tw as i32) / 2, ky + 9, key, key_fg);
                     }
+                }
+                // BL4567: typing test box — try the selected layout by typing here.
+                // Only shown when there is enough vertical space (avoids footer overflow at 1024x768).
+                let test_y = py + 26 + 3 * (kh + kg) + 12;
+                let test_box_bottom = test_y + 20 + 36;
+                if test_box_bottom < ch as i32 - 48 {
+                    let test_label = "Try it out";
+                    draw_text(&mut r, font, PAD, test_y, test_label, muted);
+                    let test_box_y = test_y + 20;
+                    let test_box_h = 36u32;
+                    let test_box_w = cw - 2 * PAD as u32;
+                    round_box(&mut r, PAD, test_box_y, test_box_w, test_box_h, 6, input_bg, border);
+                    let sample = match KEYBOARD_LAYOUTS.get(shown).map(|k| k.0).unwrap_or("us") {
+                        "de" => "Tippen Sie hier um das Layout zu testen",
+                        "fr" => "Tapez ici pour tester la disposition",
+                        "es" => "Escriba aquí para probar la distribución",
+                        "pt" => "Digite aqui para testar o layout",
+                        "kr" => "레이아웃을 테스트하려면 여기에 입력하세요",
+                        _ => "Type here to test this layout",
+                    };
+                    draw_text(&mut r, font, PAD + 12, test_box_y + 10, sample, muted);
                 }
             }
             WelcomeStep::Appearance => {
@@ -2119,12 +2182,15 @@ impl WelcomeState {
                     let foc = focused == Some(i) && self.has_focus_ring();
                     self.card(&mut r, it, false, hov, foc, theme, accent, surface, border, selected_bg, input_bg);
                     let (_, title, desc, _) = A11Y_SWITCHES[i];
-                    draw_text(&mut r, font, it.x + 20, it.y + 16, title, fg);
-                    draw_text(&mut r, font, it.x + 20, it.y + 40, desc, muted);
+                    // BL4508: Title3 role for option labels — comfortably readable at 1920×1080.
+                    sankasi_toolkit::typography::with_role_scaled(sankasi_toolkit::typography::Role::Title3, font.role_scale(), |tf| {
+                        draw_text(&mut r, tf, it.x + 20, it.y + 20, title, fg);
+                    });
+                    draw_text(&mut r, font, it.x + 20, it.y + 50, desc, muted);
                     // BL4482: stronger switch states — hover lifts the track, focus draws a ring,
                     // off-state uses text_muted instead of border so the switch is visible against
-                    // the card surface at both themes.
-                    let (sx, sy) = (it.x + it.w as i32 - 20 - 44, it.y + 24);
+                    // the card surface at both themes. BL4508: added non-colour indicator.
+                    let (sx, sy) = (it.x + it.w as i32 - 20 - 44, it.y + 32);
                     let track = if on {
                         accent
                     } else if hov {
@@ -2140,9 +2206,13 @@ impl WelcomeState {
                     let kx = if on { sx + 22 } else { sx + 2 };
                     let knob = if on { accent_fg } else if hov { fg } else { muted };
                     r.fill_circle(kx + 10, sy + 12, 10, knob);
+                    // BL4508: checkmark glyph inside the knob when ON so state is visible without colour alone.
+                    if on {
+                        draw_check(&mut r, kx + 10, sy + 13, theme.token("accent").unwrap_or(accent));
+                    }
                 }
             }
-            // BL2618: privacy recap with 18 px leading icon, 13 px body label, trailing switch.
+            // BL2618: privacy recap with 18 px leading icon, 13 px body label, trailing switch. BL4508: comfortable readability at 1920×1080.
             WelcomeStep::Privacy => {
                 for (i, it) in items.iter().enumerate() {
                     let on = self.privacy[i];
@@ -2150,13 +2220,15 @@ impl WelcomeState {
                     let foc = focused == Some(i) && self.has_focus_ring();
                     self.card(&mut r, it, false, hov, foc, theme, accent, surface, border, selected_bg, input_bg);
                     let (_, title, desc, _) = PRIVACY[i];
-                    // BL4441: the Accessibility row geometry: a 72 px two-line row, title then description, the switch centred on the right.
-                    draw_text(&mut r, font, it.x + 20, it.y + 16, title, fg);
-                    draw_text(&mut r, font, it.x + 20, it.y + 40, desc, muted);
-                    let (sx, sy) = (it.x + it.w as i32 - 20 - 44, it.y + 24);
+                    // BL4508: Title3 role for option labels — comfortably readable at 1920×1080.
+                    sankasi_toolkit::typography::with_role_scaled(sankasi_toolkit::typography::Role::Title3, font.role_scale(), |tf| {
+                        draw_text(&mut r, tf, it.x + 20, it.y + 20, title, fg);
+                    });
+                    draw_text(&mut r, font, it.x + 20, it.y + 50, desc, muted);
                     // BL4482: stronger switch states — hover lifts the track, focus draws a ring,
                     // off-state uses text_secondary instead of border so the switch is visible against
-                    // the card surface at both themes.
+                    // the card surface at both themes. BL4508: added non-colour indicator.
+                    let (sx, sy) = (it.x + it.w as i32 - 20 - 44, it.y + 32);
                     let track = if on {
                         accent
                     } else if hov {
@@ -2172,6 +2244,10 @@ impl WelcomeState {
                     let kx = if on { sx + 22 } else { sx + 2 };
                     let knob = if on { accent_fg } else if hov { fg } else { muted };
                     r.fill_circle(kx + 10, sy + 12, 10, knob);
+                    // BL4508: checkmark glyph inside the knob when ON so state is visible without colour alone.
+                    if on {
+                        draw_check(&mut r, kx + 10, sy + 13, theme.token("accent").unwrap_or(accent));
+                    }
                 }
             }
             WelcomeStep::Wifi => {
@@ -2207,25 +2283,45 @@ impl WelcomeState {
                         draw_check(&mut r, x0 + iw as i32 - 28, it_y + 22, accent);
                     }
                 }
-                // BL4442: nothing listed: say why (scanning is blocking, so it is "found nothing" or the scan's own error), and offer a rescan.
+                // BL4510: compact, centred unavailable state distinguishing scanning, Wi-Fi off, no hardware and no networks.
                 if self.wifi_visible() == 0 && !self.wifi_connecting {
-                    r.fill_rounded_rect(x0, 112, iw, WIFI_EMPTY_H as u32, RADIUS_SM, surface);
                     let (head, body) = match &self.wifi_error {
+                        Some(e) if e.contains("hardware") || e.contains("adapter") || e.contains("no device") => {
+                            ("No Wi-Fi hardware".to_string(), "This computer has no wireless adapter. Connect with Ethernet or continue offline.".to_string())
+                        }
+                        Some(e) if e.contains("off") || e.contains("disabled") => {
+                            ("Wi-Fi is off".to_string(), "Turn on Wi-Fi in Settings or continue offline and join a network later.".to_string())
+                        }
                         Some(e) => ("Wi-Fi is not available".to_string(), format!("The scan did not run: {e}")),
-                        None => ("No Wi-Fi networks found".to_string(), "Check that Wi-Fi is on and in range, then scan again. Or continue offline and join a network later from the top bar.".to_string()),
+                        None => ("No networks found".to_string(), "Check that Wi-Fi is on and in range.".to_string()),
                     };
+                    // Centred card for the empty state.
+                    let card_w = (iw as f32 * 0.7).round() as u32;
+                    let card_x = x0 + (iw as i32 - card_w as i32) / 2;
+                    let card_y = 112 + 8;
+                    let card_h = WIFI_EMPTY_H as u32;
+                    r.fill_rounded_rect(card_x, card_y, card_w, card_h, RADIUS_SM, surface);
+                    round_box(&mut r, card_x, card_y, card_w, card_h, RADIUS_SM, surface, border);
+                    let hw = sankasi_toolkit::typography::with_role(sankasi_toolkit::typography::Role::Headline, |h| h.measure(&head));
                     sankasi_toolkit::typography::with_role_scaled(sankasi_toolkit::typography::Role::Headline, font.role_scale(), |h| {
-                        draw_text(&mut r, h, x0 + 20, 112 + 18, &head, fg);
+                        draw_text(&mut r, h, card_x + (card_w as i32 - hw as i32) / 2, card_y + 18, &head, fg);
                     });
-                    // BL4467: the explanation wraps inside the card (it ran past the panel's right edge)
-                    for (li, line) in wrap_to_width(font, &body, iw as f32 - 40.0).iter().enumerate() {
-                        draw_text(&mut r, font, x0 + 20, 112 + 52 + li as i32 * 18, line, muted);
+                    // Body text centred and wrapped within the card.
+                    let body_lines = wrap_to_width(font, &body, card_w as f32 - 40.0);
+                    for (li, line) in body_lines.iter().enumerate() {
+                        let lw = font.measure(line);
+                        draw_text(&mut r, font, card_x + (card_w as i32 - lw as i32) / 2, card_y + 48 + li as i32 * 18, line, muted);
                     }
+                    // "Scan again" button centred at the bottom of the card.
+                    let btn_label = "Scan again";
+                    let btn_w = 130u32;
+                    let btn_x = card_x + (card_w as i32 - btn_w as i32) / 2;
+                    let btn_y = card_y + card_h as i32 - 42;
                     let rescan_idx = items.len().saturating_sub(2);
                     if focused == Some(rescan_idx) && self.has_focus_ring() {
-                        focus_ring(&mut r, &Item { x: x0 + 20, y: 112 + 100, w: 130, h: 32, action: Action::WifiRescan });
+                        focus_ring(&mut r, &Item { x: btn_x, y: btn_y, w: btn_w, h: 32, action: Action::WifiRescan });
                     }
-                    wifi_button(&mut r, font, x0 + 20, 112 + 100, 130, 32, "Scan again", if hover == Some(rescan_idx) { input_bg } else { surface }, border, fg);
+                    wifi_button(&mut r, font, btn_x, btn_y, btn_w, 32, btn_label, if hover == Some(rescan_idx) { input_bg } else { surface }, border, fg);
                 }
                 // BL3037: below the list: the password field with Show/Hide and Connect, or the status line; Skip under both.
                 let py = self.wifi_panel_y();
@@ -2266,8 +2362,15 @@ impl WelcomeState {
                     let lx = if reduce { x0 } else { x0 + 18 + 8 };
                     draw_text(&mut r, font, lx, py + 8, "Connecting…", muted);
                 } else if let Some(err) = self.wifi_error.as_ref().filter(|_| self.wifi_visible() > 0) {
+                    // BL4519: Wi-Fi recovery grouping — error message and retry action are
+                    // visually grouped so the next step (try again or skip) is clear without
+                    // guessing at icons.
                     let danger = theme.token("danger").unwrap_or([220, 60, 60]);
-                    draw_text(&mut r, font, x0, py + 8, err, danger);
+                    let err_label = format!("Could not connect: {}", err);
+                    draw_text(&mut r, font, x0, py + 8, &err_label, danger);
+                    // Offer a clear retry action beside the error.
+                    let retry_x = x0 + font.measure(&err_label) as i32 + 16;
+                    wifi_button(&mut r, font, retry_x, py, 80, 32, "Try again", surface, border, fg);
                 } else if self.wifi_selected.is_some() && !self.wifi_skipped {
                     let status = if self.wifi_ipv4_assigned { "Connected · IPv4 assigned" } else { "Connected · waiting for address…" };
                     let col = if self.wifi_ipv4_assigned { success } else { muted };
@@ -2275,58 +2378,44 @@ impl WelcomeState {
                 }
             }
             WelcomeStep::Account => {
+                // BL4510: one prominent avatar and name — a single large centred circle with the user's initial,
+                // their full name below in display weight, and the @username underneath. No colour picker row.
                 let cx0 = cw as i32 / 2;
-                // BL3038: card tall enough for avatar picker, name, username, password field, strength meter, helper text.
-                let card_h: u32 = 240;
-                let card = Item { x: PAD, y: 100, w: cw - 2 * PAD as u32, h: card_h, action: Action::Toggle(99) };
-                self.card(&mut r, &card, false, false, false, theme, accent, surface, border, selected_bg, input_bg);
-                // BL3038/BL4454: the avatar picker: a label naming the chosen colour, then 8 colour circles you can click or reach with the keyboard;
-                // the chosen one has a ring and a check where the others show the initial.
-                let lab = format!("Avatar colour: {}", AVATAR_NAMES[self.selected_avatar.min(AVATAR_NAMES.len() - 1)]);
-                draw_text(&mut r, font, (cw as f32 / 2.0 - font.measure(&lab) / 2.0) as i32, 100 + 10, &lab, muted);
-                for (i, &(bg_col, fg_col)) in AVATAR_COLOURS.iter().enumerate() {
-                    let Some(it) = items.get(i) else { break };
-                    let (ax, ay) = (it.x + AVATAR_D / 2, it.y + AVATAR_D / 2);
-                    let chosen = i == self.selected_avatar;
-                    if chosen {
-                        r.fill_circle(ax, ay, (AVATAR_D / 2 + 4) as u32, fg);
-                        r.fill_circle(ax, ay, (AVATAR_D / 2 + 2) as u32, surface);
-                    } else if hover == Some(i) {
-                        r.fill_circle(ax, ay, (AVATAR_D / 2 + 3) as u32, border);
-                    }
-                    if focused == Some(i) && self.has_focus_ring() {
+                let avatar_r: i32 = 36;
+                let avatar_cy: i32 = 140;
+                let (bg_col, fg_col) = AVATAR_COLOURS[self.selected_avatar.min(AVATAR_COLOURS.len() - 1)];
+                // Focus ring around the avatar when keyboard-navigated (first item).
+                if focused == Some(0) && self.has_focus_ring() {
+                    if let Some(it) = items.first() {
                         focus_ring(&mut r, it);
                     }
-                    r.fill_circle(ax, ay, (AVATAR_D / 2) as u32, bg_col);
-                    if chosen {
-                        draw_check(&mut r, ax, ay + 1, fg_col);
-                    } else {
-                        let initial: String = self.full_name.chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_else(|| "?".into());
-                        let iw = sankasi_toolkit::text::with_semibold(12.0, |f| f.measure(&initial));
-                        sankasi_toolkit::text::with_semibold(12.0, |f| draw_text(&mut r, f, ax - (iw / 2.0) as i32, ay - 8, &initial, fg_col));
-                    }
                 }
-                // Name and username
-                let name_y = 100 + 76;
-                let nw = sankasi_toolkit::typography::with_role(sankasi_toolkit::typography::Role::Title3, |f| f.measure(&self.full_name));
+                r.fill_circle(cx0, avatar_cy, avatar_r as u32, bg_col);
+                let initial: String = self.full_name.chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_else(|| "?".into());
+                let iw = sankasi_toolkit::text::with_semibold(24.0, |f| f.measure(&initial));
+                sankasi_toolkit::text::with_semibold(24.0, |f| draw_text(&mut r, f, cx0 - (iw / 2.0) as i32, avatar_cy - 14, &initial, fg_col));
+                // Full name in display weight, centred below the avatar.
+                let name_y = avatar_cy + avatar_r + 16;
+                let nw = sankasi_toolkit::typography::with_role(sankasi_toolkit::typography::Role::Display, |f| f.measure(&self.full_name));
                 let name_col = if self.name_error && self.full_name.trim().is_empty() { [220, 60, 60] } else { fg };
-                sankasi_toolkit::typography::with_role(sankasi_toolkit::typography::Role::Title3, |f| draw_text(&mut r, f, cx0 - (nw / 2.0) as i32, name_y, &self.full_name, name_col));
+                sankasi_toolkit::typography::with_role(sankasi_toolkit::typography::Role::Display, |f| draw_text(&mut r, f, cx0 - (nw / 2.0) as i32, name_y, &self.full_name, name_col));
+                // @username in muted below the name.
                 let un = format!("@{}", self.username);
                 let uw = font.measure(&un);
                 let user_col = if self.name_error && self.username.trim().is_empty() { [220, 60, 60] } else { muted };
-                draw_text(&mut r, font, cx0 - (uw / 2.0) as i32, name_y + 22, &un, user_col);
-                // BL3038: empty-field validation helper
+                draw_text(&mut r, font, cx0 - (uw / 2.0) as i32, name_y + 30, &un, user_col);
+                // BL3038: empty-field validation helper.
                 if self.name_error {
                     let helper = "Name and username are required";
                     let hw = font.measure(helper);
                     let danger = theme.token("danger").unwrap_or([220, 60, 60]);
-                    draw_text(&mut r, font, cx0 - (hw / 2.0) as i32, name_y + 40, helper, danger);
+                    draw_text(&mut r, font, cx0 - (hw / 2.0) as i32, name_y + 50, helper, danger);
                 }
                 // BL4442: this step confirms who is signed in; it asks for no password (nothing here sets one), so Next is never gated on it.
                 let l1 = "You are signed in as this person on this computer.";
                 let l2 = "Your password stays as it is. Change it, or add more people, in Settings > Users.";
-                draw_text(&mut r, font, (cw as f32 / 2.0 - font.measure(l1) / 2.0) as i32, name_y + 52, l1, fg);
-                draw_text(&mut r, font, (cw as f32 / 2.0 - font.measure(l2) / 2.0) as i32, name_y + 76, l2, muted);
+                draw_text(&mut r, font, (cw as f32 / 2.0 - font.measure(l1) / 2.0) as i32, name_y + 72, l1, fg);
+                draw_text(&mut r, font, (cw as f32 / 2.0 - font.measure(l2) / 2.0) as i32, name_y + 96, l2, muted);
             }
             WelcomeStep::Done => {
                 let cx0 = cw as i32 / 2;
@@ -4700,6 +4789,92 @@ mod bl4430_header_tests {
         assert!(
             after.contains("focus_ring_outer") && after.contains("focus_ring_inner"),
             "BL4482: Skip button must draw a two-colour focus ring when focused"
+        );
+    }
+}
+
+/// BL4508 (welcome/readability): option labels use Title3 typography for comfortable
+/// readability at 1920×1080, cards are 88 px tall (up from 72), switches show a checkmark
+/// glyph when ON so state is visible without colour alone, and selected/focused states differ.
+#[cfg(test)]
+#[cfg(test)]
+mod bl4519_tests;
+mod bl4508_tests {
+    /// BL4508: Accessibility and Privacy cards are 88 px tall with 96 px pitch.
+    #[test]
+    fn bl4508_cards_are_88_px_tall_with_96_px_pitch() {
+        let src = include_str!("lib.rs");
+        // Item construction for Accessibility step
+        let a11y_items = src.find("A11Y_SWITCHES.len()").expect("A11Y items loop exists");
+        let a11y_block = &src[a11y_items..a11y_items + 300];
+        assert!(a11y_block.contains("h: 88"), "BL4508: Accessibility cards must be 88 px tall");
+        assert!(a11y_block.contains("* 96"), "BL4508: Accessibility cards must have 96 px pitch");
+        // Item construction for Privacy step
+        let priv_items = src.find("PRIVACY.len()").expect("Privacy items loop exists");
+        let priv_block = &src[priv_items..priv_items + 300];
+        assert!(priv_block.contains("h: 88"), "BL4508: Privacy cards must be 88 px tall");
+        assert!(priv_block.contains("* 96"), "BL4508: Privacy cards must have 96 px pitch");
+    }
+
+    /// BL4508: option titles use Title3 role for comfortable readability.
+    #[test]
+    fn bl4508_option_titles_use_title3_role() {
+        let src = include_str!("lib.rs");
+        // Find the Accessibility render arm (second occurrence of WelcomeStep::Accessibility)
+        let first = src.find("WelcomeStep::Accessibility =>").expect("first Accessibility arm");
+        let rest = &src[first + 1..];
+        let render_offset = rest.find("WelcomeStep::Accessibility =>").expect("render Accessibility arm");
+        let a11y_render = &rest[render_offset..render_offset + 1500];
+        assert!(
+            a11y_render.contains("Role::Title3"),
+            "BL4508: Accessibility option titles must use Title3 role"
+        );
+        // Same for Privacy render arm
+        let pfirst = src.find("WelcomeStep::Privacy =>").expect("first Privacy arm");
+        let prest = &src[pfirst + 1..];
+        let prender = prest.find("WelcomeStep::Privacy =>").expect("render Privacy arm");
+        let priv_render = &prest[prender..prender + 1500];
+        assert!(
+            priv_render.contains("Role::Title3"),
+            "BL4508: Privacy option titles must use Title3 role"
+        );
+    }
+
+    /// BL4508: switches draw a checkmark glyph when ON so state is visible without colour alone.
+    #[test]
+    fn bl4508_switches_show_checkmark_when_on() {
+        let src = include_str!("lib.rs");
+        let first = src.find("WelcomeStep::Accessibility =>").expect("first Accessibility arm");
+        let rest = &src[first + 1..];
+        let render_offset = rest.find("WelcomeStep::Accessibility =>").expect("render Accessibility arm");
+        let a11y_render = &rest[render_offset..render_offset + 2000];
+        assert!(
+            a11y_render.contains("draw_check") && a11y_render.contains("if on"),
+            "BL4508: Accessibility switch must draw checkmark when ON"
+        );
+        let pfirst = src.find("WelcomeStep::Privacy =>").expect("first Privacy arm");
+        let prest = &src[pfirst + 1..];
+        let prender = prest.find("WelcomeStep::Privacy =>").expect("render Privacy arm");
+        let priv_render = &prest[prender..prender + 2000];
+        assert!(
+            priv_render.contains("draw_check") && priv_render.contains("if on"),
+            "BL4508: Privacy switch must draw checkmark when ON"
+        );
+    }
+
+    /// BL4508: selected and focused states produce different card fills.
+    #[test]
+    fn bl4508_selected_and_focused_states_differ() {
+        let src = include_str!("lib.rs");
+        let card_fn = src.find("fn card(").expect("card helper exists");
+        let card_block = &src[card_fn..card_fn + 500];
+        assert!(
+            card_block.contains("selected_bg") && card_block.contains("input_bg"),
+            "BL4508: card() must use distinct fills for selected vs hovered/focused states"
+        );
+        assert!(
+            card_block.contains("if selected") && card_block.contains("if hovered"),
+            "BL4508: card() must branch on selected and hovered independently"
         );
     }
 }

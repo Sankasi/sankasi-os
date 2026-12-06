@@ -16,6 +16,7 @@ use sankasi_toolkit::Rect;
 use std::path::{Path, PathBuf};
 
 /// AT-SPI role numbers used by Sankasi controls (`AtspiRole`).
+pub mod keyboard_audit;
 pub mod origins;
 pub mod provider;
 pub mod testing;
@@ -232,7 +233,7 @@ impl Node {
 }
 
 /// An application window and its controls.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Tree {
     pub app_id: String,
     pub window_title: String,
@@ -453,7 +454,7 @@ pub fn dir() -> PathBuf {
     if let Some(d) = std::env::var_os("SANKASI_A11Y_DIR") {
         return PathBuf::from(d);
     }
-    let base = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).unwrap_or_else(|| std::env::temp_dir());
+    let base = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
     base.join("sankasi").join("a11y")
 }
 

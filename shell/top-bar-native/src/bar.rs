@@ -356,6 +356,13 @@ impl BarLayout {
         // double-gap after the app menu compressed the app row at 100 % scale.
         x += btn_w + gap;
 
+        // BL4512: 16 px cluster separator between the left group (hub + menu +
+        // app icons) and the right group (status controls + clock). The larger
+        // gap makes the three logical sections read as distinct groups without
+        // competing emphasis, improving desktop density perception for design.
+        const CLUSTER_SEP: f32 = 16.0;
+        x += CLUSTER_SEP - gap;
+
         // BL1321 inputs are needed here too: BL1528 caps the app row at the width left before the right cluster.
         let dt_text = clock_text(&layout_now(), clock_format);
         let dt_w = measure_clock(&dt_text) + edge_pad;
@@ -1644,6 +1651,43 @@ mod bl4395_tests {
         }
     }
 
+    /// BL4512: a 16 px cluster separator sits between the left group (hub +
+    /// menu + app icons) and the centre title / right group, so the three
+    /// logical sections read as distinct groups without competing emphasis.
+    /// With app icons present, the separator is the gap between the last
+    /// app icon and the centre title's left edge (or the right cluster if
+    /// no title fits). Without app icons, it is the gap after AppMenu.
+    #[test]
+    fn bl4512_cluster_separator_is_16_after_left_group() {
+        let apps: Vec<_> = (0..3).map(|i| Element::AppIcon {
+            app_id: format!("bl4512-{i}"), label: format!("App {i}"), icon: "folder".into(),
+            running: false, active: false, pinned: true, workspace_count: 0,
+            demands_attention: false, notification_count: 0,
+        }).collect();
+        let mut layout = BarLayout::new();
+        layout.has_app_menu = true;
+        layout.compute(1920.0, BAR_HEIGHT as f32, &apps, "Test App — Sankasi OS",
+            &|s| s.len() as f32 * 7.0, 0, "us", &["us".into()], ClockFormat::TwentyFour);
+        // The last left-cluster element is the last app icon.
+        let last_app = layout.elements.iter()
+            .filter(|e| matches!(e.0, Element::AppIcon { .. }))
+            .last()
+            .expect("BL4512: at least one app icon must be present");
+        let left_end = last_app.1 + last_app.3;
+        // The next element after the left cluster is either the centre title
+        // or (if no title fits) the leftmost right-cluster element.
+        let next_x = layout.elements.iter()
+            .filter(|e| !matches!(e.0, Element::AppGrid | Element::AppMenu | Element::AppIcon { .. }))
+            .map(|e| e.1)
+            .fold(f32::INFINITY, f32::min);
+        let sep = next_x - left_end;
+        // The separator is CLUSTER_SEP (16) minus the trailing gap (8) that
+        // the app pitch already includes, plus the gap before the next
+        // element. Net: the visible gap should be at least 16 px.
+        assert!(sep >= 15.5,
+            "BL4512: cluster separator after left group must be >= 16 px, got {sep}");
+    }
+
     // BL4395: the 24 px flat colourful app icon size is asserted in
     // bl1436_tests (which lives in the draw module and can reference its
     // own constant). The layout tests above prove the 36 px bar, 32 px
@@ -2005,5 +2049,151 @@ mod bl4125_tests {
             physical_distance, 26,
             "BL4125: at scale 2, glyph edge must be 26 physical px from screen edge"
         );
+    }
+}
+
+/// BL740: the shipped bar layout JSON must contain exactly the elements the TB1
+/// check script expects (appgrid, appmenu, appicon, title, controlcenter, volume,
+/// power, user, datetime), in left-to-right order, with no legacy hub button.
+/// The check script reads this file from `$XDG_RUNTIME_DIR/sankasi/top-bar-layout.json`
+/// on the test machine; this test exercises the same `layout_json()` path the shipped bar uses.
+#[cfg(test)]
+mod bl740_tests {
+    use super::*;
+
+    fn tb1_layout() -> BarLayout {
+        let mut l = BarLayout::default();
+        let apps = vec![Element::AppIcon {
+            app_id: "org.sankasi.Files".into(),
+            label: "Files".into(),
+            icon: "folder".into(),
+            running: false,
+            active: false,
+            pinned: true,
+            workspace_count: 0,
+            demands_attention: false,
+            notification_count: 0,
+        }];
+        l.compute(
+            1920.0,
+            BAR_HEIGHT as f32,
+            &apps,
+            "Files",
+            &|s: &str| s.len() as f32 * 7.0,
+            0,
+            "",
+            &[],
+            ClockFormat::TwentyFour,
+        );
+        l
+    }
+
+    fn layout_kinds(l: &BarLayout) -> Vec<String> {
+        let mut items: Vec<(f32, String)> = l
+            .elements
+            .iter()
+            .map(|(e, x, _, _)| (*x, BarLayout::kind_name(e).to_string()))
+            .collect();
+        items.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+        items.into_iter().map(|(_, k)| k).collect()
+    }
+
+    #[test]
+    fn bl740_layout_has_all_tb1_required_elements() {
+        let l = tb1_layout();
+        let kinds = layout_kinds(&l);
+        let need = [
+            "appgrid", "appmenu", "appicon", "title",
+            "controlcenter", "volume", "power", "user", "datetime",
+        ];
+        for n in &need {
+            assert!(
+                kinds.iter().any(|k| k == n),
+                "BL740: layout missing '{n}', has {kinds:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn bl740_no_hub_button_in_layout() {
+        let l = tb1_layout();
+        let kinds = layout_kinds(&l);
+        assert!(
+            !kinds.iter().any(|k| k == "hub"),
+            "BL740: legacy hub button still present: {kinds:?}"
+        );
+    }
+
+    #[test]
+    fn bl740_left_cluster_order_appgrid_appmenu_appicon() {
+        let l = tb1_layout();
+        let kinds = layout_kinds(&l);
+        let pos_grid = kinds.iter().position(|k| k == "appgrid").unwrap();
+        let pos_menu = kinds.iter().position(|k| k == "appmenu").unwrap();
+        let pos_icon = kinds.iter().position(|k| k == "appicon").unwrap();
+        assert!(
+            pos_grid < pos_menu && pos_menu < pos_icon,
+            "BL740: left cluster out of order: {kinds:?}"
+        );
+    }
+
+    #[test]
+    fn bl740_title_before_right_cluster() {
+        let l = tb1_layout();
+        let kinds = layout_kinds(&l);
+        let pos_title = kinds.iter().position(|k| k == "title").unwrap();
+        let right = ["controlcenter", "volume", "power", "user", "datetime"];
+        for r in &right {
+            let pos_r = kinds.iter().position(|k| k == *r).unwrap();
+            assert!(
+                pos_title < pos_r,
+                "BL740: title must be left of {r}: {kinds:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn bl740_right_cluster_order_controlcenter_volume_power_user_datetime() {
+        let l = tb1_layout();
+        let kinds = layout_kinds(&l);
+        let right = ["controlcenter", "volume", "power", "user", "datetime"];
+        let positions: Vec<usize> = right
+            .iter()
+            .map(|r| kinds.iter().position(|k| k == *r).unwrap())
+            .collect();
+        for w in positions.windows(2) {
+            assert!(
+                w[0] < w[1],
+                "BL740: right cluster out of order at positions {positions:?}: {kinds:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn bl740_layout_json_is_valid_json_with_all_kinds() {
+        let l = tb1_layout();
+        let json = l.layout_json();
+        let parsed: Vec<serde_json::Value> =
+            serde_json::from_str(&json).expect("BL740: layout_json must be valid JSON");
+        let kinds: Vec<&str> = parsed
+            .iter()
+            .filter_map(|v| v["kind"].as_str())
+            .collect();
+        assert!(kinds.contains(&"appgrid"), "BL740: JSON missing appgrid: {kinds:?}");
+        assert!(kinds.contains(&"controlcenter"), "BL740: JSON missing controlcenter: {kinds:?}");
+        assert!(!kinds.contains(&"hub"), "BL740: JSON contains legacy hub: {kinds:?}");
+    }
+
+    #[test]
+    fn bl740_all_elements_within_bar_width() {
+        let l = tb1_layout();
+        let width = 1920.0_f32;
+        for (e, x, _, w) in &l.elements {
+            assert!(
+                *x >= -0.5 && *x + *w <= width + 0.5,
+                "BL740: element {:?} outside bar width {width}: x={x} w={w}",
+                BarLayout::kind_name(e)
+            );
+        }
     }
 }

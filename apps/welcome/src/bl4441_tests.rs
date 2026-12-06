@@ -104,9 +104,12 @@ fn bl4442_an_empty_wifi_step_says_so_and_a_rescan_finds_networks_that_appeared()
     let items = s.items(WelcomeStep::Wifi, cw);
     assert!(items.iter().any(|i| i.action == Action::WifiRescan), "the empty state offers Scan again");
     assert!(s.wifi_offline_footer(), "and the way on without Wi-Fi is the footer's Continue offline (BL4454)");
-    // the card is drawn: its area is not the bare panel (the step was blank before)
+    // BL4510: the compact centred card is drawn — check a pixel inside the centred card area.
     let f = frame(&s);
-    let card = (0..400).filter(|dx| at(&f, cx + crate::PAD + 30 + dx, cy + 112 + 20 + 6) != at(&f, cx + 4, cy + 112 + 20 + 6)).count();
+    let iw = cw.saturating_sub(2 * crate::PAD as u32);
+    let card_w = (iw as f32 * 0.7).round() as u32;
+    let card_x = crate::PAD + (iw as i32 - card_w as i32) / 2;
+    let card = (0..400).filter(|dx| at(&f, cx + card_x + 30 + dx, cy + 112 + 8 + 20 + 6) != at(&f, cx + 4, cy + 112 + 8 + 20 + 6)).count();
     assert!(card > 20, "the empty-state heading is inked ({card} px)");
     *fake.scan_result.lock().unwrap() = Some(vec![WifiNetwork { ssid: "Home".into(), signal_strength: 80, secured: true }]);
     let re = items.iter().find(|i| i.action == Action::WifiRescan).unwrap();
@@ -154,24 +157,29 @@ fn bl4454_the_keyboard_starts_on_the_layout_of_the_chosen_region() {
     assert_eq!(crate::KEYBOARD_LAYOUTS[s.selected_keyboard].0, "us", "and the person can still override it");
 }
 
+/// BL4510: the Account step now shows one prominent avatar and name (not 8 colour circles).
+/// The single avatar item reflects the currently selected colour; clicking it is a no-op on selection
+/// but the frame still renders the avatar with the chosen colour's initial.
 #[test]
 fn bl4454_the_avatar_circles_are_choices_with_a_label_and_a_chosen_state() {
     let mut s = state_at(WelcomeStep::Account);
     let (cx, cy, cw, _) = Layout::new(W, H).content_rect();
     let items = s.items(WelcomeStep::Account, cw);
-    assert_eq!(items.len(), crate::AVATAR_COLOURS.len());
+    assert_eq!(items.len(), 1, "BL4510: one prominent avatar, not a row of colour circles");
+    assert!(matches!(items[0].action, crate::Action::Avatar(_)), "the single item is an avatar action");
+    // The avatar is drawn: a pixel inside the circle differs from the background.
+    let f = frame(&s);
+    let it = items[0];
+    let avatar_px = at(&f, cx + it.x + it.w as i32 / 2, cy + it.y + it.h as i32 / 2);
+    let bg_px = at(&f, cx + 4, cy + 4);
+    assert_ne!(avatar_px, bg_px, "the prominent avatar circle is inked");
+    // Changing the selected_avatar changes the frame (different colour/initial).
     let before = frame(&s);
-    let it = items[3];
-    s.click((cx + it.x + it.w as i32 / 2) as f64, (cy + it.y + it.h as i32 / 2) as f64, W, H);
-    assert_eq!(s.selected_avatar, 3, "a click chooses the colour");
+    s.selected_avatar = (s.selected_avatar + 1) % crate::AVATAR_COLOURS.len();
     let after = frame(&s);
-    assert_ne!(before, after, "and the frame shows it");
-    // the chosen circle carries a ring (a pixel just outside the disc is the ring's, not the card's)
-    let ring = at(&after, cx + it.x + it.w as i32 / 2, cy + it.y - 3);
-    let card = at(&before, cx + it.x + it.w as i32 / 2, cy + it.y - 3);
-    assert_ne!(ring, card, "a ring around the chosen circle");
+    assert_ne!(before, after, "changing the avatar colour changes the frame");
     let tree = crate::a11y::window_tree(&s, (W, H));
     let chosen: Vec<_> = tree.nodes.iter().filter(|n| n.key.starts_with("avatar-") && n.selected).collect();
     assert_eq!(chosen.len(), 1);
-    assert_eq!(chosen[0].name, "Avatar colour Amber", "each circle is named for assistive technology");
+    assert_eq!(chosen[0].name, "Avatar colour Red", "the single avatar is named for assistive technology");
 }

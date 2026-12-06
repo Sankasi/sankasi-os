@@ -337,7 +337,7 @@ pub fn card_surface(buf: &mut Renderer, theme: &Theme, x: i32, y: i32, w: i32, h
     // BL1738: cards use the shared card tier radius lg (14 px) from look-and-feel §7.
     let r = RADIUS_LG as f32;
     if !theme.reduce_transparency {
-        draw_shadow(buf, theme, elev, x, y, w, h, r, hover.map_or(1.0, |l| level.max(0.0)));
+        draw_shadow(buf, theme, elev, x, y, w, h, r, hover.map_or(1.0, |_l| level.max(0.0)));
     }
     if theme.reduce_transparency || theme.hc {
         // no shadows in these modes (look-and-feel section 8), so the card keeps a hairline to be told from the page

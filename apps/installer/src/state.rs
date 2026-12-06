@@ -3656,7 +3656,8 @@ mod tests {
 
         let ok = state.advance();
         assert!(ok, "valid manual layout should advance");
-        assert_eq!(state.step, Step::Progress);
+        // BL4481: ManualPartition now advances to ConfirmManual (format review) before Progress.
+        assert_eq!(state.step, Step::ConfirmManual);
         assert!(state.error_message.is_none());
     }
 
@@ -3730,7 +3731,8 @@ mod tests {
 
         let ok = state.advance();
         assert!(ok, "unmounted swap partition should be allowed");
-        assert_eq!(state.step, Step::Progress);
+        // BL4481: ManualPartition now advances to ConfirmManual (format review) before Progress.
+        assert_eq!(state.step, Step::ConfirmManual);
     }
 
     // ── BL232: Summary page + Back at every step ────────────────────────

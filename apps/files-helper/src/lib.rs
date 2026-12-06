@@ -394,7 +394,7 @@ impl Helper {
         *self.last_request.lock().unwrap() = now;
         // 1. who is calling: before any prompt
         let caller = match self.callers.identify(sender) {
-            Ok(c) if self.config.allowed_exes.iter().any(|e| *e == c.exe) => c,
+            Ok(c) if self.config.allowed_exes.contains(&c.exe) => c,
             Ok(c) => {
                 self.audit(Some(c.uid), path, "refused_caller", None);
                 return Err(HelperFailure::CallerRefused(format!("{} may not use the administrator browsing helper", c.exe.display())));
@@ -562,13 +562,12 @@ impl Client {
     /// Every page of a directory, one call at a time; `stop` ends the listing before the next page is asked for.
     pub fn list_all(&self, path: &Path, stop: &std::sync::atomic::AtomicBool, mut on_page: impl FnMut(&Page)) -> Result<u64, ClientError> {
         let mut offset = 0;
-        let mut total = 0;
         loop {
             if stop.load(std::sync::atomic::Ordering::SeqCst) {
                 return Err(ClientError::Stopped);
             }
             let page = self.list_dir(path, offset, PAGE_MAX)?;
-            total = page.total;
+            let total = page.total;
             on_page(&page);
             match page.next {
                 Some(n) => offset = n,

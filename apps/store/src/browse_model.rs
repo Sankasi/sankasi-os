@@ -4,8 +4,9 @@ use crate::store_core::AppInfo;
 
 pub const SIDEBAR_W: i32 = 200;
 pub const CARD_W: i32 = 200;
-/// BL4403: 160 px cards with 16 px gaps (S4), per desktop-review-4dec.md row 22.
-pub const CARD_H: i32 = 160;
+/// BL4514: reduced from 160 to 128 px so more discovery content fits the first viewport
+/// (design review: "oversized discovery cards"). Gaps remain 16 px (S4).
+pub const CARD_H: i32 = 128;
 pub const GAP_X: i32 = sankasi_toolkit::spacing::S4 as i32;
 pub const GAP_Y: i32 = sankasi_toolkit::spacing::S4 as i32;
 pub const COLS: usize = 4;
@@ -460,12 +461,12 @@ pub fn home_control_lines(window_w: u32, ess: usize, pop: usize, tiles: usize) -
 mod bl4403_tests {
     use super::*;
 
-    /// BL4403: cards are 160 px tall with 16 px gaps (S4), per desktop-review-4dec.md row 22.
+    /// BL4514: cards are 128 px tall (reduced from 160 for density) with 16 px gaps (S4).
     #[test]
-    fn bl4403_card_height_is_160_and_gaps_are_16() {
-        assert_eq!(CARD_H, 160, "BL4403: card height must be 160 px");
-        assert_eq!(GAP_X, 16, "BL4403: horizontal gap must be 16 px (S4)");
-        assert_eq!(GAP_Y, 16, "BL4403: vertical gap must be 16 px (S4)");
+    fn bl4403_card_height_is_128_and_gaps_are_16() {
+        assert_eq!(CARD_H, 128, "BL4514: card height must be 128 px");
+        assert_eq!(GAP_X, 16, "BL4514: horizontal gap must be 16 px (S4)");
+        assert_eq!(GAP_Y, 16, "BL4514: vertical gap must be 16 px (S4)");
     }
 
     /// BL4403: the grid rect uses the new dimensions consistently.

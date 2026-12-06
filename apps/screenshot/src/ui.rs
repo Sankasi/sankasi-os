@@ -137,7 +137,7 @@ pub fn draw_countdown(
     icons: &mut IconCache,
     x: i32,
     y: i32,
-    seconds: u32,
+    _seconds: u32,
 ) -> i32 {
     // BL4183: coral countdown — use dialog-warning as a proxy glyph tinted coral.
     // The countdown number itself is rendered as text; this provides the coral

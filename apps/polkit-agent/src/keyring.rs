@@ -97,7 +97,15 @@ impl KeyringDialog {
     pub fn new() -> Self {
         Self { mode: Mode::Update, password: String::new(), error: None, error_at: None, busy: false, outcome: None, focus_index: 0, opened: Instant::now() }
     }
+}
 
+impl Default for KeyringDialog {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl KeyringDialog {
     pub fn title(&self) -> &'static str {
         match self.mode {
             Mode::Update => TITLE,

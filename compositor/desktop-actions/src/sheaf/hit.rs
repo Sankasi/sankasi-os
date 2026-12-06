@@ -10,7 +10,9 @@
 //! point into the card's frame; the grid only narrows candidates by axis-aligned bounds.
 
 use super::arc::{self, Point, Rect, CARD_H, CARD_W};
-use super::state::{Intent, SheafMachine, SheafState, GATHER_MS, UNFURL_MS};
+use super::state::{Intent, SheafMachine, SheafState};
+#[cfg(test)]
+use super::state::{GATHER_MS, UNFURL_MS};
 use std::collections::HashMap;
 
 /// Side of a grid bucket, points (section 7.1).
@@ -316,7 +318,7 @@ impl SheafHit {
     pub fn hit(&self, p: Point) -> Option<Target> {
         let card = if self.machine.is_transitioning() {
             let frames: Vec<Option<CardFrame>> = (0..self.n_cards).map(|i| self.card_frame(i)).collect();
-            nearest_centre((0..self.n_cards).filter(|&i| frames[i].map_or(false, |f| f.contains(p))), p, |i| frames[i].unwrap().centre)
+            nearest_centre((0..self.n_cards).filter(|&i| frames[i].is_some_and(|f| f.contains(p))), p, |i| frames[i].unwrap().centre)
         } else {
             self.grid.hit(p)
         };

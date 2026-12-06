@@ -91,8 +91,8 @@ pub fn parse_iso_timestamp(s: &str) -> Option<SystemTime> {
         } else {
             (s, "")
         }
-    } else if s.ends_with('Z') {
-        (&s[..s.len() - 1], "Z")
+    } else if let Some(stripped) = s.strip_suffix('Z') {
+        (stripped, "Z")
     } else {
         (s, "")
     };
@@ -123,7 +123,7 @@ pub fn parse_iso_timestamp(s: &str) -> Option<SystemTime> {
 /// Days from UNIX epoch (1970-01-01) to the given date. Simplified calculation
 /// adequate for resume-time measurement (precision to the second is sufficient).
 fn days_since_epoch(year: i64, month: u32, day: u32) -> Option<u64> {
-    if year < 1970 || month < 1 || month > 12 || day < 1 || day > 31 {
+    if year < 1970 || !(1..=12).contains(&month) || !(1..=31).contains(&day) {
         return None;
     }
     let mut days: i64 = 0;
@@ -181,7 +181,7 @@ pub fn wifi_ping_succeeds(timeout: Duration) -> bool {
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .status()
-        .map_or(false, |s| s.success())
+        .is_ok_and(|s| s.success())
 }
 
 /// Generate the systemd service unit that records the suspend timestamp.
@@ -840,7 +840,7 @@ pub fn dbus_ping() -> bool {
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .status()
-        .map_or(false, |s| s.success())
+        .is_ok_and(|s| s.success())
 }
 
 /// Read current shell process memory (RSS) in bytes by summing /proc/self/status

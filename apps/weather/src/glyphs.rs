@@ -55,8 +55,4 @@ impl Glyphs {
         }
     }
 
-    /// Centred in a rect.
-    pub fn draw_in(&mut self, buf: &mut Renderer, name: &str, size: u32, r: (i32, i32, i32, i32), c: Rgb) {
-        self.draw(buf, name, size, r.0 + (r.2 - size as i32) / 2, r.1 + (r.3 - size as i32) / 2, c);
     }
-}

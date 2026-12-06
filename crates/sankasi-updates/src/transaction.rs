@@ -369,7 +369,7 @@ fn fstype_of(mounts: &str, mnt: &str) -> Option<String> {
         let mut f = l.split_whitespace();
         let (_dev, at, ty) = (f.next()?, f.next()?, f.next()?);
         (at == mnt).then(|| ty.to_string())
-    }).last()
+    }).next_back()
 }
 
 impl Host for SystemHost {

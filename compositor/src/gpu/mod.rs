@@ -128,7 +128,11 @@ pub fn overlay(state: &CompositorState) -> Option<ShellSurfaceId> {
         .filter(|s| s.visible && s.client_drawn && s.layer >= crate::shell::ABOVE_WINDOWS)
         .filter(|s| s.client_pixels.is_some() && state.surface_in_view(s))
         .collect();
-    let top = above.iter().max_by_key(|s| s.layer)?;
+    // BL4496: select the topmost overlay by (layer, id) so the most recently mapped surface
+    // always wins when multiple surfaces share the same layer. Without the id tiebreaker,
+    // HashMap iteration order determines which surface max_by_key returns, causing flaky
+    // compositing on slow CI runners where two hostile overlays race to map.
+    let top = above.iter().max_by_key(|s| (s.layer, s.id.0))?;
     if above.iter().filter(|s| s.layer == top.layer).count() > 1 {
         return None;
     }

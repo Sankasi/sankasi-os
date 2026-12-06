@@ -1,0 +1,22 @@
+#!/bin/sh
+# BL4492: migrate existing installs from LAN repo to public apt.sankasi.com.
+# Runs on package configure (install or upgrade). Replaces any sources.list.d
+# entry pointing at 10.10.0.85 with the new public URI. Idempotent: skips
+# if the file already points at apt.sankasi.com.
+set -e
+
+SOURCES="/etc/apt/sources.list.d/sankasi.sources"
+PUBLIC_URI="https://apt.sankasi.com"
+LAN_PATTERN="192\.168\.0\.85"
+
+if [ "$1" = "configure" ]; then
+    if [ -f "$SOURCES" ] && grep -q "$LAN_PATTERN" "$SOURCES" 2>/dev/null; then
+        echo "BL4492: migrating $SOURCES from LAN to $PUBLIC_URI"
+        sed -i "s|https://apt.example.org|$PUBLIC_URI|g" "$SOURCES"
+        # Also update suite from unstable to alpha if still present
+        sed -i 's|^Suites: unstable|Suites: alpha|' "$SOURCES"
+        echo "BL4492: migration complete"
+    fi
+fi
+
+exit 0

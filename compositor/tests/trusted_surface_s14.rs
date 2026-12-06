@@ -525,10 +525,37 @@ fn hostile_clients_cannot_cover_click_or_read_the_question() {
     let (gtx, grx) = mpsc::channel();
     let (win, t1) = hostile(r.path.clone(), false, RED, win_log.clone(), gtx.clone());
     let (over, t2) = hostile(r.path.clone(), true, MAGENTA, over_log.clone(), gtx);
+    // BL4496: synchronize with both hostile clients before checking pixels. On slow CI runners
+    // (4-core GitHub Actions), the hostile threads' configure+paint roundtrips may not complete
+    // before the main test thread checks the frame. The `sync` helper sends a Say::Sync message
+    // and waits for the client's roundtrip to finish, guaranteeing both buffers are committed
+    // and the compositor has processed them. This replaces the old fixed-delay loop that raced
+    // against the client threads on slow hardware.
+    sync(&win, &mut r);
+    sync(&over, &mut r);
+    // BL4496: invalidate the frame cache and force recomposition after both syncs. The sync
+    // roundtrip guarantees the server processed the buffer commit, but compose_cached reuses
+    // cached pixels when the base signature matches and the cache is fresh (<1 s), even when
+    // mark_dirty forces a full recomposition (compose_cached line 2753: unchanged = sig == fc.sig
+    // && fresh). Layer surface buffer commits do not change the base signature, so the cache
+    // returns stale pixels. Invalidating the cache forces compose_cached through capture_screenshot
+    // which reads the actual shell surface buffers.
+    r.backend.frame_cache_mut().invalidate();
+    r.backend.mark_dirty();
+    // After both syncs and a forced recomposition, the overlay's magenta must be visible at the
+    // sample point. A 30 s timeout accommodates slow CI runners without weakening the security
+    // assertion: if the overlay does not appear after 30 s of active compositing, that is a
+    // real regression.
     let t0 = Instant::now();
     while r.backend.displayed().0.is_empty() || r.at(W / 2 + 200, H / 2 + 150) != [0xff, 0, 0xff] {
+        // BL4496: invalidate cache every iteration so compose_cached cannot return stale pixels
+        // from a previous pass. Without this, the first pass after sync recomposes correctly but
+        // subsequent passes reuse the cached frame (base signature unchanged), and the overlay's
+        // magenta never appears if it wasn't composited in that first pass.
+        r.backend.frame_cache_mut().invalidate();
+        r.backend.mark_dirty();
         r.pass();
-        if t0.elapsed() > Duration::from_secs(5) {
+        if t0.elapsed() > Duration::from_secs(30) {
             let ss: Vec<_> = r
                 .state
                 .shell_surfaces

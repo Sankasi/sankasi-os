@@ -31,7 +31,7 @@ pub fn draw(
     let secondary = secondary_tone;
     let hover = theme.hover;
     let line = theme.line;
-    let selected = theme.token("selected").unwrap_or([0x27, 0x3A, 0x56]);
+    let _selected = theme.token("selected").unwrap_or([0x27, 0x3A, 0x56]);
 
     // ── Sidebar ────────────────────────────────────────────────────────
     let sb_x = x_off;

@@ -1,21 +1,20 @@
 //! Shared privileged-setting logic, kept independently testable from the UI.
 pub mod a11y_system;
+/// BL2845: per-application energy impact for Battery > App Usage.
+pub mod app_energy;
 pub mod autologin;
 /// BL3103: Auto-login toggle model — password confirmation, GSettings keys, thumb animation.
 #[cfg(test)]
 #[path = "bl3103_autologin_toggle.rs"]
 mod bl3103_autologin_toggle;
-/// BL2733: Date & Time Format preview cards (2×2 grid) for Language & Region pane.
-pub mod format_cards;
-/// BL2797: URL scheme handler defaults for the Default Apps pane.
-pub mod scheme_handlers;
 /// BL2792: font hinting and antialiasing controls via fontconfig.
 pub mod font_rendering;
+/// BL2733: Date & Time Format preview cards (2×2 grid) for Language & Region pane.
+pub mod format_cards;
 /// BL2794: per-MIME-type default app editor for Default Apps pane.
 pub mod mime_editor;
-/// BL2845: per-application energy impact for Battery > App Usage.
-pub mod app_energy;
-
+/// BL2797: URL scheme handler defaults for the Default Apps pane.
+pub mod scheme_handlers;
 
 // ---------------------------------------------------------------------------
 // BL2926: Pseudo-locale settings layout elasticity
@@ -29,11 +28,28 @@ pub const PSEUDO_LOCALE_ID: &str = "xx-Accent";
 
 /// All 21 built-in settings sidebar panel labels.
 pub const SIDEBAR_LABELS: [&str; 22] = [
-    "Display", "Network", "Bluetooth", "Sound", "Power", "Users",
-    "Wallpaper", "Keyboard", "Appearance", "Mouse & Touchpad",
-    "Privacy & Security", "Date & Time", "Region & Language", "About",
-    "Accessibility", "Apps", "Default Apps", "Notifications", "Printers",
-    "Startup", "Updates", "Biometrics",
+    "Display",
+    "Network",
+    "Bluetooth",
+    "Sound",
+    "Power",
+    "Users",
+    "Wallpaper",
+    "Keyboard",
+    "Appearance",
+    "Mouse & Touchpad",
+    "Privacy & Security",
+    "Date & Time",
+    "Region & Language",
+    "About",
+    "Accessibility",
+    "Apps",
+    "Default Apps",
+    "Notifications",
+    "Printers",
+    "Startup",
+    "Updates",
+    "Biometrics",
 ];
 
 /// Expand a string by +40% using pseudo-locale padding.
@@ -46,7 +62,9 @@ pub fn pseudo_expand(label: &str) -> String {
     }
     let padding = target_len - label.len();
     // Use alternating brackets and tildes as visual fill markers.
-    let fill: String = (0..padding).map(|i| if i % 2 == 0 { '~' } else { ']' }).collect();
+    let fill: String = (0..padding)
+        .map(|i| if i % 2 == 0 { '~' } else { ']' })
+        .collect();
     format!("[{}{}]", label, fill)
 }
 
@@ -75,9 +93,18 @@ pub const MAX_SECTION_HEADERS_PER_PANEL: usize = 8;
 
 /// Common section headers across settings panels.
 pub const COMMON_SECTION_HEADERS: [&str; 12] = [
-    "General", "Advanced", "Behaviour", "Appearance", "Shortcuts",
-    "Input Sources", "Output Devices", "Alert Volume", "Applications",
-    "Permissions", "Storage", "Connectivity",
+    "General",
+    "Advanced",
+    "Behaviour",
+    "Appearance",
+    "Shortcuts",
+    "Input Sources",
+    "Output Devices",
+    "Alert Volume",
+    "Applications",
+    "Permissions",
+    "Storage",
+    "Connectivity",
 ];
 
 /// Estimate rendered pixel width of a label string.
@@ -163,26 +190,35 @@ mod bl2926_tests {
 
     #[test]
     fn bl2926_expansion_is_40_percent() {
-        assert!((PSEUDO_LOCALE_EXPANSION - 1.4).abs() < f64::EPSILON,
-            "BL2926: pseudo-locale expansion must be +40%");
+        assert!(
+            (PSEUDO_LOCALE_EXPANSION - 1.4).abs() < f64::EPSILON,
+            "BL2926: pseudo-locale expansion must be +40%"
+        );
     }
 
     #[test]
     fn bl2926_pseudo_locale_id() {
-        assert_eq!(PSEUDO_LOCALE_ID, "xx-Accent",
-            "BL2926: pseudo-locale identifier must be xx-Accent");
+        assert_eq!(
+            PSEUDO_LOCALE_ID, "xx-Accent",
+            "BL2926: pseudo-locale identifier must be xx-Accent"
+        );
     }
 
     #[test]
     fn bl2926_sidebar_has_21_labels() {
-        assert_eq!(SIDEBAR_LABELS.len(), 22,
-            "BL2926: must have exactly 22 sidebar panel labels (BL3526 added Biometrics)");
+        assert_eq!(
+            SIDEBAR_LABELS.len(),
+            22,
+            "BL2926: must have exactly 22 sidebar panel labels (BL3526 added Biometrics)"
+        );
     }
 
     #[test]
     fn bl2926_sidebar_width_matches_layout() {
-        assert_eq!(SIDEBAR_WIDTH_PX, 232,
-            "BL2926: sidebar width must match layout constant (232 px)");
+        assert_eq!(
+            SIDEBAR_WIDTH_PX, 232,
+            "BL2926: sidebar width must match layout constant (232 px)"
+        );
     }
 
     // -- Pseudo-expand ------------------------------------------------------
@@ -191,26 +227,36 @@ mod bl2926_tests {
     fn bl2926_pseudo_expand_short_label() {
         let expanded = pseudo_expand("Sound");
         // "Sound" is 5 chars; 5 * 1.4 = 7 → target 7 chars.
-        assert!(expanded.len() >= 7,
-            "BL2926: 'Sound' expanded must be ≥7 chars, got {}", expanded.len());
-        assert!(expanded.starts_with("[Sound"),
-            "BL2926: expanded label must start with original text in brackets");
+        assert!(
+            expanded.len() >= 7,
+            "BL2926: 'Sound' expanded must be ≥7 chars, got {}",
+            expanded.len()
+        );
+        assert!(
+            expanded.starts_with("[Sound"),
+            "BL2926: expanded label must start with original text in brackets"
+        );
     }
 
     #[test]
     fn bl2926_pseudo_expand_long_label_not_shrunk() {
         let long = "Privacy & Security";
         let expanded = pseudo_expand(long);
-        assert!(expanded.len() >= long.len(),
-            "BL2926: expansion must never shrink a label");
+        assert!(
+            expanded.len() >= long.len(),
+            "BL2926: expansion must never shrink a label"
+        );
     }
 
     #[test]
     fn bl2926_pseudo_expand_preserves_original_prefix() {
         for label in &SIDEBAR_LABELS {
             let expanded = pseudo_expand(label);
-            assert!(expanded.contains(label),
-                "BL2926: expanded '{}' must contain original label", label);
+            assert!(
+                expanded.contains(label),
+                "BL2926: expanded '{}' must contain original label",
+                label
+            );
         }
     }
 
@@ -219,9 +265,13 @@ mod bl2926_tests {
         for label in &SIDEBAR_LABELS {
             let expanded = pseudo_expand(label);
             let ratio = expanded.len() as f64 / label.len() as f64;
-            assert!(ratio >= PSEUDO_LOCALE_EXPANSION - 0.05,
+            assert!(
+                ratio >= PSEUDO_LOCALE_EXPANSION - 0.05,
                 "BL2926: '{}' expanded ratio {:.2} must be ≥{:.2}",
-                label, ratio, PSEUDO_LOCALE_EXPANSION);
+                label,
+                ratio,
+                PSEUDO_LOCALE_EXPANSION
+            );
         }
     }
 
@@ -230,16 +280,22 @@ mod bl2926_tests {
     #[test]
     fn bl2926_all_base_labels_fit_in_sidebar() {
         for label in &SIDEBAR_LABELS {
-            assert!(label_fits_in_sidebar(label),
-                "BL2926: base label '{}' must fit in sidebar", label);
+            assert!(
+                label_fits_in_sidebar(label),
+                "BL2926: base label '{}' must fit in sidebar",
+                label
+            );
         }
     }
 
     #[test]
     fn bl2926_no_truncation_at_plus_40_percent() {
         let truncated = check_sidebar_truncation();
-        assert!(truncated.is_empty(),
-            "BL2926: no sidebar labels should truncate at +40%: {:?}", truncated);
+        assert!(
+            truncated.is_empty(),
+            "BL2926: no sidebar labels should truncate at +40%: {:?}",
+            truncated
+        );
     }
 
     // -- Sidebar layout ------------------------------------------------------
@@ -255,7 +311,8 @@ mod bl2926_tests {
             .map(|(i, label)| LayoutRect {
                 x: SIDEBAR_LABEL_PADDING_LEFT as i32,
                 y: (i as u32 * row_height) as i32,
-                w: (estimate_label_width(&pseudo_expand(label)).ceil() as u32).min(SIDEBAR_LABEL_AVAILABLE_WIDTH),
+                w: (estimate_label_width(&pseudo_expand(label)).ceil() as u32)
+                    .min(SIDEBAR_LABEL_AVAILABLE_WIDTH),
                 h: row_height,
             })
             .collect();
@@ -273,15 +330,21 @@ mod bl2926_tests {
     #[test]
     fn bl2926_sidebar_zero_overlaps_at_plus_40_percent() {
         let (_rects, overlaps) = simulate_sidebar_layout();
-        assert!(overlaps.is_empty(),
-            "BL2926: zero label-label overlaps in sidebar at +40%, found: {:?}", overlaps);
+        assert!(
+            overlaps.is_empty(),
+            "BL2926: zero label-label overlaps in sidebar at +40%, found: {:?}",
+            overlaps
+        );
     }
 
     #[test]
     fn bl2926_sidebar_produces_21_rects() {
         let (rects, _) = simulate_sidebar_layout();
-        assert_eq!(rects.len(), 22,
-            "BL2926: sidebar layout must produce 22 rects (BL3526 added Biometrics)");
+        assert_eq!(
+            rects.len(),
+            22,
+            "BL2926: sidebar layout must produce 22 rects (BL3526 added Biometrics)"
+        );
     }
 
     #[test]
@@ -290,8 +353,11 @@ mod bl2926_tests {
         // Each rect should be on a distinct y row.
         for i in 0..rects.len() {
             for j in (i + 1)..rects.len() {
-                assert_ne!(rects[i].y, rects[j].y,
-                    "BL2926: sidebar rows {} and {} share the same y={}", i, j, rects[i].y);
+                assert_ne!(
+                    rects[i].y, rects[j].y,
+                    "BL2926: sidebar rows {} and {} share the same y={}",
+                    i, j, rects[i].y
+                );
             }
         }
     }
@@ -302,15 +368,21 @@ mod bl2926_tests {
     fn bl2926_section_headers_zero_collisions_at_plus_40_percent() {
         let panel_width = 760u32; // typical settings detail area width
         let (_rects, collisions) = simulate_section_headers(panel_width);
-        assert!(collisions.is_empty(),
-            "BL2926: zero section header collisions at +40%, found: {:?}", collisions);
+        assert!(
+            collisions.is_empty(),
+            "BL2926: zero section header collisions at +40%, found: {:?}",
+            collisions
+        );
     }
 
     #[test]
     fn bl2926_section_headers_produce_expected_count() {
         let (rects, _) = simulate_section_headers(760);
-        assert_eq!(rects.len(), COMMON_SECTION_HEADERS.len(),
-            "BL2926: section header layout must produce one rect per header");
+        assert_eq!(
+            rects.len(),
+            COMMON_SECTION_HEADERS.len(),
+            "BL2926: section header layout must produce one rect per header"
+        );
     }
 
     #[test]
@@ -318,9 +390,14 @@ mod bl2926_tests {
         let panel_width = 760u32;
         let (rects, _) = simulate_section_headers(panel_width);
         for (i, rect) in rects.iter().enumerate() {
-            assert!(rect.x as u32 + rect.w <= panel_width,
+            assert!(
+                rect.x as u32 + rect.w <= panel_width,
                 "BL2926: section header {} overflows panel width (x={} w={} panel={})",
-                COMMON_SECTION_HEADERS[i], rect.x, rect.w, panel_width);
+                COMMON_SECTION_HEADERS[i],
+                rect.x,
+                rect.w,
+                panel_width
+            );
         }
     }
 
@@ -328,22 +405,55 @@ mod bl2926_tests {
 
     #[test]
     fn bl2926_rect_overlap_detection() {
-        let a = LayoutRect { x: 0, y: 0, w: 100, h: 36 };
-        let b = LayoutRect { x: 50, y: 0, w: 100, h: 36 };
+        let a = LayoutRect {
+            x: 0,
+            y: 0,
+            w: 100,
+            h: 36,
+        };
+        let b = LayoutRect {
+            x: 50,
+            y: 0,
+            w: 100,
+            h: 36,
+        };
         assert!(a.overlaps(&b), "BL2926: overlapping rects must be detected");
     }
 
     #[test]
     fn bl2926_rect_non_overlap_detection() {
-        let a = LayoutRect { x: 0, y: 0, w: 100, h: 36 };
-        let b = LayoutRect { x: 0, y: 36, w: 100, h: 36 };
-        assert!(!a.overlaps(&b), "BL2926: adjacent non-overlapping rects must not collide");
+        let a = LayoutRect {
+            x: 0,
+            y: 0,
+            w: 100,
+            h: 36,
+        };
+        let b = LayoutRect {
+            x: 0,
+            y: 36,
+            w: 100,
+            h: 36,
+        };
+        assert!(
+            !a.overlaps(&b),
+            "BL2926: adjacent non-overlapping rects must not collide"
+        );
     }
 
     #[test]
     fn bl2926_rect_disjoint_no_overlap() {
-        let a = LayoutRect { x: 0, y: 0, w: 50, h: 36 };
-        let b = LayoutRect { x: 100, y: 100, w: 50, h: 36 };
+        let a = LayoutRect {
+            x: 0,
+            y: 0,
+            w: 50,
+            h: 36,
+        };
+        let b = LayoutRect {
+            x: 100,
+            y: 100,
+            w: 50,
+            h: 36,
+        };
         assert!(!a.overlaps(&b), "BL2926: disjoint rects must not overlap");
     }
 
@@ -356,22 +466,27 @@ mod bl2926_tests {
         let panel_width = 760u32;
         for (i, label) in SIDEBAR_LABELS.iter().enumerate() {
             let expanded = pseudo_expand(label);
-            assert!(expanded.len() >= label.len(),
-                "BL2926: panel {} label must expand", i);
+            assert!(
+                expanded.len() >= label.len(),
+                "BL2926: panel {} label must expand",
+                i
+            );
 
             let (_, collisions) = simulate_section_headers(panel_width);
-            assert!(collisions.is_empty(),
+            assert!(
+                collisions.is_empty(),
                 "BL2926: panel '{}' ({}) has {} section header collisions at +40%",
-                label, i, collisions.len());
+                label,
+                i,
+                collisions.len()
+            );
         }
     }
 
     #[test]
     fn bl2926_longest_sidebar_label_still_fits() {
         // Find the longest label and verify it fits even after expansion.
-        let longest = SIDEBAR_LABELS.iter()
-            .max_by_key(|l| l.len())
-            .unwrap();
+        let longest = SIDEBAR_LABELS.iter().max_by_key(|l| l.len()).unwrap();
         let expanded = pseudo_expand(longest);
         assert!(label_fits_in_sidebar(&expanded),
             "BL2926: longest label '{}' expanded to '{}' must still fit in sidebar ({}px available)",
@@ -391,3 +506,4 @@ mod bl3104_password_dialog;
 #[cfg(test)]
 #[path = "bl3108_shortcuts_editor.rs"]
 mod bl3108_shortcuts_editor;
+mod bl4584_text_scaling_reflow;

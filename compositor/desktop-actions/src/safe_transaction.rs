@@ -204,7 +204,7 @@ impl SafeTransactionStore {
         Ok(all
             .iter()
             .filter(|tx| {
-                tx.state == TxState::Applied && tx.revert_deadline.map_or(false, |d| now >= d)
+                tx.state == TxState::Applied && tx.revert_deadline.is_some_and(|d| now >= d)
             })
             .map(|tx| tx.id.clone())
             .collect())
@@ -239,7 +239,7 @@ impl SafeTransactionStore {
                 Err(_) => continue,
             }
         }
-        txs.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+        txs.sort_by_key(|tx| std::cmp::Reverse(tx.created_at));
         Ok(txs)
     }
 

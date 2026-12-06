@@ -18,6 +18,7 @@ mod ui_tests;
 mod bl3319_tests;
 #[cfg(test)]
 mod bl4092_tests;
+mod bl4581_tests;
 
 fn main() {
     env_logger::init();

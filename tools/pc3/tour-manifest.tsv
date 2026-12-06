@@ -3,7 +3,7 @@
 # and each against its own history (tools/pc3/review-history.py). Add a row to review a new screen; never drop one to hide a score.
 # The key is the capture's file name without its tour index (NN-<key>.png). Welcome's steps come from its own --tour renderer.
 sankasi-calendar	sankasi-calendar	-	
-sankasi-calendar-next	sankasi-calendar	next	Right
+sankasi-calendar-next	sankasi-calendar	next	Tab Right
 sankasi-camera	sankasi-camera	-	
 sankasi-clock	sankasi-clock	-	
 sankasi-files	sankasi-files	-	

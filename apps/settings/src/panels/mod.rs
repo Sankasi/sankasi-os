@@ -2389,6 +2389,8 @@ sankasi_toolkit::typography::with_role(sankasi_toolkit::typography::Role::Captio
         cy += looks_like::block(buf, theme, font, x, cy, card_w, &out.name, Some(&heading), (out.width, out.height),
             crate::desktop_config::output_physical_mm(&out.name), chosen) + 12;
     }
+    // BL4500: track Looks like block bottom for footer clearance.
+    note_bottom(cy);
 
     // ── BRIGHTNESS: one card, a 44 px row, label at the left, its control at the right ────────────────────────────────
     let row_h: i32 = 44;
@@ -2411,6 +2413,8 @@ sankasi_toolkit::typography::with_role(sankasi_toolkit::typography::Role::Captio
     hits::add(track_x, track_y - 9, track_w, 24, Act::Brightness { track_x, track_w: track_w as i32 });
     hits::add_value(&Act::Brightness { track_x, track_w: track_w as i32 }, brightness_pct as f64);
     cy = ry + row_h + 12;
+    // BL4500: track Brightness card bottom for footer clearance.
+    note_bottom(cy);
 
     // ── NIGHT LIGHT: switch, schedule, strength, temperature, preview (panels/night_light.rs) ──
     // The block is a1's own layout (labels at x, controls at the right edge). It sits in a card with the same 12 px padding as the
@@ -2423,11 +2427,15 @@ sankasi_toolkit::typography::with_role(sankasi_toolkit::typography::Role::Captio
     let nl_h = (probe_end + 12) as u32;
     draw_card(buf, theme, x, cy, card_w, nl_h);
     cy = night_light::draw(buf, theme, font, x + 12, cy + 12, card_w - 24).max(cy + nl_h as i32) + 12;
+    // BL4500: track Night Light block bottom for footer clearance.
+    note_bottom(cy);
 
     // ── BL2469: Show top bar on this monitor (docs/design/display-bar-toggle.md): under Night Light, only with several monitors ──
     if several {
         if let Some(name) = selected_output {
             cy = bar_toggle::draw(buf, theme, font, x, cy, card_w, name) + 12;
+            // BL4500: track Bar Toggle bottom for footer clearance.
+            note_bottom(cy);
         }
     }
 
@@ -4103,22 +4111,31 @@ fn draw_power(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y
     let cfg = crate::desktop_config::load();
     let ladder = crate::desktop_config::clamp_idle_ladder(crate::desktop_config::idle_ladder(&cfg));
     // BL4393: simplified inactivity labels per desktop-review-4dec.md row 26.
-    let rows: [(&str, String, Act); 5] = [
-        ("Dim screen", hits::rounded_idle_label(ladder[0]), Act::DimCycle),
-        ("Blank screen after", hits::rounded_idle_label(ladder[1]), Act::ScreenBlankCycle),
-        ("Lock after inactivity", hits::rounded_idle_label(ladder[2]), Act::IdleLockCycle),
-        ("Suspend when idle", hits::rounded_idle_label(ladder[3]), Act::SuspendCycle),
-        ("Power button", crate::desktop_config::power_button_label(&cfg.power_button_action).to_string(), Act::PowerButtonActionCycle),
+    // BL4515: each idle-time row now carries a one-line explanation so the
+    // pane is understandable from its labels alone without relying on the
+    // general IDLE_NOTE. The note still appears after "Lock after inactivity"
+    // for the sequencing rule it states.
+    let rows: [(&str, &str, String, Act); 5] = [
+        ("Dim screen", "Lower brightness to save power", hits::rounded_idle_label(ladder[0]), Act::DimCycle),
+        ("Blank screen after", "Turn off the display", hits::rounded_idle_label(ladder[1]), Act::ScreenBlankCycle),
+        ("Lock after inactivity", "Require password to resume", hits::rounded_idle_label(ladder[2]), Act::IdleLockCycle),
+        ("Suspend when idle", "Sleep to save battery", hits::rounded_idle_label(ladder[3]), Act::SuspendCycle),
+        ("Power button", "What the power button does", crate::desktop_config::power_button_label(&cfg.power_button_action).to_string(), Act::PowerButtonActionCycle),
     ];
-    for (i, (label, value, act)) in rows.into_iter().enumerate() {
+    let muted = theme.token("text_secondary").unwrap_or([146, 156, 168]);
+    let subtitle_lh = font.line_height().ceil() as i32;
+    for (i, (label, subtitle, value, act)) in rows.into_iter().enumerate() {
         let last = i == 4 && !has_battery;
         // BL4081: no internal dividers — rows are separated by card padding only.
         draw_card_row_chevron(buf, font, x, ry, card_w, label, &value, theme, false, ROOMY_ROW_HEIGHT, true);
+        // BL4515: explanatory subtitle below the row label in muted colour.
+        let sub_y = row_text_y(font, ry, ROOMY_ROW_HEIGHT) + subtitle_lh;
+        let sub_fitted = fit_row_text(font, subtitle, card_w.saturating_sub(sankasi_toolkit::spacing::CARD_PAD as u32 * 2));
+        draw_text(buf, font, x + sankasi_toolkit::spacing::CARD_PAD as i32, sub_y, &sub_fitted, muted);
         hits::add(x, ry, card_w, ROOMY_ROW_HEIGHT, act);
         if i == 2 {
             // BL4046 + BL4198: guidance wraps at max 60 chars per line, rendered as multiple lines.
-            let label_bottom = row_text_y(font, ry, ROOMY_ROW_HEIGHT) + font.line_height().ceil() as i32;
-            let muted = theme.token("text_secondary").unwrap_or([146, 156, 168]);
+            let label_bottom = sub_y + subtitle_lh;
             for (li, line) in wrapped_note_lines.iter().enumerate() {
                 draw_text(buf, font, x + sankasi_toolkit::spacing::CARD_PAD as i32, label_bottom + IDLE_NOTE_GAP + li as i32 * IDLE_NOTE_LINE_H as i32, line, muted);
             }
@@ -4456,7 +4473,20 @@ pub(crate) fn draw_users(buf: &mut Renderer, theme: &Theme, font: &mut FontCache
     // listing every visible user; selecting one sets greetd's initial session.
     let auto_now = crate::accounts::get_autologin_user();
     let auto_label = auto_now.as_deref().unwrap_or("Off");
+    let auto_active = auto_now.is_some();
     draw_card(buf, theme, x, y, card_w, 28);
+    // BL4515: when automatic login is active (not "Off"), draw a small
+    // accent indicator dot before the account name so the state is
+    // immediately visible without reading the value text. The dot sits
+    // inside the card padding, left of the value label.
+    if auto_active {
+        let accent = theme.token("accent").unwrap_or([53, 105, 189]);
+        let dot_r: u32 = 4;
+        let val_x = x + card_w as i32 - 12 - USERS_CHEVRON_W - 8 - font.measure(auto_label).ceil() as i32;
+        let dot_cx = val_x - dot_r as i32 - 4;
+        let dot_cy = y + CONTROL_ROW_HEIGHT as i32 / 2;
+        buf.fill_circle(dot_cx, dot_cy, dot_r, accent);
+    }
     draw_card_row_chevron(buf, font, x, y, card_w, "Automatic login", auto_label, theme, false, CONTROL_ROW_HEIGHT, true);
     // BL1625: the row is ONE control that steps through Off and every visible account (the BL1252 version stacked a control per
     // account on the same rectangle, so a click always reached the last one and Off could never be chosen)
@@ -5338,7 +5368,8 @@ fn draw_appearance(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i
     // BL4392: show only the size name ("Medium") and render a live sample beside it so the person sees the actual size.
     let font_label = font_size_name(cfg.font_size);
     draw_card(buf, theme, x, fy + section_h(), card_w, 28);
-    // BL4486: value, sample and chevron have separate non-overlapping slots.
+    // BL4392: live text sample rendered at the current font size so the person can judge it directly.
+ // BL4486: value, sample and chevron have separate non-overlapping slots.
     // The row is drawn manually instead of via draw_card_row_chevron so each
     // element gets its own reserved region regardless of font size or card width.
     {
@@ -15080,5 +15111,52 @@ mod bl4486_tests {
                 "BL4486: font_px={font_px}: sample right ({sample_right}) overlaps chevron left ({chevron_left})"
             );
         }
+    }
+}
+
+mod bl4515_tests {
+    /// BL4515: every idle-time row in the Power pane carries an explanatory
+    /// subtitle so the pane is understandable from its labels alone. The
+    /// five rows are Dim screen, Blank screen after, Lock after inactivity,
+    /// Suspend when idle, and Power button.
+    #[test]
+    fn bl4515_idle_rows_have_explanatory_subtitles() {
+        let src = include_str!("mod.rs");
+        // The rows array must contain 5 entries each with a subtitle string.
+        for (label, subtitle) in [
+            ("Dim screen", "Lower brightness to save power"),
+            ("Blank screen after", "Turn off the display"),
+            ("Lock after inactivity", "Require password to resume"),
+            ("Suspend when idle", "Sleep to save battery"),
+            ("Power button", "What the power button does"),
+        ] {
+            assert!(
+                src.contains(&format!("(\"{label}\", \"{subtitle}\"")),
+                "BL4515: idle row '{label}' must have subtitle '{subtitle}'"
+            );
+        }
+    }
+
+    /// BL4515: the automatic-login picker shows an accent indicator dot when
+    /// a specific account is selected (not "Off"), making the active state
+    /// immediately visible without reading the value text.
+    #[test]
+    fn bl4515_autologin_active_state_has_accent_indicator() {
+        let src = include_str!("mod.rs");
+        assert!(
+            src.contains("auto_active") && src.contains("fill_circle(dot_cx, dot_cy, dot_r, accent)"),
+            "BL4515: autologin picker must draw an accent indicator dot when active"
+        );
+    }
+
+    /// BL4515: the idle-time subtitle rendering code draws text below each
+    /// row label using the muted colour, verified by source inspection.
+    #[test]
+    fn bl4515_subtitles_are_drawn_in_muted_colour() {
+        let src = include_str!("mod.rs");
+        assert!(
+            src.contains("draw_text(buf, font, x + sankasi_toolkit::spacing::CARD_PAD as i32, sub_y, &sub_fitted, muted)"),
+            "BL4515: idle subtitles must be drawn in muted colour below the row label"
+        );
     }
 }

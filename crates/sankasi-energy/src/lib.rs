@@ -94,6 +94,12 @@ pub struct BatterySaver {
     pub pending_toast: Option<String>,
 }
 
+impl Default for BatterySaver {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl BatterySaver {
     /// Create a new battery saver state (inactive).
     pub fn new() -> Self {

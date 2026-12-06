@@ -77,7 +77,6 @@ fn main() {
         width: win_w,
         height: win_h,
         app_id: "sankasi-help".into(),
-        ..Default::default()
     })
     .expect("BL2696: failed to create help window");
 

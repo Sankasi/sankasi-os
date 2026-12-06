@@ -168,6 +168,58 @@ fn bl3750_check5_the_last_row_ends_at_or_above_476_at_max_scroll() {
     });
 }
 
+/// BL4500: at 1920x1080 @2x (the design review size), the last control and its help text scroll fully above the
+/// Reset to Defaults footer. The footer band is FOOTER_H (44 px) at the bottom of the viewport; content must end
+/// at or above viewport_height - FOOTER_H - 32 (the 32 px clearance). This catches the "Looks like" / arrangement
+/// card collision that dropped Settings Display from 3/5 to 2/5 in the design review.
+#[test]
+fn bl4500_last_control_scrolls_above_footer_at_1920x1080_scale_2() {
+    let positions: Vec<(String, i32, i32)> = vec![("DP-1".into(), 0, 0)];
+    let heads = vec![head("DP-1", 1920, 1080, (0, 0))];
+    crate::desktop_config::with_live_heads_for_test(heads, || {
+        crate::display_layout::install_test_positions(positions);
+        let theme = Theme::dark();
+        let mut state = SettingsState::new();
+        state.set_active_panel(crate::state::PANELS.iter().position(|p| p.label() == "Display").unwrap());
+        let mut font = FontCache::new(13.0);
+        let mut icons = IconCache::new();
+        let mut fm = FocusManager::new();
+        panels::ARRANGE.with(|a| *a.borrow_mut() = panels::ArrangeUi::default());
+        panels::hits::clear();
+        // 1920x1080 logical at scale 2 — the design review size.
+        let (lw, lh) = (1920u32, 1080u32);
+        let mut buf = Renderer::new_scaled_f(lw, lh, 2.0);
+        draw_frame(&mut buf, &theme, &mut font, &mut icons, &state, &mut fm);
+        // Scroll to end and redraw so max_scroll is computed and content_bottom is tracked.
+        state.scroll_by(1_000_000);
+        draw_frame(&mut buf, &theme, &mut font, &mut icons, &state, &mut fm);
+        let footer_h = panels::links_ui::FOOTER_H as u32;
+        let clearance = 32u32;
+        let limit = lh - footer_h - clearance;
+        // Scan for the last non-background pixel in the content area (above the footer band).
+        let side = crate::layout::sidebar_w() as usize;
+        let (pw, _) = buf.size_px();
+        let bg = sankasi_toolkit::render::rgb_to_u32(theme.panel);
+        let mut last_ink_y: u32 = 0;
+        let scan_bottom = (lh - footer_h) * 2; // physical pixels above footer band
+        for y in (0..scan_bottom).rev() {
+            for x in ((side + 32) * 2)..((side + 32 + 560) * 2) {
+                if buf.pixels()[y as usize * pw as usize + x as usize] != bg {
+                    last_ink_y = y / 2; // back to logical
+                    break;
+                }
+            }
+            if last_ink_y > 0 {
+                break;
+            }
+        }
+        assert!(
+            last_ink_y <= limit,
+            "BL4500: last content pixel at y={last_ink_y} exceeds footer clearance limit {limit} (viewport {lh}, footer {footer_h}, clearance {clearance})"
+        );
+    });
+}
+
 /// Check 6: the control rows are 28 px high with 8 px between them, and the section gap after the card is 24.
 #[test]
 fn bl3750_check6_rows_are_28_px_with_8_px_gaps_and_the_section_gap_is_24() {

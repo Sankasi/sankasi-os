@@ -25,7 +25,7 @@ pub fn render_rgba(name: &str, px: u32) -> Option<Vec<u8>> {
     let pm = render_pixmap(svg(name)?, px)?;
     // tiny-skia pixmaps are premultiplied: un-premultiply for the straight RGBA the surfaces blend
     let mut out = pm.data().to_vec();
-    for p in out.chunks_exact_mut(4) {
+    for p in out.as_chunks_mut::<4>().0 {
         let a = p[3] as u32;
         if a > 0 && a < 255 {
             for c in &mut p[..3] {

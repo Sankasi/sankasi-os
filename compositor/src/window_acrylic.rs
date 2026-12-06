@@ -67,14 +67,18 @@ pub fn tokens(dark: bool) -> Tokens {
     // docs/design/window-acrylic/spec.md): a thick, neutral frost. What lies behind is 18% of the colour, blurred wide (60 native px, made at
     // a quarter of the pixels), so it reads only as soft colour; no saturation boost, almost no clouds; a quiet rim and no light catch or
     // inner band (no gloss). The dark luminance cap .18 keeps white text at 4.5:1 over anything; the light floor .47 keeps #102C50 at 7:1.
+    // BL4477 (design review 5 Dec on the test laptop, "but where is glassy window?"; design approved, design-review/visible-glass-bl4477/): the middle ground:
+    // 38% of what is behind (62% tint) at saturation 1.15, so its shapes and colour show through as a soft 60 px blur and read as glass,
+    // while no text, icon or edge behind is legible; the cap and floor keep the text contrast.
     Tokens {
-        saturation: 1.00,
-        wallpaper: 0.18,
+        saturation: 1.15,
+        wallpaper: 0.38,
         tint: if dark { rgb(28.0, 32.0, 40.0) } else { rgb(244.0, 246.0, 250.0) },
         lift: 0.02,
         cloud_gain: 0.005,
         hue_pull: 0.0,
-        lum_cap: if dark { 0.18 } else { 0.0 },
+        // BL4477: with 38% of the backdrop the cap is .15 (white text 5.25:1 at the very brightest, so the lift, rim and grain keep 4.5:1)
+        lum_cap: if dark { 0.15 } else { 0.0 },
         lum_floor: if dark { 0.0 } else { 0.47 },
         // BL4438 (design, 5 Dec): the 20% rim is the maximum, reduced to meet BL4139's 0.010 perimeter limit: white at 4% on dark
         rim_alpha: if dark { 0.04 } else { 0.20 },
@@ -564,7 +568,7 @@ mod tests {
                 }
             }
         }
-        // BL4418: the cap .18 is 4.57:1 at the very brightest; grain may move a pixel by a level
+        // BL4418, BL4477: the cap .15 keeps 4.5:1 at the very brightest; grain may move a pixel by a level
         assert!(worst >= 4.5, "white on Azure acrylic fell to {worst:.2}:1");
     }
 
@@ -638,11 +642,11 @@ mod tests {
         // BL4418 (design approved, docs/design/window-acrylic/spec.md "Thick frost")
         let d = tokens(true);
         // BL4438: the dark rim is 4% (design 5 Dec: the 20% rim reduced to meet BL4139's limit)
-        assert_eq!((d.saturation, d.wallpaper, d.lift, d.rim_alpha, d.blur), (1.00, 0.18, 0.02, 0.04, 60));
-        assert_eq!((d.catch_alpha, d.inner_alpha, d.lum_cap, d.hue_pull, d.cloud_gain), (0.0, 0.0, 0.18, 0.0, 0.005));
+        assert_eq!((d.saturation, d.wallpaper, d.lift, d.rim_alpha, d.blur), (1.15, 0.38, 0.02, 0.04, 60));
+        assert_eq!((d.catch_alpha, d.inner_alpha, d.lum_cap, d.hue_pull, d.cloud_gain), (0.0, 0.0, 0.15, 0.0, 0.005));
         assert_eq!(d.tint, [28.0 / 255.0, 32.0 / 255.0, 40.0 / 255.0]);
         let l = tokens(false);
-        assert_eq!((l.saturation, l.wallpaper, l.lift, l.rim_alpha, l.blur, l.lum_floor, l.cloud_gain), (1.00, 0.18, 0.02, 0.20, 60, 0.47, 0.005));
+        assert_eq!((l.saturation, l.wallpaper, l.lift, l.rim_alpha, l.blur, l.lum_floor, l.cloud_gain), (1.15, 0.38, 0.02, 0.20, 60, 0.47, 0.005));
         assert_eq!((l.catch_alpha, l.inner_alpha, l.lum_cap), (0.0, 0.0, 0.0));
         assert_eq!(l.tint, [244.0 / 255.0, 246.0 / 255.0, 250.0 / 255.0]);
         assert_eq!(BLUR_DOWNSAMPLE, 4);
@@ -695,7 +699,10 @@ mod tests {
                     ratio = ratio.max((hi + 0.05) / (lo + 0.05));
                 }
             }
-            assert!(ratio < 1.02, "dark={dark}: text behind leaves a {ratio:.3}:1 local pattern in the frost");
+            // BL4477 (design review 5 Dec on the test laptop, "but where is glassy window?"; design approved visible glass, coordinator ruling): shapes and colour
+            // behind may show through as a soft blur, but TEXT behind must stay illegible: a page of text leaves under 1.05:1 of local
+            // contrast in any 16 px patch (far below anything readable; BL4418's thick frost held it under 1.02:1)
+            assert!(ratio < 1.05, "dark={dark}: text behind leaves a {ratio:.3}:1 local pattern in the frost");
         }
     }
 
@@ -712,9 +719,11 @@ mod tests {
                 let o = shade([b[i], b[i + 1], b[i + 2]], 0.0, 0.0, &t, 0.0);
                 relative_luminance([o[0] as f32 / 255.0, o[1] as f32 / 255.0, o[2] as f32 / 255.0])
             };
-            // over any 8 px (two quarter-resolution samples) the change stays under 2.5 % of luminance: no edge can be seen, a soft ramp
+            // over any 8 px (two quarter-resolution samples) the change stays under 5 % of luminance: no fine edge can be seen, a soft ramp.
+            // BL4477 (design review 5 Dec, "but where is glassy window?"; design approved, coordinator ruling): the shape behind may show as a soft
+            // blur (BL4418's thick frost held it under 2.5 %), but its edge is never a line.
             let steepest = (8..w).map(|x| (lum(x) - lum(x - 8)).abs()).fold(0f32, f32::max);
-            assert!(steepest < 0.025, "dark={dark}: the edge behind changes {steepest:.4} over 8 px");
+            assert!(steepest < 0.05, "dark={dark}: the edge behind changes {steepest:.4} over 8 px");
         }
     }
 

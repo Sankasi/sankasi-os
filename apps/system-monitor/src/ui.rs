@@ -235,15 +235,19 @@ impl MonitorUi {
         self.size.1 as i32
     }
 
-    /// The five columns of the table as (x, width).
+    /// BL4517: the five columns of the table as (x, width). Metrics are placed
+    /// nearer the process name than before: PID is narrower (48 px), CPU and
+    /// Memory are tighter (64 and 80 px), and Energy stays at 96 px. This gives
+    /// the Name column more room and reduces the visual gap between a process
+    /// name and its metrics, which the design review called out as too sparse.
     pub fn col_rect(&self, col: Col) -> (i32, i32) {
         let w = self.w();
         match col {
             Col::Energy => (w - 96, 96),
-            Col::Memory => (w - 192, 96),
-            Col::Cpu => (w - 264, 72),
-            Col::Pid => (w - 336, 72),
-            Col::Name => (0, w - 336),
+            Col::Memory => (w - 176, 80),
+            Col::Cpu => (w - 240, 64),
+            Col::Pid => (w - 288, 48),
+            Col::Name => (0, w - 288),
         }
     }
 
@@ -510,12 +514,25 @@ impl MonitorUi {
                         draw_leaf(buf, ex + 8, y + (ROW_H - 12) / 2, tok(theme, "success"));
                     }
                 }
-                None => text_right(buf, &mut fonts.body, ex + ew - 12, y, ROW_H, "\u{2014}", tok(theme, "text_muted")),
+                // BL4517: never leave the energy cell blank without explanation.
+                // "N/A" in muted colour signals that per-process energy data is
+                // unavailable on this machine (no battery sensor or sysfs entry).
+                None => text_right(buf, &mut fonts.caption, ex + ew - 12, y, ROW_H, "N/A", tok(theme, "text_muted")),
             }
             if self.kbd && self.focus == Focus::Rows && selected {
                 draw_focus_ring_themed(buf, 1.0, (y + 1) as f32, (self.w() - 2) as f32, (ROW_H - 2) as f32, 2.0, theme);
             }
             self.hits.add(r, id);
+        }
+        // BL4517: when no energy source is available, explain why the Energy
+        // column shows N/A instead of leaving the user guessing. The note
+        // sits at the bottom of the process list area in muted caption text.
+        if !self.mon.energy_known {
+            let note = "Energy data unavailable — no battery sensor detected";
+            let ny = top + (page.min(rows.len())) as i32 * ROW_H + 8;
+            if ny + 18 < self.h() {
+                text_center(buf, &mut fonts.caption, (0, ny, self.w(), 18), note, tok(theme, "text_muted"));
+            }
         }
     }
 

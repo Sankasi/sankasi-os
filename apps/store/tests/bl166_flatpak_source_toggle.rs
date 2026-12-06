@@ -11,7 +11,6 @@ use sankasi_store::store_core::catalog::{Catalog, SearchFilter};
 use sankasi_store::store_core::flatpak::{FakeFlatpak, FakeFlatpakOp, FlatpakBackend, FlatpakError};
 use sankasi_store::store_core::flathub;
 use sankasi_store::store_core::AppSource;
-use std::collections::HashSet;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 

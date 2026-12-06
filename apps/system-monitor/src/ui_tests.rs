@@ -541,7 +541,7 @@ fn the_memory_chart_stacks_used_cached_free_with_a_dashed_total_line_and_a_legen
     // 16 GB total: 8 GB free, 3 GB cached, 5 GB used -> used is 31 % of the height
     let used_top = (bottom - (c1.3 as f32 * 5.0 / 16.0).round() as i32) - 2;
     assert_ne!(pixel(&b, x, used_top), tok(&f.theme, "accent"), "Cached above it");
-    assert_eq!(count(&b, (c1.0, c1.1, c1.2, 1), tok(&f.theme, "text_muted")) > 100, true, "the dashed total line");
+    assert!(count(&b, (c1.0, c1.1, c1.2, 1), tok(&f.theme, "text_muted")) > 100, "the dashed total line");
     let legend_y = c1.1 + c1.3 + 8;
     assert_eq!(pixel(&b, c1.0 + 4, legend_y + 8), tok(&f.theme, "accent"), "legend swatch for Used");
 }
@@ -828,7 +828,7 @@ fn the_real_reader_asks_pkexec_for_other_users_processes_and_reports_a_refusal()
 }
 
 /// BL3410: the chords the .desktop entry gives the shortcut overlay, as (chord, label), and a chord as (evdev code, ctrl, shift).
-fn declared_shortcuts(desktop: &str) -> Vec<(String, String)> {
+fn declared_shortcuts(_desktop: &str) -> Vec<(String, String)> {
     let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/", "sankasi-system-monitor.desktop")).unwrap_or_else(|e| panic!("sankasi-system-monitor.desktop: {e}"));
     let line = text.lines().find_map(|l| l.strip_prefix("X-Sankasi-Shortcuts=")).expect("the entry lists its shortcuts");
     line.split(';').filter_map(|e| e.split_once('=')).map(|(c, l)| (c.to_string(), l.to_string())).collect()
@@ -875,7 +875,7 @@ fn bl4168_card_fill_is_lighter_than_adjacent_page() {
     let mut f = fix(Box::new(NoEnergy));
     // Switch to the Performance tab (tab:1) where cards are drawn.
     click(&mut f, "tab:1");
-    let mut buf = frame(&mut f);
+    let buf = frame(&mut f);
     // Cards start at y = TAB_H + 16 = 56 (perf_scroll is 0 after fresh fix).
     let card_y_start = crate::ui::TAB_H + 16;
     let card_h = crate::ui::CARD_HEIGHTS[0];
@@ -966,7 +966,7 @@ fn bl4410_every_control_shows_one_hover_with_the_pointer_over_it() {
     let (total, dead, own) = sankasi_appui::audit_hover(&controls, w, h, |at, lift| {
         sankasi_toolkit::hover::reset();
         let (x, y) = at.unwrap_or((-1000, -1000));
-        let _ = f.ui.hover_at(x, y);
+        f.ui.hover_at(x, y);
         let mut buf = Renderer::new(w, h);
         if lift {
             buf.press.event(&sankasi_toolkit::window::WindowEvent::PointerMotion { x: x as f64, y: y as f64 });
@@ -1000,4 +1000,67 @@ fn bl4445_process_names_cut_by_the_kernel_are_shown_whole() {
     std::fs::write(dir.path().join("77/cmdline"), b"/usr/bin/sankasi-notifications\0").unwrap();
     let p = crate::ProcReader::new(dir.path()).read_process(77).expect("the process");
     assert_eq!(p.name, "sankasi-notifications");
+}
+
+#[cfg(test)]
+mod bl4517_tests {
+    use super::*;
+
+    /// BL4517: metrics columns are narrower than before so they sit closer to
+    /// the process name. PID ≤ 48, CPU ≤ 64, Memory ≤ 80 (was 72, 72, 96).
+    #[test]
+    fn bl4517_metric_columns_are_tighter_than_before() {
+        let f = fix(Box::new(NoEnergy));
+        let pid_w = f.ui.col_rect(Col::Pid).1;
+        let cpu_w = f.ui.col_rect(Col::Cpu).1;
+        let mem_w = f.ui.col_rect(Col::Memory).1;
+        assert!(pid_w <= 48, "BL4517: PID column width {pid_w} must be ≤ 48 (was 72)");
+        assert!(cpu_w <= 64, "BL4517: CPU column width {cpu_w} must be ≤ 64 (was 72)");
+        assert!(mem_w <= 80, "BL4517: Memory column width {mem_w} must be ≤ 80 (was 96)");
+    }
+
+    /// BL4517: the energy column shows "N/A" (not a bare em dash) when per-
+    /// process energy data is unavailable, so the cell is never blank without
+    /// explanation. Source assertion on the shipped draw_processes code.
+    #[test]
+    fn bl4517_energy_column_shows_na_not_bare_em_dash() {
+        let src = include_str!("ui.rs");
+        let draw_procs = src.find("fn draw_processes").expect("draw_processes exists");
+        let block = &src[draw_procs..draw_procs + 5000];
+        assert!(
+            block.contains("\"N/A\""),
+            "BL4517: energy None arm must render \"N/A\", not a bare em dash"
+        );
+        assert!(
+            !block.contains("\"\\u{2014}\"") || block.find("\"N/A\"").unwrap() < block.find("\"\\u{2014}\"").unwrap_or(usize::MAX),
+            "BL4517: energy None arm must not use bare em dash for missing data"
+        );
+    }
+
+    /// BL4517: when no energy source is available, draw_processes renders an
+    /// explanatory footer note so the user understands why every row says N/A.
+    #[test]
+    fn bl4517_footer_explains_missing_energy_source() {
+        let src = include_str!("ui.rs");
+        let draw_procs = src.find("fn draw_processes").expect("draw_processes exists");
+        let block = &src[draw_procs..draw_procs + 5000];
+        assert!(
+            block.contains("energy_known") && block.contains("Energy data unavailable"),
+            "BL4517: draw_processes must show an explanatory footer when !energy_known"
+        );
+    }
+
+    /// BL4517: the Name column gets more room because metric columns are
+    /// tighter. At 800 px width the Name column must be wider than before (was
+    /// w - 336 = 464; now w - 288 = 512).
+    #[test]
+    fn bl4517_name_column_is_wider_than_before() {
+        let f = fix(Box::new(NoEnergy));
+        let name_w = f.ui.col_rect(Col::Name).1;
+        let old_name_w = SIZE.0 as i32 - 336;
+        assert!(
+            name_w > old_name_w,
+            "BL4517: Name column width {name_w} must exceed old width {old_name_w}"
+        );
+    }
 }

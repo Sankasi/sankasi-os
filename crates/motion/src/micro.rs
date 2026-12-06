@@ -95,7 +95,7 @@ impl AnimatedText {
 
     /// A transition is still running at `now_ms` (the surface keeps redrawing).
     pub fn animating(&self, now_ms: f64, reduce_motion: bool) -> bool {
-        self.changed_ms.map_or(false, |at| !text_transition(now_ms - at, reduce_motion).done)
+        self.changed_ms.is_some_and(|at| !text_transition(now_ms - at, reduce_motion).done)
     }
 }
 
@@ -247,7 +247,7 @@ impl SelectionMotion {
 
     /// Something is still moving or fading.
     pub fn animating(&self) -> bool {
-        self.bar.as_ref().map_or(false, |b| !b.is_at_rest()) || self.tints.iter().any(|t| t.1 != t.2)
+        self.bar.as_ref().is_some_and(|b| !b.is_at_rest()) || self.tints.iter().any(|t| t.1 != t.2)
     }
 }
 

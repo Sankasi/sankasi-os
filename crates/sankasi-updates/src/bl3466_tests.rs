@@ -17,7 +17,7 @@ fn the_default_is_6_hours_for_a_missing_or_unknown_setting() {
     assert_eq!(Schedule::default(), Schedule::Hours6);
     assert_eq!(Schedule::from_config(""), Schedule::Hours6);
     assert_eq!(Schedule::from_config(r#"{"schedule":"bogus"}"#), Schedule::Hours6);
-    assert_eq!(Schedule::from_str(""), Schedule::Hours6);
+    assert_eq!(Schedule::parse_schedule(""), Schedule::Hours6);
 }
 
 #[test]
@@ -25,10 +25,10 @@ fn the_five_choices_round_trip_and_have_their_words() {
     let words: Vec<&str> = Schedule::OFFERED.iter().map(|s| s.label()).collect();
     assert_eq!(words, ["Every 4 hours", "Every 6 hours", "Every 12 hours", "Daily", "Manual"]);
     for s in Schedule::OFFERED {
-        assert_eq!(Schedule::from_str(s.as_str()), s);
+        assert_eq!(Schedule::parse_schedule(s.as_str()), s);
         assert_eq!(Schedule::from_config(&format!("{{\"schedule\":\"{}\"}}", s.as_str())), s);
     }
-    assert_eq!(Schedule::from_str("weekly"), Schedule::Weekly, "an old setting still reads");
+    assert_eq!(Schedule::parse_schedule("weekly"), Schedule::Weekly, "an old setting still reads");
 }
 
 #[test]

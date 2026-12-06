@@ -50,10 +50,10 @@ pub fn resample(dst: u32) -> Option<Vec<u8>> {
             }
             let o = ((y * dst + x) * 4) as usize;
             if a > 0 {
-                out[o] = (r / a) as u8;
-                out[o + 1] = (g / a) as u8;
-                out[o + 2] = (b / a) as u8;
-                out[o + 3] = (a / n.max(1)) as u8;
+                out[o] = r.checked_div(a).unwrap_or(0) as u8;
+                out[o + 1] = g.checked_div(a).unwrap_or(0) as u8;
+                out[o + 2] = b.checked_div(a).unwrap_or(0) as u8;
+                out[o + 3] = a.checked_div(n.max(1)).unwrap_or(0) as u8;
             }
         }
     }

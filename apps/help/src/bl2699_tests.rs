@@ -175,11 +175,11 @@ fn bl2699_five_categories_exist() {
 /// the constraint is enforceable when images are added later.
 #[test]
 fn bl2699_no_oversized_embedded_assets() {
- // Current bundle has no binary assets; verify the constant is set correctly
- // so future image additions will be caught by CI.
- assert!(HELP_IMAGE_MAX_SIZE > 0, "BL2699: image max size must be positive");
- assert!(HELP_IMAGE_MAX_SIZE <= HELP_BUNDLE_MAX_SIZE,
- "BL2699: image max size must not exceed bundle max size");
+    // Current bundle has no binary assets; verify the constant is set correctly
+    // so future image additions will be caught by CI.
+    const _: () = assert!(HELP_IMAGE_MAX_SIZE > 0, "BL2699: image max size must be positive");
+    const _: () = assert!(HELP_IMAGE_MAX_SIZE <= HELP_BUNDLE_MAX_SIZE,
+        "BL2699: image max size must not exceed bundle max size");
 }
 
 /// BL2699: HTML escaping prevents XSS in user-visible content.

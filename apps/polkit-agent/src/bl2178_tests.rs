@@ -4,7 +4,6 @@
 
 use crate::dialog::{Dialog, FocusTarget, AuthRequest, Identity, Outcome};
 use crate::helper::AttemptResult;
-use sankasi_toolkit::focus::Role;
 
 fn request() -> AuthRequest {
     AuthRequest {

@@ -70,7 +70,6 @@ fn cfg(dir: &Path) -> Config {
 
 
 use sankasi_portal::grant::{access_mode, open_granted_uri};
-use std::io::Write as _;
 
 type Results = HashMap<String, OwnedValue>;
 

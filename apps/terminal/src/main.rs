@@ -14,6 +14,8 @@ mod bl1150_tests;
 mod bl627_tests;
 #[cfg(test)]
 mod bl582_tests;
+#[cfg(test)]
+mod bl4581_tests;
 
 mod a11y;
 mod blocks;
@@ -1483,7 +1485,7 @@ const SPLIT_HORIZONTAL_SVG: &str = include_str!("../../../design/icons/shell/spl
 const SPLIT_VERTICAL_SVG: &str = include_str!("../../../design/icons/shell/split-vertical.svg");
 // BL4406: split-pane glyphs drawn flat at 20 logical px on the 32 × 32 targets (desktop-review-4dec 11-terminal);
 // was BL4220's 18 px on 22 × 22 targets.
-const STRIP_GLYPH: u32 = 20;
+const STRIP_GLYPH: u32 = 14; // BL4511: reduced from 20 px so split icons do not dominate the minimal chrome
 
 /// BL4406: the strip buttons' tooltip appears after the same 400 ms rest the tab tooltip uses.
 const STRIP_TOOLTIP_DELAY: std::time::Duration = std::time::Duration::from_millis(400);
@@ -1526,8 +1528,12 @@ fn draw_strip_buttons_in(buf: &mut Renderer, theme: &Theme, font: &mut FontCache
             tabs::StripButton::NewTab => tabs.hover_new,
             _ => tabs.hover_strip == Some(button),
         };
-        // BL4406: the 32 px target answers hover with the shared hover fill
+        // BL4511: focus ring on strip buttons (keyboard-navigable split controls).
+        // Drawn as a 2 px accent-coloured border behind the hover fill so the
+        // split icons stay small but gain a visible keyboard-focus indicator.
         if is_hovered {
+            let focus_ring = theme.token("accent").unwrap_or([53, 105, 189]);
+            sankasi_toolkit::controls::aa_round_rect(buf, x as f32 - 2.0, y as f32 - 2.0, bw as f32 + 4.0, bh as f32 + 4.0, 8.0, focus_ring);
             sankasi_toolkit::controls::aa_round_rect(buf, x as f32, y as f32, bw as f32, bh as f32, 6.0, hover_fill);
         }
         // BL4406: NewTab's + glyph is drawn in titlerow::draw_bar; only split buttons get their SVG icons here
@@ -4504,8 +4510,8 @@ mod bl4220_tests {
  fn bl4220_strip_glyph_size_is_18() {
  // BL4406: the flat glyphs are 20 px on the 32 × 32 targets (desktop-review-4dec 11-terminal).
  assert_eq!(
- STRIP_GLYPH, 20,
- "BL4406: split-pane glyphs must be 20 logical px on the 32 × 32 targets"
+ STRIP_GLYPH, 14,
+ "BL4511: split-pane glyphs reduced to 14 logical px so icons do not dominate the minimal chrome"
  );
  }
 

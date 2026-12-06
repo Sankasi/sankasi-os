@@ -3,7 +3,7 @@
 //! choice is remembered per user. Extends BL1193 (session chooser UI) with
 //! the greetd StartSession path and per-user persistence.
 
-use crate::login::{discover_sessions, GreeterUser, LoginState, Remembered, SessionChoice};
+use crate::login::{discover_sessions, GreeterUser, LoginState, SessionChoice};
 use sankasi_greetd_ipc::codec::SyncCodec;
 use sankasi_greetd_ipc::{Request, Response};
 use std::os::unix::net::UnixListener;

@@ -7,7 +7,8 @@ use sankasi_toolkit::text::FontCache;
 use sankasi_ui::theme::Theme;
 
 // BL4400: the restoration offer is a dismissible 48 px banner (desktop-review-4dec.md).
-pub const HEIGHT: i32 = 48;
+// BL4513: compact banner height (was 48 px).
+pub const HEIGHT: i32 = 36;
 const BTN_W: u32 = 112;
 const BTN_H: u32 = 26;
 /// FX8 danger (#D76E7B).

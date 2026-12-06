@@ -354,6 +354,14 @@ impl Theme {
             let selected = mix(theme.accent, theme.panel, wash.clamp(0.0, 1.0));
             theme.x.insert("surface_active".into(), selected);
         }
+        // BL4583: high-contrast themes are fully opaque — no glass blur, tint or saturation boost.
+        // Glass over a wallpaper can lower the effective contrast below 7:1 even when the token
+        // pair alone meets it, so hc themes disable the material entirely.
+        if theme.hc {
+            theme.glass_blur = 0.0;
+            theme.glass_tint_alpha = 0.0;
+            theme.glass_saturate = 1.0;
+        }
         theme
     }
     /// BL2237: the colour of link text on a surface of this material depth (depth-text-glass.md section 2): the opaque-pane token on
@@ -520,7 +528,7 @@ impl Theme {
         // a selected theme of the other mode than the window's (the atlas default is black even in light mode, design review 14 Nov) leaves the
         // window on its mode's own palette, so light and dark stay two looks
         let default_name = selected
-            .filter(|n| atlas_dark(n).map_or(true, |d| d == dark))
+            .filter(|n| atlas_dark(n).is_none_or(|d| d == dark))
             .or_else(|| Some(platform_default_theme(dark)))
             .filter(|n| !hc && tokens()["theme"][n.as_str()].is_object());
         let mut t = if let Some(name) = default_name {
@@ -1381,6 +1389,97 @@ mod bl2012_link_contrast_tests {
             "BL2348: light text_action_hover contrast {:.2} < {:.1} against surface",
             light_hover_ratio, MIN_ACTION_CONTRAST
         );
+    }
+}
+
+#[cfg(test)]
+mod bl4583_tests {
+    use super::*;
+
+    /// BL4583: high-contrast themes must have text tokens at ≥7:1 and UI-part tokens at ≥3:1 against
+    /// their backgrounds, with no glass (opaque). The test covers every named foreground token paired
+    /// against every background surface in both hc_dark and hc_light.
+    #[test]
+    fn high_contrast_text_meets_7_to_1_and_ui_parts_meet_3_to_1() {
+        // Text tokens: rendered as readable text, must meet WCAG AAA 7:1.
+        const TEXT_TOKENS: &[&str] = &[
+            "fg", "mut_", "line", "accent_fg", "link", "text_action", "text_action_hover",
+        ];
+        // UI-part tokens: non-text interactive or structural elements, must meet WCAG AA 3:1.
+        // `side` is excluded because it is a background surface, not a foreground element.
+        const UI_PART_TOKENS: &[&str] = &[
+            "accent", "danger", "ok", "warn", "hover",
+        ];
+        for theme_name in &["hc_dark", "hc_light"] {
+            let theme = Theme::named(theme_name);
+            assert!(theme.hc, "BL4583: {} must be a high-contrast theme", theme_name);
+            // BL4583: high-contrast themes are opaque — no glass blur or tint.
+            assert_eq!(
+                theme.glass_blur, 0.0,
+                "BL4583: {} must have zero glass blur (opaque)", theme_name
+            );
+
+            // Background colours from the struct fields (the canonical hc surfaces).
+            let bgs: Vec<(&str, Rgb)> = vec![
+                ("bg", theme.bg),
+                ("panel", theme.panel),
+                ("side", theme.side),
+            ];
+
+            // Check text tokens ≥ 7:1 against every background.
+            for fg_name in TEXT_TOKENS {
+                let fg = match theme.token(fg_name) {
+                    Some(c) => c,
+                    None => continue, // token may not exist in this theme direction
+                };
+                for &(bg_name, bg) in &bgs {
+                    let ratio = contrast(fg, bg);
+                    assert!(
+                        ratio >= 7.0,
+                        "BL4583: {} text token '{}' {:?} vs '{}' {:?} contrast {:.2} < 7.0",
+                        theme_name, fg_name, fg, bg_name, bg, ratio
+                    );
+                }
+            }
+
+            // Check UI-part tokens ≥ 3:1 against every background.
+            for ui_name in UI_PART_TOKENS {
+                let ui = match theme.token(ui_name) {
+                    Some(c) => c,
+                    None => continue,
+                };
+                for &(bg_name, bg) in &bgs {
+                    let ratio = contrast(ui, bg);
+                    assert!(
+                        ratio >= 3.0,
+                        "BL4583: {} UI token '{}' {:?} vs '{}' {:?} contrast {:.2} < 3.0",
+                        theme_name, ui_name, ui, bg_name, bg, ratio
+                    );
+                }
+            }
+
+            // Also check the struct-level colour fields directly (they may differ from token() lookups).
+            for &(fg_name, fg) in &[("fg", theme.fg), ("accent_fg", theme.accent_fg)] {
+                for &(bg_name, bg) in &[("bg", theme.bg), ("panel", theme.panel)] {
+                    let ratio = contrast(fg, bg);
+                    assert!(
+                        ratio >= 7.0,
+                        "BL4583: {} struct field '{}' {:?} vs '{}' {:?} contrast {:.2} < 7.0",
+                        theme_name, fg_name, fg, bg_name, bg, ratio
+                    );
+                }
+            }
+            for &(ui_name, ui) in &[("accent", theme.accent), ("danger", theme.danger), ("ok", theme.ok), ("warn", theme.warn)] {
+                for &(bg_name, bg) in &[("bg", theme.bg), ("panel", theme.panel)] {
+                    let ratio = contrast(ui, bg);
+                    assert!(
+                        ratio >= 3.0,
+                        "BL4583: {} struct field '{}' {:?} vs '{}' {:?} contrast {:.2} < 3.0",
+                        theme_name, ui_name, ui, bg_name, bg, ratio
+                    );
+                }
+            }
+        }
     }
 }
 

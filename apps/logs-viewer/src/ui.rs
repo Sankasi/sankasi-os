@@ -13,7 +13,7 @@ use sankasi_toolkit::icon_tile::{IconTile, TileState, icon_tile};
 use sankasi_toolkit::render::Renderer;
 
 /// BL4410: the hit ids whose painters draw a hover fill of their own (the toolkit's lift leaves them alone).
-pub(crate) const HOVER_OWN: &[&str] = &["lvl:", "follow", "export", "hdr:", "row:", "copy"];
+pub(crate) const HOVER_OWN: &[&str] = &["lvl:", "follow", "export", "hdr:", "row:", "copy", "resize:"];
 use sankasi_ui::theme::Theme;
 
 /// Spec section 1: 960 x 640, minimum 720 x 480.
@@ -786,18 +786,28 @@ impl LogsUi {
             }
             y += 4;
         }
+        let mx = x + 240 + 16;
+        // BL4505: show the full source/unit without truncation so the complete
+        // identifier is reachable in the detail pane (acceptance: "full source/message
+        // is reachable"). Wrap within the left column width (mx - x - 16) instead of
+        // fitting to a fixed 224 px.
         let unit = if e.unit.is_empty() { e.source.as_str() } else { e.unit.as_str() };
-        let unit_shown = fit(&fonts.body, unit, 224);
-        text_row(buf, &mut fonts.body, x, y, 18, &unit_shown, primary);
+        let unit_wrap_w = (mx - x - 16).max(80);
+        let unit_lines = wrap(&fonts.body, unit, unit_wrap_w);
+        for (li, ul) in unit_lines.iter().enumerate() {
+            text_row(buf, &mut fonts.body, x, y + li as i32 * 18, 18, ul, primary);
+        }
+        // BL4505: pid and transport sit below the (possibly multi-line) source,
+        // not at fixed offsets that assumed a single line.
+        let after_unit = y + unit_lines.len() as i32 * 18 + 4;
         let pid = match (e.pid.is_empty(), e.comm.is_empty()) {
             (true, true) => String::new(),
             (false, true) => format!("PID {}", e.pid),
             (true, false) => e.comm.clone(),
             (false, false) => format!("PID {} \u{b7} {}", e.pid, e.comm),
         };
-        text_row(buf, &mut fonts.mono, x, y + 22, 18, &pid, muted);
-        text_row(buf, &mut fonts.caption, x, y + 44, 16, &e.transport, muted);
-        let mx = x + 240 + 16;
+        text_row(buf, &mut fonts.mono, x, after_unit, 18, &pid, muted);
+        text_row(buf, &mut fonts.caption, x, after_unit + 22, 16, &e.transport, muted);
         fill(buf, (mx - 8, dy + 12, 1, DETAIL_H - 24), fade(tok(theme, "border")));
         // BL4448 (design): "Copy message", a copy icon and its words, at the pane's top right; it copies the complete message
         let cw_label = text_w(&fonts.body, COPY_MESSAGE_LABEL);

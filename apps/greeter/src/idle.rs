@@ -27,6 +27,7 @@ impl IdleBlank {
         Self { last_input: now, blanked: false }
     }
 
+    #[cfg(test)]
     pub fn is_blanked(&self) -> bool {
         self.blanked
     }

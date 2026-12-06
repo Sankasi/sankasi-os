@@ -104,7 +104,7 @@ impl AuditLog {
         let reader = BufReader::new(file);
         let mut entries: Vec<AuditEntry> = reader
             .lines()
-            .filter_map(|line| line.ok())
+            .map_while(|line| line.ok())
             .filter(|line| !line.is_empty())
             .filter_map(|line| serde_json::from_str(&line).ok())
             .collect();

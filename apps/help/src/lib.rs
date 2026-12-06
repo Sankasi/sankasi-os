@@ -484,21 +484,7 @@ pub fn filter_editor_shortcuts(query: &str) -> Vec<usize> {
 /// BL3490: Instant filter duration in milliseconds per look-and-feel.md §9.
 pub const EDITOR_FILTER_MS: u64 = 80;
 
-/// BL3360: Draw a kbd element with surface.inset background and radius sm per
-/// look-and-feel.md §7. Used for rendering key combinations in the shortcuts table.
-fn draw_kbd(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y: i32, text: &str) -> i32 {
-    let inset = theme.token("surface.inset").unwrap_or([50, 50, 55]);
-    let fg = theme.fg;
-    let text_w = font.measure(text);
-    let pad_h: i32 = 6;
-    let pad_v: i32 = 3;
-    let w = text_w.ceil() as i32 + pad_h * 2;
-    let h = 18 + pad_v * 2;
-    // radius sm = 4 px per look-and-feel.md §7
-    buf.fill_rounded_rect(x, y, w as u32, h as u32, 4, inset);
-    draw_text_baseline(buf, font, x + pad_h, y + pad_v + 13, text, fg);
-    w
-}
+// BL3360: draw_kbd removed — was never called from any shipped path.
 
 /// BL3358: Breadcrumb path format: "Category > Subtopic".
 pub const BREADCRUMB_SEP: &str = " > ";
@@ -522,7 +508,7 @@ pub struct SearchResult {
 
 /// BL2697: Indexed document entry for search.
 #[derive(Clone, Debug)]
-struct IndexEntry {
+pub struct IndexEntry {
     cat_index: usize,
     sub_index: usize,
     title: String,
@@ -608,7 +594,7 @@ fn extract_snippet(text: &str, query: &str, max_len: usize) -> String {
         text[..end].rfind(char::is_whitespace).unwrap_or(end)
     } else { text.len() };
     let mut snippet = text[start..end].trim().to_string();
-    if start > 0 { snippet.insert_str(0, "…"); }
+    if start > 0 { snippet.insert(0, '…'); }
     if end < text.len() { snippet.push('…'); }
     snippet
 }
@@ -1162,7 +1148,7 @@ impl HelpState {
             if let Some(cat) = CATEGORIES.get(ci) {
                 if let Some(sub) = cat.subtopics.get(si) {
                     let cx = SIDEBAR_W + CONTENT_PAD;
-                    let cw = w as i32 - cx - CONTENT_PAD;
+                    let _cw = w as i32 - cx - CONTENT_PAD;
                     let mut content_y = CONTENT_PAD;
 
                     // BL3358: Apply crossfade opacity to content.
@@ -1544,13 +1530,13 @@ mod bl2700_tests {
         state.draw(&mut buf, &theme, &mut font);
 
         // Click at top-left corner, far from footer.
-        let result = state.click(10, 10);
+        let _result = state.click(10, 10);
         // This click is in the sidebar area but not on a category header,
         // so it should not be consumed (no category at y=10 if CONTENT_PAD > 10).
         // If CONTENT_PAD <= 10, it would toggle category 0 which is fine —
         // the key assertion is that the feedback link was NOT triggered.
         // We verify by checking that feedback_link_rect click specifically returns false.
-        if let Some((rx, ry, rw, rh)) = state.feedback_link_rect {
+        if let Some((rx, ry, rw, _rh)) = state.feedback_link_rect {
             let outside_x = rx + rw as i32 + 100;
             let outside_y = ry + 2;
             // Reset state to test pure link click.

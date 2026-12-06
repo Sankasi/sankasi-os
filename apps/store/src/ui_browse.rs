@@ -9,7 +9,6 @@ use sankasi_toolkit::render::Renderer;
 use sankasi_toolkit::text::FontCache;
 use sankasi_ui::theme::Theme;
 
-use crate::store_core::catalog::SearchFilter;
 use crate::state::{StoreState, Tab};
 
 /// Sidebar width in pixels (matches mockup: x=40..240 = 200px).
@@ -33,15 +32,15 @@ pub fn draw(
     let secondary = secondary_tone;
     let accent = theme.accent;
     let accent_fg = theme.accent_fg;
-    let raised = sankasi_toolkit::controls::raised(theme);
+    let _raised = sankasi_toolkit::controls::raised(theme);
     let hover = theme.hover;
     let line = theme.line;
-    let selected = theme.token("selected").unwrap_or([0x27, 0x3A, 0x56]);
+    let _selected = theme.token("selected").unwrap_or([0x27, 0x3A, 0x56]);
 
     // ── Sidebar ────────────────────────────────────────────────────────────
     let sb_x = x_off;
     let sb_y = y_off;
-    let sb_h = height as i32;
+    let _sb_h = height as i32;
 
     // Sidebar background
     // design pass: the glass sidebar (soft tint, hairline edge), as Settings and Files
@@ -595,13 +594,26 @@ fn draw_home(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, state: &St
         if ri == 0 {
             // BL1714: metapackages and system components are not in this row unless Advanced is on (BL4402: the
             // explanatory line beside the toggle is gone; the toggle is the one control of the system view)
+            // BL4514: clarify "Advanced" as a toggle control with a visible pill background,
+            // check icon when active, and distinct active/inactive colours so it reads as interactive.
             let (ax, ay, aw, ah) = crate::browse_model::advanced_rect_w(win_w);
-            let label = if state.show_advanced { "Advanced \u{2713}" } else { "Advanced" };
+            let label = "Advanced";
             let lw = font.measure(label).ceil() as i32;
-            dt(buf, font, ax + aw - lw - 4, ay + (ah - 16) / 2, label, if state.show_advanced { theme.fg } else { muted });
-// BL4402: the "N metapackages and system components are hidden here." line is gone — discovery features
-            // user applications and carries no implementation-oriented explanatory copy. The Advanced toggle remains
-            // as the explicit way into the system view.
+            let pill_w = lw + 28; // text + icon space + padding
+            let pill_x = ax + aw - pill_w;
+            let pill_bg = if state.show_advanced {
+                theme.token("selected").unwrap_or([0x27, 0x3A, 0x56])
+            } else {
+                theme.token("input").unwrap_or(theme.hover)
+            };
+            crate::design::blend_rounded(buf, pill_x, ay, pill_w, ah, ah as f32 / 2.0, pill_bg, 1.0);
+            if state.show_advanced {
+                // check icon (✓) left of text when active
+                dt(buf, font, pill_x + 6, ay + (ah - 16) / 2, "\u{2713}", theme.accent_fg);
+                dt(buf, font, pill_x + 20, ay + (ah - 16) / 2, label, theme.fg);
+            } else {
+                dt(buf, font, pill_x + (pill_w - lw) / 2, ay + (ah - 16) / 2, label, muted);
+            }
         }
         for (slot, app) in apps.iter().enumerate() {
             draw_card_at(buf, theme, font, state, app, slot, top, win_w, 0.0, now);
@@ -613,7 +625,7 @@ fn draw_home(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, state: &St
 
 /// One app card in grid slot `slot` of the grid starting at `top` (the Discover grid, and the rows of the home view): the icon or its
 /// identity tile, name, source, summary, category and the Install / Open button or the install's progress bar.
-fn draw_card_at(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, state: &StoreState, app: &crate::store_core::AppInfo, slot: usize, top: i32, win_w: u32, level: f32, now: std::time::Instant) {
+fn draw_card_at(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, state: &StoreState, app: &crate::store_core::AppInfo, slot: usize, top: i32, win_w: u32, _level: f32, now: std::time::Instant) {
     let (muted, secondary) = crate::design::tones(theme);
     let pad = sankasi_toolkit::spacing::CARD_PAD as i32;
     let fg = theme.fg;
@@ -639,17 +651,18 @@ fn draw_card_at(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, state: 
         } else {
             crate::design::identity_tile_for(buf, theme, cx + pad, cy + pad, 48, &app.id, &app.name);
         }
-        // name and source beside the icon, the summary under both across the full width, two lines
+        // BL4514: compacted card content for 128 px height — name/source beside icon on one line each,
+        // summary below in up to 2 lines, all fitting above the button row with clearance.
         // BL1787: a long title wraps to two lines before it is cut; the full title is the tooltip while the card is hovered
         let name_lines = crate::design::wrap_lines(font, &app.name, cw - 76 - pad, 2);
         let two = name_lines.len() > 1;
         for (i, line) in name_lines.iter().enumerate() {
-            dt(buf, font, cx + 76, cy + if two { 10 } else { 18 } + i as i32 * 17, line, fg);
+            dt(buf, font, cx + 76, cy + if two { 6 } else { 12 } + i as i32 * 16, line, fg);
         }
         let origin_t = ellipsize_to_width(font, &crate::state::StoreState::origin_display_name(&app.origin), cw - 76 - pad);
-        dt(buf, font, cx + 76, cy + if two { 46 } else { 38 }, &origin_t, muted);
+        dt(buf, font, cx + 76, cy + if two { 38 } else { 30 }, &origin_t, muted);
         for (i, line) in crate::design::wrap_lines(font, &app.summary, cw - 2 * pad, 2).iter().enumerate() {
-            dt(buf, font, cx + pad, cy + 72 + i as i32 * 17, line, secondary);
+            dt(buf, font, cx + pad, cy + 56 + i as i32 * 16, line, secondary);
         }
         let (bx, by0, bw, bh) = crate::browse_model::button_rect_t(slot, win_w, top);
         let by = by0 + dy;
@@ -1804,6 +1817,9 @@ mod bl4122_tests;
 #[cfg(test)]
 #[path = "bl3978_tests.rs"]
 mod bl3978_tests;
+#[cfg(test)]
+#[path = "bl4514_tests.rs"]
+mod bl4514_tests;
 
 /// BL4061 (design, batch 43): the Store browse screen renders its category navigation as text labels with the accent (All apps) and tinted hue tiles — and no diagonal marks beside the state indicators (BL4101 removed the diagonals for text labels). Measured on the shipped draw path at 1200 x 772.
 #[test]

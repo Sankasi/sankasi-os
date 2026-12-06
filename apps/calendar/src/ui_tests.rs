@@ -637,3 +637,60 @@ fn bl4445_a_six_week_month_fits_the_window_and_a_busy_day_says_how_many_more() {
     assert!(more_y + 14 <= day.1 + day.3, "the more line fits the cell");
     assert!((more_y..more_y + 14).any(|y| (day.0 + 8..day.0 + 60).any(|x| pixel(&b, x, y) == muted)), "+N more is drawn");
 }
+
+// BL4503: mini-calendar sidebar has its own week number gutter, adjacent-month dates are muted,
+// and today / selection / adjacent-month are three visually distinct states.
+#[test]
+fn bl4503_mini_calendar_week_gutter_and_date_hierarchy() {
+    // March 2026 starts on Sunday, so the first row contains Feb 23-28 (adjacent month).
+    let mut u = CalendarUi::new(
+        Store::new(),
+        NaiveDate::from_ymd_opt(2026, 3, 14).unwrap(),
+        chrono::NaiveTime::from_hms_opt(10, 30, 0).unwrap(),
+    );
+    let (b, t) = frame(&mut u, (W, H));
+    let muted = tok(&t, "text_muted");
+    let primary = tok(&t, "text_primary");
+    let accent_fg = tok(&t, "accent_fg");
+    // The mini calendar's week gutter occupies x=16..36 (20 px); day cells start at x=36.
+    // Week 9 of 2026 (the first full week of March) should appear in the gutter.
+    // Check that the gutter column has text ink (week number labels) while the area left of it does not.
+    let gutter_has_ink = (66..234).any(|y| {
+        (16..36).any(|x| {
+            let p = pixel(&b, x, y);
+            p != tok(&t, "surface") && p != tok(&t, "bg")
+        })
+    });
+    assert!(gutter_has_ink, "BL4503: mini-calendar week number gutter must contain week labels");
+    // Adjacent-month date (Feb 28, row 0 col 5 = x=36+5*29=181, y=66): must be muted.
+    let adj_cell_x = 36 + 5 * 29;
+    let adj_cell_y = 66;
+    // Scan the full 28px cell (with 2px margin) for each colour assertion.
+    let adj_is_muted = (adj_cell_y + 2..adj_cell_y + 26).any(|y| {
+        (adj_cell_x + 2..adj_cell_x + 26).any(|x| pixel(&b, x, y) == muted)
+    });
+    assert!(adj_is_muted, "BL4503: adjacent-month dates in mini-calendar must use text_muted");
+    // Today (March 14) uses accent_fg inside an accent circle — distinct from both muted and primary.
+    // Selection also differs: it gets a filled rounded rect background.
+    // Verify that today's cell has accent_fg pixels (not just primary or muted).
+    // March 14 is Saturday (col 5), row 2 in a Mon-start grid where March 1 is Sunday (col 6).
+    let today_cell_x = 36 + 5 * 29;
+    let today_cell_y = 66 + 2 * 28;
+    let today_has_accent = (today_cell_y + 2..today_cell_y + 26).any(|y| {
+        (today_cell_x + 2..today_cell_x + 26).any(|x| pixel(&b, x, y) == accent_fg)
+    });
+    assert!(today_has_accent, "BL4503: today in mini-calendar must use accent_fg (distinct from muted and primary)");
+    // A current-month non-today date (March 10, col 1 row 2) uses text_primary — distinct from muted.
+    // Anti-aliased glyphs may not hit the exact token colour, so verify the cell has content pixels
+    // that are neither background nor muted (proving it renders in a brighter, distinct colour).
+    let cur_cell_x = 36 + 1 * 29;
+    let cur_cell_y = 66 + 2 * 28;
+    let bg = tok(&t, "surface");
+    let cur_has_content = (cur_cell_y + 2..cur_cell_y + 26).any(|y| {
+        (cur_cell_x + 2..cur_cell_x + 26).any(|x| {
+            let p = pixel(&b, x, y);
+            p != bg && p != muted
+        })
+    });
+    assert!(cur_has_content, "BL4503: current-month non-today dates must render in a colour distinct from muted and background");
+}

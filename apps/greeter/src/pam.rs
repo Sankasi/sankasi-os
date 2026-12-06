@@ -6,6 +6,7 @@
 //! entirely — the override is compiled out, not merely unchecked at runtime.
 
 /// The default PAM service name used in production.
+#[cfg(test)]
 pub const DEFAULT_SERVICE: &str = "sankasi-greeter";
 
 /// Resolve the PAM service name from the environment (test builds only).
@@ -27,6 +28,7 @@ fn resolve_override() -> Option<String> {
 /// - **Test builds** (`cfg(test)`): reads `SANKASI_PAM_SERVICE` from the
 ///   environment on first call. If set and non-empty, returns its value;
 ///   otherwise falls back to [`DEFAULT_SERVICE`].
+#[cfg(test)]
 pub fn service_name() -> &'static str {
     #[cfg(test)]
     {

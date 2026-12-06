@@ -248,7 +248,9 @@ pub(crate) fn compare_band(
 }
 
 pub(crate) fn check_detail(s: &CompositorState, detail: &[u8], uniform: &[u8], label: &str) {
-    compare_band(s, detail, uniform, 3, label);
+    // BL4477 (design review 5 Dec, "but where is glassy window?"; design approved visible glass, coordinator ruling): shapes and colour show
+    // through, fine detail must stay illegible: within 5 levels of a uniform backdrop of the same mean (BL4418's thick frost held 3)
+    compare_band(s, detail, uniform, 5, label);
 }
 
 /// BL4415 rollback (SANKASI_WINDOW_ACRYLIC=0): the earlier chrome's frosted title bar.

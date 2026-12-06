@@ -29,37 +29,6 @@ pub fn should_show_welcome(flag_value: bool) -> bool {
     !flag_value
 }
 
-/// Mark the welcome tour as shown by executing gsettings set.
-/// Returns Ok(()) on success, Err with the error message on failure.
-pub fn mark_welcome_shown() -> Result<(), String> {
-    let (cmd, args) = mark_shown_command();
-    let status = std::process::Command::new(cmd)
-        .args(&args)
-        .status()
-        .map_err(|e| format!("failed to execute {}: {}", cmd, e))?;
-    if status.success() {
-        Ok(())
-    } else {
-        Err(format!("{} exited with status {}", cmd, status))
-    }
-}
-
-/// Check whether the welcome tour has already been shown.
-/// Returns true if shown (welcome should NOT appear), false if not yet shown.
-pub fn is_welcome_shown() -> Result<bool, String> {
-    let (cmd, args) = check_shown_command();
-    let output = std::process::Command::new(cmd)
-        .args(&args)
-        .output()
-        .map_err(|e| format!("failed to execute {}: {}", cmd, e))?;
-    if !output.status.success() {
-        // Schema not installed or gsettings unavailable — assume not shown
-        return Ok(false);
-    }
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    Ok(stdout.trim() == "true")
-}
-
 // ---------------------------------------------------------------------------
 // BL2948 Tests
 // ---------------------------------------------------------------------------

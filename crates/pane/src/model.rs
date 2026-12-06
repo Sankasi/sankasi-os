@@ -633,11 +633,11 @@ impl PaneModel {
             return vec![usable];
         }
         let mut rects = Vec::with_capacity(n);
-        Self::binary_split_recurse(&mut rects, 0, n, usable, gap, true);
+        Self::binary_split_recurse(&mut rects, n, usable, gap, true);
         rects
     }
 
-    fn binary_split_recurse(out: &mut Vec<Rect>, start: usize, count: usize, area: Rect, gap: u32, vertical: bool) {
+    fn binary_split_recurse(out: &mut Vec<Rect>, count: usize, area: Rect, gap: u32, vertical: bool) {
         if count == 1 {
             out.push(area);
             return;
@@ -649,14 +649,14 @@ impl PaneModel {
             let half_w = (area.width as i32 - g) / 2;
             let left = Rect { x: area.x, y: area.y, width: half_w.max(1) as u32, height: area.height };
             let right = Rect { x: area.x + half_w + g, y: area.y, width: (area.width as i32 - half_w - g).max(1) as u32, height: area.height };
-            Self::binary_split_recurse(out, start, left_count, left, gap, !vertical);
-            Self::binary_split_recurse(out, start + left_count, right_count, right, gap, !vertical);
+            Self::binary_split_recurse(out, left_count, left, gap, !vertical);
+            Self::binary_split_recurse(out, right_count, right, gap, !vertical);
         } else {
             let half_h = (area.height as i32 - g) / 2;
             let top = Rect { x: area.x, y: area.y, width: area.width, height: half_h.max(1) as u32 };
             let bottom = Rect { x: area.x, y: area.y + half_h + g, width: area.width, height: (area.height as i32 - half_h - g).max(1) as u32 };
-            Self::binary_split_recurse(out, start, left_count, top, gap, !vertical);
-            Self::binary_split_recurse(out, start + left_count, right_count, bottom, gap, !vertical);
+            Self::binary_split_recurse(out, left_count, top, gap, !vertical);
+            Self::binary_split_recurse(out, right_count, bottom, gap, !vertical);
         }
     }
 

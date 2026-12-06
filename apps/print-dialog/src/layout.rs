@@ -105,7 +105,7 @@ pub fn layout(v: &DialogView) -> Frame {
     match screen {
         Screen::Normal => {
             // printer list
-            let mut y = HEADER_H;
+            let y = HEADER_H;
             for (i, p) in v.model.printers.iter().enumerate() {
                 let row_y = y + i as i32 * ROW_H;
                 if row_y + ROW_H > HEADER_H + list_h {

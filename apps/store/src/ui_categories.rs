@@ -187,7 +187,7 @@ pub fn draw(
     let secondary = secondary_tone;
     let hover = theme.hover;
     let line = theme.line;
-    let selected = theme.token("selected").unwrap_or([0x27, 0x3A, 0x56]);
+    let _selected = theme.token("selected").unwrap_or([0x27, 0x3A, 0x56]);
 
     // ── Sidebar ────────────────────────────────────────────────────────
     let sb_x = x_off;
@@ -249,7 +249,7 @@ pub fn draw(
     // ── Main content ───────────────────────────────────────────────────
     // the content column every Store page shares (browse_model::content_x: the sidebar plus the S8 gap), the right margin as before
     let mx = x_off + crate::browse_model::content_x();
-    let mw = width as i32 - crate::browse_model::content_x() - 30;
+    let _mw = width as i32 - crate::browse_model::content_x() - 30;
 
     // Title
     dt(buf, font, mx, y_off + 36, "Categories", fg);

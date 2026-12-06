@@ -164,7 +164,7 @@ impl RulePlanner {
     fn folder_after<'a>(&self, original: &'a str, low: &str) -> Option<&'a str> {
         for sep in [" into ", " to ", " in "] {
             if let Some(i) = low.rfind(sep) {
-                let rest = original[i + sep.len()..].trim().trim_end_matches(|c| c == '.' || c == '!' || c == '?');
+                let rest = original[i + sep.len()..].trim().trim_end_matches(['.', '!', '?']);
                 // a trailing policy phrase is not part of the folder name
                 let cut = ["replace existing", "keep both", "overwrite"].iter().filter_map(|p| rest.to_lowercase().find(p)).min().unwrap_or(rest.len());
                 let r = rest[..cut].trim().trim_end_matches(',').trim();

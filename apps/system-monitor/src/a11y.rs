@@ -77,7 +77,7 @@ impl MonitorUi {
                     _ if k.starts_with("tab:") => self.focus = Focus::Tabs,
                     _ if k.starts_with("row:") => {
                         self.focus = Focus::Rows;
-                        if let Some(pid) = k[4..].parse().ok() {
+                        if let Ok(pid) = k[4..].parse() {
                             self.mon.select(Some(pid));
                         }
                     }

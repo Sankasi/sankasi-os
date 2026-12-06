@@ -9,7 +9,7 @@
 //! - The error classifier correctly categorises pkcon output strings
 
 use sankasi_store::store_core::packagekit::{
- FakePackageKit, InstallProgress, PackageKitBackend, PkError,
+ FakePackageKit, PackageKitBackend, PkError,
 };
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;

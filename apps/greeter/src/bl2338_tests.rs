@@ -4,7 +4,7 @@
 /// Test: a session test with three fixture session files (one with a missing Exec) asserts the
 /// list excludes the broken one, selecting each starts the right command, and an empty directory
 /// shows a named error.
-use super::{discover_sessions, LoginState, SessionChoice};
+use super::{discover_sessions, LoginState};
 use std::path::Path;
 use tempfile::TempDir;
 

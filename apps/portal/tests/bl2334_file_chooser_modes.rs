@@ -1,7 +1,6 @@
 //! BL2334: real file chooser portal behaviours. Open, save and folder dialogs from a portal client honour filters, current folder and
 //! multiple selection, return URIs, and a cancelled dialog returns the cancel response. A session test with a fake client drives each mode
 //! with filters and a preset folder, asserts the returned URIs, and cancellation response codes.
-use futures_util::StreamExt;
 use sankasi_portal::{serve, Config, BACKEND_NAME, OBJECT_PATH};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};

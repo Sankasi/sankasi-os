@@ -54,7 +54,7 @@ impl Backend for SchemaConstrainedBackend {
         self.call_count.fetch_add(1, Ordering::SeqCst);
         let raw = self.inner.propose(input)?;
         match Self::validate(&raw) {
-            Ok(_) => return Ok(raw),
+            Ok(_) => Ok(raw),
             Err(validation_error) => {
                 // Retry once with the validation error appended to the request.
                 let retry_input = BackendInput {

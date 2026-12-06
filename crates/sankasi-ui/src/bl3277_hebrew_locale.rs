@@ -96,7 +96,7 @@ impl HebrewLocaleConfig {
 
     /// Get the month name for a month index (1-based).
     pub fn month_name(&self, month: usize) -> &'static str {
-        if month >= 1 && month <= 12 {
+        if (1..=12).contains(&month) {
             HEBREW_MONTHS[month - 1]
         } else {
             HEBREW_MONTHS[0]

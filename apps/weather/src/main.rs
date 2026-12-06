@@ -12,7 +12,6 @@ mod glyphs;
 mod locations;
 mod model;
 mod ui;
-mod offline_cache;
 #[cfg(test)]
 mod ui_tests;
 #[cfg(test)]
@@ -24,7 +23,10 @@ mod bl3158_tests;
 mod bl3157_tests;
 #[cfg(test)]
 mod bl4174_tests;
+#[cfg(test)]
+mod bl4519_tests;
 mod bl3503_provider_validate;
+mod bl4581_tests;
 
 fn main() {
     env_logger::init();

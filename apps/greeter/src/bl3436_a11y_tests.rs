@@ -1,6 +1,5 @@
 //! BL3436: the login screen's tree for AT-SPI: every control named and placed where it is drawn, the password never exposed, and a press
 //! on a control replayed at its middle.
-use super::*;
 use sankasi_toolkit::focus::Role;
 
 fn ui_and_login() -> (crate::ui::GreeterUi, crate::login::LoginState) {

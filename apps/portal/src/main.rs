@@ -14,7 +14,7 @@ async fn main() -> Result<()> {
         b.init();
     }
     let conn = zbus::connection::Connection::session().await?;
-    let _server = serve(&conn, Config::from_env()).await?;
+    serve(&conn, Config::from_env()).await?;
     log::info!("xdg-desktop-portal-sankasi running on the session bus");
     tokio::signal::ctrl_c().await?;
     Ok(())

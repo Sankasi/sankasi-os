@@ -214,10 +214,10 @@ pub struct CacheThumbnailer {
 }
 
 impl Thumbnailer for CacheThumbnailer {
-    fn request(&mut self, path: &PathBuf, priority: Priority) -> RequestId {
+    fn request(&mut self, path: &Path, priority: Priority) -> RequestId {
         self.next += 1;
-        self.queue.push((self.next, path.clone(), priority));
-        self.log.push((path.clone(), priority));
+        self.queue.push((self.next, path.to_path_buf(), priority));
+        self.log.push((path.to_path_buf(), priority));
         self.next
     }
     fn cancel(&mut self, id: RequestId) {

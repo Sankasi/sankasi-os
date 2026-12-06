@@ -111,11 +111,9 @@ fn bl1174_no_error_state_has_no_danger_pixels() {
 fn bl1174_password_not_cleared_on_error() {
     // Simulate the login state: password is entered, then error is set.
     // The greeter's handle_key/login paths set error WITHOUT clearing password.
-    let mut password = String::from("my_secret_pw");
-    let mut error: Option<String> = None;
-
+    let password = String::from("my_secret_pw");
     // Simulate wrong password response from greetd.
-    error = Some("Wrong password".into());
+    let error: Option<String> = Some("Wrong password".into());
 
     assert!(
         error.is_some(),

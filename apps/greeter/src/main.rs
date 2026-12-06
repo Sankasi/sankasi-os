@@ -19,11 +19,14 @@ mod pam;
 mod login;
 mod power;
 mod render_budget;
+#[cfg(test)]
 mod session_timing;
+#[cfg(test)]
 mod bl2937_login_budget;
 mod status;
 mod ui;
 mod software;
+#[cfg(test)]
 mod wallpaper;
 // BL4408: the Wi-Fi menu of the top-right status
 mod wifi_menu;
@@ -169,7 +172,7 @@ fn main() {
 
     // Obsidian Black is factory default; BL1974: Reduce motion and Reduce transparency come from the system configuration
     let config_path = system_config::path();
-    let mut theme = system_config::theme(&config_path);
+    let mut theme;
     let watcher = system_config::Watcher::new(&config_path);
 
     // Fullscreen at 4K; compositor will configure actual output size.
@@ -1011,6 +1014,7 @@ mod bl3332_tests;
 
 #[cfg(test)]
 mod bl1117_tests;
+#[cfg(test)]
 mod bl3401_tests {
     use super::*;
 

@@ -1,7 +1,6 @@
 //! BL3415: Photos multi-image print dialog — grid layout, paper size selector,
 //! one-per-page toggle, 220 ms base-token re-render gate.
 
-use crate::model::*;
 use crate::ui::*;
 
 /// Helper: create a minimal PhotosUi with no photos for testing defaults and controls.

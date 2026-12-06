@@ -5,11 +5,10 @@
 //! 0.95, tint α 0.68 dark / 0.74 light, noise α 0.014 dark / 0.012 light;
 //! radius xl (20 px); elevation e4.
 
-use crate::render::{rgb_to_u32, u32_to_rgb, Renderer};
+use crate::render::Renderer;
 use crate::text::{draw_text_baseline, FontCache};
 use sankasi_blur_behind::{
-    BlurBehindRequest, BlurMaterial, BlurRegion, BLUR_RADIUS_PX, NOISE_ALPHA_DARK,
-    NOISE_ALPHA_LIGHT, SATURATION, TINT_ALPHA_DARK, TINT_ALPHA_LIGHT,
+    BlurBehindRequest, BlurMaterial, BlurRegion, TINT_ALPHA_DARK, TINT_ALPHA_LIGHT,
 };
 use sankasi_ui::theme::Theme;
 

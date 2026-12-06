@@ -81,12 +81,13 @@ pub fn all_apps_in(dirs: &[PathBuf], desktops: &[String]) -> Vec<DiscoveredApp> 
         }
     }
     let mut apps: Vec<DiscoveredApp> = seen.into_values().collect();
-    apps.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    apps.sort_by_key(|a| a.name.to_lowercase());
     apps
 }
 
 /// Parse a single `.desktop` file into a `DiscoveredApp`.
 /// Returns `None` if the file is not a valid Application entry or has `NoDisplay=true`.
+#[cfg(test)]
 fn parse_desktop(path: &Path, stem: &str) -> Option<DiscoveredApp> {
     parse_desktop_for(path, stem, &current_desktops())
 }

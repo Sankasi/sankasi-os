@@ -1,3 +1,4 @@
+#![allow(clippy::too_many_arguments)]
 //! Sankasi Toolkit — shared lightweight Wayland UI toolkit for native Sankasi OS apps.
 //!
 //! Provides: xdg-shell window management, software-buffer rendering via softbuffer,
@@ -53,6 +54,8 @@ pub mod interaction;
 pub mod hover;
 #[cfg(test)]
 mod bl4410_widget_tests;
+#[cfg(test)]
+mod bl4520_tests;
 /// Immediate per-renderer pressed-state capture shared by native applications.
 pub mod press;
 /// Shared desktop pointer-target sizing and overlap resolution (§6).

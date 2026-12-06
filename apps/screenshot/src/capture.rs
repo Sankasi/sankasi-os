@@ -12,7 +12,7 @@ use std::io::{self, Write};
 use std::os::fd::AsFd;
 use std::os::unix::net::UnixStream;
 use wayland_client::protocol::{wl_buffer, wl_output, wl_registry, wl_shm, wl_shm_pool};
-use wayland_client::{delegate_noop, Connection, Dispatch, EventQueue, Proxy, QueueHandle};
+use wayland_client::{delegate_noop, Connection, Dispatch, EventQueue, QueueHandle};
 use wayland_protocols_wlr::screencopy::v1::client::{
     zwlr_screencopy_frame_v1 as frame, zwlr_screencopy_manager_v1 as manager,
 };
@@ -30,6 +30,7 @@ pub struct CapturedFrame {
     pub stride: u32,
 }
 
+#[derive(Default)]
 struct CaptureClient {
     shm: Option<wl_shm::WlShm>,
     output: Option<wl_output::WlOutput>,
@@ -40,22 +41,6 @@ struct CaptureClient {
     width: u32,
     height: u32,
     stride: u32,
-}
-
-impl Default for CaptureClient {
-    fn default() -> Self {
-        Self {
-            shm: None,
-            output: None,
-            manager: None,
-            buffer_file: None,
-            ready: false,
-            failed: false,
-            width: 0,
-            height: 0,
-            stride: 0,
-        }
-    }
 }
 
 impl Dispatch<wl_registry::WlRegistry, ()> for CaptureClient {
@@ -173,7 +158,7 @@ pub fn capture_fullscreen() -> Result<Option<CapturedFrame>, io::Error> {
     };
 
     let connection = Connection::from_socket(socket)
-        .map_err(|e| io::Error::new(io::ErrorKind::Other, e))?;
+        .map_err(io::Error::other)?;
     let mut queue: EventQueue<CaptureClient> = connection.new_event_queue();
     let qh = queue.handle();
     connection.display().get_registry(&qh, ());
@@ -181,7 +166,7 @@ pub fn capture_fullscreen() -> Result<Option<CapturedFrame>, io::Error> {
     let mut client = CaptureClient::default();
     queue
         .roundtrip(&mut client)
-        .map_err(|e| io::Error::new(io::ErrorKind::Other, e))?;
+        .map_err(io::Error::other)?;
 
     let manager = match client.manager.take() {
         Some(m) => m,
@@ -205,7 +190,7 @@ pub fn capture_fullscreen() -> Result<Option<CapturedFrame>, io::Error> {
     while !client.ready && !client.failed && std::time::Instant::now() < deadline {
         queue
             .roundtrip(&mut client)
-            .map_err(|e| io::Error::new(io::ErrorKind::Other, e))?;
+            .map_err(io::Error::other)?;
     }
 
     if client.failed {
@@ -223,13 +208,13 @@ pub fn capture_fullscreen() -> Result<Option<CapturedFrame>, io::Error> {
 
     // Read the captured pixels from the SHM buffer.
     let file = client.buffer_file.ok_or_else(|| {
-        io::Error::new(io::ErrorKind::Other, "no buffer file after ready")
+        io::Error::other("no buffer file after ready")
     })?;
     let size = client.stride as usize * client.height as usize;
     let mut pixels = vec![0u8; size];
     use std::os::unix::fs::FileExt;
     file.read_exact_at(&mut pixels, 0)
-        .map_err(|e| io::Error::new(io::ErrorKind::Other, e))?;
+        .map_err(io::Error::other)?;
 
     Ok(Some(CapturedFrame {
         pixels,

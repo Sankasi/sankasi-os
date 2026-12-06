@@ -6,9 +6,10 @@
 //! tells the client when it must commit a new picture ([`Frame::client_commit`]): only at the start and the end of a
 //! transition, because in between the compositor interpolates the cards it was given.
 
-use super::arc::Rect;
 use super::hit::{CardFrame, SheafHit};
 use super::state::Intent;
+#[cfg(test)]
+use super::arc::Rect;
 
 /// Section 11: the main-thread budget for one unfurl after layout, nanoseconds.
 pub const UNFURL_BUDGET_NS: u64 = 3_000_000;

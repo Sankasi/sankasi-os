@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: sankasi-terminal\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-05T15:06:39Z\n"
+"POT-Creation-Date: 2026-12-05T23:31:56Z\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -1517,10 +1517,6 @@ msgid "BL4220: 18px glyph must produce visible pixels at 900x508@2x, got {}"
 msgstr ""
 
 #: terminal
-msgid "BL4406: split-pane glyphs must be 20 logical px on the 32 × 32 targets"
-msgstr ""
-
-#: terminal
 msgid "BL4455: em-dash shell titles still extract cwd basename"
 msgstr ""
 
@@ -1542,6 +1538,10 @@ msgstr ""
 
 #: terminal
 msgid "BL4455: user rename always wins"
+msgstr ""
+
+#: terminal
+msgid "BL4511: split-pane glyphs reduced to 14 logical px so icons do not dominate the minimal chrome"
 msgstr ""
 
 #: terminal

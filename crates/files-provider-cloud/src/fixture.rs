@@ -71,7 +71,7 @@ impl Fixture {
         let etag = format!("e{}", s.counter);
         let rel = Self::norm(rel);
         let mut dir = String::new();
-        for seg in rel.rsplitn(2, '/').nth(1).unwrap_or("").split('/').filter(|x| !x.is_empty()) {
+        for seg in rel.rsplit_once('/').map(|x| x.0).unwrap_or("").split('/').filter(|x| !x.is_empty()) {
             dir = if dir.is_empty() { seg.to_string() } else { format!("{dir}/{seg}") };
             if !s.dirs.contains(&dir) { s.dirs.push(dir.clone()); }
         }
@@ -96,7 +96,7 @@ impl Fixture {
     pub fn drop_next_get_after(&self, bytes: u64) { self.state.lock().unwrap().drop_after = Some(bytes); }
 }
 
-fn parent_of(k: &str) -> String { k.rsplitn(2, '/').nth(1).unwrap_or("").to_string() }
+fn parent_of(k: &str) -> String { k.rsplit_once('/').map(|x| x.0).unwrap_or("").to_string() }
 
 fn xml_escape(s: &str) -> String { s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;") }
 
@@ -246,7 +246,7 @@ fn handle(mut conn: TcpStream, st: Arc<Mutex<State>>, user: &str, password: &str
         }
         "MOVE" => {
             let dest = headers.get("destination").map(|d| pct_decode(d)).unwrap_or_default();
-            let dest = dest.split_once("://").map(|(_, r)| r.splitn(2, '/').nth(1).map(|p| format!("/{p}")).unwrap_or_default()).unwrap_or(dest);
+            let dest = dest.split_once("://").map(|(_, r)| r.split_once('/').map(|x| x.1).map(|p| format!("/{p}")).unwrap_or_default()).unwrap_or(dest);
             let to = dest.strip_prefix(&base).unwrap_or(&dest).trim_matches('/').to_string();
             let mut s = st.lock().unwrap();
             match s.files.remove(&rel) {

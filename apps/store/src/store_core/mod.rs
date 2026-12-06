@@ -16,8 +16,8 @@ pub mod rating;
 
 pub use appstream::AppInfo;
 pub use catalog::{Catalog, SearchFilter};
-pub use flatpak::{FlatpakBackend, FlatpakError, FlatpakProgress, FlatpakResult};
-pub use packagekit::{InstallProgress, PackageKitBackend, PkError, PkResult};
+pub use flatpak::FlatpakError;
+pub use packagekit::{InstallProgress, PackageKitBackend};
 
 /// Source of an application entry in the unified catalog.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

@@ -61,7 +61,7 @@ fn count_non_black(buf: &Renderer, x: u32, y: u32, w: u32, h: u32) -> u32 {
 fn bl2179_dialog_stays_centred_at_all_scales() {
     for &scale in &[1.0f64, 1.5, 2.0] {
         let (_, l, phys_w, phys_h) = render_at_scale(scale);
-        let (px, py, pw, ph) = l.panel;
+        let (px, py, _pw, ph) = l.panel;
         // Logical centring: panel should be centred in logical space.
         let expected_px = (LOGICAL_W as i32 - PANEL_W_LOGICAL) / 2;
         assert_eq!(
@@ -152,7 +152,7 @@ fn bl2179_password_dots_render_at_physical_resolution() {
 fn bl2179_no_text_clipped_at_any_scale() {
     for &scale in &[1.0f64, 1.5, 2.0] {
         let (buf, l, _, _) = render_at_scale(scale);
-        let (px, py, pw, _ph) = l.panel;
+        let (px, _py, pw, _ph) = l.panel;
 
         // Title region: right of icon, top of card.
         let title_content = count_non_black(

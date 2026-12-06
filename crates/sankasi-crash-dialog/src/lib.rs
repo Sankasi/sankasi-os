@@ -258,7 +258,7 @@ pub fn mask_sensitive_paths(line: &str) -> String {
             continue;
         }
         if &bytes[i..] == b"/root" {
-            result.push_str("~");
+            result.push('~');
             break;
         }
         // Check for /Users/<username>/ pattern (macOS-style, unlikely but safe)

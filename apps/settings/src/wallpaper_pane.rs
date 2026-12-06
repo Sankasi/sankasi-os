@@ -186,7 +186,7 @@ pub fn applied_id(cfg: &dc::DesktopConfig, target: &Target) -> Option<String> {
             // BL4461: for dynamic wallpapers, return the stored family id so the gallery's
             // group-key comparison matches (wallpaper_group_key("dynamic-X") == "dynamic-X").
             // preview_file must agree by returning the same family id, not the resolved variant.
-            if picked.as_deref().is_some_and(|p| p.starts_with("dynamic-")) && stem == shown {
+            if picked.as_deref().is_some_and(|p| p.starts_with("dynamic-")) && stem.as_deref() == shown.as_deref() {
                 return picked;
             }
             path
@@ -914,7 +914,26 @@ mod tests {
         assert_eq!(e[2].id, "obsidian-dark-04-3840");
     }
 
+    /// BL4501: applied_id returns the stored dynamic family id (not the resolved variant)
+    /// so the collection tab, thumbnail selection, preview and "In use" badge all agree.
     #[test]
+    fn bl4501_applied_id_returns_dynamic_family_not_resolved_variant() {
+        let dir = tmpdir("bl4501");
+        // Create both variants of a dynamic wallpaper family
+        png(&dir.join("sk-dusk-light.png"));
+        png(&dir.join("sk-dusk-dark.png"));
+        // Config stores the dynamic family id
+        let mut cfg = dc::DesktopConfig::default();
+        cfg.wallpaper = Some("dynamic-dusk".into());
+        // applied_dirs must find our test directory
+        std::env::set_var("SANKASI_WALLPAPER_DIR", &dir);
+        let id = applied_id(&cfg, &None);
+        std::env::remove_var("SANKASI_WALLPAPER_DIR");
+        assert_eq!(id.as_deref(), Some("dynamic-dusk"),
+            "BL4501: applied_id must return the stored family id for dynamic wallpapers, \
+             not the resolved variant, so tab/list/preview/badge agree");
+    }
+
     fn a_pick_for_all_displays_clears_the_others_and_one_display_keeps_its_own() {
         let mut c = dc::DesktopConfig::default();
         pick_in(&mut c, &Some("DP-1".into()), "sk-dusk-dark.png");

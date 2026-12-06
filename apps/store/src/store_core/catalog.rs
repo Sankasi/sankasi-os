@@ -220,9 +220,16 @@ impl Catalog {
             let lp = app.package_name.to_lowercase();
             let text = format!("{} {} {}", ln, ls, lp);
             let bytes = text.as_bytes();
+            // BL4493: track which trigrams we've already recorded for this app to avoid
+            // duplicate entries. Without deduplication, a trigram appearing N times in the
+            // text produces N copies of the same app index, inflating the hit count during
+            // query beyond n_trigrams and causing all candidates to be rejected.
+            let mut seen: std::collections::HashSet<[u8; 3]> = std::collections::HashSet::new();
             for w in bytes.windows(3) {
                 let tri = [w[0], w[1], w[2]];
-                trigram_index.entry(tri).or_default().push(i);
+                if seen.insert(tri) {
+                    trigram_index.entry(tri).or_default().push(i);
+                }
             }
             searchable_text.push(text);
             lower_names.push(ln);
@@ -390,8 +397,13 @@ impl Catalog {
 
         match candidate_counts {
             Some(ref counts) => {
+                // BL4493: three-pass search — strict trigram, relaxed trigram (typo tolerance),
+                // then linear substring fallback. Each pass uses the same filter/score logic
+                // inlined to avoid borrow-checker conflicts with the counts reference.
+                // Pass 1: strict — require all N trigrams to match.
                 for (i, &hit_count) in counts.iter().enumerate() {
                     if hit_count as usize != n_trigrams { continue; }
+                    if total >= limit { break; }
                     let app = &self.apps[i];
                     if let Some(ref cat) = filter.category {
                         if !app.categories.iter().any(|c| c == cat) { continue; }
@@ -412,7 +424,80 @@ impl Catalog {
                         else { 5 };
                     buckets[score].push(app);
                     total += 1;
-                    if total >= limit { break; }
+                }
+                // Pass 2: BL4493 typo tolerance — if strict pass found nothing and query has
+                // >= 4 chars (so N-1 >= 3 trigrams remain meaningful), relax to N-1 trigram
+                // matches. This tolerates one missing or swapped letter. No substring check
+                // here: a typo means the query won't appear verbatim in searchable_text.
+                if total == 0 && n_trigrams >= 3 {
+                    let relaxed = n_trigrams - 1;
+                    for (i, &hit_count) in counts.iter().enumerate() {
+                        if (hit_count as usize) < relaxed { continue; }
+                        if total >= limit { break; }
+                        let app = &self.apps[i];
+                        if let Some(ref cat) = filter.category {
+                            if !app.categories.iter().any(|c| c == cat) { continue; }
+                        }
+                        if filter.installed_only && !filter.installed_set.contains(&app.package_name) { continue; }
+                        if let Some(ref src) = filter.source {
+                            if app.source != *src { continue; }
+                        }
+                        // Score by trigram hit ratio: more hits = closer match. Apps with all
+                        // N-1 trigrams matching rank above those with fewer.
+                        let score: usize = if hit_count as usize == n_trigrams { 2 }
+                            else { 5 };
+                        buckets[score].push(app);
+                        total += 1;
+                    }
+                }
+                // Pass 3: final fallback — linear scan using pre-lowercased fields when
+                // trigram matching found nothing (typo broke multiple trigrams). Checks
+                // individual fields rather than the combined searchable_text to catch
+                // partial matches that span field boundaries differently.
+                if total == 0 {
+                    for i in 0..self.apps.len() {
+                        if total >= limit { break; }
+                        let app = &self.apps[i];
+                        if let Some(ref cat) = filter.category {
+                            if !app.categories.iter().any(|c| c == cat) { continue; }
+                        }
+                        if filter.installed_only && !filter.installed_set.contains(&app.package_name) { continue; }
+                        if let Some(ref src) = filter.source {
+                            if app.source != *src { continue; }
+                        }
+                        let name_lower = &self.lower_names[i];
+                        let pkg_lower = &self.lower_pkgnames[i];
+                        let summary_lower = &self.lower_summaries[i];
+                        // BL4493: match if any field contains the query, OR if the query shares
+                        // enough characters with a field to be a plausible typo variant. Character
+                        // overlap catches transpositions ("gmip" vs "gimp") that break all trigrams.
+                        let text_match = self.searchable_text[i].contains(&q);
+                        if !text_match {
+                            // Count how many query chars appear in the combined fields.
+                            let mut char_hits = 0u32;
+                            for &b in q.as_bytes() {
+                                if name_lower.as_bytes().contains(&b)
+                                    || pkg_lower.as_bytes().contains(&b)
+                                    || summary_lower.as_bytes().contains(&b)
+                                {
+                                    char_hits += 1;
+                                }
+                            }
+                            // Require at least 75% of query characters to appear in some field.
+                            // This tolerates one wrong/missing char in short queries while avoiding
+                            // false positives on unrelated apps.
+                            let threshold = (q.len() as u32 * 3 + 3) / 4; // ceil(0.75 * len)
+                            if char_hits < threshold { continue; }
+                        }
+                        let score: usize = if name_lower == &q { 0 }
+                            else if name_lower.starts_with(&q) { 1 }
+                            else if name_lower.contains(&q) { 2 }
+                            else if pkg_lower.contains(&q) { 3 }
+                            else if summary_lower.contains(&q) { 4 }
+                            else { 5 };
+                        buckets[score].push(app);
+                        total += 1;
+                    }
                 }
             }
             None => {

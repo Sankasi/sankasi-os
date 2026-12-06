@@ -30,6 +30,7 @@ mod bl3900_tests;
 mod bl3949_tests;
 #[cfg(test)]
 mod bl4041_tests;
+mod bl4581_tests;
 mod bl4064_tests;
 #[cfg(test)]
 mod bl3750_batch43_tests;

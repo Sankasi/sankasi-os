@@ -72,27 +72,27 @@ fn bl3793_the_toolbar_and_the_reopen_offer_are_one_band_with_one_divider_below()
     assert!(content_top(&model) > header_h, "the offer takes space under the toolbar");
 }
 
-/// BL4400 (desktop-review-4dec.md, Files/toolbar-and-restoration): the restoration offer is a dismissible 48 px banner reading
+/// BL4400 (desktop-review-4dec.md, Files/toolbar-and-restoration): the restoration offer is a dismissible banner reading
 /// "Restore your last tab?" with Restore (primary), Dismiss and Always reopen, rendered at 900 x 508, scale 2.
+/// BL4513: the banner is now 36 px (was 48) for a more compact appearance.
 #[test]
-fn bl4400_the_restoration_offer_is_a_48px_dismissible_banner_reading_restore_your_last_tab() {
+fn bl4400_the_restoration_offer_is_a_compact_dismissible_banner_reading_restore_your_last_tab() {
     let (buf, _model) = frame_with_session_offer();
     let theme = sankasi_ui::theme::Theme::dark();
-    // the banner is exactly 48 logical px: the Restore hit rectangle is the row, so its height
-    // (rect + 2 * pad) minus the pads is the banner's height. Registered height first:
-    assert_eq!(crate::banner::HEIGHT, 48, "BL4400: the restoration banner must be 48 px tall");
+    // BL4513: the banner is 36 logical px (compact, was 48).
+    assert_eq!(crate::banner::HEIGHT, 36, "BL4513: the restoration banner must be 36 px tall (compact)");
     // the registered controls read Restore / Dismiss / Always reopen
     let acts: Vec<_> = crate::controls::all().into_iter().map(|h| h.act).collect();
     assert!(acts.iter().any(|a| matches!(a, crate::controls::Act::SessionReopen)), "BL4400: Restore is registered");
     assert!(acts.iter().any(|a| matches!(a, crate::controls::Act::SessionDismiss)), "BL4400: Dismiss is registered");
     // the banner text reads "Restore your last tab?" — asserted at the source level by the
-    // banner module test; here the 48 px band is measured in pixels: the band from the toolbar
+    // banner module test; here the band is measured in pixels: the band from the toolbar
     // bottom to the content top is banner::HEIGHT at scale 2, and its face is one surface.
     let (_, model) = frame_with_session_offer();
     let content_y = content_top(&model);
     let header_h = crate::layout::top_h();
     let band = content_y - header_h;
-    assert_eq!(band, crate::banner::HEIGHT, "BL4400: the strip under the toolbar is the 48 px banner (band {band})");
+    assert_eq!(band, crate::banner::HEIGHT, "BL4513: the strip under the toolbar is the compact banner (band {band})");
     let _ = theme;
     // pixel check at scale 2: the banner's bottom row inside is the fill, not content
     let (w, _) = buf.size_px();
@@ -102,6 +102,6 @@ fn bl4400_the_restoration_offer_is_a_48px_dismissible_banner_reading_restore_you
     // BL3793's design closes the band with a 1 logical px divider on the band's last row;
     // the fill itself is the row just above it (2 physical px up at scale 2).
     let last = (content_y as usize * 2) - 1; // the divider row
-    assert_ne!(at(x, last), at(x, last - 4), "BL4400: one divider closes the 48 px band at scale 2");
-    assert_eq!(at(x, last - 2), at(x, last - 6), "BL4400: the banner's face above the divider is one fill");
+    assert_ne!(at(x, last), at(x, last - 4), "BL4513: one divider closes the compact banner at scale 2");
+    assert_eq!(at(x, last - 2), at(x, last - 6), "BL4513: the banner's face above the divider is one fill");
 }

@@ -83,7 +83,7 @@ pub fn order_images(images: &[PathBuf], order: &str) -> Vec<PathBuf> {
             interleaved.push(left[i].clone());
             interleaved.push(right[i].clone());
         }
-        if result.len() % 2 != 0 {
+        if !result.len().is_multiple_of(2) {
             interleaved.push(right[mid].clone());
         }
         interleaved

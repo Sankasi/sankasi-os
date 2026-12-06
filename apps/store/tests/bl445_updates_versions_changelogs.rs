@@ -8,7 +8,7 @@
 //! - update_all applies updates and clears the pending list
 //! - progress callbacks fire during update_all
 
-use sankasi_store::store_core::packagekit::{FakePackageKit, InstallProgress, PackageKitBackend};
+use sankasi_store::store_core::packagekit::{FakePackageKit, PackageKitBackend};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 

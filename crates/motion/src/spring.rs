@@ -389,7 +389,7 @@ impl SpringToken {
     /// is clamped and reported.
     pub fn with_bounce(&self, requested: f64) -> (Spring, Option<BounceClamp>) {
         let applied = requested.min(self.max_bounce);
-        let clamp = (requested > self.max_bounce + 1e-12).then(|| BounceClamp { token: self.name, requested, applied });
+        let clamp = (requested > self.max_bounce + 1e-12).then_some(BounceClamp { token: self.name, requested, applied });
         let spring = Spring::perceptual(self.response, applied).with_overshoot(self.allow_overshoot);
         (spring, clamp)
     }

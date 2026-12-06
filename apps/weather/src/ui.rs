@@ -742,9 +742,12 @@ impl WeatherUi {
         }
     }
 
+    // BL4519: plain location/privacy wording — each screen's choice and next action are
+    // clear without guessing at icons. Heading states what happens, body is one sentence,
+    // buttons describe outcomes not permissions.
     fn draw_permission(&mut self, buf: &mut Renderer, theme: &Theme, fonts: &mut Fonts, w: i32, h: i32, items: &mut Vec<FocusItem>) {
         let cx = SIDEBAR_W + (w - SIDEBAR_W) / 2;
-        let body = "Weather uses your location to show where you are. It is found by the location service, to within 1 km, and only this app sees it.";
+        let body = "Your approximate location (within 1 km) stays on this device. Only Weather can see it.";
         let width_of = |s: &str| text_w(&fonts.body, s) as f32;
         let lines = wrap_lines(body, 360.0, &width_of);
         let total = 64 + 16 + 24 + 8 + lines.len() as i32 * 18 + 24 + 32;
@@ -752,21 +755,22 @@ impl WeatherUi {
         // the design team's location-unknown glyph (64 px, text_muted)
         self.glyphs.draw(buf, "location-unknown", 64, cx - 32, y, tok(theme, "text_muted"));
         y += 64 + 16;
-        text_mid(buf, &mut fonts.title3, cx, y, "Allow location access?", tok(theme, "text_primary"));
+        text_mid(buf, &mut fonts.title3, cx, y, "Show weather for where you are?", tok(theme, "text_primary"));
         y += 24 + 8;
         for l in &lines {
             text_mid(buf, &mut fonts.body, cx, y, l, tok(theme, "text_secondary"));
             y += 18;
         }
         y += 24;
-        let (aw, mw) = (text_w(&fonts.headline, "Allow") + 32, text_w(&fonts.headline, "Choose manually") + 32);
+        // BL4519: buttons describe outcomes — "Use my location" vs "Pick a city".
+        let (aw, mw) = (text_w(&fonts.headline, "Use my location") + 32, text_w(&fonts.headline, "Pick a city") + 32);
         let allow = (cx - (aw + 8 + mw) / 2, y, aw, 32);
         let manual = (allow.0 + aw + 8, y, mw, 32);
-        button(buf, theme, fonts, allow, "Allow", Kind::Primary, 10.0, self.hover.as_deref() == Some("perm:allow"));
-        // BL4446 (design B3): the alternative path is a secondary button beside the primary "Allow", not plain text
-        button(buf, theme, fonts, manual, "Choose manually", Kind::Secondary, 10.0, self.hover.as_deref() == Some("perm:manual"));
-        self.reg(items, allow, "perm:allow", "Allow", FRole::Button, 10.0);
-        self.reg(items, manual, "perm:manual", "Choose manually", FRole::Button, 10.0);
+        button(buf, theme, fonts, allow, "Use my location", Kind::Primary, 10.0, self.hover.as_deref() == Some("perm:allow"));
+        // BL4446 (design B3): the alternative path is a secondary button beside the primary, not plain text.
+        button(buf, theme, fonts, manual, "Pick a city", Kind::Secondary, 10.0, self.hover.as_deref() == Some("perm:manual"));
+        self.reg(items, allow, "perm:allow", "Use my location", FRole::Button, 10.0);
+        self.reg(items, manual, "perm:manual", "Pick a city", FRole::Button, 10.0);
     }
 
     // ---- input ----

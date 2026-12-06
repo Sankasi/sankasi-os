@@ -76,6 +76,12 @@ impl Fonts {
     }
 }
 
+impl Default for Fonts {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 type R = (i32, i32, i32, i32);
 
 /// Where everything sits, for an output of `w` x `h`.
@@ -732,7 +738,7 @@ mod tests {
         assert_eq!((l.icon.2, l.icon.3), (48, 48));
         assert_eq!(l.icon.0, px_ + 24, "24 px padding");
         assert_eq!(l.title.0, l.icon.0 + 48 + 16, "the action text is 16 px right of the icon");
-        assert!(l.title_lines.len() >= 1 && l.action_line.0 == "org.freedesktop.packagekit.package-install");
+        assert!(!l.title_lines.is_empty() && l.action_line.0 == "org.freedesktop.packagekit.package-install");
         assert_eq!(l.field.3, 36, "the field is 36 px");
         assert!(l.field.1 >= l.icon.1 + 48 + 16, "16 px between sections");
         assert_eq!((l.cancel.3, l.ok.3), (32, 32));

@@ -10,8 +10,10 @@ use std::cell::Cell;
 
 /// The two possible layout directions.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Default)]
 pub enum LayoutDirection {
     /// Left-to-right (default for most locales).
+    #[default]
     Ltr,
     /// Right-to-left (Arabic, Hebrew, Farsi, Urdu).
     Rtl,
@@ -24,11 +26,6 @@ impl LayoutDirection {
     }
 }
 
-impl Default for LayoutDirection {
-    fn default() -> Self {
-        Self::Ltr
-    }
-}
 
 thread_local! {
     static DIRECTION: Cell<LayoutDirection> = const { Cell::new(LayoutDirection::Ltr) };

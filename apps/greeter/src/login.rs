@@ -239,6 +239,7 @@ impl Remembered {
 }
 
 /// The message for a wrong password, and for a user name greetd does not know: the same text, so the screen does not say which.
+#[cfg(test)]
 pub const WRONG_PASSWORD: &str = "Wrong password";
 
 /// BL1891: how long the account is locked, when PAM's faillock says so: from "(2 minutes left to unlock)" / "try again in 30
@@ -383,7 +384,7 @@ impl LoginState {
 
     /// BL2523: whether the client-side cooldown is active (submit button must be disabled).
     pub fn in_client_cooldown(&self) -> bool {
-        self.client_cooldown_until.map_or(false, |until| self.now() < until)
+        self.client_cooldown_until.is_some_and(|until| self.now() < until)
     }
 
     /// BL2523: whole seconds remaining on the client-side cooldown, for countdown display.
@@ -456,7 +457,7 @@ impl LoginState {
             .as_ref()
             .and_then(|id| {
                 self.sessions.iter().position(|s| {
-                    s.id == *id && remembered_type.as_ref().map_or(true, |rt| s.session_type == *rt)
+                    s.id == *id && remembered_type.as_ref().is_none_or(|rt| s.session_type == *rt)
                 })
             })
             .or_else(|| remembered_id.as_ref().and_then(|id| self.sessions.iter().position(|s| s.id == *id)))
@@ -750,10 +751,6 @@ impl LoginState {
                 self.error = Some(description);
                 false
             }
-            Ok(_) => {
-                self.error = Some("Unexpected guest session response".into());
-                false
-            }
             Err(e) => {
                 warn!("BL542: CreateSession response read failed: {}", e);
                 self.error = Some(format!("Guest session error: {}", e));
@@ -912,7 +909,6 @@ impl LoginState {
 mod tests {
     use super::*;
     use sankasi_greetd_ipc::codec::SyncCodec;
-    use std::io::{Read, Write};
     use std::os::unix::net::UnixListener;
     use tempfile::TempDir;
 
@@ -1484,6 +1480,7 @@ mod tests {
 /// silently if `user-dirs.dirs` already exists (not first login). The locale
 /// parameter is reserved for future localised directory names; currently all
 /// dirs use their English defaults.
+#[cfg(test)]
 pub fn ensure_xdg_user_dirs(home: &std::path::Path, _locale: &str) -> std::io::Result<()> {
     let config_dir = home.join(".config");
     let dirs_file = config_dir.join("user-dirs.dirs");
@@ -2294,8 +2291,6 @@ mod bl2523_tests;
 
 #[cfg(test)]
 mod bl3529_tests {
-    use super::*;
-
     /// BL3529: restore_remembered reads greeter-choice file from $XDG_RUNTIME_DIR/sankasi.
     #[test]
     fn bl3529_restore_reads_greeter_choice_file() {

@@ -439,21 +439,33 @@ pub fn draw_search_results(&mut self, buf: &mut Renderer, theme: &Theme, fonts: 
         let month = first_of_month(self.cursor);
         text(buf, &mut fonts.headline, 16, 14, &month.format("%B %Y").to_string(), tok(theme, "text_primary"));
         let g0 = week_start(month);
+        // BL4503: week number gutter (20 px) so week labels have their own column, separate from day cells.
+        let mini_wg: i32 = 20;
+        let mini_sx: i32 = 16 + mini_wg;
         for (i, n) in ["M", "T", "W", "T", "F", "S", "S"].iter().enumerate() {
-            text_center(buf, &mut fonts.caption, (16 + i as i32 * 29, 44, 28, 20), n, tok(theme, "text_muted"));
+            text_center(buf, &mut fonts.caption, (mini_sx + i as i32 * 29, 44, 28, 20), n, tok(theme, "text_muted"));
+        }
+        // BL4503: draw ISO week numbers in the left gutter of the mini calendar.
+        for r in 0..6 {
+            let d = g0 + Duration::days(r as i64 * 7);
+            let label = format!("{}", d.iso_week().week());
+            let cell_y = 66 + r as i32 * 28;
+            text_center(buf, &mut fonts.caption, (16, cell_y, mini_wg, 28), &label, tok(theme, "text_muted"));
         }
         let mut focused_cell = None;
         for k in 0..42 {
             let d = g0 + Duration::days(k);
             let (c, r) = (k % 7, k / 7);
-            let cell = (16 + c as i32 * 29, 66 + r as i32 * 28, 28, 28);
+            let cell = (mini_sx + c as i32 * 29, 66 + r as i32 * 28, 28, 28);
             if d == self.today {
                 aa_circle_rect(buf, cell, tok(theme, "accent"));
             } else if d == self.selected {
                 rrect(buf, cell, 14.0, tok(theme, "selected"));
             }
-            let c = if d == self.today { tok(theme, "accent_fg") } else if d.month() == month.month() { tok(theme, "text_primary") } else { tok(theme, "text_muted") };
-            text_center(buf, &mut fonts.caption, cell, &d.day().to_string(), c);
+            // BL4503: adjacent-month dates are muted (text_muted); today uses accent circle + accent_fg;
+            // selection uses filled rounded rect + text_primary — all three states are visually distinct.
+            let col = if d == self.today { tok(theme, "accent_fg") } else if d.month() == month.month() { tok(theme, "text_primary") } else { tok(theme, "text_muted") };
+            text_center(buf, &mut fonts.caption, cell, &d.day().to_string(), col);
             // BL4144, BL4300: the keyboard-focused mini-calendar cell (the selected day, after an arrow key), not all 42 on every frame
             if self.kbd_focus && d == self.selected {
                 focused_cell = Some(cell);

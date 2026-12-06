@@ -63,11 +63,6 @@ impl Shared {
     }
 }
 
-impl Default for Tree {
-    fn default() -> Self {
-        Tree { app_id: String::new(), window_title: String::new(), nodes: Vec::new(), meta: Default::default() }
-    }
-}
 
 type Ref = (String, OwnedObjectPath);
 

@@ -102,7 +102,7 @@ pub fn sanitize_markdown(input: &str) -> String {
             if matches!(tag_name, "script" | "style" | "iframe" | "object" | "embed" | "form" | "input") {
                 // If it's an opening tag, skip until the matching close tag.
                 if !tag_content.starts_with('/') {
-                    let close_tag = format!("</{}>", tag_name);
+                    let _close_tag = format!("</{}>", tag_name);
                     let mut depth = 1;
                     while depth > 0 {
                         match chars.next() {

@@ -1774,14 +1774,14 @@ impl InstalledApps {
         // a platform install first: signed by a platform key
         let dir = self.packages_dir.join(app_id);
         if let Some(k) = verified_signer(&dir, app_id) {
-            if platform.iter().any(|p| *p == k) {
+            if platform.contains(&k) {
                 return Some((dir, PLATFORM_SIGNER.to_string()));
             }
         }
         // then this person's own install
         let dir = self.packages_dir.join("users").join(user.to_string()).join(app_id);
         let k = verified_signer(&dir, app_id)?;
-        if platform.iter().any(|p| *p == k) {
+        if platform.contains(&k) {
             return Some((dir, PLATFORM_SIGNER.to_string())); // a first-party app the person holds a copy of is the platform's
         }
         (developer_key().as_deref() == Some(k.as_str())).then_some((dir, k))

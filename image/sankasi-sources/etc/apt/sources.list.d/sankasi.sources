@@ -1,7 +1,7 @@
 X-Repolib-Name: Sankasi OS
 Enabled: yes
 Types: deb
-URIs: https://apt.example.org/
-Suites: unstable
+URIs: https://apt.sankasi.com
+Suites: alpha
 Components: main
 Signed-By: /usr/share/keyrings/sankasi-archive-keyring.gpg

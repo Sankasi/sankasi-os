@@ -134,7 +134,7 @@ pub fn icon_tile_faded(buf: &mut Renderer, theme: &Theme, icons: &mut IconCache,
     let (gx, gy) = ((x as f32 + inset + dx).round() as i32, (y as f32 + inset + dy).round() as i32);
     if alpha < 1.0 {
         let mut faded = bmp.clone();
-        for p in faded.pixels.chunks_exact_mut(4) {
+        for p in faded.pixels.as_chunks_mut::<4>().0 {
             p[3] = (p[3] as f32 * alpha).round() as u8;
         }
         blit_icon(buf, &faded, gx, gy);
@@ -152,7 +152,7 @@ pub fn icon_glyph(buf: &mut Renderer, theme: &Theme, icons: &mut IconCache, hue:
     let Some((top, _)) = theme.icon_hue(hue) else { return false };
     let Some(mut bmp) = icons.get(glyph, size as u32, top) else { return false };
     if disabled {
-        for p in bmp.pixels.chunks_exact_mut(4) {
+        for p in bmp.pixels.as_chunks_mut::<4>().0 {
             p[3] = (p[3] as f32 * DISABLED_ALPHA).round() as u8;
         }
     }

@@ -4,7 +4,9 @@
 //! (slow token) with standard cubic-bezier(0.2, 0.8, 0.2, 1) per
 //! look-and-feel.md §9; no app uses spring or overshoot.
 
-use std::time::{Duration, Instant};
+use std::time::Instant;
+#[cfg(test)]
+use std::time::Duration;
 
 // ---------------------------------------------------------------------------
 // Constants — motion
@@ -218,18 +220,18 @@ pub fn fit_animation_curve(frames: &[AnimationFrame]) -> CurveFitResult {
 
     // Simple grid search for best-fit bezier (headless-appropriate).
     let mut best_params = STANDARD_BEZIER;
-    let mut best_error = f64::MAX;
+    let mut _best_error = f64::MAX;
 
     // Search around the standard curve with coarse then fine steps.
     for &step in &[0.05, 0.01] {
         let base = best_params;
-        let range = if step > 0.02 { 0.15 } else { 0.03 };
+        let _range = if step > 0.02 { 0.15 } else { 0.03 };
         let mut local_best = base;
         let mut local_error = f64::MAX;
 
         // Simplified: only vary y1 and y2 (x1 and x2 have less visual impact).
-        for dy1 in (-3..=3) {
-            for dy2 in (-3..=3) {
+        for dy1 in -3..=3 {
+            for dy2 in -3..=3 {
                 let y1 = (base[1] + dy1 as f64 * step).clamp(0.0, 1.0);
                 let y2 = (base[3] + dy2 as f64 * step).clamp(0.0, 1.0);
                 let params = [base[0], y1, base[2], y2];
@@ -252,7 +254,7 @@ pub fn fit_animation_curve(frames: &[AnimationFrame]) -> CurveFitResult {
             }
         }
         best_params = local_best;
-        best_error = local_error;
+        _best_error = local_error;
     }
 
     // Compute max deviation with best-fit params.
@@ -267,11 +269,7 @@ pub fn fit_animation_curve(frames: &[AnimationFrame]) -> CurveFitResult {
         })
         .fold(0.0_f64, f64::max);
 
-    let duration_diff = if measured_duration_ms > DIALOG_ENTER_MS {
-        measured_duration_ms - DIALOG_ENTER_MS
-    } else {
-        DIALOG_ENTER_MS - measured_duration_ms
-    };
+    let duration_diff = measured_duration_ms.abs_diff(DIALOG_ENTER_MS);
     let duration_ok = duration_diff <= DURATION_TOLERANCE_MS;
     let bezier_ok = best_params
         .iter()

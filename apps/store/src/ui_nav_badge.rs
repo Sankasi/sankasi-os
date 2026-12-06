@@ -83,7 +83,7 @@ pub fn badge_opacity(state: &StoreState, now: std::time::Instant) -> f32 {
 pub fn draw(
     buf: &mut Renderer,
     theme: &Theme,
-    font: &mut FontCache,
+    _font: &mut FontCache,
     x: i32,
     y: i32,
     state: &StoreState,

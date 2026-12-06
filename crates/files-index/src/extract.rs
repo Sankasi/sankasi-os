@@ -94,9 +94,9 @@ impl ExtractorPool {
         let ext = path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
         let needs_ocr = self.cfg.ocr && OCR_IMAGE_EXTENSIONS.contains(&ext.as_str());
         if needs_ocr {
-            self.run_with_exec(path, |p| ocr_image(p))
+            self.run_with_exec(path, ocr_image)
         } else {
-            self.run(path, |p| extract_in_worker(p))
+            self.run(path, extract_in_worker)
         }
     }
 
@@ -539,7 +539,7 @@ fn extract_exif(path: &Path) -> std::result::Result<Extracted, String> {
     let u32at = |o: usize| -> Option<u32> { tiff.get(o..o + 4).map(|b| if le { u32::from_le_bytes([b[0], b[1], b[2], b[3]]) } else { u32::from_be_bytes([b[0], b[1], b[2], b[3]]) }) };
     let mut meta: Vec<(String, String)> = vec![];
     let mut exif_ifd = None;
-    let mut read_ifd = |off: usize, meta: &mut Vec<(String, String)>, exif_ifd: &mut Option<usize>| -> Option<()> {
+    let read_ifd = |off: usize, meta: &mut Vec<(String, String)>, exif_ifd: &mut Option<usize>| -> Option<()> {
         let n = u16at(off)? as usize;
         for k in 0..n.min(256) {
             let e = off + 2 + k * 12;

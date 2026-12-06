@@ -869,7 +869,7 @@ impl Window {
                 }));
                 // SAFETY: a slice of pollfds we own, its length passed with it.
                 // BL3765: while the window's focus fill eases the wait is one frame long
-                let timeout_ms = if crate::window_focus::animating(std::time::Instant::now()) && (timeout_ms < 0 || timeout_ms > 16) { 16 } else { timeout_ms };
+                let timeout_ms = if crate::window_focus::animating(std::time::Instant::now()) && !(0..=16).contains(&timeout_ms) { 16 } else { timeout_ms };
                 let n = unsafe { libc::poll(pfds.as_mut_ptr(), pfds.len() as libc::nfds_t, timeout_ms) };
                 if n > 0 && pfds[0].revents & (libc::POLLIN | libc::POLLHUP | libc::POLLERR) != 0 {
                     // the compositor closed the connection: the read fails (or the descriptor reports hang-up) and no further wait
@@ -1407,13 +1407,13 @@ pub fn percent_decode(s: &str) -> String {
 
 /// Create a temporary file suitable for use as a wl_shm_pool backing store.
 fn create_shm_file(size: usize) -> Result<std::fs::File, std::io::Error> {
-    use std::io::Write;
+    
 
     // Use memfd_create for an anonymous in-memory file (Linux-specific, no filesystem).
     let fd = unsafe {
         libc::syscall(
             libc::SYS_memfd_create,
-            "sankasi-shm\0".as_ptr() as *const libc::c_char,
+            c"sankasi-shm".as_ptr(),
             libc::MFD_CLOEXEC | libc::MFD_ALLOW_SEALING,
         )
     };
@@ -1530,10 +1530,11 @@ impl Dispatch<crate::titlebar::proto::sankasi_titlebar_manager_v1::SankasiTitleb
 impl Dispatch<crate::titlebar::proto::sankasi_titlebar_v1::SankasiTitlebarV1, ()> for WindowState {
     fn event(state: &mut Self, _: &crate::titlebar::proto::sankasi_titlebar_v1::SankasiTitlebarV1, event: crate::titlebar::proto::sankasi_titlebar_v1::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
         use crate::titlebar::proto::sankasi_titlebar_v1::{Event, Side as WSide};
-        let Event::Buttons { side, inset, row_height } = event else { return };
-        let side = match side {
-            wayland_client::WEnum::Value(WSide::Right) => crate::titlebar::Side::Right,
-            _ => crate::titlebar::Side::Left,
+        let Event::Buttons { side, inset, row_height } = event;
+        let side = if matches!(side, wayland_client::WEnum::Value(WSide::Right)) {
+            crate::titlebar::Side::Right
+        } else {
+            crate::titlebar::Side::Left
         };
         state.titlebar_buttons = Some(crate::titlebar::Buttons { side, inset, row_height });
     }
@@ -1871,7 +1872,7 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for WindowState {
                 state.key_serial = serial;
                 // the keys held when the window got the keyboard (u32 evdev codes, native endian)
                 state.mods_held = Modifiers::default();
-                for c in keys.chunks_exact(4) {
+                for c in keys.as_chunks::<4>().0 {
                     let code = u32::from_ne_bytes([c[0], c[1], c[2], c[3]]);
                     state.mods_held = apply_modifier_key(state.mods_held, code, true);
                 }
@@ -1971,8 +1972,8 @@ impl Dispatch<wl_data_device::WlDataDevice, ()> for WindowState {
         _: &wl_data_device::WlDataDevice,
         e: wl_data_device::Event,
         _: &(),
-        conn: &Connection,
-        queue: &QueueHandle<Self>,
+        _conn: &Connection,
+        _queue: &QueueHandle<Self>,
     ) {
         match e {
             wl_data_device::Event::DataOffer { id } => {
@@ -2112,7 +2113,7 @@ impl Dispatch<xdg_surface::XdgSurface, ()> for WindowState {
 
 /// Whether an xdg_toplevel configure's `states` array (native-endian u32 values) holds `value` (1 is maximized, 2 fullscreen).
 pub(crate) fn states_contain(states: &[u8], value: u32) -> bool {
-    states.chunks_exact(4).any(|c| u32::from_ne_bytes([c[0], c[1], c[2], c[3]]) == value)
+    states.as_chunks::<4>().0.iter().any(|c| u32::from_ne_bytes([c[0], c[1], c[2], c[3]]) == value)
 }
 
 /// BL4439: whether the window has what it needs for its first frame: the xdg_surface configure, and the toplevel's configure (its size

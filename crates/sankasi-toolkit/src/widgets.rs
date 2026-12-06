@@ -358,7 +358,7 @@ impl PinMarker {
 
     /// Draw the pin marker onto the renderer buffer.
     /// Uses design tokens for all colours — never literal hex.
-    pub fn draw(&self, buf: &mut Renderer, theme: &Theme, font: &mut FontCache) {
+    pub fn draw(&self, buf: &mut Renderer, theme: &Theme, _font: &mut FontCache) {
         let anim_offset = match self.drop_start_ms {
             Some(start) => pin_drop_offset(self.now_ms.saturating_sub(start)),
             None => 0.0,
@@ -406,7 +406,7 @@ impl PinMarker {
 
         // Draw label bubble if present.
         if let Some(ref label) = self.label {
-            let mut fc = crate::text::FontCache::with_weight(LABEL_FONT_SIZE, LABEL_FONT_WEIGHT as u16);
+            let fc = crate::text::FontCache::with_weight(LABEL_FONT_SIZE, LABEL_FONT_WEIGHT as u16);
         let text_w = fc.measure(label);
             let label_w = text_w.ceil() as u32;
             let (bx, by, bw, bh) = self.label_bubble_rect(buf.size().0, label_w);

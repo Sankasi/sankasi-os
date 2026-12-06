@@ -81,7 +81,7 @@ pub fn edge_aliasing_metric(bitmap: &[u8], width: usize, height: usize) -> f64 {
                     (y + 1 < height).then(|| bitmap[(y + 1) * width + x]),
                 ]
                 .iter()
-                .any(|n| n.map_or(false, |a| a == 255));
+                .any(|n| n.is_some_and(|a| a == 255));
 
                 if has_opaque_neighbor {
                     edge_count += 1;

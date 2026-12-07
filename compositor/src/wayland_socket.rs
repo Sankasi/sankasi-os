@@ -7646,7 +7646,19 @@ pub(crate) mod server {
             if trusted {
                 tracing::info!("CG11: direct client trusted by executable path");
             }
-            self.insert_client_as(stream, trusted)
+            // BL4747: the desktop's icon layer is started by start-session.sh with no broker end, so it
+            // connects directly; the allowlisted sankasi-desktop binary holds the desktop plane here
+            // (DG12's broker grant is unreachable for it), or its desktop surfaces are refused and it
+            // exits 1 every 2 s (the the test laptop/the test machine crash loop).
+            let desktop_plane = trusted && crate::shell_trust::is_the_desktop_client(&stream);
+            if desktop_plane {
+                if crate::shell_clients::DESKTOP_HELD.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                    tracing::warn!("DG12: a second sankasi-desktop connected while the plane is held");
+                    return Err(anyhow::anyhow!("the desktop plane is held"));
+                }
+                tracing::info!("DG12: the desktop plane is granted to the direct sankasi-desktop client");
+            }
+            self.insert_client_full(stream, trusted, false, None, desktop_plane)
         }
 
         /// CG11: a client connected through the shell broker: it gets layer shell, and from now on only such
@@ -7681,7 +7693,7 @@ pub(crate) mod server {
             trusted: bool,
         ) -> Result<()> {
             let sandboxed = !trusted && peer_in_a_sandbox(&stream);
-            self.insert_client_with(stream, trusted, sandboxed)
+            self.insert_client_full(stream, trusted, sandboxed, None, false)
         }
 
         /// B11: a client on a connection bound to `app` (shell_clients `connect-app`, given for the app's verified

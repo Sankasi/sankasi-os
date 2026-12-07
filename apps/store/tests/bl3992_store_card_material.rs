@@ -81,7 +81,9 @@ fn bl3992_card_surface_documented() {
 
 /// BL4040: button_outlined draws a filled checkmark for "Installed" label.
 /// Render test: create a Renderer, draw an outlined "Installed" button, verify
-/// non-background pixels exist in the checkmark region (left portion of button).
+/// the checkmark ink exists. BL4421 moved the Installed status to the RIGHT
+/// side of the rect: a 14px circle in the success hue with a white tick, and
+/// the word in the secondary tone — so the scan matches those colours.
 #[test]
 fn bl4040_installed_button_has_checkmark_pixels() {
     use sankasi_toolkit::render::Renderer;
@@ -102,25 +104,31 @@ fn bl4040_installed_button_has_checkmark_pixels() {
         (bx, by, bw, bh), "Installed", true, false, None,
     );
 
-    // The checkmark occupies roughly the left 14+6=20 px of the centred content area.
-    // Scan the left third of the button for non-background, non-border pixels (the checkmark ink).
-    let text_action = theme.text_action();
-    let border = theme.token("border").unwrap_or(theme.line);
+    // BL4421: the checkmark (14px success-hue circle + white tick) sits on the
+    // RIGHT side of the rect (content_x = x + w - (14 + 6 + text width)), so
+    // scan the right third of the button for the circle or tick ink.
+    let success = theme
+        .icon_hue(sankasi_ui::theme::icon_status_hue("success").unwrap_or("lime"))
+        .map(|(top, _)| top)
+        .unwrap_or([0u8, 0u8, 0u8]);
+    let tick = theme.token("accent_fg").unwrap_or([255u8, 255u8, 255u8]);
     let mut checkmark_pixels = 0u32;
     for py in by + 4..by + bh - 4 {
-        for px in bx + 4..bx + bw / 3 {
+        // The word "Installed" in the secondary tone sits beside the check; the
+        // checkmark can start well left of the right third, so scan the full rect.
+        for px in bx + 4..bx + bw - 4 {
             let idx = ((py as u32) * buf.size().0 + (px as u32)) as usize;
             let p = buf.pixels()[idx];
             let rgb = [(p >> 16) as u8, (p >> 8) as u8, p as u8];
-            // Count pixels that match text_action colour (the checkmark ink)
-            if rgb == text_action {
+            // Count pixels matching the checkmark circle or tick ink
+            if rgb == success || rgb == tick {
                 checkmark_pixels += 1;
             }
         }
     }
     assert!(
         checkmark_pixels >= 10,
-        "BL4040: Installed button must have ≥10 checkmark pixels in text_action colour, found {}",
+        "BL4040: Installed button must have ≥10 checkmark pixels (success circle or white tick), found {}",
         checkmark_pixels
     );
 }

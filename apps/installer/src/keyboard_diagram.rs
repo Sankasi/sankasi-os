@@ -7,10 +7,10 @@
 
 /// The highlight snaps over `instant` (look-and-feel section 9: 80 ms), never animated.
 pub const INSTANT_MS: u64 = 80;
-pub const DIAGRAM_W: i32 = 300;
-pub const DIAGRAM_H: i32 = 100;
-pub const KEY: i32 = 18;
-pub const GAP: i32 = 2;
+pub const DIAGRAM_W: i32 = 450;
+pub const DIAGRAM_H: i32 = 156;
+pub const KEY: i32 = 28;
+pub const GAP: i32 = 3;
 pub const FALLBACK: &str = "Visual preview not available for this layout.";
 
 /// The evdev codes of the character keys, row by row: digits, top, home, bottom.
@@ -66,18 +66,18 @@ pub fn legend(layout: &str, code: u32, shift: bool) -> Option<char> {
 pub fn key_rects() -> Vec<(u32, (i32, i32, i32, i32))> {
     let mut v = Vec::new();
     let pitch = KEY + GAP;
-    // the four character rows, staggered like a keyboard
-    let starts = [30, 40, 48, 12 + 36 + GAP];
+    // the four character rows, staggered like a keyboard (scaled for the BL4741 enlarged diagram)
+    let starts = [45, 60, 72, 18 + 54 + GAP];
     for (r, row) in ROWS.iter().enumerate() {
         let y = r as i32 * pitch + 1;
         for (i, &code) in row.iter().enumerate() {
             v.push((code, (starts[r] + i as i32 * pitch, y, KEY, KEY)));
         }
     }
-    // the bottom row's Shift keys, 36 px wide, and the space bar, 108 px wide
+    // the bottom row's Shift keys, 54 px wide, and the space bar, 162 px wide (BL4741 scale)
     let y3 = 3 * pitch + 1;
-    v.push((LSHIFT, (12, y3, 36, KEY)));
-    v.push((RSHIFT, (starts[3] + 10 * pitch, y3, 36, KEY)));
-    v.push((SPACE, ((DIAGRAM_W - 108) / 2, 4 * pitch + 1, 108, KEY)));
+    v.push((LSHIFT, (18, y3, 54, KEY)));
+    v.push((RSHIFT, (starts[3] + 10 * pitch, y3, 54, KEY)));
+    v.push((SPACE, ((DIAGRAM_W - 162) / 2, 4 * pitch + 1, 162, KEY)));
     v
 }

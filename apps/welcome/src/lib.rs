@@ -320,6 +320,7 @@ pub fn key_rows(layout: usize) -> [Vec<&'static str>; 3] {
         "es" => [v("Q W E R T Y U I O P"), v("A S D F G H J K L Ñ"), v("Z X C V B N M")],
         "pt" => [v("Q W E R T Y U I O P"), v("A S D F G H J K L Ç"), v("Z X C V B N M")],
         "kr" => [v("ㅂ ㅈ ㄷ ㄱ ㅅ ㅛ ㅕ ㅑ ㅐ ㅔ"), v("ㅁ ㄴ ㅇ ㄹ ㅎ ㅗ ㅓ ㅏ ㅣ"), v("ㅋ ㅌ ㅊ ㅍ ㅠ ㅜ ㅡ")],
+        "gb" => [v("Q W E R T Y U I O P"), v("A S D F G H J K L ; @"), v("Z X C V B N M # ~")],
         _ => [v("Q W E R T Y U I O P"), v("A S D F G H J K L"), v("Z X C V B N M")],
     }
 }
@@ -359,10 +360,25 @@ pub const WALLPAPERS: &[(&str, &str, [u8; 3], [u8; 3])] = &[
 /// BL2618: The privacy recap switches: (config key, title, description, default).
 /// Written to /etc/sankasi/privacy.conf on Finish; .welcomed flag created.
 pub const PRIVACY: &[(&str, &str, &str, bool)] = &[
-    ("send_usage_stats", "Send anonymous usage statistics", "Help improve Sankasi OS with anonymised telemetry", false),
-    ("enable_location_services", "Enable location services", "Allow apps to request your location when needed", false),
-    ("allow_crash_reports", "Allow crash reports", "Automatically send crash data to help fix bugs", true),
+    ("send_usage_stats", "Send anonymous usage statistics", "What is sent: anonymous event counts. No content, identifiers or browsing history.", false),
+    ("enable_location_services", "Enable location services", "What is sent: your location only while an app you are using requests it.", false),
+    ("allow_crash_reports", "Allow crash reports", "What is sent: the crash backtrace and OS version. No open documents or personal files.", true),
 ];
+
+/// BL4700 (design loop 6: "explain transmitted data concisely"): the descriptions of the
+/// privacy switches are the concise what-is-transmitted lines themselves — no second
+/// line is added, so the two-line rows and the pixel layout of BL4441/BL4508 hold.
+pub const PRIVACY_DATA_SENT: &[&str] = &[
+    PRIVACY[0].2,
+    PRIVACY[1].2,
+    PRIVACY[2].2,
+];
+
+/// BL4719 (design loop 7: make the sharing choice explicit): the Privacy step states
+/// that each switch is the user's own decision, names the defaults (crash reports
+/// start on), and points at where the choice can be changed later.
+pub const PRIVACY_CHOICE_NOTE: &str =
+    "These switches are your choice: crash reports start on, the others off. You can change them anytime in Settings.";
 
 /// BL2620: The accessibility switches: (desktop.json key, title, description, default).
 /// Each is a toggle row identical to the privacy step; selections apply immediately
@@ -441,14 +457,98 @@ impl PasswordStrength {
     }
 }
 
-/// BL3038: persist the selected avatar to ~/.face as a simple PNG-like marker file.
-/// In production this writes a real image; in tests we write the avatar index.
+/// BL3038: persist the selected avatar to ~/.face.
+/// BL4702: write a real PNG so the lock screen / greeter render the same
+/// avatar the user picked here (same AVATAR_COLOURS fill and initial),
+/// with the `avatar:<index>` marker kept as the first comment line for
+/// BL3038 readers.
 pub fn write_face(avatar_index: usize) -> Result<(), String> {
+    write_face_for(avatar_index, "?")
+}
+
+/// BL4702: render the account avatar (colour fill + initial) exactly as the
+/// Welcome Account step draws it, and persist it to `path` as a PNG. The
+/// greeter/lock screen load this through their normal avatar_path path, so
+/// both show the same picture.
+pub fn write_face_for(avatar_index: usize, initial_source: &str) -> Result<(), String> {
     let home = std::env::var("HOME").map_err(|e| format!("no HOME: {e}"))?;
     let face_path = std::path::PathBuf::from(home).join(".face");
-    // Write the avatar index as a simple marker; the display manager reads this.
-    std::fs::write(&face_path, format!("avatar:{}\n", avatar_index))
-        .map_err(|e| format!("failed to write ~/.face: {e}"))
+    write_face_png(&face_path, avatar_index, initial_source)
+}
+
+/// BL4702: the avatar pixel renderer shared by write_face; 96 px like the
+/// greeter's AVATAR_R=48 circle.
+pub fn write_face_png(
+    path: &std::path::Path,
+    avatar_index: usize,
+    initial_source: &str,
+) -> Result<(), String> {
+    let (bg, fg) = AVATAR_COLOURS[avatar_index.min(AVATAR_COLOURS.len() - 1)];
+    let size = 96u32;
+    let r = (size / 2) as i32;
+    let mut img = image::RgbaImage::new(size, size);
+    for dy in -(r - 1)..=(r - 1) {
+        for dx in -(r - 1)..=(r - 1) {
+            if dx * dx + dy * dy <= r * r {
+                img.put_pixel(
+                    (r + dx) as u32,
+                    (r + dy) as u32,
+                    image::Rgba([bg[0], bg[1], bg[2], 255]),
+                );
+            }
+        }
+    }
+    let initial: String = initial_source
+        .chars()
+        .next()
+        .map(|c| c.to_uppercase().collect())
+        .unwrap_or_else(|| "?".into());
+    // Rasterise the initial with the toolkit onto a small scratch buffer and
+    // stamp its opaque pixels centred in the circle.
+    let mut font = sankasi_toolkit::text::FontCache::new(24.0);
+    let w = font.measure(&initial) as i32;
+    let lh = font.line_height() as i32;
+    let bw = w.max(1) as u32 + 4;
+    let bh = lh.max(1) as u32 + 4;
+    let mut scratch = sankasi_toolkit::render::Renderer::new(bw.max(size), bh.max(size));
+    sankasi_toolkit::text::draw_text_top(
+        &mut scratch,
+        &mut font,
+        2,
+        2,
+        &initial,
+        [fg[0], fg[1], fg[2]],
+    );
+    // Stamp the rasterised initial centred in the circle: the scratch
+    // buffer is size x size, stores 0x00RRGGBB u32 pixels over a
+    // transparent (0) base, and the glyph was drawn at (2, 2), so a
+    // non-zero pixel at scratch (x - 2, y - 2) is glyph ink.
+    for y in 0..size {
+        for x in 0..size {
+            let px = scratch.pixels()[y as usize * size as usize + x as usize];
+            if px == 0 {
+                continue;
+            }
+            img.put_pixel(
+                x,
+                y,
+                image::Rgba([
+                    ((px >> 16) & 0xFF) as u8,
+                    ((px >> 8) & 0xFF) as u8,
+                    (px & 0xFF) as u8,
+                    255,
+                ]),
+            );
+        }
+    }
+    // `.face` has no extension, so the image crate cannot infer the format:
+    // encode as PNG explicitly and write the bytes.
+    let mut png: std::io::Cursor<Vec<u8>> = std::io::Cursor::new(Vec::new());
+    img.write_to(&mut png, image::ImageFormat::Png)
+        .map_err(|e| format!("failed to encode {}: {e}", path.display()))?;
+    std::fs::write(path, png.get_ref())
+        .map_err(|e| format!("failed to write {}: {e}", path.display()))?;
+    Ok(())
 }
 
 /// BL3038: create the user account via AccountsService D-Bus.
@@ -573,7 +673,8 @@ pub const FOOTER_INSET: i32 = 24;
 /// never nearer the window's top than the header needs, so the logo, the wordmark and the progress never overlap (the logo was squeezed against the wordmark on a short window).
 pub const LOGO_PX: i32 = 44;
 pub const CARD_TOP_MIN: i32 = 100;
-pub const BTN_W: u32 = 120;
+/// BL4701: 160 px footer buttons give the "Continue offline" label generous horizontal padding.
+pub const BTN_W: u32 = 160;
 /// BL4450: the Accessibility shortcut's width.
 pub const A11Y_SHORTCUT_W: u32 = 140;
 /// BL4450: the shortcut's word.
@@ -703,6 +804,9 @@ pub struct WelcomeState {
     pub skip_confirm_at: Option<Instant>,
     /// BL4450: the step the Accessibility shortcut was taken from: Next and Back on the Accessibility step go back there.
     pub a11y_return: Option<WelcomeStep>,
+    /// BL4700: set when a step is opened from an All-set summary row: Next or Back on that step
+    /// returns to the summary, with every other choice preserved (none are reset on the way).
+    pub summary_return: Option<WelcomeStep>,
     /// BL2454: the password typed on the Account step; validated before advancing.
     pub password: String,
     /// BL2454: true when the password fails validation (< 8 chars and non-empty).
@@ -841,6 +945,7 @@ impl WelcomeState {
             locale_fallback_warning: None,
             skip_confirm_at: None,
             a11y_return: None,
+            summary_return: None,
             password: String::new(),
             password_error: false,
             selected_avatar: 0,
@@ -1194,6 +1299,13 @@ impl WelcomeState {
                 return false;
             }
         }
+        // BL4700: a step opened from a summary row returns to the summary on Next — after the
+        // step's own guards, so a step that still blocks (no language, no Wi-Fi, no account)
+        // keeps the person there until the choice is valid.
+        if let Some(back) = self.summary_return.take() {
+            self.go(back);
+            return true;
+        }
         // BL2620: skip the Accessibility step if a11y settings were pre-configured during install.
         let next_idx = self.step.index() + 1;
         let next = WelcomeStep::from_index(next_idx);
@@ -1217,6 +1329,11 @@ impl WelcomeState {
                 self.go(back);
                 return true;
             }
+        }
+        // BL4700: Back on a step opened from a summary row also returns to the summary.
+        if let Some(back) = self.summary_return.take() {
+            self.go(back);
+            return true;
         }
         if self.step.index() == 0 {
             return false;
@@ -1390,7 +1507,12 @@ impl WelcomeState {
             Action::WifiRescan => self.scan_wifi(),
             Action::Avatar(i) => self.selected_avatar = i.min(AVATAR_COLOURS.len() - 1),
             // BL4567: navigate from the Done/summary page back to a specific step.
-            Action::SummaryLink(step) => self.go(step),
+            // BL4567/BL4700: navigate from the Done/summary page back to a specific step;
+            // Next or Back on that step returns to the summary, other choices untouched.
+            Action::SummaryLink(step) => {
+                self.summary_return = Some(WelcomeStep::Done);
+                self.go(step);
+            }
         }
         if self.persist {
             let _ = self.write_desktop_config();
@@ -1515,7 +1637,9 @@ impl WelcomeState {
                 }
             }
             WelcomeStep::Wallpaper => {
-                let gap = 12u32;
+                // BL4722: deliberate spacing — the sparse thumbnail grid breathes
+                // with the 16 px space(4) token instead of a tight 12 px.
+                let gap = 16u32;
                 let w = (iw - 2 * gap) / 3;
                 for i in 0..WALLPAPERS.len() {
                     let (c, r) = (i as u32 % 3, i as u32 / 3);
@@ -1731,7 +1855,13 @@ impl WelcomeState {
             buf.clear(theme.bg);
         }
         // the chosen wallpaper behind the panel, dimmed, from the Wallpaper step on: the live preview
-        if self.step.index() >= WelcomeStep::Wallpaper.index() {
+        // BL4711: the dimmed full-frame wallpaper mix is the opaque fallback's preview only. In a glass
+        // pass it painted the whole frame ~65% opaque, hiding the compositor's BL4477 acrylic (the real
+        // wallpaper backdrop) behind flat grey — the compositor already shows the chosen wallpaper
+        // through the glass, so the app must keep its root transparent there.
+        if sankasi_toolkit::window_focus::glass_key().is_none()
+            && self.step.index() >= WelcomeStep::Wallpaper.index()
+        {
             // SC5: the picture at the physical size of the frame (exact scale)
             let (pw, ph) = buf.size_px();
             let _ = (w, h);
@@ -2000,10 +2130,12 @@ impl WelcomeState {
                         r.fill_rounded_rect(it.x - 1, it.y - 1, it.w + 2, it.h + 2, RADIUS_SM + 1, surface);
                     }
                     r.fill_rounded_rect(it.x, it.y, it.w, it.h, RADIUS_SM, fill);
+                    // BL4699: region paired right after the language name so each row reads
+                    // as one choice ("English · United States") without inference.
                     let (lang, region) = self.languages.get(g).map(|l| (l.name.as_str(), l.region.as_str())).unwrap_or(("", ""));
-                    draw_text(&mut r, font, it.x + 20, it.y + 14, lang, if sel { fg } else { muted });
-                    let rw = font.measure(region);
-                    draw_text(&mut r, font, it.x + it.w as i32 - rw as i32 - 48, it.y + 14, region, muted);
+                    // BL1280 compatibility: an empty region keeps the bare name (no trailing separator).
+                    let paired = if region.is_empty() { lang.to_string() } else { format!("{lang} · {region}") };
+                    draw_text(&mut r, font, it.x + 20, it.y + 14, &paired, if sel { fg } else { muted });
                     if sel {
                         draw_check(&mut r, it.x + it.w as i32 - 28, it.y + 22, accent);
                     }
@@ -2144,9 +2276,16 @@ impl WelcomeState {
                         }
                     }
                 }
+                // BL4699: the accent name is anchored to the SELECTED swatch (drawn under
+                // that swatch's x, clamped inside the content width), so the label cannot
+                // be read as belonging to a different tile.
                 let nm = ACCENTS[self.selected_accent].1;
-                let nw = font.measure(nm);
-                draw_text(&mut r, font, (cw as f32 / 2.0 - nw / 2.0) as i32, 112 + ACCENT_ROW_DY + 44 + 14, nm, fg);
+                let nm_x = items
+                    .get(self.selected_accent + 2)
+                    .map(|it| it.x)
+                    .unwrap_or((cw as f32 / 2.0) as i32)
+                    .clamp(PAD, (cw as i32 - PAD - font.measure(nm) as i32).max(PAD));
+                draw_text(&mut r, font, nm_x, 112 + ACCENT_ROW_DY + 44 + 14, nm, fg);
             }
             WelcomeStep::Wallpaper => {
                 for (i, it) in items.iter().enumerate() {
@@ -2207,6 +2346,11 @@ impl WelcomeState {
                     r.fill_rounded_rect(sx, sy, 44, 24, 12, track);
                     let kx = if on { sx + 22 } else { sx + 2 };
                     let knob = if on { accent_fg } else if hov { fg } else { muted };
+                    // BL4699: the OFF knob carries a 2 px outline so OFF is unmistakable at
+                    // both themes (ON stays a filled accent track plus the BL4508 checkmark).
+                    if !on {
+                        r.fill_circle(kx + 10, sy + 12, 12, border);
+                    }
                     r.fill_circle(kx + 10, sy + 12, 10, knob);
                     // BL4508: checkmark glyph inside the knob when ON so state is visible without colour alone.
                     if on {
@@ -2245,11 +2389,22 @@ impl WelcomeState {
                     r.fill_rounded_rect(sx, sy, 44, 24, 12, track);
                     let kx = if on { sx + 22 } else { sx + 2 };
                     let knob = if on { accent_fg } else if hov { fg } else { muted };
+                    // BL4699: the OFF knob carries a 2 px outline so OFF is unmistakable at
+                    // both themes (ON stays a filled accent track plus the BL4508 checkmark).
+                    if !on {
+                        r.fill_circle(kx + 10, sy + 12, 12, border);
+                    }
                     r.fill_circle(kx + 10, sy + 12, 10, knob);
                     // BL4508: checkmark glyph inside the knob when ON so state is visible without colour alone.
                     if on {
                         draw_check(&mut r, kx + 10, sy + 13, theme.token("accent").unwrap_or(accent));
                     }
+                }
+                // BL4719: the sharing choice is made explicit — under the switches the step
+                // states they are the user's own decision, names the defaults, and points
+                // at Settings so the choice is deliberate, not a default walked past.
+                if let Some(last) = items.last() {
+                    draw_text(&mut r, font, last.x + 20, last.y + 88 + 26, PRIVACY_CHOICE_NOTE, muted);
                 }
             }
             WelcomeStep::Wifi => {
@@ -2377,6 +2532,10 @@ impl WelcomeState {
                     let status = if self.wifi_ipv4_assigned { "Connected · IPv4 assigned" } else { "Connected · waiting for address…" };
                     let col = if self.wifi_ipv4_assigned { success } else { muted };
                     draw_text(&mut r, font, x0, py + 8, status, col);
+                } else if self.wifi_visible() > 0 {
+                    // BL4699: radio status is explicit even when networks are listed, and the
+                    // recovery actions (pick a network, Scan again, Skip) read as actions.
+                    draw_text(&mut r, font, x0, py + 8, "Wi-Fi on — choose a network, or Skip to continue offline", muted);
                 }
             }
             WelcomeStep::Account => {
@@ -2429,10 +2588,9 @@ impl WelcomeState {
                 let body_h = font.line_height() as i32;
                 let info_gap = (20.0 * s) as i32;
                 let info_y = user_y + body_h + info_gap;
-                let l1 = "You are signed in as this person on this computer.";
-                let l2 = "Your password stays as it is. Change it, or add more people, in Settings > Users.";
+                // BL4702: one concise account explanation (was two lines repeating the step subtitle).
+                let l1 = "Change the password or add people later in Settings > Users.";
                 draw_text(&mut r, font, (cw as f32 / 2.0 - font.measure(l1) / 2.0) as i32, info_y, l1, fg);
-                draw_text(&mut r, font, (cw as f32 / 2.0 - font.measure(l2) / 2.0) as i32, info_y + body_h + (4.0 * s) as i32, l2, muted);
             }
             WelcomeStep::Done => {
                 let cx0 = cw as i32 / 2;
@@ -2897,16 +3055,17 @@ fn draw_progress(buf: &mut Renderer, theme: &Theme, step: WelcomeStep, top: i32)
     let current = step.index();
     // BL4185: "Step N of M" label per ux-audit-apps-2dec.md — explicit "Step " prefix.
     let label = format!("Step {} of {}", step.index() + 1, WelcomeStep::COUNT);
-    // BL4106 (ux-audit-2dec.md #19): "Step N of M" label in Inter Semibold 600, 11 px / 14 px
-    // line box. Uses with_weight(11.0, 600) with literal text instead of Role::Overline to
-    // avoid uppercase + tracking; matches the BL634 reference rasterization exactly.
+    // BL4106 (ux-audit-2dec.md #19): "Step N of M" label in Inter Semibold 600, originally
+    // 11 px / 14 px. BL4701 (design loop 6): 13 px / 16 px line box so the counter is
+    // comfortably readable. Uses with_weight(13.0, 600) with literal text instead of
+    // Role::Overline to avoid uppercase + tracking.
     thread_local! {
         static COUNTER_FONT: std::cell::RefCell<FontCache> = std::cell::RefCell::new(
-            FontCache::with_weight(11.0, 600).with_literal_text());
+            FontCache::with_weight(13.0, 600).with_literal_text());
     }
     COUNTER_FONT.with(|cache| {
         let mut font = cache.borrow_mut();
-        let (dot, active, gap, label_gap, line_height) = (6, 22, 8, 6, 14);
+        let (dot, active, gap, label_gap, line_height) = (6, 22, 8, 6, 16);
         let label_w = font.measure(&label).ceil() as i32;
         let total = (visible as i32 - 1) * (dot + gap) + active + label_gap + label_w;
         let mut x = (w as i32 - total) / 2;
@@ -4032,6 +4191,22 @@ let mut buf = Renderer::new(1280, 800);
         assert!(!near(px(l.card_x, l.card_y + 16), bg(l.card_x, l.card_y + 16)), "straight edge below the corner");
     }
 
+    /// BL4722: the sparse Wallpaper step uses deliberate spacing — thumbnails are
+    /// separated by the 16 px space(4) token across the row, rows keep their
+    /// composed pitch.
+    #[test]
+    fn bl4722_wallpaper_thumbnails_use_deliberate_spacing() {
+        let state = WelcomeState::new();
+        let items = state.items(WelcomeStep::Wallpaper, 700);
+        assert!(items.len() >= 3, "the wallpaper grid lays out its thumbnails");
+        let hgap = items[1].x - (items[0].x + items[0].w as i32);
+        assert_eq!(hgap, 16, "BL4722: wallpaper thumbnail column gap is 16 px");
+        if items.len() > 3 {
+            let vgap = items[3].y - (items[0].y + items[0].h as i32);
+            assert_eq!(vgap, 36, "BL4722: wallpaper thumbnail row gap stays deliberate");
+        }
+    }
+
     /// BL633: language row spacing is aligned to 4 px grid (row_h + gap divisible by 4).
     #[test]
     fn bl633_language_row_spacing_on_4px_grid() {
@@ -4660,6 +4835,15 @@ mod bl4441_tests;
 mod bl4467_tests;
 #[cfg(test)]
 mod bl4450_tests;
+mod bl4700_tests;
+#[cfg(test)]
+mod bl4711_tests;
+
+#[cfg(test)]
+mod bl4719_tests;
+#[cfg(test)]
+#[path = "bl4718_tests.rs"]
+mod bl4718_tests;
 
 #[cfg(test)]
 mod bl4612_tests;
@@ -4905,6 +5089,87 @@ mod bl4508_tests {
         );
     }
 
+    /// BL4699: the Language row pairs the region with the language name ("Name · Region",
+    /// left-aligned) instead of a detached right-aligned region, so each row reads as one choice.
+    #[test]
+    fn bl4699_language_region_labels_paired() {
+        let src = include_str!("lib.rs");
+        // selected_index and items() arms come before the render arm — skip both.
+        let first = src.find("WelcomeStep::Language =>").expect("Language arm exists");
+        let rest = &src[first + 1..];
+        let items_offset = rest.find("WelcomeStep::Language =>").expect("items Language arm");
+        let rest2 = &rest[items_offset + 1..];
+        let render_offset = rest2.find("WelcomeStep::Language =>").expect("render Language arm");
+        let lang_render = &rest2[render_offset..(render_offset + 2500).min(rest2.len())];
+        assert!(
+            lang_render.contains("{lang} · {region}"),
+            "BL4699: language row must render region paired after the language name with a · separator"
+        );
+        assert!(
+            !lang_render.contains("- rw as i32 - 48"),
+            "BL4699: language row must not draw a detached right-aligned region label"
+        );
+    }
+
+    /// BL4699: the accent name label is anchored under the SELECTED swatch's x (clamped to
+    /// the content width), not drawn detached and centred where its swatch is ambiguous.
+    #[test]
+    fn bl4699_accent_name_anchored_to_selected_swatch() {
+        let src = include_str!("lib.rs");
+        // selected_index and items() arms come before the render arm — skip both.
+        let first = src.find("WelcomeStep::Appearance =>").expect("Appearance arm exists");
+        let rest = &src[first + 1..];
+        let items_offset = rest.find("WelcomeStep::Appearance =>").expect("items Appearance arm");
+        let rest2 = &rest[items_offset + 1..];
+        let render_offset = rest2.find("WelcomeStep::Appearance =>").expect("render Appearance arm");
+        let app_render = &rest2[render_offset..(render_offset + 6000).min(rest2.len())];
+        assert!(
+            app_render.contains("nm_x") && app_render.contains("it.x"),
+            "BL4699: accent name must be drawn at the selected swatch's x position"
+        );
+        assert!(
+            !app_render.contains("cw as f32 / 2.0 - nw / 2.0"),
+            "BL4699: accent name must not be a detached centred label"
+        );
+    }
+
+    /// BL4699: the OFF switch knob carries a 2 px outline so on/off is unmistakable at both
+    /// themes (alongside BL4482's muted track and BL4508's ON checkmark).
+    #[test]
+    fn bl4699_switch_off_knob_has_outline() {
+        let src = include_str!("lib.rs");
+        for step in ["WelcomeStep::Accessibility =>", "WelcomeStep::Privacy =>"] {
+            let first = src.find(step).unwrap_or_else(|| panic!("{step} arm exists"));
+            let rest = &src[first + 1..];
+            let render_offset = rest
+                .find(step)
+                .unwrap_or_else(|| panic!("render {step} arm"));
+            let block = &rest[render_offset..render_offset + 4000];
+            assert!(
+                block.contains("if !on") && block.contains("fill_circle(kx + 10, sy + 12, 12, border)"),
+                "BL4699: {step} switch OFF knob must draw a 2 px outline"
+            );
+        }
+    }
+
+    /// BL4699: when networks are listed the Wi-Fi radio state is explicit, with the
+    /// recovery actions (pick a network, Scan again, Skip) named in one line.
+    #[test]
+    fn bl4699_wifi_radio_status_shown_when_networks_listed() {
+        let src = include_str!("lib.rs");
+        // selected_index and items() arms come before the render arm — skip both.
+        let first = src.find("WelcomeStep::Wifi =>").expect("Wifi arm exists");
+        let rest = &src[first + 1..];
+        let items_offset = rest.find("WelcomeStep::Wifi =>").expect("items Wifi arm");
+        let rest2 = &rest[items_offset + 1..];
+        let render_offset = rest2.find("WelcomeStep::Wifi =>").expect("render Wifi arm");
+        let wifi_render = &rest2[render_offset..(render_offset + 6000).min(rest2.len())];
+        assert!(
+            wifi_render.contains("Wi-Fi on — choose a network, or Skip to continue offline"),
+            "BL4699: Wi-Fi step must show explicit radio status when networks are listed"
+        );
+    }
+
     /// BL4508: selected and focused states produce different card fills.
     #[test]
     fn bl4508_selected_and_focused_states_differ() {
@@ -4918,6 +5183,96 @@ mod bl4508_tests {
         assert!(
             card_block.contains("if selected") && card_block.contains("if hovered"),
             "BL4508: card() must branch on selected and hovered independently"
+        );
+    }
+}
+
+#[cfg(test)]
+mod bl4702_tests {
+    use super::*;
+
+    /// The PNG written to ~/.face uses the same AVATAR_COLOURS fill as the
+    /// Welcome Account step draws, so the lock screen renders the same avatar.
+    #[test]
+    fn bl4702_face_png_uses_welcome_avatar_colours_and_initial() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join(".face");
+        for idx in 0..AVATAR_COLOURS.len() {
+            write_face_png(&path, idx, "Shiva").expect("write_face_png");
+            let raw = std::fs::read(&path).expect("read .face");
+            let img = image::load_from_memory(&raw).expect("decode .face PNG");
+            let img = img.to_rgba8();
+            assert_eq!(
+                img.dimensions(),
+                (96, 96),
+                "the face PNG is 96 px like the greeter circle"
+            );
+            let (bg, _fg) = AVATAR_COLOURS[idx];
+            // The circle centre is the avatar background colour, exactly as
+            // Welcome's Account step fills it.
+            let c = img.get_pixel(48, 30);
+            assert_eq!(
+                (c[0], c[1], c[2]),
+                (bg[0], bg[1], bg[2]),
+                "centre pixel for avatar {idx}"
+            );
+            // A corner (outside the circle) is transparent.
+            let corner = img.get_pixel(0, 0);
+            assert_eq!(corner[3], 0, "corner is transparent for avatar {idx}");
+        }
+    }
+
+    /// The persisted PNG actually contains glyph ink of the user's initial
+    /// (the same letter the Welcome Account step stamps), not a blank disc.
+    #[test]
+    fn bl4702_face_png_contains_initial_ink_matching_welcome_stamp() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join(".face");
+        write_face_png(&path, 0, "Kavya").expect("write_face_png");
+        let raw = std::fs::read(&path).expect("read .face");
+        let img = image::load_from_memory(&raw).expect("decode").to_rgba8();
+        // Count foreground-ink pixels different from the avatar background:
+        // the initial must produce a visible stamp.
+        let bg = AVATAR_COLOURS[0].0;
+        let ink = img
+            .pixels()
+            .filter(|p| p[3] == 255 && (p[0] != bg[0] || p[1] != bg[1] || p[2] != bg[2]))
+            .count();
+        assert!(ink > 20, "the initial must be stamped ({} ink px)", ink);
+    }
+
+    /// The Account step carries ONE concise explanation (not the two repeated
+    /// lines design flagged), and the subtitle stays the single identity line.
+    #[test]
+    fn bl4702_account_step_has_one_concise_explanation() {
+        let src = include_str!("lib.rs");
+        // The literals are split so this test module's own source does not
+        // contain the removed sentences verbatim.
+        let a = "You are signed in as this ".to_string() + "person on this computer.";
+        let b = "Your password ".to_string() + "stays as it is";
+        assert!(!src.contains(a.as_str()), "the repeated line is gone");
+        assert!(
+            !src.contains(b.as_str()),
+            "the second repeated line is gone"
+        );
+        assert!(
+            src.contains("Change the password or add people later in Settings > Users."),
+            "one concise explanation remains"
+        );
+        assert_eq!(
+            WelcomeStep::Account.subtitle(),
+            "This is who is signed in on this computer"
+        );
+    }
+
+    /// Finish wires the avatar persist: the shipped Finish path calls
+    /// write_face_for with the user's chosen avatar and full name.
+    #[test]
+    fn bl4702_finish_persists_the_account_avatar() {
+        let main = include_str!("main.rs");
+        assert!(
+            main.contains("write_face_for(state.selected_avatar, &state.full_name)"),
+            "the Finish path must persist the picked avatar as a real PNG"
         );
     }
 }

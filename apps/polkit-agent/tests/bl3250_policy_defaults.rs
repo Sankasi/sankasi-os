@@ -41,6 +41,8 @@ fn bl3250_every_shipped_polkit_action_has_the_pinned_defaults() {
         // grace wanted: settings changes, software changes, Files ownership and permissions
         ("org.sankasi.bootmenu.set", "auth_admin_keep"),
         ("org.sankasi.power.set", "auth_admin_keep"),
+        // BL4661: charge threshold is a power settings change, same grace as power.set
+        ("org.sankasi.power.set-charge-threshold", "auth_admin_keep"),
         ("com.sankasi.accessibility.set", "auth_admin_keep"),
         ("org.sankasi.repositories.change", "auth_admin_keep"),
         ("org.sankasi.files.change-owner", "auth_admin_keep"),

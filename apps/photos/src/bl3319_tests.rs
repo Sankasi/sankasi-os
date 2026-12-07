@@ -121,6 +121,12 @@ fn bl3319_get_promotes_to_mru() {
 #[test]
 fn bl3319_insert_persists_to_disk_cache() {
     let mut stash = ThumbStash::new();
+    // BL4659: isolate the disk cache in a tempdir — the default dir is shared
+    // with every other test in the parallel run, whose 50 MB eviction
+    // (enforce_disk_limit, oldest-first) deletes this test's file mid-test.
+    // The TempDir guard must outlive the test body, so bind it.
+    let cache = tempfile::tempdir().unwrap();
+    stash.cache_dir = cache.path().to_path_buf();
     let path = PathBuf::from("/tmp/test_disk_persist.jpg");
     stash.insert(path.clone(), THUMB_SIZE, Some(make_test_thumb(THUMB_SIZE)));
 
@@ -138,7 +144,11 @@ fn bl3319_insert_persists_to_disk_cache() {
 
 #[test]
 fn bl3319_load_from_disk_returns_cached_thumbnail() {
-    let stash = ThumbStash::new();
+    let mut stash = ThumbStash::new();
+    // BL4659: tempdir cache, as in bl3319_insert_persists_to_disk_cache — a
+    // shared cache dir lets a parallel test's eviction remove the file.
+    let cache = tempfile::tempdir().unwrap();
+    stash.cache_dir = cache.path().to_path_buf();
     let path = PathBuf::from("/tmp/test_disk_load.jpg");
     let thumb = make_test_thumb(THUMB_SIZE);
     // Write synchronously to avoid background-thread race in tests.
@@ -159,7 +169,10 @@ fn bl3319_load_from_disk_returns_cached_thumbnail() {
 
 #[test]
 fn bl3319_load_from_disk_returns_none_for_missing() {
-    let stash = ThumbStash::new();
+    let mut stash = ThumbStash::new();
+    // BL4659: tempdir cache so no parallel test can populate this key.
+    let cache = tempfile::tempdir().unwrap();
+    stash.cache_dir = cache.path().to_path_buf();
     let missing = PathBuf::from("/tmp/nonexistent_photo_xyz.jpg");
     assert!(
         stash.load_from_disk(&missing, THUMB_SIZE).is_none(),

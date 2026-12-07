@@ -805,7 +805,7 @@ fn tile_origin_wh(card_x: i32, pad: u32, grid_y: i32, cols: u32, tile_w: u32, ti
     let cols = cols.max(1) as usize;
     let x0 = card_x + pad as i32;
     if recent > 0 && count > recent {
-        let sec = recent_section(grid_y, cols as u32, tile_w, recent);
+        let sec = recent_section(grid_y, cols as u32, tile_h, recent);
         if i >= recent {
             let j = i - recent;
             return (x0 + (j % cols) as i32 * tile_w as i32, sec.rest_y + (j / cols) as i32 * tile_h as i32);
@@ -1488,6 +1488,11 @@ fn launcher_hue_for_app(app_id: &str) -> &'static str {
     else if id.contains("file") || id.contains("nautilus") || id.contains("thunar") { "blue" }
     else if id.contains("calendar") || id.contains("clock") { "violet" }
     else if id.contains("store") || id.contains("shop") { "amber" }
+    // BL4721 (design loop 7): Maps and Weather keep their app-identity hues
+    // (design/icons/tile-colors.json: maps green, weather sky blue) instead of
+    // the generic blue fallback.
+    else if id.contains("maps") { "emerald" }
+    else if id.contains("weather") { "sky" }
     else { "blue" } // generic app fallback
 }
 
@@ -1506,6 +1511,9 @@ fn launcher_glyph_for_app(app_id: &str) -> &'static str {
     else if id.contains("file") || id.contains("nautilus") || id.contains("thunar") { "folder" }
     else if id.contains("calendar") || id.contains("clock") { "calendar" }
     else if id.contains("store") || id.contains("shop") { "store" }
+    // BL4721: identity glyphs for Maps and Weather.
+    else if id.contains("maps") { "map" }
+    else if id.contains("weather") { "cloud-sun" }
     else { "application" } // generic app fallback
 }
 
@@ -1654,7 +1662,7 @@ fn draw_frame_with_opacity(
     // sides. Not focusable, not clickable. Both follow the card's own opacity.
     let header_alpha = if sectioned { opacity } else { 0.0 };
     if header_alpha > 0.01 {
-        let sec = recent_section(grid_y, cols, tile_w, recent_count);
+        let sec = recent_section(grid_y, cols, tile_h, recent_count);
         let mix = |c: [u8; 3], a: f32| [0, 1, 2].map(|k| (surface[k] as f32 + (c[k] as f32 - surface[k] as f32) * a).round() as u8);
         let muted = theme.token("text_muted").unwrap_or(theme.token("text_secondary").unwrap_or([160, 160, 160]));
         let col = mix(muted, header_alpha);
@@ -3904,6 +3912,9 @@ mod bl4272_tests {
             ("calendar", "violet"),
             ("store", "amber"),
             ("unknown-app", "blue"),
+            // BL4721: app-identity hues for Maps and Weather.
+            ("sankasi-maps", "emerald"),
+            ("sankasi-weather", "sky"),
         ] {
             let hue = super::launcher_hue_for_app(app_id);
             assert!(
@@ -3912,6 +3923,20 @@ mod bl4272_tests {
                 app_id, hue
             );
             assert_eq!(hue, expected_category, "BL4272: hue mismatch for {:?}", app_id);
+        }
+    }
+
+    /// BL4721: the launcher's Maps and Weather tiles match the apps' identity:
+    /// the identity glyphs (map, cloud-sun) come out of launcher_glyph_for_app.
+    #[test]
+    fn bl4721_maps_and_weather_tiles_use_their_identity_glyphs() {
+        assert_eq!(super::launcher_glyph_for_app("sankasi-maps"), "map");
+        assert_eq!(super::launcher_glyph_for_app("sankasi-weather"), "cloud-sun");
+        // and both glyph names exist in the shipped icon set
+        let names: Vec<String> = serde_json::from_str::<serde_json::Value>(&std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../design/icons.json")).unwrap())
+            .unwrap()["icons"].as_object().unwrap().keys().cloned().collect();
+        for g in ["map", "cloud-sun"] {
+            assert!(names.iter().any(|n| n == g), "BL4721: glyph {g} must exist in design/icons.json");
         }
     }
 }

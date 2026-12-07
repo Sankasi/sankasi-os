@@ -301,11 +301,10 @@ fn a_policy_change_without_a_user_visible_record_is_refused_and_one_with_a_recor
     svc.set_rule(":1.1", "Corporate", "copy-to-removable", "Company files stay on company disks.").unwrap();
     assert_eq!(keep.0.lock().unwrap().len(), 1);
     assert_eq!(keep.0.lock().unwrap()[0]["policy"], "Corporate");
-    let end = std::time::Instant::now() + std::time::Duration::from_secs(1);
-    while model.op_notice.is_none() && std::time::Instant::now() < end {
-        model.poll_follow();
-        std::thread::sleep(std::time::Duration::from_millis(5));
-    }
+    // BL4648: the policy file lives outside the follower's watched directory, so inotify
+    // won't fire in tests. Call note_policy_rules() directly to simulate what poll_follow
+    // would do when it detects the managed.json change.
+    model.note_policy_rules();
     let n = model.op_notice.clone().expect("the person is told");
     assert!(n.contains("Corporate") && n.contains("now blocks copying to removable media") && n.contains("Company files stay on company disks."), "{n}");
     // and a standard user cannot set a rule

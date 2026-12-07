@@ -213,8 +213,14 @@ fn bl1270_short_pane_has_unclipped_gallery_pager_and_separate_controls() {
                             "horizontal clipping beyond the 4px focus/hit gutter {:?}",
                             h.act
                         );
+                        // BL4392: every laid-out gallery cell registers its hit zone,
+                        // including cells below the fold: the pane's internal scroll
+                        // reaches them, so a Wallpaper hit may extend past the frame
+                        // while every other control must stay inside it.
                         assert!(
-                            h.y >= 60 && h.y + h.h as i32 <= height as i32,
+                            h.y >= 60
+                                && (h.y + h.h as i32 <= height as i32
+                                    || matches!(&h.act, Act::Wallpaper(_))),
                             "vertical clipping {:?} {}..{}",
                             h.act,
                             h.y,

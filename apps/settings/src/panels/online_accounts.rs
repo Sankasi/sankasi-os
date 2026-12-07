@@ -203,7 +203,7 @@ pub(super) fn draw(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i
     let bw = font.measure(add_label).ceil() as u32 + 32;
     // BL4626: check capability; render proper disabled style with reason line when
     // online accounts are not available, instead of a broken-looking control.
-    let cap = crate::host::capability::control_state("accounts", "online.add");
+    let cap = crate::host::capability::control_state("users", "online.add");
     match &cap {
         crate::host::capability::ControlState::Enabled => {
             // the secondary action: "Add User" in the Users pane is the primary one (look-and-feel section 4)

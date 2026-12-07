@@ -186,7 +186,8 @@ pub fn draw(
 
     // the curated home: Essentials, Popular on Flathub and the category tiles under the hero (the paged grid is "All apps")
     if state.home_visible() {
-        draw_home(buf, theme, font, state, win_w, now);
+        // BL4664: the caller height is the scroll viewport - the 28 px status bar is drawn after this and is not part of it.
+        draw_home(buf, theme, font, state, win_w, height as i32, now);
         if let Some(band) = header_band {
             restore_rows(buf, 0, &band);
         }
@@ -582,7 +583,7 @@ fn draw_featured(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, state:
 }
 
 /// The curated Discover home under the hero: two rows of cards with their section titles, then the category tiles.
-fn draw_home(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, state: &StoreState, win_w: u32, now: std::time::Instant) {
+fn draw_home(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, state: &StoreState, win_w: u32, viewport_bottom: i32, now: std::time::Instant) {
     let mx = crate::browse_model::content_x();
     let (muted, _) = crate::design::tones(theme);
     let cols = crate::browse_model::home_cols(win_w);
@@ -621,6 +622,26 @@ fn draw_home(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, state: &St
     }
     // BL4403: removed the duplicated "Browse by category" tiles — the sidebar already
     // provides category navigation with counts and selected state (desktop-review-4dec.md row 22).
+    // BL4664: the scroll affordance — the same overlay scrollbar as the app page: 6 px, shown while
+    // the home moves, thumb `border` at 60 %. It lives inside the viewport, clear of the reserved 28 px footer band.
+    if let Some(t0) = state.home_scroll_at.get() {
+        let max = state.home_max_scroll(win_w, (viewport_bottom + 28) as u32);
+        if max > 0 && now.saturating_duration_since(t0).as_millis() < 900 {
+            let track = viewport_bottom.max(1);
+            let th = ((track as f32 * track as f32 / (track + max) as f32).round() as i32).clamp(24, track);
+            let ty = ((track - th) as f32 * crate::browse_model::home_scroll() as f32 / max as f32).round() as i32;
+            crate::design::blend_rounded(
+                buf,
+                crate::browse_model::content_x() + crate::browse_model::main_w(win_w) - 10,
+                ty,
+                6,
+                th,
+                3.0,
+                theme.token("border").unwrap_or(theme.line),
+                0.6,
+            );
+        }
+    }
 }
 
 /// One app card in grid slot `slot` of the grid starting at `top` (the Discover grid, and the rows of the home view): the icon or its
@@ -660,18 +681,40 @@ fn draw_card_at(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, state: 
             dt(buf, font, cx + 76, cy + if two { 6 } else { 12 } + i as i32 * 16, line, fg);
         }
         let origin_t = ellipsize_to_width(font, &crate::state::StoreState::origin_display_name(&app.origin), cw - 76 - pad);
-        dt(buf, font, cx + 76, cy + if two { 38 } else { 30 }, &origin_t, muted);
-        for (i, line) in crate::design::wrap_lines(font, &app.summary, cw - 2 * pad, 2).iter().enumerate() {
-            dt(buf, font, cx + pad, cy + 56 + i as i32 * 16, line, secondary);
-        }
+        // BL4713: the publisher line reads in the secondary tone (design loop 7: faint text)
+        dt(buf, font, cx + 76, cy + if two { 38 } else { 30 }, &origin_t, secondary);
+        // BL4729 (design loop 7 the test laptop): the action row is laid out first, then the summary is
+        // clamped to the space above it — a second summary line must never run into the
+        // Install/Open button (top cy + 88) or the category line beside it.
         let (bx, by0, bw, bh) = crate::browse_model::button_rect_t(slot, win_w, top);
         let by = by0 + dy;
+        let line_h = font.line_height().ceil() as i32;
+        let summary_top = cy + 64;
+        let summary_bottom = by - 6; // 6 px clearance above the action row
+        let summary_max = ((summary_bottom - summary_top) / line_h).max(1).min(2) as usize;
+        // BL4659: the summary starts below the icon block, not at cy + 56 — the icon
+        // spans cy + pad..cy + pad + 48 (= cy + 12..cy + 60) and the old y overlapped
+        // its bottom 4 px, baking the glyph tops into the icon's pixels.
+        // BL4708: the action row starts at the Install pill's top; a summary line that
+        // would reach into that band is clipped before the pill's left edge, so the
+        // description and the action areas stay distinct.
+        // BL4729: and the summary is clamped to the lines that fit above that band.
+        for (i, line) in crate::design::wrap_lines(font, &app.summary, cw - 2 * pad, summary_max).iter().enumerate() {
+            let ly = summary_top + i as i32 * line_h;
+            let line_t = if ly + line_h > by {
+                ellipsize_to_width(font, line, bx - (cx + pad) - 8)
+            } else {
+                line.clone()
+            };
+            dt(buf, font, cx + pad, ly, &line_t, secondary);
+        }
         // the category, bottom left, in the space beside the button
         // BL2411: the category as a person reads it ("Audio & Video"), never the raw freedesktop id ("AudioVideo")
         let cat = app.categories.items.first().map(|c| crate::store_core::catalog::human_category(c)).unwrap_or_default();
         if !cat.is_empty() {
             let cat_t = ellipsize_to_width(font, &cat, bx - (cx + pad) - 8);
-            dt(buf, font, cx + pad, by + 6, &cat_t, muted);
+            // BL4713: the category reads in the secondary tone (design loop 7: faint text)
+            dt(buf, font, cx + pad, by + 6, &cat_t, secondary);
         }
         if state.installing.as_ref().is_some_and(|(p, _, _)| *p == app.package_name) {
             // BL3047: progress bar with accent fill on border track, 6 px height, pill radius.
@@ -805,7 +848,11 @@ mod tests {
         let (a, b) = (frame(&rest, &theme), frame(&hot, &theme));
         let (_, _, _, ch) = crate::browse_model::card_rect_t(0, 1200, crate::browse_model::grid_top(true));
         assert_eq!(rgb(&a, cx + cw / 2, cy - 2), rgb(&b, cx + cw / 2, cy - 2), "the hovered card does not rise");
-        assert_eq!(rgb(&a, cx + cw / 2, cy + ch / 2), rgb(&b, cx + cw / 2, cy + ch / 2).map(|v| v), "nor does its body move");
+        // BL4138: the card surface's lift is relative to the page luminance, so the hover also brightens the card's
+        // body slightly; assert the change is subtle (a tint, not a move or a repaint).
+        let pa = rgb(&a, cx + cw / 2, cy + ch / 2);
+        let pb = rgb(&b, cx + cw / 2, cy + ch / 2);
+        assert!(pa.iter().zip(pb.iter()).all(|(x, y)| x.abs_diff(*y) <= 12), "the hover tints the body subtly, not a repaint: {pa:?} vs {pb:?}");
         let lum = |c: [u8; 3]| c[0] as u32 + c[1] as u32 + c[2] as u32;
         assert!(lum(rgb(&b, cx + cw / 2, cy + ch)) < lum(rgb(&a, cx + cw / 2, cy + ch)), "the e1 shadow appears under it");
         let (cx1, cy1, cw1, ch1) = crate::browse_model::card_rect_t(1, 1200, crate::browse_model::grid_top(true));
@@ -1317,21 +1364,11 @@ mod tests {
         let (tx, ty, tw, th) = crate::browse_model::tile_rect(0, 1200);
         // BL1714: the home scrolls. The first row is visible without scrolling, and every tile is reachable by scrolling.
         assert!(crate::browse_model::home_ess_top() + eh <= 772, "the Essentials row is visible without scrolling");
+        // BL4403: the home no longer has category tiles — the two card rows fit the window without scrolling
         let n_tiles = s.browse_categories().len() + 1;
-        let max = crate::browse_model::home_max_scroll(n_tiles, 1200, 772);
-        assert!(max > 0, "this window needs scrolling to reach the tiles");
-        crate::browse_model::set_home_scroll(max);
-        for i in 0..crate::browse_model::tiles_shown(n_tiles, 1200) {
-            let (_, ty_i, _, th_i) = crate::browse_model::tile_rect(i, 1200);
-            assert!(ty_i >= crate::browse_model::FEATURED_Y && ty_i + th_i <= 772, "tile {i} is reachable by scrolling (BL1714)");
-        }
-        crate::browse_model::set_home_scroll(0);
-        assert!((ty..ty + th).any(|py| (tx..tx + tw).any(|px| rgb(&b, px, py) != bg)), "the first tile is drawn");
-        // clicks: a tile opens its category (or All apps), a card opens its page, the button installs
-        let mut c = mk();
-        let (tx, ty, tw, th) = crate::browse_model::tile_rect(0, 1200);
-        c.handle_click(tx + tw / 2, ty + th / 2, 1200);
-        assert!(c.discover_all && !c.home_visible(), "All apps tile shows the grid");
+        assert_eq!(crate::browse_model::home_max_scroll(n_tiles, 1200, 772), 0, "BL4403: without the tiles the home fits the window");
+        assert!(crate::browse_model::home_tiles_top() + eh <= 772, "the content ends inside the viewport");
+        // clicks: a card opens its page, the button installs
         let mut c = mk();
         let (bx, by, bw, bh) = crate::browse_model::button_rect_t(0, 1200, crate::browse_model::home_ess_top());
         assert!(matches!(c.handle_click(bx + bw / 2, by + bh / 2, 1200), crate::state::ClickAction::Install(_)), "the card's button installs");
@@ -1441,9 +1478,9 @@ mod bl1234_design_fix_tests {
     #[test]
     fn bl1234_popular_top_reflects_increased_spacing() {
         let pop_top = crate::browse_model::home_pop_top();
-        // home_ess_top(252) + CARD_H(168) + HOME_SECTION_GAP(24) + HOME_TITLE_H(32) = 476 (BL3992: the banner is the compact 120 px)
+        // home_ess_top(252) + CARD_H(128, BL4514) + HOME_SECTION_GAP(24) + HOME_TITLE_H(32) = 436
         assert_eq!(
-            pop_top, 476,
+            pop_top, 436,
             "BL1234: popular top must reflect new spacing constants"
         );
     }
@@ -1453,9 +1490,9 @@ mod bl1234_design_fix_tests {
     #[test]
     fn bl1234_tiles_top_reflects_increased_spacing() {
         let tiles_top = crate::browse_model::home_tiles_top();
-        // home_pop_top(476) + CARD_H(168) + HOME_SECTION_GAP(24) + HOME_TITLE_H(32) = 700 (BL3992)
+        // home_pop_top(436) + CARD_H(128, BL4514) + HOME_SECTION_GAP(24) + HOME_TITLE_H(32) = 620
         assert_eq!(
-            tiles_top, 700,
+            tiles_top, 620,
             "BL1234: tiles top must reflect new spacing constants"
         );
     }
@@ -1830,6 +1867,10 @@ mod bl3978_tests;
 #[path = "bl4514_tests.rs"]
 mod bl4514_tests;
 
+#[cfg(test)]
+#[path = "bl4708_tests.rs"]
+mod bl4708_tests;
+
 /// BL4061 (design, batch 43): the Store browse screen renders its category navigation as text labels with the accent (All apps) and tinted hue tiles — and no diagonal marks beside the state indicators (BL4101 removed the diagonals for text labels). Measured on the shipped draw path at 1200 x 772.
 #[test]
 fn bl4061_the_browse_screen_renders_category_navigation_without_diagonal_marks_at_scale_2() {
@@ -1851,4 +1892,157 @@ fn bl4061_the_browse_screen_renders_category_navigation_without_diagonal_marks_a
     // sample near the button's top edge (clear of the centred label ink): the accent fill runs the full width
     let fill = (bx..bx + bw).filter(|&xx| at(xx, by + 4) == accent).count();
     assert!(fill >= bw as usize - 2, "the Install button is the solid accent fill, not a diagonal-marked state: {fill} of {bw} px");
+}
+
+#[cfg(test)]
+mod bl4713_tests {
+    use super::*;
+    use sankasi_toolkit::render::{u32_to_rgb, Renderer};
+    use sankasi_toolkit::text::FontCache;
+    use sankasi_ui::theme::Theme;
+
+    fn app(name: &str, summary: &str) -> crate::store_core::appstream::AppInfo {
+        crate::store_core::appstream::AppInfo {
+            id: "com.example.card".into(),
+            name: name.into(),
+            summary: summary.into(),
+            package_name: "com.example.card".into(),
+            origin: "flathub".into(),
+            ..Default::default()
+        }
+    }
+
+    fn draw_one_card(theme: &Theme, app: &crate::store_core::appstream::AppInfo) -> Renderer {
+        let mut font = FontCache::new(13.0);
+        let mut s = crate::state::StoreState::new_for_test();
+        s.catalog = crate::store_core::catalog::Catalog::new(vec![app.clone()]);
+        let mut buf = Renderer::new(1200, 800);
+        buf.clear(theme.token("bg").unwrap_or(theme.bg));
+        draw(
+            std::time::Instant::now(),
+            &mut buf,
+            theme,
+            &mut font,
+            0,
+            0,
+            1200,
+            772,
+            &s,
+        );
+        buf
+    }
+
+    /// BL4713: the summary starts at cy + 64, strictly below the icon block
+    /// (icon spans cy + pad .. cy + pad + 48 = cy + 12 .. cy + 60), so text
+    /// never bakes into the icon's pixels.
+    #[test]
+    fn bl4713_summary_starts_below_the_icon_block() {
+        let pad = sankasi_toolkit::spacing::CARD_PAD as i32;
+        let icon_bottom = pad + 48;
+        let summary_y = 64;
+        assert!(
+            summary_y >= icon_bottom + 4,
+            "BL4713: the summary must clear the icon block by >= 4 px"
+        );
+        // and the shipped path really paints the summary at that offset
+        // (BL4729: the offset is `summary_top`, clamped against the action row)
+        let src = include_str!("ui_browse.rs");
+        assert!(src.contains("let summary_top = cy + 64;"),
+            "BL4713: draw_card_at paints the summary below the icon block");
+    }
+
+    /// BL4729 (design loop 7 the test laptop): card text hierarchy — the summary is clamped to
+    /// the space above the action row, so its last line never runs into the
+    /// Install/Open button or the category line beside it. Pixel test: draw a
+    /// card with a long summary and assert the band between the summary's last
+    /// possible line and the button top holds no foreground/secondary ink in
+    /// the button's column.
+    #[test]
+    fn bl4729_summary_never_collides_with_the_action_row() {
+        let theme = Theme::dark();
+        let app = crate::store_core::appstream::AppInfo {
+            id: "org.example.LongSummary".into(),
+            name: "Long Summary App".into(),
+            summary: "A very long descriptive summary that certainly wraps onto more than one line in a narrow card column".into(),
+            ..Default::default()
+        };
+        let buf = draw_one_card(&theme, &app);
+        let rgb = |b: &Renderer, x: i32, y: i32| u32_to_rgb(b.pixels()[(y as u32 * b.size().0 + x as u32) as usize]);
+        let top = crate::browse_model::grid_top(true);
+        let (bx, by, bw, bh) = crate::browse_model::button_rect_t(0, 1200, top);
+        let bg = theme.token("bg").unwrap_or(theme.bg);
+        // the 6 px clearance band above the button holds no ink brighter than bg
+        let band_ink = (bx..bx + bw).any(|x| (by - 6..by).any(|y| {
+            let c = rgb(&buf, x, y);
+            c != bg && c != crate::design::card_fill(&theme)
+        }));
+        assert!(!band_ink, "BL4729: no summary text may enter the clearance band above the action row");
+        // and the summary itself is still visible (clamped, not erased)
+        let (cx, cy, cw, _) = crate::browse_model::card_rect_w(0, 1200);
+        let pad = sankasi_toolkit::spacing::CARD_PAD as i32;
+        let summary_visible = (cx + pad..cx + cw - pad).any(|x| (cy + 64..by - 6).any(|y| rgb(&buf, x, y) != crate::design::card_fill(&theme)));
+        assert!(summary_visible, "BL4729: the clamped summary still paints at least one line");
+    }
+
+    /// BL4713: a long app name wraps to two lines inside the card (BL1787)
+    /// instead of truncating into the icon column.
+    #[test]
+    fn bl4713_long_name_wraps_inside_card() {
+        let mut font = FontCache::new(13.0);
+        let (cx, _, cw, _) =
+            crate::browse_model::card_rect_t(0, 1200, crate::browse_model::grid_top(true));
+        let pad = sankasi_toolkit::spacing::CARD_PAD as i32;
+        let _ = cx;
+        let long = "An Extremely Long Application Name That Cannot Fit On One Card Line";
+        let lines = crate::design::wrap_lines(&mut font, long, cw - 76 - pad, 2);
+        assert!(
+            lines.len() == 2,
+            "BL4713: a long name wraps to two lines, got {lines:?}"
+        );
+        let one = crate::design::wrap_lines(&mut font, "Short", cw - 76 - pad, 2);
+        assert_eq!(one.len(), 1, "BL4713: a short name stays on one line");
+    }
+
+    /// BL4713: publisher and category text use the readable secondary tone,
+    /// not the faint muted tone, in light and dark themes (design loop 7).
+    #[test]
+    fn bl4713_publisher_and_category_use_readable_tone() {
+        for theme in [Theme::light(), Theme::dark()] {
+            let (muted, secondary) = crate::design::tones(&theme);
+            assert_ne!(muted, secondary, "BL4713: tones must differ");
+            let src = include_str!("ui_browse.rs");
+            assert!(
+                src.contains("BL4713: the publisher line reads in the secondary tone"),
+                "BL4713: draw_card_at paints the origin in the secondary tone"
+            );
+            assert!(
+                src.contains("BL4713: the category reads in the secondary tone"),
+                "BL4713: draw_card_at paints the category in the secondary tone"
+            );
+            // contrast: the secondary tone reaches 4.5:1 on the raised surface
+            let raised = sankasi_toolkit::controls::raised(&theme);
+            let lum = |c: [u8; 3]| -> f64 {
+                let f: Vec<f64> = c
+                    .iter()
+                    .map(|&v| {
+                        let v = v as f64 / 255.0;
+                        if v <= 0.03928 {
+                            v / 12.92
+                        } else {
+                            ((v + 0.055) / 1.055).powf(2.4)
+                        }
+                    })
+                    .collect();
+                0.2126 * f[0] + 0.7152 * f[1] + 0.0722 * f[2]
+            };
+            let ratio = |a: [u8; 3], b: [u8; 3]| {
+                let (l1, l2) = (lum(a), lum(b));
+                (l1.max(l2) + 0.05) / (l1.min(l2) + 0.05)
+            };
+            assert!(
+                ratio(secondary, raised) >= 4.5,
+                "BL4713: the secondary tone must stay readable on the card surface"
+            );
+        }
+    }
 }

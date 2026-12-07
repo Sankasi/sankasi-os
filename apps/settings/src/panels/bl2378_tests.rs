@@ -1,5 +1,6 @@
-//! BL2378 (design review 2026-11-28-2025, look-and-feel section 4): in the Users pane "Add User" is the primary action (accent
-//! fill) and "Add online account" the secondary one (the raised, outlined button)
+//! BL2378 (design review 2026-11-28-2025, look-and-feel section 4), updated by BL4393 (desktop-review-4dec row 27): the Users
+//! pane's add actions are SECONDARY (the raised, outlined button): "Add user…" beside the accounts card and "Add online
+//! account" in the online-accounts section. No primary (accent fill) button lives on this pane.
 use super::*;
 use crate::accounts::{install_fake_accounts, FakeAccountsService};
 
@@ -21,13 +22,18 @@ fn bl2378_add_user_is_primary_and_add_online_account_is_secondary() {
     draw_users(&mut buf, &theme, &mut FontCache::new(13.0), 272, 36, 640);
     let primaries: Vec<String> = PRIMARY_LOG.with(|l| l.borrow().iter().map(|(t, _)| t.clone()).collect());
     let secondaries: Vec<String> = SECONDARY_LOG.with(|l| l.borrow().iter().map(|(t, _)| t.clone()).collect());
-    assert!(primaries.iter().any(|t| t == "Add User") && !primaries.iter().any(|t| t == "Add online account"), "primary: {primaries:?}");
-    assert_eq!(secondaries, ["Add online account"]);
+    // BL4393 renamed the Users pane's add action to "Add user…" and made it secondary; the
+    // pane has no primary (accent fill) button — both add actions log as secondary.
+    assert!(primaries.is_empty(), "no primary button on the Users pane (BL4393): {primaries:?}");
+    assert!(secondaries.iter().any(|t| t == "Add user\u{2026}"), "add-user button is secondary: {secondaries:?}");
+    assert!(secondaries.iter().any(|t| t == "Add online account"), "add-online-account is secondary: {secondaries:?}");
     let rect = |want: &dyn Fn(&Act) -> bool| hits::all().into_iter().find(|h| want(&h.act)).map(|h| (h.x, h.y, h.w, h.h)).expect("the button's hit rectangle");
     let (ax, ay, _, ah) = rect(&|a| matches!(a, Act::AddUser { .. }));
     let (ox, oy, _, oh) = rect(&|a| matches!(a, Act::OnlineAdd));
     let accent = theme.token("accent").unwrap();
-    assert_eq!(sample(&buf, ax + 4, ay + ah / 2), accent, "Add User is the accent fill");
+    let add_face = sample(&buf, ax + 4, ay + ah / 2);
+    assert_eq!(add_face, sankasi_toolkit::controls::raised(&theme), "Add user… is the raised (secondary) face per BL4393");
+    assert_ne!(add_face, accent);
     let face = sample(&buf, ox + 4, oy + oh / 2);
     assert_eq!(face, sankasi_toolkit::controls::raised(&theme), "Add online account is the raised face");
     assert_ne!(face, accent);
@@ -45,9 +51,9 @@ fn bl2380_the_users_list_avatar_has_a_one_pixel_border_ring() {
         hits::clear();
         draw_users(&mut buf, &theme, &mut FontCache::new(13.0), 272, 36, 640);
         let a = hits::all().into_iter().find(|h| matches!(h.act, Act::AvatarOpen(_))).expect("the avatar");
-        // the avatar is a 32 px circle since BL3986 (the unified account row; BL2548 had 20 px in a 28 px target): its box is the centred 32 px
-        let inset = (a.w - 32) / 2;
-        let (ax, ay, aw, ah) = (a.x + inset, a.y + inset, 32, 32);
+        // BL4393 made the avatar a 40 px circle (was 32 px since BL3986); its hit box is the avatar itself
+        let size = a.w.min(a.h);
+        let (ax, ay, aw, ah) = (a.x, a.y, size, size);
         let border = theme.token("border").unwrap();
         let cy = ay + ah / 2;
         let near = |p: [u8; 3]| (0..3).all(|c| (p[c] as i32 - border[c] as i32).abs() <= 2);

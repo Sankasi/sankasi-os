@@ -4,7 +4,9 @@ use super::*;
 
 #[test]
 fn bl3964_history_and_utilities_labels_head_their_groups_with_a_12px_top_margin() {
-    let s = Sidebar::new();
+    // BL4401: tools start collapsed; expand them so the UTILITIES header is visible.
+    let mut s = Sidebar::new();
+    s.tools_expanded = true;
     let heads = s.group_headers();
     let names: Vec<&str> = heads.iter().map(|h| h.1).collect();
     assert_eq!(names, ["HISTORY", "UTILITIES"], "the built-in rows are grouped under HISTORY and UTILITIES");

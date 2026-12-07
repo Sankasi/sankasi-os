@@ -112,7 +112,15 @@ fn bl1397_applied_badge_renders_full_label_and_check_in_both_themes_and_scales()
             for (width, height) in [(480, 1000), (596, 540), (596, 700), (900, 800)] {
                 // Keyboard focus is on the other tile; it cannot change In use.
                 let (image, hits) = frame(&theme, width, height, scale, 1, &entries, "");
-                expect_badge(&image, &theme, tile(&hits, &entries[0].file));
+                let applied = tile(&hits, &entries[0].file);
+                // BL4618: a cell whose bottom (thumbnail + caption) passes the
+                // footer clearance is not painted in this frame (the pane's
+                // internal scroll brings it in); the badge probe needs pixels.
+                let cell_h = if height as i32 - 60 - 16 < SHORT_BELOW { 44 } else { 80 };
+                let footer = if crate::pane_reset::has_reset("Wallpaper") { crate::panels::links_ui::FOOTER_H } else { 0 };
+                if applied.y + cell_h + 26 <= image.size().1 as i32 - footer - 32 {
+                    expect_badge(&image, &theme, applied);
+                }
                 if width == 596 && height == 700 && scale == 1.0 {
                     let rgb: Vec<u8> = image
                         .pixels()

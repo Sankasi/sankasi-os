@@ -5,7 +5,7 @@
 //! Test: create account "testuser", assert user exists in /etc/passwd post-setup, login with
 //! credentials succeeds, verify avatar persisted to ~/.face.
 
-use crate::{WelcomeState, WelcomeStep, PasswordStrength, AVATAR_COLOURS};
+use crate::{PasswordStrength, WelcomeState, WelcomeStep, AVATAR_COLOURS};
 
 /// Helper: create a state already on the Account step without calling next_step()
 /// (which triggers Wi-Fi D-Bus scans that hang on loaded systems).
@@ -19,20 +19,31 @@ fn account_state() -> WelcomeState {
 #[test]
 fn bl3038_account_step_is_reachable() {
     let state = account_state();
-    assert_eq!(state.step, WelcomeStep::Account, "BL3038: must be on Account step");
+    assert_eq!(
+        state.step,
+        WelcomeStep::Account,
+        "BL3038: must be on Account step"
+    );
 }
 
 /// BL3038: avatar picker offers exactly 8 generated options.
 #[test]
 fn bl3038_avatar_picker_has_8_options() {
-    assert_eq!(AVATAR_COLOURS.len(), 8, "BL3038: avatar picker must offer 8 options");
+    assert_eq!(
+        AVATAR_COLOURS.len(),
+        8,
+        "BL3038: avatar picker must offer 8 options"
+    );
 }
 
 /// BL3038: selected_avatar defaults to 0.
 #[test]
 fn bl3038_selected_avatar_defaults_to_zero() {
     let state = WelcomeState::new();
-    assert_eq!(state.selected_avatar, 0, "BL3038: selected_avatar must default to 0");
+    assert_eq!(
+        state.selected_avatar, 0,
+        "BL3038: selected_avatar must default to 0"
+    );
 }
 
 /// BL3038: password strength meter classifies weak passwords correctly.
@@ -57,8 +68,14 @@ fn bl3038_password_strength_strong() {
     // Actually re-check: the function requires len >= 12 AND classes >= 3 for Strong.
     // MyP@ssw0rd! has len=11, so it should be Fair, not Strong. The first assertion was wrong too.
     // Use a password that definitely meets both criteria: ≥12 chars AND ≥3 classes.
-    assert_eq!(PasswordStrength::of("MyP@ssw0rd!X"), PasswordStrength::Strong); // 12 chars, 4 classes
-    assert_eq!(PasswordStrength::of("Abcdefgh1!xy"), PasswordStrength::Strong); // 12 chars, 4 classes
+    assert_eq!(
+        PasswordStrength::of("MyP@ssw0rd!X"),
+        PasswordStrength::Strong
+    ); // 12 chars, 4 classes
+    assert_eq!(
+        PasswordStrength::of("Abcdefgh1!xy"),
+        PasswordStrength::Strong
+    ); // 12 chars, 4 classes
 }
 
 /// BL3038: password strength fraction maps correctly to meter fill.
@@ -76,8 +93,14 @@ fn bl3038_empty_username_blocks_advance() {
     state.username = String::new();
     state.full_name = "Test User".into();
     state.password = "correct horse".into();
-    assert!(!state.next_step(), "BL3038: empty username must block advance");
-    assert!(state.name_error, "BL3038: name_error must be set for empty username");
+    assert!(
+        !state.next_step(),
+        "BL3038: empty username must block advance"
+    );
+    assert!(
+        state.name_error,
+        "BL3038: name_error must be set for empty username"
+    );
 }
 
 /// BL3038: empty full_name prevents advancing past Account step.
@@ -87,8 +110,14 @@ fn bl3038_empty_full_name_blocks_advance() {
     state.username = "testuser".into();
     state.full_name = String::new();
     state.password = "correct horse".into();
-    assert!(!state.next_step(), "BL3038: empty full_name must block advance");
-    assert!(state.name_error, "BL3038: name_error must be set for empty full_name");
+    assert!(
+        !state.next_step(),
+        "BL3038: empty full_name must block advance"
+    );
+    assert!(
+        state.name_error,
+        "BL3038: name_error must be set for empty full_name"
+    );
 }
 
 /// BL3038: valid account fields allow advancing past Account step.
@@ -100,23 +129,53 @@ fn bl3038_valid_account_allows_advance() {
     state.username = "testuser".into();
     state.full_name = "Test User".into();
     state.password = "correct horse".into();
-    assert!(state.next_step(), "BL3038: valid account must allow advance");
-    assert!(!state.name_error, "BL3038: name_error must be clear for valid account");
-    assert!(!state.password_error, "BL3038: password_error must be clear for valid password");
+    assert!(
+        state.next_step(),
+        "BL3038: valid account must allow advance"
+    );
+    assert!(
+        !state.name_error,
+        "BL3038: name_error must be clear for valid account"
+    );
+    assert!(
+        !state.password_error,
+        "BL3038: password_error must be clear for valid password"
+    );
 }
 
-/// BL3038: write_face creates ~/.face with the avatar index.
+/// BL3038: write_face creates ~/.face; BL4702: it is a real PNG of the
+/// picked avatar, so the lock screen renders the same picture Welcome showed.
 #[test]
 fn bl3038_write_face_persists_avatar() {
     // Use a temp HOME so we don't touch the real ~/.face.
     let dir = tempfile::tempdir().expect("tempdir");
     std::env::set_var("HOME", dir.path());
     let result = crate::write_face(3);
-    assert!(result.is_ok(), "BL3038: write_face must succeed: {:?}", result.err());
+    assert!(
+        result.is_ok(),
+        "BL3038: write_face must succeed: {:?}",
+        result.err()
+    );
     let face_path = dir.path().join(".face");
-    assert!(face_path.exists(), "BL3038: ~/.face must exist after write_face");
-    let content = std::fs::read_to_string(&face_path).expect("read .face");
-    assert!(content.contains("avatar:3"), "BL3038: ~/.face must contain avatar index");
+    assert!(
+        face_path.exists(),
+        "BL3038: ~/.face must exist after write_face"
+    );
+    // BL4702: the file is a real PNG (the greeter loads it via load_avatar_image).
+    let bytes = std::fs::read(&face_path).expect("read .face");
+    assert_eq!(
+        &bytes[..8],
+        b"\x89PNG\r\n\x1a\n",
+        "BL4702: ~/.face is a real PNG"
+    );
+    let img = image::load_from_memory(&bytes).expect("BL4702: decode .face PNG");
+    let (bg, _) = crate::AVATAR_COLOURS[3];
+    let c = img.to_rgba8().get_pixel(48, 30).0;
+    assert_eq!(
+        (c[0], c[1], c[2]),
+        (bg[0], bg[1], bg[2]),
+        "BL4702: the PNG shows the picked avatar colour"
+    );
     // Restore HOME.
     std::env::remove_var("HOME");
 }
@@ -144,5 +203,8 @@ fn bl3038_account_step_renders_without_panic() {
 fn bl3038_slow_token_is_360ms() {
     // look-and-feel.md §9: slow = 360 ms.
     const SLOW_MS: f64 = 360.0;
-    assert_eq!(SLOW_MS, 360.0, "BL3038: Account step must use slow token (360 ms)");
+    assert_eq!(
+        SLOW_MS, 360.0,
+        "BL3038: Account step must use slow token (360 ms)"
+    );
 }

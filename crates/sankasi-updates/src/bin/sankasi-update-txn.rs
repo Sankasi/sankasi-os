@@ -12,9 +12,8 @@ fn main() {
     let result: Result<(), String> = match cmd.as_str() {
         "begin" => transaction::begin(&dir, &host, now).map(|j| println!("update transaction {} (snapshot: {})", j.id, if j.snapshot.is_empty() { "none" } else { &j.snapshot })).map_err(|e| e.to_string()),
         "finish" => transaction::finish(&dir, &host)
-            .map(|f| match f {
-                Finished::Kept => eprintln!("sankasi-update-txn: packages were left half-configured; the next boot rolls the update back"),
-                _ => {}
+            .map(|f| if f == Finished::Kept {
+                eprintln!("sankasi-update-txn: packages were left half-configured; the next boot rolls the update back")
             })
             .map_err(|e| e.to_string()),
         "recover" => transaction::recover(&dir, &host, now).map(|n| if let Some(n) = n { println!("rollback notice {} ({})", n.id, n.restored.as_str()) }).map_err(|e| e.to_string()),

@@ -426,7 +426,16 @@ impl InstallerState {
                 }
                 let n = self.disks.len() as i32;
                 let cur = self.selected_disk.map(|i| i as i32).unwrap_or(if delta > 0 { -1 } else { 0 });
-                self.selected_disk = Some((cur + delta).rem_euclid(n) as usize);
+                // BL4736: skip the installer's own medium: Up/Down lands on real destinations only.
+                let mut next = (cur + delta).rem_euclid(n) as usize;
+                for _ in 0..n {
+                    if !self.disks[next].is_live_system { break; }
+                    next = ((next as i32 + delta).rem_euclid(n)) as usize;
+                }
+                if self.disks[next].is_live_system {
+                    return Outcome::None;
+                }
+                self.selected_disk = Some(next);
                 self.error_message = None;
                 Outcome::Changed
             }
@@ -565,6 +574,9 @@ impl InstallerState {
 
     fn choose_mode(&mut self, mode: PartitionMode) {
         self.partition_mode = mode;
+        // BL4736: an explicit choice of installation type is remembered; re-advancing the disk
+        // step restores it instead of silently falling back to the destructive default.
+        self.partition_mode_chosen = true;
         if mode == PartitionMode::Alongside {
             self.encrypt = false;
             self.luks_passphrase.clear();
@@ -790,7 +802,8 @@ impl InstallerState {
                 }
             }
             Hit::Disk(i) => {
-                if i < self.disks.len() {
+                // BL4736: the installer's own medium is not a destination: selecting it does nothing.
+                if i < self.disks.len() && !self.disks[i].is_live_system {
                     self.selected_disk = Some(i);
                     // BL3265: reset acknowledgement when switching disks so the user must re-confirm.
                     self.erase_acknowledged = false;
@@ -927,6 +940,50 @@ mod tests {
         s
     }
 
+    /// BL4736: the installer USB is not a destination: clicking it changes nothing.
+    #[test]
+    fn bl4736_live_medium_click_changes_nothing() {
+        let mut s = st();
+        s.selected_disk = Some(0);
+        let out = s.apply_hit(Hit::Disk(1));
+        assert_eq!(out, Outcome::None, "BL4736: the live medium must not be clickable");
+        assert_eq!(s.selected_disk, Some(0));
+        let out = s.apply_hit(Hit::Disk(0));
+        assert_eq!(out, Outcome::Changed);
+        assert_eq!(s.selected_disk, Some(0));
+    }
+
+    /// BL4736: Up/Down skips the installer medium so only real destinations are reachable.
+    #[test]
+    fn bl4736_nav_skips_the_live_medium() {
+        let mut s = st();
+        s.step = Step::DiskSelect;
+        s.selected_disk = Some(0);
+        s.nav(1);
+        assert_eq!(s.selected_disk, Some(0));
+        s.disks.push(disk("/dev/sdc", false, vec![]));
+        s.nav(1);
+        assert_eq!(s.selected_disk, Some(2), "BL4736: Down from 0 skips the medium to /dev/sdc");
+        s.nav(1);
+        assert_eq!(s.selected_disk, Some(0));
+    }
+
+    /// BL4736: an explicit installation type survives re-advancing the disk step.
+    #[test]
+    fn bl4736_explicit_mode_is_restored_not_reset() {
+        let mut s = st();
+        s.selected_disk = Some(0);
+        s.choose_mode(PartitionMode::Manual);
+        assert!(s.partition_mode_chosen);
+        s.step = Step::DiskSelect;
+        s.try_advance();
+        assert_eq!(s.partition_mode, PartitionMode::Manual, "BL4736: the explicit choice is restored");
+        let mut s2 = st();
+        s2.selected_disk = Some(0);
+        s2.step = Step::DiskSelect;
+        s2.try_advance();
+        assert_eq!(s2.partition_mode, PartitionMode::Automatic, "BL4736: no prior choice falls back to erase");
+    }
     #[test]
     fn whole_wizard_by_keys_and_text() {
         let mut s = st();
@@ -1016,9 +1073,11 @@ mod tests {
     fn the_live_disk_cannot_be_chosen_and_esc_goes_back() {
         let mut s = st();
         s.step = Step::DiskSelect;
-        s.nav(1);
-        s.nav(1);
-        assert_eq!(s.selected_disk, Some(1));
+        s.selected_disk = Some(0);
+        // BL4736: nav never lands on the live medium, so pick it directly to exercise the advance guard.
+        s.apply_hit(Hit::Disk(1));
+        assert_eq!(s.selected_disk, Some(0), "BL4736: the live medium is not clickable");
+        s.selected_disk = Some(1);
         assert_eq!(s.try_advance(), Outcome::Changed, "the disk running the live system is refused");
         assert!(s.error_message.as_deref().unwrap_or("").contains("live system"));
         assert_eq!(s.try_back(), Outcome::Moved);
@@ -1309,11 +1368,11 @@ mod bl2181_tests {
         s.nav(1);
         assert_eq!(s.selected_disk, Some(0), "BL2181: Down must select first disk");
 
-        // Down again wraps to second disk.
+        // Down again: the only other disk is the installer medium, which BL4736 makes unavailable — the selection stays.
         s.nav(1);
-        assert_eq!(s.selected_disk, Some(1), "BL2181: Down must wrap to second disk");
+        assert_eq!(s.selected_disk, Some(0), "BL4736: Down must not land on the installer medium");
 
-        // Up wraps back to first.
+        // Up keeps it there too.
         s.nav(-1);
         assert_eq!(s.selected_disk, Some(0), "BL2181: Up must wrap back");
     }
@@ -1488,4 +1547,5 @@ mod bl2181_tests {
             s.step
         );
     }
+
 }

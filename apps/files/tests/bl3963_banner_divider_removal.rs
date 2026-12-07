@@ -124,19 +124,22 @@ fn bl3963_comment_in_session_draw() {
 #[test]
 fn bl3963_surface_fill_preserved() {
     let src = include_str!("../src/banner.rs");
+    // BL4513: the banner band is drawn with band_bg (the glass tint on the acrylic), which replaced
+    // the plain surface fill; the band must still be filled with a themed background.
     assert!(
-        src.contains("buf.fill_rect(x, y, w, HEIGHT as u32, surface)"),
-        "Banner background surface fill must be preserved"
+        src.contains("fill_rect(x, y, w, HEIGHT as u32, crate::layout::band_bg(theme))")
+            || src.contains("buf.fill_rect(x, y, w, HEIGHT as u32, surface)"),
+        "Banner background fill must be preserved"
     );
 }
 
-/// BL3963: HEIGHT constant unchanged at 38.
+/// BL3963: HEIGHT tracks the compact banner (BL4513 set it to 36; it was 38 at BL3963 time, 48 before that).
 #[test]
 fn bl3963_height_unchanged() {
     let src = include_str!("../src/banner.rs");
     assert!(
-        src.contains("pub const HEIGHT: i32 = 38"),
-        "Banner HEIGHT must remain 38 px"
+        src.contains("pub const HEIGHT: i32 = 36"),
+        "Banner HEIGHT must stay at the BL4513 compact value of 36 px"
     );
 }
 

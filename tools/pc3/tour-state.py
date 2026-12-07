@@ -14,7 +14,15 @@ import sys
 # BL4484: python3 -I excludes the script directory from sys.path, so runtime_dir
 # must be found explicitly. Insert the script's own directory at the front.
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from runtime_dir import compositor_sock
+# BL4627: a broken deployment (runtime_dir.py not deployed next to this script)
+# must be loud: exit 2 with a stderr line, never a bare traceback that tstate()'s
+# 2>/dev/null swallows — that silent skip is what left the test laptop loop 5b with 14
+# closed-surface captures (every self-check looked like "no socket, skip").
+try:
+    from runtime_dir import compositor_sock
+except ImportError as e:
+    sys.stderr.write("tour-state: broken deployment: %s\n" % e)
+    sys.exit(2)
 
 
 def report(path):
@@ -66,10 +74,30 @@ def tiles(rep):
     return own + bar
 
 
+
+
+def overview_open(rep):
+    """BL4723: whether the window overview is open — the inspect tree carries an
+    `Overview` group (role group, name Overview, with a Windows list) only while
+    it is up (compositor/src/shell/overview.rs a11y)."""
+    tree = rep.get("tree") or {}
+
+    def find(node):
+        if isinstance(node, dict):
+            if str(node.get("role", "")).lower() == "group" and str(node.get("name", "")) == "Overview":
+                return True
+            return any(find(v) for v in node.values() if isinstance(v, (dict, list)))
+        if isinstance(node, list):
+            return any(find(v) for v in node)
+        return False
+
+    return find(tree)
+
+
 def line(rep):
     stage = (rep.get("capture") or {}).get("stage", "idle")
     popups = sorted({b.get("namespace", "") for b in rep.get("bands", []) if b.get("namespace", "").startswith("sankasi-") and b.get("namespace") != "sankasi-top-bar"})
-    return "capture=%s tiles=%d popups=%s" % (stage, tiles(rep), ",".join(popups) if popups else "-")
+    return "capture=%s tiles=%d overview=%d popups=%s" % (stage, tiles(rep), 1 if overview_open(rep) else 0, ",".join(popups) if popups else "-")
 
 
 if __name__ == "__main__":

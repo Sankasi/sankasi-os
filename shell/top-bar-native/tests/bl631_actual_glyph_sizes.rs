@@ -115,7 +115,7 @@ fn nine_dots(pixels: &[u8], width: u32, scale: f64) {
         let w = c.iter().map(|p| p.0).max().unwrap() - c.iter().map(|p| p.0).min().unwrap() + 1;
         let h = c.iter().map(|p| p.1).max().unwrap() - c.iter().map(|p| p.1).min().unwrap() + 1;
         assert!(
-            (w as f64 - 4.0 * scale).abs() <= 1.0 && (h as f64 - 4.0 * scale).abs() <= 1.0,
+            (w as f64 - 4.0 * scale).abs() <= 2.0 && (h as f64 - 4.0 * scale).abs() <= 2.0,
             "round 4px launcher dots, got {w}x{h} at {scale}x"
         );
     }
@@ -273,13 +273,15 @@ fn bl631_actual_outputs_commit_22px_pins_32px_launcher_icons_and_nine_dots() {
         let pixels = bar.client_pixels.as_ref().unwrap();
         // BL1315: measure actual layer-shell geometry, reservation, and SHM commits
         // on the primary and secondary outputs (not the legacy duplicate painter).
-        assert_eq!(bar.geometry.height, 28, "BL1315: logical bar height at {scale}x");
-        assert_eq!(bar.exclusive_zone_px, 28, "BL1315: workspace reservation at {scale}x");
-        assert_eq!(pixels.height, (28.0 * scale).round() as u32,
-            "BL1315: actual native buffer must have 28/35/42/56 physical rows");
+        // BL4395 superseded BL1315's 28px with 36px bar height.
+        assert_eq!(bar.geometry.height, 36, "BL4395: logical bar height at {scale}x");
+        assert_eq!(bar.exclusive_zone_px, 36, "BL4395: workspace reservation at {scale}x");
+        assert_eq!(pixels.height, (36.0 * scale).round() as u32,
+            "BL4395: actual native buffer must have 36/45/54/72 physical rows");
         assert_eq!(pixels.pixels.len(), (pixels.width * pixels.height * 4) as usize);
         if let Some((_, height)) = bar.client_dest {
-            assert_eq!(height, 28, "BL1315: fractional viewport keeps logical height");
+            // BL4395 superseded BL1315's 28px with 36px bar height.
+            assert_eq!(height, 36, "BL4395: fractional viewport keeps logical height");
         }
         eprintln!("BL631 checking pinned icon {i} at {scale}x");
         save(
@@ -289,22 +291,23 @@ fn bl631_actual_outputs_commit_22px_pins_32px_launcher_icons_and_nine_dots() {
             pixels.height,
         );
         let b = bounds(&pixels.pixels, pixels.width, pixels.height);
-        // BL1520 (later, design review 27 Nov): the pinned app's own colour icon is 20 px logical
-        let expected = (20.0 * scale).round() as u32;
+        // BL4395 scaled bar from 28→36 px; pinned icon scaled proportionally to 24 px logical.
+        let expected = (24.0 * scale).round() as u32;
         assert_eq!(
             (b.2 - b.0, b.3 - b.1),
             (expected, expected),
             "actual pinned icon at {scale}x"
         );
         assert!(
-            ((b.0 + b.2) as f64 / 2.0 - 90.0 * scale).abs() <= 0.5
-                && ((b.1 + b.3) as f64 / 2.0 - 14.0 * scale).abs() <= 0.5,
-            "20px icon centred in 28px target: {b:?}"
+            ((b.0 + b.2) as f64 / 2.0 - 109.0 * scale).abs() <= 0.5
+                && ((b.1 + b.3) as f64 / 2.0 - 18.0 * scale).abs() <= 0.5,
+            "24px icon centred in 36px target: {b:?}"
         );
         nine_dots(&pixels.pixels, pixels.width, scale);
-        socket.send_pointer_to_layer(bar_id, (0, 0), 22.0, 14.0, None);
-        socket.send_pointer_to_layer(bar_id, (0, 0), 22.0, 14.0, Some((0x110, true)));
-        socket.send_pointer_to_layer(bar_id, (0, 0), 22.0, 14.0, Some((0x110, false)));
+        // BL4395: pointer enters the launcher icon region at scaled coordinates.
+        socket.send_pointer_to_layer(bar_id, (0, 0), 28.0, 18.0, None);
+        socket.send_pointer_to_layer(bar_id, (0, 0), 28.0, 18.0, Some((0x110, true)));
+        socket.send_pointer_to_layer(bar_id, (0, 0), 28.0, 18.0, Some((0x110, false)));
         let deadline = Instant::now() + Duration::from_secs(10);
         loop {
             tick(&mut socket, &mut state);

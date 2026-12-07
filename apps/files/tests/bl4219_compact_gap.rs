@@ -16,9 +16,10 @@ fn bl4219_comment_present() {
 #[test]
 fn bl4219_uses_space_2_for_trailing_inset() {
     let src = include_str!("../src/view.rs");
-    // Anchor on the unique BL4219 comment to find the correct line.
-    let pos = src.find("BL4219").unwrap_or(0);
-    let block = &src[pos..pos.min(src.len()).saturating_add(300)];
+    // Anchor on list_columns itself: the BL4219 comment above the space(2) trailing inset
+    // (another BL4219 comment further up documents an 8 px inset without naming the token).
+    let fn_pos = src.find("pub fn list_columns(").unwrap_or(0);
+    let block = &src[fn_pos.saturating_sub(200)..src.len().min(fn_pos + 600)];
     assert!(
         block.contains("crate::layout::space(2)") || block.contains("layout::space(2)"),
         "BL4219: list_columns must use crate::layout::space(2) for trailing inset"

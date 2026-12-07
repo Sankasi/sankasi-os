@@ -206,7 +206,16 @@ fn main() {
         if finished {
             // BL3039: persist privacy choices to gsettings org.sankasi.privacy before marking done.
             let _ = sankasi_welcome::write_privacy_gsettings(&state.privacy);
-            match state.write_desktop_config().and_then(|_| sankasi_welcome::mark_done().map_err(|e| e.to_string())) {
+            // BL4702: persist the picked avatar as a real PNG (~/.face) so the lock
+            // screen renders the same avatar Welcome showed, with the user's initial.
+            if let Err(e) = sankasi_welcome::write_face_for(state.selected_avatar, &state.full_name)
+            {
+                log::warn!("sankasi-welcome: could not persist the account avatar: {e}");
+            }
+            match state
+                .write_desktop_config()
+                .and_then(|_| sankasi_welcome::mark_done().map_err(|e| e.to_string()))
+            {
                 Ok(()) => {
                     info!("sankasi-welcome: wizard completed");
                     // BL3393: launch Files after welcome completes. The compositor

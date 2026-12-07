@@ -282,7 +282,7 @@ mod tests {
         write_restart_pending(&p, Some(&["libc6".into()])).unwrap();
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
         // the machine has been up for 5 minutes and the file is newer than that: a logout and login, the dot stays
-        assert!(!clear_restart_if_rebooted(&p, now, 300) || !p.exists() == false);
+        assert!(!clear_restart_if_rebooted(&p, now, 300) || p.exists());
         assert!(p.exists());
         // the machine has been up for 2 seconds: the file is older than the boot, so the restart happened
         assert!(clear_restart_if_rebooted(&p, now + 3600, 2));

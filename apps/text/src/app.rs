@@ -808,9 +808,12 @@ impl App {
         if ctrl {
             return match code {
                 KEY_N => {
-                    // BL3412: Ctrl+N spawns a new Text Editor window (untitled document).
-                    // The slow-token 360 ms entry animation is driven by the compositor
-                    // on the new process per look-and-feel.md §9.
+                    // BL2175 + BL3412: Ctrl+N spawns a new Text Editor window
+                    // (untitled document) and never modifies the current document,
+                    // dirty or clean. The old clear-in-place behaviour was replaced
+                    // by per-process window spawning. The slow-token 360 ms entry
+                    // animation is driven by the compositor on the new process per
+                    // look-and-feel.md §9.
                     let _ = std::process::Command::new("sankasi-text").spawn();
                     Action::None
                 }
@@ -1207,7 +1210,7 @@ impl App {
     #[allow(clippy::too_many_arguments)]
     fn draw_pane(&self, buf: &mut Renderer, theme: &Theme, font: &mut FontCache, content: &str, pane: &Pane, visible: usize, gw: i32, lh: i32, asc: i32, bg: [u8; 3], fg: [u8; 3], muted: [u8; 3], surface_variant: [u8; 3]) {
         let selected_fill = theme.token("selected").unwrap_or(theme.accent);
-        let highlight_alpha: u8 = 51; // ~20% of 255
+        let highlight_alpha: u8 = 31; // ~12% of 255 (BL4716: softened so the band does not compete with the caret)
         if pane.x0 > 0 {
             // a pane that starts inside the window covers what the one before it let run on
             buf.fill_rect(pane.x0, 0, pane.w.max(0) as u32, (PAD + visible as i32 * lh) as u32, bg);
@@ -1753,8 +1756,15 @@ impl App {
         } else {
             muted
         };
+        // BL4716: the document identity (path or "Untitled") reads in text_secondary, not muted:
+        // the opened document's name is the tab's identity and must not sit at the faintest level.
+        let identity_colour = if self.message.is_empty() || (self.message == "Saved" && saved_alpha <= 0.0) {
+            theme.token("text_secondary").unwrap_or(muted)
+        } else {
+            msg_colour
+        };
         // BL3060: use left_x offset so text starts after the dirty dot.
-        draw_text_baseline(buf, font, left_x, sy + (STATUS_H - lh) / 2 + asc, &left, msg_colour);
+        draw_text_baseline(buf, font, left_x, sy + (STATUS_H - lh) / 2 + asc, &left, identity_colour);
         let pos = format!("Ln {caret_line}, Col {caret_col}");
         let pw = font.measure(&pos).ceil() as i32;
         draw_text_baseline(buf, font, w - PAD - pw, sy + (STATUS_H - lh) / 2 + asc, &pos, muted);
@@ -2345,21 +2355,22 @@ mod tests {
 
     // ---- BL2175: shortcut coverage ---------------------------------------------------------------
 
-    /// Ctrl+N opens a new empty document (clears content when not dirty).
+    /// BL3412: Ctrl+N spawns a new Text Editor window (untitled document) regardless of
+    /// dirty state — the current document is left untouched. The old clear-in-place behaviour
+    /// was replaced by per-process window spawning.
     #[test]
-    fn bl2175_ctrl_n_clears_to_new_document() {
-        let mut app = app_with("");
-        // Type something so the document is dirty, then Ctrl+N should refuse.
-        app.editor.insert("existing");
+    fn bl2175_ctrl_n_spawns_a_new_window() {
+        let mut app = app_with("existing content");
         assert!(app.editor.doc.dirty);
+        // Ctrl+N must NOT modify the current document (dirty or not).
         app.key(KEY_N, true, false);
-        assert!(!app.editor.doc.content.is_empty(),
-            "BL2175: Ctrl+N must refuse when document is dirty");
-        // Save to clear dirty flag, then Ctrl+N should clear content.
+        assert_eq!(app.editor.doc.content, "existing content",
+            "BL3412: Ctrl+N must leave the current document untouched");
+        // Even when clean, Ctrl+N still spawns rather than clearing.
         app.editor.doc.dirty = false;
         app.key(KEY_N, true, false);
-        assert!(app.editor.doc.content.is_empty(),
-            "BL2175: Ctrl+N must clear to new document when not dirty");
+        assert_eq!(app.editor.doc.content, "existing content",
+            "BL3412: Ctrl+N spawns a new window, does not clear the current one");
     }
 
     /// Ctrl+O launches the XDG portal file chooser (BL3059 replaced the path prompt).

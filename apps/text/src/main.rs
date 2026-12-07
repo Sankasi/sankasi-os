@@ -35,6 +35,10 @@ mod bl3417_print_cancel;
 mod bl3354_tests;
 #[cfg(test)]
 mod bl4410_hover_tests;
+/// BL4716: editor guidance vs caret contrast, and document identity in the status bar.
+#[cfg(test)]
+#[path = "bl4716_tests.rs"]
+mod bl4716_tests;
 /// BL3352: Syntax highlighting model — language detection, token types, colour tokens, 16 ms budget.
 #[cfg(test)]
 #[path = "bl3352_syntax_highlight.rs"]

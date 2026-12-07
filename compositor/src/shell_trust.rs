@@ -50,6 +50,16 @@ pub fn is_trusted_shell_client(stream: &UnixStream) -> bool {
     is_in_allowlist(basename)
 }
 
+/// BL4747: the desktop's own icon layer connects directly (start-session.sh starts
+/// it with no broker end), so the direct client that is the allowlisted
+/// `sankasi-desktop` binary (root-owned, non-writable) is the desktop-plane holder.
+pub fn is_the_desktop_client(stream: &UnixStream) -> bool {
+    peer_pid(stream).and_then(read_proc_exe).is_some_and(|exe| {
+        exe.file_name().and_then(|n| n.to_str()) == Some("sankasi-desktop")
+            && is_root_owned_non_writable(&exe)
+    })
+}
+
 /// Settings may manage displays without acquiring layer-shell privileges.
 /// Resolve the executable from peer credentials, never from the client's app id.
 pub fn is_trusted_output_client(stream: &UnixStream) -> bool {

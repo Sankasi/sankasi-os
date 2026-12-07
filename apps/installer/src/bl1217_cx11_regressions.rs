@@ -56,6 +56,7 @@ fn bl1217_offline_choice_survives_review_and_explicit_connect_reenables_online_s
     let mut state = configured_state();
     state.apply_hit(interact::Hit::NetworkOffline);
     state.go_back();
+    state.go_back(); // BL4741: the keyboard sits between the account and the network
     assert_eq!(state.step, Step::Network);
     assert!(state.advance());
     assert!(state.offline, "a still-active live adapter must not override the offline choice");
@@ -154,7 +155,8 @@ fn bl1217_completed_network_worker_is_applied_without_another_input_event() {
     assert!(!state.network.connecting);
     assert!(state.network.snapshot.connected());
     assert!(state.advance());
-    assert_eq!(state.step, Step::UserSetup);
+    // BL4741: the keyboard layout is asked before the account
+    assert_eq!(state.step, Step::KeyboardLayout);
 }
 
 /// BL4408 (owner on the test laptop: "why wifi connection is not available in login screen"): the Wi-Fi the installer joined is copied into the

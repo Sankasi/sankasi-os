@@ -85,7 +85,12 @@ fn bl1019_first_browse_page_renders_twelve_distinct_cached_app_icons() {
     for (label, theme) in [("dark", Theme::dark()), ("light", Theme::light())] {
         for scale in [1., 1.25, 2.] {
             let mut frame = Renderer::new_scaled_f(1200, 800, scale);
-            draw_frame(&mut frame, &theme, &mut FontCache::new(13.), &state);
+            // BL4659: draw at ONE fixed instant — draw_frame's page fill runs the
+            // window-focus ease on Instant::now(), so two separately timed frames
+            // cleared the page to different colours and the glass card (which
+            // composites the page) could never pixel-match the rebuilt face.
+            let now = std::time::Instant::now();
+            draw_frame_at(&mut frame, &theme, &mut FontCache::new(13.), &state, now);
             let mut hashes = HashSet::new();
             for slot in 0..state.browse_apps().len() {
                 let (x, y, w, h) = browse_model::card_rect_t(slot, 1200, state.grid_top());
@@ -102,11 +107,22 @@ fn bl1019_first_browse_page_renders_twelve_distinct_cached_app_icons() {
                 }
                 let (iw, ih) = (64, 64);
                 let mut expected = Renderer::new_scaled_f(1200, 800, scale);
-                expected.clear(theme.token("panel").unwrap_or(theme.panel));
-                design::card(&mut expected, &theme, x, y, w, h, 0.);
+                // BL4659: the expected face must match what draw_card_at paints — the
+                // page background it clears (a `panel` page no longer matches since
+                // BL4138 samples the page colour for the glass lift) and the card
+                // through hover_card at level 0, whose rest shadow alpha is 0, not
+                // the static `card` (which still draws the e1 shadow).
+                // BL4659: the page background is the `panel` role through the window
+                // focus fill (draw_frame_at), whose ease depends on the frame instant —
+                // sample the very page colour this frame painted so the glass card
+                // composites on exactly what the real card did.
+                expected.clear(sankasi_toolkit::window_focus::fill(
+                    theme.token("panel").unwrap_or(theme.panel), &theme, now));
+                design::hover_card(&mut expected, &theme, x, y, w, h, 0.);
                 ui_browse::blit_rgba_fit(&mut expected, x + pad, y + pad, 48, 48, iw, ih, &rgba);
                 let actual = crop(&frame, x + pad, y + pad);
-                if actual == crop(&expected, x + pad, y + pad) {
+                let exp = crop(&expected, x + pad, y + pad);
+                if actual == exp {
                     let mut hash = std::collections::hash_map::DefaultHasher::new();
                     actual.hash(&mut hash);
                     hashes.insert(hash.finish());

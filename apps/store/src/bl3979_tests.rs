@@ -36,9 +36,9 @@ fn bl3979_installed_and_open_use_correct_label_colours() {
         let bg = theme.token("sidebar_card").unwrap_or(theme.panel);
         let success = theme.icon_hue(sankasi_ui::theme::icon_status_hue("success").unwrap_or("lime")).map(|(top, _)| top).unwrap();
 
-        // Installed: subtle fill (not the bare card), the success-hue check, the secondary label
+        // Installed: BL4421 (design review 4 Dec) made Installed a status, not a button: no ring, no fill — the bare surface under it — just the success-hue check and the secondary label
         let b_inst = painted(&theme, "Installed", true, false);
-        assert_ne!(px(&b_inst, 44, 24), bg, "Installed: a subtle fill, not a bare outline");
+        assert_eq!(px(&b_inst, 44, 24), bg, "Installed: no fill, the bare surface (BL4421)");
         let check = (22..46).flat_map(|y| (44..136).map(move |x| (x, y))).filter(|&(x, y)| px(&b_inst, x, y) == success).count();
         assert!(check >= 40, "Installed: the filled check disc is in the success hue ({check} px)");
         let secondary_count = (22..46).flat_map(|y| (62..136).map(move |x| (x, y)))

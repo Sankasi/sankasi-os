@@ -134,7 +134,8 @@ pub fn draw(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y: 
                     // BL4470: selected row shows a checkmark before the city name.
                     let text_x = if on {
                         let check = "\u{2713}";
-                        draw_text_baseline(buf, &mut f.headline, lx + 12, b1, check, theme.accent);
+// BL4661: text_link, never accent, for this glyph (BL2239 audit).
+ draw_text_baseline(buf, &mut f.headline, lx + 12, b1, check, theme.token("text_link").unwrap_or(secondary));
                         lx + 12 + f.headline.measure(check) as i32 + 6
                     } else {
                         lx + 12

@@ -28,7 +28,7 @@ fn bl1736_clicking_copy_queues_the_string_and_shows_copied_for_two_seconds_and_i
     let _ = take_pending_clipboard();
     let t0 = Instant::now();
     draw_about_now(t0);
-    let copy = hits::all().into_iter().find(|h| h.act == Act::CopyBuildId).expect("About has a Copy action even before any click");
+    let copy = hits::all().into_iter().find(|h| h.act == Act::CopyAll).expect("About has a Copy action even before any click");
     // keyboard reachable: it is one of the pane's focus targets
     let state = {
         let mut s = crate::state::SettingsState::new();
@@ -39,19 +39,20 @@ fn bl1736_clicking_copy_queues_the_string_and_shows_copied_for_two_seconds_and_i
     let mut frame = Renderer::new(960, 640);
     state.draw_active_panel(&mut frame, &Theme::dark(), &mut FontCache::new(13.0), 220, 20, 700);
     crate::focusnav::sync(&mut fm, &state, frame.size());
-    assert!(fm.accessible_nodes().iter().any(|n| fm.target_key(n.0).contains("CopyBuildId")), "Copy is reachable by keyboard");
+    assert!(fm.accessible_nodes().iter().any(|n| fm.target_key(n.0).contains("CopyAll")), "Copy is reachable by keyboard");
     // the click
     assert_eq!(copy_button_label(t0), super::COPY_LABEL);
     // anchored on instants taken either side of the click, so a stalled machine cannot move the 2 s window under the test
     let before = Instant::now();
     hits::perform(&copy.act).unwrap();
     let now = Instant::now();
-    assert_eq!(take_pending_clipboard().as_deref(), Some(crate::system_info::copy_text().as_str()));
+    // BL3131: the Copy All action copies the three-line OS/kernel/compositor block.
+    assert_eq!(take_pending_clipboard().as_deref(), Some(crate::system_info::format_copy_all().as_str()));
     assert_eq!(copy_button_label(before), "Copied");
     assert_eq!(copy_button_label(before + Duration::from_millis(1900)), "Copied");
     assert_eq!(copy_button_label(now + Duration::from_millis(2100)), super::COPY_LABEL, "the confirmation ends after 2 s");
     // the pane's own drawing keeps the same hit target while it says Copied
     draw_about_now(before);
-    assert!(hits::all().iter().any(|h| h.act == Act::CopyBuildId));
+    assert!(hits::all().iter().any(|h| h.act == Act::CopyAll));
     assert!(copied_pending(before));
 }

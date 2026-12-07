@@ -1852,7 +1852,7 @@ context_submenu: None,
     }
 
     /// BL2075: a change to the managed rules is never silent: it is told to the person in words.
-    fn note_policy_rules(&mut self) {
+    pub(crate) fn note_policy_rules(&mut self) {
         let now = crate::policy::provider().rules();
         if now != self.last_rules {
             let added: Vec<String> = now.iter().filter(|r| !self.last_rules.contains(r)).map(|r| format!("\u{201c}{}\u{201d} now blocks {}: {}", r.policy, crate::policy::action_words(&r.forbid), r.reason)).collect();

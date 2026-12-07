@@ -1033,7 +1033,7 @@ mod bl4254_tests {
         let card_bottom = (row_top - ROOMY_ROW_HEIGHT as i32) + repeat_card_h() as i32;
         assert!(card_bottom - track_bottom >= 12, "BL4254: the slider track ends {} px above the card's bottom (>= 12)", card_bottom - track_bottom);
         // and the track really is painted that far from the card's edge: the pixel row just under the track, inside the card, is the card fill (not the page)
-        let card_fill = sankasi_toolkit::render::rgb_to_u32(sankasi_toolkit::controls::raised(&theme));
+        let card_fill = sankasi_toolkit::render::rgb_to_u32(sankasi_ui::theme::card_over(sankasi_toolkit::window_focus::window_bg(&theme, std::time::Instant::now()), theme.dark && !theme.hc));
         let probe_x = 226; // inside the card, left of the controls (the slider's thumb is white and 16 px tall)
         let under = buf.pixels()[((track_bottom + 4) as usize) * 960 + probe_x as usize];
         assert_eq!(under, card_fill, "BL4254: below the slider track is still the card");

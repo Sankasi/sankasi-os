@@ -138,7 +138,7 @@ mod bl2831_tests {
             }
         }
         // Allow wide margin: 3-20 out of 100 (hash distribution is not perfectly uniform)
-        assert!(eligible_count >= 3 && eligible_count <= 20,
+        assert!((3..=20).contains(&eligible_count),
             "BL2831: ~10% rollout should yield ~10 eligible out of 100, got {}", eligible_count);
     }
 
@@ -205,7 +205,7 @@ mod bl2831_tests {
             }
         }
         // Expect 400-600 out of 1000
-        assert!(eligible >= 400 && eligible <= 600,
+        assert!((400..=600).contains(&eligible),
             "BL2831: 50% rollout should yield ~500/1000, got {}", eligible);
     }
 

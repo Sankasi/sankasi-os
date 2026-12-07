@@ -444,7 +444,10 @@ impl ClockUi {
         let nm = fit(&fonts.body, &e.name, w - 200);
         text(buf, &mut fonts.body, name_x, y + 14, &nm, tok(theme, "text_primary"));
         // BL3464: show abbreviation (EST/EDT) beside offset for DST awareness
-        text(buf, &mut fonts.mono, name_x, y + 40, &format!("{} {}  {}", e.offset, e.abbreviation, e.day), tok(theme, "text_muted"));
+        // BL4712: the offset/abbreviation/day line is real information, not decoration:
+        // text_secondary keeps >= 4.5:1 on the raised card in BOTH themes (light: 6.1:1 on
+        // #FFFFFF, dark: 6.4:1 on #242A32) while the light text_muted (faint) is 4.1:1.
+        text(buf, &mut fonts.mono, name_x, y + 40, &format!("{} {}  {}", e.offset, e.abbreviation, e.day), tok(theme, "text_secondary"));
         let dial_x = ox + w - PAD - 64;
         let tf = if e.local { &mut fonts.headline } else { &mut fonts.body };
         text_right(buf, tf, dial_x - 16, y, 72, &e.time, tok(theme, "text_primary"));

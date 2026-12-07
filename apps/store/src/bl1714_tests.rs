@@ -144,28 +144,12 @@ fn the_home_scrolls_the_first_row_is_visible_and_every_tile_is_reachable() {
     // first row visible without scrolling
     let (_, ey, _, eh) = crate::browse_model::home_card_rect(0, 0, win_w);
     assert!(ey >= crate::browse_model::FEATURED_Y && ey + eh <= win_h as i32 - 28, "the Essentials row needs no scrolling");
-    // scrolling the wheel moves the home and stops at the end
+    // BL4403 removed the "Browse by category" tiles (the sidebar navigates now), so the two card rows
+    // fit the window: the home does not scroll, and the categories stay listed for the sidebar.
     let max = s.home_max_scroll(win_w, win_h);
-    assert!(max > 0);
-    assert!(s.scroll_home(50.min(max), win_w, win_h));
-    assert_eq!(crate::browse_model::home_scroll(), 50.min(max));
-    assert!(s.scroll_home(100_000, win_w, win_h));
-    assert_eq!(crate::browse_model::home_scroll(), max, "clamped at the end");
-    assert!(!s.scroll_home(100, win_w, win_h), "nothing further to scroll");
-    // at the end every tile sits inside the viewport, is drawn, and a click on it opens its category
-    let n_tiles = s.browse_categories().len() + 1;
-    let b = frame(&s, &theme, win_w, 1);
-    let bg = theme.token("bg").unwrap_or(theme.bg);
-    for i in 0..crate::browse_model::tiles_shown(n_tiles, win_w) {
-        let (tx, ty, tw, th) = crate::browse_model::tile_rect(i, win_w);
-        assert!(ty >= crate::browse_model::FEATURED_Y && ty + th <= win_h as i32 - 28, "tile {i} is in view at the end of the scroll");
-        assert!((ty..ty + th).any(|y| (tx..tx + tw).any(|x| px(&b, x, y, 1) != bg)), "tile {i} is drawn");
-    }
-    let last = crate::browse_model::tiles_shown(n_tiles, win_w) - 1;
-    let (tx, ty, tw, th) = crate::browse_model::tile_rect(last, win_w);
-    let mut c = s;
-    let before = c.selected_category.clone();
-    assert!(matches!(c.handle_click(tx + tw / 2, ty + th / 2, win_w), crate::state::ClickAction::Redraw));
-    assert!(c.selected_category != before || c.discover_all, "the last tile opens its category");
+    assert_eq!(max, 0, "BL4403: without the tiles the home fits the window");
+    assert!(!s.scroll_home(100_000, win_w, win_h), "nothing to scroll");
+    assert_eq!(crate::browse_model::home_scroll(), 0);
+    assert_eq!(s.browse_categories().len(), 10, "the sidebar still lists every category");
     crate::browse_model::set_home_scroll(0);
 }

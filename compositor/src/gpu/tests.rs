@@ -5808,3 +5808,59 @@ fn bl4429_a_short_panes_top_corners_reach_below_its_middle() {
     }
     assert!(below_middle_cut > 0, "the corner curve reaches below the pane's middle (rows 28..44)");
 }
+
+/// BL4732 (design loop 7: window layering): two overlapping windows over the desktop —
+/// the focused one keeps the BL4477 glass (38% wallpaper, foreground controls clear)
+/// and the one behind is the inactive material (mixed toward the solid), so the layering
+/// reads: both windows recognizable, the front one distinct.
+#[test]
+#[serial_test::serial(gpu)]
+fn bl4732_two_overlapping_windows_active_vs_inactive() {
+    crate::window_acrylic::set_enabled_for_test(true);
+    let desk = [200u8, 90, 40];
+    let Some(mut g) = gpu(1280, 720) else { return };
+    let mut s = acrylic_scene(desk, true);
+    // a second window BEHIND, overlapping the first, unfocused
+    let behind = crate::state::WindowId(2);
+    crate::windows::add_window(&mut s, behind, "B".into(), crate::state::Rect { x: 320, y: 160, width: 240, height: 170 }, String::new());
+    {
+        let ws = s.windows.get_mut(&behind).unwrap();
+        ws.chrome = false;
+        ws.ssd_radius = 16;
+        ws.focused = false;
+        ws.geometry = crate::state::Rect { x: 320, y: 160, width: 240, height: 170 };
+        ws.focus_t = None;
+        let mut pixels = vec![0u8; (240 * 2 * 170 * 2 * 4) as usize];
+        pixels[..4].copy_from_slice(&[0, 0, 0, 10]);
+        ws.client_pixels = Some(ClientBufferPixels { width: 480, height: 340, scale: 2, pixels });
+        s.motion.active.remove(&behind);
+    }
+    crate::windows::set_focus(&mut s, Some(crate::state::WindowId(1)));
+    let fw = s.windows.get_mut(&crate::state::WindowId(1)).unwrap();
+    fw.focus_t = None;
+    s.motion.active.remove(&crate::state::WindowId(1));
+    g.force_whole();
+    g.frame(&s, true, 0).unwrap();
+    let frame = g.read_offscreen().unwrap();
+    let look_dark = crate::shell::SsdLook::for_state(&s).dark;
+    let t = crate::window_acrylic::tokens(look_dark);
+    let solid = crate::window_acrylic::solid(&t);
+    let cloud = crate::window_acrylic::cloud_field(1280, 720);
+    let dist = |p: [u8; 3]| (0..3).map(|i| (p[i] as i32 - solid[i] as i32).abs()).sum::<i32>();
+    // the focused window keeps the visible glass (near the material, not the solid); sampled in the part of it the window behind does not cover (window 2, added later, draws on top in the overlap)
+    let active = px_of(&frame, 540, 260);
+    let want = crate::window_acrylic::shade(desk, crate::window_acrylic::cloud_at(&cloud, 540.0, 260.0, 1280, 720), crate::window_acrylic::grain(540, 260), &t, 0.0);
+    assert!(close(active, want, 4), "focused window at (540,260) is {active:?}, the active material is {want:?}");
+    assert!(dist(active) > 20, "the focused window must NOT be the opaque solid fallback");
+    // a point inside the unfocused window's area not covered by the focused one
+    let inactive = px_of(&frame, 1000, 600);
+    let want_i = crate::window_acrylic::shade(desk, crate::window_acrylic::cloud_at(&cloud, 1000.0, 600.0, 1280, 720), crate::window_acrylic::grain(1000, 600), &t, crate::window_acrylic::INACTIVE_SOLID_MIX);
+    assert!(close(inactive, want_i, 6), "inactive window at (1000,600) is {inactive:?}, the inactive material is {want_i:?}");
+    assert!(dist(inactive) < dist(want), "the inactive window reads closer to the solid than the active glass");
+    // the CPU frame agrees (screenshots show the same layering)
+    let cpu = capture_screenshot(&s).unwrap();
+    assert!(close(px_of(&cpu, 540, 260), active, 5), "CPU focused {:?}", px_of(&cpu, 540, 260));
+    assert!(close(px_of(&cpu, 1000, 600), inactive, 5), "CPU inactive {:?}", px_of(&cpu, 1000, 600));
+    // the desktop beside both windows is still the plain desktop
+    assert!(close(px_of(&frame, 1200, 650), desk, 6), "the desktop beside the windows is unchanged");
+}

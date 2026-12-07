@@ -91,7 +91,7 @@ fn bl2458_offline_choice_skips_package_selection() {
     // Advance through remaining steps to verify flow works.
     assert!(state.advance(), "BL2458: advance from Network after offline choice");
     // After Network, should go to Summary (non-early_setup path).
-    assert_eq!(state.step, Step::UserSetup, "BL2458: must proceed to the account after the offline network choice");
+    assert_eq!(state.step, Step::KeyboardLayout, "BL4741: the keyboard layout follows the offline network choice, before the account");
 
     // The install config must have offline=true and empty network profiles.
     if state.selected_disk.is_some() {

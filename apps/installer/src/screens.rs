@@ -178,7 +178,8 @@ pub fn draw_user_setup(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, 
         PasswordStrength::Strong => (3, "Strong", theme.ok),
     };
     let my = pbox_y + pbox_h as i32 + 8;
-    let (label_w, small_h) = look::with_fonts(|f| (look::widest(&mut f.small, &["Weak", "Fair", "Strong"]), f.small.line_height().round() as i32));
+    // BL4745: the strength word uses the caption role (the small role was too faint to read on the test laptop)
+    let (label_w, small_h) = look::with_fonts(|f| (look::widest(&mut f.caption, &["Weak", "Fair", "Strong"]), f.caption.line_height().round() as i32));
     let meter_w = col_w - label_w - 8;
     let seg = ((meter_w - 2 * 4) / 3).max(1);
     for i in 0..3 {
@@ -186,8 +187,8 @@ pub fn draw_user_setup(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, 
     }
     if !label.is_empty() {
         look::with_fonts(|f| {
-            let base = my + 2 - small_h / 2 + f.small.ascent().round() as i32;
-            sankasi_toolkit::text::draw_text_baseline(buf, &mut f.small, cx + meter_w + 8, base, label, c);
+            let base = my + 2 - small_h / 2 + f.caption.ascent().round() as i32;
+            sankasi_toolkit::text::draw_text_baseline(buf, &mut f.caption, cx + meter_w + 8, base, label, c);
         });
         interact::record_label(label);
     }
@@ -209,6 +210,14 @@ pub fn draw_user_setup(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, 
     if mismatch {
         inline_error(buf, cy, "The two passwords do not match.");
         cy += 4 + 16;
+    } else if !state.user.password_confirm.is_empty() {
+        // BL4745: the match status is visible once the confirmation has been typed, not only on a mismatch.
+        look::with_fonts(|f| {
+            let base = cy + 4 + f.caption.ascent().round() as i32;
+            sankasi_toolkit::text::draw_text_baseline(buf, &mut f.caption, cx, base, "The passwords match.", theme.ok);
+        });
+        interact::record_label("The passwords match.");
+        cy += 4 + 16;
     }
     // the privacy line, 24 px under Confirm: the sentence, and the switch on the right edge of the 320 px fields
     cy += 24;
@@ -220,6 +229,14 @@ pub fn draw_user_setup(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, 
     interact::record_label("Share anonymous usage reports.");
     sankasi_toolkit::controls::draw_switch(buf, theme, cx + col_w - sw, cy, if state.telemetry_on() { 1.0 } else { 0.0 }, state.focus == 4);
     interact::add_hit((cx, cy - 4, col_w as u32, 32), Hit::Telemetry);
+    // BL4745: the details are available where the choice is made: what is shared and where to change it.
+    let detail = "No personal data is collected; you can change this anytime in Settings.";
+    look::with_fonts(|f| {
+        let base = cy + 24 + f.small.ascent().round() as i32;
+        sankasi_toolkit::text::draw_text_baseline(buf, &mut f.small, cx, base, detail, theme.mut_);
+    });
+    interact::record_label(detail);
+    cy += 24 + 16;
     // the popover: a card under the picture with the sixteen pictures in four rows of four; a pick closes it
     if state.avatar_popover {
         let (cell, gap, pad) = (40i32, 8i32, 16i32);
@@ -577,7 +594,7 @@ pub fn draw_keyboard_layout(buf: &mut Renderer, theme: &Theme, font: &mut FontCa
             if let Some(ch) = crate::keyboard_diagram::legend(code, key, shift) {
                 let s = ch.to_string();
                 let ink = if down { theme.token("accent_fg").unwrap_or([255, 255, 255]) } else { primary };
-                // the legend: mono 12
+                // BL4741: key legends comfortably readable — mono 16 on the enlarged keys
                 sankasi_toolkit::typography::with_role_scaled(sankasi_toolkit::typography::Role::Mono, font.role_scale(), |f| {
                     let tw = f.measure(&s) as i32;
                     let base = ry + (kh - f.line_height().round() as i32) / 2 + f.ascent().round() as i32;

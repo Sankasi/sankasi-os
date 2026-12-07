@@ -61,7 +61,7 @@ fn bl1927_find_becomes_visible_filter_chips_and_editing_a_chip_reruns_without_th
     put(&r.join("docs/invoice_old.pdf"), &vec![b'x'; 2 * 1024 * 1024], 200);
     put(&r.join("docs/holiday.jpg"), &vec![b'x'; 3 * 1024 * 1024], 3);
     let dbdir = tempfile::tempdir().unwrap();
-    let svc = crate::index_service::IndexService::start(dbdir.path().join("index.sqlite3"), vec![r.to_path_buf()]);
+    let svc = crate::index_service::IndexService::start_with(dbdir.path().join("index.sqlite3"), vec![r.to_path_buf()], PathBuf::from("/nonexistent-sys"));
     let started = Instant::now();
     while !svc.ready() {
         assert!(started.elapsed() < Duration::from_secs(20), "index never became ready");

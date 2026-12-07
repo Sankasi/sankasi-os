@@ -1142,7 +1142,9 @@ impl MusicUi {
         } else {
             buf.fill_rounded_rect(icon_x, y, EMPTY_ICON_PX, EMPTY_ICON_PX, 12, [210, 139, 89]);
         }
-        self.glyphs.draw(buf, "music_note_2", EMPTY_ICON_PX, icon_x, y, [255, 255, 255]);
+        // BL4661: use text_tertiary for empty-state icon glyph colour per BL3404 spec.
+        let icon_col = tok(theme, "text_tertiary");
+        self.glyphs.draw(buf, "music_note_2", EMPTY_ICON_PX, icon_x, y, icon_col);
         y += EMPTY_ICON_PX as i32 + EMPTY_ICON_TO_HEADLINE;
         text_mid(buf, &mut fonts.title3, cx, y, heading, tok(theme, "text_primary"));
         y += EMPTY_HEADLINE_PX + EMPTY_HEADLINE_TO_BODY;

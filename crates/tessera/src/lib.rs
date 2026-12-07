@@ -1562,8 +1562,7 @@ mod ts26_tests {
 
     #[test]
     fn ts26_show_desktop_refused_during_transit() {
-        let mut s = ArrangementState::default();
-        s.transit_in_progress = true;
+        let mut s = ArrangementState { transit_in_progress: true, ..Default::default() };
         match s.enter_show_desktop() {
             ShowDesktopResult::Refused(r) => {
                 assert_eq!(r.name, "show-desktop-in-transit");
@@ -1613,8 +1612,7 @@ mod ts26_tests {
 
     #[test]
     fn ts26_stage_exit_restores_prior_mode() {
-        let mut s = ArrangementState::default();
-        s.mode = Mode::Overview;
+        let mut s = ArrangementState { mode: Mode::Overview, ..Default::default() };
         s.enter_stage(&[1, 2], Some(1), StagePolicies::default())
             .unwrap();
         let prior = s.exit_stage().unwrap();
@@ -2627,9 +2625,6 @@ pub fn process_display_changed(
 }
 
 #[cfg(test)]
-
-// ── TS28: Preview capability tests (§13.2, D15) ──────────────────────────
-
 #[cfg(test)]
 mod ts28_preview_tests {
     use super::*;

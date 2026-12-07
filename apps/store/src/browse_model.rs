@@ -88,10 +88,12 @@ pub fn home_scroll() -> i32 {
 pub fn set_home_scroll(v: i32) {
     HOME_SCROLL.with(|c| c.set(v.max(0)));
 }
-/// Bottom of the home's last row of category tiles for `tiles` tiles, with no scroll applied, plus a closing margin.
-pub fn home_content_bottom(tiles: usize, window_w: u32) -> i32 {
-    let rows = tiles_shown(tiles, window_w).div_ceil(cols(window_w).max(1)).max(1) as i32;
-    home_tiles_top_unscrolled() + rows * (TILE_H + TILE_GAP_Y) + HOME_SECTION_GAP
+/// Bottom of the home's content, plus a closing margin. BL4403 removed the "Browse by category" tiles (the sidebar
+/// navigates now), so the content ends after the two card rows; `tiles` is kept in the signature for the callers.
+pub fn home_content_bottom(_tiles: usize, _window_w: u32) -> i32 {
+    // BL4664: the closing margin follows the second card row directly - the phantom third-row
+    // heading band is gone, so the last row is exactly reachable instead of over-scrolling 56 px of blank space.
+    home_tiles_top_unscrolled() - HOME_TITLE_H + HOME_SECTION_GAP
 }
 /// The most the home can scroll in a viewport that ends at `viewport_bottom`: every tile is reachable at that offset.
 pub fn home_max_scroll(tiles: usize, window_w: u32, viewport_bottom: i32) -> i32 {

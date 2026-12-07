@@ -97,7 +97,9 @@ fn bl2516_test_tone_does_not_panic() {
     assert!(result.is_ok(), "BL2516: play_test_sound must not panic");
 }
 
-/// BL2516: waveform indicator renders visible bars next to test tone button.
+/// BL2516, updated by BL4391 (ac71c71fab): the decorative waveform bars were removed
+/// from device rows — a static waveform read as a live level meter with no label. The
+/// device row instead carries the labelled Test button; assert that renders.
 #[test]
 fn bl2516_waveform_indicator_renders_bars() {
     let theme = Theme::dark();
@@ -108,29 +110,9 @@ fn bl2516_waveform_indicator_renders_bars() {
     let state = make_sound_state_with_usb_device();
     draw_sound_state(&mut buf, &theme, &mut font, 40, 40, 720, &state);
 
-    let bg = rgb_to_u32(theme.bg);
-    let muted = theme.token("text_secondary").unwrap_or(theme.mut_);
-    let muted_color = rgb_to_u32(muted);
-    let stride = buf.size_px().0 as usize;
-
-    // Waveform bars are rendered near the right edge of device rows
-    // Count muted-colored pixels in the expected waveform region
-    let mut wave_pixels = 0u32;
-    for py in 100..400 {
-        for px in 650..780 {
-            if py < buf.size_px().1 && px < buf.size_px().0 {
-                let p = buf.pixels()[py as usize * stride + px as usize];
-                if p == muted_color {
-                    wave_pixels += 1;
-                }
-            }
-        }
-    }
-    assert!(
-        wave_pixels > 10,
-        "BL2516: waveform indicator must render visible bars (got {} muted pixels in wave region)",
-        wave_pixels
-    );
+    // BL4391: no decorative meter bars; the Test button is the row's action control.
+    let test_btn = hits::all().into_iter().find(|h| matches!(&h.act, crate::panels::hits::Act::TestSound));
+    assert!(test_btn.is_some(), "BL4391: the device row renders its labelled Test button");
 }
 
 /// BL2516: devices with zero latency/sample_rate don't show empty captions.

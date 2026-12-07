@@ -70,7 +70,7 @@ fn bl2840_rows_carry_a_32px_icon_tile_and_the_revoke_controls_the_spec_names() {
     let card_x = X + 4;
     let list_y = t[0].1 + 24 + 12;
     // the first camera row: a 32 px tile, centred in the 48 px row, 12 px in from the card's edge
-    let card = sankasi_toolkit::controls::raised(&theme);
+    let card = sankasi_ui::theme::card_over(sankasi_toolkit::window_focus::window_bg(&theme, std::time::Instant::now()), theme.dark && !theme.hc);
     let row_mid = list_y + 24;
     assert_ne!(px(&buf, card_x + 12 + 16, row_mid), card, "the icon tile is on the row");
     assert_eq!(px(&buf, card_x + 12 - 2, row_mid), card, "and 12 px in from the card's edge");
@@ -100,7 +100,7 @@ fn bl2840_session_devices_say_so_beside_their_detail_and_location_does_not() {
     let (buf, theme) = draw();
     let t = tops();
     let mut font = FontCache::new(13.0);
-    let card = sankasi_toolkit::controls::raised(&theme);
+    let card = sankasi_ui::theme::card_over(sankasi_toolkit::window_focus::window_bg(&theme, std::time::Instant::now()), theme.dark && !theme.hc);
     // the caption line of the first camera row is wider than "Allowed" alone: "· This session only" follows it
     let list_y = t[0].1 + 36;
     let text_x = X + 4 + 12 + 32 + 12;

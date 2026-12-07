@@ -56,7 +56,7 @@ fn bl665_backlogged_wayland_connection_still_renders_the_display_pane() {
             resolution.x,
             control_y,
             resolution.w,
-            "1440\u{d7}900 @ 120 Hz", // BL3086: the label carries the refresh rate
+            "1440\u{d7}900", // BL4390: the rate has its own row; the dropdown shows the bare resolution
             false,
             false,
         );

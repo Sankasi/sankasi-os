@@ -26,7 +26,10 @@ pub const ROW_H: i32 = 36;
 pub const DETAIL_H: i32 = 160;
 /// Section 3.3: the message lines the detail pane shows at once (18 px each in the 136 px under its 12 px padding).
 pub const MESSAGE_LINES: usize = 7;
-pub const PERM_H: i32 = 208;
+/// BL4715 (design loop 7): the block is compacted (icon 16 px in, headline 56,
+/// body 80, buttons 146) so PERM_H shrinks 208 -> 184 and 24 more px go to
+/// the logs table while the permission buttons keep comfortable padding.
+pub const PERM_H: i32 = 184;
 pub const BANNER_H: i32 = 32;
 /// Section 3.1: the column widths (Time, Priority, Source); Message takes the rest. 12 px cell padding.
 /// BL4448 (design 5 Dec): the Level column is 112 px: a dot and the level's word.
@@ -277,6 +280,26 @@ pub fn time_cell(iso: &str) -> String {
     iso.trim_end_matches('Z').replace('T', " ")
 }
 
+/// BL4624: compute the height of a single log row based on how many lines
+/// the message wraps to in the available message column width. Single-line
+/// messages keep the original ROW_H; multiline messages expand proportionally.
+pub(crate) fn row_height_for(msg: &str, fonts: &mut Fonts, col_msg: i32) -> i32 {
+    let lh = fonts.body.line_height().round() as i32;
+    let wrap_w = col_msg - 2 * CELL_PAD;
+    if wrap_w <= 0 || msg.is_empty() {
+        return ROW_H;
+    }
+    let lines = sankasi_appui::contextual_help::wrap_text(&fonts.body, msg, wrap_w);
+    let line_count = lines.len().max(1) as i32;
+    // Minimum ROW_H for single-line rows; multiline rows get lh per line plus
+    // vertical padding so text doesn't touch the row boundary.
+    if line_count <= 1 {
+        ROW_H
+    } else {
+        (line_count * lh + 8).max(ROW_H)
+    }
+}
+
 impl LogsUi {
     pub fn new(mut model: LogsModel) -> LogsUi {
         model.start_refresh();
@@ -315,10 +338,19 @@ impl LogsUi {
         self.model.selected.is_some()
     }
 
-    /// Rows that fit between the header and the detail pane (or the window's bottom).
+    /// BL4624: delegate to the standalone row_height_for function.
+    fn row_height_for(&self, msg: &str, fonts: &mut Fonts, col_msg: i32) -> i32 {
+        row_height_for(msg, fonts, col_msg)
+    }
+
+    /// BL4624: rows that fit between the header and the detail pane, accounting
+    /// for variable-height rows. Iterates visible entries from scroll position,
+    /// summing their individual heights until the available space is exhausted.
     pub fn page_rows(&self) -> usize {
         let avail = self.size.1 as i32 - self.table_top() - HEADER_H - if self.detail_open() { DETAIL_H } else { 0 };
-        (avail / ROW_H).max(1) as usize
+        // Conservative estimate: at least as many rows as fixed-height would give.
+        // The render loop uses actual per-row heights and stops when space runs out.
+        ((avail / ROW_H).max(1)) as usize
     }
 
     /// Advance the clock: Follow reads the journal again; an answer that came is taken. True when something changed.
@@ -502,13 +534,18 @@ impl LogsUi {
         let mut top = TOOLBAR_H;
         if self.perm_block() {
             let cx = w / 2;
-            Self::hue_icon(buf, theme, "lock", 32, cx - 16, top + 24, muted);
-            text_center(buf, &mut fonts.headline, (cx - 160, top + 68, 320, 20), "System logs require permission", primary);
+            // BL4715 (design loop 7): compact the block — tighter vertical
+            // rhythm so more of the window goes to the logs table.
+            Self::hue_icon(buf, theme, "lock", 32, cx - 16, top + 16, muted);
+            text_center(buf, &mut fonts.headline, (cx - 160, top + 56, 320, 20), "System logs require permission", primary);
             let body = "Your user journal is shown below. To view system-wide logs, grant access through the authentication prompt.";
             for (i, l) in wrap(&fonts.body, body, 320).iter().enumerate() {
-                text_center(buf, &mut fonts.body, (cx - 160, top + 92 + i as i32 * 18, 320, 18), l, secondary);
+                text_center(buf, &mut fonts.body, (cx - 160, top + 80 + i as i32 * 18, 320, 18), l, secondary);
             }
-            let (bw, by) = (150, top + 92 + 3 * 18 + 16);
+            // BL4715: buttons sized to their widest label plus 16 px side
+            // padding (at least 150) so the words never touch the edges.
+            let label_w = fonts.headline.measure("Show User Journal Only").ceil() as i32;
+            let (bw, by) = ((label_w + 32).max(150), top + 80 + 3 * 18 + 12);
             let user_r: Rect = (cx - bw - 6, by, bw, CONTROL_H);
             let unlock_r: Rect = (cx + 6, by, bw, CONTROL_H);
             stroke(buf, user_r, 10.0, border, if hovered(&self.hover, "perm:user") { hover_c } else { surface });
@@ -573,9 +610,24 @@ impl LogsUi {
         let page = self.page_rows();
         self.model.clamp_scroll(page);
         let pane_t = self.pane_t();
+        // BL4624: use cumulative y-offset with per-row heights instead of fixed
+        // n * ROW_H so multiline messages expand their row without overlapping
+        // subsequent entries. Stop rendering when cumulative height exceeds avail.
+        let avail_h = h - rows_y - if self.detail_open() { DETAIL_H } else { 0 };
+        let mut cur_y = rows_y;
         for (n, e) in view.iter().skip(self.model.scroll).take(page).enumerate() {
+            let rh_full = self.row_height_for(&e.message, fonts, col_widths[3]);
+            // BL4624: an expanded multiline row taller than the space left must
+            // still render (clipped to what fits) rather than vanish: skipping
+            // it hid the newest entry and its hit target whenever one long
+            // message reached the bottom of the table.
+            let remaining = rows_y + avail_h - cur_y;
+            if remaining <= 0 {
+                break;
+            }
+            let rh = rh_full.min(remaining);
             let idx = self.model.scroll + n;
-            let r: Rect = (0, rows_y + n as i32 * ROW_H, w, ROW_H);
+            let r: Rect = (0, cur_y, w, rh);
             let selected = self.model.selected == Some(idx);
             let id = format!("row:{idx}");
             if selected {
@@ -584,31 +636,40 @@ impl LogsUi {
                 fill(buf, r, hover_c);
             }
             match self.model.marker(e) {
-                GutterMarker::Crash => fill(buf, (0, r.1, 3, ROW_H), tok(theme, "danger")),
-                GutterMarker::Restart => fill(buf, (0, r.1, 3, ROW_H), tok(theme, "success")),
+                GutterMarker::Crash => fill(buf, (0, r.1, 3, rh), tok(theme, "danger")),
+                GutterMarker::Restart => fill(buf, (0, r.1, 3, rh), tok(theme, "success")),
                 GutterMarker::None => {}
             }
             if selected {
-                fill(buf, (0, r.1, 2, ROW_H), accent);
+                fill(buf, (0, r.1, 2, rh), accent);
             }
             // BL4488: use the same per-column widths as the header so rows align.
             let mut x = 0;
-            text_row(buf, &mut fonts.mono, x + CELL_PAD, r.1, ROW_H, &time_cell(&e.timestamp), muted);
+            // Time, level, source columns stay vertically centred in the row.
+            text_row(buf, &mut fonts.mono, x + CELL_PAD, r.1, rh, &time_cell(&e.timestamp), muted);
             x += col_widths[0];
             // BL4448 (design): a dot and the level's word, from the journal's priority alone
             let lc = tok(theme, level_token(e.priority));
-            aa_circle(buf, (x + CELL_PAD + 4) as f32, r.1 as f32 + ROW_H as f32 / 2.0, 4.0, lc);
-            text_row(buf, &mut fonts.caption, x + CELL_PAD + 14, r.1, ROW_H, level_name(e.priority), lc);
+            aa_circle(buf, (x + CELL_PAD + 4) as f32, r.1 as f32 + rh as f32 / 2.0, 4.0, lc);
+            text_row(buf, &mut fonts.caption, x + CELL_PAD + 14, r.1, rh, level_name(e.priority), lc);
             x += col_widths[1];
             let src = fit(&fonts.headline, &e.source, col_widths[2] - 2 * CELL_PAD);
-            text_row(buf, &mut fonts.headline, x + CELL_PAD, r.1, ROW_H, &src, primary);
+            text_row(buf, &mut fonts.headline, x + CELL_PAD, r.1, rh, &src, primary);
             x += col_widths[2];
-            let msg = fit(&fonts.body, &e.message, col_widths[3] - 2 * CELL_PAD);
-            text_row(buf, &mut fonts.body, x + CELL_PAD, r.1, ROW_H, &msg, primary);
+            // BL4624: draw wrapped message lines instead of truncated single-line fit.
+            let msg_w = col_widths[3] - 2 * CELL_PAD;
+            let lines = sankasi_appui::contextual_help::wrap_text(&fonts.body, &e.message, msg_w);
+            let lh = fonts.body.line_height().round() as i32;
+            let text_top = r.1 + (rh - lines.len() as i32 * lh) / 2;
+            for (li, line) in lines.iter().enumerate() {
+                let ly = text_top + li as i32 * lh;
+                sankasi_appui::text(buf, &mut fonts.body, x + CELL_PAD, ly, line, primary);
+            }
             self.hits.add(r, id);
             if selected && self.kbd && self.focus == Focus::Rows {
                 draw_focus_ring_themed(buf, r.0 as f32 + 1.0, r.1 as f32 + 1.0, r.2 as f32 - 2.0, r.3 as f32 - 2.0, 2.0, theme);
             }
+            cur_y += rh;
         }
         // the empty and loading states
         let area_h = (h - rows_y - if self.detail_open() { DETAIL_H } else { 0 }).max(0);
@@ -1474,5 +1535,139 @@ mod bl4416_glass_tests {
         if let Ok(p) = std::env::var("SANKASI_DUMP_GLASS") {
             std::fs::write(p, frame.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>()).unwrap();
         }
+    }
+}
+
+#[cfg(test)]
+mod bl4624_tests {
+    use super::*;
+    use sankasi_toolkit::render::Renderer;
+    use sankasi_ui::theme::Theme;
+
+    /// A long multiline message that will wrap to multiple lines in the message column.
+    const MULTILINE_MSG: &str = "Connection refused: the remote host actively rejected the TCP SYN packet on port 5432. \
+        This typically indicates that no PostgreSQL server is listening on the configured address, \
+        or a firewall rule is blocking inbound connections. Check pg_hba.conf, listen_addresses \
+        in postgresql.conf, and verify the service is running with systemctl status postgresql.";
+
+    /// BL4624: row_height_for returns ROW_H for single-line messages and expands
+    /// proportionally for multiline messages at 100% text scale.
+    #[test]
+    fn bl4624_row_height_expands_for_multiline_at_100_percent() {
+        sankasi_ui::font_scale::set_override(Some(13.0));
+        let mut fonts = Fonts::new();
+        let col_msg = 400i32;
+        // Single-line message stays at ROW_H.
+        let h_short = row_height_for("short message", &mut fonts, col_msg);
+        assert_eq!(h_short, ROW_H, "single-line message must use ROW_H ({ROW_H})");
+        // Multiline message must expand beyond ROW_H.
+        let h_multi = row_height_for(MULTILINE_MSG, &mut fonts, col_msg);
+        assert!(
+            h_multi > ROW_H,
+            "BL4624: multiline message height {h_multi} must exceed ROW_H ({ROW_H}) at 100% scale"
+        );
+        // The expanded height should accommodate at least 2 lines.
+        let lh = fonts.body.line_height().round() as i32;
+        assert!(
+            h_multi >= 2 * lh,
+            "BL4624: multiline height {h_multi} must fit at least 2 lines (2*{lh}={})",
+            2 * lh
+        );
+    }
+
+    /// BL4624: row_height_for expands correctly at 200% text scale, preventing
+    /// overlap when the user increases text size.
+    #[test]
+    fn bl4624_row_height_expands_for_multiline_at_200_percent() {
+        sankasi_ui::font_scale::set_override(Some(13.0 * 2.0)); // 200% scale
+        let mut fonts = Fonts::new();
+        let col_msg = 400i32;
+        let h_short = row_height_for("short", &mut fonts, col_msg);
+        assert_eq!(h_short, ROW_H, "single-line at 200% must still use ROW_H");
+        let h_multi = row_height_for(MULTILINE_MSG, &mut fonts, col_msg);
+        assert!(
+            h_multi > ROW_H,
+            "BL4624: multiline height {h_multi} must exceed ROW_H ({ROW_H}) at 200% scale"
+        );
+        // At 200%, line height doubles so expanded rows must be taller than at 100%.
+        sankasi_ui::font_scale::set_override(Some(13.0));
+        let mut fonts_100 = Fonts::new();
+        let h_multi_100 = row_height_for(MULTILINE_MSG, &mut fonts_100, col_msg);
+        assert!(
+            h_multi >= h_multi_100,
+            "BL4624: 200% multiline height {h_multi} must be >= 100% height {h_multi_100}"
+        );
+    }
+
+    /// BL4624: two consecutive multiline rows render without pixel overlap —
+    /// the second row's background starts strictly after the first row ends.
+    #[test]
+    fn bl4624_consecutive_multiline_rows_do_not_overlap() {
+        let theme = Theme::dark();
+        sankasi_ui::font_scale::set_override(Some(13.0));
+        let mut fonts = Fonts::new();
+        let w = 960u32;
+        let h = 640u32;
+        let mut buf = Renderer::new(w, h);
+        buf.clear(theme.bg);
+
+        let messages = [MULTILINE_MSG, MULTILINE_MSG, "third entry"];
+
+        // Compute per-row heights using the standalone function.
+        let col_msg = 400i32;
+        let mut y_positions: Vec<(i32, i32)> = Vec::new(); // (top, bottom) per row
+        let mut cur_y = 0i32;
+        for msg in &messages {
+            let rh = row_height_for(msg, &mut fonts, col_msg);
+            y_positions.push((cur_y, cur_y + rh));
+            cur_y += rh;
+        }
+
+        // Assert no overlap: each row's top must be >= previous row's bottom.
+        for i in 1..y_positions.len() {
+            assert!(
+                y_positions[i].0 >= y_positions[i - 1].1,
+                "BL4624: row {i} top ({}) overlaps row {} bottom ({})",
+                y_positions[i].0,
+                i - 1,
+                y_positions[i - 1].1
+            );
+        }
+
+        // Render both multiline rows and verify the pixel boundary between them.
+        let bg = theme.bg;
+        let primary = theme.fg;
+        let col_widths = [COLS[0], COLS[1], 160, col_msg];
+        for (n, msg) in messages.iter().take(2).enumerate() {
+            let (top, bottom) = y_positions[n];
+            let rh = bottom - top;
+            let r: Rect = (0, top, w as i32, rh);
+            fill(&mut buf, r, bg); // row background
+            // Draw wrapped message lines.
+            let msg_w = col_msg - 2 * CELL_PAD;
+            let lines = sankasi_appui::contextual_help::wrap_text(&fonts.body, msg, msg_w);
+            let lh = fonts.body.line_height().round() as i32;
+            let text_top = top + (rh - lines.len() as i32 * lh) / 2;
+            let x_msg = col_widths[0] + col_widths[1] + col_widths[2];
+            for (li, line) in lines.iter().enumerate() {
+                let ly = text_top + li as i32 * lh;
+                sankasi_appui::text(&mut buf, &mut fonts.body, x_msg + CELL_PAD, ly, line, primary);
+            }
+        }
+
+        // Verify the pixel row at the boundary: the boundary pixel belongs to
+        // row 1 (its top edge), which is background (no ink bleed from row 0).
+        let boundary_y = y_positions[0].1; // bottom of row 0 = top of row 1
+        let scan_x = (col_widths[0] + col_widths[1] + col_widths[2] + CELL_PAD) as u32;
+        let pixels = buf.pixels();
+        let px_at = |y: u32| {
+            sankasi_toolkit::render::u32_to_rgb(pixels[(y * w + scan_x) as usize])
+        };
+        let boundary_px = px_at(boundary_y as u32);
+        assert_eq!(
+            boundary_px, bg,
+            "BL4624: pixel at boundary y={boundary_y} must be background {:?}, got {:?}",
+            bg, boundary_px
+        );
     }
 }

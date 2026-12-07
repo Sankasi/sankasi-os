@@ -68,12 +68,15 @@ fn bl4094_no_hardcoded_colours() {
 }
 
 /// BL4094: the icon module is wired into columns.rs list view.
+/// BL4648: the shipped call is now `draw_entry_icon` (BL4425), which resolves the
+/// entry's type from name + is_dir and delegates to the same icon_glyph path as
+/// `draw_file_icon`; the wiring assertion follows the shipped function.
 #[test]
 fn bl4094_wired_into_columns_view() {
  let src = include_str!("../src/columns.rs");
  assert!(
- src.contains("crate::icon::draw_file_icon"),
- "BL4094: columns.rs must call crate::icon::draw_file_icon"
+ src.contains("crate::icon::draw_entry_icon"),
+ "BL4094: columns.rs must call crate::icon::draw_entry_icon (BL4425 wiring of the BL4094 file-type glyph)"
  );
 }
 
@@ -82,7 +85,7 @@ fn bl4094_wired_into_columns_view() {
 fn bl4094_wired_into_list_and_grid_views() {
  let src = include_str!("../src/view.rs");
  assert!(
- src.contains("crate::icon::draw_file_icon"),
- "BL4094: view.rs must call crate::icon::draw_file_icon"
+ src.contains("crate::icon::draw_entry_icon"),
+ "BL4094: view.rs must call crate::icon::draw_entry_icon"
  );
 }

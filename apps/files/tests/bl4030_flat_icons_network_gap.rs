@@ -42,7 +42,7 @@ fn bl4030_network_uses_standard_spacing_when_storage_hidden() {
 fn bl4030_icons_are_flat_single_tone() {
     let src = include_str!("../src/sidebar.rs");
     assert!(
-        src.contains("single-tone fill") && src.contains("no gloss"),
+        src.contains("flat single-tone glyph") && src.contains("no gloss"),
         "draw_sidebar_row_with_icon must document flat single-tone glyphs with no gloss"
     );
 }
@@ -52,7 +52,7 @@ fn bl4030_icons_are_flat_single_tone() {
 fn bl4030_places_use_icon_drawing_function() {
     let src = include_str!("../src/sidebar.rs");
     assert!(
-        src.contains("draw_sidebar_row_with_icon(buf, font, icons, card_x, ry, card_w, &place.label"),
+        src.contains("draw_sidebar_row_with_icon(buf, font, icons, theme, card_x, ry, card_w, &place.label"),
         "places rows must call draw_sidebar_row_with_icon for flat glyph rendering"
     );
 }

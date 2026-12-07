@@ -206,7 +206,8 @@ fn hourly_cards_are_72_by_96_and_elevated() {
     let c0 = (SIDEBAR_W + PAD, y);
     // the second card is plain elevated; its corner is rounded (the window colour shows), its middle is elevated
     let x = c0.0 + CARD_W + CARD_GAP;
-    assert_eq!(h.px(x + 36, y + 90), mix(h.theme.panel, h.theme.fg, 0.07));
+    // BL4660: elevated card surface uses add_linear (BL4174), not a fixed mix ratio.
+    assert_eq!(h.px(x + 36, y + 90), crate::ui::elevated(&h.theme));
     assert_eq!(h.px(x, y), h.theme.bg);
     assert_eq!(h.px(x + CARD_W, y + 50), h.theme.bg);
     assert_eq!(h.px(x + 36, y + CARD_H), h.theme.bg);
@@ -233,7 +234,8 @@ fn current_hour_has_a_two_pixel_accent_border() {
     let x = SIDEBAR_W + PAD;
     // card 0 is the current hour: 2 px of accent inside the edge, 3rd pixel is the card
     assert_eq!(h.px(x + 36, y + 1), h.tok("accent"));
-    assert_eq!(h.px(x + 36, y + 2 + 3), mix(h.theme.panel, h.theme.fg, 0.07));
+    // BL4660: elevated card surface uses add_linear (BL4174), not a fixed mix ratio.
+    assert_eq!(h.px(x + 36, y + 2 + 3), crate::ui::elevated(&h.theme));
     assert_eq!(h.px(x + 1, y + 50), h.tok("accent"));
     // another card has no border
     let x1 = x + CARD_W + CARD_GAP;

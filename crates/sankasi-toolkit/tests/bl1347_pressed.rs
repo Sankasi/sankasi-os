@@ -87,9 +87,13 @@ fn bl1347_press_capture_cancels_outside_and_release_without_leaking_between_wind
     a.press.event(&down(true));
     a.press.event(&point(24.0, 24.0));
     draw(&mut a);
-    assert_eq!(
-        a.pixels(),
-        b.pixels(),
+    // BL4661/BL4410: hovering the target after a drag-in legitimately paints
+    // the hover fill (the pointer is over the control), so buffer equality
+    // with the idle face no longer holds. What must NOT happen is the press
+    // face: capture armed at 170 px means the button is not pressed here.
+    assert_ne!(
+        pixel(&a),
+        theme.token("selected").unwrap(),
         "dragging into another target cannot arm it"
     );
 }

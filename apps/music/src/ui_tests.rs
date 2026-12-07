@@ -117,13 +117,14 @@ fn the_sidebar_is_200_wide_with_28_px_items_4_px_apart_in_the_order_of_the_spec(
     let h = H::new(library(6, 3));
     let ids = ["side:albums", "side:artists", "side:songs", "side:playlists", "side:queue"];
     for (i, id) in ids.iter().enumerate() {
-        assert_eq!(h.rect(id), (12, 20 + 32 * i as i32, 176, 28), "{id}");
+        // BL4165: the sidebar row is 32 px with the 4 px gap kept — 36 px pitch
+        assert_eq!(h.rect(id), (12, 20 + 36 * i as i32, 176, 32), "{id}");
     }
     // the sidebar ends at x = 200 and its fill is the surface token; the content beside it is the window background
     assert_eq!(h.px(199, 300), h.tok("surface"));
     assert_eq!(h.px(201, 300), h.theme.bg);
-    // the divider under Queue: 1 px at 40 % of the divider token, 8 px below the item gap
-    let y = 20 + 32 * 4 + 28 + 8;
+    // the divider under Queue: 1 px at 40 % of the divider token, 8 px below the item gap (BL4165: 32 px rows, 4 px gap)
+    let y = 20 + 36 * 4 + 32 + 8;
     let (d, s) = (h.tok("divider"), h.tok("surface"));
     let want = mix(s, d, 0.4);
     assert!(near(h.px(100, y), want, 2), "{:?} want {:?}", h.px(100, y), want);
@@ -315,9 +316,9 @@ fn the_detail_has_a_240_px_cover_a_28_px_back_button_and_28_px_track_rows() {
     assert!(h.px(224 + 120, 52 + 120) != h.theme.bg);
     assert_eq!(h.px(224 + 241, 52 + 120), h.theme.bg);
     assert_eq!(h.px(224 + 120, 52 + 241), h.theme.bg);
-    // the tracklist: 24 px under the cover, rows 28 px
-    assert_eq!(h.rect("detail:track:0"), (224, 320, 852, 28));
-    assert_eq!(h.rect("detail:track:1").1, 348);
+    // the tracklist: 24 px under the cover, rows 32 px (BL4165)
+    assert_eq!(h.rect("detail:track:0"), (224, 320, 852, 32));
+    assert_eq!(h.rect("detail:track:1").1, 352);
     // the title is the title2 face (20 px: its line is taller than the artist line under it) at 24 px right of the cover
     let ink = |y0: i32, y1: i32| (y0..y1).any(|y| (488..700).any(|x| h.px(x, y) != h.theme.bg));
     assert!(ink(52, 78), "title");
@@ -384,16 +385,17 @@ fn the_songs_list_has_the_five_columns_a_28_px_row_and_a_divider_under_the_heade
     let mut h = H::new(library(6, 5));
     h.click("side:songs");
     let w = 852;
-    assert_eq!(h.rect("songs:head:num"), (224, 24, 32, 28));
+    // BL4165: rows grew from 28 to 32 px
+    assert_eq!(h.rect("songs:head:num"), (224, 24, 32, 32));
     assert_eq!(h.rect("songs:head:artist").2, 200);
     assert_eq!(h.rect("songs:head:album").2, 200);
-    assert_eq!(h.rect("songs:head:duration"), (224 + w - 64, 24, 64, 28));
-    assert_eq!(h.rect("songs:head:title"), (224 + 32, 24, w - 32 - 200 - 200 - 64, 28));
-    assert_eq!(h.rect("songs:row:0"), (224, 53, w, 28));
-    assert_eq!(h.rect("songs:row:1").1, 81);
-    assert_eq!(h.px(300, 52), h.tok("divider"));
+    assert_eq!(h.rect("songs:head:duration"), (224 + w - 64, 24, 64, 32));
+    assert_eq!(h.rect("songs:head:title"), (224 + 32, 24, w - 32 - 200 - 200 - 64, 32));
+    assert_eq!(h.rect("songs:row:0"), (224, 57, w, 32));
+    assert_eq!(h.rect("songs:row:1").1, 89);
+    assert_eq!(h.px(300, 56), h.tok("divider"));
     // no alternating rows: two rows without hover share the background
-    assert_eq!(h.px(900, 53 + 14), h.px(900, 81 + 14));
+    assert_eq!(h.px(900, 57 + 14), h.px(900, 89 + 14));
     h.shot("songs");
 }
 
@@ -770,8 +772,15 @@ fn arrows_in_the_sidebar_move_and_select_and_the_ring_is_the_two_colour_ring_ins
     h.tab();
     let r = h.rect("side:albums");
     let (outer, inner) = focus::focus_ring_pair(&h.theme).expect("a two colour ring");
-    assert_eq!(h.px(r.0 + 2, r.1 + 14), outer, "outer stroke 2 px inside the element");
-    assert_eq!(h.px(r.0 + 3, r.1 + 14), inner);
+    // BL4446: the outline sits outside the control — a 2 px gap, then the inner
+    // stroke, then the outer — so probe off the left edge at mid-height.
+    let (mut saw_outer, mut saw_inner) = (false, false);
+    for x in r.0 - 8..r.0 + 2 {
+        let p = h.px(x, r.1 + 14);
+        saw_outer |= p == outer;
+        saw_inner |= p == inner;
+    }
+    assert!(saw_outer && saw_inner, "the outer and the inner stroke of the ring sit outside the sidebar item");
     h.key(focus::KEY_DOWN);
     assert_eq!(h.ui.fm.focused_key(), Some("side:artists"));
     assert_eq!(h.ui.section, Section::Artists);
@@ -782,7 +791,8 @@ fn arrows_in_the_sidebar_move_and_select_and_the_ring_is_the_two_colour_ring_ins
     h.ui.press(600, 300);
     h.draw();
     let r = h.rect("side:playlists");
-    assert_ne!(h.px(r.0 + 2, r.1 + 14), outer);
+    let ring_gone = !(r.0 - 8..r.0 + 2).any(|x| h.px(x, r.1 + 14) == outer);
+    assert!(ring_gone, "no ring after a mouse click");
 }
 
 #[test]

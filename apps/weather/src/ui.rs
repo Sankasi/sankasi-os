@@ -104,7 +104,7 @@ fn fr(r: Rect) -> sankasi_ui::node::Rect {
 
 // BL4174 (dark-elevation addendum 4): card surface uses page_Y + 0.028 relative lift
 // instead of a fixed mix, ensuring cards are always lighter than their immediate page.
-fn elevated(theme: &Theme) -> Rgb {
+pub(crate) fn elevated(theme: &Theme) -> Rgb {
     let base = theme.token("surface_elevated").unwrap_or(theme.panel);
     if theme.dark { sankasi_ui::theme::add_linear(base, 0.028) } else { base }
 }

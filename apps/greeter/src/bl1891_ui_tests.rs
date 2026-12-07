@@ -54,9 +54,11 @@ fn bl1891_a_locked_field_is_drawn_disabled_with_the_countdown_and_changes_as_the
     let locked = frame(&ui, &login, w, h);
     let field = ui.layout.password_field;
     assert!(diff(&open, &locked, field) > 150, "the field looks different when locked (its placeholder becomes 'Locked')");
-    // the countdown line sits below the session line; a second later its digits differ
-    let g = ui.layout.guest_button;
-    let line = (ui.layout.card.0, g.1 + g.3 as i32 + 16 + 18, ui.layout.card.2, 22); // the line under the session line
+    // BL4658: the countdown line is drawn at msg_y = sess_y + message_gap,
+    // where sess_y = session_selector.1 and message_gap = 20 (non-large-text).
+    let sess_y = ui.layout.session_selector.1;
+    let message_gap = 20i32;
+    let line = (ui.layout.card.0, sess_y + message_gap, ui.layout.card.2, 22);
     assert!(diff(&open, &locked, line) > 100, "the countdown text is drawn: {line:?}");
     login.clock = Some(t0 + std::time::Duration::from_secs(61));
     let later = frame(&ui, &login, w, h);

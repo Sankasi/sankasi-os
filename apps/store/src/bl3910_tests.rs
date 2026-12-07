@@ -2,14 +2,20 @@
 
 use crate::browse_model;
 
-/// BL3910: column count is always 4 regardless of window width (design review).
+/// BL3910 as superseded by BL4459 (responsive columns): at or above DEFAULT_WINDOW_W the grid keeps
+/// 4 columns; below it the count drops so no card clips under CARD_MIN_W.
 #[test]
 fn bl3910_column_count_is_always_four() {
-    assert_eq!(browse_model::cols(800), 4, "BL3910: narrow window must be 4 cols");
-    assert_eq!(browse_model::cols(1200), 4, "BL3910: medium window must be 4 cols");
-    assert_eq!(browse_model::cols(1920), 4, "BL3910: wide window must be 4 cols");
-    assert_eq!(browse_model::cols(2560), 4, "BL3910: ultra-wide must be 4 cols");
-    assert_eq!(browse_model::cols(3840), 4, "BL3910: 4K must be 4 cols");
+    for w in [1200u32, 1920, 2560, 3840] {
+        assert_eq!(browse_model::cols(w), 4, "BL3910/BL4459: wide window must be 4 cols at {w}");
+    }
+    assert!(browse_model::cols(800) < 4, "BL4459: a narrow window drops columns");
+    for w in [800u32, 900] {
+        assert!(
+            browse_model::card_w(w) >= browse_model::CARD_MIN_W,
+            "BL4459: cards stay at or above the minimum at {w}"
+        );
+    }
 }
 
 /// BL3910: rows per page are always 3 (12 cards / 4 columns).

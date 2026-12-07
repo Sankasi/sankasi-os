@@ -16,10 +16,12 @@ fn bl4248_comment_present() {
 #[test]
 fn bl4248_size_min_is_90() {
     let src = include_str!("../src/view.rs");
-    let pos = src.find("BL4248").unwrap_or(0);
-    let block = &src[pos..pos.min(src.len()).saturating_add(800)];
+    // BL4425 superseded BL4248's proportional share with fixed widths, so the first BL4248
+    // comment no longer carries the constants: anchor on the MINS/WIDTHS tables themselves.
+    let pos = src.find("const MINS").or_else(|| src.find("const WIDTHS")).unwrap_or(0);
+    let block = &src[pos.saturating_sub(200)..pos.min(src.len()).saturating_add(400)];
     assert!(
-        block.contains("SIZE_MIN") && block.contains("90"),
+        block.contains("[90, 140, 170]"),
         "BL4248: Size column minimum must be 90 px"
     );
 }
@@ -28,10 +30,12 @@ fn bl4248_size_min_is_90() {
 #[test]
 fn bl4248_type_min_is_140() {
     let src = include_str!("../src/view.rs");
-    let pos = src.find("BL4248").unwrap_or(0);
-    let block = &src[pos..pos.min(src.len()).saturating_add(800)];
+    // BL4425 superseded BL4248's proportional share with fixed widths, so the first BL4248
+    // comment no longer carries the constants: anchor on the MINS/WIDTHS tables themselves.
+    let pos = src.find("const MINS").or_else(|| src.find("const WIDTHS")).unwrap_or(0);
+    let block = &src[pos.saturating_sub(200)..pos.min(src.len()).saturating_add(400)];
     assert!(
-        block.contains("TYPE_MIN") && block.contains("140"),
+        block.contains("[90, 140, 170]"),
         "BL4248: Type column minimum must be 140 px"
     );
 }
@@ -40,10 +44,12 @@ fn bl4248_type_min_is_140() {
 #[test]
 fn bl4248_mod_min_is_170() {
     let src = include_str!("../src/view.rs");
-    let pos = src.find("BL4248").unwrap_or(0);
-    let block = &src[pos..pos.min(src.len()).saturating_add(800)];
+    // BL4425 superseded BL4248's proportional share with fixed widths, so the first BL4248
+    // comment no longer carries the constants: anchor on the MINS/WIDTHS tables themselves.
+    let pos = src.find("const MINS").or_else(|| src.find("const WIDTHS")).unwrap_or(0);
+    let block = &src[pos.saturating_sub(200)..pos.min(src.len()).saturating_add(400)];
     assert!(
-        block.contains("MOD_MIN") && block.contains("170"),
+        block.contains("[90, 140, 170]"),
         "BL4248: Modified column minimum must be 170 px"
     );
 }

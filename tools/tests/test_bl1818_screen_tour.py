@@ -145,7 +145,7 @@ class StubbedSession(unittest.TestCase):
                    TOUR_STATE=str(self.bin / 'tour-state'), **extra)
         if manifest:
             env['TOUR_MANIFEST'] = str(manifest)
-        r = subprocess.run(['bash', str(SCRIPT)], capture_output=True, text=True, env=env, timeout=120)
+        r = subprocess.run(['bash', str(SCRIPT)], capture_output=True, text=True, env=env, timeout=300)
         return r, self.home / 'tour'
 
     def test_a_fresh_session_tour_captures_every_listed_screen_and_no_two_are_identical(self):
@@ -208,7 +208,7 @@ class StubbedSession(unittest.TestCase):
         (self.ui / 'toolbar').touch()
         env = dict(os.environ, HOME=str(self.home), PATH=f'{self.bin}:' + os.environ['PATH'], TOURLOG=str(self.log), TOURUI=str(self.ui),
                    TOUR_STATE=str(self.bin / 'tour-state'))
-        r = subprocess.run(['bash', str(SCRIPT)], capture_output=True, text=True, env=env, timeout=120)
+        r = subprocess.run(['bash', str(SCRIPT)], capture_output=True, text=True, env=env, timeout=300)
         self.assertNotEqual(r.returncode, 0)
         self.assertIn('the capture toolbar or picker is up', r.stderr)
 

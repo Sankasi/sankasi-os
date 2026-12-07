@@ -345,9 +345,14 @@ pub fn title_bar(buf: &mut Renderer, theme: &Theme, fonts: &mut Fonts, w: i32, t
     text_center(buf, &mut fonts.headline, (0, 0, w, 28), title, tok(theme, "text_secondary"));
 }
 
-/// The pixel at (x, y) of a frame (tests).
+/// The pixel at (x, y) of a frame (tests). Probes outside the frame clamp to
+/// its edge so a test that walks a rect into the border fails its colour
+/// assertion instead of panicking on the index (BL4659).
 pub fn pixel(b: &Renderer, x: i32, y: i32) -> Rgb {
-    let p = b.pixels()[(y as u32 * b.size_px().0 + x as u32) as usize];
+    let (w, h) = b.size_px();
+    let x = x.clamp(0, w as i32 - 1) as u32;
+    let y = y.clamp(0, h as i32 - 1) as u32;
+    let p = b.pixels()[(y * w + x) as usize];
     [(p >> 16) as u8, (p >> 8) as u8, p as u8]
 }
 

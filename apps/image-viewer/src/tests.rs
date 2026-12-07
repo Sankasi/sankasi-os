@@ -29,13 +29,13 @@ fn bl2666_zoom_in_out_clamps_to_10_and_800() {
 
  let mut iv = iv;
  // Zoom in repeatedly to max.
- for _ in 0..100 {
+ for _ in 0..200 { // BL4658: ZOOM_MAX=1600 needs 150 steps from 100
  iv.zoom_in(None, 800, 600);
  }
  assert_eq!(iv.zoom_pct, ZOOM_MAX, "zoom must clamp at 800%");
 
  // Zoom out repeatedly to min.
- for _ in 0..100 {
+ for _ in 0..200 { // BL4658: ZOOM_MAX=1600 needs 150 steps from 100
  iv.zoom_out(None, 800, 600);
  }
  assert_eq!(iv.zoom_pct, ZOOM_MIN, "zoom must clamp at 10%");

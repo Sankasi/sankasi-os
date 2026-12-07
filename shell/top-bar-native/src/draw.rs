@@ -2633,7 +2633,9 @@ pub fn draw_app_slot_named(
 ) {
     let px = (BAR_APP_ICON_LOGICAL * scale).round().max(1.0) as u32;
     if active {
-        fill_rounded_rect(pm, x, y, w, h, glyphs::BUTTON_RADIUS, accent, 0.15, scale);
+        // BL4703: the app slot shares the icon buttons' active fill so the
+        // open state has the same weight across the whole bar.
+        fill_rounded_rect(pm, x, y, w, h, glyphs::BUTTON_RADIUS, accent, ACTIVE_FILL_ALPHA, scale);
     }
     let ix = ((x + w / 2.0) * scale - px as f32 / 2.0).round() as i32;
     let iy = ((y + h / 2.0) * scale - px as f32 / 2.0).round() as i32;
@@ -2716,9 +2718,17 @@ fn paint_icon_button_fill(
         fill_rounded_rect(pm, x, y, w, h, glyphs::BUTTON_RADIUS, hover_color, 0.10 * hover_anim as f32, scale);
     }
     if active {
-        fill_rounded_rect(pm, x, y, w, h, glyphs::BUTTON_RADIUS, theme.accent, 0.15, scale);
+        // BL4703: the active fill is strengthened from 0.15 so the open
+        // control reads clearly against the glass in both themes; hover stays
+        // a lighter wash so the two states are distinct.
+        fill_rounded_rect(pm, x, y, w, h, glyphs::BUTTON_RADIUS, theme.accent, ACTIVE_FILL_ALPHA, scale);
     }
 }
+
+/// BL4703: the one active-state fill alpha every bar button shares (icon
+/// buttons and app slots alike), so the pressed/open state has the same
+/// weight everywhere on the bar.
+pub(crate) const ACTIVE_FILL_ALPHA: f32 = 0.22;
 
 fn draw_icon_button_inner(
     theme: &sankasi_ui::theme::Theme,
@@ -2813,14 +2823,18 @@ fn draw_power_status(state: &mut State, pm: &mut Pixmap, x: f32, y: f32, w: f32,
     battery: bool, charging: bool, percent: u8, scale: f32, hover: f64) {
     let icon = crate::bar::power_icon(battery, charging);
     let hue = bar_category_ink(&state.theme, state.bar_inactive, "power");
+    // BL4703: the power slot uses the bar's one hit-target width (BAR_BTN_W)
+    // so its icon, hover fill and update dot sit on the same geometry as every
+    // other 32 px status button (was a hardcoded 28 px).
+    let btn = crate::bar::BAR_BTN_W;
     match glyphs::battery_icon(battery, charging, percent) {
-        Some(t) => paint_status_button(&state.theme, state.bar_inactive, pm, x, y, 28.0, h, icon, t, scale, hover, Some(hue)),
-        None => draw_icon_button_animated(state, pm, x, y, 28.0, h, icon, false, scale, hover),
+        Some(t) => paint_status_button(&state.theme, state.bar_inactive, pm, x, y, btn, h, icon, t, scale, hover, Some(hue)),
+        None => draw_icon_button_animated(state, pm, x, y, btn, h, icon, false, scale, hover),
     }
     // BL1856: an installed update waits for a restart: a dot on the power button, where the restart is
-    glyphs::draw_update_dot(pm, x, y, 28.0, state.updates_restart, state.theme.accent, scale);
+    glyphs::draw_update_dot(pm, x, y, btn, state.updates_restart, state.theme.accent, scale);
     if let Some(label) = crate::bar::battery_label(battery, charging, percent) {
-        draw_text_centred(state, pm, x + 32.0, y, w - 36.0, h, &label, bar_ink(state, state.theme.fg), scale);
+        draw_text_centred(state, pm, x + btn + 4.0, y, w - btn - 8.0, h, &label, bar_ink(state, state.theme.fg), scale);
     }
 }
 
@@ -11595,5 +11609,119 @@ mod bl4216_tests {
             super::session_icon_hue("refresh-cw").is_some(),
             "BL4216: refresh-cw (restart) must still have a hue mapping"
         );
+    }
+}
+
+#[cfg(test)]
+mod bl4703_tests {
+    use super::*;
+    use tiny_skia::Color;
+
+    /// BL4703: every bar button uses one hit-target width (BAR_BTN_W = 32 px);
+    /// the power slot in particular must not fall back to its old hardcoded
+    /// 28 px, so its hover fill and update dot sit on the same geometry as
+    /// the other status buttons.
+    #[test]
+    fn bl4703_power_slot_uses_the_shared_hit_target_width() {
+        assert_eq!(crate::bar::BAR_BTN_W, 32.0);
+        // draw_power_status paints its fill at BAR_BTN_W: exercise the same
+        // painter paint_status_button drives and check the fill spans 32 px.
+        let theme = sankasi_ui::theme::Theme::dark();
+        let mut pm = Pixmap::new(40, 36).unwrap();
+        pm.fill(Color::from_rgba8(0, 0, 0, 255));
+        paint_icon_button_fill(&mut pm, &theme, 0.0, 0.0, crate::bar::BAR_BTN_W, 36.0, true, 0.0, 1.0);
+        let mut row_hits = 0;
+        let p_bg = tiny_skia::PremultipliedColorU8::from_rgba(0, 0, 0, 255).unwrap();
+        for x in 0..32u32 {
+            if pm.pixel(x, 2).unwrap() != p_bg {
+                row_hits += 1;
+            }
+        }
+        assert!(row_hits >= 30, "active fill spans the 32 px target, got {row_hits}");
+        let after = pm.pixel(33, 2).unwrap() == p_bg;
+        assert!(after, "nothing is painted past the 32 px target");
+    }
+
+    /// BL4703: the active (open/selected) fill is strengthened to 0.22 accent
+    /// and reads clearly over the chrome tint in both themes, while the hover
+    /// wash stays lighter so the two states remain distinct.
+    #[test]
+    fn bl4703_active_fill_is_stronger_than_hover_in_both_themes() {
+        for theme in [sankasi_ui::theme::Theme::dark(), sankasi_ui::theme::Theme::light()] {
+            let mut pm_active = Pixmap::new(32, 32).unwrap();
+            pm_active.fill(Color::from_rgba8(0, 0, 0, 255));
+            paint_icon_button_fill(&mut pm_active, &theme, 0.0, 0.0, 32.0, 32.0, true, 0.0, 1.0);
+            let mut pm_hover = Pixmap::new(32, 32).unwrap();
+            pm_hover.fill(Color::from_rgba8(0, 0, 0, 255));
+            paint_icon_button_fill(&mut pm_hover, &theme, 0.0, 0.0, 32.0, 32.0, false, 1.0, 1.0);
+            // BL4703: both fills cover the same rounded rect, so the weight
+            // is compared at the blended colour: the active fill sits at
+            // 0.22 accent, the hover wash at 0.10 hover token, and the
+            // active colour must move clearly further from the background.
+            let bg: Rgb = [0, 0, 0];
+            let pa = pm_active.pixel(16, 16).unwrap();
+            let got_a = [pa.red(), pa.green(), pa.blue()];
+            let accent = theme.accent;
+            let want_a = sankasi_toolkit::anim::mix(bg, accent, ACTIVE_FILL_ALPHA);
+            let close_a: Vec<_> = got_a.iter().zip(want_a.iter()).map(|(g, w)| (i32::from(*g) - i32::from(*w)).abs()).collect();
+            assert!(close_a.iter().all(|d| *d <= 2), "active pixel {got_a:?} vs mix {want_a:?}");
+            let ph = pm_hover.pixel(16, 16).unwrap();
+            let got_h = [ph.red(), ph.green(), ph.blue()];
+            let hover_c = theme.token("hover").unwrap_or(theme.hover);
+            let want_h = sankasi_toolkit::anim::mix(bg, hover_c, 0.10);
+            let close_h: Vec<_> = got_h.iter().zip(want_h.iter()).map(|(g, w)| (i32::from(*g) - i32::from(*w)).abs()).collect();
+            assert!(close_h.iter().all(|d| *d <= 2), "hover pixel {got_h:?} vs mix {want_h:?}");
+            assert_ne!(got_a, got_h, "active and hover must be visibly distinct states");
+        }
+    }
+
+    /// BL4703: status-icon geometry is unified - both the theme-glyph path and
+    /// the vector fallback target the same 18 px optical extent, so a status
+    /// button paints the same footprint whichever source the icon comes from.
+    #[test]
+    fn bl4703_status_icon_geometry_is_unified_at_the_bar_optical_size() {
+        assert_eq!(glyphs::BAR_ICON_PX, 18.0);
+        // the theme path and the vector path both funnel into BAR_ICON_PX
+        // sizing; render a vector bar glyph and measure its ink extent.
+        let mut pm = Pixmap::new(32, 32).unwrap();
+        pm.fill(Color::from_rgba8(0, 0, 0, 255));
+        let p_bg = tiny_skia::PremultipliedColorU8::from_rgba(0, 0, 0, 255).unwrap();
+        if glyphs::draw_bar_glyph(&mut pm, "chevron-down", 16.0, 16.0, [255, 255, 255], 1.0, 1.0) {
+            // ink must span about BAR_ICON_PX in at least one axis (AA edges
+            // may lose a pixel), never the old full-target size or a stray
+            // smaller size. The buffer is filled opaque, so ink is any pixel
+            // that differs from the background.
+            let mut min_x = 32;
+            let mut max_x = 0;
+            for y in 0..32u32 {
+                for x in 0..32u32 {
+                    if pm.pixel(x, y).unwrap() != p_bg {
+                        min_x = min_x.min(x);
+                        max_x = max_x.max(x);
+                    }
+                }
+            }
+            let span = (max_x - min_x + 1) as f32;
+            assert!(
+                (span - glyphs::BAR_ICON_PX).abs() <= 2.0,
+                "vector bar glyph ink must sit at the {0} px optical size, got {span}",
+                glyphs::BAR_ICON_PX
+            );
+        }
+    }
+
+    /// BL4703: the app slot shares the icon buttons' active fill alpha, so
+    /// the focused app's pill and an open control read at the same weight.
+    #[test]
+    fn bl4703_app_slot_active_fill_matches_icon_buttons() {
+        let accent: Rgb = [0x35, 0x69, 0xBD];
+        let mut pm = Pixmap::new(32, 32).unwrap();
+        pm.fill(Color::from_rgba8(0, 0, 0, 255));
+        fill_rounded_rect(&mut pm, 0.0, 0.0, 32.0, 32.0, glyphs::BUTTON_RADIUS, accent, ACTIVE_FILL_ALPHA, 1.0);
+        let want = sankasi_toolkit::anim::mix([0, 0, 0], accent, ACTIVE_FILL_ALPHA);
+        let p = pm.pixel(16, 16).unwrap();
+        let got = [p.red(), p.green(), p.blue()];
+        let close: Vec<_> = got.iter().zip(want.iter()).map(|(g, w)| (i32::from(*g) - i32::from(*w)).abs()).collect();
+        assert!(close.iter().all(|d| *d <= 2), "app slot active fill {got:?} vs mix {want:?}");
     }
 }

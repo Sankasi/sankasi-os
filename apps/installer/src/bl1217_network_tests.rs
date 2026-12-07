@@ -49,7 +49,8 @@ fn bl1217_actual_welcome_click_password_connect_and_continue_handoff() {
     state.network.apply(network::run(request, true), true);
     assert!(state.network.snapshot.connected());
     click(&mut state, Hit::Next, 1280, 800);
-    assert_eq!(state.step, Step::UserSetup);
+    // BL4741: the keyboard layout is asked before the account
+    assert_eq!(state.step, Step::KeyboardLayout);
     assert!(!state.offline);
     let config = state.to_install_config().unwrap();
     assert_eq!(config.network_profiles.len(), 1);
@@ -180,7 +181,7 @@ fn bl1217_regular_timezone_network_summary_flow_keeps_upstream_navigation() {
         state.advance(),
         "regular Next retains the upstream offline skip"
     );
-    assert_eq!(state.step, Step::UserSetup);
+    assert_eq!(state.step, Step::KeyboardLayout, "BL4741: the keyboard layout is asked before the account");
     assert!(state.offline && state.network_configured);
     state.go_back();
     assert_eq!(state.step, Step::Network);

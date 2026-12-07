@@ -27,7 +27,8 @@ fn bl1700_a_305_second_lock_reads_5_minutes_with_the_note_the_restore_descriptio
     assert_eq!(texts[lock + 1], "5 minutes", "305 s reads as the round step");
     // BL4198: the note wraps at 60 characters, so it is read across its lines
     let joined = texts.join(" ");
-    assert!(joined.contains("never sooner than it blanks"), "the note on how Lock relates to Screen blank: {texts:?}");
+    // BL4393/BL4515 rewrote the idle note; the sequencing rule ships as this sentence.
+    assert!(joined.contains("locking never happens before the screen blanks"), "the note on how Lock relates to Screen blank: {texts:?}");
     assert!(texts.iter().any(|t| t.starts_with("Reopen the apps")), "Restore session has its description");
     // the session tiles span the card's inner width
     let tiles: Vec<_> = hits::all().into_iter().filter(|h| matches!(h.act, Act::Session(_))).collect();

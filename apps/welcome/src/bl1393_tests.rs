@@ -13,7 +13,7 @@ fn reference(theme: &Theme, step: usize, scale: f32) -> Renderer {
     let label = format!("Step {} of 9", step + 1); // BL4185
     let width = label
         .chars()
-        .map(|c| font.metrics(c, 11.0).advance_width)
+        .map(|c| font.metrics(c, 13.0).advance_width) // BL4701: 13 px counter
         .sum::<f32>()
         .ceil() as i32;
     let total = 8 * (6 + 8) + 22 + 6 + width;
@@ -28,16 +28,16 @@ fn reference(theme: &Theme, step: usize, scale: f32) -> Renderer {
         } else {
             (6, theme.token("border").unwrap())
         };
-        sankasi_toolkit::controls::aa_round_rect(&mut out, x as f32, 16., w as f32, 6., 3., color);
+        sankasi_toolkit::controls::aa_round_rect(&mut out, x as f32, 17., w as f32, 6., 3., color); // BL4701: 16px line box centres markers at 12+5
         x += w;
         if i == step {
             let mut cursor = out.px(x + 6) as f32;
             // Logical top 12 plus rounded logical ascent: same physical pixel
             // contract as the native renderer, independently rasterised.
             let baseline =
-                out.px(12 + font.horizontal_line_metrics(11.).unwrap().ascent.round() as i32);
+                out.px(12 + font.horizontal_line_metrics(13.).unwrap().ascent.round() as i32);
             for c in label.chars() {
-                let (m, alpha) = font.rasterize(c, 11. * scale);
+                let (m, alpha) = font.rasterize(c, 13. * scale);
                 out.blit_glyph_px(
                     (cursor + m.xmin as f32).round() as i32,
                     baseline - m.ymin - m.height as i32,
@@ -92,7 +92,7 @@ pub(super) fn assert_progress_pixels() {
                 );
                 let expected = reference(&theme, index, scale);
                 assert!(actual.pixels() == expected.pixels(),
-                    "{step:?}, dark={}, scale={scale}: actual pixels must show literal Step {} of 9 in 11px Inter 600, 14px line and all nine markers", theme.dark, index + 1);
+                    "{step:?}, dark={}, scale={scale}: actual pixels must show literal Step {} of 9 in 13px Inter 600, 16px line and all nine markers", theme.dark, index + 1);
                 let (w, h) = actual.size_px();
                 let bg = rgb_to_u32(theme.bg);
                 let ink: Vec<_> = actual
@@ -111,8 +111,8 @@ pub(super) fn assert_progress_pixels() {
                 let min_y = ink.iter().map(|p| p.1).min().unwrap();
                 let max_y = ink.iter().map(|p| p.1).max().unwrap();
                 assert!(
-                    min_y >= actual.px(12) as u32 && max_y < actual.px(26) as u32,
-                    "all actual ink stays within the 14px line box: {min_y}..{max_y}"
+                    min_y >= actual.px(12) as u32 && max_y < actual.px(28) as u32, // BL4701: 16px line box
+                    "all actual ink stays within the 16px line box: {min_y}..{max_y}"
                 );
                 // Count actual marker runs, excluding the foreground glyph ink.
                 let tones = [
@@ -121,7 +121,7 @@ pub(super) fn assert_progress_pixels() {
                     theme.token("border").unwrap(),
                 ]
                 .map(rgb_to_u32);
-                let y = actual.px(19) as u32;
+                let y = actual.px(20) as u32; // BL4701: marker band moved down 1 px with the 16px line box
                 let mut runs = Vec::new();
                 let mut start = None;
                 for x in 0..=w {

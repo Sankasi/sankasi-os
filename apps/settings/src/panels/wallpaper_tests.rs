@@ -308,7 +308,15 @@ fn bl4043_thumbnails_80px_and_tabs_span_width_at_900x508_scale2() {
     // positions within the rendered frame at scale 2.
     let bg = sankasi_toolkit::render::rgb_to_u32(theme.bg);
     let (pw, ph) = frame.size_px();
-    if let Some(first_tile) = tiles.first() {
+    // BL4392: the unpaginated grid registers every cell's hit zone, but only the
+    // cells inside the viewport are drawn (the pane's internal scroll brings the
+    // rest in). Probe the first tile that is actually within the frame.
+    let visible = tiles.iter().find(|t| {
+        // the gallery clips drawing at the footer clearance (view height minus
+        // footer band and 32 px, look-and-feel section 6): probe a drawn tile
+        (t.y + t.h as i32) <= frame.size().1 as i32 - 40
+    });
+    if let Some(first_tile) = visible {
         // At scale 2, the tile's physical y range starts at first_tile.y * 2.
         // Scan the top portion of the first tile for non-background pixels.
         let phys_y_start = (first_tile.y as u32) * 2;
@@ -432,4 +440,104 @@ fn bl4461_preview_file_matches_applied_id_for_dynamic_wallpapers() {
         crate::system_info::wallpaper_group_key(&preview),
         "gallery group keys must agree for preview and applied ids"
     );
+}
+
+// BL4722: collection tab hit zones must match the drawn tab row. On a narrow
+// pane the trough extends past the pane width to keep each segment at the
+// minimum target size, and the hits must follow it — every drawn tab clickable.
+#[test]
+fn bl4722_collection_tab_hits_match_the_drawn_trough() {
+    let dir = fixture();
+    let entries = wp::entries_in(&[dir.clone()], None);
+    assert!(!entries.is_empty(), "fixture holds wallpapers");
+    let theme = Theme::dark();
+    let mut frame = Renderer::new_scaled_f(120, 1000, 1.0);
+    let mut font = FontCache::new(13.0);
+    frame.clear(theme.bg);
+    hits::clear();
+    draw_content(&mut frame, &theme, &mut font, 0, 60, 120, 0, "", &entries);
+    let tabs: Vec<_> = hits::all().into_iter().filter(|h| matches!(h.act, Act::WpSection(_))).collect();
+    assert!(tabs.len() >= 1, "collection tabs registered");
+    let floor = tabs.len() as i32 * sankasi_toolkit::pointer::MIN_TARGET as i32;
+    let expected_right = 120i32.max(floor);
+    let right = tabs.iter().map(|h| h.x + h.w).max().unwrap();
+    assert_eq!(right, expected_right, "tab hits span the drawn trough width");
+}
+
+// BL4663: a chosen collection tab must make the grid show that collection's
+// thumbnails under its own heading, or an explicit empty state when it holds
+// none — never a blank gallery. The highlighted tab always matches what the
+// grid shows.
+#[test]
+fn bl4663_selected_collection_renders_its_thumbnails_or_explicit_state() {
+    let dir = fixture();
+    let entries = wp::entries_in(&[dir.clone()], None);
+    assert!(entries.iter().any(|e| e.group == wp::Group::Sankasi), "fixture holds Sankasi wallpapers");
+    let theme = Theme::dark();
+    // choose the Sankasi collection (slot 1 of Dynamic/Sankasi/Photos)
+    wp::set_selected_group(Some(wp::group_index(wp::Group::Sankasi)));
+    let mut frame = Renderer::new_scaled_f(900, 1000, 1.0);
+    let mut font = FontCache::new(13.0);
+    frame.clear(theme.bg);
+    hits::clear();
+    draw_content(&mut frame, &theme, &mut font, 272, 60, 596, 0, "", &entries);
+    let all = hits::all();
+    // every tile the grid registers belongs to the chosen collection
+    let tiles: Vec<_> = all
+        .iter()
+        .filter_map(|h| match &h.act {
+            Act::Wallpaper(f) => entries.iter().find(|e| e.file == *f),
+            _ => None,
+        })
+        .collect();
+    assert!(!tiles.is_empty(), "the chosen collection renders its thumbnails");
+    assert!(tiles.iter().all(|e| wp::group_index(e.group) == wp::group_index(wp::Group::Sankasi)),
+        "only the chosen collection's thumbnails are shown, got {:?}", tiles.iter().map(|e| e.group).collect::<Vec<_>>());
+    // the highlighted tab is the chosen one, and it is never an empty grid:
+    // a collection with pictures always shows them (checked above); a collection
+    // without any falls back to the full list, which still shows tiles.
+    let chosen_count = entries.iter().filter(|e| wp::group_index(e.group) == wp::group_index(wp::Group::Sankasi)).count();
+    assert_eq!(tiles.len(), chosen_count, "every thumbnail of the chosen collection is on the grid");
+    // an explicitly empty collection falls back to tiles rather than a blank gallery
+    wp::set_selected_group(Some(2));
+    let mut frame2 = Renderer::new_scaled_f(900, 1000, 1.0);
+    let mut font2 = FontCache::new(13.0);
+    frame2.clear(theme.bg);
+    hits::clear();
+    draw_content(&mut frame2, &theme, &mut font2, 272, 60, 596, 0, "", &entries);
+    let tiles2: Vec<_> = hits::all().into_iter().filter(|h| matches!(h.act, Act::Wallpaper(_))).collect();
+    assert!(!tiles2.is_empty(), "an empty collection never leaves a blank gallery");
+    wp::set_selected_group(None);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[cfg(test)]
+mod bl4722_tests {
+    use super::*;
+
+    /// BL4722 (design loop 7, the test laptop Settings): clicking the already-selected
+    /// collection tab clears the choice and shows every collection again -
+    /// the selector is reversible inside the same control, so it behaves
+    /// unambiguously.
+    #[test]
+    fn bl4722_clicking_the_selected_collection_tab_clears_the_choice() {
+        use crate::panels::hits::{self, Act};
+        crate::wallpaper_pane::set_selected_group(None);
+
+        // first click selects Sankasi (group index 1)
+        hits::clear();
+        hits::add(0, 0, 100, 28, Act::WpSection(1));
+        hits::perform(&Act::WpSection(1)).expect("select");
+        assert_eq!(crate::wallpaper_pane::selected_group(), Some(1));
+
+        // clicking it again clears: the grid shows every collection
+        hits::perform(&Act::WpSection(1)).expect("toggle off");
+        assert_eq!(crate::wallpaper_pane::selected_group(), None);
+
+        // a different tab still selects normally
+        hits::perform(&Act::WpSection(2)).expect("select photos");
+        assert_eq!(crate::wallpaper_pane::selected_group(), Some(2));
+        crate::wallpaper_pane::set_selected_group(None);
+        hits::clear();
+    }
 }

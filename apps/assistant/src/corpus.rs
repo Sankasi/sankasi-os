@@ -48,8 +48,13 @@ pub fn run(corpus: &str, backends: &[(&str, &dyn Backend)]) -> Result<usize, Dri
         match (&e["expect"], &e["expect_error"], result) {
             (plan, _, Ok(text)) if !plan.is_null() => {
                 let actual: serde_json::Value = serde_json::from_str(&text).map_err(|x| Drift { request: request.clone(), diff: format!("the reply is not JSON: {x}") })?;
-                let (want, got) = (serde_json::to_string_pretty(plan).unwrap(), serde_json::to_string_pretty(&actual).unwrap());
-                if want != got {
+                // BL4658: compare parsed Values, not pretty-printed strings —
+                // with serde_json's preserve_order feature (enabled by other
+                // workspace crates) the corpus file's key order (alphabetical)
+                // differs from the struct's field order even when the plans
+                // are identical; Value equality is key-order-insensitive.
+                if plan != &actual {
+                    let (want, got) = (serde_json::to_string_pretty(plan).unwrap(), serde_json::to_string_pretty(&actual).unwrap());
                     return Err(Drift { request, diff: line_diff(&want, &got) });
                 }
             }

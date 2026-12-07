@@ -915,3 +915,31 @@ fn bl4479_world_card_uses_raised_surface_with_sufficient_text_contrast() {
     let ratio = (y_fg.max(y_bg) + 0.05) / (y_fg.min(y_bg) + 0.05);
     assert!(ratio >= 4.5, "text contrast {ratio:.2}:1 against raised {raised:?} is below 4.5:1");
 }
+
+/// BL4712 (design loop 7, the test laptop Intel light theme): the World page's card and its city, digital
+/// time, time-zone and day text must be immediately readable in the LIGHT theme too: the card
+/// fill is the light raised surface (near-white) and every text tone on it keeps >= 4.5:1.
+#[test]
+fn bl4712_world_card_light_theme_text_is_readable() {
+    let mut u = ui();
+    u.world.add("America/Denver", "UTC").unwrap();
+    let theme = Theme::light();
+    let (w, h) = (1920u32, 1000u32);
+    let mut r = Renderer::new(w, h);
+    let mut fonts = Fonts::new();
+    u.draw(&mut r, &theme, &mut fonts, (w, h), &now(0));
+    let (ox, cw) = crate::ui::world_column(w as i32);
+    let card_top = 44 + 44; // TAB_H + STRIP_H
+    let card_bg = pixel(&r, ox + cw / 2, card_top + 36);
+    let raised = theme.token("raised").expect("raised token exists");
+    assert_eq!(card_bg, raised, "light-theme card must use the raised surface, got {card_bg:?}");
+    // the card is near-white in the light theme: a dark card here is the BL4712 bug
+    let y_card = sankasi_ui::theme::luminance_y(card_bg);
+    assert!(y_card > 0.5, "BL4712: light-theme world card must be light, luminance {y_card:.3}");
+    for name in ["text_primary", "text_secondary"] { // BL4712: the muted line uses text_secondary
+        let fg = tok(&theme, name);
+        let (yf, yb) = (sankasi_ui::theme::luminance_y(fg), sankasi_ui::theme::luminance_y(card_bg));
+        let ratio = (yf.max(yb) + 0.05) / (yf.min(yb) + 0.05);
+        assert!(ratio >= 4.5, "BL4712: {name} contrast {ratio:.2}:1 on light raised {card_bg:?} is below 4.5:1");
+    }
+}

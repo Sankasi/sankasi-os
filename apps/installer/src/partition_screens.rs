@@ -225,6 +225,8 @@ pub struct CardLayout {
 #[derive(Clone, Debug)]
 pub struct ManualLayout {
     pub map: Rect,
+    /// BL4743: the parent disk's name under the map.
+    pub disk_label: Rect,
     pub viewport: Rect,
     pub cards: Vec<CardLayout>,
     pub validation: [Rect; 2],
@@ -233,7 +235,9 @@ pub struct ManualLayout {
 /// The screen for `n` partitions in a column `w` wide starting at `y`, with `avail_h` px to the primary button; the list starts at partition `scroll`.
 pub fn manual_layout(x: i32, y: i32, w: u32, avail_h: i32, n: usize, scroll: usize) -> ManualLayout {
     let map = (x, y, w, MAP_H);
-    let vp_top = y + MAP_H as i32 + 16;
+    // BL4743: a 20 px line under the map names the parent disk.
+    let disk_label = (x, y + MAP_H as i32 + 4, w, 20u32);
+    let vp_top = y + MAP_H as i32 + 4 + 20 + 8;
     let validation_h = 52;
     let max_h = (avail_h - MAP_H as i32 - 16 - 16 - validation_h).max(CARD_H);
     let vp_h = (n.max(1) as i32 * CARD_PITCH - (CARD_PITCH - CARD_H)).min(max_h).max(CARD_H);
@@ -263,7 +267,7 @@ pub fn manual_layout(x: i32, y: i32, w: u32, avail_h: i32, n: usize, scroll: usi
         t += CARD_PITCH;
     }
     let vy = vp_top + vp_h + 16;
-    ManualLayout { map, viewport, cards, validation: [(x, vy, w, 22), (x, vy + 26, w, 22)] }
+    ManualLayout { map, disk_label, viewport, cards, validation: [(x, vy, w, 22), (x, vy + 26, w, 22)] }
 }
 
 /// The partitions that make the layout valid and the ones still missing: (root assigned, EFI assigned).
@@ -319,6 +323,29 @@ pub fn draw_manual(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i
         interact::add_hit((sx, my, sw as u32, mh), Hit::Part(i));
         sx += sw;
     }
+    // BL4743: the parent disk is named, so every partition has an owner on screen.
+    let disk = state.selected_disk.and_then(|i| state.disks.get(i))
+        .map(|d| format!("{} \u{b7} {}", d.model, d.device))
+        .unwrap_or_else(|| "the selected disk".into());
+    text_in(buf, font, l.disk_label, 0, &disk, secondary, false);
+    interact::record_label(&disk);
+
+    // BL4743: segments too small for their number inside the map get a legend
+    // entry below it ("N = device"), so every partition is identifiable.
+    let mut legend = String::new();
+    let mut legend_n = 0usize;
+    for (i, p) in state.manual_partitions.iter().enumerate() {
+        let sw = (((mw - 2) as f64 * p.size_bytes as f64 / total).round() as i32).max(1);
+        if sw < 24 && legend_n < 4 {
+            if !legend.is_empty() { legend.push_str("  \u{b7}  "); }
+            legend.push_str(&format!("{} = {}", i + 1, p.device));
+            legend_n += 1;
+        }
+    }
+    if !legend.is_empty() {
+        let legend_r = (mx, my + mh as i32 + 2, mw, 16u32);
+        text_in(buf, font, legend_r, 0, &legend, secondary, false);
+    }
     if n == 0 {
         text_in(buf, font, l.viewport, 0, "No partitions found on this disk.", primary, false);
     }
@@ -351,7 +378,9 @@ pub fn draw_manual(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i
         draw_text_baseline(buf, font, s.0 + (s.2 as i32 - nw) / 2, base, &num, theme.token("accent_fg").unwrap_or([255, 255, 255]));
         text_in(buf, font, c.device, 0, &p.device, primary, true);
         text_right(buf, font, c.size, 0, &format_human_bytes(p.size_bytes), secondary);
-        text_in(buf, font, c.fs_label, 0, "File system", secondary, false);
+        // BL4743: the picker sets the file system TYPE; "Format" below is the
+        // ACTION that erases. The two are named apart here and on Confirm.
+        text_in(buf, font, c.fs_label, 0, "File system type", secondary, false);
         text_in(buf, font, c.mount_label, 0, "Mount point", secondary, false);
         picker(buf, font, c.fs, if p.filesystem.is_empty() { "None" } else { &p.filesystem }, !p.filesystem.is_empty());
         interact::add_hit(c.fs, Hit::PartFs(c.index));
@@ -359,7 +388,7 @@ pub fn draw_manual(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i
         interact::add_hit(c.mount, Hit::PartMount(c.index));
         text_in(buf, font, c.data_label, 0, "Data", secondary, false);
         // Format or Keep: one explicit radio group, exactly one checked (Format in the danger colour: it erases what is there)
-        for (rect, label, checked, danger_col, set) in [(c.format, "Format", p.format, true, true), (c.keep, "Keep", !p.format, false, false)] {
+        for (rect, label, checked, danger_col, set) in [(c.format, "Format (erases)", p.format, true, true), (c.keep, "Keep data", !p.format, false, false)] {
             let col = if checked && danger_col { theme.danger } else if checked { theme.accent } else { field_outline };
             let (dx, dy) = (rect.0 + 6, rect.1 + (rect.3 as i32 - 16) / 2);
             look::blend_rounded(buf, dx, dy, 16, 16, 8, col, 1.0);
@@ -439,15 +468,18 @@ pub fn draw_confirm_manual(buf: &mut Renderer, theme: &Theme, font: &mut FontCac
     let hdr_y = y + 80;
     let col_device = x + 12;
     let col_size = x + 140;
+    // BL4743: wider type/action columns so "File system" and "Format (erases)" are not cut.
     let col_fs = x + 230;
     let col_mount = x + 310;
-    let col_action = x + w as i32 - 70;
+    let col_action = x + w as i32 - 150;
     let hdr_h: u32 = 20;
     text_in(buf, font, (col_device, hdr_y, 120, hdr_h), 0, "Partition", secondary, true);
     text_in(buf, font, (col_size, hdr_y, 80, hdr_h), 0, "Size", secondary, true);
-    text_in(buf, font, (col_fs, hdr_y, 70, hdr_h), 0, "Format", secondary, true);
+    // BL4743: the type column is the file system; the Action column is what will
+    // be DONE (Format erases, Keep does not) — the two are never conflated.
+    text_in(buf, font, (col_fs, hdr_y, 90, hdr_h), 0, "File system", secondary, true);
     text_in(buf, font, (col_mount, hdr_y, 120, hdr_h), 0, "Mount", secondary, true);
-    text_in(buf, font, (col_action, hdr_y, 60, hdr_h), 0, "Action", secondary, true);
+    text_in(buf, font, (col_action, hdr_y, 140, hdr_h), 0, "Action", secondary, true);
 
     // Divider under headers
     buf.fill_rect(x + 8, hdr_y + hdr_h as i32 + 4, w - 16, 1, divider);
@@ -469,12 +501,12 @@ pub fn draw_confirm_manual(buf: &mut Renderer, theme: &Theme, font: &mut FontCac
         text_in(buf, font, (col_device, ry, 120, 22), 0, &dev, primary, false);
         text_in(buf, font, (col_size, ry, 80, 22), 0, &format_human_bytes(p.size_bytes), secondary, false);
         let fs_text = if p.filesystem.is_empty() { "—" } else { &p.filesystem };
-        text_in(buf, font, (col_fs, ry, 70, 22), 0, fs_text, primary, false);
+        text_in(buf, font, (col_fs, ry, 90, 22), 0, fs_text, primary, false);
         let mount_text = if p.mount_point.is_empty() { "—" } else { &p.mount_point };
         text_in(buf, font, (col_mount, ry, 120, 22), 0, mount_text, primary, false);
-        let action = if p.format { "Format" } else { "Keep" };
+        let action = if p.format { "Format (erases)" } else { "Keep data" };
         let action_col = if p.format { theme.danger } else { secondary };
-        text_in(buf, font, (col_action, ry, 60, 22), 0, action, action_col, true);
+        text_in(buf, font, (col_action, ry, 140, 22), 0, action, action_col, true);
         ry += row_h;
     }
 
@@ -489,4 +521,133 @@ pub fn draw_confirm_manual(buf: &mut Renderer, theme: &Theme, font: &mut FontCac
     );
     let sy = (y + h - 40).max(ry + 16);
     text_in(buf, font, (x, sy, w, 22), 0, &summary, secondary, false);
+    // BL4735 (design loop 7): the confirmation names the target and the data-loss
+    // consequence in plain words, so the commit boundary is explicit.
+    if format_count > 0 {
+        let target = state
+            .manual_partitions
+            .iter()
+            .filter(|p| p.format)
+            .map(|p| p.device.as_str())
+            .collect::<Vec<_>>()
+            .join(", ");
+        let consequence = format!(
+            "Formatting erases ALL data on {}. This cannot be undone.",
+            target
+        );
+        text_in(buf, font, (x, sy + 22, w, 22), 0, &consequence, theme.danger, true);
+        interact::record_label(&consequence);
+    }
+}
+
+#[cfg(test)]
+mod bl4735_tests {
+    use super::*;
+
+    /// BL4735 (design loop 7, the test laptop installer): the manual confirmation names the
+    /// partitions to be formatted and the data-loss consequence, and the
+    /// manual review's primary button states that it starts the changes.
+    #[test]
+    fn bl4735_manual_confirmation_names_target_and_consequence() {
+        let mut state = crate::state::InstallerState::new(true);
+        state.step = crate::state::Step::ConfirmManual;
+        state.partition_mode = crate::state::PartitionMode::Manual;
+        state.manual_partitions = vec![
+            crate::state::ManualPartitionEntry {
+                device: "/dev/nvme0n1p2".into(),
+                size_bytes: 50 << 30,
+                filesystem: "ext4".into(),
+                mount_point: "/".into(),
+                format: true,
+                label: String::new(),
+            },
+            crate::state::ManualPartitionEntry {
+                device: "/dev/nvme0n1p3".into(),
+                size_bytes: 10 << 30,
+                filesystem: String::new(),
+                mount_point: "/home".into(),
+                format: false,
+                label: String::new(),
+            },
+        ];
+        let mut buf = Renderer::new(960, 640);
+        crate::draw_frame(&mut buf, &Theme::dark(), &mut FontCache::new(16.0), &state);
+        let json: serde_json::Value = serde_json::from_str(&crate::interact::dump_json("x", (0., 0.))).unwrap();
+        let labels: Vec<String> = json["labels"].as_array().unwrap().iter().map(|l| l.as_str().unwrap().to_string()).collect();
+        let joined = labels.join(" ");
+        assert!(joined.contains("/dev/nvme0n1p2"), "names the formatted target: {labels:?}");
+        assert!(joined.contains("ALL data") && joined.contains("cannot be undone"), "states the data-loss consequence: {labels:?}");
+        assert!(joined.contains("1 partition will be formatted"), "the summary counts: {labels:?}");
+        // the review button states it starts changes, not that it continues
+        assert_eq!(crate::primary_label(&state), "Start installation");
+    }
+}
+
+#[cfg(test)]
+mod bl4743_tests {
+    use super::*;
+
+    fn part(device: &str, size: u64, fs: &str, mount: &str, format: bool) -> crate::state::ManualPartitionEntry {
+        crate::state::ManualPartitionEntry {
+            device: device.into(),
+            size_bytes: size,
+            filesystem: fs.into(),
+            mount_point: mount.into(),
+            format,
+            label: String::new(),
+        }
+    }
+
+    fn state_with(parts: Vec<crate::state::ManualPartitionEntry>) -> crate::state::InstallerState {
+        let mut state = crate::state::InstallerState::new(true);
+        state.step = crate::state::Step::ManualPartition;
+        state.partition_mode = crate::state::PartitionMode::Manual;
+        state.disks = vec![crate::state::DiskInfo {
+            device: "/dev/vda".into(),
+            model: "QEMU HARDDISK".into(),
+            size_bytes: 40 << 30,
+            is_removable: false,
+            partitions: vec![],
+            is_live_system: false,
+            detected_oses: vec![],
+        }];
+        state.selected_disk = Some(0);
+        state.manual_partitions = parts;
+        state
+    }
+
+    /// BL4743 (design loop 7): tiny map segments get legend entries, the parent
+    /// disk is named, and FS type vs Format action are named apart in editing
+    /// and confirmation.
+    #[test]
+    fn bl4743_disk_named_tiny_legend_and_fs_vs_format_distinction() {
+        let state = state_with(vec![
+            part("/dev/vda2", 300 << 20, "ext4", "/", true),
+            part("/dev/vda1", 500 << 20, "vfat", "/boot/efi", false),
+            part("/dev/vda3", 38 << 30, "ext4", "/home", false),
+        ]);
+        let mut buf = Renderer::new(960, 640);
+        crate::draw_frame(&mut buf, &Theme::dark(), &mut FontCache::new(16.0), &state);
+        let json: serde_json::Value = serde_json::from_str(&crate::interact::dump_json("x", (0., 0.))).unwrap();
+        let labels: Vec<String> = json["labels"].as_array().unwrap().iter().map(|l| l.as_str().unwrap().to_string()).collect();
+        let joined = labels.join(" ");
+        assert!(joined.contains("QEMU HARDDISK") && joined.contains("/dev/vda"), "the parent disk is named: {labels:?}");
+        assert!(joined.contains("1 = /dev/vda2"), "tiny partitions have legend entries: {labels:?}");
+        assert!(joined.contains("File system type"), "editing labels the FS picker as a type: {labels:?}");
+        assert!(joined.contains("Format (erases)"), "editing names the erase action: {labels:?}");
+
+        let mut confirm = state_with(vec![
+            part("/dev/vda2", 300 << 20, "ext4", "/", true),
+            part("/dev/vda1", 500 << 20, "vfat", "/boot/efi", false),
+        ]);
+        confirm.step = crate::state::Step::ConfirmManual;
+        let mut buf2 = Renderer::new(960, 640);
+        crate::draw_frame(&mut buf2, &Theme::dark(), &mut FontCache::new(16.0), &confirm);
+        let json2: serde_json::Value = serde_json::from_str(&crate::interact::dump_json("x", (0., 0.))).unwrap();
+        let labels2: Vec<String> = json2["labels"].as_array().unwrap().iter().map(|l| l.as_str().unwrap().to_string()).collect();
+        let joined2 = labels2.join(" ");
+        assert!(joined2.contains("File system"), "confirmation has a file-system column: {labels2:?}");
+        assert!(joined2.contains("Format (erases)"), "confirmation distinguishes the erase action: {labels2:?}");
+        assert!(joined2.contains("Keep data"), "confirmation names the keep action: {labels2:?}");
+    }
 }

@@ -1465,15 +1465,12 @@ fn draw_sidebar_row_with_icon(
     let icon_x = if collapsed { x + (w as i32 - slot_size) / 2 } else { x + pad };
     let icon_y = y + (36 - slot_size) / 2;
 
-    // BL3735: Documents uses a flat single-tone glyph (icon_glyph) per BL4030;
-    // all other place rows keep the colourful tile of BL4085 / BL4250.
+    // BL4728: every primary place uses the SAME colourful tile treatment
+    // (BL4085/BL4250), so the PLACES list reads as one consistent column of
+    // icons — the old Documents single-tone exception is gone.
     let hue = hue_for_place(label);
-    if label == "Documents" {
-        sankasi_toolkit::icon_tile::icon_glyph(buf, theme, icons, hue, icon_name, icon_x, icon_y, slot_size, false);
-    } else {
-        let tile = sankasi_toolkit::icon_tile::IconTile::new(hue, icon_name, slot_size, 6.0);
-        sankasi_toolkit::icon_tile::icon_tile(buf, theme, icons, &tile, icon_x, icon_y, sankasi_toolkit::icon_tile::TileState::Rest);
-    }
+    let tile = sankasi_toolkit::icon_tile::IconTile::new(hue, icon_name, slot_size, 6.0);
+    sankasi_toolkit::icon_tile::icon_tile(buf, theme, icons, &tile, icon_x, icon_y, sankasi_toolkit::icon_tile::TileState::Rest);
 
     if collapsed {
         return; // BL1712: the icon strip carries no labels (the name is the row's tooltip)
@@ -1493,11 +1490,10 @@ fn draw_sidebar_row_with_icon(
 /// A NETWORK row: label only, or just a network icon in the collapsed icon strip (BL1712).
 #[allow(clippy::too_many_arguments)]
 fn net_row(buf: &mut Renderer, font: &mut FontCache, icons: &mut sankasi_toolkit::icons::IconCache, theme: &sankasi_ui::theme::Theme, x: i32, y: i32, w: u32, label: &str, fg: [u8; 3], line: [u8; 3]) {
-    if crate::layout::collapsed() {
-        draw_sidebar_row_with_icon(buf, font, icons, theme, x, y, w, label, "network", fg, false, line);
-    } else {
-        draw_sidebar_row(buf, font, x, y, w, label, fg, false, line);
-    }
+    // BL4709: every destination follows ONE row pattern — the 24 px tile +
+    // label indented past it — in expanded and collapsed mode alike (was a
+    // bare-text row when expanded, at a different indentation than PLACES).
+    draw_sidebar_row_with_icon(buf, font, icons, theme, x, y, w, label, "network", fg, false, line);
 }
 
 fn draw_section_header(buf: &mut Renderer, font: &mut FontCache, x: i32, y: i32, text: &str, colour: [u8; 3]) {
@@ -3262,9 +3258,34 @@ mod bl4030_render_tests {
 
     /// BL4030 (design), rendered at 900 x 508, scale 2: with no extra drives the NETWORK header is the same distance under the last row before it as every
     /// other section header is under its predecessor (the sidebar left a block the size of the hidden storage card empty before it).
+    /// BL4648: BL4401 collapses UTILITIES by default; expand tools so all four section headers render and the gap comparison is valid.
     #[test]
     fn bl4030_the_network_header_is_one_section_gap_under_the_row_before_it() {
-        let (_, bands) = frame();
+        let theme = Theme::dark();
+        let mut sb = Sidebar::new();
+        sb.select_home();
+        sb.tools_expanded = true; // BL4401: expand so UTILITIES header renders for gap comparison
+        let (mut font, mut icons) = (FontCache::new(13.0), IconCache::new());
+        let mut buf = Renderer::new_scaled_f(900, 508, 2.0);
+        buf.clear(theme.token("bg").unwrap_or(theme.bg));
+        sb.draw(&mut buf, &theme, &mut font, &mut icons, crate::layout::sidebar_top(), 240, None);
+        let k = 2usize;
+        let (w, h) = buf.size_px();
+        let ink_row = |y: usize| {
+            (16 * k..200 * k).any(|x| {
+                let (p, q) = (u32_to_rgb(buf.pixels()[y * w as usize + x]), u32_to_rgb(buf.pixels()[y * w as usize + x + 1]));
+                (0..3).map(|c| (p[c] as i32 - q[c] as i32).abs()).sum::<i32>() > 80
+            })
+        };
+        let mut bands: Vec<(f32, f32)> = vec![];
+        let mut start: Option<usize> = None;
+        for y in (crate::layout::sidebar_top() as usize * k)..(h as usize - 28 * k) {
+            match (ink_row(y), start) {
+                (true, None) => start = Some(y),
+                (false, Some(s)) => { bands.push((s as f32 / k as f32, y as f32 / k as f32)); start = None; }
+                _ => {}
+            }
+        }
         // section headers are the short text-only bands; rows (icon plus label) are taller
         let heads: Vec<usize> = bands.iter().enumerate().filter(|(_, b)| b.1 - b.0 < 12.0).map(|(i, _)| i).collect();
         assert!(heads.len() >= 4, "PLACES, HISTORY, UTILITIES and NETWORK headers are painted: {bands:?}");
@@ -3512,5 +3533,70 @@ mod bl4513_tests {
             36,
             "BL4513: the restore banner must be 36 px tall (compact)"
         );
+    }
+}
+
+/// BL4709: every destination row follows ONE pattern — a 24 px tile icon at
+/// x+16 and the label indented past it at icon_x + 24 + 4, row 36 px tall.
+/// Returns the label x for a sidebar row at the given width so a layout test
+/// can pin the shared pattern across PLACES, COLLECTIONS and NETWORK rows.
+pub(crate) fn standard_row_label_x(w: u32) -> i32 {
+    let pad: i32 = 16;
+    let slot_size: i32 = 24;
+    pad + slot_size + 4
+}
+
+pub(crate) const STANDARD_ROW_H: i32 = 36;
+
+#[cfg(test)]
+mod bl4709_tests {
+    use super::*;
+    use sankasi_toolkit::icons::IconCache;
+    use sankasi_toolkit::render::{u32_to_rgb, Renderer};
+    use sankasi_ui::theme::Theme;
+
+    /// BL4709: one row pattern for every destination — the label indent is
+    /// pad + 24 px tile + 4 for any width, and rows are 36 px tall.
+    #[test]
+    fn bl4709_standard_row_geometry_is_shared() {
+        for w in [180u32, 240, 320, 480] {
+            assert_eq!(standard_row_label_x(w), 16 + 24 + 4);
+        }
+        assert_eq!(STANDARD_ROW_H, 36);
+    }
+
+    /// BL4709: NETWORK rows follow the same tile pattern as PLACES when the
+    /// sidebar is expanded — the row paints a tile icon, not bare text.
+    #[test]
+    fn bl4709_network_row_paints_the_standard_tile_pattern() {
+        let theme = Theme::dark();
+        let (mut font, mut icons) = (FontCache::new(13.0), IconCache::new());
+        let mut buf = Renderer::new_scaled_f(240, 36, 2.0);
+        buf.clear(theme.token("bg").unwrap_or(theme.bg));
+        net_row(
+            &mut buf,
+            &mut font,
+            &mut icons,
+            &theme,
+            0,
+            0,
+            240,
+            "Other Locations",
+            theme.token("text_secondary").unwrap_or([128, 128, 128]),
+            [0, 0, 0],
+        );
+        // the 24 px tile occupies x 16..40; a tile icon means non-uniform ink there
+        let (w, _h) = buf.size_px();
+        let k = 2usize;
+        let tile_ink = (16 * k..40 * k).any(|x| {
+            (6 * k..30 * k).any(|y| {
+                let (p, q) = (
+                    u32_to_rgb(buf.pixels()[y * w as usize + x]),
+                    u32_to_rgb(buf.pixels()[y * w as usize + x + 1]),
+                );
+                (0..3).map(|c| (p[c] as i32 - q[c] as i32).abs()).sum::<i32>() > 80
+            })
+        });
+        assert!(tile_ink, "BL4709: an expanded NETWORK row must paint the standard tile icon");
     }
 }

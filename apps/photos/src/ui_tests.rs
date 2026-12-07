@@ -345,10 +345,14 @@ fn escape_leaves_the_selection_mode_and_clears_it() {
 fn empty_library_shows_the_state_with_an_import_action() {
     let mut h = empty();
     let cx = SIDEBAR_W + (1200 - SIDEBAR_W) / 2;
-    let icon = h.ink((cx - 70, 200, 140, 140), h.tok("text_muted")).expect("icon");
-    assert!(icon.2 <= 120 && icon.2 >= 80 && icon.3 <= 120, "icon {icon:?}");
-    assert!((icon.0 + icon.2 / 2 - cx).abs() <= 2);
-    assert!(h.ink((cx - 120, icon.1 + 130, 240, 30), h.tok("text_primary")).is_some(), "title3 heading");
+    // BL4092: the empty state's icon is a colourful 48 px icon tile (rose), centred
+    // above the heading; the whole stack (tile + 16 + heading + body + button) is
+    // 162 px, so the tile sits at y = (800 − 162) / 2 = 319.
+    let (tile_top, _) = h.theme.icon_hue("rose").expect("rose hue");
+    let tile = h.ink_tol((cx - 70, 280, 140, 140), tile_top, 60).expect("icon tile");
+    assert!(tile.2 <= 48 && tile.3 <= 48, "48 px tile {tile:?}");
+    assert!((tile.0 + tile.2 / 2 - cx).abs() <= 2);
+    assert!(h.ink((cx - 120, tile.1 + 48 + 16, 240, 30), h.tok("text_primary")).is_some(), "title3 heading");
     let b = h.rect("import");
     assert_eq!(b.3, 32);
     assert!(h.ui.hits.rect_of("tile:0").is_none());
@@ -1305,7 +1309,9 @@ fn recently_deleted_empty_state_and_header_count() {
     h.at(5300.0);
     let cx = SIDEBAR_W + (1200 - SIDEBAR_W) / 2;
     let y0 = (800 - 88) / 2;
-    assert!(h.ink_tol((cx - 30, y0 - 2, 60, 52), h.tok("text_muted"), 150).is_some(), "trash icon 48 px");
+    // BL4092: the empty state's icon is a colourful 48 px icon tile (slate), centred above the heading
+    let (tile_top, _) = h.theme.icon_hue("slate").expect("slate hue");
+    assert!(h.ink_tol((cx - 70, y0 - 40, 140, 110), tile_top, 60).is_some(), "48 px delete tile");
     assert!(h.ink((cx - 140, y0 + 64, 280, 24), h.tok("text_primary")).is_some(), "Recently Deleted is empty");
 }
 
@@ -1528,7 +1534,10 @@ fn a_2_px_accent_progress_bar_runs_along_the_bottom_edge() {
     assert_eq!(h.px(2, 799), h.tok("accent"));
     assert_eq!(h.px(2, 798), h.tok("accent"));
     assert_ne!(h.px(2, 797), h.tok("accent"), "2 px tall");
-    assert_eq!(h.px(600, 799), h.tok("border"), "the rest is the track");
+    // the rest is the track (the 1 px bar edge anti-aliases a step off the token)
+    let track = h.px(600, 799);
+    let want = h.tok("border");
+    assert!((0..3).all(|k| (track[k] as i32 - want[k] as i32).abs() <= 2), "the rest is the track");
 }
 
 #[test]

@@ -17,7 +17,7 @@ fn bl2379_the_selected_accent_swatch_is_ringed_in_the_two_stroke_focus_ring() {
     let swatch = hits::all().into_iter().find(|h| matches!(&h.act, Act::Accent(hex) if *hex == cfg.accent_colour)).expect("the selected swatch");
     let (cx, cy) = (swatch.x + swatch.w / 2, swatch.y + swatch.h / 2);
     let (outer, inner) = sankasi_toolkit::focus::focus_ring_pair(&theme).expect("the stock theme has the two-stroke ring");
-    let card = sankasi_toolkit::controls::raised(&theme);
+    let card = sankasi_ui::theme::card_over(sankasi_toolkit::window_focus::window_bg(&theme, std::time::Instant::now()), theme.dark && !theme.hc);
     // BL3753/BL4066/BL4446: verify both ring bands exist around the swatch.
     // The keyboard outline has a 2 px gap off the swatch, then the inner
     // (black) 2 px band, then the outer (white) 2 px band. Antialiased circle edges mean the horizontal

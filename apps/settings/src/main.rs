@@ -1536,6 +1536,10 @@ fn draw_frame_hover(
             panels::focus_pane::picker::draw(buf, theme, font);
         }
         focusnav::sync(focus_mgr, state, buf.size());
+        // BL4725: this branch never drew the ring, so while a layout was
+        // pending tabbing revealed nothing. Draw it after the overlays so a
+        // focused menu item is not covered.
+        focus_mgr.draw_focus_ring(buf, theme);
     } else {
         focusnav::sync(focus_mgr, state, buf.size());
         // BL3470: "Browse categories" focuses the first category tile
@@ -1543,7 +1547,6 @@ fn draw_frame_hover(
             focus_mgr.focus_key("panel-0");
             focus_mgr.focus_visible = true;
         }
-        focus_mgr.draw_focus_ring(buf, theme);
         display_layout::draw(buf, theme, font);
         panels::location_dropdown::draw(buf, theme);
         // BL3027: lid close action dropdown drawn last, over the pane.
@@ -1552,6 +1555,9 @@ fn draw_frame_hover(
         if panels::focus_pane::picker::is_open() {
             panels::focus_pane::picker::draw(buf, theme, font);
         }
+        // BL4725: the ring is drawn after the dropdowns so a focused menu
+        // item's external outline is never covered by the overlay it lives in.
+        focus_mgr.draw_focus_ring(buf, theme);
     }
 
     // BL1148: Keyboard shortcuts overlay (Ctrl+?) drawn on top of everything.
@@ -2599,7 +2605,7 @@ mod tests {
         let panel = pane_index(|p| matches!(p, Panel::Sound));
         let a = render_pane(1040, 700, panel);
         let (tx, ty) = crate::panels::toggle_slot(272, 760, 16 + crate::panels::PAGE_TITLE_H + 28, 36);
-        let card = theme.token("raised").unwrap();
+        let card = sankasi_ui::theme::card_over(sankasi_toolkit::window_focus::window_bg(&theme, std::time::Instant::now()), theme.dark && !theme.hc);
         let mut ink = 0;
         for y in ty..ty + 22 {
             for x in tx - 60..tx - 6 {
@@ -2857,7 +2863,7 @@ mod tests {
         let mut buf = Renderer::new(900, 300);
         buf.clear(theme.token("panel").unwrap());
         crate::panels::draw_network_empty_state_for_test(&mut buf, &theme, &mut font, 20, 20, 760);
-        let card = theme.token("raised").unwrap();
+        let card = sankasi_ui::theme::card_over(sankasi_toolkit::window_focus::window_bg(&theme, std::time::Instant::now()), theme.dark && !theme.hc);
         // the card is drawn (raised fill), with ink: the round icon chip and two lines of text
         assert_eq!(rgb_at(&buf, 400, 30), card, "card fill");
         let chip = rgb_at(&buf, 52, 78); // inside the round chip, left of the icon
@@ -2881,7 +2887,9 @@ mod tests {
         let dy = crate::panels::ABOUT_MARK_PX as i32 + 28;
         let panel_c = rgb_at(&buf, 272 + 4, 60 + 30 + dy);
         let raised = theme.token("raised").unwrap();
-        assert!(panel_c.iter().zip(raised).all(|(a, b)| a.abs_diff(b) <= 24), "the card surface is near the raised token: {panel_c:?} vs {raised:?}");
+        // BL4122 addendum 4: the card is card_over(window_bg), not the bare raised token
+        let expected = sankasi_ui::theme::card_over(sankasi_toolkit::window_focus::window_bg(&theme, std::time::Instant::now()), theme.dark && !theme.hc);
+        assert!(panel_c.iter().zip(expected).all(|(a, b)| a.abs_diff(b) <= 24), "the card surface is near the card_over fill: {panel_c:?} vs {expected:?}");
         for y in 60 + 30 + dy..60 + 150 + dy { for x in 272 + 4..272 + 22 { assert!(rgb_at(&buf, x, y).iter().zip(panel_c).all(|(a, b)| a.abs_diff(b) <= 2), "no illustration at ({x},{y})"); /* the card is a soft gradient */ } }
         // the identity: ink in the title band at the card's edge (22 px type is at least 16 px tall)
         let (mut t, mut b) = (i32::MAX, 0);
@@ -3011,7 +3019,7 @@ mod tests {
         let at_bottom = rgb_at(&buf, thumbs[2].x + 6, thumbs[2].y + preview_h - 12);
         assert!(lum(at_bottom) > lum(at_top) + 100, "auto splits dark top | light bottom: {at_top:?} | {at_bottom:?}");
         // rounded: the corner pixel of a preview is the card, not the preview
-        let card = theme.token("raised").unwrap();
+        let card = sankasi_ui::theme::card_over(sankasi_toolkit::window_focus::window_bg(&theme, std::time::Instant::now()), theme.dark && !theme.hc);
         assert_eq!(rgb_at(&buf, thumbs[1].x, thumbs[1].y), card, "rounded corner (the unselected preview)");
         // a click on the Light preview writes theme_mode = light
         let l = &thumbs[1];
@@ -3224,7 +3232,9 @@ mod tests {
         crate::tenv::set_var("XDG_RUNTIME_DIR", dir.to_str().unwrap());
         let _ = display_frame();
         let card_h = crate::panels::ARRANGE.with(|a| a.borrow().card_h);
-        assert_eq!(card_h, 136, "BL3750/BL4423: the single-monitor card is 136 px");
+        // BL4466 (5 Dec, later than BL4423): the single-monitor card is 88 px
+        // with an 80x45 tile and its caption beside it.
+        assert_eq!(card_h, 88, "BL3750/BL4466: the single-monitor card is 88 px");
         let (fit, infos) = crate::panels::ARRANGE.with(|a| { let a = a.borrow(); (a.fit.unwrap(), a.infos.clone()) });
         let t = fit.tile(&infos[0].mon);
         assert!(t.3 + 24 + crate::panels::monitor_tile::FOOT_H <= card_h, "tile {} px tall and its foot fit the {card_h} px card", t.3);
@@ -4110,6 +4120,115 @@ mod bl1221_selection_tests {
         assert!(checked >= 8, "several panes have the footer: {checked}");
     }
 
+    /// BL4706 (design loop 6, loop-20261206-1622 and -pc4): the scroll bound is computed
+    /// from the reported content bottom, so a final row drawn below what the pane
+    /// reported is clipped at the footer with no way to scroll it into view. Each of
+    /// Network, Keyboard, Appearance and Power is drawn into a buffer tall enough that
+    /// nothing scrolls, and the frame is scanned under the reported bottom: nothing may
+    /// be drawn there (dark = the test machine, light = the test laptop).
+    #[test]
+    fn bl4706_every_final_row_reports_its_bottom_in_network_keyboard_appearance_and_power() {
+        let mut offenders: Vec<String> = Vec::new();
+        let mut checked = 0;
+        for theme in [Theme::dark(), Theme::light()] {
+            for label in ["Network", "Keyboard", "Appearance", "Power"] {
+                let i = crate::state::PANELS.iter().position(|p| p.label() == label).expect("the pane exists");
+                let mut state = SettingsState::new();
+                state.set_active_panel(i);
+                let (lw, lh) = (900u32, 2400u32);
+                let mut font = FontCache::new(13.0);
+                let mut icons = IconCache::new();
+                let mut buf = Renderer::new(lw, lh);
+                buf.clear(theme.panel);
+                let mut fm = FocusManager::new();
+                draw_frame(&mut buf, &theme, &mut font, &mut icons, &state, &mut fm);
+                let reported = crate::panels::content_bottom();
+                // The frame's reference under the content is not one fixed token (the pane
+                // repaints its background, the buffer was cleared with another), so the
+                // background is derived empirically: the first scanned row (reported + 8)
+                // is content-free by construction, so its uniform colour IS the pane
+                // background; everything below that differs from it is content the scroll
+                // bound cannot see. A pane may lay out past the buffer's own bottom
+                // (note_bottom records drawn y even where the frame clipped it), so the
+                // scan runs only while the grace row is inside the window above the footer.
+                let scan_end = lh.saturating_sub(crate::panels::links_ui::FOOTER_H as u32 + 8);
+                let first_row = (reported + 8).max(0) as u32;
+                let x0 = crate::layout::sidebar_w() as u32;
+                let mut found: Option<(u32, u32)> = None;
+                if first_row < scan_end {
+                    let bg = sankasi_toolkit::render::u32_to_rgb(buf.pixels()[(first_row * lw + x0) as usize]);
+                    if (x0..lw).any(|x| sankasi_toolkit::render::u32_to_rgb(buf.pixels()[(first_row * lw + x) as usize]) != bg) {
+                        found = Some((x0, first_row));
+                    } else {
+                        'scan: for y in first_row + 1..scan_end {
+                            for x in x0..lw {
+                                let c = sankasi_toolkit::render::u32_to_rgb(buf.pixels()[(y * lw + x) as usize]);
+                                if c != bg {
+                                    found = Some((x, y));
+                                    break 'scan;
+                                }
+                            }
+                        }
+                    }
+                    if let Some(at) = found {
+                        offenders.push(format!("{} ({}): content drawn at {at:?} below the reported content bottom {reported} — it can never scroll above the footer", label, if theme.dark { "dark" } else { "light" }));
+                    }
+                }
+                checked += 1;
+            }
+        }
+        assert!(offenders.is_empty(), "BL4706 under-reported content bottoms:\n{}", offenders.join("\n"));
+        assert!(checked >= 8, "all four panes at both themes: {checked}");
+    }
+
+    /// BL4706: the acceptance itself, at the real 900 x 508 surface: scrolled to the
+    /// end, the 32 px clearance band under the last content row (above the Reset
+    /// footer band for panes that have one, above the bottom padding for the rest)
+    /// holds nothing but the pane background — no clipped control or label — at both
+    /// themes (dark = the test machine, light = the test laptop). The scrollbar thumb column is excluded.
+    #[test]
+    fn bl4706_the_clearance_band_is_clean_when_scrolled_to_the_end() {
+        let (lw, lh) = (900u32, 508u32);
+        let mut offenders: Vec<String> = Vec::new();
+        let mut checked = 0;
+        for theme in [Theme::dark(), Theme::light()] {
+            for label in ["Network", "Keyboard", "Appearance", "Power"] {
+                let i = crate::state::PANELS.iter().position(|p| p.label() == label).expect("the pane exists");
+                let mut state = SettingsState::new();
+                state.set_active_panel(i);
+                let mut font = FontCache::new(13.0);
+                let mut icons = IconCache::new();
+                let mut buf = Renderer::new(lw, lh);
+                let mut fm = FocusManager::new();
+                draw_frame(&mut buf, &theme, &mut font, &mut icons, &state, &mut fm);
+                state.scroll_by(1_000_000);
+                draw_frame(&mut buf, &theme, &mut font, &mut icons, &state, &mut fm);
+                let footer = if crate::pane_reset::has_reset(label) { crate::panels::links_ui::FOOTER_H } else { 0 };
+                // content must end clearance (32 with a footer, SCROLL_END_PAD + the 32
+                // bottom pad without) above the band, so these rows just above it are bare
+                let band_top = (lh as i32 - footer - if footer > 0 { 8 } else { 40 }) as u32;
+                let band_end = (lh as i32 - footer - if footer > 0 { 0 } else { 32 }) as u32;
+                let bg = sankasi_toolkit::render::u32_to_rgb(buf.pixels()[(band_top * lw + 300) as usize]);
+                let x_end = lw.saturating_sub(14); // the scrollbar thumb column
+                let mut at: Option<(u32, u32)> = None;
+                'band: for y in band_top..band_end {
+                    for x in crate::layout::sidebar_w() as u32..x_end {
+                        if sankasi_toolkit::render::u32_to_rgb(buf.pixels()[(y * lw + x) as usize]) != bg {
+                            at = Some((x, y));
+                            break 'band;
+                        }
+                    }
+                }
+                if let Some(at) = at {
+                    offenders.push(format!("{} ({}): ink at {at:?} inside the {} px clearance band above the {} (footer {footer})", label, if theme.dark { "dark" } else { "light" }, if footer > 0 { 8 } else { 8 }, if footer > 0 { "footer band" } else { "window bottom" }));
+                }
+                checked += 1;
+            }
+        }
+        assert!(offenders.is_empty(), "BL4706 clearance-band intrusions:\n{}", offenders.join("\n"));
+        assert!(checked >= 8, "all four panes at both themes: {checked}");
+    }
+
     /// BL1371: §11 large-text scales 1.0, 1.15, 1.3, 1.5 and 2.0 reflow Settings
     /// with nothing clipped. This headless render test draws the full Settings frame
     /// at each scale and verifies that rendered content stays within bounds (no
@@ -4208,6 +4327,9 @@ mod bl4410_hover_tests;
 
 #[cfg(test)]
 mod bl4423_tests;
+
+#[cfg(test)]
+mod bl4725_tests;
 
 #[cfg(test)]
 mod bl1273_tests;

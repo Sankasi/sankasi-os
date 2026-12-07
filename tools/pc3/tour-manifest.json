@@ -1,205 +1,219 @@
 {
- "_comment": "BL1731: the PC3 screen tour. 02-hub was retired (the hub was removed on 26 Nov); numbers are not reused. action: none|key|search|overview|bar|app|settings|two-windows|switcher; settle = seconds before the grab. BL1818: 02-launcher-search (Super, then the typed text: the search results) and 02-overview (Super+Tab over an open window) replace the hub capture; the bell popover (04-bar-notifications) is the Do Not Disturb panel. expect: what the self-check wants open at the grab: clean (default: no capture toolbar, no launcher, no popover), launcher, popup (a bar popover). The tour fails when a capture toolbar or the launcher is up where it should not be. BL3534 (17:03): actions notifications (three sent, the bell opened), appkeys (a program, then keys: Tab into a sidebar for the 2-colour focus ring; arg 'ENV=x program@Tab'), appenv, window-menu (Alt+Space), switcher-files, lock (locks; needs two accounts) and lock-picker (Tab, Enter: the user picker; the session is unlocked after). The tour ends unlocked with nothing open.",
- "steps": [
-  {
-   "id": "01-desktop",
-   "action": "none",
-   "arg": "",
-   "settle": 1
-  },
-  {
-   "id": "02-launcher-search",
-   "action": "search",
-   "arg": "set",
-   "settle": 2.5
-  },
-  {
-   "id": "02-overview",
-   "action": "overview",
-   "arg": "",
-   "settle": 2
-  },
-  {
-   "id": "03-launcher-grid",
-   "action": "key",
-   "arg": "super",
-   "settle": 2.5,
-   "expect": "launcher"
-  },
-  {
-   "id": "04-bar-notifications",
-   "action": "bar",
-   "arg": "notifications",
-   "settle": 1.5,
-   "expect": "popup"
-  },
-  {
-   "id": "04-bar-notifications-list",
-   "action": "notifications",
-   "arg": "",
-   "settle": 1.5,
-   "expect": "popup"
-  },
-  {
-   "id": "04-bar-wifi",
-   "action": "bar",
-   "arg": "wifi",
-   "settle": 1.5,
-   "expect": "popup"
-  },
-  {
-   "id": "04-bar-volume",
-   "action": "bar",
-   "arg": "volume",
-   "settle": 1.5,
-   "expect": "popup"
-  },
-  {
-   "id": "04-bar-power",
-   "action": "bar",
-   "arg": "power",
-   "settle": 1.5,
-   "expect": "popup"
-  },
-  {
-   "id": "04-bar-user",
-   "action": "bar",
-   "arg": "user",
-   "settle": 1.5,
-   "expect": "popup"
-  },
-  {
-   "id": "04-bar-datetime",
-   "action": "bar",
-   "arg": "datetime",
-   "settle": 1.5,
-   "expect": "popup"
-  },
-  {
-   "id": "10-files",
-   "action": "app",
-   "arg": "sankasi-files",
-   "settle": 4
-  },
-  {
-   "id": "10-files-sidebar",
-   "action": "appkeys",
-   "arg": "sankasi-files@tab tab tab tab",
-   "settle": 1.5
-  },
-  {
-   "id": "11-terminal",
-   "action": "app",
-   "arg": "sankasi-terminal",
-   "settle": 4
-  },
-  {
-   "id": "12-store",
-   "action": "app",
-   "arg": "sankasi-store",
-   "settle": 4
-  },
-  {
-   "id": "12-store-grid",
-   "action": "appenv",
-   "arg": "SANKASI_STORE_INITIAL_TAB=browse sankasi-store",
-   "settle": 9
-  },
-  {
-   "id": "20-settings-display",
-   "action": "settings",
-   "arg": "Display",
-   "settle": 4
-  },
-  {
-   "id": "20-settings-focus-ring",
-   "action": "appkeys",
-   "arg": "SANKASI_SETTINGS_PANEL=Display sankasi-settings@tab tab",
-   "settle": 1.5
-  },
-  {
-   "id": "21-settings-network",
-   "action": "settings",
-   "arg": "Network",
-   "settle": 4
-  },
-  {
-   "id": "22-settings-sound",
-   "action": "settings",
-   "arg": "Sound",
-   "settle": 4
-  },
-  {
-   "id": "23-settings-appearance",
-   "action": "settings",
-   "arg": "Appearance",
-   "settle": 4
-  },
-  {
-   "id": "24-settings-wallpaper",
-   "action": "settings",
-   "arg": "Wallpaper",
-   "settle": 4
-  },
-  {
-   "id": "25-settings-keyboard",
-   "action": "settings",
-   "arg": "Keyboard",
-   "settle": 4
-  },
-  {
-   "id": "26-settings-power",
-   "action": "settings",
-   "arg": "Power",
-   "settle": 4
-  },
-  {
-   "id": "27-settings-users",
-   "action": "settings",
-   "arg": "Users",
-   "settle": 4
-  },
-  {
-   "id": "28-settings-about",
-   "action": "settings",
-   "arg": "About",
-   "settle": 4
-  },
-  {
-   "id": "30-two-windows",
-   "action": "two-windows",
-   "arg": "",
-   "settle": 0.5
-  },
-  {
-   "id": "31-switcher",
-   "action": "switcher",
-   "arg": "",
-   "settle": 5
-  },
-  {
-   "id": "32-switcher-two-files",
-   "action": "switcher-files",
-   "arg": "",
-   "settle": 5
-  },
-  {
-   "id": "33-window-menu",
-   "action": "window-menu",
-   "arg": "",
-   "settle": 1.5
-  },
-  {
-   "id": "34-lock-switch-user",
-   "action": "lock",
-   "arg": "",
-   "settle": 2
-  },
-  {
-   "id": "35-lock-user-picker",
-   "action": "lock-picker",
-   "arg": "",
-   "settle": 1.5
-  }
- ]
+  "_comment": "BL1731: the PC3 screen tour. 02-hub was retired (the hub was removed on 26 Nov); numbers are not reused. action: none|key|search|overview|bar|app|settings|two-windows|switcher; settle = seconds before the grab. BL1818: 02-launcher-search (Super, then the typed text: the search results) and 02-overview (Super+Tab over an open window) replace the hub capture; the bell popover (04-bar-notifications) is the Do Not Disturb panel. expect: what the self-check wants open at the grab: clean (default: no capture toolbar, no launcher, no popover), launcher, popup (a bar popover). The tour fails when a capture toolbar or the launcher is up where it should not be. BL3534 (17:03): actions notifications (three sent, the bell opened), appkeys (a program, then keys: Tab into a sidebar for the 2-colour focus ring; arg 'ENV=x program@Tab'), appenv, window-menu (Alt+Space), switcher-files, lock (locks; needs two accounts) and lock-picker (Tab, Enter: the user picker; the session is unlocked after). The tour ends unlocked with nothing open. BL4723: the overview step verifies the Overview node in the inspect report before the grab and expects overview=1 at capture time.",
+  "steps": [
+    {
+      "id": "01-desktop",
+      "action": "none",
+      "arg": "",
+      "settle": 1
+    },
+    {
+      "id": "02-launcher-search",
+      "action": "search",
+      "arg": "set",
+      "settle": 2.5
+    },
+    {
+      "id": "02-overview",
+      "action": "overview",
+      "arg": "",
+      "settle": 2
+    },
+    {
+      "id": "03-launcher-grid",
+      "action": "key",
+      "arg": "super",
+      "settle": 2.5,
+      "expect": "launcher"
+    },
+    {
+      "id": "04-bar-notifications",
+      "action": "bar",
+      "arg": "notifications",
+      "settle": 1.5,
+      "expect": "popup"
+    },
+    {
+      "id": "04-bar-notifications-list",
+      "action": "notifications",
+      "arg": "",
+      "settle": 1.5,
+      "expect": "popup"
+    },
+    {
+      "id": "04-bar-wifi",
+      "action": "bar",
+      "arg": "wifi",
+      "settle": 1.5,
+      "expect": "popup"
+    },
+    {
+      "id": "04-bar-volume",
+      "action": "bar",
+      "arg": "volume",
+      "settle": 1.5,
+      "expect": "popup"
+    },
+    {
+      "id": "04-bar-power",
+      "action": "bar",
+      "arg": "power",
+      "settle": 1.5,
+      "expect": "popup"
+    },
+    {
+      "id": "04-bar-user",
+      "action": "bar",
+      "arg": "user",
+      "settle": 1.5,
+      "expect": "popup"
+    },
+    {
+      "id": "04-bar-datetime",
+      "action": "bar",
+      "arg": "datetime",
+      "settle": 1.5,
+      "expect": "popup"
+    },
+    {
+      "id": "04-bar-controlcenter",
+      "action": "bar",
+      "arg": "controlcenter",
+      "settle": 1.5,
+      "expect": "popup"
+    },
+    {
+      "id": "04-bar-keyboard",
+      "action": "bar",
+      "arg": "keyboard",
+      "settle": 1.5,
+      "expect": "popup"
+    },
+    {
+      "id": "10-files",
+      "action": "app",
+      "arg": "sankasi-files",
+      "settle": 4
+    },
+    {
+      "id": "10-files-sidebar",
+      "action": "appkeys",
+      "arg": "sankasi-files@tab tab tab tab",
+      "settle": 1.5
+    },
+    {
+      "id": "11-terminal",
+      "action": "app",
+      "arg": "sankasi-terminal",
+      "settle": 4
+    },
+    {
+      "id": "12-store",
+      "action": "app",
+      "arg": "sankasi-store",
+      "settle": 4
+    },
+    {
+      "id": "12-store-grid",
+      "action": "appenv",
+      "arg": "SANKASI_STORE_INITIAL_TAB=browse sankasi-store",
+      "settle": 9
+    },
+    {
+      "id": "20-settings-display",
+      "action": "settings",
+      "arg": "Display",
+      "settle": 4
+    },
+    {
+      "id": "20-settings-focus-ring",
+      "action": "appkeys",
+      "arg": "SANKASI_SETTINGS_PANEL=Display sankasi-settings@tab tab",
+      "settle": 1.5
+    },
+    {
+      "id": "21-settings-network",
+      "action": "settings",
+      "arg": "Network",
+      "settle": 4
+    },
+    {
+      "id": "22-settings-sound",
+      "action": "settings",
+      "arg": "Sound",
+      "settle": 4
+    },
+    {
+      "id": "23-settings-appearance",
+      "action": "settings",
+      "arg": "Appearance",
+      "settle": 4
+    },
+    {
+      "id": "24-settings-wallpaper",
+      "action": "settings",
+      "arg": "Wallpaper",
+      "settle": 4
+    },
+    {
+      "id": "25-settings-keyboard",
+      "action": "settings",
+      "arg": "Keyboard",
+      "settle": 4
+    },
+    {
+      "id": "26-settings-power",
+      "action": "settings",
+      "arg": "Power",
+      "settle": 4
+    },
+    {
+      "id": "27-settings-users",
+      "action": "settings",
+      "arg": "Users",
+      "settle": 4
+    },
+    {
+      "id": "28-settings-about",
+      "action": "settings",
+      "arg": "About",
+      "settle": 4
+    },
+    {
+      "id": "30-two-windows",
+      "action": "two-windows",
+      "arg": "",
+      "settle": 0.5
+    },
+    {
+      "id": "31-switcher",
+      "action": "switcher",
+      "arg": "",
+      "settle": 5
+    },
+    {
+      "id": "32-switcher-two-files",
+      "action": "switcher-files",
+      "arg": "",
+      "settle": 5
+    },
+    {
+      "id": "33-window-menu",
+      "action": "window-menu",
+      "arg": "",
+      "settle": 1.5
+    },
+    {
+      "id": "34-lock-switch-user",
+      "action": "lock",
+      "arg": "",
+      "settle": 2
+    },
+    {
+      "id": "35-lock-user-picker",
+      "action": "lock-picker",
+      "arg": "",
+      "settle": 1.5
+    }
+  ]
 }

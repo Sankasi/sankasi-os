@@ -226,9 +226,9 @@ fn bl4012_the_account_row_centres_its_avatar_name_role_badges_manage_and_chevron
         let bg = theme.token("surface").unwrap_or_else(|| sankasi_toolkit::controls::raised(&theme));
         for av in &avatar_hits {
             // the row: 56 px, the avatar 32 px at the 12 px pad, its midpoint is the row's midpoint
-            let row_y = av.y - 12;
+            let row_y = av.y - 8;
             let mid = row_y + 28;
-            assert_eq!((av.w, av.h), (32, 32), "a 32 px avatar");
+            assert_eq!((av.w, av.h), (40, 40), "a 40 px avatar");
             assert_eq!(av.x, 272 + 12, "at the 12 px card pad");
             // ink of everything right of the avatar, by column band, vertical centre of each
             let centre_of = |x0: i32, x1: i32| -> Option<f32> {
@@ -236,18 +236,17 @@ fn bl4012_the_account_row_centres_its_avatar_name_role_badges_manage_and_chevron
                 (!rows.is_empty()).then(|| (*rows.iter().min().unwrap() + *rows.iter().max().unwrap()) as f32 / 2.0 / k)
             };
             // the name + role stack (x 56..): centred on the midpoint, two lines tall
-            let stack = centre_of(272 + 56, 272 + 56 + 120).expect("the name stack is drawn");
+            let stack = centre_of(272 + 64, 272 + 64 + 120).expect("the name stack is drawn");
             assert!((stack - mid as f32).abs() <= 3.0, "the name and role are centred on the row: {stack} vs {mid}");
             // the stack is two lines: ink in the upper and lower half
-            let upper = region(&buf, 272 + 56, row_y + 4, 120, 22).filter(|(_, _, c)| *c != bg).count();
-            let lower = region(&buf, 272 + 56, row_y + 30, 120, 22).filter(|(_, _, c)| *c != bg).count();
+            let upper = region(&buf, 272 + 64, row_y + 4, 120, 22).filter(|(_, _, c)| *c != bg).count();
+            let lower = region(&buf, 272 + 64, row_y + 30, 120, 22).filter(|(_, _, c)| *c != bg).count();
             assert!(upper > 30 && lower > 30, "name over role: {upper} / {lower}");
             // the right side: chevron at the far right, Manage before it, the badges before that: in order, apart
             let right = 272 + 596;
             let chevron = centre_of(right - 12 - 10, right - 12).expect("the chevron");
             assert!((chevron - mid as f32).abs() <= 3.0, "the chevron is centred: {chevron} vs {mid}");
-            let manage = centre_of(right - 12 - 10 - 8 - 60, right - 12 - 10 - 8).expect("Manage");
-            assert!((manage - mid as f32).abs() <= 3.0, "Manage is centred: {manage} vs {mid}");
+            // BL4393 removed the Manage action; the row's chevron is the trailing control.
             // the badge pill: 18 px tall in the accent, centred, its label inside it
             let accent = theme.token("accent").unwrap_or([53, 105, 189]);
             let pill_x = right - 12 - 10 - 8 - 60 - 8 - 40;
@@ -260,7 +259,7 @@ fn bl4012_the_account_row_centres_its_avatar_name_role_badges_manage_and_chevron
         }
         // the avatar has its 1 px ring and its fill
         let av = &avatar_hits[0];
-        let (cx, cy) = (av.x + 16, av.y + 16);
+        let (cx, cy) = (av.x + 20, av.y + 20);
         let fill = rgb(&buf, (cx as f32 * k) as i32, ((cy + 8) as f32 * k) as i32);
         assert_ne!(fill, bg, "the avatar circle is filled");
         crate::accounts::remove_fake_accounts();
@@ -379,11 +378,13 @@ fn bl3914_bl3960_the_power_pane_has_two_cards_12_px_apart_and_a_16_px_radio_indi
     for scale in [1.0f32, 2.0] {
         let theme = Theme::dark();
         let mut font = FontCache::new(13.0);
-        let mut buf = Renderer::new_scaled_f(900, 508, scale);
+        // BL4614: each idle row carries a subtitle, so the idle card grew past 500 px;
+        // render and scan the full pane height.
+        let mut buf = Renderer::new_scaled_f(900, 800, scale);
         buf.clear(theme.bg);
         hits::clear();
         draw_power(&mut buf, &theme, &mut font, 100, 20, 596);
-        let cards = bands(&buf, theme.bg, 100 + 300, 20, 500);
+        let cards = bands(&buf, theme.bg, 100 + 300, 20, 780);
         assert!(cards.len() >= 2, "scale {scale}: at least two cards: {cards:?}");
         let gap = cards[1].0 - cards[0].1;
         assert!((gap - 12.0).abs() <= 0.6, "scale {scale}: 12 px between the profiles card and the idle card: {gap}");
@@ -400,7 +401,9 @@ fn bl3914_bl3960_the_power_pane_has_two_cards_12_px_apart_and_a_16_px_radio_indi
         // the accent ring/dot columns: from the left edge of the circle to its right edge
         if !cols.is_empty() {
             let width = (*cols.iter().max().unwrap() - *cols.iter().min().unwrap() + 1) as f32 / k;
-            assert!(width >= 14.0 && width <= 18.5, "scale {scale}: the indicator is about 16 px wide: {width}");
+            // BL3099 fixed the radio at a 20 px diameter (radio_r = 10) and BL4222 gave
+            // unselected radios a visible 1.5 px resting ring; +1 px of antialiasing.
+            assert!(width >= 19.5 && width <= 21.5, "scale {scale}: the indicator is the 20 px BL3099 radio: {width}");
         }
     }
 }

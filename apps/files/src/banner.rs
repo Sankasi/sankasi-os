@@ -7,8 +7,7 @@ use sankasi_toolkit::text::FontCache;
 use sankasi_ui::theme::Theme;
 
 // BL4400: the restoration offer is a dismissible 48 px banner (desktop-review-4dec.md).
-// BL4513: compact banner height (was 48 px).
-pub const HEIGHT: i32 = 36;
+pub const HEIGHT: i32 = 36; // BL4513: compact banner (was 48)
 const BTN_W: u32 = 112;
 const BTN_H: u32 = 26;
 /// FX8 danger (#D76E7B).
@@ -197,9 +196,12 @@ pub fn draw_session(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: 
     buf.fill_rounded_rect(rx, by, restore_w, BTN_H, 13, accent);
     sankasi_toolkit::text::draw_text_baseline(buf, font, rx + ((restore_w as f32 - font.measure("Restore")) / 2.0) as i32, b, "Restore", [255, 255, 255]);
     add(rx, by, restore_w, BTN_H, Act::SessionReopen);
-    // Restore every time: the same, and remembered (a quiet text button beside it)
+    // BL4728: restore-banner hierarchy — Restore stays the primary accent
+    // action; "Restore every time" is secondary text (muted), so the two
+    // restore actions no longer compete.
     if let Some((ex, every_w, every)) = &l.every {
-        sankasi_toolkit::text::draw_text_baseline(buf, font, ex + 14, b, every, accent);
+        let secondary_c = theme.token("text_secondary").unwrap_or_else(|| theme.token("mut").unwrap_or(theme.mut_));
+        sankasi_toolkit::text::draw_text_baseline(buf, font, ex + 14, b, every, secondary_c);
         add(*ex, by, *every_w, BTN_H, Act::SessionAlways);
     }
     // the close button: dismisses the offer
@@ -232,11 +234,12 @@ mod tests {
         let at = |x: i32, y: i32| sankasi_toolkit::render::u32_to_rgb(buf.pixels()[(y * 700 + x) as usize]);
         let band = crate::layout::band_bg(&theme);
         let pill = sankasi_toolkit::anim::mix(band, theme.token("accent").unwrap_or([53, 105, 189]), 0.12);
-        assert_eq!(HEIGHT, 48, "BL4400's 48 px");
-        // drawn at x 10, y 10: the pill is x 18.., y 14..54
-        assert_eq!(at(22, 10 + 24), pill, "the face is the pill at 12 % accent, left of the text");
+        // BL4648: BL4513 made the banner 36 px (was 48); update assertion and pixel coordinates.
+        assert_eq!(HEIGHT, 36, "BL4513: compact banner is 36 px");
+        // drawn at x 10, y 10: the pill is x 18.., y 14..42 (36 px tall)
+        assert_eq!(at(22, 10 + 18), pill, "the face is the pill at 12 % accent, left of the text");
         assert_eq!(at(24, 10 + 1), band, "4 px above the pill is the band (it meets the toolbar with no seam)");
-        assert_eq!(at(16, 10 + 24), band, "8 px in from the side is where the pill starts");
+        assert_eq!(at(16, 10 + 18), band, "8 px in from the side is where the pill starts");
         assert_ne!(at(18, 14), pill, "its corner is rounded");
         assert_eq!(at(18 + 6, 14 + 2), pill);
     }

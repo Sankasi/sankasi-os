@@ -648,8 +648,9 @@ fn the_sheet_is_keyboard_operable_and_escape_returns_focus_to_the_gear() {
     let saved = u.focus.take();
     let (b0, _) = frame(&mut u);
     u.focus = saved;
-    assert_ne!(pixel(&b, seg.0, seg.1 + 14), pixel(&b0, seg.0, seg.1 + 14), "the outer ring pixel on the active segment's edge");
-    assert_ne!(pixel(&b, seg.0 + 1, seg.1 + 14), pixel(&b0, seg.0 + 1, seg.1 + 14), "and the inner one");
+    // BL4446: focus outline is drawn OUTSIDE the control at x - (GAP+STROKE) = x - 4 px
+    assert_ne!(pixel(&b, seg.0 - 5, seg.1 + 14), pixel(&b0, seg.0 - 5, seg.1 + 14), "the outer ring pixel on the active segment's edge");
+    assert_ne!(pixel(&b, seg.0 - 3, seg.1 + 14), pixel(&b0, seg.0 - 3, seg.1 + 14), "and the inner one");
     // arrows move the segment
     u.key(106, false);
     assert_eq!(u.timer.option().duration_secs(), 3);

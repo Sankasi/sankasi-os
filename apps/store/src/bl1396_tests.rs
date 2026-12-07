@@ -317,15 +317,17 @@ fn bl1396_real_heading_ink_has_twelve_pixels_clearance_before_card_border() {
             &mut FontCache::new(13.0),
             &state,
             1200,
+            900,
             std::time::Instant::now(),
         );
         let x = crate::browse_model::content_x();
+        // BL4403: the tiles (and their heading) are gone; the two card-row headings remain
         for top in [
             crate::browse_model::home_ess_top(),
             crate::browse_model::home_pop_top(),
-            crate::browse_model::home_tiles_top(),
         ] {
-            let last = (top - 36..top)
+            // BL1234 raised HOME_TITLE_H to 32: the heading's glyphs can start above top-36, so scan back further
+            let last = (top - 48..top)
                 .filter(|&y| (x..x + 170).any(|px| rgb(&image, px, y) == theme.fg))
                 .max()
                 .expect("real heading glyphs");

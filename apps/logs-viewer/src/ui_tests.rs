@@ -1273,3 +1273,47 @@ fn bl4505_detail_pane_shows_full_source_without_truncation() {
         "BL4505: Export right edge {} must fit within window width {} minus 12px pad",
         export_right, crate::ui::SIZE.0);
 }
+
+/// BL4715 (design loop 7): the compacted permission block gives the table more
+/// room, timestamps keep clear of the level markers, and the permission
+/// buttons carry comfortable label padding.
+#[test]
+fn bl4715_permission_block_compact_and_columns_separated() {
+    let (mut ui, _) = ui_with(journal(), JournalAccess::OwnOnly);
+    settle(&mut ui);
+    frame(&mut ui);
+    // Compact block: rows start 24 px higher than with the old 208 px block.
+    let row_y = ui.hits.rect_of("row:0").unwrap().1;
+    assert_eq!(row_y, TOOLBAR_H + PERM_H + HEADER_H, "rows begin under the compact block");
+    assert_eq!(PERM_H, 184, "24 more px of window height go to the logs");
+    // Button labels have comfortable padding: the label leaves >= 12 px on
+    // each side of the widest one.
+    let u = ui.hits.rect_of("perm:user").unwrap();
+    let mut fonts = Fonts::new();
+    let label_w = fonts.headline.measure("Show User Journal Only").ceil() as i32;
+    assert!(u.2 >= label_w + 24, "at least 12 px padding each side of the label: {} vs {}", u.2, label_w);
+    // Timestamps never crowd the level markers: the time column and level
+    // column each reserve CELL_PAD, so the marker dot sits >= CELL_PAD right
+    // of the time cell's last pixel.
+    let theme = Theme::dark();
+    let buf = frame(&mut ui);
+    let col_time = crate::ui::COLS[0];
+    let col_level = crate::ui::COLS[1];
+    // the level dot centre x (CELL_PAD + 4 inside the level column)
+    let dot_x = col_time + crate::ui::CELL_PAD + 4;
+    let time_text_end = col_time; // time cell ends at the column boundary
+    assert!(dot_x - time_text_end >= crate::ui::CELL_PAD, "a full cell pad separates time from the level dot");
+    // and on pixels: scanning the level column's left pad band finds only the
+    // background, no time-text ink inside it.
+    let bg = tok(&theme, "surface");
+    let row_y2 = row_y + 4;
+    for x in (time_text_end)..(time_text_end + crate::ui::CELL_PAD) {
+        let p = buf.pixels()[row_y2 as usize * buf.size().0 as usize + x as usize];
+        let c = sankasi_toolkit::render::u32_to_rgb(p);
+        assert!(
+            c.iter().zip(theme.fg.iter()).all(|(a, b)| a.abs_diff(*b) > 24),
+            "no time ink inside the level column's left padding band at x={x}"
+        );
+    }
+    let _ = col_level;
+}

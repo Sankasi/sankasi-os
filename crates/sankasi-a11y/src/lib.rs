@@ -107,8 +107,8 @@ pub fn atspi_role_of(r: Role) -> u32 {
         // BL2815: sidebar tree items, grid views and breadcrumb navigation landmarks.
         Role::TreeItem => atspi_role::TREE_ITEM,
         Role::Grid => atspi_role::TABLE,
-        // BL3485: one cell in a grid (Photos library thumbnails).
-        Role::GridCell => atspi_role::TABLE_CELL,
+        // BL3485: one cell in a grid (Photos library thumbnails); BL3303: GridCell maps to AT-SPI GRID_CELL.
+        Role::GridCell => atspi_role::GRID_CELL,
         Role::Navigation => atspi_role::LANDMARK,
         Role::Image => atspi_role::IMAGE,
         // BL2988: numeric spinner (copies field in print dialog).
@@ -151,7 +151,7 @@ pub fn role_name(r: Role) -> &'static str {
         Role::TreeItem => "tree item",
         Role::Grid => "grid",
         // BL3485: one cell in a grid (Photos library thumbnails).
-        Role::GridCell => "grid cell",
+        Role::GridCell => "gridcell",
         Role::Navigation => "landmark",
         Role::Image => "image",
         // BL2988: numeric spinner (copies field in print dialog).

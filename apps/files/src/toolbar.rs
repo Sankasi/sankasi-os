@@ -253,7 +253,9 @@ impl Toolbar {
         // BL4247: 4-segment pill — List / Grid / Details / Compact.
         // Replaces the detached modes glyph button and the header Compact checkbox.
         if l.modes.1 > 0 {
-            let seg_w = 56i32;
+            // BL4728: 60 px segments — every view label keeps at least 12 px of
+            // clear space on either side (56 px left "Compact" with only 8).
+            let seg_w = 68i32;
             let pill_x = x_off + l.modes.0;
             let pill_y = y_off + d.top;
             let pill_h = d.h as u32;
@@ -445,9 +447,12 @@ pub fn layout(width: u32) -> Layout {
     // left: navigation. right: the view controls, flush to the right margin, Sort before them.
     // BL1124: consistent token spacing between adjacent buttons (8 px, or 4 px in compact mode).
     let (back, forward, up) = ((s4, b), (s4 + b + s2, b), (s4 + 2 * (b + s2), b));
+    // BL4722: the right cluster (List/Grid, Details, New folder) breathes with the
+    // group token s3 at normal widths; compact rows keep the tight s2 spacing.
+    let rg = if width < 440 { s2 } else { s3 };
     let view = (w - s4 - b, b);
-    let columns = (view.0 - s2 - b, b);
-    let new_folder = (columns.0 - s2 - b, b);
+    let columns = (view.0 - rg - b, b);
+    let new_folder = (columns.0 - rg - b, b);
     let sort_w = if w < 920 { b } else { SORT_W };
     let sort = (new_folder.0 - s3 - sort_w, sort_w);
     // the middle (path bar and search pill) is the flexible part between them: the path bar takes about 60 % of it up to
@@ -455,8 +460,8 @@ pub fn layout(width: u32) -> Layout {
     // sits in the middle of the toolbar at any width instead of stopping half way across a wide one.
     let m0 = up.0 + b + s4;
     // BL4247: 4-segment pill (List / Grid / Details / Compact) replaces the single modes button.
-    // Width: 4 segments × 56 px each = 224 px; hidden below 560 px like the old modes button.
-    let seg_w = 56i32;
+    // BL4728: Width: 4 segments × 68 px each = 272 px (comfortable label separation); hidden below 560 px like the old modes button.
+    let seg_w = 68i32;
     let pill_w = seg_w * 4;
     // BL4286: the pill and the view-mode button show only where the middle keeps what the older rules hold: a search pill of 190 px (it needs 512 px of middle at 38 %) and a
     // path bar of 240 px or more. A tiled half (960) and 1280 have no room for it: List, Grid and Details are the two buttons at the right there, as before the pill;
@@ -464,13 +469,16 @@ pub fn layout(width: u32) -> Layout {
     // BL4269: the view-mode button (tree, gallery and timeline are reached by it) is where the modes button always was, left of Sort, from 560 px
     let cycle = if w >= 560 { (sort.0 - s3 - b, b) } else { (sort.0, 0) };
     let right_edge = if cycle.1 > 0 { cycle.0 } else { sort.0 };
-    let room_with_pill = (right_edge - s2 - pill_w) - s4 - m0;
+    // BL4722: the pill keeps a full 12 px (space(3)) gap to the view-mode
+    // button on both sides, so the view controls read as one airy group
+    // instead of a cramped cluster.
+    let room_with_pill = (right_edge - s3 - pill_w) - s4 - m0;
     let show_pill = cycle.1 > 0 && room_with_pill >= 512;
     // BL4425 (design 17:39: "text view selectors compete with additional view icons"): where the pill shows, it is the one view control; the
     // List/Grid switch and the Details (columns) button, which it duplicates, are not shown and New Folder takes the right margin. The
     // rest keeps the place the decision above gave it, so the path bar and search do not move.
     let (view, columns, new_folder) = if show_pill { ((w - s4, 0), (w - s4, 0), (w - s4 - b, b)) } else { (view, columns, new_folder) };
-    let modes = if show_pill { (right_edge - s2 - pill_w, pill_w) } else { (sort.0, 0) };
+    let modes = if show_pill { (right_edge - s3 - pill_w, pill_w) } else { (sort.0, 0) };
     let m1 = (if modes.1 > 0 { modes.0 } else { right_edge }) - s4;
     let avail = (m1 - m0).max(0);
     let gap = s3.min(avail);
@@ -832,6 +840,21 @@ mod tests {
         }
     }
 
+    /// BL4722: the right-hand view controls get group-token breathing room:
+    /// List/Grid → Details → New folder are spaced by space(3) = 12 px at
+    /// normal (non-compact) widths where the view pill is hidden.
+    #[test]
+    fn bl4722_right_cluster_has_breathing_room() {
+        for win_w in [800u32, 960] {
+            let l = layout(win_w);
+            let s3 = crate::layout::space(3) as i32;
+            let b = BUTTON_W;
+            assert!(l.view.1 > 0, "pill hidden at {win_w}: the right cluster is shown");
+            assert_eq!(l.view.0 - (l.columns.0 + b), s3, "view→columns gap at {win_w}");
+            assert_eq!(l.columns.0 - (l.new_folder.0 + b), s3, "columns→new_folder gap at {win_w}");
+        }
+    }
+
     /// BL1124: the source code uses space() tokens for button spacing rather
     /// than hard-coded pixel literals, ensuring consistency with the design system.
     #[test]
@@ -880,6 +903,21 @@ mod tests {
         crate::layout::set_window_w(1920);
         let l = layout(1920 - crate::layout::sidebar_w());
         assert!(l.modes.1 > 0 && l.columns.1 == 0 && l.view.1 == 0, "at 1920 the pill is the view control, not a second set of buttons: {l:?}");
+    }
+
+    /// BL4728 (design loop 7: view labels need comfortable separation): each of the
+    /// four pill labels keeps at least 12 px of clear space inside its 60 px segment.
+    #[test]
+    fn bl4728_view_pill_labels_have_comfortable_separation() {
+        let mut font = FontCache::new(13.0);
+        let seg_w = 68i32;
+        for label in ["List", "Grid", "Details", "Compact"] {
+            let lw = font.measure(label).round() as i32;
+            assert!(
+                seg_w - lw >= 12,
+                "BL4728: {label} has only {} px of clear space in its segment", seg_w - lw
+            );
+        }
     }
 
     /// BL1124: inter-button gaps remain 8 px at narrow width (960 px tiled half).
@@ -1309,7 +1347,7 @@ fn bl4247_toolbar_compact_is_fourth_segment_of_view_pill() {
         false, false, "Name", 40,
     );
 
-    // The modes slot must be wide enough for 4 segments (4 × 56 = 224 px).
+    // The modes slot must be wide enough for 4 segments (4 × 60 = 240 px).
     let l = toolbar.control_layout(w);
     assert!(l.modes.1 >= 224, "BL4247: modes slot must hold 4 segments (got {} px)", l.modes.1);
 
@@ -1327,7 +1365,7 @@ fn bl4247_toolbar_compact_is_fourth_segment_of_view_pill() {
 
     // Render the "Compact" label text pixels in the fourth segment region.
     // Unselected segments use secondary colour, not fg; count any non-trough pixel.
-    let seg_w = 56i32;
+    let seg_w = 68i32;
     let fourth_x = l.modes.0 + 3 * seg_w;
     let trough = theme.token("input").or_else(|| theme.token("border")).unwrap_or([33, 38, 46]);
     let trough_u32 = sankasi_toolkit::render::rgb_to_u32(trough);
@@ -1436,5 +1474,35 @@ mod bl4410_tests {
         let prs_px = px(&prs, cx as u32, cy as u32);
         assert_ne!(prs_px, hov_px, "BL4410: the pressed nav button must show its own (press) fill, distinct from hover: {prs_px:?} vs {hov_px:?}");
         let _ = rest_px;
+    }
+}
+
+#[cfg(test)]
+mod bl4722_tests {
+    use super::*;
+
+    /// BL4722 (design loop 7, the test laptop Files): the 4-segment view pill keeps a full
+    /// space(3) = 12 px gap on each side to the view-mode button, so the view
+    /// controls have breathing room instead of an 8 px cramped cluster.
+    #[test]
+    fn bl4722_view_pill_has_a_full_group_gap_on_both_sides() {
+        for width in [960u32, 1280, 1920] {
+            let l = layout(width);
+            if l.modes.1 == 0 {
+                continue; // pill hidden at this width
+            }
+            // BL4722: the pill sits LEFT of the view-mode button with the full
+            // 12 px group gap between them
+            let gap_before_cycle = l.cycle.0 - (l.modes.0 + l.modes.1);
+            assert_eq!(
+                gap_before_cycle, crate::layout::space(3),
+                "BL4722: pill-to-view-mode-button gap must be 12 px at width={width}"
+            );
+            // pill must never collide with the path/search middle either:
+            // room was reserved with the same 12 px, so the middle's right
+            // edge (m1 in layout) leaves >= 12 px before the pill
+            assert!(l.modes.0 > l.path.0 + l.path.1 + l.search.1,
+                "BL4722: pill sits right of the path+search pair at width={width}");
+        }
     }
 }

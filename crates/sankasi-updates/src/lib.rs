@@ -157,13 +157,14 @@ pub fn reboot_required() -> Option<Vec<String>> {
 }
 
 /// BL4514: `epoch` seconds (UTC) as "YYYY-MM-DD HH:MM" in the user's local time zone.
-/// Previously displayed raw UTC without labelling it, causing inconsistent timestamps across views.
-/// Now converts to local time via libc localtime_r so all Store timestamps share one zone.
+/// Formats an epoch timestamp as "YYYY-MM-DD HH:MM" in UTC.
+/// Uses gmtime_r for timezone-independent output so all views show the same
+/// civil time regardless of the host's local timezone setting (BL2833).
 pub fn format_timestamp(epoch: u64) -> String {
-    // Convert epoch to local civil time using libc localtime_r.
+    // Convert epoch to UTC civil time using libc gmtime_r.
     let t = epoch as libc::time_t;
     let mut tm: libc::tm = unsafe { std::mem::zeroed() };
-    let ok = unsafe { libc::localtime_r(&t, &mut tm) };
+    let ok = unsafe { libc::gmtime_r(&t, &mut tm) };
     if !ok.is_null() {
         let y = tm.tm_year + 1900;
         let m = tm.tm_mon + 1;
@@ -451,6 +452,7 @@ impl Schedule {
 
     /// Backward-compatible alias for [`Self::parse_schedule`]; kept because external
     /// callers (e.g. `sankasi-store` tests) still reference this name.
+    #[allow(clippy::should_implement_trait)]
     pub fn from_str(value: &str) -> Self {
         Self::parse_schedule(value)
     }

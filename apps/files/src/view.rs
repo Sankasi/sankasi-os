@@ -6710,7 +6710,11 @@ mod bl3446_conflict_dialog_polish_tests {
     /// BL3446: thumbnails are 64×64 with md radius (10 px) per design decision.
     #[test]
     fn bl3446_thumbnails_render_with_content() {
-        let cd = make_cd();
+        let mut cd = make_cd();
+        // BL4648: backdate the open instant so the 360 ms fade-in is complete
+        // whenever the frame is painted; under a loaded parallel test run the
+        // paint can land within the fade, rendering an (almost) empty dialog.
+        cd.open_instant = std::time::Instant::now() - Duration::from_millis(400);
         let theme = Theme::dark();
         let mut font = FontCache::new(13.0);
         let mut buf = Renderer::new(900, 600);

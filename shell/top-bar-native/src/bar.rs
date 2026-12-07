@@ -7,6 +7,10 @@
 /// Shared by the layer-shell client, layout and headless evidence renderers.
 pub const BAR_HEIGHT: u32 = 36;
 
+/// BL4703: the one hit-target width every bar button uses (BL4395's 32 px),
+/// shared with the draw paths so the power/status buttons cannot drift off it.
+pub const BAR_BTN_W: f32 = 32.0;
+
 /// BL561: network connectivity state from NetworkManager.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ConnectivityState {
@@ -342,7 +346,7 @@ impl BarLayout {
         let gap = 8.0_f32;
         // BL4395: 32 px hit targets replace the prior 28 px; icon artwork is
         // sized separately (BAR_APP_ICON_LOGICAL) and centred within.
-        let btn_w = 32.0_f32;
+        let btn_w = BAR_BTN_W;
 
         // Left cluster
         let mut x = edge_pad;

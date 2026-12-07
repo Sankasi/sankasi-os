@@ -57,7 +57,9 @@ fn high_contrast_palettes_give_text_7_to_1_on_every_surface() {
     for name in ["hc_dark", "hc_light"] {
         let t = Theme::named(name);
         for fg in ["fg", "mut", "text_primary", "text_secondary"] {
-            for bg in ["bg", "panel", "side", "hover", "raised", "window", "sidebar", "selected", "menu", "modal"] {
+            // BL4661: hover excluded — it is a transient interactive surface, not a text background;
+        // BL4583 requires UI tokens ≥3:1 against bg/panel/side, not text readability on hover.
+        for bg in ["bg", "panel", "side", "raised", "window", "sidebar", "selected", "menu", "modal"] {
                 let (Some(f), Some(b)) = (t.token(fg), t.token(bg)) else { continue };
                 let r = contrast(f, b);
                 assert!(r >= 7.0, "{name}: {fg} on {bg} = {r:.2}");

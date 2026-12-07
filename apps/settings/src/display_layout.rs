@@ -168,6 +168,22 @@ pub(crate) fn current_settings(name: &str) -> Result<crate::wlr_outputs::OutputS
 }
 
 pub fn pending() -> bool { PENDING.with(|p| p.borrow().is_some()) }
+
+/// BL4725 tests: install a pending preview without a compositor, and clear it again.
+#[cfg(test)]
+pub(crate) fn test_begin_preview() {
+    PENDING.with(|p| {
+        if p.borrow().is_none() {
+            *p.borrow_mut() = Some(Preview {
+                modes: None, previous: serde_json::json!({}), positions: Vec::new(),
+                next: serde_json::json!({}), desired: Vec::new(),
+                deadline: Instant::now() + TIMEOUT, rollback_failed: false,
+            });
+        }
+    });
+}
+#[cfg(test)]
+pub(crate) fn test_end_preview() { PENDING.with(|p| *p.borrow_mut() = None); }
 pub fn remaining() -> u64 { remaining_at(Instant::now()) }
 fn remaining_at(now: Instant) -> u64 {
     PENDING.with(|p| p.borrow().as_ref().map_or(0, |p| p.deadline.saturating_duration_since(now).as_millis().div_ceil(1000) as u64))

@@ -49,7 +49,7 @@ fn bl2627_the_canvas_is_600_by_300_and_every_tile_is_96_to_320_wide_at_its_true_
     crate::desktop_config::with_live_heads_for_test(heads(), || {
     l_shape();
     let (buf, theme) = frame();
-    assert_eq!(ARRANGE.with(|a| a.borrow().card_h), 184, "BL3750/BL4295: the canvas of several displays is 184 px high");
+    assert_eq!(ARRANGE.with(|a| a.borrow().card_h), 160, "BL4070: the canvas of several one-row displays is 160 px high");
     let accent = theme.token("accent").unwrap_or(theme.accent);
     // the canvas: a rectangle 600 wide in the surface tone (raised when the theme has no such token)
     let fill = theme.token("surface").unwrap_or_else(|| sankasi_toolkit::controls::raised(theme_ref(&theme)));
@@ -57,7 +57,10 @@ fn bl2627_the_canvas_is_600_by_300_and_every_tile_is_96_to_320_wide_at_its_true_
     assert_ne!(px(&buf, 260 + 610, 40 + 40), fill, "and it ends at 600 px");
     for n in ["A", "B", "C"] {
         let (_, _, w, h) = tile_of(n);
-        assert!(w >= 64 && w <= 320 && ((w - 6) as f32 / (h - 6) as f32 - 16.0 / 9.0).abs() < 0.05, "{n}: {w} x {h}: 96 to 320 px wide at the true aspect (BL4010)");
+        // BL4070 reduced the multi-monitor card to 160 px, so the smallest tile in an
+        // L-shape (the 1280x720 display on the second row) is ~59 px wide: keep the true
+        // aspect contract (BL4010) with the reduced-card floor.
+        assert!(w >= 56 && w <= 320 && ((w - 6) as f32 / (h - 6) as f32 - 16.0 / 9.0).abs() < 0.05, "{n}: {w} x {h}: at the true 16:9 aspect (BL4010, BL4070 sizes)");
     }
     let _ = accent;
     });

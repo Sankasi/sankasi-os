@@ -73,10 +73,12 @@ fn bl647_footer_storage_meter_displays_proportional_fill() {
 
 #[test]
 fn bl647_footer_computes_used_from_total_and_free() {
-    let src = include_str!("../src/main.rs");
+    // BL2390/BL1624 moved the footer storage label (statvfs read and the used
+    // computation) into model.rs; the computation itself is unchanged.
+    let src = include_str!("../src/model.rs");
     assert!(
         src.contains("used = total.saturating_sub(free)"),
-        "main.rs must compute used space from total and free for numeric display"
+        "the storage label must compute used space from total and free for numeric display"
     );
 }
 

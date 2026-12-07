@@ -411,6 +411,19 @@ fn draw_content(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32,
         .zip(counts)
         .filter(|(_, n)| *n > 0)
         .collect();
+    // BL4663: a collection tab selects the collection — the grid then shows that
+    // collection's thumbnails under its own heading, instead of leaving the chosen
+    // section somewhere below the fold of the unpaginated grid (the gallery looked
+    // blank under "Sankasi"). Without a choice the grid shows every collection.
+    let mut shown: Vec<wp::Entry> = match wp::selected_group() {
+        Some(ix) => entries.iter().filter(|e| wp::group_index(e.group) == ix).cloned().collect(),
+        None => entries.to_vec(),
+    };
+    if wp::selected_group().is_some() && shown.is_empty() {
+        // the chosen collection no longer holds pictures: fall back to everything
+        wp::set_selected_group(None);
+        shown = entries.to_vec();
+    }
     // BL4043 (design): collection tabs span the full gallery width.
     let chips_w = w as i32;
     let cur_group = entries.iter().find(|e| wallpaper_group_key_of(&e.id) == wallpaper_group_key_of(&current)).map(|e| e.group);
@@ -439,7 +452,8 @@ fn draw_content(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32,
     let cols = (((w as i32) + CELL_GAP) / (cw + CELL_GAP)).clamp(4, 8) as usize;
     // BL4392: unpaginated scrolling grid — lay out every entry in one continuous list so the
     // person scrolls through the whole collection instead of paging. The tabs still show counts.
-    let page = wp::unpaginated_layout(entries, cols, head_h, row_h);
+    // BL4663: the grid lays out the chosen collection (or everything without one).
+    let page = wp::unpaginated_layout(&shown, cols, head_h, row_h);
     let single_page = vec![page.clone()];
     wp::set_visible_pages(&single_page);
     wp::set_section_pages(&single_page);
@@ -447,15 +461,29 @@ fn draw_content(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32,
     wp::set_shown_page(0);
     {
         // BL4392: highlight the tab whose section contains the applied wallpaper.
-        let cur_group = entries.iter().find(|e| wallpaper_group_key_of(&e.id) == wallpaper_group_key_of(&current)).map(|e| e.group);
-        let active_tab = sections.iter().position(|(g, _)| Some(*g) == cur_group).unwrap_or(0);
+        // BL4663: the chosen collection takes precedence — the highlighted tab is
+        // always the one whose thumbnails the grid shows.
+        let active_tab = match wp::selected_group() {
+            Some(ix) if sections.iter().any(|(g, _)| wp::group_index(*g) == ix) => {
+                sections.iter().position(|(g, _)| wp::group_index(*g) == ix).unwrap_or(0)
+            }
+            _ => {
+                let cur_group = entries.iter().find(|e| wallpaper_group_key_of(&e.id) == wallpaper_group_key_of(&current)).map(|e| e.group);
+                sections.iter().position(|(g, _)| Some(*g) == cur_group).unwrap_or(0)
+            }
+        };
         let pos = animated_position(x, chips_y, active_tab as f32, theme);
         let tabs_w = chips_w;
+        // BL4722: the trough width — and with it the hit zones — honours the
+        // minimum-target floor even on narrow panes, so the drawn tabs and the
+        // registered hits are the same rects and no drawn tab is dead.
+        let n_tabs = sections.len().max(1);
+        let trough_w = tabs_w.max(n_tabs as i32 * sankasi_toolkit::pointer::MIN_TARGET as i32);
         // BL4194: draw segmented trough and thumb, then render each segment's name
         // in Headline (w600) and count in Caption (text_secondary) per look-and-feel §5.
         {
-            let n = sections.len().max(1);
-            let tw = tabs_w.max(n as i32 * sankasi_toolkit::pointer::MIN_TARGET as i32);
+            let n = n_tabs;
+            let tw = trough_w;
             let seg_w = tw as f32 / n as f32;
             let r = controls::spec::radius("segment");
             let trough = theme.token("input").or_else(|| theme.token("border")).unwrap_or([33, 38, 46]);
@@ -502,7 +530,7 @@ fn draw_content(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32,
             }
         }
         // BL4392: no pager — the grid scrolls continuously.
-        for (i, (sx, sy, sw, sh)) in controls::segment_rects(x, chips_y, tabs_w, sections.len()).into_iter().enumerate() {
+        for (i, (sx, sy, sw, sh)) in controls::segment_rects(x, chips_y, trough_w, n_tabs).into_iter().enumerate() {
             let gi = match sections[i].0 {
                 wp::Group::Dynamic => 0u8,
                 wp::Group::Sankasi => 1,
@@ -534,13 +562,18 @@ fn draw_content(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32,
     }
     for (i, col, cy) in &page.cells {
         let ty = gy + cy;
-        // Skip cells whose bottom (thumbnail + caption line) exceeds the footer clearance.
+        let e = &shown[*i];
+        let cx = x + cell_x(*col, cw);
+        // BL4392: every laid-out cell registers its hit zone — the unpaginated grid
+        // holds the whole collection and the pane's internal scroll reaches the rest;
+        // a cell below the fold can never be clicked while off-viewport, so the hit
+        // table matches the grid, not the drawing clip.
+        hits::add(cx - 4, ty - 4, (cw + 8) as u32, (cell_h + 30) as u32, Act::Wallpaper(e.file.clone()));
+        // Skip drawing cells whose bottom (thumbnail + caption line) exceeds the footer
+        // clearance; the internal scroll brings them in (BL4618).
         if ty + cell_h + 26 > gallery_bottom {
             continue;
         }
-        let e = &entries[*i];
-        let cx = x + cell_x(*col, cw);
-        let ty = gy + cy;
         let selected = wallpaper_group_key_of(&e.id) == current_key;
         // BL4446 (design): the focus ring is for keyboard focus only (not the pane's resting focus index before a key moved it)
         let focused = wp::focus_active() && *i == wp::focus_for_page(focus);
@@ -565,7 +598,6 @@ fn draw_content(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32,
             draw_applied_badge(buf, theme, font, cx + 6, ty + 6);
         }
         bounded_text(buf, font, cx, ty + cell_h + 6, cw, &e.label, theme.fg, 1);
-        hits::add(cx - 4, ty - 4, (cw + 8) as u32, (cell_h + 30) as u32, Act::Wallpaper(e.file.clone()));
     }
     // BL4618: track the gallery grid bottom so the scroll max keeps every
     // thumbnail and its caption above the Reset-to-Defaults footer band.

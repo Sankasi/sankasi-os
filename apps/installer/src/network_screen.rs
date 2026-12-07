@@ -209,7 +209,11 @@ pub fn draw(
             interact::add_hit((cx, ry, cw, 30), Hit::NetworkSelect(index));
         }
     }
-    let password_y = list_y + visible as i32 * 32 + 8;
+    // BL4738: the password sits directly below the selected network (the last
+    // drawn row), not below the reserved slot count, so no large blank area
+    // separates them; with no networks listed keep the hint below the empty line.
+    let shown = targets.iter().skip(first).take(visible).count();
+    let password_y = list_y + shown.max(if targets.is_empty() { 2 } else { 0 }) as i32 * 32 + 8;
     if model.selected.as_ref().is_some_and(Target::needs_password) {
         text(
             buf,
@@ -290,26 +294,8 @@ pub fn draw(
     if can_connect {
         interact::add_hit((cx + 116, buttons_y, 112, 32), Hit::NetworkConnect);
     }
-    // BL4472: explicit offline continuation — a quiet secondary button beside
-    // Connect so the user can skip network setup without guessing that "Next"
-    // on a later screen is the offline path. Always available when not busy.
-    let skip_x = cx + 116 + 112 + 12;
-    let skip_enabled = !model.busy && !model.connecting;
-    look::button(
-        buf,
-        theme,
-        font,
-        skip_x,
-        buttons_y,
-        80,
-        32,
-        "Skip",
-        false,
-        skip_enabled,
-    );
-    if skip_enabled {
-        interact::add_hit((skip_x, buttons_y, 80, 32), Hit::NetworkOffline);
-    }
+    // BL4738: the offline route is the footer's quiet "Continue offline" link
+    // (one offline route); the card keeps Refresh and the gated Connect only.
     if let Some(message) = &model.message {
         text(
             buf,

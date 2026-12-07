@@ -395,17 +395,18 @@ fn headless_render_topbar_png() {
 }
 
 #[test]
-fn bl1315_topbar_png_is_28_logical_pixels_at_scale2() {
+fn bl1315_topbar_png_is_36_logical_pixels_at_scale2() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("topbar.png");
     render_topbar_png(&path);
     let mut reader = png::Decoder::new(fs::File::open(path).unwrap()).read_info().unwrap();
-    assert_eq!((reader.info().width, reader.info().height), (3840, 56),
-        "BL1315: a 1920x28 logical bar at scale 2 must encode 3840x56 pixels");
+    // BL4395 superseded BL1315's 28px height with 36px; at scale 2 that is 72 physical rows.
+    assert_eq!((reader.info().width, reader.info().height), (3840, 72),
+        "BL4395: a 1920x36 logical bar at scale 2 must encode 3840x72 pixels");
     let mut pixels = vec![0; reader.output_buffer_size()];
     let info = reader.next_frame(&mut pixels).unwrap();
-    assert_eq!(info.buffer_size(), 3840 * 56 * 4);
-    assert!(pixels.chunks_exact(4).all(|p| p[3] == 255), "the complete 56-row bar must be painted");
+    assert_eq!(info.buffer_size(), 3840 * 72 * 4);
+    assert!(pixels.chunks_exact(4).all(|p| p[3] == 255), "the complete 72-row bar must be painted");
 }
 
 /// BL13: verify the screen-capture indicator red dot renders when capture is active.

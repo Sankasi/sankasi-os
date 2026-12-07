@@ -99,13 +99,17 @@ pub fn set_config(cfg: MediaSharingConfig) {
 
 const SECTION_GAP: i32 = 24;
 const ROW_H: i32 = 36;
-const TOGGLE_SIZE: i32 = 20;
 const LABEL_X_OFFSET: i32 = 32;
 const FOLDER_INDENT: i32 = 48;
 
 // ---------------------------------------------------------------------------
 // Draw function
 // ---------------------------------------------------------------------------
+
+/// BL4726: the standard toolkit switch for a boolean setting (both themes).
+fn draw_pill_switch(buf: &mut Renderer, theme: &Theme, px: i32, py: i32, on: bool) {
+    sankasi_toolkit::controls::draw_switch(buf, theme, px, py, if on { 1.0 } else { 0.0 }, false);
+}
 
 /// Draw the Media Sharing pane content.
 pub fn draw(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y: i32, w: u32) {
@@ -117,8 +121,9 @@ pub fn draw(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y: 
     let muted = theme.token("text_secondary").unwrap_or([80, 85, 95]);
 
     // --- Section: Enable toggle ---
-    let toggle_col = if cfg.enabled { accent } else { muted };
-    buf.fill_rect(x + 8, cy + 4, TOGGLE_SIZE as u32, TOGGLE_SIZE as u32, toggle_col);
+    // BL4726: a real standard switch (neutral off track, accent on track, moving thumb)
+    // instead of the square colour patch design read as an enabled control.
+    draw_pill_switch(buf, theme, x + 8, cy + 2, cfg.enabled);
     sankasi_toolkit::text::draw_text_top(
         buf, font, x + LABEL_X_OFFSET, cy + 6, "Enable Media Server", text_primary,
     );
@@ -161,8 +166,7 @@ pub fn draw(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y: 
 
     // --- Section: Transcode toggle ---
     cy += SECTION_GAP / 2;
-    let tc_col = if cfg.transcode { accent } else { muted };
-    buf.fill_rect(x + 8, cy + 4, TOGGLE_SIZE as u32, TOGGLE_SIZE as u32, tc_col);
+    draw_pill_switch(buf, theme, x + 8, cy + 2, cfg.transcode); // BL4726: standard switch
     sankasi_toolkit::text::draw_text_top(
         buf, font, x + LABEL_X_OFFSET, cy + 6,
         "Transcode incompatible formats", text_primary,

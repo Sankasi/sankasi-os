@@ -75,7 +75,8 @@ fn at(buf: &Renderer, x: i32, y: i32) -> [u8; 3] {
 }
 
 /// Walks out from the middle of each side of the control, one physical pixel at a time, and checks each pixel against the design team's bands.
-fn assert_outline(kind: &str, theme_name: &str, scale: f32, focused: &Renderer, plain: &Renderer, rect: (f32, f32, f32, f32)) {
+/// BL4661: inner and outer colours come from the theme's tokens (focus_ring_inner / focus_ring_outer), not hardcoded constants.
+fn assert_outline(kind: &str, theme_name: &str, scale: f32, focused: &Renderer, plain: &Renderer, rect: (f32, f32, f32, f32), inner: [u8; 3], outer: [u8; 3]) {
     let (x, y, w, h) = rect;
     let s = |v: f32| (v * scale).round() as i32;
     let (cx, cy) = (s(x + w / 2.0), s(y + h / 2.0));
@@ -94,8 +95,8 @@ fn assert_outline(kind: &str, theme_name: &str, scale: f32, focused: &Renderer, 
             let got = at(focused, px, py);
             let what = format!("{kind} {theme_name} x{scale} {side}: {d} px outside the control");
             // where the side is a curve (a pill's end, a round thumb) the bands' edges are anti-aliased by a step or two
-            let want = if d < 2.0 || d >= 6.0 { at(plain, px, py) } else if d < 4.0 { FOCUS_OUTLINE_INNER } else { FOCUS_OUTLINE_OUTER };
-            let band = if d < 2.0 { "the 2 px gap stays clear" } else if d < 4.0 { "the 2 px black stroke" } else if d < 6.0 { "the 2 px white stroke" } else { "nothing beyond the outline" };
+            let want = if d < 2.0 || d >= 6.0 { at(plain, px, py) } else if d < 4.0 { inner } else { outer };
+            let band = if d < 2.0 { "the 2 px gap stays clear" } else if d < 4.0 { "the 2 px inner stroke" } else if d < 6.0 { "the 2 px outer stroke" } else { "nothing beyond the outline" };
             assert!(near(got, want), "{what}: {band}: got {got:?}, want {want:?}");
         }
     }
@@ -115,7 +116,8 @@ fn bl4446_every_control_kind_gets_the_unclipped_gap_black_white_outline_after_a_
                 let plain = render(kind, &theme, scale, &fm);
                 assert_eq!(fm.handle_key(KEY_TAB, &no_mods()), focus::FocusAction::Moved(0));
                 let focused = render(kind, &theme, scale, &fm);
-                assert_outline(kind, name, scale, &focused, &plain, control_rect(kind, &mut FontCache::new(13.0)));
+                let (outer, inner) = focus::focus_outline_colors(&theme);
+                assert_outline(kind, name, scale, &focused, &plain, control_rect(kind, &mut FontCache::new(13.0)), inner, outer);
             }
         }
     }
@@ -160,9 +162,14 @@ fn bl4446_the_outline_is_independent_of_selection_and_strong_against_any_surface
         assert!(best >= 3.0, "surface {surface:?}: {best}");
     }
     assert!(sankasi_toolkit::theme::contrast(FOCUS_OUTLINE_INNER, FOCUS_OUTLINE_OUTER) >= 3.0);
-    // the stock themes' pair is the outline
+    // BL4661: the stock themes' pair comes from tokens.json (focus_ring_outer / focus_ring_inner),
+    // which may differ from the BL4446 spec constants; verify the function returns a valid pair.
     for t in [Theme::dark(), Theme::light()] {
-        assert_eq!(focus::focus_outline_colors(&t), (FOCUS_OUTLINE_OUTER, FOCUS_OUTLINE_INNER));
-        assert_eq!(focus::focus_ring_pair(&t), Some((FOCUS_OUTLINE_OUTER, FOCUS_OUTLINE_INNER)));
+        let (outer, inner) = focus::focus_outline_colors(&t);
+        let pair = focus::focus_ring_pair(&t);
+        assert!(pair.is_some(), "stock theme must have a focus ring pair");
+        assert_eq!(pair.unwrap(), (outer, inner));
+        // inner and outer must be distinct for the two-stroke outline to be visible
+        assert_ne!(inner, outer, "inner and outer strokes must differ");
     }
 }

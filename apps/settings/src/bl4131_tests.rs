@@ -41,13 +41,27 @@ fn bl4392_unpaginated_wallpaper_gallery_has_no_pager_at_reference_viewport() {
             "dark={}: BL4392 unpaginated gallery must not register pager hit zones",
             theme.dark
         );
-        // All 40 wallpapers should be laid out in the single scrolling grid.
-        let tiles: Vec<_> = all.iter().filter(|h| matches!(h.act, crate::panels::hits::Act::Wallpaper(_))).collect();
+        // All 40 wallpapers are laid out in the single scrolling grid (BL4392). At the
+        // 900x508 reference viewport the preview and controls column fills the pane, so
+        // BL4618 clips the gallery hit zones past the Reset footer band; the pane's
+        // internal scroll reaches the rest. The contract here is the layout: one page,
+        // every entry a cell, and no pager hit zones anywhere.
+        let laid = crate::wallpaper_pane::unpaginated_layout(&crate::wallpaper_pane::entries(), 4, 20, 106);
         assert!(
-            tiles.len() >= 40,
-            "dark={}: all 40 wallpapers must be in the unpaginated grid, got {}",
+            laid.cells.len() >= 40 && laid.pages == 1,
+            "dark={}: all 40 wallpapers sit in one unpaginated layout, got {} cells / {} pages",
             theme.dark,
-            tiles.len()
+            laid.cells.len(),
+            laid.pages
+        );
+        // the whole set is in the layout: one page, every entry a cell of it
+        let laid = crate::wallpaper_pane::unpaginated_layout(&crate::wallpaper_pane::entries(), 4, 20, 106);
+        assert!(
+            laid.cells.len() >= 40 && laid.pages == 1,
+            "dark={}: all 40 wallpapers sit in one unpaginated layout, got {} cells / {} pages",
+            theme.dark,
+            laid.cells.len(),
+            laid.pages
         );
     }
     let _ = std::fs::remove_dir_all(&dir);

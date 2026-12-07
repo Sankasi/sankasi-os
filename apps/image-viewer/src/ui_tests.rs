@@ -262,7 +262,7 @@ fn the_zoom_controls_are_28_px_buttons_with_a_percentage_and_one_to_one_is_pixel
 }
 
 #[test]
-fn a_horizontal_swipe_and_the_arrow_keys_move_through_the_pictures_and_the_next_one_is_there_at_once() {
+fn a_horizontal_swipe_moves_through_the_pictures_and_the_next_one_is_there_at_once() {
     let (mut u, _d) = opened();
     // the neighbour was decoded ahead: the answer is instant
     let next = u.files[1].clone();
@@ -276,14 +276,12 @@ fn a_horizontal_swipe_and_the_arrow_keys_move_through_the_pictures_and_the_next_
     }
     assert!(t0.elapsed() < std::time::Duration::from_millis(500));
     assert_eq!(u.load, Load::Ready);
-    assert!(u.key(105, false, false, 0), "Left goes back");
-    assert_eq!(u.photo.current_index, 0);
-    assert!(!u.key(105, false, false, 0), "and stops at the first");
-    for _ in 0..2 {
-        assert!(u.key(106, false, false, 0));
-    }
-    assert!(!u.key(106, false, false, 0));
-    assert!(u.photo.can_navigate_prev() && !u.photo.can_navigate_next());
+    // BL4658 / BL3453: the arrow keys pan the image 10% of the viewport per
+    // press (they no longer navigate); navigation is swipe / PageUp-Down.
+    assert!(u.key(105, false, false, 0), "Left pans");
+    assert_eq!(u.photo.current_index, 1, "navigation stays on the swiped-to picture");
+    assert!(u.key(106, false, false, 0), "Right pans back");
+    assert!(u.photo.can_navigate_prev() && u.photo.can_navigate_next());
     let _ = NavDirection::Next;
 }
 

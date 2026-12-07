@@ -9,6 +9,9 @@
 #[path = "bl1154_tests.rs"]
 mod bl1154_tests;
 #[cfg(test)]
+#[path = "bl4704_tests.rs"]
+mod bl4704_tests;
+#[cfg(test)]
 #[path = "bl4367_tests.rs"]
 mod bl4367_tests;
 #[cfg(test)]
@@ -51,6 +54,9 @@ mod bl4368_tests;
 #[cfg(test)]
 #[path = "bl4516_tests.rs"]
 mod bl4516_tests;
+#[cfg(test)]
+#[path = "bl4705_tests.rs"]
+mod bl4705_tests;
 #[cfg(test)]
 #[path = "bl3168_tests.rs"]
 mod bl3168_tests;
@@ -252,6 +258,8 @@ pub struct GreeterUi {
     guest_hovered: bool,
     /// BL4465: the avatar tile under the pointer (None when outside the row).
     hovered_avatar: Option<usize>,
+    /// BL4705: the avatar tile with the pointer button held down on it (pressed state).
+    pressed_avatar: Option<usize>,
     accessibility_button_focused: bool,
     accessibility_hovered: bool,
     surface_size: (u32, u32),
@@ -325,8 +333,10 @@ struct WallpaperCache {
 }
 
 /// BL686: avatar is 64 px (radius 32).
-/// BL2716 (docs/design/avatars.md 5.3): the greeter's avatar is 96 px (radius 48); it was 64 px. The row of the other users stays 64 px.
-pub const AVATAR_R: u32 = 48;
+/// BL2716 (docs/design/avatars.md 5.3): the greeter's avatar was raised to 96 px (radius 48).
+/// BL4704 (design loop 6, 6 Dec): reduced back to 80 px (radius 40) so the lock card fits its
+/// contents with balanced padding; the row of the other users stays 64 px.
+pub const AVATAR_R: u32 = 40;
 /// BL4358 (the test laptop): the picture of an account: the AccountsService icon (/var/lib/AccountsService/icons/<name>) has no file extension, and `image::open`
 /// decides the format by the extension, so every installer-written picture failed to load and the letter showed. The format is read from the bytes.
 pub fn load_avatar_image(path: &str) -> Option<image::DynamicImage> {
@@ -553,6 +563,7 @@ impl GreeterUi {
             other_crossfade_start: None,
             guest_hovered: false,
             hovered_avatar: None,
+            pressed_avatar: None,
             accessibility_button_focused: false,
             accessibility_hovered: false,
             surface_size: (3840, 2160),
@@ -645,8 +656,9 @@ impl GreeterUi {
 
         // Card dimensions matching refreshed mockup: 600×340 centred.
         let card_w: u32 = 600;
-        // the card is 32 px taller than it was: the 96 px avatar takes 32 px more (BL2716)
-        let card_h: u32 = if large { 512 } else { 372 };
+        // BL4704: the card fits its contents — 24 px top pad, 80 px avatar, 20 px gap,
+        // 26 px username, 44 px field, 16 px, 44 px button, 12 px, 32 px guest, 24 px bottom pad.
+        let card_h: u32 = if large { 398 } else { 322 };
         let card_x = cx - (card_w / 2) as i32;
         let card_y = cy - (card_h / 2) as i32 + 20; // shifted down slightly for wordmark above
         self.layout.card = (card_x, card_y, card_w, card_h);
@@ -654,15 +666,15 @@ impl GreeterUi {
         // Avatar circle at top of card (r=36 per mockup).
         self.layout.avatar_r = AVATAR_R;
         self.layout.avatar_cx = cx;
-        self.layout.avatar_cy = card_y + 28 + AVATAR_R as i32;
+        self.layout.avatar_cy = card_y + 24 + AVATAR_R as i32; // BL4704: balanced 24 px top pad
 
         // BL4368: the login stack is a 320 px column: the password field and the Log In button both 320x44.
         let content_x = cx - 160;
         let content_w: u32 = 320;
-        let mut content_y = self.layout.avatar_cy + self.layout.avatar_r as i32 + 24;
+        let mut content_y = self.layout.avatar_cy + self.layout.avatar_r as i32 + 20; // BL4704: 20 px under the avatar
 
         // Username label.
-        content_y += if large { 42 } else { 28 }; // space for username text
+        content_y += if large { 42 } else { 26 }; // space for username text (BL4704: tightened 28 -> 26)
 
         // Password field (44px tall per greeter-review-4dec.md).
         let field_h: u32 = if large { 54 } else { 44 };
@@ -683,7 +695,7 @@ impl GreeterUi {
         let btn_h: u32 = if large { 52 } else { 44 };
         let btn_x = cx - (btn_w / 2) as i32;
         self.layout.sign_in_button = (btn_x, content_y, btn_w, btn_h);
-        content_y += btn_h as i32 + 16;
+        content_y += btn_h as i32 + 12; // BL4704: the extra 16 px below the Unlock/Log In button was dead space; 12 px now
 
         // BL542: Guest session button below sign-in button.
         let guest_w: u32 = 240;
@@ -925,6 +937,11 @@ impl GreeterUi {
                     guest_fill
                 };
                 crate::glass::fill_rr(buf, (ax as f32, ay as f32, aw as f32, ah as f32), 8.0, guest_bg, 1.0);
+                // BL4705: pressed state on the Guest tile, same treatment as user tiles.
+                if self.pressed_avatar == Some(user_idx) {
+                    let pressed_col = if hc { [80, 80, 80] } else { theme.token("active").unwrap_or([28, 36, 46]) };
+                    crate::glass::fill_rr(buf, (ax as f32, ay as f32, aw as f32, ah as f32), 8.0, pressed_col, 1.0);
+                }
                 let guest_border = if hc { hc_border } else { theme.token("line").unwrap_or([60, 65, 75]) };
                 crate::glass::stroke_rr(buf, (ax as f32, ay as f32, aw as f32, ah as f32), 8.0, 1.0, guest_border, 1.0);
                 // BL4516: keyboard-focus ring on the Guest tile, matching user tiles' treatment
@@ -932,7 +949,10 @@ impl GreeterUi {
                 // BL4516: the Guest tile is focused when Avatar focus is active and this
                 // is the guest entry (user_idx == users.len()). No is_selected variable exists
                 // in this branch; the guest tile is always the last avatar_row entry.
-                let is_guest_kb_focused = self.login_focus == LoginFocus::Avatar;
+                // BL4705: the Guest tile is keyboard-focused only when navigation
+                // actually landed on it (LoginFocus::Guest), not whenever Avatar
+                // focus is active — otherwise it showed a ring beside a user tile's.
+                let is_guest_kb_focused = self.login_focus == LoginFocus::Guest;
                 if is_guest_kb_focused {
                     let focus_col = if hc { hc_accent } else { theme.token("focus_ring").unwrap_or([255, 180, 50]) };
                     // BL4516: reduced focus halo — 1.5 px stroke at 2 px outset (was 2 px at 5 px)
@@ -1010,6 +1030,12 @@ impl GreeterUi {
                 crate::glass::fill_rr(buf, (ax as f32, ay as f32, aw as f32, ah as f32), r, hover_col, 1.0);
             }
             crate::glass::fill_rr(buf, (ax as f32, ay as f32, aw as f32, ah as f32), r, av_row_fill, 1.0);
+            // BL4705: pressed state — a darker fill over the tile while the pointer button is down,
+            // distinct from hover so pointer feedback has all three states.
+            if self.pressed_avatar == Some(user_idx) {
+                let pressed_col = if hc { [80, 80, 80] } else { theme.token("active").unwrap_or([28, 36, 46]) };
+                crate::glass::fill_rr(buf, (ax as f32, ay as f32, aw as f32, ah as f32), r, pressed_col, 1.0);
+            }
             // User initial inside the circle.
             let uname = login.users.get(user_idx).map(|u| u.name.as_str()).unwrap_or("?");
             let initial = uname.chars().next().unwrap_or('?').to_uppercase().to_string();
@@ -1497,6 +1523,7 @@ impl GreeterUi {
         self.sign_in_hovered = false;
         self.guest_hovered = false;
         self.hovered_avatar = None;
+        self.pressed_avatar = None;
         self.show_hide_hovered = false;
         self.hovered_power = None;
         self.sr_announcement = "Accessibility. High Contrast".into();
@@ -1743,6 +1770,17 @@ impl GreeterUi {
             }
             // BL3331: arrow keys navigate avatar tiles with Avatar focus state.
             KEY_UP => {
+                // BL4705: Up from the Guest entry returns to the last real user.
+                if login.allow_guest && self.login_focus == LoginFocus::Guest {
+                    self.login_focus = LoginFocus::Avatar;
+                    login.selected_user = login.users.len().saturating_sub(1);
+                    login.clear_password();
+                    login.error = None;
+                    if let Some(u) = login.users.get(login.selected_user) {
+                        self.sr_announcement = format!("User {}, {} of {}", u.name, login.selected_user + 1, login.users.len());
+                    }
+                    return Action::Redraw;
+                }
                 self.login_focus = LoginFocus::Avatar;
                 login.prev_user();
                 // BL330: announce selected user for screen readers.
@@ -1752,6 +1790,14 @@ impl GreeterUi {
                 Action::Redraw
             }
             KEY_DOWN => {
+                // BL4705: the Guest entry is the last stop of the avatar row when enabled.
+                if login.allow_guest && self.login_focus == LoginFocus::Avatar
+                    && login.selected_user + 1 >= login.users.len()
+                {
+                    self.login_focus = LoginFocus::Guest;
+                    self.sr_announcement = "Guest Session, temporary session".into();
+                    return Action::Redraw;
+                }
                 self.login_focus = LoginFocus::Avatar;
                 login.next_user();
                 // BL330: announce selected user for screen readers.
@@ -2019,6 +2065,38 @@ impl GreeterUi {
         }
 
         changed
+    }
+
+    /// BL4705: pointer button went down — record which avatar tile is pressed so its
+    /// draw shows the pressed state until the button is released.
+    pub fn handle_press(&mut self, x: i32, y: i32) -> bool {
+        let mut new_pressed = None;
+        for &(user_idx, ax, ay, aw, ah) in &self.layout.avatar_row {
+            if hit(x, y, (ax, ay, aw, ah)) {
+                new_pressed = Some(user_idx);
+                break;
+            }
+        }
+        if new_pressed != self.pressed_avatar {
+            self.pressed_avatar = new_pressed;
+            return true;
+        }
+        false
+    }
+
+    /// BL4705: pointer button released — clear the pressed state.
+    pub fn handle_release(&mut self) -> bool {
+        if self.pressed_avatar.is_some() {
+            self.pressed_avatar = None;
+            return true;
+        }
+        false
+    }
+
+    /// BL4705: which avatar tile is pressed (test hook).
+    #[cfg(test)]
+    pub fn pressed_avatar_tile(&self) -> Option<usize> {
+        self.pressed_avatar
     }
 
     /// Handle left-click; returns the resulting Action.
@@ -2672,9 +2750,9 @@ mod bl686_tests {
     use crate::login::GreeterUser;
 
     #[test]
-    fn bl686_avatar_is_96px_and_type_is_13_18() {
-        // docs/design/avatars.md 5.3 (BL2716): the greeter's avatar is 96 px
-        assert_eq!(AVATAR_R * 2, 96);
+    fn bl686_avatar_size_and_type_is_13_18() {
+        // BL4704 (design loop 6): the greeter's avatar is 80 px (was 96 px per BL2716)
+        assert_eq!(AVATAR_R * 2, 80);
         assert_eq!(BODY_PX, 13.0);
         assert_eq!(HEADLINE_PX, 18.0);
         let login = LoginState {
@@ -2688,12 +2766,12 @@ mod bl686_tests {
         };
         let mut ui = GreeterUi::new(&login);
         ui.layout(1920, 1080, &login);
-        assert_eq!(ui.layout.avatar_r, 48);
-        // 28 px under the card's top edge, and the username and password field follow it with the same 24 + 28 px as before
+        assert_eq!(ui.layout.avatar_r, 40);
+        // BL4704: 24 px under the card's top edge; the username and password field follow it with 20 + 26 px
         let (_, card_y, _, card_h) = ui.layout.card;
-        assert_eq!(ui.layout.avatar_cy - 48 - card_y, 28);
-        assert_eq!(ui.layout.password_field.1, ui.layout.avatar_cy + 48 + 24 + 28);
-        assert_eq!(card_h, 372, "the card grew by the avatar's 32 px");
+        assert_eq!(ui.layout.avatar_cy - 40 - card_y, 24);
+        assert_eq!(ui.layout.password_field.1, ui.layout.avatar_cy + 40 + 20 + 26);
+        assert_eq!(card_h, 322, "BL4704: the card fits its contents");
         // BL4369: the power row is a bottom-centre row of the screen (48 px above
         // the bottom edge), no longer the bottom of the card.
         let (_, _, _, pwr_h) = ui.layout.power_suspend;
@@ -2939,6 +3017,10 @@ mod look_tests {
         let mut l = login();
         l.error = Some("Wrong password".into());
         let mut ui = GreeterUi::new(&l);
+        // BL4658: move focus off the password field so the BL4380 caret (which
+        // blinks on the wall clock) does not make two frames taken at different
+        // instants differ; only the shake offset may move pixels.
+        ui.login_focus = LoginFocus::SignIn;
         let (rest, _) = frame(&mut ui, &l);
         ui.shake_dx = 8;
         let (moved, _) = frame(&mut ui, &l);
@@ -3403,9 +3485,10 @@ mod bl1174_render_tests {
         let buf_err = render(&login_with_error());
         let buf_ok = render(&login_without_error());
 
-        // Error text is drawn centred at cx=960, below the guest button.
-        // Scan the central band y=700..900 where msg_y lands.
-        let (cx, y0, y1) = (960u32, 700u32, 900u32);
+        // BL4658: error text is drawn at msg_y = sess_y + message_gap, where
+        // sess_y = pwr_y - 34 and pwr_y = h - 48 - pwr_h. At 1920×1080 this
+        // places msg_y around 974. Scan the central band y=940..1040 to cover it.
+        let (cx, y0, y1) = (960u32, 940u32, 1040u32);
         let x0 = cx - 200;
         let x1 = cx + 200;
 
@@ -3448,15 +3531,19 @@ mod bl1174_render_tests {
         let login_ok = login_without_error();
         let mut ui_err = GreeterUi::new(&login_err);
         let mut ui_ok = GreeterUi::new(&login_ok);
+        // BL4658: move focus off the password field so the BL4516 focus ring
+        // (accent colour) does not overwrite the danger border we are testing.
+        ui_err.login_focus = LoginFocus::SignIn;
+        ui_ok.login_focus = LoginFocus::SignIn;
         let (w, h) = (1920u32, 1080u32);
         ui_err.layout(w, h, &login_err);
         ui_ok.layout(w, h, &login_ok);
 
-        let (px, py, pw, _ph) = ui_err.layout.password_field;
-        // Sample along the top border edge of the password field.
-        // The stroke_rr draws a 2px border on error, 1px otherwise.
-        // Sample at py (top edge) across the left portion of the field.
-        let fy = py as u32;
+        let (px, py, pw, ph) = ui_err.layout.password_field;
+        // BL4658: sample along the bottom border edge where the danger stroke
+        // is most visible. The field is drawn with stroke_rr which paints a
+        // rounded-rect border; sample at py + ph - 2 (inner bottom edge).
+        let fy = (py as u32) + ph - 2;
         let fx_start = px as u32 + 10;
         let fx_end = fx_start + pw.min(60);
 

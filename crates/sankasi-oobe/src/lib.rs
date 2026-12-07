@@ -47,7 +47,7 @@ impl WifiNetwork {
 
 /// Sort networks by signal strength descending (strongest first).
 pub fn sort_by_signal(networks: &mut [WifiNetwork]) {
-    networks.sort_by(|a, b| b.signal_dbm.cmp(&a.signal_dbm));
+    networks.sort_by_key(|a| std::cmp::Reverse(a.signal_dbm));
 }
 
 /// Connection state for the Wi-Fi screen.

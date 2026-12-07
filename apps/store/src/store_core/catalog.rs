@@ -473,22 +473,25 @@ impl Catalog {
                         // overlap catches transpositions ("gmip" vs "gimp") that break all trigrams.
                         let text_match = self.searchable_text[i].contains(&q);
                         if !text_match {
-                            // Count how many query chars appear in the combined fields.
+                            // BL4659: count DISTINCT query characters present in the fields.
+                            // Counting per byte let a repeated letter ("firefox" has two f's)
+                            // double-count one hit and clear the threshold on unrelated apps.
                             let mut char_hits = 0u32;
+                            let mut seen = std::collections::HashSet::new();
                             for &b in q.as_bytes() {
-                                if name_lower.as_bytes().contains(&b)
-                                    || pkg_lower.as_bytes().contains(&b)
-                                    || summary_lower.as_bytes().contains(&b)
+                                if seen.insert(b)
+                                    && (name_lower.as_bytes().contains(&b)
+                                        || pkg_lower.as_bytes().contains(&b)
+                                        || summary_lower.as_bytes().contains(&b))
                                 {
                                     char_hits += 1;
                                 }
                             }
-                            // BL4600: require at least 85% of query characters to appear in
-                            // some field. The previous 75% threshold was too loose for long
-                            // nonsense queries ("nonexistent-app-xyz") whose common letters
-                            // matched many apps. 85% tolerates one wrong/missing char in
+                            // BL4600: require at least 85% of the query's distinct characters
+                            // to appear in some field. Tolerates one wrong/missing char in
                             // queries up to ~7 chars while rejecting unrelated strings.
-                            let threshold = (q.len() as u32 * 17 + 19) / 20; // ceil(0.85 * len)
+                            let distinct = q.as_bytes().iter().collect::<std::collections::HashSet<_>>().len() as u32;
+                            let threshold = (distinct * 17 + 19) / 20; // ceil(0.85 * distinct)
                             if char_hits < threshold { continue; }
                         }
                         let score: usize = if name_lower == &q { 0 }

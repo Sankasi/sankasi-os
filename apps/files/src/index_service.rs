@@ -124,7 +124,13 @@ impl IndexService {
                 }
             }
         };
-        let Ok(mut store) = Store::open(&self.db) else { return };
+        let mut store = match Store::open(&self.db) {
+            Ok(s) => s,
+            Err(e) => {
+                log::error!("files index: cannot open store at {}: {e}", self.db.display());
+                return;
+            }
+        };
         store.share_write_counter(self.writes.clone());
         let mut cfg = scan_config();
         cfg.exclude_paths = self.exclusions.lock().map(|g| g.clone()).unwrap_or_default();
@@ -135,7 +141,13 @@ impl IndexService {
             poll_policy(self, false);
         }
         let vols: Vec<Volume> = roots.into_iter().map(Volume::local).collect();
-        let Ok(mut watcher) = Watcher::new(&store, vols, cfg, 4096) else { return };
+        let mut watcher = match Watcher::new(&store, vols, cfg, 4096) {
+            Ok(w) => w,
+            Err(e) => {
+                log::error!("files index: watcher failed to start over {}: {e}", self.db.display());
+                return;
+            }
+        };
         // BL1609 adopts new Downloads files; BL1674 learns which folders received files (folder-event rules)
         watcher.set_new_file_hook(new_file_hook(downloads));
         self.ready.store(true, Ordering::Release);

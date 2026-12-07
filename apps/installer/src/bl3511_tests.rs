@@ -52,23 +52,23 @@ fn count_in(b: &Renderer, r: (i32, i32, i32, i32), c: [u8; 3], tol: i32) -> usiz
 }
 
 #[test]
-fn the_diagram_is_300_by_100_twelve_pixels_under_the_dropdown_in_a_column_of_600_at_most() {
+fn the_diagram_is_450_by_156_twelve_pixels_under_the_dropdown_in_a_column_of_600_at_most() {
     let l = lay();
-    assert_eq!((l.diagram.2, l.diagram.3), (300, 100));
+    assert_eq!((l.diagram.2, l.diagram.3), (450, 156));
     assert_eq!(l.diagram.1, l.dropdown.1 + 36 + 12, "12 px below the selector");
-    assert_eq!(l.diagram.0 * 2 + 300, W as i32, "centred");
+    assert_eq!(l.diagram.0 * 2 + 450, W as i32, "centred");
     assert_eq!((l.dropdown.2, l.dropdown.3), (600, 36), "the 600 px column, 36 px dropdown");
     assert_eq!(l.test.1, l.test_label_y + 16 + 4);
-    assert_eq!(l.test_label_y, l.diagram.1 + 100 + 16, "the test label 16 px below the diagram");
+    assert_eq!(l.test_label_y, l.diagram.1 + 156 + 16, "the test label 16 px below the diagram");
     assert_eq!((l.test.2, l.test.3), (600, 36));
-    // every key sits inside the 300 x 100 box
+    // BL4741: every key sits inside the enlarged 450 x 156 box
     for (code, (x, y, w, h)) in kd::key_rects() {
-        assert!(x >= 0 && y >= 0 && x + w <= 300 && y + h <= 100, "key {code} is inside the diagram: {x},{y},{w},{h}");
+        assert!(x >= 0 && y >= 0 && x + w <= 450 && y + h <= 156, "key {code} is inside the diagram: {x},{y},{w},{h}");
     }
     let sizes: Vec<i32> = kd::key_rects().iter().filter(|(c, _)| ![kd::LSHIFT, kd::RSHIFT, kd::SPACE].contains(c)).map(|(_, r)| r.2).collect();
-    assert!(sizes.iter().all(|w| *w == 18), "alphanumeric keys are 18 px");
+    assert!(sizes.iter().all(|w| *w == 28), "BL4741: alphanumeric keys are 28 px");
     let wide: Vec<i32> = kd::key_rects().iter().filter(|(c, _)| [kd::LSHIFT, kd::RSHIFT, kd::SPACE].contains(c)).map(|(_, r)| r.2).collect();
-    assert_eq!(wide, [36, 36, 108], "Shift 36 px, Space 108 px");
+    assert_eq!(wide, [54, 54, 162], "BL4741: Shift 54 px, Space 162 px");
 }
 
 #[test]

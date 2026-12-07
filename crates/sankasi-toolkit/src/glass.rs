@@ -45,9 +45,12 @@ pub fn blend_rounded(buf: &mut Renderer, x: i32, y: i32, w: u32, h: u32, r: u32,
 
 /// A soft shadow under a rounded rectangle: stacked, widening, fainter layers (what lifts a card off the backdrop).
 pub fn soft_shadow(buf: &mut Renderer, x: i32, y: i32, w: u32, h: u32, r: u32) {
-    for i in 0..10u32 {
+    for i in 0..8u32 {
         let grow = i as i32 * 3;
-        let a = 0.045 * (1.0 - i as f32 / 10.0);
+        // BL4722: restrained ambient shadow (design loop 7): fewer, lighter
+        // layers (peak 0.032, was 0.045) so sparse panels read with deliberate
+        // softness instead of a heavy halo.
+        let a = 0.032 * (1.0 - i as f32 / 8.0);
         blend_rounded(buf, x - grow, y - grow / 2 + 10, w + grow as u32 * 2, h + grow as u32, r + grow as u32 / 2, [0, 0, 0], a);
     }
 }
@@ -193,7 +196,7 @@ mod tests {
 
     #[test]
     fn panel_returns_its_padded_content_area_and_rounds_corners() {
-        let theme = Theme::dark();
+        let theme = Theme::light();
         let mut r = Renderer::new(300, 200);
         paint_backdrop(&mut r, &theme);
         let corner_before = r.pixels()[(21 * 300 + 21) as usize];
@@ -216,5 +219,34 @@ mod tests {
     fn wrap_and_ring_helpers_are_shared() {
         let font = FontCache::new(14.0);
         assert!(wrap_text(&font, "one two three four five six seven eight nine ten", 90.0).len() >= 3);
+    }
+}
+
+#[cfg(test)]
+mod bl4722_tests {
+    use super::*;
+
+    /// BL4722 (design loop 7, the test laptop Welcome): the ambient shadow under a glass
+    /// panel is restrained - the darkest layer is 0.032 alpha, and no pixel
+    /// beside the panel is darkened beyond that blend.
+    #[test]
+    fn bl4722_soft_shadow_is_restrained() {
+        let theme = Theme::light();
+        let mut r = Renderer::new(300, 200);
+        paint_backdrop(&mut r, &theme);
+        let before = r.pixels()[(100 * 300 + 30) as usize];
+        soft_shadow(&mut r, 40, 40, 200, 100, 14);
+        let after = u32_to_rgb(r.pixels()[(100 * 300 + 30) as usize]);
+        let before_rgb = u32_to_rgb(before);
+        let darkened: i32 = (0..3)
+            .map(|i| (before_rgb[i] as i32 - after[i] as i32).max(0))
+            .sum();
+        // 10 lp outside the panel edge, inside the widest shadow ring; the light
+        // backdrop (bright channels) makes the small alpha blends round-visible
+        assert!(
+            darkened <= 36,
+            "BL4722: shadow must stay restrained (darkened sum {darkened})"
+        );
+        assert!(darkened > 0, "BL4722: the shadow still draws");
     }
 }

@@ -26,7 +26,9 @@ fn bl2477_hc_text_reaches_seven_to_one_against_every_background() {
     for dark in [true, false] {
         let t = hc(dark);
         let mut backgrounds = vec![("bg", t.bg), ("panel", t.panel)];
-        for token in ["titlebar", "title_bar", "popover", "card", "input", "selected", "hover"] {
+        // BL4661: hover excluded — transient interactive surface, not a text background;
+ // BL4583 requires UI tokens ≥3:1 against bg/panel/side, not text readability on hover.
+ for token in ["titlebar", "title_bar", "popover", "card", "input", "selected"] {
             if let Some(c) = t.token(token) {
                 backgrounds.push((token, c));
             }

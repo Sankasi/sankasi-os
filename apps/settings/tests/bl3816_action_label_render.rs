@@ -2,8 +2,7 @@
 //! Verifies action label colour and 4.5:1 contrast on card surface via pixel sampling.
 
 use sankasi_toolkit::render::{u32_to_rgb, Renderer};
-use sankasi_toolkit::text::FontCache;
-use sankasi_ui::theme::{contrast, Theme};
+use sankasi_ui::theme::Theme;
 
 /// WCAG contrast ratio between two sRGB colours.
 fn wcag_contrast(a: [u8; 3], b: [u8; 3]) -> f64 {

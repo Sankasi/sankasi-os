@@ -10,6 +10,7 @@
 //! Renderer + sankasi-ui Theme). Exposes `toggle()` for pc1-bar to open
 //! the hub without editing bar files.
 
+use sankasi_toolkit::focus::draw_focus_ring_rect;
 use sankasi_toolkit::render::Renderer;
 use sankasi_toolkit::text::FontCache;
 use sankasi_ui::theme::Theme;
@@ -88,6 +89,12 @@ pub const SYSTEM_ACTIONS: &[SystemAction] = &[
     SystemAction::LogOut,
 ];
 
+impl Default for HubState {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl HubState {
     pub fn new() -> Self {
         Self {
@@ -163,7 +170,9 @@ impl HubState {
         let accent = theme.accent;
         let muted = theme.token("mut").unwrap_or([128, 128, 128]);
         let border_col = theme.token("line").unwrap_or([64, 64, 64]);
-        let hover_col = theme.token("hover").unwrap_or([80, 80, 80]);
+        // BL4717: the keyboard ring uses the shared focus-ring colour (outer stroke of
+        // the stock pair, falling back to the theme's focus_ring token).
+        let ring = sankasi_toolkit::controls::focus_ring_outer(theme);
 
         // Background panel with rounded-corner approximation.
         buf.clear(bg);
@@ -190,11 +199,16 @@ impl HubState {
             let fill = if is_active {
                 accent
             } else if is_focused {
-                hover_col
+                // BL4717: keyboard focus keeps the raised fill — the hover token is
+                // reserved for pointer hover — and gets the shared 2 px focus ring.
+                theme.token("raised").unwrap_or([40, 40, 40])
             } else {
                 theme.token("raised").unwrap_or([40, 40, 40])
             };
             buf.fill_rect(cx as i32, cy, ws_size, ws_size, fill);
+            if is_focused {
+                draw_focus_ring_rect(buf, cx as f32, cy as f32, ws_size as f32, ws_size as f32, 8.0, ring);
+            }
 
             // Workspace number.
             let num = format!("{}", i + 1);
@@ -218,8 +232,12 @@ impl HubState {
             let global_idx = WORKSPACE_ITEMS + qi;
             let is_focused = self.focus_index == global_idx;
 
-            let fill = if is_focused { hover_col } else { theme.token("raised").unwrap_or([40, 40, 40]) };
+            // BL4717: focus is the shared ring over the raised fill, not the hover token.
+            let fill = theme.token("raised").unwrap_or([40, 40, 40]);
             buf.fill_rect(cx as i32, cy, qa_size, qa_size, fill);
+            if is_focused {
+                draw_focus_ring_rect(buf, cx as f32, cy as f32, qa_size as f32, qa_size as f32, 8.0, ring);
+            }
 
             // Icon letter.
             draw_text(
@@ -258,12 +276,14 @@ impl HubState {
 
             let fill = if is_pending {
                 theme.token("danger").unwrap_or([200, 60, 60])
-            } else if is_focused {
-                hover_col
             } else {
+                // BL4717: the fill stays raised; the ring below marks focus.
                 theme.token("raised").unwrap_or([40, 40, 40])
             };
             buf.fill_rect(cx as i32, sy, sys_w, sys_h, fill);
+            if is_focused {
+                draw_focus_ring_rect(buf, cx as f32, sy as f32, sys_w as f32, sys_h as f32, 6.0, ring);
+            }
 
             let label = if is_pending {
                 "Confirm?"
@@ -499,5 +519,49 @@ mod tests {
         assert_eq!(font.size(), 13.0, "hub body font must be 13 px per design token");
         assert!(font.ascent() > 8.0 && font.ascent() < 14.0,
             "hub body ascent at 13 px should be ~10, got {}", font.ascent());
+    }
+}
+#[cfg(test)]
+mod bl4717_tests {
+    use super::*;
+
+    fn draw_hub(theme: &Theme, focus: usize) -> Vec<u32> {
+        let mut buf = Renderer::new_scaled_f(320, 420, 1.0);
+        buf.clear(theme.panel);
+        let mut font = FontCache::new(13.0);
+        let mut state = HubState::new();
+        state.workspace_count = WORKSPACE_ITEMS as u32;
+        state.focus_index = focus;
+        state.draw(&mut buf, theme, &mut font);
+        buf.pixels().to_vec()
+    }
+
+    #[test]
+    fn bl4717_focused_item_gets_the_shared_focus_ring() {
+        for theme in [Theme::dark(), Theme::light()] {
+            let bg = theme.token("raised").unwrap_or([40, 40, 40]);
+            // Quick action tile: focused vs not.
+            let qa_focus = WORKSPACE_ITEMS;
+            let plain = draw_hub(&theme, TOTAL_ITEMS + 99);
+            let focused = draw_hub(&theme, qa_focus);
+            assert_ne!(plain, focused, "BL4717: the focused hub item must draw a visible keyboard ring");
+            // The ring is the shared focus-ring colour, not the hover token: no pixel
+            // of the ring matches a pure hover-token fill.
+            let ring = sankasi_toolkit::controls::focus_ring_outer(&theme);
+            let ring_u32 = sankasi_toolkit::render::rgb_to_u32(ring);
+            assert!(focused.contains(&ring_u32),
+                "BL4717: the ring must use the shared focus-ring colour");
+            // System action row is also ringed.
+            let sys_focus = WORKSPACE_ITEMS + QUICK_ACTION_ITEMS;
+            let sys_focused = draw_hub(&theme, sys_focus);
+            assert_ne!(plain, sys_focused, "BL4717: the focused system row must show the ring");
+            // The hover token no longer paints any focused item's fill (focus keeps
+            // the raised fill plus the ring, so without the ring the frame matches).
+            let hover_u32 = sankasi_toolkit::render::rgb_to_u32(theme.token("hover").unwrap_or([80, 80, 80]));
+            let count = |px: &[u32]| px.iter().filter(|&&p| p == hover_u32).count();
+            assert_eq!(count(&plain), count(&sys_focused),
+                "BL4717: focus must not swap the fill to the hover token");
+            let _ = bg;
+        }
     }
 }

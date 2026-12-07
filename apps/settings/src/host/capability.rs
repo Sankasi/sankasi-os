@@ -60,7 +60,9 @@ pub fn reason_for(capability: &str, declared: bool) -> String {
     if declared {
         format!("Needs {} access, which has not been granted to this pane", words(capability))
     } else {
-        format!("This pane does not declare {} access", words(capability))
+        // BL4662: never show developer diagnostics to users. An undeclared capability
+        // reads as plain availability text, not as a pane/declaration report.
+        format!("Only an administrator can change this setting")
     }
 }
 

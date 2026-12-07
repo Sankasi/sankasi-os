@@ -1341,10 +1341,19 @@ pub fn perform(act: &Act) -> Result<String, String> {
         }
         Act::WpSection(g) => {
             let group = [crate::wallpaper_pane::Group::Dynamic, crate::wallpaper_pane::Group::Sankasi, crate::wallpaper_pane::Group::Photos][(*g as usize).min(2)];
-            if let Some(p) = crate::wallpaper_pane::section_page(group) {
-                crate::wallpaper_pane::set_page_override(Some(p));
+            // BL4663: a tab selects the collection — the grid then shows that group's
+            // thumbnails and heading (the old page jump left the chosen section below
+            // the fold of the unpaginated grid, so the gallery looked blank).
+            // BL4722: clicking the already-selected tab clears the choice and shows
+            // every collection again, so the tabs behave unambiguously (a selection
+            // is always reversible in the same control).
+            if crate::wallpaper_pane::selected_group() == Some(*g as usize) {
+                crate::wallpaper_pane::set_selected_group(None);
+                Ok(format!("wallpaper section {} cleared", group.label()))
+            } else {
+                crate::wallpaper_pane::set_selected_group(Some(*g as usize));
+                Ok(format!("wallpaper section {}", group.label()))
             }
-            Ok(format!("wallpaper section {}", group.label()))
         }
         Act::WpPage(d) => {
             let cur = crate::wallpaper_pane::shown_page() as i32;

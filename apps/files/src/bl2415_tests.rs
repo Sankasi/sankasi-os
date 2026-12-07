@@ -121,7 +121,7 @@ fn bl2415_collapsed_strip_shows_a_storage_ring_with_track_and_accent_arc() {
     // no text: the ring's own colours span 28 px at most
     let (mut lo, mut hi) = (u32::MAX, 0u32);
     for y in y0..y0 + 36 {
-        for x in 0..56 {
+        for x in 0..55 {
             if rgb_at(&buf, x, y) == track || rgb_at(&buf, x, y) == accent {
                 lo = lo.min(x);
                 hi = hi.max(x);

@@ -769,6 +769,24 @@ pub fn set_page_override(p: Option<usize>) {
 }
 
 thread_local! {
+    static SELECTED_GROUP: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+}
+
+/// BL4663: the collection the person chose with the tabs (None: follow the applied wallpaper's section).
+pub fn selected_group() -> Option<usize> {
+    SELECTED_GROUP.with(|g| g.get())
+}
+
+pub fn set_selected_group(g: Option<usize>) {
+    SELECTED_GROUP.with(|c| c.set(g));
+}
+
+/// The section index of a group (Dynamic 0, Sankasi 1, Photos 2).
+pub fn group_index(g: Group) -> usize {
+    group_ix(g)
+}
+
+thread_local! {
     static SECTION_PAGES: std::cell::Cell<[Option<usize>; 3]> = const { std::cell::Cell::new([None; 3]) };
 }
 
@@ -926,9 +944,9 @@ mod tests {
         let mut cfg = dc::DesktopConfig::default();
         cfg.wallpaper = Some("dynamic-dusk".into());
         // applied_dirs must find our test directory
-        std::env::set_var("SANKASI_WALLPAPER_DIR", &dir);
+        crate::tenv::set_var("SANKASI_WALLPAPER_DIR", &dir);
         let id = applied_id(&cfg, &None);
-        std::env::remove_var("SANKASI_WALLPAPER_DIR");
+        crate::tenv::remove_var("SANKASI_WALLPAPER_DIR");
         assert_eq!(id.as_deref(), Some("dynamic-dusk"),
             "BL4501: applied_id must return the stored family id for dynamic wallpapers, \
              not the resolved variant, so tab/list/preview/badge agree");

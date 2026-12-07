@@ -145,12 +145,14 @@ mod tests {
 // exposes SmartMaximize/LayoutMenu symbols that TS21 searches for.
 
 /// Returns the number of default layout menu items (always 4).
+#[allow(clippy::not_unsafe_ptr_arg_deref, clippy::items_after_test_module)]
 #[no_mangle]
 pub extern "C" fn sankasi_smart_maximize_menu_item_count() -> u32 {
     default_menu_items().len() as u32
 }
 
 /// Returns whether a secondary click on the maximize button should open the layout menu.
+#[allow(clippy::not_unsafe_ptr_arg_deref, clippy::items_after_test_module)]
 #[no_mangle]
 pub extern "C" fn sankasi_smart_maximize_should_open(
     secondary_click: bool,
@@ -160,11 +162,12 @@ pub extern "C" fn sankasi_smart_maximize_should_open(
 }
 
 /// Returns the label of the menu item at the given index (0-3), or an empty string if out of range.
+#[allow(clippy::not_unsafe_ptr_arg_deref, clippy::items_after_test_module)]
 #[no_mangle]
 pub extern "C" fn sankasi_smart_maximize_menu_item_label(index: u32) -> *const u8 {
     let items = default_menu_items();
     match items.get(index as usize) {
         Some(item) => item.label().as_ptr(),
-        None => "\0".as_ptr(),
+        None => std::ptr::null(),
     }
 }

@@ -466,6 +466,8 @@ pub struct StoreState {
     pub page_max_scroll: std::cell::Cell<i32>,
     pub page_scroll_saved: std::collections::HashMap<String, i32>,
     pub page_scroll_at: std::cell::Cell<Option<std::time::Instant>>,
+    /// BL4664: when the Discover home last moved - the overlay scroll affordance shows while it moves.
+    pub home_scroll_at: std::cell::Cell<Option<std::time::Instant>>,
     /// BL3253: the full-screen viewer: when it opened, an exit in progress (index, since), what has the keyboard focus, whether the ring shows,
     /// and its controls as drawn.
     pub lightbox_opened: std::cell::Cell<Option<std::time::Instant>>,
@@ -751,6 +753,7 @@ impl StoreState {
             page_max_scroll: Default::default(),
             page_scroll_saved: Default::default(),
             page_scroll_at: Default::default(),
+            home_scroll_at: Default::default(),
             lightbox_opened: Default::default(),
             lightbox_closing: Default::default(),
             viewer_focus: std::cell::Cell::new(ViewerHit::Close),
@@ -908,6 +911,7 @@ impl StoreState {
             page_max_scroll: Default::default(),
             page_scroll_saved: Default::default(),
             page_scroll_at: Default::default(),
+            home_scroll_at: Default::default(),
             lightbox_opened: Default::default(),
             lightbox_closing: Default::default(),
             viewer_focus: std::cell::Cell::new(ViewerHit::Close),
@@ -1904,6 +1908,10 @@ impl StoreState {
         let now = crate::browse_model::home_scroll();
         let next = (now + delta).clamp(0, max);
         crate::browse_model::set_home_scroll(next);
+        if next != now {
+            // BL4664: the affordance shows only while the home is moving.
+            self.home_scroll_at.set(Some(std::time::Instant::now()));
+        }
         next != now
     }
 

@@ -1064,3 +1064,65 @@ mod bl4517_tests {
         );
     }
 }
+
+// BL4720 (design loop 7, the test laptop light theme, 12-sankasi-system-monitor.png): the process table's five
+// columns stay balanced and readable at large sizes — no runaway Name column, no cramped metric
+// cluster, and the numbers sit under their right-aligned headers in both themes.
+#[cfg(test)]
+mod bl4720_tests {
+    use super::*;
+
+    /// BL4720: the metric columns are individually readable (each at least 56 px) and together
+    /// occupy a bounded strip (at most 336 px) so Name keeps the rest — the balance BL4517 aimed
+    /// for, pinned so no future edit re-crowds the numbers against the right edge.
+    #[test]
+    fn bl4720_metric_columns_are_individually_readable_and_together_bounded() {
+        let f = fix(Box::new(NoEnergy));
+        let mut widths: Vec<i32> = [Col::Cpu, Col::Memory, Col::Energy]
+            .iter()
+            .map(|c| f.ui.col_rect(*c).1)
+            .collect();
+        let pid_w = f.ui.col_rect(Col::Pid).1;
+        assert!((44..=64).contains(&pid_w), "BL4720: PID stays a compact 44-64 px column: {pid_w}");
+        for w in &widths {
+            assert!(*w >= 56, "BL4720: every metric column is at least 56 px wide: {widths:?}");
+            assert!(*w <= 112, "BL4720: no metric column swallows the row: {widths:?}");
+        }
+        let total: i32 = widths.iter().sum();
+        assert!(total <= 336, "BL4720: the metric strip stays bounded at {total} px so Name keeps the room");
+        assert!(f.ui.col_rect(Col::Name).1 >= 480, "BL4720: Name keeps at least 480 px");
+    }
+
+    /// BL4720: in the light theme the metrics still render — a CPU number and a PID sit inside
+    /// their own column rects (the numbers under the right-aligned headers), nothing collapses.
+    #[test]
+    fn bl4720_light_theme_metrics_render_inside_their_columns() {
+        let mut f = fix(Box::new(NoEnergy));
+        f.theme = Theme::light();
+        let b = frame(&mut f);
+        let bg = tok(&f.theme, "surface");
+        for (col, name) in [(Col::Pid, "pid"), (Col::Cpu, "cpu"), (Col::Memory, "memory"), (Col::Energy, "energy")] {
+            let (x, w) = f.ui.col_rect(col);
+            let ink = count_near(&b, (x, 112, w, 36), bg, 60);
+            assert!(ink < (w * 36) as usize, "BL4720: light theme {name} column has rendered digits");
+        }
+    }
+
+    /// BL4720: a rendered row's CPU digits hug the right edge of the CPU column (12 px inset),
+    /// i.e. the numbers align with their headers instead of drifting after the Name column.
+    #[test]
+    fn bl4720_cpu_number_sits_at_the_right_edge_of_its_column() {
+        let mut f = fix(Box::new(NoEnergy));
+        f.theme = Theme::light();
+        let b = frame(&mut f);
+        let (cx, cw) = f.ui.col_rect(Col::Cpu);
+        let primary = tok(&f.theme, "text_primary");
+        // rows are 36 px from y=112; probe the first row for primary-coloured digit ink
+        let ink_x: Vec<i32> = (112..112 + 36)
+            .flat_map(|y| (cx..cx + cw).filter(|&x| pixel(&b, x, y) == primary).map(|x| x).collect::<Vec<_>>())
+            .collect();
+        assert!(!ink_x.is_empty(), "BL4720: the CPU value is drawn in text_primary");
+        let right = *ink_x.iter().max().unwrap();
+        assert!(right >= cx + cw - 12 - 8, "BL4720: the CPU value hugs its column's right edge: right={right} of {cx}+{cw}");
+    }
+}

@@ -44,7 +44,8 @@ impl Step {
             // BL4457: Language, Time zone, then the Network ask: eight screens
             Step::Welcome => Step::Timezone,
             Step::Timezone => Step::Network,
-            Step::Network => Step::UserSetup,
+            // BL4741: the keyboard layout is chosen before the account, so secrets are typed with the chosen layout
+            Step::Network => Step::KeyboardLayout,
             Step::DiskSelect => Step::PartitionMode,
             // PartitionMode branching is handled by InstallerState::advance()
             // based on the selected mode. `next`/`prev` are the full linear order (BL569 put InstallAlongside in it); the
@@ -61,7 +62,8 @@ impl Step {
             Step::ConfirmManual => Step::Progress,
             Step::UserSetup => Step::DiskSelect,
             Step::Privacy => Step::KeyboardLayout,
-            Step::KeyboardLayout => Step::Summary,
+            // BL4741: the keyboard comes before the account
+            Step::KeyboardLayout => Step::UserSetup,
             Step::Summary => Step::Progress,
             Step::Progress => Step::Done,
             Step::Done => Step::Done,
@@ -75,7 +77,6 @@ impl Step {
             Step::Welcome => Step::Intro,
             Step::Network => Step::Timezone,
             Step::Timezone => Step::Welcome,
-            Step::UserSetup => Step::Network,
             Step::DiskSelect => Step::UserSetup,
             Step::PartitionMode => Step::DiskSelect,
             Step::ConfirmErase => Step::InstallAlongside,
@@ -86,9 +87,11 @@ impl Step {
             // BL4481: ConfirmManual goes back to ManualPartition; ManualPartition still goes to PartitionMode.
             Step::ConfirmManual => Step::ManualPartition,
             Step::ManualPartition => Step::PartitionMode,
-            Step::Privacy => Step::UserSetup,
-            Step::KeyboardLayout => Step::Privacy,
-            Step::Summary => Step::KeyboardLayout,
+            // BL4741: the keyboard comes before the account
+            Step::KeyboardLayout => Step::Network,
+            Step::Privacy => Step::KeyboardLayout,
+            Step::UserSetup => Step::KeyboardLayout,
+            Step::Summary => Step::UserSetup,
             Step::Progress => Step::ConfirmErase,
             Step::Done => Step::Progress,
         }
@@ -706,6 +709,8 @@ pub struct InstallerState {
     pub account_reveal: bool,
     /// BL4328: the installation type (the disk step's Other options) was opened: Back from the erase confirmation returns to it, not to the disk.
     pub options_opened: bool,
+    /// BL4736: the user picked an installation type explicitly; advancing the disk step restores it rather than resetting to erase.
+    pub partition_mode_chosen: bool,
     /// BL4325: when the late Network screen was entered with the connection check still pending: for up to `NETWORK_PROBE_MS` it shows a spinner instead of the screen and
     /// the flow goes on to the Summary the moment a connection is seen.
     pub network_probe_since: Option<std::time::Instant>,
@@ -820,6 +825,7 @@ impl InstallerState {
             avatar_popover: false,
             account_reveal: false,
             options_opened: false,
+            partition_mode_chosen: false,
             network_probe_since: None,
             bl2458_offline_prompt: false,
             bl2458_offline_chosen: false,
@@ -1061,7 +1067,8 @@ impl InstallerState {
                 }
                 self.network.password.clear();
                 self.network.early_setup = false;
-                self.step = Step::UserSetup;
+                // BL4741: the keyboard layout is asked before the account
+                self.step = Step::KeyboardLayout;
                 true
             }
             Step::DiskSelect => {
@@ -1087,8 +1094,11 @@ impl InstallerState {
                 self.alongside_target_partition = None;
                 self.alongside_resize_bytes = 0;
                 // BL4328: the disk step's button is Erase and Install: the default is to erase (Other options on the disk screen leads to alongside and manual)
-                self.partition_mode = PartitionMode::Automatic;
-                self.options_opened = false;
+                // BL4736: an explicit prior choice is restored; only an unchosen type falls back to erase.
+                if !self.partition_mode_chosen {
+                    self.partition_mode = PartitionMode::Automatic;
+                    self.options_opened = false;
+                }
                 // BL4338: encryption is decided here, before the final destructive decision: a passphrase first, then the confirmation
                 self.step = if self.encrypt { Step::LuksPassphrase } else { Step::ConfirmErase };
                 true
@@ -1234,7 +1244,8 @@ impl InstallerState {
                     self.error_message = Some("Please select a keyboard layout.".into());
                     return false;
                 }
-                self.step = Step::Summary;
+                // BL4741: the keyboard is chosen before the account, so the password is typed with it
+                self.step = Step::UserSetup;
                 true
             }
             // BL232: Summary advances to Progress and generates the install plan.
@@ -2741,13 +2752,15 @@ mod tests {
         let mut step = Step::Intro;
         assert_eq!(step.title(), "Welcome to Sankasi OS");
 
-        // BL4328 + BL4457: Intro, Language (Welcome), Time zone, Network, Account, then the disk
+        // BL4328 + BL4741: Intro, Language (Welcome), Time zone, Network, Keyboard, Account, then the disk
         step = step.next();
         assert_eq!(step, Step::Welcome);
         step = step.next();
         assert_eq!(step, Step::Timezone);
         step = step.next();
         assert_eq!(step, Step::Network);
+        step = step.next();
+        assert_eq!(step, Step::KeyboardLayout);
         step = step.next();
         assert_eq!(step, Step::UserSetup);
         step = step.next();
@@ -3793,9 +3806,9 @@ mod tests {
             if *step == Step::Intro || *step == Step::Welcome {
                 assert_eq!(prev, Step::Intro, "the first screens stay at the first");
             }
-            // Summary goes back to Timezone.
+            // Summary goes back to the account (BL4741: the keyboard sits before it).
             if *step == Step::Summary {
-                assert_eq!(prev, Step::KeyboardLayout, "Summary.prev() returns to the keyboard (the legacy order, off the main path)");
+                assert_eq!(prev, Step::UserSetup, "Summary.prev() returns to the account (BL4741: the keyboard is before it)");
             }
             // Progress goes back to Summary.
             if *step == Step::Progress {
@@ -3804,11 +3817,11 @@ mod tests {
         }
     }
 
-    /// BL232: next() chain includes Summary before Progress (BL4457: after the keyboard; the Time zone moved up to the language).
+    /// BL232: next() chain reaches Progress (BL4741: the keyboard precedes the account; Summary is off the main path).
     #[test]
     fn bl232_next_chain_includes_summary() {
-        assert_eq!(Step::KeyboardLayout.next(), Step::Summary);
-        assert_eq!(Step::Summary.next(), Step::Progress);
+        assert_eq!(Step::UserSetup.next(), Step::DiskSelect);
+        assert_eq!(Step::KeyboardLayout.next(), Step::UserSetup);
     }
 
     // -----------------------------------------------------------------------
@@ -4003,14 +4016,14 @@ mod tests {
         state.user.keyboard_layout = "de".into();
         state.error_message = None;
         assert!(state.advance(), "valid layout should advance");
-        assert_eq!(state.step, Step::Summary, "BL4457: the time zone is asked at the language");
+        assert_eq!(state.step, Step::UserSetup, "BL4741: the keyboard is chosen before the account, so the password is typed with it");
     }
 
-    /// BL281: KeyboardLayout.prev() returns UserSetup.
+    /// BL4741: KeyboardLayout.prev() returns Network (the keyboard sits between network and account).
     #[test]
     fn bl281_keyboard_layout_prev_is_user_setup() {
-        assert_eq!(Step::KeyboardLayout.prev(), Step::Privacy);
-        assert_eq!(Step::Privacy.prev(), Step::UserSetup);
+        assert_eq!(Step::KeyboardLayout.prev(), Step::Network);
+        assert_eq!(Step::UserSetup.prev(), Step::KeyboardLayout);
     }
 
     /// BL457: Timezone.prev() returns the language (BL4457 moved it there).
@@ -4092,12 +4105,12 @@ mod tests {
         assert!(kb_idx.unwrap() > tz_idx.unwrap(), "keyboard layout should come after timezone");
     }
 
-    /// BL281: full navigation chain includes KeyboardLayout between UserSetup and Timezone.
+    /// BL281: full navigation chain with BL4741's order: the keyboard before the account.
     #[test]
     fn bl281_full_step_chain() {
-        assert_eq!(Step::UserSetup.next(), Step::DiskSelect);
+        assert_eq!(Step::Network.next(), Step::KeyboardLayout);
+        assert_eq!(Step::KeyboardLayout.next(), Step::UserSetup);
         assert_eq!(Step::Privacy.next(), Step::KeyboardLayout);
-        assert_eq!(Step::KeyboardLayout.next(), Step::Summary);
         assert_eq!(Step::Welcome.next(), Step::Timezone);
         assert_eq!(Step::Timezone.next(), Step::Network);
     }
@@ -4568,8 +4581,8 @@ mod bl1217_network_step_tests {
         // BL4328: the one Network ask sits right after the language
         assert_eq!(Step::Welcome.next(), Step::Timezone, "BL4457: the language is followed by the time zone");
         assert_eq!(Step::Timezone.next(), Step::Network, "BL1217: then the network");
-        assert_eq!(Step::Network.next(), Step::UserSetup, "BL1217: Network must advance to the account");
-        assert_eq!(Step::UserSetup.prev(), Step::Network, "BL1217: the account goes back to Network");
+        assert_eq!(Step::Network.next(), Step::KeyboardLayout, "BL4741: Network advances to the keyboard layout");
+        assert_eq!(Step::UserSetup.prev(), Step::KeyboardLayout, "BL4741: the account goes back to the keyboard");
         assert_eq!(Step::Network.prev(), Step::Timezone, "BL1217: Network goes back to the time zone");
     }
 

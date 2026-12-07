@@ -61,6 +61,33 @@ if ! keep_unlocked; then
   echo "tour: FAILED: the session is locked and could not be unlocked (loginctl unlock-sessions, 4 tries): no capture was taken" >&2
   exit 2
 fi
+# BL4627 (coordinator 6 Dec 19:06): the idle lock must not fire mid-tour (the test laptop loop 6's app captures show the lock
+# screen). The compositor reads idle_lock_timeout_secs from $XDG_CONFIG_HOME/sankasi/desktop.json (0 = never lock):
+# set it to 0 for the run and restore the saved value on exit. TOUR_LOCK_CONFIG points elsewhere in tests.
+tour_fail=0
+LOCK_CFG=${TOUR_LOCK_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/sankasi/desktop.json}
+restore_lock_cfg() {
+  if [ -n "${_SAVED_LOCK_SECS:-}" ]; then
+    python3 -c 'import json,sys;p,a=sys.argv[1],sys.argv[2]
+d=json.load(open(p))
+d["idle_lock_timeout_secs"]=int(a)
+json.dump(d,open(p,"w"))' "$LOCK_CFG" "$_SAVED_LOCK_SECS" 2>/dev/null || true
+  fi
+}
+trap restore_lock_cfg EXIT
+_saved_lock_secs=$(python3 -c 'import json,sys
+try: print(json.load(open(sys.argv[1])).get("idle_lock_timeout_secs",""))
+except Exception: pass' "$LOCK_CFG" 2>/dev/null)
+if python3 -c 'import json,sys
+p=sys.argv[1]
+d=json.load(open(p))
+d["idle_lock_timeout_secs"]=0
+json.dump(d,open(p,"w"))' "$LOCK_CFG" 2>/dev/null; then
+  export _SAVED_LOCK_SECS=${_saved_lock_secs:-300}
+else
+  echo "tour: could not disable the idle lock in $LOCK_CFG: lock-screen captures are possible" >&2
+  tour_fail=1
+fi
 # BL2051: the previous tour is kept as ~/tour-prev (TOUR_PREV in tests) so the pack can list what did not change
 T="${TOUR_HOME}/tour"; PREV=${TOUR_PREV:-${T}-prev}
 if [ -d "$T" ]; then rm -rf "$PREV"; mv "$T" "$PREV"; fi
@@ -95,7 +122,18 @@ reject_if_ui() {
 }
 # Self-check (review 2026-11-28-0017): "capture=<stage> popups=<namespaces | ->" from the compositor's inspect report (tour-state.py;
 # TOUR_STATE names another command, for tests). Empty when the report cannot be read: the checks are then skipped.
-tstate() { if [ -n "${TOUR_STATE:-}" ]; then "$TOUR_STATE" 2>/dev/null; else python3 -I "$HERE/tour-state.py" 2>/dev/null; fi; }
+# BL4627: a state helper that exits 2 (a broken deployment — runtime_dir.py missing next to the script, as on the test laptop
+# loop 5b) must be loud, not a silent skip that leaves every capture unchecked. Distinguish it from a machine
+# without the inspect socket (exit 0, empty output): only the latter may skip.
+tstate() {
+  local s
+  if [ -n "${TOUR_STATE:-}" ]; then s=$("$TOUR_STATE" 2>/dev/null); else s=$(python3 -I "$HERE/tour-state.py" 2>/dev/null); fi
+  case $? in
+    0) printf '%s' "$s" ;;
+    2) echo "tour: self-check helper is broken (tour-state.py exit 2, see its stderr without 2>/dev/null): refusing to run unchecked" >&2; tour_fail=1; return 1 ;;
+    *) printf '%s' "$s" ;;
+  esac
+}
 # tstate_clean: tstate without the notification daemon's toast surface, which stays mapped (and empty) after any notification (a toast on the
 # screen shows in the capture itself): "popups=-" when nothing else is open
 tstate_clean() {
@@ -104,7 +142,6 @@ tstate_clean() {
   pops=$(echo "$pops" | tr ',' '\n' | grep -v '^sankasi-toast$' | paste -sd, -); [ -n "$pops" ] || pops=-
   echo "${head}popups=$pops"
 }
-tour_fail=0
 # dismiss_capture_ui: Escape closes the capture toolbar or picker (only while one is up: an open launcher is left alone), up to 5 times
 dismiss_capture_ui() {
   local i s; for i in 1 2 3 4 5; do s=$(tstate); case "$s" in ""|capture=idle*) return 0 ;; esac; key Escape; sleep 1; done
@@ -140,6 +177,19 @@ wait_launcher() {
   return 1
 }
 open_launcher() { key super; wait_launcher || { key super; wait_launcher; }; }
+# BL4723: wait_overview: the window overview is up — tour-state.py reports overview=1 only while
+# the inspect tree carries the Overview group. Super+Tab toggles, so retry the chord when it did not open.
+wait_overview() {
+  local i s
+  for i in $(seq 1 12); do
+    s=$(tstate); [ -z "$s" ] && { sleep 0.5; continue; }
+    case "$s" in *overview=1*) return 0 ;; esac
+    sleep 0.5
+  done
+  return 1
+}
+
+
 # close_launcher: Escape clears a typed query first and closes on the next one; wait for the dismissal
 close_launcher() {
   local i s; for i in 1 2 3; do
@@ -262,14 +312,23 @@ while IFS=$'\t' read -r -u 3 id action arg settle expect; do
       # before, and the compositor closes it on entry)
       clean_up
       ( sankasi-files >/dev/null 2>&1 & echo $! > /tmp/tour-ov.pid ); sleep 4
-      key super+Tab; cap "$id" "$settle" clean; key Escape
+      # BL4723: verify the overview is actually up before the grab — super+Tab toggles, so when the
+      # node did not appear within 6 s, re-press once; a capture without the Overview node is rejected.
+      key super+Tab
+      if ! wait_overview; then
+        key super+Tab; sleep 1; key super+Tab
+        wait_overview || contam "$id" "the window overview did not open (no Overview node in the inspect report)"
+      fi
+      cap "$id" "$settle" clean
+      s=$(tstate); case "$s" in *overview=1*) ;; *) rm -f "$T/$id.png" "$T/$id.build.json"; contam "$id" "the overview closed before the capture landed (state: $s)" ;; esac
+      key Escape
       kill "$(cat /tmp/tour-ov.pid)" 2>/dev/null; sleep 1 ;;
     bar) x=$(bxx "$arg")
       [ -n "$x" ] && {
         # BL4498: map the bar item name to its compositor inspect namespace so wait_for_popup can verify the
         # correct surface opened before grim. The previous retry loop only checked "any popup", which missed
         # cases where the wrong popover was still fading out or the session hadn't settled after login.
-        local ns=""
+        ns=""
         case "$arg" in
           datetime) ns=sankasi-calendar ;;
           notifications) ns=sankasi-notifications ;;
@@ -277,6 +336,8 @@ while IFS=$'\t' read -r -u 3 id action arg settle expect; do
           volume) ns=sankasi-volume-menu ;;
           power) ns=sankasi-battery-menu ;;
           user) ns=sankasi-user-menu ;;
+          controlcenter) ns=sankasi-control-centre ;;
+          keyboard) ns=sankasi-keyboard-switcher ;;
         esac
         # BL4509: verify the bar process is alive before clicking — a dead bar means clicks land on the desktop
         # and no popover can ever open. Log the failure so the design runner output identifies the root cause.
@@ -304,7 +365,7 @@ while IFS=$'\t' read -r -u 3 id action arg settle expect; do
         done
         fi
         cap "$id" "$settle" "$expect"; key Escape; sleep 1; } ;;
-    app) app "$id" "$settle" "$arg" ;;
+    app) clean_up; app "$id" "$settle" "$arg" ;; # BL4656: close launcher before app capture
     appenv) app "$id" "$settle" env $arg; pkill -x "$(basename "${arg##* }" | cut -c1-15)" 2>/dev/null ;;
     appkeys)
       # a program (with its environment) started, then keys pressed into it: arg is "[VAR=x ...] program@key key ..." (focus rings: Tab into a sidebar)

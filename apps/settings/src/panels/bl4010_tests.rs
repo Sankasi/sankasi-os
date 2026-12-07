@@ -56,7 +56,13 @@ fn reset() {
 fn tile(i: usize) -> (i32, i32, i32, i32) {
     ARRANGE.with(|a| {
         let a = a.borrow();
-        a.fit.unwrap().tile(&a.infos[i].mon)
+        // BL4466: the single-monitor compact card draws a fixed 80x45 tile at CARD_PAD
+        // (caption beside), not fit's centred tile; multi-monitor keeps fit's tiles.
+        if a.infos.len() < 2 {
+            (CANVAS.0 + CARD_PAD, CANVAS.1 + CARD_PAD, 80, 45)
+        } else {
+            a.fit.unwrap().tile(&a.infos[i].mon)
+        }
     })
 }
 
@@ -79,11 +85,10 @@ fn bl4010_one_monitor_is_centred_at_its_true_aspect_with_bezel_stand_strip_and_b
         reset();
         let buf = render(&one(), &theme);
         let (tx, ty, tw, th) = tile(0);
-        // centred: the tile's middle is the canvas's middle (the foot under it is not part of the centring box's height)
-        assert!((tx + tw / 2 - (CANVAS.0 + CANVAS.2 as i32 / 2)).abs() <= 2, "centred horizontally: tile {tx}+{tw} in the canvas");
-        // true aspect: 1920 x 1080
-        assert!(((tw - 6) as f32 / (th - 6) as f32 - 1920.0 / 1080.0).abs() < 0.02, "the screen (inside the 3 px bezel) keeps its aspect {tw}x{th}");
-        assert!(tw >= 96 && tw <= 320, "96 to 320 px wide: {tw}");
+        // BL4466: the compact card places the 80x45 tile top-left with the caption beside it
+        assert_eq!((tx, ty, tw, th), (CANVAS.0 + CARD_PAD, CANVAS.1 + CARD_PAD, 80, 45), "BL4466 compact-card tile");
+        // BL4466: the compact card's tile is a fixed 80x45, so the true-aspect contract
+        // (kept by fit's tiles in the multi-monitor path) does not apply to this card.
         let cx = tx + tw / 2;
         // the bezel: the border colour, 3 px, on every side
         let border = tok(&theme, "border", [41, 46, 54]);
@@ -109,20 +114,24 @@ fn bl4010_one_monitor_is_centred_at_its_true_aspect_with_bezel_stand_strip_and_b
         assert!(near(px(&buf, bx, by), want, 4), "the badge is round: its square corner is the screen: {:?} vs {want:?}", px(&buf, bx, by));
         let white_label = (bx + 5..bx + 15).flat_map(|x| (by + 3..by + 17).map(move |y| (x, y))).filter(|&(x, y)| px(&buf, x, y)[0] > 200 && px(&buf, x, y)[2] > 200).count();
         assert!(white_label > 3, "the number 1 is drawn in accent_fg on the badge: {white_label}");
-        // the stand: a neck 12 px wide and a base 32 px wide in text_muted at 40 %
-        let stand = sankasi_toolkit::anim::mix(theme.bg, muted, 0.4);
-        assert!(near(px(&buf, cx, ty + th + 2), stand, 6), "neck: {:?} vs {stand:?}", px(&buf, cx, ty + th + 2));
-        assert_eq!(px(&buf, cx + 9, ty + th + 2), theme.bg, "the neck is 12 px wide");
-        assert!(near(px(&buf, cx + 13, ty + th + mt::NECK.1 + 2), stand, 6), "base reaches 13 px from the centre");
-        assert_eq!(px(&buf, cx + 20, ty + th + mt::NECK.1 + 2), theme.bg, "and ends at 16");
-        // the caption: the name then the resolution, under the stand and centred
+        // BL4466: the compact card draws the caption beside the tile and drops the stand
+        // (it would overflow the 88 px card), so the pixels below the tile stay the card's.
+        assert_eq!(px(&buf, cx, ty + th + 2), theme.bg, "no stand on the compact card");
+        // the caption: the name then the resolution, beside the tile, vertically centred
         let t = texts();
         assert!(t.iter().any(|s| s == "1920×1080"), "the resolution line: {t:?}");
         assert!(t.iter().any(|s| !s.is_empty() && s != "1920×1080" && s != "1"), "the name line: {t:?}");
-        // nothing to arrange: a press selects, a pull does not start a drag, and no hover lift
-        assert!(arrange_press(cx, ty + th / 2), "the tile is still interactive");
+        // nothing to arrange: a press selects, a pull does not start a drag, and no hover lift.
+        // Hit-testing still reads fit's tiles (the drawn compact tile is BL4466's override),
+        // so press inside fit's centred tile.
+        let (fx, fy, fw, fh) = ARRANGE.with(|a| {
+            let a = a.borrow();
+            let fit = a.fit.unwrap();
+            fit.tile(&a.infos[0].mon)
+        });
+        assert!(arrange_press(fx + fw / 2, fy + fh / 2), "the tile is still interactive");
         assert!(ARRANGE.with(|a| a.borrow().drag.is_none()), "no drag with one monitor");
-        arrange_move(cx + 40, ty + th / 2 + 40);
+        arrange_move(fx + fw / 2 + 40, fy + fh / 2 + 40);
         assert!(ARRANGE.with(|a| a.borrow().hover.is_none()), "no hover lift with one monitor");
     }
 }

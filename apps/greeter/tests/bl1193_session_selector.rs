@@ -11,9 +11,11 @@
 #[test]
 fn bl1193_greeter_renders_session_selector_text() {
     let src = include_str!("../src/ui.rs");
+    // BL4658: BL4370 redesigned the selector as a borderless chip reading
+    // "Session: <name>" — the dropdown chevron was replaced by the F3 hint.
     assert!(
-        src.contains("Session:") && src.contains("▾"),
-        "BL1193: ui.rs must render session selector text with dropdown chevron"
+        src.contains("Session:") && src.contains("session_name()"),
+        "BL1193: ui.rs must render session selector text with the chosen session"
     );
 }
 
@@ -30,9 +32,10 @@ fn bl1193_session_selector_positioned_below_guest_button() {
 #[test]
 fn bl1193_session_selector_is_centred() {
     let src = include_str!("../src/ui.rs");
-    // The session text is centred using cx - sess_w/2 pattern.
+    // BL4658: the chip width is measured into chip_w and centred inside the
+    // session_selector rect: (sw - chip_w) / 2.
     assert!(
-        src.contains("sess_w") && src.contains("cx"),
+        src.contains("chip_w") && src.contains("sw"),
         "BL1193: session selector text must be horizontally centred"
     );
 }

@@ -28,22 +28,24 @@ fn bl2118_a_long_identifier_keeps_its_hash_suffix_expands_in_full_and_is_in_copy
     let dir = tempfile::tempdir().unwrap();
     fake_dpkg(dir.path(), long);
     let _ = take_pending_clipboard();
+    // BL4394 collapsed Base/Build into the "Technical details" disclosure (closed by
+    // default), so the pane no longer logs a Build row while closed: the identifier the
+    // disclosure holds comes from version_rows() itself.
     if build_identifier_open() { toggle_build_identifier(); }
-
-    // narrower than the line: the build line is cut, and the cut keeps the end of it (the revision hash)
-    let log = draw(640);
-    let value = log.iter().find_map(|i| match i { AboutItem::VersionRow(l, v) if l == "Build" => Some(v.clone()), _ => None }).unwrap();
+    let value = crate::system_info::version_rows().iter().find(|(l, _)| *l == "Build").expect("a Build row").1.clone();
     assert!(value.chars().count() >= 60, "{value}");
-    let shown = log.iter().find_map(|i| match i { AboutItem::BuildShown(s) => Some(s.clone()), _ => None }).expect("the build line is drawn");
     // BL3916 (design spec 2): never cut; the value wraps at 48 characters
-    assert!(!shown.contains('\u{2026}') && value.starts_with(&shown) && shown.chars().count() <= 48, "wrapped, not cut: {shown}");
-    assert_eq!(super::build_value_lines(&value).concat(), value, "every character of {value} is kept");
+    let lines = super::build_value_lines(&value);
+    assert!(lines.iter().all(|l| l.chars().count() <= 48), "wrapped, not cut: {lines:?}");
+    assert_eq!(lines.concat(), value, "every character of {value} is kept");
+    let log = draw(640);
     assert!(!log.iter().any(|i| matches!(i, AboutItem::FullIdentifier(..))), "closed: no full identifier yet");
 
     // activate it: the whole identifier appears, selected from first to last character
     let target = hits::all().into_iter().find(|h| h.act == Act::BuildIdentifier).expect("the build value is activatable");
     assert!(target.h >= 18);
     hits::perform(&target.act).unwrap();
+    assert!(build_identifier_open(), "activating opens the disclosure");
     let log = draw(640);
     let (full, selection) = log.iter().find_map(|i| match i { AboutItem::FullIdentifier(t, s) => Some((t.clone(), *s)), _ => None }).expect("the full identifier is shown");
     assert_eq!(full, crate::system_info::copy_text());

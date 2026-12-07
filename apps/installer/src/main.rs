@@ -25,9 +25,14 @@ mod bl4471_tests;
 mod bl4457_tests;
 #[cfg(test)]
 mod bl4469_tests;
+
+#[cfg(test)]
+mod bl4746_tests;
 #[cfg(test)]
 #[path = "bl4470_tests.rs"]
 mod bl4470_tests;
+#[path = "bl4744_tests.rs"]
+mod bl4744_tests;
 #[cfg(test)]
 mod bl4410_hover_tests;
 #[cfg(test)]
@@ -62,6 +67,9 @@ mod bl4334_tests;
 #[path = "bl4472_tests.rs"]
 mod bl4472_tests;
 #[cfg(test)]
+#[path = "bl4738_tests.rs"]
+mod bl4738_tests;
+#[cfg(test)]
 mod bl4355_tests;
 #[cfg(test)]
 mod bl4365_tests;
@@ -77,6 +85,8 @@ mod bl4366_tests;
 mod bl4383_tests;
 #[cfg(test)]
 mod bl4491_tests;
+#[cfg(test)]
+mod bl4739_tests;
 #[cfg(test)]
 mod bl4325_tests;
 #[cfg(test)]
@@ -861,7 +871,8 @@ pub(crate) fn primary_label(state: &InstallerState) -> &'static str {
         Step::ConfirmErase if state.partition_mode == PartitionMode::Alongside => "Resize and install",
         Step::ConfirmErase => "Erase and install",
         Step::Summary if state.partition_mode == PartitionMode::Alongside => "Resize and install",
-        Step::Summary if state.partition_mode == PartitionMode::Manual => "Install",
+        Step::Summary if state.partition_mode == PartitionMode::Manual => "Start installation",
+        Step::ConfirmManual => "Start installation",
         Step::Summary => "Erase and install",
         Step::DiskSelect if needs_ack => "Continue",
         _ => "Next",
@@ -871,19 +882,26 @@ pub(crate) fn primary_label(state: &InstallerState) -> &'static str {
 fn draw_step(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, state: &InstallerState) {
     let (w, h) = buf.size();
     interact::clear_hits();
-    look::paint_backdrop(buf, theme);
+    // BL4737 (design loop 7 the test laptop): in a glass pass the compositor's BL4477 acrylic is the
+    // backdrop (the real wallpaper shows through at its 38% share), so the app keeps its
+    // root transparent instead of painting the lit fallback backdrop over it — the same
+    // split Welcome's BL4711 fix made.
+    if sankasi_toolkit::window_focus::glass_key().is_none() {
+        look::paint_backdrop(buf, theme);
+    } else {
+        buf.clear(theme.bg);
+    }
     let fg = theme.fg;
     let muted = theme.mut_;
     let (col_x, col_w) = look::column(w as i32); // BL4457: the Time zone step is the same one 480 px column as the others (the map is gone)
 
+    // BL4746: one completion heading - the Done screen draws no header at all, the card carries the single heading
     let modal = state.step == Step::ConfirmErase;
-    let header_bottom = if modal {
+    let done = state.step == Step::Done;
+    let header_bottom = if modal || done {
         0
     } else if state.step == Step::ConfirmErase && state.partition_mode == PartitionMode::Alongside {
         look::draw_header_copy(buf, theme, font, state.step, "Confirm resize", "Keep the existing system and install in the freed space.")
-    } else if state.step == Step::Done && state.dry_run {
-        // BL4469: the header of a dry run's last screen says so
-        look::draw_header_copy(buf, theme, font, state.step, "Dry run complete", "Nothing was written to the disk.")
     } else if state.step == Step::Welcome {
         // BL3510: the language step's own title is in the chosen language
         look::draw_header_copy(buf, theme, font, state.step, "Choose your language", look::subtitle(state.step))
@@ -939,7 +957,10 @@ fn draw_step(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, state: &In
         if state.failure_modal_open() { let (code, message) = state.failure_info(); look::failure_modal(buf, theme, font, &code, &message, state.modal_focus, state.log_note.as_deref()); }
         return;
     }
-    // BL4334: the action group sits 40 px under the content
+    // BL4334: the action group sits 40 px under the content. BL4739: the clamp
+    // bounds it to the footer's reserved room, so on tall steps the button pins
+    // just above the footer instead of clipping, and on short steps it keeps the
+    // BL4334/BL4345 near-content placement (Intro's Begin stays by the text).
     let btn_y = (header_bottom + content_h + 40).min(footer_y - button_room);
     let btn_x = col_x + (col_w - btn_w as i32) / 2;
     let disk_small = state.disk_too_small();
@@ -958,16 +979,20 @@ fn draw_step(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, state: &In
             interact::add_hit((btn_x, btn_y, btn_w, btn_h), hit);
         }
     }
-    // Back (Skip on Network): a quiet text link, not a second button
+    // Back (Continue offline on Network): a quiet text link, not a second button.
+    // BL4738: the offline route names itself, and every other step keeps "Back".
     let link = match state.step {
         Step::Intro | Step::Done | Step::Progress => None,
-        Step::Network if !(state.network.snapshot.connected() && !state.network.busy) => Some("Skip"),
+        Step::Network if !(state.network.snapshot.connected() && !state.network.busy) => Some("Continue offline"),
         _ => Some("Back"),
     };
     if let Some(label) = link {
         let ly = btn_y + btn_h as i32 + 16;
         let lw = font.measure(label);
         look::text_centered(buf, font, col_x + col_w / 2, ly, label, theme.mut_);
+        // BL4738: the offline route names itself in the hit map ("Continue offline"),
+        // so evidence and tests see one clearly labelled action, not a bare Skip.
+        interact::record_label(label);
         let hit_w = (lw as i32 + 32).max(80) as u32;
         if !state.network.connecting && !state.installing {
             let hit = if state.step == Step::Network && !(state.network.snapshot.connected() && !state.network.busy) { interact::Hit::NetworkOffline } else { interact::Hit::Back };
@@ -1077,21 +1102,26 @@ fn draw_disk_select(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: 
     for (slot, (i, disk)) in state.disks.iter().enumerate().skip(first).take(visible).enumerate() {
         let ry = cy + slot as i32 * pitch;
         let selected = state.selected_disk == Some(i);
+        // BL4736: the installer's own medium is visibly unavailable: its row is dimmed and not a hit target.
+        let unavailable = disk.is_live_system;
         let row_bg = if selected { selected_fill } else { look::surface(theme) };
         look::blend_rounded(buf, cx, ry, cw, look::DISK_ROW_H as u32, 10, if selected { theme.accent } else { theme.line }, 1.0);
         look::blend_rounded(buf, cx + 1, ry + 1, cw - 2, look::DISK_ROW_H as u32 - 2, 9, row_bg, 1.0);
         if selected {
             look::blend_rounded(buf, cx + 1, ry + 10, 2, look::DISK_ROW_H as u32 - 20, 1, theme.accent, 1.0);
         }
-        interact::add_hit((cx, ry, cw, look::DISK_ROW_H as u32), interact::Hit::Disk(i));
+        if !unavailable {
+            interact::add_hit((cx, ry, cw, look::DISK_ROW_H as u32), interact::Hit::Disk(i));
+        }
         // the device icon, 22 x 22, centred vertically (35 px from the top)
         let ix = cx + 16;
         look::device_icon(buf, ix, ry + 35, look::device_kind(&disk.device), muted, row_bg);
         let tx = ix + 22 + 12;
         let right = cx + cw as i32 - 16;
-        // line 1: the model, baseline 32 px from the top
+        // line 1: the model, baseline 32 px from the top (the installer medium's name in the muted colour: it is not a destination)
         look::with_fonts(|f| {
-            sankasi_toolkit::text::draw_text_baseline(buf, &mut f.headline, tx, ry + 32, &disk.model, fg);
+            let model_c = if unavailable { muted } else { fg };
+            sankasi_toolkit::text::draw_text_baseline(buf, &mut f.headline, tx, ry + 32, &disk.model, model_c);
         });
         interact::record_label(&disk.model);
         // line 2: capacity and partitions, baseline 52
@@ -1101,7 +1131,7 @@ fn draw_disk_select(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: 
         });
         interact::record_label(&caption);
         // line 3 (BL4337): what is on the disk, in words; the capacity bar only when there is something to measure (an empty disk's bar meant nothing)
-        let parts = look::disk_partitions_line(disk);
+        let parts = if unavailable { "The medium the installer runs from — not an installation destination.".to_string() } else { look::disk_partitions_line(disk) };
         look::with_fonts(|f| {
             sankasi_toolkit::text::draw_text_baseline(buf, &mut f.caption, tx, ry + 70, &parts, muted);
         });
@@ -1349,9 +1379,11 @@ fn draw_progress(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32
     interact::record_label(phase);
     look::text_centered(buf, font, mid, ly, phase, if has_failed { theme.danger } else { theme.fg });
     ly += font.line_height().round() as i32 + 16;
-    // Target disk name.
-    let disk = state.selected_disk.and_then(|i| state.disks.get(i)).map(|d| d.device.as_str()).unwrap_or("the disk");
-    let disk_line = format!("Target: {}", disk);
+    // BL4746: target named like a person would read it (BL4318's disk_model_label), not a device node.
+    let disk_line = state.selected_disk.and_then(|i| state.disks.get(i)).map(|d| {
+        let name = d.device.trim_start_matches("/dev/");
+        format!("Target: {}", crate::state::disk_model_label(name, &d.model))
+    }).unwrap_or_else(|| "Target: the disk".to_string());
     interact::record_label(&disk_line);
     look::text_centered(buf, font, mid, ly, &disk_line, theme.mut_);
     ly += font.line_height().round() as i32 + 20;
@@ -1378,14 +1410,40 @@ fn draw_progress(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32
         };
         interact::record_label(&eta_line);
         look::text_centered(buf, font, mid, ly, &eta_line, theme.mut_);
+        ly += font.line_height().round() as i32 + 14;
+    } else {
+        ly += 6;
+    }
+    // BL4746: a plain instruction the review asked for while the install runs.
+    let note = "Keep the computer powered on.";
+    interact::record_label(note);
+    look::text_centered(buf, font, mid, ly, note, theme.mut_);
+    ly += font.line_height().round() as i32 + 10;
+    // BL4491's promised details, as optional accessible lines: the step log, as many as fit on the card.
+    let bottom = cy + card_h - 24;
+    let line_h = font.line_height().round() as i32;
+    for s in &state.install_steps {
+        if ly + line_h > bottom { break; }
+        let status = match &s.status {
+            crate::state::StepLogStatus::Done => "OK".to_string(),
+            crate::state::StepLogStatus::Running => "running".to_string(),
+            crate::state::StepLogStatus::Pending => "waiting".to_string(),
+            crate::state::StepLogStatus::Failed(m) => format!("failed: {}", m),
+        };
+        let mut line = format!("{} \u{b7} {}", s.name, status);
+        let max_w = cw as i32 - 40;
+        while font.measure(&line) as i32 > max_w && line.len() > 4 { line.pop(); }
+        if !line.ends_with('\u{2026}') { line.push('\u{2026}'); }
+        interact::record_label(&line);
+        look::text_centered(buf, font, mid, ly, &line, theme.mut_);
+        ly += line_h;
     }
 }
 
 fn draw_done(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y: i32, w: i32, h: i32, state: &InstallerState) {
     let success = theme.ok;
     let card_h = h.clamp(260, 360);
-    // sparks around the card, behind it
-    look::sparkles(buf, theme, x, y, w, card_h, 7);
+    // BL4746: no celebration scatter around the card - one card, one icon
     let card = Card::new(x, y, w as u32, card_h as u32);
     let (cx, cy, cw, _ch) = look::draw_card(&card, buf, theme, font);
     look::blend_rounded(buf, x + 40, y + 1, (w - 80).max(10) as u32, 3, 1, success, 0.9);
@@ -1397,7 +1455,8 @@ fn draw_done(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y:
     look::with_fonts(|f| {
         look::text_centered(buf, &mut f.title, mid, cy + 112, heading, theme.fg);
     });
-    let detail = if state.dry_run { "Nothing was written to the disk. This is what would have been installed." } else { "Remove the installation media, then restart to start using it." };
+    // BL4746: accurate, one-line dry-run messaging (the old line repeated itself)
+    let detail = if state.dry_run { "Nothing was written to the disk." } else { "Remove the installation media, then restart to start using it." };
     look::text_centered(buf, font, mid, cy + 160, detail, theme.mut_);
     interact::record_label(heading);
     interact::record_label(detail);
@@ -1405,9 +1464,11 @@ fn draw_done(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y:
     let tz = crate::zone_list::find(&state.user.timezone).map(|z| z.city).unwrap_or_else(|| crate::zone_list::city_of(&state.user.timezone));
     look::text_centered(buf, font, mid, cy + 184, &format!("Time zone: {tz} \u{b7} {}", state.user.timezone), theme.mut_);
     let who = if state.user.full_name.is_empty() { state.user.username.clone() } else { state.user.full_name.clone() };
-    let disk = state.selected_disk.and_then(|i| state.disks.get(i)).map(|d| d.device.clone()).unwrap_or_default();
-    let verb = if state.dry_run { "Would use" } else { "" };
-    let _ = verb;
+    // BL4746: the chip names the disk like a person would, not a device node
+    let disk = state.selected_disk.and_then(|i| state.disks.get(i)).map(|d| {
+        let name = d.device.trim_start_matches("/dev/");
+        crate::state::disk_model_label(name, &d.model)
+    }).unwrap_or_default();
     let mut chips: Vec<String> = vec![format!("Account: {}", who), format!("Disk: {}", disk)];
     chips.push(if state.encrypt { "Encrypted".to_string() } else { "Not encrypted".to_string() });
     let total: i32 = chips.iter().map(|c| font.measure(c) as i32 + 40).sum::<i32>() + (chips.len() as i32 - 1) * 10;
@@ -1417,6 +1478,8 @@ fn draw_done(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y:
         look::blend_rounded(buf, chip_x, cy + 218, cwid as u32, 32, 16, badge, 0.16);
         look::text_centered(buf, font, chip_x + cwid / 2, cy + 218 + 8, c, theme.fg);
         chip_x += cwid + 10;
+        // BL4746: the chips are readable too, not just pixels
+        interact::record_label(c);
     }
 }
 
@@ -2714,6 +2777,48 @@ mod bl1178_tests {
             "BL1178: Done screen button must be labelled 'Restart', got '{}'",
             actual_label
         );
+    }
+
+    /// BL4745: the Account screen shows the match status once the confirmation is typed,
+    /// a readable strength word, and the usage-report details where the choice is made.
+    #[test]
+    fn bl4745_account_feedback_and_copy() {
+        let mut s = InstallerState::new(true);
+        s.disks = vec![crate::state::DiskInfo {
+            device: "/dev/sda".into(),
+            model: "Test Disk".into(),
+            size_bytes: 500_000_000_000,
+            is_removable: false,
+            partitions: vec![],
+            is_live_system: false,
+            detected_oses: vec![],
+        }];
+        s.selected_disk = Some(0);
+        s.step = Step::UserSetup;
+        s.user.full_name = "Ann Lee".into();
+        s.user.username = "ann".into();
+        s.user.password_plain = "Abcdefg1x".into();
+        s.user.password_confirm = "Abcdefg1x".into();
+        let theme = Theme::dark();
+        let mut font = FontCache::new(16.0);
+        let mut buf = Renderer::new(1920, 1080);
+        interact::clear_hits();
+        draw_frame(&mut buf, &theme, &mut font, &s);
+        let json = interact::dump_json("UserSetup", (0.0, 0.0));
+        assert!(json.contains("The passwords match."), "the match status is visible after confirmation: {json}");
+        assert!(json.contains("Fair"), "the strength word is recorded: {json}");
+        assert!(json.contains("No personal data is collected"), "usage-report details are available: {json}");
+        // the strength word is drawn in the caption role: its pixels are full-strength text, not a faint small
+        let ok_u32 = sankasi_toolkit::render::rgb_to_u32(theme.ok);
+        assert!(buf.pixels().iter().filter(|&&p| p == ok_u32).count() > 0, "the strength word paints in its level colour");
+    }
+
+    /// BL4745: the encryption copy speaks in the future tense (nothing is encrypted yet at that step).
+    #[test]
+    fn bl4745_encryption_copy_is_future_tense() {
+        let sub = look::subtitle(Step::LuksPassphrase);
+        assert!(sub.contains("will be encrypted"), "future tense: {sub}");
+        assert!(!sub.contains("is encrypted"), "no present tense: {sub}");
     }
 
     /// BL1178: the completion message string matches spec §Installer exactly.

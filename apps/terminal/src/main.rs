@@ -1487,6 +1487,10 @@ const SPLIT_VERTICAL_SVG: &str = include_str!("../../../design/icons/shell/split
 // was BL4220's 18 px on 22 × 22 targets.
 const STRIP_GLYPH: u32 = 14; // BL4511: reduced from 20 px so split icons do not dominate the minimal chrome
 
+/// BL4716: the Terminal's working-canvas wash strength on the acrylic — denser than the shared
+/// BACKING_TEXT_OUTPUT (0.40) so the prompt and output keep their contrast on the bright material.
+const BACKING_TERMINAL_CANVAS: f32 = 0.52;
+
 /// BL4406: the strip buttons' tooltip appears after the same 400 ms rest the tab tooltip uses.
 const STRIP_TOOLTIP_DELAY: std::time::Duration = std::time::Duration::from_millis(400);
 
@@ -1620,10 +1624,12 @@ fn draw_frame_hover(
     // BL4122 (addendum 4): the canvas is window_canvas, +0.000: Obsidian whatever the window's focus
     let bg = sankasi_toolkit::window_focus::canvas(theme.token("bg").unwrap_or(theme.bg), theme);
     buf.clear(bg);
-    // BL4416: on the acrylic the output sits on a darker, denser wash than a card (navy at 40%) so terminal text keeps its contrast; the cells'
+    // BL4416: on the acrylic the output sits on a darker, denser wash than a card so terminal text keeps its contrast; the cells'
     // own backgrounds are drawn over it as before
-    // BL4443: the shared dense-text backing (design: neutral, 40 %), no longer the v7 navy that made the Terminal blue
-    if let Some(wash) = sankasi_toolkit::window_focus::glass_tint(theme, sankasi_toolkit::window_focus::BACKING_TEXT_OUTPUT) {
+    // BL4443: the shared dense-text backing (design: neutral); BL4716: the Terminal's working canvas is the densest
+    // surface in the shell, so its wash is denser still than BACKING_TEXT_OUTPUT (52 %) — the review's prompt sat
+    // too close to the 40 % backing. The BL4117-locked ANSI palette hexes are untouched.
+    if let Some(wash) = sankasi_toolkit::window_focus::glass_tint(theme, BACKING_TERMINAL_CANVAS) {
         let (bw, bh) = buf.size();
         buf.fill_rect(0, tabs::tab_bar_h() as i32, bw, bh.saturating_sub(tabs::tab_bar_h()), wash);
     }
@@ -4341,6 +4347,12 @@ fn bl1347_terminal_close_feedback_is_a_danger_tint_in_both_themes() {
 mod bl1394_tests;
 #[cfg(test)]
 mod bl4108_tests;
+#[cfg(test)]
+#[path = "bl4710_tests.rs"]
+mod bl4710_tests;
+#[cfg(test)]
+#[path = "bl4716_tests.rs"]
+mod bl4716_tests;
 #[cfg(test)]
 mod batch47_tests;
 #[cfg(test)]

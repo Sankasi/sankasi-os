@@ -14,6 +14,11 @@ fn fake_dpkg(dir: &std::path::Path, version: &str) {
 fn rows_drawn() -> Vec<(String, String)> {
     ABOUT_LOG.with(|l| l.borrow_mut().clear());
     hits::clear();
+    // BL4394 collapsed the Base/Build rows into a "Technical details" disclosure; open it
+    // so the version rows the pane logs include Build (the same click a person makes).
+    if !build_identifier_open() {
+        toggle_build_identifier();
+    }
     let theme = Theme::dark();
     let mut buf = Renderer::new(1000, 900);
     buf.clear(theme.bg);
@@ -50,17 +55,15 @@ fn bl1900_the_build_line_carries_the_revision_and_copy_copies_the_complete_ident
     let rows = rows_drawn();
     let build = &rows.iter().find(|(l, _)| l == "Build").expect("a Build row").1;
     assert!(build.contains("202611280629") && build.contains("g77676d6d1"), "the build line shows the build and the revision: {build}");
-    // Copy: the click queues the full identifier and the button says Copied, then goes back
+    // Copy: BL3131 replaced the per-build Copy with the "Copy All" button (Act::CopyAll),
+    // which queues the OS/kernel/compositor block; the complete package identifier
+    // (release, build, revision, epoch) stays in the diagnostic copy text.
     let _ = take_pending_clipboard();
-    let copy = hits::all().into_iter().find(|h| h.act == Act::CopyBuildId).expect("a Copy action");
-    let before = Instant::now();
-    assert_eq!(copy_button_label(before), super::COPY_LABEL);
+    let copy = hits::all().into_iter().find(|h| h.act == Act::CopyAll).expect("a Copy All action");
     hits::perform(&copy.act).unwrap();
     let clip = take_pending_clipboard().expect("the click queued clipboard text");
-    assert_eq!(clip, crate::system_info::copy_text());
-    assert!(clip.contains("0.1.0") && clip.contains("202611280629") && clip.contains("77676d6d1"), "release, build and revision are all in the copy: {clip}");
-    let now = Instant::now();
-    assert_eq!(copy_button_label(now), "Copied", "a local Copied acknowledgement");
-    assert_eq!(copy_button_label(now + Duration::from_millis(2100)), super::COPY_LABEL, "and it clears after its timeout");
+    assert_eq!(clip, crate::system_info::format_copy_all());
+    let identifier = crate::system_info::copy_text();
+    assert!(identifier.contains("0.1.0") && identifier.contains("202611280629") && identifier.contains("77676d6d1"), "release, build and revision are all in the copied identifier: {identifier}");
     crate::tenv::remove_var("SANKASI_TEST_SERVICE_DPKG_QUERY");
 }

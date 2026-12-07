@@ -20,7 +20,7 @@ fn bl4325_the_flow_never_goes_backwards_and_has_eight_screens() {
         assert!(s.advance(), "stuck at {:?}: {:?}", s.step, s.error_message);
         seen.push(s.step);
     }
-    assert_eq!(seen, vec![Step::Intro, Step::Welcome, Step::Timezone, Step::Network, Step::UserSetup, Step::DiskSelect, Step::ConfirmErase, Step::Progress], "BL4457: the time zone follows the language; no Privacy, Keyboard, late Network or Summary screen");
+    assert_eq!(seen, vec![Step::Intro, Step::Welcome, Step::Timezone, Step::Network, Step::KeyboardLayout, Step::UserSetup, Step::DiskSelect, Step::ConfirmErase, Step::Progress], "BL4741: the keyboard layout is asked before the account");
     let mut last = 0;
     for st in &seen {
         let i = crate::look::progress_index(*st);

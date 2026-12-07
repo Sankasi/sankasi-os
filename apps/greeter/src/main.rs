@@ -458,6 +458,15 @@ fn main() {
                             continue;
                         }
                     }
+                    // BL4705: avatar tiles show a pressed state while the button is down.
+                    if *button == 0x110 {
+                        let changed = if *pressed {
+                            ui.handle_press(ui.last_click_x, ui.last_click_y)
+                        } else {
+                            ui.handle_release()
+                        };
+                        needs_redraw |= changed;
+                    }
                     if *pressed && *button == 0x110 {
                         // Left click
                         let action = ui.handle_click(&mut login);

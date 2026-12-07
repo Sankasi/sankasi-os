@@ -1,5 +1,6 @@
-//! BL1737: account rows carry a labelled "Manage" that expands in place: account type, password change, automatic login and
-//! (unless this is the last administrator) Remove. Drawn through the real Users pane.
+//! BL1737: account rows expand in place when clicked — the whole row is the control since BL4393 removed the
+//! labelled "Manage" (the trailing chevron is the affordance): account type, password change, automatic login
+//! and (unless this is the last administrator) Remove. Drawn through the real Users pane.
 use super::*;
 use crate::panels::hits::{self, Act};
 
@@ -32,16 +33,16 @@ fn bl1737_manage_expands_the_second_account_in_place_and_the_last_administrator_
     state.jump_to_panel(crate::state::SettingsState::panel_from_env(Some("Users")).unwrap());
     let t0 = std::time::Instant::now();
     draw(&state, t0);
-    // every account row is labelled Manage (two accounts, two labels), no bare chevron
-    assert_eq!(text().iter().filter(|t| *t == "Manage").count(), 2);
+    // BL4393: the labelled "Manage" is gone; each row is the control that expands in place (two accounts, two rows)
+    assert_eq!(text().iter().filter(|t| *t == "Manage").count(), 0, "no bare Manage label since BL4393");
     let rows: Vec<_> = hits::all().into_iter().filter(|h| matches!(h.act, Act::UserDetails(_))).collect();
     assert_eq!(rows.len(), 2);
     let scroll_before = state.scroll_offset();
-    // expand the second account
+    // expand the second account: the row itself opens the details (BL4393)
     let second = rows[1].clone();
     let name = match &second.act { Act::UserDetails(n) => n.clone(), _ => unreachable!() };
     assert_eq!(name, "bob");
-    state.handle_click(second.x + second.w - 60, second.y + 20); // on the row's Manage side: the avatar at its left is a control of its own (BL1842)
+    state.handle_click(second.x + second.w - 60, second.y + 20); // the chevron side: the avatar at its left is a control of its own (BL1842)
     let done = t0 + std::time::Duration::from_secs(2);
     draw(&state, done);
     draw(&state, done + std::time::Duration::from_secs(1));
@@ -54,7 +55,7 @@ fn bl1737_manage_expands_the_second_account_in_place_and_the_last_administrator_
     assert_eq!(state.scroll_offset(), scroll_before, "expanding keeps the scroll position");
     // the last administrator (the first account) has no Remove action
     let first = hits::all().into_iter().find(|h| h.act == Act::UserDetails("robin".into())).unwrap();
-    state.handle_click(first.x + first.w - 60, first.y + 20); // closes bob, opens sankasi
+    state.handle_click(first.x + first.w - 60, first.y + 20); // closes bob, opens robin
     draw(&state, done + std::time::Duration::from_secs(2));
     draw(&state, done + std::time::Duration::from_secs(3));
     let acts: Vec<Act> = hits::all().into_iter().map(|h| h.act).collect();

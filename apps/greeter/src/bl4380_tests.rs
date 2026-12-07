@@ -29,7 +29,8 @@ fn field_rect(ui: &GreeterUi) -> (i32, i32, i32, i32) {
     (px, py, pw as i32, ph as i32)
 }
 
-/// The ring sits just outside the border (2 px outside), so those bands differ between the focused and unfocused renders.
+/// BL4516: the focus ring is a 1.5 px stroke ON the field border (not outside),
+/// so we sample pixels at the field edge where the accent stroke is painted.
 #[test]
 fn bl4380_the_focused_password_field_carries_the_outer_accent_ring() {
     let (login, mut ui) = base();
@@ -41,26 +42,28 @@ fn bl4380_the_focused_password_field_carries_the_outer_accent_ring() {
     let unfocused = draw(&login, &mut ui2, w, h);
     let (px, py, pw, ph) = field_rect(&ui);
     let accent = Theme::dark().token("accent").unwrap_or([53, 105, 189]);
-    // Sample the band 3 px outside the border on each side.
+    // Sample pixels at the field border edge where the 1.5 px focus stroke is painted.
     let mut ring_diffs = 0;
     for (x, y) in [
-        (px - 2, py + ph / 2),
-        (px - 1, py + ph / 2),
-        (px + pw + 1, py + ph / 2),
-        (px + pw + 2 - 1, py + ph / 2),
-        (px + pw / 2, py - 2),
-        (px + pw / 2, py - 1),
-        (px + pw / 2, py + ph + 1),
+        (px, py + ph / 2),         // left edge
+        (px + 1, py + ph / 2),     // left edge inner
+        (px + pw as i32 - 1, py + ph / 2), // right edge
+        (px + pw as i32 - 2, py + ph / 2), // right edge inner
+        (px + pw as i32 / 2, py),           // top edge
+        (px + pw as i32 / 2, py + 1),       // top edge inner
+        (px + pw as i32 / 2, py + ph as i32 - 1), // bottom edge
     ] {
         let a = sankasi_toolkit::render::u32_to_rgb(focused.pixels()[(y as u32 * w + x as u32) as usize]);
         let b = sankasi_toolkit::render::u32_to_rgb(unfocused.pixels()[(y as u32 * w + x as u32) as usize]);
         if a != b {
             ring_diffs += 1;
+            // BL4516: the ring is drawn at 50% alpha, so the blended pixel is a wash
+            // of accent + background. Allow up to 300 total channel distance.
             let wash: i32 = a.iter().zip(accent.iter()).map(|(p, q)| (*p as i32 - *q as i32).abs()).sum();
-            assert!(wash < 120, "the focused ring band at {x},{y} is washed toward the accent {:?} (got {:?}, dist {wash})", accent, a);
+            assert!(wash < 300, "the focused ring band at {x},{y} is washed toward the accent {:?} (got {:?}, dist {wash})", accent, a);
         }
     }
-    assert!(ring_diffs >= 3, "the 3 px outer ring shows on at least three sides (got {ring_diffs})");
+    assert!(ring_diffs >= 3, "the focus ring stroke shows on at least three sides (got {ring_diffs})");
 }
 
 #[test]

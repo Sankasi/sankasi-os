@@ -674,11 +674,17 @@ fn the_controls_are_reachable_by_keyboard_in_order_and_have_names() {
     h.ui.key(sankasi_toolkit::focus::KEY_TAB, &Modifiers::default());
     h.draw();
     assert_eq!(h.ui.fm.focused_key(), Some("zoom:in"));
-    // the 2-colour ring round the focused control
+    // the 2-colour ring round the focused control (BL4446: the outline is outside the
+    // control — a 2 px gap, then the inner stroke, then the outer — so probe off its edge)
     let r = h.rect("zoom:in");
     let (outer, inner) = sankasi_toolkit::focus::focus_ring_pair(&h.theme).expect("a two colour ring");
-    assert_eq!(h.px(r.0 + 2, r.1 + 18), outer);
-    assert_eq!(h.px(r.0 + 3, r.1 + 18), inner);
+    let (mut saw_outer, mut saw_inner) = (false, false);
+    for x in r.0 - 8..r.0 + 2 {
+        let p = h.px(x, r.1 + 18);
+        saw_outer |= p == outer;
+        saw_inner |= p == inner;
+    }
+    assert!(saw_outer && saw_inner, "the outer and the inner stroke of the ring sit outside the zoom button");
     let z = h.ui.cam.target;
     h.ui.key(sankasi_toolkit::focus::KEY_ENTER, &Modifiers::default());
     assert_eq!(h.ui.cam.target, z + 1.0);

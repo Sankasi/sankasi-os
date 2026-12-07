@@ -15,6 +15,14 @@ fn rgb_to_u32(c: [u8; 3]) -> u32 {
 /// Returns the rendered frame. Uses the thread-local USERS_TEXT to capture
 /// emitted text for verification.
 fn render_users_with_autologin() -> Renderer {
+    // BL2424 triage: draw_users reads the real accounts service; install the fake
+    // (two accounts, one autologin-selected, LOGNAME=robin so "robin" is the marked row)
+    crate::accounts::remove_fake_accounts();
+    let fake = crate::accounts::FakeAccountsService::new();
+    fake.add_user("robin", "robin", false).unwrap();
+    fake.set_autologin_user(Some("robin")).unwrap();
+    crate::accounts::install_fake_accounts(fake);
+    crate::tenv::set_var("LOGNAME", "robin");
     let theme = Theme::dark();
     let mut font = FontCache::new(13.0);
     let mut buf = Renderer::new(800, 600);

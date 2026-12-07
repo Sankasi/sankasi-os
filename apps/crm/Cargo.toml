@@ -1,0 +1,21 @@
+[package]
+name = "sankasi-crm"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+sankasi-core = { path = "../../crates/core" }
+sankasi-jobs = { path = "../../crates/jobs" }
+sqlx.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+uuid.workspace = true
+chrono.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+tokio.workspace = true
+async-trait.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

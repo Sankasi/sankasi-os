@@ -168,14 +168,24 @@ pub fn step_tree(
         WelcomeStep::Privacy => {
             for (i, priv_item) in PRIVACY.iter().enumerate() {
                 let on = privacy_toggles.get(i).copied().unwrap_or(false);
+                // BL4700: the accessible name carries the concise what-is-sent line so the
+                // privacy choice's details are reachable without seeing the panel.
                 children.push(A11yNode {
                     role: Role::Button,
-                    label: priv_item.0.to_string(),
+                    label: format!("{} — {}", priv_item.1, crate::PRIVACY_DATA_SENT[i]),
                     value: Some(if on { "on" } else { "off" }.into()),
                     actions: vec!["Toggle"],
                     children: Vec::new(),
                 });
             }
+            // BL4719: the explicit sharing choice is exposed to assistive technology too.
+            children.push(A11yNode {
+                role: Role::Status,
+                label: crate::PRIVACY_CHOICE_NOTE.to_string(),
+                value: None,
+                actions: Vec::new(),
+                children: Vec::new(),
+            });
         }
         WelcomeStep::Wifi => {
             // BL2452: Wi-Fi network list with selection state.
@@ -395,6 +405,20 @@ pub fn window_tree(state: &crate::WelcomeState, size: (u32, u32)) -> sankasi_a11
                 nodes.push(mk("wifi-status", role, &text, rect(cx + sc(60), cy + sc(py), scu(400), scu(32)), None, true, false, false));
             }
         }
+    }
+    // BL4700: the privacy switches, each named with its concise what-is-sent detail and
+    // its on/off value, so the details are reachable by assistive technology too.
+    if step == WelcomeStep::Privacy {
+        for (i, item) in PRIVACY.iter().enumerate() {
+            let name = format!("{} — {}", item.1, crate::PRIVACY_DATA_SENT[i]);
+            nodes.push(mk(&format!("privacy-toggle-{i}"), AtRole::Switch, &name,
+                rect(cx + sc(60), cy + sc(112 + i as i32 * 96), scu(state.items(step, cw).first().map(|it| it.w).unwrap_or(600)), scu(88)),
+                None, true, state.focus == i, false));
+        }
+        // BL4719: the explicit sharing choice is exposed to assistive technology too.
+        nodes.push(mk("privacy-choice-note", AtRole::Label, crate::PRIVACY_CHOICE_NOTE,
+            rect(cx + sc(60), cy + sc(112 + PRIVACY.len() as i32 * 96 + 26), scu(state.items(step, cw).first().map(|it| it.w).unwrap_or(600)), scu(24)),
+            None, true, false, false));
     }
     if step.index() > 0 {
         let (x, y, w, h) = l.back_rect();

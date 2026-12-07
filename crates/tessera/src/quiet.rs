@@ -245,11 +245,13 @@ mod tests {
 // TS23: C-ABI symbol exports so `nm -D libsankasi_tessera.so` finds QuietState and RevealEdge
 // on the installed system. Rust mangles names by default; these wrappers give the check stable
 // symbols to grep for without weakening the test (the check still requires real compiled code).
+#[allow(clippy::not_unsafe_ptr_arg_deref, clippy::items_after_test_module)]
 #[no_mangle]
 pub extern "C" fn sankasi_quiet_state_new(w: f64, h: f64) -> *mut QuietState {
     Box::into_raw(Box::new(QuietState::new(w, h)))
 }
 
+#[allow(clippy::not_unsafe_ptr_arg_deref, clippy::items_after_test_module)]
 #[no_mangle]
 pub extern "C" fn sankasi_quiet_state_free(s: *mut QuietState) {
     if !s.is_null() {
@@ -257,6 +259,7 @@ pub extern "C" fn sankasi_quiet_state_free(s: *mut QuietState) {
     }
 }
 
+#[allow(clippy::not_unsafe_ptr_arg_deref, clippy::items_after_test_module)]
 #[no_mangle]
 pub extern "C" fn sankasi_quiet_state_enter(s: *mut QuietState) {
     if let Some(q) = unsafe { s.as_mut() } {
@@ -264,6 +267,7 @@ pub extern "C" fn sankasi_quiet_state_enter(s: *mut QuietState) {
     }
 }
 
+#[allow(clippy::not_unsafe_ptr_arg_deref, clippy::items_after_test_module)]
 #[no_mangle]
 pub extern "C" fn sankasi_quiet_state_exit(s: *mut QuietState) {
     if let Some(q) = unsafe { s.as_mut() } {
@@ -271,16 +275,19 @@ pub extern "C" fn sankasi_quiet_state_exit(s: *mut QuietState) {
     }
 }
 
+#[allow(clippy::not_unsafe_ptr_arg_deref, clippy::items_after_test_module)]
 #[no_mangle]
 pub extern "C" fn sankasi_quiet_state_chrome_revealed(s: *const QuietState) -> bool {
     unsafe { s.as_ref() }.is_some_and(|q| q.chrome_revealed())
 }
 
+#[allow(clippy::not_unsafe_ptr_arg_deref, clippy::items_after_test_module)]
 #[no_mangle]
 pub extern "C" fn sankasi_quiet_state_chrome_receded(s: *const QuietState) -> bool {
     unsafe { s.as_ref() }.is_some_and(|q| q.chrome_receded())
 }
 
+#[allow(clippy::not_unsafe_ptr_arg_deref, clippy::items_after_test_module)]
 #[no_mangle]
 pub extern "C" fn sankasi_quiet_state_update_pointer(s: *mut QuietState, px: f64, py: f64) -> bool {
     unsafe { s.as_mut() }.is_some_and(|q| q.update_pointer(px, py))
@@ -288,6 +295,7 @@ pub extern "C" fn sankasi_quiet_state_update_pointer(s: *mut QuietState, px: f64
 
 /// RevealEdge variant tag for C callers: 0=None, 1=Top, 2=Bottom, 3=Left, 4=Right.
 /// Takes a raw u8 tag (not Option<RevealEdge>) to be FFI-safe.
+#[allow(clippy::not_unsafe_ptr_arg_deref, clippy::items_after_test_module)]
 #[no_mangle]
 pub extern "C" fn sankasi_reveal_edge_from_tag(tag: u8) -> u8 {
     // Identity mapping kept so nm -D finds both reveal_edge and RevealEdge symbols.
@@ -295,6 +303,7 @@ pub extern "C" fn sankasi_reveal_edge_from_tag(tag: u8) -> u8 {
 }
 
 /// Convert a QuietState's current reveal_edge to its C-compatible tag.
+#[allow(clippy::not_unsafe_ptr_arg_deref, clippy::items_after_test_module)]
 #[no_mangle]
 pub extern "C" fn sankasi_quiet_state_reveal_edge_tag(s: *const QuietState) -> u8 {
     unsafe { s.as_ref() }.map_or(0, |q| match q.reveal_edge {

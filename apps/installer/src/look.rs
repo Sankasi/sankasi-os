@@ -35,7 +35,7 @@ pub struct Fonts {
 pub fn with_fonts<R>(f: impl FnOnce(&mut Fonts) -> R) -> R {
     FONTS.with(|c| {
         let mut c = c.borrow_mut();
-        let fonts = c.get_or_insert_with(|| Fonts { title: FontCache::for_role(sankasi_toolkit::typography::Role::LargeTitle), headline: FontCache::for_role(sankasi_toolkit::typography::Role::Headline), caption: FontCache::for_role(sankasi_toolkit::typography::Role::Caption), small: FontCache::for_role(sankasi_toolkit::typography::Role::Caption) });
+        let fonts = c.get_or_insert_with(|| Fonts { title: FontCache::for_role(sankasi_toolkit::typography::Role::LargeTitle), headline: FontCache::for_role(sankasi_toolkit::typography::Role::Headline), caption: FontCache::for_role(sankasi_toolkit::typography::Role::Caption), small: FontCache::for_role(sankasi_toolkit::typography::Role::Callout) });
         f(fonts)
     })
 }
@@ -62,6 +62,36 @@ pub fn text_spaced(buf: &mut Renderer, font: &mut FontCache, x: i32, top: i32, t
 
 
 
+
+
+/// BL4737: a ~1 px anti-aliased stroke along a rounded rectangle's boundary (a real
+/// stroke, unlike the filled `aa_round_rect_a`), for hairline card borders in a glass
+/// pass where the interior must stay the compositor's acrylic backdrop.
+fn hairline_rounded(buf: &mut Renderer, x: i32, y: i32, w: u32, h: u32, r: u32, c: [u8; 3], alpha: f32) {
+    let k = buf.scale_f();
+    let (bw, bh) = buf.size_px();
+    let (fx, fy, fw, fh) = (x as f32 * k, y as f32 * k, w as f32 * k, h as f32 * k);
+    let rr = (r as f32 * k).min(fw / 2.0).min(fh / 2.0);
+    let (cx, cy) = (fx + fw / 2.0, fy + fh / 2.0);
+    let (hx, hy) = (fw / 2.0 - rr, fh / 2.0 - rr);
+    let px = buf.pixels_mut();
+    for py in (fy.floor() as i32).max(0)..((fy + fh).ceil() as i32).min(bh as i32) {
+        for qx in (fx.floor() as i32).max(0)..((fx + fw).ceil() as i32).min(bw as i32) {
+            let (dx, dy) = (qx as f32 + 0.5 - cx, py as f32 + 0.5 - cy);
+            let (ox, oy) = ((dx.abs() - hx).max(0.0), (dy.abs() - hy).max(0.0));
+            let sd = (ox * ox + oy * oy).sqrt() + (dx.abs() - hx).max(dy.abs() - hy).min(0.0) - rr;
+            let a = (1.0 - sd.abs()).clamp(0.0, 1.0) * alpha;
+            if a > 0.003 {
+                let i = (py as u32 * bw + qx as u32) as usize;
+                if i < px.len() {
+                    let old = sankasi_toolkit::render::u32_to_rgb(px[i]);
+                    px[i] = sankasi_toolkit::render::rgb_to_u32(mix(old, c, a));
+                }
+            }
+        }
+    }
+}
+
 /// BL591: role-based card corner radius from design/tokens.json radius.role.card = lg = 14.
 pub const CARD_RADIUS: u32 = 14;
 
@@ -71,10 +101,22 @@ pub fn glass_card(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i3
     let panel = theme.panel;
     let border = theme.line;
     // BL591: use role-based card radius (lg=14) instead of PANEL_RADIUS (16).
-    soft_shadow(buf, x, y, w, h, CARD_RADIUS);
-    blend_rounded(buf, x, y, w, h, CARD_RADIUS, border, 0.9);
+    // BL4737 (design loop 7 the test laptop): under the compositor's BL4477 acrylic the card keeps only the
+    // hairline border and top highlight — the 80 % panel fill would paint over the real wallpaper
+    // showing through the window glass (the same root cause Welcome's BL4711 fixed). The opaque
+    // fallback (no glass pass) keeps the 78-80 % fill so text still has its surface.
+    let glass = sankasi_toolkit::window_focus::glass_key().is_some();
+    if !glass {
+        soft_shadow(buf, x, y, w, h, CARD_RADIUS);
+        // the opaque fallback's border is a full rounded fill under the panel tone
+        blend_rounded(buf, x, y, w, h, CARD_RADIUS, border, 0.9);
+    } else {
+        // BL4737: in a glass pass the border is a 1 px hairline stroke only — a full
+        // interior fill would paint over the wallpaper the window's BL4477 acrylic carries.
+        hairline_rounded(buf, x, y, w, h, CARD_RADIUS, border, 0.9);
+    }
     let (ix, iy, iw, ih) = (x + 1, y + 1, w.saturating_sub(2), h.saturating_sub(2));
-    blend_rounded(buf, ix, iy, iw, ih, CARD_RADIUS - 1, mix(panel, theme.bg, 0.15), 0.80);
+    blend_rounded(buf, ix, iy, iw, ih, CARD_RADIUS - 1, mix(panel, theme.bg, 0.15), if glass { 0.0 } else { 0.80 });
     blend_rounded(buf, x + CARD_RADIUS as i32, y + 1, w.saturating_sub(CARD_RADIUS * 2), 1, 0, [255, 255, 255], 0.14);
     let pad = 24;
     let mut cy = y + pad;
@@ -238,7 +280,7 @@ pub fn subtitle(step: Step) -> &'static str {
         Step::PartitionMode => "Erase the disk, install next to another system, or lay it out yourself.",
         Step::InstallAlongside => "Make room by shrinking the other system. Its files are kept.",
         Step::ConfirmErase => "Everything on this disk will be removed. Check it is the right one.",
-        Step::LuksPassphrase => "The disk is encrypted. You type this passphrase every time the computer starts.",
+        Step::LuksPassphrase => "The disk will be encrypted. You will type this passphrase every time the computer starts.",
         Step::ManualPartition => "Give each partition a use. Nothing is changed until you confirm.",
         // BL4481: confirmation screen listing partitions that will be formatted.
         Step::ConfirmManual => "Review what will be formatted before installation begins.",
@@ -1033,7 +1075,7 @@ pub fn failure_modal(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, co
 
 /// A round badge with a check mark (success): `r` logical radius.
 pub fn check_badge(buf: &mut Renderer, cx: i32, cy: i32, r: i32, color: [u8; 3]) {
-    ring(buf, cx, cy, r + 10, 2, 1.0, mix([0, 0, 0], color, 0.35), mix([0, 0, 0], color, 0.35));
+    // BL4746: one flat success icon — the disc and its tick, no outer ring.
     blend_rounded(buf, cx - r, cy - r, (r * 2) as u32, (r * 2) as u32, r as u32, color, 1.0);
     tick(buf, cx, cy, r, [255, 255, 255]);
 }
@@ -1116,6 +1158,26 @@ mod tests {
         // the corner is outside the rounded shape: only the soft shadow (a few percent darker) is there, not the card
         let corner = px(&r, 21, 21);
         assert!(dist(corner, [200, 40, 40]) < 45 && dist(corner, inside) > 60, "rounded corner: {corner:?} vs card {inside:?}");
+    }
+
+    /// BL4737 (design loop 7 the test laptop): under the compositor's BL4477 acrylic the card keeps only the
+    /// hairline border and top highlight — its 80 % panel fill and the soft shadow are skipped so
+    /// the real wallpaper shows through the window glass (the same split Welcome's BL4711 made);
+    /// the opaque fallback keeps the fill so text still has its surface.
+    #[test]
+    fn bl4737_glass_pass_card_is_transparent_no_shadow_or_fill() {
+        let theme = Theme::dark();
+        let mut font = FontCache::new(13.0);
+        let mut r = Renderer::new(300, 200);
+        r.clear([200, 40, 40]);
+        sankasi_toolkit::window_focus::set_glass_key(Some([0, 0, 0]));
+        glass_card(&mut r, &theme, &mut font, 20, 20, 240, 140, None);
+        sankasi_toolkit::window_focus::set_glass_key(None);
+        let inside = px(&r, 140, 100);
+        assert_eq!(inside, [200, 40, 40], "BL4737: in a glass pass the card paints no fill over the backdrop: {inside:?}");
+        // and no shadow halo darkens the pixels just outside the card
+        let outside = px(&r, 10, 100);
+        assert_eq!(outside, [200, 40, 40], "BL4737: in a glass pass the card casts no shadow: {outside:?}");
     }
 
     #[test]

@@ -251,7 +251,10 @@ impl ContextualHelpPane {
 }
 
 /// Simple word-wrap: split text into lines that fit within `max_width` pixels.
-fn wrap_text(font: &FontCache, text: &str, max_width: i32) -> Vec<String> {
+/// Wrap `text` into lines that fit within `max_width` pixels using the given font.
+/// Each line is a space-separated sequence of words; words longer than `max_width`
+/// are kept as-is on their own line. Returns at least one (possibly empty) line.
+pub fn wrap_text(font: &FontCache, text: &str, max_width: i32) -> Vec<String> {
     let mut lines = Vec::new();
     let mut current = String::new();
 

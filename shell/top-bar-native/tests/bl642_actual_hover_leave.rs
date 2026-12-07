@@ -46,7 +46,8 @@ fn probe_at(state: &CompositorState, x: u32, y: u32) -> Option<[u8; 4]> {
         .ok()
 }
 fn probe(state: &CompositorState) -> Option<[u8; 4]> {
-    probe_at(state, 12, 4)
+    // BL4395 scaled bar from 28→36 px; probe inside the launcher hover fill region.
+    probe_at(state, 15, 5)
 }
 #[test]
 fn bl642_real_pointer_leave_fades_the_launcher_back_to_its_idle_pixels() {
@@ -104,7 +105,8 @@ fn bl642_real_pointer_leave_fades_the_launcher_back_to_its_idle_pixels() {
         .find(|s| s.kind == ShellKind::TopBar)
         .unwrap()
         .id;
-    socket.send_pointer_to_layer(bar, (0, 0), 22.0, 14.0, None);
+    // BL4395 scaled bar from 28→36 px; pointer enters the launcher icon region.
+    socket.send_pointer_to_layer(bar, (0, 0), 28.0, 18.0, None);
     for _ in 0..25 {
         tick(&mut socket, &mut state);
     }

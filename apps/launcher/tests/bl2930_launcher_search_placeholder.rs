@@ -46,22 +46,24 @@ fn bl2930_card_width_capped_at_360() {
 }
 
 /// BL2930: rows_available computed from card_h minus grid_y offset minus edge padding.
+/// BL4658: BL3919 renamed tile_size to tile_h (72×88 tiles per design spec).
 #[test]
 fn bl2930_rows_available_computed_from_card_and_grid() {
     let src = include_str!("../src/main.rs");
     assert!(
-        src.contains("let rows_available = ((card_h as i32) - (grid_y - card_y) - (edge_padding as i32)) / (tile_size as i32)"),
+        src.contains("let rows_available = ((card_h as i32) - (grid_y - card_y) - (edge_padding as i32)) / (tile_h as i32)"),
         "main.rs must compute rows_available from card_h, grid_y, and edge_padding"
     );
 }
 
-/// BL2930: tile_size is 72 px, defining result row height for fold calculation.
+/// BL2930: tile width is 72 px. BL4658: BL3919 split the old square tile_size
+/// into tile_w (72) and tile_h (88) per the design spec (look-and-feel §2.2).
 #[test]
 fn bl2930_tile_size_72px() {
     let src = include_str!("../src/main.rs");
     assert!(
-        src.contains("let tile_size: u32 = 72"),
-        "main.rs must define tile_size as 72 px"
+        src.contains("let tile_w: u32 = 72") && src.contains("let tile_h: u32 = 88"),
+        "main.rs must define tile_w 72 and tile_h 88 (BL3919 design spec)"
     );
 }
 
@@ -166,12 +168,13 @@ fn bl2930_inner_width_for_columns() {
     );
 }
 
-/// BL2930: cols computed from inner_w divided by tile_size, minimum 1.
+/// BL2930: cols computed from inner_w divided by tile width, minimum 1.
+/// BL4658: BL3919 renamed tile_size to tile_w (72×88 tiles per design spec).
 #[test]
 fn bl2930_cols_from_inner_width_and_tile() {
     let src = include_str!("../src/main.rs");
     assert!(
-        src.contains("let cols = (inner_w / tile_size).max(1)"),
-        "main.rs must compute cols from inner_w / tile_size with minimum 1"
+        src.contains("let cols = (inner_w / tile_w).max(1)"),
+        "main.rs must compute cols from inner_w / tile_w with minimum 1"
     );
 }

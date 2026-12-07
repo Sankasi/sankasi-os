@@ -34,9 +34,10 @@ fn bl620_draw_empty_state_has_correct_signature() {
 #[test]
 fn bl620_empty_folder_copy_is_dedicated() {
     let src = include_str!("../src/view.rs");
+    // BL4252 renamed the empty-folder title to "No items"; the subtext keeps the actionable copy.
     assert!(
-        src.contains("This folder is empty"),
-        "empty folder state must use 'This folder is empty' title"
+        src.contains("No items"),
+        "empty folder state must use the BL4252 'No items' title"
     );
     assert!(
         src.contains("Drop files here") || src.contains("create a new folder"),
@@ -110,7 +111,7 @@ fn bl620_all_three_state_copies_present() {
     let src = include_str!("../src/view.rs");
 
     // Count distinct empty-state message strings.
-    let folder_msg = src.contains("This folder is empty");
+    let folder_msg = src.contains("No items"); // BL4252: title renamed from "This folder is empty"
     let search_msg = src.contains("No results") || src.contains("search");
     let network_msg = src.contains("Network") || src.contains("network") || src.contains("connection");
 

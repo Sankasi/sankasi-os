@@ -211,7 +211,6 @@ pub fn set_config(cfg: RemoteDesktopConfig) {
 
 const SECTION_GAP: i32 = 24;
 const ROW_H: i32 = 36;
-const TOGGLE_SIZE: i32 = 20;
 const LABEL_X_OFFSET: i32 = 32;
 const INDENT: i32 = 48;
 const COPY_BTN_W: i32 = 48;
@@ -220,6 +219,11 @@ const PORT_FIELD_W: i32 = 80;
 // ---------------------------------------------------------------------------
 // Draw function
 // ---------------------------------------------------------------------------
+
+/// BL4726: the standard toolkit switch for a boolean setting (both themes).
+fn draw_pill_switch(buf: &mut Renderer, theme: &Theme, px: i32, py: i32, on: bool) {
+    sankasi_toolkit::controls::draw_switch(buf, theme, px, py, if on { 1.0 } else { 0.0 }, false);
+}
 
 /// Draw the Remote Desktop pane content.
 pub fn draw(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y: i32, w: u32) {
@@ -232,8 +236,8 @@ pub fn draw(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y: 
     let panel = theme.token("panel").unwrap_or([40, 43, 50]);
 
     // --- Section: Enable toggle ---
-    let toggle_col = if cfg.enabled { accent } else { muted };
-    buf.fill_rect(x + 8, cy + 4, TOGGLE_SIZE as u32, TOGGLE_SIZE as u32, toggle_col);
+    // BL4726: real standard switch instead of the square colour patch.
+    draw_pill_switch(buf, theme, x + 8, cy + 2, cfg.enabled);
     sankasi_toolkit::text::draw_text_top(
         buf, font, x + LABEL_X_OFFSET, cy + 6, "Enable Remote Desktop", text_primary,
     );
@@ -327,8 +331,7 @@ pub fn draw(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y: 
 
     // --- Section: Clipboard sharing toggle ---
     cy += SECTION_GAP / 2;
-    let cb_col = if cfg.clipboard_sharing { accent } else { muted };
-    buf.fill_rect(x + 8, cy + 4, TOGGLE_SIZE as u32, TOGGLE_SIZE as u32, cb_col);
+    draw_pill_switch(buf, theme, x + 8, cy + 2, cfg.clipboard_sharing); // BL4726
     sankasi_toolkit::text::draw_text_top(
         buf, font, x + LABEL_X_OFFSET, cy + 6, "Clipboard Sharing", text_primary,
     );

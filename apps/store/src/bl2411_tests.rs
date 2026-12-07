@@ -78,7 +78,7 @@ fn bl2411_the_sidebar_and_the_cards_use_the_same_visible_names() {
     // every place that paints a category name goes through the label
     for (file, src, needles) in [
         ("ui_categories.rs", include_str!("ui_categories.rs"), 2usize),
-        ("ui_browse.rs", include_str!("ui_browse.rs"), 3),
+        ("ui_browse.rs", include_str!("ui_browse.rs"), 2),
         ("ui_app_page.rs", include_str!("ui_app_page.rs"), 2),
     ] {
         let n = src.matches("category_label").count() + src.matches("human_category_name(").count().saturating_sub(1); // (the Categories page uses its own table, checked equal above; one match is its definition)

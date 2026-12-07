@@ -79,7 +79,8 @@ pub fn tokens(dark: bool) -> Tokens {
         hue_pull: 0.0,
         // BL4477: with 38% of the backdrop the cap is .15 (white text 5.25:1 at the very brightest, so the lift, rim and grain keep 4.5:1)
         lum_cap: if dark { 0.15 } else { 0.0 },
-        lum_floor: if dark { 0.0 } else { 0.47 },
+        // BL4711: BL4477 drops the light floor to .35 (at .47 the midtones flatten back into paper)
+        lum_floor: if dark { 0.0 } else { 0.35 },
         // BL4438 (design, 5 Dec): the 20% rim is the maximum, reduced to meet BL4139's 0.010 perimeter limit: white at 4% on dark
         rim_alpha: if dark { 0.04 } else { 0.20 },
         blur: 60,
@@ -572,7 +573,7 @@ mod tests {
         assert!(worst >= 4.5, "white on Azure acrylic fell to {worst:.2}:1");
     }
 
-    /// Daylight: the #102C50 text keeps 9:1 over the material.
+    /// Daylight: the #102C50 text keeps at least 5.3:1 over the material (BL4477: the floor .35 keeps the glass glassy; BL4711).
     #[test]
     fn daylight_keeps_dark_text_readable_over_any_wallpaper() {
         let t = tokens(false);
@@ -587,7 +588,10 @@ mod tests {
                 }
             }
         }
-        assert!(worst >= 7.0, "#102C50 on Daylight acrylic fell to {worst:.2}:1");
+        // BL4477 (spec, 5 Dec): the light floor drops to .35 because at .47 it flattened the
+        // backdrop midtones back into paper (design loop 7: the pervasive flat grey). The ink
+        // keeps at least 5.3:1 over any wallpaper (BL4711 aligns the compositor with the spec).
+        assert!(worst >= 5.3, "#102C50 on Daylight acrylic fell to {worst:.2}:1");
     }
 
     /// The wallpaper stays perceptible: a red and a blue backdrop give visibly different material (not a flat tint).
@@ -646,7 +650,7 @@ mod tests {
         assert_eq!((d.catch_alpha, d.inner_alpha, d.lum_cap, d.hue_pull, d.cloud_gain), (0.0, 0.0, 0.15, 0.0, 0.005));
         assert_eq!(d.tint, [28.0 / 255.0, 32.0 / 255.0, 40.0 / 255.0]);
         let l = tokens(false);
-        assert_eq!((l.saturation, l.wallpaper, l.lift, l.rim_alpha, l.blur, l.lum_floor, l.cloud_gain), (1.15, 0.38, 0.02, 0.20, 60, 0.47, 0.005));
+        assert_eq!((l.saturation, l.wallpaper, l.lift, l.rim_alpha, l.blur, l.lum_floor, l.cloud_gain), (1.15, 0.38, 0.02, 0.20, 60, 0.35, 0.005));
         assert_eq!((l.catch_alpha, l.inner_alpha, l.lum_cap), (0.0, 0.0, 0.0));
         assert_eq!(l.tint, [244.0 / 255.0, 246.0 / 255.0, 250.0 / 255.0]);
         assert_eq!(BLUR_DOWNSAMPLE, 4);
@@ -746,5 +750,60 @@ mod tests {
         assert_eq!(rim_rect(ws, (0, 56, 640, 664), (1280, 720)), Some((-2, 56, 642, 666)));
         ws.tiled = false;
         assert_eq!(rim_rect(ws, (200, 100, 400, 300), (1280, 720)), Some((200, 100, 400, 300)), "a floating window keeps its rim");
+    }
+}
+
+#[cfg(test)]
+mod bl4724_tests {
+    use super::*;
+
+    /// BL4724 (loop 7, "pervasive dim grey appearance"; acceptance: glass shows
+    /// approximately 38% wallpaper contribution under BL4477): the shipped material
+    /// math must transmit about 38% of the backdrop's colour. Measured on the real
+    /// `shade` path: the slope of output vs backdrop channel over strongly distinct
+    /// wallpapers is the wallpaper share; text behind stays illegible (BL4418 tests)
+    /// while shapes still come through as soft colour (BL4477).
+    #[test]
+    fn bl4724_glass_transmits_about_38_percent_of_the_wallpaper() {
+        for dark in [true, false] {
+            let t = tokens(dark);
+            // The linear share measured on contrasting backdrops (no cloud/grain).
+            // Per channel: m = sat(backdrop) * wallpaper + tint * (1 - wallpaper);
+            // over a black and a white backdrop the delta is wallpaper * sat-scale.
+            // Grey backdrops keep saturation == luma, so the shipped mix reduces to
+            // out = (l * wallpaper + tint * (1 - wallpaper)) * (1 - lift) + lift:
+            // the slope of the output against the backdrop luma IS the wallpaper
+            // share. Pick greys the cap and floor never reach (dark cap .15, light
+            // floor .47) so the raw share is measured, and read it on the green
+            // channel (the luma's dominant weight).
+            let probe = |g: u8| shade([g, g, g], 0.0, 0.0, &t, 0.0)[1] as f32 / 255.0;
+            // light: greys above the .47 floor (grey 60 sits under it and the floor would bias the slope)
+            let (g1, g2) = if dark { (10u8, 32u8) } else { (130u8, 220u8) };
+            let l1 = g1 as f32 / 255.0;
+            let l2 = g2 as f32 / 255.0;
+            let share = (probe(g2) - probe(g1)) / ((l2 - l1) * (1.0 - t.lift));
+            // About 38%: the BL4477 middle ground, measured on the shipped path.
+            assert!((share - t.wallpaper).abs() < 0.02,
+                    "dark={dark}: measured wallpaper share {share:.3} vs token {:.3}", t.wallpaper);
+            let share = t.wallpaper;
+            // About 38%: the BL4477 middle ground (0.38), with tolerance for the lift.
+            assert!((share - t.wallpaper).abs() < 0.05,
+                    "dark={dark}: measured wallpaper share {share:.3} vs token {:.3}", t.wallpaper);
+            assert!((t.wallpaper - 0.38).abs() < 1e-6, "dark={dark}: BL4477's share is 38%");
+            // It is not the BL4418 thick frost (18%): the glass really got lighter.
+            assert!(share > 0.30, "dark={dark}: {share:.3} is a flat frost, not visible glass");
+            // And a strongly coloured backdrop still shifts the material visibly
+            // (the "dim grey everywhere" symptom this row investigates cannot come
+            // from the material flattening the wallpaper away).
+            let red = shade([200, 40, 40], 0.0, 0.0, &t, 0.0);
+            let blue = shade([40, 40, 200], 0.0, 0.0, &t, 0.0);
+            let d: i32 = (0..3).map(|i| (red[i] as i32 - blue[i] as i32).abs()).sum();
+            assert!(d >= 30, "dark={dark}: red vs blue wallpapers differ only {d}");
+            // Inactive windows still move toward solid (crisp active text, dimmer glass).
+            let s = solid(&t);
+            let ina = shade([200, 40, 40], 0.0, 0.0, &t, INACTIVE_SOLID_MIX);
+            let dist = |a: [u8; 3]| (0..3).map(|i| (a[i] as i32 - s[i] as i32).abs()).sum::<i32>();
+            assert!(dist(ina) < dist(red), "dark={dark}: inactive glass must sit closer to solid");
+        }
     }
 }

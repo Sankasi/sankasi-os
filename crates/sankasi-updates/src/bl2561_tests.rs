@@ -15,8 +15,9 @@ const DAY: u64 = 24 * 3600;
 #[test]
 fn bl2561_metered_connection_defers_auto_update_check() {
     let schedule = Schedule::Daily;
-    let last_check = Some(1_000_000u64);
-    let now = last_check.unwrap() + DAY + 3600; // well past daily interval
+    let last_check_v = 1_000_000u64;
+    let last_check = Some(last_check_v);
+    let now = last_check_v + DAY + 3600; // well past daily interval
 
     // Metered connection, user has NOT opted in to metered updates.
     let allowed = check_allowed(schedule, last_check, now, true, false, false);
@@ -31,8 +32,9 @@ fn bl2561_metered_connection_defers_auto_update_check() {
 #[test]
 fn bl2561_disabling_metered_resumes_auto_update_check() {
     let schedule = Schedule::Daily;
-    let last_check = Some(1_000_000u64);
-    let now = last_check.unwrap() + DAY + 3600; // well past daily interval
+    let last_check_v = 1_000_000u64;
+    let last_check = Some(last_check_v);
+    let now = last_check_v + DAY + 3600; // well past daily interval
 
     // Connection is no longer metered.
     let allowed = check_allowed(schedule, last_check, now, false, false, false);
@@ -47,8 +49,9 @@ fn bl2561_disabling_metered_resumes_auto_update_check() {
 #[test]
 fn bl2561_metered_allowed_opt_in_overrides_deferral() {
     let schedule = Schedule::Daily;
-    let last_check = Some(1_000_000u64);
-    let now = last_check.unwrap() + DAY + 3600;
+    let last_check_v = 1_000_000u64;
+    let last_check = Some(last_check_v);
+    let now = last_check_v + DAY + 3600;
 
     // Metered but user opted in.
     let allowed = check_allowed(schedule, last_check, now, true, true, false);
@@ -63,8 +66,9 @@ fn bl2561_metered_allowed_opt_in_overrides_deferral() {
 #[test]
 fn bl2561_force_flag_bypasses_metered_deferral() {
     let schedule = Schedule::Daily;
-    let last_check = Some(1_000_000u64);
-    let now = last_check.unwrap() + 100; // NOT past interval
+    let last_check_v = 1_000_000u64;
+    let last_check = Some(last_check_v);
+    let now = last_check_v + 100; // NOT past interval
 
     // Metered, not opted in, but forced.
     let allowed = check_allowed(schedule, last_check, now, true, false, true);
@@ -79,8 +83,9 @@ fn bl2561_force_flag_bypasses_metered_deferral() {
 #[test]
 fn bl2561_manual_schedule_never_triggers_background_check() {
     let schedule = Schedule::Manual;
-    let last_check = Some(1_000_000u64);
-    let now = last_check.unwrap() + DAY * 30; // a month later
+    let last_check_v = 1_000_000u64;
+    let last_check = Some(last_check_v);
+    let now = last_check_v + DAY * 30; // a month later
 
     let allowed = check_allowed(schedule, last_check, now, false, false, false);
     assert!(
@@ -122,8 +127,9 @@ fn bl2561_first_check_deferred_on_metered_without_opt_in() {
 #[test]
 fn bl2561_weekly_schedule_respects_metered_deferral() {
     let schedule = Schedule::Weekly;
-    let last_check = Some(1_000_000u64);
-    let now = last_check.unwrap() + DAY * 8; // past weekly interval
+    let last_check_v = 1_000_000u64;
+    let last_check = Some(last_check_v);
+    let now = last_check_v + DAY * 8; // past weekly interval
 
     let allowed = check_allowed(schedule, last_check, now, true, false, false);
     assert!(

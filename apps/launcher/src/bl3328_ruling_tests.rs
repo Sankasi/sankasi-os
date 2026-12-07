@@ -52,7 +52,8 @@ fn the_frame_draws_the_header_ink_and_a_one_px_divider_at_40_percent_only_while_
     let theme = Theme::dark();
     let (w, h) = (360u32, 400u32);
     let g = grid_geom(w, h, "");
-    let sec = recent_section(g.grid_y, g.cols, g.tile, 5);
+    // BL4658: BL3919 made tiles 72x88, so the section rows are tile_h = 88 px tall.
+    let sec = recent_section(g.grid_y, g.cols, 88, 5);
     let frame = |query: &str| {
         let mut buf = Renderer::new(w, h);
         draw_frame_with(&mut buf, &theme, &apps, query, 0, FocusRegion::Categories, CategoryFilter::All, &uses);

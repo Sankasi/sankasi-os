@@ -250,15 +250,39 @@ while true; do
  fi
 
  # BL1716: the desktop icon layer (icons, the desktop sheaf, the desktop menu): a Bottom-layer client, so it sits under every window
- # and below the bar. Supervised like the notification daemon: restarted if it dies, never started twice.
+ # and below the bar. Supervised, never started twice. BL4747: the restart backs off exponentially (2 s doubling up to 5 min)
+ # so a crash-looping desktop cannot spam restarts (102k on the test laptop) or keep the compositor out of idle; after 10 fast
+ # failures it stops and logs one line. A long-lived run resets the backoff.
+ # SANKASI_DESKTOP_BIN overrides the binary path (the BL4747 backoff test stubs it).
+ DESKTOP_BIN="${SANKASI_DESKTOP_BIN:-/usr/bin/sankasi-desktop}"
  DESKTOP_SUP_PID=""
- if [ -x /usr/bin/sankasi-desktop ]; then
+ if [ -x "$DESKTOP_BIN" ]; then
  (
+ DESKTOP_BACKOFF=2
+ DESKTOP_FAST_FAILS=0
  while kill -0 "$COMPOSITOR_PID" 2>/dev/null; do
- if ! pgrep -u "$(id -u)" -f '^/usr/bin/sankasi-desktop' >/dev/null 2>&1; then
+ if ! pgrep -f "^$DESKTOP_BIN" >/dev/null 2>&1; then
  echo "$(date -Iseconds) starting sankasi-desktop" >>"$LOG_DIR/desktop.log"
- RUST_LOG=info /usr/bin/sankasi-desktop >>"$LOG_DIR/desktop.log" 2>&1
- echo "$(date -Iseconds) sankasi-desktop exited with status $?" >>"$LOG_DIR/desktop.log"
+ DESKTOP_STARTED=$(date +%s)
+ RUST_LOG=info "$DESKTOP_BIN" >>"$LOG_DIR/desktop.log" 2>&1
+ RC=$?
+ echo "$(date -Iseconds) sankasi-desktop exited with status $RC" >>"$LOG_DIR/desktop.log"
+ # BL4747: a quick exit 0 is a failure too (the desktop got its surface, was refused, and
+ # quit cleanly - the the test laptop loop); only a run that lived a minute counts as success.
+ DESKTOP_LIVED=$(( $(date +%s) - DESKTOP_STARTED ))
+ if [ "$DESKTOP_LIVED" -lt 60 ]; then
+  DESKTOP_FAST_FAILS=$((DESKTOP_FAST_FAILS + 1))
+  if [ "$DESKTOP_FAST_FAILS" -ge 10 ]; then
+   echo "$(date -Iseconds) BL4747: sankasi-desktop failed 10 times in a row (last exit $RC after ${DESKTOP_LIVED}s); giving up until the compositor restarts" >>"$LOG_DIR/desktop.log"
+   break
+  fi
+  sleep "$DESKTOP_BACKOFF"
+  DESKTOP_BACKOFF=$((DESKTOP_BACKOFF * 2))
+  [ "$DESKTOP_BACKOFF" -gt 300 ] && DESKTOP_BACKOFF=300
+ else
+  DESKTOP_BACKOFF=2
+  DESKTOP_FAST_FAILS=0
+ fi
  fi
  sleep 2
  done

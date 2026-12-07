@@ -27,6 +27,7 @@ fn tile_bounds_strategy() -> impl Strategy<Value = TileBounds> {
         .prop_map(|(x, y, w, h)| TileBounds { x, y, width: w, height: h })
 }
 
+#[allow(dead_code)]
 fn tile_candidate_in(bounds: &TileBounds) -> impl Strategy<Value = TileCandidate> {
     let bx = bounds.x;
     let by = bounds.y;

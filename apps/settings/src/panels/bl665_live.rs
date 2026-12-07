@@ -337,7 +337,14 @@ fn bl665_selecting_a_live_secondary_monitor_updates_actual_display_pixels() {
                 let tx = resolution.x + resolution.w as i32 - font.measure(text).ceil() as i32;
                 // BL3750: the Refresh Rate row is the third 28 px row (Resolution, Orientation, 8 px gaps)
                 let ty = resolution.y + 72 + (28 - font.line_height().ceil() as i32) / 2;
-                let background = sankasi_toolkit::controls::raised(&theme);
+                // The card is a soft gradient (BL4122): sample the actual card pixel left of the
+                // value text instead of a computed fill.
+                let background = {
+                    let (sw, _) = frame.size_px();
+                    let i = (frame.px(ty + 10) as u32 * sw + frame.px(resolution.x + 8) as u32) as usize;
+                    let p = frame.pixels()[i];
+                    [((p >> 16) & 255) as u8, ((p >> 8) & 255) as u8, (p & 255) as u8]
+                };
                 expected.fill_rect(tx, ty, font.measure(text).ceil() as u32,
                     font.line_height().ceil() as u32, background);
                 draw_text(&mut expected, &mut font, tx, ty, text, theme.mut_);

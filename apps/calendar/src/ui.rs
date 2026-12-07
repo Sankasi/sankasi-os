@@ -460,6 +460,7 @@ pub fn draw_search_results(&mut self, buf: &mut Renderer, theme: &Theme, fonts: 
             if d == self.today {
                 aa_circle_rect(buf, cell, tok(theme, "accent"));
             } else if d == self.selected {
+                // BL4720: the mini calendar's selection is the outline-level wash too — restrained so it never fights today's circle.
                 rrect(buf, cell, 14.0, tok(theme, "selected"));
             }
             // BL4503: adjacent-month dates are muted (text_muted); today uses accent circle + accent_fg;
@@ -509,7 +510,9 @@ pub fn draw_search_results(&mut self, buf: &mut Renderer, theme: &Theme, fonts: 
             let iso_week = d.iso_week();
             let label = format!("{}", iso_week.week());
             let cell_y = gy + 28 + r * ch;
-            text_center(buf, &mut fonts.caption, (sx, cell_y, week_gutter, ch), &label, tok(theme, "text_muted"));
+            // BL4720 (design loop 7, 01-sankasi-calendar.png: "week numbers float midway down each row"): the label sits at the top of
+            // its row, in the same 28 px band as the row's day numbers, instead of centred over the whole (variable-height) row.
+            text_center(buf, &mut fonts.caption, (sx, cell_y + 2, week_gutter, 28), &label, tok(theme, "text_muted"));
         }
         for (i, n) in ["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"].iter().enumerate() {
             text_center(buf, &mut fonts.caption, (gx + i as i32 * cw, gy, cw, 28), n, tok(theme, "text_muted"));
@@ -519,8 +522,10 @@ pub fn draw_search_results(&mut self, buf: &mut Renderer, theme: &Theme, fonts: 
             let d = g0 + Duration::days(k as i64);
             let (c, r) = (k % 7, k / 7);
             let cell = (gx + c * cw, gy + 28 + r * ch, cw, ch);
+            // BL4720 (design loop 7, 01-sankasi-calendar.png: the broad selected fill "competes with the blue date circle"): the
+            // selected day's cell wash is a restrained quarter-alpha tint, so today's accent circle stays the loudest mark.
             if d == self.selected {
-                rrect_a(buf, cell, 0.0, tok(theme, "selected"), 0.5);
+                rrect_a(buf, cell, 0.0, tok(theme, "selected"), 0.25);
             }
             fill(buf, (cell.0, cell.1 + cell.3 - 1, cell.2, 1), tok(theme, "divider"));
             fill(buf, (cell.0 + cell.2 - 1, cell.1, 1, cell.3), tok(theme, "divider"));

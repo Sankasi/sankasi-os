@@ -17,6 +17,8 @@ mod bl4581_tests;
 #[cfg(test)]
 mod bl4410_hover_tests;
 #[cfg(test)]
+mod bl4664_tests;
+#[cfg(test)]
 mod bl2018_tests;
 #[cfg(test)]
 #[path = "bl2086_tests.rs"]

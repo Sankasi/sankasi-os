@@ -12,7 +12,7 @@ use sankasi_toolkit::text::FontCache;
 use sankasi_ui::theme::Theme;
 use serial_test::serial;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
 const W: u32 = 1100;
@@ -37,7 +37,7 @@ fn typing_a_query_ranks_indexed_results_and_removing_a_chip_reruns_it() {
     put(&r.join("docs/invoice_notes.txt"), "text", 3);
 
     let dbdir = tempfile::tempdir().unwrap();
-    let svc = IndexService::start(dbdir.path().join("index.sqlite3"), vec![r.to_path_buf()]);
+    let svc = IndexService::start_with(dbdir.path().join("index.sqlite3"), vec![r.to_path_buf()], PathBuf::from("/nonexistent-sys"));
     let started = Instant::now();
     while !svc.ready() {
         assert!(started.elapsed() < Duration::from_secs(20), "index never became ready");

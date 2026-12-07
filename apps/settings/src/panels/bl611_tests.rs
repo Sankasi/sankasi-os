@@ -34,22 +34,20 @@ fn assert_switch(frame: &Renderer, theme: &Theme, x: i32, y: i32, on: bool, disa
         (x as f32 * scale).floor() as i32,
         (y as f32 * scale).floor() as i32,
     );
-    let mut track = if on {
+    // BL4446: the disabled switch draws switch_track/switch_knob directly
+    // (neutral disabled_face / disabled_fg), not the old veil-tinted tokens.
+    let mut track = if disabled {
+        sankasi_toolkit::standard::switch_track(on, false, theme.dark)
+    } else if on {
         theme.token("accent").unwrap()
     } else {
         theme.token("muted").unwrap()
     };
-    let mut knob = [255; 3];
-    if disabled {
-        let base = sankasi_toolkit::controls::raised(theme);
-        let keep = sankasi_toolkit::controls::spec::disabled_veil();
-        for colour in [&mut track, &mut knob] {
-            for c in 0..3 {
-                colour[c] =
-                    (base[c] as f32 + (colour[c] as f32 - base[c] as f32) * keep).round() as u8;
-            }
-        }
-    }
+    let mut knob = if disabled {
+        sankasi_toolkit::standard::switch_knob(on, false, theme.dark)
+    } else {
+        [255; 3]
+    };
     let mut checked = [0usize; 3];
     for py in (y as f32 * scale).floor() as i32..((y + 22) as f32 * scale).ceil() as i32 {
         for px in (x as f32 * scale).floor() as i32..((x + 40) as f32 * scale).ceil() as i32 {

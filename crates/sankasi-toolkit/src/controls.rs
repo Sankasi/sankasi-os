@@ -635,8 +635,14 @@ fn lerp(a: [u8; 3], b: [u8; 3], t: f32) -> [u8; 3] {
 /// The switch (40 x 22) at (x, y); `t` is 0 (off) .. 1 (on), animated by the caller's [`Tween`]. Track and knob move with
 /// `t`: the track colour mixes muted -> accent, the 18 px white knob slides 18 px.
 pub fn draw_switch(buf: &mut Renderer, theme: &Theme, x: i32, y: i32, t: f32, focused: bool) {
-    let off = theme.token("switch_off").unwrap_or([146, 156, 168]);
+    // BL4726 (design loop 7): the off track is NEUTRAL (the standard's grey, not the
+    // blue-tinted muted tone design read as "strongly blue"), the on track is the
+    // accent, and the knob colour follows the standard so the thumb position and
+    // tone both communicate the state in either theme.
+    let off = crate::standard::switch_track(false, true, theme.dark);
     let on = theme.token("accent").unwrap_or([53, 105, 189]);
+    let knob_off = crate::standard::switch_knob(false, true, theme.dark);
+    let knob_on = crate::standard::switch_knob(true, true, theme.dark);
     // BL4410: a hover halo around the switch
     let level = crate::hover::level(buf, (x, y, SWITCH_W, SWITCH_H), theme.reduce_motion);
     if level > 0.0 {
@@ -644,7 +650,7 @@ pub fn draw_switch(buf: &mut Renderer, theme: &Theme, x: i32, y: i32, t: f32, fo
     }
     aa_round_rect(buf, x as f32, y as f32, SWITCH_W as f32, SWITCH_H as f32, spec::radius("switch"), lerp(off, on, t));
     let kx = x as f32 + 2.0 + 18.0 * t.clamp(0.0, 1.0) + 9.0;
-    aa_circle(buf, kx, y as f32 + SWITCH_H as f32 / 2.0, 9.0, [255, 255, 255]);
+    aa_circle(buf, kx, y as f32 + SWITCH_H as f32 / 2.0, 9.0, lerp(knob_off, knob_on, t));
     if focused {
         draw_focus_ring_themed(buf, x as f32, y as f32, SWITCH_W as f32, SWITCH_H as f32, SWITCH_H as f32 / 2.0, theme);
     }

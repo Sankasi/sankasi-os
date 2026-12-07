@@ -722,7 +722,9 @@ mod tests {
         let theme = Theme::dark();
         let mut f = Renderer::new_scaled_f(260, 900, 1.0);
         f.clear(theme.bg);
-        let sb = Sidebar::new();
+        // BL4401: tools start collapsed; expand them so Overview is registered as a control.
+        let mut sb = Sidebar::new();
+        sb.tools_expanded = true;
         sb.draw(&mut f, &theme, &mut FontCache::new(13.0), &mut IconCache::new(), 0, 260, None);
         let acts: Vec<Act> = controls::all().into_iter().map(|h| h.act).collect();
         let folder = Act::Place(home.to_string_lossy().into_owned(), "Home".into());

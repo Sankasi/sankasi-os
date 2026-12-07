@@ -25,6 +25,9 @@ mod bl3303_tests;
 mod bl4144_tests;
 #[cfg(test)]
 mod bl4213_tests;
+#[cfg(test)]
+#[path = "bl4720_tests.rs"]
+mod bl4720_tests;
 #[path = "bl4143_tests.rs"]
 mod bl4143_tests;
 

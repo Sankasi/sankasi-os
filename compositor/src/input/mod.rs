@@ -3217,10 +3217,13 @@ impl InputSeat {
                         if pressed {
                             close_overlays(state);
                         }
-                    } else if to_client && keycode == 1 && crate::state::bar_popover_open(state) && !crate::state::launcher_wants_escape() {
+                    } else if keycode == 1 && crate::state::bar_popover_open(state) && !crate::state::launcher_wants_escape() {
                         // BL4478: Escape closes the launcher (and any other bar popover) when no inner layer
                         // wants Escape for itself. Without this, only Super toggled the launcher closed;
                         // Escape was consumed by the top-bar-unfocus branch or fell through unhandled.
+                        // BL4676: not gated on to_client — the launcher holds the keyboard on demand, so
+                        // with no window focused and no exclusive layer to_client was false and Escape
+                        // fell through to the no-focus path (the test machine: the launcher stayed open on Escape).
                         if pressed {
                             state.pending_dismiss_bar_popovers = true;
                         }
@@ -7203,7 +7206,8 @@ app_id: format!("com.test.window-{id}"),
         let key = |keycode, pressed| CollectedEvent::KeyboardKey { keycode, pressed };
         let mut state = CompositorState::new(test_output());
         add_test_window(&mut state, 1, 100, 100, 400, 300);
-        crate::windows::set_focus(&mut state, Some(WindowId(1)));
+        // BL4676: no window is focused — the real the test machine scenario. The launcher takes the keyboard
+        // on demand, not exclusively, so to_client is false; Escape must still dismiss it.
         let mut seat = InputSeat::new_test(1920, 1080);
         // Simulate a bar popover being open by injecting a minimal shell surface with the launcher namespace.
         let id = crate::state::ShellSurfaceId(999);
@@ -7256,7 +7260,8 @@ app_id: format!("com.test.window-{id}"),
         let key = |keycode, pressed| CollectedEvent::KeyboardKey { keycode, pressed };
         let mut state = CompositorState::new(test_output());
         add_test_window(&mut state, 1, 100, 100, 400, 300);
-        crate::windows::set_focus(&mut state, Some(WindowId(1)));
+        // BL4676: no window focused — the real the test machine scenario (the launcher holds the keyboard
+        // on demand, so to_client would be false without the BL4676 fix).
         let mut seat = InputSeat::new_test(1920, 1080);
         // Simulate a bar popover being open by injecting a minimal shell surface with the launcher namespace.
         let id = crate::state::ShellSurfaceId(998);

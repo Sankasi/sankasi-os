@@ -42,6 +42,9 @@ mod bl4215_tests;
 mod bl4399_tests;
 /// BL2819: notification live-region + tray a11y helpers, reachable from the shipped paths.
 mod bl2819_notif_a11y;
+#[cfg(test)]
+#[path = "bl4753_tests.rs"]
+mod bl4753_tests;
 
 #[cfg(test)]
 mod bl2819_wiring_tests;
@@ -71,6 +74,9 @@ mod bl1383_tests;
 mod bl1528_tests;
 #[cfg(test)]
 mod bl1162_pixel_tests;
+#[cfg(test)]
+#[path = "bl3325_tests.rs"]
+mod bl3325_tests;
 #[cfg(test)]
 mod bl3278_tests;
 

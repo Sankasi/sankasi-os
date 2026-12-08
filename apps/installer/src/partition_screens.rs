@@ -80,6 +80,7 @@ pub struct AlongsideLayout {
     pub error: Rect,
     pub slider: Rect,
     pub now: Rect,
+    pub proposed: Rect,
     pub bar: Rect,
     pub legend: [Rect; 2],
     pub limits: [Rect; 2],
@@ -98,10 +99,11 @@ pub fn alongside_layout(x: i32, y: i32, w: u32, systems: usize) -> AlongsideLayo
         error: r(88, 18, w),
         slider: r(114, 24, w),
         now: r(150, 18, w),
-        bar: r(174, 24, w),
-        legend: [r(210, 22, w), r(236, 22, w)],
-        limits: [r(270, 22, w), r(294, 22, w)],
-        height: y0 + 316 - y,
+        proposed: r(172, 18, w),
+        bar: r(196, 24, w),
+        legend: [r(232, 22, w), r(258, 22, w)],
+        limits: [r(292, 22, w), r(316, 22, w)],
+        height: y0 + 338 - y,
     }
 }
 
@@ -168,7 +170,7 @@ pub fn draw_alongside(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x
     let shown = if state.alongside_size_text.is_empty() { gib_text(orig.saturating_sub(state.alongside_resize_bytes)) } else { state.alongside_size_text.clone() };
     text_in(buf, font, (f.0, f.1, f.2 - 40, f.3), 12, &shown, primary, false);
     text_right(buf, font, (f.0 + f.2 as i32 - 44, f.1, 44, f.3), 4, "GiB", secondary);
-    if state.focus == 0 {
+    if state.content_focused(0) {
         sankasi_toolkit::focus::draw_focus_ring_themed(buf, f.0 as f32, f.1 as f32, f.2 as f32, f.3 as f32, 10.0, theme);
     }
     interact::add_hit(f, Hit::Focus(0));
@@ -181,6 +183,8 @@ pub fn draw_alongside(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x
     interact::add_hit(l.slider, Hit::Resize { left: l.slider.0, width: l.slider.2 });
     // the effect: Now, one bar, and what is in it named under it
     text_in(buf, font, l.now, 0, &format!("Now \u{b7} {} \u{b7} {}", os.display_name(), format_gib(orig)), secondary, false);
+    // BL4814: the bar shows the proposed split, not the current layout — say so above it
+    text_in(buf, font, l.proposed, 0, "Proposed layout after the split", primary, false);
     let keep = state.alongside_resize_bytes.min(orig);
     let frac = if orig == 0 { 1.0 } else { keep as f64 / orig as f64 };
     let b = l.bar;
@@ -199,9 +203,15 @@ pub fn draw_alongside(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x
         look::blend_rounded(buf, r.0, r.1 + 3, 16, 16, 4, col, 1.0);
         text_in(buf, font, (r.0 + 28, r.1, 280, r.3), 0, &name, primary, false);
         text_right(buf, font, (r.0 + r.2 as i32 - 156, r.1, 156, r.3), 0, &format_gib(bytes), secondary);
+        interact::record_label(&format!("{name} {size}", size = format_gib(bytes)));
     }
-    text_in(buf, font, l.limits[0], 0, &format!("{} must keep at least {}.", os.display_name(), format_gib(orig - hi)), secondary, false);
-    text_in(buf, font, l.limits[1], 0, &format!("Sankasi OS needs at least {}.", format_gib(lo)), secondary, false);
+    // BL4742/BL4814: the limits separate the kept minimum and the total capacity from the proposed split, in one unit (GiB, one decimal).
+    let l0 = format!("{} must keep at least {} of its {}.", os.display_name(), format_gib(orig - hi), format_gib(orig));
+    let l1 = format!("Sankasi OS needs at least {}; both parts total {}.", format_gib(lo), format_gib(orig));
+    text_in(buf, font, l.limits[0], 0, &l0, secondary, false);
+    text_in(buf, font, l.limits[1], 0, &l1, secondary, false);
+    interact::record_label(&l0);
+    interact::record_label(&l1);
 }
 
 // ───────────────────────────────────────────── Manual partitioning
@@ -225,7 +235,11 @@ pub struct CardLayout {
 #[derive(Clone, Debug)]
 pub struct ManualLayout {
     pub map: Rect,
-    /// BL4743: the parent disk's name under the map.
+    /// BL4808 (design loop 8): the tiny-partition legend on its own row between
+    /// the diagram and the disk heading — it used to sit on the disk-label row
+    /// and the two overlapped.
+    pub legend: Rect,
+    /// BL4743: the parent disk's name under the map and legend.
     pub disk_label: Rect,
     pub viewport: Rect,
     pub cards: Vec<CardLayout>,
@@ -235,9 +249,12 @@ pub struct ManualLayout {
 /// The screen for `n` partitions in a column `w` wide starting at `y`, with `avail_h` px to the primary button; the list starts at partition `scroll`.
 pub fn manual_layout(x: i32, y: i32, w: u32, avail_h: i32, n: usize, scroll: usize) -> ManualLayout {
     let map = (x, y, w, MAP_H);
-    // BL4743: a 20 px line under the map names the parent disk.
-    let disk_label = (x, y + MAP_H as i32 + 4, w, 20u32);
-    let vp_top = y + MAP_H as i32 + 4 + 20 + 8;
+    // BL4808: the diagram, the legend and the disk heading each get their own
+    // layout row: the legend line sits between the map and the disk label, so
+    // the two never overlap (the design loop 8 review's overlap complaint).
+    let legend = (x, y + MAP_H as i32 + 2, w, 18u32);
+    let disk_label = (x, y + MAP_H as i32 + 2 + 18 + 2, w, 20u32);
+    let vp_top = y + MAP_H as i32 + 2 + 18 + 2 + 20 + 8;
     let validation_h = 52;
     let max_h = (avail_h - MAP_H as i32 - 16 - 16 - validation_h).max(CARD_H);
     let vp_h = (n.max(1) as i32 * CARD_PITCH - (CARD_PITCH - CARD_H)).min(max_h).max(CARD_H);
@@ -267,7 +284,7 @@ pub fn manual_layout(x: i32, y: i32, w: u32, avail_h: i32, n: usize, scroll: usi
         t += CARD_PITCH;
     }
     let vy = vp_top + vp_h + 16;
-    ManualLayout { map, disk_label, viewport, cards, validation: [(x, vy, w, 22), (x, vy + 26, w, 22)] }
+    ManualLayout { map, legend, disk_label, viewport, cards, validation: [(x, vy, w, 22), (x, vy + 26, w, 22)] }
 }
 
 /// The partitions that make the layout valid and the ones still missing: (root assigned, EFI assigned).
@@ -343,8 +360,10 @@ pub fn draw_manual(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i
         }
     }
     if !legend.is_empty() {
-        let legend_r = (mx, my + mh as i32 + 2, mw, 16u32);
-        text_in(buf, font, legend_r, 0, &legend, secondary, false);
+        // BL4808: the legend has its own row in the layout (l.legend), never the
+        // disk-label row it used to share.
+        text_in(buf, font, l.legend, 0, &legend, secondary, false);
+        interact::record_label(&legend);
     }
     if n == 0 {
         text_in(buf, font, l.viewport, 0, "No partitions found on this disk.", primary, false);
@@ -453,90 +472,70 @@ pub fn draw_confirm_manual(buf: &mut Renderer, theme: &Theme, font: &mut FontCac
     let primary = theme.token("text_primary").unwrap_or(theme.fg);
     let secondary = theme.token("text_secondary").unwrap_or(theme.mut_);
     let surface = look::surface(theme);
-    let divider = theme.token("divider").or_else(|| theme.token("border")).unwrap_or(theme.line);
 
-    // Title
-    let title = "Confirm your layout";
+    // BL4806 (design loop 8, the test machine): one heading — the step label already says
+    // "Confirm installation", so the screen no longer draws a second one.
+    let title = "Confirm installation";
     look::with_fonts(|f| { look::text_centered(buf, &mut f.title, x + w as i32 / 2, y + 8, title, primary); });
     interact::record_label(title);
 
-    // Subtitle explaining what follows
     let subtitle = "These partitions will be used during installation:";
     text_in(buf, font, (x, y + 48, w, 22), 0, subtitle, secondary, false);
 
-    // Column headers
-    let hdr_y = y + 80;
-    let col_device = x + 12;
-    let col_size = x + 140;
-    // BL4743: wider type/action columns so "File system" and "Format (erases)" are not cut.
-    let col_fs = x + 230;
-    let col_mount = x + 310;
-    let col_action = x + w as i32 - 150;
-    let hdr_h: u32 = 20;
-    text_in(buf, font, (col_device, hdr_y, 120, hdr_h), 0, "Partition", secondary, true);
-    text_in(buf, font, (col_size, hdr_y, 80, hdr_h), 0, "Size", secondary, true);
-    // BL4743: the type column is the file system; the Action column is what will
-    // be DONE (Format erases, Keep does not) — the two are never conflated.
-    text_in(buf, font, (col_fs, hdr_y, 90, hdr_h), 0, "File system", secondary, true);
-    text_in(buf, font, (col_mount, hdr_y, 120, hdr_h), 0, "Mount", secondary, true);
-    text_in(buf, font, (col_action, hdr_y, 140, hdr_h), 0, "Action", secondary, true);
-
-    // Divider under headers
-    buf.fill_rect(x + 8, hdr_y + hdr_h as i32 + 4, w - 16, 1, divider);
-
-    // Partition rows
-    let row_h: i32 = 32;
-    let mut ry = hdr_y + hdr_h as i32 + 12;
-    let max_rows = ((h - (ry - y) - 20) / row_h).max(1) as usize;
-    for (i, p) in state.manual_partitions.iter().enumerate().take(max_rows) {
+    // BL4806: stacked partition summaries replace the five-column table whose
+    // Mount and Action columns collided at the 480 px column width. Each
+    // partition gets its own card with two rows: the FULL device path (no
+    // middle ellipsis — completeness matters most on destructive targets)
+    // with its size, then the file system, mount point and action, each in
+    // its own box on its own line so nothing overlaps.
+    let card_h: i32 = 48;
+    let mut cy = y + 80;
+    let reserve = 64; // summary + data-loss lines stay visible
+    for p in state.manual_partitions.iter() {
         if p.mount_point.is_empty() && !p.format {
-            // Skip unmounted, unformatted partitions — they are not part of the install.
             continue;
         }
-        // Alternate row background for readability
-        if i % 2 == 0 {
-            look::blend_rounded(buf, x + 4, ry - 4, w - 8, row_h as u32, 4, surface, 0.5);
+        if cy + card_h > y + h - reserve {
+            break;
         }
-        let dev = fit(font, &p.device, 120.0, true);
-        text_in(buf, font, (col_device, ry, 120, 22), 0, &dev, primary, false);
-        text_in(buf, font, (col_size, ry, 80, 22), 0, &format_human_bytes(p.size_bytes), secondary, false);
-        let fs_text = if p.filesystem.is_empty() { "—" } else { &p.filesystem };
-        text_in(buf, font, (col_fs, ry, 90, 22), 0, fs_text, primary, false);
-        let mount_text = if p.mount_point.is_empty() { "—" } else { &p.mount_point };
-        text_in(buf, font, (col_mount, ry, 120, 22), 0, mount_text, primary, false);
+        look::blend_rounded(buf, x, cy, w, card_h as u32, 6, surface, 0.5);
+        let size = format_human_bytes(p.size_bytes);
+        text_in(buf, font, (x + 12, cy + 8, w - 24 - 90, 22), 0, &p.device, primary, false);
+        text_right(buf, font, (x + w as i32 - 92, cy + 8, 80, 22), 0, &size, secondary);
+        let fs_text = if p.filesystem.is_empty() { "—".to_string() } else { p.filesystem.clone() };
+        let mount_text = if p.mount_point.is_empty() { "—".to_string() } else { p.mount_point.clone() };
+        let detail = format!("File system {} · Mount {}", fs_text, mount_text);
+        text_in(buf, font, (x + 12, cy + 30, w - 24 - 150, 20), 0, &detail, primary, false);
         let action = if p.format { "Format (erases)" } else { "Keep data" };
         let action_col = if p.format { theme.danger } else { secondary };
-        text_in(buf, font, (col_action, ry, 140, 22), 0, action, action_col, true);
-        ry += row_h;
+        text_right(buf, font, (x + w as i32 - 162, cy + 30, 150, 20), 0, action, action_col);
+        cy += card_h + 6;
     }
 
     // Summary line at the bottom
     let format_count = state.manual_partitions.iter().filter(|p| p.format).count();
-    let keep_count = state.manual_partitions.iter().filter(|p| !p.format && (!p.mount_point.is_empty() || p.format)).count();
+    let keep_count = state.manual_partitions.iter().filter(|p| !p.format && !p.mount_point.is_empty()).count();
     let summary = format!(
         "{} partition{} will be formatted, {} kept.",
         format_count,
         if format_count == 1 { "" } else { "s" },
         keep_count
     );
-    let sy = (y + h - 40).max(ry + 16);
-    text_in(buf, font, (x, sy, w, 22), 0, &summary, secondary, false);
-    // BL4735 (design loop 7): the confirmation names the target and the data-loss
-    // consequence in plain words, so the commit boundary is explicit.
+    let mut ly = (y + h - reserve + 4).max(cy + 6);
+    text_in(buf, font, (x, ly, w, 20), 0, &summary, secondary, false);
+    ly += 20;
+    // BL4806: every affected partition is named IN FULL, one per line — the
+    // destructive warning never truncates a device identifier.
+    for p in state.manual_partitions.iter().filter(|p| p.format) {
+        let line = format!("Formatting {} erases ALL data on it.", p.device);
+        text_in(buf, font, (x, ly, w, 20), 0, &line, theme.danger, true);
+        interact::record_label(&line);
+        ly += 18;
+    }
     if format_count > 0 {
-        let target = state
-            .manual_partitions
-            .iter()
-            .filter(|p| p.format)
-            .map(|p| p.device.as_str())
-            .collect::<Vec<_>>()
-            .join(", ");
-        let consequence = format!(
-            "Formatting erases ALL data on {}. This cannot be undone.",
-            target
-        );
-        text_in(buf, font, (x, sy + 22, w, 22), 0, &consequence, theme.danger, true);
-        interact::record_label(&consequence);
+        let line = "This cannot be undone.";
+        text_in(buf, font, (x, ly, w, 20), 0, line, theme.danger, true);
+        interact::record_label(line);
     }
 }
 
@@ -587,7 +586,7 @@ mod bl4735_tests {
 mod bl4743_tests {
     use super::*;
 
-    fn part(device: &str, size: u64, fs: &str, mount: &str, format: bool) -> crate::state::ManualPartitionEntry {
+    pub(super) fn part(device: &str, size: u64, fs: &str, mount: &str, format: bool) -> crate::state::ManualPartitionEntry {
         crate::state::ManualPartitionEntry {
             device: device.into(),
             size_bytes: size,
@@ -598,7 +597,7 @@ mod bl4743_tests {
         }
     }
 
-    fn state_with(parts: Vec<crate::state::ManualPartitionEntry>) -> crate::state::InstallerState {
+    pub(super) fn state_with(parts: Vec<crate::state::ManualPartitionEntry>) -> crate::state::InstallerState {
         let mut state = crate::state::InstallerState::new(true);
         state.step = crate::state::Step::ManualPartition;
         state.partition_mode = crate::state::PartitionMode::Manual;
@@ -650,4 +649,87 @@ mod bl4743_tests {
         assert!(joined2.contains("Format (erases)"), "confirmation distinguishes the erase action: {labels2:?}");
         assert!(joined2.contains("Keep data"), "confirmation names the keep action: {labels2:?}");
     }
+}
+
+#[cfg(test)]
+mod bl4806_tests {
+    use super::*;
+
+    pub(super) fn part(device: &str, size: u64, fs: &str, mount: &str, format: bool) -> crate::state::ManualPartitionEntry {
+        crate::state::ManualPartitionEntry {
+            device: device.into(),
+            size_bytes: size,
+            filesystem: fs.into(),
+            mount_point: mount.into(),
+            format,
+            label: String::new(),
+        }
+    }
+
+    fn confirm_labels() -> Vec<String> {
+        let mut state = crate::state::InstallerState::new(true);
+        state.step = crate::state::Step::ConfirmManual;
+        state.partition_mode = crate::state::PartitionMode::Manual;
+        state.manual_partitions = vec![
+            part("/dev/nvme0n1p2", 50 << 30, "ext4", "/", true),
+            part("/dev/nvme0n1p3", 10 << 30, "ext4", "/home", false),
+            part("/dev/nvme0n1p1", 500 << 20, "vfat", "/boot/efi", false),
+        ];
+        let mut buf = Renderer::new(960, 640);
+        crate::draw_frame(&mut buf, &Theme::dark(), &mut FontCache::new(16.0), &state);
+        let json: serde_json::Value = serde_json::from_str(&crate::interact::dump_json("x", (0., 0.))).unwrap();
+        json["labels"].as_array().unwrap().iter().map(|l| l.as_str().unwrap().to_string()).collect()
+    }
+
+    /// BL4806 (design loop 8, the test machine): the confirmation replaces the colliding
+    /// five-column table with stacked rows — every device path, mount point
+    /// and action appears in full, one heading only, and each destructive
+    /// target is named completely on its own line without truncation.
+    #[test]
+    fn bl4806_confirmation_stacked_rows_full_paths_one_heading_no_truncation() {
+        let labels = confirm_labels();
+        let joined = labels.join(" ");
+        // one heading, not two
+        assert_eq!(labels.iter().filter(|l| l.as_str() == "Confirm installation").count(), 1, "exactly one heading: {labels:?}");
+        assert!(!joined.contains("Confirm your layout"), "no second heading: {labels:?}");
+        // every device path appears in full, including in the destructive lines
+        for d in ["/dev/nvme0n1p1", "/dev/nvme0n1p2", "/dev/nvme0n1p3"] {
+            assert!(joined.contains(d), "full path {d} present: {labels:?}");
+        }
+        assert!(labels.iter().any(|l| l == "Formatting /dev/nvme0n1p2 erases ALL data on it."), "destructive line names the whole device: {labels:?}");
+        // mount points are readable in their own stacked detail rows
+        assert!(joined.contains("Mount /"), "mount in its own row: {labels:?}");
+        assert!(joined.contains("Mount /home"), "mount /home: {labels:?}");
+        assert!(joined.contains("Mount /boot/efi"), "mount /boot/efi: {labels:?}");
+        // actions render without collision (kept actions and erase action)
+        assert!(joined.contains("Format (erases)"), "erase action: {labels:?}");
+        assert!(labels.iter().filter(|l| l.as_str() == "Keep data").count() >= 2, "keep actions for the two kept partitions: {labels:?}");
+        // no label is ellipsis-truncated
+        assert!(labels.iter().all(|l| !l.contains('…')), "no truncated labels: {labels:?}");
+    }
+    /// BL4808 (design loop 8, manual partitioning): the partition diagram, the
+    /// tiny-partition legend and the disk heading each occupy their own layout
+    /// row — the legend used to share the disk-label row and the two overlapped.
+    #[test]
+    fn bl4808_legend_disk_label_and_map_have_separate_rows() {
+        // tiny partitions (both under 24 px of the map) force the legend line on
+        let state = super::bl4743_tests::state_with(vec![
+            super::bl4743_tests::part("/dev/vda1", 500 << 20, "vfat", "/boot/efi", false),
+            super::bl4743_tests::part("/dev/vda2", 1 << 20, "ext4", "/", true),
+        ]);
+        let l = manual_layout(24, 120, 640, 520, state.manual_partitions.len(), 0);
+        // the legend row sits strictly between the map and the disk heading
+        let legend_bottom = l.legend.1 + l.legend.3 as i32;
+        assert!(legend_bottom <= l.disk_label.1, "the legend row ends before the disk heading begins: legend {:?} vs disk {:?}", l.legend, l.disk_label);
+        assert!(l.disk_label.1 + l.disk_label.3 as i32 <= l.viewport.1, "the disk heading ends before the cards begin: {:?} vs {:?}", l.disk_label, l.viewport);
+        // the drawn screen records the legend and the disk label as two disjoint bands of text
+        let mut buf = Renderer::new(960, 640);
+        crate::draw_frame(&mut buf, &Theme::dark(), &mut FontCache::new(16.0), &state);
+        let json: serde_json::Value = serde_json::from_str(&crate::interact::dump_json("x", (0., 0.))).unwrap();
+        let labels: Vec<String> = json["labels"].as_array().unwrap().iter().map(|l| l.as_str().unwrap().to_string()).collect();
+        let joined = labels.join(" ");
+        assert!(joined.contains("2 = /dev/vda2"), "the tiny partition still has its legend entry: {labels:?}");
+        assert!(joined.contains("QEMU HARDDISK"), "the parent disk is still named: {labels:?}");
+    }
+
 }

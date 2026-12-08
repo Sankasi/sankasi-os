@@ -56,6 +56,7 @@ fn bl4355_the_alongside_screen_opens_with_the_system_to_keep_chosen() {
     let mut s = state_with_os();
     s.step = Step::PartitionMode;
     s.partition_mode = PartitionMode::Alongside;
+    s.partition_mode_chosen = true; // BL4807: alongside is a deliberate choice
     assert!(s.alongside_target_partition.is_none());
     assert!(s.advance(), "alongside is offered (a system with room)");
     assert_eq!(s.step, Step::InstallAlongside);

@@ -32,6 +32,8 @@ fn mime_label(mime: &str) -> String {
 pub fn describe(act: &Act) -> (Role, String) {
     match act {
         Act::TestSound => return (Role::Button, format!("{}{}", if crate::sound_feedback::playback()==crate::sound_feedback::Playback::Playing {"Test sound, playing. "} else {"Test sound. "},crate::sound_feedback::playback_text())),
+        // BL4838: the wired status-card action names what it configures and what it does now, so it is actionable without context
+        Act::WiredConfigure => return (Role::Button, if crate::network::wired::is_open() { "Done, close the wired connection settings".into() } else { "Configure the wired connection".into() }),
         Act::BarOutput(name) => return (Role::Switch, format!("Show top bar on {}", crate::desktop_config::friendly_output_name(name))),
         Act::AskSankasi => return (Role::Switch, format!("Ask Sankasi, {}", if crate::ask_sankasi::enabled() { "on" } else { "off" })),
         Act::CheckUpdates => return (Role::Button, crate::about_updates::with(|flow| format!("{}. {}", flow.label(), flow.status()))),

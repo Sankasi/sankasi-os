@@ -1006,16 +1006,26 @@ delete_dialog: DeleteDialogState::Hidden,
                 text_center(buf, &mut fonts.mono, r, &format!("{pct}%"), tok(theme, "text_primary"));
             } else {
                 let disabled = (*id == "zoom:one" && at_one) || (*id == "zoom:fit" && at_fit);
-                let hover = !disabled && self.hover.as_deref() == Some(*id);
-                let surface = tok(theme, "surface");
-                let border = if disabled { mix(surface, tok(theme, "border"), 0.4) } else { tok(theme, "border") };
-                let ink = if disabled { mix(surface, tok(theme, "text_action"), 0.4) } else { tok(theme, "text_action") };
-                if hover {
-                    rrect(buf, r, 6.0, tok(theme, if self.pointer_down { "selected" } else { "hover" }));
-                }
-                stroke(buf, r, 6.0, border, if hover { tok(theme, if self.pointer_down { "selected" } else { "hover" }) } else { surface });
-                text_center(buf, &mut fonts.caption, r, label, ink);
-                if !disabled {
+                if disabled {
+                    // BL4817 (design loop 8, the test laptop light theme): a disabled zoom control wears the
+                    // shared neutral disabled face and label (design B4), never a washed-out
+                    // enabled colour, so enabled and disabled states are distinguishable.
+                    sankasi_toolkit::controls::draw_button_disabled(buf, theme, r.0, r.1, r.2, r.3);
+                    text_center(buf, &mut fonts.caption, r, label, sankasi_toolkit::controls::disabled_label(theme));
+                } else {
+                    let hover = self.hover.as_deref() == Some(*id);
+                    let surface = tok(theme, "surface");
+                    let border = tok(theme, "border");
+                    let ink = tok(theme, "text_action");
+                    if hover {
+                        rrect(buf, r, 6.0, tok(theme, if self.pointer_down { "selected" } else { "hover" }));
+                    }
+                    stroke(buf, r, 6.0, border, if hover { tok(theme, if self.pointer_down { "selected" } else { "hover" }) } else { surface });
+                    text_center(buf, &mut fonts.caption, r, label, ink);
+                    // BL4817: the keyboard-focused control wears the shared focus ring.
+                    if self.focus.as_deref() == Some(*id) {
+                        sankasi_toolkit::controls::draw_focus_ring_for(buf, theme, r.0, r.1, r.2, r.3, "control");
+                    }
                     self.hits.add(r, *id);
                 }
             }
@@ -1047,7 +1057,11 @@ delete_dialog: DeleteDialogState::Hidden,
     }
 
     fn draw_empty(&mut self, buf: &mut Renderer, theme: &Theme, fonts: &mut Fonts, cw: i32, ch: i32) {
-        // BL4155: rose tile with white glyph replaces mono picture_icon.
+        // BL4155: colourful tile with white glyph replaces mono picture_icon.
+        // BL4748 (design loop 7 the test machine: "match its identity and colour more closely to the
+        // orange Image Viewer icon in the top bar"): the tile is tangerine, the palette's
+        // orange, the app icon's own colour family (tile-colors.json image-viewer), so the
+        // empty state and the app chrome read as one app.
         // BL4444: 64 px (was 48: the glyph came out at 28 px with visibly rough edges, design 5 Dec).
         // Layout: tile + gap + heading + gap + action button, centred in canvas.
         let tile_size = 64i32;
@@ -1056,7 +1070,7 @@ delete_dialog: DeleteDialogState::Hidden,
         let top = (ch - group) / 2;
         let tile_x = (cw - tile_size) / 2;
         let tile_y = top;
-        let tile = IconTile::new("rose", "image", tile_size, 12.0);
+        let tile = IconTile::new("tangerine", "image", tile_size, 12.0);
         // The icon_tile primitive needs an IconCache; construct a temporary one
         // for headless rendering (no SVG assets loaded, gradient tile still draws).
         let mut icons = sankasi_toolkit::icons::IconCache::new();

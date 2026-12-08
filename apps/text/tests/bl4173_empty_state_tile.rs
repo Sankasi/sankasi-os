@@ -19,7 +19,7 @@ fn bl4173_uses_cyan_icon_hue() {
     let src = include_str!("../src/app.rs");
     // Anchor on implementation comment, not struct field comment.
     let pos = src.find("BL4173: empty document state").unwrap_or(0);
-    let block = &src[pos..pos.min(src.len()).saturating_add(2400)];
+    let block = &src[pos..pos.min(src.len()).saturating_add(3200)];
     assert!(
         block.contains("IconTile::new(\"cyan\", \"file-text\"") && block.contains("icon_tile_faded"),
         "BL4173: empty state tile must be the cyan toolkit tile with a document glyph"
@@ -27,15 +27,18 @@ fn bl4173_uses_cyan_icon_hue() {
     assert!(!block.contains("aa_round_rect_a(buf, tile_x"), "BL4444: the tile is not drawn as two stacked halves");
 }
 
-/// BL4173: tile size is 48 px per spec.
+/// BL4173 (re-anchored by BL4830): the compact empty-state hint tile. The design loop 8
+/// review (14-sankasi-text.png) found the large central onboarding block competing with
+/// the active caret and gutter, so the hint is deliberately smaller now - the tile is
+/// 36 px - and still fades out at the first keystroke.
 #[test]
 fn bl4173_tile_size_is_48() {
     let src = include_str!("../src/app.rs");
-    let pos = src.find("BL4173: empty document state").unwrap_or(0);
-    let block = &src[pos..pos.min(src.len()).saturating_add(2400)];
+    let pos = src.find("BL4830 (design loop 8 the test machine").unwrap_or(0);
+    let block = &src[pos..pos.min(src.len()).saturating_add(1200)];
     assert!(
-        block.contains("48i32") || block.contains("48 i32"),
-        "BL4173: tile size must be 48 px"
+        block.contains("36i32"),
+        "BL4830: the compact hint tile must stay 36 px"
     );
 }
 

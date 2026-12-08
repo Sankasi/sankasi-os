@@ -382,32 +382,34 @@ pub fn step_tree(state: &InstallerState) -> A11yNode {
         Step::Summary => {
             // Summary cards as groups.
             let disk = state.selected_disk.and_then(|i| state.disks.get(i));
+            // BL4839: an edit action identifies its scope — the step it goes back to,
+            // the same "Edit <step title>" wording the card's link announces.
             children.push(A11yNode {
                 role: Role::Group,
                 label: "Disk".into(),
                 value: disk.map(|d| format!("{} {}", d.device, d.model)),
-                actions: vec!["Edit"],
+                actions: vec!["Edit Choose where to install"],
                 children: Vec::new(),
             });
             children.push(A11yNode {
                 role: Role::Group,
                 label: "Installation".into(),
                 value: Some(if state.encrypt { "Encrypted".into() } else { "Not encrypted".into() }),
-                actions: vec!["Edit"],
+                actions: vec!["Edit Installation type"],
                 children: Vec::new(),
             });
             children.push(A11yNode {
                 role: Role::Group,
                 label: "Account".into(),
                 value: Some(format!("{} ({})", state.user.full_name, state.user.username)),
-                actions: vec!["Edit"],
+                actions: vec!["Edit Create your account"],
                 children: Vec::new(),
             });
             children.push(A11yNode {
                 role: Role::Group,
                 label: "Language and region".into(),
                 value: Some(format!("{}, {}, {}", state.locale, state.user.keyboard_layout, state.user.timezone)),
-                actions: vec!["Edit"],
+                actions: vec!["Edit Keyboard Layout"],
                 children: Vec::new(),
             });
         }

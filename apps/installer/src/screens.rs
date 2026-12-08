@@ -149,11 +149,11 @@ pub fn draw_user_setup(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, 
         });
         interact::record_label(msg);
     };
-    let full = crate::look::Field::new("Full name", cx, cy, col_w as u32).with_value(&state.user.full_name).with_placeholder("Your full name").with_focus(state.focus == 0).with_index(0);
+    let full = crate::look::Field::new("Full name", cx, cy, col_w as u32).with_value(&state.user.full_name).with_placeholder("Your full name").with_focus(state.content_focused(0)).with_index(0);
     cy = full.draw(buf, theme, font) - 14 + gap;
     // username, and the inline error under it
     let error = if state.user.username.is_empty() { None } else { crate::state::username_error(&state.user.username) };
-    let mut user = crate::look::Field::new("Username", cx, cy, col_w as u32).with_value(&state.user.username).with_placeholder("e.g. ann").with_focus(state.focus == 1).with_index(1);
+    let mut user = crate::look::Field::new("Username", cx, cy, col_w as u32).with_value(&state.user.username).with_placeholder("e.g. ann").with_focus(state.content_focused(1)).with_index(1);
     if error.is_some() {
         user = user.with_ring(theme.danger);
     }
@@ -165,7 +165,7 @@ pub fn draw_user_setup(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, 
         cy += 4 + 16;
     }
     cy += gap;
-    let password = crate::look::Field::new("Password", cx, cy, col_w as u32).with_value(&state.user.password_plain).with_placeholder("Choose a password").with_mask(!state.account_reveal).with_focus(state.focus == 2).with_index(2);
+    let password = crate::look::Field::new("Password", cx, cy, col_w as u32).with_value(&state.user.password_plain).with_placeholder("Choose a password").with_mask(!state.account_reveal).with_focus(state.content_focused(2)).with_index(2);
     let (_, pbox_y, _, pbox_h) = password.box_rect(font);
     password.draw(buf, theme, font);
     reveal_eye(buf, theme, cx + col_w - 36, pbox_y + (pbox_h as i32 - 24) / 2, state.account_reveal);
@@ -199,7 +199,7 @@ pub fn draw_user_setup(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, 
     }
     cy += gap;
     let mismatch = !state.user.password_confirm.is_empty() && state.user.password_plain != state.user.password_confirm;
-    let mut confirm = crate::look::Field::new("Confirm password", cx, cy, col_w as u32).with_value(&state.user.password_confirm).with_placeholder("Type it again").with_mask(!state.account_reveal).with_focus(state.focus == 3).with_index(3);
+    let mut confirm = crate::look::Field::new("Confirm password", cx, cy, col_w as u32).with_value(&state.user.password_confirm).with_placeholder("Type it again").with_mask(!state.account_reveal).with_focus(state.content_focused(3)).with_index(3);
     if mismatch {
         confirm = confirm.with_ring(theme.danger);
     }
@@ -227,16 +227,21 @@ pub fn draw_user_setup(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, 
         sankasi_toolkit::text::draw_text_baseline(buf, &mut f.small, cx, base, "Share anonymous usage reports.", theme.mut_);
     });
     interact::record_label("Share anonymous usage reports.");
-    sankasi_toolkit::controls::draw_switch(buf, theme, cx + col_w - sw, cy, if state.telemetry_on() { 1.0 } else { 0.0 }, state.focus == 4);
+    sankasi_toolkit::controls::draw_switch(buf, theme, cx + col_w - sw, cy, if state.telemetry_on() { 1.0 } else { 0.0 }, state.content_focused(4));
     interact::add_hit((cx, cy - 4, col_w as u32, 32), Hit::Telemetry);
     // BL4745: the details are available where the choice is made: what is shared and where to change it.
+    // BL4839: the copy stays within its surface — the sentence wraps inside the 320 px column like every
+    // other line on this screen, it never runs past the fields' right edge.
     let detail = "No personal data is collected; you can change this anytime in Settings.";
+    let detail_lines = look::with_fonts(|f| look::wrap_text(&mut f.small, detail, col_w as f32 - 8.0));
     look::with_fonts(|f| {
-        let base = cy + 24 + f.small.ascent().round() as i32;
-        sankasi_toolkit::text::draw_text_baseline(buf, &mut f.small, cx, base, detail, theme.mut_);
+        for (i, line) in detail_lines.iter().enumerate() {
+            let base = cy + 24 + i as i32 * 16 + f.small.ascent().round() as i32;
+            sankasi_toolkit::text::draw_text_baseline(buf, &mut f.small, cx, base, line, theme.mut_);
+        }
     });
     interact::record_label(detail);
-    cy += 24 + 16;
+    cy += 24 + detail_lines.len() as i32 * 16 + 16;
     // the popover: a card under the picture with the sixteen pictures in four rows of four; a pick closes it
     if state.avatar_popover {
         let (cell, gap, pad) = (40i32, 8i32, 16i32);
@@ -305,7 +310,7 @@ pub fn draw_privacy(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: 
     look::blend_rounded(buf, cx + 1, y + 1, card_w as u32 - 2, card_h as u32 - 2, 13, look::surface(theme), 1.0);
     // the switch, centred on the label's first line
     let (sx, sy) = (cx + pad, y + pad - 1);
-    sankasi_toolkit::controls::draw_switch(buf, theme, sx, sy, if state.telemetry_on() { 1.0 } else { 0.0 }, state.focus == 0);
+    sankasi_toolkit::controls::draw_switch(buf, theme, sx, sy, if state.telemetry_on() { 1.0 } else { 0.0 }, state.content_focused(0));
     interact::add_hit((cx, y, card_w as u32, card_h as u32), Hit::Telemetry);
     text(buf, font, label_x, y + pad, label, theme.fg);
     interact::record_label(label);
@@ -431,7 +436,7 @@ pub fn draw_luks_passphrase(buf: &mut Renderer, theme: &Theme, font: &mut FontCa
     let (cx, top, fw) = l.column;
     // the passphrase field
     text(buf, font, cx, top, "Passphrase", secondary);
-    luks_field(buf, theme, font, l.field, l.eye, &state.luks_passphrase, "Passphrase", state.luks_show_passphrase, state.focus == 0, border, 0, state.focus == 2, Hit::LuksShowPassphrase);
+    luks_field(buf, theme, font, l.field, l.eye, &state.luks_passphrase, "Passphrase", state.luks_show_passphrase, state.content_focused(0), border, 0, state.content_focused(2), Hit::LuksShowPassphrase);
     // the meter: nothing lit under 8 characters; then Weak / Fair / Strong by the same heuristic as the account password
     let len = state.luks_passphrase.chars().count();
     let strength = PasswordStrength::from_password(&state.luks_passphrase);
@@ -481,7 +486,7 @@ pub fn draw_luks_passphrase(buf: &mut Renderer, theme: &Theme, font: &mut FontCa
     } else {
         state.luks_mismatch_since.set(None);
     }
-    luks_field(buf, theme, font, l.confirm, l.confirm_eye, &state.luks_passphrase_confirm, "Confirm Passphrase", state.luks_show_confirm, state.focus == 1, if mismatch { danger } else { border }, 1, state.focus == 3, Hit::LuksShowConfirm);
+    luks_field(buf, theme, font, l.confirm, l.confirm_eye, &state.luks_passphrase_confirm, "Confirm Passphrase", state.luks_show_confirm, state.content_focused(1), if mismatch { danger } else { border }, 1, state.content_focused(3), Hit::LuksShowConfirm);
     if mismatch {
         let a = instant_fade(state.luks_mismatch_since.get(), now, theme.reduce_motion);
         let msg = "Passphrases do not match";
@@ -550,6 +555,7 @@ pub fn draw_keyboard_layout(buf: &mut Renderer, theme: &Theme, font: &mut FontCa
     let primary = theme.token("text_primary").unwrap_or(theme.fg);
     let secondary = theme.token("text_secondary").unwrap_or(theme.mut_);
     let muted = theme.token("text_muted").unwrap_or(secondary);
+    let success = theme.token("success").unwrap_or(theme.ok);
     let (cx, _) = l.column;
     // the label
     look::with_fonts(|f| {
@@ -571,7 +577,7 @@ pub fn draw_keyboard_layout(buf: &mut Renderer, theme: &Theme, font: &mut FontCa
         let cw2 = 12 - 2 * r;
         look::blend_rounded(buf, dx + dw as i32 - 12 - 9 - cw2 / 2 + 6, dy + 14 + r, cw2.max(1) as u32, 1, 0, secondary, 1.0);
     }
-    if state.focus == 0 {
+    if state.content_focused(0) {
         sankasi_toolkit::focus::draw_focus_ring_themed(buf, dx as f32, dy as f32, dw as f32, dh as f32, 10.0, theme);
     }
     interact::add_hit((dx, dy, dw, dh), Hit::KeyboardDropdown);
@@ -594,8 +600,10 @@ pub fn draw_keyboard_layout(buf: &mut Renderer, theme: &Theme, font: &mut FontCa
             if let Some(ch) = crate::keyboard_diagram::legend(code, key, shift) {
                 let s = ch.to_string();
                 let ink = if down { theme.token("accent_fg").unwrap_or([255, 255, 255]) } else { primary };
-                // BL4741: key legends comfortably readable — mono 16 on the enlarged keys
-                sankasi_toolkit::typography::with_role_scaled(sankasi_toolkit::typography::Role::Mono, font.role_scale(), |f| {
+                // BL4741/BL4839: key legends comfortably readable — a fixed 16 px logical mono on the
+                // enlarged keys (mono 12 x 1.333), the diagram's own scale rather than the session's
+                // font scale, so every preview key keeps a readable label whatever the installer runs at.
+                sankasi_toolkit::typography::with_role_scaled(sankasi_toolkit::typography::Role::Mono, 1.333, |f| {
                     let tw = f.measure(&s) as i32;
                     let base = ry + (kh - f.line_height().round() as i32) / 2 + f.ascent().round() as i32;
                     draw_text_baseline(buf, f, rx + (kw - tw) / 2, base, &s, ink);
@@ -623,14 +631,23 @@ pub fn draw_keyboard_layout(buf: &mut Renderer, theme: &Theme, font: &mut FontCa
             t.remove(0);
         }
         let end = draw_text_baseline(buf, font, tx + 12, ty + 9 + font.ascent().round() as i32, &t, primary);
-        if state.focus == 1 {
+        if state.content_focused(1) {
             look::blend_rounded(buf, end + 1, ty + 9, 2, th - 18, 1, theme.accent, 1.0);
         }
     }
-    if state.focus == 1 {
+    if state.content_focused(1) {
         sankasi_toolkit::focus::draw_focus_ring_themed(buf, tx as f32, ty as f32, tw as f32, th as f32, 10.0, theme);
     }
     interact::add_hit((tx, ty, tw, th), Hit::Focus(1));
+    // BL4815: readable confirmation feedback — once something has been typed, the layout's characters are confirmed in the ok colour
+    if !state.keyboard_test.is_empty() {
+        let msg = "Characters appear as expected on the chosen layout.";
+        look::with_fonts(|f| {
+            let base = l.test.1 + l.test.3 as i32 + 4 + f.small.ascent().round() as i32;
+            sankasi_toolkit::text::draw_text_baseline(buf, &mut f.small, tx, base, msg, success);
+        });
+        interact::record_label(msg);
+    }
     // the open list sits over the diagram
     if state.keyboard_dropdown_open {
         let rows = kb_dropdown_rows(&l, state);
@@ -678,23 +695,32 @@ fn summary_card(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32,
         let base = iy + f.headline.ascent().round() as i32;
         draw_text_baseline(buf, &mut f.headline, ix, base, title, theme.fg);
     });
-    // the Edit link, right-aligned, accent coloured, underlined, clickable
-    let ew = font.measure("Edit") as i32;
+    // BL4735: the review link states what it does — it goes back to that step's
+    // setup and continues setup; it never starts any change. BL4834: the label is
+    // the short word Edit; which step it opens is the card the link sits on.
+    let link = "Edit".to_string();
+    let ew = font.measure(&link) as i32;
     let ex = ix + iw - ew;
-    text(buf, font, ex, iy + 1, "Edit", theme.accent);
+    text(buf, font, ex, iy + 1, &link, theme.accent);
     look::blend_rounded(buf, ex, iy + 22, ew as u32, 1, 0, theme.accent, 0.8);
     interact::add_hit((ex - 10, iy - 6, ew as u32 + 20, 32), Hit::GoTo(edit));
+    interact::record_label(&link);
+    interact::record_label(&format!("Edit {}", edit.title()));
     let value_w = (iw - SUMMARY_LABEL_W).max(60);
     let mut ry = iy + SUMMARY_TITLE_H;
     for (k, v) in rows {
         text(buf, font, ix, ry, k, theme.mut_);
         interact::record_label(k);
         let lines = look::wrap_text(font, v, value_w as f32);
+        // BL4834: every summary value is itself editable — clicking the value goes
+        // to the same setup step as the card's Edit link.
+        let row_h = lines.len().max(1) as i32 * SUMMARY_LINE_H;
+        interact::add_hit((ix, ry - 2, iw as u32, row_h as u32 + 4), Hit::GoTo(edit));
         for (li, line) in lines.iter().enumerate() {
             text(buf, font, ix + SUMMARY_LABEL_W, ry + li as i32 * SUMMARY_LINE_H, line, theme.fg);
         }
         interact::record_label(v);
-        ry += lines.len().max(1) as i32 * SUMMARY_LINE_H + SUMMARY_ROW_GAP;
+        ry += row_h + SUMMARY_ROW_GAP;
     }
 }
 
@@ -960,3 +986,187 @@ mod tests {
             "BL1177: right column (account/language) must have visible content"
         );
     }
+
+#[cfg(test)]
+mod bl4735_tests {
+    use super::*;
+
+    /// BL4735: every review link states which setup step it continues — none of
+    /// them says it starts any change (the install button does, and only it).
+    #[test]
+    fn bl4735_review_links_name_the_step_they_continue() {
+        let mut state = crate::state::InstallerState::new(true);
+        state.selected_disk = Some(0);
+        state.disks = vec![crate::state::DiskInfo {
+            device: "/dev/sda".into(), model: "Test Disk".into(), size_bytes: 500_000_000_000,
+            is_removable: false, partitions: Vec::new(), is_live_system: false, detected_oses: Vec::new(),
+        }];
+        let links: Vec<String> = summary_cards(&state)
+            .iter()
+            .map(|(_, edit, _)| format!("Edit {}", edit.title()))
+            .collect();
+        assert_eq!(links.len(), 4);
+        for l in &links {
+            assert!(l.starts_with("Edit "), "BL4735: review link '{l}' must name the step it continues");
+            let lower = l.to_lowercase();
+            // step titles may legitimately contain "install" (Choose where to install);
+            // the change-starting phrasings are "erase", "format", "and install", or
+            // a link that itself starts with "install".
+            assert!(!lower.contains("erase") && !lower.contains("format") && !lower.contains("and install") && !lower.starts_with("install"),
+                "BL4735: review link '{l}' must not read as a change-starting action");
+        }
+        assert!(links.iter().any(|l| l.contains("Choose where to install")), "BL4735: disk card names its step");
+    }
+
+    /// BL4735: on the summary the primary button says it STARTS the changes
+    /// (Erase and install / Start installation), while the pre-review steps only
+    /// continue setup (Next / Continue).
+    #[test]
+    fn bl4735_summary_primary_starts_changes_pre_review_buttons_continue() {
+        use crate::state::PartitionMode;
+        let mut state = crate::state::InstallerState::new(true);
+        state.step = Step::Summary;
+        state.partition_mode = PartitionMode::Automatic;
+        let label = crate::primary_label(&state);
+        assert_eq!(label, "Erase and install", "BL4735: the commit point says what it does");
+        state.partition_mode = PartitionMode::Manual;
+        assert_eq!(crate::primary_label(&state), "Start installation");
+        state.partition_mode = PartitionMode::Automatic;
+        state.step = Step::DiskSelect;
+        assert_eq!(crate::primary_label(&state), "Next", "BL4735: pre-review steps only continue setup");
+        state.step = Step::UserSetup;
+        assert_eq!(crate::primary_label(&state), "Next");
+        // The summary screen also draws its primary button as the change-starting
+        // action in the accessibility announcement (Back continues setup).
+        state.step = Step::Summary;
+        let say = crate::a11y::summary_announcement(&state);
+        assert!(say.contains("Back") && say.contains("Install"), "BL4735: the announcement separates continue (Back) from commit (Install)");
+    }
+
+    /// BL4735: the erase confirmation names the target and the data-loss
+    /// consequence on the real draw path, and registers both as labels.
+    #[test]
+    fn bl4735_erase_confirmation_names_target_and_consequence() {
+        use sankasi_toolkit::render::Renderer;
+        use sankasi_ui::theme::Theme;
+        let mut state = crate::state::InstallerState::new(true);
+        state.step = Step::ConfirmErase;
+        state.selected_disk = Some(0);
+        state.disks = vec![crate::state::DiskInfo {
+            device: "/dev/nvme0n1".into(), model: "Samsung SSD".into(), size_bytes: 1_000_000_000_000,
+            is_removable: false, partitions: Vec::new(), is_live_system: false, detected_oses: Vec::new(),
+        }];
+        crate::interact::clear_hits();
+        let theme = Theme::light();
+        let mut font = sankasi_toolkit::text::FontCache::new(13.0);
+        let mut buf = Renderer::new(1280, 800);
+        buf.clear(theme.bg);
+        crate::draw_confirm_erase(&mut buf, &theme, &mut font, 0, 0, 1280, 800, &state);
+        let json = crate::interact::dump_json("ConfirmErase", (0.0, 0.0));
+        let v: serde_json::Value = serde_json::from_str(&json).unwrap();
+        let labels: Vec<String> = serde_json::from_value(v["labels"].clone()).unwrap();
+        let joined = labels.join(" | ");
+        assert!(joined.contains("/dev/nvme0n1"), "BL4735: names the target device: {joined}");
+        assert!(joined.contains("will be erased") || joined.contains("Everything on"),
+            "BL4735: states the data-loss consequence: {joined}");
+        assert!(joined.contains("cannot be undone"), "BL4735: states irreversibility: {joined}");
+    }
+}
+
+#[cfg(test)]
+mod bl4834_tests {
+    use super::*;
+
+    fn state_with_disk() -> crate::state::InstallerState {
+        let mut state = crate::state::InstallerState::new(true);
+        state.selected_disk = Some(0);
+        state.disks = vec![crate::state::DiskInfo {
+            device: "/dev/sda".into(), model: "Test Disk".into(), size_bytes: 500_000_000_000,
+            is_removable: false, partitions: Vec::new(), is_live_system: false, detected_oses: Vec::new(),
+        }];
+        state
+    }
+
+    fn labels_and_hits(step: &str) -> (Vec<String>, Vec<String>) {
+        let json = crate::interact::dump_json(step, (0.0, 0.0));
+        let v: serde_json::Value = serde_json::from_str(&json).unwrap();
+        let labels: Vec<String> = serde_json::from_value(v["labels"].clone()).unwrap();
+        let hits: Vec<String> = v["hits"].as_array().unwrap().iter()
+            .map(|h| h["hit"].as_str().unwrap().to_string()).collect();
+        (labels, hits)
+    }
+
+    /// BL4834: the drawn edit link is the short word Edit (the step it opens is the
+    /// card it sits on, announced as 'Edit <step>'), and every reviewed value row is
+    /// itself directly editable — its own GoTo hit to the same step.
+    #[test]
+    fn bl4834_edit_label_is_short_and_every_value_is_editable() {
+        let state = state_with_disk();
+        crate::interact::clear_hits();
+        let theme = sankasi_ui::theme::Theme::light();
+        let mut font = sankasi_toolkit::text::FontCache::new(13.0);
+        let mut buf = Renderer::new(1280, 800);
+        buf.clear(theme.bg);
+        draw_summary(&mut buf, &theme, &mut font, 0, 0, 1280, 800, &state);
+        let (labels, hits) = labels_and_hits("Summary");
+        // 4 cards, each announcing 'Edit <step title>' in the accessibility tree
+        let announced: Vec<&String> = labels.iter().filter(|l| l.starts_with("Edit ")).collect();
+        assert_eq!(announced.len(), 4, "BL4834: each card's link is announced as 'Edit <step>': {labels:?}");
+        // the drawn link itself is the short word 'Edit'
+        assert!(labels.iter().any(|l| l == "Edit"), "BL4834: the drawn label is the short word Edit: {labels:?}");
+        // the four link hits plus one GoTo per reviewed value row (3 rows x 4 cards)
+        let gotos = hits.iter().filter(|h| h.starts_with("GoTo(")).count();
+        assert!(gotos >= 16, "BL4834: every summary value is directly editable (4 link + 12 value GoTo hits): {hits:?}");
+    }
+
+    /// BL4834: on Progress the technical step log is behind a Details toggle — the
+    /// card shows one clear current task; expanding shows the step lines.
+    #[test]
+    fn bl4834_progress_hides_the_log_behind_details() {
+        use crate::state::{InstallStepLog, StepLogStatus};
+        let mut state = state_with_disk();
+        state.step = crate::state::Step::Progress;
+        state.progress_percent = 40;
+        state.progress_status = "Copying files".into();
+        state.install_steps = vec![
+            InstallStepLog { name: "Partition".into(), status: StepLogStatus::Done },
+            InstallStepLog { name: "Copy files".into(), status: StepLogStatus::Running },
+            InstallStepLog { name: "Bootloader".into(), status: StepLogStatus::Pending },
+        ];
+        let theme = sankasi_ui::theme::Theme::light();
+        let mut font = sankasi_toolkit::text::FontCache::new(13.0);
+
+        // collapsed: the Details toggle is present, no step names are shown
+        state.show_log = false;
+        crate::interact::clear_hits();
+        let mut buf = Renderer::new(1280, 800);
+        buf.clear(theme.bg);
+        crate::draw_progress(&mut buf, &theme, &mut font, 0, 0, 1280, 800, &state);
+        let (labels, hits) = labels_and_hits("Progress");
+        assert!(labels.iter().any(|l| l == "Details"), "BL4834: collapsed card offers Details: {labels:?}");
+        assert!(hits.iter().any(|h| h == "ToggleProgressLog"), "BL4834: Details is clickable: {hits:?}");
+        assert!(!labels.iter().any(|l| l.contains("Partition \u{b7}")), "BL4834: collapsed card shows no technical step lines: {labels:?}");
+
+        // expanded: the same step lines are the detail content
+        state.show_log = true;
+        crate::interact::clear_hits();
+        let mut buf = Renderer::new(1280, 800);
+        buf.clear(theme.bg);
+        crate::draw_progress(&mut buf, &theme, &mut font, 0, 0, 1280, 800, &state);
+        let (labels, _) = labels_and_hits("Progress");
+        assert!(labels.iter().any(|l| l == "Hide details"), "BL4834: expanded card offers Hide details: {labels:?}");
+        assert!(labels.iter().any(|l| l.contains("Copy files")), "BL4834: expanded shows the step log: {labels:?}");
+    }
+
+    /// BL4834: the Details toggle actually flips show_log through the shipped dispatch.
+    #[test]
+    fn bl4834_details_toggle_flips_show_log() {
+        let mut state = crate::state::InstallerState::new(true);
+        state.step = crate::state::Step::Progress;
+        assert!(!state.show_log);
+        assert_eq!(state.apply_hit(crate::interact::Hit::ToggleProgressLog), crate::interact::Outcome::Changed);
+        assert!(state.show_log);
+        state.apply_hit(crate::interact::Hit::ToggleProgressLog);
+        assert!(!state.show_log);
+    }
+}

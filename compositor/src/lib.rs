@@ -145,6 +145,8 @@ pub mod glass_metrics;
 pub mod material_report;
 pub mod scene_dump;
 pub mod window_menu;
+/// BL4799: the input-source popover (Super+K): active source, other enabled sources, a Settings action.
+pub mod input_source_menu;
 pub mod elevation_profile;
 pub mod low_memory;
 pub mod shell;

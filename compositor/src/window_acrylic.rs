@@ -807,3 +807,60 @@ mod bl4724_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod bl4801_tests {
+    use super::*;
+
+    /// BL4801 (loop8/core-shared-glass): the BL4477 visible-glass rule is ONE rule
+    /// across the core surfaces, verified from the shipped numbers, not three
+    /// unrelated materials:
+    ///
+    /// * windows — the acrylic's wallpaper share is 38% and the shipped `shade`
+    ///   measures it (the bl4724 probe, re-anchored as the shared rule);
+    /// * popovers — material.popover's backdrop share comes from the locked spec
+    ///   tint (dark 0.54 -> 46%, light 0.74 -> 26%, under the depth-text-glass
+    ///   §4.1 ceiling), so chrome transmits the backdrop too;
+    /// * cards — a card on the acrylic wears the shared BL4443 translucent
+    ///   backing (alpha 0.08) and nothing opaque, so the acrylic's 38%
+    ///   wallpaper transmission shows through under the card.
+    #[test]
+    fn bl4801_the_bl4477_wallpaper_share_holds_across_windows_popovers_and_cards() {
+        for dark in [true, false] {
+            // --- windows: 38%, measured on the shipped shade path ---
+            let t = tokens(dark);
+            assert!((t.wallpaper - 0.38).abs() < 1e-6, "dark={dark}: BL4477's share is 38%");
+            let probe = |g: u8| shade([g, g, g], 0.0, 0.0, &t, 0.0)[1] as f32 / 255.0;
+            // greys the cap (.15 dark) and floor (.35 light) never reach
+            let (g1, g2) = if dark { (10u8, 32u8) } else { (130u8, 220u8) };
+            let (l1, l2) = (g1 as f32 / 255.0, g2 as f32 / 255.0);
+            let share = (probe(g2) - probe(g1)) / ((l2 - l1) * (1.0 - t.lift));
+            assert!((share - 0.38).abs() < 0.02, "dark={dark}: measured window share {share:.3}");
+
+            // --- popovers: the locked spec tint, transmission above the flat-frost floor ---
+            let mode = if dark { "dark" } else { "light" };
+            let pop = &sankasi_ui::theme::tokens()["material"]["popover"];
+            let tint = pop["tint_alpha"][mode].as_f64().unwrap();
+            let expected = if dark { 0.54 } else { 0.74 };
+            assert!((tint - expected).abs() < 1e-9, "dark={dark}: popover tint {tint}");
+            let ceiling = if dark { 0.78 } else { 0.82 };
+            assert!(tint <= ceiling, "dark={dark}: popover tint over the §4.1 ceiling");
+            let backdrop_share = 1.0 - tint;
+            assert!(backdrop_share >= 0.25, "dark={dark}: popover backdrop share {backdrop_share:.2} is a flat frost");
+
+            // --- cards: the shared translucent backing, no opaque substitute ---
+            let theme = if dark { sankasi_ui::theme::Theme::dark() } else { sankasi_ui::theme::Theme::light() };
+            let strength = sankasi_toolkit::window_focus::BACKING_CARD;
+            assert!((strength - 0.08).abs() < 1e-6);
+            sankasi_toolkit::window_focus::set_glass_key(Some([1, 2, 3]));
+            let backing = sankasi_toolkit::window_focus::glass_tint(&theme, strength).unwrap();
+            sankasi_toolkit::window_focus::set_glass_key(None);
+            let tc = if dark { sankasi_toolkit::window_focus::BACKING_DARK } else { sankasi_toolkit::window_focus::BACKING_LIGHT };
+            let m = |kc: u8, tci: u8| (kc as f32 + (tci as f32 - kc as f32) * strength).round() as u8;
+            assert_eq!(backing, [m(1, tc[0]), m(2, tc[1]), m(3, tc[2])], "dark={dark}: card backing mixes the key toward BL4443's tint");
+            // outside a glass pass there is no backing at all — never an opaque fill
+            assert!(sankasi_toolkit::window_focus::glass_tint(&theme, strength).is_none(),
+                    "dark={dark}: no card backing outside a glass pass");
+        }
+    }
+}

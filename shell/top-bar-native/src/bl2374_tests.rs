@@ -65,7 +65,8 @@ fn bl2374_the_notification_popover_keeps_4_5_to_1_over_the_brightest_and_darkest
             let f = gv::composite(&img, ShellKind::Launcher, "sankasi-notifications", rect, dark, bytes.clone());
             for (n, top) in tops.iter().take(2).enumerate() {
                 let (x, y) = (rx + tx as u32, ry + *top as u32);
-                let age_x = rx + pw - pad as u32 - 12 - 34;
+                // BL4803: the age sits left of the dismiss button: pad + DISMISS_W + 6 from the right edge
+                let age_x = rx + pw - pad as u32 - 28 - 6 - 34;
                 for (what, area) in [("summary", (x, y + 7, 140, 14)), ("body", (x, y + 27, 150, 12)), ("age", (age_x, y + 7, 34, 12))] {
                     let (fg, bg, ratio) = gv::read_text(&f, area);
                     rows.push(gv::Reading { surface: "notification popover".into(), region: format!("{region} (at {rx},{ry}, wallpaper luma {m:.0})"), theme: if dark { "dark" } else { "light" }, text: format!("card {n} {what}"), fg, bg, ratio });

@@ -12,6 +12,10 @@ mod bl4420_tests;
 mod bl4428_tests;
 #[cfg(test)]
 mod bl4458_tests;
+
+#[cfg(test)]
+#[path = "bl4795_tests.rs"]
+mod bl4795_tests;
 #[cfg(test)]
 mod bl4410_hover_tests;
 #[cfg(test)]
@@ -4738,6 +4742,9 @@ mod bl2390_tests;
 mod bl2463_tests;
 #[cfg(test)]
 mod bl2514_tests;
+#[cfg(test)]
+#[path = "bl4754_tests.rs"]
+mod bl4754_tests;
 
 #[cfg(test)]
 mod bl1712_tests {

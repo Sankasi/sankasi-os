@@ -54,11 +54,11 @@ fn bl1702_about_shows_one_version_row_with_technical_details_collapsed() {
     fake_dpkg(dir.path(), Some("0.1.0+202611280303"));
     let items = draw(1.0, 640);
     let rows = rows(&items);
-    let labels: Vec<&str> = rows.iter().map(|(l, _)| l.as_str()).collect();
-    assert_eq!(labels, ["Version"], "BL4394: one visible version row (details collapsed)");
+    // BL4733 (design loop 7): the release beside the name is the one version shown —
+    // no extra "Version <release>" row repeats it underneath (BL4394's row is gone).
+    assert!(rows.iter().all(|(l, _)| l != "Version"), "no duplicated Version row: {:?}", rows);
     let release = release(&items).expect("the release beside the name");
     assert_eq!(release, "0.1.0", "the product release is the installed package's");
-    assert_eq!(rows[0].1, "0.1.0", "the Version row shows the release value");
     assert_ne!(release, "13", "not the bare distro number");
     // Technical details disclosure exists (collapsed by default)
     let build_shown = items.iter().find_map(|i| match i {
@@ -77,10 +77,8 @@ fn bl1702_without_an_installed_package_the_version_row_shows_the_os_version() {
     fake_dpkg(dir.path(), None);
     let items = draw(1.0, 640);
     let rows = rows(&items);
-    assert_eq!(rows.len(), 1, "BL4394: one visible row when collapsed");
-    assert_eq!(rows[0].0, "Version");
-    assert_eq!(rows[0].1, crate::system_info::os_version(), "falls back to the image version");
-    assert_eq!(release(&items).expect("the release beside the name"), crate::system_info::os_version());
+    assert!(rows.iter().all(|(l, _)| l != "Version"), "BL4733: no duplicated Version row: {:?}", rows);
+    assert_eq!(release(&items).expect("the release beside the name"), crate::system_info::os_version(), "falls back to the image version");
     crate::tenv::remove_var("SANKASI_TEST_SERVICE_DPKG_QUERY");
 }
 

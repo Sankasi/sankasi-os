@@ -127,6 +127,9 @@ pub struct SessionLayout {
     pub restore: (i32, u32),
     /// the remembered Restore: x, w and its label (None at the narrowest)
     pub every: Option<(i32, u32, String)>,
+    /// BL4795: the restore-preference switch: x, w (None only at the very narrowest, after
+    /// the question and the label have both given up)
+    pub switch: Option<(i32, u32)>,
     /// the close button: x, w
     pub close: (i32, u32),
 }
@@ -145,11 +148,17 @@ pub fn session_layout(font: &mut FontCache, x: i32, y: i32, w: u32) -> SessionLa
         (false, Some("Always")),
         (false, None),
     ];
+    // BL4795: the restore-preference switch (design B5: 40 x 22 px) follows the
+    // every-time label; it gives up only after the label has.
+    const SWITCH_W: u32 = 40;
     let mut chosen = options[options.len() - 1];
     let mut content = 0;
     for opt in options {
         let every_w = opt.1.map(|l| font.measure(l).ceil() as u32 + 28);
-        let c = if opt.0 { 16 + qw + 16 } else { 8 } + restore_w + every_w.map(|e| 8 + e).unwrap_or(0) + 8 + close_w + 8;
+        let c = if opt.0 { 16 + qw + 16 } else { 8 } + restore_w
+            + every_w.map(|e| 8 + e).unwrap_or(0)
+            + every_w.map(|_| 8 + SWITCH_W).unwrap_or(0)
+            + 8 + close_w + 8;
         chosen = opt;
         content = c;
         if c <= full_w {
@@ -167,7 +176,13 @@ pub fn session_layout(font: &mut FontCache, x: i32, y: i32, w: u32) -> SessionLa
         bx += ew as i32 + 8;
         e
     });
-    SessionLayout { pill: (px, py, pw, ph), question: question_at, restore, every, close: (bx, close_w) }
+    // BL4795: the switch sits beside the label; both stand or fall together.
+    let switch = every.as_ref().map(|_| {
+        let s = (bx, SWITCH_W);
+        bx += SWITCH_W as i32 + 8;
+        s
+    });
+    SessionLayout { pill: (px, py, pw, ph), question: question_at, restore, every, switch, close: (bx, close_w) }
 }
 
 /// BL1909: the offer to reopen the last session. BL4449: a compact pill: the question, Restore, Restore every time, and a close button.
@@ -203,6 +218,21 @@ pub fn draw_session(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: 
         let secondary_c = theme.token("text_secondary").unwrap_or_else(|| theme.token("mut").unwrap_or(theme.mut_));
         sankasi_toolkit::text::draw_text_baseline(buf, font, ex + 14, b, every, secondary_c);
         add(*ex, by, *every_w, BTN_H, Act::SessionAlways);
+        // BL4795: the preference itself is an explicit, keyboard-operable switch
+        // (design B5: 40 x 22 px track, 18 px knob at x 11 off / 29 on), showing the
+        // remembered always_restore choice; clicking or pressing it toggles the
+        // preference alone (Act::SessionPrefToggle).
+        if let Some((sx, sw)) = l.switch {
+            let dark = theme.dark;
+            let on = crate::session::load().1;
+            let ky = y + (HEIGHT - 22) / 2;
+            let track = sankasi_toolkit::standard::switch_track(on, true, dark);
+            buf.fill_rounded_rect(sx, ky, sw, 22, 11, track);
+            let kx = sx + sankasi_toolkit::standard::switch_knob_x(on) - 9;
+            let knob = sankasi_toolkit::standard::switch_knob(on, true, dark);
+            buf.fill_rounded_rect(kx, ky + 2, 18, 18, 9, knob);
+            add(sx, ky, sw, 22, Act::SessionPrefToggle(on));
+        }
     }
     // the close button: dismisses the offer
     let (bx, close_w) = l.close;

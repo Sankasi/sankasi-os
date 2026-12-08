@@ -27,3 +27,6 @@ pub fn toggle_rect(x: f32, y: f32, width: f32) -> (f32, f32, f32, f32) {
 
 /// App-menu/network/session list rows are distinct from the 36px toggle row.
 pub const LIST_ROW_H: f32 = 32.0;
+/// BL3325: the pitch of a list row: its height plus a 2 px gap, so Wi-Fi network rows,
+/// user session rows and battery profiles share one pitch, not per-menu literals.
+pub const LIST_ROW_PITCH: f32 = LIST_ROW_H + 2.0;

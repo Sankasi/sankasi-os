@@ -47,7 +47,7 @@ extract_strings_from_dir() {
     find "$dir/src" -name '*.rs' \
         ! -name '*_tests.rs' \
         ! -name '*_test.rs' \
-        ! -path '*/tests/*' \
+        ! -path '*/src/tests/*' \
         -print0 | while IFS= read -r -d '' file; do
         sed 's|//.*$||g' "$file" | \
             grep -oP '"[A-Z][^"]{1,200}"' | \

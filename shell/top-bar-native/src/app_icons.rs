@@ -620,6 +620,60 @@ mod tests {
         );
     }
 
+    /// BL4029 (VERIFY FAIL 7 Dec: commit f196d2bf61 shipped the flat treatment but no bl4029 test):
+    /// the shipped result-icon path draws a glossy third-party icon without its gloss.
+    /// blit_result_icon is what draw.rs calls for every RowKind::App search row; the render
+    /// drives it at launcher scale 2 on a 900x508-sized pixmap and checks the specular band
+    /// is pulled back to the body, while a first-party tile is drawn exactly as it is (BL1521).
+    #[test]
+    fn bl4029_render_search_result_icon_has_no_specular_band() {
+        let s = 2.0_f32;                       // launcher render scale
+        let px = 32;                            // logical icon size in the search row
+        let (pw, ph) = (900u32, 508u32);
+        // glossy third-party icon: saturated blue body, bright specular band over the top 40%
+        let mut icon = Pixmap::new(px, px).unwrap();
+        let body = tiny_skia::ColorU8::from_rgba(30, 90, 190, 255).premultiply();
+        let spec = tiny_skia::ColorU8::from_rgba(190, 225, 245, 255).premultiply();
+        let spec_top = (px as f32 * 0.4).ceil() as u32;
+        for y in 0..px {
+            for x in 0..px {
+                let i = (y * px + x) as usize;
+                icon.pixels_mut()[i] = if y < spec_top { spec } else { body };
+            }
+        }
+        let lightness = |c: tiny_skia::PremultipliedColorU8| {
+            let c = c.demultiply();
+            (c.red().max(c.green()).max(c.blue()) as f32 + c.red().min(c.green()).min(c.blue()) as f32) / 510.0
+        };
+        let mut pm = Pixmap::new(pw, ph).unwrap();
+        pm.fill(tiny_skia::Color::from_rgba8(0, 0, 0, 0));
+        blit_result_icon(&mut pm, &icon, "third-party.glosser", 100, 100);
+        // the drawn tile's top band: <10% of its pixels may stay bright (the gloss)
+        let drawn_w = (32.0 * s) as u32;
+        let drawn_top = (spec_top as f32 * s).ceil() as u32;
+        let mut bright = 0u32;
+        let mut total = 0u32;
+        for y in 0..drawn_top {
+            for x in 0..drawn_w {
+                let p = pm.pixel(100 + x, 100 + y).unwrap();
+                if p.alpha() == 0 { continue; }
+                total += 1;
+                if lightness(p) > 0.6 { bright += 1; }
+            }
+        }
+        assert!(total > 0, "the tile was drawn");
+        assert!(bright * 10 < total, "BL4029: search-result icon must ship without its gloss (bright {}/{} = {:.1}% top band)", bright, total, bright as f32 / total as f32 * 100.0);
+        // BL1521: a first-party tile is drawn exactly as it is — its specular stays
+        let mut pm2 = Pixmap::new(px, px).unwrap();
+        blit_result_icon(&mut pm2, &icon, "sankasi-files", 0, 0);
+        let kept = lightness(pm2.pixel(px / 2, 2).unwrap());
+        let want = lightness(icon.pixel(px / 2, 2).unwrap());
+        assert!((kept - want).abs() < 0.02, "BL4029/BL1521: a first-party tile is drawn as it is");
+        // source assertion: the App row of the shipped search list really calls this path
+        let draw_src = include_str!("draw.rs");
+        assert!(draw_src.contains("blit_result_icon(pixmap, ic, &r.app_id"), "BL4029: the shipped RowKind::App row must go through blit_result_icon");
+    }
+
     fn tmp(name: &str) -> std::path::PathBuf {
         let d = std::env::temp_dir().join(format!("topbar-icons-{}-{}", std::process::id(), name));
         let _ = std::fs::remove_file(&d);

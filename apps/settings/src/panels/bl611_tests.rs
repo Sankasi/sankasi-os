@@ -41,12 +41,13 @@ fn assert_switch(frame: &Renderer, theme: &Theme, x: i32, y: i32, on: bool, disa
     } else if on {
         theme.token("accent").unwrap()
     } else {
-        theme.token("muted").unwrap()
+        sankasi_toolkit::standard::switch_track(on, true, theme.dark) // BL4602: BL4726 standard track
     };
     let mut knob = if disabled {
         sankasi_toolkit::standard::switch_knob(on, false, theme.dark)
     } else {
-        [255; 3]
+        // BL4602: BL4726's knob colour follows the standard (white in dark, dark on light off)
+        sankasi_toolkit::standard::switch_knob(on, true, theme.dark)
     };
     let mut checked = [0usize; 3];
     for py in (y as f32 * scale).floor() as i32..((y + 22) as f32 * scale).ceil() as i32 {

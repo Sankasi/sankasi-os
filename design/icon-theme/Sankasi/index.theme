@@ -3,8 +3,18 @@ Name=Sankasi
 Comment=Sankasi OS icon theme: layered application icons and 1.5 px symbolic UI icons
 Inherits=hicolor,Adwaita
 Example=sankasi-files
-Directories=16x16/apps,22x22/apps,24x24/apps,32x32/apps,48x48/apps,64x64/apps,128x128/apps,256x256/apps,512x512/apps,scalable/apps,16x16/actions,16x16/categories,16x16/devices,16x16/mimetypes,16x16/places,16x16/status,scalable/actions,scalable/categories,scalable/devices,scalable/mimetypes,scalable/places,scalable/status
+Directories=16x16/apps,24x24/apps,16x16/apps,22x22/apps,24x24/apps,32x32/apps,48x48/apps,64x64/apps,128x128/apps,256x256/apps,512x512/apps,scalable/apps,16x16/actions,16x16/categories,16x16/devices,16x16/mimetypes,16x16/places,16x16/status,scalable/actions,scalable/categories,scalable/devices,scalable/mimetypes,scalable/places,scalable/status
 FollowsColorScheme=true
+
+[16x16/apps]
+Size=16
+Type=Fixed
+Context=Apps
+
+[24x24/apps]
+Size=24
+Type=Fixed
+Context=Apps
 
 [16x16/apps]
 Size=16

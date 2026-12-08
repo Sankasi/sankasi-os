@@ -62,6 +62,7 @@ pub fn scroll_for(rows: &[Row], first: usize, pos: usize) -> usize {
 }
 
 /// The rows (with their top y inside the viewport) that are drawn for the state: from `timezone_scroll` while they fit.
+/// BL4811: a group heading whose zones all fall below the viewport is never drawn — the window never ends on a bare country label.
 pub fn visible_rows(state: &InstallerState) -> Vec<(i32, Row)> {
     let rows = zone_list::rows(&state.timezone_search, &state.locale);
     let mut y = 0;
@@ -73,6 +74,9 @@ pub fn visible_rows(state: &InstallerState) -> Vec<(i32, Row)> {
         }
         out.push((y, r));
         y += h;
+    }
+    while out.last().is_some_and(|(_, r)| matches!(r, Row::Heading(_))) {
+        out.pop();
     }
     out
 }
@@ -98,7 +102,7 @@ pub fn draw(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y: 
     } else {
         text_at(buf, font, sx + 12, text_y, &state.timezone_search, primary);
     }
-    if state.focus == 0 {
+    if state.content_focused(0) {
         sankasi_toolkit::focus::draw_focus_ring_themed(buf, sx as f32, sy as f32, sw as f32, sh as f32, 10.0, theme);
     }
     interact::add_hit((sx, sy, sw, sh), Hit::Focus(0));

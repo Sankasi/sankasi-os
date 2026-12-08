@@ -77,9 +77,14 @@ fn bl4746_progress_shows_powered_on_note_and_step_details() {
         crate::state::InstallStepLog { name: "Copy system".into(), status: StepLogStatus::Running },
         crate::state::InstallStepLog { name: "Install bootloader".into(), status: StepLogStatus::Pending },
     ];
+    // BL4834: the technical step log now lives behind the Details toggle
     let l = labels(&s, 1920, 1080);
     assert!(l.iter().any(|x| x == "Keep the computer powered on."), "{l:?}");
-    assert!(l.iter().any(|x| x.starts_with("Partition disk")), "done steps are listed: {l:?}");
+    assert!(l.iter().any(|x| x == "Details"), "BL4834: the collapsed card offers Details: {l:?}");
+    assert!(!l.iter().any(|x| x.starts_with("Partition disk")), "BL4834: the collapsed card hides the step log: {l:?}");
+    s.show_log = true;
+    let l = labels(&s, 1920, 1080);
+    assert!(l.iter().any(|x| x.starts_with("Partition disk")), "done steps are listed once expanded: {l:?}");
     assert!(l.iter().any(|x| x.starts_with("Copy system") && x.contains("running")), "{l:?}");
     assert!(l.iter().any(|x| x.starts_with("Install bootloader") && x.contains("waiting")), "{l:?}");
 }

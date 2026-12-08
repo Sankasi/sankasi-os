@@ -33,7 +33,9 @@ pub const PERM_H: i32 = 184;
 pub const BANNER_H: i32 = 32;
 /// Section 3.1: the column widths (Time, Priority, Source); Message takes the rest. 12 px cell padding.
 /// BL4448 (design 5 Dec): the Level column is 112 px: a dot and the level's word.
-pub const COLS: [i32; 3] = [140, 112, 160];
+/// BL4791 (design loop8): Time 176 px and Source 192 px so the mono timestamp
+/// clears the level marker and typical unit names read whole without ellipses.
+pub const COLS: [i32; 3] = [176, 112, 192];
 pub const CELL_PAD: i32 = 12;
 /// The enter animation of the detail pane (section 8: `fast`), and its rise.
 pub const FAST_MS: u64 = 140;
@@ -55,8 +57,18 @@ pub const LEVEL_MENU: [(&str, Option<Priority>); 8] = [
 ];
 /// BL4448: the Level filter's trigger is 168 px wide (120 at the least).
 pub const LEVEL_W: i32 = 168;
-/// BL4448: the Follow toggle: a play triangle and its word, 96 px.
-pub const FOLLOW_W: i32 = 96;
+/// BL4448: the Follow toggle: a play triangle and its word. BL4791: 104 px so
+/// the on-state word "Following" fits whole.
+pub const FOLLOW_W: i32 = 104;
+
+/// BL4791: Follow's word says the state: "Follow" when off, "Following" when on.
+pub fn follow_label(on: bool) -> &'static str {
+    if on {
+        "Following"
+    } else {
+        "Follow"
+    }
+}
 /// BL4448 (design): under the level in the detail pane when the message's words say error but the journal logged it at Notice or Info.
 pub const LEVEL_MISMATCH_NOTE: &str = "Level comes from journal metadata. Error wording in the message does not change it.";
 /// BL4448: the detail pane's copy action.
@@ -499,12 +511,15 @@ impl LogsUi {
         // on, an accent-tinted fill with an accent border and icon
         if let Some(fr) = lay.follow {
             if self.model.follow {
+                // BL4791: on is unmistakable — the accent-tinted fill as well as
+                // the accent border, and the word says "Following".
                 stroke(buf, fr, 10.0, accent, mix(surface, accent, 0.16));
             } else {
                 stroke(buf, fr, 10.0, border, if hovered(&self.hover, "follow") { hover_c } else { surface });
             }
             Self::hue_icon(buf, theme, "play", 14, fr.0 + 12, fr.1 + 7, if self.model.follow { accent } else { muted });
-            text_row(buf, &mut fonts.body, fr.0 + 32, fr.1, fr.3, "Follow", primary);
+            // BL4791: the word follows the state so on/off is unmistakable.
+            text_row(buf, &mut fonts.body, fr.0 + 32, fr.1, fr.3, follow_label(self.model.follow), primary);
             self.hits.add(fr, "follow");
             self.ring(buf, theme, Focus::Follow, fr, 10.0);
         }
@@ -653,7 +668,9 @@ impl LogsUi {
             aa_circle(buf, (x + CELL_PAD + 4) as f32, r.1 as f32 + rh as f32 / 2.0, 4.0, lc);
             text_row(buf, &mut fonts.caption, x + CELL_PAD + 14, r.1, rh, level_name(e.priority), lc);
             x += col_widths[1];
-            let src = fit(&fonts.headline, &e.source, col_widths[2] - 2 * CELL_PAD);
+            // BL4791: the body face reads small unit names whole at the wider
+            // Source column instead of ellipsizing them.
+            let src = fit(&fonts.body, &e.source, col_widths[2] - 2 * CELL_PAD);
             text_row(buf, &mut fonts.headline, x + CELL_PAD, r.1, rh, &src, primary);
             x += col_widths[2];
             // BL4624: draw wrapped message lines instead of truncated single-line fit.
@@ -665,6 +682,9 @@ impl LogsUi {
                 let ly = text_top + li as i32 * lh;
                 sankasi_appui::text(buf, &mut fonts.body, x + CELL_PAD, ly, line, primary);
             }
+            // BL4818: a restrained hairline closes each row so time, level,
+            // source and message read as one band across the table.
+            fill(buf, (0, cur_y + rh - 1, w, 1), tok(theme, "divider"));
             self.hits.add(r, id);
             if selected && self.kbd && self.focus == Focus::Rows {
                 draw_focus_ring_themed(buf, r.0 as f32 + 1.0, r.1 as f32 + 1.0, r.2 as f32 - 2.0, r.3 as f32 - 2.0, 2.0, theme);

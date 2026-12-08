@@ -115,6 +115,12 @@ fn bl1151_detail_page_renders_screenshots_description_and_candidate_version() {
             assert_eq!(state.lightbox_index, Some(index));
             state.handle_key(1);
         }
+        // BL4852: the lightbox close is an 80 ms fade (look-and-feel §9 instant); while it runs,
+        // draw_viewer tints the whole buffer at 92 % and the ABOUT band cannot be found — a slow
+        // run whose frames landed inside that window failed intermittently. Clear the closing
+        // state so every later frame renders the settled page deterministically.
+        state.lightbox_closing.set(None);
+        state.lightbox_index = None;
         let _ = shot_heading;
         // the rest of the page, scrolled to the end
         state.scroll_page(i32::MAX / 2);
@@ -157,7 +163,8 @@ fn bl1151_detail_page_renders_screenshots_description_and_candidate_version() {
             mx + 144,
             details + 20..details + 50,
             "9.8.7-2",
-            theme.fg,
+            // BL4832: the packaging values recede to the secondary tone
+            secondary,
         );
         text_y(
             &buf,
@@ -165,7 +172,8 @@ fn bl1151_detail_page_renders_screenshots_description_and_candidate_version() {
             mx + 144,
             details + 55..details + 95,
             "detail-fixture",
-            theme.fg,
+            // BL4832: the packaging values recede to the secondary tone
+            secondary,
         );
 
         // Without apt metadata both hero and details fall back to AppStream's version.
@@ -178,7 +186,8 @@ fn bl1151_detail_page_renders_screenshots_description_and_candidate_version() {
             mx + 144,
             details + 20..details + 50,
             "2.4.0",
-            theme.fg,
+            // BL4832: the packaging values recede to the secondary tone
+            secondary,
         );
         state.app_page_info =
             crate::apt_info::parse_apt_show("Package: detail-fixture\nVersion: 9.8.7-2\n");

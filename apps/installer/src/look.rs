@@ -150,8 +150,8 @@ pub fn alongside_card_h(oses: usize, font: &FontCache) -> u32 {
     (content + 24).max(200) as u32
 }
 
-/// A text field in the wizard's look: a small label above, a 36 px rounded box (the border is the state colour: neutral, accent when
-/// focused, or the `ring` a screen asks for), the value or the placeholder inside. Same builder API as the toolkit's InputField.
+/// A text field in the wizard's look: a small label above, a 36 px rounded box (the border is neutral, or the `ring` state colour a screen asks
+/// for — never focus). BL4821: focus is the toolkit's shared two-colour outline (`draw_focus_ring_themed`), the one treatment across the wizard.
 pub struct Field {
     pub label: String,
     pub value: String,
@@ -208,13 +208,19 @@ impl Field {
             draw_text_baseline(buf, font, x, base, &self.label, mix(theme.mut_, theme.fg, 0.5));
         }
         let (bx, by, bw, bh) = self.box_rect(font);
-        let edge = self.ring.unwrap_or(if self.focused { theme.accent } else { theme.line });
-        if self.ring.is_some() || self.focused {
-            // a soft halo in the state colour
+        // BL4821: focus is one treatment across the wizard — the toolkit's shared
+        // two-colour keyboard outline outside the box, never this field's own accent
+        // halo or blue border. A `ring` is a state colour (a validation error), not
+        // focus, and keeps its soft halo in that colour.
+        let edge = self.ring.unwrap_or(theme.line);
+        if self.ring.is_some() {
             blend_rounded(buf, bx - 3, by - 3, bw + 6, bh + 6, 11, edge, 0.22);
         }
         blend_rounded(buf, bx, by, bw, bh, 10, edge, 1.0);
         blend_rounded(buf, bx + 1, by + 1, bw - 2, bh - 2, 9, mix(theme.bg, theme.panel, 0.5), 1.0);
+        if self.focused {
+            sankasi_toolkit::focus::draw_focus_ring_themed(buf, bx as f32, by as f32, bw as f32, bh as f32, 10.0, theme);
+        }
         let masked: String;
         let shown: &str = if self.value.is_empty() {
             &self.placeholder

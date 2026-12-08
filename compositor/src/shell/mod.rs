@@ -77,6 +77,8 @@ pub mod window_chrome;
 pub mod switcher;
 /// BL2784: Super+V clipboard history panel (material.popover glass, 360×480 px).
 pub mod clip_panel;
+/// BL4799: the input-source popover (Super+K) painter.
+pub mod input_source_popover;
 pub mod tile_picker;
 pub mod toolbar_menu;
 pub mod window_menu;
@@ -3578,6 +3580,8 @@ fn draw_overlays(pixels: &mut [u8], w: u32, h: u32, state: &CompositorState, sca
     switcher::draw(pixels, w, h, state, scale);
     // BL2784: Super+V clipboard history panel (material.popover glass).
     clip_panel::draw(pixels, w, h, state, scale);
+    // BL4799: the input-source popover (Super+K), the same material.popover glass.
+    input_source_popover::draw(pixels, w, h, state, scale);
     tile_picker::draw(pixels, w, h, state, scale);
     // BL2222: the keyboard window menu, and the outline and hint of a window being moved or resized from it
     winmenu::draw(pixels, w, h, state, scale);

@@ -471,10 +471,24 @@ pub fn notif_tab_hit(w: f32, x: f32, y: f32, tab: crate::today::Tab, has_notific
     }
 }
 
-/// BL466: whether (x, y) hits the dismiss button on a notification item (popup-local). The button is a 28×28 area on the
-/// right side of the item row.
+/// BL4803: the dismiss control's painted rectangle and its hit target are the same 28×28 button on the right
+/// side of the item, below the timestamp band: the timestamp, the unread dot and the body never share a
+/// target with it, and the whole right edge of the row is no longer dismiss-ambiguous.
+pub fn notif_dismiss_rect(w: f32, item_top: f32) -> (f32, f32, f32, f32) {
+    (w - PAD - NOTIF_DISMISS_W, item_top + 12.0, NOTIF_DISMISS_W, NOTIF_DISMISS_W)
+}
+
+/// BL466: whether (x, y) hits the dismiss button on a notification item (popup-local). BL4803: the target is
+/// exactly the painted 28×28 × button, not the whole right edge of the row.
 pub fn notif_dismiss_hit(w: f32, x: f32, y: f32, item_top: f32) -> bool {
-    x >= w - PAD - NOTIF_DISMISS_W && x < w - PAD && y >= item_top && y < item_top + NOTIF_ITEM_H
+    let (rx, ry, rw, rh) = notif_dismiss_rect(w, item_top);
+    x >= rx && x < rx + rw && y >= ry && y < ry + rh
+}
+
+/// BL4803: the right edge (from the panel's left) where item text (timestamp, title) must end: 6 px left of
+/// the dismiss button, so the timestamp is never painted on, or inside, the dismiss control's target.
+pub fn notif_item_text_right(w: f32) -> f32 {
+    w - PAD - NOTIF_DISMISS_W - 6.0
 }
 
 /// Lay the notification centre out for notifications whose app names are `apps` (newest first): grouped by app, groups
@@ -495,12 +509,12 @@ pub const NOTIF_MAX_PANEL_H: f32 = 720.0;
 
 /// BL4384: one group's heading: "App · N" (the count once; no separate count pill and no "+N more").
 pub fn notif_group_heading(app: &str, count: usize) -> String {
-    format!("{app} \u{b7} {count}")
+    format!("{app} \u{b7} {count} notifications")
 }
 
-/// BL4384: the History row's words for notifications older than the kept list: what they are and where they are, not a bare "+N more".
+/// BL4384: the History row's words for notifications older than the kept list: what they are and where they are, not a bare "+N more"; BL4753: no second "History" word next to the History button.
 pub fn notif_hidden_label(hidden: usize) -> String {
-    format!("{hidden} older in History")
+    format!("{hidden} older")
 }
 
 /// BL4384: the footer under the list (the History row and the gap above it) is always reserved, so the last row never sits under it.
@@ -1207,12 +1221,12 @@ pub fn user_first_row() -> f32 {
     PAD + USER_HEADER_H + SECTION_GAP + 8.0
 }
 
-/// User popover: identity block (initial disc + name + account), separator, then six session rows of 32 px on a 34 px pitch
-/// with a gap between the two groups of three.
+/// User popover: identity block (initial disc + name + account), separator, then six session rows of 32 px on the shared
+/// list pitch (BL3325: status_menu::LIST_ROW_PITCH, not a per-menu literal) with a gap between the two groups of three.
 pub fn user_rows() -> Vec<Row> {
     let first = user_first_row();
     (0..USER_ACTIONS.len())
-        .map(|i| Row { top: first + i as f32 * 34.0 + if i >= 3 { USER_GROUP_GAP } else { 0.0 }, h: 32.0 })
+        .map(|i| Row { top: first + i as f32 * crate::status_menu::LIST_ROW_PITCH + if i >= 3 { USER_GROUP_GAP } else { 0.0 }, h: crate::status_menu::LIST_ROW_H })
         .collect()
 }
 
@@ -1714,6 +1728,26 @@ pub fn power_layout(has_battery: bool, has_time: bool) -> PowerLayout {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// BL4803: the notification item's layout slots are disjoint — the dismiss control's hit target is
+    /// exactly its painted 28×28 button, the timestamp band ends 6 px left of it, and neither the
+    /// timestamp nor the unread dot shares a target with the dismiss button.
+    #[test]
+    fn bl4803_dismiss_target_is_the_painted_button_and_text_never_reaches_it() {
+        let w = 360.0_f32;
+        let top = 40.0_f32;
+        let (rx, ry, rw, rh) = notif_dismiss_rect(w, top);
+        // the target is the painted 28×28 button at the right edge, 12 px below the item's top
+        assert_eq!((rx, ry, rw, rh), (w - PAD - NOTIF_DISMISS_W, top + 12.0, NOTIF_DISMISS_W, NOTIF_DISMISS_W));
+        // the target is only the button: a click on the right edge above or below it is not a dismiss
+        assert!(!notif_dismiss_hit(w, w - PAD - 4.0, top + 2.0, top), "above the button: not dismiss");
+        assert!(!notif_dismiss_hit(w, w - PAD - 4.0, top + NOTIF_ITEM_H - 4.0, top), "below the button: not dismiss");
+        assert!(notif_dismiss_hit(w, rx + 10.0, ry + 10.0, top), "inside the button: dismiss");
+        assert!(!notif_dismiss_hit(w, rx - 1.0, ry + 10.0, top), "1 px left of the button: not dismiss");
+        // the timestamp's right edge ends 6 px left of the button: the slots never overlap
+        assert!(notif_item_text_right(w) <= rx - 6.0, "text right edge {} clears the dismiss button {rx}", notif_item_text_right(w));
+        assert_eq!(notif_item_text_right(w), w - PAD - NOTIF_DISMISS_W - 6.0);
+    }
 
     #[test]
     fn bl719_summaries_name_their_source_and_carry_real_numbers() {
@@ -2812,8 +2846,8 @@ mod bl4384_tests {
 
     #[test]
     fn bl4384_the_heading_says_the_count_once_and_the_footer_explains_what_is_hidden() {
-        assert_eq!(notif_group_heading("Focus", 40), "Focus \u{b7} 40");
-        assert_eq!(notif_hidden_label(150), "150 older in History");
+        assert_eq!(notif_group_heading("Focus", 40), "Focus \u{b7} 40 notifications");
+        assert_eq!(notif_hidden_label(150), "150 older");
         assert!(!notif_hidden_label(150).starts_with('+'), "no bare +N more");
         assert_eq!(NOTIF_GROUP_SUMMARY_LINES, 2);
         assert_eq!(NOTIF_GROUP_BLOCK_H, NOTIF_GROUP_H + 32.0);

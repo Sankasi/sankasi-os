@@ -417,6 +417,42 @@ fn bl4422_shipped_app_icons_are_flat_with_no_gloss_rim_shade_or_shadow() {
     assert!(glossy.is_empty(), "{} glossy or shaded app icons, e.g. {:?}", glossy.len(), &glossy[..glossy.len().min(5)]);
 }
 
+/// BL4792 (loop8 review 7 Dec: "rough enlarged assets ... shaded app-icon treatments"): every shipped first-party app icon is a crisp flat
+/// house tile — the shared `sq` squircle on the two-stop `base` colour gradient — drawn entirely from vector paths: no `<text>` (a font
+/// glyph renders rough and falls back to a different face per machine) and no placeholder blobs. The brand logo keeps its own artwork.
+#[test]
+fn bl4792_shipped_app_icons_are_house_tiles_with_no_text_glyphs() {
+    let repo = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let keep = ["sankasi-logo", "distributor-logo", "sankasi-os-logo", "sankasi", "start-here"];
+    let mut dirs = vec![repo.join("design/icons/apps")];
+    for theme in ["Sankasi", "Sankasi-Dark"] {
+        for sub in ["scalable/apps", "16x16/apps", "24x24/apps"] {
+            dirs.push(repo.join("design/icon-theme").join(theme).join(sub));
+        }
+    }
+    let mut checked = 0;
+    let mut rough = Vec::new();
+    for dir in dirs {
+        for e in std::fs::read_dir(&dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display())).flatten() {
+            let p = e.path();
+            let name = p.file_name().unwrap().to_string_lossy().to_string();
+            if !name.ends_with(".svg") || name.ends_with("-symbolic.svg") || keep.iter().any(|k| name == format!("{k}.svg")) {
+                continue;
+            }
+            let Ok(svg) = std::fs::read_to_string(&p) else { continue }; // a dangling alias
+            if svg.contains("viewBox=\"0 0 24 24\"") { continue; } // the small monochrome stroke-glyph variants, not app tiles
+            checked += 1;
+            let has_text = svg.contains("<text");
+            let is_tile = svg.contains("id=\"sq\"") && svg.contains("id=\"base\"");
+            if has_text || !is_tile {
+                rough.push(format!("{} ({}, house tile: {is_tile})", p.strip_prefix(&repo).unwrap_or(&p).display(), if has_text { "<text> glyph" } else { "vector-only" }));
+            }
+        }
+    }
+    assert!(checked > 300, "the shipped app icons were found: {checked}");
+    assert!(rough.is_empty(), "{} rough app icons, e.g. {:?}", rough.len(), &rough[..rough.len().min(5)]);
+}
+
 /// BL4444: a tile faded in is still ONE tile: no step in the middle where two halves would meet, the edge column unbroken, and the colour at
 /// `fade` halfway between the page and the full tile. (An app that faded its empty-state tile drew two stacked rounded halves: two capsules.)
 #[test]

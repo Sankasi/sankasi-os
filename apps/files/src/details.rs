@@ -366,6 +366,9 @@ pub fn draw(st: &DetailsState, entries: &[Entry], selected: Option<usize>, tags_
         if selected == Some(ei) {
             sankasi_toolkit::controls::draw_selected_row_surface(buf, theme, x + 8, ry + 2, width - 16, rh - 4, sankasi_toolkit::controls::spec::radius("selection"));
         }
+        // BL4818: a restrained hairline closes each row so the name and its
+        // metadata read as one band across the table.
+        buf.fill_rect(x, ry + rh - 1, width.max(0) as u32, 1, divider);
         let tags = tags_of(&e.path);
         for &(c, cx, cw) in &xs {
             if c == Column::Name {
@@ -532,4 +535,25 @@ mod tests {
         let y = HEADER_H + row * st.density.row_h() + st.density.row_h() / 2;
         assert!((mx..mx + 70).any(|x| (y - 6..y + 6).any(|yy| f.pixels()[f.px(yy) as usize * pw as usize + f.px(x) as usize] != bg)));
     }
+
+    /// BL4818 (design loop8, apps-files-system-monitor-logs-viewer): a
+    /// restrained hairline closes each row so the name and its metadata
+    /// read as one band across the table.
+    #[test]
+    fn bl4818_each_row_is_closed_by_a_divider_hairline() {
+        let (_d, e) = folder();
+        let st = DetailsState::default();
+        let f = render(&st, &e, None, 1000);
+        let theme = Theme::dark();
+        let divider = theme.token("divider").unwrap_or(theme.mut_);
+        let rh = st.density.row_h();
+        for n in 0..3 {
+            let y = HEADER_H + (n + 1) * rh - 1;
+            assert_eq!(f.pixels()[f.px(y) as usize * f.size_px().0 as usize + f.px(4) as usize], sankasi_toolkit::render::rgb_to_u32(divider), "BL4818: row {n} closes with a divider hairline");
+            assert_eq!(f.pixels()[f.px(y) as usize * f.size_px().0 as usize + f.px(990) as usize], sankasi_toolkit::render::rgb_to_u32(divider), "BL4818: the hairline spans the metadata columns too");
+        }
+        let mid = HEADER_H + rh / 2;
+        assert_ne!(f.pixels()[f.px(mid) as usize * f.size_px().0 as usize + f.px(4) as usize], sankasi_toolkit::render::rgb_to_u32(divider), "BL4818: the hairline sits at the row edge, not mid-row");
+    }
+
 }

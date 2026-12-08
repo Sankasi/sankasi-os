@@ -1189,6 +1189,37 @@ fn draw_at(pixels: &mut [u8], w: u32, h: u32, state: &CompositorState, scale: u3
             draw_marker(pixels, c);
         }
     }
+    // BL4750 (design loop 7, pc3 core review): when the row shows fewer tiles
+    // than there are open windows (it scrolls so the picked one stays visible),
+    // the scrolled-out choices were invisible in captures with no hint that
+    // more windows exist. Mark each cut-off side with an accent chevron flush
+    // inside the panel padding so every window choice is visibly part of the
+    // switcher even when its tile is off-screen.
+    let total = sw.order.len();
+    if total > cards.len() {
+        // vertically centred on the caption band (beside the labels, and clear
+        // of the panel-centre rim profiles BL4031 scans)
+        let band = ((m.card_h - m.inset - m.thumb_h) * s) as i32;
+        let cy = p.y + p.height as i32 - (m.pad_y as i32 * s as i32) - band / 2;
+        let sz = (8 * s) as i32;
+        let arm = (3 * s) as i32;
+        let mut chev = |pixels: &mut [u8], apex: i32, dir: i32| {
+            // a solid triangle: vertical base at `apex + dir * sz`, apex centred
+            for dy in -arm..=arm {
+                let hx = sz * (arm - dy.abs()) / arm.max(1);
+                let (x0, x1) = if dir > 0 { (apex - hx, apex) } else { (apex, apex + hx) };
+                for x in x0..=x1 {
+                    blend_px(pixels, w, h, x, cy + dy, accent, 1.0);
+                }
+            }
+        };
+        if first > 0 {
+            chev(pixels, p.x + (6 * s) as i32, -1);
+        }
+        if first + cards.len() < total {
+            chev(pixels, p.x + p.width as i32 - (6 * s) as i32, 1);
+        }
+    }
     // BL4076: zero all pixels outside the rounded panel SDF so the uploaded texture
     // has transparent corners. Without this, opaque corner pixels from card fills or
     // caption bands composite as a rectangular fringe before the GPU glass shader's

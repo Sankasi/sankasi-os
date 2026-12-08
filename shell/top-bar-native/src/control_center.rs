@@ -11,6 +11,8 @@ pub const GAP: f32 = 8.0;
 pub const TILE_H: f32 = 60.0;
 pub const TILE_W: f32 = (WIDTH - PAD * 2.0 - GAP) / 2.0;
 pub const GROUP_H: f32 = 52.0;
+/// BL4804: a section without its hardware is a compact status row of this height.
+pub const STATUS_ROW_H: f32 = 32.0;
 pub const MEDIA_H: f32 = 68.0;
 pub const RADIUS: f32 = 14.0;
 /// BL3084: long-press threshold (ms) on a tile to open its Settings pane instead of toggling.
@@ -270,18 +272,27 @@ pub fn chevron_rect(t: &Row2) -> Row2 {
 
 /// Layout with `detail_rows` rows of expanded detail (0 = none).
 pub fn layout_with(media: bool, detail_rows: usize) -> CcLayout {
+    layout_hw(media, detail_rows, true, true)
+}
+
+/// BL4804: the layout with the machine's hardware known — sections without their
+/// hardware (no audio sink, no battery) are compact status rows, not tall groups.
+pub fn layout_hw(media: bool, detail_rows: usize, has_output: bool, has_battery: bool) -> CcLayout {
     // Wi-Fi, Bluetooth and DND use §2.4 full-width status rows. Keep the
     // remaining feature tiles and all existing action/keyboard indices.
+    // BL4804: Display is a full-width tile under Night Light and Airplane, so
+    // "Mirror and arrange" stays inside its card.
     let row_h = crate::status_menu::TOGGLE_ROW_H;
     let feature_top = PAD + 3.0 * (row_h + GAP);
     let tiles: Vec<Row2> = (0..TILES.len()).map(|i| {
         if i < 3 { Row2 { x: PAD, y: PAD + i as f32 * (row_h + GAP), w: WIDTH - 2.0 * PAD, h: row_h } }
+        else if i == 5 { Row2 { x: PAD, y: feature_top + TILE_H + GAP, w: WIDTH - 2.0 * PAD, h: TILE_H } }
         else { let n = i - 3; Row2 {
-            x: PAD + (n % 2) as f32 * (TILE_W + GAP),
-            y: feature_top + (n / 2) as f32 * (TILE_H + GAP), w: TILE_W, h: TILE_H,
+            x: PAD + n as f32 * (TILE_W + GAP),
+            y: feature_top, w: TILE_W, h: TILE_H,
         } }
     }).collect();
-    let mut y = feature_top + (TILES.len() - 3).div_ceil(2) as f32 * (TILE_H + GAP);
+    let mut y = feature_top + 2.0 * (TILE_H + GAP);
     let full = WIDTH - PAD * 2.0;
     let detail = if detail_rows > 0 {
         let r = Row2 { x: PAD, y, w: full, h: detail_rows as f32 * DETAIL_ROW_H + DETAIL_PAD * 2.0 };
@@ -294,10 +305,11 @@ pub fn layout_with(media: bool, detail_rows: usize) -> CcLayout {
     y += GROUP_H + GAP;
     let volume = Row2 { x: PAD, y, w: full, h: GROUP_H };
     y += GROUP_H + GAP;
-    let output = Row2 { x: PAD, y, w: full, h: GROUP_H };
-    y += GROUP_H + GAP;
-    let battery = Row2 { x: PAD, y, w: full, h: GROUP_H };
-    y += GROUP_H + GAP;
+    // BL4804: without the hardware the section is a compact status row.
+    let output = Row2 { x: PAD, y, w: full, h: if has_output { GROUP_H } else { STATUS_ROW_H } };
+    y += output.h + GAP;
+    let battery = Row2 { x: PAD, y, w: full, h: if has_battery { GROUP_H } else { STATUS_ROW_H } };
+    y += battery.h + GAP;
     let media_r = if media {
         let r = Row2 { x: PAD, y, w: full, h: MEDIA_H };
         y += MEDIA_H + GAP;
@@ -1521,5 +1533,65 @@ mod bl3084_tests {
         assert_eq!(restored, order, "BL3476: persisted order must survive roundtrip");
         let v: serde_json::Value = serde_json::from_str(&text).unwrap();
         assert_eq!(v["theme"], "light", "BL3476: other keys must survive persist");
+    }
+}
+
+#[cfg(test)]
+mod bl4804_tests {
+    use super::*;
+
+    /// BL4804: Display is a full-width tile, so "Mirror and arrange" fits inside
+    /// its card instead of overflowing a half-width tile, and the two remaining
+    /// feature tiles share the row above it.
+    #[test]
+    fn bl4804_display_tile_is_full_width_and_subtitle_fits() {
+        for media in [true, false] {
+            for detail in [0usize, 3] {
+                let l = layout_with(media, detail);
+                let display = &l.tiles[5];
+                assert_eq!(display.w, WIDTH - 2.0 * PAD, "Display spans the full column");
+                assert_eq!(display.x, PAD);
+                // Night Light and Airplane share the row above.
+                let nl = &l.tiles[3];
+                let ap = &l.tiles[4];
+                assert_eq!(nl.w, TILE_W, "Night Light stays a half-width tile");
+                assert!((ap.x - (nl.x + nl.w) - GAP).abs() < 0.01, "the two tiles sit side by side");
+                assert_eq!(nl.y, ap.y);
+                assert_eq!(ap.y + ap.h + GAP, display.y, "Display is the row under them");
+                // the subtitle text must fit: measured width inside the tile's text area
+                let sub = CcData::default().subtitle(Tile::Display);
+                let mut text = crate::text::TextRenderer::new(13.0);
+                let avail = display.w - 56.0 - 38.0; // icon block + chevron reserve
+                assert!(text.measure_width(&sub) <= avail, "'{}' fits inside the Display tile ({:?} <= {:?})", sub, text.measure_width(&sub), avail);
+                // every tile stays inside the panel and no two tiles overlap
+                for (i, a) in l.tiles.iter().enumerate() {
+                    assert!(a.x >= PAD && a.x + a.w <= WIDTH - PAD + 0.01, "tile {i} inside the panel");
+                    for b in &l.tiles[i + 1..] {
+                        assert!(!(a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h), "tiles {i} do not overlap");
+                    }
+                }
+            }
+        }
+    }
+
+    /// BL4804: without the hardware (no audio sink, no battery) the sections are
+    /// compact status rows — the panel is shorter than with full groups.
+    #[test]
+    fn bl4804_unavailable_hardware_sections_are_compact() {
+        let full = layout_hw(false, 0, true, true);
+        let bare = layout_hw(false, 0, false, false);
+        assert_eq!(full.output.h, GROUP_H);
+        assert_eq!(bare.output.h, STATUS_ROW_H);
+        assert_eq!(bare.battery.h, STATUS_ROW_H);
+        assert_eq!(bare.battery.x, PAD, "the compact row still spans the column");
+        assert_eq!(full.height - bare.height, 2.0 * (GROUP_H - STATUS_ROW_H), "the bare panel is exactly two status-row shorthers: {} vs {}", bare.height, full.height);
+        // sections never overlap in either layout
+        for l in [&full, &bare] {
+            let sections = [l.brightness, l.volume, l.output, l.battery];
+            for pair in sections.windows(2) {
+                assert!(pair[0].y + pair[0].h + GAP <= pair[1].y, "sections stay apart");
+            }
+            assert!(l.battery.y + l.battery.h + PAD <= l.height);
+        }
     }
 }

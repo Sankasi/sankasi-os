@@ -1141,3 +1141,67 @@ fn bl4447_the_empty_state_offers_open_file_as_a_primary_button_under_a_drag_and_
     assert_eq!(crate::ui::EMPTY_HINT, "Drag a picture here, or open one from your files.");
     assert!(u.click_id("open") && u.want_open, "the button opens the file chooser");
 }
+
+// ── BL4748: the empty-state tile is the app icon's own orange (tangerine) ────
+
+fn bl4748_near(a: [u8; 3], b: [u8; 3], t: i32) -> bool {
+    (0..3).all(|c| (a[c] as i32 - b[c] as i32).abs() <= t)
+}
+
+/// BL4748 (design loop 7 the test machine: "Match its identity and colour more closely to the
+/// orange Image Viewer icon in the top bar"): the empty state's tile renders in
+/// the tangerine hue — the app icon's colour family (design/icons/tile-colors.json
+/// image-viewer #C2540A/#9A3F06) — in both themes, through the production
+/// painter, so the app chrome and the empty state read as one app.
+#[test]
+fn bl4748_empty_state_tile_is_the_app_icon_orange_in_light_and_dark() {
+    for (n, theme) in [("dark", Theme::dark()), ("light", Theme::light())] {
+        let mut u = ViewerUi::new(1.0);
+        let mut r = Renderer::new(900, 508);
+        u.draw(&mut r, &theme, &mut Fonts::new(), (900, 508));
+        let (top, _bottom) = theme.icon_hue("tangerine").unwrap();
+        let tile_size = 64i32;
+        // the production layout (draw_empty): tile + 16 + heading 24 + 8 + hint 18 + 12 + button 28
+        let group_h = tile_size + 16 + 24 + 8 + 18 + 12 + 28;
+        let tile_y = (508 - group_h) / 2;
+        let tile_x = (900 - tile_size) / 2;
+        // the tile's second physical row: inside the fill (clear of the 12 px corner), above the glyph's 2 px inset
+        let got = pixel(&r, tile_x + 13, tile_y + 1);
+        assert!(
+            bl4748_near(got, top, 12),
+            "{n}: the empty-state tile is the tangerine top stop near its top edge, got {got:?} want {top:?}"
+        );
+    }
+}
+
+// ── BL4817: disabled zoom controls and keyboard focus on them ────────────────
+
+/// BL4817 (design loop 8, the test laptop light theme, contrast-and-interaction): a disabled zoom
+/// control wears the shared neutral disabled face (design B4) instead of a washed-out
+/// enabled colour — enabled and disabled are distinguishable at a glance — and the
+/// keyboard-focused control wears the shared focus ring outside its edge.
+#[test]
+fn bl4817_disabled_zoom_controls_use_the_neutral_face_and_focus_draws_the_ring() {
+    let (mut u, _d) = opened();
+    frame(&mut u); // hits are recorded during draw
+    // at fit, Fit and 1:1 are disabled: no hit targets, no hover
+    assert!(u.hits.rect_of("zoom:fit").is_none() && u.hits.rect_of("zoom:one").is_none());
+    // the bottom-right cluster: widths 28,48,28,28,28 with 4 px gaps, 16 px margins
+    let widths = [28, 48, 28, 28, 28];
+    let x0 = W as i32 - 16 - (widths.iter().sum::<i32>() + 4 * 4);
+    let y = H as i32 - 16 - 28;
+    let fit_r = (x0 + 28 + 4 + 48 + 4 + 28, y, 28, 28);
+    let in_r = (x0 + 28 + 4 + 48 + 4, y, 28, 28);
+    let (b, t) = frame(&mut u);
+    let face = sankasi_toolkit::standard::disabled_face(t.dark);
+    assert_eq!(pixel(&b, fit_r.0 + 6, fit_r.1 + 6), face, "the disabled Fit control wears the shared neutral disabled face");
+    assert_ne!(pixel(&b, in_r.0 + 6, in_r.1 + 6), face, "the enabled + control keeps its own body, not the disabled face");
+
+    // keyboard focus on zoom:in draws the shared ring outside its edge
+    u.focus = Some("zoom:in".into());
+    let (b2, t2) = frame(&mut u);
+    let (outer, inner) = sankasi_toolkit::focus::focus_outline_colors(&t2);
+    let got_inner = pixel(&b2, in_r.0 - 3, in_r.1 + 14);
+    let got_outer = pixel(&b2, in_r.0 - 5, in_r.1 + 14);
+    assert!(got_inner == inner || got_outer == outer, "the focused control wears the focus ring outside its edge: inner {got_inner:?} vs {inner:?}, outer {got_outer:?} vs {outer:?}");
+}

@@ -198,12 +198,13 @@ fn the_large_preview_has_lg_14px_rounded_corners_at_every_scale() {
         let (w, h) = (480u32, 320u32);
         let mut with = Renderer::new_scaled_f(w, h, scale);
         let mut card = Renderer::new_scaled_f(w, h, scale);
+        let mut font = FontCache::new(13.0);
         for b in [&mut with, &mut card] {
             b.clear(theme.token("panel").unwrap_or([21, 24, 29]));
         }
         let (x, y, pw, ph) = (30, 30, 360, 202);
         draw_card(&mut card, &theme, x, y, pw as u32, ph as u32);
-        draw_preview(&mut with, &theme, x, y, pw, ph, "dynamic-dusk.png", "fill");
+        draw_preview(&mut with, &theme, &mut font, x, y, pw, ph, "dynamic-dusk.png", "fill");
         let (bw, _) = with.size_px();
         let at = |b: &Renderer, px: i32, py: i32| sankasi_toolkit::render::u32_to_rgb(b.pixels()[(py as u32 * bw + px as u32) as usize]);
         let k = scale;
@@ -539,5 +540,67 @@ mod bl4722_tests {
         assert_eq!(crate::wallpaper_pane::selected_group(), Some(2));
         crate::wallpaper_pane::set_selected_group(None);
         hits::clear();
+    }
+}
+
+#[cfg(test)]
+mod bl4800_tests {
+    use super::*;
+
+    /// BL4800 (loop8/core-settings-wallpaper): when the applied picture is not
+    /// on screen yet, the large preview says so explicitly — never a silent
+    /// blank card where the desktop's wallpaper should be. With no decode in
+    /// flight the state is the error one; (Loading… comes from the same helper
+    /// while thumbnails_pending().)
+    #[test]
+    fn bl4800_missing_preview_shows_an_explicit_state_not_a_blank_card() {
+        let _dir = fixture();
+        let theme = Theme::dark();
+        for fit in ["fill", "center", "tile"] {
+            crate::panels::TEXT_LOG.with(|l| l.borrow_mut().clear());
+            let mut buf = Renderer::new_scaled_f(480, 320, 1.0);
+            let mut font = FontCache::new(13.0);
+            buf.clear(theme.bg);
+            draw_preview(&mut buf, &theme, &mut font, 30, 30, 360, 202, "no-such-wallpaper.png", fit);
+            let labels = crate::panels::TEXT_LOG.with(|l| l.borrow().clone());
+            assert!(
+                labels.iter().any(|(t, _, _)| t == "Wallpaper preview unavailable"),
+                "BL4800 fit {fit}: the preview names its state, got {:?}",
+                labels.iter().map(|(t, _, _)| t).collect::<Vec<_>>()
+            );
+        }
+    }
+
+    /// BL4800: the Sankasi collection tab shows its true count and, when
+    /// selected, the grid holds exactly that many choices — the tab's number
+    /// and the pictures under it always agree.
+    #[test]
+    fn bl4800_sankasi_tab_count_matches_the_choices_the_grid_shows() {
+        use crate::panels::hits::{self, Act};
+        let dir = fixture();
+        let entries = wp::entries_in(&[dir.clone()], None);
+        let sankasi = entries.iter().filter(|e| wp::group_index(e.group) == 1).count();
+        assert!(sankasi > 0, "BL4800: the fixture ships Sankasi pictures");
+        assert_eq!(wp::section_counts(&entries)[1], sankasi);
+
+        wp::set_selected_group(Some(1));
+        let theme = Theme::dark();
+        let mut buf = Renderer::new_scaled_f(900, 1000, 1.0);
+        let mut font = FontCache::new(13.0);
+        buf.clear(theme.bg);
+        hits::clear();
+        draw_content(&mut buf, &theme, &mut font, 272, 40, 596, 0, "", &entries);
+        let tiles: Vec<_> = hits::all()
+            .into_iter()
+            .filter_map(|h| match h.act {
+                Act::Wallpaper(f) => entries.iter().find(|e| e.file == f),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(tiles.len(), sankasi, "BL4800: the grid shows one choice per Sankasi entry, got {} of {}", tiles.len(), sankasi);
+        assert!(hits::all().iter().any(|h| matches!(h.act, Act::WpSection(1))), "BL4800: the Sankasi tab is registered");
+        wp::set_selected_group(None);
+        hits::clear();
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

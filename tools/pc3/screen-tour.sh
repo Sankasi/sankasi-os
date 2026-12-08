@@ -100,7 +100,7 @@ cd "$HERE" || exit 1
 . ./pc3-input-lock.sh 2>/dev/null || true
 # wake: a bare Shift tap is input, so the 120 s idle dim (power_mgr DIM_LEVEL 0.35) never darkens a capture (a2, 26 Nov 19:20)
 # BL4627: sk-press lives in $HERE (tools/pc3/); fall back to PATH for hosts that install it globally.
-wake() { timeout 5 "$HERE/sk-press" shift >/dev/null 2>&1 || timeout 5 sk-press shift >/dev/null 2>&1 || timeout 5 /usr/local/bin/sk-press shift >/dev/null 2>&1; }
+wake() { timeout 5 "$HERE/sk-press" shift >/dev/null 2>&1 || timeout 5 sk-press shift >/dev/null 2>&1 || timeout 5 /usr/local/bin/sk-press shift >/dev/null 2>&1 || { echo "tour: FAILED: no input injector works (sk-press in $HERE, PATH or /usr/local/bin): key presses cannot be delivered and shell-surface captures would be the bare desktop (BL4627)" >&2; exit 3; }; }
 # The tour never presses Print: since BL1820 Print opens the capture toolbar. Captures are grim's full-screen grabs of the output.
 # BL2039: the session's build: the sankasi-core package version (`1:0.1.0+<UTC commit time>.g<sha>`); TOUR_BUILD names another, for tests.
 tbuild() { if [ -n "${TOUR_BUILD:-}" ]; then echo "$TOUR_BUILD"; else dpkg-query -W -f='${Version}' sankasi-core 2>/dev/null; fi; }
@@ -159,7 +159,14 @@ problem() {
   case "$2" in
     launcher) case "$pops" in *sankasi-launcher*) ;; *) echo "the launcher is not open ($pops)"; return 0 ;; esac
       case "$s" in *tiles=*) tl=${s#*tiles=}; tl=${tl%% *}; [ "${tl:-0}" -ge 1 ] 2>/dev/null || echo "the launcher grid shows no app tile" ;; esac ;;
-    popup) [ "$pops" != "-" ] || echo "no popover is open" ;;
+    popup)
+      # BL4820: the launcher open over a popover is the persistent obstruction (loop8 the test laptop: every
+      # bar capture showed the launcher because the build predated the Escape fix). A launcher
+      # band where another popover was wanted is never the wanted popover.
+      case "$pops" in
+        *sankasi-launcher*) echo "the launcher is open over the popover (BL4820)" ;;
+        -) echo "no popover is open" ;;
+      esac ;;
     *) [ "$pops" = "-" ] || echo "a launcher or popover is open where none should be ($pops)" ;;
   esac
 }
@@ -212,6 +219,15 @@ wait_for_popup() {
 }
 # cap ID SETTLE WANT: grab, then check the state
 cap() { shot "$1" "$2"; check "$1" "$3"; }
+# wait_switcher: the Alt+Tab switcher is a compositor-drawn overlay, not a Wayland popup (BL4798): its state shows in the inspect report's `switcher` record (tour-state.py reports switcher=1), never as a `sankasi-switcher` popup namespace — waiting for that namespace always timed out and the tour grabbed the bare desktop after releasing Alt. Hold Alt across the grab (up:alt comes after it) and poll the real state.
+wait_switcher() {
+  local i s
+  for i in $(seq 1 12); do
+    s=$(tstate_clean); case "$s" in *switcher=1*) return 0 ;; esac
+    sleep 0.4
+  done
+  return 1
+}
 # cap_retry ID SETTLE WANT REOPEN (BL1955): grab, and when the screen is not what the step wants (the grid not open, no app tile) remove
 # the image, put the screen right with REOPEN and grab again, up to 3 times; then fail the run naming the capture (no image is kept)
 cap_retry() {
@@ -324,6 +340,8 @@ while IFS=$'\t' read -r -u 3 id action arg settle expect; do
       key Escape
       kill "$(cat /tmp/tour-ov.pid)" 2>/dev/null; sleep 1 ;;
     bar) x=$(bxx "$arg")
+      # BL4627: an unlocated bar item means the popover cannot open; say so instead of skipping silently
+      [ -n "$x" ] || contam "$id" "bar item $arg not found by bar-layout.sh (BAR_CENTRE_Y=$Y)"
       [ -n "$x" ] && {
         # BL4498: map the bar item name to its compositor inspect namespace so wait_for_popup can verify the
         # correct surface opened before grim. The previous retry loop only checked "any popup", which missed
@@ -423,17 +441,21 @@ while IFS=$'\t' read -r -u 3 id action arg settle expect; do
       key Escape; sleep 1
       keep_unlocked || contam "$id" "the session could not be unlocked after the user picker" ;;
     switcher-files)
-      # BL4498: two Files windows — verify the switcher surface is mapped before grim
+      # BL4498: two Files windows — the switcher must be verifiably open before grim (BL4798: it is a
+      # compositor-drawn overlay, so the real inspect state is polled, not a popup namespace)
       clean_up; ( sankasi-files >/dev/null 2>&1 & echo $! > /tmp/t1 ); sleep 3; ( sankasi-files >/dev/null 2>&1 & echo $! > /tmp/t2 ); sleep 4
       keep_unlocked || contam "$id" "the lock screen is up and could not be dismissed"
       for try in 1 2 3; do
-        # BL4627: sk-click.py lives in $HERE; works on any host.
-        ( timeout 25 python3 -I "$HERE/sk-click.py" seq down:alt tap:tab wait:7000 up:alt >/dev/null 2>&1 & )
-        if wait_for_popup "sankasi-switcher" 0.4 12; then break; fi
+        # BL4627: sk-click.py lives in $HERE; works on any host. The injector HOLDS Alt (no up:alt here); it is released after the capture.
+        ( timeout 25 python3 -I "$HERE/sk-click.py" seq down:alt tap:tab >/dev/null 2>&1 & )
+        if wait_switcher; then break; fi
         key Escape; sleep 1
       done
-      sleep "$settle"
+      if ! wait_switcher; then timeout 5 python3 -I "$HERE/sk-click.py" seq up:alt >/dev/null 2>&1; rm -f "$T/$id.png" "$T/$id.build.json"; contam "$id" "the window switcher did not open (switcher=1 never reported)"; kill "$(cat /tmp/t1)" "$(cat /tmp/t2)" 2>/dev/null; continue; fi
       timeout 10 grim "$T/$id.png"; record "$id"; reject_if_ui "$id"
+      case "$(tstate_clean)" in *switcher=1*) ;; *) contam "$id" "the switcher closed before the capture landed" ;; esac
+      timeout 5 python3 -I "$HERE/sk-click.py" seq up:alt >/dev/null 2>&1; sleep 0.5
+      key Escape; sleep 1
       [ "$(tlock)" != locked ] || { rm -f "$T/$id.png" "$T/$id.build.json"; contam "$id" "the lock screen was up when the capture was taken: the capture is rejected"; }
       sleep 4
       kill "$(cat /tmp/t1)" "$(cat /tmp/t2)" 2>/dev/null; sleep 1 ;;
@@ -444,16 +466,19 @@ while IFS=$'\t' read -r -u 3 id action arg settle expect; do
       key super+left; sleep 1; key alt+tab; sleep 1; key super+right; sleep 1.5
       cap "$id" "$settle" clean ;;
     switcher)
-      # BL4498: verify the switcher surface is mapped before grim; retry up to 3 times
+      # BL4498 / BL4798: verify the switcher overlay is up before grim (the real state, not a popup namespace), and hold Alt across the grab.
       keep_unlocked || contam "$id" "the lock screen is up and could not be dismissed"
       for try in 1 2 3; do
-        # BL4627: sk-click.py lives in $HERE; works on any host.
-        ( timeout 25 python3 -I "$HERE/sk-click.py" seq down:alt tap:tab wait:7000 up:alt >/dev/null 2>&1 & )
-        if wait_for_popup "sankasi-switcher" 0.4 12; then break; fi
+        # BL4627: sk-click.py lives in $HERE; works on any host. The injector HOLDS Alt (no up:alt here); it is released after the capture.
+        ( timeout 25 python3 -I "$HERE/sk-click.py" seq down:alt tap:tab >/dev/null 2>&1 & )
+        if wait_switcher; then break; fi
         key Escape; sleep 1
       done
-      sleep "$settle"
+      if ! wait_switcher; then timeout 5 python3 -I "$HERE/sk-click.py" seq up:alt >/dev/null 2>&1; contam "$id" "the window switcher did not open (switcher=1 never reported)"; continue; fi
       timeout 10 grim "$T/$id.png"; record "$id"; reject_if_ui "$id"
+      case "$(tstate_clean)" in *switcher=1*) ;; *) contam "$id" "the switcher closed before the capture landed" ;; esac
+      timeout 5 python3 -I "$HERE/sk-click.py" seq up:alt >/dev/null 2>&1; sleep 0.5
+      key Escape; sleep 1
       [ "$(tlock)" != locked ] || { rm -f "$T/$id.png" "$T/$id.build.json"; contam "$id" "the lock screen was up when the capture was taken: the capture is rejected"; }
       sleep 4
       kill "$(cat /tmp/t1)" "$(cat /tmp/t2)" 2>/dev/null ;;
@@ -472,4 +497,11 @@ python3 -I "$HERE/tour-unique.py" "$T" || { echo "tour: DUPLICATE CAPTURES (a st
 python3 -I "$HERE/tour-builds.py" "$T" --build "${TOUR_EXPECT_BUILD:-$SESSION_BUILD}" || { echo "tour: STALE CAPTURES (not from the build under review): see above" >&2; tour_fail=1; }
 # BL2051: the captures whose pixels below the bar equal the previous tour's, marked unchanged (written to unchanged.txt, shown here)
 if [ -d "$PREV" ]; then python3 -I "$HERE/tour-unchanged.py" "$T" "$PREV" | tee "$T/unchanged.txt"; fi
+# BL4627: shell-surface proof — the launcher, overview, popover, window-menu and
+# switcher captures must exist and must differ from the bare desktop (01-desktop).
+# Loop 5b on the test laptop shipped 14 captures that were all the bare desktop: the input
+# injector had failed silently. tour_shell_proof.py compares pixels and fails loudly.
+if python3 -I "$HERE/tour_shell_proof.py" "$T"; then :; else
+  echo "tour: FAILED: shell surfaces not proven open (see above)" >&2; tour_fail=1;
+fi
 [ "$tour_fail" = 0 ] || { echo "tour: FAILED (contaminated or duplicate captures)" >&2; exit 1; }

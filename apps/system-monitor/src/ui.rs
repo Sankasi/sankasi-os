@@ -519,6 +519,9 @@ impl MonitorUi {
                 // unavailable on this machine (no battery sensor or sysfs entry).
                 None => text_right(buf, &mut fonts.caption, ex + ew - 12, y, ROW_H, "N/A", tok(theme, "text_muted")),
             }
+            // BL4818: a restrained hairline closes each row so the name and its
+            // metrics read as one band across the table.
+            fill(buf, (0, y + ROW_H - 1, self.w(), 1), tok(theme, "divider"));
             if self.kbd && self.focus == Focus::Rows && selected {
                 draw_focus_ring_themed(buf, 1.0, (y + 1) as f32, (self.w() - 2) as f32, (ROW_H - 2) as f32, 2.0, theme);
             }

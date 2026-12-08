@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: sankasi-music\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-06T20:21:43Z\n"
+"POT-Creation-Date: 2026-12-07T06:47:51Z\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -157,11 +157,11 @@ msgid "BL3530: reduced motion must skip animation"
 msgstr ""
 
 #: music
-msgid "BL4163: empty state must use theme.icon_hue(\\"
+msgid "BL4163 (as updated by BL4748): empty state must draw the icon_tile in the app icon's hue"
 msgstr ""
 
 #: music
-msgid "BL4163: glyph on tangerine tile must be white [255,255,255]"
+msgid "BL4163 (as updated by BL4748): the empty state draws the icon_tile, whose glyph is white by construction"
 msgstr ""
 
 #: music

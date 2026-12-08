@@ -111,7 +111,9 @@ fn bl3902_icon_bounding_box_is_24px() {
 #[test]
 fn bl3902_icon_drawn_at_pad_offset() {
     let src = include_str!("../src/panels/mod.rs");
-    assert!(src.contains("let icon_x = x + SOUND_COL_PAD;") && src.contains("port_type.icon_name("), "the device icon is drawn in the first column, at the 16 px pad");
+    // BL3772: the 18 px theme glyph was replaced by the shared icon_tile TILE in the
+    // first column; the icon still sits at the 16 px pad (cols.icon_x = x + SOUND_COL_PAD).
+    assert!(src.contains("let icon_x = x + SOUND_COL_PAD;") && src.contains("SOUND_ICONS.with(") && src.contains("sankasi_toolkit::icon_tile::icon_tile("), "the device icon is drawn in the first column, at the 16 px pad, via icon_tile (BL3772)");
 }
 
 #[test]

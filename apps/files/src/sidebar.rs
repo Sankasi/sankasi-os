@@ -307,6 +307,16 @@ impl Sidebar {
         &self.places[self.collections_start().min(self.places.len())..]
     }
 
+    /// BL4866: the y of the NETWORK section header — one uniform 24 px inter-section gap
+    /// below the storage card (when shown) or below the places/collections block (when not).
+    fn network_header_y(&self, show_storage: bool, storage_card_y: i32, storage_card_h: i32, places_card_y: i32) -> i32 {
+        if show_storage {
+            storage_card_y + storage_card_h as i32 + 24
+        } else {
+            places_card_y + self.places_card_h() as i32 + 24 + self.collections_extra()
+        }
+    }
+
     /// Top of the Collections card (sidebar-relative, unscrolled); only meaningful when there are collections.
     fn collections_card_y(&self) -> i32 {
         24 + self.places_card_h() + 12 + 18
@@ -1039,11 +1049,9 @@ impl Sidebar {
         // When storage is hidden (no extra drives), skip the reserved storage block and
         // position Network directly after collections/places with standard +12 spacing.
         // BL4251: uniform 24 px inter-section gap (was 12 px).
-        let net_header_y = if show_storage {
-            storage_card_y + storage_card_h as i32 + 24
-        } else {
-            places_card_y + places_card_h as i32 + 24 + self.collections_extra() + 24
-        };
+        // BL4866: the NETWORK header sits at the uniform 24 px inter-section gap below the
+        // section above it (no extra offset when the storage block is hidden).
+        let net_header_y = self.network_header_y(show_storage, storage_card_y, storage_card_h as i32, places_card_y);
         if !crate::layout::collapsed() {
             draw_section_header(buf, font, card_x + 16, net_header_y, "NETWORK", muted);
         }
@@ -3352,6 +3360,25 @@ mod bl4030_render_tests {
         assert_ne!(super::icon_name_for_place("Downloads"), "folder-documents");
         // The hue mapping is correct for the single-tone glyph colour.
         assert_eq!(super::hue_for_place("Documents"), "emerald");
+    }
+
+    /// BL4866: the embedded manifest resolves folder-documents so the Documents tile
+    /// is never a blank slot, even without the on-disk icon theme.
+    #[test]
+    fn bl4866_documents_icon_resolves_in_the_embedded_manifest() {
+        assert!(sankasi_toolkit::icons::IconCache::new().has("folder-documents"));
+        let data = include_str!("../../../design/icons.json");
+        assert!(data.contains("\"folder-documents\": \"document\""));
+    }
+
+    /// BL4866: with storage hidden, the NETWORK header sits at the uniform 24 px gap
+    /// below the places/collections block — no oversized gap before Network.
+    #[test]
+    fn bl4866_network_header_sits_at_the_uniform_gap() {
+        let sb = Sidebar::new();
+        let py = 24i32;
+        let y = sb.network_header_y(false, 0, 0, py);
+        assert_eq!(y, py + sb.places_card_h() as i32 + 24 + sb.collections_extra());
     }
 
     /// BL4085 (docs/design/icons/colourful-everywhere.md §4 check 1): the Files sidebar nav rows use colourful TILE icons with the correct folder-type hue mapping.

@@ -41,7 +41,7 @@ fn bl4471_the_alongside_boxes_are_in_the_column_and_never_overlap() {
     for systems in 1..=3 {
         let l = alongside_layout(720, 208, 480, systems);
         let mut all: Vec<(&str, Rect)> = l.pickers.iter().map(|r| ("picker", *r)).collect();
-        all.extend([("label", l.label), ("field", l.field), ("error", l.error), ("slider", l.slider), ("now", l.now), ("bar", l.bar), ("legend0", l.legend[0]), ("legend1", l.legend[1]), ("limit0", l.limits[0]), ("limit1", l.limits[1])]);
+        all.extend([("label", l.label), ("field", l.field), ("error", l.error), ("slider", l.slider), ("now", l.now), ("proposed", l.proposed), ("bar", l.bar), ("legend0", l.legend[0]), ("legend1", l.legend[1]), ("limit0", l.limits[0]), ("limit1", l.limits[1])]);
         for (name, r) in &all {
             assert!(inside(*r, (720, 208, 480, 2000)), "{systems} systems: {name} {r:?} is inside the 480 px column at x 720");
         }

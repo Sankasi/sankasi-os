@@ -43,6 +43,10 @@ roster() {
   done | awk -F'\t' '!seen[$1]++'
 }
 
+# BL4790: the shipped state-coverage verdict lives in bl4790-state-coverage-lib.sh.
+. "$HERE/bl4790-state-coverage-lib.sh"
+
+# BL4456: the fixed screen list of the apps tour
 if [ "${1:-}" = "--dry-run" ]; then
   n=0
   while IFS=$'\t' read -r id exec_line; do n=$((n+1)); printf '%02d\t%s\t%s\n' "$n" "$id" "$exec_line"; done < <(roster)
@@ -58,6 +62,9 @@ mkdir -p "$T"
 close_pid() { kill "$(cat /tmp/tour-apps.pid 2>/dev/null)" 2>/dev/null; rm -f /tmp/tour-apps.pid; }
 
 i=0; fail=0
+# BL4790: a state capture whose pixels below the top bar equal the default screen is kept as evidence
+# but fails the tour, so a state that never established is a loud finding, not a second default frame.
+unchanged=()
 while IFS=$'\t' read -r id exec_line; do
   i=$((i+1))
   [ "$i" -gt "${TOUR_APPS_MAX:-999}" ] && break
@@ -80,9 +87,9 @@ while IFS=$'\t' read -r id exec_line; do
     so="${out%.png}-$label.png"
     # BL4456: an unchanged state is kept (the list is fixed; a state that does nothing is a finding for the review, not a missing screen)
     if grab "$so"; then
-      if [ "$(body_hash "$so")" != "$base" ]; then echo "    state $label"; else echo "    state $label: unchanged from the first frame (kept)"; fi
+      if [ "$(body_hash "$so")" != "$base" ]; then echo "    state $label"; else echo "    state $label: unchanged from the default screen (kept as evidence, failing the tour)"; unchanged+=("$id $label"); fi
     else
-      echo "    state $label: no capture" >&2
+      echo "    state $label: no capture" >&2; unchanged+=("$id $label (no capture)")
     fi
     "$SK_PRESS" Escape >/dev/null 2>&1; sleep 0.5
   done
@@ -90,6 +97,9 @@ while IFS=$'\t' read -r id exec_line; do
   case "$id" in sankasi-*) pkill -x "${id#sankasi-}" 2>/dev/null ;; esac
   sleep 1
 done < <(roster)
+
+# BL4790: list every state that never established; the next tour must recapture them for real.
+if ! bl4790_state_fail "${unchanged[@]}"; then fail=1; fi
 
 # Welcome: one picture per step from its headless --tour renderer (it never touches the done markers).
 if command -v sankasi-welcome >/dev/null 2>&1; then

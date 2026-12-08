@@ -202,6 +202,8 @@ pub enum Act {
     SessionReopen,
     SessionDismiss,
     SessionAlways,
+    /// BL4795: the restore-preference switch in the offer (toggles always_restore alone).
+    SessionPrefToggle(bool),
     /// BL1906: Confirm / Cancel on Ask Sankasi's approval sheet.
     AskConfirm,
     AskCancel,
@@ -639,6 +641,9 @@ pub fn perform(act: &Act, model: &mut FileModel, toolbar: &mut Toolbar, content:
         Act::SessionReopen => model.session_accept(),
         Act::SessionDismiss => model.session_decline(),
         Act::SessionAlways => model.session_always(),
+        // BL4795: the explicit restore-preference switch toggles always_restore alone
+        // (the payload is the state it was drawn in).
+        Act::SessionPrefToggle(on) => { let _ = crate::session::set_always(!*on); }
         Act::AskConfirm => model.ask_confirm(),
         Act::AskSend => model.ask_send(std::time::Instant::now()),
         Act::AskPromptCancel => model.close_dialog(),

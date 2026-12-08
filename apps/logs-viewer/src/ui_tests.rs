@@ -267,8 +267,8 @@ fn bl2838_the_table_shows_the_journal_newest_first_in_36_px_rows_with_a_priority
     assert_eq!(v[0].message, "critical: disk failing", "newest first");
     let theme = Theme::dark();
     // BL4448 (design): the 112 px Level column holds a dot at its start and the level's word
-    assert_eq!(pixel(&buf, 140 + 12 + 4, ROWS_Y + ROW_H / 2), tok(&theme, "danger"), "crit: a danger dot at the start of the Level column");
-    assert_eq!(pixel(&buf, 140 + 12 + 4, ROWS_Y + ROW_H + ROW_H / 2), tok(&theme, "text_muted"), "debug: text_muted");
+    assert_eq!(pixel(&buf, crate::ui::COLS[0] + 12 + 4, ROWS_Y + ROW_H / 2), tok(&theme, "danger"), "crit: a danger dot at the start of the Level column");
+    assert_eq!(pixel(&buf, crate::ui::COLS[0] + 12 + 4, ROWS_Y + ROW_H + ROW_H / 2), tok(&theme, "text_muted"), "debug: text_muted");
     assert_eq!(ui.hits.at(400, ROWS_Y + 3), Some("row:0"));
     assert_eq!(ui.hits.at(400, ROWS_Y + ROW_H + 3), Some("row:1"), "rows are 36 px");
     assert_eq!(ui.hits.at(500, TOOLBAR_H + 5), Some("hdr:3"), "the header row is 32 px (the Message column starts at 412 since BL4448)");
@@ -283,7 +283,7 @@ fn bl2838_the_priority_dot_colours_are_the_specs() {
     for (prio, token) in [(Priority::Emerg, "danger"), (Priority::Alert, "danger"), (Priority::Crit, "danger"), (Priority::Err, "danger"), (Priority::Warning, "warning"), (Priority::Notice, "accent"), (Priority::Info, "text_muted"), (Priority::Debug, "text_muted")] {
         ui.model.entries = vec![entry(NOW_US / 1_000_000 - 5, prio, "x.service", "m")];
         let buf = frame(&mut ui);
-        assert_eq!(pixel(&buf, 140 + 12 + 4, ROWS_Y + ROW_H / 2), tok(&theme, token), "{prio:?}");
+        assert_eq!(pixel(&buf, crate::ui::COLS[0] + 12 + 4, ROWS_Y + ROW_H / 2), tok(&theme, token), "{prio:?}");
     }
 }
 
@@ -1106,7 +1106,7 @@ fn bl4448_one_level_dropdown_a_labelled_follow_and_a_level_column_with_words() {
     for (n, e) in ui.model.view().iter().take(8).enumerate() {
         let y = ROWS_Y + n as i32 * ROW_H;
         let c = tok(&theme, crate::ui::level_token(e.priority));
-        let ink = (y..y + ROW_H).flat_map(|yy| (140..140 + 112).map(move |x| (x, yy))).filter(|&(x, yy)| pixel(&buf, x, yy) == c).count();
+        let ink = (y..y + ROW_H).flat_map(|yy| (crate::ui::COLS[0]..crate::ui::COLS[0] + 112).map(move |x| (x, yy))).filter(|&(x, yy)| pixel(&buf, x, yy) == c).count();
         assert!(ink > 20, "row {n}: the {:?} dot and word in its colour: {ink} px", e.priority);
         assert_ne!(c, green, "a level is never shown as success-green");
     }
@@ -1316,4 +1316,95 @@ fn bl4715_permission_block_compact_and_columns_separated() {
         );
     }
     let _ = col_level;
+}
+
+/// BL4791 (design loop8, apps/logs-viewer): timestamps do not touch level
+/// markers, sources read whole without ellipses, and Follow communicates its
+/// on/off state (the word and the accent-tinted fill).
+#[test]
+fn bl4791_time_clear_of_level_markers_sources_whole_and_follow_states_distinct() {
+    // Sources with names longer than the old 160 px column must read whole.
+    let mut all = journal();
+    let long = "sankasi-networkd.service";
+    all.push(entry(NOW_US / 1_000_000 - 2, Priority::Info, long, "link up"));
+    let (mut ui, _) = ui_with(all, JournalAccess::Full);
+    let theme = Theme::dark();
+    let mut fonts = Fonts::new();
+    let buf = frame(&mut ui);
+
+    // 1. Timestamps do not touch the level markers: no time-text ink inside
+    //    the level column's left padding band (CELL_PAD before the dot).
+    let time_w = crate::ui::COLS[0];
+    let band_x0 = time_w;
+    let band_x1 = time_w + crate::ui::CELL_PAD;
+    let row_y = ROWS_Y + ROW_H / 2;
+    let fg = tok(&theme, "text_primary");
+    let ink: usize = (band_x0..band_x1)
+        .map(|x| {
+            (0..ui.size.1 as i32)
+                .filter(|&yy| {
+                    let c = pixel(&buf, x, yy);
+                    c.iter().zip(fg.iter()).all(|(a, b)| a.abs_diff(*b) <= 16)
+                })
+                .count()
+        })
+        .sum();
+    assert_eq!(ink, 0, "BL4791: no timestamp ink in the level column's padding band");
+
+    // 2. The long source name reads whole: the full text fits the Source
+    //    column, so no ellipsis is drawn for it.
+    assert!(
+        fonts.body.measure(long) as i32 <= crate::ui::COLS[2] - 2 * crate::ui::CELL_PAD,
+        "BL4791: the widened Source column holds the long unit name whole"
+    );
+    let drawn = ui.model.view().iter().any(|e| e.source == long);
+    assert!(drawn, "BL4791: the long-source row is in the view");
+
+    // 3. Follow communicates on/off: off says "Follow", on says
+    //    "Following" and carries the accent-tinted fill.
+    assert_eq!(crate::ui::follow_label(false), "Follow");
+    assert_eq!(crate::ui::follow_label(true), "Following");
+    assert_eq!(crate::ui::FOLLOW_W, 104, "BL4791: the trigger widened for the longer word");
+    let follow = ui.hits.rect_of("follow").expect("the Follow control");
+    let off = frame(&mut ui);
+    let label_w = fonts.body.measure("Follow");
+    let word_off: usize = (follow.1..follow.1 + follow.3)
+        .flat_map(|y| (follow.0 + 30..follow.0 + 30 + label_w.ceil() as i32).map(move |x| (x, y)))
+        .filter(|&(x, y)| pixel(&off, x, y) == tok(&theme, "text_primary"))
+        .count();
+    assert!(word_off > 10, "BL4791: the off word is drawn");
+
+    ui.model.follow = true;
+    let on = frame(&mut ui);
+    let label_w_on = fonts.body.measure("Following");
+    assert!(
+        label_w_on as i32 <= follow.2 - 32 - 8,
+        "BL4791: 'Following' fits the widened trigger whole"
+    );
+    let word_on: usize = (follow.1..follow.1 + follow.3)
+        .flat_map(|y| (follow.0 + 30..follow.0 + 30 + label_w_on.ceil() as i32).map(move |x| (x, y)))
+        .filter(|&(x, y)| pixel(&on, x, y) == tok(&theme, "text_primary"))
+        .count();
+    assert!(word_on > word_off, "BL4791: the on word 'Following' draws more ink than 'Follow'");
+    // the on fill is the accent mix, not the plain surface
+    let mid = (follow.0 + follow.2 / 2, follow.1 + follow.3 / 2);
+    assert_ne!(pixel(&on, mid.0, mid.1), tok(&theme, "surface"), "BL4791: on state carries the accent-tinted fill");
+}
+
+/// BL4818 (design loop8, apps-files-system-monitor-logs-viewer): a restrained
+/// hairline closes each row so time, level, source and message read as one
+/// band across the table.
+#[test]
+fn bl4818_each_row_is_closed_by_a_divider_hairline() {
+    let (mut ui, _) = ui_with(journal(), JournalAccess::Full);
+    let buf = frame(&mut ui);
+    let theme = Theme::dark();
+    let divider = tok(&theme, "divider");
+    for n in 0..3 {
+        let y = ROWS_Y + (n + 1) * ROW_H - 1;
+        assert_eq!(pixel(&buf, 4, y), divider, "BL4818: row {n} closes with a divider hairline");
+        assert_eq!(pixel(&buf, 900, y), divider, "BL4818: the hairline spans the message column too");
+    }
+    let mid = ROWS_Y + ROW_H / 2;
+    assert_ne!(pixel(&buf, 4, mid), divider, "BL4818: the hairline sits at the row edge, not mid-row");
 }

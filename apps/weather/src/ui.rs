@@ -747,7 +747,12 @@ impl WeatherUi {
     // buttons describe outcomes not permissions.
     fn draw_permission(&mut self, buf: &mut Renderer, theme: &Theme, fonts: &mut Fonts, w: i32, h: i32, items: &mut Vec<FocusItem>) {
         let cx = SIDEBAR_W + (w - SIDEBAR_W) / 2;
-        let body = "Your approximate location (within 1 km) stays on this device. Only Weather can see it.";
+        // BL4830 (design loop 8, the test machine: "the absolute promise ... replace with a precise
+        // explanation of what permission enables and what location data the forecast
+        // service receives, matching actual behavior"): no location service is wired
+        // (app.rs), and the chosen place's coordinates go to the Open-Meteo forecast
+        // service to fetch the forecast. Say exactly that.
+        let body = "No location service is connected yet, so allowing location only records your answer. Whichever place you choose, its coordinates are sent to the Open-Meteo forecast service to fetch the weather.";
         let width_of = |s: &str| text_w(&fonts.body, s) as f32;
         let lines = wrap_lines(body, 360.0, &width_of);
         let total = 64 + 16 + 24 + 8 + lines.len() as i32 * 18 + 24 + 32;

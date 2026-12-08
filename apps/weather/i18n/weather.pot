@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: sankasi-weather\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-06T20:21:45Z\n"
+"POT-Creation-Date: 2026-12-07T17:25:30Z\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -321,6 +321,10 @@ msgid "No key required"
 msgstr ""
 
 #: weather
+msgid "No location service is connected yet, so allowing location only records your answer. Whichever place you choose, its coordinates are sent to the Open-Meteo forecast service to fetch the weather."
+msgstr ""
+
+#: weather
 msgid "Offline"
 msgstr ""
 
@@ -462,9 +466,5 @@ msgstr ""
 
 #: weather
 msgid "Wind {}"
-msgstr ""
-
-#: weather
-msgid "Your approximate location (within 1 km) stays on this device. Only Weather can see it."
 msgstr ""
 

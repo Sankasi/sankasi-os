@@ -60,6 +60,8 @@ pub enum Hit {
     LuksShowConfirm,
     /// BL3511: open or close the keyboard layout dropdown.
     KeyboardDropdown,
+    /// BL4834: show or hide the technical step log (Details) on the Progress step.
+    ToggleProgressLog,
 }
 
 #[derive(Default)]
@@ -96,6 +98,11 @@ impl PointerInput {
 /// The mount points and file systems the manual screen cycles through.
 pub const MOUNTS: [&str; 5] = ["", "/", "/boot/efi", "/home", "swap"];
 pub const FILESYSTEMS: [&str; 5] = ["", "ext4", "btrfs", "vfat", "swap"];
+
+/// BL4833: which control of the frame owns the keyboard focus: the step's own
+/// fields or list, the footer's primary button, or the footer's quiet link.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FocusZone { Content, Primary, Link }
 
 /// What the event loop must do after an input.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -418,6 +425,8 @@ impl InstallerState {
 
     /// Up/Down (`delta` -1/+1): the selection of the step's list, or the focus between fields.
     pub fn nav(&mut self, delta: i32) -> Outcome {
+        // BL4833: the arrows work the step's own list; they return the keyboard to the content.
+        self.focus_zone = FocusZone::Content;
         match self.step {
             Step::Network => { self.network.navigate(delta); Outcome::Changed }
             Step::DiskSelect => {
@@ -490,11 +499,44 @@ impl InstallerState {
         }
     }
 
-    /// Tab (`delta` +1) / Shift+Tab (-1): the next field; on list steps it works like Down/Up.
+    /// Tab (`delta` +1) / Shift+Tab (-1). BL4833: the walk covers the step's own
+    /// fields AND the footer's controls — fields (on the form steps; list steps
+    /// move with Up/Down), then the footer's primary button, then the quiet link,
+    /// each stop wearing the shared focus ring, then wrap.
     pub fn tab(&mut self, delta: i32) -> Outcome {
-        match self.step {
-            Step::Welcome | Step::ConfirmErase | Step::LuksPassphrase | Step::UserSetup | Step::KeyboardLayout => self.focus_move(delta),
-            _ => self.nav(delta),
+        let field_step = matches!(self.step, Step::Welcome | Step::ConfirmErase | Step::LuksPassphrase | Step::UserSetup | Step::KeyboardLayout);
+        let has_link = self.footer_link_present();
+        match self.focus_zone {
+            FocusZone::Primary => {
+                self.focus_zone = if delta > 0 { if has_link { FocusZone::Link } else { FocusZone::Content } } else { FocusZone::Content };
+                if self.focus_zone == FocusZone::Content && delta < 0 {
+                    self.focus = (self.focus_count() as i32 - 1).max(0) as usize;
+                }
+                Outcome::Changed
+            }
+            FocusZone::Link => {
+                self.focus_zone = if delta > 0 { FocusZone::Content } else { FocusZone::Primary };
+                if delta > 0 { self.focus = 0; }
+                Outcome::Changed
+            }
+            FocusZone::Content if !field_step => {
+                self.focus_zone = if delta > 0 || !has_link { FocusZone::Primary } else { FocusZone::Link };
+                Outcome::Changed
+            }
+            FocusZone::Content => {
+                let n = self.focus_count() as i32;
+                let next = self.focus as i32 + delta;
+                if next >= n {
+                    self.focus_zone = FocusZone::Primary;
+                    return Outcome::Changed;
+                }
+                if next < 0 {
+                    self.focus_zone = if has_link { FocusZone::Link } else { FocusZone::Primary };
+                    return Outcome::Changed;
+                }
+                self.focus = next as usize;
+                Outcome::Changed
+            }
         }
     }
 
@@ -502,6 +544,18 @@ impl InstallerState {
         let n = self.focus_count() as i32;
         self.focus = (self.focus as i32 + delta).rem_euclid(n) as usize;
         Outcome::Changed
+    }
+
+    /// BL4833: whether the footer's quiet link is drawn on this step (the same
+    /// match draw_step uses for Back / Continue offline).
+    pub fn footer_link_present(&self) -> bool {
+        !matches!(self.step, Step::Intro | Step::Done | Step::Progress)
+    }
+
+    /// BL4833: whether content focus `i` is the live one (the footer's controls
+    /// may own the keyboard; a field must not wear a ring then).
+    pub fn content_focused(&self, i: usize) -> bool {
+        self.focus_zone == FocusZone::Content && self.focus == i
     }
 
     /// Left/Right: the language on the first screen, the size of the other system's partition on the alongside screen.
@@ -572,7 +626,7 @@ impl InstallerState {
         modes
     }
 
-    fn choose_mode(&mut self, mode: PartitionMode) {
+    pub(crate) fn choose_mode(&mut self, mode: PartitionMode) {
         self.partition_mode = mode;
         // BL4736: an explicit choice of installation type is remembered; re-advancing the disk
         // step restores it instead of silently falling back to the destructive default.
@@ -741,10 +795,24 @@ impl InstallerState {
         let moved = self.advance();
         if moved && self.step != from {
             self.focus = 0;
+            self.focus_zone = FocusZone::Content;
             // the keyboard step starts on what the language chose; the lists start unfiltered
             Outcome::Moved
         } else {
             Outcome::Changed
+        }
+    }
+
+    /// BL4833: Enter on the focused footer link presses it (Continue offline
+    /// when offline, Back otherwise) — the link is a full keyboard stop.
+    pub fn press_footer_link(&mut self) -> Outcome {
+        if !self.footer_link_present() || self.installing || self.network.connecting {
+            return Outcome::None;
+        }
+        if self.step == Step::Network && !(self.network.snapshot.connected() && !self.network.busy) {
+            self.apply_hit(Hit::NetworkOffline)
+        } else {
+            self.apply_hit(Hit::Back)
         }
     }
 
@@ -755,6 +823,7 @@ impl InstallerState {
         self.go_back();
         if self.step != from {
             self.focus = 0;
+            self.focus_zone = FocusZone::Content;
             Outcome::Moved
         } else {
             Outcome::None
@@ -835,6 +904,10 @@ impl InstallerState {
                 self.keyboard_dropdown_open = !self.keyboard_dropdown_open;
                 Outcome::Changed
             }
+            Hit::ToggleProgressLog => {
+                self.show_log = !self.show_log;
+                Outcome::Changed
+            }
             Hit::Timezone(id) => {
                 self.user.timezone = id;
                 self.timezone_manual_override = true; // BL4457: an explicit choice is never replaced by a proposal
@@ -894,6 +967,7 @@ impl InstallerState {
                 self.step = step;
                 if step == Step::Network { self.network.refresh(false); }
                 self.focus = 0;
+                self.focus_zone = FocusZone::Content;
                 self.error_message = None;
                 Outcome::Moved
             }
@@ -1037,6 +1111,7 @@ mod tests {
         // Other options: keep the system next to Sankasi
         assert_eq!(s.apply_hit(Hit::GoTo(Step::PartitionMode)), Outcome::Moved);
         s.partition_mode = crate::state::PartitionMode::Alongside;
+        s.partition_mode_chosen = true; // BL4807: alongside was chosen deliberately via the screen
         assert_eq!(s.try_advance(), Outcome::Moved); // an OS was detected -> InstallAlongside
         assert_eq!(s.step, Step::InstallAlongside);
         s.nav(1);
@@ -1323,13 +1398,21 @@ mod bl2181_tests {
         s.tab(1);
         assert_eq!(s.focus, 1, "BL2181: Tab from focus 0 must go to focus 1");
 
-        // Tab wraps back to focus 0.
+        // BL4833: past the last field the walk continues onto the footer's controls,
+        // then wraps to the first field.
         s.tab(1);
-        assert_eq!(s.focus, 0, "BL2181: Tab from last focus must wrap to 0");
+        assert_eq!(s.focus_zone, FocusZone::Primary, "BL2181/BL4833: Tab past the last field reaches the footer's primary button");
+        s.tab(1);
+        assert_eq!(s.focus_zone, FocusZone::Link);
+        s.tab(1);
+        assert_eq!(s.focus, 0, "BL2181: Tab past the footer wraps to 0");
 
-        // Shift+Tab from focus 0 wraps to last.
+        // Shift+Tab from focus 0 wraps to the footer's quiet link (BL4833).
         s.tab(-1);
-        assert_eq!(s.focus, 1, "BL2181: Shift+Tab from 0 must wrap to last");
+        assert_eq!(s.focus_zone, FocusZone::Link, "BL2181/BL4833: Shift+Tab from 0 wraps to the quiet link");
+        s.tab(-1);
+        s.tab(-1);
+        assert_eq!(s.focus, 1, "BL2181: Shift+Tab from the footer returns to the last field");
     }
 
     /// BL2181: Enter advances from the language screen to the Network screen (BL4328).
@@ -1385,6 +1468,9 @@ mod bl2181_tests {
         s.nav(1);
         s.erase_acknowledged = true;
         s.try_advance();
+        assert_eq!(s.step, Step::PartitionMode, "BL4807: the installation type is asked, no default implies erasure");
+        s.choose_mode(crate::state::PartitionMode::Automatic);
+        s.try_advance();
         assert_eq!(s.step, Step::ConfirmErase, "must be on ConfirmErase");
         assert!(s.erase_confirmation.is_empty(), "nothing typed");
         assert_eq!(s.try_advance(), Outcome::Moved, "BL4358: Enter with nothing typed starts the install");
@@ -1399,7 +1485,9 @@ mod bl2181_tests {
         s.step = Step::DiskSelect;
         s.nav(1);
         s.erase_acknowledged = true; // BL3265: a disk with a system needs the I-understand box before Next
-        s.try_advance(); // BL4328: -> ConfirmErase
+        s.try_advance(); // BL4807: -> PartitionMode, the type is asked
+        s.choose_mode(crate::state::PartitionMode::Automatic);
+        s.try_advance();
         assert_eq!(s.step, Step::ConfirmErase, "must be on ConfirmErase");
         // BL4338: the encryption choice was made on the disk step: the confirmation has only the typed gate
         assert_eq!(s.focus_count(), 1, "BL4338: ConfirmErase has one focusable item (the gate)");
@@ -1414,7 +1502,8 @@ mod bl2181_tests {
         let mut s = fresh_state();
         // Navigate to KeyboardLayout: Welcome -> DiskSelect -> ... -> UserSetup -> KeyboardLayout
         s.try_advance(); // DiskSelect
-        s.nav(1); s.try_advance(); // PartitionMode
+        s.nav(1); s.try_advance(); // PartitionMode (BL4807: the type is asked, no default)
+        s.choose_mode(crate::state::PartitionMode::Alongside);
         s.try_advance(); // InstallAlongside
         s.type_text("ERASE"); s.try_advance(); // ConfirmErase -> LuksPassphrase or UserSetup
         // Skip passphrase if shown (encrypt was off by default in alongside mode)
@@ -1491,6 +1580,9 @@ mod bl2181_tests {
         s.nav(1); // select first disk
         assert_eq!(s.selected_disk, Some(0));
         s.erase_acknowledged = true; // BL3265: a disk with a system needs the I-understand box before Next
+        s.try_advance();
+        assert_eq!(s.step, Step::PartitionMode, "BL4807: the installation type is asked");
+        s.choose_mode(crate::state::PartitionMode::Automatic);
         s.try_advance();
         assert_eq!(s.step, Step::ConfirmErase);
 

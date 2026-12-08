@@ -194,9 +194,11 @@ fn bl585_switches_have_40_by_22_round_tracks_and_18_pixel_circular_knobs() {
                     "track ends at 22 logical pixels"
                 );
                 let cx = if on { 49 } else { 31 };
-                assert_eq!(pixel(&frame, cx, 23), [255; 3]);
+                // BL4602: BL4726's knob colour follows the standard (white in the dark theme, dark on light)
+                let knob = sankasi_toolkit::standard::switch_knob(on, true, theme.dark);
+                assert_eq!(pixel(&frame, cx, 23), knob);
                 assert!(
-                    pixel(&frame, cx, 15).iter().all(|c| *c > 235),
+                    pixel(&frame, cx, 15).iter().zip(knob.iter()).all(|(a, b)| a.abs_diff(*b) <= 1),
                     "18 px knob reaches 8 px above centre"
                 );
                 assert_ne!(

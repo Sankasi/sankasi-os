@@ -82,6 +82,28 @@ pub(super) fn preview_file(id: &str) -> String {
     }
 }
 
+/// BL4800 (loop8/core-settings-wallpaper): the large preview always shows an
+/// explicit state when the applied picture is not on screen yet — "Loading
+/// wallpaper…" while thumbnails decode, an explicit error otherwise — never a
+/// silent blank card where the desktop's wallpaper should be.
+fn preview_unavailable_text(
+    buf: &mut Renderer,
+    font: &mut FontCache,
+    theme: &Theme,
+    ix: i32,
+    iy: i32,
+    iw: u32,
+    ih: u32,
+) {
+    let muted = theme.token("text_secondary").unwrap_or([146, 156, 168]);
+    let msg = if crate::system_info::thumbnails_pending() {
+        "Loading wallpaper\u{2026}"
+    } else {
+        "Wallpaper preview unavailable"
+    };
+    draw_text(buf, font, ix + 12, iy + ih as i32 / 2 - 7, msg, muted);
+}
+
 /// One of the segmented controls: label above, the control at `(x, y)`, hits registered per segment.
 /// BL3970 (design-wallpaper-short): content height under which the controls tighten, and the short layout's row pitch and pager margin (lp).
 // BL4043 (design): lowered from 460 so that 508 px panes get full 80 px
@@ -108,7 +130,7 @@ fn segmented(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y:
 
 /// The live preview: the picture as the chosen fit mode lays it out, the bar over it (glass tint at the bar's 0.65) and a
 /// window card, so the person sees the wallpaper as the desktop will show it.
-fn draw_preview(buf: &mut Renderer, theme: &Theme, x: i32, y: i32, pw: i32, ph: i32, id: &str, fit: &str) {
+fn draw_preview(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y: i32, pw: i32, ph: i32, id: &str, fit: &str) {
     // BL1739: the preview sits directly in the pane's card with its 1 px
     // border and corner path — no nested inner frame. The card itself is
     // the only container around the preview.
@@ -123,6 +145,8 @@ fn draw_preview(buf: &mut Renderer, theme: &Theme, x: i32, y: i32, pw: i32, ph: 
             let (w, h) = (iw * 6 / 10, ih * 6 / 10);
             if let Some(t) = crate::system_info::wallpaper_thumbnail_sized(&file, w, h) {
                 blit_thumbnail(buf, &t, ix + (iw - w) as i32 / 2, iy + (ih - h) as i32 / 2);
+            } else {
+                preview_unavailable_text(buf, font, theme, ix, iy, iw, ih);
             }
         }
         "tile" => {
@@ -131,6 +155,8 @@ fn draw_preview(buf: &mut Renderer, theme: &Theme, x: i32, y: i32, pw: i32, ph: 
                 for (tx, ty) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
                     blit_thumbnail(buf, &t, ix + (tx * w) as i32, iy + (ty * h) as i32);
                 }
+            } else {
+                preview_unavailable_text(buf, font, theme, ix, iy, iw, ih);
             }
         }
         _ => {
@@ -139,6 +165,7 @@ fn draw_preview(buf: &mut Renderer, theme: &Theme, x: i32, y: i32, pw: i32, ph: 
             } else {
                 let muted = theme.token("text_secondary").unwrap_or([146, 156, 168]);
                 buf.fill_rect(ix, iy, iw, ih, theme.token("panel").unwrap_or([21, 24, 29]));
+                preview_unavailable_text(buf, font, theme, ix, iy, iw, ih);
                 let _ = muted;
             }
         }
@@ -280,7 +307,7 @@ pub fn draw(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y: 
     draw_content(buf, theme, font, x, y, w, focus, &status, &wp::entries());
 }
 
-fn draw_content(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y: i32, w: u32, focus: usize, status: &str, entries: &[wp::Entry]) {
+pub(crate) fn draw_content(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y: i32, w: u32, focus: usize, status: &str, entries: &[wp::Entry]) {
     let accent = theme.token("accent").unwrap_or([53, 105, 189]);
     let muted = theme.token("text_secondary").unwrap_or([146, 156, 168]);
     let cfg = crate::desktop_config::load();
@@ -313,7 +340,7 @@ fn draw_content(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32,
             .min((avail * 36 / 100) * 16 / 9)
     };
     let ph = pw * 9 / 16;
-    draw_preview(buf, theme, x, y, pw, ph, &current, &fit);
+    draw_preview(buf, theme, font, x, y, pw, ph, &current, &fit);
     let cx = if stacked { x } else { x + pw + 28 };
     let cw = if stacked { w as i32 } else { w as i32 - pw - 28 };
     let mut cy = if stacked { y + ph + 16 } else { y };
@@ -340,7 +367,7 @@ fn draw_content(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32,
     }
     let fit_opts: Vec<(String, Act)> = wp::FIT_MODES.iter().map(|(m, l)| (l.to_string(), Act::WpFit(m))).collect();
     let fit_sel = wp::FIT_MODES.iter().position(|(m, _)| *m == fit).unwrap_or(0);
-    segmented(buf, theme, font, cx, cy, cw, "Fit", &fit_opts, fit_sel);
+    segmented(buf, theme, font, cx, cy, cw, "Placement", &fit_opts, fit_sel);
     cy += if short { SHORT_ROW_PITCH } else if compact { 56 } else { 64 };
     let slide_opts: Vec<(String, Act)> = wp::SLIDESHOW_STEPS.iter().map(|(m, l)| (l.to_string(), Act::WpSlide(*m))).collect();
     let slide_sel = wp::SLIDESHOW_STEPS.iter().position(|(m, _)| *m == cfg.wallpaper_slideshow_minutes).unwrap_or(0);
@@ -406,28 +433,42 @@ fn draw_content(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32,
     // section chips (Dynamic / Sankasi / Photos with their counts): the way to the other pages is always in view
     let chips_y = top_bottom + if short { 16 } else { 24 };
     let counts = wp::section_counts(entries);
+    // BL4838: every collection tab is always shown with its count (0 included), so
+    // a category is never invisible just because it currently holds no pictures —
+    // the tabs read as the full set of categories, each with an explicit count.
     let sections: Vec<(wp::Group, usize)> = [wp::Group::Dynamic, wp::Group::Sankasi, wp::Group::Photos]
         .into_iter()
         .zip(counts)
-        .filter(|(_, n)| *n > 0)
         .collect();
     // BL4663: a collection tab selects the collection — the grid then shows that
     // collection's thumbnails under its own heading, instead of leaving the chosen
     // section somewhere below the fold of the unpaginated grid (the gallery looked
-    // blank under "Sankasi"). Without a choice the grid shows every collection.
+    // blank under "Sankasi").
+    // BL4733 (design loop 7): without an explicit choice the grid follows the applied
+    // wallpaper's collection, so the highlighted tab, the "In use" note and the section
+    // headings all describe the same pictures (a review saw the "Sankasi" tab over a
+    // "DYNAMIC" heading). A collection with no pictures falls back to the applied one.
+    let cur_group = entries.iter().find(|e| wallpaper_group_key_of(&e.id) == wallpaper_group_key_of(&current)).map(|e| e.group);
+    let group_entries = |g: wp::Group| entries.iter().filter(|e| e.group == g).cloned().collect::<Vec<wp::Entry>>();
     let mut shown: Vec<wp::Entry> = match wp::selected_group() {
         Some(ix) => entries.iter().filter(|e| wp::group_index(e.group) == ix).cloned().collect(),
-        None => entries.to_vec(),
+        None => cur_group.map(group_entries).unwrap_or_else(|| entries.to_vec()),
     };
+    // BL4751: a chosen collection that holds no pictures says so explicitly and
+    // falls back to the applied wallpaper's collection — never a silent blank grid.
+    let mut empty_collection_note = String::new();
     if wp::selected_group().is_some() && shown.is_empty() {
-        // the chosen collection no longer holds pictures: fall back to everything
+        let fallback = cur_group.map(|g| g.label()).unwrap_or("all wallpapers");
+        empty_collection_note = format!("This collection has no pictures — showing {} instead", fallback);
         wp::set_selected_group(None);
-        shown = entries.to_vec();
+        shown = cur_group.map(group_entries).unwrap_or_else(|| entries.to_vec());
     }
     // BL4043 (design): collection tabs span the full gallery width.
     let chips_w = w as i32;
-    let cur_group = entries.iter().find(|e| wallpaper_group_key_of(&e.id) == wallpaper_group_key_of(&current)).map(|e| e.group);
-    let note = cur_group.map(|g| format!("In use: {} ({})", name, g.label())).unwrap_or_default();
+    let mut note = cur_group.map(|g| format!("In use: {} ({})", name, g.label())).unwrap_or_default();
+    if !empty_collection_note.is_empty() {
+        note = if note.is_empty() { empty_collection_note } else { format!("{note}; {empty_collection_note}") };
+    }
     // BL4055: push gallery top below the "In use" note when present so the note,
     // section headings, thumbnail labels and pagination never share vertical space.
     let note_h = if !note.is_empty() { 20 } else { 0 };
@@ -467,10 +508,7 @@ fn draw_content(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32,
             Some(ix) if sections.iter().any(|(g, _)| wp::group_index(*g) == ix) => {
                 sections.iter().position(|(g, _)| wp::group_index(*g) == ix).unwrap_or(0)
             }
-            _ => {
-                let cur_group = entries.iter().find(|e| wallpaper_group_key_of(&e.id) == wallpaper_group_key_of(&current)).map(|e| e.group);
-                sections.iter().position(|(g, _)| Some(*g) == cur_group).unwrap_or(0)
-            }
+            _ => sections.iter().position(|(g, _)| Some(*g) == cur_group).unwrap_or(0),
         };
         let pos = animated_position(x, chips_y, active_tab as f32, theme);
         let tabs_w = chips_w;

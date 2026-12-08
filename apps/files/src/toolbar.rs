@@ -76,7 +76,14 @@ impl Toolbar {
         if self.search_active && l.search.1 < 120 {
             let end = l.search.0 + l.search.1;
             l.path.1 = l.back.1.min(l.path.1);
-            let gap = crate::layout::space(if l.back.1 < BUTTON_W { 1 } else { 3 });
+            // BL4754 (BL4602 merge): the expanded search keeps room for a short
+            // query (64 px). BL4722's wider right-cluster gap squeezed it below
+            // that at a 440 px toolbar, so when the token gap would leave less,
+            // the gap narrows to the compact token instead of squeezing the field.
+            let mut gap = crate::layout::space(if l.back.1 < BUTTON_W { 1 } else { 3 });
+            if end - (l.path.0 + l.path.1 + gap) < 64 {
+                gap = (end - l.path.0 - l.path.1 - 64).max(crate::layout::space(1)).min(gap);
+            }
             l.search.0 = l.path.0 + l.path.1 + gap;
             l.search.1 = (end - l.search.0).max(0);
         }
@@ -491,7 +498,7 @@ pub fn layout(width: u32) -> Layout {
         (path, (avail - gap - path).max(0))
     } else {
         let search = if avail < 360 { b.min((avail - gap).max(0)) }
-            else { ((avail - gap) * 38 / 100).clamp(160, 380) };
+            else { ((avail - gap) * 38 / 100).clamp(190, 380) }; // BL4602: floor back at the 190 px rule BL4722's spacing eroded
         ((avail - gap - search).clamp(0, 760), search)
     };
     let used = path_w + gap + search_w;
@@ -895,7 +902,8 @@ mod tests {
         crate::layout::set_window_w(1280);
         let l = layout(1280 - crate::layout::sidebar_w());
         assert_eq!(l.modes.1, 0, "no pill at 1280: the buttons are the view controls");
-        let expected = crate::layout::space(2);
+        // BL4602: BL4722 gives the right cluster group-token breathing room (space(3) at normal widths)
+        let expected = crate::layout::space(3);
         let gap_nc = l.columns.0 - (l.new_folder.0 + BUTTON_W);
         let gap_cv = l.view.0 - (l.columns.0 + BUTTON_W);
         assert_eq!(gap_nc, expected, "BL1124: new_folder→columns gap must be {} px, got {}", expected, gap_nc);
@@ -936,14 +944,16 @@ mod tests {
         // BL4425 (design 4 Dec 17:39: "text view selectors compete with additional view icons"): the List/Grid switch and the Details (columns) button show only where the 4-segment pill does not: measured at 1280, where all of them show
         crate::layout::set_window_w(1280);
         let l = layout(1280 - crate::layout::sidebar_w());
-        let expected = crate::layout::space(2);
+        // BL4602: the nav gaps keep space(2); the right cluster breathes with BL4722's space(3)
+        // BL4602: the navigation gaps keep BL1124's space(2); the right cluster
+        // breathes with BL4722's group token space(3) — each at its own token.
         let gaps = [
-            l.forward.0 - (l.back.0 + BUTTON_W),
-            l.up.0 - (l.forward.0 + BUTTON_W),
-            l.columns.0 - (l.new_folder.0 + BUTTON_W),
-            l.view.0 - (l.columns.0 + BUTTON_W),
+            (l.forward.0 - (l.back.0 + BUTTON_W), crate::layout::space(2)),
+            (l.up.0 - (l.forward.0 + BUTTON_W), crate::layout::space(2)),
+            (l.columns.0 - (l.new_folder.0 + BUTTON_W), crate::layout::space(3)),
+            (l.view.0 - (l.columns.0 + BUTTON_W), crate::layout::space(3)),
         ];
-        for (i, &gap) in gaps.iter().enumerate() {
+        for (i, &(gap, expected)) in gaps.iter().enumerate() {
             assert_eq!(gap, expected, "BL1124: gap {} must be {} px, got {}", i, expected, gap);
         }
     }

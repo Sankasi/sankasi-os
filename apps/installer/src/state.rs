@@ -609,6 +609,30 @@ pub enum StepLogStatus {
     Failed(String),
 }
 
+/// BL4840 (design loop8, screen 14: "Debootstrap base system · running..." exposes
+/// implementation detail alongside the plain status): the plain-language progress
+/// phrase for an install step name. The technical name stays in the details log.
+pub fn plain_progress_phrase(step_name: &str) -> &'static str {
+    let n = step_name.to_ascii_lowercase();
+    if n.contains("debootstrap") || n.contains("copy") || n.contains("unpack") || n.contains("extract") || n.contains("rsync") {
+        "Copying the system to your disk"
+    } else if n.contains("partition") || n.contains("format") || n.contains("mkfs") || n.contains("luks") || n.contains("swap") {
+        "Preparing the disk"
+    } else if n.contains("package") || n.contains("apt") || n.contains("firmware") || n.contains("nvidia") {
+        "Installing the system files"
+    } else if n.contains("bootloader") || n.contains("grub") || n.contains("initramfs") {
+        "Setting up how your computer starts"
+    } else if n.contains("user") || n.contains("account") || n.contains("hostname") || n.contains("config") || n.contains("fstab") || n.contains("network") {
+        "Configuring your settings"
+    } else if n.contains("umount") || n.contains("unmount") || n.contains("cleanup") || n.contains("finalize") {
+        "Finishing up"
+    } else if n.contains("validate") || n.contains("mount") {
+        "Getting ready"
+    } else {
+        "Working on it"
+    }
+}
+
 /// Central installer state.
 pub struct InstallerState {
     pub step: Step,
@@ -720,6 +744,9 @@ pub struct InstallerState {
     pub bl2458_offline_chosen: bool,
     /// BL918: which field or checkbox of the current step has the keyboard focus.
     pub focus: usize,
+    /// BL4833: which control of the frame owns the keyboard focus — the step's own
+    /// fields or list, the footer's primary button, or the footer's quiet link.
+    pub focus_zone: crate::interact::FocusZone,
     /// BL918: the language (locale) chosen on the first screen; the installed system and Welcome start on it.
     pub locale: String,
     /// BL3510: timestamp (ms) when language was last changed, for 220 ms base transition tracking.
@@ -830,6 +857,7 @@ impl InstallerState {
             bl2458_offline_prompt: false,
             bl2458_offline_chosen: false,
             focus: 0,
+            focus_zone: crate::interact::FocusZone::Content,
             locale: "en_US.UTF-8".into(),
             lang_changed_ms: 0,
             lang_prev_locale: "en_US.UTF-8".into(),
@@ -1093,11 +1121,13 @@ impl InstallerState {
                 // BL165: go to PartitionMode instead of directly to ConfirmErase.
                 self.alongside_target_partition = None;
                 self.alongside_resize_bytes = 0;
-                // BL4328: the disk step's button is Erase and Install: the default is to erase (Other options on the disk screen leads to alongside and manual)
-                // BL4736: an explicit prior choice is restored; only an unchosen type falls back to erase.
+                // BL4736: an explicit prior choice is restored.
+                // BL4807: with nothing chosen yet the installation-type question is asked on
+                // its own screen — no default silently implies erasure.
                 if !self.partition_mode_chosen {
-                    self.partition_mode = PartitionMode::Automatic;
-                    self.options_opened = false;
+                    self.options_opened = true;
+                    self.step = Step::PartitionMode;
+                    return true;
                 }
                 // BL4338: encryption is decided here, before the final destructive decision: a passphrase first, then the confirmation
                 self.step = if self.encrypt { Step::LuksPassphrase } else { Step::ConfirmErase };
@@ -1106,6 +1136,12 @@ impl InstallerState {
             // BL1198: alongside is an explicit choice; erase never silently selects it.
             Step::PartitionMode => {
                 self.options_opened = true;
+                // BL4807: erasure is never the assumed route — an installation type must be
+                // picked deliberately (click or Up/Down) before the step can be left.
+                if !self.partition_mode_chosen {
+                    self.error_message = Some("Choose an installation type: erase, alongside, or manual.".into());
+                    return false;
+                }
                 match self.partition_mode {
                     PartitionMode::Automatic => {
                         self.alongside_target_partition = None;
@@ -2740,6 +2776,11 @@ mod tests {
                 state.user.password_plain = "Abcdefg1".into();
                 state.user.password_confirm = "Abcdefg1".into();
             }
+            if state.step == Step::PartitionMode && !state.partition_mode_chosen {
+                // BL4807: erasure is no longer the silent default — the walker picks a
+                // type deliberately, as a person must.
+                state.choose_mode(PartitionMode::Automatic);
+            }
             assert!(state.advance(), "the wizard stopped at {:?}: {:?}", state.step, state.error_message);
         }
         panic!("never reached Progress, at {:?}", state.step);
@@ -2852,7 +2893,8 @@ mod tests {
         state.encrypt = true;
 
         state.step = Step::DiskSelect;
-        state.advance(); // → LuksPassphrase (BL4338: encryption is asked before the confirmation)
+        state.choose_mode(PartitionMode::Automatic);
+        state.advance(); // BL4807: the type is chosen deliberately → LuksPassphrase (BL4338)
         state.luks_passphrase = "testpassphrase123".into();
         state.luks_passphrase_confirm = "testpassphrase123".into();
         state.advance(); // → ConfirmErase
@@ -3037,7 +3079,10 @@ mod tests {
 
         let ok = state.advance();
         assert!(ok, "non-live disk should pass validation");
-        // BL4328: erasing is the default: the confirmation comes next (Other options leads to the installation type)
+        // BL4807: the type is asked, no default implies erasure
+        assert_eq!(state.step, Step::PartitionMode);
+        state.choose_mode(PartitionMode::Automatic);
+        assert!(state.advance());
         assert_eq!(state.step, Step::ConfirmErase);
         assert!(state.error_message.is_none());
     }
@@ -3354,6 +3399,7 @@ mod tests {
         state.selected_disk = Some(0);
         state.step = Step::PartitionMode;
         state.partition_mode = PartitionMode::Alongside;
+        state.partition_mode_chosen = true; // BL4807: a deliberate choice
         assert!(state.advance(), "should advance from PartitionMode");
         assert_eq!(state.step, Step::InstallAlongside, "should go to InstallAlongside when OS detected");
     }
@@ -3374,6 +3420,7 @@ mod tests {
         state.selected_disk = Some(0);
         state.step = Step::PartitionMode;
         state.partition_mode = PartitionMode::Automatic;
+        state.partition_mode_chosen = true; // BL4807: a deliberate choice
         assert!(state.advance(), "should advance from PartitionMode");
         assert_eq!(state.step, Step::ConfirmErase, "should skip InstallAlongside when no OS detected");
     }
@@ -3422,7 +3469,8 @@ mod tests {
         state.user.password_hash = "hash".into();
         // Navigate to Progress to generate the plan.
         state.step = Step::DiskSelect;
-        state.advance(); // ConfirmErase
+        state.choose_mode(PartitionMode::Automatic);
+        state.advance(); // BL4807: deliberate type → ConfirmErase
         state.erase_confirmation = "ERASE".into();
         state.advance(); // Progress (the plan is generated)
 
@@ -3484,7 +3532,10 @@ mod tests {
 
         let ok = state.advance();
         assert!(ok, "DiskSelect should advance");
-        assert_eq!(state.step, Step::ConfirmErase, "BL4328: the disk step goes straight to the erase confirmation");
+        assert_eq!(state.step, Step::PartitionMode, "BL4807: no default implies erasure — the installation type is asked first");
+        state.choose_mode(PartitionMode::Automatic);
+        assert!(state.advance());
+        assert_eq!(state.step, Step::ConfirmErase);
     }
 
     /// BL165: PartitionMode with Automatic mode advances to ConfirmErase.
@@ -3502,6 +3553,7 @@ mod tests {
         }];
         state.selected_disk = Some(0);
         state.partition_mode = PartitionMode::Automatic;
+        state.partition_mode_chosen = true;
         state.step = Step::PartitionMode;
 
         let ok = state.advance();
@@ -3524,6 +3576,7 @@ mod tests {
         }];
         state.selected_disk = Some(0);
         state.partition_mode = PartitionMode::Manual;
+        state.partition_mode_chosen = true;
         state.step = Step::PartitionMode;
 
         let ok = state.advance();
@@ -3694,7 +3747,12 @@ mod tests {
         state.selected_disk = Some(0);
         state.step = Step::DiskSelect;
         assert!(state.advance());
-        assert_eq!(state.step, Step::ConfirmErase, "BL4328: the disk goes straight to the confirmation");
+        assert_eq!(state.step, Step::PartitionMode, "BL4807: the type is asked, no default implies erasure");
+        state.choose_mode(PartitionMode::Automatic);
+        assert!(state.advance());
+        assert_eq!(state.step, Step::ConfirmErase);
+        state.go_back();
+        assert_eq!(state.step, Step::PartitionMode, "BL4807: back returns to the type question");
         state.go_back();
         assert_eq!(state.step, Step::DiskSelect, "and back the same way");
 

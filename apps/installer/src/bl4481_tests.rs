@@ -80,6 +80,7 @@ fn bl4481_existing_efi_partition_defaults_to_keep() {
     }];
     s.selected_disk = Some(0);
     s.partition_mode = PartitionMode::Manual;
+    s.partition_mode_chosen = true; // BL4807: manual was chosen deliberately
 
     // Simulate entering manual mode — the advance() code populates partitions.
     s.step = Step::PartitionMode;

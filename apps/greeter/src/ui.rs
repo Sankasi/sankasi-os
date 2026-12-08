@@ -58,6 +58,9 @@ mod bl4516_tests;
 #[path = "bl4705_tests.rs"]
 mod bl4705_tests;
 #[cfg(test)]
+#[path = "bl4832_tests.rs"]
+mod bl4832_tests;
+#[cfg(test)]
 #[path = "bl3168_tests.rs"]
 mod bl3168_tests;
 #[cfg(test)]
@@ -942,7 +945,13 @@ impl GreeterUi {
                     let pressed_col = if hc { [80, 80, 80] } else { theme.token("active").unwrap_or([28, 36, 46]) };
                     crate::glass::fill_rr(buf, (ax as f32, ay as f32, aw as f32, ah as f32), 8.0, pressed_col, 1.0);
                 }
-                let guest_border = if hc { hc_border } else { theme.token("line").unwrap_or([60, 65, 75]) };
+                // BL4832: the resting Guest border recedes — a soft mix of line and surface that
+                // does not read as the selected accent ring; hover, press and focus still answer.
+                let guest_border = if hc {
+                    hc_border
+                } else {
+                    sankasi_toolkit::anim::mix(theme.token("line").unwrap_or([60, 65, 75]), theme.token("surface").unwrap_or([30, 34, 40]), 0.6)
+                };
                 crate::glass::stroke_rr(buf, (ax as f32, ay as f32, aw as f32, ah as f32), 8.0, 1.0, guest_border, 1.0);
                 // BL4516: keyboard-focus ring on the Guest tile, matching user tiles' treatment
                 // but using the flattened radius so it sits correctly on the rounded rect.
@@ -1219,8 +1228,11 @@ impl GreeterUi {
             draw_text(buf, font_body, &display_pw, px + sx + 16, py + 14, pw_col);
         }
         // BL4380: the 2 px insertion caret blinks (530 ms on / off, solid while typing) in the focused field
+        // BL4832: the caret sits after whatever ink is in the field — the placeholder included — so a
+        // focused empty field never draws the caret on top of the "Password" placeholder text.
         if !locked && self.login_focus == LoginFocus::Password {
-            let caret_x = px + sx + 16 + font_body.measure(&display_pw) as i32 + 2;
+            let caret_after = if login.password.is_empty() && !self.password_visible { "Password" } else { display_pw.as_str() };
+            let caret_x = px + sx + 16 + font_body.measure(caret_after) as i32 + 2;
             let on = sankasi_toolkit::controls::caret_blink_on(now, self.last_typing);
             sankasi_toolkit::controls::draw_text_caret(buf, theme, caret_x, py + 10, ph as i32 - 20, on);
         }

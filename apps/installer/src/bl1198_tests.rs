@@ -21,8 +21,9 @@ fn wizard() -> InstallerState {
     s.erase_acknowledged = true; // BL3265: a disk with a system needs the I-understand box before Next
     s.step = Step::DiskSelect;
     assert!(s.advance());
-    // BL4328: the disk step goes straight to the erase confirmation; Other options leads to the installation type, where a disk with a system defaults to alongside
-    s.apply_hit(Hit::GoTo(Step::PartitionMode));
+    // BL4807: the disk step asks the installation type (no default implies erasure)
+    assert_eq!(s.step, Step::PartitionMode);
+    s.choose_mode(PartitionMode::Alongside);
     s.partition_mode = PartitionMode::Alongside;
     s
 }

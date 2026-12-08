@@ -212,3 +212,30 @@ fn the_step_has_two_focus_stops_and_tab_reaches_the_test_field_whose_placeholder
     t.type_text("deu");
     assert_eq!(t.keyboard_search, "deu");
 }
+
+#[test]
+fn bl4815_test_field_shows_readable_confirmation_once_something_is_typed() {
+    let mut s = state("us");
+    s.focus = 1;
+    let l = lay();
+    let msg = "Characters appear as expected on the chosen layout.";
+    // nothing typed yet: the ok colour paints no confirmation line under the field
+    let before = frame(&s);
+    let theme0 = Theme::dark();
+    let ok0 = theme0.token("success").unwrap_or(theme0.ok);
+    let base0 = l.test.1 + l.test.3 as i32 + 4;
+    assert!(!(base0..base0 + 18).any(|y| (l.test.0..l.test.0 + 400).any(|x| near(px(&before, x, y), ok0, 6))), "no confirmation before anything is typed");
+    // type through the chosen layout: the confirmation is drawn and recorded
+    assert!(s.key_event(16, true));
+    s.key_event(16, false);
+    assert_eq!(s.keyboard_test, "q", "the test field types through the chosen layout");
+    let after = frame(&s);
+    let base = l.test.1 + l.test.3 as i32 + 4;
+    // the ok-coloured confirmation line sits under the field
+    let theme = Theme::dark();
+    let ok = theme.token("success").unwrap_or(theme.ok);
+    let found = (base..base + 18).any(|y| (l.test.0..l.test.0 + 400).any(|x| near(px(&after, x, y), ok, 6)));
+    assert!(found, "BL4815: the confirmation line paints in the ok colour under the test field");
+    let json = interact::dump_json("KeyboardLayout", (0.0, 0.0));
+    assert!(json.contains(msg), "BL4815: the confirmation is readable in the a11y tree: {json}");
+}

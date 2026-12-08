@@ -2896,8 +2896,11 @@ mod tests {
         for y in 62 + dy..110 + dy { for x in 272 + 24..272 + 24 + 150 { if rgb_at(&buf, x, y) != panel_c { t = t.min(y); b = b.max(y); } } }
         assert!(b - t >= 14, "OS name is a title ({} px)", b - t);
         let acts: Vec<crate::panels::hits::Act> = crate::panels::hits::all().into_iter().map(|h| h.act).collect();
-        assert!(acts.contains(&crate::panels::hits::Act::SystemReport));
+        // BL4733: the report UI is the System Report section below (CopyReport/SaveReport);
+        // the hero row keeps Check for Updates and Copy All only.
         assert!(acts.contains(&crate::panels::hits::Act::CheckUpdates));
+        assert!(acts.contains(&crate::panels::hits::Act::CopyAll));
+        assert!(!acts.contains(&crate::panels::hits::Act::SystemReport), "no second System Report button on the hero row");
     }
 
     /// System Report… writes the report file with the OS name and hardware.
@@ -4192,8 +4195,8 @@ mod bl1221_selection_tests {
         let mut offenders: Vec<String> = Vec::new();
         let mut checked = 0;
         for theme in [Theme::dark(), Theme::light()] {
-            for label in ["Network", "Keyboard", "Appearance", "Power"] {
-                let i = crate::state::PANELS.iter().position(|p| p.label() == label).expect("the pane exists");
+            for i in 0..crate::state::PANELS.len() {
+                let label = crate::state::PANELS[i].label();
                 let mut state = SettingsState::new();
                 state.set_active_panel(i);
                 let mut font = FontCache::new(13.0);
@@ -4226,7 +4229,7 @@ mod bl1221_selection_tests {
             }
         }
         assert!(offenders.is_empty(), "BL4706 clearance-band intrusions:\n{}", offenders.join("\n"));
-        assert!(checked >= 8, "all four panes at both themes: {checked}");
+        assert!(checked >= crate::state::PANELS.len() * 2, "every pane at both themes: {checked}");
     }
 
     /// BL1371: §11 large-text scales 1.0, 1.15, 1.3, 1.5 and 2.0 reflow Settings
@@ -4330,6 +4333,9 @@ mod bl4423_tests;
 
 #[cfg(test)]
 mod bl4725_tests;
+
+#[cfg(test)]
+mod bl4730_tests;
 
 #[cfg(test)]
 mod bl1273_tests;
@@ -4732,3 +4738,7 @@ mod bl4223_tests;
 #[cfg(test)]
 #[path = "bl4231_tests.rs"]
 mod bl4231_tests;
+
+#[cfg(test)]
+#[path = "bl4838_tests.rs"]
+mod bl4838_tests;

@@ -367,9 +367,9 @@ pub fn draw_tabs_on(pm: &mut Pixmap, t: &mut TextRenderer, pal: &Palette, trough
     fill_rounded_rect(pm, x + 2.0 + pos * (seg - 2.0), TAB_TOP + 2.0, seg - 2.0, TAB_H - 4.0, (TAB_H - 4.0) / 2.0, pill, 1.0, scale);
     let (selected_ink, unselected_ink) = tab_inks(pal);
     for (i, label) in ["Notifications", "Today"].into_iter().enumerate() {
-        let lw = width(t, label, 13.0, Weight::MEDIUM);
+        let lw = width(t, label, 14.0, Weight::MEDIUM);
         let active = (pos - i as f32).abs() < 0.5;
-        put(t, pm, x + i as f32 * seg + (seg - lw) / 2.0, TAB_TOP, TAB_H, label, if active { selected_ink } else { unselected_ink }, 13.0, Weight::MEDIUM, scale);
+        put(t, pm, x + i as f32 * seg + (seg - lw) / 2.0, TAB_TOP, TAB_H, label, if active { selected_ink } else { unselected_ink }, 14.0, Weight::MEDIUM, scale);
     }
 }
 

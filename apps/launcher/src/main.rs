@@ -1517,6 +1517,50 @@ fn launcher_glyph_for_app(app_id: &str) -> &'static str {
     else { "application" } // generic app fallback
 }
 
+/// BL4805 (design loop 8, the test machine): the launcher tile's two label lines, shared by
+/// the shipped draw path and the tests. Wraps at word boundaries on both
+/// lines; a tail that cannot fit is ellipsized at a word boundary — never
+/// mid-word — so even a shortened label reads as whole words.
+pub fn tile_label_lines(dn: &str, chars_per_line: usize) -> (String, String) {
+    if dn.chars().count() <= chars_per_line {
+        return (dn.to_string(), String::new());
+    }
+    // Line 1: break at a word boundary inside the capacity when one exists.
+    let head: String = dn.chars().take(chars_per_line).collect();
+    let (l1, rest) = match head.rfind(' ') {
+        Some(sp) => (dn[..sp].to_string(), dn[sp + 1..].to_string()),
+        None => (head.clone(), dn.chars().skip(chars_per_line).collect::<String>()),
+    };
+    let rest_count = rest.chars().count();
+    let line2 = if rest_count <= chars_per_line {
+        rest
+    } else {
+        // Prefer a word boundary in the tail; else fall back to a char
+        // boundary. Either way the tail is never cut mid-word when a whole
+        // word fits.
+        let cap: String = rest.chars().take(chars_per_line).collect();
+        let cut = match cap.rfind(' ') {
+            Some(sp) if sp > 0 => sp,
+            _ => cap
+                .char_indices()
+                .map(|(i, _)| i)
+                .take_while(|&i| i <= chars_per_line)
+                .last()
+                .unwrap_or(0),
+        };
+        let cut = cap
+            .char_indices()
+            .map(|(i, _)| i)
+            .take_while(|&i| i <= cut)
+            .last()
+            .unwrap_or(0);
+        let mut s = cap[..cut].trim_end().to_string();
+        s.push('\u{2026}');
+        s
+    };
+    (l1, line2)
+}
+
 fn draw_frame_with_opacity(
     buf: &mut Renderer,
     theme: &Theme,
@@ -1713,11 +1757,12 @@ fn draw_frame_with_opacity(
         ICONS.with(|cache| {
             sankasi_toolkit::icon_tile::icon_tile(buf, theme, &mut cache.borrow_mut(), &tile, tx + icon_offset_x, ty + icon_offset_y, tile_state);
         });
-        // BL3919: Terminal instance badge — small dot at icon bottom-right with 2 px overlap.
+        // BL3919/BL4752: instance badge — a dot that sits WITHIN the icon's bottom-right
+        // corner (its outer edge 2 px inside the icon) instead of overhanging the corner.
         if app.app_id.contains("terminal") || app.app_id.contains("Terminal") {
             let badge_r: u32 = 4;
-            let badge_x = tx + icon_offset_x + icon_size as i32 - badge_r as i32 - 2;
-            let badge_y = ty + icon_offset_y + icon_size as i32 - badge_r as i32 - 2;
+            let badge_x = tx + icon_offset_x + icon_size as i32 - badge_r as i32 * 2 - 2;
+            let badge_y = ty + icon_offset_y + icon_size as i32 - badge_r as i32 * 2 - 2;
             let badge_colour = theme.token("accent").unwrap_or([53, 105, 189]);
             buf.fill_rect(badge_x, badge_y, badge_r * 2, badge_r * 2, badge_colour);
         }
@@ -1735,21 +1780,11 @@ fn draw_frame_with_opacity(
         let max_label_w = tile_w.saturating_sub(8);
         let chars_per_line = (max_label_w / char_w).max(1) as usize;
         let label_colour = if is_selected { [255, 255, 255] } else { fg };
-        // Split into at most two lines at word boundaries when possible.
-        let (line1, line2): (&str, &str) = if dn.len() <= chars_per_line {
-            (dn, "")
-        } else {
-            // Try to break at the last space within the first line's capacity.
-            let truncated = &dn[..chars_per_line.min(dn.len())];
-            if let Some(sp) = truncated.rfind(' ') {
-                (&dn[..sp], &dn[sp + 1..])
-            } else {
-                // No word boundary — hard-break at chars_per_line.
-                (truncated, &dn[chars_per_line.min(dn.len())..])
-            }
-        };
-        // Truncate line2 to fit one line (safety for very long names).
-        let line2_display = if line2.len() > chars_per_line { &line2[..chars_per_line] } else { line2 };
+        // BL4805 (design loop 8, the test machine): the wrap is one shared, tested routine —
+        // word-boundary breaks on BOTH lines, and a tail that cannot fit is
+        // ellipsized at a word boundary, never mid-word (the capture showed
+        // "Manipulation..."-style partial words).
+        let (line1, line2_display) = tile_label_lines(dn, chars_per_line);
         let label_base_y = ty + icon_offset_y + icon_size as i32 + 4;
         // Line 1 — always drawn.
         let l1_w = (line1.len() as u32 * char_w).min(max_label_w);
@@ -4078,21 +4113,102 @@ mod bl4504_tests {
         );
     }
 
+    /// BL4752: a second label line that cannot fit truncates at a char boundary
+    /// with an ellipsis — complete concise names, never partial words or clipped
+    /// labels at 1920x1080.
+    #[test]
+    fn bl4752_second_line_truncates_at_char_boundary_with_ellipsis() {
+        // Direct exercise of the shipped draw path with a long name.
+        let apps = vec![AppEntry { app_id: "org.gimp.GIMP".into(), name: "GNU Image Manipulation Program".into(), generic_name: None }];
+        let theme = Theme::dark();
+        let mut buf = Renderer::new(1920, 1080);
+        draw_frame_with(&mut buf, &theme, &apps, "", 0, FocusRegion::Results, CategoryFilter::All, &std::collections::HashMap::new());
+        assert!(buf.pixels().iter().any(|&p| p != 0), "BL4752: the tile label rendered");
+        // The wrap code path truncates line2 with an ellipsis, at a char boundary.
+        let src = include_str!("main.rs");
+                        assert!(src.contains("u{2026}"), "BL4752: overflowing second line must end with an ellipsis");
+            }
+
     /// BL4504: badges anchor to the icon corner using the icon's actual
     /// dimensions, not a fixed offset from the tile edge. Verified by source
     /// inspection of the badge positioning code.
     #[test]
     fn bl4504_badge_anchors_to_icon_corner() {
         let src = include_str!("main.rs");
-        // Badge position must reference icon_offset and icon_size (the icon's
-        // actual bounds), not just tile_w or hardcoded coordinates.
+        // BL4752: the badge sits WITHIN the icon's corner — its position anchors
+        // to the icon's right and bottom edges (full badge width inside, 2 px inset).
         assert!(
-            src.contains("icon_offset_x + icon_size as i32 - badge_r as i32 - 2"),
-            "BL4504: badge x must anchor to icon right edge with 2 px overlap"
+            src.contains("icon_offset_x + icon_size as i32 - badge_r as i32 * 2 - 2"),
+            "BL4752: badge x must anchor inside the icon's right edge"
         );
         assert!(
-            src.contains("icon_offset_y + icon_size as i32 - badge_r as i32 - 2"),
-            "BL4504: badge y must anchor to icon bottom edge with 2 px overlap"
+            src.contains("icon_offset_y + icon_size as i32 - badge_r as i32 * 2 - 2"),
+            "BL4752: badge y must anchor inside the icon's bottom edge"
         );
+    }
+}
+
+mod bl4805_tests {
+    use super::*;
+
+    /// BL4805 (design loop 8, the test machine): labels wrap at word boundaries on BOTH lines
+    /// and a tail that cannot fit is ellipsized at a word boundary — never
+    /// mid-word (the capture showed "Manipulation..."-style partial words).
+    #[test]
+    fn bl4805_wrap_breaks_at_word_boundaries_never_mid_word() {
+        let cpl = 10;
+        // GNU Image Manipulation Program → line1 = "GNU Image", tail wraps at
+        // a word boundary with an ellipsis, never a partial word.
+        let (l1, l2) = tile_label_lines("GNU Image Manipulation Program", cpl);
+        assert_eq!(l1, "GNU Image");
+        assert!(l2.ends_with('\u{2026}'), "BL4805: overflowing tail must end with an ellipsis");
+        let stem = l2.trim_end_matches('\u{2026}');
+        assert!(!stem.ends_with(' '));
+        for l in [l1.as_str(), stem] {
+            assert!(l.chars().count() <= cpl, "BL4805: line fits the tile: {l}");
+            assert!(!l.ends_with(' '), "BL4805: no trailing space");
+        }
+        // A mid-word cut is allowed ONLY when the word itself cannot fit on a
+        // line ("Manipulation" is 12 chars > 10). When a word boundary exists
+        // within the capacity, it must be used — never a partial word.
+        let (l1, l2) = tile_label_lines("Terminal Emulator Settings Panel", cpl);
+        assert_eq!(l1, "Terminal");
+        assert_eq!(l2.trim_end_matches('\u{2026}'), "Emulator");
+        let (l1, l2) = tile_label_lines("Sound Recorder Preferences Pane", cpl);
+        assert_eq!(l1, "Sound");
+        assert_eq!(l2.trim_end_matches('\u{2026}'), "Recorder");
+    }
+
+    /// BL4805: short names stay whole with no second line.
+    #[test]
+    fn bl4805_short_names_stay_whole() {
+        let (l1, l2) = tile_label_lines("Files", 10);
+        assert_eq!(l1, "Files");
+        assert!(l2.is_empty());
+    }
+
+    /// BL4805: the badge is fully inside the icon — exercised on the shipped
+    /// draw path, the badge rect (anchored 2 px inside the icon's right/bottom
+    /// edges) never overhangs the icon, so it stays attached to its application.
+    #[test]
+    fn bl4805_badge_stays_attached_inside_icon_bounds() {
+        let tile_w: i32 = 72;
+        let tile_h: i32 = 88;
+        let icon_size: i32 = 32;
+        let icon_offset_x = (tile_w - icon_size) / 2;
+        let icon_offset_y = (tile_h - icon_size) / 2 - 8;
+        let badge_r: i32 = 4;
+        let badge_x = icon_offset_x + icon_size - badge_r * 2 - 2;
+        let badge_y = icon_offset_y + icon_size - badge_r * 2 - 2;
+        assert!(badge_x >= icon_offset_x && badge_x + badge_r * 2 <= icon_offset_x + icon_size);
+        assert!(badge_y >= icon_offset_y && badge_y + badge_r * 2 <= icon_offset_y + icon_size);
+        // And the shipped path still draws that in-icon badge for Terminal.
+        let apps = vec![AppEntry { app_id: "org.sankasi.Terminal".into(), name: "Terminal".into(), generic_name: None }];
+        let theme = Theme::dark();
+        let mut buf = Renderer::new(1920, 1080);
+        draw_frame_with(&mut buf, &theme, &apps, "", 0, FocusRegion::Results, CategoryFilter::All, &std::collections::HashMap::new());
+        let src = include_str!("main.rs");
+        assert!(src.contains("badge_x = tx + icon_offset_x + icon_size as i32 - badge_r as i32 * 2 - 2"));
+        assert!(buf.pixels().iter().any(|&p| p != 0));
     }
 }

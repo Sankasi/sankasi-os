@@ -3,11 +3,11 @@
 //! test verifies that mode_row_columns returns a fixed trailing x (independent of
 //! label width), confirming the checkmark position does not vary per row.
 //!
-//! BL3738: the check ink is now placed 8 px after the measured label end (not at
-//! the fixed trailing column). mode_row_columns still returns the same value for
-//! backward compatibility, but draw_mode_row and draw_power_row_ex compute the
-//! actual check_x from label_tw + 8.0. The tests below verify the shipped
-//! rendering places the check ink at the correct gap.
+//! BL3738 was superseded by the BL4193 ruling: every profile's check sits in ONE
+//! trailing column (w - 16 - glyph width), with the BL3732/BL4041 floor of at
+//! least 8 px to the label remaining. mode_row_columns still returns the reserved
+//! column for backward compatibility. The tests below verify the shipped
+//! rendering: fixed trailing column, never closer than 8 px to the label.
 
 use super::*;
 
@@ -120,11 +120,73 @@ fn bl3738_check_ink_is_8px_after_label_end() {
     }
 
     assert_eq!(gaps.len(), 2, "BL3738: both rows must have detectable check ink (found {})", gaps.len());
+    // BL4193 superseded BL3738's label-relative placement: the check sits in ONE
+    // trailing column for every row, so the two gaps differ with label width; what
+    // stays of BL3738 is the floor — never closer than 8 px to the label.
     for (i, gap) in gaps.iter().enumerate() {
         assert!(
-            (*gap - 8.0).abs() < 3.0,
-            "BL3738: row {} ('{}') check gap must be ~8 px (got {:.1})",
+            *gap >= 7.5,
+            "BL3738 floor: row {} ('{}') check gap must be at least 8 px after the label (got {:.1})",
             i, labels[i], gap
         );
     }
+    // And the checks must be in one trailing column: identical ink x for both rows.
+    let mut ink_xs = Vec::new();
+    for label in &labels {
+        let mut pm = Pixmap::new(w, h).unwrap();
+        let mut text = crate::text::TextRenderer::new(13.0 * scale);
+        let dummy_frame = crate::power_feedback::RowFrame {
+            pressed: false,
+            alpha: 0.0,
+            text: None,
+            previous: None,
+        };
+        draw_power_row_ex(
+            &mut pm,
+            &mut text,
+            &theme,
+            (x_offset, y_offset, row_w, row_h),
+            label,
+            "bolt",
+            false,
+            false,
+            false,
+            Some(1.0),
+            &dummy_frame,
+            false,
+            scale,
+        );
+        let fg = theme.fg;
+        let bg = theme.token("panel").unwrap_or(theme.panel);
+        let y_start = (y_offset * scale).round() as u32;
+        let y_end = ((y_offset + row_h) * scale).round() as u32;
+        let mut ink_x = None;
+        'outer2: for x in (0..pm.width()).rev() {
+            for y in y_start..y_end.min(pm.height()) {
+                if let Some(p) = pm.pixel(x, y) {
+                    let near_fg = (p.red() as i32 - fg[0] as i32).abs() <= 50
+                        && (p.green() as i32 - fg[1] as i32).abs() <= 50
+                        && (p.blue() as i32 - fg[2] as i32).abs() <= 50;
+                    let near_bg = (p.red() as i32 - bg[0] as i32).abs() <= 15
+                        && (p.green() as i32 - bg[1] as i32).abs() <= 15
+                        && (p.blue() as i32 - bg[2] as i32).abs() <= 15;
+                    if near_fg && !near_bg {
+                        ink_x = Some(x);
+                        break 'outer2;
+                    }
+                }
+            }
+        }
+        ink_xs.push(ink_x.expect("check ink found"));
+    }
+    assert_eq!(
+        ink_xs[0], ink_xs[1],
+        "BL4193: both rows' check ink must end in the same trailing column (got {:?})",
+        ink_xs
+    );
+    let to_edge = row_w - (ink_xs[0] as f32 / scale - x_offset);
+    assert!(
+        (10.0..=24.0).contains(&to_edge),
+        "BL4193: the check ink ends {to_edge} px from the row's right edge"
+    );
 }

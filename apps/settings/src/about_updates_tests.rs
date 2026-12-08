@@ -121,7 +121,7 @@ fn frame(flow: &UpdateFlow, now: Instant, theme: &Theme) -> (Renderer, Vec<(i32,
     let mut font = FontCache::new(13.0);
     hits::clear();
     panels::draw_about_at(&mut image, theme, &mut font, 32, 24, 936, flow, now);
-    let geometry = [Act::CheckUpdates, Act::SystemReport]
+    let geometry = [Act::CheckUpdates, Act::CopyAll]
         .iter()
         .map(|act| {
             let h = hits::all().into_iter().find(|h| &h.act == act).unwrap();

@@ -2,6 +2,7 @@
   "aliases": {
     "agent-idle": "status-draft",
     "audio-speakers": "speaker",
+    "folder-documents": "document",
     "battery": "battery-full",
     "bot": "ribbon",
     "brightness-high": "sun",

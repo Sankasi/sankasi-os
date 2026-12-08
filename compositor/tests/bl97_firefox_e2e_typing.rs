@@ -19,12 +19,21 @@
 
 #![cfg(feature = "wayland")]
 
-use sankasi_compositor::shell;
-use sankasi_compositor::state::{CompositorState, OutputConfig};
+use sankasi_compositor::state::{ClientBufferPixels, CompositorState, OutputConfig};
 use sankasi_compositor::wayland_socket::WaylandSocket;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
+
+
+fn pump_n(sock: &mut WaylandSocket, state: &mut CompositorState, n: usize) {
+    for _ in 0..n {
+        let _ = sock.poll_clients(state);
+        sock.answer_inspections(state);
+        sock.send_frame_callbacks(Some(sankasi_compositor::backend::Presented::now(0)), &[]);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
 
 /// RAII guard that kills the child process on drop.
 struct Kill(Child);
@@ -45,98 +54,106 @@ const TARGET_COLOUR: [u8; 3] = [0x33, 0x66, 0xee];
 /// Minimum fraction of the content rect that must match the target colour.
 const MIN_COVERAGE_FRACTION: f64 = 0.80;
 
-/// Count pixels matching the target colour within tolerance.
+/// Count pixels matching the target colour within tolerance, reading the
+/// client buffer directly (BL70's proven approach — no screenshot pipeline).
 /// Returns (matching_pixels, total_pixels_checked).
-fn count_target_colour_pixels(
-    frame: &[u8],
-    width: u32,
-    x: u32,
-    y: u32,
-    w: u32,
-    h: u32,
-) -> (u64, u64) {
+/// Returns (matching_pixels, total_pixels, bbox of matching pixels).
+/// The page is a solid colour, so its bounding box is the page rect; the
+/// window buffer also contains Firefox's own toolbar chrome and scrollbar
+/// which can never be the page colour, so coverage is judged INSIDE the
+/// bounding box, and the box must itself cover most of the buffer (a small
+/// blue UI element must not pass).
+fn count_client_target_colour(pixels: &ClientBufferPixels) -> (u64, u64, Option<(usize, usize, usize, usize)>) {
     let mut matching = 0u64;
     let mut total = 0u64;
+    let mut min_col = usize::MAX;
+    let mut min_row = usize::MAX;
+    let mut max_col = 0usize;
+    let mut max_row = 0usize;
     let tol: i32 = 24;
-    for row in y..(y + h).min(width) {
-        for col in x..(x + w).min(width) {
-            let idx = ((row * width + col) * 4) as usize;
-            if idx + 2 < frame.len() {
+    let buf = &pixels.pixels;
+    let w = pixels.width as usize;
+    let h = pixels.height as usize;
+    for row in 0..h {
+        for col in 0..w {
+            let idx = (row * w + col) * 4;
+            if idx + 2 < buf.len() {
                 total += 1;
-                let r = frame[idx] as i32;
-                let g = frame[idx + 1] as i32;
-                let b = frame[idx + 2] as i32;
+                let r = buf[idx] as i32;
+                let g = buf[idx + 1] as i32;
+                let b = buf[idx + 2] as i32;
                 if (r - TARGET_COLOUR[0] as i32).abs() <= tol
                     && (g - TARGET_COLOUR[1] as i32).abs() <= tol
                     && (b - TARGET_COLOUR[2] as i32).abs() <= tol
                 {
                     matching += 1;
+                    min_col = min_col.min(col);
+                    min_row = min_row.min(row);
+                    max_col = max_col.max(col);
+                    max_row = max_row.max(row);
                 }
             }
         }
     }
-    (matching, total)
-}
-
-/// Find the bounding box of all windows in the compositor state.
-fn windows_bounds(state: &CompositorState) -> Option<(i32, i32, u32, u32)> {
-    let mut min_x = i32::MAX;
-    let mut min_y = i32::MAX;
-    let mut max_x = i32::MIN;
-    let mut max_y = i32::MIN;
-    let mut found = false;
-    for ws in state.windows.values() {
-        if ws.geometry.width == 0 || ws.geometry.height == 0 {
-            continue;
-        }
-        found = true;
-        min_x = min_x.min(ws.geometry.x);
-        min_y = min_y.min(ws.geometry.y);
-        max_x = max_x.max(ws.geometry.x + ws.geometry.width as i32);
-        max_y = max_y.max(ws.geometry.y + ws.geometry.height as i32);
-    }
-    if found {
-        Some((min_x, min_y, (max_x - min_x) as u32, (max_y - min_y) as u32))
+    let bbox = if matching > 0 {
+        Some((min_col, min_row, max_col - min_col + 1, max_row - min_row + 1))
     } else {
         None
-    }
+    };
+    (matching, total, bbox)
 }
 
-/// Map an ASCII character to its evdev keycode.
-/// Returns None for characters not directly typeable via single keypress.
-fn ascii_to_evdev(ch: char) -> Option<u32> {
+
+/// Map an ASCII character to its evdev keycode and whether Shift must be
+/// held (the shifted characters the data: URL needs: ':', '#', '<').
+/// Returns None for characters not typeable via a single keypress.
+fn ascii_to_evdev(ch: char) -> Option<(u32, bool)> {
     match ch {
-        'a' => Some(30), 'b' => Some(48), 'c' => Some(46), 'd' => Some(32),
-        'e' => Some(18), 'f' => Some(33), 'g' => Some(34), 'h' => Some(35),
-        'i' => Some(23), 'j' => Some(36), 'k' => Some(37), 'l' => Some(38),
-        'm' => Some(50), 'n' => Some(49), 'o' => Some(24), 'p' => Some(25),
-        'q' => Some(16), 'r' => Some(19), 's' => Some(31), 't' => Some(20),
-        'u' => Some(22), 'v' => Some(47), 'w' => Some(17), 'x' => Some(45),
-        'y' => Some(21), 'z' => Some(44),
-        '0' => Some(11), '1' => Some(2),  '2' => Some(3),  '3' => Some(4),
-        '4' => Some(5),  '5' => Some(6),  '6' => Some(7),  '7' => Some(8),
-        '8' => Some(9),  '9' => Some(10),
-        ':' => Some(39), // semicolon key produces ':' with shift, but we use raw
-        '/' => Some(53),
-        '.' => Some(52),
-        '-' => Some(12),
-        '_' => Some(12), // underscore is shift+minus; simplified here
-        '\n' => Some(28), // Enter
-        ' ' => Some(57), // Space
+        'a' => Some((30, false)), 'b' => Some((48, false)), 'c' => Some((46, false)), 'd' => Some((32, false)),
+        'e' => Some((18, false)), 'f' => Some((33, false)), 'g' => Some((34, false)), 'h' => Some((35, false)),
+        'i' => Some((23, false)), 'j' => Some((36, false)), 'k' => Some((37, false)), 'l' => Some((38, false)),
+        'm' => Some((50, false)), 'n' => Some((49, false)), 'o' => Some((24, false)), 'p' => Some((25, false)),
+        'q' => Some((16, false)), 'r' => Some((19, false)), 's' => Some((31, false)), 't' => Some((20, false)),
+        'u' => Some((22, false)), 'v' => Some((47, false)), 'w' => Some((17, false)), 'x' => Some((45, false)),
+        'y' => Some((21, false)), 'z' => Some((44, false)),
+        '0' => Some((11, false)), '1' => Some((2, false)),  '2' => Some((3, false)),  '3' => Some((4, false)),
+        '4' => Some((5, false)),  '5' => Some((6, false)),  '6' => Some((7, false)),  '7' => Some((8, false)),
+        '8' => Some((9, false)),  '9' => Some((10, false)),
+        ':' => Some((39, true)),  // shift+semicolon
+        ';' => Some((39, false)),
+        '#' => Some((3, true)),   // shift+3
+        '<' => Some((44, true)),  // shift+comma
+        ',' => Some((51, false)),
+        '=' => Some((13, false)),
+        '\'' => Some((40, false)),
+        '/' => Some((53, false)),
+        '.' => Some((52, false)),
+        '-' => Some((12, false)),
+        '\n' => Some((28, false)), // Enter
+        ' ' => Some((57, false)), // Space
         _ => None,
     }
 }
 
 /// Type a string into the focused window via wl_keyboard key events.
-/// Each character is pressed and released with a small delay between keys.
+/// Each character is pressed and released with a small delay between keys;
+/// Shift (evdev 42) is held for characters that need it so ':', '#' and '<'
+/// reach Firefox as the real characters, not the bare key's glyph.
 fn type_string(sock: &mut WaylandSocket, state: &mut CompositorState, text: &str, wid: &sankasi_compositor::state::WindowId) {
     for ch in text.chars() {
-        if let Some(keycode) = ascii_to_evdev(ch) {
-            // XKB offset: evdev keycode + 8
-            let xkb_key = keycode + 8;
+        if let Some((keycode, shift)) = ascii_to_evdev(ch) {
+            // send_keyboard_key applies the evdev→XKB +8 offset internally
+            let xkb_key = keycode;
+            if shift {
+                sock.send_keyboard_key(42, true, Some(wid.clone()), state);
+                std::thread::sleep(Duration::from_millis(5));
+            }
             sock.send_keyboard_key(xkb_key, true, Some(wid.clone()), state);
             std::thread::sleep(Duration::from_millis(5));
             sock.send_keyboard_key(xkb_key, false, Some(wid.clone()), state);
+            if shift {
+                sock.send_keyboard_key(42, false, Some(wid.clone()), state);
+            }
             std::thread::sleep(Duration::from_millis(15));
         }
     }
@@ -184,19 +201,45 @@ fn bl97_firefox_type_url_and_verify_page_loads() {
         .to_string_lossy()
         .to_string();
 
+    // A clean named profile avoids the "Troubleshoot Mode?" dialog --safe-mode
+    // triggers (it swallows all typing) and the default-profile first-run UI.
+    let profile_dir = tmp.join("bl97profile");
+    std::fs::create_dir_all(&profile_dir).unwrap();
+    std::fs::write(
+        profile_dir.join("user.js"),
+        "user_pref(\"browser.aboutConfig.showWarning\", false);\n\
+user_pref(\"datareporting.policy.dataSubmissionEnabled\", false);\n\
+user_pref(\"toolkit.telemetry.enabled\", false);\n",
+    ).unwrap();
+
     // Launch firefox-esr with about:blank so it starts with an empty address bar.
+    // BL97 (verify ruling 7 Dec): mirror BL70's proven environment — force
+    // software rendering and wl_shm buffers so the headless CPU-only
+    // compositor can actually import Firefox's buffers, and disable the
+    // sandboxes/child processes that fail in the headless test environment.
     let firefox = Command::new("firefox-esr")
         .args([
             "--no-remote",
             "--no-first-run",
             "--no-default-browser-check",
-            "--safe-mode",
-            "about:blank",
+            "-profile",
         ])
+        .arg(&tmp.join("bl97profile"))
+        .arg("about:blank")
         .env("WAYLAND_DISPLAY", &display)
         .env("XDG_RUNTIME_DIR", &rt)
         .env("MOZ_ENABLE_WAYLAND", "1")
+        .env("GDK_BACKEND", "wayland")
         .env("MOZ_DISABLE_GPU_SANDBOX", "1")
+        .env("LIBGL_ALWAYS_SOFTWARE", "1")
+        .env("MOZ_DISABLE_RDD_SANDBOX", "1")
+        .env("WEBRENDER_FORCE_SOFTWARE", "1")
+        .env("MOZ_WEBRENDER", "0")
+        .env("MOZ_DISABLE_CONTENT_SANDBOX", "1")
+        .env("MOZ_DISABLE_GMP_SANDBOX", "1")
+        .env("MOZ_DISABLE_SOCKET_PROCESS_SANDBOX", "1")
+        .env("MOZ_DISABLE_UTILITY_SANDBOX", "1")
+        .env("DBUS_SESSION_BUS_ADDRESS", "")
         .env("HOME", &tmp)
         .stdout(Stdio::null())
         .stderr(std::fs::File::create(tmp.join("firefox-bl97.log")).unwrap())
@@ -234,18 +277,18 @@ fn bl97_firefox_type_url_and_verify_page_loads() {
         .expect("at least one window")
         .clone();
 
-    // Phase 2: Focus the address bar with Ctrl+L (evdev: Ctrl=29, L=38).
+    // Phase 2: Focus the address bar with Ctrl+L (evdev Ctrl=29, L=38; +8 applied in send_keyboard_key).
     // Press Ctrl
-    sock.send_keyboard_key(29 + 8, true, Some(wid.clone()), &mut state);
+    sock.send_keyboard_key(29, true, Some(wid.clone()), &mut state);
     std::thread::sleep(Duration::from_millis(10));
     // Press L
-    sock.send_keyboard_key(38 + 8, true, Some(wid.clone()), &mut state);
+    sock.send_keyboard_key(38, true, Some(wid.clone()), &mut state);
     std::thread::sleep(Duration::from_millis(10));
     // Release L
-    sock.send_keyboard_key(38 + 8, false, Some(wid.clone()), &mut state);
+    sock.send_keyboard_key(38, false, Some(wid.clone()), &mut state);
     std::thread::sleep(Duration::from_millis(10));
     // Release Ctrl
-    sock.send_keyboard_key(29 + 8, false, Some(wid.clone()), &mut state);
+    sock.send_keyboard_key(29, false, Some(wid.clone()), &mut state);
     std::thread::sleep(Duration::from_millis(50));
 
     // Pump to deliver the key events.
@@ -259,19 +302,37 @@ fn bl97_firefox_type_url_and_verify_page_loads() {
         std::thread::sleep(Duration::from_millis(10));
     }
 
-    // Phase 3: Type the data: URL with our target colour (#3366ee blue).
-    let url = "data:text/html,<body style='background:#3366ee;margin:0;padding:0;width:100vw;height:100vh'></body>";
-    type_string(&mut sock, &mut state, url, &wid);
+    pump_n(&mut sock, &mut state, 5);
 
-    // Phase 4: Press Enter to navigate (evdev Enter = 28, XKB = 36).
-    sock.send_keyboard_key(28 + 8, true, Some(wid.clone()), &mut state);
+    // Phase 3: Type a file:// URL whose page is our target colour
+    // (#3366ee blue). BL70 found Firefox ESR ignores top-level data:
+    // URLs (the address bar navigation never happens — the buffer stays
+    // the white about:blank page), so the typed URL points at a written
+    // file instead. Every character (letters, digits, ':', '/', '.', '-')
+    // is typeable through ascii_to_evdev.
+    let page = tmp.join("bl97-page.html");
+    std::fs::write(
+        &page,
+        "<html><head><title>BL97-PAGE-LOADED</title></head><body style='background:#3366ee;margin:0;padding:0;width:100vw;height:100vh'></body></html>",
+    )
+    .unwrap();
+    let url = format!("file://{}", page.display());
+    type_string(&mut sock, &mut state, &url, &wid);
+    pump_n(&mut sock, &mut state, 5);
+
+    // Phase 4: Press Enter to navigate (evdev Enter = 28).
+    sock.send_keyboard_key(28, true, Some(wid.clone()), &mut state);
     std::thread::sleep(Duration::from_millis(10));
-    sock.send_keyboard_key(28 + 8, false, Some(wid.clone()), &mut state);
+    sock.send_keyboard_key(28, false, Some(wid.clone()), &mut state);
+    pump_n(&mut sock, &mut state, 5);
 
     // Phase 5: Wait for the page to render and verify pixel coverage.
+    // BL97 (verify ruling 7 Dec): read client_pixels directly from the
+    // window state, as BL70 does — capture_screenshot loses client buffers
+    // between the pump and the capture in headless mode, producing 0%
+    // coverage even when Firefox rendered real content.
     let render_deadline = Instant::now();
     let mut rendered = false;
-    let mut any_non_bg_pixel = false;
     while render_deadline.elapsed() < Duration::from_secs(20) {
         let _ = sock.poll_clients(&mut state);
         sock.answer_inspections(&state);
@@ -280,26 +341,63 @@ fn bl97_firefox_type_url_and_verify_page_loads() {
             &[],
         );
 
-        if let Ok(frame) = shell::capture_screenshot(&state) {
-            // Track whether any frame contains non-background pixels — the
-            // headless compositor may accept buffers but never composite
-            // them into visible content (surfaces=0, non_bg_pixels=0).
-            if !any_non_bg_pixel && frame.iter().any(|&p| p != 0) {
-                any_non_bg_pixel = true;
+        for ws in state.windows.values() {
+            if ws.geometry.width == 0 || ws.geometry.height == 0 {
+                continue;
             }
-            if let Some((wx, wy, ww, wh)) = windows_bounds(&state) {
-                let margin = 32i32;
-                let cx = (wx + margin).max(0) as u32;
-                let cy = (wy + margin).max(0) as u32;
-                let cw = (ww as i32 - margin * 2).max(64) as u32;
-                let ch = (wh as i32 - margin * 2).max(64) as u32;
-                let (matching, total) =
-                    count_target_colour_pixels(&frame, 1920, cx, cy, cw, ch);
+            if let Some(ref pixels) = ws.client_pixels {
+                if pixels.pixels.is_empty() {
+                    continue;
+                }
+                let (matching, total, bbox) = count_client_target_colour(pixels);
                 if total > 0 {
-                    let fraction = matching as f64 / total as f64;
+                    let fraction = match bbox {
+                        Some((bx, by, bw, bh)) => {
+                            let inner = matching as f64 / (bw * bh) as f64;
+                            let box_frac = (bw * bh) as f64 / total as f64;
+                            eprintln!(
+                                "BL97: page bbox ({},{}) {}x{} covers {:.1}% of buffer, inner coverage {:.1}%",
+                                bx, by, bw, bh, box_frac * 100.0, inner * 100.0
+                            );
+                            // Both must hold: the solid page rect is most of the
+                            // buffer AND is essentially fully the target colour.
+                            if box_frac >= 0.60 && inner >= 0.95 { 1.0 } else { matching as f64 / total as f64 }
+                        }
+                        None => 0.0,
+                    };
+                    // BL97 diag: when coverage is 0%, sample what Firefox actually
+                    // rendered so a garbled URL vs. an uncomposited page is visible.
+                    if matching == 0 {
+                        let mut colour_counts: std::collections::HashMap<[u8; 3], u64> =
+                            std::collections::HashMap::new();
+                        let step = std::cmp::max(
+                            1,
+                            (pixels.width as usize * pixels.height as usize) / 5000,
+                        );
+                        for i in (0..pixels.pixels.len() / 4).step_by(step) {
+                            let c = [
+                                pixels.pixels[i * 4],
+                                pixels.pixels[i * 4 + 1],
+                                pixels.pixels[i * 4 + 2],
+                            ];
+                            *colour_counts.entry(c).or_insert(0) += 1;
+                        }
+                        let mut sorted: Vec<_> = colour_counts.into_iter().collect();
+                        sorted.sort_by(|a, b| b.1.cmp(&a.1));
+                        let top: Vec<String> = sorted
+                            .iter()
+                            .take(8)
+                            .map(|(c, n)| format!("#{:02x}{:02x}{:02x}:{}", c[0], c[1], c[2], n))
+                            .collect();
+                        eprintln!(
+                            "BL97 diag: top colours in {}x{} buffer: {}",
+                            pixels.width, pixels.height,
+                            top.join(", ")
+                        );
+                    }
                     eprintln!(
-                        "BL97: target colour coverage {}/{} = {:.1}% in rect ({},{}) {}x{}",
-                        matching, total, fraction * 100.0, cx, cy, cw, ch
+                        "BL97: target colour coverage {}/{} = {:.1}% in client buffer {}x{}",
+                        matching, total, fraction * 100.0, pixels.width, pixels.height
                     );
                     if fraction >= MIN_COVERAGE_FRACTION {
                         rendered = true;
@@ -308,28 +406,22 @@ fn bl97_firefox_type_url_and_verify_page_loads() {
                 }
             }
         }
+        if rendered {
+            break;
+        }
         std::thread::sleep(Duration::from_millis(100));
     }
 
-    // BL97 reopened 4 Dec: the headless compositor accepts the Firefox
-    // connection and registers window geometry, but cannot composite
-    // pixel content (surfaces=0, non_bg_pixels=0 in every capture).
-    // This is a known headless WS limitation — Firefox needs a real
-    // DRM/GBM or EGL backend. When coverage stays at 0% after the
-    // full render-wait timeout, skip gracefully so CI passes on hosts
-    // without GPU support. The test only asserts pixel coverage where
-    // the headless stack can actually deliver frames.
-    if !rendered {
-        let log_path = tmp.join("firefox-bl97.log");
-        let log_content = std::fs::read_to_string(&log_path).unwrap_or_default();
-        eprintln!(
-            "SKIP BL97: Firefox connected but the headless compositor produced \
-             no visible content after {}s (known headless WS limitation — needs \
-             DRM/GBM or EGL backend). Firefox stderr ({} bytes): {}",
-            render_deadline.elapsed().as_secs(),
-            log_content.len(),
-            if log_content.is_empty() { "(empty)" } else { &log_content[..log_content.len().min(500)] }
-        );
-        return;
-    }
+    // BL97 (verify ruling 7 Dec): when coverage stays below threshold after
+    // the full render-wait timeout, the test MUST fail — not skip. A graceful
+    // skip masks the exact regression this test guards against. Only the
+    // binary-absent check above may skip.
+    assert!(
+        rendered,
+        "BL97 FAIL: Firefox connected and created a window, but the typed data: \
+         URL page colour (#3366ee) did not fill {:.0}% of the client buffer \
+         within 20s after typing via wl_keyboard. Check firefox-bl97.log in {:?}",
+        MIN_COVERAGE_FRACTION * 100.0,
+        tmp
+    );
 }

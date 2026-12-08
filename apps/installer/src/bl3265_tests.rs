@@ -45,6 +45,8 @@ fn state_with_clean_disk() -> InstallerState {
 
 /// BL4480: DiskSelect no longer blocks on erase_acknowledged; consent moved to ConfirmErase.
 /// The disk screen carries no erase wording and no acknowledgement.
+/// BL4807: with no installation type chosen yet, advancing asks the type on its
+/// own screen instead of silently implying erasure.
 #[test]
 fn bl3265_advance_blocked_without_acknowledgement() {
     let mut s = state_with_os_disk();
@@ -52,6 +54,11 @@ fn bl3265_advance_blocked_without_acknowledgement() {
     assert!(!s.erase_acknowledged, "precondition: not yet acknowledged");
     // BL4480: DiskSelect advance succeeds without acknowledgement; consent is on ConfirmErase.
     assert!(s.advance(), "BL4480: DiskSelect advance no longer blocked by erase_acknowledged");
+    assert_eq!(s.step, Step::PartitionMode, "BL4807: the installation type is asked, no default implies erasure");
+    assert!(s.options_opened);
+    // choosing the (destructive) automatic type deliberately continues to the confirmation
+    s.choose_mode(crate::state::PartitionMode::Automatic);
+    assert!(s.advance());
     assert_eq!(s.step, Step::ConfirmErase, "BL4480: proceeds to ConfirmErase where consent lives");
 }
 
@@ -61,7 +68,12 @@ fn bl3265_advance_succeeds_after_acknowledgement() {
     let mut s = state_with_os_disk();
     s.erase_acknowledged = true;
     assert!(s.advance(), "BL3265: Next must succeed after acknowledgement");
-    assert_eq!(s.step, Step::ConfirmErase, "BL3265: must advance to the erase confirmation (BL4328)");
+    // BL4807: an unchosen type asks the installation-type screen first; a deliberate
+    // choice of erase then reaches the confirmation naming the disk.
+    assert_eq!(s.step, Step::PartitionMode, "BL4807: no default silently implies erasure");
+    s.choose_mode(crate::state::PartitionMode::Automatic);
+    assert!(s.advance());
+    assert_eq!(s.step, Step::ConfirmErase, "BL3265: must advance to the erase confirmation");
 }
 
 /// BL3265: advance succeeds on a clean disk without acknowledgement (no OS detected).

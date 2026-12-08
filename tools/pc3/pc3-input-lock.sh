@@ -140,7 +140,10 @@ fi
 # A check that tests locking (CA1, TB2 lock) locks the screen itself after this runs; checks that need the
 # lock screen set PC3_KEEP_LOCK=1 before sourcing this file.
 if [ -z "${PC3_KEEP_LOCK:-}" ] && command -v loginctl >/dev/null 2>&1; then
-    _pc3_sid=$(loginctl list-sessions --no-legend 2>/dev/null | awk '$4=="seat0"{ if (!_f) print $1; _f=1 }')
+    # BL3709: a machine where loginctl itself fails (no systemd session bus:
+    # "Failed to list sessions: No buffer space available") must not kill the
+    # sourcing check under set -euo pipefail — the unlock probe is best-effort.
+    _pc3_sid=$( { loginctl list-sessions --no-legend 2>/dev/null || true; } | awk '$4=="seat0"{ if (!_f) print $1; _f=1 }')
     if [ -n "$_pc3_sid" ] && [ "$(loginctl show-session "$_pc3_sid" -p LockedHint --value 2>/dev/null)" = "yes" ]; then
         loginctl unlock-session "$_pc3_sid" 2>/dev/null && sleep 1
     fi

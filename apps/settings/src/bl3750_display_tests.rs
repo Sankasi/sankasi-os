@@ -220,6 +220,52 @@ fn bl4500_last_control_scrolls_above_footer_at_1920x1080_scale_2() {
     });
 }
 
+
+#[test]
+fn bl4755_display_last_control_scrolls_above_footer_at_1920x1080_scale_1_both_themes() {
+    // The BL4500 pixel scan cannot distinguish clipped content from the BL2432 bottom
+    // edge-fade gradient (it blends toward the surface and reads as ink at the band's
+    // top rows), so BL4755 asserts the clearance on the LAYOUT the shipped scroll system
+    // itself tracks: scrolled to the end, every interactive control (hits) and every
+    // drawn card (spacing_cards, the Looks like cards included) must end at or above
+    // viewport_height - FOOTER_H - 32, at both themes (dark = the test machine, light = the test laptop).
+    let positions: Vec<(String, i32, i32)> = vec![("DP-1".into(), 0, 0)];
+    let heads = vec![head("DP-1", 1920, 1080, (0, 0))];
+    for theme in [Theme::dark(), Theme::light()] {
+        crate::desktop_config::with_live_heads_for_test(heads.clone(), || {
+            crate::display_layout::install_test_positions(positions.clone());
+            let mut state = SettingsState::new();
+            state.set_active_panel(crate::state::PANELS.iter().position(|p| p.label() == "Display").unwrap());
+            let mut font = FontCache::new(13.0);
+            let mut icons = IconCache::new();
+            let mut fm = FocusManager::new();
+            panels::ARRANGE.with(|a| *a.borrow_mut() = panels::ArrangeUi::default());
+            panels::hits::clear();
+            let (lw, lh) = (1920u32, 1080u32);
+            let mut buf = Renderer::new_scaled_f(lw, lh, 1.0);
+            draw_frame(&mut buf, &theme, &mut font, &mut icons, &state, &mut fm);
+            state.scroll_by(1_000_000);
+            draw_frame(&mut buf, &theme, &mut font, &mut icons, &state, &mut fm);
+            let footer_h = panels::links_ui::FOOTER_H as i32;
+            let limit = lh as i32 - footer_h - 32;
+            let theme_name = if theme.dark { "dark (the test machine)" } else { "light (the test laptop)" };
+            // every interactive control sits fully above the footer band
+            for h in panels::hits::all() {
+                let v = h.visual();
+                assert!(v.y + v.h <= limit as f32,
+                    "BL4755 {theme_name}: control {:?} at y={}..{} crosses the footer clearance limit {limit}", h.act, v.y, v.y + v.h);
+            }
+            // every drawn card (Looks like, Brightness, Night Light, VRR, ...) as well
+            let cards = panels::spacing_cards();
+            assert!(!cards.is_empty(), "BL4755 {theme_name}: the pane drew cards");
+            for (top, bottom) in &cards {
+                assert!(*bottom <= limit,
+                    "BL4755 {theme_name}: a card at y={top}..{bottom} crosses the footer clearance limit {limit} (scroll offset {})", state.scroll_offset());
+            }
+        });
+    }
+}
+
 /// Check 6: the control rows are 28 px high with 8 px between them, and the section gap after the card is 24.
 #[test]
 fn bl3750_check6_rows_are_28_px_with_8_px_gaps_and_the_section_gap_is_24() {

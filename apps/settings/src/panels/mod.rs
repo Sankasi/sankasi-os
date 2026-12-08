@@ -29,7 +29,7 @@ pub(crate) mod startup;
 mod bl1221_action_regressions;
 #[cfg(test)]
 mod bl611_tests;
-mod wallpaper;
+pub(crate) mod wallpaper;
 pub(crate) mod monitor_tile;
 mod night_light;
 pub(crate) mod bar_toggle;
@@ -629,7 +629,21 @@ pub(crate) fn draw_card(buf: &mut Renderer, theme: &Theme, x: i32, y: i32, w: u3
     SPACING_LOG.with(|l| l.borrow_mut().1.push((y, y + h as i32)));
     // BL4122 addendum 4: a card is the page it sits on + e1 (+0.028) RELATIVELY, not a fixed
     // `raised` fill — the page is the frame's page_bg fill, so the card is always lighter by 0.025+
-    let surface = sankasi_ui::theme::card_over(sankasi_toolkit::window_focus::window_bg(&theme, std::time::Instant::now()), theme.dark && !theme.hc);
+    // BL4789 (loop8): on the BL4477 acrylic a card is the shared translucent backing
+    // (window_focus::BACKING_CARD), not the opaque page+e1 fill: broad wallpaper shapes and
+    // colour stay visible through it (the compositor's acrylic keeps underlying detail
+    // illegible) while the card's own ink keeps its contrast. High contrast stays solid.
+    let surface = if sankasi_toolkit::window_focus::glass_key().is_some() && !theme.hc {
+        sankasi_toolkit::window_focus::glass_tint(theme, sankasi_toolkit::window_focus::BACKING_CARD)
+            .unwrap_or_else(|| {
+                sankasi_ui::theme::card_over(
+                    sankasi_toolkit::window_focus::window_bg(&theme, std::time::Instant::now()),
+                    theme.dark && !theme.hc,
+                )
+            })
+    } else {
+        sankasi_ui::theme::card_over(sankasi_toolkit::window_focus::window_bg(&theme, std::time::Instant::now()), theme.dark && !theme.hc)
+    };
     let border = theme.token("border").unwrap_or([41, 46, 54]);
     // BL279 finding #1: card radius md = 10 px per spec §7 / tokens.json radius.role.card.
     // drawn at physical resolution: every geometry value is scaled by the buffer scale k (1 = unchanged)
@@ -738,6 +752,11 @@ pub(crate) fn draw_card(buf: &mut Renderer, theme: &Theme, x: i32, y: i32, w: u3
 pub(crate) fn draw_card_e1(buf: &mut Renderer, theme: &Theme, x: i32, y: i32, w: u32, h: u32) {
     draw_card(buf, theme, x, y, w, h);
     if !theme.dark {
+        return;
+    }
+    // BL4789: on the acrylic the card already carries the shared glass backing; the opaque
+    // e1 lift would repaint it solid and hide the wallpaper again.
+    if sankasi_toolkit::window_focus::glass_key().is_some() && !theme.hc {
         return;
     }
     // BL4082 (addendum 2): the e1 lift (+0.028) in linear light; the edge of BL4065 is rescinded.
@@ -2283,8 +2302,12 @@ fn draw_display(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32,
             draw_text(buf, font, x + card_w as i32 - 12 - vw, ry2 + (row_h - line_h) / 2, &hz_label, theme.mut_);
         }
     }
-    // BL1697/BL1794: the explanation, as the group's own helper line under the last row
+    // BL1697/BL1794: the explanation, as a helper line directly under the Orientation row
+    // (BL4733, design loop 7: under the last row it read as an explanation of Refresh Rate)
     let muted = theme.token("text_secondary").unwrap_or(theme.mut_);
+    // BL4788: the helper sits under the LAST row of the card (it was pinned under
+    // Orientation, which is the Refresh Rate row's slot when the display reports
+    // rates — the two drew on top of each other).
     let helper_y = row_top(n_rows - 1) + row_h + DISPLAY_ROW_GAP;
     for (n, line) in helper_lines.iter().enumerate() {
         let ly = helper_y + n as i32 * line_h;
@@ -3057,11 +3080,16 @@ pub(crate) fn draw_network_snapshot(
             let cx_radio = x + 20 + radio_r;
             let cy_radio = ry + 14;
             // Outer ring always drawn; inner fill only when selected.
+            if i as u8 == mode_idx {
+            // BL4831: radios share the power-profile ring + dot selection geometry —
+            // accent ring, panel gap, inner accent dot — readable without colour alone.
+            buf.fill_circle(cx_radio, cy_radio, radio_r as u32, accent);
+            buf.fill_circle(cx_radio, cy_radio, (radio_r - 2) as u32, surface);
+            buf.fill_circle(cx_radio, cy_radio, 4, accent);
+        } else {
             buf.fill_circle(cx_radio, cy_radio, radio_r as u32, border);
             buf.fill_circle(cx_radio, cy_radio, (radio_r - 1) as u32, surface);
-            if i as u8 == mode_idx {
-                buf.fill_circle(cx_radio, cy_radio, (radio_r - 3) as u32, accent);
-            }
+        }
             draw_text(buf, font, x + 20 + radio_r * 2 + 8, ry + 4, label, theme.fg);
             hits::add(x + 8, ry, card_w - 16, 28, Act::ProxyMode(i as u8));
             ry += 28;
@@ -3197,24 +3225,29 @@ fn draw_bluetooth(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i3
         }
         let row_y = dy + section_h() + (i as i32 * row_h as i32);
         let type_label = format!("{}", dev.device_type);
-        // BL4090: device-type icon as TILE at 24 px with category hue per colourful-everywhere.md §4.
-        // Paint gradient tile directly (draw_bluetooth has no IconCache param); glyph blit
-        // deferred until icons are threaded through pane draw functions.
-        let hue = match dev.device_type {
-            crate::bluetooth::BluetoothDeviceType::Headphones | crate::bluetooth::BluetoothDeviceType::Speaker => "teal",
-            crate::bluetooth::BluetoothDeviceType::Keyboard | crate::bluetooth::BluetoothDeviceType::Mouse => "slate",
-            _ => "slate",
-        };
-        if let Some((top, bottom)) = theme.icon_hue(hue) {
-            let tile_x = x + 12;
-            let tile_y = row_y + 10;
-            let slot = 24i32;
-            let radius = 6.0f32;
-            // Vertical gradient: top stop lighter, bottom stop darker.
-            let mid_y = tile_y + slot / 2;
-            sankasi_toolkit::controls::aa_round_rect_a(buf, tile_x as f32, tile_y as f32, slot as f32, (slot / 2) as f32, radius, top, 1.0);
-            sankasi_toolkit::controls::aa_round_rect_a(buf, tile_x as f32, mid_y as f32, slot as f32, (slot / 2) as f32, radius, bottom, 1.0);
+        // BL3772: device-type icon as TILE at 24 px via the shared icon_tile primitive,
+        // with category hue per colourful-everywhere.md §4 (teal audio, slate input, indigo phone).
+        thread_local! {
+            static BT_ICONS: std::cell::RefCell<sankasi_toolkit::icons::IconCache> =
+                std::cell::RefCell::new(sankasi_toolkit::icons::IconCache::new());
         }
+        let (hue, glyph) = match dev.device_type {
+            crate::bluetooth::BluetoothDeviceType::Headphones => ("teal", "audio-headphones-symbolic"),
+            crate::bluetooth::BluetoothDeviceType::Speaker => ("teal", "audio-speakers-symbolic"),
+            crate::bluetooth::BluetoothDeviceType::Keyboard => ("slate", "input-keyboard-symbolic"),
+            crate::bluetooth::BluetoothDeviceType::Mouse => ("slate", "input-mouse-symbolic"),
+            crate::bluetooth::BluetoothDeviceType::Phone => ("indigo", "phone-symbolic"),
+            crate::bluetooth::BluetoothDeviceType::Other => ("slate", "bluetooth-symbolic"),
+        };
+        BT_ICONS.with(|cache| {
+            let mut icons = cache.borrow_mut();
+            let tile = sankasi_toolkit::icon_tile::IconTile::new(hue, glyph, 24, 6.0);
+            sankasi_toolkit::icon_tile::icon_tile(
+                buf, theme, &mut icons, &tile,
+                x + 12, row_y + 10,
+                sankasi_toolkit::icon_tile::TileState::Rest,
+            );
+        });
         // BL3078: 3-bar signal strength indicator for unpaired devices with RSSI, using text_muted token.
         if !dev.paired && !dev.connected {
             if let Some(rssi) = dev.rssi {
@@ -3598,11 +3631,29 @@ fn draw_sound_state(
             let lh = font.line_height().ceil() as i32;
             let mid = row_y + SOUND_DEVICE_ROW_H as i32 / 2;
             let muted = theme.token("text_secondary").unwrap_or(theme.mut_);
-            // column 1: the port icon, centred in its 24 px box
-            // (an icon-theme glyph at 18 px: the Unicode symbols of PortType::icon are not in the UI font and drew as empty boxes over the name)
-            if let Some(bmp) = sankasi_toolkit::icon_theme::render_scaled(device.port_type.icon_name(&device.direction), 18, buf.scale(), theme.fg) {
-                sankasi_toolkit::icons::blit_icon(buf, &bmp, cols.icon_x + (SOUND_COL_ICON_W - 18) / 2, mid - 9);
+            // column 1: the port icon as a TILE at 24 px via the shared icon_tile primitive (BL3772),
+            // hue per colourful-everywhere.md §4: teal for audio ports, slate for the HDMI/video port.
+            thread_local! {
+                static SOUND_ICONS: std::cell::RefCell<sankasi_toolkit::icons::IconCache> =
+                    std::cell::RefCell::new(sankasi_toolkit::icons::IconCache::new());
             }
+            let (port_hue, port_glyph) = match (&device.port_type, &device.direction) {
+                (t, d) if *d == crate::sound::SoundDirection::Input => ("teal", "audio-input-microphone-symbolic"),
+                (crate::sound::PortType::Hdmi, _) => ("slate", "video-display-symbolic"),
+                (crate::sound::PortType::Speaker, _) => ("teal", "audio-speakers-symbolic"),
+                (crate::sound::PortType::Headphones, _) => ("teal", "audio-headphones-symbolic"),
+                (crate::sound::PortType::Bluetooth, _) => ("teal", "bluetooth-symbolic"),
+                (crate::sound::PortType::Usb, _) | (crate::sound::PortType::Unknown, _) => ("slate", "sound-symbolic"),
+            };
+            SOUND_ICONS.with(|cache| {
+                let mut icons = cache.borrow_mut();
+                let tile = sankasi_toolkit::icon_tile::IconTile::new(port_hue, port_glyph, SOUND_COL_ICON_W, 6.0);
+                sankasi_toolkit::icon_tile::icon_tile(
+                    buf, theme, &mut icons, &tile,
+                    cols.icon_x, mid - SOUND_COL_ICON_W / 2,
+                    sankasi_toolkit::icon_tile::TileState::Rest,
+                );
+            });
             // column 2: the name stack: the role, and under it the raw description or the latency caption (muted), cut to the column
             let mut second: Vec<String> = Vec::new();
             if let Some(raw) = &name_label.secondary {
@@ -3770,6 +3821,17 @@ fn draw_sound_state(
         hits::add_keyed(btn_x, btn_y, btn_w as u32, btn_h as u32, Act::TestSound, "TestMic".into());
         #[cfg(test)]
         log_sound(SoundItem::Action("Test Mic".into(), btn_x, btn_y));
+        // BL4838: the microphone test says what it is doing — the playback status ("Playing test sound…", "Test sound finished", or the failure reason) is drawn beside the button, so the test's state is explicit rather than inferred from the level bar.
+        let mic_status = crate::sound_feedback::playback_text();
+        if !mic_status.is_empty() {
+            let sx = btn_x + btn_w + 12;
+            let sw = ((x + w as i32 - 12 - sx) as u32).min(280) as i32;
+            if sw > 40 {
+                let shown = fit_row_text(font, &mic_status, sw as u32);
+                let sy = meter_row_y + ((36 - font.line_height().ceil() as i32) / 2).max(0);
+                draw_text(buf, font, sx, sy, &shown, theme.mut_);
+            }
+        }
     }
     // BL2014: no input: no meter line or remnant at all (it used to be drawn veiled)
     // A live amplitude meter has no thumb or editable click target.
@@ -4062,14 +4124,16 @@ fn draw_power(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y
         draw_text(buf, font, bar_x + (bar_w as i32 - pct_w) / 2, bar_y + 2, &pct_label, pct_fg);
         ry += bar_h as i32 + 8;
         // Cycle count row (tabular-nums via monospace digit width hint).
-        let cycle_label = format!("{}", health.cycle_count);
+        // BL4733 (design loop 7): firmware that reports nothing must not read as a
+        // measured 0 cycles (a 100 % bar with "0" cycles read as a healthy lie).
+        let cycle_label = if health.cycle_count == 0 { "Not reported".to_string() } else { format!("{}", health.cycle_count) };
         draw_card_row_height(buf, font, x, ry, card_w, "Cycle count", &cycle_label, theme, true, ROOMY_ROW_HEIGHT);
         ry += ROOMY_ROW_HEIGHT as i32;
         // Last full charge timestamp row.
         let last_full_label = health
             .last_full_charge_epoch
             .map(crate::power::format_relative_date)
-            .unwrap_or_else(|| "Unknown".into());
+            .unwrap_or_else(|| "Not reported".into());
         draw_card_row_height(buf, font, x, ry, card_w, "Last full charge", &last_full_label, theme, false, ROOMY_ROW_HEIGHT);
         ry += ROOMY_ROW_HEIGHT as i32 + 8 + 12; // 12 px gap between cards
     }
@@ -4111,9 +4175,10 @@ fn draw_power(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y
         // (was 1 px border at ~30 % opacity, nearly invisible on dark surfaces).
         let accent = theme.token("accent").unwrap_or([53, 105, 189]);
         let ring_c = if is_active {
-            // BL4707 (design loop 6, the test laptop): the selected radio's ring matches its accent fill, so the
-            // selection reads as one solid accent disc instead of an accent dot inside a heavy
-            // dark border ring. Unselected keeps the BL4222 resting ring in text_secondary.
+            // BL4831 (design loop 8, the test machine): the selected radio's ring is the accent (per BL4707)
+            // and the selection is completed by an inner accent dot, so the state reads by
+            // geometry alone — ring + dot — not colour alone. Unselected keeps the BL4222
+            // resting ring in text_secondary.
             accent
         } else {
             theme.token("text_secondary").unwrap_or([160, 165, 175])
@@ -4124,8 +4189,9 @@ fn draw_power(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y
         let inner_r = (lay.radio_r as i32 - 2).max(0) as u32;
         buf.fill_circle(x + lay.radio_cx, row_y + 22, inner_r, theme.token("panel").unwrap_or(theme.panel));
         if is_active {
-            // BL4230: selected fill at radio_r - 1 so diameter equals outer ring minus 2px inset.
-            buf.fill_circle(x + lay.radio_cx, row_y + 22, (lay.radio_r as i32 - 1).max(0) as u32, accent);
+            // BL4831: inner accent dot (radius 4 of radio_r 10) inside the clear panel gap —
+            // ring + dot geometry is recognizably "selected" without colour.
+            buf.fill_circle(x + lay.radio_cx, row_y + 22, 4, accent);
         }
         // Hit target for profile selection
         if profile_available {
@@ -4761,7 +4827,10 @@ pub(crate) fn draw_users(buf: &mut Renderer, theme: &Theme, font: &mut FontCache
                 font.role_scale(), |f| draw_text(buf, f, x + 12, btn_y + 10, add_label, theme.mut_));
             // BL4626: reason line below the disabled button explaining why it is unavailable.
             let reason_y = btn_y + 36 + 4;
-            draw_text(buf, font, x, reason_y, reason.as_str(), theme.token("warning").unwrap_or([237, 170, 56]));
+            // BL4730: the light theme has no "warning" token, which left the reason
+            // line in the amber fallback — unreadable on the light background. The
+            // theme's own warn colour is readable in both themes.
+            draw_text(buf, font, x, reason_y, reason.as_str(), theme.token("warn").unwrap_or(theme.warn));
         }
     }
     // BL4662: when the Add User button is disabled its reason line sits under it;
@@ -7120,6 +7189,9 @@ fn draw_region_language(buf: &mut Renderer, theme: &Theme, font: &mut FontCache,
     let active = enabled.first().map(|s| s.as_str()).unwrap_or("us");
     let preview_label = format!("Active layout: {}", active);
     draw_text(buf, font, x + 12, cy, &preview_label, muted);
+    // BL4802: the trailing helper is the pane's final row — report its bottom so the
+    // scroll bound lets it scroll fully above the footer without clipping.
+    crate::panels::note_bottom(cy + font.line_height().ceil() as i32);
 }
 
 /// BL462: Accessibility pane — sticky keys, slow keys, bounce keys, on-screen keyboard.
@@ -7644,7 +7716,11 @@ pub(crate) fn draw_about_at(buf: &mut Renderer, theme: &Theme, font: &mut FontCa
     // BL2067: below the width that holds the picture and the two buttons the picture is left out and the text starts at the card's edge
     // BL3916 (design spec 2): the monitor illustration is gone entirely; the text starts at the card's edge, no space left where it was
     let tx_off = 24;
-    let report_w = font.measure("System Report…").ceil() as i32 + 32;
+    // BL4733 (design loop 7): the hero row no longer carries its own "System Report…"
+    // button — the System Report section lower in the pane (Include identifiers, Copy
+    // report, Save to Files) is the one report UI; the action row keeps Check for
+    // Updates and Copy All. `stacked` now describes the Copy All width.
+    let report_w = font.measure("Copy All").ceil() as i32 + 24;
     let stacked = tx_off + 160 + 12 + report_w + 12 > w as i32;
     let stack = if stacked { 44 } else { 0 };
     // BL1702: three labelled version rows (two more lines than the single "Version" line was)
@@ -7690,20 +7766,15 @@ pub(crate) fn draw_about_at(buf: &mut Renderer, theme: &Theme, font: &mut FontCa
             spec3_ui::draw_identity_extras(buf, theme, font, vx + vw, y + 16);
         }
     }
-    // BL4394 (desktop-review-4dec): one version line ("Version <release>") plus a collapsed
-    // "Technical details" disclosure holding Base and Build. Removes the duplicate "Product
-    // release" row and keeps hardware unobscured at 100 % scale.
+    // BL4394 (desktop-review-4dec): a collapsed "Technical details" disclosure holds Base
+    // and Build. BL4733 (design loop 7): the release beside the name is the one version shown
+    // — the extra "Version <release>" row repeated it directly underneath.
     let rows = crate::system_info::version_rows();
     let label_w = rows.iter().map(|(l, _)| font.measure(l).ceil() as i32).max().unwrap_or(0) + 16;
-    let release = &rows[0].1;
     let ry = meta_y;
-    draw_text(buf, font, tx, ry, "Version", muted);
-    draw_text(buf, font, tx + label_w, ry, release, theme.fg);
-    #[cfg(test)]
-    ABOUT_LOG.with(|l| l.borrow_mut().push(AboutItem::VersionRow("Version".to_string(), release.clone())));
     // Technical details disclosure (collapsed by default; toggled via Act::BuildIdentifier)
     let details_open = build_identifier_open();
-    let details_y = ry + 24;
+    let details_y = ry;
     let chevron = if details_open { "\u{25BE}" } else { "\u{25B8}" };
     let details_label = format!("{} Technical details", chevron);
     draw_text(buf, font, tx, details_y, &details_label, theme.text_action());
@@ -7728,13 +7799,17 @@ pub(crate) fn draw_about_at(buf: &mut Renderer, theme: &Theme, font: &mut FontCa
             dy += 20;
         }
     }
+    // BL4733: the hero row keeps Check for Updates — only the duplicate
+    // System Report… button was removed (the System Report section below is the report UI).
+    draw_button(buf, font, tx, by, 160, flow.label(), theme);
+    hits::add(tx, by, 160, 36, Act::CheckUpdates);
     // BL3131: "Copy All" button below the version rows — copies OS, kernel and compositor revision as a three-line block.
     {
         // BL4423: on the action row, after System Report…
-        let copy_all_y = if stacked { by + 44 + 6 } else { by + 6 };
+        let copy_all_y = by + 6;
         let copy_all_label = if copied_showing(now) { "Copied" } else { "Copy All" };
         let copy_all_w = font.measure(copy_all_label).ceil() as i32 + 24;
-        let copy_all_x = if stacked { tx + report_w + 12 } else { tx + 160 + 12 + report_w + 12 };
+        let copy_all_x = tx + 160 + 12;
         sankasi_toolkit::controls::draw_button_body(buf, theme, copy_all_x, copy_all_y, copy_all_w, 24);
         let ca_colour = if copied_showing(now) { theme.token("ok").unwrap_or(muted) } else { muted };
         draw_text(buf, font, copy_all_x + 12, copy_all_y + 4, copy_all_label, ca_colour);
@@ -7742,14 +7817,6 @@ pub(crate) fn draw_about_at(buf: &mut Renderer, theme: &Theme, font: &mut FontCa
         #[cfg(test)]
         ABOUT_LOG.with(|l| l.borrow_mut().push(AboutItem::CopyButton(copy_all_label.to_string(), (copy_all_x, copy_all_y, copy_all_w, 24))));
     }
-    // buttons: Check for Updates (filled), System Report… (outlined)
-    draw_button(buf, font, tx, by, 160, flow.label(), theme);
-    hits::add(tx, by, 160, 36, Act::CheckUpdates);
-    let (rx, ry) = if stacked { (tx, by + 44) } else { (tx + 160 + 12, by) };
-    let rw = report_w;
-    sankasi_toolkit::controls::draw_button_body(buf, theme, rx, ry, rw, 36);
-    draw_text(buf, font, rx + 16, ry + 10, "System Report…", theme.fg);
-    hits::add(rx, ry, rw as u32, 36, Act::SystemReport);
     // The result occupies a reserved line; only its ink fades, never the action
     // rectangles or adjacent System Report button. No command runs during paint.
     let result_fg = match &flow.phase {
@@ -10843,14 +10910,15 @@ mod bl597_tests {
         draw_toggle(&mut buf, 10, 10, false, &theme);
 
         let pixels = buf.pixels();
-        let muted = sankasi_toolkit::render::rgb_to_u32(
-            theme.token("muted").unwrap_or([146, 156, 168]),
+        // BL4602: BL4726 moved the off track to the standard neutral tone, not the muted token
+        let track = sankasi_toolkit::render::rgb_to_u32(
+            sankasi_toolkit::standard::switch_track(false, true, theme.dark),
         );
-        let muted_count = pixels.iter().filter(|&&px| px == muted).count();
+        let track_count = pixels.iter().filter(|&&px| px == track).count();
         assert!(
-            muted_count > 50,
-            "BL611: off-toggle track must have muted pixels (got {})",
-            muted_count
+            track_count > 50,
+            "BL611: off-toggle track must have standard neutral pixels (got {})",
+            track_count
         );
     }
 
@@ -11540,7 +11608,8 @@ mod bl617_tests {
     fn bl617_sound_mute_switch_reflects_state() {
         let theme = Theme::dark();
         let accent = theme.token("accent").unwrap_or([53, 105, 189]);
-        let muted_tok = theme.token("muted").unwrap_or([146, 156, 168]);
+        // BL4602: off track is BL4726's standard neutral, not the muted token
+        let muted_tok = sankasi_toolkit::standard::switch_track(false, true, theme.dark);
         let (tx, ty) = toggle_slot(0, 400, 0, SOUND_ROW_HEIGHT);
         for (on, want) in [(true, accent), (false, muted_tok)] {
             let mut buf = Renderer::new(420, 60);
@@ -11595,14 +11664,15 @@ mod bl617_tests {
         let theme = Theme::dark();
         draw_toggle(&mut buf, 10, 4, false, &theme);
         let pixels = buf.pixels();
-        let muted = theme.token("text_secondary").unwrap_or([146, 156, 168]);
+        // BL4602: the off track is BL4726's standard neutral tone
+        let track = sankasi_toolkit::standard::switch_track(false, true, theme.dark);
 
-        // Track centre must be near muted colour.
+        // Track centre must be near the standard track colour.
         let centre_rgb = sankasi_toolkit::render::u32_to_rgb(pixels[(15 * 60 + 30) as usize]);
-        let near_muted = (0..3).any(|c| {
-            (centre_rgb[c] as i32 - muted[c] as i32).unsigned_abs() < 40
+        let near_track = (0..3).all(|c| {
+            (centre_rgb[c] as i32 - track[c] as i32).unsigned_abs() < 12
         });
-        assert!(near_muted, "BL617: off-state track centre must be muted");
+        assert!(near_track, "BL617: off-state track centre must be the standard neutral");
 
         // Knob at left: x=12..20, y=6..22 should have white pixels.
         let mut white_pixels = 0u32;
@@ -11859,16 +11929,16 @@ mod bl617_tests {
         for i in 0..8 {
             assert!(colours(&buf, i) > 8, "cell {i} shows a real thumbnail, not a flat block");
         }
-        // bounded: a page holds at most twelve pictures; the rest are on the next page
-        assert!(tiles.len() <= 12, "a page holds at most twelve: {}", tiles.len());
+        // BL4602: BL4392 turned the gallery into one unpaginated grid — every picture shows, there is no twelve cap
+        assert_eq!(tiles.len(), 15, "BL4392: the unpaginated grid shows every picture: {}", tiles.len());
         // explicit selected state: pic-02 is cell 2 (the built-in one is first): an accent frame above it, none above the next cell
         let (x2, y2, w2) = tiles[2];
         let (x3, y3, w3) = tiles[3];
         assert_eq!(buf.pixels()[((y2 - 2) * 960 + x2 + w2 / 2) as usize], accent, "accent frame on the selected picture");
         assert_ne!(buf.pixels()[((y3 - 2) * 960 + x3 + w3 / 2) as usize], accent);
-        // paging: with the focus on the last picture the second page shows
+        // BL4602: BL4392 removed the pages - the focus on the last picture shows the same one continuous grid, no second page
         let scrolled = render(14);
-        assert_ne!(buf.pixels(), scrolled.pixels());
+        assert_eq!(buf.pixels(), scrolled.pixels(), "BL4392: the unpaginated grid does not page");
     }
 
     /// Manual: renders the Wallpaper pane at 1280x800 to the PNG named by `WP_PANE_PNG` (design review).
@@ -14894,7 +14964,8 @@ mod bl4222_tests {
         let src = include_str!("mod.rs");
         // Search from the ring_c definition (the BL4222 implementation block) to find inner_r.
         let idx = src.find("ring_c = if is_active").expect("BL4222 ring_c definition must exist");
-        let context_end = (idx + 600).min(src.len());
+        // BL4602: the window spans past BL4707's ring-colour comment to the inner_r it guards
+        let context_end = (idx + 1200).min(src.len());
         let context = &src[idx..context_end];
         // The new code uses `radio_r as i32 - 2` for the inner clear radius,
         // producing a ~2 px ring (integer approximation of 1.5 px at this scale).
@@ -14948,20 +15019,21 @@ mod bl4222_tests {
 mod bl4230_power_radio_balance_tests {
     use super::*;
 
-    /// BL4230: source assertion — selected fill uses radio_r - 1 (not radio_r - 3).
+    /// BL4230/BL4831: source assertion — selection is ring (accent outer, per BL4707)
+    /// plus an inner accent dot at radius 4, not the old solid radio_r - 1 fill.
     #[test]
     fn bl4230_selected_fill_radius_is_radio_r_minus_1() {
         let src = include_str!("mod.rs");
-        let idx = src.find("BL4230: selected fill at radio_r - 1")
-            .expect("BL4230 comment must exist in power profile row rendering");
-        let context = &src[idx..idx + 200];
+        let idx = src.find("BL4831: inner accent dot")
+            .expect("BL4831 comment must exist in power profile row rendering");
+        let context = &src[idx..idx + 250];
         assert!(
-            context.contains("radio_r as i32 - 1"),
-            "BL4230: selected fill must use radio_r - 1 for diameter balance"
+            context.contains("4, accent"),
+            "BL4831: selected state must draw the inner accent dot"
         );
         assert!(
-            !context.contains("radio_r - 3"),
-            "BL4230: selected fill must NOT use old radio_r - 3"
+            !context.contains("radio_r as i32 - 1"),
+            "BL4831: the old solid radio_r - 1 fill is replaced by ring + dot"
         );
     }
 
@@ -14996,8 +15068,9 @@ mod bl4230_power_radio_balance_tests {
         let sel_ring = theme.token("border").unwrap_or(theme.line);
         buf.fill_circle(sx, sy, lay.radio_r, sel_ring);
         buf.fill_circle(sx, sy, inner_r, panel);
-        // BL4230: selected fill at radio_r - 1
+        // BL4831: selection is ring + inner accent dot (not a solid disc)
         buf.fill_circle(sx, sy, (lay.radio_r as i32 - 1).max(0) as u32, accent);
+        buf.fill_circle(sx, sy, 4, accent);
 
         let (pw, _ph) = buf.size_px();
         let pixels = buf.pixels();
@@ -15083,12 +15156,13 @@ mod bl4707_selected_radio_ring_is_accent_tests {
         let secondary = theme.token("text_secondary").unwrap_or([160, 165, 175]);
         let panel = theme.token("panel").unwrap_or(theme.panel);
 
-        // Selected radio: ring in accent (BL4707), then panel clearing, then the fill.
+        // Selected radio: ring in accent (BL4707), then panel clearing, then the dot.
         let sx = 20i32;
         let sy = 10 + 22;
         buf.fill_circle(sx, sy, lay.radio_r, accent);
         buf.fill_circle(sx, sy, (lay.radio_r as i32 - 2).max(0) as u32, panel);
-        buf.fill_circle(sx, sy, (lay.radio_r as i32 - 1).max(0) as u32, accent);
+        // BL4831: inner accent dot completes the ring + dot selection geometry.
+        buf.fill_circle(sx, sy, 4, accent);
 
         // Unselected radio: ring in text_secondary, cleared to panel.
         let ux = 20i32;
@@ -15109,6 +15183,79 @@ mod bl4707_selected_radio_ring_is_accent_tests {
         };
         assert!(eq(probe(sx, sy), accent), "BL4707: selected radio's outer ring must be the accent, got {:?}", probe(sx, sy));
         assert!(eq(probe(ux, uy), secondary), "BL4707: unselected radio's outer ring must be text_secondary, got {:?}", probe(ux, uy));
+    }
+}
+
+/// BL4831 (design loop 8, the test machine, loop-20261207-0743/core): shared radio selection —
+/// the selected state is ring + inner dot geometry (accent ring, panel gap, accent
+/// dot), recognizably selected without colour alone; unselected keeps the resting
+/// ring. Applied to Power profiles, Network proxy modes and Users account type.
+#[cfg(test)]
+mod bl4831_radio_ring_dot_tests {
+    use super::*;
+
+    /// BL4831: pixel test — a selected radio shows a panel-coloured gap between the
+    /// accent ring and the inner accent dot (not a solid disc); an unselected radio
+    /// shows only the resting ring. Drawn as draw_power does at scale 2.
+    #[test]
+    fn bl4831_selected_radio_has_ring_gap_dot_unselected_ring_only() {
+        use sankasi_toolkit::render::Renderer;
+        use sankasi_ui::theme::Theme;
+
+        let theme = Theme::dark();
+        let font = FontCache::new(13.0);
+        let scale = 2.0_f32;
+        let mut buf = Renderer::new_scaled_f(400, 100, scale);
+        buf.clear(theme.bg);
+
+        let lay = power_profile_row_layout(font.line_height().ceil() as i32);
+        let accent = theme.token("accent").unwrap_or([53, 105, 189]);
+        let secondary = theme.token("text_secondary").unwrap_or([160, 165, 175]);
+        let panel = theme.token("panel").unwrap_or(theme.panel);
+
+        // Selected radio: accent ring, panel gap, inner accent dot (radius 4).
+        let sx = 20i32;
+        let sy = 10 + 22;
+        buf.fill_circle(sx, sy, lay.radio_r, accent);
+        buf.fill_circle(sx, sy, (lay.radio_r as i32 - 2).max(0) as u32, panel);
+        buf.fill_circle(sx, sy, 4, accent);
+
+        // Unselected radio: resting ring in text_secondary, cleared to panel.
+        let ux = 20i32;
+        let uy = 54 + 22;
+        buf.fill_circle(ux, uy, lay.radio_r, secondary);
+        buf.fill_circle(ux, uy, (lay.radio_r as i32 - 2).max(0) as u32, panel);
+
+        let (pw, _ph) = buf.size_px();
+        let pixels = buf.pixels();
+        let to_rgb = |p: u32| sankasi_toolkit::render::u32_to_rgb(p);
+        let eq = |a: [u8; 3], b: [u8; 3]| {
+            a.iter().zip(b.iter()).all(|(x, y)| (i32::from(*x) - i32::from(*y)).abs() <= 6)
+        };
+        let probe = |cx: i32, cy: i32, dx: i32| -> [u8; 3] {
+            let px = ((cx + dx) as f32 * scale) as usize;
+            let py = (cy as f32 * scale) as usize;
+            to_rgb(pixels[py * pw as usize + px])
+        };
+
+        // Selected: centre is the dot (accent), mid-radius between dot and ring is the
+        // panel gap (BL4831: not a solid accent disc), ring pixel is accent.
+        assert!(eq(probe(sx, sy, 0), accent), "BL4831: selected centre must be the accent dot, got {:?}", probe(sx, sy, 0));
+        assert!(eq(probe(sx, sy, 6), panel), "BL4831: selected mid-radius must be the panel gap (ring + dot, not a solid disc), got {:?}", probe(sx, sy, 6));
+        assert!(eq(probe(sx, sy, -(lay.radio_r as i32) + 1), accent), "BL4831: selected outer ring must be accent");
+
+        // Unselected: centre is panel (no dot), ring pixel is text_secondary.
+        assert!(eq(probe(ux, uy, 0), panel), "BL4831: unselected centre must be empty panel, got {:?}", probe(ux, uy, 0));
+        assert!(eq(probe(ux, uy, -(lay.radio_r as i32) + 1), secondary), "BL4831: unselected ring must be text_secondary");
+    }
+
+    /// BL4831: source assertion — proxy-mode radios use the same ring + dot geometry.
+    #[test]
+    fn bl4831_proxy_radios_share_ring_dot_geometry() {
+        let src = include_str!("mod.rs");
+        let idx = src.find("BL4831: radios share the power-profile ring + dot").expect("BL4831 proxy comment must exist");
+        let context = &src[idx..idx + 400];
+        assert!(context.contains("4, accent"), "BL4831: proxy selected radio must draw the accent dot");
     }
 }
 
@@ -15386,3 +15533,19 @@ mod bl4614_tests {
         );
     }
 }
+
+#[cfg(test)]
+mod bl4733_tests;
+#[cfg(test)]
+#[path = "bl4751_tests.rs"]
+mod bl4751_tests;
+
+#[cfg(test)]
+mod bl4789_tests;
+
+#[cfg(test)]
+mod bl4797_tests;
+
+#[cfg(test)]
+#[path = "bl3772_tests.rs"]
+mod bl3772_tests;

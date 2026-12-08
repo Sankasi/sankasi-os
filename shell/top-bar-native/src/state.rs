@@ -3278,7 +3278,14 @@ impl State {
 
     /// The Control Center layout now: with the expanded tile's detail rows (and the join and status rows).
     pub fn cc_layout(&self) -> crate::control_center::CcLayout {
-        crate::control_center::layout_with(self.system.mpris_active, self.cc_detail_len())
+        // BL4804: the machine's hardware shapes the layout — a section without
+        // its hardware is a compact status row, not a tall group.
+        crate::control_center::layout_hw(
+            self.system.mpris_active,
+            self.cc_detail_len(),
+            !self.system.audio_sinks.is_empty(),
+            self.system.battery_available,
+        )
     }
 
     pub fn cc_detail_len(&self) -> usize {

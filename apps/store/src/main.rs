@@ -2432,6 +2432,8 @@ mod bl3429_tests;
 mod bl3468_tests;
 #[cfg(test)]
 mod bl3469_tests;
+#[cfg(test)]
+mod bl4835_tests;
 
 #[cfg(test)]
 mod bl4416_glass_tests {

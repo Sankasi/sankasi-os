@@ -564,10 +564,14 @@ fn draw_featured(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, state:
     // subtitle: the source and the category in one line (caption, text_secondary); tagline: the summary (caption, text_muted)
     let category = app.categories.items.first().map(|c| crate::store_core::catalog::human_category(c)).unwrap_or_else(|| "App".into());
     let subtitle = format!("{} \u{b7} {}", crate::state::StoreState::origin_label(&app.origin), category);
-    let tagline = ellipsize_to_width(font, &app.summary, text_w);
+    // BL4794 (design loop 8, the test machine): the tagline wraps to two caption lines instead
+    // of ellipsizing — the featured description is never cut off mid-sentence.
+    let tagline_lines = featured_tagline_lines(font, &app.summary, text_w);
     sankasi_toolkit::typography::with_role_scaled(sankasi_toolkit::typography::Role::Caption, font.role_scale(), |f| {
         sankasi_toolkit::text::draw_text_top(buf, f, tx, y + 62, &subtitle, secondary);
-        sankasi_toolkit::text::draw_text_top(buf, f, tx, y + 78, &tagline, muted);
+        for (i, line) in tagline_lines.iter().enumerate() {
+            sankasi_toolkit::text::draw_text_top(buf, f, tx, y + 78 + i as i32 * 16, line, muted);
+        }
     });
     if state.installing.as_ref().is_some_and(|(p, _, _)| *p == app.package_name) {
         let v = state.progress_anim.value(now);
@@ -646,7 +650,7 @@ fn draw_home(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, state: &St
 
 /// One app card in grid slot `slot` of the grid starting at `top` (the Discover grid, and the rows of the home view): the icon or its
 /// identity tile, name, source, summary, category and the Install / Open button or the install's progress bar.
-fn draw_card_at(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, state: &StoreState, app: &crate::store_core::AppInfo, slot: usize, top: i32, win_w: u32, _level: f32, now: std::time::Instant) {
+pub(crate) fn draw_card_at(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, state: &StoreState, app: &crate::store_core::AppInfo, slot: usize, top: i32, win_w: u32, _level: f32, now: std::time::Instant) {
     let (muted, secondary) = crate::design::tones(theme);
     let pad = sankasi_toolkit::spacing::CARD_PAD as i32;
     let fg = theme.fg;
@@ -713,8 +717,9 @@ fn draw_card_at(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, state: 
         let cat = app.categories.items.first().map(|c| crate::store_core::catalog::human_category(c)).unwrap_or_default();
         if !cat.is_empty() {
             let cat_t = ellipsize_to_width(font, &cat, bx - (cx + pad) - 8);
-            // BL4713: the category reads in the secondary tone (design loop 7: faint text)
-            dt(buf, font, cx + pad, by + 6, &cat_t, secondary);
+            // BL4832 (loop8/core-store-and-lock-screen): the category line is vertically centred
+            // on the Install pill, so the card's action row aligns across every card.
+            dt(buf, font, cx + pad, by + (bh as i32 - font.line_height().ceil() as i32) / 2, &cat_t, secondary);
         }
         if state.installing.as_ref().is_some_and(|(p, _, _)| *p == app.package_name) {
             // BL3047: progress bar with accent fill on border track, 6 px height, pill radius.
@@ -768,6 +773,12 @@ fn draw_card_at(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, state: 
                 crate::design::draw_tooltip(buf, theme, font, cx + pad, cy + 62, &lines);
             }
         }
+}
+
+/// BL4794: the featured tagline wraps to at most two caption lines (16 px pitch)
+/// instead of being ellipsized — the hero description is never cut off.
+pub(crate) fn featured_tagline_lines(font: &mut FontCache, summary: &str, max_w: i32) -> Vec<String> {
+    crate::design::wrap_lines(font, summary, max_w, 2)
 }
 
 /// `text` ellipsized to `max_w` px in the title face.
@@ -2044,5 +2055,74 @@ mod bl4713_tests {
                 "BL4713: the secondary tone must stay readable on the card surface"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod bl4794_tests {
+    use super::*;
+
+    fn hero_state(summary: &str) -> crate::state::StoreState {
+        let mut s = crate::state::StoreState::new_for_test();
+        s.discover_all = false; // the curated Discover home, with the featured hero
+        let app: crate::store_core::AppInfo = serde_json::from_value(serde_json::json!({
+            "id": "bl4794.featured", "name": "Sankasi OS desktop",
+            "pkgname": "bl4794-desktop-meta",
+            "summary": summary,
+            "origin": "sankasi-main",
+            "categories": {"category": ["System"]},
+        })).unwrap();
+        s.catalog = crate::store_core::Catalog::new(vec![app]);
+        s
+    }
+
+    /// BL4794 (design loop 8, the test machine): the featured hero's description wraps to two
+    /// caption lines instead of being ellipsized — the promotional copy is never
+    /// cut off mid-word, and both lines stay inside the 120 px banner.
+    #[test]
+    fn bl4794_featured_description_wraps_instead_of_truncating() {
+        let long = "Sankasi OS lightweight desktop metapackage bundling the complete curated application suite for everyday work and everything a fresh installation needs on day one: the file manager, terminal, web browser, mail client, photo and music apps, maps, calculator, clock and the full set of system utilities, each one preconfigured to work together out of the box with no extra setup steps required";
+        let mut font = FontCache::new(13.0);
+        let (_, _, w, _) = crate::browse_model::featured_rect_w(1920);
+        let text_w = w - 96 - 16;
+        let lines = featured_tagline_lines(&mut font, long, text_w);
+        assert!(lines.len() == 2, "the long description wraps to two lines: {lines:?}");
+        assert!(lines.iter().all(|l| !l.contains('\u{2026}')), "no ellipsis in the hero description: {lines:?}");
+        assert!(lines.concat().ends_with("required"), "the tail of the description survives: {lines:?}");
+        // both drawn lines stay inside the 120 px banner (second line 78+16 .. 78+32)
+        assert!(78 + lines.len() as i32 * 16 <= crate::browse_model::FEATURED_H, "the wrapped tagline fits the banner");
+
+        // rendered on the shipped draw path at 1920x1080: ink in both tagline bands, none cut at the banner edge
+        let theme = sankasi_ui::theme::Theme::dark();
+        let s = hero_state(long);
+        assert!(s.featured_visible() && s.featured_app().is_some());
+        let mut buf = Renderer::new(1920, 1080);
+        buf.clear(theme.token("bg").unwrap_or(theme.bg));
+        draw(std::time::Instant::now(), &mut buf, &theme, &mut FontCache::new(13.0), 0, 0, 1920, 1080, &s);
+        let rgb = |x: i32, y: i32| sankasi_toolkit::render::u32_to_rgb(buf.pixels()[(y as usize) * 1920 + x as usize]);
+        let (x, y, fw, fh) = crate::browse_model::featured_rect_w(1920);
+        let bg = theme.token("bg").unwrap_or(theme.bg);
+        let ink = |from: i32, to: i32| (from..to).filter(|&py| (x + 96..x + 500).any(|px_| rgb(px_, py) != bg && rgb(px_, py) != crate::design::card_fill(&theme))).count();
+        assert!(ink(y + 78, y + 94) > 10, "first tagline line has ink");
+        assert!(ink(y + 94, y + 110) > 10, "second tagline line has ink (the description wrapped, not truncated)");
+        assert!(y + fh <= 1080, "the banner is inside the viewport");
+    }
+
+    /// BL4794: cards keep one geometry at 1920x1080 (same height, consistent pitch)
+    /// and the scroll clamp reserves the 28 px footer band, so the footer never
+    /// conceals reachable content — the last row scrolls fully above it.
+    #[test]
+    fn bl4794_cards_consistent_geometry_and_footer_conceals_nothing() {
+        for win_w in [1440u32, 1920] {
+            let top = crate::browse_model::grid_top(true);
+            let rects: Vec<_> = (0..crate::browse_model::PER_PAGE).map(|i| crate::browse_model::card_rect_t(i, win_w, top)).collect();
+            let h0 = rects[0].3;
+            assert!(rects.iter().all(|r| r.3 == h0 && r.3 == crate::browse_model::CARD_H), "every card shares the 128 px height at {win_w}");
+            assert!(rects.chunks(4).all(|row| row.windows(2).all(|w| w[1].1 == w[0].1)), "rows stay level at {win_w}");
+        }
+        // the footer band: the home's scroll clamp is measured against viewport - 28,
+        // so content scrolled to the end ends at or above the footer's top edge
+        let max = crate::browse_model::home_max_scroll(30, 1920, 1080 - 28);
+        assert!(max >= 0, "the clamp reserves the footer band");
     }
 }

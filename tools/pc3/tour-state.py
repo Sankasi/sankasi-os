@@ -94,10 +94,21 @@ def overview_open(rep):
     return find(tree)
 
 
+def switcher_open(rep):
+    """BL4798 (loop8/core-shell-switcher): whether the Alt+Tab window switcher is
+    up — the inspect report carries a non-null `switcher` record (order + index)
+    only while it is (compositor/src/desk_state.rs). The switcher is a
+    compositor-drawn overlay, not a Wayland popup: waiting for a
+    `sankasi-switcher` popup namespace never succeeds and the tour grabbed the
+    bare desktop after releasing Alt."""
+    sw = rep.get("switcher")
+    return isinstance(sw, dict) and bool(sw.get("order"))
+
+
 def line(rep):
     stage = (rep.get("capture") or {}).get("stage", "idle")
     popups = sorted({b.get("namespace", "") for b in rep.get("bands", []) if b.get("namespace", "").startswith("sankasi-") and b.get("namespace") != "sankasi-top-bar"})
-    return "capture=%s tiles=%d overview=%d popups=%s" % (stage, tiles(rep), 1 if overview_open(rep) else 0, ",".join(popups) if popups else "-")
+    return "capture=%s tiles=%d overview=%d switcher=%d popups=%s" % (stage, tiles(rep), 1 if overview_open(rep) else 0, 1 if switcher_open(rep) else 0, ",".join(popups) if popups else "-")
 
 
 if __name__ == "__main__":

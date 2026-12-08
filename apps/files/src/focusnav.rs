@@ -28,6 +28,8 @@ pub fn describe(act: &Act) -> (Role, String) {
         // BL2815: breadcrumbs are a navigation landmark; sidebar places are tree items.
         Crumb(p) => (Role::Navigation, format!("Go to {}", p.rsplit('/').find(|s| !s.is_empty()).unwrap_or("Root"))),
         Place(_, label) => (Role::TreeItem, label.clone()),
+        // BL4795: the restore-preference switch is a real checkbox for AT and the focus ring.
+        SessionPrefToggle(on) => (Role::CheckBox, if *on { "Restore every time: on".into() } else { "Restore every time: off".into() }),
         DriveEject(drive) => (Role::Button, format!("Eject {}",drive.0.label)),
         PathEdit => (Role::TextField, "Path".into()),
         Search => (Role::TextField, "Search".into()),

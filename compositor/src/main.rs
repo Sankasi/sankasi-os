@@ -94,6 +94,8 @@ mod material_report;
 #[allow(dead_code)]
 mod scene_dump;
 mod window_menu;
+/// BL4799: the input-source menu model — the popover's key handling and rows.
+mod input_source_menu;
 mod elevation_profile;
 mod installed_app;
 mod launch_socket;

@@ -214,7 +214,16 @@ pub fn draw(
                 crate::design::blend_rounded(buf, mx + 1, ry, mw - 2, row_h, if i + 1 == rows.len() { 9.0 } else { 0.0 }, sankasi_toolkit::anim::mix(raised, fg, 0.05), 1.0);
             }
             dt(buf, font, mx + 14, ry + 3, k, secondary);
-            let col = if matches!(*k, "Homepage" | "Report an issue" | "Help") { accent_text } else if *k == "Free space" { theme.token("danger").unwrap_or([0xCC, 0x44, 0x44]) } else { fg };
+            // BL4832 (loop8/core-store-and-lock-screen): the packaging details recede — keys and
+            // plain values read in the secondary tone, so only links and the free-space warning
+            // stand out of the table.
+            let col = if matches!(*k, "Homepage" | "Report an issue" | "Help") {
+                accent_text
+            } else if *k == "Free space" {
+                theme.token("danger").unwrap_or([0xCC, 0x44, 0x44])
+            } else {
+                secondary
+            };
             let vt = ellipsize(font, v, mw - 170);
             dt(buf, font, mx + 144, ry + 3, &vt, col);
         }

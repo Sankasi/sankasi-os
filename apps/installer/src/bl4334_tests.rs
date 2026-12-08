@@ -2,7 +2,7 @@
 //! choice before the confirmation and the clear erase action.
 use super::*;
 use crate::interact::{self, Hit};
-use crate::state::{DiskInfo, Step};
+use crate::state::{DiskInfo, PartitionMode, Step};
 
 fn drawn(s: &InstallerState, w: u32, h: u32) -> Renderer {
     let theme = Theme::dark();
@@ -60,6 +60,8 @@ fn bl4338_encryption_is_chosen_before_the_confirmation_which_shows_only_the_resu
     let _ = drawn(&s, 1280, 800);
     assert!(has(&Hit::ToggleEncrypt, 1280, 800), "the checkbox is on the disk step");
     s.apply_hit(Hit::ToggleEncrypt);
+    // BL4807: the installation type is asked on its own screen — erase is chosen deliberately.
+    s.choose_mode(PartitionMode::Automatic);
     assert!(s.try_advance() == interact::Outcome::Moved && s.step == Step::LuksPassphrase, "the passphrase comes before the confirmation");
     s.luks_passphrase = "a long passphrase 1".into();
     s.luks_passphrase_confirm = s.luks_passphrase.clone();

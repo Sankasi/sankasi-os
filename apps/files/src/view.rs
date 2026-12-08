@@ -7129,6 +7129,7 @@ mod bl4195_tests {
         let l = crate::toolbar::layout(1920);
         let hits: Vec<_> = controls::all().into_iter().filter(|h| h.act == Act::ToggleCompact).collect();
         assert_eq!(hits.len(), 1, "one Compact control");
-        assert_eq!(hits[0].x, l.modes.0 + 3 * 56, "it is the pill's fourth segment");
+        // BL4602: BL4728 widened the pill's segments to 68 px, so the fourth segment starts 3 * 68 in
+        assert_eq!(hits[0].x, l.modes.0 + 3 * 68, "it is the pill's fourth segment");
     }
 }

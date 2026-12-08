@@ -380,6 +380,12 @@ pub const PRIVACY_DATA_SENT: &[&str] = &[
 pub const PRIVACY_CHOICE_NOTE: &str =
     "These switches are your choice: crash reports start on, the others off. You can change them anytime in Settings.";
 
+/// BL4819 (design loop 8): the Appearance step states the interaction plainly:
+/// Space previews a look or accent without leaving the step, Enter keeps the
+/// choice and continues — so the switch interaction is not guessed at.
+pub const APPEARANCE_HINT: &str =
+    "Press Space to preview a look, Enter to keep it and continue.";
+
 /// BL2620: The accessibility switches: (desktop.json key, title, description, default).
 /// Each is a toggle row identical to the privacy step; selections apply immediately
 /// and persist to org.sankasi.a11y schema. This step appears only if no a11y settings
@@ -687,7 +693,7 @@ const PAD: i32 = 60;
 const WIFI_ROWS: usize = 6;
 const WIFI_ROW_H: i32 = 48;
 /// BL4441: the accent swatches start this far below the content top: 200 px tiles, then a 38 px "Accent colour" label band.
-const ACCENT_ROW_DY: i32 = 200 + 56;
+pub const ACCENT_ROW_DY: i32 = 200 + 56;
 /// BL4442: the empty-state card of the Wi-Fi step (nothing scanned yet or nothing found) and the width of its skip button.
 const WIFI_EMPTY_H: i32 = 148;
 /// BL4454: the avatar row of the Account step: circle diameter, gap and top (content coordinates).
@@ -1833,7 +1839,11 @@ impl WelcomeState {
     /// The caller cache is retained for API compatibility; welcome owns its
     /// typography so legacy 14 px snapshot callers cannot change the body.
     pub fn draw(&self, buf: &mut Renderer, theme: &Theme, _font: &mut FontCache) {
-        sankasi_toolkit::typography::with_role(sankasi_toolkit::typography::Role::Body,
+        // BL4796 (design loop 8): body, option and summary text draws at a 1.15x of the
+        // Body role (13 px -> ~15 px), so choices and explanations are comfortably
+        // readable at the test PC's normal viewing distance; rows and cards are sized
+        // to hold it, so nothing clips or collides.
+        sankasi_toolkit::typography::with_role_scaled(sankasi_toolkit::typography::Role::Body, 1.15,
             |font| self.draw_body(buf, theme, font));
     }
 
@@ -2090,6 +2100,9 @@ impl WelcomeState {
         let fg = theme.fg;
         let accent = theme.token("accent").unwrap_or([53, 105, 189]);
         let muted = theme.token("muted").unwrap_or([146, 156, 168]);
+        // BL4749: selectable option labels read in text_secondary (a step brighter than the
+        // body-caption muted grey), so every choice is clearly readable at both themes.
+        let opt_label = theme.token("text_secondary").unwrap_or([120, 130, 145]);
         // BL4430: on the acrylic the language card is the same navy backing as every other card (translucent), not an opaque slab
         let surface = sankasi_toolkit::window_focus::glass_tint(theme, 0.28).unwrap_or_else(|| theme.token("surface").unwrap_or([21, 24, 29]));
         let border = theme.token("border").unwrap_or([41, 46, 54]);
@@ -2135,7 +2148,9 @@ impl WelcomeState {
                     let (lang, region) = self.languages.get(g).map(|l| (l.name.as_str(), l.region.as_str())).unwrap_or(("", ""));
                     // BL1280 compatibility: an empty region keeps the bare name (no trailing separator).
                     let paired = if region.is_empty() { lang.to_string() } else { format!("{lang} · {region}") };
-                    draw_text(&mut r, font, it.x + 20, it.y + 14, &paired, if sel { fg } else { muted });
+                    // BL4749: an unselected but selectable option label reads in text_secondary, not the
+                    // body-caption muted grey — the label is the control, it must be clearly readable.
+                    draw_text(&mut r, font, it.x + 20, it.y + 14, &paired, if sel { fg } else { opt_label });
                     if sel {
                         draw_check(&mut r, it.x + it.w as i32 - 28, it.y + 22, accent);
                     }
@@ -2159,8 +2174,8 @@ impl WelcomeState {
                     let kw = (font.measure(code) as i32 + 20).max(36) as u32;
                     r.fill_rounded_rect(it.x + 16, it.y + 16, kw, 26, 6, border);
                     r.fill_rounded_rect(it.x + 17, it.y + 17, kw - 2, 24, 5, input_bg);
-                    draw_text(&mut r, font, it.x + 16 + (kw as i32 - font.measure(code) as i32) / 2, it.y + 22, code, if sel { accent } else { muted });
-                    draw_text(&mut r, font, it.x + 16, it.y + 54, name, if sel { fg } else { muted });
+                    draw_text(&mut r, font, it.x + 16 + (kw as i32 - font.measure(code) as i32) / 2, it.y + 22, code, if sel { accent } else { opt_label });
+                    draw_text(&mut r, font, it.x + 16, it.y + 54, name, if sel { fg } else { opt_label });
                     if sel {
                         draw_check(&mut r, it.x + it.w as i32 - 24, it.y + 24, accent);
                     }
@@ -2222,7 +2237,8 @@ impl WelcomeState {
                     mini_window(&mut r, it.x + 16, it.y + 16, it.w - 32, it.h - 64, dark, accent_for(self.selected_accent));
                     // BL2617: named preview tiles per spec.
  let name = if dark { "Obsidian Black" } else { "Sankasi Silver" };
-                    draw_text(&mut r, font, it.x + 18, it.y + it.h as i32 - 32, name, if sel { fg } else { muted });
+                    // BL4749: unselected selectable labels read in text_secondary, not muted.
+                    draw_text(&mut r, font, it.x + 18, it.y + it.h as i32 - 32, name, if sel { fg } else { opt_label });
                     if sel {
                         draw_check(&mut r, it.x + it.w as i32 - 26, it.y + it.h as i32 - 24, accent);
                     }
@@ -2286,6 +2302,16 @@ impl WelcomeState {
                     .unwrap_or((cw as f32 / 2.0) as i32)
                     .clamp(PAD, (cw as i32 - PAD - font.measure(nm) as i32).max(PAD));
                 draw_text(&mut r, font, nm_x, 112 + ACCENT_ROW_DY + 44 + 14, nm, fg);
+                // BL4819: the interaction is stated, not guessed: Space previews, Enter keeps and continues.
+                let hint_w = font.measure(APPEARANCE_HINT);
+                draw_text(
+                    &mut r,
+                    font,
+                    ((cw as f32 / 2.0 - hint_w / 2.0) as i32).max(PAD),
+                    112 + ACCENT_ROW_DY + 44 + 14 + 24,
+                    APPEARANCE_HINT,
+                    muted,
+                );
             }
             WelcomeStep::Wallpaper => {
                 for (i, it) in items.iter().enumerate() {
@@ -2308,7 +2334,8 @@ impl WelcomeState {
                             glow(&mut r, it.x + it.w as i32 * 2 / 3, it.y + it.h as i32 / 3, 34, it.x, it.y, it.w, it.h, c1);
                         }
                     }
-                    draw_text(&mut r, font, it.x + 2, it.y + it.h as i32 + 10, name, if sel { fg } else { muted });
+                    // BL4749: unselected selectable labels read in text_secondary, not muted.
+                    draw_text(&mut r, font, it.x + 2, it.y + it.h as i32 + 10, name, if sel { fg } else { opt_label });
                     if sel {
                         r.fill_circle(it.x + it.w as i32 - 18, it.y + 18, 11, accent);
                         draw_check(&mut r, it.x + it.w as i32 - 18, it.y + 19, accent_fg);
@@ -2432,7 +2459,7 @@ impl WelcomeState {
                         let bar_col = if b < bars { accent } else { border };
                         r.fill_rect(bar_x, it_y + 30 - bar_h as i32, 4, bar_h, bar_col);
                     }
-                    draw_text(&mut r, font, x0 + 44, it_y + 14, &net.ssid, if sel { fg } else { muted });
+                    draw_text(&mut r, font, x0 + 44, it_y + 14, &net.ssid, if sel { fg } else { opt_label });
                     let sec = if net.secured { "🔒" } else { "" };
                     let sw = font.measure(sec);
                     draw_text(&mut r, font, x0 + iw as i32 - sw as i32 - 12, it_y + 14, sec, muted);
@@ -4842,6 +4869,9 @@ mod bl4711_tests;
 #[cfg(test)]
 mod bl4719_tests;
 #[cfg(test)]
+#[path = "bl4819_tests.rs"]
+mod bl4819_tests;
+#[cfg(test)]
 #[path = "bl4718_tests.rs"]
 mod bl4718_tests;
 
@@ -4977,6 +5007,31 @@ mod bl4430_header_tests {
             privacy_block.contains("text_muted"),
             "BL4482: Privacy switch off-state must use text_muted token, not bare border"
         );
+    }
+
+    /// BL4749: selectable option labels (language rows, keyboard layouts, theme/wallpaper
+    /// names, Wi-Fi SSIDs) read in text_secondary — not the body-caption muted grey — so
+    /// every choice is clearly readable at both themes (the test machine dark, the test laptop light).
+    #[test]
+    fn bl4749_selectable_option_labels_use_text_secondary_not_muted() {
+        let src = include_str!("lib.rs");
+        let render_offset = src.find("fn render_step(").expect("render_step exists");
+        // bound at the test module so this assertion's own source text cannot match
+        let render_end = src[render_offset..].find("mod tests").map(|i| render_offset + i).unwrap_or(src.len());
+        let render = &src[render_offset..render_end];
+        let opt_label = src.find("let opt_label = theme.token(\"text_secondary\")").expect("BL4749: opt_label defined in render_step");
+        assert!(opt_label > render_offset || src[..opt_label].contains("fn render_step"), "opt_label lives in render_step");
+        for pat in [
+            "paired, if sel { fg } else { opt_label }",   // language rows
+            "code, if sel { accent } else { opt_label }",  // keyboard layout code
+            "name, if sel { fg } else { opt_label }",      // layout / theme / wallpaper names
+            "&net.ssid, if sel { fg } else { opt_label }", // Wi-Fi rows
+        ] {
+            assert!(render.contains(pat), "BL4749: selectable label must use opt_label (text_secondary), pattern missing: {pat}");
+        }
+        // the muted grey stays only for non-selectable captions (subtitles, descriptions),
+        // and no render-time selectable label draws in plain muted
+        assert!(!render.contains("if sel { fg } else { muted }"), "BL4749: no selectable label may draw in the muted grey");
     }
 
     /// BL4613: enabled content on Wallpaper and Done steps renders at full opacity,

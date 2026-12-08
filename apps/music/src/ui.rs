@@ -11,6 +11,7 @@ use sankasi_music::library::Progress;
 use sankasi_music::mpris::{Call, Mpris, Value};
 use sankasi_music::queue::{Repeat, COVER as QUEUE_COVER};
 use sankasi_music::Track;
+use sankasi_toolkit::anim::{draw_glass_sidebar, fill_vertical_gradient};
 use sankasi_toolkit::controls::{aa_circle, draw_selected_row_surface};
 use sankasi_toolkit::focus::{self, FocusAction, FocusItem, FocusManager, Role as FRole};
 use sankasi_toolkit::render::Renderer;
@@ -580,8 +581,10 @@ impl MusicUi {
                 }
             },
         }
-        // the sidebar
-        fill(buf, (0, 0, SIDEBAR_W, h - BAR_H), surface);
+        // BL4835 (design loop 8 the test laptop: "the broad opaque sidebar/footer feel disconnected from the
+        // translucent content"): the sidebar joins the shared glass family — the soft vertical tint
+        // with the 40 % divider hairline edge, as the Store and Settings sidebars.
+        draw_glass_sidebar(buf, 0, 0, SIDEBAR_W as u32, (h - BAR_H) as u32, surface, tok(theme, "divider"));
         let mut side_items = vec![];
         self.draw_sidebar(buf, theme, fonts, &mut side_items);
         // the queue panel under the bar, the bar over it
@@ -1135,16 +1138,19 @@ impl MusicUi {
         let total = EMPTY_ICON_PX as i32 + EMPTY_ICON_TO_HEADLINE + EMPTY_HEADLINE_PX + EMPTY_HEADLINE_TO_BODY + body_h + EMPTY_BODY_TO_BUTTON + EMPTY_BUTTON_H;
         let mut y = c.1 + (c.3 - total) / 2;
         let cx = c.0 + c.2 / 2;
-        // BL4163: tangerine 64×64 tile with white note-double glyph (palette-addendum-1 stops).
+        // BL4748 (design loop 7 the test machine: "The orange empty-state music icon differs noticeably
+        // from the red app icon. Unify the app's icon colour and drawing"): the empty
+        // state's illustration is the shared icon_tile primitive — one crisp flat
+        // vertical-gradient tile with a white vector glyph, sharp at every buffer
+        // scale — replacing the hand-drawn flat rect and the tinted music_note_2
+        // glyph. The hue is rose, the palette's red family, the app icon's own
+        // colour family (tile-colors.json music), so chrome and empty state read
+        // as one app.
         let icon_x = cx - EMPTY_ICON_PX as i32 / 2;
-        if let Some((top, _bottom)) = theme.icon_hue("tangerine") {
-            buf.fill_rounded_rect(icon_x, y, EMPTY_ICON_PX, EMPTY_ICON_PX, 12, top);
-        } else {
-            buf.fill_rounded_rect(icon_x, y, EMPTY_ICON_PX, EMPTY_ICON_PX, 12, [210, 139, 89]);
-        }
-        // BL4661: use text_tertiary for empty-state icon glyph colour per BL3404 spec.
-        let icon_col = tok(theme, "text_tertiary");
-        self.glyphs.draw(buf, "music_note_2", EMPTY_ICON_PX, icon_x, y, icon_col);
+        let mut icons = sankasi_toolkit::icons::IconCache::new();
+        icons.set_scale(buf.scale());
+        let tile = sankasi_toolkit::icon_tile::IconTile::new("rose", "music", EMPTY_ICON_PX as i32, 12.0);
+        sankasi_toolkit::icon_tile::icon_tile(buf, theme, &mut icons, &tile, icon_x, y, sankasi_toolkit::icon_tile::TileState::Rest);
         y += EMPTY_ICON_PX as i32 + EMPTY_ICON_TO_HEADLINE;
         text_mid(buf, &mut fonts.title3, cx, y, heading, tok(theme, "text_primary"));
         y += EMPTY_HEADLINE_PX + EMPTY_HEADLINE_TO_BODY;
@@ -1174,7 +1180,9 @@ impl MusicUi {
 
     fn draw_bar(&mut self, buf: &mut Renderer, theme: &Theme, fonts: &mut Fonts, w: i32, h: i32, items: &mut Vec<FocusItem>) {
         let b = bar_rects(w, h);
-        fill(buf, b.bar, tok(theme, "surface"));
+        // BL4835: the bar runs the same soft tint as the sidebar (5 % lighter at the top settling to
+        // the surface) so sidebar, content and playback surfaces read as one material.
+        fill_vertical_gradient(buf, 0, b.bar.1, w as u32, b.bar.3 as u32, mix(tok(theme, "surface"), [255, 255, 255], 0.05), tok(theme, "surface"));
         buf.fill_rect_alpha(0, b.bar.1, w as u32, 1, tok(theme, "divider"), (0.4f32 * 255.0).round() as u8);
         let (track, status, pos_us, volume, shuffle, repeat) = self.with_mpris(|m| (m.player.queue.current_track().cloned(), m.player.status, m.player.position_us, m.volume, m.player.queue.shuffle, m.player.queue.repeat));
         let playing = status == Status::Playing;
@@ -1210,7 +1218,10 @@ impl MusicUi {
                 continue;
             }
             self.hover_fill(buf, theme, id, r, 6.0);
-            let col = if id == "bar:shuffle" { if on { accent } else { muted } } else { primary };
+            // BL4830 (design loop 8 the test machine: "reduce inactive transport emphasis consistently"):
+            // with nothing playing, an off toggle draws at the shared 40 % dim like the
+            // other disabled transport, not at the active muted/primary weight.
+            let col = if id == "bar:shuffle" { if on { accent } else if !loaded { dim(primary) } else { muted } } else if !loaded { dim(primary) } else { primary };
             self.glyphs.draw_in(buf, glyph, 18, r, col);
             let name = if id == "bar:shuffle" { format!("{name}, {}", if on { "on" } else { "off" }) } else { name.to_string() };
             self.reg(items, r, id, &name, FRole::Button, 6.0, true);
@@ -1221,6 +1232,7 @@ impl MusicUi {
             Repeat::All => ("repeat", accent, "Repeat, all"),
             Repeat::One => ("repeat-one", accent, "Repeat, one"),
         };
+        let rcol = if repeat == Repeat::Off && !loaded { dim(primary) } else { rcol };
         self.glyphs.draw_in(buf, rglyph, 18, b.repeat, rcol);
         self.reg(items, b.repeat, "bar:repeat", rname, FRole::Button, 6.0, true);
         // play/pause: a 36 px circle in the accent
@@ -1259,14 +1271,15 @@ impl MusicUi {
             items.push(FocusItem { key: "bar:seek".to_string(), name: "Seek".to_string(), role: FRole::Slider, rect: fr(b.seek), enabled: false });
         }
         // volume and the queue toggle
-        self.glyphs.draw(buf, "speaker_2", 18, b.vol_icon.0, b.vol_icon.1, tok(theme, "text_secondary"));
+        // BL4830: the volume icon joins the quiet treatment while nothing plays.
+        self.glyphs.draw(buf, "speaker_2", 18, b.vol_icon.0, b.vol_icon.1, if !loaded { dim(tok(theme, "text_secondary")) } else { tok(theme, "text_secondary") });
         let vol_on = self.hovered("bar:volume") || matches!(self.drag, Some(Drag::Volume)) || self.fm.focused_key() == Some("bar:volume");
         self.draw_slider(buf, theme, b.vol, volume as f32, vol_on);
         self.reg(items, b.vol, "bar:volume", "Volume", FRole::Slider, 6.0, true);
         if self.hovered("bar:queue") || self.queue_open {
             rrect(buf, b.queue, 6.0, if self.queue_open { tok(theme, "selected") } else { tok(theme, "hover") });
         }
-        self.glyphs.draw_in(buf, "text_bullet_list", 18, b.queue, if self.queue_open { accent } else { primary });
+        self.glyphs.draw_in(buf, "text_bullet_list", 18, b.queue, if self.queue_open { accent } else if !loaded { dim(primary) } else { primary });
         self.reg(items, b.queue, "bar:queue", if self.queue_open { "Hide queue" } else { "Show queue" }, FRole::Button, 6.0, true);
     }
 
@@ -2017,23 +2030,27 @@ mod bl3530_tests {
 mod bl4163_tests {
  use super::*;
 
- /// BL4163: verify the empty state uses theme.icon_hue("tangerine") for the tile color.
+ /// BL4163: the empty state's tile is colourful. BL4748 superseded the literal
+ /// tangerine stops: the tile is now the shared icon_tile primitive with the app
+ /// icon's own red family (rose), so the assertion follows the BL4748 painter.
  #[test]
  fn bl4163_empty_state_uses_tangerine_hue() {
  let src = include_str!("ui.rs");
  assert!(
- src.contains("theme.icon_hue(\"tangerine\")"),
- "BL4163: empty state must use theme.icon_hue(\"tangerine\") for tile color"
+ src.contains("IconTile::new(\"rose\", \"music\", EMPTY_ICON_PX as i32, 12.0)"),
+ "BL4163 (as updated by BL4748): empty state must draw the icon_tile in the app icon's hue"
  );
  }
 
- /// BL4163: verify the empty state draws a white glyph on the tangerine tile.
+ /// BL4163: the empty state's tile carries a white glyph. BL4748 superseded the
+ /// literal [255,255,255] tint: the glyph is drawn white by the shared icon_tile
+ /// primitive itself, so the assertion follows the BL4748 painter.
  #[test]
  fn bl4163_empty_state_white_glyph_on_tile() {
  let src = include_str!("ui.rs");
  assert!(
- src.contains("[255, 255, 255]"),
- "BL4163: glyph on tangerine tile must be white [255,255,255]"
+ src.contains("IconTile::new(\"rose\", \"music\", EMPTY_ICON_PX as i32, 12.0)"),
+ "BL4163 (as updated by BL4748): the empty state draws the icon_tile, whose glyph is white by construction"
  );
  }
 

@@ -195,7 +195,7 @@ pub fn draw(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y: 
     } else {
         text_at(buf, font, sx + 8 + 18 + 8, sy + 9, &state.language_search, primary);
     }
-    if state.focus == 0 {
+    if state.content_focused(0) {
         sankasi_toolkit::focus::draw_focus_ring_themed(buf, sx as f32, sy as f32, sw as f32, sh as f32, 18.0, theme);
     }
     interact::add_hit((sx, sy, sw, sh), Hit::Focus(0));

@@ -2225,6 +2225,16 @@ impl InputSeat {
         if let Some(backwards) = state.pending_layout_request.take() {
             self.switch_layout(state, backwards);
         }
+        // BL4799: a source picked in the popover switched to that exact layout
+        if let Some(pick) = state.pending_layout_pick.take() {
+            let applied = self.keymap.set_layout(&pick);
+            let now = self.keymap.layout().to_string();
+            if applied && now == pick {
+                state.pending_layout_switch = Some(now.clone());
+                state.last_layout_switch = Some((now.clone(), std::time::Instant::now()));
+                state.show_hud(crate::state::HudKind::Layout(crate::input::layout_display_name(&now)));
+            }
+        }
         // the test machine diagnostic: no keyboard event reached this function after reboot on build cf592c4.
         // Log entry state so the session log shows whether is_locked(), a consent question, or
         // something else swallowed events before they could be dispatched.
@@ -3207,6 +3217,20 @@ impl InputSeat {
                         if pressed {
                             crate::window_menu::key(state, keycode);
                         }
+                    } else if to_client && state.input_source_menu.is_some() && !overview_chord && !is_modifier_key(keycode) {
+                        // BL4799: the input-source popover takes the keys while it is open; the app does not see them.
+                        // Layout changes queue through pending_layout_switch the way Super+Space delivers them.
+                        if pressed {
+                            let action = crate::input_source_menu::key(state, keycode);
+                            if let crate::input_source_menu::Action::Select(layout) = action {
+                                // BL4799: the seat owns the keymap; the switch runs at the top of route(),
+                                // the way an injected Super+Space delivers it.
+                                state.pending_layout_request = Some(false);
+                                state.pending_layout_pick = Some(layout);
+                            } else if action == crate::input_source_menu::Action::Settings {
+                                let _ = crate::shell::package_launcher::open_settings_panel("keyboard");
+                            }
+                        }
                     } else if to_client && state.switcher.is_some() && keycode == 1 {
                         // Escape while the window switcher is up closes it; the app does not see it
                         if pressed {
@@ -3227,6 +3251,20 @@ impl InputSeat {
                         if pressed {
                             state.pending_dismiss_bar_popovers = true;
                         }
+                    } else if !to_client && keycode != 1 && !is_modifier_key(keycode) && crate::state::bar_popover_open(state) && !crate::state::launcher_wants_escape() {
+                        // BL4822: any other key while a bar popover is open goes to the top bar, window
+                        // focused or not: the popover (the launcher) holds the keyboard on demand, but with
+                        // no window focused to_client was false and Enter fell to the no-focus path and was
+                        // dropped (the test laptop: the launcher stayed open on Enter, the tile never launched). Hand
+                        // the keyboard to the bar and forward the key, the way Super+B (BL4006) does.
+                        state.pending_top_bar_keys = true;
+                        state
+                            .pending_key_events
+                            .push(crate::state::PendingKeyEvent {
+                                keycode,
+                                pressed,
+                                focused_window: state.focused_window,
+                            });
                     } else if to_client && keycode == 1 && state.top_bar_has_keyboard && !crate::state::launcher_wants_escape() {
                         // DG2: Escape while the top bar has the keyboard (F10 opened the app menu) closes it
                         // and returns focus to the app window; the top bar does not see this key.
@@ -3338,6 +3376,19 @@ impl InputSeat {
                         // shortcuts::BindingsWatcher). A global shortcut: it runs whichever window has focus.
                         info!(chord = %state.bindings.get("terminal").map(|b| b.display()).unwrap_or_default(), "input: terminal binding pressed, launching org.sankasi.terminal");
                         state.pending_terminal_launch = true;
+                    } else if pressed
+                        && mods_now.super_key
+                        && !mods_now.ctrl
+                        && !mods_now.alt
+                        && !mods_now.shift
+                        && keycode == 37
+                    {
+                        // BL4799: Super+K opens the input-source popover (the active source, the other
+                        // enabled ones and a Settings action, anchored under the top bar).
+                        let sources = if self.keymap.layouts.is_empty() { vec![self.keymap.layout.clone()] } else { self.keymap.layouts.clone() };
+                        if crate::input_source_menu::open(state, sources) {
+                            info!("input: BL4799 Super+K opened the input-source popover");
+                        }
                     } else if pressed
                         && mods_now.super_key
                         && !mods_now.ctrl
@@ -4820,6 +4871,26 @@ impl InputSeat {
         // BL2222: while the window menu is open it takes every key; Alt+Space opens it for the focused window
         if state.window_menu.is_some() && !overview_chord {
             crate::window_menu::key(state, keycode);
+            return KeyAction::Dispatched(WindowId(0));
+        }
+        // BL4799: while the input-source popover is open it takes every key. Selecting a source
+        // asks for the switch the way an injected Super+Space does (the seat owns the keymap).
+        if state.input_source_menu.is_some() && !overview_chord {
+            let action = crate::input_source_menu::key(state, keycode);
+            if let crate::input_source_menu::Action::Select(layout) = action {
+                state.pending_layout_request = Some(false);
+                state.pending_layout_pick = Some(layout);
+            } else if action == crate::input_source_menu::Action::Settings {
+                let _ = crate::shell::package_launcher::open_settings_panel("keyboard");
+            }
+            return KeyAction::Dispatched(WindowId(0));
+        }
+        // BL4799: Super+K opens the input-source popover over the enabled layouts
+        if modifiers.super_key && !modifiers.ctrl && !modifiers.alt && !modifiers.shift && keycode == 37 {
+            let sources = if self.keymap.layouts.is_empty() { vec![self.keymap.layout.clone()] } else { self.keymap.layouts.clone() };
+            if crate::input_source_menu::open(state, sources) {
+                info!("input: BL4799 Super+K opened the input-source popover");
+            }
             return KeyAction::Dispatched(WindowId(0));
         }
         if modifiers.alt && !modifiers.super_key && !modifiers.ctrl && keycode == 57 {
@@ -7306,6 +7377,55 @@ app_id: format!("com.test.window-{id}"),
         let consumed = std::mem::take(&mut state.pending_dismiss_bar_popovers);
         assert!(consumed, "BL4483: apply_overview_dismissal must consume pending_dismiss_bar_popovers");
         assert!(!state.pending_dismiss_bar_popovers, "BL4483: flag must be clear after consumption");
+    }
+
+    #[test]
+    fn bl4822_enter_while_launcher_open_with_no_window_forwarded_to_the_bar() {
+        // BL4822 (the test laptop): with the launcher popover open and NO window focused, Enter fell to the
+        // no-focus path and was dropped (no launch, the launcher stayed open). Like BL4676 did for
+        // Escape, any ordinary key with the popover open and no client to receive it must go to the
+        // top bar (which holds the keyboard on demand for the popover), not vanish.
+        let key = |keycode, pressed| CollectedEvent::KeyboardKey { keycode, pressed };
+        let mut state = CompositorState::new(test_output());
+        add_test_window(&mut state, 1, 100, 100, 400, 300);
+        // no set_focus: the real the test laptop scenario — no window has the keyboard
+        let mut seat = InputSeat::new_test(1920, 1080);
+        let id = crate::state::ShellSurfaceId(997);
+        state.shell_surfaces.insert(id, crate::state::ShellSurfaceState {
+            id,
+            kind: crate::state::ShellKind::Launcher,
+            client_dest: None,
+            geometry: crate::state::Rect { x: 0, y: 0, width: 200, height: 400 },
+            layer: 20,
+            exclusive_zone_px: 0,
+            side: None,
+            input_region: None,
+            texture: None,
+            visible: true,
+            texture_dirty: false,
+            client_drawn: false,
+            client_pixels: None,
+            buffer_seq: 0,
+            buffer_rows: None,
+            buffer_cols: None,
+            buffer_prev: 0,
+            band: crate::state::ShellBand::System,
+            event_shield: false,
+            modal_backdrop: true,
+            pass_through: false,
+            namespace: "sankasi-launcher".to_string(),
+            output_id: None,
+            popover_anim_start: None,
+            popover_anim_closing: false,
+            blur_behind: None,
+        });
+        assert!(crate::state::bar_popover_open(&state));
+        seat.handle_events(vec![key(28, true), key(28, false)], &mut state); // Enter
+        assert!(state.pending_top_bar_keys, "BL4822: the bar takes the keyboard for the popover");
+        assert!(
+            state.pending_key_events.iter().any(|e| e.keycode == 28 && e.pressed),
+            "BL4822: Enter is queued for the top bar, not dropped"
+        );
     }
 
     #[test]
@@ -12020,3 +12140,93 @@ mod bl4001_tests {
     }
 }
 
+
+mod bl4799_tests {
+    use super::*;
+    use crate::state::OutputConfig;
+
+    fn seat_and_state() -> (InputSeat, CompositorState) {
+        let output = OutputConfig {
+            name: "TEST-1".to_string(),
+            physical_size: (1920, 1080),
+            scale: 1.0,
+            refresh_hz: 60,
+            transform: crate::output::Transform::Normal,
+            ..Default::default()
+        };
+        (InputSeat::new_test(1920, 1080), CompositorState::new(output))
+    }
+
+    /// BL4799: Super+K (evdev 37) opens the input-source popover over the seat's enabled layouts.
+    #[test]
+    fn bl4799_super_k_opens_the_input_source_popover() {
+        let (mut seat, mut state) = seat_and_state();
+        seat.keymap.set_layouts(&["us".to_string(), "de".to_string()]);
+        let action = seat.simulate_key_with_modifiers(37, KeyModifiers { shift: false, ctrl: false, alt: false, super_key: true }, &mut state);
+        assert!(matches!(action, KeyAction::Dispatched(_)));
+        let menu = state.input_source_menu.as_ref().expect("BL4799: Super+K opens the popover");
+        assert_eq!(menu.sources, vec!["us".to_string(), "de".to_string()], "the rows are the enabled layouts");
+        assert_eq!(menu.active, 0, "the active source is the layout the seat is on");
+        assert_eq!(menu.index, 0, "the highlight starts on the active source");
+    }
+
+    /// BL4799: the popover's rows show the active source (marked), every other enabled one and the Settings action.
+    #[test]
+    fn bl4799_rows_show_active_sources_and_settings_action() {
+        let (_seat, mut state) = seat_and_state();
+        state.last_layout_switch = Some(("de".to_string(), std::time::Instant::now()));
+        assert!(crate::input_source_menu::open(&mut state, vec!["us".to_string(), "de".to_string()]));
+        let rows = crate::input_source_menu::rows(&state).expect("rows while open");
+        assert_eq!(rows.len(), 3, "two sources + the Settings row");
+        assert_eq!(rows[0].kind, crate::input_source_menu::RowKind::Source, "us is not active");
+        assert_eq!(rows[1].kind, crate::input_source_menu::RowKind::Active, "de is the active source (last_layout_switch)");
+        assert_eq!(rows[2].label, crate::input_source_menu::SETTINGS_LABEL, "the Settings action is visible");
+    }
+
+    /// BL4799: Up/Down move the highlight, Escape closes, Enter picks a source and the switch
+    /// goes through pending_layout_pick, and the app sees none of the popover's keys.
+    #[test]
+    fn bl4799_keys_navigate_and_enter_picks_a_source() {
+        let (mut seat, mut state) = seat_and_state();
+        seat.keymap.set_layouts(&["us".to_string(), "de".to_string()]);
+        let _ = seat.simulate_key_with_modifiers(37, KeyModifiers { shift: false, ctrl: false, alt: false, super_key: true }, &mut state);
+        // Down (evdev 108) moves the highlight to the second source
+        let _ = seat.simulate_key_with_modifiers(108, KeyModifiers::default(), &mut state);
+        assert_eq!(state.input_source_menu.as_ref().expect("open").index, 1);
+        // Enter (evdev 28) picks it
+        let _ = seat.simulate_key_with_modifiers(28, KeyModifiers::default(), &mut state);
+        assert!(state.input_source_menu.is_none(), "Enter closes the popover");
+        assert_eq!(state.pending_layout_pick.as_deref(), Some("de"), "the picked layout waits for the seat's switch");
+        assert!(state.pending_key_events.is_empty(), "the app sees none of the popover's keys");
+        // route() top delivers it
+        seat.route(Vec::new(), &mut state, false);
+        assert_eq!(seat.keymap.layout(), "de", "the seat switched to the picked layout");
+        assert_eq!(state.pending_layout_switch.as_deref(), Some("de"), "clients get it through pending_layout_switch");
+    }
+
+    /// BL4799: Escape closes the popover without switching; the Settings row opens the keyboard panel.
+    #[test]
+    fn bl4799_escape_closes_and_settings_row_opens_the_keyboard_panel() {
+        let (_seat, mut state) = seat_and_state();
+        assert!(crate::input_source_menu::open(&mut state, vec!["us".to_string()]));
+        // move onto the Settings row (the only source + 1) and Enter
+        crate::input_source_menu::key(&mut state, 108);
+        let action = crate::input_source_menu::key(&mut state, 28);
+        assert_eq!(action, crate::input_source_menu::Action::Settings, "Enter on the last row chooses Settings");
+        assert!(state.input_source_menu.is_none());
+        // Escape closes without an action
+        assert!(crate::input_source_menu::open(&mut state, vec!["us".to_string()]));
+        let action = crate::input_source_menu::key(&mut state, 1);
+        assert_eq!(action, crate::input_source_menu::Action::None);
+        assert!(state.input_source_menu.is_none(), "Escape closes the popover");
+        assert_eq!(state.pending_layout_pick, None, "Escape switches nothing");
+    }
+
+    /// BL4799: the popover never opens over an empty source list.
+    #[test]
+    fn bl4799_no_sources_no_popover() {
+        let (_seat, mut state) = seat_and_state();
+        assert!(!crate::input_source_menu::open(&mut state, Vec::new()));
+        assert!(state.input_source_menu.is_none());
+    }
+}

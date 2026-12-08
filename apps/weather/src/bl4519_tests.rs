@@ -15,9 +15,15 @@ fn bl4519_permission_heading_states_outcome() {
 #[test]
 fn bl4519_permission_body_is_plain_privacy_statement() {
     let src = include_str!("ui.rs");
+    // BL4830: the body states the actual data flow precisely (no location service
+    // wired; the chosen place's coordinates reach the Open-Meteo forecast service).
     assert!(
-        src.contains("Your approximate location") && src.contains("stays on this device"),
-        "BL4519: permission body must plainly state data stays on device"
+        src.contains("No location service is connected yet") && src.contains("Open-Meteo forecast service"),
+        "BL4519/BL4830: permission body must state what permission enables and what the forecast service receives"
+    );
+    assert!(
+        !src.contains("Only Weather can see it"),
+        "BL4830: the absolute promise is gone"
     );
 }
 

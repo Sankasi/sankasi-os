@@ -130,7 +130,7 @@ fn click(f: &mut Fix, id: &str) {
 
 #[test]
 fn a_fixture_reading_gives_cpu_shares_and_rows() {
-    let f = fix(Box::new(NoEnergy));
+    let mut f = fix(Box::new(NoEnergy));
     let rows = f.ui.mon.visible();
     // the first reading has no earlier one: the shares come from the second, as a share of the 1000 ticks that went by
     assert_eq!(rows[0].name, "firefox");
@@ -1010,7 +1010,7 @@ mod bl4517_tests {
     /// the process name. PID ≤ 48, CPU ≤ 64, Memory ≤ 80 (was 72, 72, 96).
     #[test]
     fn bl4517_metric_columns_are_tighter_than_before() {
-        let f = fix(Box::new(NoEnergy));
+        let mut f = fix(Box::new(NoEnergy));
         let pid_w = f.ui.col_rect(Col::Pid).1;
         let cpu_w = f.ui.col_rect(Col::Cpu).1;
         let mem_w = f.ui.col_rect(Col::Memory).1;
@@ -1055,7 +1055,7 @@ mod bl4517_tests {
     /// w - 336 = 464; now w - 288 = 512).
     #[test]
     fn bl4517_name_column_is_wider_than_before() {
-        let f = fix(Box::new(NoEnergy));
+        let mut f = fix(Box::new(NoEnergy));
         let name_w = f.ui.col_rect(Col::Name).1;
         let old_name_w = SIZE.0 as i32 - 336;
         assert!(
@@ -1077,7 +1077,7 @@ mod bl4720_tests {
     /// for, pinned so no future edit re-crowds the numbers against the right edge.
     #[test]
     fn bl4720_metric_columns_are_individually_readable_and_together_bounded() {
-        let f = fix(Box::new(NoEnergy));
+        let mut f = fix(Box::new(NoEnergy));
         let mut widths: Vec<i32> = [Col::Cpu, Col::Memory, Col::Energy]
             .iter()
             .map(|c| f.ui.col_rect(*c).1)
@@ -1124,5 +1124,31 @@ mod bl4720_tests {
         assert!(!ink_x.is_empty(), "BL4720: the CPU value is drawn in text_primary");
         let right = *ink_x.iter().max().unwrap();
         assert!(right >= cx + cw - 12 - 8, "BL4720: the CPU value hugs its column's right edge: right={right} of {cx}+{cw}");
+    }
+}
+
+#[cfg(test)]
+mod bl4818_tests {
+    use super::*;
+
+    /// BL4818 (design loop8, apps-files-system-monitor-logs-viewer): a
+    /// restrained hairline closes each process row so the name and its
+    /// metrics read as one band across the table.
+    #[test]
+    fn bl4818_each_process_row_is_closed_by_a_divider_hairline() {
+        let mut f = fix(Box::new(NoEnergy));
+        let buf = frame(&mut f);
+        let theme = Theme::dark();
+        let divider = tok(&theme, "divider");
+        let table_top = crate::ui::TAB_H + crate::ui::TOOLBAR_H + crate::ui::HEADER_H;
+        // the first three row bottoms carry the hairline across the width
+        for n in 0..3 {
+            let y = table_top + (n + 1) * ROW_H - 1;
+            assert_eq!(pixel(&buf, 4, y), divider, "BL4818: row {n} closes with a divider hairline");
+            assert_eq!(pixel(&buf, 900, y), divider, "BL4818: the hairline spans the metrics columns too");
+        }
+        // between rows (a row's interior) there is no hairline at the same x
+        let mid = table_top + ROW_H / 2;
+        assert_ne!(pixel(&buf, 4, mid), divider, "BL4818: the hairline sits at the row edge, not mid-row");
     }
 }

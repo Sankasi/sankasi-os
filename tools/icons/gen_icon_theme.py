@@ -253,8 +253,11 @@ def g_calendar():
         '<rect x="26" y="34" width="76" height="66" rx="10" fill="url(#cw)"/>'
         '<path d="M26 44a10 10 0 0 1 10-10h56a10 10 0 0 1 10 10v10H26z" fill="url(#cb)"/>'
         '<rect x="40" y="28" width="6" height="14" rx="3" fill="url(#ch)"/><rect x="82" y="28" width="6" height="14" rx="3" fill="url(#ch)"/>'
-        '<text x="64" y="48" text-anchor="middle" font-family="Inter,sans-serif" font-weight="700" font-size="11" fill="#fff">MAR</text>'
-        '<text x="64" y="84" text-anchor="middle" font-family="Inter,sans-serif" font-weight="700" font-size="30" fill="#D0214A">17</text>')
+        # BL4792: a flat vector date grid instead of <text> glyphs, which render rough and depend on the machine's fonts
+        + '<g fill="#D0214A">'
+        + ''.join(f'<rect x="{x}" y="{y}" width="9" height="9" rx="2.5"/>'
+                  for y in (62, 78, 94) for x in (36, 52, 68, 84))
+        + '</g>')
     return defs, glyph
 
 def g_docs():

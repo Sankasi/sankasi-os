@@ -4034,7 +4034,7 @@ pub(crate) fn draw_notif_group_row(pixmap: &mut Pixmap, text: &mut crate::text::
     crate::glyphs::draw_glyph(pixmap, "more-vertical", ox + ow / 2.0, oy + oh / 2.0, secondary, 1.0, scale);
     // the app name extends to the overflow button with at least a 12 px gutter
     // BL4384: one heading "App · N": the name, then " · N" in text_secondary; the count is said once (no pill, no "+N more")
-    let tail = format!(" \u{b7} {}", v.count);
+    let tail = format!(" \u{b7} {} notifications", v.count);
     let tail_w = text.measure_width(&tail).ceil();
     let name_max_w = (ox - name_x - 12.0 - tail_w).max(0.0);
     let app_name = fit_with_ellipsis(text, v.app, name_max_w);

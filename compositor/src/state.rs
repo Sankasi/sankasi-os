@@ -3299,6 +3299,8 @@ pub struct CompositorState {
     pub pending_layout_switch: Option<String>,
     /// BL1843: an injected Super+Space (Some(true) with Shift) waiting for the seat to switch the layout.
     pub pending_layout_request: Option<bool>,
+    /// BL4799: a source picked in the input-source popover, waiting for the seat's switch (route() top).
+    pub pending_layout_pick: Option<String>,
     /// BL1843: the last switch and when, for the on-screen layout name (visual pending its design spec).
     pub last_layout_switch: Option<(String, std::time::Instant)>,
     /// DG2: the shell's top bar currently has the keyboard (set by main.rs each frame from wayland_socket).
@@ -3357,6 +3359,8 @@ pub struct CompositorState {
     pub switcher: Option<Switcher>,
 /// BL2222/BL1852: the keyboard window menu (Alt+Space), open on a window
     pub window_menu: Option<crate::window_menu::WindowMenu>,
+    /// BL4799: the input-source popover (Super+K): active source, available sources and a Settings action in an anchored menu.
+    pub input_source_menu: Option<crate::input_source_menu::InputSourceMenu>,
     /// BL3583: desktop right-click context menu state. None when closed.
     pub desktop_menu: Option<crate::desktop_menu::DesktopMenu>,
     /// BL2222/BL1852: the windows the window menu keeps above the others (Always on top)
@@ -4256,6 +4260,7 @@ impl CompositorState {
             pending_top_bar_return: false,
             pending_layout_switch: None,
             pending_layout_request: None,
+            pending_layout_pick: None,
             last_layout_switch: None,
             top_bar_has_keyboard: false,
             pending_unfocus_top_bar: false,
@@ -4285,6 +4290,7 @@ impl CompositorState {
             retained: Default::default(),
             switcher: None,
 window_menu: None,
+            input_source_menu: None,
  // BL3583: desktop context menu starts closed.
  desktop_menu: None,
             always_on_top: Default::default(),

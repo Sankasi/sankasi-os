@@ -120,8 +120,11 @@ pub fn draw_item(pm: &mut Pixmap, t: &mut TextRenderer, pal: &Palette, icon: Opt
     let tx = px + PLATE + 10.0;
     let age = age_label(v.age_secs);
     let aw = width(t, &age, 11.0, Weight::NORMAL);
-    put(t, pm, x + w - 12.0 - aw, top + 6.0, 16.0, &age, pal.muted, 11.0, Weight::NORMAL, scale);
-    let title_max = x + w - 12.0 - aw - 8.0 - tx;
+    // BL4803: the timestamp ends 6 px left of the dismiss button (its own slot, never on the × target),
+    // and the title keeps at least 8 px of gutter from the timestamp.
+    let age_x = (x + w) - crate::popover_data::PAD - crate::popover_data::NOTIF_DISMISS_W - 6.0 - aw;
+    put(t, pm, age_x, top + 6.0, 16.0, &age, pal.muted, 11.0, Weight::NORMAL, scale);
+    let title_max = age_x - 8.0 - tx;
     let title = fit(t, v.summary, title_max, 13.0, Weight::MEDIUM);
     put(t, pm, tx, top + 6.0, 18.0, &title, mix_rgb(pal.fg, pal.muted, e.mix), 13.0, Weight::MEDIUM, scale);
     let body_ink = mix_rgb(pal.muted, pal.border, e.mix * 0.6);

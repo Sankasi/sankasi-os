@@ -1297,9 +1297,12 @@ impl App {
                     alpha
                 };
                 if hint_alpha > 0.0 {
-                    let tile_size = 48i32;
-                    let radius = 12.0f32;
-                    let cy = h / 2 - 20;
+                    // BL4830 (design loop 8 the test machine: the large central onboarding message competes
+                    // with the active caret and gutter): the hint is compact - a 36 px tile
+                    // instead of 48 - and still fades out at the first keystroke.
+                    let tile_size = 36i32;
+                    let radius = 10.0f32;
+                    let cy = h / 2 - 24;
                     let tile_x = cx - tile_size / 2;
                     let tile_y = cy - tile_size / 2;
                     // BL4444: the toolkit's one tile (a cyan gradient in one piece, a flat document glyph), faded in with the headline; it was two stacked
@@ -1310,7 +1313,7 @@ impl App {
                     // Headline: "Start typing or open a file" at 13/20 w600, centred below tile.
                     let headline = "Start typing or open a file";
                     let hw = font.measure(headline).round() as i32;
-                    let hy = tile_y + tile_size + 16;
+                    let hy = tile_y + tile_size + 12;
                     let hx = cx - hw / 2;
                     // BL4613: enabled headline uses text_primary at full contrast so it never
                     // reads as disabled. The tile already fades via icon_tile_faded; the text
@@ -1323,7 +1326,7 @@ impl App {
                 let (bw, bh) = (font.measure(OPEN_FILE_LABEL).ceil() as i32 + 32, 28);
                 let button_y = if hint_alpha > 0.0 {
                     let tile_size = 48i32;
-                    let tile_y = h / 2 - 20 - tile_size / 2;
+                    let tile_y = h / 2 - 24 - tile_size / 2;
                     tile_y + tile_size + 16 + lh + 12
                 } else {
                     // Hint gone: centre the button vertically.

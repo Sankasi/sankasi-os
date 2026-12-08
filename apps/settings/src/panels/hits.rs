@@ -2244,6 +2244,25 @@ mod bl3584_tests {
         }
     }
 
+    /// BL3584 (wiring, driven live): the Sound pane's draw registers the LearnMore hit,
+    /// and hits::click at that rect performs the LearnMore action (resolve_help_url ran
+    /// through the shipped dispatch path, not a test-only call).
+    #[test]
+    fn bl3584_pane_draw_registers_the_link_and_hits_click_performs_learn_more() {
+        crate::layout::set_unified(false);
+        crate::panels::hits::clear();
+        let theme = sankasi_ui::theme::Theme::dark();
+        let mut buf = sankasi_toolkit::render::Renderer::new(900, 400);
+        buf.clear(theme.token("window").unwrap_or(theme.panel));
+        let panel = crate::panels::Panel::Sound;
+        panel.draw_with_focus(&mut buf, &theme, &mut sankasi_toolkit::text::FontCache::new(13.0), 272, 16, 596, 0);
+        let hit = crate::panels::hits::all().into_iter().find(|h| matches!(h.act, Act::LearnMore(_))).expect("the pane draw registers the Learn more link");
+        // a click at the registered target performs the shipped action
+        assert!(click(hit.x + hit.w as i32 / 2, hit.y + hit.h as i32 / 2), "the click lands on the registered link");
+        assert!(performed().iter().any(|a| matches!(a, Act::LearnMore(_))), "hits::click performed the LearnMore action through the real dispatch");
+        clear();
+    }
+
     /// BL3584: verify the source code of main.rs contains the click handler that
     /// calls resolve_help_url from the pane dispatch path (not just from tests).
     #[test]

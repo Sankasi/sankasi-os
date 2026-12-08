@@ -406,6 +406,29 @@ pub fn window_tree(state: &crate::WelcomeState, size: (u32, u32)) -> sankasi_a11
             }
         }
     }
+    // BL4819: the Appearance step's choices are reachable by assistive technology —
+    // the two theme previews with their selected state, the fourteen accents, and the
+    // stated interaction (Space previews, Enter keeps and continues).
+    if step == WelcomeStep::Appearance {
+        for (idx, it) in state.items(step, cw).iter().enumerate() {
+            let b = rect(cx + sc(it.x), cy + sc(it.y), scu(it.w), scu(it.h));
+            let focused = state.focus == idx;
+            match it.action {
+                crate::Action::Dark(dark) => {
+                    let name = if dark { "Dark theme: Obsidian Black" } else { "Light theme: Sankasi Silver" };
+                    nodes.push(mk(&format!("appearance-theme-{}", usize::from(dark)), AtRole::Button, name, b, None, true, focused, state.theme_dark == dark));
+                }
+                crate::Action::Accent(i) => {
+                    let name = format!("Accent colour: {}", crate::ACCENTS[i.min(crate::ACCENTS.len() - 1)].1);
+                    nodes.push(mk(&format!("appearance-accent-{i}"), AtRole::Button, &name, b, None, true, focused, state.selected_accent == i));
+                }
+                _ => {}
+            }
+        }
+        nodes.push(mk("appearance-hint", AtRole::Label, crate::APPEARANCE_HINT,
+            rect(cx + sc(60), cy + sc(112 + crate::ACCENT_ROW_DY + 44 + 38), scu(state.items(step, cw).first().map(|it| it.w).unwrap_or(600)), scu(24)),
+            None, true, false, false));
+    }
     // BL4700: the privacy switches, each named with its concise what-is-sent detail and
     // its on/off value, so the details are reachable by assistive technology too.
     if step == WelcomeStep::Privacy {

@@ -74,7 +74,16 @@ pub fn start_shell(config: &TermConfig, cwd: Option<&str>, cols: usize, rows: us
         let name = std::path::Path::new(program).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "shell".into());
         return Ok((p, name));
     }
-    let shell = if config.shell.is_empty() { "/bin/bash" } else { config.shell.as_str() };
+    // BL4823: a configured shell that is not an executable file (a stale
+    // terminal.json from another machine, a removed flatpak shell) fails to spawn
+    // and leaves the tab blank: fall back to /bin/bash instead.
+    let configured = if config.shell.is_empty() { "/bin/bash" } else { config.shell.as_str() };
+    let shell = if std::path::Path::new(configured).is_file() {
+        configured
+    } else {
+        crate::debug::log(format!("BL4823: shell {configured} is not an executable file; falling back to /bin/bash"));
+        "/bin/bash"
+    };
     // TM10: bash gets the integration script (command start, exit status, cwd) through --rcfile.
     let rc = if shell.ends_with("bash") { crate::blocks::install_integration_script() } else { None };
     let rc_s = rc.as_ref().map(|p| p.to_string_lossy().into_owned());
@@ -2593,6 +2602,39 @@ impl TabManager {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// BL4823 (loop8/pc4-terminal-blank): a configured shell that is not an executable
+    /// file (a stale terminal.json from another machine) must not leave the tab blank:
+    /// start_shell falls back to /bin/bash and still returns a live PTY. The shipped
+    /// spawn path is driven for real here (a real PTY, a real bash).
+    #[test]
+    fn bl4823_missing_configured_shell_falls_back_to_a_live_bash_pty() {
+        let mut config = TermConfig::default();
+        config.shell = "/nonexistent/missing-shell-bl4823".into();
+        let (pty, name) = start_shell(&config, None, 80, 24).expect("the fallback shell starts");
+        assert_eq!(name, "bash", "the fallback is bash, not the missing shell");
+        // the PTY is real: the shell's prompt (or at least some bytes) comes out
+        let mut got = Vec::new();
+        let mut buf = [0u8; 4096];
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while got.is_empty() && std::time::Instant::now() < deadline {
+            match pty.read_output(&mut buf) {
+                Ok(n) if n > 0 => got.extend_from_slice(&buf[..n]),
+                _ => std::thread::sleep(std::time::Duration::from_millis(50)),
+            }
+        }
+        assert!(!got.is_empty(), "the fallback shell wrote its prompt to the PTY");
+    }
+
+    /// BL4823: a shell that exists but cannot run (a directory, no exec bit) also
+    /// falls back instead of failing the whole spawn.
+    #[test]
+    fn bl4823_non_executable_configured_shell_also_falls_back() {
+        let mut config = TermConfig::default();
+        config.shell = "/tmp".into(); // a directory: is_file() is false
+        let (_, name) = start_shell(&config, None, 80, 24).expect("the fallback shell starts");
+        assert_eq!(name, "bash");
+    }
 
     #[test]
     fn new_tab_creates_active() {

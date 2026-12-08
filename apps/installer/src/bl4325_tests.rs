@@ -1,5 +1,5 @@
 //! BL4325: the step counter never goes backwards, and the network question is asked once.
-use crate::state::{InstallerState, Step};
+use crate::state::{InstallerState, PartitionMode, Step};
 
 #[test]
 fn bl4325_the_flow_never_goes_backwards_and_has_eight_screens() {
@@ -17,10 +17,12 @@ fn bl4325_the_flow_never_goes_backwards_and_has_eight_screens() {
         if s.step == Step::Progress { break; }
         if s.step == Step::ConfirmErase { s.erase_confirmation = "ERASE".into(); }
         if s.step == Step::Network { s.offline = true; }
+        // BL4807: erasure is no longer the silent default — the walker picks a type deliberately.
+        if s.step == Step::PartitionMode && !s.partition_mode_chosen { s.choose_mode(PartitionMode::Automatic); }
         assert!(s.advance(), "stuck at {:?}: {:?}", s.step, s.error_message);
         seen.push(s.step);
     }
-    assert_eq!(seen, vec![Step::Intro, Step::Welcome, Step::Timezone, Step::Network, Step::KeyboardLayout, Step::UserSetup, Step::DiskSelect, Step::ConfirmErase, Step::Progress], "BL4741: the keyboard layout is asked before the account");
+    assert_eq!(seen, vec![Step::Intro, Step::Welcome, Step::Timezone, Step::Network, Step::KeyboardLayout, Step::UserSetup, Step::DiskSelect, Step::PartitionMode, Step::ConfirmErase, Step::Progress], "BL4741: the keyboard layout is asked before the account; BL4807: the installation type is asked before the confirmation");
     let mut last = 0;
     for st in &seen {
         let i = crate::look::progress_index(*st);

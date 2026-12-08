@@ -815,7 +815,12 @@ pub(super) fn draw(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i
         let std_selected = !a.admin;
         let radio_r: u32 = 7;
         if std_selected {
-            buf.fill_circle(std_x + radio_r as i32, radio_y + 10 + radio_r as i32, radio_r, accent);
+            // BL4831: shared ring + dot selection geometry (accent ring, panel gap, accent dot).
+            let cx = std_x + radio_r as i32;
+            let cy = radio_y + 10 + radio_r as i32;
+            buf.fill_circle(cx, cy, radio_r, accent);
+            buf.fill_circle(cx, cy, radio_r - 2, sankasi_toolkit::controls::raised(theme));
+            buf.fill_circle(cx, cy, 3, accent);
         } else {
             sankasi_toolkit::focus::draw_rounded_ring_rect(buf, std_x as f32, (radio_y + 10) as f32, radio_r as f32 * 2.0, radio_r as f32 * 2.0, radio_r as f32, 1.0, border_c);
         }
@@ -824,7 +829,12 @@ pub(super) fn draw(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i
         // Administrator radio
         let adm_selected = a.admin;
         if adm_selected {
-            buf.fill_circle(adm_x + radio_r as i32, radio_y + 10 + radio_r as i32, radio_r, accent);
+            // BL4831: shared ring + dot selection geometry (accent ring, panel gap, accent dot).
+            let cx = adm_x + radio_r as i32;
+            let cy = radio_y + 10 + radio_r as i32;
+            buf.fill_circle(cx, cy, radio_r, accent);
+            buf.fill_circle(cx, cy, radio_r - 2, sankasi_toolkit::controls::raised(theme));
+            buf.fill_circle(cx, cy, 3, accent);
         } else {
             sankasi_toolkit::focus::draw_rounded_ring_rect(buf, adm_x as f32, (radio_y + 10) as f32, radio_r as f32 * 2.0, radio_r as f32 * 2.0, radio_r as f32, 1.0, border_c);
         }

@@ -220,14 +220,9 @@ pub(super) fn draw(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i
             );
             // BL4626: reason line below the disabled button explaining why it is unavailable.
             let reason_y = cy + 36 + 4;
-            draw_text(
-                buf,
-                font,
-                x,
-                reason_y,
-                reason.as_str(),
-                theme.token("warning").unwrap_or([237, 170, 56]),
-            );
+            // BL4730: "warning" resolves to nothing in the light theme, leaving the
+            // amber fallback unreadable on the light background; use the theme's warn.
+            draw_text(buf, font, x, reason_y, reason.as_str(), theme.token("warn").unwrap_or(theme.warn));
             reason_y + 18 + 24 - y
         }
     }

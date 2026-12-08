@@ -37,6 +37,12 @@ KEYMAP = {
     # Modifiers
     'shift_l': 42, 'shift_r': 54, 'ctrl_l': 29, 'ctrl_r': 97,
     'alt_l': 56, 'alt_r': 100, 'super_l': 125, 'super_r': 126,
+    # BL4816: short aliases the tour manifests spell out (tools/pc3/tour-manifest.tsv
+    # states like `ctrl+shift+n`): every chord in a manifest must resolve, or the
+    # state is never established and the capture equals the default screen.
+    'ctrl': 29, 'shift': 42, 'alt': 56, 'super': 125,
+    # BL4816: the keys the image viewer's zoom state uses (`plus`).
+    'plus': 78, 'equal': 13, 'minus': 12,
     # Aliases
     'Shift_L': 42, 'Shift_R': 54, 'Control_L': 29, 'Control_R': 97,
     'Alt_L': 56, 'Alt_R': 100, 'Super_L': 125, 'Super_R': 126,

@@ -67,6 +67,23 @@ pub fn draw(
         return;
     }
     let model = &state.network;
+    // BL4813 (design loop 8, the test machine): connection progress is visible — a spinner and
+    // a plain-language status while a scan or a connection is pending, not only
+    // during the initial probe. The card replaces its list while busy; the
+    // footer (Continue offline / Back) keeps its position, so navigation does
+    // not jump between states.
+    if model.busy || model.connecting {
+        let (rcx, rcy) = (cx + cw as i32 / 2, cy + ch as i32 / 2 - 14);
+        let phase = model
+            .busy_since
+            .map(|t| (t.elapsed().as_millis() % 1000) as f32 / 1000.0)
+            .unwrap_or(0.0);
+        look::ring(buf, rcx, rcy, 26, 5, 0.12 + 0.76 * phase, look::mix_rgb(theme.line, theme.bg, 0.4), theme.accent);
+        let status = if model.connecting { "Connecting…" } else { "Scanning networks…" };
+        look::text_centered(buf, font, rcx, rcy + 44, status, theme.mut_);
+        interact::record_label(status);
+        return;
+    }
     // BL4335 / BL4472: connected: one compact card naming the actual network
     // (SSID for Wi-Fi, interface label for Ethernet), no list, no hints.
     if model.snapshot.connected() && !model.busy && !model.connecting {
@@ -231,7 +248,7 @@ pub fn draw(
             .with_mask(!model.show_password)
             .with_value(&model.password)
             .with_placeholder("Password")
-            .with_focus(!model.busy && state.focus == 0)
+            .with_focus(!model.busy && state.content_focused(0))
             .with_index(0)
             .draw(buf, theme, font);
         // The toggle sits inside the field's right edge; only active when a

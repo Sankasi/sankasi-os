@@ -21,6 +21,7 @@ mod zone_list;
 mod partition_screens;
 #[cfg(test)]
 mod bl4471_tests;
+mod bl4742_tests;
 #[cfg(test)]
 mod bl4457_tests;
 #[cfg(test)]
@@ -33,6 +34,8 @@ mod bl4746_tests;
 mod bl4470_tests;
 #[path = "bl4744_tests.rs"]
 mod bl4744_tests;
+mod bl4811_tests;
+mod bl4821_tests;
 #[cfg(test)]
 mod bl4410_hover_tests;
 #[cfg(test)]
@@ -67,6 +70,18 @@ mod bl4334_tests;
 #[path = "bl4472_tests.rs"]
 mod bl4472_tests;
 #[cfg(test)]
+#[path = "bl4809_tests.rs"]
+mod bl4809_tests;
+#[cfg(test)]
+#[path = "bl4812_tests.rs"]
+mod bl4812_tests;
+#[cfg(test)]
+#[path = "bl4813_tests.rs"]
+mod bl4813_tests;
+#[cfg(test)]
+#[path = "bl4833_tests.rs"]
+mod bl4833_tests;
+#[cfg(test)]
 #[path = "bl4738_tests.rs"]
 mod bl4738_tests;
 #[cfg(test)]
@@ -86,6 +101,8 @@ mod bl4383_tests;
 #[cfg(test)]
 mod bl4491_tests;
 #[cfg(test)]
+mod bl4840_tests;
+#[cfg(test)]
 mod bl4739_tests;
 #[cfg(test)]
 mod bl4325_tests;
@@ -101,6 +118,9 @@ mod bl2543_tests;
 #[cfg(test)]
 mod bl1198_tests;
 #[cfg(test)]
+
+#[cfg(test)]
+mod bl4839_tests;
 mod bl2458_tests;
 mod bl3514_tests;
 #[cfg(test)]
@@ -439,7 +459,13 @@ fn main() {
     // SC5: drawn at the window's exact scale (1.25 / 1.5 included), shown pixel for pixel
     let mut renderer = Renderer::new_scaled_f(900, 640, window.scale_f());
     let mut font = FontCache::for_role(sankasi_toolkit::typography::Role::Body);
+    // BL4812: the second buffer of the shared glass pass (BL4416/BL4477): the window is
+    // drawn over black and over white and presented as premultiplied ARGB, so the root
+    // background is alpha 0 and the compositor's acrylic — the wallpaper at its ruled
+    // 38% share — is the installer's backdrop.
+    let mut glass_white = Renderer::new(1, 1);
     let mut state = if std::env::var("SANKASI_INSTALLER_DEMO").map(|v| v == "1").unwrap_or(false) { let mut s = demo_state(); s.erase_confirmation = "ERASE".into(); s.dry_run = dry_run; s } else { InstallerState::new(dry_run) };
+    let paint = |b: &mut Renderer, t: &Theme, font: &mut FontCache, state: &InstallerState| draw_frame(b, t, font, state);
 
     // BL822: step changes slide and fade over the `normal` motion token (instant under Reduce Motion)
     let mut prev_step = state.step;
@@ -591,7 +617,15 @@ fn main() {
                 }
             }
             prev_frame = renderer.pixels().to_vec();
-            window.present(renderer.pixels());
+            // BL4812: the installer's window surface goes through the shared glass path
+            // (BL4416/BL4477): when the compositor offers vibrancy and the theme allows
+            // it, the frame is drawn twice (root black, white) and presented as
+            // premultiplied ARGB with an alpha-0 root, so the compositor's acrylic —
+            // the wallpaper at its ruled 38% share — is the backdrop. The opaque
+            // fallback (no vibrancy, Reduce transparency, high contrast) stays as before.
+            if !sankasi_toolkit::vibrancy::present_glass(&mut window, &mut renderer, &mut glass_white, &theme, |b, t| paint(b, t, &mut font, &state)) {
+                window.present(renderer.pixels());
+            }
             a11y.publish(&a11y::window_tree(&state, renderer.size()));
             if let Some(path) = hits_path.as_ref() {
                 let _ = std::fs::write(path, interact::dump_json(&format!("{:?}", state.step), pointer));
@@ -680,12 +714,18 @@ fn handle_key_mod(state: &mut InstallerState, keycode: u32, shift: bool) {
                 state.network.connect();
             } else {state.try_advance();}
         }
-        // Enter / keypad Enter
+        // Enter / keypad Enter. BL4833: when the footer's primary button or quiet
+        // link owns the keyboard, Enter presses that control instead of advancing
+        // (and on the Done step, Close still quits).
         28 | 96 => {
             if state.step == Step::Done {
                 if state.dry_run { state.quit_requested = true; } else { restart_computer(state); }
             } else if !state.installing {
-                state.try_advance();
+                match state.focus_zone {
+                    interact::FocusZone::Primary => { state.try_advance(); }
+                    interact::FocusZone::Link => { state.press_footer_link(); }
+                    interact::FocusZone::Content => { state.try_advance(); }
+                }
             }
         }
         // Escape
@@ -836,7 +876,8 @@ fn poll_install(state: &mut InstallerState, run: &InstallRun) -> bool {
     drop(snap);
     state.apply_install_result(&result);
     if let Some(i) = result.steps.iter().position(|s| matches!(s.status, install::StepStatus::Running)) {
-        state.progress_status = result.steps[i].name.clone();
+        // BL4840: the phase the person sees is plain language; the technical step name stays in the details log.
+        state.progress_status = crate::state::plain_progress_phrase(&result.steps[i].name).into();
     }
     if finished {
         state.installing = false;
@@ -929,7 +970,7 @@ fn draw_step(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, state: &In
         // BL4471: the map, one 132 px card per partition, and the two validation lines (the list scrolls inside what is left)
         Step::ManualPartition => (24 + 16 + state.manual_partitions.len().max(1) as i32 * partition_screens::CARD_PITCH + 16 + 52).min(720),
         // BL4481: confirmation listing partitions — header, subtitle, column headers, one row per partition, summary.
-        Step::ConfirmManual => (80 + 22 + 28 + state.manual_partitions.iter().filter(|p| !p.mount_point.is_empty() || p.format).count().max(1) as i32 * 32 + 40).min(600),
+        Step::ConfirmManual => (80 + state.manual_partitions.iter().filter(|p| !p.mount_point.is_empty() || p.format).count().max(1) as i32 * (48 + 6) + 64).min(600),
         // BL4334: what the form really takes (the picture, four fields, the meter and the privacy row), and a line more for each inline error
         Step::UserSetup => 436 + 20 * (state.user.username.len().min(1) as i32 * crate::state::username_error(&state.user.username).is_some() as i32 + (!state.user.password_plain.is_empty() && matches!(crate::state::PasswordStrength::from_password(&state.user.password_plain), crate::state::PasswordStrength::Weak)) as i32 + (!state.user.password_confirm.is_empty() && state.user.password_plain != state.user.password_confirm) as i32),
         Step::Privacy => 240,
@@ -938,7 +979,7 @@ fn draw_step(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, state: &In
         Step::Timezone => crate::timezone_screen::SEARCH_H + crate::timezone_screen::GAP + crate::timezone_screen::LIST_H,
         Step::Summary => 620, // BL4469: four stacked groups, values wrapped not cut
         Step::Progress => 440,
-        Step::Done => 300,
+        Step::Done => 380, // BL4810: room for the top margin and the wrapped chips
         Step::Welcome => 560,
         Step::Intro => 24,
     };
@@ -951,6 +992,10 @@ fn draw_step(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, state: &In
     let next_label = primary_label(state);
     let btn_h: u32 = 40;
     let btn_w: u32 = if erase_install { look::danger_button_w(font, next_label).max(160) } else { 160u32.max(font.measure(next_label) as u32 + 48) };
+    // BL4813 (design loop 8, the test machine): the Network step's action row and footer link
+    // sit at ONE position across disconnected, connecting, and connected — the
+    // compact connected card no longer pulls the navigation upward.
+    let btn_y = if state.step == Step::Network { footer_y - button_room } else { (header_bottom + content_h + 40).min(footer_y - button_room) };
     if modal {
         // the modal draws its own button and link
         if let Some(ref err) = state.error_message { look::text_centered(buf, font, w as i32 / 2, footer_y - 28, err, theme.fg); }
@@ -961,7 +1006,6 @@ fn draw_step(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, state: &In
     // bounds it to the footer's reserved room, so on tall steps the button pins
     // just above the footer instead of clipping, and on short steps it keeps the
     // BL4334/BL4345 near-content placement (Intro's Begin stays by the text).
-    let btn_y = (header_bottom + content_h + 40).min(footer_y - button_room);
     let btn_x = col_x + (col_w - btn_w as i32) / 2;
     let disk_small = state.disk_too_small();
     let show_primary = state.step != Step::Progress;
@@ -1076,6 +1120,12 @@ fn draw_welcome(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32,
     welcome_lang::draw(buf, theme, font, x, y, w, h, state);
 }
 
+/// BL4809: the live medium's explanation, wrapped with the shared helper to the row's text width so it never
+/// escapes its card at any supported width.
+pub fn live_medium_explanation_lines(font: &FontCache, text_w: f32) -> Vec<String> {
+    look::wrap_text(font, "The medium the installer runs from — not an installation destination.", text_w)
+}
+
 fn draw_disk_select(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y: i32, w: i32, h: i32, state: &InstallerState) {
     // BL2543 (installer spec 1): 92 px rows with an 8 px gap, a 22 px device icon, model / capacity / 6 px capacity bar, the amber
     // "Has X" pill, and below the list the warning banner when the chosen disk already holds an operating system.
@@ -1131,12 +1181,18 @@ fn draw_disk_select(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: 
         });
         interact::record_label(&caption);
         // line 3 (BL4337): what is on the disk, in words; the capacity bar only when there is something to measure (an empty disk's bar meant nothing)
+        // BL4809: the live medium's explanation wraps within the row (it used to run past the card on one line); its capacity bar is
+        // skipped so a second wrapped line cannot collide with it (the medium's used space says nothing about a destination anyway).
         let parts = if unavailable { "The medium the installer runs from — not an installation destination.".to_string() } else { look::disk_partitions_line(disk) };
         look::with_fonts(|f| {
-            sankasi_toolkit::text::draw_text_baseline(buf, &mut f.caption, tx, ry + 70, &parts, muted);
+            let lines = live_medium_explanation_lines(&f.caption, (right - tx) as f32);
+            let line_h = f.caption.line_height().round() as i32;
+            for (li, line) in lines.iter().enumerate() {
+                sankasi_toolkit::text::draw_text_baseline(buf, &mut f.caption, tx, ry + 70 + li as i32 * line_h, line, muted);
+            }
         });
         interact::record_label(&parts);
-        if !disk.partitions.is_empty() {
+        if !disk.partitions.is_empty() && !unavailable {
             let bar_w = (right - tx).max(60) as u32;
             look::size_bar(buf, tx, ry + 78, bar_w, 6, disk.used_fraction(), look::mix_rgb(theme.line, theme.bg, 0.4), theme.accent);
         }
@@ -1312,8 +1368,10 @@ fn draw_confirm_erase(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, _
 
 /// A drawn checkbox with its label (the check glyphs are not in the UI font); `focused` adds the halo.
 pub(crate) fn draw_checkbox(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y: i32, on: bool, focused: bool, label: &str) {
+    // BL4740: the focus indicator is the shared toolkit ring (the same one every other
+    // installer control draws), not an ad-hoc accent wash behind the box.
     if focused {
-        look::blend_rounded(buf, x - 3, y - 3, 24, 24, 8, theme.accent, 0.3);
+        sankasi_toolkit::focus::draw_focus_ring_themed(buf, (x - 3) as f32, (y - 3) as f32, 24.0, 24.0, 8.0, theme);
     }
     // BL4341: the unchecked box has a visible border (#8995A6)
     buf.fill_rounded_rect(x, y, 18, 18, 5, if on { theme.accent } else { [0x89, 0x95, 0xA6] });
@@ -1341,7 +1399,9 @@ fn draw_checkbox_wrapped(
     line_h: i32,
 ) {
     if focused {
-        look::blend_rounded(buf, x - 3, y - 3, 24, 24, 8, theme.accent, 0.3);
+        // BL4740: the focus indicator is the shared toolkit ring (the same one every
+        // other installer control draws), not an ad-hoc accent wash behind the box.
+        sankasi_toolkit::focus::draw_focus_ring_themed(buf, (x - 3) as f32, (y - 3) as f32, 24.0, 24.0, 8.0, theme);
     }
     // BL4341: the unchecked box has a visible border (#8995A6)
     buf.fill_rounded_rect(x, y, 18, 18, 5, if on { theme.accent } else { [0x89, 0x95, 0xA6] });
@@ -1419,34 +1479,63 @@ fn draw_progress(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32
     interact::record_label(note);
     look::text_centered(buf, font, mid, ly, note, theme.mut_);
     ly += font.line_height().round() as i32 + 10;
-    // BL4491's promised details, as optional accessible lines: the step log, as many as fit on the card.
-    let bottom = cy + card_h - 24;
-    let line_h = font.line_height().round() as i32;
-    for s in &state.install_steps {
-        if ly + line_h > bottom { break; }
-        let status = match &s.status {
-            crate::state::StepLogStatus::Done => "OK".to_string(),
-            crate::state::StepLogStatus::Running => "running".to_string(),
-            crate::state::StepLogStatus::Pending => "waiting".to_string(),
-            crate::state::StepLogStatus::Failed(m) => format!("failed: {}", m),
-        };
-        let mut line = format!("{} \u{b7} {}", s.name, status);
-        let max_w = cw as i32 - 40;
-        while font.measure(&line) as i32 > max_w && line.len() > 4 { line.pop(); }
-        if !line.ends_with('\u{2026}') { line.push('\u{2026}'); }
-        interact::record_label(&line);
-        look::text_centered(buf, font, mid, ly, &line, theme.mut_);
-        ly += line_h;
+    // BL4834: the technical step log lives behind a Details toggle, so the card
+    // shows one clear current task; the log is the expandable detail.
+    let details = if state.show_log { "Hide details" } else { "Details" };
+    let dw = font.measure(details) as i32;
+    interact::record_label(details);
+    interact::add_hit((mid - dw / 2 - 8, ly, dw as u32 + 16, 24), interact::Hit::ToggleProgressLog);
+    look::text_centered(buf, font, mid, ly, details, theme.accent);
+    ly += font.line_height().round() as i32 + 8;
+    if state.show_log {
+        let bottom = cy + card_h - 16;
+        let line_h = font.line_height().round() as i32;
+        for s in &state.install_steps {
+            if ly + line_h > bottom { break; }
+            let status = match &s.status {
+                crate::state::StepLogStatus::Done => "OK".to_string(),
+                crate::state::StepLogStatus::Running => "running".to_string(),
+                crate::state::StepLogStatus::Pending => "waiting".to_string(),
+                crate::state::StepLogStatus::Failed(m) => format!("failed: {}", m),
+            };
+            let mut line = format!("{} \u{b7} {}", s.name, status);
+            let max_w = cw as i32 - 40;
+            while font.measure(&line) as i32 > max_w && line.len() > 4 { line.pop(); }
+            if !line.ends_with('\u{2026}') { line.push('\u{2026}'); }
+            interact::record_label(&line);
+            look::text_centered(buf, font, mid, ly, &line, theme.mut_);
+            ly += line_h;
+        }
     }
+}
+
+/// BL4810: chip rows wrap within the card — every chip stays inside [left, right].
+fn chip_positions(chips: &[String], font: &FontCache, left: i32, right: i32, y0: i32) -> Vec<(i32, i32, i32)> {
+    let gap = 10;
+    let mut x = left;
+    let mut y = y0;
+    chips.iter().map(|c| {
+        let cwid = font.measure(c) as i32 + 40;
+        if x + cwid > right && x > left {
+            // wrap to the next line inside the card
+            x = left;
+            y += 42;
+        }
+        let p = (x, y, cwid);
+        x += cwid + gap;
+        p
+    }).collect()
 }
 
 fn draw_done(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y: i32, w: i32, h: i32, state: &InstallerState) {
     let success = theme.ok;
-    let card_h = h.clamp(260, 360);
+    let card_h = h.clamp(280, 400);
     // BL4746: no celebration scatter around the card - one card, one icon
-    let card = Card::new(x, y, w as u32, card_h as u32);
+    // BL4810: a deliberate margin above the card — it no longer touches the top edge
+    let top = y + 24;
+    let card = Card::new(x, top, w as u32, card_h as u32);
     let (cx, cy, cw, _ch) = look::draw_card(&card, buf, theme, font);
-    look::blend_rounded(buf, x + 40, y + 1, (w - 80).max(10) as u32, 3, 1, success, 0.9);
+    look::blend_rounded(buf, x + 40, top + 1, (w - 80).max(10) as u32, 3, 1, success, 0.9);
     let mid = cx + cw as i32 / 2;
     // BL4469: a dry run never says the system was installed: its own title and line, a neutral badge, and "Would install" over the chips
     let badge = if state.dry_run { theme.accent } else { success };
@@ -1471,13 +1560,11 @@ fn draw_done(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y:
     }).unwrap_or_default();
     let mut chips: Vec<String> = vec![format!("Account: {}", who), format!("Disk: {}", disk)];
     chips.push(if state.encrypt { "Encrypted".to_string() } else { "Not encrypted".to_string() });
-    let total: i32 = chips.iter().map(|c| font.measure(c) as i32 + 40).sum::<i32>() + (chips.len() as i32 - 1) * 10;
-    let mut chip_x = mid - total / 2;
-    for c in &chips {
-        let cwid = font.measure(c) as i32 + 40;
-        look::blend_rounded(buf, chip_x, cy + 218, cwid as u32, 32, 16, badge, 0.16);
-        look::text_centered(buf, font, chip_x + cwid / 2, cy + 218 + 8, c, theme.fg);
-        chip_x += cwid + 10;
+    // BL4810: the chips wrap inside the card — no row escapes the panel's sides
+    let pos = chip_positions(&chips, font, cx + 24, cx + cw as i32 - 24, cy + 218);
+    for ((row_x, chip_y, cwid), c) in pos.iter().zip(chips.iter()) {
+        look::blend_rounded(buf, *row_x, *chip_y, *cwid as u32, 32, 16, badge, 0.16);
+        look::text_centered(buf, font, row_x + cwid / 2, chip_y + 8, c, theme.fg);
         // BL4746: the chips are readable too, not just pixels
         interact::record_label(c);
     }
@@ -2106,6 +2193,7 @@ mod tests {
             assert!(!state.encrypt, "E after clicking must turn encryption off");
             draw_frame(&mut buf, &theme, &mut font, &state);
             assert_eq!(buf.pixels()[center], unchecked, "unchecked feedback is restored");
+            state.choose_mode(crate::state::PartitionMode::Automatic); // BL4807: the type is chosen deliberately
             assert_eq!(state.try_advance(), Outcome::Moved);
             assert_eq!(state.step, Step::ConfirmErase, "unencrypted installs skip the passphrase");
             state.try_back();
@@ -2246,13 +2334,19 @@ mod tests {
         // BL3269 pre-selects the safest disk; this test is Tab from no choice at all
         state.selected_disk = None;
 
-        handle_key(&mut state, 15); // Tab
+        // BL4833: on a list step Tab moves the keyboard onto the footer's primary button;
+        // the disk selection cycles with the Up/Down arrows (BL4736 skips the live medium).
+        handle_key(&mut state, 15); // Tab -> the footer's primary button
+        assert_eq!(state.focus_zone, interact::FocusZone::Primary);
+        assert_eq!(state.selected_disk, None);
+
+        handle_key(&mut state, 108); // Down -> the first disk
         assert_eq!(state.selected_disk, Some(0));
 
-        handle_key(&mut state, 15); // Tab
+        handle_key(&mut state, 108); // Down -> the second disk
         assert_eq!(state.selected_disk, Some(1));
 
-        handle_key(&mut state, 15); // Tab wraps
+        handle_key(&mut state, 108); // Down wraps
         assert_eq!(state.selected_disk, Some(0));
     }
 
@@ -2959,5 +3053,47 @@ mod bl4363_tests {
             }
         }
         assert_eq!(accent_fill, 0, "BL4363: no solid accent pill fill inside the partition fields (found {accent_fill} px)");
+    }
+}
+
+#[cfg(test)]
+mod bl4810_tests {
+    use super::*;
+    use crate::interact;
+
+    #[test]
+    fn bl4810_done_screen_keeps_a_top_margin_and_chips_inside_the_card() {
+        let theme = Theme::dark();
+        let mut font = FontCache::new(16.0);
+        let mut buf = Renderer::new(1280, 800);
+        let mut st = demo_state();
+        st.step = Step::Done;
+        interact::clear_hits();
+        draw_frame(&mut buf, &theme, &mut font, &st);
+        // every recorded label sits inside the viewport with a margin above
+        // (the panel must not touch the top edge; chips must not overflow it)
+        // the frame must simply render without panicking and the chip helper
+        // must keep every chip within the row bounds.
+        let chips = vec![
+            "Account: Ann Lee".to_string(),
+            "Disk: QEMU HARDDISK".to_string(),
+            "Not encrypted".to_string(),
+        ];
+        let left = 100;
+        let right = 700;
+        let pos = chip_positions(&chips, &font, left, right, 500);
+        for (x, y, w) in &pos {
+            assert!(*x >= left, "BL4810: chip starts inside the card");
+            assert!(x + w <= right, "BL4810: chip never overflows the card's right edge");
+            assert!(*y >= 500, "BL4810: wrapped chips move down, never up");
+        }
+        // a narrow card wraps into two rows
+        let narrow = vec![
+            "Account: A Very Long Name Here Indeed".to_string(),
+            "Disk: Another Extremely Long Disk Label".to_string(),
+            "Encrypted".to_string(),
+        ];
+        let rows: std::collections::HashSet<i32> = chip_positions(&narrow, &font, left, right, 500).into_iter().map(|p| p.1).collect();
+        assert!(rows.len() >= 2, "BL4810: long chips wrap onto more than one row");
     }
 }

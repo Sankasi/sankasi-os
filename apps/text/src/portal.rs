@@ -3,8 +3,10 @@
 //! worker thread so the window stays free; the window polls with [`poll`] and
 //! opens the chosen file. A cancelled or failed chooser answers nothing.
 
+// BL4845: this module is not yet wired into the shipped binary; keep it warning-clean without dead-code noise (its tests still run).
+#![cfg_attr(not(test), allow(dead_code))]
 use std::cell::RefCell;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::mpsc;
 
 /// What the chooser answered: a file path, or `None` when cancelled or failed.

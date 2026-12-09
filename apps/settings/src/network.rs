@@ -5,6 +5,7 @@
 //! for end-to-end testing without real D-Bus or NetworkManager.
 
 mod live;
+pub mod diagnostics;
 pub mod join;
 pub mod vpn_proxy;
 pub mod wired;
@@ -233,8 +234,8 @@ impl Default for FakeNetworkManager {
 // Public API: uses fake backend in tests, real D-Bus in production
 // ---------------------------------------------------------------------------
 
-/// Thread-local fake NM for tests. When set, all public functions use it
-/// instead of real D-Bus.
+// Thread-local fake NM for tests. When set, all public functions use it
+// instead of real D-Bus.
 thread_local! {
     static FAKE_NM: std::cell::RefCell<Option<FakeNetworkManager>> = const { std::cell::RefCell::new(None) };
 }

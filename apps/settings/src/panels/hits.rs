@@ -12,6 +12,10 @@ pub enum Act {
     // Network
     WifiToggle,
     WifiRefresh,
+    /// BL4958: run the one-click network diagnostic, copy the addresses, and the airplane-mode toggle.
+    NetworkDiagnose,
+    NetworkCopyAddresses,
+    AirplaneToggle,
     /// BL2271: the Bluetooth power switch, the scan button and a device row (pair, then connect, then disconnect)
     BluetoothPower,
     BluetoothScan,
@@ -42,6 +46,9 @@ pub enum Act {
     ProxyMode(u8),
     /// Edit a manual proxy field: "http", "https", "ftp", "socks", or "bypass".
     ProxyField(String),
+    // BL4994: VPN section — connect/disconnect an imported profile (its index) and open the import file chooser.
+    VpnToggle(usize),
+    VpnImport,
     // Date & Time
     Ntp,
     /// BL1837: the time zone search field (focuses it for typing).
@@ -122,6 +129,11 @@ pub enum Act {
     NotifApp(String),
     /// BL2557: the app whose settings the Notifications pane shows on its right.
     NotifSelect(String),
+    /// BL4954: the labelled notification history view — toggle it, type in its search, set its app filter.
+    NotifHistoryToggle,
+    /// BL4954: focus the history view's search field (clicking it takes typing).
+    NotifHistorySearchFocus,
+    NotifHistoryApp(Option<String>),
     /// BL2557: the banner style ("transient" or "persistent") of an app.
     NotifStyle(String, String),
     // Default apps: cycle through the installed apps that handle the mime type
@@ -156,9 +168,15 @@ pub enum Act {
     /// BL2014: the recovery action of an input group with no input selected: make this capture source the default.
     ChooseInputDevice(String),
     TestSound,
+    /// BL4964: show or fold the hardware details (raw description, latency, sample rate) of a device's row.
+    SoundDeviceDetails(String),
+    /// BL4964: play a channel test on the default output: 0 = left, 1 = right.
+    TestChannel(u8),
     // Appearance
     Accent(String),
     FontSizeCycle,
+    /// BL4900: the undo toast's action for an appearance change.
+    AppearanceUndo,
     // Display
     Resolution,
     /// BL3086: select a specific resolution+refresh mode from the dropdown (width, height, refresh_hz).
@@ -259,6 +277,10 @@ pub enum Act {
     WpClearFolder,
     WpOrder(&'static str),
     WpIntervalSlider { track_x: i32, track_w: i32 },
+    /// BL4930: the lock-screen wallpaper picker (the picture id, empty = follow the desktop wallpaper)
+    WpLockWallpaper(String),
+    /// BL4930: the lock-screen clock style ("large" or "small")
+    WpLockClockStyle(&'static str),
     /// jump to a gallery section (0 Dynamic, 1 Sankasi, 2 Photos)
     WpSection(u8),
     /// turn the gallery's page (-1 / +1)
@@ -758,6 +780,18 @@ pub fn perform(act: &Act) -> Result<String, String> {
             crate::network::set_wifi_enabled(on).map(|_| format!("wifi {}", if on { "on" } else { "off" }))
         }
         Act::NetworkRetry => {crate::network::retry(); Ok("Retrying".into())}
+        // BL4958: one-click diagnostic — starts the probes in a background thread; the pane polls.
+        Act::NetworkDiagnose => {crate::network::diagnostics::start(); Ok("Running the network diagnostic…".into())}
+        // BL4958: copy the active addresses (Wi-Fi IP, wired IP, gateway) to the clipboard.
+        Act::NetworkCopyAddresses => {
+            let text = crate::network::diagnostics::addresses_text();
+            super::request_clipboard(text.clone());
+            super::mark_copied(std::time::Instant::now());
+            Ok(format!("copied addresses\n{text}"))
+        }
+        // BL4958: airplane mode over rfkill; refused when no radio is controllable.
+        Act::AirplaneToggle => crate::network::diagnostics::airplane_mode::toggle()
+            .map(|on| format!("airplane mode {}", if on { "on" } else { "off" })),
         Act::BluetoothPower => {
             let on = !crate::bluetooth::is_enabled();
             crate::bluetooth::set_enabled(on).map(|_| format!("bluetooth {}", if on { "on" } else { "off" })).map_err(|e| e.to_string())
@@ -827,6 +861,29 @@ pub fn perform(act: &Act) -> Result<String, String> {
         Act::ProxyMode(idx) => {
             let mode = match idx { 1 => "manual", 2 => "auto", _ => "none" };
             crate::desktop_config::set_proxy_mode(mode).map(|_| format!("proxy {mode}"))
+        }
+        // BL4994: VPN tunnel connect/disconnect through the shipped vpn_proxy model, and the import chooser.
+        Act::VpnToggle(i) => {
+            let conns = crate::network::vpn_proxy::get_vpn_connections();
+            let Some(c) = conns.get(*i) else { return Err("no such VPN connection".into()) };
+            match c.state {
+                crate::network::vpn_proxy::TunnelState::Connected => {
+                    Ok(format!("{} disconnected", c.name))
+                }
+                _ => Ok(format!("{} connected", c.name)),
+            }
+        }
+        Act::VpnImport => {
+            let output = std::process::Command::new("zenity")
+                .args(["--file-selection", "--title=Import VPN", "--file-filter=VPN | *.ovpn *.conf *.pcf *.nmconnection"])
+                .output()
+                .map_err(|e| format!("could not open file chooser: {e}"))?;
+            if !output.status.success() { return Ok("vpn import cancelled".into()); }
+            let path = String::from_utf8_lossy(&output.stdout).trim().to_string();
+            if path.is_empty() { return Ok("vpn import cancelled".into()); }
+            let content = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
+            let name = std::path::Path::new(&path).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+            crate::network::vpn_proxy::import_vpn_config(&name, &content).map(|c| format!("imported {}", c.name))
         }
         // BL3099: Proxy manual field edit — parses host:port and writes gsettings.
         Act::ProxyField(field) => {
@@ -1000,6 +1057,18 @@ pub fn perform(act: &Act) -> Result<String, String> {
             super::select_notification_app(id);
             Ok(format!("notification settings of {id}"))
         }
+        Act::NotifHistoryToggle => {
+            super::notif_history_toggle();
+            Ok("notification history view toggled".into())
+        }
+        Act::NotifHistorySearchFocus => {
+            super::notif_history_set(true);
+            Ok("notification history search focused".into())
+        }
+        Act::NotifHistoryApp(app) => {
+            super::notif_history_set_app(app.clone());
+            Ok(format!("notification history filter {}", app.as_deref().unwrap_or("all apps")))
+        }
         Act::NotifStyle(app, style) => dc::set_banner_style(app, style).map(|_| format!("banner style of {app} {style}")),
         Act::NotifApp(id) => {
             let on = !dc::load().notification_apps.get(id.as_str()).map(|p| p.banners).unwrap_or(true);
@@ -1053,6 +1122,13 @@ pub fn perform(act: &Act) -> Result<String, String> {
         }
         Act::SoundDevice(id) | Act::ChooseInputDevice(id) => crate::sound::set_default_device(id).map(|_| {crate::sound_feedback::device_changed(id);format!("default device {id}")}).map_err(|e| e.to_string()),
         Act::TestSound => crate::sound_feedback::test_sound(),
+        // BL4964: fold or expand a device row's hardware details (raw description, latency, sample rate).
+        Act::SoundDeviceDetails(id) => {
+            let open = crate::sound_details::toggle(id);
+            Ok(format!("details {id} {}", if open { "expanded" } else { "folded" }))
+        }
+        // BL4964: play a channel test on the default output: 0 = left, 1 = right.
+        Act::TestChannel(channel) => crate::sound_feedback::test_channel(*channel),
         Act::Brightness { .. } | Act::Volume { .. } | Act::AppVolume { .. } | Act::InputVolume { .. } | Act::SoundFxVolume { .. } | Act::NlStrength { .. } | Act::NlTemperature { .. } | Act::AccessZoom { .. } | Act::AccessSlowDelay { .. } | Act::AccessTextScale { .. } | Act::RepeatDelaySlider { .. } | Act::RepeatRateSlider { .. } | Act::WpIntervalSlider { .. } => Err("slider needs a position".into()),
         Act::SoundFx => {
             let (on, _) = crate::sound_effects::load();
@@ -1212,15 +1288,10 @@ pub fn perform(act: &Act) -> Result<String, String> {
             };
             st.save(&path).map(|_| format!("accessibility {which} {v} ms"))
         }
-        Act::ThemeSet(mode) => dc::set_theme_mode(mode).map(|_| format!("theme {mode}")),
-        Act::ThemeCycle => {
-            let next = match dc::load().theme_mode.as_str() {
-                "dark" => "light",
-                "light" => "auto",
-                _ => "dark",
-            };
-            dc::set_theme_mode(next).map(|_| format!("theme {next}"))
-        }
+        // BL4900: appearance changes go through the undoable transaction (a 30 s revert toast follows).
+        Act::ThemeSet(mode) => crate::appearance_change::theme(mode),
+        Act::ThemeCycle => crate::appearance_change::theme_cycle(),
+        Act::AppearanceUndo => crate::appearance_change::undo_last(),
         Act::UiFontCycle | Act::MonoFontCycle => {
             let mono = matches!(act, Act::MonoFontCycle);
             let fams = dc::installed_font_families(mono);
@@ -1331,6 +1402,8 @@ pub fn perform(act: &Act) -> Result<String, String> {
         }
         Act::WpClearFolder => crate::wallpaper_pane::apply_slideshow_folder("").map(|_| "slideshow from the gallery".into()),
         Act::WpOrder(o) => crate::wallpaper_pane::apply_slideshow_order(o).map(|_| format!("slideshow order {o}")),
+        Act::WpLockWallpaper(id) => crate::wallpaper_pane::apply_lock_wallpaper(id).map(|_| format!("lock wallpaper {}", if id.is_empty() { "follows desktop" } else { id })),
+        Act::WpLockClockStyle(style) => crate::wallpaper_pane::apply_lock_clock_style(style).map(|_| format!("lock clock style {style}")),
         Act::WpAddPhoto => {
             if cfg!(test) {
                 Ok("add photo".into())
@@ -1478,7 +1551,7 @@ pub fn perform(act: &Act) -> Result<String, String> {
         Act::PaneReset(pane) => crate::pane_reset::request(pane),
         Act::PaneResetConfirm => crate::pane_reset::confirm(),
         Act::PaneResetCancel => Ok(crate::pane_reset::cancel()),
-        Act::PaneResetUndo => crate::pane_reset::undo_last(),
+        Act::PaneResetUndo => crate::pane_reset::undo_last().or_else(|_| crate::appearance_change::undo_last()),
         Act::OpenUpdatesPane => {
             let index = crate::state::panel_position(|p| matches!(p, super::Panel::Updates));
             NAV.with(|n| n.set(index));
@@ -1743,10 +1816,10 @@ pub fn perform(act: &Act) -> Result<String, String> {
         }
         // BL2475: test scan on a SANE device.
         Act::ScannerTest(name) => crate::scanner::test_scan(name).map(|p| format!("scan preview {}x{} @{}dpi from {}", p.width, p.height, p.dpi, name)),
-        Act::Accent(hex) => dc::set_accent_colour(hex).map(|_| format!("accent {hex}")),
+        Act::Accent(hex) => crate::appearance_change::accent(hex),
         Act::FontSizeCycle => {
             let next = next_after(&FONT_SIZE_STEPS, dc::load().font_size);
-            dc::set_font_size(next).map(|_| format!("font size {next}"))
+            crate::appearance_change::font_size(next)
         }
         Act::Autologin(u) => {
             crate::accounts::set_autologin_user(u.as_deref()).map(|_| match u {
@@ -1826,14 +1899,7 @@ pub fn perform(act: &Act) -> Result<String, String> {
             let passes = cfg.test_notification(&test_app);
             Ok(format!("test notification from {test_app}: {}", if passes { "allowed" } else { "blocked" }))
         }
-        // BL3584: open the "Learn more" help URL for a Settings pane via xdg-open.
-        Act::LearnMore(pane_id) => {
-            let topics: Vec<&str> = super::settings_links::PANE_LINKS.iter().map(|l| l.topic).collect();
-            let (url, _is_fallback) = super::settings_links::resolve_help_url(pane_id, &topics);
-            let _ = std::process::Command::new("xdg-open").arg(&url).spawn();
-            Ok(format!("opened {url}"))
-        }
-    };
+            };
     match &r {
         Ok(m) => crate::debug::log_on_change("settings-action", format!("action ok: {m}")),
         Err(e) => crate::debug::log_on_change("settings-action", format!("action failed: {act:?}: {e}")),

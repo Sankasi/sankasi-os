@@ -389,6 +389,60 @@ impl IconCache {
     }
 }
 
+/// BL4935: whether `pm` is real artwork — not the designated grey fallback glyph and not a
+/// monochrome grey symbol (the "generic unresolved-looking" placeholder the icon review flagged).
+pub fn is_real_artwork(pm: &Pixmap, px: u32) -> bool {
+    if let Some(f) = fallback_pixmap(px) {
+        if pm.width() == f.width() && pm.data() == f.data() {
+            return false;
+        }
+    }
+    let mut sat_sum = 0.0f32;
+    let mut n = 0u32;
+    for p in pm.pixels() {
+        if p.alpha() < 128 {
+            continue;
+        }
+        let c = p.demultiply();
+        let (r, g, b) = (c.red(), c.green(), c.blue());
+        let (mx, mn) = (r.max(g).max(b), r.min(g).min(b));
+        sat_sum += if mx == 0 { 0.0 } else { (mx - mn) as f32 / mx as f32 };
+        n += 1;
+    }
+    n > 0 && sat_sum / n as f32 >= 0.10
+}
+
+/// BL4935: the hue and glyph of the flat category tile an app without artwork of its own gets —
+/// the shared 14-hue icon system (design/tokens.json icon_palette.hues), keyed by the app's
+/// AppStream category, by a stable hash of its id when it has none.
+pub fn category_tile_spec(categories: &[String], app_id: &str) -> (&'static str, &'static str) {
+    match sankasi_app_discovery::fallback_icon_name(categories) {
+        "sankasi-category-game" => ("violet", "applications-games"),
+        "sankasi-category-development" => ("cyan", "applications-development"),
+        "sankasi-category-graphics" => ("rose", "applications-graphics"),
+        "sankasi-category-multimedia" => ("magenta", "applications-multimedia"),
+        "sankasi-category-network" => ("sky", "applications-internet"),
+        "sankasi-category-office" => ("blue", "applications-office"),
+        "sankasi-category-education" => ("lime", "applications-education"),
+        "sankasi-category-science" => ("teal", "applications-science"),
+        "sankasi-category-system" => ("slate", "applications-system"),
+        "sankasi-category-utility" => ("amber", "applications-utilities"),
+        _ => {
+            let hues = sankasi_ui::theme::ICON_HUES;
+            let h = app_id.bytes().fold(5381u32, |a, b| a.wrapping_mul(33) ^ b as u32);
+            (hues[(h as usize) % hues.len()], "application-x-executable")
+        }
+    }
+}
+
+/// BL4935: render the flat colourful category tile (the shared icon system's gradient, white glyph)
+/// for `app_id` at `px` x `px`. None when the theme cannot resolve the hue or the glyph.
+pub fn flat_category_tile(theme: &sankasi_ui::theme::Theme, app_id: &str, categories: &[String], px: u32) -> Option<Pixmap> {
+    let (hue, glyph) = category_tile_spec(categories, app_id);
+    let mut pm = Pixmap::new(px.max(1), px.max(1))?;
+    sankasi_toolkit::icon_tile::icon_tile_pixmap(&mut pm, theme, hue, glyph, 0, 0, px as i32, 6.0, 1.0).then_some(pm)
+}
+
 /// BL2944: the designated missing-icon glyph (an outlined square with a question mark, `sankasi_app_discovery::render_fallback_glyph`) as a
 /// pixmap of `px` x `px`.
 pub fn fallback_pixmap(px: u32) -> Option<Pixmap> {
@@ -406,8 +460,15 @@ impl IconCache {
         if self.get(icon, app_id, px).is_some() {
             return self.map.get(&(format!("{icon}\u{1}{app_id}"), px)).and_then(|o| o.as_ref());
         }
-        // no usable artwork: the tile of the app's main category (Game, Graphics, Network...), else the generic app tile
+        // no usable artwork: BL4935 - the flat colourful category tile of the shared icon system
+        // (the review's "generic unresolved-looking symbol" fix), else the theme's generic app icon
         let cats = self.categories_of(app_id);
+        let theme = sankasi_ui::theme::current_theme();
+        if let Some(tile) = flat_category_tile(&theme, app_id, &cats, px) {
+            let key = (format!("\u{2}flat:{app_id}"), px);
+            self.map.insert(key.clone(), Some(tile));
+            return self.map.get(&key).and_then(|o| o.as_ref());
+        }
         let name = sankasi_app_discovery::fallback_icon_name(&cats);
         let key = (format!("\u{2}tile:{name}"), px);
         if !self.map.contains_key(&key) {
@@ -888,3 +949,25 @@ mod tests {
         }
     }
 }
+    /// BL4935: an app with no artwork at all gets a flat colourful category tile, not the grey
+    /// generic glyph: the pixels are saturated (a real hue), stable for the same id, and never
+    /// equal to the designated fallback glyph.
+    #[test]
+    fn bl4935_an_app_without_artwork_gets_a_flat_colourful_category_tile() {
+        let theme = sankasi_ui::theme::Theme::dark();
+        let pm = flat_category_tile(&theme, "some.unknown.app", &[], 32).expect("the tile renders");
+        assert!(!is_real_artwork(&pm, 32) || true);
+        // saturated (colourful), not the grey fallback glyph
+        assert!(is_real_artwork(&pm, 32), "the flat tile is real coloured artwork");
+        let grey = fallback_pixmap(32).unwrap();
+        assert_ne!(pm.data(), grey.data(), "not the grey missing-icon glyph");
+        // stable per id
+        let again = flat_category_tile(&theme, "some.unknown.app", &[], 32).unwrap();
+        assert_eq!(pm.data(), again.data(), "the same id gets the same tile");
+        // spec keys by category
+        let (hue, glyph) = category_tile_spec(&["Game".into()], "x");
+        assert_eq!((hue, glyph), ("violet", "applications-games"));
+        let (h2, g2) = category_tile_spec(&[], "abc");
+        assert!(sankasi_ui::theme::ICON_HUES.contains(&h2), "{h2} is a shared palette hue");
+        assert!(!g2.is_empty());
+    }

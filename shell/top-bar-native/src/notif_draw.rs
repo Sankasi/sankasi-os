@@ -92,9 +92,13 @@ pub fn draw_item(pm: &mut Pixmap, t: &mut TextRenderer, pal: &Palette, icon: Opt
     let shape = crate::popover_data::ItemShape { body_lines: v.lines.len().max(1), actions: v.actions.len(), reply: v.reply.is_some() };
     let parts = crate::popover_data::notif_item_parts(pw, top, shape, &label_w);
     let card_h = parts.card_bottom - (top + 1.0);
-    // the card stands clearly off the glass: a firmer fill and a hairline
-    fill_rounded_rect(pm, x, top + 1.0, w, card_h, 10.0, pal.hover, 0.8, scale);
-    ring_rounded_rect(pm, x, top + 1.0, w, card_h, 10.0, 1.0, pal.border, 0.7, scale);
+    // BL4946: Liquid Glass card (owner reference liquid-glass.md): a translucent fill the backdrop reads through,
+    // a thin rim highlight along the top edge (brighter at the top-left, fading), a soft darker inner shadow at the
+    // bottom and the hairline; the icon stays flat (owner rule: flat icons, no glare).
+    fill_rounded_rect(pm, x, top + 1.0, w, card_h, 12.0, pal.hover, 0.55, scale);
+    fill_rounded_rect(pm, x + 3.0, top + 2.0, w - 6.0, 1.5, 0.75, [255, 255, 255], 0.30, scale);
+    fill_rounded_rect(pm, x + 3.0, top + card_h - 3.5, w - 6.0, 1.5, 0.75, [0, 0, 0], 0.16, scale);
+    ring_rounded_rect(pm, x, top + 1.0, w, card_h, 12.0, 1.0, pal.border, 0.5, scale);
     if !v.read {
         fill_rounded_rect(pm, x + 1.0, top + 9.0, 3.0, CARD_H - 16.0, 1.5, pal.accent, 1.0, scale);
     }
@@ -188,6 +192,31 @@ mod tests {
     }
 
     #[test]
+    fn bl4946_notification_card_has_the_liquid_glass_treatment() {
+        let v = ItemView { app_name: "Mail", summary: "Hi", body: "body", age_secs: 10, read: false, ..Default::default() };
+        let pm = render(&v, None);
+        // the top rim highlight: the top edge band is measurably brighter than the card body below it
+        let band = |y0: f32, y1: f32| -> u64 {
+            let mut n = 0u64;
+            for y in (y0 * 2.0) as u32..(y1 * 2.0) as u32 {
+                for x in (55.0 * 2.0) as u32..(63.0 * 2.0) as u32 {
+                    let p = pm.pixel(x, y).unwrap();
+                    if p.alpha() > 0 { n += p.red() as u64 + p.green() as u64; }
+                }
+            }
+            n
+        };
+        // the card is drawn at top = 4.0, so its top edge is at y≈5: the rim sits in 5.5..7.5,
+        // the body sample is the quiet 55..63 x strip at 30..32, the bottom shadow at ≈49.5..51
+        let rim = band(5.5, 7.5);
+        let body = band(30.0, 32.0);
+        assert!(rim > body * 2, "the rim highlight is brighter than the card body: rim {rim} vs body {body}");
+        // the bottom inner shadow: the bottom edge band is measurably darker than the body
+        let bottom = band(48.5, 50.5);
+        assert!(bottom < body, "a soft darker inner shadow along the bottom: bottom {bottom} vs body {body}");
+    }
+
+    #[test]
     fn a_notification_looks_older_the_older_and_the_more_read_it_is() {
         let ages = [0u64, 4000, 30000, 100000, 1_000_000];
         let m: Vec<f32> = ages.iter().map(|a| emphasis(*a, false).mix).collect();
@@ -217,9 +246,9 @@ mod tests {
         let unread = ItemView { app_name: "Mail", summary: "Hi", body: "", age_secs: 10, read: false, ..Default::default() };
         let read = ItemView { read: true, ..ItemView { app_name: "Mail", summary: "Hi", body: "", age_secs: 10, read: false, ..Default::default() } };
         let (u, r) = (render(&unread, None), render(&read, None));
-        // outside the card is clear; inside it is a firm fill
+        // BL4946: outside the card is clear; inside it is the translucent glass fill (the backdrop reads through)
         assert_eq!(px(&u, 8.0, 40.0)[3], 0);
-        assert!(px(&u, 300.0, 30.0)[3] > 180, "firm fill: {:?}", px(&u, 300.0, 30.0));
+        assert!(px(&u, 300.0, 30.0)[3] > 90, "glass fill present: {:?}", px(&u, 300.0, 30.0));
         // the unread card has the accent bar at its left edge, the read one does not
         let bar_u = px(&u, 17.5, 28.0);
         let bar_r = px(&r, 17.5, 28.0);

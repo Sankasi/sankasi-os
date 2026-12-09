@@ -4,7 +4,7 @@ pub const WIDTH: u32 = 900;
 pub const MIN_HEIGHT: u32 = 480;
 pub fn config(height: u32) -> WindowConfig {
     WindowConfig {
-        title: "Settings — Sankasi OS".into(),
+        title: "Settings - Sankasi OS".into(),
         app_id: "sankasi-settings".into(),
         width: WIDTH,
         height: height.max(MIN_HEIGHT),

@@ -41,7 +41,7 @@ impl TextRenderer {
             db.load_font_data(face.to_vec());
         }
         db.set_sans_serif_family("Inter");
-        let mut font_system = FontSystem::new_with_locale_and_db(
+        let font_system = FontSystem::new_with_locale_and_db(
             String::from("en"),
             db,
         );

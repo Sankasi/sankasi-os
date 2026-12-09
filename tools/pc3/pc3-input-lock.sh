@@ -26,6 +26,14 @@ if [ -z "${_PC3_INPUT_LOCK_FD:-}" ]; then
     # holder file /tmp/pc3-input.holder (pid + check name) is reclaimed when its PID is gone. A wait longer than
     # PC3_LOCK_WAIT seconds (default 1800) is reported as NOT-RUN (lock wait), never as FAIL.
     _pc3_lock_parent=$$; _pc3_lock_name=$(basename "${0:-check}")
+    # BL4863: a foreign-owned (e.g. root) lock file must not silence input for the whole session. When the
+    # configured path cannot be opened read-write, fall back to a per-uid lock (and say so) — the tour on the test laptop
+    # shipped 9 bare-desktop bar captures because os.open of the shared lock failed with EACCES.
+    if ! : >"$_PC3_INPUT_LOCK_PATH" 2>/dev/null && ! [ -w "$_PC3_INPUT_LOCK_PATH" ]; then
+        echo "pc3-input-lock: $_PC3_INPUT_LOCK_PATH is not writable (foreign owner); falling back to a per-uid lock" >&2
+        _PC3_INPUT_LOCK_PATH="/tmp/pc3-input.$(id -u).lock"
+        export PC3_LOCK_PATH="$_PC3_INPUT_LOCK_PATH"
+    fi
     _pc3_lock_ready=$(mktemp -u /tmp/pc3-lock-ready.XXXXXX)
     _pc3_lockq="${_PC3_INPUT_LOCK_PATH%.lock}-q"; _pc3_holderf="${_PC3_INPUT_LOCK_PATH%.lock}.holder"
     _pc3_lock_max=${PC3_LOCK_WAIT:-1800}

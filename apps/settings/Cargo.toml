@@ -8,6 +8,7 @@ description = "Sankasi OS native lightweight settings application"
 
 [dependencies]
 sankasi-env = { path = "../../crates/sankasi-env" }
+sankasi-audio-state = { path = "../../crates/sankasi-audio-state" }
 # BL3526: the Biometrics pane talks to fprintd through this client (tests use its fake)
 sankasi-fprint = { path = "../../crates/sankasi-fprint" }
 # BL3338: the duplicate-files suggestion hashes file contents
@@ -17,6 +18,7 @@ sankasi-files-cloud = { path = "../../crates/files-provider-cloud" }
 sankasi-motion = { path = "../../crates/motion" }
 # Shared toolkit (window, render, text, widgets, tokens)
 sankasi-toolkit = { path = "../../crates/sankasi-toolkit" }
+sankasi-power-state = { path = "../../crates/sankasi-power-state" }
 sankasi-suspend = { path = "../../crates/sankasi-suspend" }
 sankasi-appui = { path = "../../crates/sankasi-appui" }
 sankasi-avatars = { path = "../../crates/sankasi-avatars" }
@@ -43,6 +45,8 @@ log = "0.4"
 env_logger = "0.11"
 
 # D-Bus for system integration (NetworkManager, PulseAudio, UPower, etc.)
+# BL4958: rfkill airplane-mode state
+sankasi-network = { path = "../../crates/sankasi-network" }
 zbus = { version = "4", default-features = false, features = ["tokio"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
 futures-util = { version = "0.3", default-features = false }

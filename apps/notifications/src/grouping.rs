@@ -1,3 +1,4 @@
+#![cfg_attr(not(test), allow(dead_code))]
 //! BL2553: Notification Centre grouping by app with collapsible sections.
 //!
 //! Groups notifications by `app_name`, sorts groups by most recent notification

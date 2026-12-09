@@ -486,8 +486,10 @@ fn the_performance_tab_stacks_four_cards_of_144px_with_16px_gaps() {
     let c2 = f.ui.hits.rect_of("chart:2").unwrap();
     assert_eq!((c0.2, c0.3), (896, 120), "120 px of chart");
     assert_eq!(c0.1, 40 + 16 + 24, "16 px padding, 24 px title row");
+    let c3 = f.ui.hits.rect_of("chart:3").unwrap();
     assert_eq!(c1.1 - c0.1, 144 + 16);
     assert_eq!(c2.1 - c1.1, 168 + 16, "memory has its legend under the chart");
+    assert_eq!(c3.1 - c2.1, 168 + 16, "network has its legend under the chart too");
 }
 
 #[test]
@@ -544,6 +546,20 @@ fn the_memory_chart_stacks_used_cached_free_with_a_dashed_total_line_and_a_legen
     assert!(count(&b, (c1.0, c1.1, c1.2, 1), tok(&f.theme, "text_muted")) > 100, "the dashed total line");
     let legend_y = c1.1 + c1.3 + 8;
     assert_eq!(pixel(&b, c1.0 + 4, legend_y + 8), tok(&f.theme, "accent"), "legend swatch for Used");
+}
+
+#[test]
+fn bl4911_the_network_chart_names_up_and_down_in_a_legend_under_the_graph() {
+    let mut f = fix(Box::new(NoEnergy));
+    run_seconds(&mut f, 12);
+    click(&mut f, "tab:1");
+    f.ui.scroll(0.0, 400.0);
+    let b = frame(&mut f);
+    let c3 = f.ui.hits.rect_of("chart:3").unwrap();
+    let legend_y = c3.1 + c3.3 + 8;
+    assert_eq!(pixel(&b, c3.0 + 4, legend_y + 8), tok(&f.theme, "accent"), "legend swatch for Up");
+    let up_label_w = sankasi_appui::text_w(&f.fonts.caption, "Up");
+    assert_eq!(pixel(&b, c3.0 + 4 + 12 + 8 + up_label_w + 16 + 4, legend_y + 8), tok(&f.theme, "success"), "legend swatch for Down");
 }
 
 #[test]
@@ -1152,3 +1168,88 @@ mod bl4818_tests {
         assert_ne!(pixel(&buf, 4, mid), divider, "BL4818: the hairline sits at the row edge, not mid-row");
     }
 }
+
+/// BL4924: the shipped redraw loop presents through the shared glass path, and
+/// the production painter's frame is mostly alpha 0 (the compositor's acrylic
+/// backdrop) with the app's ink opaque, in BOTH themes.
+#[test]
+fn bl4924_the_system_monitor_window_is_glass_in_both_themes() {
+    let src = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/app.rs")).unwrap();
+    assert!(src.contains("vibrancy::present_glass(&mut window"),
+        "BL4924: the system monitor must present its window through the shared glass path");
+    for dark in [true, false] {
+        let theme = if dark { Theme::dark() } else { Theme::light() };
+        let mut black = Renderer::new_scaled(SIZE.0, SIZE.1, 1);
+        let mut white = Renderer::new_scaled(SIZE.0, SIZE.1, 1);
+        let mut f = fix(Box::new(NoEnergy));
+        let argb = sankasi_toolkit::vibrancy::glass_argb(&mut black, &mut white, &theme, |b, t| {
+            f.ui.draw(b, t, &mut f.fonts)
+        });
+        let a = |p: &u32| (p >> 24) & 0xFF;
+        let clear = argb.iter().filter(|p| a(p) == 0).count();
+        assert!(clear * 2 > argb.len(), "dark={dark}: most of the frame is the acrylic backdrop (alpha 0), got {clear}/{}", argb.len());
+        assert!(argb.iter().any(|p| a(p) == 255), "dark={dark}: the app's ink is opaque on the glass");
+    }
+}
+
+// ---- BL4987: macOS-parity polish pass ----
+
+#[test]
+fn bl4987_ctrl_number_keys_jump_between_tabs() {
+    let mut f = fix(Box::new(NoEnergy));
+    f.ui.mon.tab = Tab::Performance;
+    assert!(f.ui.key(crate::ui::KEY_2, true, false), "Ctrl+2 is handled");
+    assert_eq!(f.ui.mon.tab, Tab::Performance);
+    assert!(f.ui.key(crate::ui::KEY_1, true, false));
+    assert_eq!(f.ui.mon.tab, Tab::Processes);
+    assert!(f.ui.key(crate::ui::KEY_3, true, false));
+    assert_eq!(f.ui.mon.tab, Tab::Energy);
+    // a main action that previously was pointer-only is now on the keyboard
+    assert!(!f.ui.key(crate::ui::KEY_1, false, false), "without Ctrl it stays with the rows");
+}
+
+#[test]
+fn bl4987_empty_state_names_the_next_action() {
+    let mut f = fix(Box::new(NoEnergy));
+    f.ui.mon.query = "zzzz-no-match".into();
+    f.ui.tick(3000);
+    let _ = frame(&mut f); // the first draw sets empty_since; the fade starts from it
+    f.ui.tick(3200);
+    let buf = frame(&mut f);
+    let (w, h) = buf.size();
+    // the message sits mid-table (below TAB_H + TOOLBAR_H + HEADER_H), the hint right under it:
+    // probe for ink of any non-surface colour, not a fixed one
+    let top = crate::ui::TAB_H + crate::ui::TOOLBAR_H + crate::ui::HEADER_H;
+    let mid = top + (h as i32 - top) / 2 - 12;
+    // ink = pixels clearly off the empty table's background (the message and hint sit
+    // on the plain surface, so anything away from it is text)
+    let surf = tok(&f.theme, "surface");
+    let ink = |r: (i32, i32, i32, i32)| {
+        let mut n = 0;
+        for y in r.1.max(0)..(r.1 + r.3).min(h as i32) {
+            for x in 0..w as i32 {
+                let p = pixel(&buf, x, y);
+                if (0..3).map(|i| (p[i] as i32 - surf[i] as i32).abs()).sum::<i32>() > 24 { n += 1; }
+            }
+        }
+        n
+    };
+    let body = ink((0, mid, w as i32, 24));
+    assert!(body > 0, "the empty-state message is drawn");
+    let hint = ink((0, mid + 26, w as i32, 18));
+    assert!(hint > 0, "the empty state names the next action (Esc / Ctrl+F)");
+}
+
+#[test]
+fn bl4987_search_pill_never_overlaps_the_end_button_in_narrow_windows() {
+    let mut f = fix(Box::new(NoEnergy));
+    f.ui.size = (560, 400);
+    let s = f.ui.search_rect();
+    let e = f.ui.end_rect();
+    assert!(s.0 + s.2 <= e.0 - 8, "search {:?} clears End {:?} at 560 px", s, e);
+    assert!(s.2 >= 120, "the search pill keeps a usable minimum width");
+    // and at the default size it is still the full 240
+    f.ui.size = SIZE;
+    assert_eq!(f.ui.search_rect().2, 240);
+}
+

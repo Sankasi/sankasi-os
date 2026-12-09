@@ -22,7 +22,7 @@ pub const FALLBACK_TOAST_DISMISS_SECS: u64 = 4;
 
 /// Toast message shown when hardware decode is unavailable.
 pub const FALLBACK_TOAST_MESSAGE: &str =
-    "Hardware decode unavailable — using software";
+    "Hardware decode unavailable - using software";
 
 /// Supported video codecs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -239,7 +239,7 @@ mod bl2858_tests {
     fn bl2858_fallback_toast_message_matches_spec() {
         assert_eq!(
             FALLBACK_TOAST_MESSAGE,
-            "Hardware decode unavailable — using software",
+            "Hardware decode unavailable - using software",
             "BL2858: toast message must match spec exactly"
         );
     }

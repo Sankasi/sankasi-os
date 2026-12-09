@@ -46,4 +46,5 @@ mod bl4159_tests;
 #[cfg(test)]
 #[path = "bl4440_tests.rs"]
 mod bl4440_tests;
+#[cfg(test)]
 mod bl4581_tests;

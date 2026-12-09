@@ -103,6 +103,8 @@ pub enum Effect {
     /// themselves take as a drop target: a drop back on the desktop is a move, a drop anywhere else is a drag-out.
     BeginIconDrag(ItemDragPayload),
     Trash(PathBuf),
+    /// BL4949: launch an application by name (the weather setup action on the weather card).
+    LaunchApp(String),
     /// Something changed that must be painted.
     Redraw,
 }
@@ -186,6 +188,8 @@ enum Owner {
     Sheaf,
     Panel,
     Tile(SheafId),
+    /// BL4928: a widget is being dragged (or simply pressed, so the click does not fall through to the grid).
+    Widget(crate::widgets::Kind),
 }
 
 /// Where an open Grid or List panel is.
@@ -258,6 +262,12 @@ pub struct Desktop {
     typeahead: String,
     /// BL2771: whether desktop icons are visible (opt-in, off by default).
     pub show_icons: bool,
+    /// BL4928: the desktop widgets (glass clock, weather, today, battery, notes) and their layout.
+    pub widgets: crate::widgets::Widgets,
+    /// BL4928: the widget being dragged and the grab offset inside its rect, points.
+    widget_drag: Option<(crate::widgets::Kind, (f32, f32))>,
+    /// BL4928: the last minute the clock widget showed (a redraw when it turns).
+    clock_line: String,
 }
 
 impl Desktop {
@@ -268,6 +278,7 @@ impl Desktop {
         // BL2773: prefer desktop.json `desktop_sort` over layout file sort; fall back to layout.
         let sort = store::read_desktop_sort().unwrap_or_else(|| saved.sort_key());
         let show_icons_init = saved.show_icons;
+        let widgets_init = if saved.widgets.is_empty() { crate::widgets::Widgets::default_set() } else { saved.widgets.clone() };
         let mut d = Desktop {
             dir,
             size,
@@ -307,8 +318,18 @@ impl Desktop {
             panel_press: None,
             typeahead: String::new(),
             show_icons: show_icons_init,
+            widgets: widgets_init,
+            widget_drag: None,
+            clock_line: String::new(),
         };
         d.tiles.sort = Some(sort);
+        // BL4949: widgets saved from a bigger display are clamped into this display's
+        // usable bounds on load (the removed clock and calendar kinds were dropped in
+        // from_json).
+        {
+            let (cols, rows) = d.grid();
+            d.widgets.clamp_into_grid(cols, rows);
+        }
         d.scan(false);
         d
     }
@@ -668,6 +689,8 @@ impl Desktop {
             }
         }
         self.saved.sheaves = sheaves;
+        // BL4928: the widget layout persists with the rest of the desktop.
+        self.saved.widgets = self.widgets.clone();
         if let Some(p) = &self.save_path {
             if let Err(e) = store::save_with_sheaf(p, &self.saved) {
                 log::warn!("desktop layout not saved to {}: {e}", p.display());
@@ -692,7 +715,11 @@ impl Desktop {
         let was = self.is_animating();
         self.sheaves.tick(dt_ms);
         self.drive_thumbnails();
-        was || self.is_animating()
+        // BL4928: the clock widget follows the minute — a redraw when it turns.
+        let now = chrono::Local::now().format("%H:%M").to_string();
+        let turned = self.clock_line != now;
+        self.clock_line = now;
+        was || self.is_animating() || turned
     }
 
     // ---- Grid and List panels ----
@@ -810,6 +837,7 @@ impl Desktop {
         let p = Point { x: x as f64, y: y as f64 };
         self.pointer = p;
         match self.owner {
+            Owner::Widget(_) => vec![Effect::Redraw],
             Owner::Sheaf => {
                 let acts = self.sheaves.pointer(Pointer::Move(p), 0);
                 let mut fx = self.run_sheaf(acts);
@@ -866,6 +894,15 @@ impl Desktop {
         if self.rename.is_some() {
             return self.commit_rename();
         }
+        // BL4928: a widget under the pointer takes the press (drag to move, snapped on release)
+        if let Some(kind) = crate::widgets::kind_at(&self.widgets, p.x as f32, p.y as f32) {
+            self.owner = Owner::Widget(kind);
+            self.selected = None;
+            if let Some((wx, wy, _, _)) = crate::widgets::rect_of(&self.widgets, kind) {
+                self.widget_drag = Some((kind, (p.x as f32 - wx, p.y as f32 - wy)));
+            }
+            return vec![Effect::Redraw];
+        }
         // an open Grid or List panel takes the presses inside it; a click anywhere else is the sheaf's (click-away gathers)
         if let Some(id) = self.panel_sheaf() {
             if let Some(g) = self.panel_geom(id) {
@@ -905,6 +942,25 @@ impl Desktop {
     fn left_up(&mut self, p: Point, now_ms: u64) -> Vec<Effect> {
         let owner = std::mem::replace(&mut self.owner, Owner::None);
         match owner {
+            Owner::Widget(kind) => {
+                // BL4949: a click (no cell change) on the weather card is the one clear setup
+                // action inside the smaller card — it opens Weather. Otherwise the widget snaps
+                // to the nearest free cell inside the usable display bounds and persists.
+                let before = self.widgets.list.iter().find(|w| w.kind == kind).map(|w| (w.col, w.row));
+                if let Some((_, (gx, gy))) = self.widget_drag.take() {
+                    let (cols, rows) = self.grid();
+                    let col = (((p.x as f32 - gx) - crate::layout::ORIGIN_X) / crate::layout::CELL).round().max(0.0) as u16;
+                    let row = (((p.y as f32 - gy) - crate::layout::ORIGIN_Y) / crate::layout::CELL).round().max(0.0) as u16;
+                    self.widgets.move_to(kind, col, row, cols, rows);
+                    self.widgets.clamp_into_grid(cols, rows);
+                    self.persist();
+                }
+                let after = self.widgets.list.iter().find(|w| w.kind == kind).map(|w| (w.col, w.row));
+                if kind == crate::widgets::Kind::Weather && before == after {
+                    return vec![Effect::LaunchApp("sankasi-weather".into()), Effect::Redraw];
+                }
+                vec![Effect::Redraw]
+            }
             Owner::Menu | Owner::None => vec![],
             Owner::Panel => {
                 let up_on = self.panel_sheaf().and_then(|id| self.panel_geom(id).and_then(|g| self.panel_item_at(&g, p)).map(|i| (id, i)));
@@ -1053,7 +1109,21 @@ impl Desktop {
             .into_iter()
             .collect();
         let tile = hit.and_then(|id| self.tiles.tile(id)).unwrap_or(TileState::default());
-        let items = menu::desktop_menu(&selection, self.sort, tile);
+        let mut items = menu::desktop_menu(&selection, self.sort, tile);
+        // BL4928: the Options row is Edit Widgets — each choice toggles that widget kind.
+        // BL4949: plus one clear Compact Widgets action (the automatic compact arrangement).
+        if let Some(o) = items.iter_mut().find(|i| i.verb == Verb::Options) {
+            let mut choices: Vec<menu::Choice> = crate::widgets::Kind::ALL
+                .iter()
+                .map(|&k| menu::Choice {
+                    action: menu::Action::WidgetToggle,
+                    label: k.label().into(),
+                    checked: self.widgets.list.iter().any(|w| w.kind == k),
+                })
+                .collect();
+            choices.push(menu::Choice { action: menu::Action::WidgetCompact, label: "Compact Widgets".into(), checked: false });
+            o.choices = choices;
+        }
         self.menu = Some(Menu::new(p, items, hit, self.size));
     }
 
@@ -1077,9 +1147,22 @@ impl Desktop {
                 }
             }
             Some(MenuHit::Choice(i, j)) => {
-                let (action, target) = (m.items[i].choices[j].action, m.target);
+                let choice = m.items[i].choices[j].clone();
+                let target = m.target;
                 self.menu = None;
-                self.apply_menu_action(action, target);
+                // BL4949: the automatic compact arrangement of the desktop widgets.
+                if choice.action == MenuAction::WidgetCompact {
+                    self.compact_widgets();
+                    return vec![Effect::Redraw];
+                }
+                // BL4928: the Options submenu is Edit Widgets: each choice toggles that widget.
+                if choice.action == MenuAction::WidgetToggle {
+                    if let Some(kind) = crate::widgets::Kind::ALL.iter().copied().find(|k| k.label() == choice.label) {
+                        self.toggle_widget(kind);
+                    }
+                    return vec![Effect::Redraw];
+                }
+                self.apply_menu_action(choice.action, target);
                 vec![Effect::Redraw]
             }
             None => vec![Effect::Redraw],
@@ -1121,7 +1204,30 @@ impl Desktop {
                 }
                 self.persist();
             }
+            // BL4928: the Edit Widgets choice is intercepted in menu_click; nothing to do here.
+            // BL4949: the compact arrangement is intercepted in menu_click too.
+            MenuAction::WidgetToggle | MenuAction::WidgetCompact => {}
         }
+    }
+
+    /// BL4928 (BL4949): the Edit Widgets toggle: the kind is added at a free spot inside
+    /// the usable bounds or removed; the layout persists.
+    pub fn toggle_widget(&mut self, kind: crate::widgets::Kind) {
+        if self.widgets.list.iter().any(|w| w.kind == kind) {
+            self.widgets.remove(kind);
+        } else {
+            let (cols, rows) = self.grid();
+            self.widgets.add(kind, 2, 1, cols, rows);
+        }
+        self.persist();
+    }
+
+    /// BL4949: the automatic compact arrangement — every widget packed tight into the
+    /// top-right of the usable bounds; the layout persists.
+    pub fn compact_widgets(&mut self) {
+        let (cols, rows) = self.grid();
+        self.widgets.compact(cols, rows);
+        self.persist();
     }
 
     // ---- keyboard ----
@@ -2156,6 +2262,7 @@ mod bl2771_tests {
             positions: Default::default(),
             sheaves: Default::default(),
             show_icons: true,
+            widgets: Default::default(),
         };
         store::save(&save_path, &saved).unwrap();
         let desktop = Desktop::new(dir.path().join("Desktop"), (1920.0, 1080.0), Some(save_path));

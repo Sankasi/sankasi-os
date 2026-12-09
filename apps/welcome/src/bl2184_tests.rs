@@ -5,6 +5,7 @@
 //! instead of navigating back or closing.
 
 use crate::{Click, WelcomeState, WelcomeStep};
+use crate::{FOCUS_BACK, FOCUS_NEXT, FOCUS_SKIP};
 
 /// Simulate pressing Enter (keycode 28): select focused choice and advance; at Done, return Finish.
 fn press_enter(state: &mut WelcomeState) -> Click {
@@ -108,9 +109,11 @@ fn bl2184_tab_moves_focus_forward_within_step() {
     }
     assert_eq!(state.focus, lang_count - 1, "focus reaches last item");
 
-    // Tab past the end stays on the last item (no wrap).
+    // BL2184: focus reaches the last item; BL4991 revises the old "no wrap" rule:
+    // Tab past the end walks into the footer's Back button (the main actions are
+    // keyboard-reachable), which is the behaviour bl4991_tests covers too.
     press_tab(&mut state);
-    assert_eq!(state.focus, lang_count - 1, "Tab past end stays on last item");
+    assert_eq!(state.focus, FOCUS_BACK, "Tab past the last item lands on the footer's Back");
 }
 
 /// BL2184: Right key behaves identically to Tab (moves focus forward).
@@ -186,7 +189,7 @@ fn bl2184_escape_during_task_shows_quit_confirmation() {
         "Escape during task returns ConfirmQuit");
     assert!(state.quit_confirm, "quit_confirm is set after Escape during task");
     assert_eq!(state.step, WelcomeStep::Keyboard,
-        "step did NOT change — Escape showed confirmation instead of navigating");
+        "step did NOT change - Escape showed confirmation instead of navigating");
 
     // Second Escape: dismiss confirmation, still on the same step.
     assert_eq!(press_escape(&mut state), Click::ConfirmQuit,

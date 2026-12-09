@@ -82,7 +82,7 @@ fn bl4704_caret_focus_and_notifications_clear_at_1920x1080() {
 
     // Precise focus outline: 1.5 px stroke exactly on the field rect.
     let src = include_str!("ui.rs");
-    assert!(src.contains("stroke_rr(buf, field, 10.0, 1.5"), "BL4704: the focused field outline hugs the field rect (1.5 px)");
+    assert!(src.contains("stroke_rr(buf, field, cap_r, 1.5"), "BL4704: the focused field outline hugs the field rect (1.5 px)");
 
     // Notification strip: the bottom ~100 px of the screen is where shell
     // notifications appear at 1920x1080 — the card must not reach into it.

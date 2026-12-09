@@ -54,7 +54,7 @@ pub fn generate_help_html() -> String {
     html.push_str(".subtopic { margin-left: 16px; margin-bottom: 16px; }\n");
     html.push_str(".version { font-size: 11px; color: #666; margin-top: 32px; }\n");
     html.push_str("</style>\n</head>\n<body>\n");
-    html.push_str(&format!("<h1>Sankasi OS Help — v{}</h1>\n", os_version()));
+    html.push_str(&format!("<h1>Sankasi OS Help - v{}</h1>\n", os_version()));
 
     for cat in CATEGORIES {
         html.push_str(&format!("<div class=\"category\">\n<h2>{} {}</h2>\n", cat.icon, cat.name));
@@ -86,7 +86,7 @@ pub fn generate_help_html() -> String {
         html.push_str("</div>\n");
     }
 
-    html.push_str(&format!("<div class=\"version\">Sankasi OS {} — offline help bundle</div>\n", os_version()));
+    html.push_str(&format!("<div class=\"version\">Sankasi OS {} - offline help bundle</div>\n", os_version()));
     html.push_str("</body>\n</html>\n");
     html
 }
@@ -276,7 +276,7 @@ pub const CATEGORIES: &[Category] = &[
                 description: "Three steps to get up and running.",
                 // BL3486: three-step quickstart with settings:// deep links.
                 // Links styled as body 13 px text_link with underline on hover at fast (140 ms).
-                content: "Get started with Sankasi OS in three steps:\n\n1. Connect network — set up Wi-Fi or Ethernet\n   → sankasi-settings://network\n\n2. Create account — add your user profile\n   → sankasi-settings://users\n\n3. Explore apps — browse and install from the Store\n   → sankasi-settings://apps\n\nClick any link above to open the corresponding Settings pane.",
+                content: "Get started with Sankasi OS in three steps:\n\n1. Connect network - set up Wi-Fi or Ethernet\n   → sankasi-settings://network\n\n2. Create account - add your user profile\n   → sankasi-settings://users\n\n3. Explore apps - browse and install from the Store\n   → sankasi-settings://apps\n\nClick any link above to open the corresponding Settings pane.",
             },
             Subtopic {
                 title: "Welcome to Sankasi OS",
@@ -286,7 +286,7 @@ pub const CATEGORIES: &[Category] = &[
             Subtopic {
                 title: "Keyboard Shortcuts",
                 description: "Essential shortcuts for navigation and window management.",
-                content: "Common shortcuts:\n• Super+Q — close focused window\n• Super+Tab — switch windows\n• Super+1..9 — switch to workspace\n• Ctrl+Alt+Del — lock screen\n• Super+Space — open launcher\n• Print — screenshot\n\nAll shortcuts are configurable in Settings → Keyboard.",
+                content: "Common shortcuts:\n• Super+Q - close focused window\n• Super+Tab - switch windows\n• Super+1..9 - switch to workspace\n• Ctrl+Alt+Del - lock screen\n• Super+Space - open launcher\n• Print - screenshot\n\nAll shortcuts are configurable in Settings → Keyboard.",
             },
         ],
     },

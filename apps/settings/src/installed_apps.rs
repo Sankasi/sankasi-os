@@ -5,10 +5,13 @@
 //! for production). Open action launches the app via gtk-launch or xdg-open.
 
 use std::collections::HashMap;
+#[cfg(test)]
 use std::path::PathBuf;
 use std::process::Command;
 
-use crate::default_apps::{default_desktop_dirs, scan_installed_apps, DesktopEntry};
+use crate::default_apps::default_desktop_dirs;
+#[cfg(test)]
+use crate::default_apps::{scan_installed_apps, DesktopEntry};
 
 /// An installed application with metadata for display in Settings > Apps.
 #[derive(Debug, Clone, PartialEq)]
@@ -33,7 +36,7 @@ impl InstalledApp {
         match self.size_kb {
             Some(kb) if kb >= 1024 => format!("{:.1} MB", kb as f64 / 1024.0),
             Some(kb) => format!("{} KB", kb),
-            None => "—".to_string(),
+            None => "-".to_string(),
         }
     }
 }
@@ -422,7 +425,7 @@ mod tests {
             source: "system".into(),
             notifications_enabled: true,
         };
-        assert_eq!(app.size_display(), "—");
+        assert_eq!(app.size_display(), "-");
     }
 
     /// BL101: query_dpkg_sizes returns empty map for non-existent packages.

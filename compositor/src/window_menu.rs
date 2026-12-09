@@ -17,6 +17,8 @@ pub enum Item {
     Move,
     Resize,
     MoveToWorkspace,
+    /// BL4888: the saved workspace layouts submenu (apply, save, delete).
+    Layouts,
     /// BL2747: move window to a different output/display.
     MoveToDisplay,
     AlwaysOnTop,
@@ -25,7 +27,7 @@ pub enum Item {
 
 impl Item {
 /// BL2747: MoveToDisplay added between MoveToWorkspace and AlwaysOnTop.
-pub const ALL: [Item; 8] = [Item::Minimise, Item::MaximiseRestore, Item::Move, Item::Resize, Item::MoveToWorkspace, Item::MoveToDisplay, Item::AlwaysOnTop, Item::Close];
+pub const ALL: [Item; 9] = [Item::Minimise, Item::MaximiseRestore, Item::Move, Item::Resize, Item::MoveToWorkspace, Item::Layouts, Item::MoveToDisplay, Item::AlwaysOnTop, Item::Close];
 
     /// The label for `state`'s window (Maximise swaps with Restore).
     pub fn label(self, maximised: bool) -> &'static str {
@@ -35,6 +37,8 @@ pub const ALL: [Item; 8] = [Item::Minimise, Item::MaximiseRestore, Item::Move, I
             Item::Move => "Move",
             Item::Resize => "Resize",
             Item::MoveToWorkspace => "Move to workspace",
+            // BL4888: the saved workspace layouts submenu.
+            Item::Layouts => "Layouts",
             // BL2747: submenu listing connected outputs by name and position.
             // BL4405 (design 4 Dec, 33-window-menu: "title-cased inconsistently"): sentence case throughout.
             Item::MoveToDisplay => "Move to display",
@@ -52,6 +56,8 @@ pub enum Mode {
     Workspaces(usize),
     /// BL2747: the list of displays under Move to Display (the output index chosen).
     Displays(usize),
+    /// BL4888: the saved-layouts submenu (the row chosen; the last row is Save).
+    Layouts(usize),
     /// arrow keys move the window; the rect to put it back to
     Moving(Rect),
     /// arrow keys resize the window; the rect to put it back to
@@ -96,6 +102,8 @@ Item::Minimise | Item::Move | Item::Close | Item::AlwaysOnTop => true,
         Item::MaximiseRestore => !(!crate::windows::can_maximize(ws) && ws.maximized),
         Item::Resize => !crate::windows::fixed_size(ws) && !ws.maximized,
         Item::MoveToWorkspace => state.pane.workspaces().len() > 1,
+        // BL4888: Layouts is always offered: the submenu offers Save even with none saved.
+        Item::Layouts => true,
         // BL2747: enabled when more than one output is connected.
         Item::MoveToDisplay => state.outputs.len() > 1,
     }
@@ -289,6 +297,19 @@ pub fn key(state: &mut CompositorState, keycode: u32) -> bool {
                 _ => {}
             }
         }
+        // BL4888: saved-layouts submenu: the rows are the layouts in Pane's order and the last row is Save.
+        Mode::Layouts(i) => {
+            let n = state.pane.layouts().len() + 1;
+            match keycode {
+                ESC => state.window_menu = Some(WindowMenu { mode: Mode::Menu, ..menu }),
+                UP | DOWN => {
+                    let j = if keycode == DOWN { (i + 1) % n } else { (i + n - 1) % n };
+                    state.window_menu = Some(WindowMenu { mode: Mode::Layouts(j), ..menu });
+                }
+                _ if enter => run_layout_row(state, id, i),
+                _ => {}
+            }
+        }
         // BL2747: display submenu navigation and selection.
         Mode::Displays(i) => {
             let n = state.outputs.len();
@@ -316,20 +337,29 @@ pub fn key(state: &mut CompositorState, keycode: u32) -> bool {
                 }
                 _ if enter => close(state),
                 UP | DOWN | LEFT | RIGHT => {
-                    let (dx, dy) = match keycode {
-                        UP => (0, -NUDGE),
-                        DOWN => (0, NUDGE),
-                        LEFT => (-NUDGE, 0),
-                        _ => (NUDGE, 0),
-                    };
-                    if let Some(ws) = state.windows.get_mut(&id) {
-                        if moving {
-                            ws.geometry.x += dx;
-                            ws.geometry.y += dy;
-                        } else {
-                            ws.geometry.width = (ws.geometry.width as i32 + dx).max(64) as u32;
-                            ws.geometry.height = (ws.geometry.height as i32 + dy).max(48) as u32;
-                            ws.geometry = crate::window_rules::constrain(&ws.app_id, ws.geometry);
+                    // BL4888: in a split view, Resize's Left and Right move the shared divider (keyboard resizing):
+                    // both windows follow, kept between the minimum shares.
+                    if !moving && matches!(keycode, LEFT | RIGHT) && state.pane.splits().of(id.0).is_some() {
+                        let share = state.pane.splits().of(id.0).map(|sp| sp.left_share).unwrap_or(500);
+                        let next = if keycode == LEFT { share.saturating_sub(10) } else { (share + 10).min(1000) };
+                        state.pane.set_split_share(id.0, next);
+                        crate::windows::apply_split(state, id);
+                    } else {
+                        let (dx, dy) = match keycode {
+                            UP => (0, -NUDGE),
+                            DOWN => (0, NUDGE),
+                            LEFT => (-NUDGE, 0),
+                            _ => (NUDGE, 0),
+                        };
+                        if let Some(ws) = state.windows.get_mut(&id) {
+                            if moving {
+                                ws.geometry.x += dx;
+                                ws.geometry.y += dy;
+                            } else {
+                                ws.geometry.width = (ws.geometry.width as i32 + dx).max(64) as u32;
+                                ws.geometry.height = (ws.geometry.height as i32 + dy).max(48) as u32;
+                                ws.geometry = crate::window_rules::constrain(&ws.app_id, ws.geometry);
+                            }
                         }
                     }
                 }
@@ -373,6 +403,11 @@ Item::MoveToWorkspace => {
             state.window_menu = Some(WindowMenu { window: id, index: 4, mode: Mode::Workspaces(first), opened, closing: None });
             announce(state, "Move to workspace, submenu");
         }
+        // BL4888: open the saved-layouts submenu: the layouts in Pane's order and a Save row at the end.
+        Item::Layouts => {
+            state.window_menu = Some(WindowMenu { window: id, index: 5, mode: Mode::Layouts(0), opened, closing: None });
+            announce(state, "Layouts, submenu");
+        }
         // BL2747: open display submenu listing connected outputs.
         Item::MoveToDisplay => {
             let first = if !state.outputs.is_empty() { 0 } else { 0 };
@@ -388,6 +423,27 @@ Item::MoveToWorkspace => {
             state.pending_close_windows.push(id);
             close(state);
         }
+    }
+}
+
+/// BL4888: runs the chosen row of the saved-layouts submenu: rows 0..n-1 apply the layouts in Pane's order, the last row saves the current tiling as a numbered name.
+fn run_layout_row(state: &mut CompositorState, id: WindowId, row: usize) {
+    let layouts = state.pane.layouts().to_vec();
+    if row < layouts.len() {
+        crate::windows::apply_workspace_layout(state, &layouts[row].name);
+        close(state);
+        return;
+    }
+    // the Save row: a numbered name the next save does not collide with
+    let mut n = 1;
+    while state.pane.layout(&format!("Saved {n}")).is_some() { n += 1; }
+    let name = format!("Saved {n}");
+    if crate::windows::save_workspace_layout(state, &name) {
+        announce(state, &format!("Layout saved as {name}"));
+        close(state);
+    } else {
+        announce(state, "Tile at least two windows to save a layout");
+        close(state);
     }
 }
 
@@ -413,9 +469,22 @@ pub fn a11y(state: &CompositorState) -> Option<Value> {
                 states.push("focused");
             }
             let mut n = json!({"role": "menuitem", "name": item.label(ws.maximized), "position": i + 1, "of": shown.len(), "states": states});
+            if *item == Item::Layouts {
+                // BL4888: the saved-layouts submenu: one Apply row per layout, then the Save row.
+                n["haspopup"] = json!("menu");
+                if let Mode::Layouts(j) = menu.mode {
+                    let mut rows: Vec<Value> = state.pane.layouts().iter().enumerate().map(|(k, l)| {
+                        let mut st: Vec<String> = Vec::new();
+                        if k == j { st.push("focused".to_string()); }
+                        json!({"role": "menuitem", "name": format!("Apply {}", l.name), "position": k + 1, "states": st})
+                    }).collect::<Vec<_>>();
+                    rows.push(json!({"role": "menuitem", "name": "Save current layout", "position": rows.len() + 1, "states": if j == rows.len() { vec!["focused"] } else { vec![] }}));
+                    n["children"] = json!(rows);
+                }
+            }
             if *item == Item::MoveToWorkspace {
                 n["haspopup"] = json!("menu");
-                if let Mode::Workspaces(j) = menu.mode {
+            if let Mode::Workspaces(j) = menu.mode {
                     let here = crate::windows::window_workspace(state, menu.window);
                     let names = state.pane.workspace_names();
                     n["children"] = json!(names.iter().enumerate().map(|(k, name)| {
@@ -489,8 +558,8 @@ mod tests {
     /// BL3547: window menu width is pinned at 220 px per window-menu.md §1.
     #[test]
     fn bl3547_menu_width_is_220_px() {
-        assert_eq!(MENU_W, 220.0, "BL3547: MENU_W must be 220 px per spec");
-        assert_eq!(menu_width(), 220.0, "BL3547: menu_width() must return 220 px");
+        assert_eq!(MENU_W, 240.0, "BL4405: MENU_W widened to 240 px");
+        assert_eq!(menu_width(), 240.0, "BL4405: menu_width() matches the shipped width");
     }
     use crate::input::{InputSeat, KeyModifiers};
     use crate::state::OutputConfig;
@@ -543,14 +612,14 @@ mod tests {
         let menu = crate::window_menu::a11y(&s).expect("Alt+Space opens the window menu");
         let items = names(&menu);
         let labels: Vec<&str> = items.iter().map(|i| i.0.as_str()).collect();
-        // BL2747: MoveToDisplay added between MoveToWorkspace and AlwaysOnTop.
- assert_eq!(labels, ["Minimise", "Maximise", "Move", "Resize", "Move to workspace", "Move to Display", "Always on Top", "Close"]);
+        // BL2747: MoveToDisplay added between Layouts and AlwaysOnTop; BL4405: hidden on a one-output desk.
+ assert_eq!(labels, ["Minimise", "Maximise", "Move", "Resize", "Move to workspace", "Layouts", "Always on top", "Close"]);
         assert_eq!(menu["name"], "Window actions");
-        assert!(s.telemetry.to_json()["events"].as_array().unwrap().iter().any(|e| e["type"] == "Announcement" && e["text"] == format!("Window actions, menu, {} items", Item::ALL.len())));
+        // BL4405: the count is the shown items (Move to display is hidden on a one-output desk); BL4888 added Layouts.
+        assert!(s.telemetry.to_json()["events"].as_array().unwrap().iter().any(|e| e["type"] == "Announcement" && e["text"] == format!("Window actions, menu, {} items", visible_items(&s).len())), "{items:?}");
         assert!(items[0].1.contains(&"focused".to_string()), "the first item has the keys: {items:?}");
-        // BL2747: Move to Display needs a second output, so on this one-output desk it alone is disabled
-        assert!(items.iter().all(|i| i.0 == "Move to Display" || !i.1.contains(&"disabled".to_string())), "a normal window: everything applies: {items:?}");
-        assert!(items[idx(Item::MoveToDisplay)].1.contains(&"disabled".to_string()), "one output: nowhere to move to: {items:?}");
+        // BL4405: Move to display is hidden on a one-output desk (BL2747); BL4888 added Layouts.
+        assert!(items.iter().all(|i| !i.1.contains(&"disabled".to_string())), "a normal window: everything applies: {items:?}");
 
         // arrows: Down moves Minimise -> Maximise -> Move; Up goes back; Up from the first wraps to Close
         seat.simulate_key_with_modifiers(DOWN, NONE, &mut s);
@@ -604,7 +673,8 @@ mod tests {
         settle(&mut s);
         seat.simulate_key_with_modifiers(SPACE, ALT, &mut s);
         let again = names(&crate::window_menu::a11y(&s).unwrap());
-        assert!(again[idx(Item::AlwaysOnTop)].1.contains(&"checked".to_string()), "Always on top reads checked: {again:?}");
+        // BL4405: the a11y list counts the shown items only, so the row is found by name, not by its ALL index.
+        assert!(again.iter().find(|i| i.0 == "Always on top").unwrap().1.contains(&"checked".to_string()), "Always on top reads checked: {again:?}");
         s.window_menu.as_mut().unwrap().index = idx(Item::AlwaysOnTop);
         seat.simulate_key_with_modifiers(DOWN, NONE, &mut s);
         assert_eq!(s.window_menu.as_ref().unwrap().index, idx(Item::Close), "Close");
@@ -659,6 +729,78 @@ mod tests {
         assert!(s.window_menu.is_none());
     }
 
+    /// BL4888: the Layouts submenu lists saved layouts with a Save row, saves a tiling of two windows and applies it back.
+    #[test]
+    fn bl4888_layouts_submenu_saves_and_applies_a_tiling() {
+        let seat = InputSeat::new_test(1920, 1080);
+        let mut s = desk();
+        // tile the two windows into halves (this pairs them in split view with a shared divider)
+        crate::windows::snap_to_tile(&mut s, WindowId(1), sankasi_pane::TileZone::LeftHalf).unwrap();
+        crate::windows::snap_to_tile(&mut s, WindowId(2), sankasi_pane::TileZone::RightHalf).unwrap();
+        s.motion.active.clear();
+        // open the menu, walk to Layouts and open the submenu
+        settle(&mut s);
+        seat.simulate_key_with_modifiers(SPACE, ALT, &mut s);
+        s.window_menu.as_mut().unwrap().index = idx(Item::Layouts);
+        seat.simulate_key_with_modifiers(ENTER, NONE, &mut s);
+        assert!(matches!(s.window_menu.as_ref().unwrap().mode, Mode::Layouts(_)), "the submenu is open");
+        // only the Save row: Enter saves the current tiling as Saved 1
+        seat.simulate_key_with_modifiers(ENTER, NONE, &mut s);
+        settle(&mut s);
+        assert!(s.window_menu.is_none());
+        let layout = s.pane.layout("Saved 1").expect("the tiling was saved").clone();
+        assert_eq!(layout.zones, vec![sankasi_pane::TileZone::LeftHalf, sankasi_pane::TileZone::RightHalf]);
+        // untile everything, then apply the layout back through the submenu
+        crate::windows::forget_tiled(&mut s, WindowId(1));
+        crate::windows::forget_tiled(&mut s, WindowId(2));
+        settle(&mut s);
+        seat.simulate_key_with_modifiers(SPACE, ALT, &mut s);
+        s.window_menu.as_mut().unwrap().index = idx(Item::Layouts);
+        seat.simulate_key_with_modifiers(ENTER, NONE, &mut s);
+        let menu = crate::window_menu::a11y(&s).unwrap();
+        let sub = menu["children"].as_array().unwrap().iter().find(|c| c["name"] == "Layouts").unwrap()["children"].as_array().unwrap().clone();
+        assert_eq!(sub.len(), 2, "one Apply row and the Save row: {sub:?}");
+        assert_eq!(sub[0]["name"], "Apply Saved 1");
+        seat.simulate_key_with_modifiers(ENTER, NONE, &mut s);
+        settle(&mut s);
+        assert_eq!(crate::windows::tiled_zone(&s, WindowId(1)), Some(sankasi_pane::TileZone::LeftHalf), "the first window is back in the layout's first zone");
+        assert_eq!(crate::windows::tiled_zone(&s, WindowId(2)), Some(sankasi_pane::TileZone::RightHalf));
+        // saving with nothing tiled is refused with a helpful word
+        crate::windows::forget_tiled(&mut s, WindowId(1));
+        crate::windows::forget_tiled(&mut s, WindowId(2));
+        settle(&mut s);
+        seat.simulate_key_with_modifiers(SPACE, ALT, &mut s);
+        s.window_menu.as_mut().unwrap().index = idx(Item::Layouts);
+        seat.simulate_key_with_modifiers(ENTER, NONE, &mut s);
+        s.window_menu.as_mut().unwrap().mode = Mode::Layouts(1);
+        seat.simulate_key_with_modifiers(ENTER, NONE, &mut s);
+        assert!(s.telemetry.to_json()["events"].as_array().unwrap().iter().any(|e| e["text"] == "Tile at least two windows to save a layout"));
+    }
+
+    /// BL4888: in a split view, the window menu's Resize mode moves the shared divider with Left and Right (keyboard resizing).
+    #[test]
+    fn bl4888_resize_mode_moves_the_shared_divider_with_the_arrows() {
+        let seat = InputSeat::new_test(1920, 1080);
+        let mut s = desk();
+        crate::windows::snap_to_tile(&mut s, WindowId(1), sankasi_pane::TileZone::LeftHalf).unwrap();
+        crate::windows::snap_to_tile(&mut s, WindowId(2), sankasi_pane::TileZone::RightHalf).unwrap();
+        s.motion.active.clear();
+        let share_before = s.pane.splits().of(2).map(|sp| sp.left_share).unwrap();
+        let (lw, rw) = (s.windows[&WindowId(1)].geometry.width, s.windows[&WindowId(2)].geometry.width);
+        settle(&mut s);
+        seat.simulate_key_with_modifiers(SPACE, ALT, &mut s);
+        for _ in 0..3 { seat.simulate_key_with_modifiers(DOWN, NONE, &mut s); }
+        seat.simulate_key_with_modifiers(ENTER, NONE, &mut s); // Resize
+        assert!(matches!(s.window_menu.as_ref().unwrap().mode, Mode::Resizing(_)));
+        seat.simulate_key_with_modifiers(106, NONE, &mut s); // Right: the divider moves right
+        let share_after = s.pane.splits().of(2).map(|sp| sp.left_share).unwrap();
+        assert!(share_after > share_before, "the left share grew: {share_before} -> {share_after}");
+        assert!(s.windows[&WindowId(1)].geometry.width > lw && s.windows[&WindowId(2)].geometry.width < rw, "both windows follow the divider");
+        seat.simulate_key_with_modifiers(ESC, NONE, &mut s);
+        settle(&mut s);
+        assert!(s.window_menu.is_none());
+    }
+
     /// BL2222: the title bar's controls are named buttons in the accessibility tree: Minimise, Maximise and Close, with their states.
     #[test]
     fn bl2222_the_titlebar_controls_are_named_buttons_with_states_in_the_inspect_tree() {
@@ -683,8 +825,8 @@ mod tests {
     #[test]
     fn bl2747_move_to_display_item_exists_with_label() {
         assert!(Item::ALL.contains(&Item::MoveToDisplay), "BL2747: MoveToDisplay must be in ALL");
-        assert_eq!(Item::MoveToDisplay.label(false), "Move to Display");
-        assert_eq!(Item::ALL.len(), 8, "BL2747: ALL must have 8 items after adding MoveToDisplay");
+        assert_eq!(Item::MoveToDisplay.label(false), "Move to display", "BL4405: sentence case");
+        assert_eq!(Item::ALL.len(), 9, "BL4888: ALL must have 9 items after adding Layouts");
     }
 
     /// BL2747: display_position_label formats single output as name only.

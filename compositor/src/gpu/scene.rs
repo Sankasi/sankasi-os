@@ -2560,7 +2560,7 @@ impl Scene {
                     gl_error = format_args!("{draw_err:#x}"),
                     viewport_w = w,
                     viewport_h = h,
-                    "SC9: GL error after base quad draw — GPU frame will be blank"
+                    "SC9: GL error after base quad draw - GPU frame will be blank"
                 );
             }
         }

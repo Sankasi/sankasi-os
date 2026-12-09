@@ -11,7 +11,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::config::{BellMode, CursorStyle, TermConfig};
+use crate::config::{CursorStyle, TermConfig};
 use sankasi_toolkit::render::Renderer;
 use sankasi_toolkit::text::FontCache;
 use sankasi_ui::theme::Theme;

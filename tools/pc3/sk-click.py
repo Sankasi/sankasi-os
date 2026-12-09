@@ -239,7 +239,15 @@ def fallback_click(x, y, button_code=272):
 # without serialization their key/click sequences interleave and corrupt
 # each other's state. Every sk-click invocation holds this lock for its
 # entire duration so only one input sequence runs at a time.
-LOCK_PATH = "/tmp/pc3-input.lock"
+# BL4863: the lock is PER-USER. The shared /tmp/pc3-input.lock was left
+# root-owned on the test laptop and os.open(O_CREAT|O_RDWR) then failed with EACCES for
+# the session user — every click and Tab of the tour was silently dropped
+# (stderr swallowed by the callers) and all 9 bar-popover captures plus the
+# focus-ring shot came out as the bare desktop. A per-uid path under /tmp
+# cannot be blocked by another account's stale file; the shared path is
+# still honoured through PC3_LOCK_PATH so cross-user serialization stays
+# possible where it is wanted.
+LOCK_PATH = os.environ.get("PC3_LOCK_PATH") or "/tmp/pc3-input.{}.lock".format(os.getuid())
 
 
 def acquire_input_lock():
@@ -249,7 +257,14 @@ def acquire_input_lock():
     if os.environ.get("_PC3_INPUT_LOCK_FD"):
         return None
     import fcntl as _fcntl
-    fd = os.open(LOCK_PATH, os.O_CREAT | os.O_RDWR, 0o644)
+    try:
+        fd = os.open(LOCK_PATH, os.O_CREAT | os.O_RDWR, 0o644)
+    except PermissionError:
+        # BL4863: a foreign-owned lock file must never silently kill injection again — say so and fall back to a
+        # per-process path rather than failing with no input delivered.
+        fallback = "/tmp/pc3-input.{}.{}.lock".format(os.getuid(), os.getpid())
+        print("input lock {} is not writable (foreign owner): falling back to {}".format(LOCK_PATH, fallback), file=sys.stderr)
+        fd = os.open(fallback, os.O_CREAT | os.O_RDWR, 0o644)
     print("waiting for PC3 input lock", file=sys.stderr)
     _fcntl.flock(fd, _fcntl.LOCK_EX)
     return fd

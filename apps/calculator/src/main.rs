@@ -8,7 +8,7 @@
 //! history requires confirmation.
 
 mod history;
-mod gui;
+mod ui;
 
 use std::io::{self, Write};
 
@@ -182,18 +182,25 @@ mod bl2672_tests {
         }
 
         // History must contain exactly 50 entries
-        assert_eq!(app.history_entries.len(), history::MAX_HISTORY,
+        assert_eq!(
+            app.history_entries.len(),
+            history::MAX_HISTORY,
             "BL2672: history must show {expected} most recent after 60 calculations",
-            expected = history::MAX_HISTORY);
+            expected = history::MAX_HISTORY
+        );
 
         // Newest entry must be "59 + 1" = "60"
-        assert_eq!(app.history_entries[0].expression, "59 + 1",
-            "BL2672: newest history entry must be the 60th calculation");
+        assert_eq!(
+            app.history_entries[0].expression, "59 + 1",
+            "BL2672: newest history entry must be the 60th calculation"
+        );
         assert_eq!(app.history_entries[0].result, "60");
 
         // Oldest surviving entry must be "10 + 1" = "11"
-        assert_eq!(app.history_entries[49].expression, "10 + 1",
-            "BL2672: oldest surviving entry must be the 11th calculation");
+        assert_eq!(
+            app.history_entries[49].expression, "10 + 1",
+            "BL2672: oldest surviving entry must be the 11th calculation"
+        );
 
         std::env::remove_var("XDG_DATA_HOME");
     }
@@ -222,10 +229,14 @@ mod bl2672_tests {
         app.select_history_entry(1);
 
         // Display must now show "10 * 5"
-        assert_eq!(app.display, "10 * 5",
-            "BL2672: clicking history entry must repopulate display with its expression");
-        assert!(!app.history_visible,
-            "BL2672: history panel must close after selecting an entry");
+        assert_eq!(
+            app.display, "10 * 5",
+            "BL2672: clicking history entry must repopulate display with its expression"
+        );
+        assert!(
+            !app.history_visible,
+            "BL2672: history panel must close after selecting an entry"
+        );
 
         std::env::remove_var("XDG_DATA_HOME");
     }
@@ -249,22 +260,35 @@ mod bl2672_tests {
 
         // Request clear — must show confirmation, not clear immediately
         app.request_clear();
-        assert!(app.confirm_clear_visible,
-            "BL2672: clear must require confirmation");
-        assert_eq!(app.history_entries.len(), 2,
-            "BL2672: history must NOT be cleared before confirmation");
+        assert!(
+            app.confirm_clear_visible,
+            "BL2672: clear must require confirmation"
+        );
+        assert_eq!(
+            app.history_entries.len(),
+            2,
+            "BL2672: history must NOT be cleared before confirmation"
+        );
 
         // Confirm clear
         app.confirm_clear();
-        assert_eq!(app.history_entries.len(), 0,
-            "BL2672: history must be empty after confirmed clear");
-        assert!(!app.confirm_clear_visible,
-            "BL2672: confirmation dialog must close after clear");
+        assert_eq!(
+            app.history_entries.len(),
+            0,
+            "BL2672: history must be empty after confirmed clear"
+        );
+        assert!(
+            !app.confirm_clear_visible,
+            "BL2672: confirmation dialog must close after clear"
+        );
 
         // Verify persistence: reload must also be empty
         let reloaded = history::load_history();
-        assert_eq!(reloaded.entries.len(), 0,
-            "BL2672: cleared history must persist across reload");
+        assert_eq!(
+            reloaded.entries.len(),
+            0,
+            "BL2672: cleared history must persist across reload"
+        );
 
         std::env::remove_var("XDG_DATA_HOME");
     }
@@ -285,8 +309,11 @@ mod bl2672_tests {
         app.cancel_clear();
 
         assert!(!app.confirm_clear_visible);
-        assert_eq!(app.history_entries.len(), 1,
-            "BL2672: cancelling clear must preserve history");
+        assert_eq!(
+            app.history_entries.len(),
+            1,
+            "BL2672: cancelling clear must preserve history"
+        );
 
         std::env::remove_var("XDG_DATA_HOME");
     }
@@ -311,8 +338,11 @@ mod bl2672_tests {
         // Second "session": verify history survived
         {
             let app = CalculatorApp::new();
-            assert_eq!(app.history_entries.len(), 2,
-                "BL2672: history must survive app restart");
+            assert_eq!(
+                app.history_entries.len(),
+                2,
+                "BL2672: history must survive app restart"
+            );
             assert_eq!(app.history_entries[0].expression, "99 - 1");
             assert_eq!(app.history_entries[1].expression, "42 / 6");
         }
@@ -335,7 +365,10 @@ mod bl2672_tests {
         assert!(app.history_visible, "BL2672: H key must open history panel");
 
         app.toggle_history();
-        assert!(!app.history_visible, "BL2672: H key must close history panel");
+        assert!(
+            !app.history_visible,
+            "BL2672: H key must close history panel"
+        );
 
         std::env::remove_var("XDG_DATA_HOME");
     }
@@ -352,7 +385,11 @@ mod bl2671_tests {
     #[test]
     fn bl2671_default_mode_is_basic() {
         let app = CalculatorApp::new();
-        assert_eq!(app.mode, CalcMode::Basic, "BL2671: default mode must be Basic");
+        assert_eq!(
+            app.mode,
+            CalcMode::Basic,
+            "BL2671: default mode must be Basic"
+        );
     }
 
     #[test]
@@ -361,10 +398,18 @@ mod bl2671_tests {
         assert_eq!(app.mode, CalcMode::Basic);
 
         app.toggle_mode();
-        assert_eq!(app.mode, CalcMode::Scientific, "BL2671: first toggle must switch to Scientific");
+        assert_eq!(
+            app.mode,
+            CalcMode::Scientific,
+            "BL2671: first toggle must switch to Scientific"
+        );
 
         app.toggle_mode();
-        assert_eq!(app.mode, CalcMode::Basic, "BL2671: second toggle must switch back to Basic");
+        assert_eq!(
+            app.mode,
+            CalcMode::Basic,
+            "BL2671: second toggle must switch back to Basic"
+        );
     }
 
     #[test]
@@ -408,9 +453,15 @@ mod bl2671_tests {
     #[test]
     fn bl2671_layout_constants_match_spec() {
         assert_eq!(BASIC_HEIGHT, 320, "BL2671: basic mode height 320 px");
-        assert_eq!(SCIENTIFIC_HEIGHT, 440, "BL2671: scientific mode height 440 px");
+        assert_eq!(
+            SCIENTIFIC_HEIGHT, 440,
+            "BL2671: scientific mode height 440 px"
+        );
         assert_eq!(MODE_SLIDE_MS, 200, "BL2671: mode slide animation 200 ms");
-        assert!((DISPLAY_FONT_SIZE - 24.0).abs() < f32::EPSILON, "BL2671: display font 24 px");
+        assert!(
+            (DISPLAY_FONT_SIZE - 24.0).abs() < f32::EPSILON,
+            "BL2671: display font 24 px"
+        );
     }
 
     #[test]
@@ -424,23 +475,161 @@ mod bl2671_tests {
         // Switch back to basic — expression/result must be retained.
         app.toggle_mode();
         assert_eq!(app.mode, CalcMode::Basic);
-        assert_eq!(app.display, "1", "BL2671: result retained after mode switch");
+        assert_eq!(
+            app.display, "1",
+            "BL2671: result retained after mode switch"
+        );
         assert_eq!(app.last_result.as_deref(), Some("1"));
     }
 }
 
 /// Format a float result: integers display without decimal point.
 fn format_result(value: f64) -> String {
- if value.fract() == 0.0 && value.abs() < 1e15 {
- format!("{}", value as i64)
- } else {
- format!("{value}")
- }
+    if value.fract() == 0.0 && value.abs() < 1e15 {
+        format!("{}", value as i64)
+    } else {
+        format!("{value}")
+    }
+}
+
+/// BL4989: the real shipped window path — glass template, keypad, keyboard
+/// shortcuts. The CLI REPL stays available with `--cli`.
+fn run_window() {
+    let mut window = match sankasi_toolkit::window::Window::new_with_size_limits(
+        sankasi_toolkit::window::WindowConfig {
+            title: "Calculator".into(),
+            width: ui::DEFAULT_SIZE.0,
+            height: ui::DEFAULT_SIZE.1,
+            app_id: "sankasi-calculator".into(),
+        },
+        ui::MIN_SIZE,
+        (0, 0),
+    ) {
+        Ok(w) => w,
+        Err(e) => {
+            eprintln!("sankasi-calculator: no window: {e}");
+            std::process::exit(1);
+        }
+    };
+    let theme_fn = sankasi_ui::theme::current_theme;
+    let mut theme = theme_fn();
+    let mut scale = window.scale_f();
+    let (mut lw, mut lh) = ui::DEFAULT_SIZE;
+    let mut renderer = sankasi_toolkit::render::Renderer::new_scaled_f(lw, lh, scale);
+    let mut glass_white = sankasi_toolkit::render::Renderer::new(1, 1);
+    let mut uist = ui::CalcUi::new();
+    uist.entries = history::entries_newest_first();
+    let mut pointer = (0i32, 0i32);
+    if !sankasi_toolkit::vibrancy::present_glass(
+        &mut window,
+        &mut renderer,
+        &mut glass_white,
+        &theme,
+        |b, t| uist.draw(b, t, (lw, lh)),
+    ) {
+        uist.draw(&mut renderer, &theme, (lw, lh));
+        window.present(renderer.pixels());
+    }
+    while !window.is_closed() {
+        let events = window.wait_events_or_fds(&[], 200);
+        let mut redraw = events.is_empty();
+        for ev in &events {
+            use sankasi_toolkit::window::WindowEvent;
+            match ev {
+                WindowEvent::RedrawNeeded => redraw = true,
+                WindowEvent::Resized { width, height } => {
+                    lw = (*width).max(1);
+                    lh = (*height).max(1);
+                    scale = window.scale_f();
+                    renderer.rescale_f(lw, lh, scale);
+                    redraw = true;
+                }
+                WindowEvent::Closed => return,
+                WindowEvent::PointerMotion { x, y } => {
+                    pointer = (*x as i32, *y as i32);
+                    uist.set_hover(pointer.0, pointer.1);
+                }
+                WindowEvent::PointerButton {
+                    button: 272,
+                    pressed: true,
+                } => {
+                    uist.press(pointer.0, pointer.1);
+                    redraw = true;
+                }
+                // BL4989: keyboard shortcuts for the main actions.
+                WindowEvent::Key {
+                    keycode: 1,
+                    pressed: true,
+                    ..
+                } => {
+                    uist.clear();
+                    redraw = true;
+                } // Esc: clear
+                WindowEvent::Key {
+                    keycode: 14,
+                    pressed: true,
+                    ..
+                } => {
+                    uist.backspace();
+                    redraw = true;
+                } // Backspace
+                WindowEvent::Key {
+                    keycode: 28 | 96,
+                    pressed: true,
+                    ..
+                } => {
+                    uist.evaluate();
+                    redraw = true;
+                } // Enter/ keypad Enter
+                WindowEvent::Key {
+                    keycode: 35,
+                    pressed: true,
+                    ..
+                } => {
+                    uist.run(ui::Action::History);
+                    redraw = true;
+                } // H
+                WindowEvent::TextInput { text } => {
+                    for c in text.chars() {
+                        match c {
+                            '0'..='9' | '.' | '%' => uist.input_char(c),
+                            '+' => uist.input_char('+'),
+                            '-' => uist.input_char('-'),
+                            '*' => uist.input_char('*'),
+                            '/' => uist.input_char('/'),
+                            _ => {}
+                        }
+                    }
+                    redraw = true;
+                }
+                _ => {}
+            }
+        }
+        if redraw {
+            theme = theme_fn();
+            if !sankasi_toolkit::vibrancy::present_glass(
+                &mut window,
+                &mut renderer,
+                &mut glass_white,
+                &theme,
+                |b, t| uist.draw(b, t, (lw, lh)),
+            ) {
+                uist.draw(&mut renderer, &theme, (lw, lh));
+                window.present(renderer.pixels());
+            }
+        }
+    }
 }
 
 fn main() {
     env_logger::init();
     log::info!("BL2672: sankasi-calculator starting");
+
+    // BL4989: the GUI window is the shipped path; `--cli` keeps the REPL.
+    if !std::env::args().skip(1).any(|a| a == "--cli") {
+        run_window();
+        return;
+    }
 
     let mut app = CalculatorApp::new();
 
@@ -464,7 +653,10 @@ fn main() {
                 if app.history_visible {
                     println!("--- History ({} entries) ---", app.history_entries.len());
                     for (i, entry) in app.history_entries.iter().enumerate() {
-                        println!("  [{i}] {} = {} ({})", entry.expression, entry.result, entry.timestamp);
+                        println!(
+                            "  [{i}] {} = {} ({})",
+                            entry.expression, entry.result, entry.timestamp
+                        );
                     }
                     println!("Type entry number to reinsert, 'x' to close.");
                 } else {

@@ -9,6 +9,9 @@ use super::appstream::AppInfo;
 /// user-friendly display categories used in the Store UI. Returns None for
 /// categories that don't map to any display group (e.g. "GTK", "Qt", "X-GNOME-*").
 pub(crate) fn map_to_freedesktop_category(raw: &str) -> Option<&'static str> {
+    // BL4845: categories intentionally appear in several groups (e.g. "Music" in
+    // Audio & Video and Education); the first arm wins, as before.
+    #[allow(unreachable_patterns)]
     match raw {
         // Audio & Video
         "Audio" | "Video" | "AudioVideo" | "Midi" | "Mixer" | "Sequencer"
@@ -18,14 +21,14 @@ pub(crate) fn map_to_freedesktop_category(raw: &str) -> Option<&'static str> {
         // Development
         "Development" | "Building" | "Database" | "Debugger" | "GUIDesigner"
         | "IDE" | "Profiling" | "ProjectManagement" | "RevisionControl"
-        | "Translation" | "WebDevelopment" => Some("Development"),
+        | "Translation" => Some("Development"),
 
         // Education
         "Education" | "Art" | "Astronomy" | "Biology" | "Chemistry"
         | "ComputerScience" | "Construction" | "DataVisualization"
         | "Economy" | "Electricity" | "Geography" | "Geology" | "Geoscience"
         | "History" | "Humanities" | "ImageProcessing" | "Languages"
-        | "Literature" | "Maps" | "Math" | "MedicalSoftware" | "Music"
+        | "Literature" | "Maps" | "Math" | "MedicalSoftware"
         | "NumericalAnalysis" | "ParallelComputing" | "Physics"
         | "Robotics" | "Spirituality" | "Sports" => Some("Education"),
 
@@ -44,31 +47,26 @@ pub(crate) fn map_to_freedesktop_category(raw: &str) -> Option<&'static str> {
         "Network" | "Chat" | "Dialup" | "Email" | "Feed" | "FileTransfer"
         | "HamRadio" | "InstantMessaging" | "IRCClient" | "News"
         | "P2P" | "RemoteAccess" | "Telephony" | "VideoConference"
-        | "WebBrowser" | "WebDevelopment" => Some("Internet"),
+        | "WebBrowser" => Some("Internet"),
 
         // Office
         "Office" | "Calendar" | "Chart" | "ContactManagement"
-        | "Dictionary" | "Finance" | "FlowChart" | "PDA" | "Photography"
-        | "Presentation" | "ProjectManagement" | "Publishing"
+        | "Dictionary" | "Finance" | "FlowChart" | "PDA"
+        | "Presentation"
         | "Spreadsheet" | "WordProcessor" => Some("Office"),
 
-        // Science
-        "Science" | "ArtificialIntelligence" | "Astronomy" | "Biology"
-        | "Chemistry" | "ComputerScience" | "DataVisualization"
-        | "Economy" | "Electricity" | "Geology" | "Geoscience"
-        | "ImageProcessing" | "Math" | "MedicalSoftware"
-        | "NumericalAnalysis" | "ParallelComputing" | "Physics"
-        | "Robotics" => Some("Science"),
+        // Science (the ids it shares with Education above are already matched there)
+        "Science" | "ArtificialIntelligence" => Some("Science"),
 
         // System
-        "System" | "Emulator" | "FileManager" | "Filesystem"
+        "System" | "FileManager" | "Filesystem"
         | "FileTools" | "Monitor" | "Security" | "TerminalEmulator"
         | "Accessibility" => Some("System"),
 
         // Utilities
         "Utility" | "Archiving" | "Calculator" | "Clock" | "Compression"
         | "ConsoleOnly" | "Core" | "DesktopSettings" | "Documentation"
-        | "Electronics" | "Engineering" | "FileTools"
+        | "Electronics" | "Engineering"
         | "Printing" | "TextEditor" | "TextTools" => Some("Utilities"),
 
         _ => None,

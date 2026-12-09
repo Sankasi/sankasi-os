@@ -131,7 +131,7 @@ pub fn run(req: &Request) -> Result<Answer, String> {
     let mut a11y_pub = sankasi_a11y::Publisher::new();
     a11y_pub.publish(&a11y::tree(&view));
     let (mut px, mut py) = (0.0f64, 0.0f64);
-    let mut shift = false;
+    let mut shift;
     while !window.is_closed() {
         let mut outcome = Outcome::None;
         let mut redraw = false;

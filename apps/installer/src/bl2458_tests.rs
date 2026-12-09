@@ -2,8 +2,8 @@
 //! fallback prompt; choosing offline skips package selection and proceeds
 //! with base packages only.
 
-use super::*;
 use crate::network_setup;
+use super::*;
 
 /// Helper: create an InstallerState with a selected disk so to_install_config works.
 fn state_with_disk() -> InstallerState {

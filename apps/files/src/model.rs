@@ -12,7 +12,9 @@ use std::time::SystemTime;
 #[cfg(unix)]
 extern crate libc;
 
-pub use crate::dialogs::{ActiveDialog, BatchRename, BatchRenameMode, CopyProgress, ConflictDialog, DeleteConfirm, PermBit, PermScope, Properties, PropertiesTab};
+pub use crate::dialogs::{ActiveDialog, BatchRename, CopyProgress};
+#[cfg(test)]
+pub use crate::dialogs::{BatchRenameMode, ConflictDialog, DeleteConfirm, PermBit, PermScope, Properties, PropertiesTab};
 
 /// A single directory entry (file or folder).
 #[derive(Clone, Debug)]
@@ -101,11 +103,15 @@ struct FolderPrefs {
     show_hidden: bool,
     /// BL1725: the sort runs against its natural direction.
     sort_reversed: bool,
+    /// BL4895: the view mode this folder was last seen in (None = the context default).
+    view: Option<crate::state::PersistedViewMode>,
+    /// BL4895: the density switch (Compact) as the folder last showed it.
+    compact: Option<bool>,
 }
 
 impl FolderPrefs {
     fn default() -> Self {
-        Self { sort_key: SortKey::Name, show_hidden: false, sort_reversed: false }
+        Self { sort_key: SortKey::Name, show_hidden: false, sort_reversed: false, view: None, compact: None }
     }
 }
 
@@ -271,6 +277,11 @@ pub struct FileModel {
     /// BL1725: what a folder with no preference of its own gets (the open context's view config).
     default_prefs: FolderPrefs,
     sort_reversed: bool,
+    /// BL4895: the view mode and density of the current folder (None until noted).
+    folder_view: Option<crate::state::PersistedViewMode>,
+    folder_compact: Option<bool>,
+    /// BL4895: the view mode and density the just-entered folder wants, waiting for the window loop to apply.
+    pending_view_restore: Option<(Option<crate::state::PersistedViewMode>, Option<bool>)>,
     /// Stack of undoable operations (most recent last).
     undo_stack: Vec<UndoAction>,
     /// BL3223: progress state during a bulk undo operation; None when idle.
@@ -995,6 +1006,9 @@ impl FileModel {
             folder_prefs: std::collections::HashMap::new(),
             default_prefs: FolderPrefs::default(),
             sort_reversed: false,
+            folder_view: None,
+            folder_compact: None,
+            pending_view_restore: None,
             undo_stack: Self::load_undo_stack(),
             undo_progress: None,
             inline_rename: None,
@@ -1144,6 +1158,10 @@ context_submenu: None,
         self.sort_key = prefs.sort_key;
         self.show_hidden = prefs.show_hidden;
         self.sort_reversed = prefs.sort_reversed;
+        self.folder_view = prefs.view;
+        self.folder_compact = prefs.compact;
+        // BL4895: the window loop applies the folder's remembered view mode and density to the view.
+        self.pending_view_restore = Some((prefs.view, prefs.compact));
         // Truncate forward history and push.
         self.history.truncate(self.history_pos + 1);
         self.history.push(p);
@@ -3322,7 +3340,7 @@ context_submenu: None,
     /// for display in an Edit menu. Returns None when the stack is empty.
     pub fn undo_label(&self) -> Option<String> {
         self.undo_stack.last().map(|action| match action {
-            UndoAction::Rename { old_path, new_path } => {
+            UndoAction::Rename { old_path: _, new_path } => {
                 let name = new_path.file_name()
                     .map(|n| n.to_string_lossy().into_owned())
                     .unwrap_or_else(|| new_path.display().to_string());
@@ -3334,7 +3352,7 @@ context_submenu: None,
                     .unwrap_or_else(|| original_path.display().to_string());
                 format!("Undo Trash \"{}\"", name)
             }
-            UndoAction::Move { source, destination } => {
+            UndoAction::Move { source: _, destination } => {
                 let name = destination.file_name()
                     .map(|n| n.to_string_lossy().into_owned())
                     .unwrap_or_else(|| destination.display().to_string());
@@ -4710,50 +4728,7 @@ context_submenu: None,
                 // BL2635: the file list (and the password and the conflicts) before anything is written
                 self.begin_extract(false);
             }
-// BL484: open a terminal in the current directory.
-            A::OpenTerminalHere => {
-                let dir = self.current.clone();
-                let r = std::process::Command::new("sankasi-terminal")
-                    .current_dir(&dir)
-                    .spawn();
-                match r {
-                    Ok(mut child) => {
-                        std::thread::spawn(move || { let _ = child.wait(); });
-                        crate::debug::log(format!("open_terminal_here {:?} spawned", dir));
-                    }
-                    Err(e) => {
-                        // Fallback to xdg-terminal or xterm if sankasi-terminal is not on PATH.
-                        let fallback = std::process::Command::new("xterm")
-                            .current_dir(&dir)
-                            .spawn();
-                        match fallback {
-                            Ok(mut child) => {
-                                std::thread::spawn(move || { let _ = child.wait(); });
-                                crate::debug::log(format!("open_terminal_here {:?} fallback xterm spawned", dir));
-                            }
-                            Err(e2) => {
-                                self.error_message = Some(format!("Could not open terminal: {} (fallback: {})", e, e2));
-                            }
-                        }
-                    }
-                }
-            }
-            // BL484: copy the selected entry's absolute path to the system clipboard.
-            A::CopyPath => {
-                if let Some(idx) = self.selected {
-                    if let Some(entry) = self.entries().get(idx) {
-                        let path_str = entry.path.to_string_lossy().to_string();
-                        self.pending_clipboard_text = Some(path_str.clone());
-                        crate::debug::log(format!("copy_path {:?}", path_str));
-                    }
-                } else {
-                    // No selection: copy the current directory path.
-                    let path_str = self.current.to_string_lossy().to_string();
-                    self.pending_clipboard_text = Some(path_str.clone());
-                    crate::debug::log(format!("copy_path (no selection, current dir) {:?}", path_str));
-                }
-            }
-        }
+       }
         Some(action)
     }
 
@@ -5127,7 +5102,7 @@ context_submenu: None,
     /// BL1725: the open context's view config: the sort, its direction and the hidden-files flag become both the
     /// current state and what folders without a preference of their own start with.
     pub fn apply_view_defaults(&mut self, key: SortKey, reversed: bool, show_hidden: bool) {
-        self.default_prefs = FolderPrefs { sort_key: key, show_hidden, sort_reversed: reversed };
+        self.default_prefs = FolderPrefs { sort_key: key, show_hidden, sort_reversed: reversed, view: None, compact: None };
         self.sort_key = key;
         self.sort_reversed = reversed;
         if self.show_hidden != show_hidden {
@@ -5660,7 +5635,25 @@ context_submenu: None,
             sort_key: self.sort_key,
             show_hidden: self.show_hidden,
             sort_reversed: self.sort_reversed,
+            view: self.folder_view,
+            compact: self.folder_compact,
         });
+    }
+
+    /// BL4895: remember the view mode and density this folder was left in (called when either changes).
+    pub fn note_view_state(&mut self, view: crate::state::PersistedViewMode, compact: bool) {
+        self.folder_view = Some(view);
+        self.folder_compact = Some(compact);
+        self.save_folder_prefs();
+    }
+
+    /// BL4895: the view mode and density the just-entered folder remembers (view None = the context default stands).
+    pub fn pending_view_restore(&self) -> Option<(Option<crate::state::PersistedViewMode>, Option<bool>)> {
+        self.pending_view_restore
+    }
+
+    pub fn clear_pending_view_restore(&mut self) {
+        self.pending_view_restore = None;
     }
 
     /// BL6: sort `entries` folders-first, then by the active sort key. Name
@@ -6817,7 +6810,7 @@ impl FileModel {
     pub fn compress_selected(&mut self, format: &str) -> Result<std::path::PathBuf, String> {
         let idx = self.selected.ok_or("no entry selected")?;
         let entry = self.entries().get(idx).ok_or("invalid selection index")?;
-        let src = self.current.join(&entry.name);
+        let _src = self.current.join(&entry.name);
         let archive_name = match format {
             "zip" => format!("{}.zip", entry.name),
             "tar.gz" => format!("{}.tar.gz", entry.name),
@@ -7031,11 +7024,10 @@ impl FileModel {
 
 pub mod thumbnails {
     use std::collections::HashMap;
-    use std::io::Write;
     use std::path::{Path, PathBuf};
     use std::sync::{Arc, Mutex};
     use std::os::unix::fs::{DirBuilderExt, MetadataExt};
-    use std::time::SystemTime;
+    
 
     /// Cache entry: either a hit (path to cached PNG) or a known miss.
     #[derive(Clone, Debug)]

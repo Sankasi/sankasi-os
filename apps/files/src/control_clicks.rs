@@ -134,6 +134,7 @@ fn search_field_view_switch_and_new_folder() {
     assert!(w.click(&Act::Search));
     assert!(w.toolbar.search_active, "the drawn search field takes the click");
     assert_eq!(w.content.mode, ViewMode::List);
+    // BL4959: below the pill's fit threshold (toolbar ≈892 here) the compact List/Grid switch is still the view control; the pill takes over from 1280 px windows (unified tests above).
     assert!(w.click(&Act::ViewToggle));
     assert_eq!(w.content.mode, ViewMode::Grid);
     assert!(w.click(&Act::ViewToggle));
@@ -955,7 +956,8 @@ fn unified_toolbar_controls_share_the_title_header_with_padded_targets() {
     w.draw();
     let inset = crate::layout::buttons_inset() as i32;
     let all = crate::controls::all();
-    for act in [Act::Back, Act::Up, Act::PathEdit, Act::Search, Act::SortCycle, Act::NewFolder, Act::ViewColumns, Act::ViewToggle] {
+    // BL4959 (review 2026-12-08-1150, 10-files: view controls consolidated into one capsule): at this width the 4-segment view pill is the one view control — the duplicated ViewColumns/ViewToggle buttons are replaced by the pill's segments (SetView) and Compact toggle.
+    for act in [Act::Back, Act::Up, Act::PathEdit, Act::Search, Act::SortCycle, Act::NewFolder, Act::SetView(crate::view::ViewMode::List), Act::SetView(crate::view::ViewMode::Grid), Act::SetView(crate::view::ViewMode::Details), Act::ToggleCompact] {
         let h = all.iter().find(|h| h.act == act).unwrap_or_else(|| panic!("{act:?} is not registered"));
         assert_eq!((h.y, h.h), (4, 28), "{act:?} keeps a padded 28px target in the shared 36px header");
         assert!(h.x >= inset, "{act:?} keeps clear of the window buttons (x {} < inset {inset})", h.x);
@@ -970,9 +972,10 @@ fn unified_controls_work_by_click_and_the_list_starts_under_the_row() {
     w.model.navigate_to(d.path().join("alpha").to_str().unwrap());
     assert!(w.click(&Act::Back));
     assert_eq!(w.path(), d.path().to_str().unwrap(), "Back in the padded toolbar works");
-    assert!(w.click(&Act::ViewToggle));
+    // BL4959: the 4-segment view pill is the one view control at this width — its segments set the mode directly (ViewToggle is gone with the duplicated switch).
+    assert!(w.click(&Act::SetView(crate::view::ViewMode::Grid)));
     assert_eq!(w.content.mode, ViewMode::Grid);
-    assert!(w.click(&Act::ViewToggle));
+    assert!(w.click(&Act::SetView(crate::view::ViewMode::List)));
     // Row selection follows the shared content origin below the padded toolbar.
     let (x, y) = (crate::layout::sidebar_w() as i32 + 120, crate::layout::top_h() + crate::view::LIST_HEADER_H + crate::view::LIST_ROW_H + 10);
     crate::dispatch_click(&mut w.model, &mut w.sidebar, &mut w.toolbar, &mut w.content, x, y, (W, H), false);

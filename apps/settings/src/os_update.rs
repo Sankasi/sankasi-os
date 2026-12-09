@@ -383,6 +383,11 @@ impl Updater {
         }
     }
 
+    /// The failed step in plain words for the panel (BL4902); "Copy details" keeps the raw text.
+    pub fn failure_summary_text(text: &str, step: Step) -> String {
+        failure_plain(text, step)
+    }
+
     pub fn progress(&self) -> Option<u8> {
         match self.phase {
             Phase::Downloading { percent } | Phase::Installing { percent } => Some(percent),
@@ -410,7 +415,7 @@ impl Updater {
             Phase::Installed { reboot_required: true } if self.prompt => "Updates installed. Restart to finish.".into(),
             Phase::Installed { reboot_required: true } => "Updates installed. A restart is pending.".into(),
             Phase::Installed { .. } => "Updates installed. No restart needed.".into(),
-            Phase::Failed { text, .. } => format!("Update failed: {text}"),
+            Phase::Failed { text, retry } => failure_plain(text, *retry),
         }
     }
 
@@ -502,6 +507,17 @@ fn mark_retrying() {
     if touches_record() {
         sankasi_system_errors::failed_update::begin_retry_saved(&failure_path());
     }
+}
+
+/// BL4902: a failure in short everyday words with the next step, not PackageKit's raw text.
+/// The raw text stays behind "Copy details" (failure_details).
+fn failure_plain(text: &str, step: Step) -> String {
+    let where_ = match step {
+        Step::Check => "while checking for updates",
+        Step::Download => "while downloading the updates",
+        Step::Install => "while installing the updates",
+    };
+    format!("The update stopped {}. Nothing was changed on your system - you can try again.", where_)
 }
 
 fn record_failure(text: &str) {
@@ -604,7 +620,7 @@ impl PackageKit for RealPackageKit {
     }
 
     fn offline_trigger(&mut self, action: &str) -> Result<(), String> {
-        let out = crate::service_cli::command("pkcon").args(["offline-trigger", action]).output().map_err(|e| format!("pkcon: {e}"))?;
+        let out = crate::service_cli::command("pkcon").args(["offline-trigger", action]).output().map_err(|e| format!("Could not apply the update setting: {}. Try again after restarting.", e))?;
         if out.status.success() {
             Ok(())
         } else {
@@ -779,7 +795,7 @@ impl Host for RealHost {
     }
 
     fn logind_reboot(&mut self) -> Result<(), String> {
-        let out = std::process::Command::new("loginctl").arg("reboot").output().map_err(|e| format!("loginctl: {e}"))?;
+        let out = std::process::Command::new("loginctl").arg("reboot").output().map_err(|e| format!("The restart could not be started: {}. Try restarting from the power menu.", e))?;
         if out.status.success() { Ok(()) } else { Err(String::from_utf8_lossy(&out.stderr).trim().to_string()) }
     }
 

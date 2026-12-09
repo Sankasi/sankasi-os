@@ -5,19 +5,19 @@ terms = ["automatic", "daily", "weekly", "manual", "schedule", "package", "last 
 
 [[section]]
 name = "Automatic update checks"
-terms = []
+terms = ["frequency", "hours", "how often"]
 
 [[section]]
-name = "Daily"
-terms = []
+name = "Update status"
+terms = ["not checked", "status"]
 
 [[section]]
-name = "Weekly"
-terms = []
+name = "Software update"
+terms = ["check for updates", "download", "install", "restart", "up to date"]
 
 [[section]]
-name = "Manual"
-terms = []
+name = "Update channel"
+terms = ["stable", "beta", "dev", "nightly"]
 
 [[section]]
 name = "Last checked"
@@ -25,4 +25,4 @@ terms = []
 
 [[section]]
 name = "Open Store updates"
-terms = []
+terms = ["store", "more updates"]

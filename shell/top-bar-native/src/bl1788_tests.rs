@@ -9,7 +9,7 @@ fn paint(theme: &sankasi_ui::theme::Theme, scale: f32) -> Pixmap {
     let mut pm = Pixmap::new((PW * scale) as u32, (pd::user_height() as f32 * scale).ceil() as u32).unwrap();
     pm.fill(tiny_skia::Color::from_rgba8(theme.panel[0], theme.panel[1], theme.panel[2], 255));
     let mut text = crate::text::TextRenderer::new(13.0);
-    draw(&mut pm, &mut text, PW, "robin", "Robin Kumar", None, None, theme, "", scale);
+    draw(&mut pm, &mut text, PW, "robin", "Robin Kumar", None, None, theme, "", scale, &[]);
     pm
 }
 

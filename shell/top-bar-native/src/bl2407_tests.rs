@@ -64,7 +64,7 @@ fn bl2408_the_user_menu_avatar_is_the_users_image_or_their_accent_never_a_grey_d
                 let mut pm = Pixmap::new((320.0 * scale) as u32, (160.0 * scale) as u32).unwrap();
                 pm.fill(Color::from_rgba8(theme.panel[0], theme.panel[1], theme.panel[2], 255));
                 let mut text = TextRenderer::new(13.0);
-                super::user_menu::draw(&mut pm, &mut text, 320.0, "ana", full, None, None, &theme, path, scale);
+                super::user_menu::draw(&mut pm, &mut text, 320.0, "ana", full, None, None, &theme, path, scale, &[]);
                 pm
             };
             // a blue picture: the same picture is shown (its pixels), inside the 1 px border ring

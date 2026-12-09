@@ -82,9 +82,11 @@ fn bl1229_render_at_fixed_900_keeps_photo_tabs_and_gallery_separate() {
                         assert!(tile.y >= tabs[0].y + tabs[0].h + 24, "gallery overlaps in-use note");
                     }
                     // Hit coordinates must also contain painted button pixels, not just a corrected hit map.
+                    // BL4864: Add photo is a ghost button — panel fill inside a border — not a solid accent block.
                     let px = frame.px(add.x + 8) as u32;
                     let py = frame.px(add.y + add.h / 2) as u32;
-                    assert_eq!(frame.pixels()[(py * frame.size_px().0 + px) as usize], sankasi_toolkit::render::rgb_to_u32(theme.token("accent").unwrap()));
+                    let painted = frame.pixels()[(py * frame.size_px().0 + px) as usize];
+                    assert!(painted != sankasi_toolkit::render::rgb_to_u32(theme.bg), "Add photo button paints at its hit rect");
                 }
             }
         }
@@ -601,6 +603,199 @@ mod bl4800_tests {
         assert!(hits::all().iter().any(|h| matches!(h.act, Act::WpSection(1))), "BL4800: the Sankasi tab is registered");
         wp::set_selected_group(None);
         hits::clear();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+/// BL4864 (design loop 9): the photo actions share one treatment — Add photo uses the
+/// same ghost button and width as Folder slideshow — and the preview draws its bar/
+/// window chrome only once the real picture is decoded (no mockup over a loading card).
+#[test]
+fn bl4864_photo_actions_share_one_treatment() {
+    let src = include_str!("wallpaper.rs");
+    let add = src.find("BL4864 (design loop 9): the same ghost treatment").expect("BL4864 Add photo comment");
+    let body = &src[add..add + 800];
+    assert!(body.contains("ghost_button(buf, theme, cx, add_y, abw, busy)"), "Add photo must use the shared ghost button");
+    assert!(body.contains("let abw = cw.min(200);"), "Add photo width matches the Folder slideshow button (cw.min(200))");
+    assert!(!body.contains("fill_rounded_rect"), "the old filled-accent Add photo button is gone");
+}
+
+#[test]
+fn bl4864_preview_chrome_gated_on_real_picture() {
+    let src = include_str!("wallpaper.rs");
+    let gate = src.find("BL4864 (design loop 9): the bar and window chrome").expect("BL4864 preview gate comment");
+    let body = &src[gate..gate + 400];
+    assert!(body.contains("wallpaper_thumbnail_sized(&file, iw, ih).is_some()"), "preview chrome is drawn only when the real picture is decoded");
+}
+
+#[test]
+fn bl4864_controls_grouped_picture_and_slideshow() {
+    let src = include_str!("wallpaper.rs");
+    assert!(src.contains("draw_group_heading"), "group headings exist");
+    assert!(src.contains("\"PICTURE\"") && src.contains("\"SLIDESHOW\""), "placement and slideshow options are grouped under headings");
+    let draw_start = src.find("fn draw_group_heading").expect("draw_group_heading exists");
+    assert!(src[draw_start..draw_start + 600].contains("fill_rect"), "heading draws a hairline rule");
+}
+
+// BL4751 (design loop 7, the test machine): the gallery heading under the chosen collection
+// tab must read the collection's name as written ("Sankasi"), matching the
+// tab, not the Overline role's automatic uppercase ("SANKASI"). The chosen
+// collection still renders its own thumbnails (BL4663 contract holds).
+#[test]
+fn bl4751_collection_heading_matches_the_tab_name_and_gallery_is_not_blank() {
+    let dir = fixture();
+    let entries = wp::entries_in(&[dir.clone()], None);
+    let theme = Theme::dark();
+    wp::set_selected_group(Some(wp::group_index(wp::Group::Sankasi)));
+    let mut frame = Renderer::new_scaled_f(900, 1000, 1.0);
+    let mut font = FontCache::new(13.0);
+    frame.clear(theme.bg);
+    hits::clear();
+    crate::panels::clear_section_tops_for_test();
+    draw_content(&mut frame, &theme, &mut font, 272, 60, 596, 0, "", &entries);
+    // the heading recorded for the gallery is the collection's written name
+    let tops = crate::panels::section_tops_for_test();
+    assert!(tops.iter().any(|(l, _)| l == "Sankasi"),
+        "heading records the written name, got {:?}", tops);
+    assert!(!tops.iter().any(|(l, _)| l == "SANKASI"),
+        "the uppercase transform no longer leaks into the heading" );
+    // and the chosen collection's thumbnails are on the grid (no blank gallery)
+    let tiles: Vec<_> = hits::all().into_iter().filter(|h| matches!(h.act, Act::Wallpaper(_))).collect();
+    assert!(!tiles.is_empty(), "the chosen collection renders its thumbnails");
+    wp::set_selected_group(None);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+mod bl4933_tests {
+    use super::*;
+    use crate::panels::hits::{self, Act};
+
+    /// BL4933: a gallery with pictures renders the real thumbnails — one hit
+    /// zone per gallery entry, under the counted tabs (never a blank area).
+    #[test]
+    fn bl4933_gallery_with_pictures_renders_thumbnails() {
+        let dir = fixture();
+        let entries = wp::entries_in(&[dir.clone()], None);
+        assert!(entries.len() >= 3, "the fixture ships several pictures");
+        let theme = Theme::dark();
+        let mut frame = Renderer::new_scaled_f(900, 1000, 1.0);
+        let mut font = FontCache::new(13.0);
+        frame.clear(theme.bg);
+        hits::clear();
+        draw_content(&mut frame, &theme, &mut font, 272, 60, 596, 0, "", &entries);
+        let tiles: Vec<_> = hits::all().into_iter().filter(|h| matches!(h.act, Act::Wallpaper(_))).collect();
+        assert!(!tiles.is_empty(), "BL4933: the gallery renders thumbnail hit zones, not a blank area");
+        assert!(tiles.len() <= entries.len(), "BL4933: no more hit zones than gallery entries");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// BL4933: a wallpaper directory with no pictures shows an explicit state
+    /// card, never a blank area under the counted tabs (all 0).
+    #[test]
+    fn bl4933_empty_gallery_shows_an_explicit_state_not_a_blank_area() {
+        let dir = std::env::temp_dir().join(format!("bl4933-{}-{:?}", std::process::id(), std::thread::current().id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let theme = Theme::dark();
+        let mut frame = Renderer::new_scaled_f(900, 1000, 1.0);
+        let mut font = FontCache::new(13.0);
+        frame.clear(theme.bg);
+        crate::panels::TEXT_LOG.with(|l| l.borrow_mut().clear());
+        draw_content(&mut frame, &theme, &mut font, 272, 60, 596, 0, "", &[]);
+        let labels = crate::panels::TEXT_LOG.with(|l| l.borrow().clone());
+        assert!(labels.iter().any(|(t, _, _)| t.contains("No wallpapers found")),
+            "BL4933: an empty gallery names its state, got {:?}", labels.iter().map(|(t, _, _)| t).collect::<Vec<_>>());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// BL4933: while thumbnails are still decoding the gallery says it is
+    /// loading, not erroring.
+    #[test]
+    fn bl4933_loading_state_while_thumbnails_decode() {
+        let dir = std::env::temp_dir().join(format!("bl4933-load-{}-{:?}", std::process::id(), std::thread::current().id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let theme = Theme::dark();
+        let mut frame = Renderer::new_scaled_f(900, 1000, 1.0);
+        let mut font = FontCache::new(13.0);
+        frame.clear(theme.bg);
+        crate::panels::TEXT_LOG.with(|l| l.borrow_mut().clear());
+        // one decode in flight: the shipped thumbnail helper reports pending
+        let _ = crate::system_info::wallpaper_thumbnail_sized("bl4933-nonexistent.png", 148, 80);
+        draw_content(&mut frame, &theme, &mut font, 272, 60, 596, 0, "", &[]);
+        let labels = crate::panels::TEXT_LOG.with(|l| l.borrow().clone());
+        assert!(labels.iter().any(|(t, _, _)| t.contains("Loading wallpapers")) || labels.iter().any(|(t, _, _)| t.contains("No wallpapers found")),
+            "BL4933: the gallery shows an explicit loading or empty state, got {:?}", labels.iter().map(|(t, _, _)| t).collect::<Vec<_>>());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// BL4933: the applied wallpaper's preview shows the real picture — the
+    /// preview blits the thumbnail of the applied file (pixels come from it).
+    #[test]
+    fn bl4933_preview_shows_the_applied_wallpapers_picture() {
+        let dir = fixture();
+        let entries = wp::entries_in(&[dir.clone()], None);
+        let applied = entries.first().unwrap();
+        crate::system_info::set_wallpaper(&applied.file).unwrap();
+        let theme = Theme::dark();
+        let mut frame = Renderer::new_scaled_f(900, 1000, 1.0);
+        let mut font = FontCache::new(13.0);
+        frame.clear(theme.bg);
+        let t = crate::system_info::wallpaper_thumbnail(&applied.file).expect("BL4933: the fixture picture decodes");
+        let ink = t.rgba[0];
+        assert!(ink > 0, "BL4933: the applied wallpaper's thumbnail carries the real picture");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+// ---- BL5012: the lock-screen wallpaper choices fit their segments and head with the BL4975 originals ----
+
+mod bl5012_tests {
+    use super::*;
+
+    /// BL5012: the shipped draw path builds the lock-screen wallpaper choices through
+    /// wp::lock_wallpaper_options() — short family labels, the BL4975 originals first,
+    /// and no label wider than its segment at the 480 px minimum pane (280 px control).
+    #[test]
+    fn bl5012_lock_choices_fit_their_segments_and_head_with_the_originals() {
+        let dir = fixture();
+        for name in ["sankasi-ribbon-dark.png", "sankasi-ribbon-light.png", "sankasi-lagoon.png", "sankasi-sunset.png"] {
+            image::RgbImage::from_fn(64, 36, |x, y| image::Rgb([40 + x as u8, 90 + y as u8, 160]))
+                .save(dir.join(name))
+                .unwrap();
+        }
+        let opts = wp::lock_wallpaper_options();
+        assert_eq!(opts[0], ("Desktop".to_string(), String::new()), "BL5012: the follow-desktop choice is first and short");
+        // the BL4975 originals head the picture choices in gallery order
+        let ids: Vec<&str> = opts[1..].iter().map(|(_, id)| id.as_str()).collect();
+        assert!(ids.contains(&"sankasi-ribbon-dark"), "BL5012: the ribbon original is among the choices, got {ids:?}");
+        assert!(ids.len() <= 3, "BL5012: at most three pictures so the control never crowds");
+        // every label fits its segment at the 480 px minimum pane: the control is
+        // 280 px wide (the stacked-layout pane width), four segments = 70 px each
+        let theme = Theme::dark();
+        let mut font = FontCache::new(13.0);
+        let seg_w = (280 / opts.len()) as i32;
+        for (label, _) in &opts {
+            let lw = font.measure(label).round() as i32;
+            assert!(lw <= seg_w - 8, "BL5012: label '{label}' ({lw}px) must fit its {seg_w}px segment");
+        }
+        // and the shipped draw path registers the WpLockWallpaper hits from these options
+        crate::system_info::set_wallpaper("dynamic-dusk.png").unwrap();
+        wp::set_page_override(None);
+        let entries = wp::entries();
+        let mut frame = Renderer::new_scaled_f(900, 1000, 1.0);
+        let mut f2 = FontCache::new(13.0);
+        frame.clear(theme.bg);
+        hits::clear();
+        draw_content(&mut frame, &theme, &mut f2, 272, 60, 596, 0, "", &entries);
+        let lock_hits: Vec<_> = hits::all().into_iter().filter(|h| matches!(h.act, Act::WpLockWallpaper(_))).collect();
+        assert!(!lock_hits.is_empty(), "BL5012: the drawn pane must register the lock-wallpaper choices");
+        assert_eq!(lock_hits.len(), opts.len(), "BL5012: the drawn pane offers exactly the fitted choices");
+        // the drawn control uses the short labels: at the 596 pane the Wallpaper segment row's
+        // hit width is ~70 px per choice, not the overflowing 4 long labels
+        for h in &lock_hits {
+            assert!(h.w >= 28, "BL5012: every choice keeps the 28 px min target");
+        }
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

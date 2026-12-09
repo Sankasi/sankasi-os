@@ -46,6 +46,9 @@ pub struct SystemStatus {
     /// BL413: path to the user's avatar image (~/.face or /var/lib/AccountsService/icons/$USER).
     /// Empty when no avatar file exists.
     pub avatar_path: String,
+    /// BL4956: the OTHER signed-in accounts with a live user session (not this one), newest seat last.
+    /// Empty on the common single-account machine; the user menu lists them only when non-empty.
+    pub other_sessions: Vec<OtherSession>,
     /// Current XKB keyboard layout short code (e.g. "us", "de", "fr").
     pub keyboard_layout: String,
     /// All configured XKB layouts for cycling on click.
@@ -198,6 +201,8 @@ impl SystemStatus {
         status.user_name = info.name;
         status.user_full_name = info.full_name;
         status.avatar_path = info.icon_file;
+        // BL4956: the other signed-in accounts with a live session, for the user menu.
+        status.other_sessions = read_other_sessions();
 
         // Keyboard layouts: the ones Settings enabled (desktop.json, applied by the compositor); localectl only when
         // there is no such file
@@ -247,6 +252,59 @@ pub fn load_current_user() -> UserInfo {
     }
     crate::debug::log(format!("user: resolved name={:?} full_name={:?} avatar={}", info.name, info.full_name, !info.icon_file.is_empty()));
     info
+}
+
+/// BL4956: one OTHER signed-in account with a live session (loginctl list-sessions), for the user menu.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct OtherSession {
+    /// login name of the signed-in account
+    pub name: String,
+    /// real name from passwd when there is one, else the login name
+    pub full_name: String,
+    /// "Active" on the seat's active session, else "Online"
+    pub status: &'static str,
+}
+
+/// BL4956: the other signed-in accounts with a live session, from `loginctl list-sessions --no-legend`:
+/// one line "ID SEAT USER STATE" per session. Only user (uid >= 1000) sessions other than this process's
+/// uid count; system/greeter users (_greetd, root-less uids) are not accounts to switch to. An empty list
+/// is the normal single-account case; loginctl missing or failing is also empty (nothing to show, no error).
+pub fn parse_other_sessions(out: &str, my_uid: u32, passwd_lookup: &dyn Fn(u32) -> Option<RawUser>) -> Vec<OtherSession> {
+    let mut seen: Vec<(u32, &'static str)> = Vec::new();
+    for line in out.lines() {
+        let f: Vec<&str> = line.split_whitespace().collect();
+        if f.len() < 4 { continue; }
+        let uid: u32 = match f[2].parse() { Ok(u) => u, Err(_) => continue };
+        if uid < 1000 || uid == my_uid { continue; }
+        let status = if f[3] == "active" { "Active" } else { "Online" };
+        // a user may hold several sessions: the best status wins (Active over Online)
+        match seen.iter_mut().find(|(u, _)| *u == uid) {
+            Some((_, s)) if *s == "Active" => {}
+            Some((_, s)) => *s = status,
+            None => seen.push((uid, status)),
+        }
+    }
+    seen.into_iter()
+        .map(|(uid, status)| {
+            let name = passwd_lookup(uid).map(|u| u.name).unwrap_or_else(|| format!("uid {uid}"));
+            let full = passwd_lookup(uid).map(|u| u.real_name).filter(|s| !s.trim().is_empty()).unwrap_or_else(|| name.clone());
+            OtherSession { name: full.clone(), full_name: full, status }
+        })
+        .collect()
+}
+
+/// BL4956: live other sessions right now (test builds answer nothing).
+fn read_other_sessions() -> Vec<OtherSession> {
+    #[cfg(test)] { Vec::new() }
+    #[cfg(not(test))] {
+        match Command::new("loginctl").env("LC_ALL", "C")
+            .args(["list-sessions", "--no-legend"])
+            .output()
+        {
+            Ok(o) if o.status.success() => parse_other_sessions(&String::from_utf8_lossy(&o.stdout), current_uid(), &read_passwd_user),
+            _ => Vec::new(),
+        }
+    }
 }
 
 /// What we know about the signed-in user.
@@ -1056,6 +1114,9 @@ mod bl1181_tests;
 /// BL575: load user-configured world clock cities/timezones from desktop.json.
 /// Reads the `world_clocks` array field: each entry is a string (city label or IANA tz).
 /// Returns an empty vec when the file is missing, unparseable, or has no world_clocks key.
+/// BL4845: test-only in unit builds; release builds keep the real path but the compiler
+/// sees only the cfg(test) stub used. Kept for the cfg(test) suite.
+#[cfg_attr(not(test), allow(dead_code))]
 fn load_world_clock_config() -> Vec<String> {
     #[cfg(test)]
     {
@@ -1070,10 +1131,12 @@ fn load_world_clock_config() -> Vec<String> {
 /// BL575: compute current local time for a timezone label.
 /// Accepts IANA timezone names (e.g. "Asia/Tokyo") or common abbreviations.
 /// Returns formatted time string (HH:MM or h:MM AM/PM based on clock format).
+#[cfg_attr(not(test), allow(dead_code))] // BL4845 warnings sweep
 fn local_time_for_tz(tz_label: &str, use_24h: bool) -> Option<String> {
     local_time_for_tz_at(tz_label, use_24h, chrono::Utc::now())
 }
 
+#[cfg_attr(not(test), allow(dead_code))] // BL4845 warnings sweep
 fn local_time_for_tz_at(tz_label: &str, use_24h: bool, utc_now: chrono::DateTime<chrono::Utc>) -> Option<String> {
     crate::calendar_data::local_time_at(tz_label, use_24h, utc_now)
 }
@@ -1744,6 +1807,7 @@ pub fn parse_workspaces_answer(line: &str) -> Option<(usize, usize)> {
 /// BL548: workspace thumbnail dimensions (logical pixels). Each thumbnail is RGBA, 64×40.
 pub const WS_THUMB_W: u32 = 64;
 pub const WS_THUMB_H: u32 = 40;
+#[cfg_attr(not(test), allow(dead_code))] // BL4845: only the test path sizes the tile buffer
 const WS_THUMB_PIXELS: usize = (WS_THUMB_W * WS_THUMB_H * 4) as usize;
 
 /// BL548: per-workspace thumbnails from the compositor's launch socket (`ws-thumbs` answers

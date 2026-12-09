@@ -1,8 +1,8 @@
 //! BL2712: the first account gets one of the sixteen default avatars at install (docs/design/avatars.md 3): a dry run says which motif and
 //! for whom, a named motif is used as named, and the files an install writes (`~/.face` and the AccountsService icon) are a 256 px PNG
 //! of that motif.
-use crate::install::{avatar_files, run_with_progress, InstallConfig, Runner};
 
+use crate::install::{avatar_files, run_with_progress, InstallConfig, Runner};
 fn cfg(user: &str, avatar: &str) -> InstallConfig {
     InstallConfig { target_disk: "/dev/vda".into(), username: user.into(), full_name: "Ann Lee".into(), avatar: avatar.into(), ..Default::default() }
 }

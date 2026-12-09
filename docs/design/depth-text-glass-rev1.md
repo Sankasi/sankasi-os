@@ -71,12 +71,12 @@ The Blur and Saturation columns are the light look's; the dark look's blur and s
 
 | Material | Blur (px) | Saturation | Tint α dark | Tint α light | Notes |
 |---|---|---|---|---|---|
-| `material.chrome` (top bar) | 38 | 1.05 | 0.52 | 0.70 | Was 14 / 1.0 / 0.72 / 0.78 here; the bar glass is 38 (BL3981), saturation 1.05 (BL4141) and the dark tint 0.52 (BL4201) |
-| `material.popover` | 18 | 0.95 | 0.54 | 0.74 | Dark tint 0.54 (BL4201; was 0.68). Blur ↓ from 20; sat ↑ from 0.9; menu text stays sharp |
-| `material.launcher` | 22 | 0.95 | 0.52 | 0.72 | Dark tint 0.52 (BL4201; was 0.66). Blur ↓ from 24; sat ↑ from 0.9 |
+| `material.chrome` (top bar) | 48 | 1.45 | 0.32 | 0.38 | Was 14 / 1.0 / 0.72 / 0.78 here; the bar glass is 38 (BL3981), saturation 1.05 (BL4141) and the dark tint 0.52 (BL4201) |
+| `material.popover` | 52 | 1.5 | 0.34 | 0.38 | Liquid Glass (owner reference 8 Dec, BL4918): blur 40-60, sat 1.4-1.8, light tint 25-40 % |
+| `material.launcher` | 52 | 1.5 | 0.34 | 0.38 | Liquid Glass (owner reference 8 Dec, BL4918) |
 | `material.hud` (OSD) | 24 | 0.8 | 0.78 | 0.82 | Unchanged; HUD legibility requires heavier tint |
-| `material.notification` | 18 | 0.95 | 0.54 | 0.74 | Matches popover (dark tint 0.54, BL4201) |
-| Window title bar (SSD) and top bar glass (`material.bar`) | 38 | 0.80 | 0.52 | 0.70 | Dark tint 0.52 (BL4201). BL3981 (design uplift plan): more expressive bar glass; was 32 / 0.65 / 0.72 / 0.78 |
+| `material.notification` | 52 | 1.5 | 0.34 | 0.38 | Matches popover (Liquid Glass, BL4918) |
+| Window title bar (SSD) and top bar glass (`material.bar`) | 48 | 1.45 | 0.32 | 0.38 | Liquid Glass class: BL4916 (dark tint 0.32), was 38 / 0.80 / 0.52 / 0.70 (BL3981/BL4201) |
 | Switcher overlay | 26 | 0.90 | 0.64 | 0.70 | Blur ↓ from 28; sat ↑ from 0.85; largest surface needs most colour signal |
 
 ### 2.2 Contrast revalidation requirement

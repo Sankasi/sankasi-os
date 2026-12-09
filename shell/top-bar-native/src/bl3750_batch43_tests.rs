@@ -54,7 +54,7 @@ fn bl4068_the_notification_count_pill_is_at_least_18_px_tall_at_scale_2() {
     let ink = (theme.fg, glass_muted_ink(&theme), theme.hover, theme.accent);
     let h = crate::popover_data::NOTIF_GROUP_H;
     for (count, top) in [(3usize, 8.0f32), (12usize, 70.0f32)] {
-        let v = GroupRowView { app: "Mail", count, expanded: false, top, icon: None, summary: None };
+        let v = GroupRowView { app: "Mail", count, expanded: false, top, icon: None, summary: None, unread: 0 };
         draw_notif_group_row(&mut pm, &mut text, &theme, false, pw, pad, &v, ink, scale);
         // BL4384 (desktop-review-4dec.md) supersedes the count pill: the count is the heading's " · N" in text_secondary; it stays legible
         // (the digits are at least 12 px of ink tall at scale 2, the 13 px body face) and no pill fill is painted at the header's right
@@ -83,7 +83,7 @@ fn bl4060_the_default_accent_avatar_is_integrated_with_the_popover_tint_at_scale
     let mut pm = Pixmap::new((pw * scale) as u32, (200.0 * scale) as u32).unwrap();
     pm.fill(tiny_skia::Color::from_rgba8(theme.panel[0], theme.panel[1], theme.panel[2], 255));
     let mut text = crate::text::TextRenderer::new(13.0);
-    user_menu::draw(&mut pm, &mut text, pw, "robin", "Robin", None, None, &theme, "", scale);
+    user_menu::draw(&mut pm, &mut text, pw, "robin", "Robin", None, None, &theme, "", scale, &[]);
     let d = crate::popover_data::USER_AVATAR;
     let (cx, cy) = (crate::popover_data::PAD + d / 2.0, crate::popover_data::PAD + crate::popover_data::USER_HEADER_H / 2.0);
     // a point of the disc clear of the initial and of the rim

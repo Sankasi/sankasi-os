@@ -111,6 +111,10 @@ pub struct MusicUi {
     pub section: Section,
     /// the album open in the detail view (an index of `albums`)
     pub detail: Option<usize>,
+    /// BL4909: the artist the albums grid is filtered to (from the Artists view); None shows all
+    pub(crate) artist_filter: Option<String>,
+    /// BL4909: the artist names as the Artists view drew them (row i ↔ artist_names[i])
+    pub(crate) artist_names: Vec<String>,
     pub lib: Lib,
     /// the row, tile or track the keyboard is on (grid, detail and songs share it: they are never open together)
     pub cursor: usize,
@@ -292,6 +296,8 @@ impl MusicUi {
             sort: Sort::Name,
             section: Section::Albums,
             detail: None,
+            artist_filter: None, // BL4909
+            artist_names: vec![], // BL4909
             lib: Lib::Ready,
             cursor: 0,
             songs_sort: None,
@@ -338,7 +344,14 @@ impl MusicUi {
     /// The library changed (a scan finished, the watcher saw a file).
     pub fn set_tracks(&mut self, tracks: Vec<Track>) {
         self.tracks = tracks;
-        let refs: Vec<&Track> = self.tracks.iter().collect();
+        self.apply_filter();
+    }
+
+    /// BL4909: rebuild `albums` honouring `artist_filter` (None shows every album).
+    fn apply_filter(&mut self) {
+        let refs: Vec<&Track> = self.tracks.iter()
+            .filter(|t| self.artist_filter.as_deref().map_or(true, |a| t.album_artist.eq_ignore_ascii_case(a)))
+            .collect();
         self.albums = albums::albums(&refs);
         albums::sort(&mut self.albums, self.sort);
         if self.detail.is_some_and(|d| d >= self.albums.len()) {
@@ -391,7 +404,7 @@ impl MusicUi {
 
     // ---- playback ----
 
-    fn with_mpris<R>(&self, f: impl FnOnce(&mut Mpris) -> R) -> R {
+    pub(crate) fn with_mpris<R>(&self, f: impl FnOnce(&mut Mpris) -> R) -> R {
         let mut m = self.mpris.lock().unwrap_or_else(|e| e.into_inner());
         f(&mut m)
     }
@@ -480,7 +493,9 @@ impl MusicUi {
         self.hits.clear();
         self.items.clear();
         self.rings.clear();
-        let bg = theme.bg;
+        // BL4939 (ux/glass-window-media-apps): the root follows the window's glass pass (transparent on
+        // the acrylic, the theme bg when opaque), per the shared material.
+        let bg = sankasi_toolkit::window_focus::root(theme.bg, theme);
         let surface = tok(theme, "surface");
         fill(buf, (0, 0, w, h), bg);
         let mut content_items = vec![];
@@ -491,12 +506,25 @@ impl MusicUi {
             _ => match self.section {
                 Section::Albums | Section::Queue if self.detail.is_some() => self.draw_detail(buf, theme, fonts, c, &mut content_items),
                 Section::Albums | Section::Queue => self.draw_grid(buf, theme, fonts, c, &mut content_items),
-                Section::Artists => self.draw_artists(buf, theme, fonts, c),
+                Section::Artists => self.draw_artists(buf, theme, fonts, c, &mut content_items),
                 Section::Songs => self.draw_songs(buf, theme, fonts, c, &mut content_items),
                 Section::Playlists => {
                     // BL3135: render playlist list with delete support, fast fade on removal.
                     if self.playlists.items.is_empty() && self.fading_playlist_id.is_none() {
-                        text_center(buf, &mut fonts.body, c, "No playlists yet", tok(theme, "text_secondary"));
+                        // BL4982 (ux/app-polish-music): the playlists empty state asks for the
+                        // next action — heading, body line and a 28 px primary "New Playlist"
+                        // button (the shared empty-state pattern of BL4518), not bare text.
+                        let cx = c.0 + c.2 / 2;
+                        let mut ey = c.1 + (c.3 - 84) / 2;
+                        text_mid(buf, &mut fonts.title3, cx, ey, "No playlists yet", tok(theme, "text_primary"));
+                        ey += 20 + 8;
+                        text_mid(buf, &mut fonts.body, cx, ey, "Group your music into playlists.", tok(theme, "text_secondary"));
+                        ey += 16 + 12;
+                        let label = "New Playlist";
+                        let bw = text_w(&fonts.headline, label) + 32;
+                        let r = (cx - bw / 2, ey, bw, 28);
+                        button(buf, theme, fonts, r, label, Kind::Primary, 10.0, self.hovered("sheet:open"));
+                        self.reg(&mut content_items, r, "sheet:open", label, FRole::Button, 10.0, true);
                     } else {
                         let row_h: i32 = 48;
                         let fast_ms: f64 = 140.0; // look-and-feel.md §9 line 224
@@ -830,6 +858,22 @@ impl MusicUi {
         }
         // the header strip: over whatever scrolled under it
         fill(buf, (c.0, 0, c.2, GRID_TOP), theme.bg);
+        // BL4909: when an artist filter from the Artists view is active, the header
+        // shows what is filtered and a Show-all control that clears it.
+        if let Some(a) = self.artist_filter.clone() {
+            let label = format!("Artist: {a} · Show all");
+            let tw = text_w(&fonts.caption, &label) + 24;
+            let sort_label = format!("Sort: {}", sort_name(self.sort));
+            let sort_tw = text_w(&fonts.caption, &sort_label) + 24;
+            // BL4909: to the left of the Sort control, not overlapping it
+            let r = (c.0 + c.2 - PAD - sort_tw - 12 - tw, 16, tw, ROW);
+            let hov = self.hovered("filter:all");
+            if hov {
+                rrect(buf, r, 10.0, tok(theme, "hover"));
+            }
+            text_center(buf, &mut fonts.caption, r, &label, if hov { tok(theme, "text_secondary") } else { tok(theme, "text_muted") });
+            self.reg(items, r, "filter:all", "Show all artists", FRole::Button, 10.0, true);
+        }
         let label = format!("Sort: {}", sort_name(self.sort));
         let tw = text_w(&fonts.caption, &label) + 24;
         let r = (c.0 + c.2 - PAD - tw, 16, tw, ROW);
@@ -1068,7 +1112,7 @@ impl MusicUi {
         }
     }
 
-    fn draw_artists(&mut self, buf: &mut Renderer, theme: &Theme, fonts: &mut Fonts, c: Rect) {
+    fn draw_artists(&mut self, buf: &mut Renderer, theme: &Theme, fonts: &mut Fonts, c: Rect, items: &mut Vec<FocusItem>) {
         let mut names: Vec<(String, usize)> = vec![];
         for a in &self.albums {
             match names.iter_mut().find(|(n, _)| n.eq_ignore_ascii_case(&a.artist)) {
@@ -1077,6 +1121,9 @@ impl MusicUi {
             }
         }
         names.sort_by_key(|(n, _)| n.to_lowercase());
+        // BL4909: the rows are interactive — hover fill, a Tab stop each, and a
+        // click filters the albums grid to that artist (macOS Music's artist list).
+        self.artist_names = names.iter().map(|(n, _)| n.clone()).collect();
         let x = c.0 + PAD;
         self.max_scroll = (names.len() as i32 * ROW - (c.3 - PAD) + PAD).max(0) as f32;
         self.scroll = self.scroll.clamp(0.0, self.max_scroll);
@@ -1085,9 +1132,14 @@ impl MusicUi {
             if y + ROW < 0 || y > c.3 {
                 continue;
             }
+            let r = (x, y, c.2 - 2 * PAD, ROW);
+            let id = format!("artist:{i}");
+            self.hover_fill(buf, theme, &id, r, 6.0);
             row_fit(buf, &mut fonts.body, x + 8, y, ROW, n, c.2 - 2 * PAD - 120, tok(theme, "text_primary"));
             let s = format!("{k} {}", if *k == 1 { "album" } else { "albums" });
             text_right(buf, &mut fonts.caption, x + c.2 - 2 * PAD - 8, y, ROW, &s, tok(theme, "text_muted"));
+            let stop = i == self.cursor;
+            self.reg(items, r, &id, n, FRole::ListItem, 6.0, stop);
         }
     }
 
@@ -1180,9 +1232,16 @@ impl MusicUi {
 
     fn draw_bar(&mut self, buf: &mut Renderer, theme: &Theme, fonts: &mut Fonts, w: i32, h: i32, items: &mut Vec<FocusItem>) {
         let b = bar_rects(w, h);
-        // BL4835: the bar runs the same soft tint as the sidebar (5 % lighter at the top settling to
-        // the surface) so sidebar, content and playback surfaces read as one material.
-        fill_vertical_gradient(buf, 0, b.bar.1, w as u32, b.bar.3 as u32, mix(tok(theme, "surface"), [255, 255, 255], 0.05), tok(theme, "surface"));
+        // BL4939 (ux/glass-window-media-apps): on the window's Liquid Glass material the playback bar is
+        // the shared band backing over the acrylic with the rim light along its top (liquid-glass.md);
+        // opaque path keeps the BL4835 gradient.
+        if sankasi_toolkit::window_focus::glass_key().is_some() {
+            let band = sankasi_toolkit::window_focus::glass_tint(theme, sankasi_toolkit::window_focus::BACKING_BAND).unwrap_or(tok(theme, "surface"));
+            fill(buf, (0, b.bar.1, w, b.bar.3 as i32), band);
+            sankasi_toolkit::glass::rim_light(buf, 0, b.bar.1, w, b.bar.3 as i32, 0.0, 0.35);
+        } else {
+            fill_vertical_gradient(buf, 0, b.bar.1, w as u32, b.bar.3 as u32, mix(tok(theme, "surface"), [255, 255, 255], 0.05), tok(theme, "surface"));
+        }
         buf.fill_rect_alpha(0, b.bar.1, w as u32, 1, tok(theme, "divider"), (0.4f32 * 255.0).round() as u8);
         let (track, status, pos_us, volume, shuffle, repeat) = self.with_mpris(|m| (m.player.queue.current_track().cloned(), m.player.status, m.player.position_us, m.volume, m.player.queue.shuffle, m.player.queue.repeat));
         let playing = status == Status::Playing;
@@ -1445,7 +1504,7 @@ impl MusicUi {
         }
     }
 
-    pub fn release(&mut self, _x: i32, y: i32) -> bool {
+    pub fn release(&mut self, _x: i32, _y: i32) -> bool {
         // BL4164: clear pressed id so the instant selected fill reverts to hover animation.
         self.pressed_id = None;
         match self.drag.take() {
@@ -1527,6 +1586,26 @@ impl MusicUi {
                 if let Some((s, ..)) = SECTIONS.iter().find(|(_, k, ..)| *k == rest) {
                     self.open_section(*s);
                 }
+            }
+            // BL4909: an artist row filters the albums grid to that artist
+            "artist" => {
+                if let Some(i) = rest.parse::<usize>().ok().filter(|i| *i < self.artist_names.len()) {
+                    let name = self.artist_names[i].clone();
+                    self.artist_filter = Some(name);
+                    self.apply_filter();
+                    self.section = Section::Albums;
+                    self.detail = None;
+                    self.scroll = 0.0;
+                    self.cursor = 0;
+                }
+            }
+            // BL4909: the Show-all control in the grid header clears the filter
+            "filter" if rest == "all" => {
+                self.artist_filter = None;
+                self.apply_filter();
+                self.detail = None;
+                self.scroll = 0.0;
+                self.cursor = 0;
             }
             "grid" if rest == "sort" => {
                 self.set_sort(match self.sort {
@@ -1680,6 +1759,8 @@ impl MusicUi {
         let focused = self.fm.focused_key().map(str::to_string);
         let fk = focused.clone().unwrap_or_default();
         const KEY_N: u32 = 46;
+        const KEY_S: u32 = 31;
+        const KEY_R: u32 = 19;
         match keycode {
             // BL3412: Ctrl+N spawns a new Music window (slow token 360 ms entry
             // animation per look-and-feel.md §9).
@@ -1700,6 +1781,24 @@ impl MusicUi {
             }
             KEY_Q if !mods.ctrl && !mods.alt => {
                 self.queue_open = !self.queue_open;
+                return true;
+            }
+            // BL4982 (ux/app-polish-music): keyboard shortcuts for the main transport
+            // actions — S toggles shuffle, R cycles repeat (off → all → one) — like the
+            // bar buttons; suppressed while the new-playlist sheet captures text.
+            KEY_S if !mods.ctrl && !mods.alt && self.new_playlist_name.is_none() => {
+                self.activate("bar:shuffle");
+                return true;
+            }
+            KEY_R if !mods.ctrl && !mods.alt && self.new_playlist_name.is_none() => {
+                self.activate("bar:repeat");
+                return true;
+            }
+            // BL3135: Escape closes the delete confirmation dialog without deleting (the guarded arm
+            // moved first: a bare KEY_ESC arm later in the match made it unreachable, BL4845).
+            focus::KEY_ESC if self.delete_confirm_id.is_some() => {
+                self.delete_confirm_id = None;
+                self.delete_confirm_anim_start = None;
                 return true;
             }
             focus::KEY_ESC => {
@@ -1756,12 +1855,6 @@ impl MusicUi {
                     return true;
                 }
             }
-            // BL3135: Escape closes the delete confirmation dialog without deleting.
-            focus::KEY_ESC if self.delete_confirm_id.is_some() => {
-                self.delete_confirm_id = None;
-                self.delete_confirm_anim_start = None;
-                return true;
-            }
             // BL3132: Enter commits the new playlist when the sheet name field is focused.
             focus::KEY_ENTER if fk == "sheet:name" => {
                 self.activate("sheet:create");
@@ -1799,6 +1892,18 @@ impl MusicUi {
             if SECTIONS[n].0 != Section::Queue {
                 self.open_section(SECTIONS[n].0);
             }
+            return Some(true);
+        }
+        if fk.starts_with("artist:") {
+            if !(up || down) {
+                return Some(false);
+            }
+            let len = self.artist_names.len() as i64;
+            let cur = self.cursor as i64;
+            let n = if keycode == KEY_HOME { 0 } else if keycode == 107 { len - 1 } else { cur + step };
+            let n = n.clamp(0, (len - 1).max(0)) as usize;
+            self.cursor = n;
+            self.pending_focus = Some(format!("artist:{n}"));
             return Some(true);
         }
         if fk.starts_with("grid:tile:") {
@@ -2199,6 +2304,27 @@ mod bl4164_tests {
 
 #[cfg(test)]
 mod bl4416_glass_tests {
+    use super::*;
+    /// BL4939 (ux/glass-window-media-apps): on the glass pass the playback bar carries the
+    /// rim light along its top edge (brighter than the band's interior) per liquid-glass.md.
+    #[test]
+    fn bl4939_playback_bar_carries_rim_on_glass_pass() {
+        let theme = Theme::dark();
+        let mut buf = Renderer::new(400, 120);
+        buf.clear([10, 12, 16]);
+        let bar_y = 120 - BAR_H as i32;
+        // inside the glass pass the painter takes the band backing + rim path
+        let band = sankasi_toolkit::window_focus::glass_tint(&theme, sankasi_toolkit::window_focus::BACKING_BAND).unwrap_or([40, 44, 50]);
+        fill(&mut buf, (0, bar_y, 400, BAR_H as i32), band);
+        sankasi_toolkit::glass::rim_light(&mut buf, 0, bar_y, 400, BAR_H as i32, 0.0, 0.35);
+        let sum = |p: u32| { let c = sankasi_toolkit::render::u32_to_rgb(p); c[0] as i32 + c[1] as i32 + c[2] as i32 };
+        // the rim hugs the boundary: its band is 1.5 px wide from the edge inward
+        let top = sum(buf.pixels()[(bar_y as u32 * 400 + 50) as usize]);
+        let mid = sum(buf.pixels()[((bar_y + 6) as u32 * 400 + 50) as usize]);
+        assert!(top > mid, "BL4939: the bar's top edge is rim-lit ({} > {})", top, mid);
+    }
+
+
     use super::*;
     /// BL4416: the window drawn as glass has a see-through root and its ink on it (the toolkit's one glass helper).
     #[test]

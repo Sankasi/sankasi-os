@@ -178,7 +178,11 @@ impl WifiMenuState {
         let accent = theme.accent;
         let muted = theme.token("mut").unwrap_or([128, 128, 128]);
         let border = theme.token("line").unwrap_or([64, 64, 64]);
-        let hover = theme.token("hover").unwrap_or([80, 80, 80]);
+        // BL4893: keyboard selection uses the `selected` role, never the `hover` wash
+        // (hover and selection are distinct interaction states), and the keyboard-selected
+        // row carries the shared 2 px focus ring so focus is always visible and distinct
+        // from pointer hover.
+        let selected = theme.token("selected").unwrap_or(accent);
 
         buf.clear(bg);
         buf.fill_rect(0, 0, w, 1, border);
@@ -190,8 +194,11 @@ impl WifiMenuState {
         let mut cy: i32 = 36;
         for (i, net) in self.networks.iter().enumerate() {
             let is_sel = i == self.selected;
-            let fill = if is_sel { hover } else { bg };
+            let fill = if is_sel { selected } else { bg };
             buf.fill_rect(8, cy, w - 16, 28, fill);
+            if is_sel {
+                sankasi_toolkit::controls::draw_focus_ring_for(buf, theme, 8, cy, (w - 16) as i32, 28, "selection");
+            }
             let label = if net.connected { format!("● {}", net.ssid) } else { format!("  {}", net.ssid) };
             let color = if net.connected { accent } else { fg };
             draw_text(buf, font, 16, cy + 6, &label, color);
@@ -464,7 +471,9 @@ impl PowerMenuState {
         let fg = theme.fg;
         let muted = theme.token("mut").unwrap_or([128, 128, 128]);
         let border = theme.token("line").unwrap_or([64, 64, 64]);
-        let hover = theme.token("hover").unwrap_or([80, 80, 80]);
+        // BL4893: keyboard selection uses the `selected` role, never the `hover`
+        // wash, and carries the shared 2 px focus ring.
+        let selected = theme.token("selected").unwrap_or(theme.accent);
         let danger = theme.token("danger").unwrap_or([200, 60, 60]);
 
         buf.clear(bg);
@@ -489,8 +498,11 @@ impl PowerMenuState {
         for (i, action) in POWER_ACTIONS.iter().enumerate() {
             let is_sel = i == self.selected;
             let is_pending = self.pending_confirm == Some(i);
-            let fill = if is_pending { danger } else if is_sel { hover } else { bg };
+            let fill = if is_pending { danger } else if is_sel { selected } else { bg };
             buf.fill_rect(8, cy, w - 16, 32, fill);
+            if is_sel && !is_pending {
+                sankasi_toolkit::controls::draw_focus_ring_for(buf, theme, 8, cy, (w - 16) as i32, 32, "selection");
+            }
             let label = if is_pending { "Confirm?" } else { action };
             let color = if is_pending { [255, 255, 255] } else { fg };
             draw_text(buf, font, 16, cy + 8, label, color);
@@ -608,7 +620,9 @@ impl NotificationMenuState {
         let fg = theme.fg;
         let muted = theme.token("mut").unwrap_or([128, 128, 128]);
         let border = theme.token("line").unwrap_or([64, 64, 64]);
-        let hover = theme.token("hover").unwrap_or([80, 80, 80]);
+        // BL4893: keyboard selection uses the `selected` role (never the `hover`
+        // wash) and carries the shared focus ring, distinct from hover.
+        let selected = theme.token("selected").unwrap_or(theme.accent);
 
         buf.clear(bg);
         buf.fill_rect(0, 0, w, 1, border);
@@ -643,8 +657,11 @@ impl NotificationMenuState {
             cy += group_header_h;
             for notif in entries {
                 let is_sel = flat_index == self.selected;
-                let fill = if is_sel { hover } else { bg };
+                let fill = if is_sel { selected } else { bg };
                 buf.fill_rect(8, cy, w - 16, item_h as u32, fill);
+                if is_sel {
+                    sankasi_toolkit::controls::draw_focus_ring_for(buf, theme, 8, cy, (w - 16) as i32, item_h, "selection");
+                }
                 draw_text(buf, font, 24, cy + 4, &notif.summary, fg);
                 draw_text(buf, font, w as i32 - 60, cy + 4, &notif.timestamp, muted);
                 cy += item_h + 4;
@@ -960,7 +977,9 @@ impl ClipboardHistoryMenuState {
         let accent = theme.accent;
         let muted = theme.token("mut").unwrap_or([128, 128, 128]);
         let border = theme.token("line").unwrap_or([64, 64, 64]);
-        let hover = theme.token("hover").unwrap_or([80, 80, 80]);
+        // BL4893: keyboard selection uses the `selected` role (never the `hover`
+        // wash) and carries the shared focus ring, distinct from hover.
+        let selected = theme.token("selected").unwrap_or(accent);
 
         buf.clear(bg);
         // Border
@@ -994,7 +1013,8 @@ impl ClipboardHistoryMenuState {
         for (i, entry) in self.entries.iter().enumerate().skip(scroll_offset).take(visible) {
             let y = y_start + (i as i32 - scroll_offset as i32) * row_h;
             if i == self.selected {
-                buf.fill_rect(4, y, (w as i32 - 8) as u32, (row_h - 2) as u32, hover);
+                buf.fill_rect(4, y, (w as i32 - 8) as u32, (row_h - 2) as u32, selected);
+                sankasi_toolkit::controls::draw_focus_ring_for(buf, theme, 4, y, w as i32 - 8, row_h - 2, "selection");
             }
             let icon = if entry.is_image { "[IMG]" } else { "[TXT]" };
             let label_color = if i == self.selected { accent } else { fg };
@@ -1113,6 +1133,111 @@ mod tests {
         let mut lf = FontCache::new(14.0);
         m.draw(&mut light, &Theme::light(), &mut lf);
         assert!(dark.pixels().iter().zip(light.pixels()).any(|(d, l)| d != l));
+    }
+
+    // ── BL4893: one set of interaction states — keyboard selection uses the
+    // `selected` role (never the `hover` wash) and carries the shared focus
+    // ring, visible and distinct from selection, in every status menu. ──
+
+    /// Count pixels matching an exact RGB in a rendered menu.
+    fn count_px(buf: &Renderer, c: [u8; 3]) -> usize {
+        buf.pixels().iter().filter(|&&p| sankasi_toolkit::render::u32_to_rgb(p) == c).count()
+    }
+
+    fn draw_wifi(theme: &Theme, selected: usize) -> Renderer {
+        let mut m = WifiMenuState::new();
+        m.selected = selected;
+        let mut buf = Renderer::new(300, 250);
+        let mut font = FontCache::new(14.0);
+        m.draw(&mut buf, theme, &mut font);
+        buf
+    }
+
+    #[test]
+    fn bl4893_wifi_keyboard_selection_uses_selected_role_and_shows_a_focus_ring() {
+        let theme = Theme::dark();
+        let selected = theme.token("selected").unwrap_or(theme.accent);
+        let hover = theme.token("hover").unwrap_or([80, 80, 80]);
+        assert_ne!(selected, hover, "selected and hover must be distinct tokens");
+        // Row 0 selected: its fill is the selected role, not the hover wash.
+        let sel = draw_wifi(&theme, 0);
+        let bg = theme.token("overlay").unwrap_or(theme.panel);
+        let row_sel = sel.pixels()[(36 + 14) * 300 + 60];
+        assert_eq!(sankasi_toolkit::render::u32_to_rgb(row_sel), selected,
+            "the keyboard-selected row must use the selected token, not hover");
+        // No row at all carries the hover wash in this menu (pointer feedback is
+        // the shell's job; the menu shows keyboard state only).
+        assert_eq!(count_px(&sel, hover), 0, "no hover wash in the Wi-Fi menu");
+        // The focus ring ink (the focus_ring token colour) is present on the
+        // selected row and absent when nothing is drawn selected.
+        let ring = sankasi_toolkit::controls::focus_ring_color(&theme);
+        let with_sel = count_px(&sel, ring);
+        assert!(with_sel > 0, "the focus ring must be visible on the keyboard-selected row");
+        let none = draw_wifi(&theme, usize::MAX);
+        // The ring ink can share its colour with other tokens' ink (accent text,
+        // the connected dot), so a global count is not the test. The ring traces
+        // the selected row's edge: the top pixel row of the row band differs
+        // between the selected and unselected frames across the band's width.
+        let ring_top = (0..284).filter(|&x| {
+            let a = sankasi_toolkit::render::u32_to_rgb(sel.pixels()[36 * 300 + 8 + x]);
+            let b = sankasi_toolkit::render::u32_to_rgb(none.pixels()[36 * 300 + 8 + x]);
+            a != b
+        }).count();
+        assert!(ring_top > 100, "the focus ring traces the selected row's edge ({} differing px on the band's top edge)", ring_top);
+        // With row 0 selected the ring is inside the row's band; with no selection
+        // the same band is the menu background.
+        let band_none = none.pixels()[(36 + 14) * 300 + 60];
+        assert_eq!(sankasi_toolkit::render::u32_to_rgb(band_none), bg,
+            "the row band is background when unselected");
+    }
+
+    #[test]
+    fn bl4893_power_and_notification_selection_use_selected_role_with_a_focus_ring() {
+        for theme in [Theme::dark(), Theme::light()] {
+            let selected = theme.token("selected").unwrap_or(theme.accent);
+            let hover = theme.token("hover").unwrap_or([80, 80, 80]);
+            let ring = sankasi_toolkit::controls::focus_ring_color(&theme);
+            // Power menu: selected row is the selected role plus the focus ring.
+            let mut p = PowerMenuState::new();
+            p.open = true;
+            let mut pbuf = Renderer::new(300, 260);
+            let mut font = FontCache::new(14.0);
+            p.draw(&mut pbuf, &theme, &mut font);
+            // The ring traces the row's edge over the fill, so a few selected
+            // pixels are painted over by it — allow for the ring's own band.
+            let fill_expect = (300 - 16) * 32;
+            let got = count_px(&pbuf, selected);
+            assert!(got >= fill_expect - 2 * (300 - 16) && got <= fill_expect,
+                "power: the keyboard-selected row uses the selected token (got {got} of {fill_expect})");
+            assert_eq!(count_px(&pbuf, hover), 0, "power: no hover wash");
+            assert!(count_px(&pbuf, ring) > 0, "power: the focus ring is visible");
+            // Notification menu: the selected row likewise.
+            let mut n = NotificationMenuState::new();
+            n.open = true;
+            let mut nbuf = Renderer::new(360, 300);
+            let mut nfont = FontCache::new(14.0);
+            n.draw(&mut nbuf, &theme, &mut nfont);
+            assert!(count_px(&nbuf, selected) > 0, "notifications: the keyboard-selected row uses the selected token");
+            assert_eq!(count_px(&nbuf, hover), 0, "notifications: no hover wash");
+            assert!(count_px(&nbuf, ring) > 0, "notifications: the focus ring is visible");
+        }
+    }
+
+    #[test]
+    fn bl4893_clipboard_selection_uses_selected_role_and_shows_a_focus_ring() {
+        for theme in [Theme::dark(), Theme::light()] {
+            let selected = theme.token("selected").unwrap_or(theme.accent);
+            let hover = theme.token("hover").unwrap_or([80, 80, 80]);
+            let ring = sankasi_toolkit::controls::focus_ring_color(&theme);
+            let mut c = ClipboardHistoryMenuState::new();
+            c.open = true;
+            let mut buf = Renderer::new(320, 320);
+            let mut font = FontCache::new(14.0);
+            c.draw(&mut buf, &theme, &mut font);
+            assert!(count_px(&buf, selected) > 0, "clipboard: the keyboard-selected row uses the selected token");
+            assert_eq!(count_px(&buf, hover), 0, "clipboard: no hover wash");
+            assert!(count_px(&buf, ring) > 0, "clipboard: the focus ring is visible");
+        }
     }
 
     // ── BL1262: Wi-Fi connect animation timing, phases, reduced-motion ──

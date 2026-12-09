@@ -1,3 +1,5 @@
+// BL4845 warnings sweep: items here are test scaffolding or kept for planned use; no runtime behaviour change.
+#![allow(dead_code)]
 //! AS1/AS2: the geometry and paging of the Discover grid, shared by the drawing (`ui_browse`) and the click handling
 //! (`StoreState::handle_click`), so a click lands on what is drawn. Window-local px.
 use crate::store_core::AppInfo;
@@ -88,17 +90,34 @@ pub fn home_scroll() -> i32 {
 pub fn set_home_scroll(v: i32) {
     HOME_SCROLL.with(|c| c.set(v.max(0)));
 }
-/// Bottom of the home's content, plus a closing margin. BL4403 removed the "Browse by category" tiles (the sidebar
-/// navigates now), so the content ends after the two card rows; `tiles` is kept in the signature for the callers.
-pub fn home_content_bottom(_tiles: usize, _window_w: u32) -> i32 {
-    // BL4664: the closing margin follows the second card row directly - the phantom third-row
-    // heading band is gone, so the last row is exactly reachable instead of over-scrolling 56 px of blank space.
-    home_tiles_top_unscrolled() - HOME_TITLE_H + HOME_SECTION_GAP
+/// Bottom of the home's content, plus a closing margin, for `rows` card rows. BL4403 removed the
+/// "Browse by category" tiles (the sidebar navigates now); BL4961 adds the curated outcome-collection
+/// rows, so the row count is what the callers pass (Essentials, Popular, then the collections).
+pub fn home_content_bottom(rows: usize, _window_w: u32) -> i32 {
+    // BL4664: the closing margin follows the last card row directly - exactly reachable, no phantom over-scroll.
+    // Measured unscrolled (home_ess_top() subtracts the live offset): the max-scroll clamp and the scroll
+    // affordance must not collapse to zero once the home is scrolled to its own maximum.
+    home_ess_top() + home_scroll() + rows as i32 * HOME_ROW_PITCH - HOME_TITLE_H + HOME_SECTION_GAP
 }
-/// The most the home can scroll in a viewport that ends at `viewport_bottom`: every tile is reachable at that offset.
-pub fn home_max_scroll(tiles: usize, window_w: u32, viewport_bottom: i32) -> i32 {
-    (home_content_bottom(tiles, window_w) - viewport_bottom).max(0)
+/// The most the home can scroll in a viewport that ends at `viewport_bottom`: every row is reachable at that offset.
+pub fn home_max_scroll(rows: usize, window_w: u32, viewport_bottom: i32) -> i32 {
+    (home_content_bottom(rows, window_w) - viewport_bottom).max(0)
 }
+
+/// The pitch of the home's card rows: a row's cards, its section title and the gap before it.
+pub const HOME_ROW_PITCH: i32 = CARD_H + HOME_SECTION_GAP + HOME_TITLE_H;
+/// y of row `row` of the curated home (0 = Essentials, 1 = Popular on Flathub, 2+ = the BL4961 outcome collections).
+pub fn home_row_top(row: usize) -> i32 {
+    home_ess_top() + row as i32 * HOME_ROW_PITCH
+}
+pub fn home_pop_top() -> i32 {
+    home_row_top(1)
+}
+/// y of the first curated outcome collection row (BL4961). Kept for the tests and the tile helpers.
+pub fn home_coll_top() -> i32 {
+    home_row_top(2)
+}
+
 
 /// The top of the card grid: under the featured hero when there is one.
 pub fn grid_top(featured: bool) -> i32 {
@@ -121,8 +140,9 @@ pub fn featured_button_rect_w(window_w: u32) -> (i32, i32, i32, i32) {
 
 /// (x, y, w, h) of the card in grid slot `slot` (0..PER_PAGE) in a window `window_w` wide whose grid starts at `top`.
 pub fn card_rect_t(slot: usize, window_w: u32, top: i32) -> (i32, i32, i32, i32) {
-    // BL4449: a card of the home's rows (its top is the Essentials or the Popular row's) is laid out with home_cols: whole cards only
-    let home = top == home_ess_top() || top == home_pop_top();
+    // BL4449/BL4961: a card of any curated home row (Essentials, Popular, the outcome collections) is laid
+    // out with home_cols: whole cards only. A row's top sits on the home's row pitch from the Essentials top.
+    let home = top >= home_ess_top() && (top - home_ess_top()) % HOME_ROW_PITCH == 0 && (top - home_ess_top()) / HOME_ROW_PITCH <= 16;
     let c = if home { home_cols(window_w) } else { cols(window_w) };
     let (col, row) = ((slot % c) as i32, (slot / c) as i32);
     let w = if home { ((main_w(window_w) - (c as i32 - 1) * GAP_X) / c as i32).max(CARD_MIN_W) } else { card_w(window_w) };
@@ -406,17 +426,6 @@ pub const CHIP_GAP: i32 = 8;
 pub fn home_ess_top() -> i32 {
     FEATURED_Y + FEATURED_H + HOME_SECTION_GAP + HOME_TITLE_H - home_scroll()
 }
-fn home_tiles_top_unscrolled() -> i32 {
-    home_tiles_top() + home_scroll()
-}
-/// y of the second card row ("Popular on Flathub").
-pub fn home_pop_top() -> i32 {
-    home_ess_top() + CARD_H + HOME_SECTION_GAP + HOME_TITLE_H
-}
-/// y of the first row of category tiles.
-pub fn home_tiles_top() -> i32 {
-    home_pop_top() + CARD_H + HOME_SECTION_GAP + HOME_TITLE_H
-}
 /// The Advanced toggle at the right end of the Essentials title row (BL1714), 28 px tall.
 pub fn advanced_rect_w(window_w: u32) -> (i32, i32, i32, i32) {
     let w = 96;
@@ -426,7 +435,7 @@ pub fn advanced_rect_w(window_w: u32) -> (i32, i32, i32, i32) {
 pub fn tile_rect(i: usize, window_w: u32) -> (i32, i32, i32, i32) {
     let c = cols(window_w);
     let w = card_w(window_w);
-    (content_x() + (i % c) as i32 * (w + GAP_X), home_tiles_top() + (i / c) as i32 * (TILE_H + TILE_GAP_Y), w, TILE_H)
+    (content_x() + (i % c) as i32 * (w + GAP_X), home_coll_top() + (i / c) as i32 * (TILE_H + TILE_GAP_Y), w, TILE_H)
 }
 /// How many tiles are shown for `n` (All apps + categories): at most two rows.
 pub fn tiles_shown(n: usize, window_w: u32) -> usize {
@@ -436,9 +445,9 @@ pub fn tiles_shown(n: usize, window_w: u32) -> usize {
 pub fn tile_at(x: i32, y: i32, n: usize, window_w: u32) -> Option<usize> {
     (0..tiles_shown(n, window_w)).find(|&i| in_rect(tile_rect(i, window_w), x, y))
 }
-/// The home's card rows: (row index 0 = Essentials, 1 = Popular) card `slot` in a window `window_w` wide.
+/// The home's card rows: row `row` (0 = Essentials, 1 = Popular, 2+ = BL4961 collections) card `slot` in a window `window_w` wide.
 pub fn home_card_rect(row: usize, slot: usize, window_w: u32) -> (i32, i32, i32, i32) {
-    card_rect_t(slot, window_w, if row == 0 { home_ess_top() } else { home_pop_top() })
+    card_rect_t(slot, window_w, home_row_top(row))
 }
 
 /// BL4449 (design apps review 05:03 and 07:22: "the Essentials row cuts through the fourth card at the right edge ... Use a responsive grid
@@ -449,12 +458,20 @@ pub fn home_cols(window_w: u32) -> usize {
     COLS.min(fit)
 }
 
-/// The `control ...` lines of the curated home: its card rows (`ess-i`, `pop-i`), the tiles (`tile-i`, 0 = All apps) and the hero.
-pub fn home_control_lines(window_w: u32, ess: usize, pop: usize, tiles: usize) -> Vec<String> {
+/// The `control ...` lines of the curated home: every card row (`row{i}-{slot}`, the first two keep their
+/// historical `ess-i` / `pop-i` names), the tiles (`tile-i`, 0 = All apps) and the hero. BL4961: `rows`
+/// holds one count per row (Essentials, Popular on Flathub, then the curated collections).
+pub fn home_control_lines(window_w: u32, rows: &[usize], tiles: usize) -> Vec<String> {
     let r = |n: String, t: (i32, i32, i32, i32)| format!("control {n} {},{},{},{}", t.0, t.1, t.2, t.3);
     let mut v = vec![r("featured".into(), featured_rect_w(window_w)), r("categories".into(), (0, CAT_Y, SIDEBAR_W, CAT_PITCH))];
-    v.extend((0..ess).map(|i| r(format!("ess-{i}"), home_card_rect(0, i, window_w))));
-    v.extend((0..pop).map(|i| r(format!("pop-{i}"), home_card_rect(1, i, window_w))));
+    for (ri, &count) in rows.iter().enumerate() {
+        let name = |i: usize| match ri {
+            0 => format!("ess-{i}"),
+            1 => format!("pop-{i}"),
+            _ => format!("coll{}-{i}", ri - 2),
+        };
+        v.extend((0..count).map(|i| r(name(i), home_card_rect(ri, i, window_w))));
+    }
     v.extend((0..tiles_shown(tiles, window_w)).map(|i| r(format!("tile-{i}"), tile_rect(i, window_w))));
     v
 }

@@ -1,3 +1,5 @@
+// BL4845 warnings sweep: items here are test scaffolding or kept for planned use; no runtime behaviour change.
+#![allow(dead_code)]
 //! AS2: the version and sizes the app page shows come from apt (`apt-cache show`), the same source the the test machine check compares with;
 //! AppStream's DEP-11 data has the upstream release but no package size.
 

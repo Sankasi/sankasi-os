@@ -200,10 +200,15 @@ pub fn icon_tile_pixmap(
             let a = (0.5 - sd).clamp(0.0, 1.0);
             if a > 0.0 {
                 let i = (py * pw + qx) as usize * 4;
+                // BL4935: the tile carries its own coverage, not just colour, so a tile rendered
+                // onto a transparent pixmap (a cache entry later drawn with draw_pixmap) shows.
                 let d = [data[i], data[i + 1], data[i + 2]];
                 data[i]     = (d[0] as f32 + (c[0] as f32 - d[0] as f32) * a).round() as u8;
                 data[i + 1] = (d[1] as f32 + (c[1] as f32 - d[1] as f32) * a).round() as u8;
                 data[i + 2] = (d[2] as f32 + (c[2] as f32 - d[2] as f32) * a).round() as u8;
+                let old_a = data[i + 3] as f32;
+                let new_a = old_a + (255.0 - old_a) * a;
+                data[i + 3] = new_a.round() as u8;
             }
         }
     }

@@ -4325,7 +4325,7 @@ mod bl1430_dark_window_background_tests {
             assert!(
                 max_diff >= 8,
                 "BL1334: {name} inactive pixel [{},{},{}] must differ from active \
-                 [{},{},{}] by ≥8 (got {max_diff}) — opacity 0.6 not applied?",
+                 [{},{},{}] by ≥8 (got {max_diff}) - opacity 0.6 not applied?",
                 inactive_px[0], inactive_px[1], inactive_px[2],
                 active_px[0], active_px[1], active_px[2],
             );

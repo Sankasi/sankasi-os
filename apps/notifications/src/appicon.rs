@@ -87,6 +87,13 @@ static APPS: Mutex<Option<Vec<(String, String)>>> = Mutex::new(None);
 /// The icon of the app that sent a notification (`app_name`, with the `icon` name it gave) at `px` physical px, cached.
 pub fn icon_for(app_name: &str, icon_name: &str, px: u32) -> Option<Pixmap> {
     let ck = (app_name.to_string(), icon_name.to_string(), px);
+    // BL4913: a file-path icon is the sender's own image — the compositor's capture
+    // notice passes the screenshot's path so the toast shows the real thumbnail.
+    if icon_name.starts_with('/') {
+        let direct = load(std::path::Path::new(icon_name), px);
+        CACHE.lock().unwrap().get_or_insert_with(HashMap::new).insert(ck, direct.clone());
+        return direct;
+    }
     if let Some(hit) = CACHE.lock().unwrap().as_ref().and_then(|m| m.get(&ck)) {
         return hit.clone();
     }

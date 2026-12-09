@@ -15,6 +15,7 @@ path = "src/main.rs"
 
 [dependencies]
 log = "0.4"
+sankasi-appui = { path = "../../crates/sankasi-appui" }
 sankasi-toolkit = { path = "../../crates/sankasi-toolkit" }
 sankasi-ui = { path = "../../crates/sankasi-ui" }
 

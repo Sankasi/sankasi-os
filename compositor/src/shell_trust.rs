@@ -67,7 +67,7 @@ pub fn is_trusted_output_client(stream: &UnixStream) -> bool {
 }
 
 fn output_client_path(exe: &Path) -> bool {
-    matches!(exe.to_str(), Some("/usr/bin/sankasi-settings" | "/usr/bin/sankasi-settings" |
+    matches!(exe.to_str(), Some("/usr/bin/sankasi-settings" |
         "/usr/libexec/sankasi/sankasi-settings")) && is_root_owned_non_writable(exe)
 }
 

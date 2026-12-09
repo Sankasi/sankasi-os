@@ -79,7 +79,7 @@ fn bl1881_the_check_moves_only_when_the_service_confirms_and_an_error_keeps_it_a
         let checks = feedback.checks(applied, now, true);
         let mut pm = panel(&theme, scale);
         let mut text = crate::text::TextRenderer::new(13.0);
-        draw_power_profiles(&mut pm, &mut text, &theme, &lay, PAD, PW, checks, None, 0, false, &|i| feedback.row(i, now, true), scale);
+        draw_power_profiles(&mut pm, &mut text, &theme, &lay, PAD, PW, checks, None, 0, false, &|i| feedback.row(i, now, true), None, scale);
         (0..3).map(|r| has_check(&pm, &lay, r, scale, theme.panel)).collect::<Vec<_>>()
     };
 

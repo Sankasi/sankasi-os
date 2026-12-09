@@ -42,6 +42,7 @@ fn login_with_layouts() -> LoginState {
         ],
         selected_keyboard_layout: 0,
         allow_guest: false,
+        authenticating: false,
     }
 }
 

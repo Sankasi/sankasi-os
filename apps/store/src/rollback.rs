@@ -1,3 +1,5 @@
+// BL4845 warnings sweep: items here are test scaffolding or kept for planned use; no runtime behaviour change.
+#![allow(dead_code)]
 //! BL3003: Failed update rollback dialog, progress, toast and safe-mode fallback.
 //!
 //! When an update transaction fails, the store shows a centred dialog:
@@ -417,11 +419,9 @@ pub fn draw_toast(
     buf.fill_rounded_rect(tx, ty, tw as u32, TOAST_H as u32, TOAST_RADIUS, panel);
     // BL3173: "Rollback complete" confirmation in body 13/18 text_primary per system-errors.md §3.
     draw_text_top(buf, font, tx + 16, ty + 6, "Rollback complete", fg);
-    // BL3173: error code in caption below the confirmation.
+    // BL4902: plain language - no raw error code on screen; a short sentence instead (the code stays in the log).
     let muted = theme.token("text_muted").unwrap_or([0x92, 0x9C, 0xA8]);
-    if !state.error_code.is_empty() {
-        draw_text_top(buf, font, tx + 16, ty + 24, &format!("Error: {}", state.error_code), muted);
-    }
+    draw_text_top(buf, font, tx + 16, ty + 24, "Your system went back to how it was before. Everything is safe.", muted);
 
     // BL3173: "View Log" button (left of Report Issue), secondary style via toolkit.
     let (vlx, vly, vlw, vlh) = view_log_button_rect(win_w, ty);

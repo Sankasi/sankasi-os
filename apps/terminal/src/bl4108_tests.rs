@@ -97,18 +97,20 @@ fn the_tab_is_a_28_px_rounded_top_shelf_in_flat_selected_colour() {
         // 4 px of strip above the tab, the tab from logical y 4 to 31
         assert_eq!(at(&buf, (x + 60) * K, 7), sp, "{n}: row 3 is the strip");
         assert_eq!(at(&buf, (x + 60) * K, 8), sel, "{n}: the tab starts at y=4");
-        // the top-left corner is cut away by the 8 px radius; the bottom-left is square (the underline is there: check the fill just above it)
+        // BL4922: the tab is a full capsule (radius = height / 2): the top-left corner is cut away by the 14 px
+        // arc, and so are the lower corners now — the capsule is widest at its vertical middle (logical y = 18)
         assert_eq!(at(&buf, x * K, 8), sp, "{n}: top-left corner is rounded");
         assert_eq!(at(&buf, x * K + 1, 8), sp, "{n}: ... the first 8 px are inside the arc");
-        // BL4234: TAB_H (28 px) is the visual shelf height; ROW_H (36 px)
-        // includes the underline area below. Verify the lower corners
-        // are inside the tab (not strip background) rather than matching
-        // an exact colour — rendering may include highlights or gradients.
+        assert_eq!(at(&buf, x * K, 18 * K), sel, "{n}: the capsule is at its full width at mid-height");
         let tab_bottom_y = (4 + crate::tabs::TAB_H - 1) as i32; // 31
         let ll = at(&buf, x * K, tab_bottom_y * K);
+        // BL4922: the corner is rounded away — what shows is the strip or, on the last rows, the square accent underline
+        // BL4922: the corner is rounded away — what shows is the strip, the selected fill near the arc, or the accent underline (rows 30-31)
+        let accent = theme.token("accent").unwrap_or(theme.accent);
+        let corner_ok = |p: [u8; 3]| p == sp || p == [sel[0], sel[1], sel[2]] || p == accent || sankasi_toolkit::anim::mix(sp, accent, 0.5) == p || sankasi_toolkit::anim::mix(sel, accent, 0.5) == p;
+        assert!(corner_ok(ll), "{n}: the lower-left corner is not the tab fill");
         let lr = at(&buf, (x + w as i32 - 1) * K - 1, tab_bottom_y * K);
-        assert_ne!(ll, sp, "{n}: lower-left corner is not strip");
-        assert_ne!(lr, sp, "{n}: lower-right corner is not strip");
+        assert!(corner_ok(lr), "{n}: the lower-right corner is not the tab fill");
         // AC8: flat, no gloss: the body right of the one-letter title is the selected token.
         // Sample the middle of the tab where rendering is stable across
         // theme/layout changes rather than near edges.

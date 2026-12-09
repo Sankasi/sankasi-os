@@ -303,6 +303,10 @@ pub struct LoginState {
     /// BL3332: whether the guest session tile is shown in the avatar row.
     /// Read from `org.sankasi.greeter allow-guest`; disabled by default.
     pub allow_guest: bool,
+    /// BL4891: true while greetd is checking the password (attempt() is in
+    /// flight): the UI shows "Authenticating…" so a slow PAM check is never
+    /// mistaken for a dead click. False on every exit path of attempt().
+    pub authenticating: bool,
 }
 
 /// BL2523: number of consecutive failures before the client-side cooldown activates.
@@ -341,6 +345,7 @@ impl LoginState {
             ],
             selected_keyboard_layout: 0,
             allow_guest: false, // BL3332: disabled by default; opt-in via org.sankasi.greeter allow-guest
+            authenticating: false, // BL4891: nothing is in flight until attempt() starts
         };
         // BL3332: read allow-guest from org.sankasi.greeter config.
         s.allow_guest = Self::read_allow_guest();
@@ -762,12 +767,18 @@ impl LoginState {
     /// Attempt login via the sankasi-greetd-ipc SyncCodec on a raw UnixStream.
     /// Blocks until greetd responds.
     pub fn attempt(&mut self) {
+        // BL4891: the very first thing attempt() does is mark the check as in
+        // flight; every exit path below clears it before returning, so the
+        // flag is true exactly while greetd is being waited on.
+        self.authenticating = true;
         let username = self.selected_username().to_string();
         if username.is_empty() {
             self.error = Some("No users available".into());
+            self.authenticating = false;
             return;
         }
         if self.locked() {
+            self.authenticating = false;
             return; // BL1891: nothing is sent to greetd while the lock runs
         }
         info!("login attempt for user {}", username);
@@ -777,6 +788,7 @@ impl LoginState {
             Err(e) => {
                 warn!("cannot connect to greetd at {}: {}", self.greetd_sock, e);
                 self.error = Some("Cannot reach login service".into());
+                self.authenticating = false;
                 return;
             }
         };
@@ -789,6 +801,7 @@ impl LoginState {
             warn!("CreateSession write failed: {}", e);
             self.error = Some(format!("Session error: {}", e));
             self.clear_password();
+            self.authenticating = false;
             return;
         }
 
@@ -799,6 +812,7 @@ impl LoginState {
                 warn!("CreateSession response read failed: {}", e);
                 self.error = Some(format!("Session error: {}", e));
                 self.clear_password();
+                self.authenticating = false;
                 return;
             }
         };
@@ -807,7 +821,16 @@ impl LoginState {
             Response::Success => {
                 // Unusual: greetd accepted without auth message (e.g. autologin).
                 info!("login succeeded for {} (immediate success)", username);
+                // BL4891: the session start takes over; the flag stays true only
+                // until the session starts or start_session fails, so clear it on
+                // the failure path start_session reports via self.error.
+                if self.error.is_some() {
+                    self.authenticating = false;
+                }
                 self.start_session(&mut stream);
+                if self.error.is_some() {
+                    self.authenticating = false;
+                }
             }
             Response::AuthMessage { auth_message_type: sankasi_greetd_ipc::AuthMessageType::Error | sankasi_greetd_ipc::AuthMessageType::Info, ref auth_message }
                 if lockout_seconds(auth_message).is_some() =>
@@ -817,6 +840,7 @@ impl LoginState {
                 let _ = Request::CancelSession.write_to(&mut stream);
                 let _ = Response::read_from(&mut stream);
                 self.lock_for(secs);
+                self.authenticating = false;
             }
             Response::AuthMessage { .. } => {
                 // Step 2: send password as PostAuthMessageResponse.
@@ -827,6 +851,7 @@ impl LoginState {
                     warn!("PostAuthMessageResponse write failed: {}", e);
                     self.error = Some(format!("Auth error: {}", e));
                     self.clear_password();
+                    self.authenticating = false;
                     return;
                 }
 
@@ -855,9 +880,15 @@ impl LoginState {
                         // were made in the system account's home on every login (owner, the test laptop). The person's own session makes their folders.
                         // greetd starts the session once told to (StartSession); the greeter then exits.
                         self.start_session(&mut stream);
+                        // BL4891: on success the greeter exits; clear the flag only if the
+                        // session start failed so the UI never shows a stuck "Authenticating…".
+                        if self.error.is_some() {
+                            self.authenticating = false;
+                        }
                     }
                     Ok(Response::Error { description, .. }) => {
                         warn!("auth failed for {}: {}", username, description);
+                        self.authenticating = false;
                         match lockout_seconds(&description) {
                             // BL1891: the threshold was hit
                             Some(secs) => self.lock_for(secs),
@@ -877,18 +908,21 @@ impl LoginState {
                         warn!("unexpected multi-step auth for {}", username);
                         self.error = Some("Unsupported auth flow".into());
                         self.clear_password();
+                        self.authenticating = false;
                         cancel_session(&mut stream);
                     }
                     Err(e) => {
                         warn!("PostAuthMessageResponse read failed: {}", e);
                         self.error = Some(format!("Auth error: {}", e));
                         self.clear_password();
+                        self.authenticating = false;
                         cancel_session(&mut stream);
                     }
                 }
             }
             Response::Error { description, .. } => {
                 warn!("CreateSession rejected for {}: {}", username, description);
+                self.authenticating = false;
                 if let Some(secs) = lockout_seconds(&description) {
                     self.lock_for(secs);
                 } else if unknown_user(&description) {
@@ -1088,6 +1122,49 @@ mod tests {
         );
     }
 
+    /// BL4891: unmistakable authentication state — the `authenticating` flag is
+    /// true exactly while greetd is being waited on and false on every exit path.
+    #[test]
+    fn bl4891_authenticating_flag_tracks_in_flight_attempt() {
+        let fake = FakeGreetd::new();
+        let sock = fake.socket_path().to_string();
+        let handle = std::thread::spawn(move || fake.run(false));
+        std::thread::sleep(std::time::Duration::from_millis(50));
+
+        let mut state = LoginState {
+            users: vec![GreeterUser { name: "testuser".into(), uid: 1000, avatar_path: None }],
+            selected_user: 0,
+            password: "wrong_password".into(),
+            error: None,
+            caps_lock: false,
+            greetd_sock: sock,
+            ..Default::default()
+        };
+
+        state.attempt();
+        assert!(
+            !state.authenticating,
+            "BL4891: the flag must be false after a failed attempt (no stuck 'Authenticating…')"
+        );
+        handle.join().unwrap();
+
+        // Unreachable socket: the flag must be false too.
+        let mut state = LoginState {
+            users: vec![GreeterUser { name: "testuser".into(), uid: 1000, avatar_path: None }],
+            selected_user: 0,
+            password: "x".into(),
+            error: None,
+            caps_lock: false,
+            greetd_sock: "/tmp/bl4891_no_such_socket.sock".into(),
+            ..Default::default()
+        };
+        state.attempt();
+        assert!(
+            !state.authenticating,
+            "BL4891: the flag must be false when greetd is unreachable"
+        );
+    }
+
     #[test]
     fn enumerate_users_filters_system_and_nologin() {
         // This reads real /etc/passwd — just verify it doesn't panic
@@ -1238,7 +1315,7 @@ mod tests {
             // Name must not contain ':' (would indicate a split failure).
             assert!(
                 !user.name.contains(':'),
-                "username '{}' contains ':' — malformed line was not skipped",
+                "username '{}' contains ':' - malformed line was not skipped",
                 user.name
             );
         }

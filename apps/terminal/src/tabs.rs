@@ -577,6 +577,18 @@ impl Tab {
         self.title.clone()
     }
 
+    /// BL4960: the working directory's basename for the tab title (None without one).
+    pub fn cwd_basename(&self) -> Option<String> {
+        let cwd = if !self.state.current_cwd.is_empty() { &self.state.current_cwd } else { &self.cwd };
+        if cwd.is_empty() {
+            return None;
+        }
+        std::path::Path::new(cwd)
+            .file_name()
+            .map(|b| b.to_string_lossy().into_owned())
+            .filter(|b| !b.is_empty())
+    }
+
     /// BL4110: full tooltip text for the tab hover tooltip: display title + full CWD path.
     pub fn tooltip_text(&self) -> String {
         let title = self.display_title();
@@ -695,7 +707,7 @@ impl SplitPane {
         buf: &mut Renderer,
         theme: &Theme,
         font: &mut FontCache,
-        x_offset: i32,
+        _x_offset: i32,
         y_offset: i32,
         _width: u32,
         _height: u32,
@@ -827,11 +839,12 @@ struct IndicatorSlide {
     since: Option<std::time::Instant>,
 }
 
-/// BL4108 (docs/design/terminal-redesign.md 1 and 2): the unified row is 36 px; a tab is 28 px tall, 8 px radius on its top corners only, 120 to
+/// BL4108 (docs/design/terminal-redesign.md 1 and 2): the unified row is 36 px; a tab is 28 px tall, 120 to
 /// 240 px wide (180 preferred), 10 px of padding left and 28 right (the close button's room), a 2 px accent underline when active.
+/// BL4922 (liquid-glass.md): the tab is a full capsule - radius = height / 2.
 pub const ROW_H: u32 = 36;
 pub const TAB_H: u32 = 28;
-pub const TAB_RADIUS: u32 = 10;
+pub const TAB_RADIUS: u32 = 14;
 pub const MIN_TAB_W: u32 = 120;
 pub const TAB_MAX_W: u32 = 240;
 pub const TAB_PAD_L: u32 = 10;
@@ -1466,7 +1479,7 @@ impl TabManager {
 
     /// BL4406: the strip button whose descriptive tooltip shows now, and its text (the review's wording:
     /// "Split horizontally" for the stacked glyph, "Split vertically" for the side-by-side one).
-    pub fn strip_tooltip_ready(&self, now: std::time::Instant) -> Option<(&'static str)> {
+    pub fn strip_tooltip_ready(&self, now: std::time::Instant) -> Option<&'static str> {
         let (b, since) = self.strip_tooltip_since?;
         (now.saturating_duration_since(since).as_millis() >= TOOLTIP_DELAY_MS)
             .then(|| match b {
@@ -1507,6 +1520,11 @@ impl TabManager {
     pub fn new_tab_hit(&self, width: u32, x: f64, y: f64) -> bool {
         let (bx, by, bw, bh) = self.new_tab_rect(width);
         x >= bx as f64 && x < (bx + bw as i32) as f64 && y >= by as f64 && y < (by + bh as i32) as f64
+    }
+
+    /// BL4960: how many panes tab `i` has (1 when it has no split).
+    pub fn pane_count_of(&self, i: usize) -> usize {
+        self.panes.get(i).map_or(1, |p| p.len())
     }
 
     /// BL4109 (terminal-redesign.md 2, States): the visual state of tab `i`, from the pointer (`hovered`) and the gesture in progress.

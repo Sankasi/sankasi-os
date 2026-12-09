@@ -5,10 +5,13 @@
 //! CLI REPL. Colours use only theme.icon_hue / icon_tile / icon_glyph (palette-addendum-1
 //! stops); card lift per dark-elevation addendum 4; motion per look-and-feel §9.
 
+// BL4845: this module is not yet wired into the shipped binary; keep it warning-clean without dead-code noise (its tests still run).
+#![cfg_attr(not(test), allow(dead_code))]
 use sankasi_toolkit::icon_tile::{icon_tile, IconTile, TileState};
 use sankasi_toolkit::icons::IconCache;
 use sankasi_toolkit::render::Renderer;
 use sankasi_toolkit::text::{draw_text_top, FontCache};
+#[cfg(test)]
 use sankasi_toolkit::typography::Role;
 use sankasi_ui::theme::Theme;
 

@@ -171,9 +171,11 @@ fn bl4011_the_selected_row_paints_its_icon_name_status_test_and_meter_in_their_o
     let lower = region(&buf, cols.name_x, sel + 25, cols.name_w, 16).filter(|(_, _, c)| *c != base).count();
     assert!(upper > 40 && lower > 40, "the role over its description: {upper} / {lower}");
     assert!(ink(cols.status_x, SOUND_COL_STATUS_W) > 20, "Default is drawn in the status column");
-    let accent = theme.token("accent").unwrap_or([53, 105, 189]);
+    // BL4937 (and BL4964 keeps it): every Test button shares one emphasis — the secondary
+    // panel fill with body ink, not the accent (the selection row already marks the default).
+    let panel = theme.token("panel").unwrap_or(theme.panel);
     let face = rgb(&buf, ((cols.test_x + 4) as f32 * 2.0) as i32, ((sel + 22) as f32 * 2.0) as i32);
-    assert_eq!(face, accent, "the default device's Test button is the accent");
+    assert_eq!(face, panel, "the default device's Test button is the panel fill (BL4937)");
     // BL4391: no decorative meter bars in the device row any more. The selected-row highlight surface
     // legitimately spans the full card width, so we verify the absence of the old 13-bar waveform
     // pattern (vertical bars at 6 px intervals) rather than asserting zero ink in the right-pad region.
@@ -253,7 +255,7 @@ fn bl4012_the_account_row_centres_its_avatar_name_role_badges_manage_and_chevron
             let pill_rows: Vec<i32> = (row_y * 2..(row_y + 56) * 2).map(|y| y as f32 / 2.0).filter(|&y| rgb(&buf, (pill_x as f32 * k) as i32, (y * k) as i32) == accent || (0..3).all(|c| (rgb(&buf, (pill_x as f32 * k) as i32, (y * k) as i32)[c] as i32 - accent[c] as i32).abs() <= 6)).map(|y| y as i32).collect();
             if !pill_rows.is_empty() {
                 let (top, bottom) = (*pill_rows.iter().min().unwrap(), *pill_rows.iter().max().unwrap());
-                assert!((bottom - top + 1 - 18).abs() <= 2, "the badge pill is 18 px tall: {}", bottom - top + 1);
+                assert!((bottom - top + 1 - 24).abs() <= 2, "the badge pill is 24 px tall (BL3938): {}", bottom - top + 1);
                 assert!(((top + bottom) as f32 / 2.0 - mid as f32).abs() <= 2.0, "the pill is centred on the row");
             }
         }

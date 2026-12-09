@@ -41,7 +41,7 @@ impl CatalogStatus {
                 if self.refreshing {
                     "Refreshing catalog…".into()
                 } else {
-                    "Catalog unavailable — no cached copy · F5 to retry".into()
+                    "Catalog unavailable - no cached copy · F5 to retry".into()
                 }
             }
         }

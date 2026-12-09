@@ -69,7 +69,7 @@ pub fn evaluate_activation(
         None => {
             tracing::debug!(
                 app_id = %requesting_app_id,
-                "BL287: activation denied — no serial in token"
+                "BL287: activation denied - no serial in token"
             );
             return ActivationDecision::Deny;
         }
@@ -82,7 +82,7 @@ pub fn evaluate_activation(
             app_id = %requesting_app_id,
             serial = serial,
             age_ms = age.as_millis() as u64,
-            "BL287: activation denied — token too old"
+            "BL287: activation denied - token too old"
         );
         return ActivationDecision::Deny;
     }
@@ -94,7 +94,7 @@ pub fn evaluate_activation(
                 tracing::debug!(
                     app_id = %requesting_app_id,
                     serial = serial,
-                    "BL287: activation allowed — same app already focused"
+                    "BL287: activation allowed - same app already focused"
                 );
                 return ActivationDecision::Allow;
             }
@@ -118,7 +118,7 @@ pub fn evaluate_activation(
             serial = serial,
             current_serial = current_pointer_serial,
             target_window = ?target_window.map(|w| w.0),
-            "BL287: activation allowed — valid recent serial"
+            "BL287: activation allowed - valid recent serial"
         );
         ActivationDecision::Allow
     } else {
@@ -126,7 +126,7 @@ pub fn evaluate_activation(
             app_id = %requesting_app_id,
             serial = serial,
             current_serial = current_pointer_serial,
-            "BL287: activation denied — serial not recent"
+            "BL287: activation denied - serial not recent"
         );
         ActivationDecision::Deny
     }
@@ -147,7 +147,7 @@ pub fn evaluate_activation_no_focus(
         None => {
             tracing::debug!(
                 app_id = %requesting_app_id,
-                "BL287: activation denied — no serial in token"
+                "BL287: activation denied - no serial in token"
             );
             return ActivationDecision::Deny;
         }
@@ -160,7 +160,7 @@ pub fn evaluate_activation_no_focus(
             app_id = %requesting_app_id,
             serial = serial,
             age_ms = age.as_millis() as u64,
-            "BL287: activation denied — token too old"
+            "BL287: activation denied - token too old"
         );
         return ActivationDecision::Deny;
     }
@@ -177,7 +177,7 @@ pub fn evaluate_activation_no_focus(
             app_id = %requesting_app_id,
             serial = serial,
             current_serial = current_pointer_serial,
-            "BL287: activation allowed — valid recent serial (no-focus path)"
+            "BL287: activation allowed - valid recent serial (no-focus path)"
         );
         ActivationDecision::Allow
     } else {
@@ -185,7 +185,7 @@ pub fn evaluate_activation_no_focus(
             app_id = %requesting_app_id,
             serial = serial,
             current_serial = current_pointer_serial,
-            "BL287: activation denied — serial not recent (no-focus path)"
+            "BL287: activation denied - serial not recent (no-focus path)"
         );
         ActivationDecision::Deny
     }

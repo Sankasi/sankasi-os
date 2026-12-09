@@ -1,5 +1,5 @@
-//! BL4189 (design review 2 Dec): Terminal tab is a pill with element radius md = 10 px,
-//! not a rectangle with only top-rounded corners. The bottom corners must also be rounded.
+//! BL4189 (design review 2 Dec): Terminal tab is a pill with all corners rounded, not a rectangle with only
+//! top-rounded corners. BL4922 (liquid-glass.md): the pill is a full capsule — radius = height / 2 = 14 px.
 use super::*;
 
 /// BL4189: render the shipped tab bar at 900x508 scale 2 and verify the active tab's
@@ -37,12 +37,12 @@ fn bl4189_tab_bottom_corner_is_rounded_not_square() {
     );
 }
 
-/// BL4189: source assertion — TAB_RADIUS is 10 (element radius md per look-and-feel §4).
+/// BL4922 (liquid-glass.md): source assertion — TAB_RADIUS is a capsule (height / 2 = 14).
 #[test]
-fn bl4189_tab_radius_is_10() {
+fn bl4922_tab_radius_is_a_capsule() {
     assert_eq!(
-        tabs::TAB_RADIUS, 10,
-        "BL4189: TAB_RADIUS must be 10 px (element radius md)"
+        tabs::TAB_RADIUS, tabs::TAB_H / 2,
+        "BL4922: TAB_RADIUS must be height / 2 (full capsule per liquid-glass.md)"
     );
 }
 

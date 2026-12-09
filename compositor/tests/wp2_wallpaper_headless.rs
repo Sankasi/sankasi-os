@@ -108,7 +108,7 @@ fn wp2_wallpaper_change_survives_simulated_restart() {
 /// WP2: an invalid/missing wallpaper id falls back to default, never leaves desktop bare.
 #[test]
 fn wp2_missing_wallpaper_falls_back_to_default() {
-    let dir = temp_wallpaper_dir(&["fluid-default-dark.png"]);
+    let dir = temp_wallpaper_dir(&["sankasi-ribbon-dark.png"]);
 
     // Choose a wallpaper that doesn't exist.
     let resolved = wallpaper_choice(dir.path(), Some("nonexistent-wallpaper"), None);
@@ -117,8 +117,8 @@ fn wp2_missing_wallpaper_falls_back_to_default() {
         "WP2 FAIL: missing wallpaper should fall back to default, got None"
     );
     assert!(
-        resolved.unwrap().ends_with("fluid-default-dark.png"),
-        "WP2 FAIL: fallback should be fluid-default-dark.png (DEFAULT_WALLPAPER)"
+        resolved.unwrap().ends_with("sankasi-ribbon-dark.png"),
+        "WP2 FAIL: fallback should be sankasi-ribbon-dark.png (DEFAULT_WALLPAPER)"
     );
 }
 

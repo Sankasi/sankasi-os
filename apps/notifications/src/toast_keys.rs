@@ -1,3 +1,4 @@
+#![cfg_attr(not(test), allow(dead_code))]
 //! BL2189: toasts are reachable without a pointer.
 //!
 //! The documented shortcut (Super+Shift+N, in `sankasi-shortcuts`) makes the compositor hand the keyboard to the toast layer
@@ -12,7 +13,9 @@
 
 use crate::model::NotificationStore;
 
+#[cfg(test)]
 pub use crate::model::CLOSED_DISMISSED;
+
 
 /// The keys the toast navigation acts on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

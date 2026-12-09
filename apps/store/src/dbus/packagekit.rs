@@ -1,3 +1,5 @@
+// BL4845 warnings sweep: items here are test scaffolding or kept for planned use; no runtime behaviour change.
+#![allow(dead_code)]
 //! Real PackageKit backend using `pkcon` CLI.
 //!
 //! Uses PackageKit's command-line client (`pkcon`) which handles polkit

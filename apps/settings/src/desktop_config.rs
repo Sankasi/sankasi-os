@@ -44,12 +44,12 @@ impl CompositorShortcut {
             return parts.join("+");
         }
         let key_name = match self.key {
-            20 => "T", 17 => "W", 38 => "L", 39 => "Semicolon",
+            20 => "T", 17 => "W", 39 => "Semicolon",
             104 => "PageUp", 109 => "PageDown", 28 => "Enter",
             57 => "Space", 14 => "Backspace", 1 => "Escape",
             30 => "A", 48 => "B", 46 => "C", 32 => "D", 18 => "E",
             33 => "F", 34 => "G", 35 => "H", 23 => "I", 36 => "J",
-            37 => "K", 38 => "L", 50 => "M", 49 => "N", 24 => "O",
+            37 => "K", 50 => "M", 49 => "N", 24 => "O",
             25 => "P", 16 => "Q", 19 => "R", 31 => "S", 22 => "U",
             47 => "V", 45 => "X", 21 => "Y", 44 => "Z",
             other => { parts.push(format!("Key{}", other).leak()); return parts.join("+"); }
@@ -324,6 +324,12 @@ pub struct DesktopConfig {
     /// BL2799: slideshow order — "alphabetical" or "shuffled". Default alphabetical.
     #[serde(default = "default_slideshow_order")]
     pub wallpaper_slideshow_order: String,
+    /// BL4930: lock-screen wallpaper id (the file stem). Empty/None: the desktop wallpaper. Settings > Wallpaper > Lock screen.
+    #[serde(default)]
+    pub lock_wallpaper: Option<String>,
+    /// BL4930: lock-screen clock style — "large" (default, the 72 px display) or "small". Settings > Wallpaper > Lock screen.
+    #[serde(default = "default_lock_clock_style")]
+    pub lock_clock_style: String,
     #[serde(default)]
     pub window_buttons: Option<String>,
     #[serde(default)]
@@ -759,6 +765,8 @@ fn default_theme_mode() -> String { "dark".into() }
 /// BL470: default wallpaper fit mode is "fill" (scale to cover, crop edges).
 fn default_night_light_strength() -> f32 { 1.0 }
 fn default_slideshow_order() -> String { "alphabetical".to_string() }
+/// BL4930: the lock-screen clock style defaults to the large elegant display.
+fn default_lock_clock_style() -> String { "large".into() }
 fn default_wallpaper_fit_mode() -> String { "fill".into() }
 
 /// BL557: default display brightness (1.0 = full brightness).
@@ -817,6 +825,8 @@ impl Default for DesktopConfig {
             wallpaper_slideshow_pool: String::new(),
             wallpaper_slideshow_folder: String::new(),
             wallpaper_slideshow_order: "alphabetical".to_string(),
+            lock_wallpaper: None,
+            lock_clock_style: default_lock_clock_style(),
             window_buttons: None,
             prewarm_apps: vec![],
             keyboard_layout: default_keyboard_layout(),
@@ -1164,7 +1174,7 @@ pub fn set_theme_mode(mode: &str) -> Result<(), String> {
         let _ = fs::create_dir_all(parent);
     }
     let qt_content = format!(
-        "# Written by sankasi-settings BL177 — sourced by session startup\n\
+        "# Written by sankasi-settings BL177 - sourced by session startup\n\
          export QT_QPA_PLATFORM_THEME=gtk3\n\
          export QT_STYLE_OVERRIDE={}\n",
         qt_style
@@ -2390,7 +2400,7 @@ pub fn default_app_categories() -> Vec<(&'static str, &'static str)> {
         ("audio/mpeg", "Music"),
         ("video/mp4", "Video"),
         ("image/jpeg", "Photos"),
-        /// BL2794: image/png alongside image/jpeg for PNG-specific default app choice.
+        // BL2794: image/png alongside image/jpeg for PNG-specific default app choice.
         ("image/png", "PNG Images"),
         ("application/pdf", "PDF Viewer"),
         ("inode/directory", "File Manager"),
@@ -4097,9 +4107,9 @@ mod bl353_tests {
             let label = if *hz > 0 {
                 format!("{} Hz", hz)
             } else {
-                "—".to_string()
+                "-".to_string()
             };
-            assert_ne!(label, "—", "Hz={} must produce a real label, not dash", hz);
+            assert_ne!(label, "-", "Hz={} must produce a real label, not dash", hz);
             assert!(label.ends_with("Hz"));
         }
     }
@@ -4110,9 +4120,9 @@ mod bl353_tests {
         let label = if hz > 0 {
             format!("{} Hz", hz)
         } else {
-            "—".to_string()
+            "-".to_string()
         };
-        assert_eq!(label, "—", "Hz=0 must show dash");
+        assert_eq!(label, "-", "Hz=0 must show dash");
     }
 
     #[test]
@@ -6148,9 +6158,9 @@ mod bl3380_keyboard_repeat_tests {
     #[test]
     fn bl3380_defaults_within_valid_ranges() {
         assert!(default_keyboard_repeat_rate() >= 1 && default_keyboard_repeat_rate() <= 40,
-            "BL3380: default rate must be in 1–40");
+            "BL3380: default rate must be in 1-40");
         assert!(default_keyboard_repeat_delay() >= 100 && default_keyboard_repeat_delay() <= 1000,
-            "BL3380: default delay must be in 100–1000");
+            "BL3380: default delay must be in 100-1000");
     }
 }
 

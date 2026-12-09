@@ -266,7 +266,7 @@ pub fn manual_layout(x: i32, y: i32, w: u32, avail_h: i32, n: usize, scroll: usi
             break;
         }
         let colw = ((w as i32 - 24 - 12) / 2) as u32;
-        let mut c = |dx: i32, dy: i32, ww: u32, hh: u32| (x + dx, t + dy, ww, hh);
+        let c = |dx: i32, dy: i32, ww: u32, hh: u32| (x + dx, t + dy, ww, hh);
         cards.push(CardLayout {
             index: i,
             card: (x, t, w, CARD_H as u32),
@@ -502,8 +502,8 @@ pub fn draw_confirm_manual(buf: &mut Renderer, theme: &Theme, font: &mut FontCac
         let size = format_human_bytes(p.size_bytes);
         text_in(buf, font, (x + 12, cy + 8, w - 24 - 90, 22), 0, &p.device, primary, false);
         text_right(buf, font, (x + w as i32 - 92, cy + 8, 80, 22), 0, &size, secondary);
-        let fs_text = if p.filesystem.is_empty() { "—".to_string() } else { p.filesystem.clone() };
-        let mount_text = if p.mount_point.is_empty() { "—".to_string() } else { p.mount_point.clone() };
+        let fs_text = if p.filesystem.is_empty() { "-".to_string() } else { p.filesystem.clone() };
+        let mount_text = if p.mount_point.is_empty() { "-".to_string() } else { p.mount_point.clone() };
         let detail = format!("File system {} · Mount {}", fs_text, mount_text);
         text_in(buf, font, (x + 12, cy + 30, w - 24 - 150, 20), 0, &detail, primary, false);
         let action = if p.format { "Format (erases)" } else { "Keep data" };

@@ -184,14 +184,14 @@ mod tests {
             let blending = match t.blending {
                 Blending::BehindWindow => "Behind window",
                 Blending::WithinWindow => "Within window",
-                Blending::NotApplicable => "—",
+                Blending::NotApplicable => "-",
             };
             assert_eq!(row[2], blending, "{} blending", t.name);
             let state = match t.default_state {
                 DefaultState::FollowsActive => "Follows active",
                 DefaultState::Active => "Active",
                 DefaultState::Inactive => "Inactive",
-                DefaultState::NotApplicable => "—",
+                DefaultState::NotApplicable => "-",
             };
             assert_eq!(row[3], state, "{} default state", t.name);
             assert_eq!(row[4], t.cost_class.to_string(), "{} cost class", t.name);

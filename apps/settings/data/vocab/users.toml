@@ -1,20 +1,34 @@
 # Search vocabulary for the users pane (docs/design/settings-host.md section 3.3): terms the pane answers to,
 # declared here rather than derived from its title. Each [[section]] has its own term set so search lands inside it.
+# BL5002: the sections are the pane's real controls, and every section carries terms, so Settings search (and
+# the launcher's search-everything index) finds each control on the page.
 
-terms = ["account", "password", "avatar", "admin", "login"]
-
-[[section]]
-name = "Account"
-terms = []
+terms = ["account", "user", "users", "password", "avatar", "admin", "login", "groups"]
 
 [[section]]
-name = "Password"
-terms = []
+name = "Automatic login"
+terms = ["autologin", "sign in at startup", "skip the login screen", "log in automatically"]
+
+[[section]]
+name = "User Accounts"
+terms = ["accounts list", "standard", "administrator", "account type", "home folder"]
+
+[[section]]
+name = "Change password"
+terms = ["set a new password", "account password"]
+
+[[section]]
+name = "Remove account"
+terms = ["delete user", "delete account", "remove user"]
 
 [[section]]
 name = "Avatar"
-terms = []
+terms = ["profile picture", "account picture", "user image"]
 
 [[section]]
-name = "Administrator"
-terms = []
+name = "Add user…"
+terms = ["create account", "new user", "add account", "create a user"]
+
+[[section]]
+name = "Online Accounts"
+terms = ["cloud", "sync", "web account"]

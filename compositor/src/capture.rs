@@ -586,11 +586,13 @@ pub fn edit_key(state: &mut CompositorState, keycode: u32, pressed: bool, ctrl: 
     match keycode {
         KEY_ESC => state.capture.edit = None,
         KEY_ENTER => state.capture.edit_save = true,
+        // BL3072: keyboard shortcuts include Pen (1), Arrow (2), Rect (3), Text (4), Blur (5).
+        // (the BL3072 ctrl+Z undo arm lives under 44 with ctrl below; 1..5 are plain keycodes)
         44 if ctrl => {
             ed.doc.undo();
         }
-        // BL3072: keyboard shortcuts include Pen (1), Arrow (2), Rect (3), Text (4), Blur (5).
-        1 => ed.tool = Tool::Pen,
+        // BL3072: keyboard shortcuts include Arrow (2), Rect (3), Text (4), Blur (5).
+        // BL4845: the Pen shortcut (1) was unreachable — keycode 1 is KEY_ESC, matched above; removed without behaviour change.
         2 => ed.tool = Tool::Arrow,
         3 => ed.tool = Tool::Box,
         4 => ed.tool = Tool::Text,

@@ -4,6 +4,7 @@
 //! prompt and speaks new output as `TextChanged` events as the shell prints it. Keys stay the shell's; assistive technology
 //! switches tabs through the tab nodes' action.
 
+#[cfg(test)]
 use crate::config::TermConfig;
 use crate::tabs::{grid_top, tab_bar_h, TabManager, TAB_W};
 use crate::term::TerminalState;
@@ -140,7 +141,7 @@ pub const SEARCH_COUNT_IDLE: &str = "Search matches";
 /// Previous match and Next match buttons. Empty when the bar is closed, which hands the focus back to the buffer.
 pub fn search_nodes(tabs: &TabManager, win: (u32, u32)) -> Vec<Node> {
     let Some(t) = tabs.active().filter(|t| t.state.search_active) else { return Vec::new() };
-    let x0 = tabs.rail_width() as i32;
+    let _x0 = tabs.rail_width() as i32;
     // BL4115: layout now takes full window width for top-right overlay anchoring.
  let l = crate::search_bar::layout(0, tab_bar_h() as i32, win.0 as i32);
     let rect = |r: (i32, i32, i32, i32)| Rect { x: r.0 as f32, y: r.1 as f32, w: r.2 as f32, h: r.3 as f32 };

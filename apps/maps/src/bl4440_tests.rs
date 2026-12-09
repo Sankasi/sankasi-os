@@ -126,3 +126,28 @@ fn bl4440_zoom_buttons_stay_clear_of_the_attribution_and_the_scale_bar() {
         assert!(minus.1 - (plus.1 + plus.3) >= 4, "the two zoom buttons are apart");
     }
 }
+
+/// BL4924: the shipped redraw loop presents through the shared glass path, and
+/// the production painter's frame is mostly alpha 0 (the compositor's acrylic
+/// backdrop) with the app's ink opaque, in BOTH themes.
+#[test]
+fn bl4924_the_maps_window_is_glass_in_both_themes() {
+    let src = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/app.rs")).unwrap();
+    assert!(src.contains("vibrancy::present_glass(&mut window"),
+        "BL4924: the maps app must present its window through the shared glass path");
+    for dark in [true, false] {
+        let theme = if dark { Theme::dark() } else { Theme::light() };
+        let mut black = Renderer::new(W, H);
+        let mut white = Renderer::new(W, H);
+        let mut fonts = Fonts::new();
+        let mut u = ui(Box::new(FixtureSource::default()), true);
+        let argb = sankasi_toolkit::vibrancy::glass_argb(&mut black, &mut white, &theme, |b, t| {
+            u.draw(b, t, &mut fonts, (W, H));
+            u.draw(b, t, &mut fonts, (W, H));
+        });
+        let a = |p: &u32| (p >> 24) & 0xFF;
+        let clear = argb.iter().filter(|p| a(p) == 0).count();
+        assert!(clear * 2 > argb.len(), "dark={dark}: most of the frame is the acrylic backdrop (alpha 0), got {clear}/{}", argb.len());
+        assert!(argb.iter().any(|p| a(p) == 255), "dark={dark}: the app's ink is opaque on the glass");
+    }
+}

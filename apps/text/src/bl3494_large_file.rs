@@ -8,6 +8,8 @@
 //!
 //! Design decision: chunked mmap loading, 64 KB viewport window.
 
+// BL4845: this module is not yet wired into the shipped binary; keep it warning-clean without dead-code noise (its tests still run).
+#![cfg_attr(not(test), allow(dead_code))]
 use std::path::Path;
 use std::time::{Duration, Instant};
 

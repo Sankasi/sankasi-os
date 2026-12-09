@@ -30,6 +30,19 @@ pub fn open(path: &Path) {
         .spawn();
 }
 
+/// BL4949: launch an installed application by name (the weather card's one clear setup
+/// action). The test seam logs "launch <app>" instead of starting anything.
+pub fn launch(app: &str) {
+    if log_request("launch", std::path::Path::new(app)) {
+        return;
+    }
+    let _ = std::process::Command::new(app)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn();
+}
+
 /// Move `path` to the trash.
 pub fn trash(path: &Path) {
     if log_request("trash", path) {

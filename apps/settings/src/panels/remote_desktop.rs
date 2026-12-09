@@ -9,7 +9,6 @@
 use sankasi_toolkit::render::Renderer;
 use sankasi_toolkit::text::FontCache;
 use sankasi_ui::theme::Theme;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 // ---------------------------------------------------------------------------
 // Configuration state
@@ -226,13 +225,13 @@ fn draw_pill_switch(buf: &mut Renderer, theme: &Theme, px: i32, py: i32, on: boo
 }
 
 /// Draw the Remote Desktop pane content.
-pub fn draw(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y: i32, w: u32) {
+pub fn draw(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y: i32, _w: u32) {
     let cfg = config();
     let mut cy = y + 8;
     let text_primary = theme.token("text_primary").unwrap_or([230, 232, 236]);
     let text_secondary = theme.token("text_secondary").unwrap_or([160, 165, 175]);
     let accent = theme.token("accent").unwrap_or([53, 105, 189]);
-    let muted = theme.token("text_secondary").unwrap_or([80, 85, 95]);
+    let _muted = theme.token("text_secondary").unwrap_or([80, 85, 95]);
     let panel = theme.token("panel").unwrap_or([40, 43, 50]);
 
     // --- Section: Enable toggle ---

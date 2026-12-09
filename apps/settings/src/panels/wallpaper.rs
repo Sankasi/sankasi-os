@@ -92,7 +92,7 @@ fn preview_unavailable_text(
     theme: &Theme,
     ix: i32,
     iy: i32,
-    iw: u32,
+    _iw: u32,
     ih: u32,
 ) {
     let muted = theme.token("text_secondary").unwrap_or([146, 156, 168]);
@@ -126,6 +126,16 @@ fn segmented(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y:
     for (i, (sx, sy, sw, sh)) in controls::segment_rects(x, cy, w, options.len()).into_iter().enumerate() {
         hits::add(sx, sy, sw as u32, sh as u32, options[i].1.clone());
     }
+}
+
+/// BL4864 (design loop 9): a small group heading with a hairline rule, so the
+/// control column reads as grouped sections (picture vs slideshow) instead of
+/// a flat, unbounded list of options.
+fn draw_group_heading(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y: i32, cw: i32, text: &str) {
+    let muted = theme.token("text_secondary").unwrap_or([146, 156, 168]);
+    draw_text(buf, font, x, y, text, muted);
+    let border = theme.token("border").unwrap_or([52, 64, 80]);
+    buf.fill_rect(x, y + 16, cw as u32, 1, border);
 }
 
 /// The live preview: the picture as the chosen fit mode lays it out, the bar over it (glass tint at the bar's 0.65) and a
@@ -170,24 +180,29 @@ fn draw_preview(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32,
             }
         }
     }
-    // the bar: 28 of 1080 logical px of the desktop, at least 14 here, tinted like the real glass
-    let bar_h = (ih as i32 * 28 / 1080).max(14);
-    let tint = theme.token("panel").unwrap_or([21, 24, 29]);
-    sankasi_toolkit::anim::blend_rect(buf, ix, iy, iw, bar_h as u32, tint, 0.65);
-    let fg = theme.fg;
-    // hub dot, app-menu stub, the clock
-    controls::aa_round_rect(buf, (ix + 8) as f32, (iy + bar_h / 2 - 3) as f32, 6.0, 6.0, 3.0, fg);
-    controls::aa_round_rect(buf, (ix + 22) as f32, (iy + bar_h / 2 - 2) as f32, 34.0, 4.0, 2.0, [fg[0] / 2 + 60, fg[1] / 2 + 60, fg[2] / 2 + 60]);
-    controls::aa_round_rect(buf, (ix + iw as i32 - 46) as f32, (iy + bar_h / 2 - 2) as f32, 38.0, 4.0, 2.0, fg);
-    // a window: glass card with a title strip and three dots, lower right
-    let (wx, wy, ww, wh) = (ix + iw as i32 * 38 / 100, iy + ih as i32 * 34 / 100, iw as i32 * 50 / 100, ih as i32 * 46 / 100);
-    controls::aa_round_rect_a(buf, (wx + 2) as f32, (wy + 6) as f32, ww as f32, wh as f32, 8.0, [0, 0, 0], 0.28);
-    controls::aa_round_rect_a(buf, wx as f32, wy as f32, ww as f32, wh as f32, 8.0, tint, 0.72);
-    for (i, c) in [[238, 108, 96], [240, 190, 80], [90, 190, 170]].into_iter().enumerate() {
-        controls::aa_round_rect(buf, (wx + 10 + i as i32 * 12) as f32, (wy + 9) as f32, 7.0, 7.0, 3.5, c);
+    // BL4864 (design loop 9): the bar and window chrome are explanatory mockups;
+    // draw them only once the real picture is on screen, so a loading preview
+    // never shows circles and lines that are not in the applied wallpaper.
+    if crate::system_info::wallpaper_thumbnail_sized(&file, iw, ih).is_some() {
+        // the bar: 28 of 1080 logical px of the desktop, at least 14 here, tinted like the real glass
+        let bar_h = (ih as i32 * 28 / 1080).max(14);
+        let tint = theme.token("panel").unwrap_or([21, 24, 29]);
+        sankasi_toolkit::anim::blend_rect(buf, ix, iy, iw, bar_h as u32, tint, 0.65);
+        let fg = theme.fg;
+        // hub dot, app-menu stub, the clock
+        controls::aa_round_rect(buf, (ix + 8) as f32, (iy + bar_h / 2 - 3) as f32, 6.0, 6.0, 3.0, fg);
+        controls::aa_round_rect(buf, (ix + 22) as f32, (iy + bar_h / 2 - 2) as f32, 34.0, 4.0, 2.0, [fg[0] / 2 + 60, fg[1] / 2 + 60, fg[2] / 2 + 60]);
+        controls::aa_round_rect(buf, (ix + iw as i32 - 46) as f32, (iy + bar_h / 2 - 2) as f32, 38.0, 4.0, 2.0, fg);
+        // a window: glass card with a title strip and three dots, lower right
+        let (wx, wy, ww, wh) = (ix + iw as i32 * 38 / 100, iy + ih as i32 * 34 / 100, iw as i32 * 50 / 100, ih as i32 * 46 / 100);
+        controls::aa_round_rect_a(buf, (wx + 2) as f32, (wy + 6) as f32, ww as f32, wh as f32, 8.0, [0, 0, 0], 0.28);
+        controls::aa_round_rect_a(buf, wx as f32, wy as f32, ww as f32, wh as f32, 8.0, tint, 0.72);
+        for (i, c) in [[238, 108, 96], [240, 190, 80], [90, 190, 170]].into_iter().enumerate() {
+            controls::aa_round_rect(buf, (wx + 10 + i as i32 * 12) as f32, (wy + 9) as f32, 7.0, 7.0, 3.5, c);
+        }
+        controls::aa_round_rect_a(buf, (wx + 10) as f32, (wy + 28) as f32, (ww - 20) as f32, 5.0, 2.5, fg, 0.35);
+        controls::aa_round_rect_a(buf, (wx + 10) as f32, (wy + 40) as f32, (ww * 6 / 10) as f32, 5.0, 2.5, fg, 0.25);
     }
-    controls::aa_round_rect_a(buf, (wx + 10) as f32, (wy + 28) as f32, (ww - 20) as f32, 5.0, 2.5, fg, 0.35);
-    controls::aa_round_rect_a(buf, (wx + 10) as f32, (wy + 40) as f32, (ww * 6 / 10) as f32, 5.0, 2.5, fg, 0.25);
     let (rw,rh)=match fit { "center" => (iw*6/10,ih*6/10), "tile" => (iw/2,ih/2), _ => (iw,ih) };
     let ready=crate::system_info::wallpaper_thumbnail_sized(&file,rw,rh).is_some();
     crate::wallpaper_motion::paint(buf,&format!("{file}:{fit}"),(x,y,pw,ph),theme.reduce_motion,ready);
@@ -328,7 +343,7 @@ pub(crate) fn draw_content(buf: &mut Renderer, theme: &Theme, font: &mut FontCac
     let cell_h = if short { 44 } else { CELL_H };
     let row_h = cell_h + 26 + CELL_GAP;
     let head_h = if short { 24 } else { HEAD_H };
-    let pager_h = if short { 32 } else { PAGER_H };
+    let _pager_h = if short { 32 } else { PAGER_H };
 
     // ---- preview (left) and controls (right) ----
     // Reserve enough width for all five slideshow choices. Below that breakpoint,
@@ -367,12 +382,46 @@ pub(crate) fn draw_content(buf: &mut Renderer, theme: &Theme, font: &mut FontCac
     }
     let fit_opts: Vec<(String, Act)> = wp::FIT_MODES.iter().map(|(m, l)| (l.to_string(), Act::WpFit(m))).collect();
     let fit_sel = wp::FIT_MODES.iter().position(|(m, _)| *m == fit).unwrap_or(0);
+    // BL4864 (design loop 9): the controls are grouped — the picture settings (display,
+    // placement) sit under one heading, the slideshow settings under another — instead
+    // of a flat list of options. Tight layouts (short and compact panes) have no
+    // 48 lp to spare for headings (bl1270/bl1397 keep the gallery and the In-use
+    // badge inside the pane bottom there), so headings only draw when there is room.
+    if !compact {
+        draw_group_heading(buf, theme, font, cx, cy, cw, "PICTURE");
+        cy += 24;
+    }
     segmented(buf, theme, font, cx, cy, cw, "Placement", &fit_opts, fit_sel);
     cy += if short { SHORT_ROW_PITCH } else if compact { 56 } else { 64 };
+    if !short {
+        draw_group_heading(buf, theme, font, cx, cy, cw, "SLIDESHOW");
+        cy += 24;
+    }
     let slide_opts: Vec<(String, Act)> = wp::SLIDESHOW_STEPS.iter().map(|(m, l)| (l.to_string(), Act::WpSlide(*m))).collect();
     let slide_sel = wp::SLIDESHOW_STEPS.iter().position(|(m, _)| *m == cfg.wallpaper_slideshow_minutes).unwrap_or(0);
     segmented(buf, theme, font, cx, cy, cw, "Change every", &slide_opts, slide_sel);
     cy += if short { SHORT_ROW_PITCH } else if compact { 56 } else { 64 };
+    // BL4930: the lock screen — its wallpaper and the clock's style; the row only when there is room.
+    if !short {
+        draw_group_heading(buf, theme, font, cx, cy, cw, "LOCK SCREEN");
+        cy += 24;
+        let lock_wp = cfg.lock_wallpaper.clone().unwrap_or_default();
+        // BL5012: the choices fit their segments at the minimum pane — short family
+        // labels ("Desktop", "Ribbon", "Lagoon", "Sunset") instead of the overflowing
+        // "Follows desktop" / "Sankasi Ribbon, dark" strings, the BL4975 originals first.
+        let lock_opts: Vec<(String, Act)> = wp::lock_wallpaper_options()
+            .into_iter()
+            .map(|(label, id)| (label, Act::WpLockWallpaper(id)))
+            .collect();
+        let lock_sel = if lock_wp.is_empty() { 0 } else { lock_opts.iter().position(|(_, a)| matches!(a, Act::WpLockWallpaper(id) if id == &lock_wp)).unwrap_or(0) };
+        segmented(buf, theme, font, cx, cy, cw, "Wallpaper", &lock_opts, lock_sel);
+        cy += if compact { 56 } else { 64 };
+        let style = wp::lock_clock_style_of(&cfg);
+        let style_opts: Vec<(String, Act)> = wp::LOCK_CLOCK_STYLES.iter().map(|(m, l)| (l.to_string(), Act::WpLockClockStyle(m))).collect();
+        let style_sel = wp::LOCK_CLOCK_STYLES.iter().position(|(m, _)| *m == style).unwrap_or(0);
+        segmented(buf, theme, font, cx, cy, cw, "Clock style", &style_opts, style_sel);
+        cy += if compact { 56 } else { 64 };
+    }
     // BL2799: the folder slideshow: the folder (a chooser), the order and the interval; the compositor rotates through the folder's pictures
     let mut ctrl_bottom = cy;
     // (a short pane has no room for these rows; the window can be made taller)
@@ -415,12 +464,15 @@ pub(crate) fn draw_content(buf: &mut Renderer, theme: &Theme, font: &mut FontCac
         }
     }
     // BL3912: "Add photo" in secondary position below Slideshow toggle.
+    // BL4864 (design loop 9): the same ghost treatment and the same width as the
+    // Folder slideshow button, so the two photo actions read as one consistent pair.
     let add_y = ctrl_bottom + if short { 8 } else { 12 };
     let busy = wp::add_pending();
     let label = if busy { "Choosing\u{2026}" } else { "Add photo\u{2026}" };
-    buf.fill_rounded_rect(cx, add_y, 150, 36, sankasi_toolkit::anim::RADIUS_MD, if busy { muted } else { accent });
-    draw_text(buf, font, cx + 16, add_y + 10, label, [255, 255, 255]);
-    hits::add(cx, add_y, 150, 36, Act::WpAddPhoto);
+    let abw = cw.min(200);
+    ghost_button(buf, theme, cx, add_y, abw, busy);
+    draw_text(buf, font, cx + 14, add_y + 10, label, if busy { [255, 255, 255] } else { theme.fg });
+    hits::add(cx, add_y, abw as u32, 36, Act::WpAddPhoto);
     ctrl_bottom = add_y + 36;
     // Status owns full-width lines below both columns; it never competes with the button.
     let mut top_bottom = (y + ph).max(ctrl_bottom);
@@ -459,7 +511,7 @@ pub(crate) fn draw_content(buf: &mut Renderer, theme: &Theme, font: &mut FontCac
     let mut empty_collection_note = String::new();
     if wp::selected_group().is_some() && shown.is_empty() {
         let fallback = cur_group.map(|g| g.label()).unwrap_or("all wallpapers");
-        empty_collection_note = format!("This collection has no pictures — showing {} instead", fallback);
+        empty_collection_note = format!("This collection has no pictures - showing {} instead", fallback);
         wp::set_selected_group(None);
         shown = cur_group.map(group_entries).unwrap_or_else(|| entries.to_vec());
     }
@@ -591,12 +643,29 @@ pub(crate) fn draw_content(buf: &mut Renderer, theme: &Theme, font: &mut FontCac
     let view_h = buf.size().1 as i32;
     let footer = if crate::pane_reset::has_reset("Wallpaper") { crate::panels::links_ui::FOOTER_H } else { 0 };
     let gallery_bottom = view_h - footer - 32; // 32 px clearance per look-and-feel §6
+    // BL4933: the gallery always names its state — never a blank area under the
+    // counted tabs. While thumbnails decode the grid shows "Loading wallpapers…";
+    // a directory set with no pictures says so explicitly with the way out
+    // (Add photo); the tab counts stay visible either way.
+    if entries.is_empty() {
+        let msg = if crate::system_info::thumbnails_pending() {
+            "Loading wallpapers\u{2026}"
+        } else {
+            "No wallpapers found - Add photo to add your own"
+        };
+        controls::aa_round_rect(buf, x as f32, gy as f32, w as f32, (cell_h + 26) as f32, 8.0, theme.token("raised").or_else(|| theme.token("panel")).unwrap_or([21, 24, 29]));
+        bounded_text(buf, font, x + 12, gy + 10, w as i32 - 24, msg, muted, 2);
+        note_bottom(gy + cell_h + 26);
+        return;
+    }
     for (hy, g) in &page.headers {
         let header_y = gy + hy + 4;
         if header_y + head_h > gallery_bottom {
             continue;
         }
-        draw_section_header(buf, font, x, header_y, g.label(), theme);
+        // BL4751: the header reads the collection's name as the tab does ("Sankasi"),
+        // not the Overline role's uppercase ("SANKASI").
+        draw_section_header_literal(buf, font, x, header_y, g.label(), theme);
     }
     for (i, col, cy) in &page.cells {
         let ty = gy + cy;

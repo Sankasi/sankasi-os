@@ -110,7 +110,7 @@ fn bl520_actual_category_rows_persist_all_supported_formats_and_launch_via_xdg_o
         let can_open = check.map(|o| o.status.success()).unwrap_or(false);
         let _ = std::fs::remove_file(&tmp);
         if !can_open {
-            eprintln!("BL3755: skipping — sandboxed xdg-open cannot launch (environment gap)");
+            eprintln!("BL3755: skipping - sandboxed xdg-open cannot launch (environment gap)");
             return;
         }
     }

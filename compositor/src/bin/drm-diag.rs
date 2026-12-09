@@ -555,7 +555,7 @@ fn main() {
             println!("SUCCESS: CRTC is now scanning out our fb {}", fb_id);
         } else {
             println!(
-                "PROBLEM: CRTC fb={} but we set fb={} — driver rejected or reverted",
+                "PROBLEM: CRTC fb={} but we set fb={} - driver rejected or reverted",
                 after_crtc.fb_id, fb_id
             );
         }
@@ -577,7 +577,7 @@ fn main() {
             );
         } else {
             println!(
-                "PROBLEM: primary plane {} fb={} but we set fb={} — fbcon still owns the plane",
+                "PROBLEM: primary plane {} fb={} but we set fb={} - fbcon still owns the plane",
                 real_plane_id, after_plane.fb_id, fb_id
             );
         }

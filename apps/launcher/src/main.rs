@@ -12,6 +12,8 @@ use std::path::PathBuf;
 
 mod a11y;
 #[cfg(test)]
+mod bl4904_tests;
+#[cfg(test)]
 mod bl3348_tests;
 mod folder_rename;
 mod settings_panels;
@@ -56,10 +58,37 @@ impl AppEntry {
 /// other .desktop entry appears). NoDisplay/Hidden/OnlyShowIn filtering is handled by
 /// the discovery crate per the freedesktop Desktop Entry spec.
 fn scan_apps() -> Vec<AppEntry> {
-    sankasi_app_discovery::all_apps()
+    // BL4926: X11-only legacy terminals (xterm, uxterm) are hidden when the Sankasi
+    // Terminal is installed — the tester report had the Terminal group listing Debian
+    // UXTerm and XTerm whose X11 launches do nothing useful in the Wayland session.
+    hide_legacy_xterm(sankasi_app_discovery::all_apps()
         .into_iter()
         .map(|a| AppEntry { app_id: a.app_id, name: a.name, generic_name: a.generic_name })
-        .collect()
+        .collect())
+}
+
+/// BL4926: drop xterm/uxterm entries when the Sankasi Terminal is installed.
+/// Other apps pass through untouched; X11 apps still start through Xwayland
+/// (the compositor starts Xwayland on demand for X11 clients).
+pub fn hide_legacy_xterm(apps: Vec<AppEntry>) -> Vec<AppEntry> {
+    let sankasi_terminal = apps.iter().any(|a| {
+        let id = a.app_id.to_lowercase();
+        id == "sankasi-terminal" || id.ends_with(".sankasi-terminal") || id.ends_with("sankasi-terminal")
+    });
+    if !sankasi_terminal {
+        return apps;
+    }
+    apps.into_iter().filter(|a| !is_legacy_xterm(&a.app_id, &a.name)).collect()
+}
+
+/// BL4926: whether an entry is one of the X11-only legacy terminals (xterm, uxterm).
+fn is_legacy_xterm(app_id: &str, name: &str) -> bool {
+    let id = app_id.to_lowercase();
+    let n = name.trim().to_lowercase();
+    let base = id.rsplit(['.', '-']).next().unwrap_or(&id).to_string();
+    let id_hit = id == "xterm" || id == "uxterm" || base == "xterm" || base == "uxterm";
+    let name_hit = n == "xterm" || n == "uxterm";
+    id_hit || name_hit
 }
 
 /// Check if haystack contains needle as a whole-word substring (case-insensitive).
@@ -510,19 +539,36 @@ pub fn record_app_use(app_id: &str) {
 
 /// BL3115: compute ranking score for an app against a query.
 /// Lower score = higher rank. Recently-used apps (last 7 days) get 1.5× boost (score divided by 1.5).
+/// BL4945: the query also matches the friendly GenericName ("Image Editor",
+/// "Terminal Emulator") so a person who does not know the package-flavoured
+/// Name still finds the app; a generic-name match ranks just after a name
+/// match of the same kind (its tier is bumped one step) so exact names win.
 fn rank_score(app: &AppEntry, query_lower: &str, recent: &std::collections::HashMap<String, u64>) -> Option<f64> {
     let nl = app.name.to_lowercase();
-    let tier = if nl.starts_with(query_lower) {
-        MatchTier::Prefix
+    let (tier, pos) = if nl.starts_with(query_lower) {
+        (MatchTier::Prefix, nl.find(query_lower).unwrap_or(0) as f64)
     } else if nl.contains(query_lower) {
-        MatchTier::Substring
+        (MatchTier::Substring, nl.find(query_lower).unwrap_or(0) as f64)
     } else if fuzzy_match(&nl, query_lower) {
-        MatchTier::Fuzzy
+        (MatchTier::Fuzzy, 0.0)
     } else {
-        return None; // no match
+        // BL4945: fall back to the friendly generic name, when there is one.
+        match &app.generic_name {
+            Some(gn) => {
+                let gl = gn.to_lowercase();
+                let (t, p) = if gl.starts_with(query_lower) {
+                    (MatchTier::Substring, gl.find(query_lower).unwrap_or(0) as f64)
+                } else if gl.contains(query_lower) {
+                    (MatchTier::Fuzzy, gl.find(query_lower).unwrap_or(0) as f64)
+                } else {
+                    return None; // no match in name or friendly name
+                };
+                (t, p)
+            }
+            None => return None,
+        }
     };
     // Base score: tier ordinal * 1000 + position penalty (earlier match = better).
-    let pos = nl.find(query_lower).unwrap_or(0) as f64;
     let mut score = tier as u32 as f64 * 1000.0 + pos;
     // Recently-used boost: 1.5× weight for apps used in last 7 days.
     const SEVEN_DAYS_SECS: u64 = 7 * 24 * 3600;
@@ -536,6 +582,65 @@ fn rank_score(app: &AppEntry, query_lower: &str, recent: &std::collections::Hash
         }
     }
     Some(score)
+}
+
+
+/// BL4945: a query matching only the friendly GenericName finds the app —
+/// the person typing "image editor" is not expected to know that GIMP's
+/// Name is "GNU Image Manipulation Program".
+#[test]
+fn bl4945_generic_name_matches_find_the_app() {
+    let apps = vec![
+        AppEntry { app_id: "gimp".into(), name: "GNU Image Manipulation Program".into(), generic_name: Some("Image Editor".into()) },
+        AppEntry { app_id: "xterm".into(), name: "XTerm".into(), generic_name: Some("Terminal Emulator".into()) },
+    ];
+    let r = filter_apps_ranked(&apps, "image editor");
+    assert_eq!(r.visible.len(), 1);
+    assert_eq!(r.visible[0].app_id, "gimp");
+    let r = filter_apps_ranked(&apps, "editor");
+    assert_eq!(r.visible.len(), 1);
+    assert_eq!(r.visible[0].app_id, "gimp");
+    let r = filter_apps_ranked(&apps, "terminal emulator");
+    assert_eq!(r.visible.len(), 1);
+    assert_eq!(r.visible[0].app_id, "xterm");
+    assert!(filter_apps_ranked(&apps, "zzz").visible.is_empty());
+}
+
+/// BL4945: an exact name match still outranks a generic-name match, so
+/// "terminal" shows Terminal before an app whose GenericName merely starts
+/// with it ("Terminal Emulator").
+#[test]
+fn bl4945_name_match_outranks_generic_name_match() {
+    let apps = vec![
+        AppEntry { app_id: "xterm".into(), name: "XTerm".into(), generic_name: Some("Terminal Emulator".into()) },
+        AppEntry { app_id: "sankasi-terminal".into(), name: "Terminal".into(), generic_name: None },
+    ];
+    let r = filter_apps_ranked(&apps, "terminal");
+    assert_eq!(r.visible.len(), 2);
+    assert_eq!(r.visible[0].app_id, "sankasi-terminal", "prefix name match wins");
+    assert_eq!(r.visible[1].app_id, "xterm", "generic-name match follows");
+}
+
+/// BL4945: both shipped rank paths carry the generic-name fallback.
+#[test]
+fn bl4945_rank_score_and_ranked_filter_both_match_generic_name() {
+    let app = AppEntry { app_id: "gimp".into(), name: "GNU Image Manipulation Program".into(), generic_name: Some("Image Editor".into()) };
+    assert!(rank_score(&app, "image editor", &Default::default()).is_some(), "rank_score matches the friendly name");
+    let none = AppEntry { app_id: "x".into(), name: "X".into(), generic_name: None };
+    assert!(rank_score(&none, "image editor", &Default::default()).is_none());
+    // the shipped Enter path (best_launch_action → grid_apps → filter_apps)
+    // also finds it
+    let a = best_launch_action(std::slice::from_ref(&app), "image editor", &Default::default());
+    assert_eq!(a, LaunchAction::App("gimp".into()));
+}
+
+/// BL4945: the shipped draw path's labels already show the friendly name
+/// (display_name) — the test pins that the tile label comes from
+/// display_name() and not the raw Name.
+#[test]
+fn bl4945_tile_label_is_the_friendly_generic_name() {
+    let app = AppEntry { app_id: "gimp".into(), name: "GNU Image Manipulation Program".into(), generic_name: Some("Image Editor".into()) };
+    assert_eq!(app.display_name(), "Image Editor");
 }
 
 // ── BL3326: Search ranking quality ───────────────────────────────────────────
@@ -606,7 +711,7 @@ pub fn filter_apps_ranked<'a>(apps: &'a [AppEntry], query: &str) -> SearchResult
         };
     }
     let ql = q.to_lowercase();
-    let recent = load_recent_uses();
+    let _recent = load_recent_uses();
     let usage = load_usage_counts();
 
     // Score each matching app: (tier, negative_usage, position_penalty).
@@ -614,17 +719,31 @@ pub fn filter_apps_ranked<'a>(apps: &'a [AppEntry], query: &str) -> SearchResult
     let mut scored: Vec<(&AppEntry, MatchTier, u64, f64)> = apps.iter()
         .filter_map(|app| {
             let nl = app.name.to_lowercase();
-            let tier = if nl.starts_with(&ql) {
-                MatchTier::Prefix
+            // BL4945: match the Name, then the friendly GenericName (demoted one
+            // tier) so a person typing "image editor" or "terminal emulator"
+            // finds the app even though its Name is the package-flavoured one.
+            let (tier, pos) = if nl.starts_with(&ql) {
+                (MatchTier::Prefix, nl.find(&ql).unwrap_or(0) as f64)
             } else if nl.contains(&ql) {
-                MatchTier::Substring
+                (MatchTier::Substring, nl.find(&ql).unwrap_or(0) as f64)
             } else if fuzzy_match(&nl, &ql) {
-                MatchTier::Fuzzy
+                (MatchTier::Fuzzy, 0.0)
             } else {
-                return None;
+                match &app.generic_name {
+                    Some(gn) => {
+                        let gl = gn.to_lowercase();
+                        if gl.starts_with(&ql) {
+                            (MatchTier::Substring, gl.find(&ql).unwrap_or(0) as f64)
+                        } else if gl.contains(&ql) {
+                            (MatchTier::Fuzzy, gl.find(&ql).unwrap_or(0) as f64)
+                        } else {
+                            return None;
+                        }
+                    }
+                    None => return None,
+                }
             };
             let use_count = usage.get(&app.app_id).copied().unwrap_or(0);
-            let pos = nl.find(&ql).unwrap_or(0) as f64;
             Some((app, tier, use_count, pos))
         })
         .collect();
@@ -895,7 +1014,127 @@ pub fn relevance_score(app: &AppEntry, query: &str) -> f32 {
     0.0
 }
 
+// ── BL4885: direct setting actions + understandable match highlighting ──────
+
+/// BL4885: what pressing Enter on the current query does — launch the top app
+/// match, or open the matched Settings panel directly (vs-macOS review
+/// 8 Dec: compact search with direct setting actions).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LaunchAction {
+    App(String),
+    Settings(&'static settings_panels::SettingsPanel),
+    None,
+}
+
+/// BL4885: pick the action for the current query — the top-ranked app match
+/// first, else the first Settings panel whose name or keywords match, so a
+/// query like "night light" opens Settings → Displays → Night Light even
+/// though no app carries that name.
+pub fn best_launch_action(apps: &[AppEntry], query: &str, uses: &std::collections::HashMap<String, u64>) -> LaunchAction {
+    let q = query.trim();
+    if q.is_empty() { return LaunchAction::None; }
+    if let Some(app) = grid_apps(apps, q, uses).first() {
+        return LaunchAction::App(app.app_id.clone());
+    }
+    match settings_panels::search_settings_panels(q).first() {
+        Some(p) => LaunchAction::Settings(p),
+        None => LaunchAction::None,
+    }
+}
+
+/// BL4885: open a Settings panel directly with `--panel <label>`; a running
+/// Settings instance receives the request through single-instance forwarding.
+pub fn spawn_settings_panel(panel_label: &str) {
+    match std::process::Command::new("sankasi-settings").args(["--panel", panel_label]).spawn() {
+        Ok(_) => eprintln!("sankasi-launcher: opened settings panel {}", panel_label),
+        Err(e) => eprintln!("sankasi-launcher: failed to open settings panel {}: {}", panel_label, e),
+    }
+}
+
+/// BL4885: which characters of `name` the query matches, for per-character
+/// highlight blocks in the tile label. A contiguous case-insensitive
+/// substring (prefix included) marks exactly its range; otherwise a fuzzy
+/// subsequence marks its in-order positions. None when there is no match or
+/// the query is blank, so the label draws plain.
+pub fn match_char_flags(name: &str, query: &str) -> Option<Vec<bool>> {
+    let q: Vec<char> = query.trim().to_lowercase().chars().collect();
+    if q.is_empty() { return None; }
+    let lower: Vec<char> = name.to_lowercase().chars().collect();
+    if lower.len() < q.len() { return None; }
+    let mut flags = vec![false; lower.len()];
+    let qlen = q.len();
+    for start in 0..=lower.len() - qlen {
+        if lower[start..start + qlen] == q[..] {
+            for f in flags[start..start + qlen].iter_mut() { *f = true; }
+            return Some(flags);
+        }
+    }
+    let mut qi = 0;
+    for (i, c) in lower.iter().enumerate() {
+        if qi < qlen && *c == q[qi] { flags[i] = true; qi += 1; }
+    }
+    if qi == qlen { Some(flags) } else { None }
+}
+
 /// Spawn an app by its app_id via the compositor's package_launcher.
+/// BL4926: the launcher never stays silent on a failed click. After a launch is
+/// attempted the UI shows a spinner (LAUNCH_SPINNER_MS, look-and-feel section 9
+/// press-feedback scale) while the process starts, and if the spawn fails a
+/// friendly one-line error replaces it.
+pub const LAUNCH_SPINNER_MS: u128 = 140;
+
+thread_local! {
+    /// (started_at, app_id) of the launch the spinner is showing, or the error
+    /// text if it failed. Thread-local because the launcher event loop is single-threaded.
+    static LAUNCH_FEEDBACK: std::cell::RefCell<Option<LaunchFeedback>> = const { std::cell::RefCell::new(None) };
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum LaunchFeedback {
+    Starting { app_id: String, at: std::time::Instant },
+    Failed { app_id: String, message: String },
+}
+
+/// BL4926: what the spinner/error line shows for `app_id`: Some while starting
+/// (within LAUNCH_SPINNER_MS), the friendly error when the spawn failed.
+pub fn launch_feedback_for(app_id: &str, feedback: Option<&LaunchFeedback>, now: std::time::Instant) -> Option<String> {
+    match feedback? {
+        LaunchFeedback::Starting { app_id: id, at } if id == app_id => {
+            if now.duration_since(*at).as_millis() <= LAUNCH_SPINNER_MS { Some(String::new()) } else { None }
+        }
+        LaunchFeedback::Failed { app_id: id, message } if id == app_id => Some(message.clone()),
+        _ => None,
+    }
+}
+
+/// BL4926: the friendly, plain-language launch failure line (no raw errno text).
+pub fn launch_error_message(app_id: &str) -> String {
+    format!("Could not open {}. It may not be installed for this session.", display_friendly_app(app_id))
+}
+
+/// BL4926: a friendly display name for the error line — the part after the last
+/// dot, with sankasi- prefixes dropped.
+fn display_friendly_app(app_id: &str) -> String {
+    let stem = app_id.rsplit('.').next().unwrap_or(app_id);
+    stem.strip_prefix("sankasi-").unwrap_or(stem).to_string()
+}
+
+/// Record the launch attempt for the spinner/error line.
+fn set_launch_feedback(f: LaunchFeedback) {
+    LAUNCH_FEEDBACK.with(|c| *c.borrow_mut() = Some(f));
+}
+
+/// BL4926: the launch feedback the draw loop should show right now (None = clear).
+pub fn take_launch_feedback(now: std::time::Instant) -> Option<LaunchFeedback> {
+    LAUNCH_FEEDBACK.with(|c| {
+        let mut b = c.borrow_mut();
+        match b.as_ref() {
+            Some(LaunchFeedback::Starting { at, .. }) if now.duration_since(*at).as_millis() > LAUNCH_SPINNER_MS => None,
+            other => other.cloned(),
+        }
+    })
+}
+
 fn spawn_app(app_id: &str) {
     // Use the same resolution path as the compositor: resolve .desktop Exec
     // and spawn directly. This avoids a round-trip through the compositor.
@@ -904,11 +1143,22 @@ fn spawn_app(app_id: &str) {
         let parts: Vec<&str> = exec.split_whitespace().collect();
         if let Some((prog, args)) = parts.split_first() {
             match std::process::Command::new(prog).args(args).spawn() {
-                Ok(_) => { record_app_use(app_id); eprintln!("sankasi-launcher: spawned {}", app_id); }
-                Err(e) => eprintln!("sankasi-launcher: failed to spawn {}: {}", app_id, e),
+                Ok(_) => {
+                    record_app_use(app_id);
+                    set_launch_feedback(LaunchFeedback::Starting { app_id: app_id.to_string(), at: std::time::Instant::now() });
+                    eprintln!("sankasi-launcher: spawned {}", app_id);
+                }
+                Err(e) => {
+                    // BL4926: a failed spawn is never silent — the launcher shows the
+                    // friendly error line (the raw cause stays on stderr).
+                    set_launch_feedback(LaunchFeedback::Failed { app_id: app_id.to_string(), message: launch_error_message(app_id) });
+                    eprintln!("sankasi-launcher: failed to spawn {}: {}", app_id, e);
+                }
             }
         }
     } else {
+        // BL4926: a missing .desktop is also surfaced, not swallowed.
+        set_launch_feedback(LaunchFeedback::Failed { app_id: app_id.to_string(), message: launch_error_message(app_id) });
         eprintln!("sankasi-launcher: no .desktop found for {}", app_id);
     }
 }
@@ -1033,7 +1283,7 @@ fn main() {
         }
     };
 
-    let theme = Theme::dark();
+    let theme = sankasi_toolkit::theme::current_theme();
     // SC5: drawn at the window's exact scale (1.25 / 1.5 included), shown pixel for pixel
     let (init_w, init_h) = window.size();
     let mut renderer = Renderer::new_scaled_f(init_w.max(1), init_h.max(1), window.scale_f());
@@ -1041,7 +1291,7 @@ fn main() {
     let mut search_text = String::new();
     let mut selected_index: usize = 0;
     // BL3328: when each app was last launched (the recent apps section), and where the pointer is
-    let mut recent_uses = load_recent_uses();
+    let recent_uses = load_recent_uses();
     let mut pointer = (0.0f64, 0.0f64);
     // BL3774: hover/focus tooltip state — tracks which tile is hovered or keyboard-focused and when it entered.
     // The second element distinguishes pointer hover from keyboard focus so both paths show a tooltip.
@@ -1069,7 +1319,9 @@ fn main() {
     // BL3436: the tree for AT-SPI (Orca), and what it asks of the launcher
     let mut a11y = sankasi_a11y::provider::Lazy::new("sankasi-launcher");
 
-    while !window.is_closed() {
+    // BL4969: the launch paths below must leave this whole loop (the launcher then exits and
+    // unmaps before the spawned app's window maps), not just the inner event batch.
+    'main_loop: while !window.is_closed() {
         // while a swap runs the loop wakes every frame to draw the next step of it
         // while the entry or a swap runs the loop wakes every frame to draw the next step of it
         let entering = !theme.reduce_motion && entry_opacity(opened_at) < 1.0;
@@ -1108,7 +1360,7 @@ fn main() {
             match a11y::act_for(key, &all_apps, &search_text, &recent_uses, activate) {
                 Some(a11y::Act::Launch(id)) => {
                     spawn_app(&id);
-                    break; // BL4591: close launcher after a11y-triggered launch
+                    break 'main_loop; // BL4969: leave the whole loop so the launcher unmaps before the app window maps (was BL4591's inner break)
                 }
                 Some(a11y::Act::Category(c)) => {
                     category_filter = c;
@@ -1148,10 +1400,18 @@ fn main() {
                             if let Some(calc) = try_calc(&search_text) {
                                 copy_to_clipboard(&format_number(calc.value));
                             } else {
-                                let matches = grid_apps(&all_apps, &search_text, &recent_uses);
-                                if let Some(app) = matches.get(selected_index.min(matches.len().saturating_sub(1))) {
-                                    spawn_app(&app.app_id);
-                                    break; // BL4591: close launcher after Enter-key launch
+                                // BL4885: direct setting actions — Enter on a query with no app
+                                // match opens the matched Settings panel directly.
+                                match best_launch_action(&all_apps, &search_text, &recent_uses) {
+                                    LaunchAction::App(id) => {
+                                        spawn_app(&id);
+                                        break 'main_loop; // BL4969: dismiss the launcher for the shipped Enter-key launch
+                                    }
+                                    LaunchAction::Settings(p) => {
+                                        spawn_settings_panel(p.name);
+                                        break;
+                                    }
+                                    LaunchAction::None => {}
                                 }
                             }
                         } else if ch == '\x08' || ch == '\x7f' {
@@ -1224,10 +1484,18 @@ fn main() {
                                 if let Some(calc) = try_calc(&search_text) {
                                     copy_to_clipboard(&format_number(calc.value));
                                 } else {
-                                    let matches = grid_apps(&all_apps, &search_text, &recent_uses);
-                                    if let Some(app) = matches.get(selected_index.min(matches.len().saturating_sub(1))) {
-                                        spawn_app(&app.app_id);
-                                        break; // BL4591: close launcher after Enter-key launch
+                                    // BL4885: direct setting actions — Enter on a query with no app
+                                    // match opens the matched Settings panel directly.
+                                    match best_launch_action(&all_apps, &search_text, &recent_uses) {
+                                        LaunchAction::App(id) => {
+                                            spawn_app(&id);
+                                            break 'main_loop; // BL4969: dismiss the launcher for the shipped Enter-key launch
+                                        }
+                                        LaunchAction::Settings(p) => {
+                                            spawn_settings_panel(p.name);
+                                            break;
+                                        }
+                                        LaunchAction::None => {}
                                     }
                                 }
                             }
@@ -1282,7 +1550,7 @@ fn main() {
                 WindowEvent::PointerButton { button: 0x110, pressed: false } => {
                     let size = renderer.size();
                     if click_launch(&all_apps, &search_text, &recent_uses, size, pointer, &mut spawn_app).is_some() {
-                        break; // BL4591: close launcher after click launch
+                        break 'main_loop; // BL4969: dismiss the launcher for the shipped click launch
                     }
                 }
                 WindowEvent::RedrawNeeded | WindowEvent::Resized { .. } => {
@@ -1673,11 +1941,12 @@ fn draw_frame_with_opacity(
         // Subtle background tint using surface_elevated or a dimmed surface.
         let row_bg = theme.token("surface_elevated").unwrap_or(surface);
         buf.fill_rect(bar_x, row_y, bar_w, calc_row_h as u32, row_bg);
-        // Render "= <result>" with monospace tabular-nums at 15 px using text_primary.
+        // BL4894: the calc result reads in the Mono role (12 px, the type scale), not a one-off 15 px size.
         let result_label = cr.row_label();
         let text_primary = theme.token("text_primary").unwrap_or(fg);
-        let mut mono_font = sankasi_toolkit::text::FontCache::new(15.0);
-        sankasi_toolkit::text::draw_text_top(buf, &mut mono_font, bar_x + 8, row_y + 6, &result_label, text_primary);
+        sankasi_toolkit::typography::with_role(sankasi_toolkit::typography::Role::Mono, |f| {
+            sankasi_toolkit::text::draw_text_top(buf, f, bar_x + 8, row_y + 6, &result_label, text_primary);
+        });
     }
 
     // BL590: Filtered app grid below search bar (and calc row if present) — 32×32 icons centred in 72 px tiles,
@@ -1699,7 +1968,7 @@ fn draw_frame_with_opacity(
     let selected_token: [u8; 3] = [0x27, 0x3A, 0x56]; // #273A56 per look-and-feel §Launcher
     let inner_w = card_w - edge_padding * 2;
     let cols = (inner_w / tile_w).max(1);
-    let rows_available = ((card_h as i32) - (grid_y - card_y) - (edge_padding as i32)) / (tile_h as i32);
+    let _rows_available = ((card_h as i32) - (grid_y - card_y) - (edge_padding as i32)) / (tile_h as i32);
 
     // BL3328 (always-on-top-pin.md 2.2, 2.3): the `Recent` overline (11 / 14 px, weight 600, uppercase, +8 % tracking, `text_muted`, 16 px from
     // the card's edge, 8 px above the first tile row) and the 1 px `divider` token line at 40 % under the recent rows, 4 px away on both
@@ -1786,19 +2055,70 @@ fn draw_frame_with_opacity(
         // "Manipulation..."-style partial words).
         let (line1, line2_display) = tile_label_lines(dn, chars_per_line);
         let label_base_y = ty + icon_offset_y + icon_size as i32 + 4;
-        // Line 1 — always drawn.
+        // BL4885: understandable match highlighting — the characters the query
+        // matches draw in the accent colour while the rest of the label keeps
+        // the normal label colour, so the eye sees WHY a result matched.
+        let accent_hl = theme.token("accent").unwrap_or([100, 140, 200]);
+        // Line 1 — always drawn, per-character highlight blocks.
+        let l1_flags = if query.is_empty() { None } else { match_char_flags(&line1, query) };
         let l1_w = (line1.len() as u32 * char_w).min(max_label_w);
         let l1_x = tx + ((tile_w - l1_w) / 2) as i32;
-        buf.fill_rect(l1_x, label_base_y, l1_w, line_h, label_colour);
-        // Line 2 — only when the name wrapped.
+        for (ci, m) in line1.chars().enumerate().map(|(ci, _c)| (ci, l1_flags.as_ref().is_some_and(|f| f.get(ci).copied().unwrap_or(false)))) {
+            let cx = l1_x + (ci as i32) * (char_w as i32);
+            if cx + char_w as i32 <= l1_x + max_label_w as i32 {
+                let col = if m && !is_selected { accent_hl } else { label_colour };
+                buf.fill_rect(cx, label_base_y, char_w, line_h, col);
+            }
+        }
+        // Line 2 — only when the name wrapped, same highlighting.
         if !line2_display.is_empty() {
+            let l2_flags = if query.is_empty() { None } else { match_char_flags(&line2_display, query) };
             let l2_w = (line2_display.len() as u32 * char_w).min(max_label_w);
             let l2_x = tx + ((tile_w - l2_w) / 2) as i32;
-            buf.fill_rect(l2_x, label_base_y + line_h as i32 + line_gap as i32, l2_w, line_h, label_colour);
+            for (ci, m) in line2_display.chars().enumerate().map(|(ci, _c)| (ci, l2_flags.as_ref().is_some_and(|f| f.get(ci).copied().unwrap_or(false)))) {
+                let cx = l2_x + (ci as i32) * (char_w as i32);
+                if cx + char_w as i32 <= l2_x + max_label_w as i32 {
+                    let col = if m && !is_selected { accent_hl } else { label_colour };
+                    buf.fill_rect(cx, label_base_y + line_h as i32 + line_gap as i32, char_w, line_h, col);
+                }
+            }
         }
     }
     if let Some((tx, ty)) = focused_tile {
         sankasi_toolkit::focus::draw_focus_ring_themed(buf, tx as f32, ty as f32, tile_w as f32, tile_h as f32, 0.0, theme);
+    }
+
+    // BL4926: a launch never ends silently — while a spawn is starting a small
+    // spinner (an accent arc sweeping over the 140 ms press-feedback window) shows
+    // at the card's bottom edge, and a failed spawn shows the friendly error line.
+    if let Some(fb) = take_launch_feedback(std::time::Instant::now()) {
+        let line_y = card_y + card_h as i32 - edge_padding as i32 - 14;
+        let muted_c = theme.token("text_secondary").unwrap_or([160, 160, 160]);
+        match &fb {
+            LaunchFeedback::Starting { .. } => {
+                // 10 px spinner: a 2 px accent arc whose angle sweeps with elapsed ms.
+                let (scx, scy) = (bar_x + 10, line_y + 6);
+                let ms = (std::time::Instant::now().elapsed().as_millis() % 360) as f32;
+                let a0 = ms.to_radians();
+                let a1 = a0 + std::f32::consts::FRAC_PI_2;
+                let steps = 10;
+                for i in 0..=steps {
+                    let a = a0 + (a1 - a0) * (i as f32 / steps as f32);
+                    let px = scx as f32 + 5.0 * a.cos();
+                    let py = scy as f32 + 5.0 * a.sin();
+                    buf.fill_rect(px as i32, py as i32, 2, 2, accent);
+                }
+                // the "Starting…" caption as small text blocks next to the arc
+                buf.fill_rect(scx + 12, line_y, 6, 10, muted_c);
+            }
+            LaunchFeedback::Failed { message, .. } => {
+                let warn = theme.token("warn").unwrap_or([220, 180, 90]);
+                sankasi_toolkit::typography::with_role(sankasi_toolkit::typography::Role::Caption, |f| {
+                    sankasi_toolkit::text::draw_text_top(buf, f, bar_x, line_y, message, warn);
+                });
+                let _ = muted_c;
+            }
+        }
     }
 
     // BL3422: helpful empty state when no results match — illustration, headline, body.
@@ -1906,11 +2226,11 @@ fn draw_tooltip(
     // BL3774: fallback from theme tokens only — no hardcoded colour literal.
     let popover = theme.token("popover").unwrap_or_else(|| theme.token("surface").unwrap_or(theme.panel));
     let bg = theme.token("bg").unwrap_or(theme.bg);
-    let tip_bg = [0, 1, 2].map(|i| ((popover[i] as f32 * alpha + bg[i] as f32 * (1.0 - alpha)) as u8));
+    let tip_bg = [0, 1, 2].map(|i| (popover[i] as f32 * alpha + bg[i] as f32 * (1.0 - alpha)) as u8);
     buf.fill_rounded_rect(tip_x, tip_y, tip_w as u32, tip_h as u32, 6, tip_bg);
     // Caption text in text_primary at alpha.
     let primary = theme.token("text_primary").unwrap_or(theme.fg);
-    let tip_fg = [0, 1, 2].map(|i| ((primary[i] as f32 * alpha + bg[i] as f32 * (1.0 - alpha)) as u8));
+    let tip_fg = [0, 1, 2].map(|i| (primary[i] as f32 * alpha + bg[i] as f32 * (1.0 - alpha)) as u8);
     // BL3774: reuse the measured font for drawing (already created above for width).
     let mut draw_font = font;
     sankasi_toolkit::text::draw_text_top(buf, &mut draw_font, tip_x + pad_h, tip_y + pad_v, text, tip_fg);
@@ -3586,7 +3906,7 @@ mod bl3929_tests {
         for i in 1..distances.len() {
             assert!(
                 distances[i] <= distances[i - 1] + 1.0,
-                "BL3929: fade row {} (dist={}) must be ≤ row {} (dist={}) — alpha must decrease",
+                "BL3929: fade row {} (dist={}) must be ≤ row {} (dist={}) - alpha must decrease",
                 i, distances[i], i - 1, distances[i - 1]
             );
         }
@@ -4050,8 +4370,12 @@ mod bl4489_tests {
     }
 }
 
+#[cfg(test)]
+#[cfg(test)]
 mod bl4504_tests {
     use super::*;
+
+    
 
     /// BL4504: long names that exceed one line's character capacity wrap to a
     /// second line instead of truncating with "...". The split prefers word
@@ -4148,8 +4472,12 @@ mod bl4504_tests {
     }
 }
 
+#[cfg(test)]
+#[cfg(test)]
 mod bl4805_tests {
     use super::*;
+
+    
 
     /// BL4805 (design loop 8, the test machine): labels wrap at word boundaries on BOTH lines
     /// and a tail that cannot fit is ellipsized at a word boundary — never
@@ -4210,5 +4538,211 @@ mod bl4805_tests {
         let src = include_str!("main.rs");
         assert!(src.contains("badge_x = tx + icon_offset_x + icon_size as i32 - badge_r as i32 * 2 - 2"));
         assert!(buf.pixels().iter().any(|&p| p != 0));
+    }
+}
+
+mod bl4885_tests {
+    use super::*;
+
+    fn app(id: &str, name: &str) -> AppEntry {
+        AppEntry { app_id: id.into(), name: name.into(), generic_name: None }
+    }
+
+    /// BL4885: an app-name query yields the top app match as the launch action.
+    #[test]
+    fn bl4885_app_query_action_launches_top_match() {
+        let apps = vec![app("files", "Files"), app("settings", "Settings")];
+        let a = best_launch_action(&apps, "fil", &Default::default());
+        assert_eq!(a, LaunchAction::App("files".into()));
+    }
+
+    /// BL4885: a query with no app match but a Settings-panel match opens that
+    /// panel directly — the direct setting action from the review.
+    #[test]
+    fn bl4885_no_app_match_falls_back_to_settings_panel() {
+        let apps = vec![app("files", "Files")];
+        let a = best_launch_action(&apps, "night light", &Default::default());
+        match a {
+            LaunchAction::Settings(p) => {
+                assert_eq!(p.name, "Night Light");
+                assert_eq!(p.deep_link, "settings://pane/night-light");
+            }
+            other => panic!("BL4885: expected Settings action, got {:?}", other),
+        }
+    }
+
+    /// BL4885: a keyword-only query ("dark mode") reaches Appearance directly.
+    #[test]
+    fn bl4885_keyword_query_opens_settings_panel() {
+        let apps: Vec<AppEntry> = vec![];
+        let a = best_launch_action(&apps, "dark mode", &Default::default());
+        match a {
+            LaunchAction::Settings(p) => assert_eq!(p.name, "Appearance"),
+            other => panic!("BL4885: expected Settings action, got {:?}", other),
+        }
+    }
+
+    /// BL4885: empty or whitespace-only queries do nothing on Enter.
+    #[test]
+    fn bl4885_empty_query_yields_none() {
+        let apps = vec![app("files", "Files")];
+        assert_eq!(best_launch_action(&apps, "", &Default::default()), LaunchAction::None);
+        assert_eq!(best_launch_action(&apps, "   ", &Default::default()), LaunchAction::None);
+    }
+
+    /// BL4885: a query nothing matches yields None instead of a bogus launch.
+    #[test]
+    fn bl4885_unmatched_query_yields_none() {
+        let apps = vec![app("files", "Files")];
+        assert_eq!(best_launch_action(&apps, "zzzzqqq", &Default::default()), LaunchAction::None);
+    }
+
+    /// BL4885: match_char_flags marks the contiguous substring range,
+    /// case-insensitively, so tile labels can highlight WHY they matched.
+    #[test]
+    fn bl4885_match_flags_mark_contiguous_substring() {
+        let f = match_char_flags("Settings", "set").unwrap();
+        assert_eq!(f, vec![true, true, true, false, false, false, false, false]);
+        let f = match_char_flags("Network", "work").unwrap();
+        assert_eq!(f, vec![false, false, false, true, true, true, true]);
+    }
+
+    /// BL4885: when the name does not contain the query contiguously, an
+    /// in-order fuzzy subsequence marks its positions.
+    #[test]
+    fn bl4885_match_flags_mark_fuzzy_subsequence() {
+        let f = match_char_flags("Notifications", "ntf").unwrap();
+        assert_eq!(f, vec![true, false, true, false, true, false, false, false, false, false, false, false, false]);
+    }
+
+    /// BL4885: no match or blank query draws the label plain (None).
+    #[test]
+    fn bl4885_no_match_or_blank_query_is_none() {
+        assert!(match_char_flags("Files", "xyz").is_none());
+        assert!(match_char_flags("Files", "").is_none());
+        assert!(match_char_flags("Files", "   ").is_none());
+        assert!(match_char_flags("Fi", "Files").is_none());
+    }
+
+    /// BL4885: the shipped draw path uses per-character highlighting on tile
+    /// labels and the direct-setting Enter path calls best_launch_action.
+    #[test]
+    fn bl4885_draw_and_enter_paths_are_wired() {
+        let src = include_str!("main.rs");
+        assert!(src.contains("match_char_flags(&line1, query)"), "BL4885: line 1 must highlight per character");
+        assert!(src.contains("match_char_flags(&line2_display, query)"), "BL4885: line 2 must highlight per character");
+        assert!(src.contains("best_launch_action(&all_apps, &search_text, &recent_uses)"), "BL4885: Enter must resolve the launch action");
+        assert!(src.contains("spawn_settings_panel(p.name)"), "BL4885: Enter on a settings match opens the panel");
+    }
+
+    /// BL4885: the highlighted draw path renders — labels use accent for the
+    /// matched characters when a query is present, and the frame is non-empty.
+    #[test]
+    fn bl4885_highlighted_frame_renders() {
+        let apps = vec![app("sankasi-settings", "Settings")];
+        let theme = Theme::dark();
+        let mut buf = Renderer::new(400, 500);
+        draw_frame_with(&mut buf, &theme, &apps, "set", 0, FocusRegion::Results, CategoryFilter::All, &std::collections::HashMap::new());
+        assert!(buf.pixels().iter().any(|&p| p != 0));
+    }
+}
+
+#[cfg(test)]
+mod bl4926_tests {
+    use super::*;
+
+    fn app(id: &str, name: &str) -> AppEntry {
+        AppEntry { app_id: id.into(), name: name.into(), generic_name: None }
+    }
+
+    /// BL4926: xterm and uxterm are hidden from the launcher when the Sankasi
+    /// Terminal is installed (the tester saw Debian UXTerm and XTerm in the
+    /// Terminal group and clicking them did nothing useful in Wayland).
+    #[test]
+    fn legacy_xterm_hidden_when_sankasi_terminal_installed() {
+        let apps = vec![
+            app("sankasi-terminal", "Terminal"),
+            app("xterm", "XTerm"),
+            app("uxterm", "UXTerm"),
+            app("firefox", "Firefox"),
+        ];
+        let kept = hide_legacy_xterm(apps);
+        assert!(!kept.iter().any(|a| a.app_id == "xterm"), "xterm must be hidden");
+        assert!(!kept.iter().any(|a| a.app_id == "uxterm"), "uxterm must be hidden");
+        assert!(kept.iter().any(|a| a.app_id == "sankasi-terminal"), "the Sankasi Terminal stays");
+        assert!(kept.iter().any(|a| a.app_id == "firefox"), "other apps stay (Xwayland handles X11)");
+    }
+
+    /// BL4926: without the Sankasi Terminal the legacy terminals are kept —
+    /// they are the only terminal then.
+    #[test]
+    fn legacy_xterm_kept_without_sankasi_terminal() {
+        let apps = vec![app("xterm", "XTerm"), app("uxterm", "UXTerm")];
+        let kept = hide_legacy_xterm(apps);
+        assert_eq!(kept.len(), 2, "no Sankasi Terminal: the legacy terminals stay");
+    }
+
+    /// BL4926: the matcher catches desktop-id forms (org.debian.xterm,
+    /// Debian-uxterm) and name matches, but not similar names.
+    #[test]
+    fn legacy_xterm_matcher_covers_id_and_name_forms() {
+        assert!(is_legacy_xterm("xterm", "XTerm"));
+        assert!(is_legacy_xterm("uxterm", "UXTerm"));
+        assert!(is_legacy_xterm("org.debian.xterm", "XTerm"));
+        assert!(is_legacy_xterm("Debian-uxterm", "UXTerm"));
+        assert!(is_legacy_xterm("sankasi-foobar", "xterm"), "a legacy name hides it too");
+        assert!(!is_legacy_xterm("sankasi-terminal", "Terminal"));
+        assert!(!is_legacy_xterm("xtermcolor", "XtermColor"));
+        assert!(!is_legacy_xterm("firefox", "Firefox"));
+    }
+
+    /// BL4926: a failed launch surfaces a friendly error (never silence) and
+    /// the spinner shows for the 140 ms press-feedback window then clears.
+    #[test]
+    fn launch_feedback_spinner_then_friendly_error() {
+        let now = std::time::Instant::now();
+        // starting: an empty string means "show the spinner"
+        let start = LaunchFeedback::Starting { app_id: "xterm".into(), at: now };
+        assert_eq!(launch_feedback_for("xterm", Some(&start), now), Some(String::new()));
+        // past the 140 ms window the spinner clears
+        let later = now + std::time::Duration::from_millis((LAUNCH_SPINNER_MS + 1) as u64);
+        assert_eq!(launch_feedback_for("xterm", Some(&start), later), None);
+        // a failure shows the friendly line with the app's friendly name
+        let fail = LaunchFeedback::Failed { app_id: "org.debian.uxterm".into(), message: launch_error_message("org.debian.uxterm") };
+        assert_eq!(
+            launch_feedback_for("org.debian.uxterm", Some(&fail), now).as_deref(),
+            Some("Could not open uxterm. It may not be installed for this session."),
+            "the friendly error names the app in plain words"
+        );
+        // another app's feedback does not bleed into this one
+        assert_eq!(launch_feedback_for("firefox", Some(&fail), now), None);
+    }
+
+    /// BL4969: every shipped launch path (a11y activate, Enter on search, keyboard Enter,
+    /// click on a tile) breaks out of the whole main loop — the launcher process exits and
+    /// its layer surface unmaps before the spawned app's window maps. A plain `break` inside
+    /// the inner event-batch `for` only left that batch, so the launcher stayed open over the
+    /// new app window (the test laptop review, deltas.md proposal 1). This asserts the shipped source:
+    /// each launch site's break targets 'main_loop and the loop itself carries the label.
+    #[test]
+    fn bl4969_every_launch_path_breaks_the_main_loop() {
+        let src = include_str!("main.rs");
+        assert!(src.contains("'main_loop: while !window.is_closed()"),
+            "BL4969: the launcher's main loop carries the 'main_loop label");
+        let sites = src.matches("break 'main_loop;").count();
+        assert!(sites >= 4, "BL4969: the four launch paths all break 'main_loop, found {sites}");
+        // the old inner-only breaks are gone (spelled so this check cannot match its own source)
+        assert!(!src.contains(concat!("break; // BL", "4591: close launcher after")),
+            "BL4969: no launch path may break only the inner event loop");
+    }
+
+    /// BL4926: the real shipped spawn path records a friendly failure for a
+    /// missing .desktop instead of only a stderr line.
+    #[test]
+    fn spawn_app_missing_desktop_sets_friendly_error() {
+        spawn_app("no.such.app.bl4926");
+        let fb = take_launch_feedback(std::time::Instant::now());
+        assert!(matches!(fb, Some(LaunchFeedback::Failed { .. })),
+            "a launch with no .desktop must surface the friendly error, got {:?}", fb);
     }
 }

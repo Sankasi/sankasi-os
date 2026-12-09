@@ -45,6 +45,9 @@ mod bl2819_notif_a11y;
 #[cfg(test)]
 #[path = "bl4753_tests.rs"]
 mod bl4753_tests;
+#[cfg(test)]
+#[path = "bl4863_tests.rs"]
+mod bl4863_tests;
 
 #[cfg(test)]
 mod bl2819_wiring_tests;
@@ -347,8 +350,13 @@ fn main() -> Result<()> {
         }
         // BL26: poll DND state from notifications daemon.
         let dnd = notif_client::poll_dnd();
-        if dnd != state.dnd_enabled {
+        // BL4906: read the DND schedule window from desktop.json (Settings writes it; the daemon obeys it)
+        let schedule = std::fs::read_to_string(crate::dbus::desktop_json_path())
+            .ok()
+            .and_then(|t| crate::popover_data::dnd_schedule_summary(&t));
+        if dnd != state.dnd_enabled || schedule != state.dnd_schedule {
             state.dnd_enabled = dnd;
+            state.dnd_schedule = schedule;
             state.dirty = true;
             if state.popup_kind() == Some(crate::popup::PopupKind::Notifications) {
                 state.popup_dirty = true;
@@ -599,6 +607,7 @@ fn main() -> Result<()> {
         // BL711: popover open/close motion
         state.tick_popup();
         state.tick_power_feedback(now);
+        state.temp_profile_tick();
         state.tick_network_link(now);
         state.tick_calendar_nav(now);
         state.tick_network_tooltip();
@@ -820,4 +829,7 @@ mod bl2945_tests;
 #[cfg(test)]
 mod bl3907_tests;
 #[cfg(test)]
+mod bl4869_tests;
+#[cfg(test)]
 mod bl3412_ctrl_n_wiring;
+

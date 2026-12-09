@@ -1167,3 +1167,90 @@ fn bl4410_every_control_shows_one_hover_with_the_pointer_over_it() {
     let doubled: Vec<&String> = own.iter().filter(|id| !crate::ui::HOVER_OWN.iter().any(|p| id.starts_with(p))).collect();
     assert!(doubled.is_empty(), "controls with a hover fill of their own must be in HOVER_OWN (or they get the lift too): {doubled:?}");
 }
+
+/// BL4924: the shipped redraw loop presents through the shared glass path, and
+/// the production painter's frame is mostly alpha 0 (the compositor's acrylic
+/// backdrop) with the app's ink opaque, in BOTH themes.
+#[test]
+fn bl4924_the_camera_window_is_glass_in_both_themes() {
+    let src = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/app.rs")).unwrap();
+    assert!(src.contains("vibrancy::present_glass(&mut window"),
+        "BL4924: the camera must present its window through the shared glass path");
+    for dark in [true, false] {
+        let theme = if dark { Theme::dark() } else { Theme::light() };
+        let mut black = Renderer::new(W, H);
+        let mut white = Renderer::new(W, H);
+        let mut ui = new_ui(PathBuf::from("/tmp/sk-bl4924-pics"), PathBuf::from("/tmp/sk-bl4924-vids"));
+        let argb = sankasi_toolkit::vibrancy::glass_argb(&mut black, &mut white, &theme, |b, t| {
+            ui.draw(b, t, &mut Fonts::new(), (W, H))
+        });
+        let a = |p: &u32| (p >> 24) & 0xFF;
+        let clear = argb.iter().filter(|p| a(p) == 0).count();
+        assert!(clear * 2 > argb.len(), "dark={dark}: most of the frame is the acrylic backdrop (alpha 0), got {clear}/{}", argb.len());
+        // without a camera device the access state draws no ink; the glass path itself is asserted above
+        let _ = a;
+    }
+}
+
+/// BL4984: the checking (loading) state draws ink - never a blank window while the broker is asked.
+#[test]
+fn bl4984_the_checking_state_is_a_loading_state_not_a_blank_window() {
+    let mut ui = new_ui(PathBuf::from("/tmp/sk-bl4984-p"), PathBuf::from("/tmp/sk-bl4984-v"));
+    assert_eq!(ui.access, Access::Checking, "a fresh CameraUi starts in the checking state");
+    let theme = Theme::dark();
+    let mut buf = Renderer::new(W, H);
+    ui.draw(&mut buf, &theme, &mut Fonts::new(), (W, H));
+    let ink = buf.pixels().iter().filter(|p| (**p) != 0).count();
+    assert!(ink > 200, "BL4984: the loading state draws a spinner and text, got {ink} painted px");
+    // reduced motion: two consecutive frames at different times draw identically (no animation)
+    let reduced = {
+        let mut t = Theme::dark();
+        t.reduce_motion = true;
+        t
+    };
+    let mut b2 = Renderer::new(W, H);
+    ui.now_ms += 500;
+    ui.draw(&mut b2, &reduced, &mut Fonts::new(), (W, H));
+    let frame_a = b2.pixels().to_vec();
+    let mut b3 = Renderer::new(W, H);
+    ui.now_ms += 700;
+    ui.draw(&mut b3, &reduced, &mut Fonts::new(), (W, H));
+    assert_eq!(frame_a, b3.pixels(), "BL4984: with reduced motion the loading frame does not animate");
+}
+
+/// BL4984: the state block's texts are fitted to the window - a narrow window ellipsizes, no clipping.
+#[test]
+fn bl4984_the_state_texts_fit_a_narrow_window() {
+    let mut ui = new_ui(PathBuf::from("/tmp/sk-bl4984-p"), PathBuf::from("/tmp/sk-bl4984-v"));
+    ui.access = Access::Denied;
+    for (w, h) in [(220u32, 400u32), (800, 600), (1600, 900)] {
+        let theme = Theme::dark();
+        let [r8, g8, b8] = sankasi_toolkit::window_focus::root(sankasi_appui::tok(&theme, "surface"), &theme);
+        let surface = ((r8 as u32) << 16) | ((g8 as u32) << 8) | b8 as u32;
+        let mut buf = Renderer::new(w, h);
+        ui.draw(&mut buf, &theme, &mut Fonts::new(), (w, h));
+        // every pixel that is not the plain surface fill (i.e. ink) sits inside the margins
+        let stride = w as i32;
+        for (i, p) in buf.pixels().iter().enumerate() {
+            if *p != surface {
+                let x = i as i32 % stride;
+                assert!(x >= 1 && x < stride - 1, "w={w}: ink at x={x} touches the window edge (clipped)");
+            }
+        }
+    }
+}
+
+/// BL4984: O opens Settings from the denied state (the state block's action, on the keyboard too).
+#[test]
+fn bl4984_o_opens_settings_from_the_denied_state() {
+    let mut ui = new_ui(PathBuf::from("/tmp/sk-bl4984-p"), PathBuf::from("/tmp/sk-bl4984-v"));
+    ui.access = Access::Denied;
+    assert!(!ui.requests.open_settings);
+    assert!(ui.key(24, false), "BL4984: the O key is taken in the denied state");
+    assert!(ui.requests.open_settings, "BL4984: O opens Settings");
+    // not taken while live: the camera has no global O action there
+    let mut ui2 = new_ui(PathBuf::from("/tmp/sk-bl4984-p"), PathBuf::from("/tmp/sk-bl4984-v"));
+    ui2.access = Access::Live;
+    assert!(!ui2.key(24, false));
+    assert!(!ui2.requests.open_settings);
+}

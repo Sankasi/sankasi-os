@@ -1,3 +1,5 @@
+// BL4845 warnings sweep: items here are test scaffolding or kept for planned use; no runtime behaviour change.
+#![allow(dead_code)]
 //! Sankasi Store — native lightweight App Store for Sankasi OS.
 //!
 //! Four tabs: Browse (categories + search + featured/popular cards),
@@ -12,7 +14,11 @@ mod bl613_footer_tests;
 #[cfg(test)]
 mod bl1738_tests;
 #[cfg(test)]
+#[path = "bl4837_tests.rs"]
+mod bl4837_tests;
+#[cfg(test)]
 mod bl4449_tests;
+#[cfg(test)]
 mod bl4581_tests;
 #[cfg(test)]
 mod bl4410_hover_tests;
@@ -342,17 +348,16 @@ fn main() {
                     });
                     state.tx_error = None;
                 } else {
-                    state.tx_error = Some(format!("invalid .deb: missing Package or Version in {}", path));
+                    state.tx_error = Some("This file cannot be installed - it is missing its name or version details. Try downloading it again.".into());
                 }
             }
             Ok(out) => {
-                state.tx_error = Some(format!(
-                    "cannot read .deb: {}",
-                    String::from_utf8_lossy(&out.stderr).trim()
-                ));
+                state.tx_error = Some(
+                    "This file can't be opened. It may be damaged - try downloading it again.".into(),
+                );
             }
             Err(e) => {
-                state.tx_error = Some(format!("dpkg-deb not available: {}", e));
+                state.tx_error = Some("Installing this file needs a system tool that is missing. Restart the computer and try again.".into());
             }
         }
     }
@@ -463,10 +468,10 @@ fn main() {
                 }
                 sankasi_a11y::provider::Request::Focus(key) => {
                     sfocus.fm.focus_key(&key);
-                    needs_redraw = true;
                 }
                 _ => {}
             }
+            // BL4845: focus/activate requests always redraw (the unconditional assignment below covers it).
             needs_redraw = true;
         }
 
@@ -975,8 +980,11 @@ fn main() {
                     if state.active_tab == state::Tab::Browse {
                         let searching = !state.search_query.is_empty();
                         if state.home_visible() {
-                            let rows = state.home_rows(browse_model::home_cols(renderer.size().0));
-                            for l in browse_model::home_control_lines(renderer.size().0, rows[0].1.len(), rows[1].1.len(), state.browse_categories().len() + 1) {
+                            // BL4961: one count per curated row (Essentials, Popular, the collections)
+                            let hcols = browse_model::home_cols(renderer.size().0);
+                            let mut counts: Vec<usize> = state.home_rows(hcols).iter().map(|(_, a)| a.len()).collect();
+                            counts.extend(state.home_collections(hcols).iter().map(|(_, a)| a.len()));
+                            for l in browse_model::home_control_lines(renderer.size().0, &counts, state.browse_categories().len() + 1) {
                                 storelog::log(l);
                             }
                         } else {
@@ -1536,7 +1544,7 @@ pub fn footer_layout(state: &StoreState, font: &mut FontCache, w: i32) -> Footer
 }
 
 /// The window's name for the compositor and assistive technology (BL2018: the chrome itself shows no app name).
-pub const WINDOW_TITLE: &str = "App Store — Sankasi OS";
+pub const WINDOW_TITLE: &str = "App Store - Sankasi OS";
 
 /// BL2820: full-page offline state with 128×128 illustration, title3 headline,
 /// body text, and "Retry" button (accent fill, 36 px height, md radius 10 px).
@@ -1544,7 +1552,10 @@ pub const WINDOW_TITLE: &str = "App Store — Sankasi OS";
 fn draw_offline_state(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, w: u32, h: u32) {
     let cx = (w / 2) as i32;
     let cy = (h / 2) as i32;
-    let muted = theme.token("mut").unwrap_or(theme.mut_);
+    // BL4837 (loop8/core-store-and-files): the offline illustration and body sit on the
+    // glass content surface, so use the Store's tuned tones (4.5:1/7:1 on the card)
+    // instead of the raw muted token.
+    let (muted, secondary_tone) = crate::design::tones(theme);
 
     // BL2820: 128×128 px centred illustration using text_muted glyph.
     // Draw a cloud-off icon scaled to 128×128 using filled rounded rects.
@@ -1575,7 +1586,7 @@ fn draw_offline_state(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, w
 
     // BL2820: body "Connect to a network to browse and install apps." — body 13/18 text_secondary.
     let body = "Connect to a network to browse and install apps.";
-    let secondary = theme.token("mut").unwrap_or(theme.mut_);
+    let secondary = secondary_tone;
     sankasi_toolkit::typography::with_role_scaled(sankasi_toolkit::typography::Role::Body, 1.0,
         |f: &mut FontCache| {
             let bw = f.measure(body) as i32;
@@ -1678,8 +1689,10 @@ pub fn draw_frame_at(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, st
     buf.fill_rect(0, h as i32, w, 1, theme.line);
     // BL1959: the count (left) and the catalogue's date (right), nothing else
     let layout = footer_layout(state, font, w as i32);
-    sankasi_toolkit::text::draw_text_baseline(buf, font, 16, h as i32 + 19, &layout.count, theme.mut_);
-    sankasi_toolkit::text::draw_text_baseline(buf, font, layout.date_x, h as i32 + 19, &layout.date, theme.mut_);
+    // BL4837: the footer count/date read with the Store's tuned muted tone, not raw mut_.
+    let (footer_muted, _) = crate::design::tones(theme);
+    sankasi_toolkit::text::draw_text_baseline(buf, font, 16, h as i32 + 19, &layout.count, footer_muted);
+    sankasi_toolkit::text::draw_text_baseline(buf, font, layout.date_x, h as i32 + 19, &layout.date, footer_muted);
     // BL2639: persistent restart-required banner above the status bar when updates need a restart.
     let show_restart_banner = state.reboot_required.is_some() && !state.restart_banner_dismissed.get();
     let _restart_hits = restart_banner::draw(buf, theme, font, w, h as i32, show_restart_banner);
@@ -2460,3 +2473,7 @@ mod bl4416_glass_tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "bl4897_tests.rs"]
+mod bl4897_tests;

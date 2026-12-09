@@ -7,7 +7,7 @@ fn rim_pixel(theme: &Theme, scale: f32) -> ([u8; 3], [u8; 3], [u8; 3]) {
     let panel = theme.panel;
     pm.fill(tiny_skia::Color::from_rgba8(panel[0], panel[1], panel[2], 255));
     let mut text = crate::text::TextRenderer::new(13.0);
-    user_menu::draw(&mut pm, &mut text, 320.0, "robin", "robin", None, None, theme, "", scale);
+    user_menu::draw(&mut pm, &mut text, 320.0, "robin", "robin", None, None, theme, "", scale, &[]);
     let d = crate::popover_data::USER_AVATAR;
     let (cx, cy) = (crate::popover_data::PAD + d / 2.0, crate::popover_data::PAD + crate::popover_data::USER_HEADER_H / 2.0);
     let at = |x: f32, y: f32| { let p = pm.pixel((x * scale) as u32, (y * scale) as u32).unwrap(); [p.red(), p.green(), p.blue()] };

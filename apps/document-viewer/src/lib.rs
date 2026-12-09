@@ -11,6 +11,8 @@
 //! banner with retry button. mupdf render sandboxed via landlock.
 
 pub mod thumbnails;
+/// BL4988: the shipped window UI (toolbar, rail, states, shortcuts) and its tests.
+pub mod ui;
 
 use std::time::{Duration, Instant};
 

@@ -121,7 +121,7 @@ fn read_efivar_hash(var_name: &str) -> String {
             // Skip 4-byte EFI attribute prefix.
             truncate_hash(&sha256_hex(&data[4..]))
         }
-        _ => "—".to_string(),
+        _ => "-".to_string(),
     }
 }
 

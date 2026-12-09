@@ -1,19 +1,19 @@
 # Search vocabulary for the keyboard pane (docs/design/settings-host.md section 3.3): terms the pane answers to,
 # declared here rather than derived from its title. Each [[section]] has its own term set so search lands inside it.
 
-terms = ["layout", "shortcut", "key", "typing", "input"]
+terms = ["layout", "shortcut", "key", "typing", "input", "keyboard", "chord", "hotkey", "compose", "function keys", "key repeat", "input source"]
 
 [[section]]
 name = "Layout"
-terms = []
+terms = ["keyboard layout", "input source", "language"]
 
 [[section]]
 name = "Shortcut"
-terms = []
+terms = ["keyboard shortcut", "hotkey", "key binding", "chord"]
 
 [[section]]
 name = "Key Repeat"
-terms = ["hold a key", "repeat delay"]
+terms = ["hold a key", "repeat delay", "repeat rate", "typing speed"]
 
 [[section]]
 name = "Typing"

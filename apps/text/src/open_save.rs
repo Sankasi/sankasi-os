@@ -6,6 +6,8 @@
 //! - Dialog dimensions: 520 × 400 px (logical).
 //! - Overwrite confirmation uses material.popover glass per depth-text-glass-rev1.md §2.1.
 
+// BL4845: this module is not yet wired into the shipped binary; keep it warning-clean without dead-code noise (its tests still run).
+#![cfg_attr(not(test), allow(dead_code))]
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 

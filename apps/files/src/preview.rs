@@ -26,6 +26,10 @@ const THUMB_H: u32 = 180;
 pub enum Kind {
     /// Decoded thumbnail (RGB8, width, height) of an image.
     Image { w: u32, h: u32, rgb: Vec<u8> },
+    /// BL4895: the PDF's first page, rasterised in the confined worker.
+    PdfPage { w: u32, h: u32, rgb: Vec<u8> },
+    /// BL4895: media metadata lines (duration, dimensions, codec) for audio/video.
+    MediaMeta(Vec<String>),
     Text(Vec<String>),
     Folder,
     Other,
@@ -169,6 +173,20 @@ pub(crate) fn build(entry: &Entry) -> PreviewData {
                     Kind::Other
                 }
             }
+        } else if entry.mime == "application/pdf" {
+            // BL4895: the first page, rasterised by the confined worker (Quick Look's own path).
+            match pdf_first_page(&entry.path) {
+                Some((pw, ph, rgb)) => {
+                    rows.push(("Pages".into(), "first page shown".into()));
+                    Kind::PdfPage { w: pw, h: ph, rgb }
+                }
+                None => Kind::Other,
+            }
+        } else if entry.mime.starts_with("audio/") || entry.mime.starts_with("video/") {
+            // BL4895: media metadata read with ffprobe (duration, streams), never the file's contents.
+            let meta = media_metadata(&entry.path);
+            rows.extend(meta.rows.clone());
+            Kind::MediaMeta(meta.lines)
         } else {
             // BL1617: file contents are read in the preview sandbox; a refusal or timeout shows a placeholder.
             match crate::sandbox::preview_text(&entry.path, &entry.mime) {
@@ -203,6 +221,104 @@ pub(crate) fn build(entry: &Entry) -> PreviewData {
 
 fn is_image(mime: &str) -> bool {
     matches!(mime, "image/png" | "image/jpeg" | "image/gif" | "image/bmp" | "image/webp")
+}
+
+/// BL4895: format a media duration as m:ss or h:mm:ss (same shape as the Quick Look badge).
+fn format_media_duration(d: std::time::Duration) -> String {
+    let s = d.as_secs();
+    if s >= 3600 {
+        format!("{}:{:02}:{:02}", s / 3600, (s % 3600) / 60, s % 60)
+    } else {
+        format!("{}:{:02}", s / 60, s % 60)
+    }
+}
+
+/// BL4895: test seams over the pane's own builders.
+#[cfg(test)]
+pub fn pdf_first_page_for_test(path: &Path) -> Option<(u32, u32, Vec<u8>)> {
+    pdf_first_page(path)
+}
+
+#[cfg(test)]
+pub fn media_metadata_for_test(path: &Path) -> MediaMeta {
+    media_metadata(path)
+}
+
+#[cfg(test)]
+pub fn format_media_duration_for_test(d: std::time::Duration) -> String {
+    format_media_duration(d)
+}
+
+/// BL4895: the PDF's first page, rasterised by the confined thumbnail worker (the same confined path Quick Look uses).
+/// Returns (width, height, RGB pixels), or None when the worker refused or made nothing.
+fn pdf_first_page(path: &Path) -> Option<(u32, u32, Vec<u8>)> {
+    let dir = dirs::cache_dir()?.join("sankasi/files/preview-pane");
+    let name = format!("bl4895-{:x}.png", md5::compute(path_to_uri(path).as_bytes()));
+    let report = crate::thumb_worker::run(path, &dir, &name, &crate::thumb_worker::Extractor::PdfPage { dpi: 150 }, &crate::thumb_worker::WorkerLimits::standard());
+    let out = match report.verdict {
+        crate::thumb_worker::Verdict::Thumbnail(p) => p,
+        _ => return None,
+    };
+    let img = image::open(&out).ok()?.to_rgb8();
+    let _ = std::fs::remove_file(&out);
+    Some((img.width(), img.height(), img.into_raw()))
+}
+
+/// BL4895: media metadata for the preview pane, read with ffprobe (duration, streams) —
+/// the file's contents are never decoded here; ffprobe reads the container headers only.
+pub struct MediaMeta {
+    /// Lines shown in the preview box beside the media's icon.
+    pub lines: Vec<String>,
+    /// Extra (label, value) rows under the preview.
+    pub rows: Vec<(String, String)>,
+}
+
+fn media_metadata(path: &Path) -> MediaMeta {
+    let empty = MediaMeta { lines: Vec::new(), rows: Vec::new() };
+    let Ok(out) = std::process::Command::new("ffprobe")
+        .args(["-v", "error", "-show_entries", "format=duration:stream=codec_type,codec_name,width,height", "-of", "json"])
+        .arg(path)
+        .output()
+    else {
+        return empty;
+    };
+    if !out.status.success() {
+        return empty;
+    }
+    let Ok(v) = serde_json::from_slice::<serde_json::Value>(&out.stdout) else { return empty };
+    let mut lines = Vec::new();
+    let mut rows = Vec::new();
+    if let Some(d) = v["format"]["duration"].as_str().and_then(|s| s.parse::<f64>().ok()) {
+        let text = format_media_duration(std::time::Duration::from_secs_f64(d));
+        lines.push(format!("Duration {text}"));
+        rows.push(("Duration".into(), text));
+    }
+    let streams = v["streams"].as_array().cloned().unwrap_or_default();
+    let mut codecs: Vec<String> = Vec::new();
+    for s in &streams {
+        let ct = s["codec_type"].as_str().unwrap_or("");
+        let cn = s["codec_name"].as_str().unwrap_or("?");
+        match ct {
+            "video" => {
+                let (w, h) = (s["width"].as_u64().unwrap_or(0), s["height"].as_u64().unwrap_or(0));
+                let dims = if w > 0 { format!(", {w} x {h}") } else { String::new() };
+                lines.push(format!("Video {cn}{dims}"));
+                if w > 0 {
+                    rows.push(("Dimensions".into(), format!("{w} x {h}")));
+                }
+                codecs.push(format!("video: {cn}"));
+            }
+            "audio" => {
+                lines.push(format!("Audio {cn}"));
+                codecs.push(format!("audio: {cn}"));
+            }
+            _ => {}
+        }
+    }
+    if !codecs.is_empty() {
+        rows.push(("Codecs".into(), codecs.join(", ")));
+    }
+    MediaMeta { lines, rows }
 }
 
 // ---------------------------------------------------------------------------
@@ -438,7 +554,20 @@ pub fn draw(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, icons: &mut
     let muted = theme.token("mut").unwrap_or(theme.mut_);
     let fg = theme.fg;
     let input = theme.token("input").unwrap_or(panel);
-    buf.fill_rect(x, y, w, h, panel);
+    // BL4921 (ux/glass-window-files): on the window's Liquid Glass material the pane is a
+    // glass card, not a solid surface: a light card backing over the acrylic, a rim light
+    // brightest at the top-left fading round the edge, and a soft darker inner shadow at
+    // the bottom (docs/design/owner-reference/liquid-glass.md). The file list keeps its
+    // opaque canvas, so it stays readable.
+    let glass = sankasi_toolkit::window_focus::glass_key().is_some();
+    if glass {
+        let backing = sankasi_toolkit::window_focus::glass_tint(theme, sankasi_toolkit::window_focus::BACKING_CARD).unwrap_or(panel);
+        buf.fill_rect(x, y, w, h, backing);
+        sankasi_toolkit::glass::liquid_rim(buf, x, y, w, h, 8);
+        sankasi_toolkit::glass::liquid_bottom_shadow(buf, x, y, w, h, 8);
+    } else {
+        buf.fill_rect(x, y, w, h, panel);
+    }
     if let Some(d) = theme.token("divider") {
         buf.fill_rect(x, y, 1, h, d);
     }
@@ -495,6 +624,37 @@ pub fn draw(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, icons: &mut
                 let base = sankasi_toolkit::text::baseline_for_row(&mut small, ly, 12);
                 let shown = fit(&mut small, l, (inner - 16) as f32);
                 sankasi_toolkit::text::draw_text_baseline(buf, &mut small, x + pad + 8, base, &shown, muted);
+            }
+        }
+        Kind::PdfPage { w: iw, h: ih, rgb } => {
+            // BL4895: the first page fits the box, aspect kept.
+            let scale = ((inner - 4) as f32 / *iw as f32).min((box_h - 8) as f32 / *ih as f32).min(1.0);
+            let (dw, dh) = ((*iw as f32 * scale) as i32, (*ih as f32 * scale) as i32).max((1, 1));
+            let (ox, oy) = (x + pad + (inner - dw) / 2, cy + (box_h - dh) / 2);
+            for row in 0..dh {
+                let src_row = row.min(*ih as i32 - 1);
+                for col in 0..dw {
+                    let i = ((src_row as u32 * iw + (col.min(*iw as i32 - 1)) as u32) * 3) as usize;
+                    buf.fill_rect(ox + col, oy + row, 1, 1, [rgb[i], rgb[i + 1], rgb[i + 2]]);
+                }
+            }
+        }
+        Kind::MediaMeta(lines) => {
+            // BL4895: the media's own icon and the metadata lines beside it.
+            let icon = crate::view::icon_for_entry(entry);
+            if let Some(bmp) = icons.get(&icon, 72, fg) {
+                sankasi_toolkit::icons::blit_icon(buf, &bmp, x + pad + 8, cy + (box_h - 72) / 2);
+            }
+            let mut small = FontCache::for_role(sankasi_toolkit::typography::Role::Caption);
+            let tx = x + pad + 96;
+            for (i, l) in lines.iter().enumerate() {
+                let ly = cy + 16 + i as i32 * 18;
+                if ly + 18 > cy + box_h {
+                    break;
+                }
+                let base = sankasi_toolkit::text::baseline_for_row(&mut small, ly, 14);
+                let shown = fit(&mut small, l, (inner - 96) as f32);
+                sankasi_toolkit::text::draw_text_baseline(buf, &mut small, tx, base, &shown, fg);
             }
         }
         Kind::Folder | Kind::Other => {
@@ -764,5 +924,49 @@ mod tests {
             "large tier thumbnail ({lw}x{lh}) should be >= normal ({nw}x{nh})");
         assert!(nw <= FD_THUMB_NORMAL && nh <= FD_THUMB_NORMAL);
         assert!(lw <= FD_THUMB_LARGE && lh <= FD_THUMB_LARGE);
+    }
+}
+
+#[cfg(test)]
+mod bl4921_tests {
+    use super::*;
+    use sankasi_toolkit::render::Renderer;
+    use sankasi_toolkit::theme::Theme;
+
+    /// BL4921 (ux/glass-window-files): on the window's Liquid Glass material the
+    /// preview pane draws the rim light (a bright top-left edge fading round) and
+    /// the bottom inner shadow over a light card backing, per liquid-glass.md;
+    /// the file list canvas keeps the opaque surface colour.
+    #[test]
+    fn bl4921_glass_preview_pane_draws_rim_and_bottom_shadow() {
+        let theme = Theme::dark();
+        let mut buf = Renderer::new(200, 300);
+        buf.clear([20, 22, 26]);
+        // Simulate the glass pass: the key makes the pane take the glass path.
+        sankasi_toolkit::window_focus::set_glass_key(Some([26, 28, 32]));
+        let mut font = FontCache::new(13.0);
+        let mut icons = sankasi_toolkit::icons::IconCache::new();
+        crate::controls::with_preserved_hits(|| {
+            draw(&mut buf, &theme, &mut font, &mut icons, 60, 10, 130, 280, None);
+        });
+        sankasi_toolkit::window_focus::set_glass_key(None);
+        // top edge on its flat run (past the 8 px corner radius): rim-lit above the backing
+        let top_left = sankasi_toolkit::render::u32_to_rgb(buf.pixels()[(11 * 200 + 100) as usize]);
+        // bottom edge near its middle: darkened by the inner shadow
+        let bottom = sankasi_toolkit::render::u32_to_rgb(buf.pixels()[(288 * 200 + 130) as usize]);
+        // pane interior: just the card backing, no rim or shadow
+        let mid = sankasi_toolkit::render::u32_to_rgb(buf.pixels()[(150 * 200 + 120) as usize]);
+        let sum = |c: [u8; 3]| c[0] as i32 + c[1] as i32 + c[2] as i32;
+        assert!(sum(top_left) > sum(mid) + 8, "BL4921: the pane's top-left edge carries the rim light ({} vs {})", sum(top_left), sum(mid));
+        assert!(sum(bottom) < sum(mid), "BL4921: the pane's bottom edge carries the inner shadow");
+        // without the glass key the pane is the plain opaque surface (readable file list path)
+        let mut buf2 = Renderer::new(200, 300);
+        buf2.clear([20, 22, 26]);
+        let surface = theme.token("surface").unwrap_or(theme.bg);
+        crate::controls::with_preserved_hits(|| {
+            draw(&mut buf2, &theme, &mut font, &mut icons, 60, 10, 130, 280, None);
+        });
+        let plain = sankasi_toolkit::render::u32_to_rgb(buf2.pixels()[(150 * 200 + 120) as usize]);
+        assert_eq!(plain, surface, "BL4921: without glass the pane keeps the opaque surface fill");
     }
 }

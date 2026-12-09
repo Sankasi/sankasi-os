@@ -108,7 +108,7 @@ fn bl545_real_page_clicks_expand_independently_and_keyboard_collapses_notes() {
             assert!(rendered_text_visible(
                 &first,
                 &s,
-                "v7.2 — 2026-11-27",
+                "v7.2 - 2026-11-27",
                 20,
                 theme.fg
             ));

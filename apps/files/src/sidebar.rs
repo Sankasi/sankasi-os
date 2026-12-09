@@ -739,9 +739,22 @@ impl Sidebar {
         let top_y = top_y - self.scroll_y;
         // Alpha reconstruction is a paint-only pass. Register hit targets
         // once in the ordinary frame, never duplicate/translate them here.
-        let muted = theme.token("mut").unwrap_or(theme.mut_);
+        // BL4837 (loop8/core-store-and-files): secondary text must stay readable over
+        // the acrylic card backing, not just the opaque canvas. The effective surface
+        // is the sidebar backing (the sidebar_card token when opaque, the compositor
+        // glass tint at BACKING_SIDEBAR when frosted); muted and secondary are tuned
+        // to at least 4.5:1 against that surface, matching the Store's tones().
+        let surface = if frosted {
+            sankasi_toolkit::window_focus::glass_tint(theme, sankasi_toolkit::window_focus::BACKING_SIDEBAR)
+                .unwrap_or_else(|| sidebar_card_fallback(theme))
+        } else {
+            theme.token("sidebar_card").unwrap_or_else(|| sidebar_card_fallback(theme))
+        };
+        let muted = sankasi_ui::theme::tune_contrast(theme.token("mut").unwrap_or(theme.mut_), surface, 4.5);
         let fg = if frosted { sankasi_toolkit::vibrancy::acrylic_text_color(theme) } else { theme.fg };
-        let secondary = theme.token("secondary").unwrap_or(theme.mut_);
+        let secondary = theme.token("secondary")
+            .map(|c| sankasi_ui::theme::tune_contrast(c, surface, 4.5))
+            .unwrap_or_else(|| sankasi_ui::theme::tune_contrast(theme.mut_, surface, 4.5));
         let accent = theme.accent;
         let accent_fg = sankasi_toolkit::controls::selected_row_solid_fg(theme);
         let line = theme.token("line").unwrap_or([52, 49, 47]);
@@ -778,6 +791,31 @@ impl Sidebar {
                 (card_radius - card_inset as f32).max(2.0),
                 card_fill,
             );
+        }
+        // BL4921 (ux/glass-window-files): on the Liquid Glass material the floating
+        // places card carries the rim light — brightest at its top-left, fading round
+        // the edge — per docs/design/owner-reference/liquid-glass.md. The rim is drawn
+        // 2 px inside the card so the corner's antialiased band, which the BL607/BL636
+        // alpha-matte tests pin to aa_round_rect coverage, is not rewritten.
+        if frosted {
+            // 3 px further in, and the corner-skip squares sized by the CARD's
+            // radius (not the inset rect's): every pixel of the card's own
+            // antialiased arc — which the BL607 alpha-matte test pins to its
+            // exact coverage — is inside a skipped corner square, so the rim
+            // lights only the flat edge runs.
+            let rim_inset = card_inset + 3;
+            let rw = card_w.saturating_sub(rim_inset as u32 * 2);
+            let rh = places_card_h.saturating_sub(rim_inset as u32 * 2);
+            if rw > 8 && rh > 8 {
+                sankasi_toolkit::glass::liquid_rim(
+                    buf,
+                    card_x + rim_inset,
+                    places_card_y + rim_inset,
+                    rw,
+                    rh,
+                    card_radius.ceil() as u32,
+                );
+            }
         }
 
         // BL1597: Collections (saved searches and smart collections) in their own card below Places.
@@ -830,7 +868,7 @@ impl Sidebar {
                     draw_hover_row(buf, theme, card_x + 4, ry + 2, card_w as i32 - 8, 32);
                 }
                 if !crate::layout::collapsed() {
-                    let icon_col = secondary;
+                    let _icon_col = secondary;
                     sankasi_toolkit::icon_tile::icon_glyph(buf, theme, icons, "slate", "chevron-right", card_x + 12, ry + 18, 16, false);
                     draw_text(buf, font, "Tools", card_x + 36, ry + 10, secondary, false);
                 }
@@ -936,7 +974,7 @@ impl Sidebar {
             let colour = if is_selected { accent_fg } else { secondary };
             let locked = drives::is_locked(drive);
             let free_text = if locked { "Locked".to_string() } else if !drive.is_mounted { "Not mounted".to_string() }
-                else if drive.total_bytes == 0 { "—".to_string() } else { drive.free_label() };
+                else if drive.total_bytes == 0 { "-".to_string() } else { drive.free_label() };
             let fraction = drive.usage_fraction();
             let capacity_colour = storage_capacity_colour(theme, fraction);
             let track = theme.token("line_strong").unwrap_or(theme.line);
@@ -1059,7 +1097,7 @@ impl Sidebar {
         // BL134/BL549: count network rows (SFTP + SMB connections + "Other Locations").
         let net_row_count = 1 + self.sftp_connections.len() as u32 + self.smb_connections.len() as u32 + self.network_mounts.len() as u32;
         let net_card_y = net_header_y + 18;
-        let net_card_h = card_height(net_row_count);
+        let _net_card_h = card_height(net_row_count);
 
         // Draw active SFTP connections.
         let net_base_idx = self.places.len() + 1 + self.drives.len();
@@ -1226,7 +1264,7 @@ fn draw_storage_row_with_label_width(
     font: &mut FontCache,
     card_x: i32,
     y: i32,
-    card_w: u32,
+    _card_w: u32,
     name: &str,
     free_text: &str,
     used_text: &str,
@@ -2669,6 +2707,7 @@ mod bl589_list_tests {
 #[path = "sidebar_bl3948_tests.rs"]
 mod sidebar_bl3948_tests;
 #[path = "sidebar_bl3964_tests.rs"]
+#[cfg(test)]
 mod sidebar_bl3964_tests;
 #[cfg(test)]
 #[path = "sidebar_bl636_tests.rs"]
@@ -3567,7 +3606,7 @@ mod bl4513_tests {
 /// x+16 and the label indented past it at icon_x + 24 + 4, row 36 px tall.
 /// Returns the label x for a sidebar row at the given width so a layout test
 /// can pin the shared pattern across PLACES, COLLECTIONS and NETWORK rows.
-pub(crate) fn standard_row_label_x(w: u32) -> i32 {
+pub(crate) fn standard_row_label_x(_w: u32) -> i32 {
     let pad: i32 = 16;
     let slot_size: i32 = 24;
     pad + slot_size + 4

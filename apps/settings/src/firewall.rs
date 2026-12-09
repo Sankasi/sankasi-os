@@ -6,7 +6,6 @@
 
 use serde::{Deserialize, Serialize};
 use std::path::Path;
-use std::sync::{Arc, Mutex};
 
 /// BL2725: path to the firewall configuration file.
 pub const FIREWALL_CONFIG_PATH: &str = "/etc/sankasi/firewall.json";

@@ -111,6 +111,10 @@ pub enum Action {
     Sort(SortKey),
     Present(PresentAs),
     SetContent(Content),
+    /// BL4928: the Edit Widgets row's choice; the desktop toggles the widget kind itself.
+    WidgetToggle,
+    /// BL4949: the automatic compact arrangement of the desktop widgets.
+    WidgetCompact,
 }
 
 /// The per-tile state the menu reads and writes.
@@ -213,6 +217,8 @@ impl DesktopTiles {
                 t.content = c;
                 true
             }
+            // BL4928: the Edit Widgets choice is handled by the desktop's own model, not the tiles.
+            Action::WidgetToggle | Action::WidgetCompact => false,
         }
     }
 }

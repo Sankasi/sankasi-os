@@ -144,12 +144,15 @@ fn the_home_scrolls_the_first_row_is_visible_and_every_tile_is_reachable() {
     // first row visible without scrolling
     let (_, ey, _, eh) = crate::browse_model::home_card_rect(0, 0, win_w);
     assert!(ey >= crate::browse_model::FEATURED_Y && ey + eh <= win_h as i32 - 28, "the Essentials row needs no scrolling");
-    // BL4403 removed the "Browse by category" tiles (the sidebar navigates now), so the two card rows
-    // fit the window: the home does not scroll, and the categories stay listed for the sidebar.
+    // BL4403 removed the "Browse by category" tiles; BL4961 adds the curated collection rows, so the
+    // home may scroll — what matters is that every curated row is reachable and nothing hides below the footer.
+    let n_rows = 2 + s.home_collections(crate::browse_model::home_cols(win_w)).len();
     let max = s.home_max_scroll(win_w, win_h);
-    assert_eq!(max, 0, "BL4403: without the tiles the home fits the window");
-    assert!(!s.scroll_home(100_000, win_w, win_h), "nothing to scroll");
-    assert_eq!(crate::browse_model::home_scroll(), 0);
+    let last_top = crate::browse_model::home_row_top(n_rows - 1) - max;
+    assert!(last_top + eh <= win_h as i32 - 28, "BL4403/BL4961: the last curated row scrolls fully above the footer");
+    let _ = s.scroll_home(100_000, win_w, win_h);
+    assert_eq!(crate::browse_model::home_scroll(), max, "the home scrolls at most to the last curated row");
+    crate::browse_model::set_home_scroll(0);
     assert_eq!(s.browse_categories().len(), 10, "the sidebar still lists every category");
     crate::browse_model::set_home_scroll(0);
 }

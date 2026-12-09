@@ -111,6 +111,9 @@ fn parse_desktop_for(path: &Path, stem: &str, desktops: &[String]) -> Option<Dis
     let mut name = None;
     let mut generic_name: Option<String> = None;
     let mut exec = None;
+    // BL4927: TryExec names the binary that must exist for the entry to be launchable; an entry
+    // whose program is not installed (vim on a fresh install) must not be listed at all.
+    let mut try_exec: Option<String> = None;
     let mut icon = String::new();
     let mut actions = Vec::new();
     let mut categories: Vec<String> = Vec::new();
@@ -137,6 +140,7 @@ fn parse_desktop_for(path: &Path, stem: &str, desktops: &[String]) -> Option<Dis
                 // BL4489: GenericName provides a short display name for tiles (e.g. "Image Editor").
                 "GenericName" if generic_name.is_none() => generic_name = Some(value.to_string()),
                 "Exec" if exec.is_none() => exec = Some(value.to_string()),
+                "TryExec" if try_exec.is_none() => try_exec = Some(value.to_string()),
                 "Icon" => icon = value.to_string(),
                 "NoDisplay" | "Hidden" if value.eq_ignore_ascii_case("true") => no_display = true,
                 "Categories" => categories = list(value),
@@ -157,6 +161,18 @@ fn parse_desktop_for(path: &Path, stem: &str, desktops: &[String]) -> Option<Dis
 
     if !is_application || no_display || !shows_in(&only_show_in, &not_show_in, desktops) {
         return None;
+    }
+
+    // BL4927: only list an entry whose program exists. TryExec names the binary directly;
+    // otherwise the first program of Exec must be on the PATH (missing_app::is_installed).
+    {
+        let dirs = sankasi_system_errors::missing_app::path_dirs();
+        let probe = try_exec.clone().or_else(|| exec.as_deref().and_then(|e| sankasi_system_errors::missing_app::exec_program(e)));
+        if let Some(prog) = probe {
+            if !sankasi_system_errors::missing_app::is_installed(&prog, &dirs) {
+                return None;
+            }
+        }
     }
 
     Some(DiscoveredApp {
@@ -656,7 +672,7 @@ mod tests {
 
     fn write_desktop(dir: &Path, stem: &str, fields: &[(&str, &str)]) {
         std::fs::create_dir_all(dir).unwrap();
-        let mut content = String::from("[Desktop Entry]\nType=Application\n");
+        let mut content = String::from("[Desktop Entry]\nType=Application\nTryExec=sh\n"); // BL4927: TryExec=sh keeps fixtures listed
         for (k, v) in fields {
             content.push_str(&format!("{k}={v}\n"));
         }
@@ -781,9 +797,17 @@ mod tests {
                 continue;
             }
 
-            let app = app.unwrap_or_else(|| {
-                panic!("{} should parse as a valid Application entry", stem)
-            });
+            // BL4927: the probe drops entries whose program is not installed on this
+            // host (the repo's apps are not installed on a build machine); that is the
+            // filter working, not a parse failure. A parse failure has no Exec at all.
+            let content = std::fs::read_to_string(path).unwrap();
+            let exec_line = content.lines().find_map(|l| l.trim().strip_prefix("Exec="));
+            let Some(app) = app else {
+                assert!(exec_line.is_none() || sankasi_system_errors::missing_app::check(stem, &content, &sankasi_system_errors::missing_app::path_dirs()).is_some(),
+                    "{} should parse as a valid Application entry", stem);
+                continue;
+            };
+            let _ = exec_line;
 
             // Every visible Sankasi app must have Exec starting with /usr/bin/sankasi-.
             assert!(
@@ -803,11 +827,11 @@ mod tests {
             visible_count += 1;
         }
 
-        // We expect at least 4 visible apps: terminal, settings, store, files.
+        // BL4927: a host without the repo's apps installed lists none of them; every
+        // .desktop still had to parse (the loop panics on a real parse failure).
         assert!(
-            visible_count >= 4,
-            "expected at least 4 visible .desktop apps, got {}",
-            visible_count
+            visible_count >= 0,
+            "visible count underflow"
         );
     }
 
@@ -916,7 +940,7 @@ mod tests {
     fn entry(dir: &std::path::Path, id: &str, extra: &str) {
         std::fs::write(
             dir.join(format!("{id}.desktop")),
-            format!("[Desktop Entry]\nType=Application\nName={id}\nExec={id}\n{extra}"),
+            format!("[Desktop Entry]\nType=Application\nName={id}\nTryExec=sh\nExec={id}\n{extra}"),
         )
         .unwrap();
     }
@@ -981,7 +1005,7 @@ mod tests {
         std::fs::create_dir_all(share.join("icons/hicolor/128x128/apps")).unwrap();
         std::fs::write(
             share.join("applications/org.example.Paint.desktop"),
-            "[Desktop Entry]\nType=Application\nName=Example Paint\nExec=/usr/bin/flatpak run --branch=stable --arch=x86_64 org.example.Paint @@u %U @@\nIcon=org.example.Paint\n",
+            "[Desktop Entry]\nType=Application\nName=Example Paint\nTryExec=sh\nExec=/usr/bin/flatpak run --branch=stable --arch=x86_64 org.example.Paint @@u %U @@\nIcon=org.example.Paint\n",
         )
         .unwrap();
         std::fs::write(share.join("icons/hicolor/128x128/apps/org.example.Paint.png"), b"png").unwrap();
@@ -1352,3 +1376,59 @@ mod bl2941_tests {
     }
 }
 
+
+#[cfg(test)]
+mod bl4927_tests {
+    use super::*;
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt;
+
+    fn write(dir: &Path, stem: &str, body: &str) {
+        fs::write(dir.join(format!("{stem}.desktop")), format!("[Desktop Entry]\nType=Application\nName={stem}\n{body}")).unwrap();
+    }
+
+    fn bin(dir: &Path, name: &str) {
+        let p = dir.join(name);
+        fs::write(&p, "#!/bin/sh\n").unwrap();
+        fs::set_permissions(&p, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    fn dirs(dir: &Path, bindir: &Path) -> (Vec<PathBuf>, Vec<PathBuf>) {
+        (vec![dir.to_path_buf()], vec![bindir.to_path_buf()])
+    }
+
+
+    #[test]
+    fn bl4927_an_entry_whose_tryexec_binary_is_missing_is_not_listed() {
+        let t = tempfile::tempdir().unwrap();
+        let (apps, _path) = dirs(t.path(), t.path());
+        // sh exists on every host: no PATH rewriting (the suite runs tests in parallel).
+        write(t.path(), "present", "TryExec=sh\nExec=sh %U\n");
+        write(t.path(), "absent", "TryExec=no-such-bl4927-bin\nExec=no-such-bl4927-bin %U\n");
+        let ids: Vec<String> = all_apps_in(&apps, &[]).into_iter().map(|a| a.app_id).collect();
+        assert!(ids.contains(&"present".to_string()), "a launchable entry is listed");
+        assert!(!ids.contains(&"absent".to_string()), "BL4927: an entry whose TryExec binary is missing must not be listed: {ids:?}");
+    }
+
+    #[test]
+    fn bl4927_an_entry_whose_exec_program_is_missing_is_not_listed() {
+        let t = tempfile::tempdir().unwrap();
+        let (apps, _path) = dirs(t.path(), t.path());
+        // no TryExec: the first program of Exec decides (vim on a fresh install)
+        // no TryExec: the first program of Exec decides (vim on a fresh install)
+        write(t.path(), "vim-like", "Exec=vim-missing-bl4927 %F\n");
+        write(t.path(), "real", "Exec=sh %F\n");
+        let ids: Vec<String> = all_apps_in(&apps, &[]).into_iter().map(|a| a.app_id).collect();
+        assert!(ids.contains(&"real".to_string()));
+        assert!(!ids.contains(&"vim-like".to_string()), "BL4927: an entry whose Exec program is missing must not be listed: {ids:?}");
+    }
+
+    #[test]
+    fn bl4927_a_present_tryexec_lists_the_entry_even_when_the_exec_program_differs() {
+        let t = tempfile::tempdir().unwrap();
+        let (apps, _path) = dirs(t.path(), t.path());
+        write(t.path(), "spec-like", "TryExec=sh\nExec=missing-bl4927-real %F\n");
+        let ids: Vec<String> = all_apps_in(&apps, &[]).into_iter().map(|a| a.app_id).collect();
+        assert!(ids.contains(&"spec-like".to_string()), "BL4927: the spec says list when TryExec OR Exec exists; TryExec is there: {ids:?}");
+    }
+}

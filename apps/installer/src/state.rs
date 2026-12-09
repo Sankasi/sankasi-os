@@ -952,7 +952,7 @@ impl InstallerState {
             let start = lines.len().saturating_sub(max_lines);
             return lines[start..].join("\n") + "\n";
         }
-        format!("(journal not available — {} lines requested)\n", max_lines)
+        format!("(journal not available - {} lines requested)\n", max_lines)
     }
 
     pub fn save_install_log(&mut self, path: &std::path::Path) -> Result<std::path::PathBuf, String> {
@@ -965,7 +965,7 @@ impl InstallerState {
                 StepLogStatus::Done => "OK",
                 StepLogStatus::Failed(msg) => &format!("FAILED: {}", msg),
             };
-            out.push_str(&format!("[{}/{}] {} — {}\n", i + 1, self.install_steps.len(), step.name, status));
+            out.push_str(&format!("[{}/{}] {} - {}\n", i + 1, self.install_steps.len(), step.name, status));
         }
         if let Some(idx) = self.failed_step_index {
             out.push_str(&format!("\nInstallation failed at step {}: {}\n", idx + 1, self.install_steps[idx].name));
@@ -985,19 +985,20 @@ impl InstallerState {
         self.step == Step::Progress && self.failed_step_index.is_some()
     }
 
-    /// BL2547: the error code and the message of the failure modal, from the step that failed.
+    /// BL2547 (rewritten BL4902): the heading and the message of the failure modal, from the step that failed.
     pub fn failure_info(&self) -> (String, String) {
         let idx = self.failed_step_index.unwrap_or(0);
         let name = self.install_steps.get(idx).map(|s| s.name.as_str()).unwrap_or("");
-        let detail = match self.install_steps.get(idx).map(|s| &s.status) { Some(StepLogStatus::Failed(m)) => m.clone(), _ => String::new() };
         let disk = self.selected_disk.and_then(|i| self.disks.get(i)).map(|d| d.device.clone()).unwrap_or_else(|| "the disk".into());
+        // BL4902: no raw error codes on screen — the first line is a short plain heading, the message says what happened and the next step.
+        // The internal code stays out of the user's view (the saved log still carries the step name for support).
         let (code, message) = match name {
-            "Validate target" => ("ERR_DISK_TARGET_0x10".to_string(), format!("The disk {disk} cannot be used. {detail}")),
-            "Partition disk" | "Format partitions" => ("ERR_DISK_WRITE_0x1A".to_string(), format!("Could not write to {disk}. The disk may be full or damaged.")),
-            "Mount target" => ("ERR_DISK_MOUNT_0x1C".to_string(), format!("Could not mount the new system on {disk}. {detail}")),
-            "Debootstrap base system" | "Install Sankasi packages" => ("ERR_PACKAGES_0x20".to_string(), format!("Could not install the system files. {detail}")),
-            "Install bootloader" => ("ERR_BOOTLOADER_0x30".to_string(), format!("Could not install the boot loader. {detail}")),
-            _ => (format!("ERR_INSTALL_STEP_0x{:02X}", idx + 1), format!("The step \"{}\" failed. {}", name, detail)),
+            "Validate target" => ("This disk cannot be used".to_string(), format!("Sankasi cannot be installed on {disk}. Pick a different disk.")),
+            "Partition disk" | "Format partitions" => ("Could not prepare the disk".to_string(), format!("Writing to {disk} did not work. Check the disk for damage, then try again.")),
+            "Mount target" => ("Could not prepare the disk".to_string(), format!("Setting up {disk} for the new system did not work. Try again.")),
+            "Debootstrap base system" | "Install Sankasi packages" => ("Could not install the system files".to_string(), "Copying the system files stopped partway. Check your internet connection, then try again.".to_string()),
+            "Install bootloader" => ("Could not finish the installation".to_string(), "The part that starts Sankasi when the computer turns on could not be set up. Try again, or save the log for help.".to_string()),
+            _ => ("Installation stopped".to_string(), format!("The \"{}\" step did not finish. Try again, or save the log for help.", name)),
         };
         (code, message.trim().to_string())
     }
@@ -1109,7 +1110,7 @@ impl InstallerState {
                 if let Some(disk) = self.disks.get(idx) {
                     if disk.is_live_system {
                         self.error_message = Some(format!(
-                            "Cannot install to {} ({}) — this is the disk running the live system.",
+                            "Cannot install to {} ({}) - this is the disk running the live system.",
                             disk.device, disk.model
                         ));
                         return false;
@@ -1680,7 +1681,7 @@ impl InstallerState {
         // so GRUB can read kernel/initramfs from unencrypted /boot and prompt for LUKS passphrase.
         let boot_part = format!("{}2", dev);
         let root_part_enc = format!("{}3", dev);
-        let (actual_root_part, actual_efi_part) = if self.encrypt {
+        let (_actual_root_part, actual_efi_part) = if self.encrypt {
             (root_part_enc.clone(), efi_part.clone())
         } else {
             (root_part.clone(), efi_part.clone())
@@ -1782,7 +1783,7 @@ impl InstallerState {
         if self.dry_run {
             // In dry-run, immediately mark as complete.
             self.progress_percent = 100;
-            self.progress_status = "Dry run complete — no changes made.".into();
+            self.progress_status = "Dry run complete - no changes made.".into();
         } else {
             self.progress_percent = 0;
             self.progress_status = "Preparing…".into();
@@ -3532,7 +3533,7 @@ mod tests {
 
         let ok = state.advance();
         assert!(ok, "DiskSelect should advance");
-        assert_eq!(state.step, Step::PartitionMode, "BL4807: no default implies erasure — the installation type is asked first");
+        assert_eq!(state.step, Step::PartitionMode, "BL4807: no default implies erasure - the installation type is asked first");
         state.choose_mode(PartitionMode::Automatic);
         assert!(state.advance());
         assert_eq!(state.step, Step::ConfirmErase);
@@ -4923,7 +4924,7 @@ mod bl3269_tests {
             disk("/dev/sdb", 1000, false, false), // 1 TB empty
         ];
         let idx = safe_default_disk(&disks);
-        assert_eq!(idx, Some(1), "BL3269: coordinator scenario — 1 TB empty must be pre-selected over 500 GB with OS");
+        assert_eq!(idx, Some(1), "BL3269: coordinator scenario - 1 TB empty must be pre-selected over 500 GB with OS");
         assert_eq!(disks[idx.unwrap()].device, "/dev/sdb");
         assert!(disks[idx.unwrap()].detected_oses.is_empty(), "BL3269: pre-selected disk must have no OS");
     }

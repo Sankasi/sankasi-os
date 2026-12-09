@@ -146,6 +146,9 @@ pub enum Element {
     /// BL1832: a privacy indicator (microphone, camera, screen sharing, location) while that resource is in use. `label` is
     /// the tooltip: the resource, then the apps using it. Clicking it lists them with Stop.
     Privacy { kind: crate::privacy::Kind, label: String },
+    /// BL4929: the media capsule (dynamic island): a compact glass pill showing now playing (note glyph, title) that
+    /// reveals play/pause and skip controls on hover. `playing` picks the pause or play glyph.
+    Media { playing: bool, title: String },
 }
 
 impl Element {
@@ -211,6 +214,9 @@ impl Element {
             Self::OverflowChevron => "More icons".into(),
             Self::AppOverflow { count } => format!("{} more open apps", count),
             Self::Privacy { label, .. } => label.clone(),
+            Self::Media { title, .. } => {
+                if title.is_empty() { "Now playing".into() } else { format!("Now playing: {}", title) }
+            }
         }
     }
 }
@@ -231,6 +237,8 @@ pub struct BarLayout {
     pub gpu_warning: bool,
     /// BL2848: the battery saver is on (set before `compute`): the leaf indicator left of Power.
     pub battery_saver: bool,
+    /// BL4929: now playing (playing, title) from MPRIS (set before `compute`): the media capsule left of the status cluster; None hides it.
+    pub media: Option<(bool, String)>,
     /// BL2979: whether the focused app has a non-empty menu model.
     /// When false, the AppMenu element is omitted from the layout entirely.
     pub has_app_menu: bool,
@@ -250,8 +258,8 @@ pub fn battery_label(battery: bool, charging: bool, percent: u8) -> Option<Strin
     (battery && (charging || percent < 20)).then(|| format!("{}%", percent.min(100)))
 }
 
-/// BL1823: extra width (px) the recording chip takes beyond a 28 px button: 8 padding + 8 dot + 6 gap + 58 for `00:00:00` in mono 12 +
-/// 4 margin + 28 stop target = 112 in all. Set by the capture poll while the screen is recorded.
+// BL1823: extra width (px) the recording chip takes beyond a 28 px button: 8 padding + 8 dot + 6 gap + 58 for `00:00:00` in mono 12 +
+// 4 margin + 28 stop target = 112 in all. Set by the capture poll while the screen is recorded.
 thread_local! {
     /// Per thread: the bar is laid out and drawn on the event-loop thread; tests each get their own.
     pub static CAPTURE_LABEL_EXTRA: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
@@ -332,7 +340,7 @@ impl BarLayout {
 
     /// Reserve measured percentage text before tray overflow and title placement.
     pub fn compute_with_power(
-        &mut self, width: f32, height: f32, app_row: &[Element], centre_title: &str,
+        &mut self, width: f32, _height: f32, app_row: &[Element], centre_title: &str,
         measure_text: &dyn Fn(&str) -> f32, measure_clock: &dyn Fn(&str) -> f32,
         notification_unread: u32, keyboard_layout: &str, keyboard_layouts: &[String],
         clock_format: ClockFormat, power: (bool, bool, u8),
@@ -475,6 +483,14 @@ impl BarLayout {
             (Element::ControlCenter, btn_w),
             (Element::Notifications { unread: notification_unread }, btn_w),
         ]);
+        // BL4929: the media capsule sits left of the status cluster when something plays: a compact glass pill
+        // (24 px note, 4 px, the ellipsized title to 120 px, 8 px room for the hover controls, 6 px padding each side).
+        if let Some((playing, title)) = &self.media {
+            let shown = if title.is_empty() { "Now playing" } else { title.as_str() };
+            let tw = measure_text(shown).min(120.0).ceil();
+            let mw = 24.0 + 4.0 + tw + 8.0 + 6.0 + 6.0;
+            slots.push((Element::Media { playing: *playing, title: shown.to_string() }, mw));
+        }
         // BL2572 (docs/design/sysui-gpu-hotplug-storage.md 1.1): the GPU warning is the next item left of the bell, 28 px for the icon, 4 px, the statement
         // and the link (480 px at most for the text); it takes the slot of the idle recording placeholder
         if self.gpu_warning {
@@ -572,6 +588,7 @@ impl BarLayout {
             Element::OverflowChevron => "overflow",
             Element::AppOverflow { .. } => "appoverflow",
             Element::Privacy { .. } => "privacy",
+            Element::Media { .. } => "media",
         }
     }
 
@@ -1698,6 +1715,7 @@ mod bl4395_tests {
     // targets and 8 px group gap that frame those icons.
 }
 
+#[cfg(test)]
 mod bl1237_tests {
     use super::*;
 
@@ -2199,5 +2217,59 @@ mod bl740_tests {
                 BarLayout::kind_name(e)
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod bl4929_tests {
+    use super::*;
+
+    fn measure(t: &str) -> f32 {
+        crate::text::TextRenderer::new(13.0).measure_line(t)
+    }
+
+    /// BL4929: with MPRIS active the layout carries a Media capsule left of the status cluster; without it there is none.
+    #[test]
+    fn bl4929_media_capsule_present_only_when_mpris_active() {
+        let mut l = BarLayout::new();
+        l.media = Some((true, "Daughters of the Sun".into()));
+        l.compute_with_power(1920.0, 36.0, &[], "", &measure, &measure, 0, "", &[], ClockFormat::TwentyFour, (false, false, 100));
+        let m = l.elements.iter().find(|(e, ..)| matches!(e, Element::Media { .. })).expect("the media capsule is laid out");
+        let Element::Media { playing, title } = &m.0 else { unreachable!() };
+        assert!(playing);
+        assert_eq!(title, "Daughters of the Sun");
+        // the capsule is a pill wider than a 28 px button (title room)
+        assert!(m.3 > 40.0, "capsule width {} is a pill, not a button", m.3);
+        // and it sits left of the status cluster (the Wi-Fi slot)
+        let wifi_x = l.elements.iter().find(|(e, ..)| matches!(e, Element::Wifi { .. })).unwrap().1;
+        assert!(m.1 + m.3 <= wifi_x, "the capsule sits left of the status cluster: media x={} w={}, wifi x={}", m.1, m.3, wifi_x);
+
+        let mut l = BarLayout::new();
+        l.compute_with_power(1920.0, 36.0, &[], "", &measure, &measure, 0, "", &[], ClockFormat::TwentyFour, (false, false, 100));
+        assert!(l.elements.iter().all(|(e, ..)| !matches!(e, Element::Media { .. })), "no capsule without MPRIS");
+    }
+
+    /// BL4929: a long title is capped so the capsule stays compact.
+    #[test]
+    fn bl4929_media_capsule_caps_long_titles() {
+        let mut l = BarLayout::new();
+        let long = "A Very Long Now Playing Title That Would Push The Whole Bar Over".to_string();
+        l.media = Some((false, long.clone()));
+        l.compute_with_power(1920.0, 36.0, &[], "", &measure, &measure, 0, "", &[], ClockFormat::TwentyFour, (false, false, 100));
+        let m = l.elements.iter().find(|(e, ..)| matches!(e, Element::Media { .. })).unwrap();
+        assert!(m.3 <= 24.0 + 4.0 + 120.0 + 8.0 + 12.0 + 2.0, "the capsule is capped: w={}", m.3);
+        let Element::Media { title, .. } = &m.0 else { unreachable!() };
+        assert!(!title.is_empty(), "the layout carries the title");
+    }
+
+    /// BL4929: the capsule is interactive (keyboard navigation stops on it) and named in the layout dump.
+    #[test]
+    fn bl4929_media_capsule_is_interactive_and_dumped_as_media() {
+        assert_eq!(BarLayout::kind_name(&Element::Media { playing: true, title: "x".into() }), "media");
+        assert!(BarLayout::is_interactive(&Element::Media { playing: true, title: "x".into() }));
+        let mut l = BarLayout::new();
+        l.media = Some((true, "Song".into()));
+        l.compute_with_power(1920.0, 36.0, &[], "", &measure, &measure, 0, "", &[], ClockFormat::TwentyFour, (false, false, 100));
+        assert!(l.layout_json().contains("\"kind\":\"media\""), "the PC checks can click it: {}", l.layout_json());
     }
 }

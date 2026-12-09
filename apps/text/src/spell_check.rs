@@ -1,3 +1,5 @@
+// BL4845: this module is not yet wired into the shipped binary; keep it warning-clean without dead-code noise (its tests still run).
+#![cfg_attr(not(test), allow(dead_code))]
 /// BL2581: Spell check for text fields — wavy `danger` underline (2 px amplitude,
 /// 4 px wavelength) beneath misspelled words, right-click context menu with
 /// corrections sorted by confidence, "Add to Dictionary", and "Ignore All".
@@ -171,7 +173,7 @@ impl SpellChecker {
     }
 
     /// Build the context menu entries for a misspelled word.
-    pub fn context_menu(&self, word: &str, corrections: &[Correction]) -> Vec<SpellMenuEntry> {
+    pub fn context_menu(&self, _word: &str, corrections: &[Correction]) -> Vec<SpellMenuEntry> {
         let mut entries: Vec<SpellMenuEntry> = corrections
             .iter()
             .map(|c| SpellMenuEntry::Suggestion(c.clone()))

@@ -25,6 +25,8 @@ pub const ENTRIES: &[Entry] = &[
     Entry { id: "shrink_pane", label: "Shrink pane", shortcut: "Ctrl+Shift+Left" },
     Entry { id: "close_pane", label: "Close pane", shortcut: "Ctrl+Shift+B" },
     Entry { id: "find", label: "Find in scrollback", shortcut: "Ctrl+Shift+F" },
+    // BL4960: the shell commands this tab has run (shell integration), searchable.
+    Entry { id: "command_history", label: "Command history", shortcut: "Ctrl+Shift+H" },
     Entry { id: "copy", label: "Copy", shortcut: "Ctrl+Shift+C" },
     Entry { id: "paste", label: "Paste", shortcut: "Ctrl+Shift+V" },
     Entry { id: "select_all", label: "Select all", shortcut: "Ctrl+Shift+A" },

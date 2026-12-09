@@ -2083,8 +2083,8 @@ mod tests {
         // Two Files windows with different folder paths — caption() extracts
         // "Documents" and "Pictures" as primary labels, but if they both
         // resolved to the same label the raw titles should disambiguate.
-        crate::windows::add_window(&mut s, WindowId(1), "Files — Documents".into(), Rect { x: 0, y: 0, width: 400, height: 300 }, "org.sankasi.files".into());
-        crate::windows::add_window(&mut s, WindowId(2), "Files — Pictures".into(), Rect { x: 0, y: 0, width: 400, height: 300 }, "org.sankasi.files".into());
+        crate::windows::add_window(&mut s, WindowId(1), "Files - Documents".into(), Rect { x: 0, y: 0, width: 400, height: 300 }, "org.sankasi.files".into());
+        crate::windows::add_window(&mut s, WindowId(2), "Files - Pictures".into(), Rect { x: 0, y: 0, width: 400, height: 300 }, "org.sankasi.files".into());
         let order: Vec<WindowId> = vec![WindowId(1), WindowId(2)];
         let caps = captions(&s, &order);
         // The raw titles differ, so neither should have "Window N" appended.
@@ -3638,7 +3638,7 @@ mod tests {
             }
             assert!(
                 bright_gap < 5,
-                "BL1233: card {} has {} bright pixels in gap — nested framing detected",
+                "BL1233: card {} has {} bright pixels in gap - nested framing detected",
                 idx, bright_gap
             );
         }

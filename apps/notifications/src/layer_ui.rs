@@ -1,3 +1,4 @@
+#![cfg_attr(not(test), allow(dead_code))]
 //! BL687: notification toasts as a layer-shell surface (namespace `sankasi-toast`, Top layer, anchored top-right
 //! below the bar), so the compositor treats them as a Toast and frosts the translucent cards over the desktop.
 //! The surface is transparent outside the cards; each card is drawn with the glass tint alpha (solid with Reduce

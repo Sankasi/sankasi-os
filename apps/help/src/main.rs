@@ -5,11 +5,10 @@
 //! standard Wayland window via sankasi-toolkit.
 
 use log::info;
-use sankasi_toolkit::render::Renderer;
-use sankasi_toolkit::text::FontCache;
-use sankasi_toolkit::window::{Window, WindowConfig, WindowEvent};
-use sankasi_ui::theme::Theme;
-use sankasi_help::HelpState;
+#[allow(unused_imports)]
+use {sankasi_toolkit::render::Renderer, sankasi_toolkit::text::FontCache, sankasi_toolkit::window::{Window, WindowConfig, WindowEvent}, sankasi_ui::theme::Theme, sankasi_help::HelpState};
+#[cfg(test)]
+mod bl4904_tests;
 
 /// BL3345: parse --topic <name> from command-line arguments. Returns the topic
 /// name if provided (e.g., "changelog" for `sankasi-help --topic changelog`).
@@ -68,7 +67,7 @@ fn main() {
         }
     }
 
-    let theme = Theme::dark();
+    let theme = sankasi_ui::theme::current_theme();
     let win_w: u32 = 900;
     let win_h: u32 = 640;
 

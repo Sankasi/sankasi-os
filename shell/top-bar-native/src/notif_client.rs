@@ -47,6 +47,10 @@ enum BarRequest {
     ClearAll,
     /// BL1829: clear one app's group (history and popups).
     ClearApp(String),
+    /// BL4954: snooze one app's notifications for `minutes` (0 ends the snooze).
+    SnoozeApp(String, u64),
+    /// BL4954: when this app's snooze ends (unix secs; 0 when it is not snoozed).
+    GetSnooze(String),
     /// BL2422: run a notification's action (id, key): `default` is its default action, which brings the sending app forward.
     InvokeAction(u32, String),
     /// BL2603: send `text` as the reply to notification `id` (the app is told with `NotificationReplied`; the notification closes).
@@ -69,6 +73,8 @@ enum BarResponse {
     Notifications(Vec<NotificationInfo>),
     DndState(bool),
     Suppressed(u32),
+    /// BL4954: when this app's snooze ends (unix secs; 0 when it is not snoozed).
+    SnoozedUntil(u64),
     Ok,
     Focus {
         active: Option<FocusInfo>,
@@ -177,6 +183,16 @@ pub fn clear_one(id: u32) -> bool {
 /// BL1829: Clear group: remove this app's notifications only.
 pub fn clear_app(app: &str) -> bool {
     request(&BarRequest::ClearApp(app.to_string())).is_some_and(|b| serde_json::from_slice::<BarResponse>(&b).is_ok_and(|r| matches!(r, BarResponse::Ok)))
+}
+
+/// BL4954: snooze one app's notifications for `minutes` (0 ends the snooze). True when the daemon acknowledged it.
+pub fn snooze_app(app: &str, minutes: u64) -> bool {
+    request(&BarRequest::SnoozeApp(app.to_string(), minutes)).is_some_and(|b| serde_json::from_slice::<BarResponse>(&b).is_ok_and(|r| matches!(r, BarResponse::Ok)))
+}
+
+/// BL4954: when this app's snooze ends (unix secs), 0 when it is not snoozed or the daemon is unreachable.
+pub fn snoozed_until(app: &str) -> u64 {
+    request(&BarRequest::GetSnooze(app.to_string())).and_then(|b| serde_json::from_slice::<BarResponse>(&b).ok()).and_then(|r| match r { BarResponse::SnoozedUntil(s) => Some(s), _ => None }).unwrap_or(0)
 }
 
 /// BL2422: run notification `id`'s default action (Enter in the notification centre): the daemon tells the app (`ActionInvoked`) and

@@ -532,7 +532,7 @@ pub fn install_locale_packages(packages: &[String]) -> Result<usize, String> {
         .status();
     match status {
         Ok(s) if s.success() => Ok(packages.len()),
-        Ok(s) => Err(format!("pkcon exited with status {s}")),
+        Ok(s) => Err("The language packs could not be installed. Restart the computer and try again.".into()),
         Err(e) => {
             // Fall back to apt.
             let apt_status = std::process::Command::new("apt-get")
@@ -541,8 +541,8 @@ pub fn install_locale_packages(packages: &[String]) -> Result<usize, String> {
                 .status();
             match apt_status {
                 Ok(s) if s.success() => Ok(packages.len()),
-                Ok(s) => Err(format!("apt-get exited with status {s}")),
-                Err(e2) => Err(format!("cannot install packages: pkcon={e}, apt={e2}")),
+                Ok(s) => Err("The language packs could not be installed. Restart the computer and try again.".into()),
+                Err(e2) => Err("The language packs could not be installed. Check your internet connection and try again.".into()),
             }
         }
     }

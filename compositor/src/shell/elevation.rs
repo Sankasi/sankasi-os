@@ -133,13 +133,13 @@ mod bl3981_tests {
     fn bl3981_bar_material_and_no_catchlight_token() {
         let t = sankasi_ui::theme::tokens();
         let bar = &t["material"]["bar"];
-        // BL4201: dark blur 28, saturation 1.18, tint 0.52; light unchanged (38, 0.8, 0.7)
-        assert_eq!(bar["blur"]["dark"].as_f64(), Some(28.0));
-        assert_eq!(bar["blur"]["light"].as_f64(), Some(38.0));
-        assert_eq!(bar["saturate"]["dark"].as_f64(), Some(1.18));
-        assert_eq!(bar["saturate"]["light"].as_f64(), Some(0.8));
-        assert_eq!(bar["tint_alpha"]["dark"].as_f64(), Some(0.52));
-        assert_eq!(bar["tint_alpha"]["light"].as_f64(), Some(0.7));
+        // BL4916: the bar is on the Liquid Glass class (docs/design/owner-reference/liquid-glass.md): blur 44 dark / 48 light, saturation 1.5 / 1.45, tint 0.32 / 0.38
+        assert_eq!(bar["blur"]["dark"].as_f64(), Some(44.0));
+        assert_eq!(bar["blur"]["light"].as_f64(), Some(48.0));
+        assert_eq!(bar["saturate"]["dark"].as_f64(), Some(1.5));
+        assert_eq!(bar["saturate"]["light"].as_f64(), Some(1.45));
+        assert_eq!(bar["tint_alpha"]["dark"].as_f64(), Some(0.32));
+        assert_eq!(bar["tint_alpha"]["light"].as_f64(), Some(0.38));
         assert!(t["material"]["window_catchlight"].is_null(), "the plan's window highlight token stays undefined: the owner rule bans glare and specular highlights");
     }
 }

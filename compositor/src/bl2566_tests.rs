@@ -47,10 +47,10 @@ fn bl2566_suspend_preserves_window_positions() {
     let path = dir.path().join("pool");
 
     let entries = vec![
-        make_entry(1, "org.sankasi.editor", "main.rs — Editor", 100, 50, 800, 600),
-        make_entry(2, "org.sankasi.terminal", "bash — Terminal", 920, 50, 700, 500),
-        make_entry(3, "org.sankasi.browser", "GitHub — Browser", 100, 670, 1200, 400),
-        make_entry(4, "org.sankasi.files", "Documents — Files", 1320, 670, 600, 400),
+        make_entry(1, "org.sankasi.editor", "main.rs - Editor", 100, 50, 800, 600),
+        make_entry(2, "org.sankasi.terminal", "bash - Terminal", 920, 50, 700, 500),
+        make_entry(3, "org.sankasi.browser", "GitHub - Browser", 100, 670, 1200, 400),
+        make_entry(4, "org.sankasi.files", "Documents - Files", 1320, 670, 600, 400),
     ];
 
     write_snapshot(&path, 1, &entries).unwrap();

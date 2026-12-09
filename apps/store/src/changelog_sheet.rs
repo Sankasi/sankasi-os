@@ -1,3 +1,5 @@
+// BL4845 warnings sweep: items here are test scaffolding or kept for planned use; no runtime behaviour change.
+#![allow(dead_code)]
 //! BL3001: the update changelog bottom sheet.
 //!
 //! A panel that slides up from the bottom of the Store window showing the full

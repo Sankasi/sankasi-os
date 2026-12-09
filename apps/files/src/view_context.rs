@@ -1,6 +1,6 @@
 //! BL1263: semantic viewport anchors, independent of row indices and tab order.
 use super::{
-    grid_card_h, grid_columns, ContentView, ViewMode, GRID_GAP, GRID_TOP, LIST_HEADER_H, LIST_ROW_H,
+    grid_card_h, grid_columns, ContentView, ViewMode, GRID_GAP, GRID_TOP, LIST_HEADER_H,
 };
 use crate::model::{FileModel, SortKey};
 use std::{collections::HashMap, path::PathBuf};

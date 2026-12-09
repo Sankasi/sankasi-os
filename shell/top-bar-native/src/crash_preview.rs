@@ -2,9 +2,13 @@
 //! system info, loaded libraries, user comment field, and copy-to-clipboard button.
 //! Preview scrolls independently at max-height 400 px per spec.
 
-use tiny_skia::{Color, Pixmap};
+use tiny_skia::Pixmap;
+#[cfg(test)]
+use tiny_skia::Color;
 
-use crate::draw::{fill_rounded_rect, ring_rounded_rect, fill_circle};
+use crate::draw::{fill_rounded_rect, ring_rounded_rect};
+#[cfg(test)]
+use crate::draw::fill_circle;
 use crate::text::TextRenderer;
 
 /// Preview pane maximum height in logical pixels (scrollable).

@@ -27,6 +27,8 @@ pub fn post_update_notification(summary: &str, body: &str, count: usize) -> anyh
 
 /// BL2834: Post a "restart required" notification with Restart now, Schedule and Later actions.
 /// The notification stays until dismissed (expire_ms = 0) so the user can act on it at any time.
+/// BL4845: only exercised by the bl2834_restart_scheduling source test and future callers.
+#[allow(dead_code)]
 pub fn post_restart_required_notification() -> anyhow::Result<()> {
     const RESTART_ACTIONS: &[(&str, &str)] = &[
         ("restart-now", "Restart now"),

@@ -110,7 +110,7 @@ impl WelcomeStep {
             Self::Keyboard => "Choose the layout that matches your keys",
             Self::Appearance => "Light or dark, and an accent colour. You can change this later in Settings",
             Self::Wallpaper => "The picture behind your desktop",
-            Self::Accessibility => "Screen reader, cursor size, contrast and motion — change any time in Settings",
+            Self::Accessibility => "Screen reader, cursor size, contrast and motion - change any time in Settings",
             Self::Privacy => "Sankasi asks before anything watches or listens. Set the defaults you want",
             Self::Wifi => "Join a wireless network to get updates and sign in",
             Self::Account => "This is who is signed in on this computer",
@@ -561,7 +561,7 @@ pub fn write_face_png(
 /// Falls back gracefully if D-Bus is unavailable (test environments).
 pub fn create_account_via_dbus(username: &str, full_name: &str, password: &str) -> Result<(), String> {
     use zbus::blocking::{Connection, Proxy};
-    use zbus::zvariant::Value;
+    
     let conn = Connection::system().map_err(|e| format!("no system bus: {e}"))?;
     let accounts = Proxy::new(
         &conn,
@@ -600,6 +600,13 @@ fn nix_uid(username: &str) -> Result<u64, String> {
         .parse::<u64>()
         .map_err(|e| format!("uid parse failed: {e}"))
 }
+
+/// BL4991: focus sentinels for the footer's main actions (Back, Skip setup,
+/// Next/Finish): Tab walks the step's items, then the footer, and Enter
+/// activates the focused button like a click on it.
+pub const FOCUS_BACK: usize = usize::MAX - 2;
+pub const FOCUS_SKIP: usize = usize::MAX - 1;
+pub const FOCUS_NEXT: usize = usize::MAX;
 
 /// What a click or a key can change.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1430,20 +1437,38 @@ impl WelcomeState {
         self.anim.is_some() || self.wifi_connecting
     }
 
-    /// Move focus down in the current step's items.
+    /// Move focus down in the current step's items, then through the footer's
+    /// main actions (BL4991: Back, Skip setup, Next/Finish), wrapping to the top.
     pub fn focus_next(&mut self) {
         self.kbd = true;
-        let max = self.option_count();
-        if max > 0 && self.focus + 1 < max {
-            self.focus += 1;
+        if self.focus == FOCUS_BACK {
+            self.focus = FOCUS_SKIP;
+        } else if self.focus == FOCUS_SKIP {
+            self.focus = FOCUS_NEXT;
+        } else if self.focus == FOCUS_NEXT {
+            self.focus = 0;
+        } else {
+            let max = self.option_count();
+            if max > 0 && self.focus + 1 < max {
+                self.focus += 1;
+            } else {
+                self.focus = FOCUS_BACK;
+            }
         }
         self.scroll_to_focus();
     }
 
-    /// Move focus up in the current step's items.
+    /// Move focus up in the current step's items, back through the footer (BL4991).
     pub fn focus_prev(&mut self) {
         self.kbd = true;
-        if self.focus > 0 {
+        if self.focus == FOCUS_NEXT {
+            self.focus = FOCUS_SKIP;
+        } else if self.focus == FOCUS_SKIP {
+            self.focus = FOCUS_BACK;
+        } else if self.focus == FOCUS_BACK {
+            let max = self.option_count();
+            self.focus = if max > 0 { max - 1 } else { 0 };
+        } else if self.focus > 0 {
             self.focus -= 1;
         }
         self.scroll_to_focus();
@@ -1525,9 +1550,9 @@ impl WelcomeState {
         }
     }
 
-    /// Keep the focused language row on screen.
+    /// Keep the focused language row on screen (BL4991: footer sentinels never scroll).
     fn scroll_to_focus(&mut self) {
-        if self.step != WelcomeStep::Language {
+        if self.step != WelcomeStep::Language || self.focus >= FOCUS_BACK {
             return;
         }
         if self.focus < self.lang_scroll {
@@ -1549,8 +1574,32 @@ impl WelcomeState {
     }
 
     /// Enter: keep the focused choice (switches are only flipped with Space), then go on; at Done, Finish.
+    /// BL4991: Enter on a focused footer button (Back, Skip setup, Next/Finish) activates it like a click.
     pub fn enter(&mut self) -> Click {
         self.kbd = true;
+        if self.focus == FOCUS_NEXT {
+            if self.step == WelcomeStep::Done {
+                return Click::Finish;
+            }
+            return if self.advance() { Click::Redraw } else { Click::None };
+        }
+        if self.focus == FOCUS_BACK {
+            if self.step.index() > 0 {
+                self.prev_step();
+                return Click::Redraw;
+            }
+            return Click::None;
+        }
+        if self.focus == FOCUS_SKIP && self.step != WelcomeStep::Done {
+            if self.skip_confirm {
+                self.skip_confirm = false;
+                self.skip_confirm_at = None;
+                return Click::SkipAll;
+            }
+            self.skip_confirm = true;
+            self.skip_confirm_at = Some(Instant::now());
+            return Click::Redraw;
+        }
         if self.step == WelcomeStep::Done {
             return Click::Finish;
         }
@@ -1950,13 +1999,22 @@ impl WelcomeState {
             let back_disabled = self.step.index() == 0;
             let (bx, by, bw, bh) = l.back_rect();
             // BL4184: disabled Back renders normal fill+text at 40 % alpha; no hover/focus ring.
+            let back_focus = self.focus == FOCUS_BACK && self.has_focus_ring() && !back_disabled;
             let fill = if back_disabled {
                 surface
-            } else if hover == 1001 {
+            } else if hover == 1001 || back_focus {
                 theme.token("selected").unwrap_or(surface)
             } else {
                 surface
             };
+            // BL4991: the focused Back button carries the two-colour keyboard focus ring,
+            // the same treatment the Skip setup button already has.
+            if back_focus {
+                let ring_outer = theme.token("focus_ring_outer").unwrap_or([255, 255, 255]);
+                let ring_inner = theme.token("focus_ring_inner").unwrap_or([10, 24, 40]);
+                buf.fill_rounded_rect(bx - 2, by - 2, bw + 4, bh + 4, RADIUS_SM + 2, ring_outer);
+                buf.fill_rounded_rect(bx - 1, by - 1, bw + 2, bh + 2, RADIUS_SM + 1, ring_inner);
+            }
             let fill = if back_disabled { fill } else { sankasi_toolkit::press::fill(buf, theme, (bx,by,bw as i32,bh as i32), fill, false) };
             let t = "Back";
             // BL4184: disabled Back renders normal fill+text mixed 60% toward bg (= 40% alpha);
@@ -1986,9 +2044,7 @@ impl WelcomeState {
         // BL2452: Next is disabled on Wifi step until a network is selected and IPv4 assigned.
  // BL2454: Next is disabled on Account step until password meets 8-char minimum.
  // BL3035: Next is disabled on Language step until a language is explicitly chosen.
- let next_disabled = (self.step == WelcomeStep::Language && !self.language_touched)
-
-;
+let next_disabled = self.step == WelcomeStep::Language && !self.language_touched;
         // BL4184: disabled Next renders normal fill+text at 40 % alpha; no hover/focus ring.
         let nfill = if next_disabled {
             accent
@@ -2014,6 +2070,14 @@ impl WelcomeState {
         } else {
             (nfill, label_col)
         };
+        // BL4991: the focused Next/Finish button carries the two-colour keyboard focus ring
+        // (unless disabled: BL4184 keeps a disabled control ring-free).
+        if self.focus == FOCUS_NEXT && self.has_focus_ring() && !next_disabled {
+            let ring_outer = theme.token("focus_ring_outer").unwrap_or([255, 255, 255]);
+            let ring_inner = theme.token("focus_ring_inner").unwrap_or([10, 24, 40]);
+            buf.fill_rounded_rect(nx - 2, ny - 2, nw + 4, nh + 4, RADIUS_SM + 2, ring_outer);
+            buf.fill_rounded_rect(nx - 1, ny - 1, nw + 2, nh + 2, RADIUS_SM + 1, ring_inner);
+        }
         buf.fill_rounded_rect(nx, ny, nw, nh, RADIUS_SM, draw_nfill);
         sankasi_toolkit::typography::with_role_scaled(sankasi_toolkit::typography::Role::Headline,
             font.role_scale(), |headline| {
@@ -2562,7 +2626,7 @@ impl WelcomeState {
                 } else if self.wifi_visible() > 0 {
                     // BL4699: radio status is explicit even when networks are listed, and the
                     // recovery actions (pick a network, Scan again, Skip) read as actions.
-                    draw_text(&mut r, font, x0, py + 8, "Wi-Fi on — choose a network, or Skip to continue offline", muted);
+                    draw_text(&mut r, font, x0, py + 8, "Wi-Fi on - choose a network, or Skip to continue offline", muted);
                 }
             }
             WelcomeStep::Account => {
@@ -2629,8 +2693,7 @@ impl WelcomeState {
                     draw_check(&mut r, cx0, 131, [255, 255, 255]);
                 }
                 let (lx, lw) = (PAD, cw - 2 * PAD as u32);
-                r.fill_rounded_rect(lx, top, lw, (n * row_h) as u32 + 2, RADIUS_MD, border);
-                r.fill_rounded_rect(lx + 1, top + 1, lw - 2, (n * row_h) as u32, RADIUS_MD - 1, input_bg);
+                summary_card(&mut r, lx, top, lw, (n * row_h) as u32 + 2, border, input_bg);
                 // BL4450 (design: "Increase summary-text size and contrast"): the names in the secondary text colour (not the muted one), the
                 // choices in the headline role
                 let key_c = theme.token("text_secondary").unwrap_or(fg);
@@ -3159,6 +3222,18 @@ fn theme_mix(a: [u8; 3], b: [u8; 3], t: f32) -> [u8; 3] {
 
 fn accent_for(i: usize) -> [u8; 3] {
     sankasi_ui::theme::hex(ACCENTS[i.min(ACCENTS.len() - 1)].0).unwrap_or([53, 105, 189])
+}
+
+/// BL4901: the Done step's summary card with the contract's elevation — a restrained
+/// ambient shadow (the shared soft_shadow, darkest layer 0.032 alpha), a 1 px `border`
+/// stroke and the input fill inset inside it, so the summary reads as one lifted
+/// surface instead of two flat stacked slabs (look-and-feel.md elevation rule).
+fn summary_card(r: &mut Renderer, x: i32, y: i32, w: u32, h: u32, border: [u8; 3], input_bg: [u8; 3]) {
+    if w == 0 || h == 0 {
+        return;
+    }
+    sankasi_toolkit::glass::soft_shadow(r, x, y, w, h, RADIUS_MD);
+    round_box(r, x, y, w, h, RADIUS_MD, input_bg, border);
 }
 
 /// A check mark centred on (cx, cy), drawn as two short thick strokes.
@@ -4862,6 +4937,7 @@ mod bl4441_tests;
 mod bl4467_tests;
 #[cfg(test)]
 mod bl4450_tests;
+#[cfg(test)]
 mod bl4700_tests;
 #[cfg(test)]
 mod bl4711_tests;
@@ -4871,6 +4947,13 @@ mod bl4719_tests;
 #[cfg(test)]
 #[path = "bl4819_tests.rs"]
 mod bl4819_tests;
+#[cfg(test)]
+#[path = "bl4901_tests.rs"]
+mod bl4901_tests;
+
+#[cfg(test)]
+#[path = "bl4991_tests.rs"]
+mod bl4991_tests;
 #[cfg(test)]
 #[path = "bl4718_tests.rs"]
 mod bl4718_tests;
@@ -5220,7 +5303,7 @@ mod bl4508_tests {
         let render_offset = rest2.find("WelcomeStep::Wifi =>").expect("render Wifi arm");
         let wifi_render = &rest2[render_offset..(render_offset + 6000).min(rest2.len())];
         assert!(
-            wifi_render.contains("Wi-Fi on — choose a network, or Skip to continue offline"),
+            wifi_render.contains("Wi-Fi on - choose a network, or Skip to continue offline"),
             "BL4699: Wi-Fi step must show explicit radio status when networks are listed"
         );
     }

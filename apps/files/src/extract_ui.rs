@@ -611,7 +611,7 @@ pub fn draw_password(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, p:
     let muted = ink(theme, "text_muted");
     let secondary = ink(theme, "text_secondary");
     let accent = theme.token("accent").unwrap_or(theme.accent);
-    let border = theme.token("border").unwrap_or(theme.line);
+    let _border = theme.token("border").unwrap_or(theme.line);
     title(buf, theme, "Enter Password", dx + PAD, dy + PAD);
     let mut cap = FontCache::for_role(sankasi_toolkit::typography::Role::Caption);
     text_at(buf, &mut cap, "Password", dx + PAD, l.label_y, 16, secondary);

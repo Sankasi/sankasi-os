@@ -7,7 +7,9 @@
 //! toast notification. Design decision: toast position bottom-right, 16 px
 //! margin, `fast` enter (140 ms).
 
-use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::os::unix::fs::PermissionsExt;
+#[cfg(test)]
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -77,7 +79,7 @@ pub fn restore_from_trash(
 
     // Move the item back to its original location.
     // Use rename for same-filesystem moves; fall back to copy+delete otherwise.
-    let moved = match std::fs::rename(trash_path, original_path) {
+    let _moved = match std::fs::rename(trash_path, original_path) {
         Ok(()) => true,
         Err(e) if e.raw_os_error() == Some(libc::EXDEV) => {
             // Cross-device: copy then delete.
@@ -143,7 +145,7 @@ fn preserve_timestamps(
         return false;
     };
     // filetime crate would be ideal, but we use libc utimensat for zero deps.
-    use std::os::unix::fs::MetadataExt;
+    
     let to_timespec = |t: SystemTime| libc::timespec {
         tv_sec: t
             .duration_since(SystemTime::UNIX_EPOCH)

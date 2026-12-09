@@ -9,6 +9,7 @@ pub mod paint;
 pub mod shell;
 pub mod store;
 pub mod thumb;
+pub mod widgets;
 pub mod wl;
 
 #[cfg(test)]
@@ -22,7 +23,12 @@ mod bl2335_tests;
 #[path = "bl2336_tests.rs"]
 mod bl2336_tests;
 #[cfg(test)]
+#[path = "bl4206_tests.rs"]
 mod bl4206_tests;
+
+#[cfg(test)]
+#[path = "bl4928_tests.rs"]
+mod bl4928_tests;
 
 #[cfg(test)]
 mod a11y;

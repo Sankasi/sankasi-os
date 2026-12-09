@@ -204,6 +204,8 @@ pub mod ws_swipe;
 pub mod bg_throttle;
 pub mod windows;
 pub mod workspace_mgmt;
+/// BL4899: saved workspace layouts (save and restore the tiling of a workspace under a name).
+pub mod workspace_layouts;
 pub mod output_workspaces;
 /// BL2748: per-monitor workspace strips in the overview.
 pub mod overview_per_monitor;

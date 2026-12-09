@@ -647,7 +647,7 @@ impl Properties {
     /// Takes an octal mode string (e.g. "755", "644"). Returns Ok(()) on success.
     #[cfg(unix)]
     pub fn set_permissions(&self, octal: &str) -> Result<(), String> {
-        use std::os::unix::fs::PermissionsExt;
+        
 
         let mode = u32::from_str_radix(octal, 8)
             .map_err(|_| format!("invalid octal mode: {}", octal))?;
@@ -684,7 +684,6 @@ impl Properties {
     /// Returns Ok(new_mode) on success, Err on failure.
     #[cfg(unix)]
     pub fn toggle_permission(&mut self, scope: PermScope, bit: PermBit) -> Result<u32, String> {
-        use std::os::unix::fs::PermissionsExt;
         // BL1764: a place without permissions (a share, an SFTP host, a FAT drive) disables the editor and says why
         if !crate::capabilities::capabilities_for(&self.path).acl {
             return Err(format!("Permissions cannot be changed on {}.", crate::capabilities::detect(&self.path).label()));

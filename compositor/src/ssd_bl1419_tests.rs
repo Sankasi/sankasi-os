@@ -78,7 +78,7 @@ fn text_colour_pixel_count(
 #[test]
 fn bl1419_ssd_title_bar_renders_no_title_text_glyphs_in_either_theme_at_1x_and_2x() {
     // A long, distinctive title that would produce many visible glyphs if rendered.
-    let title = "Document — Untitled Spreadsheet Application Window";
+    let title = "Document - Untitled Spreadsheet Application Window";
     for dark in [true, false] {
         for scale in [1u32, 2u32] {
             let (pixels, w, h, look) = render_titlebar(title, true, dark, scale);
@@ -94,7 +94,7 @@ fn bl1419_ssd_title_bar_renders_no_title_text_glyphs_in_either_theme_at_1x_and_2
             assert_eq!(
                 glyph_pixels, 0,
                 "BL1419: title bar contains {glyph_pixels} pixels matching title/glyph colours \
-                 in the title text zone — title text may be rendering. dark={dark} scale={scale} zone={zone:?}"
+                 in the title text zone - title text may be rendering. dark={dark} scale={scale} zone={zone:?}"
             );
         }
     }
@@ -116,7 +116,7 @@ fn bl1419_ssd_inactive_title_bar_also_renders_no_title_text() {
         let glyph_pixels = text_colour_pixel_count(&pixels, w, zone, &candidates, 12);
         assert_eq!(
             glyph_pixels, 0,
-            "BL1419: inactive title bar contains {glyph_pixels} pixels matching title/glyph colours — \
+            "BL1419: inactive title bar contains {glyph_pixels} pixels matching title/glyph colours - \
              title text may be rendering. dark={dark}"
         );
     }

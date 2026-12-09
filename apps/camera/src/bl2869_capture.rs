@@ -200,7 +200,7 @@ impl ThumbnailPreview {
         &self,
         x: f64,
         y: f64,
-        preview_width: f64,
+        _preview_width: f64,
         preview_height: f64,
         now: Instant,
     ) -> bool {

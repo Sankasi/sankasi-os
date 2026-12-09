@@ -320,3 +320,37 @@ fn bl1251_every_idle_ladder_value_shows_whole_minutes_or_hours_never_raw_seconds
     }
     assert_eq!(crate::panels::hits::rounded_idle_label(125), crate::panels::hits::rounded_idle_label(120), "125 s rounds to 2 minutes");
 }
+
+/// BL5000: the Mouse & Touchpad pane draws section descriptions under the headers
+/// and registers its content bottom so the footer clears the last card.
+#[test]
+fn bl5000_mouse_touchpad_descriptions_and_footer_clearance() {
+    let theme = Theme::dark();
+    let mut font = FontCache::new(16.0);
+    let mut buf = Renderer::new(960, 1200);
+    let bg = theme.token("bg").unwrap_or(theme.bg);
+    buf.clear(bg);
+    super::reset_content_bottom();
+    let y0 = 48;
+    super::draw_mouse_touchpad(&mut buf, &theme, &mut font, 272, y0, 640);
+    let bottom = super::content_bottom();
+    assert!(bottom > y0 + 300, "BL5000: the pane registers its content bottom, got {bottom}");
+    // the section descriptions are drawn: the pane emitted the header labels plus captions
+    assert!(super::section_top("Mouse").is_some() && super::section_top("Touchpad").is_some(), "the pane registered its section headings");
+}
+
+/// BL5000: the slider track adapts to the card width - in a narrow pane the bar
+/// still fits inside the card's insets (>= the 48 px minimum), so nothing clips.
+#[test]
+fn bl5000_slider_bar_fits_a_narrow_pane() {
+    use super::fit_slider_bar_w;
+    // 640 px pane, "Pointer speed" label ~90 px, value ~20 px: the bar is the remainder
+    let wide = fit_slider_bar_w(640, 90, 20);
+    assert!(wide > 200, "BL5000: a wide pane keeps a long track, got {wide}");
+    // a 260 px card still holds its track without overlapping label or value: 260 - 2*12 - 90 - 2*16 - 20 = 94
+    let narrow = fit_slider_bar_w(260, 90, 20);
+    assert_eq!(narrow, 94, "BL5000: the narrow card shrinks the track to what its insets hold");
+    // the fitted geometry never crosses the card's right inset
+    let bar_x = 12i32 + 90 + 16 + narrow as i32 + 16 + 20;
+    assert!(bar_x <= 260 - 12, "BL5000: label+track+value fit inside the card insets");
+}

@@ -314,8 +314,8 @@ pub const SHORTCUT_TABLE: &[(u32, bool, bool, &str)] = &[
     (KEY_A, true, false, "Ctrl+A selects all"),
     (KEY_TAB, false, false, "Tab indents by one level"),
     (KEY_TAB, false, true, "Shift+Tab dedents"),
- /// BL3354: Ctrl+Shift+L toggles line numbers with 220 ms base-token animation.
- (KEY_L, true, true, "Ctrl+Shift+L toggles line numbers"),
+    // BL3354: Ctrl+Shift+L toggles line numbers with 220 ms base-token animation.
+    (KEY_L, true, true, "Ctrl+Shift+L toggles line numbers"),
 ];
 
 /// BL2664: minimum and maximum gutter width for line numbers.
@@ -1268,6 +1268,9 @@ impl App {
         let fg = theme.fg;
         let muted = theme.token("text_muted").or_else(|| theme.token("muted")).unwrap_or(theme.mut_);
         buf.fill_rect(0, 0, w as u32, h as u32, bg);
+        // BL4940 (Liquid Glass): the editor's title band carries the shared rim light
+        // over the glass window; strength 0.35 keeps the text area readable.
+        sankasi_toolkit::glass::rim_light(buf, 0, 0, w, 36, 0.0, 0.35);
         let lh = font.line_height().ceil() as i32;
         let asc = font.ascent().round() as i32;
 
@@ -1407,7 +1410,7 @@ impl App {
         // BL3061: find/replace bar — 40 px collapsed, 72 px expanded, surface.elevated (panel) background,
         // 8 px inset, rounded search field (radius md), prev/next nav buttons (24 px square, text_action icon),
         // match count in caption/text_muted, replace toggle expands over fast (140 ms).
-        use crate::find_replace::{BAR_H_COLLAPSED, BAR_H_EXPANDED, BAR_INSET, FIELD_RADIUS, NAV_BTN_SIZE, REPLACE_ANIM_MS};
+        use crate::find_replace::{BAR_H_COLLAPSED, BAR_H_EXPANDED, BAR_INSET, FIELD_RADIUS, NAV_BTN_SIZE};
         if self.find.open {
             let now = std::time::Instant::now();
             let bar_h = self.find.bar_height(now);
@@ -1556,8 +1559,12 @@ impl App {
                     let cx = lx + font.measure(&text).round() as i32;
                     buf.fill_rect(cx, py + (PROMPT_H - lh) / 2, 1, lh as u32, fg);
                     let hint = "Enter to confirm, Esc to cancel";
+                    // BL4986: the hint yields to the typed path instead of overlapping it in a narrow window.
+                    let path_right = lx + font.measure(&text).round() as i32 + 24;
                     let hw = font.measure(hint).ceil() as i32;
-                    draw_text_baseline(buf, font, w - PAD - hw, py + (PROMPT_H - lh) / 2 + asc, hint, muted);
+                    if w - PAD - hw > path_right {
+                        draw_text_baseline(buf, font, w - PAD - hw, py + (PROMPT_H - lh) / 2 + asc, hint, muted);
+                    }
                 }
                 Prompt::ConfirmClose => {
                     // BL3063: unsaved-changes dialog with body text, error token for Discard,
@@ -1753,7 +1760,7 @@ impl App {
             let [r, g, b] = muted;
             let bg = theme.token("bg").unwrap_or(theme.bg);
             let blend = |fg: u8, bg: u8, a: f32| -> u8 {
-                ((fg as f32 * a + bg as f32 * (1.0 - a)).round() as u8)
+                (fg as f32 * a + bg as f32 * (1.0 - a)).round() as u8
             };
             [blend(r, bg[0], saved_alpha), blend(g, bg[1], saved_alpha), blend(b, bg[2], saved_alpha)]
         } else {
@@ -1777,7 +1784,7 @@ impl App {
         // Clickable: clicking cycles encoding or toggles LF/CRLF.
         // State change confirms with instant (80 ms) background flash using `selected` token.
         // Label uses caption-regular per look-and-feel.md §5 with text_muted colour.
-        let now = std::time::Instant::now();
+        let _now = std::time::Instant::now();
         let flash_ms: u64 = 80; // instant token per look-and-feel.md §9
         let selected = theme.token("selected").unwrap_or(theme.accent);
         let gap = 12i32;
@@ -1785,9 +1792,12 @@ impl App {
         let sep_w = font.measure(sep).ceil() as i32;
 
         // Line-ending label (rightmost before Ln/Col)
+        // BL4986: in a narrow window the right cluster (Wrap, encoding, line ending, Ln/Col) collided with the
+        // left label; the middle labels drop when their slot is narrower than their text.
+        let right_reserved = w - PAD - pw - gap; // the Ln/Col block starts here, reading leftwards
         let le_label = self.editor.doc.line_ending.label();
         let le_w = font.measure(le_label).ceil() as i32;
-        let le_x = w - PAD - pw - gap - le_w;
+        let le_x = right_reserved - le_w;
         let le_y = sy + (STATUS_H - lh) / 2;
         // Flash background if recently clicked.
         if let Some(flash_at) = self.line_ending_flash_at {
@@ -1798,29 +1808,42 @@ impl App {
         draw_text_baseline(buf, font, le_x, le_y + asc, le_label, muted);
         self.line_ending_label_rect = Some((le_x - 4, sy, le_w + 8, STATUS_H));
 
-        // Separator
-        let sep_x = le_x - sep_w - 4;
-        draw_text_baseline(buf, font, sep_x, le_y + asc, sep, muted);
-
-        // Encoding label (left of separator)
+        // Separator and encoding label (left of the line ending), dropped when they do not fit.
+        let left_edge = left_x + font.measure(&left).ceil() as i32 + gap; // the left label ends here
+        let mut sep_x = le_x - sep_w - 4;
         let enc_label = self.editor.doc.encoding.label();
         let enc_w = font.measure(enc_label).ceil() as i32;
-        let enc_x = sep_x - enc_w - 4;
+        let mut enc_x = sep_x - enc_w - 4;
+        let mut enc_shown = enc_label.to_string();
+        if enc_x < left_edge {
+            enc_x = left_edge;
+            sep_x = enc_x + enc_w + 4;
+            if sep_x + sep_w > le_x {
+                // not even the encoding fits: neither is drawn, no overlap (BL4986)
+                enc_x = -10000;
+                sep_x = -10000;
+            } else {
+                enc_shown = fit_to_width(enc_label, font, (le_x - sep_w - 4 - enc_x).max(0));
+            }
+        }
         // Flash background if recently clicked.
         if let Some(flash_at) = self.encoding_flash_at {
             if flash_at.elapsed().as_millis() < flash_ms as u128 {
                 buf.fill_rounded_rect(enc_x - 4, sy + 2, (enc_w + 8) as u32, (STATUS_H - 4) as u32, 3, selected);
             }
         }
-        draw_text_baseline(buf, font, enc_x, le_y + asc, enc_label, muted);
-        self.encoding_label_rect = Some((enc_x - 4, sy, enc_w + 8, STATUS_H));
+        draw_text_baseline(buf, font, enc_x, le_y + asc, &enc_shown, muted);
+        self.encoding_label_rect = Some((enc_x - 4, sy, font.measure(&enc_shown).ceil() as i32 + 8, STATUS_H));
 
         // BL3493: "Wrap: On" / "Wrap: Off" left of the encoding, caption 12 px in text_secondary; a change flashes the `selected` fill for the
-        // `instant` 80 ms
+        // `instant` 80 ms. BL4986: dropped in a narrow window when it would run into the left label.
         let wrap_label = if self.editor.wrap { "Wrap: On" } else { "Wrap: Off" };
         let text_secondary = theme.token("text_secondary").unwrap_or(muted);
         let ww = font.measure(wrap_label).ceil() as i32;
-        let wx = enc_x - sep_w - ww - 12;
+        let mut wx = enc_x - sep_w - ww - 12;
+        if wx < left_edge {
+            wx = -10000; // BL4986: no room: the wrap label is not drawn rather than overlapped
+        }
         if let Some(t) = self.wrap_flash_at {
             if t.elapsed().as_millis() < flash_ms as u128 {
                 buf.fill_rounded_rect(wx - 4, sy + 2, (ww + 8) as u32, (STATUS_H - 4) as u32, 3, selected);
@@ -1834,6 +1857,33 @@ impl App {
         rects.extend(self.encoding_label_rect);
         sankasi_toolkit::hover::overlay_unhandled(buf, theme, &rects, 4.0);
     }
+}
+
+/// BL4986 (macOS-parity polish, narrow windows): the widest prefix of `text` that fits `max_w` px, with a trailing
+/// ellipsis when the full text does not fit. Status-bar labels, the find-bar captions and the prompt hint use it so
+/// nothing overlaps at 1x, 2x or in narrow windows.
+fn fit_to_width(text: &str, font: &FontCache, max_w: i32) -> String {
+    if max_w <= 0 {
+        return String::new();
+    }
+    if font.measure(text).ceil() as i32 <= max_w {
+        return text.to_string();
+    }
+    let ell = "\u{2026}";
+    let budget = max_w - font.measure(ell).ceil() as i32;
+    if budget <= 0 {
+        return ell.to_string();
+    }
+    let mut out = String::new();
+    for ch in text.chars() {
+        let mut next = out.clone();
+        next.push(ch);
+        if font.measure(&next).ceil() as i32 > budget {
+            break;
+        }
+        out = next;
+    }
+    format!("{out}{ell}")
 }
 
 /// A starting text for the path prompt: the current directory with a trailing slash.
@@ -2209,7 +2259,7 @@ mod tests {
             // the physical width is round((x+1)*s) - round(x*s) which is 1–3 px.
             assert!(
                 cw >= 1 && cw <= 3,
-                "BL2176: caret must be 1–3 physical px wide at scale {scale}, got {cw}"
+                "BL2176: caret must be 1-3 physical px wide at scale {scale}, got {cw}"
             );
 
             // Verify caret x-position is aligned to the physical grid.
@@ -3242,5 +3292,56 @@ mod bl4518_tests {
         // Verify the field exists and is accessible for the render path to reset.
         app.hint_dismissed = false;
         assert!(!app.hint_dismissed, "hint_dismissed can be reset for re-display");
+    }
+}
+
+#[cfg(test)]
+mod bl4986_tests {
+    use super::*;
+
+    /// BL4986: fit_to_width never exceeds its budget and marks a cut with an ellipsis.
+    #[test]
+    fn bl4986_fit_to_width_respects_the_budget_and_marks_the_cut() {
+        let font = FontCache::new(13.0);
+        let text = "Wrap: On";
+        assert_eq!(fit_to_width(text, &font, 500), text, "fits: unchanged");
+        let cut = fit_to_width(text, &font, 20);
+        assert!(cut.ends_with('…'), "a cut is marked with an ellipsis");
+        assert!(font.measure(&cut).ceil() as i32 <= 20, "never wider than the budget");
+        assert_eq!(fit_to_width(text, &font, 0), "", "no space: nothing drawn");
+        let tiny = fit_to_width(text, &font, 2);
+        assert!(tiny.chars().count() <= 2, "a two-px slot holds at most the ellipsis");
+    }
+
+    /// BL4986: the narrow-window render - status bar right cluster and prompt hint -
+    /// keeps every drawn label inside the window and clear of the left label, at 1x and 2x
+    /// (the renderer scales logical px, so the same frame width covers both).
+    #[test]
+    fn bl4986_narrow_window_status_bar_and_prompt_do_not_overlap() {
+        // 400x300 and 800x600: two frame sizes; the narrow one exercises the drop rules.
+        for (fw, fh) in [(400_u32, 300_u32), (800_u32, 600_u32)] {
+            let theme = sankasi_ui::theme::Theme::light();
+            let mut font = FontCache::new(13.0);
+            let mut d = Document::new();
+            d.set_content("line");
+            let mut app = App::new(d);
+            app.editor.doc.dirty = true;
+            app.prompt = Prompt::Path { kind: PathKind::Open, text: "/very/long/path/to/a/document/file.txt".into(), then_quit: false };
+            let (mut black, mut white) = (sankasi_toolkit::render::Renderer::new(fw, fh), sankasi_toolkit::render::Renderer::new(1, 1));
+            let frame = sankasi_toolkit::vibrancy::glass_argb(&mut black, &mut white, &theme, |b, t| app.draw(b, t, &mut font));
+            let _ = frame;
+            // BL4986: the drawn status-bar labels stay clear of the left label's span and inside the window.
+            let left_w = font.measure("Untitled").ceil() as i32;
+            let left_end = PAD + left_w + 24; // dot + gap + text, generously
+            if let Some((rx, _, rw, _)) = app.encoding_label_rect {
+                if rx >= 0 {
+                    assert!(rx >= left_end, "{fw}: the encoding label never sits inside the left label's span");
+                    assert!(rx + rw <= fw as i32, "{fw}: the encoding label stays inside the window");
+                }
+            }
+            if let Some((rx, _, rw, _)) = app.line_ending_label_rect {
+                assert!(rx + rw <= fw as i32, "{fw}: the line-ending label stays inside the window");
+            }
+        }
     }
 }

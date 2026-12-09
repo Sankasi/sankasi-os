@@ -106,7 +106,7 @@ fn bl1166_real_file_properties_fields_are_visible_readable_and_match_live_metada
             // BL2633: the dates are ISO 8601 in the mono role
             let mut mono = FontCache::for_role(sankasi_toolkit::typography::Role::Mono);
             assert_value_pixels(&frame, &theme, &mut mono, field, value, theme.token("text_primary").unwrap_or(theme.fg));
-            assert_eq!(tree.window_title, "Properties — report.txt");
+            assert_eq!(tree.window_title, "Properties - report.txt");
             if scale == 1.25 {
                 let directory = std::env::temp_dir().join("dev-bl1166");
                 fs::create_dir_all(&directory).unwrap();

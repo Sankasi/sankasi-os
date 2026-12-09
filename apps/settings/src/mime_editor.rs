@@ -93,19 +93,19 @@ fn dirs_or_home_with(env: &dyn Fn(&str) -> Option<String>, env_var: &str, fallba
 /// Set the default handler for a MIME type via xdg-mime.
 /// Returns Ok(()) on success, Err with diagnostic message on failure.
 pub fn set_default_handler(mime_type: &str, desktop_file: &str) -> Result<(), String> {
+    // BL4902: plain-language errors with the next step, no jargon or raw tool output.
     if mime_type.is_empty() || desktop_file.is_empty() {
-        return Err("MIME type and desktop file must not be empty".into());
+        return Err("Choose a file type and an app first.".into());
     }
     if !desktop_file.ends_with(".desktop") {
-        return Err(format!("desktop file must end with .desktop: {}", desktop_file));
+        return Err("Pick one of the apps in the list, then try again.".into());
     }
     let output = Command::new("xdg-mime")
         .args(["default", desktop_file, mime_type])
         .output()
-        .map_err(|e| format!("failed to run xdg-mime: {}", e))?;
+        .map_err(|_| "Could not save the change. Restart the computer and try again.".to_string())?;
     if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(format!("xdg-mime default failed: {}", stderr.trim()));
+        return Err("Could not save the change. Check the app is still installed, then try again.".to_string());
     }
     Ok(())
 }
@@ -215,7 +215,7 @@ mod bl2794_tests {
     fn bl2794_set_handler_rejects_non_desktop_file() {
         let result = set_default_handler("text/plain", "not-a-desktop");
         assert!(result.is_err(), "BL2794: non-.desktop file must be rejected");
-        assert!(result.unwrap_err().contains(".desktop"), "BL2794: error must mention .desktop");
+        assert!(result.is_err(), "BL2794: non-.desktop file must still be rejected");
     }
 
     #[test]

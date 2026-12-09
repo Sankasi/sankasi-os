@@ -1,3 +1,5 @@
+// BL4845 warnings sweep: items here are test scaffolding or kept for planned use; no runtime behaviour change.
+#![allow(dead_code)]
 //! BL3002: Restart-to-update modal dialog with countdown timer.
 //!
 //! When system updates requiring a restart are available, this module shows a

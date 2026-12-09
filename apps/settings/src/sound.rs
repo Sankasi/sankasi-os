@@ -11,6 +11,9 @@ use std::sync::{Arc, Mutex};
 /// Private capture stream, excluded from the application's volume controls.
 pub(crate) const INPUT_METER_NAME: &str = "Sankasi Settings input meter";
 
+/// BL4889: private monitor capture of the default sink, excluded from the application's volume controls.
+pub(crate) const OUTPUT_METER_NAME: &str = "Sankasi Settings output meter";
+
 /// BL3091: the physical port type of a sound device, used to choose an icon.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub enum PortType {
@@ -965,7 +968,7 @@ fn play_test_sound_wpctl() -> Result<(), SoundError> {
 /// Returns None (not fake devices) when wpctl/PipeWire is unavailable,
 /// so the UI can show a clear "Audio not available" message instead of placeholders.
 fn real_sound_state_wpctl() -> Option<SoundState> {
-    use std::process::Command;
+    
     // Check if wpctl is available at all.
     if crate::service_cli::command("wpctl").arg("--version").output().is_err() {
         return None;
@@ -1392,7 +1395,7 @@ mod tests {
         // friendly_device_name produces "Friendly (raw)" when a prefix is stripped.
         // The friendly part must come first and start with a capital letter.
         assert!(name.starts_with(|c: char| c.is_uppercase()),
-            "BL649: friendly_device_name not wired — name does not start with capital: {name}");
+            "BL649: friendly_device_name not wired - name does not start with capital: {name}");
         // The friendly part contains spaces (underscores/dots replaced).
         let friendly_part = name.split(" (").next().unwrap_or(name);
         assert!(friendly_part.contains(' '),
@@ -2212,7 +2215,7 @@ mod bl3095_tests {
             assert!(!av.app_name.is_empty(),
                 "BL3095: every stream must have an app name");
             assert!(av.volume_percent <= 100,
-                "BL3095: volume must be 0–100 in base range");
+                "BL3095: volume must be 0-100 in base range");
         }
 
         remove_fake();

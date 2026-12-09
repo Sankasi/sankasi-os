@@ -233,6 +233,8 @@ impl State {
         }
         if kind == PopupKind::Calendar {
             self.calendar_app = crate::calendar_data::calendar_app(self.launcher_apps());
+            // BL4953: the compact agenda comes from the local .ics files when EDS has nothing; refresh on open.
+            self.today_events = crate::today::upcoming(&crate::today::read_calendar_files(&crate::today::calendar_dir()), chrono::Local::now().naive_local(), 31, 64);
         }
 
         // BL538: clear unread notification count when the notification centre opens.
@@ -325,6 +327,8 @@ impl State {
         // TB2: reset keyboard selection to first item when a popup opens.
         self.popup_selected = 0;
         self.popup_kbd = false;
+        // BL4957: a fresh popover starts with an empty percentage-entry buffer.
+        self.volume_typed.clear();
         self.popup_dirty = true;
         self.popup_configured = false;
         if kind == PopupKind::HubMenu {
@@ -457,7 +461,7 @@ let output = self.clicked_output_slot();
             cal_weeks: crate::popover_data::CAL_GRID_WEEKS,
             cal_notifs: self.notifications.len().min(3),
             cal_clocks: self.system.world_clocks.len(),
-            cal_events: self.system.calendar_events.len(),
+            cal_events: self.calendar_agenda().len(),
             cal_action: self.calendar_app.is_some(),
             cc_detail_rows: self.cc_detail_len(),
             tray_menu_rows: self.tray_menu_rows().len(),
@@ -468,6 +472,8 @@ let output = self.clicked_output_slot();
             app_menu_size: self.app_menu_size(),
             battery: self.system.battery_available,
             battery_time: !self.system.battery_time_remaining.is_empty() && self.system.battery_time_remaining != "unknown",
+            // BL4956: the other signed-in accounts listed in the user menu size and draw its popover.
+            user_other: self.system.other_sessions.len(),
         }
     }
 
@@ -825,6 +831,7 @@ let output = self.clicked_output_slot();
         self.calendar.finish();
         self.power_feedback.dismiss();
         self.volume_drag = false;
+        self.volume_typed.clear();
         let had = self.popup.is_some();
         if let Some(_popup) = self.popup.take() {
             // LayerSurface and WlSurface are dropped here, which sends the

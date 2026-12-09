@@ -43,6 +43,7 @@ mod tabs;
 mod chrome_glass;
 mod titlerow;
 mod glyphs;
+mod histsearch;
 #[cfg(test)]
 mod bl504_tests;
 #[cfg(test)]
@@ -124,12 +125,19 @@ fn main() {
     // switches between light/dark without restart when desktop.json changes.
     let mut theme = sankasi_ui::theme::current_theme();
 
-    let mut window = Window::new(WindowConfig {
-        title: "Terminal — Sankasi OS".into(),
-        width: config.width,
-        height: config.height,
-        app_id: "sankasi-terminal".into(),
-    })
+    // BL4915: a floor on the window's size, advertised before the first commit so a
+    // compositor (a VM's, say, or a tiny saved frame) cannot configure the terminal
+    // into an unreadable sliver: the minimum is the sensible 100 x 30 cell frame.
+    let mut window = Window::new_with_size_limits(
+        WindowConfig {
+            title: "Terminal - Sankasi OS".into(),
+            width: config.width,
+            height: config.height,
+            app_id: "sankasi-terminal".into(),
+        },
+        (TermConfig::MIN_WINDOW_WIDTH, TermConfig::MIN_WINDOW_HEIGHT),
+        (0, 0),
+    )
     .expect("failed to create Wayland window");
 
     // BL2019: one control band. Where the compositor offers the unified title row, the tab strip, New tab and both split controls are
@@ -156,6 +164,8 @@ fn main() {
     let mut prefs = PrefsDialog::default();
     // TM4/TM5: command palette (Ctrl+Shift+P).
     let mut cmd_palette = palette::Palette::default();
+    // BL4960: the searchable command-history overlay (Ctrl+Shift+H).
+    let mut hist = histsearch::HistorySearch::default();
     // TM5: shortcuts from the defaults plus ~/.config/sankasi/terminal-keys.json.
     let keymap = keymap::Keymap::load();
     // BL2977: the application menu for the top bar, and the pipe its commands come back on
@@ -225,6 +235,8 @@ fn main() {
 
     // Last pointer position for URL click detection.
     let mut pointer_pos: (f64, f64) = (0.0, 0.0);
+    // BL4905: a file drag is over the window (DragEnter without DragLeave/FileDrop yet): the drop overlay shows.
+    let mut file_drag_hover = false;
     // TM3: the divider being dragged with the mouse (index of the pane before it).
     let mut divider_drag: Option<usize> = None;
     // unified title row: the last empty-row press (for a double click)
@@ -451,6 +463,26 @@ fn main() {
                                 21 => tabs.active_tab_mut().state.answer_osc52(true),
                                 49 | 1 => tabs.active_tab_mut().state.answer_osc52(false),
                                 _ => {}
+                            }
+                            needs_redraw = true;
+                            continue;
+                        }
+                        // BL4960: the command-history overlay takes every key while open;
+                        // Ctrl+Shift+H opens it (and closes it again).
+                        if modifiers.ctrl() && modifiers.shift() && *keycode == 35 && !hist.open {
+                            let empty = crate::blocks::CommandLog::default();
+                            hist.open(tabs.active().map(|t| &t.state.commands).unwrap_or(&empty));
+                            needs_redraw = true;
+                            continue;
+                        }
+                        if hist.open {
+                            if modifiers.ctrl() && modifiers.shift() && *keycode == 35 {
+                                hist.open = false;
+                            } else {
+                                let log = tabs.active_tab_mut().state.commands.clone();
+                                if let histsearch::HistKey::Pick(cmd) = hist.key(*keycode, &log) {
+                                    tabs.active_tab_mut().paste_text(&cmd, config.paste_confirm_lines);
+                                }
                             }
                             needs_redraw = true;
                             continue;
@@ -758,7 +790,7 @@ fn main() {
                     }
                     // BL3495: a click on the search bar's Previous, Next, case, regex or close
                     if *pressed && *button == 0x110 && tabs.active().is_some_and(|t| t.state.search_active) {
-                        let x0 = tabs.rail_width() as i32;
+                        let _x0 = tabs.rail_width() as i32;
                         // BL4115: layout now takes full window width for top-right anchoring.
                         let l = search_bar::layout(0, tabs::tab_bar_h() as i32, renderer.size().0 as i32);
                         if let Some(b) = search_bar::hit(&l, pointer_pos.0 as i32, pointer_pos.1 as i32) {
@@ -1084,6 +1116,7 @@ fn main() {
                 }
                 // BL325: drag-and-drop files → read URI list via deferred receive, paste quoted paths.
                 WindowEvent::FileDrop { .. } => {
+                    file_drag_hover = false; // BL4905: the drag ended here — clear the drop overlay
                     let got = window.read_drop_paths();
                     debug::log(format!("file drop: {:?}", got));
                     if let Some(paths) = got {
@@ -1094,6 +1127,20 @@ fn main() {
                             tabs.paste_active(Some(quoted), config.paste_confirm_lines);
                             needs_redraw = true;
                         }
+                    }
+                }
+                // BL4905: drag feedback — the toolkit's DragEnter/DragMotion/DragLeave drive the drop overlay.
+                WindowEvent::DragEnter { files, .. } => {
+                    file_drag_hover = *files;
+                    needs_redraw = true;
+                }
+                WindowEvent::DragMotion { .. } => {
+                    needs_redraw = true;
+                }
+                WindowEvent::DragLeave => {
+                    if file_drag_hover {
+                        file_drag_hover = false;
+                        needs_redraw = true;
                     }
                 }
                 _ => {}
@@ -1140,7 +1187,7 @@ fn main() {
         }
         for title in notifications {
             let _ = std::process::Command::new("notify-send")
-                .arg("--").arg(format!("Terminal — {title}"))
+                .arg("--").arg(format!("Terminal - {title}"))
                 .arg("Bell in a background tab").spawn();
         }
         if matches!(config.bell_mode, crate::config::BellMode::Audible | crate::config::BellMode::Both) {
@@ -1198,11 +1245,16 @@ fn main() {
             control_focus.sync(&tabs, &rail, &config, renderer.size());
             let paint = |b: &mut Renderer, t: &Theme, font: &mut FontCache| {
                 draw_frame_hover(b, t, font, &tabs, Some(&tab_hover), frame_time);
+                histsearch::draw(&hist, b, t, font);
                 palette::draw(&cmd_palette, b, t, font, &keymap);
                 {
                     let (_, rh) = b.size();
                     let items = rail::items(&config, &rail.shown_containers);
                     rail::draw(&rail, &items, b, t, font, tabs::tab_bar_h() as i32, tabs::grid_height(rh) + (tabs::grid_top() - tabs::tab_bar_h()));
+                }
+                // BL4905: the drag-and-drop feedback overlay while a file drag hovers over the window
+                if file_drag_hover {
+                    draw_drop_overlay(b, t, font, &tabs);
                 }
                 prefs_dialog::draw(&prefs, b, t, font);
                 if !cmd_palette.open && !prefs.open {
@@ -1314,7 +1366,7 @@ fn run_action(
     prefs: &mut PrefsDialog,
 ) {
     use shortcuts::*;
-    let mut key = |k: u32, config: &mut TermConfig, font: &mut FontCache, tabs: &mut TabManager, clip: &mut dyn ClipboardIo| {
+    let key = |k: u32, config: &mut TermConfig, font: &mut FontCache, tabs: &mut TabManager, clip: &mut dyn ClipboardIo| {
         handle(k, true, true, config, font, tabs, clip, win);
     };
     match id {
@@ -1509,7 +1561,7 @@ fn draw_strip_buttons(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, t
 }
 
 /// BL2019: the strip buttons in a strip `bar_h` tall.
-fn draw_strip_buttons_in(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, tabs: &TabManager, tab_bar_bg: [u8; 3], bar_h: u32) {
+fn draw_strip_buttons_in(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, tabs: &TabManager, _tab_bar_bg: [u8; 3], bar_h: u32) {
     use sankasi_toolkit::anim::mix;
     let w = buf.size().0;
     if !tabs::strip_buttons_visible(w) {
@@ -1611,6 +1663,48 @@ pub(crate) fn draw_tab_strip(buf: &mut Renderer, theme: &Theme, _font: &mut Font
     titlerow::draw_bar_in(buf, theme, tabs, hover, now, inset, _strip_bg);
 }
 
+/// BL4905: drag-and-drop feedback overlay. While a file drag hovers over the window (`DragEnter` without
+/// `DragLeave`/`FileDrop`), a 2 px `accent` outline is drawn just inside the content area under the tab strip, with a
+/// centred pill telling the person what the drop will do. High contrast skips the pill; the outline stays.
+pub fn draw_drop_overlay(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, tabs: &TabManager) {
+    let (w, h) = buf.size();
+    let top = tabs::grid_top() as i32;
+    let bottom = (top + tabs::grid_height(h) as i32).min(h as i32);
+    let left = tabs.rail_width() as i32;
+    let accent = theme.token("accent").unwrap_or(theme.accent);
+    // 2 px outline just inside the content rect (inset 2 px so it never clips at the edges).
+    let inset = 2;
+    let (x0, y0) = (left + inset, top + inset);
+    let (x1, y1) = (w as i32 - inset, bottom - inset);
+    if x1 > x0 && y1 > y0 {
+        let wd = (x1 - x0) as u32;
+        let ht = (y1 - y0) as u32;
+        buf.fill_rect(x0, y0, wd, 2, accent);
+        buf.fill_rect(x0, y1 - 2, wd, 2, accent);
+        buf.fill_rect(x0, y0, 2, ht, accent);
+        buf.fill_rect(x1 - 2, y0, 2, ht, accent);
+    }
+    // the centred pill with the hint (skipped in high contrast: outline only)
+    if !theme.hc {
+        let text = "Drop to paste the path(s)";
+        let tw = font.measure(text) as i32;
+        let pw = tw + 32;
+        let ph = 36;
+        let px = left + ((w as i32 - left) - pw) / 2;
+        let py = top + ((bottom - top) - ph) / 2;
+        let panel = theme.token("panel").unwrap_or(theme.panel);
+        let border = theme.token("border").unwrap_or(theme.mut_);
+        buf.fill_rounded_rect(px, py, pw as u32, ph as u32, 10, panel);
+        // 1 px border: four hairlines around the pill
+        buf.fill_rect(px, py, pw as u32, 1, border);
+        buf.fill_rect(px, py + ph - 1, pw as u32, 1, border);
+        buf.fill_rect(px, py, 1, ph as u32, border);
+        buf.fill_rect(px + pw - 1, py, 1, ph as u32, border);
+        let baseline = sankasi_toolkit::text::baseline_for_row(font, py, ph as u32);
+        sankasi_toolkit::text::draw_text_baseline(buf, font, px + 16, baseline, text, theme.fg);
+    }
+}
+
 /// `draw_frame` with the eased tab hover (`hover` = the tab the pointer is over, `now` = the frame time).
 fn draw_frame_hover(
     buf: &mut Renderer,
@@ -1635,13 +1729,13 @@ fn draw_frame_hover(
     }
 
     // Draw tab bar at top (28 px logical height per look-and-feel).
-    let tab_bar_h: u32 = tabs::tab_bar_h();
+    let _tab_bar_h: u32 = tabs::tab_bar_h();
     // BL700: the tab strip wears the same `titlebar` role as the window decoration (compositor chrome bar_top).
     let tab_bar_bg = theme.token("titlebar").unwrap_or(theme.panel);
     // BL4416: on the acrylic the strip is the header band's navy backing, not an opaque slab
     let tab_bar_bg = sankasi_toolkit::window_focus::glass_tint(theme, 0.22).unwrap_or(tab_bar_bg);
     draw_strip_layer(buf, theme, font, tabs, tab_bar_bg, hover, now);
-    let sep_color = tab_strip_separator(theme, tab_bar_bg);
+    let _sep_color = tab_strip_separator(theme, tab_bar_bg);
 
     // Draw terminal content area below tab bar.
     // BL207: render split panes when the active tab has multiple panes.
@@ -1685,7 +1779,7 @@ fn draw_frame_hover(
                 };
                 buf.fill_rect(dx, dy, dw, dh, sep_color);
                 // Invisible resize handle zone centred on divider midpoint.
-                let (hx, hy) = match dir {
+                let (_hx, _hy) = match dir {
                     crate::tabs::SplitDirection::Horizontal => {
                         (dx + (rects[i].2 as i32 - RESIZE_HANDLE_SIZE) / 2, dy - RESIZE_HANDLE_SIZE / 2)
                     }
@@ -1717,7 +1811,7 @@ fn draw_frame_hover(
         // BL3495: the search bar at the top, below the tab strip (it fades over `fast` as it opens and closes)
         {
             let (w, _) = buf.size();
-            let x = tabs.rail_width() as i32;
+            let _x = tabs.rail_width() as i32;
             // BL4115: draw now takes full window width for top-right overlay anchoring.
             search_bar::draw(buf, theme, font, &tab.state, 0, tabs::tab_bar_h() as i32, w as i32, tab.state.clock());
         }
@@ -2584,7 +2678,8 @@ mod tests {
         assert_eq!(at(&buf, 72 + 8, 33), rgb_to_u32(strip), "the tab ends above the row's bottom");
         // BL4108: the tab is 28 px tall, centred in the 36 px row: 4 px above and below
         assert_eq!(at(&buf, 72 + 12, 3), rgb_to_u32(strip), "4 px above (row 3 is the strip)");
-        assert_eq!(at(&buf, 72 + 12, 4), sel, "the tab starts at y=4");
+        // BL4922: the capsule's top arc is narrow at y=4; by y=6 the 12th px is inside
+        assert_eq!(at(&buf, 72 + 12, 6), sel, "the tab is filled by y=6 (capsule arc)");
         assert_eq!(at(&buf, 72 + 12, 29), sel, "and runs to y=31, its last two rows the accent underline");
         assert_eq!(at(&buf, 72 + 12, 30), rgb_to_u32(theme.token("accent").unwrap()), "the underline is 2 px");
         assert_eq!(at(&buf, 72 + 12, 32), rgb_to_u32(strip), "4 px below (rows 32 to 35)");
@@ -4391,6 +4486,7 @@ mod bl2507_tests;
 #[cfg(test)]
 mod bl4406_tests;
 
+#[cfg(test)]
 mod bl2509_tests;
 
 #[cfg(test)]
@@ -4577,5 +4673,64 @@ mod bl4416_glass_tests {
         if let Ok(p) = std::env::var("SANKASI_DUMP_GLASS") {
             std::fs::write(p, frame.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>()).unwrap();
         }
+    }
+}
+
+#[cfg(test)]
+mod bl4905_drop_overlay_tests {
+    use super::*;
+
+    /// BL4905: the drop overlay draws a visible accent outline and the hint pill on a real buffer.
+    #[test]
+    fn bl4905_drop_overlay_draws_outline_and_pill() {
+        let theme = Theme::dark();
+        let mut font = FontCache::new(13.0);
+        let mut buf = Renderer::new(900, 600);
+        let config = TermConfig::default();
+        let tabs = TabManager::new(&config);
+        buf.clear(theme.token("bg").unwrap_or(theme.bg));
+        draw_drop_overlay(&mut buf, &theme, &mut font, &tabs);
+        let accent = sankasi_toolkit::render::rgb_to_u32(theme.token("accent").unwrap_or(theme.accent));
+        let accent_px = buf.pixels().iter().filter(|&&p| p == accent).count();
+        assert!(accent_px > 2000, "BL4905: the 2 px accent outline must be visible, got {accent_px} accent px");
+        // the pill: panel-coloured pixels away from the outline, i.e. the hint is drawn
+        let panel = sankasi_toolkit::render::rgb_to_u32(theme.token("panel").unwrap_or(theme.panel));
+        let panel_px = buf.pixels().iter().filter(|&&p| p == panel).count();
+        assert!(panel_px > 200, "BL4905: the hint pill must be drawn, got {panel_px} panel px");
+    }
+
+    /// BL4905: high contrast keeps the accent outline but skips the pill.
+    #[test]
+    fn bl4905_drop_overlay_hc_outline_only() {
+        let mut theme = Theme::dark();
+        theme.hc = true;
+        let mut font = FontCache::new(13.0);
+        let mut buf = Renderer::new(900, 600);
+        let config = TermConfig::default();
+        let tabs = TabManager::new(&config);
+        buf.clear(theme.token("bg").unwrap_or(theme.bg));
+        draw_drop_overlay(&mut buf, &theme, &mut font, &tabs);
+        let accent = sankasi_toolkit::render::rgb_to_u32(theme.token("accent").unwrap_or(theme.accent));
+        assert!(buf.pixels().iter().filter(|&&p| p == accent).count() > 2000, "BL4905: outline stays in high contrast");
+        let panel = sankasi_toolkit::render::rgb_to_u32(theme.token("panel").unwrap_or(theme.panel));
+        assert_eq!(buf.pixels().iter().filter(|&&p| p == panel).count(), 0, "BL4905: no pill in high contrast");
+    }
+
+    /// BL4905: the overlay spans the content area under the tab strip, not over it.
+    #[test]
+    fn bl4905_drop_overlay_starts_below_tab_strip() {
+        let theme = Theme::dark();
+        let mut font = FontCache::new(13.0);
+        let mut buf = Renderer::new(900, 600);
+        let config = TermConfig::default();
+        let tabs = TabManager::new(&config);
+        buf.clear(theme.token("bg").unwrap_or(theme.bg));
+        draw_drop_overlay(&mut buf, &theme, &mut font, &tabs);
+        let accent = sankasi_toolkit::render::rgb_to_u32(theme.token("accent").unwrap_or(theme.accent));
+        let (w, _) = buf.size();
+        // no accent pixels inside the tab strip rows (above grid_top - 2)
+        let strip_h = (tabs::grid_top() as usize).saturating_sub(2);
+        let in_strip = buf.pixels()[..strip_h * w as usize].iter().filter(|&&p| p == accent).count();
+        assert_eq!(in_strip, 0, "BL4905: the outline must not cover the tab strip");
     }
 }

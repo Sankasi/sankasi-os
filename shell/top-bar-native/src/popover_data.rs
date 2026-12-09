@@ -67,7 +67,9 @@ pub const ROW_H: f32 = crate::status_menu::LIST_ROW_H;
 /// Minimum independently clickable output-device row.
 pub const VOLUME_DEVICE_H: f32 = 36.0; // BL2575: the output-device row (docs/design/audio-usb-devices.md)
 
-pub use crate::volume_slider::{volume_track, VolumeTrack};
+pub use crate::volume_slider::volume_track;
+#[cfg(test)]
+pub use crate::volume_slider::VolumeTrack;
 
 /// A row of a popover: top and height, popup-local.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -433,14 +435,79 @@ mod bl4385_tests {
         assert_eq!(focus_status_line(None, false), None);
     }
 
-    /// BL4385: the shipped notifications popup draws the status line beneath the Do Not Disturb toggle.
+    /// BL4906: the shipped notifications popup draws the schedule-aware status line beneath the Do Not Disturb toggle.
     #[test]
     fn bl4385_the_notifications_popup_draws_the_status_line_beneath_the_toggle() {
         let src = include_str!("draw.rs");
         assert!(
-            src.contains("focus_status_line(state.focus_active.as_ref(), state.dnd_enabled)"),
+            src.contains("dnd_schedule_line(state.focus_active.as_ref(), state.dnd_enabled, state.dnd_schedule.as_deref())"),
             "BL4385: the popup draw must render the status line beneath the Do Not Disturb toggle"
         );
+    }
+
+    /// BL4906: the schedule summary reads the desktop.json text Settings writes.
+    #[test]
+    fn bl4906_the_schedule_summary_reads_the_desktop_json_text() {
+        assert_eq!(dnd_schedule_summary(r#"{"dnd_schedule":{"enabled":true,"from":"22:30","to":"07:15"}}"#).as_deref(), Some("22:30\u{2013}07:15"));
+        assert_eq!(dnd_schedule_summary(r#"{"dnd_schedule":{"enabled":false,"from":"22:30","to":"07:15"}}"#), None);
+        assert_eq!(dnd_schedule_summary(r#"{"dnd_schedule":{"enabled":true,"from":"25:00","to":"07:00"}}"#), None);
+        assert_eq!(dnd_schedule_summary("{}"), None);
+        assert_eq!(dnd_schedule_summary("not json"), None);
+    }
+
+    /// BL4906: the status line names the schedule window so the user always sees it.
+    #[test]
+    fn bl4906_the_status_line_names_the_schedule_window() {
+        let f = crate::notif_client::FocusInfo { id: "work".into(), name: "Work".into(), icon: "briefcase".into() };
+        // a Focus wins
+        assert_eq!(dnd_schedule_line(Some(&f), true, Some("22:00\u{2013}07:00")).as_deref(), Some("Focus: Work"));
+        // schedule set: shown whether or not DND is holding right now
+        assert_eq!(dnd_schedule_line(None, true, Some("22:00\u{2013}07:00")).as_deref(), Some("Do Not Disturb on \u{b7} 22:00\u{2013}07:00"));
+        assert_eq!(dnd_schedule_line(None, false, Some("22:00\u{2013}07:00")).as_deref(), Some("Scheduled 22:00\u{2013}07:00"));
+        // no schedule: the old lines
+        assert_eq!(dnd_schedule_line(None, true, None).as_deref(), Some("Do Not Disturb on"));
+        assert_eq!(dnd_schedule_line(None, false, None), None);
+    }
+}
+
+/// BL4906: the DND schedule as the desktop.json text stores it (`dnd_schedule`, what Settings writes and the daemon obeys):
+/// Some("22:00–07:00") when it is enabled and both times read as HH:MM, None otherwise.
+pub fn dnd_schedule_summary(json_text: &str) -> Option<String> {
+    let v: serde_json::Value = serde_json::from_str(json_text).ok()?;
+    let s = v.get("dnd_schedule")?;
+    if !s.get("enabled").and_then(|e| e.as_bool()).unwrap_or(false) {
+        return None;
+    }
+    let from = s.get("from").and_then(|t| t.as_str())?;
+    let to = s.get("to").and_then(|t| t.as_str())?;
+    let ok = |t: &str| {
+        let b = t.as_bytes();
+        if b.len() != 5 || b[2] != b':' || !b[..2].iter().all(|c| c.is_ascii_digit()) || !b[3..].iter().all(|c| c.is_ascii_digit()) {
+            return false;
+        }
+        // BL4906: a real clock time — hours 00..23, minutes 00..59 (matches the daemon's parse_schedule).
+        let h: u32 = t[..2].parse().unwrap_or(99);
+        let m: u32 = t[3..].parse().unwrap_or(99);
+        h < 24 && m < 60
+    };
+    if !ok(from) || !ok(to) {
+        return None;
+    }
+    Some(format!("{from}\u{2013}{to}"))
+}
+
+/// BL4906: the status line beneath the DND toggle names the schedule too: a Focus wins, then an enabled
+/// schedule ("Do Not Disturb on · 22:00–07:00" when it is holding, "Scheduled 22:00–07:00" when it is
+/// not yet) so the user always sees the window; a bare "Do Not Disturb on" when no schedule is set.
+pub fn dnd_schedule_line(focus: Option<&crate::notif_client::FocusInfo>, dnd: bool, schedule: Option<&str>) -> Option<String> {
+    if let Some(f) = focus {
+        return Some(format!("Focus: {}", f.name));
+    }
+    match schedule {
+        Some(s) if dnd => Some(format!("Do Not Disturb on \u{b7} {s}")),
+        Some(s) => Some(format!("Scheduled {s}")),
+        None if dnd => Some("Do Not Disturb on".to_string()),
+        None => None,
     }
 }
 
@@ -657,7 +724,7 @@ pub enum NotifClick {
     ReplyField(usize),
     /// BL2603: the send arrow of its reply field.
     ReplySend(usize),
-    /// BL3987: open the overflow menu for this app's group (clear/settings).
+    /// BL3987: open the overflow menu for this app's group (clear/settings); BL4954: the handler snoozes the app for an hour.
     OverflowGroup(String),
     /// BL3987: open the notification history view.
     History,
@@ -690,6 +757,12 @@ pub fn notif_click_items(rows: &[NotifRow], w: f32, x: f32, y: f32, parts_of: &d
     for row in rows {
         match row {
             NotifRow::Group { app, top, .. } if y >= *top && y < *top + NOTIF_GROUP_BLOCK_H => {
+                // BL2557: the gear opens this app's notification settings; BL4954: it is back inside the group,
+                // beside the overflow button, so the group carries its own settings affordance.
+                let (gx, gy, gw, gh) = notif_group_gear_rect(w, *top);
+                if sankasi_toolkit::pointer::contains(sankasi_toolkit::Rect { x: gx, y: gy, w: gw, h: gh }, x, y) {
+                    return Some(NotifClick::OpenSettings(app.clone()));
+                }
                 // BL3987: overflow menu (⋮) replaces inline Clear group + gear icons.
                 let (ox, oy, ow, oh) = notif_group_overflow_rect(w, *top);
                 if sankasi_toolkit::pointer::contains(sankasi_toolkit::Rect { x: ox, y: oy, w: ow, h: oh }, x, y) {
@@ -1214,33 +1287,70 @@ pub const USER_TEXT_X: f32 = USER_AVATAR + 16.0;
 // BL3922: 8 px gap between identity and command groups (look-and-feel §6 space.2).
 pub const USER_GROUP_GAP: f32 = 8.0;
 
-/// BL3922: Y where the first user action starts: padding, identity block, then
+/// BL4956: height of the glass account card wrapping the identity block.
+pub const USER_CARD_H: f32 = 64.0;
+/// BL4956: inset of the avatar/name content inside the glass account card.
+pub const USER_CARD_INSET: f32 = 8.0;
+
+/// BL3922: Y where the first user action starts: padding, the glass account card (BL4956), then
 /// one section band plus 8 px spacing between identity and command groups
-/// (look-and-feel §6 space.2).
-pub fn user_first_row() -> f32 {
-    PAD + USER_HEADER_H + SECTION_GAP + 8.0
+/// (look-and-feel §6 space.2). With `other` other signed-in accounts listed (BL4956), their rows
+/// and one more section band come between the card and the actions.
+pub fn user_first_row_with(other: usize) -> f32 {
+    PAD + USER_CARD_H + SECTION_GAP + 8.0
+        + if other > 0 { other as f32 * crate::status_menu::LIST_ROW_PITCH + SECTION_GAP } else { 0.0 }
 }
 
-/// User popover: identity block (initial disc + name + account), separator, then six session rows of 32 px on the shared
-/// list pitch (BL3325: status_menu::LIST_ROW_PITCH, not a per-menu literal) with a gap between the two groups of three.
-pub fn user_rows() -> Vec<Row> {
-    let first = user_first_row();
+/// BL4956: Y where the first other-session row starts, under the account card.
+pub fn user_other_first_row() -> f32 {
+    PAD + USER_CARD_H + SECTION_GAP
+}
+
+/// User popover: glass account card (BL4956), the other signed-in accounts' rows when there are
+/// any (BL4956), separator, then six session rows of 32 px on the shared list pitch (BL3325:
+/// status_menu::LIST_ROW_PITCH, not a per-menu literal) with a gap between the two groups of three.
+pub fn user_rows_with(other: usize) -> Vec<Row> {
+    let first = user_first_row_with(other);
     (0..USER_ACTIONS.len())
         .map(|i| Row { top: first + i as f32 * crate::status_menu::LIST_ROW_PITCH + if i >= 3 { USER_GROUP_GAP } else { 0.0 }, h: crate::status_menu::LIST_ROW_H })
         .collect()
 }
 
-/// User rows share the painted inset in both pointer feedback and activation.
-pub fn user_hit(width: f32, x: f32, y: f32) -> Option<usize> {
-    if x < PAD || x >= width - PAD { return None; }
-    row_at(&user_rows(), y)
+/// The action rows with no other sessions listed (the common single-account case).
+pub fn user_rows() -> Vec<Row> { user_rows_with(0) }
+
+/// BL4956: the other signed-in accounts' rows (small avatar disc, name, session status), under the card.
+/// Informational rows: they are not activation targets (user_hit_with skips them).
+pub fn user_other_rows(other: usize) -> Vec<Row> {
+    let first = user_other_first_row();
+    (0..other)
+        .map(|i| Row { top: first + i as f32 * crate::status_menu::LIST_ROW_PITCH, h: crate::status_menu::LIST_ROW_H })
+        .collect()
 }
 
-/// Content height of the user popover: down to the last row plus the padding.
-pub fn user_height() -> u32 {
-    let last = user_rows().last().map(|r| r.top + r.h).unwrap_or(0.0);
-    (last + PAD).ceil() as u32
+/// User rows share the painted inset in both pointer feedback and activation.
+pub fn user_hit_with(width: f32, x: f32, y: f32, other: usize) -> Option<usize> {
+    if x < PAD || x >= width - PAD { return None; }
+    row_at(&user_rows_with(other), y)
 }
+
+/// Hit test with no other sessions listed (the common single-account case).
+pub fn user_hit(width: f32, x: f32, y: f32) -> Option<usize> { user_hit_with(width, x, y, 0) }
+
+/// Content height of the user popover: down to the last row plus the padding.
+/// Content height of the user popover with `other` other sessions: down to the settings link plus the padding.
+pub fn user_height_with(other: usize) -> u32 {
+    let link = user_link_with(other);
+    (link.top + link.h + PAD).ceil() as u32
+}
+
+/// BL4932: the User & Accounts settings… link of the user popover, popup-local: under the session rows.
+pub fn user_link_with(other: usize) -> Row {
+    let last = user_rows_with(other).last().map(|r| r.top + r.h).unwrap_or(0.0);
+    settings_link_row(last)
+}
+
+pub fn user_height() -> u32 { user_height_with(0) }
 
 /// What decides the size of a popover (read when it opens and whenever its data changes).
 #[derive(Clone, Debug, Default)]
@@ -1291,6 +1401,8 @@ pub struct PopupContent {
     pub privacy_rows: usize,
     /// BL2965: the app menu's surface size when the focused app published a model (None: the fixed three-row popup).
     pub app_menu_size: Option<(f32, f32)>,
+    /// BL4956: the OTHER signed-in accounts listed in the user menu (sizes the popover, draws their rows).
+    pub user_other: usize,
 }
 
 /// The Wi-Fi popover's state, from the hardware and the radio.
@@ -1454,9 +1566,24 @@ pub fn switch_size() -> (f32, f32) {
     (crate::status_menu::TOGGLE_W, crate::status_menu::TOGGLE_H)
 }
 
-/// Volume popover height: title, slider row, percentage, then the optional per-app, output and media sections; the same
-/// steps as draw_popup.
+/// BL4932: one settings-link row at the bottom of a popover (Network settings, Sound settings…): 36 px
+/// under a section gap, the same geometry the BatteryMenu footer and the Wi-Fi link row use. Shared by the
+/// height maths, the painter and the click dispatch so a link that is drawn is also clickable.
+pub const SETTINGS_LINK_H: f32 = 36.0;
+
+/// The settings-link row of a popover whose content ends at `content_end`, popup-local.
+pub fn settings_link_row(content_end: f32) -> Row {
+    Row { top: content_end + SECTION_GAP, h: SETTINGS_LINK_H }
+}
+
+/// Volume popover height: title, slider row, percentage, then the optional per-app, output and media sections, a
+/// section gap and the Sound settings… link; the same steps as draw_popup.
 pub fn volume_height(c: &PopupContent) -> u32 {
+    (volume_link(c).top + volume_link(c).h + PAD).ceil() as u32
+}
+
+/// The Sound settings… link row of the volume popover, popup-local: after every optional section.
+pub fn volume_link(c: &PopupContent) -> Row {
     let mut y = crate::volume_slider::volume_master_end(PopupKind::VolumeMenu.width() as f32);
     if c.streams > 0 {
         y += SECTION_GAP + 18.0 + 44.0 * c.streams as f32;
@@ -1474,7 +1601,7 @@ pub fn volume_height(c: &PopupContent) -> u32 {
         }
         y += 4.0 + 28.0;
     }
-    (y + PAD).ceil() as u32
+    settings_link_row(y)
 }
 
 /// The calendar's month header row (popup-local): prev button, month label, next button, each 28 px tall.
@@ -1651,7 +1778,24 @@ pub fn calendar_height(c: &PopupContent) -> u32 {
     if c.cal_clocks > 0 { y += SECTION_GAP + 20.0 + 22.0 * c.cal_clocks as f32; }
     // with no events the area holds its header and the one-line empty state
     y += SECTION_GAP + 20.0 + 22.0 * c.cal_events.max(1) as f32;
-    (y + PAD).ceil() as u32
+    // BL4932: a Date & Time settings… link under every calendar state (after the Open Calendar action when it shows).
+    let link = calendar_link(c);
+    (link.top + link.h + PAD).ceil() as u32
+}
+
+/// BL4932: the Date & Time settings… link of the calendar popover, popup-local: under the content block,
+/// below the Open Calendar action when that shows.
+pub fn calendar_link(c: &PopupContent) -> Row {
+    let end = if c.cal_action && c.cal_events == 0 {
+        calendar_content_end(c) + CAL_ACTION_GAP + CAL_ACTION_H
+    } else {
+        let weeks = CAL_GRID_WEEKS;
+        let mut y = PAD + ROW_H + 4.0 + 22.0 + weeks as f32 * CAL_ROW_H + SPACE_STEP + CAL_DATE_LINE_H;
+        if c.cal_clocks > 0 { y += SECTION_GAP + 20.0 + 22.0 * c.cal_clocks as f32; }
+        y += SECTION_GAP + 20.0 + 22.0 * c.cal_events.max(1) as f32;
+        y
+    };
+    settings_link_row(end)
 }
 
 /// The size of popover `kind` for `c`: content-sized for Wi-Fi, volume and user; the fixed size for the others.
@@ -1661,13 +1805,18 @@ pub fn popup_size(kind: PopupKind, wired: bool, c: &PopupContent) -> (u32, u32) 
             let st = wifi_state(c.wifi_adapter, c.wifi_on, wired, c.wifi_networks);
             (wifi_width(st), wifi_layout_with(st, c.wifi_connected, c.wifi_networks.saturating_sub(c.wifi_connected), c.wifi_subtitle).height)
         }
-        PopupKind::Launcher => (kind.width(), match c.launcher_search_list_h {
-            // searching: header, results and padding up to the maximum, no empty area under the last row
-            Some(list) => (crate::launcher_grid::GRID_Y + list + crate::launcher_grid::PAD).min(kind.height() as f32).ceil() as u32,
-            None => crate::launcher_grid::content_height(c.launcher_items, c.launcher_recents, kind.height() as f32) as u32,
-        }),
+        PopupKind::Launcher => match c.launcher_search_list_h {
+            // BL4950: searching is the compact capsule — narrower than the 584 px grid panel, it grows
+            // only with its results (the height already follows the list, BL1951: no empty area under
+            // the last row).
+            Some(list) => (
+                crate::search_all::SEARCH_W,
+                (crate::launcher_grid::GRID_Y + list + crate::launcher_grid::PAD).min(kind.height() as f32).ceil() as u32,
+            ),
+            None => (kind.width(), crate::launcher_grid::content_height(c.launcher_items, c.launcher_recents, kind.height() as f32) as u32),
+        },
         PopupKind::VolumeMenu => (kind.width(), volume_height(c)),
-        PopupKind::UserMenu => (kind.width(), user_height()),
+        PopupKind::UserMenu => (kind.width(), user_height_with(c.user_other)),
         PopupKind::Notifications => (kind.width(), c.today_height.unwrap_or_else(|| notif_scroll_layout_x(&c.notif_apps, c.notif_cap.unwrap_or(NOTIF_MAX_H), 0.0, Some(&c.notif_expanded)).height.ceil() as u32)),
         PopupKind::Calendar => (kind.width(), calendar_height(c)),
         PopupKind::TrayMenu => (kind.width(), c.tray_menu_height.max(46)),
@@ -1701,9 +1850,14 @@ pub struct PowerLayout {
 /// The 36 px Battery saver row and the 4 px under it.
 pub const SAVER_BLOCK_H: f32 = crate::status_menu::TOGGLE_ROW_H + 4.0;
 
-/// BL4398: the power popover holds only battery info (when present), the three power-profile rows,
-/// and a "Power settings…" footer. Session actions live in the user menu; the Battery saver switch
-/// is no longer here (the bar leaf indicator remains).
+/// BL4955: one profile capsule and the 4 px under it. A capsule holds its circular symbol, the
+/// label, the one-line performance/noise/energy description and the current profile's check.
+pub const PROFILE_CAPSULE_H: f32 = 52.0;
+pub const PROFILE_CAPSULE_PITCH: f32 = PROFILE_CAPSULE_H + 4.0;
+
+/// BL4955: the power popover holds only battery info (when present), the three power-profile
+/// capsules, and a "Power settings…" footer. Session actions live in the user menu; the Battery
+/// saver switch is no longer here (the bar leaf indicator remains).
 pub fn power_layout(has_battery: bool, has_time: bool) -> PowerLayout {
     let mut y = PAD;
     if has_battery {
@@ -1718,8 +1872,10 @@ pub fn power_layout(has_battery: bool, has_time: bool) -> PowerLayout {
     }
     let profile_header_y = y;
     y += ROW_H + 4.0;
-    let profiles = (0..3).map(|i| Row { top: y + i as f32 * 34.0, h: 32.0 }).collect();
-    y += 3.0 * 34.0 - 2.0 + SECTION_GAP;
+    let profiles = (0..3)
+        .map(|i| Row { top: y + i as f32 * PROFILE_CAPSULE_PITCH, h: PROFILE_CAPSULE_H })
+        .collect();
+    y += 3.0 * PROFILE_CAPSULE_PITCH - 4.0 + SECTION_GAP;
     // BL4398: 40 px footer row that opens Settings > Power.
     let settings_footer = Row { top: y, h: 40.0 };
     PowerLayout { profile_header_y, profiles, settings_footer }

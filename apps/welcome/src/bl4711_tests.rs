@@ -89,3 +89,24 @@ fn bl4711_the_light_floor_is_the_bl4477_spec_value() {
     let src = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../compositor/src/window_acrylic.rs")).unwrap();
     assert!(src.contains("lum_floor: if dark { 0.0 } else { 0.35 },"), "BL4711: the light lum_floor must be the BL4477 spec .35");
 }
+
+/// BL4924: the shipped redraw loop presents through the shared glass path, and
+/// the production painter's frame is mostly alpha 0 (the compositor's acrylic
+/// backdrop) with the app's ink opaque.
+#[test]
+fn bl4924_the_welcome_window_is_glass() {
+    let src = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/main.rs")).unwrap();
+    assert!(src.contains("vibrancy::present_glass(&mut window"),
+        "BL4924: the welcome app must present its window through the shared glass path");
+    let theme = Theme::dark();
+    let mut black = Renderer::new(900, 620);
+    let mut white = Renderer::new(900, 620);
+    let mut state = crate::WelcomeState::new();
+    let argb = sankasi_toolkit::vibrancy::glass_argb(&mut black, &mut white, &theme, |b, t| {
+        state.draw(b, t, &mut FontCache::new(16.0))
+    });
+    let a = |p: &u32| (p >> 24) & 0xFF;
+    let clear = argb.iter().filter(|p| a(p) == 0).count();
+    assert!(clear > 0, "the welcome glass frame leaves backdrop to the acrylic (alpha 0), got {clear}/{}", argb.len());
+    assert!(argb.iter().any(|p| a(p) == 255), "the app's ink is opaque on the glass");
+}

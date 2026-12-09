@@ -1,24 +1,25 @@
 # Search vocabulary for the date-time pane (docs/design/settings-host.md section 3.3): terms the pane answers to,
 # declared here rather than derived from its title. Each [[section]] has its own term set so search lands inside it.
+# BL5005: every section declares real terms — empty term sets meant Settings search could not land on those controls.
 
-terms = ["time", "date", "timezone", "ntp", "clock", "calendar"]
+terms = ["time", "date", "timezone", "time zone", "ntp", "clock", "calendar", "synchronise", "synchronize", "world clock", "set date", "set time", "manual"]
 
 [[section]]
 name = "Time Zone"
-terms = []
+terms = ["timezone", "time zone", "city", "country", "region", "location", "world", "gmt", "utc"]
 
 [[section]]
 name = "Automatic Time"
-terms = []
+terms = ["automatic", "auto", "network time", "sync", "synchronise", "synchronize", "ntp"]
 
 [[section]]
 name = "NTP"
-terms = []
+terms = ["ntp", "server", "time server", "pool", "synchronise", "synchronize", "network time protocol"]
 
 [[section]]
 name = "24-Hour Clock"
-terms = []
+terms = ["24-hour", "24 hour", "24h", "military", "am pm", "12-hour", "ampm"]
 
 [[section]]
 name = "Date Format"
-terms = []
+terms = ["date format", "pattern", "strftime", "custom", "format", "clock format"]

@@ -174,7 +174,7 @@ POWER_SUPPLY_MODEL_NAME=LNV-5B10W51864\n";
         let amber = power::BatteryHealth { present: true, design_capacity_uwh: 100, full_charge_capacity_uwh: 60, health_percent: 60, cycle_count: 0, last_full_charge_epoch: None };
         let red = power::BatteryHealth { present: true, design_capacity_uwh: 100, full_charge_capacity_uwh: 59, health_percent: 59, cycle_count: 0, last_full_charge_epoch: None };
         assert_eq!(green.colour_bucket(), "green", "BL2567: ≥80% is green");
-        assert_eq!(amber.colour_bucket(), "amber", "BL2567: 60–79% is amber");
+        assert_eq!(amber.colour_bucket(), "amber", "BL2567: 60-79% is amber");
         assert_eq!(red.colour_bucket(), "red", "BL2567: <60% is red");
     }
 }

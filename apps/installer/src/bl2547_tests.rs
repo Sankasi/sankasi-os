@@ -3,9 +3,9 @@
 //! Save Log (ghost) buttons, right-aligned 12 px apart. Escape does not dismiss it, nothing underneath answers clicks, Retry keeps the
 //! form and starts the run again from the failed step, Save Log writes the log and the dialog stays.
 use super::*;
-use crate::interact::{self, Hit, Outcome};
 use crate::state::{DiskInfo, Step};
 
+use crate::interact::{self, Hit, Outcome};
 fn failed() -> InstallerState {
     let mut s = InstallerState::new(true);
     s.disks = vec![DiskInfo {
@@ -59,8 +59,10 @@ fn bl2547_the_modal_is_420_wide_centred_with_the_code_the_message_and_two_button
     assert!(s.failure_modal_open());
     let (buf, theme) = frame(&s);
     let json = interact::dump_json("Progress", (0.0, 0.0));
-    assert!(json.contains("ERR_DISK_WRITE_0x1A"), "the error code: {json}");
-    assert!(json.contains("Could not write to /dev/sda2. The disk may be full or damaged."), "the message: {json}");
+    // BL4902: plain language — a short heading, no raw error code on screen.
+    assert!(json.contains("Could not prepare the disk"), "the heading: {json}");
+    assert!(json.contains("Writing to /dev/sda2 did not work. Check the disk for damage, then try again."), "the message: {json}");
+    assert!(!json.contains("ERR_"), "no raw error code is shown: {json}");
     let (rx, ry, rw, rh) = rect_of(&Hit::Retry);
     let (sx, sy, sw, sh) = rect_of(&Hit::SaveLog);
     assert_eq!((rh, sh), (36, 36), "both buttons are 36 px tall");

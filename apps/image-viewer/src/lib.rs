@@ -76,10 +76,10 @@ impl ImageMetadata {
 /// Parse GPS latitude/longitude from EXIF into "lat, lon" string.
 fn parse_gps(exif: &exif::Exif) -> Option<String> {
     let lat = exif.get_field(exif::Tag::GPSLatitude, exif::In::PRIMARY)?;
-    let lat_ref = exif.get_field(exif::Tag::GPSLatitudeRef, exif::In::PRIMARY)
+    let _lat_ref = exif.get_field(exif::Tag::GPSLatitudeRef, exif::In::PRIMARY)
         .map(|f| f.display_value().to_string()).unwrap_or_default();
     let lon = exif.get_field(exif::Tag::GPSLongitude, exif::In::PRIMARY)?;
-    let lon_ref = exif.get_field(exif::Tag::GPSLongitudeRef, exif::In::PRIMARY)
+    let _lon_ref = exif.get_field(exif::Tag::GPSLongitudeRef, exif::In::PRIMARY)
         .map(|f| f.display_value().to_string()).unwrap_or_default();
     Some(format!("{}, {}", lat.display_value(), lon.display_value()))
 }
@@ -714,7 +714,7 @@ impl SlideshowState {
         let text = format!("{} / {}", self.current + 1, self.total());
         let tw = font.measure(&text);
         let pad_x: u32 = 12;
-        let pad_y: u32 = 6;
+        let _pad_y: u32 = 6;
         let pill_w = tw as u32 + pad_x * 2;
         let pill_h: u32 = 24;
         let margin: u32 = 16;
@@ -2334,6 +2334,7 @@ mod bl3013_tests {
 #[cfg(test)]
 mod bl2667_tests;
 
+#[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod bl2669_tests;

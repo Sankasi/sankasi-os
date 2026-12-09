@@ -1,3 +1,5 @@
+// BL4845 warnings sweep: items here are test scaffolding or kept for planned use; no runtime behaviour change.
+#![allow(dead_code)]
 //! Installed .deb apps for the Installed tab (BL684).
 //!
 //! An "app" is a package that ships a launcher: a visible `.desktop` file in

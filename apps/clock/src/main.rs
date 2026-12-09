@@ -103,8 +103,8 @@ fn main() {
             },
             None => usage(),
         },
-        /// BL3314: check for alarms missed during suspend and fire them with a summary notification.
-        /// The compositor calls this on resume; `since` is the suspend timestamp (epoch seconds).
+        // BL3314: check for alarms missed during suspend and fire them with a summary notification.
+        // The compositor calls this on resume; `since` is the suspend timestamp (epoch seconds).
         Some("--check-missed") => match id(1) {
             Some(since_epoch) => {
                 let since = chrono::NaiveDateTime::from_timestamp_opt(since_epoch as i64, 0)

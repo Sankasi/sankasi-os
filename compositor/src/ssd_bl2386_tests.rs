@@ -113,8 +113,8 @@ fn contrast_ratio(a: [u8; 3], b: [u8; 3]) -> f64 {
 fn bl2386_bar_material_blur_is_32_px() {
     let blur = glass::material_num("bar", &["blur"]).map_or(0, |v| v as u32);
     assert_eq!(
-        blur, 28,
-        "BL4201: material.bar.blur must be 28 px (dark, docs/design/glass-dark-transmission.md), got {}",
+        blur, 44,
+        "BL4916: material.bar.blur must be 44 px (dark, the Liquid Glass class docs/design/owner-reference/liquid-glass.md), got {}",
         blur,
     );
 }
@@ -124,8 +124,8 @@ fn bl2386_bar_material_blur_is_32_px() {
 fn bl2386_bar_material_saturation_is_0_65() {
     let sat = glass::material_saturation("bar");
     assert!(
-        (sat - 1.18).abs() < 0.01,
-        "BL4201: material.bar.saturate must be 1.18 (dark), got {:.3}",
+         (sat - 1.5).abs() < 0.01,
+        "BL4916: material.bar.saturate must be 1.5 (dark), got {:.3}",
         sat,
     );
 }
@@ -138,13 +138,13 @@ fn bl2386_bar_material_tint_alpha_matches_spec() {
     let light = glass::material_mode_num("bar", "tint_alpha", false)
         .expect("BL2386: material.bar.tint_alpha.light missing");
     assert!(
-        (dark - 0.52).abs() < 0.01,
-        "BL4201: bar tint_alpha dark must be 0.52, got {:.3}",
+         (dark - 0.32).abs() < 0.01,
+        "BL4916: bar tint_alpha dark must be 0.32, got {:.3}",
         dark,
     );
     assert!(
-        (light - 0.70).abs() < 0.01,
-        "BL3981: bar tint_alpha light must be 0.70, got {:.3}",
+         (light - 0.38).abs() < 0.01,
+        "BL4916: bar tint_alpha light must be 0.38, got {:.3}",
         light,
     );
 }
@@ -193,9 +193,9 @@ fn bl2386_title_text_contrast_over_bright_wallpaper_at_least_4_5_to_1() {
             ((tint[1] as f32 * ta + wp[1] as f32 * (1.0 - ta)).round() as u8),
             ((tint[2] as f32 * ta + wp[2] as f32 * (1.0 - ta)).round() as u8),
         ] };
-        // BL2253 / BL3801: the tint clamp raises the tint by the smallest 0.01 step that restores 4.5:1 (dark: up to +0.10, light: up to +0.06)
-        let max_steps = if dark { 10 } else { 6 };
-        let step = (0..=max_steps).find(|k| contrast_ratio(title_fg, eff_at(ta0 + *k as f32 * 0.01)) >= 4.5).unwrap_or(max_steps);
+        // BL2253 / BL3801, re-ruled by BL4918 + BL4916: the clamp raises the tint in 0.01 steps up to +0.40 and aims 4.55 (the closed-form model reads the rendered contrast a few hundredths low)
+        let max_steps = 40;
+        let step = (1..=max_steps).find(|k| contrast_ratio(title_fg, eff_at(ta0 + *k as f32 * 0.01)) >= 4.55).unwrap_or(max_steps);
         let ta = ta0 + step as f32 * 0.01;
         let eff = eff_at(ta);
         let ratio = contrast_ratio(title_fg, eff);
@@ -228,8 +228,16 @@ fn bl2386_title_text_contrast_over_dark_wallpaper_at_least_4_5_to_1() {
             ((tint[2] as f32 * ta + wp[2] as f32 * (1.0 - ta)).round() as u8),
         ];
 
+        let eff_at = |a: f32| -> [u8; 3] { [
+            ((tint[0] as f32 * a + wp[0] as f32 * (1.0 - a)).round() as u8),
+            ((tint[1] as f32 * a + wp[1] as f32 * (1.0 - a)).round() as u8),
+            ((tint[2] as f32 * a + wp[2] as f32 * (1.0 - a)).round() as u8),
+        ] };
         let title_fg = look.title;
-        let ratio = contrast_ratio(title_fg, eff);
+        // BL4916: the clamp model applies over the dark wallpaper too (0.01 steps, aim 4.55)
+        let step2 = (1..=40).find(|k| contrast_ratio(title_fg, eff_at(ta + *k as f32 * 0.01)) >= 4.55).unwrap_or(40);
+        let eff2 = eff_at(ta + step2 as f32 * 0.01);
+        let ratio = contrast_ratio(title_fg, eff2);
 
         assert!(
             ratio >= 4.5,

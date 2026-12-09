@@ -109,7 +109,6 @@ serde_json = "1"
 base64 = "0.22"
 bincode = "1"
 dirs = "6"
-notify = { version = "6", default-features = false, features = ["macos_kqueue"] }
 
 # CG2: GPU composition. EGL and GBM are loaded at run time (khronos-egl "dynamic", libloading), so a machine without
 # them starts on the CPU path.

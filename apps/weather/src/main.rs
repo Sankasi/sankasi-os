@@ -26,6 +26,7 @@ mod bl4174_tests;
 #[cfg(test)]
 mod bl4519_tests;
 mod bl3503_provider_validate;
+#[cfg(test)]
 mod bl4581_tests;
 
 fn main() {

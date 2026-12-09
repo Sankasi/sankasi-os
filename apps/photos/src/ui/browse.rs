@@ -193,6 +193,9 @@ impl PhotosUi {
             // BL4443 (design): on the glass the toolbar is the shared band backing (22 %), not an opaque black slab
             let band = sankasi_toolkit::window_focus::glass_tint(theme, sankasi_toolkit::window_focus::BACKING_BAND).unwrap_or(theme.bg);
             fill(buf, (SIDEBAR_W, 0, w - SIDEBAR_W, TOOLBAR_H), band);
+            // BL4939 (ux/glass-window-media-apps): the toolbar band carries the rim light on the
+            // glass path (liquid-glass.md).
+            sankasi_toolkit::glass::rim_light(buf, SIDEBAR_W, 0, w - SIDEBAR_W, TOOLBAR_H, 0.0, 0.35);
         }
         if let Some(t) = self.place_title() {
             let shown = fit(&fonts.title2, &t, w - SIDEBAR_W - 2 * GRID_PAD - 2 * TOOLBAR_BTN - 40);

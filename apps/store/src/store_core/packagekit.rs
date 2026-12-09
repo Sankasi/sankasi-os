@@ -1,3 +1,5 @@
+// BL4845 warnings sweep: items here are test scaffolding or kept for planned use; no runtime behaviour change.
+#![allow(dead_code)]
 //! PackageKit D-Bus backend trait and fake implementation for headless testing.
 //!
 //! The real backend (`dbus/`) implements this trait against the system PackageKit service.

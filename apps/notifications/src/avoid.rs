@@ -1,3 +1,4 @@
+#![cfg_attr(not(test), allow(dead_code))]
 //! Keeping the toast stack clear of an open top-bar popover. The bar writes the popover's rectangle (logical px) to
 //! `$XDG_RUNTIME_DIR/sankasi/bar-popover-rect` as `{"namespace":"sankasi-user-menu","x":1637,"y":32,"w":280,"h":311}` while a
 //! popover is open and removes the file when it closes. The toast surface is anchored top-right; if the cards would overlap the

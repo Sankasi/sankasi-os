@@ -219,6 +219,13 @@ fn handle_bar_request(store: &NotificationStore, req: BarRequest) -> BarResponse
             store.clear_app(&app);
             BarResponse::Ok
         }
+        // BL4954: snooze one app's notifications for `minutes` (0 ends it).
+        BarRequest::SnoozeApp(app, minutes) => {
+            store.snooze_app(&app, minutes);
+            BarResponse::Ok
+        }
+        // BL4954: when this app's snooze ends (unix secs; 0 when it is not snoozed).
+        BarRequest::GetSnooze(app) => BarResponse::SnoozedUntil(store.snoozed_until(&app).unwrap_or(0)),
         // BL466: clear a single notification from history (and dismiss its toast if still showing).
         BarRequest::ClearOne(id) => {
             store.remove_notification(id);
@@ -381,6 +388,9 @@ fn run_toast_ui(store: NotificationStore) {
 
     // Live theme: re-reads ~/.config/sankasi/look each frame so Notifications
     // switches between light/dark without restart when desktop.json changes.
+    // BL4845: the redraw loop below always re-reads the live theme first; the
+    // initial value only seeds the variable before its first real use.
+    #[allow(unused_assignments)]
     let mut theme = sankasi_ui::theme::current_theme();
 
     // Toast area: bottom-right corner, 380px wide, enough height for 5 toasts.
@@ -592,14 +602,23 @@ pub fn spinner_angle(now_ms: u64, reduce_motion: bool) -> f32 {
 }
 
 /// Rectangles (x, y, w, h) of the action pills on a card `(x, y, w, h)` for label widths, left-aligned under the text.
+/// BL4913: the pills never run past the card's right edge — a row wider than the card shrinks every pill
+/// proportionally (48 px floor), so "Open" and "Show in Files" stay fully visible on the 348 px card
+/// at every resolution (VMware tester, 7 Dec).
 pub fn toast_action_rects(card: (i32, i32, u32, u32), label_widths: &[i32]) -> Vec<(i32, i32, u32, u32)> {
+    let avail = card.2 as i32 - 62 - 16;
+    let want: Vec<i32> = label_widths.iter().map(|lw| (lw + 2 * TOAST_PILL_PAD).max(48)).collect();
+    let gaps = 8 * (want.len().saturating_sub(1)) as i32;
+    let total: i32 = want.iter().sum::<i32>() + gaps;
+    let k = if total > avail && total > 0 { avail as f32 / total as f32 } else { 1.0 };
+    let widths: Vec<i32> = want.iter().map(|w| ((*w as f32 * k).round() as i32).max(48)).collect();
     let mut x = card.0 + 62;
-    label_widths
+    widths
         .iter()
-        .map(|lw| {
-            let w = (lw + 2 * TOAST_PILL_PAD).max(48);
-            let r = (x, card.1 + card.3 as i32 - 16 - 28, w as u32, 28u32);
-            x += w + 8;
+        .map(|w| {
+            let w = (*w).max(0) as u32;
+            let r = (x, card.1 + card.3 as i32 - 16 - 28, w, 28u32);
+            x += w as i32 + 8;
             r
         })
         .collect()
@@ -622,6 +641,7 @@ fn fit_text(font: &FontCache, text: &str, max_w: i32) -> String {
 }
 
 /// Draw active toast popups stacked from the bottom-right (Design mockup layout).
+#[cfg_attr(not(test), allow(dead_code))] // BL4845: exercised by the in-file render tests
 fn draw_toasts(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, store: &NotificationStore) {
     draw_toasts_at(buf, theme, font, store, &std::collections::HashMap::new());
 }
@@ -960,6 +980,7 @@ fn format_relative_time(ts: u64) -> String {
 }
 
 /// Format a unix timestamp into a short time string (HH:MM).
+#[cfg_attr(not(test), allow(dead_code))] // BL4845: exercised by format_time_produces_valid_string
 fn format_time(ts: u64) -> String {
     let secs = ts % 86400;
     let hours = (secs / 3600) % 24;
@@ -1706,4 +1727,63 @@ fn bl1347_notification_action_uses_selected_pixels() {
   bl1347_support::exercise(if t.dark {"notification-dark"} else {"notification-light"},&t,(r.0,r.1,r.2 as i32,r.3 as i32),(layer_ui::SURFACE_W,layer_ui::SURFACE_H),
    |b| draw_toasts_at(b,&t,&mut font,&store,&ages));
  }
+}
+
+#[cfg(test)]
+mod bl4913_tests {
+    use super::*;
+
+    /// BL4913 (VMware tester, 7 Dec): the toast's action pills never run past the card's
+    /// right edge — a row wider than the card is shrunk so every pill is fully inside.
+    #[test]
+    fn bl4913_action_pills_stay_inside_the_card_at_every_width() {
+        let card = (16, 16, 348, 104); // the real toast card: 380 surface - 2*16 margin
+        // "Open" + "Show in Files" at 13 px: what used to overflow
+        let widths = [30, 78];
+        let pills = toast_action_rects(card, &widths);
+        assert_eq!(pills.len(), 2);
+        for (x, y, w, h) in &pills {
+            assert_eq!(*y, card.1 + card.3 as i32 - 16 - 28);
+            assert_eq!(*h, 28);
+            assert!(x + *w as i32 <= card.0 + card.2 as i32, "pill {:?} runs past the card's right edge", (x, y, w, h));
+            assert!(*x >= card.0 + 62, "pill starts at the text's x");
+        }
+        assert!(pills[1].0 + pills[1].2 as i32 <= card.0 + card.2 as i32 - 8, "the last pill clears the card's edge");
+    }
+
+    /// BL4913: small pills are untouched by the shrink (the 48 px floor holds).
+    #[test]
+    fn bl4913_short_action_rows_keep_their_size() {
+        let card = (16, 16, 348, 104);
+        let pills = toast_action_rects(card, &[30, 40]);
+        assert!(pills.iter().all(|p| p.2 >= 48), "the 48 px floor");
+        assert!(pills.iter().all(|(x, _, w, _)| x + *w as i32 <= card.0 + card.2 as i32));
+    }
+
+    /// BL4913 part 2: the screenshot toast shows the real capture as its badge —
+    /// the compositor sends the file's path as the notification icon, and the
+    /// shipped toast draws that image (not the letter fallback) when it decodes.
+    #[test]
+    fn bl4913_screenshot_path_icon_draws_the_real_thumbnail() {
+        // A 64x64 PNG in a strong colour no theme token shares.
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Screenshot-2.png");
+        {
+            use png::{ColorType, Encoder, BitDepth};
+            let f = std::fs::File::create(&path).unwrap();
+            let mut enc = Encoder::new(f, 64, 64);
+            enc.set_color(ColorType::Rgb);
+            enc.set_depth(BitDepth::Eight);
+            let mut wtr = enc.write_header().unwrap();
+            let row = vec![200u8; 64 * 3];
+            let data: Vec<u8> = (0..64).flat_map(|_| row.clone()).collect();
+            wtr.write_image_data(&data).unwrap();
+        }
+        // The shipped loader resolves a file-path icon directly.
+        let ic = crate::appicon::icon_for("Sankasi Screenshot", &path.to_string_lossy(), 28);
+        assert!(ic.is_some(), "BL4913: the screenshot file path must decode into the toast's badge thumbnail");
+        // And the letter-fallback path still wins when the file is unreadable.
+        let miss = crate::appicon::icon_for("Sankasi Screenshot", "/nonexistent/Screenshot-9.png", 28);
+        assert!(miss.is_none(), "a missing path must not resolve (the letter tile stays)");
+    }
 }

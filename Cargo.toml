@@ -8,6 +8,7 @@ exclude = ["compositor/third_party/smithay"]
 # compositor/src/installed_app.rs also guards against this.
 members = [
     "crates/sankasi-env",
+    "crates/sankasi-audio-state",
     "compositor",
     "compositor/decode",
     "compositor/desktop-actions",
@@ -53,6 +54,7 @@ members = [
     "crates/sankasi-appui",
     "crates/sankasi-appmenu",
     "crates/sankasi-print",
+    "crates/sankasi-power-state",
     "crates/motion",
     "crates/pane",
     "crates/permissions",

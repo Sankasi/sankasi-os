@@ -3,7 +3,7 @@
 //! radius xs), the file name, the percentage, the elapsed time and a cancel button. The submenu lists the five formats with a radio
 //! on the current one, 32 px rows, and "Compress here" after a separator.
 
-use crate::archive_job::{self, Format, Job, State};
+use crate::archive_job::{Format, Job, State};
 use crate::controls::{self, Act};
 use sankasi_toolkit::controls::{aa_round_rect, aa_round_rect_a};
 use sankasi_toolkit::render::Renderer;

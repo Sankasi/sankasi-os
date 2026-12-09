@@ -16,7 +16,7 @@ pub enum Action {
     ViewToggle,
 }
 
-/// Toolbar widget state.
+// Toolbar widget state.
 thread_local! {
     /// BL1591/BL1593: whether a mode beyond list/grid/columns (tree, gallery, timeline) is active; tints the modes button.
     static MODES_ON: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -262,7 +262,10 @@ impl Toolbar {
         if l.modes.1 > 0 {
             // BL4728: 60 px segments — every view label keeps at least 12 px of
             // clear space on either side (56 px left "Compact" with only 8).
-            let seg_w = 68i32;
+            // BL4959: the segment width follows the pill's laid-out width (it
+            // shrinks to 52 px per segment at narrow middles instead of the
+            // pill being dropped for duplicated controls).
+            let seg_w = (l.modes.1 / 4).max(1);
             let pill_x = x_off + l.modes.0;
             let pill_y = y_off + d.top;
             let pill_h = d.h as u32;
@@ -479,22 +482,34 @@ pub fn layout(width: u32) -> Layout {
     // BL4722: the pill keeps a full 12 px (space(3)) gap to the view-mode
     // button on both sides, so the view controls read as one airy group
     // instead of a cramped cluster.
-    let room_with_pill = (right_edge - s3 - pill_w) - s4 - m0;
-    let show_pill = cycle.1 > 0 && room_with_pill >= 512;
+    // BL4959 (review 2026-12-08-1150, 10-files: "view controls consolidated
+    // into one capsule"): wherever the view-mode button shows (from 560 px),
+    // the 4-segment pill IS the one view control; its segments shrink (68 px
+    // down to a 52 px floor) before the duplicated List/Grid switch and
+    // Details button are ever brought back, and the middle keeps a 330 px
+    // minimum (path 120 + gap + search floor) so location and search survive.
+    const PILL_MAX: i32 = 272; // 4 × 68
+    const PILL_SEG_FLOOR: i32 = 52;
+    const MIDDLE_FLOOR: i32 = 330;
+    let room_for_pill = (right_edge - s3 - s4 - m0 - MIDDLE_FLOOR).max(0);
+    let pill_w_fit = PILL_MAX.min(room_for_pill);
+    let show_pill = cycle.1 > 0 && pill_w_fit / 4 >= PILL_SEG_FLOOR;
     // BL4425 (design 17:39: "text view selectors compete with additional view icons"): where the pill shows, it is the one view control; the
     // List/Grid switch and the Details (columns) button, which it duplicates, are not shown and New Folder takes the right margin. The
     // rest keeps the place the decision above gave it, so the path bar and search do not move.
     let (view, columns, new_folder) = if show_pill { ((w - s4, 0), (w - s4, 0), (w - s4 - b, b)) } else { (view, columns, new_folder) };
-    let modes = if show_pill { (right_edge - s3 - pill_w, pill_w) } else { (sort.0, 0) };
+    let modes = if show_pill { (right_edge - s3 - pill_w_fit, pill_w_fit) } else { (sort.0, 0) };
     let m1 = (if modes.1 > 0 { modes.0 } else { right_edge }) - s4;
     let avail = (m1 - m0).max(0);
     let gap = s3.min(avail);
     // At narrow widths Search and Sort retain real hit targets as compact
     // icons. The location keeps the space released by their optional labels.
     let (path_w, search_w) = if b < BUTTON_W {
-        // Keep the familiar compact folder target; Search receives the space
-        // released by the denser action groups, including while it is idle.
-        let path = BUTTON_W.min((avail - gap - b).max(0));
+        // BL4936 (design loop 11): a narrow or tiled window keeps the location
+        // context: the path bar keeps up to 120 px (enough for fit_breadcrumbs's
+        // protected rightmost segment) before Search takes the rest, instead of
+        // collapsing to the 32 px folder glyph that hid the location.
+        let path = BUTTON_W.max(((avail - gap - b).max(0)).min(120));
         (path, (avail - gap - path).max(0))
     } else {
         let search = if avail < 360 { b.min((avail - gap).max(0)) }
@@ -896,21 +911,26 @@ mod tests {
     }
 
     /// BL1124: right-hand action buttons (new_folder→columns, columns→view) have consistent 8 px gaps.
-    /// BL4425 (design 4 Dec 17:39: "text view selectors compete with additional view icons"): the List/Grid switch and the Details (columns) button show only where the 4-segment pill does not: the gaps are measured at 1280 (no pill), and at 1920 (the pill) the two buttons are not there.
+    /// BL4425 (design 4 Dec 17:39: "text view selectors compete with additional view icons") and BL4959 (review
+    /// 2026-12-08-1150, 10-files: view controls consolidated into one capsule): the gaps are measured at 960, where
+    /// the middle is too narrow for the pill and the buttons show; at 1280 and 1920 the pill IS the one view control
+    /// and the duplicated List/Grid switch and Details button are not shown.
     #[test]
     fn bl1124_action_buttons_have_consistent_8px_gap() {
-        crate::layout::set_window_w(1280);
-        let l = layout(1280 - crate::layout::sidebar_w());
-        assert_eq!(l.modes.1, 0, "no pill at 1280: the buttons are the view controls");
+        crate::layout::set_window_w(960);
+        let l = layout(960 - crate::layout::sidebar_w());
+        assert_eq!(l.modes.1, 0, "no pill at 960: the middle is too narrow, the buttons are the view controls");
         // BL4602: BL4722 gives the right cluster group-token breathing room (space(3) at normal widths)
         let expected = crate::layout::space(3);
         let gap_nc = l.columns.0 - (l.new_folder.0 + BUTTON_W);
         let gap_cv = l.view.0 - (l.columns.0 + BUTTON_W);
         assert_eq!(gap_nc, expected, "BL1124: new_folder→columns gap must be {} px, got {}", expected, gap_nc);
         assert_eq!(gap_cv, expected, "BL1124: columns→view gap must be {} px, got {}", expected, gap_cv);
-        crate::layout::set_window_w(1920);
-        let l = layout(1920 - crate::layout::sidebar_w());
-        assert!(l.modes.1 > 0 && l.columns.1 == 0 && l.view.1 == 0, "at 1920 the pill is the view control, not a second set of buttons: {l:?}");
+        for win_w in [1280u32, 1920] {
+            crate::layout::set_window_w(win_w);
+            let l = layout(win_w - crate::layout::sidebar_w());
+            assert!(l.modes.1 > 0 && l.columns.1 == 0 && l.view.1 == 0, "at {win_w} the pill is the one view control, not a second set of buttons: {l:?}");
+        }
     }
 
     /// BL4728 (design loop 7: view labels need comfortable separation): each of the
@@ -941,9 +961,9 @@ mod tests {
     /// BL1124: all measured inter-button gaps are identical, proving uniformity.
     #[test]
     fn bl1124_all_inter_button_gaps_are_uniform() {
-        // BL4425 (design 4 Dec 17:39: "text view selectors compete with additional view icons"): the List/Grid switch and the Details (columns) button show only where the 4-segment pill does not: measured at 1280, where all of them show
-        crate::layout::set_window_w(1280);
-        let l = layout(1280 - crate::layout::sidebar_w());
+        // BL4425/BL4959: the List/Grid switch and the Details (columns) button show only where the 4-segment pill does not fit: measured at 960, where all of them show (at 1280 and 1920 the pill is the one view control).
+        crate::layout::set_window_w(960);
+        let l = layout(960 - crate::layout::sidebar_w());
         // BL4602: the nav gaps keep space(2); the right cluster breathes with BL4722's space(3)
         // BL4602: the navigation gaps keep BL1124's space(2); the right cluster
         // breathes with BL4722's group token space(3) — each at its own token.
@@ -1059,9 +1079,15 @@ mod tests {
         // Responsive path bar: at wide (1920), medium (1280) and narrow
         // (960) widths the path bar stays positive and grows/shrinks
         // monotonically with available space.
+        // BL4959 (review 2026-12-08-1150, 10-files: view controls consolidated
+        // into one capsule): the 4-segment pill shows from 1280 and not at 960,
+        // so 1280→960 crosses a view-control regime and the middle keeps less
+        // room at 1280; the monotonic check applies within each regime
+        // (1920→1280, both with the pill) and to the path's own floor rules.
         let sidebar_w = crate::layout::sidebar_w();
         let widths = [1920u32, 1280u32, 960u32];
         let mut prev_path_w: Option<i32> = None;
+        let mut prev_pill: Option<i32> = None;
         for &win_w in &widths {
             crate::layout::set_window_w(win_w);
             let l = layout(win_w - sidebar_w);
@@ -1071,18 +1097,22 @@ mod tests {
                 win_w,
                 l.path.1
             );
-            if let Some(prev) = prev_path_w {
-                assert!(
-                    l.path.1 <= prev,
-                    "BL1224: path bar must shrink as window narrows \
-                     ({} px -> {} px, but path grew from {} to {})",
-                    widths[widths.iter().position(|&w| w == win_w).unwrap() - 1],
-                    win_w,
-                    prev,
-                    l.path.1
-                );
+            if let (Some(prev), Some(prev_pill)) = (prev_path_w, prev_pill) {
+                let same_regime = (l.modes.1 > 0) == (prev_pill > 0);
+                if same_regime {
+                    assert!(
+                        l.path.1 <= prev,
+                        "BL1224: path bar must shrink as window narrows \
+                         ({} px -> {} px, but path grew from {} to {})",
+                        widths[widths.iter().position(|&w| w == win_w).unwrap() - 1],
+                        win_w,
+                        prev,
+                        l.path.1
+                    );
+                }
             }
             prev_path_w = Some(l.path.1);
+            prev_pill = Some(l.modes.1);
         }
 
         // Minimum usability: even at 960 px the path bar is wide enough

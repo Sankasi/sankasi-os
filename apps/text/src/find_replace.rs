@@ -11,6 +11,8 @@
 //! - Match count label: "n of m" in text_secondary 13 px
 //! - Bar background: material.chrome glass (blur 14, tint α 0.72 dark / 0.78 light)
 
+// BL4845: this module is not yet wired into the shipped binary; keep it warning-clean without dead-code noise (its tests still run).
+#![cfg_attr(not(test), allow(dead_code))]
 use regex::Regex;
 use std::time::Instant;
 

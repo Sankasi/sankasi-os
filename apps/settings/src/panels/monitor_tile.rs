@@ -48,6 +48,10 @@ pub(crate) struct TileSpec<'a> {
     pub resolution: &'a str,
     /// The current wallpaper, scaled to the screen; None paints the fallback field.
     pub thumb: Option<&'a crate::system_info::WallpaperThumbnail>,
+    /// BL4890: the refresh rate and scale the caption shows with the resolution
+    /// (vs-macOS review: "showing physical relationships, scale and refresh rate together").
+    pub refresh_hz: u32,
+    pub scale: f64,
     pub hover: bool,
     pub selected: bool,
     pub focus_ring: bool,
@@ -82,6 +86,22 @@ pub(crate) fn flash_level(ms: u64, reduced: bool) -> Option<f32> {
         Some(1.0 - (ms - FLASH_IN_MS - FLASH_HOLD_MS) as f32 / FLASH_OUT_MS as f32)
     } else {
         None
+    }
+}
+
+/// BL4890: the caption's detail line — resolution, scale and refresh rate together
+/// (vs-macOS review: "showing physical relationships, scale and refresh rate together").
+pub(crate) fn bl4890_caption(resolution: &str, scale: f64, refresh_hz: u32) -> String {
+    let scale = if scale.is_finite() && scale > 0.0 { scale } else { 1.0 };
+    let scale_txt = if (scale - scale.round()).abs() < 0.01 {
+        format!("{}x", scale.round() as i64)
+    } else {
+        format!("{scale:.2}x")
+    };
+    if refresh_hz > 0 {
+        format!("{resolution} · {scale_txt} · {refresh_hz} Hz")
+    } else {
+        format!("{resolution} · {scale_txt}")
     }
 }
 
@@ -181,12 +201,17 @@ pub(crate) fn draw_tile(buf: &mut Renderer, theme: &Theme, font: &mut FontCache,
     }
     // BL4466: single-monitor compact card draws the caption beside the tile (right-aligned,
     // vertically centred) instead of below it. Multi-monitor keeps the centred-below layout.
+    // BL4890: the caption's second line carries resolution, scale and refresh rate together
+    // (vs-macOS review: "showing physical relationships, scale and refresh rate together").
+    let detail = bl4890_caption(t.resolution, t.scale, t.refresh_hz);
     if t.caption_beside {
         let cap_x = t.x + t.w + 8;
         let cap_cy = t.y + t.h / 2;
         let name = fit_row_text(font, t.name, (t.caption_w - 8).max(16) as u32);
         draw_text(buf, font, cap_x, cap_cy - CAPTION_LINE, &name, if t.selected { accent } else { primary_ink });
-        draw_text(buf, font, cap_x, cap_cy + CAPTION_LINE_GAP, t.resolution, muted);
+        let dw = font.measure(&detail).ceil() as i32;
+        let dx = (cap_x + (t.caption_w - 8).max(16) as i32).max(cap_x) - dw;
+        draw_text(buf, font, dx, cap_cy + CAPTION_LINE_GAP, &detail, muted);
     } else {
         // the caption: the model name (the connector when no model is known) and the effective resolution, centred under the stand
         let cap_y = t.y + t.h + STAND_H + CAPTION_GAP;
@@ -194,8 +219,8 @@ pub(crate) fn draw_tile(buf: &mut Renderer, theme: &Theme, font: &mut FontCache,
         let name = fit_row_text(font, t.name, (t.caption_w.max(t.w) - 16).max(16) as u32);
         let nw = font.measure(&name).ceil() as i32;
         draw_text(buf, font, cx - nw / 2, cap_y, &name, if t.selected { accent } else { primary_ink });
-        let rw = font.measure(t.resolution).ceil() as i32;
-        draw_text(buf, font, cx - rw / 2, cap_y + CAPTION_LINE + CAPTION_LINE_GAP, t.resolution, muted);
+        let rw = font.measure(&detail).ceil() as i32;
+        draw_text(buf, font, cx - rw / 2, cap_y + CAPTION_LINE + CAPTION_LINE_GAP, &detail, muted);
     }
     // keyboard focus: the shared 2-colour ring on the bezel's outer boundary (never a thick blue box)
     if t.focus_ring {

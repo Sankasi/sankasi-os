@@ -34,7 +34,7 @@ pub fn set_index_worker_count(n: usize) {
 /// Signal that a budget was exceeded (cache cap or worker limit).
 pub fn record_budget_exceeded() {
     BUDGET_EXCEEDED.fetch_add(1, Ordering::Relaxed);
-    crate::debug::log("BL2270: memory budget exceeded — thumbnail cache or worker limit");
+    crate::debug::log("BL2270: memory budget exceeded - thumbnail cache or worker limit");
 }
 
 /// Whether any budget violation has been recorded since process start.

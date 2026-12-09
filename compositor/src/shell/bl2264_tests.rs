@@ -148,8 +148,8 @@ fn bl2264_near_white_wallpaper_clamp_keeps_4_5_to_1_and_raises_at_most_0_06() {
         .collect();
     assert!(bad.is_empty(), "BL2264: text_primary under 4.5:1 over near-white wallpaper:\n{}", bad.join("\n"));
 
-    // Assert clamp amounts do not exceed the bound: +0.06 (light), +0.10 (dark: BL3801, the dark tints were lowered to 0.52 / 0.54 by BL4201)
-    assert!(max_clamp <= 0.1001, "BL2264: tint clamp raised by {:.4}, exceeds the dark max 0.10", max_clamp);
+    // Assert clamp amounts do not exceed the bound: +0.40 on both looks (BL4918: the Liquid Glass tints are 0.34 dark / 0.38 light)
+    assert!(max_clamp <= 0.4001, "BL2264: tint clamp raised by {:.4}, exceeds the max 0.40", max_clamp);
 }
 
 #[test]

@@ -1,7 +1,7 @@
 //! BL2047, BL2071 to BL2080 (Files batch 4): the Overview scope label, the context menu's predicates, the application menu,
 //! the Trash restore guide, the This computer group, work profiles, raw metadata and explicit cross-pane transfers. New visuals
 //! use existing tokens and stay design-pending.
-use crate::capabilities::{capabilities_for, detect, CapabilitySet, ProviderKind};
+use crate::capabilities::{detect, CapabilitySet, ProviderKind};
 use crate::commands::Id;
 use crate::model::FileModel;
 use std::path::{Path, PathBuf};
@@ -32,7 +32,7 @@ impl FileModel {
 use crate::view::ContextAction as A;
 
 /// Whether `action` is offered at all for this selection and place; unsupported single-purpose actions are absent.
-pub fn offered(action: A, is_dir: bool, count: usize, path: &Path, caps: &CapabilitySet) -> bool {
+pub fn offered(action: A, is_dir: bool, count: usize, path: &Path, _caps: &CapabilitySet) -> bool {
     let kind = detect(path);
     let remote = matches!(kind, ProviderKind::Smb | ProviderKind::Sftp);
     match action {

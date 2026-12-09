@@ -9,9 +9,26 @@
 //! dialog; failed parse shows error banner with retry button.
 
 use sankasi_document_viewer::{
-    PdfOpenResult, PdfState, SearchState, DEBOUNCE_MS, HIGHLIGHT_UNDERLINE_PX, NO_RESULTS_TEXT,
-    PILL_BADGE_RADIUS, SEARCH_BAR_HEIGHT, SEARCH_BAR_WIDTH, MAX_FAST_OPEN_BYTES,
-    PDF_OPEN_BUDGET_MS,
+    PdfOpenResult, PdfState, MAX_FAST_OPEN_BYTES, PDF_OPEN_BUDGET_MS,
+};
+
+/// BL4988: the shipped window path — a Liquid Glass window loop (the BL4924
+/// route) running the BL4988 DocUi over the existing search/zoom models.
+
+/// BL4988: the Open action asks the session portal for one PDF (as Image Viewer's chooser does).
+fn open_dialog() -> Option<String> {
+    let out = std::process::Command::new("sankasi-files")
+        .args(["--pick", "--filter", "PDF|application/pdf"])
+        .output()
+        .ok()?;
+    let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    (!s.is_empty()).then_some(s)
+}
+
+#[cfg(test)]
+use sankasi_document_viewer::{
+    SearchState, DEBOUNCE_MS, HIGHLIGHT_UNDERLINE_PX, NO_RESULTS_TEXT,
+    PILL_BADGE_RADIUS, SEARCH_BAR_HEIGHT, SEARCH_BAR_WIDTH,
 };
 use std::env;
 use std::path::Path;
@@ -20,7 +37,7 @@ use std::time::Instant;
 /// Simulate opening a PDF file. In production this would call mupdf; here we
 /// validate the file exists, check size budget, and exercise the PdfState
 /// lifecycle so the binary is wired to the library's public API.
-fn try_open_pdf(path: &str, state: &mut PdfState) -> PdfOpenResult {
+fn try_open_pdf(path: &str, _state: &mut PdfState) -> PdfOpenResult {
     let p = Path::new(path);
     if !p.exists() {
         return PdfOpenResult::ParseError(format!("File not found: {}", path));
@@ -59,9 +76,11 @@ fn main() {
     let args: Vec<String> = env::args().collect();
     let mut state = PdfState::new();
 
+    // BL4988: the shipped window path — a Liquid Glass window (the BL4924 route)
+    // with the toolbar, states and shortcuts; the CLI open report stays for a FILE argument.
     if args.len() < 2 {
-        eprintln!("usage: sankasi-document-viewer FILE.pdf");
-        std::process::exit(1);
+        run_window();
+        return;
     }
     let path = &args[1];
 
@@ -111,7 +130,7 @@ fn main() {
         }
         PdfOpenResult::ParseError(msg) => {
             state.set_error(&msg);
-            eprintln!("BL2863: error — {}", msg);
+            eprintln!("BL2863: error - {}", msg);
             // Demonstrate retry path.
             if let Some(retry_path) = state.retry() {
                 eprintln!("BL2863: retrying {}", retry_path);
@@ -287,5 +306,89 @@ mod bl2865_wiring_tests {
             "BL2865: match count label must contain count, got '{}'",
             label
         );
+    }
+}
+// BL4988: the shipped window loop — a Liquid Glass window (the BL4924 route) that
+// presents through the shared glass path, drawing the BL4988 DocUi (toolbar, thumbnail
+// rail, empty/loading/error states, shortcuts).
+fn run_window() {
+    use sankasi_document_viewer::ui::{Action, DocUi, View, TOOLBAR_H};
+    use sankasi_appui::Fonts;
+    use sankasi_toolkit::render::Renderer;
+    use sankasi_toolkit::window::{Window, WindowConfig, WindowEvent};
+
+    let mut window = match Window::new_with_size_limits(
+        WindowConfig { title: "Document Viewer \u{2014} Sankasi OS".into(), width: 900, height: 700, app_id: "sankasi-document-viewer".into() },
+        (520, 420),
+        (0, 0),
+    ) {
+        Ok(w) => w,
+        Err(e) => {
+            eprintln!("sankasi-document-viewer: no window: {e}");
+            std::process::exit(1);
+        }
+    };
+    let mut theme = sankasi_ui::theme::current_theme();
+    let mut ui = DocUi::new();
+    let mut fonts = Fonts::new();
+    let mut scale = window.scale_f();
+    let (mut lw, mut lh) = (900u32, 700u32);
+    let mut renderer = Renderer::new_scaled_f(lw, lh, scale);
+    let mut glass_white = Renderer::new(1, 1);
+    let mut pointer = (0i32, 0i32);
+    // BL4924: the window is glass — the one toolkit helper draws it twice (root black, white)
+    // and presents the alpha frame; the opaque fallback draws the same frame when glass is off.
+    let present = |window: &mut Window, renderer: &mut Renderer, glass_white: &mut Renderer, theme: &sankasi_ui::theme::Theme, ui: &mut DocUi, fonts: &mut Fonts, lw: u32, lh: u32| {
+        if !sankasi_toolkit::vibrancy::present_glass(window, renderer, glass_white, theme, |b, t| ui.draw(b, t, fonts, (lw, lh))) {
+            ui.draw(renderer, theme, fonts, (lw, lh));
+            window.present(renderer.pixels());
+        }
+    };
+    present(&mut window, &mut renderer, &mut glass_white, &theme, &mut ui, &mut fonts, lw, lh);
+    while !window.is_closed() {
+        let events = window.wait_events_or_fds(&[], 200);
+        let mut redraw = events.is_empty() && ui.search.active;
+        for ev in &events {
+            match ev {
+                WindowEvent::RedrawNeeded => redraw = true,
+                WindowEvent::Resized { width, height } => {
+                    lw = (*width).max(1);
+                    lh = (*height).max(1);
+                    scale = window.scale_f();
+                    renderer.rescale_f(lw, lh, scale);
+                    redraw = true;
+                }
+                WindowEvent::Closed => return,
+                WindowEvent::PointerMotion { x, y } => {
+                    pointer = (*x as i32, *y as i32);
+                    redraw = true;
+                }
+                WindowEvent::PointerButton { button: 272, pressed: true } => {
+                    let asked = ui.click(pointer.0, pointer.1);
+                    match asked {
+                        Some(Action::Open | Action::Retry) => {
+                            // the chooser/open retry lands here in a follow-up; the click redraws
+                            redraw = true;
+                        }
+                        Some(_) => redraw = true,
+                        None => {}
+                    }
+                }
+                WindowEvent::Key { keycode, pressed: true, modifiers } => {
+                    for a in ui.key(*keycode, modifiers.ctrl) {
+                        if matches!(a, Action::Open | Action::Retry) {
+                            ui.view = View::Loading { path: String::new() };
+                        }
+                    }
+                    redraw = true;
+                }
+                _ => {}
+            }
+        }
+        if redraw {
+            theme = sankasi_ui::theme::current_theme();
+            let _ = TOOLBAR_H;
+            present(&mut window, &mut renderer, &mut glass_white, &theme, &mut ui, &mut fonts, lw, lh);
+        }
     }
 }

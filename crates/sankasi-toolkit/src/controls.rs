@@ -212,20 +212,51 @@ pub fn draw_tile_focus_ring(buf: &mut Renderer, theme: &Theme, x: i32, y: i32, w
 /// selection uses the theme's quieter selected role over frosted material.
 pub fn selected_row_solid_bg(theme: &Theme) -> [u8; 3] {
     let fill = theme.token("selected").unwrap_or_else(|| lerp(theme.panel, theme.accent, 0.24));
-    if fill != theme.accent { return fill; }
-    let subdued = lerp(theme.panel, theme.accent, 0.24);
-    if subdued != theme.accent { return subdued; }
-    // A panel-coloured accent makes both blends identical. Use a neutral surface
-    // shift so persistent selection still differs from the primary action body.
-    let neutral = if sankasi_ui::theme::contrast(theme.panel, [0, 0, 0])
-        > sankasi_ui::theme::contrast(theme.panel, [255, 255, 255]) {
-        [0, 0, 0]
-    } else {
-        [255, 255, 255]
+    let fill = if fill != theme.accent { fill } else { lerp(theme.panel, theme.accent, 0.24) };
+    if fill == theme.accent {
+        // A panel-coloured accent makes every panel-accent blend identical (and
+        // the deepening below a no-op). Use a neutral surface shift so persistent
+        // selection still differs from the primary action body.
+        let neutral = if sankasi_ui::theme::contrast(theme.panel, [0, 0, 0])
+            > sankasi_ui::theme::contrast(theme.panel, [255, 255, 255]) {
+            [0, 0, 0]
+        } else {
+            [255, 255, 255]
+        };
+        return lerp(theme.panel, neutral, 0.12);
+    }
+    // BL4883: the selected face must stay visually distinct from the idle raised
+    // surface in every theme (a light-theme `selected` token can sit within
+    // ~23 RGB units of it). Deepen toward the accent until it reads apart.
+    let idle = raised(theme);
+    let dist = |a: [u8; 3], b: [u8; 3]| -> f64 {
+        let (dr, dg, db) = (a[0] as f64 - b[0] as f64, a[1] as f64 - b[1] as f64, a[2] as f64 - b[2] as f64);
+        (dr * dr + dg * dg + db * db).sqrt()
     };
-    lerp(theme.panel, neutral, 0.12)
+    if dist(fill, idle) >= 30.0 {
+        return fill;
+    }
+    // A custom accent can itself sit within 30 units of the idle face, making the
+    // panel-accent blend unable to ever clear the bar (and t=1 would return the
+    // primary fill verbatim). Fall back to mixing the token fill toward the
+    // foreground, which always moves away from a mid surface.
+    let (mut lo, mut hi) = (0.24f32, 1.0f32);
+    for _ in 0..24 {
+        let t = (lo + hi) / 2.0;
+        if dist(lerp(theme.panel, theme.accent, t), idle) < 30.0 { lo = t } else { hi = t }
+    }
+    let deepened = lerp(theme.panel, theme.accent, hi);
+    if dist(deepened, idle) >= 30.0 && deepened != theme.accent {
+        return deepened;
+    }
+    let (mut lo, mut hi) = (0.0f32, 1.0f32);
+    for _ in 0..24 {
+        let t = (lo + hi) / 2.0;
+        let c = crate::anim::mix(fill, theme.fg, t);
+        if dist(c, idle) < 30.0 || c == theme.accent { lo = t } else { hi = t }
+    }
+    crate::anim::mix(fill, theme.fg, hi)
 }
-
 /// Persistent selection keeps normal text/icon ink when readable. A legacy
 /// selected-foreground override is only a fallback for incompatible custom palettes.
 pub fn selected_row_solid_fg(theme: &Theme) -> [u8; 3] {
@@ -239,6 +270,36 @@ pub fn selected_row_solid_fg(theme: &Theme) -> [u8; 3] {
 
 /// The leading marker keeps at least 3:1 contrast on the actual selection body.
 /// Derive it from the active accent: accent_text may belong to an older theme.
+/// BL4883: the hover face of a secondary control drawn on the raised idle face.
+/// The theme `hover` token is a wash tuned for rows, not for raised buttons, and on
+/// several themes it lands within a few RGB units of the idle face (dark default:
+/// 14.1), leaving hover invisible. Start from the token and, when it sits closer
+/// than 30 RGB units to the idle, selected or primary face, mix toward the
+/// foreground until every state is distinguishable.
+pub fn hover_face(theme: &Theme, idle: [u8; 3]) -> [u8; 3] {
+    let dist = |a: [u8; 3], b: [u8; 3]| -> f64 {
+        let (dr, dg, db) = (a[0] as f64 - b[0] as f64, a[1] as f64 - b[1] as f64, a[2] as f64 - b[2] as f64);
+        (dr * dr + dg * dg + db * db).sqrt()
+    };
+    let must_differ = [
+        idle,
+        selected_row_solid_bg(theme),
+        disabled_face_colour(theme),
+        theme.token("accent").unwrap_or(theme.accent),
+    ];
+    let distinct = |c: [u8; 3]| must_differ.iter().all(|t| dist(c, *t) >= 30.0);
+    if distinct(theme.hover) {
+        return theme.hover;
+    }
+    for step in 1..=48 {
+        let c = crate::anim::mix(theme.hover, theme.fg, step as f32 / 48.0);
+        if distinct(c) {
+            return c;
+        }
+    }
+    theme.fg
+}
+
 pub fn selection_indicator_color(theme: &Theme) -> [u8; 3] {
     let body = selected_row_solid_bg(theme);
     // Lighten or shade the active accent only. A selected label may carry
@@ -353,7 +414,9 @@ pub fn draw_button_body(buf: &mut Renderer, theme: &Theme, x: i32, y: i32, w: i3
     // BL4410: the face lifts toward the hover fill as the pointer comes over it (the shared hover fade)
     let level = crate::hover::level(buf, (x, y, w, h), theme.reduce_motion);
     let face = lerp(raised(theme), button_hover_face(theme), level);
-    let r = spec::radius("control");
+    // BL4947 (loop 12, glass language): every button body is a full capsule (radius = height/2),
+    // as in the owner Liquid Glass reference's pill controls
+    let r = (h as f32 / 2.0).max(spec::radius("control"));
     // BL4446 (design B2): the 1 px opaque boundary of an enabled button
     let border = if theme.hc { border } else { crate::standard::boundary(theme.dark) };
     aa_round_rect(buf, x as f32, y as f32, w as f32, h as f32, r, border);
@@ -362,9 +425,10 @@ pub fn draw_button_body(buf: &mut Renderer, theme: &Theme, x: i32, y: i32, w: i3
 
 /// BL4410: the face of a hovered secondary button (as `draw_button_hover` paints it).
 pub fn button_hover_face(theme: &Theme) -> [u8; 3] {
-    theme.token("hover").unwrap_or_else(|| {
-        if theme.dark { lerp(raised(theme), [255, 255, 255], 0.08) } else { lerp(raised(theme), [0, 0, 0], 0.06) }
-    })
+    // BL4883: the hover face must stay visually distinct from the idle raised,
+    // selected and primary faces in every theme (the bare token can be within
+    // ~14 RGB units of the idle face on dark themes).
+    hover_face(theme, raised(theme))
 }
 
 /// BL1221: a hovered button — lighter fill than the default raised surface so
@@ -377,10 +441,8 @@ pub fn draw_button_hover(buf: &mut Renderer, theme: &Theme, x: i32, y: i32, w: i
         return;
     }
     let border = theme.token("border").unwrap_or([41, 46, 54]);
-    let face = theme.token("hover").unwrap_or_else(|| {
-        if theme.dark { lerp(raised(theme), [255, 255, 255], 0.08) } else { lerp(raised(theme), [0, 0, 0], 0.06) }
-    });
-    let r = spec::radius("control");
+    let face = button_hover_face(theme);
+    let r = (h as f32 / 2.0).max(spec::radius("control"));
     aa_round_rect(buf, x as f32, y as f32, w as f32, h as f32, r, border);
     aa_round_rect(buf, x as f32 + 1.0, y as f32 + 1.0, w as f32 - 2.0, h as f32 - 2.0, spec::inner(r, spec::border()), face);
 }
@@ -397,7 +459,41 @@ pub fn draw_button_disabled(buf: &mut Renderer, theme: &Theme, x: i32, y: i32, w
 /// BL4446 (design B4): the opaque neutral face of any disabled control (its 1 px border is the face colour), at the `control` radius.
 pub fn draw_disabled_face(buf: &mut Renderer, theme: &Theme, x: i32, y: i32, w: i32, h: i32) {
     let r = spec::radius("control").min(w as f32 / 2.0).min(h as f32 / 2.0);
-    aa_round_rect(buf, x as f32, y as f32, w as f32, h as f32, r, crate::standard::disabled_face(theme.dark));
+    aa_round_rect(buf, x as f32, y as f32, w as f32, h as f32, r, disabled_face_colour(theme));
+}
+
+/// BL4883: the disabled face, kept at least 30 RGB units from the idle raised
+/// face of its theme (the static design B4 face lands within 11 units of the
+/// dark default's raised fill). Mixes toward the theme background until every
+/// state reads apart; the disabled label keeps its 2.6:1 contrast via
+/// [`disabled_label`].
+pub fn disabled_face_colour(theme: &Theme) -> [u8; 3] {
+    let face = crate::standard::disabled_face(theme.dark);
+    let idle = raised(theme);
+    let selected = selected_row_solid_bg(theme);
+    let dist = |a: [u8; 3], b: [u8; 3]| -> f64 {
+        let (dr, dg, db) = (a[0] as f64 - b[0] as f64, a[1] as f64 - b[1] as f64, a[2] as f64 - b[2] as f64);
+        (dr * dr + dg * dg + db * db).sqrt()
+    };
+    let clear = |c: [u8; 3]| dist(c, idle) >= 30.0 && dist(c, selected) >= 30.0;
+    if clear(face) {
+        return face;
+    }
+    // Push the face away from whichever nearby state it collides with: toward
+    // the background first (dark themes), toward black when the background is
+    // on the idle side (light themes, where bg is white like the raised face).
+    for target in [theme.bg, [0, 0, 0], theme.fg] {
+        let (mut lo, mut hi) = (0.0f32, 1.0f32);
+        for _ in 0..24 {
+            let c = crate::anim::mix(face, target, (lo + hi) / 2.0);
+            if clear(c) { hi = (lo + hi) / 2.0 } else { lo = (lo + hi) / 2.0 }
+        }
+        let c = crate::anim::mix(face, target, hi);
+        if clear(c) {
+            return c;
+        }
+    }
+    face
 }
 
 /// BL4446 (design B4): the label, icon or placeholder colour of a disabled control: 2.0-3.0:1 on the disabled face, never an enabled colour.
@@ -415,7 +511,7 @@ pub fn draw_button_primary(buf: &mut Renderer, theme: &Theme, x: i32, y: i32, w:
     let level = crate::hover::level(buf, (x, y, w, h), theme.reduce_motion);
     let accent = lerp(accent, theme.token("accent_hover").unwrap_or(accent), level);
     let accent = crate::press::fill(buf, theme, (x,y,w,h), accent, true);
-    let r = spec::radius("control");
+    let r = (h as f32 / 2.0).max(spec::radius("control"));
     aa_round_rect(buf, x as f32, y as f32, w as f32, h as f32, r, accent);
     // BL4446 (design B2): every enabled button keeps a 1 px opaque boundary, through hover and press
     if !theme.hc {
@@ -433,6 +529,18 @@ pub fn draw_field_frame(buf: &mut Renderer, rect: (i32, i32, i32, i32), fill: [u
     let radius = spec::radius("field").min(w as f32 / 2.0).min(h as f32 / 2.0);
     aa_round_rect_a(buf, x as f32, y as f32, w as f32, h as f32, radius, fill, opacity);
     crate::focus::draw_rounded_ring_rect(buf, x as f32, y as f32, w as f32, h as f32, radius, spec::border(), border);
+}
+
+/// BL4920 (Liquid Glass owner reference): a capsule field body — full capsule geometry (radius = height/2), a translucent
+/// fill at `opacity` over the glass material and a 1 px boundary ring. Used for the Settings search field on glass.
+pub fn draw_field_capsule(buf: &mut Renderer, rect: (i32, i32, i32, i32), fill: [u8; 3], border: [u8; 3], opacity: f32) {
+    // BL4410: the pointer over editable text wears the I-beam
+    crate::hover::cursor_region(rect, crate::hover::Cursor::Text);
+    let (x, y, w, h) = rect;
+    if w <= 0 || h <= 0 { return; }
+    let r = h as f32 / 2.0;
+    aa_round_rect_a(buf, x as f32, y as f32, w as f32, h as f32, r, fill, opacity);
+    crate::focus::draw_rounded_ring_rect(buf, x as f32, y as f32, w as f32, h as f32, r, spec::border(), border);
 }
 
 /// A text field body (the field role radius, a 1 px border in `border` or the accent when `active`, the field fill).
@@ -597,6 +705,18 @@ fn put(px: &mut [u32], bw: u32, x: i32, y: i32, c: [u8; 3], alpha: f32) {
 }
 
 /// Anti-aliased rounded rectangle (logical px; radius clamped to half the short side), scale aware.
+/// BL4920 (Liquid Glass owner reference): the 1 px inner rim light of a glass window — brighter at the
+/// top-left, fading round the edge (top 55 %, left 35 %, right 15 %), plus a soft darker inner shadow
+/// along the bottom edge. This edge light is what makes a window read as glass.
+pub fn draw_glass_rim(buf: &mut Renderer, x: i32, y: i32, w: u32, h: u32, light: [u8; 3], shadow: [u8; 3]) {
+    if w < 2 || h < 2 { return; }
+    let (iw, ih) = (w.saturating_sub(2), h.saturating_sub(2));
+    crate::anim::blend_rect(buf, x + 1, y + 1, iw, 1, light, 0.55); // top: brightest
+    crate::anim::blend_rect(buf, x + 1, y + 1, 1, ih, light, 0.35); // left
+    crate::anim::blend_rect(buf, x + w as i32 - 2, y + 1, 1, ih, light, 0.15); // right, faded
+    crate::anim::blend_rect(buf, x + 1, y + h as i32 - 2, iw, 1, shadow, 0.35); // bottom inner shadow
+}
+
 pub fn aa_round_rect(buf: &mut Renderer, x: f32, y: f32, w: f32, h: f32, r: f32, c: [u8; 3]) {
     aa_round_rect_a(buf, x, y, w, h, r, c, 1.0);
 }
@@ -664,17 +784,20 @@ pub fn switch_knob_x(x: i32, t: f32) -> f32 {
 /// The slider (track `w` x `spec::slider_track` at (x, y), thumb `spec::slider_thumb`): `value` 0..1. Returns the thumb centre x.
 pub fn draw_slider(buf: &mut Renderer, theme: &Theme, x: i32, y: i32, w: i32, value: f32, focused: bool) -> f32 {
     let accent = theme.token("accent").unwrap_or([53, 105, 189]);
-    // the empty part of the track: the card tone pulled toward the text colour, so it shows on light cards as well as dark ones
-    let track = lerp(raised(theme), theme.fg, 0.16);
+    // the empty part of the track: the card tone pulled toward the text colour, so it shows on
+    // light cards as well as dark ones. BL4870: 26 % (was 16 %) — at 16 % the light-theme track
+    // sat so close to the card that the accent fill and the track were indistinguishable.
+    let track = lerp(raised(theme), theme.fg, 0.26);
     let v = value.clamp(0.0, 1.0);
     let (th, thumb) = (spec::slider_track(), spec::slider_thumb());
-    aa_round_rect(buf, x as f32, y as f32, w as f32, th, spec::radius("slider"), track);
+    // BL4947: the track is a full capsule (radius = track height / 2) — the reference's thick rounded panel
+    aa_round_rect(buf, x as f32, y as f32, w as f32, th, th / 2.0, track);
     // the thumb (16 px, section 2.4) sits inside the 20 px track: at either end it rests on the track's end cap, so its centre stays half a track from the end
     let end = th.max(thumb) / 2.0;
     let cx = (x as f32 + w as f32 * v).clamp(x as f32 + end, (x + w) as f32 - end);
     // BL1526: the accent fill runs from the track start to the thumb centre; the thumb is centred on the track centre line
     let cy = y as f32 + th / 2.0;
-    aa_round_rect(buf, x as f32, y as f32, (cx - x as f32).max(th), th, spec::radius("slider"), accent);
+    aa_round_rect(buf, x as f32, y as f32, (cx - x as f32).max(th), th, th / 2.0, accent);
     // BL4410: hovering the slider rings its thumb with the hover fill
     let reach = (thumb.max(th) / 2.0).ceil() as i32;
     let level = crate::hover::level(buf, (x, cy as i32 - reach, w, 2 * reach), theme.reduce_motion);
@@ -1919,7 +2042,7 @@ mod bl1221_render_tests {
                             "{name} scale {scale}: {} and {} must paint different states", NAMES[a], NAMES[b]);
                     }
                 }
-                assert_eq!(pixel(&frames[3], 170, 28), theme.token("selected").unwrap());
+                assert_eq!(pixel(&frames[3], 170, 28), selected_row_solid_bg(&theme));
                 assert_eq!(pixel(&frames[5], 170, 28), theme.accent);
                 assert_ne!(pixel(&frames[3], 170, 28), pixel(&frames[5], 170, 28), "selection is not an action fill");
                 assert!(color_contrast(pixel(&frames[3], 25, 28), pixel(&frames[3], 170, 28)) >= 3.0,
@@ -2556,5 +2679,115 @@ mod bl3940_tests {
         assert_eq!(dropdown_value_fit(&mut font, value, 184), value);
         // a short value is untouched whatever the width
         assert_eq!(dropdown_value_fit(&mut font, "60 Hz", 120), "60 Hz");
+    }
+}
+
+#[cfg(test)]
+mod bl4920_glass_tests {
+    use super::*;
+
+    /// BL4920: draw_field_capsule is a full capsule — the corner radius is half the height, so the
+    /// pixel at the field's mid-height edge (1 px in) is inside the fill, and the corner pixel is not.
+    #[test]
+    fn bl4920_capsule_field_is_full_round() {
+        let theme = Theme::dark();
+        let mut buf = Renderer::new(200, 60);
+        buf.clear(theme.bg);
+        draw_field_capsule(&mut buf, (20, 20, 160, 32), [200, 100, 100], theme.line, 1.0);
+        // mid-height, a few px in from the left edge: inside the capsule (the AA edge band is excluded)
+        let mid = buf.pixels()[(36 * 200 + 30) as usize];
+        assert_eq!(mid, crate::render::rgb_to_u32([200, 100, 100]), "BL4920: the capsule fill is a full round end (reaches the mid-height edge)"
+        );
+        // the very corner (outside a capsule of radius 16) stays background
+        let corner = buf.pixels()[(20 * 200 + 20) as usize];
+        assert_eq!(corner, crate::render::rgb_to_u32(theme.bg), "BL4920: the capsule corner is outside the fill");
+    }
+
+    /// BL4920: the rim light is brightest on the top edge, faded on the right, and the bottom edge
+    /// is darker than the background (the inner shadow), not lighter.
+    #[test]
+    fn bl4920_glass_rim_is_bright_top_shadow_bottom() {
+        let theme = Theme::dark();
+        let mut buf = Renderer::new(120, 90);
+        buf.clear([10, 10, 12]);
+        let light = [255u8, 255, 255];
+        let shadow = [0u8, 0, 0];
+        draw_glass_rim(&mut buf, 0, 0, 120, 90, light, shadow);
+        let top = buf.pixels()[(1 * 120 + 60) as usize];
+        let right = buf.pixels()[(45 * 120 + 118) as usize];
+        let bottom = buf.pixels()[(88 * 120 + 60) as usize];
+        let lum = |p: u32| ((p >> 16) & 255) as i32 + ((p >> 8) & 255) as i32 + (p & 255) as i32;
+        assert!(lum(top) > lum(right), "BL4920: the top rim is brighter than the faded right rim");
+        assert!(lum(right) > 0, "BL4920: the right rim still shows");
+        assert!(lum(bottom) < lum(right), "BL4920: the bottom inner shadow is darker than the rims");
+    }
+}
+
+#[cfg(test)]
+mod bl4947_tests {
+    use super::*;
+
+    fn render(draw: fn(&mut Renderer, &Theme, i32, i32, i32, i32)) -> Vec<[u8; 3]> {
+        let theme = Theme::dark();
+        let mut b = Renderer::new(60, 36);
+        b.clear(theme.bg);
+        draw(&mut b, &theme, 4, 4, 52, 28);
+        b.pixels().iter().map(|&p| crate::render::u32_to_rgb(p)).collect()
+    }
+
+    /// BL4947 (loop 12, glass language): a button body is a full CAPSULE — the corner
+    /// pixel at the md radius (10) is face, not border, because the radius is h/2 = 14.
+    #[test]
+    fn bl4947_button_body_is_a_capsule() {
+        let theme = Theme::dark();
+        let mut b = Renderer::new(60, 36);
+        b.clear(theme.bg);
+        draw_button_body(&mut b, &theme, 4, 4, 52, 28);
+        let px = |x: usize, y: usize| crate::render::u32_to_rgb(b.pixels()[y * 60 + x]);
+        // corner (4+3, 4+3): inside the old md radius (10) would still be border there,
+        // a capsule (14) puts face at 3,3 in from the corner
+        let border = crate::standard::boundary(theme.dark);
+        let at = px(7, 7);
+        let is_border = (0..3).all(|c| (at[c] as i32 - border[c] as i32).abs() <= 2);
+        assert!(!is_border, "BL4947: the body corner is a capsule: {at:?} is the boundary {border:?}");
+    }
+
+    /// BL4947: the primary button is a capsule too, and its fill reaches the capsule corner.
+    #[test]
+    fn bl4947_primary_button_is_a_capsule() {
+        let theme = Theme::dark();
+        let mut b = Renderer::new(60, 36);
+        b.clear(theme.bg);
+        draw_button_primary(&mut b, &theme, 4, 4, 52, 28);
+        let px = |x: usize, y: usize| crate::render::u32_to_rgb(b.pixels()[y * 60 + x]);
+        let accent = theme.token("accent").unwrap();
+        let at = px(4 + 14 - 4, 4 + 14 - 10); // inside the capsule arc, outside an md-radius arc
+        let is_accent = (0..3).all(|c| (at[c] as i32 - accent[c] as i32).abs() <= 40);
+        assert!(is_accent, "BL4947: the primary fill reaches the capsule corner: {at:?} vs accent {accent:?}");
+    }
+
+    /// BL4947: the slider track is a full capsule (radius = track height / 2), thicker
+    /// than the old 6 px line, like the reference's Display and Sound sliders.
+    #[test]
+    fn bl4947_slider_track_is_a_thick_capsule() {
+        let theme = Theme::dark();
+        let mut b = Renderer::new(200, 40);
+        b.clear(theme.bg);
+        let th = spec::slider_track();
+        draw_slider(&mut b, &theme, 10, 10, 180, 0.0, false);
+        let px = |x: usize, y: usize| crate::render::u32_to_rgb(b.pixels()[y * 200 + x]);
+        // the track's vertical extent: measure ink rows at mid-width
+        let track_bg = lerp(raised(&theme), theme.fg, 0.26);
+        let rows: Vec<usize> = (0..40).filter(|&y| {
+            let c = px(100, y);
+            (0..3).all(|k| (c[k] as i32 - track_bg[k] as i32).abs() <= 6)
+        }).collect();
+        assert!(rows.len() as f32 >= th - 2.0, "BL4947: the track paints its full thickness: {} rows vs {th}", rows.len());
+        // capsule: the row extent at the end cap's x is much narrower than at mid-width
+        let cap_rows: Vec<usize> = (0..40).filter(|&y| {
+            let c = px(12, y);
+            (0..3).all(|k| (c[k] as i32 - track_bg[k] as i32).abs() <= 6)
+        }).collect();
+        assert!(cap_rows.len() < rows.len(), "BL4947: the track end is a rounded cap: {} vs {}", cap_rows.len(), rows.len());
     }
 }

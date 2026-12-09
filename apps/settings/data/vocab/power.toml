@@ -1,23 +1,29 @@
 # Search vocabulary for the power pane (docs/design/settings-host.md section 3.3): terms the pane answers to,
 # declared here rather than derived from its title. Each [[section]] has its own term set so search lands inside it.
+# BL5001: every control on the page is reachable from search (charge thresholds, power saver,
+# background activity, session restore, the idle ladder and the low-battery switch).
 
-terms = ["battery", "suspend", "sleep", "shutdown", "restart", "lid"]
+terms = ["battery", "power", "suspend", "sleep", "shutdown", "restart", "lid", "charging", "energy"]
 
 [[section]]
 name = "Battery"
-terms = []
+terms = ["battery health", "cycle count", "charge history", "last full charge"]
+
+[[section]]
+name = "Charge thresholds"
+terms = ["stop charging at", "start charging at", "charge limit", "battery conservation"]
 
 [[section]]
 name = "Suspend"
-terms = []
+terms = ["suspend when idle", "automatic suspend"]
 
 [[section]]
 name = "Sleep"
-terms = []
+terms = ["blank screen", "dim screen", "lock after inactivity", "screen blank"]
 
 [[section]]
 name = "Shutdown"
-terms = []
+terms = ["power button", "shut down"]
 
 [[section]]
 name = "Restart"
@@ -29,4 +35,20 @@ terms = ["laptop lid", "close the lid"]
 
 [[section]]
 name = "Power Button"
-terms = []
+terms = ["what the power button does"]
+
+[[section]]
+name = "Power Saver"
+terms = ["low battery", "power saver", "automatic power saver", "switch below"]
+
+[[section]]
+name = "Background Activity"
+terms = ["background apps", "keep running", "whitelist"]
+
+[[section]]
+name = "Restore session"
+terms = ["reopen apps", "session restore"]
+
+[[section]]
+name = "Inactivity timeline"
+terms = ["idle", "timeline"]

@@ -7,8 +7,6 @@
 //! error that says which component is missing.
 
 use super::declaration::PaneSet;
-#[cfg(feature = "panes")]
-use super::declaration::panel_for;
 use super::resolve::{resolve, Via};
 use super::vocabulary::{builtin_source, Vocabulary};
 

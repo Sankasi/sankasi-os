@@ -2,7 +2,7 @@
 //! Accept/Decline buttons send METHOD:REPLY back to organizer via CalDAV SCHEDULE-POST,
 //! button press uses instant 80 ms feedback (look-and-feel.md §9).
 
-use crate::event::{Event, Local};
+use crate::event::Local;
 use chrono::NaiveDateTime;
 use serde::{Deserialize, Serialize};
 

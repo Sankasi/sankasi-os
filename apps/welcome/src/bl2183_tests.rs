@@ -62,7 +62,7 @@ fn bl2183_every_page_has_named_buttons() {
         for b in &buttons {
             assert!(
                 !b.label.is_empty(),
-                "BL2183: {:?} has an unnamed Button — screen readers cannot announce it",
+                "BL2183: {:?} has an unnamed Button - screen readers cannot announce it",
                 step
             );
         }

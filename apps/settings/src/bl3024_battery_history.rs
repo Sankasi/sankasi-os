@@ -66,7 +66,7 @@ impl BatteryDisplay {
                     format!("{}m", minutes)
                 }
             }
-            _ => "—".to_string(),
+            _ => "-".to_string(),
         }
     }
 }
@@ -262,7 +262,7 @@ mod bl3024_tests {
             charging: false,
             time_remaining_secs: None,
         };
-        assert_eq!(d.time_remaining_display(), "—");
+        assert_eq!(d.time_remaining_display(), "-");
     }
 
     // -- Graph points generation ------------------------------------------

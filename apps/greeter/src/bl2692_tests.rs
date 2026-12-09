@@ -42,6 +42,7 @@ mod bl2692_tests {
             keyboard_layouts: vec![],
             selected_keyboard_layout: 0,
             allow_guest: false,
+            authenticating: false,
         }
     }
 

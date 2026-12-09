@@ -246,7 +246,7 @@ fn bl1228_menu_shadow_shows_graduated_contact_and_ambient_darkening() {
     // No halo: luminance at 40 px must be close to backdrop (within 8 levels).
     assert!(
         drop_40 <= 8,
-        "BL1228: no halo — luminance at 40 px must be near backdrop (drop={}, max 8)",
+        "BL1228: no halo - luminance at 40 px must be near backdrop (drop={}, max 8)",
         drop_40
     );
 }

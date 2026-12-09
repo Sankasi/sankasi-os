@@ -190,6 +190,8 @@ mod portal_parent_wire;
 mod xdg_activation;
 mod window_rules;
 mod window_acrylic;
+/// BL4899: saved workspace layouts (save and restore the tiling of a workspace under a name).
+mod workspace_layouts;
 mod window_opacity;
 mod windows;
 mod workspace_mgmt;
@@ -3668,7 +3670,7 @@ fn run_compositor() -> Result<()> {
                     held_ai_overlay = state.ai_overlay_active() || state.ai_overlay_drawn,
                     held_workspace_osd = state.workspace_osd.is_some_and(|o| !o.drawn),
                     held_sustain = state.sustain_compose_until.is_some_and(|until| std::time::Instant::now() < until),
-                    "SC3: idle entry blocked — diagnostic"
+                    "SC3: idle entry blocked - diagnostic"
                 );
             }
             quiet_streak = 0;

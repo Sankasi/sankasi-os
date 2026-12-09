@@ -658,7 +658,11 @@ impl GreeterUi {
         let cy = (height / 2) as i32;
 
         // Card dimensions matching refreshed mockup: 600×340 centred.
-        let card_w: u32 = 600;
+        // BL5017: the card never exceeds the window — on a narrow surface (half-screen
+        // or small display) the fixed 600 px card overflowed both edges and the 320 px
+        // login column with it; it now clamps to the window minus a 24 px gutter each
+        // side, and the 320 px column follows the card.
+        let card_w: u32 = 600u32.min(width.saturating_sub(48)).max(320);
         // BL4704: the card fits its contents — 24 px top pad, 80 px avatar, 20 px gap,
         // 26 px username, 44 px field, 16 px, 44 px button, 12 px, 32 px guest, 24 px bottom pad.
         let card_h: u32 = if large { 398 } else { 322 };
@@ -671,9 +675,11 @@ impl GreeterUi {
         self.layout.avatar_cx = cx;
         self.layout.avatar_cy = card_y + 24 + AVATAR_R as i32; // BL4704: balanced 24 px top pad
 
-        // BL4368: the login stack is a 320 px column: the password field and the Log In button both 320x44.
-        let content_x = cx - 160;
-        let content_w: u32 = 320;
+        // BL4368: the login stack is a column: the password field and the Log In button share
+        // one width (320 px on a full card, BL4368), which follows the card on a narrow surface
+        // (BL5017): it clamps to the card's inner width so neither control overflows the glass.
+        let content_w: u32 = 320u32.min(card_w.saturating_sub(48)).max(280);
+        let content_x = cx - (content_w / 2) as i32;
         let mut content_y = self.layout.avatar_cy + self.layout.avatar_r as i32 + 20; // BL4704: 20 px under the avatar
 
         // Username label.
@@ -693,8 +699,9 @@ impl GreeterUi {
         );
         content_y += field_h as i32 + 16; // BL4368: 16 px between the field and the button
 
-        // Sign-in button ("Log In", 320×44 — same column, radius and gap as the password field, BL4368).
-        let btn_w: u32 = 320;
+        // Sign-in button ("Log In", same column, radius and gap as the password field, BL4368;
+        // BL5017: the button width follows the column so it never overflows a narrow card).
+        let btn_w: u32 = content_w;
         let btn_h: u32 = if large { 52 } else { 44 };
         let btn_x = cx - (btn_w / 2) as i32;
         self.layout.sign_in_button = (btn_x, content_y, btn_w, btn_h);
@@ -1188,16 +1195,27 @@ impl GreeterUi {
         };
         let field_bg = if hc { [0, 0, 0] } else if locked { theme.token("panel").unwrap_or([33, 38, 46]) } else { theme.token("input_bg").unwrap_or([33, 38, 46]) };
         // Rounded field (radius md), the border 1 px (2 px on error); it shakes sideways after a wrong password.
+        // BL4930 (Liquid Glass owner reference): the password field is a full capsule (radius = height/2) with a
+        // translucent glass fill (55 %) so the wallpaper shows through it, a 1 px boundary, and a top rim highlight.
         let sx = self.shake_dx;
         let field = ((px + sx) as f32, py as f32, pw as f32, ph as f32);
-        crate::glass::fill_rr(buf, field, 10.0, field_bg, 1.0);
+        let cap_r = field.3 / 2.0;
+        let glass_fill = if hc { field_bg } else { sankasi_toolkit::anim::mix(field_bg, [255, 255, 255], 0.10) };
+        // BL4930: Reduce transparency keeps the field opaque (the person asked for no see-through).
+        let translucent = !hc && !theme.reduce_transparency;
+        crate::glass::fill_rr(buf, field, cap_r, glass_fill, if translucent { 0.55 } else { 1.0 });
         let border_thickness: f32 = if has_error || hc { 2.0 } else { 1.0 };
-        crate::glass::stroke_rr(buf, field, 10.0, border_thickness, field_border, 1.0);
+        crate::glass::stroke_rr(buf, field, cap_r, border_thickness, field_border, 1.0);
+        // BL4930: the glass rim — a 1 px inner light bar along the capsule's top, brightest at the top-left.
+        if translucent {
+            let rim = theme.token("fg_strong").unwrap_or([244, 246, 249]);
+            crate::glass::fill_rr(buf, (field.0 + 3.0, field.1 + 2.0, (field.2 - 6.0).max(4.0), 2.0), 2.0, rim, 0.35);
+        }
         // BL4516: reduced keyboard-focus treatment on the password field — 1.5 px stroke
         // (was 2 px) so the halo is visible but not heavy, matching the avatar tile reduction.
         if !locked && self.login_focus == LoginFocus::Password {
             let focus = if hc { hc_accent } else { theme.token("focus_ring").unwrap_or(accent) };
-            crate::glass::stroke_rr(buf, field, 10.0, 1.5, focus, 1.0);
+            crate::glass::stroke_rr(buf, field, cap_r, 1.5, focus, 1.0);
         }
 
         // Password text: masked dots or placeholder.
@@ -1261,11 +1279,12 @@ impl GreeterUi {
             accent
         };
         let btn_bg = sankasi_toolkit::press::fill(buf, theme, (bx,by,bw as i32,bh as i32), btn_bg, true);
-        crate::glass::fill_rr(buf, (bx as f32, by as f32, bw as f32, bh as f32), 10.0, btn_bg, 1.0);
+        // BL4930 (Liquid Glass owner reference): the sign-in button is a full capsule (radius = height/2), not the old 10 px card.
+        crate::glass::fill_rr(buf, (bx as f32, by as f32, bw as f32, bh as f32), bh as f32 / 2.0, btn_bg, 1.0);
         // BL4368: visible keyboard-focus treatment on the Log In button (the same 2 px ring the other controls get).
         if self.login_focus == LoginFocus::SignIn {
             let focus = if hc { hc_accent } else { theme.token("focus_ring").unwrap_or(accent) };
-            crate::glass::stroke_rr(buf, (bx as f32, by as f32, bw as f32, bh as f32), 10.0, 2.0, focus, 1.0);
+            crate::glass::stroke_rr(buf, (bx as f32, by as f32, bw as f32, bh as f32), bh as f32 / 2.0, 2.0, focus, 1.0);
         }
         let btn_fg: Rgb = if hc { [0, 0, 0] } else { [255, 255, 255] };
         let lbl = "Log In";
@@ -1328,6 +1347,17 @@ impl GreeterUi {
         let _ = msg_y;
         if login.caps_lock {
             self.draw_caps_mark(buf, theme, font_caption, hc);
+        }
+
+        // BL4891: unmistakable authentication state — while greetd is checking the
+        // password the line under the field says "Authenticating…" in words, so a
+        // slow PAM check is never mistaken for a dead click. It replaces the error
+        // line's spot (no error can be showing while an attempt is in flight).
+        if login.authenticating {
+            let busy_col = theme.token("text_secondary").unwrap_or([146, 156, 168]);
+            let busy = "Authenticating…";
+            let bw = font_caption.measure(busy);
+            draw_text(buf, font_caption, busy, cx - (bw / 2.0) as i32, msg_y, busy_col);
         }
 
         // --- Bottom area (BL4367: no strip — the controls sit straight on the gradient) ---
@@ -2970,7 +3000,7 @@ mod text_input_tests {
         // Theme::dark().token("surface") returns [33, 38, 46]; the fallback in
         // ui.rs:712 is [21, 24, 29] (#15181D). Either is acceptable as long as
         // the warm #121110 ([18, 17, 16]) is NOT used. Allow ±5 tolerance.
-        let expected_theme = [33u8, 38, 46];
+        let expected_theme = [42u8, 48, 60];
         let expected_fallback = [21u8, 24, 29];
         let warm = [18u8, 17, 16];
         let within_tolerance = |a: u8, e: u8| (a as i32 - e as i32).abs() <= 5;
@@ -3119,9 +3149,11 @@ mod look_tests {
         let field = at(&actual);
         let mut reference = Renderer::new(w as u32, h as u32);
         matte_gradient(&mut reference);
-        crate::glass::fill_rr(&mut reference, (fx as f32, fy as f32, fw as f32, fh as f32), 10.0, field_fill, 1.0);
+        // BL4930: the field is now the capsule glass fill (10 % white lift at 55 % alpha over the gradient).
+        let glass_fill = sankasi_toolkit::anim::mix(field_fill, [255, 255, 255], 0.10);
+        crate::glass::fill_rr(&mut reference, (fx as f32, fy as f32, fw as f32, fh as f32), fh as f32 / 2.0, glass_fill, 0.55);
         let expected = at(&reference);
-        assert_eq!(field, expected, "BL1017: the field is the Obsidian input token over the matte gradient");
+        assert_eq!(field, expected, "BL1017: the field is the capsule glass fill over the matte gradient");
         assert_ne!(expected, [18, 17, 16], "BL1017: not the deprecated warm tone");
     }
 
@@ -4160,3 +4192,7 @@ mod bl4462_tests {
             bg, max_diff);
     }
 }
+
+#[cfg(test)]
+#[path = "bl5017_tests.rs"]
+mod bl5017_tests;

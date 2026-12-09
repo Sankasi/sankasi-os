@@ -5,7 +5,9 @@
 
 use crate::state::Step;
 use sankasi_toolkit::render::Renderer;
-pub use sankasi_toolkit::glass::{blend_rounded, draw_logo, mix, paint_backdrop, paint_hero, ring, soft_shadow, wrap_text, PANEL_RADIUS};
+pub use sankasi_toolkit::glass::{blend_rounded, mix, paint_backdrop, ring, soft_shadow, wrap_text};
+#[cfg(test)]
+pub use sankasi_toolkit::glass::{draw_logo, paint_hero, PANEL_RADIUS};
 use sankasi_toolkit::text::{draw_text_baseline, FontCache};
 use sankasi_ui::theme::Theme;
 #[allow(unused_imports)]
@@ -118,6 +120,9 @@ pub fn glass_card(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i3
     let (ix, iy, iw, ih) = (x + 1, y + 1, w.saturating_sub(2), h.saturating_sub(2));
     blend_rounded(buf, ix, iy, iw, ih, CARD_RADIUS - 1, mix(panel, theme.bg, 0.15), if glass { 0.0 } else { 0.80 });
     blend_rounded(buf, x + CARD_RADIUS as i32, y + 1, w.saturating_sub(CARD_RADIUS * 2), 1, 0, [255, 255, 255], 0.14);
+    // BL4940 (Liquid Glass): the installer's glass card carries the shared rim light
+    // (brightest top-left, fading round the edge, soft inner shadow at the bottom).
+    sankasi_toolkit::glass::rim_light(buf, x, y, w as i32, h as i32, CARD_RADIUS as f32, 0.45);
     let pad = 24;
     let mut cy = y + pad;
     if let Some(t) = title {
@@ -437,7 +442,7 @@ pub fn disk_picture(
     let weights: Vec<f64> = (0..n).map(|i| sizes.get(i).copied().filter(|s| *s > 0.0).unwrap_or(1.0)).collect();
     let total: f64 = weights.iter().sum();
     let inner_w = w.saturating_sub(4) as f64;
-    let gap = 3.0;
+    let _gap = 3.0;
     // BL1018: compute segment widths proportional to bar_width so each segment
     // matches the caller's expected ratio within ±1 px. Segments are drawn
     // contiguous (no inter-segment gap) inside the 2 px inner border so the
@@ -492,7 +497,7 @@ pub fn disk_map_preview(
     proposed: &[(String, u64)],
 ) -> u32 {
     let bar_h: u32 = 24;
-    let gap: u32 = 8;
+    let _gap: u32 = 8;
     let label_h = (font.line_height() + 4.0).round() as u32;
     let section_gap: u32 = 18;
     let muted = theme.mut_;
@@ -534,7 +539,7 @@ pub fn disk_map_preview(
         let seg_gap = 2.0;
         let n = current.len() as f64;
         let mut cx = (x + 2) as f64;
-        for (i, (name, size)) in current.iter().enumerate() {
+        for (_i, (name, size)) in current.iter().enumerate() {
             let sw = ((inner_w - seg_gap * (n - 1.0)) * (*size as f64 / cur_total)).max(4.0);
             if sw > 30.0 {
                 let lbl = name.rsplit('/').next().unwrap_or(name);
@@ -560,7 +565,7 @@ pub fn disk_map_preview(
         let seg_gap = 2.0;
         let n = proposed.len() as f64;
         let mut cx = (x + 2) as f64;
-        for (i, (name, size)) in proposed.iter().enumerate() {
+        for (_i, (name, size)) in proposed.iter().enumerate() {
             let sw = ((inner_w - seg_gap * (n - 1.0)) * (*size as f64 / prop_total)).max(4.0);
             if sw > 30.0 {
                 let lbl_base = cy + bar_h as i32 + 4 + font.ascent().round() as i32;
@@ -623,12 +628,12 @@ pub fn before_after_bars(
 pub fn alongside_resize_slider(
     buf: &mut Renderer,
     theme: &Theme,
-    font: &mut FontCache,
+    _font: &mut FontCache,
     x: i32,
     y: i32,
     w: u32,
     take_frac: f64,
-    orig_bytes: u64,
+    _orig_bytes: u64,
 ) -> (i32, i32, u32, u32) {
     let track_h: u32 = 8;
     let thumb_w: u32 = 20;

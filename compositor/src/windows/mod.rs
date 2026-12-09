@@ -1101,7 +1101,7 @@ fn add_window_as_with_focus(
         );
         r
     } else {
-        info!(window_id = id.0, "auto-host: skipping — this IS Home");
+        info!(window_id = id.0, "auto-host: skipping - this IS Home");
         None
     };
 
@@ -1162,7 +1162,7 @@ fn add_window_as_with_focus(
     {
         info!(
             window_id = id.0,
-            "auto-host: NO Home work area — window will be standalone"
+            "auto-host: NO Home work area - window will be standalone"
         );
         // Auto-focus newly launched standalone windows so keyboard input
         // (ai-control inject_key/inject_text) targets them immediately.
@@ -1819,7 +1819,7 @@ pub fn host_window(state: &mut CompositorState, host: WindowId, child: WindowId)
             child_id = child.0,
             host_exists = state.windows.contains_key(&host),
             child_exists = state.windows.contains_key(&child),
-            "host_window: ABORT — missing window"
+            "host_window: ABORT - missing window"
         );
         return;
     }
@@ -3173,6 +3173,51 @@ fn note_tiled_pair(state: &mut CompositorState, id: WindowId, zone: TileZone) {
         state.pane.set_split_share(l.0, left_share);
         apply_split(state, id);
     }
+}
+
+// --- BL4888: saved workspace layouts --------------------------------------------------------------------------------
+
+/// BL4888: saves the tile zones of every tiled, visible window on the active desktop (in window-id order) as a named
+/// layout in Pane. Returns false when fewer than two windows are tiled (a layout of nothing saves nothing).
+pub fn save_workspace_layout(state: &mut CompositorState, name: &str) -> bool {
+    let mut windows: Vec<WindowId> = state
+        .windows
+        .keys()
+        .copied()
+        .filter(|w| tiled_zone(state, *w).is_some() && !state.windows[w].minimized)
+        .collect();
+    windows.sort_by_key(|w| w.0);
+    // BL4888: the zones come from tiled_zone, not Pane's tile records: a split view (a half beside its other
+    // half) clears Pane's tiles, and the compositor's view of who is tiled where is the truth.
+    let zones: Vec<sankasi_pane::TileZone> = windows.iter().filter_map(|w| tiled_zone(state, *w)).collect();
+    state.pane.save_layout_zones(name, zones).is_ok()
+}
+
+/// BL4888: puts the named layout back over the tiled-eligible windows of the active desktop, in window-id order: the
+/// i-th window takes the layout's i-th zone. Fewer windows than zones take the first zones; extra zones are unused.
+/// False when there is no such layout or fewer than two windows to tile.
+pub fn apply_workspace_layout(state: &mut CompositorState, name: &str) -> bool {
+    let Some(layout) = state.pane.layout(name).cloned() else { return false };
+    let mut windows: Vec<WindowId> = state
+        .windows
+        .keys()
+        .copied()
+        .filter(|w| collection::may_tile(state, *w) && !state.windows[w].minimized && !state.windows[w].fullscreen)
+        .collect();
+    windows.sort_by_key(|w| w.0);
+    windows.truncate(layout.zones.len());
+    if windows.len() < 2 {
+        return false;
+    }
+    for (w, zone) in windows.iter().zip(layout.zones.iter()) {
+        let _ = snap_to_tile(state, *w, *zone);
+    }
+    true
+}
+
+/// BL4888: drops the named saved layout. True when there was one.
+pub fn delete_workspace_layout(state: &mut CompositorState, name: &str) -> bool {
+    state.pane.delete_layout(name)
 }
 
 /// `id` left its tile (restored, maximised, moved away): the zone is forgotten and its split, if any, ends (the other window stays

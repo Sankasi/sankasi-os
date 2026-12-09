@@ -142,6 +142,11 @@ pub fn draw_player_frame(
     playlist: &Playlist,
 ) {
     let (w, h) = buf.size_px();
+    // BL4992: the window root is one theme.bg fill — on the glass path (BL4924
+    // pattern) the bg token is a glass role, so this fill becomes the alpha-0
+    // backdrop the compositor's Liquid Glass acrylic shows through; on the
+    // opaque path it is the ordinary background.
+    buf.fill_rect(0, 0, w, h, theme.bg);
     // Centre of the full window for the empty-state render.
     let cx = w as i32 / 2;
     let cy = h as i32 / 2;

@@ -1,3 +1,4 @@
+#![cfg_attr(not(test), allow(dead_code))]
 //! BL581: Thermal throttling notification via sysfs thermal zones.
 //!
 //! Monitors CPU/GPU thermal zones and emits notifications when temperature

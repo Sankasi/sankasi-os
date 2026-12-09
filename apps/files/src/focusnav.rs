@@ -6,7 +6,6 @@
 use crate::controls::{self, Act, Hit};
 use sankasi_toolkit::focus::{FocusAction, FocusItem, FocusManager, Role, KEY_ENTER, KEY_ESC, KEY_SPACE, KEY_TAB};
 use sankasi_toolkit::window::Modifiers;
-use sankasi_toolkit::Rect;
 
 /// Role and accessible name of a control.
 pub fn describe(act: &Act) -> (Role, String) {

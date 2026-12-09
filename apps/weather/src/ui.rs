@@ -25,7 +25,8 @@ pub const CARD_GAP: i32 = 8;
 pub const ROW_H: i32 = 48;
 pub const PAD: i32 = 24;
 /// the hero block: icon 64, 8, temperature 44, 4, phrase 24, 4, high/low 18, 4, the stale caption 16
-pub const HERO_H: i32 = 64 + 8 + 44 + 4 + 24 + 4 + 18 + 4 + 16;
+// BL4912: +18 more for the wind caption line under H:/L: (and the stale caption keeps its own 16 px band below it).
+pub const HERO_H: i32 = 64 + 8 + 44 + 4 + 24 + 4 + 18 + 4 + 18 + 4 + 16;
 /// how tall the expanded part of a 10-day row is: the precipitation and the wind, a line each
 const DETAIL_H: i32 = 56;
 
@@ -447,6 +448,12 @@ impl WeatherUi {
                 }
             }
         }
+        // BL4938 (Liquid Glass owner reference): the 1 px inner rim light around the window edge on glass
+        // — brightest at the top, soft inner shadow along the bottom. The opaque path keeps its plain border.
+        if sankasi_toolkit::window_focus::glass_key().is_some() {
+            let (rw, rh) = self.size;
+            sankasi_toolkit::controls::draw_glass_rim(buf, 0, 0, rw as u32, rh as u32, tok(theme, "raised"), tok(theme, "border"));
+        }
     }
 
     fn reg(&mut self, items: &mut Vec<FocusItem>, r: Rect, id: &str, name: &str, role: FRole, ring: f32) {
@@ -535,8 +542,8 @@ impl WeatherUi {
     /// BL3157: settings pane with provider selector and API key field.
     fn draw_settings(&mut self, buf: &mut Renderer, theme: &Theme, fonts: &mut Fonts, w: i32, h: i32) {
         if !self.settings_open { return; }
-        // Overlay background.
-        buf.fill_rect(0, 0, w as u32, h as u32, [0, 0, 0]);
+        // BL4980: a translucent scrim (was an opaque black sheet that hid the whole window).
+        buf.fill_rect_alpha(0, 0, w as u32, h as u32, [0, 0, 0], 140);
         let panel_w: i32 = 400;
         let panel_h: i32 = 260;
         let px = (w - panel_w) / 2;
@@ -661,6 +668,11 @@ impl WeatherUi {
             text_mid(buf, &mut fonts.title3, cx, top + 72 + 44 + 4, condition_phrase(report.current.code), tok(theme, "text_secondary"));
             let hl = format!("H:{}  L:{}", self.temp(report.current.high_c), self.temp(report.current.low_c));
             text_mid(buf, &mut fonts.body, cx, top + 72 + 44 + 4 + 24 + 4, &hl, tok(theme, "text_muted"));
+            // BL4912 (better-than-macOS): the current wind, like macOS Weather's hero, on one
+            // caption line under H:/L: — the model has carried current.wind_kmh all along.
+            let wind_line = format!("Wind {}", self.wind(report.current.wind_kmh));
+            text_mid(buf, &mut fonts.caption, cx, top + 72 + 44 + 4 + 24 + 4 + 18, &wind_line, tok(theme, "text_secondary"));
+            self.hits.add((cx - 80, top + 72 + 44 + 4 + 24 + 4 + 14, 160, 18), "hero:wind");
             if let Some(c) = report.forecast().stale_caption(self.now_secs) {
                 text_mid(buf, &mut fonts.caption, cx, top + HERO_H - 16, &c, tok(theme, "text_muted"));
             }
@@ -1027,6 +1039,23 @@ impl WeatherUi {
         }
         if code == KEY_R && mods.ctrl {
             self.refresh();
+            return true;
+        }
+        // BL4980: keyboard shortcuts for the main actions — Ctrl+, opens Settings,
+        // Esc closes an open Settings pane, Ctrl+F focuses the search field.
+        const KEY_COMMA: u32 = 51;
+        const KEY_F: u32 = 33;
+        if code == KEY_COMMA && mods.ctrl && !self.settings_open {
+            self.settings_open = true;
+            return true;
+        }
+        if self.settings_open && code == focus::KEY_ESC {
+            self.settings_open = false;
+            self.api_key_focused = false;
+            return true;
+        }
+        if code == KEY_F && mods.ctrl && !self.settings_open {
+            self.typing = true;
             return true;
         }
         // BL3301: arrow-key navigation within hourly forecast list.

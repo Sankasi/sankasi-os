@@ -1,3 +1,5 @@
+// BL4845 warnings sweep: items here are test scaffolding or kept for planned use; no runtime behaviour change.
+#![allow(dead_code)]
 //! BL503: Repository settings — list apt sources, enable/disable, add third-party repos.
 //!
 //! Reads legacy `.list` files and deb822 `.sources` stanzas to produce a list of

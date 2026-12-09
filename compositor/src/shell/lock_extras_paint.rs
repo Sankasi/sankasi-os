@@ -279,14 +279,18 @@ fn tabular_line(px: &mut [u8], w: u32, h: u32, text: &str, size: f32, weight: f3
 }
 
 /// The clock and the date: display role centred, its baseline `120 px` above the screen's centre; the date (body 13/18, 400) with its
-/// baseline 48 px under the clock's (the clock's 44 px line and the 4 px gap).
+/// baseline 48 px under the clock's line. BL4930 (tester 8 Dec: a small clock): the clock is the large elegant 72 px display
+/// (was 40 px), still tabular so the digits do not shift as the time changes.
 pub fn paint_clock(px: &mut [u8], w: u32, h: u32, k: f32, clock: &str, date: &str) {
     let (k, cy) = crate::session::lock_switch::geometry(h, k);
     let cx = w as f32 / 2.0;
     let baseline = cy - 120.0 * k;
-    let tw = tabular_width(clock, 40.0 * k, 500.0);
-    tabular_line(px, w, h, clock, 40.0 * k, 500.0, cx - tw / 2.0, baseline, token("text_primary_on_glass").0);
-    text_at_baseline(px, w, h, date, 13.0 * k, 400.0, cx - 140.0 * k, 280.0 * k, baseline + 48.0 * k, token("text_secondary_on_glass").0);
+    // BL4930: the clock style from Settings (desktop.json `lock_clock_style`): the large elegant
+    // 72 px display (default) or the small 40 px one (the original size).
+    let size = match super::lock_clock_style() { "small" => 40.0, _ => 72.0 } * k;
+    let tw = tabular_width(clock, size, 500.0);
+    tabular_line(px, w, h, clock, size, 500.0, cx - tw / 2.0, baseline, token("text_primary_on_glass").0);
+    text_at_baseline(px, w, h, date, 15.0 * k, 400.0, cx - 140.0 * k, 280.0 * k, baseline + 86.0 * k, token("text_secondary_on_glass").0);
 }
 
 /// "HH:MM" of unix `secs` in local time.
@@ -843,22 +847,22 @@ mod tests {
         let s = state();
         let f = frame(&s);
         let primary = token("text_primary_on_glass").0;
-        // the clock's ink: rows of the clock's colour in the centre column band above the card
-        let rows: Vec<u32> = (300..470).filter(|&y| (880..1040).any(|x| near(at(&f, x, y), primary, 6))).collect();
+        // BL4930: the clock's ink: rows of the clock's colour in the centre column band above the card
+        let rows: Vec<u32> = (240..470).filter(|&y| (820..1100).any(|x| near(at(&f, x, y), primary, 6))).collect();
         let (top, bottom) = (*rows.first().unwrap(), *rows.last().unwrap());
-        assert!((bottom as i32 - 420).abs() <= 2, "the baseline is 120 px above the centre (540): {bottom}");
+        assert!((bottom as i32 - 424).abs() <= 2, "BL4930: the 72 px digits' ink ends near the baseline 424 (120 px above the centre 540): {bottom}");
         let cap = bottom - top + 1;
-        assert!((27..=33).contains(&cap), "40 px digits are about 29 px tall: {cap}");
+        assert!((49..=57).contains(&cap), "BL4930: 72 px digits are about 53 px tall: {cap}");
         // centred
         let cols: Vec<u32> = (700..1220).filter(|&x| (top..=bottom).any(|y| near(at(&f, x, y), primary, 6))).collect();
         let (l, r) = (*cols.first().unwrap() as i32, *cols.last().unwrap() as i32);
         assert!(((l + r) / 2 - 960).abs() <= 6, "centred: {l}..{r}");
-        // the date: text_secondary_on_glass ink with its line 48 px under the clock's baseline
+        // the date: text_secondary_on_glass ink with its line 86 px under the clock's baseline
         let sec = token("text_secondary_on_glass").0;
-        let drows: Vec<u32> = (440..500).filter(|&y| (800..1120).any(|x| near(at(&f, x, y), sec, 6))).collect();
-        assert!(!drows.is_empty() && (*drows.last().unwrap() as i32 - 468).abs() <= 6, "the date's baseline is near 468: {drows:?}");
-        // tabular: "11:11" and "00:00" are as wide
-        assert!((tabular_width("11:11", 40.0, 500.0) - tabular_width("00:00", 40.0, 500.0)).abs() < 0.01, "no layout shift as the time changes");
+        let drows: Vec<u32> = (470..540).filter(|&y| (800..1120).any(|x| near(at(&f, x, y), sec, 6))).collect();
+        assert!(!drows.is_empty() && (*drows.last().unwrap() as i32 - 538).abs() <= 6, "BL4930: the date's ink ends near 538 (descenders below the 510 baseline): {drows:?}");
+        // tabular: "11:11" and "00:00" are as wide at the BL4930 72 px size
+        assert!((tabular_width("11:11", 72.0, 500.0) - tabular_width("00:00", 72.0, 500.0)).abs() < 0.01, "no layout shift as the time changes");
     }
 
     #[test]

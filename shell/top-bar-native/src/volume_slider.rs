@@ -98,6 +98,33 @@ pub fn volume_master_end(popup_w: f32) -> f32 {
     top + height
 }
 
+/// BL4957: the mute button (x, y, w, h) in popup-local logical px, on the heading
+/// row at the right edge: a 28x24 hit area whose right edge aligns with the pad.
+pub const MUTE_BUTTON: (f32, f32) = (28.0, 24.0);
+
+pub fn mute_button(popup_w: f32) -> (f32, f32, f32, f32) {
+    let pad = crate::status_menu::PAD;
+    (popup_w - pad - MUTE_BUTTON.0, pad, MUTE_BUTTON.0, MUTE_BUTTON.1)
+}
+
+/// BL4957: one typed digit appended to the exact-percentage entry buffer.
+/// Two digits always commit the level (0..=100, clamped); a single digit stays
+/// buffered until the second digit arrives. A leading zero is dropped
+/// ("05" becomes "5"); 100 is reached with the End key.
+pub fn volume_typed_push(buffer: &str, digit: u8) -> (String, Option<u8>) {
+    let mut b = format!("{}{}", buffer, digit);
+    if b.len() > 1 {
+        let trimmed = b.trim_start_matches('0').to_string();
+        b = if trimmed.is_empty() { "0".to_string() } else { trimmed };
+    }
+    let v: u32 = b.parse().unwrap_or(0);
+    if b.len() >= 2 {
+        (String::new(), Some(v.min(100) as u8))
+    } else {
+        (b, None)
+    }
+}
+
 #[cfg(test)]
 mod bl3546_volume_slider_width_tests {
     use super::*;

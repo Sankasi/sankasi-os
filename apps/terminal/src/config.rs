@@ -559,7 +559,28 @@ impl TermConfig {
             Err(_) => Self::default(),
         };
         cfg.apply_cursor_env(std::env::var("SANKASI_TERM_CURSOR_BLINK").ok().as_deref());
+        cfg.clamp_sensible_frame();
         cfg
+    }
+
+    /// BL4915: the smallest frame a terminal window may open at, in logical pixels.
+    /// The grid maths (`tabs::new_with_size`, `main.rs`) takes a column as 8 px and a
+    /// row as 18 px at the default 13 px font, with `tabs::grid_top()` = 44 px of
+    /// chrome, so 800 x 588 is a 100 x 30 cell window — the sensible size the row
+    /// asks for. A VM (VMware Workstation, tester report 7 Dec) whose compositor
+    /// configures a tiny window, or a terminal.json saved with a tiny frame, opens
+    /// at this floor instead: very small text and a two-line grid are never the
+    /// first impression.
+    pub const MIN_WINDOW_WIDTH: u32 = 800;
+    pub const MIN_WINDOW_HEIGHT: u32 = 588;
+
+    /// Raises a frame below [`Self::MIN_WINDOW_WIDTH`] x [`Self::MIN_WINDOW_HEIGHT`]
+    /// (a saved tiny window, or one a VM's compositor forced) to the sensible floor.
+    /// Anything at or above it is kept exactly, including a deliberately small
+    /// frame a user saved themselves.
+    pub fn clamp_sensible_frame(&mut self) {
+        self.width = self.width.max(Self::MIN_WINDOW_WIDTH);
+        self.height = self.height.max(Self::MIN_WINDOW_HEIGHT);
     }
 
     /// BL1976: `SANKASI_TERM_CURSOR_BLINK=0` (or off, false, steady) keeps the cursor steady for this run whatever the saved
@@ -962,6 +983,49 @@ impl PreferencesState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // BL4915: a tiny saved frame (or one a VM's compositor forced into terminal.json)
+    // is raised to the sensible floor on load: about 100 x 30 cells at the default font.
+    #[test]
+    fn bl4915_tiny_saved_frame_is_raised_to_the_sensible_floor() {
+        let mut cfg = TermConfig::default();
+        cfg.width = 120;
+        cfg.height = 90;
+        cfg.clamp_sensible_frame();
+        assert_eq!(cfg.width, TermConfig::MIN_WINDOW_WIDTH);
+        assert_eq!(cfg.height, TermConfig::MIN_WINDOW_HEIGHT);
+        // the floor is a ~100 x 30 cell grid at the default 8 x 18 px cell
+        let cols = (TermConfig::MIN_WINDOW_WIDTH / 8).max(40) as usize;
+        let rows = (TermConfig::MIN_WINDOW_HEIGHT.saturating_sub(44) / 18).max(10) as usize;
+        assert_eq!(cols, 100);
+        assert_eq!(rows, 30);
+    }
+
+    #[test]
+    fn bl4915_a_normal_saved_frame_is_kept_exactly() {
+        let mut cfg = TermConfig::default();
+        assert_eq!(cfg.width, 1180);
+        assert_eq!(cfg.height, 760);
+        cfg.clamp_sensible_frame();
+        assert_eq!(cfg.width, 1180, "a sensible saved frame must not be touched");
+        assert_eq!(cfg.height, 760);
+        // a deliberately small-but-readable frame the user saved stays too
+        cfg.width = 900;
+        cfg.height = 600;
+        cfg.clamp_sensible_frame();
+        assert_eq!(cfg.width, 900);
+        assert_eq!(cfg.height, 600);
+    }
+
+    #[test]
+    fn bl4915_load_clamps_what_from_json_parsed_tiny() {
+        let cfg = TermConfig::from_json(r#"{"width":160,"height":100}"#).unwrap();
+        assert_eq!(cfg.width, 160, "from_json itself does not clamp (load() does)");
+        let mut loaded = cfg;
+        loaded.clamp_sensible_frame();
+        assert_eq!(loaded.width, TermConfig::MIN_WINDOW_WIDTH);
+        assert_eq!(loaded.height, TermConfig::MIN_WINDOW_HEIGHT);
+    }
 
     #[test]
     fn scrollback_limit_clamps_to_bounds() {

@@ -801,15 +801,15 @@ The numbers each glass material is drawn with, as `design/tokens.json` `material
 
 | Material | Blur (px) | Saturation | Tint dark | Tint light | Noise dark | Noise light | Edge dark | Edge light |
 |---|---|---|---|---|---|---|---|---|
-| `chrome` | 38 | 1.05 | 0.52 | 0.70 | 0.012 | 0.010 | 0.10 | 0.14 |
-| `popover` | 18 | 0.95 | 0.54 | 0.74 | 0.014 | 0.012 | 0.10 | 0.14 |
-| `launcher` | 22 | 0.95 | 0.52 | 0.72 | 0.014 | 0.012 | 0.10 | 0.14 |
+| `chrome` | 48 | 1.45 | 0.32 | 0.38 | 0.012 | 0.010 | 0.10 | 0.14 |
+| `popover` | 52 | 1.5 | 0.34 | 0.38 | 0.014 | 0.012 | 0.10 | 0.14 |
+| `launcher` | 52 | 1.5 | 0.34 | 0.38 | 0.014 | 0.012 | 0.10 | 0.14 |
 | `hud` | 24 | 0.8 | 0.78 | 0.82 | 0.010 | 0.008 | — | — |
-| `notification` | 18 | 0.95 | 0.54 | 0.74 | 0.014 | 0.012 | 0.10 | 0.14 |
-| `bar` | 38 | 0.8 | 0.52 | 0.70 | 0.010 | 0.008 | — | — |
+| `notification` | 52 | 1.5 | 0.34 | 0.38 | 0.014 | 0.012 | 0.10 | 0.14 |
+| `bar` | 48 | 1.45 | 0.32 | 0.38 | 0.010 | 0.008 | — | — |
 | `switcher` | 26 | 0.9 | 0.64 | 0.70 | 0.016 | 0.014 | 0.10 | 0.14 |
 
-Blur and Saturation are the light look's (the dark look's are blur 28 / saturation 1.18 for the chrome and bar, 16 / 1.12 for the popover and notification, 20 / 1.12 for the launcher: docs/design/glass-dark-transmission.md, which also sets the dark tint alphas here, BL4201). (`bar` is the window title bar. `chrome` has the token but draws no inner edge: its bottom hairline already exists.)
+Blur and Saturation are the light look's (the dark look's are blur 44 / saturation 1.5 for the chrome and bar, 48 / 1.6 for the popover, launcher and notification: docs/design/glass-dark-transmission.md, which also sets the dark tint alphas here, BL4201; the Liquid Glass class retune is BL4916/BL4918). (`bar` is the window title bar. `chrome` has the token but draws no inner edge: its bottom hairline already exists.)
 
 Rules: cost class 4 requires the surface to declare itself as a material consumer at creation; a display under thermal pressure degrades class 4 to class 3, then to opaque; the opaque approximation for each token is a single authored color pair, not a computed average.
 

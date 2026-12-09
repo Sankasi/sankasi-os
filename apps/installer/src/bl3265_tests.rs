@@ -167,9 +167,9 @@ fn bl3265_banner_text_format() {
         partition: "/dev/sda1".into(),
         size_bytes: 500_000_000_000,
     };
-    let line1 = format!("Contains {} — installing will erase all data.", os.display_name());
+    let line1 = format!("Contains {} - installing will erase all data.", os.display_name());
     assert_eq!(
         line1,
-        "Contains macOS Sonoma — installing will erase all data."
+        "Contains macOS Sonoma - installing will erase all data."
     );
 }

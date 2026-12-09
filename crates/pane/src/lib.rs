@@ -40,7 +40,7 @@ pub use export::semantic_tree;
 pub use gate::{Due, Gate, MAX_OPS, MAX_QUEUED};
 pub use model::{
     next_tile, tile_rect, Arrow, FocusProposal, FocusSpace, GestureClass, Hold, PaneError, PaneModel, Reattach, Rect,
-    Refusal, SNAP_MARGIN, Tile, TileStep, TileZone, WindowId,
+    Refusal, SavedLayout, SNAP_MARGIN, Tile, TileStep, TileZone, WindowId,
 };
 pub use persist::{load, save_atomic, write_text_atomic};
 pub use service::{serve, serve_shared, Mode, ServeError, Service, Stats};

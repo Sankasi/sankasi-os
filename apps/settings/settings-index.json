@@ -612,10 +612,13 @@
     "label": "Users",
     "keywords": [
       "account",
+      "user",
+      "users",
       "password",
       "avatar",
       "admin",
-      "login"
+      "login",
+      "groups"
     ],
     "panel": "Users",
     "link": "sankasi-settings://users",
@@ -623,32 +626,88 @@
     "symbol": "user"
   },
   {
-    "label": "Account",
+    "label": "Automatic login",
     "keywords": [
       "users",
       "account",
+      "user",
+      "users",
       "password",
       "avatar",
       "admin",
-      "login"
+      "login",
+      "groups",
+      "autologin",
+      "sign in at startup",
+      "skip the login screen",
+      "log in automatically"
     ],
     "panel": "Users",
-    "link": "sankasi-settings://users/account",
+    "link": "sankasi-settings://users/automatic-login",
     "category": "Accounts",
     "symbol": "user"
   },
   {
-    "label": "Password",
+    "label": "User Accounts",
     "keywords": [
       "users",
       "account",
+      "user",
+      "users",
       "password",
       "avatar",
       "admin",
-      "login"
+      "login",
+      "groups",
+      "accounts list",
+      "standard",
+      "administrator",
+      "account type",
+      "home folder"
     ],
     "panel": "Users",
-    "link": "sankasi-settings://users/password",
+    "link": "sankasi-settings://users/user-accounts",
+    "category": "Accounts",
+    "symbol": "user"
+  },
+  {
+    "label": "Change password",
+    "keywords": [
+      "users",
+      "account",
+      "user",
+      "users",
+      "password",
+      "avatar",
+      "admin",
+      "login",
+      "groups",
+      "set a new password",
+      "account password"
+    ],
+    "panel": "Users",
+    "link": "sankasi-settings://users/change-password",
+    "category": "Accounts",
+    "symbol": "user"
+  },
+  {
+    "label": "Remove account",
+    "keywords": [
+      "users",
+      "account",
+      "user",
+      "users",
+      "password",
+      "avatar",
+      "admin",
+      "login",
+      "groups",
+      "delete user",
+      "delete account",
+      "remove user"
+    ],
+    "panel": "Users",
+    "link": "sankasi-settings://users/remove-account",
     "category": "Accounts",
     "symbol": "user"
   },
@@ -657,10 +716,16 @@
     "keywords": [
       "users",
       "account",
+      "user",
+      "users",
       "password",
       "avatar",
       "admin",
-      "login"
+      "login",
+      "groups",
+      "profile picture",
+      "account picture",
+      "user image"
     ],
     "panel": "Users",
     "link": "sankasi-settings://users/avatar",
@@ -668,17 +733,45 @@
     "symbol": "user"
   },
   {
-    "label": "Administrator",
+    "label": "Add user…",
     "keywords": [
       "users",
       "account",
+      "user",
+      "users",
       "password",
       "avatar",
       "admin",
-      "login"
+      "login",
+      "groups",
+      "create account",
+      "new user",
+      "add account",
+      "create a user"
     ],
     "panel": "Users",
-    "link": "sankasi-settings://users/administrator",
+    "link": "sankasi-settings://users/add-user",
+    "category": "Accounts",
+    "symbol": "user"
+  },
+  {
+    "label": "Online Accounts",
+    "keywords": [
+      "users",
+      "account",
+      "user",
+      "users",
+      "password",
+      "avatar",
+      "admin",
+      "login",
+      "groups",
+      "cloud",
+      "sync",
+      "web account"
+    ],
+    "panel": "Users",
+    "link": "sankasi-settings://users/online-accounts",
     "category": "Accounts",
     "symbol": "user"
   },
@@ -1606,7 +1699,8 @@
       "info",
       "update",
       "os",
-      "kernel"
+      "kernel",
+      "sankasi"
     ],
     "panel": "About",
     "link": "sankasi-settings://about/os-name",
@@ -1622,7 +1716,9 @@
       "info",
       "update",
       "os",
-      "kernel"
+      "kernel",
+      "release",
+      "build"
     ],
     "panel": "About",
     "link": "sankasi-settings://about/version",
@@ -1646,6 +1742,49 @@
     "symbol": "info"
   },
   {
+    "label": "Hardware",
+    "keywords": [
+      "about",
+      "version",
+      "system",
+      "info",
+      "update",
+      "os",
+      "kernel",
+      "processor",
+      "graphics",
+      "memory",
+      "storage",
+      "disk",
+      "cpu",
+      "ram",
+      "uptime"
+    ],
+    "panel": "About",
+    "link": "sankasi-settings://about/hardware",
+    "category": "Apps and system",
+    "symbol": "info"
+  },
+  {
+    "label": "Device Name",
+    "keywords": [
+      "about",
+      "version",
+      "system",
+      "info",
+      "update",
+      "os",
+      "kernel",
+      "hostname",
+      "rename",
+      "computer"
+    ],
+    "panel": "About",
+    "link": "sankasi-settings://about/device-name",
+    "category": "Apps and system",
+    "symbol": "info"
+  },
+  {
     "label": "Check for Updates",
     "keywords": [
       "about",
@@ -1654,7 +1793,10 @@
       "info",
       "update",
       "os",
-      "kernel"
+      "kernel",
+      "software update",
+      "check now",
+      "up to date"
     ],
     "panel": "About",
     "link": "sankasi-settings://about/check-for-updates",
@@ -1670,7 +1812,11 @@
       "info",
       "update",
       "os",
-      "kernel"
+      "kernel",
+      "serial number",
+      "identifiers",
+      "copy report",
+      "save to files"
     ],
     "panel": "About",
     "link": "sankasi-settings://about/system-report",
@@ -2305,7 +2451,10 @@
       "manual",
       "schedule",
       "package",
-      "last checked"
+      "last checked",
+      "frequency",
+      "hours",
+      "how often"
     ],
     "panel": "Updates",
     "link": "sankasi-settings://updates/automatic-update-checks",
@@ -2313,7 +2462,7 @@
     "symbol": "refresh"
   },
   {
-    "label": "Daily",
+    "label": "Update status",
     "keywords": [
       "updates",
       "automatic",
@@ -2322,15 +2471,17 @@
       "manual",
       "schedule",
       "package",
-      "last checked"
+      "last checked",
+      "not checked",
+      "status"
     ],
     "panel": "Updates",
-    "link": "sankasi-settings://updates/daily",
+    "link": "sankasi-settings://updates/update-status",
     "category": "Apps and system",
     "symbol": "refresh"
   },
   {
-    "label": "Weekly",
+    "label": "Software update",
     "keywords": [
       "updates",
       "automatic",
@@ -2339,15 +2490,20 @@
       "manual",
       "schedule",
       "package",
-      "last checked"
+      "last checked",
+      "check for updates",
+      "download",
+      "install",
+      "restart",
+      "up to date"
     ],
     "panel": "Updates",
-    "link": "sankasi-settings://updates/weekly",
+    "link": "sankasi-settings://updates/software-update",
     "category": "Apps and system",
     "symbol": "refresh"
   },
   {
-    "label": "Manual",
+    "label": "Update channel",
     "keywords": [
       "updates",
       "automatic",
@@ -2356,10 +2512,14 @@
       "manual",
       "schedule",
       "package",
-      "last checked"
+      "last checked",
+      "stable",
+      "beta",
+      "dev",
+      "nightly"
     ],
     "panel": "Updates",
-    "link": "sankasi-settings://updates/manual",
+    "link": "sankasi-settings://updates/update-channel",
     "category": "Apps and system",
     "symbol": "refresh"
   },
@@ -2390,7 +2550,9 @@
       "manual",
       "schedule",
       "package",
-      "last checked"
+      "last checked",
+      "store",
+      "more updates"
     ],
     "panel": "Updates",
     "link": "sankasi-settings://updates/open-store-updates",

@@ -112,6 +112,12 @@ impl ShortcutOverlay {
         showing
     }
 
+    /// BL4903: Super+/ asks for the overlay directly: it shows at once (no 300 ms hold) and stays up
+    /// until Escape or the next shortcut. The hold state is cleared so its release is not a Super tap.
+    pub fn force_show(&mut self, now: Instant) {
+        *self = ShortcutOverlay { down_at: Some(now), shown_at: Some(now), down_key: 125, ..Default::default() };
+    }
+
     /// Close at once (the Customise link was used): the overlay is gone without the fade.
     pub fn close_now(&mut self) {
         let down = self.down_at;

@@ -1,15 +1,15 @@
 # Search vocabulary for the display pane (docs/design/settings-host.md section 3.3): terms the pane answers to,
 # declared here rather than derived from its title. Each [[section]] has its own term set so search lands inside it.
 
-terms = ["resolution", "scale", "refresh", "night light", "monitor"]
+terms = ["resolution", "scale", "refresh", "night light", "monitor", "display", "brightness"]
 
 [[section]]
 name = "Monitor Arrangement"
-terms = []
+terms = ["arrange", "rearrange", "drag", "layout", "second screen"]
 
 [[section]]
 name = "Resolution"
-terms = []
+terms = ["pixels", "sharpness", "screen size", "modes"]
 
 [[section]]
 name = "Refresh Rate"
@@ -17,7 +17,7 @@ terms = ["hertz", "hz", "smoothness"]
 
 [[section]]
 name = "Scale"
-terms = []
+terms = ["looks like", "larger text", "zoom", "size of things", "dpi"]
 
 [[section]]
 name = "Night Light"
@@ -25,20 +25,24 @@ terms = ["blue light", "eye strain", "warm colours", "evening"]
 
 [[section]]
 name = "Orientation"
-terms = []
+terms = ["rotate", "portrait", "landscape", "turn sideways"]
 
 [[section]]
 name = "Mirror Displays"
-terms = []
+terms = ["duplicate", "same image", "copy display", "mirroring"]
 
 [[section]]
 name = "Identify Displays"
-terms = []
+terms = ["which is which", "numbers", "show monitors"]
 
 [[section]]
 name = "Variable Refresh Rate"
-terms = []
+terms = ["vrr", "adaptive sync", "freesync", "g-sync", "tearing"]
 
 [[section]]
 name = "Make Primary"
-terms = []
+terms = ["main display", "default screen", "primary monitor", "menu bar"]
+
+[[section]]
+name = "Brightness"
+terms = ["backlight", "dim", "luminance", "screen too bright"]

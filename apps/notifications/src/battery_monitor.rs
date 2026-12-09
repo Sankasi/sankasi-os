@@ -1,3 +1,4 @@
+#![cfg_attr(not(test), allow(dead_code))]
 //! BL209: Battery and power notifications via UPower D-Bus interface.
 //!
 //! Monitors battery state changes and emits notifications for:

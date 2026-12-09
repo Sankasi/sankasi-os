@@ -515,7 +515,7 @@ fn list_7z(archive: &Path, password: Option<&str>) -> Result<Listing, ListError>
     let mut encrypted = false;
     let mut in_entries = false;
     let (mut name, mut size, mut dir, mut enc) = (String::new(), 0u64, false, false);
-    let mut flush = |name: &mut String, size: &mut u64, dir: &mut bool, enc: &mut bool, entries: &mut Vec<Entry>, encrypted: &mut bool| {
+    let flush = |name: &mut String, size: &mut u64, dir: &mut bool, enc: &mut bool, entries: &mut Vec<Entry>, encrypted: &mut bool| {
         if !name.is_empty() {
             entries.push(Entry { name: std::mem::take(name), size: *size, is_dir: *dir });
             *encrypted |= *enc;
@@ -616,7 +616,7 @@ fn prune_to(staging: &Path, only: &std::collections::HashSet<String>) {
 }
 
 fn run_extract(sh: &Arc<Shared>, started: Instant, archive: &Path, dest: &Path, password: Option<&str>, plan: &Plan) {
-    let resolution = plan.resolution;
+    let _resolution = plan.resolution;
     let listing = match list(archive, password) {
         Ok(l) => l,
         Err(ListError::Password) => return finish(sh, started, State::NeedsPassword),

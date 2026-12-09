@@ -6,7 +6,6 @@
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -190,7 +189,7 @@ fn inspect_tar_gz(path: &Path) -> (usize, u64) {
         Ok(f) => f,
         Err(_) => return (0, 0),
     };
-    let gz = match flate2::read::GzDecoder::new(file).into_inner() {
+    let _gz = match flate2::read::GzDecoder::new(file).into_inner() {
         inner => inner,
     };
     // Re-open because GzDecoder consumed the reader; use a buffered approach instead.

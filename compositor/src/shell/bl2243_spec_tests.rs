@@ -267,8 +267,8 @@ fn bl2253_a_very_bright_wallpaper_raises_the_popover_tint_by_the_smallest_step_a
     assert_eq!(log.len(), 1, "one log entry: {log:?}");
     let (material, amount) = (&log[0].0, log[0].1);
     assert_eq!(material, "popover");
-    // BL3801: dark clamp reaches +0.10 (the dark tint is 0.54 since BL4201); the light one stays at +0.06
-    assert!(amount > 0.0 && amount <= 0.1001, "raised by {amount}, at most +0.10 dark");
+    // BL4918: the Liquid Glass tints are 0.34 dark / 0.38 light, so either look over a near-white backdrop needs up to +0.40
+    assert!(amount > 0.0 && amount <= 0.4001, "raised by {amount}, at most +0.40 dark");
     // BL2281: the report shows the clamp and its amount
     let report = crate::material_report::report(&s);
     let row = report["surfaces"].as_array().unwrap().iter().find(|r| r["surface"] == "layer:sankasi-volume-menu").unwrap();
@@ -494,10 +494,10 @@ fn stripes_for(x: u32) -> u8 {
 /// backdrop and keep 13 px labels at 4.5:1 over the worst-case backdrop.
 #[test]
 fn bl2247_the_launcher_material_table_and_its_grid_and_search_states_over_a_stripe_plate() {
-    // BL4201: the dark launcher is blur 20, saturation 1.12, tint 0.52 (the light one is rev1's, locked in glass tests)
-    assert_eq!(glass::material_blur("launcher"), 20);
-    assert!((glass::material_saturation("launcher") - 1.12).abs() < 1e-6);
-    for (dark, tint, noise) in [(true, 0.52, 0.014), (false, 0.72, 0.012)] {
+    // BL4918: the dark launcher is blur 48, saturation 1.6, tint 0.34 (Liquid Glass; the light one is locked in glass tests)
+    assert_eq!(glass::material_blur("launcher"), 48);
+    assert!((glass::material_saturation("launcher") - 1.6).abs() < 1e-6);
+    for (dark, tint, noise) in [(true, 0.34, 0.014), (false, 0.38, 0.012)] {
         assert!((glass::material_mode_num("launcher", "tint_alpha", dark).unwrap() - tint).abs() < 1e-6, "tint dark={dark}");
         assert!((glass::material_mode_num("launcher", "noise", dark).unwrap() - noise).abs() < 1e-6, "noise dark={dark}");
     }
@@ -529,9 +529,10 @@ fn bl2250_the_window_title_bar_material_table_and_a_floating_window_over_a_strip
     use crate::state::WindowId;
     // BL3981 (design uplift plan): material.bar is blur 38, saturation 0.80, tint 0.64 / 0.70
     // BL4201: the dark bar material is blur 28, saturation 1.18, tint 0.52 (light: 38, 0.80, 0.70)
-    assert_eq!(glass::material_blur("bar"), 28);
-    assert!((glass::material_saturation("bar") - 1.18).abs() < 1e-6);
-    for (dark, tint, noise) in [(true, 0.52, 0.010), (false, 0.70, 0.008)] {
+    // BL4916: the bar is on the Liquid Glass class — blur 44 dark / 48 light, saturation 1.5 / 1.45, tint 0.32 / 0.38
+    assert_eq!(glass::material_blur("bar"), 44);
+    assert!((glass::material_saturation("bar") - 1.5).abs() < 1e-6);
+    for (dark, tint, noise) in [(true, 0.32, 0.010), (false, 0.38, 0.008)] {
         assert!((glass::material_mode_num("bar", "tint_alpha", dark).unwrap() - tint).abs() < 1e-6, "tint dark={dark}");
         assert!((glass::material_mode_num("bar", "noise", dark).unwrap() - noise).abs() < 1e-6, "noise dark={dark}");
     }
@@ -571,8 +572,9 @@ fn bl2250_the_window_title_bar_material_table_and_a_floating_window_over_a_strip
         let title = [look.title[0], look.title[1], look.title[2]];
         let best = crate::shell::material_tier::contrast_ratio(title, bg);
         assert!(best >= 4.5, "dark={dark}: title text {title:?} over {bg:?} is {best:.2}:1 at the worst-case backdrop");
-        // no extra ring: two rows in from the top edge match four rows in (the 1 px border is the edge)
-        let (a, b) = (lum(px(&f, tb.x as u32 + tb.width / 2 + 90, tb.y as u32 + 2)), lum(px(&f, tb.x as u32 + tb.width / 2 + 90, tb.y as u32 + 5)));
+        // no extra ring: the 1 px border is the edge. BL4916: the Liquid Glass class raised the bar blur to 44 px,
+        // so the edge highlight spreads about ten rows in; the pair is sampled at rows 10/20, past the spread.
+        let (a, b) = (lum(px(&f, tb.x as u32 + tb.width / 2 + 90, tb.y as u32 + 10)), lum(px(&f, tb.x as u32 + tb.width / 2 + 90, tb.y as u32 + 20)));
         assert!((a - b).abs() <= 3.0, "dark={dark}: a ring inside the edge ({a:.1} vs {b:.1})");
     }
 }

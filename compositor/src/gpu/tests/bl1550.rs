@@ -617,10 +617,10 @@ fn bl3740_the_gate_fails_on_a_top_edge_only_highlight() {
 }
 
 /// BL4438 (window acrylic on, the shipped default; design 5 Dec, docs/design/window-acrylic/spec.md "Active window perimeter"): BL4139's limit
-/// holds with the acrylic: on the two-windows screen the active window's perimeter, whatever draws it (the ring is gone; the 4% rim lies
-/// inside the pane, over the glass title bar and the opaque page), is at most 0.010 of Y above the surface 8 px inside it, at every one of
+/// holds with the acrylic: on the two-windows screen the active window's perimeter, whatever draws it (the ring is gone; the BL4919 liquid-glass rim lies
+/// inside the pane, over the glass title bar and the opaque page), is a visible glass rim: at most 0.080 of Y above the surface 8 px inside it (liquid-glass.md supersedes BL4139's 0.010 cap for surfaces; the rim is the point), at every one of
 /// the eight perimeter samples, looking at the first 4 native px from the window's edge. And there is a contact line: each sample is
-/// brighter than the surface inside it (white at 4% over it). Software and GPU; the frames agree within 4 levels.
+/// brighter than the surface inside it (white rim over it). Software and GPU; the frames agree within 4 levels.
 #[test]
 #[serial_test::serial(gpu)]
 fn bl4438_the_active_window_perimeter_with_the_acrylic_stays_a_faint_contact_line() {
@@ -655,7 +655,10 @@ fn bl4438_the_active_window_perimeter_with_the_acrylic_stays_a_faint_contact_lin
                 let peak = (0..4).map(at).fold(f64::MIN, f64::max) - at(8);
                 let rgb: Vec<[u8; 3]> = (0..10).map(|d| { let (px, py) = (sx + dx * d, sy + dy * d); let j = ((py as u32 * w + px as u32) * 4) as usize; [f[j], f[j + 1], f[j + 2]] }).collect();
                 println!("BL4438 {path} frac {frac} side {i}: peak {peak:.4} over {:.4}: {rgb:?}", at(8));
-                assert!(peak <= 0.010, "{path}: perimeter sample {frac}/{i}: the edge is {peak:.4} above the surface inside it (BL4139: at most 0.010)");
+                // BL4919: liquid-glass.md supersedes BL4139's 0.010 cap for surfaces — the top edge carries the
+                // light catch (up to ~0.11 combined with the rim), the sides only the rim (~0.06)
+                let cap = if i >= 2 { 0.12 } else { 0.080 };
+                assert!(peak <= cap, "{path}: perimeter sample {frac}/{i}: the edge is {peak:.4} above the surface inside it (BL4919: at most {cap})");
                 assert!(peak > 0.001, "{path}: perimeter sample {frac}/{i}: no contact line ({peak:.4})");
             }
         }

@@ -51,32 +51,19 @@ fn bl1353_switch_dimensions_and_colours_at_scale_1() {
             "BL1353: off-state knob centre must be the standard off knob colour");
 
         // Knob spans ~18 px starting at inset=2 from track left (x=22).
-        // BL4726: knob interior must contrast with the track (brighter on dark,
-        // darker on light — the light off knob is dark, the track is light).
+        // BL4971: the knob is white in both themes and must contrast with the track —
+        // the off track is the muted tone, so the white knob is brighter than it in either theme.
         let track_sample = rgb_at(&buf, 45, centre_y);
         let knob_interior = rgb_at(&buf, 28, centre_y);
-        if theme.dark {
-            assert!(lum(knob_interior) > lum(track_sample) + 100,
-                "BL1353: knob interior {:?} must be much brighter than track {:?}",
-                knob_interior, track_sample);
-        } else {
-            assert!(lum(knob_interior) < lum(track_sample) - 30,
-                "BL1353: light-theme knob interior {:?} must be darker than track {:?}",
-                knob_interior, track_sample);
-        }
+        assert!(lum(knob_interior) > lum(track_sample) + 30,
+            "BL1353: knob interior {:?} must be brighter than the visible track {:?}",
+            knob_interior, track_sample);
 
-        // BL4726: pixel left of knob (x=21) is track, not knob — darker than the
-        // knob on dark (track dark), lighter on light (track light).
+        // BL4971: pixel left of knob (x=21) is the muted track, not the knob — darker than the white knob in both themes.
         let left_of_knob = rgb_at(&buf, 21, centre_y);
-        if theme.dark {
-            assert!(lum(left_of_knob) < lum(knob_interior) - 100,
-                "BL1353: pixel left of knob {:?} must be darker than knob {:?}",
-                left_of_knob, knob_interior);
-        } else {
-            assert!(lum(left_of_knob) > lum(knob_interior) + 100,
-                "BL1353: light-theme pixel left of knob {:?} must be lighter than knob {:?}",
-                left_of_knob, knob_interior);
-        }
+        assert!(lum(left_of_knob) < lum(knob_interior) - 30,
+            "BL1353: pixel left of knob {:?} must be darker than the knob {:?}",
+            left_of_knob, knob_interior);
 
         let muted = theme.token("muted").unwrap_or([146, 156, 168]);
         let accent = theme.token("accent").unwrap_or([53, 105, 189]);
@@ -156,31 +143,18 @@ fn bl1353_switch_scales_identically_at_fractional_scales() {
             assert_eq!(sample(31, centre_ly), want_knob,
                 "BL1353: knob centre must be the standard off knob at scale={scale}");
 
-            // Knob interior must contrast with the track (brighter on dark, darker on light — BL4726).
+            // Knob interior must contrast with the track (BL4971: white knob on the muted off track, both themes).
             let knob_int = sample(28, centre_ly);
             let track_right = sample(45, centre_ly);
-            if theme.dark {
-                assert!(lum(knob_int) > lum(track_right) + 100,
-                    "BL1353: knob {:?} must be brighter than track {:?} at scale={scale}",
-                    knob_int, track_right);
-            } else {
-                assert!(lum(knob_int) < lum(track_right) - 30,
-                    "BL1353: light-theme knob {:?} must be darker than track {:?} at scale={scale}",
-                    knob_int, track_right);
-            }
+            assert!(lum(knob_int) > lum(track_right) + 30,
+                "BL1353: knob {:?} must be brighter than the visible track {:?} at scale={scale}",
+                knob_int, track_right);
 
-            // BL4726: pixel left of knob (logical x=21) must be track, not knob —
-            // brighter than the knob on light (track is light), darker on dark.
+            // BL4971: pixel left of knob (logical x=21) is the muted track, not the knob — darker than the white knob in both themes.
             let left = sample(21, centre_ly);
-            if theme.dark {
-                assert!(lum(left) < lum(knob_int) - 100,
-                    "BL1353: left-of-knob {:?} must be darker than knob {:?} at scale={scale}",
-                    left, knob_int);
-            } else {
-                assert!(lum(left) > lum(knob_int) + 100,
-                    "BL1353: left-of-knob {:?} must be lighter than knob {:?} at scale={scale}",
-                    left, knob_int);
-            }
+            assert!(lum(left) < lum(knob_int) - 30,
+                "BL1353: left-of-knob {:?} must be darker than the knob {:?} at scale={scale}",
+                left, knob_int);
         }
     }
 }

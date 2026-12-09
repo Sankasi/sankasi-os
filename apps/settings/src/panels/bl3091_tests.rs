@@ -66,7 +66,7 @@ fn bl3091_latency_badge_tiers_are_correct() {
     let mid: u32 = 35;
     let high: u32 = 80;
     assert!(low < 20, "<20 ms tier");
-    assert!(mid >= 20 && mid <= 50, "20–50 ms tier");
+    assert!(mid >= 20 && mid <= 50, "20-50 ms tier");
     assert!(high > 50, ">50 ms tier");
 }
 

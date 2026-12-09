@@ -8,7 +8,7 @@ use sankasi_appui::{fill, fit, mix, rrect, stroke, text_center, text_right, text
 use sankasi_logs::{ExportFormat, LogEntry, Priority};
 use sankasi_logs_viewer::{GutterMarker, OPEN_FULL_LOG_LABEL};
 use sankasi_toolkit::controls::aa_circle;
-use sankasi_toolkit::focus::{draw_focus_ring_themed, KEY_DOWN, KEY_ENTER, KEY_ESC, KEY_LEFT, KEY_RIGHT, KEY_SPACE, KEY_TAB, KEY_UP};
+use sankasi_toolkit::focus::{draw_focus_ring_themed, KEY_DOWN, KEY_ENTER, KEY_ESC, KEY_SPACE, KEY_TAB, KEY_UP};
 use sankasi_toolkit::icon_tile::{IconTile, TileState, icon_tile};
 use sankasi_toolkit::render::Renderer;
 
@@ -105,6 +105,10 @@ pub fn level_mismatch(e: &LogEntry) -> bool {
 /// evdev C and A (Ctrl+C, Ctrl+A in the detail pane).
 pub const KEY_C: u32 = 46;
 pub const KEY_A: u32 = 30;
+/// BL4993: evdev F, E and R (Ctrl+F search, Ctrl+E export, Ctrl+R retry).
+pub const KEY_F: u32 = 33;
+pub const KEY_E: u32 = 18;
+pub const KEY_R: u32 = 19;
 
 pub const LEVELS: [(&str, Priority); 8] = [("Emerg", Priority::Emerg), ("Alert", Priority::Alert), ("Crit", Priority::Crit), ("Err", Priority::Err), ("Warn", Priority::Warning), ("Notice", Priority::Notice), ("Info", Priority::Info), ("Debug", Priority::Debug)];
 
@@ -456,6 +460,9 @@ impl LogsUi {
         let hover_c = tok(theme, "hover");
         let accent = tok(theme, "accent");
         fill(buf, (0, 0, w, h), surface);
+        // BL4940 (Liquid Glass): the toolbar band carries the shared rim light over the
+        // glass window; strength 0.35 keeps text bands readable.
+        sankasi_toolkit::glass::rim_light(buf, 0, 0, w, TOOLBAR_H, 0.0, 0.35);
         let view = self.model.view();
         let hovered = |s: &Option<String>, id: &str| s.as_deref() == Some(id);
         // ---- the toolbar ------------------------------------------------------------------------------------------------------
@@ -694,7 +701,7 @@ impl LogsUi {
         // the empty and loading states
         let area_h = (h - rows_y - if self.detail_open() { DETAIL_H } else { 0 }).max(0);
         if view.is_empty() {
-            let centre = (0, rows_y, w, area_h);
+            let _centre = (0, rows_y, w, area_h);
             if self.model.loading {
                 let (cx, cy) = (w / 2, rows_y + area_h / 2 - 12);
                 if !self.reduce_motion {
@@ -713,24 +720,50 @@ impl LogsUi {
                         let tile = IconTile::new("coral", "alert", tile_size, 8.0);
                         icon_tile(buf, theme, &mut icons, &tile, tile_x, tile_y, TileState::Rest);
                         let msg_y = tile_y + tile_size + 12;
+                        // BL4993: the message wraps (never clips) in narrow windows.
                         let msg = format!("Could not read the journal: {e}");
-                        text_center(buf, &mut fonts.body, (0, msg_y, w, 18), &msg, tok(theme, "danger"));
-                        // Retry button: headline 13/20 w600, ≥28×28 hit target.
+                        for (i, l) in wrap(&fonts.body, &msg, (w - 2 * CELL_PAD).max(120)).iter().enumerate() {
+                            text_center(buf, &mut fonts.body, (0, msg_y + (i as i32) * 20, w, 18), l, tok(theme, "danger"));
+                        }
+                        let msg_lines = wrap(&fonts.body, &msg, (w - 2 * CELL_PAD).max(120)).len() as i32;
+                        // Retry button: headline 13/20 w600, ≥28×28 hit target — the clear next action.
                         let btn_label = "Retry";
                         let btn_w = 96i32;
                         let btn_h = 28i32;
                         let btn_x = w / 2 - btn_w / 2;
-                        let btn_y = msg_y + 24;
+                        let btn_y = msg_y + msg_lines * 20 + 8;
                         rrect(buf, (btn_x, btn_y, btn_w, btn_h), 6.0, tok(theme, "accent"));
                         text_center(buf, &mut fonts.headline, (btn_x, btn_y, btn_w, btn_h), btn_label, tok(theme, "accent_fg"));
                         self.hits.add((btn_x, btn_y, btn_w, btn_h), "retry-journal");
                     }
                     None => {
-                        // Empty state: cyan search tile + "No matching log entries".
+                        // Empty state: cyan search tile + why it is empty + the clear next
+                        // action (BL4993, macOS Console parity: an empty view says what to
+                        // do next). The message wraps so narrow windows never clip it.
                         let tile = IconTile::new("cyan", "search", tile_size, 8.0);
                         icon_tile(buf, theme, &mut icons, &tile, tile_x, tile_y, TileState::Rest);
                         let msg_y = tile_y + tile_size + 12;
-                        text_center(buf, &mut fonts.body, (0, msg_y, w, 18), "No matching log entries", secondary);
+                        let msg = if self.search.is_empty() {
+                            "No log entries in this range".to_string()
+                        } else {
+                            format!("No entries matching \u{201c}{}\u{201d}", self.search)
+                        };
+                        let msg_lines = wrap(&fonts.body, &msg, (w - 2 * CELL_PAD).max(120));
+                        for (i, l) in msg_lines.iter().enumerate() {
+                            text_center(buf, &mut fonts.body, (0, msg_y + (i as i32) * 20, w, 18), l, secondary);
+                        }
+                        // The next action: Clear filters (the search text and the level
+                        // filter), a real hit target wired to the same path as the toolbar.
+                        let has_filter = !self.search.is_empty() || self.model.filter.at_or_above.is_some();
+                        if has_filter {
+                            let btn_w = 128i32;
+                            let btn_h = 28i32;
+                            let btn_x = w / 2 - btn_w / 2;
+                            let btn_y = msg_y + msg_lines.len() as i32 * 20 + 8;
+                            stroke(buf, (btn_x, btn_y, btn_w, btn_h), 10.0, tok(theme, "border"), surface);
+                            text_center(buf, &mut fonts.headline, (btn_x, btn_y, btn_w, btn_h), "Clear filters", tok(theme, "text_action"));
+                            self.hits.add((btn_x, btn_y, btn_w, btn_h), "empty-clear");
+                        }
                     }
                 };
             }
@@ -1091,6 +1124,20 @@ impl LogsUi {
     pub fn act(&mut self, id: &str) -> bool {
         match id {
             "search" => self.focus = Focus::Search,
+            // BL4993: the empty state's clear next action — the same path as the toolbar's clear.
+            "empty-clear" => {
+                self.search.clear();
+                self.model.set_search("");
+                if self.model.filter.at_or_above.is_some() {
+                    self.model.set_level_exact(None);
+                }
+                self.focus = Focus::Search;
+            }
+            // BL4993: the error state's Retry button and Ctrl+R share this path.
+            "retry-journal" => {
+                self.model.error = None;
+                self.model.start_refresh();
+            }
             "clear" => {
                 self.search.clear();
                 self.model.set_search("");
@@ -1329,6 +1376,18 @@ impl LogsUi {
                 self.focus = Focus::Search;
                 self.swallow_slash = true;
             }
+            // BL4993: Ctrl+F focuses the search field, Ctrl+E opens the export
+            // dialog and Ctrl+R retries after a journal error — shortcuts for the
+            // main actions (macOS Console parity), wired through the same act paths.
+            KEY_F if ctrl && !in_text => {
+                self.focus = Focus::Search;
+            }
+            KEY_E if ctrl && !self.model.view().is_empty() => {
+                self.act("export");
+            }
+            KEY_R if ctrl && self.model.error.is_some() => {
+                self.act("retry-journal");
+            }
             KEY_BACKSPACE if in_text => {
                 self.search.pop();
                 self.model.set_search(&self.search.clone());
@@ -1465,7 +1524,7 @@ mod bl4180_tests {
     }
 }
 mod bl4182_tests {
- use super::*;
+ 
 
  /// BL4182: verify the active priority segment uses theme.icon_hue("coral") for gradient stops.
  #[test]

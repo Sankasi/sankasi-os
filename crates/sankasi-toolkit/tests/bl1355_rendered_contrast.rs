@@ -249,3 +249,23 @@ fn bl1355_values_remain_distinguishable_with_state_colours_neutralized() {
         }
     }
 }
+
+/// BL4870: the empty slider track keeps a clear step from the raised card in BOTH themes
+/// (16 % toward fg made the light track melt into the card, so the accent fill and the
+/// track read as one — Sound input level). At 26 % the track differs from the card tone.
+#[test]
+fn bl4870_slider_track_differs_from_the_card_in_both_themes() {
+    for dark in [true, false] {
+        let theme = if dark { Theme::dark() } else { Theme::light() };
+        let mut buf = Renderer::new_scaled_f(320, 100, 1.0);
+        buf.clear(theme.panel);
+        controls::draw_slider(&mut buf, &theme, 12, 22, 150, 0.0, false);
+        let (w, _) = buf.size_px();
+        let px = |x: usize, y: usize| sankasi_toolkit::render::u32_to_rgb(buf.pixels()[y * w as usize + x]);
+        // sample the track's own row at value 0: the whole track is the empty tone
+        let track = px(60, 22 + 4);
+        let card = theme.panel;
+        let d: i32 = (0..3).map(|c| (track[c] as i32 - card[c] as i32).abs()).sum();
+        assert!(d >= 30, "dark={dark}: empty track {:?} must differ from the card {:?}", track, card);
+    }
+}

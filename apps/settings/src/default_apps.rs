@@ -36,7 +36,7 @@ pub fn set_default_app(mime_type: &str, desktop_file: &str) -> Result<(), String
             .chars()
             .any(|c| c.is_control() || ";=/\\[]".contains(c))
     {
-        return Err("Invalid MIME type or desktop application ID".into());
+        return Err("Choose a file type and an app first.".into());
     }
     let mimes = category_mimes(mime_type, desktop_file);
     let mut cfg = crate::desktop_config::load();

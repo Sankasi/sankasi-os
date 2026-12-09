@@ -109,15 +109,67 @@ pub fn entries_in(dirs: &[PathBuf], photos_dir: Option<&Path>) -> Vec<Entry> {
         .collect()
 }
 
-/// The gallery as the pane shows it.
+/// BL4975: the new 4K originals the maintainers asked to see first, in this order, at the head of the Sankasi section.
+const PREFERRED_WALLPAPERS: [(&str, usize); 4] = [
+    ("sankasi-ribbon-dark", 0),
+    ("sankasi-ribbon-light", 1),
+    ("sankasi-lagoon", 2),
+    ("sankasi-sunset", 3),
+];
+
+fn preferred_rank(e: &Entry) -> Option<usize> {
+    PREFERRED_WALLPAPERS.iter().find(|(id, _)| *id == e.id).map(|(_, r)| *r)
+}
+
+/// The gallery as the pane shows it: the BL4975 originals first, then the usual grouping.
 pub fn entries() -> Vec<Entry> {
     let dirs = crate::system_info::wallpaper_dirs();
-    entries_in(&dirs, photos_dir().as_deref())
+    let mut es = entries_in(&dirs, photos_dir().as_deref());
+    es.sort_by_key(|e| preferred_rank(e).unwrap_or(usize::MAX));
+    // keep the rest in their grouped, name-sorted order (sort_by_key is stable)
+    es
 }
 
 /// The file names in gallery order (the keyboard focus index counts through these).
 pub fn ordered_files() -> Vec<String> {
     entries().into_iter().map(|e| e.file).collect()
+}
+
+/// BL5012: the lock-screen wallpaper choices as the segmented control shows them:
+/// "Desktop" (follows the desktop wallpaper) plus at most three pictures, each
+/// under one short family label ("Ribbon", "Lagoon", "Sunset" — no "Sankasi"
+/// prefix, no dark/light variant) so every label fits its segment at the 480 px
+/// minimum pane (a 280 px control over four segments = 70 px each, min target 28).
+/// The pictures come in gallery order, so the BL4975 originals (ribbon, lagoon,
+/// sunset) head the list; a family's resolution variants count once.
+pub fn lock_wallpaper_options() -> Vec<(String, String)> {
+    let mut out = vec![("Desktop".to_string(), String::new())];
+    let mut seen: Vec<String> = Vec::new();
+    for e in entries() {
+        let key = crate::system_info::wallpaper_group_key(&e.id);
+        if seen.contains(&key) {
+            continue;
+        }
+        seen.push(key.clone());
+        // BL5012: one short family name per picture — the resolution variant and the
+        // dark/light variant are dropped ("sankasi-ribbon-dark" -> "Ribbon") so every
+        // label fits its ~70 px segment at the 480 px minimum pane.
+        let family = key.strip_prefix("sankasi-").unwrap_or(&key);
+        let core = match family.rsplit_once('-') {
+            Some((f, v @ ("dark" | "light"))) if !f.is_empty() => f.to_string(),
+            _ => family.to_string(),
+        }
+        .replace(['-', '_'], " ");
+        let label = match core.chars().next() {
+            Some(c) => c.to_uppercase().collect::<String>() + &core[1..],
+            None => core,
+        };
+        out.push((label, e.id.clone()));
+        if out.len() >= 4 {
+            break;
+        }
+    }
+    out
 }
 
 /// `~/.local/share/backgrounds` (under `$XDG_DATA_HOME` when set).
@@ -1022,14 +1074,27 @@ mod tests {
     #[test]
     fn bl2801_old_mode_names_rejected() {
         let mut c = dc::DesktopConfig::default();
-        assert!(
-            set_fit_in(&mut c, &None, "center").is_err(),
-            "BL2801: 'center' must be rejected (use 'centre')"
-        );
-        assert!(
-            set_fit_in(&mut c, &None, "tile").is_err(),
-            "BL2801: 'tile' must be rejected (use 'stretch')"
-        );
+        assert!(set_fit_in(&mut c, &None, "center").is_err(), "BL2801: 'center' must be rejected");
+        assert!(set_fit_in(&mut c, &None, "tile").is_err(), "BL2801: 'tile' must be rejected");
+    }
+
+    /// BL4930: the lock-screen wallpaper pick and the clock style write the new desktop.json keys;
+    /// an empty id means "follows the desktop wallpaper", and an unknown style is refused.
+    #[test]
+    fn bl4930_lock_wallpaper_and_clock_style_apply() {
+        crate::tenv::set_var("HOME", "/tmp/bl4930_test_home");
+        let mut c = dc::DesktopConfig::default();
+        assert_eq!(c.lock_wallpaper, None, "BL4930: no lock wallpaper by default");
+        assert_eq!(c.lock_clock_style, "large", "BL4930: the lock clock is the large display by default");
+        apply_lock_wallpaper("aurora").unwrap();
+        apply_lock_clock_style("small").unwrap();
+        let c = dc::load();
+        assert_eq!(c.lock_wallpaper.as_deref(), Some("aurora"), "BL4930: the lock wallpaper id is stored");
+        assert_eq!(lock_clock_style_of(&c), "small", "BL4930: the small clock style is stored");
+        assert!(apply_lock_clock_style("huge").is_err(), "BL4930: an unknown clock style is refused");
+        apply_lock_wallpaper("").unwrap();
+        let c = dc::load();
+        assert_eq!(c.lock_wallpaper, None, "BL4930: an empty id clears the lock wallpaper (follows the desktop)");
     }
 
     /// BL2801: per-display fit mode overrides global for that display only.
@@ -1567,4 +1632,29 @@ mod bl2803_tests {
         assert_eq!(pages.len(), 1, "6 entries must fit on one page");
         assert_eq!(pages[0].cells.len(), 6);
     }
+}
+
+/// BL4930: set the lock-screen wallpaper id (empty: follow the desktop wallpaper).
+pub fn apply_lock_wallpaper(id: &str) -> Result<(), String> {
+    update(|c| {
+        c.lock_wallpaper = if id.is_empty() { None } else { Some(id.to_string()) };
+        Ok(())
+    })
+}
+
+/// BL4930: the lock-screen clock style ("large" or "small").
+pub const LOCK_CLOCK_STYLES: [(&str, &str); 2] = [("large", "Large"), ("small", "Small")];
+
+pub fn apply_lock_clock_style(style: &str) -> Result<(), String> {
+    if !LOCK_CLOCK_STYLES.iter().any(|(m, _)| *m == style) {
+        return Err(format!("unknown lock clock style '{style}'"));
+    }
+    update(|c| {
+        c.lock_clock_style = style.to_string();
+        Ok(())
+    })
+}
+
+pub fn lock_clock_style_of(cfg: &dc::DesktopConfig) -> &str {
+    if cfg.lock_clock_style == "small" { "small" } else { "large" }
 }

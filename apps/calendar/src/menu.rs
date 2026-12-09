@@ -22,7 +22,7 @@ pub fn app_menu() -> Vec<Group> {
         Group { title: "File", items: vec![it("New Event", "calendar.new-event", Some("Ctrl+N")), it("Import\u{2026}", "calendar.import", Some("Ctrl+I")), it("Close Window", "calendar.close", Some("Ctrl+W"))] },
         Group {
             title: "View",
-            items: vec![it("Month", "calendar.view-month", None), it("Week", "calendar.view-week", None), it("Day", "calendar.view-day", None), it("Today", "calendar.today", Some("Ctrl+T")), it("Previous", "calendar.prev", None), it("Next", "calendar.next", None)],
+            items: vec![it("Month", "calendar.view-month", Some("Ctrl+1")), it("Week", "calendar.view-week", Some("Ctrl+2")), it("Day", "calendar.view-day", Some("Ctrl+3")), it("Today", "calendar.today", Some("Ctrl+T")), it("Previous", "calendar.prev", None), it("Next", "calendar.next", None)],
         },
     ]
 }

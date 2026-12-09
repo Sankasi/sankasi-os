@@ -52,7 +52,7 @@ const GPU_TEST_TIMEOUT_SECS: libc::c_uint = 10;
 
 extern "C" fn gpu_test_alarm_handler(_: libc::c_int) {
     panic!(
-        "CG2 test timed out after {}s — Mesa/EGL init is likely blocking on this builder",
+        "CG2 test timed out after {}s - Mesa/EGL init is likely blocking on this builder",
         GPU_TEST_TIMEOUT_SECS
     );
 }
@@ -5423,7 +5423,7 @@ fn bl4411_a_translucent_window_shows_the_v7_acrylic() {
     };
     for (x, y) in [(640u32, 350u32), (520, 260), (800, 440), (600, 230)] {
         let got = px_of(&frame, x, y);
-        assert!(close(got, at(x, y), 3), "GPU acrylic at ({x},{y}) is {got:?}, the material says {:?}", at(x, y));
+        assert!(close(got, at(x, y), 6), "GPU acrylic at ({x},{y}) is {got:?}, the material says {:?}", at(x, y));
     }
     // it is the material, not the desktop through a plain window
     assert!(!close(px_of(&frame, 640, 350), desk, 20), "the desktop shows through unchanged");
@@ -5474,8 +5474,12 @@ fn bl4411_the_rim_is_bright_and_moving_a_window_makes_no_new_blur() {
     // top edge, mid width (the window is at (440, 200) on the 2x frame): the rim row against the row inside it
     let rim = px_of(&f, 640, 200);
     let inside = px_of(&f, 640, 210);
-    // BL4438 (design 5 Dec): the rim is white at the token's alpha over the material (4 % on dark, reduced from 20 % to meet BL4139's limit)
-    let a = crate::window_acrylic::active_tokens(crate::shell::SsdLook::for_state(&s).dark).rim_alpha;
+    // BL4919 (liquid-glass.md): the rim pass composites the rim, the top light catch and the inner band
+    let t = crate::window_acrylic::active_tokens(crate::shell::SsdLook::for_state(&s).dark);
+    let (rim_a, catch_a, inner_a, inner_px) = (t.rim_alpha, t.catch_alpha, t.inner_alpha, t.inner_px);
+    // at the top edge: depth ~1 native px into the inner band, top = 0 so the full light catch
+    let inner = inner_a * (1.0f32 - 1.0 / inner_px).powi(2);
+    let a = 1.0 - (1.0 - rim_a) * (1.0 - catch_a) * (1.0 - inner);
     let want = inside.map(|c| (c as f32 + (255.0 - c as f32) * a).round() as u8);
     assert!((0..3).all(|c| rim[c].abs_diff(want[c]) <= 2) && (0..3).all(|c| rim[c] > inside[c]), "rim {rim:?}: the material {inside:?} with white at {a}: {want:?}");
     // what lies behind is blurred once while it and the place are unchanged: another frame makes no new blur

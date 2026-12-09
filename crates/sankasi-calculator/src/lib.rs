@@ -168,9 +168,6 @@ pub fn eval_expression(expr: &str) -> EvalResult {
     }
 }
 
-/// BL2671: scientific function names recognized by the tokenizer.
-const SCIENTIFIC_FUNCTIONS: &[&str] = &["sin", "cos", "tan", "log", "ln", "sqrt"];
-
 #[derive(Clone, Debug, PartialEq)]
 enum Token {
     Number(f64),

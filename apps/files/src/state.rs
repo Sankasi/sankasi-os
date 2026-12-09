@@ -40,6 +40,25 @@ impl Default for WindowState {
     }
 }
 
+/// BL4884: the adjustable density tier (0 Compact, 1 Standard, 2 Spacious), saved across sessions.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum PersistedDensity {
+    Compact,
+    #[default]
+    Standard,
+    Spacious,
+}
+
+impl PersistedDensity {
+    /// BL4884: the numeric tier `crate::view::density()` stores.
+    pub fn tier(self) -> u8 {
+        match self { Self::Compact => 0, Self::Standard => 1, Self::Spacious => 2 }
+    }
+    pub fn from_tier(t: u8) -> Self {
+        match t { 0 => Self::Compact, 2 => Self::Spacious, _ => Self::Standard }
+    }
+}
+
 /// Top-level persistent state for the Files application.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct AppState {
@@ -58,6 +77,9 @@ pub struct AppState {
     /// BL1661: "Show advanced" (expert tools revealed everywhere).
     #[serde(default)]
     pub show_advanced: bool,
+    /// BL4884: the adjustable density (Compact, Standard, Spacious).
+    #[serde(default)]
+    pub density: PersistedDensity,
 }
 
 impl Default for AppState {
@@ -68,6 +90,7 @@ impl Default for AppState {
             window: WindowState::default(),
             sidebar_w: None,
             show_advanced: false,
+            density: PersistedDensity::default(),
         }
     }
 }
@@ -143,6 +166,7 @@ mod tests {
     fn save_then_load_roundtrips_state() {
         let (_tmp, path) = temp_state_file();
         let original = AppState {
+            density: crate::state::PersistedDensity::Standard,
             last_folder: "/home/user/Documents".into(),
             view_mode: PersistedViewMode::Grid,
             window: WindowState { width: 1400, height: 900 },

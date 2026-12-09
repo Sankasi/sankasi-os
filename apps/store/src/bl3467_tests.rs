@@ -48,7 +48,9 @@ fn the_failure_shows_its_code_and_retry_and_no_report_before_the_third() {
     assert!(hit(&s, "__report__").is_none(), "Report Issue is not, after one failure");
     let lines = crate::ui_app_page::failure_lines(&s, 400).expect("a failure to show");
     assert!(lines.len() <= 2, "at most two lines: {lines:?}");
-    assert!(lines[0].contains("SK-NET-01"), "{lines:?}");
+    // BL4902: plain language — no raw error code on screen.
+    assert!(!lines.concat().contains("SK-NET-01"), "{lines:?}");
+    assert!(lines.concat().contains("Could not install"), "{lines:?}");
     assert!(lines.last().unwrap().ends_with('\u{2026}'), "cut with an ellipsis: {lines:?}");
 }
 

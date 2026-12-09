@@ -240,7 +240,7 @@ pub fn draw_recent_searches(
     }
     let surface = sankasi_toolkit::controls::raised(theme);
     let border = theme.token("border").unwrap_or([41, 46, 54]);
-    let muted = theme.token("muted").unwrap_or(theme.mut_);
+    let _muted = theme.token("muted").unwrap_or(theme.mut_);
     let accent = theme.accent;
     let search_bottom = fy + _fh;
     let list_h = history.len() as u32 * RECENT_ROW_H as u32 + 4 + 24 + 4; // rows + gap + clear link + padding
@@ -278,7 +278,7 @@ pub fn draw(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, query: &str
     let muted = theme.token("muted").unwrap_or(theme.mut_);
     let surface = sankasi_toolkit::controls::raised(theme);
     let border = theme.token("border").unwrap_or([41, 46, 54]);
-    let accent = theme.accent;
+    let _accent = theme.accent;
 
     // header: section title + result count
     sankasi_toolkit::text::with_semibold(TITLE_SIZE, |f| {

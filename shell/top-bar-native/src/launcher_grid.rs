@@ -45,14 +45,14 @@ pub const RING_W: f32 = 2.0;
 /// Radius of the running-app dot at the foot of a tile, below its label.
 pub const DOT_R: f32 = 1.75;
 pub const LABEL_LINE_H: f32 = 18.0;
-/// BL2445: the count badge (shell-micro-visuals 4.2: an 18 px circle) sits in the tile's bottom-right corner, `BADGE_INSET` from
-/// the tile's edges, so it never crowds the artwork (its gap to the icon is far over the 2 px minimum).
+/// BL2445: the count badge (shell-micro-visuals 4.2: an 18 px circle). BL4925: it anchors to the ICON's
+/// bottom-right corner, `BADGE_INSET` inside it — the old tile-corner anchor put the badge down by the
+/// label on an 88 px tile, detached from the artwork it counts.
 pub const BADGE_D: f32 = 18.0;
 pub const BADGE_INSET: f32 = 4.0;
 /// Centre of the count badge for a tile whose 32 px icon is drawn at (`ix`, `iy`).
 pub fn count_badge_center(ix: f32, iy: f32) -> (f32, f32) {
-    let (tx, ty) = (ix - (TILE_W - ICON_PX) / 2.0, iy - ICON_TOP);
-    (tx + TILE_W - BADGE_INSET - BADGE_D / 2.0, ty + TILE_H - BADGE_INSET - BADGE_D / 2.0)
+    (ix + ICON_PX - BADGE_INSET - BADGE_D / 2.0, iy + ICON_PX - BADGE_INSET - BADGE_D / 2.0)
 }
 pub const LABEL_SIZE: f32 = 13.0;
 
@@ -290,6 +290,20 @@ pub fn folder_member_at(x: f32, y: f32, panel: (f32, f32, f32, f32), n: usize) -
 }
 
 /// The member slot nearest (x, y) while dragging inside the open folder (0..n, n > 0).
+/// BL4925: the tab chip at the right end of the search pill ("All \u{21E5}" and friends, drawn by
+/// `draw_launcher`): its hit rect, popup-local. Generous width so the click target clears the chip's text.
+pub fn tab_chip_rect(pw: f32) -> (f32, f32, f32, f32) {
+    let sw = pw - 2.0 * PAD;
+    let cw = 96.0_f32;
+    ((PAD + sw - 6.0 - cw).max(PAD), PAD + 4.0, cw, SEARCH_H - 8.0)
+}
+
+/// BL4925: whether popup-local (x, y) is on the tab chip.
+pub fn tab_chip_at(pw: f32, x: f32, y: f32) -> bool {
+    let (rx, ry, rw, rh) = tab_chip_rect(pw);
+    x >= rx && x < rx + rw && y >= ry && y < ry + rh
+}
+
 pub fn folder_slot_at(x: f32, y: f32, panel: (f32, f32, f32, f32), n: usize) -> usize {
     let n = n.min(PANEL_MAX);
     (0..n)
@@ -380,6 +394,12 @@ pub fn shelf_recents<'a>(apps: &'a [DiscoveredApp], recents: &[String], layout: 
     let grouped = |id: &str| {
         layout.folders.iter().any(|f| f.name == crate::launcher_layout::TERMINAL_FOLDER && f.apps.iter().any(|a| a == id))
     };
+    // BL4925: when the Terminal group tile exists, no terminal emulator belongs on the shelf —
+    // the group tile IS the Terminal. A canonical id `push_recent` folded to (org.gnome.Terminal)
+    // that the folder's member list does not name used to slip through, so the popup said
+    // "Terminal" twice (grid tile and shelf tile).
+    let terminal_group = layout.folders.iter().any(|f| f.name == crate::launcher_layout::TERMINAL_FOLDER);
+    let is_terminal_app = |a: &DiscoveredApp| a.categories.iter().any(|c| c == "TerminalEmulator");
     let mut seen: Vec<&str> = Vec::new();
     let mut out = Vec::new();
     for id in recents {
@@ -387,6 +407,9 @@ pub fn shelf_recents<'a>(apps: &'a [DiscoveredApp], recents: &[String], layout: 
             continue;
         }
         if let Some(a) = apps.iter().find(|a| &a.app_id == id) {
+            if terminal_group && is_terminal_app(a) {
+                continue;
+            }
             seen.push(id.as_str());
             out.push(a);
         }
@@ -1006,6 +1029,10 @@ pub fn move_selection(selected: i32, key: u32, n: usize) -> i32 {
     }
     next.clamp(0, last)
 }
+
+#[cfg(test)]
+#[path = "bl4925_tests.rs"]
+mod bl4925_tests;
 
 #[cfg(test)]
 mod tests {

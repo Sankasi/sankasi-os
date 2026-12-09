@@ -30,7 +30,9 @@ mod bl3900_tests;
 mod bl3949_tests;
 #[cfg(test)]
 mod bl4041_tests;
+#[cfg(test)]
 mod bl4581_tests;
+#[cfg(test)]
 mod bl4064_tests;
 #[cfg(test)]
 mod bl3750_batch43_tests;
@@ -122,6 +124,8 @@ mod bl1585_tests;
 mod bl2280_tests;
 #[cfg(test)]
 mod bl2288_tests;
+#[cfg(test)]
+#[cfg(test)]
 mod bl2191_tests;
 #[cfg(test)]
 mod bl2275_tests;
@@ -160,6 +164,7 @@ mod bl3540_tests;
 mod bl1969_tests;
 #[cfg(test)]
 mod bl1680_tests;
+mod appearance_change;
 mod display_change;
 mod display_watch;
 mod outputs_toml;
@@ -196,6 +201,7 @@ mod scanner;
 mod bl2472_tests;
 mod sound;
 mod sound_names;
+mod sound_details;
 mod sound_feedback;
 mod service_cli;
 #[cfg(test)]
@@ -292,15 +298,21 @@ mod update_preferences;
 mod bl571_tests;
 
 use log::info;
-use sankasi_toolkit::window::{WindowEvent, Modifiers};
+use sankasi_toolkit::window::WindowEvent;
 use sankasi_toolkit::render::Renderer;
 use sankasi_toolkit::text::{FontCache, draw_text_baseline, baseline_for_row};
-use sankasi_toolkit::icons::{IconCache, blit_icon};
-use sankasi_toolkit::focus::{FocusManager, FocusAction, KEY_TAB, KEY_ENTER, KEY_SPACE, KEY_ESC, KEY_UP, KEY_DOWN};
+use sankasi_toolkit::icons::IconCache;
+#[cfg(test)]
+use sankasi_toolkit::icons::blit_icon;
+use sankasi_toolkit::focus::{FocusManager, FocusAction};
+#[cfg(test)]
+use sankasi_toolkit::focus::{KEY_TAB, KEY_ENTER, KEY_SPACE, KEY_ESC, KEY_UP, KEY_DOWN};
 use sankasi_ui::theme::Theme;
+#[cfg(test)]
 use sankasi_ui::node::Rect;
-
+#[cfg(test)]
 use crate::panels::Panel;
+
 use crate::state::{SettingsState, PANELS};
 
 /// BL2009: one change of the look as the Appearance and Accessibility panes make it (see `--apply`).
@@ -338,6 +350,13 @@ fn apply_request(state: &mut SettingsState, req: &single_instance::Request) -> S
     // BL2557: the notification centre's gear opens the Notifications pane on that app
     if let Some(app) = &req.notif_app {
         panels::select_notification_app(&notifications::app_key(app));
+    }
+    // BL4954: the bar's History button opens the Notifications pane on the labelled history view
+    if req.notif_history {
+        panels::notif_history_set(true);
+        if let Some(i) = SettingsState::panel_from_env(req.panel.as_deref()) {
+            state.jump_to_panel(i);
+        }
     }
     if let Some(url) = &req.url {
         if let Err(e) = host::link::open_in(state, url) {
@@ -542,6 +561,8 @@ let mut renderer = Renderer::new_scaled_f(window.size().0, window.size().1, wind
         {
             let now = std::time::Instant::now();
             pane_reset::tick(now.saturating_duration_since(reset_tick).as_millis() as u64);
+            // BL4900: the appearance change's 30 s revert window runs on the same clock.
+            appearance_change::tick(now.saturating_duration_since(reset_tick).as_millis() as u64);
             reset_tick = now;
         }
         let updates_visible = !state.is_searching() && matches!(PANELS.get(state.active_panel_index()), Some(panels::Panel::Updates));
@@ -786,6 +807,18 @@ let mut renderer = Renderer::new_scaled_f(window.size().0, window.size().1, wind
                                 if let Some(panel) = focusnav::panel_for_target(&focus_mgr, id) {
                                     state.set_active_panel(panel);
                                 }
+                                // BL4963: Tabbing reveals a focused control scrolled out of the pane's view.
+                                focusnav::reveal_focused(
+                                    &state,
+                                    &focus_mgr,
+                                    crate::layout::ROW_H as f32,
+                                    (renderer.size().1 as i32
+                                        - if crate::pane_reset::has_reset(crate::state::PANELS[state.active_panel_index()].label()) {
+                                            crate::panels::links_ui::FOOTER_H
+                                        } else {
+                                            0
+                                        }) as f32,
+                                );
                                 needs_redraw = true;
                             }
                             FocusAction::Activated(id) => {
@@ -1079,7 +1112,7 @@ let mut renderer = Renderer::new_scaled_f(window.size().0, window.size().1, wind
             // BL1269: crossfade the entire window when the theme identity changes (dark/light, accent).
             theme_fade.apply(transition::ThemeId::from(&theme), renderer.pixels_mut(), theme.reduce_motion, now);
             if !display_layout::pending() { pane_fade.apply(key, renderer.pixels_mut(), pw, side_px, theme.reduce_motion, now); }
-            let (_, lh) = renderer.size();
+            let (_, _lh) = renderer.size();
             let vibrant_on = window.vibrancy_supported() && vibrant::allowed(&theme) && !display_layout::pending();
             // BL4411: the whole window is glass: the compositor's acrylic lies under every pixel the frame leaves transparent, so no
             // vibrancy region is declared; the frame is drawn twice (root fill black, then white) and the pair becomes premultiplied ARGB
@@ -1143,6 +1176,15 @@ pub(crate) fn glass_frame(
         } else {
             draw_frame_hover(buf, t, font, icons, state, &mut fm, hover, now);
         }
+        // BL4920 (Liquid Glass owner reference): the 1 px inner rim light around the window edge — brighter at the
+        // top-left, fading round the edge, with the soft darker inner shadow along the bottom. Only in a glass pass:
+        // the rim is the edge light of the glass material, the opaque frame keeps its plain 1 px border.
+        if sankasi_toolkit::window_focus::glass_key().is_some() {
+            let (rw, rh) = buf.size();
+            let light = t.token("raised").unwrap_or([255, 255, 255]);
+            let shadow = t.token("border").unwrap_or(t.line);
+            sankasi_toolkit::controls::draw_glass_rim(buf, 0, 0, rw, rh, light, shadow);
+        }
     })
 }
 
@@ -1169,9 +1211,9 @@ fn sidebar_tint_at(panel: [u8; 3], y: i32, h: u32) -> [u8; 3] {
     sankasi_toolkit::anim::mix(sankasi_toolkit::anim::mix(panel, [255, 255, 255], 0.05), panel, t)
 }
 
-/// The sidebar layer: search field, rows with icons and labels, the active selection and the hover. With `transparent` the
-/// background is not drawn (vibrancy: the compositor's material shows there) and the field, selection and hover are
-/// translucent washes, so every pixel is nothing, text/icon ink, or an alpha-blended tint.
+// The sidebar layer: search field, rows with icons and labels, the active selection and the hover. With `transparent` the
+// background is not drawn (vibrancy: the compositor's material shows there) and the field, selection and hover are
+// translucent washes, so every pixel is nothing, text/icon ink, or an alpha-blended tint.
 thread_local! {
     /// BL3923: the sidebar row that has the visible keyboard focus (its 2-colour ring is drawn over the list afterwards).
     static KEYBOARD_FOCUS_ROW: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
@@ -1187,7 +1229,7 @@ pub(crate) fn draw_sidebar_layer(
     buf: &mut Renderer,
     theme: &Theme,
     font: &mut FontCache,
-    icons: &mut IconCache,
+    _icons: &mut IconCache,
     state: &SettingsState,
     hover: Option<&sankasi_toolkit::anim::HoverAnim>,
     now: std::time::Instant,
@@ -1221,9 +1263,17 @@ pub(crate) fn draw_sidebar_layer(
     let search_w = sidebar_w.saturating_sub(search_margin * 2);
     let search_bg = theme.token("input").unwrap_or(theme.bg);
     let search_border = theme.token("border").unwrap_or([60, 65, 75]);
-    sankasi_toolkit::controls::draw_field_frame(buf,
-        (search_margin as i32, search_y, search_w as i32, search_h as i32),
-        search_bg, search_border, if transparent { 0.6 } else { 1.0 });
+    // BL4920 (Liquid Glass owner reference): on glass the search field is a full capsule with a translucent fill;
+    // the ordinary frame stays for the opaque path.
+    if transparent {
+        sankasi_toolkit::controls::draw_field_capsule(buf,
+            (search_margin as i32, search_y, search_w as i32, search_h as i32),
+            search_bg, search_border, 0.45);
+    } else {
+        sankasi_toolkit::controls::draw_field_frame(buf,
+            (search_margin as i32, search_y, search_w as i32, search_h as i32),
+            search_bg, search_border, 1.0);
+    }
     // Search placeholder or query text.
     let search_text = if state.search_unavailable() {
         search_index::UNAVAILABLE_TEXT
@@ -1251,7 +1301,7 @@ pub(crate) fn draw_sidebar_layer(
     let fg_muted = theme.token("mut").unwrap_or([128, 128, 128]);
     // BL650: accent fallback must be #3569BD (white-on-blue meets WCAG 4.5:1),
     // not #F05A38 orange which fails at 3.4:1 per design review screenshot 2.
-    let accent = theme.token("accent").unwrap_or([53, 105, 189]);
+    let _accent = theme.token("accent").unwrap_or([53, 105, 189]);
 
     // BL1755: the selection tint and bar move on the shared selection motion
     sidebar_motion::update(state.active_panel_index(), (sidebar_top + (state.active_panel_index() as u32 * row_h) as i32 + 2) as f64, theme.reduce_motion, now);
@@ -1261,7 +1311,7 @@ pub(crate) fn draw_sidebar_layer(
 
         // Persistent selection has an opaque semantic surface and a narrow accent marker.
         // Hover eases (140 ms, registry `shell.hover`) to the neutral hover wash.
-        let row_bg = sidebar_tint_at(panel_bg, y + row_h as i32 / 2, win_h);
+        let _row_bg = sidebar_tint_at(panel_bg, y + row_h as i32 / 2, win_h);
         let (pill_x, pill_w) = (8i32, sidebar_w - 16);
         // Shared selection and hover treatments keep the sidebar consistent with Files and Store.
         // BL4124: the selection fill stays visible under the focus ring (focus-ring-and-rulings.md §2.2).
@@ -1325,8 +1375,13 @@ pub(crate) fn draw_title_row_sidebar(buf: &mut Renderer, theme: &Theme, font: &m
     let (fx, fy, fw, fh) = layout::search_field();
     let field = theme.token("input").unwrap_or(theme.bg);
     let border = theme.token("border").unwrap_or(theme.line);
-    sankasi_toolkit::controls::draw_field_frame(buf, (fx, fy, fw, fh),
-        field, border, if transparent { 0.6 } else { 1.0 });
+    // BL4920 (Liquid Glass owner reference): on glass the search field is a full capsule (radius = height/2) with a
+    // translucent fill so the acrylic shows through it, not the old 6 px-radius field frame.
+    if transparent {
+        sankasi_toolkit::controls::draw_field_capsule(buf, (fx, fy, fw, fh), field, border, 0.45);
+    } else {
+        sankasi_toolkit::controls::draw_field_frame(buf, (fx, fy, fw, fh), field, border, 1.0);
+    }
     let inner = (fw - 2 * layout::SEARCH_TEXT_INSET) as u32;
     // A typed query shows its end (what the person is typing); the placeholder is whole, never cut at its first letter (BL1779)
     let (shown, fg) = if state.search_unavailable() {
@@ -1487,8 +1542,8 @@ fn draw_frame_hover(
         let side = layout::sidebar_w() as u32;
         buf.fill_rect(side as i32, 0, bw.saturating_sub(side), bh, surf);
     }
-    let sidebar_w: u32 = layout::sidebar_w() as u32;
-    let panel_bg = theme.token("sidebar").unwrap_or(theme.side);
+    let _sidebar_w: u32 = layout::sidebar_w() as u32;
+    let _panel_bg = theme.token("sidebar").unwrap_or(theme.side);
     note_keyboard_focus(focus_mgr);
     // BL4411: in a glass pass the sidebar is drawn on the acrylic, like the rest of the window
     draw_sidebar_layer(buf, theme, font, icons, state, hover, now, sankasi_toolkit::window_focus::glass_key().is_some());
@@ -3734,6 +3789,31 @@ mod tests {
         assert_eq!(res.h, 28, "BL3750: the Display pane's control rows are 28 px");
     }
 
+    /// BL4962 (vs-macOS review 8 Dec, 20-settings-display): the folded Looks like row states the
+    /// effective workspace size in words ("Workspace 1920 × 1080") next to the live scale preview,
+    /// and it follows the scale chosen (another scale gives another workspace).
+    #[test]
+    fn bl4962_the_folded_scale_row_states_the_effective_workspace_size() {
+        let disp = pane_index(|p| matches!(p, Panel::Display));
+        let head = crate::wlr_outputs::WlrHead {
+            name: "SX-DP".into(),
+            width: 1920,
+            height: 1080,
+            refresh_hz: 60,
+            scale: 1.0,
+            enabled: true,
+            position: (0, 0),
+            transform: wayland_client::protocol::wl_output::Transform::Normal,
+        };
+        crate::desktop_config::with_live_heads_for_test(vec![head], || {
+            let _ = render_pane(1040, 1400, disp);
+        });
+        let first = crate::panels::looks_like::workspace_label("SX-DP").expect("the folded row states the workspace");
+        assert!(first.starts_with("Workspace "), "{first}");
+        let w: u32 = first.trim_start_matches("Workspace ").split(' ').next().unwrap().parse().unwrap();
+        assert_eq!(w, 1920, "scale 1.0 on a 1920 px panel: {first}");
+    }
+
     /// Wallpaper: ONE look per state. The tile in use has the accent frame; the tile with keyboard focus has the shared focus ring
     /// (not the accent, not a grey outline); a plain tile has neither.
     #[test]
@@ -4174,7 +4254,7 @@ mod bl1221_selection_tests {
                         }
                     }
                     if let Some(at) = found {
-                        offenders.push(format!("{} ({}): content drawn at {at:?} below the reported content bottom {reported} — it can never scroll above the footer", label, if theme.dark { "dark" } else { "light" }));
+                        offenders.push(format!("{} ({}): content drawn at {at:?} below the reported content bottom {reported} - it can never scroll above the footer", label, if theme.dark { "dark" } else { "light" }));
                     }
                 }
                 checked += 1;
@@ -4237,6 +4317,106 @@ mod bl1221_selection_tests {
     /// at each scale and verifies that rendered content stays within bounds (no
     /// clipping) by checking that non-background pixels exist in all four quadrants
     /// of the frame at every scale.
+    /// BL4882 (vs-macOS review 8 Dec): every pane is usable at the tiled widths a
+    /// half/third tiling gives (the 640 px minimum through 960 px) and at the supported
+    /// scales 1.0/1.25/1.5/2.0: the Reset footer (where the pane has one) is whole and
+    /// on screen, the content column keeps its padding, and nothing is drawn inside the
+    /// footer band or the clearance band above it at either theme.
+    #[test]
+    fn bl4882_every_pane_is_usable_at_tiled_widths_and_supported_scales() {
+        let mut offenders: Vec<String> = Vec::new();
+        let mut checked = 0;
+        for theme in [Theme::dark(), Theme::light()] {
+            for scale in [1.0f32, 1.25, 1.5, 2.0] {
+                for lw in [640u32, 720, 800, 960] {
+                    // 508 px tall is what a 960x540 screen (the tiled half) leaves; the
+                    // tiled widths are drawn at the same tight height so the footer case
+                    // is exercised, not hidden by extra room.
+                    let lh = 508u32;
+                    for i in 0..crate::state::PANELS.len() {
+                        let label = crate::state::PANELS[i].label();
+                        // BL4882: the Wallpaper pane does not scroll — it pages itself
+                        // (BL241), so `scroll_by` never moves it and its gallery/pager
+                        // legitimately occupies the bottom band. The clearance scan only
+                        // applies to the scrolling panes (BL4706 covers the 900 x 508
+                        // baseline including Wallpaper's own layout).
+                        if matches!(crate::state::PANELS[i], crate::panels::Panel::Wallpaper) {
+                            continue;
+                        }
+                        let mut state = SettingsState::new();
+                        state.set_active_panel(i);
+                        let mut font = FontCache::new(13.0 * scale);
+                        let mut icons = IconCache::new();
+                        let mut buf = Renderer::new_scaled_f(lw, lh, scale);
+                        let mut fm = FocusManager::new();
+                        draw_frame(&mut buf, &theme, &mut font, &mut icons, &state, &mut fm);
+                        state.scroll_by(1_000_000);
+                        draw_frame(&mut buf, &theme, &mut font, &mut icons, &state, &mut fm);
+                        let (pw, ph) = buf.size_px();
+                        let bg = theme.panel;
+                        let footer = if crate::pane_reset::has_reset(label) {
+                            crate::panels::links_ui::FOOTER_H
+                        } else {
+                            0
+                        };
+                        if footer > 0 {
+                            // the whole footer band is inside the window and its button
+                            // clears the sidebar. `footer_button_rect` works in logical
+                            // pixels; the buffer is physical, so the ink scan samples the
+                            // renderer's logical→physical mapping (round(v * scale_f)).
+                            let side = crate::layout::sidebar_w();
+                            let right = side + 32 + ((lw as i32 - side - 64).min(crate::search_view::MAX_CONTENT_W as i32));
+                            let (bx, by, bw, bh) = crate::panels::links_ui::footer_button_rect(right, lh as i32, 100);
+                            if bx < side || by < 0 || by + bh > lh as i32 || bx + bw > lw as i32 {
+                                offenders.push(format!("{} scale={scale} w={lw}: footer button {:?} outside the content area", label, (bx, by, bw, bh)));
+                            }
+                            // ink must be present in the button (it is drawn, not covered)
+                            let to_phys = |v: i32| ((v as f32) * scale).round().max(0.0) as i32;
+                            let band = theme.token("panel").unwrap_or(theme.panel);
+                            let ink = (to_phys(by + 12)..to_phys(by + 24)).filter(|&y| {
+                                (to_phys(bx - 20)..to_phys(bx + bw + 20)).any(|x| {
+                                    x >= 0 && y >= 0 && (y as u32) < ph && (x as u32) < pw
+                                        && sankasi_toolkit::render::u32_to_rgb(buf.pixels()[((y as u32 * pw) + x as u32) as usize]) != band
+                                })
+                            }).count();
+                            if ink < 2 {
+                                offenders.push(format!("{} scale={scale} w={lw}: the Reset button shows no ink - it is hidden behind the footer band", label));
+                            }
+                        }
+                        // nothing but background inside the clearance band above the footer/bottom,
+                        // away from the scrollbar column. The band is laid out in logical
+                        // pixels (lh, footer) but the buffer is physical, so both the band
+                        // bounds and the sidebar origin go through the renderer's own
+                        // logical→physical mapping (round(logical * scale_f)) before the scan.
+                        let to_phys = |v: i32| ((v as f32) * scale).round().max(0.0) as u32;
+                        let band_top = to_phys((lh as i32 - footer - if footer > 0 { 8 } else { 40 }).max(0));
+                        let band_end = to_phys((lh as i32 - footer - if footer > 0 { 0 } else { 32 }).max(0));
+                        if band_end > band_top && band_top < ph {
+                            let x0 = to_phys(crate::layout::sidebar_w() as i32);
+                            let x_end = pw.saturating_sub((14.0 * scale) as u32);
+                            let bg_row = buf.pixels()[(band_top * pw + (x0 + 60).min(pw - 1)) as usize];
+                            for y in band_top..band_end.min(ph) {
+                                for x in x0..x_end {
+                                    let c = sankasi_toolkit::render::u32_to_rgb(buf.pixels()[(y * pw + x) as usize]);
+                                    if c != bg && sankasi_toolkit::render::u32_to_rgb(buf.pixels()[(band_top * pw + (x0 + 60).min(pw - 1)) as usize]) != c {
+                                        offenders.push(format!("{} scale={scale} w={lw} ({}): ink at ({x},{y}) inside the clearance band above the {}", label, if theme.dark { "dark" } else { "light" }, if footer > 0 { "footer band" } else { "window bottom" }));
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                        checked += 1;
+                    }
+                }
+            }
+        }
+        assert!(offenders.is_empty(), "BL4882 tiled-width/scale violations:\n{}", offenders.join("\n"));
+        // one pane (Wallpaper) does not scroll and is skipped by the clearance scan;
+        // the footer-button check still runs on every pane that has one.
+        let scanned = crate::state::PANELS.len().saturating_sub(1);
+        assert!(checked >= scanned * 2 * 4 * 4, "every scrolled pane x width x scale x theme: {checked}");
+    }
+
     #[test]
     fn bl1371_large_text_scales_reflow_settings_without_clipping() {
         let theme = Theme::dark();
@@ -4380,6 +4560,8 @@ mod bl2730_tests;
 mod bl2722_tests;
 #[cfg(test)]
 mod bl3078_tests;
+#[cfg(test)]
+#[cfg(test)]
 mod bl2739_tests;
 #[cfg(test)]
 mod bl2823_tests;
@@ -4740,5 +4922,20 @@ mod bl4223_tests;
 mod bl4231_tests;
 
 #[cfg(test)]
+#[cfg(test)]
 #[path = "bl4838_tests.rs"]
 mod bl4838_tests;
+#[cfg(test)]
+#[path = "bl4994_tests.rs"]
+mod bl4994_tests;
+#[cfg(test)]
+#[path = "bl5003_privacy_polish_tests.rs"]
+mod bl5003_privacy_polish_tests;
+/// BL4996: Displays page search vocabulary — every control findable in Settings search.
+#[cfg(test)]
+#[path = "bl4996_tests.rs"]
+mod bl4996_tests;
+
+#[cfg(test)]
+#[path = "bl5007_tests.rs"]
+mod bl5007_tests;

@@ -917,8 +917,23 @@ pub fn draw_capture_bar(pixels: &mut [u8], w: u32, h: u32, scale: u32, state: &C
     let Some(text) = capture_bar_text(state) else {
         return;
     };
-    let (bar, take, cancel) = capture_bar_rects(w, scale);
     let down = capture_bar_top(state, w, h, scale);
+    // BL4913: a note (words, no buttons — a screenshot's report, a refusal) is one compact pill
+    // sized to its text and centred near the top, inside the screen bounds at every resolution —
+    // never a full-width bar whose text runs past a small display (VMware tester, 7 Dec).
+    // Questions, picks and recordings keep the full-width bar.
+    let is_note = matches!(state.capture.bar, Some(crate::capture::Bar::Note { .. }));
+    let (bar, take, cancel) = if is_note {
+        let s = scale.max(1);
+        let size = 15.0 * s as f32;
+        let tw = ai_label_width(&text, size).ceil() as i32;
+        // text + 16 px each side, at least 120 px, never wider than the screen less 16 px
+        let pill_w = (tw + 32 * s as i32).max(120 * s as i32).min((w as i32 - 16 * s as i32).max(120 * s as i32));
+        let x = ((w as i32 - pill_w) / 2).max(8 * s as i32) as u32;
+        ((x, 0, pill_w as u32, 44 * s), (0, 0, 0, 0), (0, 0, 0, 0))
+    } else {
+        capture_bar_rects(w, scale)
+    };
     let theme = &state.active_theme.colours;
     let recording = matches!(
         state.capture.bar,
@@ -975,11 +990,20 @@ pub fn draw_capture_bar(pixels: &mut [u8], w: u32, h: u32, scale: u32, state: &C
     let size = 15.0 * scale as f32;
     let ty = down + (bar.3 as f32 - size * 1.2).max(0.0) as u32 / 2;
     let black_or_white = [fg[0], fg[1], fg[2], 255];
+    // BL4913: the note pill's text starts inside the pill (16 px in), centred when
+    // the pill was sized to the text; the full-width bar keeps its 16 px left inset.
+    let tx = if is_note {
+        let s = scale.max(1);
+        let tw = ai_label_width(&text, 15.0 * s as f32).ceil() as i32;
+        ((bar.0 as i32 + (bar.2 as i32 - tw) / 2).max(bar.0 as i32 + 8 * s as i32)).max(0) as u32
+    } else {
+        16 * scale
+    };
     draw_aa_text(
         pixels,
         w,
         h,
-        16 * scale,
+        tx,
         ty,
         &text,
         black_or_white,
@@ -1449,7 +1473,16 @@ fn lock_backdrop(w: u32, h: u32, scale: u32) -> Option<std::sync::Arc<Vec<u8>>> 
         pixels: Arc<Vec<u8>>,
     }
     static CACHE: OnceLock<Mutex<Option<Backdrop>>> = OnceLock::new();
-    let wp = cached_wallpaper(w, h)?;
+    // BL4930: the lock may draw its own picture (desktop.json `lock_wallpaper`) instead of the desktop's.
+    let wp = match lock_wallpaper_choice()
+        .and_then(|id| crate::config::platform_files::wallpaper_dirs().iter().find_map(|d| {
+            crate::config::platform_files::wallpaper_file(d, &id)
+        }))
+        .map(|p| p.to_string_lossy().into_owned())
+    {
+        Some(path) if !path.is_empty() => decode_cached(&path, crate::decode::WallpaperFitMode::default(), w, h, true).flatten(),
+        _ => cached_wallpaper(w, h),
+    }?;
     let radius = (glass::RADIUS * 2).saturating_mul(scale.max(1));
     let cell = CACHE.get_or_init(|| Mutex::new(None));
     let mut g = cell.lock().ok()?;
@@ -1497,7 +1530,7 @@ pub(crate) fn lock_secondary_overlay(state: &CompositorState, w: u32, h: u32, sc
         let bare_bg = lock_colour();
         for p in px.chunks_exact_mut(4) {
             for k in 0..3 {
-                p[k] = ((p[k] as f32 * alpha + bare_bg[k] as f32 * (1.0 - alpha)).round() as u8);
+                p[k] = (p[k] as f32 * alpha + bare_bg[k] as f32 * (1.0 - alpha)).round() as u8;
             }
         }
     }
@@ -1507,7 +1540,7 @@ pub(crate) fn lock_secondary_overlay(state: &CompositorState, w: u32, h: u32, sc
     let glass_tint: [u8; 3] = [28, 38, 50]; // same tint as the primary lock card's glass layer
     for p in px.chunks_exact_mut(4) {
         for k in 0..3 {
-            p[k] = ((p[k] as f32 * (1.0 - glass_alpha) + glass_tint[k] as f32 * glass_alpha).round() as u8);
+            p[k] = (p[k] as f32 * (1.0 - glass_alpha) + glass_tint[k] as f32 * glass_alpha).round() as u8;
         }
     }
     px
@@ -3810,6 +3843,7 @@ fn blit_layer_client(
     let (clip, blurred) =
         // BL601: configurable backdrop blur radius from desktop.json glass tokens.
         glass::blurred_region_cached(ss.id.0, pixels, pw, ph, area, ((radius.max(1) as f32 * unit).round() as u32).max(1));
+
     let blurred = if let Some(name) = glass::material_of(ss.kind, &ss.namespace) {
         let mut v = blurred.to_vec();
         let clamp = glass::measure_clamp(state, ss.id.0, area, &cb.pixels, dark, name, s);
@@ -4919,6 +4953,36 @@ pub fn take_wallpaper_ready() -> bool {
     WP_READY.swap(false, std::sync::atomic::Ordering::AcqRel)
 }
 
+/// BL4930: the lock screen's own wallpaper id (desktop.json `lock_wallpaper`) — the lock draws its own
+/// picture when it is set and resolves, else the desktop wallpaper. Cached and cleared with the
+/// wallpaper choice, so a Settings change (SIGUSR1) is picked up.
+fn lock_wallpaper_choice() -> Option<String> {
+    let cell = LOCK_WP.get_or_init(|| Mutex::new(None));
+    let mut g = cell.lock().ok()?;
+    if g.is_none() {
+        let cfg = crate::config::platform_files::load_desktop_settings();
+        *g = Some(cfg.lock_wallpaper.clone().unwrap_or_default());
+    }
+    g.clone().filter(|s| !s.is_empty())
+}
+
+/// BL4930: the lock screen's clock style (desktop.json `lock_clock_style`): "large" (default) or "small".
+fn lock_clock_style() -> &'static str {
+    let cfg = crate::config::platform_files::load_desktop_settings();
+    if cfg.lock_clock_style == "small" { "small" } else { "large" }
+}
+
+/// BL4930: forget the lock wallpaper choice so the next look reads desktop.json again.
+fn invalidate_lock_wallpaper() {
+    if let Some(cell) = LOCK_WP.get() {
+        if let Ok(mut g) = cell.lock() {
+            *g = None;
+        }
+    }
+}
+
+static LOCK_WP: OnceLock<Mutex<Option<String>>> = OnceLock::new();
+
 /// The fit mode (fill, fit, center, tile) resolved with the wallpaper choice for this output; cleared with it.
 static WP_FIT: OnceLock<Mutex<Option<crate::decode::WallpaperFitMode>>> = OnceLock::new();
 /// The name of the output the wallpaper is drawn on: its `wallpaper_per_output` entry and fit mode apply.
@@ -5121,6 +5185,8 @@ pub fn invalidate_wallpaper_cache() {
 /// finds its pixels again. (Every desktop.json write used to drop the 4K decode as well: the next frame stalled on a new decode
 /// and drew the plain desktop colour meanwhile, five times a minute when something rewrote the file.)
 pub fn invalidate_wallpaper_choice() {
+    // BL4930: the lock's own wallpaper choice is re-read with the next look.
+    invalidate_lock_wallpaper();
     if let Some(cell) = WP_CHOSEN.get() {
         if let Ok(mut guard) = cell.lock() {
             *guard = None;

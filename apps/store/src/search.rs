@@ -63,6 +63,8 @@ fn ci_contains(haystack: &str, needle: &str) -> bool {
 }
 
 /// Case-insensitive starts-with check without allocating.
+/// BL4845: only the in-file tests exercise it now.
+#[allow(dead_code)]
 fn ci_starts_with(haystack: &str, needle: &str) -> bool {
     let mut h = haystack.chars().map(|c| c.to_ascii_lowercase());
     for nc in needle.chars().map(|c| c.to_ascii_lowercase()) {

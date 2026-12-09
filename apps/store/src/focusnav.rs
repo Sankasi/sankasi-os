@@ -77,8 +77,11 @@ fn base_items(state: &StoreState, w: u32) -> Vec<FocusItem> {
             }
             if state.home_visible() {
                 // the curated home: its two card rows and the category tiles
-                let rows = state.home_rows(bm::home_cols(w));
-                for (ri, (_, apps)) in rows.iter().enumerate() {
+                // BL4961: the collections continue the home's card rows
+                let hcols = bm::home_cols(w);
+                let rows = state.home_rows(hcols);
+                let colls = state.home_collections(hcols);
+                for (ri, (_, apps)) in rows.iter().chain(colls.iter()).enumerate() {
                     for (slot, a) in apps.iter().enumerate() {
                         v.push(item(format!("card-{}", a.package_name), a.name.clone(), Role::ListItem, bm::home_card_rect(ri, slot, w)));
                     }

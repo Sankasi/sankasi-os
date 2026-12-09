@@ -22,7 +22,7 @@ fn paint(
         scale,
     );
     draw(
-        &mut pm, text, 320.0, account, full, keyboard, pointer, theme, "", scale,
+        &mut pm, text, 320.0, account, full, keyboard, pointer, theme, "", scale, &[],
     );
     pm
 }

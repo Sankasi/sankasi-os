@@ -756,6 +756,8 @@ mod tests {
 }
 
 // Helper trait extension for test assertions.
+/// BL4845: only the in-file tests use it.
+#[allow(dead_code)]
 trait StatusExt {
     fn status(&self) -> QueueItemStatus;
 }

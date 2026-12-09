@@ -51,6 +51,9 @@ pub struct RecentFile {
 
 pub const MAX_APPS: usize = 4;
 pub const MAX_PANES: usize = 3;
+/// BL4950: the compact capsule width while searching — narrower than the 584 px grid panel,
+/// it grows only with its results (the height already follows the list, BL1951).
+pub const SEARCH_W: u32 = 440;
 pub const MAX_FILES: usize = 2;
 /// BL1854: the Files index section shows at most this many hits, and only when the query is at least 3 characters.
 pub const MAX_INDEX_FILES: usize = 5;
@@ -91,6 +94,8 @@ pub enum RowKind {
     File,
 /// BL3420: a calendar event result from the launcher search.
     CalendarEvent,
+    /// BL4896: a system action (toggle Wi-Fi, dark mode, sleep, …).
+    Action,
 }
 
 /// BL3420: maximum number of calendar event results shown in launcher search.
@@ -113,6 +118,9 @@ pub struct Row {
     pub id: String,
     /// BL1952: the character ranges (start, end exclusive, in chars) of `title` the query matched, for the emphasis.
     pub matches: Vec<(usize, usize)>,
+    /// BL4950: why the result matched ("se in the name" / "letters in order") with the Enter hint,
+    /// shown as the row's trailing text so every result explains itself.
+    pub why: String,
 }
 
 /// BL1952: where `q` (already lower case) occurs in `title`, ignoring case, as char ranges, left to right and not overlapping.
@@ -198,6 +206,48 @@ pub fn parse_index(text: &str) -> Option<Vec<Pane>> {
     (!panes.is_empty()).then_some(panes)
 }
 
+/// BL4896: a system action the launcher search can run (Wi-Fi, Bluetooth, dark mode, sleep, restart). `id` is the
+/// internal token the bar dispatches (`sankasi-action:<id>`); `hint` is the short hint row under the label.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Action {
+    pub label: String,
+    pub keywords: Vec<String>,
+    pub icon: String,
+    pub id: String,
+    pub hint: String,
+}
+
+/// BL4896: the built-in actions, in display order.
+pub fn builtin_actions() -> Vec<Action> {
+    let t: &[(&str, &str, &[&str])] = &[
+        ("Wi-Fi", "wifi", &["wireless", "network", "radio", "internet"]),
+        ("Bluetooth", "bluetooth", &["pair", "device", "headphones", "radio"]),
+        ("Dark Mode", "contrast", &["dark", "light", "theme", "appearance", "night"]),
+        ("Sleep", "moon", &["suspend", "standby", "ram", "power"]),
+        ("Restart", "refresh", &["reboot", "power", "shutdown"]),
+    ];
+    t.iter().map(|(l, icon, k)| Action {
+        label: l.to_string(),
+        icon: icon.to_string(),
+        keywords: k.iter().map(|s| s.to_string()).collect(),
+        id: slug(l),
+        hint: if matches!(*l, "Sleep" | "Restart") { "Enter, then Confirm".to_string() } else { "Enter to toggle".to_string() },
+    }).collect()
+}
+
+/// BL4896: where `q` (lower case) matches an action's label or keywords; lower rank wins.
+fn action_rank(a: &Action, q: &str) -> Option<u8> {
+    let l = a.label.to_lowercase();
+    // "Wi-Fi" also matches "wifi": punctuation ignored, like the pane slug.
+    let bare = l.chars().filter(|c| c.is_ascii_alphanumeric()).collect::<String>();
+    if l == q || bare == q.chars().filter(|c| c.is_ascii_alphanumeric()).collect::<String>() { Some(0) }
+    else if l.starts_with(q) { Some(1) }
+    else if l.contains(q) { Some(2) }
+    else if a.id == q || a.keywords.iter().any(|k| k.to_lowercase().starts_with(q)) { Some(3) }
+    else if a.keywords.iter().any(|k| k.to_lowercase().contains(q)) { Some(4) }
+    else { None }
+}
+
 fn percent_decode(s: &str) -> String {
     let b = s.as_bytes();
     let mut out = Vec::with_capacity(b.len());
@@ -228,6 +278,54 @@ fn attr<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
 }
 
 /// The `file://` entries of a recently-used.xbel, newest `visited` first, without duplicates, at most `max`.
+/// BL4896: where `q` (already lower case) occurs in `title` ignoring case *and* punctuation
+/// ("wifi" matches "Wi-Fi"), as char ranges into `title` itself, left to right and not overlapping.
+pub fn match_ranges_relaxed(title: &str, q: &str) -> Vec<(usize, usize)> {
+    if !match_ranges(title, q).is_empty() {
+        return match_ranges(title, q);
+    }
+    let qs: Vec<char> = q.chars().filter(|c| c.is_ascii_alphanumeric()).collect();
+    if qs.is_empty() {
+        return vec![];
+    }
+    // Walk title's chars with their positions; compare only alphanumeric ones (lower cased).
+    let chars: Vec<char> = title.chars().collect();
+    let mut out = vec![];
+    let mut i = 0usize;
+    while i < chars.len() {
+        // try to match the query starting here over alphanumeric chars
+        let mut k = 0usize; // query index
+        let mut j = i;
+        let mut start = None;
+        let mut end = 0usize;
+        while j < chars.len() && k < qs.len() {
+            if !chars[j].is_ascii_alphanumeric() {
+                j += 1;
+                continue;
+            }
+            if start.is_none() {
+                start = Some(j);
+            }
+            if chars[j].to_ascii_lowercase() == qs[k] {
+                k += 1;
+                end = j + 1;
+                j += 1;
+            } else {
+                break;
+            }
+        }
+        if k == qs.len() {
+            if let Some(s) = start {
+                out.push((s, end));
+                i = end;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    out
+}
+
 pub fn parse_recent(xbel: &str, max: usize) -> Vec<RecentFile> {
     let mut v: Vec<RecentFile> = Vec::new();
     let mut rest = xbel;
@@ -376,6 +474,14 @@ pub fn score_row(row: &Row, query: &str, weights: &SearchWeights) -> (u32, u64) 
                 (weights.file_basename / 2, 0)
             }
         }
+        RowKind::Action => {
+            // BL4896: an action ranks by its label match; a keyword hit scores half.
+            if !row.matches.is_empty() {
+                (weights.settings_keyword + 10, 0)
+            } else {
+                (weights.settings_keyword / 2, 0)
+            }
+        }
         RowKind::Header => (0, u64::MAX),
     }
 }
@@ -388,7 +494,7 @@ pub fn rank_rows(rows: &mut [Row], query: &str, weights: &SearchWeights) {
     let mut sortable: Vec<(usize, u32, u64)> = rows
         .iter()
         .enumerate()
-        .filter(|(_, r)| matches!(r.kind, RowKind::App | RowKind::Pane | RowKind::File | RowKind::CalendarEvent))
+        .filter(|(_, r)| matches!(r.kind, RowKind::App | RowKind::Pane | RowKind::File | RowKind::CalendarEvent | RowKind::Action))
         .map(|(i, r)| {
             let (score, recency) = score_row(r, query, weights);
             (i, score, recency)
@@ -593,11 +699,11 @@ pub fn build_rows_with_events(
     let mut rows: Vec<Row> = Vec::new();
     let mut item = 0usize;
     let mut header = |rows: &mut Vec<Row>, t: &str| {
-        rows.push(Row { kind: RowKind::Header, title: t.into(), sub: String::new(), icon: String::new(), app_id: String::new(), item: None, cmd: String::new(), id: format!("header:{t}"), matches: vec![] })
+        rows.push(Row { kind: RowKind::Header, title: t.into(), sub: String::new(), icon: String::new(), app_id: String::new(), item: None, cmd: String::new(), id: format!("header:{t}"), matches: vec![], why: String::new() })
     };
     // a quick answer (calculator, unit conversion, city time) comes first; Enter copies it
     if let Some(a) = crate::quick::answer(query, now_utc) {
-        rows.push(Row { kind: RowKind::Answer, title: a.display, sub: a.note, icon: String::new(), app_id: String::new(), item: Some(item), cmd: copy_command(&a.copy), id: if a.fades { "answer:convert".into() } else { "answer".into() }, matches: vec![] });
+        rows.push(Row { kind: RowKind::Answer, title: a.display, sub: a.note, icon: String::new(), app_id: String::new(), item: Some(item), cmd: copy_command(&a.copy), id: if a.fades { "answer:convert".into() } else { "answer".into() }, matches: vec![], why: "Enter to copy".into() });
         item += 1;
     }
     // BL3420: calendar events matched by title or attendee email, shown before apps.
@@ -626,6 +732,7 @@ pub fn build_rows_with_events(
                 cmd: String::new(),
                 id: format!("cal:{}", ev.title),
                 matches: match_ranges(&ev.title, &q),
+                why: String::new(),
             });
             item += 1;
         }
@@ -634,7 +741,11 @@ pub fn build_rows_with_events(
     if !hits.is_empty() {
         header(&mut rows, "Applications");
         for a in hits {
-            rows.push(Row { kind: RowKind::App, title: a.name.clone(), sub: String::new(), icon: a.icon.clone(), app_id: a.app_id.clone(), item: Some(item), cmd: crate::launcher_grid::strip_field_codes(&a.exec), id: format!("app:{}", a.app_id), matches: match_ranges(&a.name, &q) });
+            // BL4950: each result shows a one-line description (the .desktop GenericName when the
+            // name alone would not say what the app is) and why it matched.
+            let desc = a.generic_name.clone().unwrap_or_default();
+            let why = if match_ranges(&a.name, &q).is_empty() { "letters in order".to_string() } else { format!("{} in the name", q) };
+            rows.push(Row { kind: RowKind::App, title: a.name.clone(), sub: desc, icon: a.icon.clone(), app_id: a.app_id.clone(), item: Some(item), cmd: crate::launcher_grid::strip_field_codes(&a.exec), id: format!("app:{}", a.app_id), matches: match_ranges(&a.name, &q), why });
             item += 1;
         }
     }
@@ -649,7 +760,17 @@ pub fn build_rows_with_events(
             // an option reads "Display \u{2192} Night Light"; the subtitle is the sidebar section the pane is in ("Displays")
             let title = if p.panel == p.label { p.label.clone() } else { format!("{} \u{2192} {}", p.panel, p.label) };
             let sub = if p.category.is_empty() { "Settings".to_string() } else { p.category.clone() };
-            rows.push(Row { kind: RowKind::Pane, matches: match_ranges(&title, &q), title, sub, icon: p.symbol.clone(), app_id: String::new(), item: Some(item), cmd, id: format!("pane:{}\u{1f}{}", p.panel, p.label) });
+            rows.push(Row { kind: RowKind::Pane, matches: match_ranges(&title, &q), title, sub, icon: p.symbol.clone(), app_id: String::new(), item: Some(item), cmd, id: format!("pane:{}\u{1f}{}", p.panel, p.label), why: "Enter opens the page".into() });
+            item += 1;
+        }
+    }
+    // BL4896: system actions (Wi-Fi, Bluetooth, dark mode, sleep, restart) run from the launcher.
+    let mut ah: Vec<(u8, Action)> = builtin_actions().into_iter().filter_map(|a| action_rank(&a, &q).map(|r| (r, a))).collect();
+    ah.sort_by_key(|(r, _)| *r);
+    if !ah.is_empty() {
+        header(&mut rows, "Actions");
+        for (_, a) in ah.into_iter().take(3) {
+            rows.push(Row { kind: RowKind::Action, title: a.label.clone(), sub: a.hint.clone(), icon: a.icon.clone(), app_id: String::new(), item: Some(item), cmd: format!("sankasi-action:{}", a.id), id: format!("action:{}", a.id), matches: match_ranges_relaxed(&a.label, &q), why: "Enter runs it".into() });
             item += 1;
         }
     }
@@ -658,7 +779,7 @@ pub fn build_rows_with_events(
         header(&mut rows, "Recent files");
         for f in fh {
             let dir = f.path.rsplit_once('/').map(|(d, _)| d).unwrap_or("");
-            rows.push(Row { kind: RowKind::File, title: f.name.clone(), sub: dir.to_string(), icon: String::new(), app_id: String::new(), item: Some(item), cmd: format!("xdg-open {}", shell_quote(&f.path)), id: format!("file:{}", f.path), matches: match_ranges(&f.name, &q) });
+            rows.push(Row { kind: RowKind::File, title: f.name.clone(), sub: dir.to_string(), icon: String::new(), app_id: String::new(), item: Some(item), cmd: format!("xdg-open {}", shell_quote(&f.path)), id: format!("file:{}", f.path), matches: match_ranges(&f.name, &q), why: "Enter opens it".into() });
             item += 1;
         }
     }
@@ -673,7 +794,7 @@ pub fn build_rows_with_events(
                 let ext = f.name.rsplit('.').next().unwrap_or("");
                 let icon = mime_icon_for_extension(ext).to_string();
                 let breadcrumb = truncate_breadcrumb(&f.path, 200);
-                rows.push(Row { kind: RowKind::File, title: f.name.clone(), sub: breadcrumb, icon, app_id: String::new(), item: Some(item), cmd: format!("xdg-open {}", shell_quote(&f.path)), id: format!("idxfile:{}", f.path), matches: match_ranges(&f.name, &q) });
+                rows.push(Row { kind: RowKind::File, title: f.name.clone(), sub: breadcrumb, icon, app_id: String::new(), item: Some(item), cmd: format!("xdg-open {}", shell_quote(&f.path)), id: format!("idxfile:{}", f.path), matches: match_ranges(&f.name, &q), why: "Enter opens it".into() });
                 item += 1;
             }
         }
@@ -693,6 +814,7 @@ pub fn build_rows_with_events(
                 cmd: format!("sankasi-calendar --open-event {}", shell_quote(&ev.uid)),
                 id: format!("calevent:{}", ev.uid),
                 matches: match_ranges(&ev.title, &q),
+                why: String::new(),
             });
             item += 1;
         }
@@ -821,11 +943,12 @@ mod tests {
         assert_eq!(item_count(&rows), 3);
         assert_eq!(rows[1].cmd, "rep", "field codes stripped");
         assert_eq!(rows[3].cmd, "xdg-open '/tmp/new-report.txt'");
-        // a Settings query
+        // a Settings query (BL4896: the Wi-Fi action joins it, after the Settings section)
         let rows = build_rows(&apps, "wifi", &panes, &files, &[], 0);
-        assert_eq!(rows.len(), 2);
+        assert_eq!(rows.len(), 4);
         assert_eq!((rows[0].title.as_str(), rows[1].title.as_str()), ("Settings", "Network"));
         assert_eq!(rows[1].cmd, "sankasi-settings 'sankasi-settings://network'");
+        assert_eq!((rows[2].title.as_str(), rows[3].title.as_str()), ("Actions", "Wi-Fi"));
         assert!(build_rows(&apps, "", &panes, &files, &[], 0).is_empty());
         assert!(build_rows(&apps, "qqqzzz", &panes, &files, &[], 0).is_empty());
     }
@@ -965,6 +1088,10 @@ mod bl2341_tests;
 #[cfg(test)]
 #[path = "bl2612_tests.rs"]
 mod bl2612_tests;
+
+#[cfg(test)]
+#[path = "bl4950_tests.rs"]
+mod bl4950_tests;
 
 // ---------------------------------------------------------------------------
 // BL3420: launcher search returns calendar events by title and attendee
@@ -1190,5 +1317,48 @@ mod bl3420_calendar_search_tests {
             assert_eq!(results.len(), 1, "BL3420: must handle events without attendees field");
             assert_eq!(results[0].title, "Legacy Event");
         });
+    }
+}
+
+#[cfg(test)]
+mod bl4896_tests {
+    use super::*;
+
+    /// BL4896: search results include the system actions with a hint row.
+    #[test]
+    fn bl4896_actions_section_includes_wifi_bluetooth_dark_mode_sleep_restart() {
+        let rows = build_rows(&[], "wifi", &[], &[], &[], 0);
+        assert!(rows.iter().any(|r| r.kind == RowKind::Header && r.title == "Actions"), "Actions section: {rows:?}");
+        let w = rows.iter().find(|r| r.kind == RowKind::Action).unwrap();
+        assert_eq!(w.title, "Wi-Fi");
+        assert_eq!(w.cmd, "sankasi-action:wi-fi");
+        assert!(!w.sub.is_empty(), "each action carries a short hint");
+        // match highlighting ranges on the label
+        assert!(!w.matches.is_empty(), "the matched range is recorded");
+        let rows = build_rows(&[], "dark", &builtin_panes(), &[], &[], 0);
+        assert!(rows.iter().any(|r| r.kind == RowKind::Action && r.title == "Dark Mode"), "dark mode action: {rows:?}");
+        let rows = build_rows(&[], "reboot", &[], &[], &[], 0);
+        assert!(rows.iter().any(|r| r.kind == RowKind::Action && r.title == "Restart"), "restart found by keyword reboot: {rows:?}");
+        let rows = build_rows(&[], "suspend", &[], &[], &[], 0);
+        assert!(rows.iter().any(|r| r.kind == RowKind::Action && r.title == "Sleep"), "sleep found by keyword suspend: {rows:?}");
+    }
+
+    /// BL4896: sleep and restart hint at the confirm step; nothing runs directly.
+    #[test]
+    fn bl4896_sleep_and_restart_hint_the_confirm() {
+        let a = builtin_actions().into_iter().find(|a| a.id == "sleep").unwrap();
+        assert_eq!(a.hint, "Enter, then Confirm");
+        let a = builtin_actions().into_iter().find(|a| a.id == "wi-fi").unwrap();
+        assert_eq!(a.hint, "Enter to toggle");
+    }
+
+    /// BL4896: keyboard navigation covers the action rows (they are selectable items).
+    #[test]
+    fn bl4896_action_rows_are_selectable_and_ranked() {
+        let rows = build_rows(&[], "bluetooth", &[], &[], &[], 0);
+        let act: Vec<&Row> = rows.iter().filter(|r| r.kind == RowKind::Action).collect();
+        assert_eq!(act.len(), 1);
+        assert!(act[0].item.is_some(), "the action is selectable");
+        assert_eq!(act[0].matches, match_ranges("Bluetooth", "bluetooth"));
     }
 }

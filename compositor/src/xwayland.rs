@@ -952,7 +952,7 @@ mod tests {
         let mut mgr = XWaylandManager::with_defaults();
         let state = CompositorState::new(test_output());
         let disp = mgr.spawn_for_client(&state).expect(
-            "BL664: XWayland spawn must succeed — feature is compiled in",
+            "BL664: XWayland spawn must succeed - feature is compiled in",
         );
         assert!(
             disp.starts_with(':'),

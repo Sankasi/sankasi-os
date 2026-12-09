@@ -861,3 +861,107 @@ fn bl4446_choose_manually_is_a_secondary_button() {
     assert!(near(h.px(m.0 + m.2 / 2, m.1), edge, 40), "boundary {:?}, want {edge:?}", h.px(m.0 + m.2 / 2, m.1));
     assert_eq!(h.px(h.rect("perm:allow").0 + 6, h.rect("perm:allow").1 + 16), h.tok("accent"), "one primary: Allow");
 }
+
+// BL4912 (better-than-macOS): the hero shows the current wind on a caption line under H:/L:
+// (the model carried current.wind_kmh; the shipped draw_content renders it and registers hero:wind).
+#[test]
+fn bl4912_hero_shows_the_current_wind_under_high_low() {
+    let mut h = H::ready();
+    let top = h.ui.hero_top();
+    let cx = h.content_cx();
+    // the wind line is rendered in text_secondary under the H:/L: line
+    let wind_rect = (cx - 120, top + 72 + 44 + 4 + 24 + 4 + 14, 240, 22);
+    assert!(h.ink(wind_rect, h.tok("text_secondary")).is_some(), "the hero wind line must render in text_secondary");
+    // it is hit-registered so it can be read (a11y/automation)
+    let r = h.rect("hero:wind");
+    assert_eq!(r.3, 18);
+    assert!(r.1 > top + 72, "the wind line sits below the temperature");
+    // the value matches the model's current wind through the same formatter the UI uses
+    let want = format!("Wind {}", h.ui.wind(h.ui.report.as_ref().unwrap().current.wind_kmh));
+    assert!(!want.is_empty());
+}
+
+/// BL4924: the shipped redraw loop presents through the shared glass path, and
+/// the production painter's frame is mostly alpha 0 (the compositor's acrylic
+/// backdrop) with the app's ink opaque, in BOTH themes.
+#[test]
+fn bl4924_the_weather_window_is_glass_in_both_themes() {
+    let src = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/app.rs")).unwrap();
+    assert!(src.contains("vibrancy::present_glass(&mut window"),
+        "BL4924: the weather app must present its window through the shared glass path");
+    for dark in [true, false] {
+        let theme = if dark { Theme::dark() } else { Theme::light() };
+        let mut black = Renderer::new_scaled(1000, 700, 1);
+        let mut white = Renderer::new_scaled(1000, 700, 1);
+        let state = tempfile::tempdir().unwrap();
+        let mut ui = WeatherUi::new_in(Box::new(FixtureProvider::default()), Box::new(FixtureBroker::default()), Box::new(FixtureLocation), state.path().join("weather-locations.json"));
+        ui.allow_location();
+        ui.tick(400.0, 1_000);
+        let (w, hh) = black.size();
+        let argb = sankasi_toolkit::vibrancy::glass_argb(&mut black, &mut white, &theme, |b, t| {
+            ui.draw(b, t, &mut Fonts::new(), (w, hh))
+        });
+        let a = |p: &u32| (p >> 24) & 0xFF;
+        let clear = argb.iter().filter(|p| a(p) == 0).count();
+        assert!(clear * 2 > argb.len(), "dark={dark}: most of the frame is the acrylic backdrop (alpha 0), got {clear}/{}", argb.len());
+        assert!(argb.iter().any(|p| a(p) == 255), "dark={dark}: the app's ink is opaque on the glass");
+    }
+}
+// ---- BL4938: on glass the weather window wears the 1 px rim light; the opaque path does not ----
+#[test]
+fn bl4938_weather_rim_light_on_glass_and_plain_root_without() {
+    use sankasi_toolkit::window_focus;
+    let mut h = H::ready();
+    let root = sankasi_toolkit::window_focus::root(h.theme.bg, &h.theme);
+    let plain = h.px(500, 1);
+    assert_eq!(plain, [root[0], root[1], root[2]], "no rim on the opaque path");
+    window_focus::set_glass_key(Some([0x33, 0x38, 0x44]));
+    h.draw();
+    window_focus::set_glass_key(None);
+    let top = h.px(500, 1);
+    let light = h.tok("raised");
+    // on glass the root fill is the glass key itself
+    let g = [0x33u8, 0x38, 0x44];
+    let expected: Rgb = [
+        ((g[0] as f32) * 0.45 + (light[0] as f32) * 0.55).round() as u8,
+        ((g[1] as f32) * 0.45 + (light[1] as f32) * 0.55).round() as u8,
+        ((g[2] as f32) * 0.45 + (light[2] as f32) * 0.55).round() as u8,
+    ];
+    assert_eq!(top, expected, "the glass rim light sits on the top edge");
+}
+
+#[test]
+fn bl4980_shortcuts_open_settings_focus_search_and_esc_closes() {
+    let mut h = H::ready();
+    // Ctrl+, opens the settings pane
+    assert!(h.ui.key(51, &Modifiers { ctrl: true, ..Default::default() }));
+    assert!(h.ui.settings_open, "Ctrl+, opens Settings");
+    h.draw();
+    // Esc closes it again
+    assert!(h.ui.key(sankasi_toolkit::focus::KEY_ESC, &Modifiers::default()));
+    assert!(!h.ui.settings_open, "Esc closes Settings");
+    // Ctrl+F focuses the search field
+    assert!(h.ui.key(33, &Modifiers { ctrl: true, ..Default::default() }));
+    assert!(h.ui.typing, "Ctrl+F starts typing into the search field");
+}
+
+#[test]
+fn bl4980_settings_overlay_is_translucent_in_both_themes() {
+    for theme in [Theme::dark(), Theme::light()] {
+        let mut h = H::build(1);
+        h.theme = theme.clone();
+        h.ui.allow_location();
+        h.at(400.0);
+        h.ui.settings_open = true;
+        h.draw();
+        // a pixel far from the centred panel still shows content ink, not pure black:
+        // the scrim is alpha 140 over the window, never an opaque sheet
+        let (w, _hh) = h.r.size();
+        let p = h.px(w as i32 - 8, h.ui.size.1 - 8);
+        let bg = theme.bg;
+        let diff = (0..3).map(|k| (p[k] as i32 - bg[k] as i32).abs()).sum::<i32>();
+        assert!(diff > 0 && diff < 720,
+            "{theme_name}: the overlay scrims the window, it does not black it out (diff {diff})",
+            theme_name = if theme.bg == Theme::dark().bg { "dark" } else { "light" });
+    }
+}

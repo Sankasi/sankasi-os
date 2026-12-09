@@ -39,7 +39,6 @@ shlex = "1.3"
 sha2 = "0.10"
 
 # Trash support (freedesktop spec)
-trash = "5"
 
 # MIME type detection for open-with-default-app
 mime_guess = "2"

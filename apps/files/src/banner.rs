@@ -47,12 +47,6 @@ pub fn draw(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y: 
     let t = title(count);
     sankasi_toolkit::text::draw_text_baseline(buf, font, x + 16, base, &t, theme.fg);
     let tw = font.measure(&t).ceil() as i32;
-    let nw = font.measure(note()).ceil() as i32;
-    let rule = rule_note();
-    let nw = font.measure(&rule).ceil() as i32;
-    if x + 16 + tw + 24 + nw < x + w as i32 - 12 - 3 * (BTN_W as i32 + 8) {
-        sankasi_toolkit::text::draw_text_baseline(buf, font, x + 16 + tw + 24, base, &rule, muted);
-    }
     let (bx, by) = (x + w as i32 - 12 - BTN_W as i32, y + (HEIGHT - BTN_H as i32) / 2);
     let on = count > 0;
     buf.fill_rounded_rect(bx, by, BTN_W, BTN_H, 13, if on { DANGER } else { input });
@@ -63,23 +57,24 @@ pub fn draw(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y: 
     if on {
         add(bx, by, BTN_W, BTN_H, Act::TrashEmpty);
     }
-    // BL1845: Restore (what is selected) and Restore all, next to Empty Trash
+    // BL1845: Restore (what is selected) and Restore all as quiet text controls
+    // beside the danger action (BL4936: text, not filled pills, keeps the band calm).
     let quiet = |buf: &mut Renderer, font: &mut FontCache, bx: i32, label: &str, on: bool, act: Act| {
-        buf.fill_rounded_rect(bx, by, BTN_W, BTN_H, 13, input);
-        let lw = font.measure(label);
+        let lw = font.measure(label).ceil() as i32;
         let base = sankasi_toolkit::text::baseline_for_row(font, by, BTN_H);
-        sankasi_toolkit::text::draw_text_baseline(buf, font, bx + ((BTN_W as f32 - lw) / 2.0) as i32, base, label, if on { theme.fg } else { muted });
+        let colour = if on { theme.fg } else { muted };
+        sankasi_toolkit::text::draw_text_baseline(buf, font, bx, base, label, colour);
         if on {
-            add(bx, by, BTN_W, BTN_H, act);
+            add(bx - 4, by, (lw + 8) as u32, BTN_H as u32, act);
         }
     };
     quiet(buf, font, bx - 8 - BTN_W as i32, "Restore all", count > 0, Act::TrashRestoreAll);
-    quiet(buf, font, bx - 2 * (8 + BTN_W as i32), "Restore", selected && count > 0, Act::TrashRestore);
+    quiet(buf, font, bx - 8 - BTN_W as i32 - 16 - font.measure("Restore all").ceil() as i32 - 8, "Restore", selected && count > 0, Act::TrashRestore);
 }
 
 /// BL1765: the inline "sign in again" strip for a location whose provider sign-in expired.
 pub fn draw_auth(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y: i32, w: u32, message: &str) {
-    let surface = theme.token("surface").unwrap_or(theme.bg);
+    let _surface = theme.token("surface").unwrap_or(theme.bg);
     buf.fill_rect(x, y, w, HEIGHT as u32, crate::layout::band_bg(theme));
     // BL3963: removed bottom-edge divider; spacing alone separates auth banner from content.
     let base = sankasi_toolkit::text::baseline_for_row(font, y, HEIGHT as u32);

@@ -40,17 +40,19 @@ fn home_max_scroll_reaches_the_last_row_above_the_footer() {
     let s = fixture(12);
     let max = s.home_max_scroll(WIN_W, WIN_H);
     assert!(max > 0, "a full catalogue must scroll at 800x600-ish viewports");
-    // at max scroll the second row's cards (with their button area) sit fully inside the viewport
+    // at max scroll the last curated row's cards (with their button area) sit fully inside the viewport
     crate::browse_model::set_home_scroll(max);
-    let (_, y, _, h) = crate::browse_model::home_card_rect(1, 0, WIN_W);
+    let rows = 2 + s.home_collections(crate::browse_model::home_cols(WIN_W)).len();
+    let (_, y, _, h) = crate::browse_model::home_card_rect(rows - 1, 0, WIN_W);
     let viewport_bottom = WIN_H as i32 - FOOTER_H;
     assert!(
         y + h <= viewport_bottom,
         "the last card row ends at {y}+{h}, past the viewport bottom {viewport_bottom}"
     );
     // the content bottom (with its closing margin) is exactly reachable, no phantom over-scroll
-    let bottom = crate::browse_model::home_content_bottom(s.browse_categories().len() + 1, WIN_W);
-    assert!(bottom - max <= viewport_bottom && bottom - max > viewport_bottom - 40);
+    crate::browse_model::set_home_scroll(0);
+    let bottom = crate::browse_model::home_content_bottom(rows, WIN_W);
+    assert!(bottom - max <= viewport_bottom && bottom - max > viewport_bottom - 40, "bottom {bottom} max {max} viewport {viewport_bottom}");
     crate::browse_model::set_home_scroll(0);
 }
 
@@ -149,7 +151,7 @@ fn the_scroll_affordance_appears_while_the_home_moves_and_tracks_the_offset() {
         &s,
     );
     let hit = band(&buf);
-    assert!(hit >= 24, "the affordance thumb must render after a scroll, got {hit} px");
+assert!(hit >= 24, "the affordance thumb must render after a scroll, got {hit} px");
     // thumb near the top for a small scroll
     let first = (0..(WIN_H as i32 - FOOTER_H))
         .find(|&y| u32_to_rgb(buf.pixels()[y as usize * WIN_W as usize + scrollbar_x as usize]) == thumb_c)

@@ -1,8 +1,15 @@
 //! Compatibility entry points for the shared display preview transaction.
+#[cfg(test)]
 use crate::desktop_config as dc;
-use crate::panels::hits::{self, Act};
+#[cfg(test)]
+use crate::panels::hits;
+#[cfg(test)]
+use crate::panels::hits::Act;
+#[cfg(test)]
 use sankasi_toolkit::{render::Renderer, text::FontCache, Theme};
-use std::{cell::RefCell, time::{Duration, Instant}};
+use std::time::Instant;
+#[cfg(test)]
+use std::{cell::RefCell, time::Duration};
 #[cfg(test)]
 struct Pending { started: Instant }
 #[cfg(test)]

@@ -51,33 +51,35 @@ fn menu_frame(s: &CompositorState) -> Vec<u8> {
 #[test]
 fn window_menu_material_size_anchor_and_reposition() {
     // the material is exactly the popover's and the pill's the HUD's (docs/design/window-menu.md 1 and 7.2)
-    // BL4201: the dark popover is blur 16, saturation 1.12, tint 0.54
-    assert_eq!(glass::material_blur("popover"), 16);
-    assert!((glass::material_saturation("popover") - 1.12).abs() < 1e-6);
-    assert!((glass::material_mode_num("popover", "tint_alpha", true).unwrap() - 0.54).abs() < 1e-6);
+    // BL4918: the dark popover is blur 48, saturation 1.6, tint 0.34 (Liquid Glass)
+    assert_eq!(glass::material_blur("popover"), 48);
+    assert!((glass::material_saturation("popover") - 1.6).abs() < 1e-6);
+    assert!((glass::material_mode_num("popover", "tint_alpha", true).unwrap() - 0.34).abs() < 1e-6);
     assert!((glass::material_mode_num("popover", "noise", true).unwrap() - 0.014).abs() < 1e-6);
     assert_eq!(glass::material_blur("hud"), 24);
     assert!((glass::material_mode_num("hud", "tint_alpha", true).unwrap() - 0.78).abs() < 1e-6);
     assert!((glass::material_mode_num("hud", "noise", true).unwrap() - 0.010).abs() < 1e-6);
-    // 220 px wide, 32 px rows (one per Item), 6 px padding and two 9 px separator gaps; anchored 4 px under the title bar's left edge
+    // BL4405: 240 px wide, 36 px rows, one per visible item (Move to display is hidden with one output), 6 px padding and two 9 px
+    // separator gaps; anchored 4 px under the title bar's left edge
     let at = Rect { x: 300, y: 200, width: 600, height: 400 };
     let mut s = scene(at);
     open(&mut s, 0, Mode::Menu);
     let lay = winmenu::layout(&s).unwrap();
     let tb = crate::ssd::titlebar_rect(&s.windows[&WindowId(1)]);
-    assert_eq!(lay.rows.len(), Item::ALL.len());
-    assert_eq!((lay.menu.width, lay.menu.height), (220, 6 + Item::ALL.len() as u32 * ROW_H + 2 * 9 + 6));
+    let n = crate::window_menu::visible_items(&s).len() as u32;
+    assert_eq!(lay.rows.len() as u32, n, "one row per visible item");
+    assert_eq!((lay.menu.width, lay.menu.height), (240, 6 + n * ROW_H + 2 * 9 + 6));
     // BL4271: under the title bar's left edge (it was centred by BL3374); BL4426 (design 4 Dec 17:39, 33-window-menu: "multiple enclosure
     // strokes create a heavy frame, especially beside the already luminous window edge"): 8 px in from it
     assert_eq!((lay.menu.x, lay.menu.y), (tb.x + winmenu::MENU_INSET, tb.y + tb.height as i32 + 4), "4 px below the title bar, 8 px in from its left edge");
     assert_eq!(winmenu::MENU_INSET, 8);
-    assert!(lay.rows.iter().all(|(_, r)| r.height == ROW_H && r.width == 220));
+    assert!(lay.rows.iter().all(|(_, r)| r.height == ROW_H && r.width == 240));
     assert_eq!(lay.separators.len(), 2, "two separators");
     // repositioned when it would be within 8 px of the screen's edge
     let mut s = scene(Rect { x: 1850, y: 900, width: 600, height: 400 });
     open(&mut s, 0, Mode::Menu);
     let lay = winmenu::layout(&s).unwrap();
-    assert!(lay.menu.x + 220 <= 1920 - 8 && lay.menu.y + lay.menu.height as i32 <= 1080 - 8 && lay.menu.x >= 8 && lay.menu.y >= 8, "{:?}", lay.menu);
+    assert!(lay.menu.x + 240 <= 1920 - 8 && lay.menu.y + lay.menu.height as i32 <= 1080 - 8 && lay.menu.x >= 8 && lay.menu.y >= 8, "{:?}", lay.menu);
 }
 
 #[test]
@@ -88,9 +90,9 @@ fn window_menu_ring_has_two_strokes_and_no_fill_and_separators_and_tokens() {
     let lay = winmenu::layout(&s).unwrap();
     let f = menu_frame(&s);
     let row = lay.rows[1].1;
-    // the chosen row (Maximise): outer 1 px #FFFFFF, inner 1 px #0A1828, inset into the row, no fill
+    // the chosen row (Maximise): outer 1 px of the blue focus token #95C3F6, inner 1 px #0A1828, inset into the row, no fill (BL4867)
     let x = row.x + 100;
-    assert!(near(px(&f, x, row.y), [255, 255, 255], 3), "outer ring stroke: {:?}", px(&f, x, row.y));
+    assert!(near(px(&f, x, row.y), [149, 195, 246], 3), "outer ring stroke: {:?}", px(&f, x, row.y));
     assert!(near(px(&f, x, row.y + 1), [10, 24, 40], 3), "inner ring stroke: {:?}", px(&f, x, row.y + 1));
     let other = lay.rows[2].1;
     assert!(near(px(&f, row.x + 200, row.y + 16), px(&f, row.x + 200, other.y + 16), 2), "no fill on the chosen row");
@@ -99,14 +101,14 @@ fn window_menu_ring_has_two_strokes_and_no_fill_and_separators_and_tokens() {
         assert!(near(px(&f, lay.menu.x + 110, *y), [46, 50, 57], 3), "separator at y={y}: {:?}", px(&f, lay.menu.x + 110, *y));
         assert!(!near(px(&f, lay.menu.x + 110, *y + 2), [46, 50, 57], 3));
     }
-    // Close uses text_destructive #D94F4F, not text_primary
-    let close = lay.rows[idx(Item::Close)].1;
+    // Close uses the theme's soft error colour (#D76E7B, colours.error / danger), not the harsher text_destructive red (BL4867)
+    let close = lay.rows.iter().find(|(i, _)| *i == Item::Close).unwrap().1;
     let mut best = 999;
-    for yy in close.y..close.y + 32 { for xx in close.x + 12..close.x + 120 {
+    for yy in close.y..close.y + 36 { for xx in close.x + 12..close.x + 120 {
         let p = px(&f, xx, yy);
-        best = best.min((0..3).map(|i| (p[i] as i32 - [217, 79, 79][i]).abs()).sum::<i32>());
+        best = best.min((0..3).map(|i| (p[i] as i32 - [215, 110, 123][i]).abs()).sum::<i32>());
     } }
-    assert!(best <= 12, "a Close label pixel in text_destructive: nearest differs by {best}");
+    assert!(best <= 12, "a Close label pixel in the soft error token: nearest differs by {best}");
     // a disabled item uses the text_disabled #7A7F88 token itself, not an alpha fade: Resize on a maximised window
     s.windows.get_mut(&WindowId(1)).unwrap().maximized = true;
     open(&mut s, 0, Mode::Menu);
@@ -128,8 +130,8 @@ fn window_menu_submenu_always_on_top_check_and_reduced_transparency() {
     open(&mut s, idx(Item::MoveToWorkspace), Mode::Workspaces(1));
     let lay = winmenu::layout(&s).unwrap();
     let (sub, srows) = lay.sub.clone().expect("the submenu is open");
-    let parent = lay.rows[idx(Item::MoveToWorkspace)].1;
-    assert_eq!((sub.x, sub.y, sub.width), (lay.menu.x + 220 + 4, parent.y, 180), "4 px right of the menu, top-aligned to its row, 180 px wide");
+    let parent = lay.rows.iter().find(|(i, _)| *i == Item::MoveToWorkspace).unwrap().1;
+    assert_eq!((sub.x, sub.y, sub.width), (lay.menu.x + 240 + 4, parent.y, 180), "4 px right of the menu, top-aligned to its row, 180 px wide");
     assert_eq!(srows.len(), s.pane.workspaces().len());
     let f = menu_frame(&s);
     // the workspace this window is on has the 6 px accent dot left of its label
@@ -142,7 +144,7 @@ fn window_menu_submenu_always_on_top_check_and_reduced_transparency() {
     open(&mut s, idx(Item::AlwaysOnTop), Mode::Menu);
     let lay = winmenu::layout(&s).unwrap();
     let f = menu_frame(&s);
-    let row = lay.rows[idx(Item::AlwaysOnTop)].1;
+    let row = lay.rows.iter().find(|(i, _)| *i == Item::AlwaysOnTop).unwrap().1;
     let mut accent_pixels = 0;
     for yy in row.y + 8..row.y + 24 { for xx in row.x + 4..row.x + 7 {
         if near(px(&f, xx, yy), [53, 105, 189], 10) { accent_pixels += 1; }
@@ -158,7 +160,7 @@ fn window_menu_submenu_always_on_top_check_and_reduced_transparency() {
     let row = lay.rows[1].1;
     let surface = super::switcher::hex(&s.active_theme.colours.surface, [24, 26, 32]);
     assert!(near(px(&f, row.x + 200, row.y + 16), surface, 2), "an opaque surface: {:?} vs {surface:?}", px(&f, row.x + 200, row.y + 16));
-    assert!(near(px(&f, row.x + 100, row.y), [255, 255, 255], 3) && near(px(&f, row.x + 100, row.y + 1), [14, 20, 32], 3), "the opaque ring pair");
+    assert!(near(px(&f, row.x + 100, row.y), [149, 195, 246], 3) && near(px(&f, row.x + 100, row.y + 1), [14, 20, 32], 3), "the opaque ring pair, blue focus token outer (BL4867)");
 }
 
 #[test]
@@ -344,23 +346,22 @@ fn bl3374_keyboard_skips_disabled_items() {
     );
 }
 
-/// BL3547: the menu is 220 logical px wide (window-menu.md 1), at every output scale: 220 px at scale 1 and 440 physical px at scale 2. (Design read
-/// "about 400" off the the test machine capture, which is scale 2: 440 physical px, 220 logical; the shipped constant was right.)
+/// BL3547 as amended by BL4405: the menu is 240 logical px wide, at every output scale: 240 px at scale 1 and 480 physical px at scale 2.
 #[test]
-fn bl3547_the_window_menu_is_220_logical_px_wide_at_scale_1_and_440_physical_px_at_scale_2() {
-    assert_eq!(winmenu::MENU_W, 220);
+fn bl3547_the_window_menu_width_at_scale_1_and_2_bl4405_240px() {
+    assert_eq!(winmenu::MENU_W, 240);
     let mut s = scene(Rect { x: 300, y: 200, width: 600, height: 400 });
     open(&mut s, 0, Mode::Menu);
     s.window_menu.as_mut().unwrap().opened = std::time::Instant::now() - std::time::Duration::from_millis(400);
     let lay = winmenu::layout(&s).expect("the menu is laid out");
-    assert_eq!(lay.menu.width, 220, "the layout rect");
+    assert_eq!(lay.menu.width, 240, "the layout rect");
     for rows in &lay.rows {
-        assert_eq!(rows.1.width, 220, "every row spans the menu");
+        assert_eq!(rows.1.width, 240, "every row spans the menu");
     }
     for scale in [1u32, 2] {
         let (rect, img, w, _h) = winmenu::menu_image(&s, scale).expect("the menu image");
-        assert_eq!(rect.width, 220 * scale, "the image rect is 220 x scale at scale {scale}");
-        assert_eq!(w, 220 * scale, "the drawn image is 220 x scale px wide at scale {scale}");
+        assert_eq!(rect.width, 240 * scale, "the image rect is 240 x scale at scale {scale}");
+        assert_eq!(w, 240 * scale, "the drawn image is 240 x scale px wide at scale {scale}");
         assert_eq!(img.len() as u32 % (w * 4), 0);
     }
 }
@@ -471,8 +472,33 @@ fn bl4405_opaque_240px_menu_with_sentence_case_and_hidden_move_to_display() {
     let cx = lay.menu.x + lay.menu.width as i32 / 2;
     let cy = lay.menu.y + lay.menu.height as i32 / 2;
     let centre = px(&f, cx, cy);
-    // The dark surface token is #20262E = [32, 38, 46]; an opaque fill matches it closely,
-    // while a frosted translucent fill would be lighter (blended with the wallpaper plate [120,124,130]).
+    // BL4867: the panel is the popover's glass again — a tint over its frost — so in the normal modes the centre is a blend of the
+    // surface with the plate behind it (never the plate itself), and under Reduce transparency it is the opaque surface.
+    assert!(near(centre, [32, 38, 46], 12) == false && near(centre, [120, 124, 130], 12) == false,
+        "BL4867: menu centre {:?} must be the glass blend of surface [32,38,46] over the plate, not either alone", centre);
+    s.display_modes.reduced_transparency = true;
+    open(&mut s, 0, Mode::Menu);
+    let f = menu_frame(&s);
+    let centre = px(&f, cx, cy);
     assert!(near(centre, [32, 38, 46], 12),
-        "BL4405: menu centre {:?} must be the opaque surface [32,38,46], not a frosted blend", centre);
+        "BL4867: under Reduce transparency the menu centre {:?} is the opaque surface [32,38,46]", centre);
+}
+
+/// BL4870 (loop9/light-theme-polish, the test laptop): a light active_theme draws the LIGHT focus-ring
+/// pair on the chosen row — the mode comes from the theme variant, not the platform look
+/// (windows_dark), which can lag behind the theme in light mode.
+#[test]
+fn bl4870_light_theme_menu_uses_the_light_ring_pair() {
+    let mut s = scene(Rect { x: 300, y: 200, width: 600, height: 400 });
+    // the shell still reports the platform look as dark while the active theme is light
+    s.windows_dark = true;
+    s.active_theme.variant = "light".into();
+    open(&mut s, 1, Mode::Menu);
+    let lay = winmenu::layout(&s).unwrap();
+    let f = menu_frame(&s);
+    let row = lay.rows[1].1;
+    let x = row.x + 100;
+    // the light pair: outer = the light focus_ring token (#0F3F8F), inner #F0F4FA
+    assert!(near(px(&f, x, row.y), [15, 63, 143], 3), "outer ring stroke (light): {:?}", px(&f, x, row.y));
+    assert!(near(px(&f, x, row.y + 1), [240, 244, 250], 3), "inner ring stroke (light): {:?}", px(&f, x, row.y + 1));
 }

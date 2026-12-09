@@ -117,8 +117,9 @@ pub fn run(file: Option<String>) {
                 WindowEvent::PointerButton { button: 272, pressed: true } => redraw |= ui.click(pointer.0, pointer.1),
                 WindowEvent::Scroll { dy, .. } => redraw |= ui.scroll_at(pointer.0, pointer.1, *dy),
                 WindowEvent::Key { keycode, pressed: true, modifiers } if modifiers.ctrl && ui.chord(*keycode) => redraw = true,
-                // BL3164: Enter in the editor saves; otherwise nav_key handles arrows/Enter for date navigation.
-                WindowEvent::Key { keycode: 28, pressed: true, .. } if ui.editor_enter() => redraw = true,
+                // BL3164: Enter in the editor saves; BL4907: Enter in the search field quick-creates the
+                // plain-words event; otherwise nav_key handles arrows/Enter for date navigation.
+                WindowEvent::Key { keycode: 28, pressed: true, .. } if ui.editor_enter() || ui.quick_enter() => redraw = true,
                 WindowEvent::Key { keycode, pressed: true, .. } if ui.nav_key(*keycode) => redraw = true,
                 WindowEvent::Key { keycode, pressed: true, .. } if ui.dd.is_some() || ui.picker.is_some() => redraw |= ui.key(*keycode),
                 WindowEvent::Key { keycode: 1, pressed: true, .. } => redraw |= ui.escape(),

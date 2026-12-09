@@ -415,7 +415,7 @@ impl Viewer {
 pub fn run(path: &Path) {
     let mut viewer = Viewer::open(path);
     let mut window = Window::new(WindowConfig {
-        title: "App Store — Local package".into(),
+        title: "App Store - Local package".into(),
         width: 680,
         height: 460,
         app_id: "sankasi-store".into(),

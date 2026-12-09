@@ -3,6 +3,8 @@
 //! announcements for find bar results. Pure Rust so every behaviour is tested
 //! headlessly without D-Bus.
 
+// BL4845: this module is not yet wired into the shipped binary; keep it warning-clean without dead-code noise (its tests still run).
+#![cfg_attr(not(test), allow(dead_code))]
 /// An event emitted when the accessible state changes. Screen readers consume
 /// these to announce caret movement, selection changes, and live regions.
 #[derive(Clone, Debug, PartialEq, Eq)]

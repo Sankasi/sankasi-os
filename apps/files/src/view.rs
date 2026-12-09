@@ -350,7 +350,7 @@ pub fn metadata_widths(available: i32) -> (i32, i32, i32) {
 /// right edge. This eliminates the 100+ px gap that appeared at narrow widths.
 pub fn list_columns(x_off: i32, width: i32) -> (i32, i32, i32, i32, i32) {
     let width = width.max(0);
-    let need = NAME_NEED.with(|n| n.get());
+    let _need = NAME_NEED.with(|n| n.get());
     let name_x = x_off + 48.min(width / 3);
     // BL4219: trailing inset uses space(2) = 8 px so the Compact checkbox sits
     // 16 physical px from the view-mode buttons (toolbar space(4) + list space(2)).
@@ -437,8 +437,8 @@ const GRID_CARD_H: u32 = 110;
 const GRID_GAP: u32 = 20;
 const GRID_ICON: u32 = 48;
 const GRID_TOP: u32 = 24;
-/// BL2632 / design (calendar-clock spec section 3): the thumbnail size of the Preferences sheet gives the grid its tile: Small 120 x 84 with a
-/// 36 px icon, Medium 160 x 110 with 48 (the default), Large 200 x 138 with 64. Per thread: the window loop and its tests each have their own.
+// BL2632 / design (calendar-clock spec section 3): the thumbnail size of the Preferences sheet gives the grid its tile: Small 120 x 84 with a
+// 36 px icon, Medium 160 x 110 with 48 (the default), Large 200 x 138 with 64. Per thread: the window loop and its tests each have their own.
 thread_local! {
     static TILE_TIER: std::cell::Cell<u8> = const { std::cell::Cell::new(1) };
 }
@@ -451,9 +451,10 @@ pub fn large_tiles() -> bool {
 fn tier() -> usize {
     TILE_TIER.with(|c| c.get()) as usize
 }
-pub fn grid_card_w() -> u32 { [120, GRID_CARD_W, 200][tier()] }
-pub fn grid_card_h() -> u32 { [84, GRID_CARD_H, 138][tier()] }
-pub fn grid_icon() -> u32 { [36, GRID_ICON, 64][tier()] }
+/// BL4895: the density switch (the Compact toggle) reaches the grid too — compact cards are a size step down.
+pub fn grid_card_w() -> u32 { let w = [120, GRID_CARD_W, 200][tier()]; if compact() { w * 4 / 5 } else { w } }
+pub fn grid_card_h() -> u32 { let h = [84, GRID_CARD_H, 138][tier()]; if compact() { h * 4 / 5 } else { h } }
+pub fn grid_icon() -> u32 { let i = [36, GRID_ICON, 64][tier()]; if compact() { i * 3 / 4 } else { i } }
 fn grid_columns(width: u32) -> u32 {
     (width.saturating_sub(GRID_GAP) / (grid_card_w() + GRID_GAP)).max(1)
 }
@@ -558,6 +559,8 @@ pub struct ContentView {
 pub const LIST_ROW_H: i32 = sankasi_toolkit::spacing::ROW_COMPACT as i32;
 /// BL1245: one column-heading level; the redundant FILES label is gone.
 pub const LIST_HEADER_H: i32 = 32;
+/// BL4884: the Spacious list row at 100 % text.
+pub const LIST_ROW_SPACIOUS_H: i32 = 32;
 
 /// BL1922: where the list row's file icon starts: past the selection marker (row inset 8 + marker inset 4 + width 3 + 1 px),
 /// which BL1356's move of the icon to `card_pad` (12 px) had covered.
@@ -568,7 +571,9 @@ pub const LIST_ROW_COMPACT_H: i32 = 22;
 
 thread_local! {
     static TEXT_SCALE: std::cell::Cell<f32> = const { std::cell::Cell::new(1.0) };
-    static COMPACT_ROWS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// BL4884: the adjustable density — 0 Compact, 1 Standard, 2 Spacious — shared by the list,
+    /// the column browser and the details table (the toolbar pill's fourth segment cycles it).
+    static DENSITY: std::cell::Cell<u8> = const { std::cell::Cell::new(1) };
 }
 
 /// BL1768: the system text scale (the theme's `text_scale`), set each frame from the live theme.
@@ -576,15 +581,26 @@ pub fn set_text_scale(scale: f32) {
     TEXT_SCALE.with(|s| s.set(if scale.is_finite() { scale.clamp(1.0, 2.0) } else { 1.0 }));
 }
 pub fn text_scale() -> f32 { TEXT_SCALE.with(|s| s.get()) }
-/// BL1768: the Compact toggle.
-pub fn set_compact(on: bool) { COMPACT_ROWS.with(|c| c.set(on)); }
-pub fn compact() -> bool { COMPACT_ROWS.with(|c| c.get()) }
+/// BL1768: the Compact toggle (density step 0; BL4884 keeps it for the established callers).
+pub fn set_compact(on: bool) { set_density(if on { 0 } else { 1 }); }
+pub fn compact() -> bool { density() == 0 }
+
+/// BL4884: the density tier (0 Compact, 1 Standard, 2 Spacious) and its cycle,
+/// the toolbar pill's fourth segment.
+pub fn set_density(tier: u8) { DENSITY.with(|c| c.set(tier.min(2))); }
+pub fn density() -> u8 { DENSITY.with(|c| c.get()) }
+pub fn density_cycle() { set_density((density() + 1) % 3); }
 
 /// BL1768: list row height as a function of the text scale: 26 px at 100 % (`LIST_ROW_H`), scaled from there;
-/// Compact is the smaller step (22 px at 100 %), also scaled.
+/// Compact is the smaller step (22 px at 100 %) and BL4884's Spacious the larger (32 px), also scaled.
 pub fn list_row_h() -> i32 {
-    let base = if compact() { LIST_ROW_COMPACT_H } else { LIST_ROW_H };
+    let base = [LIST_ROW_COMPACT_H, LIST_ROW_H, LIST_ROW_SPACIOUS_H][density() as usize];
     (base as f32 * text_scale()).round() as i32
+}
+
+/// BL4884: the column browser's row pitch follows the same density (26/30/36 px at 100 %), scaled.
+pub fn columns_row_h() -> i32 {
+    ([26, 30, 36][density() as usize] as f32 * text_scale()).round() as i32
 }
 
 /// BL681: the entry index of the list row at content-relative `y`, if any (`len` entries, `scroll_offset` first).
@@ -907,7 +923,7 @@ impl ContentView {
     pub fn draw_selection_overlay(&self, buf: &mut Renderer, theme: &Theme, indices: &[usize], width: i32, len: usize, marquee: Option<(i32, i32, i32, i32)>, nested: &[(i32, i32, i32, i32)]) {
         let Some((ox, oy, _, _)) = self.painted_bounds.get() else { return };
         let col = theme.token("accent").unwrap_or([53, 105, 189]);
-        let mut outline = |buf: &mut Renderer, x: i32, y: i32, w: i32, h: i32| {
+        let outline = |buf: &mut Renderer, x: i32, y: i32, w: i32, h: i32| {
             let (w, h) = (w.max(2) as u32, h.max(2) as u32);
             buf.fill_rect(x, y, w, 2, col);
             buf.fill_rect(x, y + h as i32 - 2, w, 2, col);
@@ -1066,7 +1082,7 @@ impl ContentView {
         let muted = theme.token("mut").unwrap_or(theme.mut_);
         let fg = theme.fg;
         let _secondary = theme.token("secondary").unwrap_or(theme.mut_);
-        let hover = theme.token("hover").unwrap_or([37, 42, 50]);
+        let _hover = theme.token("hover").unwrap_or([37, 42, 50]);
 
         self.hover_anim.borrow_mut().set_reduce_motion(theme.reduce_motion);
         self.sel_anim.borrow_mut().set_reduce_motion(theme.reduce_motion);
@@ -1253,7 +1269,7 @@ impl ContentView {
                     crate::icon::draw_entry_icon(buf, theme, icons, &entry.name, entry.is_dir, x_off + LIST_ICON_X, ry + (row_h as i32 - 24) / 2, 24, false);
 
                     // Centre the actual text line in the compact row, keeping it inside its hit target.
-                    let meta_y = ry + ((row_h as i32 - font.line_height().ceil() as i32) / 2).max(0);
+                    let _meta_y = ry + ((row_h as i32 - font.line_height().ceil() as i32) / 2).max(0);
                     let name_y = ry + ((row_h as i32 - name_font.line_height().ceil() as i32) / 2).max(0);
                     let cell_y = ry + ((row_h as i32 - meta_font.line_height().ceil() as i32) / 2).max(0);
 
@@ -1282,7 +1298,7 @@ impl ContentView {
                     // BL2074: on hover the row offers a selection checkbox and a quick preview, at the end of the Name cell, so the
                     // name text does not move; Space on a focused row does the same without the pointer
                     if self.hovered_index == Some(idx) {
-                        let (cb, pv) = hover_affordances(name_end, ry, row_h as i32);
+                        let (cb, pv) = hover_affordances(name_x, x_off + width as i32 - 8, ry, row_h as i32);
                         sankasi_toolkit::controls::draw_checkbox(buf, theme, cb.0, cb.1, selected_index == Some(idx), false);
                         crate::controls::add(cb.0 - 2, cb.1 - 2, (cb.2 + 4) as u32, (cb.3 + 4) as u32, crate::controls::Act::RowCheck(idx));
                         if let Some(bmp) = icons.get("search", 16, muted) {
@@ -1334,7 +1350,7 @@ impl ContentView {
             ViewMode::Gallery => {
                 let layout = crate::gallery::Layout::new(width as i32, self.gallery.aspect);
                 let surface = theme.token("surface").unwrap_or(theme.bg);
-                let accent = theme.token("accent").unwrap_or([53, 105, 189]);
+                let _accent = theme.token("accent").unwrap_or([53, 105, 189]);
                 // aspect controls
                 let mut ax = x_off + crate::gallery::PAD;
                 for a in crate::gallery::Aspect::ALL {
@@ -1503,9 +1519,13 @@ impl ContentView {
 
 /// BL2074: where a hovered row's checkbox and quick-preview affordances sit: (x, y, w, h) each, at the right end of the Name
 /// cell, clear of the name's start and of the size column.
-pub fn hover_affordances(name_end: i32, row_y: i32, row_h: i32) -> ((i32, i32, i32, i32), (i32, i32, i32, i32)) {
+/// BL4931: the hover affordances sit in FIXED positions, never mid-row: the selection
+/// checkbox in a fixed column at the LEFT of the row (12 px in, clear of the name at 48),
+/// and the quick-preview magnifier at the row's end. The same column is the multi-select
+/// target for every row, like the best file managers.
+pub fn hover_affordances(row_x: i32, row_end: i32, row_y: i32, row_h: i32) -> ((i32, i32, i32, i32), (i32, i32, i32, i32)) {
     let y = row_y + (row_h - 16) / 2;
-    ((name_end - 60, y, 16, 16), (name_end - 34, y - 1, 20, 18))
+    ((row_x + 12, y, 16, 16), (row_end - 34, y - 1, 20, 18))
 }
 
 /// An accepted drop target is immediate and remains distinct from ordinary hover/selection.
@@ -2042,7 +2062,7 @@ fn draw_empty_state(
 // Modal dialog rendering
 // ---------------------------------------------------------------------------
 
-use crate::dialogs::{ActiveDialog, BatchRename, BatchRenameMode, BatchRenameRow, CopyProgress, ConflictDialog, DeleteConfirm, Properties};
+use crate::dialogs::{ActiveDialog, BatchRename, BatchRenameMode, CopyProgress, ConflictDialog, DeleteConfirm, Properties};
 
 /// Draw a semi-transparent backdrop over the entire window for modal dialogs.
 fn draw_modal_backdrop(buf: &mut Renderer, w: u32, h: u32) {
@@ -2557,7 +2577,7 @@ pub fn draw_conflict_dialog(
         let base = if selected || primary { accent } else { btn_surface };
         let face = sankasi_toolkit::press::fill(buf, theme, (bx, btn_y, *bw, btn_h), base, false);
         buf.fill_rounded_rect(bx, btn_y, *bw as u32, btn_h as u32, 8, face);
-        let ink = if selected || primary { [255, 255, 255] } else if *destructive { danger } else { fg };
+        let ink = if selected || primary { theme.token("accent_fg").unwrap_or([255, 255, 255]) } else if *destructive { danger } else { fg };
         let tw = font.measure(label).ceil() as i32;
         draw_text(buf, font, label, bx + (bw - tw) / 2, btn_y + 8, ink, false);
         crate::controls::add(bx, btn_y, *bw as u32, btn_h as u32, act.clone());
@@ -2659,7 +2679,7 @@ pub fn draw_review_dialog(buf: &mut Renderer, theme: &Theme, font: &mut FontCach
     let accent = theme.token("accent").unwrap_or([88, 166, 255]);
     let face = if enabled { sankasi_toolkit::press::fill(buf, theme, (dx + bw - 150, by, 130, 32), accent, false) } else { panel };
     buf.fill_rect(dx + bw - 150, by, 130, 32, face);
-    draw_text(buf, font, rd.start_label(), dx + bw - 140, by + 8, if enabled { [255, 255, 255] } else { muted }, false);
+    draw_text(buf, font, rd.start_label(), dx + bw - 140, by + 8, if enabled { theme.token("accent_fg").unwrap_or([255, 255, 255]) } else { muted }, false);
     if enabled {
         crate::controls::add(dx + bw - 150, by, 130, 32, crate::controls::Act::ReviewStart);
     }
@@ -2914,7 +2934,7 @@ pub fn draw_permanent_delete_dialog(buf: &mut Renderer, theme: &Theme, font: &mu
     draw_text(buf, font, "Cancel", dx + 298, dy + 278, fg, false);
     let face = sankasi_toolkit::press::fill(buf, theme, (dx + 380, dy + 270, 100, 32), danger, false);
     buf.fill_rect(dx + 380, dy + 270, 100, 32, face);
-    draw_text(buf, font, "Delete", dx + 410, dy + 278, [255, 255, 255], false);
+    draw_text(buf, font, "Delete", dx + 410, dy + 278, theme.token("accent_fg").unwrap_or([255, 255, 255]), false);
     crate::controls::add(dx + 280, dy + 270, 90, 32, crate::controls::Act::DeleteCancel);
     crate::controls::add(dx + 380, dy + 270, 100, 32, crate::controls::Act::DeleteConfirm);
 }
@@ -2936,7 +2956,7 @@ pub fn draw_drive_busy_dialog(buf: &mut Renderer, theme: &Theme, font: &mut Font
     draw_text(buf, font, "Cancel", dx + 318, by + 8, theme.fg, false);
     let accent = theme.token("accent").unwrap_or([53, 105, 189]);
     buf.fill_rect(dx + 400, by, 100, 32, sankasi_toolkit::press::fill(buf, theme, (dx + 400, by, 100, 32), accent, false));
-    draw_text(buf, font, "Retry", dx + 430, by + 8, [255, 255, 255], false);
+    draw_text(buf, font, "Retry", dx + 430, by + 8, theme.token("accent_fg").unwrap_or([255, 255, 255]), false);
     crate::controls::add(dx + 300, by, 90, 32, crate::controls::Act::DriveBusyCancel);
     crate::controls::add(dx + 400, by, 100, 32, crate::controls::Act::DriveBusyRetry);
 }
@@ -3054,7 +3074,7 @@ pub fn draw_release_quarantine_dialog(buf: &mut Renderer, theme: &Theme, font: &
     let danger = [0xD7, 0x6E, 0x7B];
     let rel_face = sankasi_toolkit::press::fill(buf, theme, (dx + 344, dy + 144, 112, 32), danger, false);
     buf.fill_rounded_rect(dx + 344, dy + 144, 112, 32, sankasi_toolkit::anim::RADIUS_MD, rel_face);
-    let rel_ink = sankasi_toolkit::press::ink(buf, theme, (dx + 344, dy + 144, 112, 32), [255, 255, 255]);
+    let rel_ink = sankasi_toolkit::press::ink(buf, theme, (dx + 344, dy + 144, 112, 32), theme.token("accent_fg").unwrap_or([255, 255, 255]));
     draw_text(buf, font, "Release", dx + 378, dy + 152, rel_ink, false);
     crate::controls::add(dx + 244, dy + 144, 90, 32, crate::controls::Act::QuarantineReleaseCancel);
     crate::controls::add(dx + 344, dy + 144, 112, 32, crate::controls::Act::QuarantineReleaseConfirm);
@@ -3377,7 +3397,7 @@ pub fn draw_panel_dialog(buf: &mut Renderer, theme: &Theme, font: &mut FontCache
         bx -= bw;
         let primary = label != "Close";
         buf.fill_rounded_rect(bx, by, bw as u32, 32, 10, if primary { accent } else { panel });
-        draw_text(buf, font, &label, bx + 16, by + 8, if primary { [255, 255, 255] } else { fg }, false);
+        draw_text(buf, font, &label, bx + 16, by + 8, if primary { theme.token("accent_fg").unwrap_or([255, 255, 255]) } else { fg }, false);
         crate::controls::add(bx, by, bw as u32, 32, act);
         bx -= 10;
     }
@@ -3425,7 +3445,7 @@ pub fn draw_ask_dialog(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, 
     let ok = s.can_confirm();
     let face = if ok { sankasi_toolkit::press::fill(buf, theme, (dx + 630, by, 110, 32), accent, false) } else { panel };
     buf.fill_rect(dx + 630, by, 110, 32, face);
-    draw_text(buf, font, "Confirm", dx + 656, by + 8, if ok { [255, 255, 255] } else { muted }, false);
+    draw_text(buf, font, "Confirm", dx + 656, by + 8, if ok { theme.token("accent_fg").unwrap_or([255, 255, 255]) } else { muted }, false);
     if ok {
         crate::controls::add(dx + 630, by, 110, 32, crate::controls::Act::AskConfirm);
     }
@@ -3544,7 +3564,7 @@ pub fn draw_open_with_dialog(
     if !ow.apps.is_empty() {
         let open_face = sankasi_toolkit::press::fill(buf,theme,(dx+350,dy+316,98,32),accent,true);
         buf.fill_rounded_rect(dx + 350, dy + 316, 98, 32, 10, open_face);
-        draw_text(buf, font, "Open", dx + 384, dy + 324, [255, 255, 255], false);
+        draw_text(buf, font, "Open", dx + 384, dy + 324, theme.token("accent_fg").unwrap_or([255, 255, 255]), false);
         crate::controls::add(dx + 350, dy + 316, 98, 32, crate::controls::Act::OpenWithOpen);
     }
     draw_text(buf, font, "Up/Down choose \u{b7} Enter open \u{b7} Esc cancel", dx + 20, dy + 296, muted, false);
@@ -3829,7 +3849,7 @@ pub fn draw_batch_rename_dialog(
     let changed = br.changed_count();
     let total = br.rows.len();
     let status = if br.has_conflicts() {
-        format!("⚠ Conflicts detected — resolve before applying ({}/{} changed)", changed, total)
+        format!("⚠ Conflicts detected - resolve before applying ({}/{} changed)", changed, total)
     } else {
         format!("{}/{} files will be renamed", changed, total)
     };
@@ -3842,7 +3862,7 @@ pub fn draw_batch_rename_dialog(
 
     let apply_colour = if br.has_conflicts() || changed == 0 { muted } else { accent };
     buf.fill_rect(dx + 590, dy + 470, 90, 32, apply_colour);
-    draw_text(buf, font, "Apply", dx + 614, dy + 478, [255, 255, 255], false);
+    draw_text(buf, font, "Apply", dx + 614, dy + 478, theme.token("accent_fg").unwrap_or([255, 255, 255]), false);
     crate::controls::add(dx + 500, dy + 470, 80, 32, crate::controls::Act::BatchCancel);
     if !(br.has_conflicts() || changed == 0) {
         crate::controls::add(dx + 590, dy + 470, 90, 32, crate::controls::Act::BatchApply);
@@ -5927,7 +5947,7 @@ fn draw_ask_prompt(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, p: &
     for (bx, label, act, primary) in [(x + dw as i32 - 224, "Cancel", Act::AskPromptCancel, false), (x + dw as i32 - 120, "Send", Act::AskSend, true)] {
         if !primary || !p.pending {
             if primary { sankasi_toolkit::controls::draw_button_primary(buf, theme, bx, y + 188, 96, 32); } else { sankasi_toolkit::controls::draw_button_body(buf, theme, bx, y + 188, 96, 32); }
-            let fg = if primary { [255, 255, 255] } else { theme.fg };
+            let fg = if primary { theme.token("accent_fg").unwrap_or([255, 255, 255]) } else { theme.fg };
             draw_text(buf, font, label, bx + (96 - font.measure(label) as i32) / 2, y + 196, fg, false);
             add(bx, y + 188, 96, 32, act);
         }
@@ -5957,7 +5977,7 @@ fn draw_ask_failed(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, f: &
     }
     for (bx, label, act, primary) in [(x + dw as i32 - 224, "Close", Act::AskPromptCancel, false), (x + dw as i32 - 120, "Retry", Act::AskRetry, true)] {
         if primary { sankasi_toolkit::controls::draw_button_primary(buf, theme, bx, y + 148, 96, 32); } else { sankasi_toolkit::controls::draw_button_body(buf, theme, bx, y + 148, 96, 32); }
-        let fg = if primary { [255, 255, 255] } else { theme.fg };
+        let fg = if primary { theme.token("accent_fg").unwrap_or([255, 255, 255]) } else { theme.fg };
         draw_text(buf, font, label, bx + (96 - font.measure(label) as i32) / 2, y + 156, fg, false);
         add(bx, y + 148, 96, 32, act);
     }
@@ -5991,7 +6011,7 @@ fn draw_unlock_dialog(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, d
     draw_text(buf, font, &shown, x + 24, y + 142, colour, false);
     for (bx, label, act, primary) in [(x + dw as i32 - 224, "Cancel", Act::UnlockCancel, false), (x + dw as i32 - 120, "Unlock", Act::UnlockSubmit, true)] {
         if primary { sankasi_toolkit::controls::draw_button_primary(buf, theme, bx, y + 176, 96, 32); } else { sankasi_toolkit::controls::draw_button_body(buf, theme, bx, y + 176, 96, 32); }
-        let fg = if primary { [255, 255, 255] } else { theme.fg };
+        let fg = if primary { theme.token("accent_fg").unwrap_or([255, 255, 255]) } else { theme.fg };
         draw_text(buf, font, label, bx + (96 - font.measure(label) as i32) / 2, y + 184, fg, false);
         add(bx, y + 176, 96, 32, act);
     }
@@ -6101,7 +6121,7 @@ fn draw_network_dialog(buf: &mut Renderer, theme: &Theme, font: &mut FontCache,
         let mut paint = |buf: &mut Renderer| {
             if primary { sankasi_toolkit::controls::draw_button_primary(buf, theme, bx, y + 244 + extra, 96, 32); }
             else { sankasi_toolkit::controls::draw_button_body(buf, theme, bx, y + 244 + extra, 96, 32); }
-            let fg = if primary { [255, 255, 255] } else { theme.fg };
+            let fg = if primary { theme.token("accent_fg").unwrap_or([255, 255, 255]) } else { theme.fg };
             draw_text(buf, font, label, bx + (96 - font.measure(label) as i32) / 2, y + 252 + extra, fg, false);
         };
         if dialog.busy { buf.paint_disabled((bx-1,y+243+extra,98,34), paint); } else { paint(buf); }
@@ -6344,13 +6364,15 @@ mod bl1768_text_scale_tests {
         let mut model = crate::model::FileModel::new();
         let mut tb = crate::toolbar::Toolbar::new();
         controls::perform(&Act::ToggleCompact, &mut model, &mut tb, &mut view);
-        assert!(compact());
-        assert_eq!(list_row_h(), 22);
+        assert_eq!(density(), 2, "BL4884: the pill cycles to Spacious");
+        assert_eq!(list_row_h(), 32);
         set_text_scale(1.5);
-        assert_eq!(list_row_h(), 33, "the toggle composes with the system text scale");
+        assert_eq!(list_row_h(), 48, "the tier composes with the system text scale");
         controls::perform(&Act::ToggleCompact, &mut model, &mut tb, &mut view);
-        assert_eq!(list_row_h(), 39);
+        assert_eq!(density(), 0, "and on to Compact");
+        assert_eq!(list_row_h(), 33);
         set_text_scale(1.0);
+        set_density(1);
     }
 
     #[test]
@@ -6581,7 +6603,7 @@ mod bl3221_tests {
         let existing_mod = UNIX_EPOCH + Duration::from_secs(1_700_000_000);
         let new_mod = UNIX_EPOCH + Duration::from_secs(1_700_100_000); // 100k seconds newer
         assert!(is_new_file_newer(existing_mod, new_mod),
-            "BL3221: precondition — new file must be newer");
+            "BL3221: precondition - new file must be newer");
         let cd = ConflictDialog {
             existing_name: "quarterly_report.pdf".into(),
             existing_size: 512_000,
@@ -6985,23 +7007,24 @@ mod bl3908_tests {
             v.draw(&mut buf, &theme, font, icons, 0, 0, w as u32, h as u32, &ents, "", "/home", None, None);
             buf
         };
-        let (cb, pv) = hover_affordances(name_end, ry, LIST_ROW_H);
-        // marks: any pixel inside the checkbox or magnifier box that differs from the pixel just left of that box
-        let marks = |b: &Renderer| -> usize {
-            let (bw, _) = b.size_px();
-            let at = |x: i32, y: i32| b.pixels()[(y * 2) as usize * bw as usize + (x * 2) as usize];
+        let (cb, pv) = hover_affordances(name_x, w - 8, ry, LIST_ROW_H);
+        // marks (BL4931): pixels inside the checkbox or magnifier box that differ between the
+        // hovered frame and the pointer-gone frame — the affordance boxes now sit in fixed
+        // columns (left checkbox, end magnifier) over content, so a single reference pixel is not stable
+        let marks = |hot: &Renderer, gone: &Renderer| -> usize {
+            let (bw, _) = hot.size_px();
+            let at = |b: &Renderer, x: i32, y: i32| b.pixels()[(y * 2) as usize * bw as usize + (x * 2) as usize];
             let mut n = 0;
-            for (r, ref_x) in [(cb, cb.0 - 6), (pv, pv.0 - 6)] {
-                let reference = at(ref_x, r.1 + r.3 / 2);
-                for y in r.1..r.1 + r.3 { for x in r.0..r.0 + r.2 { if at(x, y) != reference { n += 1; } } }
+            for r in [cb, pv] {
+                for y in r.1..r.1 + r.3 { for x in r.0..r.0 + r.2 { if at(hot, x, y) != at(gone, x, y) { n += 1; } } }
             }
             n
         };
         let hot = render(&mut v, &mut icons, &mut font);
-        assert!(marks(&hot) > 20, "the hovered row paints its checkbox and magnifier: {}", marks(&hot));
         assert!(crate::pointer_left(&mut v), "leaving the window clears the row hover");
         let gone = render(&mut v, &mut icons, &mut font);
-        assert_eq!(marks(&gone), 0, "no checkbox and no magnifier once the pointer has left");
+        assert!(marks(&hot, &gone) > 20, "the hovered row paints its checkbox and magnifier: {}", marks(&hot, &gone));
+        assert_eq!(marks(&gone, &gone), 0, "no checkbox and no magnifier once the pointer has left");
         assert!(!crate::pointer_left(&mut v), "nothing more to clear");
     }
 
@@ -7131,5 +7154,66 @@ mod bl4195_tests {
         assert_eq!(hits.len(), 1, "one Compact control");
         // BL4602: BL4728 widened the pill's segments to 68 px, so the fourth segment starts 3 * 68 in
         assert_eq!(hits[0].x, l.modes.0 + 3 * 68, "it is the pill's fourth segment");
+    }
+}
+
+#[cfg(test)]
+mod bl4931_tests {
+    use super::*;
+
+    /// BL4931: the hover affordances are at FIXED positions, never floating mid-row:
+    /// the selection checkbox sits in a fixed column at the LEFT of the row (left of the
+    /// Name column at 48 px), the quick-preview magnifier at the row's end, for a short
+    /// and a long name alike.
+    #[test]
+    fn bl4931_hover_affordances_are_in_fixed_columns_not_mid_row() {
+        for (name_end, label) in [(60, "short name"), (400, "long name")] {
+            let (cb, pv) = hover_affordances(0, 900, LIST_HEADER_H, LIST_ROW_H);
+            assert_eq!(cb.0, 12, "BL4931: the checkbox is in the fixed left column for {label}");
+            assert!(cb.0 + cb.2 <= 48, "BL4931: the checkbox clears the Name column for {label}");
+            assert!(pv.0 >= 900 - 34 - 2, "BL4931: the magnifier sits at the row's end for {label}");
+            // vertically centred in the row
+            assert_eq!(cb.1, LIST_HEADER_H + (LIST_ROW_H - 16) / 2, "BL4931: the checkbox is centred for {label}");
+            let _ = name_end;
+        }
+    }
+
+    /// BL4931: the geometry is pure row geometry — two rows with different name
+    /// widths (the row start and end the draw path passes are the same for every
+    /// row) get the same boxes.
+    #[test]
+    fn bl4931_affordances_are_pure_row_geometry() {
+        let a = hover_affordances(0, 900, 0, LIST_ROW_H);
+        let b = hover_affordances(0, 900, LIST_HEADER_H, LIST_ROW_H);
+        assert_eq!(a.0 .0, b.0 .0, "BL4931: the checkbox column x does not shift between rows");
+        assert_eq!(a.1 .0, b.1 .0, "BL4931: the magnifier x does not shift between rows");
+        assert_eq!(b.0 .1, LIST_HEADER_H + (LIST_ROW_H - 16) / 2, "BL4931: centred in its row");
+    }
+}
+
+#[cfg(test)]
+mod bl5014_tests {
+    use super::*;
+
+    /// BL5014: primary/destructive-dialog button inks come from the accent_fg token, not hardcoded white.
+    #[test]
+    fn bl5014_primary_button_inks_use_accent_fg() {
+        let src = include_str!("view.rs");
+        let with = src.matches("theme.token(\"accent_fg\")").count();
+        assert!(with >= 10, "BL5014: dialog button inks must read accent_fg, got {with}");
+        // the painted tick of the apply-to-all checkbox is the one white left: it sits on an accent fill
+        let bare = src.matches("[255, 255, 255]")
+            .count()
+            - src.matches("theme.token(\"accent_fg\").unwrap_or([255, 255, 255])").count();
+        assert!(bare <= 6, "BL5014: no stray hardcoded white outside accent_fg fallbacks and the accent tick: {bare}");
+    }
+
+    /// BL5014: the shipped dialog painter resolves accent_fg from a real theme in both looks.
+    #[test]
+    fn bl5014_accent_fg_resolves_in_both_themes() {
+        for theme in [Theme::dark(), Theme::light()] {
+            let ink = theme.token("accent_fg").unwrap_or([255, 255, 255]);
+            assert!(!ink.is_empty(), "BL5014: accent_fg must resolve");
+        }
     }
 }

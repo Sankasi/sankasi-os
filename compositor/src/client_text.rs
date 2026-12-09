@@ -66,7 +66,7 @@ mod tests {
 
     #[test]
     fn a_title_is_bounded_and_cannot_hide_or_reorder_what_it_says() {
-        assert_eq!(title("  Files — Documents  "), "Files — Documents");
+        assert_eq!(title("  Files - Documents  "), "Files - Documents");
         assert_eq!(title("a\u{0}b\u{7}c\u{1b}[31md"), "abc[31md");
         assert_eq!(
             title("line\none\ttab"),

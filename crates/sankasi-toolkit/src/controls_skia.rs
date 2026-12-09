@@ -51,14 +51,18 @@ fn mix(a: [u8; 3], b: [u8; 3], t: f32) -> [u8; 3] {
     crate::anim::mix(a, b, t)
 }
 
-/// The switch (40 x 22 from the spec): `t` 0 (off) .. 1 (on). Track colour muted -> accent, 18 px white knob 2 px in.
+/// The switch (40 x 22 from the spec): `t` 0 (off) .. 1 (on). BL4967: the off track is the BL4726 standard neutral (the same colour the
+/// CPU renderer's draw_switch paints), the on track the accent, and the knob follows the standard in both themes.
 pub fn draw_switch(pm: &mut Pixmap, scale: f32, theme: &Theme, x: f32, y: f32, t: f32) {
-    let off = theme.token("muted").unwrap_or([146, 156, 168]);
+    let t = t.clamp(0.0, 1.0);
+    let off = crate::standard::switch_track(false, true, theme.dark);
     let on = theme.token("accent").unwrap_or([53, 105, 189]);
+    let knob_off = crate::standard::switch_knob(false, true, theme.dark);
+    let knob_on = crate::standard::switch_knob(true, true, theme.dark);
     let (w, h, knob, inset) = (spec::switch_width(), spec::switch_height(), spec::switch_knob(), spec::switch_inset());
-    fill_round_rect(pm, scale, x, y, w, h, spec::radius("switch"), mix(off, on, t.clamp(0.0, 1.0)), 1.0);
+    fill_round_rect(pm, scale, x, y, w, h, spec::radius("switch"), mix(off, on, t), 1.0);
     let travel = w - knob - 2.0 * inset;
-    fill_circle(pm, scale, x + inset + knob / 2.0 + travel * t.clamp(0.0, 1.0), y + h / 2.0, knob / 2.0, [255, 255, 255], 1.0);
+    fill_circle(pm, scale, x + inset + knob / 2.0 + travel * t, y + h / 2.0, knob / 2.0, mix(knob_off, knob_on, t), 1.0);
 }
 
 /// The slider (track `w` wide at `(x, y)`, `spec::slider_track` high; thumb `spec::slider_thumb`), `value` 0..1. Returns the thumb centre x.
@@ -275,6 +279,27 @@ mod tests {
     }
 
     #[test]
+    fn bl4967_skia_switch_off_track_is_the_standard_neutral_in_both_themes() {
+        for dark in [true, false] {
+            let mut t = Theme::dark();
+            if !dark { t = Theme::light(); }
+            let mut pm = Pixmap::new(80, 40).unwrap();
+            draw_switch(&mut pm, 1.0, &t, 10.0, 8.0, 0.0);
+            // the off track is the BL4726 standard neutral, the same colour the CPU renderer paints:
+            // count matching pixels inside the 40x22 box (the knob covers most of the off track)
+            let want = crate::standard::switch_track(false, true, dark);
+            let track_count = (10..50).flat_map(|xx| (8..30).map(move |yy| (xx, yy)))
+                .filter(|&(xx, yy)| { let p = px(&pm, xx, yy); p[3] == 255 && (0..3).all(|k| (p[k] as i32 - want[k] as i32).abs() <= 2) })
+                .count();
+            assert!(track_count > 20, "dark={dark} off track pixels matching standard {want:?}: {track_count}");
+            // and the knob colour follows the standard too
+            let knob = px(&pm, 10 + 2 + 9, 19);
+            let kwant = crate::standard::switch_knob(false, true, dark);
+            assert!((0..3).all(|k| (knob[k] as i32 - kwant[k] as i32).abs() <= 2), "dark={dark} knob {knob:?} != standard {kwant:?}");
+        }
+    }
+
+    #[test]
     fn slider_thumb_follows_the_value_and_scales() {
         let t = Theme::dark();
         let mut pm = Pixmap::new(300, 60).unwrap();
@@ -337,7 +362,7 @@ mod bl1221_tests {
                 controls::draw_selected_row_solid(&mut cpu, &theme, 10, 10, 200, 36);
                 let selected = cpu_pixel(&cpu, 150.0, 28.0);
                 assert_ne!(selected, theme.accent, "persistent selection must not use a primary-action fill");
-                assert_eq!(selected, theme.token("selected").unwrap(), "selection follows the theme role");
+                assert_eq!(selected, controls::selected_row_solid_bg(&theme), "selection follows the shared selected role (BL4883 may deepen a token that collides with the idle face)");
                 assert!(sankasi_ui::theme::contrast(selected, controls::selected_row_solid_fg(&theme)) >= 4.5);
                 let (w, h) = cpu.size_px();
                 let mut skia = Pixmap::new(w, h).unwrap();

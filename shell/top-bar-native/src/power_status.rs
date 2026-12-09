@@ -51,7 +51,8 @@ fn parse(info: &str) -> Option<Battery> {
         return None;
     }
     let state = field("state").unwrap_or_default();
-    let charging = matches!(state, "charging" | "pending-charge");
+    // BL4970: the same shared normaliser Settings and the desktop widget use.
+    let charging = sankasi_power_state::is_charging(state);
     let estimate = match state {
         "charging" | "pending-charge" => field("time to full"),
         "discharging" | "pending-discharge" => field("time to empty"),

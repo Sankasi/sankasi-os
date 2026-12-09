@@ -707,7 +707,7 @@ impl GpuCompositor {
                     target: "gpu_scene",
                     base_len,
                     expected_len,
-                    "SC9: base buffer too small — GPU frame will be blank"
+                    "SC9: base buffer too small - GPU frame will be blank"
                 );
             }
             self.scene
@@ -722,7 +722,7 @@ impl GpuCompositor {
                         target: "gpu_scene",
                         gl_error = format_args!("{upload_err:#x}"),
                         pw, ph,
-                        "SC9: GL error after upload_base — GPU frame will be blank"
+                        "SC9: GL error after upload_base - GPU frame will be blank"
                     );
                 }
             }

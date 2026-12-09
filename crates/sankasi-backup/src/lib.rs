@@ -41,7 +41,7 @@ pub fn parse_timer_status(list_timers_output: &str) -> TimerStatus {
         // NEXT_DATE NEXT_TIME TZ LEFT LAST_DATE LAST_TIME TZ PASSED UNIT ACTIVATES
         // e.g.: "Mon 2026-12-01 03:00:00 EST 5h left Sun 2026-11-30 03:02:14 EST 21h ago sankasi-backup.timer ..."
         // or:   "n/a - Sun 2026-11-30 03:02:14 EST 21h ago sankasi-backup.timer ..."
-        let unit_pos = match fields.iter().position(|f| *f == TIMER_UNIT) {
+        let _unit_pos = match fields.iter().position(|f| *f == TIMER_UNIT) {
             Some(p) => p,
             None => continue,
         };

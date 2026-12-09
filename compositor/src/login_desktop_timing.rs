@@ -116,7 +116,7 @@ pub fn record_desktop_ready() {
             }
             if timing.restore_regression() {
                 tracing::warn!(
-                    "BL2756: session restore {}ms exceeds {}ms regression threshold — investigate",
+                    "BL2756: session restore {}ms exceeds {}ms regression threshold - investigate",
                     timing.session_restore_ms.unwrap_or(0),
                     RESTORE_REGRESSION_THRESHOLD_MS
                 );

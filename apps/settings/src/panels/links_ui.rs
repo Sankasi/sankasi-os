@@ -359,7 +359,8 @@ fn draw_toast(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, glyph: Gl
 pub fn draw_toasts(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, now: Instant) {
     let reduced = theme.reduce_motion;
     // follow the reset flow: a new undo opens a toast, its end (used, or the window ran out) starts the exit
-    let label = crate::pane_reset::toast_label();
+    // BL4900: an appearance change's revert toast shares this slot when no reset is on offer.
+    let label = crate::pane_reset::toast_label().or_else(|| crate::appearance_change::toast_label());
     TOASTS.with(|t| {
         let mut t = t.borrow_mut();
         match (label.as_ref(), t.undo.as_mut()) {
@@ -379,6 +380,7 @@ pub fn draw_toasts(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, now:
                 if live {
                     if inside(rect) {
                         crate::pane_reset::hold();
+                        crate::appearance_change::hold();
                         TOASTS.with(|t| {
                             if let Some((_, s)) = t.borrow_mut().undo.as_mut() {
                                 s.idle_since = now;

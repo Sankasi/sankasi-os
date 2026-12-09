@@ -4,6 +4,7 @@
 //! look-and-feel.md §9. Highlights clear over `instant` (80 ms) on Escape.
 //! Toggled via Ctrl+Shift+F. No gloss, glare or specular highlights.
 
+use crate::titlerow;
 use crate::term::TerminalState;
 use sankasi_toolkit::render::Renderer;
 use sankasi_toolkit::text::FontCache;
@@ -51,7 +52,9 @@ pub struct Layout {
 /// is the height of the tab bar above. The overlay sits `TOP_INSET` below
 /// the tab bar and `RIGHT_INSET` from the right edge.
 pub fn layout(_x: i32, tab_bar_h: i32, win_w: i32) -> Layout {
-    let x = win_w - RIGHT_INSET - OVERLAY_W;
+    // BL5015: in a narrow window the bar clamps to the window's left inset instead of
+    // drawing off-canvas; the field then shrinks to the space that is really there.
+    let x = (win_w - RIGHT_INSET - OVERLAY_W).max(RIGHT_INSET);
     let y = tab_bar_h + TOP_INSET;
     let by = y + (BAR_H - BTN) / 2;
     let close = (x + OVERLAY_W - 8 - BTN, by, BTN, BTN);
@@ -143,12 +146,18 @@ pub fn draw(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, state: &Ter
     let field_draw_y = l.field.1 - slide_offset;
     buf.fill_rounded_rect(l.field.0, field_draw_y, l.field.2 as u32, l.field.3 as u32, 6, sankasi_toolkit::anim::mix(panel, well, a));
     let (text, colour) = if state.search_query.is_empty() { ("Search…".to_string(), muted) } else { (state.search_query.clone(), fg) };
+    // BL5015: the query is fitted to its well so a long search cannot run under the count or the buttons.
+    let text = titlerow::fit_title(font, &text, (l.field.2 - 16) as f32);
     sankasi_toolkit::text::draw_text_baseline(buf, font, l.field.0 + 8, baseline - slide_offset, &text, colour);
     if state.search_active {
-        let cx = l.field.0 + 8 + if state.search_query.is_empty() { 0 } else { font.measure(&state.search_query).ceil() as i32 + 1 };
+        let cx = l.field.0 + 8 + if text == "Search…" { 0 } else { font.measure(&text).ceil() as i32 + 1 };
         buf.fill_rect_alpha(cx, field_draw_y + 5, 1, (l.field.3 - 10) as u32, theme.fg, (a * 255.0) as u8);
     }
-    sankasi_toolkit::text::draw_text_baseline(buf, font, l.count_x, baseline - slide_offset, &count_text(state), muted);
+    // BL5015: the match count is fitted to the space between the well and the prev button
+    // so a long count cannot run under the buttons in a narrow window.
+    let count = count_text(state);
+    let count = titlerow::fit_title(font, &count, (l.prev.0 - 8 - l.count_x).max(40) as f32);
+    sankasi_toolkit::text::draw_text_baseline(buf, font, l.count_x, baseline - slide_offset, &count, muted);
     for (r, label, on) in [(l.prev, "\u{2039}", false), (l.next, "\u{203a}", false), (l.case, "Aa", state.search_case_sensitive), (l.regex, ".*", state.search_regex), (l.close, "\u{d7}", false)] {
         let ry = r.1 - slide_offset;
         if on {

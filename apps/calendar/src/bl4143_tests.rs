@@ -1,11 +1,11 @@
 //! BL4143: calendar empty state uses headline typography instead of the old
 //! title3 text_secondary treatment.
 use crate::ui::*;
-use chrono::NaiveDate;
 use sankasi_appui::Fonts;
-use sankasi_calendar::Store;
 use sankasi_toolkit::render::{Renderer, rgb_to_u32};
 use sankasi_ui::theme::Theme;
+use chrono::NaiveDate;
+use sankasi_calendar::Store;
 
 fn day(d: u32) -> NaiveDate {
     NaiveDate::from_ymd_opt(2026, 3, d).unwrap()

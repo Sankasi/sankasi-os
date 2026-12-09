@@ -172,7 +172,7 @@ pub fn step_tree(
                 // privacy choice's details are reachable without seeing the panel.
                 children.push(A11yNode {
                     role: Role::Button,
-                    label: format!("{} — {}", priv_item.1, crate::PRIVACY_DATA_SENT[i]),
+                    label: format!("{} - {}", priv_item.1, crate::PRIVACY_DATA_SENT[i]),
                     value: Some(if on { "on" } else { "off" }.into()),
                     actions: vec!["Toggle"],
                     children: Vec::new(),
@@ -433,7 +433,7 @@ pub fn window_tree(state: &crate::WelcomeState, size: (u32, u32)) -> sankasi_a11
     // its on/off value, so the details are reachable by assistive technology too.
     if step == WelcomeStep::Privacy {
         for (i, item) in PRIVACY.iter().enumerate() {
-            let name = format!("{} — {}", item.1, crate::PRIVACY_DATA_SENT[i]);
+            let name = format!("{} - {}", item.1, crate::PRIVACY_DATA_SENT[i]);
             nodes.push(mk(&format!("privacy-toggle-{i}"), AtRole::Switch, &name,
                 rect(cx + sc(60), cy + sc(112 + i as i32 * 96), scu(state.items(step, cw).first().map(|it| it.w).unwrap_or(600)), scu(88)),
                 None, true, state.focus == i, false));

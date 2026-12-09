@@ -481,7 +481,7 @@ pub fn step_tree(state: &InstallerState) -> A11yNode {
 
     A11yNode {
         role: Role::Group,
-        label: format!("Installer — {}", state.step.title()),
+        label: format!("Installer - {}", state.step.title()),
         value: None,
         actions: Vec::new(),
         children,

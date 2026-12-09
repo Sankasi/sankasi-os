@@ -166,6 +166,14 @@ pub(crate) fn day_figures(text: &mut crate::text::TextRenderer, pm: &mut Pixmap,
     text.metrics = saved;
 }
 
+/// BL4953: the day cells' hover target — a quiet circular wash centred in the cell (the circle is the target shape the
+/// review asks for). Never drawn on today's disc or the selected day's surface, whose own treatments must stay alone.
+pub(crate) fn draw_day_hover(pm: &mut Pixmap, theme: &sankasi_ui::theme::Theme, rect: (f32, f32, f32, f32), scale: f32) {
+    let (x, y, w, h) = rect;
+    let c = theme.token("hover").unwrap_or(theme.hover);
+    fill_rounded_rect(pm, x + 2.0, y + 2.0, w - 4.0, h - 4.0, (w - 4.0) / 2.0, c, 0.55, scale);
+}
+
 #[allow(clippy::too_many_arguments)]
 fn centred(
     text: &mut crate::text::TextRenderer,
@@ -631,3 +639,7 @@ mod bl3148_tests;
 #[cfg(test)]
 #[path = "bl3996_tests.rs"]
 mod bl3996_tests;
+
+#[cfg(test)]
+#[path = "bl4953_tests.rs"]
+mod bl4953_tests;

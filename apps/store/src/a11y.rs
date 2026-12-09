@@ -1,3 +1,5 @@
+// BL4845 warnings sweep: items here are test scaffolding or kept for planned use; no runtime behaviour change.
+#![allow(dead_code)]
 //! BL2195: Store accessibility tree — cards named for assistive technology.
 //!
 //! Each store card is exposed as a `ListItem` node whose name carries the app's

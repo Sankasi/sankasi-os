@@ -1,3 +1,5 @@
+// BL4845 warnings sweep: items here are test scaffolding or kept for planned use; no runtime behaviour change.
+#![allow(dead_code)]
 //! Installed tab: sidebar navigation + list of installed apps with Open buttons.
 //!
 //! Matches design/mockups/store-installed-dark.svg (Design mockup 1aa8e1c).

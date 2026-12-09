@@ -240,7 +240,7 @@ fn thumbnails_are_the_pictures() {
     let h = H::new();
     let t = h.rect("tile:0");
     assert_eq!(h.px(t.0 + 60, t.1 + 60), RED);
-    assert_eq!(h.px(t.0 + 1, t.1 + 1), RED);
+    assert_eq!(h.px(t.0 + TILE_RADIUS + 1, t.1 + TILE_RADIUS + 1), RED, "inside the rounded corner the picture shows");
     // the gap between tiles stays the window colour
     assert_eq!(h.px(t.0 + 122, t.1 + 60), h.theme.bg);
 }
@@ -2329,4 +2329,87 @@ fn bl4447_an_empty_library_has_no_opaque_toolbar_band_and_no_unavailable_actions
     let mut full = H::new();
     full.draw();
     assert!(full.ui.hits.rect_of("tb:play").is_some(), "a library with pictures offers its slideshow");
+}
+
+// ---- BL4908: the grid tiles wear rounded corners, and a favourite shows a heart badge ----
+
+#[test]
+fn bl4908_grid_thumbnails_are_rounded_and_favourites_show_a_heart_badge() {
+    let mut h = H::new();
+    h.ui.toggle_favourite(&[0]);
+    h.draw();
+    let t = h.rect("tile:0");
+    // the tile's corners leave the background showing (radius 8): a pixel just inside the corner circle is background
+    let bg = h.px(t.0 - 4, t.1 - 4);
+    let (cx, cy) = (t.0 + TILE_RADIUS - 1, t.1 + TILE_RADIUS - 1);
+    let dx = (cx - (t.0 + TILE_RADIUS)) as f64;
+    let dy = (cy - (t.1 + TILE_RADIUS)) as f64;
+    if dx * dx + dy * dy > (TILE_RADIUS as f64) * (TILE_RADIUS as f64) {
+        assert_eq!(h.px(cx, cy), bg, "the tile's corner is not painted (rounded)");
+    }
+    // the favourite badge: a dark scrim circle with a heart, bottom left, 4 px in
+    let bx = t.0 + 4;
+    let by = t.1 + t.3 - 4 - FAV_BADGE_PX;
+    assert_eq!(h.px(bx + 8, by + 2), FAV_SCRIM, "the heart badge sits on its scrim");
+    // an unfavourited tile has no badge
+    let t2 = h.rect("tile:1");
+    assert_ne!(h.px(t2.0 + 12, t2.1 + t2.3 - 12), FAV_SCRIM, "no badge on an unfavourited tile");
+}
+
+/// BL4924: the shipped redraw loop presents through the shared glass path, and
+/// the production painter's frame is mostly alpha 0 (the compositor's acrylic
+/// backdrop) with the app's ink opaque, in BOTH themes.
+#[test]
+fn bl4924_the_photos_window_is_glass_in_both_themes() {
+    let src = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/app.rs")).unwrap();
+    assert!(src.contains("vibrancy::present_glass(&mut window"),
+        "BL4924: the photos app must present its window through the shared glass path");
+    for dark in [true, false] {
+        let theme = if dark { Theme::dark() } else { Theme::light() };
+        let mut black = Renderer::new(1200, 800);
+        let mut white = Renderer::new(1200, 800);
+        let mut h = H::new();
+        let (w, hh) = black.size();
+        let argb = sankasi_toolkit::vibrancy::glass_argb(&mut black, &mut white, &theme, |b, t| {
+            h.ui.draw(b, t, &mut h.fonts, (w, hh))
+        });
+        let a = |p: &u32| (p >> 24) & 0xFF;
+        let clear = argb.iter().filter(|p| a(p) == 0).count();
+        assert!(clear * 2 > argb.len(), "dark={dark}: most of the frame is the acrylic backdrop (alpha 0), got {clear}/{}", argb.len());
+        assert!(argb.iter().any(|p| a(p) == 255), "dark={dark}: the app's ink is opaque on the glass");
+    }
+}
+
+/// BL4983: Ctrl+A selects every picture in the current place (not Recently Deleted).
+#[test]
+fn bl4983_ctrl_a_selects_all_photos() {
+    let mut h = H::new();
+    assert_eq!(h.ui.lib.selected_count(), 0);
+    h.ui.mods = Modifiers { ctrl: true, ..Default::default() };
+    assert!(h.ui.key(30, &Modifiers { ctrl: true, ..Default::default() }));
+    assert_eq!(h.ui.lib.selected_count(), h.ui.lib.len(), "BL4983: Ctrl+A selects every picture");
+    assert!(h.ui.lib.selection_mode, "BL4983: Ctrl+A enters selection mode");
+}
+
+/// BL4983: Esc closes the print dialog like every other modal.
+#[test]
+fn bl4983_esc_closes_print_dialog() {
+    let mut h = H::new();
+    h.ui.mods = Modifiers { ctrl: true, ..Default::default() };
+    h.ui.key(30, &Modifiers { ctrl: true, ..Default::default() }); // Ctrl+A selects, so Ctrl+P has something to print
+    h.ui.key(25, &Modifiers { ctrl: true, ..Default::default() }); // Ctrl+P opens it
+    assert!(h.ui.print_dialog_open);
+    h.ui.key(sankasi_toolkit::focus::KEY_ESC, &Modifiers::default());
+    assert!(!h.ui.print_dialog_open, "BL4983: Esc must close the print dialog");
+}
+
+/// BL4983: the print dialog paints no hardcoded grey/white literals - every colour is a theme token.
+#[test]
+fn bl4983_print_dialog_uses_theme_tokens() {
+    let src = include_str!("ui.rs");
+    let start = src.find("fn draw_print_dialog").unwrap();
+    let body = &src[start..start + 6000];
+    assert!(!body.contains("[255, 255, 255]"), "BL4983: no hardcoded white in the print dialog");
+    assert!(!body.contains("[120, 120, 120]") && !body.contains("[160, 160, 160]"), "BL4983: no hardcoded greys in the print dialog");
+    assert!(body.contains("tok(theme, \"text_muted\")") && body.contains("tok(theme, \"accent_fg\")"), "BL4983: labels use theme tokens");
 }

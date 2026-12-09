@@ -6,7 +6,7 @@
 //! Design decision: port 22, authorized_keys managed via UI, password auth
 //! disabled unless explicitly enabled.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::Command;
 
 /// BL3234: Remote Login (SSH) configuration state.
@@ -288,7 +288,7 @@ use sankasi_ui::theme::Theme;
 
 /// BL3234: draw the Remote Login pane — toggle, port display, password auth
 /// toggle, authorized_keys list with add/remove buttons.
-pub fn draw(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y: i32, w: u32) {
+pub fn draw(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y: i32, _w: u32) {
  let state = RemoteLoginState::default();
  let mut cy = y;
  let pad: i32 = 24;

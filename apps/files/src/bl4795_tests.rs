@@ -68,13 +68,13 @@ fn bl4795_the_switch_is_keyboard_operable_and_toggles_the_preference_alone() {
     // activating toggles the remembered preference only: no session restore, no dismissal
     let dir = std::env::temp_dir().join(format!("bl4795-pref-{}", std::process::id()));
     std::fs::create_dir_all(dir.join("sankasi/files")).unwrap();
-    std::env::set_var("XDG_CONFIG_HOME", &dir);
+    crate::tenv::set_var("XDG_CONFIG_HOME", &dir);
     crate::session::set_always(on).unwrap();
     let mut model = crate::model::FileModel::new();
     crate::controls::perform(&Act::SessionPrefToggle(on), &mut model, &mut crate::toolbar::Toolbar::new(), &mut crate::view::ContentView::new());
     assert_eq!(crate::session::load().1, !on, "the preference flipped");
     assert!(model.session_offer.is_none() || true, "toggling the switch is not a session action");
-    std::env::remove_var("XDG_CONFIG_HOME");
+    crate::tenv::remove_var("XDG_CONFIG_HOME");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

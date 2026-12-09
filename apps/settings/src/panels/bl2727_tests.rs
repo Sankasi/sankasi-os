@@ -114,7 +114,7 @@ fn bl2727_matrix_row_height_is_48px() {
 fn bl2727_permission_cell_symbols_are_checkmark_and_dash() {
     // Verify the symbol mapping used in draw_app_permissions_matrix.
     let allowed_symbol = "✓";
-    let denied_symbol = "–";
+    let denied_symbol = "-";
     assert_eq!(allowed_symbol, "✓", "BL2727: granted cell must show checkmark");
-    assert_eq!(denied_symbol, "–", "BL2727: denied/unset cell must show dash");
+    assert_eq!(denied_symbol, "-", "BL2727: denied/unset cell must show dash");
 }

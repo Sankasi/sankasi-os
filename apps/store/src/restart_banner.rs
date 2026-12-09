@@ -1,3 +1,5 @@
+// BL4845 warnings sweep: items here are test scaffolding or kept for planned use; no runtime behaviour change.
+#![allow(dead_code)]
 //! BL2639: Persistent restart-required banner for the App Store.
 //!
 //! After updates requiring a restart complete, the App Store shows a persistent

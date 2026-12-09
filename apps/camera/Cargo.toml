@@ -22,7 +22,6 @@ sankasi-appui = { path = "../../crates/sankasi-appui" }
 sankasi-camera-mirror = { path = "../../crates/sankasi-camera-mirror" }
 sankasi-sound = { path = "../../crates/sankasi-sound" }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
-kamadak-exif = "0.6"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 serde_json = "1"
 libc = "0.2"
@@ -30,3 +29,4 @@ zbus = { version = "4", default-features = false, features = ["tokio"] }
 
 [dev-dependencies]
 tempfile = "3"
+kamadak-exif = "0.6"

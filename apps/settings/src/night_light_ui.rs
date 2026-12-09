@@ -624,7 +624,7 @@ mod bl2778_tests {
         let minutes_21 = 21.0 * 60.0;
         assert!(
             on_at(&cfg, minutes_21, doy, offset_h, place),
-            "BL2778: Night Light must be ON at 21:00 within 20:00–07:00 schedule"
+            "BL2778: Night Light must be ON at 21:00 within 20:00-07:00 schedule"
         );
         assert_eq!(
             now_label(&cfg, minutes_21, doy, offset_h, place),
@@ -1043,7 +1043,7 @@ mod bl3090_tests {
         let blue_top = ramps[2][255];
         assert!(
             blue_top < red_top,
-            "BL3090: at 3000 K, blue ramp top ({}) must be less than red ramp top ({}) — white point must shift warm",
+            "BL3090: at 3000 K, blue ramp top ({}) must be less than red ramp top ({}) - white point must shift warm",
             blue_top, red_top
         );
         assert!(

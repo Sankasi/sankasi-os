@@ -525,6 +525,10 @@ pub enum WindowKeyAction {
     CloseWorkspace,
     /// BL507: Super+Shift+S captures the focused output to ~/Pictures/Screenshots.
     Screenshot,
+    /// BL4899: Super+Ctrl+S saves the shown workspace's tiling as a layout.
+    SaveWorkspaceLayout,
+    /// BL4899: Super+Ctrl+L restores the saved layout onto the shown workspace.
+    RestoreWorkspaceLayout,
 }
 
 thread_local! {
@@ -651,6 +655,14 @@ pub fn window_key_action(m: KeyModifiers, keycode: u32) -> Option<WindowKeyActio
     // Evdev 31 = KEY_S.
     if m.shift && !m.ctrl && keycode == 31 {
         return Some(WindowKeyAction::Screenshot);
+    }
+    // BL4899: Super+Ctrl+S saves the shown workspace's tiling, Super+Ctrl+L restores the saved layout.
+    // Evdev: KEY_S=31, KEY_L=38.
+    if m.ctrl && !m.shift && keycode == 31 {
+        return Some(WindowKeyAction::SaveWorkspaceLayout);
+    }
+    if m.ctrl && !m.shift && keycode == 38 {
+        return Some(WindowKeyAction::RestoreWorkspaceLayout);
     }
     None
 }
@@ -794,6 +806,24 @@ fn run_window_key_action(state: &mut CompositorState, action: WindowKeyAction) -
         WindowKeyAction::Screenshot => {
             // BL4004: area capture directly (consent prompt, then region pick), not the toolbar
             state.capture.area_capture = true;
+        }
+        // BL4899: Super+Ctrl+S saves the shown workspace's tiling as the "saved" layout.
+        WindowKeyAction::SaveWorkspaceLayout => {
+            let n = crate::workspace_layouts::save_workspace_layout(state, "saved");
+            let text = if n == 1 { "Workspace layout saved: 1 window".to_string() } else { format!("Workspace layout saved: {n} windows") };
+            tracing::info!(windows = n, "BL4899: workspace layout saved via Super+Ctrl+S");
+            state.show_hud(crate::state::HudKind::Message(text));
+        }
+        // BL4899: Super+Ctrl+L restores the saved layout onto the shown workspace.
+        WindowKeyAction::RestoreWorkspaceLayout => {
+            let n = crate::workspace_layouts::restore_workspace_layout(state, "saved");
+            let text = match n {
+                0 => "No saved workspace layout".to_string(),
+                1 => "Workspace layout restored: 1 window".to_string(),
+                n => format!("Workspace layout restored: {n} windows"),
+            };
+            tracing::info!(windows = n, "BL4899: workspace layout restored via Super+Ctrl+L");
+            state.show_hud(crate::state::HudKind::Message(text));
         }
     }
     none
@@ -3162,7 +3192,8 @@ impl InputSeat {
                     // DESIGN PRIORITY 20 Nov: one Ask Sankasi — the bottom Home composer.
                     // Super+Escape opens/focuses Home so typing goes into the bottom prompt,
                     // not the separate ask-sankasi window that steals focus.
-                    if keycode == 1 && mods_now.super_key && pressed {
+                    if keycode == 1 && mods_now.super_key && pressed && !state.shortcut_overlay.active() {
+                        // BL4903: not while the shortcut overlay is up (Super+/ showed it): Escape closes that first.
                         let _ = open_home_or_launcher(state);
                         tracing::info!(
                             "input: Super+Escape opened Home for bottom Ask Sankasi composer"
@@ -3235,6 +3266,12 @@ impl InputSeat {
                         // Escape while the window switcher is up closes it; the app does not see it
                         if pressed {
                             crate::windows::switcher_cancel(state);
+                        }
+                    } else if keycode == 1 && state.shortcut_overlay.active() {
+                        // BL4903: Escape closes the shortcut overlay (Super+/ or the Super hold showed it);
+                        // the app does not see it.
+                        if pressed {
+                            state.shortcut_overlay.escape_pressed(std::time::Instant::now());
                         }
                     } else if to_client && keycode == 1 && escape_has_overlay(state) {
                         // Escape while the tile picker or the toolbar's "..." menu is open closes it; the app does not see it
@@ -5287,11 +5324,11 @@ impl InputSeat {
             }
         }
 
-        // Super+/ : the keyboard to the on-demand layer surface (the right dock's Ask Sankasi box), the way a click
-        // into it gives it the keys; Esc in it gives them back. Evdev 53 = slash.
+        // BL4903: Super+/ shows the shortcut overlay (the shortcuts overlay chord, Windows convention);
+        // it shows at once and Escape or a shortcut dismisses it. Evdev 53 = slash.
         if modifiers.super_key && !modifiers.ctrl && !modifiers.alt && keycode == 53 {
-            state.pending_ondemand_focus = true;
-            info!("input: Super+/ asks for the on-demand surface's keyboard");
+            state.shortcut_overlay.force_show(std::time::Instant::now());
+            info!("input: Super+/ shows the shortcut overlay");
             return KeyAction::Dispatched(WindowId(0));
         }
 
@@ -5464,7 +5501,7 @@ impl InputSeat {
             trace!(keycode, ?focused, "key dispatched to focused window");
             KeyAction::Dispatched(focused)
         } else {
-            trace!(keycode, "key dropped — no focused window");
+            trace!(keycode, "key dropped - no focused window");
             KeyAction::NoFocus
         }
     }
@@ -6962,6 +6999,27 @@ app_id: format!("com.test.window-{id}"),
         seat.handle_events(vec![key(125, false)], &mut state);
         assert!(!state.pending_ondemand_focus, "released after the overlay showed: not a Super tap");
         assert!(state.shortcut_overlay.released_at.is_some(), "the fade-out started");
+    }
+
+    /// BL4903: Super+/ shows the shortcut overlay at once (no 300 ms hold), Escape closes it,
+    /// and the Super release afterwards is not a Super tap.
+    #[test]
+    fn bl4903_super_slash_shows_the_shortcut_overlay_and_escape_closes_it() {
+        crate::shell::package_launcher::set_home_available_for_tests(Some(true));
+        let key = |keycode, pressed| CollectedEvent::KeyboardKey { keycode, pressed };
+        let mut state = CompositorState::new(test_output());
+        add_test_window(&mut state, 1, 100, 100, 400, 300);
+        crate::windows::set_focus(&mut state, Some(WindowId(1)));
+        let mut seat = InputSeat::new_test(1920, 1080);
+        seat.handle_events(vec![key(125, true), key(53, true), key(53, false)], &mut state);
+        assert!(state.shortcut_overlay.active(), "Super+/ shows the overlay at once");
+        assert!(!state.pending_ondemand_focus, "the dock's search box is not the target any more");
+        seat.handle_events(vec![key(1, true), key(1, false)], &mut state);
+        assert!(state.shortcut_overlay.released_at.is_some(), "Escape starts the overlay's fade-out");
+        assert!(!state.shortcut_overlay.held(), "the overlay no longer holds the keys");
+        seat.handle_events(vec![key(125, false)], &mut state);
+        assert!(!state.pending_ondemand_focus, "the Super release is not a tap");
+        crate::shell::package_launcher::set_home_available_for_tests(None);
     }
 
     #[test]

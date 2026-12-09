@@ -3,7 +3,7 @@
 ## Ruling
 
 The shipped dark glass materials read as flat grey over `fluid-default-dark` because
-tint alpha 0.64 + saturation 0.80 transmits only ~25 % of the wallpaper's luma range
+tint alpha 0.64 + saturation 0.80 (re-retooled by BL4916: blur 44, saturation 1.5, tint 0.32 — the Liquid Glass class) transmits only ~25 % of the wallpaper's luma range
 and ~33 % of its chroma. Saturation < 1.0 actively desaturates the backdrop. Re-ruled
 dark materials below boost transmission while keeping text ≥ 4.5:1 (BL2386), no gloss,
 no edge (dark-elevation addendum 2), and window title bars unlifted (addendum 1).
@@ -13,8 +13,8 @@ no edge (dark-elevation addendum 2), and window title bars unlifted (addendum 1)
 
 | Material             | Blur | Sat   | Tint α | Tint RGB      | Lift  | Notes                          |
 |----------------------|------|-------|--------|---------------|-------|--------------------------------|
-| chrome (top bar)     | 28   | 1.18  | 0.52   | [14, 14, 20]  | +0.00 | Bar luma ≥ 40 %, chroma ≥ 55 % |
-| chrome (title bar)   | 28   | 1.18  | 0.52   | [14, 14, 20]  | +0.00 | Unlifted per addendum 1        |
+| chrome (top bar)     | 44   | 1.5   | 0.32   | [14, 14, 20]  | +0.00 | Liquid Glass class (BL4916): bar luma ≥ 40 %, chroma ≥ 55 % |
+| chrome (title bar)   | 44   | 1.5   | 0.32   | [14, 14, 20]  | +0.00 | Liquid Glass class (BL4916); unlifted per addendum 1 |
 | popover              | 16   | 1.12  | 0.54   | [16, 16, 22]  | +0.00 | Menu text sharp at 16 px blur  |
 | status popover       | 16   | 1.12  | 0.54   | [16, 16, 22]  | +0.00 | Matches popover                |
 | launcher             | 20   | 1.12  | 0.52   | [14, 14, 20]  | +0.00 | Largest area, needs colour     |

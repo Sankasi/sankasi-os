@@ -19,7 +19,7 @@ fn bl1221_persistent_selection_uses_its_role_instead_of_primary_action_fill() {
             let fill = u32_to_rgb(frame.pixels()[y * width as usize + x]);
             assert_eq!(
                 fill,
-                theme.token("selected").expect("theme has a selected role"),
+                controls::selected_row_solid_bg(&theme),
                 "{name} at {scale}: persistent selection must use the selected surface"
             );
             assert_ne!(
@@ -183,7 +183,7 @@ fn bl1221_frosted_selection_is_opaque_readable_and_matches_both_renderers() {
             let fill = rgb(&frame, 120, 30);
             assert_eq!(
                 fill,
-                theme.token("selected").unwrap(),
+                controls::selected_row_solid_bg(&theme),
                 "backdrop must not change the selected surface"
             );
             assert!(

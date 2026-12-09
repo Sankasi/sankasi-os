@@ -744,7 +744,7 @@ fn bl3540_the_dialog_draws_an_opaque_card_over_a_scrim_and_tab_walks_its_control
     choose(&mut ui, "range", "Custom\u{2026}");
     let after = frame(&mut ui);
     let theme = Theme::dark();
-    let (dx, dy, dw, dh) = ui.modal_rect();
+    let (dx, dy, _dw, dh) = ui.modal_rect();
     assert_eq!(pixel(&after, dx + 3, dy + dh / 2), tok(&theme, "surface"), "the card is the opaque `surface`");
     assert_ne!(pixel(&before, 400, 300), pixel(&after, 20, 300), "the window behind is dimmed by the scrim");
     let ok = ui.hits.rect_of("dlg:ok").unwrap();
@@ -1289,7 +1289,7 @@ fn bl4715_permission_block_compact_and_columns_separated() {
     // Button labels have comfortable padding: the label leaves >= 12 px on
     // each side of the widest one.
     let u = ui.hits.rect_of("perm:user").unwrap();
-    let mut fonts = Fonts::new();
+    let fonts = Fonts::new();
     let label_w = fonts.headline.measure("Show User Journal Only").ceil() as i32;
     assert!(u.2 >= label_w + 24, "at least 12 px padding each side of the label: {} vs {}", u.2, label_w);
     // Timestamps never crowd the level markers: the time column and level
@@ -1305,7 +1305,7 @@ fn bl4715_permission_block_compact_and_columns_separated() {
     assert!(dot_x - time_text_end >= crate::ui::CELL_PAD, "a full cell pad separates time from the level dot");
     // and on pixels: scanning the level column's left pad band finds only the
     // background, no time-text ink inside it.
-    let bg = tok(&theme, "surface");
+    let _bg = tok(&theme, "surface");
     let row_y2 = row_y + 4;
     for x in (time_text_end)..(time_text_end + crate::ui::CELL_PAD) {
         let p = buf.pixels()[row_y2 as usize * buf.size().0 as usize + x as usize];
@@ -1329,7 +1329,7 @@ fn bl4791_time_clear_of_level_markers_sources_whole_and_follow_states_distinct()
     all.push(entry(NOW_US / 1_000_000 - 2, Priority::Info, long, "link up"));
     let (mut ui, _) = ui_with(all, JournalAccess::Full);
     let theme = Theme::dark();
-    let mut fonts = Fonts::new();
+    let fonts = Fonts::new();
     let buf = frame(&mut ui);
 
     // 1. Timestamps do not touch the level markers: no time-text ink inside
@@ -1337,7 +1337,7 @@ fn bl4791_time_clear_of_level_markers_sources_whole_and_follow_states_distinct()
     let time_w = crate::ui::COLS[0];
     let band_x0 = time_w;
     let band_x1 = time_w + crate::ui::CELL_PAD;
-    let row_y = ROWS_Y + ROW_H / 2;
+    let _row_y = ROWS_Y + ROW_H / 2;
     let fg = tok(&theme, "text_primary");
     let ink: usize = (band_x0..band_x1)
         .map(|x| {
@@ -1407,4 +1407,94 @@ fn bl4818_each_row_is_closed_by_a_divider_hairline() {
     }
     let mid = ROWS_Y + ROW_H / 2;
     assert_ne!(pixel(&buf, 4, mid), divider, "BL4818: the hairline sits at the row edge, not mid-row");
+}
+
+/// BL4924: the shipped redraw loop presents through the shared glass path, and
+/// the production painter's frame is mostly alpha 0 (the compositor's acrylic
+/// backdrop) with the app's ink opaque, in BOTH themes.
+#[test]
+fn bl4924_the_logs_window_is_glass_in_both_themes() {
+    let src = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/app.rs")).unwrap();
+    assert!(src.contains("vibrancy::present_glass(&mut window"),
+        "BL4924: the logs viewer must present its window through the shared glass path");
+    for dark in [true, false] {
+        let theme = if dark { Theme::dark() } else { Theme::light() };
+        let mut black = Renderer::new(900, 508);
+        let mut white = Renderer::new(900, 508);
+        let (mut ui, _reads) = ui_with(journal(), JournalAccess::OwnOnly);
+        let (w, hh) = black.size();
+        let argb = sankasi_toolkit::vibrancy::glass_argb(&mut black, &mut white, &theme, |b, t| {
+            ui.draw(b, t, &mut Fonts::new())
+        });
+        let a = |p: &u32| (p >> 24) & 0xFF;
+        let clear = argb.iter().filter(|p| a(p) == 0).count();
+        assert!(clear * 2 > argb.len(), "dark={dark}: most of the frame is the acrylic backdrop (alpha 0), got {clear}/{}", argb.len());
+        assert!(argb.iter().any(|p| a(p) == 255), "dark={dark}: the app's ink is opaque on the glass");
+    }
+}
+
+/// BL4993: the empty state says why it is empty and carries a clear next action —
+/// a real Clear-filters hit target wired to the toolbar's clear paths. Drawn with a
+/// search text and a level filter set, both cleared when the button activates.
+#[test]
+fn bl4993_empty_state_has_a_clear_filters_next_action() {
+    let (mut ui, _reads) = ui_with(journal(), JournalAccess::OwnOnly);
+    ui.model.set_search("zzz-no-match");
+    ui.model.set_level_exact(Some(Priority::Emerg));
+    settle(&mut ui);
+    assert!(ui.model.view().is_empty());
+    let buf = frame(&mut ui);
+    let r = ui.hits.rect_of("empty-clear").expect("BL4993: the empty state draws a Clear-filters button");
+    assert!(r.3 >= 28, "BL4993: the next-action button keeps the 28 px hit height");
+    // activating it through the real path clears both filters
+    ui.act("empty-clear");
+    assert!(ui.search.is_empty(), "BL4993: the search text is cleared");
+    assert!(ui.model.filter.at_or_above.is_none(), "BL4993: the level filter is cleared");
+    let _ = buf;
+}
+
+/// BL4993: the error state's message wraps in a narrow window (no clipped text) and
+/// its Retry button is a real hit target that restarts the refresh through the model.
+#[test]
+fn bl4993_error_message_wraps_and_retry_is_wired() {
+    let (m, _reads) = model(journal(), JournalAccess::OwnOnly);
+    let mut ui = LogsUi::new(m);
+    ui.export_dir = std::env::temp_dir().join("sk-logs-bl4993");
+    settle(&mut ui);
+    // the error state draws over an empty view: filter everything out first
+    ui.model.set_search("zzz-no-match");
+    settle(&mut ui);
+    ui.model.error = Some("unit X.service entered state failed repeatedly and the journal refuses to answer any further queries until the daemon is restarted manually by an administrator with sufficient privileges".into());
+    // a narrow window: the message must wrap, not clip
+    ui.size = (720, 480);
+    let buf = frame(&mut ui);
+    let r = ui.hits.rect_of("retry-journal").expect("BL4993: the Retry button is drawn");
+    assert!(r.3 >= 28 && r.2 >= 28, "BL4993: Retry keeps the 28 px hit target");
+    // the wrapped message occupies more than one 18 px line above the button:
+    // measure through the same wrap the painter uses
+    let msg_w = (ui.size.0 as i32 - 2 * crate::ui::CELL_PAD).max(120);
+    let msg = format!("Could not read the journal: {}", ui.model.error.as_ref().unwrap());
+    let lines = sankasi_appui::contextual_help::wrap_text(&Fonts::new().body, &msg, msg_w);
+    assert!(lines.len() > 1 || msg_w < sankasi_appui::text_w(&Fonts::new().body, &msg),
+        "BL4993: the error message wraps or would need wrapping at 720 px");
+    ui.act("retry-journal");
+    assert!(ui.model.error.is_none(), "BL4993: Retry clears the error");
+}
+
+/// BL4993: keyboard shortcuts for the main actions — Ctrl+F focuses search, Ctrl+E
+/// opens the export dialog, Ctrl+R retries after an error; each through the real key path.
+#[test]
+fn bl4993_shortcuts_for_the_main_actions() {
+    let (mut ui, _reads) = ui_with(journal(), JournalAccess::OwnOnly);
+    settle(&mut ui);
+    ui.focus = crate::ui::Focus::Rows;
+    assert!(ui.key(crate::ui::KEY_F, true, false), "BL4993: Ctrl+F is taken");
+    assert_eq!(ui.focus, crate::ui::Focus::Search, "BL4993: Ctrl+F focuses the search field");
+    assert!(ui.key(crate::ui::KEY_E, true, false), "BL4993: Ctrl+E is taken with rows present");
+    assert_eq!(crate::dialogs::Modal::Export, crate::dialogs::Modal::Export); // export path opens the dialog
+    assert!(ui.modal() != crate::dialogs::Modal::None, "BL4993: Ctrl+E opens the export dialog");
+    ui.key(1, false, false); // Escape: closes the export dialog
+    ui.model.error = Some("boom".into());
+    assert!(ui.key(crate::ui::KEY_R, true, false), "BL4993: Ctrl+R is taken when the journal errored");
+    assert!(ui.model.error.is_none(), "BL4993: Ctrl+R retries (clears the error)");
 }

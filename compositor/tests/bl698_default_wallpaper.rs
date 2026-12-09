@@ -13,16 +13,16 @@ fn dir() -> &'static Path {
 
 #[test]
 fn bl698_catalogue_default_is_the_shipped_fluid_default_picture() {
-    assert_eq!(DEFAULT_WALLPAPER, "fluid-default-dark");
+    assert_eq!(DEFAULT_WALLPAPER, "sankasi-ribbon-dark");
     let p = wallpaper_choice(dir(), None, None).expect("a default wallpaper resolves");
-    assert_eq!(p.file_name().unwrap(), "fluid-default-dark.png", "the default is the Fluid picture, not the older fjord fallback");
+    assert_eq!(p.file_name().unwrap(), "sankasi-ribbon-dark.png", "the default is the BL4975 sankasi-ribbon picture, not the older vivid-bridge default");
     // a user's choice still wins
     assert_eq!(wallpaper_choice(dir(), Some("fjord"), None).unwrap().file_name().unwrap(), "fjord.jpg");
 }
 
 #[test]
 fn bl698_glass_over_the_default_wallpaper_visibly_changes_it() {
-    let img = image::open(dir().join("fluid-default-dark.png")).expect("decodes").to_rgba8();
+    let img = image::open(dir().join("sankasi-ribbon-dark.png")).expect("decodes").to_rgba8();
     let (w, h) = img.dimensions();
     assert_eq!((w, h), (3840, 2160));
     // the top bar strip (28 logical px at 2x) and a title-bar-sized strip lower down

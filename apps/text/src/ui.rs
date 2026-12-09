@@ -32,6 +32,14 @@ pub fn line_arg(args: &[String]) -> Option<usize> {
     args.get(i + 1)?.parse().ok()
 }
 
+/// BL4910 (readable defaults): the editor's body text follows the Interface Font Size
+/// setting (Settings > Appearance/Fonts, `font_size` in desktop.json) via
+/// `sankasi_ui::font_scale`, instead of a hardcoded 13 px — so Large/Extra Large text
+/// applies to the whole document, and a change in Settings reaches the open editor live.
+pub fn editor_font_px() -> f32 {
+    sankasi_ui::font_scale::ui_font_px()
+}
+
 pub fn run(args: &[String]) -> Result<(), String> {
     let arg = args.iter().skip(1).find(|a| !a.starts_with('-')).map(String::as_str);
     let (doc, note) = initial_document(arg);
@@ -49,7 +57,9 @@ pub fn run(args: &[String]) -> Result<(), String> {
     let mut window = Window::new(WindowConfig { title: app.title(), width: 900, height: 640, app_id: "sankasi-text".into() }).map_err(|e| format!("no window: {e}"))?;
     let mut renderer = Renderer::new_scaled_f(window.size().0, window.size().1, window.scale_f());
     let mut glass_white = Renderer::new(1, 1);
-    let mut font = FontCache::new(13.0);
+    // BL4910 (readable defaults): the body text follows the Interface Font Size setting.
+    let mut font = FontCache::new(editor_font_px());
+    let mut font_px = editor_font_px();
     let theme = sankasi_ui::theme::current_theme();
     let (mut pointer_x, mut pointer_y) = (0i32, 0i32);
     let mut title = String::new();
@@ -170,6 +180,14 @@ pub fn run(args: &[String]) -> Result<(), String> {
                 last_menu = Some(m);
             }
         }
+        // BL4910 (readable defaults): a change of the Interface Font Size in Settings
+        // reaches the open editor live — the font is rebuilt when the px differs.
+        let now_px = editor_font_px();
+        if (now_px - font_px).abs() > f32::EPSILON {
+            font.set_size(now_px);
+            font_px = now_px;
+            redraw = true;
+        }
         let t = app.title();
         if t != title {
             window.set_title(&t);
@@ -218,5 +236,57 @@ mod bl2211_tests {
         assert_eq!(super::line_arg(&a(&["sankasi-text", "/tmp/x", "--line", "42"])), Some(42));
         assert_eq!(super::line_arg(&a(&["sankasi-text", "/tmp/x"])), None);
         assert_eq!(super::line_arg(&a(&["sankasi-text", "--line", "x"])), None);
+    }
+}
+
+#[cfg(test)]
+mod bl4910_tests {
+    use super::*;
+
+    /// BL4910 (readable defaults): the editor's body size is the Interface Font Size
+    /// setting, not a hardcoded 13 px — the same scale the rest of the shell reads.
+    #[test]
+    fn bl4910_editor_font_follows_the_interface_font_size_setting() {
+        sankasi_ui::font_scale::set_override(Some(13.0));
+        assert_eq!(editor_font_px(), 13.0);
+        sankasi_ui::font_scale::set_override(Some(17.0));
+        assert_eq!(editor_font_px(), 17.0, "Extra Large text must reach the editor body");
+        sankasi_ui::font_scale::set_override(None);
+    }
+
+    /// BL4910: the loop's live-follow check only rebuilds the font on a real change.
+    #[test]
+    fn bl4910_font_change_detection_compares_px() {
+        let (a, b) = (13.0_f32, 13.0_f32);
+        assert!((a - b).abs() <= f32::EPSILON, "same px: no rebuild");
+        assert!((13.0_f32 - 15.0_f32).abs() > f32::EPSILON, "a changed px rebuilds");
+    }
+}
+
+#[cfg(test)]
+mod bl4924_tests {
+    use super::*;
+
+    /// BL4924: the shipped redraw loop presents through the shared glass path, and
+    /// the production painter's frame is mostly alpha 0 (the compositor's acrylic
+    /// backdrop) with the app's ink opaque, in BOTH themes.
+    #[test]
+    fn bl4924_the_text_window_is_glass_in_both_themes() {
+        let src = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/ui.rs")).unwrap();
+        assert!(src.contains("vibrancy::present_glass(&mut window"),
+            "BL4924: the text editor must present its window through the shared glass path");
+        for dark in [true, false] {
+            let theme = if dark { sankasi_ui::theme::Theme::dark() } else { sankasi_ui::theme::Theme::light() };
+            let mut black = sankasi_toolkit::render::Renderer::new(800, 560);
+            let mut white = sankasi_toolkit::render::Renderer::new(800, 560);
+            let mut app = crate::app::App::new(crate::Document::default());
+            let argb = sankasi_toolkit::vibrancy::glass_argb(&mut black, &mut white, &theme, |b, t| {
+                app.draw(b, t, &mut FontCache::new(13.0))
+            });
+            let a = |p: &u32| (p >> 24) & 0xFF;
+            let clear = argb.iter().filter(|p| a(p) == 0).count();
+            assert!(clear * 2 > argb.len(), "dark={dark}: most of the frame is the acrylic backdrop (alpha 0), got {clear}/{}", argb.len());
+            assert!(argb.iter().any(|p| a(p) == 255), "dark={dark}: the app's ink is opaque on the glass");
+        }
     }
 }

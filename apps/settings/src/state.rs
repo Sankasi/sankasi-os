@@ -536,6 +536,8 @@ impl SettingsState {
             }
             // BL4389: the Keyboard pane's focused shortcuts search takes typing before the global search
             if matches!(PANELS[self.active], Panel::Keyboard) && crate::panels::hits::shortcut_search_type(ch) { continue; }
+            // BL4954: the Notifications history view's search takes typing while it is open
+            if matches!(PANELS[self.active], Panel::Notifications) && crate::panels::notif_history_open() { crate::panels::notif_history_type(ch); continue; }
             if crate::panels::hostname_editing() { crate::panels::hostname_type(ch); }
             else if ch.is_ascii_graphic() || ch == ' ' { self.search_append_char(ch); }
         }
@@ -548,13 +550,18 @@ impl SettingsState {
         if matches!(PANELS[self.active], Panel::DateTime) && crate::panels::datetime::key(keycode) { return true; }
         if matches!(PANELS[self.active], Panel::Keyboard) && crate::panels::hits::shortcut_search_key(keycode) { return true; }
         if matches!(PANELS[self.active], Panel::Users) && (crate::panels::users_flow::key(keycode) || crate::panels::online_accounts::key(keycode)) { return true; }
+        // BL4954: the Notifications history view's search takes Backspace while it is open
+        if matches!(PANELS[self.active], Panel::Notifications) && crate::panels::notif_history_open() {
+            if keycode == 14 || keycode == 0x0E { crate::panels::notif_history_backspace(); return true; }
+        }
         if !crate::panels::hostname_editing() {
             return false;
         }
         match keycode {
-            0x0E | 14 => crate::panels::hostname_backspace(),
-            0x1C | 28 => crate::panels::hostname_commit(),
-            0x01 | 1 => crate::panels::hostname_cancel(),
+            // BL4845: the bare-literal arms shadowed the hex arms (0x0E = 14, 0x1C = 28, 0x01 = 1) — one spelling each.
+            14 => crate::panels::hostname_backspace(),
+            28 => crate::panels::hostname_commit(),
+            1 => crate::panels::hostname_cancel(),
             _ => return false,
         }
         true
@@ -2044,6 +2051,50 @@ mod tests {
             results2.iter().any(|r| r.option_match == Some("Cursor size")),
             "must find 'Cursor size' as an option match"
         );
+    }
+
+    /// BL4998 (ux/settings-polish-appearance): Settings search finds every control on the
+    /// Appearance page — each vocabulary section has terms, and a query per section lands
+    /// on that section as an option match.
+    #[test]
+    fn bl4998_search_finds_every_appearance_control() {
+        for (query, section) in [
+            ("highlight colour", "Accent Colour"),
+            ("bigger text", "Text size"),
+            ("interface font", "UI font"),
+            ("code font", "Monospace font"),
+            ("animation", "Reduced motion"),
+            ("contrast", "High contrast"),
+            ("glass", "Reduce transparency"),
+            ("bigger text", "Large text"),
+            ("pointer", "Cursor size"),
+        ] {
+            let results = SettingsState::search_panels(query);
+            assert!(
+                results.iter().any(|r| r.option_match == Some(section)),
+                "searching {query:?} must find the {section} control on Appearance"
+            );
+        }
+    }
+
+    /// BL5005 (ux/settings-polish-datetime): Settings search finds every control on the
+    /// Date & Time page — each vocabulary section has terms, and a query per section
+    /// lands on that section as an option match on the shipped search_panels path.
+    #[test]
+    fn bl5005_search_finds_every_date_time_control() {
+        for (query, section) in [
+            ("time zone", "Time Zone"),
+            ("automatic time", "Automatic Time"),
+            ("time server", "NTP"),
+            ("24-hour", "24-Hour Clock"),
+            ("date format", "Date Format"),
+        ] {
+            let results = SettingsState::search_panels(query);
+            assert!(
+                results.iter().any(|r| r.option_match == Some(section)),
+                "searching {query:?} must find the {section} control on Date & Time"
+            );
+        }
     }
 
     /// BL324: Appearance panel widget count includes Large text and Cursor size (9 total).

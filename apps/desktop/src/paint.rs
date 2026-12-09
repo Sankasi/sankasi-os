@@ -40,6 +40,30 @@ fn rgb(c: sankasi_ui::theme::Rgb) -> [u8; 3] {
     [c[0], c[1], c[2]]
 }
 
+
+/// BL4970: the desktop battery widget's line, from the same shared charge-state
+/// normaliser Settings and the top bar use — not AC/online. Plugged in but full is
+/// not charging, which is what made the widget disagree with Settings on the test laptop.
+fn battery_widget_line(status: &str, capacity: Option<u32>) -> String {
+    battery_line(capacity, sankasi_power_state::is_charging(status), battery_seconds_to_full())
+}
+
+#[cfg(test)]
+mod bl4970_tests {
+    use super::*;
+
+    #[test]
+    fn bl4970_widget_agrees_with_settings_full_is_not_charging() {
+        // the the test laptop disagreement: plugged in, battery Full — the widget used to read
+        // AC/online and print "100% · charging" while Settings said "On battery".
+        assert!(!sankasi_power_state::is_charging("Full"));
+        assert_eq!(battery_line(Some(100), sankasi_power_state::is_charging("Full"), None), "100%");
+        assert_eq!(battery_line(Some(42), sankasi_power_state::is_charging("Charging"), None), "42% · charging");
+        assert_eq!(battery_line(Some(65), sankasi_power_state::is_charging("Discharging"), None), "65%");
+        assert_eq!(battery_line(None, true, None), "AC power");
+    }
+}
+
 impl Painter {
     pub fn new(theme: Theme) -> Self {
         Painter { theme, thumbs: HashMap::new(), glyph_cache: HashMap::new(), glyphs: HashMap::new() }
@@ -65,6 +89,8 @@ impl Painter {
 
     /// Paint the whole desktop onto `canvas` (transparent: the wallpaper is another surface below this one).
     pub fn paint(&mut self, d: &Desktop, canvas: &mut Canvas) {
+        // BL4928: the widgets first (behind the tiles): glass cards on the empty home screen.
+        self.paint_widgets(d, canvas);
         let order: Vec<_> = d.items.iter().map(|i| i.id).collect();
         for id in order {
             self.paint_tile(d, id, canvas);
@@ -224,8 +250,8 @@ impl Painter {
         let Some(hit) = d.sheaves.hit_model(id) else { return };
         let items = d.sheaves.items(id).map(|v| v.to_vec()).unwrap_or_default();
         let n = hit.n_cards();
-        let overflow = items.len() > MAX_CARDS;
-        let focus = d.sheaves.focus(id);
+        let _overflow = items.len() > MAX_CARDS;
+        let _focus = d.sheaves.focus(id);
         let dir = if hit.state() == SheafState::Gathering { motion::Direction::Gather } else { motion::Direction::Unfurl };
         let t = if hit.state() == SheafState::Unfurled { f64::INFINITY } else { hit.machine().elapsed_ms() as f64 };
         // the card under the pointer (the one a click would hit: the nearest centre among overlapping cards) is drawn last, on
@@ -253,6 +279,64 @@ impl Painter {
     /// The Grid or List panel of the open sheaf (desktop-sheaf.md 6.2): the items as cards in rows, or as rows with a small
     /// thumbnail and the name, scrolled. Cards are the card painter's; the panel surface, the list row and the gutter are
     /// design-pending. The panel is drawn on a scratch canvas the size of the panel, so its content is clipped by it.
+
+    /// BL4928: the glass widgets — a squircle panel per widget with its content drawn in the shell's AA text.
+    fn paint_widgets(&mut self, d: &Desktop, canvas: &mut Canvas) {
+        let k = canvas.scale as f32;
+        let font = crate::shell::inter_font_weight(500.0);
+        for w in &d.widgets.list {
+            let (x, y, ww, wh) = crate::widgets::rect(w);
+            let r = PtRect::new(x, y, ww, wh);
+            // the glass material: the panel tint over the wallpaper, a hairline edge
+            canvas.fill_squircle(r, 16.0, rgb(self.theme.panel), 0.62);
+            canvas.fill_squircle(r.inset(-1.0), 17.0, rgb(self.theme.accent), 0.10);
+            let ink = rgb(self.theme.fg);
+            let muted = rgb(self.theme.mut_);
+            let put = |c: &mut Canvas, s: &str, px: f32, py: f32, size: f32, col: [u8; 3]| {
+                crate::shell::draw_aa_text(&mut c.px, c.w, c.h, (px * k) as u32, (py * k) as u32, s, [col[0], col[1], col[2], 255], &font, size * k);
+            };
+            match w.kind {
+                // BL4949: the clock and calendar widgets are gone — the top bar already
+                // shows the time and date, so the desktop widgets no longer duplicate them.
+                crate::widgets::Kind::Weather => {
+                    put(canvas, "Weather", x + 12.0, y + 8.0, 12.0, muted);
+                    put(canvas, "--°  Set up", x + 12.0, y + wh - 22.0, 13.0, ink);
+                }
+                crate::widgets::Kind::NowPlaying => {
+                    put(canvas, "Now Playing", x + 12.0, y + 10.0, 13.0, muted);
+                    put(canvas, "Nothing playing", x + 12.0, y + 30.0, 12.0, ink);
+                }
+                crate::widgets::Kind::Battery => {
+                    // BL4970: the same source of truth as Settings and the top bar — the
+                    // battery status string through sankasi-power-state, not AC/online
+                    // (plugged in but full is not "charging", the the test laptop disagreement).
+                    let dir = (0..=1).map(|i| format!("/sys/class/power_supply/BAT{i}"))
+                        .find(|p| std::path::Path::new(p).join("status").exists());
+                    let shown = match dir {
+                        Some(dir) => {
+                            let status = std::fs::read_to_string(format!("{dir}/status")).unwrap_or_default();
+                            let cap = std::fs::read_to_string(format!("{dir}/capacity")).ok().and_then(|s| s.trim().parse::<u32>().ok());
+                            battery_widget_line(&status, cap)
+                        }
+                        None => "AC power".into(),
+                    };
+                    put(canvas, "Battery", x + 10.0, y + 8.0, 11.0, muted);
+                    // BL4973: shrink the line until it fits the card width so no language clips.
+                    let avail_w = ww - 20.0;
+                    let mut size = 14.0;
+                    while size > 8.0 && text_width(&font, &shown, size * k) > avail_w * k as f32 {
+                        size -= 0.5;
+                    }
+                    put(canvas, &shown, x + 10.0, y + 24.0, size, ink);
+                }
+                crate::widgets::Kind::Notes => {
+                    put(canvas, "Quick Notes", x + 12.0, y + 10.0, 13.0, muted);
+                    put(canvas, "Click to edit", x + 12.0, y + 30.0, 11.0, muted);
+                }
+            }
+        }
+    }
+
     fn paint_panel(&mut self, d: &Desktop, canvas: &mut Canvas) {
         use crate::model::{GRID_GAP, LIST_ROW, PANEL_PAD};
         let Some(id) = d.panel_sheaf() else { return };
@@ -507,5 +591,70 @@ mod tests {
         let mut c = Canvas::transparent(1, 1, 1);
         c.px.copy_from_slice(&[200, 100, 50, 128]);
         assert_eq!(to_argb8888(&c), vec![25, 50, 100, 128]);
+    }
+}
+
+/// BL4973 (loop13/battery-widget-size): the estimated seconds until the battery is full,
+/// from the sysfs `time_to_full` of the first battery that reports it (0 or absent: unknown).
+pub(crate) fn battery_seconds_to_full() -> Option<u64> {
+    for name in ["BAT0", "BAT1"] {
+        if let Ok(s) = std::fs::read_to_string(format!("/sys/class/power_supply/{}/time_to_full", name)) {
+            if let Ok(v) = s.trim().parse::<u64>() {
+                if v > 0 {
+                    return Some(v);
+                }
+            }
+        }
+    }
+    None
+}
+
+/// BL4973: seconds as the charging label reads it — "1 h 20 min", or minutes under an hour.
+pub(crate) fn format_hm(secs: u64) -> String {
+    let m = (secs / 60).max(1);
+    if m >= 60 {
+        format!("{} h {} min", m / 60, m % 60)
+    } else {
+        format!("{} min", m)
+    }
+}
+
+/// BL4973: the full battery line of the desktop widget — percent and, when plugged with a
+/// known estimate, "Charging - <time> to full"; no estimate or unplugged keeps it short.
+pub(crate) fn battery_line(pct: Option<u32>, plugged: bool, to_full: Option<u64>) -> String {
+    match pct {
+        Some(p) if plugged => match to_full {
+            Some(s) => format!("{}% · Charging - {} to full", p, format_hm(s)),
+            None => format!("{}% · charging", p),
+        },
+        Some(p) => format!("{}%", p),
+        None => "AC power".into(),
+    }
+}
+
+#[cfg(test)]
+mod bl4973_tests {
+    use super::*;
+
+    #[test]
+    fn bl4973_full_charging_label_names_the_time_to_full() {
+        assert_eq!(battery_line(Some(64), true, Some(80 * 60)), "64% · Charging - 1 h 20 min to full");
+        assert_eq!(battery_line(Some(64), true, Some(50 * 60)), "64% · Charging - 50 min to full");
+        // no estimate or unplugged: the short forms
+        assert_eq!(battery_line(Some(64), true, None), "64% · charging");
+        assert_eq!(battery_line(Some(64), false, Some(80)), "64%");
+        assert_eq!(battery_line(None, true, None), "AC power");
+    }
+
+    #[test]
+    fn bl4973_format_hm_reads_like_the_proposal() {
+        assert_eq!(format_hm(80 * 60), "1 h 20 min");
+        assert_eq!(format_hm(59), "1 min");
+        assert_eq!(format_hm(2 * 3600 + 5 * 60), "2 h 5 min");
+    }
+
+    #[test]
+    fn bl4973_the_battery_widget_default_spans_two_cells() {
+        assert_eq!(crate::widgets::Kind::Battery.default_size(), (2, 1));
     }
 }

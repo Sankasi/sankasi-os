@@ -1326,7 +1326,7 @@ impl TimerState {
 
     /// Advance the timer by one tick (call at 1 Hz).
     /// Returns `TimerTickResult` indicating what happened.
-    pub fn tick(&mut self, now: Instant) -> TimerTickResult {
+    pub fn tick(&mut self, _now: Instant) -> TimerTickResult {
         if !self.counting_down {
             return TimerTickResult::Idle;
         }

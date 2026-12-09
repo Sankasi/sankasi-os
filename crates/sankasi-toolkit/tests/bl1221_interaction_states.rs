@@ -54,7 +54,7 @@ fn bl1221_selected_surface_and_marker_match_across_backends_and_scales() {
                     a
                 };
                 let body = sample(180, 38);
-                assert_eq!(body, theme.token("selected").unwrap());
+                assert_eq!(body, sankasi_toolkit::controls::selected_row_solid_bg(&theme));
                 assert_ne!(
                     body, theme.accent,
                     "the selected surface must differ from a primary action"

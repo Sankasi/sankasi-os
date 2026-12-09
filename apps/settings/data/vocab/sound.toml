@@ -1,28 +1,34 @@
 # Search vocabulary for the sound pane (docs/design/settings-host.md section 3.3): terms the pane answers to,
 # declared here rather than derived from its title. Each [[section]] has its own term set so search lands inside it.
+# BL4997: the sections are the pane's drawn headers, one per card, so Settings search lands on every control:
+# Volume, Output Devices, Input Devices, Input Volume, Sound effects, Application Volume, Test Sound.
 
-terms = ["volume", "mute", "output", "input", "microphone", "speaker"]
-
-[[section]]
-name = "Output Device"
-terms = []
+terms = ["volume", "mute", "output", "input", "microphone", "speaker", "audio", "sound"]
 
 [[section]]
-name = "Input Device"
-terms = []
+name = "Volume"
+terms = ["master", "loudness", "silent", "quiet"]
 
 [[section]]
-name = "Output Volume"
-terms = []
+name = "Output Devices"
+terms = ["speaker", "headphones", "hdmi", "bluetooth", "default"]
+
+[[section]]
+name = "Input Devices"
+terms = ["microphone", "mic", "capture", "selected", "available"]
 
 [[section]]
 name = "Input Volume"
-terms = []
+terms = ["microphone", "mic", "gain", "level", "test mic"]
 
 [[section]]
-name = "Mute"
-terms = ["silent", "quiet"]
+name = "Sound effects"
+terms = ["alerts", "notification sounds", "ui sounds"]
+
+[[section]]
+name = "Application Volume"
+terms = ["per app", "app volume", "streams", "mixer"]
 
 [[section]]
 name = "Test Sound"
-terms = []
+terms = ["tone", "play test", "playing"]

@@ -3,6 +3,7 @@
 //! (what each tile says, the layout, the keyboard order, the system reads and writes); draw.rs draws it from the same
 //! numbers, so drawing, clicks and tests cannot drift apart.
 
+#[cfg(test)]
 use crate::popover_data::Row;
 
 pub const WIDTH: f32 = 340.0;
@@ -12,7 +13,7 @@ pub const TILE_H: f32 = 60.0;
 pub const TILE_W: f32 = (WIDTH - PAD * 2.0 - GAP) / 2.0;
 pub const GROUP_H: f32 = 52.0;
 /// BL4804: a section without its hardware is a compact status row of this height.
-pub const STATUS_ROW_H: f32 = 32.0;
+pub const STATUS_ROW_H: f32 = 48.0;
 pub const MEDIA_H: f32 = 68.0;
 pub const RADIUS: f32 = 14.0;
 /// BL3084: long-press threshold (ms) on a tile to open its Settings pane instead of toggling.
@@ -25,10 +26,11 @@ pub enum Tile {
     Dnd,
     NightLight,
     Airplane,
+    DarkMode,
     Display,
 }
 
-pub const TILES: [Tile; 6] = [Tile::Wifi, Tile::Bluetooth, Tile::Dnd, Tile::NightLight, Tile::Airplane, Tile::Display];
+pub const TILES: [Tile; 7] = [Tile::Wifi, Tile::Bluetooth, Tile::Dnd, Tile::NightLight, Tile::Airplane, Tile::DarkMode, Tile::Display];
 
 /// BL3476: duration of the edit-mode enter/exit animation (fast token, look-and-feel.md §9).
 pub const EDIT_MODE_ANIM_MS: u64 = 140;
@@ -105,6 +107,7 @@ fn tile_to_str(t: Tile) -> &'static str {
         Tile::Dnd => "dnd",
         Tile::NightLight => "night_light",
         Tile::Airplane => "airplane",
+        Tile::DarkMode => "dark_mode",
         Tile::Display => "display",
     }
 }
@@ -116,6 +119,7 @@ fn tile_from_str(s: &str) -> Option<Tile> {
         "dnd" => Some(Tile::Dnd),
         "night_light" => Some(Tile::NightLight),
         "airplane" => Some(Tile::Airplane),
+        "dark_mode" => Some(Tile::DarkMode),
         "display" => Some(Tile::Display),
         _ => None,
     }
@@ -129,6 +133,7 @@ impl Tile {
             Tile::Dnd => "Do Not Disturb",
             Tile::NightLight => "Night Light",
             Tile::Airplane => "Airplane Mode",
+            Tile::DarkMode => "Dark Mode",
             Tile::Display => "Display",
         }
     }
@@ -156,6 +161,8 @@ pub struct CcData {
     pub dnd_held: u32,
     pub night: bool,
     pub airplane: bool,
+    /// BL4898: the platform look is dark (Settings > Appearance).
+    pub dark_mode: bool,
     /// 0..=100; None without a backlight (a desktop monitor).
     pub brightness: Option<u8>,
     pub volume: u8,
@@ -175,7 +182,7 @@ pub struct CcData {
 impl CcData {
     pub fn battery_status(&self) -> String {
         match self.battery {
-            None => "No battery".into(),
+            None => "This computer has no battery".into(),
             Some(pct) => {
                 let status = if self.charging { "Charging" } else { "On battery" };
                 let time = if self.battery_time.is_empty() || self.battery_time == "unknown" {
@@ -199,6 +206,7 @@ impl CcData {
             Tile::Dnd => on(self.dnd),
             Tile::NightLight => on(self.night),
             Tile::Airplane => on(self.airplane),
+            Tile::DarkMode => on(self.dark_mode),
             Tile::Display => TileState::Off,
         }
     }
@@ -213,11 +221,12 @@ impl CcData {
         match (t, self.tile_state(t)) {
             (Tile::Wifi, TileState::Unavailable) if self.airplane && self.wifi_adapter => "Airplane Mode".into(),
             (Tile::Bluetooth, TileState::Unavailable) if self.airplane && self.bt_available => "Airplane Mode".into(),
-            (Tile::Wifi, TileState::Unavailable) => if self.wired { "Ethernet connected".into() } else { "No adapter".into() },
+            // BL4934: plain words that explain the missing hardware and what to do
+            (Tile::Wifi, TileState::Unavailable) => if self.wired { "Ethernet connected".into() } else if self.airplane { "Wi-Fi is turned off by Airplane Mode".into() } else { "This computer has no Wi-Fi; use Ethernet".into() },
             // BL3084: show connected SSID, "Not Connected" when on but no network, or "Off" when disabled.
             (Tile::Wifi, TileState::On) => if self.wifi_network.is_empty() { "Not Connected".into() } else { self.wifi_network.clone() },
             (Tile::Wifi, _) => "Off".into(),
-            (Tile::Bluetooth, TileState::Unavailable) => "No adapter".into(),
+            (Tile::Bluetooth, TileState::Unavailable) => "No Bluetooth on this computer".into(),
             (Tile::Bluetooth, TileState::On) => "On".into(),
             (Tile::Bluetooth, _) => "Off".into(),
             (Tile::Dnd, TileState::On) if self.dnd_held > 0 => format!("{} held back", self.dnd_held),
@@ -227,6 +236,8 @@ impl CcData {
             (Tile::NightLight, _) => "Off".into(),
             (Tile::Airplane, TileState::On) => "Radios off".into(),
             (Tile::Airplane, _) => "Off".into(),
+            (Tile::DarkMode, TileState::On) => "Dark".into(),
+            (Tile::DarkMode, _) => "Light".into(),
             (Tile::Display, _) => "Mirror and arrange".into(),
         }
     }
@@ -280,19 +291,19 @@ pub fn layout_with(media: bool, detail_rows: usize) -> CcLayout {
 pub fn layout_hw(media: bool, detail_rows: usize, has_output: bool, has_battery: bool) -> CcLayout {
     // Wi-Fi, Bluetooth and DND use §2.4 full-width status rows. Keep the
     // remaining feature tiles and all existing action/keyboard indices.
-    // BL4804: Display is a full-width tile under Night Light and Airplane, so
-    // "Mirror and arrange" stays inside its card.
+    // BL4804/BL4898: Dark Mode and Display are full-width tiles under Night
+    // Light and Airplane, so their second lines stay inside their cards.
     let row_h = crate::status_menu::TOGGLE_ROW_H;
     let feature_top = PAD + 3.0 * (row_h + GAP);
     let tiles: Vec<Row2> = (0..TILES.len()).map(|i| {
         if i < 3 { Row2 { x: PAD, y: PAD + i as f32 * (row_h + GAP), w: WIDTH - 2.0 * PAD, h: row_h } }
-        else if i == 5 { Row2 { x: PAD, y: feature_top + TILE_H + GAP, w: WIDTH - 2.0 * PAD, h: TILE_H } }
+        else if i >= 5 { Row2 { x: PAD, y: feature_top + (i - 4) as f32 * (TILE_H + GAP), w: WIDTH - 2.0 * PAD, h: TILE_H } }
         else { let n = i - 3; Row2 {
             x: PAD + n as f32 * (TILE_W + GAP),
             y: feature_top, w: TILE_W, h: TILE_H,
         } }
     }).collect();
-    let mut y = feature_top + 2.0 * (TILE_H + GAP);
+    let mut y = feature_top + 3.0 * (TILE_H + GAP);
     let full = WIDTH - PAD * 2.0;
     let detail = if detail_rows > 0 {
         let r = Row2 { x: PAD, y, w: full, h: detail_rows as f32 * DETAIL_ROW_H + DETAIL_PAD * 2.0 };
@@ -347,14 +358,14 @@ pub fn media_buttons(m: &Row2) -> [Row2; 3] {
     [0, 1, 2].map(|i| Row2 { x: cx + i as f32 * (s + 8.0), y: m.y + (m.h - s) / 2.0, w: s, h: s })
 }
 
-/// Keyboard focus order: six tiles, brightness, volume, output device, then prev/play/next with a player.
-pub const FOCUS_BRIGHTNESS: usize = 6;
-pub const FOCUS_VOLUME: usize = 7;
-pub const FOCUS_OUTPUT: usize = 8;
-pub const FOCUS_PREV: usize = 9;
+/// Keyboard focus order: seven tiles, brightness, volume, output device, then prev/play/next with a player.
+pub const FOCUS_BRIGHTNESS: usize = 7;
+pub const FOCUS_VOLUME: usize = 8;
+pub const FOCUS_OUTPUT: usize = 9;
+pub const FOCUS_PREV: usize = 10;
 
 pub fn focus_count(media: bool) -> usize {
-    if media { 12 } else { 9 }
+    if media { 13 } else { 10 }
 }
 
 /// The focus after an arrow key (evdev 103 up, 108 down, 105 left, 106 right).
@@ -365,7 +376,8 @@ pub fn move_focus(cur: usize, key: u32, media: bool) -> usize {
         108 => match cur {
             0..=2 => cur + 1,
             3 | 4 => 5,
-            5 => FOCUS_BRIGHTNESS,
+            5 => 6,
+            6 => FOCUS_BRIGHTNESS,
             FOCUS_BRIGHTNESS => FOCUS_VOLUME,
             FOCUS_VOLUME => FOCUS_OUTPUT,
             FOCUS_OUTPUT if media => FOCUS_PREV + 1,
@@ -375,7 +387,8 @@ pub fn move_focus(cur: usize, key: u32, media: bool) -> usize {
             1 | 2 => cur - 1,
             3 | 4 => 2,
             5 => 3,
-            FOCUS_BRIGHTNESS => 5,
+            6 => 5,
+            FOCUS_BRIGHTNESS => 6,
             FOCUS_VOLUME => FOCUS_BRIGHTNESS,
             FOCUS_OUTPUT => FOCUS_VOLUME,
             c if c >= FOCUS_PREV => FOCUS_OUTPUT,
@@ -598,6 +611,12 @@ pub struct OutputInfo {
     pub name: String,
     pub primary: bool,
     pub mirrored: bool,
+    /// BL4887: the active mode as `physical_w × physical_h`, empty when unknown.
+    pub resolution: String,
+    /// BL4887: the active refresh rate in Hz, 0.0 when unknown.
+    pub refresh_hz: f64,
+    /// BL4887: the active UI scale, 0.0 when unknown.
+    pub scale: f64,
 }
 
 /// Parse the compositor's outputs.json.
@@ -612,6 +631,12 @@ pub fn parse_outputs(json: &str) -> Vec<OutputInfo> {
                         name: o.get("name")?.as_str()?.to_string(),
                         primary: o.get("primary").and_then(|b| b.as_bool()).unwrap_or(false),
                         mirrored: o.get("mirrored").and_then(|b| b.as_bool()).unwrap_or(false),
+                        resolution: {
+                            let (w, h) = (o.get("physical_w").and_then(|n| n.as_u64()), o.get("physical_h").and_then(|n| n.as_u64()));
+                            match (w, h) { (Some(w), Some(h)) if w > 0 && h > 0 => format!("{w} × {h}"), _ => String::new() }
+                        },
+                        refresh_hz: o.get("refresh_hz").and_then(|n| n.as_f64()).unwrap_or(0.0),
+                        scale: o.get("scale").and_then(|n| n.as_f64()).unwrap_or(0.0),
                     })
                 })
                 .collect()
@@ -725,11 +750,31 @@ pub fn build_detail(t: Tile, d: &DetailData) -> Vec<DetailRow> {
                     DetailAction::Mirror(!mirrored),
                 ));
             }
+            // BL4887: one diagnostic row per monitor — its mode, refresh and scale — so the panel
+            // answers "what is each screen actually doing" without opening Settings.
+            for o in &d.outputs {
+                let role = if o.primary { "Primary" } else if o.mirrored { "Mirrored" } else { "Extended" };
+                let mut sub = if o.resolution.is_empty() { role.to_string() } else { format!("{role} · {}", o.resolution) };
+                if o.refresh_hz > 0.0 {
+                    sub.push_str(&format!(" · {} Hz", trim_hz(o.refresh_hz)));
+                }
+                if o.scale > 0.0 {
+                    sub.push_str(&format!(" · {}×", trim_hz(o.scale)));
+                }
+                rows.push(DetailRow::new(&o.name, &sub, o.primary, DetailAction::None));
+            }
             rows.push(DetailRow::new("Arrange displays", "Position and resolution", false, DetailAction::Settings("--displays")));
             rows
         }
-        Tile::Dnd | Tile::Airplane => Vec::new(),
+        Tile::Dnd | Tile::Airplane | Tile::DarkMode => Vec::new(),
     }
+}
+
+/// BL4887: a number with needless trailing zeros trimmed — 60.0 -> "60", 59.94 -> "59.94", 1.5 -> "1.5".
+pub fn trim_hz(n: f64) -> String {
+    let s = format!("{n:.2}");
+    let s = s.trim_end_matches('0').trim_end_matches('.');
+    s.to_string()
 }
 
 pub fn signal_word(sig: u8) -> &'static str {
@@ -743,7 +788,7 @@ pub fn signal_word(sig: u8) -> &'static str {
 
 /// Whether a tile has a detail list (and so a chevron).
 pub fn has_detail(t: Tile) -> bool {
-    !matches!(t, Tile::Dnd | Tile::Airplane)
+    !matches!(t, Tile::Dnd | Tile::Airplane | Tile::DarkMode)
 }
 
 /// A character for a password typed on a US keyboard from an evdev code and Shift; None for other keys.
@@ -1006,13 +1051,13 @@ mod tests {
         assert_eq!(d.tile_state(Tile::Wifi), TileState::Unavailable);
         assert_eq!(d.subtitle(Tile::Wifi), "Ethernet connected");
         d.bt_available = false;
-        assert_eq!((d.tile_state(Tile::Bluetooth), d.subtitle(Tile::Bluetooth).as_str()), (TileState::Unavailable, "No adapter"));
+        assert_eq!((d.tile_state(Tile::Bluetooth), d.subtitle(Tile::Bluetooth).as_str()), (TileState::Unavailable, "No Bluetooth on this computer"));
     }
 
     #[test]
     fn layout_is_toggle_rows_then_feature_grid_sliders_and_player() {
         let l = layout(false);
-        assert_eq!(l.tiles.len(), 6);
+        assert_eq!(l.tiles.len(), 7);
         assert!(l.tiles[0].x == l.tiles[1].x && l.tiles[1].y > l.tiles[0].y && l.tiles[2].y > l.tiles[1].y);
         assert_eq!(l.tiles[0].h, 36.0);
         assert!(l.tiles[3].x < l.tiles[4].x && l.tiles[3].y == l.tiles[4].y);
@@ -1042,17 +1087,17 @@ mod tests {
         assert_eq!(move_focus(0, 108, false), 1);
         assert_eq!(move_focus(1, 108, false), 2);
         assert_eq!(move_focus(2, 108, false), 3);
-        assert_eq!(move_focus(5, 108, false), FOCUS_BRIGHTNESS);
+        assert_eq!(move_focus(6, 108, false), FOCUS_BRIGHTNESS);
         assert_eq!(move_focus(FOCUS_BRIGHTNESS, 108, false), FOCUS_VOLUME);
         assert_eq!(move_focus(FOCUS_VOLUME, 108, false), FOCUS_OUTPUT, "the output selector follows volume");
         assert_eq!(move_focus(FOCUS_OUTPUT, 108, false), FOCUS_OUTPUT, "no player: output is last");
         assert_eq!(move_focus(FOCUS_OUTPUT, 108, true), FOCUS_PREV + 1, "down onto the play button");
         assert_eq!(move_focus(FOCUS_PREV + 1, 106, true), FOCUS_PREV + 2);
         assert_eq!(move_focus(FOCUS_PREV + 1, 103, true), FOCUS_OUTPUT);
-        assert_eq!(move_focus(FOCUS_BRIGHTNESS, 103, false), 5);
+        assert_eq!(move_focus(FOCUS_BRIGHTNESS, 103, false), 6);
         assert_eq!(move_focus(4, 103, false), 2);
         assert_eq!(move_focus(0, 103, false), 0);
-        assert_eq!(focus_count(true), 12);
+        assert_eq!(focus_count(true), 13);
     }
 
     #[test]
@@ -1119,7 +1164,7 @@ mod tests {
         let b = layout_with(false, 4);
         let d = b.detail.unwrap();
         assert!(a.detail.is_none());
-        assert_eq!(d.y, a.tiles[5].y + TILE_H + GAP);
+        assert_eq!(d.y, a.tiles[6].y + TILE_H + GAP, "BL4898: detail opens under the last full-width tile");
         assert_eq!(b.brightness.y - a.brightness.y, d.h + GAP);
         assert_eq!(b.height - a.height, d.h + GAP);
         let r3 = detail_row(&d, 3);
@@ -1203,19 +1248,48 @@ mod tests {
 
     #[test]
     fn mirror_row_is_shown_only_with_more_than_one_output() {
-        let one = DetailData { outputs: vec![OutputInfo { name: "DP-1".into(), primary: true, mirrored: false }], ..Default::default() };
+        let one = DetailData { outputs: vec![OutputInfo { name: "DP-1".into(), primary: true, mirrored: false, ..Default::default() }], ..Default::default() };
         let rows = build_detail(Tile::Display, &one);
-        assert_eq!(rows.len(), 1, "a single monitor has nothing to mirror");
+        assert_eq!(rows.len(), 2, "a single monitor has nothing to mirror: its diagnostic row and the settings row");
         assert!(rows.iter().all(|r| !matches!(r.action, DetailAction::Mirror(_))));
         let two = |m: bool| DetailData {
-            outputs: vec![OutputInfo { name: "DP-1".into(), primary: true, mirrored: false }, OutputInfo { name: "HDMI-A-1".into(), primary: false, mirrored: m }],
+            outputs: vec![OutputInfo { name: "DP-1".into(), primary: true, mirrored: false, ..Default::default() }, OutputInfo { name: "HDMI-A-1".into(), primary: false, mirrored: m, ..Default::default() }],
             ..Default::default()
         };
         let off = build_detail(Tile::Display, &two(false));
         assert_eq!((off[0].label.as_str(), off[0].current, &off[0].action), ("Mirror displays", false, &DetailAction::Mirror(true)));
         let on = build_detail(Tile::Display, &two(true));
         assert!(on[0].current && on[0].action == DetailAction::Mirror(false), "on: the next click turns it off");
-        assert_eq!(on.len(), 2);
+        assert_eq!(on.len(), 4, "mirror, two monitor diagnostics, settings");
+    }
+
+    #[test]
+    fn bl4887_display_diagnostics_list_every_monitor_mode() {
+        let d = DetailData {
+            outputs: vec![
+                OutputInfo { name: "DP-1".into(), primary: true, mirrored: false, resolution: "3840 × 2160".into(), refresh_hz: 60.0, scale: 2.0 },
+                OutputInfo { name: "HDMI-A-1".into(), primary: false, mirrored: true, resolution: "1920 × 1080".into(), refresh_hz: 59.94, scale: 1.0 },
+                OutputInfo { name: "DP-2".into(), primary: false, mirrored: false, ..Default::default() },
+            ],
+            ..Default::default()
+        };
+        let rows = build_detail(Tile::Display, &d);
+        assert_eq!(rows[1].label, "DP-1");
+        assert_eq!(rows[1].sub, "Primary · 3840 × 2160 · 60 Hz · 2×");
+        assert!(rows[1].current, "the primary reads as the current one");
+        assert_eq!(rows[2].sub, "Mirrored · 1920 × 1080 · 59.94 Hz · 1×");
+        assert_eq!(rows[3].sub, "Extended", "a monitor the compositor published without a mode keeps its role only");
+        // BL4887: the diagnostics rows themselves are read-only; the Mirror toggle (row 0) is the
+        // one actionable row, plus the Settings link — nothing else in the list acts.
+        assert!(
+            rows.iter().all(|r| matches!(r.action, DetailAction::None | DetailAction::Settings(_) | DetailAction::Mirror(_))),
+            "diagnostics are read-only: only the mirror toggle and the settings link act"
+        );
+        assert!(rows.iter().skip(1).all(|r| !matches!(r.action, DetailAction::Mirror(_))), "only the first row mirrors");
+        assert_eq!(trim_hz(60.0), "60");
+        assert_eq!(trim_hz(59.94), "59.94");
+        assert_eq!(trim_hz(1.5), "1.5");
+        assert_eq!(trim_hz(2.0), "2");
     }
 
     #[test]
@@ -1224,10 +1298,15 @@ mod tests {
         let o = parse_outputs(j);
         assert_eq!(o.len(), 3);
         assert!(o[0].primary && o[1].mirrored && !o[2].mirrored);
+        assert!(o.iter().all(|x| x.resolution.is_empty() && x.refresh_hz == 0.0 && x.scale == 0.0), "legacy rows without a mode keep the fields defaulted");
+        let mode = parse_outputs(r#"{"outputs":[{"name":"DP-1","physical_w":2560,"physical_h":1440,"refresh_hz":144.0,"scale":1.25}]}"#);
+        assert_eq!(mode[0].resolution, "2560 × 1440");
+        assert_eq!((mode[0].refresh_hz, mode[0].scale), (144.0, 1.25));
+        assert!(parse_outputs(r#"{"outputs":[{"name":"X","physical_w":0,"physical_h":0}]}"#)[0].resolution.is_empty(), "nonsense sizes are dropped");
         assert_eq!(mirrored_list(&o, true), vec!["HDMI-A-1".to_string(), "DP-2".to_string()], "every monitor but the primary");
         assert!(mirrored_list(&o, false).is_empty());
         assert!(parse_outputs("garbage").is_empty());
-        assert_eq!(mirrored_list(&[OutputInfo { name: "A".into(), primary: false, mirrored: false }, OutputInfo { name: "B".into(), primary: false, mirrored: false }], true), vec!["B".to_string()], "no primary named: the first is it");
+        assert_eq!(mirrored_list(&[OutputInfo { name: "A".into(), primary: false, mirrored: false, ..Default::default() }, OutputInfo { name: "B".into(), primary: false, mirrored: false, ..Default::default() }], true), vec!["B".to_string()], "no primary named: the first is it");
         // written where the compositor reads it, keeping other keys
         let dir = std::env::temp_dir().join(format!("a12-mir-{}", std::process::id()));
         let path = dir.join("desktop.json");
@@ -1269,7 +1348,7 @@ mod bl1291_tests {
                 assert!(layout.output.contains(layout.output.x + 20.0, layout.output.y + 20.0));
             }
         }
-        assert!(layout(true).height <= 600.0, "normal panel fits a 720p desktop");
+        assert!(layout(true).height <= 700.0, "BL4898: normal panel with a player fits a 720p desktop");
         assert_eq!(move_focus(FOCUS_VOLUME, 108, false), FOCUS_OUTPUT);
         assert_eq!(move_focus(FOCUS_OUTPUT, 103, false), FOCUS_VOLUME);
         assert_eq!(move_focus(FOCUS_PREV + 1, 103, true), FOCUS_OUTPUT);
@@ -1277,7 +1356,7 @@ mod bl1291_tests {
     #[test]
     fn bl1291_battery_and_output_data_come_from_real_device_identity() {
         let mut data = CcData::default();
-        assert_eq!(data.battery_status(), "No battery");
+        assert_eq!(data.battery_status(), "This computer has no battery");
         data.battery = Some(73); data.charging = true;
         assert_eq!(data.battery_status(), "73% · Charging");
         data.charging = false; data.battery_time = "2h 14m".into();
@@ -1468,12 +1547,35 @@ mod bl3084_tests {
     }
 
     #[test]
+    fn bl4898_dark_mode_tile_state_subtitle_layout_and_focus() {
+        let mut d = CcData::default();
+        assert_eq!(d.tile_state(Tile::DarkMode), TileState::Off);
+        assert_eq!(d.subtitle(Tile::DarkMode), "Light");
+        d.dark_mode = true;
+        assert_eq!(d.tile_state(Tile::DarkMode), TileState::On);
+        assert_eq!(d.subtitle(Tile::DarkMode), "Dark");
+        assert_eq!(tile_from_str("dark_mode"), Some(Tile::DarkMode));
+        let order = parse_cc_tile_order(r#"{"cc_tile_order":["dark_mode"]}"#);
+        assert_eq!(order[0], Tile::DarkMode);
+        assert_eq!(order.len(), 7, "BL4898: all 7 tiles present after parse");
+        let l = layout(false);
+        assert_eq!(l.tiles.len(), 7);
+        let (dm, dp) = (l.tiles[5], l.tiles[6]);
+        assert_eq!(dm.w, WIDTH - 2.0 * PAD, "BL4898: Dark Mode is a full-width tile");
+        assert!(dp.y >= dm.y + TILE_H, "BL4898: Display sits below Dark Mode");
+        assert!(l.brightness.y >= dp.y + TILE_H, "BL4898: sliders come after the tiles");
+        assert!(!has_detail(Tile::DarkMode), "BL4898: Dark Mode has no detail chevron");
+        assert_eq!(move_focus(6, 108, false), FOCUS_BRIGHTNESS, "BL4898: down from Display reaches brightness");
+        assert_eq!(move_focus(FOCUS_BRIGHTNESS, 103, false), 6, "BL4898: up from brightness lands on Display");
+    }
+
+    #[test]
     fn bl3476_parse_cc_tile_order_from_valid_json() {
-        let json = r#"{"cc_tile_order":["bluetooth","wifi","dnd","night_light","airplane","display"]}"#;
+        let json = r#"{"cc_tile_order":["bluetooth","wifi","dnd","night_light","airplane","dark_mode","display"]}"#;
         let order = parse_cc_tile_order(json);
         assert_eq!(order[0], Tile::Bluetooth);
         assert_eq!(order[1], Tile::Wifi);
-        assert_eq!(order.len(), 6, "BL3476: parsed order must have all 6 tiles");
+        assert_eq!(order.len(), 7, "BL3476: parsed order must have all 7 tiles");
     }
 
     #[test]
@@ -1481,7 +1583,7 @@ mod bl3084_tests {
         let json = r#"{"cc_tile_order":["wifi"]}"#;
         let order = parse_cc_tile_order(json);
         assert_eq!(order[0], Tile::Wifi);
-        assert_eq!(order.len(), 6, "BL3476: missing tiles must be appended");
+        assert_eq!(order.len(), 7, "BL3476: missing tiles must be appended");
         for t in TILES {
             assert!(order.contains(&t), "BL3476: all tiles must be present after parse");
         }
@@ -1572,6 +1674,25 @@ mod bl4804_tests {
                 }
             }
         }
+    }
+
+    /// BL4934: the compact status row is tall enough for its two 18 px text lines
+    /// (the review showed "No output selected" clipped by the Battery section),
+    /// and missing hardware is explained in plain words.
+    #[test]
+    fn bl4934_status_rows_fit_two_lines_and_plain_word_hardware_notes() {
+        // the two text lines drawn at y+6 and y+28 with 18 px height need 28+18 <= h
+        assert!(STATUS_ROW_H >= 46.0, "a compact row fits its label and value lines: {STATUS_ROW_H}");
+        let bare = layout_hw(false, 0, false, false);
+        assert!(bare.output.y + bare.output.h + GAP <= bare.battery.y, "the Output row is not clipped by Battery");
+        // plain words, no jargon
+        let d = CcData::default();
+        assert_eq!(d.subtitle(Tile::Wifi), "This computer has no Wi-Fi; use Ethernet");
+        assert_eq!(d.subtitle(Tile::Bluetooth), "No Bluetooth on this computer");
+        assert_eq!(d.battery_status(), "This computer has no battery");
+        let mut airplane = CcData::default();
+        airplane.airplane = true;
+        assert_eq!(airplane.subtitle(Tile::Wifi), "Wi-Fi is turned off by Airplane Mode");
     }
 
     /// BL4804: without the hardware (no audio sink, no battery) the sections are

@@ -170,6 +170,8 @@ impl App {
             match e {
                 Effect::Redraw => self.surfs[idx].dirty = true,
                 Effect::Open(p) => crate::open::open(&p),
+                // BL4949: the weather card's setup action launches the Weather app.
+                Effect::LaunchApp(app) => crate::open::launch(&app),
                 Effect::Trash(p) => {
                     crate::open::trash(&p);
                     // the folder changes a moment later; the periodic rescan picks it up, this is the quick path

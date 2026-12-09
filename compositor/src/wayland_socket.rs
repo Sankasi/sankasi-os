@@ -1939,7 +1939,7 @@ pub(crate) mod server {
 
         fn commit(&mut self, surface: &WlSurface) {
             self.sheaf_commit(surface);
-            debug!("w159: CompositorHandler::commit — surface committed");
+            debug!("w159: CompositorHandler::commit - surface committed");
             // BL1635: when this window answered its frame callback
             if let Some(wid) = self.window_id_of(surface) {
                 self.commit_log.push((wid, std::time::Instant::now()));
@@ -3015,7 +3015,6 @@ pub(crate) mod server {
                 SelectionTarget::Primary => {
                     self.bl322_clipboard_manager.clear_primary_cache();
                 }
-                _ => {}
             }
 
             if ty != SelectionTarget::Clipboard {
@@ -3886,7 +3885,7 @@ pub(crate) mod server {
             // PB25/w159: store ToplevelSurface handle so send_close_to_window
             // can call xdg_toplevel::send_close on the correct resource.
             self.toplevel_surfaces.insert(id, surface.clone());
-            info!(id = self.next_window_id, "w159: XdgShellHandler::new_toplevel — registering window + sending initial configure");
+            info!(id = self.next_window_id, "w159: XdgShellHandler::new_toplevel - registering window + sending initial configure");
             // Register a WindowState so drain_pending_buffers has a valid
             // target and capture_screenshot can blit client pixels at the
             // correct geometry. Center on output; size will be updated when
@@ -4516,7 +4515,7 @@ pub(crate) mod server {
             let uh = base_h.saturating_sub(titlebar);
             info!(
                 surf_id = surface.wl_surface().id().protocol_id(),
-                ux, uy, uw, uh, "PB25: maximize_request — configuring maximized to usable area"
+                ux, uy, uw, uh, "PB25: maximize_request - configuring maximized to usable area"
             );
             surface.with_pending_state(|state| {
                 use wayland_protocols::xdg::shell::server::xdg_toplevel;
@@ -4571,7 +4570,7 @@ pub(crate) mod server {
             // PB25: restore windowed state on unmaximize.
             info!(
                 surf_id = surface.wl_surface().id().protocol_id(),
-                "PB25: unmaximize_request — restoring windowed"
+                "PB25: unmaximize_request - restoring windowed"
             );
             surface.with_pending_state(|state| {
                 use wayland_protocols::xdg::shell::server::xdg_toplevel;
@@ -5760,7 +5759,6 @@ pub(crate) mod server {
                 sankasi_transition_v1::Request::Destroy => {
                     state.sheaf_transitions.remove(&resource.id());
                 }
-                _ => {}
             }
         }
     }
@@ -6092,10 +6090,9 @@ pub(crate) mod server {
                     state.ext_session_lock_signal = Some(true);
                     // Send locked event to confirm the session is now locked.
                     lock_obj.locked();
-                    info!("BL121: ext-session-lock-v1 lock request — session locked");
+                    info!("BL121: ext-session-lock-v1 lock request - session locked");
                 }
                 LockManagerRequest::Destroy => {}
-                _ => {}
             }
         }
     }
@@ -6127,10 +6124,9 @@ pub(crate) mod server {
                 LockRequest::UnlockAndDestroy => {
                     // Bridge to internal SessionLockState: transition to Unlocked.
                     state.ext_session_lock_signal = Some(false);
-                    info!("BL121: ext-session-lock-v1 unlock_and_destroy — session unlocked");
+                    info!("BL121: ext-session-lock-v1 unlock_and_destroy - session unlocked");
                 }
                 LockRequest::Destroy => {}
-                _ => {}
             }
         }
 
@@ -6146,7 +6142,7 @@ pub(crate) mod server {
                 state.ext_session_lock_signal = Some(false);
 
 
-                info!("BL121: ext-session-lock-v1 destroyed while locked — unlocking");
+                info!("BL121: ext-session-lock-v1 destroyed while locked - unlocking");
             }
         }
     }
@@ -6171,7 +6167,6 @@ pub(crate) mod server {
                     info!(serial = serial, "BL121: ext-session-lock-surface ack_configure");
                 }
                 LockSurfaceRequest::Destroy => {}
-                _ => {}
             }
         }
     }
@@ -9260,7 +9255,7 @@ pub(crate) mod server {
                     } else if already_maximized {
                         info!(
                             window_id = window_id.0,
-                            "BL169-fix-v2: skipping on-map maximize toggle — client already maximized via set_maximized()"
+                            "BL169-fix-v2: skipping on-map maximize toggle - client already maximized via set_maximized()"
                         );
                     }
                 }
@@ -10991,7 +10986,7 @@ impl WaylandSocket {
         );
         let popup_target = if overview_up { None } else { popup_pointer_target(state, x, y) };
         if focused_window.is_none() && popup_target.is_none() {
-            warn!("w159-diag: send_pointer_motion called with focused_window=None — NO POINTER EVENTS WILL BE SENT");
+            warn!("w159-diag: send_pointer_motion called with focused_window=None - NO POINTER EVENTS WILL BE SENT");
         }
         if let Some(ref mut wd) = self.wayland_display {
             if let Some(ref seat) = wd.state.seat {
@@ -11049,7 +11044,7 @@ impl WaylandSocket {
                                     );
                                     Some((s, Point::<f64, Logical>::from((origin_x, origin_y))))
                                 } else {
-                                    warn!(wid = wid.0, "w159-diag: window_surfaces has key but NO WindowState — pointer events dropped");
+                                    warn!(wid = wid.0, "w159-diag: window_surfaces has key but NO WindowState - pointer events dropped");
                                     None
                                 }
                             }
@@ -11057,7 +11052,7 @@ impl WaylandSocket {
                                 warn!(
                                     wid = wid.0,
                                     surfaces_count = wd.state.window_surfaces.len(),
-                                    "w159-diag: window_surfaces MISSING KEY for focused window — pointer events dropped"
+                                    "w159-diag: window_surfaces MISSING KEY for focused window - pointer events dropped"
                                 );
                                 None
                             }
@@ -11066,7 +11061,7 @@ impl WaylandSocket {
                     if focus.is_none() && focused_window.is_some() {
                         warn!(
                             wid = focused_window.map(|w| w.0),
-                            "w159-diag: pointer motion sent but NO FOCUS RESOLVED — client will not receive events"
+                            "w159-diag: pointer motion sent but NO FOCUS RESOLVED - client will not receive events"
                         );
                     }
                     // F12: a drag is only offered to a client the rules let have it
@@ -12026,7 +12021,7 @@ impl WaylandSocket {
             } else {
                 warn!(
                     window_id = wid.0,
-                    "PB25: send_close_to_window — no ToplevelSurface found"
+                    "PB25: send_close_to_window - no ToplevelSurface found"
                 );
             }
         }

@@ -1,3 +1,5 @@
+// BL4845 warnings sweep: items here are test scaffolding or kept for planned use; no runtime behaviour change.
+#![allow(dead_code)]
 //! Real Flatpak support through the `flatpak` command, always in the user's own installation (`--user`), so no
 //! administrator password is needed: Flathub is added as a user remote, its AppStream is refreshed by flatpak itself,
 //! installs and removals stream their percentage, and an app's permissions are read from the remote before install.

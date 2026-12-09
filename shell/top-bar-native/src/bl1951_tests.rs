@@ -8,7 +8,7 @@ fn app(id: &str, name: &str) -> DiscoveredApp {
 }
 
 fn app_row(n: usize) -> Row {
-    Row { kind: RowKind::App, title: format!("App {n}"), sub: String::new(), icon: String::new(), app_id: format!("a{n}"), item: Some(n), cmd: String::new(), id: format!("app:a{n}"), matches: vec![] }
+    Row { kind: RowKind::App, title: format!("App {n}"), sub: String::new(), icon: String::new(), app_id: format!("a{n}"), item: Some(n), cmd: String::new(), id: format!("app:a{n}"), matches: vec![], why: String::new() }
 }
 
 fn many(n: usize) -> Vec<Row> {

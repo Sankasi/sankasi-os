@@ -3,7 +3,7 @@
 //! enters the selected folder, Left goes back one column. The pure state is here; `draw` paints it.
 
 use crate::model::Entry;
-use sankasi_toolkit::icons::{blit_icon, IconCache};
+use sankasi_toolkit::icons::IconCache;
 use sankasi_toolkit::render::Renderer;
 use sankasi_toolkit::text::FontCache;
 use sankasi_ui::theme::Theme;
@@ -11,6 +11,10 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 pub const COL_W: i32 = 220;
+/// BL4884: the column row pitch follows the adjustable density (BL1768's `columns_row_h`);
+/// painting and hit testing share it so they can never drift. `ROW_H` stays the 100 % Standard pitch
+/// for callers outside the browser.
+pub fn row_h() -> i32 { crate::view::columns_row_h() }
 pub const ROW_H: i32 = 30;
 
 pub struct Col {
@@ -165,11 +169,12 @@ impl ColumnBrowser {
         if x < 0 || y < 0 || y >= height {
             return None;
         }
+        let rh = row_h();
         let first = first_visible(self.cols.len(), width);
         let col = first + (x / COL_W) as usize;
         let c = self.cols.get(col)?;
-        let visible = (height / ROW_H).max(1) as usize;
-        let row = top_row(c.selected, visible) + (y / ROW_H) as usize;
+        let visible = (height / rh).max(1) as usize;
+        let row = top_row(c.selected, visible) + (y / rh) as usize;
         (row < c.entries.len()).then_some((col, row))
     }
 
@@ -179,8 +184,9 @@ impl ColumnBrowser {
         let fg = theme.fg;
         let muted = theme.token("mut").unwrap_or(theme.mut_);
         let divider = theme.token("divider").unwrap_or(muted);
+        let rh = row_h();
         let first = first_visible(self.cols.len(), width);
-        let visible = (height / ROW_H).max(1) as usize;
+        let visible = (height / rh).max(1) as usize;
         for (n, c) in self.cols.iter().enumerate().skip(first) {
             let cx = x + (n - first) as i32 * COL_W;
             if cx >= x + width {
@@ -189,18 +195,18 @@ impl ColumnBrowser {
             buf.fill_rect(cx + COL_W - 1, y, 1, height.max(0) as u32, divider);
             let top = top_row(c.selected, visible);
             for (r, e) in c.entries.iter().enumerate().skip(top).take(visible) {
-                let ry = y + (r - top) as i32 * ROW_H;
+                let ry = y + (r - top) as i32 * rh;
                 if c.selected == Some(r) {
                     // the shared selected row in the active column, the shared hover wash in the others
                     if n == self.active {
-                        sankasi_toolkit::controls::draw_selected_row_surface(buf, theme, cx + 6, ry + 2, COL_W - 13, ROW_H - 4, sankasi_toolkit::controls::spec::radius("selection"));
+                        sankasi_toolkit::controls::draw_selected_row_surface(buf, theme, cx + 6, ry + 2, COL_W - 13, rh - 4, sankasi_toolkit::controls::spec::radius("selection"));
                     } else {
-                        sankasi_toolkit::controls::draw_hover_row(buf, theme, cx + 6, ry + 2, COL_W - 13, ROW_H - 4, 1.0);
+                        sankasi_toolkit::controls::draw_hover_row(buf, theme, cx + 6, ry + 2, COL_W - 13, rh - 4, 1.0);
                     }
                 }
                 // BL4094: file-type GLYPH icon using §4 extension→hue map via shared icon_glyph primitive.
                 // Falls back to generic-folder blue for unknown extensions. Replaces monochrome blit_icon.
-                crate::icon::draw_entry_icon(buf, theme, icons, &e.name, e.is_dir, cx + 14, ry + (ROW_H - 18) / 2, 18, false);
+                crate::icon::draw_entry_icon(buf, theme, icons, &e.name, e.is_dir, cx + 14, ry + (rh - 18) / 2, 18, false);
                 let max_w = (COL_W - 14 - 18 - 8 - 26) as f32;
                 let mut name = crate::names::shown(&e.name).into_owned();
                 while name.chars().count() > 1 && font.measure(&name) > max_w {
@@ -209,10 +215,10 @@ impl ColumnBrowser {
                 if name != e.name {
                     name.push('\u{2026}');
                 }
-                let base = sankasi_toolkit::text::baseline_for_row(font, ry, ROW_H as u32);
+                let base = sankasi_toolkit::text::baseline_for_row(font, ry, rh as u32);
                 sankasi_toolkit::text::draw_text_baseline(buf, font, cx + 14 + 18 + 8, base, &name, fg);
                 if e.is_dir {
-                    let base = sankasi_toolkit::text::baseline_for_row(font, ry, ROW_H as u32);
+                    let base = sankasi_toolkit::text::baseline_for_row(font, ry, rh as u32);
                     sankasi_toolkit::text::draw_text_baseline(buf, font, cx + COL_W - 24, base, "\u{203A}", muted);
                 }
             }

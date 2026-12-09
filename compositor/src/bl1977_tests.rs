@@ -162,13 +162,14 @@ fn bl1977_real_default_wallpaper_is_measured_and_logged() {
         }
     }
 }
-/// BL2354: the default wallpaper resolves to fluid-default in both looks (the shipped files exist for each) and its detail is measured.
+/// BL2354: the default wallpaper resolves in both looks (the shipped files exist for each) and its detail is measured.
+/// BL4975: the shipped defaults are the sankasi-ribbon pair (compositor assets).
 #[test]
 fn bl2354_fluid_default_pair_is_the_shipped_default_and_measured() {
     use crate::config::platform_files as pf;
     let root = workspace_root();
-    let dirs = [root.join("design/wallpapers")];
-    for (light, id) in [(false, "fluid-default-dark"), (true, "fluid-default-light")] {
+    let dirs = [root.join("compositor/assets/wallpapers")];
+    for (light, id) in [(false, "sankasi-ribbon-dark"), (true, "sankasi-ribbon-light")] {
         let p = pf::wallpaper_choice_themed(&dirs, None, None, light).expect("resolves");
         assert_eq!(p.file_name().unwrap().to_string_lossy(), format!("{id}.png"));
         let (ok, out) = run_tool(&[p.to_str().unwrap()]);

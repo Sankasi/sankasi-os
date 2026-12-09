@@ -107,7 +107,7 @@ pub fn uptime() -> String {
                 format!("{}m", mins)
             }
         }
-        None => "—".into(),
+        None => "-".into(),
     }
 }
 
@@ -160,7 +160,7 @@ pub fn version_rows() -> [(&'static str, String); 3] {
         None => (os_version(), os_build()),
     };
     // BL1900: the build line carries the revision the build was made from
-    let build = build.or_else(os_build).unwrap_or_else(|| "—".into());
+    let build = build.or_else(os_build).unwrap_or_else(|| "-".into());
     let build = match package.as_deref().and_then(package_revision) {
         Some(rev) => format!("{build} \u{b7} {rev}"),
         None => build,
@@ -664,14 +664,110 @@ pub fn cpu_model_from(cpuinfo: &str) -> Option<String> {
         .filter(|v| !v.is_empty())
 }
 
-/// GPU name from lspci, or "Unknown GPU" on failure.
+/// GPU name from lspci, or from DRM/sysfs (BL4974), or "Unknown GPU" on failure.
 pub fn gpu_name() -> String {
     if let Ok(output) = Command::new("lspci").arg("-nn").output() {
         if let Some(name) = gpu_from_lspci(&String::from_utf8_lossy(&output.stdout)) {
             return name;
         }
     }
-    "Unknown GPU".into()
+    gpu_name_from_sysfs().unwrap_or_else(|| "Unknown GPU".into())
+}
+
+/// BL4974: the PCI id "vendor:device" in a device uevent text (lowercased); None when there is none.
+pub fn pci_id_from_uevent(uevent: &str) -> Option<(String, String)> {
+    uevent.lines().find_map(|l| {
+        l.strip_prefix("PCI_ID=")
+            .and_then(|v| v.split_once(':'))
+            .and_then(|(a, b)| {
+                let (a, b) = (a.trim().to_ascii_lowercase(), b.trim().to_ascii_lowercase());
+                (!a.is_empty() && !b.is_empty()).then_some((a, b))
+            })
+    })
+}
+
+/// BL4974: the PCI id of the first DRM card's PCI device, from /sys/class/drm/card*/device/uevent.
+fn gpu_pci_id_from_drm() -> Option<(String, String)> {
+    let mut cards: Vec<_> = fs::read_dir("/sys/class/drm")
+        .ok()?
+        .flatten()
+        .filter(|e| {
+            let n = e.file_name();
+            let n = n.to_string_lossy();
+            n.starts_with("card") && !n.contains('-')
+        })
+        .collect();
+    cards.sort_by_key(|e| e.file_name());
+    for card in cards {
+        if let Some(id) = fs::read_to_string(card.path().join("device/uevent"))
+            .ok()
+            .and_then(|u| pci_id_from_uevent(&u))
+        {
+            return Some(id);
+        }
+    }
+    None
+}
+
+/// BL4974: the device name for a PCI id in pci.ids text (the vendor line at column 0, its device lines one tab
+/// in), as "VendorShort DeviceName"; None when either id is absent.
+pub fn gpu_name_from_pci_ids(pci_ids: &str, vendor: &str, device: &str) -> Option<String> {
+    let mut in_vendor = false;
+    let mut vendor_name = String::new();
+    for line in pci_ids.lines() {
+        match line.strip_prefix('\t') {
+            Some(rest) if in_vendor && !rest.starts_with('\t') => {
+                if let Some((id, name)) = rest.split_once("  ") {
+                    if id.eq_ignore_ascii_case(device) && !name.trim().is_empty() {
+                        return Some(format!("{vendor_name} {}", name.trim()));
+                    }
+                }
+            }
+            Some(_) => {}
+            None => {
+                in_vendor = false;
+                if let Some((id, name)) = line.split_once("  ") {
+                    if id.eq_ignore_ascii_case(vendor) {
+                        in_vendor = true;
+                        vendor_name = short_pci_vendor(name.trim());
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+/// The short vendor name ("AMD", "NVIDIA", "Intel") for a pci.ids vendor line name.
+fn short_pci_vendor(name: &str) -> String {
+    for (key, short) in [("Advanced Micro Devices", "AMD"), ("NVIDIA", "NVIDIA"), ("Intel", "Intel")] {
+        if name.starts_with(key) {
+            return short.into();
+        }
+    }
+    name.split(',').next().unwrap_or(name).trim().into()
+}
+
+/// BL4974: the GPU name from DRM/sysfs alone: the first card's PCI id, resolved through `lspci -nn -d` when it
+/// is available, else /usr/share/misc/pci.ids (or /usr/share/hwdata/pci.ids). None when the id cannot be resolved.
+pub fn gpu_name_from_sysfs() -> Option<String> {
+    let (vendor, device) = gpu_pci_id_from_drm()?;
+    if let Ok(output) = Command::new("lspci")
+        .args(["-nn", "-d", &format!("{vendor}:{device}")])
+        .output()
+    {
+        if let Some(name) = gpu_from_lspci(&String::from_utf8_lossy(&output.stdout)) {
+            return Some(name);
+        }
+    }
+    for path in ["/usr/share/misc/pci.ids", "/usr/share/hwdata/pci.ids"] {
+        if let Ok(ids) = fs::read_to_string(path) {
+            if let Some(name) = gpu_name_from_pci_ids(&ids, &vendor, &device) {
+                return Some(name);
+            }
+        }
+    }
+    None
 }
 
 /// BL2275: the first display controller in `lspci -nn` output; None when there is none.
@@ -1051,7 +1147,7 @@ impl std::fmt::Display for UpdateCheckResult {
     }
 }
 
-/// Thread-local fake update checker for tests.
+// Thread-local fake update checker for tests.
 thread_local! {
     static FAKE_UPDATES: std::cell::RefCell<Option<UpdateCheckResult>> = const { std::cell::RefCell::new(None) };
 }
@@ -1269,7 +1365,7 @@ mod tests {
     #[test]
     fn uptime_format_is_valid() {
         let u = uptime();
-        assert!(u.contains(|c: char| c.is_ascii_digit()) || u == "—");
+        assert!(u.contains(|c: char| c.is_ascii_digit()) || u == "-");
     }
 
     #[test]
@@ -2103,6 +2199,41 @@ mod tests {
         assert_eq!(friendly_gpu("ASPEED Technology, Inc. ASPEED Graphics Family [1a03:2000] (rev 41)"), "ASPEED Graphics Family");
         assert_eq!(friendly_gpu("Unknown GPU"), "Unknown GPU");
         assert_eq!(friendly_gpu(""), "Graphics");
+    }
+
+    /// BL4974: the PCI id is read from a device uevent text.
+    #[test]
+    fn bl4974_pci_id_from_uevent() {
+        assert_eq!(
+            pci_id_from_uevent("DRIVER=amdgpu\nPCI_CLASS=30000\nPCI_ID=1002:164E\nPCI_SUBSYS_ID=1043:8877\n"),
+            Some(("1002".into(), "164e".into()))
+        );
+        assert_eq!(pci_id_from_uevent("DRIVER=i915\n"), None);
+        assert_eq!(pci_id_from_uevent("PCI_ID=8086:"), None);
+    }
+
+    /// BL4974: a GPU name is resolved from pci.ids text for the card's vendor:device id.
+    #[test]
+    fn bl4974_gpu_name_from_pci_ids() {
+        let ids = "\n# Vendor 1002\n1002  Advanced Micro Devices, Inc. [AMD/ATI]\n\t164e  Raphael\n\t73ff  Navi 23 [Radeon RX 6600/6600 XT/6600M]\n\t	subvendor 1043\n8086  Intel Corporation\n\t3e98  UHD Graphics 630\n";
+        assert_eq!(gpu_name_from_pci_ids(ids, "1002", "164e"), Some("AMD Raphael".into()));
+        assert_eq!(
+            gpu_name_from_pci_ids(ids, "1002", "73FF"),
+            Some("AMD Navi 23 [Radeon RX 6600/6600 XT/6600M]".into())
+        );
+        assert_eq!(gpu_name_from_pci_ids(ids, "8086", "3e98"), Some("Intel UHD Graphics 630".into()));
+        assert_eq!(gpu_name_from_pci_ids(ids, "10de", "1f08"), None);
+        assert_eq!(gpu_name_from_pci_ids("", "1002", "164e"), None);
+    }
+
+    /// BL4974: gpu_name never says "Unknown GPU" when a DRM card with a resolvable PCI id exists.
+    #[test]
+    fn bl4974_gpu_name_resolves_or_says_unknown() {
+        let name = gpu_name();
+        if gpu_pci_id_from_drm().is_some() {
+            assert_ne!(name, "Unknown GPU", "BL4974: a DRM card's PCI id must resolve to a GPU name");
+            assert!(!name.is_empty());
+        }
     }
 
     /// BL1147: the About pane OS version must match /etc/os-release VERSION_ID.

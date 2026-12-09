@@ -144,7 +144,7 @@ impl Sheet {
         };
         for op in &proposal.ops {
             match op {
-                Op::Move { from, to_dir } => {
+                Op::Move { from, to_dir: _ } => {
                     lines.push(format!("Move {} \u{2192} {}", from.display(), op.destination().unwrap().display()));
                     need(format!("Write access to {} (to remove the original)", parent(from).display()), can(&parent(from), libc::W_OK));
                 }

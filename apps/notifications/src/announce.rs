@@ -1,3 +1,4 @@
+#![cfg_attr(not(test), allow(dead_code))]
 //! BL2190: toasts are announced to screen readers.
 //!
 //! Each toast is a live region: an `alert` for an urgent (critical) notification, a `status` for a normal one, carrying the app

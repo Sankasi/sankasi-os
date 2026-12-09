@@ -1,3 +1,5 @@
+// BL4845 warnings sweep: items here are test scaffolding or kept for planned use; no runtime behaviour change.
+#![allow(dead_code)]
 //! BL2219: the app page's support links. A link shows its host first; only an activation opens it, in the default browser, and
 //! only http and https addresses are ever opened.
 

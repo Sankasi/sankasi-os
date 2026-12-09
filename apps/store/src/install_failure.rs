@@ -1,3 +1,5 @@
+// BL4845 warnings sweep: items here are test scaffolding or kept for planned use; no runtime behaviour change.
+#![allow(dead_code)]
 //! BL3467: a failed install says what failed (an error code and a plain sentence), can be retried for 24 hours from where the download got to
 //! (the partial files apt keeps are the checkpoint: a retry fetches the rest, not the whole package again), and after three failures in a row
 //! offers "Report Issue", which opens Help with the diagnostics filled in. The package manager is behind `Installer`, so the tests use a fake.
@@ -36,8 +38,14 @@ impl Failure {
         self.consecutive >= REPORT_AFTER
     }
 
-    /// "Could not install Firefox (SK-NET-01): Network error: ..."
+    /// BL4902: plain language — no raw error code on screen; just the short sentence.
+    /// (BL3467 kept the code in the saved diagnostics; it is no longer shown to the user.)
     pub fn headline(&self) -> String {
+        self.message.clone()
+    }
+
+    /// The message with the internal code, for the saved diagnostics only.
+    pub fn coded_headline(&self) -> String {
         format!("({}) {}", self.code, self.message)
     }
 
@@ -278,7 +286,10 @@ mod tests {
         assert_eq!(f.code, "SK-NET-01");
         assert!(f.message.starts_with("Network error: connection reset"), "{}", f.message);
         assert_eq!((f.checkpoint_bytes, f.total_bytes, f.consecutive), (12_000_000, 40_000_000, 1));
-        assert!(f.headline().starts_with("(SK-NET-01) Network error"));
+        // BL4902: the headline is the plain message; the code lives in coded_headline()
+        assert!(f.headline().starts_with("Network error"), "{}", f.headline());
+        assert!(f.coded_headline().starts_with("(SK-NET-01) Network error"), "{}", f.coded_headline());
+
         assert_eq!(f.resume_note(), "Resumes from 12.0 MB of 40.0 MB");
     }
 

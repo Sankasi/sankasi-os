@@ -19,6 +19,29 @@
 set -e
 
 COMPOSITOR="/usr/bin/sankasi-compositor"
+
+# BL4941: whatever way this script ends — the greeter exits, fails early, or
+# greetd kills the wrapper itself when the user session is ready — the greeter
+# compositor must never survive as an orphan (PPID 1) on the session's VT.
+# Without the trap, a TERM aimed at the wrapper (greetd's session teardown)
+# skips the kill/wait lines below and the compositor reparents to init, then
+# fights the user compositor for DRM master (the the test laptop flicker).
+COMPOSITOR_PID=
+bl4941_stop_compositor() {
+    if [ -n "$COMPOSITOR_PID" ] && kill -0 "$COMPOSITOR_PID" 2>/dev/null; then
+        kill -TERM "$COMPOSITOR_PID" 2>/dev/null || true
+        WAITED=0
+        while kill -0 "$COMPOSITOR_PID" 2>/dev/null && [ "$WAITED" -lt 50 ]; do
+            sleep 0.1
+            WAITED=$((WAITED + 1))
+        done
+        kill -KILL "$COMPOSITOR_PID" 2>/dev/null || true
+        wait "$COMPOSITOR_PID" 2>/dev/null || true
+    fi
+}
+trap bl4941_stop_compositor EXIT INT TERM HUP
+# set -e aborts also trigger the EXIT trap; keep going so we always clean up.
+set +e
 GREETER="/usr/bin/sankasi-greeter"
 AGREETY="/usr/sbin/agreety"
 

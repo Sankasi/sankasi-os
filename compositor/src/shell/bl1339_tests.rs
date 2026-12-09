@@ -91,7 +91,7 @@ pub(crate) fn check_edge(s: &CompositorState, frame: &[u8], label: &str) {
     let sigma = if s.windows_dark { glass::material_blur("bar") } else { glass::material_blur("regular") } as f32;
     let analytic = 2.0 * 1.2816 * sigma;
     eprintln!(
-        "{label} dark={} scale={}: 10–90% edge spread {span:.1}px (analytic {analytic:.1}), transmission {}",
+        "{label} dark={} scale={}: 10-90% edge spread {span:.1}px (analytic {analytic:.1}), transmission {}",
         s.windows_dark,
         s.output.buffer_scale(),
         hi - lo
@@ -147,7 +147,7 @@ pub(crate) fn check_edge_acrylic(s: &CompositorState, frame: &[u8], label: &str)
     let sigma = t.blur as f32 / k as f32;
     let analytic = 2.0 * 1.2816 * sigma;
     let slack = crate::window_acrylic::BLUR_DOWNSAMPLE as f32 / k as f32 + 1.5;
-    eprintln!("{label} acrylic dark={} scale={k}: 10–90% edge spread {span:.1}px (analytic {analytic:.1} +-{slack:.1})", s.windows_dark);
+    eprintln!("{label} acrylic dark={} scale={k}: 10-90% edge spread {span:.1}px (analytic {analytic:.1} +-{slack:.1})", s.windows_dark);
     assert!(
         (span - analytic).abs() <= slack,
         "{label}: insufficient/excessive acrylic spread {span:.1}, the analytic width of a {sigma} px blur is {analytic:.1} (+-{slack:.1})"

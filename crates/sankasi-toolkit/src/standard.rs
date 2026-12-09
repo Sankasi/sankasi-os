@@ -92,6 +92,10 @@ pub fn field(dark: bool) -> FieldTokens {
 }
 
 /// The switch (design B5): 40 x 22 px, radius 11, an 18 px knob centred at x 11 (off) or 29 (on). Track and knob for off, on and disabled.
+/// BL4971: the light off track was 0xE9EDF2 — near-identical to the white card it sits on, so only the dark knob showed
+/// (review loop13-pc4b proposal 3: "isolated black disks"). The light off track is now the switch_off token's muted tone
+/// (look-and-feel §Toggle rows: the off track is the `switch_off` token, the thumb white), the same value the shell's status
+/// switches paint, and the enabled knob is white in both themes so the knob reads as one white knob on a visible track.
 pub fn switch_track(on: bool, enabled: bool, dark: bool) -> [u8; 3] {
     if !enabled {
         return disabled_face(dark);
@@ -100,17 +104,17 @@ pub fn switch_track(on: bool, enabled: bool, dark: bool) -> [u8; 3] {
         (true, true) => rgb(0x3569BD),
         (true, false) => rgb(0x2868C7),
         (false, true) => rgb(0x353639),
-        (false, false) => rgb(0xE9EDF2),
+        // BL4971: was rgb(0xE9EDF2) — invisible on the light window (contrast 1.13:1 against the 0xFBFCFD card)
+        (false, false) => rgb(0x596371),
     }
 }
 
 pub fn switch_knob(on: bool, enabled: bool, dark: bool) -> [u8; 3] {
     if !enabled {
         disabled_fg(dark)
-    } else if on || dark {
-        [255, 255, 255]
     } else {
-        rgb(0x1C2028)
+        // BL4971: white in both themes (was 0x1C2028 in the light off state — the black disk the review flagged)
+        [255, 255, 255]
     }
 }
 
@@ -193,5 +197,25 @@ mod tests {
             let c = contrast(switch_knob(true, false, dark), switch_track(true, false, dark));
             assert!((2.0..=3.0).contains(&c), "dark={dark}: disabled knob {c:.2}:1");
         }
+    }
+
+    /// BL4971 (loop13-pc4b proposal 3): in the LIGHT theme the off track was 0xE9EDF2 — near-identical to the white
+    /// card it sits on — and the knob 0x1C2028, so every off switch read as an isolated black disk. Both renderers
+    /// (controls.rs and controls_skia.rs) take these values, so the fix lands here: the light off track is the
+    /// switch_off token's muted tone (a visible track, contrast >= 3:1 against the knob) and the enabled knob is
+    /// white in both themes, one white knob in a visible track.
+    #[test]
+    fn bl4971_light_off_switch_has_a_visible_track_and_a_white_knob() {
+        let track = switch_track(false, true, false);
+        let knob = switch_knob(false, true, false);
+        assert_ne!(track, rgb(0xE9EDF2), "the light off track is not the old invisible tone");
+        assert_eq!(knob, [255, 255, 255], "the enabled knob is white in both themes");
+        // the track is visible: it sits on a near-white card (0xFBFCFD), so it must not be one itself
+        assert!(contrast(track, [0xFB, 0xFC, 0xFD]) >= 1.5, "the light off track reads against the light card");
+        // and the white knob still reads on it (the same rule the design B5 test applies to the dark theme)
+        assert!(contrast(knob, track) >= 3.0, "the light off knob reads on the track");
+        // dark theme keeps the BL4726 values
+        assert_eq!(switch_track(false, true, true), rgb(0x353639));
+        assert_eq!(switch_knob(false, true, true), [255, 255, 255]);
     }
 }

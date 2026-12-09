@@ -26,6 +26,8 @@ pub struct Request {
     pub highlight: Option<String>,
     pub panel: Option<String>,
     pub notif_app: Option<String>,
+    /// BL4954: open the Notifications pane on the labelled history view.
+    pub notif_history: bool,
     pub retry_update: bool,
 }
 
@@ -38,6 +40,7 @@ impl Request {
             highlight: var("SANKASI_SETTINGS_HIGHLIGHT"),
             panel: var("SANKASI_SETTINGS_PANEL"),
             notif_app: var("SANKASI_SETTINGS_NOTIF_APP"),
+            notif_history: var("SANKASI_SETTINGS_NOTIF_HISTORY").is_some(),
             retry_update: args.iter().any(|a| a == "--retry-update"),
         }
     }

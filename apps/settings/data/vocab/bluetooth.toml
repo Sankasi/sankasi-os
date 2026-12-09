@@ -3,14 +3,16 @@
 
 terms = ["pair", "connect", "device", "headphones", "speaker"]
 
+# BL4995: every control on the page is findable — the power toggle, the scan
+# action and the device list each carry their own search terms.
 [[section]]
 name = "Bluetooth"
-terms = []
+terms = ["on", "off", "toggle", "enable", "disable", "power", "wireless"]
 
 [[section]]
 name = "Discoverable"
-terms = []
+terms = ["scan", "discover", "find", "search", "visible", "detect"]
 
 [[section]]
 name = "Paired Devices"
-terms = []
+terms = ["forget", "unpair", "remove", "battery", "signal", "keyboard", "mouse", "phone"]

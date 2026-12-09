@@ -32,27 +32,40 @@ fn bl1224_compact_location_controls_show_a_folder_and_keep_the_edit_target() {
                     .into_iter()
                     .find(|h| h.act == controls::Act::PathEdit)
                     .unwrap();
+                // BL4936: a narrow window keeps the location context — with the
+                // search idle the path bar is wider than the old 32 px folder
+                // glyph so the protected rightmost breadcrumb segment fits (up
+                // to 120 px). While a compact search is typing it legitimately
+                // expands into the location's space (BL4754), so only the idle
+                // case is pinned here.
+                if !search_active {
+                    assert!(
+                        path.w > 32,
+                        "BL4936: the idle compact location keeps real width (got {})", path.w
+                    );
+                }
+                // BL4936: with the wider bar the drawn crumb (the single rightmost
+                // segment) may register first at the pill centre; both it and the
+                // whole-pill PathEdit open or navigate the location.
+                let mid = controls::at(path.x + path.w / 2, path.y + path.h / 2);
                 assert!(
-                    (24..=32).contains(&path.w),
-                    "exercise the actual compact location layout"
+                    matches!(mid, Some(controls::Act::PathEdit) | Some(controls::Act::Crumb(_))),
+                    "the compact location must still be clickable (got {:?})", mid
                 );
-                assert_eq!(
-                    controls::at(path.x + path.w / 2, path.y + path.h / 2),
-                    Some(controls::Act::PathEdit),
-                    "the compact folder must still open the editable location"
-                );
-                let ink = sankasi_toolkit::render::rgb_to_u32(
+                // BL4936: the wider location bar shows real ink — the location's
+                // crumb text (fg/secondary), not the bare pill.
+                let ink_a = sankasi_toolkit::render::rgb_to_u32(
                     theme.token("secondary").unwrap_or(theme.mut_),
                 );
+                let ink_b = sankasi_toolkit::render::rgb_to_u32(theme.fg);
                 let stride = frame.size_px().0;
                 let mut pixels = 0;
                 for y in
                     frame.px(path.y.max(0))..frame.px((path.y + path.h).min(layout::toolbar_h()))
                 {
                     for x in frame.px(path.x + 2)..frame.px(path.x + path.w - 2) {
-                        pixels += usize::from(
-                            frame.pixels()[(y as u32 * stride + x as u32) as usize] == ink,
-                        );
+                        let p = frame.pixels()[(y as u32 * stride + x as u32) as usize];
+                        pixels += usize::from(p == ink_a || p == ink_b);
                     }
                 }
                 assert!(pixels >= (30.0 * scale * scale) as usize,

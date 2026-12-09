@@ -55,6 +55,66 @@ pub fn soft_shadow(buf: &mut Renderer, x: i32, y: i32, w: u32, h: u32, r: u32) {
     }
 }
 
+/// BL4940 (Liquid Glass, docs/design/owner-reference/liquid-glass.md): the rim that makes a glass surface
+/// read as glass — a 1.5 px inner edge highlight, brightest at the top-left corner and fading round the
+/// edge (rounded-rect SDF so the band follows the corner arc), plus a soft darker inner shadow along the
+/// bottom edge. Shared by the apps' glass surfaces (the Store's BL4923 painter, moved to the toolkit so
+/// every app draws the same material). The owner reference supersedes the older no-specular rule for
+/// SURFACES; icons stay flat. Per physical pixel, anti-aliased by the shared corner coverage.
+pub fn rim_light(buf: &mut Renderer, x: i32, y: i32, w: i32, h: i32, r: f32, strength: f32) {
+    if w <= 0 || h <= 0 || strength <= 0.0 {
+        return;
+    }
+    let k = buf.scale_f();
+    let (kx, ky, kw, kh, kr) = ((x as f32) * k, (y as f32) * k, (w as f32) * k, (h as f32) * k, r * k);
+    let band = 1.5 * k;
+    let bottom_band = 6.0 * k;
+    let (bw, bh) = buf.size_px();
+    for py in (y * k as i32)..((y + h) * k as i32) {
+        for pxx in (x * k as i32)..((x + w) * k as i32) {
+            if pxx < 0 || py < 0 || pxx >= bw as i32 || py >= bh as i32 {
+                continue;
+            }
+            let fx = pxx as f32 + 0.5;
+            let fy = py as f32 + 0.5;
+            if fx < kx || fx > kx + kw || fy < ky || fy > ky + kh {
+                continue;
+            }
+            let rr = kr.min(kw / 2.0).min(kh / 2.0).max(0.0);
+            let cx = fx.clamp(kx + rr, kx + kw - rr);
+            let cy = fy.clamp(ky + rr, ky + kh - rr);
+            let cov = (rr - ((fx - cx).powi(2) + (fy - cy).powi(2)).sqrt() + 0.5).clamp(0.0, 1.0);
+            if cov <= 0.0 {
+                continue;
+            }
+            // exact signed distance to the rounded-rect boundary (physical px)
+            let hx = (kw / 2.0 - rr).max(0.0);
+            let hy = (kh / 2.0 - rr).max(0.0);
+            let qx = (fx - (kx + kw / 2.0)).abs() - hx;
+            let qy = (fy - (ky + kh / 2.0)).abs() - hy;
+            let dist = ((qx.max(0.0)).powi(2) + (qy.max(0.0)).powi(2)).sqrt() + qx.max(qy).min(0.0) - rr;
+            // dist < 0 inside; the band hugs the boundary from within
+            let t = (1.0 + dist / band).clamp(0.0, 1.0);
+            // top-left is brightest; the highlight fades to a faint edge by the bottom-right
+            let dir = 1.0 - 0.7 * (((fx - kx) / kw) + ((fy - ky) / kh)) / 2.0;
+            let rim_a = (strength * t * t * dir).clamp(0.0, 1.0);
+            let i = (py as u32 * bw + pxx as u32) as usize;
+            if rim_a > 0.004 {
+                let dst = u32_to_rgb(buf.pixels()[i]);
+                buf.pixels_mut()[i] = rgb_to_u32(mix(dst, [255, 255, 255], rim_a));
+            }
+            // soft inner shadow along the bottom edge (the reference's darker underside)
+            let db = (ky + kh - fy).max(0.0);
+            let sb = (1.0 - db / bottom_band).clamp(0.0, 1.0);
+            let sh_a = (strength * 0.20 * sb * sb).clamp(0.0, 1.0);
+            if sh_a > 0.004 {
+                let dst = u32_to_rgb(buf.pixels()[i]);
+                buf.pixels_mut()[i] = rgb_to_u32(mix(dst, [0, 0, 0], sh_a));
+            }
+        }
+    }
+}
+
 /// The window backdrop: the theme's background lifted toward the top, and a soft accent glow behind the header, so the glass
 /// cards have something to be glass over (a flat fill made them look pasted on).
 pub fn paint_backdrop(buf: &mut Renderer, theme: &Theme) {
@@ -248,5 +308,162 @@ mod bl4722_tests {
             "BL4722: shadow must stay restrained (darkened sum {darkened})"
         );
         assert!(darkened > 0, "BL4722: the shadow still draws");
+    }
+}
+
+/// BL4921 (ux/glass-window-files, docs/design/owner-reference/liquid-glass.md): the Liquid Glass rim
+/// light — a 1-2 px inner edge highlight, brightest at the top-left corner and fading round the
+/// edge. Drawn over an existing glass surface fill; icons stay flat, this lights the surface only.
+pub fn liquid_rim(buf: &mut Renderer, x: i32, y: i32, w: u32, h: u32, r: u32) {
+    let (bw, bh) = buf.size_px();
+    let (x0, y0) = (buf.px(x), buf.px(y));
+    let (x1, y1) = (buf.px(x + w as i32), buf.px(y + h as i32));
+    let (px0, py0, pw, ph, rp) = (x0, y0, x1 - x0, y1 - y0, buf.px(r as i32));
+    let px = buf.pixels_mut();
+    for row in 0..ph {
+        let yy = py0 + row;
+        if yy < 0 || yy >= bh as i32 { continue; }
+        // BL4921: the bottom 2 px band belongs to the bottom inner shadow,
+        // not the rim — otherwise the rim fights the shadow there.
+        if ph - 1 - row < 2 { continue; }
+        for xx in px0.max(0)..(px0 + pw).min(bw as i32) {
+            let dx = (xx - px0) as i32;
+            let dy = row as i32;
+            // only the innermost 2 px band of the rectangle gets the light
+            let inner = dx.min(pw as i32 - 1 - dx).min(dy.min(ph as i32 - 1 - dy));
+            if inner >= 2 { continue; }
+            // BL4921: skip the rounded corner squares — a pixel there belongs to
+            // the fill's own antialiased arc, which the alpha-matte tests pin to
+            // its exact coverage; the rim lights only the flat edge runs.
+            let near_l = dx < rp as i32;
+            let near_r = pw as i32 - 1 - dx < rp as i32;
+            let near_t = dy < rp as i32;
+            let near_b = ph as i32 - 1 - dy < rp as i32;
+            if (near_l || near_r) && (near_t || near_b) { continue; }
+            // how far round the edge this pixel is: 0 at the top-left, 1 at the bottom-right
+            let d = ((dx + dy) as f32 / ((pw + ph) as f32)).clamp(0.0, 1.0);
+            let a = 0.38 * (1.0 - d) * (1.0 - inner as f32 / 2.0);
+            if a <= 0.0 { continue; }
+            let i = (yy as u32 * bw + xx as u32) as usize;
+            let c = u32_to_rgb(px[i]);
+            px[i] = rgb_to_u32(mix(c, [255, 255, 255], a));
+        }
+    }
+}
+
+/// BL4921: the soft darker inner shadow along the bottom edge of a glass surface
+/// (liquid-glass.md: "a soft darker inner shadow at the bottom"). Reaches 10 px up from the edge.
+pub fn liquid_bottom_shadow(buf: &mut Renderer, x: i32, y: i32, w: u32, h: u32, r: u32) {
+    let (bw, bh) = buf.size_px();
+    let (x0, y0) = (buf.px(x), buf.px(y));
+    let (x1, y1) = (buf.px(x + w as i32), buf.px(y + h as i32));
+    let (px0, py0, pw, ph, rp) = (x0, y0, x1 - x0, y1 - y0, buf.px(r as i32));
+    let px = buf.pixels_mut();
+    for row in 0..ph {
+        let yy = py0 + row;
+        if yy < 0 || yy >= bh as i32 { continue; }
+        let inset = corner_inset(row, ph, rp);
+        let from_bottom = py0 + ph - 1 - yy;
+        if from_bottom >= 10 { continue; }
+        for xx in (px0 + inset).max(0)..(px0 + pw - inset).min(bw as i32) {
+            let a = 0.16 * (1.0 - from_bottom as f32 / 10.0);
+            let i = (yy as u32 * bw + xx as u32) as usize;
+            let c = u32_to_rgb(px[i]);
+            px[i] = rgb_to_u32(mix(c, [0, 0, 0], a));
+        }
+    }
+}
+
+#[cfg(test)]
+mod bl4921_tests {
+    use super::*;
+
+    /// BL4921: the rim light is brightest at the top-left edge and fades to nothing by the
+    /// bottom-right: a pixel on the top edge near the left corner lightens more than one on
+    /// the right edge near the bottom corner.
+    #[test]
+    fn bl4921_rim_light_fades_from_top_left_to_bottom_right() {
+        let mut r = Renderer::new(200, 100);
+        r.fill_rect(0, 0, 200, 100, [40, 40, 40]);
+        blend_rounded(&mut r, 10, 10, 180, 80, 12, [60, 60, 60], 1.0);
+        liquid_rim(&mut r, 10, 10, 180, 80, 12);
+        // top edge on its flat run (row 0, past the 12 px corner radius): innermost band
+        let top = u32_to_rgb(r.pixels()[(10 * 200 + 35) as usize]);
+        // right edge, mid-height flat run: innermost band
+        let right = u32_to_rgb(r.pixels()[(50 * 200 + 189) as usize]);
+        let lift = |c: [u8; 3]| c[0] as i32 + c[1] as i32 + c[2] as i32 - 180; // over the 60-grey fill
+        assert!(lift(top) > 10, "BL4921: the top-left rim lights up (lift {})", lift(top));
+        assert!(lift(top) > lift(right), "BL4921: the rim fades toward the bottom-right ({} vs {})", lift(top), lift(right));
+        // the middle of the surface is untouched
+        let mid = u32_to_rgb(r.pixels()[(50 * 200 + 100) as usize]);
+        assert_eq!(mid, [60, 60, 60], "BL4921: the rim only touches the edge band");
+    }
+
+    /// BL4921: the bottom inner shadow darkens the bottom band and nothing above it.
+    #[test]
+    fn bl4921_bottom_inner_shadow_darkens_only_the_bottom_band() {
+        let mut r = Renderer::new(200, 100);
+        r.fill_rect(0, 0, 200, 100, [80, 80, 80]);
+        blend_rounded(&mut r, 10, 10, 180, 80, 12, [80, 80, 80], 1.0);
+        liquid_bottom_shadow(&mut r, 10, 10, 180, 80, 12);
+        let bottom = u32_to_rgb(r.pixels()[(88 * 200 + 100) as usize]);
+        let mid = u32_to_rgb(r.pixels()[(50 * 200 + 100) as usize]);
+        assert!(bottom[0] < 80, "BL4921: the bottom edge darkens ({})", bottom[0]);
+        assert_eq!(mid, [80, 80, 80], "BL4921: the middle is untouched");
+    }
+}
+
+/// BL4940 (Liquid Glass) render tests for the shared rim painter.
+#[cfg(test)]
+mod bl4940_rim_tests {
+    use super::*;
+
+    /// The rim highlight is brightest just inside the top edge; the bottom inner edge
+    /// carries the soft shadow; the highlight fades from top-left to bottom-right.
+    #[test]
+    fn bl4940_rim_is_brightest_top_left_and_bottom_edge_is_shadowed() {
+        let mut b = Renderer::new_scaled_f(120, 120, 2.0);
+        b.clear([10, 10, 14]);
+        blend_rounded(&mut b, 10, 10, 100, 100, 14, [40, 40, 48], 1.0);
+        rim_light(&mut b, 10, 10, 100, 100, 14.0, 1.0);
+        let (bw, _) = b.size_px();
+        let at = |row: i32, col: i32| u32_to_rgb(b.pixels()[(row as u32 * bw + col as u32) as usize]);
+        let lum = sankasi_ui::theme::luminance_y;
+        let interior = at(55 * 2, 60 * 2);
+        let top_rim = at(11 * 2, 60 * 2);
+        let bottom_in = at(107 * 2, 60 * 2);
+        assert!(lum(top_rim) > lum(interior), "the top inner edge must be brighter than the interior");
+        assert!(lum(bottom_in) < lum(interior), "the bottom inner edge must be shadowed");
+        let tl = at(60 * 2, 10 * 2 + 2);
+        let br = at(60 * 2, 10 * 2 + 100 * 2 - 4);
+        assert!(lum(tl) > lum(br), "the rim must fade from top-left to bottom-right");
+    }
+
+    /// strength 0 draws nothing: the accessibility paths can skip the rim.
+    #[test]
+    fn bl4940_zero_strength_rim_is_a_no_op() {
+        let mut b = Renderer::new_scaled_f(60, 60, 2.0);
+        b.clear([8, 8, 10]);
+        blend_rounded(&mut b, 10, 10, 40, 40, 8, [40, 40, 48], 1.0);
+        let before = b.pixels().to_vec();
+        rim_light(&mut b, 10, 10, 40, 40, 8.0, 0.0);
+        assert_eq!(before, b.pixels(), "strength 0 must not change a pixel");
+    }
+
+    /// A straight-edged band (r 0, the toolbar treatment) keeps the rim inside its rect.
+    #[test]
+    fn bl4940_straight_band_keeps_the_rim_inside_its_rect() {
+        let mut b = Renderer::new_scaled_f(100, 40, 2.0);
+        b.clear([8, 8, 10]);
+        blend_rounded(&mut b, 0, 0, 100, 20, 0, [40, 40, 48], 1.0);
+        rim_light(&mut b, 0, 0, 100, 20, 0.0, 1.0);
+        let (bw, bh) = b.size_px();
+        let px = b.pixels();
+        // nothing below the band (the band is 20 logical = 40 physical px tall)
+        let below = px[(45 * bw + 50) as usize];
+        assert_eq!(u32_to_rgb(below), [8, 8, 10], "nothing outside the band");
+        // the top edge band is lifted
+        let top = u32_to_rgb(px[(1 * bw + 50) as usize]);
+        assert!(top[0] > 60, "the band's top edge carries the highlight: {top:?}");
     }
 }

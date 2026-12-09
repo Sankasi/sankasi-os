@@ -643,6 +643,10 @@ impl Theme {
             "panel" => self.panel,
             "fg" => self.fg,
             "mut" | "muted" => self.mut_,
+            // BL4972: the semantic spellings Settings (Users, and dozens of panes), Files and the Store ask for resolve to
+            // the muted role instead of falling through to None and hardcoded pale fallbacks ([146,156,168] et al. fail AA
+            // on the light panel); mut_ itself reads at 5.9:1 on light panel and 6.4:1 on dark panel, above the 4.5:1 AA bar.
+            "text_secondary" | "secondary" => self.mut_,
             // BL1813: the off track of every switch (the shell's status switches and Settings' toolkit switch): one token, the muted tone
             "switch_off" => self.mut_,
             "line" => self.line,
@@ -653,6 +657,9 @@ impl Theme {
             "danger" => self.danger,
             "ok" => self.ok,
             "warn" => self.warn,
+            // BL4868: several panes ask for "warning" and fell through to the hex parser (None), landing on
+            // hardcoded pale-amber fallbacks that fail contrast in the light theme; resolve it to the warn role.
+            "warning" => self.warn,
             "side" => self.side,
             "hover" => self.hover,
             _ => self.x.get(n).copied().or_else(|| {
@@ -1214,6 +1221,37 @@ mod bl2012_text_link_contrast_tests {
             "BL2012: text_link {:?} luminance {:.3} must exceed accent {:?} luminance {:.3}",
             link, lum(link), accent, lum(accent)
         );
+    }
+}
+
+// ── BL4972: the semantic secondary-text spellings resolve to the muted role, which reads at AA ──
+
+#[cfg(test)]
+mod bl4972_secondary_text_contrast_tests {
+    use super::*;
+
+    /// BL4972: Settings > Users, Files sidebar and the Store ask for "text_secondary" / "secondary";
+    /// before this they fell through `token` to None and the callers landed on hardcoded pale
+    /// fallbacks ([146,156,168] et al.) that fail AA on the light panel. The token must resolve to
+    /// the muted role, and the muted role must read at least 4.5:1 on the panel and sidebar
+    /// surfaces at 1x in both themes.
+    #[test]
+    fn bl4972_secondary_token_resolves_to_muted_and_meets_aa_on_panel_surfaces() {
+        for (label, theme) in [("dark", Theme::dark()), ("light", Theme::light())] {
+            assert_eq!(theme.token("text_secondary"), Some(theme.mut_), "{label}: text_secondary must resolve to mut_");
+            assert_eq!(theme.token("secondary"), Some(theme.mut_), "{label}: secondary must resolve to mut_");
+            for (surface_name, surface) in [
+                ("panel", theme.panel),
+                ("sidebar", theme.side),
+            ] {
+                let ratio = contrast(theme.mut_, surface);
+                assert!(
+                    ratio >= 4.5,
+                    "BL4972 FAIL ({label}): muted {:?} on {surface_name} {:?} contrast {ratio:.2}:1 < 4.5:1",
+                    theme.mut_, surface
+                );
+            }
+        }
     }
 }
 

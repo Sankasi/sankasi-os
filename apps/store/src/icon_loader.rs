@@ -1,3 +1,5 @@
+// BL4845 warnings sweep: items here are test scaffolding or kept for planned use; no runtime behaviour change.
+#![allow(dead_code)]
 //! Icon loader: resolves AppStream icon names to PNG/SVG file paths using
 //! the freedesktop icon theme specification. Searches hicolor and default
 //! themes in standard XDG icon directories at 48px and 64px sizes.

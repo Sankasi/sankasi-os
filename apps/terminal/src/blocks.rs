@@ -13,6 +13,8 @@ pub const MAX_RECORDS: usize = 1000;
 /// One finished command.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CommandRecord {
+    /// The typed command line as it stood when the shell started it (BL4960).
+    pub command: String,
     pub exit_code: i32,
     pub duration_ms: u64,
 }
@@ -22,6 +24,8 @@ pub struct CommandRecord {
 pub struct CommandLog {
     pub records: VecDeque<CommandRecord>,
     running_since: Option<Instant>,
+    /// BL4960: the typed command line noted at OSC 133 C, committed into the record at D.
+    pending_command: Option<String>,
 }
 
 impl CommandLog {
@@ -45,7 +49,8 @@ impl CommandLog {
                     .and_then(|s| s.trim().parse::<i32>().ok())
                     .unwrap_or(0);
                 let duration_ms = now.saturating_duration_since(start).as_millis() as u64;
-                self.records.push_back(CommandRecord { exit_code, duration_ms });
+                let command = self.pending_command.take().unwrap_or_default();
+                self.records.push_back(CommandRecord { command, exit_code, duration_ms });
                 while self.records.len() > MAX_RECORDS {
                     self.records.pop_front();
                 }
@@ -62,6 +67,59 @@ impl CommandLog {
     /// How long the current command has been running.
     pub fn running_for(&self, now: Instant) -> Option<Duration> {
         self.running_since.map(|s| now.saturating_duration_since(s))
+    }
+
+    /// BL4960: note the typed command line while the shell runs it (called at OSC 133 C,
+    /// when the prompt row still shows it). Bounded to 200 chars.
+    pub fn note_command(&mut self, text: &str) {
+        let t = text.trim();
+        if !t.is_empty() {
+            self.pending_command = Some(t.chars().take(200).collect());
+        }
+    }
+
+    /// BL4960: commands matching `query` (case-insensitive substring; empty matches all),
+    /// newest first, consecutive duplicates collapsed. Empty history or query is fine.
+    pub fn history_matches(&self, query: &str) -> Vec<String> {
+        let q = query.to_lowercase();
+        let mut out: Vec<String> = Vec::new();
+        for r in self.records.iter().rev() {
+            if !q.is_empty() && !r.command.to_lowercase().contains(&q) {
+                continue;
+            }
+            if out.last().is_none_or(|last| last.as_str() != r.command) {
+                out.push(r.command.clone());
+            }
+        }
+        out
+    }
+
+    /// BL4960: a short readable label for the command in the status strip (first word,
+    /// or first two when the first is a path, capped at 20 chars).
+    pub fn short_command(command: &str) -> String {
+        let trimmed = command.trim();
+        if trimmed.is_empty() {
+            return String::new();
+        }
+        let mut words = trimmed.split_whitespace();
+        let first = words.next().unwrap_or("");
+        let name = std::path::Path::new(first)
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| first.to_string());
+        let mut label = name;
+        if let Some(second) = words.next() {
+            let candidate = format!("{label} {second}");
+            if candidate.chars().count() <= 20 {
+                label = candidate;
+            }
+        }
+        let mut label: String = label.chars().take(20).collect();
+        if let Some(trailing) = label.chars().last().filter(|c| !c.is_alphanumeric()) {
+            label.pop();
+            let _ = trailing;
+        }
+        label
     }
 }
 
@@ -91,12 +149,17 @@ pub fn status_text(shell: &str, cols: usize, rows: usize, log: &CommandLog, now:
         return StatusText { left, right: format!("running {}", format_duration(run.as_millis() as u64)), failed: false, running: true };
     }
     match log.last() {
-        Some(r) => StatusText {
-            left,
-            right: format!("exit {}  \u{2022}  {}", r.exit_code, format_duration(r.duration_ms)),
-            failed: r.exit_code != 0,
-            running: false,
-        },
+        Some(r) => {
+            // BL4960: name the command that finished, so the status reads "false — exit 1", not a bare code.
+            let cmd = CommandLog::short_command(&r.command);
+            let head = if cmd.is_empty() { String::new() } else { format!("{cmd}  \u{2014}  ") };
+            StatusText {
+                left,
+                right: format!("{head}exit {}  \u{2022}  {}", r.exit_code, format_duration(r.duration_ms)),
+                failed: r.exit_code != 0,
+                running: false,
+            }
+        }
         None => StatusText { left, right: String::new(), failed: false, running: false },
     }
 }
@@ -146,7 +209,43 @@ mod tests {
         let t0 = Instant::now();
         assert!(log.on_osc133(&p(&["133", "C"]), t0));
         assert!(log.on_osc133(&p(&["133", "D", "2"]), t0 + Duration::from_millis(1500)));
-        assert_eq!(log.last(), Some(&CommandRecord { exit_code: 2, duration_ms: 1500 }));
+        assert_eq!(log.last(), Some(&CommandRecord { command: String::new(), exit_code: 2, duration_ms: 1500 }));
+    }
+
+    #[test]
+    fn bl4960_note_command_carries_into_the_record() {
+        let mut log = CommandLog::default();
+        let t0 = Instant::now();
+        log.note_command("  cargo test -q  ");
+        log.on_osc133(&p(&["133", "C"]), t0);
+        log.on_osc133(&p(&["133", "D", "0"]), t0 + Duration::from_millis(120));
+        assert_eq!(log.last().unwrap().command, "cargo test -q");
+        // a command start with nothing noted leaves an empty command
+        log.on_osc133(&p(&["133", "C"]), t0);
+        log.on_osc133(&p(&["133", "D", "1"]), t0);
+        assert_eq!(log.last().unwrap().command, "");
+    }
+
+    #[test]
+    fn bl4960_history_matches_filters_and_collapses_duplicates_newest_first() {
+        let mut log = CommandLog::default();
+        let t = Instant::now();
+        for (cmd, code) in [("cargo build", "0"), ("cargo test", "1"), ("cargo test", "1"), ("ls -la", "0")] {
+            log.note_command(cmd);
+            log.on_osc133(&p(&["133", "C"]), t);
+            log.on_osc133(&p(&["133", "D", code]), t);
+        }
+        assert_eq!(log.history_matches(""), ["ls -la", "cargo test", "cargo build"]);
+        assert_eq!(log.history_matches("TEST"), ["cargo test"]);
+        assert!(log.history_matches("nope").is_empty());
+    }
+
+    #[test]
+    fn bl4960_short_command_names_the_binary() {
+        assert_eq!(CommandLog::short_command("/usr/bin/htop --tree"), "htop --tree");
+        assert_eq!(CommandLog::short_command("cargo"), "cargo");
+        assert_eq!(CommandLog::short_command(""), "");
+        assert_eq!(CommandLog::short_command("a-very-long-command-name-that-keeps-going"), "a-very-long-command");
     }
 
     #[test]
@@ -195,9 +294,20 @@ mod tests {
         log.on_osc133(&p(&["133", "C"]), t);
         let s = status_text("bash", 96, 28, &log, t + Duration::from_secs(3));
         assert!(s.running && s.right == "running 3.0 s");
+        log.note_command("false");
         log.on_osc133(&p(&["133", "D", "127"]), t + Duration::from_secs(3));
         let s = status_text("bash", 96, 28, &log, t + Duration::from_secs(4));
-        assert!(s.failed && s.right.starts_with("exit 127"));
+        assert!(s.failed && s.right.starts_with("false  \u{2014}  exit 127"));
+    }
+
+    #[test]
+    fn bl4960_status_right_is_a_bare_code_when_the_command_was_not_noted() {
+        let mut log = CommandLog::default();
+        let t = Instant::now();
+        log.on_osc133(&p(&["133", "C"]), t);
+        log.on_osc133(&p(&["133", "D", "1"]), t);
+        let s = status_text("bash", 96, 28, &log, t);
+        assert!(s.right.starts_with("exit 1"), "{}", s.right);
     }
 
     /// Real bash: the integration script makes it emit C and D with the right status.

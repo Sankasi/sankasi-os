@@ -56,7 +56,7 @@ fn bl4812_the_glass_frame_root_is_the_acrylic_in_both_themes() {
         assert_eq!(argb.len(), 900 * 640, "dark={dark}: one premultiplied pixel per frame px");
         // the root (top-left, no content there on the Welcome step) is alpha 0
         let a = |p: u32| (p >> 24) & 0xFF;
-        assert_eq!(a(argb[0]), 0, "dark={dark}: the glass frame's root is alpha 0 — the acrylic shows");
+        assert_eq!(a(argb[0]), 0, "dark={dark}: the glass frame's root is alpha 0 - the acrylic shows");
         assert_eq!(a(argb[899]), 0, "dark={dark}: the top edge is the acrylic too");
         // the window is MOSTLY backdrop: no whole-frame fill hides the material
         let transparent = argb.iter().filter(|&&p| a(p) == 0).count();

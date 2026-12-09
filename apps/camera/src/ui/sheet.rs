@@ -460,6 +460,11 @@ impl CameraUi {
         // glass: the blurred backdrop under a tint; opaque with Reduce Transparency
         let tint = theme.token("sheet").unwrap_or_else(|| tok(theme, "popover"));
         glass_fill(buf, (r.0, r.1, r.2, r.3), 20.0, tint, theme.reduce_transparency);
+        // BL4939 (ux/glass-window-media-apps): the sheet is a glass card — it carries the rim
+        // light per liquid-glass.md (opaque with Reduce Transparency stays as it was).
+        if !theme.reduce_transparency {
+            sankasi_toolkit::glass::rim_light(buf, r.0, r.1, r.2, r.3, 20.0, 0.45);
+        }
         ring_rrect(buf, r, 20.0, 1.0, tok(theme, "border"), 1.0);
         self.hits.add(r, "sheet");
         // the title: title3, 12 px from the top

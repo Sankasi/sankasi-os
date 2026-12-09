@@ -1,3 +1,5 @@
+// BL4845 warnings sweep: items here are test scaffolding or kept for planned use; no runtime behaviour change.
+#![allow(dead_code)]
 //! Flatpak backend trait and fake implementation for headless testing.
 //!
 //! Mirrors `PackageKitBackend` but targets `flatpak` CLI for install/remove/update

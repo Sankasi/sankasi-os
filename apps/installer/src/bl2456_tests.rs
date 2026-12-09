@@ -119,7 +119,7 @@ fn bl2456_install_button_insensitive_when_disk_too_small() {
     let state = small_disk_summary_state();
     assert!(
         state.disk_too_small(),
-        "BL2456: precondition — disk must be too small"
+        "BL2456: precondition - disk must be too small"
     );
     // primary_enabled_with_disk must return false for Summary step with small disk.
     let enabled = look::primary_enabled_with_disk(state.step, &state.erase_confirmation, true);

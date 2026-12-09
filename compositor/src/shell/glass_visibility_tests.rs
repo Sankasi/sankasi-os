@@ -336,14 +336,17 @@ fn bl1220_visible_glass_and_sharp_text_are_preserved_on_gpu() {
                 "glass must be measured on the layered GPU path"
             );
             let frame = gpu.read_offscreen().expect("BL1220 GPU readback");
-            let mut opaque_glyphs = 0;
+            // BL4918: the parity bound scales with the active tint clamp: the clamp lays up to +0.40 of the tint over the backdrop, and the CPU and GPU round that heavy mix a few levels apart (the old fixed 2 assumed the light +0.06 clamp)
+                    let clamp_delta = crate::shell::glass::clamp_log().iter().map(|(_, d)| *d).fold(0.0f32, f32::max);
+                    let parity = 2 + (12.0 * clamp_delta).ceil() as i32;
+                    let mut opaque_glyphs = 0;
             for y in 4..r.height - 4 {
                 for x in 4..r.width - 4 {
                     let p = (y * r.width + x) as usize;
                     let src = p * 4;
                     let dst = (((r.y as u32 + y) * W + r.x as u32 + x) * 4) as usize;
                     for c in 0..3 {
-                        assert!(frame[dst + c].abs_diff(cpu[dst + c]) <= 2,
+                        assert!(frame[dst + c].abs_diff(cpu[dst + c]) as i32 <= parity,
                             "CPU/GPU glass mismatch dark={dark} popover={popover} ({x},{y}): {:?} vs {:?} (tint clamps {:?})",
                             &cpu[dst..dst+3], &frame[dst..dst+3], crate::shell::glass::clamp_log());
                     }
@@ -614,11 +617,11 @@ fn bl4201_the_dark_glass_transmits_the_default_wallpaper_by_the_ruled_amounts() 
 fn bl4201_the_light_theme_glass_values_are_locked() {
     // (material, blur, saturation, tint alpha, lift (None: the token has no lift))
     let locked: [(&str, f64, f64, f64, Option<f64>); 5] = [
-        ("bar", 38.0, 0.8, 0.70, Some(0.05)),
-        ("chrome", 38.0, 1.05, 0.70, None),
-        ("popover", 18.0, 0.95, 0.74, Some(0.05)),
-        ("launcher", 22.0, 0.95, 0.72, Some(0.05)),
-        ("notification", 18.0, 0.95, 0.74, Some(0.05)),
+        ("bar", 48.0, 1.45, 0.38, Some(0.05)),
+        ("chrome", 48.0, 1.45, 0.38, None),
+        ("popover", 52.0, 1.5, 0.38, Some(0.05)),
+        ("launcher", 52.0, 1.5, 0.38, Some(0.05)),
+        ("notification", 52.0, 1.5, 0.38, Some(0.05)),
     ];
     let m = &sankasi_ui::theme::tokens()["material"];
     for (name, blur, sat, tint, lift) in locked {
@@ -633,11 +636,11 @@ fn bl4201_the_light_theme_glass_values_are_locked() {
     }
     // and the dark values of the ruling
     let dark: [(&str, f64, f64, f64, [u64; 3]); 5] = [
-        ("bar", 28.0, 1.18, 0.52, [14, 14, 20]),
-        ("chrome", 28.0, 1.18, 0.52, [14, 14, 20]),
-        ("popover", 16.0, 1.12, 0.54, [16, 16, 22]),
-        ("launcher", 20.0, 1.12, 0.52, [14, 14, 20]),
-        ("notification", 16.0, 1.12, 0.54, [16, 16, 22]),
+        ("bar", 44.0, 1.5, 0.32, [14, 14, 20]),
+        ("chrome", 44.0, 1.5, 0.32, [14, 14, 20]),
+        ("popover", 48.0, 1.6, 0.34, [16, 16, 22]),
+        ("launcher", 48.0, 1.6, 0.34, [14, 14, 20]),
+        ("notification", 48.0, 1.6, 0.34, [16, 16, 22]),
     ];
     for (name, blur, sat, tint, rgb) in dark {
         let v = &m[name];

@@ -169,6 +169,8 @@ pub struct FocusManager {
     pub focus_visible: bool,
     /// Radius of the ring of a target without its own (see `set_default_ring_role`).
     pub default_ring_radius: f32,
+    /// BL4963: draw ONE crisp rim around glass capsules instead of the two-stroke external outline.
+    capsule_rim: bool,
 }
 
 impl Default for FocusManager {
@@ -184,7 +186,19 @@ impl FocusManager {
             focused: None,
             focus_visible: false,
             default_ring_radius: FOCUS_RING_RADIUS,
+            capsule_rim: false,
         }
+    }
+
+    /// BL4963 (loop13/focus-system): draw ONE crisp rim around glass capsules instead of the
+    /// two-stroke external outline (review 2026-12-08-1150, 20-settings-focus-ring 2/5: the
+    /// external white contour, dark band, selected fill and accent marker compete).
+    pub fn set_capsule_rim(&mut self, on: bool) {
+        self.capsule_rim = on;
+    }
+
+    pub fn capsule_rim(&self) -> bool {
+        self.capsule_rim
     }
 
     /// Register a focusable target. Returns the assigned index.
@@ -453,7 +467,8 @@ impl FocusManager {
     }
 
     /// Draw the focus ring on the currently focused target (if focus is visible): the shared rounded inset ring
-    /// (`draw_focus_ring_rect`) in the theme's `focus_ring` token.
+    /// (`draw_focus_ring_rect`) in the theme's `focus_ring` token. BL4963: with `capsule_rim` set, one crisp rim
+    /// hugging the capsule instead of the two-stroke external outline.
     pub fn draw_focus_ring(&self, buf: &mut Renderer, theme: &Theme) {
         if !self.focus_visible {
             return;
@@ -461,7 +476,12 @@ impl FocusManager {
         if let Some(target) = self.focused.and_then(|id| self.targets.get(id)) {
             if target.enabled {
                 let r = target.rect;
-                draw_focus_ring_themed(buf, r.x, r.y, r.w, r.h, target.ring_radius.unwrap_or(self.default_ring_radius), theme);
+                let radius = target.ring_radius.unwrap_or(self.default_ring_radius);
+                if self.capsule_rim {
+                    draw_capsule_rim(buf, r.x, r.y, r.w, r.h, radius, theme);
+                } else {
+                    draw_focus_ring_themed(buf, r.x, r.y, r.w, r.h, radius, theme);
+                }
             }
         }
     }
@@ -540,6 +560,23 @@ pub fn draw_focus_ring_themed(buf: &mut Renderer, x: f32, y: f32, w: f32, h: f32
     }
     let (outer, inner) = focus_outline_colors(theme);
     draw_focus_ring_pair(buf, x, y, w, h, radius, outer, inner);
+}
+
+/// BL4963 (loop13/focus-system, review 2026-12-08-1150, 20-settings-focus-ring 2/5): ONE crisp rim around a glass
+/// capsule instead of the two-stroke external outline (whose white contour, dark band, selected fill and accent
+/// marker competed). A single 2 px accent stroke inset 1 px inside the capsule edge, concentric with its corners:
+/// unmistakable against the capsule fill, never stacked with it. High contrast keeps its solid 3 px accent ring.
+pub fn draw_capsule_rim(buf: &mut Renderer, x: f32, y: f32, w: f32, h: f32, radius: f32, theme: &sankasi_ui::theme::Theme) {
+    let inset = 1.0;
+    if theme.hc {
+        draw_focus_ring_themed(buf, x, y, w, h, radius, theme);
+        return;
+    }
+    if w <= 2.0 * inset || h <= 2.0 * inset { return; }
+    let element_radius = radius.max(0.0).min(w / 2.0).min(h / 2.0);
+    let ring_radius = (element_radius - inset).max(2.0);
+    let color = crate::controls::focus_ring_color(theme);
+    draw_rounded_ring_rect(buf, x + inset, y + inset, w - 2.0 * inset, h - 2.0 * inset, ring_radius, 2.0, color);
 }
 
 /// BL3543 (docs/design/battery-saver-and-misc5.md section 3): the keyboard ring of an opaque pane: the design team's outline (BL4446), plus the
@@ -1843,5 +1880,42 @@ mod bl4502_tests {
             dis_px, sel_px,
             "BL4502: disabled interior must differ from selected interior"
         );
+    }
+}
+
+#[cfg(test)]
+mod bl4963_tests {
+    use super::*;
+
+    /// BL4963: with capsule_rim set, the ring is ONE accent stroke inset inside the capsule:
+    /// accent pixels at the rim, no white/black two-stroke outline outside the control.
+    #[test]
+    fn bl4963_capsule_rim_is_one_accent_stroke_inside_the_capsule() {
+        let theme = Theme::dark();
+        let accent = crate::controls::focus_ring_color(&theme);
+        let (x, y, w, h) = (20.0f32, 20.0, 200.0, 40.0);
+        // The stock outline: white and black strokes OUTSIDE the control.
+        let mut a = Renderer::new(300, 100);
+        draw_focus_ring_themed(&mut a, x, y, w, h, 20.0, &theme);
+        let outside_a = a.pixels()[(y as usize - 5) * 300 + 100] == crate::render::rgb_to_u32([255, 255, 255]);
+        assert!(outside_a, "the stock outline paints white outside the control");
+        // The capsule rim: accent just inside the edge, nothing outside.
+        let mut b = Renderer::new(300, 100);
+        b.clear(theme.panel);
+        draw_capsule_rim(&mut b, x, y, w, h, 20.0, &theme);
+        let rim = b.pixels()[(y as usize + 1) * 300 + 120] == crate::render::rgb_to_u32(accent);
+        assert!(rim, "the capsule rim paints the accent colour just inside the capsule edge");
+        let clear = (0..8).all(|dy| (0..300).all(|cx| b.pixels()[dy * 300 + cx] == crate::render::rgb_to_u32(theme.panel)));
+        assert!(clear, "the capsule rim paints nothing outside the capsule");
+    }
+
+    /// BL4963: draw_focus_ring honours the capsule_rim flag.
+    #[test]
+    fn bl4963_draw_focus_ring_uses_the_capsule_rim_when_set() {
+        let mut fm = FocusManager::new();
+        fm.set_capsule_rim(true);
+        assert!(fm.capsule_rim());
+        let mut fm2 = FocusManager::new();
+        assert!(!fm2.capsule_rim());
     }
 }

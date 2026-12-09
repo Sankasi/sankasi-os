@@ -10,6 +10,8 @@
 
 use std::fs;
 use std::io::{self, Write};
+#[cfg(test)]
+mod bl4904_tests;
 use std::path::{Path, PathBuf};
 
 /// Screenshot capture mode.
@@ -436,16 +438,14 @@ fn main() {
     // visible output but validates that all icon_tile / icon_glyph calls resolve
     // against the theme and icon cache at runtime.
     {
-        use sankasi_appui::Fonts;
-        use sankasi_toolkit::icons::IconCache;
-        use sankasi_toolkit::render::Renderer;
-        use sankasi_ui::theme::Theme;
+        #[allow(unused_imports)]
+        use {sankasi_appui::Fonts, sankasi_toolkit::icons::IconCache, sankasi_toolkit::render::Renderer, sankasi_ui::theme::Theme};
         let ui_mode = match mode {
             CaptureMode::FullScreen => ui::CaptureModeUi::FullScreen,
             CaptureMode::AreaSelect => ui::CaptureModeUi::AreaSelect,
             CaptureMode::ActiveWindow => ui::CaptureModeUi::ActiveWindow,
         };
-        let theme = Theme::dark();
+        let theme = sankasi_ui::theme::current_theme();
         let mut fonts = Fonts::new();
         let mut icons = IconCache::new();
         let mut buf = Renderer::new_scaled_f(900, 508, 2.0);

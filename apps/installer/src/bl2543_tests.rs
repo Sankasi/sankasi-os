@@ -3,9 +3,9 @@
 //! amber "Has X" pill (the `warning` token). Choosing such a disk shows the 48 px warning banner below the list and turns the footer's
 //! Next into the filled `danger` "Erase and Install" button; choosing a blank disk shows neither.
 use super::*;
-use crate::interact::{self, Hit, Outcome};
 use crate::state::{DetectedOs, DiskInfo, Step};
 
+use crate::interact::{self, Hit, Outcome};
 const GIB: u64 = 1024 * 1024 * 1024;
 
 fn frame(state: &InstallerState) -> (Renderer, Theme) {

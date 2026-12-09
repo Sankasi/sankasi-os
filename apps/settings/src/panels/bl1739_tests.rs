@@ -92,7 +92,7 @@ fn bl1739_no_inner_frame_preview_starts_at_card_origin() {
         let pixel = pixels[idx];
         assert_ne!(
             pixel, card_u32,
-            "BL1739: pixel at ({px},{py}) is card surface — inner frame still present. \
+            "BL1739: pixel at ({px},{py}) is card surface - inner frame still present. \
              Preview must start at card origin with no inset gap."
         );
     }
@@ -159,7 +159,7 @@ fn bl1739_one_container_around_preview() {
 
     assert_eq!(
         inner_border_count, 0,
-        "BL1739: found {inner_border_count} border pixels at inner offset — \
+        "BL1739: found {inner_border_count} border pixels at inner offset - \
          nested frame still present. Expected zero (one container only)."
     );
 }

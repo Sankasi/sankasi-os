@@ -41,7 +41,7 @@ fn bl2824_exit_code_line_contains_muted_format() {
 fn bl2824_error_uses_danger_sgr_sequence() {
     let mut t = TerminalState::new(80, 24, 1000);
     // Feed the same SGR sequence that write_file_not_found_error uses
-    t.feed_styled_line("\x1b[31mError: File not found — /test\x1b[0m");
+    t.feed_styled_line("\x1b[31mError: File not found - /test\x1b[0m");
     // After processing \x1b[31m, current_fg should be set to palette[1] (red/danger)
     // Then \x1b[0m resets it. We verify the cell was written with the red fg.
     let row = if t.cursor.0 > 0 { t.cursor.0 - 1 } else { 0 };

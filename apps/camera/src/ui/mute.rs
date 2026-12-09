@@ -179,6 +179,10 @@ impl CameraUi {
         let box_ = ((w - (tw + 40)) / 2, 56, tw + 40, 36);
         let tint = theme.token("hud").unwrap_or_else(|| tok(theme, "popover"));
         glass_fill(buf, box_, 12.0, tint, theme.reduce_transparency);
+        // BL4939 (ux/glass-window-media-apps): the HUD is a glass card with the rim light.
+        if !theme.reduce_transparency {
+            sankasi_toolkit::glass::rim_light(buf, box_.0, box_.1, box_.2, box_.3, 12.0, 0.45);
+        }
         ring_rrect(buf, box_, 12.0, 1.0, tok(theme, "border"), 1.0);
         text_row(buf, &mut fonts.body, box_.0 + 20, box_.1, box_.3, &text, tok(theme, "text_primary"));
         if let Some(snap) = snapshot {

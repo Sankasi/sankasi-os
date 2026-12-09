@@ -155,7 +155,7 @@ pub fn format_last_unlock(t: Option<SystemTime>) -> String {
             let day = rem % 30 + 1;
             format!("{:04}-{:02}-{:02} {:02}:{:02}", y, mo.min(12), day.min(28), h, m)
         }
-        None => "—".to_string(),
+        None => "-".to_string(),
     }
 }
 
@@ -253,10 +253,10 @@ Keyslots:
     /// BL2726: format_last_unlock formats timestamps and returns dash for None.
     #[test]
     fn bl2726_format_last_unlock_formats_and_handles_none() {
-        assert_eq!(format_last_unlock(None), "—", "BL2726: None must produce dash");
+        assert_eq!(format_last_unlock(None), "-", "BL2726: None must produce dash");
         let epoch = SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
         let s = format_last_unlock(Some(epoch));
-        assert!(!s.is_empty() && s != "—", "BL2726: valid timestamp must produce non-dash string: {}", s);
+        assert!(!s.is_empty() && s != "-", "BL2726: valid timestamp must produce non-dash string: {}", s);
         assert!(s.contains("2023"), "BL2726: 1.7e9 epoch must be in 2023: {}", s);
     }
 

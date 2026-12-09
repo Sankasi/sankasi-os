@@ -134,7 +134,7 @@ pub fn layout(p: &Properties, w: u32, h: u32, font: &mut FontCache) -> Layout {
     let x0 = dx + PAD;
     let mut tabs = Vec::new();
     let mut tx = x0;
-    let mut head = FontCache::for_role(sankasi_toolkit::typography::Role::Headline);
+    let head = FontCache::for_role(sankasi_toolkit::typography::Role::Headline);
     for (label, tab) in tab_list() {
         let tw = head.measure(label).ceil() as i32 + 24;
         tabs.push((tab, (tx, dy + PAD, tw, TAB_H)));
@@ -438,7 +438,7 @@ fn draw_general(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, p: &Pro
     let mut btn_font = FontCache::for_role(sankasi_toolkit::typography::Role::Body);
     let adv_w = btn_font.measure(adv_label).ceil() as i32 + 24;
     let adv_x = lx + LABEL_W;
-    let accent = theme.token("accent").unwrap_or(theme.accent);
+    let _accent = theme.token("accent").unwrap_or(theme.accent);
     let action = ink(theme, "text_action");
     aa_round_rect(buf, adv_x as f32, adv_y as f32, adv_w as f32, 28.0, 6.0, action);
     text_at(buf, &mut btn_font, adv_label, adv_x + 12, adv_y + 4, 20, [255, 255, 255]);

@@ -215,3 +215,47 @@ fn bl2526_tiling_change_increments_revision() {
         "BL2526: tiling toggle must increment revision for persistence"
     );
 }
+#[cfg(test)]
+mod bl4888_layouts {
+    use crate::model::{PaneModel, TileZone};
+    
+    #[test]
+    fn save_apply_and_delete_a_named_layout() {
+        let mut m = PaneModel::new();
+        let (a, b) = (1u64, 2u64);
+        m.set_tile(a, TileZone::LeftHalf, None);
+        m.set_tile(b, TileZone::RightHalf, None);
+        // fewer than two tiled windows is not a layout
+        let mut one = PaneModel::new();
+        one.set_tile(a, TileZone::LeftHalf, None);
+        assert!(one.save_layout("solo", &[a]).is_err());
+        assert!(one.layouts().is_empty());
+        // save, list, read back
+        let n = m.save_layout("doc side-by-side", &[a, b]).expect("two tiled windows");
+        assert_eq!(n, 2);
+        assert_eq!(m.layout("doc side-by-side").unwrap().zones, vec![TileZone::LeftHalf, TileZone::RightHalf]);
+        assert_eq!(m.layouts().len(), 1);
+        // saving the same name replaces, not duplicates
+        m.set_tile(b, TileZone::TopRight, None);
+        m.save_layout("doc side-by-side", &[a, b]).unwrap();
+        assert_eq!(m.layouts().len(), 1);
+        assert_eq!(m.layout("doc side-by-side").unwrap().zones.last(), Some(&TileZone::TopRight));
+        // delete
+        assert!(m.delete_layout("doc side-by-side"));
+        assert!(!m.delete_layout("doc side-by-side"));
+        assert!(m.layouts().is_empty());
+    }
+
+    #[test]
+    fn layouts_persist_through_the_state_file() {
+        let mut m = PaneModel::new();
+        let (a, b) = (1u64, 2u64);
+        m.set_tile(a, TileZone::LeftThird, None);
+        m.set_tile(b, TileZone::RightTwoThirds, None);
+        m.save_layout("thirds", &[a, b]).unwrap();
+        let text = m.to_json();
+        let mut back = PaneModel::from_json(&text).expect("state file round-trips");
+        assert_eq!(back.layout("thirds").unwrap().zones, vec![TileZone::LeftThird, TileZone::RightTwoThirds]);
+        assert!(back.delete_layout("thirds"));
+    }
+}

@@ -95,11 +95,21 @@ mod tests {
         let focus = crate::focusnav::FilesFocus::new();
         let f = crate::glass_frame(&mut black, &mut white, &theme, &mut font, &mut icons, &model, &sidebar, &toolbar, &content, &focus);
         let alpha = |x: u32, y: u32| f[(y * 1280 + x) as usize] >> 24;
-        assert_eq!(alpha(1270, 790), 0, "the page is see-through");
+        // BL4948: the footer band (the bottom 28 px) carries the band backing now, not
+        // alpha 0; the page probe moves above it, and the canvas probe accepts the faint
+        // card backing (a low translucent alpha), never the opaque fill.
+        let footer_a = alpha(1270, 790);
+        assert!(footer_a > 0 && footer_a < 255, "the footer band is translucent, not opaque: {footer_a}");
+        let page_a = alpha(1270, 750);
+        assert!(page_a <= 32, "the page is see-through (only the faint card backing): {page_a}");
         assert_eq!(alpha(200, 600), 0, "the sidebar is see-through below its rows");
+        // BL4948: the canvas and the footer band carry the faint backing now, so "clear"
+        // is alpha 0 plus any low translucent backing alpha (<= 32); the majority of the
+        // frame must still be see-through, not the opaque fill that painted over the glass.
         let clear = f.iter().filter(|p| **p >> 24 == 0).count();
+        let faint = f.iter().filter(|p| { let a = **p >> 24; a > 0 && a <= 32 }).count();
         let opaque = f.iter().filter(|p| **p >> 24 == 255).count();
-        assert!(clear > f.len() / 5, "{clear} of {} clear", f.len());
+        assert!(clear + faint > f.len() * 2 / 5, "clear {clear} + faint {faint} of {}", f.len());
         assert!(opaque > 3_000, "something is drawn: {opaque}");
         assert_eq!(sankasi_toolkit::window_focus::glass_key(), None);
         if let Ok(path) = std::env::var("SANKASI_DUMP_GLASS") {

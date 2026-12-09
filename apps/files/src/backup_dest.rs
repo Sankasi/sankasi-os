@@ -250,7 +250,7 @@ fn is_eject_safe(path: &Path) -> bool {
 // Fake mount table for headless testing
 // ---------------------------------------------------------------------------
 
-/// Override /proc/mounts content for testing. Thread-local so tests don't interfere.
+// Override /proc/mounts content for testing. Thread-local so tests don't interfere.
 thread_local! {
     static FAKE_MOUNTS: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
 }

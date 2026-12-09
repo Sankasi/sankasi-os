@@ -1372,7 +1372,7 @@ mod bl2181_tests {
         assert_eq!(s.step, Step::Welcome);
         assert_eq!(s.focus, 0, "BL2181: initial focus must be on language search field");
 
-        // Type "deu" — should filter to Deutsch.
+        // Type "deu" - should filter to Deutsch.
         s.type_text("deu");
         let filtered = s.filtered_languages();
         assert!(

@@ -8,7 +8,6 @@
 
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
 
 /// BL2736: a configured file share (SMB or NFS).
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]

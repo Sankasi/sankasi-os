@@ -316,7 +316,10 @@ fn draw_at(buf: &mut sankasi_toolkit::render::Renderer, theme: &sankasi_ui::them
     let h = 186;
     let (x, y) = ((width as i32 - w) / 2, (height as i32 - h) / 2);
     controls::aa_round_rect(buf, x as f32, y as f32, w as f32, h as f32, 20.0, theme.panel);
-    font.set_size(18.0 * theme.text_scale);
+    // BL4894: the dialog title comes from the title3 role in design/tokens.json
+    // (18/24 w650) instead of a hard-coded 18 px, so the sheet shares the one type scale.
+    let title3 = &sankasi_ui::theme::tokens()["type"]["scale"]["title3"];
+    font.set_size(title3["size"].as_f64().expect("title3 size token") as f32 * theme.text_scale);
     crate::draw_text_baseline(buf, font, x + 24, y + 38, "Keep these display settings?", theme.fg);
     font.set_size(sankasi_toolkit::BODY_SIZE * theme.text_scale);
     let message = if error().is_some() { "Display request failed. Retry Revert or Keep changes.".to_string() }

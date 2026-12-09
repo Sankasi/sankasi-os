@@ -1,7 +1,7 @@
 //! The Logs Viewer's accessibility tree: the controls and the visible rows, with their names and states (docs/design/logs-viewer.md
 //! 3.2: the priority dot has no text, so a row's name carries its level).
 
-use crate::ui::{level_name, time_cell, Focus, LogsUi, LEVELS};
+use crate::ui::{level_name, time_cell, Focus, LogsUi};
 use sankasi_a11y::provider::Request;
 use sankasi_a11y::{Node, Tree};
 use sankasi_toolkit::focus::Role;

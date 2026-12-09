@@ -310,7 +310,7 @@ impl Alarms {
 
 /// Whether the occurrence of `id` at `at` is in the dismissed list (the same minute: a timer starts the ring a moment after its due time).
 fn dismissed(list: &[(u32, NaiveDateTime)], id: u32, at: NaiveDateTime) -> bool {
-    let minute = |t: NaiveDateTime| t.timestamp().div_euclid(60);
+    let minute = |t: NaiveDateTime| t.and_utc().timestamp().div_euclid(60);
     list.iter().any(|(i, t)| *i == id && minute(*t) == minute(at))
 }
 

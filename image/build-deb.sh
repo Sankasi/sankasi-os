@@ -453,6 +453,8 @@ cp "$CARGO_TARGET_DIR/release/sankasi-polkit-agent" "$STG/usr/bin/"
 install -m 755 "$CARGO_TARGET_DIR/release/sankasi-keyring-prompt" "$STG/usr/bin/"
 mkdir -p "$STG/etc/xdg/autostart"
 install -m 644 "$IMAGE_DIR/autostart/sankasi-keyring-prompt.desktop" "$STG/etc/xdg/autostart/sankasi-keyring-prompt.desktop"
+# BL4914: Sankasi OS /etc/os-release branding (the preinst diverts Debian's base-files copy aside).
+install -m 644 "$IMAGE_DIR/os-release" "$STG/etc/os-release"
 # the notification daemon (org.freedesktop.Notifications + toast surface): started by image/start-session.sh and, as a
 # fallback, by D-Bus activation (the test machine 26 Nov: no daemon, so no toasts and an empty notification centre)
 cp "$CARGO_TARGET_DIR/release/sankasi-notifications" "$STG/usr/bin/"
@@ -649,7 +651,10 @@ fi
 # /usr/share/ciyora/wallpapers; it is the same set of files, so link it to the directory above (one copy): see the
 # rename phase 2 compatibility links.
 DEFAULT_WP="$STG/usr/share/sankasi/wallpapers/default.png"
-if [ -f "$STG/usr/share/sankasi/wallpapers/fluid-default-dark.png" ]; then
+if [ -f "$STG/usr/share/sankasi/wallpapers/sankasi-ribbon-dark.png" ]; then
+    # BL4975: the new original 4K default (tools/wallpaper/wpgen.py); the compositor picks dark or light itself
+    ln -sf sankasi-ribbon-dark.png "$DEFAULT_WP"
+elif [ -f "$STG/usr/share/sankasi/wallpapers/fluid-default-dark.png" ]; then
     # BL2354: the Fluid default (design v3); the compositor picks dark or light itself, default.png is the dark one
     ln -sf fluid-default-dark.png "$DEFAULT_WP"
 elif [ -f "$STG/usr/share/sankasi/wallpapers/aurora.png" ]; then
@@ -905,14 +910,22 @@ cat > "$STG/DEBIAN/preinst" <<'PREINST'
 #!/bin/sh
 set -e
 UNIT=/usr/lib/systemd/system/greetd.service
+OSREL=/etc/os-release
 case "$1" in
     install|upgrade)
         if ! dpkg-divert --list "$UNIT" 2>/dev/null | grep -q 'by sankasi-desktop'; then
             dpkg-divert --package sankasi-desktop --add --rename --divert "$UNIT.distrib" "$UNIT"
         fi
-        # builds before BL1802 shipped the unit as /etc/systemd/system/greetd.service: remove that copy (only ours, by its first line)
-        if [ -f /etc/systemd/system/greetd.service ] && head -1 /etc/systemd/system/greetd.service | grep -q '^# Sankasi OS greetd.service'; then
-            rm -f /etc/systemd/system/greetd.service
+        # BL4914: Sankasi OS branding. Debian's base-files owns /etc/os-release; divert it aside
+        # (same pattern as greetd.service above) and ship ours at that path, so PRETTY_NAME/ID/HOME_URL
+        # say Sankasi OS while Debian's file comes back on remove. base-files upgrades keep writing
+        # to .distrib and never touch ours.
+        if ! dpkg-divert --list "$OSREL" 2>/dev/null | grep -q 'by sankasi-desktop'; then
+            dpkg-divert --package sankasi-desktop --add --rename --divert "$OSREL.distrib" "$OSREL"
+        fi
+        # builds before BL4914 never shipped one: a hand-edited copy in place must not block ours
+        if [ -f "$OSREL" ] && ! grep -q '^ID=sankasi' "$OSREL"; then
+            rm -f "$OSREL"
         fi
         ;;
 esac
@@ -923,12 +936,18 @@ cat > "$STG/DEBIAN/postrm" <<'POSTRM'
 #!/bin/sh
 set -e
 UNIT=/usr/lib/systemd/system/greetd.service
+OSREL=/etc/os-release
 case "$1" in
     remove|purge|abort-install|abort-upgrade|disappear)
         if dpkg-divert --list "$UNIT" 2>/dev/null | grep -q 'by sankasi-desktop'; then
             # our unit is gone (dpkg removed it); an aborted upgrade may leave it: drop it so Debian's can return
             rm -f "$UNIT"
             dpkg-divert --package sankasi-desktop --remove --rename "$UNIT"
+        fi
+        # BL4914: our os-release is gone (dpkg removed it); drop it so Debian's diverted file can return
+        rm -f "$OSREL"
+        if dpkg-divert --list "$OSREL" 2>/dev/null | grep -q 'by sankasi-desktop'; then
+            dpkg-divert --package sankasi-desktop --remove --rename "$OSREL"
         fi
         if [ -d /run/systemd/system ]; then
             systemctl daemon-reload || true

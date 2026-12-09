@@ -696,3 +696,91 @@ fn bl4503_mini_calendar_week_gutter_and_date_hierarchy() {
     });
     assert!(cur_has_content, "BL4503: current-month non-today dates must render in a colour distinct from muted and background");
 }
+
+// BL4904: screen-reader names for every toolbar and sidebar control (the shipped draw_frame
+// populates a11y_labels; these render a frame and check the names are there).
+#[test]
+fn bl4904_toolbar_controls_have_screen_reader_names() {
+    let mut u = ui();
+    let _ = frame(&mut u, (W, H));
+    assert_eq!(u.a11y_labels.get("view:0").unwrap(), "Month view, selected");
+    assert_eq!(u.a11y_labels.get("view:1").unwrap(), "Switch to the Week view");
+    assert_eq!(u.a11y_labels.get("view:2").unwrap(), "Switch to the Day view");
+    assert_eq!(u.a11y_labels.get("nav:prev").unwrap(), "Previous month or week");
+    assert_eq!(u.a11y_labels.get("nav:next").unwrap(), "Next month or week");
+    assert_eq!(u.a11y_labels.get("new").unwrap(), "New event");
+    assert_eq!(u.a11y_labels.get("search").unwrap(), "Search events");
+}
+
+#[test]
+fn bl4904_search_announces_its_query_and_calendar_rows_their_state() {
+    let mut u = ui();
+    u.search_query = "Dentist".into();
+    let _ = frame(&mut u, (W, H));
+    assert_eq!(u.a11y_labels.get("search").unwrap(), "Search events, Dentist");
+    // all three calendars named with shown/hidden state; hiding one flips the wording
+    assert_eq!(u.a11y_labels.get("cal:Personal").unwrap(), "Personal calendar, shown; activate to hide");
+    u.act("cal:Work");
+    let _ = frame(&mut u, (W, H));
+    assert_eq!(u.a11y_labels.get("cal:Work").unwrap(), "Work calendar, hidden; activate to show");
+}
+
+
+mod bl4924_tests {
+    use super::*;
+
+    /// BL4924: the shipped redraw loop presents through the shared glass path.
+    #[test]
+    fn bl4924_the_calendar_window_is_presented_through_the_shared_glass_path() {
+        let src = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/app.rs")).unwrap();
+        assert!(src.contains("vibrancy::present_glass(&mut window"),
+            "BL4924: the calendar must present its window through the shared glass path");
+    }
+
+    /// BL4924: through the production painter, a glass-pass frame's backdrop is
+    /// mostly alpha 0 with the calendar's own ink opaque on top, in BOTH themes.
+    #[test]
+    fn bl4924_the_glass_frame_is_translucent_with_opaque_ink_in_both_themes() {
+        for dark in [true, false] {
+            let theme = if dark { Theme::dark() } else { Theme::light() };
+            let mut black = Renderer::new(600, 440);
+            let mut white = Renderer::new(600, 440);
+            let mut u = CalendarUi::new(Store::new(), day(14), chrono::NaiveTime::from_hms_opt(10, 30, 0).unwrap());
+            let argb = sankasi_toolkit::vibrancy::glass_argb(&mut black, &mut white, &theme, |b, t| {
+                u.draw(b, t, &mut Fonts::new(), (600, 440))
+            });
+            let a = |p: &u32| (p >> 24) & 0xFF;
+            let clear = argb.iter().filter(|p| a(p) == 0).count();
+            assert!(clear * 2 > argb.len(), "dark={dark}: most of the frame is the acrylic backdrop (alpha 0), got {clear}/{}", argb.len());
+            assert!(argb.iter().any(|p| a(p) == 255), "dark={dark}: the calendar's ink is opaque on the glass");
+        }
+    }
+// ---- BL4938: on glass the calendar window wears the 1 px rim light; the opaque path does not ----
+#[test]
+fn bl4938_calendar_rim_light_on_glass_and_plain_border_without() {
+    use sankasi_toolkit::window_focus;
+    let mut u = ui();
+    let theme = Theme::dark();
+    let mut buf = Renderer::new(W, H);
+    u.draw(&mut buf, &theme, &mut Fonts::new(), (W, H));
+    // opaque path: the top edge is exactly the plain root fill, no rim blend
+    let plain = pixel(&buf, W as i32 / 2, 1);
+    let root = sankasi_toolkit::window_focus::root(tok(&theme, "surface"), &theme);
+    assert_eq!(plain, [root[0], root[1], root[2]], "no rim on the opaque path");
+    window_focus::set_glass_key(Some([0x33, 0x38, 0x44]));
+    let mut buf2 = Renderer::new(W, H);
+    u.draw(&mut buf2, &theme, &mut Fonts::new(), (W, H));
+    window_focus::set_glass_key(None);
+    // on glass the root fill is the glass key itself
+    let g = [0x33u8, 0x38, 0x44];
+    let top = pixel(&buf2, W as i32 / 2, 1);
+    let light = tok(&theme, "raised");
+    // the rim blends the raised light into the glass root at 55% on the top edge
+    let expected: [u8; 3] = [
+        ((g[0] as f32) * 0.45 + (light[0] as f32) * 0.55).round() as u8,
+        ((g[1] as f32) * 0.45 + (light[1] as f32) * 0.55).round() as u8,
+        ((g[2] as f32) * 0.45 + (light[2] as f32) * 0.55).round() as u8,
+    ];
+    assert_eq!(top, expected, "the glass rim light sits on the top edge");
+}
+}

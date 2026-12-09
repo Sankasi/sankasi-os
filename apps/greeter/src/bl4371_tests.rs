@@ -59,7 +59,7 @@ fn bl4371_us_is_a_borderless_bottom_left_44px_target_24px_from_the_edges() {
     let at = |b: &Renderer, x: i32, y: i32| {
         u32_to_rgb(b.pixels()[y as usize * w as usize + x as usize])
     };
-    assert_eq!(at(&buf, kx + 2, ky + 2), at(&grad, kx + 2, ky + 2), "no pill fill — the corner is the matte gradient");
+    assert_eq!(at(&buf, kx + 2, ky + 2), at(&grad, kx + 2, ky + 2), "no pill fill - the corner is the matte gradient");
     assert_eq!(at(&buf, kx + kw as i32 - 3, ky + kh as i32 - 3), at(&grad, kx + kw as i32 - 3, ky + kh as i32 - 3));
     // The abbreviation is drawn inside the target in the secondary token colour.
     let muted = Theme::dark().token("text_secondary").unwrap_or([184, 191, 202]);

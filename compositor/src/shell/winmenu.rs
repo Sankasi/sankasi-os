@@ -55,7 +55,7 @@ pub fn menu_height(state: &CompositorState) -> u32 {
 pub const MENU_INSET: i32 = 8;
 
 pub fn layout(state: &CompositorState) -> Option<Layout> {
-    let menu = state.window_menu.as_ref().filter(|m| matches!(m.mode, Mode::Menu | Mode::Workspaces(_)))?;
+    let menu = state.window_menu.as_ref().filter(|m| matches!(m.mode, Mode::Menu | Mode::Workspaces(_) | Mode::Layouts(_)))?;
     let ws = state.windows.get(&menu.window)?;
     let (ow, oh) = state.output.logical_size();
     let tb = crate::ssd::titlebar_rect(ws);
@@ -84,6 +84,22 @@ pub fn layout(state: &CompositorState) -> Option<Layout> {
     }
     // the submenu: 4 px to the right of the menu (to the left when it would leave the screen), top-aligned to its parent row
     let sub = match menu.mode {
+        Mode::Layouts(_) => {
+            let parent = rows.iter().find(|r| r.0 == Item::Layouts).map(|r| r.1)?;
+            let n = (state.pane.layouts().len() + 1).max(1) as u32;
+            let sh = 2 * PAD_Y + n * ROW_H;
+            let mut sx = x + MENU_W as i32 + 4;
+            if sx + SUB_W as i32 > ow as i32 - EDGE {
+                sx = x - 4 - SUB_W as i32;
+            }
+            let mut sy = parent.y;
+            if sy + sh as i32 > oh as i32 - EDGE {
+                sy = (oh as i32 - EDGE - sh as i32).max(EDGE);
+            }
+            let srect = Rect { x: sx, y: sy, width: SUB_W, height: sh };
+            let srows = (0..n).map(|i| Rect { x: sx, y: sy + PAD_Y as i32 + (i * ROW_H) as i32, width: SUB_W, height: ROW_H }).collect();
+            Some((srect, srows))
+        }
         Mode::Workspaces(_) => {
             let parent = rows.iter().find(|r| r.0 == Item::MoveToWorkspace).map(|r| r.1)?;
             let n = state.pane.workspaces().len().max(1) as u32;
@@ -200,13 +216,14 @@ fn text_width(text: &str, px: f32) -> f32 {
     text.chars().map(|c| sf.h_advance(font.glyph_id(c))).sum()
 }
 
-/// The ring colours for the chosen row: the two-stroke pair of the theme (the opaque pair under Reduce transparency), one solid colour
-/// under Increased contrast (focus-ring-and-rulings.md).
+/// The ring colours for the chosen row: the theme's blue `focus_ring` token on the outer stroke and the pair's dark inner line (the opaque
+/// inner under Reduce transparency), one solid colour under Increased contrast (focus-ring-and-rulings.md).
 fn ring(state: &CompositorState, dark: bool) -> ([u8; 3], [u8; 3]) {
-    let roles = &sankasi_ui::theme::tokens()["text_roles"][if dark { "dark" } else { "light" }];
-    let (ko, ki) = if state.display_modes.reduced_transparency { ("focus_ring_opaque_outer", "focus_ring_opaque_inner") } else { ("focus_ring_outer", "focus_ring_inner") };
-    let get = |k: &str, d: [u8; 3]| roles[k].as_str().map(|s| hex(s, d)).unwrap_or(d);
-    let (o, i) = (get(ko, if dark { [255, 255, 255] } else { [0, 0, 0] }), get(ki, if dark { [10, 24, 40] } else { [240, 244, 250] }));
+    // BL4867 (design, 33-window-menu): the ring wears the blue focus token, not the white focus_ring_outer.
+    let t = &sankasi_ui::theme::tokens()["color"][if dark { "dark" } else { "light" }];
+    let fallback = if dark { [149, 195, 246] } else { [15, 63, 143] };
+    let o = t["focus_ring"].as_str().map(|s| hex(s, fallback)).unwrap_or(fallback);
+    let i = if state.display_modes.reduced_transparency { if dark { [14, 20, 32] } else { [240, 244, 250] } } else if dark { [10, 24, 40] } else { [240, 244, 250] };
     if state.display_modes.increased_contrast { (o, o) } else { (o, i) }
 }
 
@@ -216,7 +233,11 @@ fn ring(state: &CompositorState, dark: bool) -> ([u8; 3], [u8; 3]) {
 fn draw_panel(pixels: &mut [u8], w: u32, h: u32, state: &CompositorState, scale: u32, origin: (i32, i32), backdrop: bool, rect: Rect, rows: &[RowSpec], separators: &[i32], alpha: f32, radius: f32) {
     let s = scale.max(1) as i32;
     let sf = s as f32;
-    let dark = state.windows_dark;
+    // BL4870: the panel mixes active_theme.colours (its surface, accent, text) with the
+    // text_roles/focus-ring pair chosen by `dark` — so the mode must come from the active
+    // theme variant, not the platform look (windows_dark), or a light menu carries the
+    // dark focus-ring token and dark label roles.
+    let dark = state.active_theme.variant == "dark";
     let c = &state.active_theme.colours;
     let (surface, accent, on) = (hex(&c.surface, [24, 26, 32]), hex(&c.accent, [53, 105, 189]), hex(&c.on_surface, [241, 243, 244]));
     let reduced = state.display_modes.reduced_transparency;
@@ -230,9 +251,10 @@ fn draw_panel(pixels: &mut [u8], w: u32, h: u32, state: &CompositorState, scale:
         }
         frost_rr(pixels, w, h, panel, radius * sf, super::glass::material_blur("popover") * s as u32, alpha);
     }
-    // BL4405 (design 4 Dec, 33-window-menu): opaque #20262E surface, no frost or translucency, so wallpaper content never bleeds through.
-    let tint_alpha = 1.0;
-    fill_rr(pixels, w, h, panel, radius * sf, surface, al(255.0));
+    // BL4867 (design, 33-window-menu): the glass popover panel again — the popover's tint over its frost — replacing BL4405's opaque
+    // fill, which read solid; Reduce transparency stays opaque.
+    let tint_alpha = if reduced { 1.0 } else { super::glass::material_mode_num("popover", "tint_alpha", dark).unwrap_or(1.0) };
+    fill_rr(pixels, w, h, panel, radius * sf, surface, al(tint_alpha * 255.0));
     if reduced {
         stroke_rr(pixels, w, h, panel, radius * sf, sf, hex(&c.outline, [90, 90, 100]), al(36.0));
     } else {
@@ -249,10 +271,12 @@ fn draw_panel(pixels: &mut [u8], w: u32, h: u32, state: &CompositorState, scale:
         fill_rr(pixels, w, h, line, 0.0, subtle, al(255.0));
     }
     let font = super::inter_font();
+    // BL4867 (design, 33-window-menu): Close wears the theme's soft error colour (colours.error, the danger role), not the harsher
+    // text_destructive red.
     let (secondary, disabled, destructive) = (
         role(dark, "text_secondary", "#A8ADB5", "#5F6672"),
         role(dark, "text_disabled", "#7A7F88", "#9DA2AB"),
-        role(dark, "text_destructive", "#D94F4F", "#C43B3B"),
+        hex(&c.error, [215, 110, 123]),
     );
     let px = 13.0 * sf;
     let (ring_outer, ring_inner) = ring(state, dark);
@@ -368,7 +392,7 @@ fn menu_rows(state: &CompositorState, lay: &Layout) -> Vec<RowSpec> {
             enabled: crate::window_menu::enabled(state, menu.window, *item),
             selected: i == menu.index && matches!(menu.mode, Mode::Menu | Mode::Workspaces(_)) && !matches!(menu.mode, Mode::Workspaces(_)) || (i == menu.index && matches!(menu.mode, Mode::Workspaces(_))),
             destructive: *item == Item::Close,
-            submenu: *item == Item::MoveToWorkspace,
+            submenu: *item == Item::MoveToWorkspace || *item == Item::Layouts,
             check: *item == Item::AlwaysOnTop && crate::windows::is_always_on_top(state, menu.window),
             pin: (*item == Item::AlwaysOnTop).then(|| crate::windows::is_always_on_top(state, menu.window)),
             dot: false,
@@ -379,6 +403,21 @@ fn menu_rows(state: &CompositorState, lay: &Layout) -> Vec<RowSpec> {
 fn sub_rows(state: &CompositorState, lay: &Layout) -> Vec<RowSpec> {
     let Some(menu) = state.window_menu.as_ref() else { return Vec::new() };
     let Some((_, rows)) = lay.sub.as_ref() else { return Vec::new() };
+    // BL4888: the saved-layouts submenu: one Apply row per layout in Pane's order, then Save.
+    if let Mode::Layouts(j) = menu.mode {
+        let layouts = state.pane.layouts();
+        return rows.iter().enumerate().map(|(i, r)| RowSpec {
+            rect: *r,
+            label: if i < layouts.len() { format!("Apply {}", layouts[i].name) } else { "Save current layout".to_string() },
+            enabled: true,
+            selected: Some(i) == Some(j),
+            destructive: false,
+            submenu: false,
+            check: false,
+            pin: None,
+            dot: false,
+        }).collect();
+    }
     let names = state.pane.workspace_names();
     let here = crate::windows::window_workspace(state, menu.window);
     let chosen = if let Mode::Workspaces(j) = menu.mode { Some(j) } else { None };
@@ -424,7 +463,11 @@ fn draw_pill(pixels: &mut [u8], w: u32, h: u32, state: &CompositorState, scale: 
     let Some((_, _, pill, label)) = mode_rects(state) else { return };
     let s = scale.max(1) as i32;
     let sf = s as f32;
-    let dark = state.windows_dark;
+    // BL4870: the panel mixes active_theme.colours (its surface, accent, text) with the
+    // text_roles/focus-ring pair chosen by `dark` — so the mode must come from the active
+    // theme variant, not the platform look (windows_dark), or a light menu carries the
+    // dark focus-ring token and dark label roles.
+    let dark = state.active_theme.variant == "dark";
     let c = &state.active_theme.colours;
     let (surface, on) = (hex(&c.surface, [24, 26, 32]), hex(&c.on_surface, [241, 243, 244]));
     let reduced = state.display_modes.reduced_transparency;

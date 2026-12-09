@@ -215,7 +215,7 @@ pub fn inspector_rows(path: &Path) -> Vec<(String, String)> {
     rows
 }
 
-/// Where the audit log lives: `SANKASI_FILES_AUDIT_LOG`, else the user's data directory.
+// Where the audit log lives: `SANKASI_FILES_AUDIT_LOG`, else the user's data directory.
 thread_local! {
     /// Worker threads of a service started by a test inherit the starting thread's audit path (BL1728).
     static AUDIT_PATH: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };

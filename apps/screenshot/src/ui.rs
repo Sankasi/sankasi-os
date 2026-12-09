@@ -186,34 +186,73 @@ pub fn draw_capture_ui(
     countdown_secs: Option<u32>,
     toast: Option<ToastKind>,
 ) {
-    let _ = fonts; // reserved for text rendering in future iterations
-
-    // Background fill from theme.
+    // BL5019: typography — mode labels under the tiles, a countdown number in
+    // the coral hue, a keyboard-shortcut hint line and a toast message, all
+    // through the appui helpers (sankasi_appui::text with the Fonts token
+    // roles) and fitted to the window width so nothing clips at 1x/2x or
+    // narrow widths.
     let bg = theme.token("panel").unwrap_or(theme.bg);
     buf.clear(bg);
 
-    // ── Mode selector row ───────────────────────────────────────────────
-    // Centre the three 28px tiles + two 8px gaps = 100px total.
+    let fg = theme.token("text_primary").unwrap_or(theme.fg);
+    let muted = theme.token("text_secondary").unwrap_or(theme.mut_);
+
+    // ── Mode selector row: three 28px tiles + two 8px gaps, centred ─────
     let mode_row_w = MODE_TILE_SIZE * 3 + 8 * 2;
     let mode_x = (w as i32 - mode_row_w) / 2;
     let mode_y = 40;
     draw_mode_selector(buf, theme, icons, mode_x, mode_y, selected_mode);
+    // BL5019: a label under each tile (the selected one in full ink), centred
+    // per tile and fitted to the tile slot so a narrow window never overlaps
+    // the neighbours.
+    let caption = &mut fonts.caption;
+    let label_y = mode_y + MODE_TILE_SIZE + 6;
+    let mut lx = mode_x;
+    for mode in CAPTURE_MODES {
+        let ink = if *mode == selected_mode { fg } else { muted };
+        let label = sankasi_appui::fit(caption, mode.label(), MODE_TILE_SIZE + 24);
+        let lw = sankasi_appui::text_w(caption, &label);
+        sankasi_appui::text(buf, caption, lx + (MODE_TILE_SIZE - lw) / 2, label_y, &label, ink);
+        lx += MODE_TILE_SIZE + 8;
+    }
 
     // ── Delay icon + countdown ──────────────────────────────────────────
-    let delay_y = mode_y + MODE_TILE_SIZE + 24;
+    let delay_y = label_y + caption.line_height().ceil() as i32 + 24;
     let delay_x = (w as i32) / 2 - 24;
     draw_delay_icon(buf, theme, icons, delay_x, delay_y);
 
     if let Some(secs) = countdown_secs {
-        let cd_x = delay_x + DELAY_ICON_SIZE + 8;
-        draw_countdown(buf, theme, icons, cd_x, delay_y, secs);
+        // BL5019: the countdown number itself, in the coral hue, beside the
+        // amber icon (it used to be a proxy glyph with the number "reserved
+        // for the caller" that never drew it).
+        let coral = theme.icon_hue("coral").map(|(c, _)| c).unwrap_or(fg);
+        let num = secs.to_string();
+        sankasi_appui::text(buf, &mut fonts.body, delay_x + DELAY_ICON_SIZE + 8, delay_y + 4, &num, coral);
     }
 
-    // ── Toast tile ──────────────────────────────────────────────────────
+    // ── BL5019: keyboard-shortcut hint line, fitted so it never clips ───
+    let hint = "Print Full Screen \u{b7} Shift+Print Area \u{b7} Alt+Print Window";
+    let hint = sankasi_appui::fit(caption, hint, w as i32 - 32);
+    let hw = sankasi_appui::text_w(caption, &hint);
+    let hint_y = h as i32 - TOAST_TILE_SIZE - 72;
+    sankasi_appui::text(buf, caption, ((w as i32 - hw) / 2).max(16), hint_y, &hint, muted);
+
+    // ── Toast: tile + its message beside it, fitted to the width ────────
     if let Some(kind) = toast {
-        let toast_x = (w as i32 - TOAST_TILE_SIZE) / 2;
-        let toast_y = h as i32 - TOAST_TILE_SIZE - 40;
-        draw_toast_tile(buf, theme, icons, toast_x, toast_y, kind);
+        let message = match kind {
+            ToastKind::Success => "Screenshot saved to Pictures/Screenshots",
+            ToastKind::Error => "Screenshot failed \u{2014} capture was cancelled",
+        };
+        let tw = sankasi_appui::text_w(caption, message);
+        let total = TOAST_TILE_SIZE + 8 + tw;
+        let x0 = ((w as i32 - total) / 2).max(16);
+        let toast_y = h as i32 - TOAST_TILE_SIZE - 24;
+        draw_toast_tile(buf, theme, icons, x0, toast_y, kind);
+        let ink = match kind {
+            ToastKind::Success => fg,
+            ToastKind::Error => theme.icon_hue("coral").map(|(c, _)| c).unwrap_or(fg),
+        };
+        sankasi_appui::text(buf, caption, x0 + TOAST_TILE_SIZE + 8, toast_y + (TOAST_TILE_SIZE - caption.line_height().ceil() as i32) / 2, message, ink);
     }
 }
 
@@ -341,13 +380,14 @@ mod bl4183_tests {
         let buf = render_capture_ui(CaptureModeUi::FullScreen, None, Some(ToastKind::Success));
         let theme = Theme::dark();
         let (lime_top, _) = theme.icon_hue("lime").expect("lime hue must exist");
-        // Toast is bottom-centre: y ≈ H - 28 - 40 = 440 at scale 2 → 880..936 phys.
+        // BL5019: the toast (tile + message) is centred as a group near the bottom;
+        // scan the whole bottom strip for lime pixels rather than the old centre slot.
         let mut lime_pixels = 0u32;
         let pixels = buf.pixels();
         let pw = W * 2;
         let ph = H * 2;
         for py in (ph - 120)..ph {
-            for px in (pw / 2 - 40)..(pw / 2 + 40) {
+            for px in 0..pw {
                 let idx = (py * pw + px) as usize;
                 if idx >= pixels.len() { continue; }
                 let rgb = sankasi_toolkit::render::u32_to_rgb(pixels[idx]);
@@ -389,5 +429,100 @@ mod bl4183_tests {
             !has_hardcoded,
             "BL4183: draw functions must not contain hard-coded hex colour literals"
         );
+    }
+}
+// BL5019 tests: the macOS-parity polish on the shipped capture UI path.
+#[cfg(test)]
+mod bl5019_tests {
+    use super::*;
+
+    const W: u32 = 900;
+    const H: u32 = 508;
+
+    fn render(mode: CaptureModeUi, countdown: Option<u32>, toast: Option<ToastKind>) -> Renderer {
+        let theme = Theme::dark();
+        let mut fonts = Fonts::new();
+        let mut icons = IconCache::new();
+        let mut buf = Renderer::new_scaled_f(W, H, 2.0);
+        draw_capture_ui(&mut buf, &theme, &mut fonts, &mut icons, W, H, mode, countdown, toast);
+        buf
+    }
+
+    fn ink_runs(buf: &Renderer, y0: i32, y1: i32, fg: [u8; 3]) -> u32 {
+        // pixels close to `fg` inside the horizontal band (scale 2)
+        let pw = (W * 2) as i32;
+        let pixels = buf.pixels();
+        let mut n = 0u32;
+        for py in y0..y1 {
+            for px in 0..pw {
+                let idx = (py * pw + px) as usize;
+                if idx >= pixels.len() { continue; }
+                let rgb = sankasi_toolkit::render::u32_to_rgb(pixels[idx]);
+                if rgb[0].abs_diff(fg[0]) < 60 && rgb[1].abs_diff(fg[1]) < 60 && rgb[2].abs_diff(fg[2]) < 60 {
+                    n += 1;
+                }
+            }
+        }
+        n
+    }
+
+    /// BL5019: every mode tile has its text label under it (three distinct ink rows in the label band).
+    #[test]
+    fn bl5019_mode_labels_are_drawn() {
+        let buf = render(CaptureModeUi::AreaSelect, None, None);
+        let theme = Theme::dark();
+        let fg = theme.token("text_primary").unwrap_or(theme.fg);
+        // the label band sits right under the tiles (logical y 74..92 -> phys 148..184)
+        let n = ink_runs(&buf, 148, 184, fg);
+        assert!(n > 60, "BL5019: mode labels must render ink under the tiles, found {n}");
+    }
+
+    /// BL5019: the countdown number is drawn (coral ink) when a delay is active.
+    #[test]
+    fn bl5019_countdown_number_is_drawn() {
+        let buf = render(CaptureModeUi::FullScreen, Some(5), None);
+        let theme = Theme::dark();
+        let coral = theme.icon_hue("coral").map(|(c, _)| c).unwrap();
+        // the countdown row is below the label band: scan broadly
+        let n = ink_runs(&buf, 184, 320, coral);
+        assert!(n > 10, "BL5019: the countdown number must render in coral, found {n}");
+    }
+
+    /// BL5019: the keyboard-shortcut hint line renders, centred and inside the window.
+    #[test]
+    fn bl5019_shortcut_hint_line_renders() {
+        let buf = render(CaptureModeUi::FullScreen, None, None);
+        let theme = Theme::dark();
+        let muted = theme.token("text_secondary").unwrap_or(theme.mut_);
+        let pw = W * 2;
+        let pixels = buf.pixels();
+        let mut n = 0u32;
+        for py in (H as i32 - TOAST_TILE_SIZE - 72) * 2..((H as i32 - TOAST_TILE_SIZE - 72) * 2 + 24) {
+            for px in 0..pw {
+                let idx = (py as u32 * pw + px) as usize;
+                if idx >= pixels.len() { continue; }
+                let rgb = sankasi_toolkit::render::u32_to_rgb(pixels[idx]);
+                if rgb[0].abs_diff(muted[0]) < 60 && rgb[1].abs_diff(muted[1]) < 60 && rgb[2].abs_diff(muted[2]) < 60 {
+                    n += 1;
+                }
+            }
+        }
+        assert!(n > 40, "BL5019: the shortcut hint line must render, found {n}");
+    }
+
+    /// BL5019: at a narrow width the hint and toast messages are fitted (no text wider than the window).
+    #[test]
+    fn bl5019_narrow_width_no_clipped_text() {
+        let theme = Theme::dark();
+        let mut fonts = Fonts::new();
+        let mut icons = IconCache::new();
+        let w: u32 = 320;
+        let h: u32 = 240;
+        let mut buf = Renderer::new_scaled_f(w, h, 2.0);
+        draw_capture_ui(&mut buf, &theme, &mut fonts, &mut icons, w, h, CaptureModeUi::FullScreen, Some(3), Some(ToastKind::Success));
+        // the fitted hint never exceeds the window: its caption width is bounded by w - 32
+        let hint = "Print Full Screen \u{b7} Shift+Print Area \u{b7} Alt+Print Window";
+        let fitted = sankasi_appui::fit(&fonts.caption, hint, w as i32 - 32);
+        assert!(sankasi_appui::text_w(&fonts.caption, &fitted) <= w as i32 - 32, "BL5019: the fitted hint fits the narrow window");
     }
 }

@@ -6,7 +6,6 @@ edition = "2021"
 publish = false
 
 [dependencies]
-walkdir = "2"
 
 [lib]
 path = "src/lib.rs"
@@ -18,3 +17,5 @@ path = "tests/bl1522_icon_theme_lint.rs"
 [[test]]
 name = "bl2941_app_icon_coverage"
 path = "tests/bl2941_app_icon_coverage.rs"
+[dev-dependencies]
+walkdir = "2"

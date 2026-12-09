@@ -1,3 +1,4 @@
+#![cfg_attr(not(test), allow(dead_code))]
 //! Notification model: types, store, Do Not Disturb state, and socket protocol.
 //!
 //! The notification store holds active toasts (shown briefly) and history (for the list).
@@ -269,6 +270,10 @@ pub enum BarRequest {
     GetFocus,
     /// Turn a Focus mode on by hand (its id) or off (None): written to desktop.json `focus_active`.
     SetFocus(Option<String>),
+    /// BL4954: snooze one app's notifications for `minutes` (0 ends the snooze at once).
+    SnoozeApp(String, u64),
+    /// BL4954: when this app's snooze ends (unix secs; 0 when it is not snoozed).
+    GetSnooze(String),
 }
 
 /// Socket response from notification server → top bar.
@@ -281,6 +286,8 @@ pub enum BarResponse {
     Toasts(Vec<(u32, bool)>),
     /// The Focus in force (None when off), whether it was chosen by hand, and every mode.
     Focus { active: Option<crate::focus::FocusInfo>, manual: bool, profiles: Vec<crate::focus::FocusInfo> },
+    /// BL4954: when this app's snooze ends (unix secs; 0 when it is not snoozed).
+    SnoozedUntil(u64),
     Ok,
     Error(String),
 }
@@ -445,6 +452,8 @@ struct StoreInner {
     dnd_stagger_next_at: Option<std::time::Instant>,
     /// BL3031: notifications cleared by Clear All, retained for audit. Newest first, capped at MAX_HISTORY.
     audit_log: VecDeque<Notification>,
+    /// BL4954: per-app snooze: while `until` (unix secs) is in the future the app's notifications are recorded but no toast shows.
+    snoozed: std::collections::HashMap<String, u64>,
 }
 
 impl NotificationStore {
@@ -473,6 +482,7 @@ impl NotificationStore {
             dnd_stagger_queue: Vec::new(), // BL3475
             dnd_stagger_next_at: None, // BL3475
             audit_log: VecDeque::new(),
+            snoozed: std::collections::HashMap::new(), // BL4954
         };
         // Load persisted history if available.
         if let Ok(data) = std::fs::read_to_string(&persist_path) {
@@ -523,6 +533,7 @@ impl NotificationStore {
                 dnd_stagger_queue: Vec::new(), // BL3475
                 dnd_stagger_next_at: None, // BL3475
                 audit_log: VecDeque::new(),
+            snoozed: std::collections::HashMap::new(), // BL4954
             })),
         }
     }
@@ -789,9 +800,12 @@ impl NotificationStore {
                 None => inner.focus_held.push((notif.app_name.clone(), 1)),
             }
         }
-        // Show toast unless DND is on (critical always shows) or a Focus holds it back.
+        // Show toast unless DND is on (critical always shows), a Focus holds it back, or the app is snoozed (BL4954).
         let dnd_now = Self::effective_locked(&inner);
-        let show_toast = toast_allowed && !focus_blocks && (!dnd_now || (urgency == Urgency::Critical && critical_override));
+        let now_secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+        inner.snoozed.retain(|_, until| *until > now_secs);
+        let snoozed_now = inner.snoozed.contains_key(&notif.app_name);
+        let show_toast = toast_allowed && !focus_blocks && !snoozed_now && (!dnd_now || (urgency == Urgency::Critical && critical_override));
         // BL3120: a banner Do Not Disturb (and nothing else) kept back is counted on the tile and delivered when it ends
         if toast_allowed && !focus_blocks && !show_toast && dnd_now {
             inner.dnd_held.push(id);
@@ -1107,6 +1121,29 @@ impl NotificationStore {
         inner.toasts.retain(|t| t.app_name != app);
         inner.group_summary.remove(app);
         Self::save_locked(&inner);
+    }
+
+    /// BL4954: snooze one app's notifications for `minutes`: its toasts on screen go away now and new ones are held back
+    /// (recorded in the history, unread) until the snooze ends. `minutes` 0 ends the snooze at once.
+    pub fn snooze_app(&self, app: &str, minutes: u64) {
+        let mut inner = self.inner.lock().unwrap();
+        inner.toasts.retain(|t| t.app_name != app);
+        inner.group_summary.remove(app);
+        if minutes == 0 {
+            inner.snoozed.remove(app);
+        } else {
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+            inner.snoozed.insert(app.to_string(), now + minutes * 60);
+        }
+        Self::save_locked(&inner);
+    }
+
+    /// BL4954: when this app's snooze ends (unix secs), None when it is not snoozed.
+    pub fn snoozed_until(&self, app: &str) -> Option<u64> {
+        let mut inner = self.inner.lock().unwrap();
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+        inner.snoozed.retain(|_, until| *until > now);
+        inner.snoozed.get(app).copied()
     }
 
     /// The Focus mode in force (none when no Focus is on).
@@ -2243,6 +2280,36 @@ mod bl1031_toast_auto_dismiss_timing {
         let rest = store.all_notifications();
         assert!(rest.iter().all(|n| n.app_name == "Chat") && rest.len() == 1);
         assert!(store.active_toasts().iter().all(|t| t.app_name == "Chat"));
+    }
+
+    // ---- BL4954: per-app snooze: on-screen toasts go away now, new ones are recorded but not shown, 0 ends it ----
+
+    #[test]
+    fn bl4954_snooze_app_hides_toasts_until_it_ends_and_zero_ends_it_at_once() {
+        let store = NotificationStore::new_ephemeral();
+        let post = |app: &str, s: &str| store.add_full_opts(app.into(), s.into(), "b".into(), String::new(), Urgency::Normal, vec![], -1, true);
+        post("Mail", "m0");
+        assert_eq!(store.active_toasts().iter().filter(|t| t.app_name == "Mail").count(), 1);
+        // Snooze one hour: the toast on screen goes away, a new one is recorded but not shown, the other app is untouched.
+        store.snooze_app("Mail", 60);
+        assert!(store.active_toasts().iter().all(|t| t.app_name != "Mail"), "the on-screen toast is gone");
+        post("Mail", "m1");
+        assert!(store.active_toasts().iter().all(|t| t.app_name != "Mail"), "a snoozed app shows no toast");
+        post("Chat", "c0");
+        assert!(store.active_toasts().iter().any(|t| t.app_name == "Chat"), "other apps still toast");
+        assert_eq!(store.all_notifications().iter().filter(|n| n.app_name == "Mail").count(), 2, "snoozed notifications are still recorded");
+        assert!(store.snoozed_until("Mail").is_some(), "the daemon reports the snooze end");
+        // minutes 0 ends the snooze at once.
+        store.snooze_app("Mail", 0);
+        assert!(store.snoozed_until("Mail").is_none());
+        post("Mail", "m2");
+        assert!(store.active_toasts().iter().any(|t| t.app_name == "Mail" && t.summary == "m2"), "toasts come back after the snooze ends");
+    }
+
+    #[test]
+    fn bl4954_snoozed_until_reports_none_for_an_app_that_was_never_snoozed() {
+        let store = NotificationStore::new_ephemeral();
+        assert!(store.snoozed_until("Never").is_none());
     }
 
     // ---- BL2556: notification history retains only the last 7 days ----

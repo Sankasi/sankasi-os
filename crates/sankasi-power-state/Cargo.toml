@@ -1,0 +1,8 @@
+[package]
+name = "sankasi-power-state"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "One source of truth for battery charging/discharging/full state from sysfs and UPower status strings, shared by the power service (Settings), the desktop battery widget and the top bar. BL4970."
+
+[dependencies]

@@ -6,7 +6,6 @@
 //! of the file URI, per the spec. Thumbnails are only regenerated when the source
 //! file's mtime changes.
 
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 

@@ -139,7 +139,7 @@ tstate() {
 tstate_clean() {
   local s; s=$(tstate); [ -z "$s" ] && return 0
   local head=${s%%popups=*} pops=${s##*popups=}
-  pops=$(echo "$pops" | tr ',' '\n' | grep -v '^sankasi-toast$' | paste -sd, -); [ -n "$pops" ] || pops=-
+  pops=$(echo "$pops" | tr ',' '\n' | grep -vE '^sankasi-toast$|^sankasi-desktop$' | paste -sd, -); [ -n "$pops" ] || pops=-
   echo "${head}popups=$pops"
 }
 # dismiss_capture_ui: Escape closes the capture toolbar or picker (only while one is up: an open launcher is left alone), up to 5 times
@@ -154,7 +154,7 @@ problem() {
   stage=${s#capture=}; stage=${stage%% *}; pops=${s##*popups=}
   # BL3534: the notification daemon's toast surface stays mapped (and empty) after any notification has been shown; a toast that is on the screen
   # shows in the capture itself, so the surface alone is not a popover
-  pops=$(echo "$pops" | tr ',' '\n' | grep -v '^sankasi-toast$' | paste -sd, -); [ -n "$pops" ] || pops=-
+  pops=$(echo "$pops" | tr ',' '\n' | grep -vE '^sankasi-toast$|^sankasi-desktop$' | paste -sd, -); [ -n "$pops" ] || pops=-
   [ "$stage" = idle ] || { echo "the capture toolbar or picker is up ($stage)"; return 0; }
   case "$2" in
     launcher) case "$pops" in *sankasi-launcher*) ;; *) echo "the launcher is not open ($pops)"; return 0 ;; esac
@@ -287,7 +287,11 @@ steady() { if [ "$(basename "$1")" = sankasi-terminal ]; then env SANKASI_TERM_C
 app() { # name settle cmd...
   local n=$1 s=$2; shift 2; ( steady "$@" >/dev/null 2>&1 & echo $! > /tmp/tour.pid ); cap "$n" "$s" clean; kill "$(cat /tmp/tour.pid)" 2>/dev/null; sleep 1; }
 . ./bar-layout.sh 2>/dev/null || true
-bxx() { bx "$1" 2>/dev/null | awk '{print $1}'; }
+# BL4863 (reopened, loop 12): bx prints a loud "FAIL ..." line to stderr AND exits nonzero
+# when the bar element is missing, but the stale or unread layout also makes it print FAIL on
+# stdout on some hosts; bxx must return only a numeric x, never text, so a click at a bad
+# coordinate can never be sent (the loop 12 log shows click(FAIL,14) sent three times).
+bxx() { local v; v=$(bx "$1" 2>/dev/null | awk '{print $1}'); case "$v" in ''|*[!0-9]*) return 1 ;; esac; printf '%s' "$v"; }
 Y=${BAR_CENTRE_Y:-14}
 
 for a in sankasi-terminal sankasi-files sankasi-settings sankasi-store xterm; do pkill -x "${a:0:15}"; done; sleep 2
@@ -482,6 +486,50 @@ while IFS=$'\t' read -r -u 3 id action arg settle expect; do
       [ "$(tlock)" != locked ] || { rm -f "$T/$id.png" "$T/$id.build.json"; contam "$id" "the lock screen was up when the capture was taken: the capture is rejected"; }
       sleep 4
       kill "$(cat /tmp/t1)" "$(cat /tmp/t2)" 2>/dev/null ;;
+    motion-float)
+      # BL4968: a floating window over a detailed installed wallpaper (tour-motion.py
+      # installs the wallpapers and records the original desktop.json). The window is
+      # left un-snapped (no tiling chord), so the capture shows parallax and shimmer.
+      timeout 30 python3 -I "$HERE/tour-motion.py" begin >/dev/null 2>&1 \
+        || { contam "$id" "tour-motion begin failed (wallpapers not installed)"; continue; }
+      clean_up; ( sankasi-files >/dev/null 2>&1 & echo $! > /tmp/t1 ); sleep 4
+      cap "$id" "$settle" clean
+      kill "$(cat /tmp/t1)" 2>/dev/null; sleep 1
+      timeout 30 python3 -I "$HERE/tour-motion.py" end >/dev/null 2>&1 \
+        || contam "$id" "tour-motion end failed (desktop.json not restored)" ;;
+    motion-mid)
+      # BL4968: a wallpaper change grabbed mid-fade (the 220 ms dissolve): wallpapers
+      # installed, B applied, grab immediately after the change is observed, then again
+      # once the fade has settled. Two captures from one step pair; the second is taken
+      # here as <id>-settled and both must exist (tour-unique sees distinct pixels).
+      timeout 30 python3 -I "$HERE/tour-motion.py" begin >/dev/null 2>&1 \
+        || { contam "$id" "tour-motion begin failed"; continue; }
+      clean_up
+      timeout 30 python3 -I "$HERE/tour-motion.py" swap >/dev/null 2>&1 \
+        || { contam "$id" "tour-motion swap failed (no transition started)"; timeout 30 python3 -I "$HERE/tour-motion.py" end >/dev/null 2>&1; continue; }
+      shot "$id" "$settle"
+      timeout 30 python3 -I "$HERE/tour-motion.py" settled >/dev/null 2>&1 \
+        || contam "$id" "the fade did not settle"
+      shot "$id-settled" 1
+      timeout 30 python3 -I "$HERE/tour-motion.py" reduce on >/dev/null 2>&1
+      timeout 30 python3 -I "$HERE/tour-motion.py" swap >/dev/null 2>&1 \
+        || contam "$id" "the reduced-motion swap failed"
+      shot "$id-reduced" "$settle"
+      timeout 30 python3 -I "$HERE/tour-motion.py" end >/dev/null 2>&1 \
+        || contam "$id" "tour-motion end failed (desktop.json not restored)" ;;
+    motion-reduced)
+      # BL4968: the reduced-motion state: motion set on, the desktop captured with a
+      # floating window over the installed wallpaper (no fade left running).
+      timeout 30 python3 -I "$HERE/tour-motion.py" begin >/dev/null 2>&1 \
+        || { contam "$id" "tour-motion begin failed"; continue; }
+      timeout 30 python3 -I "$HERE/tour-motion.py" reduce on >/dev/null 2>&1 \
+        || contam "$id" "reduce_motion did not stick"
+      clean_up; ( sankasi-files >/dev/null 2>&1 & echo $! > /tmp/t1 ); sleep 4
+      cap "$id" "$settle" clean
+      kill "$(cat /tmp/t1)" 2>/dev/null; sleep 1
+      timeout 30 python3 -I "$HERE/tour-motion.py" reduce off >/dev/null 2>&1
+      timeout 30 python3 -I "$HERE/tour-motion.py" end >/dev/null 2>&1 \
+        || contam "$id" "tour-motion end failed (desktop.json not restored)" ;;
     *) echo "unknown tour action: $action ($id)" >&2 ;;
   esac
 done 3< "$STEPS"

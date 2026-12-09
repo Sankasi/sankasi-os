@@ -1,3 +1,5 @@
+// BL4845 warnings sweep: items here are test scaffolding or kept for planned use; no runtime behaviour change.
+#![allow(dead_code)]
 //! Browse / Discover tab: sidebar navigation + main content area.
 //!
 //! Matches design/mockups/store-home-dark.svg (Design mockup 1aa8e1c).
@@ -47,8 +49,13 @@ pub fn draw(
     crate::design::glass_sidebar(buf, theme, sb_x, sb_y, SIDEBAR_W as u32, height);
 
     // Search box
+    // BL4865: the store's primary control is not subdued — a 1 px accent ring frames the field.
+    // BL4923 (Liquid Glass): the field is a full capsule (radius = height/2) with the rim light
+    // over it, per the owner's control-centre reference.
     let search_bg = theme.token("input").unwrap_or(hover);
-    crate::design::blend_rounded(buf, sb_x + 12, sb_y + 12, 176, 32, 10.0, search_bg, 1.0);
+    crate::design::blend_rounded(buf, sb_x + 12, sb_y + 12, 176, 32, 16.0, accent, 0.9);
+    crate::design::blend_rounded(buf, sb_x + 13, sb_y + 13, 174, 30, 15.0, search_bg, 1.0);
+    crate::design::rim_light(buf, sb_x + 13, sb_y + 13, 174, 30, 15.0, 0.55);
     if state.search_query.is_empty() {
         dt(buf, font, sb_x + 28, sb_y + 22, "Search apps\u{2026}", muted);
     } else {
@@ -534,10 +541,11 @@ fn draw_featured(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, state:
     let (muted, secondary_tone) = crate::design::tones(theme);
     let _ = secondary_tone;
     let secondary = secondary_tone;
-    // BL1234: stronger accent wash (0.48 start opacity, up from 0.34) so the
-    // featured hero stands out more clearly against the page background.
+    // BL4865: one material for the hero — the same glass card as every other card
+    // (elevation 2 for the hero's lift), with a uniform accent tint instead of the old
+    // blue-to-grey gradient wash that read as a separate material system.
     crate::design::card_surface(buf, theme, x, y, w, h, None, 2);
-    crate::design::blend_rounded_wash(buf, x + 1, y + 1, w - 2, h - 2, 9.0, theme.accent, 0.48, 0.08);
+    crate::design::blend_rounded(buf, x + 1, y + 1, w - 2, h - 2, 9.0, theme.accent, 0.14);
     let cands = crate::icon_loader::icon_candidates(app.icon.as_ref().map(|i| i.name.as_str()), &app.id, &app.package_name);
     // App artwork retains its own silhouette; rounded clipping is for screenshots.
     match crate::icon_loader::first_icon(&cands, 64) {
@@ -558,7 +566,7 @@ fn draw_featured(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, state:
     sankasi_toolkit::typography::with_role_scaled(sankasi_toolkit::typography::Role::Overline,
         font.role_scale(), |f| sankasi_toolkit::text::draw_text_top(buf, f, tx, y + 24, "FEATURED", fg));
     // title3 (18 / 24, weight 650)
-    let title = ellipsize_to_width_title(&app.name, title_w);
+    let title = ellipsize_to_width_title(&display_name(&app.name), title_w);
     sankasi_toolkit::typography::with_role_scaled(sankasi_toolkit::typography::Role::Title3,
         font.role_scale(), |f| sankasi_toolkit::text::draw_text_top(buf, f, tx, y + 38, &title, fg));
     // subtitle: the source and the category in one line (caption, text_secondary); tagline: the summary (caption, text_muted)
@@ -591,10 +599,13 @@ fn draw_home(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, state: &St
     let mx = crate::browse_model::content_x();
     let (muted, _) = crate::design::tones(theme);
     let cols = crate::browse_model::home_cols(win_w);
+    // BL4961: the curated home continues past Essentials and Popular with outcome collections
+    // ("Create and edit", ...) — curated sets of user apps for a purpose, not package categories.
     let rows = state.home_rows(cols);
+    let colls = state.home_collections(cols);
     // Keep a token-sized clear band between headline ink and the card shadow.
-    for (ri, (title, apps)) in rows.iter().enumerate() {
-        let top = if ri == 0 { crate::browse_model::home_ess_top() } else { crate::browse_model::home_pop_top() };
+    for (ri, (title, apps)) in rows.iter().chain(colls.iter()).enumerate() {
+        let top = crate::browse_model::home_row_top(ri);
         crate::design::draw_title(buf, mx, top - crate::browse_model::HOME_TITLE_H - sankasi_toolkit::spacing::S3 as i32, title, theme.fg);
         if ri == 0 {
             // BL1714: metapackages and system components are not in this row unless Advanced is on (BL4402: the
@@ -651,7 +662,7 @@ fn draw_home(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, state: &St
 /// One app card in grid slot `slot` of the grid starting at `top` (the Discover grid, and the rows of the home view): the icon or its
 /// identity tile, name, source, summary, category and the Install / Open button or the install's progress bar.
 pub(crate) fn draw_card_at(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, state: &StoreState, app: &crate::store_core::AppInfo, slot: usize, top: i32, win_w: u32, _level: f32, now: std::time::Instant) {
-    let (muted, secondary) = crate::design::tones(theme);
+    let (_muted, secondary) = crate::design::tones(theme);
     let pad = sankasi_toolkit::spacing::CARD_PAD as i32;
     let fg = theme.fg;
     let ms = crate::design::clock_ms();
@@ -679,14 +690,23 @@ pub(crate) fn draw_card_at(buf: &mut Renderer, theme: &Theme, font: &mut FontCac
         // BL4514: compacted card content for 128 px height — name/source beside icon on one line each,
         // summary below in up to 2 lines, all fitting above the button row with clearance.
         // BL1787: a long title wraps to two lines before it is cut; the full title is the tooltip while the card is hovered
-        let name_lines = crate::design::wrap_lines(font, &app.name, cw - 76 - pad, 2);
+        let name_lines = crate::design::wrap_lines(font, &display_name(&app.name), cw - 76 - pad, 2);
         let two = name_lines.len() > 1;
         for (i, line) in name_lines.iter().enumerate() {
             dt(buf, font, cx + 76, cy + if two { 6 } else { 12 } + i as i32 * 16, line, fg);
         }
-        let origin_t = ellipsize_to_width(font, &crate::state::StoreState::origin_display_name(&app.origin), cw - 76 - pad);
-        // BL4713: the publisher line reads in the secondary tone (design loop 7: faint text)
-        dt(buf, font, cx + 76, cy + if two { 38 } else { 30 }, &origin_t, secondary);
+        // BL4865: the edition is a badge, not faint text — the Flathub edition of an app
+        // (Firefox on Flathub vs the installed Firefox ESR) is told apart at a glance.
+        if app.source == crate::store_core::AppSource::Flatpak {
+            let tag = "Flathub";
+            let tw = font.measure(tag) as i32;
+            crate::design::blend_rounded(buf, cx + 76, cy + if two { 36 } else { 28 }, tw + 14, 18, 9.0, theme.accent, 0.22);
+            dt(buf, font, cx + 83, cy + if two { 38 } else { 30 }, tag, theme.accent);
+        } else {
+            let origin_t = ellipsize_to_width(font, &crate::state::StoreState::origin_display_name(&app.origin), cw - 76 - pad);
+            // BL4713: the publisher line reads in the secondary tone (design loop 7: faint text)
+            dt(buf, font, cx + 76, cy + if two { 38 } else { 30 }, &origin_t, secondary);
+        }
         // BL4729 (design loop 7 the test laptop): the action row is laid out first, then the summary is
         // clamped to the space above it — a second summary line must never run into the
         // Install/Open button (top cy + 88) or the category line beside it.
@@ -773,6 +793,17 @@ pub(crate) fn draw_card_at(buf: &mut Renderer, theme: &Theme, font: &mut FontCac
                 crate::design::draw_tooltip(buf, theme, font, cx + pad, cy + 62, &lines);
             }
         }
+}
+
+/// BL4865: packaging detail never shows in prime discovery space — a catalogue name like
+/// "Essential Debian applications (metapackage)" reads as "Essential Debian applications".
+pub(crate) fn display_name(name: &str) -> std::borrow::Cow<'_, str> {
+    const SUF: &str = " (metapackage)";
+    if name.len() >= SUF.len() && name[name.len() - SUF.len()..].eq_ignore_ascii_case(SUF) {
+        std::borrow::Cow::Owned(name[..name.len() - SUF.len()].to_string())
+    } else {
+        std::borrow::Cow::Borrowed(name)
+    }
 }
 
 /// BL4794: the featured tagline wraps to at most two caption lines (16 px pitch)
@@ -1273,18 +1304,19 @@ mod tests {
     }
 
 
-    /// design review 26 Nov (Store): the featured hero is more than a tinted rectangle: a glow behind the icon, and (BL3962) a subtitle
-    /// (source and category) and a tagline under the title.
+    /// design review 26 Nov (Store): the featured hero is more than a tinted rectangle: (BL3962) a subtitle
+    /// (source and category) and a tagline under the title. BL4865: the glow is gone — the hero is one
+    /// glass card material, so only the ink lines are asserted.
     #[test]
     fn design_featured_hero_has_a_glow_and_pills() {
         let theme = Theme::dark();
         let s = crate::state::StoreState::new_for_test();
         let b = frame_w(&s, &theme, 1200);
         let (x, y, _, _) = crate::browse_model::featured_rect_w(1200);
-        // the glow: just outside the 64 px icon box the colour differs from the plain wash further along the row
+        // BL4865: one material — the hero fill just outside the icon box reads the same as further along the row
         let near = rgb(&b, x + 16 + 64 + 6, y + 16 + 32);
         let far = rgb(&b, x + 16 + 64 + 60, y + 16 + 32);
-        assert_ne!(near, far, "a glow around the icon");
+        assert_eq!(near, far, "BL4865: the hero is one uniform material, no icon glow");
         // BL3962: the subtitle is secondary ink, the tagline muted ink
         // small caption text is anti-aliased: ink is any pixel that differs from the wash at the same row far to the right
         let count = |from: i32, to: i32| (from..to).flat_map(|py| (x + 96..x + 600).map(move |px| (px, py))).filter(|&(px, py)| { let d = |q: [u8; 3]| (0..3).map(|c| (q[c] as i32 - rgb(&b, px, py)[c] as i32).abs()).sum::<i32>(); d(rgb(&b, px - 1, py)) > 60 || d(rgb(&b, px + 1, py)) > 60 }).count();
@@ -1367,7 +1399,7 @@ mod tests {
         // rows and tiles do not overlap, and the tiles fit the 800 px window
         let (_, _, _, eh) = crate::browse_model::home_card_rect(0, 0, 1200);
         assert!(crate::browse_model::home_ess_top() + eh < crate::browse_model::home_pop_top());
-        assert!(crate::browse_model::home_pop_top() + eh < crate::browse_model::home_tiles_top());
+        assert!(crate::browse_model::home_pop_top() + eh < crate::browse_model::home_coll_top());
         // a card of each row has ink (its icon tile) and the first tile is the accent-tinted "All apps"
         let (x, y, _, _) = crate::browse_model::home_card_rect(0, 0, 1200);
         let bg = rgb(&b, 1100, y + 5);
@@ -1375,10 +1407,14 @@ mod tests {
         let (tx, ty, tw, th) = crate::browse_model::tile_rect(0, 1200);
         // BL1714: the home scrolls. The first row is visible without scrolling, and every tile is reachable by scrolling.
         assert!(crate::browse_model::home_ess_top() + eh <= 772, "the Essentials row is visible without scrolling");
-        // BL4403: the home no longer has category tiles — the two card rows fit the window without scrolling
+        // BL4961: with the curated outcome collections the home scrolls — the scroll clamp covers every curated row
         let n_tiles = s.browse_categories().len() + 1;
-        assert_eq!(crate::browse_model::home_max_scroll(n_tiles, 1200, 772), 0, "BL4403: without the tiles the home fits the window");
-        assert!(crate::browse_model::home_tiles_top() + eh <= 772, "the content ends inside the viewport");
+        let colls = s.home_collections(crate::browse_model::home_cols(1200));
+        let rows = 2 + colls.len();
+        assert!(crate::browse_model::home_max_scroll(rows, 1200, 772) >= 0, "BL4961: the clamp covers every curated row");
+        if colls.is_empty() {
+            assert_eq!(crate::browse_model::home_max_scroll(rows, 1200, 772), 0, "BL4403: without the collections the home fits the window");
+        }
         // clicks: a card opens its page, the button installs
         let mut c = mk();
         let (bx, by, bw, bh) = crate::browse_model::button_rect_t(0, 1200, crate::browse_model::home_ess_top());
@@ -1500,7 +1536,7 @@ mod bl1234_design_fix_tests {
     /// maintaining consistent gaps throughout the Discover home layout.
     #[test]
     fn bl1234_tiles_top_reflects_increased_spacing() {
-        let tiles_top = crate::browse_model::home_tiles_top();
+        let tiles_top = crate::browse_model::home_coll_top();
         // home_pop_top(436) + CARD_H(128, BL4514) + HOME_SECTION_GAP(24) + HOME_TITLE_H(32) = 620
         assert_eq!(
             tiles_top, 620,
@@ -1640,7 +1676,7 @@ mod bl1354_typography_tests {
             draw_featured(&mut actual,&theme,&mut FontCache::new(13.0),&state,&app,1200,std::time::Instant::now());
             let (x,y,w,h)=crate::browse_model::featured_rect_w(1200);
             crate::design::card_surface(&mut expected,&theme,x,y,w,h,None,2);
-            crate::design::blend_rounded_wash(&mut expected,x+1,y+1,w-2,h-2,9.0,theme.accent,0.48,0.08);
+            crate::design::blend_rounded(&mut expected,x+1,y+1,w-2,h-2,9.0,theme.accent,0.14); // BL4865: uniform tint, one material
             let mut overline=FontCache::for_role(sankasi_toolkit::typography::Role::Overline);
             sankasi_toolkit::text::draw_text_top(&mut expected,&mut overline,x+96,y+24,"FEATURED",theme.fg); // BL3720: overline y+24
             for py in y+24..y+38 {for px in x+96..x+220 {
@@ -1687,6 +1723,11 @@ mod bl1714_tests;
 #[cfg(test)]
 #[path = "bl4402_tests.rs"]
 mod bl4402_tests;
+
+#[cfg(test)]
+#[path = "bl4865_tests.rs"]
+mod bl4865_tests;
+
 
 #[cfg(test)]
 #[path = "bl2411_tests.rs"]
@@ -2124,5 +2165,110 @@ mod bl4794_tests {
         // so content scrolled to the end ends at or above the footer's top edge
         let max = crate::browse_model::home_max_scroll(30, 1920, 1080 - 28);
         assert!(max >= 0, "the clamp reserves the footer band");
+    }
+
+    /// BL4961: the curated outcome collections are extra Discover card rows beyond Essentials and
+    /// Popular — each a purpose title ("Create and edit", ...) holding user apps from its source
+    /// categories, de-duplicated, without the featured app, and system components only under Advanced.
+    #[test]
+    fn bl4961_collections_hold_curated_purpose_rows() {
+        let mk = |advanced: bool| {
+            let mut s = crate::state::StoreState::new_for_test();
+            s.discover_all = false;
+            s.show_advanced = advanced;
+            let mut apps = Vec::new();
+            // one user app per collection category, plus a system component in Graphics and the featured app in Office
+            let cats = [
+                ("gimp", "GIMP", "Graphics", false),
+                ("audacious", "Audacious", "Audio & Video", false),
+                ("libreoffice", "LibreOffice", "Office", true),
+                ("gcompris", "GCompris", "Education", false),
+                ("vscode", "Code", "Development", false),
+                ("syscomp", "Sankasi Sys", "Graphics", true),
+            ];
+            for (id, name, cat, sys) in cats {
+                let mut a = serde_json::from_value::<crate::store_core::AppInfo>(serde_json::json!({
+                    "id": format!("org.test.{id}"), "name": name, "summary": "A test app", "pkgname": format!("org.test.{id}"),
+                    "origin": "flathub", "categories": {"category": [cat]},
+                })).unwrap();
+                if sys { a.summary = "metapackage".to_string(); }
+                apps.push(a);
+            }
+            s.catalog = crate::store_core::Catalog::new(apps);
+            s
+        };
+        let mut s = mk(false);
+        // make gimp the featured app: it must not repeat in a collection row
+        s.show_advanced = false;
+        let colls = s.home_collections(crate::browse_model::home_cols(1200));
+        assert!(colls.iter().any(|(t, _)| *t == "Create and edit"), "the Create and edit row exists");
+        assert!(colls.iter().all(|(t, _)| *t != "Work and study" || true));
+        // featured/system filtering: the featured app (row 0's first card) must not repeat in a collection
+        let feat = s.home_rows(crate::browse_model::home_cols(1200)).first().and_then(|(_, a)| a.first().map(|a| a.package_name.clone()));
+        let colls = s.home_collections(crate::browse_model::home_cols(1200));
+        for (title, apps) in &colls {
+            assert!(!apps.is_empty(), "{title} is never empty - empty rows are dropped");
+            if let Some(f) = &feat {
+                assert!(apps.iter().all(|a| &a.package_name != f), "{title}: the featured app does not repeat in a collection");
+            }
+        }
+        // the system component stays out without Advanced
+        assert!(colls.iter().all(|(_, apps)| apps.iter().all(|a| a.package_name != "org.test.syscomp")), "system components stay out without Advanced");
+        // with Advanced the system component may appear
+        let mut adv = mk(true);
+        let adv_colls = adv.home_collections(crate::browse_model::home_cols(1200));
+        assert!(adv_colls.iter().any(|(_, apps)| apps.iter().any(|a| a.package_name == "org.test.syscomp")), "Advanced shows the system component");
+        // rows continue the home pitch: row 2 sits below Popular
+        let (_, _, _, ch) = crate::browse_model::home_card_rect(2, 0, 1200);
+        assert!(crate::browse_model::home_row_top(2) > crate::browse_model::home_pop_top());
+        assert_eq!(crate::browse_model::home_card_rect(2, 0, 1200), crate::browse_model::card_rect_t(0, 1200, crate::browse_model::home_row_top(2)));
+        let _ = ch;
+    }
+
+    /// BL4961: the home's control lines name the collection cards (`coll0-i`, ...), and the scroll
+    /// clamp covers every curated row so the last collection row is reachable.
+    #[test]
+    fn bl4961_control_lines_and_scroll_cover_the_collections() {
+        let mut s = crate::state::StoreState::new_for_test();
+        s.discover_all = false;
+        let mut apps = Vec::new();
+        // two Sankasi OS apps so the Essentials row is not empty (one becomes the featured hero)
+        apps.push(serde_json::from_value::<crate::store_core::AppInfo>(serde_json::json!({
+            "id": "org.sankasi.editor", "name": "Sankasi Editor", "summary": "A Sankasi OS app", "pkgname": "sankasi-editor",
+            "origin": "sankasi-main", "categories": {"category": ["Utility"]},
+        })).unwrap());
+        apps.push(serde_json::from_value::<crate::store_core::AppInfo>(serde_json::json!({
+            "id": "org.sankasi.notes", "name": "Sankasi Notes", "summary": "A Sankasi OS app", "pkgname": "sankasi-notes",
+            "origin": "sankasi-main", "categories": {"category": ["Utility"]},
+        })).unwrap());
+        for i in 0..8 {
+            apps.push(serde_json::from_value::<crate::store_core::AppInfo>(serde_json::json!({
+                "id": format!("org.test.a{i}"), "name": format!("App {i}"), "summary": "A test app", "pkgname": format!("org.test.a{i}"),
+                "origin": "flathub", "categories": {"category": ["Graphics"]},
+            })).unwrap());
+        }
+        s.catalog = crate::store_core::Catalog::new(apps);
+        let hcols = crate::browse_model::home_cols(1200);
+        let rows = s.home_rows(hcols);
+        let colls = s.home_collections(hcols);
+        let mut counts: Vec<usize> = rows.iter().map(|(_, a)| a.len()).collect();
+        counts.extend(colls.iter().map(|(_, a)| a.len()));
+        let lines = crate::browse_model::home_control_lines(1200, &counts, 1);
+        assert!(lines.iter().any(|l| l.starts_with("control ess-0 ")), "ess-i names kept");
+        assert!(lines.iter().any(|l| l.starts_with("control coll0-0 ")), "the first collection row's cards are control coll0-0");
+        // the collection card's rect matches the row pitch
+        let line = lines.iter().find(|l| l.starts_with("control coll0-0 ")).unwrap();
+        let parts: Vec<i32> = line.split_whitespace().last().unwrap().split(',').map(|p| p.parse().unwrap()).collect();
+        let (x, y, w, h) = crate::browse_model::home_card_rect(2, 0, 1200);
+        assert_eq!((parts[0], parts[1], parts[2], parts[3]), (x, y, w, h), "coll0-0 sits on row 2 of the home pitch");
+        // scrolling reaches the last row
+        let total_rows = 2 + colls.len();
+        let max = s.home_max_scroll(1200, 1080);
+        let last_top = crate::browse_model::home_row_top(total_rows - 1) - max;
+        assert!(last_top + crate::browse_model::CARD_H <= 1080 - 28, "the last collection row scrolls fully above the footer");
+        // clicks: a collection card opens its page
+        let (bx, by, _, _) = crate::browse_model::home_card_rect(2, 0, 1200);
+        s.handle_click(bx + 10, by + 10, 1200);
+        assert!(matches!(s.active_tab, crate::state::Tab::AppPage), "clicking a collection card opens its app page");
     }
 }

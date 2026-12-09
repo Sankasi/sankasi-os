@@ -1,12 +1,12 @@
 //! The Weather window loop: events in, a frame out when something changed.
-use crate::bl3503_provider_validate::{KeyValidationResult, VALIDATION_TIMEOUT};
+use crate::bl3503_provider_validate::KeyValidationResult;
 use crate::model::*;
 use crate::ui::{WeatherUi, DEFAULT_SIZE, MIN_SIZE};
 use sankasi_appui::Fonts;
 use sankasi_toolkit::render::Renderer;
 use sankasi_toolkit::window::{Window, WindowConfig, WindowEvent};
 use std::sync::mpsc;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 /// No location service is wired: the automatic place is none, so a person who allows it still chooses a city.
 struct NoLocation;

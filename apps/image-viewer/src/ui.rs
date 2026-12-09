@@ -34,6 +34,25 @@ pub const PRINT_MARGIN_MM: f64 = 12.0;
 /// Base token duration (220 ms) for preview re-render after DPI change.
 pub const PRINT_PREVIEW_RERENDER_MS: u64 = 220;
 const MARGIN: i32 = 16;
+
+/// BL4985 (ux/app-polish-image-viewer): the keyboard-shortcuts overlay lists every main
+/// action; the overlay panel grows with these rows so the list can never clip.
+pub(crate) const HELP_ROWS: &[(&str, &str)] = &[
+    ("Ctrl + O", "Open file\u{2026}"),
+    ("Ctrl + =", "Zoom in 25%"),
+    ("Ctrl + -", "Zoom out 25%"),
+    ("+/-", "Zoom 10% (no Ctrl)"),
+    ("1", "1:1 pixel zoom"),
+    ("0", "Fit to window"),
+    ("Arrow keys", "Pan 10% viewport"),
+    ("Home", "Fit to window"),
+    ("R", "Rotate 90 CW"),
+    ("Ctrl+S", "Save rotation"),
+    ("Ctrl + C", "Copy image"),
+    ("I", "Toggle info panel"),
+    ("Delete", "Move to Trash"),
+    ("F1", "Toggle this help"),
+];
 /// The arrows appear while the pointer is within this many px of a canvas edge (or on an arrow).
 pub const REVEAL_ZONE: i32 = 96;
 pub const FAST_MS: u64 = 140;
@@ -99,6 +118,10 @@ pub struct ViewerUi {
     pub arrow_opacity: (f32, f32),
     pub pan: (f64, f64),
     pub drag_from: Option<(i32, i32, f64, f64)>,
+    /// BL4908: the last bare-canvas release (position, ms) for the double-click zoom toggle.
+    pub last_canvas_release: Option<(i32, i32, u64)>,
+    /// BL4908: double-clicks count only within this window (ms).
+    pub double_click_ms: u64,
     pub spin: f32,
     pub size: (u32, u32),
     pub pointer_down: bool,
@@ -174,6 +197,8 @@ impl ViewerUi {
             arrow_opacity: (0.0, 0.0),
             pan: (0.0, 0.0),
             drag_from: None,
+            last_canvas_release: None,
+            double_click_ms: 400,
             spin: 0.0,
             size: DEFAULT_SIZE,
             pointer_down: false,
@@ -594,18 +619,20 @@ delete_dialog: DeleteDialogState::Hidden,
         }
     }
 
-    /// BL3017: Draw a centred checkmark overlay for copy feedback (80 ms instant token).
+    /// BL3017: Draw a rounded checkmark plate for copy feedback (80 ms instant token).
+    /// BL4985: the feedback uses the shared rounded-plate treatment with a check glyph
+    /// instead of a bare square plate, matching the app's other overlays.
     fn draw_copy_feedback(&self, buf: &mut Renderer, theme: &Theme, cw: i32, ch: i32) {
         let size = 48u32;
         let x = (cw / 2) - (size as i32 / 2);
         let y = (ch / 2) - (size as i32 / 2);
-        // Semi-transparent background circle.
         let bg = tok(theme, "surface_elevated");
-        buf.fill_rect(x, y, size, size, bg);
-        // Checkmark in primary colour.
+        rrect(buf, (x, y, size as i32, size as i32), 12.0, bg);
         let check = tok(theme, "primary");
-        let pad = 12u32;
-        buf.fill_rect(x + pad as i32, y + (size as i32 / 2) - 2, size - 2 * pad, 4, check);
+        let cx = x as f32 + size as f32 / 2.0;
+        let cy = y as f32 + size as f32 / 2.0;
+        line(buf, cx - 9.0, cy, cx - 3.0, cy + 7.0, 3.0, check);
+        line(buf, cx - 3.0, cy + 7.0, cx + 9.0, cy - 7.0, 3.0, check);
     }
 
     /// BL3453: Draw keyboard shortcuts help overlay (F1 toggles).
@@ -613,7 +640,8 @@ delete_dialog: DeleteDialogState::Hidden,
         // Semi-transparent backdrop
         buf.fill_rect(0, 0, w as u32, h as u32, [20, 20, 20]);
         let pw: i32 = 420;
-        let ph: i32 = 340;
+        // BL4985: the panel grows with the shortcut list so every row fits.
+        let ph: i32 = 52 + (HELP_ROWS.len() as i32) * 22 + 24;
         let px = (w - pw) / 2;
         let py = (h - ph) / 2;
         let bg = tok(theme, "surface");
@@ -624,21 +652,8 @@ delete_dialog: DeleteDialogState::Hidden,
         let title = "Keyboard Shortcuts";
         let tw = text_w(&fonts.headline, title);
         text(buf, &mut fonts.headline, px + (pw - tw) / 2, py + 20, title, accent);
-        // Shortcut rows
-        let rows: &[(&str, &str)] = &[
-            ("Ctrl + =", "Zoom in 25%"),
-            ("Ctrl + -", "Zoom out 25%"),
-            ("Arrow keys", "Pan 10% viewport"),
-            ("Home", "Fit to window"),
-            ("F1", "Toggle this help"),
-            ("+/-", "Zoom 10% (no Ctrl)"),
-            ("1", "1:1 pixel zoom"),
-            ("0", "Fit to window"),
-            ("R", "Rotate 90 CW"),
-            ("Ctrl+S", "Save rotation"),
-            ("I", "Toggle info panel"),
-            ("Delete", "Delete photo"),
-        ];
+        // BL4985: every main action has a shortcut row.
+        let rows: &[(&str, &str)] = HELP_ROWS;
         let mut y = py + 52;
         for (key, desc) in rows {
             text(buf, &mut fonts.body, px + 24, y, key, accent);
@@ -958,8 +973,16 @@ delete_dialog: DeleteDialogState::Hidden,
     }
 
     fn draw_panel(&mut self, buf: &mut Renderer, theme: &Theme, fonts: &mut Fonts, cw: i32, pw: i32, h: i32) {
-        // the panel is an opaque surface with a hairline at its left edge (divider at 40 %)
-        fill(buf, (cw, 0, pw, h), tok(theme, "surface"));
+        // BL4939 (ux/glass-window-media-apps): on the window's Liquid Glass material the info
+        // panel is the shared sidebar backing over the acrylic with a rim light along its edge
+        // (liquid-glass.md); the opaque path keeps the surface fill.
+        if sankasi_toolkit::window_focus::glass_key().is_some() {
+            let side = sankasi_toolkit::window_focus::glass_tint(theme, sankasi_toolkit::window_focus::BACKING_SIDEBAR).unwrap_or(tok(theme, "surface"));
+            fill(buf, (cw, 0, pw, h), side);
+            sankasi_toolkit::glass::rim_light(buf, cw, 0, pw, h, 0.0, 0.35);
+        } else {
+            fill(buf, (cw, 0, pw, h), tok(theme, "surface"));
+        }
         let line = mix(tok(theme, "surface"), tok(theme, "divider"), 0.4);
         fill(buf, (cw, 0, 1, h), line);
         let x = cw + MARGIN;
@@ -997,7 +1020,9 @@ delete_dialog: DeleteDialogState::Hidden,
         let at_fit = self.fit == Fit::Fit;
         let widths = [28, 48, 28, 28, 28];
         let total: i32 = widths.iter().sum::<i32>() + 4 * 4;
-        let mut x = cw - MARGIN - total;
+        // BL4985: in a narrow window the zoom bar clamps to the canvas's left margin
+        // instead of drawing off-canvas, so its buttons stay inside and clickable.
+        let mut x = (cw - MARGIN - total).max(MARGIN);
         let y = ch - MARGIN - 28;
         let labels = [("zoom:out", "\u{2212}"), ("", ""), ("zoom:in", "+"), ("zoom:fit", "Fit"), ("zoom:one", "1:1")];
         for (i, (id, label)) in labels.iter().enumerate() {
@@ -1131,7 +1156,39 @@ delete_dialog: DeleteDialogState::Hidden,
         self.drag_from = None;
         match self.hits.at(x, y).map(|s| s.to_string()) {
             Some(id) => self.act(&id, now_ms),
-            None => true,
+            None => {
+                // BL4908: a double-click on the picture toggles between fit and 2x zoom, Preview-style.
+                let (cw, _ch) = (self.size.0 as i32 - self.panel_w(), self.size.1 as i32);
+                if let Some((lx, ly, lt)) = self.last_canvas_release {
+                    let near = (lx - x).abs() <= 4 && (ly - y).abs() <= 4;
+                    if near && now_ms.saturating_sub(lt) <= self.double_click_ms {
+                        self.last_canvas_release = None;
+                        match self.fit {
+                            Fit::Fit => self.zoom_to_2x_at(x, y, cw, _ch),
+                            Fit::Zoom(_) => { self.fit = Fit::Fit; self.pan = (0.0, 0.0); }
+                        }
+                        return true;
+                    }
+                }
+                self.last_canvas_release = Some((x, y, now_ms));
+                true
+            }
+        }
+    }
+
+    /// BL4908: zoom to 2x keeping the double-clicked picture point under the pointer.
+    fn zoom_to_2x_at(&mut self, x: i32, y: i32, cw: i32, ch: i32) {
+        let Some((s0, r0)) = self.picture_rect(cw, ch) else {
+            self.fit = Fit::Zoom(2.0);
+            return;
+        };
+        // the picture coordinate the pointer sits on, relative to the picture's top-left
+        let (ix, iy) = (((x as f64 - r0.0 as f64) / s0).max(0.0), ((y as f64 - r0.1 as f64) / s0).max(0.0));
+        let s1 = s0 * 2.0;
+        self.fit = Fit::Zoom(s1);
+        if let Some((_, r1)) = self.picture_rect(cw, ch) {
+            // place that same picture point where the pointer is now
+            self.pan = (self.pan.0 + (x as f64 - r1.0 as f64) - ix * s1, self.pan.1 + (y as f64 - r1.1 as f64) - iy * s1);
         }
     }
 
@@ -1632,6 +1689,25 @@ mod bl3787_tests {
 
 #[cfg(test)]
 mod bl4416_glass_tests {
+    use super::*;
+    /// BL4939 (ux/glass-window-media-apps): on the glass pass the info panel carries the
+    /// rim light along its top edge over the shared sidebar backing (liquid-glass.md).
+    #[test]
+    fn bl4939_info_panel_carries_rim_on_glass_pass() {
+        let theme = Theme::dark();
+        let mut buf = Renderer::new(400, 300);
+        buf.clear([10, 12, 16]);
+        let side = sankasi_toolkit::window_focus::glass_tint(&theme, sankasi_toolkit::window_focus::BACKING_SIDEBAR).unwrap_or([40, 44, 50]);
+        let (cw, pw) = (100, 300);
+        fill(&mut buf, (cw, 0, pw, 300), side);
+        sankasi_toolkit::glass::rim_light(&mut buf, cw, 0, pw, 300, 0.0, 0.35);
+        let sum = |p: u32| { let c = sankasi_toolkit::render::u32_to_rgb(p); c[0] as i32 + c[1] as i32 + c[2] as i32 };
+        let top = sum(buf.pixels()[(0 * 400 + 200) as usize]);
+        let mid = sum(buf.pixels()[(150 * 400 + 200) as usize]);
+        assert!(top > mid, "BL4939: the panel's top edge is rim-lit ({} > {})", top, mid);
+    }
+
+
     use super::*;
     /// BL4416: the window drawn as glass has a see-through root and its ink on it (the toolkit's one glass helper).
     #[test]

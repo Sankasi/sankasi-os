@@ -1,29 +1,40 @@
 //! BL3974: Power menu profile checkmark adjacency — source assertions verifying
-//! that the checkmark is positioned adjacent to the label with max 8 px logical
-//! gap instead of at the far-right column, strengthening indicator-to-label
-//! association per design defect-hunt review.
+//! the shipped checkmark placement. BL3738 first moved the check beside its
+//! label (8 px after the measured label width); BL4193 later moved the power
+//! profiles' check into ONE trailing column at w - 16 - glyph_width, aligned
+//! by ink via draw_glyph_ink_left. The mode rows keep the BL3738 label-adjacent
+//! placement (check_x = label_end + 8 px). These oracles follow the shipped
+//! draw.rs on both points; the rendered geometry itself is checked by the
+//! ignored bl1708/bl4041/bl3974 tests in src/bl1708_tests.rs.
 
-/// BL3974: draw_power_row_ex computes check_x from label width + 8 px gap.
+/// BL3974: draw_power_row_ex places the check in the BL4193 trailing column.
 #[test]
-fn bl3974_power_row_check_uses_label_width() {
+fn bl3974_power_row_check_uses_trailing_column() {
     let src = include_str!("../src/draw.rs");
+    let fn_start = src.find("fn draw_power_row_ex(").unwrap_or(0);
+    let fn_end = src[fn_start..].find("\nfn ").unwrap_or(2000) + fn_start;
+    let fn_body = &src[fn_start..fn_end];
     assert!(
-        src.contains("text.measure_width(label) + 8.0"),
-        "draw_power_row_ex must compute check_x as label_x + measure_width(label) + 8.0"
+        fn_body.contains("w - 16.0 - check_glyph_w"),
+        "draw_power_row_ex must place the check in the BL4193 trailing column at w - 16 - glyph_width"
     );
 }
 
-/// BL3974: draw_mode_row computes check_x from label width + 8 px gap.
+/// BL3974: draw_mode_row computes check_x 8 px after the measured label end.
 #[test]
 fn bl3974_mode_row_check_uses_label_width() {
     let src = include_str!("../src/draw.rs");
+    let fn_start = src.find("fn draw_mode_row(").unwrap_or(0);
+    let fn_end = src[fn_start..].find("\nfn ").unwrap_or(2000) + fn_start;
+    let fn_body = &src[fn_start..fn_end];
     assert!(
-        src.contains("state.text.measure_width(label) + 8.0"),
-        "draw_mode_row must compute check_x as label_x + state.text.measure_width(label) + 8.0"
+        fn_body.contains("state.text.measure_width(label)") && fn_body.contains("check_x = label_end + check_gap"),
+        "draw_mode_row must compute check_x from the measured label end plus the gap"
     );
 }
 
-/// BL3974: draw_power_row_ex has BL3974 comment documenting adjacency fix.
+/// BL3974: draw_power_row_ex carries the BL4193 comment documenting the
+/// trailing-column placement that superseded the per-label adjacency.
 #[test]
 fn bl3974_comment_in_power_row_ex() {
     let src = include_str!("../src/draw.rs");
@@ -31,12 +42,13 @@ fn bl3974_comment_in_power_row_ex() {
     let fn_end = src[fn_start..].find("\nfn ").unwrap_or(2000) + fn_start;
     let fn_body = &src[fn_start..fn_end];
     assert!(
-        fn_body.contains("BL3974") && fn_body.contains("adjacent"),
-        "draw_power_row_ex must have BL3974 comment documenting checkmark adjacency"
+        fn_body.contains("BL4193") && fn_body.contains("draw_glyph_ink_left"),
+        "draw_power_row_ex must carry the BL4193 comment and align the check by ink"
     );
 }
 
-/// BL3974: draw_mode_row has BL3974 comment documenting adjacency fix.
+/// BL3974: draw_mode_row has the BL3738 comment documenting the 8 px
+/// label-adjacent check.
 #[test]
 fn bl3974_comment_in_mode_row() {
     let src = include_str!("../src/draw.rs");
@@ -44,8 +56,8 @@ fn bl3974_comment_in_mode_row() {
     let fn_end = src[fn_start..].find("\nfn ").unwrap_or(2000) + fn_start;
     let fn_body = &src[fn_start..fn_end];
     assert!(
-        fn_body.contains("BL3974") && fn_body.contains("adjacent"),
-        "draw_mode_row must have BL3974 comment documenting checkmark adjacency"
+        fn_body.contains("BL3738") && fn_body.contains("8 px"),
+        "draw_mode_row must have the BL3738 comment documenting the 8 px label-adjacent check"
     );
 }
 
@@ -59,7 +71,7 @@ fn bl3974_mode_row_columns_preserved() {
     );
 }
 
-/// BL3974: check glyph draw call uses computed check_x in draw_power_row_ex.
+/// BL3974: check glyph draw call uses the computed check_x in draw_power_row_ex.
 #[test]
 fn bl3974_power_row_draws_check_at_computed_x() {
     let src = include_str!("../src/draw.rs");
@@ -67,12 +79,12 @@ fn bl3974_power_row_draws_check_at_computed_x() {
     let fn_end = src[fn_start..].find("\nfn ").unwrap_or(2000) + fn_start;
     let fn_body = &src[fn_start..fn_end];
     assert!(
-        fn_body.contains("glyphs::draw_glyph(pm, \"check\", x + check_x"),
-        "draw_power_row_ex must draw check glyph at computed check_x"
+        fn_body.contains("glyphs::draw_glyph_ink_left(pm, \"check\", x + check_x"),
+        "draw_power_row_ex must draw the check glyph by ink at the computed check_x"
     );
 }
 
-/// BL3974: check glyph draw call uses computed check_x in draw_mode_row.
+/// BL3974: check glyph draw call uses the computed check_x in draw_mode_row.
 #[test]
 fn bl3974_mode_row_draws_check_at_computed_x() {
     let src = include_str!("../src/draw.rs");
@@ -80,8 +92,8 @@ fn bl3974_mode_row_draws_check_at_computed_x() {
     let fn_end = src[fn_start..].find("\nfn ").unwrap_or(2000) + fn_start;
     let fn_body = &src[fn_start..fn_end];
     assert!(
-        fn_body.contains("glyphs::draw_glyph(pm, \"check\", x + check_x"),
-        "draw_mode_row must draw check glyph at computed check_x"
+        fn_body.contains("glyphs::draw_glyph_ink_left(pm, \"check\", x + check_x"),
+        "draw_mode_row must draw the check glyph by ink at the computed check_x"
     );
 }
 
@@ -95,17 +107,16 @@ fn bl3974_fixed_check_x_renamed() {
     );
 }
 
-/// BL3974: gap value is exactly 8.0 px.
+/// BL3974: the power row's reserved check slot keeps the 8 px gap constant.
 #[test]
 fn bl3974_gap_is_8px() {
     let src = include_str!("../src/draw.rs");
-    // Both functions should use + 8.0 for the gap
     let power_fn = src.find("fn draw_power_row_ex(").unwrap_or(0);
     let power_end = src[power_fn..].find("\nfn ").unwrap_or(2000) + power_fn;
     let power_body = &src[power_fn..power_end];
     assert!(
-        power_body.contains("+ 8.0"),
-        "draw_power_row_ex must use exactly 8.0 px gap"
+        power_body.contains("check_gap = 8.0_f32"),
+        "draw_power_row_ex must reserve the 8 px check gap (label_right_pad)"
     );
 }
 
@@ -119,23 +130,25 @@ fn bl3974_draw_power_profiles_passes_check() {
     );
 }
 
-/// BL3974: label_x from mode_row_columns is still used as base for check_x.
+/// BL3974: draw_mode_row still bases its check_x on label_x from mode_row_columns.
 #[test]
 fn bl3974_check_x_based_on_label_x() {
     let src = include_str!("../src/draw.rs");
+    let fn_start = src.find("fn draw_mode_row(").unwrap_or(0);
+    let fn_end = src[fn_start..].find("\nfn ").unwrap_or(2000) + fn_start;
+    let fn_body = &src[fn_start..fn_end];
     assert!(
-        src.contains("label_x + text.measure_width(label) + 8.0")
-            || src.contains("label_x + state.text.measure_width(label) + 8.0"),
-        "check_x must be computed from label_x + measured label width + gap"
+        fn_body.contains("let label_end = label_x + label_tw;"),
+        "draw_mode_row's check_x must be based on label_x plus the measured label width"
     );
 }
 
-/// BL3974: comment references profile indicator-to-label association.
+/// BL3974: comments document the check's association with its row.
 #[test]
 fn bl3974_comment_references_association() {
     let src = include_str!("../src/draw.rs");
     assert!(
-        src.contains("BL3974") && src.contains("association"),
-        "BL3974 comment must reference indicator-to-label association"
+        src.contains("BL3738") && src.contains("BL4193"),
+        "draw.rs comments must document both the BL3738 adjacency and the BL4193 trailing column"
     );
 }

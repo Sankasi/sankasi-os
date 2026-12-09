@@ -130,6 +130,8 @@ pub fn prefetch_vendor_icons(cache: &std::path::Path, apps: &[AppInfo], budget: 
 }
 
 /// Parse a gzipped AppStream XML file into Flatpak AppInfo entries.
+/// BL4845: superseded by the checked/downloaded paths; kept for tests.
+#[allow(dead_code)]
 fn parse_flathub_xml_gz(path: &std::path::Path) -> Vec<AppInfo> {
     use flate2::read::GzDecoder;
     use std::io::Read;
@@ -151,6 +153,8 @@ fn parse_flathub_xml_gz(path: &std::path::Path) -> Vec<AppInfo> {
 }
 
 /// Parse raw gzipped bytes (just downloaded) into Flatpak AppInfo entries.
+/// BL4845: only the in-file tests exercise it now.
+#[allow(dead_code)]
 fn parse_flathub_bytes(bytes: &[u8]) -> Vec<AppInfo> {
     use flate2::read::GzDecoder;
     use std::io::Read;
@@ -168,6 +172,8 @@ fn parse_flathub_bytes(bytes: &[u8]) -> Vec<AppInfo> {
 ///
 /// Reuses the same serde deserialization as deb AppStream but tags every
 /// entry with `source: AppSource::Flatpak` and sets origin to "flathub".
+/// BL4845: callers use parse_flathub_xml_checked; kept for tests.
+#[allow(dead_code)]
 fn parse_flathub_xml(xml: &str) -> Vec<AppInfo> {
     parse_flathub_xml_checked(xml).unwrap_or_else(|error| {
         log::warn!("failed to parse Flathub AppStream XML: {}", error);

@@ -208,7 +208,7 @@ pub(crate) fn assert_frame(
     ] {
         let values = profile(frame, width, y, scale);
         let spread = transition_width(&values, scale);
-        assert!(spread >= 16.0, "{renderer} {name} dark={dark} scale={scale}: measured 20–80% transition {spread}px cannot prove radius >=8px");
+        assert!(spread >= 16.0, "{renderer} {name} dark={dark} scale={scale}: measured 20-80% transition {spread}px cannot prove radius >=8px");
         let n = 16 * scale as usize;
         let left = values[..n].iter().sum::<f64>() / n as f64;
         let right = values[values.len() - n..].iter().sum::<f64>() / n as f64;

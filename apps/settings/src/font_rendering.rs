@@ -9,7 +9,7 @@
 //! Design decision: expose tuning for accessibility and display quality
 //! preferences.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 /// The fontconfig configuration file path relative to the user's config dir.
 pub const FONTCONFIG_REL_PATH: &str = "fontconfig/conf.d/90-sankasi.conf";
@@ -164,11 +164,11 @@ pub fn refresh_font_cache() -> Result<(), String> {
     let status = std::process::Command::new("fc-cache")
         .arg("-f")
         .status()
-        .map_err(|e| format!("failed to run fc-cache: {}", e))?;
+        .map_err(|_| "Could not update the list of fonts. Restart the computer and try again.".to_string())?;
     if status.success() {
         Ok(())
     } else {
-        Err(format!("fc-cache exited with status: {}", status))
+        Err("Could not update the list of fonts. Restart the computer and try again.".to_string())
     }
 }
 

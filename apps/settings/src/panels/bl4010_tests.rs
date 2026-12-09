@@ -119,7 +119,7 @@ fn bl4010_one_monitor_is_centred_at_its_true_aspect_with_bezel_stand_strip_and_b
         assert_eq!(px(&buf, cx, ty + th + 2), theme.bg, "no stand on the compact card");
         // the caption: the name then the resolution, beside the tile, vertically centred
         let t = texts();
-        assert!(t.iter().any(|s| s == "1920×1080"), "the resolution line: {t:?}");
+        assert!(t.iter().any(|s| s == "1920×1080 · 1x · 60 Hz"), "the resolution line: {t:?}");
         assert!(t.iter().any(|s| !s.is_empty() && s != "1920×1080" && s != "1"), "the name line: {t:?}");
         // nothing to arrange: a press selects, a pull does not start a drag, and no hover lift.
         // Hit-testing still reads fit's tiles (the drawn compact tile is BL4466's override),
@@ -177,7 +177,7 @@ fn bl4010_the_screen_shows_the_wallpaper_thumbnail() {
     let mut buf = Renderer::new(200, 140);
     buf.clear(theme.bg);
     let mut font = FontCache::new(13.0);
-    mt::draw_tile(&mut buf, &theme, &mut font, &mt::TileSpec { x: 20, y: 20, w, h, number: 2, primary: false, builtin: false, name: "DP-2", resolution: "1920×1080", thumb: Some(&thumb), hover: false, selected: false, focus_ring: false, dragging: false, flash: 0.0, flash_reduced: false, caption_w: w, caption_beside: false });
+    mt::draw_tile(&mut buf, &theme, &mut font, &mt::TileSpec { x: 20, y: 20, w, h, number: 2, primary: false, builtin: false, name: "DP-2", resolution: "1920×1080", refresh_hz: 144, scale: 1.0, thumb: Some(&thumb), hover: false, selected: false, focus_ring: false, dragging: false, flash: 0.0, flash_reduced: false, caption_w: w, caption_beside: false });
     assert_eq!(px(&buf, 20 + w / 2, 20 + h - 8), [200, 40, 40], "the wallpaper is the screen");
     assert_eq!(px(&buf, 20 + w / 2, 20 + mt::BEZEL + 2), [200, 40, 40], "up to the top: no strip on a non-primary");
 }
@@ -332,3 +332,12 @@ fn bl4010_identify_flashes_the_screen_and_the_bezel_and_reduced_motion_only_tint
     assert!(!arrange_flash_pending());
 }
 
+
+/// BL4890 (vs-macOS review: "scale and refresh rate together"): the tile caption's detail line carries resolution, scale and refresh rate.
+#[test]
+fn bl4890_caption_shows_resolution_scale_and_refresh_rate_together() {
+    assert_eq!(mt::bl4890_caption("1920×1080", 1.0, 60), "1920×1080 · 1x · 60 Hz");
+    assert_eq!(mt::bl4890_caption("2560×1440", 1.25, 144), "2560×1440 · 1.25x · 144 Hz");
+    assert_eq!(mt::bl4890_caption("1920×1080", 2.0, 0), "1920×1080 · 2x");
+    assert_eq!(mt::bl4890_caption("1024×768", 0.0, 60), "1024×768 · 1x · 60 Hz", "a non-finite or zero scale falls back to 1x");
+}

@@ -78,7 +78,7 @@ fn bl2848_at_20_percent_it_switches_on_motion_is_off_and_every_blur_is_8_px() {
     f.tick(0);
     assert!(!f.state.battery_saver && !f.state.motion_reduced(), "50 percent: nothing changes");
     let launcher = crate::shell::glass::material_blur("launcher");
-    assert_eq!(launcher, 20, "the launcher's own blur (dark, BL4201)");
+    assert_eq!(launcher, 48, "the launcher's own blur (dark, BL4918)");
     f.set(20, false);
     f.tick(2);
     assert!(f.state.battery_saver, "on at 20 percent");
@@ -107,7 +107,7 @@ fn bl2848_charged_above_30_percent_it_switches_off_with_the_toast_and_everything
     f.set(31, true);
     f.tick(2);
     assert!(!f.state.battery_saver && !f.state.motion_reduced(), "31 percent: off, motion back, no restart");
-    assert_eq!(crate::shell::glass::material_blur("launcher"), 20, "the blur is the token's again (dark, BL4201)");
+    assert_eq!(crate::shell::glass::material_blur("launcher"), 48, "the blur is the token's again (dark, BL4918)");
     assert!(crate::shell::glass::bar_blur_radius() > 8);
     assert_eq!(f.log.lock().unwrap().toasts, ["Battery saver on", "Battery saver turned off"], "the enable and the dismissal toast, once each");
     assert_eq!(f.log.lock().unwrap().profile, [true, false], "the earlier power profile is restored");

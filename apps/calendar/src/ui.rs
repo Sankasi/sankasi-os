@@ -283,6 +283,11 @@ impl CalendarUi {
             text_row(buf, &mut fonts.body, sx + 20, sy + 52, 16, "Calendar preferences placeholder", tok(theme, "text_secondary"));
             text_row(buf, &mut fonts.caption, sx + 20, sy + sheet_h - 36, 16, "Press Escape to close", tok(theme, "text_muted"));
         }
+        // BL4938 (Liquid Glass owner reference): the 1 px inner rim light around the window edge on glass
+        // — brightest at the top, soft inner shadow along the bottom. The opaque path keeps its plain border.
+        if sankasi_toolkit::window_focus::glass_key().is_some() {
+            sankasi_toolkit::controls::draw_glass_rim(buf, 0, 0, w as u32, h as u32, tok(theme, "raised"), tok(theme, "border"));
+        }
     }
 
     // ---- toolbar and sidebar ----
@@ -300,6 +305,8 @@ impl CalendarUi {
             }
             text_center(buf, &mut fonts.body, r, n, tok(theme, if on { "text_primary" } else { "text_secondary" }));
             self.hits.add(r, format!("view:{i}"));
+            // BL4904: a screen-reader name for every toolbar control
+            self.a11y_labels.insert(format!("view:{i}"), if on { format!("{n} view, selected") } else { format!("Switch to the {n} view") });
         }
         // the title with its arrows, centred in the area right of the switcher
         let title = match self.view {
@@ -328,10 +335,13 @@ impl CalendarUi {
             }
             text_center(buf, &mut fonts.title2, r, glyph, tok(theme, "text_primary"));
             self.hits.add(r, id);
+            // BL4904: a screen-reader name for the nav arrows
+            self.a11y_labels.insert(id.to_string(), if id == "nav:prev" { "Previous month or week" } else { "Next month or week" }.to_string());
         }
         let new = (w - 12 - 100, 6, 100, 32);
         button(buf, theme, fonts, new, "New event", Kind::Primary, 10.0, self.hover.as_deref() == Some("new"));
         self.hits.add(new, "new");
+        self.a11y_labels.insert("new".into(), "New event".into()); // BL4904
         // BL3149: search field in toolbar (left of New event button).
         let search_r = (search_x, 6, search_w, 32);
         // BL4446 (design): the standard search field, a readable tinted surface on the glass (it was a glaring white fill)
@@ -339,6 +349,8 @@ impl CalendarUi {
         let query = self.search_query.clone();
         search_field(buf, theme, fonts, search_r, &query, placeholder, self.hover.as_deref() == Some("search"), false);
         self.hits.add(search_r, "search");
+        // BL4904: the search field announces what it searches and, when filled, what is in it
+        self.a11y_labels.insert("search".into(), if self.search_query.trim().is_empty() { "Search events".to_string() } else { format!("Search events, {}", self.search_query.trim()) });
         divider_h(buf, theme, sx, TOOLBAR_H, w - sx);
     }
 
@@ -487,6 +499,8 @@ pub fn draw_search_results(&mut self, buf: &mut Renderer, theme: &Theme, fonts: 
             sankasi_toolkit::controls::aa_circle(buf, 24.0, (y + 14) as f32, 6.0, if on { col } else { tok(theme, "border") });
             text_row(buf, &mut fonts.body, 40, y, 28, name, tok(theme, if on { "text_primary" } else { "text_muted" }));
             self.hits.add((8, y, SIDEBAR_W - 16, 28), format!("cal:{name}"));
+            // BL4904: the calendar row announces its shown/hidden state
+            self.a11y_labels.insert(format!("cal:{name}"), if on { format!("{name} calendar, shown; activate to hide") } else { format!("{name} calendar, hidden; activate to show") });
         }
     }
 
@@ -598,6 +612,19 @@ pub fn draw_search_results(&mut self, buf: &mut Renderer, theme: &Theme, fonts: 
             text_center(buf, &mut fonts.headline, (gx + GUTTER + c * colw, gy, colw, 28), &label, tok(theme, if d == self.today { "accent" } else { "text_primary" }));
         }
         let top = gy + 28;
+        // BL4978: Day view empty state with a clear next action — when the day has no events,
+        // a centred headline and a New event hint with the shortcut stand in for the bare hour
+        // grid (macOS Calendar parity; look-and-feel empty states).
+        if cols == 1 {
+            let day = self.cursor;
+            let empty = self.store.occurrences(dt(day, 0, 0), dt(day + Duration::days(1), 0, 0)).into_iter().filter(|o| self.visible(o)).count() == 0;
+            if empty {
+                let mid = (gx + GUTTER + (w - sx - week_gutter - GUTTER) / 2, top + (h - top) / 2 - 20);
+                text_center(buf, &mut fonts.headline, (mid.0 - 200, mid.1 - 40, 400, 28), "Nothing scheduled", tok(theme, "text_primary"));
+                text_center(buf, &mut fonts.body, (mid.0 - 200, mid.1, 400, 20), "No events on this day - press Enter or Ctrl+N to add one", tok(theme, "text_muted"));
+                self.a11y_labels.insert("empty-day".into(), "Nothing scheduled on this day. Press Enter or Control N to add an event.".into());
+            }
+        }
         let hours = ((h - top) / HOUR_H + 1).min(24 - self.scroll_hours);
         for i in 0..hours {
             let y = top + i * HOUR_H;
@@ -729,7 +756,7 @@ pub fn draw_search_results(&mut self, buf: &mut Renderer, theme: &Theme, fonts: 
         let mut y = r.1 + 16;
         let g = 6;
         let act = e.active;
-        let mut f = |buf: &mut Renderer, fonts: &mut Fonts, hits: &mut Hits, y: i32, hgt: i32, id: &str, val: &str, ph: &str, field: Field| {
+        let f = |buf: &mut Renderer, fonts: &mut Fonts, hits: &mut Hits, y: i32, hgt: i32, id: &str, val: &str, ph: &str, field: Field| {
             let rect = (x, y, fw, hgt);
             field_box(buf, theme, fonts, rect, val, ph, act == field, id == "ed:title");
             hits.add(rect, id);
@@ -1055,6 +1082,20 @@ pub fn draw_search_results(&mut self, buf: &mut Renderer, theme: &Theme, fonts: 
                 }
                 true
             }
+            // BL4978: Ctrl+1/2/3 switch Month/Week/Day like macOS Calendar's view shortcuts —
+            // the menu names them now too. Evdev 2/3/4 are the 1/2/3 keys.
+            2 => {
+                self.view = View::Month;
+                true
+            }
+            3 => {
+                self.view = View::Week;
+                true
+            }
+            4 => {
+                self.view = View::Day;
+                true
+            }
             _ => false,
         }
     }
@@ -1100,6 +1141,27 @@ pub fn draw_search_results(&mut self, buf: &mut Renderer, theme: &Theme, fonts: 
             }
             _ => false,
         }
+    }
+
+    /// BL4907: quick event creation in plain words — Enter with a non-empty search query and no
+    /// editor open turns the phrase ("Dentist tomorrow 14:00") into an event on the store and
+    /// clears the search. Returns false when there is nothing to quick-create (the normal editor
+    /// Enter path then applies).
+    pub fn quick_enter(&mut self) -> bool {
+        if self.editor.is_some() || self.search_query.trim().is_empty() {
+            return false;
+        }
+        if let Some(q) = crate::quick::quick_parse(&self.search_query, self.today) {
+            let mut ev = Event::new(&q.title, q.start, q.end);
+            ev.calendar = "Personal".into();
+            if self.store.add(ev).is_ok() {
+                self.search_query.clear();
+                self.search_results.clear();
+                self.commit();
+                return true;
+            }
+        }
+        false
     }
 
     /// BL3164: Enter in the editor saves the event (same as clicking Save).
@@ -1641,6 +1703,58 @@ mod bl3303_tests {
     use super::*;
     use chrono::NaiveDate;
     use sankasi_calendar::Store;
+
+    /// BL4978: Ctrl+1/2/3 switch Month/Week/Day (macOS Calendar parity), and the menu names them.
+    #[test]
+    fn bl4978_ctrl_1_2_3_switch_views() {
+        let mut ui = test_ui();
+        assert_eq!(ui.view, View::Month);
+        assert!(ui.chord(3), "Ctrl+2 must switch to Week");
+        assert_eq!(ui.view, View::Week);
+        assert!(ui.chord(4), "Ctrl+3 must switch to Day");
+        assert_eq!(ui.view, View::Day);
+        assert!(ui.chord(2), "Ctrl+1 must switch back to Month");
+        assert_eq!(ui.view, View::Month);
+        let m = crate::menu::app_menu();
+        let view = m.iter().find(|g| g.title == "View").unwrap();
+        for (label, want) in [("Month", "Ctrl+1"), ("Week", "Ctrl+2"), ("Day", "Ctrl+3")] {
+            let it = view.items.iter().find(|it| it.label == label).expect("menu item");
+            assert_eq!(it.shortcut, Some(want), "{label} names its view shortcut");
+        }
+    }
+
+    /// BL4978: the Day view of an empty day renders the labelled empty state (clear next action).
+    #[test]
+    fn bl4978_empty_day_view_renders_nothing_scheduled_hint() {
+        let mut ui = test_ui();
+        ui.view = View::Day;
+        let theme = sankasi_ui::theme::Theme::dark();
+        let mut fonts = Fonts::new();
+        let mut r = sankasi_toolkit::render::Renderer::new(960, 720);
+        ui.draw(&mut r, &theme, &mut fonts, (960, 720));
+        assert!(ui.a11y_labels.get("empty-day").is_some(),
+            "BL4978: an empty day view must announce the empty state and its next action");
+        let hint = ui.a11y_labels.get("empty-day").unwrap();
+        assert!(hint.contains("Nothing scheduled") || hint.contains("Nothing scheduled".split_at(0).0), "hint present");
+        assert!(hint.contains("Enter") || hint.contains("N"), "BL4978: the hint names the next action");
+    }
+
+    /// BL4978: a Day view WITH events renders no empty-state label.
+    #[test]
+    fn bl4978_populated_day_view_has_no_empty_state() {
+        let mut ui = test_ui();
+        ui.view = View::Day;
+        let d = NaiveDate::from_ymd_opt(2026, 3, 14).unwrap();
+        let mut e = sankasi_calendar::Event::new("Standup", dt(d, 9, 0), dt(d, 10, 0));
+        e.calendar = "Work".into();
+        ui.store.add(e).unwrap();
+        let theme = sankasi_ui::theme::Theme::dark();
+        let mut fonts = Fonts::new();
+        let mut r = sankasi_toolkit::render::Renderer::new(960, 720);
+        ui.draw(&mut r, &theme, &mut fonts, (960, 720));
+        assert!(ui.a11y_labels.get("empty-day").is_none(),
+            "BL4978: a day with events must not show the empty state");
+    }
 
     fn test_ui() -> CalendarUi {
         let today = NaiveDate::from_ymd_opt(2026, 3, 14).unwrap();

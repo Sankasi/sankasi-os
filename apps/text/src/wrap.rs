@@ -2,6 +2,8 @@
 //! rows are worked out from the width (the editor's width less the gutter) only for the lines on screen, so turning it on is one frame
 //! for a file of a few hundred KB.
 
+// BL4845: this module is not yet wired into the shipped binary; keep it warning-clean without dead-code noise (its tests still run).
+#![cfg_attr(not(test), allow(dead_code))]
 /// One row of the screen: the byte range of the text in it and the 0-based logical line it belongs to; `first` is its line's first row.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Row {

@@ -26,12 +26,15 @@ pub const KEY_PGDN: u32 = 109;
 pub const KEY_HOME: u32 = 102;
 pub const KEY_END: u32 = 107;
 pub const KEY_F: u32 = 33;
+pub const KEY_1: u32 = 2;
+pub const KEY_2: u32 = 3;
+pub const KEY_3: u32 = 4;
 const DEBOUNCE_MS: u64 = 150;
 const INSTANT_MS: u64 = 80;
 const FAST_MS: u64 = 140;
 const SLOW_MS: u64 = 360;
 const SAMPLE_MS: u64 = 1000;
-pub(crate) const CARD_HEIGHTS: [i32; 4] = [144, 168, 144, 144];
+pub(crate) const CARD_HEIGHTS: [i32; 4] = [144, 168, 144, 168];
 const CARD_GAP: i32 = 16;
 const CARD_NAMES: [&str; 4] = ["CPU", "Memory", "Disk", "Network"];
 
@@ -259,8 +262,11 @@ impl MonitorUi {
         ((self.h() - self.table_top()) / ROW_H).max(1) as usize
     }
 
-    fn search_rect(&self) -> Rect {
-        (12, TAB_H + 6, 240, 28)
+    /// BL4987: the search pill shrinks in narrow windows so it never runs into the End button
+    /// (which is pinned to the right edge): its width is what is left between them, capped at 240.
+    pub fn search_rect(&self) -> Rect {
+        let sw = (self.w() - 12 - 8 - 96 - 12 - 8).min(240).max(120);
+        (12, TAB_H + 6, sw, 28)
     }
 
     pub fn end_rect(&self) -> Rect {
@@ -306,6 +312,9 @@ impl MonitorUi {
         self.clamp_offsets();
         let (w, h) = (self.w(), self.h());
         fill(buf, (0, 0, w, h), tok(theme, "surface"));
+        // BL4940 (Liquid Glass): the tab strip and toolbar bands carry the shared rim
+        // light over the glass window; strength 0.35 keeps text bands readable.
+        sankasi_toolkit::glass::rim_light(buf, 0, 0, w, TAB_H + TOOLBAR_H, 0.0, 0.35);
         match self.mon.tab {
             Tab::Processes => self.draw_processes(buf, theme, fonts),
             Tab::Performance => self.draw_performance(buf, theme, fonts),
@@ -465,9 +474,13 @@ impl MonitorUi {
         if rows.is_empty() {
             let since = *self.empty_since.get_or_insert(self.now);
             let t = t_of(self.now, since, FAST_MS, self.reduce_motion);
-            let area = (0, top, self.w(), self.h() - top);
             let c = mix(tok(theme, "surface"), tok(theme, "text_secondary"), t);
-            text_center(buf, &mut fonts.body, area, "No matching processes", c);
+            // BL4987: the empty state names the next action (macOS-parity polish): the
+            // message and, under it, the way out of the empty table, in muted caption ink.
+            let mid = top + (self.h() - top) / 2 - 12;
+            text_center(buf, &mut fonts.body, (0, mid, self.w(), 24), "No matching processes", c);
+            text_center(buf, &mut fonts.caption, (0, mid + 26, self.w(), 18),
+                "Press Esc to clear the search, or Ctrl+F to search again", tok(theme, "text_muted"));
             return;
         }
         self.empty_since = None;
@@ -531,7 +544,7 @@ impl MonitorUi {
         // column shows N/A instead of leaving the user guessing. The note
         // sits at the bottom of the process list area in muted caption text.
         if !self.mon.energy_known {
-            let note = "Energy data unavailable — no battery sensor detected";
+            let note = "Energy data unavailable - no battery sensor detected";
             let ny = top + (page.min(rows.len())) as i32 * ROW_H + 8;
             if ny + 18 < self.h() {
                 text_center(buf, &mut fonts.caption, (0, ny, self.w(), 18), note, tok(theme, "text_muted"));
@@ -680,6 +693,16 @@ impl MonitorUi {
                 let dn: Vec<f64> = s.iter().map(|n| crate::net_normalise(n.download_kbps, max, self.net_log)).collect();
                 plot(buf, chart, &up, tok(theme, "accent"), true);
                 plot(buf, chart, &dn, tok(theme, "success"), true);
+                // BL4911: the network graph has the same legend under the chart as the
+                // memory one — swatch + label, 8 px apart — so the two colours are named
+                // without needing the tooltip (better-than-macOS review, plain words).
+                let ly = chart.1 + chart.3 + 8;
+                let mut lx = chart.0;
+                for (label, col) in [("Up", tok(theme, "accent")), ("Down", tok(theme, "success"))] {
+                    rrect_a(buf, (lx, ly + 2, 12, 12), 2.0, col, 1.0);
+                    text_row(buf, &mut fonts.caption, lx + 12 + 8, ly, 16, label, tok(theme, "text_secondary"));
+                    lx += 12 + 8 + text_w(&fonts.caption, label) + 16;
+                }
             }
         }
     }
@@ -1105,6 +1128,13 @@ impl MonitorUi {
         if ctrl && code == KEY_F {
             self.mon.tab = Tab::Processes;
             self.focus = Focus::Search;
+            return true;
+        }
+        // BL4987: Ctrl+1/2/3 jump straight to Processes / Performance / Energy, like
+        // Activity Monitor's tab shortcuts — a main action that previously was pointer-only.
+        if ctrl && (KEY_1..=KEY_3).contains(&code) {
+            self.mon.tab = Tab::ALL[(code - KEY_1) as usize];
+            self.focus = Focus::Tabs;
             return true;
         }
         if self.focus == Focus::Search {

@@ -3567,6 +3567,8 @@ pub enum HudKind {
     Lock { key: LockKey, on: bool },
     /// BL2974 (docs/design/music.md 10): a media key pressed: the track the player is on, with its cover.
     Track(TrackToast),
+    /// BL4899: a workspace layout was saved or restored (Super+Ctrl+S / Super+Ctrl+L): the pill's words.
+    Message(String),
 }
 
 /// What the media-key toast shows: the title and artist from the player's MPRIS metadata and its cover (`mpris:artUrl`), already decoded
@@ -3696,6 +3698,7 @@ impl CompositorState {
             HudKind::Lock { key, on } => format!("{} {}", key.name(), if *on { "on" } else { "off" }),
             HudKind::Track(t) if t.artist.is_empty() => format!("Now playing: {}", t.title),
             HudKind::Track(t) => format!("Now playing: {}, {}", t.title, t.artist),
+            HudKind::Message(m) => m.clone(),
         };
         let dwell = match &kind {
             HudKind::Track(_) => HudOsd::TRACK_TOTAL_MS,

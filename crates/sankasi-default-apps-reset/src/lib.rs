@@ -6,7 +6,7 @@
 //! One-click recovery from bad choices without hunting for the original.
 
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 /// Reset button size in logical pixels (square).
 pub const RESET_BUTTON_SIZE_PX: u32 = 28;

@@ -92,3 +92,35 @@ fn bl3470_results_come_within_the_fast_token_and_nonsense_finds_nothing() {
     }
     assert!(SettingsState::search_panels("zzqqxxvv").is_empty(), "nonsense: no results, so the empty state shows");
 }
+
+/// BL5002: Settings search finds every control on the Users and Groups page —
+/// the vocabulary's sections are the page's real controls and each carries terms,
+/// so a query lands on the pane with the section highlighted (the shipped
+/// search_panels path, not a stand-alone model).
+#[test]
+fn bl5002_search_finds_every_users_page_control() {
+    let _g = search_rank::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    search_rank::clear();
+    let users = idx("Users");
+    // each of these real controls on the page is reachable by search
+    for (query, want_section) in [
+        ("automatic login", Some("Automatic login")),
+        ("log in automatically", Some("Automatic login")),
+        ("change password", Some("Change password")),
+        ("remove account", Some("Remove account")),
+        ("delete user", Some("Remove account")),
+        ("profile picture", Some("Avatar")),
+        ("create account", Some("Add user…")),
+        ("new user", Some("Add user…")),
+        ("online accounts", Some("Online Accounts")),
+        ("account type", Some("User Accounts")),
+    ] {
+        let r = SettingsState::search_panels(query);
+        assert!(r.iter().any(|res| res.panel_index == users),
+            "BL5002: query {query:?} does not land on the Users pane");
+        if let Some(section) = want_section {
+            assert!(r.iter().any(|res| res.panel_index == users && res.option_match == Some(section)),
+            "BL5002: query {query:?} does not land inside the {section} section");
+        }
+    }
+}

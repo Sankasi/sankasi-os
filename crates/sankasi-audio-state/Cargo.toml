@@ -1,0 +1,8 @@
+[package]
+name = "sankasi-audio-state"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "One shared audio-availability source for the top-bar volume popover, the Control Centre and Settings > Sound: whether an output device exists, and the honest 'No output device' wording all three surfaces show when none does. BL4976."
+
+[dependencies]

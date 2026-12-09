@@ -1,3 +1,5 @@
+// BL4845 warnings sweep: items here are test scaffolding or kept for planned use; no runtime behaviour change.
+#![allow(dead_code)]
 //! BL3468: `sankasi-store --tab updates` (what the update notification's "View" starts): the Store opens on that tab, and the page comes in over
 //! the `base` duration (220 ms, look-and-feel.md section 9): the tab starts covered by the window colour and fades clear.
 

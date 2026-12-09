@@ -196,3 +196,131 @@ mod tests {
         let _dnd = super::is_do_not_disturb();
     }
 }
+/// BL4954: one entry of the notification history as the labelled history view shows it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct HistoryEntry {
+    pub app_name: String,
+    pub summary: String,
+    pub body: String,
+    pub timestamp: u64,
+    pub read: bool,
+}
+
+/// BL4954: the history entries from the daemon's notifications.json text, newest first (the file stores them newest first).
+pub fn history_entries_from(text: &str) -> Vec<HistoryEntry> {
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(text) else { return Vec::new() };
+    v.get("history")
+        .and_then(|h| h.as_array())
+        .into_iter()
+        .flatten()
+        .map(|n| HistoryEntry {
+            app_name: n.get("app_name").and_then(|a| a.as_str()).unwrap_or_default().to_string(),
+            summary: n.get("summary").and_then(|a| a.as_str()).unwrap_or_default().to_string(),
+            body: n.get("body").and_then(|a| a.as_str()).unwrap_or_default().to_string(),
+            timestamp: n.get("timestamp").and_then(|a| a.as_u64()).unwrap_or(0),
+            read: n.get("read").and_then(|a| a.as_bool()).unwrap_or(true),
+        })
+        .filter(|e| !e.app_name.is_empty())
+        .collect()
+}
+
+/// BL4954: the notification history entries from the daemon's file, newest first.
+pub fn history_entries() -> Vec<HistoryEntry> {
+    let home = crate::tenv::var("HOME").unwrap_or_else(|_| "/tmp".into());
+    let text = std::fs::read_to_string(std::path::Path::new(&home).join(".config/sankasi/notifications.json")).unwrap_or_default();
+    history_entries_from(&text)
+}
+
+/// BL4954: the history view's filter: the entries matching the search text (app, summary or body, case-insensitive)
+/// and, when `app` is Some, only that app's.
+pub fn history_filter(entries: &[HistoryEntry], query: &str, app: Option<&str>) -> Vec<HistoryEntry> {
+    let q = query.trim().to_lowercase();
+    entries
+        .iter()
+        .filter(|e| app.is_none_or(|a| app_key(&e.app_name) == app_key(a)))
+        .filter(|e| {
+            q.is_empty()
+                || e.app_name.to_lowercase().contains(&q)
+                || e.summary.to_lowercase().contains(&q)
+                || e.body.to_lowercase().contains(&q)
+        })
+        .cloned()
+        .collect()
+}
+
+/// BL4954: unread counts per app from the history text, most recent app first.
+pub fn history_unread_from(text: &str) -> Vec<(String, usize)> {
+    let mut out: Vec<(String, usize)> = Vec::new();
+    for e in history_entries_from(text) {
+        if e.read { continue; }
+        match out.iter_mut().find(|(a, _)| app_key(a) == app_key(&e.app_name)) {
+            Some((_, c)) => *c += 1,
+            None => out.push((e.app_name.clone(), 1)),
+        }
+    }
+    out
+}
+
+/// BL4954: unread counts per app from the daemon's file (the history view's filter chips).
+pub fn history_unread() -> Vec<(String, usize)> {
+    let home = crate::tenv::var("HOME").unwrap_or_else(|_| "/tmp".into());
+    let text = std::fs::read_to_string(std::path::Path::new(&home).join(".config/sankasi/notifications.json")).unwrap_or_default();
+    history_unread_from(&text)
+}
+
+/// BL4954: the age line the history view shows beside an entry's app name.
+pub fn history_age(secs: u64) -> String {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let age = now.saturating_sub(secs);
+    if age < 60 { "just now".into() }
+    else if age < 3600 { format!("{}m ago", age / 60) }
+    else if age < 86400 { format!("{}h ago", age / 3600) }
+    else { format!("{}d ago", age / 86400) }
+}
+
+#[cfg(test)]
+mod bl4954_tests {
+    use super::*;
+
+    const SAMPLE: &str = r#"{"next_id":4,"dnd":false,"history":[
+        {"id":3,"app_name":"Files","summary":"Copy complete","body":"3 files copied","icon":"","urgency":"Normal","timestamp":1800,"read":false,"actions":[],"expire_timeout":-1},
+        {"id":2,"app_name":"Chat","summary":"Alice","body":"See you at 4","icon":"","urgency":"Normal","timestamp":1200,"read":true,"actions":[],"expire_timeout":-1},
+        {"id":1,"app_name":"Files","summary":"Upload started","body":"report.pdf","icon":"","urgency":"Normal","timestamp":600,"read":false,"actions":[],"expire_timeout":-1}
+    ]}"#;
+
+    #[test]
+    fn bl4954_history_entries_parse_newest_first() {
+        let e = history_entries_from(SAMPLE);
+        assert_eq!(e.len(), 3, "BL4954: all three history entries parse");
+        assert_eq!(e[0].summary, "Copy complete");
+        assert!(!e[0].read, "BL4954: the unread flag comes through");
+        assert!(e[1].read);
+    }
+
+    #[test]
+    fn bl4954_history_filter_search_and_app() {
+        let e = history_entries_from(SAMPLE);
+        assert_eq!(history_filter(&e, "", None).len(), 3, "BL4954: no filters keeps everything");
+        assert_eq!(history_filter(&e, "files", None).len(), 2, "BL4954: search matches the app name");
+        assert_eq!(history_filter(&e, "report", None).len(), 1, "BL4954: search matches the body");
+        let files = history_filter(&e, "", Some("Files"));
+        assert_eq!(files.len(), 2, "BL4954: the app filter keeps only that app");
+        assert!(files.iter().all(|x| x.app_name == "Files"));
+        assert_eq!(history_filter(&e, "", Some("Chat")).len(), 1);
+    }
+
+    #[test]
+    fn bl4954_history_unread_counts_per_app() {
+        let u = history_unread_from(SAMPLE);
+        assert_eq!(u, vec![("Files".to_string(), 2)], "BL4954: Files has 2 unread, Chat is all read");
+    }
+
+    #[test]
+    fn bl4954_history_age_lines() {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+        assert_eq!(history_age(now), "just now");
+        assert_eq!(history_age(now - 3600), "1h ago");
+        assert_eq!(history_age(now - 30), "just now");
+        assert_eq!(history_age(now - 120), "2m ago");
+    }
+}

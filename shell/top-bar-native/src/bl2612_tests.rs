@@ -19,6 +19,7 @@ fn bl2612_weighted_ranking_produces_correct_result_order() {
  cmd: String::new(),
  id: "app:terminal.desktop".into(),
  matches: vec![(0, 4)],
+ why: String::new(),
  },
  Row {
  kind: RowKind::Pane,
@@ -30,6 +31,7 @@ fn bl2612_weighted_ranking_produces_correct_result_order() {
  cmd: String::new(),
  id: "pane:terminal-settings".into(),
  matches: vec![(0, 4)],
+ why: String::new(),
  },
  Row {
  kind: RowKind::File,
@@ -41,6 +43,7 @@ fn bl2612_weighted_ranking_produces_correct_result_order() {
  cmd: String::new(),
  id: "file:/var/log/terminal.log".into(),
  matches: vec![(0, 4)],
+ why: String::new(),
  },
  ];
 
@@ -76,6 +79,7 @@ fn bl2612_exact_match_beats_prefix_match() {
  cmd: String::new(),
  id: "app:term.desktop".into(),
  matches: vec![(0, 4)],
+ why: String::new(),
  };
  let prefix_row = Row {
  kind: RowKind::App,
@@ -87,6 +91,7 @@ fn bl2612_exact_match_beats_prefix_match() {
  cmd: String::new(),
  id: "app:terminal.desktop".into(),
  matches: vec![(0, 4)],
+ why: String::new(),
  };
 
  let (exact_score, _) = score_row(&exact_row, "term", &weights);
@@ -111,6 +116,7 @@ fn bl2612_calculator_scores_between_exact_and_prefix() {
  cmd: String::new(),
  id: "answer".into(),
  matches: vec![],
+ why: String::new(),
  };
  let (calc_score, _) = score_row(&answer_row, "6*7", &weights);
  assert_eq!(calc_score, 90, "BL2612: calculator must score 90");
@@ -151,6 +157,7 @@ fn bl2612_custom_weights_are_respected() {
  cmd: String::new(),
  id: "app:terminal.desktop".into(),
  matches: vec![(0, 4)],
+ why: String::new(),
  };
  let (score, _) = score_row(&row, "term", &weights);
  assert_eq!(score, 150, "BL2612: custom prefix weight must be used");

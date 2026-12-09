@@ -60,7 +60,7 @@ fn bl4832_focused_empty_field_caret_sits_after_the_placeholder_not_on_it() {
     for y in py + 14..py + 28 {
         for x in px_ + 16..px_ + 16 + ph_w {
             let c = px(&buf, x, y);
-            assert!(lum(c) < lum(placeholder_col) + 30, "BL4832: caret-bright ink {c:?} at ({x},{y}) — the caret overlaps the placeholder");
+            assert!(lum(c) < lum(placeholder_col) + 30, "BL4832: caret-bright ink {c:?} at ({x},{y}) - the caret overlaps the placeholder");
         }
     }
     let _ = (field_bg, caret_ink);

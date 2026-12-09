@@ -88,7 +88,7 @@ pub fn animating(now: Instant) -> bool {
 /// Draw `draw` and then show it at `scale` about its centre, shifted by (`dx`, `dy`) logical px, at `alpha` over what was there: the
 /// frame's pixels in `rect` (x, y, w, h logical) are the "under" layer and the freshly drawn ones the "over" layer.
 pub(super) fn animated(buf: &mut Renderer, rect: (i32, i32, i32, i32), scale: f32, alpha: f32, dx: i32, dy: i32, draw: impl FnOnce(&mut Renderer)) {
-    let (bw, bh) = buf.size();
+    let (bw, _bh) = buf.size();
     let (pw, ph) = buf.size_px();
     let k = if bw == 0 { 1.0 } else { pw as f32 / bw as f32 };
     let px = |v: i32| (v as f32 * k).round() as i32;
@@ -570,7 +570,7 @@ fn draw_large_files_inner(buf: &mut Renderer, theme: &Theme, font: &mut FontCach
     // the column heads (not interactive): Name, Path, Size, Age
     let (actions_w, age_w, size_w, path_w) = (120, 72, 72, 200);
     let right = x + w as i32 - 12;
-    let (actions_x, age_x, size_x) = (right - actions_w, right - actions_w - age_w, right - actions_w - age_w - size_w);
+    let (_actions_x, age_x, size_x) = (right - actions_w, right - actions_w - age_w, right - actions_w - age_w - size_w);
     let path_x = size_x - 12 - path_w;
     for (label, hx, align_right, width) in [("NAME", x + 12, false, 0), ("PATH", path_x, false, 0), ("SIZE", size_x, true, size_w), ("AGE", age_x, true, age_w)] {
         let lw = role_w(font, Role::Caption, label);

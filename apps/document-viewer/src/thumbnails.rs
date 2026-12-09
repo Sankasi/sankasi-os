@@ -259,7 +259,7 @@ impl ThumbnailRail {
  /// rail viewport (given viewport height).
  pub fn is_visible(&self, page_index: usize, viewport_height: u32) -> bool {
  let y = self.thumbnail_y(page_index);
- let bottom = y + THUMBNAIL_HEIGHT_PX;
+ let _bottom = y + THUMBNAIL_HEIGHT_PX;
  let scroll = self.rail_scroll_y as u32;
  y + THUMBNAIL_HEIGHT_PX > scroll && y < scroll + viewport_height
  }
@@ -499,10 +499,6 @@ mod bl2864_tests {
  "BL4153: theme must provide hue stops from tokens.json");
 
  // Draw a placeholder tile at position (20, 60).
- let drawn = super::draw_placeholder_tile(&mut buf, &theme, &mut icons, 20, 60, 1);
-
- // In headless tests the icon cache may not have the glyph rasterised.
- // When both hue and glyph are present (production), the tile draws visible pixels.
 	// Headless IconCache has no SVG paths; icon_tile returns true but paints nothing.
 	let _drawn = super::draw_placeholder_tile(&mut buf, &theme, &mut icons, 20, 60, 1);
 	assert!(super::THUMBNAIL_WIDTH_PX <= super::RAIL_WIDTH_PX);

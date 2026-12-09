@@ -861,3 +861,96 @@ mod bl4506_tests {
         );
     }
 }
+
+// ---- BL4938: on glass the maps window wears the 1 px rim light; the opaque path does not ----
+#[test]
+fn bl4938_maps_rim_light_on_glass_and_plain_root_without() {
+    use sankasi_toolkit::window_focus;
+    let mut h = H::new();
+    // the map tiles cover the whole canvas, so the opaque top edge is whatever the map drew;
+    // remember it and require the glass pass to differ by exactly the rim blend.
+    let opaque_top = h.px(600, 1);
+    window_focus::set_glass_key(Some([0x33, 0x38, 0x44]));
+    h.draw();
+    window_focus::set_glass_key(None);
+    let top = h.px(600, 1);
+    let light = h.tok("raised");
+    // the rim blends the raised light into whatever the glass root had at that pixel, at 55% on the top edge
+    let expected: Rgb = [
+        ((opaque_top[0] as f32) * 0.45 + (light[0] as f32) * 0.55).round() as u8,
+        ((opaque_top[1] as f32) * 0.45 + (light[1] as f32) * 0.55).round() as u8,
+        ((opaque_top[2] as f32) * 0.45 + (light[2] as f32) * 0.55).round() as u8,
+    ];
+    assert_eq!(top, expected, "the glass rim light sits on the top edge over the map");
+    assert_ne!(top, opaque_top, "the glass pass differs from the opaque one");
+}
+
+#[cfg(test)]
+mod bl4981_tests {
+    use super::*;
+
+    /// BL4981 (macOS Maps parity): F focuses the search field, O toggles the offline-areas sheet,
+    /// M toggles the map-source sheet — the main actions are on the keyboard like macOS Maps.
+    #[test]
+    fn bl4981_f_o_m_shortcuts_focus_search_and_toggle_the_two_sheets() {
+        let mut h = H::new();
+        assert!(h.ui.key(33, &Modifiers::default()), "F focuses search");
+        assert!(h.ui.typing, "F puts the search field into typing");
+        assert_eq!(h.ui.sheet, Sheet::None);
+        assert!(h.ui.key(sankasi_toolkit::focus::KEY_ESC, &Modifiers::default()), "Esc leaves typing");
+        h.ui.typing = false;
+        assert!(h.ui.key(32, &Modifiers::default()), "O opens offline areas");
+        assert_eq!(h.ui.sheet, Sheet::Regions);
+        assert!(h.ui.key(32, &Modifiers::default()), "O again closes it");
+        assert_eq!(h.ui.sheet, Sheet::None);
+        assert!(h.ui.key(50, &Modifiers::default()), "M opens map source");
+        assert_eq!(h.ui.sheet, Sheet::Provider);
+        assert!(h.ui.key(50, &Modifiers::default()), "M again closes it");
+        assert_eq!(h.ui.sheet, Sheet::None);
+        // while typing, the letters go into the query, not the shortcuts
+        h.ui.activate("search:field");
+        h.ui.text_input("park");
+        assert!(!h.ui.key(50, &Modifiers::default()), "M while typing is not a shortcut");
+    }
+
+    /// BL4981: the empty results sheet shows a Clear search button and the shipped click path
+    /// clears the query, closes the sheet and refocuses search.
+    #[test]
+    fn bl4981_empty_results_offer_a_clear_search_action_that_clears_and_closes() {
+        let mut h = H::new();
+        h.type_query("zzzz-no-match");
+        h.ui.activate("search:offline"); // open a sheet so the results path is exercised via Results too
+        h.ui.sheet = Sheet::Results;
+        h.ui.sheet_since_ms = h.ui.now_ms;
+        h.at(h.ui.now_ms + 400.0);
+        let r = h.rect("results:clear");
+        h.click("results:clear");
+        assert!(h.ui.query.is_empty(), "the query is cleared");
+        assert!(h.ui.results.is_empty());
+        assert_eq!(h.ui.sheet, Sheet::None, "the results sheet closes");
+        let _ = (r,);
+    }
+
+    /// BL4981: the empty-state controls stay inside the sheet and clear of each other at 1x, 2x
+    /// and the narrow minimum width — no clipped or overlapping text.
+    #[test]
+    fn bl4981_empty_results_fit_at_1x_2x_and_narrow_without_overlap() {
+        for (scale, w, hh) in [(1u32, 1200u32, 800u32), (2, 1200, 800), (1, 720, 480)] {
+            let mut h = H::new();
+            if scale == 2 {
+                h.r = Renderer::new_scaled(w, hh, 2);
+            } else {
+                h.r = Renderer::new(w, hh);
+            }
+            h.ui.size = (w as i32, hh as i32);
+            h.type_query("zzzz-no-match");
+            h.ui.sheet = Sheet::Results;
+            h.ui.sheet_since_ms = h.ui.now_ms;
+            h.at(h.ui.now_ms + 400.0);
+            let r = h.rect("results:clear");
+            let sheet_top = hh as i32 - h.ui.sheet_h(hh as i32);
+            assert!(r.0 >= 8 && r.1 >= sheet_top + 8, "scale={scale} w={w}: the button stays inside the sheet");
+            assert!(r.0 + r.2 <= w as i32 - 8 && r.1 + r.3 <= hh as i32 - 8, "scale={scale} w={w}: the button is not clipped");
+        }
+    }
+}

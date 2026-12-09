@@ -6,7 +6,6 @@ license = "Apache-2.0"
 description = "Sankasi OS native text editor with autosave recovery (BL291)"
 
 [dependencies]
-sankasi-env = { path = "../../crates/sankasi-env" }
 sankasi-appmenu = { path = "../../crates/sankasi-appmenu" }
 sankasi-toolkit = { path = "../../crates/sankasi-toolkit" }
 sankasi-ui = { path = "../../crates/sankasi-ui" }
@@ -17,6 +16,7 @@ regex = "1"
 zbus = { version = "4", default-features = false, features = ["tokio"] }
 
 [dev-dependencies]
+sankasi-env = { path = "../../crates/sankasi-env" }
 tempfile = "3"
 sankasi-compositor = { path = "../../compositor" }
 

@@ -3,7 +3,7 @@
 //! timed events shift to the new local time. Toast announces zone change with
 //! instant feedback (80 ms) per look-and-feel.md §9.
 
-use chrono::{FixedOffset, NaiveDate, NaiveDateTime, TimeZone as ChronoTimeZone, Utc};
+use chrono::{FixedOffset, NaiveDateTime, TimeZone as ChronoTimeZone, Utc};
 
 /// BL3313: toast feedback duration for timezone change announcement per
 /// look-and-feel.md §9 (`instant` token).

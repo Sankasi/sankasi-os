@@ -287,6 +287,9 @@ pub(super) fn glass_panel_r(pixels: &mut [u8], w: u32, h: u32, s: u32, r: PxRect
     // the 1 px border at 40 % opacity, then the perimeter edge
     ring(pixels, w, h, r, rad, s, token(state, "border"), 0.40 * alpha);
     ring(pixels, w, h, (r.0 + s, r.1 + s, r.2.saturating_sub(2 * s), r.3.saturating_sub(2 * s)), rad.saturating_sub(s), s, on, super::glass::edge_definition("popover", dk) * alpha);
+    // BL4942: the Liquid Glass surface lights of the material (the rim light fading from the
+    // top-left and the soft inner shadow along the bottom) when the material has their tokens
+    super::glass::liquid_surface_lights(pixels, w, h, r, rad, "popover", dk);
 }
 
 fn coverage(x: u32, y: u32, r: PxRect, rad: u32) -> f32 {

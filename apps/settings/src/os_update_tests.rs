@@ -247,7 +247,10 @@ fn bl1857_a_failed_update_shows_packagekits_text_copies_it_and_leaves_install_re
     press(&mut state, Button::Install);
     let text = "dpkg: error processing package libc6 (--configure): exit status 1";
     assert_eq!(os_update::with(|u| u.failure_text().map(str::to_string)), Some(text.to_string()), "the PackageKit error text, verbatim");
-    assert!(os_update::with(|u| u.status()).contains(text));
+    // BL4902: the panel's status is plain words with the next step; the raw text stays behind Copy details
+    let shown = os_update::with(|u| u.status());
+    assert!(!shown.contains(text), "BL4902: no raw PackageKit text in the status: {shown}");
+    assert!(shown.contains("Nothing was changed") && shown.contains("try again"), "BL4902: plain words with the next step: {shown}");
     assert_eq!(offered(), vec![Button::Install, Button::CopyDetails], "Install is ready again, next to Copy details");
     // the system is unchanged: no restart pending, no reboot, nothing prepared
     assert!(!os_update::restart_pending_file());
@@ -272,7 +275,10 @@ fn bl1857_a_failed_check_or_download_can_be_tried_again() {
     os_update::install(updater);
     let mut state = panel();
     press(&mut state, Button::Check);
-    assert!(os_update::with(|u| u.status()).contains("Failed to fetch"));
+    // BL4902: the status is plain words now; the raw PackageKit text stays behind Copy details
+    let shown = os_update::with(|u| u.status());
+    assert!(shown.contains("while checking for updates") && shown.contains("try again"), "BL4902: plain failure status: {shown}");
+    assert!(!shown.contains("Failed to fetch"), "BL4902: no raw text in the status: {shown}");
     assert_eq!(offered(), vec![Button::Check, Button::CopyDetails]);
     fake::happy_scripts(&rig, true);
     press(&mut state, Button::Check);

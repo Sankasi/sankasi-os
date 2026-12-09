@@ -14,7 +14,6 @@ name = "sankasi-top-bar"
 path = "src/main.rs"
 
 [dependencies]
-sankasi-env = { path = "../../crates/sankasi-env" }
 sankasi-system-errors = { path = "../../crates/sankasi-system-errors" }
 libc = "0.2"
 # Wayland client toolkit: layer-shell, shm buffers, input
@@ -35,11 +34,13 @@ rustybuzz = "0.14"
 # Sankasi design tokens and vector icons
 sankasi-ui = { path = "../../crates/sankasi-ui" }
 sankasi-sound = { path = "../../crates/sankasi-sound" }
+sankasi-audio-state = { path = "../../crates/sankasi-audio-state" }
 sankasi-appmenu = { path = "../../crates/sankasi-appmenu" }
 sankasi-network = { path = "../../crates/sankasi-network" }
 sankasi-app-discovery = { path = "../../crates/sankasi-app-discovery" }
 sankasi-a11y = { path = "../../crates/sankasi-a11y" }
 sankasi-toolkit = { path = "../../crates/sankasi-toolkit" }
+sankasi-power-state = { path = "../../crates/sankasi-power-state" }
 # BL2848: the battery saver's shared state (the leaf indicator reads it, the quick setting writes the request)
 sankasi-energy = { path = "../../crates/sankasi-energy" }
 sankasi-files-index = { path = "../../crates/files-index" }
@@ -78,6 +79,7 @@ resvg = { version = "0.44", default-features = false, features = ["raster-images
 usvg = { version = "0.44", default-features = false }
 
 [dev-dependencies]
+sankasi-env = { path = "../../crates/sankasi-env" }
 sankasi-update-checker = { path = "../../apps/update-checker" }
 sankasi-compositor = { path = "../../compositor" }
 similar-asserts = "1"

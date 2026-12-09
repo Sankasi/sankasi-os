@@ -947,7 +947,7 @@ mod tests {
         let open = Request::parse(r#"{"mode":"open","app_id":"sankasi-text"}"#).unwrap();
         let title = open.window_title();
         assert!(title.starts_with("Open File for "), "{title}");
-        assert!(!title.contains("Files —") && !title.starts_with("Files"), "not the Files window's name: {title}");
+        assert!(!title.contains("Files -") && !title.starts_with("Files"), "not the Files window's name: {title}");
         assert_eq!(Request::parse(r#"{"mode":"save","app_id":"sankasi-text"}"#).unwrap().window_title().split(" for ").next(), Some("Save File"));
         assert_eq!(Request::parse(r#"{"mode":"open-folder"}"#).unwrap().window_title(), "Choose a Folder", "no asker, no 'for'");
         assert_eq!(readable_app_id("sankasi-text"), "Text");

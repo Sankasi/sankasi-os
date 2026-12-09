@@ -413,7 +413,7 @@ mod tests {
                     assert_eq!(c.centre, l.cards[c.index].centre,
                         "BL2061: card {} at final position at t={t}", c.index);
                     assert!((c.opacity - f.cards[0].opacity).abs() < 1e-12,
-                        "BL2061: no stagger — uniform opacity at t={t}");
+                        "BL2061: no stagger - uniform opacity at t={t}");
                 }
                 assert_eq!(f.tablet.scale, 1.0,
                     "BL2061: tablet must not contract at t={t}");

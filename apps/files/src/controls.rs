@@ -392,7 +392,11 @@ pub fn perform(act: &Act, model: &mut FileModel, toolbar: &mut Toolbar, content:
         }
         Act::ViewToggle => content.toggle_view(),
         Act::ViewColumns => content.toggle_columns(),
-        Act::SetView(mode) => content.set_mode(*mode),
+        Act::SetView(mode) => {
+            content.set_mode(*mode);
+            // BL4895: the folder remembers the view mode and density it was left in.
+            model.note_view_state(crate::view_config::to_persisted(*mode), crate::view::compact());
+        }
         Act::ViewCycle => content.cycle_mode(),
         Act::HomeScope(here) => content.home.scope_here = *here,
         Act::DiskHealthRetry(device) => crate::diskhealth::retry(device),
@@ -423,7 +427,18 @@ pub fn perform(act: &Act, model: &mut FileModel, toolbar: &mut Toolbar, content:
             }
             content.label_cache.forget();
         }
-        Act::ToggleCompact => crate::view::set_compact(!crate::view::compact()),
+        // BL4884: the pill's fourth segment cycles the density (Compact, Standard, Spacious);
+        // the details table's row density follows so every surface steps together.
+        Act::ToggleCompact => {
+            crate::view::density_cycle();
+            content.details.density = match crate::view::density() {
+                0 => crate::details::Density::Compact,
+                2 => crate::details::Density::Normal,
+                _ => crate::details::Density::Detailed,
+            };
+            // BL4895: the folder remembers the density it was left in.
+            model.note_view_state(crate::view_config::to_persisted(content.mode), crate::view::compact());
+        }
         Act::ToggleAdvanced => {
             crate::advanced::toggle();
         }

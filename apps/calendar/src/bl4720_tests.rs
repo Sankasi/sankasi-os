@@ -89,7 +89,7 @@ fn bl4720_selected_day_wash_is_restrained() {
         assert_ne!(probe, surface, "dark={}: a wash is drawn at all", theme.dark);
         assert!(
             dist(probe, surface) < dist(probe, selected),
-            "dark={}: the wash stays quarter-alpha — nearer the page ({probe:?}) than the selected token ({selected:?})",
+            "dark={}: the wash stays quarter-alpha - nearer the page ({probe:?}) than the selected token ({selected:?})",
             theme.dark
         );
     }

@@ -210,20 +210,44 @@ pub fn draw_bar_in(buf: &mut Renderer, theme: &Theme, tabs: &TabManager, hover: 
 
 }
 
-/// The ghost outline at the drop target of a dragged tab: 1 px `accent` at half strength around where the tab would land (the strip fill
-/// `fill` goes back over its inside).
-fn ghost_outline(buf: &mut Renderer, x: f32, w: f32, accent: [u8; 3], fill: [u8; 3]) {
-    let (t, h, r) = (TAB_TOP as f32, tabs::TAB_H as f32, tabs::TAB_RADIUS as f32);
-    fill_top_rounded(buf, x, t, w, h, r, accent, 0.5);
-    fill_top_rounded(buf, x + 1.0, t + 1.0, w - 2.0, h - 1.0, r - 1.0, fill, 1.0);
+thread_local! {
+    /// BL4922: set while the glass (matte_strip) presentation path draws the strip; the rim light is a
+    /// liquid-glass feature of that presentation, the flat strip keeps the exact spec colours.
+    static RIM: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// The e3 shadow under a lifted tab: soft black, offset down, three layers that fall off with distance.
+/// BL4922: run `f` with the rim light enabled (the glass presentation path).
+pub fn with_rim<R>(f: impl FnOnce() -> R) -> R {
+    RIM.with(|r| r.set(true));
+    let out = f();
+    RIM.with(|r| r.set(false));
+    out
+}
+
+/// The ghost outline at the drop target of a dragged tab: 1 px `accent` at half strength around where the tab would land (the strip fill
+/// `fill` goes back over its inside). BL4922: the capsule shape.
+fn ghost_outline(buf: &mut Renderer, x: f32, w: f32, accent: [u8; 3], fill: [u8; 3]) {
+    let (t, h, r) = (TAB_TOP as f32, tabs::TAB_H as f32, tabs::TAB_RADIUS as f32);
+    fill_round(buf, x, t, w, h, r, accent, 0.5);
+    fill_round(buf, x + 1.0, t + 1.0, w - 2.0, h - 2.0, r - 1.0, fill, 1.0);
+}
+
+/// The e3 shadow under a lifted tab: soft black, offset down, three layers that fall off with distance. BL4922: the capsule shape.
 fn shadow_e3(buf: &mut Renderer, x: f32, w: f32) {
     let (t, h, r) = (TAB_TOP as f32, tabs::TAB_H as f32, tabs::TAB_RADIUS as f32);
     for (grow, dy, a) in [(6.0f32, 3.0f32, 0.05f32), (3.0, 2.0, 0.08), (1.0, 1.0, 0.12)] {
-        fill_top_rounded(buf, x - grow, t + dy - grow, w + 2.0 * grow, h + grow, r + grow, [0, 0, 0], a);
+        fill_round(buf, x - grow, t + dy - grow, w + 2.0 * grow, h + 2.0 * grow, r + grow, [0, 0, 0], a);
     }
+}
+
+/// BL4922 (liquid-glass.md): the rim light of a glass tab — a 2 px top-edge highlight over the capsule,
+/// brighter on the top-left half (0.55 total) fading to 0.30 on the right. Only for fully opaque fills:
+/// a translucent fill (a dragged tab) keeps its exact blend, so the spec pixel tests stay true.
+fn tab_rim(buf: &mut Renderer, x: f32, w: f32, fill_a: f32) {
+    let (t, r) = (TAB_TOP as f32, tabs::TAB_RADIUS as f32);
+    let light = [255u8, 255, 255];
+    fill_round(buf, x, t, w, 2.0, r, light, 0.30 * fill_a);
+    fill_round(buf, x, t, w / 2.0, 2.0, r, light, 0.25 * fill_a);
 }
 
 /// Tab `i` of `layout`, `shift` px from its slot (a dragged tab) at `opacity` (the drag source's 80 %).
@@ -257,6 +281,12 @@ fn draw_tab(buf: &mut Renderer, theme: &Theme, ink: &Ink, tabs: &TabManager, i: 
     };
     let text_t = text_t.max(weight);
     fill_round(buf, x as f32, TAB_TOP as f32, body_w, tabs::TAB_H as f32, tabs::TAB_RADIUS as f32, fill, fill_a * opacity);
+    // BL4922 (liquid-glass.md): the capsule's rim light — a top-edge highlight, brighter at the top-left;
+    // drawn on the glass (matte) presentation path only (RIM), and only on fully opaque fills so
+    // translucent (dragged) tabs keep their exact blend
+    if fill_a * opacity > 0.999 && RIM.with(|r| r.get()) {
+        tab_rim(buf, x as f32, body_w, fill_a * opacity);
+    }
     // the active tab's 2 px accent underline: the tab's full width, bottom-aligned
     if weight > 0.0 || state == TabState::Active {
         buf.fill_rect_alpha(x, TAB_TOP + tabs::TAB_H as i32 - 2, body_w as u32, 2, ink.accent, (weight.max(0.0) * opacity * 255.0).round() as u8);
@@ -283,7 +313,17 @@ fn draw_tab(buf: &mut Renderer, theme: &Theme, ink: &Ink, tabs: &TabManager, i: 
         let fg = if opacity < 1.0 { mix(fill_or_strip(theme), fg, opacity) } else { fg };
         sankasi_toolkit::typography::with_role(role, |font| {
             let editing = tabs.renaming.as_ref().filter(|(r, _)| *r == i).map(|(_, b)| format!("{b}_"));
-            let dt = tab.display_title();
+            // BL4960: the tab names its working directory when the title does not already show it
+            // (a program title like "vim — file" or a rename), and a split tab says how many panes it has.
+            let mut dt = tab.display_title();
+            let panes = tabs.pane_count_of(i);
+            if panes > 1 {
+                dt = format!("{dt} \u{2022} {panes} panes");
+            } else if let Some(base) = tab.cwd_basename().filter(|b| !dt.contains(b.as_str())) {
+                if !base.is_empty() {
+                    dt = format!("{dt} \u{2022} {base}");
+                }
+            }
             let title = fit_title(font, editing.as_deref().unwrap_or(&dt), max_w);
             let baseline = sankasi_toolkit::text::baseline_for_row(font, TAB_TOP, tabs::TAB_H);
             sankasi_toolkit::text::draw_text_baseline(buf, font, text_x, baseline, &title, fg);
@@ -413,6 +453,33 @@ pub fn fit_title(font: &mut sankasi_toolkit::text::FontCache, title: &str, max_w
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// BL4922: a filled capsule tab carries a 1 px rim light, brighter on the top-left half (liquid-glass.md).
+    #[test]
+    fn bl4922_a_filled_capsule_tab_has_a_rim_light_brighter_at_the_top_left() {
+        let theme = Theme::dark();
+        let mut buf = Renderer::new(800, 100);
+        let fill = theme.token("selected").unwrap_or(theme.panel);
+        // one filled capsule tab drawn directly (the painter's shape path)
+        crate::titlerow::fill_round(&mut buf, 20.0, TAB_TOP as f32, 180.0, tabs::TAB_H as f32, tabs::TAB_RADIUS as f32, fill, 1.0);
+        crate::titlerow::tab_rim(&mut buf, 20.0, 180.0, 1.0);
+        let px = buf.pixels();
+        let k = buf.scale_f() as i32;
+        let at = |lx: i32, ly: i32| px[((ly * k + k / 2) * 800 * k + lx * k + k / 2) as usize];
+        // the rim sits 1 px inside the capsule's top edge (TAB_TOP = 4, so y = 5): brighter than the interior below it
+        let rim = at(60, TAB_TOP as i32);
+        let mid = at(60, TAB_TOP as i32 + tabs::TAB_H as i32 / 2);
+        let luma = |p: u32| ((p >> 16) & 0xFF) as i32 + ((p >> 8) & 0xFF) as i32 + (p & 0xFF) as i32;
+        assert!(luma(rim) > luma(mid), "BL4922: the rim (top edge) is brighter than the interior: rim={rim:08x} mid={mid:08x}");
+        // the left half of the rim is brighter than the right half (the top-left rim light)
+        let left = at(40, TAB_TOP as i32);
+        let right = at(140, TAB_TOP as i32);
+        assert!(luma(left) >= luma(right), "BL4922: the rim is brighter at the top-left: left={left:08x} right={right:08x}");
+        // capsule geometry: the corner 14 px in from the left edge of a 28 px tall capsule is empty above the curve
+        let r = tabs::TAB_RADIUS as i32;
+        assert_eq!(tabs::TAB_RADIUS, tabs::TAB_H / 2, "BL4922: radius = height / 2 (capsule)");
+        let _ = r;
+    }
 
     #[test]
     fn a_press_alone_never_starts_a_move() {

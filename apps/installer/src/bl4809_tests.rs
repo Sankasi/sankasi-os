@@ -9,7 +9,7 @@ use sankasi_toolkit::render::Renderer;
 use sankasi_toolkit::text::FontCache;
 use sankasi_ui::theme::Theme;
 
-const EXPLANATION: &str = "The medium the installer runs from — not an installation destination.";
+const EXPLANATION: &str = "The medium the installer runs from - not an installation destination.";
 
 fn live_medium_state() -> InstallerState {
     let mut s = InstallerState::new(true);

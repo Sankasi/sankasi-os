@@ -186,6 +186,9 @@ pub fn glass_sidebar(buf: &mut Renderer, theme: &Theme, x: i32, y: i32, w: u32, 
         return;
     }
     sankasi_toolkit::anim::draw_glass_sidebar(buf, x, y, w, h, surface, theme.line);
+    // BL4923 (Liquid Glass): the floating glass sidebar carries the rim light too
+    // (r 0: the sidebar is a straight-edged region, no corner arc to follow).
+    rim_light(buf, x, y, w as i32, h as i32, 0.0, 0.40);
 }
 
 /// A frame with alpha from two renders of the same picture, one with the sidebar's background black (`on_black`) and one white
@@ -251,6 +254,54 @@ pub fn draw_shadow(buf: &mut Renderer, theme: &Theme, level: usize, x: i32, y: i
 
 /// Fill the rounded rectangle with a vertical gradient from `top` to `bottom` over its first `frac` of the height (below that the
 /// colour is `bottom`), anti-aliased corners, per physical pixel.
+/// BL4923 (Liquid Glass, docs/design/owner-reference/liquid-glass.md): the rim that makes a
+/// glass surface read as glass — a 1.5 px inner edge highlight, brightest at the top-left
+/// corner and fading round the edge, plus a soft darker inner shadow along the bottom edge.
+/// Drawn over the glass tint (the owner reference supersedes the older no-specular rule for
+/// surfaces; icons stay flat). Per physical pixel, anti-aliased by the shared corner coverage.
+pub fn rim_light(buf: &mut Renderer, x: i32, y: i32, w: i32, h: i32, r: f32, strength: f32) {
+    if w <= 0 || h <= 0 || strength <= 0.0 {
+        return;
+    }
+    let k = buf.scale().max(1) as i32;
+    let (kx, ky, kw, kh, kr) = ((x * k) as f32, (y * k) as f32, (w * k) as f32, (h * k) as f32, r * k as f32);
+    let band = 1.5 * k as f32;
+    let bottom_band = 6.0 * k as f32;
+    for py in y * k..(y + h) * k {
+        for px in x * k..(x + w) * k {
+            let cov = rounded_cov(px, py, kx, ky, kw, kh, kr);
+            if cov <= 0.0 {
+                continue;
+            }
+            // exact signed distance to the rounded-rect boundary (physical px),
+            // so the band follows the corner arc instead of vanishing there
+            let cx = kx + kw / 2.0;
+            let cy = ky + kh / 2.0;
+            let hx = (kw / 2.0 - kr).max(0.0);
+            let hy = (kh / 2.0 - kr).max(0.0);
+            let qx = (px as f32 - cx).abs() - hx;
+            let qy = (py as f32 - cy).abs() - hy;
+            let d_out = ((qx.max(0.0)).powi(2) + (qy.max(0.0)).powi(2)).sqrt();
+            let dist = d_out + qx.max(qy).min(0.0) - kr;
+            // dist < 0 inside; the band hugs the boundary from within
+            let t = (1.0 + dist / band).clamp(0.0, 1.0);
+            // top-left is brightest; the highlight fades to a faint edge by the bottom-right
+            let dir = 1.0 - 0.7 * (((px as f32 - kx) / kw) + ((py as f32 - ky) / kh)) / 2.0;
+            let rim_a = (strength * t * t * dir).clamp(0.0, 1.0);
+            if rim_a > 0.004 {
+                put_px(buf, px, py, [255, 255, 255], rim_a);
+            }
+            // soft inner shadow along the bottom edge (the reference's darker underside)
+            let db = ky + kh - py as f32;
+            let sb = (1.0 - db / bottom_band).clamp(0.0, 1.0);
+            let sh_a = (strength * 0.20 * sb * sb).clamp(0.0, 1.0);
+            if sh_a > 0.004 {
+                put_px(buf, px, py, [0, 0, 0], sh_a);
+            }
+        }
+    }
+}
+
 pub fn fill_rounded_vgradient(buf: &mut Renderer, x: i32, y: i32, w: i32, h: i32, r: f32, top: [u8; 3], bottom: [u8; 3], frac: f32) {
     if w <= 0 || h <= 0 {
         return;
@@ -273,16 +324,20 @@ pub fn fill_rounded_vgradient(buf: &mut Renderer, x: i32, y: i32, w: i32, h: i32
 /// look-and-feel section 8). A card that answers the pointer (`hover` Some) rests at e0 and eases to its e1 shadow
 /// over the hover token (BL2227): `hover` is the hover level 0..1, the surface lightens by 4 % with it, and the
 /// geometry never moves or scales. A static card (`hover` None) holds its elevation. Returns the y offset the
-/// BL4018: the card's glass tint (colour, alpha) of `material.popover`: 0.68 dark / 0.74 light.
-/// Tint colour lifted from [20,20,25] to [35,35,42] so cards read as translucent frosted
-/// panels rather than near-opaque dark wells (design defect-hunt 1 Dec).
+/// BL4944 (design loop 12, glass 2/5): the card tint follows the owner Liquid Glass
+/// recipe (docs/design/owner-reference/liquid-glass.md: a light tint of about 25-40
+/// percent, not an opaque grey panel) so the wallpaper colour bleeds through every
+/// card — superseding the BL4018 popover-alpha values (0.68/0.74) the loop 12 review
+/// still read as opaque grey plates. The e1 lift is carried on the tint as before.
 pub(crate) fn card_tint(theme: &Theme) -> ([u8; 3], f32) {
-    if theme.dark { ([35, 35, 42], 0.68) } else { ([240, 240, 245], 0.74) }
+    if theme.dark { ([35, 35, 42], 0.38) } else { ([240, 240, 245], 0.45) }
 }
 
 
 /// BL3724: the colour of a card's surface over `under` at hover `level` (the glass tint, lifted 4 % with the hover, laid over what is behind): what a
 /// painted card's interior pixel is, for the tests that used the opaque `raised` colour before BL3992.
+/// BL4845: only the in-file tests exercise it now.
+#[allow(dead_code)]
 pub(crate) fn card_fill_over(theme: &Theme, under: [u8; 3], level: f32) -> [u8; 3] {
     let (tint, alpha) = card_tint(theme);
     // BL4082: on dark the tint carries the e1 lift (+0.028, +0.038 on hover) in linear light, exactly as card_surface paints it
@@ -298,6 +353,8 @@ pub(crate) fn card_fill_over(theme: &Theme, under: [u8; 3], level: f32) -> [u8; 
 }
 
 /// BL3724: a card over the page background.
+/// BL4845: only the in-file tests exercise it now.
+#[allow(dead_code)]
 pub(crate) fn card_fill(theme: &Theme) -> [u8; 3] {
     card_fill_over(theme, theme.token("bg").unwrap_or(theme.bg), 0.0)
 }
@@ -347,6 +404,9 @@ pub fn card_surface(buf: &mut Renderer, theme: &Theme, x: i32, y: i32, w: i32, h
         // BL4102 (ux-audit-2dec.md #12): material.popover glass card — tinted overlay at popover
         // alpha, e1 shadow beneath. No noise texture on cards (grain is compositor-level only).
         blend_rounded(buf, x, y, w, h, r, glass, tint_alpha);
+        // BL4923 (Liquid Glass): every glass card carries the rim light — a 1.5 px inner
+        // highlight, brightest top-left, and the soft inner shadow at the bottom.
+        rim_light(buf, x, y, w, h, r, 0.55);
     }
     0
 }
@@ -694,15 +754,20 @@ pub fn dominant_colour(w: u32, h: u32, pixels: &[u8]) -> [u8; 3] {
 // App identity and text
 // ---------------------------------------------------------------------------
 
-/// The tile colour of an app that has no icon (yet): a soft tint of one of the theme's accents, chosen from the app's name,
-/// so the same app is always the same colour and neighbours differ. A flat dark square with a letter read as a missing image.
+/// The tile colour of an app that has no icon (yet): BL4935 — one of the shared 14-hue icon palette
+/// gradients (design/tokens.json icon_palette.hues), keyed from the app's name, so the same app is
+/// always the same colour and neighbours differ, and the Store's tiles read as the flat colourful
+/// tile system the launcher and shell use (the review's "mixed legacy artwork" fix).
 pub fn identity_colour(theme: &Theme, name: &str) -> [u8; 3] {
     // BL1817: apps with similar names (a run of "S..." titles) still get their own tile: the key is the app id, and a second
     // hash step varies the tint strength so two keys that pick the same accent still differ
     let h = name.bytes().fold(5381u32, |a, b| a.wrapping_mul(33) ^ b as u32);
     let h = h ^ (h >> 15);
-    let base = [theme.accent, theme.ok, theme.danger, theme.token("warn").unwrap_or([0xE0, 0xA0, 0x40]), theme.token("info").unwrap_or([0x4F, 0xA8, 0xD8]), theme.token("violet").unwrap_or([0x9A, 0x7B, 0xE0])];
-    mix(sankasi_toolkit::controls::raised(theme), base[(h % base.len() as u32) as usize], 0.40 + 0.10 * ((h / 6) % 4) as f32)
+    let hues = sankasi_ui::theme::ICON_HUES;
+    // BL4935: the flat fill is the hue's two gradient stops mixed to one colour, so the letter stays readable
+    let (top, bottom) = sankasi_ui::theme::icon_hue_stops(hues[(h as usize) % hues.len()], theme.dark)
+        .unwrap_or((theme.accent, theme.accent));
+    [0, 1, 2].map(|i| ((top[i] as u32 + bottom[i] as u32) / 2) as u8)
 }
 
 /// An app's fallback tile: the identity colour with a soft top highlight at the md radius, and the app's initial centred in the
@@ -1460,6 +1525,8 @@ fn bl1347_store_disabled_buttons_ignore_capture_in_real_pixels() {
 // BL4018: material.popover glass on app cards
 // ---------------------------------------------------------------------------
 
+/// BL4845: only the in-file tests exercise it now.
+#[allow(dead_code)]
 fn bl4018_lum(c: [u8; 3]) -> u32 {
     c[0] as u32 + c[1] as u32 + c[2] as u32
 }
@@ -1471,7 +1538,9 @@ fn bl4018_card_tint_dark_is_lighter_than_opaque_well() {
     let t = Theme::dark();
     let (color, alpha) = card_tint(&t);
     assert_eq!(color, [35, 35, 42], "BL4018: dark card tint must be [35,35,42] for frosted glass");
-    assert!((alpha - 0.68).abs() < f32::EPSILON, "BL4018: dark tint alpha must be 0.68");
+    // BL4944: the alpha is the Liquid Glass 25-40 percent tint band, not popover 0.68.
+    assert!((alpha - 0.38).abs() < f32::EPSILON, "BL4944: dark tint alpha must be 0.38 (Liquid Glass tint band)");
+    assert!(alpha < 0.45, "BL4944: the tint must stay light enough for colour bleed");
 }
 
 /// BL4018: card tint light theme unchanged.
@@ -1480,7 +1549,7 @@ fn bl4018_card_tint_light_unchanged() {
     let t = Theme::named("light");
     let (color, alpha) = card_tint(&t);
     assert_eq!(color, [240, 240, 245], "BL4018: light card tint must be [240,240,245]");
-    assert!((alpha - 0.74).abs() < f32::EPSILON, "BL4018: light tint alpha must be 0.74");
+    assert!((alpha - 0.45).abs() < f32::EPSILON, "BL4944: light tint alpha must be 0.45 (Liquid Glass tint band)");
 }
 
 /// BL4102 (ux-audit-2dec.md #12): card_surface does NOT apply noise texture — grain is
@@ -1508,11 +1577,12 @@ fn bl4102_material_popover_transmission_matches_spec() {
     let dark = Theme::dark();
     let (d_color, d_alpha) = card_tint(&dark);
     assert_eq!(d_color, [35, 35, 42], "BL4102: dark card tint must be [35,35,42]");
-    assert!((d_alpha - 0.68).abs() < f32::EPSILON, "BL4102: dark tint alpha must be 0.68");
+    // BL4944: popover alpha superseded by the Liquid Glass tint band.
+    assert!((d_alpha - 0.38).abs() < f32::EPSILON, "BL4944: dark tint alpha must be 0.38");
     let light = Theme::named("light");
     let (l_color, l_alpha) = card_tint(&light);
     assert_eq!(l_color, [240, 240, 245], "BL4102: light card tint must be [240,240,245]");
-    assert!((l_alpha - 0.74).abs() < f32::EPSILON, "BL4102: light tint alpha must be 0.74");
+    assert!((l_alpha - 0.45).abs() < f32::EPSILON, "BL4944: light tint alpha must be 0.45");
 }
 
 /// BL4102 (ux-audit-2dec.md #12): hover e1 lift — card surface brightens by ~4% on hover
@@ -1746,3 +1816,93 @@ mod bl4197_store_button_tests {
         assert!(src.contains("pub fn status_installed") && src[src.find("pub fn status_installed").unwrap()..].contains("success"), "a check in the success hue");
     }
 }
+
+/// BL4923 (Liquid Glass) render tests: the rim reads as glass.
+#[cfg(test)]
+mod bl4923_rim_tests {
+    use super::*;
+
+    /// The rim highlight is brightest just inside the top edge and the bottom edge carries
+    /// the soft inner shadow, on a flat glass base.
+    #[test]
+    fn bl4923_rim_is_brightest_top_left_and_bottom_edge_is_shadowed() {
+        let mut b = Renderer::new_scaled_f(120, 120, 2.0);
+        let t = Theme::dark();
+        b.clear([10, 10, 14]);
+        blend_rounded(&mut b, 10, 10, 100, 100, 14.0, [40, 40, 48], 1.0);
+        rim_light(&mut b, 10, 10, 100, 100, 14.0, 1.0);
+        let k = 2usize;
+        let w = 120 * k;
+        let (kx, kw) = (10 * k, 100 * k);
+        let at = |row: usize, col: usize| u32_to_rgb(b.pixels()[row * w + col]);
+        let interior = at(55 * k, 60 * k);
+        let top_rim = at(11 * k, 60 * k);
+        let bottom_in = at(107 * k, 60 * k);
+        let lum = |c: [u8; 3]| sankasi_ui::theme::luminance_y(c);
+        assert!(lum(top_rim) > lum(interior),
+            "BL4923: the top inner edge must be brighter than the interior (rim {:?} vs {:?})", top_rim, interior);
+        assert!(lum(bottom_in) < lum(interior),
+            "BL4923: the bottom inner edge must be darker than the interior (shadow {:?} vs {:?})", bottom_in, interior);
+        // the rim fades from the top-left to the bottom-right: at mid-height the
+        // left edge band (1-3 physical px inside the boundary) is brighter than
+        // the right edge band
+        let tl = at(60 * k, kx + 1);
+        let br = at(60 * k, kx + kw - 2);
+        assert!(lum(tl) > lum(br),
+            "BL4923: the rim must fade from top-left to bottom-right ({:?} vs {:?})", tl, br);
+    }
+
+    /// strength 0 draws nothing: the accessibility paths can skip the rim.
+    #[test]
+    fn bl4923_zero_strength_rim_is_a_no_op() {
+        let mut b = Renderer::new_scaled_f(60, 60, 2.0);
+        b.clear([8, 8, 10]);
+        blend_rounded(&mut b, 10, 10, 40, 40, 8.0, [40, 40, 48], 1.0);
+        let before = b.pixels().to_vec();
+        rim_light(&mut b, 10, 10, 40, 40, 8.0, 0.0);
+        assert_eq!(before, b.pixels(), "BL4923: strength 0 must not change a pixel");
+    }
+
+    /// The card tint keeps the BL4102 popover spec; the rim is additive on top of it, so a
+    /// card's interior (not its edge band) stays uniform.
+    #[test]
+    fn bl4923_card_interior_stays_uniform_with_the_rim() {
+        let mut b = Renderer::new_scaled_f(200, 120, 2.0);
+        let t = Theme::dark();
+        b.clear(t.token("bg").unwrap_or(t.bg));
+        card_surface(&mut b, &t, 20, 20, 160, 80, None, 1);
+        let k = 2usize;
+        let w = 200 * k;
+        let at = |row: usize, col: usize| u32_to_rgb(b.pixels()[row * w + col]);
+        let p1 = at(40 * k, 40 * k);
+        let p2 = at(40 * k, 60 * k);
+        // the interior stays essentially uniform (the e1 shadow under the translucent
+        // tint may differ by a hair near the edges; away from them it must not)
+        let dl = (sankasi_ui::theme::luminance_y(p1) - sankasi_ui::theme::luminance_y(p2)).abs();
+        assert!(dl < 0.02, "BL4923: card interior must stay uniform under the rim (dl={dl})");
+        // and the top edge band is lifted clearly above the interior by the rim
+        let top = at(21 * k, 60 * k);
+        assert!(sankasi_ui::theme::luminance_y(top) > sankasi_ui::theme::luminance_y(p1) + 0.01,
+            "BL4923: the card's top inner edge must carry the rim highlight");
+    }
+}
+
+    /// BL4935: an app without its own artwork gets a tile colour from the shared 14-hue icon
+    /// palette (the same system the shell's flat tiles use): a hue of tokens.json resolves for
+    /// the theme, dark and light, and the same id is always the same colour.
+    #[test]
+    fn bl4935_identity_colour_comes_from_the_shared_14_hue_palette() {
+        for dark in [true, false] {
+            let t = if dark { Theme::dark() } else { Theme::light() };
+            let c = identity_colour(&t, "Some Unknown App");
+            // the colour is one of the palette stops midpoints, not the old tinted raised grey
+            let hues = sankasi_ui::theme::ICON_HUES;
+            let palette: Vec<[u8; 3]> = hues.iter().filter_map(|h| t.icon_hue(h).map(|(a, b)| [0, 1, 2].map(|i| ((a[i] as u32 + b[i] as u32) / 2) as u8))).collect();
+            assert!(palette.contains(&c), "{c:?} is a shared-palette midpoint (dark={dark})");
+            // saturated enough to read as artwork, not a grey card
+            let (mx, mn) = (c[0].max(c[1]).max(c[2]), c[0].min(c[1]).min(c[2]));
+            assert!(mx as f32 > mn as f32, "the tile colour is chromatic");
+            // stable per id
+            assert_eq!(c, identity_colour(&t, "Some Unknown App"));
+        }
+    }

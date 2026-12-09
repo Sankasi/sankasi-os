@@ -56,7 +56,11 @@ pub(super) fn draw(
         false,
     );
     let button_y = checked_y + card_height(1) as i32 + 16;
-    draw_button(buf, font, x, button_y, 180, "Open Store updates", theme);
+    // BL5006: one primary action per page — the Software update Check stays the
+    // page's primary; the Store shortcut is a secondary capsule (macOS About keeps
+    // a single emphatic action; More Info is secondary).
+    sankasi_toolkit::controls::draw_button_body(buf, theme, x, button_y, 180, 36);
+    draw_text(buf, font, x + 12, button_y + 10, "Open Store updates", theme.fg);
     hits::add(x, button_y, 180, 36, Act::OpenStoreUpdates);
     let after = draw_software_update(buf, theme, font, x, button_y + 36 + 28, w);
     // BL3340: the channel radio group below the update status, and the Leaving-Stable dialog over the pane
@@ -64,15 +68,28 @@ pub(super) fn draw(
     super::spec3_ui::draw_dialog(buf, theme, font, x, y, w);
 }
 
+#[cfg(test)]
+#[path = "bl5006_tests.rs"]
+mod bl5006_tests;
+
 /// BL1856 / BL1857: Check, Download and Install with progress and cancel, then Restart now or later; the gates' reasons; a failure's text.
 /// BL2831: staged-rollout eligibility message below the card.
 fn draw_software_update(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y: i32, w: u32) -> i32 {
-    use crate::os_update::{self, Button};
+    use crate::os_update::{self, Button, Phase};
     let (status, progress, buttons, space, failure) = os_update::with(|u| (u.status(), u.progress(), u.buttons(), u.space_warning(), u.failure_text().map(str::to_string)));
     draw_section_header(buf, font, x, y, "Software update", theme);
     let card_y = y + section_h();
     draw_card(buf, theme, x, card_y, w, card_height(1));
-    let shown = if failure.is_some() { "Update failed".to_string() } else { status.clone() };
+    // BL5006: an honest empty state — before a check has run this session the Status row
+    // says so, instead of showing the button's instruction as a status value.
+    let idle = matches!(os_update::with(|u| u.phase.clone()), Phase::Idle);
+    let shown = if failure.is_some() {
+        "Update failed".to_string()
+    } else if idle {
+        "Not checked yet".to_string()
+    } else {
+        status.clone()
+    };
     draw_card_row(buf, font, x, card_y, w, "Status", &shown, theme, false);
     let mut cursor = card_y + card_height(1) as i32 + 12;
     if let Some(p) = progress {
@@ -82,10 +99,15 @@ fn draw_software_update(buf: &mut Renderer, theme: &Theme, font: &mut FontCache,
         buf.fill_rounded_rect(x, cursor, ((w as u64 * p as u64) / 100).max(6).min(w as u64) as u32, 6, 3, fill);
         cursor += 6 + 12;
     }
-    // notes under the card: PackageKit's error text, the low-space warning, the reason Install is disabled
+    // notes under the card: the failure in plain words (BL4902; the raw text stays behind "Copy details"), the low-space warning, the reason Install is disabled
     let mut notes: Vec<String> = vec![];
-    if let Some(t) = &failure {
-        notes.push(format!("PackageKit: {t}"));
+    if let Some(_t) = &failure {
+        if let Some(s) = os_update::with(|u| u.failure_details()) {
+            let first = s.lines().find(|l| !l.is_empty()).map(str::to_string);
+            if let Some(line) = first {
+                notes.push(line);
+            }
+        }
     }
     if let Some(s) = space {
         notes.push(s);
@@ -136,5 +158,7 @@ fn draw_software_update(buf: &mut Renderer, theme: &Theme, font: &mut FontCache,
             bottom = cursor + 20;
         }
     }
+    // BL5006: the notes and buttons are pane content — the scroll must reach past them.
+    note_bottom(bottom);
     bottom
 }

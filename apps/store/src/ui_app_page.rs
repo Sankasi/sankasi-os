@@ -1,3 +1,5 @@
+// BL4845 warnings sweep: items here are test scaffolding or kept for planned use; no runtime behaviour change.
+#![allow(dead_code)]
 //! App Page tab: detailed view for a selected app.
 //!
 //! Matches design/mockups/store-app-dark.svg (Design mockup 1aa8e1c).
@@ -144,13 +146,23 @@ pub fn draw(
         let t = ellipsize(font, &app.summary, mw);
         dt(buf, font, mx, by, &t, secondary);
         by += 24;
-        let author_line = format!(
-            "Source: {} \u{00B7} {}",
-            crate::state::StoreState::origin_label(&app.origin),
-            app.categories.items.first().map(|s| crate::store_core::catalog::human_category(s)).unwrap_or_else(|| "App".into())
-        );
-        let t = ellipsize(font, &author_line, mw);
-        dt(buf, font, mx, by, &t, muted);
+        // BL4897: the source is a badge (Debian or Flathub), the same pill the browse cards
+        // use, with the edition comparison beside it: the same app's other edition is named
+        // so the Debian and Flathub editions are told apart before installing.
+        let src = app.source.display_name();
+        let bw = font.measure(src) as i32 + 14;
+        crate::design::blend_rounded(buf, mx, by - 3, bw, 18, 9.0, accent, 0.22);
+        dt(buf, font, mx + 7, by, src, accent);
+        let also = state.other_edition(app).map(|s| format!("Also on {}", s.display_name()));
+        let cat = app.categories.items.first().map(|s| crate::store_core::catalog::human_category(s)).unwrap_or_else(|| "App".into());
+        let rest = match &also {
+            Some(a) => format!("{} \u{00B7} {}", a, cat),
+            None => cat,
+        };
+        if !rest.is_empty() {
+            let t = ellipsize(font, &rest, mw - bw - 12);
+            dt(buf, font, mx + bw + 10, by, &t, secondary);
+        }
         by += 20;
         let t = ellipsize(font, &version_line, mw);
         dt(buf, font, mx, by, &t, muted);
@@ -239,13 +251,17 @@ pub fn draw(
         // BL3046: dedicated permissions list below the details table, before install.
         let perms_bottom = draw_permissions_list(buf, theme, font, state, app, mx, table_y + row_h * rows.len() as i32 + 22, mw);
 
+        // BL4886: edition comparison — the same app from another source (Debian vs Flathub)
+        // as clickable cards that open that edition's page.
+        let mut hits: Vec<((i32, i32, i32, i32), String)> = vec![];
+        let editions_bottom = draw_editions(buf, theme, font, state, app, mx, perms_bottom + 22, mw, &mut hits);
+
         // ── More in this category: related apps, when there is room under the table (the rects are registered for the clicks) ──
-        let rel_y = perms_bottom + 22;
+        let rel_y = editions_bottom + 22;
         let card_h = 64;
         let card_w = 224;
         let fit = ((mw + 12) / (card_w + 12)).clamp(0, 4) as usize;
-        let mut hits: Vec<((i32, i32, i32, i32), String)> = vec![];
-        let mut end_y = perms_bottom + 22;
+        let mut end_y = editions_bottom;
         if fit > 0 {
             let (cat, related) = state.related_apps(app, fit);
             if !related.is_empty() {
@@ -506,6 +522,54 @@ fn dt(buf: &mut Renderer, font: &mut FontCache, x: i32, y: i32, text: &str, colo
 mod tests {
     use super::*;
     use crate::ui_gallery::draw_viewer;
+
+    /// BL4886: a Debian app that Flathub also lists gets an "ALSO AVAILABLE"
+    /// edition card with an accent badge; the card opens the other edition's page.
+    #[test]
+    fn bl4886_edition_card_draws_and_opens_the_other_source() {
+        let theme = Theme::dark();
+        let mut s = crate::state::StoreState::new_for_test();
+        let mut flathub = s.browse_apps()[0].clone();
+        flathub.package_name = "bl4886.flatpak".into();
+        flathub.name = s.browse_apps()[0].name.clone();
+        flathub.source = crate::store_core::AppSource::Flatpak;
+        flathub.origin = "flathub".into();
+        s.catalog = crate::store_core::Catalog::new(vec![s.browse_apps()[0].clone(), flathub.clone()]);
+        let deb = s.catalog.all_by_name()[0].clone();
+        s.open_app_page(&deb.package_name);
+        assert_eq!(s.active_tab, crate::state::Tab::AppPage);
+        // logic: the other edition is found, by the same display name
+        let others = s.other_editions(&deb);
+        assert_eq!(others.len(), 1, "the Flathub edition is offered");
+        assert_eq!(others[0].package_name, "bl4886.flatpak");
+        assert!(s.other_editions(&flathub).iter().all(|e| e.source != crate::store_core::AppSource::Flatpak));
+        // render: an accent badge on the card's band
+        let mut buf = Renderer::new(1200, 900);
+        buf.clear(theme.token("bg").unwrap_or(theme.bg));
+        let mut font = FontCache::new(13.0);
+        draw(&mut buf, &theme, &mut font, 0, 0, 1200, 900, &s);
+        let px = |x: i32, y: i32| sankasi_toolkit::render::u32_to_rgb(buf.pixels()[(y as u32 * 1200 + x as u32) as usize]);
+        let dist = |a: [u8; 3], b: [u8; 3]| a.iter().zip(b.iter()).map(|(x, y)| (*x as i32 - *y as i32).abs()).sum::<i32>();
+        let accented = (0..900).flat_map(|y| (0..1200).map(move |x| (x, y)))
+            .filter(|&(x, y)| dist(px(x, y), theme.accent) < 90)
+            .count();
+        assert!(accented > 60, "BL4886: the edition badge is accent-drawn ({} px)", accented);
+        // the card registers a hit that opens the other edition's page
+        let hit = s.page_hits.borrow().iter().find(|(_, p)| *p == "bl4886.flatpak").map(|(r, _)| *r);
+        assert!(hit.is_some(), "the edition card is clickable");
+        let (hx, hy, _, _) = hit.unwrap();
+        assert_eq!(s.handle_click(hx + 10, hy + 10, 1200), crate::state::ClickAction::Redraw);
+        assert_eq!(s.selected_app.as_ref().unwrap().package_name, "bl4886.flatpak", "the card opens the other edition");
+    }
+
+    /// BL4886: an app with no other edition draws nothing extra (no "ALSO AVAILABLE").
+    #[test]
+    fn bl4886_no_other_edition_no_section() {
+        let mut s = crate::state::StoreState::new_for_test();
+        let deb = s.browse_apps()[0].clone();
+        s.catalog = crate::store_core::Catalog::new(vec![deb.clone()]);
+        assert!(s.other_editions(&deb).is_empty());
+    }
     use sankasi_toolkit::render::Renderer;
     use sankasi_ui::theme::Theme;
 
@@ -1176,6 +1240,63 @@ fn perm_desc(raw: &str) -> &'static str {
 
 /// Draw the BL3046 permissions list for a Flatpak app. Returns the y coordinate
 /// below the last drawn element so the caller can position subsequent sections.
+/// BL4886: edition comparison — the same app from another source (Debian vs Flathub),
+/// drawn as cards under the permissions list; each card opens that edition's page.
+fn draw_editions(
+    buf: &mut Renderer,
+    theme: &Theme,
+    font: &mut FontCache,
+    state: &crate::state::StoreState,
+    app: &crate::store_core::AppInfo,
+    mx: i32,
+    top_y: i32,
+    mw: i32,
+    hits: &mut Vec<((i32, i32, i32, i32), String)>,
+) -> i32 {
+    let editions = state.other_editions(app);
+    if editions.is_empty() {
+        return top_y;
+    }
+    let muted = theme.token("text_tertiary").unwrap_or([0x80, 0x84, 0x8A]);
+    let fg = theme.fg;
+    let secondary = theme.token("text_secondary").unwrap_or([0xA8, 0xAC, 0xB2]);
+    let _ = secondary;
+    dt(buf, font, mx, top_y, "ALSO AVAILABLE", muted);
+    let mut y = top_y + 22;
+    let card_w = (mw.max(240)).min(320);
+    let card_h = 64;
+    for e in &editions {
+        crate::design::card(buf, theme, mx, y, card_w, card_h, 0.0);
+        let cands = crate::icon_loader::icon_candidates(
+            e.icon.as_ref().map(|i| i.name.as_str()),
+            &e.id,
+            &e.package_name,
+        );
+        match crate::icon_loader::first_icon(&cands, 40) {
+            Some(rc) => {
+                let (iw, ih, rgba) = &*rc;
+                crate::ui_browse::blit_rgba_fit(buf, mx + 12, y + 12, 40, 40, *iw, *ih, rgba)
+            }
+            None => crate::design::identity_tile(buf, theme, mx + 12, y + 12, 40, &e.name),
+        }
+        let n = ellipsize(font, &e.name, card_w - 72);
+        dt(buf, font, mx + 62, y + 8, &n, fg);
+        // the edition badge: the source, in the accent — the same language as the
+        // browse cards' Flathub badge (BL4865)
+        let label = if e.source == crate::store_core::AppSource::Flatpak {
+            "Flathub".to_string()
+        } else {
+            crate::state::StoreState::origin_label(&e.origin)
+        };
+        let bw = font.measure(&label) as i32;
+        crate::design::blend_rounded(buf, mx + 62, y + 34, bw + 14, 18, 9.0, theme.accent, 0.22);
+        dt(buf, font, mx + 69, y + 36, &label, theme.accent);
+        hits.push(((mx, y, card_w, card_h), e.package_name.clone()));
+        y += card_h + 12;
+    }
+    y
+}
+
 fn draw_permissions_list(
     buf: &mut Renderer,
     theme: &Theme,

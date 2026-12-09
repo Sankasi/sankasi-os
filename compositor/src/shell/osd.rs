@@ -387,6 +387,8 @@ fn draw_hud_core(px: &mut [u8], w: u32, h: u32, scale: u32, state: &CompositorSt
     let size = 13.0 * s as f32;
     let (icon, parts, min_w, max_w): (&str, Vec<(String, [u8; 3])>, u32, u32) = match &osd.kind {
         HudKind::Layout(name) => ("globe", vec![(name.clone(), primary)], HUD_LAYOUT_MIN_W, HUD_LAYOUT_MAX_W),
+        // BL4899: a plain message (a workspace layout saved or restored), the globe pill's shape
+        HudKind::Message(m) => ("globe", vec![(m.clone(), primary)], HUD_LAYOUT_MIN_W, HUD_LAYOUT_MAX_W),
         HudKind::Lock { key, on } => {
             (
                 "lock",

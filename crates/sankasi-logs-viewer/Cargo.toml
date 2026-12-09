@@ -9,5 +9,3 @@ license = "Apache-2.0"
 path = "src/lib.rs"
 
 [dependencies]
-sankasi-app-discovery = { path = "../sankasi-app-discovery" }
-chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }

@@ -42,9 +42,9 @@ pub fn normalize(values: &[String]) -> Vec<String> {
 
 pub fn label(value: &str) -> String {
     match value {
-        "network" => "Network — access the internet".into(),
-        "camera" => "Camera — capture photos or video".into(),
-        "filesystem" => "Filesystem — read or write files".into(),
+        "network" => "Network - access the internet".into(),
+        "camera" => "Camera - capture photos or video".into(),
+        "filesystem" => "Filesystem - read or write files".into(),
         other => other.into(),
     }
 }
@@ -132,7 +132,7 @@ pub fn draw(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, state: &Sto
             crate::design::button_themed(buf, theme, font, r.0, r.1, r.2, r.3, word, theme.hover, theme.fg);
         }
         let range = format!(
-            "{}–{} of {}",
+            "{}-{} of {}",
             first + 1,
             (first + g.rows).min(permissions.len()),
             permissions.len()

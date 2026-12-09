@@ -500,7 +500,7 @@ current_cwd: String::new(),
             if self.clipboard.lines().count() > Self::PASTE_PREVIEW_LINES {
                 self.feed_styled_line(&format!("   \x1b[90m… ({} more lines)\x1b[0m", self.clipboard.lines().count() - Self::PASTE_PREVIEW_LINES));
             }
-            self.feed_styled_line("   [Paste Anyway] / [Cancel] — press Ctrl+Shift+V to confirm, any other key to cancel.");
+            self.feed_styled_line("   [Paste Anyway] / [Cancel] - press Ctrl+Shift+V to confirm, any other key to cancel.");
             return;
         }
 
@@ -1047,7 +1047,7 @@ if Self::paste_needs_confirmation(&text, self.paste_confirm_lines) {
  /// and muted exit code. Uses ANSI SGR: \x1b[31m (red/danger) for the error
  /// message, \x1b[90m (bright black/text_muted) for the exit code.
  pub fn write_file_not_found_error(&mut self, path: &str, exit_code: i32) {
- self.feed_styled_line(&format!("\x1b[31mError: File not found — {}\x1b[0m", path));
+ self.feed_styled_line(&format!("\x1b[31mError: File not found - {}\x1b[0m", path));
  self.feed_styled_line(&format!("\x1b[90m(exit {})\x1b[0m", exit_code));
  }
 
@@ -1132,8 +1132,8 @@ if Self::paste_needs_confirmation(&text, self.paste_confirm_lines) {
         let current = self.current_highlight().and_then(|(source, row, col, _)| {
             self.visible_match_row(source, row).map(|r| (r, col))
         });
-        let match_bg = theme.token("selection").or_else(|| theme.token("surface"));
-        let active_bg = theme.token("warning").or_else(|| theme.token("accent"));
+        let _match_bg = theme.token("selection").or_else(|| theme.token("surface"));
+        let _active_bg = theme.token("warning").or_else(|| theme.token("accent"));
         for r in 0..self.rows {
             let ry = y_offset + (r as u32 * cell_h) as i32;
             let absolute = viewport_start + r;
@@ -1456,17 +1456,17 @@ if Self::paste_needs_confirmation(&text, self.paste_confirm_lines) {
 
             // Popover surface with edge_definition ring (no gloss).
             let popover = theme.token("popover").unwrap_or(theme.token("surface").unwrap_or(theme.panel));
-            let menu_bg = [0, 1, 2].map(|i| ((popover[i] as f32 * alpha + theme.bg[i] as f32 * (1.0 - alpha)) as u8));
+            let menu_bg = [0, 1, 2].map(|i| (popover[i] as f32 * alpha + theme.bg[i] as f32 * (1.0 - alpha)) as u8);
             buf.fill_rounded_rect(mx, my, menu_w, menu_h, radius as u32, menu_bg);
             // 1 px edge_definition ring at material opacity (uniform, no directional highlight).
-            let edge_a = if theme.dark { 0.10 } else { 0.08 };
+            let _edge_a = if theme.dark { 0.10 } else { 0.08 };
             let edge = theme.token("edge_definition").unwrap_or(theme.token("border").unwrap_or(theme.line));
-            let ring_colour = [0, 1, 2].map(|i| ((edge[i] as f32 * alpha) as u8));
+            let ring_colour = [0, 1, 2].map(|i| (edge[i] as f32 * alpha) as u8);
             sankasi_toolkit::focus::draw_rounded_ring_rect(buf, mx as f32, my as f32, menu_w as f32, menu_h as f32, radius, 1.0, ring_colour);
 
             // Draw each menu item.
             let fg = theme.fg;
-            let item_fg = [0, 1, 2].map(|i| ((fg[i] as f32 * alpha + theme.bg[i] as f32 * (1.0 - alpha)) as u8));
+            let item_fg = [0, 1, 2].map(|i| (fg[i] as f32 * alpha + theme.bg[i] as f32 * (1.0 - alpha)) as u8);
             for (i, label) in Self::CONTEXT_MENU_ITEMS.iter().enumerate() {
                 let iy = my + (i as u32 * item_h) as i32;
                 let baseline_y = sankasi_toolkit::text::baseline_for_row(font, iy, item_h);
@@ -1961,6 +1961,16 @@ impl Perform for TerminalState {
             }
         }
         let before = self.commands.records.len();
+        // BL4960: at command start (OSC 133 C) the prompt row still shows what the person typed —
+        // note it so the finished record carries the command and history can be searched.
+        if params.len() >= 2 && params[0] == b"133" && params[1].first().copied() == Some(b'C') {
+            let text: String = self.grid[self.cursor.0.min(self.grid.len().saturating_sub(1))]
+                .iter()
+                .filter(|c| !c.continuation)
+                .map(|c| c.ch)
+                .collect();
+            self.commands.note_command(&text);
+        }
         if self.commands.on_osc133(params, std::time::Instant::now()) {
             if let Some(r) = self.commands.last().filter(|_| self.commands.records.len() != before) {
                 crate::debug::log(format!("command done exit={} duration_ms={}", r.exit_code, r.duration_ms));
@@ -3437,7 +3447,7 @@ mod bl392_theme_and_wide_char_tests {
                 let diff = prev.iter().zip(pixels.iter()).filter(|(a, b)| a != b).count();
                 assert!(
                     diff > 50,
-                    "palette '{}' produced only {} differing pixels vs previous — live switch not visible",
+                    "palette '{}' produced only {} differing pixels vs previous - live switch not visible",
                     pal.name, diff
                 );
             }
@@ -3865,8 +3875,10 @@ mod bl3229_tests {
     }
 }
 
+#[cfg(test)]
 mod bl459_bracketed_paste_tests {
     use super::*;
+
 
     /// BL459: single-line safe text does not require confirmation.
     #[test]

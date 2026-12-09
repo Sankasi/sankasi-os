@@ -245,6 +245,14 @@ pub struct Tile {
     pub restore: Option<Rect>,
 }
 
+/// BL4888: a saved workspace layout: a name and the tile zones of the windows it was made from, in order, so the
+/// same arrangement can be put back over whatever windows are on the desktop later.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SavedLayout {
+    pub name: String,
+    pub zones: Vec<TileZone>,
+}
+
 /// What [`PaneModel::reattach`] did.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Reattach {
@@ -362,6 +370,9 @@ pub struct PaneModel {
     /// TS17: Whether each workspace is transient staging (hidden from the bar), parallel to `workspaces`.
     #[serde(default)]
     workspace_staging: Vec<bool>,
+    /// BL4888: saved workspace layouts: named tile-zone arrangements one can put back on any set of windows.
+    #[serde(default)]
+    layouts: Vec<SavedLayout>,
     /// TS17: Declared maximum number of workspaces; `None` means no limit.
     #[serde(default)]
     workspace_limit: Option<usize>,
@@ -401,6 +412,7 @@ impl PaneModel {
             holds: Vec::new(),
             workspace_names: vec!["Workspace 1".to_string()],
             workspace_staging: vec![false],
+            layouts: Vec::new(),
             workspace_limit: None,
             workspace_outputs: vec![None],
             workspace_tiling: vec![false],
@@ -833,6 +845,61 @@ impl PaneModel {
         if self.tiles.remove(&id).is_some() {
             self.touch();
         }
+    }
+
+    // ---- saved workspace layouts (BL4888) -------------------------------------------------------------------------
+
+    /// BL4888: the saved layouts, in the order they were saved.
+    pub fn layouts(&self) -> &[SavedLayout] {
+        &self.layouts
+    }
+
+    /// BL4888: saves the tile zones of `windows` (in the order given) as a named layout. A layout of the same
+    /// name is replaced. Refused ("state-incoherent") when fewer than two of the windows are tiled: a layout
+    /// of nothing saves nothing. Returns the layout's window count.
+    pub fn save_layout(&mut self, name: &str, windows: &[WindowId]) -> Result<usize, Refusal> {
+        let zones: Vec<TileZone> = windows.iter().filter_map(|w| self.tiles.get(w).map(|t| t.zone)).collect();
+        self.save_layout_zones(name, zones)
+    }
+
+    /// BL4888: saves `zones` directly as a named layout: the compositor derives them from the windows it sees
+    /// (a split view clears Pane's tile records, so the compositor's `tiled_zone` is the truth). A layout of the
+    /// same name is replaced; fewer than two zones is refused.
+    pub fn save_layout_zones(&mut self, name: &str, zones: Vec<TileZone>) -> Result<usize, Refusal> {
+        let n = zones.len();
+        if zones.len() < 2 {
+            let r = Refusal::new(
+                "state-incoherent",
+                format!("layout {name}: {} tiled windows is not a layout", zones.len()),
+                false,
+            );
+            self.refusals.push(r.clone());
+            return Err(r);
+        }
+        let layout = SavedLayout { name: name.to_string(), zones };
+        match self.layouts.iter().position(|l| l.name == name) {
+            Some(i) => self.layouts[i] = layout,
+            None => self.layouts.push(layout),
+        }
+        self.touch();
+        Ok(n)
+    }
+
+    /// BL4888: drops the named layout. True when there was one.
+    pub fn delete_layout(&mut self, name: &str) -> bool {
+        let before = self.layouts.len();
+        self.layouts.retain(|l| l.name != name);
+        if self.layouts.len() != before {
+            self.touch();
+            true
+        } else {
+            false
+        }
+    }
+
+    /// BL4888: the named layout, if there is one.
+    pub fn layout(&self, name: &str) -> Option<&SavedLayout> {
+        self.layouts.iter().find(|l| l.name == name)
     }
 
     pub fn tile(&self, id: WindowId) -> Option<&Tile> {

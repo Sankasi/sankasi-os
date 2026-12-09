@@ -236,7 +236,7 @@ pub fn run() {
     model.reload();
     let Ok(mut window) = Window::new_with_size_limits(
         WindowConfig {
-            title: "Repository settings — App Store".into(),
+            title: "Repository settings - App Store".into(),
             width: 920,
             height: 720,
             app_id: "sankasi-store-repositories".into(),

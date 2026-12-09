@@ -12,6 +12,7 @@ mod notifier;
 mod portal;
 mod print_view;
 mod ui;
+mod quick;
 mod permission_banner;
 #[cfg(test)]
 mod ui_tests;
@@ -28,6 +29,7 @@ mod bl4213_tests;
 #[cfg(test)]
 #[path = "bl4720_tests.rs"]
 mod bl4720_tests;
+#[cfg(test)]
 #[path = "bl4143_tests.rs"]
 mod bl4143_tests;
 
@@ -71,7 +73,7 @@ fn policy_of(s: &str) -> Option<DuplicatePolicy> {
 
 // ── BL2883: month/week/day view layout constants and types ───────────────────
 
-use chrono::{Datelike, Duration, NaiveDate, NaiveDateTime, Weekday};
+use chrono::{Datelike, Duration, NaiveDate, NaiveDateTime};
 use sankasi_ui::theme::Theme;
 
 /// Minimum day cell size in month view (logical px).

@@ -54,6 +54,7 @@ pub(super) fn draw(
     theme: &sankasi_ui::theme::Theme,
     avatar_path: &str,
     scale: f32,
+    other: &[crate::dbus::OtherSession],
 ) {
     let full = if full_name.trim().is_empty() {
         account.trim()
@@ -62,8 +63,16 @@ pub(super) fn draw(
     };
     let display = if full.is_empty() { "Account" } else { full };
     let d = pd::USER_AVATAR;
-    let (cx, cy) = (pd::PAD + d / 2.0, pd::PAD + pd::USER_HEADER_H / 2.0);
+    let (cx, cy) = (pd::PAD + pd::USER_CARD_INSET + d / 2.0, pd::PAD + pd::USER_CARD_H / 2.0);
     let border = theme.token("border").unwrap_or(theme.line);
+    // BL4956: the glass account card wrapping the identity block: popover-tint fill inside a 1 px border ring,
+    // with the avatar and name inset by USER_CARD_INSET.
+    if !theme.reduce_transparency {
+        let tint = super::popover_tint_colour(theme);
+        let ta = super::popover_tint_alpha(theme.dark, theme.reduce_transparency);
+        super::fill_rounded_rect(pm, pd::PAD, pd::PAD, pw - 2.0 * pd::PAD, pd::USER_CARD_H, sankasi_toolkit::anim::RADIUS_MD as f32, tint, ta, scale);
+    }
+    super::stroke_rounded_rect(pm, pd::PAD, pd::PAD, pw - 2.0 * pd::PAD, pd::USER_CARD_H, sankasi_toolkit::anim::RADIUS_MD as f32, scale, border, scale);
     // BL2408: the user's own picture (AccountsService icon or ~/.face) when there is one, else a disc in the configured accent colour
     // with the initial in the accent's own ink; never a generic grey circle. The 1 px border ring (look-and-feel 1.3) goes over either.
     let has_image = !avatar_path.is_empty() && super::blit_avatar_circle_rim(pm, cx - d / 2.0, cy - d / 2.0, d, avatar_path, scale, border, super::avatar_rim_alpha(theme.dark));
@@ -129,20 +138,39 @@ pub(super) fn draw(
         Transform::identity(),
         None,
     );
-    // BL1788: the account name in the title role (title3, 18/24), the account in the caption role (12/16)
+    // BL1788: the account name in the title role (title3, 18/24), the account in the caption role (12/16),
+    // inside the BL4956 glass account card.
     let title = sankasi_toolkit::typography::Role::Title3;
     let caption = sankasi_toolkit::typography::Role::Caption;
+    let text_x = pd::PAD + pd::USER_CARD_INSET + pd::USER_AVATAR + 12.0;
     if account.trim().is_empty() || account.trim() == full {
-        label(text, pm, pw, pd::PAD, pd::USER_HEADER_H, display, title.size(), cosmic_text::Weight::SEMIBOLD, theme.fg, scale);
+        label(text, pm, pw, pd::PAD + pd::USER_CARD_INSET, pd::USER_CARD_H - 2.0 * pd::USER_CARD_INSET, display, title.size(), cosmic_text::Weight::SEMIBOLD, theme.fg, scale);
     } else {
-        label(text, pm, pw, pd::PAD + 4.0, title.line(), display, title.size(), cosmic_text::Weight::SEMIBOLD, theme.fg, scale);
-        label(text, pm, pw, pd::PAD + 4.0 + title.line(), caption.line(), account, caption.size(), cosmic_text::Weight::NORMAL, glass_muted_ink(theme), scale);
+        label(text, pm, pw, text_x - 8.0, (pd::USER_CARD_H - 2.0 * pd::USER_CARD_INSET) / 2.0, display, title.size(), cosmic_text::Weight::SEMIBOLD, theme.fg, scale);
+        label(text, pm, pw, text_x - 8.0 + (pd::USER_CARD_H - 2.0 * pd::USER_CARD_INSET) / 2.0, (pd::USER_CARD_H - 2.0 * pd::USER_CARD_INSET) / 2.0, account, caption.size(), cosmic_text::Weight::NORMAL, glass_muted_ink(theme), scale);
     }
-    draw_status_section_gap(pm, pd::PAD + pd::USER_HEADER_H, pw, border, scale);
+    // BL4956: the OTHER signed-in accounts with their session status, under the account card.
+    // Informational rows: a small avatar disc, the name and the status at the right end; no hover, no click.
+    for (i, session) in other.iter().enumerate() {
+        let row = pd::user_other_rows(other.len())[i];
+        let oy = row.top;
+        let sd = 20.0;
+        let scy = oy + row.h / 2.0;
+        let scx = pd::PAD + 10.0 + sd / 2.0;
+        glyphs::draw_avatar_disc(pm, scx, scy, sd, theme.accent, scale);
+        let saved = text.metrics;
+        text.metrics = cosmic_text::Metrics::new(12.0, 16.0);
+        draw_text_centred_tr(text, pm, pd::PAD + 28.0, oy, pw - 2.0 * pd::PAD - 88.0, row.h, &session.full_name, theme.fg, scale);
+        draw_text_centred_tr(text, pm, pw - pd::PAD - 56.0, oy, 56.0, row.h, session.status, glass_muted_ink(theme), scale);
+        text.metrics = saved;
+    }
+    if !other.is_empty() {
+        draw_status_section_gap(pm, pd::user_other_first_row() + other.len() as f32 * crate::status_menu::LIST_ROW_PITCH, pw, border, scale);
+    }
     let hover = pointer
         .filter(|_| keyboard.is_none())
-        .and_then(|(x, y)| pd::user_hit(pw, x, y));
-    let rows = pd::user_rows();
+        .and_then(|(x, y)| pd::user_hit_with(pw, x, y, other.len()));
+    let rows = pd::user_rows_with(other.len());
     for (i, action) in pd::USER_ACTIONS.iter().enumerate() {
         let row = rows[i];
         draw_session_row_tr(
@@ -161,6 +189,14 @@ pub(super) fn draw(
         );
     }
     draw_status_section_gap(pm, rows[2].top + rows[2].h, pw, border, scale);
+    // BL4932: the User & Accounts settings… link under the session rows, the shared ghost-button
+    // painter over the user_link row the height maths and the click dispatch use.
+    let link = pd::user_link_with(other.len());
+    super::draw_status_section_gap(pm, link.top - pd::SECTION_GAP, pw, border, scale);
+    let over_link = pointer.is_some_and(|(x, y)| x >= pd::PAD && x < pw - pd::PAD && link.contains(y));
+    let link_state = if over_link { super::LinkState::Hover } else { super::LinkState::Rest };
+    let level = if over_link { 1.0 } else { 0.0 };
+    super::draw_settings_link(pm, text, theme, pw, link, link_state, level, false, border, scale, "User & Accounts settings…");
 }
 
 #[cfg(test)]
@@ -170,6 +206,10 @@ mod tests;
 #[cfg(test)]
 #[path = "bl1788_tests.rs"]
 mod bl1788_tests;
+
+#[cfg(test)]
+#[path = "bl4956_tests.rs"]
+mod bl4956_tests;
 
 #[cfg(test)]
 mod bl4060_tests {
@@ -206,6 +246,7 @@ mod bl4060_tests {
             &theme,
             "",
             scale,
+            &[],
         );
 
         let d = super::pd::USER_AVATAR;

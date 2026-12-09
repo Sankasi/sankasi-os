@@ -5,20 +5,28 @@ terms = ["version", "system", "info", "update", "os", "kernel"]
 
 [[section]]
 name = "OS Name"
-terms = []
+terms = ["sankasi"]
 
 [[section]]
 name = "Version"
-terms = []
+terms = ["release", "build"]
 
 [[section]]
 name = "Kernel"
 terms = []
 
 [[section]]
+name = "Hardware"
+terms = ["processor", "graphics", "memory", "storage", "disk", "cpu", "ram", "uptime"]
+
+[[section]]
+name = "Device Name"
+terms = ["hostname", "rename", "computer"]
+
+[[section]]
 name = "Check for Updates"
-terms = []
+terms = ["software update", "check now", "up to date"]
 
 [[section]]
 name = "System Report"
-terms = []
+terms = ["serial number", "identifiers", "copy report", "save to files"]

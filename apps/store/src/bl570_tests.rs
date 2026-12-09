@@ -141,9 +141,9 @@ fn bl570_modal_pixels_show_each_permission_and_focus_excludes_background() {
             draw_frame(&mut frame, &theme, &mut font, &s);
             let g = permissions::geometry(1200, 720, 3);
             for (i, line) in [
-                "Network — access the internet",
-                "Camera — capture photos or video",
-                "Filesystem — read or write files",
+                "Network - access the internet",
+                "Camera - capture photos or video",
+                "Filesystem - read or write files",
             ]
             .iter()
             .enumerate()
@@ -216,7 +216,7 @@ fn bl570_modal_pixels_show_each_permission_and_focus_excludes_background() {
     assert_eq!(items.iter().filter(|i| i.enabled).count(), 2);
     assert!(items
         .iter()
-        .any(|i| i.name == "Camera — capture photos or video"));
+        .any(|i| i.name == "Camera - capture photos or video"));
 }
 
 #[test]

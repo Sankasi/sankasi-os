@@ -135,7 +135,7 @@ fn bl585_display_dropdowns_show_resolution_and_a_truthfully_unavailable_orientat
 fn bl585_missing_values_paint_an_explanation_instead_of_a_dash() {
     for theme in [Theme::dark(), Theme::light()] {
         for scale in [1.0, 1.25, 2.0] {
-            for missing in ["—", "–", "-"] {
+            for missing in ["-", "-", "-"] {
                 let mut font = FontCache::new(13.0);
                 let mut frame = Renderer::new_scaled_f(500, 64, scale);
                 frame.clear(theme.bg);

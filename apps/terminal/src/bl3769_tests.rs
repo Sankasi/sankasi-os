@@ -91,7 +91,8 @@ fn a_dragged_tab_is_translucent_with_a_shadow_and_a_ghost_outline_at_the_drop_ta
     assert!(under.iter().map(|&v| v as u32).sum::<u32>() < sp.iter().map(|&v| v as u32).sum::<u32>(), "a shadow under the lifted tab: {under:?} vs {sp:?}");
     // the ghost outline at the drop target (tab 2's slot): its left edge column is the accent at half strength over the strip
     let accent = theme.token("accent").unwrap();
-    let edge = at(&buf, x2 * K, 20 * K);
+    // BL4922: the capsule is widest at mid-height (logical y = 18); sample the outline edge there
+    let edge = at(&buf, x2 * K, 18 * K);
     assert!(near(edge, mix(sp, accent, 0.5), 8), "ghost outline at the target slot edge: {edge:?}");
     // the slot the tab came from is left empty (no fill, no underline of its own)
     assert!(near(at(&buf, (x0 + 60) * K, 29 * K), sp, 2) || near(at(&buf, (x0 + 60) * K, 29 * K), strip(&theme), 40), "the source slot is vacated");

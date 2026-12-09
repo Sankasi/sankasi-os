@@ -1,3 +1,4 @@
+#![cfg_attr(not(test), allow(dead_code))]
 //! Inline reply: a notification that advertises the freedesktop `inline-reply` action (a chat message, a mail) gets a text field
 //! and a Send button in its toast. This is the model: spotting the action, the text being typed, the keys that act on it and the
 //! layout of the field. The toast surface feeds it keys and draws it; sending goes out as `NotificationReplied(id, text)` on the

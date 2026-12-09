@@ -25,7 +25,7 @@ use std::collections::HashMap;
 use wayland_client::{
     backend::ObjectId,
     globals::registry_queue_init,
-    protocol::{wl_keyboard, wl_output, wl_pointer, wl_seat, wl_surface},
+    protocol::{wl_output, wl_pointer, wl_seat, wl_surface},
     Connection, Dispatch, EventQueue, Proxy, QueueHandle,
 };
 use wayland_protocols_wlr::foreign_toplevel::v1::client::{
@@ -167,6 +167,8 @@ pub struct State {
     pub net_attempt_since: std::time::Instant,
     /// BL26: Do Not Disturb state, polled from sankasi-notifications daemon.
     pub dnd_enabled: bool,
+    /// BL4906: the enabled DND schedule window from desktop.json ("22:00–07:00"), polled with the DND state.
+    pub dnd_schedule: Option<String>,
     /// BL3120: unread notifications Do Not Disturb is holding back (the Control Center tile's badge), and the tiles' moving visuals.
     pub dnd_suppressed: u32,
     pub cc_visuals: crate::cc_visuals::CcVisuals,
@@ -376,6 +378,9 @@ pub struct State {
     /// None means no confirmation is pending.
     pub confirm_action: Option<HubConfirmAction>,
     pub power_feedback: crate::power_feedback::Feedback,
+    /// BL4955: a temporary profile change in force — the profile the service had before it and
+    /// the instant it automatically returns to it. None when the last change is permanent.
+    pub temp_profile: Option<(String, std::time::Instant)>,
     /// BL1710: the Network settings capsule's hover fade (140 ms, the shell hover duration).
     pub net_link_hover: Option<crate::motion::HighlightTransition>,
     /// Theme generations (docs/design/theme-generation.md): our object on the compositor's global, and the generation told and not yet acked.
@@ -407,6 +412,8 @@ pub struct State {
     /// BL3322: last mute state change for aria-live="polite" announcement ("Muted"/"Unmuted").
     /// Cleared after the a11y tree reads it.
     pub(crate) volume_mute_announced: Option<bool>,
+    /// BL4957: digits typed in the volume popover for an exact percentage; empty when idle.
+    pub(crate) volume_typed: String,
     /// BL1257: immediate calendar state and bounded month-heading motion.
     pub calendar: crate::calendar_motion::CalendarNavigation,
     /// A12: Control Center system reads (Bluetooth, airplane, night light, brightness), refreshed when it opens.
@@ -1063,6 +1070,7 @@ impl State {
             launcher_apps: None,
             confirm_action: None,
             power_feedback: Default::default(),
+            temp_profile: None,
             net_link_hover: None,
             theme_obj,
             theme_pending: None,
@@ -1076,6 +1084,7 @@ impl State {
             pointer_down: false,
             volume_drag: false,
             volume_mute_announced: None,
+            volume_typed: String::new(),
             calendar: Default::default(),
             cc_sys: Default::default(),
             cc_expanded: None,
@@ -1158,6 +1167,7 @@ hub_workspace_indices: vec![0],
             net_attempt: Default::default(),
             net_attempt_since: std::time::Instant::now(),
             dnd_enabled: false,
+            dnd_schedule: None,
             dnd_suppressed: 0,
             cc_visuals: crate::cc_visuals::CcVisuals::new(std::time::Instant::now()),
             dnd_drawn: false,
@@ -2092,6 +2102,18 @@ impl Dispatch<wl_pointer::WlPointer, ()> for State {
                         state.clear_launcher_recents();
                         return;
                     }
+                    // BL4925: a click on the tab chip ("All ⇥") switches the tab — All
+                    // opens the full app grid with the keyboard selection on its first tile.
+                    if button == 0x110 && pressed {
+                        let (pw, _) = state.popup_dims(crate::popup::PopupKind::Launcher);
+                        if crate::launcher_grid::tab_chip_at(pw as f32, px, py) {
+                            state.launcher_tab = 0;
+                            state.popup_selected = 0;
+                            state.popup_kbd = true;
+                            state.popup_dirty = true;
+                            return;
+                        }
+                    }
                     // a click on a Recent shelf tile launches that app
                     let shelf_hit = state.launcher_shelf_hit(px, py);
                     if shelf_hit.is_some() || state.launcher_shelf_press.is_some() {
@@ -2489,6 +2511,12 @@ impl Dispatch<wayland_client::protocol::wl_keyboard::WlKeyboard, ()> for State {
                                     }
                                     // BL1823: the recording indicator stops the recording
                                     Element::Capture { active: true } => crate::activation::request_stop_recording(),
+                                    // BL4929: the media capsule's click toggles play/pause (the skip controls have their own hit zones)
+                                    Element::Media { .. } => {
+                                        // BL4929: keyboard activation toggles play/pause
+                                        let _ = crate::dbus::mpris_control("play-pause");
+                                        state.dirty = true;
+                                    },
                                     // BL2572: Enter on the warning opens its troubleshooting page
                                     Element::GpuWarning(_) => crate::activation::open_troubleshooting(),
                                     _ => {} // Non-interactive elements (CentreTitle, the idle capture slot)
@@ -2693,6 +2721,20 @@ impl Dispatch<wayland_client::protocol::wl_keyboard::WlKeyboard, ()> for State {
                 // (VolumeMenu has no selectable items).
                 if kind == crate::popup::PopupKind::VolumeMenu {
                     match key {
+                        // BL4957: digits 1..9,0 (keys 2..=11) type an exact percentage;
+                        // the second digit commits the level.
+                        key @ 2..=11 => {
+                            let digit: u8 = if key == 11 { 0 } else { (key - 1) as u8 };
+                            let (buf, commit) = crate::volume_slider::volume_typed_push(&state.volume_typed, digit);
+                            state.volume_typed = buf;
+                            state.popup_kbd = true;
+                            state.popup_dirty = true;
+                            if let Some(v) = commit {
+                                state.volume_typed.clear();
+                                state.volume_key_set(v);
+                            }
+                            return;
+                        }
                         // BL2225/BL3322: arrows move 5 points (Up/Right more, Down/Left less),
                         // Page Up/Down 10
                         103 | 106 => { state.volume_key_step(5); return; }
@@ -3116,14 +3158,22 @@ impl State {
         d.battery = self.system.battery_available.then_some(self.system.battery_percent);
         d.charging = self.system.battery_charging;
         d.battery_time = self.system.battery_time_remaining.clone();
-        d.output_name = self.system.audio_sinks.iter().find(|sink| sink.is_default)
-            .map(|sink| sink.name.clone()).unwrap_or_else(|| "No output selected".into());
+        // BL4934: keep the device state live — the first sink when wpctl marks no default; BL4976: the honest
+        // shared wording from sankasi-audio-state when there is none, the same on every surface.
+        d.output_name = match self.system.audio_sinks.iter().find(|sink| sink.is_default).or_else(|| self.system.audio_sinks.first()) {
+            Some(sink) => sink.name.clone(),
+            None => sankasi_audio_state::AudioAvailability::from_sink_count(self.system.audio_sinks.len())
+                .unavailable_label().unwrap_or("No output device").to_string(),
+        };
         {
             use chrono::Timelike;
             let now = chrono::Local::now();
             d.night = self.cc_night.active_at_minute(now.hour() * 60 + now.minute());
         }
         d.night_k = if d.night { self.cc_night.temperature() as u32 } else { 0 };
+        let dark = std::env::var_os("HOME").map(std::path::PathBuf::from)
+            .and_then(|h| sankasi_ui::theme::platform_look_dark(&h));
+        d.dark_mode = dark.unwrap_or(true);
         d.mpris = self.system.mpris_active;
         d.playing = self.system.mpris_playback_status == "Playing";
         d.title = self.system.mpris_title.clone();
@@ -3159,7 +3209,7 @@ impl State {
         use crate::control_center as cc;
         let d = self.cc_data();
         match i {
-            0..=5 => {
+            0..=6 => {
                 let t = cc::TILES[i];
                 if d.tile_state(t) == cc::TileState::Unavailable {
                     crate::debug::log(format!("control center: {} is not available", t.title()));
@@ -3201,6 +3251,14 @@ impl State {
                         if cc::set_airplane(on).is_ok() {
                             self.cc_sys.airplane = on;
                             self.refresh_cc_system();
+                        }
+                    }
+                    cc::Tile::DarkMode => {
+                        let dark = !d.dark_mode;
+                        if let Err(e) = sankasi_ui::theme::set_platform_look(dark) {
+                            crate::debug::log(format!("control center: Dark Mode write FAILED: {e}"));
+                        } else {
+                            crate::debug::log(format!("control center: look -> {}", if dark { "dark" } else { "light" }));
                         }
                     }
                     cc::Tile::Display => {
@@ -3772,6 +3830,21 @@ impl State {
         crate::debug::log(format!("calendar month offset -> {}", self.calendar.offset));
     }
 
+    /// BL4953: the events the calendar popover's agenda shows: EDS events when present, else the local .ics events of
+    /// the shown date (the selection's when it is in the shown month, else today while today's month is shown), so the
+    /// empty space carries a compact agenda with an inline preview of the day.
+    pub fn calendar_agenda(&self) -> Vec<crate::dbus::CalendarEvent> {
+        use chrono::Datelike;
+        let today = chrono::Local::now().date_naive();
+        let (year, month) = crate::popover_data::shift_month(today.year(), today.month(), self.calendar.offset);
+        let in_month = |d: chrono::NaiveDate| (d.year(), d.month()) == (year, month);
+        let shown = self.calendar.selected.filter(|d| in_month(*d))
+            .or_else(|| (self.calendar.offset == 0).then_some(today))
+            .unwrap_or_else(|| chrono::NaiveDate::from_ymd_opt(year, month, 1).unwrap_or(today));
+        let local = self.today_events.iter().map(|u| (u.start, u.all_day, u.title.clone())).collect::<Vec<_>>();
+        crate::calendar_data::agenda_events(&self.system.calendar_events, &local, shown, 5)
+    }
+
     /// A12: flip the Wi-Fi radio (nmcli) and show the result at once.
     pub fn toggle_wifi_radio(&mut self) {
         if !self.system.wifi_adapter {
@@ -3833,6 +3906,35 @@ impl State {
     pub fn set_profile_row(&mut self, i: usize) {
         if let Some(profile) = crate::power_feedback::PROFILES.get(i).copied() {
             self.start_power_job(crate::power_feedback::Operation::Profile(i),i,"Applying…".into(),move || crate::dbus::set_power_profile(profile));
+        }
+    }
+
+    /// BL4955: how the popover annotates the current profile when a temporary change is in
+    /// force: "returns at HH:MM" from the instant it was made; None once past it or permanent.
+    pub(crate) fn temp_profile_desc(&self) -> Option<String> {
+        let (previous, at) = self.temp_profile.as_ref()?;
+        let _ = previous;
+        if std::time::Instant::now() >= *at {
+            return None;
+        }
+        let secs = (*at - std::time::Instant::now()).as_secs();
+        let ret = chrono::Local::now() + chrono::Duration::seconds(secs as i64);
+        Some(format!("returns at {}", ret.format("%H:%M")))
+    }
+
+    /// BL4955: when a temporary change's return time passes, revert to the profile that was
+    /// in force before it and forget the note. Called from the frame tick.
+    pub(crate) fn temp_profile_tick(&mut self) {
+        if let Some((previous, at)) = self.temp_profile.clone() {
+            if std::time::Instant::now() >= at {
+                self.temp_profile = None;
+                if let Some(p) = crate::power_feedback::PROFILES.iter().position(|x| *x == previous.as_str()) {
+                    if crate::dbus::set_power_profile(crate::power_feedback::PROFILES[p]).is_ok() {
+                        self.system.power_profile = previous.clone();
+                    }
+                }
+                self.dirty = true;
+            }
         }
     }
 
@@ -4030,6 +4132,8 @@ impl State {
                     if row.kind == crate::search_all::RowKind::App {
                         let id = row.app_id.clone();
                         self.launch_app(None, &id, &name, &cmd);
+                    } else if row.kind == crate::search_all::RowKind::Action {
+                        self.run_launcher_action(&cmd);
                     } else {
                         self.launch_from_launcher(None, &name, &cmd);
                     }
@@ -4143,10 +4247,16 @@ impl State {
             Err(reason) => {
                 // BL2570: a program that is not installed is the "App Not Found" dialog (the compositor draws it)
                 if sankasi_system_errors::missing_app::is_not_installed_reason(&reason) {
+                    // BL4927: ONE error, not two. The compositor's App Not Found dialog
+                    // (Install / Cancel) is the whole response; the launcher's inline red
+                    // line would repeat it, so the flow records the refusal without words.
                     self.send_launch_cmd(&sankasi_system_errors::missing_app::request_line(name, true));
+                    self.launch_flow.begin(tile, std::time::Instant::now());
+                    self.launch_flow.refuse_quietly();
+                } else {
+                    self.launch_flow.begin(tile, std::time::Instant::now());
+                    self.launch_flow.resolve(name, Err(reason));
                 }
-                self.launch_flow.begin(tile, std::time::Instant::now());
-                self.launch_flow.resolve(name, Err(reason));
                 log::warn!("launcher: {}", self.launch_flow.error().unwrap_or("launch refused"));
                 self.popup_dirty = true;
                 return false;
@@ -4213,6 +4323,36 @@ impl State {
                 log::warn!("launcher: {}", self.launch_flow.error().unwrap_or("launch refused"));
                 false
             }
+        }
+    }
+
+    /// BL4896: run a launcher search Action row (`sankasi-action:<id>`) with the bar's own real handlers: Wi-Fi and
+    /// Bluetooth flip their radios, dark mode writes the platform look, sleep and restart go through the confirm
+    /// flow (nothing runs until Confirm, BL733). The popup closes after a fire-and-forget action.
+    pub fn run_launcher_action(&mut self, cmd: &str) {
+        let id = cmd.strip_prefix("sankasi-action:").unwrap_or("");
+        match id {
+            "wi-fi" => self.toggle_wifi_radio(),
+            "bluetooth" => {
+                let on = !self.cc_sys.bt_on;
+                if crate::control_center::set_bluetooth(on).is_ok() {
+                    self.cc_sys.bt_on = on;
+                    crate::debug::log(format!("bluetooth power -> {}", if on { "on" } else { "off" }));
+                } else {
+                    crate::debug::log("bluetooth power toggle FAILED (bluetoothctl not available)");
+                }
+                self.close_popup();
+            }
+            "dark-mode" => {
+                match sankasi_ui::theme::set_platform_look(!self.theme.dark) {
+                    Ok(()) => crate::debug::log(format!("platform look -> {}", if !self.theme.dark { "dark" } else { "light" })),
+                    Err(e) => crate::debug::log(format!("platform look FAILED: {e}")),
+                }
+                self.close_popup();
+            }
+            "sleep" => self.ask_confirm(HubConfirmAction::Suspend),
+            "restart" => self.ask_confirm(HubConfirmAction::Restart),
+            other => crate::debug::log(format!("unknown launcher action {other:?}")),
         }
     }
 
@@ -4976,17 +5116,15 @@ impl State {
                             self.popup_dirty = true;
                         }
                     }
-                    // BL3987: overflow menu (⋮) opens a submenu with Clear group / Settings for this app.
+                    // BL3987: overflow menu (⋮) for this app's group; BL4954: it snoozes the app for an hour
+                    // (its toasts go away now, new ones are held back until the snooze ends; clicking it again ends it).
                     Some(crate::popover_data::NotifClick::OverflowGroup(app)) => {
                         crate::debug::log(format!("popup click Notifications overflow {app}"));
-                        // For now, clear the group directly (the full submenu will be wired in a follow-up).
-                        if crate::notif_client::clear_app(&app) {
-                            self.notifications.retain(|n| n.app_name != app);
-                            self.notif_expanded.retain(|a| *a != app);
-                            self.notif_group_anim.retain(|(a, _, _)| *a != app);
-                            self.notif_refit();
-                            self.notification_unread = self.notifications.iter().filter(|n| !n.read).count() as u32;
-                            self.notif_scroll = self.notif_scroll_clamped(self.notif_scroll);
+                        // BL4954: the ⋮ toggles a one-hour snooze for this app (its toasts go away now, new ones are held
+                        // back until the snooze ends; clicking it again while snoozed ends it at once).
+                        let minutes = if crate::notif_client::snoozed_until(&app) > 0 { 0 } else { 60 };
+                        if crate::notif_client::snooze_app(&app, minutes) {
+                            // the bar's next scheduled poll (main.rs) picks up the cleared toasts
                             self.dirty = true;
                             self.popup_dirty = true;
                         }
@@ -5080,6 +5218,14 @@ impl State {
                     }
                 } else if let Some(i) = crate::popover_data::cal_nav_hit(w as f32, x, y) {
                     self.shift_calendar(if i == 0 { -1 } else { 1 });
+                } else if crate::popover_data::calendar_link(&self.popup_content()).contains(y)
+                    && x >= crate::popover_data::PAD && x < w as f32 - crate::popover_data::PAD
+                {
+                    // BL4932: the Date & Time settings… link opens Settings > Date & Time and closes the menu.
+                    crate::debug::log("popup click Calendar Date & Time settings");
+                    self.open_settings("date-time");
+                    self.close_popup();
+                    return;
                 } else if y >= crate::popover_data::PAD && y < crate::popover_data::PAD + crate::popover_data::CAL_NAV_H {
                     self.shift_calendar(-self.calendar.offset); // the month label returns to today
                 } else {
@@ -5144,6 +5290,12 @@ impl State {
                         if let Some(i) = pd::user_hit(self.popup.as_ref().map(|p| p.w).unwrap_or(kind.width()) as f32, x, y) {
                             crate::debug::log(format!("popup click UserMenu row {i}"));
                             self.ask_confirm(crate::popover_data::user_action(i));
+                        } else if pd::user_link_with(self.system.other_sessions.len()).contains(y) {
+                            // BL4932: the User & Accounts settings… link opens Settings > Users and closes the menu.
+                            crate::debug::log("popup click UserMenu User & Accounts settings");
+                            self.open_settings("users");
+                            self.close_popup();
+                            return;
                         }
                     }
                     _ => {
@@ -5168,6 +5320,23 @@ impl State {
             // BL560: VolumeMenu popup click dispatch — stream mute toggle and output device selection.
             if matches!(kind, crate::popup::PopupKind::VolumeMenu) {
                 if right_click { return; }
+                // BL4957: the mute button on the heading row toggles the default sink's mute.
+                {
+                    let (mx, my, mw, mh) = crate::volume_slider::mute_button(kind.width() as f32);
+                    if x >= mx && x < mx + mw && y >= my && y < my + mh {
+                        match crate::dbus::toggle_wpctl_mute() {
+                            Ok(muted) => {
+                                self.system.volume_muted = muted;
+                                self.volume_mute_announced = Some(muted);
+                                self.dirty = true;
+                                self.popup_dirty = true;
+                                log::info!("BL4957: mute button toggled to {}", muted);
+                            }
+                            Err(e) => log::warn!("BL4957: mute button toggle failed: {}", e),
+                        }
+                        return;
+                    }
+                }
                 // BL719: a click on the system slider's track sets the volume to that position (wpctl)
                 if self.set_volume_from_track_x(x, y, true) {
                     return;
@@ -5235,6 +5404,16 @@ impl State {
                         }
                     }
                 }
+                // BL4932: the Sound settings… link opens Settings > Sound and closes the menu.
+                if crate::popover_data::volume_link(&self.popup_content()).contains(y)
+                    && x >= crate::popover_data::PAD
+                    && x <= (self.popup.as_ref().map(|p| p.w).unwrap_or(kind.width()) as f32) - crate::popover_data::PAD
+                {
+                    crate::debug::log("popup click VolumeMenu Sound settings");
+                    self.open_settings("sound");
+                    self.close_popup();
+                    return;
+                }
                 return;
             }
         }
@@ -5251,7 +5430,7 @@ impl State {
                 clicked.map(|(e, ex, _, ew)| format!("{} x={:.0} w={:.0}", e.tooltip_label(), ex, ew))
             ));
         }
-        let Some((elem, ex, _, _)) = clicked else {
+        let Some((elem, ex, _, ew)) = clicked else {
             // Click outside any button — close any open popup.
             if self.popup.is_some() {
                 self.close_popup();
@@ -5336,6 +5515,12 @@ impl State {
             }
             // BL1823: the recording indicator stops the recording
             Element::Capture { active: true } => crate::activation::request_stop_recording(),
+            // BL4929: the media capsule's click zones — the rightmost 26 px is skip-forward, the rest play/pause
+            Element::Media { .. } => {
+                let action = if x >= ex + ew - 26.0 { "next" } else { "play-pause" };
+                let _ = crate::dbus::mpris_control(action);
+                self.dirty = true;
+            }
             // BL2572: only the link opens the troubleshooting page; the rest of the item does nothing (no popover, no dismiss)
             Element::GpuWarning(sw) => {
                 if x >= *ex + 28.0 + 4.0 + *sw as f32 {

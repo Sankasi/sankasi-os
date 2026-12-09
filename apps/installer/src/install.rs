@@ -91,7 +91,7 @@ impl Default for InstallConfig {
             tpm2: false,
             full_name: String::new(),
             avatar: String::new(),
-            /// BL541: no override by default; swap is sized from RAM.
+            // BL541: no override by default; swap is sized from RAM.
             swap_size_mb: None,
         }
     }
@@ -318,7 +318,7 @@ impl InstallResult {
                 StepStatus::Failed(msg) => &format!("FAILED: {}", msg),
             };
             let step_ts = Utc::now().format("%Y-%m-%dT%H:%M:%SZ");
-            out.push_str(&format!("[{}] [{}/{}] {} — {}\n", step_ts, i + 1, self.steps.len(), step.name, status));
+            out.push_str(&format!("[{}] [{}/{}] {} - {}\n", step_ts, i + 1, self.steps.len(), step.name, status));
         }
         if let Some(idx) = self.failed_step_index {
             out.push_str(&format!("\nInstallation failed at step {}: {}\n", idx + 1, self.steps[idx].name));
@@ -370,7 +370,7 @@ pub fn run_with_progress_cb(runner: &mut Runner, cfg: &InstallConfig, resume_fro
         ("Debootstrap base system", |r, c| debootstrap_base(r, c)),
         ("Bind system mounts", |r, _c| bind_mounts(r)),
         ("Install Sankasi packages", |r, c| install_sankasi_debs(r, c)),
-        ("Detect and install NVIDIA driver", |r, c| maybe_install_nvidia(r)),
+        ("Detect and install NVIDIA driver", |r, _c| maybe_install_nvidia(r)),
         ("Configure system", |r, c| configure_system(r, c)),
         ("Create initramfs", |r, c| make_initramfs(r, c)),
         ("Install bootloader", |r, c| install_bootloader(r, c)),
@@ -1127,7 +1127,7 @@ fn install_bootloader(r: &mut Runner, cfg: &InstallConfig) -> Result<(), Error> 
             r.run("chroot", &gi)
         }
     } else {
-        r.note(format!("BL2459: /sys/firmware/efi not found — falling back to BIOS (i386-pc) grub-install on {}", cfg.target_disk));
+        r.note(format!("BL2459: /sys/firmware/efi not found - falling back to BIOS (i386-pc) grub-install on {}", cfg.target_disk));
         Err(Error::Validation("no UEFI firmware".into()))
     };
 
@@ -2420,7 +2420,7 @@ mod bl2459_tests {
         // Simulate what install_bootloader does when /sys/firmware/efi is absent:
         // it records a note and derives the BIOS target as target_disk + "1".
         r.note(format!(
-            "BL2459: /sys/firmware/efi not found — falling back to BIOS (i386-pc) grub-install on {}",
+            "BL2459: /sys/firmware/efi not found - falling back to BIOS (i386-pc) grub-install on {}",
             cfg.target_disk
         ));
         let bios_target = format!("{}1", cfg.target_disk);
@@ -2484,7 +2484,7 @@ mod bl2459_tests {
     fn bl2459_fallback_note_format_in_log() {
         let mut r = Runner::new(true);
         r.note(format!(
-            "BL2459: /sys/firmware/efi not found — falling back to BIOS (i386-pc) grub-install on /dev/vda"
+            "BL2459: /sys/firmware/efi not found - falling back to BIOS (i386-pc) grub-install on /dev/vda"
         ));
         let log = r.log();
         assert_eq!(log.len(), 1);

@@ -12,7 +12,6 @@ use log::info;
 use sankasi_toolkit::render::Renderer;
 use sankasi_toolkit::text::FontCache;
 use sankasi_toolkit::window::{Window, WindowConfig, WindowEvent};
-use sankasi_ui::theme::Theme;
 use sankasi_welcome::{Click, WelcomeState};
 
 fn main() {

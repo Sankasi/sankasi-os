@@ -1059,6 +1059,18 @@ impl StoreState {
  }
  }
 
+    /// BL4897: the source of this app's other edition in the catalogue, when one exists
+    /// (the same lowercased name from the other source) — the app page names it beside
+    /// the source badge so the Debian and Flathub editions are told apart.
+    pub fn other_edition(&self, app: &crate::store_core::AppInfo) -> Option<crate::store_core::AppSource> {
+        let name = app.name.to_lowercase();
+        self.catalog
+            .all_by_name()
+            .into_iter()
+            .find(|a| a.name.to_lowercase() == name && a.source != app.source)
+            .map(|a| a.source.clone())
+    }
+
  /// Switch to a different tab.
     pub fn switch_tab(&mut self, tab: Tab) {
         self.active_tab = tab;
@@ -1071,6 +1083,8 @@ impl StoreState {
 
     /// BL613: compute the next auto-refresh instant based on the user's schedule.
     /// Returns None when the schedule is Manual (no automatic refresh).
+    /// BL4845: only the in-file tests exercise it now.
+    #[allow(dead_code)]
     fn schedule_retry_at(schedule: AutoUpdateSchedule, error: bool) -> Option<std::time::Instant> {
         let seconds = if error {
             // Error backoff; the poll path separately forbids automatic work in Manual mode.
@@ -1886,6 +1900,42 @@ impl StoreState {
         [("Essentials", ess), ("Popular on Flathub", pop)]
     }
 
+    /// BL4961: the curated outcome collections — extra Discover card rows beyond Essentials and
+    /// Popular, each a purpose ("Create and edit", ...) rather than a package category, holding
+    /// user applications only (no system components unless Advanced). Rows with no apps are left out.
+    pub fn home_collections(&self, n: usize) -> Vec<(&'static str, Vec<AppInfo>)> {
+        const COLLECTIONS: &[(&str, &[&str])] = &[
+            ("Create and edit", &["Graphics", "Audio & Video"]),
+            ("Work and study", &["Office", "Education"]),
+            ("Build and explore", &["Development", "Science"]),
+        ];
+        let feat = self.pick_featured().map(|a| a.package_name);
+        COLLECTIONS.iter().filter_map(|(title, cats)| {
+            let mut apps: Vec<AppInfo> = Vec::new();
+            for cat in *cats {
+                for a in self.catalog.in_display_category(cat) {
+                    if a.package_name.is_empty() || Some(&a.package_name) == feat.as_ref() {
+                        continue;
+                    }
+                    if !self.show_advanced && crate::store_core::catalog::is_system_component(a) {
+                        continue;
+                    }
+                    if apps.iter().any(|x| x.package_name == a.package_name) {
+                        continue;
+                    }
+                    apps.push(a.clone());
+                    if apps.len() >= n {
+                        break;
+                    }
+                }
+                if apps.len() >= n {
+                    break;
+                }
+            }
+            (!apps.is_empty()).then(|| (*title, apps))
+        }).collect()
+    }
+
     /// How many Sankasi OS entries Essentials leaves out as metapackages or system components (0 under Advanced).
     pub fn hidden_system_components(&self) -> usize {
         if self.show_advanced {
@@ -1896,7 +1946,9 @@ impl StoreState {
 
     /// The most the Discover home scrolls in a window `win_h` px tall.
     pub fn home_max_scroll(&self, win_w: u32, win_h: u32) -> i32 {
-        crate::browse_model::home_max_scroll(self.browse_categories().len() + 1, win_w, win_h as i32 - 28)
+        // BL4961: every curated card row (Essentials, Popular on Flathub, the outcome collections) is reachable
+        let rows = 2 + self.home_collections(crate::browse_model::home_cols(win_w)).len();
+        crate::browse_model::home_max_scroll(rows, win_w, win_h as i32 - 28)
     }
 
     /// Scroll the Discover home by `delta` px (wheel), clamped to what exists. True when the offset changed.
@@ -1967,6 +2019,35 @@ impl StoreState {
             .cloned()
             .collect();
         (cat.to_string(), apps)
+    }
+
+    /// BL4886: the same app from another source (Debian vs Flathub), for the app
+    /// page's edition comparison. Matches on the display name so the metapackage
+    /// suffixes never take part; the app itself and empty packages are excluded.
+    pub fn other_editions(&self, app: &AppInfo) -> Vec<AppInfo> {
+        let key = |s: &str| {
+            s.to_lowercase()
+                .split('(')
+                .next()
+                .unwrap_or("")
+                .trim()
+                .to_string()
+        };
+        let name = key(&app.name);
+        if name.is_empty() {
+            return vec![];
+        }
+        self.catalog
+            .all_by_name()
+            .into_iter()
+            .filter(|a| {
+                a.package_name != app.package_name
+                    && !a.package_name.is_empty()
+                    && key(&a.name) == name
+            })
+            .take(4)
+            .cloned()
+            .collect()
     }
 
     /// A click in the Ratings & reviews view (and its write form / consent prompt, which sit over it).
@@ -2384,10 +2465,13 @@ impl StoreState {
                     self.show_advanced = !self.show_advanced;
                     return ClickAction::Redraw;
                 }
-                let rows = self.home_rows(crate::browse_model::home_cols(w));
-                for (ri, (_, apps)) in rows.iter().enumerate() {
+                // BL4961: the curated home's rows continue past the first two with the outcome collections
+                let hcols = crate::browse_model::home_cols(w);
+                let rows = self.home_rows(hcols);
+                let colls = self.home_collections(hcols);
+                for (ri, (_, apps)) in rows.iter().chain(colls.iter()).enumerate() {
+                    let top = crate::browse_model::home_row_top(ri);
                     for (slot, app) in apps.iter().enumerate() {
-                        let top = if ri == 0 { crate::browse_model::home_ess_top() } else { crate::browse_model::home_pop_top() };
                         if crate::browse_model::in_rect(crate::browse_model::card_rect_t(slot, w, top), x, y) {
                             if crate::browse_model::in_rect(crate::browse_model::button_rect_t(slot, w, top), x, y) {
                                 return self.card_button_action(app);

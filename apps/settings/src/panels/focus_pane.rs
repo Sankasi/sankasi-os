@@ -312,7 +312,7 @@ pub mod picker {
         let fg = theme.token("fg").unwrap_or(theme.fg);
         let muted = theme.token("text_secondary").unwrap_or([146, 156, 168]);
         let accent = theme.token("accent").unwrap_or([53, 105, 189]);
-        let input = theme.token("input").unwrap_or(theme.bg);
+        let _input = theme.token("input").unwrap_or(theme.bg);
         let border = theme.token("border").unwrap_or([41, 46, 54]);
         // Card and border: the popup fill with a 1 px hairline drawn as two
         // thin fill rects along its edges (Renderer has no stroke primitive).

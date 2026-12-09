@@ -417,7 +417,7 @@ pub(crate) fn draw_ntp_servers(
         return 0;
     }
     let muted = theme.token("text_secondary").unwrap_or([146, 156, 168]);
-    let accent = theme.token("accent").unwrap_or([53, 105, 189]);
+    let _accent = theme.token("accent").unwrap_or([53, 105, 189]);
     let ok_colour = theme.token("ok").unwrap_or([85, 198, 152]);
 
     let mut cy = y;
@@ -460,7 +460,7 @@ pub(super) fn draw(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i
 
     let tz = crate::system_info::timezone();
     let ntp_on = crate::system_info::ntp_enabled();
-    let use_24h = crate::system_info::use_24h();
+    let _use_24h = crate::system_info::use_24h();
     let auto_tz = crate::system_info::automatic_timezone();
     let (date, time) = crate::system_info::local_date_time();
     let field = UI.with(|u| u.borrow().field.clone());
@@ -549,10 +549,13 @@ pub(super) fn draw(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i
     cy += card_height(n_rows) as i32 + 8;
 
     // a note line: how the last change went, or why the date and time are not editable
+    // BL5005: the line is fitted to the card width so a long failure message cannot clip in a narrow window
     if let Some((msg, ok)) = note() {
+        let msg = fit_row_text(font, &msg, card_w.saturating_sub(24));
         draw_text(buf, font, x + 12, cy, &msg, if ok { ok_colour } else { danger });
     } else if ntp_on {
-        draw_text(buf, font, x + 12, cy, "Turn off Automatic date & time to set the date and time by hand.", muted);
+        let hint = fit_row_text(font, "Turn off Automatic date & time to set the date and time by hand.", card_w.saturating_sub(24));
+        draw_text(buf, font, x + 12, cy, &hint, muted);
     }
     cy += 18 + 16;
 
@@ -658,7 +661,9 @@ pub(super) fn draw(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i
         hits::add(x, row_y, card_w, CONTROL_ROW_HEIGHT, Act::Timezone(name.clone()));
     }
     cy += list_h as i32 + 12;
-    let info = format!("{}–{} of {}", start + 1, start + shown, all.len());
+    let info = format!("{}-{} of {}", start + 1, start + shown, all.len());
+    // BL5005: the range line is fitted so it cannot run under the Earlier/Later buttons in a narrow window
+    let info = fit_row_text(font, &info, (card_w as i32 - 2 * 16 - 2 * (8 + 32) as i32).max(60) as u32);
     draw_text(buf, font, x + 12, cy + 8, &info, muted);
     let mut bx = x + card_w as i32;
     for (label, delta, enabled) in [("Later", 1, page_now + 1 < pages_total as i32), ("Earlier", -1, page_now > 0)] {

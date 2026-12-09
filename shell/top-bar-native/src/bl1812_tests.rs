@@ -92,12 +92,12 @@ fn the_terminal_tile_is_the_primary_icon_with_a_count_badge_not_a_collage() {
     let (tx, ty, tw, _) = lg::tile_rect(1, 584.0);
     let ix = tx + (tw - lg::ICON_PX) / 2.0;
     let iy = ty + lg::ICON_TOP;
-    // the badge: an accent circle in the tile's bottom-right corner (BL2445), with a white numeral (3 emulators)
+    // the badge: an accent circle in the ICON's bottom-right corner (BL4925 — the old tile-corner
+    // anchor dropped it by the label), with a white numeral (3 emulators)
     let (bx, by) = lg::count_badge_center(ix, iy);
-    // BL2445: 4 px inside the tile's right and bottom edges, and clear of the icon by at least 2 px
-    assert_eq!((tx + tw - (bx + lg::BADGE_D / 2.0)).round(), 4.0 + (tw - lg::TILE_W));
-    assert_eq!((ty + lg::TILE_H - (by + lg::BADGE_D / 2.0)).round(), 4.0);
-    assert!(by - lg::BADGE_D / 2.0 - (iy + lg::ICON_PX) >= 2.0, "badge-to-icon gap");
+    // BL4925: 4 px inside the icon's right and bottom edges
+    assert_eq!(((ix + lg::ICON_PX) - (bx + lg::BADGE_D / 2.0)).round(), lg::BADGE_INSET);
+    assert_eq!(((iy + lg::ICON_PX) - (by + lg::BADGE_D / 2.0)).round(), lg::BADGE_INSET);
     let near = |a: [u8; 3], b: [u8; 3]| (0..3).all(|i| (a[i] as i32 - b[i] as i32).abs() <= 24);
     assert!(near(px(&pm, bx - 7.0, by), ACCENT), "badge fill: {:?}", px(&pm, bx - 7.0, by));
     let mut white = 0;

@@ -1,3 +1,5 @@
+// BL4845 warnings sweep: items here are test scaffolding or kept for planned use; no runtime behaviour change.
+#![allow(dead_code)]
 //! BL1754: the open/closed motion of a Store update row ("What's new"): the chevron turn and the height of the notes are one
 //! progress (`sankasi_motion::micro::Disclosure`, geometry.quick, no overshoot, Reduce motion snaps).
 

@@ -81,7 +81,7 @@ pub struct MapsUi {
     pub mode: Mode,
     pub route: Option<Route>,
     pub sheet: Sheet,
-    sheet_since_ms: f64,
+    pub(crate) sheet_since_ms: f64,
     pub toast: Option<(String, f64)>,
     pub now_ms: f64,
     pub reduced_motion: bool,
@@ -488,6 +488,15 @@ impl MapsUi {
                     self.editing_key = false;
                 }
             }
+            // BL4981: the empty results state's next action — clear the search and try again.
+            "results:clear" => {
+                self.query.clear();
+                self.results.clear();
+                self.results_offline = false;
+                self.typing = false;
+                self.sheet = Sheet::None;
+                self.pending_focus = Some("search:field".into());
+            }
             "provider:osm" => self.select_kind(TileProviderKind::Osm),
             // BL3500: Mapbox provider selection.
             "provider:mapbox" => self.select_kind(TileProviderKind::Mapbox),
@@ -610,6 +619,12 @@ impl MapsUi {
                     focus::draw_focus_ring_themed(buf, r.0 as f32, r.1 as f32, r.2 as f32, r.3 as f32, rad, theme);
                 }
             }
+        }
+        // BL4938 (Liquid Glass owner reference): the 1 px inner rim light around the window edge on glass
+        // — brightest at the top, soft inner shadow along the bottom. The opaque path keeps its plain border.
+        if sankasi_toolkit::window_focus::glass_key().is_some() {
+            let (rw, rh) = self.size;
+            sankasi_toolkit::controls::draw_glass_rim(buf, 0, 0, rw as u32, rh as u32, tok(theme, "raised"), tok(theme, "border"));
         }
     }
 
@@ -830,7 +845,14 @@ impl MapsUi {
 
     fn draw_results(&mut self, buf: &mut Renderer, theme: &Theme, fonts: &mut Fonts, w: i32, y0: i32, items: &mut Vec<FocusItem>) {
         if self.results.is_empty() {
+            // BL4981: the empty state names the next action instead of a bare dead end.
             text(buf, &mut fonts.body, MARGIN, y0 + 8, "No places found", tok(theme, "text_secondary"));
+            text(buf, &mut fonts.caption, MARGIN, y0 + 30, "Try a broader name, or clear the search.", tok(theme, "text_muted"));
+            let label = "Clear search";
+            let bw = text_w(&fonts.caption, label) + 24;
+            let b = (MARGIN, y0 + 52, bw, 32);
+            button(buf, theme, fonts, b, label, Kind::Secondary, 10.0, self.hover_level("results:clear") > 0.5);
+            self.reg(items, b, "results:clear", label, FRole::Button, 10.0);
             return;
         }
         let rows = ((sheet_height(self.size.1) - 24) / ROW_H).max(1) as usize;
@@ -1200,7 +1222,7 @@ impl MapsUi {
         let est = estimate_region_bytes(a, b, min_z, max_z);
         let over = est > MAX_REGION_MB * 1_000_000;
         // Caption below selector: estimated size in 12 px text_secondary.
-        let size_label = format!("{}{}", format_size(est), if over { " — too large" } else { "" });
+        let size_label = format!("{}{}", format_size(est), if over { " - too large" } else { "" });
         let cap_y = (y0 + rh + 8).min(h - 40);
         let label_c = if over { tok(theme, "danger") } else { tok(theme, "text_secondary") };
         text(buf, &mut fonts.caption, x0, cap_y, &size_label, label_c);
@@ -1562,6 +1584,32 @@ impl MapsUi {
                 }
                 focus::KEY_ESC => {
                     self.typing = false;
+                    return true;
+                }
+                _ => {}
+            }
+        }
+        // BL4981 (macOS Maps parity): keyboard shortcuts for the main actions — F focuses search,
+        // O toggles the offline-areas sheet, M toggles the map-source sheet. They are ignored while
+        // a text field (search, URL, API key) is being edited.
+        const KEY_F: u32 = 33;
+        const KEY_O: u32 = 32;
+        const KEY_M: u32 = 50;
+        if !self.typing && !self.editing_url && !self.editing_key {
+            match code {
+                KEY_F => {
+                    self.typing = true;
+                    self.pending_focus = Some("search:field".into());
+                    return true;
+                }
+                KEY_O => {
+                    let s = if self.sheet == Sheet::Regions { Sheet::None } else { Sheet::Regions };
+                    self.open_sheet(s);
+                    return true;
+                }
+                KEY_M => {
+                    let s = if self.sheet == Sheet::Provider { Sheet::None } else { Sheet::Provider };
+                    self.open_sheet(s);
                     return true;
                 }
                 _ => {}

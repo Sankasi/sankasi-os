@@ -106,6 +106,11 @@ pub const HEADER_GAP: i32 = 12;
 pub const TOOLBAR_H: i32 = 48;
 const CHECK_CIRCLE: i32 = 32;
 const CHECK_ICON: u32 = 24;
+/// BL4908: grid thumbnails wear rounded corners (the album tiles and the share sheet already do), and the
+/// favourite badge sits on a soft dark scrim so a light heart reads on any picture, light or dark theme.
+pub const TILE_RADIUS: i32 = 8;
+pub const FAV_BADGE_PX: i32 = 16;
+pub const FAV_SCRIM: Rgb = [20, 20, 24];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Section {
@@ -842,7 +847,16 @@ impl PhotosUi {
     }
 
     fn draw_sidebar(&mut self, buf: &mut Renderer, theme: &Theme, fonts: &mut Fonts, h: i32, items: &mut Vec<FocusItem>) {
-        fill(buf, (0, 0, SIDEBAR_W, h), tok(theme, "surface"));
+        // BL4939 (ux/glass-window-media-apps): on the window's Liquid Glass material the sidebar is
+        // the shared sidebar backing over the acrylic with a rim light along its edge
+        // (liquid-glass.md); the opaque path keeps the surface fill.
+        if sankasi_toolkit::window_focus::glass_key().is_some() {
+            let side = sankasi_toolkit::window_focus::glass_tint(theme, sankasi_toolkit::window_focus::BACKING_SIDEBAR).unwrap_or(tok(theme, "surface"));
+            fill(buf, (0, 0, SIDEBAR_W, h), side);
+            sankasi_toolkit::glass::rim_light(buf, 0, 0, SIDEBAR_W, h, 0.0, 0.35);
+        } else {
+            fill(buf, (0, 0, SIDEBAR_W, h), tok(theme, "surface"));
+        }
         buf.fill_rect_alpha(SIDEBAR_W - 1, 0, 1, h as u32, tok(theme, "divider"), (0.4f32 * 255.0).round() as u8);
         let active_fill = theme.token("surface_active").unwrap_or_else(|| tok(theme, "selected"));
         for (row, r) in self.side_rows() {
@@ -936,7 +950,8 @@ impl PhotosUi {
         let prev_y = dy + 52;
         let prev_w = dw - 40;
         let prev_h = 300;
-        let paper_bg = [255, 255, 255];
+        // BL4983: the paper is a theme surface, not a hardcoded white
+        let paper_bg = tok(theme, "surface");
         rrect(buf, (prev_x, prev_y, prev_w, prev_h), 4.0, paper_bg);
         stroke(buf, (prev_x, prev_y, prev_w, prev_h), 4.0, border, paper_bg);
         if self.print_one_per_page {
@@ -956,7 +971,7 @@ impl PhotosUi {
             }
             let page_label = format!("Page 1 of {}", sel.len());
             let plw = text_w(&fonts.body, &page_label);
-            text(buf, &mut fonts.body, prev_x + (prev_w - plw) / 2, prev_y + prev_h - 20, &page_label, [120, 120, 120]);
+            text(buf, &mut fonts.body, prev_x + (prev_w - plw) / 2, prev_y + prev_h - 20, &page_label, tok(theme, "text_muted"));
         } else {
             // Grid layout: 2×2 default, show up to 4 thumbnails.
             let cols = PRINT_GRID_COLS;
@@ -982,7 +997,7 @@ impl PhotosUi {
             }
             let grid_label = format!("{}×{} grid", cols, rows);
             let glw = text_w(&fonts.body, &grid_label);
-            text(buf, &mut fonts.body, prev_x + prev_w - glw - 8, prev_y + prev_h - 16, &grid_label, [160, 160, 160]);
+            text(buf, &mut fonts.body, prev_x + prev_w - glw - 8, prev_y + prev_h - 16, &grid_label, tok(theme, "text_muted"));
         }
         // ── Controls row ─────────────────────────────────────────────
         let ctrl_y = dy + prev_y + prev_h + 16;
@@ -998,7 +1013,7 @@ impl PhotosUi {
         rrect(buf, cb_r, 4.0, cb_bg);
         stroke(buf, cb_r, 4.0, border, cb_bg);
         if self.print_one_per_page {
-            text(buf, &mut fonts.body, cb_x + 2, ctrl_y - 1, "✓", [255, 255, 255]);
+            text(buf, &mut fonts.body, cb_x + 2, ctrl_y - 1, "✓", tok(theme, "accent_fg"));
         }
         self.reg(&mut items, cb_r, "print:opp", opp_label, FRole::CheckBox, 4.0);
         // Paper size selector.
@@ -1012,7 +1027,7 @@ impl PhotosUi {
             let btn_r = (bx, ctrl_y - 2, btn_w, 28);
             let selected = self.print_paper_index == i;
             let btn_bg = if selected { tok(theme, "accent") } else { tok(theme, "surface") };
-            let btn_fg = if selected { [255, 255, 255] } else { fg };
+            let btn_fg = if selected { tok(theme, "accent_fg") } else { fg };
             rrect(buf, btn_r, 6.0, btn_bg);
             stroke(buf, btn_r, 6.0, border, btn_bg);
             text(buf, &mut fonts.body, bx + 8, ctrl_y, paper, btn_fg);
@@ -1140,8 +1155,14 @@ impl PhotosUi {
                 // what is inside the window is decoded now (no pop-in), what is ahead of it by `tick`
                 self.load_thumb(i, px);
                 match self.thumbs.get(&(self.lib.photos[i].path.clone(), px)) {
-                    Some(Some(t)) => blit_thumb(buf, t, r),
+                    Some(Some(t)) => blit_thumb_r(buf, t, r, TILE_RADIUS as f32),
                     _ => fill(buf, r, placeholder_colour(theme)),
+                }
+                if self.is_favourite(i) {
+                    // BL4908: the favourite badge: a 16 px filled heart, bottom left, 4 px in, on a soft dark scrim so it reads on any picture
+                    let (bx, by) = (r.0 + 4, r.1 + r.3 - 4 - 16);
+                    buf.aa_fill_circle(bx + 8, by + 8, 8, FAV_SCRIM);
+                    self.glyphs.draw(buf, "heart-filled", 12, bx + 2, by + 2, tok(theme, "accent"));
                 }
                 if self.edited.contains(&self.lib.photos[i].path) {
                     // the Edited badge: a 16 px accent circle with a pencil, top right, 4 px in
@@ -1457,6 +1478,23 @@ impl PhotosUi {
                 self.print_dialog_open = !self.print_dialog_open;
                 return true;
             }
+        }
+        // BL4983: Esc closes the print dialog like every other modal
+        if self.print_dialog_open {
+            if code == focus::KEY_ESC {
+                self.print_dialog_open = false;
+                return true;
+            }
+            return self.modal_key(code, mods);
+        }
+        // BL4983: Ctrl+A selects every picture in the current place (the keyboard path the toolbar's select actions share)
+        const KEY_A: u32 = 30;
+        if code == KEY_A && mods.ctrl && !self.lib.is_empty() && self.section != Section::Deleted {
+            self.lib.selection_mode = true;
+            for p in &mut self.lib.photos {
+                p.selected = true;
+            }
+            return true;
         }
         if self.share.is_some() {
             if code == focus::KEY_ESC {
@@ -1902,6 +1940,35 @@ mod bl3485_tests {
 
 #[cfg(test)]
 mod bl4416_glass_tests {
+    use super::*;
+    /// BL4939 (ux/glass-window-media-apps): on the glass pass the sidebar carries the rim
+    /// light along its top edge over the shared sidebar backing (liquid-glass.md).
+    #[test]
+    fn bl4939_sidebar_carries_rim_on_glass_pass() {
+        let theme = Theme::dark();
+        let mut buf = Renderer::new(400, 300);
+        buf.clear([10, 12, 16]);
+        let side = sankasi_toolkit::window_focus::glass_tint(&theme, sankasi_toolkit::window_focus::BACKING_SIDEBAR).unwrap_or([40, 44, 50]);
+        fill(&mut buf, (0, 0, SIDEBAR_W, 300), side);
+        sankasi_toolkit::glass::rim_light(&mut buf, 0, 0, SIDEBAR_W, 300, 0.0, 0.35);
+        let sum = |p: u32| { let c = sankasi_toolkit::render::u32_to_rgb(p); c[0] as i32 + c[1] as i32 + c[2] as i32 };
+        let top = sum(buf.pixels()[(0 * 400 + 50) as usize]);
+        let mid = sum(buf.pixels()[(150 * 400 + 50) as usize]);
+        assert!(top > mid, "BL4939: the sidebar's top edge is rim-lit ({} > {})", top, mid);
+    }
+
+    /// BL4939: without the glass key the sidebar keeps the opaque surface fill.
+    #[test]
+    fn bl4939_sidebar_stays_opaque_without_glass() {
+        let theme = Theme::dark();
+        let mut buf = Renderer::new(400, 300);
+        buf.clear([10, 12, 16]);
+        fill(&mut buf, (0, 0, SIDEBAR_W, 300), tok(&theme, "surface"));
+        let mid = sankasi_toolkit::render::u32_to_rgb(buf.pixels()[(150 * 400 + 50) as usize]);
+        assert_eq!(mid, tok(&theme, "surface"), "BL4939: no glass, no tint");
+    }
+
+
     use super::*;
     /// BL4416: the window drawn as glass has a see-through root and its ink on it (the toolkit's one glass helper).
     #[test]

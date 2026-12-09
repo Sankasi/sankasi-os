@@ -152,7 +152,7 @@ impl std::error::Error for AclError {}
 fn last_acl_error() -> AclError {
     let e = std::io::Error::last_os_error();
     match e.raw_os_error() {
-        Some(libc::ENOTSUP) | Some(libc::EOPNOTSUPP) => AclError::Unsupported,
+        Some(libc::ENOTSUP) => AclError::Unsupported, // ENOTSUP == EOPNOTSUPP on Linux
         Some(libc::EPERM) | Some(libc::EACCES) => AclError::PermissionDenied,
         Some(libc::ENOENT) => AclError::NotFound,
         Some(libc::ENOSYS) => AclError::Other("ACLs are unavailable (libacl.so.1 is not installed)".into()),

@@ -127,7 +127,7 @@ pub fn draw_recovery_toast(
 }
 
 /// Draw a simple accent icon (info circle with dot) at the given position.
-fn draw_accent_icon(buf: &mut Renderer, x: i32, y: i32, size: u32, colour: [u8; 3], alpha: f32) {
+fn draw_accent_icon(buf: &mut Renderer, x: i32, y: i32, size: u32, colour: [u8; 3], _alpha: f32) {
     let r = size as i32 / 2;
     let cx = x + r;
     let cy = y + r;
@@ -179,7 +179,7 @@ fn fit_text(font: &FontCache, text: &str, max_w: u32) -> String {
         return text.to_string();
     }
     let ellipsis = "…";
-    let ellipsis_w = font.measure(ellipsis);
+    let _ellipsis_w = font.measure(ellipsis);
     let mut chars: Vec<char> = text.chars().collect();
     while !chars.is_empty() {
         chars.pop();

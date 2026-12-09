@@ -1,6 +1,6 @@
 //! sankasi-assistant: the Ask Sankasi agent service. No model or network planner is wired in yet: until one is configured the
 //! service answers every request with the named error `NoPlanner`.
-use sankasi_assistant::{Scope, Service, FileSettings, Settings};
+use sankasi_assistant::{Scope, Service, FileSettings};
 use std::sync::Arc;
 
 fn main() {

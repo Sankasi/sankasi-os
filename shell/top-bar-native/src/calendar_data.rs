@@ -23,6 +23,30 @@ pub fn calendar_app(apps: &[sankasi_app_discovery::DiscoveredApp]) -> Option<(St
     (!cmd.is_empty()).then(|| (app.name.clone(), cmd))
 }
 
+/// BL4953: the date popover's compact agenda: EDS events when the server has any, else the local .ics events of the
+/// shown date (so the empty Upcoming-Events space carries the day's agenda as an inline preview instead). Sorted
+/// soonest-first with all-day first within a day, at most `limit` rows.
+pub fn agenda_events(eds: &[crate::dbus::CalendarEvent], local: &[(chrono::NaiveDateTime, bool, String)], shown: chrono::NaiveDate, limit: usize) -> Vec<crate::dbus::CalendarEvent> {
+    if !eds.is_empty() {
+        return eds.to_vec();
+    }
+    let mut rows: Vec<(chrono::NaiveDateTime, bool, crate::dbus::CalendarEvent)> = local
+        .iter()
+        .filter(|(start, _, _)| start.date() == shown)
+        .map(|(start, all_day, title)| {
+            let ev = crate::dbus::CalendarEvent {
+                time: if *all_day { "All day".into() } else { start.format("%H:%M").to_string() },
+                title: title.clone(),
+                attendees: vec![],
+            };
+            (*start, *all_day, ev)
+        })
+        .collect();
+    rows.sort_by_key(|(at, all_day, _)| (at.date(), !*all_day, at.time()));
+    rows.truncate(limit);
+    rows.into_iter().map(|(_, _, ev)| ev).collect()
+}
+
 pub fn timezone(label: &str) -> Option<chrono_tz::Tz> {
     let alias = match label.trim().to_lowercase().as_str() {
         "tokyo" => "Asia/Tokyo",

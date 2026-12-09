@@ -260,7 +260,7 @@ mod tests {
     #[test]
     fn glass_parameters_in_the_document_match_the_tokens_and_an_altered_cell_names_material_and_column() {
         assert_eq!(compare_glass_parameters(&doc(), sankasi_ui::theme::tokens()).unwrap(), vec![]);
-        let altered = doc().replacen("| `popover` | 18 | 0.95 | 0.54 |", "| `popover` | 18 | 0.95 | 0.85 |", 1);
+        let altered = doc().replacen("| `popover` | 52 | 1.5 | 0.34 |", "| `popover` | 52 | 1.5 | 0.85 |", 1);
         let d = compare_glass_parameters(&altered, sankasi_ui::theme::tokens()).unwrap();
         assert_eq!(d.len(), 1);
         assert_eq!((d[0].material.as_str(), d[0].column.as_str()), ("popover", "Tint dark"));

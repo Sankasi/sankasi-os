@@ -22,7 +22,7 @@ fn screen(tabs: &TabManager) -> String {
 fn bl2463_cat_etc_shadow_renders_raw_permission_denied_stderr() {
     // Skip if /etc/shadow is readable by this user (e.g. running as root in CI).
     if std::fs::read_to_string("/etc/shadow").is_ok() {
-        eprintln!("BL2463: skipping — /etc/shadow is readable by current user");
+        eprintln!("BL2463: skipping - /etc/shadow is readable by current user");
         return;
     }
 

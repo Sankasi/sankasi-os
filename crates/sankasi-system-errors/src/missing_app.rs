@@ -6,8 +6,10 @@ use crate::Action;
 use std::path::{Path, PathBuf};
 
 pub const TITLE: &str = "App Not Found";
-pub const PRIMARY: &str = "Find in Software";
-pub const SECONDARY: &str = "Dismiss";
+// BL4927 (Slack #sankasi-os, 8 Dec): ONE friendly dialog — "Install" opens the Store on that app,
+// "Cancel" closes it. The old "Find in Software"/"Dismiss" pair said nothing about installing.
+pub const PRIMARY: &str = "Install";
+pub const SECONDARY: &str = "Cancel";
 
 /// The dialog body: "'AppName' is not installed or has been removed."
 pub fn body(app_name: &str) -> String {
@@ -138,7 +140,7 @@ mod tests {
     fn the_dialog_words_are_exact() {
         assert_eq!(TITLE, "App Not Found");
         assert_eq!(body("Sound Recorder"), "'Sound Recorder' is not installed or has been removed.");
-        assert_eq!((PRIMARY, SECONDARY), ("Find in Software", "Dismiss"));
+        assert_eq!((PRIMARY, SECONDARY), ("Install", "Cancel"));
     }
 
     #[test]
@@ -190,8 +192,8 @@ mod tests {
         let fg = dialog(&m, true);
         assert_eq!(fg.title, "App Not Found");
         assert_eq!(fg.body, "'Sound Recorder' is not installed or has been removed.");
-        assert_eq!(fg.primary, ("Find in Software", Action::FindInSoftware { query: "Sound Recorder".into() }));
-        assert_eq!(fg.secondary, ("Dismiss", Action::Dismiss));
+        assert_eq!(fg.primary, ("Install", Action::FindInSoftware { query: "Sound Recorder".into() }));
+        assert_eq!(fg.secondary, ("Cancel", Action::Dismiss));
         assert!(fg.takes_focus);
         assert!(!dialog(&m, false).takes_focus, "launched in the background: the focus stays where it is");
     }

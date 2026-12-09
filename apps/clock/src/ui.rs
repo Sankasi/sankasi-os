@@ -89,7 +89,7 @@ impl LapCache {
 
         // Determine which rows are visible (plus buffer).
         let first_visible = (self.scroll_offset / LAP_ROW_HEIGHT) as usize;
-        let visible_count = ((viewport_height / LAP_ROW_HEIGHT) as usize).min(laps.len());
+        let _visible_count = ((viewport_height / LAP_ROW_HEIGHT) as usize).min(laps.len());
         // Center the cache window around visible rows, with some buffer.
         let cache_start = first_visible.min(laps.len().saturating_sub(LAP_CACHE_SIZE));
         let cache_end = (cache_start + LAP_CACHE_SIZE).min(laps.len());
@@ -297,6 +297,11 @@ impl ClockUi {
         if let Some(a) = self.dd.as_mut() {
             a.dd.draw_popup(buf, theme, fonts, a.trigger, (w, h), now.mono_ms, self.reduce_motion);
         }
+        // BL4938 (Liquid Glass owner reference): the 1 px inner rim light around the window edge on glass
+        // — brightest at the top, soft inner shadow along the bottom. The opaque path keeps its plain border.
+        if sankasi_toolkit::window_focus::glass_key().is_some() {
+            sankasi_toolkit::controls::draw_glass_rim(buf, 0, 0, w as u32, h as u32, tok(theme, "raised"), tok(theme, "border"));
+        }
     }
 
     fn draw_tabs(&mut self, buf: &mut Renderer, theme: &Theme, fonts: &mut Fonts, w: i32) {
@@ -492,6 +497,11 @@ impl ClockUi {
         self.plus(buf, theme, w, "alarm:add");
         let list = self.alarms.alarms.clone();
         let n = list.len();
+        // BL4979: an empty Alarms tab says so and names the next action (the Timers tab already does)
+        if n == 0 {
+            text_center(buf, &mut fonts.body, (0, TAB_H + STRIP_H, w, 40), "No alarms yet", tok(theme, "text_muted"));
+            text_center(buf, &mut fonts.caption, (0, TAB_H + STRIP_H + 24, w, 20), "Press + or Ctrl+N to add one", tok(theme, "text_muted"));
+        }
         for (i, a) in list.iter().enumerate() {
             let y = TAB_H + STRIP_H + i as i32 * 64;
             if y + 64 > h {
@@ -560,7 +570,8 @@ impl ClockUi {
             text_center(buf, &mut fonts.body, (cx0 + 172, cy0 + 4, 24, 24), "\u{d7}", tok(theme, "text_muted"));
             // the presets under the card: five 48 x 28 pills, 4 px apart, centred; one sets this timer's length and starts it
             let total = 5 * 48 + 4 * 4;
-            let mut x = cx0 + (200 - total) / 2;
+            // BL4979: the pill row is wider than its 200 px card; clamped to the pane so it never clips at 400 px
+            let mut x = (cx0 + (200 - total) / 2).clamp(PAD, (w - PAD - total).max(PAD));
             for m in PRESET_MINUTES {
                 let r = (x, cy0 + 200 + 8, 48, 28);
                 let id = format!("timer:preset:{}:{m}", t.id);
@@ -909,8 +920,25 @@ impl ClockUi {
 
     /// Ctrl and a key: Ctrl+N makes a timer while the Timers tab is showing (design-icons2 2.2).
     pub fn chord(&mut self, code: u32, now: &Now) -> bool {
-        if code == 49 && self.tab == Tab::Timers && self.editor.is_none() && self.picker.is_none() && self.ringing.is_none() {
-            return self.act("timer:add", now);
+        if self.editor.is_some() || self.picker.is_some() || self.ringing.is_some() || self.dd.is_some() {
+            return false;
+        }
+        // BL4979: Ctrl+1..4 switch to the World, Alarms, Timers and Stopwatch tab
+        if (2..=5).contains(&code) {
+            let i = (code - 2) as usize;
+            if self.tab_index() != i {
+                self.tab = [Tab::World, Tab::Alarms, Tab::Timers, Tab::Stopwatch][i];
+                return true;
+            }
+            return false;
+        }
+        // BL4979: Ctrl+N adds on the tab that shows (a timer on Timers, an alarm on Alarms)
+        if code == 49 {
+            return match self.tab {
+                Tab::Timers => self.act("timer:add", now),
+                Tab::Alarms => self.act("alarm:add", now),
+                _ => false,
+            };
         }
         false
     }

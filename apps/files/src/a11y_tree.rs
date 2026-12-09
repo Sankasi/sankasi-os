@@ -41,7 +41,7 @@ pub fn tree(
     tree = tree.with_text("PathEdit", path, path.chars().count());
     if let Some(crate::dialogs::ActiveDialog::Network(dialog)) = &model.active_dialog {
         tree = tree.with_text("NetworkAddress", &dialog.address, dialog.address.chars().count());
-        tree.window_title = "Connect to Server — Files".into();
+        tree.window_title = "Connect to Server - Files".into();
         let width = size.0.saturating_sub(32).min(560).max(240);
         let message = if dialog.busy { "Connecting…" } else {
             dialog.error.as_deref().unwrap_or("Uses the system's saved credentials or SSH keys.")
@@ -114,7 +114,7 @@ pub fn tree(
     // A modal dialog obscures the directory; do not offer its hidden controls.
     if let Some(dialog) = &model.active_dialog {
         if let crate::dialogs::ActiveDialog::Properties(props) = dialog {
-            tree.window_title = format!("Properties — {}", props.name);
+            tree.window_title = format!("Properties - {}", props.name);
             if matches!(props.active_tab, crate::dialogs::PropertiesTab::General | crate::dialogs::PropertiesTab::Permissions) {
                 // BL2633: the rows of the General tab where they are painted (apps/files/src/properties_view.rs)
                 let lay = crate::properties_view::layout(props, size.0, size.1, &mut sankasi_toolkit::text::FontCache::new(13.0));

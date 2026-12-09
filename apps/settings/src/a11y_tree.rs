@@ -205,7 +205,7 @@ pub struct A11yDefect {
 
 impl std::fmt::Display for A11yDefect {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}: {} — {}", self.pane, self.control, self.reason)
+        write!(f, "{}: {} - {}", self.pane, self.control, self.reason)
     }
 }
 

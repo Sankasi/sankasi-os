@@ -442,7 +442,8 @@ impl CameraUi {
         let surface = sankasi_toolkit::window_focus::root(tok(theme, "surface"), theme); // BL3765: the root fill follows the window's focus
         buf.clear(surface);
         match self.access {
-            Access::Checking => {}
+            // BL4984: a loading state, never a blank window while the broker is asked
+            Access::Checking => self.draw_checking(buf, theme, fonts, w, h),
             Access::Denied => self.draw_denied(buf, theme, fonts, w, h),
             Access::NoCamera => self.draw_no_camera(buf, theme, fonts, w, h),
             // BL3444: camera in use by another app — clear error within fast token (140 ms).
@@ -685,16 +686,42 @@ impl CameraUi {
         let group = 48 + 16 + 24 + 8 + 18 + if action.is_some() { 12 + 28 } else { 0 };
         let top = (h - group) / 2;
         icon(buf, ((w - 48) / 2, top, 48, 48), tok(theme, "text_muted"), tok(theme, "surface"));
-        let hw = text_w(&fonts.title3, heading);
-        text(buf, &mut fonts.title3, (w - hw) / 2, top + 48 + 16, heading, tok(theme, "text_primary"));
-        let bw = text_w(&fonts.body, body);
-        text(buf, &mut fonts.body, (w - bw) / 2, top + 48 + 16 + 24 + 8, body, tok(theme, "text_secondary"));
+        // BL4984: the strings are fitted to the window first - no clipping in narrow windows
+        let (heading, body) = Self::fitted_state_texts(fonts, heading, body, w);
+        let hw = text_w(&fonts.title3, &heading);
+        text(buf, &mut fonts.title3, (w - hw) / 2, top + 48 + 16, &heading, tok(theme, "text_primary"));
+        let bw = text_w(&fonts.body, &body);
+        text(buf, &mut fonts.body, (w - bw) / 2, top + 48 + 16 + 24 + 8, &body, tok(theme, "text_secondary"));
         if let Some(a) = action {
             let bwid = text_w(&fonts.headline, a) + 32;
             let r = ((w - bwid) / 2, top + 48 + 16 + 24 + 8 + 18 + 12, bwid, 28);
             button(buf, theme, fonts, r, a, Kind::Primary, 10.0, self.hover.as_deref() == Some("settings"));
             self.hits.add(r, "settings");
         }
+    }
+
+    /// BL4984: the state block's heading and body never exceed the window minus its margins,
+    /// so no text clips at 1x, 2x or in a narrow window.
+    fn fitted_state_texts(fonts: &Fonts, heading: &str, body: &str, w: i32) -> (String, String) {
+        let max = (w - 2 * MARGIN).max(40);
+        (fit(&fonts.title3, heading, max), fit(&fonts.body, body, max))
+    }
+
+    /// BL4984: the permission check is a loading state - a spinner and what is happening -
+    /// not a blank window. The spinner dot steps with now_ms; reduced motion keeps it still.
+    fn draw_checking(&mut self, buf: &mut Renderer, theme: &Theme, fonts: &mut Fonts, w: i32, h: i32) {
+        let ink = tok(theme, "text_muted");
+        let (cx, cy) = (w as f32 / 2.0, (h / 2 - 44) as f32);
+        sankasi_toolkit::controls::draw_progress_arc(buf, cx, cy, 18.0, 0.75, 3.0, ink);
+        if !self.reduce_motion {
+            let a = (self.now_ms % 1000) as f32 / 1000.0 * std::f32::consts::TAU;
+            sankasi_toolkit::controls::aa_circle(buf, cx + a.cos() * 18.0, cy + a.sin() * 18.0, 2.5, ink);
+        }
+        let (heading, body) = Self::fitted_state_texts(fonts, "Starting camera\u{2026}", "Asking the permission broker for camera access.", w);
+        let hw = text_w(&fonts.title3, &heading);
+        text(buf, &mut fonts.title3, (w - hw) / 2, cy as i32 + 18 + 24, &heading, tok(theme, "text_primary"));
+        let bw = text_w(&fonts.body, &body);
+        text(buf, &mut fonts.body, (w - bw) / 2, cy as i32 + 18 + 24 + 24 + 8, &body, tok(theme, "text_secondary"));
     }
 
     fn draw_denied(&mut self, buf: &mut Renderer, theme: &Theme, fonts: &mut Fonts, w: i32, h: i32) {
@@ -789,6 +816,8 @@ impl CameraUi {
             30 if self.mute_shown() => self.act("mute"),
             // BL3144: G toggles the grid overlay.
             34 => self.act("grid"),
+            // BL4984: O opens Settings from a blocked state (the state block's action)
+            24 if matches!(self.access, Access::Denied | Access::InUse) => self.act("settings"),
             47 => self.act("seg:video"),
             25 => self.act("seg:photo"),
             1 => self.focus.take().is_some(),

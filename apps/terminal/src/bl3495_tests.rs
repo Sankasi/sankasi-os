@@ -204,3 +204,47 @@ fn the_bar_rises_over_140ms_and_falls_over_140ms_and_reduce_motion_skips_it() {
     st.start_search();
     assert_eq!(search_bar::bar_alpha(st, t1, true), 1.0, "and there at once");
 }
+
+// BL5015 (ux/app-polish-terminal): in a narrow window the search overlay clamps to the
+// window's left inset instead of drawing off-canvas, and the field's well stays on-canvas.
+#[test]
+fn bl5015_the_search_bar_stays_on_canvas_in_a_narrow_window() {
+    // the layout itself: at 300 px wide the 320 px bar would otherwise start below 0
+    let l = search_bar::layout(0, 36, 300);
+    assert!(l.bar.0 >= 12, "BL5015: the bar clamps to the left inset, got x={}", l.bar.0);
+    // a 320 px bar cannot fully fit in 300 px; below 344 px it keeps its left inset and
+    // loses only its right overhang — the field and buttons stay on-canvas
+    assert!(l.field.0 >= l.bar.0 + 8 && l.field.0 + l.field.2 <= l.bar.0 + search_bar::OVERLAY_W, "BL5015: the field well is inside the bar");
+    assert!(l.close.0 + l.close.2 <= 300 || l.field.2 >= 40, "BL5015: the controls stay usable in a narrow window");
+    // at 344 px and above the bar is fully inside the window
+    let l344 = search_bar::layout(0, 36, 344);
+    assert!(l344.bar.0 >= 12 && l344.bar.0 + search_bar::OVERLAY_W <= 344, "BL5015: the bar fits the 344 px window");
+    // and at the default width nothing moved
+    let wide = search_bar::layout(0, 36, 800);
+    assert_eq!(wide.bar.0, 800 - 12 - search_bar::OVERLAY_W, "BL5015: the wide-window anchor is unchanged");
+}
+
+// BL5015: a long search query is ellipsised to the field well instead of running under
+// the match count and the buttons (fit_title on the shipped draw path).
+#[test]
+fn bl5015_a_long_query_is_fitted_to_the_field_well() {
+    use crate::search_bar::count_text;
+    let theme = Theme::dark();
+    let mut tabs = buffer_with_errors();
+    tabs.active_tab_mut().state.start_search();
+    let long = "a-very-long-search-query-that-cannot-possibly-fit-the-field-well-of-the-overlay";
+    type_query(&mut tabs, long);
+    let mut buf = Renderer::new(400, 600);
+    let mut font = FontCache::new(13.0);
+    let now = Instant::now();
+    search_bar::draw(&mut buf, &theme, &mut font, &tabs.active().unwrap().state, 0, 36, 400, now);
+    // the drawn query fits the well: its ink ends before the field's right edge
+    let l = search_bar::layout(0, 36, 400);
+    let drawn = crate::titlerow::fit_title(&mut font, long, (l.field.2 - 16) as f32);
+    assert!(font.measure(&drawn) <= (l.field.2 - 16) as f32, "BL5015: the query is ellipsised into the well");
+    assert!(drawn.ends_with('\u{2026}'), "BL5015: the ellipsis marks the cut");
+    // the count text between the well and the prev button is fitted too
+    let count = count_text(&tabs.active().unwrap().state);
+    let fitted = crate::titlerow::fit_title(&mut font, &count, (l.prev.0 - 8 - l.count_x).max(40) as f32);
+    assert!(font.measure(&fitted) <= (l.prev.0 - 8 - l.count_x).max(40) as f32, "BL5015: the count fits its slot");
+}

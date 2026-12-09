@@ -15,36 +15,36 @@ terms = ["palette", "theme", "style", "obsidian", "black", "colour scheme"]
 
 [[section]]
 name = "Accent Colour"
-terms = []
+terms = ["accent", "colour", "color", "highlight", "tint", "swatch"]
 
 [[section]]
 name = "Text size"
-terms = []
+terms = ["text", "font size", "bigger", "smaller", "readability", "scaling"]
 
 [[section]]
 name = "UI font"
-terms = []
+terms = ["interface font", "typeface", "family", "lettering"]
 
 [[section]]
 name = "Monospace font"
-terms = []
+terms = ["mono", "terminal font", "code font", "typeface", "family"]
 
 [[section]]
 name = "Reduced motion"
-terms = []
+terms = ["motion", "animation", "movement", "vestibular", "calm"]
 
 [[section]]
 name = "High contrast"
-terms = []
+terms = ["contrast", "accessibility", "vision", "bold borders"]
 
 [[section]]
 name = "Reduce transparency"
-terms = []
+terms = ["transparency", "glass", "blur", "opacity", "solid"]
 
 [[section]]
 name = "Large text"
-terms = []
+terms = ["large text", "bigger text", "readability", "accessibility"]
 
 [[section]]
 name = "Cursor size"
-terms = []
+terms = ["pointer", "mouse", "cursor", "bigger pointer"]

@@ -1,6 +1,10 @@
-/* BL4413: Sankasi GTK3 theme for third-party apps.‌
+/* BL4413/BL4893: Sankasi GTK3 theme for third-party apps.
  * Transparent window backgrounds let the compositor's acrylic (BL4411) show through.
  * Colours from design/tokens.json: Obsidian Black (dark) / Sankasi Silver (light).
+ * BL4893: one set of interaction states per look-and-feel §4 — hover and pressed
+ * fills come from the `hover` / `selected` tokens (no hard-coded rgba overlays),
+ * and every control has a disabled state (dimmed face and label, no hover or
+ * focus ring). GTK3 has no :focus-visible, so the ring stays on :focus.
  */
 
 /* ── Dark theme (default) ─────────────────────────────────────── */
@@ -17,12 +21,38 @@
 @define-color sankasi_danger #D94F4F;
 @define-color sankasi_success #4CAF50;
 @define-color sankasi_warning #F5A623;
+/* BL4893 interaction-state tokens: `hover`, `selected` (pressed) and disabled
+ * text from design/tokens.json (dark). */
+@define-color sankasi_hover #252A32;
+@define-color sankasi_pressed #273A56;
+@define-color sankasi_disabled_fg rgba(255,255,255,0.28);
+
+/* ── Light theme override ─────────────────────────────────────── */
+
+@media (prefers-color-scheme: light) {
+  @define-color sankasi_bg #E9EDF2;
+  @define-color sankasi_panel #FBFCFD;
+  @define-color sankasi_raised #FFFFFF;
+  @define-color sankasi_overlay #FFFFFF;
+  @define-color sankasi_fg #20242B;
+  @define-color sankasi_mut #596371;
+  @define-color sankasi_line #DCE1E7;
+  @define-color sankasi_accent #2868C7;
+  @define-color sankasi_focus #0F3F8F;
+  @define-color sankasi_danger #C0392B;
+  @define-color sankasi_success #2E7D32;
+  @define-color sankasi_warning #A56812;
+  /* BL4893: light interaction-state tokens. */
+  @define-color sankasi_hover #E8EDF4;
+  @define-color sankasi_pressed #CFE0F5;
+  @define-color sankasi_disabled_fg rgba(0,0,0,0.28);
+}
 
 /* ── Global defaults ──────────────────────────────────────────── */
 
 * {
- font-family: "Inter", "Cantarell", sans-serif;
- border-radius: 10px;
+  font-family: "Inter", "Cantarell", sans-serif;
+  border-radius: 10px;
 }
 
 /* ── Window: transparent background for compositor acrylic ────── */
@@ -31,209 +61,278 @@ window,
 window.background,
 window.csd,
 window.solid-csd {
- background-color: transparent;
- color: @sankasi_fg;
+  background-color: transparent;
+  color: @sankasi_fg;
 }
 
 /* ── Sidebar: transparent for blur-behind ─────────────────────── */
 
-.︍sidebar,
+.sidebar,
 placessidebar,
 stacksidebar {
- background-color: transparent;
- color: @sankasi_fg;
+  background-color: transparent;
+  color: @sankasi_fg;
 }
 
 /* ── Content panes ────────────────────────────────────────────── */
 
-.︍view,
+.view,
 textview,
 entry {
- background-color: alpha(@sankasi_raised, 0.6);
- color: @sankasi_fg;
- border-radius: 10px;
+  background-color: alpha(@sankasi_raised, 0.6);
+  color: @sankasi_fg;
+  border-radius: 10px;
 }
 
 entry {
- padding: 8px 12px;
- border: 1px solid @sankasi_line;
+  padding: 8px 12px;
+  border: 1px solid @sankasi_line;
 }
 
 entry:focus {
- border-color: @sankasi_focus;
- outline: none;
+  border-color: @sankasi_focus;
+  outline: none;
 }
 
 /* ── Buttons ──────────────────────────────────────────────────── */
 
 button {
- background-color: alpha(@sankasi_raised, 0.8);
- color: @sankasi_fg;
- border: 1px solid @sankasi_line;
- border-radius: 10px;
- padding: 6px 16px;
- min-height: 32px;
+  background-color: alpha(@sankasi_raised, 0.8);
+  color: @sankasi_fg;
+  border: 1px solid @sankasi_line;
+  border-radius: 10px;
+  padding: 6px 16px;
+  min-height: 32px;
 }
 
 button:hover {
- background-color: rgba(255, 255, 255, 0.06);
+  background-color: @sankasi_hover;
 }
 
 button:active {
- background-color: rgba(255, 255, 255, 0.10);
+  background-color: @sankasi_pressed;
+}
+
+button.suggested-action,
+button.destructive-action {
+  border-color: transparent;
 }
 
 button.suggested-action {
- background-color: @sankasi_accent;
- color: #FFFFFF;
- border-color: transparent;
+  background-color: @sankasi_accent;
+  color: #FFFFFF;
 }
 
 button.suggested-action:hover {
- background-color: alpha(@sankasi_accent, 0.9);
+  background-color: alpha(@sankasi_accent, 0.9);
+}
+
+button.suggested-action:active {
+  background-color: alpha(@sankasi_accent, 0.8);
 }
 
 button.destructive-action {
- background-color: @sankasi_danger;
- color: #FFFFFF;
- border-color: transparent;
+  background-color: @sankasi_danger;
+  color: #FFFFFF;
 }
 
 button.destructive-action:hover {
- background-color: alpha(@sankasi_danger, 0.9);
+  background-color: alpha(@sankasi_danger, 0.9);
+}
+
+button.destructive-action:active {
+  background-color: alpha(@sankasi_danger, 0.8);
+}
+
+/* BL4893 §4: disabled controls take the dimmed label, keep no hover or
+ * pressed fill, and never show the focus ring. */
+button:disabled {
+  background-color: alpha(@sankasi_raised, 0.4);
+  color: @sankasi_disabled_fg;
+  border-color: alpha(@sankasi_line, 0.5);
+}
+
+button.suggested-action:disabled,
+button.destructive-action:disabled {
+  background-color: alpha(@sankasi_raised, 0.4);
+  color: @sankasi_disabled_fg;
+  border-color: transparent;
 }
 
 /* ── Header bar ───────────────────────────────────────────────── */
 
 headerbar {
- background-color: transparent;
- color: @sankasi_fg;
- border-bottom: 1px solid alpha(@sankasi_line, 0.5);
- padding: 6px 12px;
- min-height: 40px;
+  background-color: transparent;
+  color: @sankasi_fg;
+  border-bottom: 1px solid alpha(@sankasi_line, 0.5);
+  padding: 6px 12px;
+  min-height: 40px;
 }
 
 headerbar .title {
- font-weight: 600;
+  font-weight: 600;
 }
 
 /* ── Labels ───────────────────────────────────────────────────── */
 
 label.dim-label,
 .dim-label {
- color: @sankasi_mut;
+  color: @sankasi_mut;
+}
+
+label:disabled {
+  color: @sankasi_disabled_fg;
 }
 
 /* ── Separators ───────────────────────────────────────────────── */
 
 separator {
- background-color: @sankasi_line;
- min-width: 1px;
- min-height: 1px;
+  background-color: @sankasi_line;
+  min-width: 1px;
+  min-height: 1px;
 }
 
 /* ── Scrollbar ────────────────────────────────────────────────── */
 
 scrollbar slider {
- background-color: alpha(@sankasi_mut, 0.4);
- border-radius: 4px;
- min-width: 8px;
- min-height: 8px;
+  background-color: alpha(@sankasi_mut, 0.4);
+  border-radius: 4px;
+  min-width: 8px;
+  min-height: 8px;
 }
 
 scrollbar slider:hover {
- background-color: alpha(@sankasi_mut, 0.6);
+  background-color: alpha(@sankasi_mut, 0.6);
 }
 
 scrollbar trough {
- background-color: transparent;
+  background-color: transparent;
 }
 
 /* ── Selection ────────────────────────────────────────────────── */
 
 :selected {
- background-color: @sankasi_accent;
- color: #FFFFFF;
+  background-color: @sankasi_pressed;
+  color: @sankasi_fg;
 }
 
 /* ── Focus ring ───────────────────────────────────────────────── */
 
+/* GTK3 has no :focus-visible; the ring rides :focus and is suppressed on
+ * disabled controls. */
 *:focus {
- outline: 2px solid @sankasi_focus;
- outline-offset: 2px;
+  outline: 2px solid @sankasi_focus;
+  outline-offset: 2px;
+}
+
+*:disabled {
+  outline: none;
 }
 
 /* ── Tooltip ──────────────────────────────────────────────────── */
 
 tooltip {
- background-color: @sankasi_overlay;
- color: @sankasi_fg;
- border: 1px solid @sankasi_line;
- border-radius: 6px;
- padding: 4px 8px;
+  background-color: @sankasi_overlay;
+  color: @sankasi_fg;
+  border: 1px solid @sankasi_line;
+  border-radius: 6px;
+  padding: 4px 8px;
 }
 
 /* ── Menu / Popover ───────────────────────────────────────────── */
 
 menu,
 popover {
- background-color: alpha(@sankasi_overlay, 0.95);
- border: 1px solid @sankasi_line;
- border-radius: 10px;
- padding: 4px;
+  background-color: alpha(@sankasi_overlay, 0.95);
+  border: 1px solid @sankasi_line;
+  border-radius: 10px;
+  padding: 4px;
 }
 
 menuitem {
- border-radius: 6px;
- padding: 6px 12px;
+  border-radius: 6px;
+  padding: 6px 12px;
 }
 
 menuitem:hover {
- background-color: rgba(255, 255, 255, 0.06);
+  background-color: @sankasi_hover;
+}
+
+menuitem:active {
+  background-color: @sankasi_pressed;
+}
+
+menuitem:disabled {
+  color: @sankasi_disabled_fg;
+  background-color: transparent;
 }
 
 /* ── Notebook / Tabs ──────────────────────────────────────────── */
 
 notebook tab {
- padding: 6px 16px;
- border-radius: 10px 10px 0 0;︄
- color: @sankasi_mut;
+  padding: 6px 16px;
+  border-radius: 10px 10px 0 0;
+  color: @sankasi_mut;
 }
 
 notebook tab:checked {
- background-color: alpha(@sankasi_raised, 0.8);
- color: @sankasi_fg;
+  background-color: alpha(@sankasi_raised, 0.8);
+  color: @sankasi_fg;
 }
 
 /* ── Switch ───────────────────────────────────────────────────── */
 
 switch {
- border-radius: 14px;
- min-width: 44px;
- min-height: 24px;
+  border-radius: 14px;
+  min-width: 44px;
+  min-height: 24px;
 }
 
 switch:checked {
- background-color: @sankasi_accent;
+  background-color: @sankasi_accent;
+}
+
+switch:disabled {
+  opacity: 0.4;
 }
 
 /* ── Progress bar ─────────────────────────────────────────────── */
 
 progressbar trough {
- background-color: alpha(@sankasi_line, 0.5);
- border-radius: 4px;
- min-height: 6px;
+  background-color: alpha(@sankasi_line, 0.5);
+  border-radius: 4px;
+  min-height: 6px;
 }
 
 progressbar progress {
- background-color: @sankasi_accent;
- border-radius: 4px;
+  background-color: @sankasi_accent;
+  border-radius: 4px;
 }
 
 /* ── Dialog ───────────────────────────────────────────────────── */
 
 dialog,
 messagedialog {
- background-color: alpha(@sankasi_overlay, 0.95);
- border-radius: 20px;
+  background-color: alpha(@sankasi_overlay, 0.95);
+  border-radius: 20px;
+}
+
+/* ── Rows / list boxes ───────────────────────────────────────── */
+
+row:hover,
+row.activatable:hover {
+  background-color: @sankasi_hover;
+}
+
+row:active {
+  background-color: @sankasi_pressed;
+}
+
+row:selected {
+  background-color: @sankasi_pressed;
+  color: @sankasi_fg;
+}
+
+row:disabled {
+  color: @sankasi_disabled_fg;
 }

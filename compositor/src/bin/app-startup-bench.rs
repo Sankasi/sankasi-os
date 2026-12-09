@@ -34,13 +34,18 @@ struct Sample {
 // Enforcement uses median over 5 samples per mode.
 
 /// BL2938: Files cold launch budget in ms (first invocation post-login).
+/// BL4845: enforced only from the in-file test suite; main() uses the BL2535 p95 path.
+#[allow(dead_code)]
 const BL2938_COLD_BUDGET_MS: f64 = 1200.0;
 /// BL2938: Files warm launch budget in ms (subsequent invocations).
+#[allow(dead_code)]
 const BL2938_WARM_BUDGET_MS: f64 = 600.0;
 /// BL2938: number of samples per mode for median enforcement.
+#[allow(dead_code)]
 const BL2938_SAMPLE_COUNT: usize = 5;
 
 /// BL2938: compute the median of a sorted slice. Returns 0.0 when empty.
+#[allow(dead_code)]
 fn median(sorted: &[f64]) -> f64 {
     if sorted.is_empty() {
         return 0.0;
@@ -56,6 +61,8 @@ fn median(sorted: &[f64]) -> f64 {
 /// BL2938: enforce that the median of cold samples ≤ cold budget and
 /// the median of warm samples ≤ warm budget. Returns Err with details
 /// on first violation.
+/// BL4845: enforced only from the in-file test suite.
+#[allow(dead_code)]
 fn enforce_bl2938_median_budgets(cold: &[f64], warm: &[f64]) -> Result<()> {
     if cold.len() < BL2938_SAMPLE_COUNT {
         bail!(
@@ -95,13 +102,18 @@ fn enforce_bl2938_median_budgets(cold: &[f64], warm: &[f64]) -> Result<()> {
 }
 
 /// BL2535: Files app cold-start budget in ms (exec to first interactive frame).
+/// BL4845: read only from the in-file test suite (main() takes BIN_DIR budgets).
+#[allow(dead_code)]
 const BUDGET_FILES_MS: f64 = 800.0;
 /// BL2535: Terminal app cold-start budget in ms.
+#[allow(dead_code)]
 const BUDGET_TERMINAL_MS: f64 = 600.0;
 /// BL2535: Settings app cold-start budget in ms.
+#[allow(dead_code)]
 const BUDGET_SETTINGS_MS: f64 = 700.0;
 
 /// BL2535: return the cold-start budget for a given app name.
+#[allow(dead_code)]
 fn budget_for_app(app: &str) -> Option<f64> {
     if app.contains("files") || app == "sankasi-files" {
         Some(BUDGET_FILES_MS)
@@ -116,6 +128,7 @@ fn budget_for_app(app: &str) -> Option<f64> {
 
 /// BL2535: p-th percentile of a sorted slice (nearest rank, 0-indexed).
 /// Returns 0.0 when the slice is empty.
+#[allow(dead_code)]
 fn percentile(sorted: &[f64], p: f64) -> f64 {
     if sorted.is_empty() {
         return 0.0;
@@ -128,6 +141,8 @@ fn percentile(sorted: &[f64], p: f64) -> f64 {
 /// BL2535: enforce per-app p95 cold-start budgets over multiple samples.
 /// Groups samples by app, sorts each group, computes p95, and asserts
 /// p95 <= budget. Returns Err with details on first violation.
+/// BL4845: enforced only from the in-file test suite.
+#[allow(dead_code)]
 fn enforce_p95_budgets(samples: &[Sample]) -> Result<()> {
     use std::collections::HashMap;
     let mut by_app: HashMap<&str, Vec<f64>> = HashMap::new();

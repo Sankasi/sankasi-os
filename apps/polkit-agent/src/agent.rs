@@ -1,10 +1,10 @@
 //! The `org.freedesktop.PolicyKit1.AuthenticationAgent` D-Bus object and its registration with polkitd.
 
 use std::collections::HashMap;
+#[allow(unused_imports)]
+use std::time::Duration;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
-
 use zbus::zvariant::{OwnedValue, Value};
 
 use crate::dialog::{AuthRequest, Identity, Outcome};

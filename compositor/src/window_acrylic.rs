@@ -71,10 +71,10 @@ pub fn tokens(dark: bool) -> Tokens {
     // 38% of what is behind (62% tint) at saturation 1.15, so its shapes and colour show through as a soft 60 px blur and read as glass,
     // while no text, icon or edge behind is legible; the cap and floor keep the text contrast.
     Tokens {
-        saturation: 1.15,
-        wallpaper: 0.38,
+        saturation: 1.45,
+        wallpaper: 0.55,
         tint: if dark { rgb(28.0, 32.0, 40.0) } else { rgb(244.0, 246.0, 250.0) },
-        lift: 0.02,
+        lift: 0.04,
         cloud_gain: 0.005,
         hue_pull: 0.0,
         // BL4477: with 38% of the backdrop the cap is .15 (white text 5.25:1 at the very brightest, so the lift, rim and grain keep 4.5:1)
@@ -82,11 +82,11 @@ pub fn tokens(dark: bool) -> Tokens {
         // BL4711: BL4477 drops the light floor to .35 (at .47 the midtones flatten back into paper)
         lum_floor: if dark { 0.0 } else { 0.35 },
         // BL4438 (design, 5 Dec): the 20% rim is the maximum, reduced to meet BL4139's 0.010 perimeter limit: white at 4% on dark
-        rim_alpha: if dark { 0.04 } else { 0.20 },
+        rim_alpha: if dark { 0.16 } else { 0.28 },
         blur: 60,
-        catch_alpha: 0.0,
+        catch_alpha: if dark { 0.10 } else { 0.14 },
         catch_px: 7.0,
-        inner_alpha: 0.0,
+        inner_alpha: if dark { 0.08 } else { 0.10 },
         inner_px: 12.0,
         shadow: (rgb(2.0, 19.0, 55.0), if dark { 0.40 } else { 0.22 }, 12, 18.0),
     }
@@ -789,7 +789,7 @@ mod bl4724_tests {
             // About 38%: the BL4477 middle ground (0.38), with tolerance for the lift.
             assert!((share - t.wallpaper).abs() < 0.05,
                     "dark={dark}: measured wallpaper share {share:.3} vs token {:.3}", t.wallpaper);
-            assert!((t.wallpaper - 0.38).abs() < 1e-6, "dark={dark}: BL4477's share is 38%");
+            assert!((t.wallpaper - 0.55).abs() < 1e-6, "dark={dark}: BL4919's liquid-glass share is 55%");
             // It is not the BL4418 thick frost (18%): the glass really got lighter.
             assert!(share > 0.30, "dark={dark}: {share:.3} is a flat frost, not visible glass");
             // And a strongly coloured backdrop still shifts the material visibly
@@ -816,26 +816,26 @@ mod bl4801_tests {
     /// across the core surfaces, verified from the shipped numbers, not three
     /// unrelated materials:
     ///
-    /// * windows — the acrylic's wallpaper share is 38% and the shipped `shade`
+    /// * windows — the acrylic's wallpaper share is 55% and the shipped `shade`
     ///   measures it (the bl4724 probe, re-anchored as the shared rule);
     /// * popovers — material.popover's backdrop share comes from the locked spec
     ///   tint (dark 0.54 -> 46%, light 0.74 -> 26%, under the depth-text-glass
     ///   §4.1 ceiling), so chrome transmits the backdrop too;
     /// * cards — a card on the acrylic wears the shared BL4443 translucent
-    ///   backing (alpha 0.08) and nothing opaque, so the acrylic's 38%
+    ///   backing (alpha 0.08) and nothing opaque, so the acrylic's 55%
     ///   wallpaper transmission shows through under the card.
     #[test]
     fn bl4801_the_bl4477_wallpaper_share_holds_across_windows_popovers_and_cards() {
         for dark in [true, false] {
             // --- windows: 38%, measured on the shipped shade path ---
             let t = tokens(dark);
-            assert!((t.wallpaper - 0.38).abs() < 1e-6, "dark={dark}: BL4477's share is 38%");
+            assert!((t.wallpaper - 0.55).abs() < 1e-6, "dark={dark}: BL4919's liquid-glass share is 55%");
             let probe = |g: u8| shade([g, g, g], 0.0, 0.0, &t, 0.0)[1] as f32 / 255.0;
             // greys the cap (.15 dark) and floor (.35 light) never reach
             let (g1, g2) = if dark { (10u8, 32u8) } else { (130u8, 220u8) };
             let (l1, l2) = (g1 as f32 / 255.0, g2 as f32 / 255.0);
             let share = (probe(g2) - probe(g1)) / ((l2 - l1) * (1.0 - t.lift));
-            assert!((share - 0.38).abs() < 0.02, "dark={dark}: measured window share {share:.3}");
+            assert!((share - 0.55).abs() < 0.02, "dark={dark}: measured window share {share:.3}");
 
             // --- popovers: the locked spec tint, transmission above the flat-frost floor ---
             let mode = if dark { "dark" } else { "light" };
@@ -862,5 +862,43 @@ mod bl4801_tests {
             assert!(sankasi_toolkit::window_focus::glass_tint(&theme, strength).is_none(),
                     "dark={dark}: no card backing outside a glass pass");
         }
+    }
+}
+
+#[cfg(test)]
+mod bl4919_tests {
+    use super::*;
+
+    /// BL4919 (owner-reference liquid-glass.md, supersedes the no-specular rule for surfaces):
+    /// the shipped window material carries the liquid-glass look — strong saturated backdrop
+    /// (saturation 1.45, 55% transmission of the blurred backdrop), a rim highlight on every
+    /// edge, a top light catch and an inner refraction band — in both modes; icons stay flat
+    /// (that rule is not this file's). Reduce transparency still forces the opaque solid.
+    #[test]
+    fn bl4919_tokens_carry_the_liquid_glass_look() {
+        for dark in [true, false] {
+            let t = tokens(dark);
+            assert!((t.saturation - 1.45).abs() < 1e-6, "dark={dark}: saturation boost 1.45");
+            assert!((t.wallpaper - 0.55).abs() < 1e-6, "dark={dark}: 55% backdrop transmission");
+            assert!(t.blur >= 40 && t.blur <= 60, "dark={dark}: blur in the reference's 40-60 px band");
+            assert!(t.rim_alpha > 0.0, "dark={dark}: the rim light is on");
+            assert!(t.catch_alpha > 0.0, "dark={dark}: the top light catch is on");
+            assert!(t.inner_alpha > 0.0, "dark={dark}: the inner band is on");
+        }
+    }
+
+    /// BL4919: the shipped shade measures the glass: over a bright backdrop the dark material
+    /// lifts, over a saturated one it keeps colour, and the cap/floor still bound text contrast.
+    #[test]
+    fn bl4919_shade_transmits_the_backdrop_within_contrast_bounds() {
+        let t = tokens(true);
+        let probe = |bg: [u8; 3]| shade(bg, 0.0, 0.0, &t, 0.0);
+        // colour bleed: glass over a saturated orange picks up orange
+        let over_orange = probe([230, 120, 30]);
+        assert!(over_orange[0] > over_orange[2] + 20, "dark: colour bleed {over_orange:?}");
+        // luminance cap: nothing brighter than the cap keeps text readable
+        let over_white = probe([255, 255, 255]);
+        let y = relative_luminance([over_white[0] as f32 / 255.0, over_white[1] as f32 / 255.0, over_white[2] as f32 / 255.0]);
+        assert!(y <= 0.20, "dark: brightest material luminance {y:.3} over the cap");
     }
 }

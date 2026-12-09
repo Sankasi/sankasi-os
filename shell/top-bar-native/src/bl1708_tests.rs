@@ -26,7 +26,7 @@ fn render(theme: &sankasi_ui::theme::Theme, scale: f32, checks: [f32; 3], pointe
     let lay = crate::popover_data::power_layout(true, false);
     let mut pm = panel(theme, scale);
     let mut text = crate::text::TextRenderer::new(13.0);
-    draw_power_profiles(&mut pm, &mut text, theme, &lay, PAD, PW, checks, pointer, selected, kbd, &|_| RowFrame::default(), scale);
+    draw_power_profiles(&mut pm, &mut text, theme, &lay, PAD, PW, checks, pointer, selected, kbd, &|_| RowFrame::default(), None, scale);
     (pm, lay)
 }
 
@@ -150,7 +150,7 @@ fn clicking_a_profile_marks_it_pending_and_the_check_stays_until_the_service_con
         let lay = crate::popover_data::power_layout(true, false);
         let mut pm = panel(&theme, scale);
         let mut text = crate::text::TextRenderer::new(13.0);
-        draw_power_profiles(&mut pm, &mut text, &theme, &lay, PAD, PW, pending, None, 0, false, &|i| feedback.row(i, now, true), scale);
+        draw_power_profiles(&mut pm, &mut text, &theme, &lay, PAD, PW, pending, None, 0, false, &|i| feedback.row(i, now, true), None, scale);
         assert!(has_check(&pm, &lay, 1, scale, theme.panel) && !has_check(&pm, &lay, 0, scale, theme.panel));
     }
     assert_eq!(service_rx.recv_timeout(std::time::Duration::from_secs(2)).unwrap(), "performance", "the power service received the change");

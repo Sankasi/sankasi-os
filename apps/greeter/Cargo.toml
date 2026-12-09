@@ -24,7 +24,6 @@ libc = "0.2"
 env_logger = "0.11"
 
 # Users enumeration
-users = "0.11"
 
 # BL686: desktop.json wallpaper choice
 serde_json = "1"

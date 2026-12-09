@@ -5,7 +5,7 @@ use sankasi_music::albums::{self, Sort};
 use sankasi_music::keys::{Player, Status};
 use sankasi_music::library::Progress;
 use sankasi_music::mpris::{Mpris, Signal, Value};
-use sankasi_music::queue::Queue;
+use sankasi_music::queue::{Queue, Repeat};
 use sankasi_music::Track;
 use sankasi_toolkit::focus;
 use sankasi_toolkit::render::Renderer;
@@ -1087,7 +1087,7 @@ fn bl3134_settle_animation_has_no_overshoot() {
         if let Some(ref s) = h.ui.reorder_settle {
             assert!(
                 s.offset_y.abs() <= prev_offset.abs() + 0.01,
-                "BL3134: offset {} at {}ms exceeded previous {} — visual overshoot detected",
+                "BL3134: offset {} at {}ms exceeded previous {} - visual overshoot detected",
                 s.offset_y, dt, prev_offset
             );
             prev_offset = s.offset_y;
@@ -1367,4 +1367,126 @@ fn bl4830_with_nothing_loaded_the_off_toggles_and_volume_are_dimmed_like_the_tra
     h.draw();
     assert!(ink_in(&h, b.shuffle, h.tok("text_muted")) || ink_in(&h, b.shuffle, h.tok("text_primary")), "shuffle is at full weight once a track plays");
     assert!(ink_in(&h, b.queue, h.tok("text_primary")), "the queue toggle is at full weight once a track plays");
+}
+
+/// BL4924: the shipped redraw loop presents through the shared glass path
+/// (`vibrancy::present_glass`, the BL4416 route every glass app uses), and the
+/// production painter's frame is mostly alpha 0 (the compositor's acrylic
+/// backdrop) with the app's ink opaque, in BOTH themes.
+#[test]
+fn bl4924_the_music_window_is_glass_in_both_themes() {
+    let src = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/app.rs")).unwrap();
+    assert!(src.contains("vibrancy::present_glass(&mut window"),
+        "BL4924: the music app must present its window through the shared glass path");
+    for dark in [true, false] {
+        let theme = if dark { Theme::dark() } else { Theme::light() };
+        let mut black = Renderer::new(700, 500);
+        let mut white = Renderer::new(700, 500);
+        let mpris = Arc::new(Mutex::new(Mpris::new(Player::new(Queue::new(1)))));
+        let mut ui = MusicUi::new(mpris);
+        let argb = sankasi_toolkit::vibrancy::glass_argb(&mut black, &mut white, &theme, |b, t| {
+            ui.draw(b, t, &mut Fonts::new(), (700, 500))
+        });
+        let a = |p: &u32| (p >> 24) & 0xFF;
+        let clear = argb.iter().filter(|p| a(p) == 0).count();
+        assert!(clear * 2 > argb.len(), "dark={dark}: most of the frame is the acrylic backdrop (alpha 0), got {clear}/{}", argb.len());
+        assert!(argb.iter().any(|p| a(p) == 255), "dark={dark}: the app's ink is opaque on the glass");
+    }
+}
+
+
+
+// ---- BL4909: the Artists view filters the albums grid (macOS Music's artist list) ----
+
+#[test]
+fn bl4909_clicking_an_artist_row_filters_the_albums_grid_and_show_all_clears_it() {
+    let mut h = H::new(library(6, 3));
+    // open Artists
+    h.click("side:artists");
+    let r = h.rect("artist:1");
+    let name = h.ui.artist_names[1].clone();
+    h.click("artist:1");
+    // the grid is filtered: fewer tiles than the whole library, all one artist
+    h.draw();
+    let all = h.ui.albums.len();
+    assert!(all < 6, "the filtered grid shows fewer albums than the whole library ({all})");
+    assert!(h.ui.albums.iter().all(|a| a.artist.eq_ignore_ascii_case(&name)), "every shown album belongs to the clicked artist");
+    // the header carries the Show-all control and it clears the filter
+    let fr = h.rect("filter:all");
+    assert!(fr.2 > 0 && fr.3 > 0, "the Show-all control is in the grid header");
+    h.click("filter:all");
+    h.draw();
+    assert_eq!(h.ui.albums.len(), 6, "Show all restores the whole library");
+    assert!(h.ui.artist_filter.is_none(), "the filter is cleared");
+}
+
+#[test]
+fn bl4909_artist_rows_are_keyboard_reachable_and_enter_filters() {
+    let mut h = H::new(library(6, 3));
+    h.click("side:artists");
+    // walk to the first artist row by keyboard
+    h.key(focus::KEY_TAB);
+    let mut key = h.ui.fm.focused_key().unwrap_or("").to_string();
+    for _ in 0..40 {
+        if key.starts_with("artist:") { break; }
+        h.key(focus::KEY_TAB);
+        key = h.ui.fm.focused_key().unwrap_or("").to_string();
+    }
+    assert!(key.starts_with("artist:"), "a Tab stop lands on an artist row ({key})");
+    // arrows move within the list, Enter filters
+    h.key(focus::KEY_DOWN);
+    h.key(focus::KEY_ENTER);
+    h.draw();
+    assert_eq!(h.ui.section, Section::Albums, "Enter on an artist row opens the filtered Albums grid");
+    assert!(h.ui.artist_filter.is_some(), "the filter is set from the keyboard path");
+}
+
+#[test]
+fn bl4909_the_filtered_grid_still_drives_playback_and_the_bar_shows_album_art() {
+    let mut h = H::new(library(6, 3));
+    h.click("side:artists");
+    h.click("artist:0");
+    h.draw();
+    // a tile inside the filtered grid plays its album into the now-playing bar
+    h.click("grid:tile:0");
+    let r = h.rect("detail:track:0");
+    h.click("detail:track:0");
+    h.draw();
+    assert_eq!(h.ui.status(), Status::Playing, "playing from the filtered grid reaches the engine");
+    // the bar's cover rect draws the album art (ink, not the empty border)
+    let (w, hh) = (h.r.size().0 as i32, h.r.size().1 as i32);
+    let b = bar_rects(w, hh);
+    let border = h.tok("border");
+    let ink = (b.cover.0..b.cover.0 + b.cover.2).any(|x| (b.cover.1..b.cover.1 + b.cover.3).any(|y| h.px(x, y) != border));
+    assert!(ink, "the now-playing bar shows album art once a track plays");
+}
+
+// ---- BL4982 (ux/app-polish-music) ----
+
+#[test]
+fn bl4982_s_toggles_shuffle_and_r_cycles_repeat() {
+    let mut h = H::new(library(6, 3));
+    playing(&mut h);
+    h.key(31); // S
+    assert!(h.ui.with_mpris(|m| m.player.queue.shuffle), "S toggles shuffle on");
+    h.key(31);
+    assert!(!h.ui.with_mpris(|m| m.player.queue.shuffle), "S toggles shuffle off");
+    h.key(19); // R: off -> all
+    assert!(matches!(h.ui.with_mpris(|m| m.player.queue.repeat), Repeat::All));
+    h.key(19); // all -> one
+    assert!(matches!(h.ui.with_mpris(|m| m.player.queue.repeat), Repeat::One));
+    h.key(19); // one -> off
+    assert!(matches!(h.ui.with_mpris(|m| m.player.queue.repeat), Repeat::Off));
+}
+
+#[test]
+fn bl4982_the_playlists_empty_state_has_a_heading_a_body_and_a_new_playlist_button() {
+    let mut h = H::new(library(6, 3));
+    h.ui.section = crate::ui::Section::Playlists;
+    h.draw();
+    let r = h.rect("sheet:open");
+    assert_eq!(r.3, 28, "the 28 px primary button");
+    assert!(near(h.px(r.0 + 3, r.1 + 14), h.tok("accent"), 3), "the button is accent-filled");
+    h.click("sheet:open");
+    assert!(h.ui.new_playlist_name.is_some(), "the button opens the New Playlist sheet");
 }

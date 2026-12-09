@@ -5,6 +5,8 @@
 //! and result. The H-key popover displays entries newest-first; clicking
 //! an entry reinserts its expression into the display.
 
+// BL4845: this module is not yet wired into the shipped binary; keep it warning-clean without dead-code noise (its tests still run).
+#![cfg_attr(not(test), allow(dead_code))]
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
@@ -85,16 +87,12 @@ pub fn load_history() -> HistoryFile {
 /// Save history to an explicit path atomically (write to temp then rename).
 pub fn save_history_to(file: &HistoryFile, path: &std::path::Path) -> Result<(), String> {
     if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)
-            .map_err(|e| format!("create dir: {e}"))?;
+        std::fs::create_dir_all(parent).map_err(|e| format!("create dir: {e}"))?;
     }
-    let json = serde_json::to_string_pretty(file)
-        .map_err(|e| format!("serialize: {e}"))?;
+    let json = serde_json::to_string_pretty(file).map_err(|e| format!("serialize: {e}"))?;
     let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, &json)
-        .map_err(|e| format!("write tmp: {e}"))?;
-    std::fs::rename(&tmp, path)
-        .map_err(|e| format!("rename: {e}"))?;
+    std::fs::write(&tmp, &json).map_err(|e| format!("write tmp: {e}"))?;
+    std::fs::rename(&tmp, path).map_err(|e| format!("rename: {e}"))?;
     Ok(())
 }
 
@@ -102,22 +100,22 @@ pub fn save_history_to(file: &HistoryFile, path: &std::path::Path) -> Result<(),
 pub fn save_history(file: &HistoryFile) -> Result<(), String> {
     let path = history_path();
     if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)
-            .map_err(|e| format!("create dir: {e}"))?;
+        std::fs::create_dir_all(parent).map_err(|e| format!("create dir: {e}"))?;
     }
-    let json = serde_json::to_string_pretty(file)
-        .map_err(|e| format!("serialize: {e}"))?;
+    let json = serde_json::to_string_pretty(file).map_err(|e| format!("serialize: {e}"))?;
     // Atomic write: temp file + rename
     let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, &json)
-        .map_err(|e| format!("write tmp: {e}"))?;
-    std::fs::rename(&tmp, &path)
-        .map_err(|e| format!("rename: {e}"))?;
+    std::fs::write(&tmp, &json).map_err(|e| format!("write tmp: {e}"))?;
+    std::fs::rename(&tmp, &path).map_err(|e| format!("rename: {e}"))?;
     Ok(())
 }
 
 /// Append a new entry at an explicit path, prune to MAX_HISTORY, and save.
-pub fn record_calculation_at(path: &std::path::Path, expression: &str, result: &str) -> Result<(), String> {
+pub fn record_calculation_at(
+    path: &std::path::Path,
+    expression: &str,
+    result: &str,
+) -> Result<(), String> {
     let mut file = load_history_from(path);
     let timestamp = chrono::Utc::now().to_rfc3339();
     file.entries.push(HistoryEntry {
@@ -172,93 +170,110 @@ pub fn entries_newest_first() -> Vec<HistoryEntry> {
 
 #[cfg(test)]
 mod tests {
- use super::*;
+    use super::*;
 
- fn test_path(dir: &tempfile::TempDir) -> PathBuf {
- let p = dir.path().join("sankasi-calculator");
- std::fs::create_dir_all(&p).unwrap();
- p.join("history.json")
- }
+    fn test_path(dir: &tempfile::TempDir) -> PathBuf {
+        let p = dir.path().join("sankasi-calculator");
+        std::fs::create_dir_all(&p).unwrap();
+        p.join("history.json")
+    }
 
- #[test]
- fn bl2672_history_prunes_to_50_on_load() {
- let dir = tempfile::tempdir().unwrap();
- let path = test_path(&dir);
+    #[test]
+    fn bl2672_history_prunes_to_50_on_load() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = test_path(&dir);
 
- let mut file = HistoryFile::default();
- for i in 0..60 {
- file.entries.push(HistoryEntry {
- timestamp: format!("2025-01-01T00:00:{i:02}Z"),
- expression: format!("{i} + 1"),
- result: format!("{}", i + 1),
- });
- }
- save_history_to(&file, &path).unwrap();
+        let mut file = HistoryFile::default();
+        for i in 0..60 {
+            file.entries.push(HistoryEntry {
+                timestamp: format!("2025-01-01T00:00:{i:02}Z"),
+                expression: format!("{i} + 1"),
+                result: format!("{}", i + 1),
+            });
+        }
+        save_history_to(&file, &path).unwrap();
 
- let loaded = load_history_from(&path);
- assert_eq!(loaded.entries.len(), MAX_HISTORY,
- "BL2672: history must be pruned to {MAX_HISTORY} entries on load");
- assert_eq!(loaded.entries[0].expression, "10 + 1",
- "BL2672: oldest surviving entry must be index 10");
- assert_eq!(loaded.entries[49].expression, "59 + 1",
- "BL2672: newest entry must be index 59");
- }
+        let loaded = load_history_from(&path);
+        assert_eq!(
+            loaded.entries.len(),
+            MAX_HISTORY,
+            "BL2672: history must be pruned to {MAX_HISTORY} entries on load"
+        );
+        assert_eq!(
+            loaded.entries[0].expression, "10 + 1",
+            "BL2672: oldest surviving entry must be index 10"
+        );
+        assert_eq!(
+            loaded.entries[49].expression, "59 + 1",
+            "BL2672: newest entry must be index 59"
+        );
+    }
 
- #[test]
- fn bl2672_record_calculation_appends_and_prunes() {
- let dir = tempfile::tempdir().unwrap();
- let path = test_path(&dir);
+    #[test]
+    fn bl2672_record_calculation_appends_and_prunes() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = test_path(&dir);
 
- for i in 0..60 {
- record_calculation_at(&path, &format!("{i} * 2"), &format!("{}", i * 2)).unwrap();
- }
+        for i in 0..60 {
+            record_calculation_at(&path, &format!("{i} * 2"), &format!("{}", i * 2)).unwrap();
+        }
 
- let loaded = load_history_from(&path);
- assert_eq!(loaded.entries.len(), MAX_HISTORY,
- "BL2672: record_calculation must prune to {MAX_HISTORY}");
- assert_eq!(loaded.entries[0].expression, "10 * 2");
- assert_eq!(loaded.entries[49].expression, "59 * 2");
- }
+        let loaded = load_history_from(&path);
+        assert_eq!(
+            loaded.entries.len(),
+            MAX_HISTORY,
+            "BL2672: record_calculation must prune to {MAX_HISTORY}"
+        );
+        assert_eq!(loaded.entries[0].expression, "10 * 2");
+        assert_eq!(loaded.entries[49].expression, "59 * 2");
+    }
 
- #[test]
- fn bl2672_clear_history_empties_file() {
- let dir = tempfile::tempdir().unwrap();
- let path = test_path(&dir);
+    #[test]
+    fn bl2672_clear_history_empties_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = test_path(&dir);
 
- record_calculation_at(&path, "1 + 1", "2").unwrap();
- assert_eq!(load_history_from(&path).entries.len(), 1);
+        record_calculation_at(&path, "1 + 1", "2").unwrap();
+        assert_eq!(load_history_from(&path).entries.len(), 1);
 
- clear_history_at(&path).unwrap();
- assert_eq!(load_history_from(&path).entries.len(), 0,
- "BL2672: clear_history must empty all entries");
- }
+        clear_history_at(&path).unwrap();
+        assert_eq!(
+            load_history_from(&path).entries.len(),
+            0,
+            "BL2672: clear_history must empty all entries"
+        );
+    }
 
- #[test]
- fn bl2672_entries_newest_first_ordering() {
- let dir = tempfile::tempdir().unwrap();
- let path = test_path(&dir);
+    #[test]
+    fn bl2672_entries_newest_first_ordering() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = test_path(&dir);
 
- record_calculation_at(&path, "first", "1").unwrap();
- record_calculation_at(&path, "second", "2").unwrap();
- record_calculation_at(&path, "third", "3").unwrap();
+        record_calculation_at(&path, "first", "1").unwrap();
+        record_calculation_at(&path, "second", "2").unwrap();
+        record_calculation_at(&path, "third", "3").unwrap();
 
- let entries = entries_newest_first_from(&path);
- assert_eq!(entries.len(), 3);
- assert_eq!(entries[0].expression, "third",
- "BL2672: newest entry must be first in display order");
- assert_eq!(entries[2].expression, "first",
- "BL2672: oldest entry must be last in display order");
- }
+        let entries = entries_newest_first_from(&path);
+        assert_eq!(entries.len(), 3);
+        assert_eq!(
+            entries[0].expression, "third",
+            "BL2672: newest entry must be first in display order"
+        );
+        assert_eq!(
+            entries[2].expression, "first",
+            "BL2672: oldest entry must be last in display order"
+        );
+    }
 
- #[test]
- fn bl2672_persistence_survives_reload() {
- let dir = tempfile::tempdir().unwrap();
- let path = test_path(&dir);
+    #[test]
+    fn bl2672_persistence_survives_reload() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = test_path(&dir);
 
- record_calculation_at(&path, "42 / 6", "7").unwrap();
- let loaded = load_history_from(&path);
- assert_eq!(loaded.entries.len(), 1);
- assert_eq!(loaded.entries[0].expression, "42 / 6");
- assert_eq!(loaded.entries[0].result, "7");
- }
+        record_calculation_at(&path, "42 / 6", "7").unwrap();
+        let loaded = load_history_from(&path);
+        assert_eq!(loaded.entries.len(), 1);
+        assert_eq!(loaded.entries[0].expression, "42 / 6");
+        assert_eq!(loaded.entries[0].result, "7");
+    }
 }

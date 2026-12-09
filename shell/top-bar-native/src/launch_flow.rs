@@ -57,6 +57,14 @@ impl LaunchFlow {
         self.error.as_deref()
     }
 
+    /// BL4927: a refusal that another surface answers (the App Not Found dialog): the
+    /// launching tile clears and no inline error is worded, so the person sees one
+    /// response, not two.
+    pub fn refuse_quietly(&mut self) {
+        self.tile = None;
+        self.error = None;
+    }
+
     /// A new opening of the launcher starts clean.
     pub fn reset(&mut self) {
         *self = Self::default();
@@ -71,4 +79,23 @@ pub fn short_reason(reason: &str) -> String {
         None => first,
     };
     if first.is_empty() { "the launch request was refused".to_string() } else { first.to_string() }
+}
+
+#[cfg(test)]
+mod bl4927_tests {
+    use super::*;
+
+    #[test]
+    fn bl4927_refuse_quietly_clears_the_tile_and_words_no_inline_error() {
+        let mut f = LaunchFlow::default();
+        let now = Instant::now();
+        let step = f.request(Some(2), "Vim", &mut || Err(std::io::Error::other("vim is not installed")), now);
+        assert_eq!(step, Step::Stay);
+        assert!(f.error().is_some(), "the plain resolve still words the reason");
+        // the dialog path: the refusal is recorded, but the inline error is not worded
+        f.begin(Some(3), now);
+        f.refuse_quietly();
+        assert_eq!(f.tile(), None);
+        assert!(f.error().is_none(), "BL4927: no inline error when the dialog answers");
+    }
 }

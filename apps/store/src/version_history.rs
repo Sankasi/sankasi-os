@@ -211,7 +211,7 @@ pub fn draw(
         let expanded = history.expanded.contains(&i);
         let mut title = format!("v{}", release.version);
         if !release.date.is_empty() {
-            title.push_str(&format!(" — {}", release.date));
+            title.push_str(&format!(" - {}", release.date));
         }
         if !release.release_type.is_empty() && release.release_type != "stable" {
             title.push_str(&format!(" ({})", release.release_type));

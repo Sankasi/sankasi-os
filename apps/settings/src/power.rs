@@ -344,7 +344,7 @@ pub const SUSPEND_BATTERY_TIMEOUT_KEY: &str = "sleep-inactive-battery-timeout";
 /// Dropdown open animation duration per look-and-feel.md §9 fast token (ms).
 pub const SUSPEND_DROPDOWN_ANIM_MS: u64 = 140;
 
-/// Thread-local fake gsettings store for headless tests.
+// Thread-local fake gsettings store for headless tests.
 thread_local! {
     static FAKE_GSETTINGS: std::cell::RefCell<Option<std::collections::HashMap<String, u64>>> =
         const { std::cell::RefCell::new(None) };
@@ -1348,7 +1348,7 @@ fn read_battery_upower() -> Result<BatteryState, String> {
     Ok(BatteryState {
         present: true,
         percent: percent.round() as u8,
-        charging: matches!(state, "charging" | "pending-charge"),
+        charging: sankasi_power_state::is_charging(state),
         time_remaining: if state == "discharging" {
             field("time to empty")
                 .filter(|v| *v != "0 seconds")
@@ -1366,7 +1366,9 @@ fn read_battery_upower() -> Result<BatteryState, String> {
 /// Parse sysfs battery attributes into a BatteryState.
 /// Pure function testable with fixture data — no filesystem access.
 fn parse_battery_sysfs_entry(status: &str, capacity: u8, energy_now: Option<u64>, power_now: Option<u64>) -> BatteryState {
-    let charging = status == "Charging";
+    // BL4970: one source of truth for charging/discharging/full, shared with the
+    // desktop battery widget and the top bar.
+    let charging = sankasi_power_state::is_charging(status);
     let time_remaining = if charging || status == "Full" {
         None
     } else {
@@ -2777,7 +2779,7 @@ fn logind_helper_path() -> String {
 /// `lid_close_battery` maps to HandleLidSwitch, `lid_close_ac` to HandleLidSwitchExternalPower.
 pub fn logind_dropin_content(idle_action: &str, idle_secs: u64, lid_close_battery: &str, lid_close_ac: &str) -> String {
     format!(
-        "# Written by Sankasi Settings — do not edit manually.\n\
+        "# Written by Sankasi Settings - do not edit manually.\n\
          [Login]\n\
          IdleAction={idle}\n\
          IdleActionSec={secs}\n\

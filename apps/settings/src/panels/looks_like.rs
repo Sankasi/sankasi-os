@@ -65,6 +65,8 @@ thread_local! {
     /// A monitor whose scale is none of its five modes (an older config, a script): the line saying what it is.
     static CUSTOM: std::cell::RefCell<Vec<(String, String)>> = const { std::cell::RefCell::new(Vec::new()) };
     static BLOCKS: std::cell::RefCell<Vec<Block>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// BL4962: the effective workspace size each monitor's folded row stated this frame ("Workspace 1920 \u{d7} 1080"), for tests.
+    static WORKSPACE: std::cell::RefCell<Vec<(String, String)>> = const { std::cell::RefCell::new(Vec::new()) };
     static CARD_RECTS: std::cell::RefCell<Vec<(i32, i32, u32, u32)>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
@@ -115,6 +117,7 @@ pub fn occurrences(needle: &str) -> usize {
 }
 
 pub(super) fn begin_frame() {
+    WORKSPACE.with(|d| d.borrow_mut().clear());
     TITLES.with(|d| d.borrow_mut().clear());
     EDGES.with(|d| d.borrow_mut().clear());
     DRAWN.with(|d| d.borrow_mut().clear());
@@ -353,6 +356,16 @@ pub(super) fn block(
         // the text column: the group's name, the size in use, the scale in secondary text
         let tx = mx + mw + FOLDED_TEXT_GAP;
         draw_text(buf, font, tx, my + 2, &title, muted);
+        // BL4962: the effective workspace size the chosen scale gives, stated plainly so the
+        // review's "clear effective workspace dimensions" is said in words, not implied by a card.
+        if live {
+            let (ww, wh) = shown.map(|m| (m.width, m.height)).unwrap_or_else(|| {
+                ((native.0 as f64 / scale).round() as u32, (native.1 as f64 / scale).round() as u32)
+            });
+            let workspace = format!("Workspace {} \u{d7} {}", ww, wh);
+            draw_text(buf, font, tx + font.measure(&title).ceil() as i32 + 12, my + 2, &workspace, muted);
+            WORKSPACE.with(|w| w.borrow_mut().push((name.to_string(), workspace)));
+        }
         let (value, secondary) = match shown {
             Some(m) => (format!("{} \u{d7} {}", m.width, m.height), if m.default { format!("Default \u{b7} {}", m.detail()) } else { m.detail() }),
             None => {
@@ -530,3 +543,9 @@ pub(crate) fn assert_paints_scale(frame: &Renderer, theme: &Theme, name: &str, p
 #[cfg(test)]
 #[path = "bl2094_tests.rs"]
 mod bl2094_tests;
+
+/// BL4962 test support: the effective workspace size monitor `name`'s folded row stated this frame.
+#[cfg(test)]
+pub(crate) fn workspace_label(name: &str) -> Option<String> {
+    WORKSPACE.with(|w| w.borrow().iter().find(|(n, _)| n == name).map(|(_, t)| t.clone()))
+}

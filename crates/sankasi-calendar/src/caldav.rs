@@ -6,9 +6,8 @@
 //! `SyncTransport` that fetches/puts events by UID. The engine handles ETags,
 //! conflict detection, `.conflict` file creation, and the auto-sync timer.
 
-use crate::event::{Event, Local};
-use crate::store::{Store, StoreError};
-use chrono::NaiveDateTime;
+use crate::event::Event;
+use crate::store::Store;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};

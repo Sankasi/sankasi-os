@@ -9,6 +9,9 @@ pub mod fullscreen;
 /// BL4160: UI layer — empty-state tile, body text, and "Open file…" button.
 pub mod ui;
 
+/// BL4992: XDG desktop portal file chooser for Open (Ctrl+O).
+pub mod portal;
+
 // ---------------------------------------------------------------------------
 // BL2861: Playlist sidebar model
 // ---------------------------------------------------------------------------

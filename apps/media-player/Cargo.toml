@@ -18,6 +18,7 @@ log = "0.4"
 serde = { version = "1", features = ["derive"] }
 sankasi-toolkit = { path = "../../crates/sankasi-toolkit" }
 sankasi-ui = { path = "../../crates/sankasi-ui" }
+zbus = { version = "4", default-features = false, features = ["tokio"] }
 
 [dev-dependencies]
 tempfile = "3"

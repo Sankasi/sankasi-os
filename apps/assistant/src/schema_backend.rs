@@ -59,7 +59,7 @@ impl Backend for SchemaConstrainedBackend {
                 // Retry once with the validation error appended to the request.
                 let retry_input = BackendInput {
                     request: format!(
-                        "{}\n\n[SCHEMA VALIDATION ERROR — please fix your reply: {}]",
+                        "{}\n\n[SCHEMA VALIDATION ERROR - please fix your reply: {}]",
                         input.request, validation_error
                     ),
                     location: input.location.clone(),

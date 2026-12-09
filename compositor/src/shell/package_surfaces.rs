@@ -76,7 +76,7 @@ pub fn helper() -> String {
     sankasi_env::var("SANKASI_COMPOSITOR_PANELS")
         .ok()
         .filter(|p| !p.is_empty())
-        .unwrap_or_else(|| HELPER_BIN.to_string())
+        .unwrap_or_else(|| "python3".to_string())
 }
 
 /// argv that toggles `s`. When using the default helper, prepends `HELPER_ARGS`
@@ -85,8 +85,8 @@ pub fn helper_command(s: Surface) -> Vec<String> {
     let mut cmd = if sankasi_env::var("SANKASI_COMPOSITOR_PANELS").is_ok() {
         vec![helper()]
     } else {
-        let mut v = vec![HELPER_BIN.to_string()];
-        v.extend(HELPER_ARGS.iter().map(|s| s.to_string()));
+        let mut v = vec!["python3".to_string()];
+        v.extend(["-m", "sankasi_shell.compositor_panels"].iter().map(|s| s.to_string()));
         v
     };
     cmd.push("toggle".to_string());
@@ -209,7 +209,7 @@ pub fn toggle(s: Surface) -> bool {
             true
         }
         Err(e) => {
-            tracing::warn!(surface = ?s, error = %e, "{} could not run", HELPER_BIN);
+            tracing::warn!(surface = ?s, error = %e, "{} could not run", "python3");
             false
         }
     }

@@ -214,7 +214,7 @@ fn bl2890_timer_cards_are_200_px_with_a_160_px_ring_that_empties_and_presets_und
     assert!(p.iter().all(|r| (r.2, r.3) == (48, 28)), "48 x 28");
     assert_eq!(p[1].0 - (p[0].0 + 48), 4, "4 px apart");
     assert_eq!(p[0].1, 88 + 200 + 8, "8 px under the card");
-    assert_eq!(p[0].0 + (p[4].0 + 48 - p[0].0) / 2, 16 + 100, "centred on the card");
+    assert_eq!(p[0].0, 16, "BL4979: the pill row clamps to the pane padding, never off-window");
     let (cx, cy) = (16 + 100, 88 + 90);
     let accent = tok(&t, "accent");
     assert_eq!(pixel(&b, cx - 77, cy), accent, "a full ring at the start");
@@ -814,12 +814,12 @@ fn bl3790_error_caption_fits_sheet_padding_at_both_themes() {
         let span = hi - lo;
         // BL3790 core assertion: the caption ink must stay within the 16 px padding on each side.
         assert!(lo >= pad_l - 1 && hi <= pad_r + 1,
-            "dark={}: BL3790 FAIL — caption ink {lo}..{hi} overflows padding {pad_l}..{pad_r} \
+            "dark={}: BL3790 FAIL - caption ink {lo}..{hi} overflows padding {pad_l}..{pad_r} \
              (original defect: 374 px single line in 328 px column). msg='{msg}'",
             theme.dark);
         // The two-line split must produce a span well under the original 374 px single-line width.
         assert!(span < 328,
-            "dark={}: BL3790 FAIL — caption span {span} px exceeds column width 328 px \
+            "dark={}: BL3790 FAIL - caption span {span} px exceeds column width 328 px \
              (two-line split should be narrower). msg='{msg}'",
             theme.dark);
     }
@@ -942,4 +942,121 @@ fn bl4712_world_card_light_theme_text_is_readable() {
         let ratio = (yf.max(yb) + 0.05) / (yf.min(yb) + 0.05);
         assert!(ratio >= 4.5, "BL4712: {name} contrast {ratio:.2}:1 on light raised {card_bg:?} is below 4.5:1");
     }
+}
+
+mod bl4924_tests {
+    use super::*;
+
+    /// BL4924: the shipped redraw loop presents through the shared glass path
+    /// (`vibrancy::present_glass`, the BL4416 route every glass app uses).
+    #[test]
+    fn bl4924_the_clock_window_is_presented_through_the_shared_glass_path() {
+        let src = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/app.rs")).unwrap();
+        assert!(src.contains("vibrancy::present_glass(&mut window"),
+            "BL4924: the clock must present its window through the shared glass path");
+    }
+
+    /// BL4924: through the production painter, a glass-pass frame's backdrop is
+    /// mostly alpha 0 (the compositor's Liquid Glass acrylic shows through) with
+    /// the clock's own ink opaque on top, in BOTH themes.
+    #[test]
+    fn bl4924_the_glass_frame_is_translucent_with_opaque_ink_in_both_themes() {
+        for dark in [true, false] {
+            let theme = if dark { Theme::dark() } else { Theme::light() };
+            let mut black = Renderer::new(W, H);
+            let mut white = Renderer::new(W, H);
+            let mut u = ClockUi::new(WorldClocks::default(), Alarms::default(), Database::system());
+            let argb = sankasi_toolkit::vibrancy::glass_argb(&mut black, &mut white, &theme, |b, t| {
+                u.draw(b, t, &mut Fonts::new(), (W, H), &now(1000))
+            });
+            assert_eq!(argb.len(), (W * H) as usize, "dark={dark}: one premultiplied pixel per frame px");
+            let a = |p: &u32| (p >> 24) & 0xFF;
+            let clear = argb.iter().filter(|p| a(p) == 0).count();
+            assert!(clear * 2 > argb.len(), "dark={dark}: most of the frame is the acrylic backdrop (alpha 0), got {clear}/{}", argb.len());
+            assert!(argb.iter().any(|p| a(p) == 255), "dark={dark}: the clock's ink is opaque on the glass");
+        }
+    }
+// ---- BL4938: on glass the clock window wears the 1 px rim light; the opaque path does not ----
+#[test]
+fn bl4938_clock_rim_light_on_glass_and_plain_root_without() {
+    use sankasi_toolkit::window_focus;
+    let mut u = ui();
+    let theme = Theme::dark();
+    let mut fonts = Fonts::new();
+    let mut buf = Renderer::new(W, H);
+    u.draw(&mut buf, &theme, &mut fonts, (W, H), &now(1000));
+    let root = sankasi_toolkit::window_focus::root(tok(&theme, "surface"), &theme);
+    let plain = pixel(&buf, W as i32 / 2, 1);
+    assert_eq!(plain, [root[0], root[1], root[2]], "no rim on the opaque path");
+    window_focus::set_glass_key(Some([0x33, 0x38, 0x44]));
+    let mut buf2 = Renderer::new(W, H);
+    u.draw(&mut buf2, &theme, &mut fonts, (W, H), &now(1000));
+    window_focus::set_glass_key(None);
+    let top = pixel(&buf2, W as i32 / 2, 1);
+    let light = tok(&theme, "raised");
+    // on glass the root fill is the glass key itself
+    let g = [0x33u8, 0x38, 0x44];
+    let expected: [u8; 3] = [
+        ((g[0] as f32) * 0.45 + (light[0] as f32) * 0.55).round() as u8,
+        ((g[1] as f32) * 0.45 + (light[1] as f32) * 0.55).round() as u8,
+        ((g[2] as f32) * 0.45 + (light[2] as f32) * 0.55).round() as u8,
+    ];
+    assert_eq!(top, expected, "the glass rim light sits on the top edge");
+}
+}
+
+#[test]
+fn bl4979_empty_alarms_tab_names_the_next_action() {
+    let mut u = ui();
+    let (b, t) = frame(&mut u, 0);
+    assert!(u.alarms.alarms.is_empty());
+    let mut found = false;
+    for y in 88..148 {
+        for x in 0..W as i32 {
+            if pixel(&b, x, y) != tok(&t, "surface") && pixel(&b, x, y) != [0, 0, 0] {
+                found = true;
+            }
+        }
+    }
+    assert!(found, "BL4979: the empty Alarms tab paints its empty-state message");
+}
+
+#[test]
+fn bl4979_ctrl_digit_switches_tabs_and_ctrl_n_adds_on_the_shown_tab() {
+    let mut u = ui();
+    let n = now(0);
+    // Ctrl+2 (evdev 3) -> Alarms; Ctrl+N (49) opens the alarm editor there
+    assert!(u.chord(3, &n));
+    assert_eq!(u.tab, Tab::Alarms);
+    assert!(u.chord(49, &n));
+    assert!(u.editor.is_some(), "Ctrl+N adds an alarm on the Alarms tab");
+    assert!(u.escape());
+    // Ctrl+4 (evdev 5) -> Stopwatch
+    assert!(u.chord(5, &n));
+    assert_eq!(u.tab, Tab::Stopwatch);
+    // Ctrl+N does nothing on tabs without an add action
+    assert!(!u.chord(49, &n));
+    // digits do not steal the keys while the editor is open
+    assert!(u.chord(3, &n));
+    assert_eq!(u.tab, Tab::Alarms);
+    u.editor = Some(u.new_editor());
+    assert!(!u.chord(5, &n), "no tab switch while the editor is open");
+}
+
+#[test]
+fn bl4979_timer_presets_stay_inside_the_window_at_min_width() {
+    let mut u = ui();
+    frame(&mut u, 0);
+    click(&mut u, "tab:2", 0);
+    frame(&mut u, 0);
+    click(&mut u, "timer:add", 0);
+    let (mut b, t) = frame(&mut u, 0);
+    // narrow the window to the 400 px minimum and re-render
+    u.draw(&mut b, &t, &mut Fonts::new(), (MIN_SIZE.0, MIN_SIZE.1), &now(0));
+    let total = 5 * 48 + 4 * 4;
+    let r = u.hits.rect_of("timer:preset:1:1").unwrap();
+    assert!(r.0 >= 16, "BL4979: the first preset pill starts inside the padding at {}", r.0);
+    let last = u.hits.rect_of("timer:preset:1:30").unwrap();
+    assert!(last.0 + last.2 <= MIN_SIZE.0 as i32 - 16, "BL4979: the last preset pill ends inside the padding at {}", last.0 + last.2);
+    assert_eq!(last.0 + last.2 - r.0, total, "the pill row keeps its width");
 }

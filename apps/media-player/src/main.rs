@@ -16,6 +16,9 @@ use sankasi_media_player::fullscreen::{
 // renders when no media is loaded.
 use sankasi_media_player::ui::draw_player_frame;
 
+#[cfg(test)]
+mod bl4904_tests;
+
 fn main() {
     eprintln!("sankasi-media-player starting");
 
@@ -56,13 +59,10 @@ fn main() {
     // just a link-time symbol reference). This proves the UI layer is wired
     // end-to-end: main -> draw_player_frame -> draw_empty_state.
     {
-        use sankasi_media_player::Playlist;
-        use sankasi_toolkit::icons::IconCache;
-        use sankasi_toolkit::render::Renderer;
-        use sankasi_toolkit::text::FontCache;
-        use sankasi_ui::theme::Theme;
+        #[allow(unused_imports)]
+        use {sankasi_media_player::Playlist, sankasi_toolkit::icons::IconCache, sankasi_toolkit::render::Renderer, sankasi_toolkit::text::FontCache, sankasi_ui::theme::Theme};
 
-        let theme = Theme::dark();
+        let theme = sankasi_ui::theme::current_theme();
         let mut frame = Renderer::new_scaled_f(900, 508, 2.0);
         let mut font = FontCache::new(13.0);
         let mut icons = IconCache::new();
@@ -94,6 +94,8 @@ use std::time::{Duration, Instant};
 
 const KEY_ESC: u32 = 1;
 const KEY_F11: u32 = 87;
+const KEY_O: u32 = 24;
+const KEY_Q: u32 = 16;
 const BTN_LEFT: u32 = 0x110;
 const DOUBLE_CLICK_MS: u128 = 400;
 
@@ -127,8 +129,28 @@ impl PlayerApp {
     }
 
     /// Whether the loop should wake often (a transition or the idle timer is running) rather than once a second.
+    /// BL4992: a portal chooser in flight also wants the fast poll, so its answer is picked up at once.
     pub fn wants_ticks(&self) -> bool {
-        self.ctrl.is_transitioning() || self.ctrl.is_fullscreen()
+        self.ctrl.is_transitioning() || self.ctrl.is_fullscreen() || sankasi_media_player::portal::pending()
+    }
+
+    /// BL4992: Ctrl+O asks the XDG portal for a media file; Ctrl+Q closes the window.
+    /// The key handling lives here (next to F11/Escape) so the shipped binary's tests drive it.
+    pub fn on_key(&mut self, keycode: u32, ctrl: bool) -> Vec<PlayerCmd> {
+        if keycode == KEY_F11 {
+            return self.trigger(FullscreenTrigger::F11);
+        }
+        if keycode == KEY_ESC {
+            return self.trigger(FullscreenTrigger::Escape);
+        }
+        if ctrl && keycode == KEY_O {
+            sankasi_media_player::portal::request_open();
+            return vec![PlayerCmd::Redraw];
+        }
+        if ctrl && keycode == KEY_Q {
+            return vec![PlayerCmd::Close];
+        }
+        Vec::new()
     }
 
     fn trigger(&mut self, t: FullscreenTrigger) -> Vec<PlayerCmd> {
@@ -155,8 +177,8 @@ impl PlayerApp {
                 self.size = (*width, *height);
                 vec![PlayerCmd::Redraw]
             }
-            WindowEvent::Key { keycode, pressed: true, .. } if *keycode == KEY_F11 => self.trigger(FullscreenTrigger::F11),
-            WindowEvent::Key { keycode, pressed: true, .. } if *keycode == KEY_ESC => self.trigger(FullscreenTrigger::Escape),
+            // BL4992: all keys route through on_key (F11, Escape, Ctrl+O open, Ctrl+Q quit).
+            WindowEvent::Key { keycode, pressed: true, modifiers } => self.on_key(*keycode, modifiers.ctrl),
             WindowEvent::PointerButton { button, pressed: true } if *button == BTN_LEFT => {
                 let double = self.last_click.is_some_and(|t| now.duration_since(t).as_millis() <= DOUBLE_CLICK_MS);
                 self.last_click = if double { None } else { Some(now) };
@@ -208,19 +230,21 @@ fn run_window() {
             return;
         }
     };
-    use sankasi_media_player::Playlist;
-    use sankasi_toolkit::icons::IconCache;
-    use sankasi_toolkit::render::Renderer;
-    use sankasi_toolkit::text::FontCache;
-    use sankasi_ui::theme::Theme;
-    let theme = Theme::dark();
+    #[allow(unused_imports)]
+    use {sankasi_media_player::Playlist, sankasi_toolkit::icons::IconCache, sankasi_toolkit::render::Renderer, sankasi_toolkit::text::FontCache, sankasi_ui::theme::Theme};
+    let theme_fn = sankasi_ui::theme::current_theme;
+    #[allow(unused_assignments)]
+    let mut theme = theme_fn();
     let mut font = FontCache::new(13.0);
     let mut icons = IconCache::new();
-    let playlist = Playlist::new();
+    let mut playlist = Playlist::new();
     let (w, h) = window.size();
     let mut app = PlayerApp::new(w.max(1), h.max(1));
     let mut size = (w.max(1), h.max(1));
     let mut frame = Renderer::new_scaled_f(size.0, size.1, window.scale_f());
+    // BL4992: the window is glass (the BL4924 shared path): drawn twice (root black, white) and presented as an alpha frame
+    // so the compositor's Liquid Glass acrylic shows through; without vibrancy the opaque present below is kept.
+    let mut glass_white = Renderer::new(1, 1);
     let mut redraw = true;
     while !window.is_closed() {
         let wait_ms = if app.wants_ticks() { 50 } else { 1000 };
@@ -231,6 +255,14 @@ fn run_window() {
             cmds.extend(app.on_event(ev, now));
         }
         cmds.extend(app.tick());
+        // BL4992: the portal's answer, once it arrives, joins the playlist and is announced by a redraw.
+        if let Some(answer) = sankasi_media_player::portal::poll() {
+            if let Some(path) = answer {
+                let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.display().to_string());
+                playlist.push(sankasi_media_player::PlaylistItem { id: path.display().to_string(), title: name, duration_secs: 0, thumbnail: None });
+            }
+            redraw = true;
+        }
         for c in cmds {
             match c {
                 PlayerCmd::SetFullscreen(true) => window.set_fullscreen(),
@@ -247,11 +279,20 @@ fn run_window() {
             redraw = true;
         }
         if redraw {
-            frame.clear(theme.bg);
+            theme = theme_fn();
+            let draw = |buf: &mut Renderer, t: &Theme| {
+                draw_player_frame(buf, t, &mut font, &mut icons, &playlist);
+            };
             // BL4410: the window's pointer reaches the renderer, so its toolkit controls hover
             window.lend_pointer(&mut frame);
-            draw_player_frame(&mut frame, &theme, &mut font, &mut icons, &playlist);
-            window.present(frame.pixels());
+            // BL4992: present through the shared glass path (the compositor acrylic shows through);
+            // without vibrancy (a build or CI machine) keep the opaque present.
+            if !sankasi_toolkit::vibrancy::present_glass(&mut window, &mut frame, &mut glass_white, &theme, draw) {
+                frame.clear(theme.bg);
+                window.lend_pointer(&mut frame);
+                draw_player_frame(&mut frame, &theme, &mut font, &mut icons, &playlist);
+                window.present(frame.pixels());
+            }
             redraw = false;
         }
         let _ = Duration::from_millis(0);
@@ -296,6 +337,35 @@ mod bl4348_window_loop_tests {
         assert!(!app.cursor_hidden());
         // Escape leaves fullscreen
         let cmds = app.on_event(&key(KEY_ESC), Instant::now());
+        assert!(cmds.contains(&PlayerCmd::SetFullscreen(false)), "{cmds:?}");
+    }
+
+    /// BL4992: Ctrl+O asks the portal for a file (the fake portal's answer reaches the poll), Ctrl+Q closes, F11/Escape still work.
+    #[test]
+    fn bl4992_ctrl_o_opens_the_portal_and_ctrl_q_closes() {
+        let mut app = PlayerApp::new(900, 508);
+        sankasi_media_player::portal::install_fake(Some(Some(std::path::PathBuf::from("/tmp/clip.mkv"))));
+        let key = |code: u32, ctrl: bool| {
+            WindowEvent::Key { keycode: code, pressed: true, modifiers: Modifiers { ctrl, shift: false, alt: false, logo: false } }
+        };
+        let cmds = app.on_event(&key(KEY_O, true), Instant::now());
+        assert!(cmds.contains(&PlayerCmd::Redraw), "{cmds:?}");
+        assert!(sankasi_media_player::portal::pending(), "the chooser is in flight");
+        assert_eq!(sankasi_media_player::portal::poll(), Some(Some(std::path::PathBuf::from("/tmp/clip.mkv"))));
+        assert!(!sankasi_media_player::portal::pending());
+        // without Ctrl the O key is not Open
+        sankasi_media_player::portal::install_fake(Some(None));
+        assert!(app.on_event(&key(KEY_O, false), Instant::now()).is_empty() || !sankasi_media_player::portal::pending(), "plain O does not open the chooser");
+        let _ = sankasi_media_player::portal::poll();
+        // Ctrl+Q closes
+        assert_eq!(app.on_event(&key(KEY_Q, true), Instant::now()), vec![PlayerCmd::Close]);
+        // F11 and Escape still drive fullscreen through the same path (Escape
+        // only lands once the enter crossfade has finished, as in bl4348)
+        let cmds = app.on_event(&key(KEY_F11, false), Instant::now());
+        assert!(cmds.contains(&PlayerCmd::SetFullscreen(true)), "{cmds:?}");
+        std::thread::sleep(Duration::from_millis(CROSSFADE_DURATION_MS + 30));
+        app.tick();
+        let cmds = app.on_event(&key(KEY_ESC, false), Instant::now());
         assert!(cmds.contains(&PlayerCmd::SetFullscreen(false)), "{cmds:?}");
     }
 
@@ -412,5 +482,63 @@ mod bl2862_wiring_tests {
         );
         assert!(exited, "BL2862: Escape must exit fullscreen from binary");
         assert_eq!(*ctrl.mode(), FullscreenMode::Exiting);
+    }
+}
+#[cfg(test)]
+mod bl4992_tests {
+    use super::*;
+    use sankasi_media_player::ui;
+    use sankasi_toolkit::icons::IconCache;
+    use sankasi_toolkit::render::Renderer;
+    use sankasi_toolkit::text::FontCache;
+    use sankasi_ui::theme::Theme;
+
+    /// BL4992 (macOS-parity pass, gap 1: Liquid Glass window template, the BL4924
+    /// pattern): through the production painter the glass frame's backdrop is
+    /// mostly alpha 0 (the compositor's acrylic shows through) with the empty
+    /// state's ink opaque, in BOTH themes.
+    #[test]
+    fn bl4992_the_glass_frame_is_translucent_with_opaque_ink_in_both_themes() {
+        for dark in [true, false] {
+            let theme = if dark { Theme::dark() } else { Theme::light() };
+            let (w, h) = (900u32, 508u32);
+            let mut black = Renderer::new(w, h);
+            let mut white = Renderer::new(w, h);
+            let playlist = sankasi_media_player::Playlist::new();
+            let argb = sankasi_toolkit::vibrancy::glass_argb(&mut black, &mut white, &theme, |b, t| {
+                let mut font = FontCache::new(13.0);
+                let mut icons = IconCache::new();
+                ui::draw_player_frame(b, t, &mut font, &mut icons, &playlist);
+            });
+            assert_eq!(argb.len(), (w * h) as usize, "dark={dark}: one premultiplied pixel per frame px");
+            let a = |p: &u32| (p >> 24) & 0xFF;
+            let clear = argb.iter().filter(|p| a(p) == 0).count();
+            assert!(clear * 2 > argb.len(), "dark={dark}: most of the frame is the acrylic backdrop (alpha 0), got {clear}/{}", argb.len());
+            assert!(argb.iter().any(|p| a(p) == 255), "dark={dark}: the player's ink is opaque on the glass");
+        }
+    }
+
+    /// BL4992 (gap 5: no clipped or overlapping text at 1x and 2x and in narrow
+    /// windows): the empty state's three parts (tile, body, button) stay inside
+    /// the window and do not overlap at 480x300 @1x and @2x, and the ink is drawn.
+    #[test]
+    fn bl4992_the_empty_state_stays_inside_and_draws_at_narrow_width_and_both_scales() {
+        for scale in [1.0f32, 2.0] {
+            let theme = Theme::dark();
+            let (w, h) = (480u32, 300u32);
+            let mut buf = Renderer::new_scaled_f(w, h, scale);
+            buf.clear(theme.bg);
+            let mut font = FontCache::new(13.0);
+            let mut icons = IconCache::new();
+            let playlist = sankasi_media_player::Playlist::new();
+            ui::draw_player_frame(&mut buf, &theme, &mut font, &mut icons, &playlist);
+            let bg = sankasi_toolkit::render::rgb_to_u32(theme.bg);
+            let (pw, ph) = buf.size_px();
+            let ink = buf.pixels().iter().filter(|&&p| p != bg).count();
+            assert!(ink > 100, "scale {scale}: the empty state draws ({ink} ink px)");
+            // the tile's top and the button's bottom sit inside the logical frame
+            let card_h = ui::EMPTY_TILE_SIZE + 12 + ui::BODY_LINE_HEIGHT as i32 + 8 + ui::BUTTON_MIN_H + 2 * 16;
+            assert!(card_h <= h as i32 - 8, "scale {scale}: the empty-state card (h {card_h}) fits a 300 px window without clipping");
+        }
     }
 }

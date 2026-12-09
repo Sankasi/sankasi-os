@@ -2489,7 +2489,7 @@ impl BackendHandle {
         // fallback path (record_gpu_stall_fallback → software composition).
         // The hook is cleared automatically after one successful GPU retry.
         if crate::hang::gpu_stall_hook_active() {
-            warn!("BL2124: GPU stall hook active — simulating GPU hang");
+            warn!("BL2124: GPU stall hook active - simulating GPU hang");
             crate::hang::record_gpu_stall_fallback();
             return false;
         }
@@ -3873,7 +3873,7 @@ impl BackendHandle {
                             error!(
                                 output_index = i,
                                 crtc = out.crtc_id,
-                                "multi-output: SETCRTC EINVAL — CRTC permanently failed, stopping retries"
+                                "multi-output: SETCRTC EINVAL - CRTC permanently failed, stopping retries"
                             );
                         } else {
                             warn!(
@@ -4666,7 +4666,7 @@ pub fn log_gpu_startup_probe(path: &GpuStartupPath) {
                 reason = %reason,
                 "STARTUP PROBE: compositor fell back to CPU software composition"
             );
-            eprintln!("[sankasi-compositor] STARTUP PROBE: CPU fallback — {reason}");
+            eprintln!("[sankasi-compositor] STARTUP PROBE: CPU fallback - {reason}");
         }
     }
 }
@@ -4690,6 +4690,17 @@ pub fn log_gpu_startup_probe(path: &GpuStartupPath) {
 /// instead of running `choose_connector`. This is required for secondary
 /// outputs so each binds to its intended connector rather than re-selecting
 /// the primary.
+/// BL4941: SET_MASTER fails with these errnos when another DRM master already
+/// holds the device (EBUSY), the fd/caller cannot take master (EINVAL), or the
+/// caller lacks CAP_SYS_ADMIN while master is held (EACCES — verified live on
+/// the test laptop: the raw-open fallback against a running session gets errno 13, and
+/// SETCRTC would fail with the same EACCES anyway). Within this fallback branch
+/// libseat has already failed, so EACCES means master is held by someone else:
+/// refuse to start, do not fight.
+fn bl4941_master_conflict(errno: i32) -> bool {
+    errno == libc::EBUSY || errno == libc::EINVAL || errno == libc::EACCES
+}
+
 fn init_drm_output(
     device: &str,
     width: u32,
@@ -4746,13 +4757,32 @@ fn init_drm_output(
         // Row 909: acquire DRM master so SETCRTC can displace fbcon.
         // Without this, fbcon holds master and all modeset ioctls fail silently.
         // DRM_IOCTL_SET_MASTER = _IO('d', 0x1e) = 0x641e.
+        // BL4941: when another compositor already holds DRM master on this seat
+        // (e.g. the greeter compositor survived the login hand-off), SET_MASTER
+        // fails with EBUSY/EINVAL. Refuse to start instead of fighting over the
+        // device: two masters flipping the same CRTC is the the test laptop flicker.
         const DRM_IOCTL_SET_MASTER: libc::c_ulong = 0x641e;
         let ret = unsafe { libc::ioctl(raw_fd, DRM_IOCTL_SET_MASTER as _, 0) };
         if ret != 0 {
+            let err = std::io::Error::last_os_error();
+            let errno = err.raw_os_error().unwrap_or(0);
+            if bl4941_master_conflict(errno) {
+                unsafe { libc::close(raw_fd) };
+                error!(
+                    "BL4941: another compositor already holds DRM master on {} (errno={}): \
+                     refusing to start rather than fighting over the display; exiting",
+                    device, errno
+                );
+                // BL4941: this is fatal at startup, not a fallback: returning None
+                // only demotes this output and the compositor would carry on headless
+                // (still launching apps, still an extra process on the seat). Refuse
+                // means the process exits; start-session/greetd then sees the failure.
+                std::process::exit(77);
+            }
             warn!(
-                "drmSetMaster failed (errno={}), continuing anyway — \
+                "drmSetMaster failed (errno={}), continuing anyway - \
                  compositor may not be able to set display mode",
-                std::io::Error::last_os_error().raw_os_error().unwrap_or(0)
+                errno
             );
         } else {
             info!("acquired DRM master via raw ioctl");
@@ -5329,7 +5359,7 @@ fn init_drm_output(
             Err(e) => warn!(error = %e, "display: could not set the connector content type"),
         }
     }
-    info!("initial SETCRTC succeeded — display active");
+    info!("initial SETCRTC succeeded - display active");
 
     // BL1792: this must come BEFORE the properties are read. The kernel lists a property flagged ATOMIC (FB_ID, CRTC_ID, ACTIVE,
     // MODE_ID, IN_FENCE_FD) to a client only once it has enabled DRM_CLIENT_CAP_ATOMIC; read earlier they resolve to id 0, the
@@ -7641,6 +7671,21 @@ mod drm_struct_tests {
     fn display_scale_default_is_two() {
         let cfg = crate::config::platform_files::DesktopConfig::default();
         assert_eq!(cfg.display_scale, 2.0);
+    }
+
+    /// BL4941: SET_MASTER returning EBUSY, EINVAL or EACCES means another
+    /// compositor holds DRM master on the seat (EACCES is verified live on the test laptop:
+    /// the raw-open fallback against a running session gets errno 13, and
+    /// SETCRTC fails with the same EACCES); the compositor must refuse to start
+    /// instead of fighting over the device. Other errnos (ENODEV on a gone
+    /// device) are not a master fight and keep the old "continue anyway" path.
+    #[test]
+    fn bl4941_master_conflict_errnos_refuse_to_start() {
+        assert!(bl4941_master_conflict(libc::EBUSY));
+        assert!(bl4941_master_conflict(libc::EINVAL));
+        assert!(bl4941_master_conflict(libc::EACCES));
+        assert!(!bl4941_master_conflict(libc::ENODEV));
+        assert!(!bl4941_master_conflict(0));
     }
 }
 

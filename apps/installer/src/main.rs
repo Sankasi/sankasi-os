@@ -5,6 +5,11 @@
 //! Uses sankasi-toolkit for window/render/tokens.
 
 #[cfg(test)]
+use crate::look::Field as InputField;
+use crate::state::{InstallerState, Step};
+#[cfg(test)]
+use crate::state::PasswordStrength;
+#[cfg(test)]
 mod bl1158_tests;
 mod install;
 mod language_flags;
@@ -32,9 +37,12 @@ mod bl4746_tests;
 #[cfg(test)]
 #[path = "bl4470_tests.rs"]
 mod bl4470_tests;
+#[cfg(test)]
 #[path = "bl4744_tests.rs"]
 mod bl4744_tests;
+#[cfg(test)]
 mod bl4811_tests;
+#[cfg(test)]
 mod bl4821_tests;
 #[cfg(test)]
 mod bl4410_hover_tests;
@@ -110,10 +118,13 @@ mod bl4325_tests;
 mod bl2546_tests;
 #[cfg(test)]
 mod bl3265_tests;
+#[cfg(test)]
 mod bl2547_tests;
+#[cfg(test)]
 mod bl2712_tests;
 #[cfg(test)]
 mod bl3038_tests;
+#[cfg(test)]
 mod bl2543_tests;
 #[cfg(test)]
 mod bl1198_tests;
@@ -121,7 +132,9 @@ mod bl1198_tests;
 
 #[cfg(test)]
 mod bl4839_tests;
+#[cfg(test)]
 mod bl2458_tests;
+#[cfg(test)]
 mod bl3514_tests;
 #[cfg(test)]
 mod bl3513_tests;
@@ -141,12 +154,10 @@ use log::{info, warn};
 use sankasi_toolkit::render::Renderer;
 use sankasi_toolkit::text::FontCache;
 use sankasi_toolkit::widgets::Card;
-use crate::look::Field as InputField;
 use crate::state::PartitionMode;
 use sankasi_toolkit::window::{Window, WindowConfig, WindowEvent};
 use sankasi_ui::theme::Theme;
 
-use crate::state::{InstallerState, PasswordStrength, Step};
 
 /// The install configuration an unattended run uses, from the command line / preseed values. A crypt(3) hash (`$6$...`) is
 /// applied as a hash, anything else as a plain password; none leaves the account without one. OEM mode creates no user.
@@ -987,7 +998,7 @@ fn draw_step(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, state: &In
     let content_h = want.min(avail - button_room).max(want.min(120));
     draw_step_content(buf, theme, font, col_x, header_bottom, col_w, content_h, state);
 
-    let needs_ack = state.step == Step::DiskSelect && state.selected_disk_has_os();
+    let _needs_ack = state.step == Step::DiskSelect && state.selected_disk_has_os();
     let erase_install = false;
     let next_label = primary_label(state);
     let btn_h: u32 = 40;
@@ -1123,7 +1134,7 @@ fn draw_welcome(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32,
 /// BL4809: the live medium's explanation, wrapped with the shared helper to the row's text width so it never
 /// escapes its card at any supported width.
 pub fn live_medium_explanation_lines(font: &FontCache, text_w: f32) -> Vec<String> {
-    look::wrap_text(font, "The medium the installer runs from — not an installation destination.", text_w)
+    look::wrap_text(font, "The medium the installer runs from - not an installation destination.", text_w)
 }
 
 fn draw_disk_select(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y: i32, w: i32, h: i32, state: &InstallerState) {
@@ -1183,7 +1194,7 @@ fn draw_disk_select(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: 
         // line 3 (BL4337): what is on the disk, in words; the capacity bar only when there is something to measure (an empty disk's bar meant nothing)
         // BL4809: the live medium's explanation wraps within the row (it used to run past the card on one line); its capacity bar is
         // skipped so a second wrapped line cannot collide with it (the medium's used space says nothing about a destination anyway).
-        let parts = if unavailable { "The medium the installer runs from — not an installation destination.".to_string() } else { look::disk_partitions_line(disk) };
+        let parts = if unavailable { "The medium the installer runs from - not an installation destination.".to_string() } else { look::disk_partitions_line(disk) };
         look::with_fonts(|f| {
             let lines = live_medium_explanation_lines(&f.caption, (right - tx) as f32);
             let line_h = f.caption.line_height().round() as i32;

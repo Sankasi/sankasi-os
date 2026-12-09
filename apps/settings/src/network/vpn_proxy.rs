@@ -376,7 +376,7 @@ pub fn import_vpn_config(filename: &str, content: &str) -> Result<VpnConnection,
         Some(VpnProtocol::NmConnection) => parse_nmconnection_config(filename, content),
         Some(VpnProtocol::Pcf) => parse_pcf_config(filename, content),
         None => Err(format!(
-            "Unsupported VPN config format: '{}' — expected .ovpn, .nmconnection, .pcf, or WireGuard .conf",
+            "Unsupported VPN config format: '{}' - expected .ovpn, .nmconnection, .pcf, or WireGuard .conf",
             filename
         )),
     }

@@ -411,7 +411,7 @@ pub fn record_gpu_stall_fallback() {
         tracing::error!(
             target: "hang",
             retry_count = retries + 1,
-            "BL1650: second GPU hang — staying on software permanently, diagnostic surfaced"
+            "BL1650: second GPU hang - staying on software permanently, diagnostic surfaced"
         );
     } else {
         tracing::warn!(
@@ -430,7 +430,7 @@ pub fn record_gpu_retry_success() {
     if PERMANENT_SOFTWARE.load(std::sync::atomic::Ordering::SeqCst) {
         tracing::warn!(
             target: "hang",
-            "BL1650: GPU retry suppressed — permanent software mode active"
+            "BL1650: GPU retry suppressed - permanent software mode active"
         );
         return;
     }
@@ -701,7 +701,7 @@ mod tests {
             }
             assert!(
                 Instant::now() < deadline,
-                "GPU fallback banner still active after 6 s — auto-expire broken on the test machine path"
+                "GPU fallback banner still active after 6 s - auto-expire broken on the test machine path"
             );
             std::thread::sleep(Duration::from_millis(100));
         }
@@ -746,7 +746,7 @@ mod tests {
             }
             assert!(
                 Instant::now() < deadline,
-                "GPU fallback banner still active after 6 s — auto-expire is broken"
+                "GPU fallback banner still active after 6 s - auto-expire is broken"
             );
             std::thread::sleep(Duration::from_millis(100));
         }
@@ -892,7 +892,7 @@ mod bl2124_tests {
         record_gpu_retry_success();
         assert!(
             is_software_path_active(),
-            "BL2124/BL1650: software path must stay active — retry suppressed"
+            "BL2124/BL1650: software path must stay active - retry suppressed"
         );
         assert!(
             is_permanent_software(),

@@ -81,7 +81,7 @@ pub fn group_by_artist(albums: &[Album]) -> Vec<Artist> {
     }
 
     map.into_iter()
-        .map(|(key, albums)| {
+        .map(|(_key, albums)| {
             // Use the original-case name from the first album.
             let name = albums[0].artist.clone();
             Artist {

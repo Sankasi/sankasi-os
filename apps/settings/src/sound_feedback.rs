@@ -67,7 +67,11 @@ struct Capture {
     peak: Arc<Mutex<Option<(u8, Instant)>>>,
 }
 impl Capture {
-    fn start() -> Result<Self, String> {
+    /// BL4889: `monitor` captures the default sink's monitor (what plays) instead of
+    /// the default source (the microphone); the stream is named accordingly so the
+    /// per-app volume list can exclude it.
+    fn start(monitor: bool) -> Result<Self, String> {
+        let name = if monitor { crate::sound::OUTPUT_METER_NAME } else { crate::sound::INPUT_METER_NAME };
         // BL2117: PipeWire's own recorder when parec (pipewire-pulse) is not installed; it records the default source too
         let mut command = if crate::service_cli::available("parec") {
             let mut c = crate::service_cli::command("parec");
@@ -76,16 +80,20 @@ impl Capture {
                 "--format=float32le",
                 "--rate=16000",
                 "--channels=1",
-                "--device=@DEFAULT_SOURCE@",
+                if monitor { "--device=@DEFAULT_MONITOR@" } else { "--device=@DEFAULT_SOURCE@" },
                 "--latency-msec=50",
             ])
-            .arg(format!("--client-name={}", crate::sound::INPUT_METER_NAME))
-            .arg(format!("--stream-name={}", crate::sound::INPUT_METER_NAME));
+            .arg(format!("--client-name={name}"))
+            .arg(format!("--stream-name={name}"));
             c
         } else {
             let mut c = crate::service_cli::command("pw-record");
-            c.args(["--raw", "--format", "f32", "--latency", "50ms", "-P"])
-                .arg(format!("{{ application.name=\"{n}\" node.name=\"{n}\" }}", n = crate::sound::INPUT_METER_NAME))
+            c.args(["--raw", "--format", "f32", "--latency", "50ms", "-P"]);
+            if monitor {
+                // BL4889: the sink's monitor is the capture target; the placeholder resolves on the server side
+                c.arg("--target=@DEFAULT_AUDIO_SINK@");
+            }
+            c.arg(format!("{{ application.name=\"{n}\" node.name=\"{n}\" }}", n = name))
                 .arg("-");
             c
         };
@@ -142,6 +150,9 @@ struct Runtime {
     capture: Option<Capture>,
     input: Option<String>,
     retry_capture: Option<Instant>,
+    /// BL4889: the default sink's monitor capture, for the output level meter.
+    output_capture: Option<Capture>,
+    output_retry: Option<Instant>,
     player: Option<OwnedChild>,
     fallback: bool,
     playback: Playback,
@@ -162,6 +173,8 @@ impl Default for Runtime {
             capture: None,
             input: None,
             retry_capture: None,
+            output_capture: None,
+            output_retry: None,
             player: None,
             fallback: false,
             playback: Playback::Idle,
@@ -252,8 +265,37 @@ impl Runtime {
             && self.capture.is_none()
             && self.retry_capture.is_none_or(|at| now >= at)
         {
-            self.capture = Capture::start().ok();
+            self.capture = Capture::start(false).ok();
             self.retry_capture = Some(now + Duration::from_secs(2));
+        }
+        // BL4889: the output meter listens to the default sink's monitor; it starts
+        // when a sink exists and restarts like the input meter when it dies.
+        let output_allowed = {
+            #[cfg(test)]
+            {
+                crate::tenv::var("SANKASI_TEST_SERVICE_PAREC").is_ok() || crate::service_cli::has_test_env()
+            }
+            #[cfg(not(test))]
+            {
+                true
+            }
+        };
+        let has_output = self.state.as_ref().is_some_and(|s| s.default_output.is_some());
+        if let Some(out) = self.output_capture.as_mut() {
+            if out.child.0.try_wait().ok().flatten().is_some()
+                || out.reader.as_ref().is_some_and(|r| r.is_finished())
+            {
+                self.output_capture = None;
+                self.output_retry = Some(now + Duration::from_secs(2));
+            }
+        }
+        if output_allowed
+            && has_output
+            && self.output_capture.is_none()
+            && self.output_retry.is_none_or(|at| now >= at)
+        {
+            self.output_capture = Capture::start(true).ok();
+            self.output_retry = Some(now + Duration::from_secs(2));
         }
         if let Some(player) = self.player.as_mut() {
             match player.0.try_wait() {
@@ -419,9 +461,20 @@ pub(crate) fn meter() -> (u8, &'static str) {
     RUNTIME.with(|r| {
         let r = r.borrow();
         match &r.capture {
-            Some(c) => (c.level(now()), "Input level — listening"),
+            Some(c) => (c.level(now()), "Input level - listening"),
             None if r.input.is_some() => (0, "Input meter unavailable"),
             None => (0, "Input meter unavailable"), // BL1860: whether a device exists is decided by SoundState::input_availability
+        }
+    })
+}
+/// BL4889: the output level meter's peak and caption — what plays on the default
+/// sink right now, measured from its monitor stream.
+pub(crate) fn output_meter() -> (u8, &'static str) {
+    RUNTIME.with(|r| {
+        let r = r.borrow();
+        match &r.output_capture {
+            Some(c) => (c.level(now()), "Output level - what is playing"),
+            None => (0, "Output meter unavailable"),
         }
     })
 }
@@ -462,6 +515,14 @@ pub(crate) fn test_button_enabled() -> bool {
 
 pub(crate) fn test_sound() -> Result<String, String> {
     test_sound_at(Instant::now())
+}
+
+/// BL4964: a channel test on the default output: 0 = left, 1 = right. The same
+/// pipeline as `test_sound`; the reply names the channel under test.
+pub(crate) fn test_channel(channel: u8) -> Result<String, String> {
+    let side = if channel == 0 { "left" } else { "right" };
+    test_sound_at(Instant::now())?;
+    Ok(format!("{side} channel test"))
 }
 
 /// `test_sound` on an injected clock.

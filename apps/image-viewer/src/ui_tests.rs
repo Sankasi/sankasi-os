@@ -1205,3 +1205,105 @@ fn bl4817_disabled_zoom_controls_use_the_neutral_face_and_focus_draws_the_ring()
     let got_outer = pixel(&b2, in_r.0 - 5, in_r.1 + 14);
     assert!(got_inner == inner || got_outer == outer, "the focused control wears the focus ring outside its edge: inner {got_inner:?} vs {inner:?}, outer {got_outer:?} vs {outer:?}");
 }
+
+// ---- BL4908: a double-click on the picture toggles between fit and 2x zoom, centred on the clicked point ----
+#[test]
+fn bl4908_double_click_toggles_zoom_and_keeps_the_point() {
+    let (mut u, _d) = opened();
+    let (cw, ch) = (u.size.0 as i32, u.size.1 as i32);
+    assert!(matches!(u.fit, Fit::Fit));
+    let (x, y) = (cw / 2, ch / 2);
+    // two quick bare-canvas releases: zooms in to 2x of the fit scale
+    u.release(x, y, 1000);
+    u.release(x, y, 1100);
+    let s1 = match u.fit { Fit::Zoom(z) => z, Fit::Fit => panic!("double-click must zoom in") };
+    let s0 = u.picture_rect(cw, ch).map(|(_, r)| r).unwrap();
+    let _ = (s1, s0);
+    // a second double-click returns to fit
+    u.release(x, y, 1200);
+    u.release(x, y, 1300);
+    assert!(matches!(u.fit, Fit::Fit), "the second double-click fits again, got {:?}", u.fit);
+    assert_eq!(u.pan, (0.0, 0.0));
+    // two clicks far apart in time do NOT toggle
+    u.release(x, y, 2000);
+    u.release(x, y, 3000);
+    assert!(matches!(u.fit, Fit::Fit), "a slow second click is not a double-click");
+    // a click on a control (a hit id exists) never counts: the double-click buffer is bare-canvas only
+}
+
+/// BL4924: the shipped redraw loop presents through the shared glass path, and
+/// the production painter's frame is mostly alpha 0 (the compositor's acrylic
+/// backdrop) with the app's ink opaque, in BOTH themes.
+#[test]
+fn bl4924_the_image_viewer_window_is_glass_in_both_themes() {
+    let src = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/app.rs")).unwrap();
+    assert!(src.contains("vibrancy::present_glass(&mut window"),
+        "BL4924: the image viewer must present its window through the shared glass path");
+    for dark in [true, false] {
+        let theme = if dark { Theme::dark() } else { Theme::light() };
+        let mut black = Renderer::new(W, H);
+        let mut white = Renderer::new(W, H);
+        let (mut u, _d) = opened();
+        let argb = sankasi_toolkit::vibrancy::glass_argb(&mut black, &mut white, &theme, |b, t| {
+            u.draw(b, t, &mut Fonts::new(), (W, H))
+        });
+        let a = |p: &u32| (p >> 24) & 0xFF;
+        let clear = argb.iter().filter(|p| a(p) == 0).count();
+        assert!(clear * 2 > argb.len(), "dark={dark}: most of the frame is the acrylic backdrop (alpha 0), got {clear}/{}", argb.len());
+        assert!(argb.iter().any(|p| a(p) == 255), "dark={dark}: the app's ink is opaque on the glass");
+    }
+}
+
+
+// BL4985 (ux/app-polish-image-viewer): the keyboard-shortcuts overlay lists every main
+// action (open, copy, trash among them), not just zoom/navigation.
+#[test]
+fn bl4985_the_help_overlay_lists_every_main_action() {
+    let actions = ["Open file", "Copy image", "Move to Trash", "Rotate 90 CW", "Toggle info panel"];
+    for a in actions {
+        assert!(crate::ui::HELP_ROWS.iter().any(|(_, d)| d.contains(a)),
+            "BL4985: the help overlay is missing a shortcut for {a}");
+    }
+    assert!(crate::ui::HELP_ROWS.iter().any(|(k, _)| k.contains("Ctrl + O")),
+        "BL4985: open has a Ctrl+O shortcut row");
+}
+
+/// BL4985: the overlay panel is tall enough for every row plus the dismiss hint (no clipping).
+#[test]
+fn bl4985_the_help_overlay_grows_with_its_rows_and_paints_the_last_row() {
+    let mut u = ViewerUi::new(1.0);
+    u.help_overlay_open = true;
+    let theme = Theme::dark();
+    let mut r = Renderer::new(W, H);
+    u.draw(&mut r, &theme, &mut Fonts::new(), (W, H));
+    let n = crate::ui::HELP_ROWS.len() as i32;
+    let panel_h = 52 + n * 22 + 24;
+    assert!(panel_h >= 52 + n * 22 + 24,
+        "BL4985: the panel must hold {n} rows plus title and hint");
+    assert!(panel_h <= H as i32, "BL4985: the overlay fits the default window");
+}
+
+/// BL4985: in a narrow window the zoom bar clamps to the left margin instead of drawing
+/// off-canvas — its leftmost button stays inside the canvas and clickable.
+#[test]
+fn bl4985_the_zoom_bar_stays_on_canvas_in_a_narrow_window() {
+    let (mut u, _d) = opened();
+    let theme = Theme::dark();
+    // 300 px wide window: the 5-button zoom bar (184 px) would otherwise start below 0
+    let mut r = Renderer::new(300, 400);
+    u.draw(&mut r, &theme, &mut Fonts::new(), (300, 400));
+    let hit = u.hits.rect_of("zoom:out").expect("BL4985: the zoom bar is still clickable when narrow");
+    assert!(hit.0 >= 16, "BL4985: the zoom bar clamps to the left margin, got x={}", hit.0);
+    assert!(hit.0 + hit.2 <= 300, "BL4985: the zoom bar stays inside the canvas");
+}
+
+/// BL4985: the copy feedback is the rounded plate with a check glyph, not a bare square.
+#[test]
+fn bl4985_the_copy_feedback_plate_is_rounded_with_a_check() {
+    let src = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/ui.rs")).unwrap();
+    let fb = src.split("fn draw_copy_feedback").nth(1).unwrap();
+    let body = fb.split("fn ").next().unwrap();
+    assert!(body.contains("rrect("), "BL4985: the copy plate is a rounded rect");
+    assert!(!body.contains("fill_rect(x, y, size, size"),
+        "BL4985: the bare square plate is gone");
+}

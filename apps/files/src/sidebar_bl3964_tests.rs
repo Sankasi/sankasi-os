@@ -1,7 +1,7 @@
 //! BL3964 (design defect-hunt review of g039e6d70e): the Files sidebar leads each group of built-in rows with an overline label
 //! (11 / 14 px, weight 600, +8 % tracking, from the toolkit overline role) and keeps 12 px above the label from the group above.
-use super::*;
 
+use super::*;
 #[test]
 fn bl3964_history_and_utilities_labels_head_their_groups_with_a_12px_top_margin() {
     // BL4401: tools start collapsed; expand them so the UTILITIES header is visible.
@@ -49,7 +49,10 @@ fn bl3964_labels_are_painted_in_the_overline_role() {
     buf.clear(theme.bg);
     s.draw(&mut buf, &theme, &mut FontCache::new(13.0), &mut sankasi_toolkit::icons::IconCache::new(), 0, 232, None);
     let heads = s.group_headers();
-    let muted = sankasi_toolkit::render::rgb_to_u32(theme.token("mut").unwrap_or(theme.mut_));
+    // BL4837: the muted ink the labels paint is tuned to 4.5:1 against the
+    // sidebar card backing, so the expectation uses the same tune as draw.
+    let surface = theme.token("sidebar_card").unwrap_or_else(|| sidebar_card_fallback(&theme));
+    let muted = sankasi_toolkit::render::rgb_to_u32(sankasi_ui::theme::tune_contrast(theme.token("mut").unwrap_or(theme.mut_), surface, 4.5));
     for (k, (idx, _)) in heads.iter().enumerate() {
         let label_y = 24 + 12 + *idx as i32 * 36 + k as i32 * GROUP_HEADER_H + 12;
         let n = (label_y..label_y + 14).flat_map(|y| (24..120).map(move |x| (x, y))).filter(|&(x, y)| buf.pixels()[(y as u32 * 232 + x as u32) as usize] == muted).count();

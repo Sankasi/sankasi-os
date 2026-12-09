@@ -4,6 +4,44 @@ use super::*;
 use crate::panels::{hits::{self, Act}, users_motion};
 use std::time::Instant;
 
+/// BL5011 (loop15/settings-network-overlap): diagnostics, airplane mode and wired details
+/// are three separate groups — their tops come from one computation, strictly ordered with
+/// a real gap between groups, and a render at a narrow width shows the airplane-mode group
+/// entirely above the wired header with no shared y (the old layout put the airplane block
+/// and the wired header 4 px apart on colliding rows).
+#[test]
+fn bl5011_network_groups_never_overlap_at_any_width() {
+    // the offsets themselves: ordered, each group's slot clears the previous one
+    for diag_shown in [false, true] {
+        let (diag_top, airplane_top, wired_top) = crate::panels::network_group_offsets(diag_shown);
+        let steps = crate::network::diagnostics::Step::ALL.len() as i32 * 28;
+        let diag_bottom = diag_top + 40 + steps + 16 + if diag_shown { 22 } else { 0 };
+        assert!(airplane_top >= diag_bottom + 12, "airplane mode clears the diagnostic card by at least the 12 px gap (diag_shown={diag_shown})");
+        assert!(wired_top >= airplane_top + 48 + 12, "wired details clear the airplane-mode card (diag_shown={diag_shown})");
+    }
+    // a render at a narrow width: the three groups' labels sit on distinct, descending rows
+    let theme = Theme::dark();
+    let snap = wired_snapshot();
+    users_motion::begin_frame(Instant::now());
+    hits::clear();
+    crate::panels::reset_content_bottom();
+    crate::panels::TEXT_LOG.with(|l| l.borrow_mut().clear());
+    let mut r = Renderer::new_scaled_f(360, 900, 1.0);
+    r.clear(theme.bg);
+    crate::panels::draw_network_snapshot(&mut r, &theme, &mut FontCache::new(13.), 10, 10, 340, snap);
+    let rows: Vec<(String, i32)> = crate::panels::TEXT_LOG.with(|l| {
+        l.borrow().iter().filter(|(t, _, _)| ["Network", "Airplane mode", "Wired Connection"].contains(&t.as_str())).map(|(t, _, y)| (t.clone(), *y)).collect()
+    });
+    let net = rows.iter().find(|(t, _)| t == "Network").expect("diagnostics label").1;
+    let plane = rows.iter().find(|(t, _)| t == "Airplane mode").expect("airplane label").1;
+    let wired = rows.iter().find(|(t, _)| t == "Wired Connection").expect("wired header").1;
+    assert!(net < plane && plane < wired, "the three groups' labels are strictly descending: {net} {plane} {wired}");
+    assert!(plane - net >= 40 && wired - plane >= 40, "no two groups' labels share a band at a narrow width: {net} {plane} {wired}");
+    // the airplane toggle's target stays inside its own group, clear of the wired header
+    let toggle = hits::all().into_iter().find(|h| h.act == Act::AirplaneToggle).expect("airplane toggle target");
+    assert!(toggle.y + toggle.h as i32 <= wired, "the airplane toggle never reaches the wired header row");
+}
+
 fn wired_snapshot() -> network::Snapshot {
     network::Snapshot {
         adapter: false,

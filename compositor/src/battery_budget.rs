@@ -58,7 +58,7 @@ pub fn validate_discharge_test(elapsed_seconds: u64) -> Result<(), String> {
     if elapsed_seconds < DISCHARGE_TEST_MIN_SECONDS {
         let actual_percent_per_hour = 2.0 * 3600.0 / elapsed_seconds as f64;
         return Err(format!(
-            "BL3425: discharge test failed — 2% drop took {} s (expected ≥{} s); \
+            "BL3425: discharge test failed - 2% drop took {} s (expected ≥{} s); \
              implied drain {:.1}%/h exceeds {}%/h budget",
             elapsed_seconds,
             DISCHARGE_TEST_MIN_SECONDS,

@@ -20,6 +20,9 @@ mod bl4795_tests;
 mod bl4410_hover_tests;
 #[cfg(test)]
 mod bl4439_first_frame_tests;
+#[cfg(test)]
+#[path = "bl4837_tests.rs"]
+mod bl4837_tests;
 mod columns;
 mod rules;
 mod classification;
@@ -574,7 +577,7 @@ fn main() {
 
     // BL1619: the spec's minimum window (820 x 560); the maximum stays unrestricted (maximised at start as before).
     let mut window = Window::new_with_size_limits(WindowConfig {
-        title: "Files — Sankasi OS".into(),
+        title: "Files - Sankasi OS".into(),
         width: win_w,
         height: win_h,
         app_id: "sankasi-files".into(),
@@ -621,6 +624,14 @@ fn main() {
         state::PersistedViewMode::Details => view::ViewMode::Details,
         state::PersistedViewMode::Developer => view::ViewMode::Developer,
         state::PersistedViewMode::Timeline => { content.reload_timeline(); view::ViewMode::Timeline }
+    };
+
+    // BL4884: restore the adjustable density (Compact, Standard, Spacious).
+    view::set_density(saved_state.density.tier());
+    content.details.density = match saved_state.density {
+        state::PersistedDensity::Compact => crate::details::Density::Compact,
+        state::PersistedDensity::Spacious => crate::details::Density::Normal,
+        state::PersistedDensity::Standard => crate::details::Density::Detailed,
     };
 
     // CA2: CLI argument overrides saved state — allows the test machine checks to open a
@@ -676,6 +687,18 @@ fn main() {
     while !window.is_closed() {
         view_tracker.sync(&model, &content);
         session_tracker.sync(&model);
+        // BL4895: a folder with remembered view prefs just opened — apply its view mode and density once.
+        if model.pending_view_restore().is_some() {
+            if let Some((view, compact)) = model.pending_view_restore() {
+                if let Some(v) = view {
+                    content.set_mode(crate::view_config::from_persisted(v));
+                }
+                if let Some(c) = compact {
+                    crate::view::set_compact(c);
+                }
+            }
+            model.clear_pending_view_restore();
+        }
         // BL1917: the root session ends after 5 idle minutes; BL1913: a wipe request from the policy provider is carried out
         model.root_tick(shared_links::now());
         if !cloud::providers().is_empty() && last_cloud_sync.elapsed().as_secs() >= 30 { last_cloud_sync = std::time::Instant::now(); cloud::sync_in_background(); }
@@ -1275,11 +1298,6 @@ fn main() {
                 // BL4127: the window was suspended (Overview activated, another window on top): clear persistent
                 // selection and search state so the thumbnail capture shows a clean list without detached
                 // checkboxes or search marks. BL4044 only cleared hover on PointerLeave; selection persists.
-                WindowEvent::Suspended { suspended: true } => {
-                    if content.selected_index.take().is_some() { needs_redraw = true; }
-                    if content.search_active { content.search_active = false; needs_redraw = true; }
-                    if toolbar.search_active { toolbar.search_active = false; needs_redraw = true; }
-                }
                 WindowEvent::FileDrop { .. } => {
                     if let Some(paths) = window.read_drop_paths() {
                         let paths: Vec<std::path::PathBuf> = paths.into_iter().map(std::path::PathBuf::from).collect();
@@ -1504,6 +1522,7 @@ fn main() {
         window: state::WindowState { width: cur_w, height: cur_h },
         sidebar_w: Some(layout::saved_sidebar_w()),
         show_advanced: advanced::enabled(),
+        density: state::PersistedDensity::from_tier(view::density()),
     };
     state::save(&final_state);
 
@@ -2843,11 +2862,22 @@ fn draw_frame(
         if ctx_prompt_h == 0 {
             buf.fill_rect(0, header_h as i32 - 1, w, 1, hair);
         }
+        // BL4921: on the Liquid Glass material the toolbar band carries the rim light
+        // (brighter at the top-left, fading round the edge) and a soft bottom inner
+        // shadow, per docs/design/owner-reference/liquid-glass.md.
+        if glass {
+            sankasi_toolkit::glass::liquid_rim(buf, 0, 0, w, header_h as u32, 6);
+            sankasi_toolkit::glass::liquid_bottom_shadow(buf, 0, 0, w, header_h as u32, 6);
+        }
         // WN1: application identity is in the global title, never in the decoration.
     } else {
         buf.fill_rect(tb_x, tb_y, tb_w, tb_h, tool_bg);
         if ctx_prompt_h == 0 {
             buf.fill_rect(tb_x, tb_y + tb_h as i32 - 1, tb_w, 1, hair);
+        }
+        if glass {
+            sankasi_toolkit::glass::liquid_rim(buf, tb_x, tb_y, tb_w, tb_h, 6);
+            sankasi_toolkit::glass::liquid_bottom_shadow(buf, tb_x, tb_y, tb_w, tb_h, 6);
         }
     }
     let (tool_x, tool_y, tool_w) = (tb_x, tb_y, tb_w);
@@ -2896,15 +2926,24 @@ fn draw_frame(
 
     // Design review 26 Nov: the canvas is not a flat near-black slab: a faint lift at the top settles into the window
     // background, like the sidebar's glass.
-    sankasi_toolkit::anim::fill_vertical_gradient(
-        buf,
-        sidebar_w as i32 + 1,
-        content_top_y,
-        w - sidebar_w - 1,
-        h - statusbar_h - content_top_y as u32,
-        sankasi_toolkit::anim::mix(bg, [255, 255, 255], 0.035),
-        bg,
-    );
+    // BL4948 (glass hierarchy): in a glass pass the canvas keeps the compositor's acrylic — only a
+    // faint card backing (BACKING_CARD) is layered over it so the file list stays readable, instead
+    // of the opaque bg gradient that painted the material over.
+    if glass {
+        if let Some(backing) = sankasi_toolkit::window_focus::glass_tint(theme, sankasi_toolkit::window_focus::BACKING_CARD) {
+            buf.fill_rect(sidebar_w as i32 + 1, content_top_y, w - sidebar_w - 1, (h - statusbar_h - content_top_y as u32).max(0), backing);
+        }
+    } else {
+        sankasi_toolkit::anim::fill_vertical_gradient(
+            buf,
+            sidebar_w as i32 + 1,
+            content_top_y,
+            w - sidebar_w - 1,
+            h - statusbar_h - content_top_y as u32,
+            sankasi_toolkit::anim::mix(bg, [255, 255, 255], 0.035),
+            bg,
+        );
+    }
 
     // Content area — BL89 #10: 12 px internal padding per spec §5.3.
     let content_margin: u32 = 12;
@@ -3081,7 +3120,15 @@ fn draw_frame(
     // BL4123: use the same lifted root fill colour as buf.clear(bg) so the
     // status bar blends seamlessly with the window background — no solid
     // colour band at the bottom edge from a sidebar/window colour mismatch.
-    buf.fill_rect(0, status_y, w, statusbar_h, bg);
+    // BL4948 (glass hierarchy): in a glass pass the footer band takes the band
+    // backing (BACKING_BAND) over the acrylic, not the opaque bg fill.
+    if glass {
+        let footer = sankasi_toolkit::window_focus::glass_tint(theme, sankasi_toolkit::window_focus::BACKING_BAND).unwrap_or(bg);
+        buf.fill_rect(0, status_y, w, statusbar_h, footer);
+        sankasi_toolkit::glass::liquid_rim(buf, 0, status_y, w as u32, statusbar_h, 0);
+    } else {
+        buf.fill_rect(0, status_y, w, statusbar_h, bg);
+    }
     // the list's scrolling edge: a hairline where the rows stop and the status bar starts (review 27 Nov)
     // a lift of the status bar colour toward white: visible on every theme, even without a divider token
     buf.fill_rect(sidebar_w as i32 + 1, status_y, w - sidebar_w - 1, 1, sankasi_toolkit::anim::mix(sidebar_bg, [255, 255, 255], 0.12));
@@ -4665,6 +4712,10 @@ mod bl1224_column_visibility_tests;
 mod bl1362_column_graceful_hide_tests;
 
 #[cfg(test)]
+#[path = "bl4895_tests.rs"]
+mod bl4895_tests;
+
+#[cfg(test)]
 mod bl646_live_selection_tests;
 /// BL1756: the clock and the test seam of the status bar's busy indicator.
 mod busy {
@@ -4921,6 +4972,8 @@ mod bl4093_tests;
 mod bl3481_files_a11y_e2e;
 #[cfg(test)]
 mod bl4123_tests;
+#[cfg(test)]
+mod bl4892_tests;
 
 #[cfg(test)]
 #[path = "bl4140_tests.rs"]
@@ -4932,3 +4985,40 @@ mod bl4252_tests;
 #[cfg(test)]
 mod bl4248_widths_tests;
 #[cfg(test)] mod bl4249_tests;
+
+#[cfg(test)]
+#[path = "bl4884_tests.rs"]
+mod bl4884_tests;
+
+    /// BL4948 (glass hierarchy): in a glass pass the content canvas keeps the compositor's
+    /// acrylic (only the faint card backing layered over it) and the footer band takes the
+    /// band backing with the rim light, instead of the opaque bg fills that painted the
+    /// material over.
+    #[test]
+    fn bl4948_glass_pass_keeps_the_canvas_on_the_acrylic_and_the_footer_backed() {
+        use sankasi_toolkit::render::{rgb_to_u32, u32_to_rgb};
+        sankasi_toolkit::window_focus::set_glass_key(Some([26, 28, 32]));
+        let theme = Theme::dark();
+        let mut font = FontCache::new(13.0);
+        let (w, h) = (1200u32, 800u32);
+        let mut buf = Renderer::new(w, h);
+        let mut icons = sankasi_toolkit::icons::IconCache::new();
+        draw_frame(&mut buf, &theme, &mut font, &mut icons, &FileModel::new(), &Sidebar::new(), &Toolbar::new(), &ContentView::new());
+        let at = |x: u32, y: u32| u32_to_rgb(buf.pixels()[(y * w + x) as usize]);
+        let bg = theme.token("window").unwrap_or(theme.panel);
+        // the tints are read while the glass key is still set (glass_tint needs it)
+        let backing = sankasi_toolkit::window_focus::glass_tint(&theme, sankasi_toolkit::window_focus::BACKING_CARD).unwrap();
+        let band = sankasi_toolkit::window_focus::glass_tint(&theme, sankasi_toolkit::window_focus::BACKING_BAND).unwrap();
+        sankasi_toolkit::window_focus::set_glass_key(None);
+        // the canvas over the acrylic: the card backing colour, never the opaque bg
+        let canvas = at(w - 60, h / 2);
+        assert_eq!(canvas, backing, "the glass canvas carries the card backing, not the opaque bg");
+        assert_ne!(canvas, bg, "the glass canvas is not the opaque window fill");
+        // the footer band: the band backing over the acrylic, with the rim light on its top edge
+        let footer = at(w / 2, h - 14);
+        assert_eq!(footer, band, "the footer band carries the band backing");
+        let footer_top = at(w / 2, h - 28);
+        assert!(sankasi_ui::theme::luminance_y(footer_top) > sankasi_ui::theme::luminance_y(band) - 0.02,
+            "the footer's top edge carries the rim light");
+        let _ = rgb_to_u32([0, 0, 0]);
+    }

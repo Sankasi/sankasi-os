@@ -292,6 +292,8 @@ pub(crate) struct KeyboardLayout {
     pub active_check: Option<(i32, i32, u32, u32)>,
     pub remove: Option<((i32, i32, u32, u32), bool)>,
     pub search: Option<(i32, i32, u32, u32)>,
+    /// BL4999: a shortcut search that matched no rows drew the honest empty state
+    pub search_no_match: bool,
 }
 /// BL1796/BL1699: key badges are padded at least 10 px across and 6 px above and below their text, 4 px (at least) between them.
 const KEY_PAD_X: i32 = 10;
@@ -482,7 +484,7 @@ pub(super) fn draw(
     // BL4267: Add/Remove buttons inside the unified Input Sources card.
     cy += ADD_SOURCE_GAP;
     let btn_h: u32 = 36;
-    let btn_gap: i32 = 8;
+    let _btn_gap: i32 = 8;
     // Add Source button
     let add_label = "Add Source";
     let add_w = (font.measure(add_label).ceil() as u32) + 32;
@@ -732,19 +734,22 @@ pub(super) fn draw(
         }
         cy += 8;
     }
+    // BL4999: an honest empty state — when the search matches no shortcut, say so instead of drawing nothing
+    let mut matched_rows = 0usize;
     for (category, rows) in groups(&cfg) {
-        // BL2550: filter shortcut rows by search query (case-insensitive substring match on action label).
+        // BL2550: filter shortcut rows by search query (case-insensitive substring match on the action label or the key chord).
         let filtered: Vec<&Row> = if search_query.is_empty() {
             rows.iter().collect()
         } else {
             let q = search_query.to_lowercase();
             rows.iter()
-                .filter(|r| r.label.to_lowercase().contains(&q))
+                .filter(|r| r.label.to_lowercase().contains(&q) || r.bindings.iter().any(|b| b.text.to_lowercase().contains(&q)))
                 .collect()
         };
         if filtered.is_empty() {
             continue;
         }
+        matched_rows += filtered.len();
         let plans: Vec<_> = filtered.iter().map(|row| plan(row, font, card_w)).collect();
         let height = plans
             .iter()
@@ -846,6 +851,14 @@ pub(super) fn draw(
             cy += row.height as i32;
         }
         cy += SECTION_GAP;
+    }
+    if !search_query.is_empty() && matched_rows == 0 {
+        // BL4999: the search found nothing: an honest empty state, not a silent gap
+        let msg = format!("No shortcuts match \u{201c}{search_query}\u{201d}.");
+        draw_text(buf, font, x + 12, cy + 6, &msg, muted);
+        #[cfg(test)]
+        KEYBOARD_LAYOUT.with(|l| l.borrow_mut().search_no_match = true);
+        cy += 28;
     }
     if cfg.shortcuts != dc::default_shortcuts() {
         let label = "Reset all to defaults";
@@ -1335,5 +1348,39 @@ mod bl4389_tests {
         hits::perform(&Act::SearchShortcuts(String::new())).unwrap();
         let _ = hits::perform(&Act::RepeatRate);
         assert!(!hits::shortcut_search_focused());
+    }
+}
+
+#[cfg(test)]
+mod bl4999_tests {
+    use super::*;
+
+    /// BL4999: a shortcut search that matches no rows draws an honest empty state instead of a silent gap.
+    #[test]
+    fn bl4999_no_match_search_draws_the_empty_state() {
+        let theme = Theme::dark();
+        let mut font = FontCache::new(13.0);
+        let mut buf = Renderer::new(900, 2400);
+        buf.clear(theme.panel);
+        hits::clear();
+        hits::set_shortcut_search_focused(true);
+        assert!(hits::shortcut_search_type('z'));
+        assert!(hits::shortcut_search_type('q'));
+        let query = hits::shortcut_search();
+        assert!(!query.is_empty());
+        draw(&mut buf, &theme, &mut font, 0, 0, 900);
+        let matched = KEYBOARD_LAYOUT.with(|l| l.borrow().search_no_match);
+        assert!(matched, "BL4999: a no-match search must draw the honest empty state");
+    }
+
+    /// BL4999: shortcut search matches the key chord as well as the action label.
+    #[test]
+    fn bl4999_search_matches_the_chord() {
+        let cfg = crate::desktop_config::load();
+        let rows: Vec<_> = groups(&cfg).into_iter().flat_map(|(_, rows)| rows).collect();
+        let chord = rows[0].bindings[0].text.clone();
+        let q = chord.to_lowercase();
+        let hit = rows.iter().any(|r| r.bindings.iter().any(|b| b.text.to_lowercase().contains(&q)));
+        assert!(hit, "BL4999: the chord filter must find rows by their chord text");
     }
 }

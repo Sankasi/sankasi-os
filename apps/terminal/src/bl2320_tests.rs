@@ -256,7 +256,7 @@ fn bl2320_real_bash_emits_prompt_marks() {
 fn bl2320_zsh_osc7_new_tab_starts_in_reported_directory() {
     // Skip when zsh is not installed.
     if std::process::Command::new("/bin/zsh").arg("--version").output().is_err() {
-        eprintln!("BL2320: skipping zsh test — /bin/zsh not available");
+        eprintln!("BL2320: skipping zsh test - /bin/zsh not available");
         return;
     }
 
@@ -311,7 +311,7 @@ precmd() { printf '\033]7;file://%s%s\007' "${HOST}" "$PWD" }
 #[test]
 fn bl2320_zsh_prompt_mark_scroll_to_previous_prompt() {
     if std::process::Command::new("/bin/zsh").arg("--version").output().is_err() {
-        eprintln!("BL2320: skipping zsh prompt-mark test — /bin/zsh not available");
+        eprintln!("BL2320: skipping zsh prompt-mark test - /bin/zsh not available");
         return;
     }
 

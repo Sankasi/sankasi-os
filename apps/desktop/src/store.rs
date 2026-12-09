@@ -29,6 +29,9 @@ pub struct Saved {
     /// Folder name -> content presentation label ("Arc", "Grid", ...) for every folder presented as a Sheaf.
     #[serde(default)]
     pub sheaves: BTreeMap<String, String>,
+    /// BL4928: the desktop widgets (kind, cell, span) as the Edit Widgets menu left them.
+    #[serde(default, skip_serializing_if = "crate::widgets::Widgets::is_empty")]
+    pub widgets: crate::widgets::Widgets,
 }
 
 impl Saved {
@@ -103,6 +106,21 @@ pub fn save(path: &Path, saved: &Saved) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bl4928_widgets_round_trip_through_the_layout_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("sankasi/desktop-layout.json");
+        let mut s = Saved::default();
+        s.widgets = crate::widgets::Widgets::default_set();
+        save(&p, &s).unwrap();
+        let back = load(&p);
+        assert_eq!(back.widgets, s.widgets, "BL4928: the widget layout persists per user");
+        // a legacy file without the field loads the default set
+        let legacy = dir.path().join("legacy.json");
+        std::fs::write(&legacy, r#"{"sort":"","positions":{},"sheaves":{}}"#).unwrap();
+        assert!(load(&legacy).widgets.is_empty());
+    }
 
     #[test]
     fn the_four_persisted_values_round_trip_through_the_file() {
@@ -194,7 +212,7 @@ pub fn load_with_sheaf(layout: &Path) -> Saved {
 /// Write the sheaf values of `saved` into the desktop's context entry, and only the positions into the layout file.
 pub fn save_with_sheaf(layout: &Path, saved: &Saved) -> std::io::Result<()> {
     save_sheaf(layout, saved)?;
-    save(layout, &Saved { sort: String::new(), positions: saved.positions.clone(), sheaves: BTreeMap::new(), show_icons: false })
+    save(layout, &Saved { sort: String::new(), positions: saved.positions.clone(), sheaves: BTreeMap::new(), show_icons: false, widgets: saved.widgets.clone() })
 }
 
 fn save_sheaf(layout: &Path, saved: &Saved) -> std::io::Result<()> {

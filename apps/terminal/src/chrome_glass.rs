@@ -25,7 +25,7 @@ pub fn matte_strip(frame: &mut Renderer, theme: &Theme, font: &mut FontCache, ta
     let strip_bg = theme.token("titlebar").unwrap_or(theme.panel);
     let mut render = |fill: [u8; 3]| -> Vec<u32> {
         let mut s = Renderer::new_scaled_f(w, bar_h, kf);
-        crate::draw_strip_layer(&mut s, theme, font, tabs, fill, hover, now);
+        crate::titlerow::with_rim(|| crate::draw_strip_layer(&mut s, theme, font, tabs, fill, hover, now));
         s.pixels().to_vec()
     };
     let (flat, black, white) = (render(strip_bg), render([0, 0, 0]), render([255, 255, 255]));

@@ -10,6 +10,7 @@ pub fn sync(fm: &mut FocusManager, state: &SettingsState, size: (u32, u32)) {
         }).collect();
         fm.sync(&items);
         fm.set_default_ring_role("control");
+        fm.set_capsule_rim(true);
         return;
     }
     let previous = fm.focused_key().map(str::to_string);
@@ -86,7 +87,29 @@ pub fn sync(fm: &mut FocusManager, state: &SettingsState, size: (u32, u32)) {
         }
     }
     fm.set_default_ring_role("control");
+    // BL4963: one crisp rim around each capsule instead of the two-stroke external outline.
+    fm.set_capsule_rim(true);
     for i in 1..=state.panel_labels().len() { fm.set_ring_role(i, "selection"); }
+}
+
+/// BL4963: a focused control scrolled partly out of the pane's viewport is brought back into view:
+/// Tabbing must always reveal what has the ring. Sidebar rows and search results are always
+/// visible and skipped. `view_top` / `view_bottom` are the pane's visible band in window
+/// coordinates (below the unified title row, above any Reset footer band).
+pub fn reveal_focused(state: &SettingsState, fm: &FocusManager, view_top: f32, view_bottom: f32) {
+    if !fm.focus_visible { return; }
+    let Some(t) = fm.focused_target() else { return };
+    if fm.focused_key().map(|k| k == "search" || k.starts_with("panel-") || k.starts_with("search-")) == Some(true) {
+        return;
+    }
+    // The pane draws at `y - scroll_offset`, so a control's registered rect is already in
+    // window coordinates; nudging the scroll by the overhang brings it fully into the band.
+    let bottom = t.rect.y + t.rect.h;
+    if bottom > view_bottom {
+        state.scroll_by((bottom - view_bottom).ceil() as i32);
+    } else if t.rect.y < view_top {
+        state.scroll_by((t.rect.y - view_top).floor() as i32);
+    }
 }
 
 pub fn adjust_slider(fm: &FocusManager, key: u32) -> bool {

@@ -4,6 +4,7 @@
 //! resolution under it. States: idle e0, hover e1 (bezel `text_secondary`, thumbnail +4 %), selected by pointer (bezel `text_primary`, caption name
 //! in the accent), the 2-colour focus ring on the keyboard, drag (e2, 80 % opacity, snap guides, edge proximity highlight) and the Identify flash.
 //! Everything is in logical pixels; colours are theme tokens.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 use super::*;
 use sankasi_toolkit::controls::{aa_round_rect, aa_round_rect_a};
 

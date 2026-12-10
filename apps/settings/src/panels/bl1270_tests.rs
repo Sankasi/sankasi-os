@@ -200,10 +200,10 @@ fn bl1270_short_pane_has_unclipped_gallery_pager_and_separate_controls() {
                     // avail = height - 60 - 16; short when avail < SHORT_BELOW (380).
                     let avail = height as i32 - 60 - 16;
                     let tile_h = if avail < crate::panels::wallpaper::SHORT_BELOW { 44 } else { 80 };
-                    let bg = sankasi_toolkit::render::rgb_to_u32(theme.bg);
+                    let _bg = sankasi_toolkit::render::rgb_to_u32(theme.bg);
                     // BL3944: the thumbnails are narrower than 148 px when four columns would not fit the pane
-                    let cw = crate::panels::wallpaper::cell_w_for(w as i32);
-                    let (bw, bh) = r.size_px();
+                    let _cw = crate::panels::wallpaper::cell_w_for(w as i32);
+                    let (_bw, bh) = r.size_px();
                     for py in r.px(ty + tile_h + 6)..r.px(ty + tile_h + 24) {
                         if py >= bh as i32 { break; }
                     }

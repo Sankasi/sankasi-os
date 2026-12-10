@@ -230,7 +230,7 @@ fn bl477_reduce_motion_skips_open_animation_pixels() {
     let mut state = CompositorState::new(test_output());
     state.display_modes.reduced_motion = true;
 
-    let frame_before = render_frame(&state);
+    let _frame_before = render_frame(&state);
 
     let id = WindowId(103);
     windows::add_window(
@@ -278,7 +278,7 @@ fn bl477_reduce_motion_skips_open_animation_pixels() {
     // animation. Either no motion at all, or the motion completes instantly.
     // We verify that the frame doesn't show a partial-opacity window at a
     // different position than the final state.
-    let (changed, _, fraction) = pixel_diff(&frame_after, &frame_completed);
+    let (_changed, _, fraction) = pixel_diff(&frame_after, &frame_completed);
     // Allow minimal difference (sub-pixel rounding) but no significant animation.
     assert!(
         fraction < 0.05,
@@ -370,7 +370,7 @@ fn bl641_minimize_animation_220ms_ease_out_over_ten_frames() {
     // Simulate the ease-out curve: progress = 1 - (1 - t)^2 where t ∈ [0,1].
     // Sample at 12 evenly-spaced points across the 220 ms duration and
     // verify each successive sample has a smaller delta (deceleration).
-    let duration_ms = motion.base_ms as f64;
+    let _duration_ms = motion.base_ms as f64;
     let num_samples = 12;
     let mut prev_progress = 0.0f64;
     let mut deltas: Vec<f64> = Vec::new();

@@ -4,6 +4,7 @@
 //! Estimate updates every 5 s using moving average of last 10 samples.
 //! "Less than a minute" shown when <60 s remains. Bar fill animates at
 //! `base` (220 ms) per look-and-feel.md §9.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 // ---------------------------------------------------------------------------
 // Constants

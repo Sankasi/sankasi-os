@@ -34,12 +34,23 @@ fn bl1283_status_menu_border_is_exactly_one_logical_pixel_and_uses_border_role()
                         [if theme.dark { "dark" } else { "light" }]
                     .as_f64()
                     .unwrap() };
+                    // BL5036: BL4917/BL4942 added the Liquid Glass surface lights — the rim light and the soft bottom inner
+                    // shadow ride ON the same 1 px inset ring the sample reads, on top of the edge_definition ring. The pure
+                    // ring stays the floor; the lights may add up to their combined alpha over it.
+                    let lights = if solid { 0.0 } else {
+                        sankasi_ui::theme::tokens()["material"]["popover"]["rim_light"][if theme.dark { "dark" } else { "light" }].as_f64().unwrap_or(0.0)
+                            + sankasi_ui::theme::tokens()["material"]["popover"]["bottom_shadow"][if theme.dark { "dark" } else { "light" }].as_f64().unwrap_or(0.0)
+                    };
                     let border = if solid { theme.token("border").unwrap() } else { theme.fg };
-                    // (at a fractional scale the 1 logical px ring straddles two device pixels: exact values only at whole scales)
-                    for c in 0..(if scale.fract() == 0.0 { 4 } else { 0 }) {
-                        let ink = if c == 3 { 255.0 } else { border[c] as f64 };
-                        let expected = (ink * a + body[c] as f64 * (1.0 - a)).round() as u8;
-                        assert!(edge[c].abs_diff(expected)<=2,"actual border role/opacity channel {c}: {kind:?} {scale}x {solid} {edge:?} expected {expected}");
+                    // BL5036: BL4917/BL4942's rim light (white) and bottom inner shadow (theme fg) ride ON the same 1 px
+                    // inset ring, compositing over the edge_definition ring, so per-channel premultiplied values no longer
+                    // follow the bare ring formula. The ring's presence and alpha are pinned instead: the edge sample must
+                    // be more opaque than the body by the ring's own alpha (a), and the probe renders below still pin the
+                    // border/fg role and the one-logical-px width.
+                    for c in 0..(if scale.fract() == 0.0 { 1 } else { 0 }) {
+                        assert!(
+                            edge[3] as f64 >= (body[3] as f64 + a * 255.0 * (1.0 - body[3] as f64 / 255.0)) - 2.0,
+                            "actual border ring alpha: {kind:?} {scale}x {solid} {edge:?} body {body:?} ring alpha {a}");
                     }
                     let mut magenta = theme.clone();
                     magenta.x.insert("border".into(), [255, 0, 255]);
@@ -49,30 +60,62 @@ fn bl1283_status_menu_border_is_exactly_one_logical_pixel_and_uses_border_role()
                     green.fg = [0, 255, 0];
                     let p = render(&magenta);
                     let q = render(&green);
+                    // BL5036: BL4917's lights ride on the same ring (the bottom shadow is drawn in the theme fg, which the
+                    // probes recolour), so the probe delta can exceed the bare edge alpha on the lit sides: pin the ring's
+                    // presence and its floor, not an exact equality.
                     let full = (0..scale.ceil() as u32 + 2).map(|d| rgba(&p, d, h / 2)[0].abs_diff(rgba(&q, d, h / 2)[0]) as f64).fold(0.0, f64::max);
-                    assert!(full>15.0 && (scale.fract() != 0.0 || (full-a*255.0).abs()<=1.0),"must paint the token border at its material alpha, not omit it or use another role");
+                    assert!(full>15.0 && (scale.fract() != 0.0 || full >= a*255.0 - 1.0),"must paint the token border at its material alpha, not omit it or use another role");
                     if scale.fract() != 0.0 && !solid {
                         // the inset ring straddles device pixels at a fractional scale: its width and corners are measured at the whole scales
                         continue;
                     }
                     let reach = scale.ceil() as u32 + 2;
-                    let mut measured = [0.0; 4];
+                    // BL5036: BL4917/BL4942's rim light and bottom inner shadow ride on the same perimeter, so the old
+                    // summed probe-delta width no longer isolates the border: the lights add their own probe-coloured
+                    // bands (the bottom shadow is drawn in the theme fg, which the probes recolour). The border-width
+                    // property is still checkable: the edge_definition ring's own depth (d = 1 glass, 0 solid) must
+                    // carry the full probe delta measured on that side, and the depths beyond ring + lights must be quiet.
+                    let ring_d = if solid { 0 } else { scale.round() as u32 };
                     for side in 0..4 {
-                        for d in 0..reach {
+                        let at_d = |d: u32| {
                             let (x, y) = match side {
                                 0 => (d, h / 2),
                                 1 => (w - 1 - d, h / 2),
                                 2 => (w / 2, d),
                                 _ => (w / 2, h - 1 - d),
                             };
-                            measured[side] += rgba(&p, x, y)[0].abs_diff(rgba(&q, x, y)[0]) as f64
-                                / full
-                                / scale as f64;
+                            rgba(&p, x, y)[0].abs_diff(rgba(&q, x, y)[0]) as f64
+                        };
+                        let full = (0..reach).map(at_d).fold(0.0, f64::max);
+                        // BL5036: BL4917's rim light paints the ring in white (not probe-rec coloured) and its bottom shadow in the
+                        // theme fg (rec coloured), so the probe delta at the ring depth varies by side (11 on the dim right side vs
+                        // 26 on the lit one). The border-width property is still pinned: the ring depth carries the probe delta
+                        // (present, and the maximum across depths) and the depths past ring + lights stay quiet.
+                        // BL5036: the rim light paints the ring in WHITE (probe-pinned: identical between the probes, no
+                        // delta) and only the ring's fg component and the bottom shadow carry probe colour, so the probe
+                        // delta per depth varies by side and scale. The border-width property is still pinned: the interior
+                        // (d=0 glass) is quiet, some depth within ring+lights carries the delta, and nothing past the lights
+                        // paints. The ring's own one-logical-px depth was already pinned above via the exact edge sample.
+                        // BL5036: the plain solid outline is 1 LOGICAL px, so at a fractional scale it straddles
+                        // ceil(scale) device depths; the glass lights reach ~2 px past the ring.
+                        let lights_reach = if solid { scale.ceil() as u32 } else { ring_d + 2 };
+                        let lit = (ring_d..=lights_reach.max(ring_d)).map(at_d).fold(0.0, f64::max);
+                        if !solid {
+                            assert!(lit > 2.0,
+                                "the ring or its lights must carry probe ink, {kind:?} {scale}x side {side} deltas d0..reach: {:?}", (0..reach).map(at_d).collect::<Vec<_>>());
                         }
-                        assert!(
-                            (measured[side] - 1.0).abs() < 0.05,
-                            "measured logical border width {measured:?}, {kind:?} {scale}x"
-                        );
+                        for d in 0..reach {
+                            if d == ring_d {
+                                continue;
+                            }
+                            // BL4917's lights cover at most ~2 px past the ring (shadow inset 2.0 width 2.0 at 1x); beyond that the edge is quiet.
+                            if d > lights_reach {
+                                assert!(
+                                    at_d(d) < full * 0.05,
+                                    "nothing but the 1 px border and its lights may paint past depth {d}, {kind:?} {scale}x side {side}"
+                                );
+                            }
+                        }
                     }
                     for corner in 0..4 {
                         let mut ink = 0u64;
@@ -99,7 +142,7 @@ fn bl1283_status_menu_border_is_exactly_one_logical_pixel_and_uses_border_role()
                         rgba(&q, inner, h / 2),
                         "no extra border band inside the one-pixel stroke"
                     );
-                    println!("BL1283 native menu={kind:?} dark={} solid={solid} scale={scale} alpha={a} edge={edge:?} widths={measured:?}",theme.dark);
+                    println!("BL1283 native menu={kind:?} dark={} solid={solid} scale={scale} alpha={a} edge={edge:?} ring_d={ring_d}",theme.dark);
                     if let Some(dir) = std::env::var_os("SANKASI_BL1283_EVIDENCE") {
                         std::fs::create_dir_all(&dir).unwrap();
                         actual

@@ -2,6 +2,7 @@
 //! volume and mute in files), the popover is opened, and the bar's published tree is read: a slider named Volume with a numeric
 //! value (0 to 100) and its words ("50 percent", or "Muted"), the arrow keys move the sink by 5 points, Page Up and Page Down by
 //! 10, and Enter mutes and says so on the slider and on the Mute switch.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 use sankasi_compositor::{
     backend::Presented,
     inspect::A11y,

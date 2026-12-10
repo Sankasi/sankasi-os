@@ -2,6 +2,7 @@
 //! (`/run/media/$USER/<label>`) and Open and Eject. Eject with writes pending: the card turns to "Writing\u{2026} do not remove" (Eject out of
 //! reach), the volume is flushed synchronously before the unmount, then the card turns to "Safe to Remove" for 3 seconds. Nothing is lost:
 //! what was written reads back with the same checksum at the moment of the unmount. Over a private session bus.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 use crate::drives::{Drive, EjectOutcome};
 use crate::eject::{eject_sequence, Cards};
 use std::collections::HashMap;

@@ -15,7 +15,6 @@
 use sankasi_compositor::state::{CompositorState, OutputConfig, Rect};
 use sankasi_compositor::windows;
 use sankasi_compositor::windows::motion;
-use std::time::Instant;
 
 fn headless_state() -> CompositorState {
     CompositorState::new(OutputConfig {

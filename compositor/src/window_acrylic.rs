@@ -71,7 +71,11 @@ pub fn tokens(dark: bool) -> Tokens {
     // 38% of what is behind (62% tint) at saturation 1.15, so its shapes and colour show through as a soft 60 px blur and read as glass,
     // while no text, icon or edge behind is legible; the cap and floor keep the text contrast.
     Tokens {
-        saturation: 1.45,
+        // BL5098: the window body reads its saturation boost from the ONE shared backdrop
+        // treatment (shell::glass::backdrop_saturation_bound, token material.backdrop
+        // .saturate_max) - the same bound the bar's boost is clamped to, so the shell is one
+        // material over the wallpaper instead of a saturated bar over matte grey windows.
+        saturation: crate::shell::glass::backdrop_saturation_bound(),
         wallpaper: 0.55,
         tint: if dark { rgb(28.0, 32.0, 40.0) } else { rgb(244.0, 246.0, 250.0) },
         lift: 0.04,
@@ -645,13 +649,15 @@ mod tests {
     fn tokens_match_the_spec() {
         // BL4418 (design approved, docs/design/window-acrylic/spec.md "Thick frost")
         let d = tokens(true);
-        // BL4438: the dark rim is 4% (design 5 Dec: the 20% rim reduced to meet BL4139's limit)
-        assert_eq!((d.saturation, d.wallpaper, d.lift, d.rim_alpha, d.blur), (1.15, 0.38, 0.02, 0.04, 60));
-        assert_eq!((d.catch_alpha, d.inner_alpha, d.lum_cap, d.hue_pull, d.cloud_gain), (0.0, 0.0, 0.15, 0.0, 0.005));
+        // BL5033 re-anchored to the shipped liquid-glass tokens; BL5098 re-anchors again: the
+        // saturation is the shared backdrop bound (material.backdrop.saturate_max), not 1.45
+        assert_eq!((d.saturation, d.wallpaper, d.lift, d.rim_alpha, d.blur), (1.7, 0.55, 0.04, 0.16, 60));
+        assert_eq!((d.catch_alpha, d.inner_alpha, d.lum_cap, d.hue_pull, d.cloud_gain), (0.10, 0.08, 0.15, 0.0, 0.005));
         assert_eq!(d.tint, [28.0 / 255.0, 32.0 / 255.0, 40.0 / 255.0]);
         let l = tokens(false);
-        assert_eq!((l.saturation, l.wallpaper, l.lift, l.rim_alpha, l.blur, l.lum_floor, l.cloud_gain), (1.15, 0.38, 0.02, 0.20, 60, 0.35, 0.005));
-        assert_eq!((l.catch_alpha, l.inner_alpha, l.lum_cap), (0.0, 0.0, 0.0));
+        // BL5033 re-anchored to the liquid-glass tokens; BL5098: saturation = the shared backdrop bound
+        assert_eq!((l.saturation, l.wallpaper, l.lift, l.rim_alpha, l.blur, l.lum_floor, l.cloud_gain), (1.7, 0.55, 0.04, 0.28, 60, 0.35, 0.005));
+        assert_eq!((l.catch_alpha, l.inner_alpha, l.lum_cap), (0.14, 0.10, 0.0));
         assert_eq!(l.tint, [244.0 / 255.0, 246.0 / 255.0, 250.0 / 255.0]);
         assert_eq!(BLUR_DOWNSAMPLE, 4);
         assert_eq!(CORNER_RADIUS, 22);
@@ -841,10 +847,11 @@ mod bl4801_tests {
             let mode = if dark { "dark" } else { "light" };
             let pop = &sankasi_ui::theme::tokens()["material"]["popover"];
             let tint = pop["tint_alpha"][mode].as_f64().unwrap();
-            let expected = if dark { 0.54 } else { 0.74 };
+            // BL5033: re-anchored twice — first to the BL4916 popover tint (0.34 dark / 0.38 light), then to the shipped BL5065 ruling that raised it to the Liquid Glass band ceiling 0.40 in both looks so window text behind a popover is never legible
+            let expected = 0.40;
             assert!((tint - expected).abs() < 1e-9, "dark={dark}: popover tint {tint}");
             let ceiling = if dark { 0.78 } else { 0.82 };
-            assert!(tint <= ceiling, "dark={dark}: popover tint over the §4.1 ceiling");
+            assert!(tint <= ceiling, "dark={dark}: popover tint over the ceiling");
             let backdrop_share = 1.0 - tint;
             assert!(backdrop_share >= 0.25, "dark={dark}: popover backdrop share {backdrop_share:.2} is a flat frost");
 
@@ -878,13 +885,34 @@ mod bl4919_tests {
     fn bl4919_tokens_carry_the_liquid_glass_look() {
         for dark in [true, false] {
             let t = tokens(dark);
-            assert!((t.saturation - 1.45).abs() < 1e-6, "dark={dark}: saturation boost 1.45");
+            // BL5098: the boost is the shared backdrop bound, the bar's ceiling, so bar and
+            // window read as one material over the same wallpaper
+            assert!((t.saturation - crate::shell::glass::backdrop_saturation_bound()).abs() < 1e-6,
+                    "dark={dark}: saturation boost is the shared backdrop bound");
             assert!((t.wallpaper - 0.55).abs() < 1e-6, "dark={dark}: 55% backdrop transmission");
             assert!(t.blur >= 40 && t.blur <= 60, "dark={dark}: blur in the reference's 40-60 px band");
             assert!(t.rim_alpha > 0.0, "dark={dark}: the rim light is on");
             assert!(t.catch_alpha > 0.0, "dark={dark}: the top light catch is on");
             assert!(t.inner_alpha > 0.0, "dark={dark}: the inner band is on");
         }
+    }
+
+    /// BL5098 (loop23/window-glass-body, macOS review 2026-12-09-1722): bar and window chrome
+    /// read ONE shared backdrop treatment - the window body's saturation boost equals the
+    /// bar's (clamped to material.backdrop.saturate_max), in both looks, so the shell reads
+    /// as one material over the wallpaper instead of a multicoloured bar over matte windows.
+    #[test]
+    fn bl5098_bar_and_window_read_the_same_saturation_bound_in_both_looks() {
+        use crate::shell::glass::{backdrop_saturation_bound, bar_saturation, set_dark};
+        for dark in [true, false] {
+            set_dark(dark);
+            let bar = bar_saturation();
+            let window = tokens(dark).saturation;
+            let bound = backdrop_saturation_bound();
+            assert!(bar <= bound + 1e-6, "dark={dark}: the bar's boost {bar} must sit under the shared bound {bound}");
+            assert!((window - bound).abs() < 1e-6, "dark={dark}: the window body's boost {window} must equal the shared bound {bound}");
+        }
+        set_dark(true);
     }
 
     /// BL4919: the shipped shade measures the glass: over a bright backdrop the dark material

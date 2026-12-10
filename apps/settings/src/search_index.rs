@@ -2,6 +2,7 @@
 //! outside the window; this module is Settings' side of it: whether it answers (the bus name has an owner), how it is retried when it
 //! is gone, and how a slow query is kept off the UI. While it does not answer the search field says "Search unavailable" with a Retry;
 //! every pane stays browsable; results return by themselves.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, Ordering};

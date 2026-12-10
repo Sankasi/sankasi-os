@@ -1,8 +1,10 @@
 //! BL3080 (bluetooth/audio): audio device switch — 20 px icon, 8 px connection status dot (`success` for active, `border` for
 //! available), selection highlight at `fast` (140 ms) per look-and-feel.md §9. Tests verify rendered device rows on headless frames.
+#[allow(unused_imports)] // BL4845 warnings sweep
 use super::*;
 use crate::audio_devices::Kind;
 use crate::dbus::AudioSink;
+#[allow(unused_imports)] // BL4845 warnings sweep
 use crate::draw::{device_row_columns, draw_output_device_row};
 use tiny_skia::Pixmap;
 

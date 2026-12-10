@@ -89,7 +89,10 @@ pub fn sync(fm: &mut FocusManager, state: &SettingsState, size: (u32, u32)) {
     fm.set_default_ring_role("control");
     // BL4963: one crisp rim around each capsule instead of the two-stroke external outline.
     fm.set_capsule_rim(true);
-    for i in 1..=state.panel_labels().len() { fm.set_ring_role(i, "selection"); }
+    // BL5083 (loop21/settings-focus-ring): the SAME geometry everywhere — sidebar rows take the
+    // capsule rim too (the default "control" radius), not the looser selection radius, so the
+    // keyboard ring reads as one crisp accent stroke on rows, sliders, switches and menus alike,
+    // unmistakable from the selection fill (which keeps its own accent-bar treatment underneath).
 }
 
 /// BL4963: a focused control scrolled partly out of the pane's viewport is brought back into view:
@@ -461,19 +464,19 @@ mod bl2982_tests {
         }
     }
 
-    /// The row of pane `i` has the two-colour ring: the outer and the inner stroke of `focus_ring_pair` are on its edge.
+    /// The row of pane `i` shows the focus rim. BL5035: BL4963 (loop13/focus-system) replaced
+    /// BL4446's two-stroke external outline with ONE crisp accent rim inset inside the row
+    /// capsule, so the accent stroke sits on the row's inner left edge (row starts at x 8)
+    /// and nothing is painted outside the row any more.
     fn ring_on_row(buf: &Renderer, theme: &Theme, i: usize) -> bool {
-        let (outer, inner) = sankasi_toolkit::focus::focus_ring_pair(theme).expect("the dark theme has the pair");
+        let ring = sankasi_toolkit::controls::focus_ring_color(theme);
         let y = crate::layout::sidebar_top() + i as i32 * 36 + 2 + 16;
-        let (mut o, mut n) = (false, false);
-        // BL4446: the outline is outside the row (x 8): white at x 2-3, black at x 4-5
-        for x in 2..16 {
+        // the capsule rim: accent just inside the row's left edge (x 9-11)
+        (8..20).any(|x| {
             let p = buf.pixels()[(buf.px(y) as u32 * buf.size_px().0 + buf.px(x) as u32) as usize];
             let c = [(p >> 16) as u8, (p >> 8) as u8, p as u8];
-            o |= c == outer;
-            n |= c == inner;
-        }
-        o && n
+            c == ring
+        })
     }
 
     #[test]

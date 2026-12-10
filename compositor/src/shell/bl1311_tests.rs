@@ -133,6 +133,7 @@ fn maximize(s: &mut CompositorState) {
 }
 
 #[test]
+#[serial_test::serial]
 fn bl1311_maximize_restore_preserves_rendered_traffic_lights_and_square_top_corners() {
     // BL4415: the earlier chrome (the SANKASI_WINDOW_ACRYLIC=0 rollback); bl1311_maximize_restore_preserves_rendered_traffic_lights_and_square_top_corners_with_the_acrylic is the shipped default
     crate::window_acrylic::set_enabled_for_test(false);
@@ -142,6 +143,7 @@ fn bl1311_maximize_restore_preserves_rendered_traffic_lights_and_square_top_corn
 /// BL4415: with the window acrylic on: the corners are square glass without a rim (each corner pixel is the material of the same row 3 px in,
 /// within the grain), the traffic lights stay put and the maximized window casts no shadow.
 #[test]
+#[serial_test::serial]
 fn bl1311_maximize_restore_preserves_rendered_traffic_lights_and_square_top_corners_with_the_acrylic() {
     crate::window_acrylic::set_enabled_for_test(true);
     bl1311_maximize_restore_preserves_rendered_traffic_lights_and_square_top_corners_body(true);
@@ -182,7 +184,19 @@ fn bl1311_maximize_restore_preserves_rendered_traffic_lights_and_square_top_corn
                     );
                     let maximized = shell::capture_screenshot(&s).unwrap();
                     let actual = discs(&maximized, &s, scale);
-                    assert_eq!(actual,bounds,"traffic-light pixels moved: left={left} dark={dark} unified={unified} scale={scale}");
+                    // BL5028: the BL4916 glass title bar blurs its backdrop, so a disc's
+                    // anti-aliased edge rows blend with a background that differs between
+                    // floating and maximized; the first exactly-identity-coloured row can
+                    // round one pixel apart. One pixel of AA rounding is not movement.
+                    let coord = |d: &(i32, i32, i32, i32), j: usize| [d.0, d.1, d.2, d.3][j];
+                    for (i, (f, m)) in bounds.iter().zip(actual.iter()).enumerate() {
+                        for j in 0..4 {
+                            assert!(
+                                (coord(f, j) - coord(m, j)).abs() <= 1,
+                                "traffic-light pixels moved: disc {i} coord {j} floating {f:?} maximized {m:?} left={left} dark={dark} unified={unified} scale={scale}"
+                            );
+                        }
+                    }
                     let tb = ssd::titlebar_rect(&s.windows[&ID]);
                     let (w, _) = s.output.physical_size;
                     let top = (tb.y as f64 * scale).round() as u32;

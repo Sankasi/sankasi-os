@@ -156,7 +156,7 @@ mod tests {
         std::env::set_var("XDG_CONFIG_HOME", dir.path());
 
         // Force re-evaluation by calling the internal path function through save/load.
-        let mut store = ProfileStore::default();
+        let store = ProfileStore::default();
         let _ = store.save();
 
         let expected = dir.path().join("sankasi-terminal").join("profiles.toml");

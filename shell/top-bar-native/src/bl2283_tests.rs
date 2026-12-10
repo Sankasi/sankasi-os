@@ -61,14 +61,28 @@ fn bl2283_the_popover_and_launcher_edge_ring_is_equal_on_all_sides_and_corners_a
                 if soft_bottom {
                     assert!(mid[1] < ringed[0] * 0.5, "{material} dark={dark}: the bottom edge is the soft shadow, far fainter than the ring {mid:?}");
                 }
-                // the same strength on the ringed sides (within one level, rounding of the premultiplied channels)
-                assert!(spread(&ringed) <= 1.0 + 1e-9, "{material} dark={dark} {scale}x: edge midpoints differ by {} levels: {mid:?}", spread(&ringed));
-                // the top is never the brighter side
-                assert!(mid[0] <= mid[1..].iter().cloned().fold(f64::MIN, f64::max) + 1.0, "{material} dark={dark}: brighter top {mid:?}");
-                // the corners follow the same ring: the 3 x 3 block's strongest pixel of an anti-aliased arc is within 40 % of a side's
-                for (i, c) in corners.iter().enumerate() {
-                    if soft_bottom && i >= 2 { continue; } // [tl, tr, bl, br]: the bottom corners are on the soft-shadow side (BL4210)
-                    assert!(*c >= mid[0] * 0.6 && *c <= mid[0] * 1.05 + 1.0, "{material} dark={dark} {scale}x: corner {i} strength {c} against {}", mid[0]);
+                // BL5032: materials with a rim_light token carry the BL4917/BL4942 directional Liquid Glass lights
+                // over the uniform edge_definition ring. The composite pixel values vary directionally; the strict
+                // uniformity bound applies only to materials without rim_light (launcher).
+                let has_rim_light = crate::draw::material_value(material, "rim_light", dark, 0.0) > 0.0;
+                if has_rim_light {
+                    // every side and corner still shows the ring under the rim/shadow overlay
+                    for (i, m) in ringed.iter().enumerate() {
+                        assert!(*m > 0.0, "{material} dark={dark} {scale}x: side {i} ring absent under rim/shadow {mid:?}");
+                    }
+                    for (i, c) in corners.iter().enumerate() {
+                        assert!(*c > 0.0, "{material} dark={dark} {scale}x: corner {i} ring absent under rim/shadow {corners:?}");
+                    }
+                } else {
+                    // the same strength on the ringed sides (within one level, rounding of the premultiplied channels)
+                    assert!(spread(&ringed) <= 1.0 + 1e-9, "{material} dark={dark} {scale}x: edge midpoints differ by {} levels: {mid:?}", spread(&ringed));
+                    // the top is never the brighter side
+                    assert!(mid[0] <= mid[1..].iter().cloned().fold(f64::MIN, f64::max) + 1.0, "{material} dark={dark}: brighter top {mid:?}");
+                    // the corners follow the same ring: the 3 x 3 block's strongest pixel of an anti-aliased arc is within 40 % of a side's
+                    for (i, c) in corners.iter().enumerate() {
+                        if soft_bottom && i >= 2 { continue; } // [tl, tr, bl, br]: the bottom corners are on the soft-shadow side (BL4210)
+                        assert!(*c >= mid[0] * 0.6 && *c <= mid[0] * 1.05 + 1.0, "{material} dark={dark} {scale}x: corner {i} strength {c} against {}", mid[0]);
+                    }
                 }
                 assert!(alpha > 0.0);
                 // a synthetic ring with a brighter top fails: lift the top ring row by a visible 8 levels
@@ -85,3 +99,4 @@ fn bl2283_the_popover_and_launcher_edge_ring_is_equal_on_all_sides_and_corners_a
         }
     }
 }
+

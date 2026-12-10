@@ -333,6 +333,20 @@ pub(crate) fn card_tint(theme: &Theme) -> ([u8; 3], f32) {
     if theme.dark { ([35, 35, 42], 0.38) } else { ([240, 240, 245], 0.45) }
 }
 
+/// BL5043 (loop16/glass-store-cards): the card tint is COLOUR-RESPONSIVE on the
+/// shared Liquid Glass API - in a glass pass the tint colour is the shared window
+/// backing (window_focus::glass_tint at BACKING_CARD, the BL4443 table the rest of
+/// the shell uses), so the card takes its colour from the acrylic key under it
+/// (the wallpaper) instead of a fixed grey plate; the alpha stays in the owner's
+/// 25-40 percent band. Outside a glass pass the BL4944 static tint is kept.
+pub(crate) fn card_tint_responsive(theme: &Theme) -> ([u8; 3], f32) {
+    let (fallback, alpha) = card_tint(theme);
+    match sankasi_toolkit::window_focus::glass_tint(theme, sankasi_toolkit::window_focus::BACKING_CARD) {
+        Some(t) => (t, alpha),
+        None => (fallback, alpha),
+    }
+}
+
 
 /// BL3724: the colour of a card's surface over `under` at hover `level` (the glass tint, lifted 4 % with the hover, laid over what is behind): what a
 /// painted card's interior pixel is, for the tests that used the opaque `raised` colour before BL3992.
@@ -363,7 +377,7 @@ pub(crate) fn card_fill(theme: &Theme) -> [u8; 3] {
 pub fn card_surface(buf: &mut Renderer, theme: &Theme, x: i32, y: i32, w: i32, h: i32, hover: Option<f32>, elev: usize) -> i32 {
     let level = hover.unwrap_or(0.0).clamp(0.0, 1.0);
     // BL3992: material.popover glass tint — α 0.68 dark / 0.74 light, lifted by 4 % on hover.
-    let (tint_color, tint_alpha) = card_tint(theme);
+    let (tint_color, tint_alpha) = card_tint_responsive(theme);
     // BL4138 (dark-elevation.md addendum 4): card lift is RELATIVE to the page luminance,
     // not a fixed token. Sample the page colour just outside the card's left edge and compute
     // the tint lift so the card surface ends up at page_Y + 0.028 (rest) or +0.038 (hover).
@@ -722,11 +736,22 @@ pub fn empty_state_glyph(buf: &mut Renderer, theme: &Theme, font: &mut FontCache
         blend_rounded(buf, cx - 12, top + 18, 24, 20, 4.0, muted, 0.9);
         blend_rounded(buf, cx - 12, top + 18, 24, 6, 3.0, sankasi_toolkit::controls::raised(theme), 0.55);
     }
-    let tw = font.measure(title) as i32;
+    // BL5016: the title and hint wrap instead of clipping in narrow windows and
+    // long hints (the Installed tab's hint is a full sentence); each block stays
+    // centred and the hint sits below the wrapped title, never overlapping it.
     let asc = font.ascent().round() as i32;
-    sankasi_toolkit::text::draw_text_baseline(buf, font, cx - tw / 2, top + 70 + asc, title, theme.fg);
-    let hw = font.measure(hint) as i32;
-    sankasi_toolkit::text::draw_text_baseline(buf, font, cx - hw / 2, top + 92 + asc, hint, muted);
+    let text_w = (w - 32).max(120);
+    let title_lines = wrap_lines(font, title, text_w, 2);
+    for (i, l) in title_lines.iter().enumerate() {
+        let lw = font.measure(l) as i32;
+        sankasi_toolkit::text::draw_text_baseline(buf, font, cx - lw / 2, top + 70 + asc + i as i32 * 18, l, theme.fg);
+    }
+    let hint_top = top + 92 + title_lines.len().saturating_sub(1) as i32 * 18;
+    let hint_lines = wrap_lines(font, hint, text_w, 3);
+    for (i, l) in hint_lines.iter().enumerate() {
+        let lw = font.measure(l) as i32;
+        sankasi_toolkit::text::draw_text_baseline(buf, font, cx - lw / 2, hint_top + asc + i as i32 * 17, l, muted);
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1201,7 +1226,7 @@ mod tests {
 
     #[test]
     fn hero_title_is_larger_than_body_text() {
-        let mut font = FontCache::new(13.0);
+        let font = FontCache::new(13.0);
         assert!(title_width("Firefox ESR") > font.measure("Firefox ESR") as i32 * 3 / 2);
         let t = Theme::dark();
         let mut b = canvas(&t);
@@ -1827,7 +1852,7 @@ mod bl4923_rim_tests {
     #[test]
     fn bl4923_rim_is_brightest_top_left_and_bottom_edge_is_shadowed() {
         let mut b = Renderer::new_scaled_f(120, 120, 2.0);
-        let t = Theme::dark();
+        let _t = Theme::dark();
         b.clear([10, 10, 14]);
         blend_rounded(&mut b, 10, 10, 100, 100, 14.0, [40, 40, 48], 1.0);
         rim_light(&mut b, 10, 10, 100, 100, 14.0, 1.0);

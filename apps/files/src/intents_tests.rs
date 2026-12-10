@@ -1,3 +1,4 @@
+#![allow(deprecated)] // filetime::set_file_mtime: std::fs::set_times is still unstable (rust #147455)
 //! BL1927-BL1929 and BL1979-BL1981 through the real model, dialogs and controls, with a fake planner and backends.
 use crate::ask::Overwrite;
 use crate::controls::{self, Act};

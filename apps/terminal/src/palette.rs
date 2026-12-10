@@ -1,4 +1,5 @@
 //! TM4/TM5: the command palette (Ctrl+Shift+P): every terminal action in one fuzzy-searchable list.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use sankasi_toolkit::render::Renderer;
 use sankasi_toolkit::text::FontCache;

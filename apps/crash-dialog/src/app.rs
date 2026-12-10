@@ -1,4 +1,5 @@
 //! The crash dialog window loop. The window is 400 x 520 and transparent; the dialog is drawn centred in it at its own height.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use crate::model::{Dialog, Services};
 use crate::ui::{CrashUi, WIN};

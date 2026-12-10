@@ -115,7 +115,9 @@ fn bl4045_configure_is_in_the_status_card_row_8_px_after_the_status_text_at_scal
         assert!(configure.y >= y && (configure.y + configure.h as i32) <= y + 64 + 8, "the target is in the status card's row: {configure:?}");
         let rows: Vec<(String, [u8; 3], i32)> = panels::TEXT_LOG.with(|l| l.borrow().clone());
         let cfg = rows.iter().find(|(t, _, _)| t == "Configure").expect("the Configure label");
-        assert_eq!(cfg.1, panels::action_ink_on_card(&theme, false), "in the action ink, tuned to read 4.5:1 on the card");
+        // BL4937 (design loop 11) made Configure a real filled button - the label ink
+        // is accent_fg on the accent fill now, not the link-like action_ink_on_card.
+        assert_eq!(cfg.1, theme.token("accent_fg").unwrap_or([255, 255, 255]), "BL4937: the filled button's label is accent_fg on the accent fill");
         assert!(cfg.2 >= y && cfg.2 < y + 40, "on the headline's row of the card: {}", cfg.2);
     }
 }

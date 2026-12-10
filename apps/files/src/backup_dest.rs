@@ -8,6 +8,7 @@
 //!
 //! Validation runs asynchronously; the caller shows a progress spinner during
 //! the check and receives a typed result with specific error messages.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use std::path::{Path, PathBuf};
 
@@ -297,7 +298,7 @@ mod tests {
     fn bl2688_fat32_rejected_for_large_backup() {
         setup_fake();
         // Create a temp dir that pretends to be on /mnt/usb (vfat).
-        let dir = tempfile::tempdir().unwrap();
+        let _dir = tempfile::tempdir().unwrap();
         // We can't actually change the filesystem type of a tempdir, so we test
         // the logic directly via the internal helper with a controlled mount table.
         // Instead, test the validation_error_message formatting and the threshold logic.

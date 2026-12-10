@@ -1,6 +1,7 @@
 //! SX20 lint: the word "Linux" never appears in text the user can see. The product says "the system" or "Sankasi OS".
 //! This scans the source of every Settings module for string literals containing the word outside comments, tests and
 //! assertion messages (where it is the thing being forbidden).
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 #[cfg(test)]
 mod tests {

@@ -1,6 +1,7 @@
 //! The edit pipeline (docs/design/photos-edit-slideshow.md section 1, BL2880): crop, flips, 90 degree and free rotation, the six adjustments,
 //! the luminance histogram, the sidecar file and the written output. Pure functions over `image` buffers and the `sankasi_photos` parameters, so
 //! a test renders a picture and reads its pixels.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 use image::{Rgba, RgbaImage};
 use sankasi_photos::basic_edits::{Adjust, Adjustments, EditParams};
 use std::path::{Path, PathBuf};

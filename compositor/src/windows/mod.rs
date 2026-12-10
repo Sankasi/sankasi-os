@@ -2735,12 +2735,19 @@ pub fn snap_preview_for(state: &CompositorState, x: f64, y: f64) -> Option<crate
 pub fn set_snap_preview(state: &mut CompositorState, id: WindowId, preview: Option<crate::state::SnapPreview>) {
     match preview {
         Some(p) => {
+            // BL5106: a live preview replaces any in-flight fade for the same window so a re-entered zone
+            // grows in fresh instead of being masked by a lingering dissolve.
+            state.motion.snap_preview_fade.remove(&id);
             if state.motion.snap_preview_at.get(&id).map(|(q, _)| *q) != Some(p) {
                 state.motion.snap_preview_at.insert(id, (p, motion::now()));
             }
         }
         None => {
+            // BL5106: leaving every zone starts a fade-out of whatever preview was showing so the overlay
+            // dissolves rather than popping off. The fade reads ws.snap_preview at draw time, so we keep
+            // that field until the fade finishes (tick below clears it).
             state.motion.snap_preview_at.remove(&id);
+            motion::fade_snap_preview(state, id);
         }
     }
     if let Some(ws) = state.windows.get_mut(&id) {

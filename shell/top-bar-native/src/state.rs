@@ -1,4 +1,5 @@
 //! Top bar state: Wayland globals, layer-shell surface, window list, system status, theme.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use crate::bar::{BarLayout, Element};
 use crate::dbus::SystemStatus;
@@ -907,6 +908,7 @@ impl State {
         let conn = Connection::connect_to_env().context("connect to Wayland")?;
         log::info!("bar: connected to Wayland compositor");
 
+        #[allow(unused_mut)] // BL4845 warnings sweep
         let (globals, mut event_queue) =
             registry_queue_init(&conn).context("init registry queue")?;
         let qh = event_queue.handle();
@@ -2502,6 +2504,7 @@ impl Dispatch<wayland_client::protocol::wl_keyboard::WlKeyboard, ()> for State {
                                         // Reuse click handler logic for show-desktop.
                                         state.handle_click(*ex, 14.0, false);
                                     }
+                                    #[allow(unused_variables)] // BL4845 warnings sweep
                                     Element::AppIcon { app_id, running, .. } => {
                                         // Reuse click handler logic for app icons.
                                         state.handle_click(*ex, 14.0, false);
@@ -3155,6 +3158,10 @@ impl State {
         d.dnd_held = self.dnd_suppressed;
         d.volume = self.system.volume_level;
         d.muted = self.system.volume_muted;
+        // BL5075: the Control Centre reads the same shared audio-availability verdict as
+        // the volume popover and Settings > Sound - no output device means the shared
+        // honest wording, not "40%". One state on every surface.
+        d.has_output = sankasi_audio_state::AudioAvailability::from_sink_count(self.system.audio_sinks.len()).unavailable_label().is_none();
         d.battery = self.system.battery_available.then_some(self.system.battery_percent);
         d.charging = self.system.battery_charging;
         d.battery_time = self.system.battery_time_remaining.clone();
@@ -3178,6 +3185,15 @@ impl State {
         d.playing = self.system.mpris_playback_status == "Playing";
         d.title = self.system.mpris_title.clone();
         d.artist = self.system.mpris_artist.clone();
+        // BL5055: the album art, when MPRIS gives a local file:// URL, for the Now Playing card.
+        d.art = if self.system.mpris_art_url.starts_with("file://") {
+            let p = self.system.mpris_art_url.strip_prefix("file://").unwrap_or("");
+            let p = percent_decode(p);
+            let p = std::path::PathBuf::from(p);
+            p.exists().then_some(p)
+        } else {
+            None
+        };
         d
     }
 
@@ -3497,6 +3513,20 @@ impl State {
             }
             // BL2560: "Connect to Hidden Network" is a dialog trigger; no immediate action here.
             A::HiddenNetwork => {}
+            A::DndTimed { hours, tomorrow } => {
+                // BL5054: the timed Do Not Disturb choices: 1 hour from now, or until the next midnight.
+                let now = chrono::Local::now();
+                let until = if tomorrow {
+                    #[allow(unused_parens)] // BL4845 warnings sweep
+                    (now.date_naive().succ_opt().and_then(|d| d.and_hms_opt(7, 0, 0)).unwrap_or_else(|| (now + chrono::Duration::hours(12)).naive_local()).and_local_timezone(chrono::Local).single().map(|t| t.timestamp()).unwrap_or_else(|| now.timestamp() + 12 * 3600))
+                } else {
+                    now.timestamp() + hours as i64 * 3600
+                };
+                if crate::notif_client::set_dnd_until(until.max(now.timestamp() + 60) as u64) {
+                    self.dnd_enabled = true;
+                    crate::debug::log(format!("control center: DND until {until} ({})", if tomorrow { "until tomorrow" } else { "for 1 hour" }));
+                }
+            }
             A::Mirror(on) => {
                 // the compositor watches desktop.json and applies mirrored_outputs live (BL837)
                 let list = crate::control_center::mirrored_list(&self.cc_outputs, on);
@@ -5148,21 +5178,46 @@ impl State {
                 let (pw, _) = self.popup_dims(kind);
                 let st = pd::wifi_state(self.system.wifi_adapter, self.system.wifi_on, self.system.wired_connected, self.wifi_networks.len());
                 let sub = self.net_status.popover_subtitle().is_some();
+                // BL5102: the click layout includes the direct recovery rows (Reconnect,
+                // Open sign-in page) shown while the joined network has no internet.
+                let rec = self.net_status.overlay().is_some() && self.wifi_networks.iter().any(|n| n.3);
+                let c = self.wifi_networks.iter().filter(|n| n.3).count();
+                let lay = pd::wifi_layout_recovery(st, c, self.wifi_networks.len() - c, sub, rec);
                 let (sx, sy, sw, sh) = pd::wifi_switch_rect(pw as f32);
                 let has_switch = self.system.wifi_adapter;
                 if has_switch && x >= sx - 6.0 && x <= sx + sw + 6.0 && y >= sy - 6.0 && y <= sy + sh + 6.0 {
                     self.toggle_wifi_radio();
-                } else if let Some(ssid) = { let c = self.wifi_networks.iter().filter(|n| n.3).count(); pd::enterprise_row_at(&self.wifi_networks, &pd::wifi_layout_with(st, c, self.wifi_networks.len() - c, sub).rows, y) } {
+                } else if let Some(ssid) = pd::enterprise_row_at(&self.wifi_networks, &lay.rows, y) {
                     // BL2719: a row of an 802.1X network opens the WPA-Enterprise dialog, as Settings does
                     crate::debug::log(format!("popup click Wi-Fi enterprise network {ssid}"));
                     match crate::control_center::open_enterprise_dialog(&ssid) {
                         Ok(()) => self.close_popup(),
                         Err(e) => self.cc_status = e,
                     }
-                } else if { let c = self.wifi_networks.iter().filter(|n| n.3).count(); pd::wifi_layout_with(st, c, self.wifi_networks.len() - c, sub).airplane.contains(y) } {
+                } else if lay.recovery.iter().any(|r| r.contains(y)) {
+                    // BL5102: direct recovery for "Connected, no internet": Reconnect runs
+                    // nmcli connect again; Open sign-in page opens the probe URL's portal
+                    // address in the browser. The rows only exist while the link is limited.
+                    let ri = lay.recovery.iter().position(|r| r.contains(y)).unwrap();
+                    if ri == 0 {
+                        if let Some(row) = self.wifi_networks.iter().find(|n| n.3) {
+                            let ssid = row.0.clone();
+                            crate::debug::log(format!("popup click Wi-Fi reconnect {ssid}"));
+                            let label = format!("Reconnecting {ssid}");
+                            self.cc_spawn(label, move || crate::dbus::connect_wifi(&ssid, None));
+                        }
+                    } else {
+                        crate::debug::log("popup click Wi-Fi open sign-in page");
+                        let _ = std::process::Command::new("xdg-open")
+                            .arg(sankasi_network::connectivity::PROBE_URL)
+                            .stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null())
+                            .spawn();
+                        self.close_popup();
+                    }
+                } else if lay.airplane.contains(y) {
                     crate::debug::log("popup click Wi-Fi Airplane Mode");
                     self.toggle_airplane();
-                } else if { let c = self.wifi_networks.iter().filter(|n| n.3).count(); pd::wifi_layout_with(st, c, self.wifi_networks.len() - c, sub).link.contains(y) } {
+                } else if lay.link.contains(y) {
                     crate::debug::log("popup click Wi-Fi Network settings");
                     self.open_settings("--network");
                     self.close_popup();
@@ -5340,6 +5395,20 @@ impl State {
                 // BL719: a click on the system slider's track sets the volume to that position (wpctl)
                 if self.set_volume_from_track_x(x, y, true) {
                     return;
+                }
+                // BL5075: the no-device card's Rescan pill re-reads the sinks so a device
+                // plugged in while the popover is open appears without closing it.
+                {
+                    let popup_w = self.popup.as_ref().map_or(kind.width(), |p| p.w) as f32;
+                    let (rx, ry, rw, rh) = crate::draw::volume_rescan_rect(popup_w);
+                    if x >= rx && x < rx + rw && y >= ry && y < ry + rh {
+                        self.system.audio_sinks = crate::dbus::read_wpctl_sinks();
+                        self.system.audio_streams = crate::dbus::read_wpctl_streams();
+                        self.dirty = true;
+                        self.popup_dirty = true;
+                        log::info!("BL5075: Rescan re-read the audio sinks ({})", self.system.audio_sinks.len());
+                        return;
+                    }
                 }
                 crate::debug::log(format!("popup click VolumeMenu at=({:.1},{:.1}) is not on the slider", x, y));
                 let pad = crate::popover_data::PAD;
@@ -5899,6 +5968,7 @@ mod launcher_key_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[allow(unused_imports)] // BL4845 warnings sweep
     use crate::bar::Element;
 
     /// TB10: pure-function keyboard navigation logic extracted from
@@ -7596,10 +7666,10 @@ mod bl538_notification_badge_tests {
         assert_eq!(notifs.len(), 3, "BL538: marking read must not remove notifications");
     }
 
-    /// BL538: badge label formats counts > 99 as "99+".
+    /// BL538: badge label formats counts > 99 as "99+". BL4616: 0 shows no badge, so the label is empty.
     #[test]
     fn bl538_badge_label_caps_at_99_plus() {
-        assert_eq!(crate::notif_badges::label(0), "0");
+        assert_eq!(crate::notif_badges::label(0), "");
         assert_eq!(crate::notif_badges::label(1), "1");
         assert_eq!(crate::notif_badges::label(99), "99");
         assert_eq!(crate::notif_badges::label(100), "99+");
@@ -7613,6 +7683,7 @@ mod bl538_notification_badge_tests {
 /// maps correctly from track x-position to 0..100 percent.
 #[cfg(test)]
 mod bl1141_volume_slider_drag_tests {
+    #[allow(unused_imports)] // BL4845 warnings sweep
     use super::*;
 
     /// BL1141: a click on the volume slider track at a given x-position
@@ -7677,6 +7748,7 @@ mod bl1141_volume_slider_drag_tests {
 /// is no animation to skip; the readout tracks input 1:1).
 #[cfg(test)]
 mod bl1261_volume_slider_motion_tests {
+    #[allow(unused_imports)] // BL4845 warnings sweep
     use super::*;
 
     /// BL1261: distinct track positions produce distinct levels immediately —
@@ -7946,6 +8018,7 @@ mod bl2301_session_menu_action_tests {
 /// and committed brightness value.
 #[cfg(test)]
 mod bl2419_brightness_slider_motion_tests {
+    #[allow(unused_imports)] // BL4845 warnings sweep
     use super::*;
 
     /// BL2419: distinct track positions produce distinct brightness levels
@@ -8134,4 +8207,24 @@ mod bl1451_tests {
         assert!(src.contains("pointer input or external blur ends keyboard emphasis"),
             "BL1451: clear_keyboard_emphasis must document pointer/blur semantics");
     }
+}
+
+
+/// BL5055: decode the percent-escapes of a file:// URL path (mpv and friends send %20 for spaces).
+fn percent_decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' && i + 2 < b.len() {
+            if let Ok(v) = u8::from_str_radix(std::str::from_utf8(&b[i + 1..i + 3]).unwrap_or("zz"), 16) {
+                out.push(v);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
 }

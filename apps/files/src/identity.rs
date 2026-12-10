@@ -2,6 +2,7 @@
 //! A managed workspace shows the signed-in identity and role. Role decides
 //! which actions are available: a viewer cannot delete or share; an editor
 //! can. Disabled actions show a named reason.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use std::sync::{Mutex, OnceLock};
 

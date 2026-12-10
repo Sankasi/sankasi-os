@@ -8,8 +8,8 @@
 //! Test: capture test searches "Mumbai", selects result, verifies IST +05:30 renders
 //! and map pin repositions within 16 ms of selection event.
 
-use crate::state::{InstallerState, TimezoneEntry};
-use crate::timezone_picker::{self, MapRect, matches_city, city_position, nearest_city};
+use crate::state::TimezoneEntry;
+use crate::timezone_picker::{MapRect, matches_city, city_position, nearest_city};
 use std::time::Instant;
 
 /// BL2545: searching "Mumbai" returns Asia/Kolkata via the matches_city alias.

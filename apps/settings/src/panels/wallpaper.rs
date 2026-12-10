@@ -1,5 +1,6 @@
 //! The Wallpaper pane: a large live preview of the desktop with the bar, the controls beside it (display, fit, Change every,
 //! Add photo), and the gallery below grouped Dynamic / Sankasi / Photos in pages. The logic is `crate::wallpaper_pane`.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use super::*;
 use crate::wallpaper_pane as wp;
@@ -71,15 +72,16 @@ fn rounded(thumb: &crate::system_info::WallpaperThumbnail, r: u32) -> crate::sys
 /// stored family name so it matches what `applied_id` reports and what the gallery's
 /// group-key comparison uses. BL4461: preview, badge and desktop now agree.
 pub(super) fn preview_file(id: &str) -> String {
-    match id.strip_prefix("dynamic-") {
-        Some(_fam) => {
-            // The compositor and thumbnail cache resolve the variant internally;
-            // the UI id remains the family name so applied_id, the gallery selection
-            // and the preview all reference the same entry.
-            id.to_string()
-        }
-        None => id.to_string(),
-    }
+    id.to_string()
+}
+
+/// BL5056: the picture file the large preview draws for a wallpaper id — a
+/// `dynamic-<family>` resolves to the same light/dark variant file the compositor
+/// shows at the current hour (wp::dynamic_variant_file, the WP5 rule), so the
+/// preview follows the desktop's day/night picture instead of a static family
+/// placeholder; any other id draws its own picture.
+pub(super) fn preview_thumb_file(id: &str) -> String {
+    wp::dynamic_variant_file(id).unwrap_or_else(|| id.to_string())
 }
 
 /// BL4800 (loop8/core-settings-wallpaper): the large preview always shows an
@@ -131,9 +133,28 @@ fn segmented(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y:
 /// BL4864 (design loop 9): a small group heading with a hairline rule, so the
 /// control column reads as grouped sections (picture vs slideshow) instead of
 /// a flat, unbounded list of options.
+/// BL5008: each heading carries a one-line description (macOS System Settings
+/// groups a header with a supporting line), drawn on the heading's own line
+/// right of the title, so the group gains a description without growing the
+/// row pitch (the pane's footer clearance is measured against the 24 lp pitch).
+pub(crate) fn group_description(text: &str) -> &'static str {
+    match text {
+        "PICTURE" => "How the wallpaper fills each display",
+        "SLIDESHOW" => "Change the picture on a schedule",
+        "LOCK SCREEN" => "What shows when the screen is locked",
+        _ => "",
+    }
+}
+
 fn draw_group_heading(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y: i32, cw: i32, text: &str) {
     let muted = theme.token("text_secondary").unwrap_or([146, 156, 168]);
     draw_text(buf, font, x, y, text, muted);
+    let desc = group_description(text);
+    if !desc.is_empty() {
+        let tw = font.measure(text).ceil() as i32;
+        let dw = (cw - tw - 16).max(0);
+        bounded_text(buf, font, x + tw + 16, y + 2, dw, desc, muted, 1);
+    }
     let border = theme.token("border").unwrap_or([52, 64, 80]);
     buf.fill_rect(x, y + 16, cw as u32, 1, border);
 }
@@ -148,37 +169,51 @@ fn draw_preview(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32,
     // what the card drew here: the preview's corners are given back to it below (look-and-feel section 7: the large preview is lg, 14 px)
     let behind = save_region(buf, x, y, pw, ph);
     let (ix, iy, iw, ih) = (x, y, pw as u32, ph as u32);
-    let file = preview_file(id);
+    // BL5116 (review 2026-12-09-1901): the preview draws the applied picture.
+    // `applied_id` already returns the file stem the compositor shows (the
+    // dynamic family is resolved to its hour variant there), so pass it
+    // straight through; `preview_thumb_file` keeps resolving dynamic families
+    // for gallery callers.
+    let file = preview_thumb_file(id);
     buf.fill_rect(ix, iy, iw, ih, [0, 0, 0]);
+    // BL5086: the preview lays the picture out the way the compositor's fit modes do
+    // (decode.rs WallpaperFitMode), so the crop matches the desktop: fill = cover-crop,
+    // fit = contain with a letterbox, stretch = fill the card, centre = the picture at
+    // its own aspect centred. The old code cover-cropped every mode and carried dead
+    // "center"/"tile" branches for names set_fit_in rejects.
+    let placed = |buf: &mut Renderer, t: &crate::system_info::WallpaperThumbnail, w: u32, h: u32| {
+        blit_thumbnail(buf, &rounded(t, 8), ix + ((iw as i32 - w as i32) / 2), iy + ((ih as i32 - h as i32) / 2));
+    };
     match fit {
-        "center" => {
-            let (w, h) = (iw * 6 / 10, ih * 6 / 10);
-            if let Some(t) = crate::system_info::wallpaper_thumbnail_sized(&file, w, h) {
-                blit_thumbnail(buf, &t, ix + (iw - w) as i32 / 2, iy + (ih - h) as i32 / 2);
-            } else {
-                preview_unavailable_text(buf, font, theme, ix, iy, iw, ih);
+        "fit" => {
+            // contain: the picture's own aspect inside the card, black letterbox around
+            let (sw, sh) = crate::system_info::wallpaper_image_size(&file).unwrap_or((iw as u32, ih as u32));
+            let s = (iw as f64 / sw as f64).min(ih as f64 / sh as f64);
+            let (nw, nh) = (((sw as f64 * s).round() as u32).max(1), ((sh as f64 * s).round() as u32).max(1));
+            match crate::system_info::wallpaper_thumbnail_sized(&file, nw, nh) {
+                Some(t) => placed(buf, &t, nw, nh),
+                None => preview_unavailable_text(buf, font, theme, ix, iy, iw, ih),
             }
         }
-        "tile" => {
-            let (w, h) = (iw / 2, ih / 2);
-            if let Some(t) = crate::system_info::wallpaper_thumbnail_sized(&file, w, h) {
-                for (tx, ty) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
-                    blit_thumbnail(buf, &t, ix + (tx * w) as i32, iy + (ty * h) as i32);
-                }
-            } else {
-                preview_unavailable_text(buf, font, theme, ix, iy, iw, ih);
+        "centre" => {
+            // the picture at its own aspect, centred, no crop (capped to the card)
+            let (sw, sh) = crate::system_info::wallpaper_image_size(&file).unwrap_or((iw as u32, ih as u32));
+            let s = (iw as f64 / sw as f64).min(ih as f64 / sh as f64).min(1.0);
+            let (nw, nh) = (((sw as f64 * s).round() as u32).max(1), ((sh as f64 * s).round() as u32).max(1));
+            match crate::system_info::wallpaper_thumbnail_sized(&file, nw, nh) {
+                Some(t) => placed(buf, &t, nw, nh),
+                None => preview_unavailable_text(buf, font, theme, ix, iy, iw, ih),
             }
         }
-        _ => {
-            if let Some(t) = crate::system_info::wallpaper_thumbnail_sized(&file, iw, ih) {
-                blit_thumbnail(buf, &rounded(&t, 8), ix, iy);
-            } else {
-                let muted = theme.token("text_secondary").unwrap_or([146, 156, 168]);
+        // "fill" (cover-crop) and "stretch" (the card's own aspect) both draw the
+        // picture at the card's size, like the compositor's cover-scale and stretch.
+        _ => match crate::system_info::wallpaper_thumbnail_sized(&file, iw, ih) {
+            Some(t) => blit_thumbnail(buf, &rounded(&t, 8), ix, iy),
+            None => {
                 buf.fill_rect(ix, iy, iw, ih, theme.token("panel").unwrap_or([21, 24, 29]));
                 preview_unavailable_text(buf, font, theme, ix, iy, iw, ih);
-                let _ = muted;
             }
-        }
+        },
     }
     // BL4864 (design loop 9): the bar and window chrome are explanatory mockups;
     // draw them only once the real picture is on screen, so a loading preview
@@ -203,8 +238,17 @@ fn draw_preview(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32,
         controls::aa_round_rect_a(buf, (wx + 10) as f32, (wy + 28) as f32, (ww - 20) as f32, 5.0, 2.5, fg, 0.35);
         controls::aa_round_rect_a(buf, (wx + 10) as f32, (wy + 40) as f32, (ww * 6 / 10) as f32, 5.0, 2.5, fg, 0.25);
     }
-    let (rw,rh)=match fit { "center" => (iw*6/10,ih*6/10), "tile" => (iw/2,ih/2), _ => (iw,ih) };
-    let ready=crate::system_info::wallpaper_thumbnail_sized(&file,rw,rh).is_some();
+    // BL5086: the readiness check matches the picture actually placed (fill/stretch
+    // cover the card; fit/centre place their contained size).
+    let ready = match fit {
+        "fit" | "centre" => {
+            let (sw, sh) = crate::system_info::wallpaper_image_size(&file).unwrap_or((iw as u32, ih as u32));
+            let s = if fit == "fit" { (iw as f64 / sw as f64).min(ih as f64 / sh as f64) } else { (iw as f64 / sw as f64).min(ih as f64 / sh as f64).min(1.0) };
+            let (nw, nh) = (((sw as f64 * s).round() as u32).max(1), ((sh as f64 * s).round() as u32).max(1));
+            crate::system_info::wallpaper_thumbnail_sized(&file, nw, nh).is_some()
+        }
+        _ => crate::system_info::wallpaper_thumbnail_sized(&file, iw, ih).is_some(),
+    };
     crate::wallpaper_motion::paint(buf,&format!("{file}:{fit}"),(x,y,pw,ph),theme.reduce_motion,ready);
     round_region_corners(buf, &behind, x, y, pw, ph, PREVIEW_RADIUS);
 }
@@ -323,7 +367,7 @@ pub fn draw(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y: 
 }
 
 pub(crate) fn draw_content(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y: i32, w: u32, focus: usize, status: &str, entries: &[wp::Entry]) {
-    let accent = theme.token("accent").unwrap_or([53, 105, 189]);
+    let _accent = theme.token("accent").unwrap_or([53, 105, 189]);
     let muted = theme.token("text_secondary").unwrap_or([146, 156, 168]);
     let cfg = crate::desktop_config::load();
     let displays = display_names();
@@ -346,11 +390,13 @@ pub(crate) fn draw_content(buf: &mut Renderer, theme: &Theme, font: &mut FontCac
     let _pager_h = if short { 32 } else { PAGER_H };
 
     // ---- preview (left) and controls (right) ----
-    // Reserve enough width for all five slideshow choices. Below that breakpoint,
-    // move the options underneath the preview instead of overflowing the pane.
+    // BL5131 (glass review 2026-12-09-2150): preview takes 45 % (was 54 %) so the
+    // controls column has room for its segmented rows without crowding, and the
+    // gallery below spans both columns using the left side too. Below the narrow
+    // breakpoint, stack controls under the preview instead of overflowing.
     let stacked = w < 400;
     let pw = if stacked { (w as i32).min(360) } else {
-        ((w as i32) * 54 / 100).clamp(280, 620)
+        ((w as i32) * 45 / 100).clamp(240, 560)
             .min(w as i32 - 280 - 28)
             .min((avail * 36 / 100) * 16 / 9)
     };
@@ -363,6 +409,9 @@ pub(crate) fn draw_content(buf: &mut Renderer, theme: &Theme, font: &mut FontCac
     let compact = avail < 600;
     if !compact {
     sankasi_toolkit::typography::with_role(sankasi_toolkit::typography::Role::Callout, |f| { bounded_text(buf, f, cx, cy, cw, &name, theme.fg, 1); });
+    // BL5116 (review 2026-12-09-1901): the explanatory line is short enough to
+    // fit its one-line slot at every supported width instead of truncating
+    // mid-sentence (bounded_text, 1 line, the original 44 px advance kept).
     let group_note = if current.starts_with("dynamic-") {
         "Dynamic: light by day, dark at night"
     } else if current.starts_with("photo-") {
@@ -371,6 +420,7 @@ pub(crate) fn draw_content(buf: &mut Renderer, theme: &Theme, font: &mut FontCac
         "Sankasi wallpaper"
     };
     bounded_text(buf, font, cx, cy + 20, cw, group_note, muted, 1);
+    cy += 44;
     cy += 44;
     }
     if displays.len() > 1 {

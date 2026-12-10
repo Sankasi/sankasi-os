@@ -4,8 +4,6 @@
 //! status-bar footer no longer paint the raw `mut_` token, which sits dim over
 //! the glass content surface.
 
-use sankasi_toolkit::render::Renderer;
-use sankasi_toolkit::text::FontCache;
 use sankasi_ui::theme::Theme;
 
 #[test]

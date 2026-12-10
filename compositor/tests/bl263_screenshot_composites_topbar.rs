@@ -242,7 +242,7 @@ fn bl263_screenshot_still_includes_below_windows_surfaces() {
 /// BL507: save_screenshot creates a valid PNG file with correct dimensions.
 #[test]
 fn bl507_save_screenshot_creates_valid_png() {
-    use std::path::PathBuf;
+    
 
     let tmp = std::env::temp_dir().join("bl507_test");
     let _ = std::fs::remove_dir_all(&tmp);

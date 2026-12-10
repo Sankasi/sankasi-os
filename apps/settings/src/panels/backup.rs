@@ -4,6 +4,7 @@
 //! offers Daily/Weekly/Monthly with a time picker; retention slider 1–30
 //! versions. Destination paths are validated writable on add, and the
 //! schedule preview shows the next run time.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use std::path::{Path, PathBuf};
 

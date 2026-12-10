@@ -1,7 +1,7 @@
 //! BL3091: Sound pane output device list — port type icons, tiered latency badges,
 //! wpctl set-default routing, and light.settle (200 ms) hotplug animation.
 
-use crate::sound::{PortType, SoundDevice, SoundDirection, SoundState};
+use crate::sound::{PortType, SoundDevice, SoundDirection};
 
 // ── PortType inference ────────────────────────────────────────────────────────
 

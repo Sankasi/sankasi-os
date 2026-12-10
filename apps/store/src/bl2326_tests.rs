@@ -3,7 +3,6 @@
 //! Test: a session test fetches reviews and catalogue, drops the server, asserts the cached content and banner, restores the
 //! server and asserts a refresh without scroll or card position changes.
 
-use super::*;
 use crate::odrs::{AppRatings, FakeOdrsServer, OdrsStatus, RatingSummary, Review};
 use crate::state::{StoreState, Tab};
 use crate::browse_model;
@@ -65,7 +64,7 @@ fn sample_ratings() -> AppRatings {
 /// positions and scroll; recovery clears the banner without layout shift.
 #[test]
 fn bl2326_odrs_offline_shows_calm_state_and_recovers_with_cached_catalogue_preserving_layout() {
-    let theme = Theme::dark();
+    let _theme = Theme::dark();
     let fake = FakeOdrsServer::new();
     let mut state = StoreState::new_for_test();
     state.odrs_cache = fake.make_cache();
@@ -161,7 +160,7 @@ fn bl2326_odrs_offline_shows_calm_state_and_recovers_with_cached_catalogue_prese
 /// BL2326: reviews offline shows a calm empty state with Try again; drawing does not restart a failed request.
 #[test]
 fn bl2326_reviews_offline_show_calm_state_with_retry_and_drawing_does_not_restart() {
-    let theme = Theme::dark();
+    let _theme = Theme::dark();
     let mut state = StoreState::new_for_test();
 
     // Set up an app with offline ODRS status (never fetched)

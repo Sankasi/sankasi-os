@@ -71,6 +71,7 @@ fn bl587_launcher_icons_are_32px_in_tiles() {
     assert_eq!(lg::TILE_H, 88.0,
         "BL587: launcher tile height must be 88 px");
     // Icon region within a tile must have 32 px vertical extent.
+    #[allow(unused_variables)] // BL4845 warnings sweep
     let (_, ty, tw, _) = lg::tile_rect(0, 584.0);
     let icon_top = ty + lg::ICON_TOP;
     let icon_bottom = icon_top + lg::ICON_PX;

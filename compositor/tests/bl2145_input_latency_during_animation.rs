@@ -87,6 +87,7 @@ fn bl2145_key_events_during_workspace_switch_processed_synchronously() {
     let mut state = headless_state();
 
     while state.pane.workspaces().len() < 2 {
+        #[allow(unused_must_use)] // BL4845 warnings sweep
         state.pane.add_workspace();
     }
     state.pane.switch_workspace(0);
@@ -172,6 +173,7 @@ fn bl2145_pointer_events_during_workspace_switch_processed_synchronously() {
     let mut state = headless_state();
 
     while state.pane.workspaces().len() < 2 {
+        #[allow(unused_must_use)] // BL4845 warnings sweep
         state.pane.add_workspace();
     }
     state.pane.switch_workspace(0);
@@ -217,6 +219,7 @@ fn bl2145_mixed_events_during_overlapping_animations_all_process() {
     let mut seat = InputSeat::new_test(1920, 1080);
 
     while state.pane.workspaces().len() < 2 {
+        #[allow(unused_must_use)] // BL4845 warnings sweep
         state.pane.add_workspace();
     }
     state.pane.switch_workspace(0);
@@ -266,6 +269,7 @@ fn bl2145_events_do_not_wait_for_animation_tick() {
     let mut seat = InputSeat::new_test(1920, 1080);
 
     while state.pane.workspaces().len() < 2 {
+        #[allow(unused_must_use)] // BL4845 warnings sweep
         state.pane.add_workspace();
     }
     state.pane.switch_workspace(0);
@@ -315,6 +319,7 @@ fn bl2145_200_event_flood_all_queued_synchronously() {
     let mut seat = InputSeat::new_test(1920, 1080);
 
     while state.pane.workspaces().len() < 2 {
+        #[allow(unused_must_use)] // BL4845 warnings sweep
         state.pane.add_workspace();
     }
     state.pane.switch_workspace(0);
@@ -360,6 +365,7 @@ fn bl2145_delivery_latency_under_one_refresh_interval() {
     let mut seat = InputSeat::new_test(1920, 1080);
 
     while state.pane.workspaces().len() < 2 {
+        #[allow(unused_must_use)] // BL4845 warnings sweep
         state.pane.add_workspace();
     }
     state.pane.switch_workspace(0);

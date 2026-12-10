@@ -1,6 +1,7 @@
 //! BL1734: friendly role names for sound devices. The row leads with what the device is for ("Speakers",
 //! "Headphones", "HDMI display", "Microphone"), worked out from the node's form factor, bus and port type; the raw
 //! PipeWire description follows as secondary text and as the tooltip. A name the user set is never replaced.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use crate::sound::SoundDirection;
 use std::collections::HashMap;

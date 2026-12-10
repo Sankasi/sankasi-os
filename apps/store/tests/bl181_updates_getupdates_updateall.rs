@@ -9,7 +9,7 @@
 //! - StoreState.update_all_progress tracks (percent, status) during update
 
 use sankasi_store::store_core::packagekit::{
-    FakePackageKit, InstallProgress, PackageKitBackend, PkError,
+    FakePackageKit, PackageKitBackend, PkError,
 };
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;

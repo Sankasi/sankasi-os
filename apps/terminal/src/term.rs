@@ -4300,7 +4300,7 @@ mod bl460_osc8_hyperlink_tests {
         let mut t = TerminalState::new(80, 24, 1000);
         // Feed 50 lines (more than the 24-row viewport) to create scrollback.
         for i in 0..50 {
-            let line = format!("line {}\r\n", i);
+            let _line = format!("line {}\r\n", i);
             t.feed_line(&format!("line {}", i));
         }
         assert!(

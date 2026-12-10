@@ -1,6 +1,7 @@
 //! BL1917: Root mode. An elevated browse session shows a persistent banner naming the elevated operation, ends after 5
 //! minutes without activity, and is never granted for network or removable locations. The grant itself is polkit's, for that
 //! exact operation (`org.sankasi.files.browse-root`).
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use crate::capabilities::{detect, ProviderKind};
 use crate::perms::{AuthDecision, Authorizer};

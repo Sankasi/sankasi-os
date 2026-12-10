@@ -134,7 +134,7 @@ fn no_pane_is_dimmed_or_faded_and_glyphs_are_drawn_cell_by_cell_without_ligature
     // a letter inside "=>" is the same pixels as the same letter alone: nothing is joined
     let (tabs_a, _) = tabs_with("=>");
     let (tabs_b, _) = tabs_with("=");
-    let mut hide = |t: &TabManager| {
+    let hide = |t: &TabManager| {
         let _ = t;
     };
     hide(&tabs_a);

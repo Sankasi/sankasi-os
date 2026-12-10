@@ -1654,7 +1654,7 @@ impl MapsUi {
     // ---- accessibility ----
 
     pub fn tree(&self) -> sankasi_a11y::Tree {
-        sankasi_a11y::Tree::from_focus_manager("sankasi-maps", "Maps \u{2014} Sankasi OS", &self.fm)
+        sankasi_a11y::Tree::from_focus_manager("sankasi-maps", "Maps - Sankasi OS", &self.fm)
     }
 }
 

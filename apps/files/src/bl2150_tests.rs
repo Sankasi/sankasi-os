@@ -7,7 +7,6 @@
 use crate::batch2_harness::*;
 use crate::chooser;
 use crate::controls::{self, Act};
-use crate::home;
 use std::fs;
 use std::path::PathBuf;
 
@@ -26,7 +25,7 @@ fn sandbox() -> (tempfile::TempDir, PathBuf) {
     (d, home)
 }
 
-fn write_user_dirs(cfg: &std::path::Path, home: &std::path::Path, docs_name: &str, downloads_name: &str) {
+fn write_user_dirs(cfg: &std::path::Path, _home: &std::path::Path, docs_name: &str, downloads_name: &str) {
     let content = format!(
         "XDG_DOCUMENTS_DIR=\"$HOME/{docs}\"\nXDG_DOWNLOAD_DIR=\"$HOME/{dl}\"\n",
         docs = docs_name,

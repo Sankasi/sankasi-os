@@ -2,6 +2,7 @@
 //! destination be written, is there room for what will be copied, can the sources be read); what goes wrong is named in
 //! plain words by kind (permission, no space, gone, read-only, not responding); and what happened is reported afterwards
 //! (copied, skipped, failed). Nothing here deletes or overwrites.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};

@@ -292,7 +292,7 @@ pub async fn serve(store: NotificationStore) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use zbus::blocking::Connection as BlockingConnection;
+    
 
     fn notify(iface: &NotificationsInterface, app: &str, replaces: u32, urgency: u8) -> u32 {
         let mut hints = HashMap::new();

@@ -3,6 +3,7 @@
 //! Reads UPower DisplayDevice for percentage, time-to-empty/full, and charge
 //! history (last 24 h). Graph renders with crisp line token (#60A5FA, 2 px).
 //! Low battery (<20%) shows a warning amber badge.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 // ---------------------------------------------------------------------------
 // Constants

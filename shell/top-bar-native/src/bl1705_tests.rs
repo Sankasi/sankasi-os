@@ -160,7 +160,27 @@ fn at_rest_only_the_search_field_carries_a_ring() {
                 })
                 .count()
         };
-        assert_eq!(count(&rest, grid_top, rest.height()), 0, "no tile outline at rest, scale {scale}");
+        // BL5032: count only the tile-EDGE band, where an outline is drawn (2 px ring inset 1).
+        // The whole-grid scan false-positives on the BL4935 flat category tiles' artwork: the white
+        // glyph's antialiased pixels over the gradient stops can land exactly on the focus_ring
+        // colour, and those sit far inside the tile, never on an outline.
+        let band = |pm: &Pixmap, y0: u32, y1: u32| {
+            let edges = (0..3).flat_map(|vi| {
+                let (tx, ty, tw, th) = lg::tile_rect(vi, 584.0);
+                let b = 6.0 * scale;
+                [(tx, ty, b, th), (tx + tw - b, ty, b, th), (tx, ty, tw, b), (tx, ty + th - b, tw, b)]
+            });
+            edges.map(|(ex, ey, ew, eh)| {
+                ((ey.max(y0 as f32) as u32)..(ey + eh).min(y1 as f32).min(pm.height() as f32) as u32)
+                    .flat_map(move |y| ((ex * scale) as u32)..(((ex + ew) * scale) as u32).min(pm.width()))
+                    .filter(move |&x| {
+                        let p = pm.pixel(x, (ey * scale) as u32).unwrap();
+                        [p.red(), p.green(), p.blue()] == ring
+                    })
+                    .count()
+            }).sum::<usize>()
+        };
+        assert_eq!(band(&rest, grid_top, rest.height()), 0, "no tile outline at rest, scale {scale}");
         let accent_in_search = (0..(lg::GRID_Y * scale) as u32)
             .flat_map(|y| (0..rest.width()).map(move |x| (x, y)))
             .filter(|&(x, y)| {
@@ -171,7 +191,7 @@ fn at_rest_only_the_search_field_carries_a_ring() {
         assert!(accent_in_search > 50, "the search field's accent border is the one emphasis");
         // a key press selects a tile: then it has its ring (and the control proves the count above can see it)
         let (keyed, _) = render(&list, scale, 0);
-        assert!(count(&keyed, grid_top, keyed.height()) > 20, "the keyboard selection shows the ring");
+        assert!(band(&keyed, grid_top, keyed.height()) > 20, "the keyboard selection shows the ring");
     }
 }
 

@@ -499,3 +499,100 @@ mod bl4403_tests {
         assert_eq!(r4.1 - (r0.1 + r0.3), GAP_Y, "vertical gap between rows is GAP_Y");
     }
 }
+
+// ── BL5078 (loop21/store-cards): the at-a-glance card metadata model ─────────
+// Source, maintenance and permissions of one app card, resolved from the
+// catalogue's AppInfo so the shipped draw path can show who builds the app and
+// what it may do without opening its page.
+pub struct CardMeta {
+    /// Where the package comes from, as the card's source pill reads it: "Flathub", "Debian", "Sankasi OS".
+    pub source: String,
+    /// Who maintains the build the user installs: the repository label ("Debian · main", "Flathub", "Sankasi OS").
+    pub maintenance: String,
+    /// Declared permission identifiers (BL570's AppStream custom value).
+    pub permissions: Vec<String>,
+}
+
+impl CardMeta {
+    pub fn of(app: &crate::store_core::appstream::AppInfo) -> Self {
+        CardMeta {
+            source: match app.source {
+                crate::store_core::AppSource::Flatpak => "Flathub".to_string(),
+                crate::store_core::AppSource::Deb => {
+                    crate::state::StoreState::origin_display_name(&app.origin).to_string()
+                }
+            },
+            maintenance: crate::state::StoreState::origin_label(&app.origin),
+            permissions: app.permissions.clone(),
+        }
+    }
+
+    /// The maintenance line: "Maintained by Debian · main".
+    pub fn maintenance_label(&self) -> String {
+        format!("Maintained by {}", self.maintenance)
+    }
+
+    /// The at-a-glance permissions label: "3 permissions" / "1 permission" / "" when none are declared.
+    pub fn permissions_label(&self) -> String {
+        match self.permissions.len() {
+            0 => String::new(),
+            1 => "1 permission".to_string(),
+            n => format!("{n} permissions"),
+        }
+    }
+
+    /// The card's bottom metadata line: the human category, then the permission count when declared
+    /// ("Audio & Video · 3 permissions") — source and maintenance read as their own pill/line.
+    pub fn category_line(&self, category: &str) -> String {
+        let perms = self.permissions_label();
+        match (category.is_empty(), perms.is_empty()) {
+            (true, true) => String::new(),
+            (true, false) => perms,
+            (false, true) => category.to_string(),
+            (false, false) => format!("{category} \u{b7} {perms}"),
+        }
+    }
+}
+
+#[cfg(test)]
+mod bl5078_meta_tests {
+    use super::*;
+
+    fn app(origin: &str, flatpak: bool, permissions: &[&str]) -> crate::store_core::appstream::AppInfo {
+        crate::store_core::appstream::AppInfo {
+            id: "com.example.card".into(),
+            name: "Example".into(),
+            package_name: "com.example.card".into(),
+            origin: origin.into(),
+            source: if flatpak { crate::store_core::AppSource::Flatpak } else { crate::store_core::AppSource::Deb },
+            permissions: permissions.iter().map(|s| s.to_string()).collect(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn bl5078_deb_card_metadata_names_source_maintenance_and_permissions() {
+        let m = CardMeta::of(&app("debian-stable-main", false, &["network", "camera", "filesystem"]));
+        assert_eq!(m.source, "Debian");
+        assert_eq!(m.maintenance, "Debian \u{b7} main");
+        assert_eq!(m.maintenance_label(), "Maintained by Debian \u{b7} main");
+        assert_eq!(m.permissions_label(), "3 permissions");
+        assert_eq!(m.category_line("Audio & Video"), "Audio & Video \u{b7} 3 permissions");
+    }
+
+    #[test]
+    fn bl5078_flathub_card_metadata_and_the_empty_cases() {
+        let m = CardMeta::of(&app("flathub", true, &["network"]));
+        assert_eq!(m.source, "Flathub");
+        assert_eq!(m.maintenance_label(), "Maintained by Flathub");
+        assert_eq!(m.permissions_label(), "1 permission");
+        // no permissions: the line is the category alone
+        let m0 = CardMeta::of(&app("sankasi-main", false, &[]));
+        assert_eq!(m0.source, "Sankasi OS");
+        assert_eq!(m0.permissions_label(), "");
+        assert_eq!(m0.category_line("Utility"), "Utility");
+        assert_eq!(m0.category_line(""), "");
+        // no category but permissions: the line is the permission count alone
+        assert_eq!(CardMeta::of(&app("debian-stable-main", false, &["network"])).category_line(""), "1 permission");
+    }
+}

@@ -1,8 +1,10 @@
+#![allow(deprecated)] // filetime::set_file_mtime: std::fs::set_times is still unstable (rust #147455)
 //! BL1725: persisted per-context view config. The Files window, the file picker (per requesting app and purpose) and
 //! the desktop (per desktop id) each keep their own view mode, sort key and direction, visible columns, icon size,
 //! grouping and hidden-files flag, so the picker Firefox opens in grid view does not turn the main window into a
 //! grid. One JSON file in the user config dir, written atomically (temp file + rename) whenever a context's config
 //! changes and read when the context opens.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use crate::model::{FileModel, SortKey};
 use crate::state::PersistedViewMode;

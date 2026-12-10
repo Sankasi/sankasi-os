@@ -1645,7 +1645,7 @@ pub fn draw_appicon_layers(
 #[cfg(test)]
 mod bl1301_nine_dots_tests {
     use super::*;
-    use crate::theme::Rgb;
+    
 
     /// BL1301: the "grid" icon exists and has path data (not just a size integer).
     #[test]

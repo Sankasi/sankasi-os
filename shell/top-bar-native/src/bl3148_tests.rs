@@ -3,6 +3,7 @@
 //! Thursday per ISO 8601. Test renders January 2027 and asserts week 53 is
 //! shown for Dec 28–31 and week 1 starts at Jan 4.
 
+#[allow(unused_imports)] // BL4845 warnings sweep
 use super::*;
 use crate::popover_data as pd;
 use chrono::NaiveDate;

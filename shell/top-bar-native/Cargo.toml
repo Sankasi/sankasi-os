@@ -73,6 +73,9 @@ log = "0.4"
 env_logger = "0.11"
 anyhow = "1"
 
+# BL5036: glass_muted_ink is tuned against the runtime tint clamp (shell/glass.rs)
+sankasi-compositor = { path = "../../compositor" }
+
 png = "0.17"
 # the launcher grid draws each app's own icon: SVGs from the icon theme (the Store uses the same crates)
 resvg = { version = "0.44", default-features = false, features = ["raster-images"] }

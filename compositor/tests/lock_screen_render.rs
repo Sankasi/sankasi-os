@@ -320,8 +320,8 @@ fn lock_frame_matches_design_mockup_structure() {
     let mockup_path = concat!(env!("CARGO_MANIFEST_DIR"), "/../design/mockups/lock-dark.png");
     if let Ok(img) = image::open(mockup_path) {
         let mockup = img.to_rgb8();
-        let mw = mockup.width();
-        let mh = mockup.height();
+        let _mw = mockup.width();
+        let _mh = mockup.height();
         // Sample background from mockup corners (top-left 10×10).
         let mut mockup_bg_sum = [0u64; 3];
         for y in 0..10u32 {

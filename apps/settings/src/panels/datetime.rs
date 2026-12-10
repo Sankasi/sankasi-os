@@ -3,6 +3,7 @@
 //! the last sync and server, and manual date and time fields that only work while NTP is off.
 //!
 //! Visuals use the pane's existing rows, cards, switches and the shared text rows only; anything new is design-pending.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use super::*;
 

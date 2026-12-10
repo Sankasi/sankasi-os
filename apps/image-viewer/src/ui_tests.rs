@@ -452,7 +452,7 @@ fn jpeg_with_orientation(dir: &std::path::Path, name: &str, orient: u16) -> std:
     let img = image::RgbImage::from_pixel(64, 48, image::Rgb([180, 60, 30]));
     img.save(&p).unwrap();
     // Now inject an APP1 Exif segment with Orientation right after SOI.
-    let mut data = std::fs::read(&p).unwrap();
+    let data = std::fs::read(&p).unwrap();
     // Build TIFF LE with IFD0 containing Orientation (0x0112, SHORT, count 1)
     let mut tiff = b"II*\0".to_vec();
     tiff.extend(8u32.to_le_bytes()); // IFD0 offset
@@ -1005,7 +1005,7 @@ fn bl3453_animating_returns_true_during_zoom() {
 }
 
 /// BL3410: the chords the .desktop entry gives the shortcut overlay, as (chord, label), and a chord as (evdev code, ctrl, shift).
-fn declared_shortcuts(desktop: &str) -> Vec<(String, String)> {
+fn declared_shortcuts(_desktop: &str) -> Vec<(String, String)> {
     let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/", "sankasi-image-viewer.desktop")).unwrap_or_else(|e| panic!("sankasi-image-viewer.desktop: {e}"));
     let line = text.lines().find_map(|l| l.strip_prefix("X-Sankasi-Shortcuts=")).expect("the entry lists its shortcuts");
     line.split(';').filter_map(|e| e.split_once('=')).map(|(c, l)| (c.to_string(), l.to_string())).collect()
@@ -1193,7 +1193,7 @@ fn bl4817_disabled_zoom_controls_use_the_neutral_face_and_focus_draws_the_ring()
     let fit_r = (x0 + 28 + 4 + 48 + 4 + 28, y, 28, 28);
     let in_r = (x0 + 28 + 4 + 48 + 4, y, 28, 28);
     let (b, t) = frame(&mut u);
-    let face = sankasi_toolkit::standard::disabled_face(t.dark);
+    let face = sankasi_toolkit::controls::disabled_face_colour(&t);
     assert_eq!(pixel(&b, fit_r.0 + 6, fit_r.1 + 6), face, "the disabled Fit control wears the shared neutral disabled face");
     assert_ne!(pixel(&b, in_r.0 + 6, in_r.1 + 6), face, "the enabled + control keeps its own body, not the disabled face");
 

@@ -7,7 +7,6 @@
 //! - Date format produces readable non-empty string
 //! - Lock arrival uses normal motion token (~180 ms)
 
-use sankasi_compositor::state::ShellKind;
 
 /// BL686: lock screen uses frosted glass rendering (blurred wallpaper backdrop).
 /// The lock screen renders its own frosted panel in shell/mod.rs rather than

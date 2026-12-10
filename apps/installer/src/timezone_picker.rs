@@ -1,4 +1,5 @@
 //! Offline equirectangular city picker. Coastlines: Natural Earth; city positions: IANA tzdata.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 use crate::{
     interact::{self, Hit},
     look,

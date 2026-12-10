@@ -6,6 +6,7 @@
 //!   which the compositor takes and empties;
 //! * the compositor writes the list Settings shows (labels only, never the data) to `clipboard-history.json` beside it.
 //!   Both files live on the session's tmpfs and go with the session: nothing here reaches a disk.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use serde::{Deserialize, Serialize};
 use std::io::Write;

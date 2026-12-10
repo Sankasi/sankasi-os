@@ -1,6 +1,7 @@
 //! Unread notification counts per app, for the badges on the bar's app icons, and which notifications count as read once the
 //! notification centre has been opened or the app has focus. The counts come from the list the bar already polls; reading is
 //! recorded on the daemon (`MarkRead`) so the bell's badge does not come back with the next poll.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use crate::state::NotificationInfo;
 

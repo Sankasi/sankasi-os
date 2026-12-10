@@ -1,6 +1,7 @@
 //! FX3: the tab strip. Shown under the toolbar once a second tab exists (like Finder): one pill per tab with its folder
 //! name and a close button, then a "+" button. Every pill and button registers as a control where it is drawn, so a
 //! click can never miss what was painted.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use crate::controls::{add, Act};
 use sankasi_toolkit::render::Renderer;

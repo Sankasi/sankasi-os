@@ -3,7 +3,6 @@
 //! 360 ms animation state.
 
 use super::*;
-use crate::editor::Editor;
 use crate::Document;
 
 fn new_app() -> App {
@@ -32,7 +31,7 @@ fn bl3063_dialog_has_three_buttons() {
     // The buttons are populated during draw; verify the confirm_key dispatch
     // handles all three actions correctly instead.
     // Save via Enter key.
-    let action = app.confirm_key(KEY_ENTER);
+    let _action = app.confirm_key(KEY_ENTER);
     // After save, prompt should be cleared (or Quit if then_quit).
     assert!(
         !matches!(app.prompt, Prompt::ConfirmClose),

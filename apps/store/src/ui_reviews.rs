@@ -423,7 +423,7 @@ mod tests {
         let _ = frame(&s, &theme, 1200, 800);
         assert!(!s.review_hits.borrow().iter().any(|(_, h)| *h == ReviewHit::Retry), "online: not the placeholder");
         // offline with cached reviews: they show, and the placeholder does not
-        let mut c = reviews_state(ratings([0, 0, 0, 1, 1], vec![review(7, 5, "Does everything I need and it is quick.", 3)]));
+        let c = reviews_state(ratings([0, 0, 0, 1, 1], vec![review(7, 5, "Does everything I need and it is quick.", 3)]));
         c.net.set(Connectivity::None);
         let _ = frame(&c, &theme, 1200, 800);
         assert!(c.review_hits.borrow().iter().any(|(_, h)| *h == ReviewHit::Helpful(7)), "cached reviews are shown offline");

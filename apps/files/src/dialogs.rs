@@ -1,7 +1,9 @@
+#![allow(deprecated)] // filetime::set_file_mtime: std::fs::set_times is still unstable (rust #147455)
 //! Dialog state types for file manager operations.
 //!
 //! Pure data/logic — no rendering code. View layer reads these structs
 //! to drive dialog UI in view.rs.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -594,7 +596,7 @@ impl Properties {
             }
         }
 
-        let dash = "\u{2014}".to_string();
+        let dash = "-".to_string();
         Self {
             name: format!("{} items", entries.len()),
             path: entries[0].path.parent().map(|p| p.to_path_buf()).unwrap_or_default(),
@@ -2303,8 +2305,7 @@ mod batch_rename_tests {
         // Force identical mtime so both files format to the same date string.
         let meta = std::fs::metadata(tmp.path().join("x.txt")).unwrap();
         let mtime = meta.modified().unwrap();
-        let ft = filetime::FileTime::from_system_time(mtime);
-        filetime::set_file_mtime(tmp.path().join("y.txt"), ft).unwrap();
+        filetime::set_file_mtime(tmp.path().join("y.txt"), filetime::FileTime::from_system_time(mtime)).unwrap();
 
         let names = vec![
             tmp.path().join("x.txt").to_string_lossy().to_string(),
@@ -2396,7 +2397,7 @@ mod batch_rename_tests {
             Entry { name: "p2.txt".into(), path: f2, is_dir: false, size: 1, modified: SystemTime::now(), mime: "text/plain".into() },
         ];
         let props = Properties::from_entries(&entries);
-        let dash = "\u{2014}";
+        let dash = "-";
         assert_eq!(props.permissions, dash, "differing permissions must show em-dash");
         assert_eq!(props.octal, dash, "differing octal must show em-dash");
     }
@@ -2418,7 +2419,7 @@ mod batch_rename_tests {
             Entry { name: "u2.txt".into(), path: f2, is_dir: false, size: 1, modified: SystemTime::now(), mime: "text/plain".into() },
         ];
         let props = Properties::from_entries(&entries);
-        assert_ne!(props.permissions, "\u{2014}", "uniform permissions must not show dash");
+        assert_ne!(props.permissions, "-", "uniform permissions must not show dash");
         assert_eq!(props.octal, "644", "uniform octal must be 644");
     }
 }

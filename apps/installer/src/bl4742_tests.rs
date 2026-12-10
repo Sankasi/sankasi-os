@@ -1,6 +1,7 @@
 //! BL4742 (loop7/installer-installer-alongside-allocation, the test laptop Intel light): the alongside screen separates the current capacity from the proposed split —
 //! the limits say what the kept system holds now, its minimum to keep, and that the two parts always add up to the same capacity, and the after-legend
 //! records its numbers so the diagram, the field, the slider and the resulting sizes agree.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use super::*;
 use crate::partition_screens::*;

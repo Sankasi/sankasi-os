@@ -11,7 +11,9 @@ const OBSIDIAN: [u8; 3] = [20, 60, 200];
 
 fn pictures(dir: &Path) {
     fs::create_dir_all(dir).unwrap();
-    for (name, rgb) in [("aurora", AURORA), ("obsidian-dark-04", OBSIDIAN), ("fjord", [40, 160, 60])] {
+    // BL5086: the no-choice fallback is the compositor's themed default
+    // (sankasi-ribbon-dark), so the fixture ships it like the compositor's dirs do.
+    for (name, rgb) in [("aurora", AURORA), ("obsidian-dark-04", OBSIDIAN), ("fjord", [40, 160, 60]), ("sankasi-ribbon-dark", [30, 30, 90])] {
         image::RgbImage::from_pixel(64, 36, image::Rgb(rgb)).save(dir.join(format!("{name}.png"))).unwrap();
     }
 }
@@ -66,12 +68,12 @@ fn fresh() -> tempfile::TempDir {
 #[test]
 fn the_applied_picture_is_what_the_compositor_resolves_not_the_stored_preference() {
     let root = fresh();
-    // nothing stored: the platform default (aurora) is what the desktop shows, not an invented one
+    // BL5086: nothing stored - the compositor's themed default (sankasi-ribbon-dark) is what the desktop shows
     set_global(None);
-    assert_eq!(wp::applied_id(&dc::load(), &None).as_deref(), Some("aurora"));
-    // a stored id whose file is missing: the desktop falls back to the default, the pane must too
+    assert_eq!(wp::applied_id(&dc::load(), &None).as_deref(), Some("sankasi-ribbon-dark"));
+    // a stored id whose file is missing: the desktop falls back to the themed default, the pane must too
     set_global(Some("sunset-gone"));
-    assert_eq!(wp::applied_id(&dc::load(), &None).as_deref(), Some("aurora"));
+    assert_eq!(wp::applied_id(&dc::load(), &None).as_deref(), Some("sankasi-ribbon-dark"));
     // a stored id that exists
     set_global(Some("obsidian-dark-04"));
     assert_eq!(wp::applied_id(&dc::load(), &None).as_deref(), Some("obsidian-dark-04"));

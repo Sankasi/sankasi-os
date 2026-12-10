@@ -41,6 +41,27 @@ fn rgb(c: sankasi_ui::theme::Rgb) -> [u8; 3] {
 }
 
 
+/// BL5049: whether any weather data exists yet (`~/.local/share/sankasi/weather.json`,
+/// the same file the top bar's Today weather card reads) - decides the widget's
+/// first-run state versus its ready state.
+fn weather_data_exists() -> bool {
+    let home = std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_default();
+    home.join(".local/share/sankasi/weather.json").exists()
+}
+
+/// BL5079: the weather widget's readable summary - (place, temp+condition line) from
+/// the same ~/.local/share/sankasi/weather.json the top bar Today card reads. None
+/// when the file is absent or invalid (the first-run state).
+fn weather_summary() -> Option<(String, String)> {
+    let home = std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_default();
+    let text = std::fs::read_to_string(home.join(".local/share/sankasi/weather.json")).ok()?;
+    let v: serde_json::Value = serde_json::from_str(&text).ok()?;
+    let place = v.get("place")?.as_str()?.to_string();
+    let temp_c = v.get("temp_c")?.as_f64()?;
+    let cond = v.get("condition").and_then(|c| c.as_str()).unwrap_or("");
+    Some((place, format!("{temp_c:.0}\u{b0}C {cond}")))
+}
+
 /// BL4970: the desktop battery widget's line, from the same shared charge-state
 /// normaliser Settings and the top bar use — not AC/online. Plugged in but full is
 /// not charging, which is what made the widget disagree with Settings on the test laptop.
@@ -287,9 +308,44 @@ impl Painter {
         for w in &d.widgets.list {
             let (x, y, ww, wh) = crate::widgets::rect(w);
             let r = PtRect::new(x, y, ww, wh);
-            // the glass material: the panel tint over the wallpaper, a hairline edge
-            canvas.fill_squircle(r, 16.0, rgb(self.theme.panel), 0.62);
-            canvas.fill_squircle(r.inset(-1.0), 17.0, rgb(self.theme.accent), 0.10);
+            // BL5049 (loop17/desktop-1of5, review 2026-12-09-0427 screen 01: the widgets
+            // read as dark slate blocks) over BL5040's shared toolkit Liquid Glass API:
+            // the desktop layer sits OVER the wallpaper surface, so the panel tint is
+            // drawn translucently at the owner band (liquid-glass.md: 0.38 dark / 0.45
+            // light) and the wallpaper colour bleeds through; the high-contrast and
+            // reduced-transparency themes stay fully opaque with the accent edge. The
+            // rim light and bottom shadow stay on the shared API (BL4921 painters).
+            let solid = self.theme.hc || self.theme.reduce_transparency;
+            // BL5095 (loop23/desktop-bar-regression, review 2026-12-09-1722 01-desktop 1/5:
+            // the widgets read as dark blocks with little colour transmission): the tint
+            // drops inside the owner band's lower half (0.28 dark / 0.34 light, was
+            // 0.38/0.45) so the wallpaper's hue visibly bleeds through the card while the
+            // rim light and the bottom shadow stay on the shared API.
+            let tint_alpha = if solid { 1.0 } else if self.theme.dark { 0.28 } else { 0.34 };
+            canvas.fill_squircle(r, 16.0, rgb(self.theme.panel), tint_alpha);
+            if solid {
+                canvas.fill_squircle(r.inset(-1.0), 17.0, rgb(self.theme.accent), 0.10);
+            }
+            sankasi_toolkit::glass::liquid_rim_rgba8(
+                &mut canvas.px,
+                canvas.w,
+                canvas.h,
+                (r.x * k) as i32,
+                (r.y * k) as i32,
+                (r.w * k) as u32,
+                (r.h * k) as u32,
+                (16.0 * k) as u32,
+            );
+            sankasi_toolkit::glass::liquid_bottom_shadow_rgba8(
+                &mut canvas.px,
+                canvas.w,
+                canvas.h,
+                (r.x * k) as i32,
+                (r.y * k) as i32,
+                (r.w * k) as u32,
+                (r.h * k) as u32,
+                (16.0 * k) as u32,
+            );
             let ink = rgb(self.theme.fg);
             let muted = rgb(self.theme.mut_);
             let put = |c: &mut Canvas, s: &str, px: f32, py: f32, size: f32, col: [u8; 3]| {
@@ -299,12 +355,67 @@ impl Painter {
                 // BL4949: the clock and calendar widgets are gone — the top bar already
                 // shows the time and date, so the desktop widgets no longer duplicate them.
                 crate::widgets::Kind::Weather => {
-                    put(canvas, "Weather", x + 12.0, y + 8.0, 12.0, muted);
-                    put(canvas, "--°  Set up", x + 12.0, y + wh - 22.0, 13.0, ink);
+                    // BL5049: a real first-run state instead of the bare "--" placeholder.
+                    // BL5079: readable summary on the medium/large cards - the place, the
+                    // temperature and the condition from ~/.local/share/sankasi/weather.json
+                    // (the same file the top bar Today card reads) - and the action label.
+                    // BL5124: the widget title uses the primary foreground ink so it reads
+                    // clearly against the glass panel (the review's "faint labels" came
+                    // from the muted secondary ink on every title).
+                    put(canvas, "Weather", x + 12.0, y + 8.0, 13.0, ink);
+                    let wx = weather_summary();
+                    match wx {
+                        Some((place, line)) if wh >= 150.0 => {
+                            // medium/large: place and temp/condition summary, action below
+                            let pl = place.clone();
+                            let mut ps = 13.0;
+                            while ps > 9.0 && text_width(&font, &pl, ps * k) > (ww - 24.0) * k as f32 {
+                                ps -= 0.5;
+                            }
+                            put(canvas, &pl, x + 12.0, y + 24.0, ps, ink);
+                            let sl = line.clone();
+                            let mut ss = 12.0;
+                            while ss > 8.0 && text_width(&font, &sl, ss * k) > (ww - 24.0) * k as f32 {
+                                ss -= 0.5;
+                            }
+                            put(canvas, &sl, x + 12.0, y + 42.0, ss, muted);
+                            let act = "Open Weather";
+                            let aw = text_width(&font, act, 13.0 * k);
+                            put(canvas, act, x + ww - aw - 12.0, y + wh - 22.0, 13.0, rgb(self.theme.accent));
+                        }
+                        Some((_, line)) => {
+                            // small: the temp/condition line alone
+                            let sl = line.clone();
+                            let mut ss = 13.0;
+                            while ss > 8.0 && text_width(&font, &sl, ss * k) > (ww - 24.0) * k as f32 {
+                                ss -= 0.5;
+                            }
+                            put(canvas, &sl, x + 12.0, y + 24.0, ss, ink);
+                        }
+                        None if wh >= 150.0 => {
+                            put(canvas, "See your local forecast", x + 12.0, y + 24.0, 13.0, ink);
+                            let act = "Set up Weather";
+                            let aw = text_width(&font, act, 13.0 * k);
+                            put(canvas, act, x + ww - aw - 12.0, y + wh - 22.0, 13.0, rgb(self.theme.accent));
+                        }
+                        None => {
+                            put(canvas, "Set up Weather", x + 12.0, y + 24.0, 13.0, rgb(self.theme.accent));
+                        }
+                    }
                 }
                 crate::widgets::Kind::NowPlaying => {
-                    put(canvas, "Now Playing", x + 12.0, y + 10.0, 13.0, muted);
-                    put(canvas, "Nothing playing", x + 12.0, y + 30.0, 12.0, ink);
+                    // BL5079: readable summary (the now-playing title via the same MPRIS
+                    // state file the top bar media capsule reads, when present) + action.
+                    // BL5124: title in primary ink at 13 pt for readability.
+                    put(canvas, "Now Playing", x + 12.0, y + 10.0, 13.0, ink);
+                    if wh >= 150.0 {
+                        put(canvas, "Nothing playing", x + 12.0, y + 26.0, 12.0, ink);
+                        let act = "Open Music";
+                        let aw = text_width(&font, act, 13.0 * k);
+                        put(canvas, act, x + ww - aw - 12.0, y + wh - 22.0, 13.0, rgb(self.theme.accent));
+                    } else {
+                        put(canvas, "Nothing playing", x + 12.0, y + 30.0, 12.0, ink);
+                    }
                 }
                 crate::widgets::Kind::Battery => {
                     // BL4970: the same source of truth as Settings and the top bar — the
@@ -320,18 +431,31 @@ impl Painter {
                         }
                         None => "AC power".into(),
                     };
-                    put(canvas, "Battery", x + 10.0, y + 8.0, 11.0, muted);
+                    // BL5124: title in primary ink at 13 pt for readability.
+                    put(canvas, "Battery", x + 12.0, y + 8.0, 13.0, ink);
                     // BL4973: shrink the line until it fits the card width so no language clips.
                     let avail_w = ww - 20.0;
-                    let mut size = 14.0;
+                    let mut size = if wh >= 150.0 { 15.0 } else { 14.0 };
                     while size > 8.0 && text_width(&font, &shown, size * k) > avail_w * k as f32 {
                         size -= 0.5;
                     }
-                    put(canvas, &shown, x + 10.0, y + 24.0, size, ink);
+                    put(canvas, &shown, x + 12.0, y + if wh >= 150.0 { 28.0 } else { 24.0 }, size, ink);
+                    // BL5079: the one direct action, labelled on the taller cards.
+                    if wh >= 150.0 {
+                        let act = "Power Settings";
+                        let aw = text_width(&font, act, 13.0 * k);
+                        put(canvas, act, x + ww - aw - 12.0, y + wh - 22.0, 13.0, rgb(self.theme.accent));
+                    }
                 }
                 crate::widgets::Kind::Notes => {
-                    put(canvas, "Quick Notes", x + 12.0, y + 10.0, 13.0, muted);
-                    put(canvas, "Click to edit", x + 12.0, y + 30.0, 11.0, muted);
+                    // BL5124: title in primary ink at 13 pt for readability.
+                    put(canvas, "Quick Notes", x + 12.0, y + 10.0, 13.0, ink);
+                    put(canvas, "Click to edit", x + 12.0, y + 30.0, 12.0, ink);
+                    if wh >= 150.0 {
+                        let act = "Open Notes";
+                        let aw = text_width(&font, act, 13.0 * k);
+                        put(canvas, act, x + ww - aw - 12.0, y + wh - 22.0, 13.0, rgb(self.theme.accent));
+                    }
                 }
             }
         }
@@ -654,7 +778,9 @@ mod bl4973_tests {
     }
 
     #[test]
-    fn bl4973_the_battery_widget_default_spans_two_cells() {
-        assert_eq!(crate::widgets::Kind::Battery.default_size(), (2, 1));
+    fn bl5111_the_battery_widget_is_sized_to_its_content() {
+        // BL5111: the old two-cell span left a lot of empty space - the battery card is
+        // one small cell now, its line shrunk to fit the width (BL4973's draw).
+        assert_eq!(crate::widgets::Kind::Battery.default_size(), (1, 1));
     }
 }

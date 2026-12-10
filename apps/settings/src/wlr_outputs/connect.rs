@@ -1,4 +1,5 @@
 //! Bound the initial socket connect as well as output-management dispatch.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 use std::{
     io,
     os::{

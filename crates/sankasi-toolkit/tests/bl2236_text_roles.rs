@@ -154,8 +154,11 @@ fn bl2240_a_filled_button_label_keeps_its_contrast_whatever_is_behind_the_glass(
             buf.clear(wall);
             sankasi_toolkit::controls::draw_button_primary(&mut buf, &theme, 20, 20, 100, 36);
             let mut px = Vec::new();
-            for y in 24..52 {
-                for x in 26..114 {
+            // BL4947 made the primary button a full capsule (radius = h/2 = 18), so the
+            // antialiased corners blend with the backdrop; sample only the strictly
+            // interior band, which the fill covers opaquely whatever is behind it.
+            for y in 30..46 {
+                for x in 40..100 {
                     px.push(buf.pixels()[y * 160 + x]);
                 }
             }

@@ -263,7 +263,7 @@ fn bl1224_narrow_list_headers_do_not_paint_into_the_adjacent_pane() {
                     .filter(|&(x, y)| buf.pixels()[(y * 800 + x) as usize] != background).count();
                 assert_eq!(spill, 0, "{width}: header text or sort arrow spills into the adjacent pane");
                 let active = headers.iter().find(|h| matches!(h.act, controls::Act::Sort(k) if k == key));
-                let need = need.min((width as f32 * 0.4).round() as i32); // BL3947: Name keeps at most 40 % of the list
+                let _need = need.min((width as f32 * 0.4).round() as i32); // BL3947: Name keeps at most 40 % of the list
                 // BL3806: packed-cell visibility — use list_columns output to determine
                 // whether each column is present at this width.
                 let (_, lc_size, lc_type, lc_mod, lc_end) = view::list_columns(0, width as i32);

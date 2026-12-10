@@ -1,5 +1,6 @@
 //! BL2034 and BL2035: the workflow templates, run through the window's own entry points (`start_secure_send`, `start_backup`,
 //! `poll_workflow`) with a faulty transport injected where a real disk or network would fail.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 use crate::batch2_harness::*;
 use crate::scheduler::Clock;
 use crate::workflows::*;

@@ -14,14 +14,14 @@ fn draw_ring(pm: &mut Pixmap, x: f32, y: f32, w: f32, h: f32, ring_col: [u8; 3],
     let oy = (y + 1.0) * scale;
     let ow = (w - 2.0) * scale;
     let oh = (h - 2.0) * scale;
-    let or = (button_radius - 1.0) * scale;
+    let _or = (button_radius - 1.0) * scale;
 
     // Inner edge of the ring: 3 px inset from button edge (2 px ring width)
     let ix = (x + 3.0) * scale;
     let iy = (y + 3.0) * scale;
     let iw = (w - 6.0) * scale;
     let ih = (h - 6.0) * scale;
-    let ir = ((button_radius - 3.0) * scale).max(0.0);
+    let _ir = ((button_radius - 3.0) * scale).max(0.0);
 
     // Build outer rounded rect path
     let mut outer = tiny_skia::PathBuilder::new();

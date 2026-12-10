@@ -3,6 +3,7 @@
 //! Discovers SANE devices, shows name/vendor/bus type, and supports a
 //! Test Scan that produces a 300 DPI JPEG preview thumbnail. Uses a fake
 //! SANE backend for testing so tests don't require real hardware or libsane.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use serde::{Deserialize, Serialize};
 

@@ -1100,7 +1100,7 @@ fn bl335_wifi_popover_renders_real_nm_networks() {
         ("Hidden Network", 30, "WPA2", false),
     ];
 
-    for (ssid, signal, security, in_use) in &networks {
+    for (_ssid, signal, security, in_use) in &networks {
         // SSID placeholder rect.
         fill_rect(&mut pixmap, pad + 8.0, y, pw - pad * 2.0 - 16.0, row_h, DARK.fg, 0.1, scale);
 

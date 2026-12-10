@@ -1,6 +1,7 @@
 //! BL2848 (docs/design/battery-saver-and-misc5.md 1): the top bar's leaf indicator (only while the saver is on, left of the Power item, the
 //! `success` token, "Battery saver on" as its tooltip, a click opens the Power popover) and the popover's first row, the Battery saver switch,
 //! whose click leaves the request the compositor takes. The state is the file `sankasi_energy` shares; a test hands its directory over by injection.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 use crate::bar::{BarLayout, ClockFormat, Element};
 use std::sync::Mutex;
 

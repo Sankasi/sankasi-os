@@ -3,8 +3,9 @@
 //!
 //! Video thumbnail generated via gstreamer at 320×180 px; waveform uses
 //! 256 samples. Preview loads within 360 ms (slow token) per look-and-feel.md §9.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 // ---------------------------------------------------------------------------
 // Constants — geometry

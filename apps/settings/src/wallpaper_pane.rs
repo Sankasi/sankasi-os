@@ -5,6 +5,7 @@
 //! desktop.json keys (the compositor reads them live; see compositor/src/shell/mod.rs): `wallpaper`,
 //! `wallpaper_per_output`, `wallpaper_fit_mode`, `fit_mode_per_output`, `wallpaper_slideshow_minutes`,
 //! `wallpaper_slideshow_pool`.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -135,6 +136,16 @@ pub fn ordered_files() -> Vec<String> {
     entries().into_iter().map(|e| e.file).collect()
 }
 
+/// BL5056: the variant file a `dynamic-<family>` choice shows at the current hour —
+/// the compositor's WP5 rule (`dynamic_wallpaper_id`): `sk-<family>-light` by day
+/// (7..19), `sk-<family>-dark` at night. `None` for any other id, so the Settings
+/// large preview can draw the same picture the desktop draws instead of the
+/// family's static placeholder.
+pub fn dynamic_variant_file(id: &str) -> Option<String> {
+    let fam = id.strip_prefix("dynamic-").filter(|f| !f.is_empty())?;
+    Some(format!("sk-{fam}-{}", if (7..19).contains(&local_hour()) { "light" } else { "dark" }))
+}
+
 /// BL5012: the lock-screen wallpaper choices as the segmented control shows them:
 /// "Desktop" (follows the desktop wallpaper) plus at most three pictures, each
 /// under one short family label ("Ribbon", "Lagoon", "Sunset" — no "Sankasi"
@@ -142,9 +153,14 @@ pub fn ordered_files() -> Vec<String> {
 /// minimum pane (a 280 px control over four segments = 70 px each, min target 28).
 /// The pictures come in gallery order, so the BL4975 originals (ribbon, lagoon,
 /// sunset) head the list; a family's resolution variants count once.
+/// BL5056: the family name is stripped of every collection prefix (sankasi-,
+/// dynamic-, vivid-, sk-) and a label another picture already carries is skipped,
+/// so the control never shows near-duplicates ("Lagoon", "Sk lagoon",
+/// "Dynamic lagoon") — one choice per family, the BL4975 originals first.
 pub fn lock_wallpaper_options() -> Vec<(String, String)> {
     let mut out = vec![("Desktop".to_string(), String::new())];
     let mut seen: Vec<String> = Vec::new();
+    let mut labels: Vec<String> = Vec::new();
     for e in entries() {
         let key = crate::system_info::wallpaper_group_key(&e.id);
         if seen.contains(&key) {
@@ -154,16 +170,28 @@ pub fn lock_wallpaper_options() -> Vec<(String, String)> {
         // BL5012: one short family name per picture — the resolution variant and the
         // dark/light variant are dropped ("sankasi-ribbon-dark" -> "Ribbon") so every
         // label fits its ~70 px segment at the 480 px minimum pane.
-        let family = key.strip_prefix("sankasi-").unwrap_or(&key);
-        let core = match family.rsplit_once('-') {
-            Some((f, v @ ("dark" | "light"))) if !f.is_empty() => f.to_string(),
-            _ => family.to_string(),
-        }
-        .replace(['-', '_'], " ");
-        let label = match core.chars().next() {
-            Some(c) => c.to_uppercase().collect::<String>() + &core[1..],
-            None => core,
+        // BL5056: every collection prefix is dropped ("Sk lagoon" / "Dynamic lagoon"
+        // / "Vivid lagoon" all become "Lagoon") and a family another choice already
+        // carries is skipped — one choice per label, no near-duplicates.
+        let core = key
+            .trim_start_matches("sankasi-")
+            .trim_start_matches("dynamic-")
+            .trim_start_matches("vivid-")
+            .trim_start_matches("sk-")
+            .trim_start_matches("photo-");
+        let core = match core.rsplit_once('-') {
+            Some((f, _v @ ("dark" | "light"))) if !f.is_empty() => f,
+            _ => core,
         };
+        let stripped = core.replace(['-', '_'], " ");
+        let label = match stripped.chars().next() {
+            Some(c) => c.to_uppercase().collect::<String>() + &stripped[1..],
+            None => stripped,
+        };
+        if labels.contains(&label) {
+            continue;
+        }
+        labels.push(label.clone());
         out.push((label, e.id.clone()));
         if out.len() >= 4 {
             break;
@@ -232,7 +260,11 @@ pub fn applied_id(cfg: &dc::DesktopConfig, target: &Target) -> Option<String> {
                 .as_deref()
                 .and_then(find)
                 .or_else(|| system.as_deref().map(str::trim).filter(|p| !p.is_empty()).map(PathBuf::from))
-                .or_else(|| find("aurora"))
+                // BL5086: the same fallback the compositor resolves
+                // (wallpaper_choice_themed -> default_wallpaper_id(light)): the themed
+                // ribbon default, then fjord. The old "aurora" fallback named a picture
+                // the desktop never shows, so the preview disagreed with it.
+                .or_else(|| find(if cfg.theme_mode == "light" { "sankasi-ribbon-light" } else { "sankasi-ribbon-dark" }))
                 .or_else(|| find("fjord"))?;
             let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned());
             // BL4461: for dynamic wallpapers, return the stored family id so the gallery's
@@ -1083,7 +1115,7 @@ mod tests {
     #[test]
     fn bl4930_lock_wallpaper_and_clock_style_apply() {
         crate::tenv::set_var("HOME", "/tmp/bl4930_test_home");
-        let mut c = dc::DesktopConfig::default();
+        let c = dc::DesktopConfig::default();
         assert_eq!(c.lock_wallpaper, None, "BL4930: no lock wallpaper by default");
         assert_eq!(c.lock_clock_style, "large", "BL4930: the lock clock is the large display by default");
         apply_lock_wallpaper("aurora").unwrap();

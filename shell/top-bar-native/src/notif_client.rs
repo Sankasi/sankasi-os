@@ -7,6 +7,7 @@
 //! calloop timer) to update the bell unread count and notification list.
 //! If the daemon isn't running or the socket is unavailable, returns empty
 //! results silently — the bell just shows no badge.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
@@ -37,6 +38,9 @@ enum BarRequest {
     GetNotifications,
     GetDnd,
     SetDnd(bool),
+    /// BL5054: turn DND on until the unix deadline; get when it ends.
+    SetDndUntil(u64),
+    GetDndUntil,
     /// BL3120: how many unread notifications Do Not Disturb is holding back.
     GetSuppressed,
     GetFocus,
@@ -76,6 +80,7 @@ enum BarResponse {
     /// BL4954: when this app's snooze ends (unix secs; 0 when it is not snoozed).
     SnoozedUntil(u64),
     Ok,
+    DndUntil(u64),
     Focus {
         active: Option<FocusInfo>,
         #[allow(dead_code)]
@@ -170,6 +175,17 @@ pub fn mark_read(id: u32) -> bool {
 /// Returns true if the daemon acknowledged the request.
 pub fn set_dnd(enabled: bool) -> bool {
     request(&BarRequest::SetDnd(enabled)).is_some_and(|b| serde_json::from_slice::<BarResponse>(&b).is_ok_and(|r| matches!(r, BarResponse::Ok)))
+}
+
+/// BL5054: turn DND on until the unix deadline (the Control Centre's timed choices).
+/// Returns true if the daemon acknowledged the request.
+pub fn set_dnd_until(until_secs: u64) -> bool {
+    request(&BarRequest::SetDndUntil(until_secs)).is_some_and(|b| serde_json::from_slice::<BarResponse>(&b).is_ok_and(|r| matches!(r, BarResponse::Ok)))
+}
+
+/// BL5054: when the timed Do Not Disturb ends (unix secs; 0 when off or untimed or unreachable).
+pub fn poll_dnd_until() -> u64 {
+    request(&BarRequest::GetDndUntil).and_then(|b| serde_json::from_slice::<BarResponse>(&b).ok()).and_then(|r| match r { BarResponse::DndUntil(s) => Some(s), _ => None }).unwrap_or(0)
 }
 
 /// BL466: Clear a single notification from history by ID.

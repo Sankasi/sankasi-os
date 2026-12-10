@@ -2,6 +2,7 @@
 //!
 //! Enumerates block devices and filesystems through the udisks2 D-Bus API.
 //! Falls back gracefully when D-Bus or udisks2 is unavailable (headless/test).
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use std::path::PathBuf;
 pub mod udisks;

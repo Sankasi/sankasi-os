@@ -94,7 +94,7 @@ fn bl2627_a_drag_shows_accent_guides_snaps_to_the_grid_and_waits_for_apply() {
     let accent = theme.token("accent").unwrap_or(theme.accent);
     // drag C (below A) to the right of A under B, a little off the grid
     let (cx, cy, cw, ch) = tile_of("C");
-    let (bx, by, bw, bh) = tile_of("B");
+    let (bx, by, _bw, bh) = tile_of("B");
     assert!(arrange_press(cx + cw / 2, cy + ch / 2));
     // move so that C's left edge is near B's left edge (aligned within the 8 px threshold) and just under B
     let target_x = bx + 2 + cw / 2;

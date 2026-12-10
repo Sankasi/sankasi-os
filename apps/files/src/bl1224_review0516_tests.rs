@@ -129,7 +129,7 @@ fn bl1224_review0516_metadata_remains_readable_in_maximized_and_tiled_windows() 
                     let pane_width = scene.content_right - scene.content_left;
                     // BL3806: packed-cell layout — use list_columns to determine which columns
                     // are actually present at this pane width, rather than hardcoded thresholds.
-                    let (_, size_x, type_x, mod_x, end) = view::list_columns(scene.content_left, pane_width);
+                    let (_, _size_x, type_x, mod_x, end) = view::list_columns(scene.content_left, pane_width);
                     let has_date = mod_x != end;
                     let has_type = type_x != mod_x && type_x != end;
                     let key = if has_date { model::SortKey::Date }

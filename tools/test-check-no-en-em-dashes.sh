@@ -35,4 +35,17 @@ if grep -nP '"[^"\\\n]*[\x{2013}\x{2014}][^"\\\n]*"' "$TMP/apps/fake/src/doc.rs"
     echo "FAIL: comment line must not be flagged"; exit 1
 fi
 
-echo "BL5026: checker self-test 3/3 pass"
+# 4. A planted Rust ESCAPED dash (\u{2014}) must be detected - the BL5026
+#    verify FAIL: the raw-character scan misses escaped dashes in shipped
+#    strings, so the checker runs a fixed-string scan for the escapes too.
+cat > "$TMP/apps/fake/src/esc.rs" <<'RS'
+pub const B: &str = "corrupted \u{2014} create a new keyring";
+RS
+if grep -nF -e '\u{2013}' -e '\u{2014}' "$TMP/apps/fake/src/esc.rs" \
+    | grep -vP '^[0-9]+:\s*(//|/\*|\*)' >/dev/null; then
+    : # detected
+else
+    echo "FAIL: planted escaped literal not detected"; exit 1
+fi
+
+echo "BL5026: checker self-test 4/4 pass"

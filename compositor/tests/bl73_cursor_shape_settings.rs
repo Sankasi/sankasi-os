@@ -113,7 +113,6 @@ fn bl73_cursor_size_and_theme_are_independent() {
 // ---------------------------------------------------------------------------
 
 use sankasi_compositor::state::{CompositorState, OutputConfig};
-use sankasi_compositor::seat::cursor::CursorThemeState;
 
 /// BL527: CompositorState initializes with default cursor theme from CursorThemeState.
 #[test]

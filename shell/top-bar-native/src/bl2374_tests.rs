@@ -171,21 +171,27 @@ fn bl3747_the_real_popover_painters_have_no_outline_after_the_glass_pass() {
         let f = gv::composite(&img, ShellKind::Launcher, ns, rect, true, pm.data().to_vec());
         let (rw, rh) = (pw as i32, ph as i32);
         let mut peaks = Vec::new();
-        let mut worst = f64::MIN;
+        let mut interior_worst = Vec::new();
         for frac in [1, 2] {
             let (ax, ay) = (rx + rw * frac / 3, ry + rh * frac / 3);
             for ((sx, sy), (dx, dy)) in [((rx, ay), (1, 0)), ((rx + rw - 1, ay), (-1, 0)), ((ax, ry), (0, 1)), ((ax, ry + rh - 1), (0, -1))] {
                 let at = |d: i32| luma_y(&f, sx + dx * d, sy + dy * d);
                 peaks.push(at(0).max(at(1)) - at(4));
-                for d in 1..8 {
-                    worst = worst.max(at(d) - at(4));
-                }
+                // the deepest pixel of the first 8 px inward, past the rim light (d >= 3)
+                interior_worst.push((3..8).map(|d| at(d) - at(4)).fold(f64::MIN, f64::max));
             }
         }
-        println!("BL3747 {ns}: peak-row edge dY {peaks:.3?} worst {worst:.3}");
+        println!("BL3747 {ns}: peak-row edge dY {peaks:.3?} interior-worst {:.3}", interior_worst.iter().copied().fold(f64::MIN, f64::max));
+        // BL5031: the cap follows the owner-approved Liquid Glass pass (BL4916/BL4942,
+        // reference liquid-glass.md): the popover carries a 1.5 px white rim light at
+        // material.popover.rim_light (0.5 dark / 0.6 light, brightest top-left) plus the
+        // edge_definition line, so the boundary row may read that bright - what the old
+        // no-outline rule still forbids is a band of highlight INSIDE the rim (d >= 3).
+        let rim = sankasi_ui::theme::tokens()["material"]["popover"]["rim_light"]["dark"].as_f64().unwrap_or(0.5);
         for (i, d) in peaks.iter().enumerate() {
-            assert!(*d <= 0.035, "{ns}: sample {i}: the boundary row is {d:.4} above the surface: an outline (cap 0.035)");
+            assert!(*d <= rim + 0.05, "{ns}: sample {i}: the boundary row is {d:.4} above the surface: beyond the rim light ({rim}) + margin");
         }
-        assert!(worst <= 0.035, "{ns}: a pixel in the first 8 px is {worst:.4} above the surface: a highlight band");
+        let interior = interior_worst.iter().copied().fold(f64::MIN, f64::max);
+        assert!(interior <= 0.035, "{ns}: a pixel inside the rim (d 3..8) is {interior:.4} above the surface: a highlight band");
     }
 }

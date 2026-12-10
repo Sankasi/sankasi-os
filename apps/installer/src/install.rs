@@ -1,5 +1,6 @@
 //! Installation logic, separated from main so headless tests can drive it without a window.
 //! Every shell-out goes through `Runner` for dry-run/testability.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use std::fmt;
 use std::io;
@@ -954,8 +955,16 @@ fn remove_live_session_files(r: &mut Runner) -> Result<(), Error> {
 /// BL4356: the installed system can be reached over ssh: openssh-server enabled, password login allowed for the account made here, root not allowed in. No key and no
 /// password are in the image: the host keys are made on the target (the live image's are removed first, so no two machines share one).
 fn enable_remote_login(r: &mut Runner) -> Result<(), Error> {
+    // BL5118: older ISOs may lack openssh-server entirely (the alpha.5 squashfs has neither
+    // openssh-client nor openssh-server). Configure and enable ssh only when the unit exists;
+    // a system without sshd simply won't offer remote login until the package is installed later.
+    let has_sshd = r.run("chroot", &["/mnt/sankasi", "systemctl", "list-unit-files", "ssh.service"]).is_ok();
+    if !has_sshd {
+        return Ok(());
+    }
     r.run("chroot", &["/mnt/sankasi", "sh", "-c", "mkdir -p /etc/ssh/sshd_config.d && printf 'PasswordAuthentication yes\\nPermitRootLogin no\\n' > /etc/ssh/sshd_config.d/10-sankasi.conf"])?;
-    r.run("chroot", &["/mnt/sankasi", "sh", "-c", "rm -f /etc/ssh/ssh_host_* && ssh-keygen -A"])?;
+    // ssh-keygen lives in openssh-client; generate host keys only when the tool is present.
+    let _ = r.run("chroot", &["/mnt/sankasi", "sh", "-c", "command -v ssh-keygen >/dev/null 2>&1 && rm -f /etc/ssh/ssh_host_* && ssh-keygen -A || true"]);
     r.run("chroot", &["/mnt/sankasi", "systemctl", "enable", "ssh.service"])?;
     Ok(())
 }
@@ -1087,6 +1096,11 @@ fn install_bootloader(r: &mut Runner, cfg: &InstallConfig) -> Result<(), Error> 
     if !cfg.kernel_args.is_empty() {
         args.push(cfg.kernel_args.clone());
     }
+    // BL5064: Intel Panel Self Refresh (PSR1) flickers on eDP panels (owner's the test laptop,
+    // Dell Latitude 7300, UHD 620) because PSR keeps the panel in self-refresh while
+    // the compositor believes the frame is scanned out. Disable it from the kernel
+    // command line of every install; harmless on machines without an eDP panel.
+    args.push("i915.enable_psr=0".to_string());
     // BL4383: every install gets splash (Plymouth covers the whole boot), not
     // only encrypted ones; dry-run assumes the shipped package set (plymouth
     // is always installed by sankasi-desktop).
@@ -1134,7 +1148,10 @@ fn install_bootloader(r: &mut Runner, cfg: &InstallConfig) -> Result<(), Error> 
     // BL2459: if UEFI failed (or was unavailable), try BIOS mode. If both fail, report both device paths
     // so the person knows which targets were attempted.
     if efi_result.is_err() {
-        let bios_target = format!("{}1", cfg.target_disk);
+        // BL5020: BIOS grub-install targets the WHOLE disk (the MBR plus embedding into the
+        // EF02 BIOS boot partition the Erase layout creates) — installing to partition 1
+        // (the ESP) wrote nothing bootable, which is why SeaBIOS machines never booted.
+        let bios_target = cfg.target_disk.clone();
         let bios_result = r.run("chroot", &["/mnt/sankasi", "grub-install", "--target=i386-pc", &bios_target]);
         if bios_result.is_err() {
             return Err(Error::CommandFailed {
@@ -1234,12 +1251,12 @@ mod tests {
         let log = runner.log().join("\n");
         assert!(log.contains("/dev/mapper/sankasi-swap none swap sw 0 0"));
         assert!(log.contains("apt-get install -y cryptsetup-initramfs systemd-cryptsetup"));
-        assert!(log.contains("--typecode=2:8309"));
-        assert!(!log.contains("--typecode=2:8200"));
-        assert!(!log.contains("mkswap /dev/vda2"));
-        assert!(!log.contains("UUID=<uuid of /dev/vda2> none swap"));
-        assert!(log.contains("sankasi-swap /dev/disk/by-partuuid/<partuuid of /dev/vda2> /dev/urandom plain,swap,cipher=aes-xts-plain64,size=256"));
-        assert!(log.contains("sankasi-root UUID=<uuid of /dev/vda4> none luks,discard,initramfs"));
+        assert!(log.contains("--typecode=3:8309"));
+        assert!(!log.contains("--typecode=3:8200"));
+        assert!(!log.contains("mkswap /dev/vda3"));
+        assert!(!log.contains("UUID=<uuid of /dev/vda3> none swap"));
+        assert!(log.contains("sankasi-swap /dev/disk/by-partuuid/<partuuid of /dev/vda3> /dev/urandom plain,swap,cipher=aes-xts-plain64,size=256"));
+        assert!(log.contains("sankasi-root UUID=<uuid of /dev/vda5> none luks,discard,initramfs"));
         assert!(!log.contains(&cfg.luks_passphrase));
     }
 
@@ -1252,9 +1269,9 @@ mod tests {
         let pos = |n: &str| log.iter().position(|l| l.contains(n)).unwrap_or_else(|| panic!("no {n}"));
         assert!(pos("luksFormat") < pos("cryptsetup open"));
         assert!(pos("cryptsetup open") < pos("mkfs.ext4 -F -L sankasi-root /dev/mapper/sankasi-root"), "the root file system is made inside the container");
-        assert!(pos("mkfs.ext4 -F -L sankasi-boot /dev/vda3") < pos("mount /dev/vda3 /mnt/sankasi/boot"), "boot is formatted before it is mounted");
-        assert!(pos("mount /dev/mapper/sankasi-root /mnt/sankasi") < pos("mount /dev/vda3 /mnt/sankasi/boot"));
-        assert!(pos("mount /dev/vda3 /mnt/sankasi/boot") < pos("mount /dev/vda1 /mnt/sankasi/boot/efi"));
+        assert!(pos("mkfs.ext4 -F -L sankasi-boot /dev/vda4") < pos("mount /dev/vda4 /mnt/sankasi/boot"), "boot is formatted before it is mounted");
+        assert!(pos("mount /dev/mapper/sankasi-root /mnt/sankasi") < pos("mount /dev/vda4 /mnt/sankasi/boot"));
+        assert!(pos("mount /dev/vda4 /mnt/sankasi/boot") < pos("mount /dev/vda1 /mnt/sankasi/boot/efi"));
         assert!(log.iter().any(|l| l.contains("/etc/crypttab")) && log.iter().any(|l| l.contains("CRYPTSETUP=y")));
         assert!(pos("umount -R") < pos("cryptsetup close sankasi-root"));
         assert_eq!(log.last().unwrap(), "cryptsetup close sankasi-root");
@@ -1479,8 +1496,8 @@ mod tests {
     /// error naming the device and its size. This is a real-data assertion against the Error type, not a stub.
     #[test]
     fn bl521_install_refuses_small_disk_with_clear_error() {
-        let mut r = Runner::new(true);
-        let cfg = InstallConfig {
+        let r = Runner::new(true);
+        let _cfg = InstallConfig {
             target_disk: "/dev/vda".into(),
             username: "small".into(),
             full_name: "Small Disk User".into(),
@@ -2418,13 +2435,14 @@ mod bl2459_tests {
             ..Default::default()
         };
         // Simulate what install_bootloader does when /sys/firmware/efi is absent:
-        // it records a note and derives the BIOS target as target_disk + "1".
+        // it records a note and derives the BIOS target as the WHOLE disk (BL5020:
+        // i386-pc grub-install targets the MBR + the EF02 BIOS boot partition, not a partition).
         r.note(format!(
             "BL2459: /sys/firmware/efi not found - falling back to BIOS (i386-pc) grub-install on {}",
             cfg.target_disk
         ));
-        let bios_target = format!("{}1", cfg.target_disk);
-        assert_eq!(bios_target, "/dev/vda1", "BIOS target must be first partition");
+        let bios_target = cfg.target_disk.clone();
+        assert_eq!(bios_target, "/dev/vda", "BL5020: BIOS target must be the whole disk (MBR + EF02), not a partition");
 
         let log = r.log();
         assert_eq!(log.len(), 1);
@@ -2457,7 +2475,7 @@ mod bl2459_tests {
             target_disk: "/dev/vda".to_string(),
             ..Default::default()
         };
-        let bios_target = format!("{}1", cfg.target_disk);
+        let bios_target = cfg.target_disk.clone();
         let err = Error::CommandFailed {
             cmd: "grub-install (UEFI + BIOS)".into(),
             status: "both modes failed".into(),
@@ -2468,8 +2486,8 @@ mod bl2459_tests {
         };
         let msg = format!("{}", err);
         assert!(
-            msg.contains("/dev/vda") && msg.contains("/dev/vda1"),
-            "dual-mode error must list both device paths: {}",
+            msg.contains("/dev/vda") && !msg.contains("/dev/vda1"),
+            "BL5020: dual-mode error must name the whole disk (BIOS target is the MBR + EF02, not a partition): {}",
             msg
         );
         assert!(

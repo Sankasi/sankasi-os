@@ -2,6 +2,7 @@
 //!
 //! Steps: Welcome → DiskSelect → ConfirmErase → UserSetup → KeyboardLayout → Timezone → Summary → Progress → Done.
 //! Dry-run mode logs every command that would be executed instead of running them.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 /// Wizard step enum — drives which UI panel is shown.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -292,7 +293,7 @@ pub fn username_error(name: &str) -> Option<&'static str> {
 }
 
 /// The words of the inline username error (section 2.2).
-pub const USERNAME_ERROR: &str = "Username must start with a\u{2013}z or _ and contain only a\u{2013}z, 0\u{2013}9, _ or -";
+pub const USERNAME_ERROR: &str = "Username must start with a-z or _ and contain only a-z, 0-9, _ or -";
 
 /// BL3432: the error under the username field when the name already exists on this system.
 pub const DUPLICATE_USERNAME_ERROR: &str = "This username is already in use";
@@ -1137,12 +1138,9 @@ impl InstallerState {
             // BL1198: alongside is an explicit choice; erase never silently selects it.
             Step::PartitionMode => {
                 self.options_opened = true;
-                // BL4807: erasure is never the assumed route — an installation type must be
-                // picked deliberately (click or Up/Down) before the step can be left.
-                if !self.partition_mode_chosen {
-                    self.error_message = Some("Choose an installation type: erase, alongside, or manual.".into());
-                    return false;
-                }
+                // BL5027: the visible default (Automatic, highlighted on screen) is the real
+                // model state, so Next advances with no extra click; an explicit choice via
+                // choose_mode still sets partition_mode_chosen (BL4736).
                 match self.partition_mode {
                     PartitionMode::Automatic => {
                         self.alongside_target_partition = None;
@@ -1832,9 +1830,15 @@ fn detect_live_system_disk() -> Option<String> {
             format!("/dev/{}", candidate)
         };
 
-        // Resolve to parent block device via sysfs.
+        // Resolve to the whole disk via sysfs. BL5024: for a whole-disk source the canonicalised
+        // path's own name IS the disk (its parent is the class directory "block"), so return the
+        // device itself instead of a wrong "/dev/block".
         let sys_block = format!("/sys/class/block/{}", dev_path.strip_prefix("/dev/").unwrap_or(""));
         if let Ok(real) = std::fs::canonicalize(&sys_block) {
+            let base = dev_path.strip_prefix("/dev/").unwrap_or("");
+            if real.file_name().map(|n| n == std::ffi::OsStr::new(base)).unwrap_or(false) {
+                return Some(dev_path.clone());
+            }
             // Parent directory of a partition symlink points to the whole disk.
             if let Some(parent) = real.parent() {
                 if let Some(disk_name) = parent.file_name() {
@@ -2110,13 +2114,76 @@ impl InstallerState {
 /// BL4318: where the live medium is mounted by live-boot (the USB stick or the ISO the machine booted from).
 const LIVE_MEDIUM_MOUNTS: [&str; 4] = ["/run/live/medium", "/usr/lib/live/mount/medium", "/lib/live/mount/medium", "/cdrom"];
 
-/// BL4318: the whole disk the live medium is mounted from, read from `/proc/mounts` text (`/dev/sdb1 /run/live/medium ...` -> `/dev/sdb`).
+/// BL4318, BL5024: the whole disk the live medium is mounted from, read from `/proc/mounts` text
+/// (`/dev/sdb1 /run/live/medium ...` -> `/dev/sdb`). Never a heuristic (size, transport,
+/// removability): the device that actually backs the mounted live medium, or, when the live root
+/// is a loop-mounted squashfs, the device backing that loop's file (BL5024: on VMware the ISO sat
+/// on /dev/sr0 while the VM's only disk was wrongly flagged as the installer's medium).
 pub fn live_medium_disk(proc_mounts: &str) -> Option<String> {
-    proc_mounts.lines().find_map(|l| {
-        let mut f = l.split_whitespace();
-        let (src, mp) = (f.next()?, f.next()?);
-        if LIVE_MEDIUM_MOUNTS.contains(&mp) && src.starts_with("/dev/") { Some(parent_disk(src)) } else { None }
+    live_medium_disk_with_backing(proc_mounts, |loop_name| {
+        std::fs::read_to_string(format!("/sys/block/{}/loop/backing_file", loop_name)).ok()
     })
+}
+
+/// BL5024: the testable form: the loop device's backing file comes from `backing`, so tests can
+/// fake it instead of reading the host's sysfs.
+pub fn live_medium_disk_with_backing(proc_mounts: &str, backing: impl Fn(&str) -> Option<String>) -> Option<String> {
+    let mounts: Vec<(String, String)> = proc_mounts
+        .lines()
+        .filter_map(|l| {
+            let mut f = l.split_whitespace();
+            Some((f.next()?.to_string(), f.next()?.to_string()))
+        })
+        .collect();
+    // The live medium itself, mounted by live-boot (the ISO on the CD-ROM or the USB stick).
+    if let Some((src, _)) = mounts.iter().find(|(_, mp)| LIVE_MEDIUM_MOUNTS.contains(&mp.as_str())) {
+        if src.starts_with("/dev/") {
+            return Some(parent_disk(src));
+        }
+    }
+    // The live root's squashfs on a loop device: follow the loop's backing file to the device
+    // carrying it (the boot ISO's mount point, wherever live-boot mounted it).
+    for (src, mp) in &mounts {
+        let is_live_root = mp == "/run/live/rootfs" || mp == "/run/live/root" || mp == "/lib/live/mount/rootfs" || mp.ends_with("/rootfs");
+        if !is_live_root || !src.starts_with("/dev/loop") {
+            continue;
+        }
+        let Some(bf) = backing(src.trim_start_matches("/dev/")) else { continue };
+        let bf = bf.trim().trim_end_matches(" (deleted)");
+        // The mount whose point is the longest prefix of the backing file's path carries it.
+        let mut best: Option<&(String, String)> = None;
+        for cand in &mounts {
+            if !cand.0.starts_with("/dev/") {
+                continue;
+            }
+            if bf == cand.1 || bf.starts_with(&format!("{}/", cand.1)) {
+                if best.map_or(true, |b| cand.1.len() > b.1.len()) {
+                    best = Some(cand);
+                }
+            }
+        }
+        if let Some((s2, _)) = best {
+            return Some(parent_disk(s2));
+        }
+    }
+    None
+}
+
+/// BL5024: the full disk model name: sysfs splits SCSI names into `vendor` and `model`, so the
+/// model alone can show only half the name ("VMware" + "Virtual disk"). Join them, never
+/// truncating, unless the model already starts with the vendor.
+pub fn disk_full_model(vendor: &str, model: &str) -> String {
+    let v = vendor.trim();
+    let m = model.trim();
+    if v.is_empty() {
+        m.to_string()
+    } else if m.is_empty() {
+        v.to_string()
+    } else if m.starts_with(v) {
+        m.to_string()
+    } else {
+        format!("{v} {m}")
+    }
 }
 
 /// `/dev/sdb1` -> `/dev/sdb`, `/dev/nvme0n1p2` -> `/dev/nvme0n1`, `/dev/mmcblk0p1` -> `/dev/mmcblk0`, `/dev/vda` -> `/dev/vda`, `/dev/sr0` -> `/dev/sr0`.
@@ -2166,7 +2233,11 @@ pub fn enumerate_disks_in(sys_block: &std::path::Path, live_disk: Option<String>
             }
 
             // Model name.
-            let model = disk_model_label(&name, &std::fs::read_to_string(entry.path().join("device/model")).unwrap_or_default());
+            // BL5024: the full model: sysfs splits SCSI names into vendor and model
+            // ("VMware" + "Virtual disk"); show the joined name, untruncated.
+            let vendor = std::fs::read_to_string(entry.path().join("device/vendor")).unwrap_or_default();
+            let raw_model = std::fs::read_to_string(entry.path().join("device/model")).unwrap_or_default();
+            let model = disk_model_label(&name, &disk_full_model(&vendor, &raw_model));
 
             // Removable flag.
             let removable = std::fs::read_to_string(entry.path().join("removable"))

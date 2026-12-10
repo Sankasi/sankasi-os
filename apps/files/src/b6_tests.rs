@@ -1,5 +1,6 @@
 //! BL1912, BL1913, BL1914, BL1916, BL1917, BL1918: the shared links view, managed offline policy, the provider conformance
 //! suite, similar images, root mode and the mount configuration, each through its real entry points with fakes at the edges.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 use crate::controls::{self, Act};
 use crate::dialogs::ActiveDialog;
 use crate::model::FileModel;
@@ -126,7 +127,7 @@ fn bl1913_five_managed_and_five_personal_badges_then_a_wipe_removes_exactly_the_
     let paint = |m: &FileModel| {
         let mut buf = Renderer::new(900, 400);
         buf.clear(theme.bg);
-        let mut v = crate::view::ContentView::new();
+        let v = crate::view::ContentView::new();
         v.draw(&mut buf, &theme, &mut FontCache::new(13.0), &mut sankasi_toolkit::icons::IconCache::new(), 0, 0, 900, 400, m.entries(), "", m.current_path_str(), None, None);
         buf.pixels().to_vec()
     };

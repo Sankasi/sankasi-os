@@ -247,9 +247,10 @@ fn draw_panel(pixels: &mut [u8], w: u32, h: u32, state: &CompositorState, scale:
     if !reduced && backdrop {
         let tint = super::SsdLook::for_state(state).shadow_tint;
         if alpha >= 0.999 {
-            super::elevation::draw_for(pixels, w, h, crate::windows::motion::FRect { x: panel.x as f64, y: panel.y as f64, w: panel.width as f64, h: panel.height as f64 }, (radius * sf) as f64, 3, dark, sf as f64, tint, 1.0);
+            // BL5091 (review 2026-12-09-1544): the menu is lighter — the e2 shadow of the status popovers, not e3
+            super::elevation::draw_for(pixels, w, h, crate::windows::motion::FRect { x: panel.x as f64, y: panel.y as f64, w: panel.width as f64, h: panel.height as f64 }, (radius * sf) as f64, 2, dark, sf as f64, tint, 1.0);
         }
-        frost_rr(pixels, w, h, panel, radius * sf, super::glass::material_blur("popover") * s as u32, alpha);
+        frost_rr(pixels, w, h, panel, radius * sf, super::glass::popover_frost_blur() * s as u32, alpha);
     }
     // BL4867 (design, 33-window-menu): the glass popover panel again — the popover's tint over its frost — replacing BL4405's opaque
     // fill, which read solid; Reduce transparency stays opaque.
@@ -295,7 +296,8 @@ fn draw_panel(pixels: &mut [u8], w: u32, h: u32, state: &CompositorState, scale:
         if let Some(checked) = row.pin {
             // the 18 px pin, outline unchecked and solid checked, in the primary text colour
             let side = (18 * s) as u32;
-            if let Some(img) = super::ssd_paint::pin_glyph(side, checked, on) {
+            // BL5091 (review 2026-12-09-1544): the pin wears the accent, not the body ink, so it reads as a control's state, not a stray glyph
+            if let Some(img) = super::ssd_paint::pin_glyph(side, checked, accent) {
                 let (ix, iy) = (tx, r.y + (r.height as i32 - side as i32) / 2);
                 for (i, p) in img.pixels().iter().enumerate() {
                     if p.alpha() == 0 {
@@ -508,6 +510,29 @@ pub fn submenu_image(state: &CompositorState, scale: u32) -> Option<(Rect, Vec<u
     let mut px = vec![0u8; (r.width * r.height * 4) as usize];
     draw_panel(&mut px, r.width, r.height, state, s, (r.x, r.y), false, srect, &rows, &[], a, R_MENU);
     Some((r, px, r.width, r.height))
+}
+
+/// BL5091: where the menu panel goes, in physical px, without drawing it — the damage tracker's rect for the menu layer.
+pub fn menu_rect(state: &CompositorState, scale: u32) -> Option<Rect> {
+    let lay = layout(state)?;
+    let s = scale.max(1);
+    let (rect, ..) = animated_menu(state, &lay);
+    Some(Rect { x: rect.x * s as i32, y: rect.y * s as i32, width: rect.width * s, height: rect.height * s })
+}
+
+/// BL5091: where the submenu panel goes, in physical px (None without an open submenu).
+pub fn submenu_rect(state: &CompositorState, scale: u32) -> Option<Rect> {
+    let lay = layout(state)?;
+    let s = scale.max(1);
+    let (srect, ..) = animated_submenu(state, &lay)?;
+    Some(Rect { x: srect.x * s as i32, y: srect.y * s as i32, width: srect.width * s, height: srect.height * s })
+}
+
+/// BL5091: where the mode hint pill goes, in physical px (None outside Move/Resize).
+pub fn pill_rect(state: &CompositorState, scale: u32) -> Option<Rect> {
+    let (_, _, pill, _) = mode_rects(state)?;
+    let s = scale.max(1);
+    Some(Rect { x: pill.x * s as i32, y: pill.y * s as i32, width: pill.width * s, height: pill.height * s })
 }
 
 pub fn pill_image(state: &CompositorState, scale: u32) -> Option<(Rect, Vec<u8>, u32, u32)> {

@@ -1,6 +1,7 @@
 //! BL1596: saved searches (files-browser-ux.txt p.06, p.03 Collections: Saved searches). A search is saved with its
 //! text, type, modified window and location; it is listed in the sidebar (as `sankasi://search/<id>`) and a click
 //! reruns it. Only machine-independent fields are stored: the location is "All" or a home-relative path.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use crate::model::Entry;
 use serde::{Deserialize, Serialize};
@@ -217,6 +218,7 @@ mod tests {
 
     #[test]
     fn sidebar_lists_the_saved_search_and_a_click_reruns_it() {
+        #[allow(deprecated)] // BL4845 warnings sweep
         crate::tenv::set_var("XDG_CONFIG_HOME", &tempfile::tempdir().unwrap().into_path());
         add("Invoices", invoice(), false).unwrap();
         let sb = crate::sidebar::Sidebar::new();

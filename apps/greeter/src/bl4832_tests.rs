@@ -45,7 +45,7 @@ fn px(buf: &Renderer, x: i32, y: i32) -> [u8; 3] {
 #[test]
 fn bl4832_focused_empty_field_caret_sits_after_the_placeholder_not_on_it() {
     let login = guest_login();
-    let (buf, (px_, py, pw, _ph), _guest) = draw_with(&login, LoginFocus::Password);
+    let (buf, (px_, py, _pw, _ph), _guest) = draw_with(&login, LoginFocus::Password);
     let theme = Theme::dark();
     let field_bg = theme.token("input_bg").unwrap_or([33, 38, 46]);
     let placeholder_col = theme.token("text_tertiary").unwrap_or(theme.mut_);

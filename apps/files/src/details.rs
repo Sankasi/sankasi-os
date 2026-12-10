@@ -243,13 +243,13 @@ impl DetailsState {
     pub fn cell(&self, e: &Entry, c: Column, tags: &[String]) -> String {
         match c {
             Column::Name => e.name.clone(),
-            Column::Size => if e.is_dir { "\u{2014}".into() } else { crate::view::format_size(e.size) },
+            Column::Size => if e.is_dir { "-".into() } else { crate::view::format_size(e.size) },
             Column::Modified => crate::view::format_modified(e.modified),
             Column::Owner => self.meta(&e.path).map(|m| m.owner).unwrap_or_default(),
             Column::Group => self.meta(&e.path).map(|m| m.group).unwrap_or_default(),
             Column::Mode => self.meta(&e.path).map(|m| mode_string(m.mode)).unwrap_or_default(),
             Column::Tags => crate::tags::column_text(tags),
-            Column::Checksum => self.checksum(e).map(|s| s[..12].to_string()).unwrap_or_else(|| "\u{2014}".into()),
+            Column::Checksum => self.checksum(e).map(|s| s[..12].to_string()).unwrap_or_else(|| "-".into()),
             Column::Original => self.trash.borrow().as_ref().and_then(|d| d.row(&e.path).map(crate::trash_view::original_folder)).unwrap_or_default(),
             Column::Deleted => self.trash.borrow().as_ref().and_then(|d| d.row(&e.path).map(|r| crate::trash_view::deleted_text(SystemTime::now(), r.deleted))).unwrap_or_default(),
         }
@@ -456,7 +456,7 @@ mod tests {
         assert_eq!(st.cell(a, Column::Tags, &["x".into(), "y".into()]), "x, y");
         // sha256("a")
         assert_eq!(st.cell(a, Column::Checksum, &[]), "ca978112ca1b");
-        assert_eq!(st.cell(sub, Column::Checksum, &[]), "\u{2014}");
+        assert_eq!(st.cell(sub, Column::Checksum, &[]), "-");
     }
 
     #[test]

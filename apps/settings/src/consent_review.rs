@@ -4,6 +4,7 @@
 //! held and not only used), and the per-item approvals other surfaces minted (a picker, drop or open-with choice), each
 //! reversible. The host brokers; the Permission Broker stores the decision. Settings holds neither capability: it asks
 //! the broker for the lists, and asks it to revoke one entry.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use serde_json::{json, Value};
 use std::cell::RefCell;

@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 pub fn run() {
-    let mut window = match Window::new_with_size_limits(WindowConfig { title: "Photos \u{2014} Sankasi OS".into(), width: DEFAULT_SIZE.0, height: DEFAULT_SIZE.1, app_id: "sankasi-photos".into() }, MIN_SIZE, (0, 0)) {
+    let mut window = match Window::new_with_size_limits(WindowConfig { title: "Photos - Sankasi OS".into(), width: DEFAULT_SIZE.0, height: DEFAULT_SIZE.1, app_id: "sankasi-photos".into() }, MIN_SIZE, (0, 0)) {
         Ok(w) => w,
         Err(e) => {
             eprintln!("sankasi-photos: no window: {e}");

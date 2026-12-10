@@ -105,10 +105,20 @@ def switcher_open(rep):
     return isinstance(sw, dict) and bool(sw.get("order"))
 
 
+def soverlay_open(rep):
+    """BL5048: whether the Super shortcut help overlay is up - the inspect report
+    carries a non-null `shortcut_overlay` a11y tree only while it is
+    (compositor/src/shortcut_overlay.rs). Like the switcher (BL4798) it is a
+    compositor-drawn overlay, not a Wayland popup: waiting for a popup
+    namespace never succeeds."""
+    so = rep.get("shortcut_overlay")
+    return isinstance(so, dict) and bool(so)
+
+
 def line(rep):
     stage = (rep.get("capture") or {}).get("stage", "idle")
     popups = sorted({b.get("namespace", "") for b in rep.get("bands", []) if b.get("namespace", "").startswith("sankasi-") and b.get("namespace") != "sankasi-top-bar"})
-    return "capture=%s tiles=%d overview=%d switcher=%d popups=%s" % (stage, tiles(rep), 1 if overview_open(rep) else 0, 1 if switcher_open(rep) else 0, ",".join(popups) if popups else "-")
+    return "capture=%s tiles=%d overview=%d switcher=%d soverlay=%d popups=%s" % (stage, tiles(rep), 1 if overview_open(rep) else 0, 1 if switcher_open(rep) else 0, 1 if soverlay_open(rep) else 0, ",".join(popups) if popups else "-")
 
 
 if __name__ == "__main__":

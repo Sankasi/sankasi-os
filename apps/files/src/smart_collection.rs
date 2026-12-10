@@ -1,8 +1,10 @@
+#![allow(deprecated)] // filetime::set_file_mtime: std::fs::set_times is still unstable (rust #147455)
 //! BL1597: smart collections (files-browser-ux.txt p.06 callout 4, "Save as smart collection"): a saved query that
 //! stays live. It is re-evaluated when the index reports changes (and when files age out of a time window), in one
 //! batch so the match count and the members change together. Predictable rules: members keep their order (new matches
 //! append, nothing is re-sorted), and the selected item stays selected even if it stops matching (it is kept, flagged
 //! stale, until the person moves the selection).
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use crate::model::Entry;
 use crate::saved_search::SearchQuery;

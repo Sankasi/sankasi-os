@@ -1,4 +1,5 @@
 //! Measure production status-row pixels and the same rectangles used for clicks.
+#[allow(unused_imports)] // BL4845 warnings sweep
 use super::*;
 use crate::draw::{draw_popup_chrome, draw_status_switch, draw_status_toggle_row};
 use tiny_skia::{Pixmap, Transform};

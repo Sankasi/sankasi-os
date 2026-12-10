@@ -8,7 +8,6 @@
 //! - badge count matches the number of pending updates
 
 use sankasi_store::store_core::packagekit::{FakePackageKit, PackageKitBackend};
-use std::time::Duration;
 
 // ---------------------------------------------------------------------------
 // Notification badge triggered by pending updates

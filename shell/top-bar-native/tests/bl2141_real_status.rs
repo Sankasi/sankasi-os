@@ -3,6 +3,7 @@
 //! brings the Battery item and its popover, removing it takes them away; plugging an Ethernet connection into NetworkManager and
 //! unplugging it changes the network item and its text; and through all of it the clock does not move. dbusmock lives in a
 //! virtualenv under /data on the build hosts (`SANKASI_TEST_DBUSMOCK_VENV` names another): see tools/dbusmock-venv.md.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 use sankasi_compositor::{
     backend::Presented,
     inspect::A11y,

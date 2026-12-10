@@ -1,5 +1,6 @@
 //! Glyphs: the Fluent icons the design set has (design/fluent/engine-icons.json) and the few it has not (shuffle, repeat all, the
 //! drag grip; heart, heart-filled, crop, pause and flip-horizontal are the design team's SVGs in assets/glyphs), drawn here as small SVGs in the same 24 px grid and stroke weight. Rasterised once per (glyph, size, scale, colour).
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 use sankasi_appui::Rgb;
 use sankasi_toolkit::icons::{blit_icon, svg_icon, IconBitmap};
 use sankasi_toolkit::render::Renderer;

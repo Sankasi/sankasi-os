@@ -132,7 +132,7 @@ fn assert_button(
     if label == "Installed" || label == "Open" {
         // BL3826/BL4197: Open uses accent fill with accent_fg text; Installed
         // uses hover fill with text_secondary. Both are no longer outlined.
-        let (fill, ink) = if label == "Open" {
+        let (_fill, ink) = if label == "Open" {
             (theme.accent, theme.token("accent_fg").unwrap_or([255, 255, 255]))
         } else {
             let secondary = theme.token("text_secondary").unwrap_or(theme.token("text_muted").unwrap_or([120, 120, 120]));

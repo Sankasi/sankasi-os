@@ -1,6 +1,7 @@
 //! BL2626 / BL2629: the values behind the Mouse & Touchpad and Date & Time panes, as plain functions the panes, the compositor and the bar
 //! can share and test: the slider ranges and steps, what a pointer speed does to motion, when a touchpad ignores a touch while keys are
 //! typed, and the strftime pattern the clock is drawn with (with the live preview and its 300 ms debounce).
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use std::time::{Duration, Instant};
 

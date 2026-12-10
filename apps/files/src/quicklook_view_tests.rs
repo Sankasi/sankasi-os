@@ -285,7 +285,7 @@ fn bl3562_the_card_paints_a_light_tint_on_the_glass_path_and_the_opaque_fill_wit
     let theme = Theme::dark();
     let ql = text_preview(PY, Lang::Python);
     let l = layout(W, H);
-    let (ox, oy, ow, oh) = l.overlay;
+    let (ox, oy, ow, _oh) = l.overlay;
     // a point in the card's header band, clear of the file-name text and the close button
     let card = (ox + ow as i32 - 120, oy + 12);
     let surface = theme.token("surface").unwrap_or(theme.panel);

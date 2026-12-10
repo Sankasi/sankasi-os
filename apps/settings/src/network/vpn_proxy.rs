@@ -6,6 +6,7 @@
 //!
 //! Status indicators use accent dot for connected, danger for error per
 //! look-and-feel.md §1.1.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use std::time::{Duration, Instant};
 

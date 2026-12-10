@@ -101,7 +101,7 @@ fn bl676_popover_uses_same_radius_as_topbar() {
 
 #[test]
 fn bl676_title_bar_glass_applies_blur_when_enabled() {
-    let mut state = CompositorState::new(OutputConfig {
+    let state = CompositorState::new(OutputConfig {
         name: "BL676-SSD".into(),
         physical_size: (1920, 1080),
         scale: 1.0,

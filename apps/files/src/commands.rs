@@ -2,6 +2,7 @@
 //! command here with a stable id, a title, a shortcut, an enabled predicate over the selection and, for operations, an undo
 //! plan. The menus, the toolbar and the key dispatcher all read this table, so they cannot disagree: whether Copy is
 //! available is decided in one place, and the same chord that the table lists is the one that runs it.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 use crate::controls::Act;
 use crate::model::FileModel;
 use crate::shortcuts::{Chord, Command as Bound};

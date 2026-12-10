@@ -10,6 +10,7 @@
 //!
 //! Regression: without proper WaylandSource wiring into calloop, the launcher
 //! logs "entering main loop" but never receives configure or draws.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 #![cfg(feature = "wayland")]
 
@@ -225,7 +226,7 @@ fn launcher_closes_on_escape() {
     );
 
     // Send Escape key (evdev keycode 1 = ESC).
-    let launcher_id = f.find_launcher().map(|s| s.id).expect("launcher exists");
+    let _launcher_id = f.find_launcher().map(|s| s.id).expect("launcher exists");
     f.sock.send_keyboard_key(1, true, None, &mut f.state);
     f.sock.send_keyboard_key(1, false, None, &mut f.state);
     f.pump(3, |_| false);

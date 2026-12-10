@@ -2,6 +2,7 @@
 //! shrinking its largest partition, use partitions the user laid out by hand), with or without LUKS2 encryption of the root.
 //! Every mode ends as a list of `MountSpec`s (device, mount point, file system, format or keep) the rest of the installer
 //! (format, mount, fstab, bootloader) works from, so no step cares which mode made the layout.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use crate::install::{part_dev, Error, Runner};
 
@@ -36,6 +37,8 @@ pub fn swap_size_bytes(override_mb: Option<u64>) -> u64 {
 }
 /// Partition names the installer gives what it creates, found again by `resolve_layout` (so a resumed install needs no numbers).
 pub const LABEL_ESP: &str = "sankasi-esp";
+/// BL5020: the BIOS boot partition (EF02) label for legacy SeaBIOS machines.
+pub const LABEL_BIOS: &str = "sankasi-bios";
 pub const LABEL_BOOT: &str = "sankasi-boot";
 pub const LABEL_ROOT: &str = "sankasi-root";
 pub const LABEL_LUKS: &str = "sankasi-luks";
@@ -188,7 +191,7 @@ pub fn resolve_layout(r: &mut Runner, cfg: &crate::install::InstallConfig) -> Re
     let labels = if r.is_dry_run() { Vec::new() } else { lsblk_labels(&r.run("lsblk", &["-nro", "NAME,PARTLABEL", disk]).unwrap_or_default()) };
     let by = |l: &str| labels.iter().find(|(_, lab)| lab == l).map(|(d, _)| d.clone());
     let erase = matches!(cfg.mode, DiskMode::Erase);
-    let (n_esp, n_boot, n_root) = (1, 3, if cfg.encrypt { 4 } else { 3 });
+    let (n_esp, n_boot, n_root) = (1, 4, if cfg.encrypt { 5 } else { 4 });
     let esp_new = by(LABEL_ESP).or_else(|| erase.then(|| part_dev(disk, n_esp)));
     let (esp_dev, esp_format) = match esp_new {
         Some(d) => (d, true),
@@ -204,7 +207,7 @@ pub fn resolve_layout(r: &mut Runner, cfg: &crate::install::InstallConfig) -> Re
         }
     };
     // BL541: swap partition number depends on mode and encryption.
-    let n_swap = if matches!(cfg.mode, DiskMode::Erase) { 2 } else { 0 }; // alongside uses auto-numbered partitions
+    let n_swap = if matches!(cfg.mode, DiskMode::Erase) { 3 } else { 0 }; // alongside uses auto-numbered partitions
     let swap_dev = by(LABEL_SWAP).unwrap_or_else(|| {
         if matches!(cfg.mode, DiskMode::Erase) {
             part_dev(disk, n_swap)
@@ -256,17 +259,20 @@ pub fn partition(r: &mut Runner, cfg: &crate::install::InstallConfig) -> Result<
         DiskMode::Erase => {
             r.run("sgdisk", &["--zap-all", disk])?;
             r.run("sgdisk", &["--new=1:0:+512M", "--typecode=1:EF00", &format!("--change-name=1:{LABEL_ESP}"), disk])?;
+            // BL5020: a BIOS boot partition (EF02, 1 MiB) so legacy SeaBIOS machines boot too:
+            // grub-install --target=i386-pc embeds its core image here (GPT has no MBR gap).
+            r.run("sgdisk", &["--new=2:0:+1M", "--typecode=2:EF02", &format!("--change-name=2:{LABEL_BIOS}"), disk])?;
             // BL541: create a swap partition sized to RAM (clamped to [MIN_SWAP_BYTES, MAX_SWAP_BYTES]).
             let swap_mib = swap_size_bytes(None) / (1024 * 1024);
             // Never advertise encrypted swap as plain GPT swap: auto-discovery could activate it before crypttab.
-            let swap_type = if cfg.encrypt { "--typecode=2:8309" } else { "--typecode=2:8200" };
-            r.run("sgdisk", &[&format!("--new=2:0:+{swap_mib}M"), swap_type, &format!("--change-name=2:{LABEL_SWAP}"), disk])?;
+            let swap_type = if cfg.encrypt { "--typecode=3:8309" } else { "--typecode=3:8200" };
+            r.run("sgdisk", &[&format!("--new=3:0:+{swap_mib}M"), swap_type, &format!("--change-name=3:{LABEL_SWAP}"), disk])?;
             if cfg.encrypt {
                 // GRUB reads /boot: it stays outside the encrypted container (the kernel and initramfs are public anyway)
-                r.run("sgdisk", &["--new=3:0:+1G", "--typecode=3:8300", &format!("--change-name=3:{LABEL_BOOT}"), disk])?;
-                r.run("sgdisk", &["--new=4:0:0", "--typecode=4:8309", &format!("--change-name=4:{LABEL_LUKS}"), disk])?;
+                r.run("sgdisk", &["--new=4:0:+1G", "--typecode=4:8300", &format!("--change-name=4:{LABEL_BOOT}"), disk])?;
+                r.run("sgdisk", &["--new=5:0:0", "--typecode=5:8309", &format!("--change-name=5:{LABEL_LUKS}"), disk])?;
             } else {
-                r.run("sgdisk", &["--new=3:0:0", "--typecode=3:8300", &format!("--change-name=3:{LABEL_ROOT}"), disk])?;
+                r.run("sgdisk", &["--new=4:0:0", "--typecode=4:8300", &format!("--change-name=4:{LABEL_ROOT}"), disk])?;
             }
         }
         DiskMode::Alongside { part, take_mib } => {
@@ -490,15 +496,15 @@ mod tests {
     fn erase_layout_plain_and_encrypted() {
         let mut r = Runner::new(true);
         let l = resolve_layout(&mut r, &cfg(DiskMode::Erase, false)).unwrap();
-        // BL541: swap is now partition 2, root is partition 3 (was 2 before swap was added).
-        assert_eq!(l.root().unwrap().dev, "/dev/vda3");
+        // BL5020: the BIOS boot partition is 2, so swap is partition 3 and root is partition 4.
+        assert_eq!(l.root().unwrap().dev, "/dev/vda4");
         assert_eq!(l.esp().unwrap().dev, "/dev/vda1");
         assert!(l.luks_part.is_none() && l.spec("/boot").is_none());
         let l = resolve_layout(&mut r, &cfg(DiskMode::Erase, true)).unwrap();
         assert_eq!(l.root().unwrap().dev, mapper_dev(), "the root is the unlocked mapper device");
-        // BL541: encrypted layout has swap at 2, boot at 3, LUKS at 4.
-        assert_eq!(l.luks_part.as_deref(), Some("/dev/vda4"));
-        assert_eq!(l.spec("/boot").unwrap().dev, "/dev/vda3", "an unencrypted /boot for GRUB");
+        // BL5020: encrypted layout has BIOS at 2, swap at 3, boot at 4, LUKS at 5.
+        assert_eq!(l.luks_part.as_deref(), Some("/dev/vda5"));
+        assert_eq!(l.spec("/boot").unwrap().dev, "/dev/vda4", "an unencrypted /boot for GRUB");
         let order: Vec<&str> = l.mount_order().iter().map(|s| s.mnt.as_str()).collect();
         assert_eq!(order, ["/", "/boot", "/boot/efi"], "parents before children");
     }
@@ -512,14 +518,14 @@ mod tests {
         let l = resolve_layout(&mut r, &cfg(DiskMode::Erase, false)).unwrap();
         let swap = l.spec("swap").expect("BL541: Erase layout must include a swap partition");
         assert_eq!(swap.fs, "swap", "swap partition must have fs=swap");
-        assert_eq!(swap.dev, "/dev/vda2", "swap must be partition 2 in plain Erase mode");
+        assert_eq!(swap.dev, "/dev/vda3", "BL5020: swap must be partition 3 in plain Erase mode (BIOS boot is 2)");
         assert!(swap.format, "swap partition must be formatted");
 
         let fstab = fstab_text(&l, &|dev| format!("UUID-{}", dev));
         assert!(fstab.contains("none swap sw 0 0"),
             "BL541: fstab must contain a swap line: {fstab}");
-        assert!(fstab.contains("UUID-/dev/vda2"),
-            "BL541: fstab swap line must reference the swap device: {fstab}");
+        assert!(fstab.contains("UUID-/dev/vda3"),
+            "BL5020: fstab swap line must reference the swap device: {fstab}");
     }
 
     /// BL541: swap_size_bytes returns a value within [MIN_SWAP_BYTES, MAX_SWAP_BYTES].
@@ -559,10 +565,12 @@ mod tests {
         let mut r = Runner::new(true);
         partition(&mut r, &cfg(DiskMode::Erase, false)).unwrap();
         let log = r.log().join("\n");
-        assert!(log.contains("--typecode=2:8200"),
-            "BL541: swap partition must use type code 8200: {log}");
-        assert!(log.contains("--change-name=2:sankasi-swap"),
-            "BL541: swap partition must be labeled sankasi-swap: {log}");
+        assert!(log.contains("--typecode=3:8200"),
+            "BL5020: swap partition must use type code 8200 (partition 3, BIOS boot is 2): {log}");
+        assert!(log.contains("--change-name=3:sankasi-swap"),
+            "BL5020: swap partition must be labeled sankasi-swap (partition 3, BIOS boot is 2): {log}");
+        assert!(log.contains("--new=2:0:+1M --typecode=2:EF02"),
+            "BL5020: the BIOS boot partition (EF02) is created: {log}");
     }
 
     #[test]
@@ -571,14 +579,14 @@ mod tests {
         let c = cfg(DiskMode::Erase, true);
         partition(&mut r, &c).unwrap();
         let log = r.log().join("\n");
-        assert!(log.contains("--new=4:0:0 --typecode=4:8309"), "{log}");
-        assert!(log.contains("--change-name=3:sankasi-boot"));
-        encrypt_root(&mut r, &c, "/dev/vda4").unwrap();
+        assert!(log.contains("--new=5:0:0 --typecode=5:8309"), "{log}");
+        assert!(log.contains("--change-name=4:sankasi-boot"));
+        encrypt_root(&mut r, &c, "/dev/vda5").unwrap();
         let log = r.log().join("\n");
         assert!(log.contains("cryptsetup luksFormat --type luks2"));
         assert!(log.contains("--key-file=-"), "the passphrase is read from stdin");
         assert!(!log.contains("correct horse"), "the passphrase never appears in a command line");
-        assert!(log.contains("cryptsetup open --key-file=- /dev/vda4 sankasi-root"));
+        assert!(log.contains("cryptsetup open --key-file=- /dev/vda5 sankasi-root"));
     }
 
     #[test]

@@ -40,13 +40,15 @@ fn bl2361_the_composited_desktop_equals_the_default_wallpaper_where_nothing_is_d
 fn bl2361_without_a_choice_the_default_is_fluid_default_dark_even_beside_the_older_pictures() {
     use crate::config::platform_files as pf;
     let dir = tempfile::tempdir().unwrap();
-    for f in ["obsidian-dark-01.png", "obsidian-dark-01.svg", "sk-bloom-dark.png", "fluid-default-dark.png", "fluid-default-light.png"] {
+    // BL5028: BL4975 (owner) made the sankasi-ribbon pair the default wallpaper,
+    // replacing the old Fluid pair (which stays selectable in Settings only).
+    for f in ["obsidian-dark-01.png", "obsidian-dark-01.svg", "sk-bloom-dark.png", "fluid-default-dark.png", "fluid-default-light.png", "sankasi-ribbon-dark.png", "sankasi-ribbon-light.png"] {
         std::fs::write(dir.path().join(f), b"x").unwrap();
     }
     let dirs = [dir.path().to_path_buf()];
     for light in [false, true] {
         let got = pf::wallpaper_choice_themed(&dirs, None, None, light).unwrap();
-        assert_eq!(got.file_name().unwrap().to_string_lossy(), if light { "fluid-default-light.png" } else { "fluid-default-dark.png" });
+        assert_eq!(got.file_name().unwrap().to_string_lossy(), if light { "sankasi-ribbon-light.png" } else { "sankasi-ribbon-dark.png" });
     }
     // only a choice (desktop.json) or the system file (/etc/sankasi/wallpaper) overrides it, in that order
     assert_eq!(pf::wallpaper_choice_themed(&dirs, Some("obsidian-dark-01"), None, false).unwrap().file_name().unwrap(), "obsidian-dark-01.png");

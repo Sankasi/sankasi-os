@@ -3,7 +3,6 @@
 //! Ctrl+Click opens via OpenURI portal. Right-click context menu includes "Copy Link Address".
 //! Test: emit OSC 8 sequence, verify underline colour sample and portal invocation.
 
-use crate::term::TerminalState;
 use crate::tabs::TabManager;
 use crate::config::TermConfig;
 use crate::urls;

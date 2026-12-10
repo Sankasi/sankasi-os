@@ -4,6 +4,7 @@
 //! countdown display uses aria-live="assertive" when below 10 seconds; world
 //! clock list items have role="listitem" with aria-label "<city>, <time difference>".
 //! Motion: timer start/stop feedback uses instant token (80 ms) per look-and-feel.md §9.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use crate::ui::{ClockUi, Now, Tab};
 use sankasi_a11y::{Node, NodeMeta, Tree};
@@ -255,7 +256,7 @@ mod bl3304_tests {
     use chrono::Utc;
     use sankasi_a11y::atspi_role;
     use sankasi_clock::alarms::Alarms;
-    use sankasi_clock::timers::State;
+    
     use sankasi_clock::tz_search::Database;
     use sankasi_clock::worldclock::WorldClocks;
     use sankasi_toolkit::focus::Role;

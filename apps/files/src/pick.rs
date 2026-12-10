@@ -5,6 +5,7 @@
 //!
 //! This module owns everything pick-specific so Files' own code stays as it is: one hook in `main` (`maybe_run`).
 //! The decisions (`PickState::decide`), the filters and the result are plain code with tests; `run` is the window loop.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 use crate::model::{Entry, FileModel, FilterMode};
 use crate::sidebar::Sidebar;
 use crate::toolbar::Toolbar;
@@ -699,6 +700,7 @@ pub fn run(req: Request, result: &Path) -> i32 {
     }
     let mut renderer = Renderer::new_scaled_f(win_w, win_h, window.scale_f());
     let mut font = FontCache::new(13.0);
+    #[allow(unused_assignments)] // BL4845 warnings sweep
     let mut theme = sankasi_ui::theme::current_theme();
     let mut model = FileModel::new();
     let mut sidebar = Sidebar::new();
@@ -1228,6 +1230,9 @@ mod bl4446_tests {
         draw_bar(&mut buf, &theme, &mut font, &s, &bar, w);
         let ty = bar.y + (BAR_H as i32 - BTN_H as i32) / 2;
         let px = sankasi_toolkit::render::u32_to_rgb(buf.pixels()[((ty + 3) as u32 * w + (bar.accept.0 + 4) as u32) as usize]);
-        assert_eq!(px, sankasi_toolkit::standard::disabled_face(true), "the disabled accept button is the neutral face, not the accent");
+        // BL5028: BL4883 keeps the disabled face at least 30 RGB units from the idle raised
+        // face of its theme, so it is controls::disabled_face_colour(theme), not the raw
+        // standard::disabled_face the older oracle read.
+        assert_eq!(px, sankasi_toolkit::controls::disabled_face_colour(&theme), "the disabled accept button is the neutral face, not the accent");
     }
 }

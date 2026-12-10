@@ -2,6 +2,7 @@
 //! `user.sankasi.tags` extended attribute (newline separated), so they follow a rename and travel with the file on
 //! filesystems that keep xattrs. On volumes without user xattr support a local index (`tags-index.json`, keyed by path)
 //! is used instead; `limitation` states what that costs. Tag colours are "design spec (pending)": the accent is used.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use crate::model::Entry;
 use sankasi_toolkit::render::Renderer;
@@ -328,7 +329,7 @@ mod tests {
     #[test]
     fn headless_chips_are_drawn_on_the_row() {
         let theme = Theme::dark();
-        let mut draw = |tags: &[String]| {
+        let draw = |tags: &[String]| {
             let mut f = Renderer::new_scaled_f(400, 40, 1.0);
             f.clear(theme.bg);
             let end = draw_chips(&mut f, &theme, &mut FontCache::new(13.0), tags, 10, 0, 26, 390);

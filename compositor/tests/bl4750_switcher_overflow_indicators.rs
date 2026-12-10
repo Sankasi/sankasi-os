@@ -69,7 +69,7 @@ fn bl4750_overflow_sides_show_accent_chevrons_and_a_fitting_row_shows_none() {
     assert_eq!(first, 0, "BL4750: index 0 shows the first tiles");
     let frame = draw_frame(&state);
 
-    let cy = panel.y as i32 + panel.height as i32 / 2;
+    let _cy = panel.y as i32 + panel.height as i32 / 2;
     let band_h = panel.height as i32;
     let left = accent_count(&frame, 1920, 1080, panel.x as i32, panel.y as i32 + 4, 20, band_h - 8);
     let right_edge = (panel.x + panel.width as i32) - 20;

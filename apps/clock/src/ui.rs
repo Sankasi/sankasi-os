@@ -1,5 +1,6 @@
 //! The Clock window (the design team's calendar-clock spec, section 2): World, Alarms, Timers and Stopwatch tabs, the time zone picker, the alarm
 //! editor and the full screen ring. Drawing and clicking are here so tests can render a frame and click by id; `main.rs` is the window loop.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use chrono::{DateTime, Timelike, Utc};
 use sankasi_appui::*;
@@ -1343,7 +1344,7 @@ mod bl3316_tests {
         }).collect();
         let mut cache = LapCache::new();
         cache.update(&laps, 360);
-        let initial_len = cache.len();
+        let _initial_len = cache.len();
         // Scroll down significantly.
         cache.scroll(1800, 360);
         cache.update(&laps, 360);

@@ -7,6 +7,7 @@
 //!   or a person silhouette on a neutral disc, never a coloured disc with a "?".
 //! * Button states (look-and-feel section 4): `hover` fill, `selected` fill while pressed, a 2 px inset `focus_ring` on keyboard
 //!   focus, all rounded; disabled buttons show none of them.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 use sankasi_ui::fx;
 use sankasi_ui::node::Rect;
 use sankasi_ui::theme::Rgb;
@@ -47,17 +48,21 @@ pub fn fit(name: &str) -> (f32, f32) {
     (box_px, STROKE_PX * 24.0 / box_px)
 }
 
-/// BL1201: a 6px danger dot for any unread count, inset from the button edges.
-/// Both the main and per-output bar use this; counts never enlarge the dot.
-/// BL1856: the update dot on the power button: the same 6 px round dot as the notification dot, in the accent colour, at the button's
-/// top-right corner. Drawn only while `pending`.
-pub fn draw_update_dot(pm: &mut Pixmap, x: f32, y: f32, width: f32, pending: bool, accent: Rgb, scale: f32) {
-    draw_notification_dot(pm, x, y, width, pending as u32, accent, scale);
+/// BL1201: a 6px danger dot for any unread count. BL5071: the dot sits on the glyph's own top-right corner — the bar icon
+/// spans BAR_ICON_PX = 18 px centred in the button — instead of the hit-target's far corner, where it floated detached from
+/// the bell. Both the main and per-output bar use this; counts never enlarge the dot.
+/// BL1856: the update dot on the power button: the same 6 px round dot as the notification dot, in the accent colour, at the
+/// glyph's top-right corner. Drawn only while `pending`.
+pub fn draw_update_dot(pm: &mut Pixmap, x: f32, y: f32, w: f32, h: f32, pending: bool, accent: Rgb, scale: f32) {
+    draw_notification_dot(pm, x, y, w, h, pending as u32, accent, scale);
 }
 
-pub fn draw_notification_dot(pm: &mut Pixmap, x: f32, y: f32, width: f32, unread: u32, danger: Rgb, scale: f32) {
+pub fn draw_notification_dot(pm: &mut Pixmap, x: f32, y: f32, w: f32, h: f32, unread: u32, danger: Rgb, scale: f32) {
     if unread > 0 {
-        circle(pm, x + width - 5.0, y + 5.0, 3.0, danger, 1.0, scale);
+        // the 18 px glyph is centred in the button: the dot hugs its top-right corner,
+        // nudged 2 px out so it stays clear of the bell's outline (BL1777)
+        let g = BAR_ICON_PX;
+        circle(pm, x + w / 2.0 + g / 2.0 + 2.0, y + h / 2.0 - g / 2.0 - 2.0, 3.0, danger, 1.0, scale);
     }
 }
 
@@ -424,26 +429,33 @@ pub fn battery_icon(has_battery: bool, charging: bool, percent: u8) -> Option<&'
 }
 
 /// The theme icon for a machine on Ethernet with no Wi-Fi adapter.
-pub const NETWORK_WIRED_ICON: &str = "network-wired-symbolic";
+// BL5120: the wired-network glyph uses the existing "ethernet" icon from the
+// icon table; "network-wired-symbolic" is not registered in fx::icon_table().
+pub const NETWORK_WIRED_ICON: &str = "ethernet";
 
 /// The theme icon for the network state: full signal when connected, the error mark when limited, the offline icon when not.
 pub fn network_icon(state: crate::bar::ConnectivityState) -> &'static str {
     match state {
-        crate::bar::ConnectivityState::Connected => "network-wireless-signal-excellent-symbolic",
-        crate::bar::ConnectivityState::Limited => "network-error-symbolic",
-        crate::bar::ConnectivityState::Offline => "network-wireless-offline-symbolic",
+        crate::bar::ConnectivityState::Connected => "wifi",
+        // BL5070: a limited link keeps the Wi-Fi arcs; the danger overlay is drawn
+        // separately by paint_network_slot, so the trigger stays recognisable.
+        crate::bar::ConnectivityState::Limited => "wifi",
+        crate::bar::ConnectivityState::Offline => "wifi-off",
     }
 }
 
 /// BL3440: Wi-Fi signal strength glyph selected from RSSI bar level (0–4).
 /// 0 = off/disconnected, 1 = weak, 2 = ok, 3 = good, 4 = excellent.
+/// BL5070: the names are the W70 glyph set in design/icons.json (wifi-0..2 are
+/// the 1/2/3-arc variants); the previous network-wireless-*-symbolic names are
+/// not in the theme, so the trigger could draw nothing recognisable.
 pub fn wifi_signal_icon(level: u8) -> &'static str {
     match level {
-        0 => "network-wireless-offline-symbolic",
-        1 => "network-wireless-signal-weak-symbolic",
-        2 => "network-wireless-signal-ok-symbolic",
-        3 => "network-wireless-signal-good-symbolic",
-        _ => "network-wireless-signal-excellent-symbolic",
+        0 => "wifi-off",
+        1 => "wifi-0",
+        2 => "wifi-1",
+        3 => "wifi-2",
+        _ => "wifi",
     }
 }
 
@@ -1028,22 +1040,23 @@ mod bl1201_tests {
         let theme = sankasi_ui::theme::Theme::dark();
         let mut pm = Pixmap::new(40, 40).unwrap();
         // Draw notification dot at position (4, 4) within a 28px-wide element
-        draw_notification_dot(&mut pm, 4.0, 4.0, 28.0, 1, theme.danger, scale);
+        draw_notification_dot(&mut pm, 4.0, 4.0, 28.0, 28.0, 1, theme.danger, scale);
 
-        // The dot should be centred at (4 + 28 - 5, 4 + 5) = (27, 9) with radius 3.
+        // BL5071: the dot hugs the 18 px glyph's top-right corner: centre at
+        // (4 + 28/2 + 18/2 + 2, 4 + 28/2 - 18/2 - 2) = (29, 7) with radius 3.
         // Centre pixel must be opaque danger colour.
-        let centre = pm.pixel(27, 9).unwrap();
+        let centre = pm.pixel(29, 7).unwrap();
         assert_eq!(
             [centre.red(), centre.green(), centre.blue(), centre.alpha()],
             [theme.danger[0], theme.danger[1], theme.danger[2], 255],
             "BL1322: centre of badge must be danger colour"
         );
 
-        // Corner pixels of the bounding box (24..30, 6..12) must have much lower
+        // Corner pixels of the bounding box (26..32, 4..10) must have much lower
         // alpha than the centre for a round shape. Anti-aliased circles produce
         // semi-transparent edge pixels; a square would have fully opaque corners.
         // We require corner alpha < 25% of centre alpha to distinguish round from square.
-        let corners = [(24u32, 6u32), (30, 6), (24, 12), (30, 12)];
+        let corners = [(26u32, 4u32), (32, 4), (26, 10), (32, 10)];
         let centre_alpha = centre.alpha() as u32;
         for (cx, cy) in corners {
             let px = pm.pixel(cx, cy).unwrap();
@@ -1073,7 +1086,7 @@ mod bl1201_tests {
             for theme in [sankasi_ui::theme::Theme::dark(), sankasi_ui::theme::Theme::light()] {
                 let paint = |n| {
                     let mut pm = Pixmap::new((40.0*scale) as u32, (40.0*scale) as u32).unwrap();
-                    draw_notification_dot(&mut pm, 4.0, 4.0, 28.0, n, theme.danger, scale);
+                    draw_notification_dot(&mut pm, 4.0, 4.0, 28.0, 28.0, n, theme.danger, scale);
                     pm
                 };
                 assert!(paint(0).pixels().iter().all(|p|p.alpha()==0));
@@ -1089,7 +1102,7 @@ mod bl1201_tests {
                 let maxy=points.iter().map(|p|p.1).max().unwrap();
                 assert_eq!(maxx-minx+1,(6.0*scale) as u32);
                 assert_eq!(maxy-miny+1,(6.0*scale) as u32);
-                let centre=one.pixel((27.0*scale) as u32,(9.0*scale) as u32).unwrap();
+                let centre=one.pixel((29.0*scale) as u32,(7.0*scale) as u32).unwrap();
                 assert_eq!([centre.red(),centre.green(),centre.blue(),centre.alpha()],[theme.danger[0],theme.danger[1],theme.danger[2],255]);
             }
         }

@@ -3,6 +3,7 @@
 //! so a folder swapped for a link between a check and its use cannot send a write, a delete or a rename somewhere else:
 //! the open fails with ELOOP and the operation stops with a named error. Only the root the person chose is resolved by
 //! path, once.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 use std::ffi::{CStr, CString, OsStr, OsString};
 use std::io::{self, Read, Write};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};

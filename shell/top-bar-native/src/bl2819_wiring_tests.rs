@@ -2,8 +2,10 @@
 //! top-bar binary's real state paths: notification arrivals queue announcements
 //! through the 500 ms poll, the tray open queues its summary, and the a11y
 //! tree carries alert nodes, "Dismiss notification" buttons and Status rows.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use crate::bl2819_notif_a11y::{NotificationA11y, TrayA11y};
+#[allow(unused_imports)] // BL4845 warnings sweep
 use crate::state::{NotificationInfo, State};
 
 fn notif(id: u32, app: &str, summary: &str, urgency: &str, read: bool) -> NotificationInfo {

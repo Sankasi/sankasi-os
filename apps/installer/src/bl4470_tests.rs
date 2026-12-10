@@ -3,7 +3,6 @@
 //! and the selected row shows a checkmark, the full IANA identifier and the
 //! current local time — making the chosen zone obvious before Next.
 
-use super::*;
 use crate::state::InstallerState;
 use crate::timezone_screen;
 use crate::zone_list;

@@ -9,6 +9,7 @@
 //! extension, token type classification, colour token resolution, and
 //! latency budget enforcement. The tree-sitter integration layer will call
 //! into these functions when parsing source text.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use std::time::{Duration, Instant};
 

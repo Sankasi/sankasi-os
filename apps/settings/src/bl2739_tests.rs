@@ -1,7 +1,3 @@
-/// BL2739: Settings About pane Device Name section with editable hostname field,
-/// RFC 1123 validation on-blur, red border + helper text for invalid input,
-/// Save button, and atomic avahi/Samba updates on success.
-use super::*;
 use crate::panels::{validate_hostname_rfc1123, HostnameUi, HOSTNAME_UI};
 
 /// BL2739: valid hostnames pass RFC 1123 validation.

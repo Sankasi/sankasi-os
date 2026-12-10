@@ -141,7 +141,7 @@ pub fn draw(
     }
 
     if state.updates.is_empty() {
-        let last = state.update_checked_at().map(|t| format!("Last checked {}", crate::updates::format_timestamp(t))).unwrap_or_else(|| "Not checked yet".to_string());
+        let last = state.update_checked_at().map(|t| format!("Last checked {}", crate::updates::describe_updated_local(t, std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|n| n.as_secs()).unwrap_or(0)))).unwrap_or_else(|| "Not checked yet".to_string());
         crate::design::empty_state(buf, theme, font, mx, y, mw, 150, "Everything is up to date", &last);
         y += 162;
     }
@@ -269,7 +269,7 @@ pub fn draw(
     y += 4;
     buf.fill_rect(mx, y, mw as u32, 1, line);
     y += 14;
-    let last = state.update_checked_at().map(|t| format!("Last checked {}", crate::updates::format_timestamp(t))).unwrap_or_else(|| "Not checked yet".to_string());
+    let last = state.update_checked_at().map(|t| format!("Last checked {}", crate::updates::describe_updated_local(t, std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|n| n.as_secs()).unwrap_or(0)))).unwrap_or_else(|| "Not checked yet".to_string());
     dt(buf, font, mx, y, &last, muted);
     y += 28;
     // Automatic security updates: a switch

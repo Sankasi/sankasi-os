@@ -1,5 +1,6 @@
 //! BL3339: the About pane's OS version: /etc/os-release read in one place, the build date out of BUILD_ID, the comparison of two
 //! versions and the detection of a newer one (the update badge). `Sankasi OS <version>` never says Debian or Linux (BL385).
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 use std::cmp::Ordering;
 use std::sync::Mutex;
 

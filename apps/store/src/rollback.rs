@@ -705,7 +705,7 @@ mod bl3173_tests {
     #[test]
     fn bl3173_view_log_button_rect_is_left_of_report_issue() {
         let (vlx, vly, vlw, vlh) = view_log_button_rect(800, 560);
-        let (rx, ry, rw, rh) = report_button_rect(800, 560);
+        let (rx, ry, _rw, rh) = report_button_rect(800, 560);
         assert!(vlx + vlw < rx, "BL3173: View Log button must be left of Report Issue");
         assert_eq!(vly, ry, "BL3173: both buttons must share the same vertical position");
         assert_eq!(vlh, rh, "BL3173: both buttons must share the same height");

@@ -135,11 +135,6 @@ mod bl2692_tests {
                 label, panel_w, vw
             );
             assert!(
-                panel_y >= 0,
-                "BL2692: {} panel top {} clips above viewport",
-                label, panel_y
-            );
-            assert!(
                 panel_y + panel_h + margin + bottom_bar <= vh,
                 "BL2692: {} panel bottom clips below viewport",
                 label

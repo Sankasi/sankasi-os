@@ -46,8 +46,14 @@ if [ "$DEBS_ONLY" = false ]; then
  echo "=== Step 2/3: Publishing to apt repo ==="
  if [ -x "$IMAGE_DIR/publish-apt.sh" ]; then
  RELEASE_DIR="${SANKASI_RELEASE_DIR:-/srv/sankasi/release/sankasi}"
- if ls "$RELEASE_DIR"/sankasi-*_*.deb &>/dev/null 2>&1; then
- "$IMAGE_DIR/publish-apt.sh" "$RELEASE_DIR"/sankasi-*_*.deb
+ # Collect all built debs: sankasi-* packages plus xdg-desktop-portal-sankasi
+ # (which doesn't match the sankasi-* glob). Mirrors build-deb.sh line ~1961.
+ PUBLISH_DEBS=()
+ for f in "$RELEASE_DIR"/sankasi-*_*.deb "$RELEASE_DIR"/xdg-desktop-portal-sankasi_*.deb; do
+ [ -f "$f" ] && PUBLISH_DEBS+=("$f")
+ done
+ if [ ${#PUBLISH_DEBS[@]} -gt 0 ]; then
+ "$IMAGE_DIR/publish-apt.sh" "${PUBLISH_DEBS[@]}"
  else
  echo " WARNING: No .deb files found in $RELEASE_DIR; skipping apt publish"
  fi

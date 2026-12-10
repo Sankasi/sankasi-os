@@ -109,6 +109,7 @@ pub fn switch_track(on: bool, enabled: bool, dark: bool) -> [u8; 3] {
     }
 }
 
+#[allow(unused_variables)] // BL4845 warnings sweep
 pub fn switch_knob(on: bool, enabled: bool, dark: bool) -> [u8; 3] {
     if !enabled {
         disabled_fg(dark)

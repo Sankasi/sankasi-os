@@ -2,7 +2,7 @@
 //! complete identifier (release with its package epoch, build, revision) on the clipboard with a local "Copied" that clears.
 use super::*;
 use std::os::unix::fs::PermissionsExt;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 fn fake_dpkg(dir: &std::path::Path, version: &str) {
     let p = dir.join("dpkg-query");

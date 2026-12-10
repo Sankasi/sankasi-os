@@ -11,7 +11,7 @@ use sankasi_print::dialog::PrintDialog;
 use sankasi_print::fake::{printer, serve, FakeCups, Shared};
 use sankasi_print_dialog::layout::{layout, Kind, FOOTER_H, HEADER_H, MAX_H, MIN_H, PAD, WIDTH};
 use sankasi_print_dialog::paint::paint;
-use sankasi_print_dialog::view::{DialogView, Focus, Screen};
+use sankasi_print_dialog::view::{DialogView, Focus};
 use sankasi_toolkit::render::Renderer;
 use sankasi_toolkit::text::FontCache;
 use std::sync::{Arc, Mutex};
@@ -243,7 +243,7 @@ fn bl2995_print_button_has_accent_fill_when_enabled() {
 
     let theme = sankasi_ui::theme::Theme::dark();
     let accent = theme.token("accent").unwrap_or(theme.accent);
-    let accent_u32 =
+    let _accent_u32 =
         ((accent[0] as u32) << 16) | ((accent[1] as u32) << 8) | (accent[2] as u32) | 0xFF000000;
 
     // Sample the centre of the Print button for accent-coloured pixels.

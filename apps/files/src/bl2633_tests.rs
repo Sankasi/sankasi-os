@@ -107,7 +107,7 @@ fn bl2633_the_location_is_cut_at_its_start_and_a_symlink_shows_a_clickable_targe
     assert_eq!(r[1].value, "Symbolic Link");
     let t = r.iter().find(|x| x.label == "Symlink target").expect("a symlink shows its target");
     assert!(t.kind == RowKind::Link && t.value.ends_with("target.txt"));
-    let mut mono = sankasi_toolkit::text::FontCache::for_role(sankasi_toolkit::typography::Role::Mono);
+    let mono = sankasi_toolkit::text::FontCache::for_role(sankasi_toolkit::typography::Role::Mono);
     let loc = r.iter().find(|x| x.label == "Location").unwrap();
     let shown = crate::trash_view::start_ellipsis(&loc.value, 248, &|s| mono.measure(s).ceil() as i32);
     assert!(shown.starts_with("/\u{2026}/") && shown.ends_with("and-one-more-deep-folder"), "leading ellipsis: {shown}");
@@ -169,7 +169,7 @@ fn bl2633_a_folder_shows_a_spinner_then_its_size_and_offers_calculate_after_a_ca
     // cancelled: the value is a dash with a Calculate button
     w.model.cancel_folder_size();
     w.draw();
-    assert_eq!(rows(props(&w))[2].value, "\u{2014}");
+    assert_eq!(rows(props(&w))[2].value, "-");
     assert!(controls::centre_of(&Act::PropCalcSize).is_some(), "Calculate comes back");
     assert!(w.click(&Act::PropCalcSize));
     for _ in 0..200 {

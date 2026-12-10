@@ -1,6 +1,7 @@
 //! BL3264: per-app energy. `EnergySource` says what the whole machine draws right now; the monitor shares that between the processes by
 //! the CPU time each used since the last sample. A machine that cannot say (a desktop without a battery, a laptop on mains) gives
 //! `None`, and the window shows an em dash, never a zero.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;

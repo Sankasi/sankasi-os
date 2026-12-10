@@ -26,7 +26,7 @@ fn bl4406_new_tab_tooltip_tracks_hover_and_resets_on_leave() {
     let config = TermConfig::default();
     let mut tm = TabManager::new(&config);
     let w = 900u32;
-    let (nx, ny, nw, nh) = tm.new_tab_rect(w);
+    let (nx, _ny, nw, nh) = tm.new_tab_rect(w);
     // Pointer enters the new-tab button: hover_new true, strip_tooltip_since starts on NewTab
     tm.hover_new = true;
     tm.hover_strip = None;

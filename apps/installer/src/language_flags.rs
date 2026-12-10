@@ -1,4 +1,5 @@
 //! Embedded region flags for the locale selector, rendered sharply at buffer scale.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 use sankasi_toolkit::{
     icons::{blit_icon, IconBitmap},
     render::Renderer,

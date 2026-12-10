@@ -10,6 +10,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use zbus::zvariant::{OwnedValue, Value};
+#[allow(unused_imports)] // BL4845 warnings sweep
 use zbus::{interface, Connection, SignalContext};
 
 const ITEM_PATH: &str = "/StatusNotifierItem";

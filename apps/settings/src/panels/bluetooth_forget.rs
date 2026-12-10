@@ -7,6 +7,7 @@
 //! danger token for text colour. On confirmation the device is removed via
 //! `crate::bluetooth::forget_device()` and the row fades out over 120 ms
 //! (motion-audit.md §2 fast duration).
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use std::time::{Duration, Instant};
 

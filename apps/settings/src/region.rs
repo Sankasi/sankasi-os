@@ -2,6 +2,7 @@
 //! currency, measurement), each with a live preview line, written as LANG and LC_* to the user's locale file
 //! (`$XDG_CONFIG_HOME/locale.conf`, read at the next session start). The 12 or 24 hour choice is also applied to the bar clock at
 //! once: it is desktop.json `clock_format_24h`, which the bar re-reads while it runs.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use std::path::PathBuf;
 
@@ -238,7 +239,7 @@ fn run_localectl(args: &[String]) -> Result<(), String> {
     }
 }
 
-/// Under test localectl is never run: the call is recorded, and a failure can be scripted.
+// Under test localectl is never run: the call is recorded, and a failure can be scripted.
 #[cfg(test)]
 thread_local! {
     pub static LOCALECTL_CALLS: std::cell::RefCell<Vec<Vec<String>>> = const { std::cell::RefCell::new(Vec::new()) };
@@ -532,8 +533,8 @@ pub fn install_locale_packages(packages: &[String]) -> Result<usize, String> {
         .status();
     match status {
         Ok(s) if s.success() => Ok(packages.len()),
-        Ok(s) => Err("The language packs could not be installed. Restart the computer and try again.".into()),
-        Err(e) => {
+        Ok(_s) => Err("The language packs could not be installed. Restart the computer and try again.".into()),
+        Err(_e) => {
             // Fall back to apt.
             let apt_status = std::process::Command::new("apt-get")
                 .args(["install", "-y"])
@@ -541,8 +542,8 @@ pub fn install_locale_packages(packages: &[String]) -> Result<usize, String> {
                 .status();
             match apt_status {
                 Ok(s) if s.success() => Ok(packages.len()),
-                Ok(s) => Err("The language packs could not be installed. Restart the computer and try again.".into()),
-                Err(e2) => Err("The language packs could not be installed. Check your internet connection and try again.".into()),
+                Ok(_s) => Err("The language packs could not be installed. Restart the computer and try again.".into()),
+                Err(_e2) => Err("The language packs could not be installed. Check your internet connection and try again.".into()),
             }
         }
     }

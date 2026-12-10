@@ -7,6 +7,7 @@
 //! canonical focus order for each pane, then simulates Tab traversal and
 //! activation keys through `handle_key`. Failures are collected as structured
 //! diagnostics listing pane and control.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use crate::state::PANELS;
 use crate::state::SettingsState;

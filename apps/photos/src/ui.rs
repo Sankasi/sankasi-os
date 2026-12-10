@@ -1,6 +1,7 @@
 //! The Photos window (docs/design/photos-weather-maps.md Part 1): the sidebar (Library, Albums, Favourites, Recently Deleted, Imports), the
 //! date-grouped library grid with selection, thumbnails loaded ahead of the scroll, the empty state, and the hand-off to the Image Viewer.
 //! Drawing, hit testing and keys are here so a test renders a frame and measures it; `app.rs` is the loop.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 use crate::glyphs::Glyphs;
 use crate::model::*;
 use sankasi_appui::*;
@@ -1614,7 +1615,7 @@ impl PhotosUi {
     }
 
     pub fn tree(&self) -> sankasi_a11y::Tree {
-        sankasi_a11y::Tree::from_focus_manager("sankasi-photos", "Photos \u{2014} Sankasi OS", &self.fm)
+        sankasi_a11y::Tree::from_focus_manager("sankasi-photos", "Photos - Sankasi OS", &self.fm)
     }
 }
 
@@ -1969,7 +1970,7 @@ mod bl4416_glass_tests {
     }
 
 
-    use super::*;
+    
     /// BL4416: the window drawn as glass has a see-through root and its ink on it (the toolkit's one glass helper).
     #[test]
     fn bl4416_photos_is_glass() {

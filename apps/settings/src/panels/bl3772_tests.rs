@@ -7,7 +7,7 @@
 //! aa_round_rect_a hack stepped the whole stop delta at the middle). The Network,
 //! Display and Power pane rows carry no leading icons to migrate (checked 7 Dec).
 use super::*;
-use sankasi_toolkit::render::{rgb_to_u32, u32_to_rgb};
+use sankasi_toolkit::render::u32_to_rgb;
 use sankasi_ui::theme::luminance_y;
 
 const SCALE: u32 = 2;

@@ -3,7 +3,6 @@
 //! the wired connection settings); the microphone test's playback status is drawn beside
 //! the button, so the test's state is explicit; every wallpaper collection tab shows its
 //! count, 0 included, so no category is invisible.
-use super::*;
 use crate::panels::hits::{self, Act};
 use crate::sound::{install_fake, remove_fake, FakePipeWire};
 use std::time::{Duration, Instant};

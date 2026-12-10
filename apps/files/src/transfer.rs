@@ -1,5 +1,6 @@
 //! BL313: interactive transfers run off the event thread. A pollable wake socket
 //! carries progress; pause, conflict and cancel wait on a condition variable.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 use crate::dialogs::{ConflictAction, ConflictDialog, CopyProgress};
 use crate::model::Entry;
 use crate::ops::Report;

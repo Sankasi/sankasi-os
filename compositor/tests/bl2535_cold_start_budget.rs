@@ -2,6 +2,7 @@
 //! from exec to first interactive frame on reference hardware (the test machine, SSD).
 //! Measured via compositor first-frame timestamp. Budgets include D-Bus activation
 //! and theme load. Test: run cold-start benchmark script 10 times, assert p95 within budget.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 /// Cold-start budgets per app in milliseconds (p95 must be under these values).
 const BUDGET_MS: &[(&str, f64)] = &[

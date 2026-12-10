@@ -1,6 +1,7 @@
 //! BL1665: search typing stays responsive. A keystroke updates the field and the chips at once (no backend
 //! work on the UI thread); the query itself is debounced by 150 ms, at most one backend request is ever in
 //! flight, a newer keystroke cancels the stale one, and only the answer to the latest keystroke is shown.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 use crate::index_service::SearchBackend;
 use sankasi_files_index::query::{Page, SearchQuery};
 use std::sync::atomic::{AtomicBool, Ordering};

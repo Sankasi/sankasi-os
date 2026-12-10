@@ -12,6 +12,10 @@ pub const TILE: f32 = 88.0;
 /// Where the grid starts: clear of the top bar. design-pending: the real margins.
 pub const ORIGIN_X: f32 = 12.0;
 pub const ORIGIN_Y: f32 = 48.0;
+/// BL5111 (loop24/desktop-widget-fit): the margin every desktop widget keeps from the
+/// right and bottom screen edges - the review's Weather card ran past the right edge,
+/// so the widget work grid is the icon grid minus this margin.
+pub const WORK_MARGIN: f32 = 12.0;
 
 /// Columns and rows that fit an output of `w` x `h` points.
 pub fn grid_dims(w: f32, h: f32) -> (u16, u16) {

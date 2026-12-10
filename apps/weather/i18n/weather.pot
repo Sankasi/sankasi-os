@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: sankasi-weather\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-07T17:25:30Z\n"
+"POT-Creation-Date: 2026-12-09T09:18:47Z\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -329,7 +329,7 @@ msgid "Offline"
 msgstr ""
 
 #: weather
-msgid "Offline \\u{2014} showing last update {}"
+msgid "Offline - showing last update {}"
 msgstr ""
 
 #: weather
@@ -453,11 +453,11 @@ msgid "Validation timed out"
 msgstr ""
 
 #: weather
-msgid "Weather Settings"
+msgid "Weather - Sankasi OS"
 msgstr ""
 
 #: weather
-msgid "Weather \\u{2014} Sankasi OS"
+msgid "Weather Settings"
 msgstr ""
 
 #: weather

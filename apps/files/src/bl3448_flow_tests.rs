@@ -107,13 +107,13 @@ fn a_copy_of_ours_to_or_from_the_volume_blocks_the_eject_at_once_and_is_named() 
     model.clipboard = vec![std::path::PathBuf::from("/home/me/big.iso")];
     model.simulate_transfer_for_test("/media/usb/Backups");
     let h = model.transfer_holder(std::path::Path::new("/media/usb")).expect("the copy holds the volume");
-    assert_eq!(h.name, "Files \u{2014} copying files");
+    assert_eq!(h.name, "Files - copying files");
     assert!(model.transfer_holder(std::path::Path::new("/media/other")).is_none(), "another volume is free");
     // eject: refused before any unmount, with the copy first in the list, and the eject never started
     model.begin_eject_with(&usb(), |_| panic!("the unmount must not run under a copy"));
     assert!(!model.eject_pending());
     match &model.active_dialog {
-        Some(ActiveDialog::DriveBusy { holders, .. }) => assert_eq!(holders[0].name, "Files \u{2014} copying files"),
+        Some(ActiveDialog::DriveBusy { holders, .. }) => assert_eq!(holders[0].name, "Files - copying files"),
         other => panic!("the busy dialog: {other:?}"),
     }
     assert!(model.eject_error_drive.is_some());

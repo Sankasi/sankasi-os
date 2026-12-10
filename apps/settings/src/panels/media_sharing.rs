@@ -4,6 +4,7 @@
 //! enable/disable toggle, shared folders list with add/remove, transcode toggle
 //! for incompatible formats, device whitelist/blacklist, and active renderer
 //! device controls (pause/resume).
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use sankasi_toolkit::render::Renderer;
 use sankasi_toolkit::text::FontCache;

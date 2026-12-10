@@ -48,8 +48,5 @@ fn bl3411_ctrl_without_f_does_not_focus() {
 #[test]
 fn bl3411_search_focused_defaults_false() {
     let state = HelpState::new();
-    assert!(
-        !state.search_focused,
-        "BL3411: default must be unfocused"
-    );
+    assert!(!state.search_focused, "BL3411: default must be unfocused");
 }

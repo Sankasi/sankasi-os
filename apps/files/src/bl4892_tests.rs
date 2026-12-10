@@ -4,7 +4,6 @@
 //! above the bar holds nothing but the background, at 100, 125, 150 and 200
 //! percent scale and at half-screen tiled width, in dark and light themes.
 
-use super::*;
 use crate::model::{Entry, FileModel};
 use crate::sidebar::Sidebar;
 use crate::toolbar::Toolbar;

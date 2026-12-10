@@ -1,6 +1,7 @@
 //! The crash dialog window (docs/design/crash-dialog.md): the 400 px popover with its icon, title, body, opt-in checkbox and three buttons, the
 //! report preview panel under them, the entry (360 ms scale and fade) and exit (80 ms) motion. The dialog is drawn whole into `draw`'s buffer at
 //! its real size; `compose` crops it to the animated height, scales it and gives it its rounded edge and alpha for the window.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use crate::model::{Dialog, BANNER_TEXT, BODY_TEXT, CONSENT_LABEL, PRIVACY_LABEL, PRIVACY_URL};
 use sankasi_appui::{fill, fit, mix, rrect, rrect_a, stroke, text_center, text_row, text_w, tok, Fonts, Hits, Rect, Rgb};

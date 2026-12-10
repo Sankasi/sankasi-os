@@ -351,6 +351,55 @@ pub fn liquid_rim(buf: &mut Renderer, x: i32, y: i32, w: u32, h: u32, r: u32) {
     }
 }
 
+/// BL5040: the same Liquid Glass rim light as [`liquid_rim`] but over a straight RGBA8 pixel
+/// buffer (RGBA, 4 bytes per pixel, row-major), for surfaces that paint on a raw byte canvas
+/// instead of a [`Renderer`] (the desktop widget cards). Shared API: no per-surface copy.
+pub fn liquid_rim_rgba8(px: &mut [u8], bw: u32, bh: u32, x: i32, y: i32, w: u32, h: u32, r: u32) {
+    for row in 0..h as i32 {
+        let yy = y + row;
+        if yy < 0 || yy >= bh as i32 { continue; }
+        if h as i32 - 1 - row < 2 { continue; }
+        for xx in x.max(0)..(x + w as i32).min(bw as i32) {
+            let dx = (xx - x) as i32;
+            let dy = row;
+            let inner = dx.min(w as i32 - 1 - dx).min(dy.min(h as i32 - 1 - dy));
+            if inner >= 2 { continue; }
+            let rp = r as i32;
+            let near_l = dx < rp;
+            let near_r = w as i32 - 1 - dx < rp;
+            let near_t = dy < rp;
+            let near_b = h as i32 - 1 - dy < rp;
+            if (near_l || near_r) && (near_t || near_b) { continue; }
+            let d = ((dx + dy) as f32 / ((w + h) as f32)).clamp(0.0, 1.0);
+            let a = 0.38 * (1.0 - d) * (1.0 - inner as f32 / 2.0);
+            if a <= 0.0 { continue; }
+            let i = ((yy as u32 * bw + xx as u32) * 4) as usize;
+            for k in 0..3 {
+                px[i + k] = (px[i + k] as f32 + (255.0 - px[i + k] as f32) * a).round().clamp(0.0, 255.0) as u8;
+            }
+        }
+    }
+}
+
+/// BL5040: the same soft darker inner shadow along the bottom edge as [`liquid_bottom_shadow`]
+/// over a straight RGBA8 pixel buffer (the desktop widget cards). Shared API.
+pub fn liquid_bottom_shadow_rgba8(px: &mut [u8], bw: u32, bh: u32, x: i32, y: i32, w: u32, h: u32, r: u32) {
+    for row in 0..h as i32 {
+        let yy = y + row;
+        if yy < 0 || yy >= bh as i32 { continue; }
+        let from_bottom = h as i32 - 1 - row;
+        if from_bottom >= 10 { continue; }
+        let inset = corner_inset(row, h as i32, r as i32);
+        for xx in (x + inset).max(0)..(x + w as i32 - inset).min(bw as i32) {
+            let a = 0.16 * (1.0 - from_bottom as f32 / 10.0);
+            let i = ((yy as u32 * bw + xx as u32) * 4) as usize;
+            for k in 0..3 {
+                px[i + k] = (px[i + k] as f32 * (1.0 - a)).round().clamp(0.0, 255.0) as u8;
+            }
+        }
+    }
+}
+
 /// BL4921: the soft darker inner shadow along the bottom edge of a glass surface
 /// (liquid-glass.md: "a soft darker inner shadow at the bottom"). Reaches 10 px up from the edge.
 pub fn liquid_bottom_shadow(buf: &mut Renderer, x: i32, y: i32, w: u32, h: u32, r: u32) {
@@ -457,6 +506,7 @@ mod bl4940_rim_tests {
         b.clear([8, 8, 10]);
         blend_rounded(&mut b, 0, 0, 100, 20, 0, [40, 40, 48], 1.0);
         rim_light(&mut b, 0, 0, 100, 20, 0.0, 1.0);
+        #[allow(unused_variables)] // BL4845 warnings sweep
         let (bw, bh) = b.size_px();
         let px = b.pixels();
         // nothing below the band (the band is 20 logical = 40 physical px tall)

@@ -47,7 +47,7 @@ fn bl3978_the_failure_tile_letters_the_distinguishing_word() {
 #[cfg(test)]
 mod bl3978_tests {
     use sankasi_toolkit::render::Renderer;
-    use sankasi_toolkit::text::FontCache;
+    
     use sankasi_ui::theme::Theme;
 
     const SIZE: i32 = 48;

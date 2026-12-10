@@ -31,6 +31,14 @@ mod bl4206_tests;
 mod bl4928_tests;
 
 #[cfg(test)]
+#[path = "bl5049_tests.rs"]
+mod bl5049_tests;
+
+#[cfg(test)]
+#[path = "bl5086_tests.rs"]
+mod bl5086_tests;
+
+#[cfg(test)]
 mod a11y;
 
 use std::path::PathBuf;

@@ -2,7 +2,7 @@
 //! (`sankasi_ui::theme::current_theme()`), so Large text and Increase contrast
 //! reach the player window without a restart.
 
-use sankasi_ui::theme::{theme_for_home, A11yPrefs, LARGE_TEXT_SCALE};
+use sankasi_ui::theme::{theme_for_home, LARGE_TEXT_SCALE};
 use std::path::PathBuf;
 
 fn home(tag: &str) -> PathBuf {

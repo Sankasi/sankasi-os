@@ -5,7 +5,7 @@
 //! recomputation through the typed adapter in `crate::acl`. When run on tmpfs (which may
 //! lack ACL support), the unsupported-path test asserts the correct error instead.
 
-use crate::acl::{self, AclError, AclView, Entry, Perm, Tag};
+use crate::acl::{self, AclError, Entry, Perm, Tag};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};

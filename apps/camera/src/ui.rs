@@ -5,6 +5,7 @@
 //!
 //! Motion: look-and-feel section 9 has no 200 ms token. The shutter press (the spec says 200 ms) is `instant` (80 ms, the press-feedback token),
 //! the thumbnail slides over `base` (220 ms) and the segmented control over `fast` (140 ms).
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 pub mod sheet;
 pub mod mute;
@@ -929,7 +930,7 @@ mod bl4148_tests {
         let test_mod_start = src.find("mod bl4148_tests").unwrap();
         let paint_code = &src[..test_mod_start];
         let indicator_fn = paint_code.find("fn draw_indicator").unwrap();
-        let indicator_end = paint_code[indicator_fn..].find('\n').unwrap() + indicator_fn;
+        let _indicator_end = paint_code[indicator_fn..].find('\n').unwrap() + indicator_fn;
         // Find the closing brace of draw_indicator (next fn or end of impl)
         let after_indicator = &paint_code[indicator_fn..];
         let next_fn = after_indicator[1..].find("\n    fn ").map(|p| p + 1).unwrap_or(after_indicator.len());

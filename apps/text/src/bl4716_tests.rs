@@ -1,6 +1,7 @@
 //! BL4716 (loop7/apps-terminal-and-text-editor, loop-20261206-2255-pc4): the editor's guidance does not compete with the caret —
 //! the active-line band is softened, the gutter stays faint, the caret stays the strongest mark — and the document's identity
 //! reads in text_secondary in the status bar, rendered through the production painter.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 use crate::app::App;
 use sankasi_toolkit::render::{u32_to_rgb, Renderer};
 use sankasi_toolkit::text::FontCache;

@@ -12,7 +12,7 @@
 #![cfg(feature = "wayland")]
 
 use sankasi_compositor::shell;
-use sankasi_compositor::state::{CompositorState, OutputConfig, ShellKind, ShellSurfaceId};
+use sankasi_compositor::state::{CompositorState, OutputConfig};
 use sankasi_compositor::wayland_socket::WaylandSocket;
 use std::os::fd::AsFd;
 use std::sync::Mutex;

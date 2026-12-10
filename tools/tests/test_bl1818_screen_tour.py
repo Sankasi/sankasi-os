@@ -42,7 +42,7 @@ class DryRun(unittest.TestCase):
         self.assertNotIn('02-hub', names)
         self.assertFalse([r for r in rows if 'hub' in ' '.join(r).lower()], 'nothing refers to the removed hub')
         by = {r[0]: r for r in rows}
-        self.assertEqual(by['02-launcher-search'][1:], ['search', 'set'], 'the launcher with a query typed: its search results')
+        self.assertEqual(by['02-launcher-search'][1:], ['search', 'term'], 'the launcher with a query typed: its search results')
         self.assertEqual(by['02-overview'][1], 'overview')
         # the DND panel is the bell popover, which the tour already captures
         self.assertEqual(by['04-bar-notifications'][1:], ['bar', 'notifications'])

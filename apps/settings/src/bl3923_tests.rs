@@ -44,11 +44,13 @@ fn bl3923_keyboard_focused_selected_row_drops_the_selection_fill_and_keeps_the_m
     assert!(!near(row_probe(&focused, 1), unselected), "and it is not the bare surface of the unselected rows");
     // the ring is there
     let y = layout::sidebar_top() + 36 + 2;
-    // BL4446 (design): the outline is outside the row (x 8): outer (white) at x 2-3, inner (black) at x 4-5, the gap at 6-7.
-    // The accent marker is drawn by draw_selection_bar; scan for it past the ring.
-    let ring_row: Vec<[u8; 3]> = (2..18).map(|x| rgb_at(&focused, x, y + 16)).collect();
-    assert_eq!(ring_row[0], [255, 255, 255], "the outer ring stroke is drawn");
-    assert_eq!(ring_row[2], [10, 24, 40], "the inner ring stroke is drawn");
+    // BL4963 (loop13/focus-system): the keyboard ring is ONE crisp accent rim inset inside the
+    // row capsule, not BL4446's two-stroke external outline - so the accent rim is on the row's
+    // left edge (the row starts at x 8) and nothing white/black is painted outside the row.
+    let ring = sankasi_toolkit::controls::focus_ring_color(&theme);
+    let ring_row: Vec<[u8; 3]> = (4..24).map(|x| rgb_at(&focused, x, y + 16)).collect();
+    assert!(ring_row.contains(&ring), "the capsule rim's accent stroke sits inside the row's left edge: ring={ring:?} row={:?}", ring_row);
+    assert_ne!(ring_row[0], [255, 255, 255], "BL4963: no white external stroke outside the row any more");
     // The accent marker (#5783C8 = [87,131,200]) should appear somewhere in the sampled row.
     let marker = [87u8, 131, 200];
     let has_marker = ring_row.iter().any(|px| *px == marker);

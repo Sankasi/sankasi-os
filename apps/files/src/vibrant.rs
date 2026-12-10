@@ -4,6 +4,7 @@
 //! with. The sidebar is drawn twice, on black and on white; for any alpha-blended drawing the difference of the two
 //! results is exactly the coverage (`a = 1 - (white - black)`) and the black result is the premultiplied colour, which is
 //! what an Argb8888 buffer holds. The rest of the frame is opaque.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use crate::sidebar::Sidebar;
 use sankasi_toolkit::icons::IconCache;

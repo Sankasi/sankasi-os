@@ -1,5 +1,6 @@
 //! BL1592: timeline view mode (files-browser-ux.txt p.09, Mode 05): recent activity grouped by day, then by project
 //! folder, with the provenance (where the file came from) on every entry. Reads the recent store (`recent.rs`).
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use crate::recent::{BookmarkEntry, BookmarkStore};
 use sankasi_toolkit::icons::IconCache;

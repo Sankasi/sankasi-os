@@ -88,7 +88,7 @@ fn bl2323_clipboard_round_trip_preserves_text_and_newlines() {
 #[test]
 fn bl2323_multi_line_paste_asks_first() {
     let mut t = term();
-    let gtk = GtkTestClient::new();
+    let _gtk = GtkTestClient::new();
 
     // Multi-line content that exceeds default threshold (2 lines)
     let multiline = "echo hello\necho world\necho done";

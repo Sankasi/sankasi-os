@@ -7,6 +7,7 @@
 //! - Unsupported: info icon, explanatory text about legacy BIOS
 //!
 //! Design decision: read-only status card matches disk encryption layout.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use std::path::Path;
 

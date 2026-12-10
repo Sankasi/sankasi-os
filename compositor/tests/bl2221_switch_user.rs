@@ -152,7 +152,7 @@ fn bl2221_colours_follow_the_tokens_in_normal_hover_and_pressed_and_meet_contras
 #[test]
 fn bl2221_the_two_colour_ring_shows_for_keyboard_focus_only() {
     let (mut state, _) = locked(2);
-    let (bx, by, bw, bh) = lock_switch::rect(&state, 1.0).unwrap();
+    let (bx, by, _bw, bh) = lock_switch::rect(&state, 1.0).unwrap();
     let (outer, _) = lock_switch::token("focus_ring_outer");
     let (inner, _) = lock_switch::token("focus_ring_inner");
     let mid_y = (by + bh / 2.0) as u32;

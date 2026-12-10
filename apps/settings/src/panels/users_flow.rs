@@ -3,6 +3,7 @@
 //!
 //! The forms use the pane's existing cards, rows, field bodies, switches and buttons. Anything beyond that (the built-in avatar
 //! art, the look of the dialog) is design-pending.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use super::*;
 
@@ -638,6 +639,7 @@ pub(crate) fn key(code: u32) -> bool {
 
 /// The names of every account on the system, listed or not.
 fn existing_names() -> Vec<String> {
+    #[cfg_attr(test, allow(unused_mut))]
     let mut v: Vec<String> = crate::accounts::list_users().into_iter().map(|u| u.username).collect();
     #[cfg(not(test))]
     v.extend(std::fs::read_to_string("/etc/passwd").unwrap_or_default().lines().filter_map(|l| l.split(':').next()).map(String::from));

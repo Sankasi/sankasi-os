@@ -94,7 +94,12 @@ fn bl4038_the_keyboard_repeat_rows_are_above_the_footer_clearance_at_900x508() {
 /// pane has one, else the window's bottom edge. Several panes, one rule.
 #[test]
 fn bl4020_the_last_content_row_is_32_px_above_the_viewport_bottom_on_every_pane() {
-    let theme = Theme::dark();
+    let mut theme = Theme::dark();
+    // BL5035: reduce_motion skips the pane crossfade - its stale blended frame (old offset
+    // + new offset at once, the test clock barely advancing) leaves residual ink at the
+    // viewport bottom the pixel check below reads as content. The rule under test is
+    // layout, not motion.
+    theme.reduce_motion = true;
     let (w, h) = (900i32, 508i32);
     let side = crate::layout::sidebar_w() as i32;
     let content_x0 = side + 32;
@@ -110,8 +115,22 @@ fn bl4020_the_last_content_row_is_32_px_above_the_viewport_bottom_on_every_pane(
             let mut buf = Renderer::new_scaled_f(w as u32, h as u32, 2.0);
             draw_frame(&mut buf, &theme, &mut font, &mut icons, &state, &mut fm);
             if at_end {
-                state.scroll_by(1_000_000);
-                draw_frame(&mut buf, &theme, &mut font, &mut icons, &state, &mut fm);
+                // BL5035: reduce_motion skips the pane crossfade, whose stale blended frame
+                // (old offset + new offset drawn at once when the clock barely advances in a
+                // test) both leaves residual ink at the viewport bottom for the pixel check
+                // and double-registers the content bottom. The rule under test is layout,
+                // not motion. Scroll once and draw: the clamp puts the last row clearance
+                // px above the viewport bottom.
+                // BL5035: reaching end-of-scroll is iterative - scroll_by clamps against
+                // the PREVIOUS frame's max, and each draw recomputes the content bottom
+                // and the clamp at the new offset. Keep scroll+draw until the offset sits
+                // at the current max (the shipped event loop does the same); the pane's
+                // crossfade is disabled by reduce_motion above so no stale blend remains.
+                for _ in 0..20 {
+                    state.scroll_by(1_000_000);
+                    draw_frame(&mut buf, &theme, &mut font, &mut icons, &state, &mut fm);
+                    if state.scroll_offset() == state.max_scroll() { break; }
+                }
             } else if state.max_scroll() > 0 {
                 continue; // overflowing at rest: the end-of-scroll pass checks it
             }
@@ -122,6 +141,7 @@ fn bl4020_the_last_content_row_is_32_px_above_the_viewport_bottom_on_every_pane(
             let gutter = |y: usize| px((side as usize + 8) * k, y);
             let ink = |y: usize| (content_x0 as usize * k..content_x1 as usize * k).step_by(2).any(|x| { let (p, g) = (px(x, y), gutter(y)); (0..3).map(|c| (p[c] as i32 - g[c] as i32).abs()).sum::<i32>() > 24 });
             let last = (0..viewport_bottom as usize * k - 2).rev().find(|&y| ink(y)).map(|y| (y + 1) as f32 / k as f32).unwrap_or(0.0);
+                        
             let clear = viewport_bottom as f32 - last;
             if clear < 31.5 {
                 worst.push(format!("{label} (end {at_end}): {clear:.1} px"));

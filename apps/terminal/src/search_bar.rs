@@ -3,6 +3,7 @@
 //! glass. Opens and closes over `fast` (140 ms) slide-down motion per
 //! look-and-feel.md §9. Highlights clear over `instant` (80 ms) on Escape.
 //! Toggled via Ctrl+Shift+F. No gloss, glare or specular highlights.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use crate::titlerow;
 use crate::term::TerminalState;

@@ -41,7 +41,7 @@ fn bl3948_no_storage_block_without_extra_drives_and_network_stays_put() {
     assert!(bare_ink < 150, "no storage block without extra drives (got {bare_ink} ink pixels, threshold 150)");
     // BL3777: the NETWORK header check uses a narrower exclusion (x=48) since
     // the header text renders in the label column that the storage-band check excludes.
-    let ink_narrow = |frame: &Renderer, bg: u32, from: i32, to: i32| -> usize {
+    let _ink_narrow = |frame: &Renderer, bg: u32, from: i32, to: i32| -> usize {
         let (pw, _) = frame.size_px();
         (from..to).flat_map(|y| (48..228).map(move |x| (x, y)))
             .filter(|&(x, y)| frame.pixels()[(y as u32 * pw + x as u32) as usize] != bg).count()

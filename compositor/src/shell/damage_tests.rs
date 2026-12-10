@@ -78,6 +78,7 @@ fn desktop() -> CompositorState {
 }
 
 #[test]
+#[serial_test::serial]
 #[allow(unused_assignments)]
 fn a_pointer_move_redraws_only_the_cursor_and_matches_a_whole_frame() {
     let mut s = desktop();
@@ -105,6 +106,7 @@ fn a_pointer_move_redraws_only_the_cursor_and_matches_a_whole_frame() {
 }
 
 #[test]
+#[serial_test::serial]
 fn an_unchanged_frame_is_not_drawn() {
     let s = desktop();
     let mut fc = FrameCache::default();
@@ -116,6 +118,7 @@ fn an_unchanged_frame_is_not_drawn() {
 }
 
 #[test]
+#[serial_test::serial]
 fn the_backdrop_is_blurred_again_only_when_it_changed() {
     let (w, h) = (64u32, 48u32);
     let mut px: Vec<u8> = (0..w * h * 4).map(|i| (i * 7 % 256) as u8).collect();
@@ -142,6 +145,7 @@ fn the_backdrop_is_blurred_again_only_when_it_changed() {
 }
 
 #[test]
+#[serial_test::serial]
 fn a_click_leaves_client_and_wallpaper_textures_clean() {
     let mut s = desktop();
     add_shell_surface(
@@ -187,6 +191,7 @@ fn a_click_leaves_client_and_wallpaper_textures_clean() {
 /// Owner PC: a frame marked dirty with nothing changed composed 3840 x 2160 pixels again; now only the cursor moves,
 /// and a real change (a layer client's new buffer) still composes the frame.
 #[test]
+#[serial_test::serial]
 fn a_dirty_frame_with_nothing_changed_is_not_composed_again() {
     let mut s = desktop();
     let mut fc = FrameCache::default();
@@ -216,6 +221,7 @@ fn a_dirty_frame_with_nothing_changed_is_not_composed_again() {
 /// commit over an unchanged desktop redraws only the rows it changed, and the frame is the whole frame's; a change
 /// under it (the dock) composes the whole frame.
 #[test]
+#[serial_test::serial]
 fn a_launcher_commit_redraws_only_its_changed_rows() {
     let mut s = desktop();
     // the pointer on the row that changes (the damage is one rectangle: band and cursor)
@@ -260,6 +266,7 @@ fn a_launcher_commit_redraws_only_its_changed_rows() {
 
 /// OR20: the blur cache is bounded by entries and bytes (newest kept), and a surface that goes away is forgotten.
 #[test]
+#[serial_test::serial]
 fn the_blur_cache_is_bounded_and_forgets_a_removed_surface() {
     use std::sync::Arc;
     let entry = |n: usize| {
@@ -303,6 +310,7 @@ fn the_blur_cache_is_bounded_and_forgets_a_removed_surface() {
 }
 
 #[test]
+#[serial_test::serial]
 fn a_windows_partial_rows_are_damage_once_not_on_every_frame() {
     // D09 (owner PC, a window open: whole frames 30 fps): `client_rows` stays set until the window's next commit, and
     // every later frame reported those rows as damage again, so the display copied them each time
@@ -352,6 +360,7 @@ fn a_windows_partial_rows_are_damage_once_not_on_every_frame() {
 /// (old + new cursor position), not the full frame; an idle desktop composes
 /// nothing. This test counts composed regions to verify the CPU gap is closed.
 #[test]
+#[serial_test::serial]
 fn cursor_move_damages_only_cursor_rects_and_idle_composes_nothing() {
     let mut s = state_4k();
     // Add a window so the scene is non-trivial (not just background).
@@ -411,6 +420,7 @@ fn cursor_move_damages_only_cursor_rects_and_idle_composes_nothing() {
 }
 
 #[test]
+#[serial_test::serial]
 fn a_window_with_partial_rows_is_drawn_whole_in_a_fresh_frame() {
     // BL98 clipped the window's blit in a freshly composed frame (wallpaper first, nothing of the window kept) to
     // `client_rows`, the buffer rows of its last partial in-place commit, read as frame rows: the rest of it was blank.
@@ -462,6 +472,7 @@ fn a_window_with_partial_rows_is_drawn_whole_in_a_fresh_frame() {
 
 
 #[test]
+#[serial_test::serial]
 fn a_window_stays_drawn_after_the_gpu_fallback_and_two_idle_seconds() {
     // the test machine, 25 Nov: "CG2: GPU composition failed; the CPU draws from now on", then every window showed only its title
     // bar, windows opened later too. Two idle seconds in, SC3 (main.rs) freed every window's CPU copy of its pixels and
@@ -514,6 +525,7 @@ fn a_window_stays_drawn_after_the_gpu_fallback_and_two_idle_seconds() {
 }
 
 #[test]
+#[serial_test::serial]
 fn after_a_lock_and_a_logind_unlock_a_layer_clients_new_frame_and_a_new_launcher_are_drawn() {
     // the test machine 25 Nov: after the idle lock and `loginctl unlock-session` (BL218) the top bar's clock stayed at the minute
     // of its last frame and Super+Space showed nothing. The compositor's part: once unlocked, a layer client's next
@@ -572,6 +584,7 @@ fn after_a_lock_and_a_logind_unlock_a_layer_clients_new_frame_and_a_new_launcher
 /// Headless render test samples the blurred region behind a glass surface
 /// and asserts it is visually distinct (not a copy of the sharp backdrop).
 #[test]
+#[serial_test::serial]
 fn bl614_glass_surfaces_produce_blurred_backdrop_distinct_from_scene() {
     // Build a scene with a high-contrast pattern behind where the TopBar sits.
     let (w, h) = (1920u32, 1080u32);
@@ -630,6 +643,7 @@ fn bl614_glass_surfaces_produce_blurred_backdrop_distinct_from_scene() {
 /// a common high-contrast backdrop and asserts they produce pixel-identical
 /// blur output (proving the same RADIUS constant is used for all).
 #[test]
+#[serial_test::serial]
 fn bl640_popover_and_topbar_glass_share_identical_blur_radius() {
     // Build a deterministic high-contrast backdrop pattern.
     let (w, h) = (1920u32, 1080u32);
@@ -701,6 +715,7 @@ fn bl640_popover_and_topbar_glass_share_identical_blur_radius() {
 /// compositor plus apps. Guards the 97 % busy loops (a frame composed again and again with nothing changed); the the test machine side
 /// is tools/pc3/check-bl688-idle-cpu-budget.sh.
 #[test]
+#[serial_test::serial]
 fn bl688_four_open_apps_idle_cost_under_two_percent_cpu() {
     let mut s = desktop();
     for (i, rgb) in [[200u8, 30, 30], [30, 200, 30], [30, 30, 200], [200, 200, 30]].iter().enumerate() {
@@ -747,6 +762,7 @@ fn bl688_four_open_apps_idle_cost_under_two_percent_cpu() {
 /// BL749 (SC2): a window that moves damages its old and its new place and nothing else: the damage covers both frames, is
 /// far smaller than the screen, and the frame composed from it is the whole frame (compare with a fresh screenshot).
 #[test]
+#[serial_test::serial]
 fn bl749_a_moved_window_damages_only_its_old_and_new_places() {
     // an opaque desktop only: a translucent glass layer over the window would blur it across the screen, which is its own damage
     let mut s = state_4k();
@@ -798,6 +814,7 @@ fn bl749_a_moved_window_damages_only_its_old_and_new_places() {
 
 /// BL749: one typed character is a few rows of one window: the damage is a small band, far under 5 % of the screen.
 #[test]
+#[serial_test::serial]
 fn bl749_one_typed_character_damages_under_five_percent_of_the_screen() {
     let mut s = desktop();
     let at = Rect { x: 200, y: 200, width: 900, height: 600 };
@@ -835,6 +852,7 @@ fn bl749_one_typed_character_damages_under_five_percent_of_the_screen() {
 /// The test records damage rectangles per frame over 60 simulated idle ticks and then one popover open and close,
 /// asserting the idle damage is the clock rectangle once and the popover damage stays within its shadow-extended bounds.
 #[test]
+#[serial_test::serial]
 #[allow(unused_assignments)]
 fn bl2096_idle_damages_only_clock_once_and_popover_stays_within_shadow_bounds() {
     let mut s = state_4k();

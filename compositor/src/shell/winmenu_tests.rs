@@ -51,10 +51,10 @@ fn menu_frame(s: &CompositorState) -> Vec<u8> {
 #[test]
 fn window_menu_material_size_anchor_and_reposition() {
     // the material is exactly the popover's and the pill's the HUD's (docs/design/window-menu.md 1 and 7.2)
-    // BL4918: the dark popover is blur 48, saturation 1.6, tint 0.34 (Liquid Glass)
-    assert_eq!(glass::material_blur("popover"), 48);
-    assert!((glass::material_saturation("popover") - 1.6).abs() < 1e-6);
-    assert!((glass::material_mode_num("popover", "tint_alpha", true).unwrap() - 0.34).abs() < 1e-6);
+    // BL5065: the dark popover is blur 60, saturation 1.7, tint 0.40 (Liquid Glass band ceiling; text behind never legible)
+    assert_eq!(glass::material_blur("popover"), 60);
+    assert!((glass::material_saturation("popover") - 1.7).abs() < 1e-6);
+    assert!((glass::material_mode_num("popover", "tint_alpha", true).unwrap() - 0.40).abs() < 1e-6);
     assert!((glass::material_mode_num("popover", "noise", true).unwrap() - 0.014).abs() < 1e-6);
     assert_eq!(glass::material_blur("hud"), 24);
     assert!((glass::material_mode_num("hud", "tint_alpha", true).unwrap() - 0.78).abs() < 1e-6);
@@ -501,4 +501,101 @@ fn bl4870_light_theme_menu_uses_the_light_ring_pair() {
     // the light pair: outer = the light focus_ring token (#0F3F8F), inner #F0F4FA
     assert!(near(px(&f, x, row.y), [15, 63, 143], 3), "outer ring stroke (light): {:?}", px(&f, x, row.y));
     assert!(near(px(&f, x, row.y + 1), [240, 244, 250], 3), "inner ring stroke (light): {:?}", px(&f, x, row.y + 1));
+}
+
+// ---------------------------------------------------------------------------
+// BL5091 (review 2026-12-09-1544): a lighter menu, a clear accent pin, and the
+// damage coverage for the region that produced the vertical seam over Files.
+// ---------------------------------------------------------------------------
+
+/// BL5091: the Always-on-top pin is drawn in the accent, not the body ink, so it reads as a
+/// control's state glyph rather than a stray key-like letter.
+#[test]
+fn bl5091_the_pin_glyph_wears_the_accent_not_the_body_ink() {
+    let mut s = scene(Rect { x: 300, y: 200, width: 600, height: 400 });
+    open(&mut s, idx(Item::AlwaysOnTop), Mode::Menu);
+    let lay = winmenu::layout(&s).unwrap();
+    let f = menu_frame(&s);
+    let row = lay.rows.iter().find(|(i, _)| *i == Item::AlwaysOnTop).unwrap().1;
+    // the pin leads the row: 18 px at 12 px in; its head (the ring around (9,7) on the 24 canvas)
+    // must carry the accent #3569BD, and none of it the plain body ink it used to draw with.
+    let accent = [53u8, 105, 189];
+    let on = super::switcher::hex(&s.active_theme.colours.on_surface, [241, 243, 244]);
+    let mut accent_hits = 0;
+    for yy in row.y + 7..row.y + 25 { for xx in row.x + 12..row.x + 30 {
+        if near(px(&f, xx, yy), accent, 24) { accent_hits += 1; }
+    } }
+    assert!(accent_hits >= 8, "the pin head wears the accent ({accent_hits} accent pixels)");
+    let mut body_ink_hits = 0;
+    for yy in row.y + 7..row.y + 25 { for xx in row.x + 12..row.x + 30 {
+        if near(px(&f, xx, yy), on, 6) { body_ink_hits += 1; }
+    } }
+    assert_eq!(body_ink_hits, 0, "no pin pixel in the body ink it read as before");
+}
+
+/// BL5091: the menu panel wears the lighter e2 shadow of the status popovers, not e3 —
+/// visible as a softer falloff below the panel than a full e3 stack would draw.
+#[test]
+fn bl5091_the_menu_panel_wears_the_lighter_e2_shadow() {
+    // the stack the panel asks for is e2 (via the elevation table), and its reach is smaller
+    // than the e3 stack the GPU used to draw it with
+    let e2 = crate::shell::elevation_layers_for(2, true);
+    let e3 = crate::shell::elevation_layers_for(3, true);
+    assert!(crate::shell::shadow_reach(e2, 1) < crate::shell::shadow_reach(e3, 1),
+        "e2 reaches less than e3: the menu is lighter");
+    // and the CPU panel draw (menu_frame renders the shipped draw path) shows the panel's own
+    // shadow band below it fading to the plate well inside e3's reach
+    let mut s = scene(Rect { x: 300, y: 200, width: 600, height: 400 });
+    open(&mut s, 0, Mode::Menu);
+    let lay = winmenu::layout(&s).unwrap();
+    let f = menu_frame(&s);
+    let m = lay.menu;
+    let cx = m.x + m.width as i32 / 2;
+    let below = m.y + m.height as i32;
+    let lum = |c: [u8; 3]| 0.2126 * c[0] as f64 + 0.7152 * c[1] as f64 + 0.0722 * c[2] as f64;
+    let reach2 = crate::shell::shadow_reach(e2, 1) as i32;
+    let at_e2_end = lum(px(&f, cx, below + reach2 - 1));
+    let at_e3_end = lum(px(&f, cx, below + crate::shell::shadow_reach(e3, 1) as i32 - 1));
+    assert!((at_e2_end - at_e3_end).abs() < 2.0,
+        "past the e2 reach the falloff has ended ({at_e2_end} vs {at_e3_end}): the drawn shadow is e2, not e3");
+}
+
+/// BL5091: the seam — the window-menu layers are damage items of their own, and a window
+/// repaint under the open menu damages the menu's whole blur region, so the buffer is never
+/// redrawn only up to a line through the menu's backdrop (the vertical seam over Files).
+#[test]
+fn bl5091_the_menu_layers_are_damage_items_and_a_window_change_reaches_their_blur_region() {
+    use crate::gpu::damage;
+    let s_at = Rect { x: 300, y: 200, width: 600, height: 400 };
+    let mut s = scene(s_at);
+    // the submenu is open too, so all three layers (11 menu, 12 submenu, 13 pill) are up
+    open(&mut s, idx(Item::MoveToWorkspace), Mode::Workspaces(1));
+    let sc = 1u32;
+    // the rect helpers the GPU damage tracker reads exist and match the drawn images
+    let (mrect, mimg, mw, _mh) = winmenu::menu_image(&s, sc).unwrap();
+    assert_eq!(winmenu::menu_rect(&s, sc).unwrap(), mrect);
+    assert_eq!((mw, mimg.len() as u32), (mrect.width, mimg.len() as u32));
+    assert!(winmenu::submenu_rect(&s, sc).is_some(), "the open submenu has a rect");
+    // the damage items the GPU tracker reads include one per menu layer (11 menu, 12 submenu, 13 pill)
+    // with the shadow reach grown in
+    let items = crate::gpu::winmenu_damage_items(&s, sc, 7);
+    let reach = crate::shell::shadow_reach(crate::shell::elevation_layers_for(2, s.windows_dark), sc);
+    // 11 menu and 12 submenu are up here; 13 is the Move/Resize hint pill, down in Menu mode — its
+    // item must then be the empty rect, so the diff sees it come and go as a whole.
+    for (id, panel) in [(11u64, winmenu::menu_rect(&s, sc).unwrap()), (12u64, winmenu::submenu_rect(&s, sc).unwrap())] {
+        let it = items.iter().find(|i| i.id == id << 56).unwrap_or_else(|| panic!("damage item {id} missing"));
+        assert_eq!(it.rect, damage::grow(panel, reach as u32), "the item owns its shadow reach");
+    }
+    let pill_item = items.iter().find(|i| i.id == 13u64 << 56).expect("damage item 13");
+    assert!(pill_item.rect.width == 0 && winmenu::pill_rect(&s, sc).is_none(), "the pill is down in Menu mode: an empty item");
+    // the seam itself: a frame whose menu moved (any change under it, here a new frame number) must
+    // damage the whole menu region, so the buffer is never redrawn only up to a line through the
+    // menu's backdrop.
+    let items2 = crate::gpu::winmenu_damage_items(&s, sc, 8);
+    let d = damage::diff(&items, &items2);
+    let panel = winmenu::menu_rect(&s, sc).unwrap();
+    let menu_row_hit = d.iter().any(|r| r.y <= panel.y && r.y + r.height as i32 >= panel.y + panel.height as i32
+        && r.x <= panel.x && r.x + r.width as i32 >= panel.x + panel.width as i32)
+        || d.iter().any(|r| damage::contains(r, &panel));
+    assert!(menu_row_hit, "a window repaint under the menu damages the menu region (the seam): {d:?}");
 }

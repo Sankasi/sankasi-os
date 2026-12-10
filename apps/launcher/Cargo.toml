@@ -12,3 +12,5 @@ serde_json = "1"
 [dev-dependencies]
 # BL2259: the real drawn frame goes through the compositor's own CPU path
 sankasi-compositor = { path = "../../compositor" }
+# BL5040: the before/after captures are written as PNGs
+png = "0.17"

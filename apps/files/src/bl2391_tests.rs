@@ -7,8 +7,7 @@
 //! Test: render capture shows scope selector adjacent to search input;
 //! "Show advanced" is discoverable without scrolling.
 
-use super::*;
-use crate::home::{self, Layout, SCOPE_LABELS};
+use crate::home::{self, SCOPE_LABELS};
 use sankasi_toolkit::render::Renderer;
 use sankasi_toolkit::text::FontCache;
 use sankasi_ui::theme::Theme;
@@ -25,7 +24,7 @@ fn bl2391_scope_labels_are_explicit() {
 fn bl2391_scope_selector_adjacent_to_search_input() {
  let l = home::layout(800, 0);
  let (_sx, sy, _sw, sh) = l.search;
- let (px, py, _pw, ph) = l.scope[0];
+ let (px, py, _pw, _ph) = l.scope[0];
 
  // Scope pills must be vertically aligned with the search field (same row).
  assert!(
@@ -142,7 +141,7 @@ fn bl2391_render_shows_scope_and_advanced_in_search_band() {
 /// BL2391: search_scope returns "All files" on Overview and "This folder" in a named folder.
 #[test]
 fn bl2391_search_scope_returns_explicit_labels() {
- use crate::batch4::ScopeLabel;
+ 
  use crate::model::FileModel;
 
  let tmp = tempfile::tempdir().unwrap();

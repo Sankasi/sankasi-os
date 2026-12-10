@@ -454,7 +454,7 @@ fn bl3338_a_click_on_a_bar_segment_lists_that_categorys_biggest_files_and_a_seco
     storage_scan::use_layout(None);
 }
 
-fn dialog_pixel(buf: &Renderer, d: &Dialog) -> (i32, i32) {
+fn dialog_pixel(_buf: &Renderer, d: &Dialog) -> (i32, i32) {
     // a point inside the popover surface, left of the title text and clear of the buttons
     let (x, y) = (20 + (700 - 400) / 2 + 8, 20 + 40 + 80);
     let _ = d;

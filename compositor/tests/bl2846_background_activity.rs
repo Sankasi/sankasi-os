@@ -48,7 +48,7 @@ fn bl2846_switcher_draws_suspended_tooltip_for_suspended_app() {
     // The tooltip text is drawn: measure its words in the caption band of card 0.
     let (_, cards, _) = switcher::layout_state(&state, state.switcher.as_ref().unwrap(), w, h);
     let card = cards[0];
-    let band = |frame: &[u8]| -> u32 {
+    let band = |_frame: &[u8]| -> u32 {
         // Any dark-on-glass change vs the running frame inside the caption band proves the extra text painted.
         let mut changed = 0u32;
         for y in (card.y as u32 + 190) * scale..(card.y as u32 + card.height - 2) * scale {

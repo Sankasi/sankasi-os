@@ -2,6 +2,7 @@
 //!
 //! Suspend, reboot and shutdown are delegated to org.freedesktop.login1.Manager
 //! using zbus v4 blocking `call_method`. Errors are logged but do not crash the greeter.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use log::warn;
 

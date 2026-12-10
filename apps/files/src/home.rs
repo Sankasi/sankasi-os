@@ -3,6 +3,7 @@
 //! search, global by default with a visible "this location" restriction), "Continue your work" cards for frequently
 //! used folders, a "Recent files" list with path and type badge (selection + Space previews without opening) and a
 //! "Show advanced" switch. Layout details the spec leaves open are marked design-pending in the code.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use crate::model::Entry;
 use sankasi_toolkit::icons::{blit_icon, IconCache};
@@ -686,7 +687,7 @@ mod tests {
         let (_d, _home) = sandbox();
         for name in ["dark", "light"] {
             let theme = Theme::named(name);
-            let mut view = ContentView::new();
+            let view = ContentView::new();
             controls::clear();
             let mut f = Renderer::new_scaled_f(1120, 760, 1.0);
             f.clear(theme.bg);

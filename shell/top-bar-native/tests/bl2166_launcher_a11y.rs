@@ -2,6 +2,7 @@
 //! with the launcher open: the search field is a combo box with the typed text, it owns a list of results named by app (a Settings
 //! result with the pane it lives in), the selected result is the active descendant and the node the screen reader follows
 //! (moving the selection changes the focused name), Applications and Settings are group labels, and typing changes the list.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 use sankasi_compositor::{
     backend::Presented,
     inspect::A11y,

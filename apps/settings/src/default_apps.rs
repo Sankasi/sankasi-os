@@ -4,6 +4,7 @@
 //! compatibility, and mirrors choices in desktop.json for Settings UI
 //! persistence. Reads live user MIME overrides first, with xdg-mime for
 //! remaining system lookup and the private mirror as a legacy fallback.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use std::collections::HashMap;
 use std::fs;

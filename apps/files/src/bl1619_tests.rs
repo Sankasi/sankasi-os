@@ -68,7 +68,7 @@ fn bl1619_list_rows_paint_filename_and_metadata_with_their_roles_at_every_scale(
         // ink columns of the first row
         let cols: Vec<u32> = (0..pw).filter(|&x| (row_top..row_bot.min(ph)).any(|y| out.pixels()[(y * pw + x) as usize] != bg)).collect();
         assert!(!cols.is_empty(), "{scale}x: the row painted nothing");
-        let mut name_font = LIST_FILENAME.font();
+        let name_font = LIST_FILENAME.font();
         let expected = name_font.measure("Quarterly-report.txt") * scale;
         // find the name run: the widest cluster of ink columns with gaps < 0.4 em
         let gap = (0.4 * 13.0 * scale) as u32;

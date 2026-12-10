@@ -2,6 +2,7 @@
 //! and location glyph appears in the right cluster while that resource is in use, with the apps using it. The facts come from
 //! PipeWire's registry (`pw-dump`: running capture streams) and GeoClue (clients of the location service); both are read
 //! through [`Run`] so a test can put a fake registry behind the real poller.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 use std::collections::BTreeMap;
 
 /// One privacy-sensitive resource, in the order the bar shows them (left to right).

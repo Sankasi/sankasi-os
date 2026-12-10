@@ -99,7 +99,7 @@ fn bl2840_rows_carry_a_32px_icon_tile_and_the_revoke_controls_the_spec_names() {
 fn bl2840_session_devices_say_so_beside_their_detail_and_location_does_not() {
     let (buf, theme) = draw();
     let t = tops();
-    let mut font = FontCache::new(13.0);
+    let font = FontCache::new(13.0);
     let card = sankasi_ui::theme::card_over(sankasi_toolkit::window_focus::window_bg(&theme, std::time::Instant::now()), theme.dark && !theme.hc);
     // the caption line of the first camera row is wider than "Allowed" alone: "· This session only" follows it
     let list_y = t[0].1 + 36;

@@ -95,6 +95,7 @@ fn wrap_mixed(t: &mut TextRenderer, text: &str, span: Option<(usize, usize)>, ma
     let mut ranges: Vec<Vec<(usize, usize)>> = Vec::new();
     let (mut cur, mut cur_start) = (String::new(), 0usize);
     let mut pos = 0usize;
+    #[allow(unused_mut)] // BL4845 warnings sweep
     let mut flush = |cur: &mut String, start: usize, lines: &mut Vec<String>, ranges: &mut Vec<Vec<(usize, usize)>>| {
         let hi = start + cur.len();
         ranges.push(mono_in(span, start, hi).map(|(a, b)| vec![(a - start, b - start)]).unwrap_or_default());

@@ -6,6 +6,7 @@
 //! "Dismiss notification"; notification tray summary reads "N unread
 //! notifications" on open; grouped notifications announce "Group of N from
 //! AppName".
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 // ---------------------------------------------------------------------------
 // Constants — ARIA roles and attributes

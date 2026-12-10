@@ -10,8 +10,9 @@
 #![cfg(feature = "wayland")]
 
 use sankasi_compositor::backend;
-use sankasi_compositor::state::{CompositorState, OutputConfig, PendingPointerEvent, WindowId};
+use sankasi_compositor::state::{CompositorState, OutputConfig};
 use sankasi_compositor::wayland_socket::WaylandSocket;
+#[allow(unused_imports)] // BL4845 warnings sweep
 use std::os::fd::{AsRawFd, BorrowedFd};
 use std::os::unix::net::UnixStream;
 use std::sync::mpsc;

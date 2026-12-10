@@ -1,7 +1,3 @@
-/// BL2463: Sankasi-owned helpers that receive EPERM show a toast "Permission denied — try running
-/// as administrator" with a polkit retry action. Test: simulate a NotAuthorized helper failure
-/// and assert the permission_denied_with_retry toast is posted with the correct text and action.
-use super::*;
 use crate::notify;
 
 /// BL2463 part 2: permission_denied_with_retry posts a notification with the correct summary,

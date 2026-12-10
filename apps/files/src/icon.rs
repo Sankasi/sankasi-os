@@ -4,6 +4,7 @@
 //! then draws via [`sankasi_toolkit::icon_tile::icon_glyph`] so colours always come
 //! through the theme API (never hard-coded; palette stops may be retuned by BL3767).
 //! Unknown extensions fall back to the generic-folder blue hue with a `folder-closed` glyph.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use sankasi_toolkit::icon_tile::icon_glyph;
 use sankasi_toolkit::icons::IconCache;

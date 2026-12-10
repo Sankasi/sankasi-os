@@ -36,10 +36,14 @@ fn bl1243_volume_surface_is_200px_and_master_ink_is_compact_at_output_scales() {
                 crate::volume_slider::VOLUME_POPUP_W, // BL1709: 200 px track + padding
                 "painted container width"
             );
-            assert_eq!(
-                frame.height() as f32 / scale,
-                108.0, // BL1814: no caption row; the percentage is on the 48 px slider row
-                "compact base surface height"
+            // BL5097: the no-device recovery card grows the compact surface to 206 log px;
+            // at fractional scales the physical buffer truncates, so compare with a
+            // one-physical-pixel tolerance instead of exact equality.
+            let expected_h = crate::popover_data::volume_height(&PopupContent::default()) as f32;
+            assert!(
+                (frame.height() as f32 / scale - expected_h).abs() <= 1.0,
+                "compact base surface height: {} vs {expected_h}",
+                frame.height() as f32 / scale
             );
             let mut counts = [0; 2];
             for y in 0..frame.height() {

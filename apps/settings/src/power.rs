@@ -2,6 +2,7 @@
 //!
 //! Reads UPower battery info (with a sysfs fallback) and invokes systemd-logind
 //! for power actions. Falls back gracefully in headless/test environments.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -113,7 +114,10 @@ pub fn get_battery_history() -> BatteryHistory {
 /// The one honest line the Power pane shows instead of a graph: only a machine with a battery says anything, and only
 /// when UPower has no usable history for it (BL1628).
 pub fn charge_history_note(has_battery: bool, history: &BatteryHistory) -> Option<&'static str> {
-    (has_battery && history.samples.len() < 2).then_some("No charge history yet")
+    // BL5072: a zero-span history (every sample at one timestamp, e.g. right after boot)
+    // plots as a vertical stub, so it counts as no usable history.
+    let span = history.samples.iter().map(|s| s.seconds_ago).max().unwrap_or(0);
+    (has_battery && (history.samples.len() < 2 || span == 0)).then_some("No charge history yet")
 }
 
 /// How far back the pane's graph reaches, and how many points it asks UPower for.

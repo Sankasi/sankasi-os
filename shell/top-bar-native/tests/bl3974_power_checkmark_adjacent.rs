@@ -120,13 +120,15 @@ fn bl3974_gap_is_8px() {
     );
 }
 
-/// BL3974: draw_power_profiles still calls draw_power_row_ex with check alpha.
+/// BL3974: draw_power_profiles still passes the check alpha. BL4955 drew the
+/// power rows as capsules and inlined the check mark, so the shipped pin is
+/// the per-row check alpha reaching the glyph painter.
 #[test]
 fn bl3974_draw_power_profiles_passes_check() {
     let src = include_str!("../src/draw.rs");
     assert!(
-        src.contains("Some(checks[i])") && src.contains("draw_power_row_ex"),
-        "draw_power_profiles must still pass check alpha to draw_power_row_ex"
+        src.contains("checks[i]") && src.contains("draw_glyph_ink_left") && src.contains("draw_power_row_ex"),
+        "draw_power_profiles must still pass the check alpha to the row painter"
     );
 }
 

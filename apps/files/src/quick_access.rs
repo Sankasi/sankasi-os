@@ -1,6 +1,7 @@
 //! BL1908: Quick access, a group of up to eight pinned folders in the sidebar. Added from a folder's context menu, reordered
 //! with Alt+Up/Down on the focused row, removed from its own menu, and kept per user in
 //! `$XDG_CONFIG_HOME/sankasi/files/quick-access.json`.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use std::path::{Path, PathBuf};
 

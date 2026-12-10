@@ -7,6 +7,7 @@
 //!
 //! The colours are the pane's own tokens; the thumbnail artwork (the miniature windows) is `design spec (pending)` and uses
 //! flat token fills.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 use super::*;
 use sankasi_ui::display_scale as ds;
 

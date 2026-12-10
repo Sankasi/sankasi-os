@@ -1,5 +1,6 @@
 //! BL1607: checksums of the selection. SHA-256 and BLAKE2b-512 (`b2sum`) are computed on a worker thread with
 //! progress, can be cancelled within a chunk, and are compared against a digest the person pasted.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 use sha2::{Digest, Sha256};
 use std::io::Read;
 use std::path::{Path, PathBuf};

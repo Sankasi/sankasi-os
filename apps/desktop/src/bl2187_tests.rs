@@ -38,11 +38,11 @@ fn render_at_scale(dir: &PathBuf, scale: u32) -> Canvas {
 #[test]
 fn bl2187_tile_pitch_in_logical_units_is_unchanged_across_scales() {
     let (_d, dir) = sandbox();
-    let d = Desktop::new(dir.clone(), (1280.0, 720.0), None);
+    let _d = Desktop::new(dir.clone(), (1280.0, 720.0), None);
     // Tile origin is computed from layout constants (logical points), independent of scale
     let (x0, y0) = layout::tile_origin(0, 0);
-    let (x1, y1) = layout::tile_origin(1, 0);
-    let (x2, y2) = layout::tile_origin(0, 1);
+    let (x1, _y1) = layout::tile_origin(1, 0);
+    let (_x2, y2) = layout::tile_origin(0, 1);
     let h_pitch = x1 - x0;
     let v_pitch = y2 - y0;
     // CELL = 96.0 points; tile pitch must equal CELL regardless of render scale
@@ -112,7 +112,7 @@ fn bl2187_icons_drawn_from_matching_asset_size_at_each_scale() {
 /// so the logical wrap width (w) is constant.
 #[test]
 fn bl2187_labels_wrap_at_same_logical_width_across_scales() {
-    let (_d, dir) = sandbox();
+    let (_d, _dir) = sandbox();
     // TILE width is the logical wrap width for labels (from paint_tile: self.label(..., tile.w, ...))
     let logical_label_width = layout::TILE;
     // At any scale, the label truncation uses: middle_truncate(text, w * k, ...)

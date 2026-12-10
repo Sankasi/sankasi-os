@@ -7,6 +7,7 @@
 //! All backends fall back to safe defaults when the binary is unavailable
 //! (headless test, container) so the bar always starts. No zbus dependency
 //! needed — matches the existing wpctl pattern used by compositor and Settings.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use std::process::Command;
 
@@ -25,6 +26,9 @@ pub struct SystemStatus {
     pub wired_connected: bool,
     /// The active wired link's speed in Mb/s when the kernel reports one.
     pub wired_speed_mbps: Option<u32>,
+    /// BL5021: the connected wired card's interface name (empty when the kernel did not name one) and its IPv4 address.
+    pub wired_device: String,
+    pub wired_ip: String,
     /// BL561: network connectivity state from NetworkManager.
     pub connectivity: crate::bar::ConnectivityState,
     /// BL561: human-readable tooltip text for the network status icon.
@@ -183,7 +187,12 @@ impl SystemStatus {
         if !status.wired_connected {
             status.wired_connected = wired_link_up(std::path::Path::new("/sys/class/net"));
         }
-        status.wired_speed_mbps = wired_info(std::path::Path::new("/sys/class/net")).and_then(|(_, s)| s);
+        // BL5021: name the connected card and read its IPv4 address off the interface
+        if let Some((device, speed)) = wired_info(std::path::Path::new("/sys/class/net")) {
+            status.wired_device = device;
+            status.wired_ip = interface_ip4(&status.wired_device);
+            status.wired_speed_mbps = speed;
+        }
 
         status.wifi_adapter = read_wifi_adapter();
 
@@ -1290,6 +1299,24 @@ pub fn wired_info(root: &std::path::Path) -> Option<(String, Option<u32>)> {
     })
 }
 
+/// The IPv4 address the kernel routes for `device` (e.g. "10.0.2.15"), read from the interface's `ip -4 addr` output; empty when
+/// it has none or `ip` cannot answer. BL5021: the popover names the connected card and its address.
+fn interface_ip4(device: &str) -> String {
+    let out = Command::new("ip").env("LC_ALL", "C").args(["-4", "addr", "show", "dev", device]).output();
+    let out = match out { Ok(o) if o.status.success() => o, _ => return String::new() };
+    for line in String::from_utf8_lossy(&out.stdout).lines() {
+        let line = line.trim();
+        if let Some(rest) = line.strip_prefix("inet ") {
+            if let Some(addr) = rest.split_whitespace().next() {
+                if let Some(host) = addr.split('/').next() {
+                    return host.to_string();
+                }
+            }
+        }
+    }
+    String::new()
+}
+
 /// Whether any wired link is up (see `wired_info`).
 pub fn wired_link_up(root: &std::path::Path) -> bool {
     wired_info(root).is_some()
@@ -1331,6 +1358,9 @@ pub struct HostStatus {
     pub wifi_network: String,
     pub wired_connected: bool,
     pub wired_speed_mbps: Option<u32>,
+    /// BL5021: the connected wired card's interface name (empty when the kernel did not name one) and its IPv4 address.
+    pub wired_device: String,
+    pub wired_ip: String,
     pub connectivity: crate::bar::ConnectivityState,
     pub network_tooltip: String,
     pub battery_available: bool,
@@ -1367,9 +1397,12 @@ pub(crate) fn read_network_status_at(nmcli: &std::path::Path, sys_net: &std::pat
     h.wifi_adapter = read_wifi_adapter_with(nmcli);
     // a wired link NetworkManager does not manage (ifupdown, systemd-networkd: the test machine) is invisible to nmcli: the kernel's link state counts
     let sys = wired_info(sys_net);
-    if let Some((_, speed)) = &sys {
+    if let Some((device, speed)) = &sys {
         h.wired_connected = true;
         h.wired_speed_mbps = *speed;
+        // BL5021: name the connected card and read its IPv4 address off the interface
+        h.wired_device = device.clone();
+        h.wired_ip = interface_ip4(device);
     }
     h.nm_state = read_nm_state_with(nmcli);
     let (conn, tip) = read_nmcli_connectivity_with(nmcli, h.wifi_on, &h.wifi_network, h.wired_connected);
@@ -1419,7 +1452,8 @@ impl SystemStatus {
             self.wifi_available, self.wifi_adapter, self.wifi_on, self.wifi_network.clone(), self.wifi_signal, self.wired_connected,
             self.wired_speed_mbps, self.connectivity, self.network_tooltip.clone(), self.battery_available, self.battery_charging, self.battery_percent,
         );
-        let before_b = self.battery_time_remaining.clone();
+        // BL5021: the card's name and IP ride with before_b (the 12-element tuple cap)
+        let before_b = format!("{}|{}|{}", self.battery_time_remaining, self.wired_device, self.wired_ip);
         self.wifi_available = h.wifi_available;
         self.wifi_adapter = h.wifi_adapter;
         self.wifi_on = h.wifi_on;
@@ -1428,6 +1462,9 @@ impl SystemStatus {
         self.wifi_signal = h.wifi_signal;
         self.wired_connected = h.wired_connected;
         self.wired_speed_mbps = h.wired_speed_mbps;
+        // BL5021: the connected card's name and IP feed the popover's message
+        self.wired_device = h.wired_device.clone();
+        self.wired_ip = h.wired_ip.clone();
         self.connectivity = h.connectivity;
         self.network_tooltip = h.network_tooltip.clone();
         self.battery_available = h.battery_available;
@@ -1438,7 +1475,7 @@ impl SystemStatus {
             self.wifi_available, self.wifi_adapter, self.wifi_on, self.wifi_network.clone(), self.wifi_signal, self.wired_connected,
             self.wired_speed_mbps, self.connectivity, self.network_tooltip.clone(), self.battery_available, self.battery_charging, self.battery_percent,
         );
-        let after_b = self.battery_time_remaining.clone();
+        let after_b = format!("{}|{}|{}", self.battery_time_remaining, self.wired_device, self.wired_ip);
         before_a != after_a || before_b != after_b
     }
 }
@@ -2659,17 +2696,25 @@ mod bl1187_region_locale_tests {
 mod bl3440_wifi_signal_tests {
     use super::*;
 
-    /// BL3440: wifi_signal_icon maps RSSI bar levels 0–4 to the correct symbolic icons.
+    /// BL3440: wifi_signal_icon maps RSSI bar levels 0–4 to the correct glyphs.
+    /// BL5070: the names are the W70 glyph set in design/icons.json (the previous
+    /// network-wireless-*-symbolic names are not in the theme, so the trigger drew
+    /// nothing recognisable).
     #[test]
     fn bl3440_wifi_signal_icon_maps_levels_to_glyphs() {
-        assert_eq!(crate::glyphs::wifi_signal_icon(0), "network-wireless-offline-symbolic");
-        assert_eq!(crate::glyphs::wifi_signal_icon(1), "network-wireless-signal-weak-symbolic");
-        assert_eq!(crate::glyphs::wifi_signal_icon(2), "network-wireless-signal-ok-symbolic");
-        assert_eq!(crate::glyphs::wifi_signal_icon(3), "network-wireless-signal-good-symbolic");
-        assert_eq!(crate::glyphs::wifi_signal_icon(4), "network-wireless-signal-excellent-symbolic");
+        assert_eq!(crate::glyphs::wifi_signal_icon(0), "wifi-off");
+        assert_eq!(crate::glyphs::wifi_signal_icon(1), "wifi-0");
+        assert_eq!(crate::glyphs::wifi_signal_icon(2), "wifi-1");
+        assert_eq!(crate::glyphs::wifi_signal_icon(3), "wifi-2");
+        assert_eq!(crate::glyphs::wifi_signal_icon(4), "wifi");
         // Levels above 4 clamp to excellent.
-        assert_eq!(crate::glyphs::wifi_signal_icon(5), "network-wireless-signal-excellent-symbolic");
-        assert_eq!(crate::glyphs::wifi_signal_icon(255), "network-wireless-signal-excellent-symbolic");
+        assert_eq!(crate::glyphs::wifi_signal_icon(5), "wifi");
+        assert_eq!(crate::glyphs::wifi_signal_icon(255), "wifi");
+        // BL5070: every mapped name must exist in the theme's glyph set, or the
+        // trigger draws nothing.
+        for l in 0..=4u8 {
+            assert!(sankasi_ui::fx::icon_exists(crate::glyphs::wifi_signal_icon(l)), "level {} glyph missing from theme", l);
+        }
     }
 
     /// BL3440: apply_host propagates wifi_signal from HostStatus to SystemStatus.

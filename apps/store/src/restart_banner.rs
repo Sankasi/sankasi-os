@@ -212,7 +212,7 @@ mod bl2639_tests {
     fn bl2639_banner_layout_positions_above_status_bar() {
         let win_w = 1200u32;
         let status_y = 772i32;
-        let ((bx, by, bw, bh), (rx, ry, rw, rh), (lx, ly, lw, lh)) = layout(win_w, status_y);
+        let ((bx, by, bw, bh), (rx, ry, rw, _rh), (lx, ly, lw, _lh)) = layout(win_w, status_y);
 
         assert_eq!(bh, BANNER_HEIGHT, "BL2639: banner height is 40 px");
         assert_eq!(bw, win_w - 2 * BANNER_PAD as u32, "BL2639: banner spans window width minus padding");

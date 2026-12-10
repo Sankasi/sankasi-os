@@ -1,4 +1,5 @@
 //! URL pointer routing uses the exact pane origins and text-cell inset.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 use crate::{tabs::TabManager, term::TerminalState};
 /// Infer the initial Ctrl state before walking an ordered event batch. Key
 /// snapshots describe the state after that key; a Ctrl release implies it was

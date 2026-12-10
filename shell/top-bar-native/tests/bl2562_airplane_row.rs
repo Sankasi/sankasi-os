@@ -3,12 +3,10 @@
 //! rfkill is a stand-in file the daemon-less backend reads and writes as the kernel's `/dev/rfkill` would (docs/design/network-flows.md).
 use sankasi_compositor::{
     inspect::A11y,
-    shell::capture_screenshot,
     state::{ClientBufferPixels, CompositorState, OutputConfig, Rect, ShellKind, ShellSurfaceId},
     wayland_socket::WaylandSocket,
 };
 use std::{
-    collections::HashMap,
     process::{Child, Command, Stdio},
     time::{Duration, Instant},
 };
@@ -367,7 +365,9 @@ fn bl2569_a_dns_failure_gives_the_connected_network_a_subtitle_and_the_danger_ov
     live.pump_for(800);
     let popup = live.surface("sankasi-wifi-menu").unwrap();
     let after = live.state.shell_surfaces[&popup].client_pixels.as_ref().unwrap().height;
-    assert_eq!(after, before + 4, "the connected row is 36 px, 4 more than a list row");
+    // BL5102: with the link limited, the popover also shows the two direct recovery
+    // rows (Reconnect, Open sign-in page, 32 px each) above Network settings.
+    assert_eq!(after, before + 4 + 64, "the connected row is 36 px, 4 more than a list row, plus the two 32 px recovery rows");
     // the connected network is the first row: under the toggle row and its band, the "Connected" caption (18 px)
     let (rx, ry, rw) = (16.0, 16.0 + 36.0 + 12.0 + 18.0, 288.0);
     // the subtitle: muted ink below the name in the row (text columns after the icon), and the danger overlay in the icon gutter

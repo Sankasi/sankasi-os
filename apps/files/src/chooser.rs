@@ -2,6 +2,7 @@
 //! directory mode), asked on a worker thread so the window stays free, whose answer the window picks up with [`poll`] and navigates to.
 //! A cancelled chooser answers nothing and changes nothing. [`user_dir`] reads the XDG user directories (user-dirs.dirs) the Documents
 //! and Downloads actions open.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};

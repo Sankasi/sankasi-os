@@ -2,6 +2,7 @@
 //! The bar sits at the bottom of the window while a job runs: a 4 px progress bar along its top edge (accent fill on a `border` track,
 //! radius xs), the file name, the percentage, the elapsed time and a cancel button. The submenu lists the five formats with a radio
 //! on the current one, 32 px rows, and "Compress here" after a separator.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use crate::archive_job::{Format, Job, State};
 use crate::controls::{self, Act};

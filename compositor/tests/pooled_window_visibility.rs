@@ -6,7 +6,7 @@
 //! composed into the output buffer.
 #![cfg(feature = "wayland")]
 use sankasi_compositor::backend;
-use sankasi_compositor::state::{CompositorState, OutputConfig, PendingPointerEvent, WindowId};
+use sankasi_compositor::state::{CompositorState, OutputConfig, WindowId};
 use sankasi_compositor::wayland_socket::WaylandSocket;
 use std::os::fd::AsFd;
 use std::sync::mpsc;

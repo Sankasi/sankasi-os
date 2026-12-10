@@ -1,6 +1,7 @@
 //! BL2836: Crash report preview pane — renders a sanitized crash dump with stack trace,
 //! system info, loaded libraries, user comment field, and copy-to-clipboard button.
 //! Preview scrolls independently at max-height 400 px per spec.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use tiny_skia::Pixmap;
 #[cfg(test)]
@@ -8,6 +9,7 @@ use tiny_skia::Color;
 
 use crate::draw::{fill_rounded_rect, ring_rounded_rect};
 #[cfg(test)]
+#[allow(unused_imports)] // BL4845 warnings sweep
 use crate::draw::fill_circle;
 use crate::text::TextRenderer;
 

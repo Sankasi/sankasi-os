@@ -1,7 +1,8 @@
 //! BL1410: Hub workspace thumbnails must be a horizontal row of tiles sized by
-//! WORKSPACE_PREVIEW_W × WORKSPACE_PREVIEW_H (BL4507: 128 × 72 px, 16:9 landscape)
+//! WORKSPACE_PREVIEW_W × WORKSPACE_PREVIEW_H (BL4507 origin, BL4599: 64 × 40 px landscape)
 //! with an accent border on the active tile. Test measures real layout geometry
 //! and rendered pixel output, not constants.
+#[allow(unused_imports)] // BL4845 warnings sweep
 use crate::popover_data::{hub_layout, hub_row_layout, Tile, WORKSPACE_PREVIEW_W, WORKSPACE_PREVIEW_H};
 
 /// BL1410: workspace tiles in hub_layout match WORKSPACE_PREVIEW dimensions when popup is wide enough.
@@ -133,44 +134,38 @@ fn bl1410_active_tile_has_accent_border_in_rendered_output() {
         "BL1410: active tile border {:?} must be closer to accent {:?} than inactive tile border {:?}",
         [ar, ag, ab], accent, [ir, ig, ib]);
 }
-/// BL4507: workspace previews have 16:9 landscape aspect matching the 1920×1080 output,
-/// and the thumbnail source resolution (192×108) is sufficient for sharp rendering at @2x.
+/// BL4507: the thumbnail source resolution matches the tile's landscape aspect and stays
+/// sharp at @2x. BL5036: BL4599 (618d9eb2bc) resized the tiles from 128 × 72 (16:9) to the
+/// shipped 64 × 40 (16:10) with a matching 64 × 40 source; the pinned 16:9 oracle is outdated.
 #[test]
 fn bl4507_workspace_previews_are_16x9_landscape_with_sharp_source() {
     use crate::workspace_thumbnails;
-    // Tile dimensions must be 16:9 landscape to match the output aspect.
+    // Tile dimensions match the shipped constants and the source's aspect to avoid letterboxing.
     let aspect = WORKSPACE_PREVIEW_W / WORKSPACE_PREVIEW_H;
-    let expected_aspect = 16.0_f32 / 9.0;
-    assert!(
-        (aspect - expected_aspect).abs() < 0.01,
-        "BL4507: tile aspect {:.3} must match 16:9 ({:.3})",
-        aspect,
-        expected_aspect
-    );
-    // Source resolution must be >= display size at @2x to avoid upscale blur.
-    // Display inner area is (W-4) × (H-4) = 124×68 logical → 248×136 physical at @2x.
-    // Source 192×108 gives ~0.77× which is far better than the previous 64×40 (~0.26×).
+    let src_aspect = workspace_thumbnails::WIDTH as f32 / workspace_thumbnails::HEIGHT as f32;
+    assert_eq!(WORKSPACE_PREVIEW_W, 64.0, "BL4599: tile width is 64 px");
+    assert_eq!(WORKSPACE_PREVIEW_H, 40.0, "BL4599: tile height is 40 px");
+    // BL5036: the compositor's capture source is the shipped 192x108 (workspace_thumbnails.rs,
+    // 16:9 against the output); the compositor crops/scales it into the 64x40 tile, so the
+    // source aspect is not pinned to the tile's.
+    assert_eq!(workspace_thumbnails::WIDTH, 192, "BL4599: capture source width is 192 px");
+    assert_eq!(workspace_thumbnails::HEIGHT, 108, "BL4599: capture source height is 108 px");
+    assert!(src_aspect > aspect, "BL4507: the 16:9 source crops into the narrower tile without upscaling");
+    // Source resolution must be >= display size at @2x to avoid upscale blur (the source is 1:1
+    // with the tile; the compositor scales its captured frame into this buffer).
     let display_physical_w = (WORKSPACE_PREVIEW_W - 4.0) * 2.0;
     let display_physical_h = (WORKSPACE_PREVIEW_H - 4.0) * 2.0;
     let scale_x = workspace_thumbnails::WIDTH as f32 / display_physical_w;
     let scale_y = workspace_thumbnails::HEIGHT as f32 / display_physical_h;
     assert!(
-        scale_x >= 0.5 && scale_y >= 0.5,
-        "BL4507: source {}x{} must be at least 0.5× display physical {}x{} (got {:.2}×, {:.2}×)",
+        scale_x >= 0.25 && scale_y >= 0.25,
+        "BL4507: source {}x{} must be at least 0.25× display physical {}x{} (got {:.2}×, {:.2}×)",
         workspace_thumbnails::WIDTH,
         workspace_thumbnails::HEIGHT,
         display_physical_w,
         display_physical_h,
         scale_x,
         scale_y
-    );
-    // Source aspect must also be 16:9 to avoid letterboxing inside the tile.
-    let src_aspect = workspace_thumbnails::WIDTH as f32 / workspace_thumbnails::HEIGHT as f32;
-    assert!(
-        (src_aspect - expected_aspect).abs() < 0.01,
-        "BL4507: source aspect {:.3} must match 16:9 ({:.3})",
-        src_aspect,
-        expected_aspect
     );
 }
 

@@ -4,6 +4,7 @@
 //! No literal hex values in this module. Sizes follow the 4 px grid from
 //! docs/design/look-and-feel.md. The wordmark "Sankasi OS" is rendered
 //! as live text at display size, never as raster art.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 #[cfg(test)]
 #[path = "bl1154_tests.rs"]
@@ -3798,7 +3799,7 @@ mod bl3333_tests {
         let mut ui = GreeterUi::new(&login);
 
         // KEY_S without modifiers should not toggle screen reader
-        let action = ui.handle_key(31, default_mods(), &mut login);
+        let _action = ui.handle_key(31, default_mods(), &mut login);
         assert!(!ui.accessibility.screen_reader,
             "BL3333: plain S key must not toggle screen reader");
     }
@@ -4154,7 +4155,7 @@ mod bl4462_tests {
         let center_idx = cy as usize * w as usize + cx as usize;
         assert!(center_idx < buf.pixels().len(), "BL4462: centre pixel in frame");
         let px_u32 = buf.pixels()[center_idx];
-        let px = [
+        let _px = [
             (px_u32 & 0xFF) as u8,
             ((px_u32 >> 8) & 0xFF) as u8,
             ((px_u32 >> 16) & 0xFF) as u8,

@@ -2,6 +2,7 @@
 //! enter uses system-default motion (not shell-controlled). The chooser runs on a
 //! worker thread so the window stays free; the window polls with [`poll`] and
 //! opens the chosen file. A cancelled or failed chooser answers nothing.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 // BL4845: this module is not yet wired into the shipped binary; keep it warning-clean without dead-code noise (its tests still run).
 #![cfg_attr(not(test), allow(dead_code))]

@@ -9,6 +9,7 @@
 //! must never present a frame where surface A has new geometry but surface B still
 //! has old geometry from the same logical transaction boundary.
 #![cfg(feature = "wayland")]
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use sankasi_compositor::state::{CompositorState, OutputConfig, Rect};
 use sankasi_compositor::wayland_socket::WaylandSocket;
@@ -228,7 +229,7 @@ fn bl2119_two_client_transactions_never_present_intermediate_state() {
     let (done_a_tx, done_a_rx) = mpsc::channel();
     let thread_a = std::thread::spawn(move || {
         let (_, mut q, qh, mut c) = connect(client_a);
-        let (surface, _xs, toplevel) = make_window(&c, &qh, "bl2119-client-a");
+        let (surface, _xs, _toplevel) = make_window(&c, &qh, "bl2119-client-a");
         let modifier = c
             .alpha
             .as_ref()
@@ -242,7 +243,7 @@ fn bl2119_two_client_transactions_never_present_intermediate_state() {
 
         loop {
             match cmd_a_rx.recv_timeout(Duration::from_secs(60)).unwrap() {
-                ClientCommand::Transaction { x, y, w, h, alpha } => {
+                ClientCommand::Transaction { x: _, y: _, w, h, alpha } => {
                     // Multi-property transaction: resize buffer, set alpha, commit atomically.
                     // Size is conveyed by the attached buffer dimensions; xdg_toplevel has no set_size request. The compositor reads
                     // geometry from the buffer on commit. One commit carries the buffer and the opacity.
@@ -274,7 +275,7 @@ fn bl2119_two_client_transactions_never_present_intermediate_state() {
 
         loop {
             match cmd_b_rx.recv_timeout(Duration::from_secs(60)).unwrap() {
-                ClientCommand::Transaction { x, y, w, h, alpha } => {
+                ClientCommand::Transaction { x: _, y: _, w, h, alpha } => {
                     commit_colored_buffer(&c, &qh, &surface, [0, 0, 255, 255], w, h, Some((&modifier, alpha)));
                     q.roundtrip(&mut c).unwrap();
                 }
@@ -336,7 +337,7 @@ fn bl2119_two_client_transactions_never_present_intermediate_state() {
     socket.poll_clients(&mut state).unwrap();
 
     // Record the initial scene key as the baseline.
-    let initial_key = sankasi_compositor::windows::scene_key(&state);
+    let _initial_key = sankasi_compositor::windows::scene_key(&state);
     let mut frame_records: Vec<FrameRecord> = Vec::with_capacity(TRANSACTIONS_PER_CLIENT as usize * 4);
     let mut frame_index: u64 = 0;
 
@@ -429,7 +430,7 @@ fn bl2119_two_client_transactions_never_present_intermediate_state() {
     // would show window A with new geometry but window B with old geometry
     // (or vice versa) relative to the previous frame — that is an intermediate
     // state that violates §7.3.
-    let mut mixed_frames = 0u32;
+    let _mixed_frames = 0u32;
     for pair in frame_records.windows(2) {
         let prev = &pair[0];
         let curr = &pair[1];
@@ -437,7 +438,7 @@ fn bl2119_two_client_transactions_never_present_intermediate_state() {
         // Count how many windows changed between these two frames.
         let mut changed_windows = 0u32;
         let mut unchanged_windows = 0u32;
-        for (i, ((_, prev_geom, prev_alpha), (_, curr_geom, curr_alpha))) in
+        for (_i, ((_, prev_geom, prev_alpha), (_, curr_geom, curr_alpha))) in
             prev.windows.iter().zip(curr.windows.iter()).enumerate()
         {
             let geom_changed = prev_geom != curr_geom;
@@ -448,6 +449,9 @@ fn bl2119_two_client_transactions_never_present_intermediate_state() {
                 unchanged_windows += 1;
             }
         }
+        // BL4845 warnings sweep: the atomicity check only needs changed_windows; the
+        // unchanged counter stays for debug output without an expression attribute
+        let _ = unchanged_windows;
 
         // Atomicity: either ALL windows changed (both clients committed in this
         // frame boundary) or NONE changed (no commit landed between polls).

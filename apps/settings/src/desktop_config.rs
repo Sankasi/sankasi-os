@@ -5,11 +5,13 @@
 //! This module mirrors the compositor's DesktopConfig struct (defined in
 //! compositor/src/config/platform_files.rs) to avoid a circular dependency.
 //! The two must stay in sync; the roundtrip test verifies this.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use serde::{Deserialize, Serialize};
 use std::fs;
-use std::path::PathBuf;
+#[cfg(not(test))]
 use std::process::Command;
+use std::path::PathBuf;
 
 /// BL444: A compositor keyboard shortcut binding.
 /// Maps a key combination to a named compositor action.
@@ -1126,13 +1128,13 @@ pub fn fake_gsettings_get(schema: &str, key: &str) -> Option<String> {
     FAKE_GSETTINGS.with(|m| m.borrow().get(&(schema.to_string(), key.to_string())).cloned())
 }
 
-/// Set the platform theme mode (dark/light/auto) live. Writes both
-/// `desktop.json` (for Settings persistence) and `~/.config/sankasi/look`
-/// (for compositor + app consumption), then sends SIGUSR1 so the compositor
-/// re-reads immediately instead of waiting for the 2-second DP2 poll.
-///
-/// BL177: also applies the theme to GTK apps via gsettings color-scheme
-/// and to Qt apps via a qt-theme-env file sourced by the session.
+// Set the platform theme mode (dark/light/auto) live. Writes both
+// `desktop.json` (for Settings persistence) and `~/.config/sankasi/look`
+// (for compositor + app consumption), then sends SIGUSR1 so the compositor
+// re-reads immediately instead of waiting for the 2-second DP2 poll.
+//
+// BL177: also applies the theme to GTK apps via gsettings color-scheme
+// and to Qt apps via a qt-theme-env file sourced by the session.
 #[cfg(test)]
 thread_local! {
     /// BL1972 tests: called right before desktop.json is replaced by a mode switch, to see what the other files say at that moment.
@@ -3858,7 +3860,7 @@ mod tests {
     fn all_panel_icon_names_resolve_in_icon_cache() {
         use sankasi_toolkit::icons::IconCache;
 
-        let mut cache = IconCache::new();
+        let cache = IconCache::new();
         let panels = super::super::state::PANELS;
         for panel in panels {
             let name = panel.icon_name();
@@ -4040,7 +4042,7 @@ mod bl353_tests {
         let mut outputs = Vec::new();
 
         // Simulate two sysfs outputs being found.
-        for (i, (name, w, h, hz)) in [
+        for (_i, (name, w, h, hz)) in [
             ("card0-HDMI-A-1", 3840u32, 2160u32, 60u32),
             ("card0-DP-1", 1920u32, 1080u32, 144u32),
         ].iter().enumerate()
@@ -4573,7 +4575,6 @@ mod bl550_power_tests {
         let _ = std::fs::remove_dir_all(&tmp);
     }
 
-    #[test]
     // BL2565: dual AC/battery lid close action persistence and validation
     #[test]
     fn bl2565_set_lid_close_action_ac_persists_and_validates() {

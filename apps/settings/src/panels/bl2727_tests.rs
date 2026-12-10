@@ -1,7 +1,6 @@
 //! BL2727: App Permissions overview matrix — toggle matrix rendering and per-app
 //! permission file persistence tests.
 
-use super::*;
 use crate::consent_review::{AppRow, Device, Review};
 
 /// Build a fake Review with known devices and apps for deterministic testing.

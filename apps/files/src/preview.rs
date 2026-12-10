@@ -1,7 +1,9 @@
+#![allow(deprecated)] // filetime::set_file_mtime: std::fs::set_times is still unstable (rust #147455)
 //! FX5 / FX14: quick look. Space toggles a preview pane (the inspector) at the right of the window that follows the
 //! selection: a thumbnail for images, the first lines for text files, item counts for folders, and for everything the
 //! type, size, times, owner, permissions in plain words, and the true path. Built from the file's own metadata, never
 //! from names alone; text and images are read only up to fixed limits so a huge file cannot stall the window.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use crate::controls::{add, Act};
 use crate::model::Entry;
@@ -115,6 +117,7 @@ pub fn raw_rows(entry: &Entry) -> Vec<(String, String)> {
     use std::os::unix::fs::MetadataExt;
     let Ok(m) = std::fs::symlink_metadata(&entry.path) else { return vec![("Raw".into(), "unavailable".into())] };
     let dev = m.dev();
+    #[allow(unused_unsafe)] // BL4845 warnings sweep
     let (major, minor) = (unsafe { libc::major(dev) }, unsafe { libc::minor(dev) });
     // extended attribute names
     let mut xattrs: Vec<String> = Vec::new();
@@ -414,8 +417,7 @@ fn save_thumbnail(path: &Path, mtime: SystemTime, img: &image::DynamicImage, tie
     let mut writer = w.write_header().ok()?;
     writer.write_image_data(&thumb).ok()?;
     // Set the cache file's mtime to match the source file for external tools.
-    let ft = filetime::FileTime::from_system_time(mtime);
-    let _ = filetime::set_file_mtime(&file, ft);
+    let _ = filetime::set_file_mtime(&file, filetime::FileTime::from_system_time(mtime));
     // Return RGB pixels for immediate use.
     let rgb: Vec<u8> = thumb.chunks_exact(4).flat_map(|px| [px[0], px[1], px[2]]).collect();
     Some((tw, th, rgb))

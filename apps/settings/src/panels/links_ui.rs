@@ -3,6 +3,7 @@
 //! button, and the pure timing and geometry functions they all use (so the tests measure the same numbers the drawing uses).
 //! Geometry is the spec's, in logical px; colours are theme tokens; motion is `instant` 80 ms, `fast` 140 ms and `base` 220 ms on the
 //! standard ease, never a spring; Reduce Motion shows every final state at once.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 use super::spec3_ui::{animated, border, danger, ease, role_text, role_w, text_muted, text_secondary, tok};
 use super::*;
 use crate::ui_glyphs::{draw_glyph, Glyph};
@@ -25,6 +26,21 @@ thread_local! {
     static BROWSE_REQUEST: Cell<bool> = const { Cell::new(false) };
     static EMPTY_FOCUS: Cell<bool> = const { Cell::new(false) };
     static EMPTY_RECT: Cell<Option<(i32, i32, i32, i32)>> = const { Cell::new(None) };
+    static SUGGEST_RECTS: RefCell<Vec<(i32, i32, i32, i32)>> = const { RefCell::new(Vec::new()) };
+}
+
+// ---- BL5051: the empty state's suggestion chips -----------------------------------------------------------------------------------------
+
+/// BL5051: the common terms offered as suggestion chips when a query matches nothing.
+pub const SUGGESTIONS: [&str; 3] = ["Display", "Sound", "Network"];
+
+/// Suggestion chip `i`'s rectangle as last drawn (the empty state must be on screen).
+pub fn suggestion_rect(i: usize) -> Option<(i32, i32, i32, i32)> {
+    SUGGEST_RECTS.with(|s| s.borrow().get(i).copied())
+}
+/// Which suggestion chip a click at (x, y) landed on.
+pub fn suggestion_at(x: i32, y: i32) -> Option<usize> {
+    SUGGEST_RECTS.with(|s| s.borrow().iter().position(|r| x >= r.0 && y >= r.1 && x < r.0 + r.2 && y < r.1 + r.3))
 }
 
 /// The "Browse categories" link's rectangle as last drawn.
@@ -182,6 +198,23 @@ pub fn draw_empty_state(buf: &mut Renderer, theme: &Theme, font: &mut FontCache,
         buf.fill_rect(bx + aw, by + 16, lw as u32, 1, colour);
     }
     role_text(buf, font, Role::Body, bx + aw + lw, by, z, text_secondary(theme));
+    // BL5051: suggestion chips for common terms, one row of pills under the body line (the `fast` hover fill per look-and-feel §9).
+    let chips_y = by + 36;
+    let widths: Vec<i32> = SUGGESTIONS.iter().map(|t| role_w(font, Role::Body, t) + 24).collect();
+    let total: i32 = widths.iter().sum::<i32>() + 12 * (SUGGESTIONS.len() as i32 - 1);
+    let mut cx = content_x + content_w / 2 - total / 2;
+    let chip_border = border(theme);
+    let mut rects = Vec::new();
+    for (i, term) in SUGGESTIONS.iter().enumerate() {
+        let r = (cx, chips_y, widths[i], 28);
+        let hovered = inside(r);
+        buf.fill_rounded_rect(cx, chips_y, widths[i] as u32, 28, 999, chip_border);
+        buf.fill_rounded_rect(cx + 1, chips_y + 1, (widths[i] - 2) as u32, 26, 999, if hovered { tok(theme, "hover", [38, 44, 54]) } else { tok(theme, "surface_glass_hover", [40, 45, 54]) });
+        role_text(buf, font, Role::Body, cx + 12, chips_y + 6, term, if hovered { tok(theme, "text_primary", theme.fg) } else { text_secondary(theme) });
+        rects.push(r);
+        cx += widths[i] + 12;
+    }
+    SUGGEST_RECTS.with(|s| *s.borrow_mut() = rects);
     if empty_link_focused() {
         sankasi_toolkit::focus::draw_focus_ring_themed(buf, rect.0 as f32, rect.1 as f32, rect.2 as f32, rect.3 as f32, 3.0, theme);
     }

@@ -10,6 +10,7 @@
 //! - WifiMenu: network list popover (Wi-Fi button)
 //! - Notifications: notification centre panel (bell button)
 //! - ControlCentre: power/user control centre (power or user button)
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use crate::state::State;
 use smithay_client_toolkit::shell::wlr_layer::{Layer, LayerSurface};
@@ -77,7 +78,8 @@ impl PopupKind {
             PopupKind::Notifications => crate::status_menu::NOTIF_PANEL_W,
             PopupKind::ControlCentre => 340, // A12: Control Center (control_center::WIDTH)
             PopupKind::Calendar => crate::status_menu::WIDTH,
-            PopupKind::BatteryMenu => crate::status_menu::WIDTH,
+            // BL5077: 400 px so the BL4955 capsules' one-line explanations never ellipsize (the longest, Balanced, measured 256.4 px against the 198 px band the 320 px width left)
+            PopupKind::BatteryMenu => 400,
             PopupKind::KeyboardSwitcher => 200, // BL297: layout list
             PopupKind::UserMenu => crate::status_menu::WIDTH,
             PopupKind::TrayMenu => 260,
@@ -449,6 +451,7 @@ let output = self.clicked_output_slot();
             wifi_networks: self.wifi_networks.len(),
             wifi_connected: self.wifi_networks.iter().filter(|n| n.3).count(),
             wifi_subtitle: self.net_status.popover_subtitle().is_some(),
+            wifi_recovery: self.net_status.overlay().is_some() && self.wifi_networks.iter().any(|n| n.3),
             streams: self.system.audio_streams.len(),
             sinks: self.system.audio_sinks.len(),
             mpris: self.system.mpris_active,

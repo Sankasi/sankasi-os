@@ -32,6 +32,12 @@ pub mod fractional_exact;
 pub mod glass;
 pub mod glass_validation;
 #[cfg(test)]
+mod bl5041_capture;
+#[cfg(test)]
+mod bl5041_tests;
+#[cfg(test)]
+mod bl5062_tests;
+#[cfg(test)]
 mod bl1548_glass_group_tests;
 #[cfg(test)]
 pub(crate) mod bl984_composed_tests;
@@ -45,6 +51,11 @@ pub(crate) mod bl1339_tests;
 pub(crate) mod bl1369_tests;
 #[cfg(test)]
 mod bl2502_tests;
+#[cfg(test)]
+mod bl5066_tests;
+#[cfg(test)]
+#[path = "bl5107_tests.rs"]
+mod bl5107_tests;
 pub mod material_tier;
 pub mod material_verify;
 pub mod thumbnail;
@@ -1655,6 +1666,31 @@ fn lock_text_w(text: &str, size: f32, weight: f32) -> f32 {
     text.chars().map(|c| sc.h_advance(sc.glyph_id(c))).sum()
 }
 
+/// BL5062: push every pixel of a rounded region toward its saturated form (`s` 1.0 = unchanged):
+/// the Liquid Glass `saturate` token on the CPU paint path, coverage-weighted at the rounded rim.
+pub fn saturate_region(px: &mut [u8], w: u32, h: u32, rect: (f32, f32, f32, f32), radius: f32, s: f32) {
+    // BL5118: s=1.0 is an exact no-op (avoids floating-point drift in the luma channel).
+    if (s - 1.0).abs() < 0.001 {
+        return;
+    }
+    let (x0, y0) = (rect.0.floor().max(0.0) as u32, rect.1.floor().max(0.0) as u32);
+    let (x1, y1) = (((rect.0 + rect.2).ceil() as u32).min(w), ((rect.1 + rect.3).ceil() as u32).min(h));
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let cov = osd::rr_cov(x as f32 + 0.5, y as f32 + 0.5, rect.0, rect.1, rect.2, rect.3, radius);
+            if cov <= 0.0 {
+                continue;
+            }
+            let i = ((y * w + x) * 4) as usize;
+            let l = 0.2126 * px[i] as f32 + 0.7152 * px[i + 1] as f32 + 0.0722 * px[i + 2] as f32;
+            for c in 0..3 {
+                let v = l + (px[i + c] as f32 - l) * s;
+                px[i + c] = (v.round().clamp(0.0, 255.0) as f32 * cov + px[i + c] as f32 * (1.0 - cov)).round() as u8;
+            }
+        }
+    }
+}
+
 /// BL4387: the password field's caret: 2 px wide, 20 px high, centred in the field's height, its left edge at `x`.
 pub fn lock_caret_rect(field: (f32, f32, f32, f32), x: f32, k: f32) -> (f32, f32, f32, f32) {
     (x, field.1 + (field.3 - 20.0 * k) / 2.0, 2.0 * k, 20.0 * k)
@@ -1732,10 +1768,27 @@ fn lock_frame_view(state: &CompositorState, w: u32, h: u32, scale: u32, picker_v
         osd::fill_rr(&mut px, w, h, card_rect, 20.0 * k, hex3(&state.active_theme.colours.surface), 1.0);
     }
     if !picker_view && !state.display_modes.reduced_transparency {
-        // the backdrop is already blurred and dimmed; the card tints it the theme's glass tint over a 40 % darkening
+        // BL5041 (loop16/glass-lock-greeter): the card wears the shared Liquid Glass `lock_card`
+        // material (design/tokens.json material.lock_card, the BL4916/BL4942 API) — its tint colour
+        // and alpha come from the material's tokens (no per-surface copies) and its surface lights
+        // are the shared rim light (brightest top-left) plus the soft bottom inner shadow.
+        let dark = state.windows_dark;
+        let tint = crate::shell::glass::material_tint_rgb("lock_card").unwrap_or([16, 16, 22]);
+        let tint_a = crate::shell::glass::material_mode_num("lock_card", "tint_alpha", dark).unwrap_or(0.32);
+        let edge = crate::shell::glass::material_mode_num("lock_card", "edge_definition", dark).unwrap_or(0.12);
         osd::fill_rr(&mut px, w, h, card_rect, 20.0 * k, [0, 0, 0], 0.40);
-        osd::fill_rr(&mut px, w, h, card_rect, 20.0 * k, [28, 38, 50], 0.22);
-        osd::stroke_rr(&mut px, w, h, card_rect, 20.0 * k, k, [255, 255, 255], 0.14);
+        osd::fill_rr(&mut px, w, h, card_rect, 20.0 * k, tint, tint_a);
+        // BL5062: the material's `saturate` token applied on the CPU paint path too (the tokens give
+        // lock_card 1.6 dark / 1.5 light; the GPU blur path already saturates): the card reads as
+        // saturated Liquid Glass over the wallpaper instead of a grey dim.
+        let sat = crate::shell::glass::material_mode_num("lock_card", "saturate", dark).unwrap_or(1.0);
+        if sat > 1.0 {
+            saturate_region(&mut px, w, h, card_rect, 20.0 * k, sat);
+        }
+        osd::stroke_rr(&mut px, w, h, card_rect, 20.0 * k, k, [255, 255, 255], edge);
+        let (rx, ry) = (card_rect.0.round().max(0.0) as u32, card_rect.1.round().max(0.0) as u32);
+        let (rw, rh) = (card_rect.2.round().max(1.0) as u32, card_rect.3.round().max(1.0) as u32);
+        crate::shell::glass::liquid_surface_lights(&mut px, w, h, (rx, ry, rw, rh), (20.0 * k) as u32, "lock_card", dark);
         // BL4426 (design 17:39, 34-lock-switch-user: "straight partial strokes on the card top and Unlock edge resemble rendering seams"):
         // no light-catch strip along the card's top: its one edge is the uniform rim above (and the owner's rule bans gloss)
     }
@@ -1812,7 +1865,10 @@ fn lock_frame_view(state: &CompositorState, w: u32, h: u32, scale: u32, picker_v
         Some(pic) => blit_face_disc(&mut px, w, h, &pic, (2.0 * avatar_r).round() as u32, avatar_rect.0, avatar_rect.1),
         None => line(&mut px, &initial, 56.0, 600.0, avatar_cy - 39.2 * k, text_primary, 96.0 * k),
     }
-    osd::stroke_rr(&mut px, w, h, avatar_rect, avatar_r, 2.0 * k, accent, 0.85);
+    // BL5062 (loop20/lock-picker-second-pass): the avatar wears its neutral 1 px border ring, not the
+    // accent: blue outline read as a focus indicator (greeter-review-4dec.md). Accent is the ONE focus
+    // treatment here — the password field's ring and, since this row, the picker's keyboard ring.
+    osd::stroke_rr(&mut px, w, h, avatar_rect, avatar_r, 2.0 * k, border, 1.0);
 
     // --- Username below avatar ---
     let who = if state.active_user.is_empty() {
@@ -2178,61 +2234,80 @@ fn compose_physical_with(
     // a window toward an edge or corner. Drawn above background/retained ghosts but
     // below windows so the preview is visible behind the dragged window.
     // Placed before the below_only guard so compose_below also renders previews.
+    // BL5106: also draw any preview that is fading out after cancel/drag-away, with alpha
+    // scaled by (1 - fade_progress) so the overlay dissolves instead of popping off.
     for ws in state.windows.values() {
-        if let Some(preview) = ws.snap_preview {
-            use crate::state::SnapPreview;
-            let (ow, oh) = state.output.logical_size();
-            let top = crate::windows::top_reserve_of(&state.shell_surfaces, oh);
-            let rect = match preview {
-                SnapPreview::Left => crate::state::Rect {
-                    x: 0, y: top as i32, width: ow / 2, height: oh - top,
-                },
-                SnapPreview::Right => crate::state::Rect {
-                    x: (ow / 2) as i32, y: top as i32, width: ow - ow / 2, height: oh - top,
-                },
-                SnapPreview::TopLeft => {
-                    let hw = ow / 2; let hh = (oh - top) / 2;
-                    crate::state::Rect { x: 0, y: top as i32, width: hw, height: hh }
-                }
-                SnapPreview::TopRight => {
-                    let hw = ow / 2; let hh = (oh - top) / 2;
-                    crate::state::Rect { x: hw as i32, y: top as i32, width: ow - hw, height: hh }
-                }
-                SnapPreview::BottomLeft => {
-                    let hw = ow / 2; let hh = (oh - top) / 2;
-                    crate::state::Rect { x: 0, y: (top + hh) as i32, width: hw, height: oh - top - hh }
-                }
-                SnapPreview::BottomRight => {
-                    let hw = ow / 2; let hh = (oh - top) / 2;
-                    crate::state::Rect { x: hw as i32, y: (top + hh) as i32, width: ow - hw, height: oh - top - hh }
-                }
-                // BL1851: maximise preview covers the full work area.
-                SnapPreview::Maximize => {
-                    crate::state::Rect { x: 0, y: top as i32, width: ow, height: oh - top }
-                }
-            };
-            // window.snap_preview: grows in from 92 % of its size and from transparent (125 ms; at once when reduced)
-            let grow = crate::windows::motion::snap_preview_progress(state, ws.id);
-            let rect = grown_preview_rect(rect, grow);
-            let a = |v: u8| (v as f32 * grow).round() as u8;
-            // a rounded accent-tinted zone, inset 8 px from the screen edges and its neighbour (radius lg 14)
-            let accent = {
-                let h = state.active_theme.colours.accent.trim_start_matches('#').to_string();
-                let c = |i: usize| u8::from_str_radix(h.get(i..i + 2).unwrap_or("ff"), 16).unwrap_or(255);
-                [c(0), c(2), c(4)]
-            };
-            let ks = s as i32;
-            let inset = 8 * ks;
-            let zone = crate::state::Rect {
-                x: rect.x * ks + inset,
-                y: rect.y * ks + inset,
-                width: (rect.width * s).saturating_sub(2 * inset as u32),
-                height: (rect.height * s).saturating_sub(2 * inset as u32),
-            };
-            // BL2525: 20% accent fill (alpha 51) and 4 px accent border per look-and-feel.md §2.
-            switcher::fill_rr(&mut pixels, pw, ph, zone, 14.0 * s as f32, accent, a(51));
-            switcher::stroke_rr(&mut pixels, pw, ph, zone, 14.0 * s as f32, 4.0 * s as f32, accent, a(210));
+        use crate::state::SnapPreview;
+        let live = ws.snap_preview.map(|p| (p, crate::windows::motion::snap_preview_progress(state, ws.id)));
+        let fade = (!live.is_some())
+            .then(|| crate::windows::motion::snap_preview_fade_progress(state, ws.id))
+            .filter(|p| *p < 1.0)
+            .and_then(|p| state.motion.snap_preview_fade.get(&ws.id).map(|(q, _)| (*q, p)));
+        let Some((preview, progress)) = live.or(fade) else { continue };
+        let fading = live.is_none();
+        let (ow, oh) = state.output.logical_size();
+        let top = crate::windows::top_reserve_of(&state.shell_surfaces, oh);
+        let rect = match preview {
+            SnapPreview::Left => crate::state::Rect {
+                x: 0, y: top as i32, width: ow / 2, height: oh - top,
+            },
+            SnapPreview::Right => crate::state::Rect {
+                x: (ow / 2) as i32, y: top as i32, width: ow - ow / 2, height: oh - top,
+            },
+            SnapPreview::TopLeft => {
+                let hw = ow / 2; let hh = (oh - top) / 2;
+                crate::state::Rect { x: 0, y: top as i32, width: hw, height: hh }
+            }
+            SnapPreview::TopRight => {
+                let hw = ow / 2; let hh = (oh - top) / 2;
+                crate::state::Rect { x: hw as i32, y: top as i32, width: ow - hw, height: hh }
+            }
+            SnapPreview::BottomLeft => {
+                let hw = ow / 2; let hh = (oh - top) / 2;
+                crate::state::Rect { x: 0, y: (top + hh) as i32, width: hw, height: oh - top - hh }
+            }
+            SnapPreview::BottomRight => {
+                let hw = ow / 2; let hh = (oh - top) / 2;
+                crate::state::Rect { x: hw as i32, y: (top + hh) as i32, width: ow - hw, height: oh - top - hh }
+            }
+            // BL1851: maximise preview covers the full work area.
+            SnapPreview::Maximize => {
+                crate::state::Rect { x: 0, y: top as i32, width: ow, height: oh - top }
+            }
+        };
+        // window.snap_preview: grows in from 92 % of its size and from transparent (140 ms; at once when reduced).
+        // A fading overlay keeps its final geometry and shrinks its alpha instead.
+        let rect = if fading { rect } else { grown_preview_rect(rect, progress) };
+        let alpha_scale = if fading { (1.0 - progress).clamp(0.0, 1.0) } else { progress };
+        let a = |v: u8| (v as f32 * alpha_scale).round() as u8;
+        // a rounded accent-tinted zone, inset 8 px from the screen edges and its neighbour (radius lg 14)
+        let accent = {
+            let h = state.active_theme.colours.accent.trim_start_matches('#').to_string();
+            let c = |i: usize| u8::from_str_radix(h.get(i..i + 2).unwrap_or("ff"), 16).unwrap_or(255);
+            [c(0), c(2), c(4)]
+        };
+        let ks = s as i32;
+        let inset = 8 * ks;
+        let zone = crate::state::Rect {
+            x: rect.x * ks + inset,
+            y: rect.y * ks + inset,
+            width: (rect.width * s).saturating_sub(2 * inset as u32),
+            height: (rect.height * s).saturating_sub(2 * inset as u32),
+        };
+        // BL5046: the zone is frosted glass (the `regular` material: the backdrop under it blurred,
+        // saturated and adapted like every shell panel), not a flat fill; the accent wash and border
+        // sit on top of the glass so the zone still reads as the snap target. Reduce transparency and
+        // grow-in behaviour are unchanged (the frost scales with the same `progress`).
+        if glass_on && !fading {
+            let dark = state.windows_dark;
+            switcher::frost_material_rr(&mut pixels, pw, ph, zone, 14.0 * s as f32, glass::material_blur("regular"), "regular", dark, 1.0 * alpha_scale);
         }
+        // BL5106: glass destination overlay with a bright rim that fills the exact target tile. The fill
+        // stays at 20 % accent (alpha 51) so content under it remains readable; the rim is now 6 px and
+        // near-opaque (alpha 240) so the committed placement is unmistakable against both light and dark
+        // walls. During fade-out both scale down together via `a`.
+        switcher::fill_rr(&mut pixels, pw, ph, zone, 14.0 * s as f32, accent, a(51));
+        switcher::stroke_rr(&mut pixels, pw, ph, zone, 14.0 * s as f32, 6.0 * s as f32, accent, a(240));
     }
     if below_only {
         return Ok(pixels);
@@ -6038,6 +6113,14 @@ mod themed_cursor_tests;
 #[cfg(test)]
 mod bl1220_glass_tests;
 #[cfg(test)]
+#[path = "bl5046_tests.rs"]
+mod bl5046_tests;
+#[cfg(test)]
+#[path = "bl5068_tests.rs"]
+mod bl5068_tests;
+#[path = "bl5087_tests.rs"]
+mod bl5087_tests;
+#[cfg(test)]
 mod bl1222_tests;
 
 #[cfg(test)]
@@ -7796,7 +7879,7 @@ mod wp1_wallpaper_tests {
  assert_ne!(f_off, f_on, "BL1176: lock frame must differ when notifications are enabled vs disabled");
 
  // Count non-background pixels in the notification region (below the card, y > 840).
- let notif_region_changed = f_off.iter().zip(f_on.iter()).skip((840 * w as usize * 4)).filter(|(a, b)| a != b).count();
+ let notif_region_changed = f_off.iter().zip(f_on.iter()).skip(840 * w as usize * 4).filter(|(a, b)| a != b).count();
  assert!(notif_region_changed > 100, "BL1176: notification region must have visible pixel changes (found {})", notif_region_changed);
  }
 
@@ -8084,8 +8167,8 @@ mod wp1_wallpaper_tests {
 
  // Count changed pixels in the card region (avatar + username area, y ~220..340).
  let card_changed = f_empty.iter().zip(f_user.iter())
- .skip((220 * w as usize * 4))
- .take((120 * w as usize * 4))
+ .skip(220 * w as usize * 4)
+ .take(120 * w as usize * 4)
  .filter(|(a, b)| a != b)
  .count();
  assert!(card_changed > 200, "BL1156: avatar/name region must have visible pixel changes (found {})", card_changed);

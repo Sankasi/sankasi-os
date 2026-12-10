@@ -1,8 +1,3 @@
-/// BL2136: Real undo after move across windows.
-///
-/// Ctrl+Z after a real move between two Files windows restores the file in place,
-/// refuses honestly when the destination changed, and explains the limit for remote providers.
-use super::*;
 use crate::model::{FileModel, UndoAction};
 use std::path::Path;
 

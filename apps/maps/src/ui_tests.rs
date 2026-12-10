@@ -713,7 +713,7 @@ fn the_walk_and_bike_glyphs_are_astras() {
 }
 
 /// BL3410: the chords the .desktop entry gives the shortcut overlay, as (chord, label), and a chord as (evdev code, ctrl, shift).
-fn declared_shortcuts(desktop: &str) -> Vec<(String, String)> {
+fn declared_shortcuts(_desktop: &str) -> Vec<(String, String)> {
     let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/", "sankasi-maps.desktop")).unwrap_or_else(|e| panic!("sankasi-maps.desktop: {e}"));
     let line = text.lines().find_map(|l| l.strip_prefix("X-Sankasi-Shortcuts=")).expect("the entry lists its shortcuts");
     line.split(';').filter_map(|e| e.split_once('=')).map(|(c, l)| (c.to_string(), l.to_string())).collect()

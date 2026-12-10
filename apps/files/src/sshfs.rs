@@ -9,6 +9,7 @@
 //! - `disconnect()`: unmount an active sshfs mount
 //! - `list_connections()`: enumerate active sshfs mounts from /proc/mounts
 //! - `is_sshfs_available()`: check if sshfs binary is installed
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use std::path::{Path, PathBuf};
 

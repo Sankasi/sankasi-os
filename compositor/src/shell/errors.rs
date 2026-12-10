@@ -367,7 +367,7 @@ fn draw_dialog(pixels: &mut [u8], w: u32, h: u32, state: &CompositorState, scale
         if alpha >= 0.999 {
             super::elevation::draw_for(pixels, w, h, crate::windows::motion::FRect { x: panel.x as f64, y: panel.y as f64, w: panel.width as f64, h: panel.height as f64 }, radius as f64, 4, dark, sf as f64, tint, 1.0);
         }
-        super::switcher::frost_rr(pixels, w, h, panel, radius, super::glass::material_blur("popover") * s as u32, alpha);
+        super::switcher::frost_rr(pixels, w, h, panel, radius, super::glass::popover_frost_blur() * s as u32, alpha);
     }
     let tint_alpha = if reduced { 1.0 } else { super::glass::material_mode_num("popover", "tint_alpha", dark).unwrap_or(0.68) };
     fill_rr(pixels, w, h, panel, radius, surface, al(tint_alpha * 255.0));

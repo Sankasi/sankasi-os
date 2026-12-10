@@ -3,6 +3,7 @@
 //! Capture saves to ~/Pictures/Screenshots per shell-micro-visuals.md §3.2;
 //! Files shows new file within 1 s via inotify watch; Photos imports thumbnail
 //! within 3 s; both use fast token (140 ms) list insert per look-and-feel.md §9.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};

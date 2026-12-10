@@ -864,7 +864,12 @@ impl InstallerState {
             }
             Hit::Focus(i) => {
                 if i < self.focus_count() {
+                    // BL5022: a click on a field must give it the keyboard, not only
+                    // the index: the footer may own the keyboard (focus_zone Primary
+                    // or Link), and without Content the ring is not drawn and typed
+                    // text goes nowhere.
                     self.focus = i;
+                    self.focus_zone = FocusZone::Content;
                     Outcome::Changed
                 } else {
                     Outcome::None
@@ -1192,6 +1197,32 @@ mod tests {
         assert!(s.user.autologin);
         s.apply_hit(Hit::Back);
         assert_ne!(s.step, Step::UserSetup);
+    }
+
+    #[test]
+    fn bl5022_a_click_focuses_every_first_run_search_field() {
+        // the footer may own the keyboard before the click (focus_zone Primary); the
+        // click must hand it back to the field (ring drawn, typing lands there).
+        for step in [Step::Welcome, Step::KeyboardLayout, Step::Timezone] {
+            let mut s = st();
+            s.step = step;
+            s.focus = 0;
+            s.focus_zone = FocusZone::Primary;
+            assert_eq!(s.apply_hit(Hit::Focus(0)), Outcome::Changed);
+            assert!(s.content_focused(0), "BL5022: clicking the search field on {step:?} focuses it");
+            assert_eq!(s.focus_zone, FocusZone::Content);
+        }
+    }
+
+    #[test]
+    fn bl5022_typing_after_clicking_the_timezone_field_searches() {
+        let mut s = st();
+        s.step = Step::Timezone;
+        s.focus_zone = FocusZone::Primary;
+        s.apply_hit(Hit::Focus(0));
+        assert_eq!(s.type_text("Kolkata"), Outcome::Changed);
+        assert_eq!(s.timezone_search, "Kolkata");
+        assert!(crate::zone_list::visible("Kolkata", &s.locale).iter().any(|z| z.id == "Asia/Kolkata"));
     }
 
     #[test]

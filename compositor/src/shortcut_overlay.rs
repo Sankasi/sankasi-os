@@ -228,12 +228,15 @@ pub struct Shortcut {
     pub named: String,
 }
 
-/// A key name as a cap: Super is the command sign, Shift its arrow, Ctrl and Alt their abbreviations, the arrows and Tab their glyphs
+/// A key name as a cap: Super is the Win glyph (BL5087 owner rule: Windows shortcuts, the Win key is Super, one glyph everywhere - never the
+/// U+2318 command sign or a WIN text tile), Shift its arrow, Ctrl and Alt their abbreviations, the arrows and Tab their glyphs
 /// (docs/design/shortcut-overlay.md 4.2).
 pub fn cap(name: &str) -> Cap {
     let n = name.trim();
     let known: Option<(&str, u32, bool)> = match n.to_ascii_lowercase().as_str() {
-        "super" => Some(("\u{2318}", 13, false)),
+        // BL5087 (owner rule, supersedes the BL5066 command-sign choice): one Win glyph everywhere -
+        // the U+229E WIN sign, never the U+2318 command sign or a WIN text tile.
+        "super" | "win" | "windows" => Some(("\u{229E}", 13, false)),
         "shift" => Some(("\u{21e7}", 13, false)),
         "ctrl" | "control" => Some(("Ctrl", 13, false)),
         "alt" => Some(("Alt", 13, false)),
@@ -243,7 +246,8 @@ pub fn cap(name: &str) -> Cap {
         "down" | "\u{2193}" => Some(("\u{2193}", 13, false)),
         "tab" => Some(("\u{21e5}", 13, false)),
         "prtsc" | "print" => Some(("PrtSc", 11, false)),
-        "space" => Some(("", 13, true)),
+        // BL5087: the spacebar cap carries the word Space - a blank 32 x 20 bar read as a broken second keycap on "Focus Top Bar"
+        "space" => Some(("Space", 9, true)),
         _ => None,
     };
     match known {
@@ -255,6 +259,8 @@ pub fn cap(name: &str) -> Cap {
 
 fn spoken_key(name: &str) -> String {
     match name.trim().to_ascii_lowercase().as_str() {
+        // BL5066: Win and Super are one key with one legend.
+        "win" | "super" => "Super".into(),
         "left" => "Left".into(),
         "right" => "Right".into(),
         "up" => "Up".into(),
@@ -293,7 +299,8 @@ pub fn universal() -> Vec<Shortcut> {
         ("Super+Down", "Minimize"),
         ("Ctrl+Alt+T", "Terminal"),
         // BL3999: Win+L is the primary lock shortcut (Windows-aligned); Ctrl+Alt+L retained as alias.
-        ("Win+L", "Lock Screen"),
+        // BL5087: one spelling of the Win key - the chord reads Super everywhere (Win+L and Super+L are the same keycap set now)
+        ("Super+L", "Lock Screen"),
         ("Alt+F2", "Run Command"),
         ("PrtSc", "Screenshot"),
     ]
@@ -336,8 +343,8 @@ pub fn all_shortcuts(app_id: &str) -> Vec<(&'static str, Shortcut)> {
         shortcut("Super+Tab", "Switcher"),
         shortcut("Super+Space", "Focus Top Bar"),
         shortcut("Ctrl+Alt+T", "Terminal"),
-        // BL3999: Win+L is the primary lock shortcut (Windows-aligned); Ctrl+Alt+L retained as alias.
-        shortcut("Win+L", "Lock Screen"),
+        // BL5087: one spelling of the Win key - the chord reads Super everywhere
+        shortcut("Super+L", "Lock Screen"),
         shortcut("Alt+F2", "Run Command"),
         shortcut("PrtSc", "Screenshot"),
     ] {
@@ -483,6 +490,14 @@ mod tests {
         let g = groups();
         assert_eq!(g.iter().map(|(n, l)| (*n, l.len())).collect::<Vec<_>>(), [("Desktop", 4), ("Windows", 4), ("System", 4)]);
         assert_eq!(g[0].1[1].named, "Show Desktop, Super D");
+    for (_, list) in &g {
+        for s in list {
+            for c in &s.caps {
+                assert!(!c.glyph.is_empty(), "{}: blank keycap", s.label);
+                assert_ne!(c.glyph, "\u{2318}", "{}: the command sign must not appear", s.label);
+            }
+        }
+    }
         assert_eq!(g[2].1[0].named, "Terminal, Ctrl Alt T");
         assert_eq!(g[1].1[0].named, "Snap Left, Super Left");
     }
@@ -493,16 +508,40 @@ mod tests {
         assert_eq!(u.len(), 12);
         let labels: Vec<&str> = u.iter().map(|s| s.label.as_str()).collect();
         assert_eq!(labels, ["Search", "Show Desktop", "Switcher", "Focus Top Bar", "Snap Left", "Snap Right", "Maximize", "Minimize", "Terminal", "Lock Screen", "Run Command", "Screenshot"]);
-        assert_eq!(u[0].caps, vec![Cap { glyph: "\u{2318}".into(), px: 13, space: false }], "Super is the command sign");
+        assert_eq!(u[0].caps, vec![Cap { glyph: "\u{229E}".into(), px: 13, space: false }], "BL5087: Super is the Win glyph everywhere");
         assert_eq!(u[0].spoken, "Super, Search");
         assert_eq!(u[1].spoken, "Super D, Show Desktop");
         let glyphs = |i: usize| u[i].caps.iter().map(|c| c.glyph.clone()).collect::<Vec<_>>();
-        assert_eq!(glyphs(2), ["\u{2318}", "\u{21e5}"], "Super+Tab");
-        assert_eq!(glyphs(4), ["\u{2318}", "\u{2190}"]);
+        assert_eq!(glyphs(2), ["\u{229E}", "\u{21e5}"], "Super+Tab");
+        assert_eq!(glyphs(4), ["\u{229E}", "\u{2190}"]);
         assert_eq!(glyphs(8), ["Ctrl", "Alt", "T"]);
+        assert_eq!(glyphs(9), ["\u{229E}", "L"], "BL5087: Lock Screen is Super+L, one Win-key spelling");
+        // BL5087: no cap is empty and Super is drawn one way
+        for s in &u {
+            for c in &s.caps {
+                assert!(!c.glyph.is_empty(), "{}: blank keycap", s.label);
+                assert_ne!(c.glyph, "\u{2318}", "{}: the command sign must not appear", s.label);
+                assert_ne!(c.glyph, "WIN", "{}: a WIN text tile must not appear", s.label);
+            }
+        }
+        assert_eq!(u[3].caps[1], Cap { glyph: "Space".into(), px: 9, space: true }, "Focus Top Bar's second cap reads Space");
         assert_eq!(glyphs(11), ["PrtSc"]);
         assert_eq!(u[11].caps[0].px, 11, "PrtSc is 11 px");
         assert_eq!(u[10].caps[1].glyph, "F2");
+    }
+
+    // ── BL5066 (loop21/shared-controls): one key legend for Win and Super ───────
+
+    #[test]
+    fn bl5066_win_and_super_are_one_command_sign_cap_and_one_spoken_legend() {
+        // the Lock Screen chord is written "Win+L"; its cap is the same command sign
+        // as every Super cap, never the WIN text tile, and a screen reader says Super.
+        let lock = &universal()[9];
+        assert_eq!(lock.label, "Lock Screen");
+        assert_eq!(lock.caps, vec![Cap { glyph: "\u{229E}".into(), px: 13, space: false }, Cap { glyph: "L".into(), px: 13, space: false }], "BL5087: the Lock Screen cap is the Win glyph");
+        assert_eq!(lock.spoken, "Super L, Lock Screen");
+        assert_eq!(lock.named, "Lock Screen, Super L");
+        assert_eq!(cap("Super"), cap("Win"), "the two names give the same cap");
     }
 
     // ── BL3200: searchable index, regrouped categories, motion constants ────────
@@ -610,5 +649,109 @@ mod tests {
         o.tick(t0 + HOLD);
         let action = o.execute_shortcut("Nonexistent Action", t0 + Duration::from_secs(1));
         assert!(action.is_none(), "BL3200: execute_shortcut with unknown label must return None");
+    }
+
+    /// BL5110 (loop24/super-key-glyph, P1): the Super/Win keycap is drawn as a vector four-pane icon
+    /// (never the U+229E codepoint, which InterVariable lacks and made every Super cap render as a box),
+    /// keycap widths are uniform per character count, and the container height caps at ~70% of screen.
+    /// Drives the shipped `shell::shortcut_overlay::draw` path so the assertions cover production output.
+    #[test]
+    fn bl5110_super_keycap_is_vector_drawn_widths_are_uniform_and_height_caps_at_70_percent() {
+        use crate::shell::shortcut_overlay::{self, WIN_GLYPH};
+
+        // A tall output where the raw layout would exceed 70% height.
+        let (w, h, s) = (1920u32, 1080u32, 1u32);
+        let l = shortcut_overlay::layout(w, h, s, 0);
+        let max_h = (h as f32 * 0.70) as u32;
+        assert!(
+            l.container.3 <= max_h,
+            "BL5110: container height {} must cap at ~70% of screen ({})",
+            l.container.3,
+            max_h
+        );
+
+        // Render the overlay through the shipped painter so pixel assertions cover production output.
+        let mut state = crate::state::CompositorState::new_test();
+        let t0 = std::time::Instant::now();
+        state.shortcut_overlay.super_pressed(t0);
+        state.shortcut_overlay.tick(t0 + HOLD);
+        let mut pixels = vec![0u8; (w * h * 4) as usize];
+        shortcut_overlay::draw(&mut pixels, w, h, s, &state, t0 + HOLD + Duration::from_millis(400));
+
+        // The first universal shortcut is "Super" (one cap, glyph == WIN_GLYPH). Its keycap rect is
+        // centred in card[0]; sample the four pane centres - all must carry ink (the vector icon),
+        // proving the cap is not the empty box a missing-font glyph would produce.
+        let card = l.cards[0];
+        let sc = &universal()[0];
+        assert_eq!(sc.caps.len(), 1);
+        assert_eq!(sc.caps[0].glyph, WIN_GLYPH, "BL5110: Super cap must be the WIN_GLYPH sentinel");
+        let cw = shortcut_overlay::keycap_width(&sc.caps[0]) * s;
+        let ch = shortcut_overlay::KEYCAP * s;
+        let kx = card.0 + (card.2.saturating_sub(cw)) / 2;
+        let ky = card.1 + 14 * s;
+        let inset = 8 * s;
+        let gap = 2 * s;
+        let iw = cw.saturating_sub(2 * inset);
+        let ih = ch.saturating_sub(2 * inset);
+        let pw = (iw.saturating_sub(gap)) / 2;
+        let ph = (ih.saturating_sub(gap)) / 2;
+        let ix = kx + inset;
+        let iy = ky + inset;
+        let pane_centres = [
+            (ix + pw / 2, iy + ph / 2),
+            (ix + pw + gap + pw / 2, iy + ph / 2),
+            (ix + pw / 2, iy + ph + gap + ph / 2),
+            (ix + pw + gap + pw / 2, iy + ph + gap + ph / 2),
+        ];
+        for (px, py) in pane_centres {
+            let off = ((py * w + px) * 4) as usize;
+            let alpha = pixels[off + 3];
+            assert!(
+                alpha > 0,
+                "BL5110: Super keycap pane at ({}, {}) must have ink (vector-drawn, not a missing-glyph box)",
+                px,
+                py
+            );
+        }
+
+        // Uniform width: a two-char cap ("F2" in Alt+F2) must be wider than a one-char cap ("L" in Super+L).
+        let alt_f2 = &universal()[10]; // Alt+F2 Run Command
+        let super_l = &universal()[9]; // Super+L Lock Screen
+        let f2_w = shortcut_overlay::keycap_width(&alt_f2.caps[1]);
+        let l_w = shortcut_overlay::keycap_width(&super_l.caps[1]);
+        assert!(
+            f2_w > l_w,
+            "BL5110: two-char cap width {} must exceed one-char cap width {}",
+            f2_w,
+            l_w
+        );
+
+        // BL5110: scroll area sits inside the container above the footer; footer is at the bottom.
+        let sa = l.scroll_area;
+        assert!(sa.1 >= l.container.1, "scroll area starts at or below container top");
+        assert!(
+            sa.1 + sa.3 < l.container.1 + l.container.3,
+            "BL5110: scroll area must end above the container bottom (footer reserved)"
+        );
+        // Footer (hint + link) y positions must be at or below the scroll area bottom.
+        assert!(
+            l.hint.1 >= sa.1 + sa.3,
+            "BL5110: hint must be in the footer, not inside the scroll area"
+        );
+        assert!(
+            l.link.1 >= sa.1 + sa.3,
+            "BL5110: link must be in the footer, not inside the scroll area"
+        );
+        // All rendered card pixels must fall within the scroll area vertical bounds.
+        for (r, _sc) in l.cards.iter().zip(universal().iter()) {
+            if r.1 >= sa.1 && r.1 < sa.1 + sa.3 {
+                assert!(
+                    r.1 + r.3 <= sa.1 + sa.3,
+                    "BL5110: card bottom {} must not exceed scroll area bottom {}",
+                    r.1 + r.3,
+                    sa.1 + sa.3
+                );
+            }
+        }
     }
 }

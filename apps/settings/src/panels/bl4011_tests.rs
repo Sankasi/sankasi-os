@@ -391,7 +391,7 @@ fn bl3914_bl3960_the_power_pane_has_two_cards_12_px_apart_and_a_16_px_radio_indi
         let gap = cards[1].0 - cards[0].1;
         assert!((gap - 12.0).abs() <= 0.6, "scale {scale}: 12 px between the profiles card and the idle card: {gap}");
         // the radio indicator of the selected profile: the ring of ink in the first card's left column is 16 px across
-        let (top, bottom) = cards[0];
+        let (top, _bottom) = cards[0];
         let k = scale;
         let card_fill = rgb(&buf, ((100 + 300) as f32 * k) as i32, ((top + 2.0) * k) as i32);
         let mut cols: Vec<i32> = Vec::new();

@@ -39,6 +39,7 @@ fn crop(frame: &[u8], r: Rect) -> Vec<u8> {
 }
 
 #[test]
+#[serial_test::serial(glass_state)]
 fn bl1878_a_popover_over_a_looping_video_re_blurs_and_changes_with_every_video_frame() {
     glass::clear_glass_cache();
     glass::reset_blur_passes();
@@ -64,6 +65,7 @@ fn bl1878_a_popover_over_a_looping_video_re_blurs_and_changes_with_every_video_f
 }
 
 #[test]
+#[serial_test::serial(glass_state)]
 fn bl1878_three_stacked_glass_surfaces_over_video_blur_twice_and_the_third_is_flat() {
     glass::clear_glass_cache();
     glass::reset_blur_passes();
@@ -80,6 +82,7 @@ fn bl1878_three_stacked_glass_surfaces_over_video_blur_twice_and_the_third_is_fl
 }
 
 #[test]
+#[serial_test::serial(glass_state)]
 fn bl1878_the_gpu_renderer_blurs_the_popover_again_for_every_video_frame_that_reaches_it() {
     use crate::gpu::{GlContext, GpuCompositor, OffscreenTarget, Target};
     let Ok(ctx) = GlContext::new(None) else { eprintln!("BL1878: no EGL context; GPU half skipped"); return };

@@ -100,7 +100,7 @@ async fn bl575_mock_eds_events_and_configured_world_clocks_render_at_both_scales
 /// With no clocks or events, the height should be header + weekdays + grid + date + separator + padding only.
 #[test]
 fn bl1239_calendar_height_excludes_notifications() {
-    use crate::popover_data::{calendar_height, PopupContent, PAD, ROW_H, CAL_ROW_H};
+    use crate::popover_data::{calendar_height, PopupContent, PAD, ROW_H, CAL_ROW_H, SECTION_GAP, SETTINGS_LINK_H};
 
     // No notifications, no clocks, no events — just calendar grid + date + separator.
     let content = PopupContent {
@@ -116,7 +116,8 @@ fn bl1239_calendar_height_excludes_notifications() {
     // Expected: PAD + ROW_H(header) + 4(gap) + 22(weekdays) + 6*CAL_ROW_H(grid)
     //         + 12(gap, BL3920) + ROW_H(date) + 4(gap) + 1(separator) + 8(gap) + PAD
     //         + BL1707: the empty upcoming-events area, a section band, its header and one line saying there are none
-    let expected = (PAD + ROW_H + 4.0 + 22.0 + 6.0 * CAL_ROW_H + crate::popover_data::SPACE_STEP + crate::popover_data::CAL_DATE_LINE_H + 12.0 + 20.0 + 22.0 + PAD).ceil() as u32;
+//         + BL4932: the Date & Time settings… link, a section gap and its 36 px row
+    let expected = (PAD + ROW_H + 4.0 + 22.0 + 6.0 * CAL_ROW_H + crate::popover_data::SPACE_STEP + crate::popover_data::CAL_DATE_LINE_H + 12.0 + 20.0 + 22.0 + crate::popover_data::SECTION_GAP + crate::popover_data::SETTINGS_LINK_H + PAD).ceil() as u32;
     assert_eq!(
         h, expected,
         "BL1239: calendar height {} must equal {} (no notification section)",

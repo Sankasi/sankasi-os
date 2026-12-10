@@ -6,6 +6,7 @@
 //! This module wires `sankasi_ui::layout_direction::set_layout_direction` from
 //! the current system locale on each frame, so the toolkit's `mirror_x`,
 //! `mirror_rect`, and `flip_icon` helpers reflect the active direction.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 /// Layout transition duration for locale/direction changes (look-and-feel.md §9: `base`).
 pub const LAYOUT_TRANSITION_MS: u32 = 220;

@@ -13,7 +13,7 @@ fn cache_dir() -> std::path::PathBuf {
 }
 
 pub fn run() {
-    let mut window = match Window::new_with_size_limits(WindowConfig { title: "Maps \u{2014} Sankasi OS".into(), width: DEFAULT_SIZE.0, height: DEFAULT_SIZE.1, app_id: "sankasi-maps".into() }, MIN_SIZE, (0, 0)) {
+    let mut window = match Window::new_with_size_limits(WindowConfig { title: "Maps - Sankasi OS".into(), width: DEFAULT_SIZE.0, height: DEFAULT_SIZE.1, app_id: "sankasi-maps".into() }, MIN_SIZE, (0, 0)) {
         Ok(w) => w,
         Err(e) => {
             eprintln!("sankasi-maps: no window: {e}");

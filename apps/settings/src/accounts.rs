@@ -3,6 +3,7 @@
 //! Lists local users, provides avatar paths, and handles password changes
 //! via polkit-authorized passwd. Falls back to /etc/passwd parsing when
 //! AccountsService D-Bus is unavailable (headless tests, CI).
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use serde::{Deserialize, Serialize};
 use std::fs;

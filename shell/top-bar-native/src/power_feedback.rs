@@ -1,4 +1,5 @@
 //! BL1259: nonblocking power operations and token-timed, reversible row feedback.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 use crate::{
     motion::HighlightTransition,
     state::{HubConfirmAction, State},

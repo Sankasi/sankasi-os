@@ -42,7 +42,7 @@ fn bl4708_summary_stays_clear_of_the_action_band() {
     for theme in [Theme::dark(), Theme::light()] {
         let image = card_frame(&theme, 1200);
         let px = |x: usize, y: usize| u32_to_rgb(image.pixels()[y * image.size().0 as usize + x]);
-        let (bx, by, _, _) = crate::browse_model::button_rect_t(0, 1200, 40);
+        let (bx, _by, _, _) = crate::browse_model::button_rect_t(0, 1200, 40);
         // The pill's row: every summary line's left edge must be clear above it
         // (the summary text starts at cx + pad; if a line reached into the pill
         // band at the same y as the pill's top, the areas would collide).

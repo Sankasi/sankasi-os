@@ -6,6 +6,7 @@
 //!
 //! No hard-coded #FFF or #000 in top bar source — all colours must come
 //! from theme tokens.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 /// Minimum WCAG AA contrast ratio for normal text (4.5:1).
 pub const MIN_CONTRAST_RATIO: f64 = 4.5;

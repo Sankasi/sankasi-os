@@ -11,7 +11,7 @@
 //! - fail_next() causes update_all() to return an error and leave state unchanged
 
 use sankasi_store::store_core::packagekit::{
-    FakePackageKit, InstallProgress, PackageKitBackend, PkError,
+    FakePackageKit, PackageKitBackend, PkError,
 };
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;

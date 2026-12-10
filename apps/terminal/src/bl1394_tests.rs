@@ -1,7 +1,7 @@
 //! Real app and compositor pixels for adaptive tabs and separated window chrome.
 use super::*;
 use sankasi_toolkit::{
-    render::{rgb_to_u32, u32_to_rgb},
+    render::u32_to_rgb,
     typography::{with_role, Role},
 };
 

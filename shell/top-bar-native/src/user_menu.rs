@@ -146,8 +146,12 @@ pub(super) fn draw(
     if account.trim().is_empty() || account.trim() == full {
         label(text, pm, pw, pd::PAD + pd::USER_CARD_INSET, pd::USER_CARD_H - 2.0 * pd::USER_CARD_INSET, display, title.size(), cosmic_text::Weight::SEMIBOLD, theme.fg, scale);
     } else {
-        label(text, pm, pw, text_x - 8.0, (pd::USER_CARD_H - 2.0 * pd::USER_CARD_INSET) / 2.0, display, title.size(), cosmic_text::Weight::SEMIBOLD, theme.fg, scale);
-        label(text, pm, pw, text_x - 8.0 + (pd::USER_CARD_H - 2.0 * pd::USER_CARD_INSET) / 2.0, (pd::USER_CARD_H - 2.0 * pd::USER_CARD_INSET) / 2.0, account, caption.size(), cosmic_text::Weight::NORMAL, glass_muted_ink(theme), scale);
+        // BL5037: the two lines stack inside the glass account card — the name in the upper half,
+        // the account in the lower half (the old code passed text_x - 8.0, an x value, as the y).
+        let half = (pd::USER_CARD_H - 2.0 * pd::USER_CARD_INSET) / 2.0;
+        let _ = text_x;
+        label(text, pm, pw, pd::PAD + pd::USER_CARD_INSET, half, display, title.size(), cosmic_text::Weight::SEMIBOLD, theme.fg, scale);
+        label(text, pm, pw, pd::PAD + pd::USER_CARD_INSET + half, half, account, caption.size(), cosmic_text::Weight::NORMAL, glass_muted_ink(theme), scale);
     }
     // BL4956: the OTHER signed-in accounts with their session status, under the account card.
     // Informational rows: a small avatar disc, the name and the status at the right end; no hover, no click.

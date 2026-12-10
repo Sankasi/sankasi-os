@@ -5,6 +5,7 @@
 //! - Recent files list capped at 10 entries.
 //! - Dialog dimensions: 520 × 400 px (logical).
 //! - Overwrite confirmation uses material.popover glass per depth-text-glass-rev1.md §2.1.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 // BL4845: this module is not yet wired into the shipped binary; keep it warning-clean without dead-code noise (its tests still run).
 #![cfg_attr(not(test), allow(dead_code))]

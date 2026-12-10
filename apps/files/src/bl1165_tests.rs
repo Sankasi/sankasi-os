@@ -1,3 +1,4 @@
+#![allow(deprecated)] // filetime::set_file_mtime: std::fs::set_times is still unstable (rust #147455)
 //! Cold-cache, first-paint-to-photo latency through the real grid and workers.
 use super::*;
 use sankasi_toolkit::render::{rgb_to_u32, Renderer};
@@ -192,17 +193,8 @@ fn bl1165_modified_source_replaces_pixels_and_corrupt_image_stops_polling() {
     for colour in [[210, 35, 60], [25, 170, 95]] {
         photo(&path, colour);
         // Force a distinct, known timestamp even on coarse-resolution filesystems.
-        filetime::set_file_mtime(
-            &path,
-            filetime::FileTime::from_unix_time(
-                if colour[0] == 210 {
-                    1700000000
-                } else {
-                    1700000002
-                },
-                0,
-            ),
-        )
+        let mtime = if colour[0] == 210 { 1700000000u64 } else { 1700000002u64 };
+        filetime::set_file_mtime(&path, filetime::FileTime::from_unix_time(mtime as i64, 0))
         .unwrap();
         let start = Instant::now();
         loop {

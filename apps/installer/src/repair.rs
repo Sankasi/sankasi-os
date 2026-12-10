@@ -3,6 +3,7 @@
 //! Launched from recovery mode option "Reinstall Sankasi OS (keep data)".
 //! Shows progress bar with stage labels; on completion displays "Repair complete"
 //! with Reboot button; if repair fails, shows error log path and Retry/Boot options.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use std::time::{Duration, Instant};
 

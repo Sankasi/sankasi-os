@@ -111,6 +111,10 @@ record() { printf '{"capture": "%s.png", "build": "%s", "captured_at": %s}\n' "$
 shot() {
   # BL3534: the lock screen came up since the last capture (the idle lock): unlock before the shot, or take none
   [ -n "${LOCKED_OK:-}" ] || keep_unlocked || { contam "$1" "the lock screen is up and could not be dismissed: no capture"; return 0; }
+  # BL4977: park the pointer off-screen before every grab so grim never captures
+  # the cursor arrow in the bar or on content — the review's persistent diagonal
+  # stray mark was the compositor-drawn cursor vector sitting in the bar region.
+  wlrctl pointer move -100 -100 2>/dev/null || true
   wake; dismiss_capture_ui; sleep "${2:-2.5}"; timeout 10 grim "$T/$1.png" 2>/dev/null || echo "grim failed: $1"
   record "$1"; reject_if_ui "$1"
   # ... and one that locked during the settle is not a capture of the desktop
@@ -224,6 +228,15 @@ wait_switcher() {
   local i s
   for i in $(seq 1 12); do
     s=$(tstate_clean); case "$s" in *switcher=1*) return 0 ;; esac
+    sleep 0.4
+  done
+  return 1
+}
+# wait_soverlay (BL5048): the Super shortcut help overlay is a compositor-drawn overlay like the switcher (BL4798): its state shows in the inspect report's `shortcut_overlay` a11y record (tour-state.py reports soverlay=1), never as a popup namespace. The injector holds Super past the 300 ms BL2641 hold threshold (a tap at 80 ms opens the launcher instead) and the real state is polled while it is down.
+wait_soverlay() {
+  local i s
+  for i in $(seq 1 12); do
+    s=$(tstate_clean); case "$s" in *soverlay=1*) return 0 ;; esac
     sleep 0.4
   done
   return 1
@@ -463,6 +476,22 @@ while IFS=$'\t' read -r -u 3 id action arg settle expect; do
       [ "$(tlock)" != locked ] || { rm -f "$T/$id.png" "$T/$id.build.json"; contam "$id" "the lock screen was up when the capture was taken: the capture is rejected"; }
       sleep 4
       kill "$(cat /tmp/t1)" "$(cat /tmp/t2)" 2>/dev/null; sleep 1 ;;
+    soverlay)
+      # BL5048: the shortcut help overlay - Super held past the 300 ms BL2641 threshold (a tap opens the launcher instead), so the injector holds it down across the grab like the switcher's Alt (BL4798); the overlay is verified via the inspect report's shortcut_overlay record before grim, and released after (its release is then not a Super tap)
+      clean_up
+      keep_unlocked || contam "$id" "the lock screen is up and could not be dismissed"
+      for try in 1 2 3; do
+        ( timeout 25 python3 -I "$HERE/sk-click.py" seq down:super wait:1200 >/dev/null 2>&1 & )
+        if wait_soverlay; then break; fi
+        timeout 5 python3 -I "$HERE/sk-click.py" seq up:super >/dev/null 2>&1; key Escape; sleep 1
+      done
+      if ! wait_soverlay; then timeout 5 python3 -I "$HERE/sk-click.py" seq up:super >/dev/null 2>&1; rm -f "$T/$id.png" "$T/$id.build.json"; contam "$id" "the shortcut overlay did not open (soverlay=1 never reported)"; continue; fi
+      timeout 10 grim "$T/$id.png"; record "$id"; reject_if_ui "$id"
+      case "$(tstate_clean)" in *soverlay=1*) ;; *) contam "$id" "the shortcut overlay closed before the capture landed" ;; esac
+      timeout 5 python3 -I "$HERE/sk-click.py" seq up:super >/dev/null 2>&1; sleep 0.5
+      key Escape; sleep 1
+      [ "$(tlock)" != locked ] || { rm -f "$T/$id.png" "$T/$id.build.json"; contam "$id" "the lock screen was up when the capture was taken: the capture is rejected"; }
+      sleep 1 ;;
     settings) app "$id" "$settle" env SANKASI_SETTINGS_PANEL="$arg" sankasi-settings ;;
     two-windows)
       # two windows, snapped side by side (apps open maximized)
@@ -530,6 +559,59 @@ while IFS=$'\t' read -r -u 3 id action arg settle expect; do
       timeout 30 python3 -I "$HERE/tour-motion.py" reduce off >/dev/null 2>&1
       timeout 30 python3 -I "$HERE/tour-motion.py" end >/dev/null 2>&1 \
         || contam "$id" "tour-motion end failed (desktop.json not restored)" ;;
+    motion-window)
+      # BL5063: timed window-transition captures (look-and-feel section 9 tokens).
+      # arg open: a window grabbed ~120 ms into its 360 ms open fade, then settled.
+      # arg interrupt: the open interrupted by a close at ~180 ms; the mid-close
+      #   frame (the 80 ms close token) is grabbed, so a reviewer can see the pose
+      #   the interrupt starts from and that it lands cleanly.
+      # arg reduced: reduce_motion on (tour-motion.py), the open is immediate; a
+      #   grab right after launch and a settled frame show both endpoints.
+      clean_up
+      case "$arg" in
+        open)
+          ( steady sankasi-files >/dev/null 2>&1 & echo $! > /tmp/t1 )
+          sleep 0.12; shot "$id" 0
+          sleep 2; shot "$id-settled" 0
+          kill "$(cat /tmp/t1)" 2>/dev/null ;;
+        interrupt)
+          ( steady sankasi-files >/dev/null 2>&1 & echo $! > /tmp/t1 ); sleep 0.18
+          kill -TERM "$(cat /tmp/t1)" 2>/dev/null
+          sleep 0.04; shot "$id" 0
+          sleep 1; kill "$(cat /tmp/t1)" 2>/dev/null ;;
+        reduced)
+          timeout 30 python3 -I "$HERE/tour-motion.py" reduce on >/dev/null 2>&1             || contam "$id" "reduce_motion did not stick"
+          ( steady sankasi-files >/dev/null 2>&1 & echo $! > /tmp/t1 )
+          shot "$id" 0
+          sleep 1; shot "$id-settled" 0
+          kill "$(cat /tmp/t1)" 2>/dev/null
+          timeout 30 python3 -I "$HERE/tour-motion.py" reduce off >/dev/null 2>&1 ;;
+        *) echo "unknown motion-window arg: $arg" >&2 ;;
+      esac
+      sleep 1 ;;
+    motion-popover)
+      # BL5063: a bar popover grabbed mid-fade (~50 ms into the 140 ms fast token),
+      # then a settled frame; the pair lets a review score the open transition.
+      x=$(bxx "$arg")
+      [ -n "$x" ] || { contam "$id" "bar item $arg not found by bar-layout.sh"; continue; }
+      clean_up
+      click "$x" "$Y"
+      shot "$id" 0
+      sleep 2; shot "$id-settled" 0
+      key Escape; sleep 1 ;;
+    snap-preview)
+      # BL5046: the snap preview captured mid-drag (a window dragged toward the left
+      # edge shows the frosted-glass preview of the target area before release) and
+      # a settled frame after the release, where the window has snapped to the half.
+      # The drag runs in the background so the grab lands while the button is held.
+      clean_up
+      ( steady sankasi-files >/dev/null 2>&1 & echo $! > /tmp/t1 ); sleep 4
+      key super+down; sleep 1
+      ( timeout 25 python3 -I "$HERE/sk-click.py" drag 960 80 160 540 2600 >/dev/null 2>&1 & )
+      sleep 1.2; shot "$id" 0
+      sleep 3; shot "$id-settled" 0
+      kill "$(cat /tmp/t1)" 2>/dev/null
+      sleep 1 ;;
     *) echo "unknown tour action: $action ($id)" >&2 ;;
   esac
 done 3< "$STEPS"

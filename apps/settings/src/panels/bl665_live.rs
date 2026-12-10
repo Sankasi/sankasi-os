@@ -315,7 +315,7 @@ fn bl665_selecting_a_live_secondary_monitor_updates_actual_display_pixels() {
                 crate::panels::dd28(&mut expected, &theme, &mut font,
                     resolution.x, resolution.y + 0, resolution.w as i32, "1920\u{d7}1080", false, false); // BL4390: resolution without refresh suffix
                 let scale_field = scale_field("BL665-HDMI-2");
-                let (sx,sy) = (scale_field.x,scale_field.y);
+                let (_sx,sy) = (scale_field.x,scale_field.y);
                 let first_y = hits::all().iter().filter(|h| matches!(h.act,Act::LooksLike(..)))
                     .map(|h|h.y).min().unwrap();
                 assert_eq!(sy,first_y,"the selected connector must own the first Looks like row");

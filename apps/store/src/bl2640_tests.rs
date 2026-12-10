@@ -1,7 +1,6 @@
 //! BL2640: App detail page ratings display — 20 px stars, numeric average,
 //! review count, 1 h cache TTL, and stale indicator for offline cached data.
 
-use super::*;
 
 /// BL2640: aggregate rating stars are rendered at 20 px each per spec.
 #[test]

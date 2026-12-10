@@ -8,6 +8,7 @@
 //! Starred files are stored in `$XDG_DATA_HOME/sankasi-files/starred.xbel`,
 //! a private XBEL file managed solely by this app. Users add/remove stars
 //! via keyboard shortcut or context menu; the file is created on first star.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use quick_xml::events::Event;
 use quick_xml::reader::Reader;
@@ -587,7 +588,7 @@ mod tests {
     #[test]
     fn add_and_remove_starred_roundtrip() {
         let tmp = tempfile::tempdir().unwrap();
-        let starred_path = tmp.path().join("starred.xbel");
+        let _starred_path = tmp.path().join("starred.xbel");
         // Override the starred path for testing via env var
         crate::tenv::set_var("XDG_DATA_HOME", tmp.path());
 

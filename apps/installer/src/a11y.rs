@@ -9,6 +9,7 @@
 //! Each screen (language, keyboard, timezone, disk, network, account, progress, done)
 //! exposes headings, named controls, the selected list item, the progress value and
 //! error text.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use crate::state::{InstallerState, KeyboardLayoutEntry, Step};
 use sankasi_a11y::{Node, TextContent, Tree};

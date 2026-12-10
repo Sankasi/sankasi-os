@@ -3,7 +3,7 @@
 
 use sankasi_toolkit::render::{rgb_to_u32, u32_to_rgb, Renderer};
 
-/// Test-only log of glyph draws: (glyph_name, colour). Cleared between tests.
+// Test-only log of glyph draws: (glyph_name, colour). Cleared between tests.
 #[cfg(test)]
 thread_local! {
     pub static GLYPH_LOG: std::cell::RefCell<Vec<(&'static str, [u8; 3])>> = const { std::cell::RefCell::new(Vec::new()) };

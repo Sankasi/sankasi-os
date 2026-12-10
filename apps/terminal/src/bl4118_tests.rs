@@ -1,6 +1,5 @@
 //! BL4118: overlay scrollbar — 6 px wide, sm radius (6 px), auto-hides after
 //! 800 ms idle. Thumb uses text_muted at 40 % alpha; no persistent track.
-use super::*;
 use crate::term::TerminalState;
 use sankasi_toolkit::render::{Renderer, rgb_to_u32};
 use sankasi_toolkit::text::FontCache;

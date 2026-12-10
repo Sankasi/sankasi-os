@@ -69,9 +69,11 @@ fn bl2408_the_user_menu_avatar_is_the_users_image_or_their_accent_never_a_grey_d
             };
             // a blue picture: the same picture is shown (its pixels), inside the 1 px border ring
             let with = paint(image.to_str().unwrap(), "Ana Lopez");
+            #[allow(unused_variables)] // BL4845 warnings sweep
             let near = |a: [u8; 3], b: [u8; 3], tol: i32| (0..3).all(|k| (a[k] as i32 - b[k] as i32).abs() <= tol);
             // BL3745: the user's picture is shown through the popover tint overlay, so it
 // reads as the tinted version of its original colours, not the raw RGB values.
+#[allow(unused_variables)] // BL4845 warnings sweep
 let near = |a: [u8; 3], b: [u8; 3], tol: i32| (0..3).all(|k| (a[k] as i32 - b[k] as i32).abs() <= tol);
 // The blue picture [30, 90, 200] is tinted by the popover material; sample at centre.
 let centre = px(&with, (cx * scale) as u32, (cy * scale) as u32);

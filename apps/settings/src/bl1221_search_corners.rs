@@ -94,7 +94,12 @@ fn bl1221_review_0344_selected_navigation_has_no_outline_until_keyboard_focus() 
                 focus.focus(state.active_panel_index() + 1); // target 0 is the search field
                 focus.draw_focus_ring(&mut frame, &theme);
                 assert_ne!(frame.pixels(), before, "keyboard focus remains visible");
-                assert_ne!(pixel(&frame, 11, y + 16), body, "only keyboard focus adds the outline (BL1349: ring inset 2 px)");
+                // BL5030 re-anchor: BL4446 moved the keyboard outline OUTSIDE the control
+                // (2 px gap + two 2 px strokes), so the ring no longer insets into the row;
+                // its left stroke lands just right of the row's 8 px edge (x = 9..10).
+                let before_px = |x: i32, y: i32| u32_to_rgb(before[(frame.px(y) as u32 * frame.size_px().0 + frame.px(x) as u32) as usize]);
+                let outline = (9..=10).any(|x| pixel(&frame, x, y + 16) != before_px(x, y + 16));
+                assert!(outline, "only keyboard focus adds the outline, outside the row (BL4446)");
                 assert_eq!(pixel(&frame, 13, y + 16), marker, "focus preserves the selection accent");
                 if scale == 2.0 && unified {
                     save_sidebar_review(&frame, name, "focused");

@@ -6,6 +6,7 @@
 //! on restart" with "Install Now" button (`accent` fill, 24 px height); all
 //! apps functional except system update and disk management which show
 //! disabled state with tooltip "Not available in live session".
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use std::time::{Duration, Instant};
 

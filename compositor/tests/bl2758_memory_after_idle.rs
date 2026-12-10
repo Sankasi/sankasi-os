@@ -12,6 +12,7 @@
 //! The full 8-hour test with 5 typical apps runs on the build host hardware via the
 //! coordinator's perf harness; this integration test validates the measurement
 //! infrastructure and catches regressions in CI.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use std::process::{Command, Stdio};
 use std::thread;

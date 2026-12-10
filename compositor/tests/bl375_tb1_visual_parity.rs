@@ -197,7 +197,7 @@ fn bl375_tb1_light_theme_parity() {
     };
 
     // Render the top bar headless in light theme.
-    let mut st = CompositorState::new(OutputConfig {
+    let st = CompositorState::new(OutputConfig {
         name: "BL375-LIGHT".into(),
         physical_size: (W, H),
         scale: 1.0,
@@ -275,7 +275,7 @@ fn bl375_compare_identical_buffers() {
 /// BL375: compare function detects single-pixel difference.
 #[test]
 fn bl375_compare_detects_single_pixel_diff() {
-    let mut ref_buf = vec![100u8; (W as usize) * (H as usize) * 4];
+    let ref_buf = vec![100u8; (W as usize) * (H as usize) * 4];
     let mut act_buf = ref_buf.clone();
     // Change one pixel at (10, 5).
     let idx = ((5 * W + 10) as usize) * 4;
@@ -290,7 +290,7 @@ fn bl375_compare_detects_single_pixel_diff() {
 /// BL375: compare function respects tolerance threshold.
 #[test]
 fn bl375_compare_respects_tolerance() {
-    let mut ref_buf = vec![100u8; (W as usize) * (H as usize) * 4];
+    let ref_buf = vec![100u8; (W as usize) * (H as usize) * 4];
     let mut act_buf = ref_buf.clone();
     let idx = 0;
     act_buf[idx] = 105; // delta = 5

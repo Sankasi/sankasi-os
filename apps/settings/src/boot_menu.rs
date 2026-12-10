@@ -3,6 +3,7 @@
 //! org.sankasi.bootmenu.set) to write or remove one GRUB drop-in, `/etc/default/grub.d/91-sankasi-menu.cfg`
 //! (`GRUB_TIMEOUT_STYLE=menu`, `GRUB_TIMEOUT=5`), and to run update-grub. Settings itself never writes under /etc: the state it shows
 //! is whether the drop-in exists.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use std::path::PathBuf;
 

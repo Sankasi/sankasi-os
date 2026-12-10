@@ -3,6 +3,7 @@
 //! Lists printers, allows adding a network printer, setting the default,
 //! and printing a test page. Uses a fake CUPS backend for testing so tests
 //! don't require a running cupsd or root access.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use serde::{Deserialize, Serialize};
 

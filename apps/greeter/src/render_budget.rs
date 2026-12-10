@@ -7,6 +7,7 @@
 //! Design decision: measured via custom probe at first focusable (a11y provider ready).
 //! The probe records monotonic timestamps at key initialization milestones and validates
 //! the total elapsed time against the budget.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use std::time::Instant;
 

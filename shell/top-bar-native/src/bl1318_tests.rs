@@ -1,6 +1,7 @@
 //! BL1318: App menu (☰) button must show selected fill when its popover is open.
 //! Evidence: gap-list item 5, topbar-review item 12.
 use super::*;
+#[allow(unused_imports)] // BL4845 warnings sweep
 use crate::popup::PopupKind;
 
 /// BL1318: app_grid_fill returns Some(selected) when open, None when closed.

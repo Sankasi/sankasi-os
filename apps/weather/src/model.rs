@@ -2,6 +2,7 @@
 //! (now, 24 hours, 10 days), the provider and the permission broker behind traits with fixtures, and Open-Meteo's answer parsed. Units,
 //! the forecast types, the stale caption and the location permission and source come from the crates `sankasi-weather`,
 //! `sankasi-weather-units` and its `bl2893_location`.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 use sankasi_weather::{DailyEntry, ForecastData, HourlyEntry};
 use sankasi_weather_units::bl2893_location::LocationPermission;
 use sankasi_weather_units::{TempUnit, WeatherPreferences, WindUnit};

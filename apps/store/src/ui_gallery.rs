@@ -90,7 +90,7 @@ fn placeholder(theme: &Theme) -> [u8; 3] {
 // addendum 2), which produces visible shadow even on dark backgrounds.
 
 /// The image of screenshot `url` once it is in the cache: (w, h, rgba).
-fn image_of(state: &StoreState, url: &str, target_w: u32) -> Option<std::rc::Rc<(u32, u32, Vec<u8>)>> {
+pub(crate) fn image_of(state: &StoreState, url: &str, target_w: u32) -> Option<std::rc::Rc<(u32, u32, Vec<u8>)>> {
     let cache = state.screenshot_cache.as_ref().filter(|_| !url.is_empty())?;
     let path = cache.get_or_fetch(url);
     if path.exists() {

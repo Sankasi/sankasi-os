@@ -260,7 +260,9 @@ fn glass_applied_values_on_both_paths() {
                 // only a backdrop that fails 4.5:1 text contrast triggers
                 if p.name != "chrome" {
                     let want_sat = crate::shell::glass::material_saturation(p.name) as f64;
-                    assert!((a.saturation - want_sat).abs() < 0.03, "{} {} {:?}: saturation {:.2} against the table's {want_sat}", p.name, if dark { "dark" } else { "light" }, path, a.saturation);
+                    // BL5010: the dark saturations rose to 1.7, and the measured chroma read (HSV around the Rec. 709 luma) undershoots the
+                    // luma-based factor a little more as it grows (1.6 measured ~1.57; 1.7 measures ~1.65): the same tolerance BL4141 documents
+                    assert!((a.saturation - want_sat).abs() < 0.06, "{} {} {:?}: saturation {:.2} against the table's {want_sat}", p.name, if dark { "dark" } else { "light" }, path, a.saturation);
                 }
                 if dark {
                     let want = 1.0 - spec("tint_alpha");

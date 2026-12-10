@@ -2,6 +2,7 @@
 //! rules of that locale: case-insensitive, accents handled the locale's way (in Swedish a-umlaut sorts after z, in German
 //! next to a), and digit runs compare as numbers (file2 before file10). The C and POSIX locales keep plain
 //! case-folded order, as before.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 use icu_collator::{Collator, CollatorOptions, Numeric, Strength};
 use icu_locid::Locale;
 use std::cell::RefCell;

@@ -5,6 +5,7 @@
 //! valid key shows success checkmark 16 px within instant (80 ms) per
 //! look-and-feel.md §9; invalid key shows inline danger caption per
 //! installer-and-notifications.md §2.2.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use std::time::Duration;
 

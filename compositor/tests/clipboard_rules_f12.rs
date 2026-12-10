@@ -2,6 +2,7 @@
 //! sandboxed client gets no secret or classified data, nothing reads the selection without the focus, and a drag is
 //! offered only to clients the rules let have it. The table itself is tested in platform/permissions.
 #![cfg(feature = "wayland")]
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 use sankasi_compositor::state::{CompositorState, OutputConfig, WindowId};
 use sankasi_compositor::wayland_socket::{peer_in_a_sandbox, WaylandSocket};
 use std::os::fd::AsFd;

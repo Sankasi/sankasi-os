@@ -17,11 +17,12 @@ fn bl1406_notification_badge_is_6px_round_danger_dot() {
     let mut pm = Pixmap::new(pm_w, pm_h).expect("BL1406: pixmap");
 
     // Draw the notification dot at element origin (4, 4) with unread=1.
-    crate::glyphs::draw_notification_dot(&mut pm, 4.0, 4.0, elem_w, 1, theme.danger, scale);
+    crate::glyphs::draw_notification_dot(&mut pm, 4.0, 4.0, elem_w, elem_h, 1, theme.danger, scale);
 
-    // The dot centre is at (4 + 28 - 5, 4 + 5) = (27, 9) with radius 3.
-    let cx = 27_u32;
-    let cy = 9_u32;
+    // BL5071: the dot hugs the 18 px glyph's top-right corner:
+    // centre at (4 + 28/2 + 18/2 + 2, 4 + 28/2 - 18/2 - 2) = (29, 7), radius 3.
+    let cx = 29_u32;
+    let cy = 7_u32;
 
     // Centre pixel must be opaque danger colour.
     let centre = pm.pixel(cx, cy).expect("BL1406: centre pixel");
@@ -70,10 +71,10 @@ fn bl1406_notification_badge_uses_danger_token_in_both_themes() {
     for theme_fn in [sankasi_ui::theme::Theme::dark, sankasi_ui::theme::Theme::light] {
         let theme = theme_fn();
         let mut pm = Pixmap::new(40, 40).expect("BL1406: pixmap");
-        crate::glyphs::draw_notification_dot(&mut pm, 4.0, 4.0, 28.0, 1, theme.danger, 1.0);
+        crate::glyphs::draw_notification_dot(&mut pm, 4.0, 4.0, 28.0, 28.0, 1, theme.danger, 1.0);
 
-        // Centre pixel must match this theme's danger token exactly.
-        let centre = pm.pixel(27, 9).expect("BL1406: centre pixel");
+        // Centre pixel must match this theme's danger token exactly (BL5071 glyph-anchored position).
+        let centre = pm.pixel(29, 7).expect("BL1406: centre pixel");
         assert_eq!(
             [centre.red(), centre.green(), centre.blue()],
             [theme.danger[0], theme.danger[1], theme.danger[2]],
@@ -83,19 +84,19 @@ fn bl1406_notification_badge_uses_danger_token_in_both_themes() {
     }
 }
 
-/// BL1406: badge position is at top-right of the notification element
-/// (x + width - 5, y + 5), matching spec §Top Bar placement.
+/// BL1406 (BL5071): badge position hugs the 18 px glyph's top-right corner
+/// (x + w/2 + 18/2 + 2, y + h/2 - 18/2 - 2), anchored to the bell glyph.
 #[test]
 fn bl1406_notification_badge_position_is_top_right_of_element() {
     let elem_x = 10.0_f32;
     let elem_y = 0.0_f32;
-    let elem_w = 28.0_f32;
-    let expected_cx = (elem_x + elem_w - 5.0) as u32; // 33
-    let expected_cy = (elem_y + 5.0) as u32;           // 5
+    let (elem_w, elem_h) = (28.0_f32, 28.0_f32);
+    let expected_cx = (elem_x + elem_w / 2.0 + 18.0 / 2.0 + 2.0) as u32; // 35
+    let expected_cy = (elem_y + elem_h / 2.0 - 18.0 / 2.0 - 2.0) as u32; // 3
 
     let theme = sankasi_ui::theme::Theme::dark();
     let mut pm = Pixmap::new(60, 40).expect("BL1406: pixmap");
-    crate::glyphs::draw_notification_dot(&mut pm, elem_x, elem_y, elem_w, 1, theme.danger, 1.0);
+    crate::glyphs::draw_notification_dot(&mut pm, elem_x, elem_y, elem_w, elem_h, 1, theme.danger, 1.0);
 
     // Centre pixel must be opaque danger colour at the expected position.
     let centre = pm.pixel(expected_cx, expected_cy).expect("BL1406: centre pixel");

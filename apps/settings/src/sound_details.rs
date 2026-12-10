@@ -1,5 +1,6 @@
 //! BL4964: which Sound device rows have their hardware details expanded
 //! (raw description, latency, sample rate) behind the row's details chevron.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use std::cell::RefCell;
 use std::collections::HashSet;

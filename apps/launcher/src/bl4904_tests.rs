@@ -3,7 +3,7 @@
 //! re-export of `sankasi_ui::theme`), so Large text and Increase contrast from
 //! Settings > Accessibility reach the launcher without a restart.
 
-use sankasi_toolkit::theme::{current_theme, theme_for_home, A11yPrefs, Theme, LARGE_TEXT_SCALE};
+use sankasi_toolkit::theme::{current_theme, theme_for_home, Theme, LARGE_TEXT_SCALE};
 use std::path::PathBuf;
 
 fn home(tag: &str) -> PathBuf {

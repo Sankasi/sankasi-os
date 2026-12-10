@@ -49,7 +49,7 @@ fn bl2425_suspend_icon_uses_text_secondary_not_accent() {
 
         // Compute expected chip colours: mix(raised, tint, 0.18) per the rendering code
         let mix = |base: [u8; 3], tint: [u8; 3], a: f32| -> [u8; 3] {
-            std::array::from_fn(|i| ((base[i] as f32 * (1.0 - a) + tint[i] as f32 * a).round() as u8))
+            std::array::from_fn(|i| (base[i] as f32 * (1.0 - a) + tint[i] as f32 * a).round() as u8)
         };
         let dist = |a: [u8; 3], b: [u8; 3]| -> i32 {
             a.iter().zip(b.iter()).map(|(x, y)| (*x as i32 - *y as i32).abs()).sum()

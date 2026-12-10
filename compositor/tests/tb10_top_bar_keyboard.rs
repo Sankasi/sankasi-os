@@ -5,6 +5,7 @@
 //! pumps until the BAR creates (or removes) its popup layer-shell surface, and
 //! asserts the surface appeared/disappeared. No shortcuts: the bar must actually
 //! handle the event and create/destroy the popup itself.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 #![cfg(feature = "wayland")]
 

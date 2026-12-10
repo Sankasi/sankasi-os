@@ -370,7 +370,7 @@ fn parse_review(v: &serde_json::Value) -> Review {
     let raw = i("rating");
     let rating = if raw > 5 { ((raw + 10) / 20).clamp(1, 5) } else { raw.clamp(0, 5) } as u8;
     let date = match v.get("date_created").and_then(|d| d.as_f64()) {
-        Some(t) => sankasi_updates::format_timestamp(t as u64).split(' ').next().unwrap_or("").to_string(),
+        Some(t) => sankasi_updates::format_timestamp_local(t as u64).split(' ').next().unwrap_or("").to_string(),
         None => s("date"),
     };
     Review {

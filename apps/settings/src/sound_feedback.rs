@@ -1,5 +1,6 @@
 //! Live Sound-pane feedback. Audio samples are reduced to peaks in memory;
 //! capture and playback processes belong to this pane and stop when it leaves.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 use crate::sound::SoundState;
 use sankasi_toolkit::controls::Tween;
 use std::{

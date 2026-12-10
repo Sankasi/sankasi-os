@@ -1,4 +1,5 @@
 //! BL1663 / BL1664: symbolic links, hard links and inode information. Typed calls only (no shell strings).
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};

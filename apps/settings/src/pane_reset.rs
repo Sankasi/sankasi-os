@@ -3,6 +3,7 @@
 //! ones kept in desktop.json are reset by ONE `desktop_config::update`, so the reset is atomic and persists across a reboot with the file;
 //! Sound's live settings (PipeWire) are set after it and, if one fails, everything is put back. A reset touches only the pane's own
 //! settings, never another pane's, and lists what it will change (only the settings that are not at their default already).
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 use crate::bl3337_defaults_reset::{ConfirmState, UndoSnapshot, UNDO_TOAST_MS};
 use crate::desktop_config::DesktopConfig;
 use std::cell::RefCell;

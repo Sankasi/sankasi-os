@@ -56,7 +56,7 @@ fn bl4491_eta_is_shown_only_when_known() {
     draw_frame(&mut buf_without, &theme, &mut font, &state_without);
     // Compare pixel-by-pixel: the ETA version must differ from the no-ETA version
     // somewhere in the rendered frame (the ETA text line adds ink).
-    let (bw, bh) = buf_with.size_px();
+    let (_bw, _bh) = buf_with.size_px();
     let pw = buf_with.pixels();
     let pn = buf_without.pixels();
     let mut diff_count = 0usize;

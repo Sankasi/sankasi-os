@@ -125,7 +125,7 @@ fn bl1436_icon_at_scale2_is_36px_in_56px_target() {
         if let Some((min_x, min_y, max_x, max_y)) = icon_bounds(&pm) {
             let icon_w = (max_x - min_x + 1) as f32;
             let icon_h = (max_y - min_y + 1) as f32;
-            let expected_physical = ICON_LOGICAL_PX * scale; // 36px
+            let _expected_physical = ICON_LOGICAL_PX * scale; // 36px
 
             // At scale 2, icon must fit within 56px physical target.
             assert!(

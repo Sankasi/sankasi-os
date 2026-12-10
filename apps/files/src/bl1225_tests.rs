@@ -92,9 +92,9 @@ fn bl1225_painter_uses_fixed_sort_cells_and_right_aligns_different_size_values()
             // BL4227: sort target widths come from list_columns; derive expected
             // values dynamically instead of hardcoding stale pixel constants.
             let (_, size_x, type_x, mod_x, end) = view::list_columns(sidebar, width);
-            let expected_size_w = if type_x > size_x { type_x - size_x } else { 0 };
-            let expected_type_w = if mod_x > type_x { mod_x - type_x } else { 0 };
-            let expected_date_w = if end > mod_x { end - mod_x } else { 0 };
+            let _expected_size_w = if type_x > size_x { type_x - size_x } else { 0 };
+            let _expected_type_w = if mod_x > type_x { mod_x - type_x } else { 0 };
+            let _expected_date_w = if end > mod_x { end - mod_x } else { 0 };
             let hits = controls::all();
 // BL3806: packed-cell layout — verify sort hits exist for each present column.
             // Column presence is determined by list_columns positional output.

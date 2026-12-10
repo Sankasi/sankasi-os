@@ -9,7 +9,6 @@
 ///    toggle action — only panel selection.
 use super::*;
 use crate::layout;
-use crate::panels::Panel;
 use crate::state::SettingsState;
 use sankasi_ui::theme::Theme;
 use std::time::Instant;

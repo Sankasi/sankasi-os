@@ -1,6 +1,7 @@
 //! FX7: the Files window geometry that more than one part needs. The sidebar width comes from design/tokens.json
 //! (`files.sidebar`: default, min, max); the person can drag its edge, which sets the live width (remembered in the
 //! app state). Everything that used to hard-code 200 asks `sidebar_w()`.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use std::cell::Cell;
 

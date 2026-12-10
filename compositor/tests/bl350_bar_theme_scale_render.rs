@@ -11,8 +11,9 @@
 //! Bar height: BAR_HEIGHT = 28 logical pixels.
 //! Background fill: titlebar token with tint alpha 0.88 (dark) / 0.90 (light).
 //! Bottom edge: 1px hairline using border token at 40% opacity.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
-use tiny_skia::{Color, FillRule, Paint, Pixmap, Transform};
+use tiny_skia::{FillRule, Paint, Pixmap, Transform};
 
 const BAR_HEIGHT: u32 = 28;
 const BAR_WIDTH_LOGICAL: u32 = 1920;

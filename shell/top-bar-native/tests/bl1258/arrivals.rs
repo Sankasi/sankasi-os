@@ -165,7 +165,7 @@ fn bl1258_live_arrivals_keep_container_stationary_and_remote_dnd_repaints() {
         // Verify the top bar repainted with non-background content in the status area
         // (the bell-off glyph region) rather than checking a hardcoded white-thumb offset.
         let mut dnd_content = 0u32;
-        let bg = [0u8, 0, 0]; // background is near-black in dark theme
+        let _bg = [0u8, 0, 0]; // background is near-black in dark theme
         // Scan the status icon row area (y ~114 at scale 1, x ~260-320) for non-bg pixels.
         let y_start = 110 * p.width as usize;
         let y_end = 120 * p.width as usize;

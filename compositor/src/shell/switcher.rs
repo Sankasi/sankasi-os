@@ -934,7 +934,12 @@ fn scrim(pixels: &mut [u8]) {
 /// Shell overlays use the same strong frost as the bar and popovers. Preserve
 /// a larger configured radius while filtering fine wallpaper detail consistently.
 pub fn blur_radius(_state: &CompositorState) -> u32 {
-    // depth-text-glass.md section 4.1: the switcher's own radius (28), not the generic output radius
+    // depth-text-glass.md section 4.1: the switcher's own radius from its material row, not the generic output radius
+    glass::material_blur("switcher")
+}
+
+/// BL5045: the shipped frost radius, exposed for the material-band test.
+pub fn blur_radius_for_test() -> u32 {
     glass::material_blur("switcher")
 }
 
@@ -1010,10 +1015,10 @@ fn draw_at(pixels: &mut [u8], w: u32, h: u32, state: &CompositorState, scale: u3
             }
         }
     }
-    // depth-text-glass.md section 4.1: the glass tints at the switcher material's alpha (0.64 dark, 0.70 light); no sheen and no bright
+    // BL5045: the glass tints at the switcher material's alpha (0.40 both looks, the Liquid Glass band ceiling); no sheen and no bright
     // rim along the top (section 3.3: the old highlight is retired); the perimeter is the uniform edge_definition line below
     let switcher_dark = state.active_theme.variant == "dark";
-    let tint_alpha = glass::material_mode_num("switcher", "tint_alpha", switcher_dark).unwrap_or(0.64);
+    let tint_alpha = glass::material_mode_num("switcher", "tint_alpha", switcher_dark).unwrap_or(0.40);
     fill_rr(pixels, w, h, p, R_PANEL * sf, surface, if reduced { 255 } else { (tint_alpha * 255.0).round() as u8 });
     if !reduced {
         // BL1398: one continuous lower scrim keeps body labels readable over
@@ -1023,7 +1028,7 @@ fn draw_at(pixels: &mut [u8], w: u32, h: u32, state: &CompositorState, scale: u3
         let min_h = cards.iter().map(|c| c.height).min().unwrap_or(CARD_H);
         let label_top = p.y + ((m.pad_y + min_h - (CARD_H - INSET - THUMB_H) + 8) * s) as i32;
         for y in label_top.max(0)..(p.y + p.height as i32).min(h as i32) {
-            let alpha = 140.0 * ((y - label_top) as f32 / (8 * s) as f32).clamp(0.0, 1.0);
+            let alpha = 160.0 * ((y - label_top) as f32 / (8 * s) as f32).clamp(0.0, 1.0);
             for x in p.x.max(0)..(p.x + p.width as i32).min(w as i32) {
                 let cov = (0.5 - rr_sdf(x, y, p.x as f32, p.y as f32, p.width as f32, p.height as f32, R_PANEL * sf)).clamp(0.0, 1.0);
                 blend_px(pixels, w, h, x, y, surface, cov * alpha / 255.0);
@@ -1878,9 +1883,9 @@ mod tests {
     /// gradient, a smaller step than the same divider outside the panel.
     #[test]
     fn bl2251_bl2349_switcher_material_table_and_seam_over_two_tiled_windows() {
-        assert_eq!(glass::material_blur("switcher"), 26, "rev1 section 2.1: 26 (was 28)");
-        assert!((glass::material_saturation("switcher") - 0.90).abs() < 1e-6, "rev1 section 2.1: 0.90 (was 0.85)");
-        for (dark, tint, noise, edge) in [(true, 0.64, 0.016, 0.10), (false, 0.70, 0.014, 0.14)] {
+        assert_eq!(glass::material_blur("switcher"), 48, "BL5045: the shared Liquid Glass band dark blur 48 (was 26)");
+        assert!((glass::material_saturation("switcher") - 1.7).abs() < 1e-6, "BL5045: the shared Liquid Glass band dark saturation 1.7 (was 0.90)");
+        for (dark, tint, noise, edge) in [(true, 0.40, 0.016, 0.10), (false, 0.40, 0.014, 0.14)] {
             assert!((glass::material_mode_num("switcher", "tint_alpha", dark).unwrap() - tint).abs() < 1e-6, "tint dark={dark}");
             assert!((glass::material_mode_num("switcher", "noise", dark).unwrap() - noise).abs() < 1e-6, "noise dark={dark}");
             assert!((glass::edge_definition("switcher", dark) - edge).abs() < 1e-6, "edge dark={dark}");
@@ -2834,12 +2839,11 @@ mod tests {
         }
     }
 
-    /// switcher-tiles.md 3.1 (design review 2026-11-28-2049): the selected tile's fill is the selection token at 0.18 and its one edge line is the
-    /// 1 px inset edge_definition at 0.10 (dark): no other ring, in particular not the unselected tiles' quiet 0.06 line stacked under it.
-    #[test]
-    /// BL3737: BL4014 replaced the 0.10 edge line with a filled selection background.
-    /// The selected tile now has a selection fill (accent @ alpha) and no edge line;
-    /// unselected tiles have neither fill nor edge line.
+    // switcher-tiles.md 3.1 (design review 2026-11-28-2049): the selected tile's fill is the selection token at 0.18 and its one edge line is the
+    // 1 px inset edge_definition at 0.10 (dark): no other ring, in particular not the unselected tiles' quiet 0.06 line stacked under it.
+    // BL3737: BL4014 replaced the 0.10 edge line with a filled selection background.
+    // The selected tile now has a selection fill (accent @ alpha) and no edge line;
+    // unselected tiles have neither fill nor edge line.
     #[test]
     fn the_selected_tile_has_the_0_10_edge_line_alone_over_its_0_18_fill() {
         let mut s = desk();

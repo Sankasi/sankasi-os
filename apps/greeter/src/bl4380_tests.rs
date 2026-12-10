@@ -74,7 +74,7 @@ fn bl4380_the_placeholder_dims_while_focused_and_the_caret_blinks() {
     let mut ui2 = GreeterUi::new(&login);
     ui2.login_focus = LoginFocus::SignIn;
     let unfocused = draw(&login, &mut ui2, w, h);
-    let (px, py, pw, _ph) = field_rect(&ui);
+    let (px, py, _pw, _ph) = field_rect(&ui);
     // The empty field's inside differs between focused and unfocused (placeholder dim + caret on).
     let mut inside_diffs = 0;
     for y in (py + 10)..(py + 34) {

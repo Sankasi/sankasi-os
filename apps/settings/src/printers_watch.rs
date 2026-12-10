@@ -1,6 +1,7 @@
 //! BL2628: the Printers pane follows CUPS. cupsd's D-Bus notifier (`org.cups.cupsd.Notifier` on the system bus) says when a printer was
 //! added, removed, changed or changed state; a worker thread listens while the pane is showing, a burst of signals is merged
 //! (`Coalescer`), and the pane's list is read again at most `COALESCE` after the first one, well inside 500 ms.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use std::sync::mpsc;
 use std::time::{Duration, Instant};

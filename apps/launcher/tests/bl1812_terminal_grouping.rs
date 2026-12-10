@@ -3,7 +3,6 @@
 //! emulators are hidden from Recent. Visual per design spec (pending).
 //! Evidence: review 2026-11-27-2252 screen 03-launcher-grid.
 
-use std::path::PathBuf;
 
 /// Write a .desktop file into the given directory.
 fn write_desktop(dir: &std::path::Path, stem: &str, lines: &[(&str, &str)]) {
@@ -26,11 +25,14 @@ fn bl1812_two_terminals_share_fallback_icon() {
 
     write_desktop(&dir, "sankasi-terminal", &[
         ("Name", "Terminal"),
+        ("TryExec", "sh"),
+        ("TryExec", "sh"),
         ("Exec", "/usr/bin/sankasi-terminal"),
         ("Categories", "Utility;TerminalEmulator;"),
     ]);
     write_desktop(&dir, "xterm", &[
         ("Name", "XTerm"),
+        ("TryExec", "sh"),
         ("Exec", "/usr/bin/xterm"),
         ("Categories", "Utility;TerminalEmulator;"),
     ]);
@@ -61,6 +63,7 @@ fn bl1812_nodisplay_terminal_is_excluded() {
 
     write_desktop(&dir, "visible-terminal", &[
         ("Name", "Terminal"),
+        ("TryExec", "sh"),
         ("Exec", "/usr/bin/terminal"),
         ("Categories", "Utility;TerminalEmulator;"),
     ]);
@@ -89,6 +92,7 @@ fn bl1812_hidden_terminal_is_excluded() {
 
     write_desktop(&dir, "visible-terminal", &[
         ("Name", "Terminal"),
+        ("TryExec", "sh"),
         ("Exec", "/usr/bin/terminal"),
         ("Categories", "Utility;TerminalEmulator;"),
     ]);
@@ -191,6 +195,7 @@ fn bl1812_only_show_in_filters_foreign_terminals() {
 
     write_desktop(&dir, "sankasi-terminal", &[
         ("Name", "Terminal"),
+        ("TryExec", "sh"),
         ("Exec", "/usr/bin/sankasi-terminal"),
         ("Categories", "Utility;TerminalEmulator;"),
     ]);

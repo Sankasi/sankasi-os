@@ -1,5 +1,6 @@
 //! Settings application state: panel navigation, persisted preferences,
 //! and delegation to individual panel renderers.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use sankasi_toolkit::render::Renderer;
 use sankasi_toolkit::text::FontCache;
@@ -536,6 +537,8 @@ impl SettingsState {
             }
             // BL4389: the Keyboard pane's focused shortcuts search takes typing before the global search
             if matches!(PANELS[self.active], Panel::Keyboard) && crate::panels::hits::shortcut_search_type(ch) { continue; }
+            // BL5082: the Keyboard pane's focused key-repeat test field takes typing before the global search
+            if matches!(PANELS[self.active], Panel::Keyboard) && crate::panels::hits::repeat_test_type(ch) { continue; }
             // BL4954: the Notifications history view's search takes typing while it is open
             if matches!(PANELS[self.active], Panel::Notifications) && crate::panels::notif_history_open() { crate::panels::notif_history_type(ch); continue; }
             if crate::panels::hostname_editing() { crate::panels::hostname_type(ch); }
@@ -549,6 +552,8 @@ impl SettingsState {
         if matches!(PANELS[self.active], Panel::Startup) && crate::panels::startup::key(keycode) { return true; }
         if matches!(PANELS[self.active], Panel::DateTime) && crate::panels::datetime::key(keycode) { return true; }
         if matches!(PANELS[self.active], Panel::Keyboard) && crate::panels::hits::shortcut_search_key(keycode) { return true; }
+        // BL5082: the repeat test field takes Backspace and Esc while focused
+        if matches!(PANELS[self.active], Panel::Keyboard) && crate::panels::hits::repeat_test_key(keycode) { return true; }
         if matches!(PANELS[self.active], Panel::Users) && (crate::panels::users_flow::key(keycode) || crate::panels::online_accounts::key(keycode)) { return true; }
         // BL4954: the Notifications history view's search takes Backspace while it is open
         if matches!(PANELS[self.active], Panel::Notifications) && crate::panels::notif_history_open() {
@@ -1069,6 +1074,13 @@ impl SettingsState {
                 self.browse_categories();
                 return;
             }
+            // BL5051: a suggestion chip in the empty state runs that term as the new query
+            if let Some(i) = crate::panels::links_ui::suggestion_at(x, y) {
+                if let Some(term) = crate::panels::links_ui::SUGGESTIONS.get(i) {
+                    self.set_search_query(term);
+                }
+                return;
+            }
             if let Some(i) = crate::search_view::result_at(x, y, self.search_results.len()) {
                 self.open_search_result(i);
             }
@@ -1290,12 +1302,17 @@ impl SettingsState {
         let footer = if crate::pane_reset::has_reset(PANELS[active].label()) { crate::panels::links_ui::FOOTER_H } else { 0 };
         // BL3937/BL3956: a pane with the Reset footer band ends 24 px above the band (the band is its bottom padding: the content does not scroll
         // under it and the button is never covered); a pane without one keeps the 20 px bottom padding of BL3901
-        let bottom_inset = if footer > 0 { footer } else { bottom_pad };
+        // BL5085: the bottom inset over the Reset footer band is the band's height PLUS 16 px
+        // (design review 2026-12-09-1544): content may never scroll under the fixed footer, and
+        // the last control keeps a full 16 px gap above the band on every page that has one.
+        let bottom_inset = if footer > 0 { footer + 16 } else { bottom_pad };
         // BL4020 (look-and-feel 6.1, design: still failing on screens 20-28): the clearance under the last content row is space.8 (32 px) before the viewport's bottom,
         // and the Reset footer band is the bottom of a pane's viewport. The frame reserved only 24 above the band, so a pane with a footer ended 8 px short of the
         // rule (a pane without one keeps its 56 under the window's bottom edge: the 32 inset of BL3989 and 24 more).
-        // BL4388: never less than 24 px (layout::SCROLL_END_PAD) between the last row and the band or the edge
-        let clearance: i32 = if footer > 0 { 32 } else { crate::layout::SCROLL_END_PAD };
+        // BL5035: panes WITHOUT a footer used SCROLL_END_PAD (24) as the clearance, so the last
+        // content row always ended 8 px short of the 32 px rule at end-of-scroll (bl4041's
+        // Network failure). Every pane now reserves the full space.8 32 px.
+        let clearance: i32 = 32;
         let max = if scrolls { (crate::panels::content_bottom() + sy + clearance - (view_h - bottom_inset)).max(0) } else { 0 };
         self.max_scroll.set(max);
         if sy > max {
@@ -1304,16 +1321,38 @@ impl SettingsState {
         // BL2070: a deep link's section goes to the top of the view; once the pane has settled there, focus goes to its
         // first control (the frame after a scroll, when the controls are where they will stay)
         let mut moved = false;
+        let mut hold_section: Option<&'static str> = None;
         if let Some(section) = self.pending_section.borrow_mut().take() {
             if let Some(top) = crate::panels::section_top(section) {
                 let want = (top - y).clamp(0, max);
+                // BL5030: the pane snapshot arrives from a background worker, so the
+                // bound this draw computed can predate the section (Network's empty
+                // state vs the full pane). If the clamp ate the whole scroll, keep the
+                // request alive so the next frame - with the true bound - still lands
+                // the heading at the top, instead of dropping it at the viewport edge.
+                // BL5030: hold the request only when even the clamped scroll leaves
+                // the heading below the viewport (the bound predates the section -
+                // the worker snapshot can still be showing the empty state). A
+                // partial scroll that lands it inside the viewport is fine.
+                let landing = top - (top - y).clamp(0, max);
+                if landing >= view_h as i32 {
+                    hold_section = Some(section);
+                }
                 if want != self.scroll_y.get() {
                     self.scroll_y.set(want);
                     self.last_scroll.set(Some(std::time::Instant::now()));
                     moved = true;
                 }
                 *self.pending_focus.borrow_mut() = Some(section);
+            } else {
+                // BL5030: this draw did not paint the section (the pane snapshot can
+                // still be showing the empty state); keep the deep link alive so the
+                // frame with the real content scrolls to it, instead of dropping it.
+                hold_section = Some(section);
             }
+        }
+        if let Some(held) = hold_section {
+            *self.pending_section.borrow_mut() = Some(held);
         }
         if !moved {
             if let Some(section) = self.pending_focus.borrow_mut().take() {
@@ -2313,15 +2352,17 @@ mod bl583_tests {
         st.set_search_query("mute");
         let n = st.search_results().len();
         assert!(n >= 1);
-        // BL3470: a setting named Mute ranks above the Sound pane that only mentions it, so the first result is the setting
-        assert_eq!(st.search_results()[0].option_match, Some("Mute"));
+        // BL3470/BL4997: the vocabulary names sections, not raw switch labels - the query
+        // "mute" lands in the Notifications "Do Not Disturb" section (its declared terms
+        // include mute), ranked by relevance, and Enter opens that pane and highlights it.
+        assert_eq!(st.search_results()[0].option_match, Some("Do Not Disturb"));
         assert!(st.search_key(108) || n == 1);
         assert!(st.search_selected() < n);
         assert!(st.search_key(103) || n == 1, "Up goes back to the first");
         assert!(st.search_key(28), "Enter opens the selected result");
         assert!(!st.is_searching());
-        assert_eq!(st.highlight_option(), Some("Mute"));
-        assert_eq!(PANELS[st.active_panel_index()].label(), "Sound");
+        assert_eq!(st.highlight_option(), Some("Do Not Disturb"));
+        assert_eq!(PANELS[st.active_panel_index()].label(), "Notifications");
     }
 
     #[test]
@@ -2451,6 +2492,30 @@ mod bl400_rendered_search_tests {
         SHOWN.with(|s| s.set(show_bar));
         assert!(SHOWN.with(|s| s.get()),
             "BL3989: scrollbar must be visible when max_scroll > 0");
+    }
+
+    /// BL5051: the empty state's suggestion chips are drawn and a click on one runs that term as the new query.
+    #[test]
+    fn bl5051_empty_state_suggestion_chip_click_runs_the_term() {
+        let mut state = SettingsState::new();
+        state.set_search_query("zzqqx no such setting");
+        assert!(state.is_searching());
+        assert!(state.search_results().is_empty(), "the query matches nothing");
+        // draw the results view so the empty state (and its chips) register their rects
+        let theme = Theme::dark();
+        let mut renderer = Renderer::new(1040, 700);
+        renderer.clear(theme.bg);
+        let mut font = FontCache::new(13.0);
+        state.draw_active_panel(&mut renderer, &theme, &mut font, 272, 16, 736);
+        // each chip has a rect, centred under the body line
+        for i in 0..crate::panels::links_ui::SUGGESTIONS.len() {
+            assert!(crate::panels::links_ui::suggestion_rect(i).is_some(), "chip {i} was drawn");
+        }
+        // a click on the Sound chip runs that query and finds results
+        let (x, y, w, h) = crate::panels::links_ui::suggestion_rect(1).unwrap();
+        state.handle_click(x + w / 2, y + h / 2);
+        assert_eq!(state.search_query(), "Sound");
+        assert!(!state.search_results().is_empty(), "the suggested term finds settings");
     }
 
 }

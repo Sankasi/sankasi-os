@@ -177,7 +177,7 @@ mod bl2636_update_list_tests {
         );
         s.update_item_status
             .insert("pkg-queued".into(), crate::state::ItemUpdateStatus::Queued);
-        let (b, w, _h) = frame(&s, &theme, 1200, 900);
+        let (_b, _w, _h) = frame(&s, &theme, 1200, 900);
         let hits = s.update_hits.borrow().clone();
         // No Update buttons visible during bulk update
         assert!(

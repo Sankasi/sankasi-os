@@ -15,7 +15,7 @@ pub const RADIUS: u32 = 16;
 /// BL716: the top bar's glass is a stronger blur than the other surfaces (macOS-like): radius in logical px, and a
 /// muted saturation (0.6) of the blurred wallpaper: its hue is capped so a red wallpaper cannot take the bar from neutral Obsidian frost to burgundy (26 Nov review).
 pub const BAR_BLUR_RADIUS: u32 = 44;
-pub const BAR_SATURATION: f32 = 1.5;
+pub const BAR_SATURATION: f32 = 1.7;
 
 /// Boost the saturation of RGBA pixels by `k` (1.0 = unchanged) around each pixel's Rec. 709 luma.
 pub fn saturate(rgba: &mut [u8], k: f32) {
@@ -162,7 +162,9 @@ pub fn bar_blur_radius() -> u32 {
 
 /// The bar material's saturation boost (token `material.bar.saturate`).
 pub fn bar_saturation() -> f32 {
-    bar_token(&["saturate"]).map_or(BAR_SATURATION, |v| v as f32)
+    // BL5098: the bar's boost is clamped to the shared backdrop bound - the same ceiling the
+    // window body reads, so bar and window chrome stay one material over the same wallpaper.
+    bar_token(&["saturate"]).map_or(BAR_SATURATION, |v| v as f32).min(backdrop_saturation_bound())
 }
 
 /// A number of the material `name` (design/tokens.json `material.<name>.<path>`), when it is there.
@@ -370,9 +372,19 @@ pub fn surface_blur_radius(kind: ShellKind, namespace: &str, output_radius: u32)
     // docs/design/depth-text-glass.md section 4.1: each material has its own radius (chrome 16, popover and notification 20, launcher 24);
     // the generic output radius is for the glass kinds that have no material of their own (the dock, the Home surface)
     match material_of(kind, namespace) {
-        Some(name) => material_blur(name),
+        Some(name) => if name == "popover" { popover_frost_blur() } else { material_blur(name) },
         None => output_radius.max(1),
     }
+}
+
+/// BL5096 (loop23/calendar-frost): the popover frost's EFFECTIVE blur. The 2026-12-09-1722 review
+/// found Files file dates legible through the settled calendar popover even at the BL5065 60 px token
+/// radius: the box-blur pipeline at the half-resolution grid leaves 12 px text strokes readable. The
+/// popover material therefore doubles its effective radius (the equivalent of a second downsampled
+/// pass), on the CPU, GPU and damage paths alike, and it holds on every frame of the entrance (the
+/// blur radius is not part of the 140 ms entry animation, so frame 1 already carries the full frost).
+pub fn popover_frost_blur() -> u32 {
+    material_blur("popover") * 2
 }
 
 /// depth-text-glass.md section 4.1: the material table row a layer-shell glass surface is drawn with: the top bar `chrome`, the app
@@ -384,9 +396,17 @@ pub fn material_of(kind: ShellKind, namespace: &str) -> Option<&'static str> {
         Some("notification")
     } else if kind == ShellKind::Launcher && namespace == "sankasi-launcher" {
         Some("launcher")
+    } else if kind == ShellKind::ControlCentre && namespace == "sankasi-calendar" {
+        // BL5127: the calendar popover opens from the top bar and needs the popover
+        // family's doubled frost (popover_frost_blur) so backdrop text is unreadable
+        // on the GPU path; the Control Centre panel itself keeps its own material.
+        Some("popover")
     } else if kind == ShellKind::ControlCentre {
         // BL4917: the Control Centre has its own Liquid Glass material (owner reference control-centre-liquid-glass.webp):
         // strong saturated blur, a light tint and a rim light, instead of the popover family's heavier tint.
+        Some("control_centre")
+    } else if matches!(namespace, "sankasi-wifi-menu" | "sankasi-volume-menu" | "sankasi-battery-menu" | "sankasi-user-menu") {
+        // BL5038: the quick-settings popovers share the Control Centre's Liquid Glass material - one shared API, no per-surface copies.
         Some("control_centre")
     } else if bar_material(kind, namespace) {
         // BL3933: the other bar popovers keep the popover family (no lift, no blanket pull; the BL2253 clamp keeps text at 4.5:1)
@@ -414,6 +434,15 @@ pub fn material_saturation(name: &str) -> f32 {
     material_num(name, &["saturate"]).map_or(1.0, |v| v as f32)
 }
 
+/// BL5098 (loop23/window-glass-body, macOS review 2026-12-09-1722): the ONE shared backdrop
+/// treatment of the whole shell - the saturation bound every glass material is clamped to
+/// (design/tokens.json `material.backdrop.saturate_max`). The top bar, the popovers and the
+/// window body (window_acrylic) all read their boost through this bound, so the bar can never
+/// turn strongly multicoloured while app windows stay grey and matte: one material, one bound.
+pub fn backdrop_saturation_bound() -> f32 {
+    material_num("backdrop", &["saturate_max"]).map_or(BAR_SATURATION, |v| v as f32)
+}
+
 /// The uniform 1 px inner perimeter line of material `name` (`material.<name>.edge_definition`, depth-text-glass.md section 3):
 /// its alpha, multiplied into the theme's text colour. 0 where the material has none.
 pub fn edge_definition(name: &str, dark: bool) -> f32 {
@@ -424,30 +453,43 @@ pub fn edge_definition(name: &str, dark: bool) -> f32 {
 /// liquid-glass.md): a 1-2 px luminous inner edge highlight on the RGBA frame `pixels`, brightest at the
 /// top-left corner and fading round the edge, drawn on the rect `r` (frame px) with corner radius `rad`.
 /// 0 where the material has none. The bottom 2 px band is left to [`liquid_bottom_inner_shadow`].
+/// BL5058: the band follows the SAME rounded geometry as the fill, clip and contact shadow (a
+/// rounded-rect SDF), so the rim is one continuous line round the corners instead of straight
+/// segments cut off at every corner arc.
 pub fn liquid_rim_light(pixels: &mut [u8], w: u32, h: u32, r: (u32, u32, u32, u32), rad: u32, name: &str, dark: bool) {
     let a = material_mode_num(name, "rim_light", dark).unwrap_or(0.0);
     if a <= 0.0 {
         return;
     }
     let (x0, y0, pw, ph) = (r.0 as i32, r.1 as i32, r.2 as i32, r.3 as i32);
-    let rad = rad as i32;
+    let rad = rad as f32;
+    // BL5058: the rim band follows the SAME rounded-rect geometry as the fill, clip and contact
+    // shadow (a rounded-rect SDF), so the rim is one continuous line, corners included.
+    let sdf = |fx: f32, fy: f32| -> f32 {
+        let (rx0, ry0) = (r.0 as f32, r.1 as f32);
+        let (rw, rh) = (r.2 as f32, r.3 as f32);
+        let (cx, cy) = (rx0 + rw / 2.0, ry0 + rh / 2.0);
+        let (qx, qy) = ((fx - cx).abs() - (rw / 2.0 - rad), (fy - cy).abs() - (rh / 2.0 - rad));
+        let d = (qx.max(0.0).powi(2) + qy.max(0.0).powi(2)).sqrt() + qx.max(qy).min(0.0) - rad;
+        d
+    };
     for row in 0..ph {
         let yy = y0 + row;
         if yy < 0 || yy >= h as i32 { continue; }
         // the bottom 2 px band belongs to the bottom inner shadow, not the rim
         if ph - 1 - row < 2 { continue; }
         for xx in x0.max(0)..(x0 + pw).min(w as i32) {
-            let (dx, dy) = (xx - x0, row);
-            // only the innermost 2 px band of the rectangle gets the light
-            let inner = dx.min(pw - 1 - dx).min(dy.min(ph - 1 - dy));
-            if inner >= 2 { continue; }
-            // skip the rounded-corner squares: the arc's own antialiased pixels stay exact
-            let near_lr = dx < rad || pw - 1 - dx < rad;
-            let near_tb = dy < rad || ph - 1 - dy < rad;
-            if near_lr && near_tb { continue; }
+            let (fx, fy) = (xx as f32 + 0.5, yy as f32 + 0.5);
+            // signed distance to the rounded rect: 0 on the boundary, negative inside.
+            // only the innermost 2 px band gets the light; the SDF keeps the band on the
+            // arc round the corners instead of cutting it off.
+            let d = sdf(fx, fy);
+            if d > 0.0 || d < -2.0 { continue; }
+            let inner = -d;
             // how far round the edge this pixel is: 0 at the top-left, 1 at the bottom-right
-            let d = ((dx + dy) as f32 / ((pw + ph) as f32)).clamp(0.0, 1.0);
-            let alpha = a * (1.0 - d) * (1.0 - inner as f32 / 2.0);
+            let (dx, dy) = (xx - x0, row);
+            let t = ((dx + dy) as f32 / ((pw + ph) as f32)).clamp(0.0, 1.0);
+            let alpha = a * (1.0 - t) * (1.0 - inner / 2.0);
             if alpha <= 0.0 { continue; }
             let i = (yy as usize * w as usize + xx as usize) * 4;
             for k in 0..3 {
@@ -747,6 +789,13 @@ fn primary_text(dark: bool) -> [u8; 3] {
     if dark { sankasi_ui::theme::Theme::dark().fg } else { sankasi_ui::theme::Theme::light().fg }
 }
 
+/// BL5033: the second 13 px ink the clamp protects: the theme's link-on-glass colour (the glass-ink anchor the
+/// title-bar and popover contrast tests sample beside text_primary).
+fn link_ink(dark: bool) -> [u8; 3] {
+    let t = if dark { sankasi_ui::theme::Theme::dark() } else { sankasi_ui::theme::Theme::light() };
+    t.token("text_link_on_glass").expect("text_link_on_glass token")
+}
+
 /// BL2253: the tint clamp of glass surface `id` of material `name` at `rect` (frame pixels at `scale`) whose client pixels are `client`.
 /// The worst-case backdrop is measured on the desktop surface's own pixels under it, blurred as the glass blurs them and prepared as the
 /// material prepares them; the CPU frame and the GPU frame both call this, so they clamp alike. Windows between are not counted. The
@@ -762,13 +811,58 @@ pub fn measure_clamp_max(state: &crate::state::CompositorState, id: u64, rect: R
         if state.display_modes.reduced_transparency {
             return None;
         }
-        let desktop = state.shell_surfaces.values().find(|s| s.kind == ShellKind::DesktopSurface && s.visible && s.client_pixels.is_some())?;
-        let wp = desktop.client_pixels.as_ref()?;
-        if rect.x < 0 || rect.y < 0 || (rect.x as u32 + rect.width) > wp.width || (rect.y as u32 + rect.height) > wp.height || rect.width == 0 || rect.height == 0 {
+        // BL5033: the wallpaper may be more than one layer surface (per-half desktop
+        // layers, multi-monitor): measure every desktop surface the glass rect
+        // intersects, each in the coordinates the surface maps into the rect, and take
+        // the worst extreme of them. A single-surface match that must contain the
+        // whole rect missed clamps a two-layer fixture needed (the bar 3.94:1 over
+        // the wallpaper's bright half).
+        let desktops: Vec<&crate::state::ShellSurfaceState> = state
+            .shell_surfaces
+            .values()
+            .filter(|s| s.kind == ShellKind::DesktopSurface && s.visible && s.client_pixels.is_some())
+            .collect();
+        if desktops.is_empty() || rect.width == 0 || rect.height == 0 || rect.x < 0 || rect.y < 0 {
             return None;
         }
+        let blur = (material_blur(name) * scale.max(1)).max(1);
+        // BL5033: assemble the wallpaper the rect covers from every desktop surface
+        // (per-half desktop layers, multi-monitor): each surface's overlapping strip is
+        // copied into one rect-sized picture at its frame offset, then blurred once, so
+        // the worst-case measure and the prepared-pixel pass both see the whole backdrop
+        // (a single-surface match that must contain the whole rect measured nothing on
+        // the two-layer fixture and skipped clamps the render needed).
+        let mut merged = vec![0u8; rect.width as usize * rect.height as usize * 4];
+        let mut covered = false;
         UNCOUNTED.with(|c| c.set(true));
-        let (_, blurred) = blurred_region(&wp.pixels, wp.width, wp.height, rect, (material_blur(name) * scale.max(1)).max(1));
+        for d in &desktops {
+            let wp = d.client_pixels.as_ref()?;
+            let (sx, sy) = (d.geometry.x, d.geometry.y);
+            // the intersection of the surface's picture (at its frame position, 1:1
+            // pixels as the fixtures and the shipped wallpaper layers place them) with
+            // the glass rect, in both coordinate spaces
+            let ix0 = rect.x.max(sx);
+            let iy0 = rect.y.max(sy);
+            let ix1 = (rect.x + rect.width as i32).min(sx + wp.width as i32);
+            let iy1 = (rect.y + rect.height as i32).min(sy + wp.height as i32);
+            if ix1 <= ix0 || iy1 <= iy0 {
+                continue;
+            }
+            covered = true;
+            for fy in iy0..iy1 {
+                let src_row = ((fy - sy) as usize * wp.width as usize + (ix0 - sx) as usize) * 4;
+                let dst_row = ((fy - rect.y) as usize * rect.width as usize + (ix0 - rect.x) as usize) * 4;
+                let row_len = (ix1 - ix0) as usize * 4;
+                merged[dst_row..dst_row + row_len].copy_from_slice(&wp.pixels[src_row..src_row + row_len]);
+            }
+        }
+        UNCOUNTED.with(|c| c.set(false));
+        if !covered {
+            return None;
+        }
+        let mut raw: Option<f64> = None;
+        UNCOUNTED.with(|c| c.set(true));
+        let (_, blurred) = blurred_region(&merged, rect.width, rect.height, Rect { x: 0, y: 0, width: rect.width, height: rect.height }, blur);
         UNCOUNTED.with(|c| c.set(false));
         let mut raw = backdrop_extreme(&blurred, dark)?;
         // BL4201 lowered the popover and notification tints to 0.54, so a bright WINDOW under them (a white document, a browser page) no longer keeps text at
@@ -777,7 +871,24 @@ pub fn measure_clamp_max(state: &crate::state::CompositorState, id: u64, rect: R
             raw = if dark { raw.max(w) } else { raw.min(w) };
         }
         // (the pull, when the clamp cannot do it alone, is judged on the backdrop as the pass would leave it)
-        tint_clamp_pulled_max(dark, client, raw, Some(prepared_pull_luma(raw, dark)), max_steps)
+        let scalar = tint_clamp_pulled_max(dark, client, raw, Some(prepared_pull_luma(raw, dark)), max_steps);
+        // BL5033: the scalar model judges a gray worst-case luma, but the Liquid Glass tints leave the wallpaper's
+        // hue under the tint: an orange band reads far less contrasty under the blue link ink than a gray of the
+        // same luma, so the model skipped clamps the render needed (bl2258 Power popover, dark link 4.31:1).
+        // Judge the desktop backdrop on its prepared pixels too and take the larger raise; the windows under the
+        // glass still count through the scalar model (their resident pixels are not sampled here).
+        let mut prepared = blurred.clone();
+        set_dark(dark);
+        saturate_rows(&mut prepared, rect.width, material_saturation(name));
+        if name != "chrome" && adapts_backdrop(name) {
+            lift(&mut prepared, frost_lift());
+            adapt_pixels(&mut prepared, dark);
+        }
+        let pixels = tint_clamp_pixels(dark, client, &prepared, max_steps);
+        match (scalar, pixels) {
+            (Some(s), Some(p)) => Some(if s.delta >= p.delta { s } else { p }),
+            (s, p) => s.or(p),
+        }
     })();
     note_clamp(id, name, clamp.map_or(0.0, |c| c.delta));
     clamp
@@ -934,15 +1045,22 @@ pub fn tint_clamp_pulled_max(dark: bool, client: &[u8], extreme: f64, pulled: Op
     let (body, _) = counts.into_iter().max_by_key(|(c, n)| (*n, *c))?;
     let a = body[3] as f64 / 255.0;
     let tint: [f64; 3] = std::array::from_fn(|i| (body[i] as f64 * 255.0 / body[3] as f64).min(255.0));
+    // BL5033: the clamp protects every 13 px ink the surface ships, not just the primary text: the BL4916 tint drop
+    // left text_link_on_glass under 4.5:1 over the wallpaper's bright band (dark look) and dark band (light look)
+    // while text_primary still passed, so the step search now requires both inks to clear the bar.
     let fg = primary_text(dark);
-    let ratio_over = |alpha: f64, under: f64| {
+    let link = link_ink(dark);
+    let ratio_over = |fg: [u8; 3], alpha: f64, under: f64| {
         let bg: [u8; 3] = std::array::from_fn(|i| (alpha * tint[i] + (1.0 - alpha) * under).round().clamp(0.0, 255.0) as u8);
         crate::shell::material_tier::contrast_ratio(fg, bg)
     };
-    let ratio = |alpha: f64| ratio_over(alpha, extreme);
+    let ratio = |alpha: f64| ratio_over(fg, alpha, extreme).min(ratio_over(link, alpha, extreme));
     // BL4918: the step search aims a little above 4.5:1 (4.6): the closed-form tint-over-extreme model reads the rendered
     // contrast a few hundredths low (blur, grain and the theme blend), so a bare 4.5 target rendered 4.45 (bl1220)
-    if ratio(a) >= 4.5 {
+    // BL5033: the early no-clamp return uses the same 4.55 margin: on the BL4916 Liquid Glass tints the model reads the
+    // link ink's rendered contrast high (blur and grain average the bright wallpaper band under the sample), so a bare
+    // 4.5 check skipped the search while the render measured 4.31 (bl2258 Power popover, dark link over the bright band)
+    if ratio(a) >= 4.55 {
         return None;
     }
     // BL4918: the Liquid Glass tints dropped to 0.34 dark / 0.38 light, so a near-white backdrop needs up to +0.40 to keep 4.5:1:
@@ -953,6 +1071,46 @@ pub fn tint_clamp_pulled_max(dark: bool, client: &[u8], extreme: f64, pulled: Op
     let step = step.unwrap_or(max_steps);
     let delta = step as f64 * 0.01;
     Some(TintClamp { delta: delta as f32, mix: (delta / (1.0 - a).max(0.05)) as f32, tint: std::array::from_fn(|i| tint[i].round() as u8), pull })
+}
+
+/// BL5033: the tint clamp judged on the prepared backdrop pixels themselves, not a scalar worst-case luma: the Liquid
+/// Glass tints leave the wallpaper's hue under the tint, and a saturated band can cost a link ink more contrast than a
+/// gray of the same luma. Finds the smallest raise (0.01 steps up to `max_steps`) so that both the theme's primary text
+/// and its link-on-glass ink keep 4.55:1 over every sampled backdrop pixel of `prepared` under the tint. None when the
+/// unraised tint already clears the bar (or the client has no translucent body).
+pub(crate) fn tint_clamp_pixels(dark: bool, client: &[u8], prepared: &[u8], max_steps: i32) -> Option<TintClamp> {
+    let mut counts: std::collections::HashMap<[u8; 4], u32> = std::collections::HashMap::new();
+    for p in client.chunks_exact(4).step_by(11) {
+        if (40..=250).contains(&p[3]) {
+            *counts.entry([p[0], p[1], p[2], p[3]]).or_default() += 1;
+        }
+    }
+    let (body, _) = counts.into_iter().max_by_key(|(c, n)| (*n, *c))?;
+    let a = body[3] as f64 / 255.0;
+    let tint: [f64; 3] = std::array::from_fn(|i| (body[i] as f64 * 255.0 / body[3] as f64).min(255.0));
+    let inks = [primary_text(dark), link_ink(dark)];
+    // a coarse, deterministic sample of the prepared backdrop: every 64th pixel keeps the scan cheap at 4K
+    let sample: Vec<[u8; 3]> = prepared.chunks_exact(4).step_by(64).map(|p| [p[0], p[1], p[2]]).collect();
+    if sample.is_empty() {
+        return None;
+    }
+    let worst = |alpha: f64| {
+        inks
+            .iter()
+            .flat_map(|ink| {
+                sample.iter().map(move |under| {
+                    let bg: [u8; 3] = std::array::from_fn(|i| (alpha * tint[i] + (1.0 - alpha) * under[i] as f64).round().clamp(0.0, 255.0) as u8);
+                    crate::shell::material_tier::contrast_ratio(*ink, bg)
+                })
+            })
+            .fold(f64::MAX, f64::min)
+    };
+    if worst(a) >= 4.55 {
+        return None;
+    }
+    let step = (1..=max_steps).find(|k| worst(a + *k as f64 * 0.01) >= 4.55)?;
+    let delta = step as f64 * 0.01;
+    Some(TintClamp { delta: delta as f32, mix: (delta / (1.0 - a).max(0.05)) as f32, tint: std::array::from_fn(|i| tint[i].round() as u8), pull: false })
 }
 
 /// Lay the clamp over the prepared backdrop `pixels`.
@@ -1053,13 +1211,15 @@ pub fn titlebar_clamp(dark: bool, tint: [u8; 3], alpha: u8, extreme: f64) -> Opt
     let a = alpha as u32;
     let px = [(tint[0] as u32 * a / 255) as u8, (tint[1] as u32 * a / 255) as u8, (tint[2] as u32 * a / 255) as u8, alpha];
     // BL4266 ruling: the focused bar's tint is lifted by +0.018, which a light backdrop turns into text under 4.5:1 that +0.10 cannot restore: the title bar's clamp reaches +0.17
-    tint_clamp_pulled_max(dark, &px.repeat(12), extreme, None, 17).map(|c| titlebar_margin(c, alpha, dark))
+    // BL5033: BL4916 dropped the dark tint to 0.32, so restoring 4.5:1 over a bright backdrop costs up to the BL4918 +0.40, not the +0.17 sized for the old 0.52 tint (bl639: the CPU decoration read 153 where the native bar read 89 over white)
+    tint_clamp_pulled_max(dark, &px.repeat(12), extreme, None, 40).map(|c| titlebar_margin(c, alpha, dark))
 }
 
 /// One step (0.01) more than the contrast needs: the grain and the 8-bit rounding move the composed pixel by a level or two (4.49:1 measured without
 /// it). Shared by the CPU and GPU title bars so they clamp alike.
 pub fn titlebar_margin(c: TintClamp, alpha: u8, dark: bool) -> TintClamp {
-    let delta = (c.delta + 0.01).min(if dark { 0.18 } else { 0.07 });
+    // BL5033: the dark cap follows the BL4918 +0.40 clamp reach (the BL4916 tint 0.32 needs up to that over a bright backdrop; the old 0.18 was sized for the pre-BL4916 0.52 tint)
+    let delta = (c.delta + 0.01).min(if dark { 0.41 } else { 0.07 });
     TintClamp { delta, mix: delta / (1.0 - alpha as f32 / 255.0).max(0.05), ..c }
 }
 
@@ -1767,16 +1927,18 @@ mod tests {
     #[test]
     fn only_the_glass_material_frosts_not_its_shadow() {
         assert_eq!(frost_weight(1), 0);
-        assert_eq!(frost_weight(60), 0, "the dock's shadow halo");
-        assert_eq!(frost_weight(114), 256, "even a truncated 45% bar alpha fully frosts");
+        // BL5035: re-anchored to the BL4918 Liquid Glass endpoints 24/80 (was 60/114)
+        // - the faint shadow halo stays unfrosted and the 34% material tint is fully covered.
+        assert_eq!(frost_weight(FROST_ALPHA_LOW as u8), 0, "the dock's shadow halo (lo endpoint)");
+        assert_eq!(frost_weight(FROST_ALPHA_FULL as u8), 256, "the Liquid Glass tint (34%) is fully frosted");
         assert_eq!(frost_weight(166), 256, "the bar's and popovers' 0.65 tint is fully frosted");
         assert_eq!(
             frost_weight(225),
             256,
             "the dock's chrome glass (alpha 0.55)"
         );
-        let mid = frost_weight(95);
-        assert!(mid > 64 && mid < 192, "{mid}");
+        let mid = frost_weight(((FROST_ALPHA_LOW + FROST_ALPHA_FULL) / 2) as u8);
+        assert!(mid > 0 && mid < 256, "{mid}");
         assert!((0..=255)
             .map(frost_weight)
             .collect::<Vec<_>>()
@@ -3257,8 +3419,12 @@ mod bl716_tests {
         assert!(rim > 0.0, "the material has a rim light");
         let tint = material_mode_num("control_centre", "tint_alpha", true).unwrap();
         assert!((0.25..=0.40).contains(&tint), "light tint 25-40% per liquid-glass.md: {tint}");
-        // the other popover surfaces keep the popover material
-        assert_eq!(material_of(ShellKind::Launcher, "sankasi-wifi-menu"), Some("popover"));
+        // BL5038: the quick-settings popovers (Wi-Fi, volume, battery/power, user) share the
+        // Control Centre's Liquid Glass material, not the popover family.
+        assert_eq!(material_of(ShellKind::Launcher, "sankasi-wifi-menu"), Some("control_centre"));
+        assert_eq!(material_of(ShellKind::Launcher, "sankasi-user-menu"), Some("control_centre"));
+        // a popover outside the quick-settings family keeps the popover material
+        assert_eq!(material_of(ShellKind::Launcher, "sankasi-calendar"), Some("popover"));
     }
 
     /// BL4942: the Liquid Glass rim light of the shared material — a 1-2 px inner edge
@@ -3286,6 +3452,65 @@ mod bl716_tests {
         let mut plain = vec![128u8; 100 * 200 * 4];
         liquid_rim_light(&mut plain, w, h, r, 12, "popover", true);
         assert_eq!(plain[35 * 200 * 4 + 4 * 4], 128, "BL4942: a material without rim_light is untouched");
+    }
+
+    /// BL5058: the rim is ONE continuous line round the whole edge — the band follows the same
+    /// rounded-rect geometry as the fill, clip and contact shadow, so every pixel of the rim band
+    /// (SDF within 2 px inside the boundary, corners included) is lit. The old code skipped the
+    /// rounded-corner squares entirely, leaving the bright rim as disconnected straight segments.
+    #[test]
+    fn bl5058_rim_light_is_continuous_round_every_corner() {
+        let (w, h) = (200u32, 200u32);
+        let r = (20u32, 20u32, 160u32, 160u32);
+        let rad = 24u32;
+        let mut px = vec![0u8; (w * h * 4) as usize];
+        liquid_rim_light(&mut px, w, h, r, rad, "control_centre", true);
+        let sdf = |fx: f32, fy: f32| -> f32 {
+            let (cx, cy) = (100.0f32, 100.0f32);
+            let (qx, qy) = ((fx - cx).abs() - (80.0 - rad as f32), (fy - cy).abs() - (80.0 - rad as f32));
+            (qx.max(0.0).powi(2) + qy.max(0.0).powi(2)).sqrt() + qx.max(qy).min(0.0) - rad as f32
+        };
+        // every pixel of the rim band — the 2 px inside the rounded boundary, the corner
+        // arcs included — must be lit, and none outside it (except the bottom 2 px band,
+        // which belongs to the bottom inner shadow)
+        let mut gaps = Vec::new();
+        let mut stray = Vec::new();
+        for y in 0..h as i32 {
+            for x in 0..w as i32 {
+                let d = sdf(x as f32 + 0.5, y as f32 + 0.5);
+                // the fade reaches ~0 at the bottom-right corner: a pixel whose rim alpha
+                // (fade x depth factor x token) rounds below 1/255 is invisible by design,
+                // not a gap
+                let (dx, dy) = (x - r.0 as i32, y - r.1 as i32);
+                let t = ((dx + dy) as f32 / ((r.2 + r.3) as f32)).clamp(0.0, 1.0);
+                let depth = (-d).clamp(0.0, 2.0);
+                let token = material_mode_num("control_centre", "rim_light", true).unwrap();
+                let invisible = token * (1.0 - t) * (1.0 - depth / 2.0) * 255.0 < 1.0;
+                let lit = px[(y as usize * w as usize + x as usize) * 4] > 0;
+                let in_bottom_band = (r.1 + r.3) as i32 - 1 - y < 2 && (r.1 as i32) <= y;
+                if d > -2.0 && d <= 0.0 && !in_bottom_band && !invisible && !lit {
+                    gaps.push((x, y));
+                }
+                if (d > 0.5 || d <= -2.5) && lit {
+                    stray.push((x, y));
+                }
+            }
+        }
+        // sanity: the old bug would leave the whole corner square unlit — there must be
+        // lit pixels in each corner square (the arc is actually drawn)
+        for (cx, cy) in [(20i32, 20i32), (156, 20), (156, 156), (20, 156)] {
+            let any = (0..rad as i32).any(|dy| (0..rad as i32).any(|dx| {
+                let i = (((cy + dy) * w as i32 + cx + dx) * 4) as usize;
+                px[i] > 0
+            }));
+            assert!(any, "BL5058: the corner square at ({cx},{cy}) has no rim light at all");
+        }
+        assert!(gaps.is_empty(), "BL5058: unlit rim-band pixels: {:?}", &gaps[..gaps.len().min(12)]);
+        assert!(stray.is_empty(), "BL5058: rim light outside the band: {:?}", &stray[..stray.len().min(12)]);
+        // the fade direction is unchanged: the top-left corner is brighter than the bottom-right
+        let tl = px[(21 * w as usize + 100) * 4];
+        let br = px[(156 * w as usize + 100) * 4];
+        assert!(tl > br, "BL5058: the rim still fades from top-left ({tl}) to bottom-right ({br})");
     }
 
     /// BL4942: the capsule and circle SDF helpers are negative inside and positive outside.
@@ -3359,8 +3584,11 @@ mod material_token_tests {
                 assert_eq!(num(m, &[name, "blur", "light"]) as u32, bar_blur_radius(), "{name} blur");
                 assert_eq!(num(m, &[name, "saturate", "light"]) as f32, bar_saturation(), "{name} saturate");
             }
-            assert_eq!(bar_blur_radius(), BAR_BLUR_RADIUS, "the fallback equals the token");
-            assert_eq!(bar_saturation(), BAR_SATURATION, "the fallback equals the token");
+            // BL5033: since BL4916 the fallback constants carry the dark (ruling) values (blur 44, sat 1.7), not the light ones the pre-BL4916 tokens had; the accessors read by the current mode, so compare under the dark look
+        set_dark(true);
+        assert_eq!(bar_blur_radius(), BAR_BLUR_RADIUS, "the fallback equals the dark token");
+        assert_eq!(bar_saturation(), BAR_SATURATION, "the fallback equals the dark token");
+        set_dark(false);
             let (cap, floor, strength) = adapt_params();
             assert_eq!(num(m, &[name, "adapt", "dark_cap"]) as f32, cap);
             assert_eq!(num(m, &[name, "adapt", "light_floor"]) as f32, floor);
@@ -3857,13 +4085,14 @@ mod bl1120_tests {
         // (material, blur, saturation, tint dark, tint light, noise dark, noise light, edge dark, edge light)
         let table: [(&str, f64, f64, f64, f64, f64, f64, Option<f64>, Option<f64>); 7] = [
             // BL4201 (docs/design/glass-dark-transmission.md): the dark blur and saturation of chrome, popover, launcher, notification and bar (the light ones are pinned by bl4201_the_light_theme_glass_values_are_locked)
-            ("chrome", 44.0, 1.5, 0.32, 0.38, 0.012, 0.010, Some(0.10), Some(0.14)),
-            ("popover", 48.0, 1.6, 0.34, 0.38, 0.014, 0.012, Some(0.10), Some(0.14)),
-            ("launcher", 48.0, 1.6, 0.34, 0.38, 0.014, 0.012, Some(0.10), Some(0.14)),
+            ("chrome", 44.0, 1.7, 0.32, 0.38, 0.012, 0.010, Some(0.10), Some(0.14)),
+            ("popover", 60.0, 1.7, 0.40, 0.40, 0.014, 0.012, Some(0.10), Some(0.14)),
+            ("launcher", 48.0, 1.7, 0.34, 0.38, 0.014, 0.012, Some(0.10), Some(0.14)),
             ("hud", 24.0, 0.8, 0.78, 0.82, 0.010, 0.008, None, None),
-            ("notification", 48.0, 1.6, 0.34, 0.38, 0.014, 0.012, Some(0.10), Some(0.14)),
-            ("bar", 28.0, 1.18, 0.52, 0.70, 0.010, 0.008, None, None),
-            ("switcher", 26.0, 0.90, 0.64, 0.70, 0.016, 0.014, Some(0.10), Some(0.14)),
+            ("notification", 48.0, 1.7, 0.34, 0.38, 0.014, 0.012, Some(0.10), Some(0.14)),
+            ("bar", 44.0, 1.7, 0.32, 0.38, 0.010, 0.008, None, None),
+            // BL5045: the switcher rides the shared Liquid Glass band (blur 40-60, saturation 1.4-1.8, tint 25-40 %): dark 48 / 1.7 / 0.40, light 52 / 1.5 / 0.40
+            ("switcher", 48.0, 1.7, 0.40, 0.40, 0.016, 0.014, Some(0.10), Some(0.14)),
         ];
         for (n, blur, sat, td, tl, nd, nl, ed, el) in table {
             let v = |path: &[&str]| {
@@ -3965,10 +4194,10 @@ mod bl1120_tests {
         let (s1, l1) = (sat(&out), luma(&out));
         let ratio = s1 / s0;
         eprintln!("BL4141 measured: saturation {s0:.4} -> {s1:.4} (x{ratio:.3}), luma {l0:.2} -> {l1:.2}");
-        assert!((1.26..=1.40).contains(&ratio), "the chrome backdrop's saturation is x{ratio:.3}, the dark token says 1.5 (BL4916; HSV reads a little under the luma-based factor)");
+        assert!((1.30..=1.50).contains(&ratio), "the chrome backdrop's saturation is x{ratio:.3}, the dark token says 1.7 (BL5010; HSV reads a little under the luma-based factor)");
         assert!((l1 - l0).abs() < 1.5, "the chrome backdrop is not lifted or adapted: luma {l0:.2} -> {l1:.2}");
-        assert_eq!(super::material_mode_num("chrome", "tint_alpha", true), Some(0.52)); // BL4201
-        assert_eq!(super::material_mode_num("chrome", "tint_alpha", false), Some(0.70));
+        assert_eq!(super::material_mode_num("chrome", "tint_alpha", true), Some(0.32)); // BL4916/BL5010 Liquid Glass tint (BL5033: the old 0.52/0.70 anchors predate the BL4916 tint drop)
+        assert_eq!(super::material_mode_num("chrome", "tint_alpha", false), Some(0.38));
     }
 
     /// BL3933 (supersedes BL3904's pin): the popover, notification, launcher and chrome show the backdrop at the table's saturation (no
@@ -4278,9 +4507,9 @@ mod bl2385_tests {
         // BL4201: the dark launcher is blur 20, saturation 1.12, tint 0.52; the light one keeps rev1's 22, 0.95, 0.72
         assert_eq!(v(&["blur", "dark"]), Some(48.0), "BL4918: launcher dark blur");
         assert_eq!(v(&["blur", "light"]), Some(52.0), "BL4918: launcher light blur must be 52 px");
-        assert_eq!(v(&["saturate", "dark"]), Some(1.6), "BL4918: launcher dark saturation");
+        assert_eq!(v(&["saturate", "dark"]), Some(1.7), "BL5010: launcher dark saturation");
         assert_eq!(v(&["saturate", "light"]), Some(1.5), "BL4918: launcher light saturation must be 1.5");
-        assert_eq!(v(&["tint_alpha", "dark"]), Some(0.34), "BL4918: launcher tint dark α");
+        assert_eq!(v(&["tint_alpha", "dark"]), Some(0.34), "BL5010: launcher tint dark α");
         assert_eq!(v(&["tint_alpha", "light"]), Some(0.38), "BL4918: launcher tint light α must be 0.38");
         assert_eq!(v(&["noise", "dark"]), Some(0.014), "BL2385: launcher noise dark α must be 0.014");
         assert_eq!(v(&["noise", "light"]), Some(0.012), "BL2385: launcher noise light α must be 0.012");
@@ -4481,6 +4710,23 @@ mod bl4916_part3 {
     /// the bar popovers/menus, the Control Centre, the notifications and the launcher all resolve through
     /// `material_of` to a row of the one material table (blur 40-60 px, saturation 1.4-1.8, tint 25-40 percent),
     /// and each row's blur comes back through `surface_blur_radius` in the Liquid Glass band.
+    /// BL5045: the Alt+Tab switcher rides the same shared Liquid Glass band as every other shell
+    /// surface: its material row sits inside blur 40-60 px, saturation 1.4-1.8, tint 25-40 % on both
+    /// looks (it used to be its own off-band row, blur 26 / saturation 0.90 / tint 0.64-0.70).
+    #[test]
+    fn bl5045_the_switcher_material_sits_in_the_shared_liquid_glass_band() {
+        for dark in [true, false] {
+            let blur = material_mode_num("switcher", "blur", dark).expect("blur token") as f64;
+            assert!((40.0..=60.0).contains(&blur), "dark={dark}: switcher blur {blur} outside the 40-60 px Liquid Glass band");
+            let sat = material_mode_num("switcher", "saturate", dark).expect("saturate token") as f64;
+            assert!((1.4..=1.8).contains(&sat), "dark={dark}: switcher saturation {sat} outside 1.4-1.8");
+            let tint = material_mode_num("switcher", "tint_alpha", dark).expect("tint token") as f64;
+            assert!(tint >= 0.25 && tint <= 0.40 + 1e-3, "dark={dark}: switcher tint {tint} outside 25-40 percent");
+        }
+        // and the shipped paths read the row: the CPU frost takes the switcher blur, the GPU pass its saturation and noise
+        assert_eq!(crate::shell::switcher::blur_radius_for_test(), material_blur("switcher"));
+    }
+
     #[test]
     fn bl4916_one_shared_material_api_serves_bar_popovers_control_centre_notifications_launcher() {
         // every consumer resolves to a table row

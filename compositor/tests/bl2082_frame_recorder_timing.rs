@@ -271,6 +271,7 @@ fn bl2082_workspace_switch_keeps_window_identity_continuous() {
     let mut state = headless_state();
     // Ensure at least 2 workspaces exist.
     while state.pane.workspaces().len() < 2 {
+        #[allow(unused_must_use)] // BL4845 warnings sweep
         state.pane.add_workspace();
     }
     state.pane.switch_workspace(0);
@@ -370,6 +371,7 @@ fn bl2082_workspace_switch_produces_slide_offset_during_transit() {
     state.display_modes.reduced_motion = false;
 
     while state.pane.workspaces().len() < 2 {
+        #[allow(unused_must_use)] // BL4845 warnings sweep
         state.pane.add_workspace();
     }
     state.pane.switch_workspace(0);

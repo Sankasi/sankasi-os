@@ -1,6 +1,7 @@
 //! BL1668: find large files. A search preset: a size threshold, a source scope (this folder, volume, home) and a result list
 //! sortable by size, age and path. It runs through the index planner when the index is ready and walks the folders otherwise;
 //! excluded folders are left out either way.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 use sankasi_files_index::query::{Filters, FulltextMode, Order, SearchQuery};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;

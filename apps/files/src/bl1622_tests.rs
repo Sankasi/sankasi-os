@@ -1,3 +1,4 @@
+#![allow(deprecated)] // filetime::set_file_mtime: std::fs::set_times is still unstable (rust #147455)
 //! BL1622: the Files release acceptance matrix, part 2 (files-browser-ux.txt p.31: network, scale, index, preview,
 //! recovery, power, accessibility). One named case per item, each under the ten second watchdog of part 1, each
 //! asserting the BL1614 error model (class, readable sentence, no secrets) and that nothing stalls silently.
@@ -605,7 +606,7 @@ fn bl1622_power_a_restart_does_not_repeat_a_scheduled_run_and_catches_up_a_misse
         assert!(first.tick(&[r.clone()], &clock).is_empty());
         let may = epoch(2026, 5, 10, 12, 0);
         fs::write(folder.join("a.pdf"), "a").unwrap();
-        filetime::set_file_mtime(folder.join("a.pdf"), filetime::FileTime::from_unix_time(may, 0)).unwrap();
+        filetime::set_file_mtime(folder.join("a.pdf"), filetime::FileTime::from_unix_time(may as i64, 0)).unwrap();
         clock.0.set(epoch(2026, 11, 27, 18, 1));
         assert_eq!(first.tick(&[r.clone()], &clock).len(), 1);
         drop(first); // the session ends: restart
@@ -613,7 +614,7 @@ fn bl1622_power_a_restart_does_not_repeat_a_scheduled_run_and_catches_up_a_misse
         clock.0.set(epoch(2026, 11, 27, 18, 5));
         assert!(second.tick(&[r.clone()], &clock).is_empty(), "the restart does not run it twice");
         fs::write(folder.join("b.pdf"), "b").unwrap();
-        filetime::set_file_mtime(folder.join("b.pdf"), filetime::FileTime::from_unix_time(may, 0)).unwrap();
+        filetime::set_file_mtime(folder.join("b.pdf"), filetime::FileTime::from_unix_time(may as i64, 0)).unwrap();
         clock.0.set(epoch(2026, 12, 14, 9, 0));
         assert_eq!(second.tick(&[r.clone()], &clock).len(), 1, "the missed Fridays run once");
         assert!(folder.join("2026/05/a.pdf").exists() && folder.join("2026/05/b.pdf").exists(), "no data loss");

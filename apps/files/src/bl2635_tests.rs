@@ -84,7 +84,7 @@ fn bl2635_extract_opens_the_file_list_with_rows_of_26px_triangles_and_boxes_all_
     assert_eq!(d.visible().len(), 2, "folders start closed: docs and c.txt");
     // closed folder: a triangle control; open it: its children appear one level (16 px) in
     let docs = node(&w, "docs");
-    let (tx, _, tw, th) = rect_of(&Act::ExtOpen(docs));
+    let (_tx, _, tw, th) = rect_of(&Act::ExtOpen(docs));
     assert_eq!(th, 28, "rows are 28 px");
     assert!(tw >= 12);
     assert!(w.click(&Act::ExtOpen(docs)));
@@ -271,7 +271,7 @@ fn bl2635_the_password_dialog_is_360_by_200_with_an_18px_eye_in_a_28px_target_an
     assert_eq!(l.field.0 + l.field.2 - (l.eye.0 + l.eye.2), 8, "8 px from the field's right edge");
     assert!(l.eye_hit.0 <= l.eye.0 && l.eye_hit.0 + 28 >= l.eye.0 + 18 && l.eye_hit.1 <= l.eye.1 && l.eye_hit.1 + 28 >= l.eye.1 + 18, "the target contains the icon");
     let theme = Theme::dark();
-    let mut draw_it = |p: &PasswordDialog| {
+    let draw_it = |p: &PasswordDialog| {
         let mut f = Renderer::new_scaled_f(W, H, 1.0);
         f.clear(theme.bg);
         draw_password(&mut f, &theme, &mut FontCache::new(13.0), p, W, H, (0, 0));

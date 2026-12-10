@@ -516,7 +516,7 @@ fn bl4663_selected_collection_renders_its_thumbnails_or_explicit_state() {
 
 #[cfg(test)]
 mod bl4722_tests {
-    use super::*;
+    
 
     /// BL4722 (design loop 7, the test laptop Settings): clicking the already-selected
     /// collection tab clears the choice and shows every collection again -
@@ -739,11 +739,107 @@ mod bl4933_tests {
         crate::system_info::set_wallpaper(&applied.file).unwrap();
         let theme = Theme::dark();
         let mut frame = Renderer::new_scaled_f(900, 1000, 1.0);
-        let mut font = FontCache::new(13.0);
+        let _font = FontCache::new(13.0);
         frame.clear(theme.bg);
         let t = crate::system_info::wallpaper_thumbnail(&applied.file).expect("BL4933: the fixture picture decodes");
         let ink = t.rgba[0];
         assert!(ink > 0, "BL4933: the applied wallpaper's thumbnail carries the real picture");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+// ---- BL5056: the lock choices carry no duplicate labels and the large preview follows the desktop's light/dark picture ----
+
+mod bl5056_tests {
+    use super::*;
+
+    /// BL5056: the lock-screen choices never show near-duplicate labels — every
+    /// collection prefix is dropped ("Sk lagoon" / "Dynamic lagoon" / "Vivid lagoon"
+    /// all read "Lagoon") and a label another picture already carries is skipped,
+    /// so each choice names a distinct family.
+    #[test]
+    fn bl5056_lock_choice_labels_are_unique_short_family_names() {
+        let dir = fixture();
+        // three collections carrying the same family name: only one choice survives
+        for name in [
+            "sk-lagoon-dark.png",
+            "sk-lagoon-light.png",
+            "vivid-reef-dark.png",
+            "sankasi-sunset.png",
+            "sankasi-ribbon-dark.png",
+        ] {
+            image::RgbImage::from_fn(64, 36, |x, y| image::Rgb([40 + x as u8, 90 + y as u8, 160]))
+                .save(dir.join(name))
+                .unwrap();
+        }
+        let opts = wp::lock_wallpaper_options();
+        let labels: Vec<&str> = opts.iter().map(|(l, _)| l.as_str()).collect();
+        for l in &labels {
+            assert!(
+                !l.contains(' '),
+                "BL5056: label '{l}' must be one short family name with no prefix words"
+            );
+        }
+        let mut uniq = labels.clone();
+        uniq.sort();
+        uniq.dedup();
+        assert_eq!(uniq.len(), labels.len(), "BL5056: the lock choices must not duplicate a label, got {labels:?}");
+        assert_eq!(opts[0].0, "Desktop", "BL5056: the follow-desktop choice stays first");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// BL5056: the large preview draws the same light/dark variant file the
+    /// compositor shows at the current hour (the WP5 rule), so a dynamic wallpaper's
+    /// preview follows the desktop instead of a static family placeholder; the id
+    /// the badge and gallery selection use stays the stored family id (BL4461).
+    #[test]
+    fn bl5056_preview_resolves_the_hours_light_or_dark_variant() {
+        let _fam = "dusk";
+        let hour = wp::local_hour();
+        let expect = if (7..19).contains(&hour) { "sk-dusk-light" } else { "sk-dusk-dark" };
+        assert_eq!(
+            wp::dynamic_variant_file("dynamic-dusk").as_deref(),
+            Some(expect),
+            "BL5056: the preview's variant follows the compositor's WP5 rule at hour {hour}"
+        );
+        assert_eq!(wp::dynamic_variant_file("aurora"), None, "BL5056: a plain id resolves to itself");
+        // the shipped draw path uses the resolved file for the thumbnail: draw the pane
+        // with both variants present in distinct colours and check the preview carries
+        // the variant the hour picks
+        let dir = fixture();
+        let light_col = [220u8, 40, 40];
+        let dark_col = [20u8, 20, 90];
+        image::RgbImage::from_fn(64, 36, |_, _| image::Rgb(light_col)).save(dir.join("sk-dusk-light.png")).unwrap();
+        image::RgbImage::from_fn(64, 36, |_, _| image::Rgb(dark_col)).save(dir.join("sk-dusk-dark.png")).unwrap();
+        let theme = Theme::dark();
+        let mut frame = Renderer::new_scaled_f(900, 1000, 1.0);
+        let mut font = FontCache::new(13.0);
+        frame.clear(theme.bg);
+        hits::clear();
+        super::draw_preview(&mut frame, &theme, &mut font, 10, 10, 360, 202, "dynamic-dusk", "fill");
+        let px = |x: u32, y: u32| {
+            let p = frame.pixels()[(y * frame.size_px().0 + x) as usize];
+            sankasi_toolkit::render::u32_to_rgb(p)
+        };
+        let (want, other) = if (7..19).contains(&hour) { (light_col, dark_col) } else { (dark_col, light_col) };
+        // the variant picture fills the preview's fill-mode centre (60% of the card)
+        let mut saw_want = false;
+        let mut saw_other = false;
+        for y in 40..180u32 {
+            for x in 30..330u32 {
+                let p = px(x, y);
+                if p == want {
+                    saw_want = true;
+                }
+                if p == other {
+                    saw_other = true;
+                }
+            }
+        }
+        assert!(saw_want, "BL5056: the preview draws the hour's variant {want:?}");
+        assert!(!saw_other, "BL5056: the preview must not draw the other variant {other:?}");
+        // while the badge id stays the stored family id (BL4461 preserved)
+        assert_eq!(super::preview_file("dynamic-dusk"), "dynamic-dusk");
         std::fs::remove_dir_all(dir).unwrap();
     }
 }
@@ -773,7 +869,7 @@ mod bl5012_tests {
         // every label fits its segment at the 480 px minimum pane: the control is
         // 280 px wide (the stacked-layout pane width), four segments = 70 px each
         let theme = Theme::dark();
-        let mut font = FontCache::new(13.0);
+        let font = FontCache::new(13.0);
         let seg_w = (280 / opts.len()) as i32;
         for (label, _) in &opts {
             let lw = font.measure(label).round() as i32;
@@ -797,5 +893,70 @@ mod bl5012_tests {
             assert!(h.w >= 28, "BL5012: every choice keeps the 28 px min target");
         }
         std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+/// BL5086 (loop22/wallpaper-preview-sync, review 2026-12-09-1544 screen 24): the
+/// large preview must show the same wallpaper state the desktop resolves — the
+/// same fallback default the compositor's wallpaper_choice_themed resolves (the
+/// themed ribbon default, not an invented "aurora"), and the same crop per fit
+/// mode (fill cover-crops the card; fit letterboxes the picture's own aspect;
+/// centre places it at its own aspect; stretch fills the card).
+#[test]
+fn bl5086_preview_and_desktop_agree_on_the_wallpaper_state() {
+    let dir = fixture();
+    // BL5086: ship the themed default the compositor falls back to, then store
+    // nothing that resolves (the fixture's dynamic-dusk stays the stored choice but
+    // the ribbon file is what the desktop shows when nothing else resolves — here we
+    // pin the stored choice to the ribbon file so the pane and the compositor agree).
+    // a square source: in the 16:9 card the fit mode letterboxes it left/right,
+    // so the vertical centre of the card shows black bars beside the picture
+    // a unique file name: the wallpaper thumbnail cache is process-wide and keyed by
+    // name, so a name another fixture decoded at 64x36 would return that stale entry.
+    image::RgbImage::from_fn(64, 64, |x, y| image::Rgb([40 + x as u8, 90 + y as u8, 160]))
+        .save(dir.join("sankasi-ribbon-dark-bl5086.png"))
+        .unwrap();
+    crate::system_info::set_wallpaper("sankasi-ribbon-dark-bl5086.png").unwrap();
+    let cfg = crate::desktop_config::load();
+    assert_eq!(
+        wp::applied_id(&cfg, &None).as_deref(),
+        Some("sankasi-ribbon-dark-bl5086"),
+        "BL5086: the pane's applied id is the stored, resolvable picture the desktop shows (the fallback default is the compositor's themed ribbon default, verified in bl1692)"
+    );
+    // the fit-mode crop matches the compositor: "fit" letterboxes, so the drawn
+    // preview keeps black bars at the card's edges; "fill" covers, so no bar.
+    let mut theme = Theme::dark();
+    theme.reduce_motion = true; // BL5086: the applied-wallpaper dissolve settles immediately in tests
+    let entries = wp::entries();
+    for (fit, want_bar) in [("fill", false), ("fit", true)] {
+        let mut cfg = crate::desktop_config::load();
+        wp::set_fit_in(&mut cfg, &None, fit).unwrap();
+        crate::desktop_config::save(&cfg).unwrap();
+        let mut frame = Renderer::new_scaled_f(900, 1000, 1.0);
+        let mut font = FontCache::new(13.0);
+        frame.clear(theme.bg);
+        hits::clear();
+        // draw twice: the applied-wallpaper dissolve blends frame N with N-1, so
+        // the first draw after a fit change is still mid-blend when sampled
+        draw_content(&mut frame, &theme, &mut font, 272, 60, 596, 0, "", &entries);
+        draw_content(&mut frame, &theme, &mut font, 272, 60, 596, 0, "", &entries);
+        // the preview card sits at (272, 60) with pw = 596*54/100 clamped, ph = pw*9/16
+        let pw = (596i32 * 54 / 100).clamp(280, 620).min(596 - 280 - 28).min(((1000 - 60 - 16) * 36 / 100) * 16 / 9);
+        let ph = pw * 9 / 16;
+        let (bw, _) = frame.size_px();
+        let px = |lx: i32, ly: i32| {
+            let x = (frame.px(272 + lx)) as usize;
+            let y = (frame.px(60 + ly)) as usize;
+            sankasi_toolkit::render::u32_to_rgb(frame.pixels()[y * bw as usize + x])
+        };
+        // sample at the card's vertical centre, 20 px in: a letterbox leaves black
+        // beside the contained picture there; a cover draws the picture
+        let corner = px(20, ph / 2);
+        let is_black = corner.iter().all(|c| *c < 20);
+        if want_bar {
+            assert!(is_black, "BL5086: fit mode '{fit}' letterboxes (corner pixel {corner:?} is black)");
+        } else {
+            assert!(!is_black, "BL5086: fit mode '{fit}' covers the card (corner pixel {corner:?} is picture, not black)");
+        }
     }
 }

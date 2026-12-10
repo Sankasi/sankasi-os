@@ -1,4 +1,5 @@
 //! Brief, interruptible layout reflow and capture emphasis, sampled once per frame.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 use sankasi_toolkit::controls::Tween;
 use std::{
     cell::{Cell, RefCell},

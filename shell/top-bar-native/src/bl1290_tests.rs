@@ -4,6 +4,7 @@
 
 use crate::draw::{draw_status_section_gap, draw_status_toggle_row, fill_rounded_rect, glass_muted_ink};
 use crate::popover_data as pd;
+#[allow(unused_imports)] // BL4845 warnings sweep
 use crate::status_menu::{PAD, TOGGLE_ROW_H, SECTION_GAP, LIST_ROW_H};
 use tiny_skia::Pixmap;
 

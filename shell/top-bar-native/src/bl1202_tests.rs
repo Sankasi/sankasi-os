@@ -2,6 +2,7 @@
 /// Lock, Switch User, Suspend, Log Out, Restart and Shut Down in order.
 /// Headless tests assert the menu item labels, icons and danger flags
 /// match spec §Top Bar.
+#[allow(unused_imports)] // BL4845 warnings sweep
 use crate::popover_data::{SessionAction, USER_ACTIONS};
 
 /// BL1202: user menu contains exactly six session actions.

@@ -12,7 +12,7 @@
 
 #![cfg(feature = "wayland")]
 use sankasi_compositor::backend;
-use sankasi_compositor::state::{CompositorState, OutputConfig, PendingPointerEvent, WindowId};
+use sankasi_compositor::state::{CompositorState, OutputConfig};
 use sankasi_compositor::wayland_socket::WaylandSocket;
 use sankasi_compositor::windows;
 use std::os::fd::AsFd;

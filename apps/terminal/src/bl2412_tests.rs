@@ -7,7 +7,6 @@
 //! positioned at the right edge with correct spacing, and that hit testing works
 //! within the button bounds.
 
-use super::*;
 use crate::tabs::{self, StripButton};
 
 const W: u32 = 900;

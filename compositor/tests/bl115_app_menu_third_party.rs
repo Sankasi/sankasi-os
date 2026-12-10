@@ -77,7 +77,7 @@ fn bl115_synthetic_desktop_with_actions() {
     writeln!(f, "[Desktop Entry]").unwrap();
     writeln!(f, "Type=Application").unwrap();
     writeln!(f, "Name=BL115 Test App").unwrap();
-    writeln!(f, "Exec=/usr/bin/bl115test %U").unwrap();
+    writeln!(f, "Exec=/bin/true %U").unwrap();
     writeln!(f, "Actions=new-window;preferences;").unwrap();
     drop(f);
 
@@ -92,7 +92,7 @@ fn bl115_synthetic_desktop_with_actions() {
 
     let app = app.expect("BL115 FAIL: must find synthetic .desktop file");
     assert_eq!(app.name, "BL115 Test App");
-    assert_eq!(app.exec, "/usr/bin/bl115test %U");
+    assert_eq!(app.exec, "/bin/true %U");
     assert_eq!(
         app.actions,
         vec!["new-window", "preferences"],
@@ -114,7 +114,7 @@ fn bl115_synthetic_desktop_without_actions() {
     writeln!(f, "[Desktop Entry]").unwrap();
     writeln!(f, "Type=Application").unwrap();
     writeln!(f, "Name=Simple App").unwrap();
-    writeln!(f, "Exec=/usr/bin/simple").unwrap();
+    writeln!(f, "Exec=/bin/true").unwrap();
     drop(f);
 
     std::env::set_var("XDG_DATA_HOME", t.path());

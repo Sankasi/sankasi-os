@@ -3,6 +3,7 @@
 //! The shell (bash, via the integration script written by `integration_script`) emits `OSC 133 ; C` when a command
 //! starts running and `OSC 133 ; D ; <status>` when it ends. The terminal records the exit status and duration of
 //! every command and shows the last one (or the running one) in the status strip.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
@@ -152,7 +153,7 @@ pub fn status_text(shell: &str, cols: usize, rows: usize, log: &CommandLog, now:
         Some(r) => {
             // BL4960: name the command that finished, so the status reads "false — exit 1", not a bare code.
             let cmd = CommandLog::short_command(&r.command);
-            let head = if cmd.is_empty() { String::new() } else { format!("{cmd}  \u{2014}  ") };
+            let head = if cmd.is_empty() { String::new() } else { format!("{cmd}  -  ") };
             StatusText {
                 left,
                 right: format!("{head}exit {}  \u{2022}  {}", r.exit_code, format_duration(r.duration_ms)),
@@ -297,7 +298,7 @@ mod tests {
         log.note_command("false");
         log.on_osc133(&p(&["133", "D", "127"]), t + Duration::from_secs(3));
         let s = status_text("bash", 96, 28, &log, t + Duration::from_secs(4));
-        assert!(s.failed && s.right.starts_with("false  \u{2014}  exit 127"));
+        assert!(s.failed && s.right.starts_with("false  -  exit 127"));
     }
 
     #[test]
@@ -317,7 +318,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let rc = dir.join("rc");
         std::fs::write(&rc, integration_script()).unwrap();
-        let mut pty = crate::pty::PtySession::spawn(
+        let pty = crate::pty::PtySession::spawn(
             "/bin/bash", &["--rcfile", rc.to_str().unwrap(), "-i"], Some("/tmp"), 80, 24, &[("HOME", dir.to_str().unwrap())],
         ).expect("bash on a pty");
         std::thread::sleep(Duration::from_millis(400));

@@ -241,7 +241,7 @@ pub fn draw_capture_ui(
     if let Some(kind) = toast {
         let message = match kind {
             ToastKind::Success => "Screenshot saved to Pictures/Screenshots",
-            ToastKind::Error => "Screenshot failed \u{2014} capture was cancelled",
+            ToastKind::Error => "Screenshot failed - capture was cancelled",
         };
         let tw = sankasi_appui::text_w(caption, message);
         let total = TOAST_TILE_SIZE + 8 + tw;

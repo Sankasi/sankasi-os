@@ -279,7 +279,7 @@ fn bl2291_lock_surfaces_on_all_outputs() {
         transform: sankasi_compositor::output::Transform::Normal,
     };
     let mut state = CompositorState::new(out1);
-    let mut seat = InputSeat::new_test(1920, 1080);
+    let _seat = InputSeat::new_test(1920, 1080);
     add_window(&mut state, 1, 100, 100, 800, 600);
 
     assert!(idle_lock::lock_now(&mut state));

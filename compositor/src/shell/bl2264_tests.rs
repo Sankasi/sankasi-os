@@ -98,6 +98,7 @@ fn artefact(file: &str, title: &str, rows: &[Reading]) {
 }
 
 #[test]
+#[serial_test::serial(glass_state)]
 fn bl2264_near_white_wallpaper_clamp_keeps_4_5_to_1_and_raises_at_most_0_06() {
     // Each glass material to test: (label, ShellKind, namespace, width, height)
     let surfaces: &[(&str, ShellKind, &str, u32, u32)] = &[
@@ -153,6 +154,7 @@ fn bl2264_near_white_wallpaper_clamp_keeps_4_5_to_1_and_raises_at_most_0_06() {
 }
 
 #[test]
+#[serial_test::serial(glass_state)]
 fn bl2264_default_wallpaper_restores_no_clamp_active() {
     // Apply the default wallpaper and verify no clamp is needed or active
     for dark in [true, false] {

@@ -9,6 +9,7 @@
 //! These are shell-surface timings distinct from the compositor's window
 //! motion tokens (sankasi_motion crate). The top bar uses these for hover
 //! fill transitions on interactive elements.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 /// Duration in milliseconds for hover and focus fill transitions.
 pub const HOVER_FOCUS_MS: u64 = 140;

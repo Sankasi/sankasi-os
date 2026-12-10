@@ -351,12 +351,12 @@ fn main() {
                     state.tx_error = Some("This file cannot be installed - it is missing its name or version details. Try downloading it again.".into());
                 }
             }
-            Ok(out) => {
+            Ok(_out) => {
                 state.tx_error = Some(
                     "This file can't be opened. It may be damaged - try downloading it again.".into(),
                 );
             }
-            Err(e) => {
+            Err(_e) => {
                 state.tx_error = Some("Installing this file needs a system tool that is missing. Restart the computer and try again.".into());
             }
         }
@@ -828,7 +828,7 @@ fn main() {
                                     let r = crate::odrs::submit(cache.base(), &app_id, &user_skey, &version, stars, &summary, &text, &name);
                                     storelog::log(format!("review: app={} stars={} -> {:?}", app_id, stars, r));
                                     *result.lock().unwrap() = Some(match &r {
-                                        Ok(()) => "Thanks \u{2014} your review was sent. It appears once the service has processed it.".to_string(),
+                                        Ok(()) => "Thanks - your review was sent. It appears once the service has processed it.".to_string(),
                                         Err(e) => format!("Couldn't send your review ({e}). Nothing was lost; try again later."),
                                     });
                                     if r.is_ok() {
@@ -1155,6 +1155,7 @@ fn main() {
                             state::SearchHit::Installed => "search-status",
                             state::SearchHit::Sort => "search-sort",
                             state::SearchHit::DidYouMean(_) => "search-dym",
+                            state::SearchHit::OpenEdition(_) => "search-open-edition",
                         };
                         format!("control {} {},{},{},{}", n, r.0, r.1, r.2, r.3)
                     })
@@ -1463,7 +1464,7 @@ fn banner_text(state: &StoreState) -> Option<(String, bool)> {
     }
     // BL512: offline mode banner when catalogue refresh failed due to network error.
     if state.is_offline() {
-        return Some(("No connection \u{2014} showing saved catalogue. Install and remove are disabled.".to_string(), true));
+        return Some(("No connection - showing saved catalogue. Install and remove are disabled.".to_string(), true));
     }
     None
 }

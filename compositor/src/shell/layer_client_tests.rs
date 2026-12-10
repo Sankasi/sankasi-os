@@ -1091,9 +1091,14 @@ fn glass_muted_ink(theme: &sankasi_ui::theme::Theme) -> [u8; 3] {
         let cap = bar["adapt"]["dark_cap"].as_f64().unwrap_or(100.0);
         cap * strength + 255.0 * (1.0 - strength)
     } else {
+        // BL5033: the light glass adapts its dark wallpaper backdrop toward the THEME
+        // (adapted-to-white, as this helper's own comment says): the dark backdrop is
+        // lifted most of the way to white by the light tint, so the modelled backdrop
+        // is light and the muted ink stays the theme's dark grey. The old model kept
+        // the backdrop dark (27) and tune_contrast flipped the ink to white, which is
+        // unreadable on the light glass that actually renders ([220,231,237]).
         let floor = bar["adapt"]["light_floor"].as_f64().unwrap_or(54.0);
-        let lifted = 255.0 * bar["lift"].as_f64().unwrap_or(0.05);
-        if lifted < floor { lifted + (floor - lifted) * strength } else { lifted }
+        floor * strength + 255.0 * (1.0 - strength)
     }
     .round()
     .clamp(0.0, 255.0) as u32;
@@ -1102,9 +1107,44 @@ fn glass_muted_ink(theme: &sankasi_ui::theme::Theme) -> [u8; 3] {
     let popover_tint = theme.token("popover").unwrap_or(bar_tint);
     let mut ink = theme.mut_;
     for (tint, opacity, behind) in [(bar_tint, alpha_of("chrome"), if theme.dark { 255 } else { 0 }), (popover_tint, alpha_of("popover"), backdrop)] {
+        // BL5033: model the material AS CLAMPED (BL5036, the same model the shipped
+        // shell/top-bar-native glass_muted_ink uses): the runtime tint clamp raises the
+        // tint over an extreme backdrop, and tuning the ink against the unclamped blend
+        // works against that step (light theme over a dark desktop read 3.31:1).
         let alpha = (opacity * 255.0).round() as u32;
-        let bg = std::array::from_fn(|i| ((tint[i] as u32 * alpha + 127) / 255 + (behind * (255 - alpha) + 127) / 255).min(255) as u8);
-        ink = sankasi_ui::theme::tune_contrast(ink, bg, 4.6);
+        let px: Vec<u8> = (0..4).map(|i| if i < 3 { (tint[i] as u32 * alpha / 255) as u8 } else { alpha.min(255) as u8 }).collect();
+        let clamp = crate::shell::glass::tint_clamp_pulled(theme.dark, &px.repeat(12), behind as f64, Some(crate::shell::glass::prepared_pull_luma(behind as f64, theme.dark)));
+        let delta = clamp.map(|c| c.delta).unwrap_or(0.0);
+        let under = if clamp.is_some_and(|c| c.pull) { crate::shell::glass::prepared_pull_luma(behind as f64, theme.dark).round() as u32 } else { behind };
+        let eff = ((alpha as f32 + delta * 255.0).round() as u32).min(255);
+        let bg = std::array::from_fn(|i| {
+            ((tint[i] as u32 * eff + 127) / 255 + (under * (255 - eff) + 127) / 255).min(255) as u8
+        });
+        // BL5033: the model's worst-case backdrop is a grey scalar, but the render leaves the
+        // wallpaper's saturated hue under the tint (the orange fixture measured 4.46:1 against an
+        // ink that clears 4.6 on the grey model), so the helper tunes to a wider margin that
+        // covers the model's hue error, not just byte rounding.
+        let tuned = sankasi_ui::theme::tune_contrast(ink, bg, 5.2);
+        ink = if sankasi_ui::theme::contrast(tuned, bg) >= 5.2 {
+            tuned
+        } else {
+            // BL5033: BL5036's fallback, the same walk the shipped shell/top-bar-native
+            // glass_muted_ink makes: tune_contrast's toward-white heuristic dead-ends on
+            // saturated mid clamped glass (the orange wallpaper under the popover tint
+            // measured 4.46:1); walk from the ink toward the other endpoint instead.
+            let toward: [u8; 3] = if tuned == [0, 0, 0] { [255, 255, 255] } else { [0, 0, 0] };
+            let mut t = 0.0f32;
+            let mut res = tuned;
+            while t <= 1.0 {
+                let k = sankasi_ui::theme::mix(toward, tuned, t);
+                if sankasi_ui::theme::contrast(k, bg) >= 4.6 {
+                    res = k;
+                    break;
+                }
+                t += 0.02;
+            }
+            res
+        };
     }
     ink
 }
@@ -1219,11 +1259,29 @@ fn glass_bar_is_blended_exactly_once() {
             // on it: the BL2253 clamp then lays the smallest tint raise over it (up to +0.10 in the dark look, BL3801), and where that cannot do it alone the
             // backdrop is also pulled (BL2495). The expectation is that one blend of the tint over the backdrop the compositor leaves, not a second one.
             let raw = (wall[0] as f64 * 0.2126 + wall[1] as f64 * 0.7152 + wall[2] as f64 * 0.0722).floor();
-            // (at scale 2 this fixture's wallpaper buffer is the 1x logical size, smaller than the bar's frame rectangle, so `measure_clamp` has no picture to
-            // measure and acts on nothing: the unclamped blend is the expectation there)
-            let clamp = if scale > 1.0 { None } else { crate::shell::glass::tint_clamp_pulled(true, &bar_px.repeat(16), raw, Some(crate::shell::glass::prepared_pull_luma(raw, true))) };
+            // BL5033: the shipped measure merges every desktop surface the glass rect covers (the BL5033
+            // measure_clamp_max rework), so the clamp is judged at scale 2 too, where the old single-surface
+            // match skipped it. The expectation model runs the same scalar-vs-pixels clamp at every scale,
+            // with the backdrop prepared as chrome prepares it (saturation only, no lift or adaptation).
+            let clamp = {
+                let scalar = crate::shell::glass::tint_clamp_pulled(true, &bar_px.repeat(16), raw, Some(crate::shell::glass::prepared_pull_luma(raw, true)));
+                let mut prepared = [wall[0], wall[1], wall[2], 255u8].repeat(64);
+                crate::shell::glass::saturate(&mut prepared, crate::shell::glass::material_saturation("chrome"));
+                let pixels = crate::shell::glass::tint_clamp_pixels(true, &bar_px.repeat(16), &prepared, 40);
+                match (scalar, pixels) {
+                    (Some(s), Some(p)) => Some(if s.delta >= p.delta { s } else { p }),
+                    (s, p) => s.or(p),
+                }
+            };
+            // BL5033: the shipped frame composites the tint over the PREPARED backdrop (chrome saturates it, no lift or
+            // adaptation), so the expectation blends over the saturated wallpaper, not the raw one (at every scale).
+            let sat_wall = {
+                let mut one = [wall[0], wall[1], wall[2], 255u8];
+                crate::shell::glass::saturate(&mut one[..], crate::shell::glass::material_saturation("chrome"));
+                [one[0] as f64, one[1] as f64, one[2] as f64]
+            };
             let under: [f64; 3] = std::array::from_fn(|c| {
-                let mut u = wall[c] as f64;
+                let mut u = sat_wall[c];
                 if let Some(k) = clamp {
                     if k.pull { u *= crate::shell::glass::prepared_pull_luma(raw, true) / raw.max(1.0); }
                     u = u * (1.0 - k.mix as f64) + k.tint[c] as f64 * k.mix as f64;

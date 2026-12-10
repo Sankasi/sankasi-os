@@ -15,7 +15,10 @@ pub mod packagekit;
 pub mod rating;
 
 pub use appstream::AppInfo;
+#[allow(unused_imports)] // BL4845 warnings sweep: test-only re-exports
+#[allow(unused_imports)] // BL4845 warnings sweep
 pub use catalog::{Catalog, SearchFilter};
+#[allow(unused_imports)] // BL4845 warnings sweep: test-only re-exports
 pub use flatpak::FlatpakError;
 pub use packagekit::{InstallProgress, PackageKitBackend};
 

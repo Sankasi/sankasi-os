@@ -1,6 +1,7 @@
 //! BL1912: the Shared links view (Enterprise): each link's scope, expiry, receiving identity and state, and Revoke, which
 //! takes effect at once and is written to the audit log with the actor and the link id. The links come from the share
 //! provider (the share service keeps `shares.json`); visuals are design-pending.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use crate::dialogs::{PanelDialog, PanelLine, Tone};
 use std::path::PathBuf;

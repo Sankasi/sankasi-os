@@ -2,6 +2,7 @@
 //! routing of a chosen device (within 200 ms, with an audible click at the new device), the auto-selection of a hotplugged USB
 //! device with its toast, and the fall back to the built-in output when the selected one goes. All commands go through [`Run`], so a
 //! test puts a fake `wpctl`, `pw-dump` and `busctl` behind the real code.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 use crate::dbus::AudioSink;
 use crate::privacy::Run;
 use std::sync::Mutex;

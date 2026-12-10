@@ -1,6 +1,7 @@
 //! The Store's update badge on the bar: how many updates are pending (and how many are security updates), read from the status file
 //! `~/.local/state/sankasi/updates.json` that the background checker and the Store write (crates/sankasi-updates). A pure reader and the
 //! label rules, so the drawing and its pixel test stay small.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 /// (all pending updates, of them security) from the status file's JSON; None when it is unreadable or says none are pending.
 pub fn parse(json: &str) -> Option<(u32, u32)> {

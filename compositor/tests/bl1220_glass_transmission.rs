@@ -9,7 +9,7 @@
 
 use sankasi_compositor::shell::glass;
 use sankasi_compositor::shell::SsdLook;
-use sankasi_compositor::state::{CompositorState, OutputConfig};
+use sankasi_compositor::state::{CompositorState, OutputConfig, Rect};
 
 /// Build a bright wallpaper backdrop (white with a dark stripe) so glass
 /// transmission is measurable against high contrast.
@@ -48,10 +48,13 @@ fn bl1220_bar_alpha_is_translucent_not_opaque() {
         "BL1220: bar must be translucent for glass effect, got alpha={}",
         look.bar_alpha
     );
-    // Alpha should be in a range that allows visible transmission (not near-zero either).
+    // BL5029: the owner-approved BL4916 Liquid Glass values put the dark bar tint at
+    // tint_alpha 0.32 (255 x 0.32 = 82), well under the old >100 floor this test
+    // asserted; the design value is translucent (alpha < 255) while still tinting, so
+    // the floor is now a sanity bound against a near-fully-transparent bar.
     assert!(
-        look.bar_alpha > 100,
-        "BL1220: bar alpha {} too low — glass would be invisible",
+        look.bar_alpha >= 60,
+        "BL1220: bar alpha {} too low - glass would be invisible",
         look.bar_alpha
     );
 }
@@ -74,7 +77,19 @@ fn bl1220_blurred_backdrop_differs_from_raw_and_solid_tint() {
     let stripe_idx = ((50 * w + 64) * 4) as usize;
     let raw_stripe = [backdrop[stripe_idx], backdrop[stripe_idx + 1], backdrop[stripe_idx + 2]];
 
-    // Apply saturation + lift + adaptation as the real glass pipeline does.
+    // BL5029: run the real glass pipeline — blur the backdrop first (the old test
+    // skipped the blur and only saturated/lifted/adapted, so a dark stripe with the
+    // dark lift of 0.0 was unchanged by construction and could never prove
+    // transmission). The blur bleeds the bright surround into the stripe.
+    let full = Rect { x: 0, y: 0, width: w, height: h };
+    let (_rect, blurred) = glass::blurred_region(
+        &backdrop,
+        w,
+        h,
+        full,
+        glass::bar_blur_radius(),
+    );
+    let mut backdrop = blurred;
     glass::saturate(&mut backdrop, glass::bar_saturation());
     glass::lift(&mut backdrop, glass::frost_lift());
     glass::adapt_pixels(&mut backdrop, true); // dark theme

@@ -478,7 +478,7 @@ impl CameraUi {
         label(buf, fonts, rr, "Resolution", primary);
         let trig = (right - 140, rr.1 + 4, 140, 28);
         let cur = self.camera.as_ref().map(|c| c.resolution()).filter(|m| m.0 > 0).or_else(|| self.frame.as_ref().map(|f| (f.w, f.h)));
-        let value = cur.map(mode_label).unwrap_or_else(|| "\u{2014}".into());
+        let value = cur.map(mode_label).unwrap_or_else(|| "-".into());
         let hot = self.hover.as_deref() == Some("res") || self.res_dd.as_ref().is_some_and(|d| d.open);
         if hot {
             rrect_a(buf, trig, 10.0, tok(theme, "hover"), 0.6);

@@ -6,6 +6,7 @@
 //! element; regression >20 ms blocks merge. Motion: launcher open uses slow
 //! token (360 ms) per look-and-feel.md §9 but interactive before animation
 //! completes.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use std::time::{Duration, Instant};
 

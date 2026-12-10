@@ -3,10 +3,10 @@
 //! shadow on the busy backdrop, and the title bar transmits backdrop detail.
 //! Samples falloff outside the edge at 2, 8 and 24 px over Store content
 //! and asserts the title bar's backdrop variance is non-zero, in both themes.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
-use sankasi_compositor::shell::SsdLook;
-use sankasi_compositor::state::{CompositorState, OutputConfig, Rect, WindowId, WindowState};
-use sankasi_compositor::windows::motion::{draw_shadow, draw_window_shadow, FRect, ShadowStyle};
+use sankasi_compositor::state::{Rect, WindowId, WindowState};
+use sankasi_compositor::windows::motion::{draw_shadow, FRect, ShadowStyle};
 
 /// Build a "Store" backdrop with high-frequency detail: alternating bright
 /// and dark columns so that shadow falloff and glass transmission are

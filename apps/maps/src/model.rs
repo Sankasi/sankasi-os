@@ -2,6 +2,7 @@
 //! what it serves offline, place search with its cached POI database, routing, the hand-off to a navigation app and the offline areas.
 //! Every outside thing is a trait (`TileSource`, `TileCache`, `PlaceSearch`, `Router`, `Opener`, `Network`) with a fixture beside it, so a
 //! test needs no network.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::PathBuf;

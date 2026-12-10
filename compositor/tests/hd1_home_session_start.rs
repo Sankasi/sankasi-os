@@ -6,7 +6,7 @@
 //! instead of org.sankasi.home.
 #![cfg(feature = "wayland")]
 use sankasi_compositor::backend;
-use sankasi_compositor::state::{CompositorState, OutputConfig, PendingPointerEvent};
+use sankasi_compositor::state::{CompositorState, OutputConfig};
 use sankasi_compositor::wayland_socket::WaylandSocket;
 use std::os::fd::AsFd;
 use std::sync::mpsc;

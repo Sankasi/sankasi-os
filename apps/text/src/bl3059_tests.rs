@@ -8,7 +8,6 @@
 use crate::app::{App, KEY_O};
 use crate::portal;
 use crate::Document;
-use std::path::PathBuf;
 
 /// BL3059: Ctrl+O launches the XDG portal file chooser instead of the path prompt.
 #[test]

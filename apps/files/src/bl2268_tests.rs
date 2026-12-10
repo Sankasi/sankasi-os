@@ -1,7 +1,6 @@
 //! BL2268: immutable retention display. Files under a retention or litigation hold show a locked indicator with the policy name and end
 //! date; delete, rename and overwrite are refused with the reason; an unheld file is unaffected.
 use crate::policy::{HeldFile, PolicyProvider};
-use std::path::PathBuf;
 use std::rc::Rc;
 
 struct FakeRetention {

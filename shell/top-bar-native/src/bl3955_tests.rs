@@ -9,7 +9,12 @@ fn rim_pixel(theme: &Theme, scale: f32) -> ([u8; 3], [u8; 3], [u8; 3]) {
     let mut text = crate::text::TextRenderer::new(13.0);
     user_menu::draw(&mut pm, &mut text, 320.0, "robin", "robin", None, None, theme, "", scale, &[]);
     let d = crate::popover_data::USER_AVATAR;
-    let (cx, cy) = (crate::popover_data::PAD + d / 2.0, crate::popover_data::PAD + crate::popover_data::USER_HEADER_H / 2.0);
+    // BL5032: BL4956 inset the avatar inside the glass account card by USER_CARD_INSET;
+    // the old probe sampled at PAD + d/2 which now lands on the card border, not the disc rim.
+    let (cx, cy) = (
+        crate::popover_data::PAD + crate::popover_data::USER_CARD_INSET + d / 2.0,
+        crate::popover_data::PAD + crate::popover_data::USER_CARD_H / 2.0,
+    );
     let at = |x: f32, y: f32| { let p = pm.pixel((x * scale) as u32, (y * scale) as u32).unwrap(); [p.red(), p.green(), p.blue()] };
     // the rim is the outermost ring pixel on the disc's left, just inside its edge; one pixel in is the disc fill
     let rim = at(cx - d / 2.0 + 0.25, cy);
@@ -33,3 +38,4 @@ fn bl3955_the_avatar_rim_is_the_border_token_at_edge_definition_alpha_over_the_d
     assert_eq!(avatar_rim_alpha(true), 0.10);
     assert_eq!(avatar_rim_alpha(false), 0.14);
 }
+

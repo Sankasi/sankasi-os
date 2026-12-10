@@ -92,12 +92,12 @@ fn the_terminal_tile_is_the_primary_icon_with_a_count_badge_not_a_collage() {
     let (tx, ty, tw, _) = lg::tile_rect(1, 584.0);
     let ix = tx + (tw - lg::ICON_PX) / 2.0;
     let iy = ty + lg::ICON_TOP;
-    // the badge: an accent circle in the ICON's bottom-right corner (BL4925 — the old tile-corner
-    // anchor dropped it by the label), with a white numeral (3 emulators)
-    let (bx, by) = lg::count_badge_center(ix, iy);
-    // BL4925: 4 px inside the icon's right and bottom edges
-    assert_eq!(((ix + lg::ICON_PX) - (bx + lg::BADGE_D / 2.0)).round(), lg::BADGE_INSET);
-    assert_eq!(((iy + lg::ICON_PX) - (by + lg::BADGE_D / 2.0)).round(), lg::BADGE_INSET);
+    // BL5088: the badge sits in the tile's fixed top-right slot, outside the icon artwork,
+    // with a white numeral (3 emulators)
+    let (bx, by) = lg::count_badge_center(tx, ty, tw);
+    // BL5088: 2 px inside the tile's top and right edges
+    assert_eq!(((tx + tw) - (bx + lg::BADGE_D / 2.0)).round(), lg::BADGE_INSET);
+    assert_eq!((by - lg::BADGE_D / 2.0 - ty).round(), lg::BADGE_INSET);
     let near = |a: [u8; 3], b: [u8; 3]| (0..3).all(|i| (a[i] as i32 - b[i] as i32).abs() <= 24);
     assert!(near(px(&pm, bx - 7.0, by), ACCENT), "badge fill: {:?}", px(&pm, bx - 7.0, by));
     let mut white = 0;
@@ -115,9 +115,17 @@ fn the_terminal_tile_is_the_primary_icon_with_a_count_badge_not_a_collage() {
     let pm2 = render(&other, vec![("Work".into(), vec![("".into(), "a".into()), ("".into(), "b".into())])]);
     assert!(!near(px(&pm2, bx - 7.0, by), ACCENT), "no badge on an ordinary folder");
     assert_ne!(px(&pm2, ix + 8.0, iy + 8.0), BG, "ordinary folders still draw the glass square");
-    // the Terminal tile is its primary icon (the designated missing-icon glyph here, BL2944, as no theme is installed), not the folder's glass
-    // square with four mini icons: its icon area is not what an ordinary folder paints there
-    assert_ne!(px(&pm, ix + 8.0, iy + 8.0), px(&pm2, ix + 8.0, iy + 8.0), "no collage frame");
+    // the Terminal tile is its primary icon (the BL4935 flat category tile here, as no theme is installed), not the folder's
+    // glass square with four mini icons: the collage frame's `line` border appears in an ordinary folder's icon area and must not
+    // appear on the Terminal tile. (The old single-pixel assert_ne collided at (ix+8, iy+8) once BL4935 gave both the primary icon
+    // and the minis flat category tiles that can land the same colour there.)
+    let frame = [0x3A, 0x40, 0x4A]; // ctx.line, the glass square's border
+    let frames = |pm: &Pixmap| {
+        (((iy as u32)..((iy + lg::ICON_PX) as u32)).flat_map(|y| ((ix as u32)..((ix + lg::ICON_PX) as u32)).map(move |x| (x, y))))
+            .filter(|(x, y)| px(pm, *x as f32, *y as f32) == frame).count()
+    };
+    assert!(frames(&pm2) > 0, "the ordinary folder draws the glass frame");
+    assert_eq!(frames(&pm), 0, "no collage frame on the Terminal tile");
 }
 
 /// BL2494 (design 2026-11-29-0026, look-and-feel 2.2): the search field is a full pill (radius half its height) and the grid sits exactly

@@ -131,7 +131,7 @@ fn bl1264_pane_focus_feedback_moves_on_the_first_frame() {
         let b=render(&tabs,&theme,1.,now);
         let rects=tabs.pane_rects_in((640,400));
         // BL2509, BL4446: the focused pane's ring is the keyboard outline drawn just inside the pane: white 0-2 px in, black 2-4 px in
-        let ring=rgb_to_u32(sankasi_toolkit::controls::focus_ring_outer(&theme));
+        let _ring=rgb_to_u32(sankasi_toolkit::controls::focus_ring_outer(&theme));
         // BL4234/BL3768: tab bar height changed from 28 to 36 px, shifting
         // pane rects down by 8 px. The focus ring is 2 px in from the pane
         // edge. Verify the focused pane has a visible ring (differs from

@@ -1,6 +1,7 @@
 //! BL3155: real update flow for the tile provider settings pane. Switching from OSM to Mapbox with a valid API key clears the old tile cache,
 //! persists the new provider config and key, and the next tile fetch comes from the new source. The settings pane's 360 ms slow transition
 //! (look-and-feel.md §9) is the sheet animation; the cache clear and config write happen synchronously before the viewport reloads.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 use crate::provider::*;
 use std::path::Path;
 

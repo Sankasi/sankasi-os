@@ -1,5 +1,6 @@
 //! Batch 2 wired into the model (BL1663, BL1664, BL1666 to BL1669): link and inode info, compare, disk usage, large files
 //! and the split-view footer actions. A child of `model` so it can reach the private state.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 use super::{ActiveDialog, Entry, FileModel};
 use crate::dialogs::{DiskUsageView, InfoDialog, LargeView};
 use crate::large::{LargeFile, LargeQuery, Scope, SortKey};

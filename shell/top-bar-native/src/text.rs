@@ -1,4 +1,5 @@
 //! Text shaping and rendering using cosmic-text, sized from sankasi-ui theme tokens.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 #[cfg(test)]
 #[path = "bl1300_tests.rs"]

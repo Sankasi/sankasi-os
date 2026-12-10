@@ -3,6 +3,7 @@
 //! buttons, and everything else is drawn below it. The rest of the app draws in its own coordinates (a frame `ROW_H` px shorter)
 //! and is placed under the row, so pane code needs no knowledge of it beyond the few offsets here. The flag is per thread:
 //! production has one UI thread, and tests set it on their own.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use std::cell::Cell;
 

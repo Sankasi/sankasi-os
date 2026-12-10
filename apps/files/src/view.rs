@@ -2,6 +2,7 @@
 //!
 //! List mode shows columns (Name, Size, Type, Modified) per mockup.
 //! Grid mode shows folder cards in a wrapping grid. Toggle via toolbar button.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use sankasi_toolkit::icons::{IconCache, blit_icon};
 use sankasi_toolkit::render::Renderer;
@@ -1292,7 +1293,9 @@ impl ContentView {
                         let sw = name_font.measure(state).ceil() as i32;
                         if size_x - 16 - nx > sw {
                             draw_text(buf, &mut name_font, state, nx, name_y, theme.token("mut").unwrap_or(theme.mut_), false);
-                            nx += sw + 8;
+                            // BL4845 warnings sweep: the availability label is the last chip in the Name cell,
+                            // so the cursor is not advanced past it
+                            let _ = nx + sw + 8;
                         }
                     }
                     // BL2074: on hover the row offers a selection checkbox and a quick preview, at the end of the Name cell, so the
@@ -1634,8 +1637,8 @@ fn local_tm(secs: libc::time_t) -> Option<libc::tm> {
     ok.then_some(tm)
 }
 
-/// BL2152: whether the person chose a 24 hour clock (desktop.json `clock_format_24h`, written by Settings; 24 hour when unset).
-/// Read at most once a second: the column is painted for every row.
+// BL2152: whether the person chose a 24 hour clock (desktop.json `clock_format_24h`, written by Settings; 24 hour when unset).
+// Read at most once a second: the column is painted for every row.
 #[cfg(test)]
 thread_local! { pub(crate) static CONFIG_DIR: std::cell::RefCell<Option<std::path::PathBuf>> = const { std::cell::RefCell::new(None) }; }
 
@@ -3540,7 +3543,7 @@ pub fn draw_open_with_dialog(
     let fg = theme.fg;
     let muted = theme.token("mut").unwrap_or(theme.mut_);
     let selected = theme.token("selected").unwrap_or([0x27, 0x3A, 0x56]);
-    draw_text(buf, font, &format!("Open With \u{2014} {}", ow.file_name), dx + 20, dy + 16, fg, true);
+    draw_text(buf, font, &format!("Open With - {}", ow.file_name), dx + 20, dy + 16, fg, true);
     if ow.apps.is_empty() {
         draw_text(buf, font, "No applications found for this file type.", dx + 20, dy + 60, muted, false);
     }
@@ -3980,7 +3983,7 @@ mod tests {
     fn bl619_selection_highlight_renders_without_panic() {
         use sankasi_toolkit::render::Renderer;
         use sankasi_toolkit::text::FontCache;
-        let mut v = ContentView::new();
+        let v = ContentView::new();
         let ents = entries(5);
         let mut icons = IconCache::new();
         let mut font = FontCache::new(13.0);
@@ -4005,7 +4008,7 @@ mod tests {
     fn bl646_selection_uses_rounded_blue_fill_not_square_brown() {
         use sankasi_toolkit::render::Renderer;
         use sankasi_toolkit::text::FontCache;
-        let mut v = ContentView::new();
+        let v = ContentView::new();
         let ents = entries(5);
         let mut icons = IconCache::new();
         let mut font = FontCache::new(13.0);
@@ -4039,7 +4042,7 @@ mod tests {
         // Corners of the bounding box must be background (not accent), proving
         // the rounded rect clips them. Sample 2px inside each corner to avoid
         // anti-aliasing edge pixels.
-        let bg_u32: u32 = pixels[((pill_y - 4) * w + pill_x) as usize]; // above pill = bg
+        let _bg_u32: u32 = pixels[((pill_y - 4) * w + pill_x) as usize]; // above pill = bg
         let corner_offsets: [(u32, u32, &str); 4] = [
             (pill_x + 1, pill_y + 1, "top-left"),
             (pill_x + pill_w - 2, pill_y + 1, "top-right"),
@@ -4089,7 +4092,7 @@ mod tests {
         let expected_sel = rgb_to_u32(theme.token("selected").unwrap_or([0x27, 0x3A, 0x56]));
 
         // ── List view selection ──
-        let mut v = ContentView::new();
+        let v = ContentView::new();
         let ents = entries(5);
         let mut icons = IconCache::new();
         let mut font = FontCache::new(13.0);
@@ -4186,7 +4189,7 @@ mod tests {
         let mut icons = IconCache::new();
         let mut font = FontCache::new(13.0);
         let theme = Theme::dark();
-        let hover = rgb_to_u32(theme.token("hover").unwrap());
+        let _hover = rgb_to_u32(theme.token("hover").unwrap());
         let selected = rgb_to_u32(theme.token("selected").unwrap());
         let bg = rgb_to_u32(theme.token("bg").unwrap_or(theme.bg));
         let mut draw = |v: &ContentView, sel: Option<usize>| {
@@ -4253,7 +4256,7 @@ mod tests {
     fn bl646_selection_uses_rounded_blue_fill_with_selected_token() {
         use sankasi_toolkit::render::Renderer;
         use sankasi_toolkit::text::FontCache;
-        let mut v = ContentView::new();
+        let v = ContentView::new();
         let ents = entries(5);
         let mut icons = IconCache::new();
         let mut font = FontCache::new(13.0);
@@ -4268,7 +4271,7 @@ mod tests {
         let pill_y = (LIST_HEADER_H + 2 * LIST_ROW_H + 2) as u32;
         let selected_u32 = shared_selected_px(&theme, 400, pill_y + 4, pill_y as i32, false);
         let bg = theme.token("bg").unwrap_or(theme.bg);
-        let bg_u32 = sankasi_toolkit::render::rgb_to_u32(bg);
+        let _bg_u32 = sankasi_toolkit::render::rgb_to_u32(bg);
 
         // Use the complete current row interior, retaining all colour and corner checks.
         let pill_h = (LIST_ROW_H - 4) as u32;
@@ -4708,7 +4711,7 @@ mod context_menu_tests {
 #[cfg(test)]
 mod dialog_render_tests {
     use super::*;
-    use crate::dialogs::{ActiveDialog, CopyProgress, ConflictAction, ConflictDialog, DeleteConfirm, DeleteItem, Properties, PropertiesTab};
+    use crate::dialogs::{ActiveDialog, CopyProgress, ConflictDialog, DeleteConfirm, DeleteItem, Properties, PropertiesTab};
     use sankasi_toolkit::render::Renderer;
     use sankasi_ui::theme::Theme;
     use std::time::SystemTime;
@@ -5344,7 +5347,7 @@ v.draw(&mut buf, &theme, &mut font, &mut icons, 0, 0, 800, 600, &entries, "", "/
     /// pixels (the illustration) in the centre region where the icon is drawn.
     #[test]
     fn bl620_empty_state_renders_illustration_not_blank_canvas() {
-        use crate::view::{ContentView, ViewMode};
+        use crate::view::ContentView;
         use sankasi_toolkit::render::Renderer;
         use sankasi_toolkit::text::FontCache;
         use sankasi_toolkit::icons::IconCache;
@@ -5619,7 +5622,7 @@ v.draw(&mut buf, &theme, &mut font, &mut icons, 0, 0, 800, 600, &entries, "", "/
         assert_eq!(at(&buf, 780, probe1), at(&want, 780, probe1), "after 140 ms: the shared hover wash");
         assert_ne!(at(&buf, 780, probe1), bg, "and it is a visible wash");
         // selection: row 2 selected; at once on a live view it is not there, after the ease it is the shared row with its bar
-        let mut v = ContentView::new();
+        let v = ContentView::new();
         render(&v, None, &mut font, &mut icons);
         let mid = at(&render(&v, Some(2), &mut font, &mut icons), 780, probe2);
         assert_eq!(mid, bg, "the selected row is not there at once on a live view");
@@ -5645,7 +5648,7 @@ v.draw(&mut buf, &theme, &mut font, &mut icons, 0, 0, 800, 600, &entries, "", "/
 #[cfg(test)]
 mod bl990_focus_ring_tests {
     use super::*;
-    use sankasi_toolkit::render::{rgb_to_u32, Renderer};
+    use sankasi_toolkit::render::Renderer;
     use sankasi_ui::theme::Theme;
     use std::time::{Duration, Instant};
 
@@ -5836,7 +5839,7 @@ mod bl1126_grid_icon_alignment_tests {
         // Grid geometry from draw(): card_w=160, gap=20, cols computed from width.
         let card_w: u32 = 160;
         let gap: u32 = 20;
-        let cols = ((width - gap) / (card_w + gap)).max(1);
+        let _cols = ((width - gap) / (card_w + gap)).max(1);
         // First card starts at x_off + gap. With x_off=0, first card left edge = 20.
         let first_card_cx: i32 = gap as i32;
         // Icon is drawn at cx + 56, icon width = 48 → icon spans [cx+56, cx+104].
@@ -6142,7 +6145,10 @@ mod bl1356_spacing_tests {
                 buffer.clear(theme.bg);
                 let mut view = ContentView::new(); view.selected_index = Some(selected);
                 view.draw(&mut buffer, &theme, &mut FontCache::new(13.0), &mut IconCache::new(), 0, 0, 800, 240, &entries, "", "/tmp", Some(selected), None);
-                let selected_color = sankasi_toolkit::render::rgb_to_u32(theme.token("selected").unwrap());
+                // BL5028: the BL4883 selection face is controls::selected_row_solid_bg(theme),
+                // which deepens the selected token to sit 30+ units from the idle face; the
+                // shipped rows draw that, not the raw token.
+                let selected_color = sankasi_toolkit::render::rgb_to_u32(sankasi_toolkit::controls::selected_row_solid_bg(&theme));
                 let rows: Vec<_> = (0..240).filter(|y| buffer.pixels()[y * 800 + 180] == selected_color).collect();
                 // BL1768: the 26 px pin is asserted through the text-scale function at 100 %.
                 set_text_scale(1.0); set_compact(false);
@@ -6424,7 +6430,7 @@ mod bl3221_tests {
     use crate::dialogs::ConflictDialog;
     use sankasi_toolkit::render::Renderer;
     use sankasi_toolkit::theme::Theme;
-    use std::time::{Duration, SystemTime, UNIX_EPOCH};
+    use std::time::{Duration, UNIX_EPOCH};
 
     // -- Timestamp formatting -------------------------------------------
 
@@ -6945,7 +6951,7 @@ mod bl3908_tests {
     fn bl4016_the_size_text_starts_within_8_px_of_the_name_cell_in_the_rendered_list() {
         use sankasi_toolkit::text::FontCache;
         let theme = Theme::dark();
-        let mut v = ContentView::new();
+        let v = ContentView::new();
         let mut ents = super::tests::entries(3);
         ents[0] = super::tests::entry("a-rather-long-file-name-that-fills-the-whole-name-cell-and-then-some.txt");
         for e in ents.iter_mut() { e.size = 123_456; }
@@ -6997,7 +7003,7 @@ mod bl3908_tests {
         let (mut icons, mut font) = (IconCache::new(), FontCache::new(13.0));
         let mut v = ContentView::new();
         let (name_x, size_x, _t, _m, _e) = list_columns(0, w);
-        let name_end = size_x.min(name_x + name_cell_w(w));
+        let _name_end = size_x.min(name_x + name_cell_w(w));
         let row = 3usize;
         let ry = LIST_HEADER_H + row as i32 * LIST_ROW_H;
         assert!(v.hover(name_x + 10, ry + 4, w, ents.len()), "the pointer is on row 3");

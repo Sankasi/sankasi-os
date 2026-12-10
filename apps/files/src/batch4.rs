@@ -1,6 +1,7 @@
 //! BL2047, BL2071 to BL2080 (Files batch 4): the Overview scope label, the context menu's predicates, the application menu,
 //! the Trash restore guide, the This computer group, work profiles, raw metadata and explicit cross-pane transfers. New visuals
 //! use existing tokens and stay design-pending.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 use crate::capabilities::{detect, CapabilitySet, ProviderKind};
 use crate::commands::Id;
 use crate::model::FileModel;

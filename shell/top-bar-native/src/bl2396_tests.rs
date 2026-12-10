@@ -2,7 +2,9 @@
 //! feedback within the row; checkmark moves only after daemon confirms per BL2304. Select Performance
 //! profile: row shows "Applying…" during transition, checkmark appears on confirmation, failure shows
 //! inline reason text; other rows remain stable (no text, no checkmark change).
+#[allow(unused_imports)] // BL4845 warnings sweep
 use super::*;
+#[allow(unused_imports)] // BL4845 warnings sweep
 use super::bl1708_tests::{has_check, panel, PAD, PW};
 use crate::power_feedback::{commit_profile, Feedback, Operation, PROFILES};
 use std::io::{BufRead, BufReader};
@@ -70,7 +72,9 @@ fn bl2396_pending_applied_failed_feedback_with_stable_other_rows() {
     let _ppd = Kill(ppd);
     assert_eq!(ready.trim(), "ready");
 
+    #[allow(unused_variables)] // BL4845 warnings sweep
     let theme = sankasi_ui::theme::Theme::dark();
+    #[allow(unused_variables)] // BL4845 warnings sweep
     let lay = crate::popover_data::power_layout(true, false);
     let mut applied = "balanced".to_string();
     let mut feedback = Feedback::default();

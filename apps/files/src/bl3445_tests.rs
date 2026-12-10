@@ -2,7 +2,6 @@
 //! pause toggle within instant token (80 ms).
 
 use crate::dialogs::CopyProgress;
-use std::time::{Duration, Instant};
 
 /// BL3445: CopyProgress fraction returns correct value for partial transfer.
 #[test]

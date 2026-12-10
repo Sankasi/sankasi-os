@@ -2,6 +2,7 @@
 //!
 //! Height follows layout::toolbar_h(). Visual buttons are 32×28, or 24×28 with 4 px gaps in narrow panes; the shared hit map supplies at least 28×28 targets.
 //! Breadcrumb shows the current path segments separated by ›.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use sankasi_toolkit::render::Renderer;
 use sankasi_toolkit::text::FontCache;
@@ -472,7 +473,7 @@ pub fn layout(width: u32) -> Layout {
     // BL4247: 4-segment pill (List / Grid / Details / Compact) replaces the single modes button.
     // BL4728: Width: 4 segments × 68 px each = 272 px (comfortable label separation); hidden below 560 px like the old modes button.
     let seg_w = 68i32;
-    let pill_w = seg_w * 4;
+    let _pill_w = seg_w * 4;
     // BL4286: the pill and the view-mode button show only where the middle keeps what the older rules hold: a search pill of 190 px (it needs 512 px of middle at 38 %) and a
     // path bar of 240 px or more. A tiled half (960) and 1280 have no room for it: List, Grid and Details are the two buttons at the right there, as before the pill;
     // the pill is for the wider windows.
@@ -509,7 +510,11 @@ pub fn layout(width: u32) -> Layout {
         // context: the path bar keeps up to 120 px (enough for fit_breadcrumbs's
         // protected rightmost segment) before Search takes the rest, instead of
         // collapsing to the 32 px folder glyph that hid the location.
-        let path = BUTTON_W.max(((avail - gap - b).max(0)).min(120));
+        // BL5028: the BL4936 120 px location floor must never overflow the middle:
+        // when the middle cannot fit gap + BUTTON_W, the path bar takes what is
+        // there instead of pushing into the right cluster (Sort overlapped Path
+        // at 240 px). The floor still applies whenever the middle has room.
+        let path = BUTTON_W.max(((avail - gap - b).max(0)).min(120)).min((avail - gap).max(0));
         (path, (avail - gap - path).max(0))
     } else {
         let search = if avail < 360 { b.min((avail - gap).max(0)) }
@@ -937,7 +942,7 @@ mod tests {
     /// four pill labels keeps at least 12 px of clear space inside its 60 px segment.
     #[test]
     fn bl4728_view_pill_labels_have_comfortable_separation() {
-        let mut font = FontCache::new(13.0);
+        let font = FontCache::new(13.0);
         let seg_w = 68i32;
         for label in ["List", "Grid", "Details", "Compact"] {
             let lw = font.measure(label).round() as i32;
@@ -1001,7 +1006,7 @@ mod tests {
         let pixels = buf.pixels();
         let (w, _h) = buf.size();
         let w = w as usize;
-        let bg_u32 = rgb_to_u32(bg);
+        let _bg_u32 = rgb_to_u32(bg);
         let input_u32 = rgb_to_u32([0x21, 0x26, 0x2E]);
 
         // Sample the top-left corner of the path bar: a rounded pill has
@@ -1056,7 +1061,7 @@ mod tests {
     /// overflowing or collapsing below a usable minimum.
     #[test]
     fn bl1224_toolbar_vertical_centering_and_responsive_path_bar() {
-        use crate::layout::{toolbar_h, space};
+        use crate::layout::toolbar_h;
 
         // Vertical centering: dims().top places 28 px controls in the
         // middle of TOOLBAR_H regardless of the absolute height.
@@ -1271,7 +1276,7 @@ fn bl1591_modes_button_draws_the_view_mode_glyph_pixels() {
             let mut buf = Renderer::new(1200, 60);
             buf.clear(theme.bg);
             let mut font = FontCache::new(13.0);
-            let mut toolbar = Toolbar::new();
+            let toolbar = Toolbar::new();
             controls::clear();
             set_modes_on(false);
             toolbar.draw(&mut buf, &theme, &mut font, 0, 0, 1200, "/home/user", "");
@@ -1470,7 +1475,7 @@ mod bl4410_tests {
         use sankasi_toolkit::window::WindowEvent;
         use sankasi_ui::theme::Theme;
 
-        let theme = Theme::dark();
+        let _theme = Theme::dark();
         let w = 1000_u32;
         let l = layout(w);
         let back = l.back;
@@ -1494,7 +1499,7 @@ mod bl4410_tests {
             let (bw, _) = buf.size_px();
             sankasi_toolkit::render::u32_to_rgb(buf.pixels()[(y * bw + x) as usize])
         };
-        let sum = |c: [u8; 3]| c[0] as i32 + c[1] as i32 + c[2] as i32;
+        let _sum = |c: [u8; 3]| c[0] as i32 + c[1] as i32 + c[2] as i32;
 
         // at rest: no hover fill on the button
         let rest = draw(&sankasi_toolkit::press::Press::default());

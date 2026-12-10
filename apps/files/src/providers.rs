@@ -3,6 +3,7 @@
 //! mount is read (credentials needed, offline, other), the NFS option parser, and the secret-service store credentials
 //! live in. A password is only ever handed to the mount helper on its standard input and to the secret service; it is
 //! never put on a command line or in a log line (`redact` guards the error texts that are logged).
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use std::process::{Command, Stdio};
 

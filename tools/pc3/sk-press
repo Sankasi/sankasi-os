@@ -69,7 +69,18 @@ if "--stop" not in sys.argv and "--serve" not in sys.argv:   # also as root: che
         sys.exit(0)
 
 if os.geteuid() != 0:
-    os.execvp("sudo", ["sudo", "-n", "/usr/bin/python3", os.path.abspath(__file__)] + sys.argv[1:])
+    # BL5013 (the test laptop): try direct uinput first — sudo -n needs passwordless sudo, which
+    # the test laptop's tour user does not have, so every key press failed with "sudo: a password is
+    # required" and the tour shipped bare-desktop captures. With uinput group access
+    # (the udev rule grants the input group MODE 0660) the direct path works unprivileged.
+    try:
+        from evdev import UInput, ecodes as _e
+        _probe = UInput({_e.EV_KEY: [sorted(_v for _n, _v in _e.ecodes.items()
+                                      if _n.startswith("KEY_") and isinstance(_v, int) and _v < 256)[0]]},
+                        name="sk-press-probe")
+        _probe.close()
+    except Exception:
+        os.execvp("sudo", ["sudo", "-n", "/usr/bin/python3", os.path.abspath(__file__)] + sys.argv[1:])
 from evdev import UInput, ecodes as e
 ALIAS = {"xf86audioraisevolume": "KEY_VOLUMEUP", "xf86audiolowervolume": "KEY_VOLUMEDOWN", "xf86audiomute": "KEY_MUTE",
          "xf86monbrightnessup": "KEY_BRIGHTNESSUP", "xf86monbrightnessdown": "KEY_BRIGHTNESSDOWN",
@@ -116,8 +127,11 @@ def serve():
                 conn.sendall(b"OK 0\n"); conn.close(); break
             chords = [[code(k) for k in a.split("+")] for a in line.split()]
             t = press(ui, chords)
-            with open(STAMP, "w") as f: f.write(str(t))
-            os.chmod(STAMP, 0o644)
+            try:
+                with open(STAMP, "w") as f: f.write(str(t))
+                os.chmod(STAMP, 0o644)
+            except OSError:
+                pass          # BL5013: an unwritable stamp (a foreign-owned /tmp file) must not fail the key
             conn.sendall(("OK %d\n" % t).encode())
         except Exception as ex:
             try: conn.sendall(("ERR %s\n" % ex).encode())
@@ -145,6 +159,9 @@ ui = UInput({e.EV_KEY: sorted({k for c in chords for k in c})}, name="sk-test-kb
 time.sleep(_settle)
 _t = press(ui, chords)
 if _report and _t: print("SK_KEYDOWN_MS=" + str(_t))
-with open(STAMP, "w") as _f: _f.write(str(_t or 0))
-os.chmod(STAMP, 0o644)
+try:
+    with open(STAMP, "w") as _f: _f.write(str(_t or 0))
+    os.chmod(STAMP, 0o644)
+except OSError:
+    pass              # BL5013: an unwritable stamp (a foreign-owned /tmp file) must not fail the key
 time.sleep(_hold); ui.close()

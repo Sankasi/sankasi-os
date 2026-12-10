@@ -4,6 +4,7 @@
 //! at scale 1 and 2, in both themes. (Which ink the outline takes from the border token is design-pending: it stays the 3:1 edge ink of
 //! BL1815.)
 use super::*;
+#[allow(unused_imports)] // BL4845 warnings sweep
 use crate::draw::{draw_network_link, edge_3to1, glass_muted_ink, LinkState};
 
 const PW: f32 = 320.0;

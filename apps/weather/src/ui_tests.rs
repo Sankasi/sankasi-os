@@ -1,5 +1,6 @@
 //! Measured against docs/design/photos-weather-maps.md Part 2 and the BL3125 / BL3050 / BL3051 / BL3052 / BL3082 rows: every test renders a
 //! frame and reads pixels or hit rectangles, or drives the window by id and keys over the fixture sources (no network, no location service).
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 use crate::model::*;
 use crate::ui::*;
 use sankasi_appui::*;
@@ -748,7 +749,7 @@ fn bl3301_arrow_up_at_first_daily_stays_in_region() {
 /// Verifies the 2-colour focus ring can be drawn for every registered item.
 #[test]
 fn bl3301_all_interactive_elements_have_focus_items() {
-    let mut h = H::ready();
+    let h = H::ready();
 
     // After draw(), fm.items should contain entries for search, hero, hourly
     // cards, daily rows, units, and attribution.
@@ -775,7 +776,7 @@ fn bl3301_all_interactive_elements_have_focus_items() {
 }
 
 /// BL3410: the chords the .desktop entry gives the shortcut overlay, as (chord, label), and a chord as (evdev code, ctrl, shift).
-fn declared_shortcuts(desktop: &str) -> Vec<(String, String)> {
+fn declared_shortcuts(_desktop: &str) -> Vec<(String, String)> {
     let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/", "sankasi-weather.desktop")).unwrap_or_else(|e| panic!("sankasi-weather.desktop: {e}"));
     let line = text.lines().find_map(|l| l.strip_prefix("X-Sankasi-Shortcuts=")).expect("the entry lists its shortcuts");
     line.split(';').filter_map(|e| e.split_once('=')).map(|(c, l)| (c.to_string(), l.to_string())).collect()
@@ -866,7 +867,7 @@ fn bl4446_choose_manually_is_a_secondary_button() {
 // (the model carried current.wind_kmh; the shipped draw_content renders it and registers hero:wind).
 #[test]
 fn bl4912_hero_shows_the_current_wind_under_high_low() {
-    let mut h = H::ready();
+    let h = H::ready();
     let top = h.ui.hero_top();
     let cx = h.content_cx();
     // the wind line is rendered in text_secondary under the H:/L: line

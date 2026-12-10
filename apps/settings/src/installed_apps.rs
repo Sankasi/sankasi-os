@@ -3,6 +3,7 @@
 //! Lists installed .desktop entries enriched with installed size from dpkg-query.
 //! Supports uninstall via a PackageKit backend trait (fake for tests, real polkit
 //! for production). Open action launches the app via gtk-launch or xdg-open.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use std::collections::HashMap;
 #[cfg(test)]
@@ -11,7 +12,7 @@ use std::process::Command;
 
 use crate::default_apps::default_desktop_dirs;
 #[cfg(test)]
-use crate::default_apps::{scan_installed_apps, DesktopEntry};
+use crate::default_apps::scan_installed_apps;
 
 /// An installed application with metadata for display in Settings > Apps.
 #[derive(Debug, Clone, PartialEq)]
@@ -496,7 +497,7 @@ mod tests {
 #[cfg(test)]
 mod bl422_tests {
     use super::*;
-    use std::fs;
+    
 
     fn temp_home() -> (tempfile::TempDir, PathBuf) {
         let tmp = tempfile::tempdir().unwrap();

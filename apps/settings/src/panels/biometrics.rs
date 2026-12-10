@@ -3,6 +3,7 @@
 //! (`sankasi-fprint`; tests use its fake). The host draws the pane's title and summary; this draws the body: flat rows on the pane surface.
 //!
 //! fprintd cannot delete a single finger, so Remove removes every print (the row says so in its accessible name and the list empties).
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use super::{draw_text, hits, hits::Act, toggle_slot, CONTROL_ROW_HEIGHT};
 use sankasi_fprint::{finger_label, next_free_finger, EnrollEvent, Fprint, Fprintd, Reader, Session};

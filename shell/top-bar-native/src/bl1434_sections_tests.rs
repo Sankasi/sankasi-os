@@ -82,7 +82,7 @@ fn bl1434_wifi_arm_paints_sections_and_signal_icons() {
     let start = src.find("crate::popup::PopupKind::WifiMenu => {").expect("WifiMenu arm");
     let end = start + src[start..].find("crate::popup::PopupKind::VolumeMenu").expect("next arm");
     let body = &src[start..end];
-    for needle in ["draw_network_heading", "\"Connected\"", "\"Available networks\"", "wifi_display_order", "lit"] {
+    for needle in ["draw_network_heading", "\"Connected\"", "\"Available networks\"", "wifi_display_rows", "lit"] {
         assert!(body.contains(needle), "Wi-Fi popover must contain {needle}");
     }
 }

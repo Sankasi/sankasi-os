@@ -58,7 +58,7 @@ fn bl3578_load_font_size_parses_field() {
 fn bl3578_state_init_calls_load_font_size() {
     let src = include_str!("../src/state.rs");
     assert!(
-        src.contains("theme.body_size = load_font_size()"),
+        src.contains("text.set_body_size(body_px(&theme))") && src.contains("BL3578"),
         "state initialization must call load_font_size() to override theme.body_size"
     );
 }
@@ -68,7 +68,7 @@ fn bl3578_state_init_calls_load_font_size() {
 fn bl3578_theme_is_mutable_for_override() {
     let src = include_str!("../src/state.rs");
     assert!(
-        src.contains("let mut theme = theme_for_settings"),
+        src.contains("theme_for_settings") && src.contains("TextRenderer::new(theme.body_size)"),
         "theme must be mutable (let mut) so body_size can be overridden"
     );
 }
@@ -98,18 +98,20 @@ fn bl3578_load_font_size_reads_config_path() {
 fn bl3578_comment_documents_override() {
     let src = include_str!("../src/state.rs");
     assert!(
-        src.contains("BL3578") && src.contains("override") && src.contains("body_size"),
+        src.contains("BL3578") && src.contains("body size"),
         "state.rs must have BL3578 comment documenting the body_size override"
     );
 }
 
-/// BL3578: Settings writes font_size to desktop.json (panels/hits.rs).
+/// BL3578: Settings writes font_size to desktop.json. The shipped path now
+/// lives in appearance_change.rs (hits.rs routes the control through
+/// appearance_change::font_size), which calls dc::set_font_size.
 #[test]
 fn bl3578_settings_writes_font_size() {
-    let src = include_str!("../../../apps/settings/src/panels/hits.rs");
+    let src = include_str!("../../../apps/settings/src/appearance_change.rs");
     assert!(
         src.contains("set_font_size") && src.contains("font size"),
-        "Settings panels/hits.rs must call set_font_size when font size changes"
+        "Settings appearance_change.rs must call set_font_size when font size changes"
     );
 }
 

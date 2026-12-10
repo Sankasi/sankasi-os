@@ -3,7 +3,6 @@
 //! in LRU order. Max 32 tabs per look-and-feel.md §1.1. Test: open 5 tabs with distinct sort/view
 //! states, capture snapshot, restore, assert all states preserved; verify 32-tab cap.
 
-use super::*;
 use crate::model::{FileModel, SortKey};
 
 /// Create a FileModel rooted at a temp directory with subdirectories for testing.
@@ -26,7 +25,7 @@ fn bl2510_five_tabs_with_distinct_sort_states_are_restored_from_snapshot() {
  let dirs = ["alpha", "bravo", "charlie", "delta", "echo"];
  let sorts = [SortKey::Name, SortKey::Date, SortKey::Size, SortKey::Type, SortKey::Name];
  let reversed = [false, true, false, true, false];
- let vms = ["list", "grid", "details", "column", "gallery"];
+ let _vms = ["list", "grid", "details", "column", "gallery"];
 
  for (i, ((d, s), r)) in dirs.iter().zip(sorts.iter()).zip(reversed.iter()).enumerate() {
  if i > 0 {

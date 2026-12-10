@@ -1515,6 +1515,7 @@ impl DialogFocusScope {
 #[cfg(test)]
 mod bl2984_tests {
     use super::*;
+    #[allow(unused_imports)] // BL4845 warnings sweep
     use crate::render::{self, Renderer};
     use sankasi_ui::node::Rect;
 
@@ -1915,6 +1916,7 @@ mod bl4963_tests {
         let mut fm = FocusManager::new();
         fm.set_capsule_rim(true);
         assert!(fm.capsule_rim());
+        #[allow(unused_mut)] // BL4845 warnings sweep
         let mut fm2 = FocusManager::new();
         assert!(!fm2.capsule_rim());
     }

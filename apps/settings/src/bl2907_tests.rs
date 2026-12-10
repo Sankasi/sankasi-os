@@ -9,7 +9,7 @@
 
 #[cfg(test)]
 mod bl2907_tests {
-    use super::*;
+    
     use crate::panels::Panel;
     use sankasi_toolkit::render::Renderer;
     use sankasi_toolkit::text::{draw_text_baseline, FontCache};
@@ -105,11 +105,15 @@ mod bl2907_tests {
         });
 
         // Check only the title glyph region (TITLE_X .. TITLE_X + title_w + 2)
-        // within the title row (y=16..42 logical). Description pixels beyond
-        // title_w are expected to differ and are not checked here.
+        // within the title glyphs' own band (y=16..ROW_H logical). BL5059 moved the
+        // description onto its own line below the row, where it starts at TITLE_X;
+        // pixels from the row bottom down belong to the description and are not
+        // checked here.
         let stride = frame_a.size_px().0 as usize;
         let title_top_px = frame_a.px(16) as usize;
-        let title_bottom_px = frame_a.px(42) as usize;
+        // 26: below the title glyphs' descenders (baseline ~21), above the description's tallest
+        // glyph (its baseline sits DESCRIPTION_LINE_DROP under the row).
+        let title_bottom_px = frame_a.px(26) as usize;
         let title_start_px = frame_a.px(crate::host::header::TITLE_X) as usize;
         let title_end_px = frame_a.px(crate::host::header::TITLE_X + title_w + 2) as usize;
         let mut overwritten = 0usize;

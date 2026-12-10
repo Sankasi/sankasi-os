@@ -196,7 +196,7 @@ impl FileModel {
         }
         let dest = self.transfer_progress.as_ref().is_some_and(|p| std::path::Path::new(&p.dest_path).starts_with(mount));
         let source = self.clipboard.iter().any(|p| p.starts_with(mount));
-        (dest || source).then(|| Holder { pid: std::process::id(), name: "Files \u{2014} copying files".into() })
+        (dest || source).then(|| Holder { pid: std::process::id(), name: "Files - copying files".into() })
     }
 
     /// Retry in the busy dialog: the holders are looked at again, so an app that was closed drops off the list.

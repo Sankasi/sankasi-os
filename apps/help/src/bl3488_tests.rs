@@ -1,6 +1,6 @@
 //! BL3488: Help app Audio Troubleshooting topic — three sections, settings:// links, screenshot placeholders.
 
-use crate::{CATEGORIES, HelpState};
+use crate::{HelpState, CATEGORIES};
 
 /// Find the Audio Troubleshooting subtopic in CATEGORIES.
 fn audio_troubleshooting() -> Option<&'static crate::Subtopic> {

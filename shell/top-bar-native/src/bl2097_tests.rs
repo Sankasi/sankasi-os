@@ -1,6 +1,7 @@
 //! BL2097: Real notification arrival stability — with the notification centre open
 //! and scrolled, notifications arrive without moving visible rows; at scroll top
 //! rows shift once. Three sequential arrivals are tested at offset 80 and at top.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use crate::popover_data::*;
 

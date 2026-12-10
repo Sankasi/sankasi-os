@@ -1,4 +1,5 @@
 //! The portal's file chooser (org.freedesktop.portal.FileChooser, answered by Files --pick) for "Open file...": one picture.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use std::collections::HashMap;
 use std::path::PathBuf;

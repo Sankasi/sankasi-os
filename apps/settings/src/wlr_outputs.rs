@@ -1,8 +1,10 @@
 //! BL623: wlr-output-management (zwlr_output_manager_v1) client. Asks the running compositor
 //! for every head with its current mode, refresh and scale. Returns None when no Wayland
 //! session or no manager global exists, so callers fall back to sysfs.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 #[cfg(test)]
+#[allow(unused_imports)] // BL4845 warnings sweep
 pub(crate) use connect::set_test_connector;
 #[path = "wlr_outputs/connect.rs"]
 mod connect;

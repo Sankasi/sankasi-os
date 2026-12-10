@@ -5,6 +5,7 @@
 //! desktop and the preview must blend from A to B along the straight line between the two colours, the badge must change in the same
 //! pass the preview starts to move (not after the dissolve), and a restart of the desktop (a fresh compositor, a fresh Settings, on the
 //! same desktop.json) must show the same pixels, with no dissolve.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 use sankasi_compositor::{
     backend::{self, BackendHandle},
     shell::{self, capture_screenshot},
@@ -571,7 +572,7 @@ fn bl2131_choosing_a_wallpaper_dissolves_the_desktop_and_the_preview_with_the_ba
     assert!(mask.len() > 60, "the applied badge (name, In use note, gallery mark) changed: {} pixels differ outside the preview", mask.len());
     let badge_before = digest(before_crop, &mask);
     let badge_end = digest(&samples.last().unwrap().crop, &mask);
-    let badge_after = digest(&after_crop, &mask);
+    let _badge_after = digest(&after_crop, &mask);
 
     // series
     let t_desktop: Vec<(Duration, f32)> = samples.iter().map(|x| (x.at, along(x.desktop).unwrap_or_else(|e| panic!("desktop at {:?}: {e}", x.at)))).collect();
@@ -648,7 +649,7 @@ fn bl2131_choosing_a_wallpaper_dissolves_the_desktop_and_the_preview_with_the_ba
     assert_eq!(s.window().map(|w| (w.x, w.y, w.w, w.h)), Some((win.x, win.y, win.w, win.h)), "the Settings window comes back where it was");
     assert_eq!(Session::mean(&again, desktop), after_desktop, "the desktop shows the same pixels after a restart");
     assert_eq!(Session::mean(&again, preview), after_preview_frame, "the preview shows the same pixels after a restart");
-    let (crop_again, _, _) = s.buffer().unwrap();
+    let (_crop_again, _, _) = s.buffer().unwrap();
     // The applied badge: the picture's name and the "In use" note above the gallery, and the "In use" pill on the applied thumbnail. (The
     // keyboard focus ring is not part of it: a window shows it on its first thumbnail when it opens and a click moves it.)
     // BL2131: search the LAST sample's crop for B-colour pixels — samples[0]

@@ -6,6 +6,7 @@
 //! Theme transition (BL1269): crossfades the *entire* window when the theme identity (`dark`, `accent`) changes, so
 //! dark↔light switches and accent colour picks never flash. Same duration and easing as pane transitions; instant under
 //! Reduce motion. The snapshot covers every pixel (including the sidebar), unlike `PaneTransition` which skips it.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use sankasi_toolkit::controls::Tween;
 use sankasi_toolkit::render::{rgb_to_u32, u32_to_rgb};

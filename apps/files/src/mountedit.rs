@@ -4,6 +4,7 @@
 //! new, asks polkit for the exact write, writes a timestamped backup before replacing the file, tries the mount, and offers
 //! Roll back. Ctrl+S saves, Escape with unsaved changes asks first, Ctrl+F searches, and an error line is announced with its
 //! number. The look is design-pending; this is the state, the keys and the flows.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 use crate::mountcfg::{self, EditError, Mounter, Verifier, ACTION};
 use crate::perms::{AuthDecision, Authorizer};
 use std::path::{Path, PathBuf};

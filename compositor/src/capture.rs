@@ -2982,17 +2982,32 @@ mod tests {
         assert_eq!((v["w"].as_u64(), v["h"].as_u64()), (Some(1920), Some(1080)));
         let img = image::open(&p).unwrap().to_rgb8();
         assert_eq!(img.dimensions(), (1920, 1080));
-        // the question was not photographed (the cursor is, so look at the left of the bar)
+        // the question was not photographed (the cursor is, so look beside the pill:
+        // BL4913 draws a note as one compact pill centred near the top, not a full-width
+        // bar, so x=8 is outside it and must still be the plain desktop)
         let (bar, ..) = crate::shell::capture_bar_rects(1920, 1);
         let want = &without[(((bar.3 / 2) * 1920 + 8) * 4) as usize..][..3];
-        assert_eq!(&img.get_pixel(8, bar.3 / 2).0[..], want);
+        assert_eq!(&img.get_pixel(8, bar.3 / 2).0[..], want, "x=8 is left of the BL4913 note pill: still the plain desktop");
+        // and the pill itself IS drawn: its centre differs from the desktop there.
+        // BL4913 places the note pill at capture_bar_top (below the top bar), so probe
+        // at that row, not at the old full-width bar's y.
+        let note_x = (1920 - 120) / 2 + 60; // the pill is at least 120 px, centred
+        let note_y = crate::shell::capture_bar_top(&st, 1920, 1080, 1) + bar.3 / 2;
+        let now_shown = crate::shell::capture_screenshot(&st).unwrap();
+        assert_ne!(
+            &now_shown[(((note_y * 1920 + note_x) * 4) as usize)..][..3],
+            &without[(((note_y * 1920 + note_x) * 4) as usize)..][..3],
+            "the BL4913 note pill is drawn centred below the top bar"
+        );
         // and after it a bar says so on the screen, below the top bar
         assert!(matches!(st.capture.bar, Some(Bar::Note { .. })));
         let shown = crate::shell::capture_screenshot(&st).unwrap();
         let y = crate::shell::capture_bar_top(&st, 1920, 1080, 1) + bar.3 / 2;
         assert!(y > bar.3 / 2);
-        let under = &without[((y * 1920 + 8) * 4) as usize..][..3];
-        assert_ne!(&shown[((y * 1920 + 8) * 4) as usize..][..3], under);
+        // BL5028: the BL4913 note pill is centred, so the probe that must see it is the
+        // pill's centre (note_x), not x=8, which sits outside the pill by design.
+        let under = &without[((y * 1920 + note_x) * 4) as usize..][..3];
+        assert_ne!(&shown[((y * 1920 + note_x) * 4) as usize..][..3], under, "the note pill is on the saved screen");
     }
 
     /// BL sound: the shutter plays once for a screenshot that was taken on the toolbar, not for the question and not for a note.

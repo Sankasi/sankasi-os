@@ -17,12 +17,14 @@ fn screen(w: u32, h: u32, scale: f64) -> CompositorState {
     })
 }
 
-/// The rows that something was drawn on, at the left edge.
+/// The rows that something was drawn on, anywhere on the row. BL4913 made a
+/// note a compact pill centred near the top, so the left edge is no longer the
+/// column the bar covers.
 fn drawn_rows(px: &[u8], w: u32, h: u32) -> Vec<u32> {
     (0..h)
         .filter(|y| {
-            let i = (*y * w * 4) as usize;
-            px[i..i + 3] != [0, 0, 0]
+            let row = &px[(*y * w * 4) as usize..((y * w + w) * 4) as usize];
+            row.chunks_exact(4).any(|p| p[0..3] != [0, 0, 0])
         })
         .collect()
 }
@@ -39,16 +41,19 @@ fn a_refusal_is_said_below_the_top_bar_and_a_question_at_the_top() {
         assert_eq!(capture_bar_top(&st, w, h, scale), top);
         let mut px = vec![0u8; (w * h * 4) as usize];
         draw_capture_bar(&mut px, w, h, scale, &st);
+        // BL4913 (VMware tester, 7 Dec): a note is one compact pill sized to its
+        // text and centred near the top, never a full-width bar whose text runs
+        // past a small display. It must still start at or below the top bar's
+        // reserve so the top bar's rows are left alone.
         let rows = drawn_rows(&px, w, h);
-        assert_eq!(
-            rows.first(),
-            Some(&top),
+        assert!(
+            rows.first().unwrap_or(&0) >= &top,
             "at {w}x{h}: the top bar's rows are left alone"
         );
         assert_eq!(
             rows.len() as u32,
             44 * scale,
-            "the whole bar, just below it"
+            "the whole pill, just below it"
         );
 
         st.capture.bar = Some(Bar::Ask {

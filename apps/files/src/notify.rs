@@ -1,6 +1,7 @@
 //! BL1848: desktop notifications from Files, over the session bus (org.freedesktop.Notifications): "Safe to remove" after an
 //! eject, and "Open in Files" when a drive is plugged in. A click on the Open in Files notification comes back as an
 //! ActionInvoked signal; `spawn_action_listener` turns it into a provider event so the window opens that drive.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -129,7 +130,7 @@ pub fn permission_denied_with_retry(command: &str) -> Result<u32, String> {
     let id: u32 = proxy.call("Notify", &(
         "Files", 0u32, "dialog-error",
         "Permission denied",
-        "Permission denied \u{2014} try running as administrator.",
+        "Permission denied - try running as administrator.",
         actions, hints, 12000i32,
     )).map_err(|e| e.to_string())?;
     // Store the retry command so the action listener can invoke it.

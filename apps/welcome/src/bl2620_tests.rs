@@ -78,7 +78,7 @@ mod bl2620_tests {
         let cfg = state.config_values();
         let obj = cfg.as_object().expect("BL2620: config_values must be an object");
 
-        for (i, switch) in A11Y_SWITCHES.iter().enumerate() {
+        for (_i, switch) in A11Y_SWITCHES.iter().enumerate() {
             let key = format!("a11y.{}", switch.0);
             assert_eq!(
                 obj.get(&key),

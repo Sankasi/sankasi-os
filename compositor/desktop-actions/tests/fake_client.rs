@@ -10,7 +10,6 @@ use sankasi_desktop_actions::permissions::{Grant, Scope};
 use sankasi_desktop_actions::recipe::{self, Recipe};
 use sankasi_desktop_actions::types::*;
 use sankasi_desktop_actions::{DesktopActions, DesktopActionsError};
-use std::path::PathBuf;
 use tempfile::TempDir;
 
 /// Build a fresh DesktopActions instance backed by temp files.
@@ -247,9 +246,9 @@ fn three_step_voice_scenario_full_cycle() {
 
     // Record undo tokens for each sub-action
     let undo_apply = api.undo.push("reverse apply_recipe(development)");
-    let undo_launch_1 = api.undo.push("close org.kde.konsole (terminal)");
-    let undo_launch_2 = api.undo.push("close org.kde.kate (editor)");
-    let undo_launch_3 = api.undo.push("close org.kde.konsole (build-output)");
+    let _undo_launch_1 = api.undo.push("close org.kde.konsole (terminal)");
+    let _undo_launch_2 = api.undo.push("close org.kde.kate (editor)");
+    let _undo_launch_3 = api.undo.push("close org.kde.konsole (build-output)");
 
     // Audit the successful recipe application
     let entry = AuditEntry::success(

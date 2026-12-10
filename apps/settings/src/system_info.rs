@@ -3,6 +3,7 @@
 //! Gathers real data from the running system: kernel version, current user,
 //! hostname, CPU, GPU, RAM, uptime, wallpaper list. All calls are infallible —
 //! failures return placeholder strings rather than panicking.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use std::fs;
 use std::process::Command;
@@ -1104,6 +1105,19 @@ fn wallpaper_png_path(name: &str) -> Option<std::path::PathBuf> {
         }
     }
     None
+}
+
+/// BL5086: the pixel size of the picture `name` stands for, read from its header
+/// (no full decode), so the preview can lay the picture out the way the
+/// compositor's fit modes do (letterbox geometry needs the source aspect).
+pub fn wallpaper_image_size(name: &str) -> Option<(u32, u32)> {
+    let path = wallpaper_png_path(name)?;
+    image::io::Reader::open(&path)
+        .ok()?
+        .with_guessed_format()
+        .ok()?
+        .into_dimensions()
+        .ok()
 }
 
 /// Tests: where `set_wallpaper` writes.
@@ -2521,7 +2535,7 @@ pub fn verify_preinstall_manifest() -> sankasi_preinstall_manifest::ManifestDiff
 
 #[cfg(test)]
 mod bl2946_tests {
-    use super::*;
+    
 
     /// BL2946: the shipped Settings binary depends on sankasi-preinstall-manifest.
     #[test]

@@ -17,7 +17,7 @@ fn bl4100_chevron_gap_comment_present() {
 fn bl4100_chevron_gap_is_8_px() {
     let src = include_str!("../src/draw.rs");
     // Find the draw_network_link function body
-    let fn_start = src.find("fn draw_network_link(").unwrap_or(0);
+    let fn_start = src.find("fn draw_settings_link(").unwrap_or(0);
     let fn_end = src[fn_start..].find("\n}").unwrap_or(2000) + fn_start;
     let fn_body = &src[fn_start..fn_end];
     assert!(
@@ -30,7 +30,7 @@ fn bl4100_chevron_gap_is_8_px() {
 #[test]
 fn bl4100_chevron_size_is_12_px() {
     let src = include_str!("../src/draw.rs");
-    let fn_start = src.find("fn draw_network_link(").unwrap_or(0);
+    let fn_start = src.find("fn draw_settings_link(").unwrap_or(0);
     let fn_end = src[fn_start..].find("\n}").unwrap_or(2000) + fn_start;
     let fn_body = &src[fn_start..fn_end];
     assert!(
@@ -43,7 +43,7 @@ fn bl4100_chevron_size_is_12_px() {
 #[test]
 fn bl4100_chevron_positioned_from_label_end() {
     let src = include_str!("../src/draw.rs");
-    let fn_start = src.find("fn draw_network_link(").unwrap_or(0);
+    let fn_start = src.find("fn draw_settings_link(").unwrap_or(0);
     let fn_end = src[fn_start..].find("\n}").unwrap_or(2000) + fn_start;
     let fn_body = &src[fn_start..fn_end];
     assert!(
@@ -56,7 +56,7 @@ fn bl4100_chevron_positioned_from_label_end() {
 #[test]
 fn bl4100_old_fixed_chevron_offset_removed() {
     let src = include_str!("../src/draw.rs");
-    let fn_start = src.find("fn draw_network_link(").unwrap_or(0);
+    let fn_start = src.find("fn draw_settings_link(").unwrap_or(0);
     let fn_end = src[fn_start..].find("\n}").unwrap_or(2000) + fn_start;
     let fn_body = &src[fn_start..fn_end];
     assert!(

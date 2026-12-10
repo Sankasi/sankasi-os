@@ -1,6 +1,7 @@
 //! BL2033 (files-browser-ux.txt p.20 and p.12): what a permanent delete says about secure erase. Shift+Delete asks with the result of an
 //! eligibility check for the storage the files are on, and states that secure erase is not guaranteed on SSDs, copy-on-write file
 //! systems or remote storage. Files offers no secure-erase action; the text only tells the truth about what a delete does.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use std::path::Path;
 

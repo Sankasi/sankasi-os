@@ -2,6 +2,7 @@
 //! a pane's description text (its keywords); a pane visited recently is boosted by 20 % (design decision of the row). The visits are
 //! remembered per pane with the time of the last one and kept in `$XDG_STATE_HOME/sankasi/settings-visits.json` so the boost survives a
 //! restart. The search runs on a worker thread, so the visits live in a process-wide table.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 use std::collections::HashMap;
 use std::sync::Mutex;
 

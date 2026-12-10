@@ -155,11 +155,7 @@ pub fn draw(
     if !(crate::browse_model::unified() && state.selected_category.is_none()) {
         dt(buf, font, mx, y_off + 36, &state.selected_category.as_deref().map_or_else(|| "Discover".to_string(), crate::store_core::catalog::category_label), fg);
     }
-    let status = if state.home_visible() {
-        format!("{} apps from Debian, Sankasi OS and Flathub", apps.len())
-    } else {
-        format!("{} apps \u{00B7} page {} of {}", apps.len(), page + 1, pages)
-    };
+    let status = browse_status(state.home_visible(), apps.len(), page, pages);
     dt(buf, font, mx, y_off + 56, &status, muted);
 
     // design pass: the loading state (skeleton cards while the first catalogue is fetched), the cards with their eased hover
@@ -427,6 +423,7 @@ fn draw_search_results(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, 
             x -= gap;
         }
     }
+    let mut row_hits: Vec<((i32, i32, i32, i32), crate::state::SearchHit)> = Vec::new();
     *state.search_hits.borrow_mut() = hits;
     let now = std::time::Instant::now();
     let ms = crate::design::clock_ms();
@@ -448,7 +445,9 @@ fn draw_search_results(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, 
         }
         let name = ellipsize_to_width(font, &r.name, mw - 264);
         dt(buf, font, mx + 60, ry + 10, &name, fg);
-        // which source the result comes from: a small pill beside the name (Flathub in the accent, the rest quiet)
+        // which source the result comes from: a small pill beside the name (Flathub in the accent, the rest quiet).
+        // BL5057: when the same app's other-source edition is collapsed into this card, a second pill names it
+        // and clicking it opens that edition's app page (SearchHit::OpenEdition) — one card, a source picker.
         {
             let tag = r.source.as_str();
             let tw = font.measure(tag) as i32;
@@ -457,6 +456,14 @@ fn draw_search_results(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, 
             let tint = if is_flathub { accent } else { muted };
             crate::design::blend_rounded(buf, px, ry + 8, tw + 14, 18, 9.0, tint, if is_flathub { 0.22 } else { 0.14 });
             dt(buf, font, px + 7, ry + 10, tag, if is_flathub { accent } else { muted });
+            if let Some((pkg, src)) = &r.alt_edition {
+                let label = format!("Also on {src}");
+                let lw = font.measure(&label) as i32;
+                let lx = px + tw + 14 + 8;
+                crate::design::blend_rounded(buf, lx, ry + 8, lw + 14, 18, 9.0, accent, 0.32);
+                dt(buf, font, lx + 7, ry + 10, &label, accent);
+                row_hits.push(((lx, ry + 8, lw + 14, 18), crate::state::SearchHit::OpenEdition(pkg.clone())));
+            }
         }
         let sub = ellipsize_to_width(font, &format!("{} \u{00B7} {}", r.package_name, r.summary), mw - 264);
         dt(buf, font, mx + 60, ry + 30, &sub, muted);
@@ -546,6 +553,15 @@ fn draw_featured(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, state:
     // blue-to-grey gradient wash that read as a separate material system.
     crate::design::card_surface(buf, theme, x, y, w, h, None, 2);
     crate::design::blend_rounded(buf, x + 1, y + 1, w - 2, h - 2, 9.0, theme.accent, 0.14);
+    // BL5078: the curated hero shows the app's first screenshot (rounded, like the gallery's)
+    // between the text and the icon, so the featured area carries a picture at a glance.
+    if let Some(shot) = app.gallery_screenshots().first() {
+        if let Some(rc) = crate::ui_gallery::image_of(state, &shot.url, 320) {
+            let (iw, ih, rgba) = &*rc;
+            let (sw, sh) = (200, (200.0 * *ih as f32 / *iw as f32).round().max(60.0).min(h as f32 - 32.0) as i32);
+            blit_rgba_fit_rounded_alpha(buf, x + w - sw - 220, y + (h - sh) / 2, sw as u32, sh as u32, *iw, *ih, rgba, 10.0, 1.0);
+        }
+    }
     let cands = crate::icon_loader::icon_candidates(app.icon.as_ref().map(|i| i.name.as_str()), &app.id, &app.package_name);
     // App artwork retains its own silhouette; rounded clipping is for screenshots.
     match crate::icon_loader::first_icon(&cands, 64) {
@@ -571,7 +587,8 @@ fn draw_featured(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, state:
         font.role_scale(), |f| sankasi_toolkit::text::draw_text_top(buf, f, tx, y + 38, &title, fg));
     // subtitle: the source and the category in one line (caption, text_secondary); tagline: the summary (caption, text_muted)
     let category = app.categories.items.first().map(|c| crate::store_core::catalog::human_category(c)).unwrap_or_else(|| "App".into());
-    let subtitle = format!("{} \u{b7} {}", crate::state::StoreState::origin_label(&app.origin), category);
+    // BL5078: the curated hero names the maintainer too: "Maintained by Flathub \u{b7} Graphics".
+        let subtitle = format!("{} \u{b7} {}", crate::browse_model::CardMeta::of(app).maintenance_label(), category);
     // BL4794 (design loop 8, the test machine): the tagline wraps to two caption lines instead
     // of ellipsizing — the featured description is never cut off mid-sentence.
     let tagline_lines = featured_tagline_lines(font, &app.summary, text_w);
@@ -606,7 +623,11 @@ fn draw_home(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, state: &St
     // Keep a token-sized clear band between headline ink and the card shadow.
     for (ri, (title, apps)) in rows.iter().chain(colls.iter()).enumerate() {
         let top = crate::browse_model::home_row_top(ri);
-        crate::design::draw_title(buf, mx, top - crate::browse_model::HOME_TITLE_H - sankasi_toolkit::spacing::S3 as i32, title, theme.fg);
+        // BL5129 (loop26/store-frosted-cards): explain counts — section headers say
+        // "42 apps in Essentials" so the number states its scope; a bare "Essentials"
+        // left the count unexplained on the curated home.
+        let header = format!("{} \u{00b7} {} app{}", title, apps.len(), if apps.len() == 1 { "" } else { "s" });
+        crate::design::draw_title(buf, mx, top - crate::browse_model::HOME_TITLE_H - sankasi_toolkit::spacing::S3 as i32, &header, theme.fg);
         if ri == 0 {
             // BL1714: metapackages and system components are not in this row unless Advanced is on (BL4402: the
             // explanatory line beside the toggle is gone; the toggle is the one control of the system view)
@@ -698,14 +719,22 @@ pub(crate) fn draw_card_at(buf: &mut Renderer, theme: &Theme, font: &mut FontCac
         // BL4865: the edition is a badge, not faint text — the Flathub edition of an app
         // (Firefox on Flathub vs the installed Firefox ESR) is told apart at a glance.
         if app.source == crate::store_core::AppSource::Flatpak {
+            // BL5089: the Flathub pill reads faint over the glass card at 0.22 -
+            // a stronger fill and full-contrast ink, like the other card chrome.
             let tag = "Flathub";
             let tw = font.measure(tag) as i32;
-            crate::design::blend_rounded(buf, cx + 76, cy + if two { 36 } else { 28 }, tw + 14, 18, 9.0, theme.accent, 0.22);
+            crate::design::blend_rounded(buf, cx + 76, cy + if two { 36 } else { 28 }, tw + 14, 18, 9.0, theme.accent, 0.38);
             dt(buf, font, cx + 83, cy + if two { 38 } else { 30 }, tag, theme.accent);
         } else {
-            let origin_t = ellipsize_to_width(font, &crate::state::StoreState::origin_display_name(&app.origin), cw - 76 - pad);
-            // BL4713: the publisher line reads in the secondary tone (design loop 7: faint text)
-            dt(buf, font, cx + 76, cy + if two { 38 } else { 30 }, &origin_t, secondary);
+            // BL5129 (loop26/store-frosted-cards): raised source badge contrast — the
+            // non-Flathub origin pill now uses the same 0.38 fill opacity as the Flathub
+            // badge (was 0.22, too faint over the frosted glass card), and the ink is
+            // the theme accent so both badge types read at equal weight.
+            let tag = crate::state::StoreState::origin_display_name(&app.origin).to_string();
+            let tag = ellipsize_to_width(font, &tag, (cw - 76 - pad).min(140));
+            let tw = font.measure(&tag) as i32;
+            crate::design::blend_rounded(buf, cx + 76, cy + if two { 36 } else { 28 }, tw + 14, 18, 9.0, theme.accent, 0.38);
+            dt(buf, font, cx + 83, cy + if two { 38 } else { 30 }, &tag, theme.accent);
         }
         // BL4729 (design loop 7 the test laptop): the action row is laid out first, then the summary is
         // clamped to the space above it — a second summary line must never run into the
@@ -723,7 +752,9 @@ pub(crate) fn draw_card_at(buf: &mut Renderer, theme: &Theme, font: &mut FontCac
         // would reach into that band is clipped before the pill's left edge, so the
         // description and the action areas stay distinct.
         // BL4729: and the summary is clamped to the lines that fit above that band.
-        for (i, line) in crate::design::wrap_lines(font, &app.summary, cw - 2 * pad, summary_max).iter().enumerate() {
+        // BL5089: implementation words ("Wayland desktop", "Linux", "metapackage")
+        // never reach the card's summary - the summary reads as plain user-facing copy.
+        for (i, line) in crate::design::wrap_lines(font, &plain_summary(&app.summary), cw - 2 * pad, summary_max).iter().enumerate() {
             let ly = summary_top + i as i32 * line_h;
             let line_t = if ly + line_h > by {
                 ellipsize_to_width(font, line, bx - (cx + pad) - 8)
@@ -734,7 +765,10 @@ pub(crate) fn draw_card_at(buf: &mut Renderer, theme: &Theme, font: &mut FontCac
         }
         // the category, bottom left, in the space beside the button
         // BL2411: the category as a person reads it ("Audio & Video"), never the raw freedesktop id ("AudioVideo")
-        let cat = app.categories.items.first().map(|c| crate::store_core::catalog::human_category(c)).unwrap_or_default();
+        // BL5078: the line carries the at-a-glance metadata too: "Audio & Video \u{b7} 3 permissions" (the
+        // card's source pill and the maintenance line cover source and maintainer).
+        let meta = crate::browse_model::CardMeta::of(app);
+        let cat = meta.category_line(&app.categories.items.first().map(|c| crate::store_core::catalog::human_category(c)).unwrap_or_default());
         if !cat.is_empty() {
             let cat_t = ellipsize_to_width(font, &cat, bx - (cx + pad) - 8);
             // BL4832 (loop8/core-store-and-lock-screen): the category line is vertically centred
@@ -795,6 +829,46 @@ pub(crate) fn draw_card_at(buf: &mut Renderer, theme: &Theme, font: &mut FontCac
         }
 }
 
+/// BL5089: the status line above the grid - the count states its scope on the
+/// curated home (what the catalogue covers: the configured repositories), so the
+/// number cannot read as everything the system offers or drift between captures
+/// without a visible reason; the paged grid keeps its page position.
+pub(crate) fn browse_status(home: bool, total: usize, page: usize, pages: usize) -> String {
+    if home {
+        format!("{total} apps from the configured repositories")
+    } else {
+        format!("{total} apps \u{00b7} page {} of {}", page + 1, pages)
+    }
+}
+
+/// BL5089: the summary a card shows is plain user-facing copy - known
+/// implementation words are dropped with the clause they carry, so a catalogue
+/// line like "command-line utility to make screenshots of Wayland desktops"
+/// reads without leaking "Wayland". A summary made empty by this falls back
+/// to a neutral line.
+pub(crate) fn plain_summary(summary: &str) -> std::borrow::Cow<'_, str> {
+    let mut out: Option<String> = None;
+    for sentence in summary.split([ '.', ';' ]) {
+        let t = sentence.trim();
+        let low = t.to_lowercase();
+        if ["linux", "wayland", "metapackage", "meta-package", "x11", "wlroots", "dbus", "freedesktop"]
+            .iter()
+            .any(|w| low.split([' ', '/', '(', '-', ',']).any(|tok| tok == *w))
+        {
+            continue;
+        }
+        if t.is_empty() { continue; }
+        out.get_or_insert_with(String::new).push_str(t);
+        out.as_mut().unwrap().push('.');
+    }
+    match out {
+        Some(o) if !o.is_empty() => std::borrow::Cow::Owned(o),
+        // BL5089: every clause carried an implementation word - fall back to a
+        // plain user-facing line, never the original leaky summary.
+        _ => std::borrow::Cow::Owned("An app for your computer".to_string()),
+    }
+}
+
 /// BL4865: packaging detail never shows in prime discovery space — a catalogue name like
 /// "Essential Debian applications (metapackage)" reads as "Essential Debian applications".
 pub(crate) fn display_name(name: &str) -> std::borrow::Cow<'_, str> {
@@ -837,7 +911,7 @@ mod tests {
     fn browse_children_do_not_overflow() {
         let theme = Theme::dark();
         let mut font = FontCache::new(13.0);
-        let mut state = crate::state::StoreState::new();
+        let state = crate::state::StoreState::new();
         let w: u32 = 1200;
         let h: u32 = 800;
         let mut buf = Renderer::new(w, h);
@@ -1157,6 +1231,41 @@ mod tests {
         assert!(rgb(&up, x + w / 2, y + h)[0] < rgb(&rest, x + w / 2, y + h)[0], "it casts its e1 shadow instead");
     }
 
+    /// BL5129 (loop26/store-frosted-cards): store cards use the shared glass card
+    /// component — elevated frosted surface with soft shadow and luminous top rim,
+    /// not outlined grey plates. The test draws a browse card via the shipped
+    /// `draw_card_at` path and asserts: (1) the card interior is the glass fill
+    /// (not the page background), (2) a shadow pixel exists below the card, and
+    /// (3) the rim light brightens the top-left interior relative to the bottom-right.
+    #[test]
+    fn bl5129_store_cards_use_the_shared_glass_card_component() {
+        let theme = Theme::dark();
+        let s = crate::state::StoreState::new_for_test();
+        let b = frame_w(&s, &theme, 1200);
+        let (cx, cy, cw, ch) = crate::browse_model::card_rect_t(0, 1200, s.grid_top());
+        let bg = theme.token("bg").unwrap_or(theme.bg);
+        let raised = crate::design::card_fill(&theme);
+        // (1) Card interior is the glass fill, not the page background.
+        assert_eq!(rgb(&b, cx + cw / 2, cy + ch / 2), raised, "BL5129: card interior is the shared glass fill");
+        assert_ne!(rgb(&b, cx + cw / 2, cy + ch / 2), bg, "BL5129: card is not the page background");
+        // (2) Soft shadow below the card: pixels just under the bottom edge are darker than the page.
+        let shadow_y = cy + ch + 4;
+        let (_, buf_h) = b.size();
+        if shadow_y < buf_h as i32 {
+            let shadow_px = rgb(&b, cx + cw / 2, shadow_y);
+            let page_px = rgb(&b, cx + cw / 2, shadow_y + 12);
+            assert!(shadow_px[0] <= page_px[0] && shadow_px[1] <= page_px[1], "BL5129: shadow below the card");
+        }
+        // (3) Rim light: the shared card_surface draws a 1.5 px inner highlight
+        // along the top and left edges. Sample 4 px inside the top-left corner
+        // (where the highlight band sits past the corner shadow) vs a point well
+        // into the flat interior.
+        let tl = rgb(&b, cx + 4, cy + 4);
+        let mid = rgb(&b, cx + cw / 3, cy + ch / 2);
+        let lum = |p: [u8; 3]| p[0] as i32 + p[1] as i32 + p[2] as i32;
+        assert!(lum(tl) >= lum(mid), "BL5129: rim light present at top-left ({tl:?}) vs interior ({mid:?})");
+    }
+
     /// Review fix #8: Discover's first page opens with a featured hero (overline, icon, title, summary, accent button) and the grid
     /// starts under it; page 2, a category and a search have none.
     #[test]
@@ -1404,11 +1513,11 @@ mod tests {
         let (x, y, _, _) = crate::browse_model::home_card_rect(0, 0, 1200);
         let bg = rgb(&b, 1100, y + 5);
         assert!((x + 16..x + 64).any(|px| rgb(&b, px, y + 14 + 24) != bg), "Essentials card icon drawn");
-        let (tx, ty, tw, th) = crate::browse_model::tile_rect(0, 1200);
+        let (_tx, _ty, _tw, _th) = crate::browse_model::tile_rect(0, 1200);
         // BL1714: the home scrolls. The first row is visible without scrolling, and every tile is reachable by scrolling.
         assert!(crate::browse_model::home_ess_top() + eh <= 772, "the Essentials row is visible without scrolling");
         // BL4961: with the curated outcome collections the home scrolls — the scroll clamp covers every curated row
-        let n_tiles = s.browse_categories().len() + 1;
+        let _n_tiles = s.browse_categories().len() + 1;
         let colls = s.home_collections(crate::browse_model::home_cols(1200));
         let rows = 2 + colls.len();
         assert!(crate::browse_model::home_max_scroll(rows, 1200, 772) >= 0, "BL4961: the clamp covers every curated row");
@@ -1767,7 +1876,7 @@ mod bl2086_refresh_orientation_tests {
     /// after a simulated refresh on the same state.
     #[test]
     fn bl2086_refresh_preserves_scroll_offset_and_card_positions() {
-        let theme = Theme::dark();
+        let _theme = Theme::dark();
         let win_w: u32 = 1200;
 
         // Before refresh
@@ -1923,12 +2032,20 @@ mod bl4514_tests;
 #[path = "bl4708_tests.rs"]
 mod bl4708_tests;
 
+#[cfg(test)]
+#[path = "bl5016_tests.rs"]
+mod bl5016_tests;
+
+#[cfg(test)]
+#[path = "bl5089_tests.rs"]
+mod bl5089_tests;
+
 /// BL4061 (design, batch 43): the Store browse screen renders its category navigation as text labels with the accent (All apps) and tinted hue tiles — and no diagonal marks beside the state indicators (BL4101 removed the diagonals for text labels). Measured on the shipped draw path at 1200 x 772.
 #[test]
 fn bl4061_the_browse_screen_renders_category_navigation_without_diagonal_marks_at_scale_2() {
     let mut font = FontCache::new(13.0);
     let theme = Theme::dark();
-    let mut s = crate::state::StoreState::new_for_test();
+    let s = crate::state::StoreState::new_for_test();
     let mut buf = Renderer::new(1200, 800);
     buf.clear(theme.token("bg").unwrap_or(theme.bg));
     draw(std::time::Instant::now(), &mut buf, &theme, &mut font, 0, 0, 1200, 772, &s);
@@ -1939,7 +2056,7 @@ fn bl4061_the_browse_screen_renders_category_navigation_without_diagonal_marks_a
     let label_ink = (cat_y - 6..cat_y + 20).any(|yy| (24..190).any(|xx| at(xx, yy) == on_fg));
     assert!(label_ink, "the All apps category row draws its label");
     // no diagonal marks beside the state indicators: the Install button is the solid accent fill, not a diagonal-marked state
-    let (bx, by, bw, bh) = crate::browse_model::button_rect_t(0, 1200, crate::browse_model::grid_top(true));
+    let (bx, by, bw, _bh) = crate::browse_model::button_rect_t(0, 1200, crate::browse_model::grid_top(true));
     let accent = theme.accent;
     // sample near the button's top edge (clear of the centred label ink): the accent fill runs the full width
     let fill = (bx..bx + bw).filter(|&xx| at(xx, by + 4) == accent).count();
@@ -2021,7 +2138,7 @@ mod bl4713_tests {
         let buf = draw_one_card(&theme, &app);
         let rgb = |b: &Renderer, x: i32, y: i32| u32_to_rgb(b.pixels()[(y as u32 * b.size().0 + x as u32) as usize]);
         let top = crate::browse_model::grid_top(true);
-        let (bx, by, bw, bh) = crate::browse_model::button_rect_t(0, 1200, top);
+        let (bx, by, bw, _bh) = crate::browse_model::button_rect_t(0, 1200, top);
         let bg = theme.token("bg").unwrap_or(theme.bg);
         // the 6 px clearance band above the button holds no ink brighter than bg
         let band_ink = (bx..bx + bw).any(|x| (by - 6..by).any(|y| {
@@ -2141,7 +2258,7 @@ mod bl4794_tests {
         buf.clear(theme.token("bg").unwrap_or(theme.bg));
         draw(std::time::Instant::now(), &mut buf, &theme, &mut FontCache::new(13.0), 0, 0, 1920, 1080, &s);
         let rgb = |x: i32, y: i32| sankasi_toolkit::render::u32_to_rgb(buf.pixels()[(y as usize) * 1920 + x as usize]);
-        let (x, y, fw, fh) = crate::browse_model::featured_rect_w(1920);
+        let (x, y, _fw, fh) = crate::browse_model::featured_rect_w(1920);
         let bg = theme.token("bg").unwrap_or(theme.bg);
         let ink = |from: i32, to: i32| (from..to).filter(|&py| (x + 96..x + 500).any(|px_| rgb(px_, py) != bg && rgb(px_, py) != crate::design::card_fill(&theme))).count();
         assert!(ink(y + 78, y + 94) > 10, "first tagline line has ink");
@@ -2215,7 +2332,7 @@ mod bl4794_tests {
         // the system component stays out without Advanced
         assert!(colls.iter().all(|(_, apps)| apps.iter().all(|a| a.package_name != "org.test.syscomp")), "system components stay out without Advanced");
         // with Advanced the system component may appear
-        let mut adv = mk(true);
+        let adv = mk(true);
         let adv_colls = adv.home_collections(crate::browse_model::home_cols(1200));
         assert!(adv_colls.iter().any(|(_, apps)| apps.iter().any(|a| a.package_name == "org.test.syscomp")), "Advanced shows the system component");
         // rows continue the home pitch: row 2 sits below Popular
@@ -2270,5 +2387,145 @@ mod bl4794_tests {
         let (bx, by, _, _) = crate::browse_model::home_card_rect(2, 0, 1200);
         s.handle_click(bx + 10, by + 10, 1200);
         assert!(matches!(s.active_tab, crate::state::Tab::AppPage), "clicking a collection card opens its app page");
+    }
+}
+
+#[cfg(test)]
+mod bl5043_tests {
+    use super::*;
+    use sankasi_toolkit::render::{u32_to_rgb, Renderer};
+    use sankasi_ui::theme::Theme;
+
+    fn app_deb(name: &str) -> crate::store_core::appstream::AppInfo {
+        crate::store_core::appstream::AppInfo {
+            id: "org.example.deb".into(),
+            name: name.into(),
+            summary: "A deb app".into(),
+            package_name: "org.example.deb".into(),
+            origin: "debian".into(),
+            ..Default::default()
+        }
+    }
+
+    fn draw_one(theme: &Theme, app: &crate::store_core::appstream::AppInfo) -> Renderer {
+        let mut font = FontCache::new(13.0);
+        let mut s = crate::state::StoreState::new_for_test();
+        s.catalog = crate::store_core::catalog::Catalog::new(vec![app.clone()]);
+        let mut buf = Renderer::new(1200, 800);
+        buf.clear(theme.token("bg").unwrap_or(theme.bg));
+        draw(std::time::Instant::now(), &mut buf, theme, &mut font, 0, 0, 1200, 772, &s);
+        buf
+    }
+
+    /// BL5043 (loop16/glass-store-cards): the card tint is colour-responsive on the
+    /// shared Liquid Glass API - in a glass pass the card interior carries the shared
+    /// window backing (window_focus::glass_tint at BACKING_CARD laid over the page),
+    /// not the BL4944 static grey plate; different acrylic keys give different card
+    /// colours. Outside a glass pass the static tint is kept. The card is drawn through
+    /// the shipped design::card_surface (the BL3992 card material draw) on a flat page
+    /// fill, so the BL4138 compositing formula is exact.
+    #[test]
+    fn bl5043_card_tint_is_colour_responsive_on_the_shared_glass_api() {
+        let theme = Theme::dark();
+        let (x, y, w, h) = (100, 100, 360, 220);
+        let px = x + w / 2;
+        let py = y + h / 2;
+        let bg = theme.token("bg").unwrap_or(theme.bg);
+        let interior = |buf: &Renderer| u32_to_rgb(buf.pixels()[(py as u32 * 1200 + px as u32) as usize]);
+        let draw_card = |key: Option<[u8; 3]>| {
+            sankasi_toolkit::window_focus::set_glass_key(key);
+            let mut font = FontCache::new(13.0);
+            let _ = &mut font;
+            let mut buf = Renderer::new(1200, 800);
+            buf.clear(bg);
+            crate::design::card_surface(&mut buf, &theme, x, y, w, h, None, 1);
+            sankasi_toolkit::window_focus::set_glass_key(None);
+            buf
+        };
+
+        // opaque: the BL4944 static tint over the page (card_surface composites the
+        // tint at its alpha; BL4138 lifts relative to the sampled page colour = bg here,
+        // resting lift 0.028 / alpha)
+        let (tint, alpha) = crate::design::card_tint(&theme);
+        let want = sankasi_toolkit::anim::mix(bg, sankasi_ui::theme::add_linear(tint, 0.028 / alpha.max(0.3)), alpha);
+        let opaque = draw_card(None);
+        assert_eq!(interior(&opaque), want, "opaque card keeps the BL4944 static tint over the page");
+
+        // glass: the shared BACKING_CARD tint over the page - a different,
+        // colour-responsive interior: a second acrylic key gives a different card colour
+        let key = [70u8, 30, 60]; // a coloured acrylic key
+        sankasi_toolkit::window_focus::set_glass_key(Some(key));
+        let backing = sankasi_toolkit::window_focus::glass_tint(&theme, sankasi_toolkit::window_focus::BACKING_CARD).unwrap();
+        sankasi_toolkit::window_focus::set_glass_key(None);
+        let glass = draw_card(Some(key));
+        assert_ne!(backing, tint, "the shared backing differs from the static plate");
+        let g = interior(&glass);
+        assert_ne!(g, want, "the glass card is not the static grey plate");
+        // the glass interior is keyed to the acrylic key, not the grey plate: its
+        // channels move in the key's direction (the key lifts and re-colours the card)
+        for ch in 0..3 {
+            assert!(g[ch] >= key[ch], "glass card channel {ch} carries the acrylic key ({} >= {})", g[ch], key[ch]);
+        }
+        // a different key gives a different card colour (colour-responsive)
+        let glass2 = draw_card(Some([20u8, 90, 40]));
+        assert_ne!(interior(&glass2), g, "a different acrylic key gives a different card colour");
+    }
+
+    /// BL5043: before/after captures of the shipped browse page for the commit's
+    /// evidence. Runs only when BL5043_CAPTURE_DIR is set; the identical render
+    /// before (static grey plate) and after (colour-responsive glass) the change
+    /// produces the pair, with the same acrylic key driving the after frame.
+    #[test]
+    fn bl5043_capture_browse_page() {
+        let Some(capture_dir) = std::env::var("BL5043_CAPTURE_DIR").ok() else { return };
+        let theme = Theme::dark();
+        let app = app_deb("Debian App");
+        let save = |name: &str, buf: &Renderer| {
+            let dir = &capture_dir;
+            let (bw, bh) = buf.size();
+            let mut rgb = Vec::with_capacity((bw * bh * 3) as usize);
+            for p in buf.pixels() {
+                rgb.push((*p >> 16) as u8);
+                rgb.push((*p >> 8) as u8);
+                rgb.push(*p as u8);
+            }
+            std::fs::create_dir_all(dir).unwrap();
+            let f = std::fs::File::create(format!("{dir}/{name}")).unwrap();
+            let mut enc = png::Encoder::new(f, bw as u32, bh as u32);
+            enc.set_color(png::ColorType::Rgb);
+            enc.set_depth(png::BitDepth::Eight);
+            let mut w = enc.write_header().unwrap();
+            w.write_image_data(&rgb).unwrap();
+        };
+        sankasi_toolkit::window_focus::set_glass_key(None);
+        save("before-store-cards.png", &draw_one(&theme, &app));
+        sankasi_toolkit::window_focus::set_glass_key(Some([70u8, 30, 60]));
+        let after = draw_one(&theme, &app);
+        sankasi_toolkit::window_focus::set_glass_key(None);
+        save("after-store-cards.png", &after);
+    }
+
+    /// BL5043: a clear SOURCE BADGE - a non-Flathub (Deb) card draws its origin as a
+    /// badge pill (a filled rounded rect at 22% alpha) like the Flathub edition tag,
+    /// not bare faint text; the pill area carries ink and the badge baseline sits on
+    /// the same row as the Flathub tag's.
+    #[test]
+    fn bl5043_source_badge_pill_is_drawn_on_non_flathub_cards() {
+        let theme = Theme::dark();
+        let app = app_deb("Debian App");
+        let buf = draw_one(&theme, &app);
+        let rgb = |x: i32, y: i32| u32_to_rgb(buf.pixels()[(y as u32 * 1200 + x as u32) as usize]);
+        let bg = theme.token("bg").unwrap_or(theme.bg);
+        let (cx, cy, _cw, _ch) = crate::browse_model::card_rect_w(0, 1200);
+        // the badge pill band: cy + 28..cy + 46 at the publisher column (x cx + 76..)
+        // with a non-Flathub origin the band must hold pill ink (a colour that is
+        // neither the page bg nor the plain card tint)
+        let (tint, alpha) = crate::design::card_tint(&theme);
+        let plain = sankasi_toolkit::anim::mix(bg, tint, alpha);
+        let ink = (cx + 76..cx + 200).filter(|&x| (cy + 28..cy + 46).any(|y| {
+            let c = rgb(x, y);
+            c != bg && c != plain
+        })).count();
+        assert!(ink > 30, "BL5043: the source badge pill is drawn ({} ink pixels)", ink);
     }
 }

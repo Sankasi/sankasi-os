@@ -1,6 +1,8 @@
+#![allow(deprecated)] // filetime::set_file_mtime: std::fs::set_times is still unstable (rust #147455)
 //! BL1911: the thumbnail work budget (files-browser-ux.txt p.22). What is on screen is made first (the newest paint, in
 //! paint order, before anything that scrolled away), thumbnails of remote providers are limited to a configured rate so a
 //! share is not flooded, only a few run at a time, and the cache on disk is capped at 256 MB, least recently used first.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};

@@ -2,6 +2,7 @@
 //! the picture are sized (80 % of the viewport; images up to 1920 x 1080, scaled to fit, never enlarged), the syntax highlighting of text
 //! with line numbers, and the preview generated off the UI thread while a spinner stands in. Images and PDFs are decoded in the confined
 //! worker (`thumb_worker`), the PDF's first page at 150 DPI.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver, TryRecvError};

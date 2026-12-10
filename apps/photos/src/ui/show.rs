@@ -1,6 +1,7 @@
 //! The slideshow (docs/design/photos-edit-slideshow.md section 2, BL2881): the pictures of the selection (or the whole place) full window,
 //! cross-fading over the slow token (360 ms), with the floating controls (previous, play and pause, repeat, next, the interval, Ken Burns, exit) that hide
 //! after 3 s, and a 2 px progress bar.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 use super::*;
 use sankasi_photos::{Slideshow, SlideshowInterval, FADE_DURATION_MS};
 use sankasi_toolkit::elevation;

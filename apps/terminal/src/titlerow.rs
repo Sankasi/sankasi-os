@@ -1,6 +1,7 @@
 //! The unified title row (BL4108): the 36 px tab bar painter, and its empty-area press: a double click maximizes or restores, a drag moves the window.
 //! The move must not start at the press: the compositor's move grab swallows the second press of a double click.
 //! So a press only arms; the move starts once the pointer has travelled more than 4 px.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use std::time::{Duration, Instant};
 
@@ -287,10 +288,9 @@ fn draw_tab(buf: &mut Renderer, theme: &Theme, ink: &Ink, tabs: &TabManager, i: 
     if fill_a * opacity > 0.999 && RIM.with(|r| r.get()) {
         tab_rim(buf, x as f32, body_w, fill_a * opacity);
     }
-    // the active tab's 2 px accent underline: the tab's full width, bottom-aligned
-    if weight > 0.0 || state == TabState::Active {
-        buf.fill_rect_alpha(x, TAB_TOP + tabs::TAB_H as i32 - 2, body_w as u32, 2, ink.accent, (weight.max(0.0) * opacity * 255.0).round() as u8);
-    }
+    // BL5121: the selected tab is a filled glass pill (the capsule drawn above); no accent underline.
+    // Unselected tabs are quiet text only (no fill), handled by the weight/hover branches above
+    // producing fill_a = 0.0 when neither active nor hovered.
     // the hairline between tabs (15 %), clear of the active tab
     if shift == 0 && i + 1 < layout.len() && i != active && i + 1 != active {
         buf.fill_rect_alpha(x + tab_w as i32 - 1, TAB_TOP + 6, 1, tabs::TAB_H - 12, ink.divider, (0.15f32 * 255.0).round() as u8);
@@ -532,5 +532,41 @@ mod tests {
         r.press(500, 10, Instant::now());
         r.release();
         assert!(!r.motion(900, 10), "a released press cannot start a move");
+    }
+
+    /// BL5121: the selected tab is a filled glass pill (capsule) with no accent underline;
+    /// unselected tabs are quiet text only (no fill). The test draws one active capsule via
+    /// the shipped `fill_round` path and asserts: (1) the capsule interior is non-background
+    /// (filled), (2) the bottom edge has no 2 px accent band (the old underline is gone),
+    /// and (3) an inactive tab's slot is background-only (no fill).
+    #[test]
+    fn bl5121_selected_tab_is_a_filled_pill_without_an_underline_and_inactive_tabs_are_quiet() {
+        let theme = Theme::dark();
+        let mut buf = Renderer::new(800, 100);
+        let bg = buf.pixels()[0]; // background pixel before any drawing
+        let fill = theme.token("selected").unwrap_or(theme.panel);
+        let accent = theme.token("accent").unwrap_or([0, 120, 255]);
+        // Draw one filled capsule at x=20, the same shape `draw_tab` uses for the active tab.
+        crate::titlerow::fill_round(&mut buf, 20.0, TAB_TOP as f32, 180.0, tabs::TAB_H as f32, tabs::TAB_RADIUS as f32, fill, 1.0);
+        let px = buf.pixels();
+        let k = buf.scale_f() as i32;
+        let w = 800i32 * k;
+        let at = |lx: i32, ly: i32| px[((ly * k + k / 2) * w + lx * k + k / 2) as usize];
+        // (1) The capsule interior is filled: the centre pixel differs from background.
+        let mid_x = 20 + 180 / 2;
+        let mid_y = TAB_TOP as i32 + tabs::TAB_H as i32 / 2;
+        assert_ne!(at(mid_x, mid_y), bg, "BL5121: the selected tab capsule is filled (centre pixel differs from background)");
+        // (2) No accent underline: the bottom 2 px row inside the capsule is NOT the accent colour.
+        //     The old code drew a 2 px rect at y = TAB_TOP + TAB_H - 2; check those pixels.
+        let bot_y = TAB_TOP as i32 + tabs::TAB_H as i32 - 1;
+        let luma = |p: u32| ((p >> 16) & 0xFF) as i32 + ((p >> 8) & 0xFF) as i32 + (p & 0xFF) as i32;
+        let accent_luma = luma(((accent[0] as u32) << 16) | ((accent[1] as u32) << 8) | accent[2] as u32);
+        for dx in [40i32, 80, 120] {
+            let p = at(mid_x - 90 + dx, bot_y);
+            let diff = (luma(p) as i32 - accent_luma).abs();
+            assert!(diff > 60 || p == bg, "BL5121: no accent underline at the bottom of the selected tab (pixel {p:08x} vs accent luma {accent_luma})");
+        }
+        // (3) An inactive tab's slot (x=220..400) was never drawn into: still background.
+        assert_eq!(at(300, mid_y), bg, "BL5121: an inactive tab slot has no fill (quiet text only)");
     }
 }

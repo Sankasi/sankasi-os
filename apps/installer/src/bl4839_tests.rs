@@ -10,9 +10,10 @@
 //!   3. the keyboard preview's keys have readable labels — every legend is drawn
 //!      at a fixed 16 px logical mono on the enlarged 28 px keys, whatever font
 //!      scale the session runs at, and fits inside its key.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use super::*;
-use crate::a11y::{find_all, step_tree, window_tree};
+use crate::a11y::{find_all, step_tree};
 use crate::interact;
 use crate::state::Step;
 use sankasi_toolkit::render::Renderer;
@@ -32,7 +33,7 @@ fn draw_account(theme: &Theme, w: u32, h: u32, scale: f32) -> Renderer {
     buf
 }
 
-fn right_edge_of_the_fields(w: u32, h: u32) -> i32 {
+fn right_edge_of_the_fields(w: u32, _h: u32) -> i32 {
     // the fields' column: the 320 px column centred in the screen; its right edge
     let cx = ((w as i32) - w.min(320) as i32) / 2 + (w.min(320) as i32);
     cx

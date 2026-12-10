@@ -5,6 +5,7 @@
 //! during stack reflow; measured via frame timing probe; regression >1 ms
 //! blocks merge. Motion: notification enter/exit at base (220 ms) per
 //! look-and-feel.md §9.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use std::time::{Duration, Instant};
 

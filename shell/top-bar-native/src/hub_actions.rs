@@ -75,6 +75,7 @@ pub fn draw(pm: &mut Pixmap, index: usize, tile: Tile, color: Rgb, scale: f32) {
 #[cfg(test)]
 mod bl1411_tests {
     use super::*;
+    #[allow(unused_imports)] // BL4845 warnings sweep
     use tiny_skia::Pixmap;
 
     /// BL1411: each hub quick-action icon rasterises to exactly 20×20 px at

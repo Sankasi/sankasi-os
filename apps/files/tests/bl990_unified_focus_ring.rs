@@ -10,7 +10,7 @@
 //! This guards against regressions where focus rings use inconsistent widths,
 //! colours or radii across Files' interactive surfaces.
 
-use sankasi_toolkit::focus::{draw_focus_ring_rect, FOCUS_RING_WIDTH};
+use sankasi_toolkit::focus::draw_focus_ring_rect;
 use sankasi_toolkit::render::Renderer;
 use sankasi_toolkit::theme::Theme;
 

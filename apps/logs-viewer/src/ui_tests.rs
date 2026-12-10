@@ -1422,7 +1422,7 @@ fn bl4924_the_logs_window_is_glass_in_both_themes() {
         let mut black = Renderer::new(900, 508);
         let mut white = Renderer::new(900, 508);
         let (mut ui, _reads) = ui_with(journal(), JournalAccess::OwnOnly);
-        let (w, hh) = black.size();
+        let (_w, _hh) = black.size();
         let argb = sankasi_toolkit::vibrancy::glass_argb(&mut black, &mut white, &theme, |b, t| {
             ui.draw(b, t, &mut Fonts::new())
         });
@@ -1467,7 +1467,7 @@ fn bl4993_error_message_wraps_and_retry_is_wired() {
     ui.model.error = Some("unit X.service entered state failed repeatedly and the journal refuses to answer any further queries until the daemon is restarted manually by an administrator with sufficient privileges".into());
     // a narrow window: the message must wrap, not clip
     ui.size = (720, 480);
-    let buf = frame(&mut ui);
+    let _buf = frame(&mut ui);
     let r = ui.hits.rect_of("retry-journal").expect("BL4993: the Retry button is drawn");
     assert!(r.3 >= 28 && r.2 >= 28, "BL4993: Retry keeps the 28 px hit target");
     // the wrapped message occupies more than one 18 px line above the button:

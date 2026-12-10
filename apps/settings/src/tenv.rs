@@ -5,6 +5,7 @@
 //! and its own overrides, so tests running in parallel never share config,
 //! wallpaper, theme or panel-persistence files. Process-global env mutation
 //! (the source of the old races) is no longer needed by tests.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 #[cfg(not(test))]
 pub fn var(name: &str) -> Result<String, std::env::VarError> {

@@ -9,7 +9,7 @@
 //! building the a11y tree, and collecting defects with pane + control info.
 
 use crate::a11y_tree;
-use crate::panels::hits::{self, Act};
+use crate::panels::hits::{self};
 use crate::state::{SettingsState, PANELS};
 use sankasi_toolkit::focus::{FocusManager, Role};
 

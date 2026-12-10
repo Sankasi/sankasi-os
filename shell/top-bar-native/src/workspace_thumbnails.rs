@@ -1,4 +1,5 @@
 //! Workspace thumbnail transport and pixels shared by the real bar and its wire tests.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 use std::{
     io::{self, BufRead, Read, Write},
     os::{
@@ -11,8 +12,10 @@ use std::{
 
 // BL4507: must match compositor/src/workspace_thumbnails.rs WIDTH/HEIGHT so the
 // transport frame size stays consistent across the socket protocol.
-pub const WIDTH: u32 = 64;
-pub const HEIGHT: u32 = 40;
+// BL5031: match the compositor frame (BL4507 raised the source to 192x108, a
+// 16:9 aspect that stays sharp at @2x); the bar decoder splits frames by these.
+pub const WIDTH: u32 = 192;
+pub const HEIGHT: u32 = 108;
 pub const FRAME_BYTES: usize = (WIDTH * HEIGHT * 4) as usize;
 pub const MAX_FRAMES: usize = 128;
 const RESPONSE_LIMIT: usize = (MAX_FRAMES * FRAME_BYTES).div_ceil(3) * 4 + 64;

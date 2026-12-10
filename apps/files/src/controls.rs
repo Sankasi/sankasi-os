@@ -1,5 +1,6 @@
 //! Click targets of the Files window, registered where they are drawn (toolbar, list header, dialogs) so a hit area can
 //! never drift from the drawing; `perform` runs the action. The same idea as Settings' `panels/hits.rs`.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use crate::dialogs::{ActiveDialog, ConflictAction, PermBit, PermScope, PropertiesTab};
 use crate::model::{FileModel, SortKey};

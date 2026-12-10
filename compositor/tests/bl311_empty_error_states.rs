@@ -7,6 +7,7 @@
 //! These are design-spec tests on static mockup assets, not runtime render
 //! tests. When the apps implement these states, separate integration tests
 //! should verify the live-rendered output matches these mockups.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use std::path::Path;
 
@@ -110,7 +111,7 @@ fn assert_dark_tokens(pixels: &[u8], w: u32, h: u32, name: &str) {
 }
 
 /// Verify a light-theme mockup uses Obsidian Black light tokens.
-fn assert_light_tokens(pixels: &[u8], w: u32, h: u32, name: &str) {
+fn assert_light_tokens(pixels: &[u8], w: u32, _h: u32, name: &str) {
     let corner = sample(pixels, w, 2, 2);
     assert!(
         colour_close(corner, LIGHT_BG, 6),

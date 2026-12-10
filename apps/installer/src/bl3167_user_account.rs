@@ -6,6 +6,7 @@
 //! (80 ms). Password strength meter uses three segments: Weak=`danger`,
 //! Fair=`warning`, Strong=`success`; label right-aligned 8 px from meter in
 //! `caption` 12/16.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 // ---------------------------------------------------------------------------
 // Form layout constants (installer-and-notifications.md §2.1)
@@ -325,7 +326,7 @@ mod bl3167_tests {
         let msg = v.error_message().unwrap();
         assert_eq!(
             msg,
-            "Username must start with a\u{2013}z or _ and contain only a\u{2013}z, 0\u{2013}9, _ or -",
+            "Username must start with a-z or _ and contain only a-z, 0-9, _ or -",
             "BL3167: error text must match spec exactly"
         );
     }

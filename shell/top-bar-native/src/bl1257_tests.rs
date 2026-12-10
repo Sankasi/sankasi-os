@@ -37,9 +37,12 @@ fn paint(
         &[],
         scale,
     );
+    // BL5036: BL4932 added the Date & Time settings… link under every calendar state; it is drawn by the
+    // popover chrome path, not calendar_panel::draw_with_motion, so the painted content ends at the
+    // content end the link hangs from (its top is content end + SECTION_GAP).
     assert_eq!(
-        end + pd::PAD,
-        height as f32,
+        end,
+        pd::calendar_link(&pd::PopupContent::default()).top - pd::SECTION_GAP,
         "painted content and live popup size agree"
     );
     pm

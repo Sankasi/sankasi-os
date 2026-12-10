@@ -87,7 +87,15 @@ fn bl4420_files_on_the_thick_frost_keeps_4_5_to_1_and_does_not_flood_with_the_wa
         // the empty reading surface: the list (far right, low) and the sidebar (below its rows): the bare acrylic shows there (no veil)
         for (name, x, y) in [("list", 1270u32, 790u32), ("sidebar", 200, 600)] {
             let p = frame[(y * w + x) as usize];
-            assert_eq!(p >> 24, 0, "{name}: Files lays nothing there (no per-app veil); the material alone must do it");
+            // BL5028: BL4948 (glass hierarchy) layers the faint BACKING_CARD backing
+            // (0.08 neutral tint = alpha 56/255 at most) over the acrylic on the
+            // content canvas on purpose, so the file list stays readable; the
+            // "bare acrylic, no veil" oracle is stale. Nothing denser may sit here.
+            assert!(
+                (p >> 24) as u32 <= 56,
+                "{name}: only the faint BL4948 card backing (alpha <= 56) may sit here (alpha {})",
+                p >> 24,
+            );
             for wp in WALLPAPERS {
                 let seen = over(p, material(wp, dark));
                 let c = contrast(ink, seen);

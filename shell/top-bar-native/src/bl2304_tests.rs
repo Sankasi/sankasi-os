@@ -14,6 +14,7 @@
 use super::*;
 use super::bl1708_tests::{has_check, panel, PAD, PW};
 use crate::power_feedback::{commit_profile, Feedback, Operation, PROFILES};
+#[allow(unused_imports)] // BL4845 warnings sweep
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};

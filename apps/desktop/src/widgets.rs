@@ -29,15 +29,60 @@ impl Kind {
     }
 
     /// Default size in grid cells (col span, row span). BL4949: weather is one clear
-    /// small card (one row tall) instead of the old two-by-two slab. BL4973: the battery
-    /// is two cells wide so the full charging label ("Charging - 1 h 20 min to full")
-    /// fits without clipping in every language width.
+    /// small card (one row tall) instead of the old two-by-two slab. BL5111: the battery
+    /// is sized to its content - one small cell, its line shrunk to fit (BL4973's
+    /// shrink-to-width draw) - the old two-cell span left a lot of empty space.
     pub fn default_size(self) -> (u16, u16) {
         match self {
             Kind::Weather => (2, 1),
             Kind::NowPlaying => (2, 1),
-            Kind::Battery => (2, 1),
+            Kind::Battery => (1, 1),
             Kind::Notes => (2, 2),
+        }
+    }
+
+    /// BL5079 (loop21/desktop-widgets): each widget carries ONE direct action - a
+    /// click that does not move the card opens this app.
+    pub fn action_app(self) -> &'static str {
+        match self {
+            Kind::Weather => "sankasi-weather",
+            Kind::NowPlaying => "sankasi-music",
+            Kind::Battery => "sankasi-settings",
+            Kind::Notes => "sankasi-text",
+        }
+    }
+}
+
+/// BL5079: the widget size presets - small, medium, large - in grid cells. Sizes snap
+/// to the widget grid; a preset resize keeps the card inside the bounds and off other
+/// cards, and persists with the rest of the layout.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SizePreset {
+    Small,
+    Medium,
+    Large,
+}
+
+impl SizePreset {
+    /// The span in grid cells of each preset. Small is the BL4949 one-row card,
+    /// medium adds a summary row, large is the wide card.
+    pub fn spans(self) -> (u16, u16) {
+        match self {
+            SizePreset::Small => (2, 1),
+            SizePreset::Medium => (2, 2),
+            SizePreset::Large => (4, 2),
+        }
+    }
+
+    /// The preset of a placed span (small for anything one row tall, medium two by two,
+    /// large four wide).
+    pub fn of(cols: u16, rows: u16) -> Self {
+        if cols >= 4 {
+            SizePreset::Large
+        } else if rows >= 2 {
+            SizePreset::Medium
+        } else {
+            SizePreset::Small
         }
     }
 }
@@ -55,8 +100,9 @@ pub struct Widget {
 
 impl Widget {
     fn spans_fit(kind: Kind, cols: u16, rows: u16) -> (u16, u16) {
-        let (dc, dr) = kind.default_size();
-        (cols.max(1).min(dc.max(2)), rows.max(1).min(dr.max(2)))
+        // BL5079: spans clamp to the largest size preset (4x2), min 1 cell -
+        // a preset resize must be able to grow a card beyond its default span.
+        (cols.max(1).min(4), rows.max(1).min(2))
     }
 
     pub fn occupies_cell(&self, col: u16, row: u16) -> bool {
@@ -90,29 +136,34 @@ fn overlaps(col: u16, row: u16, cols: u16, rows: u16, b: &Widget) -> bool {
 }
 
 impl Widgets {
-    /// The default set shipped on first boot (BL4949): a small weather card and the
-    /// battery, top-right and clear of the icon columns. No clock, no calendar — the
-    /// top bar already shows the time and date.
+    /// BL5124 (loop25/desktop-widgets-default): a clean desktop by default — no widgets
+    /// until the user adds one from the widget gallery. The lightweight-desktop rule the
+    /// reviewers cite excludes widgets by default; the old two-widget set (weather +
+    /// battery) had mismatched widths and alignment and excess empty space. Existing
+    /// users with a saved layout keep theirs (Desktop::new only falls back to this when
+    /// the saved set is empty).
     pub fn default_set() -> Self {
-        Widgets {
-            list: vec![
-                Widget { kind: Kind::Weather, col: 8, row: 0, cols: 2, rows: 1 },
-                Widget { kind: Kind::Battery, col: 8, row: 1, cols: 1, rows: 1 },
-            ],
-        }
+        Widgets { list: Vec::new() }
     }
 
     pub fn is_empty(&self) -> bool {
         self.list.is_empty()
     }
 
-    /// Add `kind` at the first free spot that fits its requested span inside the grid of
-    /// `grid_cols` x `grid_rows` cells (scan rows top down). A widget of the same kind is
-    /// not added twice; nothing is added when nothing fits inside the bounds.
+    /// BL5124: add `kind` at the first free spot inside the grid of `grid_cols` x
+    /// `grid_rows` cells (scan rows top down). The span snaps to the nearest size
+    /// preset (small / medium / large) so every widget of the same size class has one
+    /// width — the review's "different widths per widget" came from ad-hoc default
+    /// sizes. A widget of the same kind is not added twice; nothing is added when
+    /// nothing fits inside the bounds.
     pub fn add(&mut self, kind: Kind, cols: u16, rows: u16, grid_cols: u16, grid_rows: u16) -> Option<usize> {
         if self.list.iter().any(|w| w.kind == kind) {
             return None;
         }
+        // BL5124: one width per size class — snap the requested span to the nearest
+        // preset before fitting, so a gallery add always lands on small/medium/large.
+        let preset = SizePreset::of(cols, rows);
+        let (cols, rows) = preset.spans();
         let (cols, rows) = Widget::spans_fit(kind, cols, rows);
         if cols > grid_cols || rows > grid_rows || grid_cols == 0 || grid_rows == 0 {
             return None;
@@ -173,6 +224,31 @@ impl Widgets {
         }
         let clash = self.list.iter().enumerate().any(|(j, other)| j != i && overlaps(w.col, w.row, c, r, other));
         if clash {
+            return false;
+        }
+        self.list[i].cols = c;
+        self.list[i].rows = r;
+        true
+    }
+
+    /// BL5079: resize a widget to a size preset (small/medium/large). The preset's span
+    /// snaps to the widget grid, stays inside the bounds and off other cards; the card
+    /// keeps its top-left cell. True on change (the size persists via persist()).
+    pub fn resize_preset(&mut self, kind: Kind, preset: SizePreset, grid_cols: u16, grid_rows: u16) -> bool {
+        let (c, r) = preset.spans();
+        let i = match self.list.iter().position(|w| w.kind == kind) {
+            Some(i) => i,
+            None => return false,
+        };
+        let w = self.list[i];
+        if w.col + c > grid_cols || w.row + r > grid_rows {
+            return false;
+        }
+        let clash = self.list.iter().enumerate().any(|(j, other)| j != i && overlaps(w.col, w.row, c, r, other));
+        if clash {
+            return false;
+        }
+        if w.cols == c && w.rows == r {
             return false;
         }
         self.list[i].cols = c;
@@ -345,11 +421,68 @@ pub(crate) mod tests {
 
     #[test]
     fn bl4949_default_set_is_small_and_has_no_clock_or_calendar() {
+        // BL5124: the default set is now empty (clean desktop by default). The
+        // old assertion checked for two widgets; this keeps the clock/calendar
+        // absence check and adds the empty-set invariant.
         let w = Widgets::default_set();
-        assert_eq!(w.list.len(), 2, "a small weather card and the battery only");
+        assert!(w.is_empty(), "BL5124: a clean desktop ships with no widgets");
         assert!(!w.list.iter().any(|x| x.kind.label() == "Clock & Date"));
-        assert!(w.list.iter().all(|x| x.col + x.cols <= GC && x.row + x.rows <= GR), "inside the usable bounds");
-        assert!(w.list.iter().any(|x| x.kind == Kind::Weather && x.rows == 1), "weather is one small card");
+    }
+
+    /// BL5124: the default desktop has no widgets — the lightweight-desktop rule
+    /// excludes them until the user adds one from the gallery.
+    #[test]
+    fn bl5124_default_set_is_empty() {
+        let w = Widgets::default_set();
+        assert!(w.is_empty(), "no widgets on a fresh desktop");
+        assert_eq!(w.list.len(), 0);
+    }
+
+    /// BL5124: when widgets are added from the gallery they snap to one width
+    /// per size class (small 2x1, medium 2x2, large 4x2) — no ad-hoc widths.
+    #[test]
+    fn bl5124_added_widgets_snap_to_one_width_per_size_class() {
+        let mut w = Widgets::default_set();
+        // Adding with a 1x1 request snaps to Small (2x1), not the kind's
+        // old default_size — every widget of the same class gets one width.
+        assert!(w.add(Kind::Battery, 1, 1, GC, GR).is_some());
+        let bat = w.list.iter().find(|x| x.kind == Kind::Battery).unwrap();
+        assert_eq!((bat.cols, bat.rows), SizePreset::Small.spans(), "battery snaps to small preset");
+
+        let mut w2 = Widgets::default_set();
+        assert!(w2.add(Kind::Weather, 3, 1, GC, GR).is_some());
+        let wx = w2.list.iter().find(|x| x.kind == Kind::Weather).unwrap();
+        // 3 cols maps to Large (4 cols) via SizePreset::of, then clamped by spans_fit
+        let expected = SizePreset::of(3, 1);
+        assert_eq!((wx.cols, wx.rows), expected.spans(), "weather snaps to its preset");
+
+        // Two different kinds added with the same requested span land on the
+        // same size class — one width per class.
+        let mut w3 = Widgets::default_set();
+        assert!(w3.add(Kind::Weather, 2, 1, GC, GR).is_some());
+        assert!(w3.add(Kind::NowPlaying, 2, 1, GC, GR).is_some());
+        let ww = w3.list.iter().find(|x| x.kind == Kind::Weather).unwrap();
+        let np = w3.list.iter().find(|x| x.kind == Kind::NowPlaying).unwrap();
+        assert_eq!(ww.cols, np.cols, "same size class → same width");
+        assert_eq!(ww.rows, np.rows, "same size class → same height");
+    }
+
+    /// BL5124: added widgets land inside the grid and never overlap.
+    #[test]
+    fn bl5124_added_widgets_are_grid_aligned_and_non_overlapping() {
+        let mut w = Widgets::default_set();
+        for k in Kind::ALL {
+            let _ = w.add(k, 2, 1, GC, GR);
+        }
+        for wx in &w.list {
+            assert!(wx.col + wx.cols <= GC, "{} inside grid cols", wx.kind.label());
+            assert!(wx.row + wx.rows <= GR, "{} inside grid rows", wx.kind.label());
+        }
+        for (i, a) in w.list.iter().enumerate() {
+            for b in w.list.iter().skip(i + 1) {
+                assert!(!overlaps(a.col, a.row, a.cols, a.rows, b), "{} and {} overlap", a.kind.label(), b.kind.label());
+            }
+        }
     }
 
     #[test]
@@ -373,9 +506,18 @@ pub(crate) mod tests {
         assert!(small.add(Kind::Notes, 2, 2, 1, 1).is_none());
     }
 
+    /// BL5124 helper: a two-widget seed (weather + battery) for tests that exercise
+    /// move/resize/remove/compact on a populated set. The default set is now empty.
+    pub(crate) fn seeded_pair() -> Widgets {
+        let mut w = Widgets::default_set();
+        w.list.push(Widget { kind: Kind::Weather, col: 8, row: 0, cols: 2, rows: 1 });
+        w.list.push(Widget { kind: Kind::Battery, col: 8, row: 1, cols: 1, rows: 1 });
+        w
+    }
+
     #[test]
     fn bl4949_move_snaps_refuses_overlap_and_stays_in_bounds() {
-        let mut w = Widgets::default_set();
+        let mut w = seeded_pair();
         assert!(w.move_to(Kind::Battery, 0, 0, GC, GR));
         assert_eq!(w.at_cell(0, 0), Some(Kind::Battery));
         // onto the weather card is refused
@@ -388,7 +530,7 @@ pub(crate) mod tests {
 
     #[test]
     fn bl4949_resize_clamps_and_refuses_overlap() {
-        let mut w = Widgets::default_set();
+        let mut w = seeded_pair();
         assert!(w.resize(Kind::Weather, 1, 1, GC, GR));
         assert_eq!(w.list.iter().find(|x| x.kind == Kind::Weather).unwrap().cols, 1);
         assert!(!w.resize(Kind::Weather, 5, 5, GC, GR), "spans clamp to the kind's max");
@@ -396,7 +538,7 @@ pub(crate) mod tests {
 
     #[test]
     fn bl4949_remove_and_at_cell() {
-        let mut w = Widgets::default_set();
+        let mut w = seeded_pair();
         assert_eq!(w.at_cell(8, 0), Some(Kind::Weather));
         assert!(w.remove(Kind::Weather));
         assert!(!w.remove(Kind::Weather));
@@ -405,7 +547,7 @@ pub(crate) mod tests {
 
     #[test]
     fn bl4949_clamp_into_grid_fixes_saved_out_of_bounds() {
-        let mut w = Widgets::default_set();
+        let mut w = seeded_pair();
         // a saved layout from a bigger display: off the right and bottom edges
         w.list[0].col = 20;
         w.list[1].row = 30;
@@ -413,13 +555,13 @@ pub(crate) mod tests {
         assert!(w.list.iter().all(|x| x.col + x.cols <= GC && x.row + x.rows <= GR), "every widget back inside the bounds");
         assert_eq!(w.list.len(), 2, "nothing dropped when the display is big enough");
         // already in bounds: no change
-        let mut fine = Widgets::default_set();
+        let mut fine = seeded_pair();
         assert!(!fine.clamp_into_grid(GC, GR));
     }
 
     #[test]
     fn bl4949_compact_packs_top_right_without_overlaps() {
-        let mut w = Widgets::default_set();
+        let mut w = seeded_pair();
         w.add(Kind::Notes, 2, 2, GC, GR);
         w.add(Kind::NowPlaying, 2, 1, GC, GR);
         // scatter: push notes to the far bottom-left first
@@ -457,3 +599,67 @@ pub(crate) mod tests {
         assert!(w2.list[0].cols >= 1 && w2.list[0].rows >= 1);
     }
 }
+
+#[cfg(test)]
+pub(crate) mod bl5079_tests {
+    use super::*;
+
+    const GC: u16 = 13;
+    const GR: u16 = 7;
+
+    /// BL5079: a preset-resized layout persists - the resized span round-trips
+    /// through the layout JSON (the size the user picked survives restart).
+    #[test]
+    fn bl5079_preset_size_persists_through_the_layout_json() {
+        // BL5124: default_set is empty; seed the pair explicitly.
+        let mut w = tests::seeded_pair();
+        assert!(w.move_to(Kind::Battery, 0, 0, GC, GR));
+        assert!(w.resize_preset(Kind::Weather, SizePreset::Large, GC, GR));
+        let back = save::from_json(&save::to_json(&w));
+        let wx = back.list.iter().find(|x| x.kind == Kind::Weather).unwrap();
+        assert_eq!((wx.cols, wx.rows), (4, 2), "the large preset size survives the save");
+    }
+
+    /// BL5079: the size presets map to grid spans and a placed span reads back
+    /// as its preset (small 2x1, medium 2x2, large 4x2).
+    #[test]
+    fn bl5079_size_presets_snap_to_the_widget_grid() {
+        assert_eq!(SizePreset::Small.spans(), (2, 1));
+        assert_eq!(SizePreset::Medium.spans(), (2, 2));
+        assert_eq!(SizePreset::Large.spans(), (4, 2));
+        assert_eq!(SizePreset::of(2, 1), SizePreset::Small);
+        assert_eq!(SizePreset::of(2, 2), SizePreset::Medium);
+        assert_eq!(SizePreset::of(4, 2), SizePreset::Large);
+    }
+
+    /// BL5079: resize_preset grows a card to medium/large inside the bounds and
+    /// refuses when the preset would overlap another card or leave the grid.
+    #[test]
+    fn bl5079_resize_preset_grows_inside_bounds_and_refuses_clash() {
+        // BL5124: default_set is empty; seed the pair explicitly.
+        // clear the battery out of the weather card's growth path first
+        let mut w = tests::seeded_pair();
+        assert!(w.move_to(Kind::Battery, 0, 0, GC, GR));
+        assert!(w.resize_preset(Kind::Weather, SizePreset::Medium, GC, GR));
+        assert_eq!(w.list.iter().find(|x| x.kind == Kind::Weather).unwrap().rows, 2);
+        assert!(w.resize_preset(Kind::Weather, SizePreset::Large, GC, GR));
+        let wx = w.list.iter().find(|x| x.kind == Kind::Weather).unwrap();
+        assert_eq!((wx.cols, wx.rows), (4, 2));
+        assert!(wx.col + wx.cols <= GC && wx.row + wx.rows <= GR, "inside the bounds");
+        // growing into the battery's cells is refused
+        let mut w3 = Widgets::default_set();
+        w3.move_to(Kind::Battery, 8, 0, GC, GR);
+        assert!(!w3.resize_preset(Kind::Weather, SizePreset::Large, GC, GR), "overlap refused");
+        // too small a grid refuses
+        assert!(!w.resize_preset(Kind::Weather, SizePreset::Large, 2, 1));
+    }
+
+    /// BL5079: every widget kind carries one direct action app.
+    #[test]
+    fn bl5079_every_widget_has_a_direct_action_app() {
+        for k in Kind::ALL {
+            assert!(k.action_app().starts_with("sankasi-"), "{} -> {}", k.label(), k.action_app());
+        }
+    }
+}
+

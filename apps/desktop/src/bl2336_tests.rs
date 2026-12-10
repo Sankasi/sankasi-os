@@ -61,7 +61,7 @@ fn bl2336_positions_and_sort_survive_restart() {
             ("delta.txt", (1, 2)),
         ];
         for (name, cell) in &placements {
-            if let Some((_n, id)) = ids.iter().find(|(n, _)| n == name) {
+            if let Some((_n, _id)) = ids.iter().find(|(n, _)| n == name) {
                 let (tx, ty) = layout::tile_origin(cell.0, cell.1);
                 d.pointer_move(tx + 10.0, ty + 10.0);
                 d.button(crate::model::Button::Left, true, 100);
@@ -125,7 +125,7 @@ fn bl2336_resize_to_smaller_output_moves_offscreen_tiles_to_nearest_free_cell() 
         if i >= names.len() {
             break;
         }
-        let it = d.items.iter().find(|it| it.name == names[i]).unwrap();
+        let _it = d.items.iter().find(|it| it.name == names[i]).unwrap();
         let (tx, ty) = layout::tile_origin(col, row);
         d.pointer_move(tx + 10.0, ty + 10.0);
         d.button(crate::model::Button::Left, true, 100 + i as u64 * 100);
@@ -187,7 +187,7 @@ fn bl2336_clamped_positions_persist_across_resize_then_restart() {
             if i >= names.len() {
                 break;
             }
-            let it = d.items.iter().find(|it| it.name == names[i]).unwrap();
+            let _it = d.items.iter().find(|it| it.name == names[i]).unwrap();
             let (tx, ty) = layout::tile_origin(col, 0);
             d.pointer_move(tx + 10.0, ty + 10.0);
             d.button(crate::model::Button::Left, true, 100 + i as u64 * 100);

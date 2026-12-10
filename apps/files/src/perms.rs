@@ -1,5 +1,6 @@
 //! BL1604: permissions view and edit. Bits per owner, group and others; the access the current person actually has is
 //! worked out before editing; owner and group changes are authorised for the exact operation, never by a generic elevation.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 

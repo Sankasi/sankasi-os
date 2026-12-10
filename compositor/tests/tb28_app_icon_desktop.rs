@@ -10,6 +10,7 @@
 //! compositor and asserts the bar draws without crashing when .desktop files
 //! with Icon= entries are present. The icon resolution itself is tested via
 //! unit tests in sankasi-app-discovery.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 #![cfg(feature = "wayland")]
 

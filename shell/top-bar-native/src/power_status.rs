@@ -93,3 +93,28 @@ fn format_estimate(text: &str) -> Option<String> {
         format!("{minutes}m")
     })
 }
+
+#[cfg(test)]
+mod bl5077_tests {
+    use super::format_estimate;
+
+    /// BL5077: the battery popover's time-remaining line is the shared normaliser's
+    /// human formats - hours and minutes, minutes alone, and the under-a-minute
+    /// floor - never a raw UPower decimal.
+    #[test]
+    fn bl5077_time_remaining_formats_are_the_human_ones() {
+        assert_eq!(format_estimate("2.23333 hours"), Some("2h 14m".into()));
+        assert_eq!(format_estimate("8 hours"), Some("8h 0m".into()));
+        assert_eq!(format_estimate("45 minutes"), Some("45m".into()));
+        // the round-to-nearest-minute normaliser: under 30 s floors to <1m, 30 s rounds up to 1m
+        assert_eq!(format_estimate("10 seconds"), Some("<1m".into()));
+        assert_eq!(format_estimate("29 seconds"), Some("<1m".into()));
+        assert_eq!(format_estimate("30 seconds"), Some("1m".into()));
+        assert_eq!(format_estimate("0.5 minutes"), Some("1m".into()));
+        assert_eq!(format_estimate("1 minute"), Some("1m".into()));
+        assert_eq!(format_estimate("2 hours 14 minutes"), None, "UPower prints one unit only: a two-unit string is not an estimate");
+        assert_eq!(format_estimate("2.5 fortnights"), None, "an unknown unit is not an estimate");
+        assert_eq!(format_estimate("-3 minutes"), None, "a negative estimate is not an estimate");
+        assert_eq!(format_estimate("abc hours"), None, "a non-number is not an estimate");
+    }
+}

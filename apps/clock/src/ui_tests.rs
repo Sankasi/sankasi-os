@@ -274,7 +274,12 @@ fn astra_the_add_button_is_28_px_with_an_18_px_icon_ctrl_n_and_the_tab_key_with_
     assert!(u.chord(49, &now(0)));
     assert_eq!(u.timers.list.len(), 1);
     u.tab = Tab::Alarms;
-    assert!(!u.chord(49, &now(0)));
+    // BL5033: since BL4979 Ctrl+N adds on the tab that shows - on Alarms it opens the
+    // alarm editor (the shipped "alarm:add" action) - so the chord is handled here too;
+    // the old assertion of a no-op predates that change.
+    assert!(u.chord(49, &now(0)), "Ctrl+N is handled on Alarms");
+    assert!(u.editor.is_some(), "Ctrl+N on Alarms opens the alarm editor");
+    u.editor = None;
     u.tab = Tab::Timers;
     // a preset gives the next "+" its length, and it is kept
     frame(&mut u, 0);
@@ -582,7 +587,7 @@ fn bl3150_ring_renders_label_and_time_on_the_surface_token_at_95_percent() {
 /// and dismiss/reopen field retention.
 #[cfg(test)]
 mod bl3153_tests {
-    use super::*;
+    
     use crate::ui::{ClockUi, Editor};
     use sankasi_clock::alarms::Alarms;
     use sankasi_clock::worldclock::WorldClocks;
@@ -800,7 +805,7 @@ fn bl3790_error_caption_fits_sheet_padding_at_both_themes() {
         let (sheet_l, sheet_r) = (sheet.0 - 16, sheet.0 + sheet.2 + 16);
         let pad_l = sheet_l + 16;
         let pad_r = sheet_r - 16;
-        let (w, h) = r.size_px();
+        let (_w, h) = r.size_px();
         let near = |c: [u8; 3]| (0..3).all(|k| c[k].abs_diff(ink[k]) <= 30);
         // Collect all x-coordinates of text_error ink in the caption band (above weekday buttons).
         let cols: Vec<i32> = ((sheet_l - 60) * 2..(sheet_r + 60) * 2)

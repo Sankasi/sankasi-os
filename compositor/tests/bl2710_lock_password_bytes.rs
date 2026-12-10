@@ -5,6 +5,7 @@
 //!
 //! The password has capitals (shifted letters and Caps Lock), digits, shifted symbols, unshifted punctuation and a space. Nothing here
 //! prints the password: failures name the length and the first differing position, never a character.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 use sankasi_compositor::input::{CollectedEvent, InputSeat};
 use sankasi_compositor::session::{idle_lock, lock_screen, pam_auth, LockScreenController};
 use sankasi_compositor::state::{CompositorState, OutputConfig, SessionLockState};

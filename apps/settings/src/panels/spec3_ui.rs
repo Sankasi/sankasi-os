@@ -2,6 +2,7 @@
 //! Clean Cache button, category bar, legend and large-files list with their two confirmation dialogs; the About pane's identity
 //! additions (build date, update badge); the Updates pane's channel radio group, its Current chip and the Leaving-Stable dialog.
 //! Geometry is the spec's, in logical px at 1x; colours are theme tokens.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 use super::*;
 use crate::storage_scan::{Category, Confirm};
 use sankasi_toolkit::typography::{with_role_scaled, Role};

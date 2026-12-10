@@ -10,7 +10,6 @@
 use sankasi_compositor::state::{CompositorState, OutputConfig};
 use sankasi_compositor::windows;
 use sankasi_compositor::windows::motion;
-use std::time::Instant;
 
 fn headless_state() -> CompositorState {
     CompositorState::new(OutputConfig {
@@ -49,6 +48,7 @@ fn bl1140_workspace_switch_produces_slide_offset_during_transit() {
     state.display_modes.reduced_motion = false;
 
     // Set up two workspaces and trigger a switch to create transit state.
+    #[allow(unused_must_use)] // BL4845 warnings sweep
     state.pane.add_workspace();
     state.pane.switch_workspace(0);
 
@@ -83,6 +83,7 @@ fn bl1140_reduced_motion_disables_workspace_slide() {
     let mut state = headless_state();
     state.display_modes.reduced_motion = true;
 
+    #[allow(unused_must_use)] // BL4845 warnings sweep
     state.pane.add_workspace();
     state.pane.switch_workspace(0);
     windows::switch_workspace(&mut state, 1);

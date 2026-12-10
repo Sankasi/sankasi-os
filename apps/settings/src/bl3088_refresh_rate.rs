@@ -6,6 +6,7 @@
 //! Rates below 50 Hz show a warning icon (text_warning) with tooltip
 //! "May cause visible flicker". Motion uses geometry.quick (response 0.25,
 //! damping 0.88) per fluid.md Appendix B.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 /// BL3088: threshold below which a refresh rate triggers the flicker warning (Hz).
 pub const FLICKER_WARNING_THRESHOLD_HZ: u32 = 50;

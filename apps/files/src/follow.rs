@@ -1,6 +1,7 @@
 //! BL2005: Files follows the service files live. The Shared links panel and the Managed badges refresh when `shares.json` or
 //! `managed.json` change on disk. The services replace those files atomically (rename), so the folder is watched with inotify,
 //! with no polling; when the kernel's queue overflows (events were lost) the answer is one rescan of both files.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 use inotify::{EventMask, Inotify, WatchMask};
 use std::os::fd::{AsRawFd, RawFd};
 use std::path::{Path, PathBuf};

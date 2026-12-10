@@ -1,6 +1,7 @@
 //! BL2669: EXIF metadata extraction for the image viewer metadata panel.
 //! Extracts date, dimensions, camera model, and GPS coordinates from JPEG/TIFF
 //! files using kamadak-exif (lib name: `exif`). Missing fields are omitted.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use std::path::Path;
 

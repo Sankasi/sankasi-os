@@ -1,7 +1,7 @@
 //! Full Store frames: recognize the badge's actual digits using independent glyph rasters.
 use super::*;
 use crate::state::{Tab, TxOp, UpdateEntry, WorkerEvent};
-use sankasi_toolkit::{render::rgb_to_u32, text::draw_text_baseline};
+use sankasi_toolkit::render::rgb_to_u32;
 fn render(state: &state::StoreState, theme: &Theme, scale: f32) -> Renderer {
     // BL3170: a badge that appears fades in over 120 ms from nothing; these tests read the finished badge, so the fade is taken as done
     if state.update_badge_count() > 0 {

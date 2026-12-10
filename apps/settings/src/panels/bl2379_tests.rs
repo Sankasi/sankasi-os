@@ -25,26 +25,16 @@ fn bl2379_the_selected_accent_swatch_is_ringed_in_the_two_stroke_focus_ring() {
     // generous tolerance.
     assert_eq!(sample(&buf, cx + 6, cy), parse_hex_colour(&cfg.accent_colour), "the swatch");
     let near = |a: [u8; 3], b: [u8; 3], tol: i32| (0..3).all(|c| (a[c] as i32 - b[c] as i32).abs() <= tol);
-    // Collect all pixels in the ring region for diagnostics
-    let mut ring_pixels: Vec<(i32, i32, [u8; 3])> = Vec::new();
-    for dy in -3i32..=3 {
-        for dx in 8..22 {
-            ring_pixels.push((dx, dy, sample(&buf, cx + dx, cy + dy)));
-        }
+    // BL5094 (review 2026-12-09-1544): the heavy two-stroke keyboard ring was
+    // replaced by ONE quiet 2 px accent ring, 3 px off the swatch. The swatch
+    // is 24 px (half 12): the ring occupies the radial band 15..17, the gap
+    // 12..15 shows the card, and no black/white keyboard band exists any more.
+    let accent = theme.token("accent").unwrap_or([53, 105, 189]);
+    let ring_hit = (13..=18).any(|dx| near(sample(&buf, cx + dx, cy), accent, 10));
+    assert!(ring_hit, "the 2 px accent ring must sit just outside the swatch");
+    for dx in 8..22 {
+        let px = sample(&buf, cx + dx, cy);
+        assert!(!near(px, [0, 0, 0], 20) && !near(px, [255, 255, 255], 20),
+            "no keyboard two-stroke band may remain at dx={dx}: {:?}", px);
     }
-    // Find outer band (bright, near white) anywhere in the scan region
-    let outer_hit = ring_pixels.iter().find(|(_, _, px)| near(*px, outer, 12));
-    assert!(outer_hit.is_some(), "outer ring band must be present; scanned pixels: {:?}",
-        ring_pixels.iter().filter(|(dx, _, _)| *dx >= 12 && *dx <= 18).collect::<Vec<_>>());
-    let (odx, ody, _) = *outer_hit.unwrap();
-    // Find inner band (black) near the outer hit
-    let inner_hit = ring_pixels.iter().find(|(dx, dy, px)| {
-        (*dx - odx).abs() <= 3 && (*dy - ody).abs() <= 2 && near(*px, inner, 12)
-    });
-    assert!(inner_hit.is_some(), "inner ring band must be near outer band at ({},{}); nearby pixels: {:?}",
-        odx, ody, ring_pixels.iter().filter(|(dx, dy, _)| (*dx - odx).abs() <= 3 && (*dy - ody).abs() <= 2).collect::<Vec<_>>());
-    // Verify card background resumes beyond the ring
-    let (_, _, past) = ring_pixels.iter().find(|(dx, dy, _)| *dx == odx + 4 && *dy == ody)
-        .unwrap_or_else(|| panic!("scan region extends far enough"));
-    assert_eq!(*past, card, "card background resumes past the ring");
 }

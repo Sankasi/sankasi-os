@@ -1,9 +1,3 @@
-/// BL1405: Right cluster items must not overlap at 3840 scale 2.
-/// Headless layout test computes BarLayout at 3840 px width (the physical
-/// width of a 1920-logical 2× output) with a realistic set of tray icons,
-/// keyboard layouts and notification state, then asserts every adjacent
-/// pair of right-cluster elements has a non-negative gap.
-use super::*;
 use crate::bar::{BarLayout, ClockFormat, Element};
 
 /// Helper: build a realistic app_row with pinned apps, tray icons and a

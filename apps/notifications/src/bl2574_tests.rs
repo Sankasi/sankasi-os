@@ -70,7 +70,7 @@ fn bl2574_mounted_has_the_plug_the_path_in_mono_and_two_ghost_buttons_right_alig
 fn bl2574_writing_shows_the_bar_and_percentage_or_the_spinner_and_eject_is_out_of_reach() {
     let writing = |p: Option<u8>| Card { kind: CARD_WRITING.into(), progress: p, path: String::new(), eject_disabled: true };
     // determinate: 200 x 6 pill, accent fill to 62 %, the rest in `border`, the percentage after it
-    let (buf, n, rect, theme, mut font) = card_toast("Writing\u{2026} do not remove", "", &[], writing(Some(62)), 8000);
+    let (buf, n, rect, theme, font) = card_toast("Writing\u{2026} do not remove", "", &[], writing(Some(62)), 8000);
     assert_eq!(rect.3, 104);
     let (bx, by) = (rect.0 + 42, rect.1 + 12 + 20 + 8 + 5);
     let accent = theme.token("accent").unwrap();

@@ -163,7 +163,7 @@ fn the_dialog_opens_as_a_window_returns_the_choice_and_print_sends_the_job_to_cu
         }
         assert!(Instant::now() < end, "the print dialog window never mapped");
     };
-    let w = &desk.state.windows[&id];
+    let _w = &desk.state.windows[&id];
     // print-dialog.md section 1: 560 px wide, 480 to 640 high; a parentless dialog opens centred at its own size, not maximised (BL2499)
     let end = Instant::now() + Duration::from_secs(10);
     loop {

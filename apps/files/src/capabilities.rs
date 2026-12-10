@@ -2,6 +2,7 @@
 //! `CapabilitySet`; the Delete dialog, the move planner and the menus ask it instead of assuming every place is a local
 //! disk. A move to a place without an atomic move is copy, verify, delete, with the plan shown first; Delete on a place
 //! without a Trash says "Permanently delete"; an action the place cannot do is disabled with the reason.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 use std::cell::RefCell;
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
@@ -123,7 +124,7 @@ pub fn provider_name(path: &Path) -> &'static str {
     }
 }
 
-/// Which adapter serves `path`: GVFS mount names, the filesystem type, and the usual removable mount points.
+// Which adapter serves `path`: GVFS mount names, the filesystem type, and the usual removable mount points.
 #[cfg(test)]
 thread_local! {
     static KIND_OVERRIDE: RefCell<Option<Box<dyn Fn(&Path) -> Option<ProviderKind>>>> = const { RefCell::new(None) };

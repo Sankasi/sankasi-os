@@ -196,7 +196,7 @@ fn bl4340_to_bl4344_the_last_contrast_and_copy_fixes() {
 /// BL4345: the owner's logo: 96 px, centred, 32 px above "Welcome to Sankasi OS" on the first screen; the other screens carry no mark.
 #[test]
 fn bl4345_the_welcome_screen_has_the_logo_32_px_above_the_title_and_no_other_screen_does() {
-    let coloured = |buf: &Renderer, w: u32, y: u32| (0..w).any(|x| { let p = buf.pixels()[(y * w + x) as usize]; let (r, g, b) = ((p >> 16) & 255, (p >> 8) & 255, p & 255); (r.max(g).max(b) - r.min(g).min(b) > 100) });
+    let coloured = |buf: &Renderer, w: u32, y: u32| (0..w).any(|x| { let p = buf.pixels()[(y * w + x) as usize]; let (r, g, b) = ((p >> 16) & 255, (p >> 8) & 255, p & 255); r.max(g).max(b) - r.min(g).min(b) > 100 });
     let (w, h) = (1920u32, 1080u32);
     let mut s = InstallerState::new(true);
     let buf = drawn(&s, w, h);
@@ -205,7 +205,7 @@ fn bl4345_the_welcome_screen_has_the_logo_32_px_above_the_title_and_no_other_scr
     let (top, bottom) = (*rows.first().unwrap(), *rows.last().unwrap());
     assert!((bottom - top) as i32 >= 80 && (bottom - top) as i32 <= 100, "a 96 px mark: {top}..{bottom}");
     // the mark is centred horizontally
-    let cols: Vec<u32> = (0..w).filter(|x| (top..=bottom).any(|y| { let p = buf.pixels()[(y * w + x) as usize]; let (r, g, b) = ((p >> 16) & 255, (p >> 8) & 255, p & 255); (r.max(g).max(b) - r.min(g).min(b) > 100) })).collect();
+    let cols: Vec<u32> = (0..w).filter(|x| (top..=bottom).any(|y| { let p = buf.pixels()[(y * w + x) as usize]; let (r, g, b) = ((p >> 16) & 255, (p >> 8) & 255, p & 255); r.max(g).max(b) - r.min(g).min(b) > 100 })).collect();
     let mid = (cols.first().unwrap() + cols.last().unwrap()) / 2;
     assert!((mid as i32 - 960).abs() <= 6, "centred: {mid}");
     // the title (near-white text) starts about 32 px under it

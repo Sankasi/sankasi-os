@@ -25,9 +25,20 @@ const APPS: [(&str, &str, &str, [u8; 3], &str); 5] = [
 fn install(root: &std::path::Path) {
     let apps = root.join("applications");
     let icons = root.join("icons/hicolor/48x48/apps");
+    // BL4927: discovery drops entries whose Exec program is not on the PATH, so the
+    // fixture stubs each app's binary in root/bin (the test puts it first on PATH).
+    let bin = root.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
     std::fs::create_dir_all(&apps).unwrap();
     std::fs::create_dir_all(&icons).unwrap();
     for (id, name, icon, rgb, cats) in APPS {
+        let stub = bin.join(id);
+        std::fs::write(&stub, "#!/bin/sh\n").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
         std::fs::write(apps.join(format!("{id}.desktop")), format!("[Desktop Entry]\nType=Application\nName={name}\nExec={id}\nIcon={icon}\nCategories={cats}\n")).unwrap();
         let mut pm = Pixmap::new(48, 48).unwrap();
         let mut paint = Paint::default();
@@ -53,9 +64,12 @@ fn bl1780_the_five_default_pins_of_an_installed_system_draw_five_different_own_i
     install(dir.path());
     // hermetic: the icon lookup reads the process environment, so both data variables name only the temp layout (the host's
     // /usr/share is never searched), and discovery gets the explicit applications directory
-    let (old_dirs, old_home) = (std::env::var_os("XDG_DATA_DIRS"), std::env::var_os("XDG_DATA_HOME"));
+    let (old_dirs, old_home, old_path) = (std::env::var_os("XDG_DATA_DIRS"), std::env::var_os("XDG_DATA_HOME"), std::env::var_os("PATH"));
     std::env::set_var("XDG_DATA_DIRS", dir.path());
     std::env::set_var("XDG_DATA_HOME", dir.path().join("empty-data-home"));
+    // BL4927: the launchability probe runs each Exec program against the PATH; the stubbed
+    // binaries in root/bin are the only ones guaranteed present.
+    std::env::set_var("PATH", dir.path().join("bin"));
 
     let installed = sankasi_app_discovery::all_apps_in(&[dir.path().join("applications")], &[]);
     assert_eq!(installed.len(), 5, "the five desktop entries are found: {installed:?}");

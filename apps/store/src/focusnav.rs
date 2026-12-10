@@ -118,6 +118,7 @@ fn base_items(state: &StoreState, w: u32) -> Vec<FocusItem> {
                     crate::state::SearchHit::Installed => ("chip-status", "Filter by installed state".to_string()),
                     crate::state::SearchHit::Sort => ("chip-sort", "Sort results".to_string()),
                     crate::state::SearchHit::DidYouMean(q) => ("did-you-mean", format!("Search for {q}")),
+                    crate::state::SearchHit::OpenEdition(pkg) => ("open-edition", format!("Open the other edition of {}", pkg)),
                 };
                 v.push(item(key.to_string(), name, Role::Button, *r));
             }

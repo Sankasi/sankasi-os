@@ -3,6 +3,7 @@
 //! over `base` on the `standard` curve, holds 600 ms, goes back over `base`, and pauses 360 ms (a 1.4 s cycle). With Reduce Motion on it
 //! stands still at its end state with a "Reduced" label. The setting is an argument of every frame, so a toggle changes the very next
 //! frame (inside the `instant` token, 80 ms). The duration and the curve are the motion registry's, not copies.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 /// The preview square: 120 x 120 logical px with the `md` corner radius, 16 px of padding inside.
 pub const SIZE: i32 = 120;

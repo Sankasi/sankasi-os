@@ -171,39 +171,56 @@ mod bl3359_tests {
 
     #[test]
     fn bl3359_changelog_path_is_correct() {
-        assert_eq!(CHANGELOG_PATH, "/usr/share/doc/sankasi-os/CHANGELOG.md",
-            "BL3359: changelog must be read from standard doc path");
+        assert_eq!(
+            CHANGELOG_PATH, "/usr/share/doc/sankasi-os/CHANGELOG.md",
+            "BL3359: changelog must be read from standard doc path"
+        );
     }
 
     #[test]
     fn bl3359_version_header_uses_title3_role() {
-        assert!((VERSION_HEADER_SIZE - 18.0).abs() < 0.01,
-            "BL3359: version header must use title3 size (18 px) per look-and-feel.md §5");
-        assert_eq!(VERSION_HEADER_WEIGHT, 650,
-            "BL3359: version header must use title3 weight (650)");
+        assert!(
+            (VERSION_HEADER_SIZE - 18.0).abs() < 0.01,
+            "BL3359: version header must use title3 size (18 px) per look-and-feel.md §5"
+        );
+        assert_eq!(
+            VERSION_HEADER_WEIGHT, 650,
+            "BL3359: version header must use title3 weight (650)"
+        );
     }
 
     #[test]
     fn bl3359_source_repo_url_is_github() {
-        assert!(SOURCE_REPO_URL.contains("github.com"),
-            "BL3359: source repo must point to GitHub");
+        assert!(
+            SOURCE_REPO_URL.contains("github.com"),
+            "BL3359: source repo must point to GitHub"
+        );
     }
 
     // -- Version header extraction ----------------------------------------
 
     #[test]
     fn bl3359_extract_bracketed_version() {
-        assert_eq!(extract_version_header("## [0.1.261129]"), Some("0.1.261129".to_string()));
+        assert_eq!(
+            extract_version_header("## [0.1.261129]"),
+            Some("0.1.261129".to_string())
+        );
     }
 
     #[test]
     fn bl3359_extract_version_with_date() {
-        assert_eq!(extract_version_header("## [0.1.0] - 2026-11-29"), Some("0.1.0".to_string()));
+        assert_eq!(
+            extract_version_header("## [0.1.0] - 2026-11-29"),
+            Some("0.1.0".to_string())
+        );
     }
 
     #[test]
     fn bl3359_extract_plain_version() {
-        assert_eq!(extract_version_header("## 0.2.0"), Some("0.2.0".to_string()));
+        assert_eq!(
+            extract_version_header("## 0.2.0"),
+            Some("0.2.0".to_string())
+        );
     }
 
     #[test]
@@ -225,15 +242,19 @@ mod bl3359_tests {
     #[test]
     fn bl3359_tag_url_format() {
         let url = tag_url_for_version("0.1.261129");
-        assert_eq!(url, "https://github.com/Sankasi/sankasi-os/releases/tag/v0.1.261129",
-            "BL3359: tag URL must follow releases/tag/v{{version}} pattern");
+        assert_eq!(
+            url, "https://github.com/Sankasi/sankasi-os/releases/tag/v0.1.261129",
+            "BL3359: tag URL must follow releases/tag/v{{version}} pattern"
+        );
     }
 
     #[test]
     fn bl3359_tag_url_starts_with_https() {
         let url = tag_url_for_version("0.1.0");
-        assert!(url.starts_with("https://"),
-            "BL3359: tag URL must use https scheme");
+        assert!(
+            url.starts_with("https://"),
+            "BL3359: tag URL must use https scheme"
+        );
     }
 
     // -- Changelog parsing ------------------------------------------------
@@ -252,7 +273,10 @@ mod bl3359_tests {
 ";
         let entries = parse_changelog(md);
         assert_eq!(entries.len(), 2, "BL3359: must parse two version entries");
-        assert_eq!(entries[0].version, "0.2.0", "BL3359: newest version must be first");
+        assert_eq!(
+            entries[0].version, "0.2.0",
+            "BL3359: newest version must be first"
+        );
         assert_eq!(entries[1].version, "0.1.0");
     }
 
@@ -265,23 +289,31 @@ mod bl3359_tests {
 ";
         let entries = parse_changelog(md);
         assert_eq!(entries.len(), 1);
-        assert_eq!(entries[0].body_lines.len(), 2,
-            "BL3359: body lines must be preserved");
+        assert_eq!(
+            entries[0].body_lines.len(),
+            2,
+            "BL3359: body lines must be preserved"
+        );
         assert_eq!(entries[0].body_lines[0], "- Line one");
     }
 
     #[test]
     fn bl3359_parse_empty_changelog() {
         let entries = parse_changelog("");
-        assert!(entries.is_empty(), "BL3359: empty input must produce no entries");
+        assert!(
+            entries.is_empty(),
+            "BL3359: empty input must produce no entries"
+        );
     }
 
     #[test]
     fn bl3359_parse_no_version_headers() {
         let md = "# Just a title\nSome text without versions.\n";
         let entries = parse_changelog(md);
-        assert!(entries.is_empty(),
-            "BL3359: no version headers must produce no entries");
+        assert!(
+            entries.is_empty(),
+            "BL3359: no version headers must produce no entries"
+        );
     }
 
     #[test]
@@ -295,8 +327,10 @@ mod bl3359_tests {
 ";
         let entries = parse_changelog(md);
         assert_eq!(entries.len(), 2);
-        assert_eq!(entries[0].version, "0.2.0",
-            "BL3359: oldest-first changelog must be reversed to newest-first");
+        assert_eq!(
+            entries[0].version, "0.2.0",
+            "BL3359: oldest-first changelog must be reversed to newest-first"
+        );
     }
 
     #[test]
@@ -313,11 +347,16 @@ mod bl3359_tests {
 ";
         let entries = parse_changelog(md);
         for entry in &entries {
-            assert!(entry.tag_url.contains(&entry.version),
+            assert!(
+                entry.tag_url.contains(&entry.version),
                 "BL3359: tag URL for {} must contain version: {}",
-                entry.version, entry.tag_url);
-            assert!(entry.tag_url.starts_with("https://"),
-                "BL3359: tag URL must use https");
+                entry.version,
+                entry.tag_url
+            );
+            assert!(
+                entry.tag_url.starts_with("https://"),
+                "BL3359: tag URL must use https"
+            );
         }
     }
 
@@ -333,23 +372,35 @@ mod bl3359_tests {
 ";
         let entries = parse_changelog(md);
         let h = total_content_height(&entries);
-        assert!(h > 0, "BL3359: content height must be positive for non-empty changelog");
+        assert!(
+            h > 0,
+            "BL3359: content height must be positive for non-empty changelog"
+        );
     }
 
     #[test]
     fn bl3359_clamp_scroll_within_bounds() {
         assert_eq!(clamp_scroll(0, 1000, 500), 0);
         assert_eq!(clamp_scroll(500, 1000, 500), 500);
-        assert_eq!(clamp_scroll(600, 1000, 500), 500,
-            "BL3359: scroll must clamp to max (content - viewport)");
-        assert_eq!(clamp_scroll(-10, 1000, 500), 0,
-            "BL3359: negative scroll must clamp to 0");
+        assert_eq!(
+            clamp_scroll(600, 1000, 500),
+            500,
+            "BL3359: scroll must clamp to max (content - viewport)"
+        );
+        assert_eq!(
+            clamp_scroll(-10, 1000, 500),
+            0,
+            "BL3359: negative scroll must clamp to 0"
+        );
     }
 
     #[test]
     fn bl3359_clamp_scroll_short_content() {
-        assert_eq!(clamp_scroll(100, 200, 500), 0,
-            "BL3359: when content fits viewport, scroll must be 0");
+        assert_eq!(
+            clamp_scroll(100, 200, 500),
+            0,
+            "BL3359: when content fits viewport, scroll must be 0"
+        );
     }
 
     // -- Integration: full lifecycle --------------------------------------
@@ -379,8 +430,10 @@ mod bl3359_tests {
         assert_eq!(entries.len(), 3, "BL3359: must find all three versions");
 
         // Step 2: Verify newest-first ordering.
-        assert_eq!(entries[0].version, "0.3.0",
-            "BL3359: first entry must be newest version");
+        assert_eq!(
+            entries[0].version, "0.3.0",
+            "BL3359: first entry must be newest version"
+        );
         assert_eq!(entries[2].version, "0.1.0");
 
         // Step 3: Verify tag URLs.
@@ -389,12 +442,17 @@ mod bl3359_tests {
         assert!(entries[2].tag_url.ends_with("/v0.1.0"));
 
         // Step 4: Verify body content preserved.
-        assert!(!entries[0].body_lines.is_empty(),
-            "BL3359: version entry must have body content");
+        assert!(
+            !entries[0].body_lines.is_empty(),
+            "BL3359: version entry must have body content"
+        );
 
         // Step 5: Scroll model works.
         let height = total_content_height(&entries);
-        assert!(height > 100, "BL3359: multi-version changelog must have substantial height");
+        assert!(
+            height > 100,
+            "BL3359: multi-version changelog must have substantial height"
+        );
         let clamped = clamp_scroll(height, height, 400);
         assert!(clamped >= 0, "BL3359: scroll offset must be non-negative");
     }

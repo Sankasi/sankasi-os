@@ -11,7 +11,7 @@
 //! - error injection (fail_next) propagates before installation
 
 use sankasi_store::store_core::packagekit::{
-    FakePackageKit, InstallProgress, LocalDebInfo, PackageKitBackend, PkError,
+    FakePackageKit, LocalDebInfo, PackageKitBackend, PkError,
 };
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;

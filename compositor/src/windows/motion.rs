@@ -550,6 +550,9 @@ pub struct MotionState {
     pub seen: HashSet<WindowId>,
     /// `window.snap_preview`: the snap zone being previewed for a dragged window and when it first showed
     pub snap_preview_at: HashMap<WindowId, (crate::state::SnapPreview, Instant)>,
+    /// BL5106: a snap preview that is fading out after cancel or drag-away. The zone and when the fade
+    /// began; drawn with 1-progress alpha so the overlay dissolves rather than vanishing instantly.
+    pub snap_preview_fade: HashMap<WindowId, (crate::state::SnapPreview, Instant)>,
 }
 
 /// A rect in logical pixels with fractions.
@@ -1443,6 +1446,12 @@ pub fn tick_at(state: &mut CompositorState, now: Instant) -> bool {
     // MO23: tick overview enter/exit animation (clear when duration elapsed).
     crate::windows::tick_overview_motion(state);
     crate::shell::overview::tick(state);
+    // BL5106: clear any snap-preview fade that has finished so the map does not grow without bound
+    // and `snap_preview_animating` stops returning true once the overlay has fully dissolved.
+    state.motion.snap_preview_fade.retain(|id, (_, since)| {
+        event_progress("window.snap_preview", *since, reduced) < 1.0
+            && state.windows.contains_key(id)
+    });
     let tile_hover = crate::windows::tile_hover_tick(state);
     settled_windows
         || highlight_ended
@@ -1509,12 +1518,49 @@ pub fn menu_progress(state: &CompositorState) -> f32 {
 
 /// Whether a snap preview is still growing (the frame loop keeps drawing).
 pub fn snap_preview_animating(state: &CompositorState) -> bool {
-    !reduced(state)
+    (!reduced(state)
         && state
             .motion
             .snap_preview_at
             .iter()
-            .any(|(id, _)| state.windows.get(id).is_some_and(|w| w.snap_preview.is_some()) && snap_preview_progress(state, *id) < 1.0)
+            .any(|(id, _)| state.windows.get(id).is_some_and(|w| w.snap_preview.is_some()) && snap_preview_progress(state, *id) < 1.0))
+        || snap_preview_fade_animating(state)
+}
+
+/// BL5106: begin fading out a snap preview after cancel or drag-away. The zone stays on screen for the
+/// same `window.snap_preview` duration (140 ms) with alpha = 1 - progress, so the overlay dissolves
+/// instead of vanishing instantly. A live preview that is still showing wins over a fade; calling this
+/// while one is active is a no-op.
+pub fn fade_snap_preview(state: &mut CompositorState, id: WindowId) {
+    if state.motion.snap_preview_at.contains_key(&id) {
+        return;
+    }
+    let Some(ws) = state.windows.get(&id) else { return };
+    let Some(preview) = ws.snap_preview else { return };
+    state
+        .motion
+        .snap_preview_fade
+        .entry(id)
+        .or_insert_with(|| (preview, now()));
+}
+
+/// BL5106: how far a cancelled snap preview's fade-out has gone (0 at start, 1 once dissolved).
+/// Returns 0 when no fade is running for this window.
+pub fn snap_preview_fade_progress(state: &CompositorState, id: WindowId) -> f32 {
+    match state.motion.snap_preview_fade.get(&id) {
+        Some((_, since)) => event_progress("window.snap_preview", *since, reduced(state)),
+        None => 0.0,
+    }
+}
+
+/// BL5106: a cancelled snap preview is still fading out (the frame loop keeps drawing).
+pub fn snap_preview_fade_animating(state: &CompositorState) -> bool {
+    !state.motion.snap_preview_fade.is_empty()
+        && state
+            .motion
+            .snap_preview_fade
+            .keys()
+            .any(|id| snap_preview_fade_progress(state, *id) < 1.0)
 }
 
 /// BL3387: how far the log out / shut down fade to the splash colour has gone (0 when none, 1 once settled).
@@ -2369,6 +2415,14 @@ pub fn draw_windows(
             continue;
         }
         if ws.minimized {
+            continue;
+        }
+        // BL5106: when a window is being dragged and has an active snap preview, do not draw it at its
+        // pointer-following position. The glass destination overlay (shell/mod.rs) shows the target tile;
+        // drawing the window here produces a ghost duplicate offset from the overlay. drag_pointer_origin
+        // is set only while a drag is active, so it serves as the drag-active signal without accessing
+        // the private InputSeat.drag_window field.
+        if ws.snap_preview.is_some() && ws.drag_pointer_origin.is_some() {
             continue;
         }
         // BL4258: clip inactive windows whose exposed strip is < 20 px on every axis, so a sliver behind the active

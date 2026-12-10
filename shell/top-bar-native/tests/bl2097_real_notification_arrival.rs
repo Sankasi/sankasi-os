@@ -7,7 +7,6 @@ use sankasi_compositor::{
     wayland_socket::WaylandSocket,
 };
 use std::{
-    io::Read,
     process::{Child, Command, Stdio},
     sync::Mutex,
     time::{Duration, Instant},

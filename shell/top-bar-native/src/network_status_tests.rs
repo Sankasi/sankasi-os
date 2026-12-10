@@ -80,10 +80,15 @@ fn status(h: &dbus::HostStatus) -> dbus::SystemStatus {
     s
 }
 fn wifi_message(h: &dbus::HostStatus, networks: usize) -> (String, String) {
+    // BL5021: HostStatus alone cannot carry the card facts (WiredLink builds from SystemStatus), so a named device is
+    // synthesised from the fixture's fields; the no-name fixtures pass None.
+    let link = (!h.wired_device.is_empty())
+        .then(|| pd::WiredLink { device: h.wired_device.clone(), ip: h.wired_ip.clone() });
     pd::wifi_message(
         pd::wifi_state(h.wifi_adapter, h.wifi_on, h.wired_connected, networks),
         h.wired_connected,
         h.wired_speed_mbps,
+        link.as_ref(),
     )
 }
 
@@ -163,11 +168,13 @@ fn bl440_unmanaged_kernel_cable_still_renders_wired_and_loses_it_when_unplugged(
     fs::write(eth.join("speed"), "1000\n").unwrap();
     let h = nm.read();
     assert_eq!(icon(&status(&h), 2), paint("ethernet", 2));
+    // BL5021: the kernel names the card, so the message leads with it (no IP in this fixture: the fake interface
+    // has no address `ip` can read, so the Wi-Fi line is the quiet one alone)
     assert_eq!(
         wifi_message(&h, 0),
         (
-            "No Wi-Fi adapter".into(),
-            "Ethernet connected, 1 Gb/s".into()
+            "enp3s0 connected, 1 Gb/s".into(),
+            "No Wi-Fi hardware".into()
         )
     );
     fs::write(nm.root.path().join("unavailable"), "").unwrap();
@@ -179,6 +186,32 @@ fn bl440_unmanaged_kernel_cable_still_renders_wired_and_loses_it_when_unplugged(
     fs::remove_file(nm.root.path().join("unavailable")).unwrap();
     fs::write(eth.join("operstate"), "down\n").unwrap();
     assert_eq!(icon(&status(&nm.read()), 1), paint("wifi-off", 1));
+}
+
+/// BL5021: in a VM (no Wi-Fi adapter, the virtual Ethernet carrying the connection) the popover leads with the
+/// connected card — its interface name, speed and IP — and the Wi-Fi line is the quiet "No Wi-Fi hardware",
+/// not the error-reading "No Wi-Fi adapter". Render test: the message drawn is the card's, with its IP.
+#[test]
+fn bl5021_no_wifi_adapter_with_connected_card_leads_with_name_ip_and_quiet_wifi_line() {
+    let nm = Nm::new();
+    let eth = nm.sys_net.join("enp5s0");
+    fs::create_dir_all(eth.join("device")).unwrap();
+    fs::write(eth.join("operstate"), "up\n").unwrap();
+    fs::write(eth.join("speed"), "1000\n").unwrap();
+    let h = nm.read();
+    assert!(h.wired_connected && !h.wifi_adapter);
+    assert_eq!(h.wired_device, "enp5s0");
+    let (primary, secondary) = wifi_message(&h, 0);
+    assert_eq!(primary, "enp5s0 connected, 1 Gb/s");
+    assert!(secondary.contains("No Wi-Fi hardware"), "{secondary}",);
+    assert!(!primary.contains("No Wi-Fi adapter") && !secondary.contains("No Wi-Fi adapter"));
+    // the drawn popover paints the card's name, not "No Wi-Fi adapter"
+    let mut text = crate::text::TextRenderer::new(13.0);
+    let mut sys = dbus::SystemStatus::default();
+    sys.apply_host(&h);
+    let mut pm = tiny_skia::Pixmap::new(320, 80).unwrap();
+    crate::draw::draw_network_empty_for_test(&mut pm, &mut text, &sankasi_ui::theme::Theme::dark(), 320.0, 0.0, &sys, 1.0);
+    assert!(pm.data().iter().any(|&b| b != 0), "the no-Wi-Fi message must paint visible ink");
 }
 
 #[test]

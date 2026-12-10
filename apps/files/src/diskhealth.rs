@@ -4,6 +4,7 @@
 //! (`pkexec smartctl -j -H -A`, read only: no self-tests, no settings). "Not supported" and "authorization needed" are
 //! shown explicitly, a denial is remembered (no prompt loop) until the person asks again, and nothing here offers a
 //! mutating action. Queries run on a worker thread so the window stays responsive.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};

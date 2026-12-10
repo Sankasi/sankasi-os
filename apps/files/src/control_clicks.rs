@@ -434,7 +434,7 @@ fn review9_toolbar_buttons_share_one_geometry_and_the_search_is_a_pill() {
 #[test]
 fn review9_storage_rows_leave_room_for_the_name() {
     // "scratch" and "208 GB free" side by side in the 184 px card never truncate
-    let mut font = sankasi_toolkit::text::FontCache::new(13.0);
+    let font = sankasi_toolkit::text::FontCache::new(13.0);
     let free_w = font.measure("208 GB free").ceil() as u32;
     let l = crate::sidebar::storage_row_layout(8, 184, 0, free_w);
     assert!(font.measure("scratch") < l.name_max_w as f32);
@@ -475,7 +475,7 @@ fn fx7_sidebar_width_is_one_token_driven_value_that_layout_follows() {
     crate::dispatch_click(&mut w.model, &mut w.sidebar, &mut w.toolbar, &mut w.content, x, y, (W, H), false);
     assert_eq!(w.model.selected_index(), Some(1), "row hit-testing follows the dragged width");
     // long drive names fit at 300
-    let mut font = sankasi_toolkit::text::FontCache::new(13.0);
+    let font = sankasi_toolkit::text::FontCache::new(13.0);
     let free_w = font.measure("208 GB free").ceil() as u32;
     let l = crate::sidebar::storage_row_layout(8, 300 - 16, 0, free_w);
     assert!(font.measure("Samsung Portable T7") < l.name_max_w as f32);

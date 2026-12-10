@@ -2,7 +2,7 @@
 //! Tests verify ArrowRight/ArrowLeft/Enter handling, expand_anim_fraction interpolation,
 //! constants, and focus_cat state transitions.
 
-use crate::{HelpState, EXPAND_ANIM_MS, KEY_RIGHT, KEY_LEFT, KEY_ENTER, CATEGORIES};
+use crate::{HelpState, CATEGORIES, EXPAND_ANIM_MS, KEY_ENTER, KEY_LEFT, KEY_RIGHT};
 use std::time::{Duration, Instant};
 
 /// BL3357: EXPAND_ANIM_MS is 220 ms (`base` token per look-and-feel.md §9).
@@ -34,7 +34,11 @@ fn bl3357_key_enter_evdev() {
 fn bl3357_arrow_right_focuses_first_category() {
     let mut s = HelpState::new();
     assert!(s.key(KEY_RIGHT));
-    assert_eq!(s.focus_cat, Some(0), "BL3357: first ArrowRight must focus category 0");
+    assert_eq!(
+        s.focus_cat,
+        Some(0),
+        "BL3357: first ArrowRight must focus category 0"
+    );
 }
 
 /// BL3357: ArrowRight on focused-but-not-expanded category expands it with animation.
@@ -43,8 +47,15 @@ fn bl3357_arrow_right_expands_focused_category() {
     let mut s = HelpState::new();
     s.key(KEY_RIGHT); // focus category 0
     assert!(s.key(KEY_RIGHT)); // expand category 0
-    assert_eq!(s.expanded, Some(0), "BL3357: second ArrowRight must expand category 0");
-    assert!(s.expand_anim_start.is_some(), "BL3357: expand must start animation");
+    assert_eq!(
+        s.expanded,
+        Some(0),
+        "BL3357: second ArrowRight must expand category 0"
+    );
+    assert!(
+        s.expand_anim_start.is_some(),
+        "BL3357: expand must start animation"
+    );
     assert_eq!(s.expand_anim_cat, Some(0));
 }
 
@@ -55,7 +66,11 @@ fn bl3357_arrow_right_moves_focus_when_expanded() {
     s.key(KEY_RIGHT); // focus 0
     s.key(KEY_RIGHT); // expand 0
     s.key(KEY_RIGHT); // move to 1
-    assert_eq!(s.focus_cat, Some(1), "BL3357: must move focus to next category");
+    assert_eq!(
+        s.focus_cat,
+        Some(1),
+        "BL3357: must move focus to next category"
+    );
     assert_eq!(s.expanded, Some(0), "BL3357: category 0 stays expanded");
 }
 
@@ -66,8 +81,14 @@ fn bl3357_arrow_left_collapses_expanded() {
     s.key(KEY_RIGHT); // focus 0
     s.key(KEY_RIGHT); // expand 0
     assert!(s.key(KEY_LEFT)); // collapse 0
-    assert_eq!(s.expanded, None, "BL3357: ArrowLeft must collapse expanded category");
-    assert!(s.expand_anim_start.is_some(), "BL3357: collapse must start animation");
+    assert_eq!(
+        s.expanded, None,
+        "BL3357: ArrowLeft must collapse expanded category"
+    );
+    assert!(
+        s.expand_anim_start.is_some(),
+        "BL3357: collapse must start animation"
+    );
 }
 
 /// BL3357: ArrowLeft on non-expanded focused category moves focus up.
@@ -88,7 +109,11 @@ fn bl3357_enter_selects_first_subtopic() {
     s.key(KEY_RIGHT); // focus 0
     s.key(KEY_RIGHT); // expand 0
     assert!(s.key(KEY_ENTER)); // select first subtopic
-    assert_eq!(s.selected, Some((0, 0)), "BL3357: Enter must select first subtopic");
+    assert_eq!(
+        s.selected,
+        Some((0, 0)),
+        "BL3357: Enter must select first subtopic"
+    );
 }
 
 /// BL3357: Enter on non-expanded focused category expands it first.
@@ -98,14 +123,21 @@ fn bl3357_enter_expands_before_selecting() {
     s.key(KEY_RIGHT); // focus 0
     assert!(s.key(KEY_ENTER)); // expand 0 (not yet selected)
     assert_eq!(s.expanded, Some(0), "BL3357: Enter must expand first");
-    assert_eq!(s.selected, None, "BL3357: Enter must not select on first press");
+    assert_eq!(
+        s.selected, None,
+        "BL3357: Enter must not select on first press"
+    );
 }
 
 /// BL3357: expand_anim_fraction returns 1.0 when no animation active.
 #[test]
 fn bl3357_anim_fraction_full_when_no_anim() {
     let s = HelpState::new();
-    assert_eq!(s.expand_anim_fraction(), 1.0, "BL3357: no anim must return 1.0");
+    assert_eq!(
+        s.expand_anim_fraction(),
+        1.0,
+        "BL3357: no anim must return 1.0"
+    );
 }
 
 /// BL3357: expand_anim_fraction returns ~0 at animation start.
@@ -124,9 +156,13 @@ fn bl3357_anim_fraction_full_after_completion() {
     let mut s = HelpState::new();
     s.key(KEY_RIGHT);
     s.key(KEY_RIGHT); // expand
-    // Manually set anim start to past.
+                      // Manually set anim start to past.
     s.expand_anim_start = Some(Instant::now() - Duration::from_millis(EXPAND_ANIM_MS as u64 + 10));
-    assert_eq!(s.expand_anim_fraction(), 1.0, "BL3357: must be 1.0 after completion");
+    assert_eq!(
+        s.expand_anim_fraction(),
+        1.0,
+        "BL3357: must be 1.0 after completion"
+    );
 }
 
 /// BL3357: expand_anim_fraction interpolates to ~0.5 at midpoint.
@@ -137,7 +173,11 @@ fn bl3357_anim_fraction_half_at_midpoint() {
     s.key(KEY_RIGHT); // expand
     s.expand_anim_start = Some(Instant::now() - Duration::from_millis((EXPAND_ANIM_MS / 2) as u64));
     let frac = s.expand_anim_fraction();
-    assert!(frac > 0.3 && frac < 0.7, "BL3357: halfway must be ~0.5: got {}", frac);
+    assert!(
+        frac > 0.3 && frac < 0.7,
+        "BL3357: halfway must be ~0.5: got {}",
+        frac
+    );
 }
 
 /// BL3357: navigating through all categories via keyboard reaches the last one.

@@ -1,9 +1,7 @@
 //! BL1282: §5 display role — hero text must use weight 500 (Medium), not 600 (Semibold) or 700 (Bold).
 //! Independent reference: load Inter-Medium.ttf directly via fontdue and compare glyph advance widths
 //! against what WelcomeState::draw produces. A mismatch means the wrong weight is being used.
-use super::*;
 use fontdue::{Font, FontSettings};
-use sankasi_toolkit::render::rgb_to_u32;
 
 /// The hero title for step 0 ("Language") — representative of all step titles.
 const HERO_TEXT: &str = "Language";

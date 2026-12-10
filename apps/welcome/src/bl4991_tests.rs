@@ -79,7 +79,7 @@ fn bl4991_focused_next_carries_the_focus_ring() {
     s.draw(&mut r, &theme, &mut font);
 
     let l = Layout::new(1024, 768);
-    let (nx, ny, nw, nh) = l.next_rect();
+    let (nx, ny, _nw, _nh) = l.next_rect();
     let ring_outer = theme.token("focus_ring_outer").unwrap_or([255, 255, 255]);
     let probe = rgb_to_u32(ring_outer);
     // the ring's outer colour sits on the button's edge (1 px inside the ring)
@@ -95,7 +95,6 @@ fn bl4991_focused_next_carries_the_focus_ring() {
 }
 
 use sankasi_toolkit::render::rgb_to_u32;
-use sankasi_toolkit::render::Renderer as R;
 #[allow(unused_imports)]
 use sankasi_ui::theme::Theme;
 #[allow(unused_imports)]

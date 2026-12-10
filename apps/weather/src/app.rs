@@ -23,7 +23,7 @@ fn state_file() -> std::path::PathBuf {
 }
 
 pub fn run() {
-    let mut window = match Window::new_with_size_limits(WindowConfig { title: "Weather \u{2014} Sankasi OS".into(), width: DEFAULT_SIZE.0, height: DEFAULT_SIZE.1, app_id: "sankasi-weather".into() }, MIN_SIZE, (0, 0)) {
+    let mut window = match Window::new_with_size_limits(WindowConfig { title: "Weather - Sankasi OS".into(), width: DEFAULT_SIZE.0, height: DEFAULT_SIZE.1, app_id: "sankasi-weather".into() }, MIN_SIZE, (0, 0)) {
         Ok(w) => w,
         Err(e) => {
             eprintln!("sankasi-weather: no window: {e}");

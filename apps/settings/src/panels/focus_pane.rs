@@ -7,6 +7,7 @@
 //!
 //! The app picker uses `sankasi_focus::discover_installed_apps()` to find
 //! installed .desktop entries and `search_apps()` for filtering.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use super::hits::{self, Act};
 use sankasi_toolkit::render::Renderer;
@@ -499,7 +500,7 @@ mod tests {
         picker::open("Work");
         assert!(picker::is_open(), "BL2780: the picker must be open after open()");
         // The list shows the installed apps (may be empty in CI; the popup still exists).
-        let (_rect, ids) = picker::geometry().expect("BL2780: geometry() must report the open picker");
+        let (_rect, _ids) = picker::geometry().expect("BL2780: geometry() must report the open picker");
         // Typing filters the rows through sankasi_focus::search_apps.
         picker::text("fire");
         picker::text("fox");

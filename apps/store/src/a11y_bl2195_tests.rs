@@ -8,7 +8,6 @@ use crate::a11y::{card_name, card_nodes, card_state, store_tree, CardState};
 use crate::state::{InstallState, StoreState, UpdateEntry};
 use crate::store_core::appstream::{AppInfo, Screenshot, ScreenshotsWrapper};
 use crate::store_core::AppSource;
-use sankasi_a11y::ValueRange;
 use sankasi_toolkit::focus::Role;
 
 fn app(name: &str, pkg: &str, source: AppSource) -> AppInfo {

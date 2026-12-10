@@ -1,6 +1,7 @@
 //! BL1918: Mount configuration (Linux Expert, admin only). A read view of `/etc/fstab` and the systemd mount units, and edits
 //! that are validated with `findmnt --verify` before they are written, authorised through polkit for that exact operation,
 //! and rolled back from a backup, byte for byte, when validation or the mount fails.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use crate::dialogs::{PanelDialog, PanelLine, Tone};
 use crate::perms::{AuthDecision, Authorizer};

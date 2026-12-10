@@ -5,6 +5,7 @@
 //! Layout: the top column is 240 px wide; a group's submenu opens to its right in a second column, 4 px away, 200 to 320 px wide (by
 //! its labels and shortcuts). The popup surface is sized for the widest submenu from the start (a resize while the pointer is on the
 //! popup is held back), and each column paints its own panel, the rest of the surface stays clear.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use crate::popover_data::{PAD, ROW_H};
 use sankasi_appmenu::{Group, Model};

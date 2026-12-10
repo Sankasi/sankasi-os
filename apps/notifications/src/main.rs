@@ -235,6 +235,12 @@ fn handle_bar_request(store: &NotificationStore, req: BarRequest) -> BarResponse
             BarResponse::DndState(store.dnd_effective())
         }
         BarRequest::GetSuppressed => BarResponse::Suppressed(store.dnd_suppressed()),
+        // BL5054: the timed Control Centre choices (1 hour, until tomorrow) and their reporting
+        BarRequest::GetDndUntil => BarResponse::DndUntil(store.dnd_until().unwrap_or(0)),
+        BarRequest::SetDndUntil(secs) => {
+            store.set_dnd_until(true, Some(secs));
+            BarResponse::Ok
+        }
         BarRequest::SetDnd(enabled) => {
             store.set_dnd(enabled);
             BarResponse::Ok
@@ -1147,6 +1153,36 @@ mod tests {
         match resp {
             BarResponse::DndState(dnd) => assert!(dnd),
             _ => panic!("expected DndState response"),
+        }
+    }
+
+    #[test]
+    fn handle_bar_request_dnd_until_round_trip() {
+        // BL5054: the timed Control Centre choices ride the bar protocol: SetDndUntil
+        // turns DND on and GetDndUntil reports the deadline back to the bar.
+        let store = NotificationStore::new_ephemeral();
+        let until = NotificationStore::now_secs() + 3600;
+
+        let resp = handle_bar_request(&store, BarRequest::SetDndUntil(until));
+        assert!(matches!(resp, BarResponse::Ok), "BL5054: SetDndUntil is acknowledged");
+
+        let resp = handle_bar_request(&store, BarRequest::GetDndUntil);
+        match resp {
+            BarResponse::DndUntil(s) => assert_eq!(s, until, "BL5054: GetDndUntil reports the deadline"),
+            _ => panic!("expected DndUntil response"),
+        }
+
+        let resp = handle_bar_request(&store, BarRequest::GetDnd);
+        match resp {
+            BarResponse::DndState(dnd) => assert!(dnd, "BL5054: the timed choice turned DND on"),
+            _ => panic!("expected DndState response"),
+        }
+
+        // The plain toggle clears the deadline through the same protocol.
+        handle_bar_request(&store, BarRequest::SetDnd(false));
+        match handle_bar_request(&store, BarRequest::GetDndUntil) {
+            BarResponse::DndUntil(s) => assert_eq!(s, 0, "BL5054: turning DND off clears the deadline"),
+            _ => panic!("expected DndUntil response"),
         }
     }
 

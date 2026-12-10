@@ -31,7 +31,7 @@ pub fn draw(pixels: &mut [u8], w: u32, h: u32, state: &CompositorState, scale: u
 
     // Frosted backdrop blur (material.popover).
     if !reduced {
-        let blur_r = glass::material_blur("popover") * s;
+        let blur_r = glass::popover_frost_blur() * s;
         let (clip, blurred) = glass::blurred_region(pixels, w, h, panel, blur_r);
         let mut blurred = blurred.to_vec();
         glass::grain_and_saturate(&mut blurred, clip.width, dark, "popover");

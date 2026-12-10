@@ -3,6 +3,7 @@
 //! the destination are skipped and reported in plain language, the running total is capped at 100x the archive
 //! size or 4 GB (whichever is lower, unless the person confirmed), and the entry count is capped at 100000.
 //! The caller has already run `sandbox::gate_archive`; this is the second line of defence for lying headers.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use crate::sandbox::{is_unsafe_path, link_escapes, size_cap};
 use std::io::{Read, Write};

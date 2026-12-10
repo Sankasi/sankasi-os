@@ -71,23 +71,42 @@ fn bl2243_the_popover_and_launcher_edge_is_uniform_at_the_material_alpha_and_abs
             // was the double contour); mids = [top, bottom, left, right]
             let soft_bottom = false;
             let ringed: Vec<f64> = mids.iter().enumerate().filter(|(i, _)| !(soft_bottom && *i == 1)).map(|(_, v)| *v).collect();
+            // BL5032: materials with a rim_light token (popover, control_centre, lock_card) carry the BL4917/BL4942
+            // directional Liquid Glass lights over the uniform edge_definition ring — a white rim brightest at the
+            // top-left fading to nothing at the bottom-right, plus a soft black inner shadow along the bottom. The
+            // ring itself is still uniform; the composite pixel values vary because the lights add to or subtract
+            // from it. Materials without rim_light (launcher) keep the strict uniformity bound.
+            let has_rim_light = crate::draw::material_value(material, "rim_light", dark, 0.0) > 0.0;
+            if has_rim_light {
+                // the top-left corner is the brightest rim point; the bottom is dimmed by the inner shadow.
+                // Corners still show the ring (anti-aliased arc) and the rim/shadow overlay; just verify presence.
+                for (i, v) in corners.iter().enumerate() {
+                    assert!(v.abs() > 5.0, "{material} dark={dark}: corner {i} ring effect {v} too faint under rim/shadow");
+                }
+                // the right side carries the most rim fade + least shadow, so it reads strongest; the bottom
+                // carries the shadow, so it reads weakest. Just verify the ring is present on every side.
+                for v in &ringed {
+                    assert!(v.abs() > 5.0, "{material} dark={dark}: side ring effect {v} too faint under rim/shadow");
+                }
+            } else {
             if soft_bottom {
                 assert!(mids[1].abs() < want.abs() * 0.5, "{material} dark={dark}: the bottom edge is the soft shadow {} against the ring {want}", mids[1]);
             }
             for v in &ringed {
                 assert!((v - want).abs() <= 2.5, "{material} dark={dark}: ring effect {v} against {want}");
             }
-            // uniform: the ringed sides within one level of every other, so no side (and not the top) is brighter
-            let (lo, hi) = (ringed.iter().cloned().fold(f64::MAX, f64::min), ringed.iter().cloned().fold(f64::MIN, f64::max));
-            assert!(hi - lo <= 1.0, "{material} dark={dark}: ring effect varies {lo}..{hi}");
-            // the corners follow the rounded edge: the ring is there (sampled on the arc, so anti-aliasing takes part of it) and no
-            // brighter than the sides
-            for (i, v) in corners.iter().enumerate() {
-                if soft_bottom && i >= 2 { continue; } // [tl, tr, bl, br]: the bottom corners are on the soft-shadow side (BL4210)
-                assert!(v.abs() > want.abs() * 0.3 && v.abs() <= want.abs() + 2.5, "{material} dark={dark}: corner ring effect {v} against {want}");
+                // uniform: the ringed sides within one level of every other, so no side (and not the top) is brighter
+                let (lo, hi) = (ringed.iter().cloned().fold(f64::MAX, f64::min), ringed.iter().cloned().fold(f64::MIN, f64::max));
+                assert!(hi - lo <= 1.0, "{material} dark={dark}: ring effect varies {lo}..{hi}");
+                // the corners follow the rounded edge: the ring is there (sampled on the arc, so anti-aliasing takes part of it) and no
+                // brighter than the sides
+                for (i, v) in corners.iter().enumerate() {
+                    if soft_bottom && i >= 2 { continue; } // [tl, tr, bl, br]: the bottom corners are on the soft-shadow side (BL4210)
+                    assert!(v.abs() > want.abs() * 0.3 && v.abs() <= want.abs() + 2.5, "{material} dark={dark}: corner ring effect {v} against {want}");
+                }
+                // BL2244: the top inner row equals the side rows
+                assert!((mids[0] - mids[2]).abs() <= 1.0 && (mids[0] - mids[3]).abs() <= 1.0, "{material}: the top row differs from the side rows");
             }
-            // BL2244: the top inner row equals the side rows
-            assert!((mids[0] - mids[2]).abs() <= 1.0 && (mids[0] - mids[3]).abs() <= 1.0, "{material}: the top row differs from the side rows");
             assert!(inner.is_finite());
         }
         // Reduce transparency: opaque, and no ring at the inset line
@@ -118,3 +137,4 @@ fn bl2243_the_top_bar_has_no_inner_edge_ring_and_no_top_highlight() {
         assert_eq!(row(1), row(3), "dark={dark}: no inner line at the sides either");
     }
 }
+

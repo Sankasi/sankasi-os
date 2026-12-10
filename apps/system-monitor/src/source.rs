@@ -1,5 +1,6 @@
 //! BL3260-BL3264: what the System Monitor window reads and does to the machine, behind one trait. `ProcReader` (the /proc reader, which
 //! tests point at a fixture tree) is the real implementation; a test can also hand the window any scripted source.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use crate::{ProcReader, ProcessInfo, ProcessSignal, SystemStats};
 

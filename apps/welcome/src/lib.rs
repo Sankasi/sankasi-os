@@ -4036,7 +4036,7 @@ let mut buf = Renderer::new(1280, 800);
         static DRAWS: AtomicUsize = AtomicUsize::new(0);
 
         // Simulate 100 idle iterations (no events, needs_redraw = false).
-        let mut needs_redraw = false;
+        let needs_redraw = false;
         for _ in 0..100 {
             // This mirrors the fixed main.rs loop: theme read and draw
             // only happen inside the needs_redraw block.
@@ -4140,7 +4140,7 @@ let mut buf = Renderer::new(1280, 800);
         let flag = std::path::PathBuf::from(done_marker_path());
         mark_done_with(&flag, || Ok(())).unwrap();
         assert!(flag.exists(), "BL2455: flag must exist after first completion");
-        let mtime_first = std::fs::metadata(&flag).unwrap().modified().unwrap();
+        let _mtime_first = std::fs::metadata(&flag).unwrap().modified().unwrap();
 
         // Simulate a short delay so a re-write would produce a different mtime.
         std::thread::sleep(std::time::Duration::from_millis(50));
@@ -4225,7 +4225,7 @@ let mut buf = Renderer::new(1280, 800);
         // progress indicator region (dots + text) for each visible step.
         let theme = Theme::dark();
         let mut font = FontCache::new(13.0);
-        let mut state = WelcomeState::new();
+        let state = WelcomeState::new();
         let w = 1280u32;
         let h = 800u32;
         let mut buf = Renderer::new(w, h);
@@ -4326,7 +4326,7 @@ let mut buf = Renderer::new(1280, 800);
         // Verified by code inspection: footer_inset = 24 used for left (bx), right (nx),
         // and bottom (btn_y = card_y + card_h - footer_inset - 40).
         let footer_inset: i32 = 24;
-        let card_h: u32 = 680;
+        let _card_h: u32 = 680;
         let btn_h: u32 = 40;
         let btn_y_offset = footer_inset + btn_h as i32; // distance from bottom
         assert_eq!(footer_inset, 24, "BL633: left/right inset must be 24 px");
@@ -4963,7 +4963,7 @@ mod bl4612_tests;
 
 #[cfg(test)]
 mod bl4382_tests {
-    use super::*;
+    
 
     /// BL4382: Welcome must never run in the greeter session (as _greetd):
     /// the wizard is a session app, the login screen must never show setup
@@ -5002,7 +5002,7 @@ mod bl4416_glass_tests {
     fn bl4416_welcome_is_glass() {
         let theme = Theme::dark();
         let mut font = FontCache::new(13.0);
-        let mut state = WelcomeState::new();
+        let state = WelcomeState::new();
         let (mut black, mut white) = (Renderer::new(1280, 800), Renderer::new(1, 1));
         let frame = sankasi_toolkit::vibrancy::glass_argb(&mut black, &mut white, &theme, |b, t| state.draw(b, t, &mut font));
         let clear = frame.iter().filter(|p| **p >> 24 == 0).count();
@@ -5027,7 +5027,7 @@ mod bl4430_header_tests {
     /// onto the wordmark on a short window), and the title, subtitle and first list row of every step are stacked, not overlapping.
     #[test]
     fn the_logo_wordmark_progress_and_panel_do_not_intersect_and_the_title_clears_its_subtitle() {
-        let mut body = FontCache::for_role(sankasi_toolkit::typography::Role::Body);
+        let body = FontCache::for_role(sankasi_toolkit::typography::Role::Body);
         let wm_w = body.measure("SANKASI").ceil() as i32;
         let wm_h = body.line_height().ceil() as i32;
         for (w, h) in [(1024u32, 768u32), (1280, 800), (1920, 1080), (2560, 1440)] {

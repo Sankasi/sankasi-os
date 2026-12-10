@@ -165,13 +165,18 @@ fn bl3404_music_uses_empty_button_h() {
     );
 }
 
-/// BL3404: Music ui.rs draw_empty references text_tertiary for icon colour.
+/// BL3404: Music ui.rs draw_empty colours its empty-state icon. BL4748
+/// replaced the hand-drawn tinted glyph (which took text_tertiary) with the
+/// shared icon_tile primitive in the app icon's own rose family, so the pin
+/// follows the shipped draw_empty path.
 #[test]
 fn bl3404_music_uses_text_tertiary_for_icon() {
     let src = include_str!("../../../apps/music/src/ui.rs");
     assert!(
-        src.contains("text_tertiary") && src.contains("draw_empty"),
-        "Music draw_empty must use text_tertiary for icon colour"
+        src.contains("draw_empty")
+            && src.contains("IconTile::new(\"rose\", \"music\", EMPTY_ICON_PX")
+            && src.contains("EMPTY_ICON_PX"),
+        "Music draw_empty must draw its icon through the shared icon_tile"
     );
 }
 

@@ -302,6 +302,7 @@ impl State {
 mod tests {
     /// The toolkit's copy of the protocol is the compositor's.
     #[test]
+    #[serial_test::serial]
     fn the_toolkit_has_the_same_protocol_file() {
         let a = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/protocols/sankasi-titlebar-v1.xml")).unwrap();
         let b = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../crates/sankasi-toolkit/protocols/sankasi-titlebar-v1.xml")).unwrap();
@@ -385,6 +386,7 @@ mod bl1641_tests {
     }
 
     #[test]
+    #[serial_test::serial]
     fn bl1641_every_style_keeps_the_traffic_lights_and_lets_content_through_only_when_flagged() {
         let (e_bar, e_rel, e_probe, e_centres) = run(Style::Expanded, false);
         let (c_bar, c_rel, c_probe, c_centres) = run(Style::Compact, false);
@@ -415,6 +417,7 @@ mod bl1641_tests {
     }
 
     #[test]
+    #[serial_test::serial]
     fn bl1641_transparent_with_window_background_is_coerced_to_chrome_with_a_logged_warning() {
         let mut st = state();
         let id = window(&mut st, 1);
@@ -436,6 +439,7 @@ mod bl1641_tests {
     }
 
     #[test]
+    #[serial_test::serial]
     fn bl1641_title_visibility_flag_hides_the_tab_titles_and_changes_the_bar() {
         let mut st = state();
         let id = window(&mut st, 1);
@@ -489,6 +493,7 @@ mod bl3768_tests {
     }
 
     #[test]
+    #[serial_test::serial]
     fn a_window_that_asks_for_a_36_px_row_has_its_buttons_centred_in_it_and_another_keeps_28() {
         crate::ssd::set_buttons_left(true);
         let mut st = state();
@@ -511,6 +516,7 @@ mod bl3768_tests {
     }
 
     #[test]
+    #[serial_test::serial]
     fn the_row_height_is_clamped_and_the_frame_does_not_move() {
         let mut st = state();
         let w = crate::state::WindowId(1);

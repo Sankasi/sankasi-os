@@ -4,6 +4,7 @@
 //! Development, Graphics, Office, System, Utilities; selected pill uses
 //! accent fill; filtering instant (80 ms) per look-and-feel.md §9.
 //! Categories derived from .desktop Categories field.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use std::time::{Duration, Instant};
 

@@ -1,6 +1,7 @@
 //! The Calendar window (the design team's calendar-clock spec, section 1): toolbar with Month / Week / Day, the sidebar (mini calendar and the
 //! calendars), the three views, the event editor popover, the .ics import preview and the recurring-edit dialog. Drawing and clicking are
 //! here so tests can render a frame and click by id; `app.rs` is the window loop.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use chrono::{Datelike, Duration, NaiveDate, NaiveDateTime, NaiveTime, Timelike};
 use sankasi_appui::datepicker::{DatePicker, Outcome as PickOutcome};
@@ -313,7 +314,7 @@ impl CalendarUi {
             View::Month => self.cursor.format("%B %Y").to_string(),
             View::Week => {
                 let s = week_start(self.cursor);
-                format!("{} \u{2013} {}", s.format("%-d %b"), (s + Duration::days(6)).format("%-d %b %Y"))
+                format!("{} - {}", s.format("%-d %b"), (s + Duration::days(6)).format("%-d %b %Y"))
             }
             View::Day => self.cursor.format("%A %-d %B %Y").to_string(),
         };

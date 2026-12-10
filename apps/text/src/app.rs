@@ -1,6 +1,7 @@
 //! BL1798: the text editor window's behaviour and drawing, on the toolkit's controls and the theme's tokens only.
 //! Visual choices beyond that (spacing, the prompt bar's look, the modified marker) are design-pending: nothing here invents a
 //! colour or a style.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use crate::editor::{Editor, ViewState};
 use crate::recent::Recent;
@@ -377,7 +378,7 @@ fn gutter_width(total_lines: usize, font: &FontCache) -> i32 {
 /// prefix when dirty so the compositor's title bar also shows the state.
 pub fn window_title(doc: &Document) -> String {
     let name = doc.path.as_deref().and_then(Path::file_name).map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "Untitled".into());
-    format!("{}{} \u{2014} Text Editor", if doc.dirty { "\u{2022} " } else { "" }, name)
+    format!("{}{} - Text Editor", if doc.dirty { "\u{2022} " } else { "" }, name)
 }
 
 impl App {
@@ -1822,6 +1823,7 @@ impl App {
                 // not even the encoding fits: neither is drawn, no overlap (BL4986)
                 enc_x = -10000;
                 sep_x = -10000;
+                let _ = sep_x; // BL4845 warnings sweep: reads the value so unused_assignments stays quiet without an expression attribute
             } else {
                 enc_shown = fit_to_width(enc_label, font, (le_x - sep_w - 4 - enc_x).max(0));
             }
@@ -2044,11 +2046,11 @@ mod tests {
         let p = dir.path().join("note.txt");
         std::fs::write(&p, "x").unwrap();
         let mut app = App::new(Document::open(&p).unwrap());
-        assert_eq!(app.title(), "note.txt \u{2014} Text Editor");
+        assert_eq!(app.title(), "note.txt - Text Editor");
         type_text(&mut app, "y");
-        assert_eq!(app.title(), "\u{2022} note.txt \u{2014} Text Editor"); // BL3060: the marker is a bullet
+        assert_eq!(app.title(), "\u{2022} note.txt - Text Editor"); // BL3060: the marker is a bullet
         app.key(KEY_S, true, false);
-        assert_eq!(app.title(), "note.txt \u{2014} Text Editor");
+        assert_eq!(app.title(), "note.txt - Text Editor");
         assert_eq!(std::fs::read_to_string(&p).unwrap(), "yx");
     }
 
@@ -2193,7 +2195,7 @@ mod tests {
 
     /// Helper: find the width of the caret (a vertical line of foreground pixels)
     /// by scanning a horizontal band and measuring consecutive fg-colored columns.
-    fn caret_width_px(pixels: &[u32], w: u32, h: u32, bg: u32, fg: u32, y_band_start: u32, y_band_end: u32) -> Option<u32> {
+    fn caret_width_px(pixels: &[u32], w: u32, h: u32, _bg: u32, fg: u32, y_band_start: u32, y_band_end: u32) -> Option<u32> {
         // Find the first column in the band that has fg pixels (the caret).
         for x in 0..w {
             let mut fg_count = 0u32;

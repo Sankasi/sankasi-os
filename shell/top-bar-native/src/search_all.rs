@@ -2,6 +2,7 @@
 //! (the installed .desktop apps, ranked as the grid ranks them), Settings (the panes of the Settings app, by name and keyword)
 //! and Recent files (from `~/.local/share/recently-used.xbel`). The model here is pure (rows, geometry, ranking, commands) so it
 //! can be tested without a display; `draw::draw_launcher` draws it and `state` acts on it.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use sankasi_app_discovery::DiscoveredApp;
 
@@ -69,6 +70,8 @@ pub const SEARCH_GROUP_COUNT: usize = 4;
 
 /// A section heading's own height: the caption role's 16 px line (BL2446; its text line); the spacing around it comes from the spacing scale (BL1953).
 pub const HEADER_H: f32 = 16.0;
+/// BL5108: the keyboard hint row's own height: the caption role's 16 px line.
+pub const HINT_H: f32 = 16.0;
 pub const ITEM_H: f32 = 30.0;
 pub const ICON_PX: f32 = 22.0;
 /// BL2446: the space above a section heading that follows another section (the spacing scale's `space.4`, 16 px), so Applications
@@ -96,6 +99,10 @@ pub enum RowKind {
     CalendarEvent,
     /// BL4896: a system action (toggle Wi-Fi, dark mode, sleep, …).
     Action,
+    /// BL5108 (loop23/launcher-results, review 2026-12-09-1544): the one keyboard hint
+    /// row under the results ("↑↓ select · Enter opens · Esc back") replacing the
+    /// repeated per-row "Enter opens…" hints that truncated.
+    Hint,
 }
 
 /// BL3420: maximum number of calendar event results shown in launcher search.
@@ -483,6 +490,8 @@ pub fn score_row(row: &Row, query: &str, weights: &SearchWeights) -> (u32, u64) 
             }
         }
         RowKind::Header => (0, u64::MAX),
+        // BL5108: the hint row is not a result; it never ranks
+        RowKind::Hint => (0, u64::MAX),
     }
 }
 
@@ -503,6 +512,7 @@ pub fn rank_rows(rows: &mut [Row], query: &str, weights: &SearchWeights) {
     // Sort by score descending, then recency ascending.
     sortable.sort_by(|a, b| b.1.cmp(&a.1).then(a.2.cmp(&b.2)));
     // Reassign item indices in sorted order so selection follows ranking.
+    #[allow(unused_assignments)] // BL4845 warnings sweep
     let mut new_item = 0usize;
     // First count answer rows (they keep their item index).
     let answer_items: usize = rows.iter().filter(|r| r.kind == RowKind::Answer && r.item.is_some()).count();
@@ -658,6 +668,7 @@ pub fn search_calendar_events(query: &str, now_utc: i64) -> Vec<CalendarEventMat
         let end_dt = NaiveDateTime::parse_from_str(end_str, "%Y-%m-%dT%H:%M:%S").ok();
         // Convert to UTC epoch seconds for comparison with now_utc.
         use chrono::{TimeZone, Utc};
+        #[allow(unused_variables)] // BL4845 warnings sweep
         let start_secs = start_dt.and_then(|dt| Utc.from_local_datetime(&dt).single()).map(|dt| dt.timestamp()).unwrap_or(0);
         let end_secs = end_dt.and_then(|dt| Utc.from_local_datetime(&dt).single()).map(|dt| dt.timestamp()).unwrap_or(0);
         if end_secs < now_utc {
@@ -760,7 +771,9 @@ pub fn build_rows_with_events(
             // an option reads "Display \u{2192} Night Light"; the subtitle is the sidebar section the pane is in ("Displays")
             let title = if p.panel == p.label { p.label.clone() } else { format!("{} \u{2192} {}", p.panel, p.label) };
             let sub = if p.category.is_empty() { "Settings".to_string() } else { p.category.clone() };
-            rows.push(Row { kind: RowKind::Pane, matches: match_ranges(&title, &q), title, sub, icon: p.symbol.clone(), app_id: String::new(), item: Some(item), cmd, id: format!("pane:{}\u{1f}{}", p.panel, p.label), why: "Enter opens the page".into() });
+            // BL5108: the per-row "Enter opens…" hint is gone (it truncated); Enter's
+            // behaviour is the single hint row under the list.
+            rows.push(Row { kind: RowKind::Pane, matches: match_ranges(&title, &q), title, sub, icon: p.symbol.clone(), app_id: String::new(), item: Some(item), cmd, id: format!("pane:{}\u{1f}{}", p.panel, p.label), why: String::new() });
             item += 1;
         }
     }
@@ -770,7 +783,8 @@ pub fn build_rows_with_events(
     if !ah.is_empty() {
         header(&mut rows, "Actions");
         for (_, a) in ah.into_iter().take(3) {
-            rows.push(Row { kind: RowKind::Action, title: a.label.clone(), sub: a.hint.clone(), icon: a.icon.clone(), app_id: String::new(), item: Some(item), cmd: format!("sankasi-action:{}", a.id), id: format!("action:{}", a.id), matches: match_ranges_relaxed(&a.label, &q), why: "Enter runs it".into() });
+            // BL5108: the per-row Enter hint moves to the list's single bottom hint row.
+            rows.push(Row { kind: RowKind::Action, title: a.label.clone(), sub: a.hint.clone(), icon: a.icon.clone(), app_id: String::new(), item: Some(item), cmd: format!("sankasi-action:{}", a.id), id: format!("action:{}", a.id), matches: match_ranges_relaxed(&a.label, &q), why: String::new() });
             item += 1;
         }
     }
@@ -779,7 +793,7 @@ pub fn build_rows_with_events(
         header(&mut rows, "Recent files");
         for f in fh {
             let dir = f.path.rsplit_once('/').map(|(d, _)| d).unwrap_or("");
-            rows.push(Row { kind: RowKind::File, title: f.name.clone(), sub: dir.to_string(), icon: String::new(), app_id: String::new(), item: Some(item), cmd: format!("xdg-open {}", shell_quote(&f.path)), id: format!("file:{}", f.path), matches: match_ranges(&f.name, &q), why: "Enter opens it".into() });
+            rows.push(Row { kind: RowKind::File, title: f.name.clone(), sub: dir.to_string(), icon: String::new(), app_id: String::new(), item: Some(item), cmd: format!("xdg-open {}", shell_quote(&f.path)), id: format!("file:{}", f.path), matches: match_ranges(&f.name, &q), why: String::new() });
             item += 1;
         }
     }
@@ -789,12 +803,13 @@ pub fn build_rows_with_events(
         if !ih.is_empty() {
             header(&mut rows, "Files");
             for f in ih {
+                #[allow(unused_variables)] // BL4845 warnings sweep
                 let dir = f.path.rsplit_once('/').map(|(d, _)| d).unwrap_or("");
                 // BL3116: indexed files show MIME icon and truncated path breadcrumb.
                 let ext = f.name.rsplit('.').next().unwrap_or("");
                 let icon = mime_icon_for_extension(ext).to_string();
                 let breadcrumb = truncate_breadcrumb(&f.path, 200);
-                rows.push(Row { kind: RowKind::File, title: f.name.clone(), sub: breadcrumb, icon, app_id: String::new(), item: Some(item), cmd: format!("xdg-open {}", shell_quote(&f.path)), id: format!("idxfile:{}", f.path), matches: match_ranges(&f.name, &q), why: "Enter opens it".into() });
+                rows.push(Row { kind: RowKind::File, title: f.name.clone(), sub: breadcrumb, icon, app_id: String::new(), item: Some(item), cmd: format!("xdg-open {}", shell_quote(&f.path)), id: format!("idxfile:{}", f.path), matches: match_ranges(&f.name, &q), why: String::new() });
                 item += 1;
             }
         }
@@ -818,6 +833,22 @@ pub fn build_rows_with_events(
             });
             item += 1;
         }
+    }
+    // BL5108: one keyboard hint row under the results instead of a per-row "Enter…"
+    // hint that truncated; the Answer row keeps its own inline copy hint.
+    if rows.iter().any(|r| r.item.is_some()) {
+        rows.push(Row {
+            kind: RowKind::Hint,
+            title: "\u{2191}\u{2193} select  \u{b7}  Enter opens  \u{b7}  Esc back".into(),
+            sub: String::new(),
+            icon: String::new(),
+            app_id: String::new(),
+            item: None,
+            cmd: String::new(),
+            id: "hint".into(),
+            matches: vec![],
+            why: String::new(),
+        });
     }
     rows
 }
@@ -850,19 +881,29 @@ pub fn item_count(rows: &[Row]) -> usize {
 }
 
 /// Each row's (y, height), relative to the top of the list. A heading that follows a section has the spacing scale's section gap
-/// above it, and the first row of a section is a heading gap below its heading (BL1953).
+/// above it, and the first row of a section is a heading gap below its heading (BL1953). The BL5108 hint row keeps a 4 px gap
+/// above it too, like a section's first row.
 pub fn row_ys(rows: &[Row]) -> Vec<(f32, f32)> {
     let mut y = 0.0;
     let mut after_heading = false;
     rows.iter()
         .enumerate()
         .map(|(i, r)| {
-            if r.kind == RowKind::Header && i > 0 {
+            if r.kind == RowKind::Hint {
+                // BL5108: the hint row sits a heading gap under the last result
+                y += heading_gap();
+            } else if r.kind == RowKind::Header && i > 0 {
                 y += section_gap();
             } else if after_heading {
                 y += heading_gap();
             }
-            let h = match r.kind { RowKind::Header => HEADER_H, RowKind::Answer => ANSWER_H, _ => ITEM_H };
+            let h = match r.kind {
+                RowKind::Header => HEADER_H,
+                RowKind::Answer => ANSWER_H,
+                // BL5108: the keyboard hint row is a caption line
+                RowKind::Hint => HINT_H,
+                _ => ITEM_H,
+            };
             let out = (y, h);
             y += h;
             after_heading = r.kind == RowKind::Header;

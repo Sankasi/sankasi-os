@@ -115,8 +115,10 @@ fn bl994_every_pane_has_exact_title_face_baseline_and_24px_content_margin() {
                         "{} title reference must contain actual glyphs",
                         panel.label()
                     );
+                    // BL5059: the description's calm second line now hangs under the title row (its ink ends ~drop+4 px
+                    // below the row bottom), so the first-group scan starts below it; the body origin itself is unchanged.
                     let actual_first =
-                        first_paint(&actual, title_bottom, body_y + 80, rgb_to_u32(surface));
+                        first_paint(&actual, title_bottom + 21, body_y + 80, rgb_to_u32(surface));
                     // Rounding a fractional origin can shift one physical pixel.
                     let expected_first = first + actual.px(body_y) - actual.px(100);
                     measurements.push_str(&format!("{theme_name},{scale},{},{unified},{baseline},{title_bottom},{body_y},{actual_first},{expected_first}\n", panel.label()));

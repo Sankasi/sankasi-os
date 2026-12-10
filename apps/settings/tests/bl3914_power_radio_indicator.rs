@@ -23,13 +23,15 @@ fn bl3914_profile_row_layout_radio_radius_is_8() {
     );
 }
 
-/// BL3914: power_profile_row_layout sets radio_cx to 20.
+/// BL3914: power_profile_row_layout sets radio_cx to the radio column centre.
+/// Re-anchored by BL5030: BL4393 standardized 20 px radios, moving the layout to
+/// radio_cx 22 / radio_r 10 (owner-approved); the assertion follows the shipped value.
 #[test]
 fn bl3914_radio_cx_is_20() {
     let src = include_str!("../src/panels/mod.rs");
     assert!(
-        src.contains("radio_cx: 20"),
-        "power_profile_row_layout must set radio_cx to 20 (centred in 16..32 column)"
+        src.contains("radio_cx: 22") && src.contains("radio_r: 10"),
+        "power_profile_row_layout must set radio_cx 22 / radio_r 10 (BL4393 standardized 20 px radios)"
     );
 }
 
@@ -54,12 +56,14 @@ fn bl3914_radio_draws_inner_panel_fill() {
 }
 
 /// BL3914: active profile fills centre with accent token.
+/// Re-anchored by BL5030: BL4393's 10 px radio uses a fixed 4 px accent centre
+/// instead of the old 8 px radio's radius - 3.
 #[test]
 fn bl3914_active_profile_fills_accent() {
     let src = include_str!("../src/panels/mod.rs");
     assert!(
-        src.contains("radio_r - 3") && src.contains("accent"),
-        "Active profile must fill radio centre with accent token (radius - 3)"
+        src.contains("fill_circle(x + lay.radio_cx, row_y + 22, 4, accent)"),
+        "Active profile must fill radio centre with accent token (4 px centre, BL4393)"
     );
 }
 
@@ -177,12 +181,13 @@ fn bl3914_three_fill_circle_calls_for_radio() {
     );
 }
 
-/// BL3914: text_x remains at 44 (unchanged from BL2804).
+/// BL3914: text_x tracks the radio column (three-column layout preserved).
+/// Re-anchored by BL5030: BL4393 moved text_x from 44 to 48 with the larger 10 px radio.
 #[test]
 fn bl3914_text_x_unchanged_at_44() {
     let src = include_str!("../src/panels/mod.rs");
     assert!(
-        src.contains("text_x: 44"),
-        "ProfileRowLayout text_x must remain at 44 px (three-column layout preserved)"
+        src.contains("text_x: 48"),
+        "ProfileRowLayout text_x must be 48 px (BL4393 three-column layout with the 10 px radio)"
     );
 }

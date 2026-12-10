@@ -118,7 +118,7 @@ fn bl1889_the_launcher_opens_on_the_pointers_output_and_other_popovers_do_not() 
         }
     });
 
-    let mut step = |state: &mut CompositorState, sock: &mut WaylandSocket, pointer: (f64, f64), ask: Ask| -> sankasi_compositor::state::ShellSurfaceState {
+    let step = |state: &mut CompositorState, sock: &mut WaylandSocket, pointer: (f64, f64), ask: Ask| -> sankasi_compositor::state::ShellSurfaceState {
         state.cursor_position = pointer;
         // the compositor learns where the pointer is on its next pass
         for _ in 0..3 {

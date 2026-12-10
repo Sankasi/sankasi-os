@@ -4,6 +4,7 @@
 //! popover is open and removes the file when it closes. The toast surface is anchored top-right; if the cards would overlap the
 //! popover, the stack moves to its left (or below it when there is no room), gliding there with the motion tokens, and returns
 //! when the file goes.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use std::time::{Duration, Instant};
 

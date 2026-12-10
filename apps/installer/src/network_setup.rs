@@ -1,6 +1,7 @@
 //! BL1217: live NetworkManager setup, kept separate from disk installation.
 //! nmcli's documented passwd-file interface keeps Wi-Fi secrets out of argv/logs:
 //! https://networkmanager.dev/docs/api/latest/nmcli.html
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 use std::io::Write;
 
 #[derive(Clone, Debug, PartialEq, Eq)]

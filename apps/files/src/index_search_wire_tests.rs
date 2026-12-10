@@ -1,3 +1,4 @@
+#![allow(deprecated)] // filetime::set_file_mtime: std::fs::set_times is still unstable (rust #147455)
 //! BL1599-BL1602 through the real search entry point: type a query, get ranked indexed results with their
 //! real paths and the filter chips, then click a chip's remove button and watch the results re-run.
 use crate::controls::{self, Act};

@@ -2,6 +2,7 @@
 //! has them; provider versions are offered only where the provider's API says it supports them. Versions are compared
 //! by name, size, modified time, checksum and a text preview, and restored into a clear destination with a collision
 //! preview. A volume without versions says so and never offers Restore.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 use crate::ops::{ConflictChoice, ConflictPolicy, FileOperation, OpKind};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;

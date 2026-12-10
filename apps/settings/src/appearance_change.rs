@@ -2,6 +2,7 @@
 //! preview stays live, BL4461) and the change is held in memory as an undo: a toast offers Undo for 30 s (the shared undo toast,
 //! BL3472's window), after which the change is confirmed. Undo restores the previous values through the same setters the change
 //! used, so the platform look file, gsettings and the compositor signal all follow (BL177, BL1972).
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use crate::bl3337_defaults_reset::{UndoSnapshot, UNDO_TOAST_MS};
 use crate::desktop_config as dc;

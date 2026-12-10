@@ -5,6 +5,7 @@
 //! `instant` token (80 ms per look-and-feel.md §9). User can edit suggestion
 //! before confirming. Suggestion respects filename extension placement.
 //! Design decision: suggestion text colour `text_secondary`.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use std::collections::HashSet;
 use std::time::{Duration, Instant};

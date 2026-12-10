@@ -1,5 +1,6 @@
 //! BL1619: the Files typography and spacing tokens of docs/design/files-browser-ux.txt pp.12-13, in one place. Colours are not
 //! here: they come from the OS theme tokens (`Theme::token`), never from literals.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 use sankasi_toolkit::text::FontCache;
 
 /// One typography role: size and line height in logical px, CSS weight.

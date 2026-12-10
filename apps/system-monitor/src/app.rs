@@ -10,7 +10,7 @@ use sankasi_toolkit::window::{Window, WindowConfig, WindowEvent};
 use std::time::Instant;
 
 pub fn run() {
-    let mut window = match Window::new_with_size_limits(WindowConfig { title: "System Monitor \u{2014} Sankasi OS".into(), width: SIZE.0, height: SIZE.1, app_id: "sankasi-system-monitor".into() }, (640, 420), (0, 0)) {
+    let mut window = match Window::new_with_size_limits(WindowConfig { title: "System Monitor - Sankasi OS".into(), width: SIZE.0, height: SIZE.1, app_id: "sankasi-system-monitor".into() }, (640, 420), (0, 0)) {
         Ok(w) => w,
         Err(e) => {
             eprintln!("sankasi-system-monitor: no window: {e}");

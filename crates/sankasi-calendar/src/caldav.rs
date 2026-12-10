@@ -323,7 +323,7 @@ impl SyncTransport for FakeTransport {
 #[cfg(test)]
 mod bl3146_tests {
     use super::*;
-    use crate::event::{End, Event, Freq, Recurrence};
+    use crate::event::Event;
     use chrono::NaiveDate;
 
     fn make_event(uid: &str, title: &str) -> Event {

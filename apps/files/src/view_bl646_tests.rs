@@ -42,7 +42,10 @@ fn bl646_pointer_selected_row_keeps_opaque_role_and_round_corners() {
                         frame.pixels()[(frame.px(y) as u32 * stride + frame.px(x) as u32) as usize]
                     };
                     let (x, y, w, h) = (ox + 8, oy + LIST_HEADER_H + LIST_ROW_H + 2, 464, LIST_ROW_H - 4);
-                    let expected = rgb_to_u32(theme.token("selected").unwrap());
+                    // BL5028: BL4883 deepens the selected token so the selection face sits
+                    // >=30 units from the idle face; the shipped row surface reads
+                    // controls::selected_row_solid_bg(theme), still the opaque selected role.
+                    let expected = rgb_to_u32(sankasi_toolkit::controls::selected_row_solid_bg(&theme));
                     assert_eq!(pixel(x + 220, y + 4), expected,
                         "persistent selection must use the opaque selected role: scale={scale}, hover={hovered}, background={background:?}");
                     for (cx, cy) in [

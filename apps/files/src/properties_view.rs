@@ -4,6 +4,7 @@
 //! Modified and Accessed as ISO 8601 (mono), the data-classification and volume lines, and the 3 x 3 permission grid. The Open With tab
 //! lists the apps with a Default badge, a Set Default button and "Choose another app...". All geometry lives here so the painter, the
 //! screen-reader tree and the tests share it.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use crate::controls::{self, Act};
 use crate::dialogs::{PermBit, PermScope, Properties, PropertiesTab};
@@ -69,7 +70,7 @@ fn kind_of(p: &Properties) -> String {
 pub fn rows(p: &Properties) -> Vec<Row> {
     let (created, modified, accessed) = p.timestamps_iso();
     let loc = p.path.parent().map(|x| x.to_string_lossy().into_owned()).unwrap_or_default();
-    let size = if p.is_dir && !p.size_known && p.size_progress.is_none() { "\u{2014}".to_string() } else { p.size_label() };
+    let size = if p.is_dir && !p.size_known && p.size_progress.is_none() { "-".to_string() } else { p.size_label() };
     let mut out = vec![
         Row { label: "Name".into(), value: p.name_edit.clone(), kind: RowKind::NameField },
         Row { label: "Kind".into(), value: kind_of(p), kind: RowKind::Plain },

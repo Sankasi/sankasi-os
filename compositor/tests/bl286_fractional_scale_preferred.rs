@@ -5,6 +5,7 @@
 //! fractional scale object for it, and asserts the preferred_scale event
 //! carries the wire-encoded value matching the output's scale.
 #![cfg(feature = "wayland")]
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use sankasi_compositor::state::{CompositorState, OutputConfig};
 use sankasi_compositor::wayland_socket::WaylandSocket;

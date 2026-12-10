@@ -3,6 +3,7 @@
 //! channel's suite. The suite lives behind `AptSources`: the shipped `RealSources` reads /etc/apt/sources.list.d/sankasi.sources and
 //! changes it through the polkit-guarded repository helper (`pkexec /usr/libexec/sankasi-repo-helper`, op `suite`); `FixtureSources`
 //! is the scripted one for the headless tests. Switching starts a check for updates at once (About's own check flow).
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 use sankasi_updates::preferences::{self, UpdateChannel};
 use std::cell::RefCell;
 use std::path::Path;

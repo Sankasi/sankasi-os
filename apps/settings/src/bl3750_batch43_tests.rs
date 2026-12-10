@@ -1,4 +1,5 @@
 //! Batch 43 (A4, 2 Dec): render checks of the shipped Settings window at 900 x 508, scale 2, for BL4055 (wallpaper collisions) and BL4056 (keyboard pills).
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 use super::*;
 
 fn frame(label: &str) -> (Renderer, Vec<(String, [u8; 3], i32)>) {
@@ -112,8 +113,8 @@ fn bl4298_the_you_badge_is_an_18_px_fully_rounded_pill_with_8_px_around_its_labe
     let px = |x: i32, y: i32| sankasi_toolkit::render::u32_to_rgb(buf.pixels()[(y * 2) as usize * bw as usize + (x * 2) as usize]);
     let near = |a: [u8; 3], b: [u8; 3]| (0..3).all(|k| (a[k] as i32 - b[k] as i32).abs() <= 6);
     let label_y = y_of(&log, "You");
-    let mut font = FontCache::new(13.0);
-    let lw = font.measure("You").ceil() as i32;
+    let font = FontCache::new(13.0);
+    let _lw = font.measure("You").ceil() as i32;
     // the middle row of the pill is 9 px under its top; the label's top is (18 - line height) / 2 under it
     let lh = font.line_height().ceil() as i32;
     let mid_y = label_y - (18 - lh) / 2 + 9;
@@ -203,7 +204,11 @@ fn bl4066_the_focused_display_nav_row_renders_the_two_band_focus_ring() {
     draw_frame(&mut buf, &theme, &mut font, &mut icons, &state, &mut fm);
     let at = |x: i32, y: i32| sankasi_toolkit::render::u32_to_rgb(buf.pixels()[(y as u32 * buf.size().0 + x as u32) as usize]);
     let y = crate::layout::sidebar_top() + display as i32 * 36 + 18;
-    // BL4446 (design): the outline is outside the row (x 8): outer band at x 2-3, inner at x 4-5.
-    assert_eq!(at(3, y), [255, 255, 255], "the outer ring band is drawn on the focused nav row");
-    assert_eq!(at(5, y), [10, 24, 40], "the inner ring band follows it");
+    // BL4963 (loop13/focus-system): the keyboard ring is ONE crisp accent rim inset inside the
+    // row capsule (BL5035: re-anchored from BL4446's two-stroke external outline), so the accent
+    // rim sits on the row's left edge (the row pill starts at x 8) and nothing white is painted outside.
+    let ring = sankasi_toolkit::controls::focus_ring_color(&theme);
+    let ring_row: Vec<[u8; 3]> = (2..24).map(|x| at(x, y)).collect();
+    assert!(ring_row.contains(&ring), "the capsule rim's accent stroke sits inside the row's left edge: ring={ring:?} row={:?}", ring_row);
+    assert_ne!(at(3, y), [255, 255, 255], "BL4963: no white external stroke outside the row any more");
 }

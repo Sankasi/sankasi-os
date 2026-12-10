@@ -1,4 +1,5 @@
 //! Private bus and strict PackageKit protocol fixture. Never uses the host system bus.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 use std::{
     io::{BufRead, BufReader},
     process::{Child, Command, Stdio},

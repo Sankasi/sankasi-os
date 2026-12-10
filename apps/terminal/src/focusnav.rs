@@ -183,7 +183,7 @@ mod tests {
         assert!(matches!(focus.key(64, &m), Outcome::Redraw));
         let theme = Theme::dark();
         let mut font = FontCache::new(13.0);
-        let ring = render::rgb_to_u32(sankasi_toolkit::controls::focus_ring_outer(&theme));
+        let _ring = render::rgb_to_u32(sankasi_toolkit::controls::focus_ring_outer(&theme));
         let expected = ["tab-0", "close-0", "tab-1", "close-1", "split-stacked", "split", "new-tab", "rail-0", "pane-0"]; // BL1713: the strip buttons sit between the tabs and the rail
         for key in expected {
             assert_eq!(focus.fm.focused_key(), Some(key));

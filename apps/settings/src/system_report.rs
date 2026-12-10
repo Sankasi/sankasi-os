@@ -3,6 +3,7 @@
 //!
 //! Serial numbers and MAC addresses are left out unless the "Include identifiers" switch is on, and are then collected in their own
 //! section, so the report can be shared without them. The data comes from a [`Sys`] (the real machine, or a fixture in tests).
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use std::cell::{Cell, RefCell};
 

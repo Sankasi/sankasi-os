@@ -114,6 +114,10 @@ pub const BACKING_LIGHT: [u8; 3] = [0xF4, 0xF6, 0xFA];
 /// BL4443: the backing alpha per use, the same in both looks (design): a card, a band (toolbar, tab strip, header), a sidebar, dense text output
 /// (terminal, log, editor). The window root, ordinary content and empty states have none (alpha 0); a pixel gets at most one backing.
 pub const BACKING_CARD: f32 = 0.08;
+/// BL5085 (loop22/settings-footer-clearance): the content plane of the Settings host - a faint
+/// layer under the grouped cards, between a card's backing and none, so the page reads as its
+/// own glass layer (sidebar heaviest, content plane, cards on top) instead of a matte fill.
+pub const BACKING_CONTENT: f32 = 0.12;
 pub const BACKING_BAND: f32 = 0.22;
 pub const BACKING_SIDEBAR: f32 = 0.28;
 pub const BACKING_TEXT_OUTPUT: f32 = 0.40;

@@ -71,12 +71,15 @@ fn bl1242_real_user_menu_lock_hover_enters_moves_and_clears_without_phantom_sele
                 lock.is_some()
             });
             let (top, height) = lock.unwrap();
+            // BL5037: BL4956's glass account card (USER_CARD_H 64) + BL4932's settings… link
+            // replaced the 48 px header and the 304 px popover; the first row follows the layout
+            // maths (PAD + USER_CARD_H + SECTION_GAP + 8 = 100) and the popover is user_height() = 374.
             assert_eq!(
                 (top, height),
-                (76.0, 32.0), // BL1788: the 48 px identity header moves the first row
-                "actual account header matches command-height geometry"
+                (100.0, 32.0),
+                "actual account header matches command-height geometry (BL4956 card, BL4932 link)"
             );
-            assert_eq!(live.state.shell_surfaces[&id].geometry.height, 304); // BL1788: the 48 px identity block
+            assert_eq!(live.state.shell_surfaces[&id].geometry.height, 374);
             let (x, y) = (288.0, top + height / 2.0);
             let idle = at(&live, id, x, y);
             evidence(&live, id, dark, scale, "idle");

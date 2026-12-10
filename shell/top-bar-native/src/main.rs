@@ -36,6 +36,9 @@ mod bl1444_tests;
 #[cfg(test)]
 mod bl2719_tests;
 #[cfg(test)]
+#[path = "bl5102_tests.rs"]
+mod bl5102_tests;
+#[cfg(test)]
 mod bl4215_tests;
 #[cfg(test)]
 #[path = "bl4399_tests.rs"]
@@ -55,6 +58,8 @@ mod bl2819_wiring_tests;
 mod bl2911_contrast;
 /// BL2914: notification toast contrast enforcement for dark mode.
 mod bl2914_toast_contrast;
+/// BL5073 (loop21/notif-centre-readability): group glass capsules, AA card text contrast on the glass, and an explicit Clear-list scope.
+mod bl5073_tests;
 #[cfg(test)]
 mod bl1434_sections_tests;
 #[cfg(test)]
@@ -634,7 +639,7 @@ fn main() -> Result<()> {
     // BL209: Battery and power notifications — poll UPower every 30 seconds
     // and send notifications via notify-send for low battery, charging state
     // changes, and critical levels. State is tracked to avoid repeat notifications.
-    let mut bl209_last_percent: Option<u8> = None;
+    let mut _bl209_last_percent: Option<u8> = None;
     let mut bl209_last_charging: Option<bool> = None;
     let mut bl209_low_warned: bool = false;
     let mut bl209_critical_warned: bool = false;
@@ -688,7 +693,7 @@ fn main() -> Result<()> {
                 bl209_critical_warned = false;
             }
 
-            bl209_last_percent = Some(percent);
+            _bl209_last_percent = Some(percent);
         }
         calloop::timer::TimeoutAction::ToDuration(Duration::from_secs(30))
     }).map_err(|e| anyhow::anyhow!("insert battery notification timer: {e}"))?;
@@ -830,6 +835,8 @@ mod bl2945_tests;
 mod bl3907_tests;
 #[cfg(test)]
 mod bl4869_tests;
+#[cfg(test)]
+mod bl4977_tests;
 #[cfg(test)]
 mod bl3412_ctrl_n_wiring;
 

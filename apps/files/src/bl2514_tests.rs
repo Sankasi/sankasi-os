@@ -1,9 +1,8 @@
 //! BL2514: Copy/move conflict dialog with thumbnails, sizes, times, and scope indicator.
 //! Dialog uses material.popover radius md=10 px, thumbnails 64×64 px per switcher-tiles.md §1.
 
-use super::*;
 use crate::view::draw_conflict_dialog;
-use crate::dialogs::{ActiveDialog, ConflictDialog};
+use crate::dialogs::ConflictDialog;
 use crate::model::Entry;
 use sankasi_toolkit::render::Renderer;
 use sankasi_toolkit::text::FontCache;
@@ -48,7 +47,7 @@ fn bl2514_both_thumbnails_render_in_conflict_dialog() {
     let cd = make_conflict_dialog(3);
     draw_conflict_dialog(&mut buf, &theme, &mut font, &cd, 900, 600);
 
-    let bg = rgb_to_u32(theme.bg);
+    let _bg = rgb_to_u32(theme.bg);
     let thumb_bg = theme.token("hover").unwrap_or([37, 42, 50]);
     let thumb_color = rgb_to_u32(thumb_bg);
     let stride = buf.size_px().0 as usize;
@@ -58,7 +57,7 @@ fn bl2514_both_thumbnails_render_in_conflict_dialog() {
     // New thumbnail: roughly at (dx+370, dy+80) to (dx+434, dy+144)
     // Dialog centered: dx ≈ (900-700)/2 = 100, dy ≈ (600-420)/2 = 90
     let l = crate::view::conflict_layout(900, 600);
-    let (dx, dy) = (l.dx, l.dy); // BL3446: 480 x 380 centred (it was 700 x 420)
+    let (dx, _dy) = (l.dx, l.dy); // BL3446: 480 x 380 centred (it was 700 x 420)
 
     let ex = dx + l.pad + 8;
     let nx = dx + l.pad + l.card_w + 12 + 8;
@@ -135,7 +134,7 @@ fn bl2514_scope_indicator_renders_with_remaining_conflicts() {
     // Count warning-colored pixels in the scope indicator region (near apply-to-all checkbox)
     // The scope text "(3 more files)" is rendered in warning color
     let l = crate::view::conflict_layout(900, 600);
-    let (dx, dy) = (l.dx, l.dy); // BL3446: 480 x 380 centred (it was 700 x 420)
+    let (dx, _dy) = (l.dx, l.dy); // BL3446: 480 x 380 centred (it was 700 x 420)
     let apply_y = l.apply_y; // BL3449 and BL3220: below the button row
 
     let mut warning_pixels = 0u32;
@@ -179,7 +178,7 @@ fn bl2514_dialog_uses_10px_popover_radius() {
     let cd = make_conflict_dialog(0);
     draw_conflict_dialog(&mut buf, &theme, &mut font, &cd, 900, 600);
 
-    let bg = rgb_to_u32(theme.bg);
+    let _bg = rgb_to_u32(theme.bg);
     let surface = theme.token("surface").unwrap_or(theme.panel);
     let surface_color = rgb_to_u32(surface);
     let stride = buf.size_px().0 as usize;
@@ -230,7 +229,7 @@ fn bl2514_sizes_and_times_displayed_for_both_files() {
     // Existing file info: right of thumbnail, around (dx+104, dy+84) to (dx+320, dy+140)
     // New file info: right of thumbnail, around (dx+444, dy+84) to (dx+660, dy+140)
     let l = crate::view::conflict_layout(900, 600);
-    let (dx, dy) = (l.dx, l.dy); // BL3446: 480 x 380 centred (it was 700 x 420)
+    let (dx, _dy) = (l.dx, l.dy); // BL3446: 480 x 380 centred (it was 700 x 420)
 
     let mut existing_info_pixels = 0u32;
     for py in (l.card_y + 32)..(l.card_y + 92) {

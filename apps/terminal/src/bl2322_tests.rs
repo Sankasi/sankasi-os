@@ -1,6 +1,7 @@
 //! BL2322: real SSH session — the Terminal runs ssh to a local sshd with key authentication,
 //! the host key prompt text is shown unmodified, a disconnect leaves the tab open with the
 //! exit status, and Reconnect starts a new session.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 use super::*;
 use crate::tabs::Tab;
 use std::os::unix::fs::PermissionsExt;
@@ -148,7 +149,7 @@ fn start_throwing_sshd() -> (u16, String, u32) {
 
 #[test]
 fn bl2322_real_ssh_session_connect_runs_command_disconnect_shows_status_reconnect_succeeds() {
-    let (port, client_key, sshd_pid) = start_throwing_sshd();
+    let (port, client_key, _sshd_pid) = start_throwing_sshd();
     let config = TermConfig::default();
     let mut tm = TabManager::new(&config);
 

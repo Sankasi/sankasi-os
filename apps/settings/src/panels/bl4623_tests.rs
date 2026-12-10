@@ -2,6 +2,7 @@
 //! network rows when a Wi-Fi adapter is present (the test laptop regression). The layout
 //! uses content-sized vertical sections so each section starts below the
 //! previous one's actual rendered height.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use super::*;
 use crate::network::{NetworkStatus, Snapshot};

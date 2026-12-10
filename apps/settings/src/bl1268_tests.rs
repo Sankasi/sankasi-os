@@ -277,7 +277,7 @@ fn bl1268_capture_is_amplitude_not_gain_and_stops_with_the_pane() {
     let state = sound_state();
     let theme = Theme::dark();
     let buf = frame(&state, &theme, t0);
-    let input = hits::all()
+    let _input = hits::all()
         .into_iter()
         .find(|h| matches!(h.act, Act::InputVolume { .. }))
         .unwrap();

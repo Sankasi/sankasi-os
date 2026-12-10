@@ -1,6 +1,7 @@
 //! BL3416: Calendar print respects current view: month view prints single-page month grid;
 //! week view prints landscape week spread; day view prints portrait day detail; print dialog
 //! preview reflects active view within 140 ms (fast token per look-and-feel.md §9).
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use crate::ui::View;
 

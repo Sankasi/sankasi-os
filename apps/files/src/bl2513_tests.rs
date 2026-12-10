@@ -119,7 +119,7 @@ fn bl2513_retry_button_present_for_offline_mount() {
     use sankasi_ui::theme::Theme;
 
     let theme = Theme::dark();
-    let mut sidebar = crate::sidebar::Sidebar::new();
+    let sidebar = crate::sidebar::Sidebar::new();
     // Add an offline network mount via the public test helper pattern.
     // Sidebar fields are private; we use set_network_mounts_for_test if available,
     // otherwise rely on the fact that draw() populates controls from internal state.

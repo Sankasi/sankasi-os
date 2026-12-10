@@ -2,6 +2,7 @@
 //! entry via typed digits, and the existing capsule slider geometry they ride on.
 
 use crate::draw::draw_volume_master_typed;
+#[allow(unused_imports)] // BL4845 warnings sweep
 use crate::draw::draw_volume_master_typed_avail;
 use crate::popup::PopupKind;
 use crate::text::TextRenderer;

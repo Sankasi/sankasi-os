@@ -7,6 +7,7 @@
 //! Body text in notif_draw.rs uses `mix_rgb(pal.muted, pal.border, ...)`
 //! which derives from theme tokens. The dismiss button "×" uses
 //! `theme_mut` (muted token). Both must avoid hard-coded #FFF/#000.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 /// Minimum WCAG contrast ratio for UI components and large text (3:1).
 pub const MIN_UI_CONTRAST_RATIO: f64 = 3.0;

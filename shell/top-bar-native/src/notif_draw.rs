@@ -130,8 +130,13 @@ pub fn draw_item(pm: &mut Pixmap, t: &mut TextRenderer, pal: &Palette, icon: Opt
     put(t, pm, age_x, top + 6.0, 16.0, &age, pal.muted, 11.0, Weight::NORMAL, scale);
     let title_max = age_x - 8.0 - tx;
     let title = fit(t, v.summary, title_max, 13.0, Weight::MEDIUM);
-    put(t, pm, tx, top + 6.0, 18.0, &title, mix_rgb(pal.fg, pal.muted, e.mix), 13.0, Weight::MEDIUM, scale);
-    let body_ink = mix_rgb(pal.muted, pal.border, e.mix * 0.6);
+    // BL5073 (loop21/notif-centre-readability): title and body must read at WCAG AA (>= 4.5:1) on the glass card.
+    // The card's effective surface is the 0.55-alpha `hover` fill over the panel; the ink is tuned against it so
+    // age fading can never drop either below the AA floor (the fading still reads: title mixes first, body after it).
+    let surface = mix_rgb(pal.hover, mix_rgb(pal.hover, pal.fg, 0.10), 0.5);
+    let title_ink = sankasi_ui::theme::tune_contrast(mix_rgb(pal.fg, pal.muted, e.mix), surface, 4.5);
+    put(t, pm, tx, top + 6.0, 18.0, &title, title_ink, 13.0, Weight::MEDIUM, scale);
+    let body_ink = sankasi_ui::theme::tune_contrast(mix_rgb(pal.muted, pal.border, e.mix * 0.6), surface, 4.5);
     if !v.lines.is_empty() {
         for (i, line) in v.lines.iter().enumerate() {
             put(t, pm, tx, top + 25.0 + crate::popover_data::NOTIF_BODY_LINE_H * i as f32, 16.0, line, body_ink, 12.0, Weight::NORMAL, scale);

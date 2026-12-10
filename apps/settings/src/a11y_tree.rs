@@ -1,6 +1,7 @@
 //! Settings' accessibility tree (AT-SPI through `sankasi-a11y`): the sidebar's panels as page tabs and the active pane's
 //! controls (the click targets it registered when it drew), each with a role and a spoken name. A press from assistive
 //! technology is the same pointer press and release as a click on the control's centre.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use crate::panels::hits::{self, Act};
 use crate::state::SettingsState;

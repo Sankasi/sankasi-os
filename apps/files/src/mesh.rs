@@ -2,6 +2,7 @@
 //! device permission, audit and consent per transfer. An untrusted or
 //! offline device shows a named state. Modelled after network.rs provider
 //! pattern: a trait abstracts the backend so tests can supply a fake.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use std::time::SystemTime;
 

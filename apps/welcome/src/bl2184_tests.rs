@@ -5,7 +5,7 @@
 //! instead of navigating back or closing.
 
 use crate::{Click, WelcomeState, WelcomeStep};
-use crate::{FOCUS_BACK, FOCUS_NEXT, FOCUS_SKIP};
+use crate::FOCUS_BACK;
 
 /// Simulate pressing Enter (keycode 28): select focused choice and advance; at Done, return Finish.
 fn press_enter(state: &mut WelcomeState) -> Click {

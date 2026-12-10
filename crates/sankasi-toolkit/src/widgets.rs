@@ -673,6 +673,7 @@ mod bl1221_tests {
 #[cfg(test)]
 mod bl1221_disabled_opacity_tests {
     use super::*;
+    #[allow(unused_imports)] // BL4845 warnings sweep
     use crate::{controls::spec, render::u32_to_rgb, text::{baseline_for_row, draw_text_baseline, draw_text_baseline_opacity}};
 
     fn backdrop(theme: &Theme, scale: f32) -> Renderer {

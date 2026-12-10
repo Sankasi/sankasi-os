@@ -15,7 +15,7 @@ fn five_hundred_items_with_a_twenty_row_viewport_serve_the_visible_ones_first() 
     let mut b = Budget::new(4);
     b.request_list(&list, 200..220, 1);
     let t = Instant::now();
-    let mut pos = |b: &mut Budget| {
+    let pos = |b: &mut Budget| {
         let it = b.next(t).unwrap();
         list.iter().position(|i| *i == it).unwrap()
     };

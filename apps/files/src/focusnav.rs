@@ -2,6 +2,7 @@
 //! the window registered when it drew (`controls`), the shared toolkit ring shows which one has focus, Enter / Space
 //! activate it and Esc leaves it. The file list keeps its own arrow-key navigation: arrows, typing and every other key
 //! drop the ring and go to the list as before. Each control has an accessible role and name.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use crate::controls::{self, Act, Hit};
 use sankasi_toolkit::focus::{FocusAction, FocusItem, FocusManager, Role, KEY_ENTER, KEY_ESC, KEY_SPACE, KEY_TAB};

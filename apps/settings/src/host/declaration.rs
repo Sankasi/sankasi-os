@@ -223,7 +223,7 @@ pub use super::glue::{id_of, panel_for, BUILTIN_BINDINGS};
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::panels::Panel;
+    
 
     const GOOD: &str = r#"
 [[pane]]

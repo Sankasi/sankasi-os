@@ -8,7 +8,7 @@
 //! Settings' bl2128). Skips cleanly where dbus-daemon, busctl or python3-gi is missing.
 
 use super::*;
-use crate::backends::{WifiBackend, WifiNetwork};
+use crate::backends::WifiNetwork;
 use std::io::{BufRead, BufReader};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};

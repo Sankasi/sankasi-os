@@ -18,7 +18,21 @@ pub const GAP: u32 = 12;
 pub const KEYCAP: u32 = 32;
 pub const RADIUS: u32 = 10;
 pub const KEY_RADIUS: u32 = 6;
+/// BL5110: fixed footer height (hint + link row with padding) that stays at the container bottom.
+pub const FOOTER_H: u32 = 36;
 pub const LINK_TEXT: &str = "Customise\u{2026}";
+/// BL5110: the Super/Win keycap is drawn as a vector four-pane icon (never a font codepoint, since U+229E is missing from InterVariable).
+pub const WIN_GLYPH: &str = "\u{229E}";
+/// BL5110: uniform keycap width per character count - single-char keys are square, two-char keys 1.4x, three+ 1.8x, spacebar stays its own rect.
+pub fn keycap_width(cap: &crate::shortcut_overlay::Cap) -> u32 {
+    if cap.space { return KEYCAP; }
+    let n = cap.glyph.chars().count();
+    match n {
+        0 | 1 => KEYCAP,
+        2 => (KEYCAP as f32 * 1.4).round() as u32,
+        _ => (KEYCAP as f32 * 1.8).round() as u32,
+    }
+}
 
 /// Where everything is, output px.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -29,7 +43,15 @@ pub struct Layout {
     pub app_header: Option<PxRect>,
     pub app_cards: Vec<PxRect>,
     pub link: PxRect,
+    /// BL5087: the dismiss hint beside the link ("Release Super or press Esc"), so the guide is
+    /// never without a visible way out.
+    pub hint: PxRect,
+    /// BL5110: the scrollable content area inside the container (above the footer).
+    pub scroll_area: PxRect,
 }
+
+/// BL5087: the dismiss hint text.
+pub const HINT_TEXT: &str = "Release Super or press Esc to close";
 
 fn dark(state: &CompositorState) -> bool {
     state.windows_dark
@@ -53,7 +75,11 @@ pub fn layout(w: u32, h: u32, scale: u32, app: usize) -> Layout {
     // row, 532 with two
     let rows = (app as u32).div_ceil(4);
     let extra = if app > 0 { GAP + 24 + 4 + rows * CARD.1 + (rows - 1) * GAP } else { 0 };
-    let (cw, ch) = (CONTAINER_W * s, (CONTAINER_H + extra) * s);
+    // BL5110: cap the overlay at about 70% of screen height; content that exceeds scrolls within the container.
+    let max_h = ((h as f32 * 0.70) as u32).max(CONTAINER_H * s);
+    let raw_ch = (CONTAINER_H + extra) * s;
+    let ch = raw_ch.min(max_h);
+    let cw = CONTAINER_W * s;
     let (cx, cy) = (w.saturating_sub(cw) / 2, h.saturating_sub(ch) / 2);
     let grid_x = cx + PAD * s;
     let grid_y = cy + PAD * s;
@@ -65,12 +91,17 @@ pub fn layout(w: u32, h: u32, scale: u32, app: usize) -> Layout {
         let row_y = top + (24 + 4) * s;
         app_cards = (0..app as u32).map(|i| (grid_x + (i % 4) * (CARD.0 + GAP) * s, row_y + (i / 4) * (CARD.1 + GAP) * s, CARD.0 * s, CARD.1 * s)).collect();
     }
-    // the link: 12 px from the inner right edge and the inner bottom edge (the 16 px padding box, 12 px at the bottom), 11 px text
+    // BL5110: footer (hint + link) is fixed at the container bottom; scrollable content fills the rest.
+    let footer_h = FOOTER_H * s;
     let font = weight_font(400.0);
     let lw = text_w(&font, LINK_TEXT, 11.0 * s as f32).ceil() as u32;
     let lh = 14 * s;
-    let link = ((cx + cw).saturating_sub((PAD + 12) * s + lw), (cy + ch).saturating_sub((12 + 12) * s + lh), lw, lh);
-    Layout { container: (cx, cy, cw, ch), cards, app_header, app_cards, link }
+    let link = ((cx + cw).saturating_sub((PAD + 12) * s + lw), (cy + ch).saturating_sub((12) * s + lh), lw, lh);
+    let hw = text_w(&font, HINT_TEXT, 11.0 * s as f32).ceil() as u32;
+    let hint = (cx + PAD * s + 4 * s, link.1, hw, lh);
+    // BL5110: scroll area is the container minus top padding and footer.
+    let scroll_area = (cx + PAD * s, cy + PAD * s, cw.saturating_sub(2 * PAD * s), ch.saturating_sub(PAD * s + footer_h));
+    Layout { container: (cx, cy, cw, ch), cards, app_header, app_cards, link, hint, scroll_area }
 }
 
 /// The layout for the desktop as it is: the focused app's shortcut cards count.
@@ -134,25 +165,48 @@ fn truncate(s: &str, max: f32, px: f32) -> String {
 #[allow(clippy::too_many_arguments)]
 fn keycap(pixels: &mut [u8], w: u32, h: u32, s: u32, x: u32, y: u32, cap: &crate::shortcut_overlay::Cap, state: &CompositorState, a: f32, ink: [u8; 3]) {
     let hc = state.display_modes.increased_contrast;
-    let (cw, ch) = (KEYCAP * s, if cap.space { 20 * s } else { KEYCAP * s });
+    // BL5110: uniform keycap width per character count; the Super cap is always square (its glyph is vector-drawn below).
+    let cw_logical = keycap_width(cap);
+    let ch = if cap.space { 20 * s } else { KEYCAP * s };
+    let cw = cw_logical * s;
     let y = if cap.space { y + (KEYCAP * s - ch) / 2 } else { y };
     let r = (x, y, cw, ch);
     super::capture_ui::round(pixels, w, h, r, KEY_RADIUS * s, token(state, "surface"), a);
+    // BL5066: one continuous perimeter - the border ring runs all the way round (the round fill
+    // already clips it to the same radius), with a soft white catch-light inside it (brightest
+    // along the top edge, like the BL5038 capsules) so the cap reads as illuminated, not outlined.
     super::capture_ui::ring(pixels, w, h, r, KEY_RADIUS * s, s, token(state, "border"), if hc { a } else { 0.40 * a });
-    if !cap.glyph.is_empty() {
+    if !hc {
+        super::capture_ui::ring(pixels, w, h, (x + s, y + s, cw.saturating_sub(2 * s), ch.saturating_sub(2 * s)), KEY_RADIUS * s, s, [255, 255, 255], 0.16 * a);
+        super::capture_ui::round(pixels, w, h, (x + s, y + s, cw.saturating_sub(2 * s), ch.saturating_sub(2 * s)), KEY_RADIUS * s, [255, 255, 255], 0.10 * a);
+    }
+    // BL5110: the Super/Win key is a vector four-pane icon (InterVariable lacks U+229E, which made every Super cap render as a box).
+    if cap.glyph == WIN_GLYPH {
+        let inset = 8 * s;
+        let iw = cw.saturating_sub(2 * inset);
+        let ih = ch.saturating_sub(2 * inset);
+        let gap = 2 * s;
+        let pw = (iw.saturating_sub(gap)) / 2;
+        let ph = (ih.saturating_sub(gap)) / 2;
+        let ix = x + inset;
+        let iy = y + inset;
+        for &(dx, dy) in &[(0u32, 0u32), (1, 0), (0, 1), (1, 1)] {
+            super::capture_ui::round(pixels, w, h, (ix + dx * (pw + gap), iy + dy * (ph + gap), pw, ph), 2 * s, ink, a);
+        }
+    } else if !cap.glyph.is_empty() {
         centred(pixels, w, h, r, &cap.glyph, ink, a, 600.0, cap.px as f32 * s as f32);
     }
 }
 
 fn card(pixels: &mut [u8], w: u32, h: u32, s: u32, r: PxRect, sc: &Shortcut, state: &CompositorState, a: f32, ink: [u8; 3]) {
     // the cluster: caps left to right with 4 px between, centred in the card, in the upper region; the label 6 px under it
-    let n = sc.caps.len() as u32;
-    let total = n * KEYCAP * s + n.saturating_sub(1) * 4 * s;
+    // BL5110: each cap uses its own uniform width; cluster centres the variable-width run inside the card.
+    let total: u32 = sc.caps.iter().map(|c| keycap_width(c)).sum::<u32>() * s + (sc.caps.len().saturating_sub(1) as u32) * 4 * s;
     let mut x = r.0 + (r.2.saturating_sub(total)) / 2;
     let y = r.1 + 14 * s;
     for c in &sc.caps {
         keycap(pixels, w, h, s, x, y, c, state, a, ink);
-        x += (KEYCAP + 4) * s;
+        x += (keycap_width(c) + 4) * s;
     }
     let px = 11.0 * s as f32;
     let label = truncate(&sc.label, 104.0 * s as f32, px);
@@ -193,32 +247,68 @@ pub fn draw(pixels: &mut [u8], w: u32, h: u32, scale: u32, state: &CompositorSta
     }
     glass_panel_r(pixels, w, h, s, l.container, RADIUS, state, a);
     let ink = token(state, if hc { "fg_strong" } else { "text_primary" });
+    // BL5110: draw universal cards clipped to the scroll area so nothing escapes the panel.
+    let sa = l.scroll_area;
     for (r, sc) in l.cards.iter().zip(universal().iter()) {
-        card(pixels, w, h, s, *r, sc, state, a, ink);
-    }
-    if let Some(hd) = l.app_header {
-        let look = super::SsdLook::for_state(state);
-        if let Some(pm) = state.focused_window.and_then(|id| state.windows.get(&id)).and_then(|ws| super::ssd_paint::app_icon(ws, &look, 24 * s)) {
-            for (i, p) in pm.pixels().iter().enumerate() {
-                let (px, py) = ((i as u32 % pm.width()) as i32 + hd.0 as i32, (i as u32 / pm.width()) as i32 + hd.1 as i32);
-                if p.alpha() > 0 {
-                    let d = p.demultiply();
-                    blend(pixels, w, h, px, py, [d.red(), d.green(), d.blue()], d.alpha() as f32 / 255.0 * a);
-                }
-            }
-        }
-        let secondary = token(state, "text_secondary");
-        let font = weight_font(400.0);
-        let px = 12.0 * s as f32;
-        let ty = hd.1 + (hd.3 - (px * 1.25) as u32) / 2;
-        let _ = &font;
-        text(pixels, w, h, hd.0 + 32 * s, ty, &app_name, secondary, a, 400.0, px);
-        for (r, sc) in l.app_cards.iter().zip(app.iter()) {
+        // Only draw cards whose top edge falls within the scroll area.
+        if r.1 >= sa.1 && r.1 < sa.1 + sa.3 {
             card(pixels, w, h, s, *r, sc, state, a, ink);
         }
     }
-    // the Customise link: text_link, text_link_hover with an underline on hover, the two-colour ring on keyboard focus
+    if let Some(hd) = l.app_header {
+        // BL5110: only draw app section if it fits within the scroll area.
+        if hd.1 >= sa.1 && hd.1 < sa.1 + sa.3 {
+            let look = super::SsdLook::for_state(state);
+            // BL5110: always resolve the Terminal icon via draw_appicon_vector (never fall back to ssd_paint
+            // monogram which renders as a generic "S" tile). The token key is the lowercase last segment of app_id.
+            let pm = state
+                .focused_window
+                .and_then(|id| state.windows.get(&id))
+                .and_then(|ws| {
+                    let last = ws.app_id.rsplit('.').next().unwrap_or(&ws.app_id).to_lowercase();
+                    let tokens = sankasi_ui::theme::tokens();
+                    let has_icon = tokens["appicons"]["apps"][last.as_str()].is_object();
+                    let mode = if look.hc { if dark(state) { "hc_dark" } else { "hc_light" } } else if dark(state) { "dark" } else { "light" };
+                    let mut px = tiny_skia::Pixmap::new(24 * s, 24 * s)?;
+                    let r = sankasi_ui::node::Rect { x: 0.0, y: 0.0, w: (24 * s) as f32, h: (24 * s) as f32 };
+                    if has_icon {
+                        sankasi_ui::fx::draw_appicon_vector(&mut px, r, &format!("{last}|{mode}|-"));
+                    } else {
+                        // Fallback: try the raw app_id as-is (some apps register with their full id).
+                        sankasi_ui::fx::draw_appicon_vector(&mut px, r, &format!("{}|{}|-", ws.app_id.to_lowercase(), mode));
+                    }
+                    Some(std::rc::Rc::new(px))
+                });
+            if let Some(pm) = pm {
+                for (i, p) in pm.pixels().iter().enumerate() {
+                    let (px, py) = ((i as u32 % pm.width()) as i32 + hd.0 as i32, (i as u32 / pm.width()) as i32 + hd.1 as i32);
+                    if px >= 0 && py >= 0 && (px as u32) < w && (py as u32) < h && p.alpha() > 0 {
+                        let d = p.demultiply();
+                        blend(pixels, w, h, px, py, [d.red(), d.green(), d.blue()], d.alpha() as f32 / 255.0 * a);
+                    }
+                }
+            }
+            let secondary = token(state, "text_secondary");
+            let font = weight_font(400.0);
+            let px = 12.0 * s as f32;
+            let ty = hd.1 + (hd.3 - (px * 1.25) as u32) / 2;
+            let _ = &font;
+            text(pixels, w, h, hd.0 + 32 * s, ty, &app_name, secondary, a, 400.0, px);
+            for (r, sc) in l.app_cards.iter().zip(app.iter()) {
+                if r.1 >= sa.1 && r.1 < sa.1 + sa.3 {
+                    card(pixels, w, h, s, *r, sc, state, a, ink);
+                }
+            }
+        }
+    }
+    // BL5110: footer (hint + link) is drawn OUTSIDE the scroll area, always at the container bottom.
+    // A subtle separator line marks the boundary between scrollable content and the fixed footer.
+    let sep_y = (l.container.1 + l.container.3).saturating_sub(FOOTER_H * s);
+    for x in l.container.0..l.container.0 + l.container.2 {
+        blend(pixels, w, h, x as i32, sep_y as i32, token(state, "border"), 0.3 * a);
+    }
     let o = &state.shortcut_overlay;
+    text(pixels, w, h, l.hint.0, l.hint.1, HINT_TEXT, token(state, "text_secondary"), a, 400.0, 11.0 * s as f32);
     let colour = token(state, if o.link_hover { "text_link_hover" } else { "text_link" });
     text(pixels, w, h, l.link.0, l.link.1, LINK_TEXT, colour, a, 400.0, 11.0 * s as f32);
     if o.link_hover {

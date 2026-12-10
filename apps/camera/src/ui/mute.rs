@@ -31,8 +31,8 @@ impl MuteState {
         match self {
             MuteState::On => "Microphone on",
             MuteState::Muted => "Microphone muted",
-            MuteState::RecordingOn => "Audio active \u{2014} mute unavailable during recording",
-            MuteState::RecordingMuted => "Audio muted \u{2014} unmute unavailable during recording",
+            MuteState::RecordingOn => "Audio active - mute unavailable during recording",
+            MuteState::RecordingMuted => "Audio muted - unmute unavailable during recording",
             MuteState::Denied => "Microphone access denied",
         }
     }

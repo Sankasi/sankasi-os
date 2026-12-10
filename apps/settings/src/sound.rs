@@ -3,6 +3,7 @@
 //! Uses `wpctl` (WirePlumber CLI) to get/set volume, toggle mute, list devices,
 //! and play a test sound. Includes a fake backend for end-to-end testing
 //! without real PipeWire or wpctl.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use serde::{Deserialize, Serialize};
 use std::process::Command;
@@ -2103,8 +2104,9 @@ mod bl3378_tests {
 
     #[test]
     fn bl3378_two_apps_independent_volumes() {
+        #[allow(unused_assignments)] // BL4845 warnings sweep
         let mut app_a_vol: u16 = 80;
-        let mut app_b_vol: u16 = 60;
+        let app_b_vol: u16 = 60;
 
         // Adjust app A to 50%.
         app_a_vol = clamp_per_app_volume(50);

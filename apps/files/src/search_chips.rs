@@ -1,3 +1,4 @@
+#![allow(deprecated)] // filetime::set_file_mtime: std::fs::set_times is still unstable (rust #147455)
 //! BL1602: one search entry with transparent filters shown as removable chips
 //! (docs/design/files-browser-ux.txt p.06, p.10). "invoice from last 90 days" becomes the keyword
 //! `invoice` plus the chip `Modified: 90d`, with `Location: All` always shown; every chip has a remove

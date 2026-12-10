@@ -7,7 +7,7 @@
 //! - Escape-equivalent release restores unconstrained motion.
 
 use sankasi_compositor::seat::pointer_constraint::{
-    ConfineRegion, ConstraintKind, PointerConstraintState, RelativeMotion,
+    ConfineRegion, ConstraintKind,
 };
 use sankasi_compositor::state::{CompositorState, OutputConfig, PendingPointerEvent};
 

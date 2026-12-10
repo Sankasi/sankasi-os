@@ -1,4 +1,5 @@
 //! Inline Wi-Fi credentials; secrets never appear in hit maps or debug output.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 use std::cell::RefCell;
 #[derive(Default)]
 struct Editor {

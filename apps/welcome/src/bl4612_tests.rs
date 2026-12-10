@@ -33,7 +33,7 @@ impl BBox {
 
 /// Compute the bounding boxes of the three Account-step elements at a given
 /// text scale, mirroring the draw logic in `WelcomeState::draw_body`.
-fn account_element_bounds(scale: f32, full_name: &str, username: &str, cw: u32) -> (BBox, BBox, BBox) {
+fn account_element_bounds(scale: f32, _full_name: &str, _username: &str, cw: u32) -> (BBox, BBox, BBox) {
     let cx0 = cw as i32 / 2;
     let avatar_r = (36.0 * scale) as i32;
     let avatar_cy = (140.0 * scale) as i32;

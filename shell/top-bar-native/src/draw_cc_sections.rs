@@ -1,4 +1,5 @@
 //! BL1291: shared quick-settings section painter, used by the live popup and pixel tests.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 use super::*;
 use crate::control_center as cc;
 
@@ -47,7 +48,9 @@ pub(super) fn draw_quick_sections_animated(
             } else {
                 data.volume as f32 / 100.0
             },
-            true,
+            // BL5120: the volume slider is disabled when there is no output device;
+            // the row shows the unavailable state with a Sound settings link instead.
+            data.has_output,
         ),
     ]
     .into_iter()
@@ -62,7 +65,9 @@ pub(super) fn draw_quick_sections_animated(
             theme,
             scale,
         );
-        let color = if enabled { theme.fg } else { theme.mut_ };
+        // BL5069: the slider rows sit on the glass popover; the disabled label is the
+        // glass-tuned muted ink so it stays AA in the light theme (raw mut_ reads pale-on-pale).
+        let color = if enabled { theme.fg } else { glass_muted_ink(theme) };
         draw_text_centred_weight_tr(
             text,
             pm,
@@ -75,13 +80,25 @@ pub(super) fn draw_quick_sections_animated(
             scale,
             cosmic_text::Weight::MEDIUM,
         );
-        let value = if !enabled {
+        // BL5075: one audio state on every surface - without an output device the volume
+        // row says the shared honest wording (sankasi_audio_state::NO_OUTPUT_DEVICE), the
+        // same string the volume popover and Settings > Sound show, never a dead percentage.
+        // BL5120: the disabled value text depends on which slider is disabled —
+        // Brightness shows "No backlight", Volume shows the shared honest wording
+        // with a Sound link. The old code leaked "No backlight" into the Volume row.
+        let value = if !enabled && focus == cc::FOCUS_BRIGHTNESS {
             "No backlight".into()
+        } else if !enabled && focus == cc::FOCUS_VOLUME {
+            // BL5120: volume tile is unavailable when there is no output device;
+            // the row shows the shared honest wording and a link to Sound settings.
+            format!("{} · Sound", sankasi_audio_state::NO_OUTPUT_DEVICE)
         } else if focus == cc::FOCUS_VOLUME && data.muted {
             "Muted".into()
         } else {
             format!("{}%", (fraction * 100.0).round() as u32)
         };
+        // BL5069: the value text sits on the glass popover; the glass-tuned muted ink keeps it AA in the light theme.
+        let value_ink = glass_muted_ink(theme);
         let width = text.measure_width(&value);
         let animated = values.as_mut().map(|(texts, now)| {
             texts[slot].set(&value, *now);
@@ -91,8 +108,8 @@ pub(super) fn draw_quick_sections_animated(
         match animated {
             Some((f, old)) if !f.done => {
                 let right = group.x + group.w - 14.0;
-                draw_text_faded(text, pm, &old, right, group.y + 6.0, 18.0, theme.mut_, scale, f.old_alpha as f32, f.old_dy as f32);
-                draw_text_faded(text, pm, &value, right, group.y + 6.0, 18.0, theme.mut_, scale, f.new_alpha as f32, f.new_dy as f32);
+                draw_text_faded(text, pm, &old, right, group.y + 6.0, 18.0, value_ink, scale, f.old_alpha as f32, f.old_dy as f32);
+                draw_text_faded(text, pm, &value, right, group.y + 6.0, 18.0, value_ink, scale, f.new_alpha as f32, f.new_dy as f32);
             }
             _ => draw_text_centred_tr(
                 text,
@@ -102,7 +119,7 @@ pub(super) fn draw_quick_sections_animated(
                 width + 2.0,
                 18.0,
                 &value,
-                theme.mut_,
+                value_ink,
                 scale,
             ),
         }
@@ -159,6 +176,7 @@ pub(super) fn draw_quick_sections_animated(
             scale,
             cosmic_text::Weight::MEDIUM,
         );
+        // BL5069: this value text also sits on the glass popover; the glass-tuned muted ink keeps it AA in the light theme.
         let value = fit_to_width_tr(text, &value, group.w - if selector { 52.0 } else { 28.0 });
         draw_text_centred_tr(
             text,
@@ -168,7 +186,7 @@ pub(super) fn draw_quick_sections_animated(
             group.w - 28.0,
             18.0,
             &value,
-            theme.mut_,
+            glass_muted_ink(theme),
             scale,
         );
         if selector {
@@ -220,6 +238,7 @@ mod tests {
                 let data = cc::CcData {
                     brightness: Some(65),
                     volume: 50,
+                    has_output: true,
                     battery: Some(73),
                     charging: true,
                     output_name: "Built-in speakers".into(),
@@ -267,7 +286,8 @@ mod tests {
                             .demultiply()
                     };
                     let fill = at(x + w * 0.2, y);
-                    assert_eq!([fill.red(), fill.green(), fill.blue()], theme.accent);
+                    // BL5038: the Control Centre slider fill is the thick white glass fill, not the accent.
+                    assert_eq!([fill.red(), fill.green(), fill.blue()], [255; 3]);
                     let thumb = at(x + w * fraction, y);
                     assert_eq!([thumb.red(), thumb.green(), thumb.blue()], [255; 3]);
                     assert!(group.y + group.h + cc::GAP <= layout.height);
@@ -298,6 +318,7 @@ mod tests {
         let data = cc::CcData {
             brightness: Some(40),
             volume: 70,
+            has_output: true,
             battery: Some(55),
             output_name: "Built-in speakers".into(),
             ..Default::default()
@@ -330,13 +351,13 @@ mod tests {
         for pair in [layout.brightness, layout.volume, layout.output, layout.battery].windows(2) {
             assert!(pair[0].y + pair[0].h + cc::GAP <= pair[1].y, "sections overlap");
         }
-        // Only Volume and Brightness are sliders: pill track + accent fill + white thumb.
+        // Only Volume and Brightness are sliders: pill track + thick white glass fill (BL5038) + white thumb.
         for (g, fraction) in [(layout.volume, 0.7f32), (layout.brightness, 0.4f32)] {
             let (x, w, y) = cc::slider_track(&g);
             assert!(w > 40.0, "slider track must have real width");
             let at = |x: f32, y: f32| pm.pixel(x.round() as u32, y.round() as u32).unwrap().demultiply();
             let fill = at(x + w * 0.1, y);
-            assert_eq!([fill.red(), fill.green(), fill.blue()], theme.accent);
+            assert_eq!([fill.red(), fill.green(), fill.blue()], [255; 3]);
             let thumb = at(x + w * fraction, y);
             assert_eq!([thumb.red(), thumb.green(), thumb.blue()], [255; 3]);
         }

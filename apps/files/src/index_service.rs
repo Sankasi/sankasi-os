@@ -1,6 +1,7 @@
 //! The Files content index as a service: one background thread owns the writable store and the inotify
 //! watcher for the home directory (BL1599/BL1600) and the search field queries it read-only (BL1601).
 //! BL1603: the user can pause it, exclude folders, and battery/thermal policy pauses it automatically.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 use crate::index_status::{parse_remote_mounts, IndexStatus, Run, VolumeCoverage};
 use sankasi_files_index::extract::{run_pending, ExtractorPool, PoolConfig};
 use sankasi_files_index::policy;

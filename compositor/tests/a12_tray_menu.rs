@@ -5,6 +5,7 @@
 //! delivers a pointer click at the DateTime position, and asserts that
 //! a popup layer-shell surface with namespace "sankasi-calendar" appears.
 //! A second click must close it.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 #![cfg(feature = "wayland")]
 

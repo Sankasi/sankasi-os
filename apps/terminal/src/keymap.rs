@@ -2,6 +2,7 @@
 //! `palette::ENTRIES`, the single source of truth); `~/.config/sankasi/terminal-keys.json` (`{"new_tab":
 //! "Ctrl+Alt+T", ...}`) remaps any of them. A remap that collides with another action, or that would take a plain
 //! Ctrl+letter from the shell (Ctrl+C sends SIGINT), is rejected and logged; the default stays.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use std::collections::BTreeMap;
 

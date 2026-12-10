@@ -1,6 +1,7 @@
 //! BL1765: provider events. Providers (a mounted share, an SFTP host, a drive, the index) emit typed events into one queue;
 //! Files consumes them on its event loop: listings refresh, sidebar entries follow mounts, an expired sign-in shows an inline
 //! "Sign in again" banner on that location (the view stays), and a rescan request reaches the index worker.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 use crate::model::FileModel;
 use crate::network::Mount;
 use crate::sidebar::Sidebar;

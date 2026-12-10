@@ -53,7 +53,7 @@ mod bl2722_tests {
 
     #[test]
     fn bl2722_tick_prunes_completed_fades() {
-        use std::time::{Duration, Instant};
+        
 
         let addr = "AA:BB:CC:00:11:22";
         // Manually insert an expired fade via the public API then wait.

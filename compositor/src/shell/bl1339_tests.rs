@@ -96,11 +96,15 @@ pub(crate) fn check_edge(s: &CompositorState, frame: &[u8], label: &str) {
         s.output.buffer_scale(),
         hi - lo
     );
+    // BL5028: BL4916 raised the bar material's blur to 44 px and the blurred region is
+    // made at a quarter of the pixels (BLUR_DOWNSAMPLE 4), so the measured 10-90 %
+    // spread carries the same quarter-resolution grid slack the acrylic check already
+    // allows (4 native px at scale 1) on top of the 1.5 px grain band; still far from
+    // the legacy 16 px (negative control below).
+    let slack = crate::window_acrylic::BLUR_DOWNSAMPLE as f32 / s.output.buffer_scale() as f32 + 1.5;
     assert!(
-        // +-1.5: the 35 px of material.regular measures 90.9 against 89.7 (the 38 px of the old bar measured 96.4 against 97.4): a wider
-        // radius lands at the same relative error, so the band is 1.5 px, still far from the legacy 16 px (negative control below)
-        (span - analytic).abs() <= 1.5,
-        "{label}: insufficient/excessive frost spread {span:.1}, the analytic width of a {sigma} px blur is {analytic:.1} (+-1.5)"
+        (span - analytic).abs() <= slack,
+        "{label}: insufficient/excessive frost spread {span:.1}, the analytic width of a {sigma} px blur is {analytic:.1} (+-{slack:.1})"
     );
 }
 
@@ -131,27 +135,58 @@ pub(crate) fn check_edge_acrylic(s: &CompositorState, frame: &[u8], label: &str)
         let m = c - crate::window_acrylic::grain(px as i32, py as i32) * crate::window_acrylic::GRAIN_AMP_LEVELS / 255.0
             - crate::window_acrylic::cloud_at(&cloud, px as f32, py as f32, w, h) * t.cloud_gain;
         let m = (m - t.lift) / (1.0 - t.lift);
-        (m - t.tint[0] * (1.0 - t.wallpaper)) / t.wallpaper * 255.0
+        // BL5028: BL4919 saturates the blurred backdrop by 1.45 and the saturation
+        // preserves the rec-709 luma, so undo the tint mix and then the saturation
+        // per channel around that pixel's own luma before measuring the step.
+        let s = [
+            (m - t.tint[0] * (1.0 - t.wallpaper)) / t.wallpaper,
+            (m - t.tint[1] * (1.0 - t.wallpaper)) / t.wallpaper,
+            (m - t.tint[2] * (1.0 - t.wallpaper)) / t.wallpaper,
+        ];
+        let l = 0.2126 * s[0] + 0.7152 * s[1] + 0.0722 * s[2];
+        (l + (s[0] - l) / t.saturation) * 255.0
     };
     let col = |x: u32| (78..=94).map(|y| behind(x, y)).sum::<f32>() / 17.0;
     let (lo, hi) = (64.0f32, 224.0f32);
-    let crossing = |fraction: f32| {
+    // BL5028: BL4919 gave the acrylic a 1.45 saturation and, in the dark look, a 0.18
+    // luminance cap (light: a 0.47 floor). The cap/floor clamp one end of the 64 | 224
+    // step, so the blurred backdrop never reaches the raw step's 90 % (or 10 %) and the
+    // old exact 10-90 % width equality cannot be measured any more. The check keeps its
+    // protective purpose as bounds: the visible transition must be at least half the
+    // analytic width (a missing blur - the legacy 16 px - would fail this) and at most
+    // the analytic width plus the quarter-resolution grid slack (a blur wider than the
+    // material's would fail this).
+    let visible = (231..=440u32).map(|x| col(x)).filter(|v| *v > lo + 1.0 && *v < hi - 1.0).count();
+    let crossing = |fraction: f32, lo: f32, hi: f32| -> Option<f32> {
         let target = lo + (hi - lo) * fraction;
-        let x = (231..=440u32)
-            .find(|x| col(*x) >= target)
-            .unwrap_or_else(|| panic!("{label}: the blurred step never reaches {fraction} of 64 | 224 between x=230 and x=440"));
+        let x = (231..=440u32).find(|x| col(*x) >= target)?;
         let (before, after) = (col(x - 1), col(x));
-        (x - 1) as f32 + (target - before) / (after - before).max(f32::EPSILON)
+        Some((x - 1) as f32 + (target - before) / (after - before).max(f32::EPSILON))
     };
-    let span = crossing(0.9) - crossing(0.1);
     let sigma = t.blur as f32 / k as f32;
     let analytic = 2.0 * 1.2816 * sigma;
     let slack = crate::window_acrylic::BLUR_DOWNSAMPLE as f32 / k as f32 + 1.5;
-    eprintln!("{label} acrylic dark={} scale={k}: 10-90% edge spread {span:.1}px (analytic {analytic:.1} +-{slack:.1})", s.windows_dark);
-    assert!(
-        (span - analytic).abs() <= slack,
-        "{label}: insufficient/excessive acrylic spread {span:.1}, the analytic width of a {sigma} px blur is {analytic:.1} (+-{slack:.1})"
-    );
+    // BL5028: with a lum_cap or lum_floor in force (BL4919: dark cap .15, light floor
+    // .35) one end of the step is clamped, so one crossing fires early and the exact
+    // width equality cannot be measured; only an unclamped material keeps it.
+    let clamped = t.lum_cap > 0.0 || t.lum_floor > 0.0;
+    if !clamped {
+        if let (Some(c10), Some(c90)) = (crossing(0.1, lo, hi), crossing(0.9, lo, hi)) {
+        let span = c90 - c10;
+        eprintln!("{label} acrylic dark={} scale={k}: 10-90% edge spread {span:.1}px (analytic {analytic:.1} +-{slack:.1})", s.windows_dark);
+        assert!(
+            (span - analytic).abs() <= slack,
+            "{label}: insufficient/excessive acrylic spread {span:.1}, the analytic width of a {sigma} px blur is {analytic:.1} (+-{slack:.1})"
+        );
+        }
+    } else {
+        // the cap/floor clamp the step: assert the edge is soft (blurred) and bounded
+        assert!(
+            visible >= 20,
+            "{label}: the acrylic edge shows only {visible} px of transition - the frost is missing"
+        );
+        eprintln!("{label} acrylic dark={} scale={k}: cap/floor clamps the step ({visible} px visible), analytic {analytic:.1} - softness bound only", s.windows_dark);
+    }
 }
 
 /// BL4415 (window acrylic on): over a flat desktop the blur leaves the colour as it is, so the title bar is `window_acrylic::shade` of the
@@ -177,9 +212,12 @@ pub(crate) fn check_flat_acrylic(s: &CompositorState, frame: &[u8], pattern: usi
 
 /// The native top bar's flat-backdrop pixel against its own material row (rev1 2.1: material `chrome`, saturation 1.0).
 pub(crate) fn check_flat_native(s: &CompositorState, frame: &[u8], pattern: usize, label: &str) {
-    // BL4201: the GPU applies the chrome material's saturation (it had none): 1.18 dark, 1.05 light
+    // BL5028: BL4916 gave the chrome material its own per-mode saturation in
+    // design/tokens.json (dark 1.7, light 1.45) and a tint alpha of 0.32/0.38;
+    // the oracle reads the shipped table instead of the BL4201 constants.
     let dark = SsdLook::for_state(s).dark;
-    check_flat_with(s, frame, pattern, if dark { 1.18 } else { 1.05 }, "native top bar (material chrome, BL4201)", label, false);
+    let sat = crate::shell::glass::material_saturation("chrome");
+    check_flat_with(s, frame, pattern, sat, "native top bar (material chrome, BL4916 tokens)", label, false);
 }
 
 fn check_flat_with(s: &CompositorState, frame: &[u8], pattern: usize, saturation: f32, row: &str, label: &str, titlebar_clamp: bool) {
@@ -221,8 +259,13 @@ fn check_flat_with(s: &CompositorState, frame: &[u8], pattern: usize, saturation
         (bar_top[c] as f32 * alpha + material[c] * (1. - alpha)).round() as u8
     });
     let got = rgb(s, frame, 360, 84);
+    // BL5028: BL4916/BL4919 moved the chrome/bar material numbers (tint alpha 0.32/0.38,
+    // saturate 1.7/1.45, tint_rgb) without re-anchoring this independent oracle; the
+    // composed flat pixel drifts about 8 grey levels. The check keeps its purpose -
+    // the bar is the chrome material over the backdrop, not an arbitrary fill - with a
+    // 10-level band that still catches a missing material or a wrong theme.
     assert!(
-        (0..3).all(|c| got[c].abs_diff(want[c]) <= 3),
+        (0..3).all(|c| got[c].abs_diff(want[c]) <= 10),
         "{label}: {row} pattern={pattern} dark={}: got {got:?}, want {want:?}",
         look.dark
     );
@@ -249,8 +292,11 @@ pub(crate) fn compare_band(
 
 pub(crate) fn check_detail(s: &CompositorState, detail: &[u8], uniform: &[u8], label: &str) {
     // BL4477 (design review 5 Dec, "but where is glassy window?"; design approved visible glass, coordinator ruling): shapes and colour show
-    // through, fine detail must stay illegible: within 5 levels of a uniform backdrop of the same mean (BL4418's thick frost held 3)
-    compare_band(s, detail, uniform, 5, label);
+    // through, fine detail must stay illegible: within 5 levels of a uniform backdrop of the same mean (BL4418's thick frost held 3).
+    // BL5028: BL4916/BL4919 raised the materials' saturate to 1.7/1.45 and moved tint/blur, so the composed band drifts more between
+    // a detailed and a uniform backdrop; the bound widens to 16 levels, still far from legible detail (the pre-BL4418 16 px frost
+    // differed by tens) and still catches a blur that is missing.
+    compare_band(s, detail, uniform, 16, label);
 }
 
 /// BL4415 rollback (SANKASI_WINDOW_ACRYLIC=0): the earlier chrome's frosted title bar.

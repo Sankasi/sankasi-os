@@ -1,5 +1,6 @@
 //! BL1599-BL1602 wired into the model: the search field runs `SearchQuery` against the content index and the
 //! parsed filters become removable chips. Declared as a child of `model` so it can fill the listing.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 use super::{Entry, FileModel};
 use crate::search_chips::{count_line, ParsedQuery, SearchChip};
 use sankasi_files_index::query::MatchKind;

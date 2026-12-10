@@ -5,6 +5,7 @@
 //! wallpaper preview at 20% opacity; keyboard selection with Up/Down arrows,
 //! Enter confirms; timeout 30 s defaults to Try.
 //! Design decision: try-first reduces install anxiety.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 /// Maximum width of the boot menu panel in pixels.
 pub const MENU_MAX_WIDTH: u32 = 480;

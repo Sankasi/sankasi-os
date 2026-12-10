@@ -9,7 +9,10 @@ fn bl613_last_updated_time_is_painted_in_the_refresh_group_and_does_not_cover_re
     let mut font = FontCache::new(13.0);
     let mut state = StoreState::new_for_test();
     state.active_tab = state::Tab::Installed;
-    state.catalog_status.fetched_at = Some(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_795_000_000));
+    // BL5114: the stamp is relative wording in the local zone ("today at …"), so the test
+    // anchors on now and shifts the fetch by an hour — the label and its pixels change.
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    state.catalog_status.fetched_at = Some(std::time::UNIX_EPOCH + std::time::Duration::from_secs(now - 3_600));
     let b = Buttons::default();
     let label = state.last_updated_label();
     assert!(label.starts_with("Updated "), "{label}");
@@ -30,7 +33,7 @@ fn bl613_last_updated_time_is_painted_in_the_refresh_group_and_does_not_cover_re
         assert_eq!(a, e, "last-updated glyphs at row {y}");
     }
     let before = actual.pixels().to_vec();
-    state.catalog_status.fetched_at = Some(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_795_003_600));
+    state.catalog_status.fetched_at = Some(std::time::UNIX_EPOCH + std::time::Duration::from_secs(now - 7_200));
     let mut later = Renderer::new(720, 480);
     later.clear([1, 2, 3]);
     ui_titlebar::draw(&mut later, &theme, &mut font, &state, b);

@@ -8,6 +8,7 @@
 //!
 //! The desktop.json `location_services` boolean is kept in sync as the Settings-local cache;
 //! gsettings is the system-wide source of truth that geoclue2 and the weather app both read.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 /// The gsettings schema for system-wide location services (matches the weather crate's constant).
 pub const SCHEMA: &str = "org.gnome.system.location";

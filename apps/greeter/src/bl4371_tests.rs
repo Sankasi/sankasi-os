@@ -81,7 +81,7 @@ fn bl4371_wired_sits_24px_from_the_top_and_right_in_muted_text() {
     let mut ui = GreeterUi::new(&login);
     ui.status_text = "Wired".into();
     let buf = frame(&login, &mut ui, w, h);
-    let mut font = FontCache::new(12.0);
+    let font = FontCache::new(12.0);
     let sw = font.measure("Wired") as i32;
     // The text ends 24 px from the right edge and sits 24 px below the top.
     let right = (w as i32) - 24;
@@ -107,7 +107,7 @@ fn bl4371_accessibility_target_24px_from_right_bottom_and_f4_still_opens() {
     // The hint renders to the right of the plain centred label, so probe the zone past
     // the plain label's right edge: empty without focus, inked with focus.
     let plain = FontCache::new(12.0).measure("Accessibility") as i32;
-    let with_hint = FontCache::new(12.0).measure("Accessibility (F4)") as i32;
+    let _with_hint = FontCache::new(12.0).measure("Accessibility (F4)") as i32;
     let plain_right = ax + (aw as i32 + plain) / 2;
     let hint_zone = (plain_right, ay, (ax + aw as i32 - 8 - plain_right) as u32, ah);
     assert!(hint_zone.2 > 0, "the zone past the plain label is non-empty");

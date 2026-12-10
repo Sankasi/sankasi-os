@@ -1,5 +1,6 @@
 //! The System Monitor window's model (docs/design/system-monitor.md): the processes with their CPU share and energy, the 60 s histories
 //! of the four graphs, the search and the sort, the selection and the End/Kill confirmation. No drawing here; `ui.rs` paints it.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use crate::energy::{EnergyLedger, EnergySource};
 use crate::source::ProcSource;

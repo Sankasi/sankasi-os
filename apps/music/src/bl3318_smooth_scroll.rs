@@ -4,6 +4,7 @@
 //! worker thread; placeholder shown until decode completes. Scroll is direct
 //! manipulation (no motion token). Placeholder uses surface_glass token at
 //! 50% opacity.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use std::time::{Duration, Instant};
 

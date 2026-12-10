@@ -4,6 +4,7 @@
 //! destinations, the overwrite policy and the rights each step needs, and only an explicit Confirm executes it (Escape
 //! cancels with nothing touched). Text read from files for a summary or a search reaches the agent only as quoted data, and
 //! an instruction found inside it produces no tool call: it is shown to the person as a notice instead.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use std::path::{Path, PathBuf};
 

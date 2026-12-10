@@ -26,6 +26,13 @@ fn state() -> SoundState {
 
 fn labels() -> Vec<(String, String, Option<String>)> {
     SOUND_LAYOUT.with(|l| l.borrow_mut().clear());
+    crate::sound_details::reset();
+    // BL4964: the raw description lives behind the row's details chevron, so the
+    // fixture expands every device row before drawing (the BL1734 contract is
+    // measured on the expanded stack, the shipped fold state unchanged).
+    for id in ["46", "47", "48", "51"] {
+        crate::sound_details::toggle(id);
+    }
     let theme = Theme::dark();
     let mut font = FontCache::new(13.0);
     let mut frame = Renderer::new(900, 1500);

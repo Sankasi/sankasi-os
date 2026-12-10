@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: sankasi-camera\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-09T00:37:18Z\n"
+"POT-Creation-Date: 2026-12-09T09:18:46Z\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -29,11 +29,11 @@ msgid "Asking the permission broker for camera access."
 msgstr ""
 
 #: camera
-msgid "Audio active \\u{2014} mute unavailable during recording"
+msgid "Audio active - mute unavailable during recording"
 msgstr ""
 
 #: camera
-msgid "Audio muted \\u{2014} unmute unavailable during recording"
+msgid "Audio muted - unmute unavailable during recording"
 msgstr ""
 
 #: camera
@@ -641,11 +641,11 @@ msgid "Camera"
 msgstr ""
 
 #: camera
-msgid "Camera Settings"
+msgid "Camera - Sankasi OS"
 msgstr ""
 
 #: camera
-msgid "Camera \\u{2014} Sankasi OS"
+msgid "Camera Settings"
 msgstr ""
 
 #: camera

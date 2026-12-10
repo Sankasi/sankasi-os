@@ -8,10 +8,18 @@ use super::*;
 /// BL3489: Network Troubleshooting subtopic exists in the Troubleshooting category.
 #[test]
 fn bl3489_network_troubleshooting_topic_exists() {
-    let troubleshooting = CATEGORIES.iter().find(|c| c.name == "Troubleshooting")
+    let troubleshooting = CATEGORIES
+        .iter()
+        .find(|c| c.name == "Troubleshooting")
         .expect("BL3489: Troubleshooting category must exist");
-    let network = troubleshooting.subtopics.iter().find(|s| s.title == "Network Troubleshooting");
-    assert!(network.is_some(), "BL3489: Network Troubleshooting subtopic must exist");
+    let network = troubleshooting
+        .subtopics
+        .iter()
+        .find(|s| s.title == "Network Troubleshooting");
+    assert!(
+        network.is_some(),
+        "BL3489: Network Troubleshooting subtopic must exist"
+    );
 }
 
 /// BL3489: Network Troubleshooting content addresses Wi-Fi not connecting.

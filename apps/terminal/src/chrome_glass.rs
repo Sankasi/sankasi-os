@@ -4,6 +4,7 @@
 //! buttons and the lines lie on it. As in Files' sidebar (`apps/files/src/vibrant.rs`) the strip is drawn twice, on black and on white;
 //! the difference of the two is the coverage and the black one the premultiplied colour. Anything an overlay drew over the strip after
 //! it (a focus ring, the palette) is kept opaque.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 use sankasi_toolkit::render::Renderer;
 use sankasi_toolkit::text::FontCache;
 use sankasi_ui::theme::Theme;

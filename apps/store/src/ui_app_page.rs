@@ -577,7 +577,7 @@ mod tests {
     fn app_page_children_do_not_overflow() {
         let theme = Theme::dark();
         let mut font = FontCache::new(13.0);
-        let mut state = crate::state::StoreState::new();
+        let state = crate::state::StoreState::new();
         let w: u32 = 1200;
         let h: u32 = 800;
         let mut buf = Renderer::new(w, h);

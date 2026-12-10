@@ -5,6 +5,7 @@
 //! 24 pt monospace font with 2 px letter-spacing for readability. The dialog
 //! title shows the device name and class icon (32 × 32 px). Box style matches
 //! lock-screen PIN entry per lock-screen.md §4 for consistency.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use sankasi_toolkit::render::Renderer;
 use sankasi_toolkit::text::FontCache;

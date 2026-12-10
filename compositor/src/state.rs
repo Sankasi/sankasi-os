@@ -2536,8 +2536,9 @@ impl VibrancyRegion {
     /// BL3562: material 0 is sidebar, material 1 is popover (blur-behind for overlays like Quick Look).
     pub fn sanitised(x: i32, y: i32, w: i32, h: i32, material: u32) -> Option<VibrancyRegion> {
         let m = Self::MAX_COORD;
-        // BL3562: accept material 0 (sidebar) and material 1 (popover/blur-behind); BL3909: material 2 (chrome).
-        if material > 2 || w <= 0 || h <= 0 || w > m || h > m || x.abs() > m || y.abs() > m {
+        // BL3562: accept material 0 (sidebar) and material 1 (popover/blur-behind); BL3909: material 2 (chrome);
+        // BL5132: material 3 (body — Files list, Terminal canvas surround, Settings content plane).
+        if material > 3 || w <= 0 || h <= 0 || w > m || h > m || x.abs() > m || y.abs() > m {
             return None;
         }
         Some(VibrancyRegion { x, y, width: w as u32, height: h as u32, material })

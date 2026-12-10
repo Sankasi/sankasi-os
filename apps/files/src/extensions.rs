@@ -3,6 +3,7 @@
 //! what was declared: every call an extension makes goes through `HostApi`, which refuses and logs anything outside the
 //! manifest, enforces an execution quota (an extension that runs past it is terminated and removed from its slots), and a
 //! revoked extension disappears from every slot at once.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};

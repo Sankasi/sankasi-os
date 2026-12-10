@@ -174,7 +174,7 @@ pub fn offline_banner_text(now_secs: u64) -> OfflineBanner {
             let age = now_secs.saturating_sub(report.fetched_at_secs);
             if age < CACHE_TTL_SECS {
                 let ts = format_banner_timestamp(report.fetched_at_secs);
-                OfflineBanner::Cached(format!("Offline \u{2014} showing last update {}", ts))
+                OfflineBanner::Cached(format!("Offline - showing last update {}", ts))
             } else {
                 OfflineBanner::Stale
             }
@@ -316,7 +316,7 @@ mod bl2896_tests {
         let age = now.saturating_sub(loaded.fetched_at_secs);
         assert!(age < CACHE_TTL_SECS, "BL2896: cache must be fresh");
         let ts = format_banner_timestamp(loaded.fetched_at_secs);
-        let msg = format!("Offline \u{2014} showing last update {}", ts);
+        let msg = format!("Offline - showing last update {}", ts);
         assert!(msg.contains("Offline"), "BL2896: must say Offline");
         assert!(msg.contains("last update"), "BL2896: must say last update");
     }

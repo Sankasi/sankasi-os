@@ -7,9 +7,8 @@
 //! 3. Honest empty state: the clipboard-history list says so when there is no history
 //!    instead of rendering nothing.
 
-use crate::host::vocabulary;
 use crate::panels::Panel;
-use crate::state::{keywords_of, options_of};
+use crate::state::options_of;
 
 /// Every control row the page renders must be reachable by search: the vocabulary
 /// sections are the options_of result search matches against, so each drawn label

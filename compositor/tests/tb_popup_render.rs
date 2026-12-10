@@ -14,6 +14,7 @@
 //! popup kind is added but its draw arm is missing or broken, the
 //! screenshot will show only the background in that region and the
 //! test will fail.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 #![cfg(feature = "wayland")]
 

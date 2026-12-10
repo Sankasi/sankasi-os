@@ -254,6 +254,11 @@ pub enum BarRequest {
     GetDnd,
     /// Set DND on or off.
     SetDnd(bool),
+    /// BL5054: set DND on until the unix deadline (the Control Centre's timed choices:
+    /// 1 hour, until tomorrow); the deadline lapses by itself.
+    SetDndUntil(u64),
+    /// BL5054: when the timed Do Not Disturb ends.
+    GetDndUntil,
     /// BL3120: how many unread notifications Do Not Disturb is holding back.
     GetSuppressed,
     /// Dismiss a toast by ID.
@@ -283,6 +288,8 @@ pub enum BarResponse {
     DndState(bool),
     /// BL3120: the count Do Not Disturb is holding back.
     Suppressed(u32),
+    /// BL5054: when the timed Do Not Disturb ends (unix secs; 0 when off or untimed).
+    DndUntil(u64),
     Toasts(Vec<(u32, bool)>),
     /// The Focus in force (None when off), whether it was chosen by hand, and every mode.
     Focus { active: Option<crate::focus::FocusInfo>, manual: bool, profiles: Vec<crate::focus::FocusInfo> },
@@ -400,6 +407,9 @@ struct PersistedState {
     next_id: u32,
     history: Vec<Notification>,
     dnd: bool,
+    /// BL5054: a timed Do Not Disturb (1 hour, until tomorrow): unix secs it ends at; absent when untimed.
+    #[serde(default)]
+    dnd_until: Option<u64>,
     #[serde(default)]
     dnd_schedule: DndSchedule,
     #[serde(default)]
@@ -414,6 +424,8 @@ struct StoreInner {
     history: VecDeque<Notification>,
     /// Do Not Disturb mode (manual toggle).
     dnd: bool,
+    /// BL5054: a timed Do Not Disturb (Control Centre: 1 hour, until tomorrow): unix secs it ends at; None when untimed.
+    dnd_until: Option<u64>,
     /// BL124: scheduled DND configuration.
     dnd_schedule: DndSchedule,
     /// BL1829: per app, the id of the summary popup standing in for its group of five or more.
@@ -465,6 +477,7 @@ impl NotificationStore {
             toasts: VecDeque::new(),
             history: VecDeque::new(),
             dnd: false,
+            dnd_until: None, // BL5054
             dnd_schedule: DndSchedule::default(),
             dnd_override: None,
             group_summary: std::collections::HashMap::new(),
@@ -490,6 +503,7 @@ impl NotificationStore {
                 inner.next_id = state.next_id.max(1);
                 inner.history = state.history.into_iter().collect();
                 inner.dnd = state.dnd;
+                inner.dnd_until = state.dnd_until; // BL5054: the timed deadline survives a restart (an already-lapsed one is filtered out by the getters)
                 inner.dnd_schedule = state.dnd_schedule;
                 inner.sound = state.sound;
                 // BL2556: purge entries older than retention window on load.
@@ -516,6 +530,7 @@ impl NotificationStore {
                 toasts: VecDeque::new(),
                 history: VecDeque::new(),
                 dnd: false,
+                dnd_until: None, // BL5054
                 dnd_schedule: DndSchedule::default(),
                 dnd_override: None,
                 group_summary: std::collections::HashMap::new(),
@@ -576,6 +591,7 @@ impl NotificationStore {
                         inner.next_id = st.next_id.max(1);
                         inner.history = st.history.into_iter().collect();
                         inner.dnd = st.dnd;
+                        inner.dnd_until = st.dnd_until; // BL5054: the timed deadline survives a restart (a lapsed one is filtered out by the getters)
                         inner.dnd_schedule = st.dnd_schedule;
                         inner.sound = st.sound;
                     }
@@ -726,6 +742,9 @@ impl NotificationStore {
             // BL4240: a DND that screen sharing switched on is the sharing's, not the person's: it is not persisted (the flag that ends it is not either, so after
             // a daemon restart it stayed on for good: every notify line on the test machine said dnd=true and no toast was ever shown)
             dnd: inner.dnd && !inner.dnd_auto_screen_share,
+            // BL5054: the timed DND deadline persists so it survives a daemon restart; the getter filters an
+            // already-lapsed one out, so a stale persisted value lapses by itself.
+            dnd_until: inner.dnd_until,
             dnd_schedule: inner.dnd_schedule.clone(),
             sound: inner.sound.clone(),
         };
@@ -1282,8 +1301,14 @@ impl NotificationStore {
     }
 
     /// BL1828: whether Do Not Disturb is in force now. The schedule turns it on by itself inside its window; a manual
-    /// toggle made during that window wins until the window ends.
+    /// toggle made during that window wins until the window ends. BL5054: a timed choice (1 hour, until tomorrow) is
+    /// in force until its unix deadline.
     fn effective_locked(inner: &StoreInner) -> bool {
+        if let Some(t) = inner.dnd_until {
+            // BL5054: a timed choice is in force until its deadline and then lapses by itself: while a
+            // deadline is recorded, it alone decides (the plain toggle cleared it on its way to untimed).
+            return Self::now_secs() < t;
+        }
         let (wd, m) = Self::now_locked(inner);
         let window = inner.dnd_schedule.window_start(wd, m);
         match (inner.dnd_override, window) {
@@ -1297,8 +1322,21 @@ impl NotificationStore {
         self.inner.lock().unwrap().clock = Some(std::sync::Arc::new(clock));
     }
 
+    /// BL5054: unix seconds now (the timed Do Not Disturb deadline's clock).
+    pub fn now_secs() -> u64 {
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+    }
+
     /// Set DND state. When enabling DND, dismiss all active toasts.
+    /// BL5054: `until_secs` (unix secs) makes it a timed choice (1 hour, until tomorrow):
+    /// it is in force until the deadline and then lapses by itself.
     pub fn set_dnd(&self, enabled: bool) {
+        self.set_dnd_until(enabled, None)
+    }
+
+    /// BL5054: set DND with an optional deadline (unix secs): the timed Control Centre
+    /// choices (1 hour, until tomorrow) go through here; `until_secs` None is the plain toggle.
+    pub fn set_dnd_until(&self, enabled: bool, until_secs: Option<u64>) {
         let mut inner = self.inner.lock().unwrap();
         // BL1828: during a scheduled window the toggle is an override that lasts until the window ends; outside it, the
         // manual switch as before
@@ -1310,12 +1348,19 @@ impl NotificationStore {
                 inner.dnd_override = None;
             }
         }
+        inner.dnd_until = enabled.then_some(until_secs).flatten();
         if enabled {
             inner.toasts.clear();
         } else if !Self::effective_locked(&inner) {
             Self::deliver_held_locked(&mut inner);
         }
         Self::save_locked(&inner);
+    }
+
+    /// BL5054: when the timed Do Not Disturb ends (unix secs), None when it is off or untimed.
+    pub fn dnd_until(&self) -> Option<u64> {
+        let inner = self.inner.lock().unwrap();
+        inner.dnd_until.filter(|t| Self::now_secs() < *t)
     }
 
     /// BL3120: Do Not Disturb ended: what it held back pops up (the newest `MAX_TOASTS`; the rest stay in the history, unread).
@@ -3388,7 +3433,7 @@ mod bl3402_tests {
         // Reload: new store should restore toasts from pending queue
         let store2 = NotificationStore::with_paths(Some(persist.clone()), Some(state.clone()), Some(pending.clone()));
         {
-            let mut inner = store2.inner.lock().unwrap();
+            let inner = store2.inner.lock().unwrap();
             assert_eq!(inner.toasts.len(), 3,
                 "BL3402: must restore 3 pending toasts, got {}", inner.toasts.len());
         }
@@ -3415,7 +3460,7 @@ mod bl3402_tests {
         }
         let store2 = NotificationStore::with_paths(Some(persist.clone()), Some(state.clone()), Some(pending.clone()));
         {
-            let mut inner = store2.inner.lock().unwrap();
+            let inner = store2.inner.lock().unwrap();
             let summaries: Vec<&str> = inner.toasts.iter().map(|n| n.summary.as_str()).collect();
             assert_eq!(summaries, vec!["First", "Second", "Third"],
                 "BL3402: FIFO order must be preserved on reload");
@@ -3438,13 +3483,13 @@ mod bl3402_tests {
         // First load consumes the file
         let store2 = NotificationStore::with_paths(Some(persist.clone()), Some(state.clone()), Some(pending.clone()));
         {
-            let mut inner = store2.inner.lock().unwrap();
+            let inner = store2.inner.lock().unwrap();
             assert_eq!(inner.toasts.len(), 1);
         }
         // Second load: file is gone, no duplicates
         let store3 = NotificationStore::with_paths(Some(persist.clone()), Some(state.clone()), Some(pending.clone()));
         {
-            let mut inner = store3.inner.lock().unwrap();
+            let inner = store3.inner.lock().unwrap();
             assert_eq!(inner.toasts.len(), 0,
                 "BL3402: second load must not produce duplicates");
         }
@@ -3486,12 +3531,59 @@ mod bl3402_tests {
         }
         let store2 = NotificationStore::with_paths(Some(persist.clone()), Some(state.clone()), Some(pending.clone()));
         {
-            let mut inner = store2.inner.lock().unwrap();
+            let inner = store2.inner.lock().unwrap();
             assert_eq!(inner.toasts.len(), 5, "BL3402: all 5 notifications must be restored");
             let summaries: Vec<&str> = inner.toasts.iter().map(|n| n.summary.as_str()).collect();
             assert_eq!(summaries, vec!["Msg1", "Msg2", "Msg3", "Msg4", "Msg5"],
                 "BL3402: 5 notifications must be in FIFO order");
         }
         let _ = fs::remove_dir_all(pending.parent().unwrap());
+    }
+
+    #[test]
+    fn bl5054_timed_dnd_holds_until_the_deadline_then_lapses() {
+        let store = NotificationStore::new_ephemeral();
+        let now = NotificationStore::now_secs();
+        // The Control Centre's timed choice: 1 hour from now.
+        store.set_dnd_until(true, Some(now + 3600));
+        assert!(store.dnd_effective(), "BL5054: a timed DND must be in force while the deadline is ahead");
+        assert_eq!(store.dnd_until(), Some(now + 3600), "BL5054: the deadline is reported back");
+        // Notifications while it holds are collected silently into history.
+        let (_, show) = store.add("app".into(), "held".into(), String::new(), String::new(), Urgency::Normal);
+        assert!(!show, "BL5054: a timed DND suppresses the toast");
+        assert_eq!(store.all_notifications().len(), 1, "BL5054: the notification is kept in history for later");
+        // A deadline already past lapses by itself: DND is off and the getter reports nothing.
+        store.set_dnd_until(true, Some(now - 1));
+        assert!(!store.dnd_effective(), "BL5054: a lapsed deadline must not hold DND");
+        assert_eq!(store.dnd_until(), None, "BL5054: a lapsed deadline is not reported");
+    }
+
+    #[test]
+    fn bl5054_plain_toggle_clears_a_timed_deadline_and_vice_versa() {
+        let store = NotificationStore::new_ephemeral();
+        let now = NotificationStore::now_secs();
+        store.set_dnd_until(true, Some(now + 3600));
+        // The plain tile toggle turns the timed choice off entirely.
+        store.set_dnd(false);
+        assert!(!store.dnd_effective());
+        assert_eq!(store.dnd_until(), None, "BL5054: turning DND off clears the timed deadline");
+        // Turning it back on by hand is the untimed toggle, not a leftover deadline.
+        store.set_dnd(true);
+        assert!(store.dnd_effective());
+        assert_eq!(store.dnd_until(), None, "BL5054: the plain toggle sets no deadline");
+    }
+
+    #[test]
+    fn bl5054_timed_deadline_survives_a_daemon_restart_and_lapses_from_the_persisted_value() {
+        let (persist, state, pending) = temp_paths();
+        let now = NotificationStore::now_secs();
+        {
+            let store = NotificationStore::with_paths(Some(persist.clone()), Some(state.clone()), Some(pending.clone()));
+            store.set_dnd_until(true, Some(now + 3600));
+        }
+        let store2 = NotificationStore::with_paths(Some(persist.clone()), Some(state.clone()), Some(pending.clone()));
+        assert!(store2.dnd_effective(), "BL5054: a timed DND must be in force after a restart");
+        assert_eq!(store2.dnd_until(), Some(now + 3600), "BL5054: the deadline survives the restart");
+        let _ = fs::remove_dir_all(persist.parent().unwrap());
     }
 }

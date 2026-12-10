@@ -1,8 +1,7 @@
 //! BL4811 (design loop 8, installer time zone): the active selection is identifiable before Next and the orphan country label is gone — a group heading whose zones fall outside the list viewport must not be drawn standing alone.
 
-use super::*;
 use crate::state::InstallerState;
-use crate::timezone_screen::{self, visible_rows};
+use crate::timezone_screen::visible_rows;
 use crate::zone_list::{self, Row};
 
 /// BL4811: the chosen zone is on screen (its row inside the viewport) before Next.

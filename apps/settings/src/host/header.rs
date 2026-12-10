@@ -1,7 +1,7 @@
 //! BL1583: the host-owned pane header (docs/design/settings-host.md section 4). The host renders the pane's mark (symbol in its
 //! enclosure), its title and a one-line description, in one geometry for every pane; a pane supplies the words and draws none of
-//! it. The title row is the header's row: the mark stands in the gutter left of the title, the description follows the title on
-//! its baseline.
+//! it. The title row is the header's row: the mark stands in the gutter left of the title. BL5059: the description is a calm
+//! second line — its own line DESCRIPTION_GAP under the title's baseline, left-aligned with the title, never crowded onto it.
 
 use super::declaration::PaneSet;
 #[cfg(feature = "panes")]
@@ -28,6 +28,9 @@ pub const TOP_PAD: i32 = sankasi_toolkit::spacing::S1 as i32;
 pub const DESCRIPTION_GAP: i32 = 12;
 /// The description's size, a body line.
 pub const DESCRIPTION_PX: f32 = 13.0;
+/// BL5059: the description hangs on its own calm line below the header row: the baseline sits this far under the row's bottom
+/// edge (12 so its ascenders clear the title row's band even at 1.25x), left-aligned with the title, never crowded onto it.
+pub const DESCRIPTION_LINE_DROP: i32 = 12;
 /// The right margin the description may not enter.
 pub const RIGHT_MARGIN: i32 = 32;
 
@@ -81,14 +84,17 @@ pub fn draw_around_title(buf: &mut Renderer, theme: &Theme, panel: Panel, row_to
 
 /// As `draw_around_title` for a header already in hand (what the host-only build uses).
 pub fn draw_header_around_title(buf: &mut Renderer, theme: &Theme, h: &Header, row_top: i32, row_h: i32, baseline: i32, title_w: i32, width: i32) {
-    let _ = row_h;
+    let _ = (baseline, title_w);
     let mark_y = row_top + TOP_PAD;
     super::mark::draw(buf, theme, MARK_X, mark_y, &h.symbol, &h.colour);
     if h.description.is_empty() {
         return;
     }
-    let x = TITLE_X + title_w + DESCRIPTION_GAP;
-    // the description stays inside the form column, like the pane body does
+    // BL5059: the description is a calm second line: its own line below the header row (drop DESCRIPTION_LINE_DROP under the
+    // row's bottom edge), left-aligned with the title — never crowded onto the title's baseline. It stays inside the form
+    // column, like the pane body does.
+    let x = TITLE_X;
+    let y_base = row_top + row_h + DESCRIPTION_LINE_DROP;
     let limit = (width - RIGHT_MARGIN).min(CONTENT_X + FORM_COLUMN_W as i32);
     let room = (limit - x).max(0);
     if room < 40 {
@@ -100,7 +106,7 @@ pub fn draw_header_around_title(buf: &mut Renderer, theme: &Theme, h: &Header, r
     while font.measure(&text) > room as f32 && text.chars().count() > 1 {
         text.pop();
     }
-    sankasi_toolkit::text::draw_text_baseline(buf, &mut font, x, baseline, &text, muted);
+    sankasi_toolkit::text::draw_text_baseline(buf, &mut font, x, y_base, &text, muted);
 }
 
 /// The title line the host draws at the top of a pane whose body is not ready yet (the same 20 px semibold run as the row's).

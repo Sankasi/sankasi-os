@@ -4,6 +4,7 @@
 //! installed apps by name; Enter spawns the first match via package_launcher.
 //! The launcher reads .desktop files from standard XDG paths at startup
 //! and matches typed text against app names using word-boundary matching.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use sankasi_toolkit::render::Renderer;
 use sankasi_toolkit::theme::Theme;
@@ -70,6 +71,7 @@ fn scan_apps() -> Vec<AppEntry> {
 /// BL4926: drop xterm/uxterm entries when the Sankasi Terminal is installed.
 /// Other apps pass through untouched; X11 apps still start through Xwayland
 /// (the compositor starts Xwayland on demand for X11 clients).
+#[allow(private_interfaces)] // BL4845 warnings sweep
 pub fn hide_legacy_xterm(apps: Vec<AppEntry>) -> Vec<AppEntry> {
     let sankasi_terminal = apps.iter().any(|a| {
         let id = a.app_id.to_lowercase();
@@ -537,6 +539,59 @@ pub fn record_app_use(app_id: &str) {
     let _ = std::fs::write(&path, serde_json::to_string(&uses).unwrap_or_default());
 }
 
+/// BL5053: where the compositor leaves the type-to-search seed (the characters typed
+/// with Super held) for the launcher to consume at start-up.
+fn search_seed_path(rt: &std::path::Path) -> std::path::PathBuf {
+    rt.join("sankasi").join("launcher-search")
+}
+
+/// BL5053: read and remove the compositor's search-seed file, so the characters typed
+/// with Super held on the desktop seed the search box exactly once. Only printable
+/// characters are kept; a file with none of them is not a query.
+fn take_search_seed_in(rt: &std::path::Path) -> Option<String> {
+    let path = search_seed_path(rt);
+    let text = std::fs::read_to_string(&path).ok()?;
+    let _ = std::fs::remove_file(&path);
+    let seed: String = text
+        .chars()
+        .filter(|c| c.is_ascii_graphic() || *c == ' ')
+        .take(64)
+        .collect();
+    if seed.is_empty() { None } else { Some(seed) }
+}
+
+fn take_search_seed() -> Option<String> {
+    let rt = std::env::var_os("XDG_RUNTIME_DIR")?;
+    take_search_seed_in(std::path::Path::new(&rt))
+}
+
+#[cfg(test)]
+mod bl5053_tests {
+    use super::*;
+
+    #[test]
+    fn bl5053_seed_is_consumed_once_and_filtered() {
+        let dir = std::env::temp_dir().join(format!("bl5053-launcher-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("sankasi")).unwrap();
+        std::fs::write(dir.join("sankasi/launcher-search"), "f\u{1}").unwrap();
+        assert_eq!(take_search_seed_in(&dir).as_deref(), Some("f"), "control chars are dropped, the typed char stays");
+        assert_eq!(take_search_seed_in(&dir), None, "consumed: gone after the first read");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn bl5053_empty_or_control_only_seed_is_not_a_query() {
+        let dir = std::env::temp_dir().join(format!("bl5053-launcher-empty-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("sankasi")).unwrap();
+        std::fs::write(dir.join("sankasi/launcher-search"), "\t\n").unwrap();
+        assert_eq!(take_search_seed_in(&dir), None);
+        assert_eq!(take_search_seed_in(&dir), None, "no seed file at all is also None");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
 /// BL3115: compute ranking score for an app against a query.
 /// Lower score = higher rank. Recently-used apps (last 7 days) get 1.5× boost (score divided by 1.5).
 /// BL4945: the query also matches the friendly GenericName ("Image Editor",
@@ -690,6 +745,7 @@ pub fn record_usage(app_id: &str) {
 #[derive(Debug, Clone)]
 pub struct SearchResults<'a> {
     /// The visible results (at most SEARCH_MAX_RESULTS).
+    #[allow(private_interfaces)] // BL4845 warnings sweep
     pub visible: Vec<&'a AppEntry>,
     /// Total number of matches (may exceed visible.len()).
     pub total_matches: usize,
@@ -700,6 +756,7 @@ pub struct SearchResults<'a> {
 /// BL3326: Ranked search with usage-frequency sorting within tier, max 8 results,
 /// and overflow detection. Prefix > Substring > Fuzzy; within each tier, higher
 /// usage count ranks first.
+#[allow(private_interfaces)] // BL4845 warnings sweep
 pub fn filter_apps_ranked<'a>(apps: &'a [AppEntry], query: &str) -> SearchResults<'a> {
     let q = query.trim();
     if q.is_empty() {
@@ -839,6 +896,7 @@ pub struct A11yNode {
 }
 
 /// The nodes the grid exposes for `query`: with an empty query and recent apps, a `Recent` group of their options and then the rest as options.
+#[allow(private_interfaces)] // BL4845 warnings sweep
 pub fn a11y_tree(apps: &[AppEntry], query: &str, uses: &std::collections::HashMap<String, u64>) -> Vec<A11yNode> {
     let opt = |a: &AppEntry| A11yNode { role: APP_A11Y_ROLE, label: a.name.clone(), children: vec![] };
     let shown = grid_apps(apps, query, uses);
@@ -856,6 +914,7 @@ pub fn a11y_tree(apps: &[AppEntry], query: &str, uses: &std::collections::HashMa
 /// BL3328 (always-on-top-pin.md 2.5): the frame while the recent section swaps with the search results: the frame for the query it comes
 /// from and the frame for the query it goes to, mixed `p` (0..1) of the way, so the section fades out as the results fade in (and back).
 #[allow(clippy::too_many_arguments)]
+#[allow(private_interfaces)] // BL4845 warnings sweep
 pub fn draw_frame_crossfade(
     buf: &mut Renderer,
     theme: &Theme,
@@ -942,15 +1001,58 @@ fn recent_apps<'a>(apps: &'a [AppEntry], uses: &std::collections::HashMap<String
     hit.into_iter().take(RECENT_LIMIT).map(|(a, _)| a).collect()
 }
 
-/// BL3328: the apps the grid shows. With an empty query the recent apps come first (each shown once: they are not repeated in the rest); the
-/// moment a search starts the section is gone and the ranked matches take its place; clearing the query brings it back.
+/// BL4951: pinned launcher apps, in the dock-default order (BL2947). Only the
+/// installed ones appear, right after Recent at an empty query, reachable with
+/// the same arrow keys — no separate pinned mode.
+pub const PINNED_APP_IDS: &[&str] = &[
+    "sankasi-files",
+    "sankasi-browser",
+    "sankasi-terminal",
+    "sankasi-mail",
+    "sankasi-calendar",
+    "sankasi-settings",
+];
+
+/// BL4951: screen-reader label for the pinned group.
+pub const PINNED_A11Y_LABEL: &str = "Pinned";
+
+/// BL4951: the installed pinned apps, in PINNED_APP_IDS order.
+#[allow(private_interfaces)] // BL4845 warnings sweep
+pub fn pinned_apps<'a>(apps: &'a [AppEntry]) -> Vec<&'a AppEntry> {
+    PINNED_APP_IDS
+        .iter()
+        .filter_map(|id| apps.iter().find(|a| &a.app_id == id))
+        .collect()
+}
+
+/// BL3328: the apps the grid shows. With an empty query the recent apps come first (each shown once: they are not repeated in the rest), then
+/// BL4951: the pinned apps in dock-default order, then the rest; the moment a search starts the sections are gone and the ranked matches take
+/// their place; clearing the query brings them back.
 fn grid_apps<'a>(apps: &'a [AppEntry], query: &str, uses: &std::collections::HashMap<String, u64>) -> Vec<&'a AppEntry> {
     if !query.trim().is_empty() {
         return filter_apps(apps, query);
     }
     let recent = recent_apps(apps, uses);
-    let rest = filter_apps(apps, query).into_iter().filter(|a| !recent.iter().any(|r| r.app_id == a.app_id));
-    recent.iter().copied().chain(rest).collect()
+    let pool: Vec<&AppEntry> = filter_apps(apps, query)
+        .into_iter()
+        .filter(|a| !recent.iter().any(|r| r.app_id == a.app_id))
+        .collect();
+    let pinned_first: Vec<&AppEntry> = pinned_apps(apps)
+        .into_iter()
+        .filter(|p| pool.iter().any(|a| a.app_id == p.app_id))
+        .collect();
+    let pinned_ids: std::collections::HashSet<&str> =
+        pinned_first.iter().map(|p| p.app_id.as_str()).collect();
+    let others: Vec<&AppEntry> = pool
+        .into_iter()
+        .filter(|a| !pinned_ids.contains(a.app_id.as_str()))
+        .collect();
+    recent
+        .iter()
+        .copied()
+        .chain(pinned_first)
+        .chain(others)
+        .collect()
 }
 
 /// BL3328: where the tiles are (the same numbers the frame is drawn with), for pointer hit-testing.
@@ -971,7 +1073,8 @@ fn grid_geom(w: u32, h: u32, query: &str) -> GridGeom {
     let card_h = h.min(400);
     let card_x = ((w as i32) - (card_w as i32)) / 2;
     let card_y = ((h as i32) - (card_h as i32)) / 2;
-    let (bar_margin, bar_h) = (12i32, 32i32);
+    // BL4951: same capsule inset (16 px) the frame is drawn with, so hit-testing matches.
+    let (bar_margin, bar_h) = (16i32, 32i32);
     let bar_y = card_y + bar_margin;
     let calc_row_h: i32 = if try_calc(query).is_some() { 28 } else { 0 };
     let grid_y = bar_y + bar_h + 8 + 22 + 4 + calc_row_h;
@@ -1002,6 +1105,7 @@ fn click_launch(apps: &[AppEntry], query: &str, uses: &std::collections::HashMap
 
 /// BL3115: compute relevance score (0.0–1.0) for debug-mode relevance bar.
 /// 1.0 = perfect prefix match, lower = weaker match.
+#[allow(private_interfaces)] // BL4845 warnings sweep
 pub fn relevance_score(app: &AppEntry, query: &str) -> f32 {
     let q = query.trim();
     if q.is_empty() { return 0.0; }
@@ -1030,6 +1134,7 @@ pub enum LaunchAction {
 /// first, else the first Settings panel whose name or keywords match, so a
 /// query like "night light" opens Settings → Displays → Night Light even
 /// though no app carries that name.
+#[allow(private_interfaces)] // BL4845 warnings sweep
 pub fn best_launch_action(apps: &[AppEntry], query: &str, uses: &std::collections::HashMap<String, u64>) -> LaunchAction {
     let q = query.trim();
     if q.is_empty() { return LaunchAction::None; }
@@ -1127,7 +1232,7 @@ fn set_launch_feedback(f: LaunchFeedback) {
 /// BL4926: the launch feedback the draw loop should show right now (None = clear).
 pub fn take_launch_feedback(now: std::time::Instant) -> Option<LaunchFeedback> {
     LAUNCH_FEEDBACK.with(|c| {
-        let mut b = c.borrow_mut();
+        let b = c.borrow_mut();
         match b.as_ref() {
             Some(LaunchFeedback::Starting { at, .. }) if now.duration_since(*at).as_millis() > LAUNCH_SPINNER_MS => None,
             other => other.cloned(),
@@ -1290,6 +1395,12 @@ fn main() {
     let mut all_apps = scan_apps();
     let mut search_text = String::new();
     let mut selected_index: usize = 0;
+    // BL5053: type-to-search from the desktop — the compositor writes the characters
+    // typed with Super held into the runtime seed file before opening the launcher;
+    // consume it here so the search filters from the very first keystroke.
+    if let Some(seed) = take_search_seed() {
+        search_text.push_str(&seed);
+    }
     // BL3328: when each app was last launched (the recent apps section), and where the pointer is
     let recent_uses = load_recent_uses();
     let mut pointer = (0.0f64, 0.0f64);
@@ -1865,7 +1976,13 @@ fn draw_frame_with_opacity(
         ((surface[1] as f32 * opacity + bg[1] as f32 * (1.0 - opacity)) as u8),
         ((surface[2] as f32 * opacity + bg[2] as f32 * (1.0 - opacity)) as u8),
     ];
-    buf.fill_rect(card_x, card_y, card_w, card_h, card_surface);
+    // BL5040: the card is a rounded Liquid Glass surface per the shared toolkit
+    // API (BL4921's liquid_rim + liquid_bottom_shadow, the same painters Files
+    // uses) — no per-surface copy — instead of a flat full-bleed rectangle.
+    let card_r: u32 = 16;
+    buf.fill_rounded_rect(card_x, card_y, card_w, card_h, card_r, card_surface);
+    sankasi_toolkit::glass::liquid_rim(buf, card_x, card_y, card_w, card_h, card_r);
+    sankasi_toolkit::glass::liquid_bottom_shadow(buf, card_x, card_y, card_w, card_h, card_r);
 
     // BL3929: 4 logical px gradient fade from card bottom edge to transparent,
     // softening the lower contact seam per design review (alpha 0.12→0 over 4 px).
@@ -1879,13 +1996,16 @@ fn draw_frame_with_opacity(
         buf.fill_rect(card_x, card_y + card_h as i32 + i, card_w, 1, fade_colour);
     }
 
-    // Search bar at top of card.
+    // BL4951: floating search capsule — fully rounded (radius = half height)
+    // and inset 16 px from the card edges so it reads as a capsule floating
+    // above the grid, not a full-width strip fused with the card.
     let bar_h = 32u32;
-    let bar_margin = 12i32;
+    let bar_margin = 16i32;
     let bar_x = card_x + bar_margin;
     let bar_y = card_y + bar_margin;
     let bar_w = card_w - (bar_margin as u32 * 2);
-    buf.fill_rect(bar_x, bar_y, bar_w, bar_h, bg);
+    let capsule = theme.token("popover").unwrap_or(bg);
+    buf.fill_rounded_rect(bar_x, bar_y, bar_w, bar_h, bar_h / 2, capsule);
 
     // Draw search text indicator (simple coloured blocks for each char).
     let char_w = 8u32;
@@ -2026,12 +2146,13 @@ fn draw_frame_with_opacity(
         ICONS.with(|cache| {
             sankasi_toolkit::icon_tile::icon_tile(buf, theme, &mut cache.borrow_mut(), &tile, tx + icon_offset_x, ty + icon_offset_y, tile_state);
         });
-        // BL3919/BL4752: instance badge — a dot that sits WITHIN the icon's bottom-right
-        // corner (its outer edge 2 px inside the icon) instead of overhanging the corner.
+        // BL3919 instance badge; BL5088 (loop22/icon-consistency, review 2026-12-09-1544): the badge
+        // sits in a FIXED TOP-RIGHT SLOT outside the icon artwork — 2 px inside the tile's top-right
+        // corner — so it never overlaps the drawing it counts (the old icon-corner anchor did).
         if app.app_id.contains("terminal") || app.app_id.contains("Terminal") {
             let badge_r: u32 = 4;
-            let badge_x = tx + icon_offset_x + icon_size as i32 - badge_r as i32 * 2 - 2;
-            let badge_y = ty + icon_offset_y + icon_size as i32 - badge_r as i32 * 2 - 2;
+            let badge_x = tx + tile_w as i32 - badge_r as i32 * 2 - 2;
+            let badge_y = ty + 2;
             let badge_colour = theme.token("accent").unwrap_or([53, 105, 189]);
             buf.fill_rect(badge_x, badge_y, badge_r * 2, badge_r * 2, badge_colour);
         }
@@ -2212,8 +2333,9 @@ fn draw_tooltip(
     let alpha = if theme.reduce_motion { 1.0 } else { fade_elapsed as f32 / TOOLTIP_FADE_MS as f32 };
     if alpha < 0.01 { return; }
     // BL3774: tooltip dimensions from measured string width, not 7 px × chars.
-    // BL4489: tile labels use display_name() (GenericName when shorter than Name).
-    let text = app.display_name();
+    // BL4951: the tooltip carries the full technical Name; tiles keep the short
+    // display_name() label (BL4489) so technical names stay out of the grid.
+    let text: &str = &app.name;
     let pad_h: i32 = 8;
     let pad_v: i32 = 4;
     let font = sankasi_toolkit::text::FontCache::new(12.0);
@@ -2266,7 +2388,7 @@ mod bl3328_tests {
         // six apps launched: the first is the oldest and drops out
         let u = uses(&[("files", 100), ("music", 200), ("maps", 300), ("clock", 400), ("camera", 500), ("photos", 600)]);
         let shown = grid_apps(&apps, "", &u);
-        let ids: Vec<&str> = shown.iter().take(6).map(|a| a.app_id.as_str()).collect();
+        let ids: Vec<&str> = shown.iter().take(8).map(|a| a.app_id.as_str()).collect();
         assert_eq!(&ids[..5], ["sankasi-photos", "sankasi-camera", "sankasi-clock", "sankasi-maps", "sankasi-music"], "the 5 most recent, newest first");
         assert!(!ids[..5].contains(&"sankasi-files"), "the sixth most recent is not in the section");
         assert_eq!(recent_apps(&apps, &u).len(), 5);
@@ -2274,7 +2396,12 @@ mod bl3328_tests {
         assert_eq!(shown.len(), apps.len());
         let mut seen = std::collections::HashSet::new();
         assert!(shown.iter().all(|a| seen.insert(a.app_id.clone())));
-        assert_eq!(ids[5], "sankasi-calculator", "then the rest in the usual order");
+        // BL4951: pinned apps in the catalogue (Files, Terminal, Settings) sit
+        // right after the recent five in PINNED_APP_IDS order, then the rest.
+        assert_eq!(ids[5], "sankasi-files", "pinned come first after the recent section");
+        assert_eq!(ids[6], "sankasi-terminal", "second pinned in dock order");
+        assert_eq!(ids[7], "sankasi-settings", "third pinned in dock order");
+        assert_eq!(ids[8], "sankasi-calculator", "then the rest in the usual order");
     }
 
     #[test]
@@ -2283,10 +2410,10 @@ mod bl3328_tests {
         let u = uses(&[("files", 900), ("gone-app", 1000), ("music", 100)]);
         let r = recent_apps(&apps, &u);
         assert_eq!(r.iter().map(|a| a.app_id.as_str()).collect::<Vec<_>>(), ["sankasi-files", "sankasi-music"]);
-        // with nothing launched yet there is no section at all
+        // with nothing launched yet there is no section at all; BL4951: pinned Files leads the grid
         let shown = grid_apps(&apps, "", &uses(&[]));
         assert_eq!(shown.len(), apps.len());
-        assert_eq!(shown[0].app_id, "sankasi-calculator");
+        assert_eq!(shown[0].app_id, "sankasi-files");
     }
 
     #[test]
@@ -2351,6 +2478,86 @@ mod bl3328_tests {
         let mut l2 = Vec::new();
         click_launch(&apps, "cam", &u, (400, 500), p, &mut |id| l2.push(id.to_string()));
         assert_eq!(l2, [first]);
+    }
+}
+
+#[cfg(test)]
+mod bl4951_tests {
+    use super::*;
+
+    fn app(id: &str, name: &str, gn: Option<&str>) -> AppEntry {
+        AppEntry { app_id: id.into(), name: name.into(), generic_name: gn.map(|s| s.into()) }
+    }
+
+    #[test]
+    fn bl4951_pinned_apps_follow_the_dock_default_order_and_skip_missing() {
+        let apps = vec![
+            app("sankasi-settings", "Settings", None),
+            app("sankasi-files", "Files", None),
+            app("sankasi-other", "Other", None),
+            app("sankasi-terminal", "Terminal", None),
+        ];
+        let pinned = pinned_apps(&apps);
+        let ids: Vec<&str> = pinned.iter().map(|a| a.app_id.as_str()).collect();
+        assert_eq!(ids, ["sankasi-files", "sankasi-terminal", "sankasi-settings"], "PINNED_APP_IDS order, uninstalled dropped");
+    }
+
+    #[test]
+    fn bl4951_pinned_apps_sit_after_recent_and_before_the_rest() {
+        let apps = vec![
+            app("sankasi-calculator", "Calculator", None),
+            app("sankasi-files", "Files", None),
+            app("sankasi-maps", "Maps", None),
+            app("sankasi-terminal", "Terminal", None),
+            app("sankasi-settings", "Settings", None),
+        ];
+        let u: std::collections::HashMap<String, u64> = [("sankasi-maps".to_string(), 10u64)].into_iter().collect();
+        let shown = grid_apps(&apps, "", &u);
+        let ids: Vec<&str> = shown.iter().map(|a| a.app_id.as_str()).collect();
+        assert_eq!(ids[0], "sankasi-maps", "recent first");
+        assert_eq!(&ids[1..4], ["sankasi-files", "sankasi-terminal", "sankasi-settings"], "pinned in dock order right after recent");
+        assert_eq!(ids[4], "sankasi-calculator", "the rest follow");
+        assert_eq!(ids.len(), 5, "no duplicates");
+    }
+
+    #[test]
+    fn bl4951_searching_hides_pinned_and_ranked_matches_return() {
+        let apps = vec![app("sankasi-files", "Files", None), app("sankasi-terminal", "Terminal", None), app("sankasi-maps", "Maps", None)];
+        let m = grid_apps(&apps, "ter", &std::collections::HashMap::new());
+        assert_eq!(m.len(), 1);
+        assert_eq!(m[0].app_id, "sankasi-terminal");
+    }
+
+    #[test]
+    fn bl4951_search_capsule_is_fully_rounded_and_floating() {
+        // Literals are split so this test's own source does not match them.
+        let capsule_call = concat!("buf.fill_rounded_rect(bar_x, bar_y, bar_w, bar_h, bar_h / 2, cap", "sule)");
+        let strip_call = concat!("buf.fill_rect(bar_x, bar_y, bar_w, bar_h, b", "g)");
+        let src = include_str!("main.rs");
+        assert!(src.contains(capsule_call), "the search bar is a fully rounded capsule");
+        assert!(!src.contains(strip_call), "the old full-width strip is gone");
+    }
+
+    #[test]
+    fn bl4951_capsule_geometry_shared_by_frame_and_hit_testing() {
+        let let_form = concat!("let bar_ma", "rgin = 16i32");
+        let tuple_form = concat!("(bar_ma", "rgin, bar_h) = (16i32, 32i32)");
+        let src = include_str!("main.rs");
+        let count = src.matches(let_form).count() + src.matches(tuple_form).count();
+        assert_eq!(count, 2, "frame drawing and grid_geom share the 16 px capsule inset, found {count}");
+    }
+
+    #[test]
+    fn bl4951_tooltip_carries_the_full_technical_name() {
+        let src = include_str!("main.rs");
+        assert!(src.contains("let text: &str = &app.name;"), "the tooltip shows the technical Name while tiles keep display_name()");
+    }
+
+    #[test]
+    fn bl4951_tile_labels_still_use_display_name() {
+        let src = include_str!("main.rs");
+        let count = src.matches("app.display_name()").count();
+        assert!(count >= 3, "tile-label sites keep display_name(), found {count}");
     }
 }
 
@@ -3678,7 +3885,7 @@ mod bl3326_tests {
         let counts = load_usage_counts();
         // We can't assert it's empty because a real file may exist on the test host,
         // but we can assert it doesn't panic and returns a valid HashMap.
-        assert!(counts.len() >= 0, "BL3326: load_usage_counts must return a valid map");
+        assert!(counts.len() < usize::MAX, "BL3326: load_usage_counts must return a valid map");
     }
 
     // -- Integration: full ranking lifecycle ------------------------------
@@ -3767,7 +3974,7 @@ mod bl3929_tests {
         let buf = render_launcher_card(w, h);
         let theme = Theme::dark();
         let bg = theme.token("bg").unwrap_or(theme.bg);
-        let surface = theme.token("surface_elevated").unwrap_or(theme.panel);
+        let _surface = theme.token("surface_elevated").unwrap_or(theme.panel);
 
         // Card is centred: card_y = (h - card_h) / 2, card_h = min(h, 400).
         let card_h = h.min(400);
@@ -3866,7 +4073,7 @@ mod bl3929_tests {
         let buf = render_launcher_card(w, h);
         let theme = Theme::dark();
         let bg = theme.token("bg").unwrap_or(theme.bg);
-        let surface = theme.token("surface_elevated").unwrap_or(theme.panel);
+        let _surface = theme.token("surface_elevated").unwrap_or(theme.panel);
 
         let card_h = h.min(400);
         let card_y = ((h as i32) - (card_h as i32)) / 2;
@@ -3944,12 +4151,17 @@ mod bl3929_tests {
     }
 
     #[test]
-    fn bl3919_terminal_badge_has_2px_overlap() {
-        // Verify badge rendering code uses 2 px overlap offset.
+    fn bl5088_terminal_badge_sits_in_the_fixed_top_right_slot() {
+        // BL5088 re-anchor of BL3919: the badge is drawn in a fixed top-right slot of the
+        // TILE, outside the icon artwork (2 px inset from the tile's top-right corner).
         let src = include_str!("main.rs");
         assert!(
-            src.contains("badge_r as i32 - 2"),
-            "BL3919: Terminal badge must attach with 2 px overlap to icon bottom-right"
+            src.contains("let badge_x = tx + tile_w as i32 - badge_r as i32 * 2 - 2;"),
+            "BL5088: Terminal badge x must anchor 2 px inside the tile's right edge"
+        );
+        assert!(
+            src.contains("let badge_y = ty + 2;"),
+            "BL5088: Terminal badge y must anchor 2 px inside the tile's top edge"
         );
     }
 
@@ -3975,7 +4187,7 @@ mod bl3929_tests {
             AppEntry { app_id: "sankasi-terminal".into(), name: "Terminal".into(), generic_name: None },
             AppEntry { app_id: "sankasi-files".into(), name: "Files".into(), generic_name: None },
         ];
-        let uses: std::collections::HashMap<String, u64> = std::collections::HashMap::new();
+        let _uses: std::collections::HashMap<String, u64> = std::collections::HashMap::new();
         let (w, h) = (800u32, 600u32);
         let mut buf = Renderer::new_scaled(w, h, 1);
         let theme = Theme::dark();
@@ -3987,7 +4199,7 @@ mod bl3929_tests {
         let icon_size: u32 = 32;
         let edge_padding: u32 = 16;
         let card_x: i32 = 100;
-        let card_y: i32 = 50;
+        let _card_y: i32 = 50;
         let grid_y: i32 = 120;
         let cols = ((w - edge_padding * 2) / tile_w).max(1);
         let accent = theme.token("accent").unwrap_or([53, 105, 189]);
@@ -3999,11 +4211,11 @@ mod bl3929_tests {
             let icon_offset_x = ((tile_w - icon_size) / 2) as i32;
             let icon_offset_y = ((tile_h - icon_size) / 2 - 8) as i32;
             buf.fill_rect(tx + icon_offset_x, ty + icon_offset_y, icon_size, icon_size, accent);
-            // Terminal badge
+            // Terminal badge in the tile's fixed top-right slot (BL5088)
             if app.app_id.contains("terminal") {
                 let badge_r: u32 = 4;
-                let badge_x = tx + icon_offset_x + icon_size as i32 - badge_r as i32 - 2;
-                let badge_y = ty + icon_offset_y + icon_size as i32 - badge_r as i32 - 2;
+                let badge_x = tx + tile_w as i32 - badge_r as i32 * 2 - 2;
+                let badge_y = ty + 2;
                 buf.fill_rect(badge_x, badge_y, badge_r * 2, badge_r * 2, accent);
             }
             // BL4489: tile labels use display_name() (GenericName when shorter than Name).
@@ -4453,21 +4665,18 @@ mod bl4504_tests {
                         assert!(src.contains("u{2026}"), "BL4752: overflowing second line must end with an ellipsis");
             }
 
-    /// BL4504: badges anchor to the icon corner using the icon's actual
-    /// dimensions, not a fixed offset from the tile edge. Verified by source
-    /// inspection of the badge positioning code.
+    /// BL5088 re-anchor of BL4504/BL4752: the badge anchors to the TILE's fixed top-right
+    /// slot (2 px inset), outside the icon artwork — never onto the drawing it counts.
     #[test]
-    fn bl4504_badge_anchors_to_icon_corner() {
+    fn bl5088_badge_anchors_to_the_tile_top_right_slot() {
         let src = include_str!("main.rs");
-        // BL4752: the badge sits WITHIN the icon's corner — its position anchors
-        // to the icon's right and bottom edges (full badge width inside, 2 px inset).
         assert!(
-            src.contains("icon_offset_x + icon_size as i32 - badge_r as i32 * 2 - 2"),
-            "BL4752: badge x must anchor inside the icon's right edge"
+            src.contains("let badge_x = tx + tile_w as i32 - badge_r as i32 * 2 - 2;"),
+            "BL5088: badge x must anchor inside the tile's right edge"
         );
         assert!(
-            src.contains("icon_offset_y + icon_size as i32 - badge_r as i32 * 2 - 2"),
-            "BL4752: badge y must anchor inside the icon's bottom edge"
+            src.contains("let badge_y = ty + 2;"),
+            "BL5088: badge y must anchor inside the tile's top edge"
         );
     }
 }
@@ -4744,5 +4953,111 @@ mod bl4926_tests {
         let fb = take_launch_feedback(std::time::Instant::now());
         assert!(matches!(fb, Some(LaunchFeedback::Failed { .. })),
             "a launch with no .desktop must surface the friendly error, got {:?}", fb);
+    }
+}
+
+// BL5040: before/after captures of the shipped launcher frame for the commit's
+// evidence. Runs only when BL5040_CAPTURE_DIR is set; the identical render
+// before and after the material change produces the pair.
+#[cfg(test)]
+mod bl5040_capture {
+    use super::*;
+    use sankasi_toolkit::render::Renderer;
+    use sankasi_toolkit::theme::Theme;
+
+    fn save_png(dir: &str, name: &str, buf: &Renderer) {
+        let (bw, bh) = buf.size_px();
+        let mut rgb = Vec::with_capacity((bw * bh * 3) as usize);
+        for p in buf.pixels() {
+            rgb.push((p >> 16) as u8);
+            rgb.push((p >> 8) as u8);
+            rgb.push(*p as u8);
+        }
+        std::fs::create_dir_all(dir).unwrap();
+        let f = std::fs::File::create(format!("{dir}/{name}")).unwrap();
+        let mut enc = png::Encoder::new(f, bw, bh);
+        enc.set_color(png::ColorType::Rgb);
+        enc.set_depth(png::BitDepth::Eight);
+        let mut w = enc.write_header().unwrap();
+        w.write_image_data(&rgb).unwrap();
+    }
+
+    #[test]
+    fn bl5040_capture_launcher_frame() {
+        let Some(dir) = std::env::var("BL5040_CAPTURE_DIR").ok() else { return };
+        let theme = Theme::dark();
+        let apps = vec![
+            AppEntry { app_id: "sankasi-files".into(), name: "Files".into(), generic_name: None },
+            AppEntry { app_id: "sankasi-settings".into(), name: "Settings".into(), generic_name: None },
+            AppEntry { app_id: "sankasi-terminal".into(), name: "Terminal".into(), generic_name: None },
+            AppEntry { app_id: "sankasi-maps".into(), name: "Maps".into(), generic_name: None },
+        ];
+        let mut buf = Renderer::new(400, 500);
+        draw_frame_with(&mut buf, &theme, &apps, "", 0, FocusRegion::Results, CategoryFilter::All, &std::collections::HashMap::new());
+        save_png(&dir, "launcher-empty.png", &buf);
+        let mut buf2 = Renderer::new(400, 500);
+        draw_frame_with(&mut buf2, &theme, &apps, "set", 0, FocusRegion::Results, CategoryFilter::All, &std::collections::HashMap::new());
+        save_png(&dir, "launcher-search.png", &buf2);
+    }
+}
+
+/// BL5040: render tests on the shipped draw path — the launcher card is a
+/// rounded Liquid Glass surface with the shared toolkit rim light and bottom
+/// inner shadow, not the old flat full-bleed rectangle.
+#[cfg(test)]
+mod bl5040_tests {
+    use super::*;
+    use sankasi_toolkit::render::Renderer;
+    use sankasi_toolkit::theme::Theme;
+
+    fn render_frame() -> Renderer {
+        let theme = Theme::dark();
+        let apps = vec![
+            AppEntry { app_id: "sankasi-files".into(), name: "Files".into(), generic_name: None },
+            AppEntry { app_id: "sankasi-settings".into(), name: "Settings".into(), generic_name: None },
+        ];
+        let mut buf = Renderer::new(400, 500);
+        draw_frame_with(&mut buf, &theme, &apps, "", 0, FocusRegion::Results, CategoryFilter::All, &std::collections::HashMap::new());
+        buf
+    }
+
+    fn rgb_at(buf: &Renderer, x: i32, y: i32) -> [u8; 3] {
+        let stride = buf.size_px().0 as usize;
+        let idx = y as usize * stride + x as usize;
+        let p = buf.pixels()[idx];
+        [(p >> 16) as u8, (p >> 8) as u8, p as u8]
+    }
+
+    #[test]
+    fn bl5040_card_has_a_rim_light_on_its_top_edge() {
+        let buf = render_frame();
+        let theme = Theme::dark();
+        let bg = theme.token("bg").unwrap_or(theme.bg);
+        // Card geometry as drawn: w=400 h=500 -> card 360x400 centred.
+        let card_x = ((400i32 - 360) / 2).max(0);
+        let card_y = ((500i32 - 400) / 2).max(0);
+        // The top edge inner band must be lighter than the card interior at the
+        // same x (the rim light lifts it toward white); on the old flat fill
+        // both pixels were the same colour.
+        let edge = rgb_at(&buf, card_x + 60, card_y);
+        let interior = rgb_at(&buf, card_x + 60, card_y + 60);
+        let sum = |c: [u8; 3]| c[0] as i32 + c[1] as i32 + c[2] as i32;
+        assert!(sum(edge) > sum(interior), "BL5040: the card top edge carries the rim light (edge {} vs interior {})", sum(edge), sum(interior));
+        // The card is rounded: the corner pixel outside the radius arc is background.
+        let corner = rgb_at(&buf, card_x + 2, card_y + 2);
+        assert_eq!(corner, bg, "BL5040: the card corner is rounded (background shows through)");
+    }
+
+    #[test]
+    fn bl5040_card_has_a_bottom_inner_shadow() {
+        let buf = render_frame();
+        let card_x = ((400i32 - 360) / 2).max(0);
+        let card_y = ((500i32 - 400) / 2).max(0);
+        // The bottom inner band (last row inside the card) is darker than the
+        // interior at the same x: the shared liquid_bottom_shadow band.
+        let bottom = rgb_at(&buf, card_x + 60, card_y + 399);
+        let interior = rgb_at(&buf, card_x + 60, card_y + 340);
+        let sum = |c: [u8; 3]| c[0] as i32 + c[1] as i32 + c[2] as i32;
+        assert!(sum(bottom) < sum(interior), "BL5040: the card bottom carries the inner shadow (bottom {} vs interior {})", sum(bottom), sum(interior));
     }
 }

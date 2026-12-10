@@ -196,7 +196,7 @@ fn bl4038_keyboard_repeat_controls_above_footer_clearance() {
     // Repeat controls (Key Repeat section) must be fully above this zone.
     // We scan the bottom 32 px of the content area for any non-background pixels
     // that belong to the repeat controls (sliders, labels, toggle).
-    let content_x = layout::SIDEBAR_W as i32 + 100;
+    let _content_x = layout::SIDEBAR_W as i32 + 100;
     let footer_zone_top = h as i32 - 32;
     let mut repeat_pixels_in_footer = 0;
 

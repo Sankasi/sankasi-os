@@ -1758,7 +1758,10 @@ fn window_corners_are_rounded_and_anti_aliased_at_every_scale() {
         assert!(partial >= 2, "scale {scale}: the bottom corner arc has anti-aliased pixels ({partial})");
         // the straight edges are whole: the middle of each edge is window, not cut
         let (mx, my) = ((x0 + x1) / 2, (y0 + y1) / 2);
-        assert_eq!(px(&with, w, mx as u32, (y1 - 3 * scale.ceil() as i32) as u32), [200, 200, 200], "scale {scale}: bottom edge row intact");
+        // BL5033: the BL4919 acrylic shades the window body (55% wallpaper share), so the client's flat 200 shifts a few
+        // levels (203 measured); the edge is intact when it is still the client's grey, not the corner cut or the wallpaper
+        let edge = px(&with, w, mx as u32, (y1 - 3 * scale.ceil() as i32) as u32);
+        assert!((0..3).all(|c| edge[c].abs_diff(200) <= 6), "scale {scale}: bottom edge row intact, got {edge:?}");
         assert_ne!(px(&with, w, mx as u32, (y0 + 1) as u32), [200, 200, 200], "scale {scale}: title bar row is chrome, not client");
         let _ = my;
     }

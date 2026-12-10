@@ -2,6 +2,7 @@
 //! caret events, selection ranges, described values for line/column, and live
 //! announcements for find bar results. Pure Rust so every behaviour is tested
 //! headlessly without D-Bus.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 // BL4845: this module is not yet wired into the shipped binary; keep it warning-clean without dead-code noise (its tests still run).
 #![cfg_attr(not(test), allow(dead_code))]
@@ -445,7 +446,7 @@ mod bl2174_tests {
     /// BL2174: byte-to-char and char-to-byte conversions handle multibyte.
     #[test]
     fn bl2174_unicode_offset_conversion() {
-        let (_, mut a11y) = editor_with_a11y("héllo");
+        let (_, a11y) = editor_with_a11y("héllo");
         // 'é' is 2 bytes in UTF-8, so "héllo" is 6 bytes but 5 chars.
         assert_eq!(a11y.char_count(), 5);
         assert_eq!(a11y.byte_to_char_offset(0), 0); // 'h'

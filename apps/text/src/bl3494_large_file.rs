@@ -7,6 +7,7 @@
 //! Scroll maintains 60 fps with direct.track response per fluid.md Appendix B.
 //!
 //! Design decision: chunked mmap loading, 64 KB viewport window.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 // BL4845: this module is not yet wired into the shipped binary; keep it warning-clean without dead-code noise (its tests still run).
 #![cfg_attr(not(test), allow(dead_code))]
@@ -148,7 +149,7 @@ pub fn measure_index_build(content: &str) -> (Vec<usize>, Duration) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::Write;
+    
 
     #[test]
     fn bl3494_constants_are_correct() {

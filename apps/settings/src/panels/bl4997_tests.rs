@@ -1,6 +1,7 @@
 //! BL4997 (ux/settings-polish-sound): the Sound pane's macOS-parity polish —
 //! search lands on every drawn section of the pane, and the device lists'
 //! empty states are worded like the volume popover and Control Centre.
+
 use super::*;
 
 fn full_sound_state() -> crate::sound::SoundState {

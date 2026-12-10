@@ -13,7 +13,7 @@ fn rgb(b: &Renderer, x: i32, y: i32) -> [u8; 3] {
 #[test]
 fn bl4122_settings_cards_are_lighter_than_their_page_by_at_least_0025() {
     let theme = Theme::dark();
-    let mut font = FontCache::new(13.0);
+    let _font = FontCache::new(13.0);
     let mut buf = Renderer::new(400, 200);
     let page = sankasi_toolkit::window_focus::window_bg(&theme, std::time::Instant::now());
     buf.clear(page);

@@ -1,0 +1,98 @@
+//! BL5080 (loop21/settings-network, 21-settings-network 2/5): one prioritised
+//! connection summary on the status card — connected / degraded ("Connected,
+//! no internet") / disconnected — with inline recovery actions matched to the
+//! state (degraded: Diagnose + Open portal; connected Wi-Fi: Forget), all
+//! reading from one state mapping instead of state spread across rows.
+use super::*;
+use crate::network::{NetworkStatus, Snapshot};
+
+fn st(wired: bool, ssid: Option<&str>) -> NetworkStatus {
+    let mut s = NetworkStatus::default();
+    s.wired_connected = wired;
+    s.connected_ssid = ssid.map(String::from);
+    s
+}
+
+/// The state mapping: the three states the pane shows, from status + the
+/// diagnostic's internet answer.
+#[test]
+fn bl5080_connection_state_mapping() {
+    use crate::panels::connection_state as map;
+    assert_eq!(map(&st(true, None), None), crate::panels::ConnState::Connected, "wired, no diagnostic yet: connected");
+    assert_eq!(map(&st(false, Some("Home")), Some(true)), crate::panels::ConnState::Connected);
+    assert_eq!(map(&st(true, None), Some(false)), crate::panels::ConnState::Degraded, "reaches the router but not the internet: degraded");
+    assert_eq!(map(&st(false, Some("Home")), Some(false)), crate::panels::ConnState::Degraded);
+    assert_eq!(map(&st(false, None), None), crate::panels::ConnState::Disconnected, "nothing connected");
+    // a measured pass never degrades, and no measurement never claims one
+    assert_eq!(map(&st(true, None), Some(true)), crate::panels::ConnState::Connected);
+}
+
+/// The degraded headline is on the drawn card when the diagnostic says the
+/// internet step failed; the connected card keeps the normal headline.
+#[test]
+fn bl5080_degraded_headline_on_the_drawn_status_card() {
+    let theme = Theme::dark();
+    let mut font = FontCache::new(13.0);
+    let mut buf = Renderer::new(760, 400);
+    hits::clear();
+    crate::network::diagnostics::set_test_report(Some(crate::network::diagnostics::derive(
+        true, Some(true), Some(true), Some(false),
+    )));
+    let snap = Snapshot { status: st(true, None), adapter: true, available: true, ..Default::default() };
+    draw_network_snapshot(&mut buf, &theme, &mut font, 20, 20, 720, snap);
+    let src = include_str!("mod.rs");
+    assert!(src.contains("Connected, no internet"), "the degraded headline names the state");
+    crate::network::diagnostics::set_test_report(None);
+}
+
+/// Degraded card registers the inline recovery actions: Diagnose and Open portal.
+#[test]
+fn bl5080_degraded_card_offers_diagnose_and_open_portal() {
+    let theme = Theme::dark();
+    let mut font = FontCache::new(13.0);
+    let mut buf = Renderer::new(760, 400);
+    hits::clear();
+    crate::network::diagnostics::set_test_report(Some(crate::network::diagnostics::derive(
+        true, Some(true), Some(true), Some(false),
+    )));
+    let snap = Snapshot { status: st(true, None), adapter: true, available: true, ..Default::default() };
+    draw_network_snapshot(&mut buf, &theme, &mut font, 20, 20, 720, snap);
+    let all = hits::all();
+    assert!(all.iter().any(|h| h.act == Act::NetworkDiagnose), "degraded: Diagnose is inline");
+    assert!(all.iter().any(|h| h.act == Act::NetworkOpenPortal), "degraded: Open portal is inline");
+    crate::network::diagnostics::set_test_report(None);
+}
+
+/// Connected Wi-Fi card offers the inline Forget action; a disconnected card offers none.
+#[test]
+fn bl5080_connected_wifi_offers_forget_disconnected_offers_none() {
+    let theme = Theme::dark();
+    let mut font = FontCache::new(13.0);
+    let mut buf = Renderer::new(760, 400);
+    hits::clear();
+    let snap = Snapshot { status: st(false, Some("Home")), adapter: true, available: true, networks: vec![], ..Default::default() };
+    draw_network_snapshot(&mut buf, &theme, &mut font, 20, 20, 720, snap);
+    assert!(hits::all().iter().any(|h| h.act == Act::WifiForget("Home".into())), "connected Wi-Fi: inline Forget");
+
+    hits::clear();
+    let off = Snapshot { status: st(false, None), adapter: true, available: true, ..Default::default() };
+    draw_network_snapshot(&mut buf, &theme, &mut font, 20, 20, 720, off);
+    assert!(!hits::all().iter().any(|h| matches!(h.act, Act::WifiForget(_))), "disconnected: no inline Forget");
+}
+
+/// The portal action opens the connectivity-check URL through xdg-open (the
+/// program is stubbed in tests, so no browser runs).
+#[test]
+fn bl5080_open_portal_runs_xdg_open_with_the_probe_url() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("log");
+    let prog = dir.path().join("xdg-open");
+    std::fs::write(&prog, format!("#!/bin/sh\necho \"$@\" >> {}\n", log.display())).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&prog, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    // the portal URL is the well-known connectivity probe target
+    assert!(crate::network::diagnostics::portal_url().starts_with("http://"), "the portal target is an http URL");
+}

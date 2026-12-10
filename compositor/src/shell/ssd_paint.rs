@@ -84,6 +84,15 @@ pub struct SsdLook {
     pub chrome_saturate: f32,
     pub chrome_lift: f32,
     pub chrome_adapt: (f32, f32, f32),
+    /// BL5132 (loop26/app-window-bodies-glass): `material.regular` for window body glass —
+    /// Files list background, Terminal canvas surround, Settings content plane. Same tokens
+    /// as the title bar so the body carries saturated frost with wallpaper colour bleed.
+    pub body_tint: Rgb,
+    pub body_alpha: f32,
+    pub body_blur: u32,
+    pub body_saturate: f32,
+    pub body_lift: f32,
+    pub body_adapt: (f32, f32, f32),
     /// BL676: title-bar fill alpha, 255 = solid. Below 255 the compositor blurs what lies behind the bar
     /// (frosted glass); `for_state` sets it from the theme's glass opacity unless Reduce transparency is on.
     pub bar_alpha: u8,
@@ -273,7 +282,7 @@ fn look_from_theme(t: &Theme, name: &str, dark: bool, hc: bool) -> SsdLook {
         },
         pop_alpha: crate::shell::glass::material_mode_num("popover", "tint_alpha", dark)
             .unwrap_or(if dark { 0.68 } else { 0.74 }),
-        pop_blur: crate::shell::glass::material_blur("popover"),
+        pop_blur: crate::shell::glass::popover_frost_blur(),
         pop_saturate: crate::shell::glass::material_mode_num("popover", "saturate", dark)
             .unwrap_or(0.95),
         pop_highlight: 0.0,
@@ -287,6 +296,15 @@ fn look_from_theme(t: &Theme, name: &str, dark: bool, hc: bool) -> SsdLook {
         chrome_saturate: crate::shell::glass::material_mode_num("chrome", "saturate", dark).unwrap_or(1.0),
         chrome_lift: crate::shell::glass::material_mode_num("chrome", "lift", dark).unwrap_or(0.0),
         chrome_adapt: crate::shell::glass::adapt_params_of("chrome"),
+        // BL5132 (loop26/app-window-bodies-glass): window body glass uses material.regular
+        // tokens so Files, Terminal and Settings bodies carry the same saturated frost as
+        // the title bar, with wallpaper colour bleed at a readable opacity.
+        body_tint: if dark { crate::shell::glass::material_tint_rgb("regular") } else { None }.unwrap_or_else(|| t.token("window").unwrap_or(t.panel)),
+        body_alpha: crate::shell::glass::material_mode_num("regular", "tint_alpha", dark).unwrap_or(if dark { 0.40 } else { 0.83 }),
+        body_blur: crate::shell::glass::material_blur("regular"),
+        body_saturate: crate::shell::glass::material_mode_num("regular", "saturate", dark).unwrap_or(1.7),
+        body_lift: crate::shell::glass::material_mode_num("regular", "lift", dark).unwrap_or(0.0),
+        body_adapt: crate::shell::glass::adapt_params_of("regular"),
         bar_alpha: 255,
         blur_radius: 0,
         alpha_inactive: 255,
@@ -304,6 +322,9 @@ impl SsdLook {
         match material {
             1 => (self.pop_blur, self.pop_saturate, self.pop_tint, self.pop_alpha, self.pop_highlight, self.pop_lift, self.pop_adapt),
             2 => (self.chrome_blur, self.chrome_saturate, self.chrome_tint, self.chrome_alpha, 0.0, self.chrome_lift, self.chrome_adapt),
+            // BL5132 (loop26/app-window-bodies-glass): material 3 is the window body glass —
+            // Files list background, Terminal canvas surround, Settings content plane.
+            3 => (self.body_blur, self.body_saturate, self.body_tint, self.body_alpha, 0.0, self.body_lift, self.body_adapt),
             _ => (self.vib_blur, self.vib_saturate, self.vib_tint, self.vib_alpha, self.vib_highlight, self.vib_lift, self.vib_adapt),
         }
     }
@@ -1158,7 +1179,8 @@ pub fn window_titlebar_clamp(state: &crate::state::CompositorState, ws: &crate::
     let tint = crate::shell::focus_transition::lifted(wl.bar_top, crate::shell::focus_transition::frame_lift(ws));
     let a = wl.bar_alpha as u32;
     let px = [(tint[0] as u32 * a / 255) as u8, (tint[1] as u32 * a / 255) as u8, (tint[2] as u32 * a / 255) as u8, wl.bar_alpha];
-    super::glass::measure_clamp_max(state, (3u64 << 56) | (ws.id.0 << 4) | 14, bar, &px.repeat(12), look.dark, "bar", s, 17)
+    // BL5033: the step reach follows the BL4918 +0.40 clamp (the BL4916 dark tint 0.32 needs up to +0.40 over a bright backdrop; the old 17 steps were sized for the pre-BL4916 0.52 tint)
+    super::glass::measure_clamp_max(state, (3u64 << 56) | (ws.id.0 << 4) | 14, bar, &px.repeat(12), look.dark, "bar", s, 40)
         .map(|c| super::glass::titlebar_margin(c, wl.bar_alpha, look.dark))
 }
 
@@ -4434,5 +4456,35 @@ mod bl3984_tests {
         };
         let (active, inactive) = (alpha_of(true), alpha_of(false));
         assert!(inactive > active, "inactive bar alpha {inactive} exceeds active {active}");
+    }
+
+    /// BL5132 (loop26/app-window-bodies-glass): material 3 dispatches the shared
+    /// window body glass parameters from `material.regular` tokens — the same
+    /// saturated frost as the title bar chrome, so Files, Terminal and Settings
+    /// bodies carry wallpaper colour bleed at a readable opacity.
+    #[test]
+    fn bl5132_material_3_dispatches_body_glass_from_regular_tokens() {
+        for dark in [true, false] {
+            let mut st = state();
+            st.windows_dark = dark;
+            st.active_theme.variant = if dark { "dark" } else { "light" }.into();
+            let look = SsdLook::for_state(&st);
+            let (blur, sat, tint, alpha, _hl, lift, adapt) = look.vibrancy_material(3);
+            // Body uses material.regular tokens, not sidebar or popover.
+            let reg_blur = crate::shell::glass::material_blur("regular");
+            let reg_sat = crate::shell::glass::material_mode_num("regular", "saturate", dark).unwrap_or(1.7);
+            let reg_alpha = crate::shell::glass::material_mode_num("regular", "tint_alpha", dark)
+                .unwrap_or(if dark { 0.40 } else { 0.83 });
+            assert_eq!(blur, reg_blur, "dark={dark}: body blur matches material.regular");
+            assert!((sat - reg_sat).abs() < 0.01, "dark={dark}: body saturate {sat} matches regular {reg_sat}");
+            assert!((alpha - reg_alpha).abs() < 0.01, "dark={dark}: body alpha {alpha} matches regular {reg_alpha}");
+            // Lift and adapt come from the regular material too.
+            let reg_lift = crate::shell::glass::material_mode_num("regular", "lift", dark).unwrap_or(0.0);
+            assert!((lift - reg_lift).abs() < 0.01, "dark={dark}: body lift {lift} matches regular {reg_lift}");
+            let reg_adapt = crate::shell::glass::adapt_params_of("regular");
+            assert_eq!(adapt, reg_adapt, "dark={dark}: body adapt matches regular");
+            // Tint is non-zero (the body is not transparent black).
+            assert!(tint[0] > 0 || tint[1] > 0 || tint[2] > 0, "dark={dark}: body tint is non-zero");
+        }
     }
 }

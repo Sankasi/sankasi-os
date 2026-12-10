@@ -3,6 +3,7 @@
 //! name, and it clears when the stream closes. A session test with a fake capture
 //! client opens and closes a stream and asserts the indicator, its accessible text
 //! naming the app, and its removal within 1 s.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use sankasi_compositor::{
     backend::Presented,

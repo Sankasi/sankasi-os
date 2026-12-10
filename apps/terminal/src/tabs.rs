@@ -2,6 +2,7 @@
 //!
 //! Each tab owns a TerminalState and (optionally) a PTY handle. Tabs can be
 //! created, closed, and switched. The active tab receives input and is drawn.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use crate::config::TermConfig;
 use crate::pty::PtySession;
@@ -872,7 +873,7 @@ pub const BELL_PULSE_MS: f32 = 280.0;
 /// BL4109 (terminal-redesign.md 2, States): what a tab looks like.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TabState {
-    /// `selected` fill, `text_primary`, 2 px `accent` underline.
+    /// BL5121: filled glass pill (capsule), `text_primary`; no accent underline.
     Active,
     /// Transparent, `text_secondary`.
     Inactive,
@@ -4744,7 +4745,7 @@ mod bl4110_tests {
         let scale = 2.0f32;
 
         let mut frame = Renderer::new_scaled_f(width, height, scale);
-        let mut font = sankasi_toolkit::text::FontCache::new(13.0);
+        let _font = sankasi_toolkit::text::FontCache::new(13.0);
         frame.clear(theme.bg);
 
         let config = crate::config::TermConfig::default();

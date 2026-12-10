@@ -586,7 +586,7 @@ pub fn pin_tip_visible(ws: &WindowState) -> bool {
 
 /// BL3375: the tooltip's text (always-on-top-pin.md 1.5): what the click would do, and the shortcut.
 pub fn pin_tip_text(on: bool) -> &'static str {
-    if on { "Always on top \u{2014} press Alt+F5 to disable" } else { "Keep on top \u{2014} press Alt+F5 to enable" }
+    if on { "Always on top - press Alt+F5 to disable" } else { "Keep on top - press Alt+F5 to enable" }
 }
 
 /// How far the pin's glyph has swapped to its current state (0 = just toggled, 1 = settled); 1 under Reduce motion and with no toggle.

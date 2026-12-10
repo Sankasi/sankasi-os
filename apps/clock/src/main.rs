@@ -107,6 +107,7 @@ fn main() {
         // The compositor calls this on resume; `since` is the suspend timestamp (epoch seconds).
         Some("--check-missed") => match id(1) {
             Some(since_epoch) => {
+                #[allow(deprecated)] // BL4845 warnings sweep
                 let since = chrono::NaiveDateTime::from_timestamp_opt(since_epoch as i64, 0)
                     .unwrap_or_else(|| Local::now().naive_local());
                 let now = Local::now().naive_local();

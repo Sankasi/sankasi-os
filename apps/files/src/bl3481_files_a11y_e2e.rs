@@ -155,7 +155,7 @@ impl FilesE2eState {
 
     /// Navigate into a subfolder by name. Returns true if navigation succeeded.
     pub fn navigate_to_folder(&mut self, folder_name: &str) -> bool {
-        if let Some(idx) = self.entries.iter().position(|e| e.is_dir && e.name == folder_name) {
+        if let Some(_idx) = self.entries.iter().position(|e| e.is_dir && e.name == folder_name) {
             self.current_path = format!("{}/{}", self.current_path, folder_name);
             // Simulate entering the folder: replace entries with folder contents.
             // In a real harness this would read the filesystem; here we keep

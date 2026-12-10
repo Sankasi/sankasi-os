@@ -584,6 +584,51 @@ pub fn write_toast_focus_request(runtime_dir: &std::path::Path) -> std::io::Resu
     std::fs::write(dir.join("toast-focus"), "")
 }
 
+/// BL5053: where the launcher reads the type-to-search seed the compositor leaves it.
+pub fn launcher_search_seed_path(runtime_dir: &std::path::Path) -> std::path::PathBuf {
+    runtime_dir.join("sankasi").join("launcher-search")
+}
+
+/// BL5053: type-to-search from the desktop — the character typed with Super held is
+/// written here before the launcher opens, so its search box filters from the first
+/// keystroke. The launcher consumes (removes) the file when it reads it.
+pub fn write_launcher_search_char(runtime_dir: &std::path::Path, ch: char) -> std::io::Result<()> {
+    let dir = runtime_dir.join("sankasi");
+    std::fs::create_dir_all(&dir)?;
+    std::fs::write(launcher_search_seed_path(runtime_dir), ch.to_string())
+}
+
+#[cfg(test)]
+mod bl5053_tests {
+    use super::*;
+
+    #[test]
+    fn bl5053_seed_char_is_written_where_the_launcher_reads_it() {
+        let dir = std::env::temp_dir().join(format!("bl5053-compositor-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        write_launcher_search_char(&dir, 'f').unwrap();
+        assert_eq!(
+            std::fs::read_to_string(launcher_search_seed_path(&dir)).unwrap(),
+            "f",
+            "the launcher's seed file holds exactly the typed char"
+        );
+        // a second keystroke overwrites, not appends: the file is the whole query so far is wrong —
+        // each Super+letter event fires once, so the last char stands until the launcher consumes it
+        write_launcher_search_char(&dir, 'i').unwrap();
+        assert_eq!(std::fs::read_to_string(launcher_search_seed_path(&dir)).unwrap(), "i");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn bl5053_seed_path_matches_the_launcher_side() {
+        let dir = std::path::Path::new("/tmp/bl5053-path-check");
+        assert_eq!(
+            launcher_search_seed_path(dir).to_str().unwrap(),
+            "/tmp/bl5053-path-check/sankasi/launcher-search"
+        );
+    }
+}
+
 /// BL730: what the keys that used to open the Home composer (Super tap, Super+Escape, Ctrl+Space) do. With the Home app
 /// installed they open it; without it (Sankasi OS) a Super tap is forwarded to the top bar, which opens its app launcher
 /// (search, Return runs the match) and keeps the keyboard while it is open. No `open_app` call is made for an app that is
@@ -3273,6 +3318,21 @@ impl InputSeat {
                         if pressed {
                             state.shortcut_overlay.escape_pressed(std::time::Instant::now());
                         }
+                    } else if to_client && keycode == 1 && self.drag_window.is_some() {
+                        // BL5106: Escape during a title-bar drag cancels the snap preview (with a
+                        // fade-out, via set_snap_preview(None)) and ends the move without snapping.
+                        // The window stays where the pointer left it; the overlay dissolves rather
+                        // than popping off. Consumed — the focused app does not see the key.
+                        if pressed {
+                            if let Some(drag_id) = self.drag_window.take() {
+                                crate::windows::set_snap_preview(state, drag_id, None);
+                                let _ = crate::windows::end_move(state, drag_id);
+                                tracing::info!(
+                                    window_id = drag_id.0,
+                                    "BL5106: Escape cancelled snap drag"
+                                );
+                            }
+                        }
                     } else if to_client && keycode == 1 && escape_has_overlay(state) {
                         // Escape while the tile picker or the toolbar's "..." menu is open closes it; the app does not see it
                         if pressed {
@@ -5071,6 +5131,11 @@ impl InputSeat {
             && is_printable_keycode(keycode)
         {
             let ch = keycode_to_char(keycode);
+            // BL5053: the typed character reaches the launcher's search box at once:
+            // it is written to the runtime query file the launcher reads (and
+            // consumes) at start-up, so typing filters from the first keystroke.
+            let rt = std::env::var("XDG_RUNTIME_DIR").unwrap_or_else(|_| "/tmp".to_string());
+            let _ = write_launcher_search_char(std::path::Path::new(&rt), ch);
             let _ = crate::shell::package_launcher::open_app("org.sankasi.launcher");
             info!(keycode, char = %ch, "input: BL14 Super+typing opened launcher with search char");
             return KeyAction::Dispatched(WindowId(0));
@@ -11780,6 +11845,158 @@ app_id: format!("com.test.window-{id}"),
                 if sc.source == crate::state::ScrollSource::Finger)
         });
         assert!(has_finger_scroll, "BL966: two-finger scroll must produce a Finger-source Axis pending event");
+    }
+
+    /// BL5106: Escape during a title-bar drag cancels the snap preview (the overlay fades out via
+    /// `snap_preview_fade`) and ends the move without snapping. The window stays where the pointer
+    /// left it; no tile is applied and no maximize toggle is queued.
+    #[test]
+    fn bl5106_escape_during_drag_cancels_the_snap_with_a_fade_and_ends_the_move() {
+        let motion = |x: f64, y: f64| CollectedEvent::PointerMotionAbsolute { x, y };
+        let button = |pressed| CollectedEvent::PointerButton { button: 272, pressed };
+        let key = |code: u32, pressed| CollectedEvent::KeyboardKey { keycode: code, pressed };
+        let mut state = CompositorState::new(test_output());
+        let mut seat = InputSeat::new_test(1920, 1080);
+        add_test_window(&mut state, 1, 200, 200, 400, 300);
+        // press on the title bar (y=184 is inside titlebar at y=172..200), then drag into the left snap zone
+        seat.act_on(vec![motion(350.0, 184.0), button(true)], &mut state);
+        assert_eq!(seat.drag_window, Some(WindowId(1)), "drag began");
+        seat.act_on(vec![motion(16.0, 400.0)], &mut state);
+        assert_eq!(
+            state.windows.get(&WindowId(1)).and_then(|w| w.snap_preview),
+            Some(crate::state::SnapPreview::Left),
+            "preview shows in the left zone"
+        );
+        let before = state.windows[&WindowId(1)].geometry;
+        // Escape while dragging: cancel
+        seat.act_on(vec![key(1, true), key(1, false)], &mut state);
+        assert_eq!(seat.drag_window, None, "BL5106: Escape ends the drag");
+        assert_eq!(
+            state.windows.get(&WindowId(1)).and_then(|w| w.snap_preview),
+            None,
+            "BL5106: the live preview is cleared on cancel"
+        );
+        assert!(
+            state.motion.snap_preview_fade.contains_key(&WindowId(1)),
+            "BL5106: a fade-out is scheduled so the overlay dissolves"
+        );
+        assert_eq!(
+            state.windows[&WindowId(1)].geometry, before,
+            "BL5106: the window stays where the pointer left it (no snap applied)"
+        );
+        assert!(
+            state.pending_maximize_toggle.is_empty(),
+            "BL5106: no maximize toggle queued on cancel"
+        );
+    }
+
+    /// BL5106: dragging away from a snap zone clears the live preview and starts a fade-out of the
+    /// last zone so the overlay dissolves rather than popping off. Re-entering a zone replaces the
+    /// fade with a fresh grow-in.
+    #[test]
+    fn bl5106_dragging_away_from_a_zone_fades_the_overlay_out() {
+        let motion = |x: f64, y: f64| CollectedEvent::PointerMotionAbsolute { x, y };
+        let button = |pressed| CollectedEvent::PointerButton { button: 272, pressed };
+        let mut state = CompositorState::new(test_output());
+        let mut seat = InputSeat::new_test(1920, 1080);
+        add_test_window(&mut state, 1, 200, 200, 400, 300);
+        // press on the title bar (y=184 is inside titlebar at y=172..200)
+        seat.act_on(vec![motion(350.0, 184.0), button(true)], &mut state);
+        assert_eq!(seat.drag_window, Some(WindowId(1)), "drag began");
+        // enter the left zone
+        seat.act_on(vec![motion(16.0, 400.0)], &mut state);
+        assert_eq!(
+            state.windows.get(&WindowId(1)).and_then(|w| w.snap_preview),
+            Some(crate::state::SnapPreview::Left)
+        );
+        // leave every zone: the preview clears and a fade begins
+        seat.act_on(vec![motion(960.0, 540.0)], &mut state);
+        assert_eq!(
+            state.windows.get(&WindowId(1)).and_then(|w| w.snap_preview),
+            None,
+            "BL5106: leaving the zone clears the live preview"
+        );
+        assert!(
+            state.motion.snap_preview_fade.contains_key(&WindowId(1)),
+            "BL5106: drag-away schedules a fade-out"
+        );
+        // re-enter a zone: the fade is replaced by a fresh grow-in
+        seat.act_on(vec![motion(16.0, 400.0)], &mut state);
+        assert_eq!(
+            state.windows.get(&WindowId(1)).and_then(|w| w.snap_preview),
+            Some(crate::state::SnapPreview::Left),
+            "BL5106: re-entering restores the live preview"
+        );
+        assert!(
+            !state.motion.snap_preview_fade.contains_key(&WindowId(1)),
+            "BL5106: the stale fade is removed when a new preview grows in"
+        );
+        seat.act_on(vec![button(false)], &mut state);
+    }
+
+    /// BL5106: the snap overlay draw uses a 6 px near-opaque accent rim (alpha 240) over the glass
+    /// fill so the destination tile is unmistakable. This probes the composed frame at a pixel
+    /// inside the left zone's border while a preview is active.
+    #[test]
+    fn bl5106_snap_overlay_draws_a_bright_rim_over_the_glass_fill() {
+        let mut state = CompositorState::new(test_output());
+        add_test_window(&mut state, 1, 400, 300, 400, 300);
+        // force a left-half preview as if the pointer were in the zone
+        crate::windows::set_snap_preview(&mut state, WindowId(1), Some(crate::state::SnapPreview::Left));
+        // advance past the grow-in so the rim is at full alpha
+        std::thread::sleep(std::time::Duration::from_millis(160));
+        let frame = crate::shell::compose_below(&state, 1).expect("a below frame");
+        let pw = state.output.physical_size.0;
+        // left zone: inset 8 px from the left edge, rim sits just inside that. Probe at (12, top+20)
+        // which lands on the vertical stroke of the rim.
+        let top_reserve = crate::windows::top_reserve_of(&state.shell_surfaces, state.output.logical_size().1);
+        let x = 12u32;
+        let y = (top_reserve + 20) as u32;
+        let idx = ((y * pw + x) * 4) as usize;
+        let [r, g, b, a] = [frame[idx], frame[idx + 1], frame[idx + 2], frame[idx + 3]];
+        // the accent is non-grey (the default theme's accent is saturated) and the rim is near-opaque
+        assert!(
+            a >= 200,
+            "BL5106: rim alpha must be near-opaque (got {a})"
+        );
+        let spread = (r.max(g).max(b) as i16 - r.min(g).min(b) as i16).abs();
+        assert!(
+            spread >= 20,
+            "BL5106: rim colour must read as the accent, not grey (rgb={r},{g},{b})"
+        );
+    }
+
+    /// BL5106: when a window is being dragged with an active snap preview, the compositor must NOT
+    /// draw the window's client content at its pointer-following position. Only the glass destination
+    /// overlay should appear at the snap target tile; drawing both produces a ghost duplicate.
+    #[test]
+    fn bl5106_dragged_window_with_snap_preview_does_not_draw_client_content() {
+        let mut state = CompositorState::new(test_output());
+        add_test_window(&mut state, 1, 200, 200, 400, 300);
+        crate::windows::set_focus(&mut state, Some(WindowId(1)));
+        // Start a drag so drag_pointer_origin is set on the window.
+        crate::windows::begin_move(&mut state, WindowId(1), 300, 184).unwrap();
+        // Set a left-half snap preview as if the pointer entered the zone.
+        crate::windows::set_snap_preview(&mut state, WindowId(1), Some(crate::state::SnapPreview::Left));
+        // Advance past any grow-in animation.
+        std::thread::sleep(std::time::Duration::from_millis(160));
+        let frame = crate::shell::compose_below(&state, 1).expect("a below frame");
+        let pw = state.output.physical_size.0;
+        // The window's geometry follows the pointer during drag. After begin_move at (300,184)
+        // the window stays near (200,200). Probe inside the window body where client content
+        // would be drawn (below the titlebar): (220, 220) in logical coords.
+        let x = 220u32;
+        let y = 220u32;
+        let idx = ((y * pw + x) * 4) as usize;
+        let [r, g, b, a] = [frame[idx], frame[idx + 1], frame[idx + 2], frame[idx + 3]];
+        // The background behind windows is dark (near-black). Client content would be brighter
+        // and more saturated. Assert the pixel is dark and low-alpha or background-coloured,
+        // meaning no window content was composited here.
+        let brightness = (r as u32 + g as u32 + b as u32) / 3;
+        assert!(
+            brightness < 40 || a < 30,
+            "BL5106: expected no window content at dragged position, got rgba=({r},{g},{b},{a}) brightness={brightness}"
+        );
     }
 }
 

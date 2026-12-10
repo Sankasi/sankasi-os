@@ -44,8 +44,9 @@ fn bl4889_output_meter_is_laid_out_beside_the_master_slider_when_a_sink_exists()
     }).expect("the output meter is laid out");
     // beside the slider, not over it: it starts after the track ends
     assert!(mx >= sx + sw, "meter sits right of the master track");
-    assert_eq!(my, sy - 3, "the 6 px bar is vertically centred on the 8 px track line");
-    assert_eq!(mw, 24, "same meter width as the input meter (BL3092)");
+    // BL5081: the meter is 80 x 8, vertically centred on the slider's centre line.
+    assert_eq!(my, sy - 4, "the 8 px bar is vertically centred on the 8 px track line");
+    assert_eq!(mw, 80, "BL5081: a large readable live meter, not a 24 px sliver");
     // it is painted: the bar's background differs from the card behind it
     let (w, _) = f.px.size();
     let at = |x: i32, y: i32| f.px.pixels()[y as usize * w as usize + x as usize];
@@ -54,7 +55,7 @@ fn bl4889_output_meter_is_laid_out_beside_the_master_slider_when_a_sink_exists()
         _ => None,
     }).unwrap();
     let reference = at(card.0 + card.2 / 2, card.1 + card.3 - 4);
-    let drawn = at(mx + mw / 2, my + 3);
+    let drawn = at(mx + mw / 2, my + 4);
     assert_ne!(drawn, reference, "the meter bar is painted, not a gap");
 }
 

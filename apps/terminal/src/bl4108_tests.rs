@@ -2,7 +2,7 @@
 //! painter (`draw_frame_hover`) at 900 x 508 scale 2 (1800 x 1016 physical), dark and light. Acceptance checks AC1 to AC5, AC8, AC10, AC12.
 use super::*;
 use sankasi_toolkit::anim::{mix, HoverAnim};
-use sankasi_toolkit::render::{rgb_to_u32, u32_to_rgb};
+use sankasi_toolkit::render::u32_to_rgb;
 use std::time::{Duration, Instant};
 
 const K: i32 = 2;

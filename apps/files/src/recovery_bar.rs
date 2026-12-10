@@ -1,6 +1,7 @@
 //! BL4098: Recovery bar restyled as inline toast — no horizontal rules, accent icon,
 //! single action button right-aligned, 12 px vertical padding, body 13 px text.
 //! Dismissal animates content reflow without jump (slide down base 220 ms).
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use sankasi_toolkit::render::Renderer;
 use sankasi_toolkit::text::{draw_text_baseline, FontCache};
@@ -34,7 +35,9 @@ pub const TRASH_TOAST_MS: u128 = 6000;
 
 /// BL4129: where the toast goes in a pane at (`pane_x`, `pane_y`) of `pane_w` x `pane_h` logical px: (x, y, w, h).
 pub fn floating_rect(pane_x: i32, pane_y: i32, pane_w: u32, pane_h: u32) -> (i32, i32, u32, u32) {
-    let w = FLOAT_MAX_W.min(pane_w.saturating_sub(2 * FLOAT_GAP as u32)).max(1);
+    let w = FLOAT_MAX_W
+        .min(pane_w.saturating_sub(2 * FLOAT_GAP as u32))
+        .max(1);
     let x = pane_x + (pane_w as i32 - w as i32) / 2;
     let y = pane_y + pane_h as i32 - FLOAT_GAP - TOAST_H as i32;
     (x, y, w, TOAST_H)
@@ -64,7 +67,8 @@ pub fn trash_toast_visible(count: usize, now: std::time::Instant) -> bool {
 pub fn dismiss_trash_toast(now: std::time::Instant) -> bool {
     TRASH_TOAST.with(|s| {
         let (last, since) = s.get();
-        let showing = since.is_some_and(|t| now.saturating_duration_since(t).as_millis() < TRASH_TOAST_MS);
+        let showing =
+            since.is_some_and(|t| now.saturating_duration_since(t).as_millis() < TRASH_TOAST_MS);
         s.set((last, None));
         showing
     })
@@ -85,8 +89,30 @@ pub fn draw_recovery_toast(
 ) {
     let accent = theme.token("accent").unwrap_or(theme.accent);
     let fg = theme.token("text_primary").unwrap_or(theme.fg);
-    // BL4129: material.popover (the menu / overlay role) at e2
-    let bg = theme.token("menu").or_else(|| theme.token("overlay")).or_else(|| theme.token("surface")).unwrap_or(theme.panel);
+    // BL4129: material.popover (the menu / overlay role) at e2.
+    // BL5044 (loop16/glass-files-chrome): simpler restore chrome on the Liquid Glass
+    // material - the toast rides the shared window backing (BACKING_BAND through
+    // glass_tint, the shared API) instead of the opaque menu fill that painted the
+    // material over, with the shared directional rim light on its top edge.
+    let glass = sankasi_toolkit::window_focus::glass_key().is_some();
+    let bg = if glass {
+        sankasi_toolkit::window_focus::glass_tint(
+            theme,
+            sankasi_toolkit::window_focus::BACKING_BAND,
+        )
+        .unwrap_or_else(|| {
+            theme
+                .token("menu")
+                .or_else(|| theme.token("surface"))
+                .unwrap_or(theme.panel)
+        })
+    } else {
+        theme
+            .token("menu")
+            .or_else(|| theme.token("overlay"))
+            .or_else(|| theme.token("surface"))
+            .unwrap_or(theme.panel)
+    };
     let muted = theme.token("text_secondary").unwrap_or(theme.mut_);
 
     // Toast height: icon + 2×padding.
@@ -102,8 +128,24 @@ pub fn draw_recovery_toast(
 
     // Background pill (no border, no horizontal rules), floating on its e2 shadow.
     let pill_radius: u32 = 8;
-    sankasi_toolkit::elevation::shadow(buf, theme, 2, x, y, width as i32, toast_h, pill_radius as f32, alpha);
+    sankasi_toolkit::elevation::shadow(
+        buf,
+        theme,
+        2,
+        x,
+        y,
+        width as i32,
+        toast_h,
+        pill_radius as f32,
+        alpha,
+    );
     buf.fill_rounded_rect(x, y, width, toast_h as u32, pill_radius, bg);
+    // BL5044: on the Liquid Glass material the toast carries the shared directional
+    // rim light and soft bottom inner shadow (the BL4916 API, not a per-surface copy).
+    if glass {
+        sankasi_toolkit::glass::liquid_rim(buf, x, y, width, toast_h as u32, pill_radius);
+        sankasi_toolkit::glass::liquid_bottom_shadow(buf, x, y, width, toast_h as u32, pill_radius);
+    }
 
     // Accent icon on the left (simple checkmark or info circle).
     let icon_x = x + TOAST_PADDING_V;
@@ -114,7 +156,10 @@ pub fn draw_recovery_toast(
     let text_x = icon_x + icon_size as i32 + 12;
     let text_max_w = width as i32 - text_x - 60; // leave room for dismiss button
     let truncated = fit_text(font, message, text_max_w.max(0) as u32);
-    let baseline_y = y + TOAST_PADDING_V + ((toast_h as f32 - font.line_height()) / 2.0) as i32 + font.ascent() as i32;
+    let baseline_y = y
+        + TOAST_PADDING_V
+        + ((toast_h as f32 - font.line_height()) / 2.0) as i32
+        + font.ascent() as i32;
     draw_text_baseline(buf, font, text_x, baseline_y, &truncated, fg);
 
     // Dismiss button (× glyph) on the right.
@@ -123,7 +168,8 @@ pub fn draw_recovery_toast(
     draw_dismiss_button(buf, btn_x, btn_y, 24, muted, alpha);
 
     // Register hit area for dismiss click.
-    crate::controls::add(btn_x, btn_y, 24, 24, crate::controls::Act::DismissToast); // BL3807: its own action (it reused ClearSearch)
+    crate::controls::add(btn_x, btn_y, 24, 24, crate::controls::Act::DismissToast);
+    // BL3807: its own action (it reused ClearSearch)
 }
 
 /// Draw a simple accent icon (info circle with dot) at the given position.
@@ -160,7 +206,14 @@ fn draw_accent_icon(buf: &mut Renderer, x: i32, y: i32, size: u32, colour: [u8; 
 }
 
 /// Draw a dismiss button (× glyph) at the given position.
-fn draw_dismiss_button(buf: &mut Renderer, x: i32, y: i32, size: u32, colour: [u8; 3], _alpha: f32) {
+fn draw_dismiss_button(
+    buf: &mut Renderer,
+    x: i32,
+    y: i32,
+    size: u32,
+    colour: [u8; 3],
+    _alpha: f32,
+) {
     let half = size as i32 / 2;
     let cx = x + half;
     let cy = y + half;
@@ -200,17 +253,106 @@ mod bl4098_tests {
     // BL4249: dismissal is now 140 ms coordinated reflow (was 220 ms BL4098).
     #[test]
     fn bl4098_dismissal_duration_is_140ms() {
-        assert_eq!(DISMISSAL_MS, 140, "BL4249: dismissal must use 140 ms coordinated reflow");
+        assert_eq!(
+            DISMISSAL_MS, 140,
+            "BL4249: dismissal must use 140 ms coordinated reflow"
+        );
     }
 
     #[test]
     fn bl4098_toast_padding_is_12px() {
-        assert_eq!(TOAST_PADDING_V, 12, "BL4098: vertical padding must be 12 px");
+        assert_eq!(
+            TOAST_PADDING_V, 12,
+            "BL4098: vertical padding must be 12 px"
+        );
     }
 
     #[test]
     fn bl4098_body_font_size_is_13px() {
         assert_eq!(BODY_FONT_SIZE, 13.0, "BL4098: body font size must be 13 px");
+    }
+
+    /// BL5044 (loop16/glass-files-chrome): on the Liquid Glass material the restore
+    /// toast rides the shared window backing (BACKING_BAND through glass_tint, the
+    /// BL4916 API) instead of the opaque menu fill, and carries the shared directional
+    /// rim light on its top edge. Opaque path unchanged (menu fill, no rim).
+    #[test]
+    fn bl5044_glass_toast_rides_the_shared_backing_with_a_rim_light() {
+        let theme = Theme::dark();
+        let mut font = FontCache::new(BODY_FONT_SIZE);
+        let (w, h) = (400u32, 48u32);
+        let x = 20i32;
+        let y = 10i32;
+        #[allow(unused_variables)] // BL4845 warnings sweep
+        let _toast_h = 24 + 2 * TOAST_PADDING_V as u32;
+
+        // opaque: the menu fill, no rim
+        let mut opaque = Renderer::new(w, h);
+        draw_recovery_toast(
+            &mut opaque,
+            &theme,
+            &mut font,
+            x,
+            y,
+            w - 40,
+            "File restored",
+            false,
+            0.0,
+        );
+        let menu = theme
+            .token("menu")
+            .or_else(|| theme.token("surface"))
+            .unwrap_or(theme.panel);
+        let menu_u32 = ((menu[0] as u32) << 16) | ((menu[1] as u32) << 8) | menu[2] as u32;
+        assert_eq!(
+            opaque.pixels()[((y as u32 + 12) * w + (x as u32 + w / 2)) as usize],
+            menu_u32,
+            "opaque toast carries the menu fill"
+        );
+
+        // glass: the shared BACKING_BAND tint over the acrylic key, never the opaque menu fill,
+        // and the top edge is brighter than the interior (the directional rim light)
+        let key = [26u8, 28, 32];
+        sankasi_toolkit::window_focus::set_glass_key(Some(key));
+        let backing = sankasi_toolkit::window_focus::glass_tint(
+            &theme,
+            sankasi_toolkit::window_focus::BACKING_BAND,
+        )
+        .unwrap();
+        let mut glass = Renderer::new(w, h);
+        draw_recovery_toast(
+            &mut glass,
+            &theme,
+            &mut font,
+            x,
+            y,
+            w - 40,
+            "File restored",
+            false,
+            0.0,
+        );
+        sankasi_toolkit::window_focus::set_glass_key(None);
+        let at = |buf: &Renderer, px: u32, py: u32| {
+            buf.pixels()[(py as usize * w as usize + px as usize) as usize]
+        };
+        let backing_u32 =
+            ((backing[0] as u32) << 16) | ((backing[1] as u32) << 8) | backing[2] as u32;
+        assert_eq!(
+            at(&glass, x as u32 + (w - 40) / 2, y as u32 + 12),
+            backing_u32,
+            "glass toast carries the shared band backing, not the opaque menu fill"
+        );
+        let rim_y = y as u32 + 2;
+        let interior = at(&glass, x as u32 + (w - 40) / 2, y as u32 + 8);
+        assert!(
+            sankasi_ui::theme::luminance_y(sankasi_toolkit::render::u32_to_rgb(at(
+                &glass,
+                x as u32 + (w - 40) / 2,
+                rim_y
+            ))) >= sankasi_ui::theme::luminance_y(sankasi_toolkit::render::u32_to_rgb(interior))
+                - 0.02,
+            "the glass toast's top edge carries the rim light"
+        );
     }
 
     #[test]
@@ -219,13 +361,27 @@ mod bl4098_tests {
         let mut font = FontCache::new(BODY_FONT_SIZE);
         let mut buf = Renderer::new(900, 508);
 
-        draw_recovery_toast(&mut buf, &theme, &mut font, 100, 200, 700, "File restored", false, 0.0);
+        draw_recovery_toast(
+            &mut buf,
+            &theme,
+            &mut font,
+            100,
+            200,
+            700,
+            "File restored",
+            false,
+            0.0,
+        );
 
         // Verify non-trivial content was drawn.
         let bg = theme.token("bg").unwrap_or(theme.bg);
         let bg_u32 = ((bg[0] as u32) << 16) | ((bg[1] as u32) << 8) | bg[2] as u32;
         let non_bg = buf.pixels().iter().filter(|&&p| p != bg_u32).count();
-        assert!(non_bg > 100, "BL4098: toast must render visible content ({} non-bg pixels)", non_bg);
+        assert!(
+            non_bg > 100,
+            "BL4098: toast must render visible content ({} non-bg pixels)",
+            non_bg
+        );
     }
 
     #[test]
@@ -235,16 +391,52 @@ mod bl4098_tests {
         let mut buf_half = Renderer::new(900, 508);
         let mut buf_full = Renderer::new(900, 508);
 
-        draw_recovery_toast(&mut buf_full, &theme, &mut font, 100, 200, 700, "File restored", false, 0.0);
-        draw_recovery_toast(&mut buf_half, &theme, &mut font, 100, 200, 700, "File restored", true, 0.5);
+        draw_recovery_toast(
+            &mut buf_full,
+            &theme,
+            &mut font,
+            100,
+            200,
+            700,
+            "File restored",
+            false,
+            0.0,
+        );
+        draw_recovery_toast(
+            &mut buf_half,
+            &theme,
+            &mut font,
+            100,
+            200,
+            700,
+            "File restored",
+            true,
+            0.5,
+        );
 
         // Both frames must render non-trivial content; the dismissing flag is accepted without panic.
         let bg = theme.token("bg").unwrap_or(theme.bg);
         let bg_u32 = ((bg[0] as u32) << 16) | ((bg[1] as u32) << 8) | bg[2] as u32;
-        let full_count = buf_full.pixels().iter().filter(|&&p| (p & 0x00FFFFFF) != bg_u32).count();
-        let half_count = buf_half.pixels().iter().filter(|&&p| (p & 0x00FFFFFF) != bg_u32).count();
-        assert!(full_count > 50, "BL4098: full toast must render visible content ({} pixels)", full_count);
-        assert!(half_count > 50, "BL4098: half-dismissed toast must render visible content ({} pixels)", half_count);
+        let full_count = buf_full
+            .pixels()
+            .iter()
+            .filter(|&&p| (p & 0x00FFFFFF) != bg_u32)
+            .count();
+        let half_count = buf_half
+            .pixels()
+            .iter()
+            .filter(|&&p| (p & 0x00FFFFFF) != bg_u32)
+            .count();
+        assert!(
+            full_count > 50,
+            "BL4098: full toast must render visible content ({} pixels)",
+            full_count
+        );
+        assert!(
+            half_count > 50,
+            "BL4098: half-dismissed toast must render visible content ({} pixels)",
+            half_count
+        );
     }
 
     #[test]
@@ -253,7 +445,17 @@ mod bl4098_tests {
         let mut font = FontCache::new(BODY_FONT_SIZE);
         let mut buf = Renderer::new(900, 508);
 
-        draw_recovery_toast(&mut buf, &theme, &mut font, 100, 200, 700, "Test message", false, 0.0);
+        draw_recovery_toast(
+            &mut buf,
+            &theme,
+            &mut font,
+            100,
+            200,
+            700,
+            "Test message",
+            false,
+            0.0,
+        );
 
         // BL4098: verify the toast is a filled shape with no separate 1-px border stroke.
         // Sample the toast's interior centre and its top/bottom edges (well inside the
@@ -261,14 +463,21 @@ mod bl4098_tests {
         // produce a different colour at the edge.
         let (w, _h) = buf.size_px();
         // BL4129: the toast is a material.popover surface (the menu / overlay role)
-        let surface = theme.token("menu").or_else(|| theme.token("overlay")).or_else(|| theme.token("surface")).unwrap_or(theme.panel);
-        let surface_u32 = ((surface[0] as u32) << 16) | ((surface[1] as u32) << 8) | surface[2] as u32;
+        let surface = theme
+            .token("menu")
+            .or_else(|| theme.token("overlay"))
+            .or_else(|| theme.token("surface"))
+            .unwrap_or(theme.panel);
+        let surface_u32 =
+            ((surface[0] as u32) << 16) | ((surface[1] as u32) << 8) | surface[2] as u32;
         let mid_x = 450u32; // centre of the 700 px toast
         let toast_y = 200i32;
         let toast_h = 24 + 2 * TOAST_PADDING_V;
 
         let pixel_at = |x: u32, y: i32| -> u32 {
-            if y < 0 || y as u32 >= buf.size_px().1 || x >= w { return 0; }
+            if y < 0 || y as u32 >= buf.size_px().1 || x >= w {
+                return 0;
+            }
             buf.pixels()[(y as usize) * (w as usize) + x as usize] & 0x00FFFFFF
         };
 
@@ -340,7 +549,8 @@ pub fn draw_recovery_pill(
     let text_x = x + 12;
     let text_max_w = width as i32 - text_x - PILL_DISMISS_SIZE as i32 - 12;
     let truncated = fit_text(font, message, text_max_w.max(0) as u32);
-    let baseline_y = y + ((PILL_HEIGHT as f32 - font.line_height()) / 2.0) as i32 + font.ascent() as i32;
+    let baseline_y =
+        y + ((PILL_HEIGHT as f32 - font.line_height()) / 2.0) as i32 + font.ascent() as i32;
     draw_text_baseline(buf, font, text_x, baseline_y, &truncated, fg);
 
     // Dismiss × button (18×18 hit target) right-aligned with 8 px padding.
@@ -350,7 +560,13 @@ pub fn draw_recovery_pill(
     draw_dismiss_button(buf, btn_x, btn_y, PILL_DISMISS_SIZE, muted, alpha);
 
     // Register hit area for dismiss click.
-    crate::controls::add(btn_x, btn_y, PILL_DISMISS_SIZE, PILL_DISMISS_SIZE, crate::controls::Act::DismissToast);
+    crate::controls::add(
+        btn_x,
+        btn_y,
+        PILL_DISMISS_SIZE,
+        PILL_DISMISS_SIZE,
+        crate::controls::Act::DismissToast,
+    );
 }
 
 #[cfg(test)]
@@ -362,7 +578,10 @@ mod bl4249_tests {
     /// BL4249: dismissal duration is 140 ms per low-screens-5of5.md §1.
     #[test]
     fn bl4249_dismissal_duration_is_140ms() {
-        assert_eq!(DISMISSAL_MS, 140, "BL4249: dismissal must be 140 ms coordinated reflow");
+        assert_eq!(
+            DISMISSAL_MS, 140,
+            "BL4249: dismissal must be 140 ms coordinated reflow"
+        );
     }
 
     /// BL4249: pill constants match the spec.
@@ -370,7 +589,10 @@ mod bl4249_tests {
     fn bl4249_pill_dimensions_match_spec() {
         assert_eq!(PILL_HEIGHT, 32, "BL4249: pill height must be 32 px");
         assert_eq!(PILL_RADIUS, 6, "BL4249: pill radius must be sm (6 px)");
-        assert_eq!(PILL_DISMISS_SIZE, 18, "BL4249: dismiss hit target must be 18×18 px");
+        assert_eq!(
+            PILL_DISMISS_SIZE, 18,
+            "BL4249: dismiss hit target must be 18×18 px"
+        );
     }
 
     /// BL4249: the reserved height is 32 px while shown, 0 once hidden, and shrinks with the dismissal progress.
@@ -378,9 +600,21 @@ mod bl4249_tests {
     fn bl4249_pill_height_reflects_visibility() {
         assert_eq!(pill_height(true, None), 32, "visible pill must be 32 px");
         assert_eq!(pill_height(false, None), 0, "hidden pill must be 0 px");
-        assert_eq!(pill_height(true, Some(0.0)), 32, "a dismissal that has just started still reserves 32 px");
-        assert_eq!(pill_height(false, Some(0.5)), 16, "half way through the dismissal the pill has half its height");
-        assert_eq!(pill_height(false, Some(1.0)), 0, "a finished dismissal reserves nothing");
+        assert_eq!(
+            pill_height(true, Some(0.0)),
+            32,
+            "a dismissal that has just started still reserves 32 px"
+        );
+        assert_eq!(
+            pill_height(false, Some(0.5)),
+            16,
+            "half way through the dismissal the pill has half its height"
+        );
+        assert_eq!(
+            pill_height(false, Some(1.0)),
+            0,
+            "a finished dismissal reserves nothing"
+        );
     }
 
     /// BL4249: draw_recovery_pill renders without panic and produces visible content.
@@ -391,10 +625,23 @@ mod bl4249_tests {
         let mut buf = Renderer::new_scaled_f(900, 508, 2.0);
         buf.clear(theme.bg);
 
-        draw_recovery_pill(&mut buf, &theme, &mut font, 220, 68, 660, "Items moved to Trash", 0.0);
+        draw_recovery_pill(
+            &mut buf,
+            &theme,
+            &mut font,
+            220,
+            68,
+            660,
+            "Items moved to Trash",
+            0.0,
+        );
 
         let bg_u32 = sankasi_toolkit::render::rgb_to_u32(theme.bg);
         let non_bg = buf.pixels().iter().filter(|&&p| p != bg_u32).count();
-        assert!(non_bg > 200, "BL4249: pill must render visible content ({} non-bg pixels)", non_bg);
+        assert!(
+            non_bg > 200,
+            "BL4249: pill must render visible content ({} non-bg pixels)",
+            non_bg
+        );
     }
 }

@@ -2,6 +2,7 @@
 //! The trigger opens a popover list using sankasi-appui's Dropdown (fast token 140 ms per look-and-feel §9);
 //! a choice writes to logind.conf HandleLidSwitch via polkit-authenticated helper and updates desktop.json.
 //! One list is open at a time; it is drawn last, over the pane.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use sankasi_appui::dropdown::Outcome;
 use sankasi_appui::{ActiveDropdown, Fonts};

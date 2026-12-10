@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: sankasi-image-viewer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-09T00:40:29Z\n"
+"POT-Creation-Date: 2026-12-09T09:18:47Z\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -509,7 +509,7 @@ msgid "Image Viewer"
 msgstr ""
 
 #: image-viewer
-msgid "Image Viewer \\u{2014} Sankasi OS"
+msgid "Image Viewer - Sankasi OS"
 msgstr ""
 
 #: image-viewer

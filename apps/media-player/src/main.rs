@@ -486,7 +486,7 @@ mod bl2862_wiring_tests {
 }
 #[cfg(test)]
 mod bl4992_tests {
-    use super::*;
+    
     use sankasi_media_player::ui;
     use sankasi_toolkit::icons::IconCache;
     use sankasi_toolkit::render::Renderer;
@@ -533,7 +533,7 @@ mod bl4992_tests {
             let playlist = sankasi_media_player::Playlist::new();
             ui::draw_player_frame(&mut buf, &theme, &mut font, &mut icons, &playlist);
             let bg = sankasi_toolkit::render::rgb_to_u32(theme.bg);
-            let (pw, ph) = buf.size_px();
+            let (_pw, _ph) = buf.size_px();
             let ink = buf.pixels().iter().filter(|&&p| p != bg).count();
             assert!(ink > 100, "scale {scale}: the empty state draws ({ink} ink px)");
             // the tile's top and the button's bottom sit inside the logical frame

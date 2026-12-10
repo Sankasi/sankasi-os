@@ -1,4 +1,5 @@
 //! BL1239: calendar and agenda presentation, shared by the live popup and headless render tests.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 use super::*;
 use crate::popover_data as pd;
 use chrono::{Datelike, Month, NaiveDate};
@@ -248,6 +249,11 @@ pub(super) fn nav_ink(secondary: Rgb, primary: Rgb, level: f32) -> Rgb {
 
 /// BL1815: the calendar with each month button's hover level.
 #[allow(clippy::too_many_arguments)]
+/// BL4452/bl4050: the week-number opt-in env var is process-global and read inside the painter; the
+/// bl1815 tests that toggle it serialise over this crate-wide lock (the test module is included twice).
+#[cfg(test)]
+pub(crate) static WK_ENV: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 pub(super) fn draw_levels(
     pixmap: &mut Pixmap,
     text: &mut crate::text::TextRenderer,
@@ -271,9 +277,21 @@ pub(super) fn draw_levels(
     let saved_metrics = text.metrics;
     text.metrics = cosmic_text::Metrics::new(13.0, 20.0);
     month_heading(text, pixmap, pw, display_year, display_month, theme_fg, scale);
+    // BL5093: a clear return-to-today affordance. When a month other than today's is
+    // shown, the month heading wears a capsule ring: it is the return-to-today button
+    // (the whole nav-row band outside the arrows already dispatches shift(-offset),
+    // state.rs; the ring makes that action visible instead of invisible).
+    if month_offset != 0 {
+        ring_rounded_rect(pixmap, pad + 36.0, pad + 2.0, pw - pad * 2.0 - 72.0, 24.0, 12.0, 1.0, border, 0.9, scale);
+    }
+    #[allow(unused_variables)] // BL4845 warnings sweep
     let overlay = theme.token("overlay").unwrap_or(theme.panel);
     for (i, (bx, by, bw, bh)) in pd::cal_nav_rects(pw).iter().enumerate() {
 draw_cal_nav_button_level(pixmap, (*bx, *by, *bw, *bh), theme_hover, nav_hover[i], scale);
+        // BL5093: the arrows carry real glyph weight — 16 px BOLD in their 28 x 28 target
+        // (was a 13 px SEMIBOLD hairline chevron the review called too slight).
+        let saved_arrow = text.metrics;
+        text.metrics = cosmic_text::Metrics::new(16.0, 22.0);
         centred(
             text,
             pixmap,
@@ -285,8 +303,9 @@ draw_cal_nav_button_level(pixmap, (*bx, *by, *bw, *bh), theme_hover, nav_hover[i
             // BL4057: nav arrows use text_primary ink (was text_secondary, too faint).
             nav_ink(theme_fg, theme_fg, nav_hover[i]),
             scale,
-            cosmic_text::Weight::SEMIBOLD,
+            cosmic_text::Weight::BOLD,
         );
+        text.metrics = saved_arrow;
     }
     text.metrics = saved_metrics;
     y += row_h + 4.0;
@@ -416,11 +435,15 @@ draw_cal_nav_button_level(pixmap, (*bx, *by, *bw, *bh), theme_hover, nav_hover[i
         y = draw_status_section_gap(pixmap, y, pw, border, scale);
     }
     // BL1921: the heading in the section-label style, the empty message in the secondary text style under it
+    // BL5093: one content inset — the message aligns with the section label and the day grid (pad), not a private pad + 8.
     section_label(text, pixmap, pad, y, pw - pad * 2.0, UPCOMING_LABEL, theme, scale);
     y += 20.0;
-    secondary_text(text, pixmap, pad + 8.0, y, pw - pad * 2.0 - 8.0, 18.0, pd::CAL_EMPTY_EVENTS, theme, scale);
+    secondary_text(text, pixmap, pad, y, pw - pad * 2.0, 18.0, pd::CAL_EMPTY_EVENTS, theme, scale);
     y + 22.0 + slack
 }
+#[cfg(test)]
+#[path = "bl5093_tests.rs"]
+mod bl5093_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -499,7 +522,9 @@ mod tests {
                     ));
                     let mut text = crate::text::TextRenderer::new(13.0);
                     let end = draw(&mut pm, &mut text, 320.0, date, 0, None, &theme, &[], &[], scale);
-                    assert_eq!(end + 16.0, height as f32, "paint and live popup size agree");
+// BL4932: the Date & Time settings… link (SECTION_GAP + 36 px + PAD) sits under the content.
+                    let link = pd::settings_link_row(end);
+                    assert_eq!(link.top + link.h + pd::PAD, height as f32, "paint and live popup size agree");
                     let grid_y = pd::PAD + pd::ROW_H + 4.0 + 22.0;
                     // BL3954: the date line is 12 px under the last week row the month paints; the block below is fixed (six rows)
                     let date_y = grid_y + weeks as f32 * pd::CAL_ROW_H + pd::SPACE_STEP;
@@ -520,7 +545,7 @@ mod tests {
                     let mut expected = Pixmap::new(pm.width(), pm.height()).unwrap();
                     expected.fill(Color::from_rgba8(theme.panel[0], theme.panel[1], theme.panel[2], 255));
                     let mut text2 = crate::text::TextRenderer::new(13.0);
-                    secondary_text(&mut text2, &mut expected, 24.0, divider_y + 26.0, 280.0, 18.0, pd::CAL_EMPTY_EVENTS, &theme, scale);
+                    secondary_text(&mut text2, &mut expected, 16.0, divider_y + 26.0, 280.0, 18.0, pd::CAL_EMPTY_EVENTS, &theme, scale);
                     let mut msg_ink = 0;
                     for py in ((divider_y + 26.0) * scale) as u32..((divider_y + 44.0) * scale) as u32 {
                         for px in (24.0 * scale) as u32..(304.0 * scale) as u32 {
@@ -588,10 +613,11 @@ mod tests {
         let end = draw(
             &mut pm, &mut text, 320.0, date, 1, None, &theme, &clocks, &events, 1.0,
         );
-        assert_eq!(end + 16.0, height as f32);
+assert_eq!(pd::settings_link_row(end).top + pd::SETTINGS_LINK_H + pd::PAD, height as f32);
         // BL4050: December is five rows: the sixth is slack under the last event
         let slack = (pd::CAL_GRID_WEEKS - pd::month_weeks(2026, 12)) as f32 * pd::CAL_ROW_H;
-        assert_copy(&pm, &theme, 1.0, "Planning", 128.0, height as f32 - pd::PAD - 22.0 - slack, 18.0, theme.fg);
+        // BL4932: the settings… link (SECTION_GAP + 36 px + PAD) sits under the content in the popup height.
+        assert_copy(&pm, &theme, 1.0, "Planning", 128.0, height as f32 - pd::PAD - pd::SETTINGS_LINK_H - pd::SECTION_GAP - 22.0 - slack, 18.0, theme.fg);
         let first = pd::cal_nav_rects(320.0)[0];
         assert_eq!(
             pd::cal_nav_hit(320.0, first.0 + first.2 / 2.0, first.1 + first.3 / 2.0),

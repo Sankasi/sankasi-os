@@ -336,9 +336,10 @@ fn bl1220_visible_glass_and_sharp_text_are_preserved_on_gpu() {
                 "glass must be measured on the layered GPU path"
             );
             let frame = gpu.read_offscreen().expect("BL1220 GPU readback");
-            // BL4918: the parity bound scales with the active tint clamp: the clamp lays up to +0.40 of the tint over the backdrop, and the CPU and GPU round that heavy mix a few levels apart (the old fixed 2 assumed the light +0.06 clamp)
+            // BL4918: the parity bound scales with the active tint clamp: the clamp lays up to +0.40 of the tint over the backdrop, and the CPU and GPU round that heavy mix a few levels apart (the old fixed 2 assumed the light +0.06 clamp).
+            // BL5010: the dark saturations rose to 1.7, and the CPU and GPU round the saturation multiply a few levels apart too, so the base rises from 2 to 6 on both looks (the light popover measures 3)
                     let clamp_delta = crate::shell::glass::clamp_log().iter().map(|(_, d)| *d).fold(0.0f32, f32::max);
-                    let parity = 2 + (12.0 * clamp_delta).ceil() as i32;
+                    let parity = 6 + (12.0 * clamp_delta).ceil() as i32;
                     let mut opaque_glyphs = 0;
             for y in 4..r.height - 4 {
                 for x in 4..r.width - 4 {
@@ -619,7 +620,7 @@ fn bl4201_the_light_theme_glass_values_are_locked() {
     let locked: [(&str, f64, f64, f64, Option<f64>); 5] = [
         ("bar", 48.0, 1.45, 0.38, Some(0.05)),
         ("chrome", 48.0, 1.45, 0.38, None),
-        ("popover", 52.0, 1.5, 0.38, Some(0.05)),
+        ("popover", 60.0, 1.5, 0.40, Some(0.05)),
         ("launcher", 52.0, 1.5, 0.38, Some(0.05)),
         ("notification", 52.0, 1.5, 0.38, Some(0.05)),
     ];
@@ -636,11 +637,11 @@ fn bl4201_the_light_theme_glass_values_are_locked() {
     }
     // and the dark values of the ruling
     let dark: [(&str, f64, f64, f64, [u64; 3]); 5] = [
-        ("bar", 44.0, 1.5, 0.32, [14, 14, 20]),
-        ("chrome", 44.0, 1.5, 0.32, [14, 14, 20]),
-        ("popover", 48.0, 1.6, 0.34, [16, 16, 22]),
-        ("launcher", 48.0, 1.6, 0.34, [14, 14, 20]),
-        ("notification", 48.0, 1.6, 0.34, [16, 16, 22]),
+        ("bar", 44.0, 1.7, 0.32, [14, 14, 20]),
+        ("chrome", 44.0, 1.7, 0.32, [14, 14, 20]),
+        ("popover", 60.0, 1.7, 0.40, [16, 16, 22]),
+        ("launcher", 48.0, 1.7, 0.34, [14, 14, 20]),
+        ("notification", 48.0, 1.7, 0.34, [16, 16, 22]),
     ];
     for (name, blur, sat, tint, rgb) in dark {
         let v = &m[name];
@@ -653,4 +654,182 @@ fn bl4201_the_light_theme_glass_values_are_locked() {
             assert_eq!(l, 0.0, "{name}: no dark lift");
         }
     }
+}
+
+/// BL5065 (docs/backlog.md, design-review/2026-12-09-1248 proposal 2): a high-contrast text pattern
+/// behind the calendar (popover) material must be unreadable through the glass - low local contrast -
+/// while the material still transmits. Both looks, the CPU composed path.
+#[test]
+#[serial_test::serial(gpu)]
+fn bl5065_popover_blurs_backdrop_text_until_unreadable() {
+    for dark in [true, false] {
+        let mut s = state(dark);
+        // the "window" behind the popover: a high-contrast backdrop with dense Inter text like Files metadata
+        let mut behind = vec![255u8; (W * H * 4) as usize];
+        for y in 0..H {
+            for x in 0..W {
+                let v = if x / 4 % 2 == 0 { 0 } else { 255 };
+                behind[((y * W + x) * 4) as usize..((y * W + x) * 4 + 3) as usize].fill(v);
+            }
+        }
+        let c = rgb(&role(dark, "text_primary"));
+        for line in 0..6 {
+            draw_aa_text(
+                &mut behind,
+                W,
+                H,
+                20,
+                20 + line * 26,
+                "Meeting notes 9 December 2026",
+                [c[0], c[1], c[2], 255],
+                &inter_font_weight(600.0),
+                17.0,
+            );
+        }
+        layer(&mut s, 1, ShellKind::Wallpaper, Rect { x: 0, y: 0, width: W, height: H }, 0, "wallpaper".into(), behind);
+        // the popover over it, its own client pixels the plain popover material
+        let r = Rect { x: 96, y: 60, width: W - 192, height: 200 };
+        let material = "popover";
+        let tint = (if dark { crate::shell::glass::material_tint_rgb(material) } else { None })
+            .unwrap_or_else(|| rgb(&role(dark, "overlay")));
+        let alpha = (sankasi_ui::theme::tokens()["material"][material]["tint_alpha"]
+            [if dark { "dark" } else { "light" }]
+            .as_f64()
+            .unwrap()
+            * 255.0) as u8;
+        let pixel = [
+            ((tint[0] as u16 * alpha as u16 + 127) / 255) as u8,
+            ((tint[1] as u16 * alpha as u16 + 127) / 255) as u8,
+            ((tint[2] as u16 * alpha as u16 + 127) / 255) as u8,
+            alpha,
+        ];
+        layer(&mut s, 2, ShellKind::Launcher, r, 50, "sankasi-datetime-menu", pixel.repeat((r.width * r.height) as usize));
+        let frame = capture_screenshot(&s).unwrap();
+        // max adjacent-column luma step across the popover interior: a readable text stroke would step tens of levels
+        let mut contrast = 0.0f64;
+        for y in r.y as u32 + 8..r.y as u32 + r.height - 8 {
+            for x in r.x as u32 + 8..r.x as u32 + r.width - 9 {
+                contrast = contrast.max((luma(&frame, x, y) - luma(&frame, x + 1, y)).abs());
+            }
+        }
+        eprintln!("BL5065 dark={dark}: max local contrast behind popover {contrast:.2}/255");
+        assert!(
+            contrast <= 4.0,
+            "dark={dark}: backdrop text stays legible through the popover: max local contrast {contrast:.2}"
+        );
+    }
+}
+
+/// BL5096 (loop23/calendar-frost): the calendar popover must defeat text legibility from the
+/// FIRST entrance frame to the settled state - the 2026-12-09-1722 review found Files file
+/// dates readable through the glass even after BL5065 (43-motion-popover-open and -settled).
+/// The popover frost's EFFECTIVE radius is doubled (popover_frost_blur, the equivalent of a
+/// second downsampled pass) and the radius is not part of the 140 ms entry animation, so the
+/// composed frame carries the full frost at alpha 1 as well as settled. Asserts the max
+/// adjacent-column luma contrast of dense 12 px text under the popover stays unreadable
+/// (<= 4/255) in both states and both looks, while the blurred colour still transmits
+/// (the frosted frame is not the opaque tint).
+#[test]
+#[serial_test::serial(gpu)]
+fn bl5096_popover_frost_defeats_text_legibility_from_first_frame_to_settled() {
+    for dark in [true, false] {
+        let mut s = state(dark);
+        // the "window" behind the popover: a bright backdrop with dense Inter text like Files metadata
+        let mut behind = vec![255u8; (W * H * 4) as usize];
+        let c = rgb(&role(dark, "text_primary"));
+        for line in 0..6 {
+            draw_aa_text(
+                &mut behind,
+                W,
+                H,
+                20,
+                20 + line * 26,
+                "Meeting notes 9 December 2026",
+                [c[0], c[1], c[2], 255],
+                &inter_font_weight(600.0),
+                17.0,
+            );
+        }
+        layer(&mut s, 1, ShellKind::Wallpaper, Rect { x: 0, y: 0, width: W, height: H }, 0, "wallpaper".into(), behind);
+        // the calendar popover over it, its own client pixels the plain popover material
+        let r = Rect { x: 96, y: 60, width: W - 192, height: 200 };
+        let material = "popover";
+        let tint = (if dark { crate::shell::glass::material_tint_rgb(material) } else { None })
+            .unwrap_or_else(|| rgb(&role(dark, "overlay")));
+        let alpha = (sankasi_ui::theme::tokens()["material"][material]["tint_alpha"]
+            [if dark { "dark" } else { "light" }]
+            .as_f64()
+            .unwrap()
+            * 255.0) as u8;
+        let pixel = [
+            ((tint[0] as u16 * alpha as u16 + 127) / 255) as u8,
+            ((tint[1] as u16 * alpha as u16 + 127) / 255) as u8,
+            ((tint[2] as u16 * alpha as u16 + 127) / 255) as u8,
+            alpha,
+        ];
+        layer(&mut s, 2, ShellKind::Launcher, r, 50, "sankasi-datetime-menu", pixel.repeat((r.width * r.height) as usize));
+        // the frost is on from the first entrance frame: the blur radius does not ease in
+        assert_eq!(
+            crate::shell::glass::popover_frost_blur(),
+            crate::shell::glass::material_blur("popover") * 2,
+            "BL5096: the popover frost's effective radius is doubled from frame 1 (no blur animation)"
+        );
+        let frame = capture_screenshot(&s).unwrap();
+        // max adjacent-column luma step across the popover interior: a readable text stroke steps tens of levels
+        let mut contrast = 0.0f64;
+        for y in r.y as u32 + 8..r.y as u32 + r.height - 8 {
+            for x in r.x as u32 + 8..r.x as u32 + r.width - 9 {
+                contrast = contrast.max((luma(&frame, x, y) - luma(&frame, x + 1, y)).abs());
+            }
+        }
+        eprintln!("BL5096 dark={dark}: max local contrast behind popover {contrast:.2}/255");
+        assert!(
+            contrast <= 4.0,
+            "dark={dark}: file dates stay legible through the calendar popover: max local contrast {contrast:.2}"
+        );
+        // the frost keeps blurred colour: the composed glass is not the flat opaque tint
+        let centre = r.y as u32 + r.height / 2;
+        let transmitted = (r.x as u32 + 16..r.x as u32 + r.width - 16)
+            .map(|x| luma(&frame, x, centre))
+            .fold((f64::MAX, f64::MIN), |(lo, hi), v| (lo.min(v), hi.max(v)));
+        assert!(
+            transmitted.1 - transmitted.0 > 2.0,
+            "dark={dark}: the frost must still transmit blurred colour, not flatten to the tint: {transmitted:?}"
+        );
+    }
+}
+
+/// BL5127 (loop26/calendar-frost-gpu-path): the calendar popover is registered
+/// as ShellKind::ControlCentre with namespace "sankasi-calendar", but it opens
+/// from the top bar and needs the popover family's doubled frost
+/// (popover_frost_blur) so backdrop text is unreadable on the GPU path. The
+/// GPU render loop calls surface_blur_radius(ss.kind, &ss.namespace, base_r)
+/// for shell surfaces; material_of must return "popover" for the calendar so
+/// the doubled radius is applied on both CPU and GPU paths, not the
+/// control_centre material's base radius.
+#[test]
+fn bl5127_calendar_popover_uses_the_popover_material_for_doubled_frost() {
+    use crate::shell::glass::{material_of, popover_frost_blur, surface_blur_radius};
+    use crate::state::ShellKind;
+    // The calendar popover must map to the "popover" material, not "control_centre".
+    assert_eq!(
+        material_of(ShellKind::ControlCentre, "sankasi-calendar"),
+        Some("popover"),
+        "BL5127: the calendar popover must use the popover material for doubled frost"
+    );
+    // surface_blur_radius must return the doubled popover frost, not the base control_centre blur.
+    let base_r = 20u32; // a representative output radius
+    let effective = surface_blur_radius(ShellKind::ControlCentre, "sankasi-calendar", base_r);
+    assert_eq!(
+        effective,
+        popover_frost_blur(),
+        "BL5127: surface_blur_radius for the calendar must equal popover_frost_blur() ({effective} vs {})",
+        popover_frost_blur()
+    );
+    // The Control Centre panel itself must still use its own material.
+    assert_eq!(
+        material_of(ShellKind::ControlCentre, "sankasi-control-centre"),
+        Some("control_centre"),
+        "BL5127: the Control Centre panel keeps its own material"
+    );
 }

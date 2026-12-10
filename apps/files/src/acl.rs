@@ -6,6 +6,7 @@
 //! return [`AclError::Unsupported`] so callers can show a clear message instead of a raw errno.
 //!
 //! The public surface is structured data — no shell strings, no parsing of `getfacl` output.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use std::ffi::{CStr, CString};
 use std::fmt;

@@ -1,6 +1,6 @@
 //! BL1690: the Sound pane's sliders sit inside their cards with the room the review asked for.
 use super::*;
-use super::SoundItem::{Action, Card, Helper, Slider};
+use super::SoundItem::{Card, Helper, Slider};
 use crate::sound::{AppVolume, SoundDevice, SoundState};
 
 fn state() -> SoundState {

@@ -6,6 +6,7 @@
 //! glyph 48×48 `text_muted`; title "Folder Not Found" in `title3` 18/24 w650;
 //! body "'{path}' does not exist or has been moved." in `body` 13/18
 //! `text_secondary`; buttons "Go Home" (`accent` fill) and "Dismiss" (ghost).
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 // ---------------------------------------------------------------------------
 // Constants — geometry

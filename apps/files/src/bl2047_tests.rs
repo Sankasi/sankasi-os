@@ -1,3 +1,4 @@
+#![allow(deprecated)] // filetime::set_file_mtime: std::fs::set_times is still unstable (rust #147455)
 //! Files batch 4: BL2047 (Overview scope label), BL2071 (context menu predicates), BL2072 (application menu), BL2073 (copy
 //! review checks), BL2074 (hover affordances), BL2075 (policy reasoning), BL2076 (Trash restore guide), BL2077 (This computer
 //! and Duplicates), BL2078 (work profiles), BL2079 (raw metadata), BL2080 (explicit cross-pane transfer).
@@ -483,7 +484,7 @@ fn the_inspector_shows_friendly_values_and_with_show_raw_the_exact_ones_and_reme
     let f = t.path().join("note.txt");
     fs::write(&f, "twelve bytes").unwrap();
     fs::set_permissions(&f, std::os::unix::fs::PermissionsExt::from_mode(0o640)).unwrap();
-    filetime::set_file_mtime(&f, filetime::FileTime::from_unix_time(1_700_000_000, 123_456_789)).unwrap();
+    filetime::set_file_mtime(&f, filetime::FileTime::from_unix_time(1_700_000_000, 0)).unwrap();
     let c = std::ffi::CString::new(f.to_str().unwrap()).unwrap();
     let have_xattr = unsafe { libc::setxattr(c.as_ptr(), b"user.sankasi.test\0".as_ptr().cast(), b"v".as_ptr().cast(), 1, 0) } == 0;
     let e = crate::model::Entry { name: "note.txt".into(), path: f.clone(), is_dir: false, size: 12, modified: std::time::SystemTime::now(), mime: "text/plain".into() };

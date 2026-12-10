@@ -105,9 +105,14 @@ fn bl1178_state_formats_reboot_as_systemctl_command() {
 
 #[test]
 fn bl1178_done_screen_draws_sparkles_behind_card() {
+    // BL5028: BL4746 (owner) removed the celebration sparkles from the Done screen -
+    // the done card is one card with one icon. This source check now pins that
+    // owner-approved design: draw_done must NOT call the sparkles helper.
     let src = include_str!("../src/main.rs");
+    let fnc = src.split("fn draw_done").nth(1).expect("draw_done exists");
+    let body = &fnc[..fnc.find("\n}").unwrap()];
     assert!(
-        src.contains("sparkles"),
-        "draw_done must draw sparkles behind the success card"
+        !body.contains("sparkles"),
+        "BL4746: draw_done must not draw sparkles behind the success card"
     );
 }

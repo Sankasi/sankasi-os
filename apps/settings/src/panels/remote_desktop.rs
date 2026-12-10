@@ -5,6 +5,7 @@
 //! toggle, resolution limit dropdown; connection history list with IP, timestamp,
 //! duration; firewall rule auto-created when enabled.
 //! Design decision: port field read-only with copy button to prevent accidental change.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use sankasi_toolkit::render::Renderer;
 use sankasi_toolkit::text::FontCache;

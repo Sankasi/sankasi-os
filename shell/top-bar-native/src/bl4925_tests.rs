@@ -1,6 +1,7 @@
 //! BL4925 (ux/launcher-group-badge-all): the Terminal group tile's count badge anchors to the//! icon's bottom-right corner (not the tile's, which dropped it below the label on 88 px tiles),//! the Recent shelf shows no Terminal entry while the Terminal group tile exists (the group is//! the Terminal, never a second "Terminal" tile), and the tab chip ("All ⇥") in the search//! pill is clickable: its hit rect is where draw_launcher paints the chip, and a click returns to//! the All tab with the keyboard selection on the grid's first tile.
 
 use crate::launcher_grid::{self as lg, TABS};
+#[allow(unused_imports)] // BL4845 warnings sweep
 use crate::launcher_layout::{group_terminals, Layout, TERMINAL_FOLDER};
 use sankasi_app_discovery::DiscoveredApp;
 
@@ -16,23 +17,26 @@ fn app(id: &str, name: &str, terminal: bool) -> DiscoveredApp {
     }
 }
 
-/// BL4925: the badge sits inside the icon's own corner — its right edge 4 px inside the icon's
-/// right edge and its bottom edge 4 px inside the icon's bottom edge, so it can never fall below
-/// the label however tall the tile is.
+/// BL5088 (supersedes BL4925's icon-corner anchor): the badge sits in the tile's FIXED TOP-RIGHT
+/// SLOT, outside the icon artwork — its right edge 2 px inside the tile's right edge and its top
+/// edge 2 px below the tile's top, so it never overlaps the drawing it counts at any tile height.
 #[test]
-fn bl4925_badge_anchors_to_the_icon_corner_not_the_tile() {
+fn bl5088_badge_anchors_to_the_tile_top_right_slot_outside_the_artwork() {
     let tile_w = lg::TILE_W;
+    let (bx, by) = lg::count_badge_center(0.0, 0.0, tile_w);
+    assert!(((bx + lg::BADGE_D / 2.0) - (tile_w - lg::BADGE_INSET)).abs() < 0.01,
+        "badge right edge {} is 2 px inside the tile's right edge {}", bx + lg::BADGE_D / 2.0, tile_w);
+    assert!(((by - lg::BADGE_D / 2.0) - lg::BADGE_INSET).abs() < 0.01,
+        "badge top edge {} is 2 px below the tile's top", by - lg::BADGE_D / 2.0);
+    // the icon artwork (32 px, centred at ICON_TOP) is never under the badge: the two rectangles
+    // do not overlap in 2D (the badge may touch the icon's right edge at most)
     let ix = (tile_w - lg::ICON_PX) / 2.0;
     let iy = lg::ICON_TOP;
-    let (bx, by) = lg::count_badge_center(ix, iy);
-    let icon_right = ix + lg::ICON_PX;
-    let icon_bottom = iy + lg::ICON_PX;
-    assert!((icon_right - (bx + lg::BADGE_D / 2.0) - lg::BADGE_INSET).abs() < 0.01,
-        "badge right edge {} is 4 px inside the icon's right edge {}", bx + lg::BADGE_D / 2.0, icon_right);
-    assert!((icon_bottom - (by + lg::BADGE_D / 2.0) - lg::BADGE_INSET).abs() < 0.01,
-        "badge bottom edge {} is 4 px inside the icon's bottom edge {}", by + lg::BADGE_D / 2.0, icon_bottom);
-    // and the whole badge stays within the icon's bottom edge minus nothing below the label area
-    assert!(by + lg::BADGE_D / 2.0 <= icon_bottom + 0.01, "the badge never dips under the icon", );
+    let (badge_l, badge_r, badge_t, badge_b) = (bx - lg::BADGE_D / 2.0, bx + lg::BADGE_D / 2.0, by - lg::BADGE_D / 2.0, by + lg::BADGE_D / 2.0);
+    let (icon_r, icon_b) = (ix + lg::ICON_PX, iy + lg::ICON_PX);
+    let clear = badge_l >= icon_r - 0.01 || badge_t >= icon_b - 0.01 || badge_r <= ix + 0.01 || badge_b <= iy - 0.01;
+    assert!(clear,
+        "the badge ({badge_l},{badge_t})-({badge_r},{badge_b}) never overlaps the icon ({ix},{iy})-({icon_r},{icon_b})");
 }
 
 /// BL4925: with the Terminal group tile in the grid, no terminal emulator (by any of its ids —

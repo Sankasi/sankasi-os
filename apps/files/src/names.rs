@@ -1,6 +1,7 @@
 //! BL1767: file names as people read them. Names that are not valid UTF-8 are shown with an escaped placeholder
 //! (`bad\xFF.txt`) and stay operable (operations use the raw path, never the displayed text); names in right-to-left scripts
 //! are wrapped in isolation marks so they cannot reorder the path around them.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 use std::borrow::Cow;
 use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;

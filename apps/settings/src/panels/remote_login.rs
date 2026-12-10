@@ -377,7 +377,7 @@ mod tests {
         assert!(state.add_key("").is_err(), "empty key must be rejected");
         // Use a temp dir so we don't touch real ~/.ssh
         let tmp = tempfile::tempdir().unwrap();
-        let ak_path = tmp.path().join("authorized_keys");
+        let _ak_path = tmp.path().join("authorized_keys");
         // Monkey-patch isn't possible, so test the logic directly
         state.authorized_keys.push("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5 test@host".into());
         assert_eq!(state.authorized_keys.len(), 1);

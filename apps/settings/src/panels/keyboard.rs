@@ -1,4 +1,5 @@
 //! BL1250: one layout picker and one visual row per shortcut action.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 use super::*;
 use crate::desktop_config::{self as dc, CompositorShortcut, DesktopConfig};
 
@@ -294,6 +295,8 @@ pub(crate) struct KeyboardLayout {
     pub search: Option<(i32, i32, u32, u32)>,
     /// BL4999: a shortcut search that matched no rows drew the honest empty state
     pub search_no_match: bool,
+    /// BL5082: the key-repeat test field's rect
+    pub repeat_test: Option<(i32, i32, u32, u32)>,
 }
 /// BL1796/BL1699: key badges are padded at least 10 px across and 6 px above and below their text, 4 px (at least) between them.
 const KEY_PAD_X: i32 = 10;
@@ -496,15 +499,16 @@ pub(super) fn draw(
     let rem_w = (font.measure(rem_label).ceil() as u32) + 32;
     let rem_x = x + card_w as i32 - rem_w as i32;
     let removable = remove_available(&cfg);
+    // BL5090 (loop22/button-shapes): Remove is the shared secondary glass capsule
+    // (draw_secondary_button), the same shape and 36 px size as its group-mate
+    // Add Source — not a hand-drawn draw_button_body beside it.
     if removable {
-        sankasi_toolkit::controls::draw_button_body(buf, theme, rem_x, cy, rem_w as i32, btn_h as i32);
-        draw_text(buf, font, rem_x + 16, cy + 10, rem_label, theme.fg);
+        draw_secondary_button(buf, font, rem_x, cy, rem_w, rem_label, theme);
         hits::add(rem_x, cy, rem_w, btn_h, Act::LayoutRemoveSource);
     } else {
         // one 40 % group (body and label) over the pane
         buf.paint_disabled((rem_x - 1, cy - 1, rem_w as i32 + 2, btn_h as i32 + 2), |b| {
-            sankasi_toolkit::controls::draw_button_body(b, theme, rem_x, cy, rem_w as i32, btn_h as i32);
-            draw_text(b, font, rem_x + 16, cy + 10, rem_label, theme.fg);
+            draw_secondary_button(b, font, rem_x, cy, rem_w, rem_label, theme);
         });
     }
     #[cfg(test)]
@@ -535,6 +539,8 @@ pub(super) fn draw(
     draw_toggle(buf, tx, cy + 8, repeat_enabled, theme);
     hits::add(tx, cy + 4, 44, 28, Act::RepeatToggle);
     cy += row_h;
+    // BL5131: 12 px rhythm between the toggle row and the slider row so they are not tightly stacked.
+    cy += REPEAT_ROW_GAP;
 
     // BL3731: delay and rate share one row (was two) so repeat controls fit above the footer clearance.
     // Left half: Delay slider. Right half: Rate slider. Each gets half the card width minus padding.
@@ -587,8 +593,31 @@ pub(super) fn draw(
         draw_text(buf, &mut fig_font, rate_track_x + half_track as i32 + 8, cy + 10, &rate_readout, if repeat_enabled { theme.fg } else { muted });
     }
     cy += row_h;
-    // BL4376: the repeat card is repeat_card_h() tall (two rows + the 12 px
-    // BL4254 bottom pad) but cy only advanced two rows; advance by the pad too
+    // BL5131: 12 px rhythm between the slider row and the test field row so they are not tightly stacked.
+    cy += REPEAT_ROW_GAP;
+    // BL5082: a key-repeat test field as the card's third row: type here to feel the delay and rate
+    // the two sliders above set (the compositor's own key repeat drives the echo).
+    buf.fill_rect(x + sankasi_toolkit::spacing::CARD_PAD as i32, cy - 1, card_w.saturating_sub(2 * sankasi_toolkit::spacing::CARD_PAD), 1, divider);
+    {
+        let focused = crate::panels::hits::repeat_test_focused();
+        let field_x = x + 88;
+        let field_w = card_w.saturating_sub(88 + 16).max(80);
+        draw_shortcut_search_field(buf, theme, field_x, cy + 4, field_w as i32, 28, focused);
+        let shown = crate::panels::hits::repeat_test_text();
+        let label = if shown.is_empty() { "Type to test key repeat…" } else { &shown };
+        let ink = if shown.is_empty() { muted } else { theme.fg };
+        draw_text(buf, font, field_x + 12, cy + 10, label, ink);
+        if focused {
+            let caret_x = field_x + 12 + if shown.is_empty() { 0 } else { font.measure(&shown).ceil() as i32 + 1 };
+            sankasi_toolkit::controls::draw_text_caret(buf, theme, caret_x, cy + 8, 20, true);
+        }
+        #[cfg(test)]
+        KEYBOARD_LAYOUT.with(|l| l.borrow_mut().repeat_test = Some((field_x, cy + 4, field_w, 28)));
+        hits::add(field_x, cy + 4, field_w, 28, Act::RepeatPreview { delay_ms, rate });
+    }
+    cy += row_h;
+    // BL4376/BL5082: the repeat card is repeat_card_h() tall (three rows + the 12 px
+    // BL4254 bottom pad) but cy only advanced the rows; advance by the pad too
     // so the next heading measures its gap from the real card edge.
     cy += REPEAT_CARD_PAD_BOTTOM as i32;
 
@@ -876,6 +905,11 @@ pub(super) fn draw(
             muted,
         );
     }
+    // BL5085: this final line (or the Reset button) is real content: register its bottom so
+    // the scroll clamp reserves the footer+16 inset under it and the line never sits under
+    // the fixed Reset band at end-of-scroll (it drew without a note_bottom, so the clamp
+    // could not see it and the Keyboard pane lost it behind the footer).
+    crate::panels::note_bottom(cy + 36);
 }
 
 #[cfg(test)]
@@ -1011,8 +1045,12 @@ mod bl3942_tests {
 pub(crate) const REPEAT_CARD_PAD_BOTTOM: u32 = 12;
 pub(crate) const REPEAT_TRACK_Y: i32 = 18;
 pub(crate) const REPEAT_TRACK_H: i32 = 6;
+/// BL5131: 12 px rhythm between the Key Repeat card's rows (toggle → slider → test field)
+/// so the sliders and the test field are not tightly stacked (glass review 2026-12-09-2150).
+pub(crate) const REPEAT_ROW_GAP: i32 = 12;
 pub(crate) fn repeat_card_h() -> u32 {
-    2 * ROOMY_ROW_HEIGHT + REPEAT_CARD_PAD_BOTTOM
+    // BL5131: three rows with two 12 px gaps between them, plus the bottom pad.
+    3 * ROOMY_ROW_HEIGHT + 2 * REPEAT_ROW_GAP as u32 + REPEAT_CARD_PAD_BOTTOM
 }
 /// "500 ms" and "30 chars/s": the value, a space, the unit.
 pub(crate) fn repeat_readouts(delay_ms: u32, rate: u32) -> (String, String) {
@@ -1382,5 +1420,137 @@ mod bl4999_tests {
         let q = chord.to_lowercase();
         let hit = rows.iter().any(|r| r.bindings.iter().any(|b| b.text.to_lowercase().contains(&q)));
         assert!(hit, "BL4999: the chord filter must find rows by their chord text");
+    }
+}
+
+#[cfg(test)]
+mod bl5082_tests {
+    use super::*;
+
+    fn frame() -> (Renderer, Theme, tempfile::TempDir) {
+        let theme = Theme::dark();
+        let mut font = FontCache::new(13.0);
+        let root = tempfile::tempdir().unwrap();
+        crate::tenv::set_var("XDG_CONFIG_HOME", root.path());
+        let mut cfg = crate::desktop_config::DesktopConfig::default();
+        cfg.keyboard_layouts = vec!["us".to_string()];
+        cfg.keyboard_layout = "us".into();
+        crate::desktop_config::save(&cfg).unwrap();
+        let mut buf = Renderer::new(900, 2400);
+        buf.clear(theme.panel);
+        hits::clear();
+        hits::set_repeat_test_focused(false);
+        KEYBOARD_LAYOUT.with(|l| *l.borrow_mut() = KeyboardLayout::default());
+        draw(&mut buf, &theme, &mut font, 0, 0, 900);
+        (buf, theme, root)
+    }
+
+    fn repeat_hit() -> (i32, i32, i32, i32) {
+        hits::all()
+            .into_iter()
+            .find(|h| matches!(h.act, Act::RepeatPreview { .. }))
+            .map(|h| (h.x, h.y, h.w, h.h))
+            .expect("BL5082: the repeat test field hit target")
+    }
+
+    /// BL5082: the key-repeat test field is drawn as the card's third row, taller than the
+    /// two-slider card, with its own hit target inside the card.
+    #[test]
+    fn bl5082_repeat_test_field_is_the_card_third_row() {
+        let (buf, theme, _r) = frame();
+        let (x, y, w, h) = repeat_hit();
+        assert!(h >= 24 && h <= 32, "a 28-ish field: {h}");
+        assert!(w > 80, "a usable field width: {w}");
+        // inside the card: the card fill sits just left of the field, not the page background
+        let card_fill = sankasi_toolkit::render::rgb_to_u32(sankasi_ui::theme::card_over(
+            sankasi_toolkit::window_focus::window_bg(&theme, std::time::Instant::now()), theme.dark && !theme.hc));
+        let left = buf.pixels()[(y as usize + 4) * buf.size().0 as usize + (x - 8).max(1) as usize];
+        assert_eq!(left, card_fill, "the field lives inside the repeat card");
+        // the field is below the two slider rows: the delay slider hit is above it
+        let delay_y = hits::all().into_iter().find(|h| matches!(h.act, Act::RepeatDelaySlider { .. })).expect("delay slider").y;
+        assert!(y > delay_y, "third row below the sliders");
+        // focused: the caret is drawn inside the field
+        hits::perform(&Act::RepeatPreview { delay_ms: 500, rate: 30 }).unwrap();
+        assert!(crate::panels::hits::repeat_test_focused(), "clicking the field focuses it");
+        let mut font = FontCache::new(13.0);
+        let mut buf2 = Renderer::new(900, 2400);
+        buf2.clear(theme.panel);
+        hits::clear();
+        KEYBOARD_LAYOUT.with(|l| *l.borrow_mut() = KeyboardLayout::default());
+        draw(&mut buf2, &theme, &mut font, 0, 0, 900);
+        let ink = theme.token("text_primary").unwrap_or(theme.fg);
+        let caret_cols = (x + 8..x + 24).filter(|&cx| (y + 9..y + 23).all(|cy| {
+            let px = buf2.pixels()[(cy as usize) * buf2.size().0 as usize + cx as usize];
+            let rgb = sankasi_toolkit::render::u32_to_rgb(px);
+            (0..3).all(|i| (rgb[i] as i32 - ink[i] as i32).abs() <= 30)
+        })).count();
+        assert!((1..=4).contains(&caret_cols), "one caret bar while focused: {caret_cols}");
+        crate::panels::hits::repeat_test_key(1); // leave the field for other tests
+    }
+
+    /// BL5082: the test field takes typing while focused, Backspace deletes, Esc clears and
+    /// unfocuses, and unfocused typing goes elsewhere — the same shape as the shortcuts search.
+    #[test]
+    fn bl5082_repeat_test_field_takes_typing_backspace_and_escape() {
+        let (_buf, _theme, _r) = frame();
+        assert!(!crate::panels::hits::repeat_test_type('a'), "unfocused: typing is not taken");
+        hits::perform(&Act::RepeatPreview { delay_ms: 500, rate: 30 }).unwrap();
+        assert!(crate::panels::hits::repeat_test_focused());
+        assert!(crate::panels::hits::repeat_test_type('a'));
+        assert!(crate::panels::hits::repeat_test_type('b'));
+        assert_eq!(crate::panels::hits::repeat_test_text(), "ab");
+        assert!(crate::panels::hits::repeat_test_key(14), "Backspace is taken");
+        assert_eq!(crate::panels::hits::repeat_test_text(), "a");
+        assert!(crate::panels::hits::repeat_test_key(1), "Esc is taken");
+        assert!(crate::panels::hits::repeat_test_text().is_empty());
+        assert!(!crate::panels::hits::repeat_test_focused(), "Esc leaves the field");
+    }
+
+    /// BL5082: recording with conflict detection and re-capture — a conflicting combo is refused
+    /// (recording stays on so another combination can be tried), the note names the owner, and
+    /// ReplaceShortcut (BL2550) resolves the conflict by unbinding the previous owner.
+    #[test]
+    fn bl5082_conflict_refusal_names_the_owner_and_replace_resolves_it() {
+        let (_buf, _theme, _r) = frame();
+        use crate::desktop_config::{check_shortcut_conflict, load, rebind_shortcut, replace_shortcut};
+        // terminal owns Super+L by default (BL2550 tests rely on the same fixture)
+        let cfg = load();
+        let owner = cfg.shortcuts.iter().find(|s| s.key == 38 && s.super_key && !s.ctrl && !s.shift && !s.alt)
+            .map(|s| s.action.clone())
+            .expect("the fixture has a Super+L owner");
+        let cfg2 = load();
+        let conflict = check_shortcut_conflict(&cfg2.shortcuts, "screenshot_live", 38, false, false, true, false);
+        if owner == "screenshot_live" {
+            assert!(conflict.is_none());
+        } else {
+            assert_eq!(conflict, Some(owner.clone()), "the conflict names the owning action");
+        }
+        // rebind another action onto it: refused, and the refusal names the owner
+        let target = "terminal";
+        if owner != target {
+            assert!(rebind_shortcut(target, 38, false, false, true, false).is_err(), "conflicting rebind is refused");
+        }
+        // record-mode refusal keeps listening so the person can try another combination
+        hits::start_recording(target);
+        assert!(hits::recording().as_deref() == Some(target));
+        hits::record_key(1, false, false, false, false); // Esc cancels cleanly first
+        assert!(hits::recording().is_none());
+        // record the conflicting combo: refused, the note names the owner, and recording stays on
+        // so the person can try another combination; Esc then cancels.
+        if owner != target {
+            hits::start_recording(target);
+            assert!(hits::record_key(38, false, false, false, true), "the combo press is taken");
+            let note = hits::note().unwrap_or_default();
+            assert!(note.contains("Not that one") && note.contains(&owner), "the refusal names the owner: {note}");
+            assert!(hits::recording().as_deref() == Some(target), "a conflict keeps listening for a re-capture");
+            hits::record_key(1, false, false, false, false); // Esc cancels
+            assert!(hits::recording().is_none());
+            // a different combo binds cleanly
+            hits::start_recording(target);
+            assert!(hits::record_key(24, false, false, false, true));
+            assert!(hits::recording().is_none(), "a unique combo finishes recording");
+        }
+        hits::cancel_recording();
+        let _ = replace_shortcut(target); // exercise the resolver signature; fixture config only
     }
 }

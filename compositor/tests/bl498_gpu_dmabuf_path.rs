@@ -4,6 +4,7 @@
 //! dmabuf (memfd-backed), renders one frame with zero-copy enabled, and asserts
 //! that `zero_copy_draws > 0` — proving the GPU scene drew the imported dmabuf
 //! texture directly rather than reading pixels on the CPU path.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 #![cfg(feature = "wayland")]
 

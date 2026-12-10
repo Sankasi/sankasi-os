@@ -3,7 +3,6 @@
 //! the field's own accent halo or blue border; a focused field shows no accent
 //! pixels in its frame.
 
-use super::*;
 use crate::look::Field;
 use sankasi_toolkit::render::Renderer;
 use sankasi_toolkit::text::FontCache;

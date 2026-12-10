@@ -160,7 +160,7 @@ pub fn draw(
         crate::design::button_themed_enabled(buf, theme, font, mx + mw - 84, ry + 18, 72, 28, rm_label, rm_bg, rm_colour, !offline && state.removing.is_none());
         // BL512: tooltip under the buttons when offline explaining they are disabled.
         if offline {
-            dt(buf, font, mx + mw - 168, ry + 50, "No connection \u{2014} install and remove are disabled", muted);
+            dt(buf, font, mx + mw - 168, ry + 50, "No connection - install and remove are disabled", muted);
         }
     }
 }
@@ -368,7 +368,7 @@ mod tests {
     fn installed_children_do_not_overflow() {
         let theme = Theme::dark();
         let mut font = FontCache::new(13.0);
-        let mut state = crate::state::StoreState::new();
+        let state = crate::state::StoreState::new();
         let w: u32 = 1200;
         let h: u32 = 800;
         let mut buf = Renderer::new(w, h);

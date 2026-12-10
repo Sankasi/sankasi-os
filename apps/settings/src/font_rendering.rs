@@ -8,6 +8,7 @@
 //!
 //! Design decision: expose tuning for accessibility and display quality
 //! preferences.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use std::path::PathBuf;
 

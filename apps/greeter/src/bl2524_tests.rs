@@ -66,7 +66,7 @@ fn bl2524_xorg_session_persists_type_and_sets_xdg_env() {
  .expect("BL2524: Xorg session must be discovered");
 
  // Construct a minimal LoginState with the discovered sessions and our remembered file.
- let mut login = LoginState {
+ let login = LoginState {
  sessions: discovered,
  selected_session: xorg_idx,
  remembered_file: Some(remembered_file.clone()),

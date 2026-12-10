@@ -28,14 +28,16 @@ fn bl2022_one_primary_action_in_the_report_group_and_a_long_revision_is_middle_c
     let header_y = TEXT_LOG.with(|l| l.borrow().iter().find(|(t, _, _)| t == "System Report").map(|(_, _, y)| *y)).expect("the System Report header");
     let primaries: Vec<String> = PRIMARY_LOG.with(|l| l.borrow().iter().filter(|(_, y)| *y > header_y).map(|(t, _)| t.clone()).collect());
     assert_eq!(primaries, ["Copy report"], "exactly one primary-emphasis action in the group");
-    let secondaries: Vec<String> = SECONDARY_LOG.with(|l| l.borrow().iter().map(|(t, _)| t.clone()).collect());
+    // BL5090: Copy All moved onto the hero action row (the same baseline as Check for Updates), so
+    // it also logs as secondary; the group's secondary is still Save to Files — filter to the group.
+    let secondaries: Vec<String> = SECONDARY_LOG.with(|l| l.borrow().iter().filter(|(_, y)| *y > header_y).map(|(t, _)| t.clone()).collect());
     assert_eq!(secondaries, ["Save to Files"]);
 
     // BL3916 (design spec 2): the Build value is never cut: its first line is whole (wrapped beyond 48 characters), no ellipsis
     let full = format!("202611280629 \u{b7} {REV}");
     let lines = super::build_value_lines(&full);
     assert!(lines.iter().all(|l| !l.contains('\u{2026}')) && lines.concat() == full, "the whole value, wrapped: {lines:?}");
-    let at = full.clone();
+    let _at = full.clone();
     // Copy returns the full revision
     let copied = crate::system_info::copy_text();
     assert!(copied.contains(&REV[1..]), "the copied text has the whole revision: {copied}");

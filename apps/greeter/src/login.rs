@@ -3,6 +3,7 @@
 //! Users are read from /etc/passwd, filtered to uid >= 1000.
 //! The greetd socket path defaults to /run/greetd.sock but honours GREETD_SOCK.
 //! Communication uses sankasi_sankasi_greetd_ipc::codec::SyncCodec on a raw UnixStream.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use sankasi_greetd_ipc::codec::SyncCodec;
 use sankasi_greetd_ipc::{Request, Response};

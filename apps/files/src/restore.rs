@@ -1,8 +1,10 @@
+#![allow(deprecated)] // filetime::set_file_mtime: std::fs::set_times is still unstable (rust #147455)
 //! BL2689: restore dialog lists backup versions by timestamp with file count and size;
 //! browse button opens version contents in a read-only tree; restore target defaults to
 //! the original location with conflict resolution (Skip / Overwrite / Rename). The
 //! restore preview shows a diff summary and extraction uses the same staging-then-merge
 //! safety as archive_extract so a cancelled or failed run changes nothing.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -343,7 +345,7 @@ fn unique_path(base: &Path) -> PathBuf {
 mod bl2689_tests {
     use super::*;
     use std::fs;
-    use std::io::Write;
+    
 
     fn make_fixture_backup(dir: &Path, name: &str, files: &[(&str, &[u8])]) -> PathBuf {
         let archive = dir.join(name);

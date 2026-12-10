@@ -5,6 +5,7 @@
 //! ≥ medium and both new-password fields match. Strength meter uses three
 //! segments: weak/danger, medium/warning, strong/success. Meter fill animates
 //! with light.settle (200 ms) per fluid.md Appendix B.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 // ---------------------------------------------------------------------------
 // Dialog dimensions

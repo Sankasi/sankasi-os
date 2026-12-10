@@ -23,7 +23,7 @@ impl UnlockError {
     pub fn message(&self) -> String {
         match self {
             UnlockError::WrongPassword => "Password does not match keyring".to_string(),
-            UnlockError::Corrupted => "Keyring data corrupted \u{2014} create a new keyring".to_string(),
+            UnlockError::Corrupted => "Keyring data corrupted - create a new keyring".to_string(),
             UnlockError::Other(m) => m.clone(),
         }
     }

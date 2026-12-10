@@ -5,6 +5,7 @@
 //! renders with base token (220 ms) fade-in per look-and-feel.md §9.
 //!
 //! Design decision: ship changelog as markdown so it is readable outside the app.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 /// BL3396: Slow token duration for Music window open animation (look-and-feel.md §9).
 pub const WINDOW_OPEN_ANIM_MS: u64 = 360;

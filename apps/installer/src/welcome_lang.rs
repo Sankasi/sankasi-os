@@ -2,6 +2,7 @@
 //! over English name, 48 px rows) on the left, the live preview of the hovered or chosen language on the right, a 1 px divider between. The
 //! preview and the step's own words cross-fade over `base` (220 ms) when the language is chosen and over `fast` (140 ms) when it is hovered;
 //! Arabic, Urdu and Hebrew mirror the preview. Only this step's own strings are translated (the table below): the other steps still speak English.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use crate::interact::{self, Hit, LANGUAGES, LANG_CHANGE_TRANSITION_MS};
 use crate::look;

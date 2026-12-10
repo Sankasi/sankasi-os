@@ -10,7 +10,7 @@ use crate::model::Entry;
 use sankasi_toolkit::render::Renderer;
 use sankasi_toolkit::text::FontCache;
 use std::path::PathBuf;
-use std::time::{Duration, Instant, SystemTime};
+use std::time::SystemTime;
 
 fn entry(name: &str, is_dir: bool) -> Entry {
     Entry {

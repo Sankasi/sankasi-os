@@ -5,6 +5,7 @@
 //! Frosted frames retain the compositor backdrop. Selected rows use the shared
 //! opaque selected role, contrast edge and readable accent marker.
 //! Drives are enumerated from sysfs/proc at startup and refreshed on demand.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use sankasi_toolkit::render::Renderer;
 use sankasi_toolkit::text::FontCache;
@@ -751,11 +752,11 @@ impl Sidebar {
             theme.token("sidebar_card").unwrap_or_else(|| sidebar_card_fallback(theme))
         };
         let muted = sankasi_ui::theme::tune_contrast(theme.token("mut").unwrap_or(theme.mut_), surface, 4.5);
-        let fg = if frosted { sankasi_toolkit::vibrancy::acrylic_text_color(theme) } else { theme.fg };
+        let _fg = if frosted { sankasi_toolkit::vibrancy::acrylic_text_color(theme) } else { theme.fg };
         let secondary = theme.token("secondary")
             .map(|c| sankasi_ui::theme::tune_contrast(c, surface, 4.5))
             .unwrap_or_else(|| sankasi_ui::theme::tune_contrast(theme.mut_, surface, 4.5));
-        let accent = theme.accent;
+        let _accent = theme.accent;
         let accent_fg = sankasi_toolkit::controls::selected_row_solid_fg(theme);
         let line = theme.token("line").unwrap_or([52, 49, 47]);
         let card_w = width.saturating_sub(16);
@@ -1070,8 +1071,8 @@ impl Sidebar {
                 } else {
                     drive.used_label()
                 };
-                draw_storage_row_with_label_width(buf, font, card_x, ry, card_w, &name, &free_text, &used_text, fraction, colour,
-                    if fraction >= 0.90 { capacity_colour } else { muted }, capacity_colour, track, false, row_w);
+                draw_storage_row_with_label_width(buf, font, icons, theme, card_x, ry, card_w, &name, &free_text, &used_text, fraction, colour,
+                    if fraction >= 0.90 { capacity_colour } else { muted }, capacity_colour, track, false, row_w, drive.is_removable);
                 // BL1677: the lock badge, left of the word "Locked" (symbol plus text, never colour alone)
                 if locked {
                     let free_w = font.measure(&free_text).ceil() as u32;
@@ -1246,9 +1247,9 @@ fn fit_text(font: &mut FontCache, text: &str, max_w: u32) -> String {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn draw_storage_row(buf:&mut Renderer,font:&mut FontCache,card_x:i32,y:i32,card_w:u32,name:&str,
-    free_text:&str,used_text:&str,fraction:f32,colour:[u8;3],muted:[u8;3],accent:[u8;3],line:[u8;3],divider:bool) {
-    draw_storage_row_with_label_width(buf,font,card_x,y,card_w,name,free_text,used_text,fraction,colour,muted,accent,line,divider,card_w);
+fn draw_storage_row(buf:&mut Renderer,font:&mut FontCache,icons:&mut sankasi_toolkit::icons::IconCache,theme:&Theme,card_x:i32,y:i32,card_w:u32,name:&str,
+    free_text:&str,used_text:&str,fraction:f32,colour:[u8;3],muted:[u8;3],accent:[u8;3],line:[u8;3],divider:bool,is_removable:bool) {
+    draw_storage_row_with_label_width(buf,font,icons,theme,card_x,y,card_w,name,free_text,used_text,fraction,colour,muted,accent,line,divider,card_w,is_removable);
 }
 
 // The Eject control reserves label space, while the capacity bar keeps its full row width.
@@ -1262,6 +1263,8 @@ fn system_drive_once(mut drives: Vec<Drive>) -> Vec<Drive> {
 fn draw_storage_row_with_label_width(
     buf: &mut Renderer,
     font: &mut FontCache,
+    icons: &mut sankasi_toolkit::icons::IconCache,
+    theme: &Theme,
     card_x: i32,
     y: i32,
     _card_w: u32,
@@ -1275,10 +1278,28 @@ fn draw_storage_row_with_label_width(
     line: [u8; 3],
     divider: bool,
     label_width: u32,
+    is_removable: bool,
 ) {
+    // BL5112: storage rows share the same icon-tile geometry as places/network
+    // rows — a 24×24 colourful tile at card_x + 16, with the label indented
+    // past it at icon_x + 24 + 4. The tile uses the drive-harddisk icon for
+    // fixed drives and drive-removable-media for removable ones.
+    let pad: i32 = 16;
+    let slot_size: i32 = 24;
+    let icon_x = card_x + pad;
+    let icon_y = y + (STANDARD_ROW_H - slot_size) / 2;
+    let icon_name = if is_removable { "drive-removable-media" } else { "drive-harddisk" };
+    let hue = if is_removable { "sky" } else { "slate" };
+    let tile = sankasi_toolkit::icon_tile::IconTile::new(hue, icon_name, slot_size, 6.0);
+    sankasi_toolkit::icon_tile::icon_tile(buf, theme, icons, &tile, icon_x, icon_y, sankasi_toolkit::icon_tile::TileState::Rest);
+    // Shift the content area right by the tile width + gap so the name and bar
+    // start at the same x as places/network row labels.
+    let content_offset = slot_size + 4;
+    let shifted_card_x = card_x + content_offset;
+    let shifted_label_width = label_width.saturating_sub(content_offset as u32);
     let free_w = font.measure(free_text).ceil() as u32;
     let used_w = font.measure(used_text).ceil() as u32;
-    let l = storage_row_layout_for(card_x, label_width, y, free_w, used_w);
+    let l = storage_row_layout_for(shifted_card_x, shifted_label_width, y, free_w, used_w);
     let shown = fit_text(font, name, l.name_max_w);
     draw_text(buf, font, &shown, l.name_x, l.text_y, colour, false);
     draw_text(buf, font, free_text, l.free_x, l.text_y, muted, false);
@@ -1325,6 +1346,7 @@ fn row_radius() -> f32 {
         sankasi_toolkit::controls::spec::radius("sidebar_item"), 4.0)
 }
 
+#[allow(private_interfaces)] // BL4845 warnings sweep
 pub(crate) fn row_shape(x: i32, y: i32, w: u32, h: u32) -> Option<RowShape> {
     let (w, h) = (w.saturating_sub(8), h.saturating_sub(4));
     (w >= 4 && h >= 4).then(|| RowShape { x: x + 4, y: y + 2, w, h, radius: row_radius() })
@@ -1444,7 +1466,7 @@ fn draw_sidebar_row(
 }
 
 /// BL278: map a Files sidebar place label to its icon name.
-fn icon_name_for_place(label: &str) -> &'static str {
+pub(crate) fn icon_name_for_place(label: &str) -> &'static str {
     match label {
         "Home" => "home",
         "Desktop" => "desktop",
@@ -1490,7 +1512,7 @@ fn hue_for_place(label: &str) -> &'static str {
 /// docs/design/icons/colourful-everywhere.md §4. Replaces the mono 28×28 glyph
 /// of BL3982. The tile uses the shared icon_tile primitive (BL4084) which enforces
 /// the gloss ban by construction.
-fn draw_sidebar_row_with_icon(
+pub(crate) fn draw_sidebar_row_with_icon(
     buf: &mut Renderer,
     font: &mut FontCache,
     icons: &mut sankasi_toolkit::icons::IconCache,
@@ -1514,9 +1536,23 @@ fn draw_sidebar_row_with_icon(
     // BL4728: every primary place uses the SAME colourful tile treatment
     // (BL4085/BL4250), so the PLACES list reads as one consistent column of
     // icons — the old Documents single-tone exception is gone.
-    let hue = hue_for_place(label);
-    let tile = sankasi_toolkit::icon_tile::IconTile::new(hue, icon_name, slot_size, 6.0);
-    sankasi_toolkit::icon_tile::icon_tile(buf, theme, icons, &tile, icon_x, icon_y, sankasi_toolkit::icon_tile::TileState::Rest);
+    // BL5061 (review 1110 proposal 6: "Documents has no sidebar artwork"): the
+    // Documents row gets its own colourful folder artwork — the same
+    // folder-documents-color icon the file list uses for the folder — so it no
+    // longer reads as a second Home (both were emerald tiles with different
+    // glyphs that rendered alike at 20 px). Other places keep the uniform tiles.
+    if label == "Documents" {
+        if let Some(bmp) = icons.get("folder-documents-color", slot_size as u32, [0, 0, 0]) {
+            sankasi_toolkit::icons::blit_icon(buf, &bmp, icon_x, icon_y);
+        } else {
+            let tile = sankasi_toolkit::icon_tile::IconTile::new(hue_for_place(label), icon_name, slot_size, 6.0);
+            sankasi_toolkit::icon_tile::icon_tile(buf, theme, icons, &tile, icon_x, icon_y, sankasi_toolkit::icon_tile::TileState::Rest);
+        }
+    } else {
+        let hue = hue_for_place(label);
+        let tile = sankasi_toolkit::icon_tile::IconTile::new(hue, icon_name, slot_size, 6.0);
+        sankasi_toolkit::icon_tile::icon_tile(buf, theme, icons, &tile, icon_x, icon_y, sankasi_toolkit::icon_tile::TileState::Rest);
+    }
 
     if collapsed {
         return; // BL1712: the icon strip carries no labels (the name is the row's tooltip)
@@ -1594,7 +1630,7 @@ mod tests {
     #[test]
     fn refresh_drives_updates_total_rows() {
         let mut s = Sidebar::new();
-        let before = s.total_rows;
+        let _before = s.total_rows;
         s.refresh_drives();
         assert_eq!(s.total_rows, s.places.len() + s.drives.len());
         assert!(s.total_rows >= s.places.len());
@@ -2088,7 +2124,7 @@ mod bl_usb_sidebar_tests {
         // BL4251: use the live geometry so the test tracks gap changes automatically.
         let first = s.storage_first_row_y();
         assert_eq!(s.click(first + 10).as_deref(), Some("/"));
-        let mut none = sidebar_with(vec![]);
+        let none = sidebar_with(vec![]);
         assert_eq!(none.storage_row_at(first + 10), None, "BL3948: no storage rows without extra drives");
     }
 
@@ -2153,7 +2189,7 @@ mod bl_usb_sidebar_tests {
     /// BL387 (BL3948: reversed): with no removable drive the sidebar paints no storage block at all, so no "No drives" label.
     #[test]
     fn bl387_no_drives_paints_no_empty_state_label() {
-        let mut s = sidebar_with(vec![]);
+        let s = sidebar_with(vec![]);
         let theme = Theme::dark();
         let mut buf = Renderer::new(200, 1100);
         buf.clear(theme.token("bg").unwrap_or(theme.bg));
@@ -2441,8 +2477,9 @@ mod bl1224_tests {
         let mut buf = Renderer::new(240, 60);
         buf.clear(theme.panel);
         let track = theme.token("line_strong").unwrap_or(theme.line);
-        draw_storage_row(&mut buf, &mut font, 8, 8, 224, "USB", "500 MB free", "500 MB used", 0.5,
-                         theme.fg, theme.mut_, theme.accent, track, false);
+        let mut icons = sankasi_toolkit::icons::IconCache::new();
+        draw_storage_row(&mut buf, &mut font, &mut icons, &theme, 8, 8, 224, "USB", "500 MB free", "500 MB used", 0.5,
+                         theme.fg, theme.mut_, theme.accent, track, false, true);
         let l = storage_row_layout(8, 224, 8, font.measure("500 MB free").ceil() as u32);
         let (x, y, w, _) = l.bar;
         let painted: Vec<_> = (0..60).filter(|&row| buf.pixels()[(row * 240 + x as u32 + w / 4) as usize] == rgb_to_u32(theme.accent)).collect();
@@ -2628,7 +2665,7 @@ mod bl589_list_tests {
         // Set selected beyond the places count so no row's selected fill
         // covers the card background pixels we want to sample.
         sidebar.selected = usize::MAX;
-        let model = crate::model::FileModel::new();
+        let _model = crate::model::FileModel::new();
         let mut buf = Renderer::new(1280, 900);
         buf.clear(theme.bg);
         sidebar.draw(
@@ -2641,7 +2678,7 @@ mod bl589_list_tests {
             None,
         );
 
-        let bg_u32 = rgb_to_u32(theme.bg);
+        let _bg_u32 = rgb_to_u32(theme.bg);
         // BL3808: dark-elevation addendum 4 gives [51, 52, 54]; old fallback was [30, 33, 38].
         let card_fill = theme.token("sidebar_card").unwrap_or([51, 52, 54]);
         let card_fill_u32 = rgb_to_u32(card_fill);
@@ -2816,7 +2853,7 @@ mod bl2356_storage_row_tests {
 
     #[test]
     fn the_used_label_stays_inside_its_36_px_row_below_the_first_line_and_clear_of_the_next_row() {
-        let mut font = FontCache::new(13.0);
+        let font = FontCache::new(13.0);
         for free in ["179 GB free", "500 MB free", ""] {
             let l = storage_row_layout(8, 216, 100, font.measure(free).ceil() as u32);
             assert!(l.used_label_y >= l.text_y + 16, "the used label is below the 16 px name and free line: {} vs {}", l.used_label_y, l.text_y + 16);
@@ -2927,7 +2964,7 @@ mod bl1712_sidebar_tests {
     /// 2 px focus ring appears only after keyboard navigation and goes with the next pointer event.
     #[test]
     fn selected_place_has_a_marker_and_no_ring_until_the_keyboard_is_used() {
-        use sankasi_toolkit::controls::{focus_ring_color, selected_row_solid_bg, selection_indicator_color, spec};
+        use sankasi_toolkit::controls::{selected_row_solid_bg, selection_indicator_color, spec};
         crate::layout::set_window_w(1920);
         crate::layout::reset_sidebar_w();
         let theme = Theme::dark();
@@ -3498,7 +3535,7 @@ mod bl4250_tests {
         use sankasi_toolkit::render::Renderer;
         for dark in [true, false] {
             let theme = if dark { sankasi_ui::theme::Theme::dark() } else { sankasi_ui::theme::Theme::light() };
-            for (label, icon) in [("Home", "home"), ("Documents", "document"), ("Downloads", "download"), ("Trash", "trash"), ("Network", "network")] {
+            for (label, icon) in [("Home", "home"), ("Downloads", "download"), ("Music", "music"), ("Trash", "trash"), ("Network", "network")] {
                 let mut buf = Renderer::new_scaled(300, 36, 2);
                 buf.clear(theme.panel);
                 let mut font = sankasi_toolkit::text::FontCache::new(13.0);
@@ -3560,7 +3597,7 @@ mod bl4513_tests {
         let line_c = sankasi_toolkit::render::rgb_to_u32(
             theme.token("line").unwrap_or(theme.line),
         );
-        let panel_c = sankasi_toolkit::render::rgb_to_u32(theme.panel);
+        let _panel_c = sankasi_toolkit::render::rgb_to_u32(theme.panel);
 
         // The rightmost column (x = width - 1) must be the line colour, not panel
         let right_x = width as usize - 1;
@@ -3666,3 +3703,6 @@ mod bl4709_tests {
         assert!(tile_ink, "BL4709: an expanded NETWORK row must paint the standard tile icon");
     }
 }
+
+#[path = "bl5112_probe.rs"]
+mod bl5112_probe;

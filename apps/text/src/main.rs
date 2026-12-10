@@ -873,7 +873,7 @@ mod tests {
         fs::write(&p1, "a").unwrap();
         fs::write(&p2, "b").unwrap();
 
-        let mut doc = Document::open(&p1).unwrap();
+        let doc = Document::open(&p1).unwrap();
         assert_eq!(doc.recent_files().len(), 1);
         assert_eq!(doc.recent_files()[0], p1);
 

@@ -123,7 +123,7 @@ fn a_move_to_a_place_without_atomic_move_shows_copy_verify_delete_and_runs_that_
     // the same move to a place that can move atomically is a plain rename with no plan
     let mut w = Win::new(&local);
     select_names(&mut w, &["b.txt"]);
-    let inode = fs::metadata(local.join("b.txt")).unwrap().ino();
+    let _inode = fs::metadata(local.join("b.txt")).unwrap().ino();
     w.key(45, false, true, false);
     fs::create_dir(local.join("dest")).unwrap();
     w.model.navigate_to(local.join("dest").to_str().unwrap());

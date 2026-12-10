@@ -2,8 +2,7 @@
 //! base-token (220 ms) open animation, 1 px edge_definition border, close-pane
 //! expands remaining pane.
 
-use super::*;
-use crate::tabs::{SplitDirection, TabManager};
+use crate::tabs::TabManager;
 use crate::config::TermConfig;
 
 fn test_config() -> TermConfig {

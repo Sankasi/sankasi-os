@@ -839,8 +839,8 @@ mod tests {
         let a = t["material"]["chrome"]["tint_alpha"]["dark"]
             .as_f64()
             .unwrap();
-        // BL4201: the dark chrome tint is 0.52 (was 0.64)
-        assert!((0.5..=0.88).contains(&c.glass_opacity) && (c.glass_opacity - a).abs() < 0.001);
+        // BL5033: the BL4916 Liquid Glass chrome tint dropped to 0.32 dark, so the band follows it (SSD chrome paints the same token)
+        assert!((0.2..=0.88).contains(&c.glass_opacity) && (c.glass_opacity - a).abs() < 0.001);
     }
 
     #[test]

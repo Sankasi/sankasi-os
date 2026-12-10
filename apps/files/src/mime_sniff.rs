@@ -3,6 +3,7 @@
 //! `file`), with a small built-in rule set when that database is missing. Properties shows it beside the type the
 //! extension claims and warns on a mismatch (a `.jpg` that is an executable); Open With and the default open use the
 //! detected type when the extension is missing or wrong.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use std::collections::HashMap;
 use std::io::Read;

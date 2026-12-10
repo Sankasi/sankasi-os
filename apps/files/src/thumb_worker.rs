@@ -4,6 +4,7 @@
 //! the parent kills it at a timeout. Every verdict (a thumbnail, or a refusal naming why) comes back with the worker's own log, so a
 //! denied socket or write is on record. PDFs go through `pdftoppm`; an image is decoded in a confined forked helper after its
 //! declared size is checked, so a decompression bomb is refused before anything is allocated for it.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 use std::io::Read;
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};

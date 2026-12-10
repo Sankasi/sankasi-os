@@ -2,8 +2,10 @@
 //! Night Light, Airplane, Display), brightness and volume sliders, battery status, an output selector and a now-playing strip. This file is the data side
 //! (what each tile says, the layout, the keyboard order, the system reads and writes); draw.rs draws it from the same
 //! numbers, so drawing, clicks and tests cannot drift apart.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 #[cfg(test)]
+#[allow(unused_imports)] // BL4845 warnings sweep
 use crate::popover_data::Row;
 
 pub const WIDTH: f32 = 340.0;
@@ -16,6 +18,9 @@ pub const GROUP_H: f32 = 52.0;
 pub const STATUS_ROW_H: f32 = 48.0;
 pub const MEDIA_H: f32 = 68.0;
 pub const RADIUS: f32 = 14.0;
+/// BL5084: utility toggles (Airplane, Dark Mode) are glass circles with their label under them.
+pub const CIRCLE_D: f32 = 52.0;
+pub const CIRCLE_H: f32 = 78.0;
 /// BL3084: long-press threshold (ms) on a tile to open its Settings pane instead of toggling.
 pub const LONG_PRESS_MS: u64 = 500;
 
@@ -139,6 +144,23 @@ impl Tile {
     }
 }
 
+impl CcData {
+    /// BL5092 (loop22/status-copy, review 2026-12-09-1544): the tile title shows the active
+    /// connection type — a machine with no Wi-Fi hardware on a cable is titled "Ethernet",
+    /// not "Wi-Fi"; every other tile keeps its static title.
+    pub fn tile_title(&self, t: Tile) -> String {
+        if t == Tile::Wifi
+            && self.tile_state(t) == TileState::Unavailable
+            && self.wired
+            && !self.wifi_adapter
+        {
+            "Ethernet".into()
+        } else {
+            t.title().to_string()
+        }
+    }
+}
+
 /// The state of one tile: on (accent), off, or not available on this machine (dimmed, does nothing).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TileState {
@@ -167,6 +189,10 @@ pub struct CcData {
     pub brightness: Option<u8>,
     pub volume: u8,
     pub muted: bool,
+    /// BL5075: false when there is no output device - the volume row then shows the shared
+    /// honest wording (sankasi_audio_state::NO_OUTPUT_DEVICE) instead of a percentage, the
+    /// same state the volume popover and Settings > Sound read.
+    pub has_output: bool,
     pub battery: Option<u8>,
     pub charging: bool,
     pub battery_time: String,
@@ -177,6 +203,8 @@ pub struct CcData {
     pub night_k: u32,
     pub title: String,
     pub artist: String,
+    /// BL5055: the MPRIS album-art file (from mpris:artUrl, a file:// URL), resolved to a local path.
+    pub art: Option<std::path::PathBuf>,
 }
 
 impl CcData {
@@ -222,7 +250,10 @@ impl CcData {
             (Tile::Wifi, TileState::Unavailable) if self.airplane && self.wifi_adapter => "Airplane Mode".into(),
             (Tile::Bluetooth, TileState::Unavailable) if self.airplane && self.bt_available => "Airplane Mode".into(),
             // BL4934: plain words that explain the missing hardware and what to do
-            (Tile::Wifi, TileState::Unavailable) => if self.wired { "Ethernet connected".into() } else if self.airplane { "Wi-Fi is turned off by Airplane Mode".into() } else { "This computer has no Wi-Fi; use Ethernet".into() },
+            // BL5092 (loop22/status-copy, review 2026-12-09-1544): the tile title names the
+            // connection type (see tile_title), so the subtitle states the state only —
+            // "Ethernet connected" under a Wi-Fi heading mixed categories.
+            (Tile::Wifi, TileState::Unavailable) => if self.wired { "Connected".into() } else if self.airplane { "Wi-Fi is turned off by Airplane Mode".into() } else { "This computer has no Wi-Fi; use Ethernet".into() },
             // BL3084: show connected SSID, "Not Connected" when on but no network, or "Off" when disabled.
             (Tile::Wifi, TileState::On) => if self.wifi_network.is_empty() { "Not Connected".into() } else { self.wifi_network.clone() },
             (Tile::Wifi, _) => "Off".into(),
@@ -236,8 +267,10 @@ impl CcData {
             (Tile::NightLight, _) => "Off".into(),
             (Tile::Airplane, TileState::On) => "Radios off".into(),
             (Tile::Airplane, _) => "Off".into(),
-            (Tile::DarkMode, TileState::On) => "Dark".into(),
-            (Tile::DarkMode, _) => "Light".into(),
+            // BL5092: "Dark Mode / Dark" repeated itself; the subtitle names what the
+            // toggle switches to instead of restating the current mode.
+            (Tile::DarkMode, TileState::On) => "Switch to Light".into(),
+            (Tile::DarkMode, _) => "Switch to Dark".into(),
             (Tile::Display, _) => "Mirror and arrange".into(),
         }
     }
@@ -289,21 +322,24 @@ pub fn layout_with(media: bool, detail_rows: usize) -> CcLayout {
 /// BL4804: the layout with the machine's hardware known — sections without their
 /// hardware (no audio sink, no battery) are compact status rows, not tall groups.
 pub fn layout_hw(media: bool, detail_rows: usize, has_output: bool, has_battery: bool) -> CcLayout {
-    // Wi-Fi, Bluetooth and DND use §2.4 full-width status rows. Keep the
-    // remaining feature tiles and all existing action/keyboard indices.
-    // BL4804/BL4898: Dark Mode and Display are full-width tiles under Night
-    // Light and Airplane, so their second lines stay inside their cards.
+    // BL5084 (owner reference control-centre-liquid-glass.webp): the tile layout model is
+    // shape-driven — the connectivity group is generous full-width glass capsule rows,
+    // Night Light is a full-width capsule tile (it carries its detail chevron and its
+    // kelvin subtitle), the pure utility toggles (Airplane, Dark Mode) are circles with
+    // their label underneath, and Display (a card with a subtitle, not a toggle) stays a
+    // full-width tile. All existing action/keyboard indices are kept in order.
     let row_h = crate::status_menu::TOGGLE_ROW_H;
-    let feature_top = PAD + 3.0 * (row_h + GAP);
-    let tiles: Vec<Row2> = (0..TILES.len()).map(|i| {
-        if i < 3 { Row2 { x: PAD, y: PAD + i as f32 * (row_h + GAP), w: WIDTH - 2.0 * PAD, h: row_h } }
-        else if i >= 5 { Row2 { x: PAD, y: feature_top + (i - 4) as f32 * (TILE_H + GAP), w: WIDTH - 2.0 * PAD, h: TILE_H } }
-        else { let n = i - 3; Row2 {
-            x: PAD + n as f32 * (TILE_W + GAP),
-            y: feature_top, w: TILE_W, h: TILE_H,
-        } }
+    let night_y = PAD + 3.0 * (row_h + GAP);
+    let circle_y = night_y + TILE_H + GAP;
+    let display_y = circle_y + CIRCLE_H + GAP;
+    let tiles: Vec<Row2> = (0..TILES.len()).map(|i| match i {
+        0..=2 => Row2 { x: PAD, y: PAD + i as f32 * (row_h + GAP), w: WIDTH - 2.0 * PAD, h: row_h },
+        3 => Row2 { x: PAD, y: night_y, w: WIDTH - 2.0 * PAD, h: TILE_H },
+        4 => Row2 { x: PAD, y: circle_y, w: TILE_W, h: CIRCLE_H },
+        5 => Row2 { x: PAD + TILE_W + GAP, y: circle_y, w: TILE_W, h: CIRCLE_H },
+        _ => Row2 { x: PAD, y: display_y, w: WIDTH - 2.0 * PAD, h: TILE_H },
     }).collect();
-    let mut y = feature_top + 3.0 * (TILE_H + GAP);
+    let mut y = display_y + TILE_H + GAP;
     let full = WIDTH - PAD * 2.0;
     let detail = if detail_rows > 0 {
         let r = Row2 { x: PAD, y, w: full, h: detail_rows as f32 * DETAIL_ROW_H + DETAIL_PAD * 2.0 };
@@ -427,6 +463,9 @@ pub enum DetailAction {
     Settings(&'static str),
     /// BL2560: open the Connect to Hidden Network dialog.
     HiddenNetwork,
+    /// BL5054: turn Do Not Disturb on for a timed span: `hours` from now, or
+    /// `tomorrow` runs to the next midnight.
+    DndTimed { hours: u32, tomorrow: bool },
 }
 
 /// BL2560: security type for hidden network connections.
@@ -766,7 +805,13 @@ pub fn build_detail(t: Tile, d: &DetailData) -> Vec<DetailRow> {
             rows.push(DetailRow::new("Arrange displays", "Position and resolution", false, DetailAction::Settings("--displays")));
             rows
         }
-        Tile::Dnd | Tile::Airplane | Tile::DarkMode => Vec::new(),
+        // BL5054: the timed Do Not Disturb choices (macOS Focus): the tile toggles,
+        // the chevron opens the timed options; the plain toggle is still the tile itself.
+        Tile::Dnd => vec![
+            DetailRow::new("For 1 hour", "Silence notifications until 1 hour from now", false, DetailAction::DndTimed { hours: 1, tomorrow: false }),
+            DetailRow::new("Until tomorrow", "Silence notifications until tomorrow morning", false, DetailAction::DndTimed { hours: 0, tomorrow: true }),
+        ],
+        Tile::Airplane | Tile::DarkMode => Vec::new(),
     }
 }
 
@@ -786,9 +831,9 @@ pub fn signal_word(sig: u8) -> &'static str {
     }
 }
 
-/// Whether a tile has a detail list (and so a chevron).
+/// Whether a tile has a detail list (and so a chevron). BL5054: the Dnd tile has one (its timed options).
 pub fn has_detail(t: Tile) -> bool {
-    !matches!(t, Tile::Dnd | Tile::Airplane | Tile::DarkMode)
+    !matches!(t, Tile::Airplane | Tile::DarkMode)
 }
 
 /// A character for a password typed on a US keyboard from an evdev code and Shift; None for other keys.
@@ -1049,7 +1094,9 @@ mod tests {
         d.wifi_adapter = false;
         d.wired = true;
         assert_eq!(d.tile_state(Tile::Wifi), TileState::Unavailable);
-        assert_eq!(d.subtitle(Tile::Wifi), "Ethernet connected");
+        // BL5092: the title names the connection type, the subtitle the state only
+        assert_eq!(d.tile_title(Tile::Wifi), "Ethernet");
+        assert_eq!(d.subtitle(Tile::Wifi), "Connected");
         d.bt_available = false;
         assert_eq!((d.tile_state(Tile::Bluetooth), d.subtitle(Tile::Bluetooth).as_str()), (TileState::Unavailable, "No Bluetooth on this computer"));
     }
@@ -1060,9 +1107,14 @@ mod tests {
         assert_eq!(l.tiles.len(), 7);
         assert!(l.tiles[0].x == l.tiles[1].x && l.tiles[1].y > l.tiles[0].y && l.tiles[2].y > l.tiles[1].y);
         assert_eq!(l.tiles[0].h, 36.0);
-        assert!(l.tiles[3].x < l.tiles[4].x && l.tiles[3].y == l.tiles[4].y);
+        // BL5084: Night Light is a full-width capsule; Airplane and Dark Mode are circles side by side.
+        assert_eq!(l.tiles[3].w, WIDTH - 2.0 * PAD, "Night Light is a full-width capsule");
+        assert!(l.tiles[4].x < l.tiles[5].x && l.tiles[4].y == l.tiles[5].y, "the utility circles sit side by side");
+        assert_eq!(l.tiles[4].h, CIRCLE_H);
+        assert_eq!(l.tiles[5].h, CIRCLE_H);
+        assert!(l.tiles[6].y >= l.tiles[4].y + CIRCLE_H, "Display sits under the circles");
         assert!(l.tiles[1].x + l.tiles[1].w <= WIDTH - PAD + 0.01);
-        assert!(l.brightness.y >= l.tiles[5].y + TILE_H && l.volume.y >= l.brightness.y + GROUP_H);
+        assert!(l.brightness.y >= l.tiles[6].y + TILE_H && l.volume.y >= l.brightness.y + GROUP_H);
         assert!(l.media.is_none());
         let m = layout(true);
         assert_eq!(m.height - l.height, MEDIA_H + GAP);
@@ -1153,7 +1205,11 @@ mod tests {
         assert_eq!(build_detail(Tile::Bluetooth, &DetailData { bt_devices: vec![], ..d.clone() })[0].label, "No paired devices");
         let n = build_detail(Tile::NightLight, &d);
         assert_eq!(n.iter().filter(|r| r.current).map(|r| r.label.as_str()).collect::<Vec<_>>(), ["Warmer", "Manual"]);
-        assert!(build_detail(Tile::Dnd, &d).is_empty() && !has_detail(Tile::Airplane) && has_detail(Tile::Wifi));
+        // BL5054: the Dnd tile has the timed choices (For 1 hour, Until tomorrow); Airplane stays detail-less.
+        let dn = build_detail(Tile::Dnd, &d);
+        assert_eq!(dn.len(), 2, "BL5054: the Dnd tile offers its timed options");
+        assert_eq!((dn[0].label.as_str(), dn[1].label.as_str()), ("For 1 hour", "Until tomorrow"));
+        assert!(has_detail(Tile::Dnd) && !has_detail(Tile::Airplane) && has_detail(Tile::Wifi));
         let many = DetailData { networks: (0..9).map(|i| (format!("n{i}"), 50, "WPA2".into(), false)).collect(), wifi_on: true, ..Default::default() };
         assert_eq!(build_detail(Tile::Wifi, &many).len(), MAX_NETWORKS + 2, "the networks, the hidden-network entry (BL2560) and the settings row");
     }
@@ -1550,10 +1606,11 @@ mod bl3084_tests {
     fn bl4898_dark_mode_tile_state_subtitle_layout_and_focus() {
         let mut d = CcData::default();
         assert_eq!(d.tile_state(Tile::DarkMode), TileState::Off);
-        assert_eq!(d.subtitle(Tile::DarkMode), "Light");
+        // BL5092: "Dark Mode / Dark" repeated itself — the subtitle now names the switch target
+        assert_eq!(d.subtitle(Tile::DarkMode), "Switch to Dark");
         d.dark_mode = true;
         assert_eq!(d.tile_state(Tile::DarkMode), TileState::On);
-        assert_eq!(d.subtitle(Tile::DarkMode), "Dark");
+        assert_eq!(d.subtitle(Tile::DarkMode), "Switch to Light");
         assert_eq!(tile_from_str("dark_mode"), Some(Tile::DarkMode));
         let order = parse_cc_tile_order(r#"{"cc_tile_order":["dark_mode"]}"#);
         assert_eq!(order[0], Tile::DarkMode);
@@ -1561,12 +1618,32 @@ mod bl3084_tests {
         let l = layout(false);
         assert_eq!(l.tiles.len(), 7);
         let (dm, dp) = (l.tiles[5], l.tiles[6]);
-        assert_eq!(dm.w, WIDTH - 2.0 * PAD, "BL4898: Dark Mode is a full-width tile");
-        assert!(dp.y >= dm.y + TILE_H, "BL4898: Display sits below Dark Mode");
+        // BL5084: Dark Mode is a utility circle (owner reference), Display stays the full-width card.
+        assert_eq!(dm.w, TILE_W, "BL5084: Dark Mode is a utility circle");
+        assert_eq!(dp.w, WIDTH - 2.0 * PAD, "BL5084: Display stays the full-width card");
+        assert!(dp.y >= dm.y + CIRCLE_H, "BL4898: Display sits below Dark Mode");
         assert!(l.brightness.y >= dp.y + TILE_H, "BL4898: sliders come after the tiles");
         assert!(!has_detail(Tile::DarkMode), "BL4898: Dark Mode has no detail chevron");
         assert_eq!(move_focus(6, 108, false), FOCUS_BRIGHTNESS, "BL4898: down from Display reaches brightness");
         assert_eq!(move_focus(FOCUS_BRIGHTNESS, 103, false), 6, "BL4898: up from brightness lands on Display");
+    }
+
+    /// BL5092 (loop22/status-copy, review 2026-12-09-1544): the Wi-Fi tile's title maps to the
+    /// active connection type — "Ethernet" when there is no adapter and a cable is connected,
+    /// "Wi-Fi" otherwise — so "Wi-Fi — Ethernet connected" never mixes categories.
+    #[test]
+    fn bl5092_wifi_tile_title_is_the_active_connection_type() {
+        let mut d = CcData::default();
+        assert_eq!(d.tile_title(Tile::Wifi), "Wi-Fi");
+        d.wifi_adapter = false;
+        d.wired = true;
+        assert_eq!(d.tile_title(Tile::Wifi), "Ethernet");
+        assert_eq!(d.subtitle(Tile::Wifi), "Connected");
+        // an adapter keeps the Wi-Fi title even when the radios are off
+        d.wifi_adapter = true;
+        d.wired = true;
+        d.wifi_on = false;
+        assert_eq!(d.tile_title(Tile::Wifi), "Wi-Fi");
     }
 
     #[test]
@@ -1650,16 +1727,16 @@ mod bl4804_tests {
         for media in [true, false] {
             for detail in [0usize, 3] {
                 let l = layout_with(media, detail);
-                let display = &l.tiles[5];
+                // BL5084: Display is tiles[6], the last full-width card under the utility circles.
+                let display = &l.tiles[6];
                 assert_eq!(display.w, WIDTH - 2.0 * PAD, "Display spans the full column");
                 assert_eq!(display.x, PAD);
-                // Night Light and Airplane share the row above.
+                // Night Light is the full-width capsule; the utility circles sit under it.
                 let nl = &l.tiles[3];
                 let ap = &l.tiles[4];
-                assert_eq!(nl.w, TILE_W, "Night Light stays a half-width tile");
-                assert!((ap.x - (nl.x + nl.w) - GAP).abs() < 0.01, "the two tiles sit side by side");
-                assert_eq!(nl.y, ap.y);
-                assert_eq!(ap.y + ap.h + GAP, display.y, "Display is the row under them");
+                assert_eq!(nl.w, WIDTH - 2.0 * PAD, "BL5084: Night Light is a full-width capsule");
+                assert!(ap.y > nl.y + nl.h, "BL5084: the circles sit below Night Light");
+                assert_eq!(ap.y + ap.h + GAP, display.y, "Display is the row under the circles");
                 // the subtitle text must fit: measured width inside the tile's text area
                 let sub = CcData::default().subtitle(Tile::Display);
                 let mut text = crate::text::TextRenderer::new(13.0);

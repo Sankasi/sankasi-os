@@ -592,6 +592,7 @@ fn bl2835_body_text_matches_spec() {
 #[test]
 fn bl2835_dialog_height_within_max() {
     let f = fix(30, false);
+    #[allow(unused_mut)] // BL4845 warnings sweep
     let mut fonts = Fonts::new();
     let h = f.ui.height(&fonts);
     assert!(
@@ -606,6 +607,7 @@ fn bl2835_dialog_height_within_max() {
 #[test]
 fn bl2835_buttons_fit_within_width() {
     let f = fix(30, false);
+    #[allow(unused_mut)] // BL4845 warnings sweep
     let mut fonts = Fonts::new();
     // Use a representative y for the button row (short body ~1 line = 18 px).
     let buttons_y = PAD_Y + 32 + 12 + 24 + 8 + 18 + 16 + 20 + 20;

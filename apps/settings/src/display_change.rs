@@ -1,4 +1,5 @@
 //! Compatibility entry points for the shared display preview transaction.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 #[cfg(test)]
 use crate::desktop_config as dc;
 #[cfg(test)]

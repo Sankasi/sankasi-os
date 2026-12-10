@@ -3,7 +3,7 @@
 //! progress and Cancel, stays responsive, and shows the final numbers equal to
 //! an independent walk.
 use crate::{
-    dialogs::ActiveDialog, focusnav::FilesFocus, model::FileModel, sidebar::Sidebar,
+    dialogs::ActiveDialog, model::FileModel, sidebar::Sidebar,
     toolbar::Toolbar, view::ContentView,
 };
 use sankasi_toolkit::{icons::IconCache, render::Renderer, text::FontCache};
@@ -11,7 +11,6 @@ use sankasi_ui::theme::Theme;
 use std::{
     fs,
     path::Path,
-    sync::atomic::Ordering,
     time::{Duration, Instant},
 };
 

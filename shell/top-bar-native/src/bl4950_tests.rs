@@ -50,7 +50,13 @@ fn bl4950_settings_results_open_the_exact_page_and_explain_enter() {
     assert_eq!(pane_row.title, "Displays", "BL4950: the exact pane is the result, not its parent page");
     assert!(pane_row.cmd.contains("sankasi-settings://"), "BL4950: the command opens the exact page by its link");
     assert!(pane_row.cmd.to_lowercase().contains(&pane_row.title.to_lowercase()), "BL4950: the link names the exact pane, not a parent page");
-    assert!(!pane_row.why.is_empty(), "BL4950: the row says what Enter does");
+    // BL5108: the Settings header groups the results
+    assert!(r.iter().any(|r| r.kind == RowKind::Header && r.title == "Settings"), "BL5108: Settings results sit under a Settings header");
+    // BL5108: the per-row Enter hint moved to the single keyboard hint row under the list
+    assert!(pane_row.why.is_empty(), "BL5108: the pane row carries no per-row Enter hint");
+    let hint = r.iter().find(|r| r.kind == RowKind::Hint).expect("BL5108: a hint row under the results");
+    assert!(hint.title.contains("Enter") && hint.title.contains("Esc"), "BL5108: the hint row names Enter and Esc");
+    assert!(hint.item.is_none(), "BL5108: the hint row is not selectable");
 }
 
 #[test]
@@ -58,7 +64,9 @@ fn bl4950_non_app_rows_keep_the_enter_hint_not_a_match_reason() {
     let ps = vec![pane("Power")];
     let r = rows(&[], "pow", &ps);
     let pane_row = r.iter().find(|r| r.kind == RowKind::Pane).unwrap();
-    assert_eq!(pane_row.why, "Enter opens the page", "BL4950: the Settings result explains its action");
+    // BL5108: the Enter hint is the shared hint row, not a per-row reason
+    assert!(pane_row.why.is_empty(), "BL5108: no per-row Enter hint on a pane row");
+    assert!(r.iter().any(|r| r.kind == RowKind::Hint && r.title.contains("Enter")), "BL5108: one Enter hint row for the whole list");
 }
 
 #[test]
@@ -67,4 +75,25 @@ fn bl4950_search_panel_width_is_used_only_while_searching() {
     // branch takes SEARCH_W
     let src = include_str!("popover_data.rs");
     assert!(src.contains("SEARCH_W"), "BL4950: popover_data.rs must switch the launcher width on the search list");
+}
+
+/// BL5108 (loop23/launcher-results, review 2026-12-09-1544): the results panel is sized to
+/// its rows including the keyboard hint row, and the hint row sits under the last result
+/// with the heading-gap step so the lower area is not empty.
+#[test]
+fn bl5108_panel_height_includes_the_hint_row_and_the_hint_sits_under_the_results() {
+    let apps = vec![app("sysmon", "System Monitor")];
+    let r = rows(&apps, "mon", &[]);
+    let kinds: Vec<RowKind> = r.iter().map(|r| r.kind).collect();
+    assert_eq!(&kinds[..2], [RowKind::Header, RowKind::App], "header then app: {kinds:?}");
+    let hint_idx = r.iter().position(|r| r.kind == RowKind::Hint).expect("BL5108: a hint row");
+    assert_eq!(hint_idx, kinds.len() - 1, "BL5108: the hint row is the last row");
+    let ys = row_ys(&r);
+    let (hy, hh) = ys[hint_idx];
+    let (ly, lh) = ys[hint_idx - 1];
+    assert_eq!(hy, ly + lh + heading_gap(), "BL5108: the hint row follows the last result by the heading-gap step");
+    assert_eq!(hh, HINT_H, "BL5108: the hint row is the caption line");
+    // the panel accounts for the hint row: height = GRID_Y + list (incl. hint) + PAD
+    let (h, _scrolls) = panel_height(&r, 480.0);
+    assert_eq!(h, (crate::launcher_grid::GRID_Y + list_height(&r) + crate::launcher_grid::PAD).ceil(), "BL5108: the panel is sized to its results including the hint row");
 }

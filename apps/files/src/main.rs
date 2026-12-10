@@ -3,6 +3,7 @@
 //! Features: sidebar places + udisks2 drives, list/grid view, open with default app,
 //! copy/cut/paste, rename, new folder, trash + restore (freedesktop spec), search.
 //! Uses sankasi-toolkit for window/render/tokens; never literal hex colours.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 #[cfg(test)]
 mod bl584_tests;
@@ -722,7 +723,7 @@ fn main() {
             match rx.try_recv() {
                 Ok(outs) => {
                     for o in &outs {
-                        model.op_notice = Some(format!("{} \u{2014} report: {}", o.report.headline(), o.report_path.display()));
+                        model.op_notice = Some(format!("{} - report: {}", o.report.headline(), o.report_path.display()));
                     }
                     rules_changed = !outs.is_empty();
                     rules_rx = None;
@@ -836,6 +837,8 @@ fn main() {
             needs_redraw |= renderer.press.event(ev);
             match ev {
                 WindowEvent::RedrawNeeded | WindowEvent::Resized { .. } => {
+                    // BL5128: auto-dismiss the restore banner after 10 s of inaction.
+                    model.session_auto_dismiss(std::time::Instant::now());
                     needs_redraw = true;
                     if let WindowEvent::Resized { width, height } = ev {
                         renderer.resize(*width, *height);
@@ -1309,6 +1312,7 @@ fn main() {
                     }
                     needs_redraw = true;
                 }
+                #[allow(unreachable_patterns)] // BL4845 warnings sweep
                 _ => {}
             }
         }
@@ -1399,6 +1403,17 @@ fn main() {
                 quicklook_view::set_glass_available(true);
                 let (rw, rh) = renderer.size();
                 let mut regions = vec![vibrant::region(rw, rh)];
+                // BL5132 (loop26/app-window-bodies-glass): declare the content area as a
+                // body glass region (material 3) so the compositor applies material.regular
+                // tokens — saturated frost with wallpaper colour bleed — to the list
+                // background instead of the matte grey fill.
+                let sidebar_w = crate::layout::sidebar_w() as u32;
+                let content_x = sidebar_w;
+                let content_w = rw.saturating_sub(sidebar_w);
+                let content_h = rh.saturating_sub(crate::layout::sidebar_top() as u32 + 28u32);
+                if content_w > 0 && content_h > 0 {
+                    regions.push((content_x as i32, crate::layout::sidebar_top(), content_w, content_h, sankasi_toolkit::vibrancy::MATERIAL_BODY));
+                }
                 // BL3562: when Quick Look is open, build the crate's BlurBehindRequest and declare its
                 // popover region through the vibrancy protocol so the shipped binary actually reaches
                 // crates/sankasi-blur-behind (the compositor dispatches material 1 as popover glass).
@@ -2819,13 +2834,17 @@ fn draw_frame(
     }
 
     // Sidebar divider
+    // BL5044 (loop16/glass-files-chrome): on the glass pass the sidebar reads as its
+    // own material layer, so the divider is drawn at a stronger mix (0.60, up from
+    // 0.40) for clear separation between the sidebar's backing and the canvas.
     if let Some(border) = theme.token("border") {
+        let divider_mix = if glass { 0.60 } else { 0.40 };
         buf.fill_rect(
             sidebar_w as i32,
             sidebar_top as i32,
             1,
             h - sidebar_top - statusbar_h,
-            sankasi_toolkit::anim::mix(bg, border, 0.40),
+            sankasi_toolkit::anim::mix(bg, border, divider_mix),
         );
     }
 
@@ -3410,7 +3429,7 @@ mod tests {
     /// and write side-by-side comparison images into design/reviews/.
     #[test]
     fn review_populated_folder_side_by_side() {
-        use std::time::SystemTime;
+        
 
         // Build a temporary directory with realistic entries matching mockup content.
         let tmp = tempfile::tempdir().unwrap();
@@ -4990,6 +5009,10 @@ mod bl4248_widths_tests;
 #[path = "bl4884_tests.rs"]
 mod bl4884_tests;
 
+#[cfg(test)]
+#[path = "bl5128_tests.rs"]
+mod bl5128_tests;
+
     /// BL4948 (glass hierarchy): in a glass pass the content canvas keeps the compositor's
     /// acrylic (only the faint card backing layered over it) and the footer band takes the
     /// band backing with the rim light, instead of the opaque bg fills that painted the
@@ -5022,3 +5045,98 @@ mod bl4884_tests;
             "the footer's top edge carries the rim light");
         let _ = rgb_to_u32([0, 0, 0]);
     }
+
+    /// BL5044 (loop16/glass-files-chrome): on the glass pass the sidebar divider is
+    /// drawn at the stronger 0.60 mix so the sidebar reads as its own material layer
+    /// with clear separation from the canvas; the opaque pass keeps 0.40.
+    #[test]
+    fn bl5044_glass_sidebar_divider_is_the_stronger_mix() {
+        use sankasi_toolkit::render::u32_to_rgb;
+        let theme = Theme::dark();
+        let (w, h) = (1200u32, 800u32);
+        let draw = |glass_key: Option<[u8; 3]>| {
+            let mut f = FontCache::new(13.0);
+            let mut icons = sankasi_toolkit::icons::IconCache::new();
+            sankasi_toolkit::window_focus::set_glass_key(glass_key);
+            let mut buf = Renderer::new(w, h);
+            draw_frame(&mut buf, &theme, &mut f, &mut icons, &FileModel::new(), &Sidebar::new(), &Toolbar::new(), &ContentView::new());
+            sankasi_toolkit::window_focus::set_glass_key(None);
+            buf
+        };
+        let opaque = draw(None);
+        let glass = draw(Some([26, 28, 32]));
+        let sw = crate::layout::sidebar_w() as usize;
+        let y = (crate::layout::sidebar_top() + 100) as usize;
+        let border = theme.token("border").expect("the dark theme declares a border token");
+        // each pass's own root fill: root() returns the glass key colour when a glass key is set
+        let bg_of = |key: Option<[u8; 3]>| {
+            sankasi_toolkit::window_focus::set_glass_key(key);
+            let bg = sankasi_toolkit::window_focus::root(theme.token("window").unwrap_or(theme.panel), &theme);
+            sankasi_toolkit::window_focus::set_glass_key(None);
+            bg
+        };
+        let expected = |key: Option<[u8; 3]>, mix: f32| sankasi_toolkit::anim::mix(bg_of(key), border, mix);
+        let o = u32_to_rgb(opaque.pixels()[y * w as usize + sw]);
+        let g = u32_to_rgb(glass.pixels()[y * w as usize + sw]);
+        let eo = expected(None, 0.40);
+        let eg = expected(Some([26, 28, 32]), 0.60);
+        assert_eq!(o, eo, "the opaque divider keeps the 0.40 mix");
+        assert_eq!(g, eg, "the glass divider is the stronger 0.60 mix for clear separation");
+        assert!(sankasi_ui::theme::luminance_y(g) > sankasi_ui::theme::luminance_y(o),
+            "the glass divider reads brighter against the dark sidebar");
+    }
+
+    /// BL5044 (loop16/glass-files-chrome): before/after captures of the Files glass
+    /// chrome (toolbar band, sidebar, restore toast chrome) written into
+    /// design/reviews/ for comparison with
+    /// docs/design/owner-reference/control-centre-liquid-glass.webp. The "before"
+    /// pass is drawn without a glass key (the pre-material opaque chrome), the
+    /// "after" pass with the glass key set (the shared Liquid Glass material via
+    /// the BL4916 API: backing tints, rim light, bottom inner shadow).
+    #[test]
+    fn bl5044_glass_chrome_before_after_captures() {
+        let theme = Theme::dark();
+        let (w, h) = (1200u32, 800u32);
+        let model = FileModel::new();
+        let sidebar = Sidebar::new();
+        let toolbar = Toolbar::new();
+        let content = ContentView::new();
+        let draw = |glass_key: Option<[u8; 3]>| {
+            let mut f = FontCache::new(13.0);
+            let mut icons = sankasi_toolkit::icons::IconCache::new();
+            sankasi_toolkit::window_focus::set_glass_key(glass_key);
+            let mut buf = Renderer::new(w, h);
+            draw_frame(&mut buf, &theme, &mut f, &mut icons, &model, &sidebar, &toolbar, &content);
+            sankasi_toolkit::window_focus::set_glass_key(None);
+            buf
+        };
+        let before = draw(None);
+        let after = draw(Some([26, 28, 32]));
+
+        let dir = std::env::var("SANKASI_REVIEW_PNG_DIR").map(std::path::PathBuf::from);
+        let Ok(dir) = dir else { return };
+        let _ = std::fs::create_dir_all(&dir);
+        // inline PNG writer (write_png lives in another test module's scope)
+        let put = |buf: &Renderer, path: &std::path::Path| {
+            use png::{ColorType, Encoder, BitDepth};
+            let file = std::fs::File::create(path).unwrap();
+            let w = std::io::BufWriter::new(file);
+            let mut encoder = Encoder::new(w, buf.size().0, buf.size().1);
+            encoder.set_color(ColorType::Rgb);
+            encoder.set_depth(BitDepth::Eight);
+            let mut writer = encoder.write_header().unwrap();
+            let rgb: Vec<u8> = buf.pixels().iter().flat_map(|&p| {
+                vec![((p >> 16) & 0xFF) as u8, ((p >> 8) & 0xFF) as u8, (p & 0xFF) as u8]
+            }).collect();
+            writer.write_image_data(&rgb).unwrap();
+        };
+        put(&before, &dir.join("bl5044-files-chrome-before.png"));
+        put(&after, &dir.join("bl5044-files-chrome-after.png"));
+        // the two passes must actually differ on the shipped draw path
+        let diff = before.pixels().iter().zip(after.pixels().iter()).filter(|(a, b)| a != b).count();
+        assert!(diff > 1000, "BL5044: the glass pass must visibly change the chrome ({} differing pixels)", diff);
+    }
+
+#[cfg(test)]
+#[path = "bl5061_tests.rs"]
+mod bl5061_tests;

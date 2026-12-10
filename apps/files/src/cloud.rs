@@ -2,6 +2,7 @@
 //! Syncing, Available offline), placeholders that open on demand with progress and a Cancel, conflicts, quota, and the sync
 //! pause / metered rules. The provider itself is `sankasi-files-cloud`; this is how the window reaches it. Visuals are
 //! design-pending.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use crate::availability::{Availability, AvailabilityProvider};
 use crate::dialogs::{PanelDialog, PanelLine, Tone};

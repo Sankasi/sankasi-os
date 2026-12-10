@@ -6,7 +6,6 @@
 //! Test: render capture shows cards lift on hover with e1 shadow; resting state
 //! has no prominent border outline; grid reads as layered surfaces not boxed cells.
 
-use super::*;
 use crate::design::{card_surface, hover_card};
 use sankasi_toolkit::render::Renderer;
 use sankasi_ui::theme::Theme;

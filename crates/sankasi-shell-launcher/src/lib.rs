@@ -825,7 +825,7 @@ mod bl3420_tests {
     /// BL3420: results are sorted by start time ascending (soonest first).
     #[test]
     fn bl3420_results_sorted_by_start_time() {
-        let (store, now) = make_store_with_events();
+        let (_store, now) = make_store_with_events();
         // Search for something that matches multiple events — use a very broad query
         // that won't match anything specific, so test with a store that has two matching events.
         let mut store2 = Store::new();

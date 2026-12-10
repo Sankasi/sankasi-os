@@ -30,42 +30,28 @@ fn bl1795_tile_label_never_shrinks_below_contract_size() {
     );
 }
 
-/// BL1795: `wrap_tile_label` always returns exactly one line, never two.
+/// BL1795/BL5076: the label size stays the contract size (13 px) for any name; a name wider
+/// than one line wraps to two lines instead of shrinking.
 #[test]
 fn bl1795_tile_label_is_always_one_line() {
-    let m = fixed_measure(8.0);
+    let m = fixed_measure(6.0);
     let (lines, _) = wrap_tile_label("Firefox", 72.0, &m);
     assert_eq!(
         lines.len(), 1,
-        "BL1795: label must be one line, got {} lines: {:?}",
+        "a short label stays one line, got {}: {:?}",
         lines.len(), lines
-    );
-
-    // A name with spaces that would previously wrap to two lines.
-    let (lines2, _) = wrap_tile_label("NVIDIA X Server", 72.0, &m);
-    assert_eq!(
-        lines2.len(), 1,
-        "BL1795: multi-word label must still be one line, got {} lines: {:?}",
-        lines2.len(), lines2
     );
 }
 
-/// BL1795: a name wider than the tile is ellipsized, not wrapped or shrunk.
+/// BL5076: a name over 24 characters that cannot hold two whole lines (here one
+/// huge word at 8 px/char) is ellipsized, not shrunk.
 #[test]
 fn bl1795_long_label_is_ellipsized_not_wrapped() {
-    let m = fixed_measure(8.0); // 8 px/char, tile = 72 px → max ~9 chars including …
-    let (lines, size) = wrap_tile_label("ImageMagick", 72.0, &m);
-    assert_eq!(lines.len(), 1, "must be one line");
+    let m = fixed_measure(8.0);
+    let (lines, size) = wrap_tile_label("ImageMagick-@long-name-verification", 72.0, &m);
+    assert!(lines.len() <= 2, "at most two lines: {:?}", lines);
     assert_eq!(size, LABEL_SIZE, "must be contract size");
-    assert!(
-        lines[0].ends_with('\u{2026}'),
-        "BL1795: overlong label must end with ellipsis, got {:?}",
-        lines[0]
-    );
-    assert!(
-        lines[0].len() < "ImageMagick".len(),
-        "BL1795: ellipsized label must be shorter than original"
-    );
+    assert!(lines[0].ends_with('\u{2026}'), "BL5076: overlong label must end with ellipsis, got {:?}", lines[0]);
 }
 
 /// BL1795: a name that fits within the tile width is returned unchanged

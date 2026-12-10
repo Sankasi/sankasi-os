@@ -2602,7 +2602,7 @@ pub fn verify_exif_preserved(before_path: &std::path::Path, after_data: &[u8]) -
 #[cfg(test)]
 mod bl3452_tests {
     use super::*;
-    use std::io::Write;
+    
 
     /// Helper: create a valid JPEG with a single IFD0 containing only an
     /// Orientation tag, using the same proven approach as ui_tests::jpeg_with_orientation.
@@ -2610,7 +2610,7 @@ mod bl3452_tests {
         let p = dir.join(name);
         let img = image::RgbImage::from_pixel(64, 48, image::Rgb([180, 60, 30]));
         img.save(&p).unwrap();
-        let mut data = std::fs::read(&p).unwrap();
+        let data = std::fs::read(&p).unwrap();
         // Build minimal TIFF LE with IFD0 containing Orientation (0x0112, SHORT, count 1)
         let mut tiff = b"II*\0".to_vec();
         tiff.extend(8u32.to_le_bytes()); // IFD0 offset

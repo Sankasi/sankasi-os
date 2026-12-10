@@ -130,7 +130,7 @@ fn bl1166_real_file_properties_fields_are_visible_readable_and_match_live_metada
 }
 fn assert_value_pixels(
     frame: &Renderer,
-    theme: &Theme,
+    _theme: &Theme,
     font: &mut FontCache,
     field: &sankasi_a11y::Node,
     text: &str,

@@ -382,11 +382,11 @@ mod bl2733_tests {
         assert_eq!(n, "en_US", "BL2733: numeric unchanged");
         assert_eq!(m, "en_US", "BL2733: monetary unchanged");
 
-        let (t, n, m) = apply_card_selection("en_US", "en_US", "en_US", FormatCard::NumberGrouping, "fr_FR");
+        let (t, n, _m) = apply_card_selection("en_US", "en_US", "en_US", FormatCard::NumberGrouping, "fr_FR");
         assert_eq!(n, "fr_FR", "BL2733: number card writes LC_NUMERIC");
         assert_eq!(t, "en_US", "BL2733: time unchanged");
 
-        let (t, n, m) = apply_card_selection("en_US", "en_US", "en_US", FormatCard::CurrencyPosition, "es_ES");
+        let (_t, _n, m) = apply_card_selection("en_US", "en_US", "en_US", FormatCard::CurrencyPosition, "es_ES");
         assert_eq!(m, "es_ES", "BL2733: currency card writes LC_MONETARY");
     }
 

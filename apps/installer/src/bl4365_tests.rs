@@ -1,5 +1,6 @@
 //! BL4365 (installer/manual-content-alignment, P2): the partition map, the table rows and the helper text shared one inset — the old rows
 //! overhung the card's 24 px inset by 8 px each side (cx-8..cx+cw+16), making the table the widest content of the panel.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 use super::*;
 use crate::interact::{self, Hit};
 use crate::state::{ManualPartitionEntry, Step};

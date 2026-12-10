@@ -2,6 +2,7 @@
 //! The compositor reads this file on startup to restore per-output resolution and refresh rate
 //! without waiting for the user to re-select them in Settings. The format is one `[output]`
 //! table per connector, keyed by name, with `width`, `height` and `refresh_hz` fields.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 

@@ -8,7 +8,8 @@ fn render(theme: &sankasi_ui::theme::Theme, scale: f32, date: NaiveDate, events:
     pm.fill(Color::from_rgba8(theme.panel[0], theme.panel[1], theme.panel[2], 255));
     let mut text = crate::text::TextRenderer::new(13.0);
     let end = draw_hover(&mut pm, &mut text, 320.0, date, 0, None, theme, &[], events, nav_hover, scale);
-    assert_eq!(end + 16.0, height as f32, "paint and popup height agree");
+    // BL4932: the popover now ends with the Date & Time settings… link (a section gap + 36 px link row) under the painted content.
+    assert_eq!(end + pd::SECTION_GAP + pd::SETTINGS_LINK_H + 16.0, height as f32, "paint and popup height agree");
     pm
 }
 
@@ -41,7 +42,8 @@ fn an_empty_events_area_says_there_are_no_upcoming_events() {
             expected.fill(Color::from_rgba8(theme.panel[0], theme.panel[1], theme.panel[2], 255));
             let mut text = crate::text::TextRenderer::new(13.0);
             // BL1921: the message is the secondary text style (12 px, the quieter ink)
-            secondary_text(&mut text, &mut expected, 24.0, text_y, 280.0, 18.0, pd::CAL_EMPTY_EVENTS, &theme, scale);
+            // BL5093: one content inset — the message aligns with the label at pad, not pad + 8
+            secondary_text(&mut text, &mut expected, 16.0, text_y, 280.0, 18.0, pd::CAL_EMPTY_EVENTS, &theme, scale);
             let mut ink = 0;
             for y in (text_y * scale) as u32..((text_y + 18.0) * scale) as u32 {
                 for x in (24.0 * scale) as u32..(304.0 * scale) as u32 {

@@ -1,3 +1,4 @@
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 // Private EDS D-Bus fixture shared by protocol and native renderer tests.
 use sankasi_top_bar_native::calendar_data;
 use std::{

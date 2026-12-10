@@ -2,6 +2,7 @@
 //! a provider that can keep files offline is Online only, Available offline or Syncing, always as text plus a symbol
 //! (never colour alone). "Make available offline" and "Free up space" change the state; a provider that lacks the
 //! capability is refused with a reason that names the place. Providers register here; Files asks the registry.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 use crate::capabilities::capabilities_for;
 use std::cell::RefCell;
 use std::path::Path;

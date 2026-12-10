@@ -1,5 +1,6 @@
 //! The Logs Viewer's state: what the journal gave, the filters, the sort, the app selection, the permission state, the export.
 //! The journal is read on a thread of its own (the loading state of docs/design/logs-viewer.md section 5 is what the window shows meanwhile).
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use sankasi_logs::journal::{access, journalctl_args, AppMatch, JournalAccess, JournalError, JournalQuery, JournalSource, Journalctl, PkexecJournalctl};
 use sankasi_logs::{apply_filter, export, ExportFormat, LogEntry, LogFilter, Priority};

@@ -1760,6 +1760,7 @@ mod tests {
                 let mut ring_pixels = 0u32;
                 for y in 6..50i32 {
                     for x in 16..224i32 {
+                        #[allow(unused_parens)] // BL4845 warnings sweep
                         let px = focus.pixels()[(y as usize * 300 + x as usize)];
                         if px != panel_u32 && px != sel_u32 {
                             ring_pixels += 1;
@@ -1983,6 +1984,7 @@ mod bl1221_render_tests {
     fn frame(theme: &Theme, kind: usize, scale: f32) -> Renderer {
         let mut image = Renderer::new_scaled_f(260, 60, scale);
         image.clear(theme.panel);
+        #[allow(unused_assignments)] // BL4845 warnings sweep
         let mut ink = theme.fg;
         match kind {
             0 | 1 | 2 => {
@@ -2707,6 +2709,7 @@ mod bl4920_glass_tests {
     /// is darker than the background (the inner shadow), not lighter.
     #[test]
     fn bl4920_glass_rim_is_bright_top_shadow_bottom() {
+        #[allow(unused_variables)] // BL4845 warnings sweep
         let theme = Theme::dark();
         let mut buf = Renderer::new(120, 90);
         buf.clear([10, 10, 12]);
@@ -2727,6 +2730,7 @@ mod bl4920_glass_tests {
 mod bl4947_tests {
     use super::*;
 
+    #[allow(dead_code)] // BL4845 warnings sweep
     fn render(draw: fn(&mut Renderer, &Theme, i32, i32, i32, i32)) -> Vec<[u8; 3]> {
         let theme = Theme::dark();
         let mut b = Renderer::new(60, 36);

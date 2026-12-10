@@ -77,3 +77,25 @@ fn bl4383_installed_cmdline_has_splash_and_no_serial_console() {
         "BL4383: the installed cmdline must stay quiet: {grub_line}"
     );
 }
+
+/// BL5064: Intel Panel Self Refresh (PSR1) flickers on eDP panels (owner the test laptop,
+/// Dell Latitude 7300, UHD 620), so every install's grub cmdline carries
+/// i915.enable_psr=0.
+#[test]
+fn bl5064_installed_cmdline_disables_intel_psr() {
+    let mut r = crate::install::Runner::new(true);
+    let mut cfg = crate::install::InstallConfig::default();
+    cfg.target_disk = "/dev/loop0".into();
+    cfg.offline = true;
+    let result = crate::install::run(&mut r, &cfg);
+    assert!(result.is_ok(), "BL5064: dry-run install must succeed: {:?}", result.err());
+    let log = r.log().join("\n");
+    let grub_line = log
+        .lines()
+        .find(|l| l.contains("GRUB_CMDLINE_LINUX_DEFAULT"))
+        .expect("BL5064: install_bootloader must write GRUB_CMDLINE_LINUX_DEFAULT");
+    assert!(
+        grub_line.contains("i915.enable_psr=0"),
+        "BL5064: the installed cmdline must disable Intel PSR: {grub_line}"
+    );
+}

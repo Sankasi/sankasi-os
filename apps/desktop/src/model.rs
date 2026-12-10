@@ -342,6 +342,16 @@ impl Desktop {
         layout::grid_dims(self.size.0, self.size.1)
     }
 
+    /// BL5111: the work grid the WIDGETS clamp into - the icon grid minus the screen-edge
+    /// margin, so no widget card runs past the right or bottom edge at any output scale
+    /// (points are scale-independent; the compositor scales the surface buffer).
+    pub fn widget_grid(&self) -> (u16, u16) {
+        layout::grid_dims(
+            (self.size.0 - crate::layout::WORK_MARGIN).max(crate::layout::CELL),
+            (self.size.1 - crate::layout::WORK_MARGIN).max(crate::layout::CELL + crate::layout::ORIGIN_Y),
+        )
+    }
+
     pub fn item(&self, id: SheafId) -> Option<&Item> {
         self.items.iter().find(|i| i.id == id)
     }
@@ -669,6 +679,12 @@ impl Desktop {
             c.0 = c.0.min(cols - 1);
             c.1 = c.1.min(rows - 1);
         }
+        // BL5111 (supersedes BL5086's plain re-clamp): widgets clamp into the new output's
+        // WORK grid - the icon grid minus the screen-edge margin - so a layout saved on a
+        // bigger display (or moved to a scaled one) never runs past the right or bottom
+        // screen edge (the review's Weather card extended past the right edge).
+        let (wcols, wrows) = self.widget_grid();
+        self.widgets.clamp_into_grid(wcols, wrows);
         let d = self.desktop_rect();
         self.sheaves.set_desktop(d);
         for id in self.sheaves.ids() {
@@ -956,8 +972,10 @@ impl Desktop {
                     self.persist();
                 }
                 let after = self.widgets.list.iter().find(|w| w.kind == kind).map(|w| (w.col, w.row));
-                if kind == crate::widgets::Kind::Weather && before == after {
-                    return vec![Effect::LaunchApp("sankasi-weather".into()), Effect::Redraw];
+                // BL5079: every widget carries ONE direct action - a click that does not
+                // move or resize the card opens its app (weather, music, power settings, notes).
+                if before == after {
+                    return vec![Effect::LaunchApp(kind.action_app().into()), Effect::Redraw];
                 }
                 vec![Effect::Redraw]
             }
@@ -2241,7 +2259,7 @@ mod bl2100_tablet_states_tests {
 #[cfg(test)]
 mod bl2771_tests {
     use super::*;
-    use std::path::PathBuf;
+    
 
     /// BL2771: fresh Desktop has show_icons off by default (clean canvas per look-and-feel.md §0).
     #[test]

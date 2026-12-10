@@ -1,6 +1,7 @@
 //! Display arrangement: the monitors as draggable tiles. Pure geometry (layout, hit test, snapping) so it is testable
 //! without a window; `panels` draws the tiles and `SettingsState` feeds it the pointer. Positions are logical pixels, the
 //! coordinates `desktop_config::set_output_position` writes and the compositor applies live.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 /// BL2627: a display's rectangle in the arrangement is at least this big (px), whatever its size relative to the others.
 /// BL4010 (display-monitor-tile.md section 1): a tile keeps its true aspect ratio and is 96 to 320 logical px wide.

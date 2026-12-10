@@ -1,6 +1,7 @@
 //! BL1978: the Ask Sankasi switch (Settings > Privacy & Security). Ask Sankasi is off until the person turns it on here; the service
 //! (`sankasi-assistant`, org.sankasi.Assistant1) reads the setting and refuses requests while it is off. This module is the Settings side: the
 //! setting key, the plain-words summary of what the service can see, and telling the service when the switch moves.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 /// The key in `~/.config/sankasi/desktop.json` the service reads (a boolean, default false).
 pub const SETTING_KEY: &str = "ask_sankasi_enabled";

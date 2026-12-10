@@ -165,7 +165,10 @@ fn bl1251_power_rows_render_normalized_copy_and_roomy_hit_targets() {
                 // BL3960: on a desktop Restore session is 36 px under the idle card (24 note and 12 gap); on a laptop the battery cards sit between
                 assert!(restore.y >= card_bottom, "restore follows the idle card");
                 if !battery {
-                    assert_eq!(restore.y, card_bottom + 12 + 12, "restore position under the idle card on a desktop (BL4046: the guidance is inside the card, so one section gap and the pane's 12 px)");
+                    // BL4891: the Inactivity-timeline card (12 gap, a section header and a 64 px card)
+                    // sits between the idle card and Restore session; BL1251's original 12 + 12 grew
+                    // by exactly 12 + section_h() + 64.
+                    assert_eq!(restore.y, card_bottom + 12 + 12 + super::section_h() + 64, "restore position under the idle card on a desktop (BL4046 guidance + BL4891 timeline card)");
                 }
                 // BL1700: with its one-line description, Restore session is a row and a half
                 assert_eq!(restore.h, 56, "restore carries its description");
@@ -219,19 +222,18 @@ fn bl1251_power_rows_render_normalized_copy_and_roomy_hit_targets() {
                         680,
                         (card_bottom - card_y) as u32,
                     );
-                    draw_card_row_chevron(
-                        &mut expected,
-                        &mut font,
-                        20,
-                        row.y,
-                        680,
-                        label,
-                        value,
-                        &theme,
-                        false, // BL4081: the idle controls card has no internal dividers (the test still expected BL3708's); BL4046: the guidance sits under Lock after idle line under it
-                        36,
-                        true,
-                    );
+                    // BL5094: the timing value sits beside its label (16 px after the
+                    // label's width), not at the card's far right edge; the chevron
+                    // stays at x + w - 24.
+                    {
+                        let pad = sankasi_toolkit::spacing::CARD_PAD as i32;
+                        let ty = super::row_text_y(&font, row.y, 36);
+                        draw_text(&mut expected, &mut font, 20 + pad, ty, label, theme.fg);
+                        let lw = font.measure(label).ceil() as i32;
+                        let muted = theme.token("text_secondary").unwrap_or([146, 156, 168]);
+                        draw_text(&mut expected, &mut font, 20 + pad + lw + 16, ty, value, muted);
+                        super::draw_chevron_icon(&mut expected, 20 + 680 - 24, row.y + 36 / 2 - 4, muted);
+                    }
                     let (stride, _) = frame.size_px();
                     // Compare actual value text + chevron, including anti-aliasing at fractional scale.
                     // Literal reference strings catch raw-seconds and rounded-away seconds.

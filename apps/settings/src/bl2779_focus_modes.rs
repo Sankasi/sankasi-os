@@ -5,6 +5,7 @@
 //! and notification behaviour (silence all / allow priority). Selecting a
 //! mode activates it immediately and shows a moon icon in the top-bar right
 //! cluster. Modes are user-editable JSON in `~/.config/sankasi/focus-modes.json`.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};

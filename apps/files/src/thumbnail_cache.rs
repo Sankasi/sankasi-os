@@ -5,6 +5,7 @@
 //! choosers, image viewers) can share the cache. The filename is the MD5 hex digest
 //! of the file URI, per the spec. Thumbnails are only regenerated when the source
 //! file's mtime changes.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;

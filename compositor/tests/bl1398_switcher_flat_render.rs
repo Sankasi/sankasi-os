@@ -262,7 +262,7 @@ fn bl1398_unboxed_caption_ink_keeps_contrast_over_bright_and_dark_wallpaper() {
     for dark in [true, false] {
         for scale in [1, 2] {
             let (w, h) = (1280 * scale, 800 * scale);
-            let mut state = fixture(w, h, dark, false);
+            let state = fixture(w, h, dark, false);
             let (_, cards, _) = switcher::layout_state(&state, state.switcher.as_ref().unwrap(), 1280, 800);
             let fg: [u8; 4] = if dark {
                 [237, 240, 245, 255]

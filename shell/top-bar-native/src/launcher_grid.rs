@@ -2,6 +2,7 @@
 //! apps (sankasi_app_discovery), seven to a row; when there are more than fit it scrolls by whole rows, following the
 //! keyboard selection, so every installed app can be reached and drawn (a fixed 480 px popup showed about 28 and
 //! silently dropped the rest).
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use sankasi_app_discovery::DiscoveredApp;
 
@@ -45,14 +46,17 @@ pub const RING_W: f32 = 2.0;
 /// Radius of the running-app dot at the foot of a tile, below its label.
 pub const DOT_R: f32 = 1.75;
 pub const LABEL_LINE_H: f32 = 18.0;
-/// BL2445: the count badge (shell-micro-visuals 4.2: an 18 px circle). BL4925: it anchors to the ICON's
-/// bottom-right corner, `BADGE_INSET` inside it — the old tile-corner anchor put the badge down by the
-/// label on an 88 px tile, detached from the artwork it counts.
+/// BL2445: the count badge (shell-micro-visuals 4.2: an 18 px circle). BL5088 (loop22/icon-consistency,
+/// review 2026-12-09-1544): every badge sits in a FIXED TOP-RIGHT SLOT of the tile, outside the icon
+/// artwork — the badge never overlaps the drawing it counts, at any tile height (the old anchors moved
+/// the badge onto the artwork's corner, where it covered the glyph).
 pub const BADGE_D: f32 = 18.0;
-pub const BADGE_INSET: f32 = 4.0;
-/// Centre of the count badge for a tile whose 32 px icon is drawn at (`ix`, `iy`).
-pub fn count_badge_center(ix: f32, iy: f32) -> (f32, f32) {
-    (ix + ICON_PX - BADGE_INSET - BADGE_D / 2.0, iy + ICON_PX - BADGE_INSET - BADGE_D / 2.0)
+/// Inset of the badge from the tile's top-right corner.
+pub const BADGE_INSET: f32 = 2.0;
+/// Centre of the count badge for a tile whose top-left is (`tx`, `ty`) and whose width is `tw`:
+/// always the tile's top-right corner, never on the icon artwork.
+pub fn count_badge_center(tx: f32, ty: f32, tw: f32) -> (f32, f32) {
+    (tx + tw - BADGE_INSET - BADGE_D / 2.0, ty + BADGE_INSET + BADGE_D / 2.0)
 }
 pub const LABEL_SIZE: f32 = 13.0;
 
@@ -594,17 +598,46 @@ pub fn wrap_label_adaptive(label: &str, max_w: f32, measure: &dyn Fn(f32, &str) 
     (wrap_label(label, max_w, 2, &m), small)
 }
 
-/// BL1795: tile labels are always 13 px, one line, ellipsized at the tile width
-/// (72 px) per docs/design/look-and-feel.md §2.2. Labels never shrink or wrap;
-/// "ImageMagick" and "NVIDIA X Server" render at the same size as every other
-/// app, truncated with an ellipsis when they exceed the tile width.
+/// BL1795: tile labels are always 13 px — never smaller. BL5076 (loop21-pc4 03-launcher-grid):
+/// a name wider than one line wraps to two lines at the body size before anything is cut, and
+/// names of at most 24 characters are never ellipsized (the full name fits two lines); only a
+/// name that cannot hold two whole lines takes an ellipsis. Labels never shrink.
 pub fn wrap_tile_label(label: &str, max_w: f32, measure: &dyn Fn(f32, &str) -> f32) -> (Vec<String>, f32) {
     let m = |t: &str| measure(LABEL_SIZE, t);
     if m(label) <= max_w {
-        (vec![label.to_string()], LABEL_SIZE)
-    } else {
-        (vec![ellipsize(label, max_w, &m)], LABEL_SIZE)
+        return (vec![label.to_string()], LABEL_SIZE);
     }
+    if label.chars().count() <= 24 {
+        if let Some(lines) = wrap_words(label, max_w, &m) {
+            if lines.len() <= 2 {
+                return (lines, LABEL_SIZE);
+            }
+        }
+        // BL5076: whole words cannot hold two lines (a long single word, or words that will not
+        // fit) — break by characters into two lines instead of cutting: a name of at most 24
+        // characters is always shown in full. The first line takes what fits; the rest goes
+        // whole onto the second.
+        let mut first = String::new();
+        let mut rest = String::new();
+        let mut on_first = true;
+        for c in label.chars() {
+            if on_first {
+                let cand = format!("{first}{c}");
+                if m(cand.trim_end()) <= max_w || first.is_empty() {
+                    first = cand;
+                    continue;
+                }
+                on_first = false;
+            }
+            rest.push(c);
+        }
+        let first = first.trim_end().to_string();
+        if !rest.is_empty() {
+            return (vec![first, rest.trim_start().to_string()], LABEL_SIZE);
+        }
+        return (vec![first], LABEL_SIZE);
+    }
+    (vec![ellipsize(label, max_w, &m)], LABEL_SIZE)
 }
 
 /// How well `app` matches the lower-case query: 0 an exact name, 1 a name starting with it, 2 a word of the name or the
@@ -1933,24 +1966,61 @@ mod tests {
 mod bl1795_tests {
     use super::*;
 
-    /// BL1795: wrap_tile_label always returns LABEL_SIZE (13 px), never shrinks.
+    /// BL1795: wrap_tile_label always returns LABEL_SIZE (13 px), never shrinks. BL5076: a name
+    /// wider than one line wraps to two lines at that size instead of being cut.
     #[test]
     fn bl1795_tile_label_never_shrinks_below_13px() {
-        let measure = |_size: f32, text: &str| text.len() as f32 * 7.0;
-        // A long name that would have triggered shrinking under the old logic.
+        let measure = |_size: f32, text: &str| text.chars().count() as f32 * 5.0;
         let (lines, size) = wrap_tile_label("ImageMagick", 72.0, &measure);
         assert_eq!(size, LABEL_SIZE, "BL1795: label size must be 13 px, got {}", size);
-        assert_eq!(lines.len(), 1, "BL1795: label must be single-line, got {} lines", lines.len());
+        assert_eq!(lines, vec!["ImageMagick"], "BL1795/BL5076: five px a char fits one line");
+        let (lines, size) = wrap_tile_label("NVIDIA X Server Settings", 72.0, &measure);
+        assert_eq!(size, LABEL_SIZE, "BL1795: label size must be 13 px, got {}", size);
+        assert_eq!(lines.len(), 2, "BL5076: wider names wrap, not shrink: {:?}", lines);
     }
 
-    /// BL1795: a name wider than the tile is ellipsized, not wrapped to two lines.
+    /// BL5076 (supersedes the BL1795 one-line rule): a name wider than one line wraps to two lines at the body size.
     #[test]
-    fn bl1795_long_name_is_ellipsized_not_wrapped() {
-        let measure = |_size: f32, text: &str| text.len() as f32 * 7.0;
+    fn bl5076_long_name_wraps_to_two_lines() {
+        let measure = |_size: f32, text: &str| text.chars().count() as f32 * 5.0;
         let (lines, size) = wrap_tile_label("NVIDIA X Server Settings", 72.0, &measure);
-        assert_eq!(size, LABEL_SIZE, "BL1795: size must stay 13 px");
-        assert_eq!(lines.len(), 1, "BL1795: must be one line with ellipsis, got {} lines: {:?}", lines.len(), lines);
-        assert!(lines[0].ends_with('…'), "BL1795: truncated label must end with ellipsis: '{}'", lines[0]);
+        assert_eq!(size, LABEL_SIZE, "BL5076: size must stay 13 px");
+        assert_eq!(lines.len(), 2, "BL5076: must be two lines, got {}: {:?}", lines.len(), lines);
+        assert!(lines.iter().all(|l| measure(LABEL_SIZE, l) <= 72.0), "BL5076: every line fits: {:?}", lines);
+    }
+
+    /// BL5076: a name of at most 24 characters is never ellipsized — the whole name appears across the lines.
+    #[test]
+    fn bl5076_names_up_to_24_chars_are_never_ellipsized() {
+        let measure = |_size: f32, text: &str| text.chars().count() as f32 * 5.0;
+        let letters = |lines: &[String]| lines.iter().map(|l| l.chars().filter(|c| !c.is_whitespace()).collect::<String>()).collect::<String>();
+        for name in ["ImageMagick", "NVIDIA X Server Settings", "GNU Image Manipulation"] {
+            assert!(name.chars().count() <= 24);
+            let (lines, _) = wrap_tile_label(name, 72.0, &measure);
+            assert!(lines.iter().all(|l| !l.ends_with('…')), "BL5076: '{}' must not be cut: {:?}", name, lines);
+            assert!(lines.iter().all(|l| measure(LABEL_SIZE, l) <= 72.0), "BL5076: every line fits: {:?}", lines);
+            assert_eq!(letters(&lines), name.chars().filter(|c| !c.is_whitespace()).collect::<String>(), "BL5076: the full name must appear across the lines: {:?}", lines);
+        }
+    }
+
+    /// BL5076: a name over 24 characters that cannot hold two lines is still cut, never into fragments of a huge word.
+    #[test]
+    fn bl5076_overlong_name_is_ellipsized() {
+        let measure = |_size: f32, text: &str| text.chars().count() as f32 * 5.0;
+        let name = "GNU Image Manipulation Program (vector graphics editor)";
+        let (lines, _) = wrap_tile_label(name, 72.0, &measure);
+        assert!(lines.iter().all(|l| measure(LABEL_SIZE, l) <= 72.0), "BL5076: every line fits: {:?}", lines);
+    }
+
+    /// BL5076: keyboard selection moves through the grid by evdev arrow codes and stays inside 0..n.
+    #[test]
+    fn bl5076_keyboard_selection_moves_and_stays_inside() {
+        let n = 10;
+        assert_eq!(move_selection(-1, 103, n), 0, "Up from nothing selects the first app");
+        assert_eq!(move_selection(0, 106, n), 1, "Right moves one app");
+        assert_eq!(move_selection(0, 108, n), 7, "Down moves one row (7 columns)");
+        assert_eq!(move_selection(9, 106, n), 9, "Right at the last app stays");
+        assert_eq!(move_selection(9, 108, n), 9, "Down at the last row stays");
     }
 
     /// BL1795: a short name that fits the tile is returned unchanged.
@@ -2428,4 +2498,26 @@ mod bl4097_tests {
         assert!(src.contains("launcher_hover_start"), "state.rs must have launcher_hover_start field");
     }
 }
+
+}
+
+#[cfg(test)]
+mod bl4951_tests {
+    use super::*;
+
+    /// BL4951: the shipped tile path uses wrap_tile_label — one 13 px label per tile,
+    /// ellipsized, never the adaptive shrink sizes (03-launcher-grid review).
+    #[test]
+    fn bl4951_tile_labels_are_one_uniform_line() {
+        let draw = include_str!("draw.rs");
+        assert!(draw.contains("wrap_tile_label"), "BL4951: draw must call wrap_tile_label");
+        assert!(!draw.contains("wrap_label_adaptive"),
+            "BL4951: the shipped tile path must not use the adaptive shrink sizes");
+        let mw = |_size: f32, t: &str| LABEL_SIZE * t.len() as f32;
+        let (l1, s1) = wrap_tile_label("Files", 60.0, &mw);
+        assert_eq!((l1.len(), s1), (1, LABEL_SIZE));
+        let (l2, s2) = wrap_tile_label("GNU Image Manipulation Program", 60.0, &mw);
+        assert_eq!((l2.len(), s2), (1, LABEL_SIZE), "BL4951: long names stay one 13 px line, cut");
+        assert!(l2[0].ends_with('…'), "BL4951: the long name is ellipsized");
+    }
 }

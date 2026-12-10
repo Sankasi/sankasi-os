@@ -6,6 +6,7 @@
 //! The history panel shows timestamp, expression, and result for each entry;
 //! clicking an entry reinserts its expression into the display. Clearing
 //! history requires confirmation.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 mod history;
 mod ui;

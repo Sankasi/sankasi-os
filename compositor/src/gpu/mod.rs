@@ -786,14 +786,19 @@ impl GpuCompositor {
                 }
             }
             let named = crate::shell::glass::material_of(ss.kind, &ss.namespace);
-            let bar = named.is_some_and(|n| n != "chrome");
             let dark = crate::shell::SsdLook::for_state(state).dark;
             let clamp = named.and_then(|n| crate::shell::glass::measure_clamp(state, ss.id.0, rect, &cb.pixels, dark, n, s));
-            let material = (bar || ss.kind == crate::state::ShellKind::ControlCentre).then(|| (
-                named.map_or(1.0, crate::shell::glass::material_saturation),
-                // BL2495: the Control Centre keeps the lift and the adaptation; the popover, launcher and notification have them only where
-                // the tint clamp cannot restore 4.5:1 text contrast by itself
-                if named.is_some_and(|n| !crate::shell::glass::adapts_backdrop(n)) && !clamp.is_some_and(|c| c.pull) { None } else { Some(dark) },
+            // BL5095: the chrome (top bar) material keeps its saturation on the GPU overlay path like the
+            // CPU frame's prepare_material_backdrop (which saturates every material, chrome included) —
+            // the old `bar = named != "chrome"` gate dropped the top bar's 1.7 saturation on the GPU, so
+            // the bar read as an opaque navy strip with no wallpaper colour bleed (review 2026-12-09-1722,
+            // 01-desktop 1/5: bar saturation 0.60 vs the wallpaper's 0.70, no gain at all).
+            let material = named.map(|n| (
+                crate::shell::glass::material_saturation(n),
+                // BL2495: the Control Centre keeps the lift and the adaptation; the popover, launcher and
+                // notification (and chrome) have them only where the tint clamp cannot restore 4.5:1 text
+                // contrast by itself
+                if !crate::shell::glass::adapts_backdrop(n) && !clamp.is_some_and(|c| c.pull) { None } else { Some(dark) },
             ));
             let noise = named.map_or(0.0, |n| crate::shell::glass::backdrop_noise_amp(n, dark) / 255.0);
             place = Some(scene::OverlayPlace { rect, blur, material, noise, clamp });
@@ -1041,6 +1046,10 @@ impl GpuCompositor {
                 id: (14u64 << 56) | id, key, prev_key: key, rect, part: None,
             });
         }
+        // BL5091 (review 2026-12-09-1544): the window menu's glass layers are damage items of their own — without
+        // them a window repaint under the open menu redraws only the window's damaged rect while the menu's blur reads the
+        // framebuffer across that redraw boundary — fresh pixels one side, stale ones the other: the vertical seam.
+        items.extend(winmenu_damage_items(state, s, self.layered_frames));
         let ck = hash(&|h| (cursor_px, cw, ch, state.busy_cursor_active).hash(h));
         items.push(damage::Item {
             id: 3u64 << 56,
@@ -1773,11 +1782,14 @@ impl GpuCompositor {
                             // BL3822: the dark title bar's BL2253 tint clamp (the tint colour at `mix` over the blurred backdrop, under the sharp bar), measured on the
                             // desktop and the windows under the bar as the other glass is
                             // BL4266 ruling: the clamp measures the tint as painted, lifted by the focus lift (as the CPU bar does)
+                            // BL5033: the same 40-step reach the CPU bar measures with (ssd_paint titlebar_clamp), not 17: the BL4916
+                            // 0.32 tint needs the full +0.40 clamp over a bright backdrop, and the shorter GPU reach left the GPU
+                            // frost lighter than the CPU's over a dark desktop (bl639 actual [150,152,153] vs native [101,104,106]).
                             let tb_tint = crate::shell::focus_transition::lifted(wl.bar_top, crate::shell::focus_transition::frame_lift(ws));
                             let tb_clamp = (look.dark && wl.bar_alpha > 0).then(|| {
                                 let a = wl.bar_alpha as u32;
                                 let px = [(tb_tint[0] as u32 * a / 255) as u8, (tb_tint[1] as u32 * a / 255) as u8, (tb_tint[2] as u32 * a / 255) as u8, wl.bar_alpha];
-                                crate::shell::glass::measure_clamp_max(state, vid, bar, &px.repeat(12), look.dark, "bar", s, 17)
+                                crate::shell::glass::measure_clamp_max(state, vid, bar, &px.repeat(12), look.dark, "bar", s, 40)
                                     .map(|c| crate::shell::glass::titlebar_margin(c, wl.bar_alpha, look.dark))
                             }).flatten();
                             self.scene.draw_vibrancy(
@@ -2395,7 +2407,8 @@ impl GpuCompositor {
             // outside the 18 px panel radius; the edge_definition line alone forms one soft
             // boundary per depth-text-glass-rev1.md §4.2.
             if shadow && lid != (6u64 << 56) {
-                let layers = crate::shell::elevation_layers_for(if lid == (16u64 << 56) { 4 } else { 3 }, state.windows_dark);
+                // BL5091: the window menu wears the lighter e2 shadow of the status popovers, matching the CPU panel draw
+                let layers = crate::shell::elevation_layers_for(if lid == (16u64 << 56) { 4 } else if lid == (11u64 << 56) || lid == (12u64 << 56) { 2 } else { 3 }, state.windows_dark);
                 let reach = crate::shell::shadow_reach(layers, s);
                 let part = clip_to(
                     Rect { x: panel.x - reach, y: panel.y - reach, width: panel.width + 2 * reach as u32, height: panel.height + 2 * reach as u32 },
@@ -2412,7 +2425,7 @@ impl GpuCompositor {
             } else if lid == (10u64 << 56) || lid == (13u64 << 56) {
                 crate::shell::glass::material_blur("hud") * s
             } else if lid == (11u64 << 56) || lid == (12u64 << 56) || lid == (16u64 << 56) {
-                crate::shell::glass::material_blur("popover") * s
+                crate::shell::glass::popover_frost_blur() * s
             } else { glass_blur };
             if self.scene.blur_scene(gl, lid, region, panel_blur, k.finish())? {
                 self.blurs += 1;
@@ -3247,6 +3260,27 @@ fn client_draw_size(cb: &crate::state::ClientBufferPixels, dest: Option<(u32, u3
         let buffer_scale = cb.scale.max(1);
         (cb.width * scale / buffer_scale, cb.height * scale / buffer_scale)
     }
+}
+
+/// BL5091 (review 2026-12-09-1544): the window menu's glass layers (11 menu, 12 submenu, 13 pill) as damage
+/// items of their own, each grown by its e2 shadow reach like a layer client's glass; an empty rect when a layer
+/// is down, so the diff sees it come and go as a whole. Without them a window repaint under the open menu
+/// redraws only the window's damaged rect while the menu's blur reads the framebuffer across that redraw
+/// boundary — fresh pixels one side, stale ones the other: the vertical seam over Files.
+pub(crate) fn winmenu_damage_items(state: &crate::state::CompositorState, s: u32, frame: u64) -> Vec<damage::Item> {
+    let reach = crate::shell::shadow_reach(crate::shell::elevation_layers_for(2, state.windows_dark), s);
+    [(11u64, crate::shell::winmenu::menu_rect(state, s)),
+     (12u64, crate::shell::winmenu::submenu_rect(state, s)),
+     (13u64, crate::shell::winmenu::pill_rect(state, s))]
+        .into_iter()
+        .map(|(id, rect)| {
+            let rect = rect
+                .map(|r| Rect { x: r.x - reach, y: r.y - reach, width: r.width + 2 * reach as u32, height: r.height + 2 * reach as u32 })
+                .unwrap_or(Rect { x: 0, y: 0, width: 0, height: 0 });
+            let key = if rect.width > 0 { frame + 1 } else { 0 };
+            damage::Item { id: id << 56, key, prev_key: key, rect, part: None }
+        })
+        .collect()
 }
 
 fn clip_to(r: Rect, w: u32, h: u32) -> Rect {

@@ -95,8 +95,8 @@ fn bl2547_retry_has_the_focus_first_tab_moves_it_and_escape_does_not_dismiss_the
     let mut s = failed();
     assert_eq!(s.modal_focus, 0, "Retry is focused when the dialog opens");
     let (buf, _t) = frame(&s);
-    let (rx, ry, _, _) = rect_of(&Hit::Retry);
-    let (sx, sy, _, _) = rect_of(&Hit::SaveLog);
+    let (_rx, _ry, _, _) = rect_of(&Hit::Retry);
+    let (_sx, _sy, _, _) = rect_of(&Hit::SaveLog);
     let mut other = failed();
     other.modal_focus = 1;
     let (buf_other, _) = frame(&other);

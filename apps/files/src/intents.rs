@@ -4,6 +4,7 @@
 //! content only (Summarize), the ordinary transfer review (Transfer), a destination preview (Organize) and a read-only diff
 //! (Compare). Nothing here changes a file; changes go through the approval sheet or the review. The planner trait is the local
 //! stand-in for the service's typed OperationPlan until its D-Bus API (BL1923) is the source. Visuals are design-pending.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use crate::ask::{Op, Overwrite, Proposal};
 use crate::dialogs::{ActiveDialog, PanelDialog, PanelLine, Tone};

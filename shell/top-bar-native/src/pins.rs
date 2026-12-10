@@ -2,6 +2,7 @@
 //! (a JSON array of desktop ids). Every write reads the file, changes only that key and writes it back (other settings, such
 //! as the shortcut bindings Settings keeps in the same file, are left as they are). The bar re-reads it every few seconds, so a
 //! pin made in the launcher, or an edit by Settings, shows up without a restart.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use std::path::PathBuf;
 

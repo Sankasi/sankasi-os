@@ -4,6 +4,7 @@
 //! returns Settings → Displays → Night Light; panel results show gear icon
 //! and breadcrumb path. Motion: result list updates at instant token (80 ms)
 //! per look-and-feel.md §9.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 /// BL3419: result list update animation duration (`instant` token per
 /// look-and-feel.md §9).

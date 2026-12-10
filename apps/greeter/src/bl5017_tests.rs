@@ -26,7 +26,7 @@ fn bl5017_narrow_window_keeps_the_card_and_column_inside_the_surface() {
     let mut ui = GreeterUi::new(&login);
     ui.layout(600, 720, &login);
 
-    let (cx, cy, cw, _ch) = ui.layout.card;
+    let (cx, _cy, cw, _ch) = ui.layout.card;
     assert!(cx >= 24, "the card keeps a 24 px left gutter (card_x {cx})");
     assert!(cx + cw as i32 <= 600 - 24, "the card keeps a 24 px right gutter");
 

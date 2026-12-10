@@ -3,6 +3,7 @@
 //! the same desktop_config calls the panes' controls make), and every presented compositor frame is recorded: all three surfaces must change
 //! in the same frame (no frame shows two looks) and, under Reduce motion, no frame is an in-between one. A surface held back by 20 ms is
 //! caught, and the report names the frame and the surface that lagged. docs/design/theme-generation.md.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 use sankasi_compositor::{
     backend::{self, BackendHandle},
     shell::capture_screenshot,

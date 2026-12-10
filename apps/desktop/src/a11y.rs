@@ -4,6 +4,7 @@
 //! name, kind, selected state and position in the grid. The desktop itself is a
 //! list whose value carries the item count. Renaming updates the node's name;
 //! selection changes update the selected state.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use crate::layout;
 use crate::model::{Desktop, Item};
@@ -80,7 +81,7 @@ pub fn tree(desktop: &Desktop) -> Tree {
 
     // Each tile as a list item.
     for (index, item) in desktop.items.iter().enumerate() {
-        let kind = tile_kind(item, desktop);
+        let _kind = tile_kind(item, desktop);
         let selected = desktop.selected == Some(item.id);
         let renaming = desktop.rename.as_ref().map_or(false, |(id, _)| *id == item.id);
 

@@ -51,7 +51,7 @@ fn click(ui: &mut GreeterUi, login: &mut LoginState, r: (i32, i32, u32, u32)) ->
 /// that differ meaningfully from the sampled background colour.
 fn assert_label(pixels: &Renderer, text: &str, x: i32, y: i32, size: f32, bg: Rgb, _fg: Rgb) {
     let (w, h) = pixels.size();
-    let mut font = FontCache::new(size);
+    let font = FontCache::new(size);
     let width = font.measure(text).ceil() as usize + 2;
     let height = font.line_height().ceil() as i32;
     assert!(x >= 0 && y >= 0 && x as usize + width < w as usize && y + height < h as i32);

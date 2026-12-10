@@ -105,7 +105,7 @@ fn bl4701_continue_offline_button_has_generous_padding() {
     let (_, _, nw, nh) = l.next_rect();
     assert_eq!(nw, BTN_W, "footer buttons use the shared BTN_W");
     assert!(BTN_W >= 160, "BL4701: Continue offline button is at least 160 px wide, got {BTN_W}");
-    let mut font = FontCache::new(13.0);
+    let font = FontCache::new(13.0);
     let label_w = sankasi_toolkit::typography::with_role_scaled(
         sankasi_toolkit::typography::Role::Headline, font.role_scale(),
         |h| h.measure("Continue offline")) as i32;

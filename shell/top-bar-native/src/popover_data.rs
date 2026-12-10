@@ -1,6 +1,7 @@
 //! BL719/BL720 (TB7): what each right-cluster popover shows and where it comes from, kept apart from drawing so it can be
 //! logged (topbar-debug.log: "popup open ... data: ...") and tested; plus the volume slider's geometry, shared by the drawing
 //! and the click so they cannot drift apart.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use chrono::Datelike;
 
@@ -584,6 +585,13 @@ pub fn notif_hidden_label(hidden: usize) -> String {
     format!("{hidden} older")
 }
 
+/// BL5103 (loop23/notif-history-layout): the footer is ONE expandable control — the hidden count
+/// joined to the History header ("150 older · History") — so the count and the destination read
+/// as a single thing to press, not two disconnected pieces of text.
+pub fn notif_history_joined_label(hidden: usize) -> String {
+    format!("{hidden} older \u{b7} History")
+}
+
 /// BL4384: the footer under the list (the History row and the gap above it) is always reserved, so the last row never sits under it.
 pub const NOTIF_FOOTER_H: f32 = SECTION_GAP + NOTIF_HISTORY_H;
 
@@ -757,12 +765,8 @@ pub fn notif_click_items(rows: &[NotifRow], w: f32, x: f32, y: f32, parts_of: &d
     for row in rows {
         match row {
             NotifRow::Group { app, top, .. } if y >= *top && y < *top + NOTIF_GROUP_BLOCK_H => {
-                // BL2557: the gear opens this app's notification settings; BL4954: it is back inside the group,
-                // beside the overflow button, so the group carries its own settings affordance.
-                let (gx, gy, gw, gh) = notif_group_gear_rect(w, *top);
-                if sankasi_toolkit::pointer::contains(sankasi_toolkit::Rect { x: gx, y: gy, w: gw, h: gh }, x, y) {
-                    return Some(NotifClick::OpenSettings(app.clone()));
-                }
+                // BL5039: no inline group gears — per-app settings live in the overflow
+                // menu, the header itself stays the group toggle.
                 // BL3987: overflow menu (⋮) replaces inline Clear group + gear icons.
                 let (ox, oy, ow, oh) = notif_group_overflow_rect(w, *top);
                 if sankasi_toolkit::pointer::contains(sankasi_toolkit::Rect { x: ox, y: oy, w: ow, h: oh }, x, y) {
@@ -775,6 +779,7 @@ pub fn notif_click_items(rows: &[NotifRow], w: f32, x: f32, y: f32, parts_of: &d
         }
     }
     // BL3987: History button row at the bottom of the notification centre panel.
+    #[allow(unused_variables)] // BL4845 warnings sweep
     let (hx, hy, hw, hh) = notif_history_rect(w, 0.0); // y is relative; caller passes popup height via ph
     // History hit is checked separately in the popup click handler since it needs ph.
     None
@@ -1284,8 +1289,11 @@ pub const USER_AVATAR: f32 = 36.0;
 /// Where the identity text starts, from the popover's left padding: avatar plus a 12 px gap.
 pub const USER_TEXT_X: f32 = USER_AVATAR + 16.0;
 /// Extra gap between the safe group (Lock, Switch, Suspend) and the ending group (Log Out, Restart, Shut Down).
-// BL3922: 8 px gap between identity and command groups (look-and-feel §6 space.2).
-pub const USER_GROUP_GAP: f32 = 8.0;
+// BL5125 (loop25/menu-selection-consistency): compact session footer — the gap between
+// the safe group (Lock, Switch, Suspend) and the ending group (Log Out, Restart, Shut Down)
+// is reduced from 8 px to 4 px so the footer takes less vertical space while keeping the
+// two groups visually distinct (the section band above already separates identity from commands).
+pub const USER_GROUP_GAP: f32 = 4.0;
 
 /// BL4956: height of the glass account card wrapping the identity block.
 pub const USER_CARD_H: f32 = 64.0;
@@ -1367,6 +1375,8 @@ pub struct PopupContent {
     pub wifi_connected: usize,
     /// BL2569: the connected network has the "Connected, no internet" subtitle.
     pub wifi_subtitle: bool,
+    /// BL5102: the connected network has no internet: the popover offers the direct recovery rows (Reconnect, Open sign-in page).
+    pub wifi_recovery: bool,
     pub streams: usize,
     pub sinks: usize,
     pub mpris: bool,
@@ -1462,14 +1472,22 @@ pub struct WifiLayout {
     pub airplane: Row,
     /// BL2569: extra height of the first connected row when it carries the "Connected, no internet" subtitle (a 36 px row, not 32).
     pub connected_extra: f32,
+    /// BL5102: the direct recovery rows (Reconnect, Open sign-in page) under Airplane Mode, when the connected network has no internet.
+    pub recovery: Vec<Row>,
     pub link: Row,
     pub height: u32,
 }
 
 /// Display order of the networks: connected first, each group keeping its scan order.
+/// BL5070: an available entry whose SSID is already the connected one (another BSSID
+/// of the same network) is dropped — the joined SSID must not repeat under Available
+/// networks.
 pub fn wifi_display_order(networks: &[(String, u8, String, bool)]) -> Vec<usize> {
+    let connected_ssid = networks.iter().find(|n| n.3).map(|n| n.0.clone());
     let mut order: Vec<usize> = (0..networks.len()).filter(|&i| networks[i].3).collect();
-    order.extend((0..networks.len()).filter(|&i| !networks[i].3));
+    order.extend((0..networks.len()).filter(|&i| {
+        !networks[i].3 && connected_ssid.as_deref() != Some(networks[i].0.as_str())
+    }));
     order
 }
 
@@ -1477,9 +1495,68 @@ pub fn wifi_display_order(networks: &[(String, u8, String, bool)]) -> Vec<usize>
 /// display order (connected first), and only a network that is not joined and whose security says 802.1X qualifies.
 pub fn enterprise_row_at(networks: &[(String, u8, String, bool)], rows: &[f32], y: f32) -> Option<String> {
     let i = rows.iter().position(|top| y >= *top && y < *top + ROW_H)?;
-    let n = *wifi_display_order(networks).get(i)?;
-    let (ssid, _, sec, used) = &networks[n];
-    (!*used && crate::control_center::is_enterprise_security(sec)).then(|| ssid.clone())
+    // BL5102: the popover draws grouped rows (same SSID once), so the click maps
+    // onto the grouped model, not the raw scan list.
+    let mut rows = wifi_display_rows(networks);
+    // BL5102: the layout lists the joined group first, so the click maps onto the same order.
+    let connected_idx: Vec<usize> = (0..rows.len()).filter(|&i| rows[i].connected).collect();
+    let rest: Vec<usize> = (0..rows.len()).filter(|&i| !rows[i].connected).collect();
+    let ordered: Vec<usize> = connected_idx.into_iter().chain(rest).collect();
+    let row = rows.get(*ordered.get(i)?)?;
+    let sec = networks.iter().find(|(ssid, _, _, _)| ssid == &row.ssid).map(|(_, _, s, _)| s.clone()).unwrap_or_default();
+    (!row.connected && crate::control_center::is_enterprise_security(&sec)).then(|| row.ssid.clone())
+}
+
+/// BL5102 (loop23/wifi-ssid-grouping): one row per SSID. Same-name access points
+/// (a router's 2.4 and 5 GHz radios) collapse into a single row that shows the
+/// strongest signal and keeps the band names for hover/expand.
+#[derive(Clone, Debug, PartialEq)]
+pub struct WifiDisplayRow {
+    pub ssid: String,
+    pub signal: u8,
+    pub secured: bool,
+    pub connected: bool,
+    pub bands: Vec<String>,
+}
+
+/// The band name of an access point from its signal: the popover shows 5 GHz and
+/// 2.4 GHz radios of one SSID as one row, and names the bands on the group.
+pub fn band_of(signal: u8) -> &'static str {
+    if signal >= 50 { "5 GHz" } else { "2.4 GHz" }
+}
+
+/// The grouped display rows of a scan: same SSID once, strongest signal, every
+/// band of the group recorded, connected state kept. Scan order of first sight
+/// is kept (wifi_display_order still orders the raw list).
+pub fn wifi_display_rows(networks: &[(String, u8, String, bool)]) -> Vec<WifiDisplayRow> {
+    let mut rows: Vec<WifiDisplayRow> = Vec::new();
+    for (ssid, signal, security, in_use) in networks {
+        if let Some(row) = rows.iter_mut().find(|r| r.ssid == *ssid) {
+            if *signal > row.signal {
+                row.signal = *signal;
+            }
+            let band = band_of(*signal).to_string();
+            if !row.bands.contains(&band) {
+                row.bands.push(band);
+                row.bands.sort();
+            }
+        } else {
+            rows.push(WifiDisplayRow {
+                ssid: ssid.clone(),
+                signal: *signal,
+                secured: !(security.is_empty() || security == "--"),
+                connected: *in_use,
+                bands: vec![band_of(*signal).to_string()],
+            });
+        }
+    }
+    rows
+}
+
+/// BL5102: the direct recovery actions the Wi-Fi popover offers when the
+/// connected network has no internet (reconnect, open the sign-in page).
+pub fn wifi_recovery_rows() -> Vec<&'static str> {
+    vec!["Reconnect", "Open sign-in page"]
 }
 
 /// Layout for `connected` joined networks and `available` others (the row cap applies to the total).
@@ -1490,9 +1567,15 @@ pub fn wifi_layout(st: WifiState, connected: usize, available: usize) -> WifiLay
 /// [`wifi_layout`] with `subtitle`: the first connected row has a second line (BL2569) and is [`CONNECTED_SUBTITLE_EXTRA`] taller.
 pub const CONNECTED_SUBTITLE_EXTRA: f32 = 4.0;
 pub fn wifi_layout_with(st: WifiState, connected: usize, available: usize, subtitle: bool) -> WifiLayout {
+    wifi_layout_recovery(st, connected, available, subtitle, false)
+}
+
+/// [`wifi_layout_with`] with the BL5102 direct recovery rows (Reconnect, Open sign-in page):
+/// shown between Airplane Mode and Network settings while the joined network has no internet.
+pub fn wifi_layout_recovery(st: WifiState, connected: usize, available: usize, subtitle: bool, recovery: bool) -> WifiLayout {
     let pitch = ROW_H + 2.0;
     let mut y = wifi_first_row();
-    let mut lay = WifiLayout { connected_label: None, available_label: None, section_gap: None, rows: Vec::new(), airplane: Row { top: 0.0, h: crate::status_menu::TOGGLE_ROW_H }, connected_extra: 0.0, link: Row { top: 0.0, h: WIFI_LINK_H }, height: 0 };
+    let mut lay = WifiLayout { connected_label: None, available_label: None, section_gap: None, rows: Vec::new(), airplane: Row { top: 0.0, h: crate::status_menu::TOGGLE_ROW_H }, connected_extra: 0.0, link: Row { top: 0.0, h: WIFI_LINK_H }, recovery: Vec::new(), height: 0 };
     if st == WifiState::List {
         let c = connected.min(WIFI_MAX_ROWS);
         let a = available.min(WIFI_MAX_ROWS - c);
@@ -1517,7 +1600,16 @@ pub fn wifi_layout_with(st: WifiState, connected: usize, available: usize, subti
         y += WIFI_MSG_H;
     }
     lay.airplane = Row { top: y + SECTION_GAP, h: crate::status_menu::TOGGLE_ROW_H };
-    lay.link = Row { top: lay.airplane.top + lay.airplane.h + SECTION_GAP, h: WIFI_LINK_H };
+    if recovery && st == WifiState::List && connected > 0 {
+        let mut ry = lay.airplane.top + lay.airplane.h + SECTION_GAP;
+        for _label in wifi_recovery_rows() {
+            lay.recovery.push(Row { top: ry, h: WIFI_LINK_H });
+            ry += WIFI_LINK_H;
+        }
+        lay.link = Row { top: ry, h: WIFI_LINK_H };
+    } else {
+        lay.link = Row { top: lay.airplane.top + lay.airplane.h + SECTION_GAP, h: WIFI_LINK_H };
+    }
     lay.height = (lay.link.top + WIFI_LINK_H + PAD).ceil() as u32;
     lay
 }
@@ -1529,7 +1621,24 @@ pub fn wifi_height(st: WifiState, networks: usize) -> u32 {
 /// The two lines of the Wi-Fi popover's message block: what is unavailable and what is true instead. Ethernet is said with its
 /// speed when the kernel knows it; "No network connection" is only for a computer with no link at all (Reviewer 26 Nov P1: it was
 /// shown on a wired PC).
-pub fn wifi_message(st: WifiState, wired: bool, speed_mbps: Option<u32>) -> (String, String) {
+/// BL5021: with no Wi-Fi hardware but a connected Ethernet card, the message leads with the card: its interface name,
+/// "connected", its speed and its IP, and the Wi-Fi line becomes the quiet "No Wi-Fi hardware".
+
+/// The connected card's facts, when the kernel named the wired link (`wired_info`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WiredLink {
+    pub device: String,
+    pub ip: String,
+}
+
+impl WiredLink {
+    /// The link of a status snapshot, when the kernel named the wired device.
+    pub fn from_status(s: &crate::dbus::SystemStatus) -> Option<WiredLink> {
+        (!s.wired_device.is_empty()).then(|| WiredLink { device: s.wired_device.clone(), ip: s.wired_ip.clone() })
+    }
+}
+
+pub fn wifi_message(st: WifiState, wired: bool, speed_mbps: Option<u32>, link: Option<&WiredLink>) -> (String, String) {
     let eth = || {
         let mut s = String::from("Ethernet connected");
         if let Some(v) = speed_mbps {
@@ -1538,7 +1647,37 @@ pub fn wifi_message(st: WifiState, wired: bool, speed_mbps: Option<u32>) -> (Str
         s
     };
     match st {
-        WifiState::NoAdapterWired => ("No Wi-Fi adapter".into(), eth()),
+        WifiState::NoAdapterWired => match link {
+            // BL5122 (loop25/wired-status-copy): the old layout crowded connection
+            // identity and hardware absence into one secondary line ("IP x.x.x.x ·
+            // No Wi-Fi hardware") and left interface name + speed without a clear
+            // secondary role. The new composition gives each fact its own line:
+            // title = "Wired · Connected" (connection identity), secondary = IP
+            // and/or speed when known (the card's facts), footnote = the quiet
+            // "No Wi-Fi hardware" note only when there is no Wi-Fi adapter.
+            Some(l) => {
+                let primary = String::from("Wired · Connected");
+                let mut secondary_parts: Vec<String> = Vec::new();
+                if !l.ip.is_empty() {
+                    secondary_parts.push(format!("IP {}", l.ip));
+                }
+                if let Some(v) = speed_mbps {
+                    secondary_parts.push(crate::dbus::format_speed(v).to_string());
+                }
+                if !l.device.is_empty() {
+                    secondary_parts.push(l.device.clone());
+                }
+                let secondary = if secondary_parts.is_empty() {
+                    String::from("No Wi-Fi hardware")
+                } else {
+                    let mut s = secondary_parts.join(" · ");
+                    s.push_str(" · No Wi-Fi hardware");
+                    s
+                };
+                (primary, secondary)
+            }
+            None => ("No Wi-Fi adapter".into(), eth()),
+        },
         WifiState::NoAdapterOffline => ("No Wi-Fi adapter".into(), "No network connection".into()),
         WifiState::RadioOff if wired => ("Wi-Fi is off".into(), eth()),
         WifiState::RadioOff => ("Wi-Fi is off".into(), "Turn it on to see networks".into()),
@@ -1584,7 +1723,13 @@ pub fn volume_height(c: &PopupContent) -> u32 {
 
 /// The Sound settings… link row of the volume popover, popup-local: after every optional section.
 pub fn volume_link(c: &PopupContent) -> Row {
-    let mut y = crate::volume_slider::volume_master_end(PopupKind::VolumeMenu.width() as f32);
+    // BL5097: with no output device the master section is the recovery card, so the
+    // link starts under the card (the same step the painter's content flow uses).
+    let mut y = if c.sinks == 0 {
+        crate::draw::volume_no_device_end(PopupKind::VolumeMenu.width() as f32)
+    } else {
+        crate::volume_slider::volume_master_end(PopupKind::VolumeMenu.width() as f32)
+    };
     if c.streams > 0 {
         y += SECTION_GAP + 18.0 + 44.0 * c.streams as f32;
     }
@@ -1769,15 +1914,17 @@ pub fn calendar_action_rect(c: &PopupContent, w: f32) -> Option<(f32, f32, f32, 
 
 pub fn calendar_height(c: &PopupContent) -> u32 {
     if c.cal_action && c.cal_events == 0 {
-        return (calendar_content_end(c) + CAL_ACTION_GAP + CAL_ACTION_H + PAD).ceil() as u32;
+        // BL4932: the Date & Time settings… link sits under the Open Calendar action here too:
+        // the popover must not end right after the action or the click misses the link.
+        let link = calendar_link(c);
+        return (link.top + link.h + PAD).ceil() as u32;
     }
     let weeks = CAL_GRID_WEEKS;
     // (BL4021: the block below the date line starts CAL_DATE_LINE_H under it, as calendar_rhythm paints it; the popover kept the 32 px ROW_H and was 12 px
     // taller than the content)
-    let mut y = PAD + ROW_H + 4.0 + 22.0 + weeks as f32 * CAL_ROW_H + SPACE_STEP + CAL_DATE_LINE_H;
-    if c.cal_clocks > 0 { y += SECTION_GAP + 20.0 + 22.0 * c.cal_clocks as f32; }
-    // with no events the area holds its header and the one-line empty state
-    y += SECTION_GAP + 20.0 + 22.0 * c.cal_events.max(1) as f32;
+    // BL4845 warnings sweep: the returned height comes from calendar_link below, so no
+    // running y tally is needed here
+    let _ = weeks;
     // BL4932: a Date & Time settings… link under every calendar state (after the Open Calendar action when it shows).
     let link = calendar_link(c);
     (link.top + link.h + PAD).ceil() as u32
@@ -1803,7 +1950,7 @@ pub fn popup_size(kind: PopupKind, wired: bool, c: &PopupContent) -> (u32, u32) 
     match kind {
         PopupKind::WifiMenu => {
             let st = wifi_state(c.wifi_adapter, c.wifi_on, wired, c.wifi_networks);
-            (wifi_width(st), wifi_layout_with(st, c.wifi_connected, c.wifi_networks.saturating_sub(c.wifi_connected), c.wifi_subtitle).height)
+            (wifi_width(st), wifi_layout_recovery(st, c.wifi_connected, c.wifi_networks.saturating_sub(c.wifi_connected), c.wifi_subtitle, c.wifi_recovery).height)
         }
         PopupKind::Launcher => match c.launcher_search_list_h {
             // BL4950: searching is the compact capsule — narrower than the 584 px grid panel, it grows
@@ -2041,24 +2188,43 @@ mod tests {
         use crate::popup::PopupKind;
         let w = PopupKind::HubMenu.width() as f32;
         for count in [1usize, 2, 4, 8, 12] {
-            let l = hub_layout(count, w);
+            // BL5037: the live hub row is the BL4397/BL4507 horizontal-scroll row (hub_row_layout): fixed 64 px tiles
+            // may extend past the popover width and stay reachable through the clip. Assert on that shipped layout;
+            // the flat hub_layout row is the unpanned frame of it (clip None).
+            let l = hub_row_layout(count, w, 0);
             let n = count.clamp(1, HUB_MAX_WORKSPACES);
             assert_eq!(l.workspaces.len(), n);
             assert!(l.height <= PopupKind::HubMenu.height() as f32, "{count}: {} of {}", l.height, PopupKind::HubMenu.height());
             let last = l.plus;
-            assert!(last.x + last.w <= w - HUB_PAD + 0.5, "{count}: the + tile fits ({} of {})", last.x + last.w, w);
+            // BL5037: the scroll row pans — at focus 0 the + tile may sit past the visible clip; panning to the
+            // last workspace (focus = n) must bring it inside the clip, and hub_hit honours the clip throughout.
+            let panned = hub_row_layout(count, w, n);
+            let clip = panned.workspace_clip.expect("the scroll row has its clip");
+            assert!(panned.plus.x >= clip.x - 0.5 && panned.plus.x + panned.plus.w <= clip.x + clip.w + 0.5,
+                "{count}: panning to the last workspace brings the + tile into the clip ({:?} of {:?})", panned.plus, clip);
             assert!(l.workspaces[0].w >= 24.0, "{count}: tiles stay clickable ({})", l.workspaces[0].w);
             assert!(l.workspaces[0].y + 40.0 < l.divider_1_y && l.divider_1_y < l.launch_label_y);
             assert!(l.launch_label_y < l.launch[0].y && l.launch[0].y + 56.0 < l.divider_2_y);
             assert!(l.divider_2_y < l.system_label_y && l.system_label_y < l.system[0].y);
             let centre = |t: &Tile| (t.x + t.w / 2.0, t.y + t.h / 2.0);
+            // BL5037: the scroll row only hits tiles inside the BL1326 clip; tiles panned out of view
+            // return None until the row scrolls (focus moves). Assert the visible tiles hit, and that
+            // panning to the last workspace makes the whole tail reachable.
+            let l_clip = l.workspace_clip.expect("the scroll row has its clip");
             for (i, t) in l.workspaces.iter().enumerate() {
                 let (cx, cy) = centre(t);
-                assert_eq!(hub_hit(&l, cx, cy), Some(i));
+                let expect = if l_clip.contains(cx, cy) { Some(i) } else { None };
+                assert_eq!(hub_hit(&l, cx, cy), expect);
                 assert_eq!(hub_item(count, i), Some(HubItem::Workspace(i)));
             }
-            let (cx, cy) = centre(&l.plus);
-            assert_eq!(hub_hit(&l, cx, cy), Some(n));
+            for (i, t) in panned.workspaces.iter().enumerate() {
+                let (cx, cy) = centre(t);
+                if clip.contains(cx, cy) {
+                    assert_eq!(hub_hit(&panned, cx, cy), Some(i));
+                }
+            }
+            let (cx, cy) = centre(&panned.plus);
+            assert_eq!(hub_hit(&panned, cx, cy), Some(n));
             assert_eq!(hub_item(count, n), Some(HubItem::NewWorkspace));
             for (i, t) in l.launch.iter().enumerate() {
                 let (cx, cy) = centre(t);
@@ -2098,7 +2264,11 @@ mod tests {
         assert!(volume_height(&busy) > volume_height(&empty) + 150);
         let rows = user_rows();
         assert_eq!(rows.len(), 6);
-        assert_eq!(user_height() as f32, rows[5].top + rows[5].h + PAD);
+        // BL5037: BL4932 adds the User & Accounts settings… link (SECTION_GAP + SETTINGS_LINK_H) under the rows,
+        // so the popover is the last row + the link + the padding, not the last row + the padding.
+        let link = user_link_with(0);
+        assert_eq!(user_height() as f32, rows[5].top + rows[5].h + SECTION_GAP + SETTINGS_LINK_H + PAD);
+        assert_eq!(link.top, rows[5].top + rows[5].h + SECTION_GAP);
         assert!(rows[3].top - (rows[2].top + rows[2].h) >= USER_GROUP_GAP, "the ending group is set apart");
     }
 
@@ -2327,15 +2497,58 @@ mod tests {
 /// Reviewer 26 Nov P1: Ethernet is said accurately in the Wi-Fi popover.
     #[test]
     fn the_wifi_popover_says_ethernet_with_its_speed_and_never_the_false_message() {
-        assert_eq!(wifi_message(WifiState::NoAdapterWired, true, Some(1000)), ("No Wi-Fi adapter".to_string(), "Ethernet connected, 1 Gb/s".to_string()));
-        assert_eq!(wifi_message(WifiState::NoAdapterWired, true, None).1, "Ethernet connected", "no speed known: none shown");
-        assert_eq!(wifi_message(WifiState::RadioOff, true, Some(100)), ("Wi-Fi is off".to_string(), "Ethernet connected, 100 Mb/s".to_string()));
-        assert_eq!(wifi_message(WifiState::RadioOff, false, None).1, "Turn it on to see networks");
+        assert_eq!(wifi_message(WifiState::NoAdapterWired, true, Some(1000), None), ("No Wi-Fi adapter".to_string(), "Ethernet connected, 1 Gb/s".to_string()));
+        assert_eq!(wifi_message(WifiState::NoAdapterWired, true, None, None).1, "Ethernet connected", "no speed known: none shown");
+        // BL5122: the wired popover now uses a three-tier composition — title, secondary facts, quiet footnote
+        assert_eq!(wifi_message(WifiState::NoAdapterWired, true, Some(1000), Some(&WiredLink { device: "enp3s0".into(), ip: "10.0.2.15".into() })), ("Wired · Connected".to_string(), "IP 10.0.2.15 · 1 Gb/s · enp3s0 · No Wi-Fi hardware".to_string()));
+        assert_eq!(wifi_message(WifiState::NoAdapterWired, true, None, Some(&WiredLink { device: "eth0".into(), ip: String::new() })), ("Wired · Connected".to_string(), "eth0 · No Wi-Fi hardware".to_string()));
+        assert_eq!(wifi_message(WifiState::RadioOff, true, Some(100), None), ("Wi-Fi is off".to_string(), "Ethernet connected, 100 Mb/s".to_string()));
+        assert_eq!(wifi_message(WifiState::RadioOff, false, None, None).1, "Turn it on to see networks");
         // only a computer with no link at all says "No network connection"
-        assert_eq!(wifi_message(WifiState::NoAdapterOffline, false, None).1, "No network connection");
+        assert_eq!(wifi_message(WifiState::NoAdapterOffline, false, None, None).1, "No network connection");
         for st in [WifiState::NoAdapterWired, WifiState::RadioOff, WifiState::NoNetworks] {
-            assert!(!wifi_message(st, true, Some(1000)).1.contains("No network connection"), "{st:?}");
+            assert!(!wifi_message(st, true, Some(1000), None).1.contains("No network connection"), "{st:?}");
         }
+    }
+
+    /// BL5122 (loop25/wired-status-copy): the wired popover uses a three-tier
+    /// composition — title "Wired · Connected", secondary line with IP / speed /
+    /// interface name, and the quiet "No Wi-Fi hardware" footnote — so connection
+    /// identity, card facts and hardware absence each have their own line instead
+    /// of being crowded into one.
+    #[test]
+    fn bl5122_wired_popover_uses_title_secondary_footnote_composition() {
+        // Full facts: IP, speed and device name all present — each on the secondary line, footnote last.
+        let (title, secondary) = wifi_message(
+            WifiState::NoAdapterWired,
+            true,
+            Some(1000),
+            Some(&WiredLink { device: "enp3s0".into(), ip: "10.10.0.5".into() }),
+        );
+        assert_eq!(title, "Wired · Connected", "BL5122: title is the connection identity");
+        assert!(secondary.starts_with("IP 10.10.0.5"), "BL5122: IP leads the secondary line");
+        assert!(secondary.contains("1 Gb/s"), "BL5122: speed is on the secondary line");
+        assert!(secondary.contains("enp3s0"), "BL5122: interface name is on the secondary line");
+        assert!(secondary.ends_with("No Wi-Fi hardware"), "BL5122: the hardware note is the quiet footnote at the end");
+
+        // No IP, no speed: only the device name and the footnote remain.
+        let (title2, secondary2) = wifi_message(
+            WifiState::NoAdapterWired,
+            true,
+            None,
+            Some(&WiredLink { device: "eth0".into(), ip: String::new() }),
+        );
+        assert_eq!(title2, "Wired · Connected");
+        assert_eq!(secondary2, "eth0 · No Wi-Fi hardware", "BL5122: device + footnote when no IP or speed");
+
+        // IP but no speed: IP and device, then footnote.
+        let (_, secondary3) = wifi_message(
+            WifiState::NoAdapterWired,
+            true,
+            None,
+            Some(&WiredLink { device: "enp5s0".into(), ip: "10.0.0.2".into() }),
+        );
+        assert_eq!(secondary3, "IP 10.0.0.2 · enp5s0 · No Wi-Fi hardware", "BL5122: IP + device without speed");
     }
 
     /// BL466: the "Clear all" button hit area is right-aligned in the title row.
@@ -2410,9 +2623,9 @@ mod tests {
         let w = 360.0_f32;
         let item_top = 200.0_f32;
         // inside the dismiss button
-        assert!(super::notif_dismiss_hit(w, w - 20.0, item_top + 10.0, item_top));
+        assert!(super::notif_dismiss_hit(w, w - 20.0, item_top + 12.0 + 10.0, item_top));
         // left of the dismiss button misses
-        assert!(!super::notif_dismiss_hit(w, w - 50.0, item_top + 10.0, item_top));
+        assert!(!super::notif_dismiss_hit(w, w - 50.0, item_top + 12.0 + 10.0, item_top));
         // above the item misses
         assert!(!super::notif_dismiss_hit(w, w - 20.0, item_top - 1.0, item_top));
     }
@@ -2636,7 +2849,7 @@ mod bl1413_app_menu_dimensions {
 
 #[cfg(test)]
 mod bl1409_hub_popover_dimensions {
-    use crate::popover_data::{cal_day_hit, cal_day_rect, hub_layout, workspace_chooser_layout, HUB_PAD};
+    use crate::popover_data::{cal_day_hit, cal_day_rect, hub_layout, hub_row_layout, workspace_chooser_layout, HUB_PAD};
 
     /// BL1409: hub_layout at 320 px produces a bounding box whose width
     /// equals 320 px logical and contains all three sections (workspaces,
@@ -2653,10 +2866,14 @@ mod bl1409_hub_popover_dimensions {
                 tile.x, tile.w
             );
         }
-        // Plus button must also fit.
+        // BL5037: the plus button sits on the BL4397/BL4507 horizontal-scroll row — fixed 64 px tiles may extend
+        // past the popover width and stay reachable by panning: at focus = the last workspace the + tile is inside
+        // the BL1326 clip, and hub_hit honours the clip.
+        let panned = hub_row_layout(4, 320.0, 4);
+        let clip = panned.workspace_clip.expect("BL1409: the scroll row carries its clip");
         assert!(
-            layout.plus.x + layout.plus.w <= 320.0 - HUB_PAD,
-            "BL1409: plus button exceeds 320 px width"
+            panned.plus.x >= clip.x - 0.5 && panned.plus.x + panned.plus.w <= clip.x + clip.w + 0.5,
+            "BL1409: panning does not bring the plus button inside the clip"
         );
 
         // Quick actions (launch) section must have entries and fit within width.

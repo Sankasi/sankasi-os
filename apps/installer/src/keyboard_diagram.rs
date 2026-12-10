@@ -4,6 +4,7 @@
 //!
 //! The pictures are tables, not SVG files: the legends of the 45 character keys of each layout in physical (evdev) order, for the layouts the
 //! installer carries a picture of; the others fall back to text.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 /// The highlight snaps over `instant` (look-and-feel section 9: 80 ms), never animated.
 pub const INSTANT_MS: u64 = 80;

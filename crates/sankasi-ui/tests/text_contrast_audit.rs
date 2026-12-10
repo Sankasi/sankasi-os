@@ -148,7 +148,7 @@ fn bl2013_small_text_roles_meet_4_5_over_glass_and_window_surfaces() {
     }
 
     let lowest_msg = lowest
-        .map(|(r, l)| format!("Lowest ratio across all themes/roles/surfaces: {l}"))
+        .map(|(_r, l)| format!("Lowest ratio across all themes/roles/surfaces: {l}"))
         .unwrap_or_else(|| "No ratios computed".into());
 
     assert!(

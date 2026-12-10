@@ -99,7 +99,7 @@ fn bl3750_check1_the_captions_lie_inside_the_card_with_8_px_clearance() {
 #[test]
 fn bl3750_check2_the_screen_is_at_the_mode_aspect_inside_a_3_px_bezel() {
     // BL4466: single-monitor compact tile dimensions are fixed by design spec (80×45).
-    let s = one();
+    let _s = one();
     // The tile itself is 16:9 (80×45); after the 3 px bezel the screen is 74×39.
     // The compact preview does not preserve exact aspect — the wallpaper thumbnail
     // fills the screen area regardless of its native ratio.

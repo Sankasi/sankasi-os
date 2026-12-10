@@ -197,7 +197,7 @@ fn send_signal(pid: u32, sig: i32) {
     }
 }
 
-/// Test-only log of signals sent: (pid, signal_number).
+// Test-only log of signals sent: (pid, signal_number).
 #[cfg(test)]
 thread_local! {
     pub static SIGNAL_LOG: std::cell::RefCell<Vec<(u32, i32)>> =

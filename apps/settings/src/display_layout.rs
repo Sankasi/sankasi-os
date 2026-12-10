@@ -1,6 +1,7 @@
 //! BL501: preview a monitor layout, then keep it or restore it after 15 seconds.
 //! The protocol transaction owns live positions; desktop.json owns primary and
 //! mirror policy. Rollback restores only layout keys, preserving other settings.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 use std::{cell::RefCell, path::Path, time::{Duration, Instant}};
 use serde_json::Value;
 

@@ -95,21 +95,23 @@ fn bl592_transparent_pixels_do_not_trigger_frost() {
     );
 }
 
-/// BL592: frost_weight must be zero for faint pixels (alpha <= 60).
+/// BL592: frost_weight must be zero for faint pixels (alpha <= lo threshold).
+/// BL5035: re-anchored to the BL4918 Liquid Glass endpoints FROST_ALPHA_LOW=24 /
+/// FROST_ALPHA_FULL=80 (was 60/114) so the 34% material tint is fully covered.
 #[test]
 fn bl592_frost_weight_zero_for_faint_pixels() {
     assert_eq!(frost_weight(0), 0, "alpha=0 must have zero frost");
-    assert_eq!(frost_weight(50), 0, "alpha=50 must have zero frost");
-    assert_eq!(frost_weight(60), 0, "alpha=60 (lo threshold) must have zero frost");
+    assert_eq!(frost_weight(12), 0, "alpha=12 (faint shadow) must have zero frost");
+    assert_eq!(frost_weight(24), 0, "alpha=24 (lo threshold) must have zero frost");
 }
 
-/// BL592: frost_weight must be full (256) for glass-material pixels (alpha >= 114).
+/// BL592: frost_weight must be full (256) for glass-material pixels (alpha >= hi threshold).
 #[test]
 fn bl592_frost_weight_full_for_glass_pixels() {
     assert_eq!(
-        frost_weight(114),
+        frost_weight(80),
         256,
-        "alpha=114 (hi threshold) must have full frost"
+        "alpha=80 (hi threshold, 34% tint) must have full frost"
     );
     assert_eq!(frost_weight(224), 256, "alpha=224 (0.88 tint) must have full frost");
     assert_eq!(frost_weight(255), 256, "alpha=255 must have full frost");
@@ -118,7 +120,7 @@ fn bl592_frost_weight_full_for_glass_pixels() {
 /// BL592: frost_weight must smoothly interpolate between lo and hi thresholds.
 #[test]
 fn bl592_frost_weight_smoothstep_interpolation() {
-    let mid_alpha = (60u32 + 114u32) / 2; // midpoint between lo and hi
+    let mid_alpha = (24u32 + 80u32) / 2; // midpoint between lo and hi
     let mid_weight = frost_weight(mid_alpha as u8);
     assert!(
         mid_weight > 0 && mid_weight < 256,
@@ -127,7 +129,7 @@ fn bl592_frost_weight_smoothstep_interpolation() {
         mid_weight
     );
     // Monotonically increasing in the interpolation range
-    for a in 61..114 {
+    for a in 25..80 {
         assert!(
             frost_weight(a) >= frost_weight(a - 1),
             "BL592: frost_weight must be monotonically increasing at alpha={a}"

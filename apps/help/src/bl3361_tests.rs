@@ -1,7 +1,7 @@
 /// BL3361: Help app back/forward navigation with crossfade.
 /// Tests cover history stack management, Alt+Left/Right key handling,
 /// crossfade timing at 140 ms, and disabled back button at history start.
-use crate::{HelpState, HISTORY_MAX_DEPTH, CROSSFADE_MS};
+use crate::{HelpState, CROSSFADE_MS, HISTORY_MAX_DEPTH};
 
 // Evdev keycodes matching lib.rs constants.
 const KEY_LEFT: u32 = 105;
@@ -20,7 +20,11 @@ fn bl3361_history_pushes_on_navigation() {
     assert_eq!(s.history_pos, 0);
 
     nav(&mut s, 0, 1);
-    assert_eq!(s.history.len(), 1, "second selection pushes first onto history");
+    assert_eq!(
+        s.history.len(),
+        1,
+        "second selection pushes first onto history"
+    );
     assert_eq!(s.history[0], (0, 0));
     assert_eq!(s.history_pos, 1);
 
@@ -54,8 +58,15 @@ fn bl3361_alt_left_goes_back() {
     assert_eq!(s.selected, Some((1, 0)));
 
     // Alt+Left should go back to (0, 1).
-    assert!(s.key_with_mods(KEY_LEFT, false, true), "BL3361: Alt+Left must return true");
-    assert_eq!(s.selected, Some((0, 1)), "BL3361: must navigate back to previous topic");
+    assert!(
+        s.key_with_mods(KEY_LEFT, false, true),
+        "BL3361: Alt+Left must return true"
+    );
+    assert_eq!(
+        s.selected,
+        Some((0, 1)),
+        "BL3361: must navigate back to previous topic"
+    );
 }
 
 #[test]
@@ -101,7 +112,10 @@ fn bl3361_alt_left_at_start_does_nothing() {
 #[test]
 fn bl3361_can_go_back_false_at_start() {
     let mut s = HelpState::new();
-    assert!(!s.can_go_back(), "BL3361: can_go_back must be false with empty history");
+    assert!(
+        !s.can_go_back(),
+        "BL3361: can_go_back must be false with empty history"
+    );
 
     nav(&mut s, 0, 0);
     assert!(
@@ -110,7 +124,10 @@ fn bl3361_can_go_back_false_at_start() {
     );
 
     nav(&mut s, 0, 1);
-    assert!(s.can_go_back(), "BL3361: can_go_back must be true after second selection");
+    assert!(
+        s.can_go_back(),
+        "BL3361: can_go_back must be true after second selection"
+    );
 }
 
 #[test]

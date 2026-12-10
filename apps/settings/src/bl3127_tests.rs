@@ -10,7 +10,7 @@
 //!    token, look-and-feel.md §9).
 
 use crate::dbusmock_harness::MockBus;
-use crate::panels::hits::{self, Act};
+use crate::panels::hits::Act;
 use std::time::Instant;
 
 const TEMPLATE: &str = r#"

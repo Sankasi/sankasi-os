@@ -123,7 +123,39 @@ pub fn matches(zone: &Zone, query: &str) -> bool {
         || fold(&zone.city).contains(&q)
         || fold(&zone.country).contains(&q)
         || fold(&zone.id).contains(&q)
+        // BL5022: a search by UTC offset ("+05:30", "-07", "UTC+05:30") finds the zones at it.
+        || offset_matches(&zone.id, query.trim())
         || ALIASES.iter().any(|(alias, canon)| *canon == zone.id && alias.contains(&q))
+}
+
+/// Whether the zone's UTC offset answers a query like "+05:30", "UTC-07:00" or "-7".
+/// Both the ASCII hyphen and U+2212 are accepted as the minus sign.
+fn offset_matches(id: &str, query: &str) -> bool {
+    let q = query.trim().to_string();
+    let rest = q.strip_prefix("UTC").unwrap_or(&q).replace('\u{2212}', "-");
+    if !rest.starts_with('+') && !rest.starts_with('-') {
+        return false;
+    }
+    let (sign, digits) = rest.split_at(1);
+    let negative = sign == "-";
+    let mut nums = digits.split(':');
+    let Ok(h): Result<i64, _> = nums.next().unwrap_or("").trim().parse() else { return false };
+    let m: i64 = nums.next().and_then(|s| s.trim().parse().ok()).unwrap_or(0);
+    let secs = h * 3600 + m * 60;
+    offset_label_at(id, Utc::now())
+        .strip_prefix("UTC")
+        .map(|l| {
+            let ls = l.replace('\u{2212}', "-");
+            let (lsign, ldigits) = ls.split_at(1);
+            let lsecs = match (lsign == "-", ldigits.split(':').next().and_then(|x| x.parse::<i64>().ok()), ldigits.split(':').nth(1).and_then(|x| x.parse::<i64>().ok())) {
+                (true, Some(lh), lm) => -(lh.abs() * 3600 + lm.unwrap_or(0) * 60),
+                (false, Some(lh), lm) => lh * 3600 + lm.unwrap_or(0) * 60,
+                _ => return false,
+            };
+            // an exact hour query ("-07") matches an offset whose minutes are zero
+            (if negative { -secs } else { secs }) == lsecs
+        })
+        .unwrap_or(false)
 }
 
 /// The list as it is drawn for `query` and `locale`: the proposal first under the country's name (when the query leaves any of it), then the other zones
@@ -188,6 +220,24 @@ pub fn find(id: &str) -> Option<Zone> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bl5022_searching_kolkata_india_and_offset_finds_asia_kolkata() {
+        for q in ["Kolkata", "India", "+05:30", "UTC+05:30", "calcutta"] {
+            let zones = visible(q, "en_US.UTF-8");
+            assert!(zones.iter().any(|z| z.id == "Asia/Kolkata"), "query {q:?} must find Asia/Kolkata");
+        }
+    }
+
+    #[test]
+    fn bl5022_offset_search_matches_zones_at_that_offset() {
+        assert!(offset_matches("Asia/Kolkata", "+05:30"));
+        assert!(offset_matches("Asia/Kolkata", "UTC+05:30"));
+        assert!(offset_matches("America/New_York", "-05:00"));
+        assert!(offset_matches("America/New_York", "−05".replace('−', "\u{2212}").as_str()) || offset_matches("America/New_York", "\u{2212}05"));
+        assert!(!offset_matches("Asia/Kolkata", "+05:00"));
+        assert!(!offset_matches("Asia/Kolkata", "Kolkata"));
+    }
 
     #[test]
     fn en_us_proposes_the_us_zones_with_new_york_first_and_denver_and_phoenix_apart() {

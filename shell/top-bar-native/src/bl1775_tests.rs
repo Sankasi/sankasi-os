@@ -81,6 +81,7 @@ fn bl1776_spinner_shows_only_while_connecting_and_returns_to_the_signal_icon() {
     let icon = network(&theme, None, scale);
     let mut nm = NetAttempt::default();
     let t0 = std::time::Instant::now();
+    #[allow(unused_mut)] // BL4845 warnings sweep
     let mut frame = |nm: &NetAttempt, ms: u64| -> Pixmap {
         network(&theme, nm.is_connecting().then(|| spinner_angle(ms, false)), scale)
     };

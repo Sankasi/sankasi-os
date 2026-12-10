@@ -6,6 +6,7 @@
 //! 3. Per-app log retention control (default 7 days, options 1/7/30/90)
 //! 4. Export save dialog with format picker (saves to Downloads)
 //! 5. Vertical scrolling of the detail pane's message (4 px scrollbar)
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use std::path::{Path, PathBuf};
 

@@ -1,8 +1,10 @@
+#![allow(deprecated)] // filetime::set_file_mtime: std::fs::set_times is still unstable (rust #147455)
 //! File model: directory entries, navigation history, clipboard, trash, search.
 //!
 //! All filesystem operations go through this module. Entries are sorted
 //! folders-first then alphabetically. Search is recursive (BL149) with
 //! cancel support via AtomicBool.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -14,7 +16,7 @@ extern crate libc;
 
 pub use crate::dialogs::{ActiveDialog, BatchRename, CopyProgress};
 #[cfg(test)]
-pub use crate::dialogs::{BatchRenameMode, ConflictDialog, DeleteConfirm, PermBit, PermScope, Properties, PropertiesTab};
+pub use crate::dialogs::DeleteConfirm;
 
 /// A single directory entry (file or folder).
 #[derive(Clone, Debug)]
@@ -250,6 +252,8 @@ pub struct FileModel {
     pub quick_dirty: bool,
     /// BL1909: the saved session on offer at launch; nothing is restored until it is accepted.
     pub session_offer: Option<crate::session::Session>,
+    /// BL5128: when the session offer was first shown, for the 10 s auto-dismiss.
+    pub session_offer_at: Option<std::time::Instant>,
     /// BL1917: the elevated browse session, while there is one.
     pub root_session: Option<crate::rootmode::RootSession>,
     /// BL2005: the watch on the service files, and how often a lost-event rescan happened.
@@ -1085,6 +1089,7 @@ impl FileModel {
             bookmark_menu_path: None,
             quick_dirty: false,
             session_offer: None,
+            session_offer_at: None,
             root_session: None,
             follower: None,
             restore_pending: None,
@@ -1587,12 +1592,15 @@ context_submenu: None,
             self.restore_session(&s);
         } else if crate::session::worth_offering(&s, &self.current) {
             self.session_offer = Some(s);
+            // BL5128: start the 10 s auto-dismiss clock when the offer first appears.
+            self.session_offer_at = Some(std::time::Instant::now());
         }
     }
 
     /// BL1909: reopen the tabs, their folders and sorts, then the active tab and its selection.
     pub fn restore_session(&mut self, s: &crate::session::Session) {
         self.session_offer = None;
+        self.session_offer_at = None;
         let mut first = true;
         for t in &s.tabs {
             if !first { self.new_tab(); }
@@ -1621,6 +1629,18 @@ context_submenu: None,
     /// BL1909: Not now: the window stays as it opened; the saved session is replaced as the person works.
     pub fn session_decline(&mut self) {
         self.session_offer = None;
+        self.session_offer_at = None;
+    }
+
+    /// BL5128: auto-dismiss the session offer after 10 s of inaction. Called from
+    /// the draw loop so the banner collapses without a click.
+    pub fn session_auto_dismiss(&mut self, now: std::time::Instant) {
+        if let Some(shown) = self.session_offer_at {
+            if now.duration_since(shown) >= std::time::Duration::from_secs(10) {
+                self.session_offer = None;
+                self.session_offer_at = None;
+            }
+        }
     }
 
     /// BL1909: Always reopen: remember the choice and reopen this session now.
@@ -2233,9 +2253,11 @@ context_submenu: None,
         let cache = PathBuf::from(crate::tenv::var("HOME").unwrap_or_else(|_| "/tmp".into())).join(".cache/sankasi/quicklook");
         crate::debug::log(format!("quick look open {}", entry.path.display()));
         // BL2670: build sorted sibling image list from current directory entries.
+        // BL5052: navigation moves through every file Quick Look can preview (images, PDF, text, media
+        // posters), like macOS — not just images; entries() is already in the view's sort order.
         self.quick_look_siblings = self.entries()
             .iter()
-            .filter(|e| !e.is_dir && matches!(crate::quicklook::classify(&e.path), crate::quicklook::Kind::Image))
+            .filter(|e| !e.is_dir && matches!(crate::quicklook::classify(&e.path), crate::quicklook::Kind::Image | crate::quicklook::Kind::Pdf | crate::quicklook::Kind::Text(_) | crate::quicklook::Kind::Media(_)))
             .map(|e| e.path.clone())
             .collect();
         self.quick_look_nav_index = self.quick_look_siblings.iter().position(|p| p == &entry.path);
@@ -2315,7 +2337,15 @@ context_submenu: None,
     }
 
     pub fn close_quick_look(&mut self) -> bool {
-        self.quick_look.take().is_some()
+        // BL5052: Escape closes Quick Look completely — the navigation state (sibling list, index) goes too,
+        // the same as closing with Space, so a stale list cannot leak into the next open.
+        let was_open = self.quick_look.take().is_some();
+        self.quick_look_nav_index = None;
+        self.quick_look_siblings.clear();
+        if was_open {
+            crate::debug::log("quick look closed".to_string());
+        }
+        was_open
     }
 
     /// FX5: Alt+I (the Inspector). Opens the preview pane, or closes it. Returns whether it is open now.
@@ -5249,7 +5279,7 @@ context_submenu: None,
                 let parent = p.parent().map(|d| d.display().to_string()).unwrap_or_default();
                 let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                 let modified = std::fs::metadata(p).and_then(|m| m.modified()).unwrap_or(now);
-                self.entries.push(Entry { name: format!("{name} \u{2014} {parent} \u{b7} group {} of {}, {} copies", gi + 1, groups.len(), g.files.len()), path: p.clone(), is_dir: false, size: g.size, modified, mime: mime_guess::from_path(p).first().map(|m| m.to_string()).unwrap_or_else(|| "application/octet-stream".into()) });
+                self.entries.push(Entry { name: format!("{name} - {parent} \u{b7} group {} of {}, {} copies", gi + 1, groups.len(), g.files.len()), path: p.clone(), is_dir: false, size: g.size, modified, mime: mime_guess::from_path(p).first().map(|m| m.to_string()).unwrap_or_else(|| "application/octet-stream".into()) });
             }
         }
         self.op_notice = Some(crate::duplicates::summary(&groups, &scope));
@@ -5278,7 +5308,7 @@ context_submenu: None,
             }
         } else {
             for r in crate::rules::load() {
-                self.entries.push(Entry { name: format!("{} \u{2014} {} \u{2014} {}", r.name, r.trigger.describe(), r.status()), path: PathBuf::from(format!("sankasi://rule/{}", r.id)), is_dir: false, size: 0, modified: now, mime: "application/x-sankasi-rule".into() });
+                self.entries.push(Entry { name: format!("{} - {} - {}", r.name, r.trigger.describe(), r.status()), path: PathBuf::from(format!("sankasi://rule/{}", r.id)), is_dir: false, size: 0, modified: now, mime: "application/x-sankasi-rule".into() });
             }
         }
         self.filtered.clear();
@@ -5795,7 +5825,7 @@ fn desktop_dir() -> PathBuf {
     dirs_or_fallback().join("Desktop")
 }
 
-/// Thread-local trash base override for tests. Avoids env var races in parallel tests.
+// Thread-local trash base override for tests. Avoids env var races in parallel tests.
 #[cfg(test)]
 thread_local! {
     static TEST_TRASH_BASE: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
@@ -7647,7 +7677,7 @@ fn file_uri(path: &Path) -> String {
 #[cfg(test)]
 mod performance_tests {
     use super::*;
-    use std::time::Instant;
+    
 
     /// Create a temp directory with N empty files for benchmarking.
     fn create_large_dir(n: usize) -> tempfile::TempDir {
@@ -8231,8 +8261,7 @@ mod thumbnail_cache_tests {
 
         // Set a known mtime on the source file.
         let known_epoch = 1700000000u64;
-        let ft = filetime::FileTime::from_unix_time(known_epoch as i64, 0);
-        filetime::set_file_mtime(&img_path, ft).unwrap();
+        filetime::set_file_mtime(&img_path, filetime::FileTime::from_unix_time(known_epoch as i64, 0)).unwrap();
 
         let cache = ThumbCache::new();
         let thumb_path = cache.generate_thumbnail(&img_path)
@@ -8420,7 +8449,7 @@ mod thumbnail_cache_tests {
     /// per the freedesktop thumbnail spec, so other apps can validate and share them.
     #[test]
     fn bl484_thumbnails_contain_freedesktop_uri_and_mtime_metadata() {
-        use std::io::Read;
+        
 
         let tmp = tempfile::tempdir().unwrap();
         let img_path = tmp.path().join("metadata_test.png");
@@ -8502,7 +8531,7 @@ mod thumbnail_cache_tests {
     #[test]
     fn thumbnail_generation_perf_with_500_images() {
         crate::tenv::isolated(|| {
-        use std::time::Instant;
+        
         // Create 500 small test images in a temp directory.
         let tmp = tempfile::tempdir().unwrap();
         let base = tmp.path();
@@ -8570,7 +8599,7 @@ mod thumbnail_cache_tests {
 
     #[test]
     fn bl483_thumbnail_mtime_chunk_matches_source_file_mtime() {
-        use std::time::{Duration, UNIX_EPOCH};
+        
 
         let tmp = tempfile::tempdir().unwrap();
         let img_path = tmp.path().join("bl483_mtime.png");
@@ -8579,8 +8608,7 @@ mod thumbnail_cache_tests {
 
         // Set a known mtime on the source file.
         let known_epoch = 1_700_000_000u64;
-        let known_time = UNIX_EPOCH + Duration::from_secs(known_epoch);
-        filetime::set_file_mtime(&img_path, known_time.into()).unwrap();
+        filetime::set_file_mtime(&img_path, filetime::FileTime::from_unix_time(known_epoch as i64, 0)).unwrap();
 
         let cache = ThumbCache::new();
         let thumb_path = cache.generate_thumbnail(&img_path)
@@ -9253,7 +9281,7 @@ fn bl2136_sftp_fixture_shows_remote_undo_limit_text() {
 #[cfg(test)]
 mod trash_spec_tests {
     use super::*;
-    use std::time::SystemTime;
+    
 
     fn setup_temp_trash() -> tempfile::TempDir {
         let tmp = tempfile::tempdir().unwrap();
@@ -11003,7 +11031,7 @@ mod bl313_copy_progress_tests {
 #[cfg(test)]
 mod bl316_archive_browser_tests {
     use super::*;
-    use std::io::Write;
+    
 
     fn make_test_zip(dir: &std::path::Path, name: &str, files: &[(&str, &[u8])]) -> PathBuf {
         let archive = dir.join(name);
@@ -11140,7 +11168,7 @@ mod bl386_tests {
         m.filtered = names
             .iter()
             .enumerate()
-            .map(|(i, name)| Entry {
+            .map(|(_i, name)| Entry {
                 name: name.to_string(),
                 path: PathBuf::from(format!("/test/{}", name)),
                 is_dir: false,
@@ -11244,7 +11272,7 @@ mod bl386_tests {
         let mut m = model_with_entries(&["apple", "banana"]);
         m.type_ahead('a');
         assert_eq!(m.selected, Some(0));
-        let changed = m.type_ahead('a');
+        let _changed = m.type_ahead('a');
         // Buffer is now "aa" which doesn't match anything, so returns false
         // But if we type the same char that keeps matching the same entry:
         let mut m2 = model_with_entries(&["aaa", "bbb"]);

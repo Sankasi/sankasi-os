@@ -6,6 +6,7 @@
 //! is missing. Clock tick uses `instant` (80 ms) digit swap per
 //! look-and-feel.md §9.
 
+#[allow(unused_imports)] // BL4845 warnings sweep
 use crate::bar::{clock_text, locale_date_text, locale_date_time_patterns, ClockFormat};
 use chrono::{NaiveDate, TimeZone, Utc};
 

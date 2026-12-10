@@ -6,7 +6,7 @@
 use std::time::{Duration, Instant};
 
 /// What the top bar says.
-pub const MESSAGE: &str = "Graphics acceleration unavailable \u{2014} performance reduced";
+pub const MESSAGE: &str = "Graphics acceleration unavailable - performance reduced";
 /// Where the banner's link goes: the troubleshooting topic for graphics acceleration (resolved by the help viewer).
 pub const TROUBLESHOOTING_TOPIC: &str = "graphics-acceleration";
 /// The CPU path must be drawing within this of the detection.
@@ -138,7 +138,7 @@ mod tests {
         assert_eq!(d.switch_latency(), Some(Duration::from_millis(1200)));
         let b = d.banner().unwrap();
         assert_eq!((b.message, b.topic), (MESSAGE, TROUBLESHOOTING_TOPIC));
-        assert_eq!(b.message, "Graphics acceleration unavailable \u{2014} performance reduced");
+        assert_eq!(b.message, "Graphics acceleration unavailable - performance reduced");
         // persistent: the banner has no expiry, unlike the five-second safe-mode toast
         assert!(d.banner().is_some());
     }

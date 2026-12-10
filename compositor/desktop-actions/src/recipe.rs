@@ -225,7 +225,7 @@ mod tests {
 
     #[test]
     fn validate_rejects_empty_name() {
-        let mut recipe = sample_recipe("");
+        let recipe = sample_recipe("");
         assert!(recipe.validate().is_err());
     }
 

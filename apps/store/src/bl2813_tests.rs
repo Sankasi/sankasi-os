@@ -77,14 +77,12 @@ mod bl2813_tests {
 
         // --- Step 3: Tab moves from category pills to featured/app grid ---
         let mut found_card_or_featured = false;
-        let mut card_key_before_enter = String::new();
         for _ in 0..30 {
             assert!(matches!(focus.key(KEY_TAB, &m), Outcome::Redraw));
             draw_and_sync(&mut buf, &theme, &mut font, &state, &mut focus);
             if let Some(key) = focus.fm.focused_key() {
                 if key == "featured" || key.starts_with("card-") || key.starts_with("tile-") {
                     found_card_or_featured = true;
-                    card_key_before_enter = key.to_string();
                     break;
                 }
             }
@@ -222,7 +220,7 @@ mod bl2813_tests {
     /// BL2813: arrow keys traverse category pills without leaving the category row.
     #[test]
     fn bl2813_arrow_keys_traverse_category_pills_horizontally() {
-        let mut state = StoreState::new_for_test();
+        let state = StoreState::new_for_test();
         let theme = Theme::dark();
         let mut font = FontCache::new(13.0);
         let mut focus = StoreFocus::new();

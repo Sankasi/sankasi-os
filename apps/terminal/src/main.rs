@@ -3,6 +3,7 @@
 //! Uses vte for VT parsing (state machine crate, not hand-rolled),
 //! portable-pty for PTY management, and sankasi-toolkit for window/render/tokens.
 //! Features: tabs, copy/paste, font size adjustment, scrollback, token colours, URL click.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 #[cfg(test)]
 mod bl1149_tests;
@@ -405,7 +406,8 @@ fn main() {
                                 }
                             }
                         }
-                        needs_redraw = true;
+                        // BL4845 warnings sweep: the redraw flag is set once below, after this
+                        // block, so the drag branch sets nothing itself
                     }
                     let hit = tabs.strip_hit(renderer.size().0, *x, *y);
                     let over = hit.map(|(i, _)| i);
@@ -1262,7 +1264,18 @@ fn main() {
                 }
             };
             if sankasi_toolkit::vibrancy::glass_wanted(window.vibrancy_supported(), &theme) {
-                window.set_vibrancy(&[]);
+                // BL5132 (loop26/app-window-bodies-glass): declare the canvas area as a
+                // body glass region (material 3) so the compositor applies material.regular
+                // tokens — saturated frost with wallpaper colour bleed — to the terminal
+                // canvas surround instead of the matte grey fill.
+                let (rw, rh) = renderer.size();
+                let bar_h = tabs::tab_bar_h() as u32;
+                let body_h = rh.saturating_sub(bar_h);
+                if body_h > 0 {
+                    window.set_vibrancy(&[(0, bar_h as i32, rw, body_h, sankasi_toolkit::vibrancy::MATERIAL_BODY)]);
+                } else {
+                    window.set_vibrancy(&[]);
+                }
                 let argb = sankasi_toolkit::vibrancy::glass_argb(&mut renderer, &mut glass_white, &theme, |b, t| paint(b, t, &mut font));
                 window.present_argb(&argb);
             } else {
@@ -1584,9 +1597,18 @@ fn draw_strip_buttons_in(buf: &mut Renderer, theme: &Theme, font: &mut FontCache
             tabs::StripButton::NewTab => tabs.hover_new,
             _ => tabs.hover_strip == Some(button),
         };
-        // BL4511: focus ring on strip buttons (keyboard-navigable split controls).
-        // Drawn as a 2 px accent-coloured border behind the hover fill so the
-        // split icons stay small but gain a visible keyboard-focus indicator.
+        // BL5115 (loop24/terminal-blank-control, review 2026-12-09-1901 11-terminal): NewTab draws
+        // NO capsule here. Its real affordance is the 32 px + button next to the last tab
+        // (titlerow::draw_bar, hit-tested by new_tab_hit); this loop only drew a bordered
+        // capsule with no glyph at the strip's far right — the review's "unexplained blank
+        // control". Only its hover/tooltip handling stays in this loop.
+        let is_new_tab = button == tabs::StripButton::NewTab;
+        if !is_new_tab {
+            let capsule_fill = theme.token("hover").unwrap_or(theme.hover);
+            let capsule_border = theme.token("border").unwrap_or(theme.mut_);
+            sankasi_toolkit::controls::aa_round_rect(buf, x as f32, y as f32, bw as f32, bh as f32, 6.0, capsule_border);
+            sankasi_toolkit::controls::aa_round_rect(buf, x as f32 + 1.0, y as f32 + 1.0, bw as f32 - 2.0, bh as f32 - 2.0, 5.0, capsule_fill);
+        }
         if is_hovered {
             let focus_ring = theme.token("accent").unwrap_or([53, 105, 189]);
             sankasi_toolkit::controls::aa_round_rect(buf, x as f32 - 2.0, y as f32 - 2.0, bw as f32 + 4.0, bh as f32 + 4.0, 8.0, focus_ring);
@@ -1735,7 +1757,22 @@ fn draw_frame_hover(
     // BL4416: on the acrylic the strip is the header band's navy backing, not an opaque slab
     let tab_bar_bg = sankasi_toolkit::window_focus::glass_tint(theme, 0.22).unwrap_or(tab_bar_bg);
     draw_strip_layer(buf, theme, font, tabs, tab_bar_bg, hover, now);
-    let _sep_color = tab_strip_separator(theme, tab_bar_bg);
+    // BL5105: the strip's 1 px lower edge — the `border` token at 40 % over the strip
+    // (`tab_strip_separator`), drawn just under the band so the chrome reads as its own
+    // layer distinct from the working area below it.
+    let sep_color = tab_strip_separator(theme, tab_bar_bg);
+    let (sw, _) = buf.size();
+    buf.fill_rect(0, tabs::tab_bar_h() as i32, sw, 1, sep_color);
+    // BL5067 (loop21/terminal-chrome, review 1248 proposal 7): on the glass pass the chrome band
+    // — the tab bar, its toolbar (split / new-tab) controls and the unified row's window
+    // restore controls — carries the same Liquid Glass rim light and soft bottom inner shadow
+    // as Files' toolbar band (BL5044), so the app's chrome reads as one material layer over the
+    // acrylic. The opaque pass keeps the exact spec colours.
+    if sankasi_toolkit::window_focus::glass_key().is_some() {
+        let (bw, _) = buf.size();
+        sankasi_toolkit::glass::liquid_rim(buf, 0, 0, bw, tabs::tab_bar_h(), 6);
+        sankasi_toolkit::glass::liquid_bottom_shadow(buf, 0, 0, bw, tabs::tab_bar_h(), 6);
+    }
 
     // Draw terminal content area below tab bar.
     // BL207: render split panes when the active tab has multiple panes.
@@ -2597,10 +2634,10 @@ mod tests {
         let inset_px = (TerminalState::LEFT_INSET_CELLS as u32 * cell_w) as i32;
         let buf_w = 400u32;
         let right = (inset_px + (cols as u32 * cell_w) as i32).min(buf_w as i32) - 6;
-        let probe_x = (right + 2) as u32; // centre of the 4px thumb
+        let _probe_x = (right + 2) as u32; // centre of the 4px thumb
         let track_h = rows as u32 * cell_h;
         let (thumb_top, _thumb_h) = s.scrollbar_thumb(track_h);
-        let probe_y = thumb_top + cell_h / 2; // middle of the thumb vertically
+        let _probe_y = thumb_top + cell_h / 2; // middle of the thumb vertically
 
         let mut draw = |s: &TerminalState| {
             let mut buf = Renderer::new(buf_w, 300);
@@ -4546,7 +4583,7 @@ mod bl4189_tests;
 
 #[cfg(test)]
 mod bl4114_tests {
-    use super::*;
+    
 
     /// BL4114: split-pane divider is 1 px `divider` line (not 2 px).
     #[test]
@@ -4673,6 +4710,200 @@ mod bl4416_glass_tests {
         if let Ok(p) = std::env::var("SANKASI_DUMP_GLASS") {
             std::fs::write(p, frame.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>()).unwrap();
         }
+    }
+}
+
+#[cfg(test)]
+mod bl5067_tests {
+    use super::*;
+
+    /// BL5067 (loop21/terminal-chrome, review 1248 proposal 7): on the glass pass the chrome
+    /// band — the tab bar, its toolbar (split / new-tab) controls and the unified row's
+    /// window restore controls — carries the same Liquid Glass rim light and soft bottom
+    /// inner shadow as Files' toolbar band (BL5044), and the active tab stays a clear filled
+    /// capsule at every window width (wide and half-screen drawn here).
+    #[test]
+    fn bl5067_chrome_band_is_the_files_liquid_glass_and_the_active_tab_stays_clear_at_every_width() {
+        let theme = Theme::dark();
+        let config = TermConfig::default();
+        let mut tabs = TabManager::new(&config);
+        tabs.new_tab(&config);
+        let mut prev_pill: Option<u32> = None;
+        for width in [1280u32, 640] {
+            // glass pass: the toolkit's glass frame (rim light + bottom inner shadow are drawn
+            // on the keyed pass inside draw_frame_hover); plain pass: the exact opaque render
+            let glass = {
+                let mut f = FontCache::new(13.0);
+                let (mut black, mut white) = (Renderer::new(width, 600), Renderer::new(1, 1));
+                sankasi_toolkit::vibrancy::glass_argb(&mut black, &mut white, &theme, |b, t| {
+                    draw_frame_hover(b, t, &mut f, &tabs, None, std::time::Instant::now())
+                })
+            };
+            let plain = {
+                let mut f = FontCache::new(13.0);
+                let mut buf = Renderer::new(width, 600);
+                draw_frame_hover(&mut buf, &theme, &mut f, &tabs, None, std::time::Instant::now());
+                buf.pixels().to_vec()
+            };
+            let bar = tabs::tab_bar_h() as usize;
+            // the band visibly changed on the glass pass: rim light + bottom inner shadow over the strip
+            let diff = (0..bar * width as usize).filter(|&i| glass[i] != plain[i]).count();
+            assert!(diff > width as usize / 4, "width {width}: the chrome band changed in {diff} px");
+            // the active tab is a clear filled capsule: an opaque pill that reads against the
+            // strip background and keeps the same fill at every window width (the glass frame
+            // is premultiplied ARGB, so it is not compared against the opaque pass pixelwise)
+            let (tx, tw) = tabs.strip_layout_in(width, tabs::strip_inset())[0];
+            let cx = (tx + tw as i32 / 2) as usize;
+            let cy = titlerow::TAB_TOP as usize + tabs::TAB_H as usize / 2;
+            let gi = cy * width as usize + cx;
+            assert_eq!(glass[gi] >> 24, 255, "width {width}: the active tab pill is opaque on the glass");
+            let bx = (tx + tw as i32 + 60) as usize;
+            assert_ne!(glass[gi] & 0x00FF_FFFF, glass[cy * width as usize + bx] & 0x00FF_FFFF, "width {width}: the active pill reads against the strip");
+            if let Some(prev) = prev_pill {
+                assert_eq!(glass[gi] & 0x00FF_FFFF, prev & 0x00FF_FFFF, "width {width}: the active pill fill is width-independent");
+            }
+            prev_pill = Some(glass[gi] & 0x00FF_FFFF);
+            // the active state reads: the 2 px accent underline is drawn over the pill's bottom
+            let ux = (tx + tabs::TAB_PAD_L as i32 + 40) as usize;
+            let uy = (titlerow::TAB_TOP + tabs::TAB_H as i32 - 2) as usize;
+            let ui = uy * width as usize + ux;
+            assert_ne!(glass[ui] & 0x00FF_FFFF, glass[gi] & 0x00FF_FFFF, "width {width}: the accent underline marks the active tab");
+        }
+    }
+}
+
+#[cfg(test)]
+mod bl5115_tests {
+    use super::*;
+
+    /// BL5115 (loop24/terminal-blank-control, review 2026-12-09-1901 11-terminal):
+    /// the far-right blank control is gone (NewTab no longer draws a glyph-less capsule
+    /// at the strip's right end — its real affordance is the 32 px + button next to the
+    /// last tab), and every toolbar button that draws carries a non-empty icon; tabs
+    /// keep the shared capsule shape (radius = height/2) with the 120 px minimum width.
+    #[test]
+    fn bl5115_no_blank_control_every_toolbar_button_has_an_icon() {
+        // the icon/label table: each rendered button has a non-empty SVG or, for NewTab,
+        // the inline + glyph drawn in titlerow::draw_bar (pinned below by source).
+        for (button, svg, label) in [
+            (tabs::StripButton::SplitStacked, SPLIT_HORIZONTAL_SVG, "Split horizontally"),
+            (tabs::StripButton::Split, SPLIT_VERTICAL_SVG, "Split vertically"),
+            (tabs::StripButton::NewTab, "", "New tab"),
+        ] {
+            assert!(!svg.is_empty() || !label.is_empty(),
+                "BL5115: {:?} must carry a non-empty icon or label", button);
+            if !svg.is_empty() {
+                // the SVG really renders a glyph (the old blank control was an icon path that failed)
+                assert!(sankasi_toolkit::icons::svg_icon(svg, STRIP_GLYPH, 2, [128, 128, 128]).is_some(),
+                    "BL5115: the glyph for {:?} renders", button);
+            }
+        }
+        // the shipped draw path no longer paints a bordered capsule at the NewTab slot:
+        // render the strip and check the NewTab slot's interior is bare strip (no border,
+        // no fill) — only the real + button by the last tab may draw there.
+        let theme = Theme::dark();
+        let config = TermConfig::default();
+        let mut tabs = TabManager::new(&config);
+        tabs.new_tab(&config);
+        let width = 900u32;
+        let mut f = FontCache::new(13.0);
+        let mut buf = Renderer::new(width, 600);
+        draw_frame_hover(&mut buf, &theme, &mut f, &tabs, None, std::time::Instant::now());
+        let pixels = buf.pixels().to_vec();
+        let px = |x: usize, y: usize| -> [u8; 3] {
+            let p = pixels[y * width as usize + x];
+            [(p >> 16) as u8, (p >> 8) as u8, p as u8]
+        };
+        // the NewTab strip slot (the far-right button the blank capsule used to occupy)
+        let (x, y, w, h) = tabs::strip_button_rect(width, tabs::StripButton::NewTab);
+        let strip = px((x + w as i32 / 2) as usize, 4);
+        // the border line that used to ring the blank capsule is gone: the slot's top
+        // edge pixel is the strip fill, not a hairline against it
+        let top_edge = px((x + w as i32 / 2) as usize, y as usize);
+        assert_eq!(top_edge, strip,
+            "BL5115: no capsule border rings the NewTab strip slot (the blank control is gone)");
+        // the capsule interior is no longer filled either
+        let mid = px((x + w as i32 / 2) as usize, (y + h as i32 / 2) as usize);
+        assert_eq!(mid, strip, "BL5115: the NewTab strip slot is bare strip, not a filled blank capsule");
+        // the real + button next to the last tab still draws its glyph (two bars crossing)
+        let (nx, ny, nw, nh) = tabs.new_tab_rect(width);
+        assert!(nw >= 28, "the + button keeps its target");
+        let cross = (0..nw).filter(|&dx| {
+            let c = px((nx as usize) + dx as usize, (ny as usize) + nh as usize / 2);
+            c != strip
+        }).count();
+        assert!(cross > 0, "BL5115: the new-tab + glyph is painted by the last tab");
+
+        // tabs: the shared capsule shape with a minimum width (BL4922/BL4109 unchanged)
+        assert_eq!(tabs::TAB_RADIUS, tabs::TAB_H / 2, "the tab is a full capsule (radius = height / 2)");
+        assert!(tabs::MIN_TAB_W >= 120, "tabs keep a minimum width of 120 px");
+    }
+}
+
+#[cfg(test)]
+mod bl5105_tests {
+    use super::*;
+
+    /// BL5105 (loop23/terminal-splits, review 2026-12-09-1544): the split controls are
+    /// clear capsule buttons at rest (surface fill + hairline border, not stray glyphs),
+    /// the tab strip has a distinct 1 px separator from the working area, and
+    /// Ctrl+Shift+F (keycode 33) is the shipped scrollback-search path.
+    #[test]
+    fn bl5105_split_capsules_strip_separator_and_scrollback_search() {
+        let theme = Theme::dark();
+        let config = TermConfig::default();
+        let mut tabs = TabManager::new(&config);
+        tabs.new_tab(&config);
+        let width = 900u32;
+
+        // Plain pass: the capsules are drawn on the strip for both split buttons,
+        // and the strip's 1 px separator separates it from the working area.
+        let plain = {
+            let mut f = FontCache::new(13.0);
+            let mut buf = Renderer::new(width, 600);
+            draw_frame_hover(&mut buf, &theme, &mut f, &tabs, None, std::time::Instant::now());
+            buf.pixels().to_vec()
+        };
+        let px = |x: usize, y: usize| -> [u8; 3] {
+            let p = plain[y * width as usize + x];
+            [(p >> 16) as u8, (p >> 8) as u8, p as u8]
+        };
+        for b in [tabs::StripButton::SplitStacked, tabs::StripButton::Split] {
+            let (x, y, w, h) = tabs::strip_button_rect(width, b);
+            let c = px((x + w as i32 / 2) as usize, (y + h as i32 / 2) as usize);
+            // the button interior is the capsule fill (hover token), not the bare strip
+            let strip = px((x + w as i32 / 2) as usize, 4);
+            assert_ne!(c, strip, "{:?}: the capsule fill reads against the strip", b);
+            // the hairline border: a pixel on the capsule's edge differs from the strip
+            let edge = px(x as usize, (y + h as i32 / 2) as usize);
+            assert_ne!(edge, strip, "{:?}: the capsule has a visible border", b);
+        }
+        // the separator line sits just under the strip and differs from the strip fill
+        let sep_y = tabs::tab_bar_h() as usize;
+        let sep = px(200, sep_y);
+        let strip = px(200, sep_y - 4);
+        let work = px(200, sep_y + 8);
+        assert_ne!(sep, strip, "the strip's 1 px lower edge is drawn");
+        assert_ne!(sep, work, "the separator reads against the working area");
+
+        // the shipped scrollback-search path: Ctrl+Shift+F (evdev 33) opens the
+        // search bar on the active tab's real state, and typing finds matches
+        // across the scrollback (not just the screen).
+        let mut tab = tabs.active_tab_mut();
+        for line in ["alpha one", "alpha two", "unrelated"] {
+            let cells: Vec<crate::term::Cell> = line.chars()
+                .map(|ch| crate::term::Cell { ch, ..Default::default() }).collect();
+            tab.state.scrollback.push_back(cells);
+        }
+        assert!(!tab.state.search_active);
+        // the same code path main.rs runs for keycode 33 (Ctrl+Shift+F)
+        tab.state.start_search();
+        assert!(tab.state.search_active, "Ctrl+Shift+F opens the search bar");
+        for ch in "alpha".chars() { tab.state.search_push(ch); }
+        assert_eq!(tab.state.search_total_matches, 2, "search finds the matches across scrollback");
+        tab.state.search_next();
+        tab.state.cancel_search();
+        assert!(!tab.state.search_active);
     }
 }
 

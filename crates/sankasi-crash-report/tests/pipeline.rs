@@ -128,6 +128,7 @@ fn serve(tls12_only: bool) -> TestServer {
     let key = rcgen::KeyPair::generate().unwrap();
     let cert = params.self_signed(&key).unwrap();
     let der = cert.der().clone();
+    #[allow(deprecated)] // BL4845 warnings sweep
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let cfg = rustls::ServerConfig::builder_with_provider(provider)
         .with_protocol_versions(versions)

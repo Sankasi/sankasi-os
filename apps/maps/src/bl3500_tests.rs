@@ -1,3 +1,4 @@
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 /// BL3500: Maps provider API key validation — debounced async validation,
 /// checkmark indicator, inline error display. Headless render and state
 /// machine tests verify the full validation lifecycle.

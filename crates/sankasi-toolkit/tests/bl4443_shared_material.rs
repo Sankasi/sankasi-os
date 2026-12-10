@@ -83,6 +83,7 @@ fn bl4443_the_backing_is_the_neutral_tint_at_the_ruled_alphas() {
         let tint = if dark { BACKING_DARK } else { BACKING_LIGHT };
         assert!(glass_tint(&theme, BACKING_BAND).is_none(), "no backing outside a glass pass");
         for a in [BACKING_CARD, BACKING_BAND, BACKING_SIDEBAR, BACKING_TEXT_OUTPUT] {
+            #[allow(unused_mut)] // BL4845 warnings sweep
             let mut pass = |key: [u8; 3]| {
                 set_glass_key(Some(key));
                 let c = glass_tint(&theme, a).unwrap();

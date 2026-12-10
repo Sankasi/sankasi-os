@@ -1,6 +1,7 @@
 //! BL1913: managed offline policy. Files cached under a managed offline policy carry a Managed badge with the policy name; a
 //! remote wipe request removes only that managed cached content, leaves personal files untouched and reports how many were
 //! removed. The policy service keeps `managed.json`; visuals are design-pending.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};

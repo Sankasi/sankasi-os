@@ -264,7 +264,8 @@ pub(super) fn glass_panel_r(pixels: &mut [u8], w: u32, h: u32, s: u32, r: PxRect
     let tint_a = if state.display_modes.reduced_transparency { 1.0 } else { super::glass::material_mode_num("popover", "tint_alpha", dk).unwrap_or(0.68) as f32 };
     let tint = token(state, "popover");
     if !state.display_modes.reduced_transparency {
-        let (clip, blurred) = super::glass::blurred_region(pixels, w, h, crate::state::Rect { x: r.0 as i32, y: r.1 as i32, width: r.2, height: r.3 }, (super::glass::material_blur("popover") * s).max(1));
+        // BL5096: the popover frost's effective blur (doubled radius) defeats text legibility underneath
+        let (clip, blurred) = super::glass::blurred_region(pixels, w, h, crate::state::Rect { x: r.0 as i32, y: r.1 as i32, width: r.2, height: r.3 }, (super::glass::popover_frost_blur() * s).max(1));
         let mut v = blurred.to_vec();
         super::glass::prepare_material_backdrop(&mut v, clip.width, dk, "popover", None);
         let blurred = v;

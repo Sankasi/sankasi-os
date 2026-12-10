@@ -123,10 +123,14 @@ fn bl3902_name_after_icon_plus_gap() {
 }
 
 /// The description is the second line of the name stack (BL4011), in the same column as the name.
+/// Re-anchored by BL5030: BL4964 moved the hardware description behind the row's details chevron
+/// (owner-approved macOS parity) and indents the name column past the chevron, so the description
+/// line is drawn at name_x when details are open.
 #[test]
 fn bl3902_description_after_name_plus_gap() {
     let src = include_str!("../src/panels/mod.rs");
-    assert!(src.contains("draw_text(buf, font, cols.name_x, stack_top + lh, &shown, muted);"), "the description is under the name, in the name column");
+    assert!(src.contains("draw_text(buf, font, name_x, stack_top + lh, &shown, muted);"), "the description is under the name, in the (chevron-indented) name column");
+    assert!(src.contains("if !second.is_empty() {"), "the description line shows only when the details chevron is open (BL4964)");
 }
 
 /// BL3902, BL4011: the comment documents the dedicated columns.

@@ -8,6 +8,7 @@
 //! - Left icon: 16x16 lock glyph in warning colour
 //! - Text: "Calendar '{name}' is read-only. Changes won't be saved." in body 13/18 text_primary
 //! - Right link: "Fix Permissions" in text_action colour
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use sankasi_toolkit::render::Renderer;
 use sankasi_toolkit::text::FontCache;

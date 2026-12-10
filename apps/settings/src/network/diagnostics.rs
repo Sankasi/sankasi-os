@@ -273,6 +273,9 @@ thread_local! {
 
 /// The report of the last completed run, if any.
 pub fn last() -> Option<Report> { LAST.with(|l| *l.borrow()) }
+/// BL5080: tests pin the report the pane reads (None clears it).
+#[cfg(test)]
+pub fn set_test_report(r: Option<Report>) { LAST.with(|l| *l.borrow_mut() = r); }
 /// True while the probes are in flight.
 pub fn is_running() -> bool { RUNNING.with(|r| *r.borrow()) }
 
@@ -305,6 +308,13 @@ fn wireless_iface() -> Option<String> {
 }
 
 /// The addresses the Copy action puts on the clipboard: Wi-Fi and wired, one per line.
+/// BL5080: the captive-portal sign-in page the degraded state card opens:
+/// the same well-known connectivity probe target the checks use, so the
+/// page shown is the network's own sign-in redirect.
+pub fn portal_url() -> String {
+    "http://connectivity-check.ubuntu.com/".to_string()
+}
+
 pub fn addresses_text() -> String {
     let st = super::pane_snapshot().status;
     let mut lines = Vec::new();
@@ -318,7 +328,7 @@ pub fn addresses_text() -> String {
 /// on, and whether anything here is controllable (a present radio that a hard
 /// switch does not lock).
 pub mod airplane_mode {
-    use sankasi_network::airplane::{self, Airplane, Radio, RadioState, RfkillDevice};
+    use sankasi_network::airplane::{Airplane, Radio, RadioState, RfkillDevice};
 
     fn states() -> Vec<(Radio, RadioState)> {
         use sankasi_network::airplane::RadioBackend as _;
@@ -348,7 +358,7 @@ pub mod airplane_mode {
     pub fn toggle() -> Result<bool, String> {
         if !controllable() { return Err("No controllable radios".into()); }
         let on = is_on();
-        use sankasi_network::airplane::RadioBackend as _;
+        
         let mut b = RfkillDevice::system();
         let air = Airplane::system();
         let r = if on { air.disable(&mut b) } else { air.enable(&mut b) };

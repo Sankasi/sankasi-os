@@ -1,7 +1,9 @@
 /// BL1423: Keyboard focus ring (2 px focus_ring inset) must appear on top bar
 /// buttons during keyboard navigation; headless test asserts focus tracking
 /// and rendering via simulated Tab key navigation checking focus ring appearance.
+#[allow(unused_imports)] // BL4845 warnings sweep
 use super::*;
+#[allow(unused_imports)] // BL4845 warnings sweep
 use tiny_skia::{Color, FillRule, Paint, PathBuilder, Pixmap, Transform};
 
 /// Helper: draw a 2 px inset focus ring at (x,y,w,h) with the given colour,
@@ -121,7 +123,9 @@ fn bl1423_focus_ring_is_2px_inset_from_button_edge() {
 fn bl1423_tab_navigation_advances_focus_ring_position() {
     // Simulate TB10-style keyboard navigation state machine.
     let elem_count = 4i32;
+    #[allow(unused_assignments)] // BL4845 warnings sweep
     let mut bar_focused = false;
+    #[allow(unused_assignments)] // BL4845 warnings sweep
     let mut bar_selected_index = -1i32;
 
     // Super+B enables bar focus, selecting index 0.
@@ -149,7 +153,9 @@ fn bl1423_tab_navigation_advances_focus_ring_position() {
 /// focus rings from the bar.
 #[test]
 fn bl1423_escape_clears_focus_and_removes_rings() {
+    #[allow(unused_assignments)] // BL4845 warnings sweep
     let mut bar_focused = true;
+    #[allow(unused_assignments)] // BL4845 warnings sweep
     let mut bar_selected_index = 2i32;
 
     // Escape (keycode 1) unfocuses the bar.

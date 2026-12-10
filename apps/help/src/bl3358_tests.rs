@@ -12,7 +12,8 @@ fn build_100_topic_index() -> Vec<IndexEntry> {
     for ci in 0..10 {
         for si in 0..10 {
             let title = format!("Topic {}-{}", ci, si);
-            let text = format!(
+            let text =
+                format!(
                 "Category {} Subtopic {} content about feature {} with details on usage pattern {}",
                 ci, si, ci * 10 + si, si
             );
@@ -43,7 +44,9 @@ fn bl3358_filter_latency_within_50ms_over_100_topics() {
         assert!(
             elapsed <= Duration::from_millis(50),
             "BL3358: filter for '{}' took {:?}, must be ≤50 ms (got {} results)",
-            q, elapsed, results.len()
+            q,
+            elapsed,
+            results.len()
         );
     }
 }
@@ -51,7 +54,10 @@ fn bl3358_filter_latency_within_50ms_over_100_topics() {
 /// BL3358: SEARCH_DEBOUNCE_MS is 0 for instant filtering.
 #[test]
 fn bl3358_debounce_is_zero_for_instant_filter() {
-    assert_eq!(SEARCH_DEBOUNCE_MS, 0, "BL3358: debounce must be 0 ms for instant filtering");
+    assert_eq!(
+        SEARCH_DEBOUNCE_MS, 0,
+        "BL3358: debounce must be 0 ms for instant filtering"
+    );
 }
 
 /// BL3358: update_search executes immediately with zero debounce.
@@ -63,8 +69,14 @@ fn bl3358_update_search_executes_immediately() {
     state.search_input_char('y');
     // With 0 ms debounce, update_search should execute immediately.
     state.update_search();
-    assert!(!state.search_results.is_empty(), "BL3358: results must populate immediately with 0 ms debounce");
-    assert!(state.search_last_keystroke.is_none(), "BL3358: keystroke timestamp must clear after immediate search");
+    assert!(
+        !state.search_results.is_empty(),
+        "BL3358: results must populate immediately with 0 ms debounce"
+    );
+    assert!(
+        state.search_last_keystroke.is_none(),
+        "BL3358: keystroke timestamp must clear after immediate search"
+    );
 }
 
 /// BL3358: SearchResult contains breadcrumb path in "Category > Title" format.
@@ -72,12 +84,16 @@ fn bl3358_update_search_executes_immediately() {
 fn bl3358_search_result_has_breadcrumb_path() {
     let index = build_search_index();
     let results = search_index(&index, "keyboard");
-    assert!(!results.is_empty(), "BL3358: 'keyboard' must return results");
+    assert!(
+        !results.is_empty(),
+        "BL3358: 'keyboard' must return results"
+    );
     let r = &results[0];
     assert!(
         r.breadcrumb.contains(BREADCRUMB_SEP),
         "BL3358: breadcrumb must contain '{}' separator, got: '{}'",
-        BREADCRUMB_SEP, r.breadcrumb
+        BREADCRUMB_SEP,
+        r.breadcrumb
     );
     // Breadcrumb should start with category name.
     assert!(
@@ -96,8 +112,14 @@ fn bl3358_empty_state_on_no_matches() {
         state.search_input_char(ch);
     }
     state.update_search();
-    assert!(state.search_results.is_empty(), "BL3358: nonsense query must yield no results");
-    assert!(state.is_searching(), "BL3358: must still be in searching state");
+    assert!(
+        state.search_results.is_empty(),
+        "BL3358: nonsense query must yield no results"
+    );
+    assert!(
+        state.is_searching(),
+        "BL3358: must still be in searching state"
+    );
 
     // Draw and verify empty state text is rendered (muted colour pixels in sidebar).
     let theme = Theme::dark();
@@ -107,7 +129,8 @@ fn bl3358_empty_state_on_no_matches() {
 
     // The empty state message "No matching topics" should be drawn in the sidebar area.
     // Verify by checking that muted-colour pixels exist in the sidebar region below CONTENT_PAD.
-    let muted = theme.token("text_secondary")
+    let muted = theme
+        .token("text_secondary")
         .or_else(|| theme.token("muted"))
         .unwrap_or(theme.mut_);
     let muted_u32 = ((muted[0] as u32) << 16) | ((muted[1] as u32) << 8) | (muted[2] as u32);
@@ -136,7 +159,10 @@ fn bl3358_select_result_triggers_crossfade() {
         state.search_input_char(ch);
     }
     state.update_search();
-    assert!(!state.search_results.is_empty(), "BL3358: 'display' must return results");
+    assert!(
+        !state.search_results.is_empty(),
+        "BL3358: 'display' must return results"
+    );
 
     // Select first result's topic.
     let r = &state.search_results[0];
@@ -159,16 +185,22 @@ fn bl3358_select_result_triggers_crossfade() {
 fn bl3358_crossfade_completes_within_140ms() {
     let mut state = HelpState::new();
     state.select_subtopic(0, 0);
-    assert!(state.content_fade_start.is_some(), "BL3358: fade must start on selection");
+    assert!(
+        state.content_fade_start.is_some(),
+        "BL3358: fade must start on selection"
+    );
 
     // Simulate 140 ms elapsed.
-    state.content_fade_start = Some(Instant::now() - Duration::from_millis(HelpState::CONTENT_FADE_MS));
+    state.content_fade_start =
+        Some(Instant::now() - Duration::from_millis(HelpState::CONTENT_FADE_MS));
     assert!(
         !state.content_fade_animating(),
-        "BL3358: crossfade must complete after {} ms", HelpState::CONTENT_FADE_MS
+        "BL3358: crossfade must complete after {} ms",
+        HelpState::CONTENT_FADE_MS
     );
     assert_eq!(
-        state.content_fade_progress(), 1.0,
+        state.content_fade_progress(),
+        1.0,
         "BL3358: progress must be 1.0 after fade duration"
     );
 }
@@ -179,7 +211,8 @@ fn bl3358_crossfade_progress_is_fractional_during_animation() {
     let mut state = HelpState::new();
     state.select_subtopic(0, 0);
     // Set fade start to half the duration ago.
-    state.content_fade_start = Some(Instant::now() - Duration::from_millis(HelpState::CONTENT_FADE_MS / 2));
+    state.content_fade_start =
+        Some(Instant::now() - Duration::from_millis(HelpState::CONTENT_FADE_MS / 2));
     let progress = state.content_fade_progress();
     assert!(
         progress > 0.0 && progress < 1.0,
@@ -191,13 +224,20 @@ fn bl3358_crossfade_progress_is_fractional_during_animation() {
 /// BL3358: CONTENT_FADE_MS constant is 140 (fast token).
 #[test]
 fn bl3358_content_fade_ms_is_140() {
-    assert_eq!(HelpState::CONTENT_FADE_MS, 140, "BL3358: content fade must use fast token (140 ms)");
+    assert_eq!(
+        HelpState::CONTENT_FADE_MS,
+        140,
+        "BL3358: content fade must use fast token (140 ms)"
+    );
 }
 
 /// BL3358: breadcrumb separator constant is " > ".
 #[test]
 fn bl3358_breadcrumb_separator_format() {
-    assert_eq!(BREADCRUMB_SEP, " > ", "BL3358: breadcrumb separator must be ' > '");
+    assert_eq!(
+        BREADCRUMB_SEP, " > ",
+        "BL3358: breadcrumb separator must be ' > '"
+    );
 }
 
 /// BL3358: search_selected resets on query change.
@@ -206,9 +246,15 @@ fn bl3358_search_selected_resets_on_query_change() {
     let mut state = HelpState::new();
     state.search_selected = Some(2);
     state.search_input_char('a');
-    assert!(state.search_selected.is_none(), "BL3358: search_selected must reset on input");
+    assert!(
+        state.search_selected.is_none(),
+        "BL3358: search_selected must reset on input"
+    );
 
     state.search_selected = Some(1);
     state.search_backspace();
-    assert!(state.search_selected.is_none(), "BL3358: search_selected must reset on backspace");
+    assert!(
+        state.search_selected.is_none(),
+        "BL3358: search_selected must reset on backspace"
+    );
 }

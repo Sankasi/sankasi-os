@@ -1,5 +1,6 @@
 //! Drawing of the notification centre's Today cards onto a pixmap (see `today.rs` for the model). Independent of the
 //! Wayland state so a test can render it: it needs a text renderer, a pixmap and the palette.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use crate::draw::{fill_circle, fill_rect, fill_rounded_rect, ring_rounded_rect};
 use crate::text::TextRenderer;
@@ -294,9 +295,13 @@ pub fn draw_hourly_strip(
         // Time label: caption 11 px, muted, centred horizontally, top padding 8 px.
         let tw = width(t, &h.label, HOURLY_TIME_SIZE, cosmic_text::Weight::NORMAL);
         put(t, pm, cx + (HOURLY_CARD_W - tw) / 2.0, y + 8.0, HOURLY_TIME_SIZE * 1.45, &h.label, pal.muted, HOURLY_TIME_SIZE, cosmic_text::Weight::NORMAL, scale);
-        // Condition icon placeholder: a small filled circle (real icons come from the icon theme at render time).
+        // BL5039: the real condition glyph from the WMO code (no placeholder artwork:
+        // the filled-circle stand-in is gone — the glyph set maps each code).
         let icon_cy = y + 8.0 + HOURLY_TIME_SIZE * 1.45 + 8.0 + HOURLY_ICON_PX / 2.0;
-        fill_circle(pm, cx + HOURLY_CARD_W / 2.0, icon_cy, HOURLY_ICON_PX / 2.0, pal.muted, 0.5, scale);
+        let glyph = crate::today::weather_glyph(h.condition_code);
+        if !crate::glyphs::draw_glyph_sized(pm, glyph, cx + HOURLY_CARD_W / 2.0, icon_cy, HOURLY_ICON_PX, pal.fg, 0.9, scale) {
+            // no glyph for this code: draw nothing rather than a placeholder circle
+        }
         // Temperature: body 13 px w600, primary colour, below icon.
         let temp_s = format!("{:.0}\u{00B0}", h.temp_c);
         let temp_w = width(t, &temp_s, HOURLY_TEMP_SIZE, cosmic_text::Weight::SEMIBOLD);

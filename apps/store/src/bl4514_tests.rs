@@ -92,7 +92,7 @@ fn bl4514_discovery_cards_are_128px_and_advanced_toggle_has_pill_background() {
 fn bl4514_format_timestamp_uses_local_time() {
     // A known epoch: 2024-06-15 12:00:00 UTC = 1718452800
     let epoch = 1718452800u64;
-    let result = sankasi_updates::format_timestamp(epoch);
+    let result = sankasi_updates::format_timestamp_local(epoch);
     // Must be a valid YYYY-MM-DD HH:MM string (16 chars).
     assert_eq!(
         result.len(),

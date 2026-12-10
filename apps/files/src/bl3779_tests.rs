@@ -33,7 +33,7 @@ fn bl3779_context_menu_uses_glyph_only_with_category_hue() {
     // We scan for pixels that match a category hue (not mono fg) to confirm GLYPH-only treatment.
 
     // Helper: check if any pixel in a region matches the given hue's gradient range
-    let has_hue_pixel = |buf: &Renderer, x0: u32, y0: u32, w: u32, h: u32, top: [u8; 3], bottom: [u8; 3]| -> bool {
+    let _has_hue_pixel = |buf: &Renderer, x0: u32, y0: u32, w: u32, h: u32, top: [u8; 3], bottom: [u8; 3]| -> bool {
         let pixels = buf.pixels();
         let (bw, _bh) = buf.size_px();
         for py in y0..(y0 + h).min(_bh as u32) {

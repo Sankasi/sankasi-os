@@ -1029,7 +1029,7 @@ pub fn scrim_glass(state: &CompositorState, src: &[u8], w: u32, h: u32, s: u32) 
         img = src.to_vec();
     }
     super::glass::grain_and_saturate(&mut img, w, dark, "switcher");
-    let tint = super::glass::material_mode_num("switcher", "tint_alpha", dark).unwrap_or(0.64);
+    let tint = super::glass::material_mode_num("switcher", "tint_alpha", dark).unwrap_or(0.40);
     for p in img.chunks_exact_mut(4) {
         for k in 0..3 {
             p[k] = (p[k] as f32 * (1.0 - tint) + surface[k] as f32 * tint).round() as u8;

@@ -136,7 +136,6 @@ fn the_sidebar_is_200_wide_with_28_px_items_4_px_apart_in_the_order_of_the_spec(
     assert!(near(h.px(100, y + 2), mix(mix(s, [255, 255, 255], 0.05), s, (y + 2) as f32 / 647.0), 2));
 }
 
-#[test]
 
 #[test]
 #[allow(dead_code)]
@@ -1403,7 +1402,7 @@ fn bl4909_clicking_an_artist_row_filters_the_albums_grid_and_show_all_clears_it(
     let mut h = H::new(library(6, 3));
     // open Artists
     h.click("side:artists");
-    let r = h.rect("artist:1");
+    let _r = h.rect("artist:1");
     let name = h.ui.artist_names[1].clone();
     h.click("artist:1");
     // the grid is filtered: fewer tiles than the whole library, all one artist
@@ -1449,7 +1448,7 @@ fn bl4909_the_filtered_grid_still_drives_playback_and_the_bar_shows_album_art() 
     h.draw();
     // a tile inside the filtered grid plays its album into the now-playing bar
     h.click("grid:tile:0");
-    let r = h.rect("detail:track:0");
+    let _r = h.rect("detail:track:0");
     h.click("detail:track:0");
     h.draw();
     assert_eq!(h.ui.status(), Status::Playing, "playing from the filtered grid reaches the engine");

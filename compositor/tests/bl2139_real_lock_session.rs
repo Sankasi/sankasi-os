@@ -6,6 +6,7 @@
 //! very function main.rs runs every pass), the `LockScreenController`, its PAM thread and libpam itself. What stands in: the PAM stack is
 //! the test's own service file for the production service (`sankasi-shell`) (a directory handed to `pam_start_confdir`), `pam_exec` deciding on the password the
 //! person types, so no system account or root is needed; the user name is a throwaway that exists only to PAM.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 use sankasi_compositor::input::{CollectedEvent, InputSeat, KeyModifiers};
 use sankasi_compositor::session::{idle_lock, lock_screen, pam_auth, LockScreenController};
 use sankasi_compositor::state::{CompositorState, OutputConfig, Rect, SessionLockState, WindowId};

@@ -5,6 +5,7 @@ use sankasi_caller_identity::Holder;
 use sankasi_permissions::consent::*;
 use sankasi_permissions::first_use::*;
 use sankasi_permissions::portal::*;
+#[allow(unused_imports)] // BL4845 warnings sweep
 use sankasi_permissions::{parse, Access, Grant};
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;

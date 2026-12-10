@@ -203,6 +203,7 @@ mod bl2916_tests {
     #[test]
     fn bl2916_blurry_bitmap_fails_threshold() {
         // 4x4 bitmap: all pixels are semi-transparent (maximally blurry)
+        #[allow(unused_variables)] // BL4845 warnings sweep
         let bitmap = vec![128u8; 16];
         // All pixels are edge-adjacent-to-nothing-opaque, so edge_count=0, metric=0
         // But a more realistic blurry bitmap has opaque core + gradient edges

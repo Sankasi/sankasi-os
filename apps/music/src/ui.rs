@@ -1,6 +1,7 @@
 //! The Music window (docs/design/music.md): the sidebar, the albums grid, the album detail, the songs list, the now-playing bar, the queue
 //! panel, the scan and empty states. Drawing, hit testing and keys are here so a test can render a frame, measure its pixels and click by id;
 //! `app.rs` is the window loop. Playback state lives in the shared [`Mpris`] object, so a click here and `playerctl` do the same thing.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use crate::gfx::{self, Pictures};
 use crate::glyphs::Glyphs;
@@ -2133,7 +2134,7 @@ mod bl3530_tests {
 
 #[cfg(test)]
 mod bl4163_tests {
- use super::*;
+ 
 
  /// BL4163: the empty state's tile is colourful. BL4748 superseded the literal
  /// tangerine stops: the tile is now the shared icon_tile primitive with the app
@@ -2231,7 +2232,7 @@ mod bl4165_tests {
 // ---------------------------------------------------------------------------
 #[cfg(test)]
 mod bl4164_tests {
-    use super::*;
+    
 
     /// BL4164: hover_fill source uses tok(theme, "selected") for pressed state.
     #[test]
@@ -2325,7 +2326,7 @@ mod bl4416_glass_tests {
     }
 
 
-    use super::*;
+    
     /// BL4416: the window drawn as glass has a see-through root and its ink on it (the toolkit's one glass helper).
     #[test]
     fn bl4416_music_is_glass() {

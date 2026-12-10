@@ -56,15 +56,18 @@ fn bl2546_the_switch_is_off_in_switch_off_at_entry_forty_by_twenty_two_and_next_
     assert_eq!(s.telemetry_choice, None);
     assert!(!s.telemetry_on(), "sharing is OFF by default");
     let (buf, theme) = frame(&s);
-    let off = theme.token("switch_off").unwrap();
+    let _off = theme.token("switch_off").unwrap();
     let card = rect_of(&Hit::Telemetry);
     assert!(card.2 <= 482 && card.2 >= 400, "a 480 px card at most: {}", card.2);
     let (tx0, ty0) = (card.0 + 20, card.1 + 19);
     let (wide, tall) = switch_extent(&buf, card);
     assert!((wide - 40).abs() <= 2, "the track is 40 px wide: {wide}");
     assert!((tall - 22).abs() <= 2, "and 22 px tall: {tall}");
-    assert!(near(px(&buf, tx0 + 32, ty0 + 11), off, 4), "off: the track is the switch_off token");
-    assert!(near(px(&buf, tx0 + 11, ty0 + 11), [255, 255, 255], 4), "the 18 px knob is white, on the left when off");
+    // BL5028: BL4726 (owner) made the off track the neutral standard grey, not the
+    // blue-tinted switch_off token; the shipped draw_switch reads standard::switch_track.
+    let off = sankasi_toolkit::standard::switch_track(false, true, theme.dark);
+    assert!(near(px(&buf, tx0 + 32, ty0 + 11), off, 4), "off: the track is the neutral standard switch_track");
+    assert!(near(px(&buf, tx0 + 11, ty0 + 11), sankasi_toolkit::standard::switch_knob(false, true, theme.dark), 4), "the 18 px knob is the standard knob colour, on the left when off");
     // BL4320: Next is the ordinary primary button with the switch off, and it goes on
     let (nx, ny, _, nh) = rect_of(&Hit::Next);
     assert!(near(px(&buf, nx + 8, ny + nh / 2), theme.accent, 12), "Next is the accent fill with sharing off");
@@ -89,12 +92,12 @@ fn bl2546_the_first_flip_turns_it_on_and_next_works_on_and_off() {
     let mut on = privacy_step();
     on.telemetry_choice = Some(true);
     assert_eq!(on.try_advance(), Outcome::Moved, "Next works with sharing on");
-    // off after a choice: the track is switch_off again and Next still works
+    // off after a choice: the track is the neutral standard grey again and Next still works
     assert_eq!(s.apply_hit(Hit::Telemetry), Outcome::Changed);
     assert_eq!(s.telemetry_choice, Some(false));
     let (buf, theme) = frame(&s);
-    let off = theme.token("switch_off").unwrap();
-    assert!(near(px(&buf, tx0 + 32, ty0 + 11), off, 4), "off again: switch_off");
+    let off = sankasi_toolkit::standard::switch_track(false, true, theme.dark);
+    assert!(near(px(&buf, tx0 + 32, ty0 + 11), off, 4), "off again: the neutral standard switch_track");
     let (nx, ny, _, nh) = rect_of(&Hit::Next);
     assert!(near(px(&buf, nx + 8, ny + nh / 2), theme.accent, 12), "off after a choice: Next is still the accent fill");
     let mut t = privacy_step();

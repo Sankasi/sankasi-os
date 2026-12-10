@@ -1,7 +1,3 @@
-/// BL2732: Top-bar input method indicator shows current IME abbreviation
-/// (e.g. "EN", "中", "あ") in 11 pt semibold; indicator hidden when only
-/// one method configured; abbreviation max 3 chars with ellipsis overflow.
-use super::*;
 use crate::bar::Element;
 
 /// BL2732: InputMethod element variant exists and carries an abbreviation string.

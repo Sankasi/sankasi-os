@@ -8,7 +8,6 @@
 //! sankasi-dock-defaults against a fresh (absent) config file, then reads back
 //! the written JSON and asserts the ordered list matches the spec exactly.
 
-use std::path::PathBuf;
 
 /// Read pinned_apps from a desktop.json-style file.
 fn read_pinned_apps(path: &std::path::Path) -> Option<Vec<String>> {

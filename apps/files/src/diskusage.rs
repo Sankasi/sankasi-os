@@ -1,5 +1,6 @@
 //! BL1667: disk usage. A cancellable background walk adds up bytes per child of a folder (not crossing into other
 //! mounts unless asked); the treemap gives each child an area proportional to its bytes; volume numbers come from statvfs.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};

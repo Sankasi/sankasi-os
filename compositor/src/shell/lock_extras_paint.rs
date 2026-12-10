@@ -290,7 +290,9 @@ pub fn paint_clock(px: &mut [u8], w: u32, h: u32, k: f32, clock: &str, date: &st
     let size = match super::lock_clock_style() { "small" => 40.0, _ => 72.0 } * k;
     let tw = tabular_width(clock, size, 500.0);
     tabular_line(px, w, h, clock, size, 500.0, cx - tw / 2.0, baseline, token("text_primary_on_glass").0);
-    text_at_baseline(px, w, h, date, 15.0 * k, 400.0, cx - 140.0 * k, 280.0 * k, baseline + 86.0 * k, token("text_secondary_on_glass").0);
+    // BL5062: 16 px between the clock's digits (they sit on the baseline) and the date's top, so the
+    // date no longer hangs against the card's top edge and the avatar below it.
+    text_at_baseline(px, w, h, date, 15.0 * k, 400.0, cx - 140.0 * k, 280.0 * k, baseline + 28.0 * k, token("text_secondary_on_glass").0);
 }
 
 /// "HH:MM" of unix `secs` in local time.

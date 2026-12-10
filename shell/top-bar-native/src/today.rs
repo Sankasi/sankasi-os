@@ -2,6 +2,7 @@
 //! a CPU / RAM sparkline, world clocks, now playing, weather when an offline source is configured). This file is the model:
 //! tabs, card order (saved in desktop.json), the card layout, the .ics reader and the sampled history. Drawing is in
 //! `today_draw.rs`. Nothing here touches the network.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use chrono::{Datelike, Duration, NaiveDate, NaiveDateTime, NaiveTime, Timelike};
 
@@ -168,6 +169,22 @@ pub struct Weather {
 /// BL3053: stale threshold in seconds (default 2 hours). Data older than this
 /// shows the "Updated Nh ago" indicator below the temperature.
 pub const WEATHER_STALE_THRESHOLD_SECS: u64 = 2 * 60 * 60;
+
+/// BL5039: the glyph name for a WMO weather condition code (no placeholder
+/// artwork: every code maps to a registered icon).
+pub fn weather_glyph(code: u32) -> &'static str {
+    match code {
+        0 | 1 => "sun",
+        2 => "cloud-sun",
+        _ => if code >= 51 && code <= 99 { "cloud-rain" } else { "cloud" },
+    }
+}
+
+/// BL5039: whether the hourly condition code has a real glyph (no placeholder
+/// artwork in its slot: the draw path skips the icon instead of drawing a disc).
+pub fn weather_glyph_exists(code: u32) -> bool {
+    sankasi_ui::fx::icon_exists(weather_glyph(code))
+}
 
 #[derive(Clone, Debug)]
 pub struct Playing {

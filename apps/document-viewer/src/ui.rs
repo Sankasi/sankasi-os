@@ -9,7 +9,7 @@
 
 use crate::thumbnails::{RAIL_WIDTH_PX, THUMBNAIL_GAP_PX, THUMBNAIL_HEIGHT_PX, THUMBNAIL_WIDTH_PX};
 use crate::{PdfOpenResult, SearchState, ZoomState, SEARCH_BAR_HEIGHT, SEARCH_BAR_WIDTH};
-use sankasi_appui::{text, text_w, Fonts, Hits, Rect};
+use sankasi_appui::{text, text_w, Fonts, Hits};
 use sankasi_toolkit::render::Renderer;
 use sankasi_toolkit::text::FontCache;
 use sankasi_toolkit::window_focus;

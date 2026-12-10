@@ -10,6 +10,7 @@
 //!
 //! Design decision: OAuth modal uses sandboxed webview; provider icons are
 //! 24×24 filled rectangles colour-coded by provider type.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use serde::{Deserialize, Serialize};
 use std::time::Instant;

@@ -3,6 +3,7 @@
 //! Each connected wl_output gets its own layer surface, SHM buffer and scale factor.
 //! Hotplug (new_output / output_destroyed) and scale changes create or destroy instances
 //! dynamically. Each bar scopes its running apps and workspace hub to its output.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use crate::state::{State, BAR_HEIGHT};
 use smithay_client_toolkit::shell::wlr_layer::{Layer, LayerSurface};

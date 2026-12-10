@@ -3,6 +3,7 @@
 //! Second dialog: requires typing "RESET" to enable Confirm button (danger fill).
 //! Both dialogs use material.popover per depth-text-glass-rev1.md §2.1.
 //! Reset executes unattended with progress bar; completes in ≤15 min on NVMe.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 /// Maximum time for a factory reset on NVMe storage (seconds).
 pub const RESET_TIMEOUT_SECS: u64 = 900; // 15 minutes

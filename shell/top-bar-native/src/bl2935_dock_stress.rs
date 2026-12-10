@@ -71,7 +71,7 @@ mod bl2935_tests {
         let mut pins_now: Vec<String> = Vec::new();
         let mut worst = Duration::ZERO;
         let mut clock_ms = 0u64;
-        let mut check = |pins_now: &Vec<String>, icons: &mut IconCache, what: &str, worst: &mut Duration| {
+        let check = |pins_now: &Vec<String>, icons: &mut IconCache, what: &str, worst: &mut Duration| {
             // the bar re-reads the file (reload_pins_if_changed) and gets the list the launcher wrote
             let read = pins::parse_pins(&std::fs::read_to_string(&path).unwrap()).expect("the pins are in the file");
             assert_eq!(&read, pins_now, "{what}: the file holds what was pinned");

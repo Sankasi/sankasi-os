@@ -1,6 +1,7 @@
 //! BL924: the account, passphrase, keyboard, time zone and summary screens in the installer's rich layout: an illustration panel
 //! on the left (an avatar, a padlock, a keyboard, a clock), the form or list in a glass card on the right, and a summary laid
 //! out as cards with Edit links. All drawing on the `Renderer`; every clickable thing registers a hit.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use crate::interact::{self, Hit};
 use sankasi_toolkit::widgets::Card;
@@ -242,6 +243,7 @@ pub fn draw_user_setup(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, 
     });
     interact::record_label(detail);
     cy += 24 + detail_lines.len() as i32 * 16 + 16;
+    let _ = cy; // BL4845 warnings sweep: the avatar popover below re-derives its own layout
     // the popover: a card under the picture with the sixteen pictures in four rows of four; a pick closes it
     if state.avatar_popover {
         let (cell, gap, pad) = (40i32, 8i32, 16i32);

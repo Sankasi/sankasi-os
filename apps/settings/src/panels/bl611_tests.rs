@@ -36,14 +36,14 @@ fn assert_switch(frame: &Renderer, theme: &Theme, x: i32, y: i32, on: bool, disa
     );
     // BL4446: the disabled switch draws switch_track/switch_knob directly
     // (neutral disabled_face / disabled_fg), not the old veil-tinted tokens.
-    let mut track = if disabled {
+    let track = if disabled {
         sankasi_toolkit::standard::switch_track(on, false, theme.dark)
     } else if on {
         theme.token("accent").unwrap()
     } else {
         sankasi_toolkit::standard::switch_track(on, true, theme.dark) // BL4602: BL4726 standard track
     };
-    let mut knob = if disabled {
+    let knob = if disabled {
         sankasi_toolkit::standard::switch_knob(on, false, theme.dark)
     } else {
         // BL4602: BL4726's knob colour follows the standard (white in dark, dark on light off)

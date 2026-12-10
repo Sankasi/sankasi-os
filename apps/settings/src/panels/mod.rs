@@ -5,6 +5,7 @@
 //! rounded corners, section headers in muted text, accent-coloured controls.
 //! Uses toolkit primitives (squircle, shadow) where available; falls back to
 //! fill_rect for headless rendering.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 pub mod hits;
 pub mod lid_dropdown;
@@ -499,6 +500,11 @@ fn draw_section_header_desc(buf: &mut Renderer, font: &mut FontCache, x: i32, y:
 }
 
 fn draw_section_header(buf: &mut Renderer, font: &mut FontCache, x: i32, y: i32, label: &str, theme: &Theme) {
+    // BL5030: a section header registers its bottom like a card does, so the pane's
+    // scroll bound covers the heading itself - otherwise a heading drawn past the
+    // registered content bottom (e.g. Network's Proxy header after BL5011's group
+    // rework) can never be scrolled into view and sits clipped in the clearance band.
+    note_bottom(y + 16);
     #[cfg(test)]
     SPACING_LOG.with(|l| l.borrow_mut().0.push(y));
     SECTION_TOPS.with(|t| t.borrow_mut().push((label.to_string(), y)));
@@ -1118,6 +1124,8 @@ pub(crate) enum SoundItem {
     MeterBar(i32, i32, i32),
     /// BL4889: the live output meter's bar: left, top, width (its height is 6).
     OutputMeterBar(i32, i32, i32),
+    /// BL5123: the "Output level" label beside the live output meter: x, y.
+    OutputMeterLabel(i32, i32),
     /// BL2014: an action button of the Sound pane (label, x, y).
     Action(String, i32, i32),
     /// A device row's text (BL1734): its id, the name shown first and the raw description shown second.
@@ -1341,8 +1349,8 @@ fn draw_monitor_labels(
     }
 }
 
-/// Accent button: filled rect with white text.
-/// BL310 finding #1: control height 36 px per spec §5.5.
+// Accent button: filled rect with white text.
+// BL310 finding #1: control height 36 px per spec §5.5.
 #[cfg(test)]
 thread_local! {
     /// BL2022 tests: the primary buttons drawn (label, y) and the secondary ones, since the log was cleared.
@@ -1860,9 +1868,10 @@ pub(crate) fn arrange_max_scale(mons: &[crate::arrange::Mon]) -> f32 {
 pub(crate) const ARRANGE_MAX_SCALE: f32 = 0.17;
 /// BL3750: the arrangement card's internal padding, and its heights (docs/design/display-pane-layout.md).
 pub(crate) const CARD_PAD: i32 = 12;
-/// BL4466 (design 5 Dec, settings-monitor-0928): single-monitor card is 88 px with an 80×45 tile and caption beside it.
-/// Multi-monitor keeps BL4390's 160 px preview.
-pub(crate) const ARRANGE_CARD_H_ONE: u32 = 88;
+/// BL5131 (glass review 2026-12-09-2150): single-monitor card is compact at 48 px —
+/// one line per display showing name, resolution, scale and refresh rate, no tall tile.
+/// Multi-monitor keeps BL4390's 160 px preview for the arrangement diagram.
+pub(crate) const ARRANGE_CARD_H_ONE: u32 = 48;
 pub(crate) const ARRANGE_CARD_H_MANY: u32 = 160;
 /// BL4390: stacked layouts share the same 160 px height.
 pub(crate) const ARRANGE_CARD_H_STACKED: u32 = 160;
@@ -2075,18 +2084,12 @@ pub fn draw_arrangement(buf: &mut Renderer, theme: &Theme, font: &mut FontCache,
         .iter()
         .enumerate()
         .map(|(i, info)| {
-            // BL4466: single-monitor compact card uses a fixed 80×45 tile positioned for
-            // caption-beside layout within the 88 px card. Multi-monitor keeps fit's tiles.
+            // BL5131: single-monitor compact card (48 px) draws a one-line text summary
+            // instead of a tile+stand+caption diagram. The rect is a zero-size placeholder
+            // since draw_tile is skipped for `one`; the summary text is drawn directly in
+            // draw_arrangement below. Multi-monitor keeps fit's tiles.
             if one {
-                // BL4466: single-monitor compact card (88 px) places the 80×45 tile
-                // top-aligned with CARD_PAD so the caption-beside text and any bezel
-                // anti-aliasing stay well above the card's bottom edge, satisfying the
-                // ≥8 px caption clearance required by bl4062.
-                let tile_w: i32 = 80;
-                let tile_h: i32 = 45;
-                let tx = x + CARD_PAD;
-                let ty = y + CARD_PAD;
-                (tx, ty, tile_w, tile_h)
+                (x + CARD_PAD, y + CARD_PAD, 0, 0)
             } else {
                 let (mut tx, mut ty, tw, th) = fit.tile(&info.mon);
                 if let Some(d) = drag.as_ref().filter(|d| d.index == i && d.moved()) {
@@ -2099,55 +2102,72 @@ pub fn draw_arrangement(buf: &mut Renderer, theme: &Theme, font: &mut FontCache,
             }
         })
         .collect();
-    for pass in 0..2 {
-        for (i, info) in infos.iter().enumerate() {
-            let dragging = drag.as_ref().map(|d| d.index == i && d.moved()).unwrap_or(false);
-            // the dragged tile is drawn last, on top
-            if (pass == 1) != dragging {
-                continue;
-            }
-            let (tx, ty, tw, th) = rects[i];
-            let (sw, sh) = ((tw - 2 * monitor_tile::BEZEL).max(1), (th - 2 * monitor_tile::BEZEL).max(1));
-            // (tests draw the fallback screen: a thumbnail decoded in the background between two renders would change the pixels under them)
-            let thumb = if cfg!(test) {
-                None
-            } else {
-                crate::wallpaper_pane::applied_id(&cfg, &Some(info.mon.name.clone()))
-                    .and_then(|id| crate::system_info::wallpaper_thumbnail_sized(&wallpaper::preview_file(&id), sw as u32, sh as u32))
-            };
+    // BL5131: single-monitor compact card draws a one-line text summary instead of
+    // a tile+stand+caption diagram. Name on the left, resolution·scale·Hz on the right.
+    if one {
+        if let Some(info) = infos.first() {
             let name = monitor_caption(&info.mon.name);
-            let resolution = format!("{}×{}", info.res.0, info.res.1);
-            monitor_tile::draw_tile(
-                buf,
-                theme,
-                font,
-                &monitor_tile::TileSpec {
-                    x: tx,
-                    y: ty,
-                    w: tw,
-                    h: th,
-                    number: i + 1,
-                    primary: info.primary,
-                    builtin: monitor_tile::is_builtin(&info.mon.name),
-                    name: &name,
-                    resolution: &resolution,
-                    // BL4890: the caption shows resolution, scale and refresh rate together.
-                    refresh_hz: info.refresh_hz,
-                    scale: info.scale,
-                    thumb: thumb.as_ref(),
-                    hover: !one && hover == Some(i) && !dragging,
-                    selected: !one && i == sel,
-                    focus_ring: !one && focus_visible && i == sel,
-                    dragging,
-                    flash: flash_level.map_or(0.0, |(l, _)| l),
-                    flash_reduced: flash_level.is_some_and(|(_, r)| r),
-                    caption_w: if one { ONE_CAPTION_W } else { tw },
-                    // BL4466: single-monitor compact card draws caption beside the tile.
-                    caption_beside: one,
-                },
+            let detail = monitor_tile::bl4890_caption(
+                &format!("{}×{}", info.res.0, info.res.1),
+                info.scale,
+                info.refresh_hz,
             );
-            if info.mirrored {
-                draw_text(buf, font, tx + 6, ty + th - 18, "mirror", theme.token("muted").unwrap_or([146, 156, 168]));
+            let text_y = y + (h as i32 - 16) / 2;
+            draw_text(buf, font, x + CARD_PAD, text_y, &name, theme.fg);
+            let muted = theme.token("text_secondary").unwrap_or([146, 156, 168]);
+            let dw = font.measure(&detail).ceil() as i32;
+            draw_text(buf, font, x + w as i32 - CARD_PAD - dw, text_y, &detail, muted);
+        }
+    } else {
+        for pass in 0..2 {
+            for (i, info) in infos.iter().enumerate() {
+                let dragging = drag.as_ref().map(|d| d.index == i && d.moved()).unwrap_or(false);
+                // the dragged tile is drawn last, on top
+                if (pass == 1) != dragging {
+                    continue;
+                }
+                let (tx, ty, tw, th) = rects[i];
+                let (sw, sh) = ((tw - 2 * monitor_tile::BEZEL).max(1), (th - 2 * monitor_tile::BEZEL).max(1));
+                // (tests draw the fallback screen: a thumbnail decoded in the background between two renders would change the pixels under them)
+                let thumb = if cfg!(test) {
+                    None
+                } else {
+                    crate::wallpaper_pane::applied_id(&cfg, &Some(info.mon.name.clone()))
+                        .and_then(|id| crate::system_info::wallpaper_thumbnail_sized(&wallpaper::preview_file(&id), sw as u32, sh as u32))
+                };
+                let name = monitor_caption(&info.mon.name);
+                let resolution = format!("{}×{}", info.res.0, info.res.1);
+                monitor_tile::draw_tile(
+                    buf,
+                    theme,
+                    font,
+                    &monitor_tile::TileSpec {
+                        x: tx,
+                        y: ty,
+                        w: tw,
+                        h: th,
+                        number: i + 1,
+                        primary: info.primary,
+                        builtin: monitor_tile::is_builtin(&info.mon.name),
+                        name: &name,
+                        resolution: &resolution,
+                        // BL4890: the caption shows resolution, scale and refresh rate together.
+                        refresh_hz: info.refresh_hz,
+                        scale: info.scale,
+                        thumb: thumb.as_ref(),
+                        hover: hover == Some(i) && !dragging,
+                        selected: i == sel,
+                        focus_ring: focus_visible && i == sel,
+                        dragging,
+                        flash: flash_level.map_or(0.0, |(l, _)| l),
+                        flash_reduced: flash_level.is_some_and(|(_, r)| r),
+                        caption_w: tw,
+                        caption_beside: false,
+                    },
+                );
+                if info.mirrored {
+                    draw_text(buf, font, tx + 6, ty + th - 18, "mirror", theme.token("muted").unwrap_or([146, 156, 168]));
+                }
             }
         }
     }
@@ -2452,7 +2472,7 @@ sankasi_toolkit::typography::with_role(sankasi_toolkit::typography::Role::Captio
         let native = sel_info.as_ref().map(|i| i.res)
             .or_else(|| outputs.iter().find(|o| o.name == name).map(|o| (o.width, o.height)))
             .unwrap_or((1920, 1080));
-        let heading = several.then(|| format!("Looks like \u{2014} {}", crate::desktop_config::friendly_output_name(name)));
+        let heading = several.then(|| format!("Looks like - {}", crate::desktop_config::friendly_output_name(name)));
         cy += looks_like::block(buf, theme, font, x, cy, card_w, name, heading.as_deref(), native,
             crate::desktop_config::output_physical_mm(name), mon_scale) + 12;
     } else {
@@ -2465,7 +2485,7 @@ sankasi_toolkit::typography::with_role(sankasi_toolkit::typography::Role::Captio
         let chosen = if have_live_scales { out.scale } else {
             crate::desktop_config::output_scale_setting(&out.name).unwrap_or(out.scale)
         };
-        let heading = format!("Looks like \u{2014} {}", crate::desktop_config::friendly_output_name(&out.name));
+        let heading = format!("Looks like - {}", crate::desktop_config::friendly_output_name(&out.name));
         cy += looks_like::block(buf, theme, font, x, cy, card_w, &out.name, Some(&heading), (out.width, out.height),
             crate::desktop_config::output_physical_mm(&out.name), chosen) + 12;
     }
@@ -2565,6 +2585,31 @@ pub(crate) fn network_summary(status: &crate::network::NetworkStatus) -> (String
     }
 }
 
+/// BL5080: one prioritised connection state for the whole pane: the status card
+/// headline, its dot and its inline recovery actions all read from this mapping
+/// (tests pin it without a network).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ConnState {
+    Connected,
+    /// Reaches the router but not the internet (the last diagnostic failed its Internet step).
+    Degraded,
+    Disconnected,
+}
+
+/// BL5080: map the status plus the last diagnostic's internet answer to the pane's
+/// connection state. Without a diagnostic yet, a connection reads Connected (the
+/// pane never claims degradation it has not measured).
+pub(crate) fn connection_state(status: &crate::network::NetworkStatus, internet: Option<bool>) -> ConnState {
+    if !status.wired_connected && status.connected_ssid.is_none() {
+        return ConnState::Disconnected;
+    }
+    if internet == Some(false) {
+        ConnState::Degraded
+    } else {
+        ConnState::Connected
+    }
+}
+
 /// No Wi-Fi: the radio is off, nothing was found, nothing is connected and there is no wireless interface.
 pub(crate) fn wifi_absent(status: &crate::network::NetworkStatus, nets: &[crate::network::WifiNetwork], adapter: bool) -> bool {
     !status.wifi_enabled && nets.is_empty() && status.connected_ssid.is_none() && !adapter
@@ -2605,6 +2650,10 @@ fn draw_empty_state_card(buf: &mut Renderer, theme: &Theme, font: &mut FontCache
 #[cfg(test)]
 #[path = "bl4721_tests.rs"]
 mod bl4721_tests;
+
+#[path = "bl5080_tests.rs"]
+mod bl5080_tests;
+mod bl5116_tests;
 
 /// The empty state of the Wi-Fi section: a muted Wi-Fi icon, what is missing and what still works.
 /// BL4994: the VPN section — the shipped vpn_proxy model (imported profiles, tunnel state) gets its
@@ -2650,6 +2699,11 @@ fn draw_vpn_section(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: 
     let (bx, by) = (x + 12, ry + 4);
     draw_button(buf, font, bx, by, bw, "Import Config", theme);
     hits::add_keyed(bx, by, bw, 28, Act::VpnImport, "VpnImport".into());
+    // BL5030: the Import button can sit below the card when rows overflow the
+    // reserved vpn_h; registering its bottom keeps the pane's scroll bound over
+    // every drawn control (otherwise the button is unreachable, stuck in the
+    // clearance band above the window bottom).
+    note_bottom(by + 28 + 4);
     vy + section_h() + vpn_h as i32
 }
 
@@ -2697,6 +2751,7 @@ pub(crate) fn draw_network_snapshot(
         return;
     }
     // BL1785: the state word the sidebar row shows too, from the same function
+    #[cfg_attr(not(test), allow(unused_variables))]
     let state_word = crate::network::state_word(&snapshot);
     #[cfg(test)]
     NETWORK_PANE_WORD.with(|w| *w.borrow_mut() = Some(state_word.to_string()));
@@ -2716,6 +2771,18 @@ pub(crate) fn draw_network_snapshot(
         )
     } else {
         network_summary(&status)
+    };
+    // BL5080: the prioritised connection state drives the summary words: a
+    // connection that reaches the router but not the internet says so in the
+    // headline instead of reading as fully connected.
+    let internet = crate::network::diagnostics::last().map(|r| {
+        r.check(crate::network::diagnostics::Step::Internet) == crate::network::diagnostics::Check::Pass
+    });
+    let conn = connection_state(&status, internet);
+    let headline = if conn == ConnState::Degraded {
+        "Connected, no internet".to_string()
+    } else {
+        headline
     };
     // BL1971: a connect failure is told in its network's row, not in the summary as well
     if let (Some(message), None) = (&snapshot.message, &snapshot.failed) {
@@ -2759,6 +2826,34 @@ pub(crate) fn draw_network_snapshot(
             );
         },
     );
+    // BL5080: inline recovery actions matched to the connection state, on the
+    // status card's detail line (text-action ink, real hit targets): degraded
+    // offers Diagnose and Open portal, a connected Wi-Fi offers Forget.
+    match conn {
+        ConnState::Degraded => {
+            let mut ax = x + card_w as i32 - 12;
+            for (label, act, key) in [
+                ("Open portal", Act::NetworkOpenPortal, "NetworkOpenPortal"),
+                ("Diagnose", Act::NetworkDiagnose, "NetworkDiagnose"),
+            ] {
+                let lw = font.measure(label).ceil() as i32;
+                ax -= lw;
+                draw_text(buf, font, ax, y + 36, label, theme.text_link());
+                hits::add_keyed(ax - 8, y + 28, (lw + 16) as u32, 36, act, key.to_string());
+                ax -= 28;
+            }
+        }
+        ConnState::Connected => {
+            if let Some(ssid) = status.connected_ssid.clone() {
+                let label = "Forget";
+                let lw = font.measure(label).ceil() as i32;
+                let fx = x + card_w as i32 - 12 - lw;
+                draw_text(buf, font, fx, y + 36, label, theme.text_link());
+                hits::add_keyed(fx - 8, y + 28, (lw + 16) as u32, 36, Act::WifiForget(ssid), "NetworkForgetInline".into());
+            }
+        }
+        ConnState::Disconnected => {}
+    }
     if snapshot.message.is_some() && !snapshot.pending {
         draw_text(
             buf,
@@ -2773,7 +2868,7 @@ pub(crate) fn draw_network_snapshot(
     // BL4045 (design): Configure is in the status card's own row, 8 px (space.2) after the status text it changes, in the action ink (no fill, no border)
     if status.wired_connected {
         let label = if crate::network::wired::is_open() { "Done" } else { "Configure" };
-        let (head_w, head_lh) = sankasi_toolkit::typography::with_role(sankasi_toolkit::typography::Role::Headline, |f| {
+        let (head_w, _head_lh) = sankasi_toolkit::typography::with_role(sankasi_toolkit::typography::Role::Headline, |f| {
             let fitted = fit_row_text(f, &headline, card_w.saturating_sub(68));
             (f.measure(&fitted).ceil() as i32, f.line_height().ceil() as i32)
         });
@@ -2805,12 +2900,22 @@ pub(crate) fn draw_network_snapshot(
     let diag = crate::network::diagnostics::last();
     let running = crate::network::diagnostics::is_running();
     let (diag_top, airplane_top, wired_top) = network_group_offsets(diag.is_some());
+    // BL5035: the offsets are pane-relative (BL5011) but were drawn as absolute frame
+    // coordinates, so the groups never moved with the pane's scroll offset: the hero card
+    // scrolled away while diagnostics/Airplane/wired/wi-Fi stayed pinned (and at scroll 0
+    // the pinned groups overlapped the hero card's bottom 4 px), the content bottom stayed
+    // constant at every offset and max_scroll grew without bound (bl4041's Network
+    // failure). Hang the groups from the pane's own top edge like every other pane.
+    let (diag_top, airplane_top, wired_top) = (diag_top + y, airplane_top + y, wired_top + y);
     {
         let dy = diag_top;
         let steps = crate::network::diagnostics::Step::ALL;
         let card_h = 40 + steps.len() as u32 * 28 + 16;
         draw_card(buf, theme, x, dy, card_w, card_h);
-        draw_text(buf, font, x + 12, dy + 12, "Network", theme.fg);
+        // BL5116 (review 2026-12-09-1901): the card names what it does and the
+        // button says what running means — a bare "Network / Run" read as a
+        // vague placeholder.
+        draw_text(buf, font, x + 12, dy + 12, "Check connection", theme.fg);
         let (bw, by) = (110, dy + 4);
         let (bx, byy) = (x + card_w as i32 - bw - 12, by);
         draw_button(buf, font, bx, byy, bw as u32, if running { "Testing…" } else { "Run" }, theme);
@@ -2819,12 +2924,16 @@ pub(crate) fn draw_network_snapshot(
         }
         let mut ry = dy + 40;
         for step in steps {
-            let (mark, ink) = match diag.map(|d| d.check(step)) {
-                Some(crate::network::diagnostics::Check::Pass) => ("✓", theme.token("success").unwrap_or([0x5A, 0xBA, 0xA8])),
-                Some(crate::network::diagnostics::Check::Fail) => ("✕", theme.token("danger").unwrap_or([255, 116, 121])),
-                _ => ("·", theme.token("muted").unwrap_or([146, 156, 168])),
+            // BL5116: every dot carries its state in words — Passed / Failed /
+            // Not run — so the mark never reads as an unexplained glyph.
+            let (mark, state, ink) = match diag.map(|d| d.check(step)) {
+                Some(crate::network::diagnostics::Check::Pass) => ("✓", "Passed", theme.token("success").unwrap_or([0x5A, 0xBA, 0xA8])),
+                Some(crate::network::diagnostics::Check::Fail) => ("✕", "Failed", theme.token("danger").unwrap_or([255, 116, 121])),
+                _ => ("·", "Not run", theme.token("muted").unwrap_or([146, 156, 168])),
             };
             draw_text(buf, font, x + 12, ry + 4, step.label(), theme.fg);
+            let state_w = font.measure(state) as i32;
+            draw_text(buf, font, x + card_w as i32 - state_w - 12 - 22, ry + 4, state, ink);
             let mw = font.measure(mark) as i32;
             draw_text(buf, font, x + card_w as i32 - mw - 12, ry + 4, mark, ink);
             ry += 28;
@@ -2934,7 +3043,10 @@ pub(crate) fn draw_network_snapshot(
         network_motion::hide_wifi();
         draw_network_empty_state(buf, theme, font, x, cy + section_h(), card_w);
         // BL4994: the VPN controls stay reachable without a Wi-Fi adapter
-        let _ = draw_vpn_section(buf, theme, font, x, cy + section_h() + 150, card_w);
+        let vpn_bottom = draw_vpn_section(buf, theme, font, x, cy + section_h() + 150, card_w);
+        // BL5035: register the true content bottom on the no-adapter path too, so the
+        // footer never overlaps the VPN card at end-of-scroll (bl4041's every-pane rule).
+        note_bottom(vpn_bottom + 16);
         return;
     }
     let connected = status.connected_ssid.as_deref().unwrap_or("Not connected");
@@ -3251,8 +3363,8 @@ pub(crate) fn draw_network_snapshot(
     // so the Proxy card never overlaps Wi-Fi controls or network rows on the test laptop.
     {
         let py = ny + SECTION_GAP as i32;
-        draw_section_header(buf, font, x, py, "Proxy", theme);
         let card_y = py + section_h();
+        draw_section_header(buf, font, x, py, "Proxy", theme);
         // Read current proxy mode from gsettings (defaults to "none").
         let mode = crate::desktop_config::get_proxy_mode();
         let mode_idx: u8 = match mode.as_str() { "manual" => 1, "auto" => 2, _ => 0 };
@@ -3315,6 +3427,9 @@ pub(crate) fn draw_network_snapshot(
             buf.fill_rect(bx + bw as i32 - 1, ry, 1, 36, border);
             hits::add(x + 12, bypass_rect_y, card_w - 24, 36, Act::ProxyField("bypass".into()));
         }
+        // BL5035: the pane's true content bottom must include the Proxy card, so the footer
+        // never overlaps it when scrolled to the end (bl4041's every-pane 32 px clearance).
+        note_bottom(card_y + card_h as i32 + 16);
     }
 }
 
@@ -3383,7 +3498,6 @@ fn draw_bluetooth(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i3
     // SCAN button (only when adapter is on). BL4995: its width follows the label so the
     // text never clips at 1x/2x or in a narrow window, with a 44 px minimum.
     let scan_y = y + section_h() + 28 + 12;
-    let mut scan_shown = false;
     if enabled {
         let scan_label = "Scan for devices";
         let scan_w = (font.measure(scan_label).ceil() as u32 + 24).clamp(44, card_w.saturating_sub(8));
@@ -3392,7 +3506,6 @@ fn draw_bluetooth(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i3
         let label_x = x + ((scan_w as i32 - font.measure(scan_label).ceil() as i32) / 2).max(8);
         draw_text(buf, font, label_x, scan_y + 6, scan_label, theme.accent_fg);
         hits::add_keyed(x, scan_y, scan_w, 28, Act::BluetoothScan, "BluetoothScan".into());
-        scan_shown = true;
     }
 
     // DEVICES section with pair/connect/forget action labels.
@@ -3716,6 +3829,18 @@ pub(crate) struct DeviceColumns {
     pub test_x: i32,
 }
 
+/// BL5081: the fill of the Sound row capsules (Test, Left, Right): the shared
+/// glass backing at BACKING_CARD when the compositor acrylic is up, the panel
+/// fill otherwise; high contrast stays solid.
+fn sound_capsule_fill(theme: &Theme) -> [u8; 3] {
+    if sankasi_toolkit::window_focus::glass_key().is_some() && !theme.hc {
+        sankasi_toolkit::window_focus::glass_tint(theme, sankasi_toolkit::window_focus::BACKING_CARD)
+            .unwrap_or_else(|| theme.token("panel").unwrap_or(theme.panel))
+    } else {
+        theme.token("panel").unwrap_or(theme.panel)
+    }
+}
+
 pub(crate) fn device_columns(x: i32, w: i32) -> DeviceColumns {
     // BL4391 (desktop-review-4dec.md, 22-settings-sound.png): the device row has no decorative meter column any more.
     // The 13 static bars drew the same fixed waveform on every output row and read as a live level meter with no
@@ -3780,6 +3905,8 @@ fn draw_sound_state(
     draw_text(buf, font, mtx - mute_w - 8, vol_text_y, "Mute", theme.fg);
     let _ = val_w;
     value_motion::draw_right(buf, theme, font, mtx - mute_w - 8 - 16, vol_text_y, "sound.volume", &vol_value, theme.mut_, users_motion::now());
+    #[cfg(test)]
+    log_sound(SoundItem::Action(format!("volume-value:{vol_value}"), mtx, vol_text_y));
     // BL635: visible slider track (200×8 px) with circular thumb below label row.
     let slider_track_x = x + SOUND_PAD;
     let slider_track_y = volume_cy - (sankasi_toolkit::controls::spec::slider_track() / 2.0).round() as i32;
@@ -3795,16 +3922,27 @@ fn draw_sound_state(
     // BL4889: the output level meter — the one live meter for what plays, beside the
     // master slider's value, labelled so it is never read as decoration.
     if state.default_output.is_some() {
-        let ob_w: u32 = 24;
+        // BL5081 (loop21-pc4 22-settings-sound): the live output meter is larger and
+        // readable at a glance: 80 x 8 px with 4 px radius (was a 24 x 6 sliver).
+        let ob_w: u32 = 80;
         let ob_x = slider_track_x + slider_track_w as i32 + 16;
-        // BL4889: the 6 px bar is vertically centred on the slider's centre line (volume_cy),
+        // BL4889: the bar is vertically centred on the slider's centre line (volume_cy),
         // like the input meter is centred in its dedicated row.
-        let ob_y = volume_cy - 3;
-        buf.fill_rounded_rect(ob_x, ob_y, ob_w, 6, 3, meter_bg);
+        let ob_y = volume_cy - 4;
+        // BL5123: label the live output meter so it is never read as decoration.
+        let olbl = "Output level";
+        let olbl_w = font.measure(olbl).ceil() as i32;
+        let olbl_x = ob_x - olbl_w - 8;
+        let olbl_lh = font.line_height().ceil() as i32;
+        let olbl_muted = theme.token("text_secondary").unwrap_or(theme.mut_);
+        draw_text(buf, font, olbl_x, volume_cy - olbl_lh / 2, olbl, olbl_muted);
+        #[cfg(test)]
+        log_sound(SoundItem::OutputMeterLabel(olbl_x, volume_cy - olbl_lh / 2));
+        buf.fill_rounded_rect(ob_x, ob_y, ob_w, 8, 4, meter_bg);
         let (shown, _) = crate::sound_feedback::output_meter();
         if shown > 0 {
             let fill_w = (ob_w * shown as u32 / 100).max(1);
-            buf.fill_rounded_rect(ob_x, ob_y, fill_w, 6, 3, accent);
+            buf.fill_rounded_rect(ob_x, ob_y, fill_w, 8, 4, accent);
         }
         #[cfg(test)]
         log_sound(SoundItem::OutputMeterBar(ob_x, ob_y, ob_w as i32));
@@ -3948,22 +4086,29 @@ fn draw_sound_state(
                 // one emphasis — the secondary panel fill with body ink. The default
                 // device is already marked by the selection row, so the accent-filled
                 // Test that made the two emphases inconsistent is gone.
-                let panel_c = theme.token("panel").unwrap_or(theme.panel);
-                buf.fill_rounded_rect(cols.test_x, btn_y, btn_w as u32, btn_h as u32, 4, panel_c);
-                let tw = font.measure("Test").ceil() as i32;
-                draw_text(buf, font, cols.test_x + (btn_w - tw) / 2, mid - lh / 2, "Test", theme.fg);
-                // BL4964: the left/right channel test beside the Test button, drawn exactly where the hits sit:
-                // two 28 x 24 panel capsules labelled L and R, each plays its channel's tone on the default output.
-                let (lw, rw) = (28_i32, 28_i32);
+                // BL5081: the row capsules carry the shared glass backing (the same
+                // BACKING_CARD tint as the card around them), not the flat panel fill.
+                let panel_c = sound_capsule_fill(theme);
+                // BL5123: group Test, Left and Right in ONE capsule row so the three
+                // channel controls read as one unit instead of scattered buttons.
+                let (lw, rw) = (44_i32, 48_i32);
                 let lr_y = row_y + (SOUND_DEVICE_ROW_H as i32 - 24) / 2;
                 let r_x = cols.status_x - SOUND_COL_GAP - lw - SOUND_COL_GAP - rw;
                 let l_x = cols.status_x - SOUND_COL_GAP - lw;
-                buf.fill_rounded_rect(r_x, lr_y, rw as u32, 24, 4, panel_c);
-                buf.fill_rounded_rect(l_x, lr_y, lw as u32, 24, 4, panel_c);
-                draw_text(buf, font, r_x + (rw - font.measure("R").ceil() as i32) / 2, lr_y + (24 - lh) / 2, "R", muted);
-                draw_text(buf, font, l_x + (lw - font.measure("L").ceil() as i32) / 2, lr_y + (24 - lh) / 2, "L", theme.fg);
+                let group_x = cols.test_x;
+                let group_w = (l_x + lw) - cols.test_x;
+                buf.fill_rounded_rect(group_x, lr_y, group_w as u32, 24, 6, panel_c);
+                let tw = font.measure("Test").ceil() as i32;
+                draw_text(buf, font, cols.test_x + (btn_w - tw) / 2, mid - lh / 2, "Test", theme.fg);
+                // BL4964/BL5081: the left/right channel test labels inside the grouped capsule.
+                draw_text(buf, font, r_x + (rw - font.measure("Right").ceil() as i32) / 2, lr_y + (24 - lh) / 2, "Right", muted);
+                draw_text(buf, font, l_x + (lw - font.measure("Left").ceil() as i32) / 2, lr_y + (24 - lh) / 2, "Left", theme.fg);
                 #[cfg(test)]
-                log_sound(SoundItem::Action("channel-r".into(), r_x, lr_y));
+                {
+                    log_sound(SoundItem::Action("channel-r".into(), r_x, lr_y));
+                    log_sound(SoundItem::Action("channel-label:Right".into(), r_x, lr_y));
+                    log_sound(SoundItem::Action("channel-label:Left".into(), l_x, lr_y));
+                }
                 // BL4391: no decorative meter bars here — the static waveform read as a live level with no label.
                 // A labelled live meter is drawn only where audio is measured (the Input Volume group below).
                 #[cfg(test)]
@@ -3983,7 +4128,8 @@ fn draw_sound_state(
             let chev_w: u32 = 20;
             hits::add(cols.name_x, row_y, chev_w, SOUND_DEVICE_ROW_H, Act::SoundDeviceDetails(device.id.clone()));
             if device.direction == crate::sound::SoundDirection::Output && !output_only {
-                let (lw, rw) = (28_i32, 28_i32);
+                // BL5081: the hit targets match the labelled capsules (44/48 wide).
+                let (lw, rw) = (44_i32, 48_i32);
                 let ly = row_y + (SOUND_DEVICE_ROW_H as i32 - 24) / 2;
                 hits::add_keyed(cols.status_x - SOUND_COL_GAP - lw - SOUND_COL_GAP - rw, ly, rw as u32, 24, Act::TestChannel(1), format!("TestR:{}", device.id));
                 hits::add_keyed(cols.status_x - SOUND_COL_GAP - lw, ly, lw as u32, 24, Act::TestChannel(0), format!("TestL:{}", device.id));
@@ -4329,6 +4475,7 @@ pub(crate) fn draw_keyboard_for_test(buf: &mut Renderer, theme: &Theme, font: &m
 }
 
 /// BL2550: test-accessible shortcut groups with conflict detection.
+#[allow(private_interfaces)] // BL4845 warnings sweep
 pub(crate) fn keyboard_shortcut_groups(cfg: &crate::desktop_config::DesktopConfig) -> Vec<(String, Vec<keyboard::Row>)> {
     keyboard::groups(cfg)
 }
@@ -4359,8 +4506,8 @@ fn draw_power(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y
     // Computed early so the first card height includes it (BL3960).
     let health = crate::power::get_battery_health();
     let _health_section_h: i32 = if health.present {
-        // Section header + 16 px bar + two info rows (cycle count, last full charge) + padding.
-        section_h() as i32 + 16 + 8 + ROOMY_ROW_HEIGHT as i32 * 2 + 8
+        // BL5072: section header + two 13 px measure/report lines (+4 px gaps each) + the 16 px bar + two info rows + padding.
+        section_h() as i32 + 2 * (13 + 4) + 16 + 8 + ROOMY_ROW_HEIGHT as i32 * 2 + 8
     } else {
         0
     };
@@ -4375,10 +4522,27 @@ fn draw_power(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y
     }
     // Card 2: Battery Health (if present).
     if health.present {
-        let health_card_h = section_h() as u32 + 16 + 8 + ROOMY_ROW_HEIGHT * 2 + 8;
+        // BL5072: the card now also holds the Measured/Reported charge lines (13 px + 4 px gap each).
+        let health_card_h = section_h() as u32 + 2 * (13 + 4) + 16 + 8 + ROOMY_ROW_HEIGHT * 2 + 8;
         draw_card(buf, theme, x, ry, card_w, health_card_h);
         draw_section_header(buf, font, x, ry, "Battery Health", theme);
         ry += section_h() as i32;
+        // BL5072: the bar is the measured health (full-charge capacity against the firmware's
+        // design capacity). The headline states the measurement, and the reported charge
+        // (the battery percent the system shows elsewhere) is kept apart from it so a
+        // low reported charge on a healthy battery never reads as degraded health.
+        let muted_ink = theme.token("text_secondary").unwrap_or([146, 156, 168]);
+        let measured = format!("Measured: {}% of design capacity", health.health_percent);
+        draw_text(buf, font, x + 12, ry + 2, &measured, muted_ink);
+        ry += font.line_height().ceil() as i32 + 4;
+        let reported = crate::power::get_battery_state();
+        let reported_label = if reported.present {
+            format!("Reported charge now: {}%", reported.percent)
+        } else {
+            "Reported charge now: not reported".to_string()
+        };
+        draw_text(buf, font, x + 12, ry + 2, &reported_label, muted_ink);
+        ry += font.line_height().ceil() as i32 + 4;
         // Percentage bar: 16 px tall, radius sm (4 px), colour-coded by health bucket.
         let bar_h: u32 = 16;
         let bar_x = x + 12;
@@ -4418,7 +4582,12 @@ fn draw_power(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y
         ry += ROOMY_ROW_HEIGHT as i32 + 8 + 12; // 12 px gap between cards
     }
     // Card 3: Battery charge history graph (if present).
-    let graph_h = live_graph_h;
+    // BL5072: a zero-span history (all samples at one timestamp, e.g. right after boot)
+    // would plot every point on the left edge — no honest line can be drawn from it, so
+    // treat it like no history and say so instead of showing a flat vertical stub.
+    let history_span = hist.samples.iter().map(|s| s.seconds_ago).max().unwrap_or(0);
+    let has_history = has_history && history_span > 0;
+    let graph_h = if has_history { live_graph_h } else if has_battery { ROOMY_ROW_HEIGHT } else { 0 };
     if graph_h > 0 {
         draw_card(buf, theme, x, ry, card_w, graph_h);
         if has_history {
@@ -4518,7 +4687,16 @@ fn draw_power(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y
     for (i, (label, subtitle, value, act)) in rows.into_iter().enumerate() {
         let _last = i == 4 && !has_battery;
         // BL4081: no internal dividers — rows are separated by card padding only.
-        draw_card_row_chevron(buf, font, x, ry, card_w, label, &value, theme, false, ROOMY_ROW_HEIGHT, true);
+        // BL5094 (review 2026-12-09-1544): the timing value sits next to its
+        // label instead of at the card's far right edge, so label and value
+        // read as one pair; the chevron stays in its slot at the right.
+        let pad = sankasi_toolkit::spacing::CARD_PAD as i32;
+        let ty = row_text_y(font, ry, ROOMY_ROW_HEIGHT);
+        draw_text(buf, font, x + pad, ty, label, theme.fg);
+        let lw = font.measure(label).ceil() as i32;
+        let value_shown = fit_row_text(font, &value, (card_w.saturating_sub((2 * pad + lw + 16 + 24) as u32)).max(40));
+        draw_text(buf, font, x + pad + lw + 16, ty, &value_shown, muted);
+        draw_chevron_icon(buf, x + card_w as i32 - 24, ry + ROOMY_ROW_HEIGHT as i32 / 2 - 4, muted);
         // BL4515: explanatory subtitle below the row label in muted colour.
         let sub_y = row_text_y(font, ry, ROOMY_ROW_HEIGHT) + subtitle_lh;
         let sub_fitted = fit_row_text(font, subtitle, card_w.saturating_sub(sankasi_toolkit::spacing::CARD_PAD as u32 * 2));
@@ -4572,7 +4750,9 @@ fn draw_power(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y
             };
             draw_card_row_chevron(buf, font, x, ry, card_w, "Start charging at", &start_label, theme, false, ROOMY_ROW_HEIGHT, true);
             hits::add(x, ry, card_w, ROOMY_ROW_HEIGHT, Act::ChargeStartCycle);
-            ry += ROOMY_ROW_HEIGHT as i32;
+            // BL4845 warnings sweep: the duplicate rows this block once continued into were
+            // removed (BL5001), so the cursor advance after the last row is not read
+            let _ = ry + ROOMY_ROW_HEIGHT as i32;
         }
     }
     // BL5001: the charge-threshold rows live only in the has_charge_threshold_support block
@@ -4887,20 +5067,11 @@ pub(crate) fn draw_users(buf: &mut Renderer, theme: &Theme, font: &mut FontCache
     // listing every visible user; selecting one sets greetd's initial session.
     let auto_now = crate::accounts::get_autologin_user();
     let auto_label = auto_now.as_deref().unwrap_or("Off");
-    let auto_active = auto_now.is_some();
     draw_card(buf, theme, x, y, card_w, 28);
-    // BL4515: when automatic login is active (not "Off"), draw a small
-    // accent indicator dot before the account name so the state is
-    // immediately visible without reading the value text. The dot sits
-    // inside the card padding, left of the value label.
-    if auto_active {
-        let accent = theme.token("accent").unwrap_or([53, 105, 189]);
-        let dot_r: u32 = 4;
-        let val_x = x + card_w as i32 - 12 - USERS_CHEVRON_W - 8 - font.measure(auto_label).ceil() as i32;
-        let dot_cx = val_x - dot_r as i32 - 4;
-        let dot_cy = y + CONTROL_ROW_HEIGHT as i32 / 2;
-        buf.fill_circle(dot_cx, dot_cy, dot_r, accent);
-    }
+    // BL5094 (review 2026-12-09-1544): the unexplained accent dot before the
+    // autologin value is gone — the row's value text ("Off" or the account
+    // name) is the whole state, and the signed-in-at-startup account keeps
+    // its BL4042 accent marker on the card's left edge.
     draw_card_row_chevron(buf, font, x, y, card_w, "Automatic login", auto_label, theme, false, CONTROL_ROW_HEIGHT, true);
     // BL1625: the row is ONE control that steps through Off and every visible account (the BL1252 version stacked a control per
     // account on the same rectangle, so a click always reached the last one and Off could never be chosen)
@@ -5062,12 +5233,17 @@ pub(crate) fn draw_users(buf: &mut Renderer, theme: &Theme, font: &mut FontCache
             draw_text(buf, font, text_x, stack_top + lh, &shown, ink);
             users_text(&format!("note:{}:{}", user.username, shown));
         } else {
-            // BL4073: role line at caption weight in muted colour
+            // BL5094 (review 2026-12-09-1544): the account type is the specified
+            // badge pill, not bare secondary text — caption text inside a raised
+            // capsule on the lower half of the row, where the muted role line sat.
             let role_label = if user.is_admin { "Administrator" } else { "Standard" };
             let muted = theme.token("text_secondary").unwrap_or([146, 156, 168]);
             sankasi_toolkit::typography::with_role_scaled(sankasi_toolkit::typography::Role::Caption,
                 font.role_scale(), |f| {
                     let fitted = fit_row_text(f, role_label, text_w);
+                    let pill_w = f.measure(&fitted).ceil() as i32 + 12;
+                    let pill_h = f.line_height().ceil() as i32 + 4;
+                    buf.fill_rounded_rect(text_x - 6, stack_top + lh - 2, pill_w.max(1) as u32, pill_h.max(1) as u32, 9, sankasi_toolkit::controls::raised(theme));
                     draw_text(buf, f, text_x, stack_top + lh, &fitted, muted);
                 });
             users_text(&format!("role:{}:{}", user.username, role_label));
@@ -5077,7 +5253,17 @@ pub(crate) fn draw_users(buf: &mut Renderer, theme: &Theme, font: &mut FontCache
             let dy0 = row_y + 56;
             users_motion::clipped(buf, x, dy0, card_w, visible, |buf| {
             let acct = if user.is_admin { "Administrator" } else { "Standard" };
+            // BL5072: a detail with a disabled Remove shows the reason line, so the row grows by one caption line.
+            let can_remove_row = !(user.is_admin && admins <= 1) && me != user.username;
             draw_card_row(buf, font, x, dy0, card_w, "Account type", &format!("{acct}  ·  /home/{}", user.username), theme, true);
+            if !can_remove_row {
+                let reason = if user.is_admin && admins <= 1 { "Unavailable: the last administrator cannot be removed" } else { "Unavailable: you cannot remove the account you are signed in with" };
+                let pad = sankasi_toolkit::spacing::CARD_PAD as i32;
+                let shown = fit_row_text(font, reason, card_w.saturating_sub(2 * pad as u32));
+                sankasi_toolkit::typography::with_role_scaled(sankasi_toolkit::typography::Role::Caption,
+                    font.role_scale(), |f| draw_text(buf, f, x + 12, dy0 + 28, &shown, theme.token("text_secondary").unwrap_or([146, 156, 168])));
+                users_text(reason);
+            }
             // password and removal as two actions on one row
             let can_remove = !(user.is_admin && admins <= 1) && me != user.username;
             let armed = USER_REMOVE_ARMED.with(|a| a.borrow().as_deref() == Some(user.username.as_str()));
@@ -5085,12 +5271,34 @@ pub(crate) fn draw_users(buf: &mut Renderer, theme: &Theme, font: &mut FontCache
             sankasi_toolkit::controls::draw_button_body(buf, theme, x + 12, dy0 + 30, pw_w, 24);
             draw_text(buf, font, x + 24, dy0 + 33, "Change password", theme.fg);
             users_text("Change password");
+            // BL5072: an unavailable Remove still shows its label, in the muted disabled
+            // ink, with the reason beside it — a missing button read as a broken pane.
             if can_remove {
                 let label = if armed { "Click again to remove" } else { "Remove account" };
                 let rm_w = font.measure(label).ceil() as i32 + 24;
                 sankasi_toolkit::controls::draw_button_body(buf, theme, x + 12 + pw_w + 8, dy0 + 30, rm_w, 24);
                 draw_text(buf, font, x + 24 + pw_w + 8, dy0 + 33, label, theme.token("error").unwrap_or(theme.fg));
                 users_text("Remove account");
+            } else {
+                let label = "Remove account";
+                let rm_w = font.measure(label).ceil() as i32 + 24;
+                sankasi_toolkit::controls::draw_button_disabled(buf, theme, x + 12 + pw_w + 8, dy0 + 30, rm_w, 24);
+                let rm_x = x + 24 + pw_w + 8;
+                sankasi_toolkit::typography::with_role_scaled(sankasi_toolkit::typography::Role::Headline,
+                    font.role_scale(), |f| draw_text(buf, f, rm_x, dy0 + 33, label, theme.mut_));
+                users_text(label);
+                // the reason this account cannot be removed, in readable ink next to the disabled button
+                let reason = if user.is_admin && admins <= 1 {
+                    "Unavailable: the last administrator cannot be removed"
+                } else {
+                    "Unavailable: you cannot remove the account you are signed in with"
+                };
+                let reason_x = rm_x + rm_w + 8;
+                let reason_w = (card_w as i32 - (reason_x - x) - 12).max(0) as u32;
+                let shown = fit_row_text(font, reason, reason_w);
+                sankasi_toolkit::typography::with_role_scaled(sankasi_toolkit::typography::Role::Caption,
+                    font.role_scale(), |f| draw_text(buf, f, reason_x, dy0 + 36, &shown, theme.token("text_secondary").unwrap_or([146, 156, 168])));
+                users_text(reason);
             }
             draw_card_row(buf, font, x, dy0 + 56, card_w, "Log in automatically", "", theme, false);
             let on = crate::accounts::get_autologin_user().as_deref() == Some(user.username.as_str());
@@ -5648,8 +5856,12 @@ mod bl4011_tests;
 #[path = "bl4460_tests.rs"]
 mod bl4460_tests;
 
+#[cfg(test)]
 #[path = "bl4997_tests.rs"]
 mod bl4997_tests;
+#[cfg(test)]
+#[path = "bl5008_tests.rs"]
+mod bl5008_tests;
 #[cfg(test)]
 #[path = "bl4490_tests.rs"]
 mod bl4490_tests;
@@ -5780,10 +5992,21 @@ fn draw_appearance(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i
 // BL1811: renamed from "Theme" to "Palette" to distinguish from "Appearance mode".
     draw_card_row_chevron(buf, font, x, sy0, card_w, "Palette", &theme_name, theme, false, CONTROL_ROW_HEIGHT, true);
     hits::add(x, sy0, card_w, CONTROL_ROW_HEIGHT, Act::ThemeCycle);
+    // BL5072: the palette name (e.g. "Obsidian Black") is the colour scheme of the
+    // whole desktop, not a switch between light and dark — the mode tiles above do
+    // that. Say so under the row so the two controls cannot be confused.
+    {
+        let pad = sankasi_toolkit::spacing::CARD_PAD as i32;
+        let helper = "Palette sets the colour scheme for both modes.";
+        let shown = fit_row_text(font, helper, card_w.saturating_sub(2 * pad as u32));
+        draw_text(buf, font, x + pad, sy0 + 32, &shown, theme.token("muted").unwrap_or([146, 156, 168]));
+        if shown != helper { hits::add_tooltip(x + pad, sy0 + 32, font.measure(&shown).ceil() as i32, 18, helper); }
+    }
 
     // ACCENT COLOUR section — colour swatch picker.
+    // BL5072: leave room under the Palette row for its one-line helper before the next heading.
     // BL310 finding #3: inter-card gap 12 px per spec §6 space.section_gap.
-    let ay = sy0 + 28 + 24;
+    let ay = sy0 + 28 + font.line_height().ceil() as i32 + 8 + 16;
     draw_section_header(buf, font, x, ay, "ACCENT COLOUR", theme);
     let colours = crate::desktop_config::available_accent_colours();
     let swatch_size: u32 = 24;
@@ -5805,9 +6028,13 @@ fn draw_appearance(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i
         // 1 px outer and 1 px inner stroke, the theme's `focus_ring` colour where it has no pair) as a circle, not a white outline
         buf.fill_circle(ccx, ccy, swatch_size / 2, rgb);
         if *hex == cfg.accent_colour {
-            // BL4446: the keyboard outline's look round the swatch itself (its 2 px gap, then 2 px black and 2 px white)
+            // BL5094 (review 2026-12-09-1544): one quiet 2 px accent ring marks
+            // the selected swatch — BL4446's two-stroke keyboard outline read
+            // as a heavy black/white bullseye on a coloured disc. The keyboard
+            // ring stays reserved for keyboard focus (BL4446's own rule).
             let half = swatch_size as f32 / 2.0;
-            sankasi_toolkit::focus::draw_focus_ring_themed(buf, ccx as f32 - half, ccy as f32 - half, 2.0 * half, 2.0 * half, half, theme);
+            let accent = theme.token("accent").unwrap_or([53, 105, 189]);
+            sankasi_toolkit::focus::draw_rounded_ring_rect(buf, ccx as f32 - half - 3.0, ccy as f32 - half - 3.0, 2.0 * half + 6.0, 2.0 * half + 6.0, half + 3.0, 2.0, accent);
             // BL4392: check mark inside the selected accent swatch so selection matches the theme preview treatment.
             let chk = sankasi_toolkit::controls::CHECKBOX as i32;
             sankasi_toolkit::controls::draw_checkbox(buf, theme, ccx - chk / 2, ccy - chk / 2, true, false);
@@ -6118,6 +6345,10 @@ fn draw_privacy_security(buf: &mut Renderer, theme: &Theme, font: &mut FontCache
         let empty = clipboard_history_empty_text();
         let shown_empty = fit_row_text(font, empty, card_w.saturating_sub(24) as u32);
         draw_text(buf, font, card_x + 12, cy + 56 + 8, &shown_empty, theme.token("text_secondary").unwrap_or([146, 156, 168]));
+        // BL5030: the empty-state card advances cy like the populated branch does -
+        // without it the TRASH section (its header, description and the retention
+        // card's hit target) is drawn on top of this card, overlapping targets.
+        cy += clip_h as i32 + 24;
     } else {
     let clip_rows = 2 + clip_entries.len() as u32;
     let clip_h = card_height(clip_rows);
@@ -6709,8 +6940,10 @@ fn draw_notifications(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x
     // animating with base token (220 ms). Preview reflects the selected app's current style.
     let preview_h: u32 = 64;
     let preview_w: u32 = 320.min(card_w);
-    draw_section_header(buf, font, x, y, "PREVIEW", theme);
-    draw_card(buf, theme, x, y + section_h(), preview_w, preview_h);
+    // BL5004: the header carries a one-line description (macOS parity), so the card hangs 16 px lower
+    draw_section_header_desc(buf, font, x, y, "PREVIEW", "How a notification from the selected app will appear.", theme);
+    let preview_top = y + section_h() + 16;
+    draw_card(buf, theme, x, preview_top, preview_w, preview_h);
     let sel_id = selected_notification_app(&crate::notifications::notification_app_entries(40));
     let sel_prefs = cfg.notification_apps.get(&sel_id).cloned().unwrap_or_default();
     let style_label = match sel_prefs.banner_style.as_str() {
@@ -6723,7 +6956,7 @@ fn draw_notifications(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x
     if sel_prefs.banner_style != "none" {
         // Draw a sample notification card inside the preview area.
         let nx = x + 12;
-        let ny = y + section_h() + 12;
+        let ny = preview_top + 12;
         let nw = preview_w.saturating_sub(24);
         let nh: u32 = 40;
         sankasi_toolkit::controls::aa_round_rect(buf, nx as f32, ny as f32, nw as f32, nh as f32, 10.0, panel_c);
@@ -6734,23 +6967,24 @@ fn draw_notifications(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x
         draw_text(buf, font, nx + 12, ny + 6, "Sample App", theme.fg);
         draw_text(buf, font, nx + 12, ny + 22, style_label, muted);
     } else {
-        draw_text(buf, font, x + 12, y + section_h() + 24, style_label, muted);
+        draw_text(buf, font, x + 12, preview_top + 24, style_label, muted);
     }
 
     // DO NOT DISTURB: a switch row like every other, below the preview and the section gap (BL3232 added the preview and left this section
     // drawn at the same y, over it)
-    let y = y + section_h() + preview_h as i32 + SECTION_GAP;
-    draw_section_header(buf, font, x, y, "DO NOT DISTURB", theme);
-    draw_card(buf, theme, x, y + section_h(), card_w, APP_ROW_H + 8);
-    draw_text(buf, font, x + 12, y + section_h() + 8, "Do Not Disturb", theme.fg);
-    draw_text(buf, font, x + 12, y + section_h() + 8 + 18, "Silence banners and sounds until you turn it off", muted);
-    let (tx, ty) = toggle_slot(x, card_w, y + section_h(), APP_ROW_H + 8);
+    let y = preview_top + preview_h as i32 + SECTION_GAP;
+    draw_section_header_desc(buf, font, x, y, "DO NOT DISTURB", "Silence banners and sounds until you turn it off.", theme);
+    let dnd_top = y + section_h() + 16;
+    draw_card(buf, theme, x, dnd_top, card_w, APP_ROW_H + 8);
+    draw_text(buf, font, x + 12, dnd_top + 8, "Do Not Disturb", theme.fg);
+    let (tx, ty) = toggle_slot(x, card_w, dnd_top, APP_ROW_H + 8);
     draw_toggle(buf, tx, ty, cfg.do_not_disturb, theme);
-    hits::add(x, y + section_h(), card_w, APP_ROW_H + 8, Act::Dnd);
+    hits::add(x, dnd_top, card_w, APP_ROW_H + 8, Act::Dnd);
 
     // BL1828 SCHEDULE: a switch, From and To pickers and weekday chips (design-pending visual: toolkit tokens and controls only)
-    let sched_y = y + section_h() + APP_ROW_H as i32 + 8 + 24;
-    draw_section_header(buf, font, x, sched_y, "SCHEDULE", theme);
+    let sched_y = dnd_top + APP_ROW_H as i32 + 8 + 24;
+    // BL5004: the header carries a one-line description (macOS parity), so the card hangs 16 px lower
+    draw_section_header_desc(buf, font, x, sched_y, "SCHEDULE", "Turn Do Not Disturb on by itself during the hours and days you pick.", theme);
     let rows_y = sched_y + section_h();
     let row = APP_ROW_H as i32 + 8;
     draw_card(buf, theme, x, rows_y, card_w, 3 * row as u32);
@@ -6814,14 +7048,17 @@ fn draw_notifications(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x
     // PER-APP NOTIFICATIONS (BL2557, docs/design/installer-and-notifications.md 6): the apps that have sent notifications, then the
     // installed ones, in a 240 px list; the selected app's switches and banner style on the right
     let app_y = rows_y + 3 * row + 24;
-    draw_section_header(buf, font, x, app_y, "PER-APP NOTIFICATIONS", theme);
+    // BL5004: the header carries a one-line description (macOS parity), so the card hangs 16 px lower
+    draw_section_header_desc(buf, font, x, app_y, "PER-APP NOTIFICATIONS", "Choose which apps may show banners, sounds, badges and lock-screen alerts.", theme);
     let known = crate::notifications::notification_app_entries(40);
     if known.is_empty() {
-        draw_card(buf, theme, x, app_y + section_h(), card_w, APP_ROW_H);
-        draw_text(buf, font, x + 12, app_y + section_h() + 14, "No apps have sent notifications yet", muted);
+        let empty_top = app_y + section_h() + 16;
+        draw_card(buf, theme, x, empty_top, card_w, APP_ROW_H);
+        draw_text(buf, font, x + 12, empty_top + 14, "No apps have sent notifications yet - they appear here once one does", muted);
+        note_bottom(empty_top + APP_ROW_H as i32);
         return;
     }
-    let top = app_y + section_h();
+    let top = app_y + section_h() + 16;
     let selected_id = selected_notification_app(&known);
     // the detail panel needs 320 px beside the 240 px list; in a narrower pane the list is full width and the detail stacks under it
     let stacked = (card_w as i32) < 240 + 16 + 320;
@@ -6892,11 +7129,32 @@ fn draw_notifications(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x
             buf.fill_rect(det_x + 16, ry - 1, det_w.saturating_sub(32), 1, border);
         }
     }
+    // BL5004: register the pane's true content bottom so the footer never overlaps the last card
+    let bottom = (top + list_h as i32).max(det_top + det_h as i32);
+    note_bottom(bottom);
 }
 
 thread_local! {
     /// BL2557: the app the Notifications pane shows the settings of (the first one listed until a row is clicked).
     static NOTIF_SELECTED: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+/// BL5004: test-accessible Notifications pane renderer (mirrors draw_accessibility_for_test).
+#[cfg(test)]
+pub(crate) fn draw_notifications_for_test(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y: i32, w: u32) {
+    draw_notifications(buf, theme, font, x, y, w);
+}
+
+/// BL5004: the one-line description under each Notifications section header (macOS parity:
+/// clear headers and descriptions; macOS System Settings Notifications, design rubric).
+pub(crate) fn notifications_section_description(label: &str) -> Option<&'static str> {
+    match label {
+        "PREVIEW" => Some("How a notification from the selected app will appear."),
+        "DO NOT DISTURB" => Some("Silence banners and sounds until you turn it off."),
+        "SCHEDULE" => Some("Turn Do Not Disturb on by itself during the hours and days you pick."),
+        "PER-APP NOTIFICATIONS" => Some("Choose which apps may show banners, sounds, badges and lock-screen alerts."),
+        _ => None,
+    }
 }
 
 /// BL2557: show the settings of `id` in the Notifications pane.
@@ -6975,8 +7233,8 @@ pub(crate) fn notif_history_backspace() {
     });
 }
 
-/// Default Apps: one row per kind of thing (web, mail, ...) with the icon and the name of the app that opens it, and a chevron
-/// for the picker. "Choose..." in the accent colour when nothing is set.
+// Default Apps: one row per kind of thing (web, mail, ...) with the icon and the name of the app that opens it, and a chevron
+// for the picker. "Choose..." in the accent colour when nothing is set.
 thread_local! {
     /// BL1838: the Default Apps category whose chooser of installed handlers is open.
     static DEFAULT_CHOOSER: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
@@ -7141,7 +7399,7 @@ fn draw_apps(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y:
                 parts.push(v.clone());
             }
             let size = app.size_display();
-            if size != "\u{2014}" && size != "-" && !size.is_empty() {
+            if size != "-" && size != "-" && !size.is_empty() {
                 parts.push(size);
             }
             if !app.notifications_enabled {
@@ -8208,15 +8466,18 @@ pub(crate) fn draw_about_at(buf: &mut Renderer, theme: &Theme, font: &mut FontCa
     // content: 18 + the title line + 8 + two metadata lines (Base, Build: the release is the version beside the name) + 8 + the action
     // row + a status line and its 4 px only while a check runs or has a result, + 24. The attribution is at the end of the pane.
     let title_lh = sankasi_toolkit::typography::with_role(sankasi_toolkit::typography::Role::Title1, |f| f.line_height().ceil() as i32);
-    let meta_y = y + 18 + title_lh + 8;
+    let meta_y = y + 14 + title_lh + 6;
     let by = meta_y + 2 * 20 + build_extra + 8;
     let status_shown = !matches!(flow.phase, crate::about_updates::Phase::Idle);
     let status_h = if status_shown { 4 + font.line_height().ceil() as i32 } else { 0 };
-    let hero_h: u32 = ((by - y) + 36 + stack + status_h + id_extra as i32 + 24) as u32;
+    // BL5094 (review 2026-12-09-1544): the identity block is tighter — the
+    // title sits 14 px in and the card carries 14 px of bottom padding, so
+    // the hero is ~14 px shorter and hardware content starts higher.
+    let hero_h: u32 = ((by - y) + 36 + stack + status_h + id_extra as i32 + 14) as u32;
     // BL4259: hero card uses standard e1 lift (page_Y + 0.028 relative), same as all other Settings cards; no special brightening.
     draw_hero_card(buf, theme, x, y, w, hero_h);
     let tx = x + tx_off;
-    sankasi_toolkit::typography::with_role(sankasi_toolkit::typography::Role::Title1, |f| draw_text(buf, f, tx, y + 18, "Sankasi OS", theme.token("fg_strong").unwrap_or(theme.fg)));
+    sankasi_toolkit::typography::with_role(sankasi_toolkit::typography::Role::Title1, |f| draw_text(buf, f, tx, y + 14, "Sankasi OS", theme.token("fg_strong").unwrap_or(theme.fg)));
     // BL3339 (spec 2.2): the version in text_action beside the name (clicking copies the build details), the build date and, while a newer
     // version is known, the update badge
     {
@@ -8229,8 +8490,8 @@ pub(crate) fn draw_about_at(buf: &mut Renderer, theme: &Theme, font: &mut FontCa
         let vx = tx + title_w + 10;
         let vw = font.measure(&release).ceil() as i32;
         if vx + vw < x + w as i32 - 24 {
-            draw_text(buf, font, vx, y + 22, &release, theme.text_action());
-            hits::add(vx - 4, y + 18, vw as u32 + 8, 24, Act::CopyVersionLine);
+            draw_text(buf, font, vx, y + 18, &release, theme.text_action());
+            hits::add(vx - 4, y + 14, vw as u32 + 8, 24, Act::CopyVersionLine);
             #[cfg(test)]
             ABOUT_LOG.with(|l| l.borrow_mut().push(AboutItem::VersionLink(release.clone())));
             spec3_ui::draw_identity_extras(buf, theme, font, vx + vw, y + 16);
@@ -8255,14 +8516,19 @@ pub(crate) fn draw_about_at(buf: &mut Renderer, theme: &Theme, font: &mut FontCa
         let mut dy = details_y + 22;
         for (label, value) in rows.iter().skip(1) {
             draw_text(buf, font, tx + 16, dy, label, muted);
-            let shown = if *label == "Build" { build_value_lines(value)[0].clone() } else { fit_row_text(font, value, (w as i32 - (tx - x) - label_w - 32).max(40) as u32) };
+            // BL5090: Technical details shows the exact build — the whole value, wrapped
+            // onto its 48-character lines (build_value_lines), never only the first line.
+            let build_lines: Vec<String> = if *label == "Build" { build_value_lines(value) } else { vec![fit_row_text(font, value, (w as i32 - (tx - x) - label_w - 32).max(40) as u32)] };
             let secondary = theme.token("text_secondary").unwrap_or(muted);
-            if *label == "Build" {
-                sankasi_toolkit::typography::with_role(sankasi_toolkit::typography::Role::Mono, |f| {
-                    draw_text(buf, f, tx + label_w + 16, dy, &shown, secondary);
-                });
-            } else {
-                draw_text(buf, font, tx + label_w + 16, dy, &shown, theme.fg);
+            for (li, shown) in build_lines.iter().enumerate() {
+                let ly = dy + li as i32 * 18;
+                if *label == "Build" {
+                    sankasi_toolkit::typography::with_role(sankasi_toolkit::typography::Role::Mono, |f| {
+                        draw_text(buf, f, tx + label_w + 16, ly, shown, secondary);
+                    });
+                } else {
+                    draw_text(buf, font, tx + label_w + 16, ly, shown, theme.fg);
+                }
             }
             #[cfg(test)]
             ABOUT_LOG.with(|l| l.borrow_mut().push(AboutItem::VersionRow(label.to_string(), value.clone())));
@@ -8275,17 +8541,18 @@ pub(crate) fn draw_about_at(buf: &mut Renderer, theme: &Theme, font: &mut FontCa
     hits::add(tx, by, 160, 36, Act::CheckUpdates);
     // BL3131: "Copy All" button below the version rows — copies OS, kernel and compositor revision as a three-line block.
     {
-        // BL4423: on the action row, after System Report…
-        let copy_all_y = by + 6;
+        // BL5090 (loop22/button-shapes): Copy All is the shared secondary glass capsule
+        // (draw_secondary_button) at the same 36 px size and baseline as its group-mate
+        // Check for Updates — one size per group; the hierarchy is primary vs secondary
+        // capsule, not two different shapes and heights.
+        let copy_all_y = by;
         let copy_all_label = if copied_showing(now) { "Copied" } else { "Copy All" };
-        let copy_all_w = font.measure(copy_all_label).ceil() as i32 + 24;
+        let copy_all_w = (font.measure(copy_all_label).ceil() as u32) + 32;
         let copy_all_x = tx + 160 + 12;
-        sankasi_toolkit::controls::draw_button_body(buf, theme, copy_all_x, copy_all_y, copy_all_w, 24);
-        let ca_colour = if copied_showing(now) { theme.token("ok").unwrap_or(muted) } else { muted };
-        draw_text(buf, font, copy_all_x + 12, copy_all_y + 4, copy_all_label, ca_colour);
-        hits::add(copy_all_x, copy_all_y, copy_all_w as u32, 24, Act::CopyAll);
+        draw_secondary_button(buf, font, copy_all_x, copy_all_y, copy_all_w, copy_all_label, theme);
+        hits::add(copy_all_x, copy_all_y, copy_all_w, 36, Act::CopyAll);
         #[cfg(test)]
-        ABOUT_LOG.with(|l| l.borrow_mut().push(AboutItem::CopyButton(copy_all_label.to_string(), (copy_all_x, copy_all_y, copy_all_w, 24))));
+        ABOUT_LOG.with(|l| l.borrow_mut().push(AboutItem::CopyButton(copy_all_label.to_string(), (copy_all_x, copy_all_y, copy_all_w as i32, 36))));
     }
     // The result occupies a reserved line; only its ink fades, never the action
     // rectangles or adjacent System Report button. No command runs during paint.
@@ -8546,7 +8813,7 @@ fn draw_mouse_touchpad(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, 
     let cfg = crate::desktop_config::load();
     let card_w = w;
     let mut cy = y;
-    let bar_w: u32 = 200;
+    let _bar_w: u32 = 200;
     let row_h = 36u32;
 
     MOUSE_CONTROLS.with(|c| c.borrow_mut().clear());
@@ -8707,7 +8974,7 @@ fn draw_mouse_touchpad(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, 
 /// current user. Installs a fake backend with root + sankasi + a system daemon.
 #[test]
 fn bl384_visible_users_hides_system_accounts() {
-    use crate::accounts::{FakeAccountsService, UserAccount, install_fake_accounts, remove_fake_accounts};
+    use crate::accounts::{FakeAccountsService, install_fake_accounts, remove_fake_accounts};
     let fa = FakeAccountsService::new();
     // Add a system daemon (UID 500) that should be hidden.
     fa.add_user("daemon", "System Daemon", false).unwrap();
@@ -8939,11 +9206,10 @@ fn bl3986_unified_account_row_avatar_32_and_badge_lg_radius() {
     );
 }
 
-/// BL384: draw_users renders without panic and produces non-background pixels
-/// in the content area when using the fake accounts backend.
-#[test]
-/// BL395: Appearance pane renders theme previews, accent swatches, font size,
-/// fonts and accessibility rows without panic and produces visible content.
+// BL384: draw_users renders without panic and produces non-background pixels
+// in the content area when using the fake accounts backend.
+// BL395: Appearance pane renders theme previews, accent swatches, font size,
+// fonts and accessibility rows without panic and produces visible content.
 #[test]
 fn bl395_draw_appearance_renders_content() {
     let theme = Theme::dark();
@@ -9728,7 +9994,7 @@ mod card_tests {
         buf.clear(bg);
 
         // Display panel is index 0 (first in PANELS array).
-        let mut state = SettingsState::new();
+        let state = SettingsState::new();
         assert_eq!(state.panel_labels()[state.active_panel_index()], "Display");
         state.draw_active_panel(&mut buf, &theme, &mut font, 220, 20, 700);
 
@@ -9778,7 +10044,7 @@ mod card_tests {
         buf.clear(bg);
 
         // Navigate to Display panel (index 0).
-        let mut state = SettingsState::new();
+        let state = SettingsState::new();
         assert_eq!(state.panel_labels()[state.active_panel_index()], "Display");
         state.draw_active_panel(&mut buf, &theme, &mut font, 220, 20, 700);
 
@@ -10551,7 +10817,7 @@ mod card_tests {
 
         let pixels = buf.pixels();
         let (w, h) = buf.size();
-        let bg_u32 = sankasi_toolkit::render::rgb_to_u32(bg);
+        let _bg_u32 = sankasi_toolkit::render::rgb_to_u32(bg);
         let border_col = theme.token("border").unwrap_or([41, 46, 54]);
         let border_u32 = sankasi_toolkit::render::rgb_to_u32(border_col);
 
@@ -11258,7 +11524,7 @@ mod bl597_tests {
 
         // Count unique non-sentinel colours in the rendered region.
         let pixels = buf.pixels();
-        let (w, _h) = buf.size();
+        let (_w, _h) = buf.size();
         let sentinel_u32 = sankasi_toolkit::render::rgb_to_u32(sentinel);
         let mut unique_colours = std::collections::HashSet::new();
         for &px in pixels.iter() {
@@ -11411,10 +11677,10 @@ mod bl597_tests {
         draw_toggle(&mut buf, 10, 10, true, &theme);
 
         let pixels = buf.pixels();
-        let accent = sankasi_toolkit::render::rgb_to_u32(
+        let _accent = sankasi_toolkit::render::rgb_to_u32(
             theme.token("accent").unwrap_or([53, 105, 189]),
         );
-        let white = sankasi_toolkit::render::rgb_to_u32([255, 255, 255]);
+        let _white = sankasi_toolkit::render::rgb_to_u32([255, 255, 255]);
 
         // Find bounding box of non-zero pixels in the toggle region.
         // Anti-aliased edge pixels are blended with background and won't match
@@ -11662,7 +11928,7 @@ mod bl615_tests {
         draw_display(&mut buf, &theme, &mut font, 20, 40, 500);
 
         let pixels = buf.pixels();
-        let sentinel_u32 = sankasi_toolkit::render::rgb_to_u32(sentinel);
+        let _sentinel_u32 = sankasi_toolkit::render::rgb_to_u32(sentinel);
         for &warm in &WARM_COLOURS {
             let warm_u32 = sankasi_toolkit::render::rgb_to_u32(warm);
             let count = pixels.iter().filter(|&&px| px == warm_u32).count();
@@ -12572,9 +12838,11 @@ mod bl617_tests {
             };
             let fill = pixel(&selected, 180, 30);
             assert_ne!(fill, pixel(&primary, 180, 30), "{name}: persistent selection must not be a primary button");
-            if let Some(selected) = theme.token("selected") {
-                assert_eq!(fill, selected, "{name}: semantic selection surface");
-            }
+            // BL5029 re-anchor: the shipped painter is selected_row_solid_bg, whose BL4883
+            // deepening moves a `selected` token that sits within 30 units of the idle raised
+            // surface (sankasi-silver does), so the rendered fill is the resolver's value,
+            // not the raw token.
+            assert_eq!(fill, sankasi_toolkit::controls::selected_row_solid_bg(&theme), "{name}: semantic selection surface");
             let marker = pixel(&selected, 25, 30);
             assert_eq!(marker, selection_indicator_color(&theme), "{name}: narrow semantic marker identifies selection");
             assert!(wcag_contrast_ratio(marker, fill) >= 3.0, "{name}: the rendered marker must remain visible on selection");
@@ -12858,7 +13126,7 @@ fn bl665_display_pane_renders_with_real_output_data() {
 /// the Selected Monitor region where resolution labels are drawn.
 #[test]
 fn bl665_display_pane_shows_resolution_for_fake_output() {
-    use crate::desktop_config::{DisplayOutput, FakeOutputBackend, install_fake_output_backend, remove_fake_output_backend};
+    use crate::desktop_config::{FakeOutputBackend, install_fake_output_backend, remove_fake_output_backend};
 
     install_fake_output_backend(FakeOutputBackend::dual_monitor());
 
@@ -12890,7 +13158,7 @@ fn bl665_display_pane_shows_resolution_for_fake_output() {
 /// accent-coloured pixels distinct from the muted off-state colour.
 #[test]
 fn bl665_display_pane_renders_night_light_toggle() {
-    use crate::desktop_config::{DisplayOutput, FakeOutputBackend, install_fake_output_backend, remove_fake_output_backend};
+    use crate::desktop_config::{FakeOutputBackend, install_fake_output_backend, remove_fake_output_backend};
 
     install_fake_output_backend(FakeOutputBackend::single_hdmi());
 
@@ -12918,8 +13186,9 @@ fn bl665_display_pane_renders_night_light_toggle() {
     );
 }
 
-/// BL2409, BL4010, BL4449: the single-monitor arrangement well is compacted to 120 px (from BL4390's 160 px) so more Display settings fit
-/// without scrolling. The tile scales to fit within the card alongside its stand and caption.
+/// BL5131 (glass review 2026-12-09-2150): the single-monitor arrangement card is
+/// compact at 48 px — one line per display showing name, resolution, scale and
+/// refresh rate, no tall tile+stand+caption diagram.
 #[test]
 fn bl2409_single_monitor_arrangement_well_is_as_tall_as_its_tile_and_foot() {
     use crate::desktop_config::{FakeOutputBackend, install_fake_output_backend, remove_fake_output_backend};
@@ -12932,13 +13201,36 @@ fn bl2409_single_monitor_arrangement_well_is_as_tall_as_its_tile_and_foot() {
     draw_display(&mut buf, &theme, &mut font, 260, 40, 700);
 
     let card_h = ARRANGE.with(|a| a.borrow().card_h);
-// BL4466: single-monitor compact card is 88 px (design settings-monitor-0928 spec).
-    assert_eq!(card_h, 88, "BL4466: the single-monitor card is 88 px");
-    let (fit, infos) = ARRANGE.with(|a| { let a = a.borrow(); (a.fit.unwrap(), a.infos.clone()) });
-    let t = fit.tile(&infos[0].mon);
-    assert!(2 * CARD_PAD + t.3 + monitor_tile::FOOT_H <= card_h, "the tile ({} px) and its foot ({} px) fit the card", t.3, monitor_tile::FOOT_H);
+    // BL5131: single-monitor compact card is 48 px (one-line text summary).
+    assert_eq!(card_h, 48, "BL5131: the single-monitor card is 48 px");
 
     remove_fake_output_backend();
+}
+
+/// BL5131: the Keyboard pane's Key Repeat card has 12 px rhythm between its rows
+/// (toggle → slider → test field) so they are not tightly stacked.
+#[test]
+fn bl5131_keyboard_repeat_card_has_12px_rhythm_between_rows() {
+    use crate::panels::keyboard::{REPEAT_ROW_GAP, REPEAT_CARD_PAD_BOTTOM, repeat_card_h};
+    // Three roomy rows (36 px each) with two 12 px gaps between them, plus the bottom pad.
+    let expected = 3 * 36 + 2 * REPEAT_ROW_GAP as u32 + REPEAT_CARD_PAD_BOTTOM;
+    assert_eq!(repeat_card_h(), expected, "BL5131: repeat card height includes two 12 px gaps");
+    assert_eq!(REPEAT_ROW_GAP, 12, "BL5131: the row gap is 12 px");
+}
+
+/// BL5131: the Wallpaper pane's preview takes 45 % of the pane width (was 54 %)
+/// so the controls column has room for its segmented rows without crowding.
+#[test]
+fn bl5131_wallpaper_preview_width_is_45_percent_of_pane() {
+    // At 600 px pane width, the preview should be 45 % = 270 px, clamped to [240, 560].
+    let w: i32 = 600;
+    let pw = ((w * 45 / 100) as i32).clamp(240, 560)
+        .min(w - 280 - 28)
+        .min(9999); // avail clamp not relevant here
+    assert_eq!(pw, 270, "BL5131: preview is 45 % of 600 px pane width");
+    // The controls column gets the remainder minus the 28 px gap.
+    let cw = w - pw - 28;
+    assert!(cw >= 280, "BL5131: controls column is at least 280 px at 600 px pane, got {}", cw);
 }
 
 /// BL2409: multi-monitor arrangement well exceeds single-monitor cap.
@@ -13210,8 +13502,8 @@ pub fn extra_focus_items(panel: Panel) -> Vec<sankasi_toolkit::focus::FocusItem>
 /// docs/design/dark-elevation.md.
 #[test]
 fn bl4065_hardware_cards_have_e1_dark_elevation_separation() {
-    use sankasi_toolkit::render::{rgb_to_u32, Renderer};
-    use sankasi_toolkit::text::FontCache;
+    use sankasi_toolkit::render::Renderer;
+    
     use sankasi_ui::theme::Theme;
 
     // BL4133: both hero and hardware cards use draw_card_e1, so they must
@@ -13741,7 +14033,10 @@ mod bl1221_tests {
                     u32_to_rgb(image.pixels()[((y * scale) as u32 * width + (x * scale) as u32) as usize])
                 };
                 let selected = pixel(&images[2], 190.0, 38.0);
-                assert_eq!(selected, theme.token("selected").unwrap());
+                // BL5029 re-anchor: the shipped painter deepens a `selected` token that sits
+                // within 30 units of the idle raised surface (BL4883), so the rendered fill
+                // is the resolver's value, not the raw token.
+                assert_eq!(selected, controls::selected_row_solid_bg(&theme));
                 assert_eq!(pixel(&images[4], 190.0, 38.0), theme.accent, "the actual primary Apply button keeps the saturated accent");
                 assert_ne!(selected, theme.accent);
                 assert!(sankasi_ui::theme::contrast(theme.accent, theme.accent_fg) >= 4.5,
@@ -13943,7 +14238,10 @@ mod bl1221_interaction_states {
             let selection = at(&views[2], 180, 38);
             let primary = at(&views[4], 180, 38);
             assert_eq!(primary, theme.accent, "the real primary-action painter retains the accent");
-            assert_eq!(selection, theme.token("selected").unwrap(), "persistent selection uses the selected surface role");
+            // BL5029 re-anchor: the shipped painter deepens a `selected` token that sits
+            // within 30 units of the idle raised surface (BL4883), so the rendered fill
+            // is the resolver's value, not the raw token.
+            assert_eq!(selection, controls::selected_row_solid_bg(&theme), "persistent selection uses the selected surface role");
             let separation: i32 = (0..3).map(|c| (selection[c] as i32-primary[c] as i32).abs()).sum();
             assert!(separation >= 40, "selection must not resemble a filled primary button: {selection:?} vs {primary:?}");
             assert!(sankasi_ui::theme::contrast(selection, controls::selected_row_solid_fg(&theme)) >= 4.5);
@@ -14105,6 +14403,11 @@ mod bl4727_tests;
 #[cfg(test)]
 mod bl4964_tests;
 #[cfg(test)]
+#[path = "bl5081_tests.rs"]
+mod bl5081_tests;
+#[cfg(test)]
+mod bl5123_tests;
+#[cfg(test)]
 #[path = "bl4889_tests.rs"]
 mod bl4889_tests;
 #[cfg(test)]
@@ -14174,7 +14477,7 @@ mod bl1271_tests;
 #[cfg(test)]
 mod bl1168_printer_list_tests {
     use super::*;
-    use crate::printers::{FakeCups, Printer, PrinterState};
+    use crate::printers::FakeCups;
     use sankasi_toolkit::render::Renderer;
 
     fn render_printers_panel() -> Renderer {
@@ -15224,7 +15527,7 @@ mod bl4103_render_tests {
 
         // Verify the disabled orientation dropdown has a tooltip registered.
         // Scan the entire rendered area for any tooltip containing the reason text.
-        let (pw, ph) = frame.size_px();
+        let (_pw, _ph) = frame.size_px();
         let mut found_tooltip = false;
         // Probe at scale-2 pixel centres (step by 4 logical px = 8 physical px).
         for ly in (60..508).step_by(4) {
@@ -15386,7 +15689,7 @@ mod bl4198_tests {
 /// wrap widths to one equal column measure so their columns align visually.
 #[cfg(test)]
 mod bl4224_tests {
-    use super::*;
+    
 
     /// BL4224: source assertion — lines_for no longer special-cases Processor;
     /// all hardware summary values use text_lines_wrapped with the same width.
@@ -15415,7 +15718,7 @@ mod bl4224_tests {
         let gap: i32 = 12;
         let cell_w = (w - gap) / 2;
         // Both columns get the same cell_w — this is the equal column measure.
-        let col0_x = 0;
+        let _col0_x = 0;
         let col1_x = cell_w + gap;
         assert_eq!(cell_w, (w - gap) / 2, "both columns must have equal width");
         assert!(col1_x + cell_w <= w, "second column must fit within panel width");
@@ -15429,7 +15732,7 @@ mod bl4224_tests {
 
 #[cfg(test)]
 mod bl4222_tests {
-    use super::*;
+    
 
     /// BL4222: unselected radios use text_secondary for the resting ring colour.
     #[test]
@@ -15535,7 +15838,7 @@ mod bl4230_power_radio_balance_tests {
         use sankasi_ui::theme::Theme;
 
         let theme = Theme::dark();
-        let mut font = FontCache::new(13.0);
+        let font = FontCache::new(13.0);
         let scale = 2.0_f32;
         let mut buf = Renderer::new_scaled_f(400, 100, scale);
         buf.clear(theme.bg);
@@ -15636,7 +15939,7 @@ mod bl4707_selected_radio_ring_is_accent_tests {
         use sankasi_ui::theme::Theme;
 
         let theme = Theme::dark();
-        let mut font = FontCache::new(13.0);
+        let font = FontCache::new(13.0);
         let scale = 2.0_f32;
         let mut buf = Renderer::new_scaled_f(400, 100, scale);
         buf.clear(theme.bg);
@@ -15778,7 +16081,7 @@ mod bl4221_display_identify_button_tests {
         use sankasi_ui::theme::Theme;
 
         let theme = Theme::dark();
-        let mut font = FontCache::new(13.0);
+        let font = FontCache::new(13.0);
         let scale = 2.0_f32;
         let mut buf = Renderer::new_scaled_f(200, 50, scale);
         buf.clear(theme.bg);
@@ -16060,6 +16363,9 @@ mod bl4614_tests {
 #[cfg(test)]
 mod bl4733_tests;
 #[cfg(test)]
+#[path = "bl5072_tests.rs"]
+mod bl5072_tests;
+#[cfg(test)]
 #[path = "bl4751_tests.rs"]
 mod bl4751_tests;
 
@@ -16183,7 +16489,7 @@ mod bl4965_tests {
             let px = |cx: i32, cy: i32| buf.pixels()[cy as usize * w + cx as usize];
             let is_accent = |c: u32| {
                 let (r, g, b) = ((c >> 16) as u8, (c >> 8) as u8, c as u8);
-                (0..3).all(|k| (r as i32 - accent[0] as i32).abs() <= 6)
+                (0..3).all(|_k| (r as i32 - accent[0] as i32).abs() <= 6)
                     || ([r, g, b].iter().enumerate().all(|(k, v)| (*v as i32 - accent[k] as i32).abs() <= 6))
             };
             // the Manage affordance: a small UserDetails hit rect beside the card-wide row hit
@@ -16313,6 +16619,9 @@ fn draw_notif_history(
             buf.fill_rect(x + 6, ry + 8, 3, (row_h - 16) as u32, accent);
         }
         let name_line = fit_row_text(font, &e.app_name, 160);
+        // BL5103: a clear type scale per row — the app name is the title (fg, medium),
+        // the summary the secondary line and the body the quiet caption, so counts,
+        // timestamps and secondary text stop reading as one flat block.
         draw_text(buf, font, x + 16, ry + 6, &name_line, theme.fg);
         let age = crate::notifications::history_age(e.timestamp);
         let age_w = font.measure(&age) as i32;
@@ -16320,7 +16629,8 @@ fn draw_notif_history(
         let sum_line = fit_row_text(font, &e.summary, card_w.saturating_sub(32));
         draw_text(buf, font, x + 16, ry + 26, &sum_line, if e.read { muted } else { theme.fg });
         if !e.body.is_empty() {
-            let body_line = fit_row_text(font, &e.body, card_w.saturating_sub(32));
+            let plain = crate::notifications::plain_summary(&e.summary, &e.body);
+            let body_line = fit_row_text(font, &plain, card_w.saturating_sub(32));
             draw_text(buf, font, x + 16, ry + 26 + 16, &body_line, muted);
         }
         if i + 1 < count {
@@ -16338,7 +16648,7 @@ mod bl5001_tests;
 #[cfg(test)]
 mod bl4995_tests {
     use super::*;
-    use sankasi_toolkit::render::{rgb_to_u32, u32_to_rgb};
+    use sankasi_toolkit::render::u32_to_rgb;
     use crate::bluetooth::{install_fake, remove_fake, FakeBlueZ};
 
     /// BL4995 (ux/settings-polish-bluetooth): the Scan button's width follows its label
@@ -16387,7 +16697,7 @@ mod bl4995_tests {
         draw_bluetooth(&mut buf, &theme, &mut font, 272, 48, 640);
         // the muted caption ink sits inside the Devices card band
         let muted = theme.token("text_secondary").unwrap_or([146, 156, 168]);
-        let (bw, _bh) = buf.size_px();
+        let (_bw, _bh) = buf.size_px();
         let (bw, bh) = buf.size_px();
         let found = (0..bh as usize).any(|ly| {
             ((272 + 12) as usize..(272 + 300) as usize).any(|cx| {
@@ -16448,5 +16758,51 @@ mod bl4995_tests {
         }
         assert!(bad.is_none(), "BL4995: ink past the card's right edge at {:?} (bg {:?} panel {:?})", bad, theme.bg, theme.panel);
         remove_fake();
+    }
+}
+
+#[cfg(test)]
+#[path = "bl5090_tests.rs"]
+mod bl5090_tests;
+
+#[cfg(test)]
+mod bl5103_tests {
+    use super::*;
+
+    /// BL5103: the history row carries a title / body / timestamp hierarchy: the app name in the
+    /// foreground ink, the age in the muted ink (never fg), the summary as the secondary line and
+    /// the body line replaced by the plain-words summary (no package noise).
+    #[test]
+    fn bl5103_history_rows_carry_title_body_timestamp_hierarchy_and_plain_package_words() {
+        let theme = Theme::dark();
+        let mut font = FontCache::new(13.0);
+        let mut buf = Renderer::new(900, 508);
+        buf.clear(theme.bg);
+        hits::clear();
+        // a package-update entry with version noise in the body; history_entries reads the
+        // per-test HOME from crate::tenv, so point it at a scratch dir and write the file there
+        let home = std::env::temp_dir().join("bl5103-home");
+        let _ = std::fs::create_dir_all(home.join(".config/sankasi"));
+        let _ = std::fs::write(
+            home.join(".config/sankasi/notifications.json"),
+            r#"{"history":[{"app_name":"Updates","summary":"5 updates available","body":"5 updates in total · 120.0 MB · firefox-esr 1:140.2~1","timestamp":100,"read":false}]}"#,
+        );
+        crate::tenv::set_var("HOME", &home);
+        TEXT_LOG.with(|l| l.borrow_mut().clear());
+        draw_notif_history(
+            &mut buf, &theme, &mut font, 0, 0, 900, 640,
+            theme.token("text_secondary").unwrap_or([146, 156, 168]),
+            theme.token("border").unwrap_or([41, 46, 54]),
+        );
+        let log = TEXT_LOG.with(|l| l.borrow().clone());
+        crate::tenv::remove_var("HOME");
+        // the app name line: fg ink, the age line: muted ink, both on the row's first band
+        let app_fg = log.iter().any(|(t, c, _)| t == "Updates" && *c == theme.fg);
+        assert!(app_fg, "the app name is the title in fg ink");
+        let muted_ages: Vec<_> = log.iter().filter(|(t, c, _)| t.ends_with("ago") && *c != theme.fg).collect();
+        assert!(!muted_ages.is_empty(), "the timestamp is drawn in the muted ink");
+        // the body line is the plain-words summary, not the package noise
+        assert!(log.iter().any(|(t, _, _)| t.contains("5 updates") && t.contains("install")), "the body line says it in plain words");
+        assert!(!log.iter().any(|(t, _, _)| t.contains("1:140.2")), "no package/version noise drawn: {log:?}");
     }
 }

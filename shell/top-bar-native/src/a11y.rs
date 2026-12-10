@@ -103,26 +103,40 @@ pub fn popup_rows(state: &mut State, kind: PopupKind) -> Vec<(String, (f32, f32,
             let n_conn = state.wifi_networks.iter().filter(|n| n.3).count();
             let st = pd::wifi_state(state.system.wifi_adapter, state.system.wifi_on, state.system.wired_connected, state.wifi_networks.len());
             let lay = pd::wifi_layout_with(st, n_conn, state.wifi_networks.len() - n_conn, state.net_status.popover_subtitle().is_some());
-            let nets: Vec<_> = pd::wifi_display_order(&state.wifi_networks).into_iter().take(lay.rows.len()).map(|k| state.wifi_networks[k].clone()).collect();
+            // BL5102: grouped rows (same SSID once, strongest signal), so duplicate
+            // access points of one network no longer appear as separate rows.
+            let nets: Vec<_> = pd::wifi_display_rows(&state.wifi_networks).into_iter().take(lay.rows.len()).collect();
             // BL3321: each network announces "<SSID>, <signal strength>, <security type>";
             // connected network is marked selected (aria-current="true"); disconnect button
             // added for connected networks with aria-label "Disconnect from <SSID>".
             let mut items: Vec<Node> = nets
                 .iter()
                 .enumerate()
-                .map(|(i, (ssid, signal, sec, in_use))| {
-                    let sec_label = if sec.is_empty() || sec == "--" { "open" } else { sec.as_str() };
-                    let name = format!("{ssid}, {signal} percent, {sec_label}{}", if *in_use { ", connected" } else { "" });
+                .map(|(i, row)| {
+                    // BL5102: the security is said in words ("Secured"/"Open"), not only
+                    // by the tiny lock glyph the review called out.
+                    let sec_label = if row.secured { "Secured" } else { "Open" };
+                    let name = format!("{}, {} percent, {}{}", row.ssid, row.signal, sec_label, if row.connected { ", connected" } else { "" });
                     let mut n = node(format!("wifi-net-{i}"), Role::ListItem, name, (pd::PAD, lay.rows[i], pw - pd::PAD * 2.0, pd::ROW_H), false);
-                    n.selected = *in_use;
+                    n.selected = row.connected;
                     n
                 })
                 .collect();
             // BL3321: disconnect button for the connected network.
-            if let Some((i, (ssid, _, _, _))) = nets.iter().enumerate().find(|(_, n)| n.3) {
+            if let Some((i, row)) = nets.iter().enumerate().find(|(_, n)| n.connected) {
+                let ssid = &row.ssid;
                 let disc_name = format!("Disconnect from {ssid}");
                 let disc_rect = (pw - pd::PAD - 80.0, lay.rows[i] + 4.0, 72.0, pd::ROW_H - 8.0);
                 items.push(node(format!("wifi-disconnect-{i}"), Role::Button, disc_name, disc_rect, false));
+            }
+            // BL5102: direct recovery for the "Connected, no internet" state — the
+            // connected row carries a Reconnect button, and a sign-in page button sits
+            // above Network settings while the connectivity state is not online.
+            if state.net_status.overlay().is_some() {
+                if let Some(row) = nets.iter().find(|r| r.connected) {
+                    items.push(node("wifi-reconnect".into(), Role::Button, format!("Reconnect to {}", row.ssid), (pw - pd::PAD - 80.0, lay.rows[0] + 4.0, 72.0, pd::ROW_H - 8.0), false));
+                    items.push(node("wifi-signin".into(), Role::Button, "Open sign-in page".into(), (pd::PAD, lay.link.top, pw - pd::PAD * 2.0, lay.link.h), false));
+                }
             }
             // BL2562: Airplane Mode, then the last row opens Network settings (Enter on each, as on the keyboard)
             items.push(node("wifi-airplane".into(), Role::Switch, format!("Airplane Mode, {}", if state.airplane_on { "on" } else { "off" }), (pd::PAD, lay.airplane.top, pw - pd::PAD * 2.0, lay.airplane.h), false));
@@ -466,6 +480,7 @@ pub fn tree(state: &mut State) -> Tree {
             if !sinks.is_empty() {
                 // Group node for the device list.
                 let group_y = t.row_top + t.row_h + 24.0 + 18.0; // after mute switch + section gap + label
+                #[allow(unused_mut)] // BL4845 warnings sweep
                 let mut group = node("volume-devices".into(), Role::Group, "Output Device".into(), (t.x, group_y, t.w, crate::popover_data::VOLUME_DEVICE_H * sinks.len() as f32), false);
                 nodes.push(group);
                 for (i, sink) in sinks.iter().enumerate() {
@@ -818,6 +833,7 @@ mod bl2818_tests {
     /// Typing resets the announced count so the next debounce cycle re-announces.
     #[test]
     fn bl2818_typing_resets_announced_count() {
+        #[allow(unused_assignments)] // BL4845 warnings sweep
         let mut announced: Option<usize> = Some(5);
         // Simulate what the keyboard handler does on each keystroke.
         announced = None;

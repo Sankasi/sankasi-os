@@ -7,6 +7,7 @@
 //! pointer delivery through WaylandSocket, and asserts that:
 //! 1. The bar process is still alive after the click.
 //! 2. The window becomes minimised (show-desktop active).
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 #![cfg(feature = "wayland")]
 

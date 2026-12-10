@@ -7,6 +7,7 @@
 //!
 //! Uses a trait-based backend so tests can inject fake thermal state
 //! without real sysfs or hardware.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use async_trait::async_trait;
 use std::sync::{Arc, Mutex};

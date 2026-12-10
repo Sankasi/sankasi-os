@@ -1,6 +1,5 @@
 //! BL1969: Test Sound feedback. A fake PipeWire sink and an injected clock: the label goes Test Sound, Playing, Done, Test Sound; a
 //! second click while playing is ignored (the button is disabled); a sink failure shows its reason.
-use super::*;
 use crate::panels::hits::{self, Act};
 use crate::sound::{install_fake, remove_fake, FakePipeWire};
 use std::time::{Duration, Instant};

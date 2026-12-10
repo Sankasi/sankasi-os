@@ -1,6 +1,7 @@
 //! BL2962: the location precision control of Settings > Privacy (docs/design/permission-prompts.md 7.3) as a real dropdown: the trigger
 //! opens a popover list (sankasi-appui's dropdown: Precise, Approximate, Denied; arrow keys, type to select, Enter, Escape); a choice
 //! takes effect at once, no confirmation. One list is open at a time; it is drawn last, over the pane.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use sankasi_appui::dropdown::Outcome;
 use sankasi_appui::{ActiveDropdown, Fonts};

@@ -6,7 +6,7 @@
 //! a fourth render with reduced_transparency asserts zero scrim.
 
 use sankasi_compositor::shell::switcher;
-use sankasi_compositor::state::{CompositorState, DisplayModes, OutputConfig, Rect, WindowId};
+use sankasi_compositor::state::{CompositorState, OutputConfig, Rect, WindowId};
 use sankasi_compositor::windows;
 use std::time::{Duration, Instant};
 

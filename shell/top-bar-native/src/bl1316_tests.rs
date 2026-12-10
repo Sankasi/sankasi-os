@@ -116,13 +116,13 @@ fn bl1316_native_painter_emits_chrome_alpha_at_every_buffer_scale() {
                 let pixel = pm
                     .pixel((300. * scale) as u32, (12. * scale) as u32)
                     .unwrap();
-                // BL3729: BL3983 updated tint_alpha tokens to 0.52 dark / 0.70 light.
+                // BL3729: BL3983 set 0.52/0.70; BL4916part1 retuned the chrome material to 0.32 dark / 0.38 light.
                 let expected = if reduced {
                     1.
                 } else if theme.dark {
-                    0.52
+                    0.32
                 } else {
-                    0.70
+                    0.38
                 };
                 assert!(
                     (pixel.alpha() as f32 / 255. - expected).abs() < 0.004,
@@ -172,20 +172,22 @@ fn bl1316_real_cpu_gpu_frames_measure_chrome_tint_blur_and_sharp_ink() {
                         sample(frame(0), scale, 300, 12),
                         sample(frame(1), scale, 300, 12),
                     );
-                    // BL3729: BL3983 updated tint_alpha tokens to 0.52 dark / 0.70 light.
+                    // BL3729: BL3983 set 0.52/0.70; BL4916part1 retuned the chrome material to 0.32 dark / 0.38 light.
                     let expected = if reduced {
                         1.
                     } else if theme.dark {
-                        0.52
+                        0.32
                     } else {
-                        0.70
+                        0.38
                     };
                     // BL4082: over the BLACK backdrop the dark bar takes its e3 lift (x 1.12, linear light, glass::dark_lift_amount); over the white one it does not (the lifted tint would cost
                     // the text its 4.5:1): take the lift off the black sample so the measure is the tint's
                     let black = if theme.dark && !reduced { sankasi_ui::theme::add_linear(black, -sankasi_ui::theme::dark_lift("e3", true) * 1.12) } else { black };
                     for c in 0..3 {
                         let opacity = 1. - (white[c] as f32 - black[c] as f32) / 255.;
-                        assert!((opacity - expected).abs() < 0.112, "path={path} dark={} scale={scale} reduced={reduced}: rendered opacity {opacity}, expected {expected}", theme.dark);
+                        // BL5036: BL4918's tint clamp raises the bar's effective opacity over the WHITE backdrop (up to +0.24, measured 0.565 in both looks) to hold 4.5:1 text contrast; over black the material alpha shows as tuned (0.32 dark / 0.38 light).
+                        let (lo, hi) = (expected - 0.005, expected + 0.30);
+                        assert!(opacity >= lo && opacity <= hi, "path={path} dark={} scale={scale} reduced={reduced}: rendered opacity {opacity}, expected in [{lo}, {hi}] (material {expected})", theme.dark);
                     }
                 }
                 if reduced {

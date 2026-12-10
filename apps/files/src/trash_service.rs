@@ -3,6 +3,7 @@
 //! user timer that runs `sankasi-files --purge-trash`, and by this module's `enforce`. An item's age is its
 //! `DeletionDate` in the .trashinfo file; anything deleted less than 24 hours ago is never purged, whatever the rule says,
 //! and an item whose date cannot be read is kept.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 

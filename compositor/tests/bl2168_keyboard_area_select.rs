@@ -1,6 +1,7 @@
 //! BL2168: area select in the screenshot tool is operable from the keyboard. Through the compositor's own key path (evdev events with
 //! the keymap's modifiers) the picker's selection is moved and resized from a known start, Enter takes it, and the saved PNG is
 //! exactly the expected rectangle of the screen; Escape cancels and writes no file; and the size is announced after every key.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 use sankasi_compositor::capture::{self, CaptureMode, CaptureServer, KEY_REGION_START};
 use sankasi_compositor::input::{CollectedEvent, InputSeat};
 use sankasi_compositor::state::{ClientBufferPixels, CompositorState, OutputConfig, Rect, WindowId};

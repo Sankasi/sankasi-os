@@ -10,7 +10,7 @@
 
 use std::path::PathBuf;
 
-use sankasi_desktop_actions::sheaf::a11y::{self, A11yNode, Role};
+use sankasi_desktop_actions::sheaf::a11y::{self, Role};
 use sankasi_desktop_actions::sheaf::arc::{Point, Rect};
 use sankasi_desktop_actions::sheaf::cap::plan;
 use sankasi_desktop_actions::sheaf::input::{Action, Pointer, SheafSet};

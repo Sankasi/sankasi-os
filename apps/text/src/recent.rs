@@ -1,6 +1,7 @@
 //! BL3491: the files the editor opened, kept across runs for File > Open Recent: `$XDG_STATE_HOME/sankasi/text-editor/recent.json`
 //! (else `~/.local/state/...`), newest access first, at most 50 entries (older ones and files that are gone are dropped when it is
 //! written), the menu shows the newest 10.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 // BL4845: this module is not yet wired into the shipped binary; keep it warning-clean without dead-code noise (its tests still run).
 #![cfg_attr(not(test), allow(dead_code))]

@@ -56,7 +56,7 @@ fn bl1859_the_composed_frame_carries_the_pill_64px_above_the_bottom_edge_at_both
         tap(&mut seat, &mut state, 58);
         std::thread::sleep(Duration::from_millis(200)); // past the 140 ms enter, inside the 1200 ms dwell
         let after = capture_screenshot(&state).unwrap();
-        let px = |f: &[u8], x: u32, y: u32| -> [u8; 3] { let i = ((y * w + x) * 4) as usize; [f[i], f[i + 1], f[i + 2]] };
+        let _px = |f: &[u8], x: u32, y: u32| -> [u8; 3] { let i = ((y * w + x) * 4) as usize; [f[i], f[i + 1], f[i + 2]] };
         // the composed frame is the frame before plus exactly the pill the HUD painter draws (its geometry, 64 px above the bottom
         // edge, is measured on bare frames in shell/bl1843_hud_tests.rs); and the pill is not nothing
         let mut expected = before.clone();

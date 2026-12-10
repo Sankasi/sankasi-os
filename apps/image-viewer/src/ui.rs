@@ -6,6 +6,7 @@
 //!
 //! Motion: the spec asks for 200 ms on the open animation; look-and-feel section 9 has no 200 ms token, so `base` (220 ms, inside the row's
 //! 200 +- 30 ms) is used for the open animation and the panel slide, and `fast` (140 ms) for the arrows.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use sankasi_image_viewer::{DeleteDialogState, ImageMetadata, InfoPanelState, NavDirection, PhotoViewer, TrashedPhoto, UndoToastState, INFO_PANEL_WIDTH_PX, NAV_ARROW_SIZE_PX};
 use sankasi_appui::*;
@@ -359,7 +360,7 @@ delete_dialog: DeleteDialogState::Hidden,
 
     /// The window title with an unsaved dot when rotations are pending.
     pub fn window_title(&self) -> String {
-        let base = "Image Viewer \u{2014} Sankasi OS";
+        let base = "Image Viewer - Sankasi OS";
         if self.unsaved { format!("\u{2022} {base}") } else { base.to_string() }
     }
 
@@ -1004,7 +1005,7 @@ delete_dialog: DeleteDialogState::Hidden,
             y += 16 + 4;
             let (v, c) = match &value {
                 Some(v) => (v.clone(), tok(theme, "text_primary")),
-                None => ("\u{2014}".to_string(), tok(theme, "text_muted")),
+                None => ("-".to_string(), tok(theme, "text_muted")),
             };
             let font = if mono && value.is_some() { &mut fonts.mono } else { &mut fonts.body };
             let shown = fit(font, &v, w);
@@ -1708,7 +1709,7 @@ mod bl4416_glass_tests {
     }
 
 
-    use super::*;
+    
     /// BL4416: the window drawn as glass has a see-through root and its ink on it (the toolkit's one glass helper).
     #[test]
     fn bl4416_image_viewer_is_glass() {

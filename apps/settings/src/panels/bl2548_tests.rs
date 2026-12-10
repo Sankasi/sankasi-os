@@ -5,7 +5,6 @@
 //! Test: create user "Test Admin" with mismatched passwords, verify error blocks submit,
 //! fix match, verify account appears in list with correct badge.
 
-use super::*;
 use crate::panels::users_flow;
 
 /// BL2548: password mismatch shows inline danger error and blocks submit; fixing the

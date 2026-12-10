@@ -7587,12 +7587,11 @@ mod tests {
 #[cfg(test)]
 mod drm_struct_tests {
     use super::*;
-    /// Guard against regressions found on the owner's real PC (3 Nov): these ioctl numbers must match the kernel uapi.
-    /// GETPLANERESOURCES must carry the 16-byte struct size (0xC01064B5): the 4-byte form made the kernel return no planes.
-    /// SETCRTC is nr 0xA2 (0xA1 is GETCRTC): using 0xA1 made every "SETCRTC" a read-only no-op (blank screen for 11 tests).
-    #[test]
-    /// BL79: the client capability numbers are the kernel's (include/uapi/drm/drm.h). They were 1 and 2 for UNIVERSAL_PLANES and ATOMIC: the atomic capability was never
-    /// asked for on any machine, the atomic properties stayed hidden and every frame was a legacy SETCRTC.
+    // Guard against regressions found on the owner's real PC (3 Nov): these ioctl numbers must match the kernel uapi.
+    // GETPLANERESOURCES must carry the 16-byte struct size (0xC01064B5): the 4-byte form made the kernel return no planes.
+    // SETCRTC is nr 0xA2 (0xA1 is GETCRTC): using 0xA1 made every "SETCRTC" a read-only no-op (blank screen for 11 tests).
+    // BL79: the client capability numbers are the kernel's (include/uapi/drm/drm.h). They were 1 and 2 for UNIVERSAL_PLANES and ATOMIC: the atomic capability was never
+    // asked for on any machine, the atomic properties stayed hidden and every frame was a legacy SETCRTC.
     #[test]
     fn bl79_atomic_request_is_the_kernels_56_bytes() {
         // DRM_IOCTL_MODE_ATOMIC encodes the size of struct drm_mode_atomic in bits 16..30; the kernel copies that many

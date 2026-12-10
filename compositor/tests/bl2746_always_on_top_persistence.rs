@@ -4,6 +4,7 @@
 //! 1. Alt+F5 toggles always-on-top on the focused window (complementing the window menu).
 //! 2. Session save captures always_on_top in Placement; restore reinstates it.
 //! 3. Restored always-on-top window stays above a later-raised sibling.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use sankasi_compositor::input::{InputSeat, KeyModifiers};
 use sankasi_compositor::session_restore::{placement_of, WmSnapshot, WindowRecord};

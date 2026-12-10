@@ -52,17 +52,28 @@ pub fn compose(
     let white = layer([255, 255, 255], font, icons);
     let side = sankasi_toolkit::vibrancy::premultiplied_from_black_white(&black, &white);
     let row_side = if row > 0 {
-        sankasi_toolkit::vibrancy::premultiplied_from_black_white(&row_layer([0, 0, 0], font), &row_layer([255, 255, 255], font))
+        sankasi_toolkit::vibrancy::premultiplied_from_black_white(
+            &row_layer([0, 0, 0], font),
+            &row_layer([255, 255, 255], font),
+        )
     } else {
         Vec::new()
     };
     let (pw, ph) = main.size_px();
     let sw = (SIDEBAR_W as f32 * kf).round() as usize;
     let row_px = main.px(row as i32).max(0) as usize;
-    let mut out: Vec<u32> = main.pixels().iter().map(|&p| 0xFF00_0000 | (p & 0x00FF_FFFF)).collect();
+    let mut out: Vec<u32> = main
+        .pixels()
+        .iter()
+        .map(|&p| 0xFF00_0000 | (p & 0x00FF_FFFF))
+        .collect();
     for y in 0..ph as usize {
         for x in 0..sw.min(pw as usize) {
-            let v = if y < row_px { row_side.get(y * sw + x) } else { side.get((y - row_px) * sw + x) };
+            let v = if y < row_px {
+                row_side.get(y * sw + x)
+            } else {
+                side.get((y - row_px) * sw + x)
+            };
             if let Some(&v) = v {
                 out[y * pw as usize + x] = v;
             }
@@ -84,8 +95,12 @@ mod tests {
         let state = SettingsState::new();
         let mut fm = FocusManager::new();
         let now = std::time::Instant::now();
-        crate::draw_frame_hover(&mut main, &theme, &mut font, &mut icons, &state, &mut fm, hover, now);
-        let argb = compose(&main, &theme, &mut font, &mut icons, &state, hover, now, &fm);
+        crate::draw_frame_hover(
+            &mut main, &theme, &mut font, &mut icons, &state, &mut fm, hover, now,
+        );
+        let argb = compose(
+            &main, &theme, &mut font, &mut icons, &state, hover, now, &fm,
+        );
         (theme, argb, 1280)
     }
 
@@ -97,7 +112,11 @@ mod tests {
     fn sidebar_background_is_alpha_zero_and_content_is_opaque() {
         let (_, f, w) = frame(None);
         let at = |x: u32, y: u32| f[(y * w + x) as usize];
-        assert_eq!(alpha(at(120, 780)), 0, "empty sidebar area below the rows is transparent");
+        assert_eq!(
+            alpha(at(120, 780)),
+            0,
+            "empty sidebar area below the rows is transparent"
+        );
         assert_eq!(alpha(at(225, 500)), 0, "so is the right of the row labels");
         assert_eq!(alpha(at(900, 400)), 255, "content is opaque");
         assert_eq!(alpha(at(400, 780)), 255);
@@ -109,15 +128,33 @@ mod tests {
         let at = |x: u32, y: u32| f[(y * w + x) as usize];
         // Acrylic uses the shared accent wash rather than an opaque selected-role slab.
         let solid = alpha(at(200, 70));
-        assert_eq!(solid, (sankasi_toolkit::vibrancy::ACRYLIC_SELECTION_ALPHA * 255.0).round() as u32, "the selected row uses acrylic alpha");
-        let selected = sankasi_toolkit::anim::mix([0, 0, 0], theme.accent, sankasi_toolkit::vibrancy::ACRYLIC_SELECTION_ALPHA);
+        assert_eq!(
+            solid,
+            (sankasi_toolkit::vibrancy::ACRYLIC_SELECTION_ALPHA * 255.0).round() as u32,
+            "the selected row uses acrylic alpha"
+        );
+        let selected = sankasi_toolkit::anim::mix(
+            [0, 0, 0],
+            theme.accent,
+            sankasi_toolkit::vibrancy::ACRYLIC_SELECTION_ALPHA,
+        );
         let c = u32_to_rgb(at(200, 70));
-        assert!((0..3).all(|k| (c[k] as i32 - selected[k] as i32).abs() <= 2), "acrylic selection {c:?}");
-        assert_eq!(u32_to_rgb(at(13, 70)), sankasi_toolkit::controls::selection_indicator_color(&theme), "the marker remains visible beside the icon");
+        assert!(
+            (0..3).all(|k| (c[k] as i32 - selected[k] as i32).abs() <= 2),
+            "acrylic selection {c:?}"
+        );
+        assert_eq!(
+            u32_to_rgb(at(13, 70)),
+            sankasi_toolkit::controls::selection_indicator_color(&theme),
+            "the marker remains visible beside the icon"
+        );
         // some label ink is fully opaque and some antialiased edge is partly transparent
         let row: Vec<u32> = (40..140).map(|x| alpha(at(x, 106))).collect(); // the second row's label line
         assert!(row.contains(&255), "no opaque ink in the label row");
-        assert!(row.iter().any(|&a| a > 0 && a < 255), "no antialiased text edge");
+        assert!(
+            row.iter().any(|&a| a > 0 && a < 255),
+            "no antialiased text edge"
+        );
         // the search field is a translucent wash (about 60 %)
         let field = alpha(at(120, 12));
         assert!((140..=165).contains(&field), "search field alpha {field}");
@@ -140,23 +177,67 @@ mod tests {
     #[test]
     fn bl4411_the_whole_window_is_glass() {
         // BL4418: SANKASI_DUMP_GLASS_THEME=light dumps the Daylight frame for the compositor's review renders
-        let theme = if std::env::var("SANKASI_DUMP_GLASS_THEME").as_deref() == Ok("light") { Theme::light() } else { Theme::dark() };
+        let theme = if std::env::var("SANKASI_DUMP_GLASS_THEME").as_deref() == Ok("light") {
+            Theme::light()
+        } else {
+            Theme::dark()
+        };
         let mut font = FontCache::new(13.0);
         let mut icons = IconCache::new();
         let state = SettingsState::new();
-        let (mut black, mut white, mut scratch) = (Renderer::new(1280, 800), Renderer::new(1280, 800), Renderer::new(1, 1));
+        let (mut black, mut white, mut scratch) = (
+            Renderer::new(1280, 800),
+            Renderer::new(1280, 800),
+            Renderer::new(1, 1),
+        );
         let now = std::time::Instant::now();
-        let f = crate::glass_frame(&mut black, &mut white, &mut scratch, &theme, &mut font, &mut icons, &state, None, now, None);
+        // BL5042: the glass header band lives in the unified title row; draw the frame as the shipped
+        // unified window does so the row's layer is measured.
+        crate::layout::set_unified(true);
+        let f = crate::glass_frame(
+            &mut black,
+            &mut white,
+            &mut scratch,
+            &theme,
+            &mut font,
+            &mut icons,
+            &state,
+            None,
+            now,
+            None,
+        );
+        crate::layout::set_unified(false);
         let at = |x: u32, y: u32| f[(y * 1280 + x) as usize];
         // empty page background: far right, under the content; empty sidebar below the rows; the row above the page
-        assert_eq!(alpha(at(1270, 790)), 0, "the page background is transparent");
-        assert_eq!(alpha(at(120, 790)), 0, "the sidebar background is transparent");
-        assert_eq!(alpha(at(1100, 10)), 0, "the title row background is transparent");
+        // BL5042: the sidebar and the title row are now distinct translucent glass layers (the shared
+        // window_focus::glass_tint backings), so they carry real alpha instead of the old full transparency;
+        // only the page background stays the pure acrylic (alpha 0).
+        assert_eq!(
+            alpha(at(1270, 790)),
+            0,
+            "the page background is transparent"
+        );
+        assert!(
+            alpha(at(120, 790)) > 0 && alpha(at(120, 790)) < 255,
+            "the sidebar glass layer is translucent (BL5042), alpha {}",
+            alpha(at(120, 790))
+        );
+        assert!(
+            alpha(at(1100, 10)) > 0 && alpha(at(1100, 10)) < 255,
+            "the title row glass band is translucent (BL5042), alpha {}",
+            alpha(at(1100, 10))
+        );
         // something is drawn: opaque ink and cards
         let opaque = f.iter().filter(|p| alpha(**p) == 255).count();
         let clear = f.iter().filter(|p| alpha(**p) == 0).count();
         assert!(opaque > 20_000, "ink and cards are drawn: {opaque}");
-        assert!(clear > f.len() / 3, "most of the empty window is see-through: {clear} of {}", f.len());
+        // BL5042: the sidebar and title-row glass layers now carry the shared translucent backings,
+        // so the fully clear share of the empty frame drops from over a third to about 29 %.
+        assert!(
+            clear > f.len() / 4,
+            "most of the empty window is see-through: {clear} of {}",
+            f.len()
+        );
         // the root fill key is reset
         assert_eq!(sankasi_toolkit::window_focus::glass_key(), None);
         if let Ok(path) = std::env::var("SANKASI_DUMP_GLASS") {
@@ -166,12 +247,28 @@ mod tests {
         // for contrast measurements: the same frame with its light ink taken out, and the halo's shadow where the ink was
         if let Ok(path) = std::env::var("SANKASI_DUMP_GLASS_NOINK") {
             let ha = sankasi_toolkit::vibrancy::halo_alpha(&f, 1280, 800, 1.0);
-            let noink: Vec<u8> = f.iter().zip(&ha).flat_map(|(p, h)| {
-                let a = p >> 24;
-                let luma = if a == 0 { 0.0 } else { (0.2126 * ((p >> 16) & 255) as f32 + 0.7152 * ((p >> 8) & 255) as f32 + 0.0722 * (p & 255) as f32) * 255.0 / a as f32 };
-                let v = if a >= 128 && luma >= 0.82 * 255.0 { (*h as u32) << 24 } else { *p };
-                v.to_le_bytes()
-            }).collect();
+            let noink: Vec<u8> = f
+                .iter()
+                .zip(&ha)
+                .flat_map(|(p, h)| {
+                    let a = p >> 24;
+                    let luma = if a == 0 {
+                        0.0
+                    } else {
+                        (0.2126 * ((p >> 16) & 255) as f32
+                            + 0.7152 * ((p >> 8) & 255) as f32
+                            + 0.0722 * (p & 255) as f32)
+                            * 255.0
+                            / a as f32
+                    };
+                    let v = if a >= 128 && luma >= 0.82 * 255.0 {
+                        (*h as u32) << 24
+                    } else {
+                        *p
+                    };
+                    v.to_le_bytes()
+                })
+                .collect();
             std::fs::write(path, noink).unwrap();
         }
     }

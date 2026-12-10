@@ -37,11 +37,16 @@ pub fn generate_help_html() -> String {
     let mut html = String::with_capacity(32 * 1024);
     html.push_str("<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"UTF-8\">\n");
     html.push_str("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n");
-    html.push_str(&format!("<meta name=\"sankasi-version\" content=\"{}\">\n", os_version()));
+    html.push_str(&format!(
+        "<meta name=\"sankasi-version\" content=\"{}\">\n",
+        os_version()
+    ));
     html.push_str("<title>Sankasi OS Help</title>\n<style>\n");
     html.push_str("body { font-family: sans-serif; margin: 0; padding: 16px; background: #1a1d23; color: #e0e0e0; }\n");
     html.push_str("h1 { font-size: 24px; font-weight: 600; margin-bottom: 24px; }\n");
-    html.push_str("h2 { font-size: 18px; font-weight: 600; margin: 16px 0 8px; color: #5a9fd4; }\n");
+    html.push_str(
+        "h2 { font-size: 18px; font-weight: 600; margin: 16px 0 8px; color: #5a9fd4; }\n",
+    );
     html.push_str("h3 { font-size: 15px; font-weight: 600; margin: 12px 0 4px; }\n");
     html.push_str("p { font-size: 13px; line-height: 1.5; margin: 4px 0 12px; color: #b0b0b0; }\n");
     // BL3486: text_link styling — body 13 px, underline on hover at fast token (140 ms).
@@ -57,9 +62,15 @@ pub fn generate_help_html() -> String {
     html.push_str(&format!("<h1>Sankasi OS Help - v{}</h1>\n", os_version()));
 
     for cat in CATEGORIES {
-        html.push_str(&format!("<div class=\"category\">\n<h2>{} {}</h2>\n", cat.icon, cat.name));
+        html.push_str(&format!(
+            "<div class=\"category\">\n<h2>{} {}</h2>\n",
+            cat.icon, cat.name
+        ));
         for sub in cat.subtopics {
-            html.push_str(&format!("<div class=\"subtopic\">\n<h3>{}</h3>\n", sub.title));
+            html.push_str(&format!(
+                "<div class=\"subtopic\">\n<h3>{}</h3>\n",
+                sub.title
+            ));
             html.push_str(&format!("<p>{}</p>\n", sub.description));
             // BL3486: render content with deep links as proper <a class="text_link"> tags.
             // For the Quick Start subtopic, generate links from QUICKSTART_STEPS so the
@@ -70,12 +81,15 @@ pub fn generate_help_html() -> String {
                     let link = quickstart_link(slug);
                     qs.push_str(&format!(
                         "{}. <a class=\"text_link\" href=\"{}\">{}</a><br>",
-                        i + 1, link, label
+                        i + 1,
+                        link,
+                        label
                     ));
                 }
                 qs
             } else {
-                sub.content.replace('&', "&amp;")
+                sub.content
+                    .replace('&', "&amp;")
                     .replace('<', "&lt;")
                     .replace('>', "&gt;")
                     .replace('\n', "<br>\n")
@@ -86,7 +100,10 @@ pub fn generate_help_html() -> String {
         html.push_str("</div>\n");
     }
 
-    html.push_str(&format!("<div class=\"version\">Sankasi OS {} - offline help bundle</div>\n", os_version()));
+    html.push_str(&format!(
+        "<div class=\"version\">Sankasi OS {} - offline help bundle</div>\n",
+        os_version()
+    ));
     html.push_str("</body>\n</html>\n");
     html
 }
@@ -127,9 +144,22 @@ fn url_encode(s: &str) -> String {
 /// BL3467: the bug tracker's new-issue page with `diagnostics` (the Store's JSON) filled into the body.
 pub fn issue_url(diagnostics: &str) -> String {
     fn enc(s: &str) -> String {
-        s.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
+        s.bytes()
+            .map(|b| {
+                if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) {
+                    (b as char).to_string()
+                } else {
+                    format!("%{b:02X}")
+                }
+            })
+            .collect()
     }
-    format!("{}?title={}&body={}", BUG_TRACKER_URL, enc("Store: install failed"), enc(&format!("Diagnostics:\n\n```json\n{diagnostics}\n```\n")))
+    format!(
+        "{}?title={}&body={}",
+        BUG_TRACKER_URL,
+        enc("Store: install failed"),
+        enc(&format!("Diagnostics:\n\n```json\n{diagnostics}\n```\n"))
+    )
 }
 
 /// Current OS version string for feedback URLs.
@@ -141,7 +171,6 @@ pub fn os_version() -> String {
 
 const FOOTER_H: i32 = 36;
 const FEEDBACK_LINK_TEXT: &str = "Report an issue";
-
 
 /// A help subtopic within a category.
 #[derive(Clone, Debug)]
@@ -381,7 +410,13 @@ const CATEGORY_HUES: &[&str] = &["sky", "violet", "slate", "teal", "coral"];
 
 /// BL4177: glyph names for each category's icon tile.
 /// Order matches CATEGORIES: Getting Started, Apps, Settings, Accessibility, Troubleshooting.
-const CATEGORY_GLYPHS: &[&str] = &["settings-play", "folder", "settings", "settings-accessibility", "alert"];
+const CATEGORY_GLYPHS: &[&str] = &[
+    "settings-play",
+    "folder",
+    "settings",
+    "settings-accessibility",
+    "alert",
+];
 
 /// Layout constants matching BL2696 design decisions.
 const CATEGORY_ICON_SIZE: i32 = 24;
@@ -390,6 +425,12 @@ const TOPIC_DESC_SIZE: f32 = 13.0;
 const ROW_HEIGHT: i32 = 48;
 const CONTENT_PAD: i32 = 16;
 const SIDEBAR_W: i32 = 280;
+/// BL4990: height of the visible search field band at the top of the sidebar.
+const SEARCH_FIELD_H: i32 = 36;
+/// BL4990: evdev keycode for Escape (leaves the search field).
+const KEY_ESCAPE: u32 = 1;
+/// BL4990: evdev keycode for Backspace (edits the search field).
+const KEY_BACKSPACE: u32 = 14;
 
 /// BL3358: Search filter delay in milliseconds (≤50 ms per spec; 0 = instant).
 pub const SEARCH_DEBOUNCE_MS: u64 = 0;
@@ -425,43 +466,175 @@ pub struct ShortcutEntry {
 /// Two-column table (Action | Keys) with kbd styling per look-and-feel.md §7.
 pub const SHORTCUTS: &[ShortcutEntry] = &[
     // Shell scope
-    ShortcutEntry { action: "Open launcher", keys: "Super+Space", scope: "Shell" },
-    ShortcutEntry { action: "Lock screen", keys: "Ctrl+Alt+Del", scope: "Shell" },
-    ShortcutEntry { action: "Screenshot", keys: "Print", scope: "Shell" },
-    ShortcutEntry { action: "Switch workspace", keys: "Super+1..9", scope: "Shell" },
+    ShortcutEntry {
+        action: "Open launcher",
+        keys: "Super+Space",
+        scope: "Shell",
+    },
+    ShortcutEntry {
+        action: "Lock screen",
+        keys: "Ctrl+Alt+Del",
+        scope: "Shell",
+    },
+    ShortcutEntry {
+        action: "Screenshot",
+        keys: "Print",
+        scope: "Shell",
+    },
+    ShortcutEntry {
+        action: "Switch workspace",
+        keys: "Super+1..9",
+        scope: "Shell",
+    },
     // BL4008: new Windows-style shortcut labels per design-shortcuts/spec.md WI-11.
-    ShortcutEntry { action: "File Manager", keys: "Super+E", scope: "Shell" },
-    ShortcutEntry { action: "Task View", keys: "Super+Tab", scope: "Shell" },
-    ShortcutEntry { action: "Clipboard History", keys: "Super+V", scope: "Shell" },
-    ShortcutEntry { action: "Emoji Picker", keys: "Super+.", scope: "Shell" },
+    ShortcutEntry {
+        action: "File Manager",
+        keys: "Super+E",
+        scope: "Shell",
+    },
+    ShortcutEntry {
+        action: "Task View",
+        keys: "Super+Tab",
+        scope: "Shell",
+    },
+    ShortcutEntry {
+        action: "Clipboard History",
+        keys: "Super+V",
+        scope: "Shell",
+    },
+    ShortcutEntry {
+        action: "Emoji Picker",
+        keys: "Super+.",
+        scope: "Shell",
+    },
     // Window scope
-    ShortcutEntry { action: "Close focused window", keys: "Super+Q", scope: "Window" },
-    ShortcutEntry { action: "Switch windows", keys: "Super+Tab", scope: "Window" },
-    ShortcutEntry { action: "Maximize window", keys: "Super+Up", scope: "Window" },
-    ShortcutEntry { action: "Minimize window", keys: "Super+Down", scope: "Window" },
+    ShortcutEntry {
+        action: "Close focused window",
+        keys: "Super+Q",
+        scope: "Window",
+    },
+    ShortcutEntry {
+        action: "Switch windows",
+        keys: "Super+Tab",
+        scope: "Window",
+    },
+    ShortcutEntry {
+        action: "Maximize window",
+        keys: "Super+Up",
+        scope: "Window",
+    },
+    ShortcutEntry {
+        action: "Minimize window",
+        keys: "Super+Down",
+        scope: "Window",
+    },
     // App scope
-    ShortcutEntry { action: "Copy", keys: "Ctrl+C", scope: "App" },
-    ShortcutEntry { action: "Paste", keys: "Ctrl+V", scope: "App" },
-    ShortcutEntry { action: "Undo", keys: "Ctrl+Z", scope: "App" },
-    ShortcutEntry { action: "Find", keys: "Ctrl+F", scope: "App" },
+    ShortcutEntry {
+        action: "Copy",
+        keys: "Ctrl+C",
+        scope: "App",
+    },
+    ShortcutEntry {
+        action: "Paste",
+        keys: "Ctrl+V",
+        scope: "App",
+    },
+    ShortcutEntry {
+        action: "Undo",
+        keys: "Ctrl+Z",
+        scope: "App",
+    },
+    ShortcutEntry {
+        action: "Find",
+        keys: "Ctrl+F",
+        scope: "App",
+    },
     // BL3490: Text Editor shortcuts (scope "Editor")
-    ShortcutEntry { action: "New file", keys: "Ctrl+N", scope: "Editor" },
-    ShortcutEntry { action: "Open file", keys: "Ctrl+O", scope: "Editor" },
-    ShortcutEntry { action: "Save file", keys: "Ctrl+S", scope: "Editor" },
-    ShortcutEntry { action: "Save as", keys: "Ctrl+Shift+S", scope: "Editor" },
-    ShortcutEntry { action: "Close file", keys: "Ctrl+W", scope: "Editor" },
-    ShortcutEntry { action: "Find in file", keys: "Ctrl+F", scope: "Editor" },
-    ShortcutEntry { action: "Replace", keys: "Ctrl+H", scope: "Editor" },
-    ShortcutEntry { action: "Go to line", keys: "Ctrl+G", scope: "Editor" },
-    ShortcutEntry { action: "Select all", keys: "Ctrl+A", scope: "Editor" },
-    ShortcutEntry { action: "Cut", keys: "Ctrl+X", scope: "Editor" },
-    ShortcutEntry { action: "Copy", keys: "Ctrl+C", scope: "Editor" },
-    ShortcutEntry { action: "Paste", keys: "Ctrl+V", scope: "Editor" },
-    ShortcutEntry { action: "Undo", keys: "Ctrl+Z", scope: "Editor" },
-    ShortcutEntry { action: "Redo", keys: "Ctrl+Shift+Z", scope: "Editor" },
-    ShortcutEntry { action: "Bold", keys: "Ctrl+B", scope: "Editor" },
-    ShortcutEntry { action: "Italic", keys: "Ctrl+I", scope: "Editor" },
-    ShortcutEntry { action: "Print", keys: "Ctrl+P", scope: "Editor" },
+    ShortcutEntry {
+        action: "New file",
+        keys: "Ctrl+N",
+        scope: "Editor",
+    },
+    ShortcutEntry {
+        action: "Open file",
+        keys: "Ctrl+O",
+        scope: "Editor",
+    },
+    ShortcutEntry {
+        action: "Save file",
+        keys: "Ctrl+S",
+        scope: "Editor",
+    },
+    ShortcutEntry {
+        action: "Save as",
+        keys: "Ctrl+Shift+S",
+        scope: "Editor",
+    },
+    ShortcutEntry {
+        action: "Close file",
+        keys: "Ctrl+W",
+        scope: "Editor",
+    },
+    ShortcutEntry {
+        action: "Find in file",
+        keys: "Ctrl+F",
+        scope: "Editor",
+    },
+    ShortcutEntry {
+        action: "Replace",
+        keys: "Ctrl+H",
+        scope: "Editor",
+    },
+    ShortcutEntry {
+        action: "Go to line",
+        keys: "Ctrl+G",
+        scope: "Editor",
+    },
+    ShortcutEntry {
+        action: "Select all",
+        keys: "Ctrl+A",
+        scope: "Editor",
+    },
+    ShortcutEntry {
+        action: "Cut",
+        keys: "Ctrl+X",
+        scope: "Editor",
+    },
+    ShortcutEntry {
+        action: "Copy",
+        keys: "Ctrl+C",
+        scope: "Editor",
+    },
+    ShortcutEntry {
+        action: "Paste",
+        keys: "Ctrl+V",
+        scope: "Editor",
+    },
+    ShortcutEntry {
+        action: "Undo",
+        keys: "Ctrl+Z",
+        scope: "Editor",
+    },
+    ShortcutEntry {
+        action: "Redo",
+        keys: "Ctrl+Shift+Z",
+        scope: "Editor",
+    },
+    ShortcutEntry {
+        action: "Bold",
+        keys: "Ctrl+B",
+        scope: "Editor",
+    },
+    ShortcutEntry {
+        action: "Italic",
+        keys: "Ctrl+I",
+        scope: "Editor",
+    },
+    ShortcutEntry {
+        action: "Print",
+        keys: "Ctrl+P",
+        scope: "Editor",
+    },
 ];
 
 /// BL3490: Filter Editor-scope shortcuts by query string (case-insensitive substring match).
@@ -470,13 +643,20 @@ pub const SHORTCUTS: &[ShortcutEntry] = &[
 pub fn filter_editor_shortcuts(query: &str) -> Vec<usize> {
     let q = query.to_lowercase();
     if q.is_empty() {
-        return SHORTCUTS.iter().enumerate()
+        return SHORTCUTS
+            .iter()
+            .enumerate()
             .filter(|(_, e)| e.scope == "Editor")
             .map(|(i, _)| i)
             .collect();
     }
-    SHORTCUTS.iter().enumerate()
-        .filter(|(_, e)| e.scope == "Editor" && (e.action.to_lowercase().contains(&q) || e.keys.to_lowercase().contains(&q)))
+    SHORTCUTS
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| {
+            e.scope == "Editor"
+                && (e.action.to_lowercase().contains(&q) || e.keys.to_lowercase().contains(&q))
+        })
         .map(|(i, _)| i)
         .collect()
 }
@@ -523,7 +703,10 @@ fn build_search_index() -> Vec<IndexEntry> {
     let mut entries = Vec::new();
     for (ci, cat) in CATEGORIES.iter().enumerate() {
         for (si, sub) in cat.subtopics.iter().enumerate() {
-            let combined = format!("{} {} {} {}", cat.name, sub.title, sub.description, sub.content);
+            let combined = format!(
+                "{} {} {} {}",
+                cat.name, sub.title, sub.description, sub.content
+            );
             entries.push(IndexEntry {
                 cat_index: ci,
                 sub_index: si,
@@ -539,17 +722,22 @@ fn build_search_index() -> Vec<IndexEntry> {
 /// BL2697: Search the index for a query, returning results ranked by match density.
 pub fn search_index(index: &[IndexEntry], query: &str) -> Vec<SearchResult> {
     let q = query.trim().to_lowercase();
-    if q.is_empty() { return Vec::new(); }
+    if q.is_empty() {
+        return Vec::new();
+    }
     let mut results = Vec::new();
     for entry in index {
         let count = count_matches(&entry.text_lower, &q);
-        if count == 0 { continue; }
+        if count == 0 {
+            continue;
+        }
         let word_count = entry.text_lower.split_whitespace().count().max(1);
         let score = count as f64 / word_count as f64;
         let snippet = extract_snippet(&entry.text_original, query, SNIPPET_MAX_LEN);
         // BL3358: breadcrumb uses category name from CATEGORIES when available,
         // falls back to "Unknown" for synthetic test indices beyond real categories.
-        let cat_name = CATEGORIES.get(entry.cat_index)
+        let cat_name = CATEGORIES
+            .get(entry.cat_index)
             .map(|c| c.name)
             .unwrap_or("Unknown");
         let breadcrumb = format!("{}{}{}", cat_name, BREADCRUMB_SEP, entry.title);
@@ -562,13 +750,19 @@ pub fn search_index(index: &[IndexEntry], query: &str) -> Vec<SearchResult> {
             score,
         });
     }
-    results.sort_by(|a, b| b.score.partial_cmp(&a.score).unwrap_or(std::cmp::Ordering::Equal));
+    results.sort_by(|a, b| {
+        b.score
+            .partial_cmp(&a.score)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
     results
 }
 
 /// Count non-overlapping occurrences of needle in haystack.
 fn count_matches(haystack: &str, needle: &str) -> usize {
-    if needle.is_empty() { return 0; }
+    if needle.is_empty() {
+        return 0;
+    }
     let mut count = 0;
     let mut start = 0;
     while let Some(pos) = haystack[start..].find(needle) {
@@ -588,15 +782,53 @@ fn extract_snippet(text: &str, query: &str, max_len: usize) -> String {
     let end = (pos + q.len() + half).min(text.len());
     // Adjust to word boundaries
     let start = if start > 0 {
-        text[start..].find(char::is_whitespace).map(|p| start + p + 1).unwrap_or(start)
-    } else { 0 };
+        text[start..]
+            .find(char::is_whitespace)
+            .map(|p| start + p + 1)
+            .unwrap_or(start)
+    } else {
+        0
+    };
     let end = if end < text.len() {
         text[..end].rfind(char::is_whitespace).unwrap_or(end)
-    } else { text.len() };
+    } else {
+        text.len()
+    };
     let mut snippet = text[start..end].trim().to_string();
-    if start > 0 { snippet.insert(0, '…'); }
-    if end < text.len() { snippet.push('…'); }
+    if start > 0 {
+        snippet.insert(0, '…');
+    }
+    if end < text.len() {
+        snippet.push('…');
+    }
     snippet
+}
+
+/// BL4990: word-wrap a single content line to fit max_w pixels so long lines
+/// never clip in narrow windows. Returns one or more rows (empty line stays).
+pub fn wrap_line(line: &str, font: &FontCache, max_w: i32) -> Vec<String> {
+    if max_w <= 0 || line.trim().is_empty() || font.measure(line) <= max_w as f32 {
+        return vec![line.to_string()];
+    }
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    for word in line.split(' ') {
+        let candidate = if cur.is_empty() {
+            word.to_string()
+        } else {
+            format!("{} {}", cur, word)
+        };
+        if cur.is_empty() || font.measure(&candidate) as i32 <= max_w {
+            cur = candidate;
+        } else {
+            out.push(std::mem::take(&mut cur));
+            cur = word.to_string();
+        }
+    }
+    if !cur.is_empty() {
+        out.push(cur);
+    }
+    out
 }
 
 /// BL3361: maximum depth of the topic navigation history stack.
@@ -614,8 +846,8 @@ pub struct HelpState {
     pub selected: Option<(usize, usize)>,
     /// BL2700: hit rectangle of the feedback link: (x, y, w, h).
     pub feedback_link_rect: Option<(i32, i32, u32, u32)>,
- /// BL3488: hit rects for [LINK:url|text] entries in the content pane (x, y, w, h, url).
- pub content_link_rects: Vec<(i32, i32, u32, u32, String)>,
+    /// BL3488: hit rects for [LINK:url|text] entries in the content pane (x, y, w, h, url).
+    pub content_link_rects: Vec<(i32, i32, u32, u32, String)>,
     /// BL2697: current search query text.
     pub search_query: String,
     /// BL2697: cached search results for current query.
@@ -630,7 +862,7 @@ pub struct HelpState {
     pub focus_cat: Option<usize>,
     /// BL2697: pre-built search index.
     pub search_index: Vec<IndexEntry>,
-/// BL3358: index of currently highlighted search result (None = none).
+    /// BL3358: index of currently highlighted search result (None = none).
     pub search_selected: Option<usize>,
     /// BL3411: whether the topic search field has keyboard focus (Ctrl+F toggles).
     pub search_focused: bool,
@@ -665,7 +897,7 @@ impl Default for HelpState {
             expand_anim_cat: None,
             focus_cat: None,
             search_index: build_search_index(),
-search_selected: None,
+            search_selected: None,
             search_focused: false,
             content_fade_start: None,
             prev_selected: None,
@@ -698,7 +930,7 @@ impl HelpState {
     /// BL3361: pushes the current selection onto the history stack before
     /// navigating, truncating any forward entries and capping at 50 deep.
     pub fn select_subtopic(&mut self, cat: usize, sub: usize) {
-// BL3358: track previous selection for crossfade animation.
+        // BL3358: track previous selection for crossfade animation.
         if self.selected != Some((cat, sub)) {
             self.prev_selected = self.selected;
             self.content_fade_start = Some(std::time::Instant::now());
@@ -793,6 +1025,18 @@ impl HelpState {
         if ctrl && keycode == 33 {
             self.search_focused = true;
             return true;
+        }
+        // BL4990: while the search field is focused, Escape leaves it and
+        // Backspace edits the query.
+        if self.search_focused {
+            if keycode == KEY_ESCAPE {
+                self.search_focused = false;
+                return true;
+            }
+            if keycode == KEY_BACKSPACE {
+                self.search_backspace();
+                return true;
+            }
         }
         if alt {
             match keycode {
@@ -893,7 +1137,33 @@ impl HelpState {
     pub fn click(&mut self, x: i32, y: i32) -> bool {
         // Sidebar region: category headers and subtopic rows.
         if x < SIDEBAR_W {
-            let mut cy = CONTENT_PAD;
+            // BL4990: the search field band at the top focuses the field.
+            if y < CONTENT_PAD + SEARCH_FIELD_H {
+                self.search_focused = true;
+                return true;
+            }
+            // BL4990: when searching, result rows are clickable and open the
+            // topic, clearing the search so the sidebar tree returns.
+            if self.is_searching() {
+                let mut ry = CONTENT_PAD + SEARCH_FIELD_H;
+                for ri in 0..self.search_results.len() {
+                    if y >= ry && y < ry + ROW_HEIGHT {
+                        let (ci, si) = (
+                            self.search_results[ri].cat_index,
+                            self.search_results[ri].sub_index,
+                        );
+                        self.select_subtopic(ci, si);
+                        self.search_focused = false;
+                        self.search_query.clear();
+                        self.search_results.clear();
+                        self.search_selected = None;
+                        return true;
+                    }
+                    ry += ROW_HEIGHT;
+                }
+                return true;
+            }
+            let mut cy = CONTENT_PAD + SEARCH_FIELD_H;
             for (ci, cat) in CATEGORIES.iter().enumerate() {
                 // Category header row.
                 if y >= cy && y < cy + ROW_HEIGHT {
@@ -986,8 +1256,11 @@ impl HelpState {
         match self.content_fade_start {
             Some(start) => {
                 let elapsed = start.elapsed().as_millis() as u64;
-                if elapsed >= Self::CONTENT_FADE_MS { 1.0 }
-                else { elapsed as f32 / Self::CONTENT_FADE_MS as f32 }
+                if elapsed >= Self::CONTENT_FADE_MS {
+                    1.0
+                } else {
+                    elapsed as f32 / Self::CONTENT_FADE_MS as f32
+                }
             }
             None => 1.0,
         }
@@ -1003,7 +1276,8 @@ impl HelpState {
         let (w, h) = buf.size();
         let bg = theme.token("bg").unwrap_or(theme.bg);
         let fg = theme.fg;
-        let muted = theme.token("text_secondary")
+        let muted = theme
+            .token("text_secondary")
             .or_else(|| theme.token("muted"))
             .unwrap_or(theme.mut_);
         let surface = theme.token("surface_variant").unwrap_or([40, 40, 45]);
@@ -1021,7 +1295,49 @@ impl HelpState {
         let asc_title = (TOPIC_TITLE_SIZE * 0.75).round() as i32;
         let asc_desc = (TOPIC_DESC_SIZE * 0.75).round() as i32;
 
-        let mut cy = CONTENT_PAD;
+        // BL4990: always-visible search field band at the top of the sidebar
+        // (macOS parity): inset surface, accent ring when focused, the query
+        // text or a muted placeholder inside.
+        let field_x = CONTENT_PAD;
+        let field_y = CONTENT_PAD;
+        let field_w = SIDEBAR_W - CONTENT_PAD * 2;
+        let field_h = SEARCH_FIELD_H - 10;
+        let inset = theme.token("surface.inset").unwrap_or(theme.bg);
+        buf.fill_rounded_rect(field_x, field_y, field_w as u32, field_h as u32, 6, inset);
+        if self.search_focused {
+            let ring = theme.token("accent").unwrap_or(theme.accent);
+            buf.fill_rounded_rect(
+                field_x - 1,
+                field_y - 1,
+                (field_w + 2) as u32,
+                (field_h + 2) as u32,
+                7,
+                ring,
+            );
+            buf.fill_rounded_rect(field_x, field_y, field_w as u32, field_h as u32, 6, inset);
+        }
+        let field_text_y = field_y + (field_h - asc_desc) / 2;
+        if self.search_query.is_empty() {
+            draw_text_baseline(
+                buf,
+                font,
+                field_x + 8,
+                field_text_y + asc_desc,
+                "Search",
+                muted,
+            );
+        } else {
+            draw_text_baseline(
+                buf,
+                font,
+                field_x + 8,
+                field_text_y + asc_desc,
+                &self.search_query,
+                fg,
+            );
+        }
+
+        let mut cy = CONTENT_PAD + SEARCH_FIELD_H;
 
         for (ci, cat) in CATEGORIES.iter().enumerate() {
             // Category header: icon + name.
@@ -1036,13 +1352,24 @@ impl HelpState {
             let glyph = CATEGORY_GLYPHS.get(ci).copied().unwrap_or("alert");
             let mut icons = IconCache::new();
             let tile = IconTile::new(hue, glyph, CATEGORY_ICON_SIZE, 6.0);
-            let state = if is_expanded { TileState::Pressed } else { TileState::Rest };
+            let state = if is_expanded {
+                TileState::Pressed
+            } else {
+                TileState::Rest
+            };
             icon_tile(buf, theme, &mut icons, &tile, icon_x, icon_y, state);
 
             // Category name.
             let text_x = icon_x + CATEGORY_ICON_SIZE + 8;
             let text_y = cy + (ROW_HEIGHT - asc_title) / 2;
-            draw_text_baseline(buf, font, text_x, text_y + asc_title, cat.name, if is_expanded { bg } else { fg });
+            draw_text_baseline(
+                buf,
+                font,
+                text_x,
+                text_y + asc_title,
+                cat.name,
+                if is_expanded { bg } else { fg },
+            );
 
             // Expand indicator.
             let arrow = if is_expanded { "▾" } else { "▸" };
@@ -1101,8 +1428,14 @@ impl HelpState {
         // BL3358: When searching, render search results list in sidebar area
         // and show empty state if no matches found.
         if self.is_searching() {
-            // Clear sidebar area for search results.
-            buf.fill_rect(0, CONTENT_PAD, SIDEBAR_W as u32, h - CONTENT_PAD as u32, surface);
+            // BL4990: clear the sidebar below the search field for results.
+            buf.fill_rect(
+                0,
+                CONTENT_PAD + SEARCH_FIELD_H,
+                SIDEBAR_W as u32,
+                h - (CONTENT_PAD + SEARCH_FIELD_H) as u32,
+                surface,
+            );
 
             if self.search_results.is_empty() && self.search_last_keystroke.is_none() {
                 // BL4178: cyan search tile centred above the empty-state headline.
@@ -1111,7 +1444,15 @@ impl HelpState {
                 let tile_y = CONTENT_PAD + 24;
                 let mut icons = IconCache::new();
                 let tile = IconTile::new("cyan", "search", tile_size, 6.0);
-                icon_tile(buf, theme, &mut icons, &tile, tile_x, tile_y, TileState::Rest);
+                icon_tile(
+                    buf,
+                    theme,
+                    &mut icons,
+                    &tile,
+                    tile_x,
+                    tile_y,
+                    TileState::Rest,
+                );
 
                 // BL3358: Empty state — "No matching topics" in text.muted.
                 let empty_msg = "No matching topics";
@@ -1120,9 +1461,12 @@ impl HelpState {
                 draw_text_baseline(buf, font, ex, ey + asc_desc, empty_msg, muted);
             } else {
                 // BL3358: Render search result rows with title + breadcrumb.
-                let mut ry = CONTENT_PAD;
+                // BL4990: rows start below the search field band.
+                let mut ry = CONTENT_PAD + SEARCH_FIELD_H;
                 for (ri, result) in self.search_results.iter().enumerate() {
-                    if ry + ROW_HEIGHT > h as i32 - FOOTER_H { break; }
+                    if ry + ROW_HEIGHT > h as i32 - FOOTER_H {
+                        break;
+                    }
 
                     // Highlight selected result.
                     let is_sel = self.search_selected == Some(ri);
@@ -1132,11 +1476,25 @@ impl HelpState {
 
                     // Title (15 px).
                     let title_col = if is_sel { bg } else { fg };
-                    draw_text_baseline(buf, font, CONTENT_PAD, ry + 16 + asc_title, &result.title, title_col);
+                    draw_text_baseline(
+                        buf,
+                        font,
+                        CONTENT_PAD,
+                        ry + 16 + asc_title,
+                        &result.title,
+                        title_col,
+                    );
 
                     // BL3358: Breadcrumb path in caption-regular (muted colour).
                     let bread_col = if is_sel { [200, 200, 200] } else { muted };
-                    draw_text_baseline(buf, font, CONTENT_PAD, ry + 16 + asc_title + asc_desc + 2, &result.breadcrumb, bread_col);
+                    draw_text_baseline(
+                        buf,
+                        font,
+                        CONTENT_PAD,
+                        ry + 16 + asc_title + asc_desc + 2,
+                        &result.breadcrumb,
+                        bread_col,
+                    );
 
                     ry += ROW_HEIGHT;
                 }
@@ -1159,7 +1517,9 @@ impl HelpState {
                             (fg[1] as f32 * fade) as u8,
                             (fg[2] as f32 * fade) as u8,
                         ]
-                    } else { fg };
+                    } else {
+                        fg
+                    };
 
                     // Content title.
                     draw_text_baseline(buf, font, cx, content_y + asc_title, sub.title, faded_fg);
@@ -1174,16 +1534,25 @@ impl HelpState {
                         // Section headers (## Title)
                         if let Some(header) = line.strip_prefix("## ") {
                             content_y += 8;
-                            draw_text_baseline(buf, font, cx, content_y + asc_title, header, faded_fg);
+                            draw_text_baseline(
+                                buf,
+                                font,
+                                cx,
+                                content_y + asc_title,
+                                header,
+                                faded_fg,
+                            );
                             content_y += asc_title + 8;
                             continue;
                         }
                         // Screenshot placeholder: [IMG:name] → 120×80 rounded rect with instant fade-in
-                        if let Some(img_name) = line.strip_prefix("[IMG:").and_then(|s| s.strip_suffix(']')) {
+                        if let Some(img_name) =
+                            line.strip_prefix("[IMG:").and_then(|s| s.strip_suffix(']'))
+                        {
                             let img_w: u32 = 120;
                             let img_h: u32 = 80;
                             let img_r: u32 = 10; // radius md per look-and-feel.md §7
-                            // BL3488: instant (80 ms) fade-in for lazy-loaded screenshots.
+                                                 // BL3488: instant (80 ms) fade-in for lazy-loaded screenshots.
                             let fade_alpha = self.screenshot_fade_progress(img_name);
                             let img_bg = [
                                 (muted[0] as f32 * fade_alpha * 0.3) as u8,
@@ -1198,7 +1567,14 @@ impl HelpState {
                                 (muted[1] as f32 * fade_alpha) as u8,
                                 (muted[2] as f32 * fade_alpha) as u8,
                             ];
-                            draw_text_baseline(buf, font, cx + 4, content_y + (img_h as i32) / 2 + asc_desc / 2, &label, label_col);
+                            draw_text_baseline(
+                                buf,
+                                font,
+                                cx + 4,
+                                content_y + (img_h as i32) / 2 + asc_desc / 2,
+                                &label,
+                                label_col,
+                            );
                             content_y += img_h as i32 + 8;
                             continue;
                         }
@@ -1210,7 +1586,14 @@ impl HelpState {
                                 // Draw text before the link.
                                 if pre_end > 0 {
                                     let pre = &remaining[..pre_end];
-                                    draw_text_baseline(buf, font, x_cursor, content_y + asc_desc, pre, fg);
+                                    draw_text_baseline(
+                                        buf,
+                                        font,
+                                        x_cursor,
+                                        content_y + asc_desc,
+                                        pre,
+                                        fg,
+                                    );
                                     x_cursor += font.measure(pre).ceil() as i32;
                                 }
                                 // Parse [LINK:url|text]
@@ -1220,33 +1603,71 @@ impl HelpState {
                                     let rest = &after_tag[pipe + 1..];
                                     if let Some(bracket) = rest.find(']') {
                                         let text = &rest[..bracket];
-                                        let link_col = theme.token("text_action").unwrap_or([90, 159, 212]);
-                                        draw_text_baseline(buf, font, x_cursor, content_y + asc_desc, text, link_col);
+                                        let link_col =
+                                            theme.token("text_action").unwrap_or([90, 159, 212]);
+                                        draw_text_baseline(
+                                            buf,
+                                            font,
+                                            x_cursor,
+                                            content_y + asc_desc,
+                                            text,
+                                            link_col,
+                                        );
                                         let tw = font.measure(text).ceil() as u32;
                                         // Underline to indicate clickable.
-                                        buf.fill_rect(x_cursor, content_y + asc_desc + 2, tw, 1, link_col);
+                                        buf.fill_rect(
+                                            x_cursor,
+                                            content_y + asc_desc + 2,
+                                            tw,
+                                            1,
+                                            link_col,
+                                        );
                                         // Store hit rect for click dispatch.
-                                        self.content_link_rects.push((x_cursor, content_y, tw, (asc_desc + 4) as u32, url.to_string()));
+                                        self.content_link_rects.push((
+                                            x_cursor,
+                                            content_y,
+                                            tw,
+                                            (asc_desc + 4) as u32,
+                                            url.to_string(),
+                                        ));
                                         x_cursor += tw as i32;
                                         remaining = &rest[bracket + 1..];
                                         continue;
                                     }
                                 }
                                 // Malformed tag — render as plain text.
-                                draw_text_baseline(buf, font, x_cursor, content_y + asc_desc, "[LINK:", fg);
+                                draw_text_baseline(
+                                    buf,
+                                    font,
+                                    x_cursor,
+                                    content_y + asc_desc,
+                                    "[LINK:",
+                                    fg,
+                                );
                                 x_cursor += font.measure("[LINK:").ceil() as i32;
                                 remaining = after_tag;
                             }
                             // Remaining text after last link.
                             if !remaining.is_empty() {
-                                draw_text_baseline(buf, font, x_cursor, content_y + asc_desc, remaining, fg);
+                                draw_text_baseline(
+                                    buf,
+                                    font,
+                                    x_cursor,
+                                    content_y + asc_desc,
+                                    remaining,
+                                    fg,
+                                );
                             }
                             content_y += asc_desc + 6;
                             continue;
                         }
-                        // Plain text line.
-                        draw_text_baseline(buf, font, cx, content_y + asc_desc, line, fg);
-                        content_y += asc_desc + 6;
+                        // BL4990: word-wrap plain lines so nothing clips in
+                        // narrow windows.
+                        let max_w = (w as i32) - cx - CONTENT_PAD;
+                        for wl in wrap_line(line, font, max_w) {
+                            draw_text_baseline(buf, font, cx, content_y + asc_desc, &wl, fg);
+                            content_y += asc_desc + 6;
+                        }
                     }
                 }
             }
@@ -1259,11 +1680,26 @@ impl HelpState {
             let tile_y = CONTENT_PAD + 48;
             let mut icons = IconCache::new();
             let tile = IconTile::new("blue", "file-text", tile_size, 6.0);
-            icon_tile(buf, theme, &mut icons, &tile, tile_x, tile_y, TileState::Rest);
+            icon_tile(
+                buf,
+                theme,
+                &mut icons,
+                &tile,
+                tile_x,
+                tile_y,
+                TileState::Rest,
+            );
 
             let cx = SIDEBAR_W + CONTENT_PAD;
             let placeholder = "Select a topic to view help content.";
-            draw_text_baseline(buf, font, cx, tile_y + tile_size + 12 + asc_desc, placeholder, muted);
+            draw_text_baseline(
+                buf,
+                font,
+                cx,
+                tile_y + tile_size + 12 + asc_desc,
+                placeholder,
+                muted,
+            );
         }
 
         // BL2700: footer with "Report an issue" feedback link using text_action token.
@@ -1283,11 +1719,20 @@ impl HelpState {
             // 40 % opacity is the colour mixed 60 % toward the surface it sits on (scaling it toward black, as this did, darkened the link on the light
             // theme instead of dimming it)
             let bg = theme.token("panel").unwrap_or(theme.bg);
-            std::array::from_fn(|c| (text_action[c] as f32 * 0.4 + bg[c] as f32 * 0.6).round() as u8)
+            std::array::from_fn(|c| {
+                (text_action[c] as f32 * 0.4 + bg[c] as f32 * 0.6).round() as u8
+            })
         } else {
             text_action
         };
-        draw_text_baseline(buf, font, link_x, link_y + asc_desc, FEEDBACK_LINK_TEXT, link_colour);
+        draw_text_baseline(
+            buf,
+            font,
+            link_x,
+            link_y + asc_desc,
+            FEEDBACK_LINK_TEXT,
+            link_colour,
+        );
 
         // Underline the link text to indicate it is clickable (only when enabled).
         let link_w = font.measure(FEEDBACK_LINK_TEXT).ceil() as u32;
@@ -1311,13 +1756,26 @@ mod bl2696_tests {
     /// BL2696: all five categories are present with correct names.
     #[test]
     fn bl2696_all_five_categories_present() {
-        assert_eq!(CATEGORIES.len(), 5, "BL2696: must have exactly 5 categories");
+        assert_eq!(
+            CATEGORIES.len(),
+            5,
+            "BL2696: must have exactly 5 categories"
+        );
         let names: Vec<&str> = CATEGORIES.iter().map(|c| c.name).collect();
-        assert!(names.contains(&"Getting Started"), "BL2696: missing Getting Started");
+        assert!(
+            names.contains(&"Getting Started"),
+            "BL2696: missing Getting Started"
+        );
         assert!(names.contains(&"Apps"), "BL2696: missing Apps");
         assert!(names.contains(&"Settings"), "BL2696: missing Settings");
-        assert!(names.contains(&"Accessibility"), "BL2696: missing Accessibility");
-        assert!(names.contains(&"Troubleshooting"), "BL2696: missing Troubleshooting");
+        assert!(
+            names.contains(&"Accessibility"),
+            "BL2696: missing Accessibility"
+        );
+        assert!(
+            names.contains(&"Troubleshooting"),
+            "BL2696: missing Troubleshooting"
+        );
     }
 
     /// BL2696: every category has at least one subtopic with non-empty content.
@@ -1330,8 +1788,16 @@ mod bl2696_tests {
                 cat.name
             );
             for sub in cat.subtopics {
-                assert!(!sub.title.is_empty(), "BL2696: subtopic title must not be empty in '{}'", cat.name);
-                assert!(!sub.content.is_empty(), "BL2696: subtopic '{}' must have content", sub.title);
+                assert!(
+                    !sub.title.is_empty(),
+                    "BL2696: subtopic title must not be empty in '{}'",
+                    cat.name
+                );
+                assert!(
+                    !sub.content.is_empty(),
+                    "BL2696: subtopic '{}' must have content",
+                    sub.title
+                );
             }
         }
     }
@@ -1348,21 +1814,38 @@ mod bl2696_tests {
 
         // Expand first category.
         state.toggle_category(0);
-        assert_eq!(state.expanded, Some(0), "BL2696: category 0 must be expanded");
+        assert_eq!(
+            state.expanded,
+            Some(0),
+            "BL2696: category 0 must be expanded"
+        );
         assert!(state.selected.is_none(), "BL2696: no subtopic selected yet");
 
         // Select first subtopic of first category.
         state.select_subtopic(0, 0);
-        assert_eq!(state.selected, Some((0, 0)), "BL2696: subtopic (0,0) must be selected");
+        assert_eq!(
+            state.selected,
+            Some((0, 0)),
+            "BL2696: subtopic (0,0) must be selected"
+        );
 
         // Verify content is accessible.
         let content = CATEGORIES[0].subtopics[0].content;
-        assert!(!content.is_empty(), "BL2696: selected subtopic must have content");
+        assert!(
+            !content.is_empty(),
+            "BL2696: selected subtopic must have content"
+        );
 
         // Collapse by toggling again.
         state.toggle_category(0);
-        assert!(state.expanded.is_none(), "BL2696: toggling expanded category must collapse");
-        assert!(state.selected.is_none(), "BL2696: collapsing must clear selection");
+        assert!(
+            state.expanded.is_none(),
+            "BL2696: toggling expanded category must collapse"
+        );
+        assert!(
+            state.selected.is_none(),
+            "BL2696: collapsing must clear selection"
+        );
     }
 
     /// BL2696: click handling correctly expands categories and selects subtopics.
@@ -1370,17 +1853,27 @@ mod bl2696_tests {
     fn bl2696_click_handling() {
         let mut state = HelpState::new();
 
-        // Click on first category header (y within first ROW_HEIGHT).
-        assert!(state.click(10, CONTENT_PAD + 10), "BL2696: click on category must be consumed");
+        // Click on first category header (below the BL4990 search field band).
+        let header_y = CONTENT_PAD + SEARCH_FIELD_H + 10;
+        assert!(
+            state.click(10, header_y),
+            "BL2696: click on category must be consumed"
+        );
         assert_eq!(state.expanded, Some(0));
 
         // Click on first subtopic of expanded category.
-        let sub_y = CONTENT_PAD + ROW_HEIGHT + 10;
-        assert!(state.click(10, sub_y), "BL2696: click on subtopic must be consumed");
+        let sub_y = header_y + ROW_HEIGHT + 10;
+        assert!(
+            state.click(10, sub_y),
+            "BL2696: click on subtopic must be consumed"
+        );
         assert_eq!(state.selected, Some((0, 0)));
 
         // Click outside sidebar is not consumed.
-        assert!(!state.click(SIDEBAR_W + 10, 10), "BL2696: click outside sidebar must not be consumed");
+        assert!(
+            !state.click(SIDEBAR_W + 10, 10),
+            "BL2696: click outside sidebar must not be consumed"
+        );
     }
 
     /// BL2696: headless render test — draw produces non-background pixels in both
@@ -1484,9 +1977,20 @@ mod bl2700_tests {
     #[test]
     fn bl2700_feedback_url_contains_version_and_topic() {
         let url = feedback_url("0.1.261129", "network");
-        assert!(url.starts_with("https://"), "BL2700: URL must use https scheme");
-        assert!(url.contains("version=0.1.261129"), "BL2700: URL must contain version param: {}", url);
-        assert!(url.contains("topic=network"), "BL2700: URL must contain topic param: {}", url);
+        assert!(
+            url.starts_with("https://"),
+            "BL2700: URL must use https scheme"
+        );
+        assert!(
+            url.contains("version=0.1.261129"),
+            "BL2700: URL must contain version param: {}",
+            url
+        );
+        assert!(
+            url.contains("topic=network"),
+            "BL2700: URL must contain topic param: {}",
+            url
+        );
     }
 
     /// BL2700: clicking feedback link from Network topic produces correct URL.
@@ -1504,20 +2008,38 @@ mod bl2700_tests {
         state.draw(&mut buf, &theme, &mut font);
 
         // The feedback link rect must be populated after draw.
-        assert!(state.feedback_link_rect.is_some(), "BL2700: feedback link rect must be set after draw");
+        assert!(
+            state.feedback_link_rect.is_some(),
+            "BL2700: feedback link rect must be set after draw"
+        );
         let (rx, ry, _rw, _rh) = state.feedback_link_rect.unwrap();
 
         // Click inside the link rect.
         let consumed = state.click(rx + 2, ry + 2);
-        assert!(consumed, "BL2700: clicking inside link rect must be consumed");
+        assert!(
+            consumed,
+            "BL2700: clicking inside link rect must be consumed"
+        );
 
         // Verify the URL for the selected topic is valid.
         let url = state.feedback_url_for_selected();
         assert!(url.is_some(), "BL2700: must produce URL for selected topic");
         let url = url.unwrap();
-        assert!(url.starts_with("https://"), "BL2700: URL must use https: {}", url);
-        assert!(url.contains("version="), "BL2700: URL must contain version: {}", url);
-        assert!(url.contains("topic="), "BL2700: URL must contain topic: {}", url);
+        assert!(
+            url.starts_with("https://"),
+            "BL2700: URL must use https: {}",
+            url
+        );
+        assert!(
+            url.contains("version="),
+            "BL2700: URL must contain version: {}",
+            url
+        );
+        assert!(
+            url.contains("topic="),
+            "BL2700: URL must contain topic: {}",
+            url
+        );
     }
 
     /// BL2700: clicking outside the feedback link does not trigger feedback.
@@ -1546,7 +2068,10 @@ mod bl2700_tests {
             // Outside the link rect horizontally — should not consume via link path.
             // (May still consume via sidebar if x < SIDEBAR_W, but outside_x should be > SIDEBAR_W.)
             if outside_x >= SIDEBAR_W {
-                assert!(!consumed, "BL2700: clicking outside link must not be consumed");
+                assert!(
+                    !consumed,
+                    "BL2700: clicking outside link must not be consumed"
+                );
             }
         }
     }
@@ -1566,7 +2091,10 @@ mod bl2700_tests {
         let mut font = FontCache::new(13.0);
         let mut buf = Renderer::new(800, 600);
         state.draw(&mut buf, &theme, &mut font);
-        assert!(state.feedback_link_rect.is_some(), "the enabled link has a hit rect");
+        assert!(
+            state.feedback_link_rect.is_some(),
+            "the enabled link has a hit rect"
+        );
 
         // Count text_action-coloured pixels in the footer region.
         let stride = buf.size_px().0 as usize;
@@ -1602,7 +2130,9 @@ mod bl2700_tests {
                 for py in (h - 40)..h - 2 {
                     for px in (SIDEBAR_W as u32 + 2)..w {
                         let p = buf.pixels()[(py * w + px) as usize];
-                        let l = 0.2126 * ((p >> 16) & 255) as f32 + 0.7152 * ((p >> 8) & 255) as f32 + 0.0722 * (p & 255) as f32;
+                        let l = 0.2126 * ((p >> 16) & 255) as f32
+                            + 0.7152 * ((p >> 8) & 255) as f32
+                            + 0.0722 * (p & 255) as f32;
                         best = if theme.dark { best.max(l) } else { best.min(l) };
                     }
                 }
@@ -1610,9 +2140,15 @@ mod bl2700_tests {
             };
             let (enabled, disabled) = (ink(Some((0, 0))), ink(None));
             if theme.dark {
-                assert!(disabled < enabled, "dark: the disabled link is dimmer ({disabled} against {enabled})");
+                assert!(
+                    disabled < enabled,
+                    "dark: the disabled link is dimmer ({disabled} against {enabled})"
+                );
             } else {
-                assert!(disabled > enabled, "light: the disabled link is dimmer, not darker ({disabled} against {enabled})");
+                assert!(
+                    disabled > enabled,
+                    "light: the disabled link is dimmer, not darker ({disabled} against {enabled})"
+                );
             }
         }
     }
@@ -1621,7 +2157,11 @@ mod bl2700_tests {
     #[test]
     fn bl2700_url_encoding_handles_special_chars() {
         let url = feedback_url("0.1.0", "privacy/security");
-        assert!(url.contains("topic=privacy%2Fsecurity"), "BL2700: slash must be encoded: {}", url);
+        assert!(
+            url.contains("topic=privacy%2Fsecurity"),
+            "BL2700: slash must be encoded: {}",
+            url
+        );
     }
 
     /// BL2700: all topics produce valid feedback URLs.
@@ -1632,9 +2172,21 @@ mod bl2700_tests {
             for sub in cat.subtopics {
                 let topic_path = sub.title.to_lowercase().replace(' ', "-");
                 let url = feedback_url(&version, &topic_path);
-                assert!(url.starts_with("https://"), "BL2700: {} URL must use https", sub.title);
-                assert!(url.contains("version="), "BL2700: {} URL must have version", sub.title);
-                assert!(url.contains("topic="), "BL2700: {} URL must have topic", sub.title);
+                assert!(
+                    url.starts_with("https://"),
+                    "BL2700: {} URL must use https",
+                    sub.title
+                );
+                assert!(
+                    url.contains("version="),
+                    "BL2700: {} URL must have version",
+                    sub.title
+                );
+                assert!(
+                    url.contains("topic="),
+                    "BL2700: {} URL must have topic",
+                    sub.title
+                );
             }
         }
     }
@@ -1648,7 +2200,6 @@ pub mod bl3359_changelog;
 #[cfg(test)]
 mod bl3358_tests;
 
-
 #[cfg(test)]
 #[path = "bl3489_tests.rs"]
 mod bl3489_tests;
@@ -1660,7 +2211,10 @@ mod bl3467_issue_url_tests {
         let url = super::issue_url("{\"package\":\"vim\",\"error_code\":\"SK-NET-01\"}");
         assert!(url.starts_with("https://github.com/Sankasi/sankasi-os/issues/new?title="));
         assert!(url.contains("SK-NET-01") && url.contains("vim"));
-        assert!(!url.contains(' ') && !url.contains('\n') && !url.contains('"'), "{url}");
+        assert!(
+            !url.contains(' ') && !url.contains('\n') && !url.contains('"'),
+            "{url}"
+        );
     }
 }
 
@@ -1692,7 +2246,8 @@ mod bl3486_tests {
     #[test]
     fn bl3486_quickstart_has_three_steps() {
         assert_eq!(
-            QUICKSTART_STEPS.len(), 3,
+            QUICKSTART_STEPS.len(),
+            3,
             "BL3486: quickstart must have exactly 3 steps"
         );
     }
@@ -1720,9 +2275,14 @@ mod bl3486_tests {
 
     #[test]
     fn bl3486_getting_started_category_has_quickstart_subtopic() {
-        let gs = CATEGORIES.iter().find(|c| c.name == "Getting Started")
+        let gs = CATEGORIES
+            .iter()
+            .find(|c| c.name == "Getting Started")
             .expect("BL3486: Getting Started category must exist");
-        let qs = gs.subtopics.iter().find(|s| s.title == "Quick Start")
+        let qs = gs
+            .subtopics
+            .iter()
+            .find(|s| s.title == "Quick Start")
             .expect("BL3486: Quick Start subtopic must exist in Getting Started");
         assert!(
             qs.content.contains("sankasi-settings://network"),
@@ -1740,11 +2300,27 @@ mod bl3486_tests {
 
     #[test]
     fn bl3486_quickstart_content_mentions_all_three_steps() {
-        let gs = CATEGORIES.iter().find(|c| c.name == "Getting Started").unwrap();
-        let qs = gs.subtopics.iter().find(|s| s.title == "Quick Start").unwrap();
-        assert!(qs.content.contains("Connect network"), "BL3486: must mention step 1");
-        assert!(qs.content.contains("Create account"), "BL3486: must mention step 2");
-        assert!(qs.content.contains("Explore apps"), "BL3486: must mention step 3");
+        let gs = CATEGORIES
+            .iter()
+            .find(|c| c.name == "Getting Started")
+            .unwrap();
+        let qs = gs
+            .subtopics
+            .iter()
+            .find(|s| s.title == "Quick Start")
+            .unwrap();
+        assert!(
+            qs.content.contains("Connect network"),
+            "BL3486: must mention step 1"
+        );
+        assert!(
+            qs.content.contains("Create account"),
+            "BL3486: must mention step 2"
+        );
+        assert!(
+            qs.content.contains("Explore apps"),
+            "BL3486: must mention step 3"
+        );
     }
 
     #[test]
@@ -1771,42 +2347,72 @@ mod bl3487_tests {
 
     #[test]
     fn bl3487_display_issues_has_three_settings_links() {
-        let sub = CATEGORIES.iter()
+        let sub = CATEGORIES
+            .iter()
             .find(|c| c.name == "Troubleshooting")
             .and_then(|c| c.subtopics.iter().find(|s| s.title == "Display Issues"))
             .expect("BL3487: Display Issues subtopic must exist");
-        let count = sub.content.matches("[LINK:settings://pane/display|").count();
-        assert_eq!(count, 3, "BL3487: must have exactly 3 settings://pane/display links, found {}", count);
+        let count = sub
+            .content
+            .matches("[LINK:settings://pane/display|")
+            .count();
+        assert_eq!(
+            count, 3,
+            "BL3487: must have exactly 3 settings://pane/display links, found {}",
+            count
+        );
     }
 
     #[test]
     fn bl3487_display_issues_has_ordered_steps() {
-        let sub = CATEGORIES.iter()
+        let sub = CATEGORIES
+            .iter()
             .find(|c| c.name == "Troubleshooting")
             .and_then(|c| c.subtopics.iter().find(|s| s.title == "Display Issues"))
             .expect("BL3487: Display Issues subtopic must exist");
         // Each of the three sections should have numbered steps starting with "1."
         let step_count = sub.content.matches("\n1. ").count();
-        assert_eq!(step_count, 3, "BL3487: each section must start with ordered step '1.', found {}", step_count);
+        assert_eq!(
+            step_count, 3,
+            "BL3487: each section must start with ordered step '1.', found {}",
+            step_count
+        );
     }
 
     #[test]
     fn bl3487_display_issues_has_section_headers() {
-        let sub = CATEGORIES.iter()
+        let sub = CATEGORIES
+            .iter()
             .find(|c| c.name == "Troubleshooting")
             .and_then(|c| c.subtopics.iter().find(|s| s.title == "Display Issues"))
             .expect("BL3487: Display Issues subtopic must exist");
-        assert!(sub.content.contains("## Blank External Monitor"), "BL3487: must have Blank External Monitor section");
-        assert!(sub.content.contains("## Wrong Resolution"), "BL3487: must have Wrong Resolution section");
-        assert!(sub.content.contains("## Flickering"), "BL3487: must have Flickering section");
+        assert!(
+            sub.content.contains("## Blank External Monitor"),
+            "BL3487: must have Blank External Monitor section"
+        );
+        assert!(
+            sub.content.contains("## Wrong Resolution"),
+            "BL3487: must have Wrong Resolution section"
+        );
+        assert!(
+            sub.content.contains("## Flickering"),
+            "BL3487: must have Flickering section"
+        );
     }
 
     #[test]
     fn bl3487_content_link_rects_populated_after_draw() {
         let mut state = HelpState::new();
         // Select the Display Issues subtopic (category 4 = Troubleshooting, subtopic index depends on order).
-        let troubleshoot_idx = CATEGORIES.iter().position(|c| c.name == "Troubleshooting").unwrap();
-        let display_idx = CATEGORIES[troubleshoot_idx].subtopics.iter().position(|s| s.title == "Display Issues").unwrap();
+        let troubleshoot_idx = CATEGORIES
+            .iter()
+            .position(|c| c.name == "Troubleshooting")
+            .unwrap();
+        let display_idx = CATEGORIES[troubleshoot_idx]
+            .subtopics
+            .iter()
+            .position(|s| s.title == "Display Issues")
+            .unwrap();
         state.expanded = Some(troubleshoot_idx);
         state.select_subtopic(troubleshoot_idx, display_idx);
         let (w, h) = (960u32, 720u32);
@@ -1820,14 +2426,20 @@ mod bl3487_tests {
         );
         // All stored URLs must be settings://pane/display.
         for (_, _, _, _, url) in &state.content_link_rects {
-            assert_eq!(url, "settings://pane/display", "BL3487: all links must point to settings://pane/display");
+            assert_eq!(
+                url, "settings://pane/display",
+                "BL3487: all links must point to settings://pane/display"
+            );
         }
     }
 
     #[test]
     fn bl3487_base_transition_ms_is_220() {
         // BL3487 spec: base transition is 220 ms per look-and-feel.md §9.
-        assert_eq!(EXPAND_ANIM_MS, 220, "BL3487: base transition must be 220 ms");
+        assert_eq!(
+            EXPAND_ANIM_MS, 220,
+            "BL3487: base transition must be 220 ms"
+        );
     }
 
     // ---------------------------------------------------------------------------
@@ -1868,13 +2480,24 @@ mod bl3487_tests {
 
     #[test]
     fn bl4008_new_shortcuts_are_shell_scope() {
-        let new_labels = ["File Manager", "Task View", "Clipboard History", "Emoji Picker"];
+        let new_labels = [
+            "File Manager",
+            "Task View",
+            "Clipboard History",
+            "Emoji Picker",
+        ];
         for label in &new_labels {
             let entry = SHORTCUTS.iter().find(|e| e.action == *label);
-            assert!(entry.is_some(), "BL4008: '{}' must exist in SHORTCUTS", label);
+            assert!(
+                entry.is_some(),
+                "BL4008: '{}' must exist in SHORTCUTS",
+                label
+            );
             assert_eq!(
-                entry.unwrap().scope, "Shell",
-                "BL4008: '{}' must be Shell scope", label
+                entry.unwrap().scope,
+                "Shell",
+                "BL4008: '{}' must be Shell scope",
+                label
             );
         }
     }
@@ -1891,9 +2514,12 @@ mod bl3487_tests {
             let entry = SHORTCUTS.iter().find(|e| e.action == *label);
             assert!(entry.is_some(), "BL4008: '{}' must exist", label);
             assert_eq!(
-                entry.unwrap().keys, *keys,
+                entry.unwrap().keys,
+                *keys,
                 "BL4008: '{}' keys must be '{}', got '{}'",
-                label, keys, entry.unwrap().keys
+                label,
+                keys,
+                entry.unwrap().keys
             );
         }
     }
@@ -1907,8 +2533,16 @@ mod bl4177_tests {
     /// BL4177: hue mapping covers all 5 categories in the correct order.
     #[test]
     fn bl4177_hue_mapping_covers_all_categories() {
-        assert_eq!(CATEGORY_HUES.len(), CATEGORIES.len(), "hue count must match category count");
-        assert_eq!(CATEGORY_GLYPHS.len(), CATEGORIES.len(), "glyph count must match category count");
+        assert_eq!(
+            CATEGORY_HUES.len(),
+            CATEGORIES.len(),
+            "hue count must match category count"
+        );
+        assert_eq!(
+            CATEGORY_GLYPHS.len(),
+            CATEGORIES.len(),
+            "glyph count must match category count"
+        );
         assert_eq!(CATEGORY_HUES[0], "sky", "Getting Started = sky");
         assert_eq!(CATEGORY_HUES[1], "violet", "Apps = violet");
         assert_eq!(CATEGORY_HUES[2], "slate", "Settings = slate");
@@ -1924,11 +2558,13 @@ mod bl4177_tests {
         for hue in CATEGORY_HUES {
             assert!(
                 dark.icon_hue(hue).is_some(),
-                "BL4177: hue '{}' must resolve in dark theme", hue
+                "BL4177: hue '{}' must resolve in dark theme",
+                hue
             );
             assert!(
                 light.icon_hue(hue).is_some(),
-                "BL4177: hue '{}' must resolve in light theme", hue
+                "BL4177: hue '{}' must resolve in light theme",
+                hue
             );
         }
     }
@@ -1993,7 +2629,10 @@ mod bl4177_tests {
     /// BL4177: CATEGORY_ICON_SIZE remains 24 px per spec.
     #[test]
     fn bl4177_icon_size_is_24px() {
-        assert_eq!(CATEGORY_ICON_SIZE, 24, "BL4177: category icons must be 24×24 px");
+        assert_eq!(
+            CATEGORY_ICON_SIZE, 24,
+            "BL4177: category icons must be 24×24 px"
+        );
     }
 }
 
@@ -2025,6 +2664,114 @@ mod bl4178_tests {
     }
 }
 
+/// BL4990: Help app macOS-parity polish — search usable from the shipped window.
+#[cfg(test)]
+mod bl4990_tests {
+    use super::*;
+    use sankasi_toolkit::render::Renderer;
+
+    /// BL4990: typing a query with the field focused produces results and
+    /// clicking a result row opens that topic and clears the search.
+    #[test]
+    fn bl4990_search_typing_and_result_click_open_the_topic() {
+        let mut state = HelpState::new();
+        state.search_focused = true;
+        for ch in "network".chars() {
+            state.search_input_char(ch);
+        }
+        state.update_search();
+        assert!(
+            !state.search_results.is_empty(),
+            "query 'network' must match topics"
+        );
+        let theme = Theme::dark();
+        let mut font = FontCache::new(13.0);
+        let mut buf = Renderer::new(900, 640);
+        state.draw(&mut buf, &theme, &mut font);
+        let ry = CONTENT_PAD + SEARCH_FIELD_H;
+        assert!(
+            state.click(SIDEBAR_W / 2, ry + 10),
+            "clicking a search result row must be consumed"
+        );
+        assert!(
+            state.selected.is_some(),
+            "clicking the first result must open a topic"
+        );
+        assert!(
+            state.search_query.is_empty(),
+            "opening a result clears the query"
+        );
+        assert!(
+            !state.search_focused,
+            "opening a result leaves the search field"
+        );
+        assert!(
+            state.search_results.is_empty(),
+            "opening a result clears results"
+        );
+    }
+
+    /// BL4990: the search field band is drawn and a click on it focuses the field.
+    #[test]
+    fn bl4990_search_field_band_focuses_on_click() {
+        let mut state = HelpState::new();
+        let theme = Theme::dark();
+        let mut font = FontCache::new(13.0);
+        let mut buf = Renderer::new(900, 640);
+        state.draw(&mut buf, &theme, &mut font);
+        assert!(
+            state.click(SIDEBAR_W / 2, CONTENT_PAD + 10),
+            "field band click consumed"
+        );
+        assert!(state.search_focused, "field band click focuses the field");
+    }
+
+    /// BL4990: Escape leaves the focused search field; Backspace edits the query.
+    #[test]
+    fn bl4990_escape_leaves_search_and_backspace_edits() {
+        let mut state = HelpState::new();
+        state.search_focused = true;
+        state.search_query = "network".to_string();
+        assert!(
+            state.key_with_mods(KEY_BACKSPACE, false, false),
+            "backspace edits"
+        );
+        assert_eq!(state.search_query, "networ");
+        assert!(
+            state.key_with_mods(KEY_ESCAPE, false, false),
+            "escape consumed"
+        );
+        assert!(!state.search_focused, "escape leaves the field");
+    }
+
+    /// BL4990: long plain content lines word-wrap inside the pane width so
+    /// nothing clips in narrow windows.
+    #[test]
+    fn bl4990_long_lines_wrap_to_fit_narrow_pane() {
+        let theme = Theme::dark();
+        let mut font = FontCache::new(13.0);
+        let long = "one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen";
+        let wrapped = wrap_line(long, &font, 200);
+        assert!(
+            wrapped.len() > 1,
+            "a 200px pane must wrap this line into several rows"
+        );
+        for wl in &wrapped {
+            assert!(
+                font.measure(wl) <= 200.0,
+                "each wrapped row fits 200px: '{}'",
+                wl
+            );
+        }
+        assert_eq!(wrap_line("", &font, 200), vec![String::new()]);
+        // Rendered: the wrapped topic draws without panicking at a narrow width.
+        let mut state = HelpState::new();
+        state.select_subtopic(0, 0);
+        let mut buf = Renderer::new(480, 600);
+        state.draw(&mut buf, &theme, &mut font);
+    }
+}
+
 #[cfg(test)]
 mod bl4416_glass_tests {
     use super::*;
@@ -2035,13 +2782,23 @@ mod bl4416_glass_tests {
         let mut font = FontCache::new(13.0);
         let mut state = HelpState::new();
         let (mut black, mut white) = (Renderer::new(1280, 800), Renderer::new(1, 1));
-        let frame = sankasi_toolkit::vibrancy::glass_argb(&mut black, &mut white, &theme, |b, t| state.draw(b, t, &mut font));
+        let frame =
+            sankasi_toolkit::vibrancy::glass_argb(&mut black, &mut white, &theme, |b, t| {
+                state.draw(b, t, &mut font)
+            });
         let clear = frame.iter().filter(|p| **p >> 24 == 0).count();
         let opaque = frame.iter().filter(|p| **p >> 24 == 255).count();
         assert!(clear > frame.len() / 8, "{clear} of {} clear", frame.len());
         assert!(opaque > 1_000, "something is drawn: {opaque}");
         if let Ok(p) = std::env::var("SANKASI_DUMP_GLASS") {
-            std::fs::write(p, frame.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>()).unwrap();
+            std::fs::write(
+                p,
+                frame
+                    .iter()
+                    .flat_map(|v| v.to_le_bytes())
+                    .collect::<Vec<u8>>(),
+            )
+            .unwrap();
         }
     }
 }

@@ -1,4 +1,5 @@
 //! The reminders on the session's notification service (org.freedesktop.Notifications), and the Snooze 15 min action coming back.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use sankasi_calendar::reminders::{self, Engine, Notification, Notifier, Reminder};
 use sankasi_calendar::Store;

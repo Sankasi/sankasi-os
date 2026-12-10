@@ -77,9 +77,11 @@ fn bl646_real_clicks_move_a_rounded_shared_selection_at_native_scales() {
                             (x + right) / 2,
                             ry + 4,
                         ));
+                        // BL5028: the shipped face is the BL4883 resolved opaque selected
+                        // role, controls::selected_row_solid_bg(theme), not the raw token.
                         assert_eq!(
                             a,
-                            theme.token("selected").unwrap(),
+                            sankasi_toolkit::controls::selected_row_solid_bg(&theme),
                             "the actual list interior must be the exact opaque selected role"
                         );
                         let b = sankasi_toolkit::render::u32_to_rgb(pixel(

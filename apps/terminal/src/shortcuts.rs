@@ -1,5 +1,6 @@
 //! The terminal's keyboard shortcuts, taken out of the event loop so they can be tested with the real key
 //! sequences (evdev keycodes plus modifier state, as the compositor delivers them).
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use crate::config::TermConfig;
 use crate::tabs::TabManager;
@@ -406,13 +407,12 @@ mod tests {
         assert!(fresh < zoomed);
     }
 
-    /// BL669: check-bl118-terminal-tabs: Ctrl+Shift+T opens a second tab and the bar draws both with the active one
-    /// filled in the selected colour and an accent underline; Ctrl+Shift+W closes it; clicking a tab switches.
-    #[test]
-    /// BL1025: terminal tab bar visibility — tab strip renders with ≥97%
-    /// non-dark pixels when ≥2 tabs are open. Measures luminance of the
-    /// tab bar region (top 30 px) and asserts it is visually distinct from
-    /// the dark terminal background.
+    // BL669: check-bl118-terminal-tabs: Ctrl+Shift+T opens a second tab and the bar draws both with the active one
+    // filled in the selected colour and an accent underline; Ctrl+Shift+W closes it; clicking a tab switches.
+    // BL1025: terminal tab bar visibility — tab strip renders with ≥97%
+    // non-dark pixels when ≥2 tabs are open. Measures luminance of the
+    // tab bar region (top 30 px) and asserts it is visually distinct from
+    // the dark terminal background.
     #[test]
     fn bl1025_tab_bar_renders_non_dark_when_two_tabs_open() {
         use sankasi_toolkit::render::Renderer;

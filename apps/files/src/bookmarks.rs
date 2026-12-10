@@ -5,6 +5,7 @@
 //! where the display name is optional (falls back to the folder basename).
 //! This format is shared by Nautilus, Thunar, PCManFM and other GTK file
 //! managers, so bookmarks added here appear in those apps and vice versa.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use std::path::{Path, PathBuf};
 

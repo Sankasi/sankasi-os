@@ -17,6 +17,7 @@
 //! tested at the integration level (tools/pc3 check).
 //!
 //! Evidence: Reviewer P2 notification finding. Spec: docs/design/look-and-feel.md §Notifications.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use sankasi_compositor::shell::glass;
 use sankasi_compositor::state::{CompositorState, OutputConfig, Rect, ShellKind};

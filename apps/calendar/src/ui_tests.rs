@@ -652,7 +652,7 @@ fn bl4503_mini_calendar_week_gutter_and_date_hierarchy() {
     );
     let (b, t) = frame(&mut u, (W, H));
     let muted = tok(&t, "text_muted");
-    let primary = tok(&t, "text_primary");
+    let _primary = tok(&t, "text_primary");
     let accent_fg = tok(&t, "accent_fg");
     // The mini calendar's week gutter occupies x=16..36 (20 px); day cells start at x=36.
     // Week 9 of 2026 (the first full week of March) should appear in the gutter.

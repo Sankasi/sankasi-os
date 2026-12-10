@@ -5,6 +5,7 @@
 //! containing that phrase via tracker-miner; file results show icon, name,
 //! path in caption (`text_secondary`); ranking places exact filename match
 //! above content match. Design decision: uses Tracker3 FTS index.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 // ---------------------------------------------------------------------------
 // Constants — colour tokens

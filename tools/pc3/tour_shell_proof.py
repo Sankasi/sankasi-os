@@ -43,7 +43,7 @@ SHELL_STEPS = [
     "04-bar-keyboard",
     "20-settings-focus-ring",
     "31-switcher",
-    "32-switcher-files",
+    "32-switcher-two-files",
 ]
 BASELINE = "01-desktop"
 # BL4863: the focus-ring shot must also be a DISTINCT state, not a copy of the
@@ -108,7 +108,7 @@ def same(a, b):
 
 def main(d):
     d = Path(d).expanduser()
-    matches = list(d.glob(f"*-{BASELINE}.png"))
+    matches = list(d.glob(f"*{BASELINE}.png"))
     if not matches:
         print(f"shell-proof: no baseline capture {BASELINE} in {d}; nothing to compare", file=sys.stderr)
         return False
@@ -120,7 +120,7 @@ def main(d):
 
     ok = True
     for key in SHELL_STEPS:
-        caps = list(d.glob(f"*-{key}.png"))
+        caps = list(d.glob(f"*{key}.png"))
         if not caps:
             print(f"shell-proof: MISSING capture for {key} (the shell surface was never opened)", file=sys.stderr)
             ok = False
@@ -135,7 +135,7 @@ def main(d):
             print(f"shell-proof: {caps[0].name} is the BARE DESKTOP — the surface {key} wants was not open at the grab", file=sys.stderr)
             ok = False
     for a, b in DISTINCT_PAIRS:
-        ca, cb = list(d.glob(f"*-{a}.png")), list(d.glob(f"*-{b}.png"))
+        ca, cb = list(d.glob(f"*{a}.png")), list(d.glob(f"*{b}.png"))
         if not ca or not cb:
             print(f"shell-proof: MISSING capture for {a} or {b} (distinct-state pair)", file=sys.stderr)
             ok = False

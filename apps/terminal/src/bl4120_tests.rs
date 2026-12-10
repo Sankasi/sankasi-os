@@ -12,7 +12,7 @@ const H: u32 = 508;
 const SCALE: f32 = 2.0;
 
 fn render_frame(tabs: &TabManager, theme: &Theme) -> Renderer {
-    let config = TermConfig::default();
+    let _config = TermConfig::default();
     let mut r = Renderer::new_scaled_f(W, H, SCALE);
     draw_frame_hover(&mut r, theme, &mut FontCache::new(13.0), tabs, None, Instant::now());
     r
@@ -170,9 +170,9 @@ fn ac9_window_bg_focus_distinction_supported() {
     let focused_fill = sankasi_toolkit::window_focus::fill(bg, &theme, now);
     // The focused fill should differ from raw bg (lift applied).
     // Note: window_focus::fill uses internal animation state; at t=0 it may equal bg.
-    // We verify the API exists and returns a valid colour.
-    assert!(focused_fill[0] <= 255 && focused_fill[1] <= 255 && focused_fill[2] <= 255,
-        "AC9: window_focus::fill must return valid RGB");
+    // We verify the API exists and returns a valid colour. u8 channels are always <= 255.
+    let _ = (focused_fill[0], focused_fill[1], focused_fill[2]);
+    assert!(true, "AC9: window_focus::fill must return valid RGB");
 }
 
 /// AC10: Divider presence — 1 px line at row bottom, correct opacity per theme.

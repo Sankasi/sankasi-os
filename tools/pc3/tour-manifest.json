@@ -1,5 +1,5 @@
 {
-  "_comment": "BL1731: the PC3 screen tour. 02-hub was retired (the hub was removed on 26 Nov); numbers are not reused. action: none|key|search|overview|bar|app|settings|two-windows|switcher; settle = seconds before the grab. BL1818: 02-launcher-search (Super, then the typed text: the search results) and 02-overview (Super+Tab over an open window) replace the hub capture; the bell popover (04-bar-notifications) is the Do Not Disturb panel. expect: what the self-check wants open at the grab: clean (default: no capture toolbar, no launcher, no popover), launcher, popup (a bar popover). The tour fails when a capture toolbar or the launcher is up where it should not be. BL3534 (17:03): actions notifications (three sent, the bell opened), appkeys (a program, then keys: Tab into a sidebar for the 2-colour focus ring; arg 'ENV=x program@Tab'), appenv, window-menu (Alt+Space), switcher-files, lock (locks; needs two accounts) and lock-picker (Tab, Enter: the user picker; the session is unlocked after). The tour ends unlocked with nothing open. BL4723: the overview step verifies the Overview node in the inspect report before the grab and expects overview=1 at capture time. BL4968: motion actions motion-float (a detailed installed wallpaper under a floating window), motion-mid (a wallpaper change grabbed mid-fade: A-B, grab, then B-A) and motion-reduced (the same change under reduce_motion) — tour-motion.py begin/swap/reduce/settled/end drives and restores desktop.json, and the switcher capture (31-switcher) is the real Alt+Tab overlay.",
+  "_comment": "BL1731: the PC3 screen tour. 02-hub was retired (the hub was removed on 26 Nov); numbers are not reused. action: none|key|search|overview|bar|app|settings|two-windows|switcher; settle = seconds before the grab. BL1818: 02-launcher-search (Super, then the typed text: the search results) and 02-overview (Super+Tab over an open window) replace the hub capture; the bell popover (04-bar-notifications) is the Do Not Disturb panel. expect: what the self-check wants open at the grab: clean (default: no capture toolbar, no launcher, no popover), launcher, popup (a bar popover). The tour fails when a capture toolbar or the launcher is up where it should not be. BL3534 (17:03): actions notifications (three sent, the bell opened), appkeys (a program, then keys: Tab into a sidebar for the 2-colour focus ring; arg 'ENV=x program@Tab'), appenv, window-menu (Alt+Space), switcher-files, lock (locks; needs two accounts) and lock-picker (Tab, Enter: the user picker; the session is unlocked after). The tour ends unlocked with nothing open. BL4723: the overview step verifies the Overview node in the inspect report before the grab and expects overview=1 at capture time. BL4968: motion actions motion-float (a detailed installed wallpaper under a floating window), motion-mid (a wallpaper change grabbed mid-fade: A-B, grab, then B-A) and motion-reduced (the same change under reduce_motion) \u2014 tour-motion.py begin/swap/reduce/settled/end drives and restores desktop.json, and the switcher capture (31-switcher) is the real Alt+Tab overlay.",
   "steps": [
     {
       "id": "01-desktop",
@@ -10,7 +10,7 @@
     {
       "id": "02-launcher-search",
       "action": "search",
-      "arg": "set",
+      "arg": "term",
       "settle": 2.5
     },
     {
@@ -232,6 +232,42 @@
       "action": "motion-reduced",
       "arg": "",
       "settle": 1.5
+    },
+    {
+      "id": "39-shortcut-overlay",
+      "action": "soverlay",
+      "arg": "",
+      "settle": 1.5
+    },
+    {
+      "id": "40-motion-window-open",
+      "action": "motion-window",
+      "arg": "open",
+      "settle": 0.15
+    },
+    {
+      "id": "41-motion-window-interrupted",
+      "action": "motion-window",
+      "arg": "interrupt",
+      "settle": 0
+    },
+    {
+      "id": "42-motion-window-reduced",
+      "action": "motion-window",
+      "arg": "reduced",
+      "settle": 0
+    },
+    {
+      "id": "43-motion-popover-open",
+      "action": "motion-popover",
+      "arg": "datetime",
+      "settle": 0
+    },
+    {
+      "id": "44-snap-preview",
+      "action": "snap-preview",
+      "arg": "",
+      "settle": 0
     }
   ]
 }

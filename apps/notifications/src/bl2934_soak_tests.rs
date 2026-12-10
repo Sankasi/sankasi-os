@@ -7,6 +7,7 @@
 //! resource usage. The test uses a compressed timeline (500 notifications in
 //! rapid succession rather than 1 h wall-clock) to exercise the same code paths
 //! without requiring multi-hour CI runs.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use std::collections::VecDeque;
 use std::fs;

@@ -62,6 +62,23 @@ for cmd in mmdebstrap grub-mkimage qemu-system-x86_64; do
     fi
 done
 
+# BL5020: the hybrid ISO must really boot under legacy BIOS too, so the BIOS
+# GRUB images (grub-pc-bin) and xorriso are hard requirements, not optional:
+# without grub-pc-bin grub-mkrescue silently emits a UEFI-only ISO and SeaBIOS
+# machines show "No bootable device".
+if [ "$BUILD_ISO" = true ]; then
+    for cmd in xorriso grub-mkrescue; do
+        if ! command -v "$cmd" &>/dev/null; then
+            echo "ERROR: $cmd not installed (install xorriso / grub-common)."
+            exit 1
+        fi
+    done
+    if [ ! -d /usr/lib/grub/i386-pc ]; then
+        echo "ERROR: BIOS GRUB images missing (install grub-pc-bin) - the hybrid ISO would not boot under legacy BIOS."
+        exit 1
+    fi
+fi
+
 OVMF_CODE=""
 for f in /usr/share/OVMF/OVMF_CODE_4M.fd /usr/share/OVMF/OVMF_CODE.fd /usr/share/edk2/ovmf/OVMF_CODE.fd; do
     if [ -f "$f" ]; then OVMF_CODE="$f"; break; fi
@@ -289,7 +306,8 @@ set timeout=3
 set default=0
 menuentry "Install Sankasi OS" {
     search --no-floppy --label --set=root SANKASI_ROOT
-    linux /boot/vmlinuz root=LABEL=SANKASI_ROOT ro quiet console=ttyS0,115200n8
+    # BL5064: keep Intel PSR off on the direct-install boot entry too.
+    linux /boot/vmlinuz root=LABEL=SANKASI_ROOT ro quiet i915.enable_psr=0 console=ttyS0,115200n8
     initrd /boot/initrd.img
 }
 GRUB
@@ -328,12 +346,13 @@ set timeout=5
 set default=0
 
 menuentry "Install Sankasi OS" {
-    linux /boot/vmlinuz boot=live quiet splash console=ttyS0,115200n8
+    # BL5064: Intel PSR flickers on eDP panels (owner the test laptop) - keep it off on the live boot too.
+    linux /boot/vmlinuz boot=live quiet splash i915.enable_psr=0 console=ttyS0,115200n8
     initrd /boot/initrd.img
 }
 
 menuentry "Install Sankasi OS (safe graphics)" {
-    linux /boot/vmlinuz boot=live nomodeset quiet console=ttyS0,115200n8
+    linux /boot/vmlinuz boot=live nomodeset quiet i915.enable_psr=0 console=ttyS0,115200n8
     initrd /boot/initrd.img
 }
 GRUB_ISO

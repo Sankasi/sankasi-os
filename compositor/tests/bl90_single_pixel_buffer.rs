@@ -3,16 +3,17 @@
 //! a client can create a 1×1 RGBA buffer, attach it to a surface with viewporter
 //! scaling, and receive a frame callback. This test does NOT modify wayland_socket.rs
 //! to avoid bin-target type inference conflicts with wayland-scanner macros.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 #![cfg(feature = "wayland")]
 
-use std::os::fd::AsRawFd;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 use wayland_client::protocol::{wl_buffer, wl_callback, wl_compositor, wl_registry, wl_surface};
 use wayland_client::{delegate_noop, Connection, Dispatch, Proxy, QueueHandle};
 use wayland_protocols::wp::viewporter::client::{wp_viewport, wp_viewporter};
 use wayland_server::protocol::wl_buffer::WlBuffer;
+#[allow(unused_imports)] // BL4845 warnings sweep
 use wayland_server::{Client, DataInit, Display, DisplayHandle, GlobalDispatch, New, Resource};
 
 // Client-side single-pixel-buffer protocol (generated from vendored XML).
@@ -182,14 +183,14 @@ fn bl90_single_pixel_buffer_is_created_and_accepted() {
 
     // Also register wl_compositor and wp_viewporter so the client can create surfaces
     // and scale the 1×1 buffer. These are provided by smithay's built-in helpers.
-    use smithay::wayland::compositor::CompositorHandler;
-    use smithay::wayland::shell::xdg::XdgShellHandler;
+    
+    
 
     // Create a socket pair for client-server communication.
     let (server_stream, client_stream) = std::os::unix::net::UnixStream::pair().unwrap();
 
     // Insert the client into the display.
-    let client_id = display
+    let _client_id = display
         .handle()
         .insert_client(server_stream, std::sync::Arc::new(()))
         .unwrap();

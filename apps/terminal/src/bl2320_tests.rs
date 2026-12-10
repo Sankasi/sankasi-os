@@ -2,12 +2,12 @@
 //! available) session under the Terminal reports the working directory by
 //! OSC 7 so new tabs open there, sets tab titles from the running command,
 //! and marks prompts so Scroll to previous prompt works.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use crate::blocks::integration_script;
 use crate::config::TermConfig;
 use crate::pty::PtySession;
-use crate::tabs::{start_shell, Tab, TabManager};
-use std::os::unix::fs::PermissionsExt;
+use crate::tabs::Tab;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 

@@ -6,8 +6,7 @@
 
 use crate::focusnav;
 use crate::state::{ClickAction, StoreState, Tab};
-use crate::store_core::catalog::Catalog;
-use sankasi_toolkit::focus::{KEY_ENTER, KEY_ESC, KEY_SPACE, KEY_TAB};
+use sankasi_toolkit::focus::{KEY_ENTER, KEY_SPACE, KEY_TAB};
 use sankasi_toolkit::window::Modifiers;
 
 fn mods() -> Modifiers {

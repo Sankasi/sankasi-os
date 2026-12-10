@@ -14,7 +14,7 @@ fn scene(reduce: bool) -> (CompositorState, Vec<(&'static str, Rect)>) {
     st.display_modes.reduced_transparency = reduce;
     // the pointer is somewhere that is not over a surface
     st.cursor_position = (1200.0, 690.0);
-    let mut layer = |st: &mut CompositorState, id: u64, kind: ShellKind, rect: Rect, z: u32, ns: &str, pixels: Vec<u8>, drawn: bool| {
+    let layer = |st: &mut CompositorState, id: u64, kind: ShellKind, rect: Rect, z: u32, ns: &str, pixels: Vec<u8>, drawn: bool| {
         sankasi_compositor::layer_shell::register_layer_surface(st, ShellSurfaceId(id), kind, rect, z, 0, None, ns.into());
         let ss = st.shell_surfaces.get_mut(&ShellSurfaceId(id)).unwrap();
         ss.client_drawn = drawn;

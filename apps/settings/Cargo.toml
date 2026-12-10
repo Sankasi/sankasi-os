@@ -94,6 +94,8 @@ sankasi-status-menus = { path = "../../crates/sankasi-status-menus" }
 default = ["panes"]
 panes = []
 host-only = []
+# BL3091: wpctl/ PipeWire e2e tests run under this feature (declared so the cfg condition value is known)
+pipewire-tests = []
 
 [[bin]]
 name = "sankasi-settings"

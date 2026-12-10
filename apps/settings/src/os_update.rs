@@ -5,6 +5,7 @@
 //! cancel, trigger the offline update) and [`Host`] (the machine: battery, free space, logind, notifications, the restart state file
 //! the top bar reads, the clipboard). The real implementations at the bottom talk to `pkcon`, UPower, `df`, `loginctl` and the
 //! notification daemon; tests install fakes with [`install`]. Nothing here draws: `panels/updates.rs` asks [`with`] what to show.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use sankasi_updates as su;
 use std::cell::RefCell;
@@ -466,8 +467,8 @@ pub fn with<R>(f: impl FnOnce(&mut Updater) -> R) -> R {
     })
 }
 
-/// BL2571: an update step failed: the notification centre's failed-update item takes the version, the errno PackageKit's text names and the
-/// time (`sankasi-system-errors`).
+// BL2571: an update step failed: the notification centre's failed-update item takes the version, the errno PackageKit's text names and the
+// time (`sankasi-system-errors`).
 #[cfg(test)]
 thread_local! {
     /// Tests that look at the failed-update record switch this on (and point `XDG_STATE_HOME` at a temporary directory); every other test
@@ -511,7 +512,7 @@ fn mark_retrying() {
 
 /// BL4902: a failure in short everyday words with the next step, not PackageKit's raw text.
 /// The raw text stays behind "Copy details" (failure_details).
-fn failure_plain(text: &str, step: Step) -> String {
+fn failure_plain(_text: &str, step: Step) -> String {
     let where_ = match step {
         Step::Check => "while checking for updates",
         Step::Download => "while downloading the updates",

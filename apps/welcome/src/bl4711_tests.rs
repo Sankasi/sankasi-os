@@ -101,7 +101,7 @@ fn bl4924_the_welcome_window_is_glass() {
     let theme = Theme::dark();
     let mut black = Renderer::new(900, 620);
     let mut white = Renderer::new(900, 620);
-    let mut state = crate::WelcomeState::new();
+    let state = crate::WelcomeState::new();
     let argb = sankasi_toolkit::vibrancy::glass_argb(&mut black, &mut white, &theme, |b, t| {
         state.draw(b, t, &mut FontCache::new(16.0))
     });

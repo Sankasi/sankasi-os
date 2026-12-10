@@ -29,7 +29,7 @@ impl PrivatePipeWire {
         let mut me = PrivatePipeWire { _guard: guard, dir, children: Vec::new() };
         let env = me.env();
         crate::service_cli::set_test_env(Some(env.clone()));
-        let mut spawn = |program: &str, args: &[&str], log: &str| -> Child {
+        let spawn = |program: &str, args: &[&str], log: &str| -> Child {
             let mut c = Command::new(program);
             c.args(args).env_clear().envs(env.iter().cloned()).env("PATH", std::env::var_os("PATH").unwrap_or_default()).env("HOME", &me.dir);
             let out = std::fs::File::create(me.dir.join(log)).unwrap();

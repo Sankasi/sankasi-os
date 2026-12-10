@@ -1,5 +1,6 @@
 //! The Trash view's header strip: "Trash - N items" and the Empty Trash button. Shown only while the window is in the
 //! Trash folder; the button opens the confirmation sheet (never erases by itself).
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use crate::controls::{add, Act};
 use sankasi_toolkit::render::Renderer;
@@ -46,7 +47,7 @@ pub fn draw(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y: 
     let base = sankasi_toolkit::text::baseline_for_row(font, y, HEIGHT as u32);
     let t = title(count);
     sankasi_toolkit::text::draw_text_baseline(buf, font, x + 16, base, &t, theme.fg);
-    let tw = font.measure(&t).ceil() as i32;
+    let _tw = font.measure(&t).ceil() as i32;
     let (bx, by) = (x + w as i32 - 12 - BTN_W as i32, y + (HEIGHT - BTN_H as i32) / 2);
     let on = count > 0;
     buf.fill_rounded_rect(bx, by, BTN_W, BTN_H, 13, if on { DANGER } else { input });
@@ -183,7 +184,8 @@ pub fn session_layout(font: &mut FontCache, x: i32, y: i32, w: u32) -> SessionLa
 /// BL1909: the offer to reopen the last session. BL4449: a compact pill: the question, Restore, Restore every time, and a close button.
 pub fn draw_session(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y: i32, w: u32, tabs: usize) {
     // BL4425 (design 4 Dec 17:39: "the opaque recovery band interrupts material continuity"; coordinator): the offer keeps BL4400's 48 px and its three
-    // actions, on the toolbar's own band (the glass tint on the acrylic, not an opaque surface), and its face is an inset rounded pill at 12 % accent
+    // actions, on the toolbar's own band (the glass tint on the acrylic, not an opaque surface).
+    // BL5061: the face is the band itself - the inset accent pill is gone.
     let band = sankasi_toolkit::window_focus::glass_tint(theme, 0.22).unwrap_or_else(|| crate::layout::band_bg(theme));
     buf.fill_rect(x, y, w, HEIGHT as u32, band);
     let _tabs = tabs; // BL4400: the banner reads "Restore your last tab?" whatever the tab count
@@ -192,8 +194,11 @@ pub fn draw_session(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: 
     // reopen"): the pill is as wide as what it says, not the whole window: the question, Restore (primary), "Restore every time" (the
     // same action, remembered), and a close button that dismisses. BL4458: and it fits whatever the width (session_layout)
     let l = session_layout(font, x, y, w);
-    let (px, py, pw, ph) = l.pill;
-    buf.fill_rounded_rect(px, py, pw, ph, PILL_RADIUS, sankasi_toolkit::anim::mix(band, accent, 0.12));
+    // BL5061 (review 1110 proposal 6: restoration controls read as a competing
+    // horizontal band beneath a crowded toolbar): the offer keeps BL4425's band
+    // placement but drops the inset accent pill face - the parts sit directly on
+    // the toolbar band, one quieter chrome layer.
+    let _ = (accent, PILL_RADIUS);
     // BL3963: removed bottom-edge divider; spacing alone separates session banner from content.
     let base = sankasi_toolkit::text::baseline_for_row(font, y, HEIGHT as u32);
     if let Some((qx, q)) = &l.question {
@@ -248,25 +253,25 @@ pub const SESSION_ALWAYS_LABEL: &str = "Restore every time";
 mod tests {
     use super::*;
 
-    /// BL4425 (design 4 Dec 17:39: "the opaque recovery band interrupts material continuity"): the session offer is an inset rounded pill at 12 % accent
-    /// on the toolbar's band, with BL4400's 48 px.
+    /// BL4425 (design 4 Dec 17:39: "the opaque recovery band interrupts material continuity"): the session offer keeps BL4400's 36 px band on the toolbar's own band.
+    /// BL5061 (review 1110 proposal 6: the restoration controls read as a competing
+    /// horizontal band): the inset accent pill face is gone - the offer's parts sit
+    /// directly on the toolbar band, one quieter chrome layer.
     #[test]
-    fn bl4425_the_session_offer_is_an_inset_rounded_pill_at_12_percent_accent() {
+    fn bl5061_the_session_offer_sits_directly_on_the_toolbar_band() {
         let theme = Theme::dark();
         let mut buf = Renderer::new(700, 80);
         buf.clear(theme.bg);
+        crate::controls::clear();
         draw_session(&mut buf, &theme, &mut FontCache::new(13.0), 10, 10, 600, 1);
         let at = |x: i32, y: i32| sankasi_toolkit::render::u32_to_rgb(buf.pixels()[(y * 700 + x) as usize]);
         let band = crate::layout::band_bg(&theme);
-        let pill = sankasi_toolkit::anim::mix(band, theme.token("accent").unwrap_or([53, 105, 189]), 0.12);
-        // BL4648: BL4513 made the banner 36 px (was 48); update assertion and pixel coordinates.
         assert_eq!(HEIGHT, 36, "BL4513: compact banner is 36 px");
-        // drawn at x 10, y 10: the pill is x 18.., y 14..42 (36 px tall)
-        assert_eq!(at(22, 10 + 18), pill, "the face is the pill at 12 % accent, left of the text");
-        assert_eq!(at(24, 10 + 1), band, "4 px above the pill is the band (it meets the toolbar with no seam)");
-        assert_eq!(at(16, 10 + 18), band, "8 px in from the side is where the pill starts");
-        assert_ne!(at(18, 14), pill, "its corner is rounded");
-        assert_eq!(at(18 + 6, 14 + 2), pill);
+        // the whole band face is the toolbar band colour: left of the text, above
+        // where the pill used to start, and at the side inset - no accent pill face
+        assert_eq!(at(22, 10 + 18), band, "left of the question is the band, not a pill face");
+        assert_eq!(at(16, 10 + 18), band, "the old 8 px side inset is band too");
+        assert_eq!(at(24, 10 + 1), band, "4 px below the top is band");
     }
 
     /// BL4449 (design apps review: "Make restoration a compact, dismissible prompt; clarify the relationship between Restore and Always

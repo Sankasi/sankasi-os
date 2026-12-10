@@ -1,6 +1,7 @@
 //! What Photos reads and does outside itself, each behind a trait with a fixture beside it: where the photos come from, how a picture is
 //! handed to the Image Viewer, and how a thumbnail is made. The library model itself (date sections, selection, prefetch window) is the one
 //! BL2878 put in the image-viewer crate's lib; this app is the first thing that runs it.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 use sankasi_appui::Rect;
 use sankasi_image_viewer::{PhotoEntry, PhotoLibrary};
 use std::path::{Path, PathBuf};

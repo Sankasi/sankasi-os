@@ -2,6 +2,7 @@
 //! Reports resident memory for the UI process, thumbnail workers and index workers,
 //! with a cap on the thumbnail cache and workers and a warning when a budget is exceeded.
 //! The report never lists file names.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use std::sync::atomic::{AtomicU64, Ordering};
 

@@ -6,7 +6,13 @@
 
 use log::info;
 #[allow(unused_imports)]
-use {sankasi_toolkit::render::Renderer, sankasi_toolkit::text::FontCache, sankasi_toolkit::window::{Window, WindowConfig, WindowEvent}, sankasi_ui::theme::Theme, sankasi_help::HelpState};
+use {
+    sankasi_help::HelpState,
+    sankasi_toolkit::render::Renderer,
+    sankasi_toolkit::text::FontCache,
+    sankasi_toolkit::window::{Window, WindowConfig, WindowEvent},
+    sankasi_ui::theme::Theme,
+};
 #[cfg(test)]
 mod bl4904_tests;
 
@@ -38,15 +44,22 @@ pub fn is_changelog_topic(topic: &Option<String>) -> bool {
 fn main() {
     // Ignore SIGPIPE before any I/O so the process doesn't enter
     // sigsuspend when launched over SSH or with piped stdout/stderr.
-    unsafe { libc::signal(libc::SIGPIPE, libc::SIG_IGN); }
+    unsafe {
+        libc::signal(libc::SIGPIPE, libc::SIG_IGN);
+    }
 
     env_logger::init();
     info!("sankasi-help: starting");
 
     // BL3467: --diagnostics FILE (from the Store's Report Issue): the bug tracker opens with the diagnostics in the report
     if let Some(i) = std::env::args().position(|a| a == "--diagnostics") {
-        if let Some(text) = std::env::args().nth(i + 1).and_then(|p| std::fs::read_to_string(p).ok()) {
-            let _ = std::process::Command::new("xdg-open").arg(sankasi_help::issue_url(&text)).spawn();
+        if let Some(text) = std::env::args()
+            .nth(i + 1)
+            .and_then(|p| std::fs::read_to_string(p).ok())
+        {
+            let _ = std::process::Command::new("xdg-open")
+                .arg(sankasi_help::issue_url(&text))
+                .spawn();
         }
     }
     // BL3345: check for --topic changelog to open changelog page directly.
@@ -107,9 +120,27 @@ fn main() {
                         redraw = true;
                     }
                 }
+                // BL4990: typing reaches the search field when it is focused
+                // (macOS parity: the help search is usable from the window).
+                WindowEvent::TextInput { text } => {
+                    if state.search_focused {
+                        for ch in text.chars() {
+                            if !ch.is_control() {
+                                state.search_input_char(ch);
+                            }
+                        }
+                        state.update_search();
+                        redraw = true;
+                    }
+                }
                 // BL3357: keyboard navigation for sidebar tree (ArrowRight/Left/Enter).
                 // BL3361: pass Alt modifier for back/forward navigation.
-                WindowEvent::Key { keycode, pressed: true, modifiers, .. } => {
+                WindowEvent::Key {
+                    keycode,
+                    pressed: true,
+                    modifiers,
+                    ..
+                } => {
                     // BL3411: pass both ctrl and alt so Ctrl+F can focus the search field.
                     if state.key_with_mods(keycode, modifiers.ctrl(), modifiers.alt()) {
                         redraw = true;
@@ -124,9 +155,21 @@ fn main() {
             redraw = true;
         }
 
+        // BL4990: drive content crossfade and crossfade transitions so topic
+        // changes animate instead of stalling at the first frame.
+        if state.content_fade_animating() || state.is_crossfading() {
+            redraw = true;
+        }
+
         if redraw && !done {
             // BL4416: the window is glass: the one toolkit helper draws it twice (root black, white) and presents the alpha frame
-            if !sankasi_toolkit::vibrancy::present_glass(&mut window, &mut renderer, &mut glass_white, &theme, |b, t| state.draw(b, t, &mut font)) {
+            if !sankasi_toolkit::vibrancy::present_glass(
+                &mut window,
+                &mut renderer,
+                &mut glass_white,
+                &theme,
+                |b, t| state.draw(b, t, &mut font),
+            ) {
                 state.draw(&mut renderer, &theme, &mut font);
                 window.present(renderer.pixels());
             }

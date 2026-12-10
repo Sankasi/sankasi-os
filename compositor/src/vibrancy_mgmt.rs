@@ -185,15 +185,15 @@ mod tests {
     /// BL3909 / BL4141: material 2 is `material.chrome`: blur 38, saturation 1.05, tint alpha 0.62 dark / 0.70 light
     /// (design defect-hunt review), no highlight, and it is a different material from the sidebar and the popover.
     /// The CPU (windows::motion) and the GPU (gpu::mod) passes both take it from `SsdLook::vibrancy_material`.
+    /// BL5033: re-anchored to the BL4916/BL5010 chrome material (blur 44, sat 1.7, tint 0.32 dark / 0.38 light; was the BL4201 0.52/0.70 row)
     #[test]
     fn bl3909_material_two_is_the_chrome_material_for_every_pass() {
         use crate::shell::SsdLook;
         let platform = crate::theme::Theme::default();
-        // BL4141: chrome tint alpha lowered to 0.62 dark / 0.70 light per design defect-hunt.
-        for (dark, alpha, blur_want, sat_want) in [(true, 0.52f32, 28u32, 1.18f32), (false, 0.70, 38, 1.05)] {
+        for (dark, alpha, blur_want, sat_want) in [(true, 0.32f32, 44u32, 1.7f32), (false, 0.38, 48, 1.45f32)] {
             let look = SsdLook::for_windows(&platform, dark);
             let (blur, sat, tint, a, hi, _lift, _adapt) = look.vibrancy_material(2);
-            assert_eq!(blur, blur_want, "blur (BL4201 token, dark 28 / light 38)");
+            assert_eq!(blur, blur_want, "blur (BL4916 token, dark 44 / light 48)");
             assert!((sat - sat_want).abs() < 1e-6, "saturation (BL4201 token, dark 1.18 / light 1.05)");
             assert!((a - alpha).abs() < 1e-6, "tint alpha {a} for dark={dark} (BL4141)");
             assert_eq!(hi, 0.0, "no highlight");

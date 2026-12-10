@@ -7,6 +7,7 @@
 //! within 600 ms for files ≤20 MB; page count shown in header caption_mono;
 //! encrypted PDFs prompt for password via centred 400×200 px material.popover
 //! dialog; failed parse shows error banner with retry button.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use sankasi_document_viewer::{
     PdfOpenResult, PdfState, MAX_FAST_OPEN_BYTES, PDF_OPEN_BUDGET_MS,
@@ -318,7 +319,7 @@ fn run_window() {
     use sankasi_toolkit::window::{Window, WindowConfig, WindowEvent};
 
     let mut window = match Window::new_with_size_limits(
-        WindowConfig { title: "Document Viewer \u{2014} Sankasi OS".into(), width: 900, height: 700, app_id: "sankasi-document-viewer".into() },
+        WindowConfig { title: "Document Viewer - Sankasi OS".into(), width: 900, height: 700, app_id: "sankasi-document-viewer".into() },
         (520, 420),
         (0, 0),
     ) {

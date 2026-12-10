@@ -5,6 +5,7 @@
 //! Override/Cancel buttons. Capture mode overlay fades in with `fast` token
 //! (140 ms) per look-and-feel.md §9. Categories: Launchers, Navigation,
 //! Windows, System.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 // ---------------------------------------------------------------------------
 // Motion constants

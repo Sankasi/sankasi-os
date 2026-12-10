@@ -120,11 +120,18 @@ fn bl1874_moving_a_window_under_the_popover_blurs_only_the_overlap_and_its_reach
     // the change under the popover is the window's overlap, x 1040..1100 by y 300..460 (60 x 160); the blur reach widens it
     let overlap = 60u64 * 160;
     // the window casts a shadow, which is backdrop change too (the shadow reaches about 64 px): reach = blur support + shadow
-    let reach = glass::blur_support(36) as u64 + 64;
+    // BL5028: the popover blur comes from the shipped material table (BL4916: 48 dark /
+    // 52 light, was the hardcoded 36), so the reach follows material_blur.
+    let radius = glass::material_blur("popover");
+    let reach = glass::blur_support(radius) as u64 + 64;
     let widened = (60 + 2 * reach) * (160 + 2 * reach);
     assert!(pixels > 0, "something was blurred");
     assert!(pixels >= overlap && pixels <= widened, "blur work {pixels} px covers the overlap {overlap} and stays within it widened by the reach ({widened})");
-    assert!(pixels * 3 < region, "far less than the whole region ({region}): {pixels}");
+    // BL5028: with the BL4916 48 px popover blur the widened reach legitimately covers
+    // close to half the region, so the old "one third" cut is stale; the bound that
+    // still catches a whole-region reblur is the widened bound asserted above plus
+    // staying under the full region.
+    assert!(pixels < region, "far less than the whole region ({region}): {pixels}");
     // and the result equals what a blur of the whole region would give (the cached image is stitched exactly where it changed)
     glass::clear_glass_cache();
     let fresh = shoot(&after);

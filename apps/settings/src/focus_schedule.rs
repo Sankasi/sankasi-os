@@ -3,6 +3,7 @@
 //! (Custom > Work > Personal > Do Not Disturb); the active scheduled mode
 //! auto-activates at its start time. Design decision: deterministic priority
 //! avoids ambiguity.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 // ---------------------------------------------------------------------------
 // BL3582: Wire sankasi-focus crate into the Settings binary so its public API

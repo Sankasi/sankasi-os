@@ -128,7 +128,7 @@ fn the_card_top_is_flat_material_not_a_gradient_band() {
 
 #[test]
 fn the_home_scrolls_the_first_row_is_visible_and_every_tile_is_reachable() {
-    let theme = Theme::dark();
+    let _theme = Theme::dark();
     let mut s = crate::state::StoreState::new_for_test();
     s.discover_all = false;
     let mut apps = vec![];

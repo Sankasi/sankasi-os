@@ -100,9 +100,12 @@ fn bl584_persistent_device_selection_is_opaque_and_keeps_card_insets() {
                 controls::draw_selected_row_surface_in_card(
                     &mut image, &theme, 20, 20, 200, 44, true, true, bar,
                 );
+                // BL4883: the selected face is the shared selected_row_solid_bg
+                // resolver (deepened when the token sits within 30 units of the
+                // idle raised face), not the raw token.
                 assert_eq!(
                     pixel(&image, 150, 42),
-                    rgb_to_u32(theme.token("selected").unwrap())
+                    rgb_to_u32(controls::selected_row_solid_bg(&theme))
                 );
                 assert_eq!(
                     pixel(&image, 22, 42),

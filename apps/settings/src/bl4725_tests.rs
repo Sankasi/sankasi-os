@@ -7,7 +7,10 @@
 
 use super::*;
 
-const RING: fn(&Theme) -> [u8; 3] = sankasi_toolkit::controls::focus_ring_outer;
+// BL5035: BL4963 (loop13/focus-system) replaced BL4446's two-stroke external outline with ONE
+// crisp accent rim inset inside the control, so the ring colour is focus_ring_color (the capsule
+// rim's stroke), not the old external outline's white outer stroke.
+const RING: fn(&Theme) -> [u8; 3] = sankasi_toolkit::controls::focus_ring_color;
 
 /// Every focus target reachable by Tab from the shipped frame (sidebar rows,
 /// the search field, and the pane's own controls) shows the external ring
@@ -37,12 +40,13 @@ fn bl4725_tabbing_through_every_target_reveals_the_ring() {
         let mut frame = Renderer::new(1040, 900);
         draw_frame(&mut frame, &theme, &mut font, &mut icons, &state, &mut fm);
         let r = fm.focused_target().unwrap().rect;
-        // BL4446: the external outline's outer band lies 4-6 px above the target's top edge.
-        let top = (r.y as usize - 5) * 1040 + (r.x + r.w / 2.0) as usize;
-        assert_eq!(frame.pixels()[top], ring, "{key} must reveal the external ring above it");
-        // the band is outside the control: the pixel just inside the top edge is not the ring colour
+        // BL5035 (BL4963): the capsule rim paints the accent stroke just INSIDE the control's
+        // top edge (inset 1 px, 2 px wide), and nothing outside it any more.
         let inside = (r.y as usize + 2) * 1040 + (r.x + r.w / 2.0) as usize;
-        assert_ne!(frame.pixels()[inside], ring, "{key}: the ring band sits outside the control, not over its interior");
+        assert_eq!(frame.pixels()[inside], ring, "{key} must reveal the capsule rim inside its top edge");
+        // nothing is painted outside the control: the band above the top edge is clear of the ring colour
+        let outside = (r.y as usize - 5) * 1040 + (r.x + r.w / 2.0) as usize;
+        assert_ne!(frame.pixels()[outside], ring, "{key}: the rim sits inside the control, nothing is painted outside it");
         visited += 1;
     }
     assert!(visited > 5, "tabbed through {visited} targets");
@@ -76,8 +80,12 @@ fn bl4725_ring_is_external_and_distinct_from_selection() {
     let inside = row_mid * w + (r.x as usize + 30);
     let side_bg = sankasi_toolkit::render::rgb_to_u32(theme.token("sidebar").unwrap_or(theme.side));
     assert_ne!(buf.pixels()[inside], side_bg, "the selected-and-focused row keeps a fill distinct from the sidebar background");
-    let above = (r.y as usize - 5) * w + (r.x + r.w / 2.0) as usize;
-    assert_eq!(buf.pixels()[above], ring, "the external ring is above the selected row too");
+    // BL5035 (BL4963): the rim is inset inside the row capsule - the accent stroke sits just
+    // inside the row's top edge, not 4-6 px above it as BL4446's external outline did.
+    let rim = (r.y as usize + 2) * w + (r.x + r.w / 2.0) as usize;
+    assert_eq!(buf.pixels()[rim], ring, "the capsule rim is on the selected row too");
+    let outside = (r.y as usize - 5) * w + (r.x + r.w / 2.0) as usize;
+    assert_ne!(buf.pixels()[outside], ring, "nothing is painted outside the row any more");
 }
 
 /// While a display-layout preview is pending, the shipped draw path took the
@@ -96,8 +104,9 @@ fn bl4725_ring_is_drawn_while_a_display_preview_is_pending() {
     draw_frame(&mut buf, &theme, &mut font, &mut icons, &state, &mut fm);
     let r = fm.focused_target().unwrap().rect;
     let ring = sankasi_toolkit::render::rgb_to_u32(RING(&theme));
-    let with_ring = buf.pixels()[(r.y as usize - 5) * 1040 + (r.x + r.w / 2.0) as usize];
-    assert_eq!(with_ring, ring, "the normal branch draws the ring");
+    // BL5035 (BL4963): the rim is inside the target's top edge, not 4-6 px above it.
+    let with_ring = buf.pixels()[(r.y as usize + 2) * 1040 + (r.x + r.w / 2.0) as usize];
+    assert_eq!(with_ring, ring, "the normal branch draws the rim");
 
     // pending branch: a display preview is up (no compositor needed — the
     // fake preview state is installed directly). The focus order is rebuilt
@@ -116,7 +125,7 @@ fn bl4725_ring_is_drawn_while_a_display_preview_is_pending() {
     }
     let target = fm.focused_target().expect("the pending branch offers a focus target");
     let tr = target.rect;
-    let pending_top = (tr.y as usize - 5) * 1040 + (tr.x + tr.w / 2.0) as usize;
+    let pending_top = (tr.y as usize + 2) * 1040 + (tr.x + tr.w / 2.0) as usize;
     assert_eq!(buf2.pixels()[pending_top], ring, "BL4725: the pending branch must also reveal the focused target {}", target.key);
     crate::display_layout::test_end_preview();
     let mut buf3 = Renderer::new(1040, 900);

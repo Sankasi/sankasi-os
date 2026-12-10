@@ -148,7 +148,7 @@ mod tests {
         let mut log = crate::blocks::CommandLog::default();
         let t = Instant::now();
         fn p<'a>(parts: &'a [&'a str]) -> Vec<&'a [u8]> { parts.iter().map(|s| s.as_bytes()).collect() }
-        for (cmd, code) in [("cargo build", 0), ("cargo test", 1), ("cargo test", 1), ("ls -la", 0)] {
+        for (cmd, _code) in [("cargo build", 0), ("cargo test", 1), ("cargo test", 1), ("ls -la", 0)] {
             log.note_command(cmd);
             log.on_osc133(&p(&["133", "C"]), t);
             log.on_osc133(&p(&["133", "D", "0"]), t + Duration::from_millis(10));

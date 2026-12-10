@@ -2,6 +2,7 @@
 //! polkit; Files shows what it lists in the current view under the Root mode banner (BL1917), page after page without
 //! blocking, and nothing in that view can write. Cancelling the authentication leaves the view as it was. The banner's
 //! timer is the authorisation's own: five minutes from the grant, as polkit keeps it.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 use crate::model::FileModel;
 use crate::rootmode::{self, RootSession};
 use crate::model::Entry;

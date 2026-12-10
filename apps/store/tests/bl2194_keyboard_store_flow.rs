@@ -7,6 +7,7 @@
 //! - Tab reaches Install/Remove; Space activates them
 //! - Escape goes back one level; Alt+Left returns to the previous page
 //! - Install state transitions fire correctly during the keyboard-driven flow
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use sankasi_store::focusnav::StoreFocus;
 use sankasi_store::state::{ClickAction, StoreState, Tab};
@@ -303,7 +304,7 @@ fn bl2194_full_keyboard_flow_reaches_install() {
 /// BL2194: arrow keys (Down/Up) move focus between browse cards when focus is on the grid.
 #[test]
 fn bl2194_arrow_keys_move_focus_in_browse_grid() {
-    let mut state = StoreState::new_for_test();
+    let state = StoreState::new_for_test();
     let mut sfocus = StoreFocus::new();
     sfocus.sync(&state, W);
 

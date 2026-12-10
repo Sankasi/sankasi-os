@@ -21,10 +21,9 @@ fn bl2116_the_region_header_has_the_same_geometry_as_other_panes() {
         marks.push(ink_bbox(&r, header::MARK_X - 2, header::TITLE_X - 2, 0, row, surf).expect("the mark is drawn"));
         let head = header::of(panel);
         assert!(!head.description.is_empty(), "{panel:?} has a description");
-        let mut font = sankasi_toolkit::text::FontCache::with_weight(20.0, 600);
-        let title_w = font.measure(&head.title).ceil() as i32;
-        let desc_x = header::TITLE_X + title_w + header::DESCRIPTION_GAP;
-        baselines.push(baseline_row(&r, desc_x, desc_x + 150, 0, row, surf));
+        // BL5059: the description is the calm line below the row, not on the title's baseline (band ends before the body)
+        let desc_x = header::TITLE_X;
+        baselines.push(baseline_row(&r, desc_x, desc_x + 150, row, row + 16, surf));
     }
     assert!(marks.windows(2).all(|m| m[0] == m[1]), "the mark box is shared: {marks:?}");
     assert!(baselines.windows(2).all(|b| b[0] == b[1]) && baselines[0] > 0, "the header baseline is shared: {baselines:?}");

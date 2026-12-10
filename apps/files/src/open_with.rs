@@ -4,6 +4,7 @@
 //! that can handle a given MIME type. Searches standard XDG data directories for
 //! .desktop files with matching MimeType= entries, respecting user preferences in
 //! mimeapps.list.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};

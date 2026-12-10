@@ -15,7 +15,6 @@
 //! in `xwayland-client-matrix.sh` on the test machine where Xwayland is installed.
 
 use sankasi_compositor::state::{CompositorState, OutputConfig, Rect};
-use sankasi_compositor::windows;
 use sankasi_compositor::xwayland::{XWaylandConfig, XWaylandManager, XwmEvent};
 
 fn test_output() -> OutputConfig {

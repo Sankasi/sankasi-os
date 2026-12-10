@@ -1,4 +1,5 @@
 //! Bar layout and element definitions, derived from shell/top-bar/ui/app.json.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 /// Height of the top bar in logical pixels.
 /// BL4395 (desktop-review-4dec): 36 px bar with 32 px hit targets and 8 px
@@ -930,7 +931,7 @@ mod clock_tests {
     #[test]
     fn bl528_clock_watch_detects_format_change_as_text_change() {
         let utc = chrono::Utc;
-        let at = |h, m, s| utc.with_ymd_and_hms(2026, 11, 25, 14, 30, s).unwrap();
+        let at = |_h, _m, s| utc.with_ymd_and_hms(2026, 11, 25, 14, 30, s).unwrap();
         let mut w = ClockWatch::default();
         // First look with 24h format.
         assert!(w.changed(clock_text(&at(14, 30, 0), ClockFormat::TwentyFour)));
@@ -2035,7 +2036,7 @@ mod bl2927_tests {
 
 #[cfg(test)]
 mod bl4125_tests {
-    use super::*;
+    
 
     /// BL4125: verify edge_pad is 13 logical px per look-and-feel.md §1.3.
     #[test]
@@ -2055,7 +2056,7 @@ mod bl4125_tests {
     fn bl4125_right_cluster_edge_at_13_logical_px() {
         let pw = 900.0_f32;
         let edge_pad = 13.0_f32;
-        let btn_w = 28.0_f32;
+        let _btn_w = 28.0_f32;
         // The rightmost element in the right cluster is laid out right-to-left:
         // its right edge = pw - edge_pad, its left edge = pw - edge_pad - btn_w.
         let rightmost_right = pw - edge_pad;

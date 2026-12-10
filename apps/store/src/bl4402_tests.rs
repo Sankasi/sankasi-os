@@ -66,7 +66,7 @@ fn discover_paints_no_implementation_explanatory_copy() {
     let (muted, _) = crate::design::tones(&theme);
     let mut font = FontCache::new(13.0);
     let w = 1200u32;
-    let (ax, ay, aw, ah) = crate::browse_model::advanced_rect_w(w);
+    let (ax, ay, _aw, ah) = crate::browse_model::advanced_rect_w(w);
     let mut buf = Renderer::new_scaled(w, 800, 1);
     buf.clear(theme.token("bg").unwrap_or(theme.bg));
     draw(std::time::Instant::now(), &mut buf, &theme, &mut font, 0, 0, w, 772, &fixture());

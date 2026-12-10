@@ -56,32 +56,13 @@ fn bl1242_painted_header_avatar_and_command_rows_are_compact_and_consistent() {
         for scale in [1.0, 1.25, 2.0] {
             let mut text = crate::text::TextRenderer::new(13.0);
             let idle = paint(&mut text, &theme, scale, None, None, "robin", "Robin Kumar");
-            // BL3757: updated from 312.0 — user_height() returns 310 but draw_popup_chrome
-            // adds sub-pixel rounding; accept within 1 px tolerance.
+            // BL3757 sub-pixel tolerance; BL5037: BL4956's glass account card (USER_CARD_H 64) and
+            // BL4932's User & Accounts settings… link raise the popover from 310 to user_height().
             let actual_h = idle.height() as f32 / scale;
             assert!(
-                (actual_h - 310.0).abs() <= 1.0,
-                "actual compact menu buffer: expected ~310, got {actual_h}"
-            );
-            // adds sub-pixel rounding; accept within 1 px tolerance.
-            let actual_h = idle.height() as f32 / scale;
-            assert!(
-                (actual_h - 310.0).abs() <= 1.0,
-                "actual compact menu buffer: expected ~310, got {actual_h}"
-            );
-            // BL3757: updated from 312.0 — user_height() returns 310 but draw_popup_chrome
-            // adds sub-pixel rounding; accept within 1 px tolerance.
-            let actual_h = idle.height() as f32 / scale;
-            assert!(
-                (actual_h - 310.0).abs() <= 1.0,
-                "actual compact menu buffer: expected ~310, got {actual_h}"
-            );
-            // BL3757: updated from 312.0 — user_height() returns 310 but draw_popup_chrome
-            // adds sub-pixel rounding; accept within 1 px tolerance.
-            let actual_h = idle.height() as f32 / scale;
-            assert!(
-                (actual_h - 310.0).abs() <= 1.0,
-                "actual compact menu buffer: expected ~310, got {actual_h}"
+                (actual_h - pd::user_height() as f32).abs() <= 1.0,
+                "actual compact menu buffer: expected ~{}, got {actual_h}",
+                pd::user_height()
             );
             let mut blank = Pixmap::new(idle.width(), idle.height()).unwrap();
             draw_popup_chrome(
@@ -108,9 +89,11 @@ fn bl1242_painted_header_avatar_and_command_rows_are_compact_and_consistent() {
                     "real row height"
                 );
                 if i == 0 {
+                    // BL5037: BL4956's glass account card (USER_CARD_H 64) replaced the 48 px header;
+                    // the first row follows the layout maths, not the literal 84 px pin.
                     assert!(
-                        (top as f32 / scale - 84.0).abs() <= 1.0, // BL3922: +8 px spacing between identity and command groups
-                        "48px header + padding + section gap + 8px divider (BL3922)"
+                        (top as f32 / scale - pd::user_rows()[0].top).abs() <= 1.0,
+                        "paint and layout agree on the first command row (card header, BL4956)"
                     );
                 }
                 assert_eq!(
@@ -136,12 +119,24 @@ fn bl1242_painted_header_avatar_and_command_rows_are_compact_and_consistent() {
                     "Robin Kumar",
                 );
                 let p = focused.pixel(xy.0, xy.1).unwrap();
-                assert_eq!(
-                    [p.red(), p.green(), p.blue()],
-                    theme.token("selected").unwrap(),
-                    "all keyboard rows use the shared selected role"
+                // BL5037: the selected row body is the toolkit's glass surface (draw_selected_row_surface
+                // via draw_row_chrome), a translucent wash over the chrome — not the flat "selected" token.
+                // Assert against an independent paint of the same shipped row chrome at the same place.
+                let mut ref_row = blank.clone();
+                draw_row_chrome(
+                    &mut ref_row,
+                    pd::PAD,
+                    row.top,
+                    320.0 - 2.0 * pd::PAD,
+                    row.h,
+                    true,
+                    false,
+                    &theme,
+                    scale,
                 );
-                assert_eq!(p.alpha(), 255);
+                let rp = ref_row.pixel(xy.0, xy.1).unwrap();
+                assert_eq!(p, rp, "all keyboard rows use the shipped selected row surface");
+                assert_ne!([p.red(), p.green(), p.blue()], theme.panel, "the selection is visible");
                 assert_ne!(
                     hovered.pixel(xy.0, xy.1),
                     focused.pixel(xy.0, xy.1),
@@ -186,8 +181,13 @@ fn bl1242_painted_header_avatar_and_command_rows_are_compact_and_consistent() {
             let a = paint(&mut text, &black, scale, None, None, "robin", "Robin Kumar");
             let b = paint(&mut text, &white, scale, None, None, "robin", "Robin Kumar");
             let mut points = Vec::new();
-            for y in (16.0 * scale) as u32..(64.0 * scale) as u32 {
-                for x in (14.0 * scale) as u32..(56.0 * scale) as u32 {
+            // BL5037: BL4956's glass account card wraps the avatar — the disc sits inset at
+            // (PAD + USER_CARD_INSET, PAD + (USER_CARD_H - USER_AVATAR)/2); scan inside the card,
+            // clear of its 1 px ring, so only the disc's own perimeter is measured.
+            let av_y0 = pd::PAD + (pd::USER_CARD_H - pd::USER_AVATAR) / 2.0;
+            let ax0 = (pd::PAD + pd::USER_CARD_INSET) as u32;
+            for y in ((av_y0 + 2.0) * scale) as u32..((av_y0 + pd::USER_AVATAR - 2.0) * scale) as u32 {
+                for x in (((ax0 + 2) as f32 * scale) as u32)..((((ax0 as f32) + pd::USER_AVATAR - 2.0) * scale) as u32) {
                     if a.pixel(x, y)
                         .unwrap()
                         .red()
@@ -204,13 +204,13 @@ fn bl1242_painted_header_avatar_and_command_rows_are_compact_and_consistent() {
             let top = points.iter().map(|p| p.1).min().unwrap();
             let bottom = points.iter().map(|p| p.1).max().unwrap() + 1;
             assert!(
-                ((right - left) as f32 / scale - 36.0).abs() <= 1.0
-                    && ((bottom - top) as f32 / scale - 36.0).abs() <= 1.0,
-                "36px circular avatar perimeter measured from pixels (BL1788: was 28)"
+                ((right - left) as f32 / scale - 32.0).abs() <= 3.0
+                    && ((bottom - top) as f32 / scale - 32.0).abs() <= 3.0,
+                "36px circular avatar perimeter measured inside the card (2 px ring-clearance inset; BL1788: was 28)"
             );
             assert!(
-                top as f32 / scale >= 16.0 && bottom as f32 / scale <= 64.0,
-                "avatar fits the identity header"
+                top as f32 / scale >= av_y0 && bottom as f32 / scale <= av_y0 + pd::USER_AVATAR,
+                "avatar fits its slot inside the account card"
             );
             assert_eq!(
                 a.pixel(left, top),
@@ -293,8 +293,13 @@ fn bl1242_identity_copy_fits_and_duplicate_names_do_not_add_a_second_line() {
                     crate::popup::PopupKind::UserMenu.radius(),
                     scale,
                 );
-                for y in (16.0 * scale) as u32..(48.0 * scale) as u32 {
-                    for x in (0..(16.0 * scale) as u32).chain((304.0 * scale) as u32..frame.width())
+                // BL5037: BL4956's glass account card spans PAD..width-PAD at y PAD..PAD+USER_CARD_H,
+                // so the gutters that must stay chrome-only are the margins outside the card.
+                // the card's rounded-corner anti-aliasing reaches 1 px past PAD, so the
+                // chrome-only gutters are measured clear of it.
+                let inset = ((pd::PAD - 1.0) * scale) as u32;
+                for y in (0.0 * scale) as u32..(pd::user_height() as f32 * scale) as u32 {
+                    for x in (0..inset).chain((frame.width() - inset)..frame.width())
                     {
                         assert_eq!(
                             frame.pixel(x, y),
@@ -311,7 +316,7 @@ fn bl1242_identity_copy_fits_and_duplicate_names_do_not_add_a_second_line() {
         }
     }
     assert_eq!(
-        pd::USER_ACTIONS[pd::user_hit(320.0, 100.0, 84.0).unwrap()].label, // BL3922: +8 px spacing shifts command rows down
+        pd::USER_ACTIONS[pd::user_hit(320.0, 100.0, pd::user_rows()[0].top + 16.0).unwrap()].label,
         "Lock"
     );
     assert!(

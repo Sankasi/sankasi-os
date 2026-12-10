@@ -181,6 +181,7 @@ mod tests {
     }
 
     #[test]
+    #[serial_test::serial]
     fn save_captures_the_tiling_and_restore_queues_the_zones() {
         let path = temp_path("save");
         std::env::set_var("SANKASI_WORKSPACE_LAYOUTS_PATH", &path);
@@ -206,6 +207,7 @@ mod tests {
     }
 
     #[test]
+    #[serial_test::serial]
     fn saving_again_replaces_and_an_unknown_name_restores_nothing() {
         let path = temp_path("replace");
         std::env::set_var("SANKASI_WORKSPACE_LAYOUTS_PATH", &path);
@@ -229,6 +231,7 @@ mod tests {
     }
 
     #[test]
+    #[serial_test::serial]
     fn a_window_with_no_identifier_is_left_out_and_restore_skips_unmatched() {
         let path = temp_path("match");
         std::env::set_var("SANKASI_WORKSPACE_LAYOUTS_PATH", &path);

@@ -76,7 +76,7 @@ fn two_announcements_are_never_closer_than_two_seconds_and_the_newest_wins() {
 
 #[test]
 fn the_window_exposes_the_newest_announcement_as_a_live_status_node() {
-    use crate::{a11y_tree, focusnav::FilesFocus, sidebar::Sidebar, toolbar::Toolbar, view::ContentView};
+    use crate::{a11y_tree, focusnav::FilesFocus, view::ContentView};
     let t = tempfile::tempdir().unwrap();
     let (src, dst) = (t.path().join("src"), t.path().join("dst"));
     std::fs::create_dir_all(&src).unwrap();

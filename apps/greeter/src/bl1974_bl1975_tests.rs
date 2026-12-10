@@ -1,3 +1,4 @@
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 /// BL1974 and BL1975: the greeter reads Reduce motion and Reduce transparency from the system configuration before anyone is
 /// chosen, and blanks the outputs after five idle minutes (the clock is injected).
 use super::*;

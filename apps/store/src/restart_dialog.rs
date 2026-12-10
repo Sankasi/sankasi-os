@@ -679,7 +679,7 @@ mod bl3172_tests {
     fn bl3172_button_rects_are_within_dialog_bounds() {
         let dx = 100;
         let dy = 100;
-        let ((rx, ry, rw, rh), (lx, ly, lw, lh)) = button_rects(dx, dy);
+        let ((rx, ry, rw, rh), (lx, _ly, lw, lh)) = button_rects(dx, dy);
         assert!(rx >= dx);
         assert!(lx + lw <= dx + DIALOG_W);
         assert!(ry >= dy);

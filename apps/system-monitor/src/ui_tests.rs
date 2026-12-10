@@ -130,7 +130,7 @@ fn click(f: &mut Fix, id: &str) {
 
 #[test]
 fn a_fixture_reading_gives_cpu_shares_and_rows() {
-    let mut f = fix(Box::new(NoEnergy));
+    let f = fix(Box::new(NoEnergy));
     let rows = f.ui.mon.visible();
     // the first reading has no earlier one: the shares come from the second, as a share of the 1000 ticks that went by
     assert_eq!(rows[0].name, "firefox");
@@ -489,7 +489,9 @@ fn the_performance_tab_stacks_four_cards_of_144px_with_16px_gaps() {
     let c3 = f.ui.hits.rect_of("chart:3").unwrap();
     assert_eq!(c1.1 - c0.1, 144 + 16);
     assert_eq!(c2.1 - c1.1, 168 + 16, "memory has its legend under the chart");
-    assert_eq!(c3.1 - c2.1, 168 + 16, "network has its legend under the chart too");
+    // BL4911 gave the network card the same under-chart legend as memory (168 px), but
+    // the disk card between them is 144 px, so chart:2 -> chart:3 steps one disk card.
+    assert_eq!(c3.1 - c2.1, 144 + 16, "disk card is 144 px before the 168 px network card with its legend");
 }
 
 #[test]
@@ -1026,7 +1028,7 @@ mod bl4517_tests {
     /// the process name. PID ≤ 48, CPU ≤ 64, Memory ≤ 80 (was 72, 72, 96).
     #[test]
     fn bl4517_metric_columns_are_tighter_than_before() {
-        let mut f = fix(Box::new(NoEnergy));
+        let f = fix(Box::new(NoEnergy));
         let pid_w = f.ui.col_rect(Col::Pid).1;
         let cpu_w = f.ui.col_rect(Col::Cpu).1;
         let mem_w = f.ui.col_rect(Col::Memory).1;
@@ -1071,7 +1073,7 @@ mod bl4517_tests {
     /// w - 336 = 464; now w - 288 = 512).
     #[test]
     fn bl4517_name_column_is_wider_than_before() {
-        let mut f = fix(Box::new(NoEnergy));
+        let f = fix(Box::new(NoEnergy));
         let name_w = f.ui.col_rect(Col::Name).1;
         let old_name_w = SIZE.0 as i32 - 336;
         assert!(
@@ -1093,8 +1095,8 @@ mod bl4720_tests {
     /// for, pinned so no future edit re-crowds the numbers against the right edge.
     #[test]
     fn bl4720_metric_columns_are_individually_readable_and_together_bounded() {
-        let mut f = fix(Box::new(NoEnergy));
-        let mut widths: Vec<i32> = [Col::Cpu, Col::Memory, Col::Energy]
+        let f = fix(Box::new(NoEnergy));
+        let widths: Vec<i32> = [Col::Cpu, Col::Memory, Col::Energy]
             .iter()
             .map(|c| f.ui.col_rect(*c).1)
             .collect();

@@ -3,6 +3,7 @@
 //!
 //! Keys: `night_light` (the manual switch), `night_light_schedule` ("" manual, "sunset-to-sunrise", "custom"),
 //! `night_light_strength` (0..1), `night_light_temperature` (K), `night_light_start` / `night_light_end` ("HH:MM").
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use crate::desktop_config as dc;
 

@@ -796,7 +796,7 @@ fn a_refused_microphone_is_a_non_interactive_slashed_control_and_the_tooltips_sa
     assert!(!u.audio_muted);
     assert_eq!(
         [On, Muted, RecordingOn, RecordingMuted, Denied].map(|s| s.tooltip()),
-        ["Microphone on", "Microphone muted", "Audio active \u{2014} mute unavailable during recording", "Audio muted \u{2014} unmute unavailable during recording", "Microphone access denied"]
+        ["Microphone on", "Microphone muted", "Audio active - mute unavailable during recording", "Audio muted - unmute unavailable during recording", "Microphone access denied"]
     );
     // the tooltip shows under the pointer even though the control is disabled
     let m = u.mute_rect(W as i32, H as i32);
@@ -1034,7 +1034,7 @@ fn screenshots_when_the_folder_exists() {
 }
 
 /// BL3410: the chords the .desktop entry gives the shortcut overlay, as (chord, label), and a chord as (evdev code, ctrl, shift).
-fn declared_shortcuts(desktop: &str) -> Vec<(String, String)> {
+fn declared_shortcuts(_desktop: &str) -> Vec<(String, String)> {
     let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/", "sankasi-camera.desktop")).unwrap_or_else(|e| panic!("sankasi-camera.desktop: {e}"));
     let line = text.lines().find_map(|l| l.strip_prefix("X-Sankasi-Shortcuts=")).expect("the entry lists its shortcuts");
     line.split(';').filter_map(|e| e.split_once('=')).map(|(c, l)| (c.to_string(), l.to_string())).collect()

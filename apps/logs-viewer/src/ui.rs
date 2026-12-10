@@ -1,6 +1,7 @@
 //! The Logs Viewer window, drawn to docs/design/logs-viewer.md (design): a 40 px toolbar (search, the Level filter, time range, app
 //! selector, Follow, Export) over the table (32 px header, 36 px rows), a 160 px detail pane for the selected entry, and the empty, loading
 //! and no-permission states. Colours are theme tokens; the focus ring is the toolkit's two-colour pair.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use crate::model::{Col, LogsModel, Perm, CUSTOM_RANGE, FOLLOW_MS, TIME_RANGES};
 use sankasi_appui::dropdown::Outcome;

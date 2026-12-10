@@ -1,4 +1,5 @@
 //! Mode controls share the layout preview's confirmation, error and rollback UI.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 use super::*;
 #[derive(Clone, Debug)]
 pub enum ModeEdit {

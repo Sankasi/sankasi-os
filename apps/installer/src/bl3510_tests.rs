@@ -1,7 +1,6 @@
 //! BL3510: Installer language preview — native-language names, sample greetings,
 //! 48 px preview area with surface.inset background, 220 ms base transition tracking.
 
-use super::*;
 use crate::interact::{LANGUAGES, LANG_CHANGE_TRANSITION_MS};
 use crate::state::InstallerState;
 

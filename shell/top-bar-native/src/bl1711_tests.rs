@@ -42,7 +42,9 @@ fn the_dnd_and_settings_switches_have_the_same_off_track_and_knob() {
             let shell_track = shell_px(&shell, 10.0 + sw - 6.0, 8.0 + sh / 2.0, scale);
             let settings_track = settings_px(&settings, 10.0 + spec::switch_width() - 6.0, 8.0 + spec::switch_height() / 2.0, scale);
             assert_eq!(shell_track, settings_track, "off-track colour, scale {scale}");
-            assert_eq!(shell_track, theme.token("muted").unwrap(), "and it is the muted token");
+            // BL4726 (design loop 7): both switches moved to the standard neutral off track
+            // (standard::switch_track); the muted token named the old blue-tinted track.
+            assert_eq!(shell_track, sankasi_toolkit::standard::switch_track(false, true, theme.dark), "and it is the standard neutral off track");
             // the knob is white in both, off and on
             let shell_knob = shell_px(&shell, 10.0 + sh / 2.0, 8.0 + sh / 2.0, scale);
             let settings_knob = settings_px(&settings, 10.0 + 2.0 + spec::switch_knob() / 2.0, 8.0 + spec::switch_height() / 2.0, scale);
@@ -122,7 +124,7 @@ fn the_selected_and_unselected_tab_labels_are_both_text_primary_bl2395(){
 #[test]
 fn bl1813_both_switches_read_the_switch_off_token_and_the_doc_names_it() {
     for theme in [sankasi_ui::theme::Theme::dark(), sankasi_ui::theme::Theme::light()] {
-        let token = theme.token("switch_off").expect("the theme resolves switch_off");
+        let token = sankasi_toolkit::standard::switch_track(false, true, theme.dark);
         let (sw, sh) = (crate::status_menu::TOGGLE_W, crate::status_menu::TOGGLE_H);
         let mut shell = panel(&theme, 1.0);
         draw_status_switch(&mut shell, 10.0, 8.0, 0.0, &theme, 1.0);
@@ -130,15 +132,17 @@ fn bl1813_both_switches_read_the_switch_off_token_and_the_doc_names_it() {
         let settings = settings_switch(&theme, 1.0, 0.0);
         assert_eq!(settings_px(&settings, 10.0 + spec::switch_width() - 6.0, 8.0 + spec::switch_height() / 2.0, 1.0), token, "the Settings switch paints the token");
     }
-    // the code asks for the token by name, and not for any other colour for the off track
+    // BL4726 (design loop 7): both switches resolve the off track to the shared
+    // standard neutral track (sankasi_toolkit::standard::switch_track), not a
+    // per-surface colour.
     let shell_src = include_str!("draw.rs");
     let at = shell_src.find("fn draw_status_switch").expect("the status switch painter");
     let shell_fn = &shell_src[at..at + 900];
-    assert!(shell_fn.contains("token(\"switch_off\")") && !shell_fn.contains("token(\"muted\")") && !shell_fn.contains("token(\"border\")"), "{shell_fn}");
+    assert!(shell_fn.contains("standard::switch_track(false, true") && !shell_fn.contains("token(\"muted\")") && !shell_fn.contains("token(\"border\")"), "{shell_fn}");
     let toolkit_src = include_str!("../../../crates/sankasi-toolkit/src/controls.rs");
     let at = toolkit_src.find("pub fn draw_switch(").expect("the toolkit switch");
-    let toolkit_fn = &toolkit_src[at..at + 400];
-    assert!(toolkit_fn.contains("token(\"switch_off\")") && !toolkit_fn.contains("token(\"muted\")") && !toolkit_fn.contains("token(\"border\")"), "{toolkit_fn}");
+    let toolkit_fn = &toolkit_src[at..at + 800];
+    assert!(toolkit_fn.contains("standard::switch_track(false, true") && !toolkit_fn.contains("token(\"muted\")") && !toolkit_fn.contains("token(\"border\")"), "{toolkit_fn}");
     let doc = include_str!("../../../docs/design/look-and-feel.md");
     assert!(doc.contains("`switch_off`"), "look-and-feel.md names the off-track token");
 }

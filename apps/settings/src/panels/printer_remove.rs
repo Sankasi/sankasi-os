@@ -5,6 +5,7 @@
 //! "This printer will be removed from CUPS". The "Remove" button uses the
 //! danger token for text colour. On confirmation the printer is removed via
 //! `crate::printers::remove_printer()`.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use std::time::{Duration, Instant};
 

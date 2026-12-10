@@ -179,6 +179,8 @@ pub fn paint(px: &mut [u8], w: u32, h: u32, k: f32, state: &CompositorState) {
     let reduced = crate::windows::motion::reduced(state);
     let (primary, secondary) = (token("text_primary_on_glass").0, token("text_secondary_on_glass").0);
     let border = [52u8, 64, 80];
+    // BL5062: the lock card's accent, the one focus colour shared with the password field's ring
+    let accent: [u8; 3] = [99, 179, 237];
     let now = crate::session::lock_extras::now();
     for (i, av, _) in &l.tiles {
         let Some(u): Option<&PickerUser> = picker.users().get(*i) else { continue };
@@ -215,10 +217,11 @@ pub fn paint(px: &mut [u8], w: u32, h: u32, k: f32, state: &CompositorState) {
                 glyph(px, w, h, k, u.kind, acx, acy, secondary);
             }
         }
-        // the 2-colour ring: 1 px outer, 1 px inner, radius 47 (keyboard only)
+        // BL5062: ONE accent/focus treatment with the password field (the same [99,179,237] accent):
+        // a faint halo outside the tile's avatar and the 2 px accent on its edge (keyboard only).
         if focused_ring {
-            osd::stroke_rr(px, w, h, *av, r, k, token("focus_ring_outer").0, 1.0);
-            osd::stroke_rr(px, w, h, (av.0 + k, av.1 + k, av.2 - 2.0 * k, av.3 - 2.0 * k), r - k, k, token("focus_ring_inner").0, 1.0);
+            osd::stroke_rr(px, w, h, (av.0 - 3.0 * k, av.1 - 3.0 * k, av.2 + 6.0 * k, av.3 + 6.0 * k), r + 3.0 * k, 3.0 * k, accent, 0.16);
+            osd::stroke_rr(px, w, h, *av, r, 2.0 * k, accent, 0.9);
         }
         // the name (13 / 18, 500) 8 px under the avatar, "Signed in" (12 / 16) 4 px under it; the space stays when there is none
         let name = super::switcher::fit(&u.display, TILE_W * k, 13.0 * k);
@@ -392,9 +395,9 @@ mod tests {
         assert!(count(name_row(a0), primary) > 20, "the name is drawn under the avatar");
         assert!(count(marker_row(a0), secondary) > 15, "the signed-in person says so");
         assert!(count(marker_row(a1), secondary) < 5, "the others have no marker (the space stays)");
-        // no ring for the pointer; the keyboard's ring is the white outer and the dark inner stroke
-        let ring_outer = token("focus_ring_outer").0;
-        let on_ring = |f: &[u8], av: Rect| near(at(f, (av.0 + av.2 / 2.0) as u32, av.1 as u32), ring_outer, 6);
+        // BL5062: the keyboard's ring is the shared accent treatment (halo + 2 px accent on the edge)
+        let accent = [99u8, 179, 237];
+        let on_ring = |f: &[u8], av: Rect| near(at(f, (av.0 + av.2 / 2.0) as u32, av.1 as u32), accent, 30);
         assert!(!on_ring(&f, a0), "no ring without the keyboard");
         s.lock_prompt.picker_key(crate::session::user_picker::PickerKey::Right);
         s.lock_prompt.picker_t0 = Some(crate::session::lock_extras::now() - Duration::from_millis(300));

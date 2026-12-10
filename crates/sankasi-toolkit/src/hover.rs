@@ -340,6 +340,7 @@ mod bl4410_tests {
         let mut b = Renderer::new_scaled_f(W, H, 2.0);
         b.clear(t.panel);
         control_fill(&mut b, &t, 20, 20, 120, 36, 6.0, 1.0, false);
+        #[allow(unused_variables)] // BL4845 warnings sweep
         let (bw, _) = b.size_px();
         // centre pixel: panel + hover at hover_wash alpha — closer to hover than panel is
         let got = px(&b, 160, 76);

@@ -1,6 +1,7 @@
 //! The edit mode (docs/design/photos-edit-slideshow.md section 1, BL2880): a full-window overlay with the 48 px toolbar (Crop, Rotate, Flip,
 //! Adjustments; Revert, Cancel, Apply), the crop overlay with its handles and thirds, the preset ratios, the rotation slider, and the
 //! adjustments panel with the histogram. The pictures are edited non-destructively: Apply writes a new file and keeps the sidecar.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 use super::*;
 use crate::edit::*;
 use image::RgbaImage;

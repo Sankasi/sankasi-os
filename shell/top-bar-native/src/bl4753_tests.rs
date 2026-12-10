@@ -37,3 +37,19 @@ fn bl4753_the_shipped_group_row_draws_the_spelled_out_count_tail() {
         "BL4753: draw_notif_group_row must paint the spelled-out count tail"
     );
 }
+/// BL5103 (loop23/notif-history-layout): the footer is ONE expandable control - the hidden count
+/// joined to the History header ("150 older · History") - so the count and the destination read
+/// as a single thing to press, and the shipped painter draws it centred on one footer pill.
+#[test]
+fn bl5103_the_hidden_count_is_joined_to_the_history_header_as_one_control() {
+    let l = crate::popover_data::notif_history_joined_label(150);
+    assert_eq!(l, "150 older \u{b7} History");
+    assert!(l.starts_with("150 older"), "the count leads: {l}");
+    assert!(l.ends_with("History"), "the destination closes it: {l}");
+    // the shipped painter draws the joined label on one footer pill (no separate count text)
+    let src = include_str!("draw.rs");
+    let start = src.find("BL5103: ONE expandable control").expect("the BL5103 footer branch must exist");
+    let body = &src[start..start + 600];
+    assert!(body.contains("notif_history_joined_label"), "the footer draws the joined label");
+    assert!(!body[..400].contains("notif_history_row"), "no separate count + button row remains");
+}

@@ -2,6 +2,7 @@
 //! `config::platform_files::wallpaper_choice`): the person's `wallpaper` id in their `~/.config/sankasi/desktop.json`,
 //! else this computer's `/etc/sankasi/wallpaper` path, else the platform default (`aurora`), else `fjord`, else nothing
 //! (the plain background). Before a user is chosen (or when their file is unreadable) the system default is used.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use std::path::{Path, PathBuf};
 

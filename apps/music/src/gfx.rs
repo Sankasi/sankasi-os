@@ -1,5 +1,6 @@
 //! Drawing pieces the Music window needs beyond the shared appui helpers: generated covers (the 135 degree gradients of music.md 3.1),
 //! cover pictures from files, a blurred glass backdrop (the queue panel), letter-spaced and tabular text, and the glyphs.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 use sankasi_appui::{Rect, Rgb};
 use sankasi_music::albums::Gradient;
 use sankasi_toolkit::render::{rgb_to_u32, u32_to_rgb, Renderer};

@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: sankasi-maps\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-09T00:36:12Z\n"
+"POT-Creation-Date: 2026-12-09T09:18:47Z\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -249,7 +249,7 @@ msgid "Mapbox API Key"
 msgstr ""
 
 #: maps
-msgid "Maps \\u{2014} Sankasi OS"
+msgid "Maps - Sankasi OS"
 msgstr ""
 
 #: maps

@@ -3,6 +3,7 @@
 //! Provides async functions to list available Wi-Fi networks, check connection
 //! status, connect/disconnect, and forget networks. Includes a fake backend
 //! for end-to-end testing without real D-Bus or NetworkManager.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 mod live;
 pub mod diagnostics;

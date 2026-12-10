@@ -1,6 +1,7 @@
 //! The Weather window (docs/design/photos-weather-maps.md Part 2): the saved-locations sidebar with its search field, the current-conditions
 //! hero, the hourly strip, the 10-day list with its expanding rows, the Metric / Imperial control, the location-permission state and the
 //! 300 ms skeleton while a place loads. Drawing, hit testing and keys are here so a test renders a frame and measures it; `app.rs` is the loop.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 use crate::glyphs::Glyphs;
 use crate::model::*;
 use sankasi_appui::*;
@@ -1120,7 +1121,7 @@ impl WeatherUi {
     }
 
     pub fn tree(&self) -> sankasi_a11y::Tree {
-        sankasi_a11y::Tree::from_focus_manager("sankasi-weather", "Weather \u{2014} Sankasi OS", &self.fm)
+        sankasi_a11y::Tree::from_focus_manager("sankasi-weather", "Weather - Sankasi OS", &self.fm)
     }
 }
 
@@ -1154,7 +1155,7 @@ pub fn wrap_lines(s: &str, max: f32, width_of: &dyn Fn(&str) -> f32) -> Vec<Stri
 
 #[cfg(test)]
 mod bl4176_tests {
- use super::*;
+ 
 
  /// BL4176: verify the network error uses theme.icon_hue("coral") for the tile color.
  #[test]

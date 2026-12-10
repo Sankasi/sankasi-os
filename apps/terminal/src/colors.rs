@@ -9,6 +9,7 @@
 //! with the rest of the desktop. The two extra themes (Solarized Dark, Nord)
 //! use well-known community palettes that respect WCAG contrast against their
 //! respective backgrounds.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use sankasi_ui::theme::{Rgb, Theme};
 
@@ -757,7 +758,7 @@ mod bl2913_tests {
 #[cfg(test)]
 mod bl3040_tests {
     use super::*;
-    use crate::config::CustomPalette;
+    
     use crate::prefs_dialog::SCHEMES;
 
     const CUSTOM_SCHEME_JSON: &str = r##"{

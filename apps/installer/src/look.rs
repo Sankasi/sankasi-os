@@ -2,12 +2,13 @@
 //! step content sliding and fading with the platform motion tokens, accent buttons), plus the pieces only the installer has:
 //! the glass card, the disk picture and the typed-confirmation field. Pure drawing on a `Renderer`, so the pixel tests render a
 //! step and look at pixels.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use crate::state::Step;
 use sankasi_toolkit::render::Renderer;
 pub use sankasi_toolkit::glass::{blend_rounded, mix, paint_backdrop, ring, soft_shadow, wrap_text};
 #[cfg(test)]
-pub use sankasi_toolkit::glass::{draw_logo, paint_hero, PANEL_RADIUS};
+pub use sankasi_toolkit::glass::paint_hero;
 use sankasi_toolkit::text::{draw_text_baseline, FontCache};
 use sankasi_ui::theme::Theme;
 #[allow(unused_imports)]
@@ -295,7 +296,7 @@ pub fn subtitle(step: Step) -> &'static str {
         Step::ManualPartition => "Give each partition a use. Nothing is changed until you confirm.",
         // BL4481: confirmation screen listing partitions that will be formatted.
         Step::ConfirmManual => "Review what will be formatted before installation begins.",
-        Step::UserSetup => "",
+        Step::UserSetup => "Create an account to sign in.",
         Step::Privacy => "Your choices help improve Sankasi OS.",
         Step::KeyboardLayout => "Pick the layout you type with.",
         Step::Timezone => "Suggested from your language and region.",
@@ -1451,7 +1452,7 @@ fn bl1018_partition_preview_bars_match_fixture_disk_layout() {
 
  // 50% take on a 256 GiB disk.
  let orig_bytes: u64 = 256 * 1024 * 1024 * 1024;
- let (tx, ty, tw, th) = alongside_resize_slider(&mut buf, &theme, &mut font, 40, 80, 520, 0.5, orig_bytes);
+ let (tx, _ty, tw, th) = alongside_resize_slider(&mut buf, &theme, &mut font, 40, 80, 520, 0.5, orig_bytes);
 
  // Thumb must be within the track bounds.
  assert!(tx >= 40 && tx + tw as i32 <= 40 + 520, "BL654: thumb x={} w={} out of track [40..560]", tx, tw);
@@ -1464,7 +1465,7 @@ fn bl1018_partition_preview_bars_match_fixture_disk_layout() {
 
  // Track must contain accent-coloured pixels (filled portion).
  let pixels = buf.pixels();
- let (w, _h) = buf.size();
+ let (_w, _h) = buf.size();
  let accent_u32 = rgb_to_u32(theme.accent);
  let has_accent = pixels.iter().any(|&p| p == accent_u32);
  assert!(has_accent, "BL654: slider must contain accent-coloured pixels for filled portion");

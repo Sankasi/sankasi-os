@@ -2,6 +2,7 @@
 //! session's command through real greetd (via a fake socket), and the last
 //! choice is remembered per user. Extends BL1193 (session chooser UI) with
 //! the greetd StartSession path and per-user persistence.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use crate::login::{discover_sessions, GreeterUser, LoginState, SessionChoice};
 use sankasi_greetd_ipc::codec::SyncCodec;

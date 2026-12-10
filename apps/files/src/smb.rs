@@ -9,6 +9,7 @@
 //! - `disconnect()`: unmount an active SMB mount
 //! - `list_connections()`: enumerate active SMB mounts
 //! - `is_smb_available()`: check if gio or mount.cifs is available
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use std::path::{Path, PathBuf};
 

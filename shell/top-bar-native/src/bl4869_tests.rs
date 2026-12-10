@@ -4,7 +4,9 @@
 //! airplane glyph while Airplane Mode is on. The the test laptop review showed the tiny red
 //! triangle covering the signal arcs on a healthy Wi-Fi link.
 
+#[allow(unused_imports)] // BL4845 warnings sweep
 use crate::bar::ConnectivityState;
+#[allow(unused_imports)] // BL4845 warnings sweep
 use crate::draw;
 
 /// BL4869: source-text test — the overlay guard in paint_network_slot keys off

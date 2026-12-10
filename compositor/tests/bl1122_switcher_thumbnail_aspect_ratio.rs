@@ -144,7 +144,7 @@ fn bl1122_wide_window_thumbnail_preserves_aspect_ratio() {
 
     // Measure the thumbnail region within the first card's well area.
     let well_top = (panel.y + 12) as u32; // INSET=12 from top of card
-    let well_bottom = well_top + 172; // THUMB_H=172
+    let _well_bottom = well_top + 172; // THUMB_H=172
     let well_left = (panel.x + 12) as u32;
     let well_right = well_left + 304; // CARD_W - 2*INSET = 304
 
@@ -205,7 +205,7 @@ fn bl1122_tall_window_thumbnail_preserves_aspect_ratio() {
     let well_top = (panel.y + 12) as u32;
     let well_bottom = well_top + 172;
     let well_left = (panel.x + 12) as u32;
-    let well_right = well_left + 304;
+    let _well_right = well_left + 304;
 
     let hspan = measure_horizontal_span(&frame, &reference, w, h, well_top, well_bottom, 30)
         .expect("BL1122: must find thumbnail pixels in well");
@@ -326,7 +326,7 @@ fn bl1122_different_windows_have_different_thumbnail_proportions() {
     let card2_left = card1_left + 328 + 16; // CARD_W=328, GAP=16
 
     let well_top = (panel.y + 12) as u32;
-    let well_bottom = well_top + 172;
+    let _well_bottom = well_top + 172;
 
     // Measure each card's thumbnail height.
     let h1 = measure_vertical_span(&frame, &reference, w, h, card1_left + 12, card1_left + 304, 30)

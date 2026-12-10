@@ -3,6 +3,7 @@
 //! selection (what Select All or Copy last put in the clipboard, while it is still what the terminal shows), so a screen reader reads the
 //! prompt and speaks new output as `TextChanged` events as the shell prints it. Keys stay the shell's; assistive technology
 //! switches tabs through the tab nodes' action.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 #[cfg(test)]
 use crate::config::TermConfig;

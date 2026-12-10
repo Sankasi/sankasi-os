@@ -2,7 +2,6 @@
 //! Map uses muted projection with accent pin for selected zone (200×120 px).
 //! NTP server list shows round-trip latency within 3 seconds.
 
-use super::*;
 use crate::panels::datetime::{city_map_position, ntp_latency_ms, draw_timezone_map, draw_ntp_servers};
 use sankasi_toolkit::render::Renderer;
 use sankasi_toolkit::text::FontCache;

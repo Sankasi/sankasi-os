@@ -2,6 +2,7 @@
 //! pixmaps, an absolute path: sankasi_app_discovery::resolve_icon), decoded (PNG or SVG) at the tile's physical size and kept.
 //! A grid with no icon at all (only text, as the test machine showed) came from asking the bar's own vector icon set for names like
 //! `sankasi-files` and `htop`, which it does not have.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 use std::collections::HashMap;
 use std::path::Path;
 use tiny_skia::{Pixmap, PixmapPaint, Transform};

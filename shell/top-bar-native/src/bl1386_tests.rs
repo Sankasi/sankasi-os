@@ -1,5 +1,6 @@
 //! BL1386: §2.4 sliders (volume, brightness) — 200 px wide (the volume popover's track is 160 px since BL3930/BL3967), 20 px track, 16×16 pill thumb,
 //! accent fill, border unfilled. Measures real rendered pixels at multiple scales in both themes.
+#[allow(unused_imports)] // BL4845 warnings sweep
 use super::*;
 use crate::draw::draw_popover_slider;
 use crate::volume_slider::volume_track;
@@ -61,6 +62,7 @@ fn bl1386_slider_dimensions_and_token_colours() {
                 let thumb_d = spec::slider_thumb();
                 let track_top = cy - track_h / 2.0;
                 let track_bot = cy + track_h / 2.0;
+                #[allow(unused_variables)] // BL4845 warnings sweep
                 let thumb_cx = t.x + t.w * frac.clamp(0.0, 1.0);
 
                 // Track height: verify the track spans exactly 20 px by checking that

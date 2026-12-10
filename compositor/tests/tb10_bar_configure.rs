@@ -18,7 +18,7 @@
 
 use sankasi_compositor::state::{CompositorState, OutputConfig};
 use sankasi_compositor::wayland_socket::WaylandSocket;
-use std::io::{BufRead, Read};
+use std::io::Read;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
@@ -137,6 +137,7 @@ fn bar_commits_1920x28_buffer_within_1_second() {
     let deadline = Duration::from_secs(1);
     let mut configure_seen = false;
     let mut buffer_committed = false;
+    #[allow(unused_assignments)] // BL4845 warnings sweep
     let mut stderr_so_far = String::new();
 
     while t0.elapsed() < deadline && !(configure_seen && buffer_committed) {

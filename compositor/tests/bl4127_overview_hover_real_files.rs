@@ -216,7 +216,7 @@ fn gpu_released_thumbnail(hover: bool) -> (Vec<u8>, sankasi_compositor::state::R
     let gl = GlContext::new(None).expect("surfaceless Mesa EGL");
     let target = OffscreenTarget::new(&gl.gl, pw, ph).unwrap();
     let mut gpu = GpuCompositor::new(gl, Target::Offscreen(target), (pw, ph), true).unwrap();
-    let mut step = |f: &mut Fixture, gpu: &mut GpuCompositor, ms: u64| {
+    let step = |f: &mut Fixture, gpu: &mut GpuCompositor, ms: u64| {
         let until = Instant::now() + Duration::from_millis(ms);
         while Instant::now() < until {
             pump(&mut f.socket, &mut f.state, 25);

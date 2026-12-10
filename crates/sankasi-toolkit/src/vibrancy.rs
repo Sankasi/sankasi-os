@@ -26,6 +26,11 @@ pub mod proto {
 pub const MATERIAL_SIDEBAR: u32 = 0;
 pub const MATERIAL_POPOVER: u32 = 1;
 pub const MATERIAL_CHROME: u32 = 2;
+/// BL5132 (loop26/app-window-bodies-glass): the shared window body material —
+/// Files list background, Terminal canvas surround, Settings content plane.
+/// Uses `material.regular` tokens so the body carries the same saturated frost
+/// as the title bar chrome, with wallpaper colour bleed at a readable opacity.
+pub const MATERIAL_BODY: u32 = 3;
 pub type Region = (i32, i32, u32, u32, u32);
 
 /// The local selection wash used on acrylic content surfaces.

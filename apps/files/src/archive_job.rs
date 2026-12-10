@@ -3,6 +3,7 @@
 //! sooner; cancelling stops the tool and removes everything the job wrote, so no partial archive or half-extracted folder is left. Extraction
 //! goes into a staging folder next to the destination and is merged into it with the person's answer for names that already exist (skip,
 //! replace, rename), so a cancelled or failed run changes nothing. The window shows the progress in its status bar; this module is the engine.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
@@ -305,6 +306,7 @@ fn run_compress(sh: &Arc<Shared>, started: Instant, source: &Path, dir: &Path, f
     // 7z writes "  42%" with carriage returns; zip and tar write one name per line
     let mut buf = Vec::new();
     let mut r = BufReader::new(reader);
+    #[allow(unused_assignments)] // BL4845 warnings sweep
     let mut last_file = String::new();
     loop {
         buf.clear();

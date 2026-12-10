@@ -62,16 +62,18 @@ fn bl1583_three_panes_have_one_header_geometry_and_no_host_chrome_outside_the_fo
         let mark = ink_bbox(&r, header::MARK_X - 2, header::TITLE_X - 2, row.0, row.1, surf).expect("the mark is drawn");
         marks.push(mark);
         assert_eq!((mark.2 - mark.0 + 1, mark.3 - mark.1 + 1), (20, 20), "{panel:?}: the mark is the 20 px enclosure");
-        // the title and the description share a baseline: measure each run's baseline row
+        // BL5059: the title row holds only the mark and the title; the description is the calm line below the row
         let head = header::of(panel);
         assert!(!head.description.is_empty(), "{panel:?} supplies a one-line description");
-        let mut font = FontCache::with_weight(20.0, 600);
+        let font = FontCache::with_weight(20.0, 600);
         let title_w = font.measure(&head.title).ceil() as i32;
         let title_base = baseline_row(&r, header::TITLE_X, header::TITLE_X + title_w, 0, row.1, surf);
-        let desc_x = header::TITLE_X + title_w + header::DESCRIPTION_GAP;
-        let desc_base = baseline_row(&r, desc_x, desc_x + 150, 0, row.1, surf);
-        assert!(desc_base > 0, "{panel:?}: the description is drawn");
-        assert_eq!(title_base, desc_base, "{panel:?}: description sits on the title baseline");
+        assert!(title_base > 0, "{panel:?}: the title is drawn");
+        // the description: its own line under the row, left-aligned with the title (band ends before the body at row+24)
+        let desc_base = baseline_row(&r, header::TITLE_X, header::TITLE_X + 300, row.1, row.1 + 16, surf);
+        assert!(desc_base > row.1, "{panel:?}: the description hangs below the title row");
+        assert!((row.1 + header::DESCRIPTION_LINE_DROP - 2..=row.1 + header::DESCRIPTION_LINE_DROP).contains(&desc_base),
+            "{panel:?}: the description sits the fixed drop under the row (got {desc_base})");
         baselines.push(desc_base);
         // the host has no footer: the bottom strip of the detail area and of the sidebar is the plain surface
         let stride = r.size_px().0 as i32;
@@ -80,8 +82,8 @@ fn bl1583_three_panes_have_one_header_geometry_and_no_host_chrome_outside_the_fo
         for x in (260..(w as i32 - 20)).step_by(7) {
             assert_eq!(r.pixels()[(bottom * stride + x) as usize], detail_ref, "{panel:?}: host chrome at the bottom of the detail area x={x}");
         }
-        // and nothing but the header sits in the title row right of the description
-        let after = desc_x + 150 + 200;
+        // nothing else sits in the title row right of the title
+        let after = header::TITLE_X + title_w + 12;
         // BL2069: the sidebar collapse control is the one other thing in the row, at its right end
         // BL3900: and the pane's "Learn more" link, which sits left of that control
         let right = crate::panels::settings_links::learn_more_rect(crate::learn_more_area_w(w), crate::layout::ROW_H as u32).0 as i32 + 240 - 2;

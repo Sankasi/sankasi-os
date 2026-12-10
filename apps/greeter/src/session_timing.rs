@@ -19,6 +19,7 @@
 //!   sound file. Returns immediately. In tests, records the call instead.
 //! - Sound file: `/usr/share/sounds/sankasi/login.ogg` (falls back to silent).
 //! - Must not block the greeter UI thread.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use std::sync::{Arc, Mutex};
 use std::time::Instant;

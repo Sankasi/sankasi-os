@@ -2,6 +2,7 @@
 //!
 //! On when `SANKASI_TOPBAR_DEBUG=1` is set or the flag file `~/.config/sankasi/topbar-debug` exists. Lines go to
 //! `~/.local/state/sankasi/topbar-debug.log`. Off: one cached bool per 500 ms.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use std::io::Write;
 use std::path::PathBuf;

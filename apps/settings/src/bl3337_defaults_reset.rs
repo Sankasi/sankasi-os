@@ -6,6 +6,7 @@
 //! undo stores previous values in memory (not on disk).
 //!
 //! Motion: confirmation dialog enter uses slow token (360 ms) per look-and-feel.md §9.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 /// BL3337: Slow token duration for confirmation dialog enter animation (look-and-feel.md §9).
 pub const CONFIRM_ANIM_MS: u64 = 360;

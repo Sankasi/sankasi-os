@@ -2,6 +2,7 @@
 //! `~/.config/sankasi/desktop.json` as `launcher_order` (an array of keys: a desktop id, or `folder:<name>`) and `launcher_folders`
 //! (`[{"name": "Work", "apps": ["id", ...]}]`). Everything here is pure (no display, no disk but the read-modify-write helpers) so
 //! dragging, dropping and renaming are tested as data.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use sankasi_app_discovery::DiscoveredApp;
 

@@ -65,7 +65,9 @@ fn bl2023_open_calendar_is_offered_only_when_a_calendar_application_is_installed
         let (offered, h_with) = paint_popup(&installed, false, scale);
         assert!(pd::calendar_action_rect(&none, 320.0).is_none(), "no action without an installed calendar");
         let rect = pd::calendar_action_rect(&installed, 320.0).expect("the action is there when one is installed");
-        assert_eq!(h_with as f32, (rect.1 + rect.3 + pd::PAD).ceil(), "the popover grows to hold it");
+        // BL4932: the Date & Time settings… link sits under the action, so the height is link.top + link.h + PAD, not action + PAD.
+        let link = pd::calendar_link(&installed);
+        assert_eq!(h_with as f32, (link.top + link.h + pd::PAD).ceil(), "the popover grows to hold it");
         assert!(h_with > h_none);
         // the pixels of the action's row: painted when offered, the plain popup there when not
         let blank = paint_popup(&pd::PopupContent { cal_action: false, cal_events: 0, ..Default::default() }, false, scale).0;

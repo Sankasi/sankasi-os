@@ -1,4 +1,5 @@
 //! Volume slider geometry shared by drawing, pointer dispatch and input tests.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 /// BL4074: the volume track's width in logical px, restored to the spec's 200 px
 /// (look-and-feel §2.4). BL3930 had reduced it to 160 but design defect-hunt

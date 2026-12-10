@@ -4,6 +4,7 @@
 //! (never colour alone) in the list, grid, Inspector and conflict dialog, and can be changed from Properties by
 //! someone who may write the file; every change is written to the audit log. The badge's final look is design-pending:
 //! it uses existing icons and the accent/danger/muted tokens.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use sankasi_toolkit::icons::{blit_icon, IconCache};
 use sankasi_toolkit::render::Renderer;

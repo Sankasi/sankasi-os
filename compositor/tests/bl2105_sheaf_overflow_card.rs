@@ -12,7 +12,7 @@ use std::path::PathBuf;
 
 use sankasi_desktop_actions::sheaf::a11y::{self, Role};
 use sankasi_desktop_actions::sheaf::arc::{Point, Rect, CARD_H, CARD_W};
-use sankasi_desktop_actions::sheaf::cap::{plan, CardKind, MAX_CARDS, OVERFLOW_ITEM_CARDS};
+use sankasi_desktop_actions::sheaf::cap::{plan, MAX_CARDS, OVERFLOW_ITEM_CARDS};
 use sankasi_desktop_actions::sheaf::input::{Action, Pointer, SheafSet};
 use sankasi_desktop_actions::sheaf::state::SheafState;
 

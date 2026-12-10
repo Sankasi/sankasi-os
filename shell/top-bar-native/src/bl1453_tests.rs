@@ -1,7 +1,9 @@
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 /// BL1453: only one top-bar popover may be open at a time; opening another
 /// must close the first. Headless state test calls toggle_popup for two
 /// different PopupKinds sequentially and asserts only the second is visible
 /// via popup_kind(), confirming mutual exclusion logic.
+#[allow(unused_imports)] // BL4845 warnings sweep
 use super::*;
 
 /// Helper: construct a minimal State suitable for popup tests without a

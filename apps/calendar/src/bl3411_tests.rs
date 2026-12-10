@@ -1,7 +1,7 @@
 //! BL3411: Ctrl+F focuses the event search field in Calendar.
 
 use crate::ui::CalendarUi;
-use chrono::{Local, NaiveDate};
+use chrono::Local;
 use sankasi_calendar::Store;
 
 fn make_ui() -> CalendarUi {

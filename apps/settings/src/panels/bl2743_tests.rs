@@ -1,11 +1,7 @@
 //! BL2743: Tests for display mirroring — mismatch warning, toggle persistence,
 //! and extended workspace / night-light-per-display disable when mirroring is active.
 
-use super::*;
 use crate::panels::hits;
-use sankasi_toolkit::render::Renderer;
-use sankasi_toolkit::text::FontCache;
-use sankasi_ui::theme::Theme;
 
 /// Helper: create a minimal two-monitor MonInfo list with given resolutions.
 fn make_infos(primary_res: (u32, u32), secondary_res: (u32, u32), secondary_mirrored: bool) -> Vec<crate::panels::MonInfo> {

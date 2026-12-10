@@ -6,9 +6,11 @@
 //! animation (220 ms per look-and-feel.md §9); undo available for 30 s via
 //! toast notification. Design decision: toast position bottom-right, 16 px
 //! margin, `fast` enter (140 ms).
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use std::os::unix::fs::PermissionsExt;
 #[cfg(test)]
+#[allow(unused_imports)] // BL4845 warnings sweep
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -309,7 +311,7 @@ mod bl3447_tests {
         std::fs::write(trash_subdir.join("main.rs"), "fn main() {}").unwrap();
 
         let original = tmp.path().join("restored_project");
-        let result = restore_from_trash(&trash_subdir, &original).unwrap();
+        let _result = restore_from_trash(&trash_subdir, &original).unwrap();
         assert!(original.is_dir(), "BL3447: restored directory must exist");
         assert!(original.join("main.rs").exists(), "BL3447: directory contents must be restored");
     }

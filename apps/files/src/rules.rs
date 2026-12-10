@@ -1,3 +1,4 @@
+#![allow(deprecated)] // filetime::set_file_mtime: std::fs::set_times is still unstable (rust #147455)
 //! BL1673: automation rules with a dry run (files-browser-ux.txt p.23, Automation: "Sort Downloads with dry-run
 //! preview", "Archive completed invoices"). A rule is trigger + filter + plan + safety + outcome. Creating or editing
 //! one needs a dry run that lists every planned change, then an explicit first approval; an approved rule runs as normal

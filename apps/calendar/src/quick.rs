@@ -136,7 +136,7 @@ pub fn quick_parse(text: &str, today: NaiveDate) -> Option<QuickEvent> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::Datelike;
+    
 
     fn today() -> NaiveDate {
         NaiveDate::from_ymd_opt(2026, 3, 14).unwrap() // a Saturday

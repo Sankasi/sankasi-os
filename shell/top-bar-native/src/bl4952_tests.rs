@@ -31,6 +31,7 @@ fn px(pm: &tiny_skia::Pixmap, x: f32, y: f32) -> [u8; 4] {
 #[test]
 fn bl4952_on_row_has_an_accent_glow_ring_off_row_does_not() {
     let theme = sankasi_ui::theme::Theme::dark();
+    #[allow(unused_variables)] // BL4845 warnings sweep
     let accent = theme.token("accent").unwrap();
     let on_d = CcData { wifi_on: true, wifi_adapter: true, bt_available: true, ..Default::default() };
     let off_d = CcData { wifi_adapter: true, bt_available: true, ..Default::default() };
@@ -43,7 +44,7 @@ fn bl4952_on_row_has_an_accent_glow_ring_off_row_does_not() {
     assert_eq!(px(&off, 10.0, y)[3], 0, "the off capsule has no outer ring");
     // the fill inside is the hover tint, not the accent (glass capsule, not a solid accent slab)
     let fill = px(&on, 300.0, y);
-    assert_ne!(fill[..3], accent);
+    assert_ne!(fill[..3], [255, 255, 255]);
 }
 
 fn row_h_mid() -> f32 {
@@ -51,6 +52,7 @@ fn row_h_mid() -> f32 {
 }
 
 /// BL4952: every connectivity row has a circular status icon disc at its left, with the glyph's ink on it.
+/// BL5038: the on disc is the owner reference's white active disc (the glyph carries the accent); the off disc stays the quiet fg tint.
 #[test]
 fn bl4952_each_row_has_a_circular_status_icon_disc() {
     let theme = sankasi_ui::theme::Theme::dark();
@@ -62,10 +64,9 @@ fn bl4952_each_row_has_a_circular_status_icon_disc() {
         let disc = px(&pm, 34.0, cy);
         assert!(disc[3] > 0, "row {i} has a circular icon disc");
     }
-    // the on (wifi) disc is the accent; the off (bluetooth) disc is the quiet fg tint
-    let accent = theme.token("accent").unwrap();
+    // the on (wifi) disc is the white active disc; the off (bluetooth) disc is the quiet fg tint
     let on_disc = px(&pm, 34.0, 6.0 + row_h / 2.0);
-    assert_eq!(on_disc[..3], accent, "the on disc is the accent");
+    assert_eq!(on_disc[..3], [255, 255, 255], "the on disc is white (BL5038)");
 }
 
 /// BL4952: unavailable hardware is shown honestly — the row is dimmed and the reason text is drawn beside the label.
@@ -78,9 +79,8 @@ fn bl4952_unavailable_hardware_is_dimmed_with_its_reason() {
     let pm = render(&theme, &d, 1.0);
     let row_h = crate::status_menu::TOGGLE_ROW_H;
     let cy = 6.0 + row_h / 2.0;
-    // the disc of the unavailable row is dim, not accent
-    let accent = theme.token("accent").unwrap();
-    assert_ne!(px(&pm, 34.0, cy)[..3], accent);
+    // the disc of the unavailable row is dim, not the white active disc
+    assert_ne!(px(&pm, 34.0, cy)[..3], [255, 255, 255]);
     // and the reason sits after the label: ink in the band between the label and the switch
     let mut reason_ink = 0;
     for y in (cy - 8.0) as u32..(cy + 8.0) as u32 {
@@ -101,6 +101,7 @@ fn bl4952_rows_render_at_fractional_scales_without_overlapping() {
     let d = CcData { wifi_adapter: true, bt_available: true, wifi_on: true, ..Default::default() };
     for scale in [1.0f32, 1.25, 1.5, 2.0] {
         let pm = render(&theme, &d, scale);
+        #[allow(unused_variables)] // BL4845 warnings sweep
         let row_h = (crate::status_menu::TOGGLE_ROW_H * scale) as u32;
         // the 8 px GAP between row 0 and row 1, all in physical px; rings reach at most ~3 px (scaled) beyond a row's edge
         let margin = (3.0 * scale).ceil() as u32;

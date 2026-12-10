@@ -2,6 +2,7 @@
 //! navigates sidebar to Display pane via role="page tab" name="Display", activates it,
 //! then verifies the first toggle (Night light) has role="switch" with state reflecting
 //! current value; all within base transition (220 ms ± 30 ms) per look-and-feel.md §9.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use super::*;
 use sankasi_toolkit::focus::FocusManager;

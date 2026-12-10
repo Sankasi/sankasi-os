@@ -3,7 +3,6 @@
 //! local time are on screen when the step opens (the selection is scrolled into
 //! view) — and the search field covers regions beyond the locale's suggestions.
 
-use super::*;
 use crate::state::InstallerState;
 use crate::timezone_screen;
 use crate::zone_list::{self, Row};
@@ -45,7 +44,7 @@ fn bl4744_the_drawn_frame_shows_the_checked_city_identifier_and_local_time() {
     // The checkmark of the checked city is drawn in the text-link colour; the
     // full identifier and local time ride the same caption line.
     let pixels = buf.pixels();
-    let (w, h) = buf.size_px();
+    let (_w, _h) = buf.size_px();
     let link = sankasi_toolkit::render::rgb_to_u32(theme.token("text_link").unwrap_or(theme.accent));
     let mut link_pixels = 0u32;
     for p in pixels.iter() {

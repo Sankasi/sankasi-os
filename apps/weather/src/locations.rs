@@ -3,6 +3,7 @@
 //! Locations are stored as a JSON array of `Place` at
 //! `$XDG_STATE_HOME/sankasi/weather-locations.json`. Writes use the
 //! write-to-tmp + rename pattern for crash safety.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use crate::model::Place;
 use std::path::PathBuf;

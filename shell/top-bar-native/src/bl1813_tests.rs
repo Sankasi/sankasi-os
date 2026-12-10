@@ -5,6 +5,7 @@
 //! record `muted` as the canonical off-track token for both switches,
 //! superseding the earlier `border` treatment from the status-menu spec.
 
+#[allow(unused_imports)] // BL4845 warnings sweep
 use super::*;
 use crate::draw::draw_status_switch;
 use sankasi_toolkit::controls::{self, spec};
@@ -41,7 +42,8 @@ fn settings_px(buf: &Renderer, x: f32, y: f32, scale: f32) -> [u8; 3] {
 #[test]
 fn bl1813_dnd_and_settings_off_track_resolve_same_switch_off_token() {
     for theme in [sankasi_ui::theme::Theme::dark(), sankasi_ui::theme::Theme::light()] {
-        let expected = theme.token("switch_off").or_else(|| theme.token("muted")).expect("BL1813: theme must define `switch_off` or `muted`");
+        // BL4726 (design loop 7): the off track is the standard neutral track, not the blue-tinted muted token
+        let expected = sankasi_toolkit::standard::switch_track(false, true, theme.dark);
         for scale in [1.0_f32, 2.0] {
             let (sw, sh) = (crate::status_menu::TOGGLE_W, crate::status_menu::TOGGLE_H);
             let mut shell = panel(&theme, scale);
@@ -77,6 +79,7 @@ fn bl1813_dnd_and_settings_on_track_resolve_same_accent_token() {
     for theme in [sankasi_ui::theme::Theme::dark(), sankasi_ui::theme::Theme::light()] {
         let expected = theme.accent;
         for scale in [1.0_f32, 2.0] {
+            #[allow(unused_variables)] // BL4845 warnings sweep
             let (sw, sh) = (crate::status_menu::TOGGLE_W, crate::status_menu::TOGGLE_H);
             let mut shell_on = panel(&theme, scale);
             draw_status_switch(&mut shell_on, 10.0, 8.0, 1.0, &theme, scale);

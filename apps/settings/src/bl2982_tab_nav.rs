@@ -4,6 +4,7 @@
 //! Ctrl+Tab / Ctrl+Shift+Tab and left/right arrows when tab bar focused.
 //! Each tab has visible 2-colour focus ring. Enter or Space activates tab.
 //! Focus moves to first control in new pane within one frame (<=16 ms).
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use std::time::Instant;
 

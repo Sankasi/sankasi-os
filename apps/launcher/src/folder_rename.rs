@@ -2,6 +2,7 @@
 //! name with shake animation (3 cycles × 80 ms); tile labels truncate at 24
 //! characters with ellipsis but store the full string. Design decision per
 //! look-and-feel.md §2.2 tile label rules.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 /// Maximum number of characters displayed in a folder tile label before
 /// truncation with ellipsis. The full name is always stored.

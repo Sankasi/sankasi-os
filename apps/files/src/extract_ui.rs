@@ -3,6 +3,7 @@
 //! for its password first (360 x 200, an 18 px eye toggle with a 28 x 28 hit target, Extract disabled while the field is empty); names
 //! that already exist ask what to do, one by one or for all (400 x 280: Skip, Replace in the danger colour, Keep Both, "Apply to all
 //! conflicts"). The job itself is `archive_job::extract_plan`, shown in the status bar like a compression.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use crate::archive_job::{self, Entry, ListError, Listing, Plan, Resolution};
 use crate::controls::{self, Act};
@@ -665,7 +666,7 @@ pub fn draw_conflict(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, st
     };
     let nsize = st.dialog.nodes.iter().find(|n| n.path == name).map(|n| crate::view::format_size(n.size)).unwrap_or_default();
     let (c1, c2) = (dx + PAD, dx + CONFLICT_W / 2 + 10);
-    for (x, head, lines) in [(c1, "Existing file", [esize, edate]), (c2, "New file (in the archive)", [nsize, "\u{2014}".to_string()])] {
+    for (x, head, lines) in [(c1, "Existing file", [esize, edate]), (c2, "New file (in the archive)", [nsize, "-".to_string()])] {
         text_at(buf, &mut cap, head, x, l.columns_y, 16, secondary);
         for (i, t) in lines.iter().enumerate() {
             let fit = crate::view::fit_cell_text(&mut cap, t, CONFLICT_W / 2 - 30);

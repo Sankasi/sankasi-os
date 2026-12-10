@@ -7,7 +7,7 @@
 //! correctly reports zero composition work when idle.
 
 use sankasi_compositor::damage_stats::DamageStats;
-use sankasi_compositor::state::{CompositorState, OutputConfig, Rect};
+use sankasi_compositor::state::{CompositorState, OutputConfig};
 
 /// Build a headless compositor state with a single 1920×1080 output and no windows.
 fn headless_state() -> CompositorState {
@@ -22,7 +22,7 @@ fn headless_state() -> CompositorState {
 
 #[test]
 fn bl1007_idle_desktop_records_zero_composed_frames() {
-    let state = headless_state();
+    let _state = headless_state();
 
     // With no windows and no input, the damage stats should start at zero.
     // The DamageStats default is all zeros; the compositor only increments

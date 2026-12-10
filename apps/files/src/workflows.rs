@@ -5,6 +5,7 @@
 //! - Backup with retention: copy chosen folders to dated version folders, verify each file by hash, then keep the newest N
 //!   versions and the newest one of every month. A dry run lists what would be pruned; a backup that failed never prunes.
 //! All copying goes through `Transport`, so a test can corrupt or fail a copy exactly where a real disk or network would.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 use ring::{aead, pbkdf2, rand::{SecureRandom, SystemRandom}};
 use sha2::{Digest, Sha256};
 use std::io::{Read, Write};

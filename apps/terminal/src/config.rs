@@ -4,6 +4,7 @@
 //! shortcuts (font size) are saved immediately so they survive restarts. The
 //! `theme_mode` field supports `"system"` (follow OS light/dark), `"dark"`, or
 //! `"light"`; live-apply is handled by the caller re-reading the config.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use std::path::PathBuf;
 

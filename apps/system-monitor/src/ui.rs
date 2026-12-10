@@ -1,6 +1,7 @@
 //! The System Monitor window (docs/design/system-monitor.md): the tab bar, the Processes table with its search and End Process, the
 //! Performance graphs, the Energy list, the End / Kill confirmation and the context menu. Every colour is a theme token; motion uses the
 //! look-and-feel section 9 durations (instant 80, fast 140, slow 360 ms) and nothing moves under Reduce Motion.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use crate::energy::{fmt_duration, group_digits};
 use crate::model::{Col, Kill, Monitor, Tab, HISTORY_SECS};
@@ -556,7 +557,7 @@ impl MonitorUi {
         let w = self.w();
         if !self.mon.energy_known && self.mon.ledger.is_empty() {
             // BL3264: a desktop without a battery says an em dash, not a zero
-            text_center(buf, &mut fonts.body, (0, TAB_H, w, self.h() - TAB_H), "\u{2014}", tok(theme, "text_secondary"));
+            text_center(buf, &mut fonts.body, (0, TAB_H, w, self.h() - TAB_H), "-", tok(theme, "text_secondary"));
             return;
         }
         let pad = 16;
@@ -605,10 +606,10 @@ impl MonitorUi {
     fn card_title_and_badge(&self, g: usize) -> String {
         let mon = &self.mon;
         match g {
-            0 => mon.cpu.samples().last().map(|v| format!("{:.1}%", v * 100.0)).unwrap_or_else(|| "\u{2014}".into()),
-            1 => mon.last_stats.as_ref().map(|s| format!("{} of {}", fmt_mem(s.mem_total_bytes.saturating_sub(s.mem_available_bytes)), fmt_mem(s.mem_total_bytes))).unwrap_or_else(|| "\u{2014}".into()),
-            2 => mon.disk.samples().last().map(|v| fmt_rate(*v)).unwrap_or_else(|| "\u{2014}".into()),
-            _ => mon.net.samples().last().map(|s| format!("Up {}  Down {}", fmt_kbps(s.upload_kbps), fmt_kbps(s.download_kbps))).unwrap_or_else(|| "\u{2014}".into()),
+            0 => mon.cpu.samples().last().map(|v| format!("{:.1}%", v * 100.0)).unwrap_or_else(|| "-".into()),
+            1 => mon.last_stats.as_ref().map(|s| format!("{} of {}", fmt_mem(s.mem_total_bytes.saturating_sub(s.mem_available_bytes)), fmt_mem(s.mem_total_bytes))).unwrap_or_else(|| "-".into()),
+            2 => mon.disk.samples().last().map(|v| fmt_rate(*v)).unwrap_or_else(|| "-".into()),
+            _ => mon.net.samples().last().map(|s| format!("Up {}  Down {}", fmt_kbps(s.upload_kbps), fmt_kbps(s.download_kbps))).unwrap_or_else(|| "-".into()),
         }
     }
 

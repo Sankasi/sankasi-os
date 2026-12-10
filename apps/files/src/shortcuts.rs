@@ -1,6 +1,7 @@
 //! BL1616: the default shortcut table (docs/design/files-browser-ux.txt p.11). Every command has an id and a
 //! default chord; `~/.config/sankasi/files-shortcuts.conf` rebinds them (`split-view = Ctrl+F3`). Keys are
 //! evdev codes, as everywhere else in Files.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 use crate::dialogs::ActiveDialog;
 use crate::model::FileModel;
 use crate::toolbar::Toolbar;

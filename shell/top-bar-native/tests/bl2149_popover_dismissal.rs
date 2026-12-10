@@ -2,6 +2,7 @@
 //! instantly, not slowly), the keyboard focus is where it should be afterwards (Escape: on the button that opened it; an outside
 //! click: nowhere, the pointer drove it), and the next opening starts from the closed state with nothing left over. The bar runs
 //! with motion on, so the close is the real 80 ms fade; "focused" is the `focused` flag of the bar's published accessibility node.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 use sankasi_compositor::{
     backend::Presented,
     inspect::A11y,

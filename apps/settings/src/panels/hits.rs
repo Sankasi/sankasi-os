@@ -2,6 +2,7 @@
 //! so the hit area can never drift from the drawing (the old hard-coded offsets in `state.rs` did). A click looks the
 //! point up here and the action runs through [`perform`]; every performed action is also recorded (tests and the the test machine
 //! debug log read it).
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use std::cell::RefCell;
 
@@ -15,6 +16,8 @@ pub enum Act {
     /// BL4958: run the one-click network diagnostic, copy the addresses, and the airplane-mode toggle.
     NetworkDiagnose,
     NetworkCopyAddresses,
+    /// BL5080: open the captive portal sign-in page from the degraded status card.
+    NetworkOpenPortal,
     AirplaneToggle,
     /// BL2271: the Bluetooth power switch, the scan button and a device row (pair, then connect, then disconnect)
     BluetoothPower,
@@ -782,6 +785,19 @@ pub fn perform(act: &Act) -> Result<String, String> {
         Act::NetworkRetry => {crate::network::retry(); Ok("Retrying".into())}
         // BL4958: one-click diagnostic — starts the probes in a background thread; the pane polls.
         Act::NetworkDiagnose => {crate::network::diagnostics::start(); Ok("Running the network diagnostic…".into())}
+        // BL5080: degraded connection — open the captive portal sign-in page (the
+        // connectivity check target) in the default browser.
+        Act::NetworkOpenPortal => {
+            let url = crate::network::diagnostics::portal_url();
+            std::process::Command::new("xdg-open")
+                .arg(&url)
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .spawn()
+                .map(|_| format!("Opening the sign-in page ({url})"))
+                .map_err(|e| format!("The browser could not open: {e}"))
+        }
         // BL4958: copy the active addresses (Wi-Fi IP, wired IP, gateway) to the clipboard.
         Act::NetworkCopyAddresses => {
             let text = crate::network::diagnostics::addresses_text();
@@ -1379,8 +1395,8 @@ pub fn perform(act: &Act) -> Result<String, String> {
             let enabled = !cfg.keyboard_repeat_enabled;
             dc::set_keyboard_repeat_enabled(enabled).map(|_| format!("repeat keys {}", if enabled { "on" } else { "off" }))
         }
-        // BL3380: the preview field is visual-only; key-hold repeat is handled by the compositor's wl_keyboard.repeat_info.
-        Act::RepeatPreview { .. } => Ok("preview".into()),
+        // BL5082: clicking the repeat test field focuses it; BL3380 key-hold repeat stays the compositor's wl_keyboard.repeat_info.
+        Act::RepeatPreview { .. } => { set_repeat_test_focused(true); Ok("preview".into()) }
         Act::Wallpaper(name) => {
             crate::wallpaper_pane::apply_pick(&crate::wallpaper_pane::target(), name).map(|_| format!("wallpaper {name}"))
         }
@@ -2131,6 +2147,45 @@ pub fn shortcut_search_key(keycode: u32) -> bool {
     }
 }
 
+/// BL5082: the key-repeat test field's typed text and focus, the same shape as the shortcuts search.
+thread_local! {
+    static REPEAT_TEST: RefCell<String> = RefCell::new(String::new());
+    static REPEAT_TEST_FOCUS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+pub fn repeat_test_focused() -> bool {
+    REPEAT_TEST_FOCUS.with(|f| f.get())
+}
+
+pub fn set_repeat_test_focused(on: bool) {
+    REPEAT_TEST_FOCUS.with(|f| f.set(on));
+}
+
+pub fn repeat_test_text() -> String {
+    REPEAT_TEST.with(|s| s.borrow().clone())
+}
+
+/// BL5082: a typed character goes into the focused key-repeat test field. True when it was taken.
+pub fn repeat_test_type(ch: char) -> bool {
+    if !repeat_test_focused() || ch.is_control() {
+        return false;
+    }
+    REPEAT_TEST.with(|s| s.borrow_mut().push(ch));
+    true
+}
+
+/// BL5082: Backspace deletes in the focused test field, Esc clears and leaves it. True when the key was used.
+pub fn repeat_test_key(keycode: u32) -> bool {
+    if !repeat_test_focused() {
+        return false;
+    }
+    match keycode {
+        14 => { REPEAT_TEST.with(|s| { s.borrow_mut().pop(); }); true }
+        1 => { REPEAT_TEST.with(|s| s.borrow_mut().clear()); set_repeat_test_focused(false); true }
+        _ => false,
+    }
+}
+
 pub fn set_note(msg: Option<String>) {
     RECORD_NOTE.with(|n| *n.borrow_mut() = msg);
 }
@@ -2190,7 +2245,7 @@ mod control_name_tests {
 
 #[cfg(test)]
 mod bl3567_brightness_key_tests {
-    use super::*;
+    
 
     /// BL3567: the brightness slider must call set_display_brightness (which writes
     /// the display_brightness key the compositor reads at platform_files.rs:459,711)

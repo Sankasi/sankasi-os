@@ -17,7 +17,7 @@ type Answer = (PathBuf, Result<Arc<Decoded>, String>);
 /// BL3012: `parent_handle`: xdg-foreign handle of the launching app; when set, closing the viewer
 /// returns focus to that app with the same thumbnail selected.
 pub fn run(file: Option<PathBuf>, origin: Option<Rect>, parent_handle: Option<String>) {
-    let mut window = match Window::new_with_size_limits(WindowConfig { title: "Image Viewer \u{2014} Sankasi OS".into(), width: DEFAULT_SIZE.0, height: DEFAULT_SIZE.1, app_id: "sankasi-image-viewer".into() }, (480, 360), (0, 0)) {
+    let mut window = match Window::new_with_size_limits(WindowConfig { title: "Image Viewer - Sankasi OS".into(), width: DEFAULT_SIZE.0, height: DEFAULT_SIZE.1, app_id: "sankasi-image-viewer".into() }, (480, 360), (0, 0)) {
         Ok(w) => w,
         Err(e) => {
             eprintln!("sankasi-image-viewer: no window: {e}");

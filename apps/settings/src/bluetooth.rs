@@ -3,6 +3,7 @@
 //! Provides functions to enable/disable Bluetooth, scan for devices,
 //! pair, connect, and disconnect. Includes a fake backend for testing
 //! without real D-Bus or BlueZ.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use serde::{Deserialize, Serialize};
 use std::sync::{Arc, Mutex};

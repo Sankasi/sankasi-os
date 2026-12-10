@@ -111,7 +111,8 @@ fn bl1953_typing_keeps_the_selected_item_when_it_stays_and_unchanged_rows_keep_t
     let (a, b) = (build_rows(&apps, "se", &panes, &[], &[], 0), build_rows(&apps, "se", &panes, &[], &[], 0));
     assert_eq!(ids(&a), ids(&b), "the same query gives the same identities");
     for r in &typed[1] {
-        assert_eq!(r.item.is_some(), !r.id.starts_with("header:"));
+        // BL5108: the keyboard hint row is the one non-header row that is not selectable
+        assert_eq!(r.item.is_some(), !r.id.starts_with("header:") && r.kind != RowKind::Hint);
     }
 }
 

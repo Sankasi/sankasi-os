@@ -1,6 +1,5 @@
 //! Real installer drawing and input: visible names/flags, filtering and selection.
 use super::*;
-use std::collections::HashSet;
 
 fn frame(
     state: &InstallerState,

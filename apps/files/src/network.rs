@@ -1,4 +1,5 @@
 //! BL1205: asynchronous GVFS network mounts. Only verified local mount paths become places.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 use crate::{dialogs::ActiveDialog, model::FileModel};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -607,7 +608,7 @@ fn store_secret(host: &str, user: &str, password: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// A test that wants its own record of what went to the secret service (parallel tests share TEST_SECRETS).
+// A test that wants its own record of what went to the secret service (parallel tests share TEST_SECRETS).
 #[cfg(test)]
 thread_local! {
     pub(crate) static ISOLATED_SECRETS: std::cell::RefCell<Option<Arc<std::sync::Mutex<Vec<(String, String, String)>>>>> = const { std::cell::RefCell::new(None) };

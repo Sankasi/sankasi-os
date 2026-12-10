@@ -3,6 +3,7 @@
 //! launched often long ago scores lower than one launched a few times today. The count is stored per user next to the recents
 //! (`~/.local/state/sankasi/launcher-frecency`, one `app_id<TAB>count<TAB>last-launch-unix-seconds` line per app).
 //! The clock is always passed in, so a test can set any date.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use std::collections::HashMap;
 

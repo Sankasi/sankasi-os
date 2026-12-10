@@ -5,7 +5,7 @@
 /// 14.16, far exceeding the calm threshold of 2.2, leaving glass with
 /// nothing to read against. sk-bloom-dark replaces it.
 
-use sankasi_compositor::config::platform_files::{self, DEFAULT_WALLPAPER};
+use sankasi_compositor::config::platform_files::DEFAULT_WALLPAPER;
 use std::path::PathBuf;
 use std::process::Command;
 

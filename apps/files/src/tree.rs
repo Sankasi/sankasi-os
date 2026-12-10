@@ -1,6 +1,7 @@
 //! BL1593: tree view mode (files-browser-ux.txt p.09, Mode 07): an expandable folder structure. Expansion, selection and
 //! scroll live in a per-tab `TreeState`, so they survive collapse/expand of a parent and tab switches. Left collapses
 //! (or moves to the parent), Right expands (or moves to the first child).
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use crate::model::Entry;
 use sankasi_toolkit::icons::{blit_icon, IconCache};

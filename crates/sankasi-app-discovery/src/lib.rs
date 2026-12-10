@@ -839,6 +839,77 @@ mod tests {
     // BL28: resolve_icon tests
     // -----------------------------------------------------------------------
 
+    /// The `Icon=` value of a .desktop file (empty string when the file has none or does not parse).
+    fn desktop_icon_name(p: &std::path::Path) -> Option<String> {
+        let text = std::fs::read_to_string(p).ok()?;
+        let mut in_entry = false;
+        for line in text.lines() {
+            let line = line.trim();
+            if line.starts_with('[') {
+                in_entry = line == "[Desktop Entry]";
+                continue;
+            }
+            if in_entry {
+                if let Some(v) = line.strip_prefix("Icon=") {
+                    let v = v.trim();
+                    return Some(v.to_string()).filter(|s| !s.is_empty());
+                }
+            }
+        }
+        None
+    }
+
+    /// BL5088 (loop22/icon-consistency, review 2026-12-09-1544, acceptance): EVERY shipped desktop
+    /// entry resolves to a themed icon through [`resolve_icon_for_size`] — at the launcher's 32 px
+    /// (the 24 px simplified tier) and at 128 px (Store cards, notification plates) — with the
+    /// repository's own Sankasi theme (SANKASI_ICON_BASE_DIRS), so no shipped app ever falls back
+    /// to a generic glyph or a letter tile.
+    #[test]
+    fn bl5088_every_shipped_desktop_entry_resolves_to_a_themed_icon() {
+        let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let theme_icons = repo.join("design/icon-theme");
+        assert!(theme_icons.join("Sankasi/scalable/apps").is_dir(),
+            "the repo's Sankasi theme must exist at {}", theme_icons.display());
+        // SAFETY: tests in this crate run one process at a time (cargo test default); the only
+        // other env touch is the same variable in the same test binary.
+        std::env::set_var("SANKASI_ICON_BASE_DIRS", &theme_icons);
+        // Only the SHIPPED entries: one .desktop per app directly under apps/<name>/,
+        // crates/<name>/ or image/sessions/ — not the test fixtures nested deeper in the tree.
+        let mut entries: Vec<(String, String)> = Vec::new(); // (icon name, source file)
+        for dir in ["apps", "crates", "image/sessions"] {
+            let base = repo.join(dir);
+            let rd = match std::fs::read_dir(&base) { Ok(rd) => rd, Err(_) => continue };
+            for e in rd.flatten() {
+                let p = e.path();
+                if !p.is_dir() {
+                    if p.extension().is_some_and(|x| x == "desktop") {
+                        if let Some(icon) = desktop_icon_name(&p) { entries.push((icon, p.display().to_string())); }
+                    }
+                    continue;
+                }
+                if let Ok(rd2) = std::fs::read_dir(&p) {
+                    for f in rd2.flatten() {
+                        let fp = f.path();
+                        if fp.extension().is_some_and(|x| x == "desktop") {
+                            if let Some(icon) = desktop_icon_name(&fp) { entries.push((icon, fp.display().to_string())); }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(!entries.is_empty(), "no shipped .desktop entries found");
+        let mut misses = Vec::new();
+        for (icon, src) in &entries {
+            for px in [24u32, 128] {
+                if super::resolve_icon_for_size(icon, px).is_none() {
+                    misses.push(format!("{} (Icon={}) at {} px", src, icon, px));
+                }
+            }
+        }
+        assert!(misses.is_empty(), "BL5088: these desktop entries do not resolve to a themed icon: {}", misses.join("; "));
+        std::env::remove_var("SANKASI_ICON_BASE_DIRS");
+    }
+
     #[test]
     fn resolve_icon_empty_returns_none() {
         assert!(super::resolve_icon("").is_none());
@@ -1350,11 +1421,15 @@ mod bl2941_tests {
     #[test]
     fn bl2941_known_icons_resolve() {
         // Spot-check the icons we created for BL2941 plus a few existing ones.
+        // BL5028: the four pre-BL4836 legacy rasters (alarm-clock, map,
+        // multimedia-photo-manager, weather-few-clouds) were dropped from the
+        // themes on purpose by BL4836 (flat house-tile re-raster); the spot-check
+        // now names the icons the themes actually ship.
         let must_resolve = [
-            "alarm-clock",
-            "map",
-            "multimedia-photo-manager",
-            "weather-few-clouds",
+            "sankasi-clock",
+            "sankasi-maps",
+            "sankasi-photos",
+            "sankasi-weather",
             "camera-photo",
             "image-x-generic",
             "sankasi-files",
@@ -1387,6 +1462,7 @@ mod bl4927_tests {
         fs::write(dir.join(format!("{stem}.desktop")), format!("[Desktop Entry]\nType=Application\nName={stem}\n{body}")).unwrap();
     }
 
+    #[allow(dead_code)] // BL4845 warnings sweep
     fn bin(dir: &Path, name: &str) {
         let p = dir.join(name);
         fs::write(&p, "#!/bin/sh\n").unwrap();

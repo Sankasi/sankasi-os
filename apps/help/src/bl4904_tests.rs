@@ -16,14 +16,22 @@ fn home(tag: &str) -> PathBuf {
 fn bl4904_help_startup_theme_honours_large_text() {
     let h = home("large");
     assert_eq!(theme_for_home(Some(&h)).text_scale, 1.0);
-    std::fs::write(h.join(".config/sankasi/desktop.json"), r#"{"large_text": true}"#).unwrap();
+    std::fs::write(
+        h.join(".config/sankasi/desktop.json"),
+        r#"{"large_text": true}"#,
+    )
+    .unwrap();
     assert_eq!(theme_for_home(Some(&h)).text_scale, LARGE_TEXT_SCALE);
 }
 
 #[test]
 fn bl4904_help_startup_theme_honours_increased_contrast() {
     let h = home("hc");
-    std::fs::write(h.join(".config/sankasi/desktop.json"), r#"{"increased_contrast": true}"#).unwrap();
+    std::fs::write(
+        h.join(".config/sankasi/desktop.json"),
+        r#"{"increased_contrast": true}"#,
+    )
+    .unwrap();
     let t = theme_for_home(Some(&h));
     assert!(t.hc && t.reduce_transparency);
 }

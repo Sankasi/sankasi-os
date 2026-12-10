@@ -169,8 +169,13 @@ def move_to(ptr, x, y):
     ptr.syn()
 
 
-def click_at(ptr, x, y, button=e.BTN_LEFT):
+def click_at(ptr, x, y, button=None):
     """Move to (x, y) and click the given button."""
+    # BL5013: the default was e.BTN_LEFT, evaluated at import time — with evdev
+    # missing (the test laptop) the module died with NameError before the wlrctl/socket
+    # fallback could run and every injection failed with a traceback instead.
+    if button is None:
+        button = e.BTN_LEFT
     move_to(ptr, x, y)
     time.sleep(0.3)
     ptr.write(e.EV_KEY, button, 1)
@@ -291,6 +296,13 @@ def main():
     lock_fd = acquire_input_lock()
 
     cmd = sys.argv[1].lower()
+
+    if not HAS_EVDEV:
+        # BL5013: say which command degrades and to what, once, instead of a
+        # traceback (click_at's module-level default) or bare "FAIL" lines.
+        if cmd not in ("click", "move"):
+            print(f"sk-click.py: {cmd} needs python3-evdev (uinput); not installed on this host", file=sys.stderr)
+            sys.exit(1)
 
     if cmd == "move":
         if len(sys.argv) != 4:

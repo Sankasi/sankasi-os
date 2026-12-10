@@ -9,7 +9,7 @@
 /// 4. Enter key copies the numeric result to clipboard (structural check).
 #[cfg(test)]
 mod bl2613_tests {
-    use crate::{draw_frame, try_calc, eval_expr, format_number};
+    use crate::{draw_frame, try_calc, format_number};
     use sankasi_toolkit::render::Renderer;
     use sankasi_toolkit::theme::Theme;
 
@@ -74,24 +74,19 @@ mod bl2613_tests {
         assert!(try_calc("").is_none(), "BL2613: empty query must not produce calc result");
         assert!(try_calc("abc+").is_none(), "BL2613: malformed expression must not produce calc result");
 
-        // Render with a valid expression vs an empty query (no search bar text).
-        // The valid frame must have strictly more non-background pixels in the
-        // calc row band, proving the calc row is conditionally rendered.
+        // BL4951: compare the two frames directly — the card fill covers this
+        // band in both frames, so counting non-background pixels cannot tell
+        // them apart; the calc row (fill + text) exists only in the valid one.
         let buf_valid = render_with_query("12*8");
         let buf_empty = render_with_query("");
-        let bg = sankasi_toolkit::render::pack(Theme::dark().token("bg").unwrap_or(Theme::dark().bg));
-        let valid_ink: usize = (48..76)
+        let band_diff: usize = (102..130)
             .flat_map(|y| (20..380).map(move |x| (x, y)))
-            .filter(|&(x, y)| buf_valid.pixels()[(y * 400 + x) as usize] != bg)
-            .count();
-        let empty_ink: usize = (48..76)
-            .flat_map(|y| (20..380).map(move |x| (x, y)))
-            .filter(|&(x, y)| buf_empty.pixels()[(y * 400 + x) as usize] != bg)
+            .filter(|&(x, y)| buf_valid.pixels()[(y * 400 + x) as usize] != buf_empty.pixels()[(y * 400 + x) as usize])
             .count();
         assert!(
-            valid_ink > empty_ink + 50,
-            "BL2613: valid expression must render more calc row pixels ({}) than empty query ({})",
-            valid_ink, empty_ink
+            band_diff > 50,
+            "BL2613: valid expression must render a calc row the empty query lacks, {} differing pixels",
+            band_diff
         );
     }
 

@@ -2,6 +2,7 @@
 //! scale 1, 1.5 and 2. Assert logical tile rectangles are identical across scales, icon
 //! pixel size is 32 × scale, label text height scales, and a sampled glyph edge is as
 //! sharp at 2× as at 1× (edge width within one physical pixel).
+#[allow(unused_imports)] // BL4845 warnings sweep
 use super::*;
 use crate::draw::{draw_launcher, LauncherCtx, SelectionSpec};
 use crate::{launcher_grid as lg, search_all, text::TextRenderer};
@@ -343,6 +344,7 @@ fn bl2167_grid_glyph_edge_is_as_sharp_at_2x_as_at_1x() {
     // pixels) than at 1× plus one pixel of tolerance.
     let (pm1, tiles1) = render_grid(1.0);
     let (pm2, tiles2) = render_grid(2.0);
+    #[allow(unused_variables)] // BL4845 warnings sweep
     let blank1 = tiny_skia::Color::from_rgba8(
         Theme::dark().panel[0],
         Theme::dark().panel[1],

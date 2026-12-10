@@ -62,7 +62,7 @@ fn bl3948_footer_no_longer_renders_storage_meter_or_summary() {
 fn bl3948_sidebar_still_renders_storage_rows() {
     let theme = Theme::dark();
     let mut font = FontCache::new(13.0);
-    let model = FileModel::new();
+    let _model = FileModel::new();
     let sidebar = Sidebar::new();
     let w = 256u32;
     let h = 720u32;

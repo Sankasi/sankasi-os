@@ -3,6 +3,7 @@
 //! `Path=`, in a terminal for `Terminal=true`, records the app in the recents file, and reports a launch that cannot start (the
 //! launcher stays up and says why); the recents survive a restart of the shell, show in order on the Recent shelf, clear to nothing,
 //! and a corrupt file is ignored with a logged warning.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 use sankasi_compositor::{
     backend::Presented,
     inspect::A11y,

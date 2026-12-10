@@ -339,6 +339,7 @@ mod tests {
     /// reflect the focused window's title, not the static .desktop Name=.
     #[test]
     fn bl582_populate_desktop_info_preserves_existing_title() {
+        #[allow(unused_imports)] // BL4845 warnings sweep
         use crate::state::State;
         // We cannot construct a full State without a LoopHandle, so we test
         // the logic directly: if focused_app_name is non-empty, it must not

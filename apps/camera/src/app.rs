@@ -1,5 +1,6 @@
 //! The Camera window loop: the permission is asked, the camera opened, frames drawn as they arrive; the shutter sound, Settings and the Image
 //! Viewer are started from here.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use crate::backend::{list_devices, Camera, FfmpegCamera};
 use crate::permission::{self, Answer};
@@ -92,7 +93,7 @@ pub fn saved_location() -> Option<PathBuf> {
 }
 
 pub fn run() {
-    let mut window = match Window::new_with_size_limits(WindowConfig { title: "Camera \u{2014} Sankasi OS".into(), width: DEFAULT_SIZE.0, height: DEFAULT_SIZE.1, app_id: "sankasi-camera".into() }, (480, 360), (0, 0)) {
+    let mut window = match Window::new_with_size_limits(WindowConfig { title: "Camera - Sankasi OS".into(), width: DEFAULT_SIZE.0, height: DEFAULT_SIZE.1, app_id: "sankasi-camera".into() }, (480, 360), (0, 0)) {
         Ok(w) => w,
         Err(e) => {
             eprintln!("sankasi-camera: no window: {e}");
@@ -141,6 +142,7 @@ pub fn run() {
         };
         let _ = tx.send(r);
     });
+    #[allow(unused_assignments)] // BL4845 warnings sweep
     let mut theme = sankasi_ui::theme::current_theme();
     let mut scale = window.scale_f();
     let (mut lw, mut lh) = DEFAULT_SIZE;

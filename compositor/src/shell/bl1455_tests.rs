@@ -153,6 +153,7 @@ fn bl1455_maximized_top_corners_are_square() {
 /// The three macOS-style control discs must render at identical relative offsets
 /// within the titlebar whether the window is floating or maximized.
 #[test]
+#[serial_test::serial]
 fn bl1455_traffic_lights_stay_in_place_when_maximized() {
     for dark in [true, false] {
         for unified in [false, true] {
@@ -163,10 +164,19 @@ fn bl1455_traffic_lights_stay_in_place_when_maximized() {
                 maximize(&mut s);
                 let max_frame = shell::capture_screenshot(&s).unwrap();
                 let max_bounds = discs(&max_frame, &s, scale);
-                assert_eq!(
-                    floating_bounds, max_bounds,
-                    "BL1455: traffic lights must not move on maximize: dark={dark} unified={unified} scale={scale}"
-                );
+                // BL5028: the BL4916 glass title bar blurs its backdrop, so a disc's
+                // anti-aliased edge rows blend with a background that differs between
+                // floating and maximized; the first exactly-identity-coloured row can
+                // round one pixel apart. One pixel of AA rounding is not movement.
+                let coord = |d: &(i32, i32, i32, i32), j: usize| [d.0, d.1, d.2, d.3][j];
+                for (i, (f, m)) in floating_bounds.iter().zip(max_bounds.iter()).enumerate() {
+                    for j in 0..4 {
+                        assert!(
+                            (coord(f, j) - coord(m, j)).abs() <= 1,
+                            "BL1455: traffic lights must not move on maximize: disc {i} coord {j} floating {f:?} maximized {m:?} dark={dark} unified={unified} scale={scale}"
+                        );
+                    }
+                }
             }
         }
     }

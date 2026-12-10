@@ -195,6 +195,7 @@ fn bl1143_ring_width_is_2px_at_each_control_edge() {
     // outside the element after a 2 px gap; for a button at (20,20) the
     // outer band is rows 14-15 and the inner one rows 16-17.
     let outer_colour = sankasi_toolkit::controls::focus_ring_outer(&theme);
+    #[allow(unused_variables)] // BL4845 warnings sweep
     let inner_colour = sankasi_toolkit::focus::focus_ring_pair(&theme)
         .map_or(outer_colour, |p| p.1);
 
@@ -209,6 +210,7 @@ fn bl1143_ring_width_is_2px_at_each_control_edge() {
     // The two-tone ring geometry depends on role radius and scale.
     let mut fm_unfocused = FocusManager::new();
     fm_unfocused.sync(&sample_controls());
+    #[allow(unused_variables)] // BL4845 warnings sweep
     let (pixels_unf, w_unf, _, _) = render_focused(&fm_unfocused, &theme);
 
     // Count pixels that differ between focused and unfocused (ring pixels).

@@ -3,6 +3,7 @@
 //! sensitive, and whole-word toggles; matches are highlighted with the
 //! accent_background token; Enter/Shift+Enter navigates next/previous match;
 //! match count shown as "n of m" right-aligned; Esc closes the bar.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use crate::scrollback::Scrollback;
 

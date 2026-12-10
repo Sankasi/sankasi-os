@@ -894,6 +894,7 @@ mod bl1875_tests {
     }
 
     #[test]
+    #[serial_test::serial]
     fn bl1651_a_replay_that_waits_too_long_reports_what_came_back() {
         let mut st = state();
         let snap = WmSnapshot {
@@ -917,6 +918,7 @@ mod tests {
     use super::*;
 
     #[test]
+    #[serial_test::serial]
     fn bl187_save_and_load_roundtrip() {
         let tmp = tempfile::tempdir().unwrap();
         let old_state = std::env::var_os("XDG_STATE_HOME");
@@ -935,6 +937,7 @@ mod tests {
     }
 
     #[test]
+    #[serial_test::serial]
     fn bl187_load_returns_none_when_no_file() {
         let tmp = tempfile::tempdir().unwrap();
         let old_state = std::env::var_os("XDG_STATE_HOME");
@@ -949,6 +952,7 @@ mod tests {
     }
 
     #[test]
+    #[serial_test::serial]
     fn bl187_clear_removes_session_file() {
         let tmp = tempfile::tempdir().unwrap();
         let old_state = std::env::var_os("XDG_STATE_HOME");
@@ -967,6 +971,7 @@ mod tests {
     }
 
     #[test]
+    #[serial_test::serial]
     fn bl187_save_creates_parent_directories() {
         let tmp = tempfile::tempdir().unwrap();
         let nested = tmp.path().join("deeply").join("nested").join("state");
@@ -986,6 +991,7 @@ mod tests {
     }
 
     #[test]
+    #[serial_test::serial]
     fn bl187_restore_writes_activation_files() {
         let _home = crate::home_guard();
         let state_tmp = tempfile::tempdir().unwrap();
@@ -1040,6 +1046,7 @@ mod tests {
     }
 
     #[test]
+    #[serial_test::serial]
     fn bl187_restore_does_nothing_when_disabled() {
         let _home = crate::home_guard();
         let state_tmp = tempfile::tempdir().unwrap();
@@ -1088,6 +1095,7 @@ mod tests {
     }
 
     #[test]
+    #[serial_test::serial]
     fn bl187_is_session_restore_enabled_reads_config() {
         let _home = crate::home_guard();
         let tmp = tempfile::tempdir().unwrap();
@@ -1119,6 +1127,7 @@ mod tests {
     }
 
     #[test]
+    #[serial_test::serial]
     fn bl187_empty_app_ids_skipped_during_restore() {
         let _home = crate::home_guard();
         let state_tmp = tempfile::tempdir().unwrap();
@@ -1162,6 +1171,7 @@ mod tests {
 
     /// BL285: per-app window geometry survives save/load round-trip through session.json.
     #[test]
+    #[serial_test::serial]
     fn bl285_session_geometry_round_trip() {
         let tmp = tempfile::tempdir().unwrap();
         let old_state = std::env::var_os("XDG_STATE_HOME");
@@ -1200,6 +1210,7 @@ mod tests {
 
     /// BL285: empty app_id entries are excluded from persisted geometry.
     #[test]
+    #[serial_test::serial]
     fn bl285_empty_app_id_excluded_from_geometry() {
         let tmp = tempfile::tempdir().unwrap();
         let old_state = std::env::var_os("XDG_STATE_HOME");
@@ -1224,6 +1235,7 @@ mod tests {
 
     /// BL285: load_saved_window_geometry returns empty map when no session exists.
     #[test]
+    #[serial_test::serial]
     fn bl285_load_geometry_returns_empty_when_no_session() {
         let tmp = tempfile::tempdir().unwrap();
         let old_state = std::env::var_os("XDG_STATE_HOME");
@@ -1603,6 +1615,7 @@ mod bl2532_tests {
     /// then loaded back via load_restore_session. Both windows retain their workspace
     /// assignment and geometry. The restore file is cleared after consumption.
     #[test]
+    #[serial_test::serial]
     fn bl2532_restore_json_round_trips_workspace_and_geometry() {
         let dir = tempfile::tempdir().unwrap();
         let old_state = std::env::var_os("XDG_STATE_HOME");
@@ -1689,6 +1702,7 @@ mod bl2532_tests {
 
     /// BL2532: load_restore_session returns None when no restore.json exists (first boot).
     #[test]
+    #[serial_test::serial]
     fn bl2532_load_returns_none_when_no_file() {
         let dir = tempfile::tempdir().unwrap();
         let old_state = std::env::var_os("XDG_STATE_HOME");
@@ -1704,6 +1718,7 @@ mod bl2532_tests {
 
     /// BL2532: clear_restore_session is safe to call when no file exists.
     #[test]
+    #[serial_test::serial]
     fn bl2532_clear_is_idempotent() {
         let dir = tempfile::tempdir().unwrap();
         let old_state = std::env::var_os("XDG_STATE_HOME");

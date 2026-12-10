@@ -1,6 +1,7 @@
 //! BL1755: the Settings sidebar selection. The tint of the selected row fades on `light.fade`; the accent bar travels between
 //! rows on `geometry.quick` and retargets without a jump when the selection changes mid-move. One
 //! `sankasi_motion::micro::SelectionMotion` serves the whole list.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use sankasi_motion::micro::SelectionMotion;
 use std::{cell::{Cell, RefCell}, time::Instant};

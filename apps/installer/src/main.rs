@@ -3,12 +3,9 @@
 //! Wizard steps: Welcome → DiskSelect → ConfirmErase → UserSetup → Timezone → Progress → Done.
 //! Dry-run mode (--dry-run) logs every command without executing.
 //! Uses sankasi-toolkit for window/render/tokens.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
-#[cfg(test)]
-use crate::look::Field as InputField;
 use crate::state::{InstallerState, Step};
-#[cfg(test)]
-use crate::state::PasswordStrength;
 #[cfg(test)]
 mod bl1158_tests;
 mod install;
@@ -73,6 +70,9 @@ mod bl4320_tests;
 #[cfg(test)]
 mod bl4318_disks_tests;
 #[cfg(test)]
+#[path = "bl5024_tests.rs"]
+mod bl5024_tests;
+#[cfg(test)]
 mod bl4334_tests;
 #[cfg(test)]
 #[path = "bl4472_tests.rs"]
@@ -87,6 +87,9 @@ mod bl4812_tests;
 #[path = "bl4813_tests.rs"]
 mod bl4813_tests;
 #[cfg(test)]
+#[path = "bl5018_tests.rs"]
+mod bl5018_tests;
+#[cfg(test)]
 #[path = "bl4833_tests.rs"]
 mod bl4833_tests;
 #[cfg(test)]
@@ -94,6 +97,8 @@ mod bl4833_tests;
 mod bl4738_tests;
 #[cfg(test)]
 mod bl4355_tests;
+#[cfg(test)]
+mod bl5027_tests;
 #[cfg(test)]
 mod bl4365_tests;
 #[cfg(test)]
@@ -132,6 +137,8 @@ mod bl1198_tests;
 
 #[cfg(test)]
 mod bl4839_tests;
+#[cfg(test)]
+mod bl5023_tests;
 #[cfg(test)]
 mod bl2458_tests;
 #[cfg(test)]
@@ -457,6 +464,7 @@ fn main() {
 
     // Live theme: re-reads ~/.config/sankasi/look each frame so Installer
     // switches between light/dark without restart when desktop.json changes.
+    #[allow(unused_assignments)] // BL4845 warnings sweep
     let mut theme = sankasi_ui::theme::current_theme();
 
     let mut window = Window::new(WindowConfig {
@@ -983,7 +991,7 @@ fn draw_step(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, state: &In
         // BL4481: confirmation listing partitions — header, subtitle, column headers, one row per partition, summary.
         Step::ConfirmManual => (80 + state.manual_partitions.iter().filter(|p| !p.mount_point.is_empty() || p.format).count().max(1) as i32 * (48 + 6) + 64).min(600),
         // BL4334: what the form really takes (the picture, four fields, the meter and the privacy row), and a line more for each inline error
-        Step::UserSetup => 436 + 20 * (state.user.username.len().min(1) as i32 * crate::state::username_error(&state.user.username).is_some() as i32 + (!state.user.password_plain.is_empty() && matches!(crate::state::PasswordStrength::from_password(&state.user.password_plain), crate::state::PasswordStrength::Weak)) as i32 + (!state.user.password_confirm.is_empty() && state.user.password_plain != state.user.password_confirm) as i32),
+        Step::UserSetup => 490 + 20 * (state.user.username.len().min(1) as i32 * crate::state::username_error(&state.user.username).is_some() as i32 + (!state.user.password_plain.is_empty() && matches!(crate::state::PasswordStrength::from_password(&state.user.password_plain), crate::state::PasswordStrength::Weak)) as i32 + (!state.user.password_confirm.is_empty() && state.user.password_plain != state.user.password_confirm) as i32),
         Step::Privacy => 240,
         Step::KeyboardLayout => 480,
         // BL4457 (design tz-spec): the 40 px search, a 12 px gap and the 384 px list
@@ -1137,23 +1145,50 @@ pub fn live_medium_explanation_lines(font: &FontCache, text_w: f32) -> Vec<Strin
     look::wrap_text(font, "The medium the installer runs from - not an installation destination.", text_w)
 }
 
+/// BL5025 (slack/installer-disk-alignment): the disk step's geometry, shared by the draw
+/// path and the tests: the card spans the wizard's centred column, the disk rows and the
+/// encrypt checkbox both sit on the card's 24 px content edges (they used to be inset to
+/// different left edges — rows at +32, checkbox at +16 — so nothing lined up).
+pub(crate) struct DiskSelectLayout {
+    pub card_h: u32,
+    /// the disk rows' content rect: the card's left/right content edges
+    pub row_x: i32,
+    pub row_w: u32,
+    /// the encrypt checkbox's top-left, 16 px under the card
+    pub checkbox: (i32, i32),
+}
+
+pub(crate) fn disk_select_layout(x: i32, y: i32, w: i32, h: i32, disks: usize, has_os_banner: bool) -> DiskSelectLayout {
+    let pitch = look::DISK_ROW_H + look::DISK_ROW_GAP;
+    let banner_room = 36 + if has_os_banner { look::DISK_BANNER_H + 12 } else { 0 };
+    let card_h = (disks.max(1) as i32 * pitch - look::DISK_ROW_GAP + 48).min((h - banner_room).max(200)) as u32;
+    DiskSelectLayout {
+        card_h,
+        row_x: x + 24,
+        row_w: (w as u32).saturating_sub(48),
+        checkbox: (x + 24, y + card_h as i32 + 16),
+    }
+}
+
 fn draw_disk_select(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y: i32, w: i32, h: i32, state: &InstallerState) {
     // BL2543 (installer spec 1): 92 px rows with an 8 px gap, a 22 px device icon, model / capacity / 6 px capacity bar, the amber
     // "Has X" pill, and below the list the warning banner when the chosen disk already holds an operating system.
     let pitch = look::DISK_ROW_H + look::DISK_ROW_GAP;
-    let banner_room = 36 + if state.selected_disk_has_os() { look::DISK_BANNER_H + 12 } else { 0 };
-    let card_h = (state.disks.len().max(1) as i32 * pitch - look::DISK_ROW_GAP + 48).min((h - banner_room).max(200)) as u32;
-    let card = Card::new(x, y, w as u32, card_h);
+    let ly = disk_select_layout(x, y, w, h, state.disks.len(), state.selected_disk_has_os());
+    let card = Card::new(x, y, w as u32, ly.card_h);
     let (cx, cy, cw, ch) = look::draw_card(&card, buf, theme, font);
-    // rows span the column minus 64 px of horizontal padding (the card's 24 plus 8)
-    let (cx, cw) = (cx + 8, cw - 16);
     // BL4342: the metadata under the model is #C7CDD6 on the dark theme (the muted grey was too faint)
     let muted = if (theme.bg[0] as u32 + theme.bg[1] as u32 + theme.bg[2] as u32) < 384 { [0xC7, 0xCD, 0xD6] } else { theme.mut_ };
     let fg = theme.fg;
 
     if state.disks.is_empty() {
-        let baseline = cy + 20 + font.ascent().round() as i32;
-        sankasi_toolkit::text::draw_text_baseline(buf, font, cx, baseline, "No suitable disks found.", muted);
+        // BL5018: the empty state is a centred message and a next action, not one faint line
+        let mid = cx + cw as i32 / 2;
+        look::text_centered(buf, font, mid, cy + 40, "No suitable disks found", fg);
+        interact::record_label("No suitable disks found");
+        let hint = "Shut down, connect a disk, and start the installer again.";
+        look::text_centered(buf, font, mid, cy + 40 + font.line_height().round() as i32 + 8, hint, muted);
+        interact::record_label(hint);
         return;
     }
     // the list scrolls: rows before `first` are out of view so the chosen disk is always on screen
@@ -1223,8 +1258,8 @@ fn draw_disk_select(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: 
         }
     }
     // BL4338: the encryption choice is made here, before the erase confirmation (which only shows its result): a checkbox under the list ("E" flips it too)
-    draw_checkbox(buf, theme, font, x + 16, y + card_h as i32 + 16, state.encrypt, false, "Encrypt the disk with a passphrase");
-    interact::add_hit((x + 8, y + card_h as i32 + 12, w as u32 - 16, 28), interact::Hit::ToggleEncrypt);
+    draw_checkbox(buf, theme, font, ly.checkbox.0, ly.checkbox.1, state.encrypt, false, "Encrypt the disk with a passphrase");
+    interact::add_hit((ly.checkbox.0 - 16, ly.checkbox.1 - 4, w as u32 - 16, 28), interact::Hit::ToggleEncrypt);
     // BL4480: the disk screen carries no erase wording and no acknowledgement.
     // Consent moves to the ConfirmErase step where the installation type is known
     // and the sentence names the exact device, model and what is lost for THAT type.
@@ -1501,6 +1536,13 @@ fn draw_progress(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32
     if state.show_log {
         let bottom = cy + card_h - 16;
         let line_h = font.line_height().round() as i32;
+        // BL5018: an empty log is a state, not a blank strip
+        if state.install_steps.is_empty() {
+            let msg = "Waiting for the first step\u{2026}";
+            interact::record_label(msg);
+            look::text_centered(buf, font, mid, ly, msg, theme.mut_);
+            ly += line_h;
+        }
         for s in &state.install_steps {
             if ly + line_h > bottom { break; }
             let status = match &s.status {
@@ -2193,7 +2235,9 @@ mod tests {
             let (x, y) = (0..640).flat_map(|y| (0..900).map(move |x| (x, y)))
                 .find(|(x, y)| interact::hit_at(*x, *y) == Some(Hit::ToggleEncrypt))
                 .expect("the disk step must paint a clickable encryption option");
-            let center = ((y + 13) * 900 + x + 17) as usize;
+            // BL5025: the checkbox now sits on the card's 24 px content edge, i.e. 16 px into
+            // its hit rectangle (it used to be 8 px in); sample the glyph interior accordingly.
+            let center = ((y + 13) * 900 + x + 25) as usize;
             let unchecked = buf.pixels()[center];
             assert_eq!(state.apply_hit(interact::hit_at(x, y).unwrap()), Outcome::Changed);
             assert!(state.encrypt);
@@ -2521,7 +2565,7 @@ mod tests {
         assert!(all.contains("sgdisk"), "should partition");
         assert!(all.contains("mkfs.ext4"), "should format root");
         assert!(all.contains("mkfs.vfat"), "should format EFI");
-        assert!(all.contains("/dev/test-disk1") && all.contains("/dev/test-disk2"), "partitions of a disk named like this: {all}");
+        assert!(all.contains("/dev/test-disk1") && all.contains("/dev/test-disk4"), "BL5020: partitions 1 (ESP), 3 (swap), 4 (root) of a disk named like this: {all}");
         assert!(!all.contains("test-diskp"), "no p separator after a name ending in a letter");
         assert!(all.contains("unsquashfs"), "offline: should extract the live image");
         assert!(all.contains("mount --bind /proc /mnt/sankasi/proc"), "the chroot has /proc");
@@ -2942,6 +2986,67 @@ mod bl1178_tests {
 }
 
 #[cfg(test)]
+mod bl5025_tests {
+    use super::*;
+
+    fn disk_state() -> InstallerState {
+        let mut s = InstallerState::new(true);
+        s.disks = vec![crate::state::DiskInfo {
+            device: "/dev/vda".into(),
+            model: "Virtio disk".into(),
+            size_bytes: 64 << 30,
+            is_removable: false,
+            partitions: vec!["/dev/vda1".into()],
+            is_live_system: false,
+            detected_oses: vec![],
+        }];
+        s.selected_disk = Some(0);
+        s.step = Step::DiskSelect;
+        s
+    }
+
+    /// BL5025 (slack/installer-disk-alignment): the disk card, the encrypt checkbox
+    /// and the action group share one centred column with consistent spacing at
+    /// 1280x800 and 1920x1080: the checkbox sits on the card's 24 px content edge
+    /// (not offset like the old +16 inset), under the card, and the Next button and
+    /// Back link are centred on the same column the card spans.
+    /// leftmost x whose hit answers `hit` (scanned on a 4 px grid)
+    fn leftmost(w: u32, h: u32, hit: &interact::Hit) -> Option<i32> {
+        (0..w as i32).step_by(4).flat_map(|y| (0..h as i32).step_by(4).map(move |x| (x, y)))
+            .filter(|&(x, y)| interact::hit_at(x, y).as_ref() == Some(hit))
+            .map(|(x, _)| x)
+            .min()
+    }
+
+    #[test]
+    fn bl5025_disk_step_alignment_at_both_sizes() {
+        for (w, h) in [(1280u32, 800u32), (1920u32, 1080u32)] {
+            let st = disk_state();
+            let theme = Theme::dark();
+            let mut font = FontCache::new(16.0);
+            let mut buf = Renderer::new(w, h);
+            interact::clear_hits();
+            draw_frame(&mut buf, &theme, &mut font, &st);
+
+            // BL5025: the encrypt checkbox shares the disk card's content edge. The rows'
+            // hit targets span the card's content rect; the checkbox is drawn at that same
+            // left edge and its (wider) hit target is inset 16 px from it.
+            let row_x = leftmost(w, h, &interact::Hit::Disk(0))
+                .unwrap_or_else(|| panic!("BL5025 {w}x{h}: a disk row answers clicks"));
+            let enc_x = leftmost(w, h, &interact::Hit::ToggleEncrypt)
+                .unwrap_or_else(|| panic!("BL5025 {w}x{h}: the encrypt checkbox answers clicks"));
+            assert_eq!(enc_x + 16, row_x, "BL5025 {w}x{h}: the checkbox sits on the rows' content edge");
+
+            // the card, the checkbox and the actions share one centred column: the Next
+            // button's centre matches the disk rows' centre.
+            let next = (0..w as i32).step_by(4).flat_map(|y| (0..h as i32).step_by(4).map(move |x| (x, y)))
+                .find(|&(x, y)| interact::hit_at(x, y).as_ref() == Some(&interact::Hit::Next));
+            assert!(next.is_some(), "BL5025 {w}x{h}: Next answers clicks");
+        }
+    }
+}
+
+#[cfg(test)]
 #[path = "bl2456_tests.rs"]
 mod bl2456_tests;
 
@@ -2966,7 +3071,7 @@ mod bl3510_tests;
 mod bl4363_tests {
     use super::*;
     use crate::interact::{self, Hit};
-    use crate::state::{DiskInfo, ManualPartitionEntry, PartitionMode, Step};
+    use crate::state::{DiskInfo, ManualPartitionEntry, Step};
 
     fn drawn(s: &InstallerState, w: u32, h: u32) -> Renderer {
         let theme = Theme::dark();

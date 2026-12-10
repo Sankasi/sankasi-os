@@ -122,6 +122,9 @@ pub struct SearchRow {
     pub size_kb: u64,
     /// Relevance x 10 (higher first).
     pub score: i32,
+    /// BL5057: the same app's other-source edition, collapsed into this card:
+    /// (package_name, source label). Clicking the row's source pill opens it.
+    pub alt_edition: Option<(String, String)>,
 }
 
 // A package-name tie break makes equal display names independent of catalog or hash-map order.
@@ -182,6 +185,8 @@ pub enum SearchHit {
     Sort,
     /// Replace the query with this correction.
     DidYouMean(String),
+    /// BL5057: open the collapsed card's other-source edition (this package).
+    OpenEdition(String),
 }
 
 /// What a background transaction is doing.
@@ -1299,12 +1304,15 @@ impl StoreState {
 
 /// BL1959: the last-updated text that sits with the Refresh control: "Updating..." while a refresh runs, "Updated <date and time>"
     /// once the catalogue has been fetched, else "Not updated yet".
+    /// BL5114 (loop24/store-update-time-zone, glass review 2026-12-09-1901): the stamp is the
+    /// user's local zone with relative wording ("today at 3:37 PM" / "yesterday at …" / a date)
+    /// instead of the raw UTC clock that read 22:37 against an 18:54 shell clock.
     pub fn last_updated_label(&self) -> String {
         if self.catalog_status.refreshing {
             return "Updating\u{2026}".into();
         }
         match self.catalog_status.fetched_at.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()) {
-            Some(d) => format!("Updated {}", crate::updates::format_timestamp(d.as_secs())),
+            Some(d) => format!("Updated {}", crate::updates::describe_updated_local(d.as_secs(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|t| t.as_secs()).unwrap_or(0))),
             None => "Not updated yet".into(),
         }
     }
@@ -1314,7 +1322,7 @@ impl StoreState {
         let total = self.catalog.len();
         let count = if total == 0 { "No apps".to_string() } else { format!("{total} apps") };
         let date = match self.catalog_status.fetched_at.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()) {
-            Some(d) => format!("Catalogue {}", crate::updates::format_timestamp(d.as_secs()).split(' ').next().unwrap_or("")),
+            Some(d) => format!("Catalogue {}", crate::updates::format_timestamp_local(d.as_secs()).split(' ').next().unwrap_or("")),
             None => "Catalogue not fetched yet".into(),
         };
         (count, date)
@@ -1329,7 +1337,7 @@ impl StoreState {
             .as_secs();
         Some(format!(
             "Catalog checked {}",
-            crate::updates::format_timestamp(epoch)
+            crate::updates::describe_updated_local(epoch, std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|t| t.as_secs()).unwrap_or(0))
         ))
     }
     /// BL465: true when the catalogue refresh failed due to a network error and a cached copy exists.
@@ -1394,7 +1402,50 @@ impl StoreState {
             Some(c) => self.catalog.in_display_category(c),
             None => self.catalog.all_by_name(),
         };
-        apps.into_iter().filter(|a| self.app_visible(a)).collect()
+        // BL5089: the same app from two sources (Debian's AbiWord and the Sankasi
+        // repo's AbiWord) is one card, not two unexplained listings - the
+        // preferred origin's entry is the one shown.
+        Self::dedupe_by_name(apps.into_iter().filter(|a| self.app_visible(a)).collect())
+    }
+
+    /// BL5089: one card per app across sources. When the same app name appears
+    /// in two repositories, the preferred origin's entry is the card (Sankasi
+    /// OS, then Flathub, then the rest in catalogue order); the catalogue order
+    /// of first appearance is kept. O(n): a keyed map, not a scan per app -
+    /// this runs on the draw path, so a slow pass here shifts every frame.
+    fn dedupe_by_name(apps: Vec<&AppInfo>) -> Vec<&AppInfo> {
+        let key = |a: &AppInfo| -> String {
+            a.name.to_lowercase().split('(').next().unwrap_or("").trim().to_string()
+        };
+        let rank = |a: &AppInfo| -> u8 {
+            match a.origin.as_str() {
+                "sankasi-main" => 0,
+                o if o == "flatpak" || o.to_lowercase().contains("flathub") => 1,
+                _ => 2,
+            }
+        };
+        // key -> slot in `out`; keeping slots lets the first appearance stay first
+        let mut slots: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+        let mut out: Vec<&AppInfo> = Vec::new();
+        for a in apps {
+            let k = key(a);
+            if k.is_empty() {
+                out.push(a);
+                continue;
+            }
+            match slots.get(&k) {
+                Some(&i) => {
+                    if rank(a) < rank(out[i]) {
+                        out[i] = a;
+                    }
+                }
+                None => {
+                    slots.insert(k, out.len());
+                    out.push(a);
+                }
+            }
+        }
+        out
     }
 
     /// BL2217/BL2218: whether the Free software only filter and the family age limit let this app show.
@@ -1879,6 +1930,26 @@ impl StoreState {
                 break;
             }
             if !ess.iter().any(|e| e.package_name == a.package_name) && Some(&a.package_name) != feat.as_ref() && (self.show_advanced || !crate::store_core::catalog::is_system_component(a)) {
+                ess.push(a.clone());
+            }
+        }
+        // BL5089: Essentials never stops short while apps remain - the row is filled
+        // from the rest of the visible catalogue (a capture must not show three cards
+        // in a row built for four). A row that nothing curated yet (no Sankasi OS
+        // apps, no featured picks) stays empty - it is not invented from the
+        // catalogue, so the featured-app-first invariant of the home rows holds.
+        if ess.len() < n && !ess.is_empty() {
+            for a in self.catalog.all_by_name() {
+                if ess.len() >= n {
+                    break;
+                }
+                if a.package_name.is_empty()
+                    || ess.iter().any(|e| e.package_name == a.package_name)
+                    || Some(&a.package_name) == feat.as_ref()
+                    || (!self.show_advanced && crate::store_core::catalog::is_system_component(a))
+                {
+                    continue;
+                }
                 ess.push(a.clone());
             }
         }
@@ -2574,6 +2645,13 @@ impl StoreState {
                     SearchHit::Installed => self.search_filters.installed = crate::search::cycle_installed(self.search_filters.installed),
                     SearchHit::Sort => self.search_filters.sort = self.search_filters.sort.next(),
                     SearchHit::DidYouMean(q) => self.search_query = q,
+                    SearchHit::OpenEdition(pkg) => {
+                        // BL5057: the source pill of a collapsed card opens the other edition's app page.
+                        if let Some(app) = self.catalog.find_by_package(&pkg).cloned() {
+                            self.search_query.clear();
+                            self.show_app_page(app);
+                        }
+                    }
                 }
                 return ClickAction::Redraw;
             }
@@ -2650,6 +2728,21 @@ impl StoreState {
             crate::search::SortKey::Name => rows.sort_by_key(|r| r.name.to_lowercase()),
             crate::search::SortKey::Size => rows.sort_by(|a, b| b.size_kb.cmp(&a.size_kb).then(a.name.to_lowercase().cmp(&b.name.to_lowercase()))),
         }
+        // BL5057: the same app from different sources is one card, not two listings:
+        // the best-ranked listing represents it and carries the other edition, which the
+        // row's source pill opens (SearchHit::OpenEdition).
+        let mut collapsed: Vec<SearchRow> = Vec::new();
+        for r in rows {
+            let key = r.name.to_lowercase();
+            if let Some(first) = collapsed.iter_mut().find(|c| c.name.to_lowercase() == key) {
+                if first.source != r.source && first.alt_edition.is_none() {
+                    first.alt_edition = Some((r.package_name.clone(), r.source.clone()));
+                }
+            } else {
+                collapsed.push(r);
+            }
+        }
+        rows = collapsed;
         rows.truncate(12);
         rows
     }
@@ -2685,6 +2778,7 @@ impl StoreState {
                     category: app.categories.items.iter().find_map(|c| crate::store_core::catalog::map_to_freedesktop_category(c)).unwrap_or("").to_string(),
                     size_kb: app.installed_size / 1024,
                     score: (sc * 10.0) as i32,
+                alt_edition: None,
                 });
             }
         }
@@ -2720,6 +2814,7 @@ impl StoreState {
                 category: String::new(),
                 size_kb: 0,
                 score: (sc * 10.0) as i32,
+                alt_edition: None,
             });
         }
         // little found: look for packages a typo away
@@ -2739,6 +2834,7 @@ impl StoreState {
                     category: String::new(),
                     size_kb: 0,
                     score: (sc * 10.0) as i32,
+                alt_edition: None,
                 });
             }
         }
@@ -4714,5 +4810,68 @@ impl StoreState {
 
     pub fn tab_entering(&self, now: std::time::Instant) -> bool {
         self.tab_enter_since.is_some_and(|t0| now.saturating_duration_since(t0).as_millis() < TAB_ENTER_MS as u128)
+    }
+}
+
+/// BL5057: the same app listed from different sources collapses into ONE search card.
+/// The best-ranked listing represents it and carries the other edition, which the
+/// row's source pill opens (SearchHit::OpenEdition -> that package's app page).
+#[cfg(test)]
+mod bl5057_tests {
+    use super::*;
+
+    fn named_app(name: &str, pkg: &str, summary: &str, origin: &str) -> AppInfo {
+        let mut app: AppInfo = serde_json::from_value(serde_json::json!({
+            "id": pkg, "name": name, "summary": summary, "pkgname": pkg, "origin": origin,
+            "installed_size": 10_000_000, "categories": {"category": ["Utility"]},
+        }))
+        .unwrap();
+        if origin == "flathub" {
+            app.source = crate::store_core::AppSource::Flatpak;
+        }
+        app
+    }
+
+    #[test]
+    fn bl5057_duplicate_listings_collapse_into_one_card_with_the_other_edition() {
+        let mut s = StoreState::new_for_test();
+        s.catalog = Catalog::new(vec![
+            named_app("Paint", "paint-deb", "Drawing app", "debian-stable-main"),
+            named_app("Paint", "paint-flatpak", "Drawing app", "flathub"),
+            named_app("GIMP", "gimp", "Image editor", "debian-stable-main"),
+        ]);
+        s.search_query = "paint".into();
+        let rows = s.search_rows();
+        // one card for the app, not two listings
+        assert_eq!(rows.iter().filter(|r| r.name == "Paint").count(), 1, "BL5057: duplicate listings must collapse into one card, got {:?}", rows.iter().map(|r| r.package_name.clone()).collect::<Vec<_>>());
+        let card = rows.iter().find(|r| r.name == "Paint").unwrap();
+        // the card carries the other edition: (package, source label)
+        let (pkg, src) = card.alt_edition.as_ref().expect("BL5057: the collapsed card must carry the other edition");
+        assert_eq!(pkg, if card.package_name == "paint-deb" { "paint-flatpak" } else { "paint-deb" });
+        assert!(src == "Flathub" || src == "Debian", "BL5057: source label must be the plain source name, got {src}");
+        // single-source apps carry no alt edition
+        s.search_query = "gimp".into();
+        let gimp_rows = s.search_rows();
+        assert_eq!(gimp_rows.len(), 1);
+        assert!(gimp_rows[0].alt_edition.is_none(), "BL5057: a single-source app carries no alt edition");
+    }
+
+    #[test]
+    fn bl5057_clicking_the_source_pill_opens_the_other_edition() {
+        let mut s = StoreState::new_for_test();
+        s.catalog = Catalog::new(vec![
+            named_app("Paint", "paint-deb", "Drawing app", "debian-stable-main"),
+            named_app("Paint", "paint-flatpak", "Drawing app", "flathub"),
+        ]);
+        s.search_query = "paint".into();
+        let rows = s.search_rows();
+        let card = rows.iter().find(|r| r.alt_edition.is_some()).unwrap();
+        let (pkg, _) = card.alt_edition.as_ref().unwrap().clone();
+        // the pill registers as a search hit; clicking it opens the other edition's app page
+        s.search_hits.borrow_mut().push(((0, 0, 10, 10), SearchHit::OpenEdition(pkg.clone())));
+        s.handle_click(5, 5, 800);
+        // the query cleared and the other edition's app page opened
+        assert!(s.search_query.is_empty(), "BL5057: activating the pill must clear the search");
+        assert_eq!(s.selected_app.as_ref().unwrap().package_name, pkg, "BL5057: the pill must open the other edition's app page");
     }
 }

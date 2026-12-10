@@ -1,9 +1,11 @@
+#![allow(deprecated)] // filetime::set_file_mtime: std::fs::set_times is still unstable (rust #147455)
 //! BL1674: the automation scheduler (files-browser-ux.txt p.23). Approved rules run on their trigger from the Files
 //! background service (a worker thread of the running app, started by `tick_in_background`): a weekly or daily time
 //! (local time), or files arriving in the rule's folder. A run that was missed because the computer was off or
 //! asleep happens once when Files is next running (catch-up on login or resume). Every run writes a human-readable
 //! report (changed files, errors) and raises a notification with an "Open report" action. Rules can be paused one by
 //! one or all at once.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use crate::rules::{Report, Rule, Trigger};
 use serde::{Deserialize, Serialize};
@@ -282,7 +284,7 @@ mod tests {
         for n in names {
             let p = folder.join(n);
             std::fs::write(&p, n).unwrap();
-            filetime::set_file_mtime(&p, filetime::FileTime::from_unix_time(at, 0)).unwrap();
+            filetime::set_file_mtime(&p, filetime::FileTime::from_unix_time(at.max(0) as i64, 0)).unwrap();
         }
     }
 

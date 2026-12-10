@@ -3,6 +3,7 @@
 //! Settings are stored in desktop.json and read by sankasi-notifications
 //! on each notification delivery. This module provides the public API for
 //! the Settings UI to read/write these preferences.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use std::collections::HashMap;
 
@@ -322,5 +323,62 @@ mod bl4954_tests {
         assert_eq!(history_age(now - 3600), "1h ago");
         assert_eq!(history_age(now - 30), "just now");
         assert_eq!(history_age(now - 120), "2m ago");
+    }
+}
+
+/// BL5103: package-update notifications carry version/epoch noise ("firefox-esr 1:140.2~1").
+/// The history view's body line says it in plain words: what the notification offers (a restart
+/// or N updates) instead of repeating truncated package names.
+pub fn plain_summary(summary: &str, body: &str) -> String {
+    let haystack = format!("{summary} {body}").to_lowercase();
+    if haystack.contains("restart") && haystack.contains("required") {
+        return "Updates were installed; a restart applies them.".into();
+    }
+    // rewrite only when the body itself carries the update machinery (the count line or
+    // package names); a summary that merely says "updates available" with a plain body
+    // passes through untouched
+    if haystack.contains("updates in total") || body.contains("security update") || (body.contains("updates available") && body.chars().any(|c| c.is_ascii_digit())) {
+        // "N updates available · 5 updates in total · 120.0 MB" -> "5 updates are ready, 120.0 MB to download."
+        let total = haystack
+            .split([' ', '\u{b7}'])
+            .zip(haystack.split([' ', '\u{b7}']).skip(1))
+            .find(|(n, w)| w.starts_with("update") && n.chars().all(|c| c.is_ascii_digit()))
+            .and_then(|(n, _)| n.parse::<u32>().ok());
+        let size = body.split('\u{b7}').find_map(|p| {
+            let t = p.trim();
+            (t.ends_with("MB") || t.ends_with("GB") || t.ends_with("KB")).then(|| t.to_string())
+        });
+        let count = match total {
+            Some(n) => format!("{n} update{}", if n == 1 { "" } else { "s" }),
+            None => "Updates".into(),
+        };
+        return match size {
+            Some(s) => format!("{count} are ready to install ({s} to download)."),
+            None => format!("{count} are ready to install."),
+        };
+    }
+    body.to_string()
+}
+
+#[cfg(test)]
+mod bl5103_tests {
+    use super::*;
+
+    #[test]
+    fn bl5103_package_update_noise_is_said_in_plain_words() {
+        // the checker's real wording (BL2329): packages join the body and truncate into noise
+        let (t, b) = ("1 security update available", "5 updates in total \u{b7} 2 for Sankasi OS \u{b7} 120.0 MB \u{b7} firefox-esr 1:140.2~1, libc6 2.41-6");
+        let plain = plain_summary(t, b);
+        assert!(plain.contains("5 updates"), "{plain}");
+        assert!(plain.contains("120.0 MB"), "{plain}");
+        assert!(!plain.contains("1:140.2"), "no epoch/package noise: {plain}");
+        assert!(!plain.contains("libc6"), "{plain}");
+        // restart-required wording
+        let p = plain_summary("Restart required", "Updates were installed that need a restart to take effect.");
+        assert!(p.contains("restart"), "{p}");
+        // a non-update notification passes its body through untouched
+        assert_eq!(plain_summary("Alice", "See you at 4"), "See you at 4");
+        // body used verbatim when the summary carries the update words
+        assert_eq!(plain_summary("5 updates available", "plain body"), "plain body");
     }
 }

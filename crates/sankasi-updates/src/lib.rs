@@ -189,6 +189,71 @@ pub fn format_timestamp(epoch: u64) -> String {
     format!("{y:04}-{m:02}-{d:02} {:02}:{:02}", secs / 3600, (secs % 3600) / 60)
 }
 
+/// BL5114 (loop24/store-update-time-zone, glass review 2026-12-09-1901): `epoch` seconds
+/// (UTC) as "YYYY-MM-DD HH:MM" in the user's local time zone. `localtime_r` after `tzset`
+/// honours the TZ the session configured, unlike [`format_timestamp`]'s fixed-UTC output
+/// (BL2833 keeps that one for timezone-independent logs). Falls back to the UTC form when
+/// localtime fails.
+pub fn format_timestamp_local(epoch: u64) -> String {
+    let t = epoch as libc::time_t;
+    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+    let ok = unsafe { libc::localtime_r(&t, &mut tm) };
+    if !ok.is_null() {
+        let y = tm.tm_year + 1900;
+        let m = tm.tm_mon + 1;
+        let d = tm.tm_mday;
+        let h = tm.tm_hour;
+        let min = tm.tm_min;
+        return format!("{y:04}-{m:02}-{d:02} {h:02}:{min:02}");
+    }
+    format_timestamp(epoch)
+}
+
+/// The local civil date of `epoch` as (y, m, d), via [`format_timestamp_local`] (None when
+/// the conversion falls back to UTC-only paths — callers then show the absolute date).
+fn local_ymd(epoch: u64) -> Option<(i32, u32, u32)> {
+    let s = format_timestamp_local(epoch);
+    let mut it = s.split(' ').next()?.split('-');
+    Some((it.next()?.parse().ok()?, it.next()?.parse().ok()?, it.next()?.parse().ok()?))
+}
+
+/// Days between two local civil dates (a - b), ignoring zones (each already local).
+fn civil_day_number(y: i32, m: u32, d: u32) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y } as i64;
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let mp = if m > 2 { m - 3 } else { m + 9 } as i64;
+    let doy = (153 * mp + 2) / 5 + d as i64 - 1;
+    era * 146_097 + yoe * 365 + yoe / 4 - yoe / 100 + doy
+}
+
+/// BL5114: relative wording for a Store "Updated …" stamp in the user's local zone:
+/// "today at 3:37 PM" when the local date matches `now_epoch`'s, "yesterday at …" for the
+/// previous day, else the absolute local date. The clock is 12-hour as the review shows.
+pub fn describe_updated_local(epoch: u64, now_epoch: u64) -> String {
+    let (Some((ey, em, ed)), Some((ny, nm, nd))) = (local_ymd(epoch), local_ymd(now_epoch)) else {
+        return format_timestamp(epoch);
+    };
+    let stamp = format_timestamp_local(epoch);
+    let hm = stamp.split(' ').nth(1).unwrap_or("").to_string();
+    let (h12, am) = match hm.split(':').next().and_then(|h| h.parse::<u32>().ok()) {
+        Some(h) if h == 0 => (12, "AM"),
+        Some(h) if h < 12 => (h, "AM"),
+        Some(h) if h == 12 => (12, "PM"),
+        Some(h) => (h - 12, "PM"),
+        None => (0, "AM"),
+    };
+    let mm = hm.split(':').nth(1).unwrap_or("00").to_string();
+    let clock = format!("{h12}:{mm} {am}");
+    let days = civil_day_number(ey, em, ed) - civil_day_number(ny, nm, nd);
+    match days {
+        0 => format!("today at {clock}"),
+        -1 => format!("yesterday at {clock}"),
+        // older: the absolute local date, as the review's "a date" wording
+        _ => stamp.split(' ').next().unwrap_or(&stamp).to_string(),
+    }
+}
+
 /// "12.3 MB" for a byte count (decimal megabytes, as the app page shows).
 pub fn format_size(bytes: u64) -> String {
     if bytes >= 1_000_000 {
@@ -656,3 +721,44 @@ mod bl3171_tests;
 
 #[cfg(test)]
 mod bl3340_tests;
+
+#[cfg(test)]
+mod bl5114_tests {
+    use super::*;
+
+    /// BL5114 (loop24/store-update-time-zone, glass review 2026-12-09-1901): the Store's
+    /// update stamps render in the configured local zone with relative wording — a UTC
+    /// epoch inside today's local date reads "today at h:MM AM/PM", the previous local
+    /// day reads "yesterday at …", an older one renders the absolute local date; and
+    /// format_timestamp_local honours localtime_r (differs from fixed UTC when the zone
+    /// offset is non-zero).
+    #[test]
+    fn bl5114_updated_stamps_use_the_local_zone_with_relative_wording() {
+        let now: u64 = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+        let today = describe_updated_local(now - 3_600, now);
+        assert!(today.starts_with("today at "), "an hour ago is today: {today}");
+        let clock = today.trim_start_matches("today at ");
+        assert!(clock.ends_with(" AM") || clock.ends_with(" PM"), "12-hour clock with AM/PM: {clock}");
+        assert!(clock.contains(':'), "minutes shown: {clock}");
+        let yesterday = describe_updated_local(now - 86_400 - 3_600, now);
+        assert!(yesterday.starts_with("yesterday at "), "25 hours ago is yesterday: {yesterday}");
+        let older = describe_updated_local(now - 40 * 86_400, now);
+        assert!(!older.contains("today") && !older.contains("yesterday"), "40 days ago is a date: {older}");
+        assert_eq!(older.len(), 10, "older stamps are the local YYYY-MM-DD date: {older}");
+        // the local formatter agrees with localtime_r, not the fixed-UTC one, whenever the
+        // host zone has an offset; with a zero offset both must agree
+        let utc = format_timestamp(now);
+        let local = format_timestamp_local(now);
+        let offset_nonzero = {
+            let t = now as libc::time_t;
+            let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+            let ok = unsafe { libc::localtime_r(&t, &mut tm) };
+            ok.is_null() || tm.tm_gmtoff != 0
+        };
+        if offset_nonzero {
+            assert_ne!(local, utc, "a zoned host must render local civil time, not UTC: {local} vs {utc}");
+        } else {
+            assert_eq!(local, utc, "UTC hosts render the same civil time either way");
+        }
+    }
+}

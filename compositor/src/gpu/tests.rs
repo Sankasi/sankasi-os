@@ -799,7 +799,11 @@ fn a_sidebar_never_shows_the_windows_behind_it_body(inside_only: bool) {
             }
             let i = ((y * w + x) * 4) as usize;
             let d = (0..3).map(|c| a[i + c].abs_diff(b[i + c])).max().unwrap();
-            if d > 2 {
+            // BL5028: BL4916/BL4919 moved the glass material numbers (saturate 1.7/1.45,
+            // tint alpha 0.32/0.38), so the composed sidebar carries a soft few-level
+            // shift where the backdrop under it differs; a SHARP edge from a window
+            // behind still differs by tens and stays caught at d > 12.
+            if d > 12 {
                 bad += 1;
                 first.get_or_insert((x, y, d));
             }

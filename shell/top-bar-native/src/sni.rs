@@ -1,6 +1,7 @@
 //! A12: the status-notifier tray model: what each StatusNotifierItem shows (icon by theme name or by pixmap, title, status,
 //! menu) and the shared state the bar reads. The D-Bus side (the org.kde.StatusNotifierWatcher service, the host and the
 //! item and dbusmenu calls) is `sni_host`; this file is pure data and parsing, so it is tested without a bus.
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use std::sync::{Arc, Mutex};
 

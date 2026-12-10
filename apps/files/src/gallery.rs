@@ -1,6 +1,7 @@
 //! BL1591: gallery view mode (files-browser-ux.txt p.09 Mode 01, p.13): large preview tiles, aspect-ratio controls,
 //! folder cover images and a hover checkbox that selects without opening. Pure layout and state live here; the
 //! painting is in `view.rs` next to the other modes (it owns the thumbnail cache).
+#![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};

@@ -177,6 +177,56 @@ fn tiny_png(path: &std::path::Path) {
     f.write_all(png).unwrap();
 }
 
+/// BL5052: Quick Look navigation moves through every previewable file (images, PDF, text, audio/video),
+/// like macOS — not only images — and Space/Escape close it. Model behaviour on the shipped path.
+#[test]
+fn bl5052_arrow_keys_navigate_through_all_previewable_files_and_space_escape_close() {
+    let dir = tempfile::tempdir().unwrap();
+    tiny_png(&dir.path().join("a.png"));
+    std::fs::write(dir.path().join("notes.txt"), "hello\n").unwrap();
+    std::fs::write(dir.path().join("song.mp3"), [0u8; 64]).unwrap();
+    std::fs::write(dir.path().join("clip.mp4"), [0u8; 64]).unwrap();
+
+    let mut m = crate::model::FileModel::new();
+    m.navigate_to(&dir.path().to_string_lossy());
+    for _ in 0..50 {
+        if !m.entries().is_empty() { break; }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let idx = m.entries().iter().position(|e| e.name == "a.png").expect("a.png must be present");
+    m.select_index(idx);
+
+    // Space opens Quick Look on the selected file.
+    assert!(m.toggle_quick_look(), "BL5052: Space (toggle) opens Quick Look");
+    assert!(m.quick_look.is_some());
+
+    // The sibling list carries every previewable file, sorted: a.png, clip.mp4, notes.txt, song.mp3.
+    let names: Vec<String> = m.quick_look_siblings.iter()
+        .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(names, vec!["a.png", "clip.mp4", "notes.txt", "song.mp3"],
+        "BL5052: siblings are all previewable files, not only images");
+
+    // Right moves through the files of every kind; each becomes the open preview.
+    for expected in ["clip.mp4", "notes.txt", "song.mp3"] {
+        assert!(m.quick_look_navigate(1), "BL5052: Right must move to the next previewable file");
+        let shown = m.quick_look.as_ref().unwrap().path.file_name().unwrap().to_string_lossy().into_owned();
+        assert_eq!(shown, expected, "BL5052: the preview follows the arrow key");
+    }
+    // at the end: no wrap-around
+    assert!(!m.quick_look_navigate(1), "BL5052: Right at the last file stays put");
+
+    // Left goes back; Space closes again, and Escape (close_quick_look) also closes.
+    assert!(m.quick_look_navigate(-1));
+    assert_eq!(m.quick_look.as_ref().unwrap().path.file_name().unwrap().to_string_lossy(), "notes.txt");
+    assert!(!m.toggle_quick_look(), "BL5052: Space on the open preview closes it");
+    assert!(m.quick_look.is_none());
+    assert!(m.toggle_quick_look(), "BL5052: reopen for the Escape path");
+    m.close_quick_look();
+    assert!(m.quick_look.is_none(), "BL5052: Escape closes Quick Look");
+    assert!(m.quick_look_siblings.is_empty() && m.quick_look_nav_index.is_none());
+}
+
 #[test]
 fn bl2670_navigate_right_through_sorted_siblings_and_left_at_start_stays_put() {
     let dir = tempfile::tempdir().unwrap();

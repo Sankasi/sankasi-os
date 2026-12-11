@@ -39,7 +39,6 @@ log = "0.4"
 env_logger = "0.11"
 anyhow = "1"
 libc = "0.2"
-
 sankasi-a11y = { path = "../../crates/sankasi-a11y" }
 
 [dev-dependencies]

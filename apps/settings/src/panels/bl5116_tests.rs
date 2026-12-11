@@ -1,10 +1,16 @@
 //! BL5116 (loop24/settings-copy-fit, review 2026-12-09-1901): Settings copy fixes.
 //! - Network diagnostics: every step's dot carries its state in words ("Passed" /
-//! "Failed" / "Not run") beside the mark, and the card is titled "Check connection".
+//!   "Failed" / "Not run") beside the mark, and the card is titled "Check connection".
 //! - Wallpaper preview: the large preview draws the applied picture (the same file
-//! stem `applied_id` returns), not a stale placeholder.
-
+//!   stem `applied_id` returns), not a stale placeholder.
 use super::*;
+
+use super::hits;
+use super::hits::Act;
+use super::{draw_network, fit_row_text};
+use sankasi_toolkit::render::Renderer;
+use sankasi_toolkit::text::FontCache;
+use sankasi_ui::theme::Theme;
 
 /// BL5116: the Network diagnostics card is titled "Check connection" (not the
 /// vague "Network"), and every step row shows its state label next to the mark.

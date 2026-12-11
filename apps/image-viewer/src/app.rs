@@ -177,16 +177,19 @@ pub fn run(file: Option<PathBuf>, origin: Option<Rect>, parent_handle: Option<St
             ui.title_dirty = false;
         }
         ui.dpi = window.scale_f() as f64;
-        // BL5170: declare the content area as a frosted card (material 4) per
-        // docs/design/card-glass.md §1.1 and §3.2 (Image viewer: main canvas
-        // and thumbnail strip). Gutters stay clear glass.
-        let card_regions = if sankasi_toolkit::vibrancy::glass_wanted(window.vibrancy_supported(), &theme) {
+        // BL5170: per docs/design/card-glass.md §3.2, the Image Viewer's image
+        // viewport is window_canvas (not a card). Only the info panel (when
+        // visible) is a frosted card. The info panel slides in from the right
+        // edge with width INFO_PANEL_WIDTH_PX (240 px). When hidden, no card
+        // regions are declared and the window uses plain glass presentation.
+        let pw = ui.panel_w();
+        let card_regions = if pw > 0 && sankasi_toolkit::vibrancy::glass_wanted(window.vibrancy_supported(), &theme) {
+            // Info panel card: right-aligned, full height minus margins.
             let top_margin = 8i32;
             let bottom_margin = 12u32;
-            let side_margin = 12u32;
-            let cx = side_margin as i32;
+            let cx = lw as i32 - pw;
             let cy = top_margin;
-            let cw = lw.saturating_sub(side_margin * 2);
+            let cw = pw as u32;
             let ch = lh.saturating_sub(top_margin as u32 + bottom_margin);
             if cw > 0 && ch > 0 {
                 vec![(cx, cy, cw, ch, sankasi_toolkit::vibrancy::MATERIAL_CARD)]
@@ -279,25 +282,31 @@ pub fn run(file: Option<PathBuf>, origin: Option<Rect>, parent_handle: Option<St
 
 #[cfg(test)]
 mod bl5170_tests {
-    /// BL5170: the Image viewer declares a card vibrancy region (material 4) with
-    /// 8 px top gutter and 12 px side/bottom margins per docs/design/card-glass.md §2.1.
+    /// BL5170: per docs/design/card-glass.md §3.2, the Image Viewer's viewport
+    /// is window_canvas (not a card). Only the info panel (240 px, right-aligned)
+    /// is a frosted card. The card_regions construction must contain MATERIAL_CARD
+    /// and set_vibrancy must be called with those regions before glass_argb/
+    /// present_glass in the shipped event loop.
     #[test]
-    fn bl5170_image_viewer_card_region_uses_material_4_with_correct_margins() {
-        let (lw, lh) = (960u32, 800u32);
-        let top_margin = 8i32;
-        let bottom_margin = 12u32;
-        let side_margin = 12u32;
-        let cx = side_margin as i32;
-        let cy = top_margin;
-        let cw = lw.saturating_sub(side_margin * 2);
-        let ch = lh.saturating_sub(top_margin as u32 + bottom_margin);
-        assert!(cw > 0 && ch > 0, "BL5170: card dimensions must be positive");
-        // Verify the region matches what the shipped code computes.
-        let region = (cx, cy, cw, ch, sankasi_toolkit::vibrancy::MATERIAL_CARD);
-        assert_eq!(region.4, 4, "BL5170: Image viewer must use material 4 (card)");
-        assert_eq!(region.0, 12, "BL5170: card x must be side_margin");
-        assert_eq!(region.1, 8, "BL5170: card y must be top_margin");
-        assert_eq!(region.2, 936, "BL5170: card width = 960 - 2*12");
-        assert_eq!(region.3, 780, "BL5170: card height = 800 - 8 - 12");
+    fn bl5170_info_panel_declares_card_material_in_event_loop() {
+        let src = include_str!("app.rs");
+        // Scope to the event loop body where card_regions is built and
+        // set_vibrancy is called. The card region tuple must contain MATERIAL_CARD.
+        let card_regions_pos = src.find("let card_regions = if pw > 0")
+            .expect("BL5170: card_regions construction must exist in app.rs");
+        let set_vib_pos = src[card_regions_pos..].find("set_vibrancy(&card_regions)")
+            .map(|i| card_regions_pos + i)
+            .expect("BL5170: set_vibrancy(&card_regions) must follow card_regions construction");
+        // Verify MATERIAL_CARD appears in the card_regions construction block
+        // (between card_regions assignment and set_vibrancy call).
+        let block = &src[card_regions_pos..set_vib_pos];
+        assert!(block.contains("MATERIAL_CARD"),
+            "BL5170: card_regions must contain MATERIAL_CARD for info panel");
+        // Verify glass_argb or present_glass follows set_vibrancy in the same branch.
+        let after_vib = &src[set_vib_pos..];
+        let glass_after = after_vib.find("glass_argb(")
+            .or_else(|| after_vib.find("present_glass("));
+        assert!(glass_after.is_some(),
+            "BL5170: glass_argb or present_glass must follow set_vibrancy in shipped path");
     }
 }

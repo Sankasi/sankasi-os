@@ -116,13 +116,12 @@ fn bl1316_native_painter_emits_chrome_alpha_at_every_buffer_scale() {
                 let pixel = pm
                     .pixel((300. * scale) as u32, (12. * scale) as u32)
                     .unwrap();
-                // BL3729: BL3983 set 0.52/0.70; BL4916part1 retuned the chrome material to 0.32 dark / 0.38 light.
+                // BL3729: BL3983 set 0.52/0.70; BL4916part1 retuned the chrome material to 0.32 dark / 0.38 light;
+                // BL5500 (astra29/desktop-bar-glass) then set the tint opacity to the chrome tokens' value for both looks.
                 let expected = if reduced {
                     1.
-                } else if theme.dark {
-                    0.32
                 } else {
-                    0.38
+                    sankasi_ui::theme::tokens()["material"]["chrome"]["tint_alpha"][if theme.dark { "dark" } else { "light" }].as_f64().unwrap() as f32
                 };
                 assert!(
                     (pixel.alpha() as f32 / 255. - expected).abs() < 0.004,

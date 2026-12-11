@@ -20,7 +20,7 @@ pub fn index_json() -> String {
     for p in PANELS {
         let id = id_of(*p);
         let category = laid.iter().find(|s| s.panes.iter().any(|x| *x == id)).map(|s| s.name.clone()).unwrap_or_default();
-        let symbol = set.get(&id).map(|d| d.symbol.clone()).unwrap_or_default();
+        let symbol = set.get(id).map(|d| d.symbol.clone()).unwrap_or_default();
         let kw: Vec<serde_json::Value> = keywords_of(p).iter().map(|k| serde_json::Value::String(k.to_string())).collect();
         out.push(serde_json::json!({"label": p.label(), "keywords": kw, "panel": p.label(), "link": format!("{SCHEME}{id}"), "category": category, "symbol": symbol}));
         for opt in options_of(p) {

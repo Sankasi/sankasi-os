@@ -533,6 +533,24 @@ fn rounded_rect_path(x: f32, y: f32, w: f32, h: f32, r: f32) -> Option<tiny_skia
     pb.finish()
 }
 
+/// BL5179 (loop47/top-bar-capsules): a circle path centred at (cx, cy) with radius r,
+/// approximated by four cubic Bézier arcs (the standard 0.5523 handle constant).
+/// Returns None when the radius is non-positive or the builder fails to close.
+fn circle_path(cx: f32, cy: f32, r: f32) -> Option<tiny_skia::Path> {
+    if r <= 0.0 {
+        return None;
+    }
+    let k = 0.5523 * r;
+    let mut pb = PathBuilder::new();
+    pb.move_to(cx + r, cy);
+    pb.cubic_to(cx + r, cy + k, cx + k, cy + r, cx, cy + r);
+    pb.cubic_to(cx - k, cy + r, cx - r, cy + k, cx - r, cy);
+    pb.cubic_to(cx - r, cy - k, cx - k, cy - r, cx, cy - r);
+    pb.cubic_to(cx + k, cy - r, cx + r, cy - k, cx + r, cy);
+    pb.close();
+    pb.finish()
+}
+
 fn stroke_path(pm: &mut Pixmap, path: &tiny_skia::Path, color: Rgb, opacity: f32, width: f32) {
     let st = Stroke { width, line_cap: LineCap::Round, line_join: LineJoin::Round, ..Default::default() };
     pm.stroke_path(path, &paint(color, opacity), &st, Transform::identity(), None);
@@ -636,9 +654,12 @@ pub struct ButtonState {
     pub disabled: bool,
 }
 
-/// Paint the states of a button at logical (x, y, w, h): `hover_col` at the hover amount, `selected_col` over it at the pressed
-/// amount, and a 2 px `ring_col` ring inset in the button (radius 6 - 2 = 4, section 4) when focused.
-pub fn draw_button_states(pm: &mut Pixmap, x: f32, y: f32, w: f32, h: f32, st: ButtonState, hover_col: Rgb, selected_col: Rgb, ring_col: Rgb, scale: f32) {
+/// Paint the states of a button at logical (x, y, w, h): `hover_col` at the hover amount,
+/// a white active disk (macOS Tahoe style) at the pressed amount, and a 2 px `ring_col`
+/// ring inset in the button (radius 6 - 2 = 4, section 4) when focused.
+/// BL5179 (loop47/top-bar-capsules): the active state is now a solid white disk instead
+/// of a translucent wash so circular buttons read as "on" against the glass capsule.
+pub fn draw_button_states(pm: &mut Pixmap, x: f32, y: f32, w: f32, h: f32, st: ButtonState, hover_col: Rgb, _selected_col: Rgb, ring_col: Rgb, scale: f32) {
     if st.disabled {
         return;
     }
@@ -647,9 +668,17 @@ pub fn draw_button_states(pm: &mut Pixmap, x: f32, y: f32, w: f32, h: f32, st: B
             pm.fill_path(&p, &paint(hover_col, st.hover), FillRule::Winding, Transform::identity(), None);
         }
     }
+    // BL5179: white active disk — a filled circle centred in the button, sized to
+    // 60 % of the smaller dimension so it reads as an inset disk rather than a
+    // full-bleed wash. The disk fades in with the press animation.
     if st.pressed > 0.001 {
-        if let Some(p) = rounded_rect_path(x * scale, y * scale, w * scale, h * scale, BUTTON_RADIUS * scale) {
-            pm.fill_path(&p, &paint(selected_col, st.pressed), FillRule::Winding, Transform::identity(), None);
+        let side = w.min(h);
+        let disk_d = side * 0.60;
+        let disk_r = disk_d / 2.0;
+        let cx = x + w / 2.0;
+        let cy = y + h / 2.0;
+        if let Some(p) = circle_path(cx * scale, cy * scale, disk_r * scale) {
+            pm.fill_path(&p, &paint([255, 255, 255], st.pressed), FillRule::Winding, Transform::identity(), None);
         }
     }
     if st.focused { draw_focus_ring(pm, x, y, w, h, ring_col, 1.0, scale); }
@@ -1026,7 +1055,8 @@ mod tests {
         let half = cell(ButtonState { hover: 0.5, ..Default::default() });
         assert!((at(&half, 24.0, 20.0)[3] as i32 - 128).abs() <= 3, "a half-way fade is half opaque");
         let p = cell(ButtonState { hover: 1.0, pressed: 1.0, ..Default::default() });
-        assert_eq!(&at(&p, 24.0, 20.0)[..3], &selected, "pressed shows the selected token");
+        // BL5179: the pressed/active state is the solid white disk, no longer the `selected` token wash
+        assert_eq!(&at(&p, 24.0, 20.0)[..3], &[255, 255, 255], "pressed shows the white active disk");
         let f = cell(ButtonState { focused: true, ..Default::default() });
         assert_eq!(&at(&f, 24.0, 9.0)[..3], &ring, "the ring's top band, inset 2 px");
         assert_eq!(&at(&f, 13.0, 20.0)[..3], &ring, "the ring's left edge");
@@ -1492,6 +1522,59 @@ mod bl4209_tests {
             stroke.is_some() && stroke.unwrap() > 0.5,
             "BL4209: measure_stroke_width must return positive value for status icon, got {:?}",
             stroke
+        );
+    }
+
+    /// BL5179 (loop47/top-bar-capsules): the pressed/active state draws a white
+    /// disk centred in the button, not a translucent wash over the whole rect.
+    /// The disk is 60 % of the smaller dimension so it reads as an inset circle.
+    #[test]
+    fn bl5179_active_state_draws_white_disk_not_translucent_wash() {
+        use tiny_skia::Pixmap;
+        let side = 64u32;
+        let mut pm = Pixmap::new(side, side).unwrap();
+        // Fill with a dark background so white pixels are distinguishable.
+        for p in pm.pixels_mut() {
+            *p = tiny_skia::ColorU8::from_rgba(30, 30, 30, 255).premultiply();
+        }
+        let st = ButtonState {
+            hover: 0.0,
+            pressed: 1.0,
+            focused: false,
+            disabled: false,
+        };
+        draw_button_states(
+            &mut pm,
+            0.0,
+            0.0,
+            side as f32,
+            side as f32,
+            st,
+            [100, 100, 100],
+            [50, 50, 50],
+            [200, 200, 200],
+            1.0,
+        );
+        // The centre pixel must be white (the active disk).
+        let cx = side / 2;
+        let cy = side / 2;
+        let centre = pm.pixel(cx, cy).unwrap();
+        assert!(
+            centre.red() > 240 && centre.green() > 240 && centre.blue() > 240,
+            "BL5179: centre pixel must be white disk, got ({}, {}, {})",
+            centre.red(),
+            centre.green(),
+            centre.blue()
+        );
+        // A corner pixel must remain the dark background (disk is 60 % of side,
+        // so corners at distance > 0.30 * side from centre are outside it).
+        let corner = pm.pixel(0, 0).unwrap();
+        assert!(
+            corner.red() < 50 && corner.green() < 50 && corner.blue() < 50,
+            "BL5179: corner must stay dark background, got ({}, {}, {})",
+            corner.red(),
+            corner.green(),
+            corner.blue()
         );
     }
 }

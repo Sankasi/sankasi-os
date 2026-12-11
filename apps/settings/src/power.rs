@@ -1203,7 +1203,7 @@ pub fn auto_suspend_label() -> String {
         Some((a, secs)) if a == "suspend" || a == "hybrid-sleep" || a == "suspend-then-hibernate" => {
             if secs >= 3600 && secs % 3600 == 0 { format!("After {} h", secs / 3600) } else { format!("After {} min", secs / 60) }
         }
-        Some((a, _)) => format!("{a}"),
+        Some((a, _)) => a.to_string(),
         None => "Off".to_string(),
     }
 }

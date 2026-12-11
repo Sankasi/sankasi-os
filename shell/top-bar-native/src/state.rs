@@ -328,6 +328,8 @@ pub struct State {
     pub notif_clear_anim: Option<(std::time::Instant, usize)>,
     /// BL2603: per notification (by index): its item shape, the action label widths and its wrapped body lines.
     pub notif_metrics: Vec<NotifMetrics>,
+    /// BL5251: glass notification toast banners — transient overlays on arrival.
+    pub notif_toasts: crate::notif_toast::ToastQueue,
     /// BL1951: the height of the search results list as last built (the panel is sized to it).
     pub launcher_search_list_h: Option<f32>,
     /// Launcher tab (index into `launcher_grid::TABS`) and the recently launched app ids, newest first.
@@ -422,6 +424,8 @@ pub struct State {
     /// A12: Control Center detail: the expanded tile, its rows, the keyboard focus inside them, the Wi-Fi join prompt, the
     /// last result line, the night light config, paired Bluetooth devices, and the finished background job.
     pub cc_expanded: Option<crate::control_center::Tile>,
+    /// BL5572: scroll offset of the Control Centre module stack on short outputs.
+    pub cc_scroll: f32,
     pub cc_detail: Vec<crate::control_center::DetailRow>,
     pub cc_detail_focus: Option<usize>,
     pub cc_join: Option<(String, String)>,
@@ -1104,6 +1108,7 @@ impl State {
             notif_slide: Vec::new(),
             notif_clear_anim: None,
             notif_metrics: Vec::new(),
+            notif_toasts: crate::notif_toast::ToastQueue::new(),
             launcher_search_list_h: None,
             launcher_tab: 0,
             launcher_scroll: 0.0,
@@ -1151,6 +1156,7 @@ impl State {
             calendar: Default::default(),
             cc_sys: Default::default(),
             cc_expanded: None,
+            cc_scroll: 0.0,
             cc_detail: Vec::new(),
             cc_detail_focus: None,
             cc_join: None,
@@ -2146,6 +2152,12 @@ impl Dispatch<wl_pointer::WlPointer, ()> for State {
                         state.popup_kbd = true;
                         state.popup_dirty = true;
                     }
+                    return;
+                }
+                // BL5572: wheel scrolls the capped Control Centre
+                if state.pointer_on_popup() && state.popup_kind() == Some(crate::popup::PopupKind::ControlCentre)
+                    && axis == wayland_client::WEnum::Value(wl_pointer::Axis::VerticalScroll) && value.is_finite() {
+                    state.cc_wheel(value);
                     return;
                 }
                 // BL1719: wheel / touchpad scrolling of the notification list
@@ -3453,12 +3465,32 @@ impl State {
     pub fn cc_layout(&self) -> crate::control_center::CcLayout {
         // BL4804: the machine's hardware shapes the layout — a section without
         // its hardware is a compact status row, not a tall group.
-        crate::control_center::layout_hw(
+        let full = crate::control_center::layout_hw(
             self.system.mpris_active,
             self.cc_detail_len(),
             !self.system.audio_sinks.is_empty(),
             self.system.battery_available,
-        )
+        );
+        // BL5572: on a short output the panel fits the work area and the module stack scrolls inside it.
+        match self.popup_output_logical_height() {
+            Some(h) => full.fitted(crate::control_center::max_panel_height(h as f32), self.cc_scroll),
+            None => full,
+        }
+    }
+
+    /// BL5572: wheel over the Control Centre scrolls its module stack when the panel is capped.
+    pub fn cc_wheel(&mut self, value: f64) {
+        let Some(h) = self.popup_output_logical_height() else { return };
+        let max_h = crate::control_center::max_panel_height(h as f32);
+        let full = crate::control_center::layout_hw(
+            self.system.mpris_active, self.cc_detail_len(),
+            !self.system.audio_sinks.is_empty(), self.system.battery_available);
+        let next = (self.cc_scroll + value as f32).clamp(0.0, full.max_scroll(max_h));
+        if (next - self.cc_scroll).abs() > f32::EPSILON {
+            self.cc_scroll = next;
+            self.popup_dirty = true;
+            self.dirty = true;
+        }
     }
 
     pub fn cc_detail_len(&self) -> usize {

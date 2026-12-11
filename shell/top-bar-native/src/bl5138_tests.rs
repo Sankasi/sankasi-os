@@ -277,7 +277,8 @@ fn bl5138_bar_gap_between_apps_and_title_is_empty() {
             let bot_margin = (4.0 * scale).ceil() as u32;
             let y_start = top_margin.max(1);
             let y_end = pm.height().saturating_sub(bot_margin).max(y_start + 1);
-            let x_start = (gap_start * scale).floor() as u32;
+            // the last app slot ends at gap_start; at fractional scales its edge anti-aliasing lands on the pixel that straddles it, so start at the next whole pixel
+            let x_start = (gap_start * scale).ceil() as u32;
             let x_end = (gap_end * scale).ceil() as u32;
 
             let mut stray: Vec<(u32, u32, [u8; 4])> = Vec::new();

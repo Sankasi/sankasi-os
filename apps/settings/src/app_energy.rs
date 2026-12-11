@@ -94,7 +94,7 @@ pub fn compute_score(detail: &AppEnergyDetail) -> u32 {
 
 /// BL2845: sort entries by score descending (highest impact first).
 pub fn sort_by_impact(entries: &mut [AppEnergyEntry]) {
-    entries.sort_by(|a, b| b.score.cmp(&a.score));
+    entries.sort_by_key(|a| std::cmp::Reverse(a.score));
 }
 
 // ---------------------------------------------------------------------------

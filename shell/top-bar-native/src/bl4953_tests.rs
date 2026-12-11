@@ -71,7 +71,8 @@ fn bl4953_agenda_prefers_eds_and_falls_back_to_the_shown_dates_local_events() {
     let rows = agenda_events(&[], &local, shown, 5);
     assert_eq!(rows.iter().map(|r| r.title.as_str()).collect::<Vec<_>>(), ["All-day fair", "Late"], "the shown date only, all-day first");
     assert_eq!(rows[0].time, "All day");
-    assert_eq!(rows[1].time, "14:00");
+    // BL5175: agenda times use the shared 12-hour formatter by default
+    assert_eq!(rows[1].time, "2:00 PM");
 
     let many: Vec<(chrono::NaiveDateTime, bool, String)> = (0..8)
         .map(|i| (NaiveDate::from_ymd_opt(2026, 12, 8).unwrap().and_hms_opt(9, i as u32, 0).unwrap(), false, format!("e{i}")))

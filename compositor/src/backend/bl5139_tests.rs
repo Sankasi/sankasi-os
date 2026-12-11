@@ -37,3 +37,30 @@ fn bl5139_virtual_driver_names_are_known() {
         assert!(!name.is_empty(), "BL5139: driver name must be non-empty");
     }
 }
+/// BL5139: virtual/simple DRM drivers use CPU composition via drm_gpu() returning None,
+/// NOT by skipping DRM init. The shipped code must contain the KEEP-DRM log message
+/// (not SKIP-DRM) proving init_drm_output continues for virtual drivers, and drm_gpu()
+/// must check is_virtual_or_simple_drm_driver to force CPU composition into dumb buffers.
+#[test]
+fn bl5139_virtual_drivers_keep_drm_init_and_use_cpu_composition() {
+    let src = include_str!("mod.rs");
+    // init_drm_output must NOT skip DRM for virtual drivers — it logs KEEP-DRM instead of SKIP-DRM
+    assert!(
+        src.contains("BL5139-KEEP-DRM"),
+        "BL5139: init_drm_output must log KEEP-DRM for virtual drivers (not SKIP-DRM)"
+    );
+    assert!(
+        !src.contains("BL5139-SKIP-DRM"),
+        "BL5139: init_drm_output must NOT contain SKIP-DRM (virtual drivers keep DRM init)"
+    );
+    // drm_gpu() must check is_virtual_or_simple_drm_driver to return None for CPU composition
+    assert!(
+        src.contains("is_virtual_or_simple_drm_driver") && src.contains("CG2: CPU composition (virtual/simple DRM driver)"),
+        "BL5139: drm_gpu() must force CPU composition for all virtual/simple DRM drivers"
+    );
+    // gpu_on_buffers must bail on virtual drivers so drm_gpu returns None
+    assert!(
+        src.contains("using CPU composition into DRM dumb buffers instead"),
+        "BL5139: gpu_on_buffers must mention CPU composition into DRM dumb buffers"
+    );
+}

@@ -460,15 +460,17 @@ fn fx7_sidebar_width_is_one_token_driven_value_that_layout_follows() {
     let mut w = Win::new(d.path());
     let default = crate::layout::sidebar_w() as i32;
     assert_eq!(default, 232, "files.sidebar.default in design/tokens.json");
-    // the divider is drawn at the sidebar edge
+    // BL5408: no vertical divider stroke at the sidebar edge; the boundary is the
+    // 8 px clear gutter alone. Verify the pixel at the sidebar's right edge matches
+    // its neighbour (no distinct line colour).
     let edge_at_default = px(&w, default, 400);
     let inside_at_default = px(&w, default - 3, 400);
     crate::layout::set_sidebar_w(300);
     w.draw();
     assert_eq!(crate::layout::sidebar_w(), 300);
-    // the old edge is now plain sidebar/content, the new edge is the divider line
-    assert_ne!(px(&w, 300, 400), px(&w, 303, 400), "the divider moved to x=300");
-    assert_ne!(px(&w, default, 400), edge_at_default, "nothing drawn at the old edge any more");
+    // BL5408: no divider at the new or old sidebar edge
+    assert_eq!(px(&w, 300, 400), px(&w, 303, 400), "BL5408: no divider at new sidebar edge");
+    assert_eq!(px(&w, default, 400), edge_at_default, "BL5408: no divider at old sidebar edge either");
     let _ = inside_at_default;
     // the toolbar's back button moved with the sidebar; rows are clickable at the new origin
     let (x, y) = (300 + 120, crate::layout::TITLE_H + crate::layout::TOOLBAR_H + crate::view::LIST_HEADER_H + crate::view::LIST_ROW_H + 10);

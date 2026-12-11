@@ -37,10 +37,10 @@ fn bl5093_empty_event_message_aligns_with_the_content_inset() {
     // BL5150: replicate the painter's exact grid_top_y formula
     let weekday_y = pd::PAD + pd::ROW_H + 4.0 + pd::CAL_ANALOG_HEADER_H + pd::CAL_DATE_ROW_H + 22.0;
     let painted_weeks = pd::month_weeks(2026, 11);
-    let grid_top_y = weekday_y - painted_weeks as f32 * pd::CAL_ROW_H;
+    let grid_top_y = weekday_y;
     let rhythm = pd::calendar_rhythm(grid_top_y, painted_weeks);
     // BL5150: section_label at after_date + SECTION_GAP, message at +20
-    let text_y = rhythm.after_date + pd::SECTION_GAP + 20.0;
+    let text_y = rhythm.after_date + pd::CALENDAR_SECTION_GAP + 20.0;
     // ink at pad..pad+6 in the message band (the message is left-aligned at the inset:
     // draw_text_centred_weight_tr centres within the box, so sample the whole band and
     // check the leftmost ink column lands at pad, not pad + 8)
@@ -121,10 +121,10 @@ fn bl5093_empty_event_area_is_sized_to_its_content() {
     // BL5150: replicate the painter's exact grid_top_y formula
     let weekday_y = pd::PAD + pd::ROW_H + 4.0 + pd::CAL_ANALOG_HEADER_H + pd::CAL_DATE_ROW_H + 22.0;
     let painted_weeks = pd::month_weeks(2026, 11);
-    let grid_top_y = weekday_y - painted_weeks as f32 * pd::CAL_ROW_H;
+    let grid_top_y = weekday_y;
     let rhythm = pd::calendar_rhythm(grid_top_y, painted_weeks);
     // BL5150: section_label at after_date + SECTION_GAP, message at +20
-    let text_y = rhythm.after_date + pd::SECTION_GAP + 20.0;
+    let text_y = rhythm.after_date + pd::CALENDAR_SECTION_GAP + 20.0;
     // BL5150: the painter's content end varies by painted_weeks, while calendar_link
     // assumes a fixed 6-week grid. Compute the expected message bottom from the
     // painter's rhythm and verify no stray ink below it within the pixmap bounds.

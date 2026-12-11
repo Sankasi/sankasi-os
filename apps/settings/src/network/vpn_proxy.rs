@@ -91,14 +91,12 @@ fn preview_openvpn(filename: &str, content: &str) -> Result<VpnImportPreview, St
         .lines()
         .find(|l| l.trim().starts_with("remote "))
         .map(|l| {
-            let parts: Vec<&str> = l.trim().split_whitespace().collect();
+            let parts: Vec<&str> = l.split_whitespace().collect();
             parts.get(1).unwrap_or(&"unknown").to_string()
         })
         .unwrap_or_else(|| "unknown".into());
     let auth_type = if content.contains("auth-user-pass") {
         "Password"
-    } else if content.contains("cert ") || content.contains("<cert>") {
-        "Certificate"
     } else {
         "Certificate"
     };
@@ -136,7 +134,7 @@ pub fn parse_nmconnection_config(filename: &str, content: &str) -> Result<VpnCon
     let name = content
         .lines()
         .find(|l| l.trim().starts_with("id="))
-        .map(|l| l.splitn(2, '=').nth(1).unwrap_or("").trim().to_string())
+        .and_then(|l| l.split_once('=').map(|(_, v)| v.trim().to_string()))
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| {
             filename
@@ -161,7 +159,7 @@ fn preview_nmconnection(filename: &str, content: &str) -> Result<VpnImportPrevie
     let server = content
         .lines()
         .find(|l| l.trim().starts_with("gateway=") || l.trim().starts_with("server="))
-        .map(|l| l.splitn(2, '=').nth(1).unwrap_or("unknown").trim().to_string())
+        .and_then(|l| l.split_once('=').map(|(_, v)| v.trim().to_string()))
         .unwrap_or_else(|| "unknown".into());
     // BL3098: check certificate presence before password flags — cert takes precedence
     // when both are present (certificate-based auth with optional password fallback).
@@ -191,7 +189,7 @@ pub fn parse_pcf_config(filename: &str, content: &str) -> Result<VpnConnection, 
     let name = content
         .lines()
         .find(|l| l.trim().starts_with("Description="))
-        .map(|l| l.splitn(2, '=').nth(1).unwrap_or("").trim().to_string())
+        .map(|l| l.split_once('=').map(|(_, v)| v).unwrap_or("").trim().to_string())
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| {
             filename
@@ -215,7 +213,7 @@ fn preview_pcf(filename: &str, content: &str) -> Result<VpnImportPreview, String
     let server = content
         .lines()
         .find(|l| l.trim().starts_with("Host="))
-        .map(|l| l.splitn(2, '=').nth(1).unwrap_or("unknown").trim().to_string())
+        .map(|l| l.split_once('=').map(|(_, v)| v).unwrap_or("unknown").trim().to_string())
         .unwrap_or_else(|| "unknown".into());
     let auth_type = if content.contains("GroupPwd=") || content.contains("enc_GroupPwd=") {
         "PSK"

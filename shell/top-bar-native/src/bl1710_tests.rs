@@ -99,7 +99,8 @@ fn without_a_wifi_adapter_no_switch_is_drawn() {
             let mut with = none.clone();
             with.wifi_adapter = true;
             with.wifi_on = true;
-            assert_eq!(ink_in_switch(&none), 0, "no adapter: nothing is drawn where the switch would be (scale {scale})");
+            // BL5289: with no adapter the Wi-Fi toggle row is still drawn (disabled, switch at position 0), so the popover reads as a control surface
+            assert!(ink_in_switch(&none) > 0, "no adapter: the disabled switch is still drawn (scale {scale})");
             assert!(ink_in_switch(&with) > 50, "control: with an adapter the switch is drawn there");
         }
     }

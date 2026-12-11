@@ -284,11 +284,12 @@ impl State {
                 | smithay_client_toolkit::shell::wlr_layer::Anchor::LEFT,
         );
         layer_surface.set_size(w, h);
-        // Position below the bar with 4px gap per look-and-feel.md §2.
+        // BL5217 (astra27): anchor to trigger with 8 px offset below the bar
+        // (was 4 px; the review found the popover visually glued to the bar).
         // keep the popup on screen: a right-cluster button (Wi-Fi at x=1676 on 1920 px) put a 400 px menu past the
         // right edge (the test machine 25 Nov); 8 px from the edge, as on the left
         let left = popup_left(anchor_x, w, self.popup_bar_width());
-        layer_surface.set_margin(crate::state::BAR_HEIGHT as i32 + 4, 0, 0, left as i32);
+        layer_surface.set_margin(crate::state::BAR_HEIGHT as i32 + 8, 0, 0, left as i32);
         layer_surface.set_keyboard_interactivity(
             smithay_client_toolkit::shell::wlr_layer::KeyboardInteractivity::OnDemand,
         );
@@ -320,6 +321,7 @@ impl State {
         self.calendar.reset_view();
         if kind == PopupKind::ControlCentre {
             self.cc_expanded = None;
+            self.cc_scroll = 0.0;
             self.cc_detail.clear();
             self.cc_detail_focus = None;
             self.cc_join = None;
@@ -401,7 +403,7 @@ let output = self.clicked_output_slot();
             if kind == PopupKind::ControlCentre {
                 // screen-px rects (logical) of every control, from the same layout the drawing and the click use
                 let l = self.cc_layout();
-                let (ox, oy) = (left as i32, crate::state::BAR_HEIGHT as i32 + 4);
+                let (ox, oy) = (left as i32, crate::state::BAR_HEIGHT as i32 + 8);
                 for (i, t) in l.tiles.iter().enumerate() {
                     crate::debug::log(format!("control cc-tile-{} {},{},{},{}", i, ox + t.x as i32, oy + t.y as i32, t.w as i32, t.h as i32));
                     let c = crate::control_center::chevron_rect(t);
@@ -415,7 +417,7 @@ let output = self.clicked_output_slot();
             if kind == PopupKind::Launcher {
                 // the first tiles' rects in screen px (logical), from the geometry the drawing and hit tests share, for the
                 // the test machine checks that click and drag tiles
-                let (ox, oy) = (left as i32, crate::state::BAR_HEIGHT as i32 + 4);
+                let (ox, oy) = (left as i32, crate::state::BAR_HEIGHT as i32 + 8);
                 for i in 0..14 {
                     let (tx, ty, tw, th) = crate::launcher_grid::tile_rect(i, w as f32);
                     crate::debug::log(format!("control launcher-tile-{} {},{},{},{}", i, ox + tx as i32, oy + ty as i32, tw as i32, th as i32));
@@ -428,7 +430,7 @@ let output = self.clicked_output_slot();
                 crate::debug::log(format!(
                     "control volume-track {},{},{},{}",
                     left as i32 + t.x as i32,
-                    crate::state::BAR_HEIGHT as i32 + 4 + t.row_top as i32,
+                    crate::state::BAR_HEIGHT as i32 + 8 + t.row_top as i32,
                     t.w as i32,
                     t.row_h as i32
                 ));
@@ -708,6 +710,10 @@ let output = self.clicked_output_slot();
         let h = if kind == PopupKind::Notifications && self.notif_tab == crate::today::Tab::Notifications {
             h.max(self.notif_cap().unwrap_or(crate::popover_data::NOTIF_MAX_H) as u32)
         } else { h };
+        // BL5572: the Control Centre never grows past the work area; its module stack scrolls.
+        let h = if kind == PopupKind::ControlCentre {
+            self.popup_output_logical_height().map_or(h, |o| h.min(crate::control_center::max_panel_height(o as f32) as u32))
+        } else { h };
         (w.min(max_width),h)
     }
 
@@ -739,7 +745,7 @@ let output = self.clicked_output_slot();
         p.h = h;
         p.layer_surface.set_size(w, h);
         let left = popup_left(p.anchor_x, w, bar_w);
-        p.layer_surface.set_margin(crate::state::BAR_HEIGHT as i32 + 4, 0, 0, left as i32);
+        p.layer_surface.set_margin(crate::state::BAR_HEIGHT as i32 + 8, 0, 0, left as i32);
         // no commit here: draw_popup attaches the buffer of this size and commits once
     }
 
@@ -779,7 +785,7 @@ let output = self.clicked_output_slot();
     pub fn sync_popover_rect_file(&mut self) {
         let want = self.popup.as_ref().filter(|p| p.closing_since.is_none()).map(|p| {
             let left = popup_left(p.anchor_x, p.w, self.popup_bar_width()) as i32;
-            Self::popover_rect_json(p.kind.name(), left, crate::state::BAR_HEIGHT as i32 + 4, p.w, p.h)
+            Self::popover_rect_json(p.kind.name(), left, crate::state::BAR_HEIGHT as i32 + 8, p.w, p.h)
         });
         if want == self.popover_rect_written {
             return;

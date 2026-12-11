@@ -60,6 +60,38 @@ pub fn resample(dst: u32) -> Option<Vec<u8>> {
     Some(out)
 }
 
+/// BL5236: draw the mark flattened to a single colour so it matches surrounding flat icon art.
+/// The source RGBA is composited onto `colour` by its alpha channel; hue and saturation are discarded.
+pub fn draw_mark_flat(buf: &mut Renderer, cx: i32, top: i32, px: u32, colour: [u8; 3]) -> bool {
+    thread_local! { static CACHE: RefCell<HashMap<(u32, u32), IconBitmap>> = RefCell::new(HashMap::new()); }
+    let k = buf.scale_f().ceil().max(1.0) as u32;
+    let bmp = CACHE.with(|c| {
+        if let Some(b) = c.borrow().get(&(px, k)) {
+            return Some(b.clone());
+        }
+        let src_pixels = resample(px * k)?;
+        // Flatten: each output pixel is `colour` at the source alpha (luminance-weighted).
+        let mut flat = vec![0u8; (px * k * px * k * 4) as usize];
+        for i in 0..(px * k * px * k) as usize {
+            let a = src_pixels[i * 4 + 3];
+            flat[i * 4] = colour[0];
+            flat[i * 4 + 1] = colour[1];
+            flat[i * 4 + 2] = colour[2];
+            flat[i * 4 + 3] = a;
+        }
+        let b = IconBitmap { width: px, height: px, scale: k, pixels: flat };
+        c.borrow_mut().insert((px, k), b.clone());
+        Some(b)
+    });
+    match bmp {
+        Some(b) => {
+            blit_icon(buf, &b, cx - px as i32 / 2, top);
+            true
+        }
+        None => false,
+    }
+}
+
 /// Draw the mark `px` logical pixels wide, centred on `cx`, its top at `top`. Sharp at the buffer's scale. Returns whether it drew.
 pub fn draw_mark(buf: &mut Renderer, cx: i32, top: i32, px: u32) -> bool {
     thread_local! { static CACHE: RefCell<HashMap<(u32, u32), IconBitmap>> = RefCell::new(HashMap::new()); }

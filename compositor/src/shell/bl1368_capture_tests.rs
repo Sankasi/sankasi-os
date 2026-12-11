@@ -18,9 +18,9 @@ fn state(scale: u32, reduced: bool) -> CompositorState {
     s.display_modes.reduced_motion = reduced;
     s.active_theme.motion.reduce_motion = false;
     s.display_modes.reduced_transparency = true;
-    // BL1791: initialize user_count to match what reset() sets via count_users(),
+    // BL1791/BL5308: initialize user_count to match what reset() sets via system_roster(),
     // so lock_switch::visible() returns the same value before and after reset.
-    s.lock_prompt.user_count = crate::session::lock_switch::count_users();
+    s.lock_prompt.user_count = crate::session::user_picker::system_roster().len();
     s.capture.toolbar = true;
     s.capture.bar = Some(Bar::Ask {
         delay: 0,

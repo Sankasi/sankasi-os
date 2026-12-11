@@ -96,10 +96,12 @@ fn main() {
         let margin_bottom = 12u32;
         let cw = rw.saturating_sub(margin_x * 2);
         let ch = rh.saturating_sub(margin_top + margin_bottom);
+        // BL5172: declare card region only when dimensions are valid; do NOT
+        // clear regions in the else branch — present_glass saves/restores
+        // declared regions, and clearing here would wipe them on resize frames
+        // where cw/ch momentarily reach zero before the next layout pass.
         if cw > 0 && ch > 0 {
             window.set_vibrancy(&[(margin_x as i32, margin_top as i32, cw, ch, sankasi_toolkit::vibrancy::MATERIAL_CARD)]);
-        } else {
-            window.set_vibrancy(&[]);
         }
     }
     // BL4416: the window is glass: the one toolkit helper draws it twice (root black, white) and presents the alpha frame

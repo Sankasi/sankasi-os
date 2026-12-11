@@ -99,10 +99,10 @@ pub struct Widget {
 }
 
 impl Widget {
-    fn spans_fit(kind: Kind, cols: u16, rows: u16) -> (u16, u16) {
+    fn spans_fit(_kind: Kind, cols: u16, rows: u16) -> (u16, u16) {
         // BL5079: spans clamp to the largest size preset (4x2), min 1 cell -
         // a preset resize must be able to grow a card beyond its default span.
-        (cols.max(1).min(4), rows.max(1).min(2))
+        (cols.clamp(1, 4), rows.clamp(1, 2))
     }
 
     pub fn occupies_cell(&self, col: u16, row: u16) -> bool {

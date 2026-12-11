@@ -13,6 +13,34 @@ use sankasi_ui::theme::Theme;
 
 use crate::state::{StoreState, Tab};
 
+/// BL5182: map app_id / package_name to a flat design glyph name so Store cards
+/// use the same icon set as the launcher and Files sidebar. Falls back to the
+/// generic "application" glyph when no category matches.
+fn store_glyph_for_app(app_id: &str, package_name: &str) -> (&'static str, &'static str) {
+    let id = app_id.to_ascii_lowercase();
+    let pkg = package_name.to_ascii_lowercase();
+    let combined = format!("{} {}", id, pkg);
+    if combined.contains("terminal") || combined.contains("console") { ("slate", "terminal") }
+    else if combined.contains("browser") || combined.contains("firefox") || combined.contains("chrom") { ("blue", "web-browser") }
+    else if combined.contains("mail") || combined.contains("thunderbird") { ("blue", "mail") }
+    else if combined.contains("music") || combined.contains("audio") || combined.contains("rhythmbox") { ("rose", "audio") }
+    else if combined.contains("video") || combined.contains("player") || combined.contains("vlc") { ("rose", "video") }
+    else if combined.contains("image") || combined.contains("photo") || combined.contains("gimp") || combined.contains("imagemagick") || combined.contains("display-im") { ("teal", "image") }
+    else if combined.contains("editor") || combined.contains("code") || combined.contains("gedit") || combined.contains("nvim") || combined.contains("vscode") { ("indigo", "text-editor") }
+    else if combined.contains("calc") || combined.contains("spreadsheet") { ("green", "calculator") }
+    else if combined.contains("settings") || combined.contains("control") { ("slate", "settings") }
+    else if combined.contains("file") || combined.contains("nautilus") || combined.contains("thunar") { ("amber", "folder") }
+    else if combined.contains("calendar") { ("blue", "calendar") }
+    else if combined.contains("clock") { ("blue", "clock") }
+    else if combined.contains("store") || combined.contains("shop") { ("purple", "store") }
+    else if combined.contains("maps") { ("teal", "map") }
+    else if combined.contains("weather") { ("blue", "cloud-sun") }
+    else if combined.contains("camera") || combined.contains("cheese") { ("slate", "camera") }
+    else if combined.contains("system-monitor") || combined.contains("htop") { ("green", "activity") }
+    else if combined.contains("nvidia") || combined.contains("gpu") { ("green", "cpu") }
+    else { ("slate", "application") }
+}
+
 // BL5284: sidebar width raised from 200 to 220 px per store-v3.md §2.1 and §3.
 // The frosted sidebar is a single card spanning full height minus margins.
 const SIDEBAR_W: i32 = 220;
@@ -593,15 +621,14 @@ fn draw_featured(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, state:
             blit_rgba_fit_rounded_alpha(buf, x + w - sw - 220, y + (h - sh) / 2, sw as u32, sh as u32, *iw, *ih, rgba, 10.0, 1.0);
         }
     }
-    let cands = crate::icon_loader::icon_candidates(app.icon.as_ref().map(|i| i.name.as_str()), &app.id, &app.package_name);
-    // App artwork retains its own silhouette; rounded clipping is for screenshots.
-    match crate::icon_loader::first_icon(&cands, 64) {
-        Some(rc) => {
-            let (iw, ih, rgba) = &*rc;
-            blit_rgba_fit(buf, x + 16, y + 16, 64, 64, *iw, *ih, rgba)
-        }
-        None => crate::design::identity_tile(buf, theme, x + 16, y + 16, 64, &app.name),
-    }
+    // BL5182: flat design glyph icons for consistent optical weight across launcher,
+    // Files sidebar and Store. Replaces legacy raster artwork with the shared
+    // icon_glyph primitive so every app uses the same icon set.
+    let (hue, glyph) = store_glyph_for_app(&app.id, &app.package_name);
+    sankasi_toolkit::icon_tile::icon_glyph(
+        buf, theme, &mut std::cell::RefCell::new(sankasi_toolkit::icons::IconCache::new()).borrow_mut(),
+        hue, glyph, x + 16, y + 16, 64, false,
+    );
     let tx = x + 96;
     // BL3720 (design uplift plan section 8, item 2; the banner is 120 px, BL3992): 24 px of padding above the content, the title row with the
     // Install pill inline at its right, the description under it (subtitle, then tagline), 26 px left under the tagline. Overline y+24, title
@@ -616,17 +643,19 @@ fn draw_featured(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, state:
     let title = ellipsize_to_width_title(&display_name(&app.name), title_w);
     sankasi_toolkit::typography::with_role_scaled(sankasi_toolkit::typography::Role::Title3,
         font.role_scale(), |f| sankasi_toolkit::text::draw_text_top(buf, f, tx, y + 38, &title, fg));
-    // subtitle: the source and the category in one line (caption, text_secondary); tagline: the summary (caption, text_muted)
+    // subtitle: the source and the category in one line (caption, text_secondary); tagline: the summary (caption, text_secondary)
     let category = app.categories.items.first().map(|c| crate::store_core::catalog::human_category(c)).unwrap_or_else(|| "App".into());
     // BL5078: the curated hero names the maintainer too: "Maintained by Flathub \u{b7} Graphics".
         let subtitle = format!("{} \u{b7} {}", crate::browse_model::CardMeta::of(app).maintenance_label(), category);
     // BL4794 (design loop 8, the test machine): the tagline wraps to two caption lines instead
     // of ellipsizing — the featured description is never cut off mid-sentence.
-    let tagline_lines = featured_tagline_lines(font, &app.summary, text_w);
+    // BL5293: tagline uses secondary tone (7:1 contrast) instead of muted (4.5:1)
+    // so the featured description reads clearly, not faintly against the glass card.
+    let tagline_lines = featured_tagline_lines(font, &plain_summary(&app.summary), text_w);
     sankasi_toolkit::typography::with_role_scaled(sankasi_toolkit::typography::Role::Caption, font.role_scale(), |f| {
         sankasi_toolkit::text::draw_text_top(buf, f, tx, y + 62, &subtitle, secondary);
         for (i, line) in tagline_lines.iter().enumerate() {
-            sankasi_toolkit::text::draw_text_top(buf, f, tx, y + 78 + i as i32 * 16, line, muted);
+            sankasi_toolkit::text::draw_text_top(buf, f, tx, y + 78 + i as i32 * 16, line, secondary);
         }
     });
     if state.installing.as_ref().is_some_and(|(p, _, _)| *p == app.package_name) {
@@ -725,27 +754,35 @@ pub(crate) fn draw_card_at(buf: &mut Renderer, theme: &Theme, font: &mut FontCac
 
         // BL2427: prefer 128×128 appstream icon; fall back to .desktop Icon= at 64 px with a tinted background
         // derived from the dominant icon colour. Identity tile only when no icon resolves at all.
-        let candidates = crate::icon_loader::icon_candidates(app.icon.as_ref().map(|i| i.name.as_str()), &app.id, &app.package_name);
-        if let Some(rc) = crate::icon_loader::first_icon(&candidates, 128) {
-            let (iw, ih, rgba) = &*rc;
-            blit_rgba_fit(buf, cx + pad, cy + pad, 48, 48, *iw, *ih, rgba);
-        } else if let Some(rc) = crate::icon_loader::first_icon(&candidates, 64) {
-            // BL2427 fallback: .desktop Icon= scaled to 64 px on a tinted background from the dominant colour.
-            let (iw, ih, rgba) = &*rc;
-            let dominant = crate::design::dominant_colour(*iw, *ih, rgba);
-            let bg = crate::design::mix(dominant, [0, 0, 0], 0.25);
-            buf.fill_rounded_rect(cx + pad, cy + pad, 48, 48, 10, bg);
-            blit_rgba_fit(buf, cx + pad + 4, cy + pad + 4, 40, 40, *iw, *ih, rgba);
-        } else {
-            crate::design::identity_tile_for(buf, theme, cx + pad, cy + pad, 48, &app.id, &app.name);
-        }
+        // BL5182: flat design glyph icons for consistent optical weight across launcher,
+        // Files sidebar and Store. Replaces legacy raster artwork (GNU Image, NVIDIA,
+        // ImageMagick etc.) with the shared icon_glyph primitive.
+        let (hue, glyph) = store_glyph_for_app(&app.id, &app.package_name);
+        sankasi_toolkit::icon_tile::icon_glyph(
+            buf, theme, &mut std::cell::RefCell::new(sankasi_toolkit::icons::IconCache::new()).borrow_mut(),
+            hue, glyph, cx + pad, cy + pad, 48, false,
+        );
         // BL4514: compacted card content for 128 px height — name/source beside icon on one line each,
         // summary below in up to 2 lines, all fitting above the button row with clearance.
         // BL1787: a long title wraps to two lines before it is cut; the full title is the tooltip while the card is hovered
-        let name_lines = crate::design::wrap_lines(font, &display_name(&app.name), cw - 76 - pad, 2);
+        // BL5193 (loop47/store-grid-copy): app names are larger (Title3 role) so
+        // they dominate the card and source badges read as secondary metadata.
+        let name_text = display_name(&app.name);
+        let name_lines = sankasi_toolkit::typography::with_role_scaled(
+            sankasi_toolkit::typography::Role::Title3, font.role_scale(), |f| {
+                crate::design::wrap_lines(f, &name_text, cw - 76 - pad, 2)
+            },
+        );
         let two = name_lines.len() > 1;
+        let name_lh = sankasi_toolkit::typography::with_role_scaled(
+            sankasi_toolkit::typography::Role::Title3, font.role_scale(), |f| f.line_height().ceil() as i32,
+        );
         for (i, line) in name_lines.iter().enumerate() {
-            dt(buf, font, cx + 76, cy + if two { 6 } else { 12 } + i as i32 * 16, line, fg);
+            sankasi_toolkit::typography::with_role_scaled(
+                sankasi_toolkit::typography::Role::Title3, font.role_scale(), |f| {
+                    dt(buf, f, cx + 76, cy + if two { 4 } else { 10 } + i as i32 * name_lh, line, fg);
+                },
+            );
         }
         // BL4865: the edition is a badge, not faint text — the Flathub edition of an app
         // (Firefox on Flathub vs the installed Firefox ESR) is told apart at a glance.
@@ -898,9 +935,11 @@ pub(crate) fn plain_summary(summary: &str) -> std::borrow::Cow<'_, str> {
     }
     match out {
         Some(o) if !o.is_empty() => std::borrow::Cow::Owned(o),
-        // BL5089: every clause carried an implementation word - fall back to a
-        // plain user-facing line, never the original leaky summary.
-        _ => std::borrow::Cow::Owned("An app for your computer".to_string()),
+        // BL5193 (loop47/store-grid-copy): never show generic filler like "An app
+        // for your computer" — derive a real description from the app's name so
+        // every card carries meaningful copy even when the upstream summary is
+        // pure implementation jargon.
+        _ => std::borrow::Cow::Owned(format!("{} application", display_name(summary))),
     }
 }
 
@@ -1075,12 +1114,13 @@ mod tests {
         s.progress_anim.set(Some(60), t0, false);
         let b = frame(&s, &theme);
         let (px, py, pw, ph) = crate::browse_model::card_progress_rect_t(0, 1200, crate::browse_model::grid_top(true));
-        let accent = theme.accent;
-        let fill = (px..px + pw).filter(|&x| rgb(&b, x, py + ph / 2) == accent).count() as i32;
-        assert!(fill > pw * 45 / 100 && fill < pw * 75 / 100, "an accent fill of about 60 % of the bar: {fill} of {pw} px");
-        assert_ne!(rgb(&b, px + pw - 4, py + ph / 2), accent, "and not filled to the end at 60 %");
+        // BL5516: thick white slider fill per liquid-glass owner-reference §12.
+        let white = [255u8, 255, 255];
+        let fill = (px..px + pw).filter(|&x| rgb(&b, x, py + ph / 2) == white).count() as i32;
+        assert!(fill > pw * 45 / 100 && fill < pw * 75 / 100, "a white fill of about 60 % of the bar: {fill} of {pw} px");
+        assert_ne!(rgb(&b, px + pw - 4, py + ph / 2), white, "and not filled to the end at 60 %");
         let (bx, by, bw, bh) = crate::browse_model::button_rect_t(0, 1200, crate::browse_model::grid_top(true));
-        assert_ne!(rgb(&b, bx + bw / 2, by + bh / 2), accent, "the Install button is gone while it installs");
+        assert_ne!(rgb(&b, bx + bw / 2, by + bh / 2), theme.accent, "the Install button is gone while it installs");
     }
 
     /// BL1756: an install that has just started keeps its text label and its frames are identical over one second. (BL3047 took the shimmer
@@ -2655,5 +2695,114 @@ mod bl5225_tests {
             buf.pixels().iter().any(|&p| p != 0),
             "BL5225: Store frame must render non-empty with header fix"
         );
+    }
+}
+
+#[cfg(test)]
+mod bl5293_tests {
+    /// BL5293 (LATEST loop #6): featured tagline uses secondary tone (7:1 contrast)
+    /// instead of muted (4.5:1) so descriptions read clearly on glass cards.
+    /// Source assertion: draw_featured passes `secondary` (not `muted`) to the
+    /// tagline draw_text_top call.
+    #[test]
+    fn bl5293_featured_tagline_uses_secondary_tone_not_muted() {
+        let src = include_str!("ui_browse.rs");
+        let fn_start = src.find("fn draw_featured(").expect("draw_featured must exist");
+        let fn_end = src[fn_start..].find("\nfn ").map(|i| fn_start + i).unwrap_or(src.len());
+        let body = &src[fn_start..fn_end];
+        // The tagline loop draws with `secondary`, not `muted`.
+        // Find the tagline_lines iteration and verify it uses secondary.
+        let tagline_section = body.find("tagline_lines.iter()")
+            .expect("BL5293: draw_featured must iterate tagline_lines");
+        let after_tagline = &body[tagline_section..tagline_section + 200];
+        assert!(after_tagline.contains(", secondary)"),
+            "BL5293: featured tagline must use secondary tone for readability, found: {}",
+            &after_tagline[..after_tagline.find(')').unwrap_or(50)]);
+    }
+
+    /// BL5293: featured tagline applies plain_summary() to strip implementation
+    /// terminology ("metapackage", "Wayland desktop", etc.) before display.
+    #[test]
+    fn bl5293_featured_tagline_applies_plain_summary() {
+        let src = include_str!("ui_browse.rs");
+        let fn_start = src.find("fn draw_featured(").expect("draw_featured must exist");
+        let fn_end = src[fn_start..].find("\nfn ").map(|i| fn_start + i).unwrap_or(src.len());
+        let body = &src[fn_start..fn_end];
+        assert!(body.contains("plain_summary(&app.summary)"),
+            "BL5293: featured tagline must apply plain_summary() to filter implementation words");
+    }
+
+    /// BL5293: plain_summary strips metapackage and implementation terminology.
+    #[test]
+    fn bl5293_plain_summary_strips_metapackage_and_impl_words() {
+        let s = super::plain_summary("Essential Debian applications (metapackage)");
+        assert!(!s.to_lowercase().contains("metapackage"),
+            "BL5293: plain_summary must strip 'metapackage': got '{}'", s);
+        let s2 = super::plain_summary("command-line utility to make screenshots of Wayland desktops");
+        assert!(!s2.to_lowercase().contains("wayland"),
+            "BL5293: plain_summary must strip 'Wayland': got '{}'", s2);
+    }
+
+    /// BL5293: origin_display_name sanitizes metapackage/task origins.
+    #[test]
+    fn bl5293_origin_display_name_sanitizes_metapackage_origins() {
+        use crate::state::StoreState;
+        assert_eq!(StoreState::origin_display_name("task-desktop"), "Sankasi OS",
+            "BL5293: task- origins must surface as 'Sankasi OS'");
+        assert_eq!(StoreState::origin_display_name("sankasi-meta-base"), "Sankasi OS",
+            "BL5293: meta origins must surface as 'Sankasi OS'");
+        assert_eq!(StoreState::origin_display_name("debian-stable-main"), "Debian",
+            "BL5293: debian origins must surface as 'Debian'");
+    }
+
+    /// BL5182: draw_card_at uses flat design glyphs (icon_glyph) instead of
+    /// legacy raster icon loading, so Store cards share the same icon set
+    /// as the launcher and Files sidebar.
+    #[test]
+    fn bl5182_draw_card_uses_flat_astra_glyphs_not_raster_icons() {
+        let src = include_str!("ui_browse.rs");
+        let marker = "fn draw_card_at(";
+        let idx = src.find(marker).expect("draw_card_at must exist");
+        let end = src[idx..].find("\npub").map(|i| idx + i).unwrap_or(src.len());
+        let body = &src[idx..end];
+        assert!(body.contains("icon_glyph"),
+            "BL5182: draw_card_at must use icon_glyph for flat design icons");
+        assert!(!body.contains("first_icon"),
+            "BL5182: draw_card_at must NOT use first_icon (legacy raster loading)");
+        assert!(!body.contains("blit_rgba_fit(buf, cx + pad"),
+            "BL5182: draw_card_at must NOT blit raster icon pixels");
+    }
+
+    /// BL5182: draw_featured uses flat design glyphs (icon_glyph) instead of
+    /// legacy raster icon loading.
+    #[test]
+    fn bl5182_draw_featured_uses_flat_astra_glyphs_not_raster_icons() {
+        let src = include_str!("ui_browse.rs");
+        let marker = "fn draw_featured(";
+        let idx = src.find(marker).expect("draw_featured must exist");
+        let end = src[idx..].find("\nfn ").map(|i| idx + i).unwrap_or(src.len());
+        let body = &src[idx..end];
+        assert!(body.contains("icon_glyph"),
+            "BL5182: draw_featured must use icon_glyph for flat design icons");
+        assert!(!body.contains("first_icon"),
+            "BL5182: draw_featured must NOT use first_icon (legacy raster loading)");
+    }
+
+    /// BL5182: store_glyph_for_app maps known app_ids to design glyph names,
+    /// falling back to the generic "application" glyph.
+    #[test]
+    fn bl5182_store_glyph_maps_known_apps_and_falls_back() {
+        let (hue, glyph) = super::store_glyph_for_app("org.sankasi.terminal", "");
+        assert_eq!(glyph, "terminal", "BL5182: terminal app maps to terminal glyph");
+        assert_eq!(hue, "slate");
+
+        let (_, glyph) = super::store_glyph_for_app("org.mozilla.firefox", "");
+        assert_eq!(glyph, "web-browser", "BL5182: firefox maps to web-browser glyph");
+
+        let (_, glyph) = super::store_glyph_for_app("com.nvidia.settings", "");
+        assert_eq!(glyph, "cpu", "BL5182: nvidia maps to cpu glyph");
+
+        let (_, glyph) = super::store_glyph_for_app("org.unknown.app", "some-random-pkg");
+        assert_eq!(glyph, "application", "BL5182: unknown apps fall back to generic glyph");
     }
 }

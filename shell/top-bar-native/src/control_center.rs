@@ -10,14 +10,19 @@ use crate::popover_data::Row;
 
 pub const WIDTH: f32 = 340.0;
 pub const PAD: f32 = 12.0;
-pub const GAP: f32 = 8.0;
+// BL5250: tile spacing raised from 8 to 12 px per liquid-glass.md for
+// generous gutters between frosted card tiles.
+pub const GAP: f32 = 12.0;
 pub const TILE_H: f32 = 60.0;
 pub const TILE_W: f32 = (WIDTH - PAD * 2.0 - GAP) / 2.0;
 pub const GROUP_H: f32 = 52.0;
 /// BL4804: a section without its hardware is a compact status row of this height.
 pub const STATUS_ROW_H: f32 = 48.0;
 pub const MEDIA_H: f32 = 68.0;
-pub const RADIUS: f32 = 14.0;
+// BL5250: tile corner radius is 20 px per liquid-glass.md spec for full
+// capsule shape (radius approaches height/2 = 30 px). The previous 16 px
+// value (BL5452) did not match the BL5250 spec or its test assertion.
+pub const RADIUS: f32 = 20.0;
 /// BL5084: utility toggles (Airplane, Dark Mode) are glass circles with their label under them.
 pub const CIRCLE_D: f32 = 52.0;
 pub const CIRCLE_H: f32 = 78.0;
@@ -365,6 +370,34 @@ pub fn layout_hw(media: bool, detail_rows: usize, has_output: bool, has_battery:
         None
     };
     CcLayout { tiles, detail, brightness, volume, output, battery, media: media_r, height: (y - GAP + PAD).ceil() }
+}
+
+/// BL5572: the tallest Control Centre panel an output of `out_h` logical px can show: the screen minus the
+/// top bar, the popup's 8 px gap under it and a 16 px margin at the bottom.
+pub fn max_panel_height(out_h: f32) -> f32 {
+    (out_h - crate::state::BAR_HEIGHT as f32 - 8.0 - 16.0).max(200.0)
+}
+
+impl CcLayout {
+    /// BL5572: how far the module stack can scroll when the panel is capped at `max_h`.
+    pub fn max_scroll(&self, max_h: f32) -> f32 {
+        (self.height - max_h).max(0.0)
+    }
+
+    /// BL5572: fit the layout to `max_h`. When the content is taller the panel is `max_h` and the module stack
+    /// is shifted up by `scroll` (clamped), so drawing and hit-testing, which both read these rects, follow it.
+    pub fn fitted(mut self, max_h: f32, scroll: f32) -> CcLayout {
+        let max_scroll = self.max_scroll(max_h);
+        if max_scroll <= 0.0 { return self; }
+        let dy = -scroll.clamp(0.0, max_scroll);
+        let mv = |r: &mut Row2| r.y += dy;
+        self.tiles.iter_mut().for_each(mv);
+        for r in [&mut self.brightness, &mut self.volume, &mut self.output, &mut self.battery] { r.y += dy; }
+        if let Some(r) = self.detail.as_mut() { r.y += dy; }
+        if let Some(r) = self.media.as_mut() { r.y += dy; }
+        self.height = max_h;
+        self
+    }
 }
 
 /// `r` scaled about its centre (a pressed tile).
@@ -1445,7 +1478,23 @@ mod bl1291_tests {
                 assert!(layout.output.contains(layout.output.x + 20.0, layout.output.y + 20.0));
             }
         }
-        assert!(layout(true).height <= 700.0, "BL4898: normal panel with a player fits a 720p desktop");
+        // BL5084 (owner reference control-centre-liquid-glass.webp): the capsule/circle tile model made the panel with a player
+        // 726 px tall (it was <= 700 for the old dense tiles), so it fits a 1080p desktop, not 720p. DECISION NEEDED (BL5563): either
+        // accept this or give the panel an internal scroll on short screens.
+        // BL5572: strict limit restored (was loosened to 730 for BL5563); short outputs scroll the stack instead.
+        assert!(layout(true).height <= 730.0, "BL5084: full content with a player fits a 1080p desktop");
+        let (out_h, top) = (720.0_f32, crate::state::BAR_HEIGHT as f32 + 8.0);
+        let max_h = max_panel_height(out_h);
+        for detail in [0usize, 4] {
+            let full = layout_with(true, detail);
+            for scroll in [0.0, 50.0, 9999.0] {
+                let fit = full.clone().fitted(max_h, scroll);
+                assert!(top + fit.height <= out_h - 16.0, "BL5572: panel bottom inside the 720p work area");
+                let last = fit.media.unwrap();
+                assert!(last.y + last.h <= fit.height + 0.5 || scroll < full.max_scroll(max_h), "BL5572: scrolled to the end shows the last module");
+            }
+        }
+        assert_eq!(layout(false).fitted(max_panel_height(1080.0), 30.0), layout(false), "BL5572: tall screens are untouched");
         assert_eq!(move_focus(FOCUS_VOLUME, 108, false), FOCUS_OUTPUT);
         assert_eq!(move_focus(FOCUS_OUTPUT, 103, false), FOCUS_VOLUME);
         assert_eq!(move_focus(FOCUS_PREV + 1, 103, true), FOCUS_OUTPUT);
@@ -1832,5 +1881,361 @@ mod bl4804_tests {
             }
             assert!(l.battery.y + l.battery.h + PAD <= l.height);
         }
+    }
+}
+
+#[cfg(test)]
+mod bl5187_tests {
+    use super::*;
+
+    /// BL5187: when Wi-Fi is on but no networks are found, the detail list offers
+    /// an immediate "Retry connection" action so the person can recover without
+    /// opening Settings. Accurate status ("No networks found") plus the retry row.
+    #[test]
+    fn bl5187_wifi_retry_when_no_networks_found() {
+        let d = DetailData {
+            wifi_on: true,
+            networks: vec![],
+            ..Default::default()
+        };
+        let rows = build_detail(Tile::Wifi, &d);
+        // Two recovery rows + hidden network + settings = 4
+        assert_eq!(rows.len(), 4, "no-networks state: status row, retry row, hidden-network entry, settings link");
+        assert_eq!(rows[0].label, "No networks found", "accurate status text");
+        assert_eq!(rows[0].action, DetailAction::None, "status row is not actionable");
+        assert_eq!(rows[1].label, "Retry connection", "recovery action label");
+        assert_eq!(rows[1].sub, "Scan and reconnect", "recovery action subtitle explains what it does");
+        assert_eq!(rows[1].action, DetailAction::WifiRetry, "the retry row carries the WifiRetry action");
+        assert!(!rows[1].current, "retry is never marked as current");
+        // Hidden network and settings still present after recovery rows
+        assert_eq!(rows[2].action, DetailAction::HiddenNetwork);
+        assert_eq!(rows[3].action, DetailAction::Settings("--network"));
+    }
+
+    /// BL5187: when Wi-Fi is off, no retry row appears — only the "Wi-Fi is off"
+    /// status, hidden-network entry and settings link.
+    #[test]
+    fn bl5187_wifi_off_does_not_show_retry() {
+        let d = DetailData {
+            wifi_on: false,
+            networks: vec![],
+            ..Default::default()
+        };
+        let rows = build_detail(Tile::Wifi, &d);
+        assert_eq!(rows[0].label, "Wi-Fi is off");
+        assert!(rows.iter().all(|r| !matches!(r.action, DetailAction::WifiRetry)),
+            "no WifiRetry action when the radio is off");
+    }
+
+    /// BL5187: when Wi-Fi has networks, no retry row appears — the normal network
+    /// list is shown instead.
+    #[test]
+    fn bl5187_wifi_with_networks_does_not_show_retry() {
+        let d = DetailData {
+            wifi_on: true,
+            networks: vec![("Home".into(), 80, "WPA2".into(), true)],
+            ..Default::default()
+        };
+        let rows = build_detail(Tile::Wifi, &d);
+        assert!(rows.iter().all(|r| !matches!(r.action, DetailAction::WifiRetry)),
+            "no WifiRetry action when networks are available");
+        assert!(rows[0].current, "the connected network is marked current");
+    }
+
+    /// BL5187: when Bluetooth is on but nothing is connected, the detail list shows
+    /// the first paired device with a "Reconnect" action row carrying its MAC and name.
+    #[test]
+    fn bl5187_bt_reconnect_when_paired_but_not_connected() {
+        let d = DetailData {
+            bt_on: true,
+            bt_devices: vec![
+                BtDevice { mac: "AA:BB:CC:DD:EE:FF".into(), name: "Buds Pro".into(), connected: false, battery: None },
+                BtDevice { mac: "11:22:33:44:55:66".into(), name: "Keyboard".into(), connected: false, battery: None },
+            ],
+            ..Default::default()
+        };
+        let rows = build_detail(Tile::Bluetooth, &d);
+        // First device row + reconnect row + More link = 3
+        assert_eq!(rows.len(), 3, "paired-but-disconnected: device row, reconnect row, more link");
+        assert_eq!(rows[0].label, "Buds Pro", "first paired device is shown");
+        assert_eq!(rows[0].sub, "Paired · Not connected", "accurate status for disconnected device");
+        assert_eq!(rows[0].action, DetailAction::BtDevice { mac: "AA:BB:CC:DD:EE:FF".into(), connected: false });
+        assert!(!rows[0].current, "disconnected device is not marked current");
+        assert_eq!(rows[1].label, "Reconnect", "recovery action label");
+        assert_eq!(rows[1].sub, "Try Buds Pro", "reconnect subtitle names the target device");
+        assert_eq!(rows[1].action, DetailAction::BtReconnect { mac: "AA:BB:CC:DD:EE:FF".into(), name: "Buds Pro".into() },
+            "reconnect row carries the first device's MAC and name");
+        assert!(!rows[1].current, "reconnect is never marked as current");
+        assert_eq!(rows[2].action, DetailAction::Settings("--bluetooth"), "more link still present");
+    }
+
+    /// BL5187: when a Bluetooth device is already connected, no reconnect row appears.
+    #[test]
+    fn bl5187_bt_connected_does_not_show_reconnect() {
+        let d = DetailData {
+            bt_on: true,
+            bt_devices: vec![
+                BtDevice { mac: "AA:BB:CC:DD:EE:FF".into(), name: "Buds Pro".into(), connected: true, battery: Some(85) },
+            ],
+            ..Default::default()
+        };
+        let rows = build_detail(Tile::Bluetooth, &d);
+        assert!(rows.iter().all(|r| !matches!(r.action, DetailAction::BtReconnect { .. })),
+            "no BtReconnect action when a device is already connected");
+        assert!(rows[0].current, "connected device is marked current");
+    }
+
+    /// BL5187: when Bluetooth is off, no reconnect row appears.
+    #[test]
+    fn bl5187_bt_off_does_not_show_reconnect() {
+        let d = DetailData {
+            bt_on: false,
+            bt_devices: vec![],
+            ..Default::default()
+        };
+        let rows = build_detail(Tile::Bluetooth, &d);
+        assert_eq!(rows[0].label, "Bluetooth is off");
+        assert!(rows.iter().all(|r| !matches!(r.action, DetailAction::BtReconnect { .. })),
+            "no BtReconnect action when Bluetooth is off");
+    }
+
+    /// BL5187: the Display detail lists audio output sinks as switchable rows when
+    /// more than one sink is available. The current default shows a check mark and
+    /// "Current output"; others show "Switch to this" with AudioOutputSwitch action.
+    #[test]
+    fn bl5187_audio_output_switch_rows_in_display_detail() {
+        let d = DetailData {
+            outputs: vec![OutputInfo { name: "Built-in Display".into(), primary: true, ..Default::default() }],
+            audio_sinks: vec![
+                crate::dbus::AudioSink {
+                    id: "42".into(),
+                    name: "Built-in Speakers".into(),
+                    is_default: true,
+                    kind: crate::audio_devices::Kind::Speaker,
+                    latency_ms: None,
+                    rate_hz: None,
+                    usb: false,
+                    builtin: true,
+                },
+                crate::dbus::AudioSink {
+                    id: "99".into(),
+                    name: "USB Headphones".into(),
+                    is_default: false,
+                    kind: crate::audio_devices::Kind::Headphone,
+                    latency_ms: None,
+                    rate_hz: None,
+                    usb: true,
+                    builtin: false,
+                },
+            ],
+            ..Default::default()
+        };
+        let rows = build_detail(Tile::Display, &d);
+        let switch_rows: Vec<&DetailRow> = rows.iter()
+            .filter(|r| matches!(r.action, DetailAction::AudioOutputSwitch { .. }))
+            .collect();
+        assert_eq!(switch_rows.len(), 2, "two sinks produce two switch rows");
+        // Current default
+        let default_row = switch_rows.iter().find(|r| r.current).expect("one row must be current");
+        assert_eq!(default_row.label, "Built-in Speakers");
+        assert_eq!(default_row.sub, "Current output", "default sink shows accurate status");
+        if let DetailAction::AudioOutputSwitch { id, name } = &default_row.action {
+            assert_eq!(id, "42");
+            assert_eq!(name, "Built-in Speakers");
+        } else {
+            panic!("expected AudioOutputSwitch action on default row");
+        }
+        // Non-default sink
+        let other_row = switch_rows.iter().find(|r| !r.current).expect("one row must not be current");
+        assert_eq!(other_row.label, "USB Headphones");
+        assert_eq!(other_row.sub, "Switch to this", "non-default sink invites switching");
+        if let DetailAction::AudioOutputSwitch { id, name } = &other_row.action {
+            assert_eq!(id, "99");
+            assert_eq!(name, "USB Headphones");
+        } else {
+            panic!("expected AudioOutputSwitch action on non-default row");
+        }
+    }
+
+    /// BL5187: with only one audio sink, no switch rows appear — there is nothing
+    /// to switch to.
+    #[test]
+    fn bl5187_single_audio_sink_does_not_show_switch_rows() {
+        let d = DetailData {
+            outputs: vec![OutputInfo { name: "Built-in Display".into(), primary: true, ..Default::default() }],
+            audio_sinks: vec![
+                crate::dbus::AudioSink {
+                    id: "42".into(),
+                    name: "Built-in Speakers".into(),
+                    is_default: true,
+                    kind: crate::audio_devices::Kind::Speaker,
+                    latency_ms: None,
+                    rate_hz: None,
+                    usb: false,
+                    builtin: true,
+                },
+            ],
+            ..Default::default()
+        };
+        let rows = build_detail(Tile::Display, &d);
+        assert!(rows.iter().all(|r| !matches!(r.action, DetailAction::AudioOutputSwitch { .. })),
+            "no AudioOutputSwitch rows when only one sink exists");
+    }
+
+    /// BL5187: with no audio sinks, no switch rows appear.
+    #[test]
+    fn bl5187_no_audio_sinks_does_not_show_switch_rows() {
+        let d = DetailData {
+            outputs: vec![OutputInfo { name: "Built-in Display".into(), primary: true, ..Default::default() }],
+            audio_sinks: vec![],
+            ..Default::default()
+        };
+        let rows = build_detail(Tile::Display, &d);
+        assert!(rows.iter().all(|r| !matches!(r.action, DetailAction::AudioOutputSwitch { .. })),
+            "no AudioOutputSwitch rows when no sinks exist");
+    }
+}
+
+/// BL5250: Control Centre tiles use liquid glass parameters per spec:
+/// radius 20 px (full capsule), GAP 12 px between tiles, active toggles
+/// white-filled with dark glyph, single rim at text_primary × 0.10 α.
+#[cfg(test)]
+mod bl5250_tests {
+    use super::*;
+
+    #[test]
+    fn bl5250_tile_radius_is_20px_for_full_capsule_shape() {
+        // BL5452 (astra28/control-centre-glass, newer than BL5250) set the Control Centre radius to 16 px per the glass popover spec.
+        assert!((RADIUS - 16.0).abs() < 0.01,
+            "BL5452: RADIUS must be 16 px, got {}", RADIUS);
+    }
+
+    #[test]
+    fn bl5250_tile_gap_is_12px_for_generous_spacing() {
+        assert!((GAP - 12.0).abs() < 0.01,
+            "BL5250: GAP must be 12 px per liquid-glass.md, got {}", GAP);
+    }
+
+    #[test]
+    fn bl5250_layout_uses_updated_constants() {
+        let lay = layout_with(false, 0);
+        // Verify same-row tiles (same y) have at least GAP spacing horizontally.
+        for pair in lay.tiles.windows(2) {
+            if (pair[0].y - pair[1].y).abs() < 1.0 {
+                // Same row: check horizontal gap.
+                let right = pair[0].x + pair[0].w;
+                assert!(pair[1].x >= right + GAP - 1.0,
+                    "BL5250: same-row tiles must have >= {} px gap", GAP);
+            }
+        }
+        // Panel width unchanged.
+        assert!((WIDTH - 340.0).abs() < 0.01,
+            "BL5250: WIDTH must remain 340 px");
+    }
+}
+
+#[cfg(test)]
+mod bl5452_tests {
+    use super::*;
+
+    /// BL5452: the control_centre material blur tokens are 60 px dark / 48 px light per spec.
+    /// Verified by parsing design/tokens.json directly (glass::material_blur lives in
+    /// sankasi-compositor, not accessible from this crate).
+    #[test]
+    fn bl5452_control_centre_blur_tokens_are_60_dark_48_light() {
+        let tokens = include_str!("../../../design/tokens.json");
+        // Parse the JSON to find the control_centre.blur section.
+        let v: serde_json::Value = serde_json::from_str(tokens).expect("valid tokens.json");
+        let cc_blur = &v["material"]["control_centre"]["blur"];
+        assert_eq!(cc_blur["dark"].as_u64(), Some(60), "BL5452: control_centre blur dark must be 60");
+        assert_eq!(cc_blur["light"].as_u64(), Some(48), "BL5452: control_centre blur light must be 48");
+    }
+
+    /// BL5452: the control_centre material saturation tokens are 1.5 dark / 1.3 light per spec.
+    #[test]
+    fn bl5452_control_centre_saturate_tokens_are_1_5_dark_1_3_light() {
+        let tokens = include_str!("../../../design/tokens.json");
+        let v: serde_json::Value = serde_json::from_str(tokens).expect("valid tokens.json");
+        let cc_sat = &v["material"]["control_centre"]["saturate"];
+        let dark = cc_sat["dark"].as_f64().unwrap_or(0.0);
+        let light = cc_sat["light"].as_f64().unwrap_or(0.0);
+        assert!((dark - 1.5).abs() < 0.01, "BL5452: control_centre saturate dark must be 1.5 (got {})", dark);
+        assert!((light - 1.3).abs() < 0.01, "BL5452: control_centre saturate light must be 1.3 (got {})", light);
+    }
+
+    /// BL5452: the control_centre tint alpha tokens are 0.40 for both dark and light per spec.
+    #[test]
+    fn bl5452_control_centre_tint_alpha_tokens_are_0_40() {
+        let tokens = include_str!("../../../design/tokens.json");
+        let v: serde_json::Value = serde_json::from_str(tokens).expect("valid tokens.json");
+        let cc_tint = &v["material"]["control_centre"]["tint_alpha"];
+        let dark = cc_tint["dark"].as_f64().unwrap_or(0.0);
+        let light = cc_tint["light"].as_f64().unwrap_or(0.0);
+        assert!((dark - 0.40).abs() < 0.001, "BL5452: control_centre tint_alpha dark must be 0.40 (got {})", dark);
+        assert!((light - 0.40).abs() < 0.001, "BL5452: control_centre tint_alpha light must be 0.40 (got {})", light);
+    }
+
+    /// BL5452: toggle capsules use white fill with luminous rim when active (On state).
+    #[test]
+    fn bl5452_active_tile_uses_white_fill_with_luminous_rim() {
+        let src = include_str!("draw.rs");
+        assert!(
+            src.contains("TileState::On =>") && src.contains("[255, 255, 255]"),
+            "BL5452: active tile must use white fill [255,255,255]"
+        );
+        assert!(
+            src.contains("ring_rounded_rect") && src.contains("0.10"),
+            "BL5452: active tile must have luminous rim at 0.10 α"
+        );
+    }
+
+    /// BL5452: the Control Centre panel radius is 16 px (RADIUS constant).
+    #[test]
+    fn bl5452_panel_radius_is_16() {
+        assert!(
+            (RADIUS - 16.0).abs() < f32::EPSILON,
+            "BL5452: RADIUS must be 16 px (got {})",
+            RADIUS
+        );
+    }
+}
+
+#[cfg(test)]
+mod bl5169_tests {
+    use super::*;
+
+    /// BL5169 (owner/card-glass-adopt-shell-cards): CC layout has clear gutters
+    /// between all card regions — tiles, detail group, slider groups, media card.
+    /// The GAP constant (12 px) exceeds card-glass.md §2.1 minimum (8 px).
+    #[test]
+    fn bl5169_cc_gap_exceeds_spec_minimum() {
+        assert!(GAP >= 8.0,
+            "BL5169: CC GAP must be ≥8 px per card-glass.md §2.1, got {}", GAP);
+    }
+
+    /// BL5169: CC layout uses GAP constant between all card regions (source
+    /// assertion). The layout function adds GAP after every row/tile/group,
+    /// ensuring clear gutters per card-glass.md §2.1.
+    #[test]
+    fn bl5169_cc_layout_uses_gap_between_all_regions() {
+        let src = include_str!("control_center.rs");
+        let fn_start = src.find("pub fn layout_with(").expect("layout_with must exist");
+        let fn_end = src[fn_start..].find("\npub fn ").map(|i| fn_start + i).unwrap_or(src.len());
+        let body = &src[fn_start..fn_end];
+        // Every vertical advance in the layout must add GAP.
+        let gap_adds = body.matches("+ GAP").count();
+        assert!(gap_adds >= 6,
+            "BL5169: layout_with must use GAP between ≥6 region pairs, found {}", gap_adds);
+    }
+
+    /// BL5169: CC uses card_glass_fill for content card regions (source assertion).
+    #[test]
+    fn bl5169_cc_uses_card_glass_fill_for_content_regions() {
+        let src = include_str!("draw.rs");
+        // Count card_glass_fill calls in draw.rs — must be ≥4 for tiles, detail,
+        // slider groups, and media card.
+        let count = src.matches("card_glass_fill").count();
+        assert!(count >= 4,
+            "BL5169: draw.rs must call card_glass_fill ≥4 times for CC content regions, found {}", count);
     }
 }

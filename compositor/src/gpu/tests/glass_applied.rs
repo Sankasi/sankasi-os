@@ -448,3 +448,75 @@ fn bl5173_force_frost_surface_with_transparent_buffer_draws_no_frost() {
     let diff: u64 = baseline.iter().zip(frame.iter()).map(|(a, b)| (*a as u64).abs_diff(*b as u64)).sum();
     assert_eq!(diff, 0, "BL5173: a force_frost surface with an all-transparent buffer must not alter the frame (pixel diff {diff})");
 }
+
+/// BL5151 (launcher-frost): a force_frost surface (Launcher) with opaque client pixels drawn over
+/// high-contrast window text must replace the live scene with the blurred backdrop so the underlying
+/// text is never readable. The compositing order is backdrop -> frost -> client pixels: the surface's
+/// own content (icons, labels) stays visible on top, but window content behind it is fully suppressed.
+#[test]
+fn bl5151_force_frost_launcher_hides_window_text_behind_opaque_pixels() {
+    let mut s = CompositorState::new(OutputConfig { name: "BL5151".into(), physical_size: (W, H), scale: 1.0, ..Default::default() });
+    s.display_modes.reduced_motion = true;
+    s.cursor_position = (-50.0, -50.0);
+    s.windows_dark = true;
+    s.active_theme.variant = "dark".into();
+
+    // wallpaper backdrop: mid-grey checkerboard so blur produces a uniform tone
+    let wall: Vec<u8> = (0..H).flat_map(|y| (0..W).flat_map(move |x| {
+        let c = if (x / 32 + y / 32) % 2 == 0 { 100u8 } else { 140u8 };
+        [c, c, c, 255u8]
+    })).collect();
+    crate::layer_shell::register_layer_surface(&mut s, ShellSurfaceId(1), ShellKind::DesktopSurface, Rect { x: 0, y: 0, width: W, height: H }, 1, 0, None, "plate".into());
+    crate::layer_shell::set_layer_buffer(&mut s, ShellSurfaceId(1), ClientBufferPixels { width: W, height: H, scale: 1, pixels: wall });
+
+    // a window behind the launcher with sharp white-on-black text pattern (high contrast)
+    let win_rect = Rect { x: 100, y: 100, width: 600, height: 400 };
+    let win_px: Vec<u8> = (0..win_rect.height).flat_map(|y| (0..win_rect.width).flat_map(move |x| {
+        // alternating black/white stripes to simulate readable text lines
+        let c = if (y / 8) % 2 == 0 { 255u8 } else { 0u8 };
+        [c, c, c, 255u8]
+    })).collect();
+    crate::layer_shell::register_layer_surface(&mut s, ShellSurfaceId(2), ShellKind::DesktopSurface, win_rect, 10, 0, None, "files".into());
+    crate::layer_shell::set_layer_buffer(&mut s, ShellSurfaceId(2), ClientBufferPixels { width: win_rect.width, height: win_rect.height, scale: 1, pixels: win_px });
+
+    // capture frame WITHOUT the launcher to get baseline pixel values in the overlap region
+    let baseline = crate::shell::capture_screenshot(&s).unwrap();
+
+    // now add the launcher (force_frost) with fully opaque dark pixels over the same region
+    let launch_rect = Rect { x: 150, y: 120, width: 500, height: 350 };
+    let launch_px: [u8; 4] = [40u8, 40, 40, 255]; // opaque dark grey
+    let launch_buf: Vec<u8> = (0..launch_rect.width * launch_rect.height).flat_map(|_| launch_px).collect();
+    crate::layer_shell::register_layer_surface(&mut s, ShellSurfaceId(3), ShellKind::Launcher, launch_rect, 50, 0, None, "sankasi-launcher".into());
+    crate::layer_shell::set_layer_buffer(&mut s, ShellSurfaceId(3), ClientBufferPixels { width: launch_rect.width, height: launch_rect.height, scale: 1, pixels: launch_buf });
+
+    let frame = crate::shell::capture_screenshot(&s).unwrap();
+
+    // Sample the centre of the launcher overlap region and verify the high-contrast stripe pattern
+    // from the window behind is NOT present. With correct force_frost compositing, the pixels under
+    // the launcher should be a uniform frosted tone (blurred backdrop + tint), not alternating 0/255.
+    let cx = (launch_rect.x + (launch_rect.width as i32) / 2) as usize;
+    let cy = (launch_rect.y + (launch_rect.height as i32) / 2) as usize;
+    let stride = W as usize * 4;
+
+    // collect a vertical strip of 20 pixels through the launcher centre
+    let mut strip_luma: Vec<u8> = Vec::with_capacity(20);
+    for dy in 0..20 {
+        let py = cy + dy;
+        let idx = py * stride + cx * 4;
+        let r = frame[idx] as f64;
+        let g = frame[idx + 1] as f64;
+        let b = frame[idx + 2] as f64;
+        strip_luma.push((0.2126 * r + 0.7152 * g + 0.0722 * b).round() as u8);
+    }
+
+    // the standard deviation of luma in this strip must be low (< 15): no sharp stripe edges visible
+    let mean = strip_luma.iter().map(|&v| v as f64).sum::<f64>() / strip_luma.len() as f64;
+    let variance = strip_luma.iter().map(|&v| (v as f64 - mean).powi(2)).sum::<f64>() / strip_luma.len() as f64;
+    let stddev = variance.sqrt();
+    assert!(stddev < 15.0, "BL5151: launcher force_frost must hide window text behind opaque pixels — luma stddev {stddev:.1} in launcher centre strip (expected < 15, indicating uniform frosted backdrop)");
+
+    // also verify the launcher's own opaque pixels are visible (not replaced entirely by backdrop)
+    let centre_idx = cy * stride + cx * 4;
+    let centre_luma = 0.2126 * frame[centre_idx] as f64 + 0.7152 * frame[centre_idx + 1] as f64 + 0.0722 * frame[centre_idx + 2] as f64;
+    assert!(centre_luma > 10.0, "BL5151: launcher client pixels must be visible on top of frost (centre luma {centre_luma:.1}, expected > 10)");
+}

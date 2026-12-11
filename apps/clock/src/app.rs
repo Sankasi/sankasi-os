@@ -109,18 +109,7 @@ pub fn run() {
     // docs/design/card-glass.md §1.1 and §3.2 (Clock: timer/alarm/world-clock
     // cards). Gutters stay clear glass.
     let card_regions = if sankasi_toolkit::vibrancy::glass_wanted(window.vibrancy_supported(), &theme) {
-        let top_margin = 8i32;
-        let bottom_margin = 12u32;
-        let side_margin = 12u32;
-        let cx = side_margin as i32;
-        let cy = top_margin;
-        let cw = lw.saturating_sub(side_margin * 2);
-        let ch = lh.saturating_sub(top_margin as u32 + bottom_margin);
-        if cw > 0 && ch > 0 {
-            vec![(cx, cy, cw, ch, sankasi_toolkit::vibrancy::MATERIAL_CARD)]
-        } else {
-            vec![]
-        }
+        card_vibrancy_regions(lw, lh)
     } else {
         vec![]
     };
@@ -169,18 +158,7 @@ pub fn run() {
             theme = theme_fn();
             // BL5167: re-declare card regions on each redraw (window may have resized).
             let card_regions = if sankasi_toolkit::vibrancy::glass_wanted(window.vibrancy_supported(), &theme) {
-                let top_margin = 8i32;
-                let bottom_margin = 12u32;
-                let side_margin = 12u32;
-                let cx = side_margin as i32;
-                let cy = top_margin;
-                let cw = lw.saturating_sub(side_margin * 2);
-                let ch = lh.saturating_sub(top_margin as u32 + bottom_margin);
-                if cw > 0 && ch > 0 {
-                    vec![(cx, cy, cw, ch, sankasi_toolkit::vibrancy::MATERIAL_CARD)]
-                } else {
-                    vec![]
-                }
+                card_vibrancy_regions(lw, lh)
             } else {
                 vec![]
             };
@@ -196,27 +174,45 @@ pub fn run() {
     }
 }
 
-#[cfg(test)]
+/// BL5167: compute the card vibrancy region for the Clock content area.
+/// Extracted so tests exercise the same computation the shipped code uses,
+/// rather than recalculating independently.
+pub(crate) fn card_vibrancy_regions(lw: u32, lh: u32) -> Vec<(i32, i32, u32, u32, u32)> {
+    let top_margin = 8i32;
+    let bottom_margin = 12u32;
+    let side_margin = 12u32;
+    let cx = side_margin as i32;
+    let cy = top_margin;
+    let cw = lw.saturating_sub(side_margin * 2);
+    let ch = lh.saturating_sub(top_margin as u32 + bottom_margin);
+    if cw > 0 && ch > 0 {
+ vec![(cx, cy, cw, ch, sankasi_toolkit::vibrancy::MATERIAL_CARD)]
+ } else {
+ vec![]
+ }
+}
+
 mod bl5167_tests {
  /// BL5167: the Clock app declares a card vibrancy region (material 4) with
  /// 8 px top gutter and 12 px side/bottom margins per docs/design/card-glass.md §2.1.
+ /// This test calls the extracted card_vibrancy_regions() function so it exercises
+ /// the same computation the shipped code uses.
  #[test]
  fn bl5167_clock_card_region_uses_material_4_with_correct_margins() {
- let (lw, lh) = (960u32, 800u32);
- let top_margin = 8i32;
- let bottom_margin = 12u32;
- let side_margin = 12u32;
- let cx = side_margin as i32;
- let cy = top_margin;
- let cw = lw.saturating_sub(side_margin * 2);
- let ch = lh.saturating_sub(top_margin as u32 + bottom_margin);
- assert!(cw > 0 && ch > 0, "BL5167: card dimensions must be positive");
- // Verify the region matches what the shipped code computes.
- let region = (cx, cy, cw, ch, sankasi_toolkit::vibrancy::MATERIAL_CARD);
- assert_eq!(region.4, 4, "BL5167: Clock must use material 4 (card)");
- assert_eq!(region.0, 12, "BL5167: card x must be side_margin");
- assert_eq!(region.1, 8, "BL5167: card y must be top_margin");
- assert_eq!(region.2, 936, "BL5167: card width = 960 - 2*12");
- assert_eq!(region.3, 780, "BL5167: card height = 800 - 8 - 12");
+ let regions = super::card_vibrancy_regions(960, 800);
+ assert_eq!(regions.len(), 1, "BL5167: Clock must declare exactly one card region");
+ let (cx, cy, cw, ch, mat) = regions[0];
+ assert_eq!(mat, 4, "BL5167: Clock must use material 4 (card)");
+ assert_eq!(cx, 12, "BL5167: card x must be side_margin");
+ assert_eq!(cy, 8, "BL5167: card y must be top_margin");
+ assert_eq!(cw, 936, "BL5167: card width = 960 - 2*12");
+ assert_eq!(ch, 780, "BL5167: card height = 800 - 8 - 12");
+ }
+
+ /// BL5167: zero-size window produces no card region.
+ #[test]
+ fn bl5167_clock_zero_size_produces_no_region() {
+ assert!(super::card_vibrancy_regions(0, 800).is_empty());
+ assert!(super::card_vibrancy_regions(960, 0).is_empty());
  }
 }

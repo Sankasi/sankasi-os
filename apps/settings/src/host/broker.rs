@@ -53,7 +53,7 @@ pub fn parse(text: &str) -> Result<HostProfile, String> {
         }
     }
     let flag = |k: &str| host.get(k).and_then(|v| v.as_bool()).ok_or(format!("host profile: {k} must be true or false"));
-    if flag("runtime_hardening")? != true {
+    if !flag("runtime_hardening")? {
         return Err("host profile: runtime hardening must be on".into());
     }
     for k in ["namespace_read", "scripts_applications", "changes_security_policy"] {

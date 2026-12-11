@@ -646,9 +646,9 @@ mod tests {
         let vim = hits.iter().find(|(_, h)| *h == UpdateHit::Update("vim".into())).map(|(r, _)| *r).unwrap();
         // vim's button is the muted one (not accent) while another update runs
         assert_ne!(rgb(&b, vim.0 + 6, vim.1 + vim.3 / 2), theme.accent);
-        // kalk's row has an accent fill along its progress bar
+        // BL5516: thick white slider fill per liquid-glass owner-reference §12.
         let row = hits.iter().find(|(_, h)| *h == UpdateHit::Row("kalk".into())).map(|(r, _)| *r).unwrap();
-        let fill = (row.0 + row.2 - 140..row.0 + row.2 - 16).filter(|&x| rgb(&b, x, row.1 + 28) == theme.accent).count();
+        let fill = (row.0 + row.2 - 140..row.0 + row.2 - 16).filter(|&x| rgb(&b, x, row.1 + 28) == [255, 255, 255]).count();
         assert!(fill > 20, "the bar's fill: {fill}");
     }
 
@@ -684,7 +684,8 @@ mod tests {
         let r = |sc| rect_of(&s, &UpdateHit::Schedule(sc));
         let (d, w, m) = (r(crate::state::AutoUpdateSchedule::Daily), r(crate::state::AutoUpdateSchedule::Weekly), r(crate::state::AutoUpdateSchedule::Manual));
         assert!(d.0 < w.0 && w.0 < m.0, "Daily, Weekly, Manual left to right");
-        assert_eq!(rgb(&b, w.0 + 6, w.1 + 4), theme.accent, "the chosen one is filled");
+        // BL5516: thick white slider fill per liquid-glass owner-reference §12.
+        assert_eq!(rgb(&b, w.0 + 6, w.1 + 4), [255, 255, 255], "the chosen one is filled");
         assert_ne!(rgb(&b, d.0 + 6, d.1 + 4), theme.accent);
     }
 

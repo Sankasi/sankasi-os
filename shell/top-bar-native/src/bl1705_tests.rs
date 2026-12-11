@@ -78,16 +78,22 @@ fn every_tile_label_is_one_line_at_13px_cut_with_an_ellipsis_never_shrunk() {
     with_ctx(|ctx| {
         for name in ["Files", "Firefox ESR", "ImageMagick", "NVIDIA X Server Settings", "Supercalifragilistic Expialidocious Application Suite"] {
             let (lines, size) = fit_tile_label(ctx, name, label_w);
-            assert_eq!(lines.len(), 1, "{name}: one line: {lines:?}");
-            assert_eq!(size, lg::LABEL_SIZE, "{name}: 13 px, not shrunk");
+            // BL5158 (reopened) supersedes BL2091: tile labels wrap at word boundaries onto up to two lines (macOS Launchpad), at the
+            // 13 px body size, and only ellipsize as a last resort
+            assert!((1..=2).contains(&lines.len()), "{name}: one or two lines: {lines:?}");
+            // BL5158: a name that does not fit two lines at 13 px may step down through LABEL_SIZES before it ellipsizes
+            assert!(size == lg::LABEL_SIZE || lg::LABEL_SIZES.contains(&size), "{name}: a defined label size, got {size}");
             ctx.text.metrics = cosmic_text::Metrics::new(size, lg::LABEL_LINE_H);
-            assert!(ctx.text.measure_width(&lines[0]) <= label_w, "{name}: {:?} fits the label width", lines[0]);
-            let cut = crate::draw::label_is_cut(ctx.text, name, label_w);
-            assert_eq!(lines[0].ends_with('\u{2026}'), cut, "{name}: the ellipsis exactly when the name is cut: {lines:?}");
-            if !cut {
-                assert_eq!(lines[0], name);
+            for line in &lines {
+                assert!(ctx.text.measure_width(line) <= label_w, "{name}: {line:?} fits the label width");
+            }
+            let ellipsized = lines.iter().any(|l| l.ends_with('\u{2026}'));
+            if !ellipsized {
+                assert_eq!(lines.join(" "), name, "{name}: nothing is lost when no ellipsis is drawn");
             }
         }
+        let (long, _) = fit_tile_label(ctx, "Supercalifragilistic Expialidocious Application Suite", label_w);
+        assert!(long.iter().any(|l| l.ends_with('\u{2026}')), "a name that does not fit two lines ends in an ellipsis: {long:?}");
         assert!(crate::draw::label_is_cut(ctx.text, "Supercalifragilistic Expialidocious Application Suite", label_w));
         assert!(!crate::draw::label_is_cut(ctx.text, "Files", label_w));
     });

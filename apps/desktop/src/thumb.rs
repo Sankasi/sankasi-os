@@ -12,6 +12,8 @@ use std::path::{Path, PathBuf};
 
 /// Compute the MD5 hex digest of a byte slice using a minimal implementation.
 /// We avoid pulling in an external md5 crate since this is the only use.
+// array_chunks is not available on &[u8] in this edition; chunks_exact is the correct API here.
+#[allow(clippy::chunks_exact_to_as_chunks)]
 fn md5_hex(data: &[u8]) -> String {
     // Minimal MD5 implementation (RFC 1321).
     fn f(x: u32, y: u32, z: u32) -> u32 { (x & y) | (!x & z) }
@@ -53,8 +55,11 @@ fn md5_hex(data: &[u8]) -> String {
     let mut c0: u32 = 0x98badcfe;
     let mut d0: u32 = 0x10325476;
 
+    // array_chunks is not available on &[u8] in this edition; chunks_exact is the correct API here.
+    #[allow(clippy::chunks_exact_to_as_chunks)]
     for chunk in msg.chunks_exact(64) {
         let mut m = [0u32; 16];
+        #[allow(clippy::chunks_exact_to_as_chunks)]
         for (i, word) in chunk.chunks_exact(4).enumerate() {
             m[i] = u32::from_le_bytes([word[0], word[1], word[2], word[3]]);
         }
@@ -105,6 +110,8 @@ pub struct Rgba {
     pub px: Vec<u8>,
 }
 
+// array_chunks is not available on &[u8] in this edition; chunks_exact is the correct API here.
+#[allow(clippy::chunks_exact_to_as_chunks)]
 fn decode_png(file: &Path) -> Option<Rgba> {
     let dec = png::Decoder::new(std::fs::File::open(file).ok()?);
     let mut reader = dec.read_info().ok()?;

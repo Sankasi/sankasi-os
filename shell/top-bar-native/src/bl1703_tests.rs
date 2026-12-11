@@ -100,7 +100,8 @@ fn accent_count(pm: &Pixmap, y0: u32) -> (usize, u32) {
         let mut row = 0u32;
         for x in 0..pm.width() {
             let p = pm.pixel(x, y).unwrap();
-            if p.alpha() == 255 && [p.red(), p.green(), p.blue()] == ACCENT {
+            // BL5253: the running dot is white (the focused bar is still the accent)
+            if p.alpha() == 255 && ([p.red(), p.green(), p.blue()] == ACCENT || [p.red(), p.green(), p.blue()] == [255, 255, 255]) {
                 n += 1;
                 row += 1;
             }

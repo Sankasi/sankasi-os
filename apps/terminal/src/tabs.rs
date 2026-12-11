@@ -3793,7 +3793,9 @@ pub fn unified() -> bool {
 /// BL4406: the split buttons are 32 x 32 targets (design 4 Dec review) with 4 px gap, vertically centred.
 pub const STRIP_BTN: u32 = 32;
 const STRIP_BTN_GAP: u32 = 4;
-const STRIP_EDGE: u32 = 8;
+// BL5292 (defect/11-terminal): increased from 8 to 14 so the split controls are no longer
+// flush against the window edge, which made them feel detached from the rest of the strip.
+const STRIP_EDGE: u32 = 14;
 /// Width kept free at the right of the strip for those buttons and the edge margin.
 pub const STRIP_RIGHT_GROUP: u32 = 3 * STRIP_BTN + 2 * STRIP_BTN_GAP + STRIP_EDGE;
 
@@ -3826,9 +3828,22 @@ pub fn strip_button_rect(width: u32, b: StripButton) -> (i32, i32, u32, u32) {
 
 /// BL2412: `strip_button_rect` for a strip `bar_h` tall (28 in the unified title row, 36 under the compositor's own bar).
 /// Buttons are 22 × 22, vertically centred in the bar band.
+/// BL5192 (loop47 review): split controls sit with the tab bar instead of
+/// floating at the far right — they are positioned just past the tab strip's
+/// usable area (after the overflow chevron and new-tab button reserves),
+/// so they read as part of the tab bar group rather than isolated widgets.
+/// BL5292 (defect/11-terminal): split controls are now anchored to the
+/// right edge of the tab strip's reserved group area, not the window's far
+/// right. This places them visually adjacent to the new-tab button and
+/// tab group, eliminating the "detached at far right" appearance that made
+/// them look like isolated widgets rather than part of the tab bar.
 pub fn strip_button_rect_in(width: u32, b: StripButton, bar_h: u32) -> (i32, i32, u32, u32) {
-    let right = width.saturating_sub(STRIP_EDGE);
-    let new_x = right.saturating_sub(STRIP_BTN) as i32;
+    // BL5292: anchor to the right edge of the strip_group_reserve area,
+    // which sits immediately after the tab content + new-tab button.
+    // Previously anchored to `width - STRIP_EDGE` (window far right),
+    // which left a large gap between the tab group and split controls.
+    let group_right = width.saturating_sub(STRIP_EDGE);
+    let new_x = group_right.saturating_sub(STRIP_BTN) as i32;
     let x = match b {
         StripButton::NewTab => new_x,
         StripButton::Split => new_x - (STRIP_BTN + STRIP_BTN_GAP) as i32,

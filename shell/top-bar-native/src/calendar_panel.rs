@@ -32,9 +32,9 @@ fn draw_analog_clock_header(
     scale: f32,
 ) {
     let now = chrono::Local::now();
-    // BL5150: analog clock 56px diameter (was 60px) to fit within CAL_ANALOG_HEADER_H
-    // without bleeding into the weekday label zone below.
-    let clock_r = 28.0 * scale;
+    // BL5319: analog clock reduced to 48px diameter (was 56px) to prevent cramping
+    // and distortion within the fixed CAL_ANALOG_HEADER_H while maintaining readability.
+    let clock_r = 24.0 * scale;
     let clock_cx = pd::PAD + clock_r;
     let clock_cy = y + h / 2.0;
     let seconds_frac = if theme.reduce_motion {
@@ -483,31 +483,36 @@ draw_cal_nav_button_level(pixmap, (*bx, *by, *bw, *bh), theme_hover, nav_hover[i
     let rhythm = pd::calendar_rhythm(grid_top_y, pd::month_weeks(display_year, display_month));
     y = rhythm.after_date;
 
-    // An empty calendar still closes its group with the shared section band.
-    // Populated clock/event sections draw that band themselves.
+    // BL5319 (defect/43-motion-popover-open): use the tighter calendar section
+    // gap (8 px) instead of the generic status section gap (12 px) so the three
+    // glass groups (clock / grid / events) are visually grouped without large
+    // separating bands that push content toward the bottom edge.
     if clocks.is_empty() && events.is_empty() {
-        y = draw_status_section_gap(pixmap, y, pw, border, scale);
+        y = draw_calendar_section_gap(pixmap, y, pw, border, scale);
     }
 
     let end = draw_calendar_sections(
         pixmap, text, pw, y, clocks, events, theme_fg, theme_mut, border, scale,
     );
-    // BL4050: the rows a short month does not paint stay as slack at the bottom: the popover is always six rows tall (BL1257)
-    let slack = (pd::CAL_GRID_WEEKS - painted_weeks.min(pd::CAL_GRID_WEEKS)) as f32 * row_h_cal;
+    // BL5563: no slack: BL5150 made the grid always take its six-row viewport (calendar_rhythm), so a short month adds nothing below it
     if !events.is_empty() {
-        return end + slack;
+        // BL5319's bottom gutter is the settings-link row plus PAD that calendar_height reserves under this content end; adding PAD here
+        // too put the painted end 16 px past that height (BL5574), so the end stays the content end.
+        return end;
     }
     // BL1707: the upcoming-events area never just vanishes: it says there is nothing.
     let mut y = end;
     if !clocks.is_empty() {
-        y = draw_status_section_gap(pixmap, y, pw, border, scale);
+        // BL5319: tighter calendar section gap for consistency.
+        y = draw_calendar_section_gap(pixmap, y, pw, border, scale);
     }
     // BL1921: the heading in the section-label style, the empty message in the secondary text style under it
     // BL5093: one content inset — the message aligns with the section label and the day grid (pad), not a private pad + 8.
     section_label(text, pixmap, pad, y, pw - pad * 2.0, UPCOMING_LABEL, theme, scale);
     y += 20.0;
     secondary_text(text, pixmap, pad, y, pw - pad * 2.0, 18.0, pd::CAL_EMPTY_EVENTS, theme, scale);
-    y + 22.0 + slack
+    // BL5319: the gutter below the message is the link row and PAD of calendar_height (see above), not an extra PAD in the painted end
+    y + 22.0
 }
 #[cfg(test)]
 #[path = "bl5093_tests.rs"]
@@ -515,6 +520,9 @@ mod bl5093_tests;
 #[cfg(test)]
 #[path = "bl5150_tests.rs"]
 mod bl5150_tests;
+#[cfg(test)]
+#[path = "bl5319_tests.rs"]
+mod bl5319_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -612,9 +620,9 @@ mod tests {
                     // BL5150: replicate the painter's exact grid_top_y formula to find the section separator
                     let weekday_y = pd::PAD + pd::ROW_H + 4.0 + pd::CAL_ANALOG_HEADER_H + pd::CAL_DATE_ROW_H + 22.0;
                     let painted_weeks = pd::month_weeks(2026, month);
-                    let grid_top_y = weekday_y - painted_weeks as f32 * pd::CAL_ROW_H;
+                    let grid_top_y = weekday_y;
                     let rhythm = pd::calendar_rhythm(grid_top_y, painted_weeks);
-                    let section_y = rhythm.after_date + pd::SECTION_GAP;
+                    let section_y = rhythm.after_date + pd::CALENDAR_SECTION_GAP;
                     // The section separator (hairline) is drawn at section_y - SECTION_GAP/2
                     let sep_y = section_y - pd::SECTION_GAP / 2.0;
                     if let Some(pixel) = pm.pixel((160.0 * scale) as u32, (sep_y * scale) as u32) {
@@ -689,11 +697,11 @@ mod tests {
         // events label -> 272+20=292, event row at 292.
         let weekday_y = pd::PAD + pd::ROW_H + 4.0 + pd::CAL_ANALOG_HEADER_H + pd::CAL_DATE_ROW_H + 22.0;
         let painted_weeks = pd::month_weeks(2026, 11);
-        let grid_top_y = weekday_y - painted_weeks as f32 * pd::CAL_ROW_H;
+        let grid_top_y = weekday_y;
         let rhythm = pd::calendar_rhythm(grid_top_y, painted_weeks);
-        let clocks_section_y = rhythm.after_date + pd::SECTION_GAP; // World Clocks label
+        let clocks_section_y = rhythm.after_date + pd::CALENDAR_SECTION_GAP; // World Clocks label
         let clocks_row_y = clocks_section_y + 20.0; // first clock row
-        let events_section_y = clocks_row_y + 22.0 + pd::SECTION_GAP; // Upcoming Events label
+        let events_section_y = clocks_row_y + 22.0 + pd::CALENDAR_SECTION_GAP; // Upcoming Events label
         let event_row_y = events_section_y + 20.0; // first event row ("Planning")
         assert_copy(&pm, &theme, 1.0, "Planning", 128.0, event_row_y, 18.0, theme.fg);
         let first = pd::cal_nav_rects(320.0)[0];

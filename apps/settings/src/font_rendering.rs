@@ -52,7 +52,7 @@ impl Hinting {
     }
 
     /// Parse from a string (case-insensitive). Returns `DEFAULT` on mismatch.
-    pub fn from_str(s: &str) -> Self {
+    pub fn parse(s: &str) -> Self {
         match s.to_lowercase().as_str() {
             "none" | "hintnone" => Hinting::None,
             "slight" | "hintslight" => Hinting::Slight,
@@ -102,7 +102,7 @@ impl Antialiasing {
     }
 
     /// Parse from a string (case-insensitive). Returns `DEFAULT` on mismatch.
-    pub fn from_str(s: &str) -> Self {
+    pub fn parse(s: &str) -> Self {
         match s.to_lowercase().as_str() {
             "none" => Antialiasing::None,
             "grayscale" | "grey" | "gray" => Antialiasing::Grayscale,
@@ -259,15 +259,15 @@ mod bl2792_tests {
     #[test]
     fn bl2792_hinting_parse_round_trips() {
         for h in Hinting::ALL {
-            assert_eq!(Hinting::from_str(h.label()), h, "BL2792: parse must round-trip for {:?}", h);
-            assert_eq!(Hinting::from_str(h.fontconfig_value()), h, "BL2792: parse fontconfig value for {:?}", h);
+            assert_eq!(Hinting::parse(h.label()), h, "BL2792: parse must round-trip for {:?}", h);
+            assert_eq!(Hinting::parse(h.fontconfig_value()), h, "BL2792: parse fontconfig value for {:?}", h);
         }
     }
 
     #[test]
     fn bl2792_hinting_parse_unknown_returns_default() {
-        assert_eq!(Hinting::from_str("garbage"), Hinting::DEFAULT);
-        assert_eq!(Hinting::from_str(""), Hinting::DEFAULT);
+        assert_eq!(Hinting::parse("garbage"), Hinting::DEFAULT);
+        assert_eq!(Hinting::parse(""), Hinting::DEFAULT);
     }
 
     #[test]
@@ -307,22 +307,22 @@ mod bl2792_tests {
     #[test]
     fn bl2792_aa_parse_round_trips() {
         for aa in Antialiasing::ALL {
-            assert_eq!(Antialiasing::from_str(aa.label()), aa, "BL2792: parse must round-trip for {:?}", aa);
+            assert_eq!(Antialiasing::parse(aa.label()), aa, "BL2792: parse must round-trip for {:?}", aa);
         }
     }
 
     #[test]
     fn bl2792_aa_parse_aliases() {
-        assert_eq!(Antialiasing::from_str("gray"), Antialiasing::Grayscale);
-        assert_eq!(Antialiasing::from_str("grey"), Antialiasing::Grayscale);
-        assert_eq!(Antialiasing::from_str("rgb"), Antialiasing::SubpixelRgb);
-        assert_eq!(Antialiasing::from_str("subpixel"), Antialiasing::SubpixelRgb);
+        assert_eq!(Antialiasing::parse("gray"), Antialiasing::Grayscale);
+        assert_eq!(Antialiasing::parse("grey"), Antialiasing::Grayscale);
+        assert_eq!(Antialiasing::parse("rgb"), Antialiasing::SubpixelRgb);
+        assert_eq!(Antialiasing::parse("subpixel"), Antialiasing::SubpixelRgb);
     }
 
     #[test]
     fn bl2792_aa_parse_unknown_returns_default() {
-        assert_eq!(Antialiasing::from_str("garbage"), Antialiasing::DEFAULT);
-        assert_eq!(Antialiasing::from_str(""), Antialiasing::DEFAULT);
+        assert_eq!(Antialiasing::parse("garbage"), Antialiasing::DEFAULT);
+        assert_eq!(Antialiasing::parse(""), Antialiasing::DEFAULT);
     }
 
     #[test]

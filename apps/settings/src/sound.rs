@@ -669,6 +669,7 @@ pub fn strip_status_fragments(name: &str) -> String {
     n
 }
 
+// BL5276: consecutive replace calls for tree-drawing characters
 fn parse_wpctl_status(status_text: &str) -> (Vec<SoundDevice>, Vec<SoundDevice>, Option<String>, Option<String>, Vec<AppVolume>) {
     let mut outputs = Vec::new();
     let mut inputs = Vec::new();
@@ -679,11 +680,7 @@ fn parse_wpctl_status(status_text: &str) -> (Vec<SoundDevice>, Vec<SoundDevice>,
 
     for line in status_text.lines() {
         // Strip tree-drawing characters so "│ 42. Device Name" becomes "42. Device Name".
-        let cleaned = line
-            .replace('│', " ")
-            .replace('├', " ")
-            .replace('└', " ")
-            .replace('─', " ");
+        let cleaned = line.replace(['│', '├', '└', '─'], " ");
         let trimmed = cleaned.trim();
 
         // Detect section headers — both flat and tree formats.
@@ -771,11 +768,7 @@ fn parse_wpctl_status(status_text: &str) -> (Vec<SoundDevice>, Vec<SoundDevice>,
     let mut app_volumes = Vec::new();
     let mut in_stream = false;
     for line in status_text.lines() {
-        let cleaned = line
-            .replace('│', " ")
-            .replace('├', " ")
-            .replace('└', " ")
-            .replace('─', " ");
+        let cleaned = line.replace(['│', '├', '└', '─'], " ");
         let trimmed = cleaned.trim();
         let lower = trimmed.to_lowercase();
         if lower.contains("stream") || trimmed.contains("Streams") {

@@ -227,17 +227,37 @@ pub fn draw_logo(buf: &mut Renderer, cx: i32, top: i32, px: u32) -> bool {
 
 /// A glass panel at (x, y, w, h): a soft shadow, a hairline border, the panel colour at 80 % over the backdrop and a 1 px highlight
 /// along the top edge. Returns the content area inside a 24 px padding.
+///
+/// BL5143: on the CPU path (no compositor backdrop blur), applies a frosted
+/// tint overlay at 0.45 alpha instead of the flat 0.80 opaque fill. This
+/// simulates backdrop frost by blending the panel colour with the background
+/// at a lower opacity, producing a translucent frosted appearance rather than
+/// a solid opaque box. The GPU path keeps 0.0 alpha (compositor handles blur).
 pub fn glass_panel(buf: &mut Renderer, theme: &Theme, x: i32, y: i32, w: u32, h: u32) -> (i32, i32, u32, u32) {
     let radius = crate::controls::spec::radius("card");
     let inset = crate::controls::spec::border();
     soft_shadow(buf, x, y, w, h, radius.round() as u32);
     crate::controls::aa_round_rect_a(buf, x as f32, y as f32, w as f32, h as f32, radius, theme.line, 0.9);
+    let has_gpu_blur = crate::window_focus::glass_key().is_some();
     if w as f32 > 2.0 * inset && h as f32 > 2.0 * inset {
+        // BL5143: CPU path uses 0.45 alpha frosted tint (not 0.80 opaque) so
+        // cards read as translucent frosted glass, not a solid opaque box.
+        // GPU path uses 0.0 (compositor provides real backdrop blur).
+        let fill_alpha = if has_gpu_blur { 0.0 } else { 0.45 };
         crate::controls::aa_round_rect_a(buf, x as f32 + inset, y as f32 + inset,
             w as f32 - 2.0 * inset, h as f32 - 2.0 * inset,
-            crate::controls::spec::inner(radius, inset), mix(theme.panel, theme.bg, 0.15), if crate::window_focus::glass_key().is_some() { 0.0 } else { 0.80 });
+            crate::controls::spec::inner(radius, inset), mix(theme.panel, theme.bg, 0.15), fill_alpha);
+    }
+    // BL5143: on the CPU path, add an additional frosted tint layer at 0.20
+    // alpha to deepen the frost effect and ensure cards never look like a
+    // transparent box. This second layer blends toward white to simulate
+    // the light-scattering effect of real backdrop blur.
+    if !has_gpu_blur && w > 4 && h > 4 {
+        blend_rounded(buf, x + 2, y + 2, w - 4, h - 4, ((radius - 1.0).max(0.0)) as u32, [255, 255, 255], 0.08);
     }
     blend_rounded(buf, x + radius as i32, y + 1, w.saturating_sub(radius as u32 * 2), 1, 0, [255, 255, 255], 0.14);
+    // BL4940: rim light for luminous top-left highlight on all paths.
+    rim_light(buf, x, y, w as i32, h as i32, radius, 0.45);
     let pad = 24;
     (x + pad, y + pad, w.saturating_sub(pad as u32 * 2), h.saturating_sub(pad as u32 * 2).max(1))
 }
@@ -356,18 +376,18 @@ pub fn liquid_rim(buf: &mut Renderer, x: i32, y: i32, w: u32, h: u32, r: u32) {
         // not the rim — otherwise the rim fights the shadow there.
         if ph - 1 - row < 2 { continue; }
         for xx in px0.max(0)..(px0 + pw).min(bw as i32) {
-            let dx = (xx - px0) as i32;
-            let dy = row as i32;
+            let dx = xx - px0;
+            let dy = row;
             // only the innermost 2 px band of the rectangle gets the light
-            let inner = dx.min(pw as i32 - 1 - dx).min(dy.min(ph as i32 - 1 - dy));
+            let inner = dx.min(pw - 1 - dx).min(dy.min(ph - 1 - dy));
             if inner >= 2 { continue; }
             // BL4921: skip the rounded corner squares — a pixel there belongs to
             // the fill's own antialiased arc, which the alpha-matte tests pin to
             // its exact coverage; the rim lights only the flat edge runs.
-            let near_l = dx < rp as i32;
-            let near_r = pw as i32 - 1 - dx < rp as i32;
-            let near_t = dy < rp as i32;
-            let near_b = ph as i32 - 1 - dy < rp as i32;
+            let near_l = dx < rp;
+            let near_r = pw - 1 - dx < rp;
+            let near_t = dy < rp;
+            let near_b = ph - 1 - dy < rp;
             if (near_l || near_r) && (near_t || near_b) { continue; }
             // how far round the edge this pixel is: 0 at the top-left, 1 at the bottom-right
             let d = ((dx + dy) as f32 / ((pw + ph) as f32)).clamp(0.0, 1.0);
@@ -389,7 +409,7 @@ pub fn liquid_rim_rgba8(px: &mut [u8], bw: u32, bh: u32, x: i32, y: i32, w: u32,
         if yy < 0 || yy >= bh as i32 { continue; }
         if h as i32 - 1 - row < 2 { continue; }
         for xx in x.max(0)..(x + w as i32).min(bw as i32) {
-            let dx = (xx - x) as i32;
+            let dx = xx - x;
             let dy = row;
             let inner = dx.min(w as i32 - 1 - dx).min(dy.min(h as i32 - 1 - dy));
             if inner >= 2 { continue; }
@@ -517,6 +537,55 @@ pub fn glass_control_rgba8(
 
 /// BL5040: the same soft darker inner shadow along the bottom edge as [`liquid_bottom_shadow`]
 /// over a straight RGBA8 pixel buffer (the desktop widget cards). Shared API.
+/// BL5567 (slack/dialogs-black-backdrop): shared dialog scrim that dims the
+/// parent window with a light surface-tinted overlay instead of pitch black.
+/// The scrim uses the theme's `surface` token at 50 % alpha (light) or 60 %
+/// alpha (dark), matching the existing pattern used by Files preferences,
+/// properties, extract and Quick Look dialogs. This ensures the parent
+/// content remains faintly visible through the scrim rather than being
+/// replaced by an opaque black void. `w` and `h` are the full window
+/// dimensions; the scrim covers the entire buffer.
+pub fn draw_dialog_scrim(buf: &mut Renderer, theme: &sankasi_ui::theme::Theme, w: u32, h: u32) {
+    let surface = theme.token("surface").unwrap_or(theme.panel);
+    let alpha = if theme.dark { 0.6f32 } else { 0.5f32 };
+    buf.fill_rect_alpha(0, 0, w, h, surface, (alpha * 255.0) as u8);
+}
+
+/// BL5406 (astra28/launcher-grid-glass-container): uniform 1 px luminous rim
+/// on all four sides of a rounded rectangle. Unlike liquid_rim which fades
+/// directionally from top-left to bottom-right, this paints every edge pixel
+/// at the same alpha so the rim reads as continuous and non-directional.
+/// `rim_colour` is the rim tint (typically text_primary); `rim_alpha` is its
+/// opacity (card-glass.md §1.1: 0.08 for cards).
+pub fn uniform_rim(buf: &mut Renderer, x: i32, y: i32, w: u32, h: u32, r: u32, rim_colour: [u8; 3], rim_alpha: f32) {
+    let (bw, bh) = buf.size_px();
+    let (x0, y0) = (buf.px(x), buf.px(y));
+    let (x1, y1) = (buf.px(x + w as i32), buf.px(y + h as i32));
+    let (px0, py0, pw, ph, rp) = (x0, y0, x1 - x0, y1 - y0, buf.px(r as i32));
+    if pw <= 0 || ph <= 0 { return; }
+    let px = buf.pixels_mut();
+    for row in 0..ph {
+        let yy = py0 + row;
+        if yy < 0 || yy >= bh as i32 { continue; }
+        for xx in px0.max(0)..(px0 + pw).min(bw as i32) {
+            let dx = xx - px0;
+            let dy = row;
+            // Only the innermost 1 px band of the rectangle gets the rim.
+            let inner = dx.min(pw - 1 - dx).min(dy.min(ph - 1 - dy));
+            if inner != 0 { continue; }
+            // Skip rounded corner squares — those belong to the fill arc.
+            let near_l = dx < rp;
+            let near_r = pw - 1 - dx < rp;
+            let near_t = dy < rp;
+            let near_b = ph - 1 - dy < rp;
+            if (near_l || near_r) && (near_t || near_b) { continue; }
+            let i = (yy as u32 * bw + xx as u32) as usize;
+            let c = u32_to_rgb(px[i]);
+            px[i] = rgb_to_u32(mix(c, rim_colour, rim_alpha));
+        }
+    }
+}
+
 pub fn liquid_bottom_shadow_rgba8(px: &mut [u8], bw: u32, bh: u32, x: i32, y: i32, w: u32, h: u32, r: u32) {
     for row in 0..h as i32 {
         let yy = y + row;

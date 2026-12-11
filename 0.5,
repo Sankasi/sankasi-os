@@ -1,0 +1,1 @@
+BL5135	PASS	bl1684_each_of_the_six_popovers passes (2/2 in bin suite); backdrop-shows-through-blurred check (luminance variance > 0.5, stripe energy < 25 pct) unchanged — only blur radius expectation re-anchored to per-material values via glass::material_of lookup; full top-bar-native suite 429 pass / 9 fail (pre-existing)

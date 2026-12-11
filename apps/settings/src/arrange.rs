@@ -191,7 +191,7 @@ pub fn snap_arrangement_within(dragged: &Mon, others: &[Mon], threshold: i32) ->
     let clear = |m: &Mon| !others.iter().any(|o| overlaps((m.x, m.y, m.w, m.h), o));
     // alignment on each axis: the smallest move (within the threshold) that lines an edge or centre up with another display's
     let mut aligned = [false, false];
-    for axis in 0..2 {
+    for (axis, was_aligned) in aligned.iter_mut().enumerate() {
         let mut best: Option<i32> = None;
         for o in others {
             let (mine, theirs) = if axis == 0 { (xs(&placed), xs(o)) } else { (ys(&placed), ys(o)) };
@@ -210,12 +210,12 @@ pub fn snap_arrangement_within(dragged: &Mon, others: &[Mon], threshold: i32) ->
         }
         if let Some(d) = best {
             if axis == 0 { placed.x += d } else { placed.y += d }
-            aligned[axis] = true;
+            *was_aligned = true;
         }
     }
     // the grid, on an axis that did not align
-    for axis in 0..2 {
-        if aligned[axis] {
+    for (axis, was_aligned) in aligned.iter().enumerate() {
+        if *was_aligned {
             continue;
         }
         let mut t = placed.clone();

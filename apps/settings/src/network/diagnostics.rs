@@ -83,9 +83,7 @@ impl Report {
                     .map(|s| s.label())
                     .collect();
                 let mut line = String::new();
-                if self.check(step) == Check::Fail && self.check(Step::Link) == Check::Pass && step != Step::Link {
-                    line.push_str(step.advice(wired));
-                } else if step == Step::Link {
+                if (self.check(step) == Check::Fail && self.check(Step::Link) == Check::Pass && step != Step::Link) || step == Step::Link {
                     line.push_str(step.advice(wired));
                 }
                 if !skipped.is_empty() {
@@ -99,8 +97,7 @@ impl Report {
 
 /// Build the report from the four probe answers, in run order. A failure leaves the later steps `Skipped`.
 pub fn derive(link: bool, local: Option<bool>, dns: Option<bool>, internet: Option<bool>) -> Report {
-    let mut r = Report::default();
-    r.link = if link { Check::Pass } else { Check::Fail };
+    let mut r = Report { link: if link { Check::Pass } else { Check::Fail }, ..Default::default() };
     if !link {
         r.local = Check::Skipped;
         r.dns = Check::Skipped;
@@ -256,7 +253,7 @@ pub fn run_probes(link: Option<bool>, dns_host: &str, internet_host: &str) -> (O
 /// on its own; None means the resolver could not be asked.
 fn dns_ok(host: &str) -> Option<bool> {
     use std::net::ToSocketAddrs;
-    Some((host, 0).to_socket_addrs().map(|mut it| it.next().is_some()).ok()?)
+    (host, 0).to_socket_addrs().map(|mut it| it.next().is_some()).ok()
 }
 
 

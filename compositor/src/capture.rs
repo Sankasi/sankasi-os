@@ -1157,6 +1157,11 @@ pub fn flash_opacity(t_ms: f64) -> f32 {
 
 /// BL1820: the pointer drawn into a captured frame (premultiplied-free RGBA over the opaque screen).
 fn draw_pointer(frame: &mut [u8], fw: u32, fh: u32, state: &CompositorState) {
+    // BL4977: no arrow until a real pointer device has moved (the centred default
+    // painted a stray white glyph over the bar's centre in every capture).
+    if !state.pointer_has_moved {
+        return;
+    }
     let (lw, _) = state.output.logical_size();
     let k = (fw / lw.max(1)).max(1);
     let ((x0, y0), img, cw, ch) = crate::shell::cursor_image_for(state, k);

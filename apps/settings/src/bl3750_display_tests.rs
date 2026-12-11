@@ -456,3 +456,65 @@ fn bl4618_display_two_monitors_last_control_scrolls_above_footer_at_1920x1080_sc
         );
     });
 }
+
+/// BL5227 (astra27/settings-display-text): all Display pane labels use
+/// `text_primary` and achieve ≥ 4.5:1 contrast against the worst-case
+/// (brightest) frosted card backdrop. The disabled Orientation row uses
+/// `text_secondary_on_glass` at 0.6 α minimum.
+#[test]
+fn bl5227_display_labels_meet_4_5_contrast_over_frosted_card() {
+    use crate::panels::{draw_card, DISPLAY_CARD_PAD, DISPLAY_ROW_H};
+
+    fn rgb_at(buf: &Renderer, x: i32, y: i32) -> [u8; 3] {
+        let (w, _h) = buf.size_px();
+        let idx = (y as u32 * w + x as u32) as usize;
+        sankasi_toolkit::render::u32_to_rgb(buf.pixels()[idx])
+    }
+
+    fn contrast_ratio(a: [u8; 3], b: [u8; 3]) -> f64 {
+        let lum = |c: [u8; 3]| -> f64 {
+            c.iter()
+                .map(|&v| {
+                    let s = v as f64 / 255.0;
+                    if s <= 0.03928 { s / 12.92 } else { ((s + 0.055) / 1.055).powf(2.4) }
+                })
+                .zip([0.2126, 0.7152, 0.0722])
+                .map(|(l, w)| l * w)
+                .sum()
+        };
+        let la = lum(a);
+        let lb = lum(b);
+        let lighter = la.max(lb);
+        let darker = la.min(lb);
+        (lighter + 0.05) / (darker + 0.05)
+    }
+
+    let theme = Theme::dark();
+    let mut font = FontCache::new(13.0);
+    // Render a display settings card over a bright wallpaper-like backdrop.
+    let mut buf = Renderer::new_scaled_f(400, 200, 2.0);
+    // Fill with a bright backdrop (simulating pale wallpaper behind glass).
+    buf.fill_rect(0, 0, 800, 400, [220, 220, 220]);
+    draw_card(&mut buf, &theme, 10, 10, 380, 120);
+    // Draw Orientation label with text_primary.
+    let tp = theme.token("text_primary").unwrap_or(theme.fg);
+    let line_h = font.line_height().ceil() as i32;
+    let ry = 10 + DISPLAY_CARD_PAD;
+    sankasi_toolkit::text::draw_text_baseline(
+        &mut buf, &mut font, 22, ry + DISPLAY_ROW_H / 2 + line_h / 2, "Orientation", tp,
+    );
+    // Measure contrast: sample the card surface beside the label and verify ≥ 4.5:1.
+    let card_surface = rgb_at(&buf, 100, 30);
+    let ratio = contrast_ratio(tp, card_surface);
+    assert!(
+        ratio >= 4.5,
+        "BL5227: Orientation label contrast {:.2}:1 < 4.5:1 (tp={:?}, surface={:?})",
+        ratio, tp, card_surface
+    );
+    // Verify text_secondary_on_glass token exists and is usable at 0.6 α.
+    let tsg = theme.token("text_secondary_on_glass");
+    assert!(
+        tsg.is_some(),
+        "BL5227: text_secondary_on_glass token must exist for disabled Orientation value"
+    );
+}

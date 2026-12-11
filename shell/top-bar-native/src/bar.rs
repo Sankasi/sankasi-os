@@ -12,6 +12,14 @@ pub const BAR_HEIGHT: u32 = 36;
 /// shared with the draw paths so the power/status buttons cannot drift off it.
 pub const BAR_BTN_W: f32 = 32.0;
 
+/// BL5401: the control capsule height within the 36 px bar. At 24 px with a 6 px
+/// y-offset the capsule sits centred with ≥ 6 px clearance above and below, so
+/// circular controls never touch the bar edges at any scale factor.
+pub const BAR_BTN_H: f32 = 24.0;
+
+/// BL5401: vertical offset that centres BAR_BTN_H capsules within BAR_HEIGHT.
+pub const BAR_BTN_Y: f32 = (BAR_HEIGHT as f32 - BAR_BTN_H) / 2.0;
+
 /// BL561: network connectivity state from NetworkManager.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ConnectivityState {
@@ -374,6 +382,8 @@ impl BarLayout {
         // BL4395: 32 px hit targets replace the prior 28 px; icon artwork is
         // sized separately (BAR_APP_ICON_LOGICAL) and centred within.
         let btn_w = BAR_BTN_W;
+        // BL5401: control capsules are 24 px tall, centred with 6 px padding
+        // above and below within the 36 px bar so they never touch bar edges.
 
         // Left cluster
         let mut x = edge_pad;
@@ -568,6 +578,9 @@ impl BarLayout {
             rx = edge - slot_width;
             // Show Desktop keeps 8 px from the first privacy indicator
             let after = if matches!(element, Element::ShowDesktop) { gap + privacy_extra } else { gap };
+            // BL5560: the tuple is (element, x, y, w): y is the top of the full-height slot (0) and the
+            // last field is the slot WIDTH. BL5401 stored a 24 px capsule height there and a 6 px y, which the
+            // painters (they centre on the full bar height) turned into narrowed, shifted, overlapping slots.
             self.elements.push((element, rx, 0.0, slot_width));
             edge = rx - after;
         }
@@ -1688,7 +1701,8 @@ mod bl494_tests {
                     crate::glyphs::ButtonState { focused: i as i32 == selected, ..Default::default() },
                     theme.panel, theme.panel, ring, 1.0);
             }
-            let px = pm.pixel((x + w / 2.0) as u32, 2).unwrap();
+            // BL5202: the outer 1 px stroke is centred 3.5 px in, so it is row 3
+            let px = pm.pixel((x + w / 2.0) as u32, 3).unwrap();
             assert!(px.alpha() > 200, "the keyboard target must have a visible ring");
             assert_eq!([px.red(), px.green(), px.blue()], ring);
         }
@@ -1730,8 +1744,8 @@ mod bl494_scale_tests {
                 let (_, x, _, w) = &layout.elements[selected as usize];
                 let pixel = pm.pixel(((x + w / 2.0) * scale) as u32, (3.0 * scale) as u32).unwrap();
                 assert!(pixel.alpha() > 200);
-                // the pixel at row 3 is the ring's inner stroke (row 2 is the outer one)
-                let ring = sankasi_toolkit::focus::focus_ring_pair(&theme).map_or_else(|| sankasi_toolkit::controls::focus_ring_outer(&theme), |p| p.1);
+                // BL5202: row 3 is the ring's outer stroke (centred 3.5 px in); the inner stroke is row 4
+                let ring = sankasi_toolkit::controls::focus_ring_outer(&theme);
                 assert_eq!([pixel.red(), pixel.green(), pixel.blue()], ring);
             }
             assert_eq!(layout.keyboard_step(0, 15, true), Some(3));
@@ -2488,5 +2502,60 @@ mod bl5144_tests {
             .expect("DateTime element present in icon-only mode");
         assert!((dt.3 - BAR_BTN_W).abs() < 1.0,
             "icon-only clock width {:.1} should equal BAR_BTN_W {}", dt.3, BAR_BTN_W);
+    }
+}
+
+/// BL5401: control capsules are ≤ 24 px tall with ≥ 6 px vertical padding within
+/// the 36 px bar, so circular controls never touch bar edges at any scale factor.
+#[cfg(test)]
+mod bl5401_tests {
+    use super::*;
+
+    #[test]
+    fn bl5401_capsule_height_is_24_with_6px_padding() {
+        assert_eq!(BAR_HEIGHT, 36, "BL5401: bar height must be 36 px");
+        assert_eq!(BAR_BTN_H, 24.0, "BL5401: capsule height must be 24 px");
+        assert_eq!(BAR_BTN_Y, 6.0, "BL5401: vertical offset must be 6 px");
+        // Verify padding: top = btn_y, bottom = BAR_HEIGHT - btn_y - btn_h
+        let top_pad = BAR_BTN_Y;
+        let bot_pad = BAR_HEIGHT as f32 - BAR_BTN_Y - BAR_BTN_H;
+        assert!(top_pad >= 6.0, "BL5401: top padding {} must be ≥ 6 px", top_pad);
+        assert!(bot_pad >= 6.0, "BL5401: bottom padding {} must be ≥ 6 px", bot_pad);
+    }
+
+    /// BL5560: every element rect lies inside the bar (x >= 0, right edge <= bar width, y = 0 full-height slot) and
+    /// the left cluster (grid, menu, pinned icons) never overlaps: each hit target is BAR_BTN_W wide.
+    #[test]
+    fn bl5560_pinned_icons_lie_inside_the_bar_and_do_not_overlap() {
+        let apps: Vec<Element> = ["files", "firefox", "terminal", "settings"].iter().map(|id| Element::AppIcon {
+            app_id: id.to_string(), label: id.to_string(), icon: "folder".into(), running: false, active: false, pinned: true,
+            workspace_count: 0, demands_attention: false, notification_count: 0,
+        }).collect();
+        let mut layout = BarLayout::new();
+        layout.has_app_menu = true;
+        let bar_w = 1920.0_f32;
+        layout.compute(bar_w, BAR_HEIGHT as f32, &apps, "", &|s| s.len() as f32 * 7.0, 0, "us", &["us".into()], ClockFormat::TwentyFour);
+        let pinned: Vec<_> = layout.elements.iter().filter(|(e, ..)| matches!(e, Element::AppIcon { pinned: true, .. })).collect();
+        assert_eq!(pinned.len(), 4, "the four pinned apps are laid out");
+        let mut left: Vec<(f32, f32)> = Vec::new();
+        for (e, x, y, w) in &layout.elements {
+            assert!(*x >= 0.0 && *x + *w <= bar_w, "{e:?} rect x {x} w {w} inside the {bar_w} px bar");
+            assert_eq!(*y, 0.0, "{e:?} slot starts at the bar top (the painters centre on the bar height)");
+            if matches!(e, Element::AppGrid | Element::AppMenu | Element::AppIcon { pinned: true, .. }) {
+                assert_eq!(*w, BAR_BTN_W, "{e:?} hit target is BAR_BTN_W wide, not a capsule height");
+                left.push((*x, *x + *w));
+            }
+        }
+        left.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+        for pair in left.windows(2) {
+            assert!(pair[0].1 <= pair[1].0, "left-cluster slots overlap: {pair:?}");
+        }
+    }
+
+    #[test]
+    fn bl5401_native_bar_height_is_36() {
+        // The native bar's BAR_HEIGHT must be 36 px so controls have breathing room.
+        assert_eq!(BAR_HEIGHT, 36,
+            "BL5401: top-bar-native BAR_HEIGHT must be 36");
     }
 }

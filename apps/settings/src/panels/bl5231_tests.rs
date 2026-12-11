@@ -56,14 +56,16 @@ fn bl5231_swatch_uses_glass_capsule() {
     assert!(after.contains("glass_control"), "BL5231: swatch must use glass_control for capsule rendering");
 }
 
-/// BL5231: selected accent swatch gets white inner ring 2 px, not the old
-/// accent-coloured outer ring. Verified structurally.
+/// BL5194: selected accent swatch uses the blue focus_ring token instead of
+/// a hardcoded white ring, so the focus indicator matches the rest of Settings
+/// and does not read as a heavy white perimeter. Verified structurally.
 #[test]
-fn bl5231_selected_accent_has_white_inner_ring() {
+fn bl5194_selected_accent_uses_focus_ring_token_not_white() {
     let src = include_str!("mod.rs");
-    let selected_block = src.find("BL5231: selected accent gets a white inner ring 2 px")
-        .expect("BL5231: white inner ring code must exist");
+    let selected_block = src.find("BL5194: selected accent uses the blue focus_ring token")
+        .expect("BL5194: focus_ring token code must exist in accent swatch selection");
     let after = &src[selected_block..selected_block + 500];
-    assert!(after.contains("[255, 255, 255]"), "BL5231: selected ring must be white");
-    assert!(after.contains("half + 2.0") || after.contains("half - 2.0"), "BL5231: ring must be inset (inner), not outer");
+    assert!(after.contains("focus_ring"), "BL5194: selected ring must use focus_ring token, not hardcoded white");
+    assert!(!after.contains("[255, 255, 255]"), "BL5194: selected ring must NOT be hardcoded white [255,255,255]");
+    assert!(after.contains("half + 2.0") || after.contains("half - 2.0"), "BL5194: ring must be inset (inner), not outer");
 }

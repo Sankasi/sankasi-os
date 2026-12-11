@@ -228,6 +228,10 @@ rm -f "${BUILD_DIR}"/rootfs/etc/ssh/ssh_host_*
 # BL4353: the kiosk (_greetd) may power off / restart through logind (polkit rule), and a failed install's mounts are detached lazily at shutdown
 install -d -m755 "${BUILD_DIR}/rootfs/etc/polkit-1/rules.d" "${BUILD_DIR}/rootfs/etc/systemd/system/multi-user.target.wants"
 install -m644 "$IMAGE_DIR/live/49-sankasi-installer-power.rules" "${BUILD_DIR}/rootfs/etc/polkit-1/rules.d/49-sankasi-installer-power.rules"
+
+# BL5139: install fb0 udev rule so _greetd can open /dev/fb0 for fbdev fallback scanout on bochs-drm
+install -d -m755 "${BUILD_DIR}/rootfs/etc/udev/rules.d"
+install -m644 "$IMAGE_DIR/usr/lib/udev/rules.d/99-sankasi-fb0.rules" "${BUILD_DIR}/rootfs/etc/udev/rules.d/99-sankasi-fb0.rules"
 install -m755 "$IMAGE_DIR/live/installer-cleanup" "${BUILD_DIR}/rootfs/usr/libexec/sankasi/installer-cleanup"
 install -m644 "$IMAGE_DIR/live/sankasi-installer-cleanup.service" "${BUILD_DIR}/rootfs/etc/systemd/system/sankasi-installer-cleanup.service"
 ln -sf /etc/systemd/system/sankasi-installer-cleanup.service "${BUILD_DIR}/rootfs/etc/systemd/system/multi-user.target.wants/sankasi-installer-cleanup.service"

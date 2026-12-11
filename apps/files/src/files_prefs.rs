@@ -40,7 +40,9 @@ pub struct Prefs {
 
 impl Default for Prefs {
     fn default() -> Self {
-        Self { thumb: ThumbSize::Medium, remote_thumbs: true }
+        // BL5285: default grid icon size is 64 px (Large) per files-icons spec;
+        // Medium (48 px) was too small for the spec's "grid 64px icon sizes".
+        Self { thumb: ThumbSize::Large, remote_thumbs: true }
     }
 }
 
@@ -51,7 +53,8 @@ fn path() -> Option<PathBuf> {
 pub fn load() -> Prefs {
     let v = path().and_then(|p| std::fs::read(p).ok()).and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok());
     let Some(v) = v else { return Prefs::default() };
-    let thumb = ThumbSize::ALL.into_iter().find(|t| v["thumb_size"].as_str() == Some(t.key())).unwrap_or(ThumbSize::Medium);
+    // BL5285: when no saved preference exists, default to Large (64 px grid icons) per spec.
+    let thumb = ThumbSize::ALL.into_iter().find(|t| v["thumb_size"].as_str() == Some(t.key())).unwrap_or(ThumbSize::Large);
     Prefs { thumb, remote_thumbs: v["remote_thumbs"].as_bool().unwrap_or(true) }
 }
 

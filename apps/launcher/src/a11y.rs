@@ -62,7 +62,7 @@ pub fn tree(apps: &[AppEntry], query: &str, uses: &std::collections::HashMap<Str
         t.nodes.push(node("recent".into(), Role::Group, RECENT_A11Y_LABEL.into(), (g.card_x + g.pad as i32, sec.header_y, w, (sec.recent_y - sec.header_y) as u32 + rows * g.tile), false, false, None));
     }
     for (i, a) in shown.iter().enumerate() {
-        let (tx, ty) = tile_origin(g.card_x, g.pad, g.grid_y, g.cols, g.tile, if sectioned { recent } else { 0 }, n, i);
+        let (tx, ty) = tile_origin(g.card_x, g.pad, g.grid_y, g.cols, g.tile, if sectioned { recent } else { 0 }, n, i, (g.cols * g.tile));
         if ty + g.tile as i32 > g.limit_y {
             break;
         }

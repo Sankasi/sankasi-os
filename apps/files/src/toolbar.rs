@@ -153,7 +153,7 @@ impl Toolbar {
             }
         }
         // BL89 #11: nav arrows at 18 px inside 28×28 hit targets; a button that cannot go is faint.
-        let mut nav_font = FontCache::new(18.0);
+        // BL5510: nav_font removed — all nav icons are now vector-drawn.
 
         // BL5206: sidebar toggle button — hamburger icon at far left, toggles
         // between expanded and collapsed (icon-only rail) sidebar state.
@@ -162,14 +162,39 @@ impl Toolbar {
             let st_state = buf.press.state(st_rect);
             sankasi_toolkit::hover::control_fill(buf, theme, st_rect.0, st_rect.1, st_rect.2, st_rect.3, 6.0,
                 if st_state.hovered { 1.0 } else { 0.0 }, st_state.pressed);
-            draw_text(buf, &mut nav_font, "\u{2630}", x_off + l.sidebar_toggle.0 + (l.sidebar_toggle.1 - 18) / 2, y_off + d.arrow, fg, false);
+            // BL5510 (astra29/files-no-glyph): vector hamburger icon — three 14×2 px
+            // bars at 4 px pitch, centred in the button. Replaces font glyph ☰ which
+            // produced a "NO GLYPH" fallback box when the Inter font lacked U+2630.
+            let hx = x_off + l.sidebar_toggle.0 + (l.sidebar_toggle.1 - 14) / 2;
+            let hy = y_off + d.arrow + 2;
+            for bar in 0..3 {
+                buf.fill_rect(hx, hy + bar * 4, 14, 2, fg);
+            }
             add(x_off + l.sidebar_toggle.0, y_off + d.top - d.pad, l.sidebar_toggle.1 as u32, d.h + 2 * d.pad as u32, Act::ToggleSidebar);
         }
 
         let col = |on: bool| if on { fg } else { faint };
-        draw_text(buf, &mut nav_font, "\u{2190}", x_off + l.back.0 + (l.back.1 - 18) / 2, y_off + d.arrow, col(nav.back), false); // ←
-        draw_text(buf, &mut nav_font, "\u{2192}", x_off + l.forward.0 + (l.forward.1 - 18) / 2, y_off + d.arrow, col(nav.forward), false); // →
-        draw_text(buf, &mut nav_font, "\u{2191}", x_off + l.up.0 + (l.up.1 - 18) / 2, y_off + d.arrow, col(nav.up), false); // ↑
+        // BL5510: vector left chevron (7 px tall, 2 px stroke) replacing font ←.
+        { let cx = x_off + l.back.0 + (l.back.1 - 10) / 2;
+          let cy = y_off + d.arrow + 4;
+          let c = col(nav.back);
+          for i in 0..7 { buf.fill_rect(cx + 6 - i, cy + i, 2, 1, c); }
+          for i in 0..7 { buf.fill_rect(cx + i, cy + i, 2, 1, c); }
+        }
+        // BL5510: vector right chevron (7 px tall, 2 px stroke) replacing font →.
+        { let cx = x_off + l.forward.0 + (l.forward.1 - 10) / 2;
+          let cy = y_off + d.arrow + 4;
+          let c = col(nav.forward);
+          for i in 0..7 { buf.fill_rect(cx + i, cy + i, 2, 1, c); }
+          for i in 0..7 { buf.fill_rect(cx + 6 - i, cy + i, 2, 1, c); }
+        }
+        // BL5510: vector up chevron (7 px wide, 2 px stroke) replacing font ↑.
+        { let cx = x_off + l.up.0 + (l.up.1 - 10) / 2;
+          let cy = y_off + d.arrow + 4;
+          let c = col(nav.up);
+          for i in 0..7 { buf.fill_rect(cx + i, cy + 6 - i, 2, 1, c); }
+          for i in 0..7 { buf.fill_rect(cx + i, cy + i, 2, 1, c); }
+        }
         if nav.back {
             add(x_off + l.back.0, y_off + d.top - d.pad, l.back.1 as u32, d.h + 2 * d.pad as u32, Act::Back);
         }
@@ -264,10 +289,30 @@ impl Toolbar {
         { let rect = (x_off+l.sort.0,y_off+d.top,l.sort.1,d.h as i32);
             let st = buf.press.state(rect);
             sankasi_toolkit::hover::control_fill(buf, theme, rect.0, rect.1, rect.2, rect.3, sankasi_toolkit::anim::RADIUS_MD as f32, if st.hovered { 1.0 } else { 0.0 }, st.pressed); }
-        let sort_text = if l.sort.1 < SORT_W { "↕".to_string() } else { format!("Sort: {sort_label}") };
+        // BL5510: when the sort button is too narrow for text, draw a vector
+        // up-down arrow pair instead of the ↕ font glyph which may produce a
+        // "NO GLYPH" fallback box. The full label path is unchanged.
+        let sort_compact = l.sort.1 < SORT_W;
+        let sort_text = if sort_compact { String::new() } else { format!("Sort: {sort_label}") };
         let inset = if compact { 4 } else { 8 };
         let sort_text = fit_label(font, &sort_text, l.sort.1 - 2 * inset);
-        draw_text(buf, font, &sort_text, x_off + l.sort.0 + inset, y_off + d.text, secondary, false);
+        if sort_compact {
+            // Vector up-down arrow pair centred in the button.
+            let sx = x_off + l.sort.0 + (l.sort.1 - 8) / 2;
+            let sy = y_off + d.arrow + 2;
+            // Up triangle (4 px wide, 4 px tall)
+            for row in 0..4i32 {
+                let hw = row;
+                buf.fill_rect(sx + 4 - hw, sy + row, (hw * 2) as u32, 1, secondary);
+            }
+            // Down triangle (4 px wide, 4 px tall)
+            for row in 0..4i32 {
+                let hw = 3 - row;
+                buf.fill_rect(sx + 4 - hw, sy + 5 + row, (hw * 2) as u32, 1, secondary);
+            }
+        } else {
+            draw_text(buf, font, &sort_text, x_off + l.sort.0 + inset, y_off + d.text, secondary, false);
+        }
         add(x_off + l.sort.0, y_off + d.top - d.pad, l.sort.1 as u32, d.h + 2 * d.pad as u32, Act::SortCycle);
 
         // BL4247: 4-segment pill — List / Grid / Details / Compact.
@@ -570,10 +615,12 @@ pub fn layout(width: u32) -> Layout {
     } else {
         (sort, new_folder, (w, 0))
     };
-    // BL5206: sidebar toggle at the far left, before Back.
-    let sidebar_toggle = (s4 - b - s2, b);
+    // BL5206: sidebar toggle at the far left, before Back. Positioned at
+    // s2 inset from toolbar left edge so it is always visible (never clipped
+    // at negative x). Width matches nav button size for consistent hit targets.
+    let sidebar_toggle = (s2, b);
     // Shift nav buttons right to make room for the sidebar toggle.
-    let shift = if sidebar_toggle.0 >= 0 { b + s2 } else { 0 };
+    let shift = b + s2;
     let back = (back.0 + shift, back.1);
     let forward = (forward.0 + shift, forward.1);
     let up = (up.0 + shift, up.1);
@@ -1321,6 +1368,37 @@ fn bl1347_files_toolbar_buttons_use_selected_pixels() {
  }
 }
 
+/// BL5510 (astra29/files-no-glyph): nav icons are vector-drawn, not font glyphs.
+/// Verifies that back, forward and up buttons render non-background pixels in
+/// their icon regions, proving the vector chevrons are drawn instead of a
+/// "NO GLYPH" fallback box from a missing Unicode character.
+#[test]
+fn bl5510_nav_icons_are_vector_not_font_glyph() {
+    let theme = Theme::dark();
+    let mut buf = Renderer::new(400, 60);
+    buf.clear(theme.bg);
+    let mut font = FontCache::new(13.0);
+    let toolbar = Toolbar::new();
+    toolbar.draw_with(&mut buf, &theme, &mut font, 0, 0, 400, "/tmp", "", NavState { back: true, forward: true, up: true }, false, false, "Name");
+    let d = dims();
+    let l = toolbar.control_layout(400);
+    // Sample pixels inside each nav button's icon area (centred, below top padding).
+    let icon_y = d.arrow + 4;
+    // Renderer stores ARGB u32 pixels in row-major order; theme.bg is [R,G,B].
+    let bg_u32 = (0xFFu32 << 24) | ((theme.bg[0] as u32) << 16) | ((theme.bg[1] as u32) << 8) | (theme.bg[2] as u32);
+    let w = 400u32;
+    for (name, range) in [("back", l.back), ("forward", l.forward), ("up", l.up)] {
+        let ix = range.0 + (range.1 - 10) / 2 + 5;
+        let idx = ((icon_y as u32) * w + ix as u32) as usize;
+        let px = buf.pixels()[idx];
+        assert!(
+            px != bg_u32,
+            "BL5510: {} icon must render vector pixels (got background 0x{:08x})",
+            name, px
+        );
+    }
+}
+
 // BL1591: the modes button draws the design team's view-mode glyph (three lines of width 12, 9 and 6 at y=4, 8, 12), not four squares.
 #[test]
 fn bl1591_modes_button_draws_the_view_mode_glyph_pixels() {
@@ -1636,5 +1714,37 @@ mod bl5185_tests {
             crate::ux_tokens::LIST_FILENAME.weight, 600,
             "BL5185: filename weight must be 600 for stronger hierarchy vs metadata (400)"
         );
+    }
+}
+
+#[cfg(test)]
+mod bl5206_tests {
+    use super::*;
+
+    /// BL5206 (loop47/files-sidebar): sidebar toggle button must be at a
+    /// positive x position (never clipped at negative coordinates) across
+    /// all toolbar widths. The old formula `s4 - b - s2` produced x=-24
+    /// at normal widths where b=32 > s4=16.
+    #[test]
+    fn bl5206_sidebar_toggle_always_at_positive_x() {
+        // Test across representative widths: compact (<440), normal, wide
+        for width in [280u32, 440, 600, 960, 1920] {
+            let l = layout(width);
+            assert!(l.sidebar_toggle.0 >= 0,
+                "BL5206: sidebar_toggle.x={} must be >= 0 at width={}",
+                l.sidebar_toggle.0, width);
+            assert!(l.sidebar_toggle.1 > 0,
+                "BL5206: sidebar_toggle width must be > 0 at width={}", width);
+        }
+    }
+
+    /// BL5206: sidebar toggle is positioned before Back button so nav
+    /// buttons are shifted right to make room.
+    #[test]
+    fn bl5206_sidebar_toggle_is_before_back_button() {
+        let l = layout(800);
+        assert!(l.sidebar_toggle.0 < l.back.0,
+            "BL5206: sidebar_toggle.x={} must be < back.x={}",
+            l.sidebar_toggle.0, l.back.0);
     }
 }

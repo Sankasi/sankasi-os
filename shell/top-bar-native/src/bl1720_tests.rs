@@ -30,7 +30,8 @@ fn accent_extent(pm: &Pixmap, scale: f32) -> (u32, u32, usize) {
     for y in y0..pm.height() {
         for x in 0..pm.width() {
             let p = pm.pixel(x, y).unwrap();
-            if p.alpha() > 200 && [p.red(), p.green(), p.blue()] == ACCENT {
+            // BL5253: the running dot is white (the focused bar is still the accent)
+            if p.alpha() > 200 && ([p.red(), p.green(), p.blue()] == ACCENT || [p.red(), p.green(), p.blue()] == [255, 255, 255]) {
                 l = l.min(x);
                 r = r.max(x);
                 n += 1;

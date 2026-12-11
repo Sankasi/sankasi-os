@@ -613,6 +613,8 @@ pub fn poll(visible: bool) -> bool {
     LIVE.with(|m| {
         let mut m = m.borrow_mut();
         let mut changed = false;
+        // BL5276: three-arm match (Ok/Empty/Disconnected) with distinct side effects prevents while-let conversion
+        #[allow(clippy::while_let_loop)]
         loop {
             let got = match &m.worker {
                 Some(w) => w.rx.try_recv(),
@@ -1403,8 +1405,8 @@ pub fn sorted_device_sections(devices: &[BluetoothDevice]) -> Vec<DeviceSection>
     let mut paired: Vec<&BluetoothDevice> = devices.iter().filter(|d| d.paired && !d.connected).collect();
     let mut available: Vec<&BluetoothDevice> = devices.iter().filter(|d| !d.paired && !d.connected).collect();
 
-    connected.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
-    paired.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    connected.sort_by_key(|a| a.name.to_lowercase());
+    paired.sort_by_key(|a| a.name.to_lowercase());
     // Unpaired devices sorted by RSSI descending (strongest signal first); None RSSI sorts last.
     available.sort_by(|a, b| {
         let ra = a.rssi.unwrap_or(i16::MIN);

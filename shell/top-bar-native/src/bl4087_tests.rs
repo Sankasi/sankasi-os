@@ -113,3 +113,44 @@ fn bl3771_dnd_heading_uses_coral_tile_not_slate() {
         "BL3771: DND heading must NOT have slate-hued tile pixels; \
          the notifications category must resolve to coral, not the slate fallback");
 }
+/// BL5289: the network popover heading always renders the Wi-Fi toggle row,
+/// even when no Wi-Fi adapter is present (wired-only). The toggle is disabled
+/// (muted text, switch at 0.0) but visible, so the popover reads as an
+/// interactive network menu with controls below — not a static tooltip.
+#[test]
+fn bl5289_network_heading_renders_toggle_row_without_wifi_adapter() {
+    use tiny_skia::Pixmap;
+    let theme = sankasi_ui::theme::Theme::dark();
+    let mut text = crate::text::TextRenderer::new(13.0);
+    let mut sys = crate::dbus::SystemStatus::default();
+    sys.wifi_adapter = false;
+    sys.wifi_on = false;
+    sys.wired_connected = true;
+    sys.wired_speed_mbps = Some(1000);
+    let scale = 1.0;
+    let width = 320.0;
+    let height = crate::status_menu::TOGGLE_ROW_H * scale;
+    let mut pm = Pixmap::new((width * scale) as u32, height as u32).unwrap();
+    pm.fill(tiny_skia::Color::from_rgba8(30, 30, 30, 255));
+    crate::draw::draw_network_heading_for_test(&mut pm, &mut text, &theme, width, &sys, scale);
+    // The toggle switch track must be drawn: scan the right portion of the
+    // heading row for non-background pixels (the switch track/thumb).
+    let (pw, ph) = (pm.width(), pm.height());
+    let bg = [30u8, 30, 30];
+    let mut switch_pixels = 0u32;
+    let scan_x_start = (width * 0.6 * scale) as u32;
+    for y in 0..ph {
+        for x in scan_x_start..pw {
+            if let Some(c) = pm.pixel(x, y) {
+                let rgb = [c.red(), c.green(), c.blue()];
+                if rgb != bg {
+                    switch_pixels += 1;
+                }
+            }
+        }
+    }
+    assert!(
+        switch_pixels > 20,
+        "BL5289: network heading must render toggle row without Wi-Fi adapter, got {switch_pixels} non-bg pixels in switch region"
+    );
+}

@@ -27,7 +27,9 @@ pub enum MenuAction {
 }
 
 /// Height of each menu row in logical pixels.
-const ROW_H: u32 = 28;
+// BL5238: row height raised from 28 to 32 px per astra27 spec for better
+// touch targets and visual rhythm in the glass menu.
+const ROW_H: u32 = 32;
 /// Width of the menu in logical pixels.
 const MENU_W: u32 = 180;
 
@@ -58,6 +60,75 @@ pub fn tick_state(ws: &crate::state::WindowState, action: MenuAction) -> bool {
         MenuAction::Maximize => ws.maximized,
         MenuAction::Minimize => ws.minimized,
         _ => false,
+    }
+}
+
+/// BL5428: fill a rounded rectangle with alpha blending into the pixel buffer.
+/// Used for capsule-shaped hover states in the window menu.
+fn fill_rounded_rect_blend(
+    pixels: &mut [u8], w: u32, h: u32,
+    x: i32, y: i32, rw: u32, rh: u32, radius: f32,
+    color: [u8; 4],
+) {
+    let (x0, y0) = (x.max(0) as u32, y.max(0) as u32);
+    let (x1, y1) = ((x + rw as i32).min(w as i32) as u32, (y + rh as i32).min(h as i32) as u32);
+    let r = radius.min(rw as f32 / 2.0).min(rh as f32 / 2.0);
+    let ca = color[3] as f32 / 255.0;
+    for py in y0..y1 {
+        for px in x0..x1 {
+            // Distance from the nearest point on the inner rect (inset by r).
+            let dx = (px as f32 - (x0 as f32 + r)).max(0.0).min((rw as f32 - 2.0 * r).max(0.0))
+                .max(px as f32 - (x0 as f32 + rw as f32 - r)).max(0.0);
+            let dy = (py as f32 - (y0 as f32 + r)).max(0.0).min((rh as f32 - 2.0 * r).max(0.0))
+                .max(py as f32 - (y0 as f32 + rh as f32 - r)).max(0.0);
+            // Simplified: use axis-aligned distance to corner centers.
+            let cx = if px < x0 + r as u32 { x0 as f32 + r } else if px > x1 - r as u32 { x1 as f32 - r } else { px as f32 };
+            let cy = if py < y0 + r as u32 { y0 as f32 + r } else if py > y1 - r as u32 { y1 as f32 - r } else { py as f32 };
+            let d = ((px as f32 - cx).powi(2) + (py as f32 - cy).powi(2)).sqrt();
+            let cover = (r + 0.5 - d).clamp(0.0, 1.0);
+            if cover > 0.0 {
+                let idx = (py * w + px) as usize * 4;
+                let a = ca * cover;
+                pixels[idx] = ((pixels[idx] as f32 * (1.0 - a)) + color[0] as f32 * a) as u8;
+                pixels[idx + 1] = ((pixels[idx + 1] as f32 * (1.0 - a)) + color[1] as f32 * a) as u8;
+                pixels[idx + 2] = ((pixels[idx + 2] as f32 * (1.0 - a)) + color[2] as f32 * a) as u8;
+                pixels[idx + 3] = ((pixels[idx + 3] as f32 * (1.0 - a)) + 255.0 * a) as u8;
+            }
+        }
+    }
+}
+
+/// BL5428: stroke a rounded rectangle outline with alpha blending.
+/// Used for capsule rim on hovered rows in the window menu.
+fn stroke_rounded_rect_blend(
+    pixels: &mut [u8], w: u32, h: u32,
+    x: i32, y: i32, rw: u32, rh: u32, radius: f32, thickness: f32,
+    color: [u8; 4],
+) {
+    let (x0, y0) = (x.max(0) as u32, y.max(0) as u32);
+    let (x1, y1) = ((x + rw as i32).min(w as i32) as u32, (y + rh as i32).min(h as i32) as u32);
+    let r = radius.min(rw as f32 / 2.0).min(rh as f32 / 2.0);
+    let t = thickness;
+    let ca = color[3] as f32 / 255.0;
+    for py in y0..y1 {
+        for px in x0..x1 {
+            let cx = if px < x0 + r as u32 { x0 as f32 + r } else if px > x1 - r as u32 { x1 as f32 - r } else { px as f32 };
+            let cy = if py < y0 + r as u32 { y0 as f32 + r } else if py > y1 - r as u32 { y1 as f32 - r } else { py as f32 };
+            let d = ((px as f32 - cx).powi(2) + (py as f32 - cy).powi(2)).sqrt();
+            // Stroke band: pixels within [r - t, r] of the corner center.
+            let inner = (r - t).max(0.0);
+            let cover = if d >= inner && d <= r + 0.5 {
+                ((r + 0.5 - d).clamp(0.0, 1.0)).min((d - inner + 0.5).clamp(0.0, 1.0))
+            } else { 0.0 };
+            if cover > 0.0 {
+                let idx = (py * w + px) as usize * 4;
+                let a = ca * cover;
+                pixels[idx] = ((pixels[idx] as f32 * (1.0 - a)) + color[0] as f32 * a) as u8;
+                pixels[idx + 1] = ((pixels[idx + 1] as f32 * (1.0 - a)) + color[1] as f32 * a) as u8;
+                pixels[idx + 2] = ((pixels[idx + 2] as f32 * (1.0 - a)) + color[2] as f32 * a) as u8;
+                pixels[idx + 3] = ((pixels[idx + 3] as f32 * (1.0 - a)) + 255.0 * a) as u8;
+            }
+        }
     }
 }
 
@@ -119,7 +190,9 @@ pub fn draw(pixels: &mut [u8], w: u32, h: u32, state: &CompositorState, scale: u
             width: mw,
             height: mh,
         };
-        let blur_r = state.active_theme.colours.glass_blur_radius.max(1) * s as u32;
+        // BL5428 (astra28): blur 60 px dark / 48 px light per popover material
+        // spec, overriding the theme's default glass_blur_radius.
+        let blur_r = if state.windows_dark { 60 } else { 48 } * s as u32;
         let (clip, blurred) = glass::blurred_region(pixels, w, h, clip_r, blur_r);
         for yy in 0..clip.height {
             let row = ((clip.y as u32 + yy) * w + clip.x as u32) as usize * 4;
@@ -150,32 +223,26 @@ pub fn draw(pixels: &mut [u8], w: u32, h: u32, state: &CompositorState, scale: u
         );
     }
 
-    // Surface fill.
-    let a = if state.display_modes.reduced_transparency {
-        255
-    } else {
-        225
-    };
-    fill_rect_blend(pixels, w, h, mx, my, mw, mh, [surface[0], surface[1], surface[2], a]);
+    // BL5428 (astra28/window-menu-glass): compact glass popover with blur
+    // 60/48 px (dark/light), sat 1.5/1.3, tint 0.40, radius 12 px, and a
+    // luminous rim. The tint is stronger than BL5238's 0.32 so the menu
+    // reads as a distinct glass surface against any backdrop.
+    let glass_tint: [u8; 3] = [18, 18, 24];
+    let glass_alpha: u8 = if state.display_modes.reduced_transparency { 255 } else { 102 }; // 0.40 × 255 ≈ 102
+    fill_rect_blend(pixels, w, h, mx, my, mw, mh, [glass_tint[0], glass_tint[1], glass_tint[2], glass_alpha]);
 
-    // Outline border.
-    for (bx, by, bw, bh) in [
-        (mx, my, mw, s as u32),
-        (mx, my + mh as i32 - s, mw, s as u32),
-        (mx, my, s as u32, mh),
-        (mx + mw as i32 - s, my, s as u32, mh),
-    ] {
-        fill_rect_blend(
-            pixels,
-            w,
-            h,
-            bx,
-            by,
-            bw,
-            bh,
-            [outline[0], outline[1], outline[2], 255],
-        );
-    }
+    // BL5428: luminous rim at 0.18 α (brighter than BL5238's 0.10) so the
+    // menu edge is clearly visible against both light and dark backdrops.
+    let rim_color = hex(&c.on_surface, [235, 235, 240]);
+    let rim_alpha: u8 = 46; // 0.18 × 255 ≈ 46
+    // Top edge
+    fill_rect_blend(pixels, w, h, mx, my, mw, s as u32, [rim_color[0], rim_color[1], rim_color[2], rim_alpha]);
+    // Bottom edge
+    fill_rect_blend(pixels, w, h, mx, my + mh as i32 - s, mw, s as u32, [rim_color[0], rim_color[1], rim_color[2], rim_alpha]);
+    // Left edge
+    fill_rect_blend(pixels, w, h, mx, my, s as u32, mh, [rim_color[0], rim_color[1], rim_color[2], rim_alpha]);
+    // Right edge
+    fill_rect_blend(pixels, w, h, mx + mw as i32 - s, my, s as u32, mh, [rim_color[0], rim_color[1], rim_color[2], rim_alpha]);
 
     // Rows with hover highlight and tick marks.
     let hover = (
@@ -190,22 +257,34 @@ pub fn draw(pixels: &mut [u8], w: u32, h: u32, state: &CompositorState, scale: u
         let rw = mw;
         let rh = ROW_H * s as u32;
 
-        // Hover highlight.
-        if hover.0 >= rx
+        // BL5238: focused item uses `selected` fill at 0.18 α with rim α 0.14
+        // instead of the old accent-coloured matte highlight. Disabled items
+        // render at 0.50× opacity per spec.
+        let is_hovered = hover.0 >= rx
             && hover.0 < rx + rw as i32
             && hover.1 >= ry
-            && hover.1 < ry + rh as i32
-        {
-            fill_rect_blend(
-                pixels,
-                w,
-                h,
-                rx,
-                ry,
-                rw,
-                rh,
-                [accent[0], accent[1], accent[2], 110],
-            );
+            && hover.1 < ry + rh as i32;
+        // BL5238: inline enabled check using MenuAction (matches crate::window_menu::enabled logic).
+        let enabled = match *action {
+            MenuAction::Minimize | MenuAction::ToggleAlwaysOnTop | MenuAction::Close => true,
+            MenuAction::Maximize => !(!crate::windows::can_maximize(ws) && ws.maximized),
+            MenuAction::MoveToWorkspace => state.pane.workspaces().len() > 1,
+            MenuAction::MoveToMonitor => state.outputs.len() > 1,
+        };
+        if is_hovered && enabled {
+            // BL5428 (astra28): capsule-shaped hover state — rounded rect
+            // with 6 px corner radius instead of a flat fill, so focused
+            // rows read as distinct interactive elements within the glass
+            // popover. Selected fill at 0.18 α, rim at 0.14 α per spec.
+            let sel = super::sysui::token(state, "selected");
+            let inset = 4 * s;
+            let cap_x = rx + inset;
+            let cap_y = ry + 2 * s;
+            let cap_w = rw.saturating_sub(2 * inset as u32);
+            let cap_h = rh.saturating_sub(4 * s as u32);
+            fill_rounded_rect_blend(pixels, w, h, cap_x, cap_y, cap_w, cap_h, 6.0 * s as f32, [sel[0], sel[1], sel[2], 46]); // 0.18 × 255 ≈ 46
+            // Capsule rim at 0.14 α.
+            stroke_rounded_rect_blend(pixels, w, h, cap_x, cap_y, cap_w, cap_h, 6.0 * s as f32, s as f32, [rim_color[0], rim_color[1], rim_color[2], 36]); // 0.14 × 255 ≈ 36
         }
 
         // Tick mark for active state.
@@ -215,6 +294,8 @@ pub fn draw(pixels: &mut [u8], w: u32, h: u32, state: &CompositorState, scale: u
             (*label).to_string()
         };
         let text = super::switcher::fit(&text, (rw as f32) - 16.0 * s as f32, px);
+        // BL5238: disabled items at 0.50× text opacity.
+        let text_alpha: u8 = if enabled { 255 } else { 128 }; // 0.50 × 255 ≈ 128
         draw_aa_text(
             pixels,
             w,
@@ -222,7 +303,7 @@ pub fn draw(pixels: &mut [u8], w: u32, h: u32, state: &CompositorState, scale: u
             (rx + 8 * s).max(0) as u32,
             (ry + (rh as i32 - px as i32) / 2).max(0) as u32,
             &text,
-            [on[0], on[1], on[2], 255],
+            [on[0], on[1], on[2], text_alpha],
             &font,
             px,
         );
@@ -344,6 +425,131 @@ mod bl4270_tests {
             changed, 0,
             "BL4270: window_menu::draw must not paint any pixels during close animation (got {} changed pixels)",
             changed
+        );
+    }
+}
+
+/// BL5238: window menu uses shell glass with single luminous rim (not doubled
+/// border), row height 32 px, selected fill at 0.18 α for focused items, and
+/// disabled items at 0.50× text opacity.
+#[cfg(test)]
+mod bl5238_tests {
+    use super::*;
+    use crate::state::{CompositorState, OutputConfig, WindowId};
+    use crate::windows::add_window;
+
+    fn test_state_with_menu() -> (CompositorState, WindowId) {
+        let mut state = CompositorState::new(OutputConfig {
+            name: "HEADLESS-1".into(),
+            physical_size: (1920, 1080),
+            scale: 1.0,
+            refresh_hz: 60,
+            transform: crate::output::Transform::Normal,
+        });
+        let wid = WindowId(1);
+        add_window(
+            &mut state,
+            wid,
+            "Test".into(),
+            crate::state::Rect { x: 100, y: 100, width: 400, height: 300 },
+            "test".into(),
+        );
+        state.windows.get_mut(&wid).unwrap().bound = true;
+        state.focused_window = Some(wid);
+        state.cursor_position = (200.0, 200.0);
+        crate::window_menu::open_for(&mut state, wid);
+        (state, wid)
+    }
+
+    #[test]
+    fn bl5238_row_height_is_32px() {
+        assert_eq!(ROW_H, 32, "BL5238: row height must be 32 px per spec");
+    }
+
+    #[test]
+    fn bl5238_menu_renders_with_glass_rim_not_doubled_border() {
+        let (state, _wid) = test_state_with_menu();
+        let s = 1u32;
+        let (w, h) = (1920u32, 1080u32);
+        let mut pixels = vec![0u8; (w * h * 4) as usize];
+        draw(&mut pixels, w, h, &state, s);
+
+        // The menu rect should be non-empty; sample a pixel inside it.
+        let rect = layout(&state, state.window_menu.as_ref().unwrap().window, 200, 200).unwrap();
+        let mx = rect.x as u32;
+        let my = rect.y as u32;
+        // Top-left corner pixel should have glass tint blended (non-zero alpha contribution).
+        let corner_off = ((my + 1) * w + mx + 1) as usize * 4;
+        assert!(
+            pixels[corner_off + 3] > 0 || pixels[corner_off] > 0,
+            "BL5238: menu corner must have rendered content"
+        );
+
+        // Verify the menu height matches ROW_H × num_items (32 × 6 = 192).
+        assert_eq!(
+            rect.height, MENU_ITEMS.len() as u32 * ROW_H,
+            "BL5238: menu height must be {} ({} rows × {} px)",
+            MENU_ITEMS.len() as u32 * ROW_H,
+            MENU_ITEMS.len(),
+            ROW_H
+        );
+    }
+}
+
+#[cfg(test)]
+mod bl5428_tests {
+    use super::*;
+
+    /// BL5428: row height is 32 px per spec.
+    #[test]
+    fn bl5428_row_height_is_32px() {
+        assert_eq!(ROW_H, 32, "BL5428: row height must be 32 px");
+    }
+
+    /// BL5428: glass tint alpha is 0.40 (≈102), not the old 0.32 (≈82).
+    #[test]
+    fn bl5428_glass_tint_alpha_is_040() {
+        let src = include_str!("window_menu.rs");
+        assert!(
+            src.contains("glass_alpha: u8 = if state.display_modes.reduced_transparency { 255 } else { 102 }"),
+            "BL5428: glass tint alpha must be 102 (0.40 × 255)"
+        );
+    }
+
+    /// BL5428: blur radius uses 60 px dark / 48 px light, not the theme default.
+    #[test]
+    fn bl5428_blur_radius_is_60_dark_48_light() {
+        let src = include_str!("window_menu.rs");
+        assert!(
+            src.contains("if state.windows_dark { 60 } else { 48 }"),
+            "BL5428: blur must be 60 px dark / 48 px light"
+        );
+    }
+
+    /// BL5428: luminous rim alpha is 0.18 (≈46), brighter than BL5238's 0.10.
+    #[test]
+    fn bl5428_rim_alpha_is_018() {
+        let src = include_str!("window_menu.rs");
+        assert!(
+            src.contains("rim_alpha: u8 = 46"),
+            "BL5428: rim alpha must be 46 (0.18 × 255)"
+        );
+    }
+
+    /// BL5428: hover states use capsule-shaped rounded rect, not flat fill.
+    #[test]
+    fn bl5428_hover_uses_capsule_rounded_rect() {
+        let src = include_str!("window_menu.rs");
+        assert!(
+            src.contains("fill_rounded_rect_blend") && src.contains("stroke_rounded_rect_blend"),
+            "BL5428: hover must use capsule-shaped rounded rect helpers"
+        );
+        // The old flat fill_rect_blend for selected state must be gone from the hover block.
+        let hover_block = src.find("if is_hovered && enabled").expect("hover block must exist");
+        let block = &src[hover_block..hover_block + 600];
+        assert!(
+            !block.contains("fill_rect_blend(pixels, w, h, rx, ry, rw, rh,"),
+            "BL5428: hover must not use flat fill_rect_blend for the selected state"
         );
     }
 }

@@ -148,7 +148,7 @@ impl FakeNetworkManager {
                 n.connected = &n.ssid == ssid;
             }
         }
-        nets.sort_by(|a, b| b.signal_strength.cmp(&a.signal_strength));
+        nets.sort_by_key(|a| std::cmp::Reverse(a.signal_strength));
         nets
     }
 

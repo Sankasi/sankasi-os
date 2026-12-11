@@ -36,8 +36,9 @@ fn bl1279_focus_band_is_two_pixels_inset_and_two_pixels_wide() {
                 .find(|&y| pm.pixel(x, y).unwrap().alpha() > 0)
                 .unwrap();
             assert!(
-                (first as f32 / scale - 10.0).abs() <= 1.0 / scale,
-                "outer ring begins 2px inside the y=8 control"
+                // BL5202: the outer stroke is centred 3.5 px in (it was 2.5), so the band begins 3 px inside the y=8 control
+                (first as f32 / scale - 11.0).abs() <= 1.0 / scale,
+                "outer ring begins 3px inside the y=8 control"
             );
             assert_eq!(
                 pm.pixel((12.0 * scale) as u32, (10.0 * scale) as u32)

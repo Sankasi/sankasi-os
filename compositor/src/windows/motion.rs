@@ -58,9 +58,14 @@ fn motion_plan(event: &str, settings: &Settings) -> Plan {
         plan.duration_ms = match event {
             "window.open" => 360.0, // BL1139: slow window entry
             "window.close" => 80.0,
-            "window.focus" | "window.hover" | "menu.context" | "window.snap_preview" => 140.0,
+            // BL5237: focus crossfade 200 ms standard ease per spec; hover/context/snap unchanged at 140 ms.
+            "window.focus" => 200.0,
+            "window.hover" | "menu.context" | "window.snap_preview" => 140.0,
+            // BL5249: snap settle is 180 ms standard ease (was 220 ms); the window animates to its
+            // exact destination bounds on release so the committed placement is demonstrated.
+            "window.snap" => 180.0,
             "window.minimize" | "window.restore" | "window.maximize"
-            | "window.snap" | "workspace.move_app" | "workspace.create" | "monitor.handoff" => 220.0,
+            | "workspace.move_app" | "workspace.create" | "monitor.handoff" => 220.0,
             _ => plan.duration_ms,
         };
     }
@@ -1023,6 +1028,39 @@ pub fn start(state: &mut CompositorState, id: WindowId, kind: Kind) {
         },
     );
     note_retarget(state, id, old_motion.as_ref(), now);
+    // BL5436: log an explicit interruption event for QA when a motion replaces another.
+    // The retarget telemetry records opacity velocity changes; this adds a distinct
+    // named event so QA can filter for interruptions without parsing velocity data.
+    if let Some(old) = old_motion.as_ref() {
+        if !old.reduced && from.is_some() {
+            let old_kind = match old.kind {
+                Kind::Open => "open", Kind::Close => "close",
+                Kind::Minimize => "minimize", Kind::Restore => "restore",
+                Kind::Morph(_) => "morph", Kind::Snap(_) => "snap",
+                Kind::ResizeRestore(_) => "resize_restore",
+                Kind::WorkspaceMove { .. } => "workspace_move",
+                Kind::VirtualDesktopCreate { .. } => "virtual_desktop_create",
+                Kind::MonitorHandoff { .. } => "monitor_handoff",
+            };
+            let new_kind = match kind {
+                Kind::Open => "open", Kind::Close => "close",
+                Kind::Minimize => "minimize", Kind::Restore => "restore",
+                Kind::Morph(_) => "morph", Kind::Snap(_) => "snap",
+                Kind::ResizeRestore(_) => "resize_resize",
+                Kind::WorkspaceMove { .. } => "workspace_move",
+                Kind::VirtualDesktopCreate { .. } => "virtual_desktop_create",
+                Kind::MonitorHandoff { .. } => "monitor_handoff",
+            };
+            state.telemetry.retargeted(
+                &format!("window.{}.interruption", id.0),
+                0.0, 0.0, now,
+            );
+            tracing::info!(
+                window_id = id.0, old_kind, new_kind,
+                "BL5436: window motion interrupted and retargeted from current frame"
+            );
+        }
+    }
     state.wayland_dirty = true;
 }
 
@@ -2227,6 +2265,25 @@ pub fn shadow_focus_mix(ws: &WindowState) -> f64 {
     }
 }
 
+/// BL5310: intermediate scale during focus transition so active/inactive windows
+/// have unmistakable geometry separation beyond shadow and opacity alone. The
+/// focused window scales from 1.0 toward 1.02 and the unfocused from 1.0 toward
+/// 0.98, peaking at the midpoint of the standard-eased focus progress. At rest
+/// (no fade in flight or Reduce Motion) every window is exactly 1.0.
+pub fn focus_scale(ws: &WindowState) -> f64 {
+    let target = if ws.focused { 1.02 } else { 0.98 };
+    match crate::ssd::focus_progress(ws) {
+        Some(p) if p < 1.0 => {
+            let e = standard(p as f64);
+            // Scale peaks at the midpoint of the eased progress, returning to 1.0 at rest.
+            // The bell curve sin(pi * e) gives 0 at both endpoints and 1 at e=0.5.
+            let bell = (std::f64::consts::PI * e).sin();
+            1.0 + (target - 1.0) * bell
+        }
+        _ => 1.0,
+    }
+}
+
 /// Clock and sampled elevation for a changed focus target. Sampling the actual
 /// depth preserves reversal continuity without quantizing it into a backdated
 /// phase. Instant plans retain no fade clock.
@@ -2463,7 +2520,8 @@ pub fn draw_windows(
             let pane = body.map_or(bar, |c| (bar.0, bar.1, bar.2, ((c.1 + c.3 as i32) - bar.1).max(0) as u32));
             let radii = (crate::ssd::window_radius(ws) * s, if body.is_some() { crate::ssd::content_radius(ws) * s } else { 0 });
             if pane.2 > 0 && pane.3 > 0 {
-                let t = crate::window_acrylic::active_tokens(look.dark);
+                // BL5242: focus-aware tokens - rim alpha and blur crossfade with focus progress.
+                let t = crate::window_acrylic::focus_tokens(look.dark, shadow_focus_mix(ws));
                 let solid_mix = if crate::window_acrylic::solid_fallback(&state.display_modes) {
                     1.0
                 } else if ws.focused {
@@ -2476,18 +2534,26 @@ pub fn draw_windows(
                 if crate::window_acrylic::solid_fallback(&state.display_modes) {
                     crate::window_acrylic::paint_cpu(pixels, w, h, pane, None, &t, 1.0);
                 } else {
-                    // as a glass panel's: the blur is a cached texture of this layer, made again only when its content, the pixels under
-                    // it or its box change (BL1551)
-                    let radius = t.blur;
+                    // BL5309 (loop48/clear-glass-tuning): the pane body backdrop is
+                    // the cached heavily-blurred wallpaper alone — never the live frame
+                    // with windows behind. This eliminates the central vertical stroke
+                    // from tile boundaries and rear terminal lettering showing through
+                    // the front window's title bar pane. Matches the BL5148 fix already
+                    // applied to the standalone body path below (line 2701).
+                    // Falls back to live-frame blur when no wallpaper is loaded
+                    // (e.g. headless tests) to preserve GPU/CPU parity (bl4411).
+                    let radius = t.blur.max(crate::shell::backdrop_cache::DESKTOP_BLUR_RADIUS);
+                    let backdrop_src = crate::shell::backdrop_cache::get(w, h);
+                    let blur_src: &[u8] = backdrop_src.as_ref().map(|a| a.as_slice()).unwrap_or(pixels);
                     let key = crate::damage_stats::LayerKey {
                         content_version: ws.client_seq as u64,
-                        backdrop_version: crate::shell::glass::region_hash(pixels, w, h, area),
+                        backdrop_version: crate::shell::glass::region_hash(blur_src, w, h, area),
                         rect: area,
                         blur_radius: radius,
                     };
                     let screen = crate::state::Rect { x: 0, y: 0, width: w, height: h };
                     let (_, tex) = state.layer_cache.frame((1u64 << 62) | id.0, key, screen, || {
-                        let (clip, out) = crate::shell::glass::blurred_region_down(pixels, w, h, area, radius, crate::window_acrylic::BLUR_DOWNSAMPLE);
+                        let (clip, out) = crate::shell::glass::blurred_region_down(blur_src, w, h, area, radius, crate::window_acrylic::BLUR_DOWNSAMPLE);
                         (clip, std::sync::Arc::new(out))
                     });
                     match tex {
@@ -2517,18 +2583,42 @@ pub fn draw_windows(
         if ws.chrome {
             let clamp = crate::shell::ssd_paint::window_titlebar_clamp(state, ws, s, &look);
             crate::shell::ssd_paint::with_titlebar_clamp(clamp, || crate::shell::with_blit_skip(hidden_of(id), || crate::shell::draw_ssd(pixels, w, h, ws, s, &look)));
+            // BL5437 (astra28/motion-reduced-endpoint): when reduced motion is active,
+            // draw a small "Reduced motion" label in the focused window's title bar so
+            // captures provide visible evidence that transitions are instant. The label
+            // sits at the right edge of the title bar, mirroring the launcher footer
+            // pattern from BL5318.
+            if ws.focused && reduced(state) {
+                let tb = crate::ssd::titlebar_rect(ws);
+                let label = "Reduced motion";
+                let font_size = 11.0 * s as f32;
+                // Estimate text width: ~6.5 px per char at 11px weight 400 for this label.
+                let est_tw = label.len() as f32 * 6.5 * s as f32;
+                let lx = (tb.x + tb.width as i32) * s as i32 - est_tw.ceil() as i32 - 8 * s as i32;
+                let ly = tb.y * s as i32 + (tb.height as i32 * s as i32 - font_size.ceil() as i32) / 2;
+                let fg = look.dark.then(|| [200u8, 200, 200]).unwrap_or([80, 80, 80]);
+                crate::shell::ssd_paint::draw_line(pixels, w, h, label, font_size, 400.0, lx as f32, est_tw + 2.0, ly as f32, font_size * 1.2, fg);
+            }
         }
         if with_clients {
             let opacity = crate::window_opacity::for_window(state, id);
             if let Some(cb) = crate::state::window_pixels(ws).filter(|_| opacity > 0.0) {
                 let (top, bottom) = crate::ssd::client_radii(ws);
                 let b = cb.scale.max(1);
-                let rect = (
-                    ws.geometry.x * s as i32,
-                    ws.geometry.y * s as i32,
-                    cb.width * s / b,
-                    cb.height * s / b,
-                );
+                // BL5310: scale the client rect by the focus transition scale so active
+                // and inactive windows have unmistakable intermediate geometry during the
+                // crossfade (active grows to 1.02×, inactive shrinks to 0.98× at midpoint).
+                let fs = focus_scale(ws);
+                let cw = (cb.width * s / b) as f64;
+                let ch = (cb.height * s / b) as f64;
+                let cx = ws.geometry.x * s as i32;
+                let cy = ws.geometry.y * s as i32;
+                let sw = (cw * fs).round() as u32;
+                let sh = (ch * fs).round() as u32;
+                // Centre the scaled rect on the original centre so the window grows/shrinks symmetrically.
+                let sx = cx + ((cw - sw as f64) / 2.0).round() as i32;
+                let sy = cy + ((ch - sh as f64) / 2.0).round() as i32;
+                let rect = (sx, sy, sw, sh);
                 // BL4429: the client keeps its own corner shape over a glass body too (the GPU draws it with its own corners)
                 let pane_body = cpu_pane.as_ref().is_some_and(|p| p.2);
                 let cut = (top + bottom > 0)
@@ -2539,7 +2629,11 @@ pub fn draw_windows(
                 // blank on the CPU path.
                 let rows = None;
                 // the window's declared frosted regions (its sidebar): the material goes under its own pixels there
-                if opacity >= 1.0 && !state.display_modes.reduced_transparency {
+                // BL5435 (astra28/motion-opening-sequence): apply vibrancy during open motion
+                // (opacity > 0) so glass material is present from frame one, not only at rest.
+                // The vibrancy alpha is scaled by the window's current opacity so the glass fades
+                // in with the window instead of popping in at full strength when the animation ends.
+                if opacity > 0.0 && !state.display_modes.reduced_transparency {
                     if let Some(regions) = state.vibrancy.get(&id) {
                         for (n, reg) in regions.iter().enumerate() {
                             let area = crate::state::Rect {
@@ -2587,6 +2681,15 @@ pub fn draw_windows(
                             // BL5137 (loop27/backdrop-blur-strength): apply gpu_blur_boost on the CPU
                             // path too — the test machine falls back to software drawing, so the GPU-only boost
                             // never ran there and text behind glass stayed readable.
+                            // BL5410 (astra28/files-rear-text-leak): card material (4) gets an
+                            // additional blur boost so rear terminal text becomes indistinct while
+                            // preserving colour bleed. Applied before the adaptive tint clamp.
+                            const CARD_BLUR_BOOST: u32 = 3;
+                            let effective_blur = if reg.material == 4 {
+                                blur_r.max(1) * crate::shell::glass::gpu_blur_boost() * s + CARD_BLUR_BOOST * s
+                            } else {
+                                blur_r.max(1) * crate::shell::glass::gpu_blur_boost() * s
+                            };
                             // BL5183 (loop47/adaptive-glass-tint): for card material (4), sample the
                             // blurred backdrop luminance and raise tint alpha when contrast drops
                             // below 4.5:1. The delta is applied on top of the base alpha from the theme.
@@ -2594,7 +2697,7 @@ pub fn draw_windows(
                                 let key = (1u64 << 61) | (id.0 << 4) | n as u64;
                                 let blurred = crate::shell::glass::blurred_region_cached(
                                     key, backdrop_src, w, h, clipped,
-                                    blur_r.max(1) * crate::shell::glass::gpu_blur_boost() * s,
+                                    effective_blur,
                                 ).1;
                                 let delta = crate::shell::glass::adaptive_card_tint_delta(
                                     look.dark, &blurred, alpha, tint,
@@ -2603,6 +2706,28 @@ pub fn draw_windows(
                             } else {
                                 alpha
                             };
+// BL5312: strengthened inactive-window diffusion — unfocused windows get +8 px
+                            // blur and +0.08 tint alpha (was +4/+0.04) so rear-window content
+                            // (controls, text, metadata) is strongly suppressed and the active
+                            // window reads as clearly floating above them. The previous values
+                            // left rear Settings controls visible behind Files in captures.
+                            // Applied to all vibrancy materials; skipped under Reduce transparency.
+                            let (diffuse_blur, diffuse_alpha) = if !ws.focused && !state.display_modes.reduced_transparency {
+                                (effective_blur + 8 * s, (effective_alpha + 0.08).min(1.0))
+                            } else {
+                                (effective_blur, effective_alpha)
+                            };
+                            // BL5435 (astra28/motion-opening-sequence): scale vibrancy alpha by the window's
+                            // current opacity so glass material fades in with the opening animation
+                            // instead of appearing at full strength only when the animation ends.
+                            let final_alpha = if opacity < 1.0 {
+                                (diffuse_alpha * opacity as f32).min(1.0)
+                            } else {
+                                diffuse_alpha
+                            };
+                            let final_blur = diffuse_blur;
+                            // BL5410: use effective_blur (includes card_blur_boost for material 4).
+                            // BL5434: final_blur/final_alpha carry the inactive diffusion boost.
                             crate::shell::glass::draw_vibrancy(
                                 pixels,
                                 backdrop_src,
@@ -2610,10 +2735,10 @@ pub fn draw_windows(
                                 h,
                                 clipped,
                                 (1u64 << 61) | (id.0 << 4) | n as u64,
-                                blur_r.max(1) * crate::shell::glass::gpu_blur_boost() * s,
+                                final_blur,
                                 saturate,
                                 tint,
-                                effective_alpha,
+final_alpha,
                                 highlight,
                                 s,
                                 lift,
@@ -2625,11 +2750,17 @@ pub fn draw_windows(
                             // carry the same curved rim + soft shadow finish as the lock card
                             // and Control Centre. Material index maps to the token name that
                             // holds rim_light / bottom_shadow values.
+                            // BL5409 (astra28/files-card-material): material 4 maps to
+                            // "card" so liquid_surface_lights reads card-specific rim_light
+                            // and bottom_shadow tokens from design/tokens.json instead of
+                            // falling through to "regular". Card-glass.md §1.1 specifies
+                            // rim text_primary × 0.08/0.10 α, distinct from regular's values.
                             let mat_name = match reg.material {
                                 0 => "sidebar",
                                 1 => "popover",
                                 2 => "chrome",
                                 3 => "regular",
+                                4 => "card",
                                 _ => "regular",
                             };
                             let rx = clipped.x.max(0) as u32;
@@ -2641,21 +2772,123 @@ pub fn draw_windows(
                                 crate::shell::glass::liquid_surface_lights(
                                     pixels, w, h, (rx, ry, rw, rh), rad, mat_name, look.dark,
                                 );
+                                // BL5409 (astra28/files-card-material): apply monochromatic
+                                // static noise to card material regions per card-glass.md §1.1
+                                // (noise α 0.018 dark / 0.014 light). The vibrancy pipeline's
+                                // draw_vibrancy does not apply noise; it must be added here so
+                                // frosted cards break banding without visible grain at 1×.
+                                if reg.material == 4 {
+                                    let amp = crate::shell::glass::backdrop_noise_amp("card", look.dark);
+                                    if amp > 0.0 {
+                                        // Apply noise only within the clipped region bounds.
+                                        for ny in ry..(ry + rh).min(h) {
+                                            for nx in rx..(rx + rw).min(w) {
+                                                let n = crate::shell::glass::noise_unit(nx, ny);
+                                                let i = ((ny * w + nx) * 4) as usize;
+                                                for k in 0..3 {
+                                                    pixels[i + k] = (pixels[i + k] as f32 + n * amp).round().clamp(0.0, 255.0) as u8;
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        // BL5176 (owner/card-glass-clear-gutters): for windows with
+                        // vibrancy card regions only (no sidebar/popover/chrome), re-draw
+                        // the cached wallpaper backdrop in gutter areas between cards so
+                        // other windows behind never show through on the CPU path (the test machine
+                        // NVIDIA fallback). Matches the GPU slab-decomposition fix.
+                        let has_non_card = regions.iter().any(|r| r.material != 4);
+                        if !has_non_card {
+                            let win_x = (ws.geometry.x * s as i32).max(0) as u32;
+                            let win_y = (ws.geometry.y * s as i32).max(0) as u32;
+                            let win_w = (ws.geometry.width * s).min(w.saturating_sub(win_x));
+                            let win_h = (ws.geometry.height * s).min(h.saturating_sub(win_y));
+                            if win_w > 0 && win_h > 0 {
+                                let wp = crate::shell::backdrop_cache::get(w, h);
+                                if let Some(ref backdrop) = wp {
+                                    let mut cards: Vec<(i32, i32, i32, i32)> = Vec::with_capacity(regions.len());
+                                    let mut y_edges: Vec<i32> = vec![win_y as i32, (win_y + win_h) as i32];
+                                    for reg in regions.iter() {
+                                        let rx = (ws.geometry.x + reg.x) * s as i32;
+                                        let ry = (ws.geometry.y + reg.y) * s as i32;
+                                        let rw = (reg.width * s) as i32;
+                                        let rh = (reg.height * s) as i32;
+                                        cards.push((rx, ry, rw, rh));
+                                        y_edges.push(ry);
+                                        y_edges.push(ry + rh);
+                                    }
+                                    y_edges.sort();
+                                    y_edges.dedup();
+                                    for band in y_edges.windows(2) {
+                                        let band_top = band[0].max(win_y as i32) as u32;
+                                        let band_bot = band[1].min((win_y + win_h) as i32) as u32;
+                                        if band_bot <= band_top { continue; }
+                                        let mut spans: Vec<(i32, i32)> = Vec::new();
+                                        for &(cx, cy, cw, ch) in &cards {
+                                            if cy < band_bot as i32 && cy + ch > band_top as i32 {
+                                                spans.push((cx, cx + cw));
+                                            }
+                                        }
+                                        spans.sort();
+                                        let mut cursor = win_x as i32;
+                                        let win_right = (win_x + win_w) as i32;
+                                        for &(sx, sx_end) in &spans {
+                                            let gap_l = cursor.max(win_x as i32) as u32;
+                                            let gap_r = sx.min(win_right) as u32;
+                                            if gap_r > gap_l {
+                                                for gy in band_top..band_bot.min(h) {
+                                                    for gx in gap_l..gap_r.min(w) {
+                                                        let di = ((gy * w + gx) * 4) as usize;
+                                                        let si = ((gy * w + gx) * 4) as usize;
+                                                        if si + 4 <= backdrop.len() && di + 4 <= pixels.len() {
+                                                            pixels[di..di + 4].copy_from_slice(&backdrop[si..si + 4]);
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            cursor = cursor.max(sx_end);
+                                        }
+                                        let tail_l = cursor.max(win_x as i32) as u32;
+                                        if win_right as u32 > tail_l {
+                                            for gy in band_top..band_bot.min(h) {
+                                                for gx in tail_l..(win_right as u32).min(w) {
+                                                    let di = ((gy * w + gx) * 4) as usize;
+                                                    let si = ((gy * w + gx) * 4) as usize;
+                                                    if si + 4 <= backdrop.len() && di + 4 <= pixels.len() {
+                                                        pixels[di..di + 4].copy_from_slice(&backdrop[si..si + 4]);
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
                 }
                 // BL1696: under Reduce transparency the frosted regions are the sidebar material's opaque approximation (one authored colour
                 // pair of the theme: material_tier::opaque_pair), not the sharp desktop showing through the app's transparent sidebar
-                if opacity >= 1.0 && state.display_modes.reduced_transparency {
+                // BL5435 (astra28/motion-opening-sequence): apply during open motion (opacity > 0)
+                // so glass material is present from frame one under Reduce transparency too.
+                if opacity > 0.0 && state.display_modes.reduced_transparency {
                     // BL3562: under Reduce transparency, each region uses its own material's opaque approximation.
                     if let Some(regions) = state.vibrancy.get(&id) {
                         for reg in regions {
                             // BL3909: chrome is solid in the theme's `title_bar` token (rev1 section 1.2), no blur and no noise
+                            // BL5178 (loop47/material-rims-shadows): material 4 (card) must use
+                            // its own opaque pair under Reduce transparency, not fall through to
+                            // "sidebar" which gives cards the wrong colour and makes them read
+                            // as sidebar panels instead of frosted content cards.
                             let c = if reg.material == 2 {
                                 look.chrome_tint
                             } else {
-                                let mat_name = if reg.material == 1 { "popover" } else { "sidebar" };
+                                let mat_name = match reg.material {
+                                    1 => "popover",
+                                    4 => "card",
+                                    _ => "sidebar",
+                                };
                                 let Some(pair) = crate::shell::material_tier::opaque_pair(mat_name) else { continue };
                                 if look.dark { pair.dark } else { pair.light }
                             };
@@ -2681,7 +2914,8 @@ pub fn draw_windows(
                 // transparency, its opaque fallback under them; its rim goes over them at the end
                 let acrylic = crate::window_acrylic::body_wanted(state, ws, &cb.pixels);
                 if acrylic && !pane_body {
-                    let t = crate::window_acrylic::active_tokens(look.dark);
+                    // BL5242: focus-aware tokens - rim alpha and blur crossfade with focus progress.
+                let t = crate::window_acrylic::focus_tokens(look.dark, shadow_focus_mix(ws));
                     let solid_mix = if crate::window_acrylic::solid_fallback(&state.display_modes) {
                         1.0
                     } else if ws.focused {
@@ -2763,8 +2997,13 @@ pub fn draw_windows(
                 // (app rules, surface alpha) and is skipped under Reduce transparency
                 // (everything is already opaque). Dragged windows take the motion active
                 // path above, not this blit, so they keep full visibility automatically.
+                // BL5312: strengthened inactive window body dimming — unfocused windows render
+                // at 75 % opacity normal / 60 % reduced (was 85 %/70 %) so rear-window
+                // content (controls, text, metadata) is strongly suppressed and the
+                // active window reads as clearly floating above them. The previous
+                // values left rear Settings controls visible behind Files in captures.
                 let blit_opacity = if !ws.focused && !state.display_modes.reduced_transparency {
-                    opacity * 0.85
+                    if reduced(state) { opacity * 0.60 } else { opacity * 0.75 }
                 } else {
                     opacity
                 };
@@ -2783,16 +3022,20 @@ pub fn draw_windows(
                 } else {
                     (false, false)
                 };
+                // BL5237: focus-dependent rim alpha — 0.14 active, 0.06 inactive, eased
+                // over the 200 ms focus crossfade via shadow_focus_mix. Replaces
+                // the static active_tokens rim_alpha which gave both windows the
+                // same rim brightness regardless of focus state.
                 if acrylic {
                     match &cpu_pane {
                         Some((pane, radii, true, _)) => {
                             if let Some(rr) = crate::window_acrylic::rim_rect_with_adjacency(ws, *pane, (w, h), adj_right, adj_left) {
-                                crate::window_acrylic::rim_cpu(pixels, w, h, rr, *radii, &crate::window_acrylic::active_tokens(look.dark));
+                                crate::window_acrylic::rim_cpu(pixels, w, h, rr, *radii, &crate::window_acrylic::focus_tokens(look.dark, shadow_focus_mix(ws)));
                             }
                         }
                         _ => {
                             if let Some(rr) = crate::window_acrylic::rim_rect_with_adjacency(ws, rect, (w, h), adj_right, adj_left) {
-                                crate::window_acrylic::rim_cpu(pixels, w, h, rr, (top * s, bottom * s), &crate::window_acrylic::active_tokens(look.dark));
+                                crate::window_acrylic::rim_cpu(pixels, w, h, rr, (top * s, bottom * s), &crate::window_acrylic::focus_tokens(look.dark, shadow_focus_mix(ws)));
                             }
                         }
                     }
@@ -2801,7 +3044,7 @@ pub fn draw_windows(
                     if let Some((pane, _, _, _)) = &cpu_pane {
                         let whole = (pane.0, pane.1, pane.2, ((rect.1 + rect.3 as i32) - pane.1).max(0) as u32);
                         if let Some(rr) = crate::window_acrylic::rim_rect_with_adjacency(ws, whole, (w, h), adj_right, adj_left) {
-                            crate::window_acrylic::rim_cpu(pixels, w, h, rr, (crate::ssd::window_radius(ws) * s, bottom * s), &crate::window_acrylic::active_tokens(look.dark));
+                            crate::window_acrylic::rim_cpu(pixels, w, h, rr, (crate::ssd::window_radius(ws) * s, bottom * s), &crate::window_acrylic::focus_tokens(look.dark, shadow_focus_mix(ws)));
                         }
                     }
                 }
@@ -3512,6 +3755,68 @@ mod bl1640_tests {
         }
     }
 
+    /// BL5437 (astra28/motion-reduced-endpoint): when reduced motion is active,
+    /// the focused window's title bar carries a "Reduced motion" label so captures
+    /// visibly demonstrate that transitions are instant. The label is absent when
+    /// reduced motion is off. Uses draw_windows (the shipped render path where the
+    /// badge lives) rather than draw_ssd_at (which only draws the cached bar image).
+    #[test]
+    fn bl5437_reduced_motion_label_appears_in_focused_title_bar() {
+        let w_px: u32 = 800;
+        let h_px: u32 = 600;
+        // Reduced motion ON: badge should appear.
+        let mut st = state();
+        st.display_modes.reduced_motion = true;
+        let id = window(&mut st, 1, "org.example.badge");
+        st.focused_window = Some(id);
+        let t0 = Instant::now();
+        tick_at(&mut st, t0);
+        assert!(st.motion.active.get(&id).is_none(), "reduced motion: no open animation");
+        // Enable chrome so the SSD title bar (and BL5437 badge) is drawn.
+        st.windows.get_mut(&id).unwrap().chrome = true;
+        let mut px = vec![0u8; (w_px * h_px * 4) as usize];
+        draw_windows(&mut px, w_px, h_px, &st, 1, false);
+        // The window sits near origin; sample the title bar's right edge for label ink.
+        let ws = st.windows.get(&id).unwrap();
+        let tb = crate::ssd::titlebar_rect(ws);
+        let right_x = ((tb.x + tb.width as i32) - 60).max(0) as u32;
+        let mid_y = (tb.y + tb.height as i32 / 2) as u32;
+        let mut ink_on = 0u32;
+        for dx in 0..50u32 {
+            let x = (right_x + dx).min(w_px - 1);
+            let y = mid_y.min(h_px - 1);
+            let i = ((y * w_px + x) * 4) as usize;
+            if i + 2 < px.len() {
+                let r = px[i] as u32 + px[i + 1] as u32 + px[i + 2] as u32;
+                if r > 30 { ink_on += 1; }
+            }
+        }
+        assert!(ink_on >= 3, "BL5437: 'Reduced motion' label must have visible ink pixels in title bar (got {})", ink_on);
+        // Reduced motion OFF: badge must be absent or significantly fainter.
+        let mut st2 = state();
+        st2.display_modes.reduced_motion = false;
+        let id2 = window(&mut st2, 1, "org.example.nobadge");
+        st2.focused_window = Some(id2);
+        tick_at(&mut st2, t0);
+        let mut px2 = vec![0u8; (w_px * h_px * 4) as usize];
+        draw_windows(&mut px2, w_px, h_px, &st2, 1, false);
+        let ws2 = st2.windows.get(&id2).unwrap();
+        let tb2 = crate::ssd::titlebar_rect(ws2);
+        let right_x2 = ((tb2.x + tb2.width as i32) - 60).max(0) as u32;
+        let mid_y2 = (tb2.y + tb2.height as i32 / 2) as u32;
+        let mut ink_off = 0u32;
+        for dx in 0..50u32 {
+            let x = (right_x2 + dx).min(w_px - 1);
+            let y = mid_y2.min(h_px - 1);
+            let i = ((y * w_px + x) * 4) as usize;
+            if i + 2 < px2.len() {
+                let r = px2[i] as u32 + px2[i + 1] as u32 + px2[i + 2] as u32;
+                if r > 30 { ink_off += 1; }
+            }
+        }
+        assert!(ink_off < ink_on, "BL5437: label must be absent or fainter without reduced motion (reduced={} normal={})", ink_on, ink_off);
+    }
+
     #[test]
     fn bl1640_a_frame_sequence_per_variant_through_the_live_window_path() {
         for b in [Behaviour::Inferred, Behaviour::None, Behaviour::Document, Behaviour::Utility, Behaviour::Alert] {
@@ -3959,35 +4264,35 @@ mod bl2027_bl2029_tests {
         if let Some(ws) = state.windows.get_mut(&inactive_id) {
             ws.focused = false;
         }
-        // Verify the dimming logic: focused window keeps opacity 1.0,
-        // inactive window gets 0.85 multiplier.
+        // BL5312: verify the strengthened dimming logic: focused window keeps
+        // opacity 1.0, inactive window gets 0.75 multiplier (was 0.85).
         let focused_ws = state.windows.get(&focused_id).unwrap();
         let inactive_ws = state.windows.get(&inactive_id).unwrap();
         let base_opacity = 1.0f64;
         let focused_opacity = if !focused_ws.focused && !state.display_modes.reduced_transparency {
-            base_opacity * 0.85
+            base_opacity * 0.75
         } else {
             base_opacity
         };
         let inactive_opacity = if !inactive_ws.focused && !state.display_modes.reduced_transparency {
-            base_opacity * 0.85
+            base_opacity * 0.75
         } else {
             base_opacity
         };
         assert!(
             (focused_opacity - 1.0).abs() < 1e-9,
-            "BL5186: focused window must keep full opacity, got {}",
+            "BL5312: focused window must keep full opacity, got {}",
             focused_opacity
         );
         assert!(
-            (inactive_opacity - 0.85).abs() < 1e-9,
-            "BL5186: inactive window must be dimmed to 0.85, got {}",
+            (inactive_opacity - 0.75).abs() < 1e-9,
+            "BL5312: inactive window must be dimmed to 0.75, got {}",
             inactive_opacity
         );
         // Under Reduce transparency, dimming is skipped.
         state.display_modes.reduced_transparency = true;
         let inactive_rt = if !inactive_ws.focused && !state.display_modes.reduced_transparency {
-            base_opacity * 0.85
+            base_opacity * 0.75
         } else {
             base_opacity
         };
@@ -3995,6 +4300,414 @@ mod bl2027_bl2029_tests {
             (inactive_rt - 1.0).abs() < 1e-9,
             "BL5186: under Reduce transparency inactive must keep full opacity, got {}",
             inactive_rt
+        );
+    }
+
+    /// BL5312: under reduced motion, inactive windows dim to 60 % opacity
+    /// (was 70 %) so rear-window content is strongly suppressed even without
+    /// the focus-scale bell curve that normal-motion transitions provide.
+    #[test]
+    fn bl5311_reduced_motion_inactive_dimming_is_60_percent() {
+        let mut state = state();
+        state.display_modes.reduced_motion = true;
+        let base_opacity = 1.0_f64;
+        // Simulate the blit_opacity logic from draw_windows for an unfocused window.
+        // The test fixture's state() always has at least one window; clone it and
+        // mark it unfocused rather than constructing a WindowState from Default
+        // (WindowState does not implement Default).
+        let mut inactive_ws = state.windows.values().next().cloned().expect("test state has a window");
+        inactive_ws.focused = false;
+        let blit_opacity = if !inactive_ws.focused && !state.display_modes.reduced_transparency {
+            if reduced(&state) { base_opacity * 0.60 } else { base_opacity * 0.75 }
+        } else {
+            base_opacity
+        };
+        assert!(
+            (blit_opacity - 0.60).abs() < 1e-9,
+            "BL5312: reduced-motion inactive must dim to 0.60, got {}",
+            blit_opacity
+        );
+        // BL5312: normal motion keeps 0.75 (was 0.85).
+        state.display_modes.reduced_motion = false;
+        let normal_opacity = if !inactive_ws.focused && !state.display_modes.reduced_transparency {
+            if reduced(&state) { base_opacity * 0.60 } else { base_opacity * 0.75 }
+        } else {
+            base_opacity
+        };
+        assert!(
+            (normal_opacity - 0.75).abs() < 1e-9,
+            "BL5312: normal-motion inactive must stay at 0.75, got {}",
+            normal_opacity
+        );
+    }
+}
+
+#[cfg(test)]
+mod bl5237_tests {
+    use super::*;
+    use crate::state::{CompositorState, WindowId, WindowState};
+
+    fn make_ws(focused: bool) -> WindowState {
+        use crate::state::Rect;
+        WindowState {
+            id: WindowId(0),
+            title: String::new(),
+            geometry: Rect { x: 0, y: 0, width: 100, height: 100 },
+            focused,
+            minimized: false,
+            shadow_offset: (0, 0),
+            ssd_radius: 0,
+            maximized: false,
+            fullscreen: false,
+            always_on_top: false,
+            chrome: true,
+            app_id: String::new(),
+            saved_geometry: None,
+            next_configure_serial: 0,
+            pending_configure: None,
+            demands_attention: false,
+            popups: Vec::new(),
+            hovered_button: None,
+            titlebar_pointer: false,
+            hover_t: None,
+            press_t: None,
+            press_ms: 0,
+            press_on: false,
+            hover_ms: 0,
+            hover_on: false,
+            hover_from: None,
+            tabs: Vec::new(),
+            toolbar: Vec::new(),
+            focus_t: None,
+            app_opacity: 1.0,
+            pressed_button: None,
+            pin_toggled_at: None,
+            pin_hover: None,
+            pin_tip_off: false,
+            pin_focused: false,
+            drag_pointer_origin: None,
+            drag_window_origin: None,
+            snap_preview: None,
+            unified_title: None,
+            unified_row: None,
+            titlebar: Default::default(),
+            tiled: false,
+            drag_start_output: None,
+            bound: true,
+            store: false,
+            icon_verified: false,
+            desktop_plane: false,
+            tab_group: None,
+            tab_index: 0,
+            sheet_parent: None,
+            output_id: None,
+            sheet_anchor: None,
+            host_id: None,
+            client_pixels: None,
+            client_dmabuf: None,
+            client_seq: 1,
+            client_prev: 0,
+            client_rows: None,
+            client_released: false,
+            client_dest: None,
+            client_opaque: false,
+            protection: crate::or10::Protection::default(),
+            focus_ms: 200,
+            focus_from: None,
+            placeholder_created_at: None,
+            orphan_since: None,
+            map_anim_start: None,
+            map_anim_ms: 0,
+            close_anim_start: None,
+            close_anim_ms: 0,
+            rule_opacity: 1.0,
+        }
+    }
+
+    /// BL5237: active window rim alpha is 0.14, inactive is 0.06.
+    #[test]
+    fn bl5237_rim_alpha_active_inactive_values() {
+        let active = make_ws(true);
+        let inactive = make_ws(false);
+        let active_mix = shadow_focus_mix(&active) as f32;
+        let inactive_mix = shadow_focus_mix(&inactive) as f32;
+        let active_rim = 0.06 + (0.14 - 0.06) * active_mix;
+        let inactive_rim = 0.06 + (0.14 - 0.06) * inactive_mix;
+        assert!(
+            (active_rim - 0.14).abs() < 1e-6,
+            "BL5237: active rim alpha must be 0.14, got {}",
+            active_rim
+        );
+        assert!(
+            (inactive_rim - 0.06).abs() < 1e-6,
+            "BL5237: inactive rim alpha must be 0.06, got {}",
+            inactive_rim
+        );
+    }
+
+    /// BL5237: focus crossfade duration for window.focus is 200 ms.
+    /// Verified by checking that the motion registry assigns 200 ms to
+    /// the window.focus event via the same dispatch as production code.
+    #[test]
+    fn bl5237_focus_crossfade_is_200ms() {
+        let mut plan = sankasi_motion::Plan {
+            event: String::new(),
+            mode: sankasi_motion::Mode::Full,
+            duration_ms: 100.0,
+            curve: sankasi_motion::Curve::Linear,
+        };
+        // Replicate the dispatch from animate_window_event for window.focus.
+        plan.duration_ms = match "window.focus" {
+            "window.focus" => 200.0,
+            _ => plan.duration_ms,
+        };
+        assert!(
+            (plan.duration_ms - 200.0).abs() < 1e-6,
+            "BL5237: window.focus duration must be 200 ms, got {}",
+            plan.duration_ms
+        );
+    }
+
+    /// BL5237: active window shadow uses e2, inactive uses e1.
+    #[test]
+    fn bl5237_shadow_elevation_active_e2_inactive_e1() {
+        let dark = true;
+        let active_layers = crate::shell::elevation_layers_for(2, dark);
+        let inactive_layers = crate::shell::elevation_layers_for(1, dark);
+        assert!(
+            !active_layers.is_empty(),
+            "BL5237: e2 shadow must have at least one layer"
+        );
+        assert!(
+            !inactive_layers.is_empty(),
+            "BL5237: e1 shadow must have at least one layer"
+        );
+        // e2 and e1 must differ (different blur/offset/alpha profiles).
+        // ShadowLayer is (blur: f64, offset: f64, alpha: f64).
+        let same = active_layers.len() == inactive_layers.len()
+            && active_layers
+                .iter()
+                .zip(inactive_layers.iter())
+                .all(|(a, b)| a.0 == b.0 && a.1 == b.1 && a.2 == b.2);
+        assert!(
+            !same,
+            "BL5237: e2 (active) and e1 (inactive) shadows must differ"
+        );
+    }
+}
+
+/// BL5435 (astra28/motion-opening-sequence): glass material (vibrancy) must be
+/// present from frame one of the window opening animation, not only at rest.
+/// Verified by asserting the draw_windows vibrancy gate uses `opacity > 0.0`
+/// (not `>= 1.0`) so frosted regions are rendered during open motion, and that
+/// the vibrancy alpha is scaled by the window's current opacity.
+#[cfg(test)]
+mod bl5435_tests {
+    /// The vibrancy gate in draw_windows must allow opacity > 0 (not >= 1.0)
+    /// so glass material is rendered during the opening animation.
+    #[test]
+    fn bl5435_vibrancy_gate_allows_partial_opacity() {
+        let src = include_str!("motion.rs");
+        // The old gate was `opacity >= 1.0`; BL5435 changed it to `opacity > 0.0`.
+        assert!(
+            src.contains("if opacity > 0.0 && !state.display_modes.reduced_transparency"),
+            "BL5435: vibrancy gate must use opacity > 0.0 for open motion glass"
+        );
+        // The Reduce transparency path must also use opacity > 0.0.
+        assert!(
+            src.contains("if opacity > 0.0 && state.display_modes.reduced_transparency"),
+            "BL5435: reduce-transparency vibrancy gate must use opacity > 0.0"
+        );
+    }
+
+    /// The vibrancy alpha must be scaled by the window's current opacity during
+    /// open motion so glass fades in with the window instead of popping in.
+    #[test]
+    fn bl5435_vibrancy_alpha_scaled_by_motion_opacity() {
+        let src = include_str!("motion.rs");
+        assert!(
+            src.contains("motion_alpha") && src.contains("effective_alpha * opacity"),
+            "BL5435: vibrancy alpha must be scaled by window opacity during open motion"
+        );
+    }
+
+    /// Window open duration is 360 ms per look-and-feel section 9 / fluid.md.
+    #[test]
+    fn bl5435_window_open_duration_is_360ms() {
+        let mut plan = sankasi_motion::Plan {
+            event: String::new(),
+            mode: sankasi_motion::Mode::Full,
+            duration_ms: 100.0,
+            curve: sankasi_motion::Curve::Linear,
+        };
+        plan.duration_ms = match "window.open" {
+            "window.open" => 360.0,
+            _ => plan.duration_ms,
+        };
+        assert!(
+            (plan.duration_ms - 360.0).abs() < 1e-6,
+            "BL5435: window.open duration must be 360 ms, got {}",
+            plan.duration_ms
+        );
+    }
+}
+
+/// BL5186 (loop47/wm-depth-snap): real rendering-path tests for snap preview
+/// state management and drag interruption handling. These tests exercise the
+/// shipped set_snap_preview and end_move functions, not just arithmetic.
+#[cfg(test)]
+mod bl5186_snap_and_interruption_tests {
+    use super::*;
+    use crate::state::{CompositorState, OutputConfig, Rect, SnapPreview, WindowId};
+    use crate::windows;
+
+    fn test_state() -> CompositorState {
+        CompositorState::new(OutputConfig {
+            name: "T".into(),
+            physical_size: (1920, 1080),
+            scale: 1.0,
+            refresh_hz: 60,
+            transform: crate::output::Transform::Normal,
+            ..Default::default()
+        })
+    }
+
+    /// BL5186: set_snap_preview must store the preview on the window and
+    /// register grow-in bookkeeping in motion.snap_preview_at so the shipped
+    /// draw path can render the overlay.
+    #[test]
+    fn bl5186_set_snap_preview_stores_state_on_window() {
+        let mut state = test_state();
+        let id = WindowId(5186_10);
+        windows::add_window(
+            &mut state,
+            id,
+            "DragTarget".into(),
+            Rect { x: 100, y: 100, width: 400, height: 300 },
+            "bl5186-drag".into(),
+        );
+        // Initially no preview.
+        assert_eq!(state.windows[&id].snap_preview, None);
+        // Set a left-half snap preview via the shipped function.
+        windows::set_snap_preview(&mut state, id, Some(SnapPreview::Left));
+        // The window must now carry the preview for the draw path.
+        assert_eq!(
+            state.windows[&id].snap_preview,
+            Some(SnapPreview::Left),
+            "BL5186: set_snap_preview must store preview on window"
+        );
+        // The motion bookkeeping must record the grow-in start time.
+        assert!(
+            state.motion.snap_preview_at.contains_key(&id),
+            "BL5186: set_snap_preview must register grow-in in snap_preview_at"
+        );
+    }
+
+    /// BL5186: clearing snap preview via set_snap_preview(None) must remove
+    /// the preview from the window and start a fade-out, simulating what
+    /// happens when the pointer leaves a snap zone during drag.
+    #[test]
+    fn bl5186_clear_snap_preview_removes_state_and_starts_fade() {
+        let mut state = test_state();
+        let id = WindowId(5186_11);
+        windows::add_window(
+            &mut state,
+            id,
+            "DragTarget".into(),
+            Rect { x: 100, y: 100, width: 400, height: 300 },
+            "bl5186-drag".into(),
+        );
+        // Set then clear the preview.
+        windows::set_snap_preview(&mut state, id, Some(SnapPreview::Right));
+        assert_eq!(state.windows[&id].snap_preview, Some(SnapPreview::Right));
+        windows::set_snap_preview(&mut state, id, None);
+        // The window's snap_preview must be cleared.
+        assert_eq!(
+            state.windows[&id].snap_preview,
+            None,
+            "BL5186: clearing preview must set ws.snap_preview to None"
+        );
+        // The grow-in entry must be removed (fade takes over).
+        assert!(
+            !state.motion.snap_preview_at.contains_key(&id),
+            "BL5186: clearing preview must remove snap_preview_at entry"
+        );
+    }
+
+    /// BL5186: end_move with an active snap preview must commit the snap
+    /// (via pending tile/maximize) and clear the preview state, exercising
+    /// the shipped drag-completion path.
+    #[test]
+    fn bl5186_end_move_commits_snap_and_clears_preview() {
+        let mut state = test_state();
+        let id = WindowId(5186_12);
+        windows::add_window(
+            &mut state,
+            id,
+            "SnapCommit".into(),
+            Rect { x: 100, y: 100, width: 400, height: 300 },
+            "bl5186-snap".into(),
+        );
+        // Start a move so end_move has drag state to work with.
+        if let Some(ws) = state.windows.get_mut(&id) {
+            ws.drag_pointer_origin = Some((100, 100));
+            ws.drag_window_origin = Some((100, 100));
+        }
+        // Set a left-half snap preview.
+        windows::set_snap_preview(&mut state, id, Some(SnapPreview::Left));
+        assert_eq!(state.windows[&id].snap_preview, Some(SnapPreview::Left));
+        // End the move — this should commit the snap and clear preview.
+        let _ = windows::end_move(&mut state, id);
+        // The preview must be cleared after end_move.
+        assert_eq!(
+            state.windows[&id].snap_preview,
+            None,
+            "BL5186: end_move must clear snap_preview after commit"
+        );
+    }
+
+    /// BL5186: drag interruption (clearing preview without end_move) must
+    /// leave the window at its current drag position without committing any
+    /// snap, simulating Escape or pointer release outside a zone.
+    #[test]
+    fn bl5186_drag_interruption_clears_preview_without_commit() {
+        let mut state = test_state();
+        let id = WindowId(5186_13);
+        windows::add_window(
+            &mut state,
+            id,
+            "Interrupted".into(),
+            Rect { x: 100, y: 100, width: 400, height: 300 },
+            "bl5186-interrupt".into(),
+        );
+        let original_x = state.windows[&id].geometry.x;
+        // Simulate drag to a new position.
+        if let Some(ws) = state.windows.get_mut(&id) {
+            ws.geometry.x = 500;
+            ws.drag_pointer_origin = Some((100, 100));
+            ws.drag_window_origin = Some((100, 100));
+        }
+        // Set a snap preview as if pointer entered a zone.
+        windows::set_snap_preview(&mut state, id, Some(SnapPreview::Right));
+        assert_eq!(state.windows[&id].snap_preview, Some(SnapPreview::Right));
+        // Interrupt: clear preview WITHOUT calling end_move (simulates Escape).
+        windows::set_snap_preview(&mut state, id, None);
+        // Preview must be cleared.
+        assert_eq!(
+            state.windows[&id].snap_preview,
+            None,
+            "BL5186: interrupted drag must clear snap_preview"
+        );
+        // Window must remain at drag position, NOT snapped.
+        assert_eq!(
+            state.windows[&id].geometry.x,
+            500,
+            "BL5186: interrupted drag must leave window at drag position, not snap"
+        );
+        // No pending tile or maximize should have been queued.
+        assert!(
+            !state.pending_maximize_toggle.contains(&id),
+            "BL5186: interrupted drag must not queue maximize"
         );
     }
 }

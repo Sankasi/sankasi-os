@@ -133,6 +133,8 @@ pub(crate) fn human_category_name(xdg: &str) -> &str {
         "Compression" => "Compression",
         "Electronics" => "Electronics",
         "Emulator" => "Emulators",
+ "Virtualization" => "Virtual Machines",
+ "WindowsApps" => "Windows Apps",
         "Engineering" => "Engineering",
         "FileTools" => "File Tools",
         "FileManager" => "File Managers",
@@ -596,5 +598,12 @@ mod bl424_appstream_render_tests {
             let changed = a.iter().zip(&b).filter(|(x,y)| x != y).count();
             assert_eq!(changed, 0, "framework tags must not create sidebar rows or inflate the category total");
         }
+    }
+
+    /// BL5275: Windows VM category mappings for the Store sidebar.
+    #[test]
+    fn bl5275_windows_vm_category_names() {
+        assert_eq!(human_category_name("Virtualization"), "Virtual Machines");
+        assert_eq!(human_category_name("WindowsApps"), "Windows Apps");
     }
 }

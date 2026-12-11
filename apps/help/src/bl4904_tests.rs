@@ -36,19 +36,45 @@ fn bl4904_help_startup_theme_honours_increased_contrast() {
     assert!(t.hc && t.reduce_transparency);
 }
 
-/// BL5171 (owner/card-glass-adopt-tools): the Help app's shipped render loop
-/// declares frosted card regions (material 4) for sidebar and content pane,
-/// with 8 px gutter and 12 px outer margins per docs/design/card-glass.md §2.1.
-/// Verified by source inspection of the production main.rs render loop.
+/// BL5171 (owner/card-glass-adopt-tools): runtime verification of card region
+/// geometry via the pure card_regions() function. This replaces the previous
+/// source-string test which could not verify effective declarations because
+/// present_glass clears vibrancy internally (design review 11 Dec).
 #[test]
-fn bl5171_help_declares_sidebar_and_content_card_regions() {
-    let src = include_str!("main.rs");
-    assert!(src.contains("sankasi_toolkit::vibrancy::MATERIAL_CARD"),
-        "BL5171: help must declare MATERIAL_CARD regions");
-    assert!(src.contains("set_vibrancy"),
-        "BL5171: help must call set_vibrancy to declare card regions");
-    assert!(src.contains("sidebar_w") || src.contains("SIDEBAR_W"),
-        "BL5171: help must use SIDEBAR_W for sidebar card geometry");
-    assert!(src.contains("gutter"),
-        "BL5171: help must use gutter between sidebar and content cards");
+fn bl5171_help_card_regions_geometry_and_material() {
+    // Standard window size: 1120x760 (DEFAULT_WINDOW from ux_tokens).
+    let regions = crate::card_regions(1120, 760);
+    assert_eq!(regions.len(), 2, "BL5171: Help must declare exactly 2 card regions (sidebar + content)");
+
+    let mat = sankasi_toolkit::vibrancy::MATERIAL_CARD;
+
+    // Sidebar card: starts at margin (12), width = SIDEBAR_W - margin, height = h - 2*margin.
+    let sidebar = &regions[0];
+    assert_eq!(sidebar.0, 12, "BL5171: sidebar card x must be 12 px margin");
+    assert_eq!(sidebar.1, 12, "BL5171: sidebar card y must be 12 px margin");
+    assert_eq!(sidebar.2, sankasi_help::SIDEBAR_W as u32 - 12, "BL5171: sidebar card width must be SIDEBAR_W - margin");
+    assert_eq!(sidebar.3, 760 - 24, "BL5171: sidebar card height must be h - 2*margin");
+    assert_eq!(sidebar.4, mat, "BL5171: sidebar card must use MATERIAL_CARD");
+
+    // Content card: starts at SIDEBAR_W + gutter (8), width fills remaining space.
+    let content = &regions[1];
+    let expected_x = sankasi_help::SIDEBAR_W as i32 + 8;
+    assert_eq!(content.0, expected_x, "BL5171: content card x must be SIDEBAR_W + 8 px gutter");
+    assert_eq!(content.1, 12, "BL5171: content card y must be 12 px margin");
+    let expected_w = 1120u32 - (sankasi_help::SIDEBAR_W as u32 + 8 + 12);
+    assert_eq!(content.2, expected_w, "BL5171: content card width must fill remaining space");
+    assert_eq!(content.3, 760 - 24, "BL5171: content card height must be h - 2*margin");
+    assert_eq!(content.4, mat, "BL5171: content card must use MATERIAL_CARD");
+
+    // 8 px gutter between sidebar right edge and content left edge.
+    let sidebar_right = sidebar.0 + sidebar.2 as i32;
+    let gutter = content.0 - sidebar_right;
+    assert_eq!(gutter, 8, "BL5171: gutter between sidebar and content must be 8 px");
+}
+
+/// BL5171: card_regions returns empty vec for tiny windows (no negative dimensions).
+#[test]
+fn bl5171_help_card_regions_empty_for_tiny_window() {
+    let regions = crate::card_regions(10, 10);
+    assert!(regions.is_empty(), "BL5171: tiny window must produce no card regions");
 }

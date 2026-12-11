@@ -53,9 +53,10 @@ async fn bl575_mock_eds_events_and_configured_world_clocks_render_at_both_scales
                 theme.token("line").unwrap_or(theme.mut_),
                 scale as f32,
             );
-            assert_eq!(end, 16.0 + 2.0 * 32.0 + 4.0 * 22.0);
+            // BL5431: calendar glass groups use the 8 px CALENDAR_SECTION_GAP (was the 12 px SECTION_GAP)
+            assert_eq!(end, 16.0 + 2.0 * (crate::popover_data::CALENDAR_SECTION_GAP + 20.0) + 4.0 * 22.0);
             // Every data row must paint real text on both sides of its row.
-            for y in [48, 70, 92, 146] {
+            for y in [44, 66, 88, 138] {
                 for (left, right) in [(24, 152), (160, 296)] {
                     let changed = (y * scale..(y + 22) * scale)
                         .flat_map(|row| (left * scale..right * scale).map(move |x| (row, x)))
@@ -67,7 +68,7 @@ async fn bl575_mock_eds_events_and_configured_world_clocks_render_at_both_scales
                     );
                 }
             }
-            let points: Vec<_> = (48 * scale..70 * scale)
+            let points: Vec<_> = (44 * scale..66 * scale)
                 .flat_map(|y| (24 * scale..152 * scale).map(move |x| (x, y)))
                 .filter(|&(x, y)| pm.pixel(x, y) != blank.pixel(x, y))
                 .collect();
@@ -119,7 +120,7 @@ fn bl1239_calendar_height_excludes_notifications() {
     //         + 22(weekdays) + 6*CAL_ROW_H(grid) + SPACE_STEP + CAL_DATE_LINE_H
     //         + SECTION_GAP + 20(upcoming heading) + 22(empty message)
     //         + BL4932: SETTINGS_LINK_H + PAD
-    let expected = (PAD + ROW_H + 4.0 + crate::popover_data::CAL_ANALOG_HEADER_H + crate::popover_data::CAL_DATE_ROW_H + 22.0 + 6.0 * CAL_ROW_H + crate::popover_data::SPACE_STEP + crate::popover_data::CAL_DATE_LINE_H + crate::popover_data::SECTION_GAP + 20.0 + 22.0 + crate::popover_data::SECTION_GAP + crate::popover_data::SETTINGS_LINK_H + PAD).ceil() as u32;
+    let expected = (PAD + ROW_H + 4.0 + crate::popover_data::CAL_ANALOG_HEADER_H + crate::popover_data::CAL_DATE_ROW_H + 22.0 + 6.0 * CAL_ROW_H + crate::popover_data::SPACE_STEP + crate::popover_data::CAL_DATE_LINE_H + crate::popover_data::CALENDAR_SECTION_GAP + 20.0 + 22.0 + crate::popover_data::SECTION_GAP + crate::popover_data::SETTINGS_LINK_H + PAD).ceil() as u32;
     assert_eq!(
         h, expected,
         "BL1239: calendar height {} must equal {} (no notification section)",

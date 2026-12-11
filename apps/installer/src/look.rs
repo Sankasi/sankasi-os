@@ -98,40 +98,21 @@ fn hairline_rounded(buf: &mut Renderer, x: i32, y: i32, w: u32, h: u32, r: u32, 
 /// BL591: role-based card corner radius from design/tokens.json radius.role.card = lg = 14.
 pub const CARD_RADIUS: u32 = 14;
 
-/// A glass card: a soft shadow, a hairline border, the panel colour at 78 % over the backdrop with a lighter top, and a
-/// 1 px highlight along the top edge. Returns the content area (inside the padding; `title` is drawn in the headline face).
+/// A glass card: delegates to the shared `glass_panel` toolkit API for consistent
+/// frost, shadow, rim light and border treatment across all rendering paths (GPU,
+/// CPU, VM). Returns the content area (inside the padding; `title` is drawn in the
+/// headline face).
+///
+/// BL5143 (reopened): the previous implementation used hardcoded tint (0.38) and
+/// shadow values instead of the shared material system. Now delegates entirely to
+/// `sankasi_toolkit::glass::glass_panel` which applies the correct frost, luminous
+/// rim, soft shadow and responsive fill opacity for the current rendering path.
 pub fn glass_card(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y: i32, w: u32, h: u32, title: Option<&str>) -> (i32, i32, u32, u32) {
-    let panel = theme.panel;
-    let border = theme.line;
-    // BL591: use role-based card radius (lg=14) instead of PANEL_RADIUS (16).
-    // BL4737 (design loop 7 the test laptop): under the compositor's BL4477 acrylic the card keeps only the
-    // hairline border and top highlight — the 80 % panel fill would paint over the real wallpaper
-    // showing through the window glass (the same root cause Welcome's BL4711 fixed). The opaque
-    // fallback (no glass pass) keeps the 78-80 % fill so text still has its surface.
-    let glass = sankasi_toolkit::window_focus::glass_key().is_some();
-    // BL5143 (slack/installer-glass): installer cards must read as premium
-    // frosted glass with luminous rim and soft shadow on ALL paths, including
-    // CPU/VM where the compositor's acrylic backdrop is weak or absent. The
-    // glass pass now carries a frosted tint fill (0.38 opacity panel blend)
-    // and soft shadow so cards never look like a transparent box.
-    soft_shadow(buf, x, y, w, h, CARD_RADIUS);
-    if !glass {
-        // the opaque fallback's border is a full rounded fill under the panel tone
-        blend_rounded(buf, x, y, w, h, CARD_RADIUS, border, 0.9);
-    } else {
-        // BL4737: in a glass pass the border is a 1 px hairline stroke only — a full
-        // interior fill would paint over the wallpaper the window's BL4477 acrylic carries.
-        hairline_rounded(buf, x, y, w, h, CARD_RADIUS, border, 0.9);
-    }
-    let (ix, iy, iw, ih) = (x + 1, y + 1, w.saturating_sub(2), h.saturating_sub(2));
-    // BL5143: the frosted tint fill is always present (0.38 on glass, 0.80 opaque)
-    // so cards read as frosted glass even when the compositor's backdrop blur
-    // is weak (CPU/VM paths). The stronger tint provides contrast for text.
-    blend_rounded(buf, ix, iy, iw, ih, CARD_RADIUS - 1, mix(panel, theme.bg, 0.15), if glass { 0.38 } else { 0.80 });
-    blend_rounded(buf, x + CARD_RADIUS as i32, y + 1, w.saturating_sub(CARD_RADIUS * 2), 1, 0, [255, 255, 255], 0.14);
-    // BL4940 (Liquid Glass): the installer's glass card carries the shared rim light
-    // (brightest top-left, fading round the edge, soft inner shadow at the bottom).
-    sankasi_toolkit::glass::rim_light(buf, x, y, w as i32, h as i32, CARD_RADIUS as f32, 0.45);
+    // BL5143: use the shared glass_panel from sankasi-toolkit instead of
+    // hardcoded tint/shadow. glass_panel applies soft_shadow, rim_light,
+    // responsive fill (0.0 glass / 0.80 opaque), and hairline border using
+    // the theme's tokens — no per-surface copies of material values.
+    let (_cx, _cy, _cw, _ch) = sankasi_toolkit::glass::glass_panel(buf, theme, x, y, w, h);
     let pad = 24;
     let mut cy = y + pad;
     if let Some(t) = title {
@@ -1180,13 +1161,35 @@ mod tests {
         assert!(dist(corner, [200, 40, 40]) < 45 && dist(corner, inside) > 60, "rounded corner: {corner:?} vs card {inside:?}");
     }
 
-    /// BL5143 (slack/installer-glass): the glass pass card now carries a frosted
-    /// tint fill (0.38 opacity) and soft shadow so installer cards read as
-    /// premium frosted glass even on CPU/VM paths where the compositor's
-    /// acrylic backdrop is weak. The old BL4737 transparency assertion is
-    /// superseded: cards must never look like a transparent box.
+    /// BL5143 (reopened): glass_card delegates entirely to the shared
+    /// `sankasi_toolkit::glass::glass_panel` API instead of using hardcoded
+    /// tint/shadow values. Verified by source inspection: the function body
+    /// calls the shared toolkit with no per-surface material constants.
     #[test]
-    fn bl5143_glass_pass_card_has_frosted_fill_and_shadow() {
+    fn bl5143_glass_card_delegates_to_shared_glass_panel_api() {
+        let src = include_str!("look.rs");
+        // The function body must call glass_panel from the shared toolkit.
+        assert!(
+            src.contains("sankasi_toolkit::glass::glass_panel"),
+            "BL5143: glass_card must delegate to shared glass_panel API"
+        );
+        // Extract just the glass_card function body to verify no direct
+        // blend_rounded calls (the old implementation used hardcoded alphas).
+        // Comments referencing old values are acceptable; only runtime code matters.
+        let fn_start = src.find("pub fn glass_card(").expect("glass_card must exist");
+        let fn_body_end = src[fn_start..].find("\n}").map(|i| fn_start + i + 2).unwrap_or(src.len());
+        let fn_body = &src[fn_start..fn_body_end];
+        assert!(
+            !fn_body.contains("blend_rounded"),
+            "BL5143: glass_card body must not call blend_rounded directly (delegate to glass_panel)"
+        );
+    }
+
+    /// BL5143: the glass pass card produces non-background pixels inside and
+    /// casts a soft shadow outside, proving the shared glass_panel renders
+    /// visible content on all paths.
+    #[test]
+    fn bl5143_glass_pass_card_renders_visible_content_and_shadow() {
         let theme = Theme::dark();
         let mut font = FontCache::new(13.0);
         let mut r = Renderer::new(300, 200);
@@ -1195,9 +1198,7 @@ mod tests {
         glass_card(&mut r, &theme, &mut font, 20, 20, 240, 140, None);
         sankasi_toolkit::window_focus::set_glass_key(None);
         let inside = px(&r, 140, 100);
-        // The frosted tint fill must be present — not the bare background.
-        assert_ne!(inside, [200, 40, 40], "BL5143: glass pass card must have a frosted fill, not bare background: {inside:?}");
-        // The soft shadow must darken pixels just outside the card.
+        assert_ne!(inside, [200, 40, 40], "BL5143: glass pass card must render visible content, not bare background: {inside:?}");
         let outside = px(&r, 10, 100);
         assert!(outside[0] < 200 || outside[1] < 40 || outside[2] < 40,
             "BL5143: glass pass card must cast a soft shadow: {outside:?}");

@@ -411,3 +411,95 @@ fn bl194_titlebar_is_28px_with_coral_amber_teal_buttons_and_no_app_name() {
     assert_eq!(tb_a, tb_b,
         "BL194: title bar geometry must not depend on the window title (no app name drawn)");
 }
+// ---------------------------------------------------------------------------
+// BL5321: snap preview silhouette is opaque and unmistakable
+// ---------------------------------------------------------------------------
+
+/// BL5321: the snap destination silhouette must be fully opaque so background
+/// window chrome (toolbars, nav rails, footers) does not compete with the
+/// preview. Verifies that pixels inside the snap zone match the surface colour
+/// at full opacity, not a translucent blend with underlying content.
+#[test]
+fn bl5321_snap_silhouette_is_opaque_and_distinct_from_background() {
+    let mut state = setup_headless();
+    // Add a background window whose SSD would bleed through a translucent overlay
+    let bg_id = WindowId(100);
+    windows::add_window(
+        &mut state, bg_id, "Background".to_string(),
+        Rect { x: 0, y: 32, width: 960, height: 1048 },
+        "com.test.bg".to_string(),
+    );
+    // Add the dragged window with Left snap preview
+    let drag_id = WindowId(101);
+    windows::add_window(
+        &mut state, drag_id, "Dragged".to_string(),
+        Rect { x: 200, y: 200, width: 800, height: 600 },
+        "com.test.drag".to_string(),
+    );
+    state.windows.get_mut(&drag_id).unwrap().snap_preview = Some(SnapPreview::Left);
+    // Simulate active drag so BL5106 skips drawing the dragged window
+    state.windows.get_mut(&drag_id).unwrap().drag_pointer_origin = Some((400, 300));
+
+    let pixels = shell::compose_below(&state, 1).expect("compose_below must succeed");
+    let w = state.output.logical_size().0;
+
+    // Sample pixels well inside the left-half snap zone (inset from edges)
+    // The zone is x=8..952, y=40..1072 at 1x scale (8px inset from rect)
+    let surface_hex = state.active_theme.colours.surface.trim_start_matches('#').to_string();
+    let sc = |i: usize| u8::from_str_radix(surface_hex.get(i..i + 2).unwrap_or("1e"), 16).unwrap_or(30);
+    let expected_surface: [u8; 3] = [sc(0), sc(2), sc(4)];
+
+    // Check 10 sample points inside the zone — all must match surface colour
+    // at full opacity (not blended with background window content)
+    let sample_points: [(u32, u32); 10] = [
+        (100, 100), (200, 200), (300, 300), (400, 400), (500, 500),
+        (100, 800), (300, 600), (700, 200), (800, 900), (450, 700),
+    ];
+    for (sx, sy) in &sample_points {
+        let idx = (*sy * w + *sx) as usize * 4;
+        let px = [pixels[idx], pixels[idx + 1], pixels[idx + 2]];
+        // Allow ±15 tolerance for rounding in fill_rr alpha blending
+        let matches = px.iter().zip(expected_surface.iter())
+            .all(|(a, b)| (*a as i32 - *b as i32).abs() <= 15);
+        assert!(matches,
+            "BL5321: snap zone pixel at ({}, {}) must be opaque surface {:?}, got {:?} — background bleeding through",
+            sx, sy, expected_surface, px);
+    }
+}
+
+/// BL5321: the accent rim is inset from the zone edge so it never crosses
+/// the dragged window or adjacent content. Verifies rim pixels are inside
+/// the zone boundary, not at the outermost edge.
+#[test]
+fn bl5321_snap_rim_is_inset_and_does_not_cross_content() {
+    let mut state = setup_headless();
+    let id = WindowId(102);
+    windows::add_window(
+        &mut state, id, "App".to_string(),
+        Rect { x: 200, y: 200, width: 800, height: 600 },
+        "com.test.app".to_string(),
+    );
+    state.windows.get_mut(&id).unwrap().snap_preview = Some(SnapPreview::Right);
+    state.windows.get_mut(&id).unwrap().drag_pointer_origin = Some((1500, 400));
+
+    let pixels = shell::compose_below(&state, 1).expect("compose_below must succeed");
+    let w = state.output.logical_size().0;
+    let h = state.output.logical_size().1;
+
+    // The right-half zone starts at x=960. The rim is inset 2px from the zone
+    // edge, so pixels at x=960 and x=961 should NOT be accent-coloured rim.
+    // Sample the accent colour from theme
+    let accent_hex = state.active_theme.colours.accent.trim_start_matches('#').to_string();
+    let ac = |i: usize| u8::from_str_radix(accent_hex.get(i..i + 2).unwrap_or("ff"), 16).unwrap_or(255);
+    let accent: [u8; 3] = [ac(0), ac(2), ac(4)];
+
+    // Pixels at the very edge of the zone (x=960) should be surface, not accent
+    let mid_y = (h / 2) as u32;
+    let edge_idx = (mid_y * w + 960) as usize * 4;
+    let edge_px = [pixels[edge_idx], pixels[edge_idx + 1], pixels[edge_idx + 2]];
+    let is_accent = edge_px.iter().zip(accent.iter())
+        .all(|(a, b)| (*a as i32 - *b as i32).abs() <= 20);
+    assert!(!is_accent,
+        "BL5321: rim must be inset from zone edge — pixel at x=960 should not be accent {:?}, got {:?}",
+        accent, edge_px);
+}

@@ -5,6 +5,7 @@
 //! launcher with their icons. Toggle between full-window and Coherence at
 //! runtime without restarting the VM.
 
+use crate::backend::VmManager;
 use crate::{DisplayMode, RemoteAppInfo, VmError, VmId, VmResult};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -62,6 +63,8 @@ pub struct CoherenceManager {
     display_modes: Arc<Mutex<HashMap<VmId, DisplayMode>>>,
     /// Cached list of installed Windows apps per VM (populated by discovery).
     installed_apps: Arc<Mutex<HashMap<VmId, Vec<RemoteAppInfo>>>>,
+    /// BL5273: reference to VmManager for guest-exec icon extraction via QGA.
+    vm_manager: Option<Arc<VmManager>>,
 }
 
 impl CoherenceManager {
@@ -70,7 +73,14 @@ impl CoherenceManager {
             sessions: Arc::new(Mutex::new(HashMap::new())),
             display_modes: Arc::new(Mutex::new(HashMap::new())),
             installed_apps: Arc::new(Mutex::new(HashMap::new())),
+            vm_manager: None,
         }
+    }
+
+    /// BL5273: set the VmManager reference so discover_installed_apps can
+    /// extract real icons from the guest via qemu-guest-agent.
+    pub fn set_vm_manager(&mut self, mgr: Arc<VmManager>) {
+        self.vm_manager = Some(mgr);
     }
 
     /// Set the display mode for a VM. Switching to Coherence does not
@@ -205,10 +215,23 @@ impl CoherenceManager {
             }
         }
 
-        // Stub discovery: return well-known Windows applications.
-        // A real implementation would query the guest via a VirtIO serial
-        // channel or PowerShell remoting to enumerate Start Menu shortcuts.
-        let apps = vec![
+        // BL5273: try real discovery via QGA guest-exec if VmManager is available.
+        // Extracts icons from Windows executables via PowerShell inside the guest.
+        let apps = if let Some(ref mgr) = self.vm_manager {
+            self.discover_via_guest_agent(mgr, vm_id).await
+        } else {
+            Vec::new()
+        };
+
+        // Fall back to well-known apps if guest agent discovery failed or returned nothing.
+        let apps = if apps.is_empty() {
+            tracing::warn!(
+                "BL5273: guest agent discovery failed or unavailable for VM {vm_id}; falling back to well-known apps"
+            );
+            // Stub discovery: return well-known Windows applications.
+            // A real implementation would query the guest via a VirtIO serial
+            // channel or PowerShell remoting to enumerate Start Menu shortcuts.
+            vec![
             RemoteAppInfo {
                 name: "Notepad".to_string(),
                 exe_path: r"C:\Windows\notepad.exe".to_string(),
@@ -239,7 +262,10 @@ impl CoherenceManager {
                 icon_png: Vec::new(),
                 running: false,
             },
-        ];
+        ]
+        } else {
+            apps
+        };
 
         // Cache the result.
         self.installed_apps
@@ -254,10 +280,184 @@ impl CoherenceManager {
         apps
     }
 
+    /// BL5273: extract installed Windows apps and their icons via PowerShell
+    /// executed inside the guest through qemu-guest-agent. The PowerShell script
+    /// enumerates Start Menu shortcuts, resolves each to its target executable,
+    /// and extracts the embedded icon as base64-encoded PNG using
+    /// System.Drawing.Icon.ExtractAssociatedIcon. Output is one JSON line per app.
+    async fn discover_via_guest_agent(&self, mgr: &Arc<VmManager>, vm_id: &str) -> Vec<RemoteAppInfo> {
+        // PowerShell script that enumerates Start Menu shortcuts and extracts icons.
+        // Each output line is a JSON object: {"name":"...","exe":"...","icon_b64":"..."}
+        let ps_script = r#"
+Add-Type -AssemblyName System.Drawing
+$dirs = @(
+ "$env:ProgramData\Microsoft\Windows\Start Menu\Programs",
+ "$env:APPDATA\Microsoft\Windows\Start Menu\Programs"
+)
+foreach ($dir in $dirs) {
+ Get-ChildItem -Path $dir -Filter *.lnk -Recurse -ErrorAction SilentlyContinue | ForEach-Object {
+ try {
+ $shell = New-Object -ComObject WScript.Shell
+ $shortcut = $shell.CreateShortcut($_.FullName)
+ $target = $shortcut.TargetPath
+ if (-not $target -or -not (Test-Path $target)) { continue }
+ $icon = [System.Drawing.Icon]::ExtractAssociatedIcon($target)
+ if ($null -eq $icon) { continue }
+ $bmp = $icon.ToBitmap()
+ $ms = New-Object System.IO.MemoryStream
+ $bmp.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png)
+ $b64 = [Convert]::ToBase64String($ms.ToArray())
+ $name = [System.IO.Path]::GetFileNameWithoutExtension($_.Name)
+ Write-Output ('{"name":"' + $name.Replace('"','\"') + '","exe":"' + $target.Replace('\','\\').Replace('"','\"') + '","icon_b64":"' + $b64 + '"}')
+ $ms.Dispose(); $bmp.Dispose(); $icon.Dispose()
+ } catch { continue }
+ }
+}
+"#;
+
+        // Execute the PowerShell script inside the guest via QGA.
+        let output = match mgr
+            .guest_exec(
+                vm_id,
+                "powershell.exe",
+                &[
+                    "-NoProfile",
+                    "-NonInteractive",
+                    "-ExecutionPolicy",
+                    "Bypass",
+                    "-EncodedCommand",
+                    &base64_encode_utf16le(ps_script),
+                ],
+            )
+            .await
+        {
+            Ok(out) => out,
+            Err(e) => {
+                tracing::warn!("BL5273: guest-exec PowerShell failed for VM {vm_id}: {e}");
+                return Vec::new();
+            }
+        };
+
+        // Parse the JSON lines output into RemoteAppInfo entries.
+        let mut apps = Vec::new();
+        for line in output.lines() {
+            let line = line.trim();
+            if line.is_empty() || !line.starts_with('{') {
+                continue;
+            }
+            // Minimal JSON parsing to avoid adding serde_json dependency.
+            let name = extract_json_string(line, "name").unwrap_or_default();
+            let exe = extract_json_string(line, "exe").unwrap_or_default();
+            let icon_b64 = extract_json_string(line, "icon_b64").unwrap_or_default();
+            if name.is_empty() || exe.is_empty() {
+                continue;
+            }
+            let icon_png = base64_decode_bytes(&icon_b64);
+            apps.push(RemoteAppInfo {
+                name,
+                exe_path: exe,
+                icon_png,
+                running: false,
+            });
+        }
+
+        tracing::info!(
+            "BL5273: guest agent extracted {} apps with icons for VM {vm_id}",
+            apps.len()
+        );
+        apps
+    }
+
     /// Get the number of active RemoteApp sessions (for testing).
     pub async fn active_session_count(&self) -> usize {
         self.sessions.lock().await.len()
     }
+}
+
+/// BL5273: encode a string as UTF-16LE base64 for PowerShell -EncodedCommand.
+fn base64_encode_utf16le(input: &str) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut bytes: Vec<u8> = Vec::with_capacity(input.len() * 2);
+    for ch in input.encode_utf16() {
+        bytes.push((ch & 0xFF) as u8);
+        bytes.push((ch >> 8) as u8);
+    }
+    let mut out = String::with_capacity((bytes.len() + 2) / 3 * 4);
+    for chunk in bytes.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = if chunk.len() > 1 { chunk[1] as u32 } else { 0 };
+        let b2 = if chunk.len() > 2 { chunk[2] as u32 } else { 0 };
+        let triple = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[((triple >> 18) & 0x3F) as usize] as char);
+        out.push(TABLE[((triple >> 12) & 0x3F) as usize] as char);
+        if chunk.len() > 1 {
+            out.push(TABLE[((triple >> 6) & 0x3F) as usize] as char);
+        } else {
+            out.push('=');
+        }
+        if chunk.len() > 2 {
+            out.push(TABLE[(triple & 0x3F) as usize] as char);
+        } else {
+            out.push('=');
+        }
+    }
+    out
+}
+
+/// BL5273: extract a string value from a minimal JSON object by key name.
+/// Handles simple cases like {"key":"value"} without a full JSON parser.
+fn extract_json_string(json: &str, key: &str) -> Option<String> {
+    let pattern = format!("\"{}\":\"", key);
+    let start = json.find(&pattern)? + pattern.len();
+    let rest = &json[start..];
+    let mut result = String::new();
+    let mut chars = rest.chars();
+    while let Some(ch) = chars.next() {
+        if ch == '\\' {
+            if let Some(escaped) = chars.next() {
+                match escaped {
+                    'n' => result.push('\n'),
+                    't' => result.push('\t'),
+                    '"' => result.push('"'),
+                    '\\' => result.push('\\'),
+                    other => {
+                        result.push('\\');
+                        result.push(other);
+                    }
+                }
+            }
+        } else if ch == '"' {
+            return Some(result);
+        } else {
+            result.push(ch);
+        }
+    }
+    None
+}
+
+/// BL5273: decode base64-encoded bytes (for icon PNG data from guest agent).
+fn base64_decode_bytes(input: &str) -> Vec<u8> {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut buf = Vec::with_capacity(input.len() * 3 / 4);
+    let mut accum: u32 = 0;
+    let mut bits: u32 = 0;
+    for &b in input.as_bytes() {
+        if b == b'=' {
+            break;
+        }
+        let val = match TABLE.iter().position(|&c| c == b) {
+            Some(v) => v as u32,
+            None => continue,
+        };
+        accum = (accum << 6) | val;
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            buf.push((accum >> bits) as u8);
+            accum &= (1 << bits) - 1;
+        }
+    }
+    buf
 }
 
 /// Find the FreeRDP binary (xfreerdp or wlfreerdp).

@@ -96,7 +96,7 @@ pub fn draw(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, mut
             draw_text(buf, font, bx, cy + 6, label, if custom { theme.fg } else { muted });
             let lw = font.measure(label) as i32 + 10;
             button(buf, font, bx + lw, cy, "\u{2212}", Act::NlTime { end: is_end, delta: -nl::TIME_STEP_MIN });
-            sankasi_toolkit::typography::with_role(sankasi_toolkit::typography::Role::Callout, |f| draw_text(buf, f, bx + lw + 38, cy + 5, &time, if custom { theme.fg } else { muted }));
+            sankasi_toolkit::typography::with_role(sankasi_toolkit::typography::Role::Callout, |f| draw_text(buf, f, bx + lw + 38, cy + 5, time, if custom { theme.fg } else { muted }));
             button(buf, font, bx + lw + 102, cy, "+", Act::NlTime { end: is_end, delta: nl::TIME_STEP_MIN });
             bx += 270;
         }

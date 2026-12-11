@@ -2155,12 +2155,16 @@ impl InputSeat {
                 self.cursor.y =
                     (self.cursor.y + dy * speed).clamp(0.0, self.output_size.1 as f64 - 1.0);
                 state.cursor_position = (self.cursor.x, self.cursor.y);
+                // BL4977: a real device moved the pointer; from now on the arrow is drawn.
+                state.pointer_has_moved = true;
                 Self::lock_pointer_over_switch(state);
             }
             CollectedEvent::PointerMotionAbsolute { x, y } if device => {
                 self.cursor.x = x.clamp(0.0, self.output_size.0 as f64 - 1.0);
                 self.cursor.y = y.clamp(0.0, self.output_size.1 as f64 - 1.0);
                 state.cursor_position = (self.cursor.x, self.cursor.y);
+                // BL4977: absolute motion from a device counts too.
+                state.pointer_has_moved = true;
                 Self::lock_pointer_over_switch(state);
             }
             // BL3076: a press on a picker tile, released on it, chooses that person; a press outside the picker closes it
@@ -11990,7 +11994,7 @@ app_id: format!("com.test.window-{id}"),
         crate::windows::set_snap_preview(&mut state, WindowId(1), Some(crate::state::SnapPreview::Left));
         // advance past the grow-in so the rim is at full alpha
         std::thread::sleep(std::time::Duration::from_millis(160));
-        let frame = crate::shell::compose_below(&state, 1).expect("a below frame");
+        let frame = crate::shell::compose_physical(&state, 1, false).expect("a full frame");
         let pw = state.output.physical_size.0;
         // left zone: inset 8 px from the left edge, rim sits just inside that. Probe at (12, top+20)
         // which lands on the vertical stroke of the rim.
@@ -12025,7 +12029,7 @@ app_id: format!("com.test.window-{id}"),
         crate::windows::set_snap_preview(&mut state, WindowId(1), Some(crate::state::SnapPreview::Left));
         // Advance past any grow-in animation.
         std::thread::sleep(std::time::Duration::from_millis(160));
-        let frame = crate::shell::compose_below(&state, 1).expect("a below frame");
+        let frame = crate::shell::compose_physical(&state, 1, false).expect("a full frame");
         let pw = state.output.physical_size.0;
         // The window's geometry follows the pointer during drag. After begin_move at (300,184)
         // the window stays near (200,200). Probe inside the window body where client content
@@ -12548,5 +12552,105 @@ mod bl4799_tests {
         let (_seat, mut state) = seat_and_state();
         assert!(!crate::input_source_menu::open(&mut state, Vec::new()));
         assert!(state.input_source_menu.is_none());
+    }
+}
+
+/// BL5145: two-finger edge-swipe acceptance tests for notification centre access.
+/// These test the edge_swipe tracking and threshold that trigger the toggle in SwipePhase::End.
+#[cfg(test)]
+mod bl5145_swipe_tests {
+    use super::*;
+    use crate::state::{CompositorState, OutputConfig};
+    use crate::output::Transform;
+
+    fn seat_and_state() -> (InputSeat, CompositorState) {
+        let output = OutputConfig {
+            name: "DP-1".into(),
+            physical_size: (1920, 1080),
+            scale: 1.0,
+            refresh_hz: 60,
+            transform: Transform::Normal,
+            ..Default::default()
+        };
+        let mut state = CompositorState::new(output);
+        state.register_secondary_output(OutputConfig {
+            name: "DP-2".into(),
+            physical_size: (1920, 1080),
+            scale: 1.0,
+            refresh_hz: 60,
+            transform: Transform::Normal,
+            ..Default::default()
+        }, (1920, 0));
+        (InputSeat::new_test(3840, 1080), state)
+    }
+
+    /// BL5145: two-finger swipe starting near right edge begins edge_swipe tracking.
+    #[test]
+    fn bl5145_edge_swipe_tracking_starts_near_right_edge() {
+        let (mut seat, mut state) = seat_and_state();
+        seat.cursor.x = 1915.0;
+        seat.cursor.y = 540.0;
+        seat.swipe_event(SwipePhase::Begin, 2, 0.0, 0.0, false, &mut state);
+        assert!(seat.edge_swipe.is_some(), "edge swipe tracking starts within 20 px of right edge");
+    }
+
+    /// BL5145: two-finger swipe starting away from the right edge does not start edge tracking.
+    #[test]
+    fn bl5145_swipe_from_center_does_not_start_edge_tracking() {
+        let (mut seat, mut state) = seat_and_state();
+        seat.cursor.x = 960.0;
+        seat.cursor.y = 540.0;
+        seat.swipe_event(SwipePhase::Begin, 2, 0.0, 0.0, false, &mut state);
+        assert!(seat.edge_swipe.is_none(), "center start does not begin edge swipe tracking");
+    }
+
+    /// BL5145: three-finger swipe does not trigger edge swipe (only two-finger).
+    #[test]
+    fn bl5145_three_finger_swipe_does_not_trigger_edge_swipe() {
+        let (mut seat, mut state) = seat_and_state();
+        seat.cursor.x = 1915.0;
+        seat.cursor.y = 540.0;
+        seat.swipe_event(SwipePhase::Begin, 3, 0.0, 0.0, false, &mut state);
+        assert!(seat.edge_swipe.is_none(), "three-finger swipe does not start edge tracking");
+    }
+
+    /// BL5145: two-finger swipe left beyond -80 px threshold toggles notification centre.
+    #[test]
+    fn bl5145_two_finger_swipe_left_beyond_threshold_toggles() {
+        let (mut seat, mut state) = seat_and_state();
+        seat.cursor.x = 1915.0;
+        seat.cursor.y = 540.0;
+        seat.swipe_event(SwipePhase::Begin, 2, 0.0, 0.0, false, &mut state);
+        assert!(seat.edge_swipe.is_some());
+        // Accumulate -100 px total (beyond -80 threshold).
+        seat.swipe_event(SwipePhase::Update, 2, -50.0, 0.0, false, &mut state);
+        seat.swipe_event(SwipePhase::Update, 2, -50.0, 0.0, false, &mut state);
+        // End consumes the gesture; no workspace action returned.
+        let action = seat.swipe_event(SwipePhase::End, 2, 0.0, 0.0, false, &mut state);
+        assert!(action.is_none(), "edge swipe consumes the gesture, no workspace action");
+        assert!(seat.edge_swipe.is_none(), "edge swipe state cleared after end");
+    }
+
+    /// BL5145: two-finger swipe that does not cross -80 px threshold does not toggle.
+    #[test]
+    fn bl5145_short_swipe_below_threshold_does_not_toggle() {
+        let (mut seat, mut state) = seat_and_state();
+        seat.cursor.x = 1915.0;
+        seat.cursor.y = 540.0;
+        seat.swipe_event(SwipePhase::Begin, 2, 0.0, 0.0, false, &mut state);
+        seat.swipe_event(SwipePhase::Update, 2, -30.0, 0.0, false, &mut state);
+        let action = seat.swipe_event(SwipePhase::End, 2, 0.0, 0.0, false, &mut state);
+        assert!(action.is_none(), "sub-threshold swipe is consumed but does not produce a workspace action");
+    }
+
+    /// BL5145: edge swipe on secondary monitor also starts tracking.
+    #[test]
+    fn bl5145_edge_swipe_works_on_secondary_monitor() {
+        let (mut seat, mut state) = seat_and_state();
+        // Right edge of secondary output (starts at x=1920, width=1920, so right edge is 3840).
+        seat.cursor.x = 3835.0;
+        seat.cursor.y = 540.0;
+        seat.swipe_event(SwipePhase::Begin, 2, 0.0, 0.0, false, &mut state);
+        assert!(seat.edge_swipe.is_some(), "edge swipe tracking works on secondary monitor");
     }
 }

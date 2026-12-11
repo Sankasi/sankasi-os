@@ -61,6 +61,7 @@ pub enum WelcomeStep {
     Privacy,
     Wifi,
     Account,
+    Windows,
     Done,
 }
 
@@ -78,7 +79,7 @@ impl WelcomeState {
 }
 
 impl WelcomeStep {
-    pub const ALL: [WelcomeStep; 9] = [
+    pub const ALL: [WelcomeStep; 10] = [
         Self::Language,
         Self::Keyboard,
         Self::Appearance,
@@ -87,6 +88,7 @@ impl WelcomeStep {
         Self::Privacy,
         Self::Wifi,
         Self::Account,
+        Self::Windows,
         Self::Done,
     ];
 
@@ -100,6 +102,7 @@ impl WelcomeStep {
             Self::Privacy => "Your privacy, your call",
             Self::Wifi => "Connect to Wi-Fi",
             Self::Account => "Your account",
+            Self::Windows => "Set up Windows",
             Self::Done => "All set",
         }
     }
@@ -114,6 +117,7 @@ impl WelcomeStep {
             Self::Privacy => "Sankasi asks before anything watches or listens. Set the defaults you want",
             Self::Wifi => "Join a wireless network to get updates and sign in",
             Self::Account => "This is who is signed in on this computer",
+            Self::Windows => "Run Windows apps alongside Sankasi with a virtual machine",
             Self::Done => "Here is what you chose",
         }
     }
@@ -1733,6 +1737,13 @@ impl WelcomeState {
                     v.push(Item { x: btn_x, y: btn_y, w: btn_w, h: 32, action: Action::WifiRescan });
                 }
             }
+ WelcomeStep::Windows => {
+ // BL5275: Windows setup card — single centred button to start VM setup.
+ let btn_w = 160u32;
+ let btn_h = 36u32;
+ let bx = cw as i32 / 2 - btn_w as i32 / 2;
+ v.push(Item { x: bx, y: 200, w: btn_w, h: btn_h, action: Action::SummaryLink(WelcomeStep::Done) });
+ }
             // BL4510: one prominent avatar — a single large centred circle (72 px diameter) for keyboard focus and pointer hover.
             WelcomeStep::Account => {
                 let d = 72i32;
@@ -2628,6 +2639,36 @@ let next_disabled = self.step == WelcomeStep::Language && !self.language_touched
                     // recovery actions (pick a network, Scan again, Skip) read as actions.
                     draw_text(&mut r, font, x0, py + 8, "Wi-Fi on - choose a network, or Skip to continue offline", muted);
                 }
+            }
+            WelcomeStep::Windows => {
+                // BL5275: Windows VM setup card — centred illustration and explanation.
+                let cx = cw as i32 / 2;
+                let card_w = 280u32.min(cw.saturating_sub(32));
+                let card_x = cx - card_w as i32 / 2;
+                let card_y = 140i32;
+                let card_h = 160u32;
+                round_box(&mut r, card_x, card_y, card_w, card_h, 12, surface, border);
+                // Icon placeholder (48x48 centred)
+                let icon_s = 48u32;
+                let icon_x = cx - icon_s as i32 / 2;
+                round_box(&mut r, icon_x, card_y + 16, icon_s, icon_s, 8, accent, border);
+                // Title
+                let title = "Set up Windows";
+                let tw = font.measure(title);
+                draw_text(&mut r, font, cx - tw as i32 / 2, card_y + 76, title, fg);
+                // Subtitle
+                let sub = "Run Windows apps alongside Sankasi";
+                let sw = font.measure(sub);
+                draw_text(&mut r, font, cx - sw as i32 / 2, card_y + 96, sub, muted);
+                // Button
+                let btn_label = "Set up now";
+                let bw = 120u32;
+                let bh = 32u32;
+                let bx = cx - bw as i32 / 2;
+                let by = card_y + card_h as i32 - 44;
+                round_box(&mut r, bx, by, bw, bh, 6, accent, border);
+                let blw = font.measure(btn_label);
+                draw_text(&mut r, font, bx + (bw as i32 - blw as i32) / 2, by + 9, btn_label, [255, 255, 255]);
             }
             WelcomeStep::Account => {
                 // BL4612: vertical layout with scaled spacing so avatar, full name and

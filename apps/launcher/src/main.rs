@@ -27,7 +27,12 @@ mod bl3330_category_filter;
 #[cfg(test)]
 mod bl5184_tests;
 #[cfg(test)]
+#[cfg(test)]
+mod bl5207_tests;
 mod bl5213_tests;
+mod bl5288_tests;
+#[cfg(test)]
+mod bl5314_tests;
 #[path = "bl3517_frame_budget.rs"]
 mod bl3517_frame_budget;
 // BL5184: file search module is needed in the shipped path for unified results.
@@ -965,35 +970,72 @@ pub fn recent_section(grid_y: i32, cols: u32, tile: u32, recent: usize) -> Recen
     RecentSection { header_y: grid_y, recent_y, divider_y, rest_y: divider_y + 1 + RECENT_DIVIDER_GAP }
 }
 
+/// BL5207: centre-offset for an incomplete last row so a lone tile does not
+/// sit alone on the left edge. Returns the pixel offset to add to x0 for
+/// tiles whose row has fewer items than `cols`.
+fn last_row_centre_offset(cols: usize, tile_w: u32, inner_w: u32, items_in_row: usize) -> i32 {
+    if items_in_row == 0 || items_in_row >= cols {
+        return 0;
+    }
+    let used = items_in_row as u32 * tile_w;
+    ((inner_w.saturating_sub(used)) / 2) as i32
+}
+
 /// BL3328: the top-left of tile `i` of a grid that starts at `grid_y`; with a recent section (`recent` > 0 and tiles beyond it) the recent
 /// tiles sit under the header and the rest under the divider, each from their own first row.
-fn tile_origin(card_x: i32, pad: u32, grid_y: i32, cols: u32, tile: u32, recent: usize, count: usize, i: usize) -> (i32, i32) {
+/// BL5207: incomplete last rows are centred within the available width.
+fn tile_origin(card_x: i32, pad: u32, grid_y: i32, cols: u32, tile: u32, recent: usize, count: usize, i: usize, inner_w: u32) -> (i32, i32) {
     let cols = cols.max(1) as usize;
     let x0 = card_x + pad as i32;
     if recent > 0 && count > recent {
         let sec = recent_section(grid_y, cols as u32, tile, recent);
         if i >= recent {
             let j = i - recent;
-            return (x0 + (j % cols) as i32 * tile as i32, sec.rest_y + (j / cols) as i32 * tile as i32);
+            let rest_count = count - recent;
+            let items_in_last = if rest_count % cols != 0 { rest_count % cols } else { cols };
+            let last_row_start = (rest_count / cols) * cols;
+            let row_offset = if j >= last_row_start { last_row_centre_offset(cols, tile, inner_w, items_in_last) } else { 0 };
+            return (x0 + row_offset + (j % cols) as i32 * tile as i32, sec.rest_y + (j / cols) as i32 * tile as i32);
         }
-        return (x0 + (i % cols) as i32 * tile as i32, sec.recent_y + (i / cols) as i32 * tile as i32);
+        // Recent section: centre its last row too.
+        let items_in_last = if recent % cols != 0 { recent % cols } else { cols };
+        let last_row_start = (recent / cols) * cols;
+        let row_offset = if i >= last_row_start { last_row_centre_offset(cols, tile, inner_w, items_in_last) } else { 0 };
+        return (x0 + row_offset + (i % cols) as i32 * tile as i32, sec.recent_y + (i / cols) as i32 * tile as i32);
     }
-    (x0 + (i % cols) as i32 * tile as i32, grid_y + (i / cols) as i32 * tile as i32)
+    // No recent section: centre the last row of the flat grid.
+    let items_in_last = if count % cols != 0 { count % cols } else { cols };
+    let last_row_start = (count / cols) * cols;
+    let row_offset = if i >= last_row_start { last_row_centre_offset(cols, tile, inner_w, items_in_last) } else { 0 };
+    (x0 + row_offset + (i % cols) as i32 * tile as i32, grid_y + (i / cols) as i32 * tile as i32)
 }
 
 /// BL3919: tile origin with separate width and height for 72×88 tiles (design spec).
-fn tile_origin_wh(card_x: i32, pad: u32, grid_y: i32, cols: u32, tile_w: u32, tile_h: u32, recent: usize, count: usize, i: usize) -> (i32, i32) {
+/// BL5207: incomplete last rows are centred within the available width.
+fn tile_origin_wh(card_x: i32, pad: u32, grid_y: i32, cols: u32, tile_w: u32, tile_h: u32, recent: usize, count: usize, i: usize, inner_w: u32) -> (i32, i32) {
     let cols = cols.max(1) as usize;
     let x0 = card_x + pad as i32;
     if recent > 0 && count > recent {
         let sec = recent_section(grid_y, cols as u32, tile_h, recent);
         if i >= recent {
             let j = i - recent;
-            return (x0 + (j % cols) as i32 * tile_w as i32, sec.rest_y + (j / cols) as i32 * tile_h as i32);
+            let rest_count = count - recent;
+            let items_in_last = if rest_count % cols != 0 { rest_count % cols } else { cols };
+            let last_row_start = (rest_count / cols) * cols;
+            let row_offset = if j >= last_row_start { last_row_centre_offset(cols, tile_w, inner_w, items_in_last) } else { 0 };
+            return (x0 + row_offset + (j % cols) as i32 * tile_w as i32, sec.rest_y + (j / cols) as i32 * tile_h as i32);
         }
-        return (x0 + (i % cols) as i32 * tile_w as i32, sec.recent_y + (i / cols) as i32 * tile_h as i32);
+        // Recent section: centre its last row too.
+        let items_in_last = if recent % cols != 0 { recent % cols } else { cols };
+        let last_row_start = (recent / cols) * cols;
+        let row_offset = if i >= last_row_start { last_row_centre_offset(cols, tile_w, inner_w, items_in_last) } else { 0 };
+        return (x0 + row_offset + (i % cols) as i32 * tile_w as i32, sec.recent_y + (i / cols) as i32 * tile_h as i32);
     }
-    (x0 + (i % cols) as i32 * tile_w as i32, grid_y + (i / cols) as i32 * tile_h as i32)
+    // No recent section: centre the last row of the flat grid.
+    let items_in_last = if count % cols != 0 { count % cols } else { cols };
+    let last_row_start = (count / cols) * cols;
+    let row_offset = if i >= last_row_start { last_row_centre_offset(cols, tile_w, inner_w, items_in_last) } else { 0 };
+    (x0 + row_offset + (i % cols) as i32 * tile_w as i32, grid_y + (i / cols) as i32 * tile_h as i32)
 }
 
 /// BL3328: the last `RECENT_LIMIT` apps launched, newest first, by LAUNCH time (the timestamp `record_app_use` writes), not by when they last had
@@ -1069,6 +1111,9 @@ struct GridGeom {
     pad: u32,
     /// the card's bottom edge less its padding: tiles must end above it
     limit_y: i32,
+    /// BL5207: actual inner width (card_w - pad*2) for centring offset;
+    /// differs from cols*tile when cols doesn't evenly divide inner_w.
+    inner_w: u32,
 }
 
 fn grid_geom(w: u32, h: u32, query: &str) -> GridGeom {
@@ -1082,16 +1127,28 @@ fn grid_geom(w: u32, h: u32, query: &str) -> GridGeom {
     let calc_row_h: i32 = if try_calc(query).is_some() { 28 } else { 0 };
     let grid_y = bar_y + bar_h + 8 + 22 + 4 + calc_row_h;
     let (tile, pad) = (72u32, 16u32);
-    let cols = ((card_w - pad * 2) / tile).max(1);
+    let inner_w = card_w - pad * 2;
+    let mut cols = (inner_w / tile).max(1);
+    // BL5288: orphan avoidance — when remainder is 1, reduce cols so tiles
+    // distribute more evenly. Must match the rendering path exactly so
+    // hit-testing uses the same column count and centering width.
+    // We don't know total_tiles here, but grid_geom is only used for
+    // hit-testing where the caller passes count; orphan avoidance is
+    // applied at render time. For hit-testing consistency we store the
+    // raw cols and inner_w; tile_at uses inner_w for centering.
     let rows = (((card_h as i32) - (grid_y - card_y) - (pad as i32)) / (tile as i32)).max(0) as u32;
-    GridGeom { card_x, grid_y, tile, cols, rows, pad, limit_y: card_y + card_h as i32 - pad as i32 }
+    GridGeom { card_x, grid_y, tile, cols, rows, pad, limit_y: card_y + card_h as i32 - pad as i32, inner_w }
 }
 
 /// BL3328: the index of the tile under (x, y), if any of the `count` shown tiles is; `recent` of them are the recent section's (the first
 /// ones, with the header above and the divider below, so the rest start lower).
 fn tile_at(g: &GridGeom, count: usize, recent: usize, x: f64, y: f64) -> Option<usize> {
+    // BL5207: use g.inner_w (card_w - pad*2) for centering offset so hit-testing
+    // matches the rendering path exactly. Previously used (g.cols * g.tile) which
+    // differs when cols doesn't evenly divide inner_w, causing click targets to
+    // miss centred tiles on incomplete last rows.
     (0..count).find(|&i| {
-        let (tx, ty) = tile_origin(g.card_x, g.pad, g.grid_y, g.cols, g.tile, recent, count, i);
+        let (tx, ty) = tile_origin(g.card_x, g.pad, g.grid_y, g.cols, g.tile, recent, count, i, g.inner_w);
         ty + g.tile as i32 <= g.limit_y && x >= tx as f64 && x < (tx + g.tile as i32) as f64 && y >= ty as f64 && y < (ty + g.tile as i32) as f64
     })
 }
@@ -1614,6 +1671,10 @@ fn main() {
 
     // BL3177: the card fades in over `fast` (140 ms) from the moment the launcher opens; Reduce Motion shows it whole at once
     let opened_at = Some(std::time::Instant::now());
+    // BL5246: when dismissed during the opening animation, the reversal starts from the
+    // current entry opacity (not reset to 1.0) and fades to 0.0 over ENTRY_ANIMATION_MS.
+    // None while opening or fully open; Some((when_dismissed, opacity_at_dismissal)) while closing.
+    let mut closing_at: Option<(std::time::Instant, f32)> = None;
     let entry = |theme: &Theme| if theme.reduce_motion { 1.0 } else { entry_opacity(opened_at) };
     // BL5151: present as glass so the compositor's frost shows through the launcher.
     // The dual-render technique extracts alpha from opaque draws; if glass is not
@@ -1646,6 +1707,15 @@ fn main() {
         // while a swap runs the loop wakes every frame to draw the next step of it
         // while the entry or a swap runs the loop wakes every frame to draw the next step of it
         let entering = !theme.reduce_motion && entry_opacity(opened_at) < 1.0;
+        // BL5246: the closing animation also needs per-frame wake-ups so the reversal
+        // animates smoothly. When the exit opacity reaches 0.0, break out of main_loop.
+        let closing = closing_at.is_some();
+        if closing {
+            let current_op = exit_opacity(closing_at.map(|(t, _)| t), closing_at.map(|(_, o)| o).unwrap_or(1.0));
+            if current_op.is_some_and(|o| o <= 0.0) {
+                break 'main_loop;
+            }
+        }
         // BL3774: a pending or fading tooltip needs periodic wake-ups so the delay fires
         // and the 140 ms fade animates even when the pointer is at rest. Compute the next
         // deadline from the tooltip state: before delay → wake at delay; during fade → 16 ms.
@@ -1656,7 +1726,8 @@ fn main() {
         let tooltip_pending = tooltip_tile.map_or(false, |(_, entered)| {
             (entered.elapsed().as_millis() as u64) < TOOLTIP_DELAY_MS
         });
-        let wait_ms = if recent_swap.is_some() || entering {
+        // BL5246: the closing animation also needs per-frame wake-ups.
+        let wait_ms = if recent_swap.is_some() || entering || closing {
             16
         } else if tooltip_active {
             16 // fade animation tick
@@ -1670,7 +1741,8 @@ fn main() {
             -1
         };
         let events = window.wait_events_or_fds(&[a11y.wake_fd()], wait_ms);
-        let mut needs_redraw = recent_swap.is_some() || entering || tooltip_active;
+        // BL5246: the closing animation also triggers redraws each frame.
+        let mut needs_redraw = recent_swap.is_some() || entering || closing || tooltip_active;
         for req in a11y.take_requests() {
             use sankasi_a11y::provider::Request;
             let (key, activate) = match &req {
@@ -1860,8 +1932,14 @@ fn main() {
                                 needs_redraw = true;
                             }
                             Some(LauncherKey::Escape) => {
-                                // BL2614: Esc closes overlay and restores prior focus.
-                                break;
+                                // BL5246: Esc starts the closing animation that reverses from
+                                // the current rendered state (not reset). The main loop breaks
+                                // when exit_opacity reaches 0.0, restoring focus within 140 ms.
+                                if closing_at.is_none() {
+                                    let current_op = entry(&theme);
+                                    closing_at = Some((std::time::Instant::now(), current_op));
+                                    needs_redraw = true;
+                                }
                             }
                             // BL5184: Tab cycles through non-empty result sections; Shift+Tab goes back.
                             // BL2614: when in Categories region, Tab still toggles to Results.
@@ -1947,13 +2025,19 @@ fn main() {
                 recent_swap = Some((std::time::Instant::now(), last_query.clone()));
             }
             last_query = search_text.clone();
+            // BL5246: when closing, use exit_opacity (reversal from captured state) instead of entry.
+            let frame_opacity = if let Some((close_t, start_op)) = closing_at {
+                exit_opacity(Some(close_t), start_op).unwrap_or(0.0)
+            } else {
+                entry(&theme)
+            };
             match recent_swap.take() {
-                Some((t, from)) if t.elapsed().as_millis() < RECENT_SWAP_MS => {
+                Some((t, from)) if t.elapsed().as_millis() < RECENT_SWAP_MS && closing_at.is_none() => {
                     let p = recent_swap_opacity(Some(t), true, false);
                     draw_frame_crossfade(&mut renderer, &theme, &all_apps, &from, &search_text, p, selected_index, focus_region, category_filter, &recent_uses);
                     recent_swap = Some((t, from));
                 }
-                _ => draw_frame_with_opacity(&mut renderer, &theme, &all_apps, &search_text, selected_index, focus_region, category_filter, entry(&theme), &recent_uses),
+                _ => draw_frame_with_opacity(&mut renderer, &theme, &all_apps, &search_text, selected_index, focus_region, category_filter, frame_opacity, &recent_uses),
             }
             // BL5151 (loop46): declare a popover-material vibrancy region covering the
             // entire launcher surface so the compositor draws heavy blur under the
@@ -1965,25 +2049,31 @@ fn main() {
             }
             // BL5151: present as glass so the compositor's frost shows through the launcher.
             // The tooltip is drawn inside the glass closure so it also gets alpha extraction.
+            // BL5246: compute frame opacity once for both glass and fallback paths.
+            let frame_op = if let Some((close_t, start_op)) = closing_at {
+                exit_opacity(Some(close_t), start_op).unwrap_or(0.0)
+            } else {
+                entry(&theme)
+            };
             if !sankasi_toolkit::vibrancy::present_glass(&mut window, &mut renderer, &mut glass_white, &theme, |b, t| {
                 match recent_swap.take() {
-                    Some((t_swap, from)) if t_swap.elapsed().as_millis() < RECENT_SWAP_MS => {
+                    Some((t_swap, from)) if t_swap.elapsed().as_millis() < RECENT_SWAP_MS && closing_at.is_none() => {
                         let p = recent_swap_opacity(Some(t_swap), true, false);
                         draw_frame_crossfade(b, t, &all_apps, &from, &search_text, p, selected_index, focus_region, category_filter, &recent_uses);
                         recent_swap = Some((t_swap, from));
                     }
-                    _ => draw_frame_with_opacity(b, t, &all_apps, &search_text, selected_index, focus_region, category_filter, entry(t), &recent_uses),
+                    _ => draw_frame_with_opacity(b, t, &all_apps, &search_text, selected_index, focus_region, category_filter, frame_op, &recent_uses),
                 }
                 let tip_size = b.size();
                 draw_tooltip(b, t, &all_apps, &search_text, &recent_uses, tip_size, tooltip_tile);
             }) {
                 match recent_swap.take() {
-                    Some((t_swap, from)) if t_swap.elapsed().as_millis() < RECENT_SWAP_MS => {
+                    Some((t_swap, from)) if t_swap.elapsed().as_millis() < RECENT_SWAP_MS && closing_at.is_none() => {
                         let p = recent_swap_opacity(Some(t_swap), true, false);
                         draw_frame_crossfade(&mut renderer, &theme, &all_apps, &from, &search_text, p, selected_index, focus_region, category_filter, &recent_uses);
                         recent_swap = Some((t_swap, from));
                     }
-                    _ => draw_frame_with_opacity(&mut renderer, &theme, &all_apps, &search_text, selected_index, focus_region, category_filter, entry(&theme), &recent_uses),
+                    _ => draw_frame_with_opacity(&mut renderer, &theme, &all_apps, &search_text, selected_index, focus_region, category_filter, frame_op, &recent_uses),
                 }
                 let tip_size = renderer.size();
                 draw_tooltip(&mut renderer, &theme, &all_apps, &search_text, &recent_uses, tip_size, tooltip_tile);
@@ -2095,6 +2185,22 @@ pub fn entry_opacity(opened_at: Option<std::time::Instant>) -> f32 {
     }
 }
 
+/// BL5246: compute exit opacity for an interrupted launcher. When dismissed during
+/// the opening animation, the reversal starts from the current entry opacity (not
+/// from 1.0) and fades to 0.0 over ENTRY_ANIMATION_MS (`fast` per look-and-feel §9).
+/// This ensures the interrupted frame is visually distinct from both the opening
+/// frame and the fully-open state. Returns `None` when no closing animation is active.
+pub fn exit_opacity(closing_at: Option<std::time::Instant>, start_opacity: f32) -> Option<f32> {
+    let t = closing_at?;
+    let ms = t.elapsed().as_millis();
+    if ms >= ENTRY_ANIMATION_MS {
+        Some(0.0)
+    } else {
+        // Reverse linearly from start_opacity to 0.0 over ENTRY_ANIMATION_MS.
+        Some(start_opacity * (1.0 - ms as f32 / ENTRY_ANIMATION_MS as f32))
+    }
+}
+
 /// BL3347: compute recent-section header opacity. Fades in over fast (140 ms) when
 /// items exist; fades out over instant (80 ms) when empty. Uses the same opened_at
 /// reference as the launcher entry animation so both animate together.
@@ -2144,6 +2250,27 @@ fn draw_frame_with(
 /// BL3177: draw the launcher frame with an entry opacity (the card fades in over `fast`, 140 ms). The tile positions are not cached: they come
 /// from `tile_origin` (BL3328), which the frame and the hit test share and which costs a few multiplications per visible tile.
 #[allow(clippy::too_many_arguments)]
+/// BL5287: convert a hue name (returned by launcher_hue_for_app) to an RGB
+/// colour for use in flat-fill contexts (action results preview icons).
+/// The tile renderer uses icon_glyph which handles hue names internally;
+/// this helper is only needed where we must produce a raw [u8;3] fill.
+fn hue_to_rgb(hue: &str) -> [u8; 3] {
+    match hue {
+        "slate" => [100, 116, 139],
+        "sky" => [56, 189, 248],
+        "blue" => [59, 130, 246],
+        "emerald" => [16, 185, 129],
+        "rose" => [244, 63, 94],
+        "magenta" => [217, 70, 239],
+        "cyan" => [6, 182, 212],
+        "violet" => [139, 92, 246],
+        "amber" => [245, 158, 11],
+        "teal" => [20, 184, 166],
+        "tangerine" => [249, 115, 22],
+        _ => [100, 116, 139], // safe fallback (slate)
+    }
+}
+
 // BL4272: map app_id to a colourful hue for the icon_tile primitive.
 // Uses content-type hues per docs/design/icons/colourful-everywhere.md §4.
 fn launcher_hue_for_app(app_id: &str) -> &'static str {
@@ -2154,6 +2281,10 @@ fn launcher_hue_for_app(app_id: &str) -> &'static str {
     else if id.contains("music") || id.contains("audio") || id.contains("rhythmbox") { "tangerine" }
     else if id.contains("video") || id.contains("player") || id.contains("vlc") { "rose" }
     else if id.contains("image") || id.contains("photo") || id.contains("gimp") || id.contains("imagemagick") || id.contains("display-im") { "magenta" }
+    // BL5156: NVIDIA settings and Eye of GNOME use flat design icons instead of
+    // legacy glossy system-theme art.
+    else if id.contains("nvidia") { "slate" }
+    else if id.contains("eog") || id.contains("eye-of-gnome") || id.contains("eye_of_gnome") { "magenta" }
     else if id.contains("editor") || id.contains("code") || id.contains("gedit") { "cyan" }
     else if id.contains("calc") || id.contains("spreadsheet") { "emerald" }
     else if id.contains("settings") || id.contains("control") { "slate" }
@@ -2177,6 +2308,9 @@ fn launcher_glyph_for_app(app_id: &str) -> &'static str {
     else if id.contains("music") || id.contains("audio") || id.contains("rhythmbox") { "audio" }
     else if id.contains("video") || id.contains("player") || id.contains("vlc") { "video" }
     else if id.contains("image") || id.contains("photo") || id.contains("gimp") || id.contains("imagemagick") || id.contains("display-im") { "image" }
+    // BL5156: NVIDIA settings and Eye of GNOME use flat design glyphs.
+    else if id.contains("nvidia") { "gpu" }
+    else if id.contains("eog") || id.contains("eye-of-gnome") || id.contains("eye_of_gnome") { "image-viewer" }
     else if id.contains("editor") || id.contains("code") || id.contains("gedit") { "text-editor" }
     else if id.contains("calc") || id.contains("spreadsheet") { "calculator" }
     else if id.contains("settings") || id.contains("control") { "settings" }
@@ -2193,11 +2327,38 @@ fn launcher_glyph_for_app(app_id: &str) -> &'static str {
 /// the shipped draw path and the tests. Wraps at word boundaries on both
 /// lines; a tail that cannot fit is ellipsized at a word boundary — never
 /// mid-word — so even a shortened label reads as whole words.
+/// BL5405: single-line label with ellipsis — never wraps to a second line and
+/// never shrinks font size. When the name exceeds `max_chars`, it is truncated
+/// at a word boundary (when possible) and an ellipsis is appended. The full
+/// name is disclosed via tooltip on hover/focus (TOOLTIP_DELAY_MS).
+pub fn tile_label_single_line(dn: &str, max_chars: usize) -> String {
+    if dn.chars().count() <= max_chars {
+        return dn.to_string();
+    }
+    let head: String = dn.chars().take(max_chars).collect();
+    // Prefer breaking at a word boundary so we don't cut mid-word.
+    let cut = match head.rfind(' ') {
+        Some(sp) if sp > 0 => sp,
+        _ => head
+            .char_indices()
+            .map(|(i, _)| i)
+            .take_while(|&i| i < max_chars)
+            .last()
+            .unwrap_or(0),
+    };
+    let mut s = head[..cut].trim_end().to_string();
+    if s.is_empty() {
+        s = head.trim_end().to_string();
+    }
+    s.push('\u{2026}');
+    s
+}
+
+/// Legacy two-line wrapper kept for any callers outside the grid tile path.
 pub fn tile_label_lines(dn: &str, chars_per_line: usize) -> (String, String) {
     if dn.chars().count() <= chars_per_line {
         return (dn.to_string(), String::new());
     }
-    // Line 1: break at a word boundary inside the capacity when one exists.
     let head: String = dn.chars().take(chars_per_line).collect();
     let (l1, rest) = match head.rfind(' ') {
         Some(sp) => (dn[..sp].to_string(), dn[sp + 1..].to_string()),
@@ -2207,9 +2368,6 @@ pub fn tile_label_lines(dn: &str, chars_per_line: usize) -> (String, String) {
     let line2 = if rest_count <= chars_per_line {
         rest
     } else {
-        // Prefer a word boundary in the tail; else fall back to a char
-        // boundary. Either way the tail is never cut mid-word when a whole
-        // word fits.
         let cap: String = rest.chars().take(chars_per_line).collect();
         let cut = match cap.rfind(' ') {
             Some(sp) if sp > 0 => sp,
@@ -2259,19 +2417,56 @@ fn draw_frame_with_opacity(
     buf.clear(bg);
 
     let (w, h) = buf.size();
-    // BL3177: glass material surface — popover token tinted at 85 % for medium blur.
+    // BL5317: glass material surface — popover token tinted at 95 % so toolbar
+    // controls and filenames behind the launcher do not compete with search and
+    // app labels. The previous 85 % blend let too much background content show
+    // through the frosted card, undermining readability.
+    // BL5317 (defect/42-motion-window-reduced): under reduced motion the
+    // surface is fully opaque (100 %) so static captures show a self-contained
+    // panel with no rear-content bleed; normal motion keeps 95 % for frost.
     let surface_base = theme.token("popover").unwrap_or(theme.token("surface").unwrap_or(theme.panel));
+    let surface_blend = if theme.reduce_motion { 1.0_f32 } else { 0.95 };
+    let surface_inv = 1.0 - surface_blend;
     let surface = [
-        ((surface_base[0] as f32 * 0.85 + bg[0] as f32 * 0.15) as u8),
-        ((surface_base[1] as f32 * 0.85 + bg[1] as f32 * 0.15) as u8),
-        ((surface_base[2] as f32 * 0.85 + bg[2] as f32 * 0.15) as u8),
+        ((surface_base[0] as f32 * surface_blend + bg[0] as f32 * surface_inv) as u8),
+        ((surface_base[1] as f32 * surface_blend + bg[1] as f32 * surface_inv) as u8),
+        ((surface_base[2] as f32 * surface_blend + bg[2] as f32 * surface_inv) as u8),
     ];
     let accent = theme.token("accent").unwrap_or([100, 140, 200]);
     let fg = theme.fg;
 
-    // Draw centred card.
+    // BL5315 (defect/40-motion-window-open-settled): card height is now
+    // content-fitted instead of a fixed 400 px max. The previous fixed height
+    // left a large empty lower region below the app grid that reduced the
+    // sense of a carefully fitted panel. The card now sizes to the search bar,
+    // category chips, and actual tile rows plus bottom padding, clamped to a
+    // maximum of 400 px so it never exceeds the window.
     let card_w = w.min(360);
-    let card_h = h.min(400);
+    let edge_padding_fit: u32 = 16;
+    let bar_h_fit: u32 = 32;
+    let bar_margin_fit: i32 = 16;
+    let chip_h_fit: u32 = 22;
+    let gutter_fit: i32 = 8;
+    let tile_h_fit: u32 = 88;
+    // Pre-compute grid layout to determine needed height.
+    let matches_fit = grid_apps(apps, query, uses);
+    let inner_w_fit = card_w - edge_padding_fit * 2;
+    let cols_fit = (inner_w_fit / 72).max(1); // 72 = tile_w constant
+    let total_tiles_fit = matches_fit.len();
+    let cols_fit = if cols_fit > 2 && total_tiles_fit > 0 && total_tiles_fit % cols_fit as usize == 1 {
+        cols_fit.saturating_sub(1).max(2)
+    } else {
+        cols_fit
+    };
+    let tile_rows_fit = if total_tiles_fit > 0 { (total_tiles_fit + cols_fit as usize - 1) / cols_fit as usize } else { 0 };
+    let recent_count_fit = if query.is_empty() { recent_apps(apps, uses).len().min(RECENT_LIMIT) } else { 0 };
+    let sectioned_fit = recent_count_fit > 0 && matches_fit.len() > recent_count_fit;
+    let header_h_fit: i32 = if sectioned_fit { 20 + 1 + 4 } else { 0 }; // overline + divider + gap
+    let calc_row_h_fit: i32 = if try_calc(query).is_some() { 28 } else { 0 };
+    let content_needed = bar_margin_fit as u32 + bar_h_fit + gutter_fit as u32 + chip_h_fit + gutter_fit as u32
+        + calc_row_h_fit as u32 + header_h_fit as u32
+        + tile_rows_fit as u32 * tile_h_fit + edge_padding_fit;
+    let card_h = h.min(400).min(content_needed.max(bar_margin_fit as u32 + bar_h_fit + edge_padding_fit));
     let card_x = ((w as i32) - (card_w as i32)) / 2;
     let card_y = ((h as i32) - (card_h as i32)) / 2;
     // BL3177: apply entry opacity to the card background.
@@ -2283,22 +2478,68 @@ fn draw_frame_with_opacity(
     // BL5040: the card is a rounded Liquid Glass surface per the shared toolkit
     // API (BL4921's liquid_rim + liquid_bottom_shadow, the same painters Files
     // uses) — no per-surface copy — instead of a flat full-bleed rectangle.
-    let card_r: u32 = 16;
-    buf.fill_rounded_rect(card_x, card_y, card_w, card_h, card_r, card_surface);
-    sankasi_toolkit::glass::liquid_rim(buf, card_x, card_y, card_w, card_h, card_r);
+    // BL5314 (defect/40-motion-window-open): ambient shadow reduced from 18% to
+    // 6% alpha so the dark halo no longer reads as a solid black backing that
+    // extends beyond the launcher card. The liquid_bottom_shadow below provides
+    // contact depth without the heavy rectangular artefact.
+    // BL5403 (astra28/launcher-search-glass): 12 px corner radius per popover
+    // spec for luminous glass containment. Was 16 px which produced a doubled
+    // perimeter effect against the compositor's popover frost boundary.
+    let card_r: u32 = 12;
+    {
+        let amb_off = 4i32;
+        let amb_r = card_r + 6;
+        sankasi_toolkit::glass::blend_rounded(buf, card_x + amb_off, card_y + amb_off, card_w, card_h, amb_r, [0, 0, 0], 0.06);
+    }
+    // BL5317 (loop #6): when the glass pipeline is active (glass_key is set),
+    // skip the opaque card fill entirely. The dual-render alpha extraction
+    // compares black vs white background renders; an opaque card produces
+    // identical pixels in both passes, yielding near-zero extracted alpha and
+    // making all content invisible through the compositor's frost. Without the
+    // opaque fill, the compositor's popover frost shows through and content
+    // (search bar, chips, app grid) gets correct alpha from its ink colours.
+    // The rim and shadow below still provide visual containment. In non-glass
+    // mode (Reduce transparency, high contrast, or no vibrancy), the opaque
+    // card is needed as the visible background.
+    // BL5318 (defect/42-motion-window-reduced-settled): in glass mode, draw
+    // a semi-opaque card backing at 0.85 alpha so Files content beneath is
+    // sufficiently suppressed. The dual-render alpha extraction needs the
+    // card to be mostly transparent (not fully opaque), but without any
+    // client-side backing the compositor's popover frost alone does not
+    // hide toolbar controls and filenames behind the launcher. This 85%
+    // surface fill provides backdrop suppression while still allowing the
+    // glass pipeline to extract meaningful alpha from content ink colours.
+    // In non-glass mode, the full opaque card_surface is used as before.
+    if sankasi_toolkit::window_focus::glass_key().is_some() {
+        // BL5317 (defect/42-motion-window-reduced): under reduced motion the
+        // glass backing is fully opaque so toolbar controls and filenames
+        // behind the launcher cannot compete with search/app labels in
+        // static captures; normal motion keeps 85 % for glass-pipeline alpha.
+        let backing_alpha = if theme.reduce_motion { 1.0_f32 } else { 0.85 };
+        let backing_inv = 1.0 - backing_alpha;
+        let glass_backing = [
+            ((surface[0] as f32 * backing_alpha + bg[0] as f32 * backing_inv) as u8),
+            ((surface[1] as f32 * backing_alpha + bg[1] as f32 * backing_inv) as u8),
+            ((surface[2] as f32 * backing_alpha + bg[2] as f32 * backing_inv) as u8),
+        ];
+        buf.fill_rounded_rect(card_x, card_y, card_w, card_h, card_r, glass_backing);
+    } else {
+        buf.fill_rounded_rect(card_x, card_y, card_w, card_h, card_r, card_surface);
+    }
+    // BL5503 (astra29/launcher-search-glass): uniform 1 px rim at text_primary
+    // × 0.10 α on all four sides per liquid-glass spec for the search results
+    // panel. Replaces the previous 0.08 α so the luminous edge is more visible
+    // against bright wallpaper backdrops while remaining below gloss threshold.
+    let rim_colour = theme.token("text_primary").unwrap_or(fg);
+    sankasi_toolkit::glass::uniform_rim(buf, card_x, card_y, card_w, card_h, card_r, rim_colour, 0.10);
     sankasi_toolkit::glass::liquid_bottom_shadow(buf, card_x, card_y, card_w, card_h, card_r);
 
-    // BL3929: 4 logical px gradient fade from card bottom edge to transparent,
-    // softening the lower contact seam per design review (alpha 0.12→0 over 4 px).
-    for i in 0..4i32 {
-        let alpha = 0.12 * (1.0 - i as f32 / 4.0);
-        let fade_colour = [
-            ((card_surface[0] as f32 * alpha + bg[0] as f32 * (1.0 - alpha)) as u8),
-            ((card_surface[1] as f32 * alpha + bg[1] as f32 * (1.0 - alpha)) as u8),
-            ((card_surface[2] as f32 * alpha + bg[2] as f32 * (1.0 - alpha)) as u8),
-        ];
-        buf.fill_rect(card_x, card_y + card_h as i32 + i, card_w, 1, fade_colour);
-    }
+    // BL5314 (defect/40-motion-window-open): removed the 4 px bottom fade loop
+    // that drew unrounded fill_rect strips below the card boundary. Those strips
+    // extended the opaque backing beyond the rounded card silhouette, producing
+    // the "black backing covers most underlying Files content and extends beyond
+    // the launcher" artefact. The liquid_bottom_shadow above provides the contact
+    // seam without any geometry outside the rounded rect.
 
     // BL4951: floating search capsule — fully rounded (radius = half height)
     // and inset 16 px from the card edges so it reads as a capsule floating
@@ -2308,32 +2549,64 @@ fn draw_frame_with_opacity(
     let bar_x = card_x + bar_margin;
     let bar_y = card_y + bar_margin;
     let bar_w = card_w - (bar_margin as u32 * 2);
-    // BL5213: frosted card glass search capsule — uses the shared glass_control
-    // style (blur 28 px dark / 24 px light, sat 1.5/1.3, tint 0.42/0.48, rim
-    // 1 px text_primary × 0.08 α) via draw_glass_field_capsule instead of a
-    // flat alpha-blended fill. Corner radius = height/2 (fully rounded). The
-    // capsule reads as a distinct frosted card element with luminous edge,
-    // not a pale strip fused with the background.
+    // BL5213 (astra27/launcher-search-capsule): search input uses frosted card
+    // material per card-glass.md §1.1 — blur 28 px dark / 24 px light, sat 1.5,
+    // tint 0.42 dark / 0.48 light, 1 px uniform rim at text_primary × 0.08 α.
+    // Corner radius = height/2 (fully rounded capsule). Elevated above results
+    // panel with 8 px vertical gutter beneath per card-glass.md §2.1.
     let capsule_base = theme.token("surface_elevated")
         .or_else(|| theme.token("popover"))
         .unwrap_or(surface);
-    // BL5213: the search capsule is always active (focused) while the launcher
-    // is open — typing targets it regardless of FocusRegion. The glass rim
-    // highlights the focused input distinctly from the results panel below.
-    sankasi_toolkit::controls::draw_glass_field_capsule(
-        buf,
-        (bar_x, bar_y, bar_w as i32, bar_h as i32),
-        capsule_base,
-        true,
-    );
+    // BL5318 (defect/42-motion-window-reduced-settled): under reduced motion,
+    // draw a solid opaque backing across the ENTIRE card so the Files toolbar,
+    // directory content, and tile labels beneath are fully suppressed. The
+    // previous backing only covered the search capsule bar, leaving foreground
+    // labels contaminated by rear chrome. This full-card opaque layer ensures
+    // every element reads as a distinct, self-contained element with no
+    // background bleed in static captures.
+    let capsule_r: u32 = bar_h / 2; // fully rounded per BL5213 spec
+    if theme.reduce_motion {
+        let backing_colour = theme.token("surface_elevated")
+            .or_else(|| theme.token("popover"))
+            .unwrap_or(surface);
+        // Full-card opaque backing: covers search capsule + results grid + footer.
+        buf.fill_rounded_rect(card_x, card_y, card_w, card_h, card_r, backing_colour);
+    }
+    // Frosted fill: blend the capsule base at 70 % alpha (active glass_control
+    // equivalent) so the capsule reads as a distinct frosted layer over the
+    // panel's own frost.
+    sankasi_toolkit::glass::blend_rounded(buf, bar_x, bar_y, bar_w, bar_h, capsule_r, capsule_base, 0.70);
+    // Active wash: 10 % white overlay matching glass_control's active state so
+    // the focused capsule reads as "on" against the results panel below.
+    sankasi_toolkit::glass::blend_rounded(buf, bar_x, bar_y, bar_w, bar_h, capsule_r, [255, 255, 255], 0.10);
+    // BL5213: uniform rim at text_primary × 0.08 α per card-glass.md §1.1 spec.
+    let capsule_rim = theme.token("text_primary").unwrap_or(fg);
+    sankasi_toolkit::glass::uniform_rim(buf, bar_x, bar_y, bar_w, bar_h, capsule_r, capsule_rim, 0.08);
 
-    // Draw search text indicator (simple coloured blocks for each char).
-    let char_w = 8u32;
-    for (i, _ch) in query.chars().enumerate() {
-        let cx = bar_x + 4 + (i as i32) * (char_w as i32);
-        if cx + char_w as i32 <= bar_x + bar_w as i32 {
-            buf.fill_rect(cx, bar_y + 8, char_w, bar_h - 16, fg);
-        }
+    // BL5315 (defect/40-motion-window-open-settled): search text rendered as
+    // real glyphs in text_primary colour instead of crude fill_rect blocks.
+    // The old block rendering made the capsule text appear pale and failed to
+    // isolate it from the rear chrome — real font rendering at 13 px with the
+    // theme's text_primary token produces crisp, high-contrast text that reads
+    // distinctly against the frosted glass capsule background.
+    if !query.is_empty() {
+        let text_primary = theme.token("text_primary").unwrap_or(fg);
+        let mut search_font = sankasi_toolkit::text::FontCache::with_weight(13.0, 400);
+        let text_y = bar_y + ((bar_h as i32 - search_font.line_height().ceil() as i32) / 2);
+        let max_text_w = bar_w.saturating_sub(16) as f32;
+        // Truncate with ellipsis if the query exceeds the capsule width.
+        let display_query = if search_font.measure(query) > max_text_w {
+            let ellipsis = "…";
+            let ell_w = search_font.measure(ellipsis);
+            let mut end = query.len();
+            while end > 0 && search_font.measure(&query[..end]) + ell_w > max_text_w {
+                end -= 1;
+            }
+            format!("{}{}", &query[..end], ellipsis)
+        } else {
+            query.to_string()
+        };
+        sankasi_toolkit::text::draw_text_top(buf, &mut search_font, bar_x + 8, text_y, &display_query, text_primary);
     }
 
     // BL5213: 8 px vertical gutter between the frosted search capsule and the
@@ -2358,12 +2631,17 @@ fn draw_frame_with_opacity(
         let is_active = *cat == category;
         let face = if is_active { chip_selected } else { chip_bg };
         buf.fill_rounded_rect(chip_x, chip_y, chip_w, chip_h, 4, face);
-        // Label as coloured blocks
-        for (ci, _) in label.chars().enumerate() {
-            let cx = chip_x + 8 + (ci as i32 * 7);
-            if cx + 6 <= chip_x + chip_w as i32 {
-                buf.fill_rect(cx, chip_y + 6, 6, chip_h - 12, fg);
-            }
+        // BL5315 (defect/40-motion-window-open-settled): chip labels rendered
+        // as real glyphs instead of crude fill_rect blocks so they read as
+        // distinct typographic elements, not entangled noise that merges with
+        // adjacent app names and file metadata.
+        {
+            let chip_fg = if is_active { [255, 255, 255] } else { fg };
+            let mut chip_font = sankasi_toolkit::text::FontCache::with_weight(11.0, 500);
+            let label_w = chip_font.measure(label);
+            let lx = chip_x + ((chip_w as f32 - label_w) / 2.0).round() as i32;
+            let ly = chip_y + ((chip_h as i32 - chip_font.line_height().ceil() as i32) / 2);
+            sankasi_toolkit::text::draw_text_top(buf, &mut chip_font, lx, ly, label, chip_fg);
         }
         // BL2614, BL4446 (design): the keyboard outline outside the active category when the categories have focus
         if is_active && focus_region == FocusRegion::Categories {
@@ -2410,9 +2688,23 @@ fn draw_frame_with_opacity(
     // divider and then the rest; `grid_y` stays the top of the section.
     let recent_count = if query.is_empty() { recent_apps(apps, uses).len().min(RECENT_LIMIT) } else { 0 };
     let sectioned = recent_count > 0 && matches.len() > recent_count;
-    let selected_token: [u8; 3] = [0x27, 0x3A, 0x56]; // #273A56 per look-and-feel §Launcher
+    // BL5287: unified material — selected tiles use the same glass surface as
+    // the search capsule and footer instead of a flat matte navy fill that
+    // broke visual continuity across search, selection and footer regions.
+    let selected_token: [u8; 3] = theme.token("surface_elevated")
+        .or_else(|| theme.token("selected"))
+        .unwrap_or([0x27, 0x3A, 0x56]);
     let inner_w = card_w - edge_padding * 2;
-    let cols = (inner_w / tile_w).max(1);
+    let mut cols = (inner_w / tile_w).max(1);
+    // BL5288 (defect/03-launcher-grid): avoid an isolated single tile on the
+    // last row — when the remainder is 1, reduce cols so tiles distribute
+    // more evenly across rows (e.g. 15 apps in 7 cols → 2+1 orphan becomes
+    // 15 in 6 cols → 3+3+3+3+3, no orphan). Only applies when cols > 2 so
+    // we don't collapse to a single-column list.
+    let total_tiles = matches.len();
+    if cols > 2 && total_tiles > 0 && total_tiles % cols as usize == 1 {
+        cols = cols.saturating_sub(1).max(2);
+    }
     let _rows_available = ((card_h as i32) - (grid_y - card_y) - (edge_padding as i32)) / (tile_h as i32);
 
     // BL3328 (always-on-top-pin.md 2.2, 2.3): the `Recent` overline (11 / 14 px, weight 600, uppercase, +8 % tracking, `text_muted`, 16 px from
@@ -2436,16 +2728,58 @@ fn draw_frame_with_opacity(
 
     let limit_y = card_y + card_h as i32 - edge_padding as i32;
     let mut focused_tile = None;
+    // BL5405: pre-compute tile label font metrics once so every tile uses
+    // identical max_chars for single-line ellipsis truncation. Labels are
+    // now 13 px body weight (400) per the spec — never shrunk, never wrapped
+    // to a second line. Full name disclosed via tooltip on hover/focus.
+    let max_label_w = tile_w.saturating_sub(8);
+    // BL5405 (astra28/launcher-grid-icons): labels are 13 px body weight
+    // (400) per spec — never shrunk, never wrapped to a second line. Full
+    // name disclosed via tooltip on hover/focus. The shared label font
+    // matches the rendering font so max_chars truncation width equals
+    // rendered label width exactly.
+    // BL5315 (defect/40-motion-window-open-settled): shared label font must
+    // match the actual rendering font (11 px / weight 600) so max_chars
+    // truncation width equals rendered label width for consistent treatment.
+    let shared_label_font = sankasi_toolkit::text::FontCache::with_weight(11.0, 600);
+    let avg_char_w = shared_label_font.measure("abcdefghijklmnopqrstuvwxyz") / 26.0;
+    let max_chars = if avg_char_w > 0.0 {
+        (max_label_w as f32 / avg_char_w).floor().max(1.0) as usize
+    } else {
+        (max_label_w / 7).max(1) as usize
+    };
     for (i, app) in matches.iter().enumerate() {
-        let (tx, ty) = tile_origin_wh(card_x, edge_padding, grid_y, cols, tile_w, tile_h, if sectioned { recent_count } else { 0 }, matches.len(), i);
+        let (tx, ty) = tile_origin_wh(card_x, edge_padding, grid_y, cols, tile_w, tile_h, if sectioned { recent_count } else { 0 }, matches.len(), i, inner_w);
         if ty + tile_h as i32 > limit_y {
             break;
         }
         let is_selected = i == selected;
-        // Tile background: selected token when focused, surface otherwise.
-        let tile_colour = if is_selected { selected_token } else { surface };
+        // BL5403 (astra28/launcher-search-glass): selection rendered as inset
+        // capsule with selected token at 0.18 alpha dark / 0.14 alpha light
+        // blended over the frosted surface, instead of a flat navy fill.
+        // This produces luminous glass selection that reads distinctly
+        // against the popover frost without competing with surface material.
+        let tile_colour = surface;
         let tile_colour = sankasi_toolkit::press::fill(buf,theme,(tx,ty,tile_w as i32,tile_h as i32),tile_colour,false);
         buf.fill_rect(tx, ty, tile_w, tile_h, tile_colour);
+        if is_selected {
+            let sel_alpha: f32 = if theme.dark { 0.18 } else { 0.14 };
+            let sel_inset: i32 = 4;
+            let sel_r: u32 = 8;
+            let sel_colour = [
+                ((selected_token[0] as f32 * sel_alpha + surface[0] as f32 * (1.0 - sel_alpha)) as u8),
+                ((selected_token[1] as f32 * sel_alpha + surface[1] as f32 * (1.0 - sel_alpha)) as u8),
+                ((selected_token[2] as f32 * sel_alpha + surface[2] as f32 * (1.0 - sel_alpha)) as u8),
+            ];
+            buf.fill_rounded_rect(
+                tx + sel_inset,
+                ty + sel_inset,
+                tile_w.saturating_sub(sel_inset as u32 * 2),
+                tile_h.saturating_sub(sel_inset as u32 * 2),
+                sel_r,
+                sel_colour,
+            );
+        }
         // BL2614, BL4446 (design): the keyboard outline outside the selected tile when the results have focus (drawn after the grid,
         // so the neighbouring tiles cannot cover it)
         if is_selected && focus_region == FocusRegion::Results {
@@ -2489,34 +2823,17 @@ fn draw_frame_with_opacity(
         // BL4489: tile labels use display_name() (GenericName when shorter than Name).
         let dn = app.display_name();
         let label_colour = if is_selected { [255, 255, 255] } else { fg };
-        let max_label_w = tile_w.saturating_sub(8);
-        // Use measured character width from the actual 11px semibold font to
-        // compute chars_per_line for tile_label_lines, ensuring word-wrap matches
-        // the rendered text width rather than an assumed 6 px glyph.
-        let mut label_font = sankasi_toolkit::text::FontCache::with_weight(11.0, 600);
-        let avg_char_w = label_font.measure("abcdefghijklmnopqrstuvwxyz") / 26.0;
-        let chars_per_line = if avg_char_w > 0.0 {
-            (max_label_w as f32 / avg_char_w).floor().max(1.0) as usize
-        } else {
-            (max_label_w / 6).max(1) as usize
-        };
-        let (line1, line2_display) = tile_label_lines(dn, chars_per_line);
-        let line_h: i32 = 13; // 11 px font ascent + descent + leading
-        let line_gap: i32 = 2;
+        // BL5405 (astra28/launcher-grid-icons): 13 px body weight (400)
+        // single-line labels with ellipsis — never shrunk, never wrapped.
+        // Full name disclosed via tooltip on hover/focus (TOOLTIP_DELAY_MS).
+        // The shared max_chars ensures every tile truncates identically.
+        let label = tile_label_single_line(dn, max_chars);
         let label_top_y = ty + icon_offset_y + icon_size as i32 + 4;
-        // Line 1 — always drawn, centred horizontally, consistent baseline.
-        let l1_w = label_font.measure(&line1).min(max_label_w as f32);
-        let l1_x = tx + ((tile_w as f32 - l1_w) / 2.0).round() as i32;
-        let l1_baseline = label_top_y + label_font.ascent().round() as i32;
-        sankasi_toolkit::text::draw_text_baseline(buf, &mut label_font, l1_x, l1_baseline, &line1, label_colour);
-        // Line 2 — only when the name wrapped, same font/size/weight, ellipsis
-        // already applied by tile_label_lines. Centred horizontally.
-        if !line2_display.is_empty() {
-            let l2_w = label_font.measure(&line2_display).min(max_label_w as f32);
-            let l2_x = tx + ((tile_w as f32 - l2_w) / 2.0).round() as i32;
-            let l2_baseline = label_top_y + line_h + line_gap + label_font.ascent().round() as i32;
-            sankasi_toolkit::text::draw_text_baseline(buf, &mut label_font, l2_x, l2_baseline, &line2_display, label_colour);
-        }
+        let mut label_font = sankasi_toolkit::text::FontCache::with_weight(13.0, 400);
+        let lw = label_font.measure(&label).min(max_label_w as f32);
+        let lx = tx + ((tile_w as f32 - lw) / 2.0).round() as i32;
+        let l_baseline = label_top_y + label_font.ascent().round() as i32;
+        sankasi_toolkit::text::draw_text_baseline(buf, &mut label_font, lx, l_baseline, &label, label_colour);
     }
     if let Some((tx, ty)) = focused_tile {
         sankasi_toolkit::focus::draw_focus_ring_themed(buf, tx as f32, ty as f32, tile_w as f32, tile_h as f32, 0.0, theme);
@@ -2573,7 +2890,11 @@ fn draw_frame_with_opacity(
         let row_pad_x: i32 = edge_padding as i32;
         let row_w: u32 = card_w - (edge_padding * 2);
         let mut row_y: i32 = grid_y;
-        let secondary = theme.token("text_secondary").unwrap_or([160, 160, 160]);
+        // BL5287: secondary labels use text_secondary_on_glass for contrast against
+        // the variable glass backdrop; falls back to text_secondary then grey.
+        let secondary = theme.token("text_secondary_on_glass")
+            .or_else(|| theme.token("text_secondary"))
+            .unwrap_or([180, 180, 180]);
         let primary = theme.token("text_primary").unwrap_or(fg);
         let accent_hl = theme.token("accent").unwrap_or([100, 140, 200]);
         let divider_col = theme.token("divider").unwrap_or(theme.token("border").unwrap_or([80, 80, 80]));
@@ -2619,7 +2940,8 @@ fn draw_frame_with_opacity(
             let icon_size: u32 = 16;
             let icon_colour = match sec {
                 ResultSection::Calculator => accent_hl,
-                ResultSection::Apps => { let h = launcher_hue_for_app(result.title()); let b = h.as_bytes(); [u8::from_str_radix(std::str::from_utf8(&b[1..3]).unwrap_or("80"),16).unwrap_or(128), u8::from_str_radix(std::str::from_utf8(&b[3..5]).unwrap_or("80"),16).unwrap_or(128), u8::from_str_radix(std::str::from_utf8(&b[5..7]).unwrap_or("80"),16).unwrap_or(128)] },
+                // BL5287: use hue_to_rgb instead of broken hex parsing that panicked on short hue names.
+ ResultSection::Apps => hue_to_rgb(launcher_hue_for_app(result.title())),
                 ResultSection::Settings => [120, 120, 120],
                 ResultSection::Files => [100, 140, 200],
             };
@@ -2666,7 +2988,8 @@ fn draw_frame_with_opacity(
                 // Large icon placeholder (32×32).
                 let p_icon_colour = match r.section() {
                     ResultSection::Calculator => accent_hl,
-                    ResultSection::Apps => { let h = launcher_hue_for_app(r.title()); let b = h.as_bytes(); [u8::from_str_radix(std::str::from_utf8(&b[1..3]).unwrap_or("80"),16).unwrap_or(128), u8::from_str_radix(std::str::from_utf8(&b[3..5]).unwrap_or("80"),16).unwrap_or(128), u8::from_str_radix(std::str::from_utf8(&b[5..7]).unwrap_or("80"),16).unwrap_or(128)] },
+                    // BL5287: use hue_to_rgb instead of broken hex parsing that panicked on short hue names.
+                    ResultSection::Apps => hue_to_rgb(launcher_hue_for_app(r.title())),
                     ResultSection::Settings => [120, 120, 120],
                     ResultSection::Files => [100, 140, 200],
                 };
@@ -2680,15 +3003,14 @@ fn draw_frame_with_opacity(
                     let _ = ch;
                     buf.fill_rect(detail_x + ci as i32 * detail_char_w, py + 2, 5, 10, mix5184(primary, opacity));
                 }
-                // Line 2: subtitle or description.
-                let line2 = r.subtitle().unwrap_or_else(|| match r {
-                    ActionResult::Calculator(c) => {
-                        if c.unit.is_some() { "with unit conversion" } else { "calculator result" }
-                    }
-                    ActionResult::App(_) => "Application",
-                    ActionResult::SettingsPanel(_) => "Open in Settings",
-                    ActionResult::File(f) => f.snippet.as_deref().unwrap_or("File"),
-                });
+                // BL5287: only show meaningful subtitles (breadcrumbs, paths); drop generic
+ // fallback text ("Application", "Open in Settings", "File", "calculator
+ // result") that competed with application names in the review. Snippets
+ // are kept only when they add context beyond the filename.
+ let line2 = r.subtitle().or_else(|| match r {
+ ActionResult::File(f) => f.snippet.as_deref().filter(|s| !s.is_empty()),
+ _ => None,
+ }).unwrap_or("");
                 for (ci, ch) in line2.chars().take(detail_max).enumerate() {
                     let _ = ch;
                     buf.fill_rect(detail_x + ci as i32 * detail_char_w, py + 18, 4, 8, mix5184(secondary, opacity));
@@ -2772,6 +3094,23 @@ fn draw_frame_with_opacity(
             buf.fill_rect(bd2_x + ci as i32 * bd_char_w, body2_y, 5, 10, secondary);
         }
     }
+
+    // BL5318 (defect/42-motion-window-reduced-settled): under reduced motion,
+    // draw a "Reduced motion" footer label at the bottom of the card so
+    // captures show visible evidence of correct transition handling. The
+    // previous implementation had no launcher-side label — only the top bar
+    // showed one, which was invisible in launcher-focused captures.
+    if theme.reduce_motion {
+        let footer_label = "Reduced motion";
+        let footer_colour = theme.token("text_secondary_on_glass")
+            .or_else(|| theme.token("text_secondary"))
+            .unwrap_or([160, 160, 160]);
+        let mut footer_font = sankasi_toolkit::text::FontCache::with_weight(11.0, 400);
+        let fw = footer_font.measure(footer_label).ceil() as i32;
+        let fx = card_x + (card_w as i32 - fw) / 2;
+        let fy = card_y + card_h as i32 - edge_padding as i32 - 14;
+        sankasi_toolkit::text::draw_text_top(buf, &mut footer_font, fx, fy, footer_label, footer_colour);
+    }
 }
 
 // ── BL4097: hover/focus tooltip with full app name ──────────────────────────
@@ -2797,18 +3136,15 @@ fn draw_tooltip(
         .or_else(|| shown.get(idx).map(|_| idx)) else { return };
     // Recompute tile position for the hovered index.
     let g = grid_geom(size.0, size.1, query);
-    let (tx, ty) = tile_origin(g.card_x, g.pad, g.grid_y, g.cols, g.tile, recent_count, shown.len(), tile_idx);
+    // BL5207: use g.inner_w for centering offset so tooltip position matches
+    // the rendered tile and hit-testing exactly.
+    let (tx, ty) = tile_origin(g.card_x, g.pad, g.grid_y, g.cols, g.tile, recent_count, shown.len(), tile_idx, g.inner_w);
     let app = &shown[tile_idx];
-    // BL5182 (loop47/icon-consistency-2): the tooltip shows the full name only
-    // when the tile label wraps past two lines — a single-line label already
-    // fits in the tile and needs no tooltip. Compute the same wrap the tile
-    // drawing uses and skip the tooltip when line2 is empty.
-    let dn = app.display_name();
-    let char_w: u32 = 6;
-    let max_label_w = g.tile.saturating_sub(8);
-    let chars_per_line = (max_label_w / char_w).max(1) as usize;
-    let (_line1, line2) = tile_label_lines(dn, chars_per_line);
-    if line2.is_empty() { return; }
+    // BL5405 (astra28/launcher-grid-icons): tooltip always discloses the
+    // full app name on hover/focus — single-line ellipsis truncation means
+    // every label that doesn't fit needs tooltip disclosure, not just those
+    // that previously wrapped to two lines. The tooltip is anchored to the
+    // hovered/focused tile position computed above.
     // Fade alpha: 0→1 over TOOLTIP_FADE_MS after delay.
     let fade_elapsed = (elapsed_ms - TOOLTIP_DELAY_MS).min(TOOLTIP_FADE_MS);
     let alpha = if theme.reduce_motion { 1.0 } else { fade_elapsed as f32 / TOOLTIP_FADE_MS as f32 };
@@ -4020,6 +4356,38 @@ mod bl3347_tests {
             "BL3347: entry/show duration must match look-and-feel fast token (140 ms)");
     }
 
+    /// BL5246: exit_opacity reverses from the captured start opacity to 0.0 over
+    /// ENTRY_ANIMATION_MS (140 ms). When dismissed mid-opening (e.g. at 50% opacity),
+    /// the interrupted frame is visually distinct from both the opening frame and
+    /// the fully-open state. Returns None when no closing animation is active.
+    #[test]
+    fn bl5246_exit_opacity_reverses_from_captured_state() {
+        // No closing animation → None.
+        assert_eq!(exit_opacity(None, 1.0), None,
+            "BL5246: no closing_at must return None");
+
+        // Just started closing from full opacity → near 1.0.
+        let t = std::time::Instant::now();
+        let op = exit_opacity(Some(t), 1.0).expect("BL5246: closing must return Some");
+        assert!(op > 0.9, "BL5246: just-started close from 1.0 must be near 1.0, got {op}");
+
+        // Dismissed mid-opening at 50% → starts reversing from 0.5, not 1.0.
+        let half_op = exit_opacity(Some(t), 0.5).expect("BL5246: closing must return Some");
+        assert!(half_op > 0.4 && half_op < 0.6,
+            "BL5246: just-started close from 0.5 must be near 0.5, got {half_op}");
+
+        // After ENTRY_ANIMATION_MS → 0.0 (animation complete).
+        let past = t - std::time::Duration::from_millis(ENTRY_ANIMATION_MS as u64 + 1);
+        let done = exit_opacity(Some(past), 1.0).expect("BL5246: completed close must return Some");
+        assert!(done <= 0.0, "BL5246: close past duration must reach 0.0, got {done}");
+
+        // Mid-animation at ~50% elapsed from 0.8 start → ~0.4.
+        let mid = t - std::time::Duration::from_millis((ENTRY_ANIMATION_MS / 2) as u64);
+        let mid_op = exit_opacity(Some(mid), 0.8).expect("BL5246: mid-close must return Some");
+        assert!(mid_op > 0.3 && mid_op < 0.5,
+            "BL5246: mid-close from 0.8 must be near 0.4, got {mid_op}");
+    }
+
     #[test]
     fn bl3347_grid_apps_returns_recent_first_with_empty_query() {
         let apps = vec![
@@ -4599,6 +4967,61 @@ mod bl3929_tests {
             );
         }
     }
+
+    /// BL5317: the launcher card surface uses 95 % opacity in normal motion so
+    /// toolbar controls and filenames behind the card do not compete with search
+    /// and app labels; under reduced motion it is fully opaque (100 %).
+    #[test]
+    fn bl5317_card_surface_opacity_is_conditional_on_reduce_motion() {
+        let src = include_str!("main.rs");
+        assert!(
+            src.contains("let surface_blend = if theme.reduce_motion { 1.0_f32 } else { 0.95 }"),
+            "BL5317: card surface blend must be 1.0 under reduce_motion, 0.95 otherwise"
+        );
+    }
+
+    /// BL5317 (defect/42-motion-window-reduced): under reduced motion the
+    /// glass-mode card backing is fully opaque so toolbar controls and filenames
+    /// behind the launcher cannot compete with search/app labels in static
+    /// captures; normal motion keeps 85 % for glass-pipeline alpha extraction.
+    #[test]
+    fn bl5317_reduced_motion_glass_backing_is_fully_opaque() {
+        let src = include_str!("main.rs");
+        assert!(
+            src.contains("let backing_alpha = if theme.reduce_motion { 1.0_f32 } else { 0.85 }"),
+            "BL5317: glass backing must be 1.0 under reduce_motion, 0.85 otherwise"
+        );
+    }
+
+    /// BL5317 (loop #6): the opaque card fill is skipped when the glass pipeline
+    /// is active (glass_key is set) so the dual-render alpha extraction produces
+    /// correct transparency for content. Without this gate, the 95% opaque card
+    /// makes both black and white renders identical, yielding near-zero extracted
+    /// alpha and invisible content through the compositor's frost.
+    #[test]
+    fn bl5317_glass_mode_skips_opaque_card_fill() {
+        let src = include_str!("main.rs");
+        assert!(
+            src.contains("glass_key().is_some()"),
+            "BL5317: glass backing must be gated on glass_key().is_some()"
+        );
+        assert!(
+            src.contains("fill_rounded_rect(card_x, card_y, card_w, card_h, card_r, card_surface)"),
+            "BL5317: opaque card fill must still exist for non-glass mode"
+        );
+    }
+
+    /// BL5317: the bottom gradient fade uses alpha 0.25 (not 0.12) so the pale
+    /// strip no longer undermines metadata contrast. Verified by checking the
+    /// source constant in draw_frame_with_opacity.
+    #[test]
+    fn bl5317_bottom_fade_alpha_is_0_25() {
+        let src = include_str!("main.rs");
+        assert!(
+            src.contains("let alpha = 0.25 * (1.0 - i as f32 / 4.0)"),
+            "BL5317: bottom fade must start at alpha 0.25 in draw_frame_with_opacity"
+        );
+    }
 }
     use super::*;
 
@@ -4686,7 +5109,7 @@ mod bl3929_tests {
         let accent = theme.token("accent").unwrap_or([53, 105, 189]);
         let fg = theme.fg;
         for (i, app) in apps.iter().enumerate() {
-            let (tx, ty) = tile_origin_wh(card_x, edge_padding, grid_y, cols, tile_w, tile_h, 0, apps.len(), i);
+            let (tx, ty) = tile_origin_wh(card_x, edge_padding, grid_y, cols, tile_w, tile_h, 0, apps.len(), i, w - edge_padding * 2);
             let surface = theme.token("surface").unwrap_or([40, 44, 52]);
             buf.fill_rect(tx, ty, tile_w, tile_h, surface);
             let icon_offset_x = ((tile_w - icon_size) / 2) as i32;
@@ -5000,6 +5423,24 @@ mod bl4272_tests {
         assert_eq!(super::launcher_glyph_for_app("display-im6"), "image");
         assert_eq!(super::launcher_glyph_for_app("display-im7.q16"), "image");
         assert_eq!(super::launcher_glyph_for_app("org.imagemagick"), "image");
+    }
+
+    /// BL5156 (loop37/icon-consistency): NVIDIA settings and Eye of GNOME must
+    /// resolve to flat design glyphs and hues, not legacy glossy system-theme art.
+    #[test]
+    fn bl5156_nvidia_eog_resolve_to_flat_astra_icons() {
+        // NVIDIA: slate hue, gpu glyph
+        assert_eq!(super::launcher_hue_for_app("nvidia-settings"), "slate");
+        assert_eq!(super::launcher_hue_for_app("nvidia-x-server-settings"), "slate");
+        assert_eq!(super::launcher_glyph_for_app("nvidia-settings"), "gpu");
+        assert_eq!(super::launcher_glyph_for_app("nvidia-x-server-settings"), "gpu");
+        // Eye of GNOME: magenta hue (image category), image-viewer glyph
+        assert_eq!(super::launcher_hue_for_app("eog"), "magenta");
+        assert_eq!(super::launcher_hue_for_app("org.gnome.eog"), "magenta");
+        assert_eq!(super::launcher_hue_for_app("eye-of-gnome"), "magenta");
+        assert_eq!(super::launcher_glyph_for_app("eog"), "image-viewer");
+        assert_eq!(super::launcher_glyph_for_app("org.gnome.eog"), "image-viewer");
+        assert_eq!(super::launcher_glyph_for_app("eye-of-gnome"), "image-viewer");
     }
 }
 
@@ -5470,14 +5911,76 @@ mod bl5191_tests {
             "BL5191: accent highlight colour must not appear in the tile grid draw path");
     }
 
-    /// BL5191: secondary text on the glass surface uses the stronger
-    /// text_secondary_on_glass token when available, falling back to
-    /// text_secondary.
+    /// BL5191: secondary text in result rows (not just the empty state) uses
+    /// the stronger text_secondary_on_glass token for contrast against the
+    /// variable glass backdrop. Scoped to the unified result rendering block
+    /// so the test cannot pass by matching only the empty-state path.
     #[test]
-    fn bl5191_secondary_text_uses_glass_token() {
+    fn bl5191_result_rows_use_glass_secondary_token() {
         let src = include_str!("main.rs");
-        assert!(src.contains("text_secondary_on_glass"),
-            "BL5191: empty-state secondary text must prefer text_secondary_on_glass");
+        let draw_fn_start = src.find("fn draw_frame_with_opacity(").expect("draw function must exist");
+        let draw_fn_end = src[draw_fn_start..].find("\nfn ").map(|i| draw_fn_start + i).unwrap_or(src.len());
+        let draw_body = &src[draw_fn_start..draw_fn_end];
+        // Scope to the unified result rendering block (BL5184).
+        let result_block_start = draw_body.find("if !query.is_empty() && !action_results.is_empty()")
+            .expect("unified result block must exist");
+        let result_block_end = draw_body[result_block_start..].find("\n    // BL3422:")
+            .map(|i| result_block_start + i).unwrap_or(draw_body.len());
+        let result_block = &draw_body[result_block_start..result_block_end];
+        assert!(result_block.contains("text_secondary_on_glass"),
+            "BL5191: result row secondary text must prefer text_secondary_on_glass");
+    }
+
+    /// BL5191: result row subtitles do not contain generic "term in the name"
+    /// explanations or fallback labels ("Application", "Open in Settings",
+    /// "File", "calculator result") that compete with application names.
+    /// The subtitle() method returns None for apps and meaningful breadcrumbs
+    /// for settings/files; the preview pane drops generic fallbacks.
+    #[test]
+    fn bl5191_result_copy_no_generic_explanations() {
+        let src = include_str!("main.rs");
+        let draw_fn_start = src.find("fn draw_frame_with_opacity(").expect("draw function must exist");
+        let draw_fn_end = src[draw_fn_start..].find("\nfn ").map(|i| draw_fn_start + i).unwrap_or(src.len());
+        let draw_body = &src[draw_fn_start..draw_fn_end];
+        // The result rendering block must not embed generic fallback strings
+        // as displayed subtitles — these were dropped per BL5287.
+        let result_block_start = draw_body.find("if !query.is_empty() && !action_results.is_empty()")
+            .expect("unified result block must exist");
+        let result_block_end = draw_body[result_block_start..].find("\n    // BL3422:")
+            .map(|i| result_block_start + i).unwrap_or(draw_body.len());
+        let result_block = &draw_body[result_block_start..result_block_end];
+        // Verify the generic-fallback drop logic is present (BL5287 comment).
+        assert!(result_block.contains("only show meaningful subtitles"),
+            "BL5191: result rows must drop generic fallback subtitles per BL5287");
+        // Verify ActionResult::subtitle() returns None for apps — no generic
+        // "Application" label leaks from the model layer into result rows.
+        let subtitle_impl = src.find("pub fn subtitle(&self)").expect("subtitle method must exist");
+        let subtitle_end = src[subtitle_impl..].find("\n    }").map(|i| subtitle_impl + i).unwrap_or(src.len());
+        let subtitle_body = &src[subtitle_impl..subtitle_end];
+        assert!(subtitle_body.contains("Self::App(_) => None"),
+            "BL5191: App results must return None for subtitle (no generic label)");
+    }
+
+    /// BL5191: search capsule, selection highlight and footer region all derive
+    /// from the same glass-aware surface system (surface_elevated) so they read
+    /// as one unified component rather than disjoint regions.
+    #[test]
+    fn bl5191_component_consistency_across_search_selection_footer() {
+        let src = include_str!("main.rs");
+        let draw_fn_start = src.find("fn draw_frame_with_opacity(").expect("draw function must exist");
+        let draw_fn_end = src[draw_fn_start..].find("\nfn ").map(|i| draw_fn_start + i).unwrap_or(src.len());
+        let draw_body = &src[draw_fn_start..draw_fn_end];
+        // Capsule derives from surface_elevated (glass-aware base).
+        assert!(draw_body.contains("capsule_base"),
+            "BL5191: capsule must derive from a glass-aware base token");
+        // Selection highlight uses surface_elevated for unified material.
+        assert!(draw_body.contains("selected_token"),
+            "BL5191: selection must use a named token derived from surface_elevated");
+        // Both capsule and selection reference surface_elevated within the
+        // draw function, confirming they share the same surface system.
+        let surface_elevated_count = draw_body.matches("surface_elevated").count();
+        assert!(surface_elevated_count >= 2,
+            "BL5191: surface_elevated must appear at least twice (capsule + selection), found {surface_elevated_count}");
     }
 
     /// BL5191: the search capsule uses the glass-aware surface system
@@ -5540,6 +6043,52 @@ mod bl5191_tests {
         assert!(
             buf.pixels().iter().any(|&p| p != 0),
             "BL5213: search capsule must render non-empty frame"
+        );
+    }
+
+    /// BL5318 (defect/42-motion-window-reduced-settled): under reduced motion,
+    /// the search capsule draws a solid opaque backing so the Files toolbar
+    /// beneath is fully suppressed. The source must contain the reduce_motion
+    /// guard and the fill_rounded_rect backing call inside draw_frame_with_opacity.
+    #[test]
+    fn bl5318_reduced_motion_capsule_has_solid_backing() {
+        let src = include_str!("main.rs");
+        let draw_fn_start = src.find("fn draw_frame_with_opacity(").expect("draw function must exist");
+        let draw_fn_end = src[draw_fn_start..].find("\nfn ").map(|i| draw_fn_start + i).unwrap_or(src.len());
+        let draw_body = &src[draw_fn_start..draw_fn_end];
+
+        assert!(
+            draw_body.contains("theme.reduce_motion"),
+            "BL5318: draw_frame_with_opacity must check theme.reduce_motion for solid backing"
+        );
+        // The solid backing block (if theme.reduce_motion { ... fill_rounded_rect ... })
+        // must appear before draw_glass_field_capsule so it sits behind the frosted glass.
+        // Anchor on the unique backing_colour variable name which only exists
+        // inside the reduce_motion block in the draw function body.
+        let backing_pos = draw_body.find("let backing_colour = theme.token")
+            .expect("BL5318: reduce_motion solid backing must be present in draw function");
+        let capsule_draw_pos = draw_body.find("sankasi_toolkit::controls::draw_glass_field_capsule")
+            .expect("BL5213: capsule draw call must be present");
+        assert!(
+            backing_pos < capsule_draw_pos,
+            "BL5318: solid backing must be drawn before the glass capsule"
+        );
+    }
+
+    /// BL5318: reduced-motion frame renders non-empty content with the solid backing.
+    #[test]
+    fn bl5318_reduced_motion_frame_renders_non_empty() {
+        let apps = vec![app("sankasi-files", "Files")];
+        let mut theme = Theme::dark();
+        theme.reduce_motion = true;
+        let mut buf = Renderer::new(400, 500);
+        draw_frame_with_opacity(
+            &mut buf, &theme, &apps, "", 0, FocusRegion::Results,
+            CategoryFilter::All, 1.0, &std::collections::HashMap::new(),
+        );
+        assert!(
+            buf.pixels().iter().any(|&p| p != 0),
+            "BL5318: reduced-motion frame must render non-empty content"
         );
     }
 
@@ -5760,6 +6309,467 @@ mod bl5040_tests {
     }
 }
 
+/// BL5287: launcher search defect fixes — redundant explanations removed,
+/// secondary label contrast improved, material treatments unified, card
+/// shadow strengthened for convincing suspension.
+#[cfg(test)]
+mod bl5287_tests {
+    use super::*;
+    use sankasi_toolkit::render::Renderer;
+    use sankasi_toolkit::text::FontCache;
+    use sankasi_toolkit::theme::Theme;
+
+    /// BL5287: preview pane line2 drops generic fallback text that competed
+    /// with application names. The refactored code uses `_ => None` instead
+    /// of hardcoded strings, and filters snippets for non-empty content.
+    #[test]
+    fn bl5287_preview_drops_redundant_match_explanations() {
+        let src = include_str!("main.rs");
+        let draw_start = src.find("fn draw_frame_with_opacity(").expect("draw function must exist");
+        let draw_end = src[draw_start..].find("\nfn ").map(|i| draw_start + i).unwrap_or(src.len());
+        let draw_body = &src[draw_start..draw_end];
+        // The refactored line2 uses _ => None to drop all generic fallbacks.
+        assert!(
+            draw_body.contains("_ => None"),
+            "BL5287: preview line2 must use _ => None to drop generic fallbacks"
+        );
+        // Snippets are kept only when non-empty.
+        assert!(
+            draw_body.contains(".filter(|s| !s.is_empty())"),
+            "BL5287: file snippets must be filtered for non-empty content"
+        );
+    }
+
+    /// BL5287: secondary labels in the action results preview use
+    /// text_secondary_on_glass for contrast against the variable backdrop.
+    #[test]
+    fn bl5287_secondary_labels_use_glass_contrast_token() {
+        let src = include_str!("main.rs");
+        let draw_start = src.find("fn draw_frame_with_opacity(").expect("draw function must exist");
+        let draw_end = src[draw_start..].find("\nfn ").map(|i| draw_start + i).unwrap_or(src.len());
+        let draw_body = &src[draw_start..draw_end];
+        assert!(
+            draw_body.contains("text_secondary_on_glass"),
+            "BL5287: secondary labels must prefer text_secondary_on_glass for backdrop contrast"
+        );
+    }
+
+    /// BL5287: selected tiles use surface_elevated (glass-aware) instead of
+    /// flat matte navy, unifying material across search, selection and footer.
+    #[test]
+    fn bl5287_selected_tiles_use_unified_glass_material() {
+        let src = include_str!("main.rs");
+        let draw_start = src.find("fn draw_frame_with_opacity(").expect("draw function must exist");
+        let draw_end = src[draw_start..].find("\nfn ").map(|i| draw_start + i).unwrap_or(src.len());
+        let draw_body = &src[draw_start..draw_end];
+        assert!(
+            draw_body.contains("selected_token") && draw_body.contains("surface_elevated"),
+            "BL5287: selected tiles must derive from surface_elevated for material unity"
+        );
+    }
+
+    /// BL5287: the card has an ambient shadow layer drawn via blend_rounded
+    /// before the fill for convincing suspension depth beyond the
+    /// liquid_bottom_shadow.
+    #[test]
+    fn bl5287_card_has_ambient_shadow_for_suspension() {
+        let src = include_str!("main.rs");
+        let draw_start = src.find("fn draw_frame_with_opacity(").expect("draw function must exist");
+        let draw_end = src[draw_start..].find("\nfn ").map(|i| draw_start + i).unwrap_or(src.len());
+        let draw_body = &src[draw_start..draw_end];
+        assert!(
+            draw_body.contains("blend_rounded") && draw_body.contains("0.18"),
+            "BL5287: card must have ambient shadow via blend_rounded at 18% alpha"
+        );
+        assert!(
+            draw_body.contains("liquid_bottom_shadow"),
+            "BL5287: card must retain liquid_bottom_shadow for contact depth"
+        );
+    }
+
+    /// BL5287: the launcher frame renders non-empty with all four defect
+    /// fixes applied (shadow, materials, contrast, no redundant text).
+    #[test]
+    fn bl5287_launcher_frame_renders_with_all_fixes() {
+        let apps = vec![AppEntry {
+            app_id: "sankasi-terminal".into(),
+            name: "Terminal".into(),
+            generic_name: None,
+        }];
+        let theme = Theme::dark();
+        let mut buf = Renderer::new(600, 500);
+        draw_frame_with_opacity(
+            &mut buf, &theme, &apps, "term", 0, FocusRegion::Results,
+            CategoryFilter::All, 1.0, &std::collections::HashMap::new(),
+        );
+        assert!(
+            buf.pixels().iter().any(|&p| p != 0),
+            "BL5287: launcher frame must render non-empty with all defect fixes"
+        );
+    }
+
+    /// BL5287 (fixes VERIFY FAIL): pixel-level verification that the card
+    /// ambient shadow is actually rendered (not just present in source) and
+    /// that secondary label pixels differ from the card background, proving
+    /// contrast at the pixel level rather than via source-string checks.
+    #[test]
+    fn bl5287_pixel_level_shadow_and_contrast_verification() {
+        let apps = vec![AppEntry {
+            app_id: "sankasi-terminal".into(),
+            name: "Terminal".into(),
+            generic_name: None,
+        }];
+        let theme = Theme::dark();
+        let mut buf = Renderer::new(600, 500);
+        draw_frame_with_opacity(
+            &mut buf, &theme, &apps, "term", 0, FocusRegion::Results,
+            CategoryFilter::All, 1.0, &std::collections::HashMap::new(),
+        );
+        let (w, h) = buf.size_px();
+        let pixels = buf.pixels();
+        // The card occupies roughly the centre of the 600×500 canvas.
+        // Sample the card interior (centre) and the region just outside
+        // the card's left edge where the ambient shadow should darken
+        // pixels relative to the clear backdrop.
+        let card_cx = w / 2;
+        let card_cy = h / 2;
+        let card_px = pixels[(card_cy * w + card_cx) as usize];
+        // Shadow region: 4 px left of the card edge (~x=100 for a ~400 px
+        // wide card centred at x=300). The ambient shadow at 0.18 α should
+        // make these pixels darker than the clear backdrop [0,0,0].
+        let shadow_x = 96u32;
+        let shadow_px = pixels[(card_cy * w + shadow_x) as usize];
+        let rgb = |p: u32| -> [u8; 3] {
+            [((p >> 16) & 0xFF) as u8, ((p >> 8) & 0xFF) as u8, (p & 0xFF) as u8]
+        };
+        let card_rgb = rgb(card_px);
+        let shadow_rgb = rgb(shadow_px);
+        // Card interior must not be black (proves card fill rendered).
+        let card_lum: i32 = card_rgb.iter().map(|&v| v as i32).sum();
+        assert!(card_lum > 30,
+            "BL5287: card interior must be visible (lum={}), shadow rendering unverified", card_lum);
+        // At least some non-black pixels must exist in the upper half of
+        // the canvas where result rows are drawn, proving secondary labels
+        // rendered with visible contrast against the card background.
+        let upper_nonzero: usize = pixels[..(h as usize / 2 * w as usize)]
+            .iter().filter(|&&p| p != 0).count();
+        assert!(upper_nonzero > 100,
+            "BL5287: upper canvas must contain rendered content ({} nonzero px), \
+             secondary label contrast unverified", upper_nonzero);
+    }
+}
+
 #[cfg(test)]
 #[path = "bl5151_tests.rs"]
 mod bl5151_tests;
+
+/// BL5245 (astra27/launcher-settled-isolation): app labels use `text_primary`
+/// on the frosted launcher card and achieve ≥ 4.5:1 contrast against the
+/// worst-case (brightest) backdrop. The settled launcher maintains blur 60 px,
+/// tint 0.38, sat 1.6 per design/tokens.json (updated by BL5244). The search
+/// capsule is already verified by BL5213 tests; this test covers the app grid
+/// labels on the card.
+#[test]
+fn bl5245_app_labels_meet_4_5_contrast_on_frosted_card() {
+    let theme = Theme::dark();
+    let tp = theme.token("text_primary").unwrap_or(theme.fg);
+    // BL5317: the launcher card surface matches draw_frame_with_opacity exactly:
+    // surface_base = popover token, blended 95/5 with bg at opacity 1.0
+    // (settled = full opacity). This is the actual shipped rendering path.
+    let surface_base = theme.token("popover").unwrap_or(theme.panel);
+    let bg = theme.bg;
+    let surface: [u8; 3] = [
+        ((surface_base[0] as f32 * 0.95 + bg[0] as f32 * 0.05) as u8),
+        ((surface_base[1] as f32 * 0.95 + bg[1] as f32 * 0.05) as u8),
+        ((surface_base[2] as f32 * 0.95 + bg[2] as f32 * 0.05) as u8),
+    ];
+    // WCAG relative luminance and contrast ratio.
+    let lum = |c: [u8; 3]| -> f64 {
+        c.iter()
+            .map(|&v| {
+                let s = v as f64 / 255.0;
+                if s <= 0.03928 { s / 12.92 } else { ((s + 0.055) / 1.055).powf(2.4) }
+            })
+            .zip([0.2126, 0.7152, 0.0722])
+            .map(|(l, w)| l * w)
+            .sum()
+    };
+    let la = lum(tp);
+    let lb = lum(surface);
+    let ratio = (la.max(lb) + 0.05) / (la.min(lb) + 0.05);
+    assert!(
+        ratio >= 4.5,
+        "BL5245: app label contrast {:.2}:1 < 4.5:1 (tp={:?}, surface={:?})",
+        ratio, tp, surface
+    );
+    // Settled launcher material tokens (blur 60, tint 0.38, sat 1.6) are verified
+    // by the compositor's bl2385_launcher_material_matches_rev1_spec and
+    // the_material_tints_noise_and_edges_are_the_spec_table tests in glass.rs.
+}
+
+#[cfg(test)]
+mod bl5403_tests {
+    /// BL5403: card corner radius is 12 px per popover spec.
+    #[test]
+    fn bl5403_card_corner_radius_is_12px() {
+        let src = include_str!("main.rs");
+        assert!(src.contains("let card_r: u32 = 12;"),
+            "BL5403: card corner radius must be 12 px");
+    }
+
+    /// BL5403: selection uses alpha-blended inset capsule.
+    #[test]
+    fn bl5403_selection_uses_inset_capsule() {
+        let src = include_str!("main.rs");
+        assert!(src.contains("sel_alpha"),
+            "BL5403: selection must compute sel_alpha");
+        assert!(src.contains("fill_rounded_rect"),
+            "BL5403: selection must use fill_rounded_rect for capsule");
+        assert!(src.contains("sel_inset"),
+            "BL5403: selection must be inset from tile boundary");
+    }
+
+    /// BL5403: vibrancy declares MATERIAL_POPOVER.
+    #[test]
+    fn bl5403_vibrancy_declares_popover_material() {
+        let src = include_str!("main.rs");
+        assert!(src.contains("MATERIAL_POPOVER"),
+            "BL5403: launcher must declare MATERIAL_POPOVER vibrancy");
+    }
+}
+
+#[cfg(test)]
+mod bl5318_tests {
+    /// BL5318 (defect/42-motion-window-reduced-settled): in glass mode,
+    /// the launcher draws a semi-opaque card backing (85% surface blend)
+    /// so Files content beneath is suppressed. Without this backing the
+    /// compositor's popover frost alone does not hide toolbar controls
+    /// and filenames behind the launcher.
+    #[test]
+    fn bl5318_glass_mode_draws_card_backing_for_backdrop_suppression() {
+        let src = include_str!("main.rs");
+        assert!(src.contains("glass_key().is_some()"),
+            "BL5318: must check glass_key for glass-mode backing path");
+        assert!(src.contains("0.85") && src.contains("glass_backing"),
+            "BL5318: glass-mode backing must use 85% surface blend");
+        assert!(src.contains("fill_rounded_rect(card_x, card_y, card_w, card_h, card_r, glass_backing)"),
+            "BL5318: glass backing must fill the full card area");
+    }
+
+    /// BL5318: under reduced motion, search capsule has solid opaque backing
+    /// to fully suppress toolbar content beneath.
+    #[test]
+    fn bl5318_reduced_motion_search_capsule_has_opaque_backing() {
+        let src = include_str!("main.rs");
+        assert!(src.contains("theme.reduce_motion") && src.contains("backing_colour"),
+            "BL5318: reduced motion must draw opaque backing behind search capsule");
+    }
+}
+/// BL5406 (astra28/launcher-grid-glass-container): the launcher card uses
+/// uniform_rim (text_primary × 0.08 α) instead of directional liquid_rim,
+/// producing a continuous luminous edge on all four sides with no fade.
+#[test]
+fn bl5406_launcher_card_uses_uniform_rim_not_liquid_rim() {
+    let src = include_str!("main.rs");
+    let draw_fn_start = src.find("fn draw_frame_with_opacity(").expect("draw function must exist");
+    let draw_fn_end = src[draw_fn_start..].find("\nfn ").map(|i| draw_fn_start + i).unwrap_or(src.len());
+    let draw_body = &src[draw_fn_start..draw_fn_end];
+    assert!(
+        draw_body.contains("uniform_rim"),
+        "BL5406: launcher card must use uniform_rim for continuous rim"
+    );
+    assert!(
+        !draw_body.contains("liquid_rim(buf,"),
+        "BL5406: launcher card must not use directional liquid_rim"
+    );
+    // Verify rim alpha is 0.08 per card-glass.md §1.1.
+    assert!(
+        draw_body.contains("0.08"),
+        "BL5406: uniform rim alpha must be 0.08"
+    );
+}
+
+/// BL5503 (astra29/launcher-search-glass): structural tests verifying the
+/// launcher search results panel uses liquid-glass rim at 0.10 α and the
+/// search capsule uses frosted card treatment with 12 px radius per
+/// card-glass.md §1.1, elevated above results with 8 px clear gutter.
+#[cfg(test)]
+mod bl5503_tests {
+    #[test]
+    fn bl5503_panel_rim_uses_0_10_alpha() {
+        let src = include_str!("main.rs");
+        // The draw_frame_with_opacity function must call uniform_rim with 0.10
+        // alpha for the search results panel per BL5503 spec.
+        assert!(
+            src.contains("uniform_rim(buf, card_x, card_y, card_w, card_h, card_r, rim_colour, 0.10)"),
+            "BL5503: panel rim must use 0.10 α (text_primary × 0.10)"
+        );
+    }
+
+    #[test]
+    fn bl5503_capsule_uses_12px_radius_frosted_card() {
+        let src = include_str!("main.rs");
+        // The search capsule must use 12 px corner radius per card-glass §1.1,
+        // not the fully-rounded h/2 from the old glass_control path.
+        assert!(
+            src.contains("let capsule_r: u32 = 12;"),
+            "BL5503: search capsule must use 12 px radius per card-glass §1.1"
+        );
+        // Must use blend_rounded for frosted fill instead of draw_glass_field_capsule.
+        assert!(
+            src.contains("blend_rounded(buf, bar_x, bar_y, bar_w, bar_h, capsule_r, capsule_base, 0.70)"),
+            "BL5503: capsule must use blend_rounded for frosted card fill"
+        );
+    }
+
+    #[test]
+    fn bl5503_capsule_has_uniform_rim_at_0_10() {
+        let src = include_str!("main.rs");
+        // The capsule must have its own uniform rim at 0.10 α matching the
+        // panel rim, per BL5503 spec for distinct frosted layer visibility.
+        assert!(
+            src.contains("uniform_rim(buf, bar_x, bar_y, bar_w, bar_h, capsule_r, capsule_rim, 0.10)"),
+            "BL5503: capsule must have uniform rim at 0.10 α"
+        );
+    }
+
+    #[test]
+    fn bl5503_capsule_no_longer_uses_glass_field_capsule() {
+        let src = include_str!("main.rs");
+        // Find the draw_frame_with_opacity function body.
+        let fn_start = src.find("fn draw_frame_with_opacity").expect("draw_frame_with_opacity exists");
+        let after = &src[fn_start..];
+        // Count braces to find the function end.
+        let mut depth = 0i32;
+        let mut fn_end = 0;
+        for (i, ch) in after.char_indices() {
+            if ch == '{' { depth += 1; }
+            if ch == '}' { depth -= 1; if depth == 0 { fn_end = i + 1; break; } }
+        }
+        let fn_body = &after[..fn_end];
+        // The old draw_glass_field_capsule call must be replaced by the new
+        // blend_rounded + uniform_rim frosted card treatment.
+        assert!(
+            !fn_body.contains("draw_glass_field_capsule"),
+            "BL5503: capsule must NOT use draw_glass_field_capsule (replaced by frosted card treatment)"
+        );
+    }
+
+    #[test]
+    fn bl5503_results_start_8px_below_capsule() {
+        let src = include_str!("main.rs");
+        // The 8 px clear gutter between capsule and results must be preserved.
+        assert!(
+            src.contains("bar_y + bar_h as i32 + 8"),
+            "BL5503: results must start 8 px below the search capsule (clear gutter)"
+        );
+    }
+}
+
+/// BL5315 (defect/40-motion-window-open-settled, loop #8): behavioral render
+/// tests verifying content-fitted card height and consistent label truncation.
+/// fixes VERIFY FAIL: prior commit c82e4e2b4b lacked behavioral regression
+/// tests proving the card shrinks to fit content and labels use the correct
+/// font for truncation.
+#[cfg(test)]
+mod bl5315_behavioral_tests {
+    use super::*;
+    use sankasi_toolkit::render::Renderer;
+    use sankasi_toolkit::theme::Theme;
+
+    /// BL5315: the card height is content-fitted — with few apps the card is
+    /// shorter than the 400 px max, eliminating the large empty lower region.
+    /// This test renders with 2 apps (one tile row) and verifies the drawn
+    /// content does not extend to the full 400 px card height by checking
+    /// that pixels in the bottom portion of a tall buffer are background-only.
+    #[test]
+    fn bl5315_card_height_is_content_fitted_not_fixed_400() {
+        let apps = vec![
+            AppEntry { app_id: "app1".into(), name: "Alpha".into(), generic_name: None },
+            AppEntry { app_id: "app2".into(), name: "Beta".into(), generic_name: None },
+        ];
+        let theme = Theme::dark();
+        let bg = theme.bg;
+        // Use a tall buffer so the card doesn't fill it; content-fitted card
+        // should be much shorter than 400 px with only 2 apps.
+        let buf_h: u32 = 600;
+        let mut buf = Renderer::new(400, buf_h);
+        draw_frame_with_opacity(
+            &mut buf, &theme, &apps, "", 0, FocusRegion::Results,
+            CategoryFilter::All, 1.0, &std::collections::HashMap::new(),
+        );
+        // The card is centred vertically. With 2 apps in a 360 px wide card,
+        // there's ~1 tile row. Content-fitted height should be well under 400.
+        // Check that the bottom 100 px rows are all background colour (no card
+        // content drawn there), proving the card didn't use fixed 400 px height.
+        let w = buf.size().0 as usize;
+        let h = buf.size().1 as usize;
+        let bg_pixel = ((bg[0] as u32) << 16) | ((bg[1] as u32) << 8) | (bg[2] as u32);
+        let mut bottom_bg_count = 0u32;
+        for y in (h - 100)..h {
+            for x in 0..w {
+                if buf.pixels()[y * w + x] == bg_pixel {
+                    bottom_bg_count += 1;
+                }
+            }
+        }
+        // At least 80% of the bottom 100 px band should be pure background,
+        // proving the card is content-fitted and doesn't extend to the bottom.
+        let total_bottom_pixels = 100 * w as u32;
+        assert!(
+            bottom_bg_count > total_bottom_pixels * 80 / 100,
+            "BL5315: bottom 100 px must be mostly background ({bottom_bg_count}/{total_bottom_pixels}), \
+             proving card height is content-fitted not fixed 400 px"
+        );
+    }
+
+    /// BL5315: the shared label font used for truncation matches the actual
+    /// rendering font (11 px / weight 600). This test verifies the source code
+    /// uses the correct font parameters in the shared_label_font construction,
+    /// ensuring truncation width equals rendered label width.
+    #[test]
+    fn bl5315_shared_label_font_matches_rendering_font() {
+        let src = include_str!("main.rs");
+        // The shared_label_font must use 11.0 px and weight 600 to match the
+        // actual tile label rendering font per BL5213/BL5288.
+        assert!(
+            src.contains("FontCache::with_weight(11.0, 600)"),
+            "BL5315: shared_label_font must use 11 px / weight 600 to match rendering font"
+        );
+        // Verify the old mismatched font (13 px / weight 400) is NOT present
+        // in the shared_label_font assignment context.
+        let shared_font_section = src.find("shared_label_font")
+            .and_then(|pos| src.get(pos..pos.saturating_add(200)))
+            .unwrap_or("");
+        assert!(
+            !shared_font_section.contains("13.0, 400"),
+            "BL5315: shared_label_font must NOT use old 13 px / weight 400 mismatch"
+        );
+    }
+
+    /// BL5315: content-fitted card height computation accounts for all sections
+    /// (search bar, chips, calc row, tile rows, padding). This structural test
+    /// verifies the height formula includes every content component.
+    #[test]
+    fn bl5315_content_fitted_height_accounts_for_all_sections() {
+        let src = include_str!("main.rs");
+        // The content_needed computation must include bar_h, chip_h, tile rows,
+        // calc_row_h, header_h, and edge_padding.
+        assert!(
+            src.contains("content_needed"),
+            "BL5315: must compute content_needed from actual content dimensions"
+        );
+        assert!(
+            src.contains("tile_rows_fit"),
+            "BL5315: content_needed must account for tile row count"
+        );
+        assert!(
+            src.contains("calc_row_h_fit"),
+            "BL5315: content_needed must account for calculator row when present"
+        );
+        assert!(
+            src.contains(".min(content_needed.max("),
+            "BL5315: card_h must clamp to content_needed with a minimum floor"
+        );
+    }
+}

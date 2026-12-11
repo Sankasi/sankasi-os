@@ -260,4 +260,12 @@ fn bl5210_status_button_rim_follows_capsule_geometry_on_all_edges() {
     let avg = (top_lum + bottom_lum + left_lum + right_lum) / 4;
     let max_dev = [top_lum, bottom_lum, left_lum, right_lum].iter().map(|&l| l.abs_diff(avg)).max().unwrap();
     assert!(max_dev < avg / 3, "BL5210: rim must be roughly uniform around capsule (max deviation {max_dev} from avg {avg})");
+
+    // BL5210 reopen fix: the rim must be a 1 px stroke, not a filled inset
+    // capsule. Sample 2 px inside the edge — that pixel must match the glass
+    // fill (darker than the rim), proving only the outermost pixel is lit.
+    let inner_top = pm.pixel(24, 10).unwrap();
+    let inner_top_lum = inner_top.red() as u32 + inner_top.green() as u32 + inner_top.blue() as u32;
+    assert!(inner_top_lum < top_lum,
+        "BL5210: pixel 2px inside rim ({inner_top_lum}) must be darker than rim ({top_lum}), proving 1px stroke not filled capsule");
 }

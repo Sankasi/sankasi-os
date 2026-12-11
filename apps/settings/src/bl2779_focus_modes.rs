@@ -70,9 +70,10 @@ pub const CONFIG_FILE: &str = "focus-modes.json";
 // ---------------------------------------------------------------------------
 
 /// How notifications behave when a focus mode is active.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum NotificationBehaviour {
     /// Silence all notifications.
+    #[default]
     SilenceAll,
     /// Allow only priority contacts/apps.
     AllowPriority,
@@ -88,11 +89,6 @@ impl NotificationBehaviour {
     }
 }
 
-impl Default for NotificationBehaviour {
-    fn default() -> Self {
-        Self::SilenceAll
-    }
-}
 
 // ---------------------------------------------------------------------------
 // Focus mode
@@ -792,7 +788,7 @@ pub fn sync_focus_profiles_to_desktop_json(modes: &[FocusMode], active_id: Optio
 fn sync_focus_profiles_to_path(path: &Path, modes: &[FocusMode], active_id: Option<&str>) -> Result<(), String> {
 
     // Read existing desktop.json or start with empty object.
-    let mut root: serde_json::Value = std::fs::read_to_string(&path)
+    let mut root: serde_json::Value = std::fs::read_to_string(path)
         .ok()
         .and_then(|t| serde_json::from_str(&t).ok())
         .unwrap_or(serde_json::json!({}));
@@ -832,7 +828,7 @@ fn sync_focus_profiles_to_path(path: &Path, modes: &[FocusMode], active_id: Opti
     let json = serde_json::to_string_pretty(&root).map_err(|e| format!("serialize error: {}", e))?;
     let tmp = path.with_extension("json.tmp");
     std::fs::write(&tmp, &json).map_err(|e| format!("write error: {}", e))?;
-    std::fs::rename(&tmp, &path).map_err(|e| format!("rename error: {}", e))?;
+    std::fs::rename(tmp, path).map_err(|e| format!("rename error: {}", e))?;
 
     // Signal the notifications daemon to re-read immediately.
     let _ = std::process::Command::new("pkill")

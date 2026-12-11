@@ -353,6 +353,7 @@ uniform vec4 u_adapt;      // the bar material's adaptation: mode (0 none, 1 dar
 uniform float u_noise;     // the material's grain amplitude in backdrop levels / 255 (glass::backdrop_noise_amp)
 uniform vec4 u_clamp;      // BL2253: the tint clamp: mix, then the tint colour (glass::TintClamp), 0 for none
 uniform float u_dlift;     // BL4082: the dark-elevation surface lift: linear-light amount added to the covered surface after the tint and the ink (0 for none)
+uniform float u_force;     // BL5151: 1.0 for force_frost surfaces (launcher, Control Centre, top bar) — backdrop -> frost -> client pixels so opaque content stays visible but window text behind is never readable
 vec3 edge_lin(vec3 c) { return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), c)); }
 vec3 edge_enc(vec3 l) { l = clamp(l, 0.0, 1.0); return mix(l * 12.92, 1.055 * pow(l, vec3(1.0 / 2.4)) - 0.055, step(vec3(0.0031308), l)); }
 float grain(vec2 p) {
@@ -399,8 +400,18 @@ void main() {
         vec2 q = abs(pc) - (hs - vec2(cr));
         cov = clamp(0.5 - (corner_norm(max(q, vec2(0.0)), cr) - cr), 0.0, 1.0);
     }
-    vec3 rgb = o.rgb + b * f * (1.0 - o.a);
-    float oa = 1.0 - (1.0 - o.a) * (1.0 - f);
+// BL5151/BL5460: force_frost surfaces (launcher, top bar, Control Centre) must show
+    // the blurred backdrop BEHIND their content so window text behind them is never readable,
+    // but the surface's OWN client pixels (icons, clock, labels) must remain visible on top.
+    // Compositing order: backdrop -> frost tint -> client pixels.
+    // For non-forced surfaces the original alpha-weighted blend is preserved.
+    // For forced surfaces: the base colour is the blurred backdrop (not the live scene),
+    // then the client is composited over it using its own alpha.
+    vec3 base = mix(vec3(0.0), b, u_force);           // forced: backdrop; normal: black (unused below)
+    float frost_a = mix(f, 1.0, u_force);              // forced: full frost weight
+    vec3 frosted = mix(base, b, frost_a);              // apply frost tint to the base
+    vec3 rgb = mix(frosted, o.rgb, o.a);               // client pixels on top of frosted base
+    float oa = mix(1.0 - (1.0 - o.a) * (1.0 - f), max(o.a, frost_a), u_force);
     if (u_dlift > 0.0 && o.a >= 0.5 && oa > 0.0) {
         // glass::add_surface_lift: the covered surface, after the tint and the ink
         vec3 un = clamp(rgb / oa, 0.0, 1.0);
@@ -2270,6 +2281,7 @@ impl Scene {
         noise: f32,
         clamp: Option<crate::shell::glass::TintClamp>,
         lift: f32,
+        force: bool,
     ) -> Result<()> {
         let tex = self
             .layer_tex
@@ -2309,6 +2321,7 @@ impl Scene {
             gl.uniform_1_f32(gl.get_uniform_location(p, "u_noise").as_ref(), noise);
             set4(gl, p, "u_clamp", clamp_uniform(clamp));
             gl.uniform_1_f32(gl.get_uniform_location(p, "u_dlift").as_ref(), lift);
+            gl.uniform_1_f32(gl.get_uniform_location(p, "u_force").as_ref(), if force { 1.0 } else { 0.0 });
             bind_tex(gl, p, "u_img", 0, tex);
             bind_tex(gl, p, "u_blur", 1, blur);
             gl.draw_arrays(glow::TRIANGLE_STRIP, 0, 4);

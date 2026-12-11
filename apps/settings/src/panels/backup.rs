@@ -144,12 +144,12 @@ pub fn next_run_preview(schedule: Schedule, hour: u32, minute: u32, now: SimpleD
 // ---------------------------------------------------------------------------
 
 thread_local! {
-    static DESTINATIONS: std::cell::RefCell<Vec<BackupDestination>> = std::cell::RefCell::new(Vec::new());
-    static SCHEDULE: std::cell::Cell<Schedule> = std::cell::Cell::new(Schedule::Daily);
-    static HOUR: std::cell::Cell<u32> = std::cell::Cell::new(2);
-    static MINUTE: std::cell::Cell<u32> = std::cell::Cell::new(0);
-    static RETENTION: std::cell::Cell<u32> = std::cell::Cell::new(7);
-    static ADD_ERROR: std::cell::RefCell<Option<String>> = std::cell::RefCell::new(None);
+    static DESTINATIONS: std::cell::RefCell<Vec<BackupDestination>> = const { std::cell::RefCell::new(Vec::new()) };
+    static SCHEDULE: std::cell::Cell<Schedule> = const { std::cell::Cell::new(Schedule::Daily) };
+    static HOUR: std::cell::Cell<u32> = const { std::cell::Cell::new(2) };
+    static MINUTE: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    static RETENTION: std::cell::Cell<u32> = const { std::cell::Cell::new(7) };
+    static ADD_ERROR: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
 }
 
 /// Minimum retention versions.

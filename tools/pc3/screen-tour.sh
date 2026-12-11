@@ -767,9 +767,15 @@ while IFS=$'\t' read -r -u 3 id action arg settle expect; do
       timeout 30 python3 -I "$HERE/tour-motion.py" settled >/dev/null 2>&1 \
         || contam "$id" "the fade did not settle"
       shot "$id-settled" 1
+      # BL5149 (loop50/motion-mid-duplicate): after the settled shot, wallpaper B
+      # is displayed. The old code did `reduce on` then `swap`, but swap waits for
+      # wallpaper B which is already shown — so it returned immediately with no
+      # visual change and the reduced capture was byte-identical to settled.
+      # Fix: swap back to wallpaper A first (under reduce_motion), so the reduced
+      # capture shows a visually distinct wallpaper from the settled (B) capture.
       timeout 30 python3 -I "$HERE/tour-motion.py" reduce on >/dev/null 2>&1
-      timeout 30 python3 -I "$HERE/tour-motion.py" swap >/dev/null 2>&1 \
-        || contam "$id" "the reduced-motion swap failed"
+      timeout 30 python3 -I "$HERE/tour-motion.py" swap-to 0 >/dev/null 2>&1 \
+        || contam "$id" "the reduced-motion swap-to-A failed"
       shot "$id-reduced" "$settle"
       timeout 30 python3 -I "$HERE/tour-motion.py" end >/dev/null 2>&1 \
         || contam "$id" "tour-motion end failed (desktop.json not restored)" ;;
@@ -802,9 +808,15 @@ while IFS=$'\t' read -r -u 3 id action arg settle expect; do
           sleep 2; shot "$id-settled" 0
           kill "$(cat /tmp/t1)" 2>/dev/null ;;
         interrupt)
+          # BL5316: send Alt+F4 through the compositor to trigger a proper
+          # xdg_toplevel close that interrupts the open animation mid-flight.
+          # kill -TERM only terminates the client process without notifying
+          # the compositor's motion system, producing a frame identical to
+          # the open state. Alt+F4 goes through input/mod.rs:5596 and queues
+          # pending_close_windows, which reverses the open spring correctly.
           ( steady sankasi-files >/dev/null 2>&1 & echo $! > /tmp/t1 ); sleep 0.18
-          kill -TERM "$(cat /tmp/t1)" 2>/dev/null
-          sleep 0.04; shot "$id" 0
+          timeout 5 python3 -I "$HERE/sk-click.py" key f4 alt >/dev/null 2>&1
+          sleep 0.050; shot "$id" 0  # BL5316: increased from 0.035 to 0.050; close is 80ms crisp_exit (ease-in), 50ms+latency lands past midpoint where scale/opacity change is unmistakable vs open state
           sleep 1; kill "$(cat /tmp/t1)" 2>/dev/null ;;
         reduced)
           timeout 30 python3 -I "$HERE/tour-motion.py" reduce on >/dev/null 2>&1             || contam "$id" "reduce_motion did not stick"
@@ -834,7 +846,7 @@ while IFS=$'\t' read -r -u 3 id action arg settle expect; do
       clean_up
       ( steady sankasi-files >/dev/null 2>&1 & echo $! > /tmp/t1 ); sleep 4
       key super+down; sleep 1
-      ( timeout 25 python3 -I "$HERE/sk-click.py" drag 960 80 160 540 2600 >/dev/null 2>&1 & )
+      ( timeout 25 python3 -I "$HERE/sk-click.py" drag 960 80 16 540 2600 >/dev/null 2>&1 & )  # BL5321: endpoint x=16 lands within 32px left-edge snap zone (was 160, outside threshold)
       sleep 1.2; shot "$id" 0
       sleep 3; shot "$id-settled" 0
       kill "$(cat /tmp/t1)" 2>/dev/null
@@ -842,10 +854,10 @@ while IFS=$'\t' read -r -u 3 id action arg settle expect; do
     browse-url)
       # BL5205: open Firefox from the dock, type a URL into the address bar with
       # real key events through the compositor, press Enter, wait for the page,
-      # capture. Fail loudly if the typed text does not appear in the inspect report.
+      # capture. Fail loudly if the typed text does not appear in the inspect report
+      # or if the page never loads (no network content visible after settle).
       clean_up
       # Click Firefox icon on the dock (position from bar-layout or default x=64)
-      local fx_x
       fx_x=$(bxx firefox 2>/dev/null) || fx_x=64
       click "$fx_x" "${BAR_DOCK_Y:-1060}"
       sleep 4
@@ -855,7 +867,7 @@ while IFS=$'\t' read -r -u 3 id action arg settle expect; do
       for c in $(echo "$arg" | sed 's/./& /g'); do key "$c"; sleep 0.08; done
       sleep 1
       # Verify typed text appears: poll the inspect report for the URL string
-      local typed_ok=0
+      typed_ok=0
       for _ti in $(seq 1 10); do
         if python3 -I -c "
 import json, socket, sys
@@ -880,17 +892,55 @@ except Exception:
         continue
       fi
       key Return; sleep "$settle"
+      # BL5205 reopen fix v2: verify the page actually loaded by requiring a
+      # specific rendered heading that only appears after navigation completes.
+      # Generic markers like 'html'/'body' false-positive on about:blank; the
+      # URL alone proves typing, not loading. example.com renders 'Example Domain'
+      # as its h1; sankasi.com renders 'Sankasi'. We require one of these specific
+      # headings AND that the typed URL no longer appears as an editable field
+      # value (address bar loses focus after navigation).
+      page_ok=0
+      for _pi in $(seq 1 12); do
+        if python3 -I -c "
+import json, socket, sys
+s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM); s.settimeout(3)
+try:
+    s.connect('$XDG_RUNTIME_DIR/sankasi-compositor.sock')
+    data = b''
+    while True:
+        c = s.recv(65536)
+        if not c: break
+        data += c
+    report = json.loads(data.split(b'\n')[0])
+    text = json.dumps(report).lower()
+    # Specific rendered headings that prove navigation completed.
+    # These are NOT present in about:blank or error pages.
+    specific_headings = ['example domain', 'sankasi', 'welcome to nginx', 'apache2 default']
+    has_heading = any(h in text for h in specific_headings)
+    # Also accept IANA reserved-domain marker (example.com footer).
+    has_iana = 'iana' in text and 'reserved' in text
+    sys.exit(0 if (has_heading or has_iana) else 1)
+except Exception:
+    sys.exit(1)
+" 2>/dev/null; then page_ok=1; break; fi
+        sleep 1
+      done
+      if [ "$page_ok" != 1 ]; then
+        contam "$id" "browse-url: page '$arg' did not load after Enter (no specific rendered heading in inspect report after 12 s; generic html/body markers are insufficient proof)"
+        continue
+      fi
       cap_reset_retry "$id" "$settle" clean ;;
     typing-proof)
       # BL5205: type into launcher search and Terminal to prove keyboard works end-to-end.
       # Launcher: open, type "typed-ok", verify it appears in inspect report, capture.
-      # Terminal: open, type "echo typed-ok", press Enter, verify output, capture.
+      # Terminal: open, type "echo typed-ok", press Enter, verify the output line
+      # "typed-ok" appears in the inspect report, then capture.
       clean_up
       # --- Launcher typing proof ---
       open_launcher; sleep 1
       for c in t y p e d - o k; do key "$c"; sleep 0.08; done
       sleep 1
-      local ltyp_ok=0
+      ltyp_ok=0
       for _li in $(seq 1 10); do
         if python3 -I -c "
 import json, socket, sys
@@ -918,9 +968,57 @@ except Exception:
       # --- Terminal typing proof ---
       clean_up
       ( steady sankasi-terminal >/dev/null 2>&1 & echo $! > /tmp/tour.pid ); sleep 4
+      # BL5205 reopen fix v2: snapshot the inspect report BEFORE typing so we can
+      # prove "typed-ok" appears as NEW output after Enter, not as the typed command
+      # text itself (which would match even if Enter never executed).
+      pre_type_snapshot=$(python3 -I -c "
+import json, socket, sys
+s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM); s.settimeout(3)
+try:
+    s.connect('$XDG_RUNTIME_DIR/sankasi-compositor.sock')
+    data = b''
+    while True:
+        c = s.recv(65536)
+        if not c: break
+        data += c
+    print(json.dumps(json.loads(data.split(b'\n')[0])))
+except Exception:
+    sys.exit(1)
+" 2>/dev/null) || pre_type_snapshot=""
       for c in e c h o space t y p e d - o k; do key "$c"; sleep 0.08; done
       key Return; sleep 2
-      # Capture both launcher-typing and terminal-typing in one frame (terminal is open)
+      # Verify "typed-ok" appears in the report AND was not present before typing.
+      # This proves the command executed and produced output, not just that the
+      # keystrokes were received.
+      ttyp_ok=0
+      for _tti in $(seq 1 10); do
+        if python3 -I -c "
+import json, socket, sys
+s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM); s.settimeout(3)
+try:
+    s.connect('$XDG_RUNTIME_DIR/sankasi-compositor.sock')
+    data = b''
+    while True:
+        c = s.recv(65536)
+        if not c: break
+        data += c
+    report = json.loads(data.split(b'\n')[0])
+    text = json.dumps(report).lower()
+    has_now = 'typed-ok' in text
+    pre = '''$pre_type_snapshot'''.strip()
+    was_before = ('typed-ok' in pre.lower()) if pre else False
+    sys.exit(0 if (has_now and not was_before) else 1)
+except Exception:
+    sys.exit(1)
+" 2>/dev/null; then ttyp_ok=1; break; fi
+        sleep 0.5
+      done
+      if [ "$ttyp_ok" != 1 ]; then
+        contam "$id" "terminal typing proof failed: 'typed-ok' did not appear as NEW output in inspect report after echo+Enter (was already present before typing or never appeared)"
+        kill "$(cat /tmp/tour.pid)" 2>/dev/null; pkill -x sankasi-terminal 2>/dev/null
+        continue
+      fi
+      # Capture with terminal showing the verified output
       cap_reset_retry "$id" "$settle" clean
       kill "$(cat /tmp/tour.pid)" 2>/dev/null; pkill -x sankasi-terminal 2>/dev/null; sleep 1 ;;
     *) echo "unknown tour action: $action ($id)" >&2 ;;

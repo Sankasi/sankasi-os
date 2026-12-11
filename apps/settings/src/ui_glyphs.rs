@@ -57,7 +57,8 @@ pub fn draw_glyph(buf: &mut Renderer, g: Glyph, size: u32, x: i32, y: i32, c: [u
     let bmp = GLYPHS.with(|m| m.borrow_mut().entry((g, size, scale, c)).or_insert_with(|| svg_icon(svg_of(g), size, scale, c)).clone());
     let Some(mut bmp) = bmp else { return };
     if alpha < 1.0 {
-        for px in bmp.pixels.chunks_exact_mut(4) {
+        // BL5276: chunks_exact_mut with constant chunk size 4 for RGBA pixels
+        for px in bmp.pixels.as_chunks_mut::<4>().0 {
             px[3] = (px[3] as f32 * alpha).round() as u8;
         }
     }

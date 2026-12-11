@@ -486,7 +486,7 @@ pub fn scan_user_apps(dirs: &[PathBuf]) -> Vec<DesktopEntry> {
         }
     }
     let mut out: Vec<DesktopEntry> = seen.into_values().filter(|e| e.is_user_app()).collect();
-    out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    out.sort_by_key(|a| a.name.to_lowercase());
     out
 }
 

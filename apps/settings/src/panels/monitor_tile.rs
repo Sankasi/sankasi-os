@@ -138,8 +138,20 @@ pub(crate) fn draw_tile(buf: &mut Renderer, theme: &Theme, font: &mut FontCache,
     }
     // a dragged tile is drawn in a scratch copy of what is under it and laid back at 80 %
     let under: Option<Vec<u32>> = t.dragging.then(|| buf.pixels().to_vec());
-    // the bezel: a flat border-colour plate (hover `text_secondary`, pointer-selected `text_primary`, the Identify pulse the accent)
-    let mut bezel = if t.selected { primary_ink } else if t.hover { secondary } else { border };
+    // BL5296: the bezel uses `border` when keyboard focus is active so the blue
+    // focus_ring token colour is clearly distinguishable from selection. A white
+    // bezel (primary_ink) on a selected tile produced a "heavy white perimeter"
+    // that visually competed with the focus ring. Selection is still signalled
+    // by the accent badge and caption colour; the bezel stays neutral under focus.
+    let mut bezel = if t.focus_ring {
+        border
+    } else if t.selected {
+        primary_ink
+    } else if t.hover {
+        secondary
+    } else {
+        border
+    };
     if t.flash > 0.0 {
         bezel = sankasi_toolkit::anim::mix(bezel, accent, t.flash.clamp(0.0, 1.0));
     }
@@ -211,7 +223,7 @@ pub(crate) fn draw_tile(buf: &mut Renderer, theme: &Theme, font: &mut FontCache,
         let name = fit_row_text(font, t.name, (t.caption_w - 8).max(16) as u32);
         draw_text(buf, font, cap_x, cap_cy - CAPTION_LINE, &name, if t.selected { accent } else { primary_ink });
         let dw = font.measure(&detail).ceil() as i32;
-        let dx = (cap_x + (t.caption_w - 8).max(16) as i32).max(cap_x) - dw;
+        let dx = (cap_x + (t.caption_w - 8).max(16)).max(cap_x) - dw;
         draw_text(buf, font, dx, cap_cy + CAPTION_LINE_GAP, &detail, muted);
     } else {
         // the caption: the model name (the connector when no model is known) and the effective resolution, centred under the stand

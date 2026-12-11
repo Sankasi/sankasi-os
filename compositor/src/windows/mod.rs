@@ -24,10 +24,10 @@ pub mod collection;
 pub mod motion;
 
 /// Top bar height in logical pixels (status bar / command bar).
-/// BL1399: matches design/tokens.json chrome.top_bar.height = 28; the rendered top bar
-/// (shell/top-bar-native BAR_HEIGHT) is 28 px logical. The real reserve is the top bar
-/// surface's exclusive zone (`top_reserve`); this is the fallback before that surface exists.
-pub const TOP_BAR_HEIGHT: u32 = 28;
+/// BL5401: 36 px with 6 px vertical padding around control capsules (capsule height ≤ 24 px),
+/// matching shell/top-bar-native BAR_HEIGHT. The real reserve is the top bar surface's
+/// exclusive zone (`top_reserve`); this is the fallback before that surface exists.
+pub const TOP_BAR_HEIGHT: u32 = 36;
 
 /// Bottom dock height in logical pixels.
 /// Matches design/tokens.json shell.dock.height = 56.
@@ -571,18 +571,22 @@ pub fn snap_rect(state: &CompositorState, chrome: bool, right: bool) -> Rect {
         height: a.height.saturating_sub(2 * mg),
     };
     let half = m.width / 2;
+    // BL5434 (astra28/snap-settled-bounds): 4 px inset on each side of the split so
+    // two adjacent tiles share an 8 px gutter between them. The outer edges already
+    // carry SNAP_MARGIN from the work area, so only the shared edge needs adjustment.
+    const SHARED_GUTTER_HALF: u32 = 4;
     if right {
         Rect {
-            x: m.x + half as i32,
+            x: m.x + half as i32 + SHARED_GUTTER_HALF as i32,
             y: m.y,
-            width: m.width - half,
+            width: (m.width - half).saturating_sub(SHARED_GUTTER_HALF),
             height: m.height,
         }
     } else {
         Rect {
             x: m.x,
             y: m.y,
-            width: half,
+            width: half.saturating_sub(SHARED_GUTTER_HALF),
             height: m.height,
         }
     }
@@ -3953,6 +3957,10 @@ mod bl2123_tests;
 #[cfg(test)]
 #[path = "bl2416_tests.rs"]
 mod bl2416_tests;
+
+#[cfg(test)]
+#[path = "bl5310_tests.rs"]
+mod bl5310_tests;
 
 #[cfg(test)]
 mod collection_tests;

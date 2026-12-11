@@ -856,7 +856,7 @@ pub fn total_ram_from(meminfo: &str) -> Option<String> {
 /// Root filesystem disk usage as "used / total" (e.g. "45 GiB / 120 GiB"), or "Unknown" on failure.
 pub fn disk_usage() -> String {
  let mut stat = unsafe { std::mem::zeroed::<libc::statvfs>() };
- let rc = unsafe { libc::statvfs(b"/\0".as_ptr() as *const libc::c_char, &mut stat) };
+ let rc = unsafe { libc::statvfs(c"/".as_ptr(), &mut stat) };
  if rc == 0 {
  let block_size = stat.f_frsize as u64;
  let total = stat.f_blocks * block_size;
@@ -914,7 +914,7 @@ pub fn group_wallpapers(names: &[String]) -> Vec<String> {
         let key = wallpaper_group_key(n);
         let stem = wallpaper_stem(n);
         let res = stem.strip_prefix(&format!("{key}-")).and_then(|r| r.parse::<u32>().ok()).unwrap_or(0);
-        let better = groups.get(&key).map_or(true, |(r, _)| res > *r);
+        let better = groups.get(&key).is_none_or(|(r, _)| res > *r);
         if better {
             groups.insert(key, (res, n.clone()));
         }
@@ -2470,7 +2470,7 @@ pub fn enumerate_mounts() -> Vec<MountInfo> {
 /// Fallback: just the root filesystem when /proc/mounts is unavailable.
 fn root_mount_fallback() -> Vec<MountInfo> {
     let mut stat = unsafe { std::mem::zeroed::<libc::statvfs>() };
-    let rc = unsafe { libc::statvfs(b"/\0".as_ptr() as *const libc::c_char, &mut stat) };
+    let rc = unsafe { libc::statvfs(c"/".as_ptr(), &mut stat) };
     if rc != 0 { return Vec::new(); }
     let block_size = stat.f_frsize as u64;
     let total = stat.f_blocks * block_size;
@@ -2514,14 +2514,7 @@ pub fn verify_preinstall_manifest() -> sankasi_preinstall_manifest::ManifestDiff
                 // dpkg status file uses "Package: name" lines for installed packages.
                 contents
                     .lines()
-                    .filter_map(|line| {
-                        let trimmed = line.trim();
-                        if let Some(pkg) = trimmed.strip_prefix("Package:") {
-                            Some(pkg.trim().to_string())
-                        } else {
-                            None
-                        }
-                    })
+                    .filter_map(|line| line.trim().strip_prefix("Package:").map(|pkg| pkg.trim().to_string()))
                     .collect::<Vec<_>>()
             }
             Err(_) => Vec::new(),

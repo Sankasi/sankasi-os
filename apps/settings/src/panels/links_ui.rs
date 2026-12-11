@@ -317,7 +317,7 @@ fn blur_region(buf: &mut Renderer, x: i32, y: i32, w: i32, h: i32, radius: i32) 
     let r = ((radius as f32 * k) / 2.0).round().max(1.0) as i32;
     let (rw, rh) = ((x1 - x0) as usize, (y1 - y0) as usize);
     let p = buf.pixels_mut();
-    let at = |i: usize, j: usize| ((y0 as usize + j) * pw as usize + x0 as usize + i) as usize;
+    let at = |i: usize, j: usize| (y0 as usize + j) * pw as usize + x0 as usize + i;
     let mut tmp = vec![[0u32; 3]; rw * rh];
     for j in 0..rh {
         for i in 0..rw {
@@ -393,7 +393,7 @@ pub fn draw_toasts(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, now:
     let reduced = theme.reduce_motion;
     // follow the reset flow: a new undo opens a toast, its end (used, or the window ran out) starts the exit
     // BL4900: an appearance change's revert toast shares this slot when no reset is on offer.
-    let label = crate::pane_reset::toast_label().or_else(|| crate::appearance_change::toast_label());
+    let label = crate::pane_reset::toast_label().or_else(crate::appearance_change::toast_label);
     TOASTS.with(|t| {
         let mut t = t.borrow_mut();
         match (label.as_ref(), t.undo.as_mut()) {
@@ -482,6 +482,15 @@ pub fn draw_footer(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, pane
     let (ww, wh) = (ww as i32, wh as i32);
     let band = sankasi_toolkit::window_focus::glass_tint(theme, 0.22).unwrap_or_else(|| theme.token("panel").unwrap_or(theme.panel));
     let band_w = (right + 16).min(ww) - left;
+    // BL5194: clear separation between scrolling content and fixed footer.
+    // Draw a 4 px gradient shadow above the border so the footer reads as a
+    // distinct layer rather than a hairline on the same surface.
+    let shadow_c = if theme.dark { [0, 0, 0] } else { [0, 0, 0] };
+    for i in 0..4 {
+        let alpha = ((4 - i) as f32 / 4.0 * 0.12).clamp(0.0, 1.0);
+        let c = sankasi_toolkit::anim::mix(band, shadow_c, alpha);
+        buf.fill_rect(left, wh - FOOTER_H - 4 + i, band_w.max(0) as u32, 1, c);
+    }
     buf.fill_rect(left, wh - FOOTER_H, band_w.max(0) as u32, FOOTER_H as u32, band);
     buf.fill_rect(left, wh - FOOTER_H, band_w.max(0) as u32, 1, border(theme));
     let lw = role_w(font, Role::Headline, RESET_LABEL);

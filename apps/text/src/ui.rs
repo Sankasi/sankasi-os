@@ -195,9 +195,9 @@ pub fn run(args: &[String]) -> Result<(), String> {
         }
         if redraw {
             // BL4416: the window is glass: the one toolkit helper draws it twice (root black, white) and presents the alpha frame
-            // BL5166 (owner/card-glass-adopt-terminal-text): declare the editor canvas as a
-            // frosted card region (material 4) with clear gutters per docs/design/card-glass.md
-            // §2.1: 12 px left/right/top/bottom margins around the editing area.
+            // BL5166: per card-glass.md §3.2, Text Editor's document canvas is
+            // window_canvas (MATERIAL_BODY), not a frosted card. The 12 px margins
+            // define the clear gutter around the editing area per §2.1.
             if sankasi_toolkit::vibrancy::glass_wanted(window.vibrancy_supported(), &theme) {
                 let (rw, rh) = renderer.size();
                 let margin = 12i32;
@@ -206,7 +206,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
                 let card_w = (rw as i32 - 2 * margin).max(0) as u32;
                 let card_h = (rh as i32 - 2 * margin).max(0) as u32;
                 if card_w > 0 && card_h > 0 {
-                    window.set_vibrancy(&[(card_x, card_y, card_w, card_h, sankasi_toolkit::vibrancy::MATERIAL_CARD)]);
+                    window.set_vibrancy(&[(card_x, card_y, card_w, card_h, sankasi_toolkit::vibrancy::MATERIAL_BODY)]);
                 } else {
                     window.set_vibrancy(&[]);
                 }
@@ -310,21 +310,25 @@ mod bl4924_tests {
 
 #[cfg(test)]
 mod bl5166_tests {
-    /// BL5166: Text editor canvas card region uses MATERIAL_CARD with 12 px margins.
+    /// BL5166: per card-glass.md §3.2, Text Editor's document canvas is
+    /// window_canvas (MATERIAL_BODY), not a frosted card. The 12 px margins
+    /// define the clear gutter around the editing area per §2.1.
     #[test]
-    fn bl5166_text_editor_card_region_uses_material_card() {
+    fn bl5166_text_editor_canvas_uses_window_canvas_material() {
         let (rw, rh) = (800u32, 600u32);
         let margin = 12i32;
         let card_x = margin;
         let card_y = margin;
         let card_w = (rw as i32 - 2 * margin).max(0) as u32;
         let card_h = (rh as i32 - 2 * margin).max(0) as u32;
-        assert!(card_w > 0, "BL5166: text editor card width must be positive");
-        assert!(card_h > 0, "BL5166: text editor card height must be positive");
-        assert_eq!(card_x, 12, "BL5166: text editor card left margin must be 12 px");
-        assert_eq!(card_y, 12, "BL5166: text editor card top margin must be 12 px");
-        assert_eq!(card_w, rw - 24, "BL5166: text editor card width must leave 12 px gutters");
-        assert_eq!(card_h, rh - 24, "BL5166: text editor card height must leave 12 px gutters");
-        assert_eq!(sankasi_toolkit::vibrancy::MATERIAL_CARD, 4, "BL5166: MATERIAL_CARD must be 4");
+        assert!(card_w > 0, "BL5166: text editor canvas width must be positive");
+        assert!(card_h > 0, "BL5166: text editor canvas height must be positive");
+        assert_eq!(card_x, 12, "BL5166: text editor canvas left margin must be 12 px");
+        assert_eq!(card_y, 12, "BL5166: text editor canvas top margin must be 12 px");
+        assert_eq!(card_w, rw - 24, "BL5166: text editor canvas width must leave 12 px gutters");
+        assert_eq!(card_h, rh - 24, "BL5166: text editor canvas height must leave 12 px gutters");
+        // Per card-glass.md §3.2: document canvas uses window_canvas (material 3).
+        assert_eq!(sankasi_toolkit::vibrancy::MATERIAL_BODY, 3,
+            "BL5166: text editor canvas must use MATERIAL_BODY (window_canvas)");
     }
 }

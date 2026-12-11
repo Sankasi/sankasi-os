@@ -574,8 +574,13 @@ pub fn draw_focus_ring_themed(buf: &mut Renderer, x: f32, y: f32, w: f32, h: f32
 /// capsule instead of the two-stroke external outline (whose white contour, dark band, selected fill and accent
 /// marker competed). A single 2 px accent stroke inset 1 px inside the capsule edge, concentric with its corners:
 /// unmistakable against the capsule fill, never stacked with it. High contrast keeps its solid 3 px accent ring.
+/// BL5418: 2 px inset focus ring in `focus_ring` token colour per card-glass.md §4.4.
+/// The previous 1 px inset placed the ring too close to the capsule edge, making it
+/// visually compete with the card rim highlight and appear as a thick white outline
+/// when `focus_ring_color` fell back to white. Now matches `draw_focus_ring_themed`'s
+/// 2 px inset so the ring sits clearly inside the capsule, never overlapping the rim.
 pub fn draw_capsule_rim(buf: &mut Renderer, x: f32, y: f32, w: f32, h: f32, radius: f32, theme: &sankasi_ui::theme::Theme) {
-    let inset = 1.0;
+    let inset = 2.0;
     if theme.hc {
         draw_focus_ring_themed(buf, x, y, w, h, radius, theme);
         return;

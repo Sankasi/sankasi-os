@@ -353,6 +353,10 @@ pub enum Act {
     WiredMethod,
     /// BL1735: edit one of the wired IPv4 fields.
     WiredField(crate::network::wired::Field),
+    /// BL5425: edit this account's details (name, avatar) from the collapsed row.
+    UserEdit(String),
+    /// BL5425: open permissions for this account from the collapsed row.
+    UserPermissions(String),
     /// BL1737: change this account's password (in the account's Manage details).
     UserPassword(String),
     /// BL1737: remove this account; the first click arms it, the second removes.
@@ -830,7 +834,7 @@ pub fn perform(act: &Act) -> Result<String, String> {
                     crate::bluetooth::BluetoothDeviceType::Phone => "phone",
                     crate::bluetooth::BluetoothDeviceType::Other => "other",
                 };
-                super::bluetooth_pin_confirm::begin_confirm(&dev.name, &addr, &pin, device_class);
+                super::bluetooth_pin_confirm::begin_confirm(&dev.name, addr, &pin, device_class);
                 crate::bluetooth::pair(addr)
             };
             r.map(|_| format!("bluetooth {}", dev.name)).map_err(|e| e.to_string())
@@ -838,13 +842,13 @@ pub fn perform(act: &Act) -> Result<String, String> {
         // BL2722: open the forget-device confirmation dialog (does not remove yet).
         Act::BluetoothForget(addr) => {
             let dev = crate::bluetooth::devices().into_iter().find(|d| &d.address == addr).ok_or("That device is no longer listed")?;
-            super::bluetooth_forget::begin_confirm(&dev.name, &addr);
+            super::bluetooth_forget::begin_confirm(&dev.name, addr);
             Ok(format!("Confirm forget {}", dev.name))
         }
         // BL2722: confirmed forget — removes pairing keys and deletes the device row.
         Act::BluetoothForgetConfirm(addr) => {
             super::bluetooth_forget::clear_pending();
-            crate::bluetooth::forget_device(&addr).map(|_| format!("forgot {}", addr)).map_err(|e| e.to_string())
+            crate::bluetooth::forget_device(addr).map(|_| format!("forgot {}", addr)).map_err(|e| e.to_string())
         }
         // BL2722: cancel the forget-device confirmation dialog.
         Act::BluetoothForgetCancel => {
@@ -1350,7 +1354,7 @@ pub fn perform(act: &Act) -> Result<String, String> {
         }
         // BL3197: cycle per-app theme override (system → dark → light → system).
         Act::AppThemeOverride(app_id) => {
-            dc::cycle_app_theme_override(&app_id)
+            dc::cycle_app_theme_override(app_id)
                 .map(|next| format!("{} theme override {next}", app_id))
         }
         // BL3106: drag-to-reorder input sources — move layout at `from` index one position up (toward front).
@@ -1455,6 +1459,19 @@ pub fn perform(act: &Act) -> Result<String, String> {
                 *e = if e.as_deref() == Some(name.as_str()) { None } else { Some(name.clone()) };
             });
             Ok(format!("details {name}"))
+        }
+        // BL5425: Edit opens the avatar picker for this account (name/avatar editing).
+        Act::UserEdit(name) => {
+            super::users_flow::begin_avatar(name);
+            Ok(format!("edit account {name}"))
+        }
+        // BL5425: Permissions expands the account's detail row to show type and removal controls.
+        Act::UserPermissions(name) => {
+            super::USER_EXPANDED.with(|e| {
+                let mut e = e.borrow_mut();
+                *e = if e.as_deref() == Some(name.as_str()) { None } else { Some(name.clone()) };
+            });
+            Ok(format!("permissions {name}"))
         }
         Act::UserPassword(name) => {
             if !cfg!(test) {
@@ -1751,7 +1768,7 @@ pub fn perform(act: &Act) -> Result<String, String> {
         Act::BgWhitelistToggle(app_id) => {
             let id = app_id.clone();
             dc::update(move |c| {
-                if c.background_whitelist.iter().any(|a| *a == id) {
+                if c.background_whitelist.contains(&id) {
                     c.background_whitelist.retain(|a| *a != id);
                 } else if c.background_whitelist.len() < sankasi_suspend::WHITELIST_MAX {
                     c.background_whitelist.push(id.clone());
@@ -1793,7 +1810,7 @@ pub fn perform(act: &Act) -> Result<String, String> {
         // BL2550: replace a conflicting shortcut binding with the newly recorded one.
         Act::ReplaceShortcut(action) => {
             set_note(None);
-            dc::replace_shortcut(&action).map(|_| format!("shortcut {action} replaced"))
+            dc::replace_shortcut(action).map(|_| format!("shortcut {action} replaced"))
         }
         // BL2550: filter the shortcut table by search query (stored for rendering).
         Act::SearchShortcuts(query) => {
@@ -2147,9 +2164,9 @@ pub fn shortcut_search_key(keycode: u32) -> bool {
     }
 }
 
-/// BL5082: the key-repeat test field's typed text and focus, the same shape as the shortcuts search.
+// BL5082: the key-repeat test field's typed text and focus, the same shape as the shortcuts search.
 thread_local! {
-    static REPEAT_TEST: RefCell<String> = RefCell::new(String::new());
+    static REPEAT_TEST: RefCell<String> = const { RefCell::new(String::new()) };
     static REPEAT_TEST_FOCUS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 

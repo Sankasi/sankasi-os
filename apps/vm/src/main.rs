@@ -10,6 +10,7 @@ mod vm_list;
 mod create_wizard;
 mod vm_settings;
 mod console_window;
+pub mod integration;
 
 use sankasi_toolkit::render::Renderer;
 use sankasi_toolkit::text::FontCache;
@@ -89,3 +90,7 @@ fn main() {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+#[path = "integration_tests.rs"]
+mod integration_tests;

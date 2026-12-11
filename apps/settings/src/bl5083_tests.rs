@@ -98,3 +98,98 @@ fn bl5083_focus_scrolls_into_view() {
     let b = fm.focused_target().unwrap().rect.y + fm.focused_target().unwrap().rect.h;
     assert!(b <= 600.0, "after reveal the control's bottom {b} fits the band");
 }
+
+/// BL5418 (astra28/settings-focus-ring-distinction): the focus ring on Display pane content
+/// rows is a 2 px inset ring in `focus_ring` token colour, visually distinct from the selection
+/// fill. The ring must never overlap the card rim highlight (it sits 2 px inside the capsule
+/// edge) and must use the theme's `focus_ring` token (≥ 3:1 against card surface per
+/// card-glass.md §4.4). Tabbing through Display rows produces a crisp accent ring that does
+/// not compete with the selection treatment.
+#[test]
+fn bl5418_display_focus_ring_is_2px_inset_and_distinct_from_selection() {
+    let theme = Theme::dark();
+    let mut font = FontCache::new(13.0);
+    let mut icons = IconCache::new();
+    let mut state = SettingsState::new();
+    state.jump_to_panel(SettingsState::panel_from_env(Some("Display")).expect("a Display pane"));
+    let mut fm = FocusManager::new();
+    let w = 1040u32;
+    let h = 1800u32;
+
+    // Draw an initial frame to populate focus targets via focusnav::sync
+    let _init = frame(&state, &mut fm, &theme, &mut font, &mut icons, w, h);
+
+    // Find a content-pane control (not sidebar, not search) on the Display pane
+    let nodes = fm.accessible_nodes();
+    let pane_key = nodes.iter()
+        .find(|n| n.0 >= PANELS.len() && !fm.target_key(n.0).starts_with("panel-") && !fm.target_key(n.0).starts_with("search"))
+        .map(|n| fm.target_key(n.0).to_string())
+        .expect("BL5418: Display pane must have at least one focusable content control");
+
+    // Capture frame without focus to get baseline selection/hover pixels
+    let plain = frame(&state, &mut fm, &theme, &mut font, &mut icons, w, h);
+
+    // Focus the content control and capture the focused frame
+    assert!(fm.focus_key(&pane_key), "BL5418: must be able to focus {pane_key}");
+    fm.focus_visible = true;
+    let focused = frame(&state, &mut fm, &theme, &mut font, &mut icons, w, h);
+
+    let r = fm.focused_target().expect("focused target").rect;
+    let ring_colour = sankasi_toolkit::render::rgb_to_u32(ring_of(&theme));
+
+    // The ring stroke sits at inset 2 px from the capsule edge (top edge +2)
+    let rim_px = (r.y as usize + 2) * w as usize + (r.x + r.w / 2.0) as usize;
+    assert_eq!(focused.pixels()[rim_px], ring_colour,
+        "BL5418: focus ring stroke at top+2 must be focus_ring token colour, got {:?} expected {:?}",
+        sankasi_toolkit::render::u32_to_rgb(focused.pixels()[rim_px]),
+        sankasi_toolkit::render::u32_to_rgb(ring_colour));
+
+    // The pixel just outside the capsule (top-1) must NOT be the ring colour —
+    // the ring is inset, never overlapping the card rim highlight or extending outside
+    if r.y as usize >= 1 {
+        let outside_px = (r.y as usize - 1) * w as usize + (r.x + r.w / 2.0) as usize;
+        assert_ne!(focused.pixels()[outside_px], ring_colour,
+            "BL5418: focus ring must be inset — pixel above capsule must not be ring colour");
+    }
+
+    // The ring is visually distinct from the selection fill: sample the interior
+    // (well inside the ring) and verify it differs from the ring stroke colour
+    let interior_px = ((r.y + r.h / 2.0) as usize) * w as usize + (r.x + r.w / 2.0) as usize;
+    assert_ne!(focused.pixels()[interior_px], ring_colour,
+        "BL5418: focus ring must be distinct from selection fill at capsule centre");
+
+    // The selection fill is preserved under the ring (BL4015): the interior pixel
+    // with focus matches the interior pixel without focus
+    assert_eq!(focused.pixels()[interior_px], plain.pixels()[interior_px],
+        "BL5418: selection fill must be preserved under the focus ring");
+
+    // BL5418 VERIFY FAIL fix: focus_ring token must achieve ≥ 3:1 contrast against
+    // the card surface (card-glass.md §4.4). Compute relative luminance per WCAG 2.1.
+    let luminance = |c: [u8; 3]| -> f64 {
+        let linearize = |v: u8| -> f64 {
+            let s = v as f64 / 255.0;
+            if s <= 0.04045 { s / 12.92 } else { ((s + 0.055) / 1.055).powf(2.4) }
+        };
+        0.2126 * linearize(c[0]) + 0.7152 * linearize(c[1]) + 0.0722 * linearize(c[2])
+    };
+    let contrast_ratio = |a: [u8; 3], b: [u8; 3]| -> f64 {
+        let la = luminance(a);
+        let lb = luminance(b);
+        let (hi, lo) = if la > lb { (la, lb) } else { (lb, la) };
+        (hi + 0.05) / (lo + 0.05)
+    };
+    let ring_rgb = ring_of(&theme);
+    let card_surface = theme.token("surface").unwrap_or(theme.panel);
+    let cr = contrast_ratio(ring_rgb, card_surface);
+    assert!(cr >= 3.0,
+        "BL5418: focus_ring {:?} must be ≥ 3:1 against card surface {:?}, got {:.2}:1",
+        ring_rgb, card_surface, cr);
+
+    // BL5418 VERIFY FAIL fix: selection fill alpha must be 0.18 (dark) or 0.14 (light)
+    // per card-glass.md §4.4. Verify via the toolkit constant that the shipped code uses.
+    let expected_alpha = if theme.dark { 0.18_f32 } else { 0.14_f32 };
+    assert!((sankasi_toolkit::vibrancy::ACRYLIC_SELECTION_ALPHA - expected_alpha).abs() < 0.001,
+        "BL5418: selection alpha must be {} for {} theme, got {}",
+        expected_alpha, if theme.dark { "dark" } else { "light" },
+        sankasi_toolkit::vibrancy::ACRYLIC_SELECTION_ALPHA);
+}

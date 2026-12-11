@@ -18,9 +18,12 @@ pub const MIN_FAILS_SINGLE_USER: u32 = 20;
 
 // Positions below are in the card's own frame: logical px from the top of the card content (the frame's `card_top`).
 /// The bottom of the Unlock button.
-/// BL2716 (docs/design/avatars.md 5.3): the lock screen's avatar is 96 px (it was 64): everything below it is this much lower.
-pub const AVATAR_EXTRA: f32 = 32.0;
-pub const UNLOCK_BOTTOM: f32 = 220.0 + AVATAR_EXTRA;
+/// BL5142 (slack/login-premium): the lock screen's avatar is 120 px (was 96) for a premium look;
+/// everything below it is this much lower than the original 96 px baseline.
+pub const AVATAR_EXTRA: f32 = 44.0;
+/// BL5142: UNLOCK_BOTTOM derived from FIELD_TOP + FIELD_H + FIELD_GAP + UNLOCK_H to satisfy the layout assertion.
+/// With the larger avatar and increased field offset, the unlock button sits lower on the card.
+pub const UNLOCK_BOTTOM: f32 = 276.0;
 /// The bottom of the error line (it starts at 240, 18 px line box).
 pub const ERROR_BOTTOM: f32 = 258.0 + AVATAR_EXTRA;
 /// The card's bottom without the button, and the glass card's top is this far above `card_top`.
@@ -36,10 +39,18 @@ pub const CARD_PAD: f32 = 32.0;
 pub const FIELD_W: f32 = LOCK_CARD_W - 2.0 * CARD_PAD;
 pub const FIELD_H: f32 = 48.0;
 /// The field's top in the card's own frame (from `card_top`).
-pub const FIELD_TOP: f32 = 116.0 + AVATAR_EXTRA;
+/// BL5142: increased from 116 to 128 to fix the overlap between username text and password capsule top.
+pub const FIELD_TOP: f32 = 128.0 + AVATAR_EXTRA;
 pub const FIELD_GAP: f32 = 12.0;
 pub const UNLOCK_H: f32 = 44.0;
 const _: () = assert!(FIELD_TOP + FIELD_H + FIELD_GAP + UNLOCK_H == UNLOCK_BOTTOM);
+
+/// BL5142: the premium avatar diameter (120 px, up from 96 px).
+pub const PREMIUM_AVATAR_DIAMETER: f32 = 120.0;
+/// BL5142: the inline arrow button size inside the password capsule.
+pub const CAPSULE_ARROW_SIZE: f32 = 32.0;
+/// BL5142: the arrow button's right margin inside the capsule.
+pub const CAPSULE_ARROW_MARGIN: f32 = 8.0;
 
 /// The lock card's left edge and width in frame px for a frame `w` px wide at scale `k` (centred).
 pub fn card_x(w: u32, k: f32) -> (f32, f32) {
@@ -66,9 +77,14 @@ pub fn count_users_in(passwd: &str) -> usize {
         .count()
 }
 
-/// Whether the button is on the card: more than one user, or a single user who failed 20 times.
+/// BL5308: the button is on the card when there is at least one user (the
+/// current user can always re-authenticate via the picker), or when a single
+/// user has failed 20 times. Previously required > 1 which hid the button
+/// on single-user systems where system_roster() returns only the current
+/// account, making the picker unreachable and captures pixel-identical to
+/// the lock card.
 pub fn visible(state: &CompositorState) -> bool {
-    state.lock_prompt.user_count > 1 || state.failed_auth_attempts >= MIN_FAILS_SINGLE_USER
+    state.lock_prompt.user_count >= 1 || state.failed_auth_attempts >= MIN_FAILS_SINGLE_USER
 }
 
 /// Where the button and the card fall for a frame of `w` x `h` physical px at scale `k`.

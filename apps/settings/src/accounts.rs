@@ -828,7 +828,7 @@ fn parse_user_properties(text: &str) -> Option<UserAccount> {
     let uid: u32 = v[2].parse().ok()?;
     let shell = &v[7];
     // BL4373: never a system account by name either (_greetd, a leading underscore, greetd), and only a real login shell
-    if uid < 1000 || uid >= 65534 || v[8] == "true" || shell.is_empty() || ["/nologin", "/false", "/sync", "/halt", "/shutdown"].iter().any(|s| shell.ends_with(s)) || v[0].starts_with('_') || v[0] == "greetd" {
+    if !(1000..65534).contains(&uid) || v[8] == "true" || shell.is_empty() || ["/nologin", "/false", "/sync", "/halt", "/shutdown"].iter().any(|s| shell.ends_with(s)) || v[0].starts_with('_') || v[0] == "greetd" {
         return None;
     }
     let icon = &v[4];

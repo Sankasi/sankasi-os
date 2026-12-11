@@ -73,7 +73,30 @@ pub struct VmConfig {
     pub tpm: bool,
     /// Network mode: "user" (SLIRP) or "bridge".
     pub network_mode: String,
+    // ── BL5274: Integration channels ────────────────────────────────────
+    /// Shared host folders exposed to the guest via virtiofs. Each entry is
+    /// `(host_path, mount_tag)` where `mount_tag` is the tag the guest uses
+    /// to mount the share (e.g. `"home"` → `mount -t virtiofs home /mnt/home`).
+    #[serde(default)]
+    pub shared_folders: Vec<(PathBuf, String)>,
+    /// Enable SPICE agent channel for shared clipboard (text + images) and
+    /// drag-and-drop file transfer between host and guest.
+    #[serde(default = "default_true")]
+    pub clipboard: bool,
+    /// USB device pass-through: list of `vendor_id:product_id` strings
+    /// (e.g. `"0x046d:0xc534"`) to attach exclusively to this VM.
+    #[serde(default)]
+    pub usb_passthrough: Vec<String>,
+    /// Enable audio output via virtio-snd (ALSA/PulseAudio backend).
+    #[serde(default = "default_true")]
+    pub audio: bool,
+    /// Enable dynamic resolution / HiDPI via virtio-gpu EDID and SPICE
+    /// resize channel so the guest adapts to window size changes.
+    #[serde(default = "default_true")]
+    pub dynamic_resolution: bool,
 }
+
+fn default_true() -> bool { true }
 
 impl Default for VmConfig {
     fn default() -> Self {
@@ -88,6 +111,13 @@ impl Default for VmConfig {
             secure_boot: true,
             tpm: true,
             network_mode: "user".to_string(),
+            // BL5274: integration channels default to enabled (except shared
+            // folders and USB passthrough which require explicit configuration).
+            shared_folders: Vec::new(),
+            clipboard: true,
+            usb_passthrough: Vec::new(),
+            audio: true,
+            dynamic_resolution: true,
         }
     }
 }

@@ -1499,17 +1499,30 @@ fn bl4993_shortcuts_for_the_main_actions() {
     assert!(ui.model.error.is_none(), "BL4993: Ctrl+R retries (clears the error)");
 }
 
-/// BL5171 (owner/card-glass-adopt-tools): the Logs Viewer's shipped render loop
-/// declares a frosted card region (material 4) for the log entries container,
-/// with 12 px margins matching docs/design/card-glass.md §2.1. Verified by
-/// source inspection of the production app.rs render loop.
+/// BL5171 (owner/card-glass-adopt-tools): runtime verification of card region
+/// geometry via the pure card_regions() function. This replaces the previous
+/// source-string test which could not verify effective declarations because
+/// present_glass clears vibrancy internally (design review 11 Dec).
 #[test]
-fn bl5171_logs_viewer_declares_card_region() {
-    let src = include_str!("app.rs");
-    assert!(src.contains("sankasi_toolkit::vibrancy::MATERIAL_CARD"),
-        "BL5171: logs-viewer must declare MATERIAL_CARD region");
-    assert!(src.contains("set_vibrancy"),
-        "BL5171: logs-viewer must call set_vibrancy to declare card regions");
-    assert!(src.contains("card_margin"),
-        "BL5171: logs-viewer must use margin-based card geometry");
+fn bl5171_logs_viewer_card_regions_geometry_and_material() {
+    // Standard window size: 960x640.
+    let regions = crate::app::card_regions(960, 640);
+    assert_eq!(regions.len(), 1, "BL5171: Logs Viewer must declare exactly 1 card region");
+
+    let mat = sankasi_toolkit::vibrancy::MATERIAL_CARD;
+    let r = &regions[0];
+
+    // Card starts at 12 px margin on all sides.
+    assert_eq!(r.0, 12, "BL5171: card x must be 12 px margin");
+    assert_eq!(r.1, 12, "BL5171: card y must be 12 px margin");
+    assert_eq!(r.2, 960 - 24, "BL5171: card width must be w - 2*margin");
+    assert_eq!(r.3, 640 - 24, "BL5171: card height must be h - 2*margin");
+    assert_eq!(r.4, mat, "BL5171: card must use MATERIAL_CARD");
+}
+
+/// BL5171: card_regions returns empty vec for tiny windows (no negative dimensions).
+#[test]
+fn bl5171_logs_viewer_card_regions_empty_for_tiny_window() {
+    let regions = crate::app::card_regions(10, 10);
+    assert!(regions.is_empty(), "BL5171: tiny window must produce no card regions");
 }

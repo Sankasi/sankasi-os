@@ -183,7 +183,8 @@ impl ColumnBrowser {
     pub fn draw(&self, buf: &mut Renderer, theme: &Theme, font: &mut FontCache, icons: &mut IconCache, x: i32, y: i32, width: i32, height: i32) {
         let fg = theme.fg;
         let muted = theme.token("mut").unwrap_or(theme.mut_);
-        let divider = theme.token("divider").unwrap_or(muted);
+        // BL5152: column divider removed; variable kept for future use if needed.
+        let _divider = theme.token("divider").unwrap_or(muted);
         let rh = row_h();
         let first = first_visible(self.cols.len(), width);
         let visible = (height / rh).max(1) as usize;
@@ -192,7 +193,11 @@ impl ColumnBrowser {
             if cx >= x + width {
                 break;
             }
-            buf.fill_rect(cx + COL_W - 1, y, 1, height.max(0) as u32, divider);
+            // BL5152 (defect/loop37/files-vertical-stroke): removed the full-height 1 px
+            // vertical divider at each column's right edge. This line crossed the location
+            // field, file list and status bar near screen centre in column view, producing
+            // a persistent thin stroke visible behind menus and overlays. Column separation
+            // is now conveyed by content alignment alone — no structural divider needed.
             let top = top_row(c.selected, visible);
             for (r, e) in c.entries.iter().enumerate().skip(top).take(visible) {
                 let ry = y + (r - top) as i32 * rh;
@@ -312,5 +317,52 @@ mod tests {
         b.reset(d.path(), false, Some("beta"));
         assert_eq!(b.selected_entry().unwrap().name, "beta");
         assert_eq!(b.cols.len(), 2, "beta is a folder: its (empty) column is open");
+    }
+
+    /// BL5152 (defect/loop37/files-vertical-stroke): column view must NOT draw
+    /// a full-height vertical divider at column boundaries. The previous 1 px
+    /// stroke at each column's right edge crossed the location field, file list
+    /// and status bar near screen centre. This test renders two columns and
+    /// verifies that the pixel column at the boundary (COL_W - 1) matches its
+    /// neighbours — no distinct vertical line is present.
+    #[test]
+    fn bl5152_no_vertical_divider_at_column_boundary() {
+        use sankasi_toolkit::render::Renderer;
+        use sankasi_ui::theme::Theme;
+        let d = tree();
+        let mut b = ColumnBrowser::new();
+        b.reset(d.path(), false, None);
+        b.select(0, 0, false); // select first entry in first column to populate second column
+        let theme = Theme::dark();
+        let mut font = sankasi_toolkit::text::FontCache::new(13.0);
+        let mut icons = sankasi_toolkit::icons::IconCache::new();
+        let width = COL_W * 3; // wide enough for multiple columns
+        let height = 400;
+        let mut buf = Renderer::new(width as u32, height as u32);
+        buf.clear(theme.bg);
+        b.draw(&mut buf, &theme, &mut font, &mut icons, 0, 0, width, height);
+        // The boundary between column 0 and column 1 is at x = COL_W - 1.
+        // Sample pixels along that column and compare to neighbours at COL_W - 2 and COL_W.
+        let boundary_x = COL_W - 1;
+        let left_x = COL_W - 2;
+        let right_x = COL_W;
+        let mut mismatch = 0;
+        for y in 0..height {
+            let boundary_px = buf.pixels()[y as usize * width as usize + boundary_x as usize];
+            let left_px = buf.pixels()[y as usize * width as usize + left_x as usize];
+            let right_px = buf.pixels()[y as usize * width as usize + right_x as usize];
+            // A divider would make boundary_px differ from both neighbours.
+            // Allow minor AA differences but flag if boundary differs from BOTH.
+            if boundary_px != left_px && boundary_px != right_px {
+                mismatch += 1;
+            }
+        }
+        // With no divider, the boundary column should match at least one neighbour
+        // on nearly every row. Allow up to 5 % mismatch for icon/text edges.
+        let threshold = height / 20;
+        assert!(
+            mismatch <= threshold,
+            "BL5152: vertical divider detected at column boundary: {mismatch}/{height} rows differ from both neighbours (threshold {threshold})"
+        );
     }
 }

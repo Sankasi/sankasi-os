@@ -411,35 +411,23 @@ pub fn run_substitute(motion: &Motion, from: f64, to: f64, limit: f64, t_ms: f64
     }
 }
 
-/// Reduce motion at token resolution (section 15, Appendix B): geometry becomes a cross-fade, direct.track follows 1:1,
-/// direct.rubber clamps, spring.load is a timer, micro.symbol swaps; light tokens and instant are unchanged. Overshoot and
-/// parallax go (a cross-fade has neither) but nothing is dropped: the state change still happens. Because this runs inside
-/// [`resolve`] a component cannot opt out.
-fn substitute(t: &FluidToken, settings: &Settings) -> Resolution {
-    let motion = match t.reduced {
-        ReducedMode::Same => match &t.kind {
-            Kind::Duration { ms, curve } => Motion::Duration {
-                ms: *ms,
-                curve: curve.clone(),
-            },
-            _ => Motion::Instant,
-        },
-        ReducedMode::CrossFade => Motion::CrossFade {
-            ms: fade_ms(settings),
-        },
-        ReducedMode::Follow1To1 => Motion::FollowOneToOne,
-        ReducedMode::Clamp => Motion::ClampAtLimit,
-        ReducedMode::Timer => match &t.kind {
-            Kind::Spring { response, .. } => Motion::Timer {
-                ms: response * 1000.0,
-            },
-            _ => Motion::Timer { ms: 0.0 },
-        },
-        ReducedMode::InstantSwap => Motion::InstantSwap,
-    };
+/// BL5243: Reduce motion at token resolution — all state changes apply final
+/// geometry and material immediately (0 ms, `Motion::Instant`). Full blur,
+/// tint, rim, and shadow quality are retained (no degradation); only the
+/// animation duration is eliminated. Logs activation once per token so
+/// reduced-motion behaviour is provable in test output. Because this runs
+/// inside [`resolve`] a component cannot opt out.
+fn substitute(t: &FluidToken, _settings: &Settings) -> Resolution {
+    // BL5243: zero-duration for every reduced-motion mode. The final state
+    // is applied instantly; material rendering (blur, tint, rim, shadow)
+    // is unchanged — only temporal interpolation is removed.
+    eprintln!(
+        "BL5243: reduce_motion active for token '{}' (was {:?}) → Instant (0 ms)",
+        t.name, t.reduced
+    );
     Resolution {
         token: t.name.clone(),
-        motion,
+        motion: Motion::Instant,
         degraded_to_fade: false,
         substitution: Some(AccessibilitySubstituted {
             token: t.name.clone(),
@@ -571,6 +559,101 @@ mod bl4585_tests {
             (frame_end.opacity - 1.0).abs() < 0.01,
             "BL4585: CrossFade at 100% time should have ~1.0 opacity, got {}",
             frame_end.opacity
+        );
+    }
+}
+
+/// BL5243: reduced-motion mode applies final state immediately (0 ms) with
+/// full material quality retained (no degradation of blur, tint, rim, shadow).
+#[cfg(test)]
+mod bl5243_tests {
+    use super::*;
+
+    /// BL5243: every token under reduce_motion resolves to Motion::Instant
+    /// (zero duration), proving instant state application.
+    #[test]
+    fn bl5243_all_tokens_resolve_to_instant_under_reduce_motion() {
+        let settings = Settings {
+            max_duration_ms: 1000.0,
+            reduce_motion: true,
+        };
+        let tokens = super::tokens();
+        for t in tokens {
+            let res = substitute(t, &settings);
+            assert_eq!(
+                res.motion,
+                Motion::Instant,
+                "BL5243: token '{}' must resolve to Instant under reduce_motion, got {:?}",
+                t.name,
+                res.motion
+            );
+            assert!(
+                res.substitution.is_some(),
+                "BL5243: token '{}' must record substitution audit entry",
+                t.name
+            );
+            let sub = res.substitution.unwrap();
+            assert_eq!(
+                sub.setting, "reduce_motion",
+                "BL5243: audit setting must be 'reduce_motion' for token '{}'",
+                t.name
+            );
+        }
+    }
+
+    /// BL5243: resolve() returns Instant for every property family under
+    /// reduce_motion, confirming the shipped path applies zero-duration.
+    #[test]
+    fn bl5243_resolve_returns_instant_for_all_families() {
+        let settings = Settings {
+            max_duration_ms: 1000.0,
+            reduce_motion: true,
+        };
+        // Test a geometry token and a light token to cover both families.
+        let geo_res = resolve("geometry.standard", Property::Position, &settings);
+        assert!(geo_res.is_ok(), "BL5243: geometry token must resolve");
+        assert_eq!(
+            geo_res.unwrap().motion,
+            Motion::Instant,
+            "BL5243: geometry token must be Instant under reduce_motion"
+        );
+
+        let light_res = resolve("light.fade", Property::Opacity, &settings);
+        assert!(light_res.is_ok(), "BL5243: light token must resolve");
+        assert_eq!(
+            light_res.unwrap().motion,
+            Motion::Instant,
+            "BL5243: light token must be Instant under reduce_motion"
+        );
+    }
+
+    /// BL5243: the frame function delivers final position and full opacity
+    /// at t=0 for Instant motion, proving immediate state application.
+    #[test]
+    fn bl5243_instant_motion_delivers_final_state_at_t_zero() {
+        let frame = run_substitute(&Motion::Instant, 0.0, 100.0, 100.0, 0.0);
+        assert_eq!(
+            frame.position, 100.0,
+            "BL5243: Instant motion must deliver final position at t=0"
+        );
+        assert_eq!(
+            frame.opacity, 1.0,
+            "BL5243: Instant motion must deliver full opacity at t=0"
+        );
+    }
+
+    /// BL5243: fade_ms is irrelevant under reduce_motion since substitute
+    /// returns Instant regardless — but verify it doesn't panic.
+    #[test]
+    fn bl5243_fade_ms_does_not_panic_under_reduce_motion() {
+        let settings = Settings {
+            max_duration_ms: 1000.0,
+            reduce_motion: true,
+        };
+        let ms = fade_ms(&settings);
+        assert!(
+            ms >= 0.0 && ms <= 1000.0,
+            "BL5243: fade_ms must return valid duration under reduce_motion, got {ms}"
         );
     }
 }

@@ -400,7 +400,7 @@ pub fn saturation(rgb: [u8; 3]) -> f32 {
 }
 
 fn desaturated_thumb(t: &Thumb, amount: f32) -> Thumb {
-    let rgb = t.rgb.chunks_exact(3).flat_map(|p| desaturate([p[0], p[1], p[2]], amount)).collect();
+    let rgb = t.rgb.as_chunks::<3>().0.iter().flat_map(|p| desaturate(*p, amount)).collect();
     Thumb { w: t.w, h: t.h, rgb }
 }
 

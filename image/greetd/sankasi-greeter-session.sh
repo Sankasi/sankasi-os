@@ -79,7 +79,9 @@ case "$RUST_LOG" in *zbus*) ;; *) RUST_LOG="$RUST_LOG,zbus=warn,tracing=warn"; e
 
 # Start the compositor in the background. It binds a Wayland socket and
 # prints the display name to stdout once ready.
-"$COMPOSITOR" &
+# BL5139: redirect stderr to /dev/ttyS0 so fbdev fallback diagnostics are
+# visible on serial even after setsid detaches from the controlling tty.
+"$COMPOSITOR" 2>/dev/ttyS0 &
 COMPOSITOR_PID=$!
 
 # Wait briefly for the compositor to bind its socket. The compositor sets

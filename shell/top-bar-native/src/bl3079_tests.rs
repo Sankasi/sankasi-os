@@ -54,14 +54,14 @@ fn bl3079_connected_device_without_battery_shows_connected_only() {
 /// BL3079: paired-only device shows "Paired" subtitle.
 #[test]
 fn bl3079_paired_device_shows_paired_subtitle() {
+    // BL5187: with nothing connected the first paired device reads "Paired · Not connected" (and a Reconnect row follows).
+    // The plain "Paired" subtitle is what a paired-only device shows while another device is connected.
     let d = DetailData {
         bt_on: true,
-        bt_devices: vec![BtDevice {
-            mac: "AA:BB:CC:DD:EE:FF".into(),
-            name: "Old Speaker".into(),
-            connected: false,
-            battery: None,
-        }],
+        bt_devices: vec![
+            BtDevice { mac: "11:22:33:44:55:66".into(), name: "Keyboard".into(), connected: true, battery: None },
+            BtDevice { mac: "AA:BB:CC:DD:EE:FF".into(), name: "Old Speaker".into(), connected: false, battery: None },
+        ],
         ..Default::default()
     };
     let rows = build_detail(Tile::Bluetooth, &d);

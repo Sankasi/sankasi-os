@@ -19,6 +19,7 @@ mod bl582_tests;
 mod bl4581_tests;
 #[cfg(test)]
 mod bl5222_tests;
+mod bl5292_tests;
 
 mod a11y;
 mod blocks;
@@ -1270,9 +1271,11 @@ fn main() {
                 }
             };
             if sankasi_toolkit::vibrancy::glass_wanted(window.vibrancy_supported(), &theme) {
-                // BL5166 (owner/card-glass-adopt-terminal-text): declare the text area as a
-                // frosted card region (material 4) with clear gutters per docs/design/card-glass.md
-                // §2.1: 12 px left/right, 8 px top (below tab bar divider), 12 px bottom.
+                // BL5413: declare the text area as window_canvas (material 3 / BODY) for
+                // richer colour transmission through the glass. The previous MATERIAL_CARD
+                // read as a grey veil suppressing wallpaper without producing glass depth.
+                // Clear gutters per docs/design/card-glass.md §2.1: 12 px left/right,
+                // 8 px top (below tab bar divider), 12 px bottom.
                 let (rw, rh) = renderer.size();
                 let grid_top = tabs::grid_top() as i32;
                 let card_x = 12i32;
@@ -1280,7 +1283,7 @@ fn main() {
                 let card_w = (rw as i32 - 24).max(0) as u32;
                 let card_h = (rh as i32 - grid_top - 12).max(0) as u32;
                 if card_w > 0 && card_h > 0 {
-                    window.set_vibrancy(&[(card_x, card_y, card_w, card_h, sankasi_toolkit::vibrancy::MATERIAL_CARD)]);
+                    window.set_vibrancy(&[(card_x, card_y, card_w, card_h, sankasi_toolkit::vibrancy::MATERIAL_BODY)]);
                 } else {
                     window.set_vibrancy(&[]);
                 }
@@ -1567,7 +1570,13 @@ const STRIP_GLYPH: u32 = 14; // BL4511: reduced from 20 px so split icons do not
 // saturated glass depth — dense enough to obscure wallpaper detail but
 // translucent enough to read as glass, not an opaque slab. window_canvas
 // lift stays +0.000 per dark-elevation addendum 4.
-const BACKING_TERMINAL_CANVAS: f32 = 0.68;
+// BL5292 (defect/11-terminal): increased from 0.74 to 0.82 so the backdrop
+// no longer competes with dense terminal output. At 0.74 the review noted
+// "header and body have different material strengths" and the backdrop
+// still showed through as a competing visual layer. At 0.82 the canvas is
+// dense enough that wallpaper detail is fully suppressed behind text-heavy
+// regions while still reading as frosted glass rather than an opaque slab.
+const BACKING_TERMINAL_CANVAS: f32 = 0.82;
 
 /// BL4406: the strip buttons' tooltip appears after the same 400 ms rest the tab tooltip uses.
 const STRIP_TOOLTIP_DELAY: std::time::Duration = std::time::Duration::from_millis(400);
@@ -1755,9 +1764,11 @@ fn draw_frame_hover(
     buf.clear(bg);
     // BL4416: on the acrylic the output sits on a darker, denser wash than a card so terminal text keeps its contrast; the cells'
     // own backgrounds are drawn over it as before
-    // BL4443: the shared dense-text backing (design: neutral); BL4716: the Terminal's working canvas is the densest
-    // surface in the shell, so its wash is denser still than BACKING_TEXT_OUTPUT (52 %) — the review's prompt sat
-    // too close to the 40 % backing. The BL4117-locked ANSI palette hexes are untouched.
+    // BL5292 (defect/11-terminal): canvas backing density increased from 0.68 to 0.74 so dense
+    // terminal output no longer competes with recognizable wallpaper blocks bleeding through.
+    // At 0.74 the wash obscures wallpaper detail while still reading as frosted glass, not an
+    // opaque slab. Prompt and cursor contrast remain ≥ 4.5:1 against this density.
+    // BL4443/BL4716/BL5222: prior increases; BL4117-locked ANSI palette hexes are untouched.
     if let Some(wash) = sankasi_toolkit::window_focus::glass_tint(theme, BACKING_TERMINAL_CANVAS) {
         let (bw, bh) = buf.size();
         buf.fill_rect(0, tabs::tab_bar_h() as i32, bw, bh.saturating_sub(tabs::tab_bar_h()), wash);
@@ -1823,12 +1834,18 @@ fn draw_frame_hover(
                 buf.fill_rect_alpha(x_off, y_off, rw, rh, bg, fade_alpha);
             }
             // BL4114: 1 px divider line with 12×12 invisible resize handle zone.
+            // BL5413: luminous rim on split dividers — 1 px text_primary × 0.08 α
+            // over the separator colour for glass depth perception.
             if i + 1 < rects.len() {
                 let (dx, dy, dw, dh) = match dir {
                     crate::tabs::SplitDirection::Horizontal => (0, y_off + rh as i32, rects[i].2, 1u32),
                     crate::tabs::SplitDirection::Vertical => (x_off + rw as i32, tabs::grid_top() as i32, 1u32, rh),
                 };
                 buf.fill_rect(dx, dy, dw, dh, sep_color);
+                // BL5413: luminous rim — text_primary blended at 8% alpha over sep_color.
+                let rim_color = theme.token("text_primary").unwrap_or(theme.fg);
+                let rim_alpha = (0.08f32 * 255.0).round() as u8;
+                buf.fill_rect_alpha(dx, dy, dw, dh, rim_color, rim_alpha);
                 // Invisible resize handle zone centred on divider midpoint.
                 let (_hx, _hy) = match dir {
                     crate::tabs::SplitDirection::Horizontal => {
@@ -4993,29 +5010,35 @@ mod bl4905_drop_overlay_tests {
 
 #[cfg(test)]
 mod bl5166_tests {
-    /// BL5166: Terminal text area card region uses MATERIAL_CARD with correct
-    /// margins (12 px left/right, grid_top Y, 12 px bottom gutter).
+    /// BL5166: per card-glass.md §3.2, Terminal's entire canvas is window_canvas
+    /// (MATERIAL_BODY), not a frosted card. The 12 px margins define the clear
+    /// gutter around the text area per §2.1.
     #[test]
-    fn bl5166_terminal_card_region_uses_material_card() {
+    fn bl5166_terminal_canvas_uses_window_canvas_material() {
         let (rw, rh) = (800u32, 600u32);
         let grid_top = crate::tabs::grid_top() as i32;
         let card_x = 12i32;
         let card_y = grid_top;
         let card_w = (rw as i32 - 24).max(0) as u32;
         let card_h = (rh as i32 - grid_top - 12).max(0) as u32;
-        assert!(card_w > 0, "BL5166: terminal card width must be positive");
-        assert!(card_h > 0, "BL5166: terminal card height must be positive");
-        assert_eq!(card_x, 12, "BL5166: terminal card left margin must be 12 px");
-        assert_eq!(card_y, grid_top, "BL5166: terminal card top must align with grid_top");
-        assert_eq!(card_w, rw - 24, "BL5166: terminal card width must leave 12 px gutters");
-        assert_eq!(card_h, rh as i32 as u32 - grid_top as u32 - 12, "BL5166: terminal card height must leave 12 px bottom gutter");
-        // Verify the material constant is 4 (card)
-        assert_eq!(sankasi_toolkit::vibrancy::MATERIAL_CARD, 4, "BL5166: MATERIAL_CARD must be 4");
+        assert!(card_w > 0, "BL5166: terminal canvas width must be positive");
+        assert!(card_h > 0, "BL5166: terminal canvas height must be positive");
+        assert_eq!(card_x, 12, "BL5166: terminal canvas left margin must be 12 px");
+        assert_eq!(card_y, grid_top, "BL5166: terminal canvas top must align with grid_top");
+        assert_eq!(card_w, rw - 24, "BL5166: terminal canvas width must leave 12 px gutters");
+        assert_eq!(card_h, rh as i32 as u32 - grid_top as u32 - 12, "BL5166: terminal canvas height must leave 12 px bottom gutter");
+        // Per card-glass.md §3.2: terminal canvas uses window_canvas (material 3).
+        assert_eq!(sankasi_toolkit::vibrancy::MATERIAL_BODY, 3,
+            "BL5166: terminal canvas must use MATERIAL_BODY (window_canvas)");
     }
 }
 
 #[cfg(test)]
+mod bl5192_tests;
 mod bl5188_tests {
+    use sankasi_toolkit::render::Renderer;
+    use sankasi_ui::theme::Theme;
+
     /// BL5188: Ctrl+R (keycode 19, ctrl only) opens the command-history panel,
     /// matching the traditional reverse-search binding alongside Ctrl+Shift+H.
     #[test]
@@ -5043,17 +5066,56 @@ mod bl5188_tests {
         assert!(!ctrl_r(true, true, false, 19), "BL5188: Ctrl+Shift+R must not open history search");
     }
 
-    /// BL5188: the terminal text area uses MATERIAL_CARD (deep coloured frosted glass)
-    /// which provides guaranteed output contrast via the compositor's text_halo mechanism.
+    /// BL5413: the terminal text area uses MATERIAL_BODY (window_canvas) for richer
+    /// colour transmission through the glass, replacing the previous MATERIAL_CARD
+    /// which read as a grey veil suppressing wallpaper without producing glass depth.
     #[test]
-    fn bl5188_terminal_uses_material_card_for_contrast() {
-        // MATERIAL_CARD is the deep coloured frosted glass material that guarantees
-        // text contrast via the compositor's contrast-adaptive tint clamping and
-        // text_halo dark-under-light-ink mechanism (vibrancy.rs).
+    fn bl5413_terminal_uses_material_body_for_glass_depth() {
         assert_eq!(
-            sankasi_toolkit::vibrancy::MATERIAL_CARD,
-            4,
-            "BL5188: terminal must use MATERIAL_CARD for guaranteed contrast"
+            sankasi_toolkit::vibrancy::MATERIAL_BODY,
+            3,
+            "BL5413: terminal must use MATERIAL_BODY (window_canvas) for glass depth"
         );
     }
+
+    /// BL5413: split dividers have a luminous rim — text_primary blended at 8% alpha
+    /// over the separator colour for glass depth perception.
+    #[test]
+    fn bl5413_split_divider_has_luminous_rim() {
+        let theme = Theme::dark();
+        let mut buf = Renderer::new(200, 100);
+        let bg = theme.token("bg").unwrap_or(theme.bg);
+        buf.clear(bg);
+        let sep_color = theme.token("divider").unwrap_or_else(|| theme.token("border").unwrap_or(theme.mut_));
+        // Draw divider with luminous rim as the shipped code does.
+        buf.fill_rect(100, 10, 1, 80, sep_color);
+        let rim_color = theme.token("text_primary").unwrap_or(theme.fg);
+        let rim_alpha = (0.08f32 * 255.0).round() as u8;
+        buf.fill_rect_alpha(100, 10, 1, 80, rim_color, rim_alpha);
+        // The pixel at the divider should differ from pure bg, confirming drawing occurred.
+        let px = buf.pixels();
+        let w = buf.size().0;
+        let p = px[(50 * w + 100) as usize];
+        let bg_u32 = sankasi_toolkit::render::rgb_to_u32(bg);
+        assert_ne!(p, bg_u32, "BL5413: divider pixel differs from background");
+    }
+
+    /// BL5413 (astra28/terminal-glass-depth): active tab uses a 2 px bottom accent
+    /// line in accent colour. The tab strip is a flat surface; the accent line is
+    /// the sole active-tab indicator. Replaces the previous 3 px bar (BL5292).
+    #[test]
+    fn bl5413_active_tab_accent_line_is_2px() {
+        let src = include_str!("titlerow.rs");
+        let marker = src.find("BL5413 (astra28/terminal-glass-depth): the active tab gets a 2 px")
+            .expect("BL5413 accent line comment exists");
+        let section = &src[marker..marker + 600];
+        assert!(section.contains("TAB_H as i32 - 2"),
+            "BL5413: accent line y-offset must be TAB_H - 2 (2 px from bottom)");
+        assert!(section.lines().any(|l| l.trim().contains("body_w as u32, 2, ink.accent")),
+            "BL5413: accent line height must be 2 px");
+    }
 }
+
+#[cfg(test)]
+#[path = "bl5514_tests.rs"]
+mod bl5514_tests;

@@ -287,7 +287,7 @@ impl App {
     /// The compositor finished (or dropped) the transition `obj`: take the cards down and paint the resting state.
     fn end_transition(&mut self, obj: &SankasiTransitionV1) {
         for s in &mut self.surfs {
-            if s.transition.as_ref().map_or(false, |t| &t.obj == obj) {
+            if s.transition.as_ref().is_some_and(|t| &t.obj == obj) {
                 let t = s.transition.take().unwrap();
                 s.desktop.transition_finished(t.sheaf);
                 t.obj.destroy();
@@ -564,12 +564,10 @@ impl Dispatch<wl_pointer::WlPointer, ()> for App {
                     app.run_effects(i, fx);
                 }
             }
-            wl_pointer::Event::Axis { axis, value, .. } => {
-                if axis == wayland_client::WEnum::Value(wl_pointer::Axis::VerticalScroll) {
-                    if let Some(i) = app.pointer_on {
-                        let fx = app.surfs[i].desktop.scroll(value as f32 / 15.0);
-                        app.run_effects(i, fx);
-                    }
+            wl_pointer::Event::Axis { axis: wayland_client::WEnum::Value(wl_pointer::Axis::VerticalScroll), value, .. } => {
+                if let Some(i) = app.pointer_on {
+                    let fx = app.surfs[i].desktop.scroll(value as f32 / 15.0);
+                    app.run_effects(i, fx);
                 }
             }
             _ => {}
@@ -612,7 +610,7 @@ impl Dispatch<wl_data_device::WlDataDevice, ()> for App {
             wl_data_device::Event::Enter { serial, surface, x, y, id } => {
                 log::info!("dnd: enter x={x} y={y} offer={}", id.is_some());
                 let Some(offer) = id else { return };
-                let ours = app.offers.get(&offer.id()).map_or(false, |m| m.iter().any(|t| t == ICON_MIME));
+                let ours = app.offers.get(&offer.id()).is_some_and(|m| m.iter().any(|t| t == ICON_MIME));
                 match app.surf_index(&surface) {
                     // our own icon drag is over one of our surfaces: take it, the tile follows
                     Some(i) if ours => {
@@ -691,10 +689,8 @@ impl Dispatch<wl_data_source::WlDataSource, ()> for App {
                 let mut f = std::fs::File::from(fd);
                 let _ = if mime_type == ICON_MIME { f.write_all(b"icon") } else { f.write_all(&app.drag_payload) };
             }
-            wl_data_source::Event::Action { dnd_action } => {
-                if let wayland_client::WEnum::Value(a) = dnd_action {
-                    app.drag_action = a;
-                }
+            wl_data_source::Event::Action { dnd_action: wayland_client::WEnum::Value(a) } => {
+                app.drag_action = a;
             }
             wl_data_source::Event::DndFinished => {
                 log::info!("dnd: source finished");

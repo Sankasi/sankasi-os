@@ -425,7 +425,7 @@ impl Backend {
                 });
             }
         }
-        aps.sort_by(|a, b| b.network.signal_strength.cmp(&a.network.signal_strength));
+        aps.sort_by_key(|a| std::cmp::Reverse(a.network.signal_strength));
         Ok(aps)
     }
     async fn ip(&self, device: &Proxy<'_>) -> Option<String> {

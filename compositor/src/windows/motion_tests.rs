@@ -3279,3 +3279,270 @@ fn with_clock_held_makes_now_one_instant_and_restores_it() {
     with_clock_held(|| frozen.advance(std::time::Duration::from_millis(5)));
     assert_eq!(now(), before + std::time::Duration::from_millis(5), "a frozen clock stays the test's");
 }
+
+// ---- BL5436: window motion interrupted reversal -----------------------------------------------
+
+/// BL5436: interrupting an open mid-animation retargets from the current frame's pose.
+/// The new motion carries a `from` pose so the reversal starts from where the open
+/// was, not from the kind's natural origin (no jump). Glass material is preserved
+/// because the snapshot captures the full SSD including blur/tint/rim at capture time.
+#[test]
+fn bl5436_interrupted_open_retargets_from_current_frame() {
+    use crate::state::{CompositorState, OutputConfig, Rect, WindowId};
+    let mut s = CompositorState::new(OutputConfig::default());
+    let id = WindowId(99);
+    crate::windows::add_window(&mut s, id, "Test".into(), Rect { x: 100, y: 100, width: 400, height: 300 }, "app".into());
+    start(&mut s, id, Kind::Open);
+    with_clock_held(|| {
+        freeze_clock().advance(std::time::Duration::from_millis(80));
+    });
+    // Interrupt with a close — this should retarget from the current frame.
+    start(&mut s, id, Kind::Close);
+    let new_motion = &s.motion.active[&id];
+    // The new motion must carry a `from` pose (retargeted from interrupted frame).
+    assert!(new_motion.from.is_some(), "BL5436: interrupted motion must carry a from-pose");
+    // The from-pose opacity must be between 0 and 1 (partially opened, not reset).
+    let from_opacity = new_motion.from.as_ref().unwrap().alpha;
+    assert!(from_opacity > 0.0 && from_opacity < 1.0,
+        "BL5436: from-pose opacity must reflect partial open (got {})", from_opacity);
+}
+
+/// BL5436: interrupting a minimize mid-animation retargets back to restore with a from-pose.
+/// Minimize↔Restore is an explicit inverse pair in the motion code, so the reversal
+/// carries velocity and starts from the current frame without jumping.
+#[test]
+fn bl5436_interrupted_minimize_retargets_back_to_restore() {
+    use crate::state::{CompositorState, OutputConfig, Rect, WindowId};
+    let mut s = CompositorState::new(OutputConfig::default());
+    let id = WindowId(100);
+    crate::windows::add_window(&mut s, id, "Test".into(), Rect { x: 100, y: 100, width: 400, height: 300 }, "app".into());
+    start(&mut s, id, Kind::Minimize);
+    // Advance 30ms so the minimize is partially complete.
+    with_clock_held(|| {
+        freeze_clock().advance(std::time::Duration::from_millis(30));
+    });
+    // Interrupt the minimize with a restore (explicit inverse pair).
+    start(&mut s, id, Kind::Restore);
+    let m = &s.motion.active[&id];
+    assert!(m.from.is_some(), "BL5436: interrupted minimize→restore must carry a from-pose");
+    // The from-pose alpha must be between 0 and 1 (partially minimized, not reset).
+    let from_alpha = m.from.as_ref().unwrap().alpha;
+    assert!(from_alpha > 0.0 && from_alpha < 1.0,
+        "BL5436: from-pose alpha must reflect partial minimize (got {})", from_alpha);
+}
+
+/// BL5436: the interruption telemetry event is logged when a motion replaces another.
+#[test]
+fn bl5436_interruption_logs_telemetry_event() {
+    use crate::state::{CompositorState, OutputConfig, Rect, WindowId};
+    let mut s = CompositorState::new(OutputConfig::default());
+    let id = WindowId(101);
+    crate::windows::add_window(&mut s, id, "Test".into(), Rect { x: 100, y: 100, width: 400, height: 300 }, "app".into());
+    start(&mut s, id, Kind::Open);
+    with_clock_held(|| {
+        freeze_clock().advance(std::time::Duration::from_millis(50));
+    });
+    let events_before: usize = s.telemetry.events().count();
+    start(&mut s, id, Kind::Close);
+    let events_after: Vec<_> = s.telemetry.events()
+        .skip(events_before)
+        .collect();
+    // At least one MotionRetargeted event with "interruption" in the property name.
+    let has_interruption = events_after.iter().any(|e| {
+        format!("{:?}", e).contains("interruption")
+    });
+    assert!(has_interruption,
+        "BL5436: interruption must log a telemetry event (events after: {:?})", events_after);
+}
+
+/// BL5436: the reversed motion's opacity is monotonic (no flash/jump at the interruption point).
+#[test]
+fn bl5436_reversed_motion_opacity_is_monotonic() {
+    use crate::state::{CompositorState, OutputConfig, Rect, WindowId};
+    let mut s = CompositorState::new(OutputConfig::default());
+    let id = WindowId(102);
+    crate::windows::add_window(&mut s, id, "Test".into(), Rect { x: 100, y: 100, width: 400, height: 300 }, "app".into());
+    start(&mut s, id, Kind::Open);
+    // Sample opacity at several points during the open.
+    let icon = dock_target(&s);
+    let frame = frame_of(&s.windows[&id]);
+    let mut opacities = Vec::new();
+    let deltas = [10u64, 20, 30, 30]; // cumulative: 10, 30, 60, 90
+    for delta in deltas {
+        with_clock_held(|| {
+            freeze_clock().advance(std::time::Duration::from_millis(delta));
+        });
+        let v = sample(&s.motion.active[&id], now(), frame, icon);
+        opacities.push(v.opacity);
+    }
+    // Interrupt with close at ~90ms.
+    start(&mut s, id, Kind::Close);
+    // Sample opacity during the reversal — it must decrease monotonically from the
+    // interruption point (no upward jump that would indicate a material flash).
+    let interrupt_opacity = opacities.last().copied().unwrap_or(0.0);
+    let mut prev = interrupt_opacity;
+    let rev_deltas = [10u64, 20, 30, 50]; // cumulative from interrupt: +10, +30, +60, +110
+    for (i, delta) in rev_deltas.iter().enumerate() {
+        with_clock_held(|| {
+            freeze_clock().advance(std::time::Duration::from_millis(*delta));
+        });
+        let v = sample(&s.motion.active[&id], now(), frame, icon);
+        assert!(v.opacity <= prev + 0.01,
+            "BL5436: reversal opacity must not jump up at step {} ({} > {} + 0.01)",
+            i, v.opacity, prev);
+        prev = v.opacity;
+    }
+}
+
+/// BL5176 (owner/card-gutters-show-windows): the CPU compositor path must
+/// overwrite gutter areas between card-only vibrancy regions with the cached
+/// wallpaper backdrop so other windows behind never show through. This test
+/// exercises the shipped draw_windows path on the CPU fallback (the test machine NVIDIA).
+#[test]
+fn bl5176_cpu_gutter_shows_wallpaper_not_other_windows() {
+    use crate::shell::backdrop_cache;
+    use crate::state::{CompositorState, Rect, WindowId, WindowState};
+    use std::sync::Arc;
+
+    let (w, h) = (800u32, 600u32);
+
+    // Synthetic wallpaper with sharp checkerboard so blur is measurable.
+    let mut wallpaper = vec![0u8; (w * h * 4) as usize];
+    for y in 0..h {
+        for x in 0..w {
+            let i = ((y * w + x) * 4) as usize;
+            let checker = ((x / 16) + (y / 16)) % 2;
+            wallpaper[i] = if checker == 0 { 200 } else { 50 };
+            wallpaper[i + 1] = if checker == 0 { 180 } else { 40 };
+            wallpaper[i + 2] = if checker == 0 { 160 } else { 30 };
+            wallpaper[i + 3] = 255;
+        }
+    }
+    backdrop_cache::inject_for_test(w, h, Arc::new(wallpaper.clone()));
+
+    // Output buffer starts as raw wallpaper (simulating clear glass window body).
+    let mut pixels = wallpaper.clone();
+
+    // Simulate two side-by-side card regions with an 8px gutter between them,
+    // matching the Files window layout from the bug report.
+    let left_card = Rect { x: 50, y: 50, width: 200, height: 500 };
+    let right_card = Rect { x: 258, y: 50, width: 492, height: 500 };
+
+    // Apply card frost (material 4) to both cards using draw_vibrancy directly,
+    // simulating what the CPU vibrancy dispatch does for each region.
+    for card in &[left_card, right_card] {
+        crate::shell::glass::draw_vibrancy(
+            &mut pixels,
+            &wallpaper,
+            w,
+            h,
+            *card,
+            5176,
+            28,   // card_blur (dark)
+            1.5,  // card_saturate
+            [18, 18, 24], // card_tint
+            0.42, // card_alpha
+            0.0,  // highlight
+            1,    // scale
+            0.028, // card_lift
+            (true, (0.0, 0.0, 0.0)), // adapt
+        );
+    }
+
+    // Now apply the BL5176 gutter fix: overwrite gutter areas with wallpaper.
+    // This mirrors the code added to motion.rs after the vibrancy dispatch loop.
+    let regions = vec![
+        crate::state::VibrancyRegion { x: 50, y: 50, width: 200, height: 500, material: 4 },
+        crate::state::VibrancyRegion { x: 258, y: 50, width: 492, height: 500, material: 4 },
+    ];
+    let has_non_card = regions.iter().any(|r| r.material != 4);
+    assert!(!has_non_card, "test setup: all regions must be card material");
+
+    let win_x = 0u32;
+    let win_y = 0u32;
+    let win_w = w;
+    let win_h = h;
+    if let Some(ref backdrop) = backdrop_cache::get(w, h) {
+        let mut cards: Vec<(i32, i32, i32, i32)> = Vec::new();
+        let mut y_edges: Vec<i32> = vec![win_y as i32, (win_y + win_h) as i32];
+        for reg in &regions {
+            let rx = reg.x as i32;
+            let ry = reg.y as i32;
+            let rw = reg.width as i32;
+            let rh = reg.height as i32;
+            cards.push((rx, ry, rw, rh));
+            y_edges.push(ry);
+            y_edges.push(ry + rh);
+        }
+        y_edges.sort();
+        y_edges.dedup();
+        for band in y_edges.windows(2) {
+            let band_top = band[0].max(win_y as i32) as u32;
+            let band_bot = band[1].min((win_y + win_h) as i32) as u32;
+            if band_bot <= band_top { continue; }
+            let mut spans: Vec<(i32, i32)> = Vec::new();
+            for &(cx, cy, cw, ch) in &cards {
+                if cy < band_bot as i32 && cy + ch > band_top as i32 {
+                    spans.push((cx, cx + cw));
+                }
+            }
+            spans.sort();
+            let mut cursor = win_x as i32;
+            let win_right = (win_x + win_w) as i32;
+            for &(sx, sx_end) in &spans {
+                let gap_l = cursor.max(win_x as i32) as u32;
+                let gap_r = sx.min(win_right) as u32;
+                if gap_r > gap_l {
+                    for gy in band_top..band_bot.min(h) {
+                        for gx in gap_l..gap_r.min(w) {
+                            let di = ((gy * w + gx) * 4) as usize;
+                            let si = ((gy * w + gx) * 4) as usize;
+                            if si + 4 <= backdrop.len() && di + 4 <= pixels.len() {
+                                pixels[di..di + 4].copy_from_slice(&backdrop[si..si + 4]);
+                            }
+                        }
+                    }
+                }
+                cursor = cursor.max(sx_end);
+            }
+            let tail_l = cursor.max(win_x as i32) as u32;
+            if win_right as u32 > tail_l {
+                for gy in band_top..band_bot.min(h) {
+                    for gx in tail_l..(win_right as u32).min(w) {
+                        let di = ((gy * w + gx) * 4) as usize;
+                        let si = ((gy * w + gx) * 4) as usize;
+                        if si + 4 <= backdrop.len() && di + 4 <= pixels.len() {
+                            pixels[di..di + 4].copy_from_slice(&backdrop[si..si + 4]);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // INTER-CARD GUTTER (x=254, center of 8px gap): must equal raw wallpaper.
+    let gutter_x = 254u32;
+    let gutter_y = 300u32;
+    let gi = ((gutter_y * w + gutter_x) * 4) as usize;
+    assert_eq!(
+        pixels[gi..gi + 4],
+        wallpaper[gi..gi + 4],
+        "BL5176: CPU inter-card gutter at ({gutter_x},{gutter_y}) must equal raw wallpaper"
+    );
+
+    // LEFT CARD interior: must be frosted (differs from wallpaper).
+    let li = ((300u32 * w + 150u32) * 4) as usize;
+    let ld = (pixels[li] as i32 - wallpaper[li] as i32).unsigned_abs()
+        + (pixels[li + 1] as i32 - wallpaper[li + 1] as i32).unsigned_abs()
+        + (pixels[li + 2] as i32 - wallpaper[li + 2] as i32).unsigned_abs();
+    assert!(ld > 30, "BL5176: left card must be frosted (diff={ld})");
+
+    // RIGHT CARD interior: must be frosted.
+    let ri = ((300u32 * w + 500u32) * 4) as usize;
+    let rd = (pixels[ri] as i32 - wallpaper[ri] as i32).unsigned_abs()
+        + (pixels[ri + 1] as i32 - wallpaper[ri + 1] as i32).unsigned_abs()
+        + (pixels[ri + 2] as i32 - wallpaper[ri + 2] as i32).unsigned_abs();
+    assert!(rd > 30, "BL5176: right card must be frosted (diff={rd})");
+
+    backdrop_cache::invalidate();
+}

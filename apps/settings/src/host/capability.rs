@@ -62,7 +62,7 @@ pub fn reason_for(capability: &str, declared: bool) -> String {
     } else {
         // BL4662: never show developer diagnostics to users. An undeclared capability
         // reads as plain availability text, not as a pane/declaration report.
-        format!("Only an administrator can change this setting")
+        "Only an administrator can change this setting".to_string()
     }
 }
 

@@ -792,6 +792,10 @@ fn opaque_role(material: &str) -> Option<&'static str> {
     Some(match material {
         "chrome" | "rail" | "under" => "side",
         "sidebar" | "contentBackground" => "panel",
+        // BL5178 (loop47/material-rims-shadows): card material uses the raised
+        // role so its opaque fallback under Reduce transparency matches the
+        // frosted card's tint colour rather than falling through to sidebar.
+        "card" => "raised",
         "menu" | "popover" | "tooltip" | "hud" => "overlay",
         "sheet" | "glass" => "raised",
         "windowBackground" | "fullscreenOverlay" => "bg",

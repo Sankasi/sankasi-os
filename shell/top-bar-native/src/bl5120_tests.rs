@@ -132,12 +132,14 @@ fn bl5120_circle_tile_labels_have_bottom_inset() {
 fn bl5120_tiles_draw_one_continuous_rim() {
     let src = include_str!("draw.rs");
     assert!(
-        src.contains("ring, 0.35, scale)") && src.contains("BL5120: one continuous rim"),
-        "BL5120: Off tile arm must use the single continuous rim at 0.35"
+        // BL5250 (liquid-glass.md) replaced the 0.35 rim: every tile arm draws one continuous 1 px rim at text_primary x 0.10 alpha
+        src.matches("RADIUS, 1.0, ring, 0.10, scale)").count() >= 3 && src.contains("BL5250: off tiles use shell glass"),
+        "BL5250: the Off tile arm uses the single continuous rim at 0.10"
     );
     assert!(
-        src.contains("ring, 0.25, scale)") && src.contains("BL5120: same continuous rim"),
-        "BL5120: Unavailable tile arm must use the single continuous rim at 0.25"
+        // BL5250: unavailable tiles share the same glass treatment and rim as Off (the dimming is no longer a separate rim alpha)
+        src.contains("BL5250: unavailable tiles same glass treatment"),
+        "BL5250: Unavailable tile arm uses the same single continuous rim as Off"
     );
 }
 

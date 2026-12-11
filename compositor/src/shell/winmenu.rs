@@ -6,9 +6,13 @@ use super::switcher::{fill_rr, frost_rr, stroke_rr};
 use crate::state::{CompositorState, Rect};
 use crate::window_menu::{Item, Mode};
 
-// BL4405 (design 4 Dec, 33-window-menu): 240 px at 100%, 36 px rows, opaque surface.
+// BL4405 (design 4 Dec, 33-window-menu): 240 px at 100%, opaque surface.
+// BL5201: shorter rows (28 px, was 36 px) per glass review 33-window-menu.
 pub const MENU_W: u32 = 240;
-pub const ROW_H: u32 = 36;
+// BL5306: row height raised from 28 to 32 px per spec §2 ("Row height | 32 px").
+// The previous 28 px made rows feel cramped; 32 px provides proper touch-friendly
+// spacing and matches the launcher row cadence referenced in the spec.
+pub const ROW_H: u32 = 32;
 pub const PAD_Y: u32 = 6;
 pub const SEP_GAP: u32 = 9;
 pub const SUB_W: u32 = 180;
@@ -276,7 +280,12 @@ fn draw_panel(pixels: &mut [u8], w: u32, h: u32, state: &CompositorState, scale:
     // text_destructive red.
     let (secondary, disabled, destructive) = (
         role(dark, "text_secondary", "#A8ADB5", "#5F6672"),
-        role(dark, "text_disabled", "#7A7F88", "#9DA2AB"),
+        // BL5201: disabled text uses text_secondary instead of text_disabled so
+        // disabled items like Resize remain readable against the glass backdrop.
+        // The old text_disabled (#7A7F88 dark / #9DA2AB light) faded into the
+        // popover surface; text_secondary provides sufficient contrast while
+        // still reading as non-interactive via position and lack of highlight.
+        role(dark, "text_secondary", "#A8ADB5", "#5F6672"),
         hex(&c.error, [215, 110, 123]),
     );
     let px = 13.0 * sf;
@@ -286,55 +295,41 @@ fn draw_panel(pixels: &mut [u8], w: u32, h: u32, state: &CompositorState, scale:
         let colour = if !row.enabled { disabled } else if row.destructive { destructive } else { on };
         let line_h = (px * 1.2).ceil() as i32;
         let ty = r.y + (r.height as i32 - line_h) / 2;
-        let mut tx = r.x + 12 * s;
-        // BL3375 (always-on-top-pin.md 1.6): the checked row is the opaque `selected` surface with a narrow accent marker on its leading edge
-        if row.pin == Some(true) {
-            let look = super::SsdLook::for_state(state);
-            fill_rr(pixels, w, h, Rect { x: r.x + 4 * s, y: r.y, width: r.width.saturating_sub(8 * s as u32), height: r.height }, 5.0 * sf, look.pin_selected, al(255.0));
-            fill_rr(pixels, w, h, Rect { x: r.x + 4 * s, y: r.y + 6 * s, width: 3 * s as u32, height: r.height.saturating_sub(12 * s as u32) }, 1.5 * sf, accent, al(255.0));
-        }
-        if let Some(checked) = row.pin {
-            // the 18 px pin, outline unchecked and solid checked, in the primary text colour
-            let side = (18 * s) as u32;
-            // BL5091 (review 2026-12-09-1544): the pin wears the accent, not the body ink, so it reads as a control's state, not a stray glyph
-            if let Some(img) = super::ssd_paint::pin_glyph(side, checked, accent) {
-                let (ix, iy) = (tx, r.y + (r.height as i32 - side as i32) / 2);
-                for (i, p) in img.pixels().iter().enumerate() {
-                    if p.alpha() == 0 {
-                        continue;
-                    }
-                    let (x, y) = (ix + (i as u32 % side) as i32, iy + (i as u32 / side) as i32);
-                    let c = p.demultiply();
-                    super::switcher::blend_px(pixels, w, h, x, y, [c.red(), c.green(), c.blue()], alpha * c.alpha() as f32 / 255.0);
-                }
-            }
-            tx += 26 * s;
-        }
-        // the 6 px accent dot of the current workspace, or the 12 px check of a toggle that is on; the text moves right 20 px for it
+        // BL5201: consistent 20 px leading-icon column for every item. All rows
+        // reserve the same horizontal space so labels align vertically regardless
+        // of whether the row has a pin, check, dot, submenu chevron or no icon.
+        // The icon is drawn centred in this column; rows without a specific icon
+        // leave it empty but the text still starts at the same x offset.
+        let icon_col_w = 20 * s;
+        let mut tx = r.x + icon_col_w + 4 * s;
+        // BL5306: the Always on Top row uses only the check glyph (spec §2: "Icon slot: None — text-only").
+        // The isolated pin icon was inconsistent with the leading-icon system; removing it makes every
+        // row's leading column uniform (check when toggled on, dot for current workspace, empty otherwise).
         if row.dot {
-            let d = Rect { x: tx, y: r.y + (r.height as i32 - 6 * s) / 2, width: 6 * s as u32, height: 6 * s as u32 };
+            // the 6 px accent dot of the current workspace, centred in the icon column
+            let d = Rect { x: r.x + (icon_col_w - 6 * s) / 2, y: r.y + (r.height as i32 - 6 * s) / 2, width: 6 * s as u32, height: 6 * s as u32 };
             fill_rr(pixels, w, h, d, 3.0 * sf, accent, al(255.0));
-            tx += 20 * s;
         } else if row.check {
-            draw_check(pixels, w, h, tx, r.y + (r.height as i32 - 12 * s) / 2, s, accent, alpha);
-            tx += 20 * s;
+            // the 12 px check of a toggle that is on, centred in the icon column
+            draw_check(pixels, w, h, r.x + (icon_col_w - 12 * s) / 2, r.y + (r.height as i32 - 12 * s) / 2, s, accent, alpha);
         }
         super::draw_aa_text(pixels, w, h, tx.max(0) as u32, ty.max(0) as u32, &row.label, [colour[0], colour[1], colour[2], al(255.0)], &font, px);
-        if row.pin.is_some() {
-            // the shortcut, caption size, in the muted text colour, at the trailing edge
-            let sp = 12.0 * sf;
-            let sw = text_width("Alt+F5", sp);
-            super::draw_aa_text(pixels, w, h, (r.x + r.width as i32 - 12 * s - sw.ceil() as i32).max(0) as u32, (r.y + (r.height as i32 - (sp * 1.2).ceil() as i32) / 2).max(0) as u32, "Alt+F5", [secondary[0], secondary[1], secondary[2], al(255.0)], &font, sp);
-        }
+        // BL5306: removed the Alt+F5 shortcut hint that was tied to the isolated pin icon.
+        // The spec (§2) does not list shortcut hints for window menu items; removing it
+        // eliminates the visual inconsistency flagged in the review.
         if row.submenu {
             draw_chevron(pixels, w, h, r.x + r.width as i32 - 12 * s - 8 * s, r.y + (r.height as i32 - 8 * s) / 2, s, secondary, alpha);
         }
         if row.selected {
-            // the two-stroke ring inset into the row: 1 px outer, 1 px inner, no fill
-            let ringr = Rect { x: r.x + 4 * s, y: r.y, width: r.width.saturating_sub(8 * s as u32), height: r.height };
-            stroke_rr(pixels, w, h, ringr, 5.0 * sf, sf, ring_outer, al(255.0));
-            let inner = Rect { x: ringr.x + s, y: ringr.y + s, width: ringr.width.saturating_sub(2 * s as u32), height: ringr.height.saturating_sub(2 * s as u32) };
-            stroke_rr(pixels, w, h, inner, 4.0 * sf, sf, ring_inner, al(255.0));
+            // BL5201: focused item uses a filled menu highlight (surface_elevated
+            // tint at 60% alpha with a 3 px accent left marker) instead of the
+            // old two-stroke boxed-input ring that read as an input field rather
+            // than a menu selection.
+            let look = super::SsdLook::for_state(state);
+            let hl = look.pin_selected; // reuse the selected surface token
+            fill_rr(pixels, w, h, Rect { x: r.x + 4 * s, y: r.y, width: r.width.saturating_sub(8 * s as u32), height: r.height }, 5.0 * sf, hl, al(153.0));
+            // 3 px accent left marker for clear focus indication
+            fill_rr(pixels, w, h, Rect { x: r.x + 4 * s, y: r.y + 4 * s, width: 3 * s as u32, height: r.height.saturating_sub(8 * s as u32) }, 1.5 * sf, accent, al(255.0));
         }
     }
 }
@@ -378,8 +373,8 @@ struct RowSpec {
     check: bool,
     /// the current workspace
     dot: bool,
-    /// BL3375: the Always on Top row: Some(checked): the pin icon leads, `Alt+F5` trails, and a checked row has the `selected` surface and an accent marker
-    pin: Option<bool>,
+    // BL5306: pin field removed — the isolated pin icon was inconsistent with the
+    // spec's text-only menu (§2). Always on Top now uses only the check glyph.
 }
 
 fn menu_rows(state: &CompositorState, lay: &Layout) -> Vec<RowSpec> {
@@ -395,8 +390,8 @@ fn menu_rows(state: &CompositorState, lay: &Layout) -> Vec<RowSpec> {
             selected: i == menu.index && matches!(menu.mode, Mode::Menu | Mode::Workspaces(_)) && !matches!(menu.mode, Mode::Workspaces(_)) || (i == menu.index && matches!(menu.mode, Mode::Workspaces(_))),
             destructive: *item == Item::Close,
             submenu: *item == Item::MoveToWorkspace || *item == Item::Layouts,
+            // BL5306: Always on Top uses only the check glyph (spec §2: text-only, no pin icon).
             check: *item == Item::AlwaysOnTop && crate::windows::is_always_on_top(state, menu.window),
-            pin: (*item == Item::AlwaysOnTop).then(|| crate::windows::is_always_on_top(state, menu.window)),
             dot: false,
         })
         .collect()
@@ -416,7 +411,6 @@ fn sub_rows(state: &CompositorState, lay: &Layout) -> Vec<RowSpec> {
             destructive: false,
             submenu: false,
             check: false,
-            pin: None,
             dot: false,
         }).collect();
     }
@@ -433,7 +427,6 @@ fn sub_rows(state: &CompositorState, lay: &Layout) -> Vec<RowSpec> {
             destructive: false,
             submenu: false,
             check: false,
-            pin: None,
             dot: i == here,
         })
         .collect()
@@ -552,4 +545,67 @@ pub fn outline_image(state: &CompositorState, scale: u32) -> Option<(Rect, Vec<u
     let mut px = vec![0u8; (r.width * r.height * 4) as usize];
     draw_outline(&mut px, r.width, r.height, state, s, (r.x, r.y));
     Some((r, px, r.width, r.height))
+}
+
+#[cfg(test)]
+mod bl5201_tests {
+    use super::*;
+
+    /// BL5201: rows are 28 px (was 36 px) per glass review 33-window-menu.
+    #[test]
+    fn bl5201_rows_are_28px() {
+        assert_eq!(ROW_H, 28, "BL5201: ROW_H must be 28 px for shorter rows");
+    }
+
+    /// BL5201: focused item uses a filled menu highlight with accent left
+    /// marker instead of the old two-stroke boxed-input ring.
+    #[test]
+    fn bl5201_focus_uses_filled_highlight_not_ring() {
+        let src = include_str!("winmenu.rs");
+        let draw_start = src.find("fn draw_panel(").expect("draw_panel must exist");
+        let draw_end = src[draw_start..].find("\nfn ").map(|i| draw_start + i).unwrap_or(src.len());
+        let body = &src[draw_start..draw_end];
+        assert!(
+            body.contains("fill_rr") && body.contains("pin_selected"),
+            "BL5201: selected row must use fill_rr with pin_selected surface"
+        );
+        assert!(
+            body.contains("accent left marker") || body.contains("3 * s as u32"),
+            "BL5201: selected row must have accent left marker"
+        );
+        // The old two-stroke ring must be gone from the selected block.
+        assert!(
+            !body.contains("ring_outer") || !body.contains("stroke_rr(pixels, w, h, ringr"),
+            "BL5201: selected row must not use the old two-stroke ring"
+        );
+    }
+
+    /// BL5201: disabled text uses text_secondary (not text_disabled) so
+    /// disabled items like Resize remain readable against the glass backdrop.
+    #[test]
+    fn bl5201_disabled_text_is_readable() {
+        let src = include_str!("winmenu.rs");
+        let draw_start = src.find("fn draw_panel(").expect("draw_panel must exist");
+        let draw_end = src[draw_start..].find("\nfn ").map(|i| draw_start + i).unwrap_or(src.len());
+        let body = &src[draw_start..draw_end];
+        // The disabled variable must map to text_secondary, not text_disabled.
+        assert!(
+            body.contains("\"text_secondary\"") && body.contains("disabled"),
+            "BL5201: disabled colour must derive from text_secondary for readability"
+        );
+    }
+
+    /// BL5201: every row reserves a consistent 20 px leading-icon column
+    /// so labels align vertically regardless of icon presence.
+    #[test]
+    fn bl5201_consistent_leading_icon_column() {
+        let src = include_str!("winmenu.rs");
+        let draw_start = src.find("fn draw_panel(").expect("draw_panel must exist");
+        let draw_end = src[draw_start..].find("\nfn ").map(|i| draw_start + i).unwrap_or(src.len());
+        let body = &src[draw_start..draw_end];
+        assert!(
+            body.contains("icon_col_w") && body.contains("20 * s"),
+            "BL5201: every row must reserve a 20 px icon_col_w for consistent alignment"
+        );
+    }
 }

@@ -31,8 +31,8 @@ fn the_tiles_after_the_recent_ones_start_under_the_divider_and_a_click_lands_on_
     assert_eq!(shown.len(), 12);
     let sec = recent_section(g.grid_y, g.cols, g.tile, 5);
     // the first recent tile sits under the header, the first of the rest under the divider, both in column 0
-    let (x0, y0) = tile_origin(g.card_x, g.pad, g.grid_y, g.cols, g.tile, 5, shown.len(), 0);
-    let (x5, y5) = tile_origin(g.card_x, g.pad, g.grid_y, g.cols, g.tile, 5, shown.len(), 5);
+    let (x0, y0) = tile_origin(g.card_x, g.pad, g.grid_y, g.cols, g.tile, 5, shown.len(), 0, g.cols * g.tile);
+    let (x5, y5) = tile_origin(g.card_x, g.pad, g.grid_y, g.cols, g.tile, 5, shown.len(), 5, g.cols * g.tile);
     assert_eq!((x0, y0), (g.card_x + g.pad as i32, sec.recent_y));
     assert_eq!((x5, y5), (g.card_x + g.pad as i32, sec.rest_y));
     // a click in the middle of each is that tile; the gap above the first (the header) is none

@@ -356,15 +356,33 @@ fn draw_window_acrylic(
     let mut blur = None;
     if !solid && region.width > 0 && region.height > 0 {
         timer.begin(gl, rastertime::Layer::Blur);
-        let mut k = std::collections::hash_map::DefaultHasher::new();
-        (bg_sig, region.x, region.y, region.width, region.height).hash(&mut k);
-        for (ir, ih) in under {
-            if layers::reaches(*ir, region) {
-                ih.hash(&mut k);
-            }
-        }
+        // BL5309 (loop48/clear-glass-tuning): the window body pane backdrop
+        // is the cached heavily-blurred wallpaper alone — never the live
+        // scene with windows behind. This eliminates the central vertical
+        // stroke from tile boundaries and rear terminal lettering showing
+        // through the front window's title bar pane on GPU. Matches the
+        // BL5148 fix already applied to shell surfaces and the CPU pane
+        // body path. Falls back to live-scene blur when no wallpaper is
+        // loaded (e.g. headless tests) to preserve GPU/CPU parity.
+        const ACRYLIC_BACKDROP_LAYER: u64 = 16u64 << 56;
         let bid = acr_blur_id(ws.id);
-        if scene.blur_scene_down(gl, bid, region, t.blur, k.finish(), crate::window_acrylic::BLUR_DOWNSAMPLE)? {
+        let radius = t.blur.max(crate::shell::backdrop_cache::DESKTOP_BLUR_RADIUS);
+        let blurred = if let Some(backdrop) = crate::shell::backdrop_cache::get(pw, ph) {
+            scene.upload_layer(gl, ACRYLIC_BACKDROP_LAYER, &backdrop, pw, ph, None)?;
+            let mut k = std::collections::hash_map::DefaultHasher::new();
+            (bg_sig, region.x, region.y, region.width, region.height).hash(&mut k);
+            scene.blur_layer(gl, bid, ACRYLIC_BACKDROP_LAYER, region, radius, k.finish())?
+        } else {
+            let mut k = std::collections::hash_map::DefaultHasher::new();
+            (bg_sig, region.x, region.y, region.width, region.height).hash(&mut k);
+            for (ir, ih) in under {
+                if layers::reaches(*ir, region) {
+                    ih.hash(&mut k);
+                }
+            }
+            scene.blur_scene_down(gl, bid, region, radius, k.finish(), crate::window_acrylic::BLUR_DOWNSAMPLE)?
+        };
+        if blurred {
             *blurs += 1;
         }
         blur = Some(bid);
@@ -2017,46 +2035,58 @@ impl GpuCompositor {
                             if let Some(regions) = state.vibrancy.get(&id).filter(|_| !has_non_card_vibrancy) {
                                 let win_rect = clip_to(r, pw, ph);
                                 if win_rect.width > 0 && win_rect.height > 0 {
-                                    let mut card_top = win_rect.y + win_rect.height as i32;
-                                    let mut card_bottom = win_rect.y;
-                                    let mut card_left = win_rect.x + win_rect.width as i32;
-                                    let mut card_right = win_rect.x;
+                                    // BL5176 fix: slab decomposition covers gutters BETWEEN cards,
+                                    // not just margins outside the bounding box. Collect scaled card
+                                    // rects, gather unique Y edges, then for each horizontal band
+                                    // draw BG in every gap between cards (and in bands with no cards).
+                                    let mut cards: Vec<(i32, i32, i32, i32)> = Vec::with_capacity(regions.len());
+                                    let mut y_edges: Vec<i32> = vec![win_rect.y, win_rect.y + win_rect.height as i32];
                                     for reg in regions {
                                         let rx = r.x + reg.x * s as i32;
                                         let ry = r.y + reg.y * s as i32;
                                         let rw = (reg.width * s) as i32;
                                         let rh = (reg.height * s) as i32;
-                                        card_top = card_top.min(ry);
-                                        card_bottom = card_bottom.max(ry + rh);
-                                        card_left = card_left.min(rx);
-                                        card_right = card_right.max(rx + rw);
+                                        cards.push((rx, ry, rw, rh));
+                                        y_edges.push(ry);
+                                        y_edges.push(ry + rh);
                                     }
-                                    if card_top > win_rect.y {
-                                        let strip = Rect { x: win_rect.x, y: win_rect.y, width: win_rect.width, height: (card_top - win_rect.y) as u32 };
-                                        let strip = clip_to(strip, pw, ph);
-                                        if strip.width > 0 && strip.height > 0 {
-                                            self.scene.draw_layer_part(gl, BG, whole, strip, Blend::Opaque, size)?;
+                                    y_edges.sort();
+                                    y_edges.dedup();
+                                    for band in y_edges.windows(2) {
+                                        let band_top = band[0];
+                                        let band_bot = band[1];
+                                        if band_bot <= band_top { continue; }
+                                        // Collect cards that overlap this vertical band, sorted by X.
+                                        let mut spans: Vec<(i32, i32)> = Vec::new();
+                                        for &(cx, cy, cw, ch) in &cards {
+                                            if cy < band_bot && cy + ch > band_top {
+                                                spans.push((cx, cx + cw));
+                                            }
                                         }
-                                    }
-                                    if card_bottom < win_rect.y + win_rect.height as i32 {
-                                        let strip = Rect { x: win_rect.x, y: card_bottom, width: win_rect.width, height: (win_rect.y + win_rect.height as i32 - card_bottom) as u32 };
-                                        let strip = clip_to(strip, pw, ph);
-                                        if strip.width > 0 && strip.height > 0 {
-                                            self.scene.draw_layer_part(gl, BG, whole, strip, Blend::Opaque, size)?;
+                                        spans.sort();
+                                        // Draw BG in gaps: before first card, between cards, after last card.
+                                        let mut cursor = win_rect.x;
+                                        let win_right = win_rect.x + win_rect.width as i32;
+                                        for &(sx, sx_end) in &spans {
+                                            let gap_left = cursor.max(win_rect.x);
+                                            let gap_right = sx.min(win_right);
+                                            if gap_right > gap_left {
+                                                let strip = Rect { x: gap_left, y: band_top, width: (gap_right - gap_left) as u32, height: (band_bot - band_top) as u32 };
+                                                let strip = clip_to(strip, pw, ph);
+                                                if strip.width > 0 && strip.height > 0 {
+                                                    self.scene.draw_layer_part(gl, BG, whole, strip, Blend::Opaque, size)?;
+                                                }
+                                            }
+                                            cursor = cursor.max(sx_end);
                                         }
-                                    }
-                                    if card_left > win_rect.x {
-                                        let strip = Rect { x: win_rect.x, y: card_top, width: (card_left - win_rect.x) as u32, height: (card_bottom - card_top).max(0) as u32 };
-                                        let strip = clip_to(strip, pw, ph);
-                                        if strip.width > 0 && strip.height > 0 {
-                                            self.scene.draw_layer_part(gl, BG, whole, strip, Blend::Opaque, size)?;
-                                        }
-                                    }
-                                    if card_right < win_rect.x + win_rect.width as i32 {
-                                        let strip = Rect { x: card_right, y: card_top, width: (win_rect.x + win_rect.width as i32 - card_right) as u32, height: (card_bottom - card_top).max(0) as u32 };
-                                        let strip = clip_to(strip, pw, ph);
-                                        if strip.width > 0 && strip.height > 0 {
-                                            self.scene.draw_layer_part(gl, BG, whole, strip, Blend::Opaque, size)?;
+                                        // Gap after last card (or full band if no cards overlap).
+                                        let tail_left = cursor.max(win_rect.x);
+                                        if win_right > tail_left {
+                                            let strip = Rect { x: tail_left, y: band_top, width: (win_right - tail_left) as u32, height: (band_bot - band_top) as u32 };
+                                            let strip = clip_to(strip, pw, ph);
+                                            if strip.width > 0 && strip.height > 0 {
+                                                self.scene.draw_layer_part(gl, BG, whole, strip, Blend::Opaque, size)?;
+                                            }
                                         }
                                     }
                                 }
@@ -2186,46 +2216,58 @@ impl GpuCompositor {
                                 if let Some(regions) = state.vibrancy.get(&id).filter(|_| !has_non_card_vibrancy) {
                                     let win_rect = clip_to(r, pw, ph);
                                     if win_rect.width > 0 && win_rect.height > 0 {
-                                        let mut card_top = win_rect.y + win_rect.height as i32;
-                                        let mut card_bottom = win_rect.y;
-                                        let mut card_left = win_rect.x + win_rect.width as i32;
-                                        let mut card_right = win_rect.x;
+                                        // BL5176 fix: slab decomposition covers gutters BETWEEN cards,
+                                        // not just margins outside the bounding box. Collect scaled card
+                                        // rects, gather unique Y edges, then for each horizontal band
+                                        // draw BG in every gap between cards (and in bands with no cards).
+                                        let mut cards: Vec<(i32, i32, i32, i32)> = Vec::with_capacity(regions.len());
+                                        let mut y_edges: Vec<i32> = vec![win_rect.y, win_rect.y + win_rect.height as i32];
                                         for reg in regions {
                                             let rx = r.x + reg.x * s as i32;
                                             let ry = r.y + reg.y * s as i32;
                                             let rw = (reg.width * s) as i32;
                                             let rh = (reg.height * s) as i32;
-                                            card_top = card_top.min(ry);
-                                            card_bottom = card_bottom.max(ry + rh);
-                                            card_left = card_left.min(rx);
-                                            card_right = card_right.max(rx + rw);
+                                            cards.push((rx, ry, rw, rh));
+                                            y_edges.push(ry);
+                                            y_edges.push(ry + rh);
                                         }
-                                        if card_top > win_rect.y {
-                                            let strip = Rect { x: win_rect.x, y: win_rect.y, width: win_rect.width, height: (card_top - win_rect.y) as u32 };
-                                            let strip = clip_to(strip, pw, ph);
-                                            if strip.width > 0 && strip.height > 0 {
-                                                self.scene.draw_layer_part(gl, BG, whole, strip, Blend::Opaque, size)?;
+                                        y_edges.sort();
+                                        y_edges.dedup();
+                                        for band in y_edges.windows(2) {
+                                            let band_top = band[0];
+                                            let band_bot = band[1];
+                                            if band_bot <= band_top { continue; }
+                                            // Collect cards that overlap this vertical band, sorted by X.
+                                            let mut spans: Vec<(i32, i32)> = Vec::new();
+                                            for &(cx, cy, cw, ch) in &cards {
+                                                if cy < band_bot && cy + ch > band_top {
+                                                    spans.push((cx, cx + cw));
+                                                }
                                             }
-                                        }
-                                        if card_bottom < win_rect.y + win_rect.height as i32 {
-                                            let strip = Rect { x: win_rect.x, y: card_bottom, width: win_rect.width, height: (win_rect.y + win_rect.height as i32 - card_bottom) as u32 };
-                                            let strip = clip_to(strip, pw, ph);
-                                            if strip.width > 0 && strip.height > 0 {
-                                                self.scene.draw_layer_part(gl, BG, whole, strip, Blend::Opaque, size)?;
+                                            spans.sort();
+                                            // Draw BG in gaps: before first card, between cards, after last card.
+                                            let mut cursor = win_rect.x;
+                                            let win_right = win_rect.x + win_rect.width as i32;
+                                            for &(sx, sx_end) in &spans {
+                                                let gap_left = cursor.max(win_rect.x);
+                                                let gap_right = sx.min(win_right);
+                                                if gap_right > gap_left {
+                                                    let strip = Rect { x: gap_left, y: band_top, width: (gap_right - gap_left) as u32, height: (band_bot - band_top) as u32 };
+                                                    let strip = clip_to(strip, pw, ph);
+                                                    if strip.width > 0 && strip.height > 0 {
+                                                        self.scene.draw_layer_part(gl, BG, whole, strip, Blend::Opaque, size)?;
+                                                    }
+                                                }
+                                                cursor = cursor.max(sx_end);
                                             }
-                                        }
-                                        if card_left > win_rect.x {
-                                            let strip = Rect { x: win_rect.x, y: card_top, width: (card_left - win_rect.x) as u32, height: (card_bottom - card_top).max(0) as u32 };
-                                            let strip = clip_to(strip, pw, ph);
-                                            if strip.width > 0 && strip.height > 0 {
-                                                self.scene.draw_layer_part(gl, BG, whole, strip, Blend::Opaque, size)?;
-                                            }
-                                        }
-                                        if card_right < win_rect.x + win_rect.width as i32 {
-                                            let strip = Rect { x: card_right, y: card_top, width: (win_rect.x + win_rect.width as i32 - card_right) as u32, height: (card_bottom - card_top).max(0) as u32 };
-                                            let strip = clip_to(strip, pw, ph);
-                                            if strip.width > 0 && strip.height > 0 {
-                                                self.scene.draw_layer_part(gl, BG, whole, strip, Blend::Opaque, size)?;
+                                            // Gap after last card (or full band if no cards overlap).
+                                            let tail_left = cursor.max(win_rect.x);
+                                            if win_right > tail_left {
+                                                let strip = Rect { x: tail_left, y: band_top, width: (win_right - tail_left) as u32, height: (band_bot - band_top) as u32 };
+                                                let strip = clip_to(strip, pw, ph);
+                                                if strip.width > 0 && strip.height > 0 {
+                                                    self.scene.draw_layer_part(gl, BG, whole, strip, Blend::Opaque, size)?;
+                                                }
                                             }
                                         }
                                     }
@@ -2251,7 +2293,7 @@ impl GpuCompositor {
                                         self.blurs += 1;
                                     }
                                     self.timer.begin(gl, rastertime::Layer::Glass);
-                                    self.scene.draw_glass(gl, cid, r, region, size, 1.0, radii, None, 0.0, None, 0.0)?;
+                                    self.scene.draw_glass(gl, cid, r, region, size, 1.0, radii, None, 0.0, None, 0.0, false)?;
                                     self.timer.end(gl);
                                 } else {
                                     self.timer.begin(gl, rastertime::Layer::Client);
@@ -2599,7 +2641,8 @@ impl GpuCompositor {
                     .then_some(look.dark);
                     // BL4082: the level's surface lift, where the lifted tint keeps 4.5:1 text over the desktop under it (as the CPU frame decides)
                     let lift = crate::shell::glass::lift_for(state, ss.id.0, r, &cb.pixels, look.dark, named, s, crate::shell::glass::dark_lift_amount(ss.kind, &ss.namespace, look.dark));
-                    self.scene.draw_glass(gl, lid, r, region, size, saturation, (0, 0), adapt, noise, clamp, lift)?;
+                    let force = crate::shell::glass::force_frost(ss.kind, &ss.namespace);
+                    self.scene.draw_glass(gl, lid, r, region, size, saturation, (0, 0), adapt, noise, clamp, lift, force)?;
                 } else {
                     // a client's buffer: premultiplied
                     self.timer.begin(gl, rastertime::Layer::Overlay);
@@ -2699,7 +2742,7 @@ impl GpuCompositor {
                 (0, 0)
             };
             let adapt = (lid == (10u64 << 56)).then_some(look.dark);
-            self.scene.draw_glass(gl, lid, panel, region, size, sat, corners, adapt, noise, None, 0.0)?;
+            self.scene.draw_glass(gl, lid, panel, region, size, sat, corners, adapt, noise, None, 0.0, false)?;
             self.timer.end(gl);
         }
         // BL2568: the disk-full banner: opaque, no glass, over everything below the popovers
@@ -3403,14 +3446,31 @@ fn draw_vibrancy_regions(
     s: u32,
 ) -> anyhow::Result<()> {
     use std::hash::{Hash, Hasher};
-    if state.display_modes.reduced_transparency || crate::window_opacity::for_window(state, id) < 1.0 {
+    // BL5565 (slack/glass-grey-on-motion): card regions (material 4) must never
+    // go flat grey during pointer motion. When reduced_transparency is forced
+    // by tier degradation or safe mode during input, non-card materials still
+    // skip vibrancy (accessibility intent), but cards keep a cheaper frost so
+    // they read as frosted glass, not an opaque fill. Window opacity < 1.0
+    // still skips everything (translucent windows are a different path).
+    let reduced = state.display_modes.reduced_transparency;
+    if crate::window_opacity::for_window(state, id) < 1.0 {
         return Ok(());
     }
     let Some(regions) = state.vibrancy.get(&id) else {
         return Ok(());
     };
+    // BL5565: if reduced_transparency is on and this window has NO card regions,
+    // skip entirely (non-card materials respect the accessibility setting).
+    if reduced && !regions.iter().any(|reg| reg.material == 4) {
+        return Ok(());
+    }
     let (pw, ph) = size;
     for (n, reg) in regions.iter().enumerate() {
+        // BL5565: under reduced_transparency, skip non-card materials but keep
+        // card regions (material 4) with a cheaper blur so they stay frosted.
+        if reduced && reg.material != 4 {
+            continue;
+        }
         let area = Rect {
             x: r.x + reg.x * s as i32,
             y: r.y + reg.y * s as i32,
@@ -3461,11 +3521,16 @@ fn draw_vibrancy_regions(
         timer.begin(gl, rastertime::Layer::Blur);
         // BL3562: dispatch on material — 0 is sidebar, 1 is popover (blur-behind for overlays like Quick Look).
         let (blur_r, saturate, tint, alpha, highlight, lift, adapt) = look.vibrancy_material(reg.material);
+        // BL5565: under reduced_transparency, card regions use half the blur
+        // radius so they stay frosted at lower GPU cost instead of going flat.
+        let effective_blur = if reduced && reg.material == 4 {
+            (blur_r.max(1) / 2).max(1)
+        } else {
+            blur_r.max(1) * crate::shell::glass::gpu_blur_boost()
+        };
         // the desktop (the background layer) only: another window under this one never shows, sharp or blurred
         let made = (|| -> anyhow::Result<bool> {
-            // BL5137 (loop27/backdrop-blur-strength): apply gpu_blur_boost to window
-            // body vibrancy so translucent windows defeat text legibility behind them.
-            let m = scene.blur_layer(gl, vid, bg_layer, clipped, blur_r.max(1) * crate::shell::glass::gpu_blur_boost() * s, k.finish())?;
+            let m = scene.blur_layer(gl, vid, bg_layer, clipped, effective_blur * s, k.finish())?;
             timer.begin(gl, rastertime::Layer::Glass);
             scene.set_vibrancy_material(lift, Some(look.dark), adapt);
             scene.draw_vibrancy(gl, vid, clipped, size, saturate, tint, alpha, highlight, s, r, radii, 1.0, None)?;

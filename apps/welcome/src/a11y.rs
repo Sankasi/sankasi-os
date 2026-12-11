@@ -218,6 +218,16 @@ pub fn step_tree(
                 });
             }
         }
+        WelcomeStep::Windows => {
+            // Windows setup page: informational card with VM explanation.
+            children.push(A11yNode {
+                role: Role::Group,
+                label: "Set up Windows virtual machine".into(),
+                value: Some("Run Windows apps alongside Sankasi".into()),
+                actions: vec!["Set up"],
+                children: Vec::new(),
+            });
+        }
         WelcomeStep::Account => {
             // Account page shows the user's identity — informational, not interactive.
             children.push(A11yNode {

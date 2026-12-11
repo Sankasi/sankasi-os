@@ -103,7 +103,7 @@ pub fn time_preview(s: Sample, hour24: bool) -> String {
     if hour24 {
         format!("{:02}:{:02}", s.hour, s.minute)
     } else {
-        format!("{}:{:02} {}", if s.hour % 12 == 0 { 12 } else { s.hour % 12 }, s.minute, if s.hour < 12 { "AM" } else { "PM" })
+        format!("{}:{:02} {}", if s.hour.is_multiple_of(12) { 12 } else { s.hour % 12 }, s.minute, if s.hour < 12 { "AM" } else { "PM" })
     }
 }
 

@@ -99,6 +99,7 @@ pub const HIDDEN_NETWORK_ENTER_MS: u64 = 360;
 
 /// BL3097: Wi-Fi security type for the hidden network dialog dropdown.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[allow(clippy::upper_case_acronyms)] // BL5276: WEP is a standard protocol name, not an internal acronym
 pub enum WifiSecurity {
     None,
     WEP,

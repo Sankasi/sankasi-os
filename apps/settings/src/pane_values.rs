@@ -307,7 +307,7 @@ pub fn strftime(pattern: &str, m: &Moment) -> Result<String, String> {
             continue;
         }
         let Some(s) = it.next() else { return Err("the pattern ends in a lone %".into()) };
-        let h12 = if m.hour % 12 == 0 { 12 } else { m.hour % 12 };
+        let h12 = if m.hour.is_multiple_of(12) { 12 } else { m.hour % 12 };
         match s {
             'Y' => out.push_str(&m.year.to_string()),
             'y' => out.push_str(&format!("{:02}", m.year.rem_euclid(100))),

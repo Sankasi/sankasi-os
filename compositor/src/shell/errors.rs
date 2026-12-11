@@ -10,14 +10,16 @@ use std::time::Instant;
 /// Section 1.1: the banner is 32 px tall and sits flush below the top bar's 28 px chrome.
 pub const BANNER_H: u32 = 32;
 pub const BAR_H: u32 = 28;
-/// Section 2.1: the dialog is 400 x 200 with the xl radius (20 px).
+/// Section 2.1: the dialog is 400 x 200.
+/// BL5254 (astra27/dialog-body-card): radius 12 px per glass review spec (was xl 20).
 pub const DIALOG_W: u32 = 400;
 pub const DIALOG_H: u32 = 200;
-pub const DIALOG_R: f32 = 20.0;
-/// Section 1.3: appear 140 ms, dismiss 80 ms. Section 2.5: the dialog enters over 360 ms and leaves over 80 ms.
+pub const DIALOG_R: f32 = 12.0;
+/// Section 1.3: appear 140 ms, dismiss 80 ms.
+/// BL5254: dialog enters over 160 ms ease-out (was 360 ms) per look-and-feel section 9.
 pub const BANNER_IN_MS: f32 = 140.0;
 pub const BANNER_OUT_MS: f32 = 80.0;
-pub const DIALOG_IN_MS: f32 = 360.0;
+pub const DIALOG_IN_MS: f32 = 160.0;
 pub const DIALOG_OUT_MS: f32 = 80.0;
 
 /// What the pointer or keys act on.
@@ -46,6 +48,9 @@ pub struct Dialog {
     pub focused: bool,
     /// Which button the keys are on (Tab moves it).
     pub key_target: Target,
+    /// BL5254 (astra27/dialog-body-card): when true, the primary button uses the
+    /// `danger` fill instead of accent, signalling a destructive confirmation.
+    pub is_destructive: bool,
 }
 
 #[derive(Debug, Default)]
@@ -367,19 +372,41 @@ fn draw_dialog(pixels: &mut [u8], w: u32, h: u32, state: &CompositorState, scale
         if alpha >= 0.999 {
             super::elevation::draw_for(pixels, w, h, crate::windows::motion::FRect { x: panel.x as f64, y: panel.y as f64, w: panel.width as f64, h: panel.height as f64 }, radius as f64, 4, dark, sf as f64, tint, 1.0);
         }
-        super::switcher::frost_rr(pixels, w, h, panel, radius, super::glass::popover_frost_blur() * s as u32, alpha);
+        // BL5254 (astra27/dialog-body-card): dialog frost blur is 28 px per glass
+        // review spec (not popover_frost_blur which is 120).
+        super::switcher::frost_rr(pixels, w, h, panel, radius, 28 * s as u32, alpha);
     }
-    let tint_alpha = if reduced { 1.0 } else { super::glass::material_mode_num("popover", "tint_alpha", dark).unwrap_or(0.68) };
+    // BL5254: tint alpha 0.42 dark per glass review spec.
+    let tint_alpha = if reduced { 1.0 } else if dark { 0.42 } else { super::glass::material_mode_num("popover", "tint_alpha", dark).unwrap_or(0.68) };
     fill_rr(pixels, w, h, panel, radius, surface, al(tint_alpha * 255.0));
+    // BL5451 (astra28/dialog-body-card): dialog title bar inherits material.chrome
+    // at e4 elevation. The chrome strip spans the full panel width at the top,
+    // using the bar material's tint alpha (0.32 dark / 0.38 light) so it reads
+    // as window chrome distinct from the body card below. Height matches the
+    // standard title bar (28 px logical) so controls and title align correctly.
+    const DIALOG_CHROME_H: u32 = 28;
+    let chrome_tint = if reduced { 1.0 } else {
+        super::glass::material_mode_num("chrome", "tint_alpha", dark).unwrap_or(if dark { 0.32 } else { 0.38 })
+    };
+    let chrome_rect = Rect {
+        x: panel.x,
+        y: panel.y,
+        width: panel.width,
+        height: (DIALOG_CHROME_H as f32 * k * sf).round() as u32,
+    };
+    // Clip the chrome fill to the panel's rounded top corners by drawing with
+    // the same radius. The body fill below already covers the rest of the panel.
+    fill_rr(pixels, w, h, chrome_rect, radius, surface, al(chrome_tint * 255.0));
     let border = hex(&c.outline, [90, 90, 100]);
     stroke_rr(pixels, w, h, panel, radius, sf, border, al(255.0 * 0.5));
     if !reduced {
-        let e = (super::glass::edge_definition("popover", dark) * 255.0).round();
+        // BL5254: rim light is 1 px text_primary at 0.08 alpha, uniform around the
+        // card edge (not the old edge_definition which was material-dependent).
+        let rim_alpha = 0.08;
         let inner = Rect { x: panel.x + s, y: panel.y + s, width: panel.width.saturating_sub(2 * s as u32), height: panel.height.saturating_sub(2 * s as u32) };
-        stroke_rr(pixels, w, h, inner, (radius - sf).max(0.0), sf, on, al(e));
+        stroke_rr(pixels, w, h, inner, (radius - sf).max(0.0), sf, on, al(rim_alpha * 255.0));
     }
     let muted = role(state, "text_muted", "#8B919B", "#626B76");
-    let secondary = role(state, "text_secondary", "#A8ADB5", "#5F6672");
     let icon = map(lay.icon);
     draw_missing_icon(pixels, w, h, icon.x as f32, icon.y as f32, sf * k, muted, alpha);
     // the title: title3, 18 px on a 24 px line, centred
@@ -388,15 +415,19 @@ fn draw_dialog(pixels: &mut [u8], w: u32, h: u32, state: &CompositorState, scale
     let tw = text_w(missing_app::TITLE, tpx, 650.0);
     let ty = map(Rect { x: 0, y: lay.title_y, width: 1, height: 24 });
     super::draw_aa_text(pixels, w, h, (panel.x as f32 + (panel.width as f32 - tw) / 2.0).max(0.0) as u32, (ty.y + ((24.0 * sf * k) as i32 - (tpx * 1.2).ceil() as i32) / 2).max(0) as u32, missing_app::TITLE, [on[0], on[1], on[2], al(255.0)], &tfont, tpx);
+    // BL5254 (astra27/dialog-body-card): confirmation message uses text_primary
+    // (on_surface) instead of text_secondary so the dialog body reads clearly.
     let bfont = super::inter_font_weight(400.0);
     for (i, line_text) in lay.body_lines.iter().enumerate() {
         let lw = text_w(line_text, bpx, 400.0);
         let by = map(Rect { x: 0, y: lay.body_y + 18 * i as i32, width: 1, height: 18 });
-        super::draw_aa_text(pixels, w, h, (panel.x as f32 + (panel.width as f32 - lw) / 2.0).max(0.0) as u32, (by.y + ((18.0 * sf * k) as i32 - (bpx * 1.2).ceil() as i32) / 2).max(0) as u32, line_text, [secondary[0], secondary[1], secondary[2], al(255.0)], &bfont, bpx);
+        super::draw_aa_text(pixels, w, h, (panel.x as f32 + (panel.width as f32 - lw) / 2.0).max(0.0) as u32, (by.y + ((18.0 * sf * k) as i32 - (bpx * 1.2).ceil() as i32) / 2).max(0) as u32, line_text, [on[0], on[1], on[2], al(255.0)], &bfont, bpx);
     }
     // the buttons
     let hfont = super::inter_font_weight(600.0);
     let accent = accent(state);
+    // BL5254: destructive dialogs use danger fill for the primary button.
+    let primary_fill = if d.is_destructive { danger(state) } else { accent };
     let accent_fg = hex("#FFFFFF", [255, 255, 255]);
     let action = role(state, "text_action", "#5A9FD4", "#1B6AAF");
     let (cx, cy) = state.cursor_position;
@@ -406,7 +437,7 @@ fn draw_dialog(pixels: &mut [u8], w: u32, h: u32, state: &CompositorState, scale
         let pressed = state.errors.pressed.is_some_and(|(t, at)| t == target && now.duration_since(at).as_millis() < 200);
         let br = 6.0 * sf * k;
         let lab = if target == Target::Primary {
-            let face = if pressed { mix(accent, [0, 0, 0], 0.18) } else if hovered { mix(accent, [255, 255, 255], 0.12) } else { accent };
+            let face = if pressed { mix(primary_fill, [0, 0, 0], 0.18) } else if hovered { mix(primary_fill, [255, 255, 255], 0.12) } else { primary_fill };
             fill_rr(pixels, w, h, r, br, face, al(255.0));
             accent_fg
         } else {
@@ -484,7 +515,9 @@ impl ErrorSurfaces {
 
     /// The missing-app dialog for `app_name`. A foreground launch takes the keys; a background one leaves them where they are.
     pub fn show_missing_app(&mut self, app_name: &str, foreground: bool) {
-        self.dialog = Some(Dialog { app_name: app_name.to_string(), since: Instant::now(), leaving: None, focused: foreground, key_target: Target::Primary });
+        // BL5254: is_destructive defaults to false; set true for confirmation dialogs
+        // whose primary action is destructive (delete, remove, etc.).
+        self.dialog = Some(Dialog { app_name: app_name.to_string(), since: Instant::now(), leaving: None, focused: foreground, key_target: Target::Primary, is_destructive: false });
     }
 
     /// Drop what has finished leaving.
@@ -753,6 +786,9 @@ pub fn sample_border_perpendicular(
     }
     alphas
 }
+
+#[cfg(test)]
+mod bl5451_tests;
 
 #[cfg(test)]
 mod bl2919_tests {

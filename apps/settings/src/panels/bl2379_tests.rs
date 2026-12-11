@@ -1,6 +1,11 @@
 //! BL2379 (design review 2026-11-28-2025, focus-ring-and-rulings section 2.2): the Appearance pane's selected accent swatch is
 //! ringed in the keyboard focus ring's two strokes, not a white outline.
 use super::*;
+use super::hits;
+use super::hits::Act;
+use sankasi_toolkit::render::Renderer;
+use sankasi_toolkit::text::FontCache;
+use sankasi_ui::theme::Theme;
 
 fn sample(buf: &Renderer, x: i32, y: i32) -> [u8; 3] {
     sankasi_toolkit::render::u32_to_rgb(buf.pixels()[y as usize * buf.size_px().0 as usize + x as usize])

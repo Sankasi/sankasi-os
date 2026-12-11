@@ -26,7 +26,8 @@ mod bl2937_login_budget;
 mod status;
 mod ui;
 mod software;
-#[cfg(test)]
+// BL5142: wallpaper module is now always compiled (was test-only) so the
+// greeter can load and render the user's wallpaper as a blurred backdrop.
 mod wallpaper;
 // BL4408: the Wi-Fi menu of the top-right status
 mod wifi_menu;

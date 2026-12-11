@@ -567,7 +567,10 @@ impl CardMeta {
 pub const V3_SIDEBAR_W: i32 = 220;
 
 /// Hero carousel height per store-v3.md §4.1.1.
-pub const V3_HERO_H: i32 = 420;
+// BL5294: reduced from 420 px so the hero + editorial + first shelf fit
+// within the initial viewport at standard pane sizes, preventing the lower
+// thumbnail strip from being clipped by the footer region.
+pub const V3_HERO_H: i32 = 320;
 
 /// Medium card dimensions per store-v3.md §5.2.1.
 pub const V3_MEDIUM_CARD_W: i32 = 220;
@@ -585,7 +588,9 @@ pub const V3_CATEGORY_TILE_W: i32 = 160;
 pub const V3_CATEGORY_TILE_H: i32 = 120;
 
 /// Editorial story card height per store-v3.md §4.2.2.
-pub const V3_EDITORIAL_CARD_H: i32 = 200;
+// BL5294: reduced from 200 px so editorial stories consume less vertical
+// space, keeping the first shelf of thumbnails within the initial viewport.
+pub const V3_EDITORIAL_CARD_H: i32 = 160;
 
 /// Shelf title row height per store-v3.md §4.3.1.
 pub const V3_SHELF_TITLE_H: i32 = 36;
@@ -657,8 +662,8 @@ pub fn v3_category_tile_rect(index: usize, window_w: u32, scroll_y: i32) -> (i32
     let col = index % cols;
     let row = index / cols;
     let x = v3_content_x() + col as i32 * (V3_CATEGORY_TILE_W + GAP_X);
-    // Category tiles start after 5 shelves.
-    let base = v3_shelf_top(5, scroll_y);
+    // BL5189: category tiles start after 6 shelves.
+    let base = v3_shelf_top(6, scroll_y);
     let y = base + row as i32 * (V3_CATEGORY_TILE_H + GAP_Y);
     (x, y, V3_CATEGORY_TILE_W, V3_CATEGORY_TILE_H)
 }

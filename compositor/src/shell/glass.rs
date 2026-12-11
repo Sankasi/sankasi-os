@@ -403,7 +403,7 @@ pub fn surface_blur_radius(kind: ShellKind, namespace: &str, output_radius: u32)
     // docs/design/depth-text-glass.md section 4.1: each material has its own radius (chrome 16, popover and notification 20, launcher 24);
     // the generic output radius is for the glass kinds that have no material of their own (the dock, the Home surface)
     match material_of(kind, namespace) {
-        Some(name) => if name == "popover" { popover_frost_blur() } else { material_blur(name) },
+        Some(name) => if name == "popover" { popover_frost_blur() } else if name == "calendar_popover" { calendar_popover_frost_blur() } else if name == "launcher" { launcher_frost_blur() } else { material_blur(name) },
         None => output_radius.max(1),
     }
 }
@@ -416,6 +416,22 @@ pub fn surface_blur_radius(kind: ShellKind, namespace: &str, output_radius: u32)
 /// blur radius is not part of the 140 ms entry animation, so frame 1 already carries the full frost).
 pub fn popover_frost_blur() -> u32 {
     material_blur("popover") * 2
+}
+
+/// BL5573 (design/launcher-frost-leak): the launcher's EFFECTIVE blur. Like the popover family (BL5096) the launcher doubles its token radius:
+/// the three-pass box blur on the half-resolution grid let 15-18 % of a 64 px stripe wallpaper through at the bare 52 px token (a Gaussian of
+/// that sigma predicts 2 %), so the launcher read as clear glass. The owner rule is that the launcher is FROSTED, never clear.
+pub fn launcher_frost_blur() -> u32 {
+    material_blur("launcher") * 2
+}
+
+/// BL5431: the calendar popover's EFFECTIVE blur. Like the generic popover
+/// family, the calendar_popover material doubles its effective radius so that
+/// file dates behind the calendar are never legible on any path (CPU, GPU,
+/// damage). The base blur comes from the calendar_popover token (60 dark /
+/// 48 light); doubling gives 120/96 effective px.
+pub fn calendar_popover_frost_blur() -> u32 {
+    material_blur("calendar_popover") * 2
 }
 
 /// BL5137 (loop27/backdrop-blur-strength, P0): the real-hardware GPU backdrop
@@ -441,10 +457,12 @@ pub fn material_of(kind: ShellKind, namespace: &str) -> Option<&'static str> {
     } else if kind == ShellKind::Launcher && namespace == "sankasi-launcher" {
         Some("launcher")
     } else if kind == ShellKind::ControlCentre && namespace == "sankasi-calendar" {
-        // BL5127: the calendar popover opens from the top bar and needs the popover
-        // family's doubled frost (popover_frost_blur) so backdrop text is unreadable
-        // on the GPU path; the Control Centre panel itself keeps its own material.
-        Some("popover")
+        // BL5431: the calendar popover uses a dedicated material with stronger
+        // diffusion (blur 60/48, tint 0.44/0.48 — boosted +0.04 over standard
+        // popover) so file dates behind the calendar are never legible. The
+        // calendar_popover_frost_blur() doubles the effective radius like the
+        // generic popover family.
+        Some("calendar_popover")
     } else if kind == ShellKind::ControlCentre {
         // BL4917: the Control Centre has its own Liquid Glass material (owner reference control-centre-liquid-glass.webp):
         // strong saturated blur, a light tint and a rim light, instead of the popover family's heavier tint.
@@ -570,11 +588,43 @@ pub fn liquid_bottom_inner_shadow(pixels: &mut [u8], w: u32, h: u32, r: (u32, u3
     }
 }
 
-/// BL4942: apply both Liquid Glass surface lights of material `name` (the rim light and the bottom
-/// inner shadow) in one call; materials without the tokens are untouched.
+/// BL5505: a darker tint gradient along the bottom edge of material `name`
+/// (`material.<name>.bottom_inner_shading`): 0.06 α over 24 px, strongest at
+/// the bottom edge and fading linearly upward. Distinct from `bottom_shadow`
+/// (which is 10 px and uses a different token); this provides lower-edge depth
+/// definition for the launcher grid glass panel.
+pub fn liquid_bottom_inner_shading(pixels: &mut [u8], w: u32, h: u32, r: (u32, u32, u32, u32), rad: u32, name: &str, dark: bool) {
+    let a = material_mode_num(name, "bottom_inner_shading", dark).unwrap_or(0.0);
+    if a <= 0.0 {
+        return;
+    }
+    let height_px = 24u32;
+    let (x0, y0, pw, ph) = (r.0 as i32, r.1 as i32, r.2 as i32, r.3 as i32);
+    let rad = rad as i32;
+    for row in 0..ph {
+        let yy = y0 + row;
+        if yy < 0 || yy >= h as i32 { continue; }
+        let from_bottom = ph - 1 - row;
+        if from_bottom >= height_px as i32 { continue; }
+        // inset the rounded corners so the shading follows the arc
+        let inset = if row < rad { rad - ((rad * rad - (rad - 1 - row) * (rad - 1 - row)).max(0) as f32).sqrt().round() as i32 } else { 0 };
+        for xx in (x0 + inset).max(0)..(x0 + pw - inset).min(w as i32) {
+            let alpha = a * (1.0 - from_bottom as f32 / height_px as f32);
+            let i = (yy as usize * w as usize + xx as usize) * 4;
+            for k in 0..3 {
+                pixels[i + k] = (pixels[i + k] as f32 * (1.0 - alpha)).round() as u8;
+            }
+        }
+    }
+}
+
+/// BL4942: apply all Liquid Glass surface lights of material `name` (the rim light,
+/// the bottom inner shadow, and the bottom inner shading) in one call; materials
+/// without the tokens are untouched.
 pub fn liquid_surface_lights(pixels: &mut [u8], w: u32, h: u32, r: (u32, u32, u32, u32), rad: u32, name: &str, dark: bool) {
     liquid_rim_light(pixels, w, h, r, rad, name, dark);
     liquid_bottom_inner_shadow(pixels, w, h, r, rad, name, dark);
+    liquid_bottom_inner_shading(pixels, w, h, r, rad, name, dark);
 }
 
 /// BL4942: the capsule and circle SDF coverage (1 inside, 0 outside, antialiased on the edge):
@@ -4224,8 +4274,8 @@ mod bl1120_tests {
             // BL4201 (docs/design/glass-dark-transmission.md): the dark blur and saturation of chrome, popover, launcher, notification and bar (the light ones are pinned by bl4201_the_light_theme_glass_values_are_locked)
             ("chrome", 44.0, 1.7, 0.32, 0.38, 0.012, 0.010, Some(0.10), Some(0.14)),
             ("popover", 60.0, 1.7, 0.40, 0.40, 0.014, 0.012, Some(0.10), Some(0.14)),
-            // BL5214: launcher grid panel glass — sat 1.6, tint 0.32 both modes, rim 0.10 both modes
-            ("launcher", 48.0, 1.6, 0.32, 0.32, 0.014, 0.012, Some(0.10), Some(0.10)),
+            // BL5505: launcher grid glass — blur 52, sat 1.7, tint 0.30, noise 0.016, rim 0.10
+            ("launcher", 52.0, 1.6, 0.34, 0.34, 0.016, 0.016, Some(0.09), Some(0.09)),
             ("hud", 24.0, 0.8, 0.78, 0.82, 0.010, 0.008, None, None),
             ("notification", 48.0, 1.7, 0.34, 0.38, 0.014, 0.012, Some(0.10), Some(0.14)),
             ("bar", 44.0, 1.7, 0.32, 0.38, 0.010, 0.008, None, None),
@@ -4642,15 +4692,15 @@ mod bl2385_tests {
     fn bl2385_launcher_material_matches_rev1_spec() {
         let m = &sankasi_ui::theme::tokens()["material"]["launcher"];
         let v = |path: &[&str]| path.iter().fold(m, |v, k| &v[*k]).as_f64();
-        // BL5214: launcher grid panel glass — blur 48 both modes, sat 1.6, tint 0.32
-        assert_eq!(v(&["blur", "dark"]), Some(48.0), "BL5214: launcher dark blur");
-        assert_eq!(v(&["blur", "light"]), Some(48.0), "BL5214: launcher light blur must be 48 px");
-        assert_eq!(v(&["saturate", "dark"]), Some(1.6), "BL5214: launcher dark saturation");
-        assert_eq!(v(&["saturate", "light"]), Some(1.6), "BL5214: launcher light saturation must be 1.6");
-        assert_eq!(v(&["tint_alpha", "dark"]), Some(0.32), "BL5214: launcher tint dark α");
-        assert_eq!(v(&["tint_alpha", "light"]), Some(0.32), "BL5214: launcher tint light α must be 0.32");
-        assert_eq!(v(&["noise", "dark"]), Some(0.014), "BL2385: launcher noise dark α must be 0.014");
-        assert_eq!(v(&["noise", "light"]), Some(0.012), "BL2385: launcher noise light α must be 0.012");
+        // BL5505: launcher grid glass — blur 52, sat 1.7, tint 0.30, noise 0.016, rim 0.10
+        assert_eq!(v(&["blur", "dark"]), Some(52.0), "BL5212: launcher dark blur");
+        assert_eq!(v(&["blur", "light"]), Some(52.0), "BL5212: launcher light blur must be 52 px");
+        assert_eq!(v(&["saturate", "dark"]), Some(1.7), "BL5505: launcher dark saturation");
+        assert_eq!(v(&["saturate", "light"]), Some(1.7), "BL5505: launcher light saturation must be 1.7");
+        assert_eq!(v(&["tint_alpha", "dark"]), Some(0.30), "BL5505: launcher tint dark α");
+        assert_eq!(v(&["tint_alpha", "light"]), Some(0.30), "BL5505: launcher tint light α must be 0.30");
+        assert_eq!(v(&["noise", "dark"]), Some(0.016), "BL5212: launcher noise dark α must be 0.016");
+        assert_eq!(v(&["noise", "light"]), Some(0.016), "BL5212: launcher noise light α must be 0.016");
     }
 
     // -----------------------------------------------------------------------
@@ -4966,6 +5016,94 @@ mod bl4916_part3 {
         }
     }
 
+    /// BL5431 (astra28/calendar-popover-diffusion): the calendar_popover material's
+    /// tint and doubled frost blur make 12 px text behind the calendar popover
+    /// unreadable on the CPU path. The test composites a high-contrast text
+    /// backdrop through the shipped calendar_popover glass pipeline and asserts
+    /// the resulting contrast ratio drops below 3:1 — well under WCAG AA (4.5:1),
+    /// so file dates behind the calendar popover cannot be read.
+    #[test]
+    fn bl5431_calendar_popover_makes_backdrop_text_unreadable() {
+        for dark in [true, false] {
+            set_dark(dark);
+            let tint_a = material_mode_num("calendar_popover", "tint_alpha", dark)
+                .expect("calendar_popover tint_alpha token") as f32;
+            // BL5431: tint must be >= 0.44 dark / 0.48 light (boosted +0.04 over standard popover 0.40).
+            let min_tint = if dark { 0.44 } else { 0.48 };
+            assert!(tint_a >= min_tint, "dark={dark}: calendar_popover tint_alpha {tint_a} must be >= {min_tint}");
+            // Build a 200x40 backdrop with alternating black/white 12px-tall text stripes
+            let (w, h) = (200u32, 40u32);
+            let mut backdrop = vec![0u8; (w * h * 4) as usize];
+            for y in 0..h {
+                let v: u8 = if y % 24 < 12 { 240 } else { 15 };
+                for x in 0..w {
+                    let i = ((y * w + x) * 4) as usize;
+                    backdrop[i..i + 3].copy_from_slice(&[v, v, v]);
+                    backdrop[i + 3] = 255;
+                }
+            }
+            // Apply the calendar_popover frost pipeline: blur + material prep + tint blend
+            let rect = crate::state::Rect { x: 0, y: 0, width: w, height: h };
+            let (_clip, blurred) = blurred_region(&backdrop, w, h, rect, calendar_popover_frost_blur());
+            let mut frosted = blurred.to_vec();
+            prepare_material_backdrop(&mut frosted, w, dark, "calendar_popover", None);
+            let tint_rgb = material_tint_rgb("calendar_popover").unwrap_or([16, 16, 22]);
+            // Blend tint over the frosted backdrop (same formula as sysui::glass_panel_r)
+            let mut result = frosted.clone();
+            for i in 0..(w * h) as usize {
+                let base = i * 4;
+                for c in 0..3 {
+                    let bg = frosted[base + c] as f32 / 255.0;
+                    let fg = tint_rgb[c] as f32 / 255.0;
+                    let out = fg * tint_a + bg * (1.0 - tint_a);
+                    result[base + c] = (out * 255.0).round().clamp(0.0, 255.0) as u8;
+                }
+            }
+            // Measure contrast of the frosted result
+            let lum = |l: f64| if l <= 0.03928 { l / 12.92 } else { ((l + 0.055) / 1.055).powf(2.4) };
+            let sample = |row: u32| -> f64 {
+                let mut sum = 0.0_f64;
+                for x in 20..w - 20 {
+                    let i = ((row * w + x) * 4) as usize;
+                    sum += result[i] as f64 / 255.0;
+                }
+                sum / (w - 40) as f64
+            };
+            let light_l = lum(sample(6));
+            let dark_l = lum(sample(30));
+            let (hi, lo) = if light_l > dark_l { (light_l, dark_l) } else { (dark_l, light_l) };
+            let ratio = (hi + 0.05) / (lo + 0.05);
+            assert!(
+                ratio < 3.0,
+                "dark={dark}: calendar_popover frosted contrast {ratio:.2} must be < 3.0 (text unreadable); \
+                 tint_alpha={tint_a}, blur={}",
+                calendar_popover_frost_blur()
+            );
+        }
+    }
+
+    /// BL5431: calendar_popover material is assigned to sankasi-calendar namespace.
+    #[test]
+    fn bl5431_calendar_namespace_uses_calendar_popover_material() {
+        assert_eq!(
+            material_of(ShellKind::ControlCentre, "sankasi-calendar"),
+            Some("calendar_popover"),
+            "BL5431: sankasi-calendar must use calendar_popover material"
+        );
+    }
+
+    /// BL5431: calendar_popover_frost_blur doubles the base blur like the generic popover family.
+    #[test]
+    fn bl5431_calendar_popover_frost_doubles_base_blur() {
+        let base = material_blur("calendar_popover");
+        assert!(base >= 48, "BL5431: calendar_popover base blur must be >= 48 (got {base})");
+        assert_eq!(
+            calendar_popover_frost_blur(),
+            base * 2,
+            "BL5431: calendar_popover_frost_blur must double the base blur"
+        );
+    }
+
     /// BL5173: force_frost must be gated on has_coverage so that a hidden panel
     /// keeping its layer surface mapped with a fully-transparent buffer does not
     /// produce a ghost frost rect. A ControlCentre surface with all-alpha-zero
@@ -5114,35 +5252,55 @@ mod bl5214_tests {
         );
     }
 
-    /// BL5214: the launcher grid panel corner radius is 16 px (radius role
+    /// BL5212: the launcher search panel corner radius is 18 px (capsule ends per
     /// "launcher" → step "lg2" → 16).
     #[test]
-    fn bl5214_launcher_grid_corner_radius_is_16() {
+    fn bl5212_launcher_search_panel_corner_radius_is_18() {
         let r = crate::shell::layer_corner_radius(ShellKind::Launcher, "sankasi-launcher");
         assert_eq!(
-            r, 16.0,
-            "BL5214: launcher grid corner radius must be 16 px, got {}",
+            r, 18.0,
+            "BL5212: launcher search panel corner radius must be 18 px, got {}",
             r
         );
     }
 
-    /// BL5214: the launcher grid panel rim light is 0.10 α in both themes
-    /// (1 px text_primary × 0.10 α per spec).
+    /// BL5505: the launcher grid glass rim light is 0.10 α in both themes
+    /// (continuous 1 px text_primary × 0.10 α on all edges).
     #[test]
-    fn bl5214_launcher_grid_rim_light_is_0_10() {
+    fn bl5505_launcher_grid_glass_rim_light_is_0_10() {
         let dark_rim = material_mode_num("launcher", "rim_light", true);
         let light_rim = material_mode_num("launcher", "rim_light", false);
         assert_eq!(
             dark_rim,
             Some(0.10),
-            "BL5214: launcher dark rim_light must be 0.10, got {:?}",
+            "BL5505: launcher dark rim_light must be 0.10, got {:?}",
             dark_rim
         );
         assert_eq!(
             light_rim,
             Some(0.10),
-            "BL5214: launcher light rim_light must be 0.10, got {:?}",
+            "BL5505: launcher light rim_light must be 0.10, got {:?}",
             light_rim
+        );
+    }
+
+    /// BL5505: the launcher grid glass has a bottom inner shading gradient
+    /// (0.06 α over 24 px) for lower-edge depth definition.
+    #[test]
+    fn bl5505_launcher_grid_glass_bottom_inner_shading_token() {
+        let dark_shading = material_mode_num("launcher", "bottom_inner_shading", true);
+        let light_shading = material_mode_num("launcher", "bottom_inner_shading", false);
+        assert_eq!(
+            dark_shading,
+            Some(0.06),
+            "BL5505: launcher dark bottom_inner_shading must be 0.06, got {:?}",
+            dark_shading
+        );
+        assert_eq!(
+            light_shading,
+            Some(0.06),
+            "BL5505: launcher light bottom_inner_shading must be 0.06, got {:?}",
+            light_shading
         );
     }
 
@@ -5160,5 +5318,119 @@ mod bl5214_tests {
         assert_eq!(v(&["tint_alpha", "light"]), Some(0.32), "BL5214: tint light");
         assert_eq!(v(&["rim_light", "dark"]), Some(0.10), "BL5214: rim dark");
         assert_eq!(v(&["rim_light", "light"]), Some(0.10), "BL5214: rim light");
+    }
+}
+
+#[cfg(test)]
+mod bl5409_tests {
+    use super::*;
+    use crate::shell::SsdLook;
+
+    /// BL5409 (astra28/files-card-material): card material blur must be 28 px
+    /// dark / 24 px light per card-glass.md §1.1.
+    #[test]
+    fn bl5409_card_blur_matches_spec() {
+        let dark = material_mode_num("card", "blur", true)
+            .expect("BL5409: card blur dark token must exist");
+        let light = material_mode_num("card", "blur", false)
+            .expect("BL5409: card blur light token must exist");
+        assert_eq!(dark as u32, 28, "BL5409: card blur dark must be 28 px, got {}", dark);
+        assert_eq!(light as u32, 24, "BL5409: card blur light must be 24 px, got {}", light);
+    }
+
+    /// BL5409: card tint alpha must be 0.42 dark / 0.48 light per card-glass.md §1.1.
+    #[test]
+    fn bl5409_card_tint_alpha_matches_spec() {
+        let dark = material_mode_num("card", "tint_alpha", true)
+            .expect("BL5409: card tint_alpha dark token must exist");
+        let light = material_mode_num("card", "tint_alpha", false)
+            .expect("BL5409: card tint_alpha light token must exist");
+        assert!(
+            (dark - 0.42).abs() < 0.01,
+            "BL5409: card tint_alpha dark must be 0.42 ±0.01, got {}",
+            dark
+        );
+        assert!(
+            (light - 0.48).abs() < 0.01,
+            "BL5409: card tint_alpha light must be 0.48 ±0.01, got {}",
+            light
+        );
+    }
+
+    /// BL5409: card saturation must be 1.5 dark / 1.3 light per card-glass.md §1.1.
+    #[test]
+    fn bl5409_card_saturate_matches_spec() {
+        let dark = material_mode_num("card", "saturate", true)
+            .expect("BL5409: card saturate dark token must exist");
+        let light = material_mode_num("card", "saturate", false)
+            .expect("BL5409: card saturate light token must exist");
+        assert!(
+            (dark - 1.5).abs() < 0.01,
+            "BL5409: card saturate dark must be 1.5 ±0.01, got {}",
+            dark
+        );
+        assert!(
+            (light - 1.3).abs() < 0.01,
+            "BL5409: card saturate light must be 1.3 ±0.01, got {}",
+            light
+        );
+    }
+
+    /// BL5409: card noise must be 0.018 dark / 0.014 light per card-glass.md §1.1.
+    #[test]
+    fn bl5409_card_noise_matches_spec() {
+        let dark = material_mode_num("card", "noise", true)
+            .expect("BL5409: card noise dark token must exist");
+        let light = material_mode_num("card", "noise", false)
+            .expect("BL5409: card noise light token must exist");
+        assert!(
+            (dark - 0.018).abs() < 0.001,
+            "BL5409: card noise dark must be 0.018 ±0.001, got {}",
+            dark
+        );
+        assert!(
+            (light - 0.014).abs() < 0.001,
+            "BL5409: card noise light must be 0.014 ±0.001, got {}",
+            light
+        );
+    }
+
+    /// BL5409: card rim_light must be 0.08 dark / 0.10 light per card-glass.md §1.1
+    /// (text_primary × 0.08/0.10 α uniform perimeter rim).
+    #[test]
+    fn bl5409_card_rim_light_matches_spec() {
+        let dark = material_mode_num("card", "rim_light", true)
+            .expect("BL5409: card rim_light dark token must exist");
+        let light = material_mode_num("card", "rim_light", false)
+            .expect("BL5409: card rim_light light token must exist");
+        assert!(
+            (dark - 0.08).abs() < 0.01,
+            "BL5409: card rim_light dark must be 0.08 ±0.01, got {}",
+            dark
+        );
+        assert!(
+            (light - 0.10).abs() < 0.01,
+            "BL5409: card rim_light light must be 0.10 ±0.01, got {}",
+            light
+        );
+    }
+
+    /// BL5409: material 4 in vibrancy_material must return card-specific values,
+    /// not fall through to regular material defaults.
+    #[test]
+    fn bl5409_vibrancy_material_4_returns_card_values() {
+        let look = SsdLook::for_windows(&crate::theme::Theme::default(), true);
+        let (blur, sat, _tint, alpha, _highlight, _lift, _adapt) = look.vibrancy_material(4);
+        assert_eq!(blur, 28, "BL5409: material 4 blur must be 28 (card dark), got {}", blur);
+        assert!(
+            (sat - 1.5).abs() < 0.01,
+            "BL5409: material 4 saturate must be 1.5 (card dark), got {}",
+            sat
+        );
+        assert!(
+            (alpha - 0.42).abs() < 0.01,
+            "BL5409: material 4 alpha must be 0.42 (card dark), got {}",
+            alpha
+        );
     }
 }

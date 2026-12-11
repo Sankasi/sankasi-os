@@ -29,7 +29,10 @@ pub const SECTION_HEADING: TypeRole = role("section heading", 16.0, 24.0, 600);
 // BL5185: weight raised from 500 to 600 so filenames stand out more clearly
 // from metadata (400) — stronger visual hierarchy per macOS review item 4.
 pub const LIST_FILENAME: TypeRole = role("list filename", 13.0, 20.0, 600);
-pub const METADATA: TypeRole = role("metadata", 11.0, 17.0, 400);
+// BL5290 (defect/10-files): metadata raised from 11px/400 to 12px/500 so
+// size, type and modified columns are readable on frosted card surfaces
+// instead of "extremely thin and faint" per the 2/5 review.
+pub const METADATA: TypeRole = role("metadata", 12.0, 18.0, 500);
 pub const TOOLBAR_LABEL: TypeRole = role("toolbar label", 12.0, 18.0, 500);
 pub const SIDEBAR_ROW: TypeRole = role("sidebar row", 12.0, 18.0, 500);
 pub const MENU_ITEM: TypeRole = role("menu item", 13.0, 20.0, 400);

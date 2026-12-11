@@ -63,7 +63,9 @@ fn bl1304_rendered_active_bottom_hairline_is_40_percent_and_one_logical_pixel() 
                                 denominator += d * d;
                             }
                             integrated += numerator / denominator.max(1.);
-                            for x in 0..w {
+                            // BL5500: the left and right 1 px rim columns are drawn on every row, so the edge colour is uniform between them
+                            let rim = scale.ceil() as u32 + 1;
+                            for x in rim..w - rim {
                                 assert_eq!(
                                     actual.pixel(x, y).unwrap(),
                                     a,

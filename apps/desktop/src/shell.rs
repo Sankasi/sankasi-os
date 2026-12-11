@@ -30,6 +30,8 @@ pub(crate) fn inter_font_weight(weight: f32) -> ab_glyph::FontRef<'static> {
 }
 
 /// Anti-aliased text onto an RGBA pixel buffer (compositor/src/shell/mod.rs `draw_aa_text`).
+// This function mirrors the compositor's draw_aa_text signature; reducing arguments would break the shared API contract.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_aa_text(
     pixels: &mut [u8],
     w: u32,

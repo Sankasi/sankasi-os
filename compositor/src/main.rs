@@ -1119,10 +1119,18 @@ fn run_compositor() -> Result<()> {
             }
         }
         let transparency_before = state.display_modes.reduced_transparency;
+        // BL5565 (slack/glass-grey-on-motion): removed frame_budget Flat tier
+        // from the reduced_transparency override. The OR5 governor's miss_floor
+        // is Reduced on hardware GPUs (BL5323), so missed frames alone cannot
+        // reach Flat — but if it did (e.g. software fallback or startup spike),
+        // forcing reduced_transparency made all glass cards render as opaque
+        // flat grey during pointer motion. Glass must never go fully opaque
+        // from frame timing; Reduced-tier blur (cheaper frost with rim) is the
+        // correct degradation. Only hang-detected safe mode and low memory
+        // force opaque rendering here; accessibility reduce-transparency is
+        // handled separately by a11y_watch below.
         safe_sync.apply(
-            hang::safe_mode_active()
-                || frame_budget.tier() == shell::material_tier::MaterialTier::Flat
-                || state.low_memory,
+            hang::safe_mode_active() || state.low_memory,
             &mut state.display_modes.reduced_transparency,
         );
         if state.display_modes.reduced_transparency != transparency_before {

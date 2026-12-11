@@ -165,6 +165,6 @@ fn launcher_584_gives_the_exact_tile_values_of_section_2_2() {
     assert_eq!(x6 + w6, 584.0 - 16.0, "the last tile ends at the right padding");
     assert_eq!(lg::ICON_PX, 32.0);
     assert_eq!((lg::LABEL_SIZE, lg::LABEL_LINE_H), (13.0, 18.0), "body label 13 px / 18 px");
-    // the launcher panel is `xl`: 20 px
-    assert_eq!(PopupKind::Launcher.radius(), 20.0, "launcher panel corner radius xl");
+    // BL5212 (astra27/launcher-search-frost): the launcher panel corner radius role moved from md to lg, 18 px (capsule ends at 18 px)
+    assert_eq!(PopupKind::Launcher.radius(), 18.0, "launcher panel corner radius lg (BL5212)");
 }

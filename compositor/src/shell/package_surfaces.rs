@@ -179,6 +179,13 @@ pub fn helper_available() -> bool {
 /// helper is reaped on its own thread. Returns false when the helper could not be started; the "toggled" line is
 /// logged only once the helper has run and succeeded.
 pub fn toggle(s: Surface) -> bool {
+    toggle_on_output(s, None)
+}
+
+/// BL5145: toggle `s` targeted at a specific output. When `output_index` is Some, the helper
+/// receives `SANKASI_TARGET_OUTPUT=<index>` so the surface opens on that monitor. Used by the
+/// hot corner to open the notification centre on the monitor whose corner was hit.
+pub fn toggle_on_output(s: Surface, output_index: Option<usize>) -> bool {
     let argv = helper_command(s);
     let mut cmd = std::process::Command::new(&argv[0]);
     crate::priority::normal_for_child(&mut cmd);
@@ -191,6 +198,10 @@ pub fn toggle(s: Surface) -> bool {
             cmd.env(k, v);
         }
     }
+    // BL5145: pass the target output index so the helper opens the surface on the right monitor.
+    if let Some(idx) = output_index {
+        cmd.env("SANKASI_TARGET_OUTPUT", idx.to_string());
+    }
     // one_title_bar / titlebar_compact: Qt ignores xdg-decoration ServerSide and draws its
     // own CSD headerbar unless told not to. This env var prevents the double-title-bar problem
     // where both the compositor's SSD bar (28 px) and the app's Qt headerbar appear.
@@ -202,14 +213,14 @@ pub fn toggle(s: Surface) -> bool {
     match spawned {
         Ok(mut child) => {
             std::thread::spawn(move || match child.wait() {
-                Ok(st) if st.success() => tracing::info!(surface = ?s, "package surface toggled"),
-                Ok(st) => tracing::warn!(surface = ?s, status = %st, "package surface helper failed; nothing toggled"),
-                Err(e) => tracing::warn!(surface = ?s, error = %e, "package surface helper lost"),
+                Ok(st) if st.success() => tracing::info!(surface = ?s, output = ?output_index, "package surface toggled"),
+                Ok(st) => tracing::warn!(surface = ?s, output = ?output_index, status = %st, "package surface helper failed; nothing toggled"),
+                Err(e) => tracing::warn!(surface = ?s, output = ?output_index, error = %e, "package surface helper lost"),
             });
             true
         }
         Err(e) => {
-            tracing::warn!(surface = ?s, error = %e, "{} could not run", "python3");
+            tracing::warn!(surface = ?s, output = ?output_index, error = %e, "{} could not run", "python3");
             false
         }
     }

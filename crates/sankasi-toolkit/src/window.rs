@@ -568,6 +568,14 @@ impl Window {
         self.state.vibrancy_manager.is_some()
     }
 
+    /// BL5172 (owner/card-glass-adopt-system-dialogs): the currently declared
+    /// vibrancy regions (material 0–4). Used by `present_glass` to save and
+    /// restore card/chrome/body regions across glass frame presentation so
+    /// they are not wiped by the intermediate `set_vibrancy(&[])` call.
+    pub fn vibrancy_regions(&self) -> &[crate::vibrancy::Region] {
+        &self.state.vibrancy_regions
+    }
+
     fn present_format(&mut self, pixels: &[u32], argb: bool) {
         let (lw, lh) = self.size();
         if lw == 0 || lh == 0 {

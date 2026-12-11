@@ -1,4 +1,10 @@
 //! Shared privileged-setting logic, kept independently testable from the UI.
+// BL5276: Library helper functions for panel layout take many coordinate/style parameters;
+// refactoring to builder structs would risk behavior changes across all panel call sites.
+#![allow(clippy::too_many_arguments)]
+// BL5276: Return types encode multi-part layout geometry; type aliases would obscure structure.
+#![allow(clippy::type_complexity)]
+
 pub mod a11y_system;
 /// BL2845: per-application energy impact for Battery > App Usage.
 pub mod app_energy;

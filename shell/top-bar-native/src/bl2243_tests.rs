@@ -145,7 +145,12 @@ fn bl2243_the_top_bar_has_no_inner_edge_ring_and_no_top_highlight() {
         let mid_x = pw / 2;
         let body_lum = lum(at(&pm, mid_x, 3).0);
         let rim_lum = lum(at(&pm, mid_x, 0).0);
-        assert!(rim_lum >= body_lum - 2.0, "dark={dark}: rim row 0 must not be darker than body ({rim_lum} vs {body_lum})");
+        // BL5500: the rim is text_primary x 0.10 alpha, so it lifts the dark glass and (text_primary being dark ink) shades the light glass slightly
+        if dark {
+            assert!(rim_lum >= body_lum - 2.0, "dark={dark}: rim row 0 must not be darker than body ({rim_lum} vs {body_lum})");
+        } else {
+            assert!(rim_lum <= body_lum + 2.0 && rim_lum >= body_lum - 80.0, "dark={dark}: rim row 0 is a faint dark-ink rim ({rim_lum} vs {body_lum})");
+        }
     }
 }
 

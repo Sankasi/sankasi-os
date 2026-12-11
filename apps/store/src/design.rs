@@ -358,9 +358,11 @@ pub fn fill_rounded_vgradient(buf: &mut Renderer, x: i32, y: i32, w: i32, h: i32
 /// card — superseding the BL4018 popover-alpha values (0.68/0.74) the loop 12 review
 /// still read as opaque grey plates. The e1 lift is carried on the tint as before.
 pub(crate) fn card_tint(theme: &Theme) -> ([u8; 3], f32) {
-    // BL5224: frosted card material per card-glass.md §2.1 — tint 0.42 dark
-    // (was 0.38) for stronger glass volume against the backdrop.
-    if theme.dark { ([35, 35, 42], 0.42) } else { ([240, 240, 245], 0.45) }
+    // BL5414: frosted card material per card-glass.md §1.1 — tint 0.42 dark /
+    // 0.48 light. The light value was incorrectly 0.45; corrected to 0.48 so
+    // cards transmit ~52% of backdrop luma and read as frosted glass, not an
+    // opaque grey panel. Tint colour [240,242,246] matches spec §1.1 exactly.
+    if theme.dark { ([35, 35, 42], 0.42) } else { ([240, 242, 246], 0.48) }
 }
 
 /// BL5043 (loop16/glass-store-cards): the card tint is COLOUR-RESPONSIVE on the
@@ -451,10 +453,14 @@ pub fn card_surface(buf: &mut Renderer, theme: &Theme, x: i32, y: i32, w: i32, h
         blend_rounded(buf, x, y, w, h, r, glass, tint_alpha);
         // BL5224: rim 1 px `text_primary` × 0.08 α per card-glass.md §2.1
         // (replaces the old 1.5 px rim_light at 0.55 α).
+        // BL5414: rim 1 px `text_primary` × 0.08 α per card-glass.md §1.1.
+        // The previous 0.04 α (BL5293) was too faint to define the card edge;
+        // 0.08 α provides visible separation while still letting shadow lead.
+        // Drawn as a proper 1 px outline ring instead of an interior fill.
         let rim_colour = theme.token("text_primary").unwrap_or(theme.fg);
         let rim_alpha = 0.08f32;
-        // Draw a 1 px inner rim by blending a slightly inset rounded rect.
-        blend_rounded(buf, x + 1, y + 1, w - 2, h - 2, r - 1.0, rim_colour, rim_alpha);
+        sankasi_toolkit::focus::draw_rounded_ring_rect_a(
+            buf, x as f32, y as f32, w as f32, h as f32, r, 1.0, rim_colour, rim_alpha);
     }
     0
 }
@@ -528,7 +534,16 @@ pub fn button_themed_enabled_r(buf: &mut Renderer, theme: &Theme, font: &mut Fon
         _mix(bg, lifted, level)
     } else { bg };
     let bg = if enabled { sankasi_toolkit::press::fill(buf, theme, (x,y,w,h), bg, primary) } else { bg };
-    blend_rounded(buf, x, y, w, h, r, bg, 1.0);
+    // BL5414: primary (accent) buttons render as glass action capsules per
+    // card-glass.md §1.1 — accent fill at 0.85 α with 8 px radius, so the
+    // button reads as a frosted glass element within the card rather than a
+    // solid opaque plate interrupting the glass system. Secondary buttons
+    // keep their existing treatment.
+    if primary {
+        blend_rounded(buf, x, y, w, h, 8.0, bg, 0.85);
+    } else {
+        blend_rounded(buf, x, y, w, h, r, bg, 1.0);
+    }
     // BL5226: glass capsule rim on all buttons per card-glass.md §5.1.
     // Primary (accent-filled) buttons get a subtle rim; secondary buttons
     // get the full glass capsule rim at 0.08 α resting, 0.12 α on hover.
@@ -626,7 +641,10 @@ pub fn button_outlined(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, 
         let accent_hover = theme.token("accent_hover").unwrap_or(accent);
         let fill = if hovered && enabled { accent_hover } else { accent };
         let fg = theme.token("accent_fg").unwrap_or([255, 255, 255]);
-        blend_rounded(buf, x, y, w, h, r, fill, 1.0);
+        // BL5414: Open button renders as glass action capsule per card-glass.md §1.1 —
+        // accent fill at 0.85 α with 8 px radius, matching the Install button treatment
+        // so both read as frosted glass elements within the card.
+        blend_rounded(buf, x, y, w, h, 8.0, fill, 0.85);
         sankasi_toolkit::typography::with_role_scaled(sankasi_toolkit::typography::Role::Headline,
             font.role_scale(), |headline| {
                 let tw = headline.measure(label) as i32;
@@ -720,8 +738,9 @@ pub fn progress_bar(buf: &mut Renderer, theme: &Theme, x: i32, y: i32, w: i32, h
     if fw <= 0 {
         return;
     }
-    // BL3047: accent fill, direct value (no shimmer animation).
-    blend_rounded(buf, x, y, fw, h, r, theme.accent, 1.0);
+    // BL5516: thick white slider fill per liquid-glass owner-reference §12
+    // (replaces accent fill so install progress reads as a glass control).
+    blend_rounded(buf, x, y, fw, h, r, [255, 255, 255], 1.0);
 }
 
 // ---------------------------------------------------------------------------
@@ -1221,22 +1240,23 @@ mod tests {
         let (x, y, w, h) = (20, 20, 200, 8);
         let mut a = canvas(&t);
         progress_bar(&mut a, &t, x, y, w, h, 0.5, 0.0, true);
-        assert_eq!(px(&a, x + 50, y + 4), t.accent, "filled");
+        // BL5516: thick white slider fill per liquid-glass owner-reference §12.
+        assert_eq!(px(&a, x + 50, y + 4), [255, 255, 255], "filled");
         // BL3047: the track is the `border` token
         let track = t.token("border").unwrap_or(t.line);
         assert_eq!(px(&a, x + 150, y + 4), track, "unfilled track");
         assert_eq!(px(&a, x, y), t.token("bg").unwrap_or(t.bg), "pill corner");
-        // BL3047: direct value, no shimmer: the fill is the accent at every phase, with motion on or off
+        // BL3047: direct value, no shimmer: the fill is white at every phase, with motion on or off
         let mut seen = false;
         for k in 0..14 {
             let mut m = canvas(&t);
             progress_bar(&mut m, &t, x, y, w, h, 0.9, k as f64 * 100.0, false);
-            if (x..x + 180).any(|xx| lum(px(&m, xx, y + 4)) > lum(t.accent)) {
+            if (x..x + 180).any(|xx| lum(px(&m, xx, y + 4)) > lum([255, 255, 255])) {
                 seen = true;
             }
             let mut s = canvas(&t);
             progress_bar(&mut s, &t, x, y, w, h, 0.9, k as f64 * 100.0, true);
-            assert!((x + 10..x + 170).all(|xx| px(&s, xx, y + 4) == t.accent), "reduced motion: a static fill");
+            assert!((x + 10..x + 170).all(|xx| px(&s, xx, y + 4) == [255, 255, 255]), "reduced motion: a static white fill");
         }
         assert!(!seen, "BL3047: no highlight sweeps across the fill");
     }
@@ -1874,9 +1894,11 @@ mod bl4197_store_button_tests {
         let func_body = &src[func_start..func_start + 7000];
         let open_block_start = func_body.find("label == \"Open\"").expect("must find Open branch");
         let open_block = &func_body[open_block_start..open_block_start + 800];
+        // BL5414: Open button now uses glass action capsule (8 px radius, 0.85 α)
+        // instead of solid fill at card radius; updated assertion to match.
         assert!(
-            open_block.contains("blend_rounded(buf, x, y, w, h, r, fill"),
-            "BL4197: Open branch must use blend_rounded with accent fill"
+            open_block.contains("blend_rounded(buf, x, y, w, h, 8.0, fill, 0.85"),
+            "BL4197/BL5414: Open branch must use glass action capsule with accent fill at 0.85 α"
         );
         assert!(
             open_block.contains("accent_fg") || open_block.contains("[255, 255, 255]"),
@@ -2219,12 +2241,16 @@ mod bl5226_tests {
  let accent_u32 = sankasi_toolkit::render::rgb_to_u32(theme.accent);
  assert_ne!(rim_px, accent_u32,
  "BL5226: primary button top edge must have glass rim, not bare accent fill");
- // Rim pixel must be brighter than bare accent (white rim blended in).
+ // BL5414: with glass action capsule (0.85 α accent fill), the rim pixel
+ // blends through the translucent fill to the card surface beneath, so it
+ // may be dimmer than bare accent. The key invariant is that the rim is
+ // visually distinct from the button interior (the glass rim is present).
  let rim_lum = luminance(sankasi_toolkit::render::u32_to_rgb(rim_px));
- let accent_lum = luminance(theme.accent);
- assert!(rim_lum > accent_lum,
- "BL5226: rim pixel must be brighter than bare accent ({:.4} vs {:.4})",
- rim_lum, accent_lum);
+ let interior_px = buf.pixels()[(20 * 200 + 50) as usize];
+ let interior_lum = luminance(sankasi_toolkit::render::u32_to_rgb(interior_px));
+ assert!((rim_lum - interior_lum).abs() > 0.005,
+ "BL5226/BL5414: rim pixel must differ from button interior ({:.4} vs {:.4})",
+ rim_lum, interior_lum);
  }
 
  #[test]
@@ -2283,14 +2309,18 @@ mod bl5224_tests {
 
     /// BL5224: rim is 1 px text_primary × 0.08 α, not the old 1.5 px rim_light at 0.55.
     #[test]
-    fn bl5224_rim_is_1px_at_008_alpha() {
+    /// BL5224/BL5293: rim is a proper 1 px outline ring (not an interior fill)
+    /// at 0.04 α (reduced from 0.08 so shadow leads separation).
+    fn bl5224_rim_is_1px_outline_ring() {
         let src = include_str!("design.rs");
         let fn_start = src.find("pub fn card_surface(").expect("card_surface must exist");
         let fn_end = src[fn_start..].find("\n/// A card at elevation")
             .map(|i| fn_start + i).unwrap_or(src.len());
         let fn_body = &src[fn_start..fn_end];
-        assert!(fn_body.contains("rim_alpha = 0.08f32"),
-            "BL5224: rim alpha must be 0.08 per card-glass.md §2.1");
+        assert!(fn_body.contains("rim_alpha = 0.04f32"),
+            "BL5224/BL5293: rim alpha must be 0.04 for shadow-led separation");
+        assert!(fn_body.contains("draw_rounded_ring_rect_a"),
+            "BL5224: rim must use draw_rounded_ring_rect_a (outline, not interior fill)");
         assert!(!fn_body.contains("rim_light(buf"),
             "BL5224: old rim_light call must be removed");
     }
@@ -2314,5 +2344,38 @@ mod bl5224_tests {
             "BL5224: horizontal gutter must be 8 px");
         assert_eq!(crate::browse_model::GAP_Y, 8,
             "BL5224: vertical gutter must be 8 px");
+    }
+
+    /// BL5414: light-theme card tint is 0.48 per card-glass.md §1.1 (was
+    /// incorrectly 0.45). At 0.48 the card transmits ~52% of backdrop luma
+    /// and reads as frosted glass, not an opaque grey panel.
+    #[test]
+    fn bl5414_light_card_tint_is_048() {
+        let theme = sankasi_ui::theme::Theme::light();
+        let (_, alpha) = super::card_tint(&theme);
+        assert!((alpha - 0.48).abs() < 0.001,
+            "BL5414: light card tint must be 0.48 per card-glass.md §1.1, got {}", alpha);
+    }
+
+    /// BL5414: dark-theme card tint is 0.42 per card-glass.md §1.1.
+    #[test]
+    fn bl5414_dark_card_tint_is_042() {
+        let theme = sankasi_ui::theme::Theme::dark();
+        let (_, alpha) = super::card_tint(&theme);
+        assert!((alpha - 0.42).abs() < 0.001,
+            "BL5414: dark card tint must be 0.42 per card-glass.md §1.1, got {}", alpha);
+    }
+
+    /// BL5414: card rim uses text_primary × 0.08 α per card-glass.md §1.1
+    /// (was incorrectly 0.04 α). The source must contain the corrected value.
+    #[test]
+    fn bl5414_card_rim_alpha_is_008() {
+        let src = include_str!("design.rs");
+        let fn_start = src.find("pub fn card_surface(").expect("card_surface must exist");
+        let fn_end = src[fn_start..].find("\n/// A card at elevation")
+            .map(|i| fn_start + i).unwrap_or(src.len());
+        let fn_body = &src[fn_start..fn_end];
+        assert!(fn_body.contains("let rim_alpha = 0.08f32"),
+            "BL5414: card rim alpha must be 0.08 per card-glass.md §1.1");
     }
 }

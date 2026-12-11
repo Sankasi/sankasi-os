@@ -11,4 +11,22 @@ echo "$msg" > /dev/console 2>/dev/null || true
 logger -t sankasi-installer-session "$msg" 2>/dev/null || true
 # BL4327: a machine with /etc/sankasi/installer-stats logs the installer's loop statistics (passes, events and redraws per 2 s) to the journal
 [ -e /etc/sankasi/installer-stats ] && export SANKASI_INSTALLER_STATS=1
+# BL5139: dump checkpoint file to serial every 2s so QEMU -vga std boot tests can read them
+( while true; do [ -f /tmp/bl5139-ckpt ] && cat /tmp/bl5139-ckpt > /dev/ttyS0 2>/dev/null; sleep 2; done ) &
+# BL5139: check whether /dev/fb0 has non-black pixels after 60s to verify
+# the compositor is actually writing to the bochs-drm framebuffer. QEMU
+# screendump only captures VGA memory, not DRM scanout, so we must check
+# from inside the guest. Write md5sum + first-nonzero-byte offset to serial.
+(
+ sleep 60
+ if [ -r /dev/fb0 ]; then
+ SZ=$(stat -c%s /dev/fb0 2>/dev/null || echo 0)
+ MD5=$(md5sum /dev/fb0 2>/dev/null | cut -d' ' -f1)
+ # Find first non-zero byte offset (proves pixels were written)
+ NZ=$(od -A d -t u1 /dev/fb0 2>/dev/null | awk '$2 != "0" || $3 != "0" || $4 != "0" || $5 != "0" {print $1; exit}')
+ echo "BL5139-FB0-CHECK: size=$SZ md5=$MD5 first_nonzero_offset=$NZ" > /dev/ttyS0 2>/dev/null
+ else
+ echo "BL5139-FB0-CHECK: /dev/fb0 not readable" > /dev/ttyS0 2>/dev/null
+ fi
+) &
 exec /usr/bin/sankasi-installer

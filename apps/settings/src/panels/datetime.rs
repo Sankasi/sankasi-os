@@ -445,7 +445,7 @@ pub(crate) fn draw_ntp_servers(
         DT_LOG.with(|l| l.borrow_mut().push(format!("ntp:{server}:{latency}")));
     }
 
-    card_h as i32 + section_h() as i32
+    card_h as i32 + section_h()
 }
 
 pub(super) fn draw(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y: i32, w: u32) {
@@ -638,7 +638,7 @@ pub(super) fn draw(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i
         draw_card_row(buf, font, x, cy, card_w, "No timezones available", "", theme, false);
         return;
     }
-    let pages_before = (start0 + 7) / 8;
+    let pages_before = start0.div_ceil(8);
     let pages_total = all.len().div_ceil(8);
     let page_now = (pages_before as i32 + TZ_PAGE.with(|p| p.get())).clamp(0, pages_total as i32 - 1);
     TZ_PAGE.with(|p| p.set(page_now - pages_before as i32));
@@ -664,7 +664,7 @@ pub(super) fn draw(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i
     cy += list_h as i32 + 12;
     let info = format!("{}-{} of {}", start + 1, start + shown, all.len());
     // BL5005: the range line is fitted so it cannot run under the Earlier/Later buttons in a narrow window
-    let info = fit_row_text(font, &info, (card_w as i32 - 2 * 16 - 2 * (8 + 32) as i32).max(60) as u32);
+    let info = fit_row_text(font, &info, (card_w as i32 - 2 * 16 - 2 * (8 + 32)).max(60) as u32);
     draw_text(buf, font, x + 12, cy + 8, &info, muted);
     let mut bx = x + card_w as i32;
     for (label, delta, enabled) in [("Later", 1, page_now + 1 < pages_total as i32), ("Earlier", -1, page_now > 0)] {

@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: sankasi-maps\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-10T21:13:32Z\n"
+"POT-Creation-Date: 2026-12-11T17:16:21Z\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -157,11 +157,11 @@ msgid "BL4157: search leading icon must use sky-hued 18×18 tile"
 msgstr ""
 
 #: maps
-msgid "BL5170: MATERIAL_CARD must be 4 per protocol"
+msgid "BL5170: set_vibrancy must appear before present_glass in the shipped path"
 msgstr ""
 
 #: maps
-msgid "BL5170: sheet_height must be positive for card region declaration"
+msgid "BL5170: set_vibrancy must declare MATERIAL_CARD, got: {}"
 msgstr ""
 
 #: maps

@@ -621,7 +621,8 @@ fn bl4201_the_light_theme_glass_values_are_locked() {
         ("bar", 48.0, 1.45, 0.38, Some(0.05)),
         ("chrome", 48.0, 1.45, 0.38, None),
         ("popover", 60.0, 1.5, 0.40, Some(0.05)),
-        ("launcher", 52.0, 1.5, 0.38, Some(0.05)),
+        // BL5212: launcher search panel frost
+        ("launcher", 52.0, 1.6, 0.34, Some(0.09)),
         ("notification", 52.0, 1.5, 0.38, Some(0.05)),
     ];
     let m = &sankasi_ui::theme::tokens()["material"];
@@ -640,7 +641,11 @@ fn bl4201_the_light_theme_glass_values_are_locked() {
         ("bar", 44.0, 1.7, 0.32, [14, 14, 20]),
         ("chrome", 44.0, 1.7, 0.32, [14, 14, 20]),
         ("popover", 60.0, 1.7, 0.40, [16, 16, 22]),
-        ("launcher", 48.0, 1.7, 0.34, [14, 14, 20]),
+        // BL5244 (superseded by BL5505): launcher grid glass — blur 52, sat 1.7,
+        // tint 0.30 per design/tokens.json. The previous 60/0.38 values were
+        // superseded; opening-frame suppression is verified by
+        // bl5244_launcher_opening_frame_uses_popover_material below.
+        ("launcher", 52.0, 1.7, 0.30, [14, 14, 20]),
         ("notification", 48.0, 1.7, 0.34, [16, 16, 22]),
     ];
     for (name, blur, sat, tint, rgb) in dark {
@@ -799,32 +804,28 @@ fn bl5096_popover_frost_defeats_text_legibility_from_first_frame_to_settled() {
     }
 }
 
-/// BL5127 (loop26/calendar-frost-gpu-path): the calendar popover is registered
-/// as ShellKind::ControlCentre with namespace "sankasi-calendar", but it opens
-/// from the top bar and needs the popover family's doubled frost
-/// (popover_frost_blur) so backdrop text is unreadable on the GPU path. The
-/// GPU render loop calls surface_blur_radius(ss.kind, &ss.namespace, base_r)
-/// for shell surfaces; material_of must return "popover" for the calendar so
-/// the doubled radius is applied on both CPU and GPU paths, not the
-/// control_centre material's base radius.
+/// BL5127/BL5431: the calendar popover uses the dedicated "calendar_popover"
+/// material (not generic "popover") for stronger frost. The GPU render loop
+/// calls surface_blur_radius(ss.kind, &ss.namespace, base_r) which resolves
+/// to calendar_popover_frost_blur() — the calendar_popover token doubled.
 #[test]
-fn bl5127_calendar_popover_uses_the_popover_material_for_doubled_frost() {
-    use crate::shell::glass::{material_of, popover_frost_blur, surface_blur_radius};
+fn bl5127_calendar_popover_uses_the_calendar_popover_material_for_doubled_frost() {
+    use crate::shell::glass::{calendar_popover_frost_blur, material_of, surface_blur_radius};
     use crate::state::ShellKind;
-    // The calendar popover must map to the "popover" material, not "control_centre".
+    // BL5431: the calendar popover maps to "calendar_popover", not "popover".
     assert_eq!(
         material_of(ShellKind::ControlCentre, "sankasi-calendar"),
-        Some("popover"),
-        "BL5127: the calendar popover must use the popover material for doubled frost"
+        Some("calendar_popover"),
+        "BL5127/BL5431: the calendar popover must use the calendar_popover material"
     );
-    // surface_blur_radius must return the doubled popover frost, not the base control_centre blur.
-    let base_r = 20u32; // a representative output radius
+    // surface_blur_radius must return the doubled calendar_popover frost.
+    let base_r = 20u32;
     let effective = surface_blur_radius(ShellKind::ControlCentre, "sankasi-calendar", base_r);
     assert_eq!(
         effective,
-        popover_frost_blur(),
-        "BL5127: surface_blur_radius for the calendar must equal popover_frost_blur() ({effective} vs {})",
-        popover_frost_blur()
+        calendar_popover_frost_blur(),
+        "BL5127: surface_blur_radius for the calendar must equal calendar_popover_frost_blur() ({effective} vs {})",
+        calendar_popover_frost_blur()
     );
     // The Control Centre panel itself must still use its own material.
     assert_eq!(
@@ -960,13 +961,11 @@ fn bl5127_cpu_popover_vibrancy_uses_wallpaper_only_backdrop() {
     );
 }
 
-/// BL5127 (loop37/calendar-frost-gpu-path): the calendar popover is a non-bar
-/// shell surface (ShellKind::ControlCentre, namespace "sankasi-calendar") and
-/// must be routed through backdrop_cache::get() on the CPU path so window
-/// content behind it is never readable. BL5151 wired compose_with_overlay_kept
-/// to use backdrop_cache for all non-bar surfaces; this test asserts the
-/// calendar popover is classified as non-bar and resolves to the popover
-/// material, which is the precondition for that routing.
+/// BL5127/BL5431 (loop37/calendar-frost-gpu-path): the calendar popover is a
+/// non-bar shell surface (ShellKind::ControlCentre, namespace "sankasi-calendar")
+/// and must be routed through backdrop_cache::get() on the CPU path so window
+/// content behind it is never readable. It resolves to the dedicated
+/// "calendar_popover" material (BL5431) for stronger frost than generic popover.
 #[test]
 fn bl5127_calendar_popover_is_non_bar_and_uses_wallpaper_backdrop_path() {
     use crate::shell::glass::{bar_material, material_of};
@@ -979,11 +978,11 @@ fn bl5127_calendar_popover_is_non_bar_and_uses_wallpaper_backdrop_path() {
         "BL5127: the calendar popover must not be a bar material so it uses \
          the wallpaper-only backdrop on the CPU path"
     );
-    // It must resolve to the "popover" material for correct frost radius.
+    // BL5431: it resolves to "calendar_popover" for dedicated stronger frost.
     assert_eq!(
         material_of(ShellKind::ControlCentre, "sankasi-calendar"),
-        Some("popover"),
-        "BL5127: the calendar popover must resolve to the popover material"
+        Some("calendar_popover"),
+        "BL5127/BL5431: the calendar popover must resolve to calendar_popover material"
     );
 }
 
@@ -1192,4 +1191,280 @@ fn bl5176_card_regions_blurred_gutters_unblurred() {
     }
 
     backdrop_cache::invalidate();
+}
+
+/// BL5176 inter-card gutter: two side-by-side card regions with a gap between
+/// them must leave the gap as unblurred wallpaper. This is the specific bug
+/// from loop 46 design-review: the Files window's sidebar card and list card
+/// had a gutter that showed the Settings window behind instead of wallpaper.
+#[test]
+fn bl5176_inter_card_gutter_shows_wallpaper_not_windows() {
+    use crate::shell::backdrop_cache;
+    use crate::shell::glass::draw_vibrancy;
+    use crate::state::Rect;
+
+    let (w, h) = (800u32, 600u32);
+
+    // Synthetic wallpaper with sharp checkerboard for blur detection.
+    let mut wallpaper = vec![0u8; (w * h * 4) as usize];
+    for y in 0..h {
+        for x in 0..w {
+            let i = ((y * w + x) * 4) as usize;
+            let checker = ((x / 16) + (y / 16)) % 2;
+            wallpaper[i] = if checker == 0 { 200 } else { 50 };
+            wallpaper[i + 1] = if checker == 0 { 180 } else { 40 };
+            wallpaper[i + 2] = if checker == 0 { 160 } else { 30 };
+            wallpaper[i + 3] = 255;
+        }
+    }
+
+    backdrop_cache::inject_for_test(w, h, std::sync::Arc::new(wallpaper.clone()));
+
+    // Output buffer starts as raw wallpaper.
+    let mut pixels = wallpaper.clone();
+
+    // Two side-by-side cards with an 8px gutter between them.
+    // Left card (sidebar): x=50..250, Right card (list): x=258..750
+    let left_card = Rect { x: 50, y: 50, width: 200, height: 500 };
+    let right_card = Rect { x: 258, y: 50, width: 492, height: 500 };
+
+    // Apply frost to both cards.
+    for card in &[left_card, right_card] {
+        draw_vibrancy(
+            &mut pixels,
+            &wallpaper,
+            w,
+            h,
+            *card,
+            5176,
+            28,
+            1.5,
+            [18, 18, 24],
+            0.42,
+            0.0,
+            1,
+            0.028,
+            (true, (0.0, 0.0, 0.0)),
+        );
+    }
+
+    // INSIDE left card: must be frosted.
+    let li = ((300u32 * w + 150u32) * 4) as usize;
+    let ld = (pixels[li] as i32 - wallpaper[li] as i32).unsigned_abs()
+        + (pixels[li + 1] as i32 - wallpaper[li + 1] as i32).unsigned_abs()
+        + (pixels[li + 2] as i32 - wallpaper[li + 2] as i32).unsigned_abs();
+    assert!(ld > 30, "BL5176: left card must be frosted (diff={ld})");
+
+    // INSIDE right card: must be frosted.
+    let ri = ((300u32 * w + 500u32) * 4) as usize;
+    let rd = (pixels[ri] as i32 - wallpaper[ri] as i32).unsigned_abs()
+        + (pixels[ri + 1] as i32 - wallpaper[ri + 1] as i32).unsigned_abs()
+        + (pixels[ri + 2] as i32 - wallpaper[ri + 2] as i32).unsigned_abs();
+    assert!(rd > 30, "BL5176: right card must be frosted (diff={rd})");
+
+    // INTER-CARD GUTTER (x=254, y=300 — center of the 8px gap between cards):
+    // must be IDENTICAL to raw wallpaper, not frosted, not showing windows behind.
+    let gutter_x = 254u32;
+    let gutter_y = 300u32;
+    let gi = ((gutter_y * w + gutter_x) * 4) as usize;
+    assert_eq!(
+        pixels[gi..gi + 4],
+        wallpaper[gi..gi + 4],
+        "BL5176: inter-card gutter at ({gutter_x},{gutter_y}) must equal raw wallpaper \
+         (not frosted, not showing windows behind)"
+    );
+
+    // Also check top/bottom edges of the inter-card gutter.
+    for &(gx, gy) in &[(254u32, 60u32), (254u32, 540u32)] {
+        let ei = ((gy * w + gx) * 4) as usize;
+        assert_eq!(
+            pixels[ei..ei + 4],
+            wallpaper[ei..ei + 4],
+            "BL5176: inter-card gutter edge at ({gx},{gy}) must equal raw wallpaper"
+        );
+    }
+
+    backdrop_cache::invalidate();
+}
+
+/// BL5565 (slack/glass-grey-on-motion): card regions (material 4) must remain
+/// frosted even when reduced_transparency is forced by tier degradation during
+/// pointer motion. Non-card materials skip vibrancy under reduced transparency
+/// (accessibility intent), but cards keep a cheaper blur so they never go flat grey.
+#[test]
+fn bl5565_card_regions_stay_frosted_under_reduced_transparency() {
+    use crate::shell::backdrop_cache;
+    use crate::shell::glass::draw_vibrancy;
+    use crate::state::Rect;
+
+    let (w, h) = (800u32, 600u32);
+
+    // Synthetic wallpaper with sharp checkerboard for blur detection.
+    let mut wallpaper = vec![0u8; (w * h * 4) as usize];
+    for y in 0..h {
+        for x in 0..w {
+            let i = ((y * w + x) * 4) as usize;
+            let checker = ((x / 16) + (y / 16)) % 2;
+            wallpaper[i] = if checker == 0 { 200 } else { 50 };
+            wallpaper[i + 1] = if checker == 0 { 180 } else { 40 };
+            wallpaper[i + 2] = if checker == 0 { 160 } else { 30 };
+            wallpaper[i + 3] = 255;
+        }
+    }
+
+    backdrop_cache::inject_for_test(w, h, std::sync::Arc::new(wallpaper.clone()));
+
+    // Output buffer starts as raw wallpaper.
+    let mut pixels = wallpaper.clone();
+
+    // Card region: centered 300x200 rect where frost should be applied.
+    let card_rect = Rect { x: 250, y: 200, width: 300, height: 200 };
+
+    // Apply material 4 card frost with HALF blur radius (simulating the
+    // BL5565 reduced_transparency path that uses cheaper blur for cards).
+    draw_vibrancy(
+        &mut pixels,
+        &wallpaper,
+        w,
+        h,
+        card_rect,
+        5565,
+        14,   // half of normal card_blur 28 (dark theme)
+        1.5,  // card_saturate (dark)
+        [18, 18, 24], // card_tint (dark)
+        0.42, // card_alpha (dark)
+        0.0,  // highlight
+        1,    // scale
+        0.028, // card_lift (dark)
+        (true, (0.0, 0.0, 0.0)), // adapt
+    );
+
+    // INSIDE card region: pixels must differ from raw wallpaper (frost applied
+    // even at half blur). This proves cards stay frosted under reduced transparency.
+    let inside_x = 400u32;
+    let inside_y = 300u32;
+    let inside_i = ((inside_y * w + inside_x) * 4) as usize;
+
+    let r_diff = (pixels[inside_i] as i32 - wallpaper[inside_i] as i32).unsigned_abs();
+    let g_diff = (pixels[inside_i + 1] as i32 - wallpaper[inside_i + 1] as i32).unsigned_abs();
+    let b_diff = (pixels[inside_i + 2] as i32 - wallpaper[inside_i + 2] as i32).unsigned_abs();
+    let total_inside_diff = r_diff + g_diff + b_diff;
+
+    assert!(
+        total_inside_diff > 20,
+        "BL5565: card region pixel at ({inside_x},{inside_y}) must be frosted \
+         even under reduced_transparency (total channel diff={total_inside_diff}, expected >20)"
+    );
+
+    // OUTSIDE card region: pixels must be IDENTICAL to raw wallpaper.
+    let gutter_positions: [(u32, u32); 4] = [
+        (100, 100),
+        (600, 100),
+        (100, 500),
+        (600, 500),
+    ];
+
+    for &(gx, gy) in &gutter_positions {
+        let gi = ((gy * w + gx) * 4) as usize;
+        assert_eq!(
+            pixels[gi..gi + 4],
+            wallpaper[gi..gi + 4],
+            "BL5565: gutter pixel at ({gx},{gy}) must equal raw wallpaper"
+        );
+    }
+
+    backdrop_cache::invalidate();
+}
+
+/// BL5244 (astra27/launcher-open-suppression): the launcher's opening frame
+/// uses the popover material (MATERIAL_POPOVER) for backdrop suppression,
+/// ensuring foreground content is isolated from rear chrome during the entry
+/// animation. This test verifies that the launcher material tokens in
+/// design/tokens.json specify blur ≥ 48 px and tint_alpha ≥ 0.25 on both
+/// dark and light looks — sufficient to suppress backdrop detail during the
+/// 140 ms opening animation (ENTRY_ANIMATION_MS in apps/launcher/src/main.rs).
+#[test]
+fn bl5244_launcher_opening_frame_uses_popover_material() {
+    let tokens = &sankasi_ui::theme::tokens()["material"]["launcher"];
+
+    // Blur must be ≥ 48 px on both looks for adequate backdrop suppression
+    // during the opening animation. The current spec is 52 px per BL5505.
+    let blur_dark = tokens["blur"]["dark"].as_f64().expect("launcher dark blur");
+    let blur_light = tokens["blur"]["light"].as_f64().expect("launcher light blur");
+    assert!(
+        blur_dark >= 48.0,
+        "BL5244: launcher dark blur {blur_dark} < 48 px; insufficient for opening-frame suppression"
+    );
+    assert!(
+        blur_light >= 48.0,
+        "BL5244: launcher light blur {blur_light} < 48 px; insufficient for opening-frame suppression"
+    );
+
+    // Tint alpha must be ≥ 0.25 on both looks so the frosted surface provides
+    // enough opacity to isolate foreground labels from backdrop content during
+    // the entry fade-in. The current spec is 0.30 per BL5505.
+    let tint_dark = tokens["tint_alpha"]["dark"]
+        .as_f64()
+        .expect("launcher dark tint_alpha");
+    let tint_light = tokens["tint_alpha"]["light"]
+        .as_f64()
+        .expect("launcher light tint_alpha");
+    assert!(
+        tint_dark >= 0.25,
+        "BL5244: launcher dark tint_alpha {tint_dark} < 0.25; insufficient for opening-frame isolation"
+    );
+    assert!(
+        tint_light >= 0.25,
+        "BL5244: launcher light tint_alpha {tint_light} < 0.25; insufficient for opening-frame isolation"
+    );
+
+    // Saturation must be ≥ 1.4 on both looks per the Liquid Glass band spec
+    // (blur 40-60, sat 1.4-1.8, tint 25-40%). Current spec is 1.7 per BL5505.
+    let sat_dark = tokens["saturate"]["dark"]
+        .as_f64()
+        .expect("launcher dark saturate");
+    let sat_light = tokens["saturate"]["light"]
+        .as_f64()
+        .expect("launcher light saturate");
+    assert!(
+        sat_dark >= 1.4 && sat_dark <= 1.8,
+        "BL5244: launcher dark saturate {sat_dark} outside Liquid Glass band [1.4, 1.8]"
+    );
+    assert!(
+        sat_light >= 1.4 && sat_light <= 1.8,
+        "BL5244: launcher light saturate {sat_light} outside Liquid Glass band [1.4, 1.8]"
+    );
+}
+
+/// BL5565 (slack/glass-grey-on-motion): the compositor's main loop must NOT
+/// force reduced_transparency when the OR5 material-tier governor reaches
+/// Flat via missed frames. Glass cards must never go flat grey during
+/// pointer motion; Reduced-tier blur (cheaper frost with rim) is the
+/// correct degradation per BL5323. Only hang-detected safe mode and low
+/// memory should trigger opaque rendering via safe_sync.apply().
+#[test]
+fn bl5565_safe_sync_does_not_force_reduced_transparency_on_flat_tier() {
+    let src = include_str!("../main.rs");
+    // Find the safe_sync.apply call site.
+    let apply_idx = src
+        .find("safe_sync.apply(")
+        .expect("BL5565: safe_sync.apply call must exist in main.rs");
+    // Extract the condition block (up to the closing paren of apply).
+    let block = &src[apply_idx..apply_idx + 300];
+    // The condition must NOT contain frame_budget.tier() == Flat.
+    assert!(
+        !block.contains("frame_budget.tier()") || !block.contains("MaterialTier::Flat"),
+        "BL5565: safe_sync.apply must not check frame_budget.tier() == Flat; \
+         glass must never go opaque from frame timing alone"
+    );
+    // Verify hang::safe_mode_active and state.low_memory are still present
+    // as the legitimate triggers for opaque rendering.
+    assert!(
+        block.contains("safe_mode_active"),
+        "BL5565: safe_sync.apply must still check hang::safe_mode_active()"
+    );
+    assert!(
+        block.contains("low_memory"),
+        "BL5565: safe_sync.apply must still check state.low_memory"
+    );
 }

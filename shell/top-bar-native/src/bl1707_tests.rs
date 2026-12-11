@@ -42,10 +42,10 @@ fn an_empty_events_area_says_there_are_no_upcoming_events() {
             // then passes it to calendar_rhythm. Replicate that exact formula here.
             let weekday_y = pd::PAD + pd::ROW_H + 4.0 + pd::CAL_ANALOG_HEADER_H + pd::CAL_DATE_ROW_H + 22.0;
             let painted_weeks = pd::month_weeks(2026, 11);
-            let grid_top_y = weekday_y - painted_weeks as f32 * pd::CAL_ROW_H;
+            let grid_top_y = weekday_y;
             let rhythm = pd::calendar_rhythm(grid_top_y, painted_weeks);
             // BL5150: painter places section_label at after_date + SECTION_GAP, then secondary_text at +20
-            let text_y = rhythm.after_date + pd::SECTION_GAP + 20.0;
+            let text_y = rhythm.after_date + pd::CALENDAR_SECTION_GAP + 20.0;
             assert_eq!(pd::CAL_EMPTY_EVENTS, "No upcoming events");
             // BL5150: verify the empty-state text is painted at the correct Y position with
             // sufficient ink coverage. Per-pixel comparison is unreliable because the painter's
@@ -87,9 +87,9 @@ fn the_gap_between_the_week_rows_and_the_footer_is_at_most_12_px() {
             // is within the expected range.
             let weekday_y = pd::PAD + pd::ROW_H + 4.0 + pd::CAL_ANALOG_HEADER_H + pd::CAL_DATE_ROW_H + 22.0;
             let painted_weeks = pd::month_weeks(2026, 8);
-            let grid_top_y = weekday_y - painted_weeks as f32 * pd::CAL_ROW_H;
+            let grid_top_y = weekday_y;
             let rhythm = pd::calendar_rhythm(grid_top_y, painted_weeks);
-            let section_y = rhythm.after_date + pd::SECTION_GAP;
+            let section_y = rhythm.after_date + pd::CALENDAR_SECTION_GAP;
             let gap = section_y - grid_bottom;
             assert!(gap <= pd::SPACE_STEP + pd::CAL_DATE_LINE_H + pd::SECTION_GAP + 1.0,
                 "BL5150: gap from grid bottom to section content is {gap} px (expected <= {})",

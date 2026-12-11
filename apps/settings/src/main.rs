@@ -4,6 +4,13 @@
 //! Keyboard, Appearance, About. Uses sankasi-toolkit for window/render/tokens.
 //! All colours come from design tokens; never use literal hex in app code.
 #![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
+// BL5276: UI panel draw functions legitimately take many parameters (renderer, theme, font,
+// bounds, state, animation, timestamps). Refactoring to structs would risk behavior changes
+// across 80+ call sites; these are not code smells but inherent to immediate-mode UI rendering.
+#![allow(clippy::too_many_arguments)]
+// BL5276: Complex return types in panel renderers reflect the multi-part layout data they
+// compute. Extracting type aliases would obscure the actual structure at each call site.
+#![allow(clippy::type_complexity)]
 
 mod single_instance;
 mod hostname_sync;
@@ -1111,23 +1118,32 @@ let mut renderer = Renderer::new_scaled_f(window.size().0, window.size().1, wind
             if !display_layout::pending() { pane_fade.apply(key, renderer.pixels_mut(), pw, side_px, theme.reduce_motion, now); }
             let (_, _lh) = renderer.size();
             // BL5164 (owner/card-glass-material): declare the content pane as a frosted
-            // card region (material 4) OUTSIDE the vibrant_on gate so it persists
-            // across layout transitions. The compositor applies card glass tokens
-            // from docs/design/card-glass.md §1.1 — blur 28/24, sat 1.5/1.3,
-            // tint [18,18,24]/[240,242,246], alpha 0.42/0.48 — to the Settings
-            // content area. Gutters between cards stay clear glass.
-            if window.vibrancy_supported() && vibrant::allowed(&theme) {
+            // card region using the shared frosted_card() widget so the tint fill,
+            // rim highlight and vibrancy region registration happen in one call.
+            // The compositor applies card glass tokens from docs/design/card-glass.md
+            // §1.1 — blur 28/24, sat 1.5/1.3, tint [18,18,24]/[240,242,246],
+            // alpha 0.42/0.48 — to the Settings content area. Gutters between
+            // cards stay clear glass.
+            {
                 let (rw, rh) = renderer.size();
                 let (cx, cw) = crate::layout::content_column(rw);
                 let cy = 16i32; // matches content_y in draw_frame
                 let ch = rh.saturating_sub(32); // symmetric 32 px margins
+                let mut regions: Vec<sankasi_toolkit::vibrancy::Region> = Vec::new();
                 if cw > 0 && ch > 0 {
-                    window.set_vibrancy(&[(cx, cy, cw, ch, sankasi_toolkit::vibrancy::MATERIAL_CARD)]);
-                } else {
+                    let _ = sankasi_toolkit::vibrancy::frosted_card(
+                        window.vibrancy_supported() && vibrant::allowed(&theme),
+                        &mut regions,
+                        &theme,
+                        &mut renderer,
+                        cx, cy, cw, ch,
+                    );
+                }
+                if !regions.is_empty() {
+                    window.set_vibrancy(&regions);
+                } else if window.vibrancy_supported() {
                     window.set_vibrancy(&[]);
                 }
-            } else if window.vibrancy_supported() {
-                window.set_vibrancy(&[]);
             }
             let vibrant_on = window.vibrancy_supported() && vibrant::allowed(&theme) && !display_layout::pending();
             // BL4411: the whole window is glass: the compositor's acrylic lies under every pixel the frame leaves transparent, so no
@@ -1544,7 +1560,7 @@ pub(crate) fn paint_unified(
     // glass the sidebar layer's shared backing (draw_sidebar_layer) already covers it.
     if !glass {
         for y in 0..layout::ROW_H {
-            let c = sidebar_tint_at(panel_bg, y, h as u32);
+            let c = sidebar_tint_at(panel_bg, y, h);
             buf.fill_rect(0, y, 240, 1, c);
         }
     }
@@ -4435,15 +4451,16 @@ mod bl1221_selection_tests {
     }
 
     /// BL5153 (loop37/settings-frost-footer): every pane with a Reset footer has the
-    /// drawable-bottom enforcement active (DRAWABLE_BOTTOM set to view_h - FOOTER_H - 16)
-    /// and draw_card respects it — cards whose bottom edge would overlap the 16 px inset
+    /// drawable-bottom enforcement active (DRAWABLE_BOTTOM set to view_h - FOOTER_H - 12)
+    /// and draw_card respects it — cards whose bottom edge would overlap the 12 px inset
     /// band above the footer are skipped. This verifies the shipped enforcement mechanism
     /// is wired for all footer panes at both themes.
     #[test]
     fn bl5153_every_pane_with_footer_has_drawable_bottom_enforcement_active() {
         let (lw, lh) = (900u32, 508u32);
         let footer = crate::panels::links_ui::FOOTER_H;
-        let expected_drawable = lh as i32 - footer - 16;
+        // BL5417: 12 px card-to-footer margin per card-glass.md §2.1 (was 16).
+        let expected_drawable = lh as i32 - footer - 12;
         let mut checked = 0;
         for theme in [Theme::dark(), Theme::light()] {
             for i in 0..crate::state::PANELS.len() {
@@ -4465,7 +4482,8 @@ mod bl1221_selection_tests {
                 // Verify the enforcement is active: DRAWABLE_BOTTOM must equal the expected value.
                 let actual = crate::panels::drawable_bottom_for_test();
                 assert_eq!(actual, expected_drawable,
-                    "{} ({}): DRAWABLE_BOTTOM must be {} (view_h {} - FOOTER_H {} - 16), got {}",
+                    // BL5417: 12 px card-to-footer margin per card-glass.md §2.1 (was 16).
+ "{} ({}): DRAWABLE_BOTTOM must be {} (view_h {} - FOOTER_H {} - 12), got {}",
                     label, if theme.dark { "dark" } else { "light" },
                     expected_drawable, lh, footer, actual);
                 // Verify draw_card respects it: a card overlapping the boundary is skipped.
@@ -4810,7 +4828,7 @@ pub fn median_ms(values: &[u64]) -> u64 {
         return 0;
     }
     let mid = values.len() / 2;
-    if values.len() % 2 == 0 {
+    if values.len().is_multiple_of(2) {
         (values[mid - 1] + values[mid]) / 2
     } else {
         values[mid]

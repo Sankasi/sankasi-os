@@ -216,7 +216,13 @@ pub fn render_scaled(name: &str, px: u32, scale: u32, tint: [u8; 3]) -> Option<I
     if let Some(hit) = cache().lock().ok()?.get(&key) {
         return hit.clone();
     }
-    let bmp = find(name, px * scale.max(1)).and_then(|p| render_file_scaled(&p, px, scale, tint));
+    // BL5285 (owner/files-icons-sidebar): check built-in Files icon SVG data
+    // before searching on-disk theme directories. This ensures the flat spec
+    // icons from docs/design/files-icons.md §2.3/§2.4 always resolve with
+    // correct path data at both 24px and 64px size buckets.
+    let bmp = crate::files_icons::builtin_svg(name, px * scale.max(1))
+        .and_then(|svg| render_svg_data(svg.as_bytes(), px, scale, tint))
+        .or_else(|| find(name, px * scale.max(1)).and_then(|p| render_file_scaled(&p, px, scale, tint)));
     cache().lock().ok()?.insert(key, bmp.clone());
     bmp
 }

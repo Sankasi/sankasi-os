@@ -198,7 +198,7 @@ pub fn touch() { touch_at(Instant::now()); }
 pub fn pointer_moved(x: i32, y: i32) {
     use crate::panels::hits::{self, Act};
     if !pending() { return; }
-    if hits::all().iter().any(|h| h.act == Act::DisplayKeep && x >= h.x && y >= h.y && x < h.x + h.w as i32 && y < h.y + h.h as i32) { touch(); }
+    if hits::all().iter().any(|h| h.act == Act::DisplayKeep && x >= h.x && y >= h.y && x < h.x + h.w && y < h.y + h.h) { touch(); }
 }
 const KEEP_HINT: &str = " [Keep Changes]";
 /// The banner, one tick per second from 15 down to 0.

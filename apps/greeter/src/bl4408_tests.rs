@@ -226,3 +226,77 @@ fn bl4408_a_known_network_reuses_its_profile() {
     assert!(join.contains("find_profile(") && join.contains("\"Update\"") && join.contains("GetConnectionByUuid"), "a known network is updated in place");
     assert!(join.contains("if !created"), "a failed join removes only a profile it added");
 }
+
+/// BL5217: behavioral render test — opening the Wi-Fi menu with networks present
+/// produces a visible popover containing connection list rows, toggle switch, and
+/// liquid glass material (non-uniform pixels in the panel region). This exercises
+/// the real draw() path end-to-end, not just source-string assertions.
+#[test]
+fn bl5217_open_wifi_menu_renders_populated_popover_with_glass() {
+    let backend = fake(Radio::On, vec![
+        net("Sankasi-Office", 90, true, true),
+        net("Guest-WiFi", 65, false, false),
+        net("IoT-Network", 40, true, false),
+    ]);
+    let mut m = WifiMenu::new(backend);
+    m.start_scan();
+    settle(&mut m);
+    draw(&m);
+    // Open the popover by clicking the centre of the trigger rect (same pattern as existing tests).
+    let t = centre(m.trigger_rect());
+    assert_eq!(m.click(t.0, t.1), Some(true), "BL5217: clicking the trigger must open the popover");
+    assert!(m.open, "BL5217: menu must be open after trigger click");
+    settle(&mut m);
+    // Draw the menu into a renderer at greeter width.
+    let theme = Theme::dark();
+    let mut buf = Renderer::new(W as u32, 1080);
+    let mut headline = FontCache::new(16.0);
+    let mut body = FontCache::new(13.0);
+    let mut caption = FontCache::new(11.0);
+    m.draw(&mut buf, &theme, W, &mut headline, &mut body, &mut caption, "Wi-Fi", [255, 255, 255]);
+    let pixels = buf.pixels();
+    let (pw, _ph) = buf.size_px();
+    // The popover panel is drawn right-aligned under the trigger, starting at
+    // approximately x = W - INSET - PANEL_W, y = INSET + TRIGGER_H + 8.
+    // Sample a grid of pixels inside the expected panel region to verify
+    // visible content (not all background-colour).
+    let panel_x_start = (W - 12 - 320) as usize; // INSET=12, PANEL_W=320
+    let panel_y_start = 48usize; // below trigger
+    let mut non_bg = 0u32;
+    let mut total = 0u32;
+    let bg = pixels[0]; // top-left corner is background
+    for dy in (0..200).step_by(4) {
+        for dx in (0..300).step_by(4) {
+            let px = panel_x_start + dx;
+            let py = panel_y_start + dy;
+            if px < pw as usize && py < 1080 {
+                total += 1;
+                if pixels[py * pw as usize + px] != bg {
+                    non_bg += 1;
+                }
+            }
+        }
+    }
+    assert!(
+        non_bg > total / 4,
+        "BL5217: popover must contain visible content ({non_bg}/{total} non-bg pixels); \
+         the draw() path must render connection list and toggles, not an empty panel"
+    );
+    // Verify the hit targets include network rows (behavioral: click-to-popover).
+    // The popover panel is right-aligned; probe known row Y positions inside the
+    // panel region to confirm hit() returns Row(_) for at least 2 networks.
+    let panel_x = W - 12 - 320 + 20; // inside panel left edge
+    let mut row_hits = 0u32;
+    for dy in (60..200).step_by(20) {
+        if let Some(Hit::Row(_)) = m.hit(panel_x, dy) {
+            row_hits += 1;
+        }
+    }
+    assert!(
+        row_hits >= 2,
+        "BL5217: open popover must register at least 2 network row hit targets (got {row_hits})"
+    );
+    // Verify the switch hit target exists (toggle capsule) using the find() helper
+    // that probes the menu's registered hit regions. find() panics if not found.
+    let _switch_pos = find(&m, Hit::Switch);
+}

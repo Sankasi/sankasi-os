@@ -88,10 +88,10 @@ pub fn layout(w: u32, h: u32, scale: u32, app: usize) -> Layout {
         (CONTAINER_H) * s
     };
     let raw_ch = min_ch.max((CONTAINER_H + extra) * s);
-    // BL5110 loop34: the container must never be shorter than the content + footer requirement.
-    // The 70% cap is a soft ceiling for sparse layouts; when app cards demand more height the
-    // panel grows so the footer sits below the last content row instead of overlapping it.
-    let ch = raw_ch.max(max_h);
+    // BL5110: the container is capped at 70% of screen height so the overlay never nearly
+    // fills the screen; app cards that overflow are clipped by the scroll_area and the footer
+    // always sits below the visible content. The previous .max() grew past the cap.
+    let ch = raw_ch.min(max_h);
     let cw = CONTAINER_W * s;
     let (cx, cy) = (w.saturating_sub(cw) / 2, h.saturating_sub(ch) / 2);
     let grid_x = cx + PAD * s;
@@ -391,18 +391,63 @@ mod bl5110_tests {
         );
     }
 
-    /// BL5110 loop34: the container grows to fit content + footer instead of capping
-    /// at 70% screen height and letting the footer overlap app cards.
+    /// BL5110: the container is capped at 70% of screen height so the overlay never
+    /// nearly fills the screen; app cards that overflow are clipped by scroll_area.
     #[test]
-    fn bl5110_container_grows_to_fit_content_plus_footer() {
+    fn bl5110_container_capped_at_70_percent_screen_height() {
         let l = layout(1920, 1080, 1, 6);
-        // min_ch for 6 app cards: PAD + 3*80 + 2*12 + 12 + 24 + 4 + 2*80 + 12 + 36 + 16 = 532
-        let expected_min = PAD + 3 * CARD.1 + 2 * GAP + GAP + 24 + 4 + 2 * CARD.1 + GAP + FOOTER_H + PAD;
+        let max_h = (1080_f32 * 0.70) as u32;
         assert!(
-            l.container.3 >= expected_min,
-            "container height {} must be >= {} (content + footer)",
-            l.container.3,
-            expected_min
+            l.container.3 <= max_h,
+            "BL5110: container height {} must be <= 70%% of screen ({max_h})",
+            l.container.3
         );
+    }
+
+    /// BL5110: the Super/Win keycap renderer uses a vector four-pane icon, never the
+    /// U+229E font codepoint which InterVariable lacks (rendered as an unreadable box).
+    /// This test proves the keycap function draws vector rects for WIN_GLYPH caps.
+    #[test]
+    fn bl5110_super_keycap_uses_vector_icon_not_font_codepoint() {
+        // The keycap function checks `cap.glyph == WIN_GLYPH` and draws four rounded
+        // rects instead of calling centred() with the codepoint. Verify the source.
+        let src = include_str!("shortcut_overlay.rs");
+        assert!(
+            src.contains("if cap.glyph == WIN_GLYPH {"),
+            "BL5110: keycap must branch on WIN_GLYPH for vector drawing"
+        );
+        // The vector branch draws four panes via capture_ui::round, not text rendering.
+        let fn_start = src.find("fn keycap(").expect("keycap function exists");
+        let fn_end = src[fn_start..].find("\nfn ").map(|i| fn_start + i).unwrap_or(src.len());
+        let fn_body = &src[fn_start..fn_end];
+        assert!(
+            fn_body.contains("for &(dx, dy) in &[(0u32, 0u32), (1, 0), (0, 1), (1, 1)]"),
+            "BL5110: Super keycap must draw four vector panes"
+        );
+    }
+
+    /// BL5110: every non-Super keycap glyph in the universal shortcuts must have a
+    /// valid glyph in the bundled InterVariable font (no missing-glyph boxes).
+    #[test]
+    fn bl5110_universal_shortcut_glyphs_exist_in_bundled_font() {
+        use ab_glyph::{Font, ScaleFont};
+        let font = weight_font(600.0);
+        let sf = font.as_scaled(16.0);
+        for sc_item in crate::shortcut_overlay::universal() {
+            for cap in &sc_item.caps {
+                if cap.glyph == WIN_GLYPH || cap.space || cap.glyph.is_empty() {
+                    continue; // vector-drawn or spacebar, not font-rendered
+                }
+                for ch in cap.glyph.chars() {
+                    let gid = sf.glyph_id(ch);
+                    let adv = sf.h_advance(gid);
+                    assert!(
+                        adv > 0.0,
+                        "BL5110: glyph U+{:04X} ('{}') in shortcut '{}' has zero advance in InterVariable",
+                        ch as u32, ch, sc_item.label
+                    );
+                }
+            }
+        }
     }
 }

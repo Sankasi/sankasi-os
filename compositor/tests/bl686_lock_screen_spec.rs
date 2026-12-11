@@ -81,17 +81,17 @@ fn bl686_lock_arrival_motion_token_exists() {
     // this structural test confirms the motion registry has compatible tokens.
 }
 
-/// BL686: avatar radius constant is 48 px (96 px diameter) per docs/design/avatars.md 5.3 (BL2716; it was 64 px).
+/// BL686 (updated by BL5142): avatar uses PREMIUM_AVATAR_DIAMETER (120 px) for the premium greeter look.
 /// Verified structurally by checking the lock screen render code references
 /// the correct constant. The actual pixel rendering requires a full compositor
 /// state which is tested by existing lock screen integration tests.
 #[test]
 fn bl686_avatar_size_constant_in_source() {
     let source = include_str!("../src/shell/mod.rs");
-    // The lock screen renders the avatar with radius 48.0 * k (scale factor)
+    // BL5142: the lock screen now uses PREMIUM_AVATAR_DIAMETER for the larger premium avatar
     assert!(
-        source.contains("avatar_r = 48.0"),
-        "BL686 (BL2716, docs/design/avatars.md 5.3): lock screen avatar radius must be 48 px (96 px diameter)"
+        source.contains("PREMIUM_AVATAR_DIAMETER"),
+        "BL686 (BL5142): lock screen avatar must use PREMIUM_AVATAR_DIAMETER constant for premium look"
     );
 }
 

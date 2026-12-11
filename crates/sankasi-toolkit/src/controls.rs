@@ -204,8 +204,13 @@ pub fn draw_selected_tile_frame(buf: &mut Renderer, theme: &Theme, x: i32, y: i3
 }
 
 /// The keyboard focus ring around an image tile at `(x, y, w, h)`: inset 2 px into the tile, using its `selection` element radius.
+/// BL5296: Display tile keyboard focus ring uses the themed single-stroke
+/// `focus_ring` token colour (blue), 2 px inset, clearly distinguishable from
+/// selection (which uses accent fill) and from permanent material rims.
+/// Replaces the old `draw_focus_ring_for(..., "selection")` call that produced
+/// a heavy white perimeter differing from the blue focus_ring role.
 pub fn draw_tile_focus_ring(buf: &mut Renderer, theme: &Theme, x: i32, y: i32, w: i32, h: i32) {
-    draw_focus_ring_for(buf, theme, x, y, w, h, "selection");
+    crate::focus::draw_focus_ring_themed(buf, x as f32, y as f32, w as f32, h as f32, crate::focus::FOCUS_RING_RADIUS, theme);
 }
 
 /// Opaque persistent-selection fill. Primary actions keep the saturated accent;
@@ -573,6 +578,59 @@ pub fn draw_glass_tab(buf: &mut Renderer, theme: &Theme, x: i32, y: i32, w: i32,
     let base = theme.token("surface_variant").unwrap_or_else(|| raised(theme));
     let r = (h as f32 / 2.0).max(spec::radius("control"));
     crate::glass::glass_control(buf, x, y, w as u32, h as u32, r, base, active);
+}
+
+/// BL5458 (astra28/shared-control-capsules): primary glass capsule button — accent fill at
+/// 0.85 α, 8 px radius, 1 px luminous rim in `text_primary` × 0.08 α per card-glass.md §1.1.
+/// Active state adds a white filled disk (accent_fg on accent) for the selected indicator.
+pub fn draw_bl5458_primary_capsule(buf: &mut Renderer, theme: &Theme, x: i32, y: i32, w: i32, h: i32, active: bool) {
+    if w <= 0 || h <= 0 { return; }
+    let accent = theme.token("accent").unwrap_or([53, 105, 189]);
+    let r = 8.0_f32.min(h as f32 / 2.0).min(w as f32 / 2.0);
+    // Accent fill at 0.85 α over the card surface beneath.
+    crate::glass::blend_rounded(buf, x, y, w as u32, h as u32, r.round() as u32, accent, 0.85);
+    // 1 px luminous rim: text_primary × 0.08 α.
+    let fg = theme.token("text_primary").unwrap_or(theme.fg);
+    let rim = [
+        ((fg[0] as f32 * 0.08).round() as u8),
+        ((fg[1] as f32 * 0.08).round() as u8),
+        ((fg[2] as f32 * 0.08).round() as u8),
+    ];
+    crate::focus::draw_rounded_ring_rect(buf, x as f32, y as f32, w as f32, h as f32, r, 1.0, rim);
+    // Active state: white filled disk centred in the capsule.
+    if active {
+        let disk_r = (h as f32 / 2.0 - 4.0).max(4.0);
+        let cx = x as f32 + w as f32 / 2.0;
+        let cy = y as f32 + h as f32 / 2.0;
+        let accent_fg = theme.token("accent_fg").unwrap_or([255, 255, 255]);
+        aa_circle(buf, cx, cy, disk_r, accent_fg);
+    }
+}
+
+/// BL5458 (astra28/shared-control-capsules): secondary glass capsule button — surface_elevated
+/// fill, 8 px radius, 1 px luminous rim in `text_primary` × 0.08 α per card-glass.md §1.1.
+/// Active state adds a white filled disk for the selected indicator.
+pub fn draw_bl5458_secondary_capsule(buf: &mut Renderer, theme: &Theme, x: i32, y: i32, w: i32, h: i32, active: bool) {
+    if w <= 0 || h <= 0 { return; }
+    let surface = theme.token("surface_elevated").unwrap_or_else(|| raised(theme));
+    let r = 8.0_f32.min(h as f32 / 2.0).min(w as f32 / 2.0);
+    // Surface fill at full opacity (the glass effect comes from the card beneath).
+    crate::glass::blend_rounded(buf, x, y, w as u32, h as u32, r.round() as u32, surface, 1.0);
+    // 1 px luminous rim: text_primary × 0.08 α.
+    let fg = theme.token("text_primary").unwrap_or(theme.fg);
+    let rim = [
+        ((fg[0] as f32 * 0.08).round() as u8),
+        ((fg[1] as f32 * 0.08).round() as u8),
+        ((fg[2] as f32 * 0.08).round() as u8),
+    ];
+    crate::focus::draw_rounded_ring_rect(buf, x as f32, y as f32, w as f32, h as f32, r, 1.0, rim);
+    // Active state: white filled disk centred in the capsule.
+    if active {
+        let disk_r = (h as f32 / 2.0 - 4.0).max(4.0);
+        let cx = x as f32 + w as f32 / 2.0;
+        let cy = y as f32 + h as f32 / 2.0;
+        aa_circle(buf, cx, cy, disk_r, [255, 255, 255]);
+    }
 }
 
 /// A text field body (the field role radius, a 1 px border in `border` or the accent when `active`, the field fill).
@@ -2887,5 +2945,168 @@ mod bl5155_tests {
         let selected = u32_to_rgb(buf.pixels()[26 * 300 + 140]);
         let diff: i32 = (0..3).map(|c| (selected[c] as i32 - unselected[c] as i32).abs()).sum();
         assert!(diff > 20, "BL5155: selected tab is visually distinct from unselected (diff {diff})");
+    }
+}
+
+#[cfg(test)]
+mod bl5296_tests {
+    use super::*;
+    use crate::render::Renderer;
+    use sankasi_ui::theme::Theme;
+
+    /// BL5296: draw_tile_focus_ring must use the themed single-stroke blue
+    /// focus_ring token (not the old selection-style ring or white perimeter).
+    /// Verify by checking that the function source calls draw_focus_ring_themed.
+    #[test]
+    fn bl5296_tile_focus_ring_uses_themed_blue_token_not_selection_style() {
+        let src = include_str!("controls.rs");
+        let marker = "pub fn draw_tile_focus_ring(buf: &mut Renderer, theme: &Theme, x: i32, y: i32, w: i32, h: i32)";
+        let idx = src.find(marker).expect("draw_tile_focus_ring must exist in controls.rs");
+        let block = &src[idx..idx + 400];
+        // Must call draw_focus_ring_themed (single-stroke blue focus_ring token)
+        assert!(block.contains("draw_focus_ring_themed"),
+            "BL5296: draw_tile_focus_ring must call draw_focus_ring_themed for themed blue ring");
+        // Must NOT call draw_focus_ring_for with "selection" role (old heavy perimeter)
+        assert!(!block.contains("draw_focus_ring_for"),
+            "BL5296: draw_tile_focus_ring must NOT use draw_focus_ring_for (old selection-style ring)");
+    }
+
+    /// BL5296: the tile focus ring draws visible pixels using the focus_ring
+    /// token colour, distinguishable from both background and material rims.
+    #[test]
+    fn bl5296_tile_focus_ring_draws_visible_blue_pixels() {
+        let theme = Theme::dark();
+        let mut buf = Renderer::new(200, 100);
+        buf.clear(theme.bg);
+        draw_tile_focus_ring(&mut buf, &theme, 20, 20, 160, 60);
+        let (w, _) = buf.size_px();
+        let focus_colour = theme.token("focus_ring").unwrap_or([53, 105, 189]);
+        // Sample pixels along the ring path (2 px inset from edges)
+        let ring_y = 22u32; // top edge + 2 px inset
+        let ring_x_mid = 100u32;
+        let px = buf.pixels()[(ring_y * w + ring_x_mid) as usize];
+        let (r, g, b) = ((px >> 16) & 255, (px >> 8) & 255, px & 255);
+        // The ring pixel should be close to the focus_ring token colour
+        let diff: i32 = (0..3).map(|i| {
+            let v = match i { 0 => r, 1 => g, _ => b };
+            (v as i32 - focus_colour[i] as i32).abs()
+        }).sum();
+        assert!(diff < 80,
+            "BL5296: tile focus ring must use focus_ring token colour ({:?}), got [{},{},{}] (diff={})",
+            focus_colour, r, g, b, diff);
+        // Ring must differ from background
+        let bg_diff: i32 = (0..3).map(|i| {
+            let v = match i { 0 => r, 1 => g, _ => b };
+            (v as i32 - theme.bg[i] as i32).abs()
+        }).sum();
+        assert!(bg_diff > 30,
+            "BL5296: tile focus ring must be distinguishable from background (bg_diff={})", bg_diff);
+    }
+}
+
+#[cfg(test)]
+mod bl5458_tests {
+    use super::*;
+    use crate::render::Renderer;
+    use sankasi_ui::theme::Theme;
+
+    /// BL5458: primary capsule draws accent fill at 0.85 α with luminous rim.
+    /// Verify that pixels inside the capsule body differ from background and
+    /// that the function signature matches the spec (accent fill, 8 px radius).
+    #[test]
+    fn bl5458_primary_capsule_draws_accent_fill_with_rim() {
+        let theme = Theme::dark();
+        let mut buf = Renderer::new(200, 100);
+        buf.clear(theme.bg);
+        draw_bl5458_primary_capsule(&mut buf, &theme, 20, 20, 160, 36, false);
+        let (w, _) = buf.size_px();
+        // Sample centre pixel of the capsule body — should be accent-tinted, not background.
+        let cx = 100u32;
+        let cy = 38u32; // vertically centred in the 36 px capsule at y=20
+        let px = buf.pixels()[(cy * w + cx) as usize];
+        let (r, g, b) = ((px >> 16) & 255, (px >> 8) & 255, px & 255);
+        let bg_diff: i32 = (0..3).map(|i| {
+            let v = match i { 0 => r, 1 => g, _ => b };
+            (v as i32 - theme.bg[i] as i32).abs()
+        }).sum();
+        assert!(bg_diff > 40,
+            "BL5458: primary capsule body must differ from background (bg_diff={}, px=[{},{},{}])",
+            bg_diff, r, g, b);
+        // Source check: function must reference blend_rounded with 0.85 alpha.
+        let src = include_str!("controls.rs");
+        let marker = "pub fn draw_bl5458_primary_capsule";
+        let idx = src.find(marker).expect("draw_bl5458_primary_capsule must exist");
+        let block = &src[idx..idx + 800];
+        assert!(block.contains("blend_rounded"), "primary capsule must use blend_rounded for glass fill");
+        assert!(block.contains("0.85"), "primary capsule must use 0.85 α accent fill per spec");
+    }
+
+    /// BL5458: secondary capsule draws surface_elevated fill with luminous rim.
+    #[test]
+    fn bl5458_secondary_capsule_draws_surface_fill_with_rim() {
+        let theme = Theme::dark();
+        let mut buf = Renderer::new(200, 100);
+        buf.clear(theme.bg);
+        draw_bl5458_secondary_capsule(&mut buf, &theme, 20, 20, 160, 36, false);
+        let (w, _) = buf.size_px();
+        let cx = 100u32;
+        let cy = 38u32;
+        let px = buf.pixels()[(cy * w + cx) as usize];
+        let (r, g, b) = ((px >> 16) & 255, (px >> 8) & 255, px & 255);
+        let bg_diff: i32 = (0..3).map(|i| {
+            let v = match i { 0 => r, 1 => g, _ => b };
+            (v as i32 - theme.bg[i] as i32).abs()
+        }).sum();
+        assert!(bg_diff > 40,
+            "BL5458: secondary capsule body must differ from background (bg_diff={}, px=[{},{},{}])",
+            bg_diff, r, g, b);
+        let src = include_str!("controls.rs");
+        let marker = "pub fn draw_bl5458_secondary_capsule";
+        let idx = src.find(marker).expect("draw_bl5458_secondary_capsule must exist");
+        let block = &src[idx..idx + 800];
+        assert!(block.contains("surface_elevated"), "secondary capsule must use surface_elevated token");
+        assert!(block.contains("blend_rounded"), "secondary capsule must use blend_rounded for glass fill");
+    }
+
+    /// BL5458: active state on primary capsule draws a white filled disk (accent_fg).
+    #[test]
+    fn bl5458_primary_capsule_active_draws_indicator_disk() {
+        let theme = Theme::dark();
+        let mut inactive = Renderer::new(200, 100);
+        inactive.clear(theme.bg);
+        draw_bl5458_primary_capsule(&mut inactive, &theme, 20, 20, 160, 36, false);
+        let mut active = Renderer::new(200, 100);
+        active.clear(theme.bg);
+        draw_bl5458_primary_capsule(&mut active, &theme, 20, 20, 160, 36, true);
+        // Active and inactive must differ — the indicator disk adds visible pixels.
+        assert_ne!(inactive.pixels(), active.pixels(),
+            "BL5458: active primary capsule must render differently from inactive (indicator disk)");
+    }
+
+    /// BL5458: active state on secondary capsule draws a white filled disk.
+    #[test]
+    fn bl5458_secondary_capsule_active_draws_indicator_disk() {
+        let theme = Theme::dark();
+        let mut inactive = Renderer::new(200, 100);
+        inactive.clear(theme.bg);
+        draw_bl5458_secondary_capsule(&mut inactive, &theme, 20, 20, 160, 36, false);
+        let mut active = Renderer::new(200, 100);
+        active.clear(theme.bg);
+        draw_bl5458_secondary_capsule(&mut active, &theme, 20, 20, 160, 36, true);
+        assert_ne!(inactive.pixels(), active.pixels(),
+            "BL5458: active secondary capsule must render differently from inactive (indicator disk)");
+    }
+
+    /// BL5458: both capsules use 8 px radius and luminous rim via draw_rounded_ring_rect.
+    #[test]
+    fn bl5458_capsules_use_8px_radius_and_luminous_rim() {
+        let src = include_str!("controls.rs");
+        for func in &["draw_bl5458_primary_capsule", "draw_bl5458_secondary_capsule"] {
+            let idx = src.find(func).unwrap_or_else(|| panic!("{func} must exist"));
+            let block = &src[idx..idx + 800];
+            assert!(block.contains("8.0"), "{func} must use 8 px radius per spec");
+            assert!(block.contains("draw_rounded_ring_rect"), "{func} must draw luminous rim via draw_rounded_ring_rect");
+            assert!(block.contains("0.08"), "{func} must use text_primary × 0.08 α for rim per spec");
+        }
     }
 }

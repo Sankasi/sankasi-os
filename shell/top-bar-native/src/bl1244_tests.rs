@@ -101,40 +101,24 @@ fn bl1244_network_heading_and_ethernet_lead_match_real_text_pixels() {
                     scale,
                 );
                 let mut expected = backdrop.clone();
-                // BL3729: match production draw_network_heading exactly.
-                if adapter {
-                    // Wi-Fi adapter path uses draw_status_toggle_row which places
-                    // text at x+28 with width reduced by glyph+toggle reserves.
-                    // BL3771: pass "network" category for wifi glyph.
-                    draw_status_toggle_row(
-                        &mut expected,
-                        &mut text,
-                        &theme,
-                        16.0,
-                        16.0,
-                        width - 32.0,
-                        "wifi",
-                        "network",
-                        "Network",
-                        if on { 1.0 } else { 0.0 },
-                        false,
-                        true,
-                        scale,
-                    );
-                } else {
-                    draw_text_centred_tr(
-                        &mut text,
-                        &mut expected,
-                        26.0,
-                        16.0,
-                        width - 42.0,
-                        36.0,
-                        "Network",
-                        theme.fg,
-                        scale,
-                    );
-                }
-                let heading = (if adapter { 16.0 } else { 26.0 }, 16.0, 110.0, 36.0);
+                // BL5289: production always draws the Wi-Fi toggle row (disabled and at position 0 with no adapter),
+                // never the bare "Network" text of BL3729.
+                draw_status_toggle_row(
+                    &mut expected,
+                    &mut text,
+                    &theme,
+                    16.0,
+                    16.0,
+                    width - 32.0,
+                    "wifi",
+                    "network",
+                    "Network",
+                    if adapter && on { 1.0 } else { 0.0 },
+                    !adapter,
+                    adapter,
+                    scale,
+                );
+                let heading = (16.0, 16.0, 110.0, 36.0);
                 assert_eq!(
                     region(&actual, heading, scale),
                     region(&expected, heading, scale),
@@ -198,8 +182,8 @@ fn bl1244_network_heading_and_ethernet_lead_match_real_text_pixels() {
                 let switch = (width - 16.0 - 36.0, 16.0, 36.0, 36.0);
                 assert_eq!(
                     region(&actual, switch, scale) != region(&backdrop, switch, scale),
-                    adapter,
-                    "a radio control must be painted exactly when an adapter exists"
+                    true,
+                    // BL5289: the toggle row (and its switch) is always painted; without an adapter it is disabled, not absent"
                 );
                 println!("BL1244 case={name} dark={} scale={scale} heading=Network primary={lead:?} secondary={secondary:?}",theme.dark);
                 if let Some(dir) = std::env::var_os("SANKASI_BL1244_EVIDENCE") {

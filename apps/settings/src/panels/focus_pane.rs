@@ -172,7 +172,7 @@ pub mod picker {
     /// The rows currently shown: every installed app, filtered by the query.
     fn rows(open: &Open) -> Vec<AppEntry> {
         if open.query.is_empty() {
-            open.apps.iter().cloned().collect()
+            open.apps.to_vec()
         } else {
             sankasi_focus::FocusConfig::search_apps(&open.query, &open.apps)
         }

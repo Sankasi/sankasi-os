@@ -1772,6 +1772,10 @@ pub const CAL_ANALOG_HEADER_H: f32 = 56.0;
 /// and the weekday labels. Previously the date was drawn inside the header,
 /// causing it to bleed across the grid rows.
 pub const CAL_DATE_ROW_H: f32 = 22.0;
+/// BL5431: tighter gutter between calendar glass groups (clock / calendar grid /
+/// events) than the generic SECTION_GAP (12 px). The 8 px band keeps the three
+/// sections visually grouped while still separating them with a hairline.
+pub const CALENDAR_SECTION_GAP: f32 = 8.0;
 
 /// BL1921: where the full-date line goes under the month grid whose first week row is at `grid_top`. The grid is the fixed six-row
 /// viewport of BL1257 (it keeps the popover and the footer still from month to month), so the date line sits one spacing step under that
@@ -1923,8 +1927,10 @@ fn calendar_content_end(c: &PopupContent) -> f32 {
     // the content end must account for it to prevent overlap with the grid.
     // BL5150: CAL_DATE_ROW_H between analog header and weekday labels.
     let mut y = PAD + ROW_H + 4.0 + CAL_ANALOG_HEADER_H + CAL_DATE_ROW_H + 22.0 + weeks as f32 * CAL_ROW_H + SPACE_STEP + CAL_DATE_LINE_H;
-    if c.cal_clocks > 0 { y += SECTION_GAP + 20.0 + 22.0 * c.cal_clocks as f32; }
-    y += SECTION_GAP + 20.0 + 22.0 * c.cal_events.max(1) as f32;
+    // BL5431: tighter 8 px gutters between calendar glass groups (clock / events)
+    // instead of the generic 12 px SECTION_GAP.
+    if c.cal_clocks > 0 { y += CALENDAR_SECTION_GAP + 20.0 + 22.0 * c.cal_clocks as f32; }
+    y += CALENDAR_SECTION_GAP + 20.0 + 22.0 * c.cal_events.max(1) as f32;
     y
 }
 
@@ -1961,8 +1967,9 @@ pub fn calendar_link(c: &PopupContent) -> Row {
         let weeks = CAL_GRID_WEEKS;
         // BL5150: analog clock header + date row + weekday labels + grid.
         let mut y = PAD + ROW_H + 4.0 + CAL_ANALOG_HEADER_H + CAL_DATE_ROW_H + 22.0 + weeks as f32 * CAL_ROW_H + SPACE_STEP + CAL_DATE_LINE_H;
-        if c.cal_clocks > 0 { y += SECTION_GAP + 20.0 + 22.0 * c.cal_clocks as f32; }
-        y += SECTION_GAP + 20.0 + 22.0 * c.cal_events.max(1) as f32;
+        // BL5431: tighter 8 px gutters between calendar glass groups.
+        if c.cal_clocks > 0 { y += CALENDAR_SECTION_GAP + 20.0 + 22.0 * c.cal_clocks as f32; }
+        y += CALENDAR_SECTION_GAP + 20.0 + 22.0 * c.cal_events.max(1) as f32;
         y
     };
     settings_link_row(end)

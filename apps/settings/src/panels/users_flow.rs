@@ -274,7 +274,7 @@ fn avatar_key(code: u32, user: &str) -> bool {
             true
         }
         105 => {
-            if start < CHOOSE && start % 4 > 0 { set(Some(start - 1)) }
+            if start < CHOOSE && !start.is_multiple_of(4) { set(Some(start - 1)) }
             true
         }
         106 => {

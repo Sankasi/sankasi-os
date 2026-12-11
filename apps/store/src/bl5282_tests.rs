@@ -122,15 +122,18 @@ fn bl5282_hero_apps_returns_vec() {
     assert!(heroes.len() <= 7, "BL5282: hero_apps returns at most 7 apps per §4.1");
 }
 
-/// BL5282: shelf names are the five specified in §4.3.2.
+/// BL5282 + BL5189: shelf names are the six curated shelves (replaced repetitive
+/// catalogue rows and placeholder Windows shelf with real curation).
 #[test]
 fn bl5282_shelf_names_match_spec() {
     let names = StoreState::v3_shelf_names();
-    assert_eq!(names[0], "New and Updated");
-    assert_eq!(names[1], "Top Free");
-    assert_eq!(names[2], "Essentials");
-    assert_eq!(names[3], "Made for Sankasi");
-    assert_eq!(names[4], "Windows Apps via VM");
+    assert_eq!(names.len(), 6, "BL5189: six curated shelves");
+    assert_eq!(names[0], "Editor's Picks");
+    assert_eq!(names[1], "New and Updated");
+    assert_eq!(names[2], "Top in Category");
+    assert_eq!(names[3], "Essentials");
+    assert_eq!(names[4], "Made for Sankasi");
+    assert_eq!(names[5], "Top Free");
 }
 
 /// BL5282: editorial stories return valid data structure.

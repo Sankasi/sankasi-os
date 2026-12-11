@@ -28,7 +28,11 @@ pub const BLUR_DOWNSAMPLE: u32 = 4;
 
 /// BL4415 (design, 5 Dec): the shared 1 px divider between side-by-side tiled windows over the dark opaque fallback (the glass and the light
 /// looks keep the theme divider); at least a channel sum of 30 from the title bar beside it.
-pub const TILED_DIVIDER_DARK_SOLID: [u8; 3] = [63, 66, 74];
+/// BL5305 (defect/30-two-windows): softened from [63,66,74] to [48,51,58] so the
+/// central seam reads as a subtle boundary rather than a heavy stroke. Channel
+/// sum 157 still exceeds the 30-minimum delta from adjacent title bars while
+/// reducing visual weight in split-view captures.
+pub const TILED_DIVIDER_DARK_SOLID: [u8; 3] = [48, 51, 58];
 
 /// The v7 material tokens of one theme.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -97,6 +101,33 @@ pub fn tokens(dark: bool) -> Tokens {
 }
 
 /// The tokens a window is drawn with.
+/// BL5242 (astra27/motion-focus-crossfade): focus-aware acrylic tokens.
+/// BL5427 (astra28/window-tile-diffusion): stronger backdrop diffusion for
+/// inactive windows — blur increased from 36 to 40 px unfocused (+4 px),
+/// active window gets continuous luminous rim at text_primary × 0.10 α
+/// (was 0.14), and inactive tint receives a +0.04 wallpaper blend boost
+/// so rear content is more thoroughly diffused while preserving saturated
+/// colour bleed through the glass. focus_mix is 0.0 for fully unfocused
+/// and 1.0 for fully focused (from shadow_focus_mix).
+pub fn focus_tokens(dark: bool, focus_mix: f64) -> Tokens {
+    let mut t = tokens(dark);
+    let p = focus_mix.clamp(0.0, 1.0) as f32;
+    // BL5427: active rim is text_primary × 0.10 α (continuous luminous rim);
+    // inactive stays at 0.06. Crossfade between them over the focus transition.
+    t.rim_alpha = 0.06 + (0.10 - 0.06) * p;
+    // BL5427: backdrop blur 40 px (unfocused, was 36) to 20 px (focused).
+    // The +4 px increase further diffuses readable rear content behind
+    // inactive tiled windows while preserving saturated colour bleed.
+    t.blur = (40.0 - (40.0 - 20.0) * p).round() as u32;
+    // BL5427: inactive windows get a +0.04 wallpaper blend boost so the
+    // tint transmits less of the sharp backdrop. At full focus (p=1.0) the
+    // boost is zero; at full unfocus (p=0.0) it is +0.04. This preserves
+    // the saturated colour bleed (wallpaper hue still shows through) while
+    // making individual characters behind the glass unreadable.
+    t.wallpaper = (t.wallpaper - 0.04 * (1.0 - p)).max(0.0);
+    t
+}
+
 pub fn active_tokens(dark: bool) -> Tokens {
     #[allow(unused_mut)]
     let mut t = tokens(dark);

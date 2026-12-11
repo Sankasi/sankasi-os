@@ -57,7 +57,7 @@ pub fn query_dpkg_sizes(desktop_filenames: &[&str]) -> HashMap<String, u64> {
     let stems: HashMap<&str, &str> = desktop_filenames
         .iter()
         .filter_map(|f| f.strip_suffix(".desktop"))
-        .map(|stem| (stem, *desktop_filenames.iter().find(|&&df| df == &format!("{}.desktop", stem)).unwrap()))
+        .map(|stem| (stem, *desktop_filenames.iter().find(|&&df| df == format!("{}.desktop", stem)).unwrap()))
         .collect();
 
     let output = match Command::new("dpkg-query")
@@ -107,7 +107,7 @@ pub fn query_dpkg_versions(desktop_filenames: &[&str]) -> HashMap<String, String
     let stems: HashMap<&str, &str> = desktop_filenames
         .iter()
         .filter_map(|f| f.strip_suffix(".desktop"))
-        .map(|stem| (stem, *desktop_filenames.iter().find(|&&df| df == &format!("{}.desktop", stem)).unwrap()))
+        .map(|stem| (stem, *desktop_filenames.iter().find(|&&df| df == format!("{}.desktop", stem)).unwrap()))
         .collect();
 
     let output = match Command::new("dpkg-query")

@@ -148,8 +148,9 @@ fn bl1382_popover_rgba_measures_semantic_fill_one_pixel_edge_and_material_rings(
                         }
                     }
                     let measured = radius(&pm, scale as f64, t, e);
+                    // BL5212: the launcher panel corner is 18 px (lg), was 20 (xl)
                     let want = if kind == PopupKind::Launcher {
-                        20.0
+                        18.0
                     } else {
                         10.0
                     };

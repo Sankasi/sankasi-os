@@ -1,0 +1,2 @@
+# BL5139: Allow _greetd user to open /dev/fb0 for fbdev fallback scanout on bochs-drm
+KERNEL=="fb0", MODE="0666"

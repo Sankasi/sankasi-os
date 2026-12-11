@@ -181,7 +181,7 @@ pub fn poll(visible: bool) -> bool {
     with(|b| {
         let mut changed = false;
         let now = b.now();
-        if visible && b.loaded_at.map_or(true, |t| now.saturating_duration_since(t) >= READER_POLL) && b.session.is_none() && b.enroll == Enroll::Idle {
+        if visible && b.loaded_at.is_none_or(|t| now.saturating_duration_since(t) >= READER_POLL) && b.session.is_none() && b.enroll == Enroll::Idle {
             let before = (b.reader.clone(), b.enrolled.clone());
             b.reload();
             changed |= before != (b.reader.clone(), b.enrolled.clone());

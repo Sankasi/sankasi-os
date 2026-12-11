@@ -10,7 +10,7 @@ use sankasi_desktop_actions::sheaf::thumbs::{CardFace, CardThumbs};
 use sankasi_desktop_actions::sheaf::input::{Action as SheafAction, DropOutcome, ItemDragPayload, Pointer, SheafSet, MAX_CARDS};
 use sankasi_desktop_actions::sheaf::keys::Key as SheafKey;
 use sankasi_desktop_actions::sheaf::present::{Form, Presentation};
-use sankasi_desktop_actions::sheaf::menu::{self, Action as MenuAction, Content, DesktopTiles, Entry, MenuItem, PresentAs, SortKey, TileState, Verb};
+use sankasi_desktop_actions::sheaf::menu::{self, Action as MenuAction, Content, DesktopTiles, Entry, MenuItem, PresentAs, SortKey, Verb};
 use sankasi_desktop_actions::sheaf::state::SheafState;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -173,7 +173,7 @@ impl Menu {
         (0..self.items.len()).find(|&i| inside(self.row_rect(i), p)).map(MenuHit::Row)
     }
     fn covers(&self, p: Point) -> bool {
-        inside(self.panel(), p) || self.sub.map_or(false, |i| inside(self.sub_panel(i), p))
+        inside(self.panel(), p) || self.sub.is_some_and(|i| inside(self.sub_panel(i), p))
     }
 }
 
@@ -372,7 +372,7 @@ impl Desktop {
     /// Children of a folder item, sorted by name, hidden files left out.
     fn children(path: &Path) -> Vec<PathBuf> {
         let mut v: Vec<PathBuf> = std::fs::read_dir(path)
-            .map(|rd| rd.filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| !p.file_name().map_or(true, |n| n.to_string_lossy().starts_with('.'))).collect())
+            .map(|rd| rd.filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| !p.file_name().is_some_and(|n| n.to_string_lossy().starts_with('.'))).collect())
             .unwrap_or_default();
         v.sort_by_key(|p| p.file_name().map(|n| n.to_string_lossy().to_lowercase()));
         v
@@ -465,7 +465,7 @@ impl Desktop {
             }
         }
         self.panel_items.retain(|id, _| live.contains(id));
-        if self.selected.map_or(false, |s| !live.contains(&s)) {
+        if self.selected.is_some_and(|s| !live.contains(&s)) {
             self.selected = None;
         }
         if reflow {
@@ -511,11 +511,14 @@ impl Desktop {
     /// Adaptive threshold is crossed.
     fn follow_children(&mut self, id: SheafId, children: Vec<PathBuf>) {
         let form_now = self.presentation_of(id).resolve(children.len());
-        let form_was = if self.panel_items.contains_key(&id) { self.presentation_of(id).resolve(self.panel_items[&id].len()) } else { Form::Arc };
+        let form_was = match self.panel_items.get(&id) {
+            Some(items) => self.presentation_of(id).resolve(items.len()),
+            None => Form::Arc,
+        };
         if form_now != form_was {
             self.rebuild_sheaf(id);
-        } else if self.panel_items.contains_key(&id) {
-            self.panel_items.insert(id, children);
+        } else if let Some(slot) = self.panel_items.get_mut(&id) {
+            *slot = children;
         } else {
             self.sheaves.set_items(id, children);
         }
@@ -661,7 +664,7 @@ impl Desktop {
 
     /// Lay the sheaf out again after its Content changed or its folder gained or lost items (it comes back gathered).
     fn rebuild_sheaf(&mut self, id: SheafId) {
-        let was_open = self.sheaves.state(id).map_or(false, |s| s != SheafState::Gathered);
+        let was_open = self.sheaves.state(id).is_some_and(|s| s != SheafState::Gathered);
         self.sheaves.remove(id);
         self.register_sheaf(id);
         if was_open {
@@ -720,11 +723,11 @@ impl Desktop {
 
     /// The tile under `p`, topmost first (the dragged tile is drawn last).
     pub fn tile_at(&self, p: Point) -> Option<SheafId> {
-        self.items.iter().rev().find(|i| self.tile_rect(i.id).map_or(false, |r| inside(r, p))).map(|i| i.id)
+        self.items.iter().rev().find(|i| self.tile_rect(i.id).is_some_and(|r| inside(r, p))).map(|i| i.id)
     }
 
     pub fn is_animating(&self) -> bool {
-        self.sheaves.ids().iter().any(|&id| self.sheaves.state(id).map_or(false, |s| matches!(s, SheafState::Unfurling | SheafState::Gathering)))
+        self.sheaves.ids().iter().any(|&id| self.sheaves.state(id).is_some_and(|s| matches!(s, SheafState::Unfurling | SheafState::Gathering)))
     }
 
     pub fn tick(&mut self, dt_ms: u32) -> bool {
@@ -744,7 +747,7 @@ impl Desktop {
     /// The sheaf whose panel is showing: a Grid or List sheaf that is unfurling or unfurled.
     pub fn panel_sheaf(&self) -> Option<SheafId> {
         let id = self.sheaves.open_sheaf()?;
-        (self.form_of(id) != Form::Arc && self.sheaves.state(id).map_or(false, |s| matches!(s, SheafState::Unfurling | SheafState::Unfurled))).then_some(id)
+        (self.form_of(id) != Form::Arc && self.sheaves.state(id).is_some_and(|s| matches!(s, SheafState::Unfurling | SheafState::Unfurled))).then_some(id)
     }
 
     /// The panel's rectangle, its form and how it scrolls, beside the tablet on the side the arc would open towards.
@@ -758,7 +761,7 @@ impl Desktop {
         let (cols, content_h, w) = match form {
             Form::Grid => {
                 let cols = ((n as f32).sqrt().ceil() as usize).clamp(1, GRID_COLS_MAX);
-                let rows = (n + cols - 1) / cols;
+                let rows = n.div_ceil(cols);
                 let cell_h = sankasi_desktop_actions::sheaf::arc::CARD_H as f32 + GRID_GAP;
                 (cols, rows as f32 * cell_h - GRID_GAP, cols as f32 * (sankasi_desktop_actions::sheaf::arc::CARD_W as f32 + GRID_GAP) - GRID_GAP)
             }
@@ -1004,7 +1007,7 @@ impl Desktop {
                     self.drop_tile(id, d);
                     return vec![Effect::Redraw];
                 }
-                let double = self.last_click.take().map_or(false, |(prev, at)| prev == id && now_ms.saturating_sub(at) <= DOUBLE_CLICK_MS);
+                let double = self.last_click.take().is_some_and(|(prev, at)| prev == id && now_ms.saturating_sub(at) <= DOUBLE_CLICK_MS);
                 if double {
                     return self.item(id).map(|i| Effect::Open(i.path.clone())).into_iter().collect();
                 }
@@ -1127,7 +1130,7 @@ impl Desktop {
             .and_then(|id| self.item(id).map(|i| if i.is_dir { Entry::Folder { id: i.id, name: i.name.clone() } } else { Entry::File { name: i.name.clone() } }))
             .into_iter()
             .collect();
-        let tile = hit.and_then(|id| self.tiles.tile(id)).unwrap_or(TileState::default());
+        let tile = hit.and_then(|id| self.tiles.tile(id)).unwrap_or_default();
         let mut items = menu::desktop_menu(&selection, self.sort, tile);
         // BL4928: the Options row is Edit Widgets — each choice toggles that widget kind.
         // BL4949: plus one clear Compact Widgets action (the automatic compact arrangement).

@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: sankasi-clock\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-10T21:11:26Z\n"
+"POT-Creation-Date: 2026-12-11T16:04:35Z\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -157,11 +157,11 @@ msgid "BL3316: split text must be formatted as MM:SS.cc"
 msgstr ""
 
 #: clock
-msgid "BL5167: Clock must use material 4 (card)"
+msgid "BL5167: Clock must declare exactly one card region"
 msgstr ""
 
 #: clock
-msgid "BL5167: card dimensions must be positive"
+msgid "BL5167: Clock must use material 4 (card)"
 msgstr ""
 
 #: clock

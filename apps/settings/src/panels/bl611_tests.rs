@@ -213,3 +213,30 @@ fn bl611_unavailable_vrr_keeps_the_same_pill_geometry_without_an_action() {
     }
     crate::tenv::remove_var("XDG_RUNTIME_DIR");
 }
+
+/// BL5235 (astra27/settings-users-glass): each account row is its own frosted card
+/// with 8 px gutters, avatars have a glass rim (text_primary × 0.10 α), role badges
+/// are glass capsules, and the autologin marker uses translucent accent fill with a
+/// luminous rim. Verified by source inspection of the shipped draw_users path.
+#[test]
+fn bl5235_users_account_rows_are_individual_glass_cards() {
+    let src = include_str!("mod.rs");
+    // Per-account cards with 8 px gutters replace the old monolithic card.
+    assert!(src.contains("ACCOUNT_CARD_GAP"),
+        "BL5235: account rows must use per-card gap constant");
+    assert!(src.contains("draw_card(buf, theme, x, row_y, card_w, row_h_total as u32)"),
+        "BL5235: each account row must get its own draw_card call");
+    // Avatar glass rim: text_primary × 0.10 α instead of opaque border.
+    assert!(src.contains("glass_rim"),
+        "BL5235: avatar must use glass rim colour");
+    assert!(src.contains("* 0.10"),
+        "BL5235: avatar rim must be text_primary at 0.10 alpha");
+    // Role badge as glass capsule with translucent fill and rim highlight.
+    assert!(src.contains("glass_capsule_fill"),
+        "BL5235: role badge must use glass capsule fill");
+    assert!(src.contains("glass_capsule_rim"),
+        "BL5235: role badge must have glass rim highlight");
+    // Autologin marker: translucent accent with luminous rim, not opaque strip.
+    assert!(src.contains("glass_accent"),
+        "BL5235: autologin marker must use translucent accent fill");
+}

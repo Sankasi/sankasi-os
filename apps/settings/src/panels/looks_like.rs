@@ -334,6 +334,8 @@ pub(super) fn block(
         BLOCKS.with(|b| b.borrow_mut().push(Block { name: name.to_string(), native, mm, scale }));
     }
     let live = !name.is_empty();
+    // BL5227: all Display pane labels use text_primary for ≥4.5:1 contrast over frosted card backdrop.
+    let tp = theme.token("text_primary").unwrap_or(theme.fg);
     let muted = theme.token("text_secondary").unwrap_or(theme.mut_);
     let line_h = font.line_height().ceil() as i32;
     let pad = ROW_PAD;
@@ -341,8 +343,7 @@ pub(super) fn block(
     TITLES.with(|t| t.borrow_mut().push(title.clone()));
     let expanded = live && is_expanded(name);
     let h;
-    let right_edge;
-    if !expanded {
+    let right_edge = if !expanded {
         // ---- folded: one compact row ----
         let (mw, mh) = FOLDED_MINI;
         h = pad + mh + pad;
@@ -354,31 +355,37 @@ pub(super) fn block(
         }
         let mode_for_mini = shown.unwrap_or(modes[2]);
         let miniature_window_w = thumbnail(buf, theme, mx, my, mw, mh, &mode_for_mini);
-        // the text column: the group's name, the size in use, the scale in secondary text
+        // BL5295: the text column uses three separate lines — title, workspace, and
+        // detail — so the subtitle never crosses the header boundary and resolution
+        // does not repeat across multiple lines. The workspace line shows only the
+        // logical dimensions (not the native resolution), avoiding the awkward
+        // repetition of "W × H" that appeared on both the workspace and value lines.
         let tx = mx + mw + FOLDED_TEXT_GAP;
-        draw_text(buf, font, tx, my + 2, &title, muted);
-        // BL4962: the effective workspace size the chosen scale gives, stated plainly so the
-        // review's "clear effective workspace dimensions" is said in words, not implied by a card.
+        draw_text(buf, font, tx, my + 2, &title, tp);
+// BL5295: the effective workspace size the chosen scale gives, on its own
+        // line below the title so it never shares the header row or overflows.
+        // The separate value line repeating resolution was removed; workspace is
+        // the single place logical dimensions appear in the folded row.
         if live {
             let (ww, wh) = shown.map(|m| (m.width, m.height)).unwrap_or_else(|| {
                 ((native.0 as f64 / scale).round() as u32, (native.1 as f64 / scale).round() as u32)
             });
             let workspace = format!("Workspace {} \u{d7} {}", ww, wh);
-            draw_text(buf, font, tx + font.measure(&title).ceil() as i32 + 12, my + 2, &workspace, muted);
+draw_text(buf, font, tx, my + 2 + line_h + 2, &workspace, muted);
             WORKSPACE.with(|w| w.borrow_mut().push((name.to_string(), workspace)));
         }
-        let (value, secondary) = match shown {
-            Some(m) => (format!("{} \u{d7} {}", m.width, m.height), if m.default { format!("Default \u{b7} {}", m.detail()) } else { m.detail() }),
+        let secondary = match shown {
+            Some(m) => if m.default { format!("Default \u{b7} {}", m.detail()) } else { m.detail() },
             None => {
                 let (lw, lh) = ((native.0 as f64 / scale).round() as u32, (native.1 as f64 / scale).round() as u32);
                 let t = format!("Custom {lw} \u{d7} {lh} @ {}\u{d7}", format!("{scale:.2}").trim_end_matches('0').trim_end_matches('.'));
                 if live {
                     CUSTOM.with(|c| c.borrow_mut().push((name.to_string(), t.clone())));
                 }
-                (format!("{lw} \u{d7} {lh}"), t)
+                t
             }
         };
-        draw_text(buf, font, tx, my + 2 + line_h + 2, &value, theme.fg);
+        // BL5295: detail line sits below workspace, no separate value line repeating resolution.
         draw_text(buf, font, tx, my + 2 + 2 * (line_h + 2), &secondary, muted);
         // the stepper (previous, next) and Show all, right-aligned in the control column
         let bh = STEP_BUTTON_H;
@@ -427,7 +434,7 @@ pub(super) fn block(
             });
         }
         CARD_RECTS.with(|r| r.borrow_mut().push((mx, my, mw as u32, mh as u32)));
-        right_edge = x + w as i32 - pad;
+        x + w as i32 - pad
     } else {
         // ---- the five cards ----
         let gap = CARD_GAP;
@@ -438,7 +445,8 @@ pub(super) fn block(
         h = pad + head_h + card_h + pad;
         draw_card(buf, theme, x, y, w, h as u32);
         // the header says "Looks like" once; Show fewer folds the row back
-        draw_text(buf, font, x + pad, y + pad + 6, &title, theme.fg);
+        // BL5227: header uses text_primary for ≥4.5:1 contrast over frosted card backdrop.
+        draw_text(buf, font, x + pad, y + pad + 6, &title, tp);
         let fewer_w = font.measure("Fewer scales").ceil() as i32 + BUTTON_TEXT_PAD;
         let fx = x + w as i32 - pad - fewer_w;
         small_button(buf, theme, font, fx, y + pad, 28, "Fewer scales", fewer_w, true);
@@ -457,7 +465,8 @@ pub(super) fn block(
             // `W x H` under the card: the header already says Looks like
             let label = format!("{} \u{d7} {}", m.width, m.height);
             let ly = cy + th + 8;
-            draw_text(buf, font, cx, ly, &label, theme.fg);
+            // BL5227: card label uses text_primary for ≥4.5:1 contrast over frosted card backdrop.
+            draw_text(buf, font, cx, ly, &label, tp);
             // under the label: the Default tag, and for the selected card its size and scale in secondary text; the
             // unselected cards carry no helper text
             let ty = ly + line_h + 4;
@@ -483,15 +492,18 @@ pub(super) fn block(
             hits::add(cx, cy, cw as u32, card_h as u32, Act::LooksLike(name.to_string(), m.width, m.height));
             CARD_RECTS.with(|r| r.borrow_mut().push((cx, cy, cw as u32, card_h as u32)));
         }
-        // a scale that is none of the five (a custom one from an older config) stays visible instead of selecting a preset
+        // BL5295: a custom scale label sits below the header row, not at the same
+        // y-position as the title (y + pad + 6), so it never crosses the header
+        // boundary. Placed at head_h + 4 below the card top, centred horizontally.
         if selected.is_none() && scale.is_finite() && scale > 0.0 {
             let (lw, lh) = ((native.0 as f64 / scale).round() as u32, (native.1 as f64 / scale).round() as u32);
             let t = format!("Custom {lw} \u{d7} {lh} @ {}\u{d7}", format!("{scale:.2}").trim_end_matches('0').trim_end_matches('.'));
-            draw_text(buf, font, x + w as i32 / 2, y + pad + 6, &t, muted);
+            let tw = font.measure(&t).ceil() as i32;
+            draw_text(buf, font, x + (w as i32 - tw) / 2, y + pad + head_h + 4, &t, muted);
             CUSTOM.with(|c| c.borrow_mut().push((name.to_string(), t)));
         }
-        right_edge = x + pad + 4 * (cw + gap) + cw;
-    }
+        x + pad + 4 * (cw + gap) + cw
+    };
     if live {
         EDGES.with(|e| e.borrow_mut().push((name.to_string(), right_edge)));
     }
@@ -550,3 +562,4 @@ mod bl2094_tests;
 pub(crate) fn workspace_label(name: &str) -> Option<String> {
     WORKSPACE.with(|w| w.borrow().iter().find(|(n, _)| n == name).map(|(_, t)| t.clone()))
 }
+

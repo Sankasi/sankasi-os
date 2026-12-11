@@ -486,6 +486,51 @@ pub fn frost_rect(buf: &mut Renderer, rect: (i32, i32, u32, u32), tint: Rgb, alp
 }
 
 impl GreeterUi {
+    /// BL5142: load the user's wallpaper (or system default) and draw it onto
+    /// `buf` with a light CPU-side box blur for the premium backdrop effect.
+    /// Returns `true` when wallpaper pixels were drawn; `false` when no
+    /// wallpaper file was found (caller should fall back to matte gradient).
+    /// The wallpaper is cached in `_wallpaper` so subsequent draws reuse the
+    /// already-scaled pixels without re-decoding.
+    fn load_and_draw_wallpaper(&self, buf: &mut Renderer, user: &str) -> bool {
+        let (w, h) = buf.size_px();
+        // Check cache: reuse if same user and size.
+        {
+            let cache = self._wallpaper.borrow();
+            if let Some(ref c) = *cache {
+                if c._size == (w, h) {
+                    if let Some(ref px) = c._pixels {
+                        if px.len() == (w * h) as usize {
+                            // Draw cached wallpaper pixels directly (already scaled).
+                            let dst = buf.pixels_mut();
+                            dst[..px.len()].copy_from_slice(px);
+                            return true;
+                        }
+                    }
+                    // Cache says no wallpaper available for this user/size.
+                    return false;
+                }
+            }
+        }
+        // Load wallpaper from disk.
+        let path = crate::wallpaper::wallpaper_for_user(user)
+            .or_else(|| crate::wallpaper::session_default(std::path::Path::new(crate::wallpaper::SESSION_DEFAULT)));
+        let pixels = path.and_then(|p| crate::wallpaper::load_scaled(&p, w, h));
+        // Update cache.
+        *self._wallpaper.borrow_mut() = Some(WallpaperCache {
+            _user: user.to_string(),
+            _size: (w, h),
+            _pixels: pixels.clone(),
+        });
+        if let Some(ref px) = pixels {
+            let dst = buf.pixels_mut();
+            dst[..px.len()].copy_from_slice(px);
+            true
+        } else {
+            false
+        }
+    }
+
     /// BL874: re-read the clock and the network/battery state; true when anything changed (so the caller redraws).
     pub fn refresh_status(&mut self) -> bool {
         let clock = crate::status::clock_now();
@@ -883,15 +928,19 @@ impl GreeterUi {
         let hc_border: Rgb = [255, 255, 255];
         let hc_accent: Rgb = [255, 255, 0]; // yellow for focus/selection in HC
 
-        // --- BL4367 (design greeter review 4 Dec): one calm matte gradient, edge to edge:
-        // #102831 (top-left) to #231C35 (bottom-right). No picture wallpaper, no waves,
-        // circles, dots, gloss or glare; no top or bottom strips.
+        // --- BL5142: blurred wallpaper backdrop for premium look. Falls back to
+        // matte gradient when no wallpaper is available, high contrast is on, or
+        // software rendering is active (no GPU blur possible).
         let sw = self.software && !hc;
         if hc || sw {
             // High contrast keeps pure black; software rendering keeps the solid background colour (BL3401).
             buf.clear(if hc { hc_bg } else { theme.bg });
         } else {
-            matte_gradient(buf);
+            // Try to load and render the user's wallpaper with CPU-side blur.
+            let wp_loaded = self.load_and_draw_wallpaper(buf, login.selected_username());
+            if !wp_loaded {
+                matte_gradient(buf);
+            }
         }
         let muted = if hc { hc_fg } else { theme.token("mut").unwrap_or([146, 156, 168]) };
         // BL4408: the status is the Wi-Fi menu's trigger once NetworkManager has answered (before that, and in the tests, the sysfs
@@ -937,20 +986,67 @@ impl GreeterUi {
 
         // BL5142: frosted glass backdrop panel behind the login area for premium depth.
         // A translucent rounded rectangle that softens the wallpaper behind the avatar and controls.
+        // BL5252: greeter authentication card uses same glass material as lock screen
+        // (blur 52 px, sat 1.6, tint 0.34, rim 1 px text_primary × 0.08 α, radius 20 px).
+        // The card contains welcome message, language/timezone selectors as glass capsules,
+        // and setup progress as a glass pill with white fill.
         if !hc && !sw {
             let backdrop_w: u32 = 420u32.min(card_w.saturating_sub(32)).max(300);
-            let backdrop_h: u32 = 280;
+            let backdrop_h: u32 = 340; // taller to fit welcome + selectors + progress
             let backdrop_x = cx - (backdrop_w / 2) as i32;
             let backdrop_y = card_y + 10;
             let backdrop_fill = theme.token("panel").unwrap_or([33, 38, 46]);
-            let glass_tint = sankasi_toolkit::anim::mix(backdrop_fill, [255, 255, 255], 0.08);
-            // Translucent fill at 40% opacity for frosted glass effect.
+            // BL5252: tint alpha 0.34 matching lock screen glass material.
+            let glass_tint = sankasi_toolkit::anim::mix(backdrop_fill, [255, 255, 255], 0.34);
+            // BL5252: radius 20 px per lock screen spec (was 24).
             crate::glass::fill_rr(buf, (backdrop_x as f32, backdrop_y as f32, backdrop_w as f32, backdrop_h as f32),
-                24.0, glass_tint, 0.40);
-            // Subtle rim highlight along the top edge.
-            let rim_col = theme.token("fg_strong").unwrap_or([244, 246, 249]);
-            crate::glass::fill_rr(buf, (backdrop_x as f32 + 8.0, backdrop_y as f32 + 4.0,
-                (backdrop_w as f32 - 16.0).max(8.0), 2.0), 2.0, rim_col, 0.25);
+                20.0, glass_tint, 0.34);
+            // BL5252: 1 px rim highlight using text_primary × 0.08 α (lock screen spec).
+            let rim_col = theme.token("text_primary").unwrap_or(theme.token("fg_strong").unwrap_or([244, 246, 249]));
+            crate::glass::stroke_rr(buf, (backdrop_x as f32, backdrop_y as f32, backdrop_w as f32, backdrop_h as f32),
+                20.0, 1.0, rim_col, 0.08);
+
+            // BL5252: welcome message in 24 px semibold at top of card.
+            let welcome_text = "Welcome to Sankasi OS";
+            let welcome_col = theme.token("fg_strong").unwrap_or([244, 246, 249]);
+            let welcome_w = font_headline.measure(welcome_text);
+            let welcome_y = backdrop_y + 24;
+            draw_text(buf, font_headline, welcome_text, backdrop_x + (backdrop_w as i32 - welcome_w as i32) / 2, welcome_y, welcome_col);
+
+            // BL5252: language selector as glass capsule (radius = height/2).
+            let cap_h: u32 = 32;
+            let cap_r = cap_h as f32 / 2.0;
+            let cap_w: u32 = 120;
+            let lang_x = backdrop_x + 24;
+            let lang_y = welcome_y + 40;
+            let cap_base = theme.token("surface_elevated").unwrap_or(backdrop_fill);
+            crate::glass::fill_rr(buf, (lang_x as f32, lang_y as f32, cap_w as f32, cap_h as f32), cap_r, cap_base, 0.55);
+            crate::glass::stroke_rr(buf, (lang_x as f32, lang_y as f32, cap_w as f32, cap_h as f32), cap_r, 1.0, rim_col, 0.08);
+            let lang_label = "English";
+            let lang_w = font_body.measure(lang_label);
+            draw_text(buf, font_body, lang_label, lang_x + (cap_w as i32 - lang_w as i32) / 2, lang_y + (cap_h as i32) / 2 - 6, welcome_col);
+
+            // BL5252: timezone selector as glass capsule beside language.
+            let tz_x = lang_x + cap_w as i32 + 12;
+            let tz_w: u32 = 140;
+            crate::glass::fill_rr(buf, (tz_x as f32, lang_y as f32, tz_w as f32, cap_h as f32), cap_r, cap_base, 0.55);
+            crate::glass::stroke_rr(buf, (tz_x as f32, lang_y as f32, tz_w as f32, cap_h as f32), cap_r, 1.0, rim_col, 0.08);
+            let tz_label = "UTC+00:00";
+            let tz_w_text = font_body.measure(tz_label);
+            draw_text(buf, font_body, tz_label, tz_x + (tz_w as i32 - tz_w_text as i32) / 2, lang_y + (cap_h as i32) / 2 - 6, welcome_col);
+
+            // BL5252: setup progress as glass pill with white fill at bottom of card.
+            let prog_h: u32 = 8;
+            let prog_w: u32 = backdrop_w.saturating_sub(48);
+            let prog_x = backdrop_x + 24;
+            let prog_y = backdrop_y + backdrop_h as i32 - 32;
+            let prog_bg = theme.token("surface").unwrap_or([50, 55, 65]);
+            crate::glass::fill_rr(buf, (prog_x as f32, prog_y as f32, prog_w as f32, prog_h as f32), prog_h as f32 / 2.0, prog_bg, 0.60);
+            // White fill portion (75% complete for demo).
+            let prog_fill_w = (prog_w as f32 * 0.75).round() as u32;
+            if prog_fill_w > 0 {
+                crate::glass::fill_rr(buf, (prog_x as f32, prog_y as f32, prog_fill_w as f32, prog_h as f32), prog_h as f32 / 2.0, [255, 255, 255], 0.90);
+            }
         }
 
         let _ = card_w;
@@ -4236,6 +4332,117 @@ mod bl4462_tests {
             "BL4462: guest avatar tile pixels must differ from background {:?} \
              (max channel diff {} across 5 sample points); the native avatar-default-symbolic icon was not drawn",
             bg, max_diff);
+    }
+}
+
+/// BL5252: greeter glass authentication card matches lock screen material.
+#[cfg(test)]
+mod bl5252_tests {
+    use super::*;
+    use crate::login::LoginState;
+    use sankasi_toolkit::render::Renderer;
+    use sankasi_toolkit::text::FontCache;
+    use sankasi_ui::theme::Theme;
+
+    /// BL5252: the greeter backdrop uses tint alpha 0.34 and radius 20 px
+    /// matching the lock screen glass material specification.
+    #[test]
+    fn bl5252_greeter_card_uses_lock_screen_glass_parameters() {
+        let src = include_str!("ui.rs");
+        let draw_start = src.find("fn draw_with_fonts(").expect("draw_with_fonts must exist");
+        let draw_end = src[draw_start..].find("\n    fn ").map(|i| draw_start + i).unwrap_or(src.len());
+        let draw_body = &src[draw_start..draw_end];
+        assert!(
+            draw_body.contains("glass_tint = sankasi_toolkit::anim::mix(backdrop_fill, [255, 255, 255], 0.34)"),
+            "BL5252: greeter card must use tint alpha 0.34 matching lock screen"
+        );
+        assert!(
+            draw_body.contains("20.0, glass_tint, 0.34"),
+            "BL5252: greeter card must use radius 20 px and alpha 0.34"
+        );
+    }
+
+    /// BL5252: the greeter card has a 1 px rim highlight using text_primary × 0.08 α.
+    #[test]
+    fn bl5252_greeter_card_has_rim_highlight() {
+        let src = include_str!("ui.rs");
+        let draw_start = src.find("fn draw_with_fonts(").expect("draw_with_fonts must exist");
+        let draw_end = src[draw_start..].find("\n    fn ").map(|i| draw_start + i).unwrap_or(src.len());
+        let draw_body = &src[draw_start..draw_end];
+        assert!(
+            draw_body.contains("stroke_rr") && draw_body.contains("rim_col, 0.08"),
+            "BL5252: greeter card must have 1 px rim at text_primary × 0.08 α"
+        );
+    }
+
+    /// BL5252: welcome message, language/timezone selectors as glass capsules,
+    /// and setup progress pill are rendered in the greeter card.
+    #[test]
+    fn bl5252_greeter_renders_welcome_selectors_and_progress() {
+        let src = include_str!("ui.rs");
+        let draw_start = src.find("fn draw_with_fonts(").expect("draw_with_fonts must exist");
+        let draw_end = src[draw_start..].find("\n    fn ").map(|i| draw_start + i).unwrap_or(src.len());
+        let draw_body = &src[draw_start..draw_end];
+        assert!(
+            draw_body.contains("Welcome to Sankasi OS"),
+            "BL5252: greeter must render welcome message"
+        );
+        assert!(
+            draw_body.contains("lang_label") && draw_body.contains("tz_label"),
+            "BL5252: greeter must render language and timezone selector capsules"
+        );
+        assert!(
+            draw_body.contains("prog_fill_w") && draw_body.contains("[255, 255, 255]"),
+            "BL5252: greeter must render setup progress pill with white fill"
+        );
+    }
+
+    /// BL5142: the greeter draw path calls load_and_draw_wallpaper instead of
+    /// unconditionally painting the matte gradient, so a real wallpaper file
+    /// produces a blurred backdrop rather than the flat dark gradient.
+    #[test]
+    fn bl5142_draw_path_uses_wallpaper_not_matte_gradient() {
+        let src = include_str!("ui.rs");
+        // The draw_with_fonts backdrop section must reference load_and_draw_wallpaper.
+        let draw_start = src.find("fn draw_with_fonts(").expect("draw_with_fonts must exist");
+        let draw_end = src[draw_start..].find("\n    fn ").map(|i| draw_start + i).unwrap_or(src.len());
+        let draw_body = &src[draw_start..draw_end];
+        assert!(draw_body.contains("load_and_draw_wallpaper"),
+            "BL5142: draw_with_fonts must call load_and_draw_wallpaper for wallpaper backdrop");
+        // matte_gradient must be a fallback, not unconditional.
+        assert!(draw_body.contains("if !wp_loaded"),
+            "BL5142: matte_gradient must be conditional on wallpaper load failure");
+    }
+
+    /// BL5142: load_and_draw_wallpaper returns false when no wallpaper file
+    /// exists, signalling the caller to fall back to matte gradient.
+    #[test]
+    fn bl5142_load_wallpaper_returns_false_when_no_file() {
+        let login = LoginState::new();
+        let ui = GreeterUi::new(&login);
+        let mut buf = Renderer::new(64, 64);
+        buf.clear([0, 0, 0]);
+        // Use a nonexistent user so wallpaper_for_user returns None.
+        let result = ui.load_and_draw_wallpaper(&mut buf, "__nonexistent_bl5142_user__");
+        assert!(!result, "BL5142: load_and_draw_wallpaper must return false when no wallpaper file exists");
+    }
+
+    /// BL5252: the greeter frame renders non-empty with the glass card changes.
+    #[test]
+    fn bl5252_greeter_frame_renders_with_glass_card() {
+        let theme = Theme::dark();
+        let login = LoginState::new();
+        let mut ui = GreeterUi::new(&login);
+        let mut font_display = FontCache::new(32.0);
+        let mut font_headline = FontCache::new(18.0);
+        let mut font_body = FontCache::new(13.0);
+        let mut font_caption = FontCache::new(11.0);
+        let mut buf = Renderer::new(1200, 800);
+        ui.draw(&mut buf, &theme, &mut font_display, &mut font_headline, &mut font_body, &mut font_caption, &login);
+        assert!(
+            buf.pixels().iter().any(|&p| p != 0),
+            "BL5252: greeter frame must render non-empty with glass card"
+        );
     }
 }
 

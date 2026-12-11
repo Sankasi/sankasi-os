@@ -207,9 +207,10 @@ fn look_from_theme(t: &Theme, name: &str, dark: bool, hc: bool) -> SsdLook {
         .token("divider")
         .or_else(|| t.token("separator"))
         .unwrap_or_else(|| t.ch("bar_line"));
-// BL4257 (low-screens-5of5.md §4): an active window casts the canonical e4 dark shadow and an inactive one e1;
-    // elevation levels are global, so there is no per-app or per-theme override here.
-    let shadow_layers = |active: bool| -> ShadowLayers { super::elevation_layers_for(if active { 4 } else { 1 }, dark) };
+// BL5237: active window uses e2 shadow (independent suspension), inactive uses e1.
+    // Replaces the old e4/e1 mapping which produced too-heavy depth for the
+    // two-window arrangement. Elevation levels are global, no per-app override.
+    let shadow_layers = |active: bool| -> ShadowLayers { super::elevation_layers_for(if active { 2 } else { 1 }, dark) };
     // BL4082 (docs/design/dark-elevation.md addendum 2): the 1 px inside edge of BL4051 is rescinded (it read as an outline), and the title bar keeps no tint lift (addendum 1
     // ruling 1: BL2386's 4.5:1 title contrast). The window's depth is its e4 / e3 shadow (the dark-tuned layers of the token table) alone; the frame's border is the quiet one it was.
     let (tint_active, tint_inactive) = (titlebar_tint, titlebar_tint);
@@ -322,6 +323,10 @@ fn look_from_theme(t: &Theme, name: &str, dark: bool, hc: bool) -> SsdLook {
         // docs/design/card-glass.md §1.1 (design spec). Material 4 in vibrancy protocol.
         // Dark: blur 28, sat 1.5, tint [18,18,24], alpha 0.42, lift +0.028.
         // Light: blur 24, sat 1.3, tint [240,242,246], alpha 0.48, lift 0.0.
+        // BL5409 (astra28/files-card-material): card blur matches card-glass.md §1.1
+        // spec (28 px dark / 24 px light) and design/tokens.json card.blur values.
+        // The compositor's adaptive_card_tint_delta (§1.3) handles contrast recovery
+        // when backdrop luminance drops below threshold, not blur inflation.
         card_blur: if dark { 28 } else { 24 },
         card_saturate: if dark { 1.5 } else { 1.3 },
         card_tint: if dark { [18, 18, 24] } else { [240, 242, 246] },

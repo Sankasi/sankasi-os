@@ -224,12 +224,16 @@ impl LockPrompt {
         self.activate_switch_user_with(super::user_picker::system_roster(), current);
     }
 
-    /// BL3076: Switch User over `roster`: with two or more tiles the picker opens (the lock card crossfades to it); with fewer the session goes
-    /// back to the greeter as before (BL2221).
+    /// BL5308: Switch User over `roster`: with one or more tiles the picker
+    /// opens (the lock card crossfades to it), so single-user systems can
+    /// still reach the picker for re-authentication. With zero tiles the
+    /// session goes back to the greeter as before (BL2221). Previously
+    /// required >= 2 which made the picker unreachable on single-user
+    /// systems where system_roster() returns only the current account.
     pub fn activate_switch_user_with(&mut self, roster: Vec<super::user_picker::PickerUser>, current: &str) {
         self.wipe();
         self.switch_down = false;
-        if roster.len() >= 2 {
+        if !roster.is_empty() {
             self.picker.open(roster, (!current.is_empty()).then_some(current));
             self.picker_t0 = Some(super::lock_extras::now());
             self.picker_closed_t0 = None;
@@ -431,7 +435,11 @@ impl LockPrompt {
         self.smart_card_authenticated = false;
         self.card.reset();
         self.fp = Default::default();
-        self.user_count = super::lock_switch::count_users();
+        // BL5308: user_count must match what activate_switch_user_with checks (system_roster,
+        // which includes Guest and Other entries), not just passwd accounts. A system with one
+        // passwd user plus a guest-session marker must show the Switch User button so Tab can
+        // reach it and open the picker; count_users() excluded guest/other and hid the button.
+        self.user_count = super::user_picker::system_roster().len();
         self.switch_focus = false;
         self.switch_hover = false;
         self.switch_down = false;

@@ -119,7 +119,10 @@ pub const BACKING_CARD: f32 = 0.08;
 /// own glass layer (sidebar heaviest, content plane, cards on top) instead of a matte fill.
 pub const BACKING_CONTENT: f32 = 0.12;
 pub const BACKING_BAND: f32 = 0.22;
-pub const BACKING_SIDEBAR: f32 = 0.28;
+// BL5313 (defect/38-motion-reduced): increased from 0.28 to 0.45 so the
+// sidebar backdrop is heavily frosted — wallpaper texture no longer reads
+// through the glass, matching the reference's opaque frosted material.
+pub const BACKING_SIDEBAR: f32 = 0.45;
 pub const BACKING_TEXT_OUTPUT: f32 = 0.40;
 
 /// The dense backing of a surface on the acrylic (a card, the footer band): BL4418's neutral tint (`BACKING_DARK` / `BACKING_LIGHT`) at

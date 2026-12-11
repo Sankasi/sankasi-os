@@ -408,17 +408,24 @@ fn run_window() {
 #[cfg(test)]
 mod bl5170_tests {
     /// BL5170 (owner/card-glass-adopt-viewers): the document viewer content area below
-    /// the toolbar is declared as a frosted card region (material 4) so the compositor
-    /// applies card glass tokens to the page viewport and outline sidebar.
+    /// the toolbar declares a frosted card region (material 4) via set_vibrancy BEFORE
+    /// present_glass in the shipped event loop, so the compositor applies card glass
+    /// tokens on every frame — not just as a constant assertion.
     #[test]
-    fn bl5170_document_viewer_uses_card_material() {
-        // MATERIAL_CARD must be 4 per the sankasi-vibrancy-v1 protocol.
-        assert_eq!(
-            sankasi_toolkit::vibrancy::MATERIAL_CARD, 4,
-            "BL5170: MATERIAL_CARD must be 4 per protocol"
-        );
-        // The set_vibrancy call in the present closure declares MATERIAL_CARD for the
-        // content area below the toolbar before each present_glass call. This constant
-        // assertion verifies the protocol binding is correct.
+    fn bl5170_document_viewer_declares_card_before_present_glass() {
+        let src = include_str!("main.rs");
+        // Find the set_vibrancy call that declares MATERIAL_CARD.
+        let set_vib_pos = src.find("set_vibrancy(&[")
+            .expect("BL5170: set_vibrancy call must exist in main.rs");
+        // Find the glass presentation call.
+        let present_pos = src.find("present_glass(")
+            .expect("BL5170: present_glass call must exist in main.rs");
+        assert!(set_vib_pos < present_pos,
+            "BL5170: set_vibrancy must appear before present_glass in shipped path");
+        // Verify the declaration uses MATERIAL_CARD.
+        let vib_end = src[set_vib_pos..].find(')').map(|i| set_vib_pos + i).unwrap_or(src.len());
+        let vib_call = &src[set_vib_pos..vib_end];
+        assert!(vib_call.contains("MATERIAL_CARD"),
+            "BL5170: set_vibrancy must declare MATERIAL_CARD, got: {}", vib_call);
     }
 }

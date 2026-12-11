@@ -20,12 +20,13 @@ fn bl1441_pointer_enter_fills_only_the_hovered_element_and_leave_clears_it() {
             let mut wifi = HighlightTransition::settled(false, t0);
             let mut volume = HighlightTransition::settled(false, t0);
             let idle = painted(&theme, wifi.frame_value(t0, false), false, scale);
-            assert!(idle.data().chunks_exact(4).all(|p| p[3] == 0), "no fill before pointer enters");
+            // BL5179: status buttons rest as glass capsules, so the resting state is a quiet capsule, not an empty pixmap
+            assert!(idle.pixel((20.0 * scale) as u32, (20.0 * scale) as u32).unwrap().alpha() > 0, "the resting glass capsule is painted");
 
             wifi.retarget(true, t0, false);
             let t1 = t0 + Duration::from_secs(1);
             let enter = painted(&theme, wifi.frame_value(t1, false), false, scale);
-            assert!(enter.data().chunks_exact(4).any(|p| p[3] > 0), "pointer enter must paint a hover fill");
+            assert!(enter.data() != idle.data(), "pointer enter must paint a hover fill over the resting capsule");
             let other = painted(&theme, volume.frame_value(t1, false), false, scale);
             assert!(other.data() == idle.data(), "a non-hovered element must stay unfilled");
             let c = (20.0 * scale) as u32;

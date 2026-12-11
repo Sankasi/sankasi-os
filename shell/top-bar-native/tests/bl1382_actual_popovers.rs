@@ -273,7 +273,7 @@ fn bl1382_actual_popovers_measure_trigger_gap_gutters_and_e2_shadow_on_both_them
             let b = live.state.shell_surfaces[&bar].geometry;
             assert_eq!(
                 r.y - (b.y + b.height as i32),
-                4,
+                8,
                 "{namespace}: actual gap below trigger row"
             );
             assert!(

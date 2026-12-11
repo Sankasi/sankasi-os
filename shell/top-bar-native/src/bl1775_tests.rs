@@ -162,7 +162,9 @@ fn bl1777_unread_notifications_show_one_6px_danger_dot_clear_of_the_bell() {
         for y in y0..y1 {
             for x in x0..x1 {
                 if badged.pixel(x, y) != plain.pixel(x, y) {
-                    assert_eq!(plain.pixel(x, y).unwrap().alpha(), 0, "dot pixel ({x},{y}) lies on the bell's silhouette @{scale}x");
+                    // BL5179: the bell now sits on a glass capsule (alpha > 0 everywhere in it), so "empty" means no light glyph ink
+                    let q = plain.pixel(x, y).unwrap();
+                    assert!(u32::from(q.red()) + u32::from(q.green()) + u32::from(q.blue()) < 3 * 140, "dot pixel ({x},{y}) lies on the bell's silhouette @{scale}x");
                 }
             }
         }

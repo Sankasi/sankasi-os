@@ -52,6 +52,9 @@ impl VirtualMachinesInterface {
             secure_boot,
             tpm,
             network_mode: "user".to_string(),
+            // BL5274: integration channels use defaults (clipboard/audio/dynamic_resolution on,
+            // shared_folders/usb_passthrough empty).
+            ..Default::default()
         };
         self.manager
             .create_vm(config)

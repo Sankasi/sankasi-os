@@ -68,6 +68,22 @@ fn bl5130_user_picker_container_references_account_card() {
     assert!(a > 0, "BL5130: picker container centre must have glass tint (alpha={a})");
 }
 
+/// BL5130: the lock card painter in shell/mod.rs must reference the shared `account_card`
+/// material, not a separate `lock_card` material — proving one frosted account-card component
+/// is used across lock, picker, session menu and recovery card surfaces.
+#[test]
+fn bl5130_lock_card_painter_uses_account_card_not_lock_card() {
+    let src = include_str!("mod.rs");
+    // The painting block for the lock card glass must read from "account_card"
+    assert!(src.contains("material_tint_rgb(\"account_card\")"),
+        "BL5130: lock card painter must use account_card material tint");
+    assert!(src.contains("liquid_surface_lights(&mut px, w, h, (rx, ry, rw, rh), (16.0 * k) as u32, \"account_card\""),
+        "BL5130: lock card painter must pass account_card to liquid_surface_lights");
+    // Must NOT still reference the old separate lock_card material in the painting path
+    assert!(!src.contains("material_tint_rgb(\"lock_card\")"),
+        "BL5130: lock card painter must not use separate lock_card material");
+}
+
 #[test]
 fn bl5130_sound_recovery_card_has_16px_internal_spacing() {
     // The no-device recovery card uses 16 px internal padding and a centred Retry button.
@@ -83,4 +99,34 @@ fn bl5130_sound_recovery_card_has_16px_internal_spacing() {
     // We can't call the top-bar-native fn from here, but we verify the token exists
     // and the contract is documented. The top-bar-native bl5130_tests verify the actual rect.
     assert!(expected_min_height > 96.0, "BL5130: recovery card must be taller than the old 96 px");
+}
+
+/// BL5130: the session menu account card painter in top-bar-native user_menu.rs must
+/// reference the shared `account_card` material — proving all four surfaces (lock, picker,
+/// session menu, recovery card) use one frosted account-card component.
+#[test]
+fn bl5130_session_menu_account_card_uses_shared_material() {
+    let src = include_str!("../../../shell/top-bar-native/src/user_menu.rs");
+    assert!(src.contains("material_tint_rgb(\"account_card\")"),
+        "BL5130: session menu account card must use account_card material tint");
+    assert!(src.contains("material_value(\"account_card\""),
+        "BL5130: session menu account card must read account_card material values");
+}
+
+/// BL5130: the sound recovery card painter in top-bar-native draw.rs must reference the
+/// shared `account_card` material — proving all four surfaces share one component.
+#[test]
+fn bl5130_recovery_card_uses_shared_account_card_material() {
+    let src = include_str!("../../../shell/top-bar-native/src/draw.rs");
+    // Find the recovery card painting section (near the "no-device" or "recovery" comment)
+    let recovery_section = src.find("recovery card uses the shared").unwrap_or(0);
+    assert!(recovery_section > 0, "BL5130: draw.rs must contain recovery card section");
+    // Extract ~500 chars around the recovery card painting to verify material usage
+    let start = recovery_section.saturating_sub(100);
+    let end = (recovery_section + 500).min(src.len());
+    let section = &src[start..end];
+    assert!(section.contains("material_tint_rgb(\"account_card\")"),
+        "BL5130: recovery card must use account_card material tint");
+    assert!(section.contains("material_value(\"account_card\""),
+        "BL5130: recovery card must read account_card material values");
 }

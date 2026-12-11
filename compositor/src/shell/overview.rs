@@ -1223,6 +1223,12 @@ fn draw_part(pixels: &mut [u8], w: u32, h: u32, state: &CompositorState, s: u32,
             let hovered = ov.hover == Some(OverviewHit::Strip(i));
             let fill = if dropping && hovered { 60.0 } else if hovered { 40.0 } else { 24.0 };
             fill_rr(pixels, w, h, r, 6.0 * sf, if dropping && hovered { accent } else { on }, a8(fill));
+            // BL5312: glass rim highlight on each strip tile so overview controls read as
+            // frosted glass capsules instead of matte blocks; a thin white inner stroke
+            // matching the shared Liquid Glass rim treatment across shell surfaces.
+            let rim_a = (if dark { 0.18 } else { 0.22 }) * pose.alpha;
+            super::osd::stroke_rr(pixels, w, h, (r.x as f32, r.y as f32, r.width as f32, r.height as f32),
+                6.0 * sf, 1.0 * sf, [255, 255, 255], rim_a);
             let inset = 4 * s;
             // BL2024: an empty workspace shows the desktop wallpaper, not a blank tile
             let empty = !stack.iter().filter_map(|id| state.windows.get(id)).any(|ws| !ws.minimized && crate::windows::window_workspace(state, ws.id) == i);
@@ -1312,7 +1318,10 @@ fn draw_part(pixels: &mut [u8], w: u32, h: u32, state: &CompositorState, s: u32,
             // BL4211: body 13/18 per look-and-feel §5 (was ~10 px caption type).
             let (text, muted) = strip_caption(state, i);
             let px_size = 13.0 * sf;
-            let shown = super::switcher::fit(&text, r.width as f32 - 8.0 * sf, px_size);
+            // BL5312: increased fit width from r.width - 8*sf to r.width - 4*sf so
+ // workspace names have more room before truncating with an ellipsis; the
+ // old 8 px inset left only ~56 px on a 64 px tile which cut most names.
+ let shown = super::switcher::fit(&text, r.width as f32 - 4.0 * sf, px_size);
             let tw = text_width(&shown, px_size);
             let ascent = { use ab_glyph::{Font, ScaleFont}; font.as_scaled(px_size).ascent() };
             let cx = (r.x as f32 + (r.width as f32 - tw) / 2.0).max(0.0) as u32;

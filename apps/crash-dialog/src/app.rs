@@ -62,10 +62,11 @@ pub fn run(a: Args) {
             let margin_bottom = 12u32;
             let cw = (crate::ui::WIDTH as u32).saturating_sub(margin_x * 2);
             let ch = (crate::ui::MAX_H as u32).saturating_sub(margin_top + margin_bottom);
+            // BL5172: declare card region only when dimensions are valid; do NOT
+            // clear regions in the else branch — present_glass saves/restores
+            // declared regions, and clearing here would wipe them on resize frames.
             if cw > 0 && ch > 0 {
                 window.set_vibrancy(&[(margin_x as i32, margin_top as i32, cw, ch, sankasi_toolkit::vibrancy::MATERIAL_CARD)]);
-            } else {
-                window.set_vibrancy(&[]);
             }
         }
         let argb = ui.compose(&src, &theme, &fonts);

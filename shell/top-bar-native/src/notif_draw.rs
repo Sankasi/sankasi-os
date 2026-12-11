@@ -399,4 +399,46 @@ mod tests {
         let faded = px(&render(&old, Some(&ic)), centre.0 + 8.0, centre.1);
         assert!(faded[0] < c[0], "an old notification's icon is fainter: {faded:?} vs {c:?}");
     }
+
+    /// BL5169 (owner/card-glass-adopt-shell-cards): NC card glass fill uses
+    /// card_glass_fill with spec parameters from card-glass.md §1.1. Source
+    /// assertion: draw_item calls card_glass_fill (not popover hover tint).
+    #[test]
+    fn bl5169_nc_card_uses_card_glass_fill() {
+        let src = include_str!("notif_draw.rs");
+        let fn_start = src.find("pub fn draw_item(").expect("draw_item must exist");
+        let fn_end = src[fn_start..].find("\npub fn ").map(|i| fn_start + i).unwrap_or(src.len());
+        let body = &src[fn_start..fn_end];
+        assert!(body.contains("card_glass_fill"),
+            "BL5169: draw_item must call card_glass_fill for NC card regions");
+    }
+
+    /// BL5169: NC card glass fill uses dark tint [18,18,24] α 0.42 per
+    /// card-glass.md §1.1. Source assertion on card_glass_fill implementation.
+    #[test]
+    fn bl5169_nc_card_glass_fill_uses_spec_tint() {
+        let src = include_str!("draw.rs");
+        let fn_start = src.find("pub fn card_glass_fill(").expect("card_glass_fill must exist");
+        let fn_end = src[fn_start..].find("\npub fn ").map(|i| fn_start + i).unwrap_or(src.len());
+        let body = &src[fn_start..fn_end];
+        assert!(body.contains("[18u8, 18, 24]") && body.contains("0.42"),
+            "BL5169: card_glass_fill dark tint must be [18,18,24] α 0.42");
+        assert!(body.contains("[240u8, 242, 246]") && body.contains("0.48"),
+            "BL5169: card_glass_fill light tint must be [240,242,246] α 0.48");
+    }
+
+    /// BL5169: NC cards render with glass fill present (non-transparent interior).
+    #[test]
+    fn bl5169_nc_card_renders_with_glass_fill() {
+        let item = ItemView { app_name: "Test", summary: "Hi", body: "", age_secs: 10, read: false, ..Default::default() };
+        let rendered = render(&item, None);
+        // Inside the card body (away from edges), alpha must be > 0 (glass fill present).
+        let card_pixel = px(&rendered, 200.0, 30.0);
+        assert!(card_pixel[3] > 80,
+            "BL5169: NC card interior must have glass fill (alpha > 80), got {:?}", card_pixel);
+        // Outside the card (left margin area), alpha must be 0 (clear gutter).
+        let gutter_pixel = px(&rendered, 4.0, 30.0);
+        assert_eq!(gutter_pixel[3], 0,
+            "BL5169: area outside NC card must be transparent (clear gutter), got {:?}", gutter_pixel);
+    }
 }

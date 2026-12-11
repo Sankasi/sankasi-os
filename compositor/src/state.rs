@@ -3123,6 +3123,11 @@ pub struct CompositorState {
     /// Updated by InputSeat on pointer motion; read by capture_screenshot to draw
     /// the mouse pointer on the composed frame. Defaults to output center.
     pub cursor_position: (f64, f64),
+    /// BL4977: whether a real pointer device has moved since startup. The default
+    /// position is the output centre (Row 919); drawing the arrow there before any
+    /// motion painted a stray white glyph over the bar's centre in every capture.
+    /// The cursor is drawn only once a device has actually moved the pointer.
+    pub pointer_has_moved: bool,
     /// Row 898 W10: per-window output assignment. Maps each window to the index
     /// into `outputs` where it currently resides. Missing entry = primary output.
     /// Updated when windows move across outputs or on hotplug migration.
@@ -4162,6 +4167,10 @@ impl CompositorState {
             sustain_compose_until: None,
             // Row 919 coordinator item (5): cursor starts at output center.
             cursor_position: cursor_center,
+            // BL4977: no pointer device has moved yet, so no cursor is drawn
+            // until real motion happens (the centred default painted a stray
+            // white arrow over the top bar in every capture).
+            pointer_has_moved: false,
             // Row 898 W10: no window-output assignments at startup; windows
             // default to primary output (index 0) when not in this map.
             window_output: HashMap::new(),

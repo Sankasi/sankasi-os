@@ -89,7 +89,6 @@ pub enum Service {
 
 impl Service {
     #[allow(dead_code)]
-    #[allow(dead_code)]
     pub fn display_name(&self) -> &'static str {
         match self {
             Service::Calendar => "Calendar",
@@ -124,7 +123,7 @@ pub struct OnlineAccount {
 // ---------------------------------------------------------------------------
 
 thread_local! {
-    static ACCOUNTS: std::cell::RefCell<Vec<OnlineAccount>> = std::cell::RefCell::new(Vec::new());
+    static ACCOUNTS: std::cell::RefCell<Vec<OnlineAccount>> = const { std::cell::RefCell::new(Vec::new()) };
     static OAUTH_MODAL_OPEN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static REMOVE_CONFIRM_ID: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
     static EXPANDED_ACCOUNT_ID: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };

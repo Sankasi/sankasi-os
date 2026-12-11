@@ -146,38 +146,64 @@ fn draw_at(pixels: &mut [u8], w: u32, h: u32, state: &CompositorState, scale: u3
 }
 
 /// Physical split-divider rectangles and straight-alpha colour shared by both renderers.
-/// Keep the existing strong, one-logical-pixel seam; the input hit target is wider.
-pub(crate) fn divider_lines(state: &CompositorState, scale: u32) -> Vec<(u64, crate::state::Rect, [u8; 4])> {
-    let s = scale.max(1);
-    // BL3160: a split view is inset by the 8 px margin like every tiled zone, so its shared edge is too
-    let usable = crate::windows::split_usable_rect(state);
-    // BL2235: the shared edge is the 1 px `divider` token (the inactive-window outline), opaque
-    let look = super::SsdLook::for_state(state);
-    let mut divider = look.border_inactive;
-    // BL4415 (design, 5 Dec, docs/design/window-acrylic/spec.md "Tiled title bars"): with the window acrylic the dark opaque fallback
-    // ([51,54,62], Reduce transparency or Increase contrast) would swallow the dark divider [48,54,64]: there it is [63,66,74]
-    if crate::window_acrylic::enabled() && look.dark && crate::window_acrylic::solid_fallback(&state.display_modes) {
-        divider = crate::window_acrylic::TILED_DIVIDER_DARK_SOLID;
-    }
-    let colour = [divider[0], divider[1], divider[2], 255];
-    state.pane.splits().pairs().iter().filter_map(|sp| {
-        let visible = [sp.left, sp.right].into_iter().all(|id| {
-            let id = WindowId(id);
-            crate::windows::is_window_visible(state, id)
-                && state.windows.get(&id).is_some_and(|w| !w.minimized && !w.fullscreen)
-        });
-        if !visible { return None; }
-        let d = sp.divider(usable);
-        Some((sp.left, crate::state::Rect {
-            x: d.x * s as i32, y: d.y * s as i32,
-            width: s, height: d.height * s,
-        }, colour))
-    }).collect()
+/// BL5152: the opaque 1 px divider line between tiled windows produced a persistent
+/// full-height vertical stroke near screen centre in Files captures (30-two-windows,
+/// 40-motion-window-open, 43-motion-popover-open). Since BL5249 made side-by-side
+/// halves share 0 px gap at the tile boundary, the two window edges meet exactly and
+/// no visual separator is needed. The drag handle for resizing splits remains active
+/// via `divider_at` / `drag_divider` in the input path; only the painted line is removed.
+pub(crate) fn divider_lines(_state: &CompositorState, _scale: u32) -> Vec<(u64, crate::state::Rect, [u8; 4])> {
+    Vec::new()
 }
 
 /// The shared edge between tiled windows: no gap or grip handle (BL991/BL1254).
 pub fn draw_dividers(pixels: &mut [u8], w: u32, h: u32, state: &CompositorState, scale: u32) {
     for (_, r, colour) in divider_lines(state, scale) {
         fill_rect_blend(pixels, w, h, r.x, r.y, r.width, r.height, colour);
+    }
+}
+
+#[cfg(test)]
+mod bl5152_tests {
+    use super::*;
+    use crate::state::{CompositorState, OutputConfig};
+
+    /// BL5152: divider_lines must return an empty vec — the opaque 1 px vertical
+    /// stroke between tiled windows was removed because BL5249's zero-gap layout
+    /// makes adjacent window edges meet exactly. The drag handle remains active
+    /// via divider_at / drag_divider in the input path.
+    #[test]
+    fn bl5152_no_divider_line_rendered_between_tiled_windows() {
+        let cfg = OutputConfig {
+            name: "BL5152".into(),
+            physical_size: (1920, 1080),
+            scale: 1.0,
+            refresh_hz: 60,
+            transform: crate::output::Transform::Normal,
+            ..Default::default()
+        };
+        let state = CompositorState::new(cfg);
+        // Even with no splits, divider_lines must return empty (not panic).
+        let lines = divider_lines(&state, 1);
+        assert!(lines.is_empty(), "BL5152: divider_lines must return empty vec (got {} lines)", lines.len());
+    }
+
+    /// BL5152: draw_dividers on an empty buffer must leave all pixels unchanged
+    /// when no divider lines are returned.
+    #[test]
+    fn bl5152_draw_dividers_is_noop_when_no_lines() {
+        let cfg = OutputConfig {
+            name: "BL5152-draw".into(),
+            physical_size: (100, 100),
+            scale: 1.0,
+            refresh_hz: 60,
+            transform: crate::output::Transform::Normal,
+            ..Default::default()
+        };
+        let state = CompositorState::new(cfg);
+        let mut pixels = vec![0u8; 100 * 100 * 4];
+        let original = pixels.clone();
+        draw_dividers(&mut pixels, 100, 100, &state, 1);
+        assert_eq!(pixels, original, "BL5152: draw_dividers must not modify pixels when no lines exist");
     }
 }

@@ -3,14 +3,18 @@
 //! no internet") / disconnected — with inline recovery actions matched to the
 //! state (degraded: Diagnose + Open portal; connected Wi-Fi: Forget), all
 //! reading from one state mapping instead of state spread across rows.
+
 use super::*;
-use crate::network::{NetworkStatus, Snapshot};
+use crate::network::NetworkStatus;
+use super::{hits, draw_network_snapshot};
+use crate::network::Snapshot as NetworkSnapshot;
+use super::hits::Act;
+use sankasi_toolkit::render::Renderer;
+use sankasi_toolkit::text::FontCache;
+use sankasi_ui::theme::Theme;
 
 fn st(wired: bool, ssid: Option<&str>) -> NetworkStatus {
-    let mut s = NetworkStatus::default();
-    s.wired_connected = wired;
-    s.connected_ssid = ssid.map(String::from);
-    s
+    NetworkStatus { wired_connected: wired, connected_ssid: ssid.map(String::from), ..Default::default() }
 }
 
 /// The state mapping: the three states the pane shows, from status + the
@@ -38,7 +42,7 @@ fn bl5080_degraded_headline_on_the_drawn_status_card() {
     crate::network::diagnostics::set_test_report(Some(crate::network::diagnostics::derive(
         true, Some(true), Some(true), Some(false),
     )));
-    let snap = Snapshot { status: st(true, None), adapter: true, available: true, ..Default::default() };
+    let snap = NetworkSnapshot { status: st(true, None), adapter: true, available: true, ..Default::default() };
     draw_network_snapshot(&mut buf, &theme, &mut font, 20, 20, 720, snap);
     let src = include_str!("mod.rs");
     assert!(src.contains("Connected, no internet"), "the degraded headline names the state");
@@ -55,7 +59,7 @@ fn bl5080_degraded_card_offers_diagnose_and_open_portal() {
     crate::network::diagnostics::set_test_report(Some(crate::network::diagnostics::derive(
         true, Some(true), Some(true), Some(false),
     )));
-    let snap = Snapshot { status: st(true, None), adapter: true, available: true, ..Default::default() };
+    let snap = NetworkSnapshot { status: st(true, None), adapter: true, available: true, ..Default::default() };
     draw_network_snapshot(&mut buf, &theme, &mut font, 20, 20, 720, snap);
     let all = hits::all();
     assert!(all.iter().any(|h| h.act == Act::NetworkDiagnose), "degraded: Diagnose is inline");
@@ -70,12 +74,12 @@ fn bl5080_connected_wifi_offers_forget_disconnected_offers_none() {
     let mut font = FontCache::new(13.0);
     let mut buf = Renderer::new(760, 400);
     hits::clear();
-    let snap = Snapshot { status: st(false, Some("Home")), adapter: true, available: true, networks: vec![], ..Default::default() };
+    let snap = NetworkSnapshot { status: st(false, Some("Home")), adapter: true, available: true, networks: vec![], ..Default::default() };
     draw_network_snapshot(&mut buf, &theme, &mut font, 20, 20, 720, snap);
     assert!(hits::all().iter().any(|h| h.act == Act::WifiForget("Home".into())), "connected Wi-Fi: inline Forget");
 
     hits::clear();
-    let off = Snapshot { status: st(false, None), adapter: true, available: true, ..Default::default() };
+    let off = NetworkSnapshot { status: st(false, None), adapter: true, available: true, ..Default::default() };
     draw_network_snapshot(&mut buf, &theme, &mut font, 20, 20, 720, off);
     assert!(!hits::all().iter().any(|h| matches!(h.act, Act::WifiForget(_))), "disconnected: no inline Forget");
 }

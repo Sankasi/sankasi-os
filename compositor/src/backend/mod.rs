@@ -1815,6 +1815,47 @@ pub struct BackendHandle {
     /// present_frame defers presentation and emits FrameMissed with cause "no-target"
     /// instead of presenting a partially committed transaction (fluid.md §24).
     pub target_timestamp_available: bool,
+    /// BL5139: fbdev fallback scanout. When DRM init fails on virtual drivers (bochs-drm),
+    /// /dev/fb0 is mmap'd here so composed RGBA pixels are copied into the visible
+    /// framebuffer that QEMU/hypervisors display. None when DRM scanout works or /dev/fb0
+    /// is unavailable.
+    fbdev: Option<FbdevScanout>,
+}
+
+/// BL5139: mmap'd /dev/fb0 for CPU composition scanout when DRM/KMS init fails on
+/// virtual drivers (bochs-drm, qxl, simpledrm). The compositor composes into its
+/// internal RGBA frame buffer as usual, then copies XRGB8888 pixels into this
+/// mapping each present_frame pass.
+struct FbdevScanout {
+    /// Raw pointer to the mmap'd framebuffer memory.
+    ptr: *mut u8,
+    /// Total size of the mmap'd region in bytes.
+    len: usize,
+    /// Width in pixels.
+    width: u32,
+    /// Height in pixels.
+    height: u32,
+    /// Bytes per row (stride). May include padding beyond width * bpp.
+    stride: u32,
+    /// File descriptor for /dev/fb0 (kept open for the lifetime of the mapping).
+    fd: RawFd,
+}
+
+// SAFETY: FbdevScanout owns its fd and mmap; Send is safe because the mapping
+// is process-local and only accessed from the compositor thread.
+unsafe impl Send for FbdevScanout {}
+
+impl Drop for FbdevScanout {
+    fn drop(&mut self) {
+        unsafe {
+            if !self.ptr.is_null() && self.len > 0 {
+                libc::munmap(self.ptr as *mut libc::c_void, self.len);
+            }
+            if self.fd >= 0 {
+                libc::close(self.fd);
+            }
+        }
+    }
 }
 
 impl BackendHandle {
@@ -3385,6 +3426,22 @@ impl BackendHandle {
                         if composed_now {
                             {
                                 let rgba = &self.frame.pixels;
+                                // BL5139: serial diagnostic — count non-zero pixels in composed RGBA frame
+                                // to determine whether CPU composition produces visible content on bochs-drm.
+                                // Written every 60 frames to avoid flooding serial.
+                                if self.frame_count % 60 == 0 {
+                                    let nz = rgba.chunks_exact(4).filter(|p| p != &[0,0,0,0]).count();
+                                    let total = rgba.len() / 4;
+                                    eprintln!("BL5139-PIXELS: frame={} size={}x{} nonzero={}/{} ({:.2}%)",
+                                        self.frame_count, self.frame.size.0, self.frame.size.1, nz, total,
+                                        100.0 * nz as f64 / total.max(1) as f64);
+                                    if let Ok(mut tty) = std::fs::OpenOptions::new().write(true).open("/dev/ttyS0") {
+                                        use std::io::Write;
+                                        let _ = writeln!(tty, "BL5139-PIXELS: frame={} size={}x{} nonzero={}/{} ({:.2}%)",
+                                            self.frame_count, self.frame.size.0, self.frame.size.1, nz, total,
+                                            100.0 * nz as f64 / total.max(1) as f64);
+                                    }
+                                }
                                 if is_first {
                                     eprintln!(
                                         "row919: [frame0] capture_screenshot done in {:?}",
@@ -3792,6 +3849,41 @@ impl BackendHandle {
                             raster_us = (raster_start.elapsed().as_micros() as u64).max(1);
                             // a headless display: every buffer is up to date at once
                             self.pending = [None, None];
+                            // BL5139: copy composed RGBA pixels into /dev/fb0 so QEMU/hypervisors
+                            // display them when DRM/KMS scanout is unavailable on virtual drivers.
+                            if let Some(ref fb) = self.fbdev {
+                                // BL5139: serial diagnostic to prove this code path executes at runtime
+                                if self.frame_count % 60 == 0 {
+                                    if let Ok(mut tty) = std::fs::OpenOptions::new().write(true).open("/dev/ttyS0") {
+                                        use std::io::Write;
+                                        let _ = writeln!(tty, "BL5139-FBDEV-WRITEBACK: frame={} fb={}x{} frame={}x{} pixels={}",
+                                            self.frame_count, fb.width, fb.height, self.frame.size.0, self.frame.size.1, self.frame.pixels.len());
+                                    }
+                                }
+                                let rgba = &self.frame.pixels;
+                                let (fw, fh) = self.frame.size;
+                                let dst_w = fb.width.min(fw);
+                                let dst_h = fb.height.min(fh);
+                                unsafe {
+                                    for y in 0..dst_h as usize {
+                                        let src_row = y * fw as usize * 4;
+                                        let dst_row = y * fb.stride as usize;
+                                        for x in 0..dst_w as usize {
+                                            let si = src_row + x * 4;
+                                            let di = dst_row + x * 4;
+                                            let r = *rgba.get(si).unwrap_or(&0);
+                                            let g = *rgba.get(si + 1).unwrap_or(&0);
+                                            let b = *rgba.get(si + 2).unwrap_or(&0);
+                                            // XRGB8888 little-endian: B G R X in memory
+                                            let ptr = fb.ptr.add(di);
+                                            *ptr = b;
+                                            *ptr.add(1) = g;
+                                            *ptr.add(2) = r;
+                                            *ptr.add(3) = 0xFF;
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -4795,17 +4887,32 @@ fn init_drm_output(
             let errno = err.raw_os_error().unwrap_or(0);
             if bl4941_master_conflict(errno) {
                 // BL5139: on virtual/simple DRM drivers (bochs-drm, qxl, vmwgfx, simpledrm,
-                unsafe { libc::close(raw_fd) };
-                error!(
-                    "BL4941: another compositor already holds DRM master on {} (errno={}): \
-                     refusing to start rather than fighting over the display; exiting",
-                    device, errno
-                );
-                // BL4941: this is fatal at startup, not a fallback: returning None
-                // only demotes this output and the compositor would carry on headless
-                // (still launching apps, still an extra process on the seat). Refuse
-                // means the process exits; start-session/greetd then sees the failure.
-                std::process::exit(77);
+                // virtio_gpu), a master conflict is NOT fatal — plymouth/fbcon often holds
+                // master first in VMs. Continue without DRM master so init_drm_output()
+                // creates dumb buffers and the DrmKms backend composes directly into the
+                // visible DRM framebuffer. Returning None here causes headless fallback
+                // with no DRM scanout ("Guest has not initialized the display").
+                let drv = drm_driver_name_from_fd(raw_fd).unwrap_or_default();
+                if is_virtual_or_simple_drm_driver(&drv) {
+                    warn!(
+                        "BL5139: DRM master conflict on virtual driver {drv} (errno={}); \
+                         continuing without master for CPU composition on DRM framebuffer",
+                        errno
+                    );
+                    // Fall through: keep raw_fd open, skip the fatal exit below.
+                } else {
+                    unsafe { libc::close(raw_fd) };
+                    error!(
+                        "BL4941: another compositor already holds DRM master on {} (errno={}): \
+                         refusing to start rather than fighting over the display; exiting",
+                        device, errno
+                    );
+                    // BL4941: this is fatal at startup, not a fallback: returning None
+                    // only demotes this output and the compositor would carry on headless
+                    // (still launching apps, still an extra process on the seat). Refuse
+                    // means the process exits; start-session/greetd then sees the failure.
+                    std::process::exit(77);
+                }
             }
             warn!(
                 "drmSetMaster failed (errno={}), continuing anyway - \
@@ -4817,6 +4924,21 @@ fn init_drm_output(
         }
         raw_fd
     };
+
+    // BL5139: keep DRM/KMS init for virtual/simple drivers (bochs-drm, qxl, vmwgfx,
+    // simpledrm, virtio_gpu) so dumb buffers and KMS scanout are created. CPU composition
+    // (gpu=None via drm_gpu()) writes RGBA pixels into the dumb buffer mmap, and atomic
+    // commits present them. Previously this returned None for virtual drivers, forcing
+    // headless mode with no visible scanout on QEMU -vga std (black screen).
+    if let Some(ref drv) = drm_driver_name_from_fd(fd) {
+        if is_virtual_or_simple_drm_driver(drv) {
+            eprintln!("BL5139: keeping DRM/KMS init for virtual driver {drv}; CPU composition via drm_gpu=None");
+            if let Ok(mut tty) = std::fs::OpenOptions::new().write(true).open("/dev/ttyS0") {
+                use std::io::Write;
+                let _ = writeln!(tty, "BL5139-KEEP-DRM: virtual driver {drv}, CPU composition into dumb buffers");
+            }
+        }
+    }
 
     // BL410: KD_GRAPHICS + KDSKBMODE K_OFF are now set by vt-set-graphics in
     // start-session.sh BEFORE setsid detaches the session from the controlling
@@ -5761,13 +5883,13 @@ fn gpu_on_buffers(
 ) -> anyhow::Result<crate::gpu::GpuCompositor> {
     // BL5139: on virtual/simple DRM drivers (bochs-drm, qxl, vmwgfx, simpledrm, virtio_gpu),
     // the EGL/GBM path either fails silently or falls back to a readback GPU path that produces
-    // black frames because there is no real GPU. Bail out here so init() uses CPU composition
-    // via init_headless() with SANKASI_HEADLESS_COMPOSE=1, which correctly renders client surfaces.
+    // black frames because there is no real GPU. Bail out here so drm_gpu() returns None and
+    // CPU composition writes RGBA pixels into the DRM dumb buffer mmap that KMS scanout presents.
     if let Some(drv) = drm_driver_name_from_fd(fd) {
         if is_virtual_or_simple_drm_driver(&drv) {
             anyhow::bail!(
                 "BL5139: skipping GPU init on virtual/simple DRM driver {drv}; \
-                 using CPU composition instead"
+                 using CPU composition into DRM dumb buffers instead"
             );
         }
     }
@@ -5896,12 +6018,15 @@ fn drm_gpu(output: &mut DrmOutput) -> Option<crate::gpu::GpuCompositor> {
         info!("CG2: CPU composition (GPU composition is off in desktop.json or SANKASI_GPU)");
         return None;
     }
-    // BL5139: virtio-gpu (QEMU/KVM VMs) presents as a hardware GL renderer but its shader
-    // implementation does not support the multi-pass box-blur pipeline the glass materials
-    // require. Force CPU composition so the installer and desktop render correctly in VMs.
-    if probe_drm_device().is_some_and(|(_, driver)| is_virtio_gpu_driver(&driver)) {
-        info!("CG2: CPU composition (virtio-gpu does not support the compositor's blur shaders)");
-        eprintln!("CG2: CPU composition (virtio-gpu)");
+    // BL5139: virtual/simple DRM drivers (bochs-drm, qxl, vmwgfx, simpledrm, virtio_gpu)
+    // either lack real GPU hardware or have shader implementations that cannot run the
+    // compositor's multi-pass blur pipeline. Force CPU composition so the installer and
+    // desktop render correctly in VMs. The DRM dumb buffers created by init_drm_output()
+    // receive the CPU-composed pixels, and atomic commits present them via KMS scanout.
+    if probe_drm_device().is_some_and(|(_, driver)| is_virtual_or_simple_drm_driver(&driver)) {
+        info!("CG2: CPU composition (virtual/simple DRM driver {} does not support GPU composition)",
+            probe_drm_device().map(|(_, d)| d).unwrap_or_default());
+        eprintln!("CG2: CPU composition (virtual/simple DRM driver)");
         return None;
     }
     let nvidia_drm = probe_drm_device().is_some_and(|(_, driver)| driver == "nvidia-drm" || driver == "nvidia");
@@ -6399,6 +6524,7 @@ pub fn init(state: &mut CompositorState) -> Result<BackendHandle> {
                     flip: None,
                     presented: None,
             target_timestamp_available: true,
+                    fbdev: None,
                 });
             }
             None => {
@@ -6417,6 +6543,176 @@ pub fn init(state: &mut CompositorState) -> Result<BackendHandle> {
     init_headless(state)
 }
 
+/// BL5139: open and mmap /dev/fb0 for CPU composition scanout when DRM/KMS init fails
+/// on virtual drivers (bochs-drm). Returns Some(FbdevScanout) if /dev/fb0 exists and
+/// can be mapped; None otherwise. The compositor copies composed XRGB8888 pixels into
+/// this mapping each present_frame pass so QEMU/hypervisors display them.
+fn open_fbdev_scanout(output_size: (u32, u32)) -> Option<FbdevScanout> {
+    // BL5139: helper to write diagnostic messages directly to /dev/ttyS0
+    // since tracing warn!/info! output goes to the session log file, not serial.
+    fn tty_log(msg: &str) {
+        if let Ok(mut tty) = std::fs::OpenOptions::new().write(true).open("/dev/ttyS0") {
+            use std::io::Write;
+            let _ = writeln!(tty, "{}", msg);
+        }
+        eprintln!("{}", msg);
+    }
+    tty_log(&format!("BL5139-FBDEV-ENTER: open_fbdev_scanout({}x{})", output_size.0, output_size.1));
+    use std::ffi::CString;
+    let path = CString::new("/dev/fb0").ok()?;
+    let fd = unsafe { libc::open(path.as_ptr(), libc::O_RDWR | libc::O_CLOEXEC) };
+    if fd < 0 {
+        let err = std::io::Error::last_os_error();
+        tty_log(&format!("BL5139-FBDEV-FAIL: cannot open /dev/fb0: {} (errno={})", err, err.raw_os_error().unwrap_or(-1)));
+        warn!("BL5139: cannot open /dev/fb0: {}", err);
+        return None;
+    }
+    tty_log(&format!("BL5139-FBDEV-OPEN: /dev/fb0 opened fd={}", fd));
+    // Read framebuffer info via FBIOGET_VSCREENINFO ioctl.
+    #[repr(C)]
+    #[derive(Default)]
+    struct FbVarScreeninfo {
+        xres: u32,
+        yres: u32,
+        xres_virtual: u32,
+        yres_virtual: u32,
+        xoffset: u32,
+        yoffset: u32,
+        bits_per_pixel: u32,
+        grayscale: u32,
+        red: [u32; 3],   // offset, length, msb_right
+        green: [u32; 3],
+        blue: [u32; 3],
+        transp: [u32; 3],
+        nonstd: u32,
+        activate: u32,
+        height: u32,
+        width: u32,
+        accel_flags: u32,
+        pixclock: u32,
+        left_margin: u32,
+        right_margin: u32,
+        upper_margin: u32,
+        lower_margin: u32,
+        hsync_len: u32,
+        vsync_len: u32,
+        sync: u32,
+        vmode: u32,
+        rotate: u32,
+        colorspace: u32,
+        reserved: [u32; 4],
+    }
+    const FBIOGET_VSCREENINFO: libc::c_ulong = 0x4600;
+    let mut vinfo = FbVarScreeninfo::default();
+    let ret = unsafe { libc::ioctl(fd, FBIOGET_VSCREENINFO as _, &mut vinfo as *mut FbVarScreeninfo) };
+    if ret != 0 {
+        let err = std::io::Error::last_os_error();
+        tty_log(&format!("BL5139-FBDEV-FAIL: FBIOGET_VSCREENINFO failed: {} (errno={})", err, err.raw_os_error().unwrap_or(-1)));
+        warn!("BL5139: FBIOGET_VSCREENINFO failed: {}", err);
+        unsafe { libc::close(fd) };
+        return None;
+    }
+    tty_log(&format!("BL5139-FBDEV-VINFO: {}x{} bpp={}", vinfo.xres, vinfo.yres, vinfo.bits_per_pixel));
+    // Read fixed screen info for line_length (stride).
+    #[repr(C)]
+    #[derive(Default)]
+    struct FbFixScreeninfo {
+        id: [u8; 16],
+        smem_start: u64,
+        smem_len: u32,
+        type_: u32,
+        type_aux: u32,
+        visual: u32,
+        xpanstep: u16,
+        ypanstep: u16,
+        ywrapstep: u16,
+        line_length: u32,
+        mmio_start: u64,
+        mmio_len: u32,
+        accel: u32,
+        capabilities: u16,
+        reserved: [u16; 2],
+    }
+    const FBIOGET_FSCREENINFO: libc::c_ulong = 0x4602;
+    let mut finfo = FbFixScreeninfo::default();
+    let ret = unsafe { libc::ioctl(fd, FBIOGET_FSCREENINFO as _, &mut finfo as *mut FbFixScreeninfo) };
+    if ret != 0 {
+        let err = std::io::Error::last_os_error();
+        tty_log(&format!("BL5139-FBDEV-FAIL: FBIOGET_FSCREENINFO failed: {} (errno={})", err, err.raw_os_error().unwrap_or(-1)));
+        warn!("BL5139: FBIOGET_FSCREENINFO failed: {}", err);
+        unsafe { libc::close(fd) };
+        return None;
+    }
+    let width = vinfo.xres;
+    let height = vinfo.yres;
+    let stride = finfo.line_length;
+    let len = (stride * height) as usize;
+    tty_log(&format!("BL5139-FBDEV-FINFO: stride={} smem_len={} visual={}", stride, finfo.smem_len, finfo.visual));
+    if len == 0 || vinfo.bits_per_pixel != 32 {
+        tty_log(&format!("BL5139-FBDEV-FAIL: unsupported {}x{} bpp={} stride={} len={}", width, height, vinfo.bits_per_pixel, stride, len));
+        warn!(
+            "BL5139: /dev/fb0 unsupported: {}x{} bpp={} stride={}",
+            width, height, vinfo.bits_per_pixel, stride
+        );
+        unsafe { libc::close(fd) };
+        return None;
+    }
+    let ptr = unsafe {
+        libc::mmap(
+            std::ptr::null_mut(),
+            len,
+            libc::PROT_READ | libc::PROT_WRITE,
+            libc::MAP_SHARED,
+            fd,
+            0,
+        )
+    };
+    if ptr == libc::MAP_FAILED {
+        let err = std::io::Error::last_os_error();
+        tty_log(&format!("BL5139-FBDEV-FAIL: mmap /dev/fb0 failed: {} (errno={}) len={}", err, err.raw_os_error().unwrap_or(-1), len));
+        warn!("BL5139: mmap /dev/fb0 failed: {}", err);
+        unsafe { libc::close(fd) };
+        return None;
+    }
+    tty_log(&format!("BL5139-FBDEV-OK: fbdev scanout enabled {}x{} stride={} len={} (output_size {}x{})",
+        width, height, stride, len, output_size.0, output_size.1));
+    info!(
+        "BL5139: fbdev scanout enabled: /dev/fb0 {}x{} stride={} (output_size {}x{})",
+        width, height, stride, output_size.0, output_size.1
+    );
+    // BL5139: write a visible test pattern immediately to confirm /dev/fb0 is
+    // writable and QEMU displays it. A red/blue gradient proves the mmap works
+    // independent of the compositor's composition pipeline.
+    unsafe {
+        let p = ptr as *mut u8;
+        for y in 0..height {
+            let row = (y * stride) as usize;
+            for x in 0..width {
+                let i = row + (x as usize) * 4;
+                // XRGB8888 LE: B G R X
+                *p.add(i) = ((x * 255) / width) as u8;     // B
+                *p.add(i + 1) = 0;                          // G
+                *p.add(i + 2) = ((y * 255) / height) as u8; // R
+                *p.add(i + 3) = 0xFF;                       // X
+            }
+        }
+    }
+    eprintln!("BL5139: fbdev test pattern written ({}x{})", width, height);
+    // BL5139: also write to /dev/ttyS0 directly so QEMU serial capture sees it
+    if let Ok(mut tty) = std::fs::OpenOptions::new().write(true).open("/dev/ttyS0") {
+        use std::io::Write;
+        let _ = writeln!(tty, "BL5139-FBDEV: test pattern written {}x{} stride={}", width, height, stride);
+    }
+    Some(FbdevScanout {
+        ptr: ptr as *mut u8,
+        len,
+        width,
+        height,
+        stride,
+        fd,
+    })
+}
+
 /// The headless backend: no display, no seat. Frames are composed with `SANKASI_HEADLESS_COMPOSE=1`.
 pub fn init_headless(state: &mut CompositorState) -> Result<BackendHandle> {
     // BL5139: when called as a GPU fallback (bochs-drm, qxl, vmwgfx, simpledrm, or GPU init
@@ -6426,7 +6722,23 @@ pub fn init_headless(state: &mut CompositorState) -> Result<BackendHandle> {
         unsafe { std::env::set_var("SANKASI_HEADLESS_COMPOSE", "1") };
         info!("BL5139: SANKASI_HEADLESS_COMPOSE=1 enabled for GPU fallback composition");
     }
-    let output_size = (state.output.physical_size.0, state.output.physical_size.1);
+    // BL5139: open fbdev FIRST so we can use its native resolution as the
+    // composition size. /dev/fb0 on bochs-drm is typically 1280x800 while
+    // probe_drm_mode may report 1920x1080; composing at the wrong size means
+    // pixels never land in the visible framebuffer region.
+    let fbdev = open_fbdev_scanout((state.output.physical_size.0, state.output.physical_size.1));
+    let output_size = if let Some(ref fb) = fbdev {
+        info!(
+            "BL5139: overriding headless output_size to match /dev/fb0: {}x{} (was {}x{})",
+            fb.width, fb.height, state.output.physical_size.0, state.output.physical_size.1
+        );
+        // Update state.output so composition, layout and cursor mapping all use
+        // the fbdev-native resolution.
+        state.output.physical_size = (fb.width, fb.height);
+        (fb.width, fb.height)
+    } else {
+        (state.output.physical_size.0, state.output.physical_size.1)
+    };
     let logical = state.output.logical_size();
     let input_seat = InputSeat::new_test(logical.0, logical.1);
     // Row 868: seed OutputManager even in headless mode so coordinate mapping
@@ -6474,6 +6786,7 @@ pub fn init_headless(state: &mut CompositorState) -> Result<BackendHandle> {
         flip: None,
         presented: None,
         target_timestamp_available: true, // BL1864: headless always has a target by default
+        fbdev,
     })
 }
 
@@ -6674,6 +6987,7 @@ mod tests {
             flip: None,
             presented: None,
             target_timestamp_available: true,
+        fbdev: None,
         };
 
         handle
@@ -6736,6 +7050,7 @@ mod tests {
             flip: None,
             presented: None,
             target_timestamp_available: true,
+        fbdev: None,
         };
 
         let fc_before = handle.frame_count;
@@ -6800,6 +7115,7 @@ mod tests {
             flip: None,
             presented: None,
             target_timestamp_available: true,
+        fbdev: None,
         };
 
         // Pre-compute the scene key so present_frame sees an unchanged scene
@@ -6883,6 +7199,7 @@ mod tests {
             flip: None,
             presented: None,
             target_timestamp_available: true,
+        fbdev: None,
         };
 
         handle.scene = crate::windows::scene_key(&state);
@@ -6968,6 +7285,7 @@ mod tests {
             flip: None,
             presented: None,
             target_timestamp_available: true,
+        fbdev: None,
             gpu: None,
             gpu_recovery: Default::default(),
             gpu_checked: false,
@@ -7066,6 +7384,7 @@ mod tests {
             flip: None,
             presented: None,
             target_timestamp_available: true,
+        fbdev: None,
         };
 
         // Run 60 frames to trigger the timing report.
@@ -7123,6 +7442,7 @@ mod tests {
             flip: None,
             presented: None,
             target_timestamp_available: true,
+        fbdev: None,
         };
 
         for _ in 0..150 {
@@ -7283,6 +7603,7 @@ mod tests {
             flip: None,
             presented: None,
             target_timestamp_available: true,
+        fbdev: None,
         };
         assert!(!handle.skip_secondaries, "must default to false");
         handle.set_skip_secondaries(true);
@@ -7581,6 +7902,7 @@ mod tests {
             flip: None,
             presented: None,
             target_timestamp_available: true,
+        fbdev: None,
         };
 
         // take_compose_stats returns the accumulated count and resets it.
@@ -7643,6 +7965,7 @@ mod tests {
             flip: None,
             presented: None,
             target_timestamp_available: true,
+        fbdev: None,
         };
 
         // Simulate exactly one client commit (no input): mark_dirty once.
@@ -8042,6 +8365,7 @@ mod d09_flip_pacing_tests {
             flip: None,
             presented: None,
             target_timestamp_available: true,
+        fbdev: None,
         }
     }
 

@@ -25,7 +25,8 @@ fn bl2629_the_four_formats_are_read_from_desktop_json() {
     assert_eq!(with_config(r#"{"clock_format": "system", "clock_format_24h": false}"#, |f| f), ClockFormat::Twelve, "system follows the locale's answer");
     assert_eq!(with_config(r#"{"clock_format": "system", "clock_format_24h": true}"#, |f| f), ClockFormat::TwentyFour);
     assert_eq!(with_config(r#"{"clock_format_24h": false}"#, |f| f), ClockFormat::Twelve, "an older file with only the boolean still works");
-    assert_eq!(with_config("{}", |f| f), ClockFormat::TwentyFour);
+    // BL5175 (reopened): the owner preference is 12-hour, so with no setting the default is Twelve
+    assert_eq!(with_config("{}", |f| f), ClockFormat::Twelve);
 }
 
 #[test]
@@ -40,9 +41,9 @@ fn bl2629_a_custom_pattern_is_what_the_clock_shows() {
     // a pattern chrono cannot format never reaches the bar: the 24-hour form instead
     let (fmt, text) = with_config(r#"{"clock_format": "custom", "clock_custom": "%Q broken"}"#, |f| (f, clock_text(&at(), f)));
     assert_ne!(fmt, ClockFormat::Custom);
-    // BL4399/BL5144: clock format changed from 'Wed DD Mon' to 'Month DD'
+    // BL5175 (reopened): an invalid custom pattern falls back to the default format, which is 12-hour
     // BL5144: default clock mode is TimeOnly — time only, no date
- assert_eq!(text, "14:30");
+    assert_eq!(text, "2:30 PM");
     assert!(!valid_pattern("%Q") && !valid_pattern("") && valid_pattern("%H:%M"));
 }
 

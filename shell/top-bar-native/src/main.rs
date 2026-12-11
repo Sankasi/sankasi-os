@@ -38,6 +38,7 @@ mod bl2719_tests;
 #[cfg(test)]
 #[path = "bl5102_tests.rs"]
 mod bl5102_tests;
+mod bl5217_tests;
 #[cfg(test)]
 mod bl4215_tests;
 #[cfg(test)]
@@ -58,6 +59,8 @@ mod bl2819_wiring_tests;
 mod bl2911_contrast;
 /// BL2914: notification toast contrast enforcement for dark mode.
 mod bl2914_toast_contrast;
+/// BL5251: glass notification toast banners (transient overlays on notification arrival).
+pub(crate) mod notif_toast;
 /// BL5073 (loop21/notif-centre-readability): group glass capsules, AA card text contrast on the glass, and an explicit Clear-list scope.
 mod bl5073_tests;
 #[cfg(test)]
@@ -316,6 +319,20 @@ fn main() -> Result<()> {
             for g in crate::bl2819_notif_a11y::group_by_app(&arrivals) {
                 state.notif_announcer.announce_group(&g);
             }
+            // BL5251: enqueue glass toast banners for each new notification arrival.
+            // Do Not Disturb suppresses toasts (the notification is held back, not shown).
+            if !state.dnd_enabled {
+                for n in notifs.iter().filter(|n| !n.read && !known.contains(&n.id)) {
+                    let actions: Vec<String> = n.actions.iter()
+                        .enumerate()
+                        .filter(|(i, _)| i % 2 == 1) // odd indices are labels (key, label, key, label...)
+                        .map(|(_, l)| l.clone())
+                        .collect();
+                    state.notif_toasts.push(crate::notif_toast::Toast::new(
+                        n.id, n.app_name.clone(), n.summary.clone(), n.body.clone(), actions,
+                    ));
+                }
+            }
             state.notifications = notifs;
             state.refresh_notif_heights();
             state.dirty = true;
@@ -323,6 +340,10 @@ fn main() -> Result<()> {
             if state.popup_kind() == Some(crate::popup::PopupKind::Notifications) {
                 state.popup_dirty = true;
             }
+        }
+        // BL5251: tick toast queue — dismiss dwell-expired toasts, remove finished exits, keep redrawing while active.
+        if state.notif_toasts.tick() {
+            state.dirty = true;
         }
         // the focused app's notifications are read by being in front of it
         if !state.focused_app_id.is_empty() {
@@ -831,6 +852,8 @@ mod bl3282_tests;
 #[cfg(test)]
 mod bl3117_tests;
 #[cfg(test)]
+mod bl5561_tests;
+#[cfg(test)]
 mod bl2945_tests;
 #[cfg(test)]
 mod bl3907_tests;
@@ -851,4 +874,6 @@ mod bl5169_tests;
 mod bl3412_ctrl_n_wiring;
 #[cfg(test)]
 mod bl5187_tests;
+#[cfg(test)]
+mod bl5320_tests;
 

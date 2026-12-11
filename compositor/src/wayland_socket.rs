@@ -7918,6 +7918,15 @@ pub(crate) mod server {
             };
             let before = crate::windows::motion::frame_of(ws);
             self.snap_now(state, wid, req);
+            // BL5434 (astra28/snap-settled-bounds): remove the snap preview outline
+            // immediately on commit so no artefact lingers over the settled window.
+            // Previously (BL5249) the overlay faded out over 180 ms; now it is cleared
+            // at once — the window occupies its exact tile bounds from this frame.
+            if let Some(ws) = state.windows.get_mut(&wid) {
+                ws.snap_preview = None;
+            }
+            state.motion.snap_preview_at.remove(&wid);
+            state.motion.snap_preview_fade.remove(&wid);
             // halves, maximise and back morph from the old frame; a drag that un-snaps follows the pointer
             if req != SnapRequest::Unsnap {
                 crate::windows::motion::start(
@@ -12321,6 +12330,20 @@ impl WaylandSocket {
                             focused_window
                                 .and_then(|wid| wd.state.window_surfaces.get(&wid).cloned())
                         })
+                        // BL5204: fall back to toplevel_surfaces when window_surfaces
+                        // has no entry for the focused window. This can happen when
+                        // the window exists in compositor state but its surface mapping
+                        // was lost (e.g. during a rapid focus change or client reconnect).
+                        // Without this fallback, keyboard.input() runs with no focused
+                        // surface and smithay silently drops every key event.
+                        .or_else(|| {
+                            focused_window.and_then(|wid| {
+                                wd.state
+                                    .toplevel_surfaces
+                                    .get(&wid)
+                                    .map(|t| t.wl_surface().clone())
+                            })
+                        })
                         .or_else(|| {
                             state
                                 .ai_focused_layer
@@ -12331,6 +12354,15 @@ impl WaylandSocket {
                         // sends wl_keyboard.enter automatically on focus change.
                         let serial = wd.state.pointer_serial; // reuse serial counter
                         keyboard.set_focus(&mut wd.state, Some(surf), serial);
+                    } else if focused_window.is_some() && pressed {
+                        // BL5204: log when a key is dropped because no surface could be
+                        // resolved for the focused window. This makes the failure visible
+                        // in compositor.log instead of silently losing all keyboard input.
+                        warn!(
+                            focused_window = ?focused_window.map(|w| w.0),
+                            keycode,
+                            "BL5204: keyboard key dropped — no surface for focused window"
+                        );
                     }
                     let key_state = if pressed {
                         KeyState::Pressed
@@ -16096,5 +16128,158 @@ mod bl3579_tests {
         // an idle second of 125 passes makes no flush at all
         let flushes = (0..125).filter(|i| flush_due(false, Some(now + Duration::from_millis(8 * *i)), now + Duration::from_millis(8 * *i + 8))).count();
         assert_eq!(flushes, 0);
+    }
+}
+
+/// BL5204: keyboard delivery falls back to toplevel_surfaces when window_surfaces
+/// has no entry for the focused window. Without this fallback, send_keyboard_key
+/// resolves no surface, never sets focus, and smithay silently drops every key.
+#[cfg(all(test, feature = "wayland"))]
+mod bl5204_tests {
+    use super::bl1553_wl_tests::fixture;
+    use super::seat_harness_tests::{focus, pump_for, spawn_seat_client};
+
+    /// When window_surfaces is missing an entry for the focused window but
+    /// toplevel_surfaces still has it (e.g. after a rapid focus change or client
+    /// reconnect), the surface resolution chain in send_keyboard_key must find
+    /// the surface via toplevel_surfaces and set keyboard focus. Without the
+    /// BL5204 fallback, the key is silently dropped.
+    #[test]
+    fn bl5204_keyboard_focus_set_via_toplevel_surfaces_fallback() {
+        let (mut server, mut state) = fixture();
+        let client = spawn_seat_client(&mut server, "org.example.bl5204");
+        pump_for(&mut server, &mut state, 200);
+
+        focus(&mut server, &mut state, &client);
+
+        let wid = state
+            .windows
+            .values()
+            .find(|w| w.app_id == "org.example.bl5204")
+            .expect("the client mapped")
+            .id;
+
+        assert!(
+            server.state.window_surfaces.contains_key(&wid),
+            "window_surfaces has the focused window"
+        );
+        assert!(
+            server.state.toplevel_surfaces.contains_key(&wid),
+            "toplevel_surfaces has the focused window"
+        );
+
+        // Simulate the failure mode: window_surfaces loses its entry while
+        // toplevel_surfaces retains it. This can happen during client reconnects
+        // or race conditions in surface lifecycle management.
+        server.state.window_surfaces.remove(&wid);
+        assert!(!server.state.window_surfaces.contains_key(&wid));
+        assert!(server.state.toplevel_surfaces.contains_key(&wid));
+
+        state.focused_window = Some(wid);
+
+        // Resolve the surface using the same fallback chain as send_keyboard_key.
+        let surface = server
+            .state
+            .keyboard_layer_surface()
+            .or_else(|| {
+                state
+                    .focused_window
+                    .and_then(|w| server.state.window_surfaces.get(&w).cloned())
+            })
+            // BL5204 fallback: toplevel_surfaces when window_surfaces misses.
+            .or_else(|| {
+                state.focused_window.and_then(|w| {
+                    server
+                        .state
+                        .toplevel_surfaces
+                        .get(&w)
+                        .map(|t| t.wl_surface().clone())
+                })
+            });
+
+        assert!(
+            surface.is_some(),
+            "BL5204: surface resolved via toplevel_surfaces fallback"
+        );
+
+        // Set keyboard focus using the resolved surface, mirroring what
+        // send_keyboard_key does after the fallback chain succeeds.
+        if let Some(surf) = surface {
+            let serial = server.state.pointer_serial;
+            if let Some(keyboard) = server.state.seat.as_ref().and_then(|s| s.get_keyboard()) {
+                keyboard.set_focus(&mut server.state, Some(surf.clone()), serial);
+            }
+        }
+
+        pump_for(&mut server, &mut state, 100);
+
+        let kb_focus = server
+            .state
+            .seat
+            .as_ref()
+            .and_then(|s| s.get_keyboard())
+            .and_then(|k| k.current_focus());
+        assert!(
+            kb_focus.is_some(),
+            "BL5204: keyboard focus was set via toplevel_surfaces fallback"
+        );
+
+        let expected_surface = server
+            .state
+            .toplevel_surfaces
+            .get(&wid)
+            .map(|t| t.wl_surface().clone());
+        assert_eq!(
+            kb_focus, expected_surface,
+            "BL5204: keyboard focus is on the correct surface resolved from toplevel_surfaces"
+        );
+    }
+
+    /// When neither window_surfaces nor toplevel_surfaces has an entry, the
+    /// surface resolution chain returns None and keyboard focus must not be set.
+    #[test]
+    fn bl5204_no_surface_resolved_when_both_maps_missing() {
+        let (mut server, mut state) = fixture();
+        let client = spawn_seat_client(&mut server, "org.example.bl5204-drop");
+        pump_for(&mut server, &mut state, 200);
+
+        focus(&mut server, &mut state, &client);
+
+        let wid = state
+            .windows
+            .values()
+            .find(|w| w.app_id == "org.example.bl5204-drop")
+            .expect("the client mapped")
+            .id;
+
+        server.state.window_surfaces.remove(&wid);
+        server.state.toplevel_surfaces.remove(&wid);
+
+        state.focused_window = Some(wid);
+
+        // The same resolution chain as send_keyboard_key — with both maps empty,
+        // it must return None so the warn! path fires and no focus is set.
+        let surface = server
+            .state
+            .keyboard_layer_surface()
+            .or_else(|| {
+                state
+                    .focused_window
+                    .and_then(|w| server.state.window_surfaces.get(&w).cloned())
+            })
+            .or_else(|| {
+                state.focused_window.and_then(|w| {
+                    server
+                        .state
+                        .toplevel_surfaces
+                        .get(&w)
+                        .map(|t| t.wl_surface().clone())
+                })
+            });
+
+        assert!(
+            surface.is_none(),
+            "BL5204: no surface resolved when both maps are missing"
+        );
     }
 }

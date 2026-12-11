@@ -8,7 +8,7 @@ use crate::rule_editor::{RuleEditor, ACTIONS, F_ACTION, F_TIME, F_TRIGGER, LABEL
 const ROW: i32 = 40;
 
 pub fn draw(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, ed: &RuleEditor, w: u32, h: u32) {
-    draw_modal_backdrop(buf, w, h);
+    draw_modal_backdrop(buf, theme, w, h);
     let (dw, dh) = (700u32, 650u32);
     let (dx, dy) = draw_dialog_box(buf, theme, w, h, dw, dh);
     let fg = theme.fg;

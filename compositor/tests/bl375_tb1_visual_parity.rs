@@ -318,3 +318,48 @@ fn bl375_summarise_with_diffs_is_fail() {
     assert!(report.contains("1/"), "report must include pixel count");
     assert!(report.contains("(10,5)"), "report must include sample coordinate");
 }
+/// BL4977 (loop14/bar-stray-mark): the top bar must have no stray marks between
+/// items. Before this fix, the default cursor position (output centre) painted a
+/// white arrow glyph over the bar's centre in every capture. The cursor is now
+/// only drawn after real pointer motion, so the bar is clean at startup.
+#[test]
+fn bl4977_no_stray_marks_between_bar_items_at_startup() {
+    let st = CompositorState::new(OutputConfig {
+        name: "BL4977".into(),
+        physical_size: (W, H),
+        scale: 1.0,
+        refresh_hz: 60,
+        transform: sankasi_compositor::output::Transform::Normal,
+    });
+    // pointer_has_moved defaults to false: no cursor should be drawn
+    assert!(
+        !st.pointer_has_moved,
+        "BL4977: pointer_has_moved must default to false"
+    );
+    let frame = shell::capture_screenshot(&st).expect("capture_screenshot must succeed");
+    assert_eq!(frame.len(), (W as usize) * (H as usize) * 4);
+    // Scan the top bar strip (y=0..28) for any bright white pixels that would
+    // indicate a stray cursor or other unexpected glyph between bar items.
+    let mut stray_white = 0u32;
+    let mut first: Option<(u32, u32)> = None;
+    for y in 0..28u32 {
+        for x in 0..W {
+            let i = ((y * W + x) * 4) as usize;
+            let (r, g, b) = (frame[i], frame[i + 1], frame[i + 2]);
+            // Pure white or near-white pixels are not part of any bar element
+            if r > 240 && g > 240 && b > 240 {
+                stray_white += 1;
+                if first.is_none() {
+                    first = Some((x, y));
+                }
+            }
+        }
+    }
+    assert_eq!(
+        stray_white, 0,
+        "BL4977: {} stray white pixels in the top bar at startup (first at {:?}) — the centred default cursor must not paint",
+        stray_white, first
+    );
+}
+
+

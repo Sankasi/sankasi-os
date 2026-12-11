@@ -262,7 +262,7 @@ pub fn draw_recent_searches(
     }
     // "Clear history" link
     let (cx, cy, cw, ch) = clear_history_rect(fx, search_bottom, history.len());
-    let clear_hover = hover.map_or(false, |h| h == usize::MAX);
+    let clear_hover = hover.is_some_and(|h| h == usize::MAX);
     if clear_hover {
         sankasi_toolkit::controls::draw_hover_row(buf, theme, cx - 4, cy, cw + 8, ch, 1.0);
     }

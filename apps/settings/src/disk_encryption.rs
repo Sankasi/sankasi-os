@@ -80,9 +80,7 @@ pub fn parse_luks_dump(dump: &str, device: &str) -> Option<LuksVolume> {
         } else if trimmed.starts_with("Status:") && trimmed.contains("Inactive") {
             // This slot was counted as active above; correct to inactive.
             // Handles variable whitespace: "Status: Inactive", "Status:     Inactive", etc.
-            if slots_used > 0 {
-                slots_used -= 1;
-            }
+            slots_used = slots_used.saturating_sub(1);
         } else if trimmed.starts_with("Status:") && trimmed.contains("Active") {
             // Explicit active confirmation (already counted via slot header).
         } else if trimmed.contains("tpm2") || trimmed.contains("TPM2") {

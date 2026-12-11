@@ -51,6 +51,8 @@ mod ui_browse;
 mod v3_discover;
 #[cfg(test)]
 mod bl5282_tests;
+#[cfg(test)]
+mod bl5294_tests;
 mod ui_categories;
 mod ui_app_page;
 mod ui_gallery;
@@ -899,7 +901,8 @@ fn main() {
                         needs_redraw = true;
                     } else if state.active_tab == state::Tab::Browse && state.home_visible() {
                         let (ww, wh) = renderer.size();
-                        needs_redraw |= state.scroll_home((*dy * 40.0).round() as i32, ww, wh);
+                        // BL5282: v3 Discover uses its own vertical scroll
+                        needs_redraw |= state.scroll_v3_discover((*dy * 40.0).round() as i32, ww, wh);
                     } else if state.active_tab == state::Tab::Updates {
                         state.scroll_updates(*dy as i32 * 6);
                         needs_redraw = true;
@@ -1023,6 +1026,8 @@ fn main() {
             }
             font.set_size(sankasi_toolkit::BODY_SIZE * theme.text_scale);
             state.tick_progress(std::time::Instant::now(), theme.reduce_motion);
+            // BL5282: advance hero carousel every 6s when not paused
+            state.tick_v3_hero_carousel(std::time::Instant::now());
             // the sidebar is a vibrancy region: the compositor frosts the desktop under it and the frame leaves its background
             // transparent (the Argb frame of `matte_frame`); not under Reduce transparency, nor where the compositor has no
             // vibrancy protocol (then the frame is the opaque glass-tint one, as before)
@@ -1044,9 +1049,11 @@ fn main() {
             a11y_pub.publish(&tree);
             a11y.publish(&tree);
             let tb = window.titlebar_buttons();
-            // BL4416: the whole window is glass (the toolkit's one glass helper): no vibrancy region, the acrylic lies under every transparent pixel
+            // BL5167 (VERIFY FAIL fix): do NOT clear vibrancy regions here — the card
+            // regions declared above must persist through glass_frame → present_argb
+            // so the compositor draws frosted card glass on the GPU path. Clearing
+            // them before presentation caused cards to render as flat panes.
             if sankasi_toolkit::vibrancy::glass_wanted(window.vibrancy_supported(), &theme) {
-                window.set_vibrancy(&[]);
                 let argb = if unified {
                     sankasi_toolkit::vibrancy::glass_argb(&mut full, &mut glass_white, &theme, |b, t| {
                         draw_frame(&mut renderer, t, &mut font, &state);
@@ -2500,3 +2507,51 @@ mod bl4416_glass_tests {
 #[cfg(test)]
 #[path = "bl4897_tests.rs"]
 mod bl4897_tests;
+
+/// BL5167 (VERIFY FAIL fix): structural test verifying the Store does NOT
+/// clear vibrancy regions before presentation in the glass path. The previous
+/// code called `window.set_vibrancy(&[])` inside the glass_wanted branch,
+/// which wiped all declared card regions so the compositor never saw them
+/// and cards rendered as flat panes instead of frosted glass.
+#[cfg(test)]
+mod bl5167_store_vibrancy_persistence_tests {
+    #[test]
+    fn bl5167_store_does_not_clear_vibrancy_in_glass_path() {
+        let src = include_str!("main.rs");
+        // Find the glass_wanted branch in the event loop.
+        let glass_start = src.find("glass_wanted(window.vibrancy_supported()")
+            .expect("BL5167: glass_wanted check must exist");
+        // Find the next major branch boundary (else if / else) to bound the glass block.
+        let after = &src[glass_start..];
+        let mut depth = 0i32;
+        let mut block_end = 0;
+        for (i, ch) in after.char_indices() {
+            if ch == '{' { depth += 1; }
+            if ch == '}' {
+                depth -= 1;
+                if depth == 0 { block_end = i + 1; break; }
+            }
+        }
+        let glass_block = &after[..block_end];
+        // The glass block must NOT contain set_vibrancy(&[]) — that was the bug.
+        assert!(
+            !glass_block.contains("set_vibrancy(&[])"),
+            "BL5167: glass path must NOT clear vibrancy regions with set_vibrancy(&[])"
+        );
+    }
+
+    #[test]
+    fn bl5167_store_declares_card_regions_before_glass_path() {
+        let src = include_str!("main.rs");
+        // Card regions must be declared with MATERIAL_CARD (material 4).
+        assert!(
+            src.contains("MATERIAL_CARD"),
+            "BL5167: Store must declare MATERIAL_CARD vibrancy regions"
+        );
+        // Regions must be passed to set_vibrancy with a non-empty slice.
+        assert!(
+            src.contains("set_vibrancy(&regions)"),
+            "BL5167: Store must pass declared regions to set_vibrancy"
+        );
+    }
+}

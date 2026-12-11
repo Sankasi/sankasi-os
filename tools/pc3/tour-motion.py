@@ -246,6 +246,25 @@ def cmd_swap(args):
     print(state["wallpapers"][1][0])
 
 
+def cmd_swap_to(args):
+    """BL5149 (loop50/motion-mid-duplicate): swap to a specific wallpaper index
+    (0 = A, 1 = B). The plain `swap` always goes to B, which is a no-op when B
+    is already displayed — producing a byte-identical capture. This command lets
+    the tour swap back to A under reduce_motion so the reduced capture shows a
+    visually distinct wallpaper from the settled (B) capture."""
+    state = load_state()
+    idx = int(args.index)
+    if idx < 0 or idx >= len(state.get("wallpapers", [])):
+        fail("swap-to index %d out of range (have %d wallpapers)" % (idx, len(state.get("wallpapers", []))))
+    cfg_path = Path(state["config_path"])
+    cfg = read_config(cfg_path)
+    apply_wallpaper(cfg, state, idx)
+    write_config(cfg_path, cfg)
+    poke_compositor()
+    wait_wallpaper(state["wallpapers"][idx][0])
+    print(state["wallpapers"][idx][0])
+
+
 def cmd_reduce(args):
     state = load_state()
     cfg_path = Path(state["config_path"])
@@ -291,13 +310,15 @@ def main():
     sub = p.add_subparsers(dest="cmd", required=True)
     sub.add_parser("begin", help="install the detailed wallpapers, record the original state")
     sub.add_parser("swap", help="switch to the second wallpaper (starts a fade)")
+    swap_to = sub.add_parser("swap-to", help="BL5149: switch to a specific wallpaper index (0=A, 1=B)")
+    swap_to.add_argument("index", help="wallpaper index to switch to")
     red = sub.add_parser("reduce", help="set reduce_motion on or off")
     red.add_argument("mode", choices=("on", "off"))
     sub.add_parser("settled", help="wait until no fade is in progress")
     sub.add_parser("end", help="restore the original desktop.json and clean up")
     args = p.parse_args()
-    {"begin": cmd_begin, "swap": cmd_swap, "reduce": cmd_reduce,
-     "settled": cmd_settled, "end": cmd_end}[args.cmd](args)
+    {"begin": cmd_begin, "swap": cmd_swap, "swap-to": cmd_swap_to,
+     "reduce": cmd_reduce, "settled": cmd_settled, "end": cmd_end}[args.cmd](args)
 
 
 if __name__ == "__main__":

@@ -37,6 +37,7 @@ pub mod fractional_text;
 pub mod typography;
 pub mod icons;
 pub mod icon_theme;
+pub mod files_icons;
 /// The cursor theme loader lives in its own crate (the compositor uses it without the toolkit); re-exported here for the apps.
 pub use sankasi_cursor as cursor_theme;
 /// The sound theme and `play_event` live in the `sankasi-sound` crate (no wayland dependencies, so the compositor can use it too).

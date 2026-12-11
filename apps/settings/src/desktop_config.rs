@@ -93,7 +93,7 @@ pub fn sanitized_shortcuts(list: Vec<CompositorShortcut>) -> (Vec<CompositorShor
             repaired += 1;
             continue;
         }
-        let is_default = defaults.iter().any(|d| *d == s);
+        let is_default = defaults.contains(&s);
         if is_default || shortcut_problem(&out, &s.action, s.key, s.ctrl, s.shift, s.super_key, s.alt).is_none() {
             out.push(s);
         } else if let Some(d) = defaults.iter().find(|d| d.action == s.action) {
@@ -1355,7 +1355,7 @@ pub fn available_resolutions() -> Vec<(u32, u32)> {
 
 /// "1920x1080", "1920x1080@60" or "1920x1080p60" -> (1920, 1080).
 pub fn parse_mode_resolution(line: &str) -> Option<(u32, u32)> {
-    let wh = line.trim().split(|c| c == '@' || c == 'p' || c == 'i').next()?;
+    let wh = line.trim().split(['@', 'p', 'i']).next()?;
     let (w, h) = wh.split_once('x')?;
     Some((w.parse().ok()?, h.parse().ok()?))
 }
@@ -1940,8 +1940,7 @@ pub fn pretty_connector(name: &str) -> String {
     if n.starts_with("eDP") || n.starts_with("LVDS") || n.starts_with("DSI") {
         return "Built-in display".to_string();
     }
-    let n = n.replacen("HDMI-A-", "HDMI-", 1).replacen("HDMI-B-", "HDMI-", 1).replacen("DVI-D-", "DVI-", 1).replacen("DVI-I-", "DVI-", 1);
-    n
+    n.replacen("HDMI-A-", "HDMI-", 1).replacen("HDMI-B-", "HDMI-", 1).replacen("DVI-D-", "DVI-", 1).replacen("DVI-I-", "DVI-", 1)
 }
 
 /// The monitor name from an EDID block: the "display product name" descriptor (tag 0xFC), else the 3-letter vendor id
@@ -5566,7 +5565,7 @@ pub fn user_font_files() -> Vec<(String, std::path::PathBuf)> {
             .unwrap_or_default();
         result.push((family, path));
     }
-    result.sort_by(|a, b| a.0.to_lowercase().cmp(&b.0.to_lowercase()));
+    result.sort_by_key(|a| a.0.to_lowercase());
     result
 }
 

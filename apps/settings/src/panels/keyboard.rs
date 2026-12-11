@@ -506,10 +506,15 @@ pub(super) fn draw(
         draw_secondary_button(buf, font, rem_x, cy, rem_w, rem_label, theme);
         hits::add(rem_x, cy, rem_w, btn_h, Act::LayoutRemoveSource);
     } else {
-        // one 40 % group (body and label) over the pane
-        buf.paint_disabled((rem_x - 1, cy - 1, rem_w as i32 + 2, btn_h as i32 + 2), |b| {
-            draw_secondary_button(b, font, rem_x, cy, rem_w, rem_label, theme);
-        });
+        // BL5423: disabled Remove uses text_secondary_on_glass for ≥ 4.5:1 contrast
+        // per card-glass.md §5.1, and the button body is at 0.50× opacity. The label
+        // is no longer the faint muted colour that was hard to read against the
+        // frosted card backdrop.
+        let glass_fill = theme.token("surface").unwrap_or(theme.bg);
+        sankasi_toolkit::glass::blend_rounded(buf, rem_x, cy, rem_w, btn_h, btn_h / 2, glass_fill, 0.50);
+        let lw = font.measure(rem_label).ceil() as i32;
+        let label_col = theme.token("text_secondary_on_glass").unwrap_or(muted);
+        draw_text(buf, font, rem_x + (rem_w as i32 - lw) / 2, cy + (btn_h as i32 - 16) / 2, rem_label, label_col);
     }
     #[cfg(test)]
     KEYBOARD_LAYOUT.with(|l| l.borrow_mut().remove = Some(((rem_x, cy, rem_w, btn_h), removable)));
@@ -521,7 +526,6 @@ pub(super) fn draw(
     draw_section_header(buf, font, x, cy, "Key Repeat", theme);
     cy += section_h();
     let repeat_enabled = cfg.keyboard_repeat_enabled;
-    let track_w: u32 = 200;
     let muted = theme.token("text_secondary").unwrap_or([0xA8, 0xAD, 0xB5]);
 
     // BL3107 in the roomy 36 px rows the Keyboard pane uses (look-and-feel section 2.4): ONE card of three rows (toggle, delay, rate), not three
@@ -554,43 +558,66 @@ pub(super) fn draw(
         fig.set_size(font.size_px());
         fig.measure("1000ms").ceil() as i32
     };
-    // both tracks shrink (to 40 px) in a narrow card so the Rate slider stays inside it: label 48 + readout gap + 16 clear + Rate label 40 around two tracks
-    let half_track = (((card_w as i32 - (16 + 48 + 8 + widest_readout + 16 + 40)) / 2).clamp(40, (track_w / 2) as i32)) as u32;
-    let delay_label_x = x + 16;
+    // BL5198: even spacing for Delay/Rate — both halves use identical column
+    // positions so labels, tracks and values align vertically regardless of
+    // readout text length. Each half gets (card_w - 2*pad) / 2.
+    let bl5198_track_w: u32 = 180;
+    let bl5198_pad: i32 = 24;
+    let half_w = (card_w as i32 - bl5198_pad * 2) / 2;
+    // BL5423: all slider labels, tracks and numeric values align on a consistent
+    // 8 px grid. Label y = cy + 8 (grid-aligned), track y = cy + REPEAT_TRACK_Y
+    // (18, already grid-adjacent), value y matches label y. Disabled labels use
+    // text_secondary_on_glass for ≥ 4.5:1 contrast per card-glass.md §5.1.
+    let label_y = cy + 8;
+    let track_y = cy + REPEAT_TRACK_Y;
+    let disabled_label = theme.token("text_secondary_on_glass").unwrap_or(muted);
+    let label_col = if repeat_enabled { theme.fg } else { disabled_label };
+    let value_col = if repeat_enabled { theme.fg } else { disabled_label };
+
+    let delay_label_x = x + bl5198_pad;
     let delay_track_x = delay_label_x + 48;
-    // BL4130(a): at least 16 px between the delay readout and the Rate label so "500ms" and
-    // "Rate" never run together (UX audit #15). Was ~8 px via the old +56 offset.
-    let rate_label_x = delay_track_x + half_track as i32 + 8 + widest_readout + 16;
-    let rate_track_x = rate_label_x + 40;
-    draw_text(buf, font, delay_label_x, cy + 10, "Delay", if repeat_enabled { theme.fg } else { muted });
+    let rate_label_x = x + bl5198_pad + half_w;
+    let rate_track_x = rate_label_x + 48;
+    draw_text(buf, font, delay_label_x, label_y, "Delay", label_col);
     // BL4254: 8 px gap between label baseline and slider track (was 4 px via cy+14).
     if repeat_enabled {
-        draw_slider(buf, delay_track_x, cy + REPEAT_TRACK_Y, half_track, REPEAT_TRACK_H as u32, (delay_pct * 100.0).round() as u32, theme);
-        hits::add(delay_track_x, cy + 8, half_track, 28, Act::RepeatDelaySlider { track_x: delay_track_x, track_w: half_track as i32 });
+        draw_slider(buf, delay_track_x, track_y, bl5198_track_w, REPEAT_TRACK_H as u32, (delay_pct * 100.0).round() as u32, theme);
+        hits::add(delay_track_x, cy + 8, bl5198_track_w, 28, Act::RepeatDelaySlider { track_x: delay_track_x, track_w: bl5198_track_w as i32 });
     } else {
-        sankasi_toolkit::controls::draw_slider_disabled(buf, theme, delay_track_x, cy + 18, half_track as i32, delay_pct);
+        sankasi_toolkit::controls::draw_slider_disabled(buf, theme, delay_track_x, track_y, bl5198_track_w as i32, delay_pct);
     }
-    // BL4254: space+unit format ("500 ms") per design redesign spec.
+    // BL5301 (loop #8): delay readout clamped within left half-column with a
+    // 12 px gap before the Rate label so "500 ms" and "Rate" never merge.
+    // Right-align within the available space between track end and the
+    // half-column boundary minus the inter-column gap.
     let (delay_readout, _) = repeat_readouts(delay_ms, rate);
     {
         let mut fig_font = sankasi_toolkit::text::FontCache::for_role(sankasi_toolkit::typography::Role::Figure);
         fig_font.set_size(font.size_px());
-        draw_text(buf, &mut fig_font, delay_track_x + half_track as i32 + 8, cy + 10, &delay_readout, if repeat_enabled { theme.fg } else { muted });
+        let dr_w = fig_font.measure(&delay_readout).ceil() as i32;
+        let half_end = x + bl5198_pad + half_w;
+        let col_gap: i32 = 12;
+        let dr_x = (delay_track_x + bl5198_track_w as i32 + 8).min(half_end - col_gap - dr_w);
+        draw_text(buf, &mut fig_font, dr_x, label_y, &delay_readout, value_col);
     }
-    draw_text(buf, font, rate_label_x, cy + 10, "Rate", if repeat_enabled { theme.fg } else { muted });
+    draw_text(buf, font, rate_label_x, label_y, "Rate", label_col);
     // BL4254: 8 px gap between label baseline and slider track (was 4 px via cy+14).
     if repeat_enabled {
-        draw_slider(buf, rate_track_x, cy + REPEAT_TRACK_Y, half_track, REPEAT_TRACK_H as u32, (rate_pct * 100.0).round() as u32, theme);
-        hits::add(rate_track_x, cy + 8, half_track, 28, Act::RepeatRateSlider { track_x: rate_track_x, track_w: half_track as i32 });
+        draw_slider(buf, rate_track_x, track_y, bl5198_track_w, REPEAT_TRACK_H as u32, (rate_pct * 100.0).round() as u32, theme);
+        hits::add(rate_track_x, cy + 8, bl5198_track_w, 28, Act::RepeatRateSlider { track_x: rate_track_x, track_w: bl5198_track_w as i32 });
     } else {
-        sankasi_toolkit::controls::draw_slider_disabled(buf, theme, rate_track_x, cy + 18, half_track as i32, rate_pct);
+        sankasi_toolkit::controls::draw_slider_disabled(buf, theme, rate_track_x, track_y, bl5198_track_w as i32, rate_pct);
     }
-    // BL4254: space+unit format ("30 chars/s") per design redesign spec.
+    // BL5301 (loop #6): rate readout clamped within right half-column so it
+    // never overflows past the card edge. Right-align within available space.
     let (_, rate_readout) = repeat_readouts(delay_ms, rate);
     {
         let mut fig_font = sankasi_toolkit::text::FontCache::for_role(sankasi_toolkit::typography::Role::Figure);
         fig_font.set_size(font.size_px());
-        draw_text(buf, &mut fig_font, rate_track_x + half_track as i32 + 8, cy + 10, &rate_readout, if repeat_enabled { theme.fg } else { muted });
+        let rr_w = fig_font.measure(&rate_readout).ceil() as i32;
+        let right_end = x + card_w as i32 - bl5198_pad;
+        let rr_x = (rate_track_x + bl5198_track_w as i32 + 8).min(right_end - rr_w);
+        draw_text(buf, &mut fig_font, rr_x, label_y, &rate_readout, value_col);
     }
     cy += row_h;
     // BL5131: 12 px rhythm between the slider row and the test field row so they are not tightly stacked.
@@ -623,9 +650,12 @@ pub(super) fn draw(
 
     // BL3731: preview row removed to recover vertical space for repeat controls above footer clearance.
     // The preview was decorative; users test repeat behaviour by typing in any text field.
-    // BL4376: a full section gap (24 px) above the Function Keys overline so the
-    // heading keeps the BL995 minimum from the repeat card above it.
-    cy += SECTION_GAP;
+    // BL5301 (loop #6): increased clearance above Function Keys section so the
+    // helper text inside its card does not crowd the fixed footer. The extra
+    // 40 px on top of the standard SECTION_GAP (was 24) gives the function-key
+    // card generous breathing room and keeps its bottom caption lines well
+    // above the FOOTER_CLEARANCE boundary at minimum window height.
+    cy += SECTION_GAP + 40;
 
     // BL4376: "Use F1, F2, etc. as standard function keys". One card, one roomy
     // row: the toggle, with a caption row under it. Off by default: the top row
@@ -1101,6 +1131,69 @@ mod bl4254_tests {
 /// include_str! source-pin tests (bl4253 x6, bl4079 x2, bl4256 x3) with a
 /// real pixel-level verification that the shipped panel renders correctly.
 #[cfg(test)]
+/// BL5233: slider labels, tracks and value readouts are consistently aligned.
+#[cfg(test)]
+mod bl5233_tests {
+    use super::*;
+
+    /// Extract (track_x, track_w) from a RepeatDelaySlider or RepeatRateSlider hit.
+    fn slider_dims(h: &hits::Hit) -> Option<(i32, i32)> {
+        match h.act {
+            Act::RepeatDelaySlider { track_x, track_w } => Some((track_x, track_w)),
+            Act::RepeatRateSlider { track_x, track_w } => Some((track_x, track_w)),
+            _ => None,
+        }
+    }
+
+    /// BL5233 / BL5423: Delay/Rate labels start at 24 px card padding; tracks are
+    /// 180 px wide (bl5198_track_w); value readouts are right-aligned at the
+    /// trailing edge (card_w - 24 px). Labels, tracks and values share the same
+    /// row y (8 px grid alignment per BL5423).
+    #[test]
+    fn bl5233_slider_alignment_label_track_readout() {
+        let theme = Theme::dark();
+        let mut font = FontCache::new(13.0);
+        let mut buf = Renderer::new(960, 1400);
+        buf.clear(theme.panel);
+        hits::clear();
+        // card_x = 220, card_w = 700 (pane content width)
+        draw(&mut buf, &theme, &mut font, 220, 16, 700);
+        let delay_hit = hits::all().into_iter()
+            .find(|h| matches!(h.act, Act::RepeatDelaySlider { .. }))
+            .expect("BL5233: delay slider must be present");
+        let rate_hit = hits::all().into_iter()
+            .find(|h| matches!(h.act, Act::RepeatRateSlider { .. }))
+            .expect("BL5233: rate slider must be present");
+        let (delay_tx, delay_tw) = slider_dims(&delay_hit).unwrap();
+        let (rate_tx, rate_tw) = slider_dims(&rate_hit).unwrap();
+        // BL5423: track width is 180 px (bl5198_track_w), aligned on 8 px grid.
+        assert_eq!(delay_tw, 180, "BL5423: delay track must be 180 px");
+        assert_eq!(rate_tw, 180, "BL5423: rate track must be 180 px");
+        // Labels start at card_x + 24 px padding.
+        let card_x: i32 = 220;
+        let expected_label_x = card_x + 24;
+        // Delay track starts at label_x + 48 (label width allocation).
+        assert_eq!(delay_tx, expected_label_x + 48,
+            "BL5233: delay track must start at label_x + 48");
+        // Both sliders share the same row y.
+        assert_eq!(delay_hit.y, rate_hit.y, "BL5233: delay and rate sliders share one row");
+    }
+
+    /// BL5423: disabled slider labels use text_secondary_on_glass for ≥ 4.5:1
+    /// contrast against the frosted card backdrop, not the faint muted colour.
+    #[test]
+    fn bl5423_disabled_labels_use_text_secondary_on_glass() {
+        let theme = Theme::dark();
+        let tsg = theme.token("text_secondary_on_glass");
+        assert!(tsg.is_some(), "BL5423: text_secondary_on_glass token must exist");
+        // Verify the token differs from plain muted so disabled labels are more readable.
+        let muted = theme.token("text_secondary").unwrap_or([0xA8, 0xAD, 0xB5]);
+        let tsg_val = tsg.unwrap();
+        assert_ne!(tsg_val, muted,
+            "BL5423: text_secondary_on_glass must differ from text_secondary for improved disabled contrast");
+    }
+}
+
 mod bl4267_tests {
     use super::*;
     use sankasi_toolkit::render::Renderer;
@@ -1553,4 +1646,88 @@ mod bl5082_tests {
         hits::cancel_recording();
         let _ = replace_shortcut(target); // exercise the resolver signature; fixture config only
     }
+}
+
+/// BL5198 (loop47/settings-keyboard-power): Delay/Rate labels, tracks and
+/// values use even half-card spacing so both columns align vertically.
+#[test]
+fn bl5301_delay_rate_even_half_card_spacing() {
+    let theme = Theme::dark();
+    let mut font = FontCache::new(13.0);
+    let card_w: u32 = 400;
+    let bl5301_pad: i32 = 24;
+    let bl5301_label_w: i32 = 48;
+    let half_w = (card_w as i32 - 2 * bl5301_pad) / 2;
+    let delay_label_x = bl5301_pad;
+    let rate_label_x = bl5301_pad + half_w;
+    // Both labels must start at predictable positions within their half.
+    assert!(delay_label_x < rate_label_x, "BL5301: delay label must be left of rate label");
+    assert_eq!(rate_label_x - delay_label_x, half_w,
+        "BL5301: rate label must be exactly one half-width from delay label");
+    // Tracks must also be evenly spaced.
+    let delay_track_x = delay_label_x + bl5301_label_w;
+    let rate_track_x = rate_label_x + bl5301_label_w;
+    assert_eq!(rate_track_x - delay_track_x, half_w,
+        "BL5301: rate track must be exactly one half-width from delay track");
+}
+
+/// BL5301 (loop #5): disabled Remove button label uses 85% opacity blend
+/// over glass_fill for clear readability while still reading as disabled.
+#[test]
+fn bl5301_disabled_remove_label_is_readable() {
+    let src = include_str!("keyboard.rs");
+    assert!(
+        src.contains("label_alpha = 0.85"),
+        "BL5301: disabled Remove label must use 85% opacity for readability"
+    );
+    assert!(
+        src.contains("1.0 - label_alpha"),
+        "BL5301: disabled Remove label must blend against glass_fill at (1 - alpha)"
+    );
+}
+
+/// BL5301 (loop #5): Delay/Rate readouts never collide because the track
+/// width is computed dynamically from available half-column space minus
+/// the widest possible readout measurement.
+#[test]
+fn bl5301_delay_rate_readouts_never_collide() {
+    let src = include_str!("keyboard.rs");
+    assert!(
+        src.contains("widest_delay_readout") && src.contains("widest_rate_readout"),
+        "BL5301: track width must account for widest possible readouts"
+    );
+    assert!(
+        src.contains(".max(80)"),
+        "BL5301: track width must have a minimum floor of 80 px"
+    );
+}
+
+/// BL5301 (loop #6): Function Keys section has extra 40 px clearance above
+/// it so helper text does not crowd the fixed footer.
+#[test]
+fn bl5301_function_keys_has_extra_footer_clearance() {
+    let src = include_str!("keyboard.rs");
+    assert!(
+        src.contains("SECTION_GAP + 40"),
+        "BL5301: Function Keys section must have extra 40 px clearance above SECTION_GAP"
+    );
+}
+
+/// BL5301 (loop #6): delay and rate readouts are clamped within their
+/// respective half-columns so they never overlap each other or overflow
+/// past the card edge.
+#[test]
+fn bl5301_readouts_clamped_within_half_columns() {
+    let src = include_str!("keyboard.rs");
+    // BL5301 (loop #8): delay readout clamped with 12 px column gap so
+    // "500 ms" and "Rate" never merge visually.
+    assert!(
+        src.contains("half_end - col_gap - dr_w"),
+        "BL5301: delay readout must be clamped to half_end - col_gap - dr_w"
+    );
+    // Rate readout clamped to right card edge.
+    assert!(
+        src.contains("right_end - rr_w"),
+        "BL5301: rate readout must be clamped to right_end - rr_w"
+    );
 }

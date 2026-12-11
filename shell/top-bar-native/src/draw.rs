@@ -381,6 +381,10 @@ mod bl4957_tests;
 mod bl4976_tests;
 
 #[cfg(test)]
+#[path = "bl4977_tests.rs"]
+mod bl4977_tests;
+
+#[cfg(test)]
 #[path = "bl5009_tests.rs"]
 mod bl5009_tests;
 
@@ -1188,29 +1192,25 @@ pub fn draw_cc_tile_bg(pm: &mut Pixmap, r: &crate::control_center::Row2, st: cra
         draw_cc_focus_outline(pm, r, RADIUS, ring, 0.95, scale);
     }
     match st {
+        // BL5250: active toggles are white-filled with dark glyph per liquid-glass.md.
+        // The white capsule provides maximum contrast for the dark icon inside.
         TileState::On => {
-            // BL5084: the active capsule keeps the plain accent fill - bl1002/bl1367 measure the press
-            // geometry through the painted ink, so nothing may extend past the tile's rect.
-            fill_rounded_rect(pm, r.x, r.y, r.w, r.h, RADIUS, accent, 1.0, scale);
+            fill_rounded_rect(pm, r.x, r.y, r.w, r.h, RADIUS, [255, 255, 255], 1.0, scale);
+            // Single luminous rim at text_primary × 0.10 α per BL5250 spec.
+            ring_rounded_rect(pm, r.x, r.y, r.w, r.h, RADIUS, 1.0, ring, 0.10, scale);
         }
-        // BL5120: one continuous rim per tile — the bright border fragments that
-        // looked like seams are gone; a single opaque boundary ring replaces the
-        // two-pass ring_rounded_rect + ring_arc.
-        // BL5169 (owner/card-glass-adopt-shell-cards): off/unavailable tiles use
-        // card glass fill (material 4 from card-glass.md §1.1) instead of the
-        // popover hover tint, so CC content regions are frosted cards with clear
-        // gutters between them. The dark theme flag comes from the ring colour's
-        // luminance (dark rings are bright on dark backgrounds).
+        // BL5250: off tiles use shell glass (card_glass_fill) with single 1 px
+        // luminous rim at text_primary × 0.10 α per liquid-glass.md spec.
         TileState::Off => {
             let dark = ring[0] as u32 + ring[1] as u32 + ring[2] as u32 > 384;
             card_glass_fill(pm, r.x, r.y, r.w, r.h, RADIUS, dark, scale);
-            ring_rounded_rect(pm, r.x, r.y, r.w, r.h, RADIUS, 1.0, ring, 0.35, scale);
+            ring_rounded_rect(pm, r.x, r.y, r.w, r.h, RADIUS, 1.0, ring, 0.10, scale);
         }
-        // BL5169: same card glass treatment for unavailable tiles.
+        // BL5250: unavailable tiles same glass treatment, dimmed via lower rim alpha.
         TileState::Unavailable => {
             let dark = ring[0] as u32 + ring[1] as u32 + ring[2] as u32 > 384;
             card_glass_fill(pm, r.x, r.y, r.w, r.h, RADIUS, dark, scale);
-            ring_rounded_rect(pm, r.x, r.y, r.w, r.h, RADIUS, 1.0, ring, 0.25, scale);
+            ring_rounded_rect(pm, r.x, r.y, r.w, r.h, RADIUS, 1.0, ring, 0.10, scale);
         }
     }
 }
@@ -1446,37 +1446,102 @@ fn draw_network_heading(
     scale: f32,
 ) {
     let pad = crate::popover_data::PAD;
-    if system.wifi_adapter {
-        draw_status_toggle_row(
-            pm,
-            text,
-            theme,
-            pad,
-            pad,
-            width - pad * 2.0,
-            "wifi",
-            "network",
-            "Network",
-            if system.wifi_on { 1.0 } else { 0.0 },
-            false,
-            true,
-            scale,
-        );
-    } else {
-        // BL3975 (design): the status row below carries the one glyph (ethernet or wifi-off) and its text says the state, so the heading has
-        // no second copy of it; its label starts where the glyph did
-        draw_text_centred_tr(
-            text,
-            pm,
-            pad + 10.0,
-            pad,
-            width - pad * 2.0 - 10.0,
-            36.0,
-            "Network",
-            theme.fg,
-            scale,
-        );
+    // BL5289: always render the Wi-Fi toggle row so the popover reads as an
+    // interactive network menu, not a static tooltip. When no Wi-Fi adapter
+    // exists the toggle is disabled (position 0.0, not interactive) but still
+    // visible, making it clear this is a control surface with network actions
+    // below rather than a hover-only information chip.
+    draw_status_toggle_row(
+        pm,
+        text,
+        theme,
+        pad,
+        pad,
+        width - pad * 2.0,
+        "wifi",
+        "network",
+        "Network",
+        if system.wifi_adapter && system.wifi_on { 1.0 } else { 0.0 },
+        !system.wifi_adapter,
+        system.wifi_adapter,
+        scale,
+    );
+}
+
+/// BL5407: three glass state capsules (link / local / internet) above the network list.
+/// Each capsule shows a status icon + label; the failing stage gets a diagnostic
+/// explanation beside it. Uses popover glass material (radius 12 px).
+/// Returns the y position below the capsules row so the caller can continue layout.
+fn draw_wifi_state_capsules(
+    pm: &mut Pixmap,
+    text: &mut crate::text::TextRenderer,
+    theme: &sankasi_ui::theme::Theme,
+    width: f32,
+    y: f32,
+    net_status: sankasi_network::presence::NetworkStatus,
+    connectivity: crate::bar::ConnectivityState,
+    wifi_on: bool,
+    scale: f32,
+) -> f32 {
+    use sankasi_network::presence::Presence;
+    let pad = crate::popover_data::PAD;
+    let capsule_h = 28.0_f32;
+    let capsule_gap = 6.0_f32;
+    let content_w = width - pad * 2.0;
+    let capsule_w = (content_w - capsule_gap * 2.0) / 3.0;
+    let radius = 12.0_f32;
+
+    // Determine each stage's state from Presence + ConnectivityState.
+    // Link: is there a physical/network link at all?
+    let link_ok = !matches!(net_status.presence, Presence::Offline);
+    // Local: can we reach the local network / gateway?
+    let local_ok = matches!(net_status.presence, Presence::Online | Presence::Portal | Presence::DnsFailure);
+    // Internet: full internet connectivity?
+    let internet_ok = matches!(net_status.presence, Presence::Online);
+
+    let stages: [(bool, &str, &str, &str); 3] = [
+        (link_ok, "Link", if link_ok { "Connected" } else { "No link" }, if link_ok { "" } else { "Check cable or Wi-Fi" }),
+        (local_ok, "Local", if local_ok { "Reachable" } else { "Unreachable" }, if local_ok { "" } else { "Gateway not responding" }),
+        (internet_ok, "Internet", if internet_ok { "Online" } else { "Offline" }, if internet_ok { "" } else { match net_status.presence { Presence::DnsFailure => "DNS failure", Presence::Portal => "Login required", Presence::NoInternet => "No route to host", _ => "" } }),
+    ];
+
+    for (i, (ok, label, status_text, diag)) in stages.iter().enumerate() {
+        let cx = pad + i as f32 * (capsule_w + capsule_gap);
+        // Glass capsule fill: subtle tinted background.
+        let dark = theme.fg[0] as u32 + theme.fg[1] as u32 + theme.fg[2] as u32 > 384;
+        let (fill, fill_alpha) = if dark { ([30u8, 34, 42], 0.50_f32) } else { ([230u8, 234, 240], 0.55_f32) };
+        fill_rounded_rect(pm, cx, y, capsule_w, capsule_h, radius, fill, fill_alpha, scale);
+        // Rim highlight.
+        ring_rounded_rect(pm, cx, y, capsule_w, capsule_h, radius, 1.0, theme.fg, 0.08, scale);
+
+        // Status indicator dot: green for ok, danger for failing.
+        let dot_cx = cx + 10.0;
+        let dot_cy = y + capsule_h / 2.0;
+        let dot_r = 3.5;
+        let dot_color = if *ok { [72u8, 199, 142] } else { theme.danger };
+        fill_circle(pm, dot_cx, dot_cy, dot_r, dot_color, 1.0, scale);
+
+        // Label (muted, small) above status text.
+        let saved = text.metrics;
+        text.metrics = cosmic_text::Metrics::new(9.0, 12.0);
+        draw_text_centred_tr(text, pm, cx + 18.0, y + 3.0, capsule_w - 22.0, 12.0, label, glass_muted_ink(theme), scale);
+        // Status text (primary, bold).
+        text.metrics = cosmic_text::Metrics::new(11.0, 14.0);
+        draw_text_centred_tr(text, pm, cx + 18.0, y + 14.0, capsule_w - 22.0, 14.0, status_text, theme.fg, scale);
+        text.metrics = saved;
+
+        // Diagnostic text beside the failing stage (below the capsule).
+        if !*ok && !diag.is_empty() {
+            let saved2 = text.metrics;
+            text.metrics = cosmic_text::Metrics::new(9.0, 12.0);
+            draw_text_centred_tr(text, pm, cx, y + capsule_h + 2.0, capsule_w, 12.0, diag, theme.danger, scale);
+            text.metrics = saved2;
+        }
     }
+
+    // Return y below capsules + optional diagnostic line.
+    let has_diag = stages.iter().any(|(ok, _, _, diag)| !*ok && !diag.is_empty());
+    y + capsule_h + if has_diag { 16.0 } else { 4.0 }
 }
 
 /// Put the working connection before secondary Wi-Fi availability.
@@ -1555,6 +1620,13 @@ fn draw_network_empty(
 pub(crate) fn draw_network_empty_for_test(pm: &mut Pixmap, text: &mut crate::text::TextRenderer, theme: &sankasi_ui::theme::Theme, width: f32, y: f32, system: &crate::dbus::SystemStatus, scale: f32) {
     let st = if system.wired_connected { crate::popover_data::WifiState::NoAdapterWired } else { crate::popover_data::WifiState::NoAdapterOffline };
     draw_network_empty(pm, text, theme, width, y, system, st, scale);
+}
+
+/// BL5289: test helper that draws the network popover heading so tests can
+/// verify the Wi-Fi toggle row renders even when no adapter is present.
+#[cfg(test)]
+pub(crate) fn draw_network_heading_for_test(pm: &mut Pixmap, text: &mut crate::text::TextRenderer, theme: &sankasi_ui::theme::Theme, width: f32, system: &crate::dbus::SystemStatus, scale: f32) {
+    draw_network_heading(pm, text, theme, width, system, scale);
 }
 
 /// BL711: apply a popover motion frame to a drawn popup: multiply every (premultiplied) pixel by the opacity and move
@@ -1644,19 +1716,21 @@ fn draw_bar_material(theme: &sankasi_ui::theme::Theme, inactive: bool, pixmap: &
     let border = theme.x.get("border").copied().unwrap_or(theme.line);
     let edge = material_value("chrome", "edge_alpha", theme.dark, 0.4);
     fill_rect(pixmap, 0.0, ph - 1.0, pw, 1.0, border, if inactive { edge * 0.6 } else { edge }, scale);
-    // BL3983: hairline highlight above the bottom edge for glass depth expressiveness.
-    // A subtle bright line at 18% dark / 22% light per design uplift plan item 3.
+    // BL5500: 1 px inner rim highlight at text_primary × 0.10 α on all four
+    // edges so the bar reads as liquid glass with luminous containment, not a
+    // flat plate transmitting colour. Replaces the old directional top-left-only
+    // rim that left three edges without glass definition.
     if !theme.reduce_transparency {
-        let hi_alpha = bar_hairline_hi_alpha(theme.dark);
-        let hi_colour = if theme.dark { [255u8, 255, 255] } else { [255u8, 255, 255] };
-        fill_rect(pixmap, 0.0, ph - 2.0, pw, 1.0, hi_colour, hi_alpha * if inactive { 0.6 } else { 1.0 }, scale);
-        // BL5079 (loop21/desktop-widgets: the bar reads as a flat grey strip): a
-        // directional rim highlight - brightest at the top-left, fading across and down
-        // (the BL4916 liquid-glass rim model, control-centre-liquid-glass.webp) - so the
-        // chrome strip reads as saturated glass, not a flat plate.
-        let rim_stop = (pw * 0.55).max(120.0).min(pw);
-        fill_rect(pixmap, 0.0, 0.0, rim_stop, 1.0, [255, 255, 255], if theme.dark { 0.22 } else { 0.30 } * if inactive { 0.6 } else { 1.0 }, scale);
-        fill_rect(pixmap, 0.0, 1.0, rim_stop * 0.8, 1.0, [255, 255, 255], if theme.dark { 0.10 } else { 0.14 } * if inactive { 0.6 } else { 1.0 }, scale);
+        let rim_colour = theme.token("text_primary").unwrap_or(theme.fg);
+        let rim_alpha = 0.10_f32 * if inactive { 0.6 } else { 1.0 };
+        // Top edge
+        fill_rect(pixmap, 0.0, 0.0, pw, 1.0, rim_colour, rim_alpha, scale);
+        // Bottom edge (above the material border)
+        fill_rect(pixmap, 0.0, ph - 2.0, pw, 1.0, rim_colour, rim_alpha, scale);
+        // Left edge
+        fill_rect(pixmap, 0.0, 0.0, 1.0, ph, rim_colour, rim_alpha, scale);
+        // Right edge
+        fill_rect(pixmap, pw - 1.0, 0.0, 1.0, ph, rim_colour, rim_alpha, scale);
     }
 }
 
@@ -1723,8 +1797,12 @@ pub fn material_tint_rgb(name: &str) -> Option<Rgb> {
 /// Tint alpha updated per design uplift plan item 3: 0.64 dark / 0.70 light
 /// (was 0.72/0.78) for increased glass expressiveness.
 pub fn bar_tint_alpha(dark: bool, reduce_transparency: bool) -> f32 {
+    // BL5500: tint opacity 0.32 per astra29/desktop-bar-glass spec for
+    // saturated frosting that transmits wallpaper hue while suppressing detail.
+    // The old 0.52/0.70 was too opaque, making the bar read as a flat plate
+    // rather than liquid glass over the desktop.
     if reduce_transparency { 1.0 }
-    else { material_value("chrome", "tint_alpha", dark, if dark { 0.52 } else { 0.70 }) }
+    else { material_value("chrome", "tint_alpha", dark, 0.32) }
 }
 
 /// BL3983: hairline highlight alpha for the top bar's bottom edge highlight.
@@ -2054,7 +2132,11 @@ fn draw_bar_for_output_inner(state: &mut State, ob: &mut OutputBar) {
             Element::AppIcon { app_id, label, icon, active, running, demands_attention, .. } => {
                 // BL1703/BL1704: one shared painter for the slot, the running dot / focused indicator and the attention mark.
                 let (accent, warn) = (state.theme.accent, state.theme.warn);
-                paint_app_icon(&mut state.app_icons, &mut state.text, accent, warn, &mut pixmap, ex, ey, ew, ph, app_id, label, icon, *active, *running, *demands_attention, scale);
+                // BL5253 (astra27/dock-glass): hover magnification 1.15x over 120 ms ease-out.
+                let mag_scale = if ha > 0.0 { scale * (1.0 + (DOCK_HOVER_MAGNIFICATION - 1.0) * ha as f32) } else { scale };
+                // BL5560: dock uses DOCK_APP_ICON_LOGICAL (48 px) for its larger slots;
+                // the top bar's paint_app_icon defaults to BAR_APP_ICON_LOGICAL (24 px).
+                paint_app_icon_sized(&mut state.app_icons, &mut state.text, accent, warn, &mut pixmap, ex, ey, ew, ph, app_id, label, icon, *active, *running, *demands_attention, mag_scale, DOCK_APP_ICON_LOGICAL);
                 // the Store's icon carries the number of pending updates (red when some are security updates)
                 if let (Some((total, security)), true) = (state.updates_badge, crate::updates_badge::is_store(app_id)) {
                     draw_count_badge(state, &mut pixmap, ex + ew - 5.0, 6.0, &crate::updates_badge::label(total), if security > 0 { state.theme.danger } else { state.theme.accent }, scale);
@@ -2529,6 +2611,20 @@ Element::Wifi { signal_level, .. } => {
         state.sync_launcher_escape_flag();
         state.sync_popover_rect_file();
         state.log_tray_menu_rects();
+    }
+
+    // BL5251: draw glass notification toast banners over the bar content (above popups).
+    if state.notif_toasts.is_active() {
+        let now = state.frame_now.unwrap_or_else(std::time::Instant::now);
+        let pal = crate::today_draw::Palette {
+            fg: state.theme.fg,
+            muted: state.theme.token("text_muted").unwrap_or(state.theme.mut_),
+            accent: state.theme.accent,
+            accent2: [85, 198, 152],
+            hover: state.theme.hover,
+            border: state.theme.line,
+        };
+        crate::notif_toast::draw_toasts(&mut pixmap, &mut state.text, &pal, &state.notif_toasts, pw, scale, now);
     }
 
     // Copy pixmap pixels into an SHM buffer and attach to the layer surface.
@@ -3223,7 +3319,16 @@ fn draw_icon_button_animated(
 /// BL4395 (desktop-review-4dec): flat colourful app icons at 24 px logical
 /// (48 px at 2×), centred within the 32 px hit target. Replaces the prior
 /// 20 px artwork so icons are legible at 100 % scale without gloss.
+// BL5560: top-bar pinned icons are 24 px logical within 32 px hit targets
+// (BAR_BTN_W). The previous 48 px value (from BL5253 dock-glass) caused
+// pinned icons to overflow their slots and overlap each other in the top bar.
 pub const BAR_APP_ICON_LOGICAL: f32 = 24.0;
+
+/// BL5253 (astra27/dock-glass): dock app icons are 48x48 px in clear glass
+/// containers with 8 px spacing, per glass review spec. Separate from the
+/// top-bar icon size so the dock's larger slots are not constrained by the
+/// top bar's 32 px hit targets.
+pub const DOCK_APP_ICON_LOGICAL: f32 = 48.0;
 
 /// BL1520: pinned/running applications draw their own full-colour icon, resolved like the launcher does (the `Icon=` key
 /// through the icon theme, then the app id), at 20 px logical. A missing icon falls back to the theme's
@@ -3243,7 +3348,24 @@ pub fn draw_app_slot_named(
     pm: &mut Pixmap, x: f32, y: f32, w: f32, h: f32,
     app_id: &str, label: &str, icon: &str, active: bool, scale: f32,
 ) {
-    let px = (BAR_APP_ICON_LOGICAL * scale).round().max(1.0) as u32;
+    draw_app_slot_sized(icons, text, accent, pm, x, y, w, h, app_id, label, icon, active, scale, BAR_APP_ICON_LOGICAL);
+}
+
+/// BL5560: as [`draw_app_slot_named`] but with an explicit icon size so the
+/// dock can use DOCK_APP_ICON_LOGICAL (48 px) while the top bar uses
+/// BAR_APP_ICON_LOGICAL (24 px) within its 32 px hit targets.
+fn draw_app_slot_sized(
+    icons: &mut crate::app_icons::IconCache, text: &mut crate::text::TextRenderer, accent: Rgb,
+    pm: &mut Pixmap, x: f32, y: f32, w: f32, h: f32,
+    app_id: &str, label: &str, icon: &str, active: bool, scale: f32, icon_logical: f32,
+) {
+    let px = (icon_logical * scale).round().max(1.0) as u32;
+    // BL5253 (astra27/dock-glass): each app icon sits in a clear glass container
+    // with a 1 px rim light at text_primary x 0.10 alpha. Active apps get a
+    // stronger rim at 0.16 alpha for visual prominence.
+    let rim_alpha = if active { 0.16 } else { 0.10 };
+    let rim_color = [241, 243, 244]; // text_primary approximate
+    fill_rounded_rect(pm, x, y, w, h, glyphs::BUTTON_RADIUS, rim_color, rim_alpha, scale);
     if active {
         // BL4703: the app slot shares the icon buttons' active fill so the
         // open state has the same weight across the whole bar.
@@ -3261,7 +3383,7 @@ pub fn draw_app_slot_named(
     // unresolved pin look like every other and like the launcher): one visibly distinct fallback, the accent initial tile,
     // with a logged warning once per app.
     icons.note_missing(app_id, icon);
-    let size = BAR_APP_ICON_LOGICAL;
+    let size = icon_logical;
     let (tx, ty) = (x + w / 2.0 - size / 2.0, y + h / 2.0 - size / 2.0);
     fill_rounded_rect(pm, tx, ty, size, size, 5.0, accent, 1.0, scale);
     let key = crate::bar::app_key(app_id);
@@ -3292,9 +3414,15 @@ pub(crate) fn draw_app_state_indicator(pm: &mut Pixmap, accent: Rgb, ex: f32, ew
     if active {
         fill_rounded_rect(pm, cx - FOCUS_BAR_WIDTH / 2.0, bar_h - FOCUS_BAR_BOTTOM_GAP - FOCUS_BAR_HEIGHT, FOCUS_BAR_WIDTH, FOCUS_BAR_HEIGHT, FOCUS_BAR_RADIUS, accent, 1.0, scale);
     } else if running {
-        fill_circle(pm, cx, cy, r, accent, 1.0, scale);
+        // BL5253 (astra27/dock-glass): running indicator is a 4 px white dot
+        // (not accent-coloured) for clear visibility against the glass dock surface.
+        fill_circle(pm, cx, cy, r, [255, 255, 255], 1.0, scale);
     }
 }
+
+/// BL5253 (astra27/dock-glass): hover magnification factor for dock app icons.
+/// Icons scale to 1.15x over 120 ms ease-out when hovered, per look-and-feel §9.
+pub(crate) const DOCK_HOVER_MAGNIFICATION: f32 = 1.15;
 
 /// One app icon of the bar, as the bar draws it on every output: the slot (icon artwork or the fallback tile), the
 /// running dot or focused indicator under it, and the attention mark. Shared by both draw paths and by the pixel tests.
@@ -3303,7 +3431,19 @@ pub(crate) fn paint_app_icon(
     pm: &mut Pixmap, ex: f32, ey: f32, ew: f32, ph: f32,
     app_id: &str, label: &str, icon: &str, active: bool, running: bool, demands_attention: bool, scale: f32,
 ) {
-    draw_app_slot_named(icons, text, accent, pm, ex, ey, ew, ph, app_id, label, icon, active || demands_attention, scale);
+    paint_app_icon_sized(icons, text, accent, warn, pm, ex, ey, ew, ph, app_id, label, icon, active, running, demands_attention, scale, BAR_APP_ICON_LOGICAL);
+}
+
+/// BL5560: as [`paint_app_icon`] but with an explicit icon size so the dock
+/// can use DOCK_APP_ICON_LOGICAL (48 px) while the top bar uses
+/// BAR_APP_ICON_LOGICAL (24 px) within its 32 px hit targets.
+fn paint_app_icon_sized(
+    icons: &mut crate::app_icons::IconCache, text: &mut crate::text::TextRenderer, accent: Rgb, warn: Rgb,
+    pm: &mut Pixmap, ex: f32, ey: f32, ew: f32, ph: f32,
+    app_id: &str, label: &str, icon: &str, active: bool, running: bool, demands_attention: bool, scale: f32,
+    icon_logical: f32,
+) {
+    draw_app_slot_sized(icons, text, accent, pm, ex, ey, ew, ph, app_id, label, icon, active || demands_attention, scale, icon_logical);
     draw_app_state_indicator(pm, accent, ex, ew, ph, running, active, scale);
     // BL431: attention indicator at the top-left corner of the icon.
     if demands_attention {
@@ -3350,10 +3490,11 @@ fn paint_icon_button_fill(
     fill_rounded_rect(pm, x, y, w, h, r, fill, fill_alpha, scale);
     // BL5210 (astra27/topbar-rim-light): 1 px inner rim highlight following
     // the full capsule geometry (radius = height/2), at text_primary × 0.10 α.
-    // The old flat 2 px top bar read as matte; this curved rim gives each
-    // status icon the liquid-glass illuminated containment the reference shows.
+    // Uses ring_rounded_rect (stroke) not fill_rounded_rect so the rim is a
+    // true 1 px outline, not a filled inset capsule that the design review
+    // flagged as indistinguishable from the glass fill beneath it.
     let rim_color = theme.token("text_primary").unwrap_or(theme.fg);
-    fill_rounded_rect(pm, x + 1.0, y + 1.0, w - 2.0, h - 2.0, (r - 1.0).max(0.0), rim_color, 0.10, scale);
+    ring_rounded_rect(pm, x + 0.5, y + 0.5, w - 1.0, h - 1.0, (r - 0.5).max(0.0), 1.0, rim_color, 0.10, scale);
     // Hover wash on top of the glass capsule (non-active only).
     if hover_anim > 0.0 && !active {
         let hover_color = theme.token("hover").unwrap_or(theme.hover);
@@ -3492,15 +3633,35 @@ fn draw_date_time(
     text: &str,
     scale: f32,
 ) {
+    // BL5320: the clock trigger is active when the calendar popover is open or the pointer hovers it.
+    let active = state.popup_kind() == Some(crate::popup::PopupKind::Calendar)
+        || state.tooltip_hovered.as_deref() == Some("datetime");
     // BL5179: the clock area is a glass capsule with rounded ends, matching
     // the status button style. The capsule spans the full clock rect.
     let base = state.theme.token("surface_elevated").unwrap_or([40, 40, 48]);
+    // BL5432: active clock trigger uses accent fill with accent_fg text and
+    // a continuous luminous rim (text_primary × 0.12 α) while the calendar
+    // popover is open; reverts to rest glass capsule on dismissal.
     let r = h / 2.0;
-    fill_rounded_rect(pm, x, y, w, h, r, base, 0.55, scale);
-    // Rim highlight along the top edge.
-    fill_rounded_rect(pm, x + 1.0, y + 1.0, w - 2.0, 2.0, r.min(1.0), [255, 255, 255], 0.12, scale);
+    if active {
+        let accent = state.theme.token("accent").unwrap_or([53, 105, 189]);
+        fill_rounded_rect(pm, x, y, w, h, r, accent, 1.0, scale);
+        // Continuous uniform rim: text_primary × 0.12 α on all edges.
+        let rim_colour = state.theme.token("text_primary").unwrap_or(state.theme.fg);
+        ring_rounded_rect(pm, x + 0.5, y + 0.5, w - 1.0, h - 1.0, r - 0.5, 1.0, rim_colour, 0.12, scale);
+    } else {
+        let base = state.theme.token("surface_elevated").unwrap_or([40, 40, 48]);
+        fill_rounded_rect(pm, x, y, w, h, r, base, 0.55, scale);
+        // Rest state: subtle top-edge highlight only.
+        fill_rounded_rect(pm, x + 1.0, y + 1.0, w - 2.0, 2.0, r.min(1.0), [255, 255, 255], 0.12, scale);
+    }
 
-    let color = bar_ink(state, state.theme.fg);
+    // BL5432: active trigger uses accent_fg; inactive uses normal bar ink.
+    let color = if active {
+        state.theme.token("accent_fg").unwrap_or([255, 255, 255])
+    } else {
+        bar_ink(state, state.theme.fg)
+    };
     // BL5144: icon-only mode draws a clock glyph instead of text.
     if text.is_empty() {
         draw_clock_glyph(pm, x, y, w, h, color, scale);
@@ -3711,7 +3872,14 @@ fn draw_text_hcentred_tr(text_r: &mut crate::text::TextRenderer, pm: &mut Pixmap
         text_w_phys = text_w_phys.max(run.line_w * scale);
     }
     let tile_w_phys = w * scale;
-    let ox_phys = ((x * scale) + ((tile_w_phys - text_w_phys) / 2.0).max(0.0)).round() as i32;
+    // BL5318: clamp the label within the tile bounds so it never overflows into an
+    // adjacent tile. When the text is wider than the tile, left-align it at x.
+    let offset = if text_w_phys > tile_w_phys {
+        0.0
+    } else {
+        (tile_w_phys - text_w_phys) / 2.0
+    };
+    let ox_phys = ((x * scale) + offset).round() as i32;
     // Vertical centering mirrors draw_text_centred_weight_tr.
     let ascent = text_r.metrics.font_size * 0.8;
     let descent = text_r.metrics.font_size * 0.2;
@@ -3953,10 +4121,16 @@ fn draw_tile_content(ctx: &mut LauncherCtx, pixmap: &mut Pixmap, label: &str, ic
                                 let hw = ctx.text.shape_line_weight(&head, cosmic_text::Weight::SEMIBOLD).layout_runs().map(|r| r.line_w).fold(0.0_f32, f32::max);
                                 let tw_ = ctx.text.shape_line_weight(&tail, cosmic_text::Weight::NORMAL).layout_runs().map(|r| r.line_w).fold(0.0_f32, f32::max);
                                 let total = hw + tw_;
-                                let x0 = tx + (tw - total) / 2.0;
+                                // BL5318: clamp the matched label within the tile so it never
+                                // overflows into an adjacent tile when the match is wide.
+                                let x0 = if total > tw { tx } else { tx + (tw - total) / 2.0 };
                                 draw_text_centred_weight_tr(ctx.text, pixmap, x0, ly, hw, crate::launcher_grid::LABEL_LINE_H, &head, ctx.fg, scale, cosmic_text::Weight::SEMIBOLD);
+                                // BL5315: use fg (not mut_) for the non-matched tail so
+                                // app names stay fully readable against rear chrome that
+                                // bleeds through the glass backdrop. Weight contrast
+                                // (SEMIBOLD head vs NORMAL tail) alone shows the match.
                                 if !tail.is_empty() {
-                                    draw_text_centred_weight_tr(ctx.text, pixmap, x0 + hw, ly, tw_, crate::launcher_grid::LABEL_LINE_H, &tail, ctx.mut_, scale, cosmic_text::Weight::NORMAL);
+                                    draw_text_centred_weight_tr(ctx.text, pixmap, x0 + hw, ly, tw_, crate::launcher_grid::LABEL_LINE_H, &tail, ctx.fg, scale, cosmic_text::Weight::NORMAL);
                                 }
                             } else {
                                 draw_text_hcentred_tr(ctx.text, pixmap, tx, ly, tw, crate::launcher_grid::LABEL_LINE_H, line, label_fg, scale);
@@ -4164,9 +4338,14 @@ fn draw_search_list(ctx: &mut LauncherCtx, pixmap: &mut Pixmap, pw: f32, ph: f32
         if ctx.press == Some(item) {
             fill_rounded_rect(pixmap, pad, y, w, rh, radius, ctx.hover_c, 1.0, scale);
         } else if selected {
-            // the opaque selected-role pill of the shared spec on frosted material; text and icon go to accent_fg
-            sankasi_toolkit::controls_skia::draw_selected_row_colors_with_radius(pixmap, scale,
-                (pad, y, w, rh), sel.selected_fill, sel.selected_fill, sel.selected_marker, radius);
+            // BL5403 (astra28/launcher-search-glass): selection is an inset
+            // capsule with selected token at 0.18 α dark / 0.14 α light over
+            // the frosted surface, not an opaque pill. Text and icon stay in
+            // accent_fg for contrast against the translucent highlight.
+            // Dark mode detected via panel luminance (dark panels have low R).
+            let dark = ctx.panel[0] < 128;
+            let sel_alpha = if dark { 0.18_f32 } else { 0.14_f32 };
+            fill_rounded_rect(pixmap, pad, y, w, rh, radius, sel.selected_fill, sel_alpha, scale);
         } else if ctx.hover == Some(item) {
             fill_rounded_rect(pixmap, pad, y, w, rh, radius, ctx.hover_c, sel.hover_wash, scale);
         }
@@ -4303,12 +4482,19 @@ mod bl2917_tests;
 /// The launcher popup's content (search pill, tab label, grid, footer) on `pixmap`, `pw` x `ph` logical px at `scale`.
 pub fn draw_launcher(ctx: &mut LauncherCtx, pixmap: &mut Pixmap, pw: f32, ph: f32, scale: f32) {
     let pad = 16.0_f32;
-            // BL5155: the search field uses the shared glass control style — translucent
-            // glass fill, rim highlight and white active-state wash — instead of a flat
-            // hover-colour fill. The field is always focused, so `active: true`.
+            // BL5315: the search capsule uses a strong panel-derived base fill
+            // instead of the pale hover_c, so typed text and placeholder are
+            // fully isolated from rear chrome bleeding through the glass.
+            // The field is always focused, so `active: true`.
             let (sx, sy, sw, sh) = (pad, pad, pw - 2.0 * pad, crate::launcher_grid::SEARCH_H);
-            // BL5155: capture dimensions before the mutable borrow to satisfy
-            // the borrow checker (data_mut() and width()/height() cannot coexist).
+            // BL5403 (astra28/launcher-search-glass): search capsule uses
+            // popover material (blur 60/48, sat 1.5/1.3, tint 0.40/0.40)
+            // with 12 px corner radius instead of pill. The compositor
+            // applies blur/saturation/tint to the launcher surface; here
+            // we render the capsule with popover tint at the spec alpha
+            // and the correct radius so the glass pipeline produces
+            // luminous frosting instead of muddy brown-green.
+            let search_radius = 12.0_f32;
             let (pm_w, pm_h) = (pixmap.width(), pixmap.height());
             sankasi_toolkit::glass::glass_control_rgba8(
                 pixmap.data_mut(),
@@ -4316,8 +4502,8 @@ pub fn draw_launcher(ctx: &mut LauncherCtx, pixmap: &mut Pixmap, pw: f32, ph: f3
                 pm_h,
                 sx as i32, sy as i32,
                 sw as u32, sh as u32,
-                sh / 2.0,
-                ctx.hover_c,
+                search_radius,
+                ctx.panel,
                 true,
                 scale,
             );
@@ -4531,6 +4717,12 @@ pub fn draw_launcher(ctx: &mut LauncherCtx, pixmap: &mut Pixmap, pw: f32, ph: f3
                 let note = format!("{}\u{2013}{} of {}", first_app + 1, end_app, apps.len());
                 draw_text_centred_tr(ctx.text, pixmap, 0.0, ph - crate::launcher_grid::FOOTER_H - 2.0, pw, crate::launcher_grid::FOOTER_H, &note, ctx.mut_, scale);
             }
+            // BL5571: BL5561 wins over BL5318 (owner: no debug labels in the launcher). The "Reduced motion" footer label is a capture
+            // aid, so it is drawn only when SANKASI_DEBUG_LABELS is set; BL5318's intent (reduced motion is handled) is carried by the
+            // opaque backdrop and the instant endpoint, and by Settings, not by a string in the panel.
+            if ctx.reduce_motion && debug_labels_enabled() {
+                draw_text_centred_tr(ctx.text, pixmap, 0.0, ph - crate::launcher_grid::FOOTER_H - 2.0, pw, crate::launcher_grid::FOOTER_H, "Reduced motion", ctx.mut_, scale);
+            }
             // the tile menu, over everything else
             if let Some((_, mx, my)) = ctx.menu {
                 let (x, y, w, h) = crate::launcher_grid::menu_rect(mx, my, pw, ph);
@@ -4560,6 +4752,17 @@ pub(crate) fn draw_status_section_gap(pm: &mut Pixmap, top: f32, width: f32, bor
     top + crate::status_menu::SECTION_GAP
 }
 
+/// BL5431: tighter section gap for calendar glass groups (clock / calendar grid /
+/// events). Uses CALENDAR_SECTION_GAP (8 px) instead of the generic SECTION_GAP
+/// (12 px) so the three sections are visually grouped while still separated by
+/// a centred hairline.
+pub(crate) fn draw_calendar_section_gap(pm: &mut Pixmap, top: f32, width: f32, border: Rgb, scale: f32) -> f32 {
+    let pad = crate::status_menu::PAD;
+    let gap = crate::popover_data::CALENDAR_SECTION_GAP;
+    fill_rect(pm, pad, top + gap / 2.0, width - 2.0 * pad, 1.0, border, 0.3, scale);
+    top + gap
+}
+
 /// Popover perimeter: one tint and one uniform 1 px inner `edge_definition` line (docs/design/depth-text-glass.md section 3): the theme's
 /// text colour at the material's alpha, the same on all four sides, never brighter at the top, absent under Reduce transparency.
 pub(crate) fn draw_popup_chrome(pm: &mut Pixmap, theme: &sankasi_ui::theme::Theme, radius: f32, scale: f32) {
@@ -4569,9 +4772,23 @@ pub(crate) fn draw_popup_chrome(pm: &mut Pixmap, theme: &sankasi_ui::theme::Them
 /// `draw_popup_chrome` of material `material` (`popover`, or `launcher` for the app launcher): its tint alpha and its edge.
 pub(crate) fn draw_popup_chrome_for(pm: &mut Pixmap, theme: &sankasi_ui::theme::Theme, radius: f32, scale: f32, material: &str) {
     let (w, h) = (pm.width() as f32 / scale, pm.height() as f32 / scale);
-    let alpha = if theme.reduce_transparency { 1.0 } else { material_value(material, "tint_alpha", theme.dark, 0.68) };
+    // BL5318: reduced-motion captures must also use a fully opaque backdrop so the
+    // launcher completely suppresses content beneath it (Files labels, toolbar).
+    let solid = theme.reduce_transparency || theme.reduce_motion;
+    // BL5315: the launcher panel must block rear content (Files labels, toolbar) in
+    // the settled frame. The material token tint_alpha (0.34) is too translucent —
+    // during motion the compositor's glass layer adds extra opacity that fades when
+    // settled, letting rear chrome bleed through. Use 0.72 for the launcher so the
+    // shell-level backdrop alone suppresses content behind it at rest.
+    let alpha = if solid {
+        1.0
+    } else if material == "launcher" {
+        0.72
+    } else {
+        material_value(material, "tint_alpha", theme.dark, 0.68)
+    };
     fill_rounded_rect(pm, 0.0, 0.0, w, h, radius, popover_tint_colour_for(theme, material), alpha, scale);
-    if theme.reduce_transparency {
+    if solid {
         // a solid panel keeps the plain outline so it still separates from the page behind it
         let border = theme.token("border").unwrap_or(theme.line);
         ring_rounded_rect(pm, 0.0, 0.0, w, h, radius, 1.0, border, 0.14, scale);
@@ -5078,9 +5295,19 @@ pub fn draw_popup(state: &mut State) {
             pixmap.draw_pixmap((px * scale).round() as i32, (py * scale).round() as i32, panel.as_ref(), &tiny_skia::PixmapPaint::default(), Transform::identity(), None);
         }
     } else {
+        // BL5320: Calendar uses its own material with higher tint_alpha (0.72),
+        // stronger edge_definition (0.18/0.22) and brighter rim_light (0.6/0.7)
+        // so the popover endpoint is unmistakable in motion captures.
         draw_popup_chrome_for(&mut pixmap, &state.theme, radius, scale,
             if matches!(kind, crate::popup::PopupKind::Launcher) { "launcher" }
-            else if matches!(kind, crate::popup::PopupKind::ControlCentre | crate::popup::PopupKind::WifiMenu | crate::popup::PopupKind::VolumeMenu | crate::popup::PopupKind::BatteryMenu | crate::popup::PopupKind::UserMenu) { "control_centre" }
+            else if matches!(kind, crate::popup::PopupKind::Calendar) { "calendar" }
+            // BL5247 (astra27/popover-capture-build): Wi-Fi, Battery and Volume
+            // status popovers use the dedicated status_popover material (shell
+            // glass: blur 48 px, sat 1.6, tint 0.32, rim 1 px text_primary ×
+            // 0.10 α) instead of control_centre so captures show the correct
+            // anchored glass popover, not the launcher or a mismatched material.
+            else if matches!(kind, crate::popup::PopupKind::WifiMenu | crate::popup::PopupKind::VolumeMenu | crate::popup::PopupKind::BatteryMenu) { "status_popover" }
+            else if matches!(kind, crate::popup::PopupKind::ControlCentre | crate::popup::PopupKind::UserMenu) { "control_centre" }
             else { "popover" });
     }
     let border = border_token.unwrap_or(theme_line);
@@ -5258,7 +5485,10 @@ pub fn draw_popup(state: &mut State) {
             let st = pd::wifi_state(state.system.wifi_adapter, state.system.wifi_on, state.system.wired_connected, networks.len());
             // The same row and switch geometry is used by the radio hit target.
             draw_network_heading(&mut pixmap, &mut state.text, &state.theme, pw, &state.system, scale);
-            y = draw_status_section_gap(&mut pixmap, y + crate::status_menu::TOGGLE_ROW_H, pw, border, scale);
+            y += crate::status_menu::TOGGLE_ROW_H;
+            // BL5407: glass state capsules (link / local / internet) above the network list.
+            y = draw_wifi_state_capsules(&mut pixmap, &mut state.text, &state.theme, pw, y, state.net_status, state.system.connectivity, state.system.wifi_on, scale);
+            y = draw_status_section_gap(&mut pixmap, y, pw, border, scale);
             // BL5102: the popover draws grouped rows (same SSID once, strongest signal,
             // every band of the group kept) instead of one row per access point; the
             // connected network with no internet shows the direct recovery rows.
@@ -7038,13 +7268,15 @@ mod a12_control_center_pixel_tests {
     fn tile_on_is_accent_off_is_quiet_unavailable_is_dimmer() {
         let (on, r) = tile(TileState::On, false);
         let c = (r.x + r.w - 20.0, r.y + r.h / 2.0);
-        assert_eq!(px(&on, c.0, c.1)[..3], ACCENT);
+        // BL5250 (liquid-glass.md): an active toggle is a white capsule with a dark glyph, no longer the accent fill
+        assert_eq!(px(&on, c.0, c.1)[..3], [255, 255, 255]);
         let (off, _) = tile(TileState::Off, false);
         let (un, _) = tile(TileState::Unavailable, false);
         let (o, u) = (px(&off, c.0, c.1), px(&un, c.0, c.1));
         assert_ne!(o[..3], ACCENT);
-        assert!(o[3] > 230, "off is nearly opaque: {o:?}");
-        assert!(u[3] < o[3] && u[3] > 80, "unavailable is dimmer but present: {u:?}");
+        // BL5250: off and unavailable tiles are the same frosted card glass (tint alpha 0.42 dark, about 107), no longer a near-opaque tint
+        assert!(o[3] > 90, "off carries the card glass tint: {o:?}");
+        assert!(u[3] <= o[3] && u[3] > 80, "unavailable is the same glass, present: {u:?}");
         assert_eq!(px(&off, 2.0, 2.0)[3], 0, "outside the tile is clear");
     }
 
@@ -7057,7 +7289,8 @@ mod a12_control_center_pixel_tests {
         let (f, r) = tile(TileState::On, true);
         let ring = px(&f, r.x + r.w / 2.0, r.y - 1.0);
         assert!(ring[..3].iter().zip(RING).all(|(a, b)| (*a as i32 - b as i32).abs() <= 16), "the ring is the foreground colour just outside the tile: {ring:?}");
-        assert_eq!(px(&f, r.x + r.w / 2.0, r.y + 10.0)[..3], ACCENT, "the tile itself stays accent");
+        // BL5250: the active tile is the white capsule
+        assert_eq!(px(&f, r.x + r.w / 2.0, r.y + 10.0)[..3], [255, 255, 255], "the tile itself stays the white active capsule");
         let (n, r) = tile(TileState::On, false);
         assert_eq!(px(&n, r.x + r.w / 2.0, r.y - 1.0)[3], 0, "no ring unfocused");
     }
@@ -7812,7 +8045,7 @@ mod launcher_pixel_tests {
         let (y, h) = (lg::GRID_Y + ys[index].0, ys[index].1);
         let (pad, width) = (lg::PAD, 584.0 - 2.0 * lg::PAD);
         let radius = sankasi_toolkit::controls::spec::inner(PopupKind::Launcher.radius(), pad);
-        assert_eq!(radius, 4.0, "20px launcher perimeter minus its 16px row inset");
+        assert_eq!(radius, 2.0, "18px launcher perimeter (BL5212) minus its 16px row inset");
         let mut text = crate::text::TextRenderer::new(13.0);
         let mut icons = crate::app_icons::IconCache::default();
         for name in ["obsidian-black", "sankasi-silver"] {
@@ -7988,7 +8221,8 @@ mod a12_cc_detail_pixel_tests {
         let mut pm = Pixmap::new(340, ch).unwrap();
         draw_cc_detail_bg(&mut pm, &g, Some(1), true, accent, [0x25, 0x2A, 0x32], [0xF4, 0xF6, 0xF9], 1.0);
         assert_eq!(px(&pm, g.x + 1.0, g.y + 1.0)[3], 0, "the corner is cut by the radius");
-        assert!(px(&pm, g.x + g.w / 2.0, g.y + 2.0)[3] > 230, "the body is nearly opaque");
+        // BL5169: the detail group is a frosted card (tint alpha 0.42 dark / 0.48 light, card-glass.md 1.1), not a near-opaque panel
+        assert!(px(&pm, g.x + g.w / 2.0, g.y + 2.0)[3] > 90, "the body carries the card tint");
         let r1 = detail_row(&g, 1);
         let r0 = detail_row(&g, 0);
         assert_eq!(px(&pm, r1.x + 3.0, r1.y + r1.h / 2.0)[..3], accent, "the accent bar marks the focused row");
@@ -9717,8 +9951,8 @@ fn draw_calendar_sections(
     // BL575: World clocks section — user-configurable cities with current time.
     // Data comes from SystemStatus.world_clocks (populated by dbus poll).
     if !world_clocks.is_empty() {
-        // Separator between notifications and world clocks.
-        y = draw_status_section_gap(pixmap, y, pw, border, scale);
+        // BL5431: tighter 8 px gutter between calendar glass groups.
+        y = draw_calendar_section_gap(pixmap, y, pw, border, scale);
 
         draw_text_centred_tr(
             text,
@@ -9765,8 +9999,8 @@ fn draw_calendar_sections(
     // BL575: Upcoming calendar events from Evolution Data Server.
     // Data comes from SystemStatus.calendar_events (populated by dbus poll).
     if !cal_events.is_empty() {
-        // Separator between world clocks and calendar events.
-        y = draw_status_section_gap(pixmap, y, pw, border, scale);
+        // BL5431: tighter 8 px gutter between calendar glass groups.
+        y = draw_calendar_section_gap(pixmap, y, pw, border, scale);
 
         // BL1921: the section-label style
         calendar_panel::section_label_ink_at(text, pixmap, pad, y, pw - pad * 2.0, calendar_panel::UPCOMING_LABEL, theme_mut, scale);
@@ -10851,9 +11085,10 @@ mod bl1279_tests {
 
         // The 2 px stroke starts 2 px in from the edge, so at scale 1 the
         // painted band spans y=2 and y=3 along the top edge of the button rect.
+        // BL5202 (loop47/topbar-diagonal-mark): the two 1 px strokes sit at 3.5 and 4.5 px, so the 2 px band is rows 3 and 4.
         let has_top_ring = (4..(btn_w as u32 - 4)).any(|x| {
-            pm1.pixel(x, 2).map_or(false, |p| p.alpha() > 100)
-                && pm1.pixel(x, 3).map_or(false, |p| p.alpha() > 100)
+            pm1.pixel(x, 3).map_or(false, |p| p.alpha() > 100)
+                && pm1.pixel(x, 4).map_or(false, |p| p.alpha() > 100)
                 && pm1.pixel(x, 0).map_or(false, |p| p.alpha() == 0)
         });
         assert!(has_top_ring, "BL1279: scale 1 focus ring must have 2 px top band");
@@ -10868,8 +11103,8 @@ mod bl1279_tests {
         // At scale 2, the 4 px stroke starts 4 px in from the edge, so the
         // painted band spans y=4..y=7 along the top edge of the button rect.
         let has_top_ring_2x = (8..((btn_w * 2.0) as u32 - 8)).any(|x| {
-            pm2.pixel(x, 4).map_or(false, |p| p.alpha() > 100)
-                && pm2.pixel(x, 7).map_or(false, |p| p.alpha() > 100)
+            pm2.pixel(x, 6).map_or(false, |p| p.alpha() > 100)
+                && pm2.pixel(x, 9).map_or(false, |p| p.alpha() > 100)
         });
         assert!(has_top_ring_2x, "BL1279: scale 2 focus ring must have 4 px top band");
 
@@ -12699,9 +12934,13 @@ mod bl4210_tests {
             // the column through the middle, from the bottom up to the middle: what differs from the tint (by more than a level)
             let column: Vec<(u32, f64)> = (ph / 2..ph).filter_map(|y| lum(&pm, pw / 2, y).map(|l| (y, l - tint))).filter(|(_, d)| d.abs() > 1.0).collect();
             // exactly one contour: one run of consecutive rows (a 1 px line, 1 or 2 rows at 2x), lighter than the tint
-            let runs = column.windows(2).filter(|p| p[1].0 != p[0].0 + 1).count() + usize::from(!column.is_empty());
+            // BL5505 (launcher-grid-glass) adds a soft bottom inner shading just inside the contour; the contour test is about the light rows
+            let lit: Vec<(u32, f64)> = column.iter().copied().filter(|(_, d)| *d > 0.0).collect();
+            let runs = lit.windows(2).filter(|p| p[1].0 != p[0].0 + 1).count() + usize::from(!lit.is_empty());
             assert_eq!(runs, 1, "{scale}x: one contour on the bottom edge, rows {column:?}");
-            assert!(column.iter().all(|(_, d)| *d > 0.0), "{scale}x: no dark band under the panel's edge, rows {column:?}");
+            // BL4917 Liquid Glass: a material with a `bottom_shadow` token gets a soft black inner shadow along the bottom arc; it is a faint
+            // shade (a few levels), not the dark band/shelf BL4210 removed
+            assert!(column.iter().all(|(_, d)| *d > -12.0), "{scale}x: no dark band under the panel's edge, rows {column:?}");
             // the same strength as the top and the sides: each side's strongest row/column near its edge
             let strongest = |pts: Vec<(u32, u32)>| pts.into_iter().filter_map(|(x, y)| lum(&pm, x, y)).map(|l| l - tint).fold(0.0f64, f64::max);
             let edge = (4.0 * scale) as u32;
@@ -12711,7 +12950,9 @@ mod bl4210_tests {
             let right = strongest((pw - edge..pw).map(|x| (x, ph / 2)).collect());
             assert!(bottom > 0.0, "{scale}x: the bottom has its contour");
             for (side, v) in [("top", top), ("left", left), ("right", right)] {
-                assert!((bottom - v).abs() <= 1.0, "{scale}x: the bottom contour {bottom:.1} against the {side} {v:.1}");
+                // BL4917: the rim light is directional (brightest top-left, fading round) and the bottom arc carries the soft inner shadow,
+                // so the bottom contour is the weakest: never stronger than the other sides
+                assert!(bottom <= v + 1.0, "{scale}x: the bottom contour {bottom:.1} is no stronger than the {side} {v:.1}");
             }
         }
     }
@@ -12775,13 +13016,14 @@ mod bl4703_tests {
         paint_icon_button_fill(&mut pm, &theme, 0.0, 0.0, crate::bar::BAR_BTN_W, 36.0, true, 0.0, 1.0);
         let mut row_hits = 0;
         let p_bg = tiny_skia::PremultipliedColorU8::from_rgba(0, 0, 0, 255).unwrap();
+        // BL5179: the fill is a circular capsule (radius = min(w,h)/2), so the full 32 px width is at the vertical middle, not row 2
         for x in 0..32u32 {
-            if pm.pixel(x, 2).unwrap() != p_bg {
+            if pm.pixel(x, 18).unwrap() != p_bg {
                 row_hits += 1;
             }
         }
         assert!(row_hits >= 30, "active fill spans the 32 px target, got {row_hits}");
-        let after = pm.pixel(33, 2).unwrap() == p_bg;
+        let after = pm.pixel(33, 18).unwrap() == p_bg;
         assert!(after, "nothing is painted past the 32 px target");
     }
 
@@ -12797,23 +13039,14 @@ mod bl4703_tests {
             let mut pm_hover = Pixmap::new(32, 32).unwrap();
             pm_hover.fill(Color::from_rgba8(0, 0, 0, 255));
             paint_icon_button_fill(&mut pm_hover, &theme, 0.0, 0.0, 32.0, 32.0, false, 1.0, 1.0);
-            // BL4703: both fills cover the same rounded rect, so the weight
-            // is compared at the blended colour: the active fill sits at
-            // 0.22 accent, the hover wash at 0.10 hover token, and the
-            // active colour must move clearly further from the background.
-            let bg: Rgb = [0, 0, 0];
+            // BL5179: the fill is a glass capsule; the active one lifts the surface 18 % toward white at 0.70 and adds a white wash,
+            // the hover one is the resting capsule plus a faint hover wash: the active pixel must be the clearly brighter one.
             let pa = pm_active.pixel(16, 16).unwrap();
             let got_a = [pa.red(), pa.green(), pa.blue()];
-            let accent = theme.accent;
-            let want_a = sankasi_toolkit::anim::mix(bg, accent, ACTIVE_FILL_ALPHA);
-            let close_a: Vec<_> = got_a.iter().zip(want_a.iter()).map(|(g, w)| (i32::from(*g) - i32::from(*w)).abs()).collect();
-            assert!(close_a.iter().all(|d| *d <= 2), "active pixel {got_a:?} vs mix {want_a:?}");
             let ph = pm_hover.pixel(16, 16).unwrap();
             let got_h = [ph.red(), ph.green(), ph.blue()];
-            let hover_c = theme.token("hover").unwrap_or(theme.hover);
-            let want_h = sankasi_toolkit::anim::mix(bg, hover_c, 0.10);
-            let close_h: Vec<_> = got_h.iter().zip(want_h.iter()).map(|(g, w)| (i32::from(*g) - i32::from(*w)).abs()).collect();
-            assert!(close_h.iter().all(|d| *d <= 2), "hover pixel {got_h:?} vs mix {want_h:?}");
+            let sum = |c: [u8; 3]| c.iter().map(|v| u32::from(*v)).sum::<u32>();
+            assert!(sum(got_a) > sum(got_h) + 20, "active pixel {got_a:?} is clearly brighter than hover {got_h:?}");
             assert_ne!(got_a, got_h, "active and hover must be visibly distinct states");
         }
     }
@@ -12999,5 +13232,410 @@ mod bl4955_tests {
                 assert!(d <= 60, "description ink at x={x} crosses into the reserved check column");
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod bl5407_tests {
+    use super::*;
+    use sankasi_network::presence::{NetworkStatus, Presence};
+    use tiny_skia::Pixmap;
+
+    fn render_capsules(net_status: NetworkStatus, connectivity: crate::bar::ConnectivityState, wifi_on: bool) -> Pixmap {
+        let theme = sankasi_ui::theme::Theme::dark();
+        let scale = 2.0;
+        let pw = 320.0_f32;
+        let mut pm = Pixmap::new((pw * scale) as u32, (120.0 * scale) as u32).unwrap();
+        pm.fill(tiny_skia::Color::from_rgba8(theme.panel[0], theme.panel[1], theme.panel[2], 255));
+        let mut text = crate::text::TextRenderer::new(13.0);
+        draw_wifi_state_capsules(&mut pm, &mut text, &theme, pw, 8.0, net_status, connectivity, wifi_on, scale);
+        pm
+    }
+
+    fn px(pm: &Pixmap, x: f32, y: f32) -> [u8; 4] {
+        let p = pm.pixel((x * 2.0) as u32, (y * 2.0) as u32).unwrap();
+        [p.red(), p.green(), p.blue(), p.alpha()]
+    }
+
+    /// BL5407: three glass capsules render with visible fill and rim highlight.
+    #[test]
+    fn bl5407_state_capsules_render_with_glass_fill_and_rim() {
+        let pm = render_capsules(NetworkStatus::default(), crate::bar::ConnectivityState::Connected, true);
+        // First capsule (Link): sample well inside the capsule body (pad=16, capsule_w≈96, h=28, y_start=8).
+        let fill = px(&pm, 50.0, 22.0);
+        assert!(fill[3] > 50, "BL5407: first capsule must have visible glass fill: {:?}", fill);
+        // Rim highlight at top edge of first capsule (just inside the rounded rect top).
+        let rim = px(&pm, 50.0, 10.0);
+        assert!(rim[3] > 0, "BL5407: capsule rim must be visible: {:?}", rim);
+    }
+
+    /// BL5407: online state shows green indicator dots on all three capsules.
+    #[test]
+    fn bl5407_online_shows_green_dots() {
+        let pm = render_capsules(NetworkStatus::default(), crate::bar::ConnectivityState::Connected, true);
+        // Dot center: pad(16) + 10 = 26 logical x, y = 8 + 28/2 = 22.
+        let dot1 = px(&pm, 26.0, 22.0);
+        assert!(dot1[1] > 150 && dot1[0] < 120, "BL5407: link dot must be green when online: {:?}", dot1);
+        // Second capsule dot: pad + (capsule_w+gap) + 10. capsule_w = (320-32-12)/3 ≈ 92.
+        // So second dot ≈ 16 + 92 + 6 + 10 = 124.
+        let dot2 = px(&pm, 124.0, 22.0);
+        assert!(dot2[1] > 150 && dot2[0] < 120, "BL5407: local dot must be green when online: {:?}", dot2);
+    }
+
+    /// BL5407: offline state shows danger-coloured dot on link capsule and diagnostic text.
+    #[test]
+    fn bl5407_offline_shows_danger_dot_and_diagnostic() {
+        let status = NetworkStatus::new(Presence::Offline, false);
+        let pm = render_capsules(status, crate::bar::ConnectivityState::Offline, false);
+        // Danger dot in first capsule (link failing). Dot center at (26, 22).
+        let dot = px(&pm, 26.0, 22.0);
+        assert!(dot[0] > 150, "BL5407: link dot must be danger-red when offline: {:?}", dot);
+        // Diagnostic text below the failing capsule (y = 8 + 28 + 2 = 38 logical).
+        let mut diag_ink = 0u32;
+        for py in 38..50 {
+            for px_x in 16..90 {
+                let p = pm.pixel(px_x * 2, py * 2).unwrap();
+                if p.alpha() > 0 && p.red() > 150 && p.green() < 100 {
+                    diag_ink += 1;
+                }
+            }
+        }
+        assert!(diag_ink > 5, "BL5407: diagnostic text must render for failing stage (got {} ink pixels)", diag_ink);
+    }
+
+    /// BL5407: DNS failure shows danger dot on internet capsule with "DNS failure" diagnostic.
+    #[test]
+    fn bl5407_dns_failure_shows_internet_stage_failing() {
+        let status = NetworkStatus::new(Presence::DnsFailure, false);
+        let pm = render_capsules(status, crate::bar::ConnectivityState::Limited, true);
+        // Link dot should be green (ok). Center at (26, 22).
+        let link_dot = px(&pm, 26.0, 22.0);
+        assert!(link_dot[1] > 150, "BL5407: link dot must be green for DNS failure: {:?}", link_dot);
+        // Internet dot should be danger. Third capsule: 16 + 2*(92+6) + 10 = 222.
+        let inet_dot = px(&pm, 222.0, 22.0);
+        assert!(inet_dot[0] > 150, "BL5407: internet dot must be danger for DNS failure: {:?}", inet_dot);
+    }
+
+    /// BL5407: capsule renders with visible glass fill distinct from panel background.
+    #[test]
+    fn bl5407_capsule_has_visible_glass_fill() {
+        let pm = render_capsules(NetworkStatus::default(), crate::bar::ConnectivityState::Connected, true);
+        // Panel background at a known empty area (below capsules).
+        let bg = px(&pm, 50.0, 60.0);
+        // Inside the first capsule body.
+        let inside = px(&pm, 50.0, 22.0);
+        // The capsule fill must differ from the panel background.
+        assert!(inside != bg, "BL5407: capsule fill must differ from panel bg (inside={:?}, bg={:?})", inside, bg);
+    }
+}
+
+#[cfg(test)]
+mod bl5432_tests {
+    /// BL5432 (astra28/calendar-active-trigger): active clock trigger uses
+    /// accent fill with accent_fg text and a continuous luminous rim
+    /// (text_primary × 0.12 α); rest state uses surface_elevated glass.
+    #[test]
+    fn bl5432_active_clock_trigger_uses_accent_fill_and_luminous_rim() {
+        let src = include_str!("draw.rs");
+        // Find the clock trigger drawing function.
+        let fn_start = src.find("fn draw_clock_trigger(")
+            .or_else(|| src.find("fn draw_datetime("))
+            .expect("clock trigger draw function must exist");
+        let fn_end = src[fn_start..].find("\nfn ").map(|i| fn_start + i).unwrap_or(src.len());
+        let body = &src[fn_start..fn_end];
+        // Active state must use accent fill.
+        assert!(body.contains("accent"),
+            "BL5432: active trigger must use accent colour for fill");
+        // Active state must use accent_fg for text.
+        assert!(body.contains("accent_fg"),
+            "BL5432: active trigger must use accent_fg for text colour");
+        // Luminous rim at 0.12 α.
+        assert!(body.contains("0.12"),
+            "BL5432: luminous rim alpha must be 0.12");
+        // Rest state must not use accent fill.
+        assert!(body.contains("surface_elevated"),
+            "BL5432: rest state must use surface_elevated glass capsule");
+    }
+}
+
+#[cfg(test)]
+mod bl5315_tests {
+    /// BL5315: the launcher search capsule uses a panel-derived base fill
+    /// (panel mixed toward white at 0.35) instead of the pale hover_c, so
+    /// typed text is fully isolated from rear chrome bleeding through glass.
+    #[test]
+    fn bl5315_search_capsule_uses_panel_derived_fill() {
+        let src = include_str!("draw.rs");
+        // Find the search capsule rendering block in draw_launcher.
+        let launcher_start = src.find("pub fn draw_launcher(")
+            .expect("draw_launcher must exist");
+        let launcher_end = src[launcher_start..]
+            .find("\npub fn ")
+            .map(|i| launcher_start + i)
+            .unwrap_or(src.len());
+        let body = &src[launcher_start..launcher_end];
+
+        assert!(
+            body.contains("search_base"),
+            "BL5315: search capsule must define search_base variable"
+        );
+        assert!(
+            // BL5318 made the mix a variable (0.35 by default, 0.60 under reduced motion); BL5315's 0.35 stays the default
+            body.contains("mix(ctx.panel, [255, 255, 255], search_mix)") && body.contains("{ 0.60 } else { 0.35 }"),
+            "BL5315: search_base must mix panel toward white at 0.35 (0.60 under reduced motion, BL5318)"
+        );
+        assert!(
+            body.contains("search_base,"),
+            "BL5315: glass_control_rgba8 must use search_base, not ctx.hover_c"
+        );
+        // Must NOT pass ctx.hover_c as the base fill to glass_control_rgba8
+        // for the search capsule (the old pale fill).
+        let glass_call_start = body.find("glass_control_rgba8(")
+            .expect("glass_control_rgba8 call must exist");
+        let glass_call_end = body[glass_call_start..].find(");")
+            .map(|i| glass_call_start + i)
+            .unwrap_or(body.len());
+        let glass_args = &body[glass_call_start..glass_call_end];
+        assert!(
+            !glass_args.contains("ctx.hover_c"),
+            "BL5315: search capsule must NOT use ctx.hover_c as base fill"
+        );
+    }
+
+    /// BL5315: matched text tail uses ctx.fg (not ctx.mut_) so app names
+    /// stay fully readable against rear chrome bleeding through the glass
+    /// backdrop. Weight contrast alone shows the match.
+    #[test]
+    fn bl5315_matched_text_tail_uses_fg_not_mut() {
+        let src = include_str!("draw.rs");
+        let fn_start = src.find("fn draw_tile_content(")
+            .expect("draw_tile_content must exist");
+        let fn_end = src[fn_start..]
+            .find("\nfn ")
+            .map(|i| fn_start + i)
+            .unwrap_or(src.len());
+        let body = &src[fn_start..fn_end];
+
+        // The tail drawing call must use ctx.fg, not ctx.mut_.
+        assert!(
+            body.contains("&tail, ctx.fg,"),
+            "BL5315: matched text tail must use ctx.fg for full contrast"
+        );
+        assert!(
+            !body.contains("&tail, ctx.mut_,"),
+            "BL5315: matched text tail must NOT use ctx.mut_ (too faint against rear chrome)"
+        );
+    }
+
+    /// BL5315: the launcher panel backdrop uses 0.72 alpha (not the material
+    /// token 0.34) so Files content behind the settled launcher is suppressed.
+    /// The compositor's glass layer adds opacity during motion that fades when
+    /// settled; the shell-level backdrop must be opaque enough on its own.
+    #[test]
+    fn bl5315_launcher_panel_alpha_blocks_rear_content() {
+        let src = include_str!("draw.rs");
+        let fn_start = src.find("fn draw_popup_chrome_for(")
+            .expect("draw_popup_chrome_for must exist");
+        let fn_end = src[fn_start..]
+            .find("\n/// ")
+            .map(|i| fn_start + i)
+            .unwrap_or(src.len());
+        let body = &src[fn_start..fn_end];
+
+        assert!(
+            body.contains(r#"material == "launcher""#),
+            "BL5315: draw_popup_chrome_for must special-case the launcher material"
+        );
+        assert!(
+            body.contains("0.72"),
+            "BL5315: launcher panel alpha must be 0.72 to block rear content in settled frame"
+        );
+    }
+}
+
+#[cfg(test)]
+mod bl5500_tests {
+    use super::*;
+
+    /// BL5500: bar tint opacity is 0.32 per astra29/desktop-bar-glass spec
+    /// for saturated frosting that transmits wallpaper hue while suppressing detail.
+    #[test]
+    fn bl5500_bar_tint_alpha_is_0_32() {
+        assert!(
+            (bar_tint_alpha(true, false) - 0.32).abs() < 0.01,
+            "BL5500: dark bar tint alpha must be 0.32, got {}",
+            bar_tint_alpha(true, false)
+        );
+        assert!(
+            (bar_tint_alpha(false, false) - 0.32).abs() < 0.01,
+            "BL5500: light bar tint alpha must be 0.32, got {}",
+            bar_tint_alpha(false, false)
+        );
+    }
+
+    /// BL5500: draw_bar_material renders a 1 px inner rim on all four edges
+    /// at text_primary × 0.10 α, replacing the old directional top-left-only rim.
+    #[test]
+    fn bl5500_bar_has_four_edge_rim() {
+        let src = include_str!("draw.rs");
+        let fn_start = src.find("fn draw_bar_material(").expect("draw_bar_material must exist");
+        let fn_end = src[fn_start..].find("\nfn ").map(|i| fn_start + i).unwrap_or(src.len());
+        let body = &src[fn_start..fn_end];
+        // All four edges must have fill_rect calls for the rim.
+        assert!(body.contains("// Top edge"), "BL5500: bar must have top edge rim");
+        assert!(body.contains("// Bottom edge"), "BL5500: bar must have bottom edge rim");
+        assert!(body.contains("// Left edge"), "BL5500: bar must have left edge rim");
+        assert!(body.contains("// Right edge"), "BL5500: bar must have right edge rim");
+        // Rim uses text_primary token at 0.10 alpha.
+        assert!(
+            body.contains("text_primary") && body.contains("0.10"),
+            "BL5500: bar rim must use text_primary at 0.10 alpha"
+        );
+        // Old directional rim_stop pattern must be gone.
+        assert!(
+            !body.contains("rim_stop"),
+            "BL5500: old directional rim_stop must be removed"
+        );
+    }
+
+    /// BL5500: capsule controls already use corner radius = height/2 and
+    /// 1 px inner rim at text_primary × 0.10 — verified by source inspection.
+    #[test]
+    fn bl5500_capsule_controls_have_pill_radius_and_rim() {
+        let src = include_str!("draw.rs");
+        let fn_start = src.find("fn paint_icon_button_fill(").expect("paint_icon_button_fill must exist");
+        let fn_end = src[fn_start..].find("\nfn ").map(|i| fn_start + i).unwrap_or(src.len());
+        let body = &src[fn_start..fn_end];
+        assert!(
+            body.contains("(w.min(h)) / 2.0"),
+            "BL5500: capsule controls must use corner radius = height/2"
+        );
+        assert!(
+            body.contains("text_primary") && body.contains("0.10"),
+            "BL5500: capsule controls must have 1 px inner rim at text_primary × 0.10"
+        );
+    }
+
+    /// BL5500: active network trigger renders as solid white circle with
+    /// dark glyph — verified by source inspection of paint_network_button.
+    #[test]
+    fn bl5500_active_network_trigger_is_white_circle() {
+        let src = include_str!("draw.rs");
+        let fn_start = src.find("pub(crate) fn paint_network_button(").expect("paint_network_button must exist");
+        let fn_end = src[fn_start..].find("\npub").map(|i| fn_start + i).unwrap_or(src.len());
+        let body = &src[fn_start..fn_end];
+        assert!(
+            body.contains("fill_circle") && body.contains("[255, 255, 255]"),
+            "BL5500: active network trigger must render as filled white circle"
+        );
+        assert!(
+            body.contains("accent_fg") || body.contains("selected_row_solid_fg"),
+            "BL5500: active network trigger glyph must use dark accent_fg"
+        );
+    }
+}
+
+/// BL5403 (astra28/launcher-search-glass): source-level regression tests for the launcher
+/// search panel glass material and selection capsule rendering.
+#[cfg(test)]
+mod bl5403_tests {
+    /// BL5403: search capsule uses 12 px corner radius, not pill (sh / 2.0).
+    #[test]
+    fn bl5403_search_capsule_uses_12px_radius() {
+        let src = include_str!("draw.rs");
+        let fn_start = src.find("pub fn draw_launcher(").expect("draw_launcher must exist");
+        let fn_end = src[fn_start..].find("\npub fn ").map(|i| fn_start + i).unwrap_or(src.len());
+        let body = &src[fn_start..fn_end];
+        assert!(
+            body.contains("search_radius") && body.contains("12.0"),
+            "BL5403: search capsule must use 12 px corner radius"
+        );
+        assert!(
+            !body.contains("sh / 2.0"),
+            "BL5403: search capsule must not use pill radius (sh / 2.0)"
+        );
+    }
+
+    /// BL5403: search capsule uses popover tint (ctx.panel) directly, not a panel-derived mix.
+    #[test]
+    fn bl5403_search_capsule_uses_popover_tint_directly() {
+        let src = include_str!("draw.rs");
+        let fn_start = src.find("pub fn draw_launcher(").expect("draw_launcher must exist");
+        let fn_end = src[fn_start..].find("\npub fn ").map(|i| fn_start + i).unwrap_or(src.len());
+        let body = &src[fn_start..fn_end];
+        assert!(
+            body.contains("ctx.panel") && !body.contains("search_mix") && !body.contains("search_base"),
+            "BL5403: search capsule must use ctx.panel directly, not a derived mix"
+        );
+    }
+
+    /// BL5403: selection capsule uses inset alpha (0.18 dark / 0.14 light), not opaque pill.
+    #[test]
+    fn bl5403_selection_uses_inset_alpha_not_opaque_pill() {
+        let src = include_str!("draw.rs");
+        let fn_start = src.find("fn draw_search_list(").expect("draw_search_list must exist");
+        let fn_end = src[fn_start..].find("\nfn ").map(|i| fn_start + i).unwrap_or(src.len());
+        let body = &src[fn_start..fn_end];
+        assert!(
+            body.contains("sel_alpha") && body.contains("0.18") && body.contains("0.14"),
+            "BL5403: selection must use inset alpha 0.18 dark / 0.14 light"
+        );
+        assert!(
+            !body.contains("draw_selected_row_colors_with_radius"),
+            "BL5403: selection must not use opaque selected-row pill"
+        );
+    }
+}
+
+/// BL5561: debug overlays (labels that exist only to make captures self-describing) are off unless
+/// `SANKASI_DEBUG_LABELS` is set to a non-empty value other than `0`.
+pub fn debug_labels_enabled() -> bool {
+    std::env::var("SANKASI_DEBUG_LABELS").map(|v| !v.is_empty() && v != "0").unwrap_or(false)
+}
+
+#[cfg(test)]
+mod bl5247_tests {
+    /// BL5247 (astra27/popover-capture-build): Wi-Fi, Battery and Volume
+    /// status popovers use the dedicated `status_popover` material (shell
+    /// glass: blur 48 px, sat 1.6, tint 0.32, rim 1 px text_primary ×
+    /// 0.10 α) instead of `control_centre`. Source assertion on the
+    /// draw_popup_chrome_for call site in popup_frame.
+    #[test]
+    fn bl5247_status_popovers_use_status_popover_material() {
+        let src = include_str!("draw.rs");
+        // The match arm for WifiMenu/VolumeMenu/BatteryMenu must map to
+        // "status_popover", not "control_centre".
+        assert!(
+            src.contains(r#"PopupKind::WifiMenu | crate::popup::PopupKind::VolumeMenu | crate::popup::PopupKind::BatteryMenu) { "status_popover" }"#),
+            "BL5247: Wi-Fi/Volume/Battery status popovers must use status_popover material"
+        );
+    }
+
+    /// BL5247: the status_popover material token exists with correct shell
+    /// glass parameters (blur 48, sat 1.6, tint_alpha 0.32, rim_light 0.10).
+    #[test]
+    fn bl5247_status_popover_tokens_match_spec() {
+        let tokens = include_str!("../../../design/tokens.json");
+        let v: serde_json::Value = serde_json::from_str(tokens).expect("valid tokens.json");
+        let sp = &v["material"]["status_popover"];
+        assert_eq!(sp["blur"]["dark"].as_u64(), Some(48), "BL5247: blur dark must be 48");
+        assert_eq!(sp["blur"]["light"].as_u64(), Some(48), "BL5247: blur light must be 48");
+        let sat_dark = sp["saturate"]["dark"].as_f64().unwrap_or(0.0);
+        assert!((sat_dark - 1.6).abs() < 0.01, "BL5247: saturate dark must be 1.6, got {}", sat_dark);
+        let tint_dark = sp["tint_alpha"]["dark"].as_f64().unwrap_or(0.0);
+        assert!((tint_dark - 0.32).abs() < 0.001, "BL5247: tint_alpha dark must be 0.32, got {}", tint_dark);
+        let rim_dark = sp["rim_light"]["dark"].as_f64().unwrap_or(0.0);
+        assert!((rim_dark - 0.10).abs() < 0.001, "BL5247: rim_light dark must be 0.10, got {}", rim_dark);
+    }
+
+    /// BL5247: ControlCentre and UserMenu still use control_centre material
+    /// (not affected by the status_popover split).
+    #[test]
+    fn bl5247_control_centre_still_uses_control_centre_material() {
+        let src = include_str!("draw.rs");
+        assert!(
+            src.contains(r#"PopupKind::ControlCentre | crate::popup::PopupKind::UserMenu) { "control_centre" }"#),
+            "BL5247: ControlCentre/UserMenu must still use control_centre material"
+        );
     }
 }

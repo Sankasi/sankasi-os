@@ -47,8 +47,9 @@ impl PcmPeak {
     pub(crate) fn feed(&mut self, bytes: &[u8], mut emit: impl FnMut(u8)) {
         self.tail.extend_from_slice(bytes);
         let complete = self.tail.len() / 4 * 4;
-        for sample in self.tail[..complete].chunks_exact(4) {
-            let value = f32::from_le_bytes(sample.try_into().unwrap());
+        #[allow(clippy::manual_is_multiple_of)]
+        for sample in self.tail[..complete].as_chunks::<4>().0 {
+            let value = f32::from_le_bytes(*sample);
             if value.is_finite() {
                 self.peak = self.peak.max(value.abs().min(1.0));
             }

@@ -115,3 +115,21 @@ fn nothing_selected_or_no_room_explains_itself() {
     let dirs = SelectionSummary::of(&[("/d".into(), true, 10)]);
     assert!(!dirs.checksum_available);
 }
+
+/// BL5322: split-pane footer badges include a pane label ("Left:" / "Right:")
+/// so filesystem mount information explains its placement — not bare
+/// "Home | 12 GB free | ext4" but "Left: Home | 12 GB free | ext4".
+#[test]
+fn bl5322_split_pane_footer_has_pane_label_prefix() {
+    // Structural: the main.rs split-pane rendering loop prefixes each pane's
+    // badges text with "Left:" or "Right:" before the folder name.
+    let src = include_str!("main.rs");
+    let split_block = src.find("BL5322: prefix pane label")
+        .expect("BL5322: pane label prefix code must exist in main.rs");
+    let after = &src[split_block..split_block + 400];
+    assert!(after.contains("pane_label"), "BL5322: pane_label variable must be defined");
+    assert!(after.contains("\"Left\"") && after.contains("\"Right\""),
+        "BL5322: pane labels must be Left/Right");
+    assert!(after.contains("{pane_label}: {name}"),
+        "BL5322: format string must include pane_label prefix before name");
+}

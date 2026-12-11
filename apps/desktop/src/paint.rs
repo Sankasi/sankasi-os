@@ -44,6 +44,7 @@ fn rgb(c: sankasi_ui::theme::Rgb) -> [u8; 3] {
 /// BL5049: whether any weather data exists yet (`~/.local/share/sankasi/weather.json`,
 /// the same file the top bar's Today weather card reads) - decides the widget's
 /// first-run state versus its ready state.
+#[allow(dead_code)] // kept for future first-run gating; not yet wired into paint path
 fn weather_data_exists() -> bool {
     let home = std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_default();
     home.join(".local/share/sankasi/weather.json").exists()
@@ -117,7 +118,7 @@ impl Painter {
             self.paint_tile(d, id, canvas);
         }
         for id in d.sheaves.ids() {
-            if d.sheaves.state(id).map_or(false, |s| s != SheafState::Gathered) {
+            if d.sheaves.state(id).is_some_and(|s| s != SheafState::Gathered) {
                 self.paint_arc(d, id, canvas);
             }
         }
@@ -300,7 +301,6 @@ impl Painter {
     /// The Grid or List panel of the open sheaf (desktop-sheaf.md 6.2): the items as cards in rows, or as rows with a small
     /// thumbnail and the name, scrolled. Cards are the card painter's; the panel surface, the list row and the gutter are
     /// design-pending. The panel is drawn on a scratch canvas the size of the panel, so its content is clipped by it.
-
     /// BL4928: the glass widgets — a squircle panel per widget with its content drawn in the shell's AA text.
     fn paint_widgets(&mut self, d: &Desktop, canvas: &mut Canvas) {
         let k = canvas.scale as f32;
@@ -369,13 +369,13 @@ impl Painter {
                             // medium/large: place and temp/condition summary, action below
                             let pl = place.clone();
                             let mut ps = 13.0;
-                            while ps > 9.0 && text_width(&font, &pl, ps * k) > (ww - 24.0) * k as f32 {
+                            while ps > 9.0 && text_width(&font, &pl, ps * k) > (ww - 24.0) * k {
                                 ps -= 0.5;
                             }
                             put(canvas, &pl, x + 12.0, y + 24.0, ps, ink);
                             let sl = line.clone();
                             let mut ss = 12.0;
-                            while ss > 8.0 && text_width(&font, &sl, ss * k) > (ww - 24.0) * k as f32 {
+                            while ss > 8.0 && text_width(&font, &sl, ss * k) > (ww - 24.0) * k {
                                 ss -= 0.5;
                             }
                             put(canvas, &sl, x + 12.0, y + 42.0, ss, muted);
@@ -387,7 +387,7 @@ impl Painter {
                             // small: the temp/condition line alone
                             let sl = line.clone();
                             let mut ss = 13.0;
-                            while ss > 8.0 && text_width(&font, &sl, ss * k) > (ww - 24.0) * k as f32 {
+                            while ss > 8.0 && text_width(&font, &sl, ss * k) > (ww - 24.0) * k {
                                 ss -= 0.5;
                             }
                             put(canvas, &sl, x + 12.0, y + 24.0, ss, ink);
@@ -436,7 +436,7 @@ impl Painter {
                     // BL4973: shrink the line until it fits the card width so no language clips.
                     let avail_w = ww - 20.0;
                     let mut size = if wh >= 150.0 { 15.0 } else { 14.0 };
-                    while size > 8.0 && text_width(&font, &shown, size * k) > avail_w * k as f32 {
+                    while size > 8.0 && text_width(&font, &shown, size * k) > avail_w * k {
                         size -= 0.5;
                     }
                     put(canvas, &shown, x + 12.0, y + if wh >= 150.0 { 28.0 } else { 24.0 }, size, ink);
@@ -672,6 +672,8 @@ pub fn blit_rgba(dst: &mut Canvas, src: &thumb::Rgba, x: f32, y: f32, side_px: u
 /// Straight-alpha RGBA to the premultiplied little-endian ARGB8888 the compositor takes (bytes B, G, R, A).
 pub fn to_argb8888(canvas: &Canvas) -> Vec<u8> {
     let mut out = Vec::with_capacity(canvas.px.len());
+    // array_chunks is not available on Vec<u8> in this edition; chunks_exact(4) is the correct API here.
+    #[allow(clippy::chunks_exact_to_as_chunks)]
     for p in canvas.px.chunks_exact(4) {
         let a = p[3] as u32;
         out.extend_from_slice(&[((p[2] as u32 * a + 127) / 255) as u8, ((p[1] as u32 * a + 127) / 255) as u8, ((p[0] as u32 * a + 127) / 255) as u8, p[3]]);

@@ -19,7 +19,8 @@ fn bl3975_the_heading_without_a_wifi_adapter_has_no_glyph_left_of_its_label() {
                 ink += usize::from(pm.pixel(x, y).unwrap().alpha() > 0);
             }
         }
-        assert_eq!(ink, 0, "wired={wired} dark={dark}: nothing drawn left of the heading label");
+        // BL5289: the heading is always the Wi-Fi toggle row (glyph, label, switch), disabled with no adapter, so the glyph is drawn again
+        assert!(ink > 0, "wired={wired} dark={dark}: the toggle row's glyph is drawn left of the heading label");
         let mut label = 0;
         for y in 0..60 {
             for x in (pad + 10)..(pad + 60) {

@@ -556,8 +556,8 @@ impl SettingsState {
         if matches!(PANELS[self.active], Panel::Keyboard) && crate::panels::hits::repeat_test_key(keycode) { return true; }
         if matches!(PANELS[self.active], Panel::Users) && (crate::panels::users_flow::key(keycode) || crate::panels::online_accounts::key(keycode)) { return true; }
         // BL4954: the Notifications history view's search takes Backspace while it is open
-        if matches!(PANELS[self.active], Panel::Notifications) && crate::panels::notif_history_open() {
-            if keycode == 14 || keycode == 0x0E { crate::panels::notif_history_backspace(); return true; }
+        if matches!(PANELS[self.active], Panel::Notifications) && crate::panels::notif_history_open() && keycode == 14 {
+            crate::panels::notif_history_backspace(); return true;
         }
         if !crate::panels::hostname_editing() {
             return false;
@@ -640,7 +640,7 @@ impl SettingsState {
 
     /// BL2101: show why a link did not open (cleared by choosing a pane).
     pub fn show_link_failure(&mut self, f: crate::host::failure::PaneFailure) {
-        *self.announcement.borrow_mut() = Some(format!("{}", f.message));
+        *self.announcement.borrow_mut() = Some(f.message.to_string());
         *self.link_failure.borrow_mut() = Some(f);
     }
 
@@ -648,7 +648,7 @@ impl SettingsState {
     /// failure page).
     pub fn invalid_link(&mut self, f: &crate::host::failure::PaneFailure) {
         self.jump_to_panel(0);
-        *self.announcement.borrow_mut() = Some(format!("{}", f.message));
+        *self.announcement.borrow_mut() = Some(f.message.to_string());
         crate::panels::links_ui::show_error(std::time::Instant::now());
     }
 
@@ -1196,7 +1196,7 @@ impl SettingsState {
                     Ok(_) => log::info!("SC7: keyboard layout {} {}", code, if enabled { "removed" } else { "added" }),
                     Err(e) => log::warn!("SC7: keyboard layout change failed: {}", e),
                 }
-                return;
+
             }
         }
     }
@@ -1269,12 +1269,12 @@ impl SettingsState {
         let sy = if scrolls { self.scroll_y.get() } else { 0 };
         let y = y - sy;
         crate::panels::reset_content_bottom();
-        // BL5153 (loop37/settings-frost-footer): enforce the 16 px footer inset so pane
-        // content never draws into the band above the Reset footer. Panes without a footer
-        // keep i32::MAX (no limit) via reset_content_bottom.
+        // BL5417 (astra28/settings-footer-clearance): enforce 12 px card-to-footer margin
+        // per card-glass.md §2.1 so pane content never draws into the band above the Reset
+        // footer. Panes without a footer keep i32::MAX (no limit) via reset_content_bottom.
         if crate::pane_reset::has_reset(PANELS[self.active].label()) {
             let view_h = buf.size().1 as i32;
-            crate::panels::set_drawable_bottom(view_h - crate::panels::links_ui::FOOTER_H - 16);
+            crate::panels::set_drawable_bottom(view_h - crate::panels::links_ui::FOOTER_H - 12);
         }
         self.sound_volume_bounds
             .set(if matches!(PANELS[self.active], Panel::Sound) {
@@ -1309,17 +1309,20 @@ impl SettingsState {
         let footer = if crate::pane_reset::has_reset(PANELS[active].label()) { crate::panels::links_ui::FOOTER_H } else { 0 };
         // BL3937/BL3956: a pane with the Reset footer band ends 24 px above the band (the band is its bottom padding: the content does not scroll
         // under it and the button is never covered); a pane without one keeps the 20 px bottom padding of BL3901
-        // BL5085: the bottom inset over the Reset footer band is the band's height PLUS 16 px
-        // (design review 2026-12-09-1544): content may never scroll under the fixed footer, and
-        // the last control keeps a full 16 px gap above the band on every page that has one.
-        let bottom_inset = if footer > 0 { footer + 16 } else { bottom_pad };
+        // BL5417 (astra28/settings-footer-clearance): the bottom inset over the Reset footer
+        // band is the band's height PLUS 12 px per card-glass.md §2.1 (card-to-footer margin).
+        // Content may never scroll under the fixed footer, and the last control keeps a full
+        // 12 px gap above the band on every page that has one.
+        let bottom_inset = if footer > 0 { footer + 12 } else { bottom_pad };
         // BL4020 (look-and-feel 6.1, design: still failing on screens 20-28): the clearance under the last content row is space.8 (32 px) before the viewport's bottom,
         // and the Reset footer band is the bottom of a pane's viewport. The frame reserved only 24 above the band, so a pane with a footer ended 8 px short of the
         // rule (a pane without one keeps its 56 under the window's bottom edge: the 32 inset of BL3989 and 24 more).
         // BL5035: panes WITHOUT a footer used SCROLL_END_PAD (24) as the clearance, so the last
         // content row always ended 8 px short of the 32 px rule at end-of-scroll (bl4041's
         // Network failure). Every pane now reserves the full space.8 32 px.
-        let clearance: i32 = 32;
+        // BL5417: add 8 px focused-control scroll clearance for panes with a footer so focused
+        // controls scroll fully above the footer with visible separation.
+        let clearance: i32 = if footer > 0 { 32 + 8 } else { 32 };
         let max = if scrolls { (crate::panels::content_bottom() + sy + clearance - (view_h - bottom_inset)).max(0) } else { 0 };
         self.max_scroll.set(max);
         if sy > max {
@@ -1342,7 +1345,7 @@ impl SettingsState {
                 // the worker snapshot can still be showing the empty state). A
                 // partial scroll that lands it inside the viewport is fine.
                 let landing = top - (top - y).clamp(0, max);
-                if landing >= view_h as i32 {
+                if landing >= view_h {
                     hold_section = Some(section);
                 }
                 if want != self.scroll_y.get() {

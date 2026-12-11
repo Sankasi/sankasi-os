@@ -63,7 +63,7 @@ impl State {
         // Ignore reserved work-area insets: this offset is from the output top.
         layer.set_exclusive_zone(-1);
         layer.set_margin(
-            crate::state::BAR_HEIGHT as i32 + 4,
+            crate::state::BAR_HEIGHT as i32 + 8,
             0,
             0,
             tip::left(target.anchor as f32, width, target.screen_width),

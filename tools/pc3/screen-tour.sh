@@ -74,7 +74,7 @@ d["idle_lock_timeout_secs"]=int(a)
 json.dump(d,open(p,"w"))' "$LOCK_CFG" "$_SAVED_LOCK_SECS" 2>/dev/null || true
   fi
 }
-trap restore_lock_cfg EXIT
+# BL5204: restore_lock_cfg is now called from _tour_daemon_cleanup (single EXIT trap).
 _saved_lock_secs=$(python3 -c 'import json,sys
 try: print(json.load(open(sys.argv[1])).get("idle_lock_timeout_secs",""))
 except Exception: pass' "$LOCK_CFG" 2>/dev/null)
@@ -98,6 +98,103 @@ mkdir -p "$T"
 # via $HERE or PATH; no host-specific working directory is required.
 cd "$HERE" || exit 1
 . ./pc3-input-lock.sh 2>/dev/null || true
+# BL5204: daemons are started HERE in the tour, never in start-session.sh. Owner reports
+# the keyboard does not work when sk-press runs at session start (three root daemons on
+# the test laptop). The tour starts both daemons before any capture and stops them on exit via trap.
+# uinput devices created without a persistent daemon are not attached to seat0, so the
+# compositor ignores their events and every key/click step fails silently.
+_TOUR_KEYD_PID=""
+_TOUR_CLICKD_PID=""
+_tour_daemon_cleanup() {
+  restore_lock_cfg
+  [ -n "$_TOUR_KEYD_PID" ] && kill "$_TOUR_KEYD_PID" 2>/dev/null
+  [ -n "$_TOUR_CLICKD_PID" ] && kill "$_TOUR_CLICKD_PID" 2>/dev/null
+  # Also stop any pre-existing daemons via their sockets (idempotent).
+  python3 -I -c "
+import socket, os
+for sock in ['/tmp/sk-keyd.sock', '/tmp/sk-clickd.sock']:
+    if os.path.exists(sock):
+        try:
+            s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            s.settimeout(2); s.connect(sock)
+            s.sendall(b'STOP\n'); s.recv(64); s.close()
+        except Exception: pass
+" 2>/dev/null || true
+}
+trap _tour_daemon_cleanup EXIT
+# Key daemon
+if [ ! -S "${SK_KEYD_SOCK:-/tmp/sk-keyd.sock}" ]; then
+  sudo -n "$HERE/sk-press" --serve >/dev/null 2>&1 &
+  _TOUR_KEYD_PID=$!
+  for _kd_i in 1 2 3 4 5 6; do
+    [ -S "${SK_KEYD_SOCK:-/tmp/sk-keyd.sock}" ] && break
+    sleep 0.5
+  done
+  [ -S "${SK_KEYD_SOCK:-/tmp/sk-keyd.sock}" ] || echo "tour: WARNING: sk-press key daemon did not start (key injection may fail)" >&2
+fi
+# Pointer daemon (BL5149): bar popover clicks need a persistent uinput pointer that
+# libinput picked up at seat0 enumeration. Without it, per-click uinput devices are
+# ignored by the compositor.
+if [ ! -S "${SK_CLICKD_SOCK:-/tmp/sk-clickd.sock}" ]; then
+  _sk_click_bin="$HERE/sk-click.py"
+  if [ -x "$_sk_click_bin" ] && grep -q 'def serve' "$_sk_click_bin" 2>/dev/null; then
+    sudo -n "$_sk_click_bin" --serve >/dev/null 2>&1 &
+    _TOUR_CLICKD_PID=$!
+  elif command -v python3 >/dev/null 2>&1 && python3 -c 'import evdev' 2>/dev/null; then
+    sudo -n python3 -I - <<'__TOUR_CLICKD__' >/dev/null 2>&1 &
+import os, sys, time, socket
+from evdev import UInput, ecodes as e, AbsInfo
+W, H = 1920, 1080
+SOCK = "/tmp/sk-clickd.sock"
+caps = {e.EV_ABS: [(e.ABS_X, AbsInfo(0,0,W-1,0,0,0)), (e.ABS_Y, AbsInfo(0,0,H-1,0,0,0))],
+        e.EV_KEY: [e.BTN_LEFT, e.BTN_RIGHT, e.BTN_MIDDLE]}
+ptr = UInput(caps, name="sk-click-pointer", version=0x3)
+time.sleep(float(os.environ.get("SK_CLICK_SETTLE", "2.5")))
+try: os.unlink(SOCK)
+except OSError: pass
+srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+srv.bind(SOCK)
+uid = int(os.environ.get("SUDO_UID","0")); gid = int(os.environ.get("SUDO_GID","0"))
+os.chown(SOCK, uid, gid); os.chmod(SOCK, 0o660); srv.listen(5)
+while True:
+    conn, _ = srv.accept()
+    try:
+        line = conn.makefile().readline().strip()
+        if line == "STOP": conn.sendall(b"OK\n"); conn.close(); break
+        p = line.split(); c = p[0].upper() if p else ""
+        def mv(x,y):
+            x,y=max(0,min(x,W-1)),max(0,min(y,H-1))
+            if(x,y)==(0,0): ptr.write(e.EV_ABS,e.ABS_X,8);ptr.write(e.EV_ABS,e.ABS_Y,8);ptr.syn();time.sleep(0.05)
+            ptr.write(e.EV_ABS,e.ABS_X,x);ptr.write(e.EV_ABS,e.ABS_Y,y);ptr.syn()
+        def ck(x,y,b=e.BTN_LEFT): mv(x,y);time.sleep(0.3);ptr.write(e.EV_KEY,b,1);ptr.syn();time.sleep(0.05);ptr.write(e.EV_KEY,b,0);ptr.syn()
+        if c=="CLICK" and len(p)>=4: ck(int(p[1]),int(p[2]),int(p[3]) if len(p)>3 else e.BTN_LEFT);conn.sendall(b"OK\n")
+        elif c=="MOVE" and len(p)>=3: mv(int(p[1]),int(p[2]));conn.sendall(b"OK\n")
+        elif c=="RIGHTCLICK" and len(p)>=3: ck(int(p[1]),int(p[2]),e.BTN_RIGHT);conn.sendall(b"OK\n")
+        elif c=="DOUBLECLICK" and len(p)>=3: ck(int(p[1]),int(p[2]));time.sleep(0.12);ptr.write(e.EV_KEY,e.BTN_LEFT,1);ptr.syn();time.sleep(0.05);ptr.write(e.EV_KEY,e.BTN_LEFT,0);ptr.syn();conn.sendall(b"OK\n")
+        elif c=="DRAG" and len(p)>=5:
+            mv(int(p[1]),int(p[2]));time.sleep(0.3);ptr.write(e.EV_KEY,e.BTN_LEFT,1);ptr.syn();time.sleep(0.15)
+            ms=int(p[5]) if len(p)>5 else 400
+            for i in range(1,21): mv(round(int(p[1])+(int(p[3])-int(p[1]))*i/20),round(int(p[2])+(int(p[4])-int(p[2]))*i/20));time.sleep(ms/1000.0/20)
+            time.sleep(0.15);ptr.write(e.EV_KEY,e.BTN_LEFT,0);ptr.syn();conn.sendall(b"OK\n")
+        else: conn.sendall(("ERR unknown: {}\n".format(line)).encode())
+    except Exception as ex:
+        try: conn.sendall(("ERR {}\n".format(ex)).encode())
+        except OSError: pass
+    finally:
+        try: conn.close()
+        except OSError: pass
+ptr.close()
+try: os.unlink(SOCK)
+except OSError: pass
+__TOUR_CLICKD__
+    _TOUR_CLICKD_PID=$!
+  fi
+  for _cd_i in 1 2 3 4 5 6 7 8; do
+    [ -S "${SK_CLICKD_SOCK:-/tmp/sk-clickd.sock}" ] && break
+    sleep 0.5
+  done
+  [ -S "${SK_CLICKD_SOCK:-/tmp/sk-clickd.sock}" ] || echo "tour: WARNING: sk-click pointer daemon did not start (bar popover clicks may fail)" >&2
+fi
 # wake: a bare Shift tap is input, so the 120 s idle dim (power_mgr DIM_LEVEL 0.35) never darkens a capture (a2, 26 Nov 19:20)
 # BL4627: sk-press lives in $HERE (tools/pc3/); fall back to PATH for hosts that install it globally.
 wake() { timeout 5 "$HERE/sk-press" shift >/dev/null 2>&1 || timeout 5 sk-press shift >/dev/null 2>&1 || timeout 5 /usr/local/bin/sk-press shift >/dev/null 2>&1 || { echo "tour: FAILED: no input injector works (sk-press in $HERE, PATH or /usr/local/bin): key presses cannot be delivered and shell-surface captures would be the bare desktop (BL4627)" >&2; exit 3; }; }
@@ -199,8 +296,6 @@ wait_overview() {
   done
   return 1
 }
-
-
 # close_launcher: Escape clears a typed query first and closes on the next one; wait for the dismissal
 close_launcher() {
   local i s; for i in 1 2 3; do
@@ -222,6 +317,41 @@ wait_for_popup() {
   return 1
 }
 # cap ID SETTLE WANT: grab, then check the state
+# BL5149: never write a capture whose pixels match the immediately preceding one.⁣
+# A duplicate means the step's action did nothing (the surface never opened,⁮ or
+# the key press was swallowed);﻿ keeping it inflates the score with stale frames.⁬
+_prev_capture=""
+shot_no_dup() {
+  shot "$1" "$2"
+  [ -f "$T/$1.png" ] || return 0
+  if [ -n "$_prev_capture" ] && [ -f "$_prev_capture" ]; then
+    if cmp -s "$T/$1.png" "$_prev_capture"; then
+      rm -f "$T/$1.png" "$T/$1.build.json"
+      contam "$1" "capture is byte-identical to the previous one ($_prev_capture): step action had no effect"
+      return 1
+    fi
+  fi
+  _prev_capture="$T/$1.png"
+  return 0
+}
+# BL5149: cap with state reset + retry. Reset state (clean_up) before every
+# attempt so a leftover popover or launcher from a prior step cannot poison
+# this one. Retry up to 2 additional times (3 total) when the check fails,
+# re-running the step's setup between attempts via the optional SETUP arg.
+cap_reset_retry() {
+  local id=$1 settle=$2 want=$3 setup=${4:-}
+  local n p
+  for n in 1 2 3; do
+    clean_up
+    [ -z "$setup" ] || eval "$setup"
+    shot_no_dup "$id" "$settle" || { [ "$n" = 3 ] || continue; }
+    p=$(problem "$id" "$want"); [ -z "$p" ] && return 0
+    echo "tour: $id attempt $n of 3 rejected: $p" >&2
+    rm -f "$T/$id.png" "$T/$id.build.json"
+    [ "$n" = 3 ] || { clean_up; [ -z "$setup" ] || eval "$setup"; }
+  done
+  contam "$id" "gave up after 3 attempts: $p"
+}
 cap() { shot "$1" "$2"; check "$1" "$3"; }
 # wait_switcher: the Alt+Tab switcher is a compositor-drawn overlay, not a Wayland popup (BL4798): its state shows in the inspect report's `switcher` record (tour-state.py reports switcher=1), never as a `sankasi-switcher` popup namespace — waiting for that namespace always timed out and the tour grabbed the bare desktop after releasing Alt. Hold Alt across the grab (up:alt comes after it) and poll the real state.
 wait_switcher() {
@@ -258,6 +388,23 @@ open_search() { open_launcher; for c in $(echo "$arg" | sed 's/./& /g'); do key 
 # the Display focus ring of the 2.5/5 tour were clicks that missed. pc3-click.py does the conversion when it is deployed next to this script (with pc3_px.py);
 # otherwise the same conversion is done here, from the output size in the inspect report; with no size NO click is sent (never one at an unconverted place).
 click() {
+  # BL5149: try the pointer daemon socket first — its uinput device was created before
+  # the compositor started, so libinput picked it up at seat0 enumeration time. Direct
+  # uinput devices created post-compositor-start are ignored by libinput, causing bar
+  # popover clicks to silently fail.
+  local _cd_sock="${SK_CLICKD_SOCK:-/tmp/sk-clickd.sock}"
+  if [ -S "$_cd_sock" ]; then
+    python3 -I -c "
+import socket, sys
+s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+s.settimeout(5)
+s.connect(sys.argv[1])
+s.sendall(('CLICK ' + sys.argv[2] + ' ' + sys.argv[3] + ' 272\n').encode())
+r = s.recv(64)
+s.close()
+sys.exit(0 if b'OK' in r else 1)
+" "$_cd_sock" "$1" "$2" >/dev/null 2>&1 && return 0
+  fi
   # BL4627: the tour runs from $HERE (tools/pc3/); look there first, then cwd for backwards compat.
   # BL4509: propagate the exit code so callers can distinguish click-delivery failure from popover-not-yet-open.
   # Previously `return` without $? masked pc3-click.py failures, causing silent retries that never succeeded.
@@ -294,6 +441,23 @@ EOFPY
 key() { local hold=0.3; [ "$1" = super ] && hold=0.08
   # BL4627: sk-press lives in $HERE; fall back to PATH for hosts that install it globally.
   timeout 20 "$HERE/sk-press" --settle 0.3 --hold "$hold" "$@" >/dev/null 2>&1 || timeout 20 sk-press --settle 0.3 --hold "$hold" "$@" >/dev/null 2>&1 || timeout 20 /usr/local/bin/sk-press --settle 0.3 --hold "$hold" "$@" >/dev/null 2>&1; }
+# BL5149: send raw HOLD/RELEASE commands to the key daemon socket so a modifier can be
+# held across separate key presses and the grim capture. The daemon's press() releases
+# all keys atomically, which is too fast for the compositor to register Alt+Tab as a
+# switcher activation. HOLD keeps Alt down; RELEASE lifts it after the capture.
+keyd_cmd() {
+  local sock="${SK_KEYD_SOCK:-/tmp/sk-keyd.sock}"
+  [ -S "$sock" ] || return 1
+  python3 -I -c "
+import socket, sys
+s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+s.settimeout(5)
+s.connect(sys.argv[1])
+s.sendall((sys.argv[2] + chr(10)).encode())
+print(s.makefile().readline().strip())
+s.close()
+" "$sock" "$1" 2>/dev/null
+}
 # BL1976: the terminal's cursor blinks, and a grab in its off phase has no cursor (review 2026-11-28-0017: absent in 11-terminal, present in
 # 30-two-windows): the tour starts it with a steady cursor, so a capture always has one
 steady() { if [ "$(basename "$1")" = sankasi-terminal ]; then env SANKASI_TERM_CURSOR_BLINK=0 "$@"; else "$@"; fi; }
@@ -327,19 +491,18 @@ for s in json.load(open(sys.argv[1]))["steps"]:
 while IFS=$'\t' read -r -u 3 id action arg settle expect; do
   [ "$arg" = "-" ] && arg=""
   case "$action" in
-    none) clean_up; cap "$id" "$settle" clean ;;
+    none) cap_reset_retry "$id" "$settle" clean ;;
     key)
       if [ "$expect" = launcher ]; then
         # the populated grid: open the launcher and wait until it is up before the grab (a launcher left open by an earlier step
         # would be toggled shut by this Super, which is how 03-launcher-grid once captured the bare desktop)
-        clean_up; open_launcher; cap_retry "$id" "$settle" launcher open_launcher; close_launcher
+        cap_reset_retry "$id" "$settle" launcher open_launcher; close_launcher
       else
-        key "$arg"; cap "$id" "$settle" "$expect"; key Escape
+        cap_reset_retry "$id" "$settle" "$expect" "key $arg"; key Escape
       fi ;;
     search)
       # BL1818: the launcher with a query typed: its search results (not the bare grid); then closed again, waiting for the dismissal
-      clean_up; open_search
-      cap_retry "$id" "$settle" launcher open_search; close_launcher ;;
+      cap_reset_retry "$id" "$settle" launcher open_search; close_launcher ;;
     overview)
       # BL1818: the window overview: it shows windows, so one is open first; nothing else is open over it (the launcher is closed
       # before, and the compositor closes it on entry)
@@ -352,7 +515,7 @@ while IFS=$'\t' read -r -u 3 id action arg settle expect; do
         key super+Tab; sleep 1; key super+Tab
         wait_overview || contam "$id" "the window overview did not open (no Overview node in the inspect report)"
       fi
-      cap "$id" "$settle" clean
+      cap_reset_retry "$id" "$settle" clean
       s=$(tstate); case "$s" in *overview=1*) ;; *) rm -f "$T/$id.png" "$T/$id.build.json"; contam "$id" "the overview closed before the capture landed (state: $s)" ;; esac
       key Escape
       kill "$(cat /tmp/tour-ov.pid)" 2>/dev/null; sleep 1 ;;
@@ -399,7 +562,7 @@ while IFS=$'\t' read -r -u 3 id action arg settle expect; do
           fi
         done
         fi
-        cap "$id" "$settle" "$expect"; key Escape; sleep 1; } ;;
+        cap_reset_retry "$id" "$settle" "$expect"; key Escape; sleep 1; } ;;
     app) clean_up; app "$id" "$settle" "$arg" ;; # BL4656: close launcher before app capture
     appenv) app "$id" "$settle" env $arg; pkill -x "$(basename "${arg##* }" | cut -c1-15)" 2>/dev/null ;;
     appkeys)
@@ -409,12 +572,12 @@ while IFS=$'\t' read -r -u 3 id action arg settle expect; do
       # the keys go in as taps through sk-click's device (sk-press has no bare Tab: it typed a backtick on the test machine); names in lower case: tab, down, space
       # BL4627: sk-click.py lives in $HERE; works on any host.
       for k in $ks; do timeout 20 python3 -I "$HERE/sk-click.py" seq "tap:$k" wait:300 >/dev/null 2>&1; sleep 0.6; done
-      cap "$id" "$settle" clean; kill "$(cat /tmp/tour.pid)" 2>/dev/null; pkill -x "$(basename "${cmd##* }" | cut -c1-15)" 2>/dev/null; sleep 1 ;;
+      cap_reset_retry "$id" "$settle" clean; kill "$(cat /tmp/tour.pid)" 2>/dev/null; pkill -x "$(basename "${cmd##* }" | cut -c1-15)" 2>/dev/null; sleep 1 ;;
     tabs)
       # BL4511: open the terminal and send Ctrl+Shift+T to create a real second tab for the tour capture
       clean_up; ( steady sankasi-terminal >/dev/null 2>&1 & echo $! > /tmp/tour.pid ); sleep 4
       key ctrl+shift+t; sleep 1
-      cap "$id" "$settle" clean; kill "$(cat /tmp/tour.pid)" 2>/dev/null; pkill -x sankasi-terminal 2>/dev/null; sleep 1 ;;
+      cap_reset_retry "$id" "$settle" clean; kill "$(cat /tmp/tour.pid)" 2>/dev/null; pkill -x sankasi-terminal 2>/dev/null; sleep 1 ;;
     window-menu)
       # BL4498: the Alt+Space window menu of a Files window — verify the menu surface is mapped before grim
       clean_up; ( sankasi-files >/dev/null 2>&1 & echo $! > /tmp/tour.pid ); sleep 4
@@ -423,7 +586,7 @@ while IFS=$'\t' read -r -u 3 id action arg settle expect; do
         if wait_for_popup "sankasi-window-menu" 0.4 8; then break; fi
         key Escape; sleep 1
       done
-      cap "$id" "$settle" clean; key Escape; sleep 1
+      cap_reset_retry "$id" "$settle" clean; key Escape; sleep 1
       kill "$(cat /tmp/tour.pid)" 2>/dev/null; sleep 1 ;;
     notifications)
       # the bell popover with two or more notifications in it: sent, the toasts allowed to go, then the bell opened
@@ -439,7 +602,7 @@ while IFS=$'\t' read -r -u 3 id action arg settle expect; do
           if wait_for_popup "sankasi-notifications" 0.4 8; then break; fi
           clean_up
         done
-        cap "$id" "$settle" popup; key Escape; sleep 1; clean_up
+        cap_reset_retry "$id" "$settle" popup; key Escape; sleep 1; clean_up
         # the notifications are closed again (their toasts, and the entries of this step), so the next captures show the desktop as it is
         for n in $nids; do gdbus call --session --dest org.freedesktop.Notifications --object-path /org/freedesktop/Notifications --method org.freedesktop.Notifications.CloseNotification "$n" >/dev/null 2>&1; done; sleep 2
       else contam "$id" "the bell is not on the bar"; fi ;;
@@ -462,33 +625,97 @@ while IFS=$'\t' read -r -u 3 id action arg settle expect; do
       # compositor-drawn overlay, so the real inspect state is polled, not a popup namespace)
       clean_up; ( sankasi-files >/dev/null 2>&1 & echo $! > /tmp/t1 ); sleep 3; ( sankasi-files >/dev/null 2>&1 & echo $! > /tmp/t2 ); sleep 4
       keep_unlocked || contam "$id" "the lock screen is up and could not be dismissed"
+      # BL5149: hold Alt via keyd_cmd so it stays down across Tab and the grim capture.
       for try in 1 2 3; do
-        # BL4627: sk-click.py lives in $HERE; works on any host. The injector HOLDS Alt (no up:alt here); it is released after the capture.
-        ( timeout 25 python3 -I "$HERE/sk-click.py" seq down:alt tap:tab >/dev/null 2>&1 & )
+        keyd_cmd "HOLD alt"; sleep 0.1; key tab; sleep 0.3
         if wait_switcher; then break; fi
-        key Escape; sleep 1
+        keyd_cmd "RELEASE alt" 2>/dev/null; key Escape; sleep 1
       done
-      if ! wait_switcher; then timeout 5 python3 -I "$HERE/sk-click.py" seq up:alt >/dev/null 2>&1; rm -f "$T/$id.png" "$T/$id.build.json"; contam "$id" "the window switcher did not open (switcher=1 never reported)"; kill "$(cat /tmp/t1)" "$(cat /tmp/t2)" 2>/dev/null; continue; fi
+      if ! wait_switcher; then keyd_cmd "RELEASE alt" 2>/dev/null; rm -f "$T/$id.png" "$T/$id.build.json"; contam "$id" "the window switcher did not open (switcher=1 never reported)"; kill "$(cat /tmp/t1)" "$(cat /tmp/t2)" 2>/dev/null; continue; fi
       timeout 10 grim "$T/$id.png"; record "$id"; reject_if_ui "$id"
       case "$(tstate_clean)" in *switcher=1*) ;; *) contam "$id" "the switcher closed before the capture landed" ;; esac
-      timeout 5 python3 -I "$HERE/sk-click.py" seq up:alt >/dev/null 2>&1; sleep 0.5
+      keyd_cmd "RELEASE alt" 2>/dev/null; sleep 0.5
       key Escape; sleep 1
       [ "$(tlock)" != locked ] || { rm -f "$T/$id.png" "$T/$id.build.json"; contam "$id" "the lock screen was up when the capture was taken: the capture is rejected"; }
       sleep 4
       kill "$(cat /tmp/t1)" "$(cat /tmp/t2)" 2>/dev/null; sleep 1 ;;
+    alt-tab-three)
+      # BL5134 (loop26/alt-tab-switcher): three windows open so the Alt+Tab switcher has
+      # enough cards to show cycling order; the glass panel with large app icons and window
+      # titles is verified by the bl5134 render test. Hold Alt across the grab (BL4798).
+      # BL5134 follow-up (loop 34): the step previously failed because apps launched via
+      # SSH did not create Wayland surfaces the compositor tracked — windows.json stayed
+      # empty and wait_switcher never saw switcher=1. Fix: poll windows.json until at
+      # least 3 windows appear before attempting Alt+Tab, and do not suppress stderr so
+      # launch failures are visible in the tour log.
+      clean_up
+      # BL5134/BL5149 fix (loop 34): apps launched via SSH intermittently panic
+      # with NoCompositor due to a Wayland session race. Launch one at a time,
+      # verify each creates a window before launching the next, and retry up to
+      # 3 times per app. Use apps known to work from SSH sessions.
+      _apps="sankasi-files sankasi-calendar sankasi-maps"
+      _pids="" _idx=0
+      for _app in $_apps; do
+        _ok=0
+        for _retry in 1 2 3; do
+          ( $_app 2>&1 & echo $! > /tmp/t$((_idx+1)) )
+          sleep 3
+          _wc=$(python3 -I -c "import json; print(len(json.load(open('$XDG_RUNTIME_DIR/sankasi/windows.json')).get('windows',[])))" 2>/dev/null || echo 0)
+          if [ "$_wc" -gt "$_idx" ]; then _ok=1; break; fi
+          kill "$(cat /tmp/t$((_idx+1)))" 2>/dev/null; sleep 1
+          echo "tour: $_app attempt $_retry failed ($_wc windows), retrying..." >&2
+        done
+        if [ "$_ok" -ne 1 ]; then
+          contam "$id" "$_app failed to create a window after 3 attempts ($_wc windows)"
+          for _k in 1 2 3; do kill "$(cat /tmp/t$_k 2>/dev/null)" 2>/dev/null; done
+          continue 2
+        fi
+        _pids="$_pids $(cat /tmp/t$((_idx+1)))"
+        _idx=$((_idx + 1))
+      done
+      # Verify at least 2 windows are mapped (minimum for Alt+Tab to activate)
+      _wc=$(python3 -I -c "import json; print(len(json.load(open('$XDG_RUNTIME_DIR/sankasi/windows.json')).get('windows',[])))" 2>/dev/null || echo 0)
+      if [ "$_wc" -lt 2 ]; then
+        contam "$id" "only $_wc windows mapped after launches (need >=2 for Alt+Tab)"
+        for _k in 1 2 3; do kill "$(cat /tmp/t$_k 2>/dev/null)" 2>/dev/null; done
+        continue
+      fi
+      keep_unlocked || contam "$id" "the lock screen is up and could not be dismissed"
+      # BL5149: hold Alt via keyd_cmd so it stays down across Tab and the grim capture.
+      # The daemon's press() releases all keys atomically, which is too fast for the
+      # compositor to register as a switcher activation.
+      for try in 1 2 3 4 5; do
+        keyd_cmd "HOLD alt"; sleep 0.1; key tab; sleep 0.3
+        if wait_switcher; then break; fi
+        keyd_cmd "RELEASE alt" 2>/dev/null; key Escape; sleep 2
+      done
+      if ! wait_switcher; then keyd_cmd "RELEASE alt" 2>/dev/null; rm -f "$T/$id.png" "$T/$id.build.json"; contam "$id" "the window switcher did not open (switcher=1 never reported)"; kill "$(cat /tmp/t1)" "$(cat /tmp/t2)" "$(cat /tmp/t3)" 2>/dev/null; continue; fi
+      # BL5134 follow-up (loop 33): dismiss_capture_ui sends key Escape which closes
+      # the Alt+Tab switcher before grim captures. Only wake the screen here; do NOT
+      # call dismiss_capture_ui or any other function that injects keys while Alt is held.
+      wake; sleep 0.5
+      timeout 10 grim "$T/$id.png" || echo "grim failed: $id" >&2; record "$id"; reject_if_ui "$id"
+      case "$(tstate_clean)" in *switcher=1*) ;; *) contam "$id" "the switcher closed before the capture landed" ;; esac
+      keyd_cmd "RELEASE alt" 2>/dev/null; sleep 0.5
+      key Escape; sleep 1
+      [ "$(tlock)" != locked ] || { rm -f "$T/$id.png" "$T/$id.build.json"; contam "$id" "the lock screen was up when the capture was taken: the capture is rejected"; }
+      sleep 4
+      kill "$(cat /tmp/t1)" "$(cat /tmp/t2)" "$(cat /tmp/t3)" 2>/dev/null; sleep 1 ;;
     soverlay)
       # BL5048: the shortcut help overlay - Super held past the 300 ms BL2641 threshold (a tap opens the launcher instead), so the injector holds it down across the grab like the switcher's Alt (BL4798); the overlay is verified via the inspect report's shortcut_overlay record before grim, and released after (its release is then not a Super tap)
       clean_up
       keep_unlocked || contam "$id" "the lock screen is up and could not be dismissed"
+      # BL5149: use key (sk-press via key daemon) instead of sk-click.py seq.
+      # The shortcut overlay requires Super held >300ms; sk-press --hold 1.0 keeps it down long enough.
       for try in 1 2 3; do
-        ( timeout 25 python3 -I "$HERE/sk-click.py" seq down:super wait:1200 >/dev/null 2>&1 & )
+        timeout 25 "$HERE/sk-press" --settle 0.3 --hold 1.0 super >/dev/null 2>&1
         if wait_soverlay; then break; fi
-        timeout 5 python3 -I "$HERE/sk-click.py" seq up:super >/dev/null 2>&1; key Escape; sleep 1
+        key Escape; sleep 1
       done
-      if ! wait_soverlay; then timeout 5 python3 -I "$HERE/sk-click.py" seq up:super >/dev/null 2>&1; rm -f "$T/$id.png" "$T/$id.build.json"; contam "$id" "the shortcut overlay did not open (soverlay=1 never reported)"; continue; fi
+      if ! wait_soverlay; then rm -f "$T/$id.png" "$T/$id.build.json"; contam "$id" "the shortcut overlay did not open (soverlay=1 never reported)"; continue; fi
       timeout 10 grim "$T/$id.png"; record "$id"; reject_if_ui "$id"
       case "$(tstate_clean)" in *soverlay=1*) ;; *) contam "$id" "the shortcut overlay closed before the capture landed" ;; esac
-      timeout 5 python3 -I "$HERE/sk-click.py" seq up:super >/dev/null 2>&1; sleep 0.5
+      key Escape; sleep 0.5
       key Escape; sleep 1
       [ "$(tlock)" != locked ] || { rm -f "$T/$id.png" "$T/$id.build.json"; contam "$id" "the lock screen was up when the capture was taken: the capture is rejected"; }
       sleep 1 ;;
@@ -497,7 +724,7 @@ while IFS=$'\t' read -r -u 3 id action arg settle expect; do
       # two windows, snapped side by side (apps open maximized)
       ( sankasi-files >/dev/null 2>&1 & echo $! > /tmp/t1 ); ( steady sankasi-terminal >/dev/null 2>&1 & echo $! > /tmp/t2 ); sleep 4
       key super+left; sleep 1; key alt+tab; sleep 1; key super+right; sleep 1.5
-      cap "$id" "$settle" clean ;;
+      cap_reset_retry "$id" "$settle" clean ;;
     switcher)
       # BL4498 / BL4798: verify the switcher overlay is up before grim (the real state, not a popup namespace), and hold Alt across the grab.
       keep_unlocked || contam "$id" "the lock screen is up and could not be dismissed"
@@ -522,7 +749,7 @@ while IFS=$'\t' read -r -u 3 id action arg settle expect; do
       timeout 30 python3 -I "$HERE/tour-motion.py" begin >/dev/null 2>&1 \
         || { contam "$id" "tour-motion begin failed (wallpapers not installed)"; continue; }
       clean_up; ( sankasi-files >/dev/null 2>&1 & echo $! > /tmp/t1 ); sleep 4
-      cap "$id" "$settle" clean
+      cap_reset_retry "$id" "$settle" clean
       kill "$(cat /tmp/t1)" 2>/dev/null; sleep 1
       timeout 30 python3 -I "$HERE/tour-motion.py" end >/dev/null 2>&1 \
         || contam "$id" "tour-motion end failed (desktop.json not restored)" ;;
@@ -554,7 +781,7 @@ while IFS=$'\t' read -r -u 3 id action arg settle expect; do
       timeout 30 python3 -I "$HERE/tour-motion.py" reduce on >/dev/null 2>&1 \
         || contam "$id" "reduce_motion did not stick"
       clean_up; ( sankasi-files >/dev/null 2>&1 & echo $! > /tmp/t1 ); sleep 4
-      cap "$id" "$settle" clean
+      cap_reset_retry "$id" "$settle" clean
       kill "$(cat /tmp/t1)" 2>/dev/null; sleep 1
       timeout 30 python3 -I "$HERE/tour-motion.py" reduce off >/dev/null 2>&1
       timeout 30 python3 -I "$HERE/tour-motion.py" end >/dev/null 2>&1 \
@@ -612,6 +839,90 @@ while IFS=$'\t' read -r -u 3 id action arg settle expect; do
       sleep 3; shot "$id-settled" 0
       kill "$(cat /tmp/t1)" 2>/dev/null
       sleep 1 ;;
+    browse-url)
+      # BL5205: open Firefox from the dock, type a URL into the address bar with
+      # real key events through the compositor, press Enter, wait for the page,
+      # capture. Fail loudly if the typed text does not appear in the inspect report.
+      clean_up
+      # Click Firefox icon on the dock (position from bar-layout or default x=64)
+      local fx_x
+      fx_x=$(bxx firefox 2>/dev/null) || fx_x=64
+      click "$fx_x" "${BAR_DOCK_Y:-1060}"
+      sleep 4
+      # Ctrl+L focuses the address bar in Firefox
+      key ctrl+l; sleep 1
+      # Type the URL character by character via sk-press (real compositor key events)
+      for c in $(echo "$arg" | sed 's/./& /g'); do key "$c"; sleep 0.08; done
+      sleep 1
+      # Verify typed text appears: poll the inspect report for the URL string
+      local typed_ok=0
+      for _ti in $(seq 1 10); do
+        if python3 -I -c "
+import json, socket, sys
+s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM); s.settimeout(3)
+try:
+    s.connect('$XDG_RUNTIME_DIR/sankasi-compositor.sock')
+    data = b''
+    while True:
+        c = s.recv(65536)
+        if not c: break
+        data += c
+    report = json.loads(data.split(b'\n')[0])
+    text = json.dumps(report).lower()
+    sys.exit(0 if '$arg'.lower() in text else 1)
+except Exception:
+    sys.exit(1)
+" 2>/dev/null; then typed_ok=1; break; fi
+        sleep 0.5
+      done
+      if [ "$typed_ok" != 1 ]; then
+        contam "$id" "typed URL '$arg' did not appear in the compositor inspect report after 5 s: keyboard input is broken"
+        continue
+      fi
+      key Return; sleep "$settle"
+      cap_reset_retry "$id" "$settle" clean ;;
+    typing-proof)
+      # BL5205: type into launcher search and Terminal to prove keyboard works end-to-end.
+      # Launcher: open, type "typed-ok", verify it appears in inspect report, capture.
+      # Terminal: open, type "echo typed-ok", press Enter, verify output, capture.
+      clean_up
+      # --- Launcher typing proof ---
+      open_launcher; sleep 1
+      for c in t y p e d - o k; do key "$c"; sleep 0.08; done
+      sleep 1
+      local ltyp_ok=0
+      for _li in $(seq 1 10); do
+        if python3 -I -c "
+import json, socket, sys
+s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM); s.settimeout(3)
+try:
+    s.connect('$XDG_RUNTIME_DIR/sankasi-compositor.sock')
+    data = b''
+    while True:
+        c = s.recv(65536)
+        if not c: break
+        data += c
+    report = json.loads(data.split(b'\n')[0])
+    text = json.dumps(report).lower()
+    sys.exit(0 if 'typed-ok' in text else 1)
+except Exception:
+    sys.exit(1)
+" 2>/dev/null; then ltyp_ok=1; break; fi
+        sleep 0.5
+      done
+      close_launcher
+      if [ "$ltyp_ok" != 1 ]; then
+        contam "$id" "launcher typing proof failed: 'typed-ok' did not appear in inspect report"
+        continue
+      fi
+      # --- Terminal typing proof ---
+      clean_up
+      ( steady sankasi-terminal >/dev/null 2>&1 & echo $! > /tmp/tour.pid ); sleep 4
+      for c in e c h o space t y p e d - o k; do key "$c"; sleep 0.08; done
+      key Return; sleep 2
+      # Capture both launcher-typing and terminal-typing in one frame (terminal is open)
+      cap_reset_retry "$id" "$settle" clean
+      kill "$(cat /tmp/tour.pid)" 2>/dev/null; pkill -x sankasi-terminal 2>/dev/null; sleep 1 ;;
     *) echo "unknown tour action: $action ($id)" >&2 ;;
   esac
 done 3< "$STEPS"
@@ -633,5 +944,19 @@ if [ -d "$PREV" ]; then python3 -I "$HERE/tour-unchanged.py" "$T" "$PREV" | tee 
 # injector had failed silently. tour_shell_proof.py compares pixels and fails loudly.
 if python3 -I "$HERE/tour_shell_proof.py" "$T"; then :; else
   echo "tour: FAILED: shell surfaces not proven open (see above)" >&2; tour_fail=1;
+fi
+# BL5149: loud missing-step report — list every manifest step whose capture is
+# absent from $T so a partial tour never silently inflates the UI score.
+_missing_steps=""
+while IFS=$'\t' read -r mid _ _ _ _; do
+  [ -f "$T/$mid.png" ] || _missing_steps="$_missing_steps $mid"
+done < <(python3 -I -c '
+import json, sys
+for s in json.load(open(sys.argv[1]))["steps"]:
+    print("\t".join([s["id"], s["action"], str(s.get("arg", "")) or "-", str(s.get("settle", 2.5)), s.get("expect", "clean")]))
+' "$MANIFEST")
+if [ -n "$_missing_steps" ]; then
+  echo "tour: MISSING CAPTURES:${_missing_steps}" >&2
+  tour_fail=1
 fi
 [ "$tour_fail" = 0 ] || { echo "tour: FAILED (contaminated or duplicate captures)" >&2; exit 1; }

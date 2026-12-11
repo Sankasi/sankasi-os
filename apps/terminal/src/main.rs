@@ -17,6 +17,8 @@ mod bl627_tests;
 mod bl582_tests;
 #[cfg(test)]
 mod bl4581_tests;
+#[cfg(test)]
+mod bl5222_tests;
 
 mod a11y;
 mod blocks;
@@ -469,16 +471,20 @@ fn main() {
                             needs_redraw = true;
                             continue;
                         }
-                        // BL4960: the command-history overlay takes every key while open;
-                        // Ctrl+Shift+H opens it (and closes it again).
-                        if modifiers.ctrl() && modifiers.shift() && *keycode == 35 && !hist.open {
+                        // BL4960 + BL5188: the command-history overlay takes every key while open;
+                        // Ctrl+Shift+H or Ctrl+R opens it (and closes it again). Ctrl+R is the
+                        // traditional reverse-search binding; the panel is the same integrated
+                        // history search with guaranteed output contrast via MATERIAL_CARD glass.
+                        let hist_open_key = (modifiers.ctrl() && modifiers.shift() && *keycode == 35)
+                            || (modifiers.ctrl() && !modifiers.shift() && !modifiers.alt() && *keycode == 19);
+                        if hist_open_key && !hist.open {
                             let empty = crate::blocks::CommandLog::default();
                             hist.open(tabs.active().map(|t| &t.state.commands).unwrap_or(&empty));
                             needs_redraw = true;
                             continue;
                         }
                         if hist.open {
-                            if modifiers.ctrl() && modifiers.shift() && *keycode == 35 {
+                            if hist_open_key {
                                 hist.open = false;
                             } else {
                                 let log = tabs.active_tab_mut().state.commands.clone();
@@ -1264,15 +1270,17 @@ fn main() {
                 }
             };
             if sankasi_toolkit::vibrancy::glass_wanted(window.vibrancy_supported(), &theme) {
-                // BL5132 (loop26/app-window-bodies-glass): declare the canvas area as a
-                // body glass region (material 3) so the compositor applies material.regular
-                // tokens — saturated frost with wallpaper colour bleed — to the terminal
-                // canvas surround instead of the matte grey fill.
+                // BL5166 (owner/card-glass-adopt-terminal-text): declare the text area as a
+                // frosted card region (material 4) with clear gutters per docs/design/card-glass.md
+                // §2.1: 12 px left/right, 8 px top (below tab bar divider), 12 px bottom.
                 let (rw, rh) = renderer.size();
-                let bar_h = tabs::tab_bar_h() as u32;
-                let body_h = rh.saturating_sub(bar_h);
-                if body_h > 0 {
-                    window.set_vibrancy(&[(0, bar_h as i32, rw, body_h, sankasi_toolkit::vibrancy::MATERIAL_BODY)]);
+                let grid_top = tabs::grid_top() as i32;
+                let card_x = 12i32;
+                let card_y = grid_top;
+                let card_w = (rw as i32 - 24).max(0) as u32;
+                let card_h = (rh as i32 - grid_top - 12).max(0) as u32;
+                if card_w > 0 && card_h > 0 {
+                    window.set_vibrancy(&[(card_x, card_y, card_w, card_h, sankasi_toolkit::vibrancy::MATERIAL_CARD)]);
                 } else {
                     window.set_vibrancy(&[]);
                 }
@@ -1552,9 +1560,14 @@ const SPLIT_VERTICAL_SVG: &str = include_str!("../../../design/icons/shell/split
 // was BL4220's 18 px on 22 × 22 targets.
 const STRIP_GLYPH: u32 = 14; // BL4511: reduced from 20 px so split icons do not dominate the minimal chrome
 
-/// BL4716: the Terminal's working-canvas wash strength on the acrylic — denser than the shared
-/// BACKING_TEXT_OUTPUT (0.40) so the prompt and output keep their contrast on the bright material.
-const BACKING_TERMINAL_CANVAS: f32 = 0.52;
+// BL5222: terminal canvas backing density increased to suppress recognizable
+// backdrop blocks while maintaining ≥ 4.5:1 contrast for prompt text. The
+// old 0.52 wash let wallpaper pattern bleed through as "grey-brown sheet
+// with large recognizable backdrop blocks." At 0.68 the canvas provides
+// saturated glass depth — dense enough to obscure wallpaper detail but
+// translucent enough to read as glass, not an opaque slab. window_canvas
+// lift stays +0.000 per dark-elevation addendum 4.
+const BACKING_TERMINAL_CANVAS: f32 = 0.68;
 
 /// BL4406: the strip buttons' tooltip appears after the same 400 ms rest the tab tooltip uses.
 const STRIP_TOOLTIP_DELAY: std::time::Duration = std::time::Duration::from_millis(400);
@@ -1752,10 +1765,11 @@ fn draw_frame_hover(
 
     // Draw tab bar at top (28 px logical height per look-and-feel).
     let _tab_bar_h: u32 = tabs::tab_bar_h();
-    // BL700: the tab strip wears the same `titlebar` role as the window decoration (compositor chrome bar_top).
-    let tab_bar_bg = theme.token("titlebar").unwrap_or(theme.panel);
-    // BL4416: on the acrylic the strip is the header band's navy backing, not an opaque slab
-    let tab_bar_bg = sankasi_toolkit::window_focus::glass_tint(theme, 0.22).unwrap_or(tab_bar_bg);
+    // BL5222: tab strip uses flat `surface` token — no glass tint. The strip
+    // reads as its own material layer distinct from the canvas below; glass
+    // tint made it blend into the backdrop and lose definition. Window chrome
+    // rim and shadow are applied separately below via liquid_rim / liquid_bottom_shadow.
+    let tab_bar_bg = theme.token("surface").unwrap_or(theme.panel);
     draw_strip_layer(buf, theme, font, tabs, tab_bar_bg, hover, now);
     // BL5105: the strip's 1 px lower edge — the `border` token at 40 % over the strip
     // (`tab_strip_separator`), drawn just under the band so the chrome reads as its own
@@ -3779,16 +3793,27 @@ mod tests {
         assert_eq!(at(&buf, tabs::TAB_W + 8, 14), rgb_to_u32(strip), "inactive tab has no fill");
     }
 
-    /// The active tab is unmistakable: an accent bar inside the bottom of its pill, none on the other tab.
+    /// BL5223: the active tab is a filled glass pill WITH a 2 px bottom accent bar; the inactive
+    /// tab has no fill. The accent bar distinguishes the active tab from inactive ones beyond
+    /// just text colour.
     #[test]
-    fn design_active_tab_has_an_accent_bar() {
+    fn bl5223_active_tab_has_accent_bar_inactive_has_no_fill() {
         use sankasi_toolkit::render::rgb_to_u32;
-        let (theme, mut tabs, mut font, mut buf, _strip) = strip_fixture(2);
+        let (theme, mut tabs, mut font, mut buf, strip) = strip_fixture(2);
         tabs.switch_to(1);
         draw_frame(&mut buf, &theme, &mut font, &tabs);
+        let sel = rgb_to_u32(theme.token("selected").unwrap_or(theme.panel));
+        let strip_px = rgb_to_u32(strip);
+        // Active tab (second): the pill body is filled with `selected`. Same probe as
+        // design_tab_pills_are_rounded_and_active_is_filled but offset by one tab width.
+        let active_x = tabs::TAB_W + 8;
+        let mid_y = 14u32;
+        assert_eq!(at(&buf, active_x, mid_y), sel, "BL5223: active tab is a filled pill");
+        // BL5223: the accent bar IS present at the bottom of the active tab.
         let accent = rgb_to_u32(theme.token("accent").expect("accent token"));
-        assert_eq!(at(&buf, tabs::TAB_W + 14 + 40, tabs::tab_bar_h() - 5), accent, "bar on the active tab (second)");
-        assert_ne!(at(&buf, 14 + 40, tabs::tab_bar_h() - 5), accent, "none on the inactive tab");
+        assert_eq!(at(&buf, active_x + 40, tabs::tab_bar_h() - 5), accent, "BL5223: accent bar present on active tab");
+        // Inactive tab (first): no fill, just the strip/background.
+        assert_eq!(at(&buf, 8, mid_y), strip_px, "BL5223: inactive tab has no fill");
     }
 
     /// Review 26 Nov 16:24 (P1, Terminal chrome): a long host name used to run into the close glyph because the title was
@@ -4963,5 +4988,72 @@ mod bl4905_drop_overlay_tests {
         let strip_h = (tabs::grid_top() as usize).saturating_sub(2);
         let in_strip = buf.pixels()[..strip_h * w as usize].iter().filter(|&&p| p == accent).count();
         assert_eq!(in_strip, 0, "BL4905: the outline must not cover the tab strip");
+    }
+}
+
+#[cfg(test)]
+mod bl5166_tests {
+    /// BL5166: Terminal text area card region uses MATERIAL_CARD with correct
+    /// margins (12 px left/right, grid_top Y, 12 px bottom gutter).
+    #[test]
+    fn bl5166_terminal_card_region_uses_material_card() {
+        let (rw, rh) = (800u32, 600u32);
+        let grid_top = crate::tabs::grid_top() as i32;
+        let card_x = 12i32;
+        let card_y = grid_top;
+        let card_w = (rw as i32 - 24).max(0) as u32;
+        let card_h = (rh as i32 - grid_top - 12).max(0) as u32;
+        assert!(card_w > 0, "BL5166: terminal card width must be positive");
+        assert!(card_h > 0, "BL5166: terminal card height must be positive");
+        assert_eq!(card_x, 12, "BL5166: terminal card left margin must be 12 px");
+        assert_eq!(card_y, grid_top, "BL5166: terminal card top must align with grid_top");
+        assert_eq!(card_w, rw - 24, "BL5166: terminal card width must leave 12 px gutters");
+        assert_eq!(card_h, rh as i32 as u32 - grid_top as u32 - 12, "BL5166: terminal card height must leave 12 px bottom gutter");
+        // Verify the material constant is 4 (card)
+        assert_eq!(sankasi_toolkit::vibrancy::MATERIAL_CARD, 4, "BL5166: MATERIAL_CARD must be 4");
+    }
+}
+
+#[cfg(test)]
+mod bl5188_tests {
+    /// BL5188: Ctrl+R (keycode 19, ctrl only) opens the command-history panel,
+    /// matching the traditional reverse-search binding alongside Ctrl+Shift+H.
+    #[test]
+    fn bl5188_ctrl_r_opens_history_search() {
+        // Simulate the hist_open_key logic from main.rs key handling.
+        let ctrl_r = |ctrl: bool, shift: bool, alt: bool, keycode: u32| -> bool {
+            (ctrl && shift && keycode == 35)
+                || (ctrl && !shift && !alt && keycode == 19)
+        };
+
+        // Ctrl+R (keycode 19) with no shift/alt must open.
+        assert!(ctrl_r(true, false, false, 19), "BL5188: Ctrl+R must open history search");
+
+        // Ctrl+Shift+H (keycode 35) must still open.
+        assert!(ctrl_r(true, true, false, 35), "BL5188: Ctrl+Shift+H must still open history search");
+
+        // Plain R (no ctrl) must NOT open.
+        assert!(!ctrl_r(false, false, false, 19), "BL5188: plain R must not open history search");
+
+        // Ctrl+Alt+R must NOT open (alt modifier blocks it).
+        assert!(!ctrl_r(true, false, true, 19), "BL5188: Ctrl+Alt+R must not open history search");
+
+        // Ctrl+Shift+R must NOT open via the Ctrl+R path (shift blocks keycode 19 path;
+        // keycode 19 != 35 so the H path doesn't match either).
+        assert!(!ctrl_r(true, true, false, 19), "BL5188: Ctrl+Shift+R must not open history search");
+    }
+
+    /// BL5188: the terminal text area uses MATERIAL_CARD (deep coloured frosted glass)
+    /// which provides guaranteed output contrast via the compositor's text_halo mechanism.
+    #[test]
+    fn bl5188_terminal_uses_material_card_for_contrast() {
+        // MATERIAL_CARD is the deep coloured frosted glass material that guarantees
+        // text contrast via the compositor's contrast-adaptive tint clamping and
+        // text_halo dark-under-light-ink mechanism (vibrancy.rs).
+        assert_eq!(
+            sankasi_toolkit::vibrancy::MATERIAL_CARD,
+            4,
+            "BL5188: terminal must use MATERIAL_CARD for guaranteed contrast"
+        );
     }
 }

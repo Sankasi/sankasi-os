@@ -28,10 +28,12 @@ fn bl1293_computed_buttons_are_exactly_28_logical_with_half_open_pointer_edges()
                 }
                 let kind = BarLayout::kind_name(element);
                 seen.insert(kind);
-                assert_eq!((*y, *w), (0.0, 28.0), "{kind}, output {width}, trays {tray_count}");
+                // BL4395: BAR_BTN_W changed from 28 to 32.
+                assert_eq!((*y, *w), (0.0, 32.0), "{kind}, output {width}, trays {tray_count}");
                 assert!(*x >= 0.0 && x + w <= width, "{kind} fits the output");
                 for scale in [1.0_f32, 1.25, 1.5, 2.0] {
-                    assert_eq!(w * scale, 28.0 * scale, "physical target width");
+                    // BL4395: BAR_BTN_W changed from 28 to 32.
+                    assert_eq!(w * scale, 32.0 * scale, "physical target width");
                     // Round-trip physical pixel centres to logical pointer coordinates.
                     // (the first and last physical pixel whose centre lies in the half-open logical span; BL1438 made the
                     // date slot's width, and so the right cluster's x, fractional)
@@ -48,7 +50,8 @@ fn bl1293_computed_buttons_are_exactly_28_logical_with_half_open_pointer_edges()
                     }
                 }
                 assert!(element_at(&layout.elements, *x, 14.0).is_some_and(|e| std::ptr::eq(e, element)));
-                for (px, py) in [(x - 0.01, 14.0), (x + w, 14.0), (*x, -0.01), (*x, 28.0)] {
+                // BL4395: BAR_HEIGHT changed from 28 to 36; bottom edge exclusion moves accordingly.
+                for (px, py) in [(x - 0.01, 14.0), (x + w, 14.0), (*x, -0.01), (*x, 36.0)] {
                     assert!(!element_at(&layout.elements, px, py).is_some_and(|e| std::ptr::eq(e, element)),
                         "{kind} must exclude outside/upper edges ({px}, {py})");
                 }

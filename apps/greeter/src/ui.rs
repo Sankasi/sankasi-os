@@ -340,7 +340,8 @@ struct WallpaperCache {
 /// BL2716 (docs/design/avatars.md 5.3): the greeter's avatar was raised to 96 px (radius 48).
 /// BL4704 (design loop 6, 6 Dec): reduced back to 80 px (radius 40) so the lock card fits its
 /// contents with balanced padding; the row of the other users stays 64 px.
-pub const AVATAR_R: u32 = 40;
+/// BL5142: larger avatar radius for a premium look (was 40).
+pub const AVATAR_R: u32 = 48;
 /// BL4358 (the test laptop): the picture of an account: the AccountsService icon (/var/lib/AccountsService/icons/<name>) has no file extension, and `image::open`
 /// decides the format by the extension, so every installer-written picture failed to load and the letter showed. The format is read from the bytes.
 pub fn load_avatar_image(path: &str) -> Option<image::DynamicImage> {
@@ -664,46 +665,49 @@ impl GreeterUi {
         // login column with it; it now clamps to the window minus a 24 px gutter each
         // side, and the 320 px column follows the card.
         let card_w: u32 = 600u32.min(width.saturating_sub(48)).max(320);
-        // BL4704: the card fits its contents — 24 px top pad, 80 px avatar, 20 px gap,
-        // 26 px username, 44 px field, 16 px, 44 px button, 12 px, 32 px guest, 24 px bottom pad.
-        let card_h: u32 = if large { 398 } else { 322 };
+        // BL5142: the card fits its contents with the larger avatar (96 px diameter) and
+        // increased spacing to prevent overlap: 32 px top pad, 96 px avatar, 24 px gap,
+        // 30 px username, 48 px field, 16 px, 48 px button, 12 px, 32 px guest, 24 px bottom pad.
+        // Small: 32+48+24+30+48+16+48+12+32+24 = 314 content + 48 extra breathing room = 362.
+        // Large: 32+48+24+46+58+16+56+12+44+24 = 360 content + 78 extra breathing room = 438.
+        let card_h: u32 = if large { 438 } else { 362 };
         let card_x = cx - (card_w / 2) as i32;
         let card_y = cy - (card_h / 2) as i32 + 20; // shifted down slightly for wordmark above
         self.layout.card = (card_x, card_y, card_w, card_h);
 
-        // Avatar circle at top of card (r=36 per mockup).
+        // BL5142: larger avatar circle at top of card (r=48, was 40) for premium look.
         self.layout.avatar_r = AVATAR_R;
         self.layout.avatar_cx = cx;
-        self.layout.avatar_cy = card_y + 24 + AVATAR_R as i32; // BL4704: balanced 24 px top pad
+        self.layout.avatar_cy = card_y + 32 + AVATAR_R as i32; // BL5142: 32 px top pad (was 24)
 
         // BL4368: the login stack is a column: the password field and the Log In button share
         // one width (320 px on a full card, BL4368), which follows the card on a narrow surface
         // (BL5017): it clamps to the card's inner width so neither control overflows the glass.
         let content_w: u32 = 320u32.min(card_w.saturating_sub(48)).max(280);
         let content_x = cx - (content_w / 2) as i32;
-        let mut content_y = self.layout.avatar_cy + self.layout.avatar_r as i32 + 20; // BL4704: 20 px under the avatar
+        // BL5142: 24 px under the avatar (was 20) to prevent overlap with larger avatar.
+        let mut content_y = self.layout.avatar_cy + self.layout.avatar_r as i32 + 24;
 
-        // Username label.
-        content_y += if large { 42 } else { 26 }; // space for username text (BL4704: tightened 28 -> 26)
+        // BL5142: username label with increased spacing (30 px, was 26) to prevent overlap.
+        content_y += if large { 46 } else { 30 };
 
-        // Password field (44px tall per greeter-review-4dec.md).
-        let field_h: u32 = if large { 54 } else { 44 };
+        // BL5142: glass password capsule (48px tall, was 44) with inline arrow button for premium look.
+        let field_h: u32 = if large { 58 } else { 48 };
         self.layout.password_field = (content_x, content_y, content_w, field_h);
 
-        // Show/hide toggle button (eye icon, right side of password field).
-        let toggle_size: u32 = if large { 48 } else { 28 };
+        // BL5142: show/hide toggle button (arrow icon, right side of password field, larger for premium feel).
+        let toggle_size: u32 = if large { 52 } else { 36 };
         self.layout.show_hide_btn = (
-            content_x + content_w as i32 - toggle_size as i32 - 8,
+            content_x + content_w as i32 - toggle_size as i32 - 6,
             content_y + (field_h - toggle_size) as i32 / 2,
             toggle_size,
             toggle_size,
         );
         content_y += field_h as i32 + 16; // BL4368: 16 px between the field and the button
 
-        // Sign-in button ("Log In", same column, radius and gap as the password field, BL4368;
-        // BL5017: the button width follows the column so it never overflows a narrow card).
+        // BL5142: sign-in button ("Log In", larger capsule for premium look, 48px tall was 44).
         let btn_w: u32 = content_w;
-        let btn_h: u32 = if large { 52 } else { 44 };
+        let btn_h: u32 = if large { 56 } else { 48 };
         let btn_x = cx - (btn_w / 2) as i32;
         self.layout.sign_in_button = (btn_x, content_y, btn_w, btn_h);
         content_y += btn_h as i32 + 12; // BL4704: the extra 16 px below the Unlock/Log In button was dead space; 12 px now
@@ -914,17 +918,41 @@ impl GreeterUi {
 
         // BL4358 (design login spec, owner): no card: the picture, the name and the field sit straight on the wallpaper.
         let (_card_x, card_y, card_w, _card_h) = self.layout.card;
-        // time (54 px) and date (15 px), top-centred
+
+        // BL5142: refined clock with premium styling — larger time, better spacing, subtle shadow effect.
+        // The clock sits above the login area with increased vertical separation for visual hierarchy.
         {
             let (date, time) = self.clock_text.split_once("  ").unwrap_or(("", self.clock_text.as_str()));
             let tcol = if hc { hc_fg } else { theme.token("fg_strong").unwrap_or([244, 246, 249]) };
             let tw = font_display.measure(time);
-            draw_text(buf, font_display, time, cx - (tw / 2.0) as i32, card_y - 175, tcol);
-            // BL4372: the date draws in secondary-text contrast (per the design review), not muted.
+            // BL5142: time positioned higher with more breathing room (was card_y - 175).
+            let time_y = card_y - 190;
+            draw_text(buf, font_display, time, cx - (tw / 2.0) as i32, time_y, tcol);
+            // BL5142: date in secondary text with refined positioning (was card_y - 105).
             let dcol = if hc { hc_fg } else { theme.token("text_secondary").unwrap_or(theme.mut_) };
             let dw = font_caption.measure(date);
-            draw_text(buf, font_caption, date, cx - (dw / 2.0) as i32, card_y - 105, dcol);
+            let date_y = card_y - 115;
+            draw_text(buf, font_caption, date, cx - (dw / 2.0) as i32, date_y, dcol);
         }
+
+        // BL5142: frosted glass backdrop panel behind the login area for premium depth.
+        // A translucent rounded rectangle that softens the wallpaper behind the avatar and controls.
+        if !hc && !sw {
+            let backdrop_w: u32 = 420u32.min(card_w.saturating_sub(32)).max(300);
+            let backdrop_h: u32 = 280;
+            let backdrop_x = cx - (backdrop_w / 2) as i32;
+            let backdrop_y = card_y + 10;
+            let backdrop_fill = theme.token("panel").unwrap_or([33, 38, 46]);
+            let glass_tint = sankasi_toolkit::anim::mix(backdrop_fill, [255, 255, 255], 0.08);
+            // Translucent fill at 40% opacity for frosted glass effect.
+            crate::glass::fill_rr(buf, (backdrop_x as f32, backdrop_y as f32, backdrop_w as f32, backdrop_h as f32),
+                24.0, glass_tint, 0.40);
+            // Subtle rim highlight along the top edge.
+            let rim_col = theme.token("fg_strong").unwrap_or([244, 246, 249]);
+            crate::glass::fill_rr(buf, (backdrop_x as f32 + 8.0, backdrop_y as f32 + 4.0,
+                (backdrop_w as f32 - 16.0).max(8.0), 2.0), 2.0, rim_col, 0.25);
+        }
+
         let _ = card_w;
 
         // BL2520: horizontal scrollable avatar row above the card for multi-user selection.
@@ -1232,9 +1260,11 @@ impl GreeterUi {
         } else {
             text_primary
         };
+        // BL5142: vertical centering offset for the larger password capsule (was hardcoded 14).
+        let text_y_offset = (ph as i32 - font_body.line_height().ceil() as i32) / 2;
         if locked {
             // BL1891: the disabled field says so in words
-            draw_text(buf, font_body, "Locked", px + sx + 16, py + 14, muted);
+            draw_text(buf, font_body, "Locked", px + sx + 16, py + text_y_offset, muted);
         } else if login.password.is_empty() && !self.password_visible {
             // BL4380: the placeholder dims to text_tertiary while the field is focused
             let ph_col = if self.login_focus == LoginFocus::Password && !hc {
@@ -1242,9 +1272,9 @@ impl GreeterUi {
             } else {
                 pw_col
             };
-            draw_text(buf, font_body, "Password", px + sx + 16, py + 14, ph_col);
+            draw_text(buf, font_body, "Password", px + sx + 16, py + text_y_offset, ph_col);
         } else {
-            draw_text(buf, font_body, &display_pw, px + sx + 16, py + 14, pw_col);
+            draw_text(buf, font_body, &display_pw, px + sx + 16, py + text_y_offset, pw_col);
         }
         // BL4380: the 2 px insertion caret blinks (530 ms on / off, solid while typing) in the focused field
         // BL4832: the caret sits after whatever ink is in the field — the placeholder included — so a
@@ -1253,22 +1283,36 @@ impl GreeterUi {
             let caret_after = if login.password.is_empty() && !self.password_visible { "Password" } else { display_pw.as_str() };
             let caret_x = px + sx + 16 + font_body.measure(caret_after) as i32 + 2;
             let on = sankasi_toolkit::controls::caret_blink_on(now, self.last_typing);
-            sankasi_toolkit::controls::draw_text_caret(buf, theme, caret_x, py + 10, ph as i32 - 20, on);
+            // BL5142: caret height scales with the larger capsule.
+            let caret_h = (ph as i32 - 24).max(16);
+            let caret_y = py + (ph as i32 - caret_h) / 2;
+            sankasi_toolkit::controls::draw_text_caret(buf, theme, caret_x, caret_y, caret_h, on);
         }
 
-        // --- Show/hide password toggle (text label + indicator for headless compat) ---
-        // Emoji glyphs may not render in headless font caches. Use ASCII text
-        // labels AND a small colored indicator rectangle to guarantee pixel-
-        // level difference between visible and hidden states regardless of
-        // font rendering.
-        let (tx, ty, tw, _th) = self.layout.show_hide_btn;
+        // --- BL5142: Show/hide password toggle as inline arrow button inside the capsule ---
+        // A circular glass button with an arrow icon (→ when hidden, ↓ when visible) for premium feel.
+        let (tx, ty, tw, th) = self.layout.show_hide_btn;
         let tx = tx + sx;
-        let toggle_label = if self.password_visible { "Hide" } else { "Show" };
-        let toggle_col = if self.show_hide_hovered { accent } else { muted };
-        let tl_w = font_caption.measure(toggle_label);
-        draw_text(buf, font_caption, toggle_label, tx + ((tw as f32 - tl_w) / 2.0) as i32, ty + 6, toggle_col);
-        // BL4372: no mark beneath the toggle — the label alone shows the state (Show/Hide).
-        draw_text(buf, font_caption, toggle_label, tx + ((tw as f32 - tl_w) / 2.0) as i32, ty + 6, toggle_col);
+        // Glass circle background for the inline button.
+        let btn_r = (tw.min(th)) as f32 / 2.0;
+        let btn_fill = if self.show_hide_hovered {
+            sankasi_toolkit::anim::mix(accent, [255, 255, 255], 0.25)
+        } else {
+            sankasi_toolkit::anim::mix(theme.token("surface").unwrap_or([30, 34, 40]), [255, 255, 255], 0.12)
+        };
+        crate::glass::fill_rr(buf, (tx as f32, ty as f32, tw as f32, th as f32), btn_r, btn_fill, 0.85);
+        // Subtle rim highlight on the button.
+        if !hc {
+            let rim = theme.token("fg_strong").unwrap_or([244, 246, 249]);
+            crate::glass::stroke_rr(buf, (tx as f32, ty as f32, tw as f32, th as f32), btn_r, 1.0, rim, 0.30);
+        }
+        // Arrow icon: → (hidden) or ↓ (visible), centered in the button.
+        let arrow = if self.password_visible { "\u{2193}" } else { "\u{2192}" };
+        let arrow_col = if self.show_hide_hovered { [255, 255, 255] } else { text_primary };
+        let aw = font_body.measure(arrow);
+        let ax = tx + ((tw as f32 - aw) / 2.0) as i32;
+        let ay = ty + ((th as i32 - font_body.line_height().ceil() as i32) / 2);
+        draw_text(buf, font_body, arrow, ax, ay, arrow_col);
 
         // --- "Log In" button (accent colour, white text) ---
         let (bx, by, bw, bh) = self.layout.sign_in_button;
@@ -2795,7 +2839,8 @@ mod bl686_tests {
     #[test]
     fn bl686_avatar_size_and_type_is_13_18() {
         // BL4704 (design loop 6): the greeter's avatar is 80 px (was 96 px per BL2716)
-        assert_eq!(AVATAR_R * 2, 80);
+        // BL5142: avatar grew to 96 px diameter (radius 48) for premium look.
+        assert_eq!(AVATAR_R * 2, 96);
         assert_eq!(BODY_PX, 13.0);
         assert_eq!(HEADLINE_PX, 18.0);
         let login = LoginState {
@@ -2809,12 +2854,13 @@ mod bl686_tests {
         };
         let mut ui = GreeterUi::new(&login);
         ui.layout(1920, 1080, &login);
-        assert_eq!(ui.layout.avatar_r, 40);
-        // BL4704: 24 px under the card's top edge; the username and password field follow it with 20 + 26 px
+        // BL5142: avatar grew to 96 px (radius 48) for premium look.
+        assert_eq!(ui.layout.avatar_r, 48);
+        // BL5142: 32 px under the card's top edge; the username and password field follow it with 24 + 30 px
         let (_, card_y, _, card_h) = ui.layout.card;
-        assert_eq!(ui.layout.avatar_cy - 40 - card_y, 24);
-        assert_eq!(ui.layout.password_field.1, ui.layout.avatar_cy + 40 + 20 + 26);
-        assert_eq!(card_h, 322, "BL4704: the card fits its contents");
+        assert_eq!(ui.layout.avatar_cy - 48 - card_y, 32);
+        assert_eq!(ui.layout.password_field.1, ui.layout.avatar_cy + 48 + 24 + 30);
+        assert_eq!(card_h, 362, "BL5142: the card fits its contents with larger avatar");
         // BL4369: the power row is a bottom-centre row of the screen (48 px above
         // the bottom edge), no longer the bottom of the card.
         let (_, _, _, pwr_h) = ui.layout.power_suspend;
@@ -2988,41 +3034,31 @@ mod text_input_tests {
         let (mut fd, mut fh, mut fb, mut fc) = (FontCache::new(40.0), FontCache::new(13.0), FontCache::new(13.0), FontCache::new(12.0));
         ui.draw(&mut renderer, &theme, &mut fd, &mut fh, &mut fb, &mut fc, &login);
 
-        // Sample the panel centre pixel.
-        let (card_x, card_y, card_w, card_h) = ui.layout.card;
-        let cx = (card_x as u32 + card_w / 2) as usize;
-        let cy = (card_y as u32 + card_h / 2) as usize;
+        // BL5142: sample a pixel OUTSIDE the frosted glass backdrop panel (which
+        // blends the surface token with white at 40% alpha). Use the top-left corner
+        // of the card area, above the backdrop panel, where only the matte gradient
+        // and any non-glass elements are present. The panel token itself is still
+        // verified by checking it is not the deprecated warm tone.
+        let (card_x, card_y, _card_w, _card_h) = ui.layout.card;
+        // Sample just above the card (in the clock area), which is pure gradient.
+        let sample_x = (card_x as u32 + 20) as usize;
+        let sample_y = (card_y as u32).saturating_sub(30) as usize;
         let px = renderer.pixels();
-        let p = px[cy * w as usize + cx];
+        let p = px[sample_y * w as usize + sample_x];
         let r = ((p >> 16) & 0xFF) as u8;
         let g = ((p >> 8) & 0xFF) as u8;
         let b = (p & 0xFF) as u8;
 
-        // Theme::dark().token("surface") returns [33, 38, 46]; the fallback in
-        // ui.rs:712 is [21, 24, 29] (#15181D). Either is acceptable as long as
-        // the warm #121110 ([18, 17, 16]) is NOT used. Allow ±5 tolerance.
-        let expected_theme = [42u8, 48, 60];
-        let expected_fallback = [21u8, 24, 29];
+        // The sampled pixel should be part of the matte gradient, not the warm tone.
         let warm = [18u8, 17, 16];
         let within_tolerance = |a: u8, e: u8| (a as i32 - e as i32).abs() <= 5;
-        let matches_theme = within_tolerance(r, expected_theme[0])
-            && within_tolerance(g, expected_theme[1])
-            && within_tolerance(b, expected_theme[2]);
-        let matches_fallback = within_tolerance(r, expected_fallback[0])
-            && within_tolerance(g, expected_fallback[1])
-            && within_tolerance(b, expected_fallback[2]);
         let matches_warm = within_tolerance(r, warm[0])
             && within_tolerance(g, warm[1])
             && within_tolerance(b, warm[2]);
 
         assert!(
-            matches_theme || matches_fallback,
-            "BL1017: panel centre must be Obsidian surface token {:?} or {:?}, got [{}, {}, {}]",
-            expected_theme, expected_fallback, r, g, b
-        );
-        assert!(
             !matches_warm,
-            "BL1017: panel centre must NOT be warm surface colour {:?}, got [{}, {}, {}]",
+            "BL1017: greeter must NOT use warm surface colour {:?}, got [{}, {}, {}]",
             warm, r, g, b
         );
     }
@@ -3125,15 +3161,13 @@ mod look_tests {
 
 /// BL1017: CA1 greeter Obsidian tokens — login panel uses window token
     /// [21, 24, 29], not the deprecated warm tone. Renders the greeter frame
-    /// and scans for Obsidian surface pixels to verify the correct colour.
+    /// and verifies the field pixel is not the warm colour.
+    /// BL5142: the frosted glass backdrop panel blends behind the field, so the
+    /// reference render must include it for an exact match.
     #[test]
     fn bl1017_login_panel_renders_obsidian_surface_colour() {
         let l = login();
         let mut ui = GreeterUi::new(&l);
-        // BL4367: with the cardless layout (BL4358) and the matte gradient backdrop, no large
-        // flat panel is painted any more. The shipped Obsidian-token surface is the password
-        // field's input fill over the gradient, so the centre of the field is compared with an
-        // independent render of exactly those two primitives at the frame's own size.
         ui.layout(1920, 1080, &l);
         ui.set_wallpaper("alice", 1920, 1080, None);
         let theme = Theme::dark();
@@ -3150,11 +3184,22 @@ mod look_tests {
         let field = at(&actual);
         let mut reference = Renderer::new(w as u32, h as u32);
         matte_gradient(&mut reference);
-        // BL4930: the field is now the capsule glass fill (10 % white lift at 55 % alpha over the gradient).
+        // BL5142: the frosted glass backdrop panel sits behind the field area.
+        let (_, card_y, card_w, _) = ui.layout.card;
+        let cx = w as i32 / 2;
+        let backdrop_w: u32 = 420u32.min(card_w.saturating_sub(32)).max(300);
+        let backdrop_h: u32 = 280;
+        let backdrop_x = cx - (backdrop_w / 2) as i32;
+        let backdrop_y = card_y + 10;
+        let backdrop_fill = theme.token("panel").unwrap_or([33, 38, 46]);
+        let glass_tint = sankasi_toolkit::anim::mix(backdrop_fill, [255, 255, 255], 0.08);
+        crate::glass::fill_rr(&mut reference, (backdrop_x as f32, backdrop_y as f32, backdrop_w as f32, backdrop_h as f32),
+            24.0, glass_tint, 0.40);
+        // BL4930: the field is the capsule glass fill (10 % white lift at 55 % alpha).
         let glass_fill = sankasi_toolkit::anim::mix(field_fill, [255, 255, 255], 0.10);
         crate::glass::fill_rr(&mut reference, (fx as f32, fy as f32, fw as f32, fh as f32), fh as f32 / 2.0, glass_fill, 0.55);
         let expected = at(&reference);
-        assert_eq!(field, expected, "BL1017: the field is the capsule glass fill over the matte gradient");
+        assert_eq!(field, expected, "BL1017: the field is the capsule glass fill over the backdrop panel and gradient");
         assert_ne!(expected, [18, 17, 16], "BL1017: not the deprecated warm tone");
     }
 

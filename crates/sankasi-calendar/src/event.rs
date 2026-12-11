@@ -1,7 +1,7 @@
 //! Events, recurrence and their occurrences (BL2884, BL2887). Times are local, the wall clock of the person (a floating time in
 //! RFC 5545 terms): an event at 14:00 is at 14:00 whatever the zone it was made in.
 
-use chrono::{Datelike, Duration, NaiveDate, NaiveDateTime};
+use chrono::{Datelike, Duration, NaiveDate, NaiveDateTime, Timelike};
 use serde::{Deserialize, Serialize};
 
 pub type Local = NaiveDateTime;
@@ -231,8 +231,10 @@ pub struct Occurrence {
 }
 
 impl Occurrence {
-    /// "14:00\u{2013}15:00".
+    /// BL5175: "5:00 PM\u{2013}6:00 PM" (12-hour default) or "14:00\u{2013}15:00" (24-hour).
     pub fn time_range(&self) -> String {
-        format!("{}\u{2013}{}", self.start.format("%H:%M"), self.end.format("%H:%M"))
+        format!("{}\u{2013}{}",
+            sankasi_ui::time_format::format_time_from_parts(self.start.hour(), self.start.minute()),
+            sankasi_ui::time_format::format_time_from_parts(self.end.hour(), self.end.minute()))
     }
 }

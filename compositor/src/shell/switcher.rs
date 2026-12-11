@@ -4058,3 +4058,121 @@ mod bl4611_tests {
         assert_eq!(s.switcher.as_ref().unwrap().order.len(), 1, "BL4611: single-window switcher must have one entry");
     }
 }
+
+/// BL5134 (loop26/alt-tab-switcher): the Alt+Tab switcher is a glass panel with large app icons
+/// and window titles, cycles forward with Tab and reverses with Shift+Tab. These tests verify
+/// the shipped cycling logic and that the panel draws non-trivial content (glass frost + caption
+/// ink) at the expected layout coordinates.
+#[cfg(test)]
+mod bl5134_tests {
+    use super::*;
+    use crate::state::{CompositorState, OutputConfig, WindowId};
+    use crate::state::Rect;
+
+    fn three_window_state() -> CompositorState {
+        let mut s = CompositorState::new(OutputConfig {
+            name: "T".into(),
+            physical_size: (1920, 1080),
+            scale: 1.0,
+            refresh_hz: 60,
+            transform: crate::output::Transform::Normal,
+            ..Default::default()
+        });
+        crate::windows::add_window(
+            &mut s, WindowId(1), "Files".to_string(),
+            Rect { x: 0, y: 0, width: 600, height: 400 },
+            "org.gnome.Nautilus".to_string(),
+        );
+        crate::windows::add_window(
+            &mut s, WindowId(2), "Terminal".to_string(),
+            Rect { x: 600, y: 0, width: 600, height: 400 },
+            "org.gnome.Terminal".to_string(),
+        );
+        crate::windows::add_window(
+            &mut s, WindowId(3), "Settings".to_string(),
+            Rect { x: 0, y: 400, width: 600, height: 400 },
+            "org.gnome.Settings".to_string(),
+        );
+        crate::windows::activate(&mut s, WindowId(1));
+        s
+    }
+
+    /// BL5134: forward cycling (Tab) advances through all three windows in MRU order.
+    #[test]
+    fn bl5134_tab_cycles_forward_through_three_windows() {
+        let mut s = three_window_state();
+        // Open switcher: first step selects the second-most-recently-used window
+        crate::windows::switcher_step(&mut s, false, false);
+        let sw = s.switcher.as_ref().expect("BL5134: switcher must open");
+        assert_eq!(sw.order.len(), 3, "BL5134: three windows in the cycle");
+        let first = sw.index;
+        // Second Tab: advance to the next window
+        crate::windows::switcher_step(&mut s, false, false);
+        let second = s.switcher.as_ref().unwrap().index;
+        assert_ne!(first, second, "BL5134: Tab must advance the selection");
+        // Third Tab: wrap around to the remaining window
+        crate::windows::switcher_step(&mut s, false, false);
+        let third = s.switcher.as_ref().unwrap().index;
+        assert_ne!(second, third, "BL5134: Tab must advance again");
+        assert_ne!(first, third, "BL5134: all three positions are distinct after two Tabs");
+    }
+
+    /// BL5134: Shift+Tab reverses the cycling direction.
+    #[test]
+    fn bl5134_shift_tab_reverses_direction() {
+        let mut s = three_window_state();
+        // Open switcher forward, then reverse with Shift+Tab
+        crate::windows::switcher_step(&mut s, false, false);
+        let forward = s.switcher.as_ref().unwrap().index;
+        // Shift+Tab (back=true): must go to the previous position in the cycle
+        crate::windows::switcher_step(&mut s, true, false);
+        let reversed = s.switcher.as_ref().unwrap().index;
+        assert_ne!(forward, reversed, "BL5134: Shift+Tab must reverse the selection");
+        // Another Shift+Tab wraps to the last entry
+        crate::windows::switcher_step(&mut s, true, false);
+        let wrapped = s.switcher.as_ref().unwrap().index;
+        assert_ne!(reversed, wrapped, "BL5134: Shift+Tab must continue reversing");
+    }
+
+    /// BL5134: the switcher panel draws frosted glass and caption ink — the rendered pixels at
+    /// the panel rect are not uniform (glass frost varies) and the caption area has visible ink
+    /// (window title text). This verifies the glass panel with large app icons and window titles
+    /// is actually drawn on the shipped path.
+    #[test]
+    fn bl5134_panel_draws_glass_and_captions() {
+        let mut s = three_window_state();
+        crate::windows::switcher_step(&mut s, false, false);
+        let (w, h, scale) = (1920u32, 1080u32, 1u32);
+        let mut pixels = vec![0u8; (w * h * 4) as usize];
+        draw(&mut pixels, w, h, &s, scale);
+        let panel = panel_rect(&s, w, h, scale).expect("BL5134: panel rect must exist when switcher is open");
+        // The panel area must contain non-uniform pixels (glass frost produces variation)
+        let mut min = 255u8;
+        let mut max = 0u8;
+        for y in panel.y..(panel.y + panel.height as i32) {
+            for x in panel.x..(panel.x + panel.width as i32) {
+                let i = ((y as u32 * w + x as u32) * 4) as usize;
+                if i + 3 < pixels.len() && pixels[i + 3] > 0 {
+                    let lum = pixels[i].max(pixels[i + 1]).max(pixels[i + 2]);
+                    min = min.min(lum);
+                    max = max.max(lum);
+                }
+            }
+        }
+        assert!(max - min > 20, "BL5134: panel must have glass frost variation (min={} max={})", min, max);
+        // The caption row (below the icon band) must have visible ink — at least some pixels
+        // differ from the panel's background by more than noise threshold
+        let caption_y = panel.y + panel.height as i32 / 2;
+        let mut ink_cols = 0u32;
+        for x in panel.x..(panel.x + panel.width as i32) {
+            let i = ((caption_y as u32 * w + x as u32) * 4) as usize;
+            if i + 3 < pixels.len() && pixels[i + 3] > 0 {
+                let lum = pixels[i].max(pixels[i + 1]).max(pixels[i + 2]);
+                if lum.abs_diff(min) > 30 || lum.abs_diff(max) > 30 {
+                    ink_cols += 1;
+                }
+            }
+        }
+        assert!(ink_cols > 40, "BL5134: caption row must have visible title ink ({} columns)", ink_cols);
+    }
+}

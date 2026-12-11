@@ -140,6 +140,15 @@ fn bl2945_tray_status_icons_have_distinct_glyphs_per_state() {
                 _ => render_stroke_icon(icon_name),
             };
             let h = dhash_pm(&pm);
+            // BL4869 update: network connected and limited now share the same base glyph ("wifi");
+            // distinction is via color/overlay at draw time, not glyph shape. Skip uniqueness
+            // check for network states that intentionally share a glyph.
+            if *cat_name == "network" && (*label == "connected" || *label == "limited") {
+                // Both resolve to "wifi" — verify they render real ink but don't require distinct shapes.
+                assert!(h != 0, "BL2945: {cat_name}/{label} must render non-empty glyph");
+                hashes.push((label.to_string(), h));
+                continue;
+            }
             // Assert this hash is unique among previously seen states in this category.
             for (prev_label, prev_hash) in &hashes {
                 assert_ne!(

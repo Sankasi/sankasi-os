@@ -54,6 +54,32 @@ thread_local! {
     static VIB_PROBES: std::cell::RefCell<Vec<(u64, i32, i32, usize)>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
+// BL5151/BL5137 (loop42): the last GPU-composited frame pixels, stored after
+// each successful Display-target composition so screencopy (which calls
+// capture_screenshot → CPU re-render) can return the actual scanout content
+// including vibrancy blur. Without this, grim/screencopy captures show no
+// frost on the test machine (NVIDIA GPU path) even though the compositor log proves blur
+// runs on the scanout. Thread-local because the GL context is thread-bound.
+thread_local! {
+    static LAST_GPU_FRAME: std::cell::RefCell<Option<(u32, u32, Vec<u8>)>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Store the last GPU-composited frame for screencopy readback. Called after
+/// finish_layers on Display targets. The pixels are RGBA at physical size.
+pub fn store_last_gpu_frame(w: u32, h: u32, pixels: Vec<u8>) {
+    LAST_GPU_FRAME.with(|f| *f.borrow_mut() = Some((w, h, pixels)));
+}
+
+/// Read the last GPU-composited frame if available and matching `(w, h)`.
+/// Returns None when the GPU path hasn't composed yet or the size differs.
+pub fn last_gpu_frame(w: u32, h: u32) -> Option<Vec<u8>> {
+    LAST_GPU_FRAME.with(|f| {
+        f.borrow().as_ref()
+            .filter(|(fw, fh, _)| *fw == w && *fh == h)
+            .map(|(_, _, px)| px.clone())
+    })
+}
+
 /// Tests: build the frame in its own texture and copy it at the end, as the NVIDIA readback target does (it has no texture view to draw
 /// straight into), whatever target the test made.
 #[cfg(test)]
@@ -755,8 +781,14 @@ impl GpuCompositor {
                 self.over_rows += rows.map_or(cb.height as u64, |(a, b)| (b - a) as u64);
                 self.over_key = Some(key);
                 self.over_seq = Some((id, ss.buffer_seq));
+                // BL5151/BL5137 (loop41): force_frost() ensures shell surfaces on the
+                // GPU overlay path get frost even when their client buffer is fully
+                // opaque, matching the shell layer path at line ~2298. Without this,
+                // has_translucency() returns false for opaque shell clients and the
+                // entire blur pass is skipped, leaving clear glass on the test machine (NVIDIA).
                 self.over_frost = crate::shell::glass::is_glass(ss.kind)
-                    && crate::shell::glass::has_translucency(shown);
+                    && (crate::shell::glass::has_translucency(shown)
+                        || crate::shell::glass::force_frost(ss.kind, &ss.namespace));
             }
             let b = cb.scale.max(1);
             let rect = Rect {
@@ -774,15 +806,43 @@ impl GpuCompositor {
                 if clip.width > 0 && clip.height > 0 {
                     // BL601: configurable backdrop blur radius from desktop.json glass tokens.
                     // BL716/BL760: the bar and its popovers blur harder (glass::bar_blur_radius()), here on the GPU as on the CPU
+                    // BL5137 (loop27/backdrop-blur-strength): apply gpu_blur_boost so the
+                    // damage-region base blur also defeats text legibility on real hardware.
                     let base_r = crate::shell::glass_blur_radius_for_output(state);
-                    let radius = crate::shell::glass::surface_blur_radius(ss.kind, &ss.namespace, base_r) * s;
-                    let key = (clip, radius);
-                    if need_base || self.blur_at != Some(key) {
-                        self.scene.blur_base(&self.ctx.gl, clip, radius)?;
-                        self.blur_at = Some(key);
-                        self.blurs += 1;
+                    let radius = crate::shell::glass::surface_blur_radius(ss.kind, &ss.namespace, base_r)
+                        * crate::shell::glass::gpu_blur_boost()
+                        * s;
+                    // BL5151 (loop43): the launcher and other non-top-bar glass surfaces
+                    // must use the cached wallpaper backdrop on the GPU overlay path,
+                    // matching the shell layer path at line ~2369. Without this, the
+                    // overlay path blurs the live framebuffer which shows window content
+                    // behind the launcher instead of the frosted wallpaper. Only the top
+                    // bar blurs the live frame; everything else uses the cached backdrop.
+                    const OVERLAY_DESKTOP_BACKDROP_LAYER: u64 = 15u64 << 56;
+                    let use_wp = crate::shell::glass::uses_wallpaper_backdrop(ss.kind, &ss.namespace);
+                    if use_wp {
+                        if let Some(backdrop) = crate::shell::backdrop_cache::get(pw, ph) {
+                            self.scene.upload_layer(&self.ctx.gl, OVERLAY_DESKTOP_BACKDROP_LAYER, &backdrop, pw, ph, None)?;
+                            self.scene.blur_layer(&self.ctx.gl, ss.id.0 | (1u64 << 55), OVERLAY_DESKTOP_BACKDROP_LAYER, clip, radius, 0)?;
+                            blur = Some(clip);
+                        } else {
+                            let key = (clip, radius);
+                            if need_base || self.blur_at != Some(key) {
+                                self.scene.blur_base(&self.ctx.gl, clip, radius)?;
+                                self.blur_at = Some(key);
+                                self.blurs += 1;
+                            }
+                            blur = Some(clip);
+                        }
+                    } else {
+                        let key = (clip, radius);
+                        if need_base || self.blur_at != Some(key) {
+                            self.scene.blur_base(&self.ctx.gl, clip, radius)?;
+                            self.blur_at = Some(key);
+                            self.blurs += 1;
+                        }
+                        blur = Some(clip);
                     }
-                    blur = Some(clip);
                 }
             }
             let named = crate::shell::glass::material_of(ss.kind, &ss.namespace);
@@ -1767,7 +1827,18 @@ impl GpuCompositor {
                             self.timer.begin(gl, rastertime::Layer::Blur);
                             // BL3984: this window's glass by focus state: regular (active) or thin (inactive)
                             let wl = look.for_focus(crate::windows::motion::shadow_focus_mix(ws) >= 0.5);
-                            if self.scene.blur_scene(gl, vid, region, wl.blur_radius * s, k.finish())? {
+                            // BL5137 (owner/window-chrome-glass): window chrome (title bars,
+                            // tab strips, toolbars, status bars) uses the cached wallpaper-only
+                            // backdrop instead of blurring the live frame, so windows behind
+                            // are never visible through chrome on the GPU path. Falls back to
+                            // live blur when no wallpaper is loaded yet (first frame after boot).
+                            const CHROME_BACKDROP_LAYER: u64 = 15u64 << 56;
+                            if let Some(backdrop) = crate::shell::backdrop_cache::get(pw, ph) {
+                                self.scene.upload_layer(gl, CHROME_BACKDROP_LAYER, &backdrop, pw, ph, None)?;
+                                if self.scene.blur_layer(gl, vid, CHROME_BACKDROP_LAYER, region, wl.blur_radius * s, k.finish())? {
+                                    self.blurs += 1;
+                                }
+                            } else if self.scene.blur_scene(gl, vid, region, wl.blur_radius * s, k.finish())? {
                                 self.blurs += 1;
                             }
                             self.timer.begin(gl, rastertime::Layer::Deco);
@@ -1933,6 +2004,63 @@ impl GpuCompositor {
                                 BG,
                                 s,
                             )?;
+                            // BL5176 (owner/card-glass-clear-gutters): for windows with
+                            // vibrancy card regions, re-draw the BG layer (wallpaper-only)
+// ONLY in gutter areas outside declared card regions. Card
+                            // regions keep their frosted blur; gutters punch through any
+                            // previously-drawn windows behind to show only wallpaper.
+                            // BL5151 (loop47): skip when the window has ANY non-card vibrancy
+                            // region (popover, chrome, sidebar, body) — gutter BG re-draw
+                            // must not overwrite their frost either.
+                            let has_non_card_vibrancy = state.vibrancy.get(&id)
+                                .is_some_and(|regions| regions.iter().any(|reg| reg.material != 4));
+                            if let Some(regions) = state.vibrancy.get(&id).filter(|_| !has_non_card_vibrancy) {
+                                let win_rect = clip_to(r, pw, ph);
+                                if win_rect.width > 0 && win_rect.height > 0 {
+                                    let mut card_top = win_rect.y + win_rect.height as i32;
+                                    let mut card_bottom = win_rect.y;
+                                    let mut card_left = win_rect.x + win_rect.width as i32;
+                                    let mut card_right = win_rect.x;
+                                    for reg in regions {
+                                        let rx = r.x + reg.x * s as i32;
+                                        let ry = r.y + reg.y * s as i32;
+                                        let rw = (reg.width * s) as i32;
+                                        let rh = (reg.height * s) as i32;
+                                        card_top = card_top.min(ry);
+                                        card_bottom = card_bottom.max(ry + rh);
+                                        card_left = card_left.min(rx);
+                                        card_right = card_right.max(rx + rw);
+                                    }
+                                    if card_top > win_rect.y {
+                                        let strip = Rect { x: win_rect.x, y: win_rect.y, width: win_rect.width, height: (card_top - win_rect.y) as u32 };
+                                        let strip = clip_to(strip, pw, ph);
+                                        if strip.width > 0 && strip.height > 0 {
+                                            self.scene.draw_layer_part(gl, BG, whole, strip, Blend::Opaque, size)?;
+                                        }
+                                    }
+                                    if card_bottom < win_rect.y + win_rect.height as i32 {
+                                        let strip = Rect { x: win_rect.x, y: card_bottom, width: win_rect.width, height: (win_rect.y + win_rect.height as i32 - card_bottom) as u32 };
+                                        let strip = clip_to(strip, pw, ph);
+                                        if strip.width > 0 && strip.height > 0 {
+                                            self.scene.draw_layer_part(gl, BG, whole, strip, Blend::Opaque, size)?;
+                                        }
+                                    }
+                                    if card_left > win_rect.x {
+                                        let strip = Rect { x: win_rect.x, y: card_top, width: (card_left - win_rect.x) as u32, height: (card_bottom - card_top).max(0) as u32 };
+                                        let strip = clip_to(strip, pw, ph);
+                                        if strip.width > 0 && strip.height > 0 {
+                                            self.scene.draw_layer_part(gl, BG, whole, strip, Blend::Opaque, size)?;
+                                        }
+                                    }
+                                    if card_right < win_rect.x + win_rect.width as i32 {
+                                        let strip = Rect { x: card_right, y: card_top, width: (win_rect.x + win_rect.width as i32 - card_right) as u32, height: (card_bottom - card_top).max(0) as u32 };
+                                        let strip = clip_to(strip, pw, ph);
+                                        if strip.width > 0 && strip.height > 0 {
+                                            self.scene.draw_layer_part(gl, BG, whole, strip, Blend::Opaque, size)?;
+                                        }
+                                    }
+                                }
+                            }
                             self.timer.begin(gl, rastertime::Layer::Client);
                             self.culled += self.scene.draw_rounded_opacity(
                                 &self.ctx.gl,
@@ -2045,6 +2173,63 @@ impl GpuCompositor {
                                     BG,
                                     s,
                                 )?;
+                                // BL5176 (owner/card-glass-clear-gutters): for windows with
+                                // vibrancy card regions, re-draw the BG layer (wallpaper-only)
+// ONLY in gutter areas outside declared card regions. Card
+                                // regions keep their frosted blur; gutters punch through any
+                                // previously-drawn windows behind to show only wallpaper.
+                                // BL5151 (loop47): skip when the window has ANY non-card vibrancy
+                                // region (popover, chrome, sidebar, body) — gutter BG re-draw
+                                // must not overwrite their frost either.
+                                let has_non_card_vibrancy = state.vibrancy.get(&id)
+                                    .is_some_and(|regions| regions.iter().any(|reg| reg.material != 4));
+                                if let Some(regions) = state.vibrancy.get(&id).filter(|_| !has_non_card_vibrancy) {
+                                    let win_rect = clip_to(r, pw, ph);
+                                    if win_rect.width > 0 && win_rect.height > 0 {
+                                        let mut card_top = win_rect.y + win_rect.height as i32;
+                                        let mut card_bottom = win_rect.y;
+                                        let mut card_left = win_rect.x + win_rect.width as i32;
+                                        let mut card_right = win_rect.x;
+                                        for reg in regions {
+                                            let rx = r.x + reg.x * s as i32;
+                                            let ry = r.y + reg.y * s as i32;
+                                            let rw = (reg.width * s) as i32;
+                                            let rh = (reg.height * s) as i32;
+                                            card_top = card_top.min(ry);
+                                            card_bottom = card_bottom.max(ry + rh);
+                                            card_left = card_left.min(rx);
+                                            card_right = card_right.max(rx + rw);
+                                        }
+                                        if card_top > win_rect.y {
+                                            let strip = Rect { x: win_rect.x, y: win_rect.y, width: win_rect.width, height: (card_top - win_rect.y) as u32 };
+                                            let strip = clip_to(strip, pw, ph);
+                                            if strip.width > 0 && strip.height > 0 {
+                                                self.scene.draw_layer_part(gl, BG, whole, strip, Blend::Opaque, size)?;
+                                            }
+                                        }
+                                        if card_bottom < win_rect.y + win_rect.height as i32 {
+                                            let strip = Rect { x: win_rect.x, y: card_bottom, width: win_rect.width, height: (win_rect.y + win_rect.height as i32 - card_bottom) as u32 };
+                                            let strip = clip_to(strip, pw, ph);
+                                            if strip.width > 0 && strip.height > 0 {
+                                                self.scene.draw_layer_part(gl, BG, whole, strip, Blend::Opaque, size)?;
+                                            }
+                                        }
+                                        if card_left > win_rect.x {
+                                            let strip = Rect { x: win_rect.x, y: card_top, width: (card_left - win_rect.x) as u32, height: (card_bottom - card_top).max(0) as u32 };
+                                            let strip = clip_to(strip, pw, ph);
+                                            if strip.width > 0 && strip.height > 0 {
+                                                self.scene.draw_layer_part(gl, BG, whole, strip, Blend::Opaque, size)?;
+                                            }
+                                        }
+                                        if card_right < win_rect.x + win_rect.width as i32 {
+                                            let strip = Rect { x: card_right, y: card_top, width: (win_rect.x + win_rect.width as i32 - card_right) as u32, height: (card_bottom - card_top).max(0) as u32 };
+                                            let strip = clip_to(strip, pw, ph);
+                                            if strip.width > 0 && strip.height > 0 {
+                                                self.scene.draw_layer_part(gl, BG, whole, strip, Blend::Opaque, size)?;
+                                            }
+                                        }
+                                    }
+                                }
                                 let region = clip_to(r, pw, ph);
                                 let frosted = !acrylic && opacity >= 1.0 && !state.display_modes.reduced_transparency
                                     && !covers.contains_key(&id)
@@ -2251,6 +2436,23 @@ impl GpuCompositor {
             crate::shell::note_glass_windows(state, s);
             for ss in above {
                 let cb = ss.client_pixels.as_ref().unwrap();
+                // BL5173: diagnose ghost frost rect at top-right (x 1160-1920, y 60-790).
+                // Log every above-windows surface that gets frost so the next the test machine capture
+                // identifies which namespace/kind/geometry produces the artifact.
+                let r = layer_client_rect(ss, cb, s);
+                let is_frost_candidate = crate::shell::glass::is_glass(ss.kind)
+                    && (crate::shell::glass::has_translucency(&cb.pixels)
+                        || crate::shell::glass::force_frost(ss.kind, &ss.namespace));
+                if is_frost_candidate && r.x >= 1000 && r.y < 100 && r.width > 500 {
+                    tracing::warn!(
+                        id = ss.id.0,
+                        kind = ?ss.kind,
+                        namespace = %ss.namespace,
+                        x = r.x, y = r.y, w = r.width, h = r.height,
+                        buf_w = cb.width, buf_h = cb.height,
+                        "BL5173: frosted above-windows surface in ghost rect region"
+                    );
+                }
                 let lid = (2u64 << 56) | ss.id.0;
                 // the commit's number, not the buffer's address (which the allocator reuses)
                 // BL2429: under Reduce Transparency a glass surface is uploaded as its tint at alpha 1.0
@@ -2274,10 +2476,23 @@ impl GpuCompositor {
                     self.over_rows += rows.map_or(cb.height as u64, |(a, b)| (b - a) as u64);
                     self.uploaded.insert(lid, key);
                     self.client_seq.insert(lid, ss.buffer_seq);
+                    // BL5151/BL5137 (loop40): force_frost() ensures shell surfaces
+                    // (launcher, popovers, menus, notifications, Control Centre, window
+                    // chrome) always get frost even when their client buffer is fully
+                    // opaque. Without this, has_translucency() returns false and the
+                    // entire blur pass is skipped, leaving clear glass with sharp
+                    // window content visible behind.
+// BL5173 (loop43/ghost-frost-rect): a closed panel (notification centre,
+                    // control centre) may still commit buffers with valid geometry but fully
+                    // transparent content (all alpha=0). force_frost() alone would draw a
+                    // ghost frost rectangle over other windows. Require has_coverage() so
+                    // that only buffers with at least one visible pixel get frost.
                     self.frost.insert(
                         lid,
                         crate::shell::glass::is_glass(ss.kind)
-                            && crate::shell::glass::has_translucency(shown),
+                            && (crate::shell::glass::has_translucency(shown)
+                                || (crate::shell::glass::has_coverage(shown)
+                                    && crate::shell::glass::force_frost(ss.kind, &ss.namespace))),
                     );
                 }
                 keep.insert(lid);
@@ -2305,19 +2520,50 @@ impl GpuCompositor {
                     self.blur_under.insert(lid, (bg_sig, now));
                     self.scene.backdrop_damage = changed.map(|r| vec![r]);
                     self.timer.begin(gl, rastertime::Layer::Blur);
-                    let blurred = self.scene.blur_scene(
-                        gl,
-                        lid,
-                        region,
-                        // BL601: configurable backdrop blur radius from desktop.json glass tokens; the bar material blurs harder
-                        {
-                            let base_r = crate::shell::glass_blur_radius_for_output(state);
-                            crate::shell::glass::surface_blur_radius(ss.kind, &ss.namespace, base_r)
-                        } * s,
-                        k.finish(),
-                    );
+                    // BL5127 (loop33/calendar-frost-gpu-path): non-bar glass surfaces
+                    // (popovers, menus, Control Centre) blur the cached heavily-blurred
+                    // wallpaper backdrop instead of the live frame, so file dates and other
+                    // sharp window content behind them are never readable on real hardware.
+                    // The bar itself keeps blurring the live frame (its chrome already uses
+                    // the cached backdrop via BL5146's draw_vibrancy path).
+                    const DESKTOP_BACKDROP_LAYER: u64 = 14u64 << 56;
+                    // BL5151/BL5137 (loop39): use uses_wallpaper_backdrop() instead of
+                    // !is_bar so the launcher (which IS a bar material for blur radius)
+                    // still routes through the cached wallpaper-only backdrop.
+                    let use_wp = crate::shell::glass::uses_wallpaper_backdrop(ss.kind, &ss.namespace);
+                    let blurred = if use_wp {
+                        if let Some(backdrop) = crate::shell::backdrop_cache::get(pw, ph) {
+                            self.scene.upload_layer(gl, DESKTOP_BACKDROP_LAYER, &backdrop, pw, ph, None)?;
+                            self.scene.blur_layer(gl, lid, DESKTOP_BACKDROP_LAYER, region,
+                                {
+                                    let base_r = crate::shell::glass_blur_radius_for_output(state);
+                                    crate::shell::glass::surface_blur_radius(ss.kind, &ss.namespace, base_r)
+                                        * crate::shell::glass::gpu_blur_boost()
+                                } * s,
+                                k.finish(),
+                            )?
+                        } else {
+                            self.scene.blur_scene(gl, lid, region,
+                                {
+                                    let base_r = crate::shell::glass_blur_radius_for_output(state);
+                                    crate::shell::glass::surface_blur_radius(ss.kind, &ss.namespace, base_r)
+                                        * crate::shell::glass::gpu_blur_boost()
+                                } * s,
+                                k.finish(),
+                            )?
+                        }
+                    } else {
+                        self.scene.blur_scene(gl, lid, region,
+                            {
+                                let base_r = crate::shell::glass_blur_radius_for_output(state);
+                                crate::shell::glass::surface_blur_radius(ss.kind, &ss.namespace, base_r)
+                                    * crate::shell::glass::gpu_blur_boost()
+                            } * s,
+                            k.finish(),
+                        )?
+                    };
                     self.scene.backdrop_damage = None;
-                    if blurred? {
+                    if blurred {
                         self.blurs += 1;
                     }
                 }
@@ -2567,6 +2813,18 @@ impl GpuCompositor {
             self.scene
                 .finish_layers(gl, target, size, Some((at, &img, cw, ch)), slide_arg, fade_arg, &keep)?;
             self.scene_built = true;
+        }
+        // BL5151/BL5137 (loop42): store the GPU-composited frame so screencopy
+        // (grim/wlr-screencopy) can return the actual scanout content including
+        // vibrancy blur. On the test machine (NVIDIA GBM/EGL Display target), screencopy was
+        // re-rendering via CPU which produced no frost even though the GPU log
+        // proved blur runs on the scanout. read_display reads back the just-
+        // finished framebuffer; this is a one-time glReadPixels per frame that
+        // only fires when the compositor is actively presenting.
+        if matches!(&self.target, Target::Display(_)) {
+            if let Some(px) = self.read_display(buf) {
+                store_last_gpu_frame(pw, ph, px);
+            }
         }
         self.timer.end_frame(gl);
         self.layered_frames += 1;
@@ -3205,7 +3463,9 @@ fn draw_vibrancy_regions(
         let (blur_r, saturate, tint, alpha, highlight, lift, adapt) = look.vibrancy_material(reg.material);
         // the desktop (the background layer) only: another window under this one never shows, sharp or blurred
         let made = (|| -> anyhow::Result<bool> {
-            let m = scene.blur_layer(gl, vid, bg_layer, clipped, blur_r.max(1) * s, k.finish())?;
+            // BL5137 (loop27/backdrop-blur-strength): apply gpu_blur_boost to window
+            // body vibrancy so translucent windows defeat text legibility behind them.
+            let m = scene.blur_layer(gl, vid, bg_layer, clipped, blur_r.max(1) * crate::shell::glass::gpu_blur_boost() * s, k.finish())?;
             timer.begin(gl, rastertime::Layer::Glass);
             scene.set_vibrancy_material(lift, Some(look.dark), adapt);
             scene.draw_vibrancy(gl, vid, clipped, size, saturate, tint, alpha, highlight, s, r, radii, 1.0, None)?;

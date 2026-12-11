@@ -1110,21 +1110,37 @@ let mut renderer = Renderer::new_scaled_f(window.size().0, window.size().1, wind
             theme_fade.apply(transition::ThemeId::from(&theme), renderer.pixels_mut(), theme.reduce_motion, now);
             if !display_layout::pending() { pane_fade.apply(key, renderer.pixels_mut(), pw, side_px, theme.reduce_motion, now); }
             let (_, _lh) = renderer.size();
+            // BL5164 (owner/card-glass-material): declare the content pane as a frosted
+            // card region (material 4) OUTSIDE the vibrant_on gate so it persists
+            // across layout transitions. The compositor applies card glass tokens
+            // from docs/design/card-glass.md §1.1 — blur 28/24, sat 1.5/1.3,
+            // tint [18,18,24]/[240,242,246], alpha 0.42/0.48 — to the Settings
+            // content area. Gutters between cards stay clear glass.
+            if window.vibrancy_supported() && vibrant::allowed(&theme) {
+                let (rw, rh) = renderer.size();
+                let (cx, cw) = crate::layout::content_column(rw);
+                let cy = 16i32; // matches content_y in draw_frame
+                let ch = rh.saturating_sub(32); // symmetric 32 px margins
+                if cw > 0 && ch > 0 {
+                    window.set_vibrancy(&[(cx, cy, cw, ch, sankasi_toolkit::vibrancy::MATERIAL_CARD)]);
+                } else {
+                    window.set_vibrancy(&[]);
+                }
+            } else if window.vibrancy_supported() {
+                window.set_vibrancy(&[]);
+            }
             let vibrant_on = window.vibrancy_supported() && vibrant::allowed(&theme) && !display_layout::pending();
             // BL4411: the whole window is glass: the compositor's acrylic lies under every pixel the frame leaves transparent, so no
             // vibrancy region is declared; the frame is drawn twice (root fill black, then white) and the pair becomes premultiplied ARGB
             if vibrant_on {
-                // BL5132 (loop26/app-window-bodies-glass): declare the content plane as a
-                // body glass region (material 3) so the compositor applies material.regular
-                // tokens — saturated frost with wallpaper colour bleed — to the Settings
-                // content area instead of the matte grey fill.
-                let (rw, rh) = renderer.size();
-                let sw = crate::layout::sidebar_w() as u32;
-                let (cx, cw) = crate::layout::content_column(rw);
-                if cw > 0 && rh > 0 {
-                    window.set_vibrancy(&[(cx, 0, cw, rh, sankasi_toolkit::vibrancy::MATERIAL_BODY)]);
-                } else {
-                    window.set_vibrancy(&[]);
+                // BL5137: declare a chrome-material vibrancy region for the unified title bar
+                // so the compositor draws frosted glass under it. Without this, glass_argb makes
+                // the title bar transparent but the compositor shows the live frame behind it
+                // (sharp window content visible through the title bar). Material 2 is chrome
+                // (docs/design/depth-text-glass.md §4.1).
+                if layout::unified() {
+                    let (rw, _rh) = renderer.size();
+                    window.set_vibrancy(&[(0, 0, rw, layout::ROW_H as u32, sankasi_toolkit::vibrancy::MATERIAL_CHROME)]);
                 }
                 let argb = glass_frame(&mut renderer, &mut glass_white, &mut glass_scratch, &theme, &mut font, &mut icons, &state, Some(&row_hover), now, Some(&focus_mgr));
                 window.present_argb(&argb);
@@ -1132,7 +1148,6 @@ let mut renderer = Renderer::new_scaled_f(window.size().0, window.size().1, wind
                 a11y.publish(&a11y_tree_now);
                 continue;
             }
-            window.set_vibrancy(&[]);
             debug::log_on_change("settings-vibrancy", format!("vibrancy {} supported={} reduce_transparency={}", if vibrant_on { "on" } else { "off" }, window.vibrancy_supported(), theme.reduce_transparency));
             if vibrant_on {
                 let argb = vibrant::compose(&renderer, &theme, &mut font, &mut icons, &state, Some(&row_hover), now, &focus_mgr);
@@ -1281,9 +1296,12 @@ pub(crate) fn draw_sidebar_layer(
     // BL4920 (Liquid Glass owner reference): on glass the search field is a full capsule with a translucent fill;
     // the ordinary frame stays for the opaque path.
     if transparent {
-        sankasi_toolkit::controls::draw_field_capsule(buf,
+        // BL5155: on glass surfaces, use the shared glass control style
+        // (translucent fill + rim highlight + active wash) instead of flat alpha.
+        let active = state.search_focused;
+        sankasi_toolkit::controls::draw_glass_field_capsule(buf,
             (search_margin as i32, search_y, search_w as i32, search_h as i32),
-            search_bg, search_border, 0.45);
+            search_bg, active);
     } else {
         sankasi_toolkit::controls::draw_field_frame(buf,
             (search_margin as i32, search_y, search_w as i32, search_h as i32),
@@ -1393,7 +1411,10 @@ pub(crate) fn draw_title_row_sidebar(buf: &mut Renderer, theme: &Theme, font: &m
     // BL4920 (Liquid Glass owner reference): on glass the search field is a full capsule (radius = height/2) with a
     // translucent fill so the acrylic shows through it, not the old 6 px-radius field frame.
     if transparent {
-        sankasi_toolkit::controls::draw_field_capsule(buf, (fx, fy, fw, fh), field, border, 0.45);
+        // BL5155: on glass surfaces, use the shared glass control style
+        // (translucent fill + rim highlight + active wash) instead of flat alpha.
+        let active = state.search_focused;
+        sankasi_toolkit::controls::draw_glass_field_capsule(buf, (fx, fy, fw, fh), field, active);
     } else {
         sankasi_toolkit::controls::draw_field_frame(buf, (fx, fy, fw, fh), field, border, 1.0);
     }
@@ -4360,9 +4381,14 @@ mod bl1221_selection_tests {
                 // BL5029: the band's background is not one flat colour (the window root, the panel and the
                 // sidebar-adjacent surfaces differ), so the reference is the set of the theme's background
                 // surfaces plus the sampled pixel - only real content ink (a clipped control or label) fails.
+                // BL5153: the inset band's background is not one flat colour (card surfaces,
+                // glass tints, group fills differ from the theme tokens), so the reference
+                // is sampled from the band's own top-left pixel just inside the content
+                // column plus the theme's known background surfaces. Only real content ink
+                // (a clipped control or label) fails the check.
                 let to_u32 = |c: [u8; 3]| ((c[0] as u32) << 16) | ((c[1] as u32) << 8) | (c[2] as u32);
                 let bare: std::collections::HashSet<u32> = [
-                    sankasi_toolkit::render::u32_to_rgb(buf.pixels()[(band_top * lw + 300) as usize]),
+                    sankasi_toolkit::render::u32_to_rgb(buf.pixels()[(band_top * lw + crate::layout::sidebar_w() as u32 + 4) as usize]),
                     theme.bg,
                     theme.panel,
                     theme.side,
@@ -4406,6 +4432,56 @@ mod bl1221_selection_tests {
         // background-worker content never settles has no meaningful end to scan,
         // so two draws per theme can be legitimately skipped.
         assert!(checked >= (crate::state::PANELS.len() - 2) * 2, "every scrolling pane at both themes: {checked}");
+    }
+
+    /// BL5153 (loop37/settings-frost-footer): every pane with a Reset footer has the
+    /// drawable-bottom enforcement active (DRAWABLE_BOTTOM set to view_h - FOOTER_H - 16)
+    /// and draw_card respects it — cards whose bottom edge would overlap the 16 px inset
+    /// band above the footer are skipped. This verifies the shipped enforcement mechanism
+    /// is wired for all footer panes at both themes.
+    #[test]
+    fn bl5153_every_pane_with_footer_has_drawable_bottom_enforcement_active() {
+        let (lw, lh) = (900u32, 508u32);
+        let footer = crate::panels::links_ui::FOOTER_H;
+        let expected_drawable = lh as i32 - footer - 16;
+        let mut checked = 0;
+        for theme in [Theme::dark(), Theme::light()] {
+            for i in 0..crate::state::PANELS.len() {
+                let label = crate::state::PANELS[i].label();
+                if !crate::pane_reset::has_reset(label) {
+                    continue;
+                }
+                if matches!(crate::state::PANELS[i], crate::panels::Panel::Wallpaper) {
+                    continue;
+                }
+                let mut state = SettingsState::new();
+                state.set_active_panel(i);
+                let mut font = FontCache::new(13.0);
+                let mut icons = IconCache::new();
+                let mut buf = Renderer::new(lw, lh);
+                let mut fm = FocusManager::new();
+                // draw_frame calls draw_active_panel which sets DRAWABLE_BOTTOM for footer panes.
+                draw_frame(&mut buf, &theme, &mut font, &mut icons, &state, &mut fm);
+                // Verify the enforcement is active: DRAWABLE_BOTTOM must equal the expected value.
+                let actual = crate::panels::drawable_bottom_for_test();
+                assert_eq!(actual, expected_drawable,
+                    "{} ({}): DRAWABLE_BOTTOM must be {} (view_h {} - FOOTER_H {} - 16), got {}",
+                    label, if theme.dark { "dark" } else { "light" },
+                    expected_drawable, lh, footer, actual);
+                // Verify draw_card respects it: a card overlapping the boundary is skipped.
+                crate::panels::reset_content_bottom();
+                crate::panels::set_drawable_bottom(expected_drawable);
+                let card_y = expected_drawable - 10;
+                let card_h = 20u32;
+                crate::panels::draw_card(&mut buf, &theme, 300, card_y, 200, card_h);
+                let reported = crate::panels::content_bottom();
+                assert!(reported < expected_drawable,
+                    "{} ({}): draw_card must skip cards overlapping the inset band (reported {} >= drawable {})",
+                    label, if theme.dark { "dark" } else { "light" }, reported, expected_drawable);
+                checked += 1;
+            }
+        }
+        assert!(checked >= 16, "all footer panes at both themes: {checked}");
     }
 
     /// BL1371: §11 large-text scales 1.0, 1.15, 1.3, 1.5 and 2.0 reflow Settings
@@ -5051,3 +5127,7 @@ mod bl5083_tests;
 #[cfg(test)]
 #[path = "bl5085_tests.rs"]
 mod bl5085_tests;
+
+#[cfg(test)]
+#[path = "bl5137_tests.rs"]
+mod bl5137_tests;

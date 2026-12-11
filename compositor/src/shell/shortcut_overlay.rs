@@ -75,24 +75,55 @@ pub fn layout(w: u32, h: u32, scale: u32, app: usize) -> Layout {
     // row, 532 with two
     let rows = (app as u32).div_ceil(4);
     let extra = if app > 0 { GAP + 24 + 4 + rows * CARD.1 + (rows - 1) * GAP } else { 0 };
-    // BL5110: cap the overlay at about 70% of screen height; content that exceeds scrolls within the container.
+    // BL5110 loop29: the container must be tall enough for the main cards, app section AND
+    // footer without overlap. Compute the minimum height that fits all content, then cap at
+    // 70% of screen height so the panel grows instead of letting the footer cover app cards.
     let max_h = ((h as f32 * 0.70) as u32).max(CONTAINER_H * s);
-    let raw_ch = (CONTAINER_H + extra) * s;
-    let ch = raw_ch.min(max_h);
+    let min_ch = if app > 0 {
+        // main cards (3 rows) + gap + app header (24+4) + app card rows + footer
+        let app_rows = (app as u32).div_ceil(4);
+        let content_h = PAD + 3 * CARD.1 + 2 * GAP + GAP + 24 + 4 + app_rows * CARD.1 + (app_rows - 1) * GAP + FOOTER_H + PAD;
+        content_h * s
+    } else {
+        (CONTAINER_H) * s
+    };
+    let raw_ch = min_ch.max((CONTAINER_H + extra) * s);
+    // BL5110 loop34: the container must never be shorter than the content + footer requirement.
+    // The 70% cap is a soft ceiling for sparse layouts; when app cards demand more height the
+    // panel grows so the footer sits below the last content row instead of overlapping it.
+    let ch = raw_ch.max(max_h);
     let cw = CONTAINER_W * s;
     let (cx, cy) = (w.saturating_sub(cw) / 2, h.saturating_sub(ch) / 2);
     let grid_x = cx + PAD * s;
     let grid_y = cy + PAD * s;
     let cards = (0..12u32).map(|i| (grid_x + (i % 4) * (CARD.0 + GAP) * s, grid_y + (i / 4) * (CARD.1 + GAP) * s, CARD.0 * s, CARD.1 * s)).collect();
-    let (mut app_header, mut app_cards) = (None, vec![]);
-    if app > 0 {
-        let top = grid_y + (3 * CARD.1 + 2 * GAP) * s + GAP * s;
-        app_header = Some((grid_x, top, 516 * s, 24 * s));
-        let row_y = top + (24 + 4) * s;
-        app_cards = (0..app as u32).map(|i| (grid_x + (i % 4) * (CARD.0 + GAP) * s, row_y + (i / 4) * (CARD.1 + GAP) * s, CARD.0 * s, CARD.1 * s)).collect();
-    }
     // BL5110: footer (hint + link) is fixed at the container bottom; scrollable content fills the rest.
     let footer_h = FOOTER_H * s;
+    let scroll_bottom = cy + ch - footer_h;
+    let (mut app_header, mut app_cards) = (None, vec![]);
+    if app > 0 {
+        // BL5110 loop30: stack the app section below the main cards, but clamp every
+        // app card row so it never extends past scroll_bottom (the footer boundary).
+        // The previous code positioned app cards from main_cards_bottom without checking
+        // whether the capped container height pushed the footer into the app area,
+        // causing the Customise link and hint text to sit on top of Terminal keycaps.
+        let main_cards_bottom = grid_y + 3 * CARD.1 * s + 2 * GAP * s;
+        let top = main_cards_bottom + GAP * s;
+        // Only draw the app header if it fits above the footer.
+        if top + 24 * s < scroll_bottom {
+            app_header = Some((grid_x, top, 516 * s, 24 * s));
+            let row_y = top + (24 + 4) * s;
+            // BL5110 loop32: show every app-card row; the draw function clips to
+            // scroll_area so content that extends past the footer scrolls instead
+            // of vanishing (loop30's filter_map hid Terminal keycaps entirely).
+            app_cards = (0..app as u32)
+                .map(|i| {
+                    let y = row_y + (i / 4) * (CARD.1 + GAP) * s;
+                    (grid_x + (i % 4) * (CARD.0 + GAP) * s, y, CARD.0 * s, CARD.1 * s)
+                })
+                .collect();
+        }
+    }
     let font = weight_font(400.0);
     let lw = text_w(&font, LINK_TEXT, 11.0 * s as f32).ceil() as u32;
     let lh = 14 * s;
@@ -328,5 +359,50 @@ pub fn draw(pixels: &mut [u8], w: u32, h: u32, scale: u32, state: &CompositorSta
             super::capture_ui::ring(pixels, w, h, grow(l.link, 2 * s), rad + s, s, token(state, "focus_ring_outer"), a);
             super::capture_ui::ring(pixels, w, h, grow(l.link, s), rad, s, token(state, "focus_ring_inner"), a);
         }
+    }
+}
+
+#[cfg(test)]
+mod bl5110_tests {
+    use super::*;
+
+    /// BL5110 loop34: the footer (hint + link) must sit BELOW the last app card row,
+    /// never overlapping it. With 6 Terminal shortcuts (2 rows of app cards), every
+    /// app card's bottom edge must be strictly above the scroll area's bottom edge
+    /// (which is the footer boundary).
+    #[test]
+    fn bl5110_footer_sits_below_last_app_card_row() {
+        // 6 app shortcuts = Terminal section with 2 rows of cards
+        let l = layout(1920, 1080, 1, 6);
+        let scroll_bottom = l.scroll_area.1 + l.scroll_area.3;
+        assert!(!l.app_cards.is_empty(), "layout must produce app cards for 6 shortcuts");
+        for (i, card) in l.app_cards.iter().enumerate() {
+            let card_bottom = card.1 + card.3;
+            assert!(
+                card_bottom <= scroll_bottom,
+                "app card {i} bottom ({card_bottom}) must not exceed scroll area bottom ({scroll_bottom}); footer would overlap"
+            );
+        }
+        // The footer separator must be at or below the scroll area bottom.
+        let footer_top = l.container.1 + l.container.3 - FOOTER_H;
+        assert!(
+            footer_top >= scroll_bottom,
+            "footer top ({footer_top}) must be at or below scroll area bottom ({scroll_bottom})"
+        );
+    }
+
+    /// BL5110 loop34: the container grows to fit content + footer instead of capping
+    /// at 70% screen height and letting the footer overlap app cards.
+    #[test]
+    fn bl5110_container_grows_to_fit_content_plus_footer() {
+        let l = layout(1920, 1080, 1, 6);
+        // min_ch for 6 app cards: PAD + 3*80 + 2*12 + 12 + 24 + 4 + 2*80 + 12 + 36 + 16 = 532
+        let expected_min = PAD + 3 * CARD.1 + 2 * GAP + GAP + 24 + 4 + 2 * CARD.1 + GAP + FOOTER_H + PAD;
+        assert!(
+            l.container.3 >= expected_min,
+            "container height {} must be >= {} (content + footer)",
+            l.container.3,
+            expected_min
+        );
     }
 }

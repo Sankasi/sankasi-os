@@ -1498,3 +1498,18 @@ fn bl4993_shortcuts_for_the_main_actions() {
     assert!(ui.key(crate::ui::KEY_R, true, false), "BL4993: Ctrl+R is taken when the journal errored");
     assert!(ui.model.error.is_none(), "BL4993: Ctrl+R retries (clears the error)");
 }
+
+/// BL5171 (owner/card-glass-adopt-tools): the Logs Viewer's shipped render loop
+/// declares a frosted card region (material 4) for the log entries container,
+/// with 12 px margins matching docs/design/card-glass.md §2.1. Verified by
+/// source inspection of the production app.rs render loop.
+#[test]
+fn bl5171_logs_viewer_declares_card_region() {
+    let src = include_str!("app.rs");
+    assert!(src.contains("sankasi_toolkit::vibrancy::MATERIAL_CARD"),
+        "BL5171: logs-viewer must declare MATERIAL_CARD region");
+    assert!(src.contains("set_vibrancy"),
+        "BL5171: logs-viewer must call set_vibrancy to declare card regions");
+    assert!(src.contains("card_margin"),
+        "BL5171: logs-viewer must use margin-based card geometry");
+}

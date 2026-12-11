@@ -89,6 +89,7 @@ mod bl3325_tests;
 mod bl3278_tests;
 
 mod a11y;
+mod analog_clock;
 mod bar;
 mod network_tooltip;
 mod network_tooltip_surface;
@@ -838,5 +839,16 @@ mod bl4869_tests;
 #[cfg(test)]
 mod bl4977_tests;
 #[cfg(test)]
+#[path = "bl5138_tests.rs"]
+mod bl5138_tests;
+#[cfg(test)]
+#[path = "bl5163_tests.rs"]
+mod bl5163_tests;
+#[cfg(test)]
+#[path = "bl5169_tests.rs"]
+mod bl5169_tests;
+#[cfg(test)]
 mod bl3412_ctrl_n_wiring;
+#[cfg(test)]
+mod bl5187_tests;
 

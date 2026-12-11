@@ -978,15 +978,17 @@ mod tests {
         let files = parse_recent(XBEL, 10);
         let rows = build_rows(&apps, "rep", &panes, &files, &[], 0);
         let kinds: Vec<RowKind> = rows.iter().map(|r| r.kind).collect();
-        assert_eq!(kinds, [RowKind::Header, RowKind::App, RowKind::Header, RowKind::File, RowKind::File], "{rows:?}");
+        // BL5136: search results now include a Hint row at the end with keyboard shortcuts.
+        assert_eq!(kinds, [RowKind::Header, RowKind::App, RowKind::Header, RowKind::File, RowKind::File, RowKind::Hint], "{rows:?}");
         assert_eq!(rows[0].title, "Applications");
         assert_eq!(rows[2].title, "Recent files");
         assert_eq!(item_count(&rows), 3);
         assert_eq!(rows[1].cmd, "rep", "field codes stripped");
         assert_eq!(rows[3].cmd, "xdg-open '/tmp/new-report.txt'");
         // a Settings query (BL4896: the Wi-Fi action joins it, after the Settings section)
+        // BL5136: search results now include a Hint row at the end.
         let rows = build_rows(&apps, "wifi", &panes, &files, &[], 0);
-        assert_eq!(rows.len(), 4);
+        assert_eq!(rows.len(), 5);
         assert_eq!((rows[0].title.as_str(), rows[1].title.as_str()), ("Settings", "Network"));
         assert_eq!(rows[1].cmd, "sankasi-settings 'sankasi-settings://network'");
         assert_eq!((rows[2].title.as_str(), rows[3].title.as_str()), ("Actions", "Wi-Fi"));

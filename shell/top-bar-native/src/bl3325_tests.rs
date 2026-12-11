@@ -17,10 +17,11 @@ fn bl3325_padding_and_radius_uniform() {
     for kind in [PopupKind::WifiMenu, PopupKind::VolumeMenu, PopupKind::BatteryMenu, PopupKind::UserMenu] {
         assert_eq!(kind.radius(), sankasi_toolkit::controls::spec::radius("popover"), "{kind:?} corner radius is the shared md=10 popover token");
     }
-    // Wi-Fi, Battery and User share the §2 320 px container width.
-    for kind in [PopupKind::WifiMenu, PopupKind::BatteryMenu, PopupKind::UserMenu] {
+    // BL5077: BatteryMenu widened to 400 px so profile descriptions never ellipsize; Wi-Fi and User keep the shared 320 px.
+    for kind in [PopupKind::WifiMenu, PopupKind::UserMenu] {
         assert_eq!(kind.width(), status_menu::WIDTH, "{kind:?} uses the shared 320 px container width");
     }
+    assert_eq!(PopupKind::BatteryMenu.width(), 400, "BatteryMenu is 400 px per BL5077");
 }
 
 /// BL3325: row heights are uniform — the 36 px toggle rows and the 32 px list

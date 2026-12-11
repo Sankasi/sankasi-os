@@ -731,8 +731,9 @@ impl Desktop {
         let was = self.is_animating();
         self.sheaves.tick(dt_ms);
         self.drive_thumbnails();
-        // BL4928: the clock widget follows the minute — a redraw when it turns.
-        let now = chrono::Local::now().format("%H:%M").to_string();
+        // BL4928/BL5175: the clock widget follows the minute — a redraw when it turns.
+        // Uses shared 12/24-hour formatter (default 12-hour per owner preference).
+        let now = sankasi_ui::time_format::format_time(&chrono::Local::now());
         let turned = self.clock_line != now;
         self.clock_line = now;
         was || self.is_animating() || turned

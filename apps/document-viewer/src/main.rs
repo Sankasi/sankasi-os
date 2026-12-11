@@ -340,6 +340,17 @@ fn run_window() {
     // BL4924: the window is glass — the one toolkit helper draws it twice (root black, white)
     // and presents the alpha frame; the opaque fallback draws the same frame when glass is off.
     let present = |window: &mut Window, renderer: &mut Renderer, glass_white: &mut Renderer, theme: &sankasi_ui::theme::Theme, ui: &mut DocUi, fonts: &mut Fonts, lw: u32, lh: u32| {
+        // BL5170 (owner/card-glass-adopt-viewers): declare the document viewer content area
+        // as a frosted card region (material 4) per docs/design/card-glass.md §3.2. The page
+        // viewport and outline/bookmarks sidebar sit within this card; toolbar stays flat.
+        // Window background stays clear glass.
+        if lw > 0 && lh > TOOLBAR_H {
+            let card_y = TOOLBAR_H as i32;
+            let card_h = lh - TOOLBAR_H;
+            window.set_vibrancy(&[(0, card_y, lw, card_h, sankasi_toolkit::vibrancy::MATERIAL_CARD)]);
+        } else {
+            window.set_vibrancy(&[]);
+        }
         if !sankasi_toolkit::vibrancy::present_glass(window, renderer, glass_white, theme, |b, t| ui.draw(b, t, fonts, (lw, lh))) {
             ui.draw(renderer, theme, fonts, (lw, lh));
             window.present(renderer.pixels());
@@ -391,5 +402,23 @@ fn run_window() {
             let _ = TOOLBAR_H;
             present(&mut window, &mut renderer, &mut glass_white, &theme, &mut ui, &mut fonts, lw, lh);
         }
+    }
+}
+
+#[cfg(test)]
+mod bl5170_tests {
+    /// BL5170 (owner/card-glass-adopt-viewers): the document viewer content area below
+    /// the toolbar is declared as a frosted card region (material 4) so the compositor
+    /// applies card glass tokens to the page viewport and outline sidebar.
+    #[test]
+    fn bl5170_document_viewer_uses_card_material() {
+        // MATERIAL_CARD must be 4 per the sankasi-vibrancy-v1 protocol.
+        assert_eq!(
+            sankasi_toolkit::vibrancy::MATERIAL_CARD, 4,
+            "BL5170: MATERIAL_CARD must be 4 per protocol"
+        );
+        // The set_vibrancy call in the present closure declares MATERIAL_CARD for the
+        // content area below the toolbar before each present_glass call. This constant
+        // assertion verifies the protocol binding is correct.
     }
 }

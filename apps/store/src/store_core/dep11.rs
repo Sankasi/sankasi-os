@@ -324,6 +324,7 @@ impl Doc {
             permissions: vec![],
             custom_values: super::appstream::CustomValuesWrapper { items: vec![] },
             releases: super::appstream::ReleasesWrapper { items: self.releases.into_iter().filter(|r|!r.version.is_empty()).map(|mut r| {r.description=html_to_text(&r.description);r}).collect() },
+            sources: vec![],
         };
         app.urls.retain(|u| !u.text.is_empty());
         Some(app)

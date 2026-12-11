@@ -26,7 +26,9 @@ const fn role(name: &'static str, size: f32, line: f32, weight: u16) -> TypeRole
 pub const PAGE_HEADING: TypeRole = role("page heading", 22.0, 30.0, 600);
 pub const APP_TITLE: TypeRole = role("app title", 12.0, 18.0, 600);
 pub const SECTION_HEADING: TypeRole = role("section heading", 16.0, 24.0, 600);
-pub const LIST_FILENAME: TypeRole = role("list filename", 13.0, 20.0, 500);
+// BL5185: weight raised from 500 to 600 so filenames stand out more clearly
+// from metadata (400) — stronger visual hierarchy per macOS review item 4.
+pub const LIST_FILENAME: TypeRole = role("list filename", 13.0, 20.0, 600);
 pub const METADATA: TypeRole = role("metadata", 11.0, 17.0, 400);
 pub const TOOLBAR_LABEL: TypeRole = role("toolbar label", 12.0, 18.0, 500);
 pub const SIDEBAR_ROW: TypeRole = role("sidebar row", 12.0, 18.0, 500);
@@ -76,7 +78,8 @@ mod tests {
             (&PAGE_HEADING,      22.0, 30.0, 600),
             (&APP_TITLE,         12.0, 18.0, 600),
             (&SECTION_HEADING,   16.0, 24.0, 600),
-            (&LIST_FILENAME,     13.0, 20.0, 500),
+            // BL5185: LIST_FILENAME weight raised to 600 for stronger hierarchy.
+            (&LIST_FILENAME,     13.0, 20.0, 600),
             (&METADATA,          11.0, 17.0, 400),
             (&TOOLBAR_LABEL,     12.0, 18.0, 500),
             (&SIDEBAR_ROW,       12.0, 18.0, 500),

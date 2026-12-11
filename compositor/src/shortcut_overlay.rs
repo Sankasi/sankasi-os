@@ -754,4 +754,117 @@ mod tests {
             }
         }
     }
+    /// BL5110 follow-up: when app shortcuts are present (e.g. Terminal with 6 cards),
+    /// the app section header and keycap rows must stack directly below the universal
+    /// shortcut cards without overlapping them.
+    #[test]
+    fn bl5110_app_section_stacks_below_universal_cards_without_overlap() {
+        use crate::shell::shortcut_overlay;
+
+        // 6 app cards = Terminal's full set (New Tab, Close Tab, Copy, Paste, Snap Left, Snap Right)
+        let l = shortcut_overlay::layout(1920, 1080, 1, 6);
+
+        // The last universal card row ends at grid_y + 3 * CARD_H + 2 * GAP
+        let s = 1u32;
+        let pad = shortcut_overlay::PAD;
+        let card_h = shortcut_overlay::CARD.1;
+        let gap = shortcut_overlay::GAP;
+        let main_cards_bottom = pad + 3 * card_h * s + 2 * gap * s;
+
+        if let Some(hd) = l.app_header {
+            assert!(
+                hd.1 >= main_cards_bottom + gap * s,
+                "BL5110: app header y={} must be at or below main cards bottom + gap ({})",
+                hd.1,
+                main_cards_bottom + gap * s
+            );
+        } else {
+            panic!("BL5110: app_header must be present when app > 0");
+        }
+
+        // No app card should overlap any universal card
+        for ac in &l.app_cards {
+            for uc in &l.cards {
+                let no_vertical_overlap = ac.1 >= uc.1 + uc.3 || uc.1 >= ac.1 + ac.3;
+                assert!(
+                    no_vertical_overlap,
+                    "BL5110: app card at y={} h={} overlaps universal card at y={} h={}",
+                    ac.1, ac.3, uc.1, uc.3
+                );
+            }
+        }
+    }
 }
+
+    /// BL5110 loop32 follow-up: when 6 app cards are present (Terminal's full set),
+    /// every app card row must actually render pixels inside the scroll area — not
+    /// just have its header visible. The previous layout capped container height at
+    /// 70% but positioned app cards without ensuring they fit above the footer,
+    /// causing the draw clip to hide all Terminal keycaps.
+    #[test]
+    #[serial_test::serial]
+    fn bl5110_app_card_rows_render_inside_scroll_area_with_six_apps() {
+        use crate::shell::shortcut_overlay;
+
+        let (w, h, s) = (1920u32, 1080u32, 1u32);
+
+        // Set up XDG_DATA_HOME with the Terminal .desktop so app_shortcuts returns 6 cards.
+        let base = std::env::temp_dir().join("bl5110-xdg");
+        let dir = base.join("applications");
+        let _ = std::fs::create_dir_all(&dir);
+        let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../apps/terminal/sankasi-terminal.desktop");
+        let _ = std::fs::copy(&src, dir.join("sankasi-terminal.desktop"));
+        std::env::set_var("XDG_DATA_HOME", &base);
+
+        let t0 = std::time::Instant::now();
+        let mut state = crate::state::CompositorState::new(crate::state::OutputConfig {
+            name: "BL5110".into(),
+            physical_size: (w, h),
+            scale: 1.0,
+            refresh_hz: 60,
+            transform: crate::output::Transform::Normal,
+        });
+        state.display_modes.reduced_motion = true;
+        state.shortcut_overlay.super_pressed(t0);
+        state.shortcut_overlay.tick(t0 + HOLD);
+        let wid = crate::state::WindowId(1);
+        crate::windows::add_window(
+            &mut state,
+            wid,
+            "Terminal".into(),
+            crate::state::Rect { x: 100, y: 100, width: 800, height: 500 },
+            "sankasi-terminal".into(),
+        );
+        state.windows.get_mut(&wid).unwrap().bound = true;
+        state.focused_window = Some(wid);
+
+        let now = t0 + HOLD + Duration::from_secs(1);
+        let l = shortcut_overlay::layout_for_state(&state, w, h, s);
+        let sa = l.scroll_area;
+
+        // All 6 app cards must have their top edge within the scroll area.
+        assert_eq!(l.app_cards.len(), 6, "BL5110: must have 6 app cards for Terminal");
+        for (i, ac) in l.app_cards.iter().enumerate() {
+            assert!(
+                ac.1 >= sa.1 && ac.1 + ac.3 <= sa.1 + sa.3,
+                "BL5110: app card {} at y={} h={} must fit within scroll area y={} h={}",
+                i, ac.1, ac.3, sa.1, sa.3
+            );
+        }
+
+        // Render and verify the second row of app cards (cards 4-5) has ink.
+        let mut pixels = vec![0u8; (w * h * 4) as usize];
+        shortcut_overlay::draw(&mut pixels, w, h, s, &state, now);
+
+        // Sample the centre of app card 4 (second row, first column) — it must have ink.
+        if let Some(ac) = l.app_cards.get(4) {
+            let cx = ac.0 + ac.2 / 2;
+            let cy = ac.1 + ac.3 / 2;
+            let off = ((cy * w + cx) * 4) as usize;
+            assert!(
+                pixels[off + 3] > 0,
+                "BL5110: app card 4 centre ({}, {}) must have rendered ink, alpha={}",
+                cx, cy, pixels[off + 3]
+            );
+        }
+    }

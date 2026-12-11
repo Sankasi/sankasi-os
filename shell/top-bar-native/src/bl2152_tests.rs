@@ -20,7 +20,9 @@ fn bl2152_region_choices_change_the_clock_text_and_the_calendar_order_and_revert
         (clock_text(&at, load_clock_format()), pd::weekday_labels(), pd::month_shape(2026, 11))
     };
     let (clock24, heads24, shape24) = apply();
-    assert_eq!(clock24, "Thu 26 Nov 14:30");
+    // BL4399/BL5144: clock format changed from 'Wed DD Mon' to 'Month DD'
+    // BL5144: default clock mode is TimeOnly — time only, no date
+ assert_eq!(clock24, "14:30");
     assert_eq!(heads24, ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"], "Monday first for en_GB");
     assert_eq!(shape24, (6, 30), "1 November 2026 is a Sunday: the last column of a Monday-first week");
     // switch the region to en_US: 12 hour, Sunday first
@@ -28,7 +30,9 @@ fn bl2152_region_choices_change_the_clock_text_and_the_calendar_order_and_revert
     std::fs::write(dir.join("locale.conf"), "LANG=en_US.UTF-8\nLC_TIME=en_US.UTF-8\n").unwrap();
     let (clock12, heads12, shape12) = apply();
     assert_eq!(load_clock_format(), ClockFormat::Twelve);
-    assert_eq!(clock12, "Thu 26 Nov 2:30 PM");
+    // BL4399/BL5144: clock format changed from 'Wed DD Mon' to 'Month DD'
+    // BL5144: default clock mode is TimeOnly — time only, no date
+ assert_eq!(clock12, "2:30 PM");
     assert_eq!(heads12, ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"]);
     assert_eq!(shape12, (0, 30));
     // the person's own first day wins over the region's

@@ -6,9 +6,13 @@ use std::path::Path;
 const DAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
-/// "Tue 24 Nov  09:42" for the given broken-down local time.
+/// BL5175 (reopened): "Tue 24 Nov  9:42 AM" — 12-hour format with no leading
+/// zero on the hour, matching the owner's preference and the shared formatter
+/// in sankasi-ui.
 pub fn format_clock(wday: usize, mday: u32, mon: usize, hour: u32, min: u32) -> String {
-    format!("{} {} {}  {:02}:{:02}", DAYS[wday % 7], mday, MONTHS[mon % 12], hour, min)
+    let h12 = match hour % 12 { 0 => 12, h => h };
+    let ampm = if hour < 12 { "AM" } else { "PM" };
+    format!("{} {} {}  {}:{:02} {}", DAYS[wday % 7], mday, MONTHS[mon % 12], h12, min, ampm)
 }
 
 /// The live local date and time, formatted for the strip.
@@ -176,19 +180,25 @@ mod tests {
         assert_eq!(network_text(d.path()).as_deref(), Some("Wi-Fi Off"));
     }
 
-    /// BL1135: greeter clock uses 24-hour format and matches the system local time.
+    /// BL1135/BL5175 (reopened): greeter clock uses 12-hour format (h:mm AM/PM)
+    /// and matches the system local time. Updated from 24h to 12h per owner preference.
     #[test]
-    fn bl1135_clock_is_24h_and_matches_system_time() {
-        // clock_now() must return a string containing HH:MM in 24-hour format.
+    fn bl1135_clock_is_12h_and_matches_system_time() {
+        // clock_now() must return a string ending with " AM" or " PM".
         let s = clock_now();
-        // Extract the time portion (last 5 chars should be HH:MM).
-        assert!(s.len() >= 5, "BL1135: clock string too short: {}", s);
-        let time_part = &s[s.len() - 5..];
-        assert_eq!(&time_part[2..3], ":", "BL1135: time must contain colon separator");
-        let hh: u32 = time_part[..2].parse().expect("BL1135: hour must be numeric");
-        let mm: u32 = time_part[3..5].parse().expect("BL1135: minute must be numeric");
-        assert!(hh < 24, "BL1135: hour {} out of 24h range", hh);
-        assert!(mm < 60, "BL1135: minute {} out of range", mm);
+        assert!(s.ends_with(" AM") || s.ends_with(" PM"),
+            "BL5175: clock must end with AM/PM, got: {}", s);
+        // Extract the time portion before AM/PM.
+        let without_ampm = &s[..s.len() - 3];
+        let time_start = without_ampm.rfind(' ').expect("BL5175: no space before time") + 1;
+        let time_part = &without_ampm[time_start..];
+        assert!(time_part.contains(':'), "BL5175: time must contain colon: {}", time_part);
+        let parts: Vec<&str> = time_part.split(':').collect();
+        assert_eq!(parts.len(), 2, "BL5175: time must be h:mm: {}", time_part);
+        let hh: u32 = parts[0].parse().expect("BL5175: hour must be numeric");
+        let mm: u32 = parts[1].parse().expect("BL5175: minute must be numeric");
+        assert!(hh >= 1 && hh <= 12, "BL5175: hour {} out of 12h range", hh);
+        assert!(mm < 60, "BL5175: minute {} out of range", mm);
 
         // Verify clock_now() matches what libc localtime_r produces right now.
         let t = unsafe { libc::time(std::ptr::null_mut()) };
@@ -201,7 +211,7 @@ mod tests {
             tm.tm_hour as u32,
             tm.tm_min as u32,
         );
-        assert_eq!(s, expected, "BL1135: clock_now() must match system local time");
+        assert_eq!(s, expected, "BL5175: clock_now() must match system local time");
     }
 
     #[test]

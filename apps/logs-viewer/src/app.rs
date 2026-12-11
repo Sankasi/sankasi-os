@@ -28,6 +28,17 @@ pub fn run() {
         let theme = sankasi_ui::theme::current_theme();
         ui.reduce_motion = theme.reduce_motion;
         ui.size = (lw, lh);
+        // BL5171 (owner/card-glass-adopt-tools): declare the log entries container as a
+        // frosted card region (material 4) so the compositor applies card glass tokens
+        // from docs/design/card-glass.md §1.1. The entire content area is one card;
+        // gutters (12 px margins) stay clear glass showing the wallpaper through.
+        let card_margin = 12i32;
+        let (cw, ch) = ((lw as i32).saturating_sub(card_margin * 2), (lh as i32).saturating_sub(card_margin * 2));
+        if cw > 0 && ch > 0 && sankasi_toolkit::vibrancy::glass_wanted(window.vibrancy_supported(), &theme) {
+            window.set_vibrancy(&[(card_margin, card_margin, cw as u32, ch as u32, sankasi_toolkit::vibrancy::MATERIAL_CARD)]);
+        } else {
+            window.set_vibrancy(&[]);
+        }
         // BL4416: the window is glass: the one toolkit helper draws it twice (root black, white) and presents the alpha frame
         if !sankasi_toolkit::vibrancy::present_glass(&mut window, &mut renderer, &mut glass_white, &theme, |b, t| ui.draw(b, t, &mut fonts)) {
             ui.draw(&mut renderer, &theme, &mut fonts);

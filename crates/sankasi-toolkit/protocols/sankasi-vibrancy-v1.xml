@@ -36,6 +36,8 @@
         `material` 0: sidebar (the theme's `material.sidebar` token: blur, saturation, tint and its opacity for light and dark).
         `material` 1: popover (BL3562: the theme's `material.popover` token for blur-behind overlays like Quick Look: blur 18 px, sat 0.95, tint α 0.68 dark / 0.74 light).
         `material` 2: chrome (BL3909: the theme's `material.chrome` token for window chrome such as the Terminal's tab strip: blur 14 px, sat 1.0, tint (the `title_bar` token) α 0.72 dark / 0.78 light).
+        `material` 3: body (BL5132: window body glass — Files list, Terminal canvas surround, Settings content plane; uses `material.regular` tokens).
+        `material` 4: card (BL5164: frosted content cards inside windows; gutters between cards stay clear glass. Dark: blur 28 px, sat 1.5, tint [18,18,24] α 0.42, lift +0.028. Light: blur 24 px, sat 1.3, tint [240,242,246] α 0.48, lift 0.0. See docs/design/card-glass.md §1.1.)
         Other values are ignored.
       </description>
       <arg name="x" type="int"/>

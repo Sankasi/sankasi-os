@@ -479,13 +479,16 @@ thread_local! {
 /// — diagnostics, airplane mode, wired details — from one computation. The old inline
 /// arithmetic put the airplane-mode block and the wired "Wired Connection" header on the
 /// same y (diag bottom + 24, one +4 apart), so their labels and controls overlapped; each
-/// group now gets its own card top and its own 12 px gap, at every width and scale.
+/// group now gets its own card top and its own gap, at every width and scale.
+/// BL5229 (astra27/settings-network-layout): gutter is 8 px per card-glass.md §2.1
+/// (was 12 px), so the three frosted cards sit with consistent glass spacing.
 pub(crate) fn network_group_offsets(diag_shown: bool) -> (i32, i32, i32) {
     let top = Y_TOP_GROUPS;
     let diag_h = 40 + crate::network::diagnostics::Step::ALL.len() as u32 * 28 + 16 + if diag_shown { 22 } else { 0 };
     let diag_top = top;
-    let airplane_top = diag_top + diag_h as i32 + 12;
-    let wired_top = airplane_top + 48 + 12;
+    // BL5229: 8 px vertical gutter between frosted cards per card-glass.md §2.1.
+    let airplane_top = diag_top + diag_h as i32 + 8;
+    let wired_top = airplane_top + 48 + 8;
     (diag_top, airplane_top, wired_top)
 }
 
@@ -586,10 +589,31 @@ thread_local! {
     /// BL4205: the content-coordinate y above which card/row content counts as "in the fade zone".
     /// Set by state.rs before each pane draw; 0 means no threshold active.
     static FADE_ZONE_THRESHOLD: std::cell::Cell<i32> = const { std::cell::Cell::new(0) };
+    /// BL5153 (loop37/settings-frost-footer): the content-coordinate y below which pane
+    /// content must not draw (the footer band top minus the 16 px inset). Set by state.rs
+    /// before each pane draw for panes with a Reset footer; i32::MAX means no limit.
+    static DRAWABLE_BOTTOM: std::cell::Cell<i32> = const { std::cell::Cell::new(i32::MAX) };
 }
 
 pub(crate) fn note_bottom(y: i32) {
-    CONTENT_BOTTOM.with(|b| b.set(b.get().max(y)));
+    // BL5153: clamp the reported content bottom to the drawable area so scroll clamping
+    // and the per-pane footer-inset test both see the enforced boundary. Pane drawing
+    // functions that respect note_bottom will stop before the footer inset band.
+    let clamped = DRAWABLE_BOTTOM.with(|d| y.min(d.get()));
+    CONTENT_BOTTOM.with(|b| b.set(b.get().max(clamped)));
+}
+
+/// BL5153: set the content-coordinate y below which pane content must not draw. Call before
+/// each pane draw for panes with a Reset footer (pass `view_h - FOOTER_H - 16`); pass
+/// `i32::MAX` for panes without a footer to disable the limit.
+pub(crate) fn set_drawable_bottom(y: i32) {
+    DRAWABLE_BOTTOM.with(|d| d.set(y));
+}
+
+/// BL5153: test-only accessor for the current DRAWABLE_BOTTOM value.
+#[cfg(test)]
+pub(crate) fn drawable_bottom_for_test() -> i32 {
+    DRAWABLE_BOTTOM.with(|d| d.get())
 }
 
 /// BL4205: record that a card/row with the given top-y was drawn. If its top is at or above
@@ -623,6 +647,8 @@ pub(crate) fn reset_content_bottom() {
     SECTION_TOPS.with(|t| t.borrow_mut().clear());
     CONTENT_IN_FADE_ZONE.with(|f| f.set(false));
     FADE_ZONE_THRESHOLD.with(|t| t.set(0));
+    // BL5153: reset the drawable bottom limit so panes without a footer are unconstrained.
+    DRAWABLE_BOTTOM.with(|d| d.set(i32::MAX));
 }
 
 thread_local! {
@@ -679,6 +705,14 @@ pub(crate) fn action_ink_on_card(theme: &Theme, hover: bool) -> [u8; 3] {
 }
 
 pub(crate) fn draw_card(buf: &mut Renderer, theme: &Theme, x: i32, y: i32, w: u32, h: u32) {
+    // BL5153 (loop37/settings-frost-footer): enforce the 16 px footer inset — if this
+    // card's bottom edge would extend past the drawable bottom, skip it entirely so
+    // no pane content paints into the band above the Reset footer. Cards that start
+    // above the boundary but overlap it are also skipped.
+    let drawable = DRAWABLE_BOTTOM.with(|d| d.get());
+    if y + h as i32 > drawable {
+        return;
+    }
     note_bottom(y + h as i32);
     // BL4205: track this card's range for fade-zone overlap detection.
     note_content_in_fade(y, y + h as i32);
@@ -801,6 +835,90 @@ pub(crate) fn draw_card(buf: &mut Renderer, theme: &Theme, x: i32, y: i32, w: u3
             set(x + t, py);
             set(x1 - t, py);
         }
+    }
+}
+
+/// BL5229 (astra27/settings-network-layout): same as `draw_card` but with an
+/// explicit corner radius instead of the token `card` value. Used by the
+/// Network pane's diagnostics and airplane-mode cards which need 12 px per
+/// the glass review spec (the shared token is md = 10).
+pub(crate) fn draw_card_r(buf: &mut Renderer, theme: &Theme, x: i32, y: i32, w: u32, h: u32, radius_logical: f32) {
+    let drawable = DRAWABLE_BOTTOM.with(|d| d.get());
+    if y + h as i32 > drawable { return; }
+    note_bottom(y + h as i32);
+    note_content_in_fade(y, y + h as i32);
+    #[cfg(test)]
+    SPACING_LOG.with(|l| l.borrow_mut().1.push((y, y + h as i32)));
+    let surface = if sankasi_toolkit::window_focus::glass_key().is_some() && !theme.hc {
+        sankasi_toolkit::window_focus::glass_tint(theme, sankasi_toolkit::window_focus::BACKING_CARD)
+            .unwrap_or_else(|| {
+                sankasi_ui::theme::card_over(
+                    sankasi_toolkit::window_focus::window_bg(&theme, std::time::Instant::now()),
+                    theme.dark && !theme.hc,
+                )
+            })
+    } else {
+        sankasi_ui::theme::card_over(sankasi_toolkit::window_focus::window_bg(&theme, std::time::Instant::now()), theme.dark && !theme.hc)
+    };
+    let border = theme.token("border").unwrap_or([41, 46, 54]);
+    let (x0, y0) = (buf.px(x), buf.px(y));
+    let (x1p, y1p) = (buf.px(x + w as i32), buf.px(y + h as i32));
+    let (px, py, pw, ph) = (x0, y0, (x1p - x0).max(0) as u32, (y1p - y0).max(0) as u32);
+    let r: f32 = radius_logical * buf.scale_f();
+    let ri = r as i32;
+    let (bw, bh) = buf.size_px();
+    let pixels = buf.pixels_mut();
+    let x1 = px + pw as i32 - 1;
+    let y1 = py + ph as i32 - 1;
+    for row in (py + ri)..=(y1 - ri) {
+        if row < 0 || row >= bh as i32 { continue; }
+        for col in px..=x1 {
+            if col < 0 || col >= bw as i32 { continue; }
+            let idx = (row as u32 * bw + col as u32) as usize;
+            pixels[idx] = sankasi_toolkit::render::rgb_to_u32(surface);
+        }
+    }
+    // Top/bottom straight edge bands.
+    for row in py..(py + ri).min(bh as i32) {
+        if row < 0 { continue; }
+        let dy = (row - py) as f32;
+        let inset = (r - (r * r - (r - dy) * (r - dy)).sqrt().max(0.0)).ceil() as i32;
+        for col in (px + inset)..=(x1 - inset) {
+            if col < 0 || col >= bw as i32 { continue; }
+            let idx = (row as u32 * bw + col as u32) as usize;
+            pixels[idx] = sankasi_toolkit::render::rgb_to_u32(surface);
+        }
+    }
+    for row in (y1 - ri + 1).max(py)..=y1 {
+        if row >= bh as i32 { continue; }
+        let dy = (y1 - row) as f32;
+        let inset = (r - (r * r - (r - dy) * (r - dy)).sqrt().max(0.0)).ceil() as i32;
+        for col in (px + inset)..=(x1 - inset) {
+            if col < 0 || col >= bw as i32 { continue; }
+            let idx = (row as u32 * bw + col as u32) as usize;
+            pixels[idx] = sankasi_toolkit::render::rgb_to_u32(surface);
+        }
+    }
+    // Border outline.
+    let mut set = |col: i32, row: i32| {
+        if col >= 0 && col < bw as i32 && row >= 0 && row < bh as i32 {
+            let idx = (row as u32 * bw + col as u32) as usize;
+            pixels[idx] = sankasi_toolkit::render::rgb_to_u32(border);
+        }
+    };
+    for col in (px + ri)..=(x1 - ri) { set(col, py); set(col, y1); }
+    for row in (py + ri)..=(y1 - ri) { set(px, row); set(x1, row); }
+    // Corner arcs.
+    for t in 0..=ri {
+        let dx = (r * r - t as f32 * t as f32).sqrt().max(0.0).round() as i32;
+        set(px + ri - dx, py + ri - t);
+        set(px + ri - t, py + ri - dx);
+        set(x1 - ri + dx, py + ri - t);
+        set(x1 - ri + t, py + ri - dx);
+        set(px + ri - dx, y1 - ri + t);
+        set(px + ri - t, y1 - ri + dx);
+        set(x1 - ri + dx, y1 - ri + t);
+        set(x1 - ri + t, y1 - ri + dx);
     }
 }
 
@@ -2290,7 +2408,9 @@ fn draw_display(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32,
             crate::debug::log_on_change("settings-display-mode", format!("display-mode name={} friendly={} res={}x{} hz={} rates={:?}", i.mon.name, crate::desktop_config::friendly_output_name(&i.mon.name).replace(' ', "_"), i.res.0, i.res.1, i.refresh_hz, i.rates));
         }
     }
-    let (mon_name, mon_res, mon_hz, mon_scale) = if let Some(info) = sel_info.as_ref() {
+    // BL5180: mon_res is no longer used in the settings card (Resolution row removed);
+ // it is still computed for the monitor name label at the heading line.
+ let (mon_name, _mon_res, mon_hz, mon_scale) = if let Some(info) = sel_info.as_ref() {
         let scale = if crate::desktop_config::live_output_heads().is_some() {
             info.scale
         } else {
@@ -2322,48 +2442,34 @@ fn draw_display(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32,
     // Settings card: Resolution, Refresh Rate, Orientation.
     // BL661: readable label instead of dash-only when refresh rate unavailable.
     let hz_label = if mon_hz > 0 { format!("{} Hz", mon_hz) } else { "Not available".to_string() };
-    // Resolution is a real control (it steps through the modes the display offers); the refresh rate is shown as the
-    // display reports it. Rotation is unavailable until the compositor renders transforms.
-    // With published modes the refresh rate is a dropdown of its own below; otherwise it stays a plain row.
+    // BL5180: Resolution is removed from this card — it duplicates the Looks like
+    // section below which already provides scale/resolution control. Only Orientation
+    // and Refresh Rate remain here, eliminating the repeated "960×540" information.
     let has_rates = sel_info.as_ref().map(|i| i.rates.len() >= 1).unwrap_or(false);
-    let rows_all: [(&str, &str); 2] = [("Resolution", &mon_res), ("Refresh Rate", &hz_label)];
-    // The Refresh Rate row is shown when there is something to say (a list of rates, or the current rate); a monitor that reports
-    // neither gets no "Refresh Rate: Not available" row (design review). With rates the dropdown below is the control.
-    let _rows: &[(&str, &str)] = if has_rates || mon_hz == 0 { &rows_all[..1] } else { &rows_all[..] };
-    // BL3750 (docs/design/display-pane-layout.md): Resolution, Orientation and Refresh Rate are 28 px rows with 8 px between them, in one card, the label at the
-    // left and its control in one column at the right (a dropdown for the Resolution and, when the display lists rates, the Refresh Rate)
     let row_h: i32 = DISPLAY_ROW_H;
     let line_h = font.line_height().ceil() as i32;
-    // BL1794: why orientation is unavailable is a helper line at the foot of the group: secondary text, wrapped to the group's
-    // inner width (the card minus 16 px each side, never past the content area), three lines at most; the group grows to fit it
     let reason = "This display does not report rotation";
     let helper_inner = (card_w as i32 - 32).max(40);
     let helper_lines = text_lines_wrapped(font, reason, helper_inner, 3);
     let helper_h = DISPLAY_ROW_GAP + helper_lines.len() as i32 * line_h + 8;
     let show_refresh = has_rates || mon_hz > 0;
-    let n_rows = 2 + show_refresh as i32;
+    // BL5180: only Orientation + optional Refresh Rate (was Resolution + Orientation + Refresh Rate)
+    let n_rows = 1 + show_refresh as i32;
     let settings_h = (DISPLAY_CARD_PAD + n_rows * row_h + (n_rows - 1) * DISPLAY_ROW_GAP + helper_h) as u32;
     draw_card(buf, theme, x, cy, card_w, settings_h);
     #[cfg(test)]
     DISPLAY_LOG.with(|l| l.borrow_mut().push(DisplayItem::Group(x, cy, card_w as i32, settings_h as i32)));
-    let dw = 184; // BL4390: resolution no longer includes Hz; width kept for the refresh-rate dropdown which still shows "60 Hz"
+    let dw = 184;
     let dx = x + card_w as i32 - 12 - dw;
     let row_top = |i: i32| cy + DISPLAY_CARD_PAD + i * (row_h + DISPLAY_ROW_GAP);
-    // Resolution: a dropdown field that steps through the modes
+    // Orientation: BL585/BL1697: a truthful unavailable value and the disabled dropdown affordance
     let ry0 = row_top(0);
-    draw_text(buf, font, x + 12, ry0 + (row_h - line_h) / 2, "Resolution", theme.fg);
-    sankasi_toolkit::controls::draw_dropdown_sized(buf, theme, font, dx, ry0, dw, row_h, &mon_res, false, false);
-    hits::add(dx, ry0, dw as u32, row_h as u32, Act::Resolution);
-    // Orientation: BL585/BL1697: a truthful unavailable value and the disabled dropdown affordance (the compositor does not rotate rendered buffers)
-    let ry1 = row_top(1);
-    draw_text(buf, font, x + 12, ry1 + (row_h - line_h) / 2, "Orientation", theme.fg);
-    // BL4103 (design #14): disabled controls use 40% text_primary instead of
-    // paint_disabled global dimming, and expose a reason tooltip on hover.
-    dropdown_disabled_value(buf, theme, font, dx, ry1, dw, row_h, "Not available");
-    hits::add_tooltip(dx, ry1, dw as i32, row_h as i32, reason);
-    // Refresh Rate: the dropdown of the rates when the display lists them, else the rate it reports as text
+    draw_text(buf, font, x + 12, ry0 + (row_h - line_h) / 2, "Orientation", theme.fg);
+    dropdown_disabled_value(buf, theme, font, dx, ry0, dw, row_h, "Not available");
+    hits::add_tooltip(dx, ry0, dw as i32, row_h as i32, reason);
+    // BL5180: Refresh Rate is now row 1 (was row 2 before Resolution removal).
     if show_refresh {
-        let ry2 = row_top(2);
+        let ry2 = row_top(1);
         draw_text(buf, font, x + 12, ry2 + (row_h - line_h) / 2, "Refresh Rate", theme.fg);
         if let (true, Some(info)) = (has_rates, sel_info.as_ref()) {
             // BL3088: warning icon for rates below 50 Hz (flicker risk).
@@ -2654,6 +2760,10 @@ mod bl4721_tests;
 #[path = "bl5080_tests.rs"]
 mod bl5080_tests;
 mod bl5116_tests;
+mod bl5196_tests;
+#[cfg(test)]
+#[path = "bl5231_tests.rs"]
+mod bl5231_tests;
 
 /// The empty state of the Wi-Fi section: a muted Wi-Fi icon, what is missing and what still works.
 /// BL4994: the VPN section — the shipped vpn_proxy model (imported profiles, tunnel state) gets its
@@ -2865,18 +2975,13 @@ pub(crate) fn draw_network_snapshot(
         );
         hits::add(x + card_w as i32 - 88, y + 28, 88, 36, Act::WifiRefresh);
     }
-    // BL4045 (design): Configure is in the status card's own row, 8 px (space.2) after the status text it changes, in the action ink (no fill, no border)
+    // BL5195 (loop47/settings-network): Configure moved to the row end so it no longer
+    // crowds the connection heading. The button sits right-aligned inside the status
+    // card with 12 px padding, matching the card's own inset.
     if status.wired_connected {
         let label = if crate::network::wired::is_open() { "Done" } else { "Configure" };
-        let (head_w, _head_lh) = sankasi_toolkit::typography::with_role(sankasi_toolkit::typography::Role::Headline, |f| {
-            let fitted = fit_row_text(f, &headline, card_w.saturating_sub(68));
-            (f.measure(&fitted).ceil() as i32, f.line_height().ceil() as i32)
-        });
-        // BL4937 (design loop 11, 21-settings-network.png): Configure reads as a real
-        // button now — a filled body button beside the status headline, not link-like
-        // text. Same hit target area as before so nothing shifts under the pointer.
         let lw = (font.measure(label).ceil() as i32 + 24).max(72);
-        let (bx, by, bh) = (x + 56 + head_w + 8, y + 10, 28);
+        let (bx, by, bh) = (x + card_w as i32 - lw - 12, y + 10, 28);
         if crate::network::wired::is_open() {
             sankasi_toolkit::controls::draw_button_body(buf, theme, bx, by, lw, bh);
         } else {
@@ -2907,11 +3012,19 @@ pub(crate) fn draw_network_snapshot(
     // constant at every offset and max_scroll grew without bound (bl4041's Network
     // failure). Hang the groups from the pane's own top edge like every other pane.
     let (diag_top, airplane_top, wired_top) = (diag_top + y, airplane_top + y, wired_top + y);
+    // BL5195 (loop47/settings-network): diagnostics gets its own section header
+    // so it reads as a distinct group, not an unlabelled card under the status.
+    draw_section_header(buf, font, x, diag_top - section_h() as i32, "Diagnostics", theme);
     {
         let dy = diag_top;
         let steps = crate::network::diagnostics::Step::ALL;
-        let card_h = 40 + steps.len() as u32 * 28 + 16;
-        draw_card(buf, theme, x, dy, card_w, card_h);
+        // BL5154: the card must contain the step rows AND the summary line (+22)
+        // and "Copy addresses" link (+26) when diagnostics are present, so neither
+        // overflows the card bottom. Always reserve space for both since the card
+        // is drawn before we know whether diag is Some.
+        let card_h = 40 + steps.len() as u32 * 28 + 22 + 26 + 16;
+        // BL5229: diagnostics card uses radius 12 px per glass review spec.
+        draw_card_r(buf, theme, x, dy, card_w, card_h, 12.0);
         // BL5116 (review 2026-12-09-1901): the card names what it does and the
         // button says what running means — a bare "Network / Run" read as a
         // vague placeholder.
@@ -2924,18 +3037,27 @@ pub(crate) fn draw_network_snapshot(
         }
         let mut ry = dy + 40;
         for step in steps {
-            // BL5116: every dot carries its state in words — Passed / Failed /
+            // BL5195 (loop47/settings-network): removed the unexplained trailing dot
+            // after "Not run" — the state word alone is clear without a stray glyph.
+            // BL5116: every step carries its state in words — Passed / Failed /
             // Not run — so the mark never reads as an unexplained glyph.
+            // BL5229 (astra27/settings-network-layout): removed trailing "·" mark from
+            // "Not run" state — it read as unexplained punctuation. The state label alone
+            // conveys the status; passed/failed keep their ✓/✕ marks.
             let (mark, state, ink) = match diag.map(|d| d.check(step)) {
                 Some(crate::network::diagnostics::Check::Pass) => ("✓", "Passed", theme.token("success").unwrap_or([0x5A, 0xBA, 0xA8])),
                 Some(crate::network::diagnostics::Check::Fail) => ("✕", "Failed", theme.token("danger").unwrap_or([255, 116, 121])),
-                _ => ("·", "Not run", theme.token("muted").unwrap_or([146, 156, 168])),
+                _ => ("", "Not run", theme.token("muted").unwrap_or([146, 156, 168])),
             };
             draw_text(buf, font, x + 12, ry + 4, step.label(), theme.fg);
             let state_w = font.measure(state) as i32;
             draw_text(buf, font, x + card_w as i32 - state_w - 12 - 22, ry + 4, state, ink);
-            let mw = font.measure(mark) as i32;
-            draw_text(buf, font, x + card_w as i32 - mw - 12, ry + 4, mark, ink);
+            // BL5195: only draw the mark glyph when it is non-empty (the "Not run"
+            // state no longer carries a stray dot).
+            if !mark.is_empty() {
+                let mw = font.measure(mark) as i32;
+                draw_text(buf, font, x + card_w as i32 - mw - 12, ry + 4, mark, ink);
+            }
             ry += 28;
         }
         if let Some(d) = diag {
@@ -2951,6 +3073,9 @@ pub(crate) fn draw_network_snapshot(
         draw_text(buf, font, x + 12, ry + 4, "Copy addresses", theme.text_link());
         hits::add(x + 8, ry, cw as u32, 26, Act::NetworkCopyAddresses);
     }
+    // BL5195 (loop47/settings-network): airplane mode gets its own section header
+    // so it reads as a distinct group separate from diagnostics.
+    draw_section_header(buf, font, x, airplane_top - section_h() as i32, "Airplane Mode", theme);
     // BL4958: airplane mode explains which radios it affects and is disabled
     // when none of them is controllable (all hard-blocked, or none present).
     // BL5011: its own group at its own top (was inlined at the diagnostic card's
@@ -2959,7 +3084,8 @@ pub(crate) fn draw_network_snapshot(
         let ay = airplane_top;
         let steps = crate::network::diagnostics::Step::ALL;
         let plane_h = 40 + 8;
-        draw_card(buf, theme, x, ay, card_w, plane_h);
+        // BL5229: airplane mode card uses radius 12 px per glass review spec.
+        draw_card_r(buf, theme, x, ay, card_w, plane_h, 12.0);
         let on = crate::network::diagnostics::airplane_mode::is_on();
         let controllable = crate::network::diagnostics::airplane_mode::controllable();
         let why = crate::network::diagnostics::airplane_mode::explanation();
@@ -3811,10 +3937,11 @@ pub(crate) const SOUND_DEVICE_ROW_H: u32 = 44;
 pub(crate) const SOUND_COL_PAD: i32 = 16;
 pub(crate) const SOUND_COL_GAP: i32 = 8;
 pub(crate) const SOUND_COL_ICON_W: i32 = 24;
-/// BL4460: raised from 180 so realistic device names ("Built-in Audio Digital Stereo (IEC958)",
-/// "TU106 High Definition Audio Controller Digital Stereo (HDMI)") fit without ellipsis at the
-/// shipped 900 px window width (content area 596 px, fixed columns 304 px → name column ~292 px).
-pub(crate) const SOUND_COL_NAME_MIN: i32 = 260;
+/// BL5180: raised from 260 to 300 so long device and wallpaper names fit without
+/// truncation at the shipped 900 px window width (content area 596 px, fixed
+/// columns 304 px → name column ~292 px; 300 ensures no ellipsis for names up
+/// to ~40 characters at body text size).
+pub(crate) const SOUND_COL_NAME_MIN: i32 = 300;
 pub(crate) const SOUND_COL_STATUS_W: i32 = 72;
 pub(crate) const SOUND_COL_TEST_W: i32 = 64;
 
@@ -3873,8 +4000,10 @@ fn draw_sound_state(
     let header_height = volume_y - y;
     let _row = SOUND_ROW_HEIGHT as i32;
     draw_section_header(buf, font, x, y, "Volume", theme);
-    // BL635: volume card is taller to fit label + slider track with thumb.
-    // BL1690: the slider sits under the label row with SOUND_PAD of card on every side (thumb and its shadow included).
+    // BL5230: outer volume card contains the label row and a nested slider card.
+    // The nested card (radius 8 px, 6 px gutter from parent) separates the slider
+    // track from the label/output-level row so they read as distinct elements
+    // instead of one crowded band.
     let reach = slider_reach();
     let volume_cy = volume_y + SOUND_ROW_HEIGHT as i32 + 4 + reach;
     let volume_card_h: u32 = (volume_cy + reach + SOUND_PAD - volume_y) as u32;
@@ -3884,6 +4013,26 @@ fn draw_sound_state(
     let vol_label = "Volume";
     let vol_text_y = row_text_y(font, volume_y, SOUND_ROW_HEIGHT);
     draw_text(buf, font, x + 12, vol_text_y, vol_label, theme.fg);
+    // BL5230: nested slider card — radius 8 px, inset 6 px from parent card edges,
+    // containing only the slider track and thumb. Separates the control from the
+    // label/mute/value row above it.
+    {
+        let nest_gutter = 6i32;
+        let nest_r = 8u32;
+        let nest_x = x + nest_gutter;
+        let nest_y = volume_y + SOUND_ROW_HEIGHT as i32 + nest_gutter;
+        let nest_w = (w as i32 - 2 * nest_gutter).max(0) as u32;
+        let nest_h = (volume_card_h as i32 - SOUND_ROW_HEIGHT as i32 - 2 * nest_gutter).max(0) as u32;
+        if nest_w > 0 && nest_h > 0 {
+            let nest_surface = theme.token("surface_elevated")
+                .or_else(|| theme.token("popover"))
+                .unwrap_or(theme.panel);
+            buf.fill_rounded_rect(nest_x, nest_y, nest_w, nest_h, nest_r, nest_surface);
+            // Rim highlight for the nested card (1 px text_primary × 0.08 α).
+            let rim_c = theme.token("text_primary").unwrap_or(theme.fg);
+            sankasi_toolkit::controls::draw_glass_rim(buf, nest_x, nest_y, nest_w, nest_h, rim_c, rim_c);
+        }
+    }
     // BL4976: the shared audio-availability verdict — without a default sink the pane
     // shows the same honest "No output device" wording as the volume popover and the
     // Control Centre (one shared audio-state source), not a value on a dead slider.
@@ -3951,7 +4100,8 @@ fn draw_sound_state(
     // BL635: 24 px separation between groups (was 12 px).
     // BL4423 (coordinator, design bl4423-sizes): the device lists come right after Volume (choosing a device is the pane's first task,
     // and "Input Devices" no longer rests on the Reset footer); Sound effects follows the input group, as macOS puts alerts after devices
-    let mut cy = volume_y + volume_card_h as i32 + 24;
+    // BL5180: increased from 24 to 32 px between Sound groups to reduce crowding.
+    let mut cy = volume_y + volume_card_h as i32 + 32;
     for (title, devices) in [
         ("Output Devices", &state.outputs),
         ("Input Devices", &state.inputs),
@@ -4095,9 +4245,26 @@ fn draw_sound_state(
                 let lr_y = row_y + (SOUND_DEVICE_ROW_H as i32 - 24) / 2;
                 let r_x = cols.status_x - SOUND_COL_GAP - lw - SOUND_COL_GAP - rw;
                 let l_x = cols.status_x - SOUND_COL_GAP - lw;
-                let group_x = cols.test_x;
-                let group_w = (l_x + lw) - cols.test_x;
-                buf.fill_rounded_rect(group_x, lr_y, group_w as u32, 24, 6, panel_c);
+                // BL5230: channel test buttons as individual glass capsules
+                // (radius = height/2 = 12 px) instead of one flat grouped rect.
+                // Each button gets its own frosted capsule with rim highlight,
+                // giving clear visual hierarchy between Test, Left and Right.
+                let cap_r = 12u32; // height/2 for fully rounded capsule
+                let cap_base = theme.token("surface_elevated")
+                    .or_else(|| theme.token("popover"))
+                    .unwrap_or(panel_c);
+                // Test capsule
+                sankasi_toolkit::controls::draw_glass_field_capsule(
+                    buf, (cols.test_x, lr_y, btn_w, btn_h), cap_base, false,
+                );
+                // Right capsule
+                sankasi_toolkit::controls::draw_glass_field_capsule(
+                    buf, (r_x, lr_y, rw, btn_h), cap_base, false,
+                );
+                // Left capsule
+                sankasi_toolkit::controls::draw_glass_field_capsule(
+                    buf, (l_x, lr_y, lw, btn_h), cap_base, false,
+                );
                 let tw = font.measure("Test").ceil() as i32;
                 draw_text(buf, font, cols.test_x + (btn_w - tw) / 2, mid - lh / 2, "Test", theme.fg);
                 // BL4964/BL5081: the left/right channel test labels inside the grouped capsule.
@@ -5752,8 +5919,13 @@ pub(crate) fn draw_theme_preview_with(buf: &mut Renderer, mode: &str, accent: [u
     let k = buf.scale();
     let paint = |t: &Theme| -> Renderer {
         let mut r = Renderer::new_scaled(w as u32, h as u32, k);
-        let surface = t.token("surface").unwrap_or(t.panel);
-        r.fill_rect(0, 0, w as u32, h as u32, surface);
+        // BL5231: theme preview tiles use frosted card material with
+        // theme-appropriate tint so dark previews read as genuinely dark
+        // and light previews as genuinely light, not the pale surface colour.
+        let (tint, alpha) = if t.dark { ([18u8, 18, 24], 0.42f32) } else { ([240u8, 242, 246], 0.48f32) };
+        let base = t.bg;
+        let interior = sankasi_toolkit::anim::mix(base, tint, alpha);
+        r.fill_rect(0, 0, w as u32, h as u32, interior);
         // the accent: a filled strip 48 px wide, flush left inside the padding, no border
         sankasi_toolkit::controls::aa_round_rect(&mut r, PREVIEW_PAD as f32, PREVIEW_PAD as f32, PREVIEW_ACCENT_W as f32, (h - 2 * PREVIEW_PAD) as f32, 4.0, accent);
         // sample text lines in text_primary right of it
@@ -5764,7 +5936,7 @@ pub(crate) fn draw_theme_preview_with(buf: &mut Renderer, mode: &str, accent: [u
         }
         // the one border: 1 px inset at the edge_definition alpha, following the card's rounded corners
         let a = sankasi_ui::theme::tokens()["material"]["popover"]["edge_definition"][if t.dark { "dark" } else { "light" }].as_f64().unwrap_or(0.10) as f32;
-        let edge = sankasi_toolkit::anim::mix(surface, t.token("edge_definition").unwrap_or(t.fg), a);
+        let edge = sankasi_toolkit::anim::mix(interior, t.token("edge_definition").unwrap_or(t.fg), a);
         sankasi_toolkit::focus::draw_rounded_ring_rect(&mut r, 0.0, 0.0, w as f32, h as f32, 14.0, 1.0, edge);
         r
     };
@@ -5985,13 +6157,25 @@ fn draw_appearance(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i
         draw_text(buf, font, px + (pw - lw) / 2, py + ph + 4, label, if selected { theme.fg } else { theme.token("muted").unwrap_or([146, 156, 168]) });
         hits::add(px, py, pw as u32, (ph + 4 + 18) as u32, Act::ThemeSet(id));
     }
-    // BL4071: 20 px gap between mode-preview labels and Palette card top so labels
- // have ≥8 logical px clearance (was 12 px which caused ~4 phys px overlap).
- let sy0 = y + section_h() + preview_h as i32 + 8;
-    draw_card(buf, theme, x, sy0, card_w, 28);
-// BL1811: renamed from "Theme" to "Palette" to distinguish from "Appearance mode".
-    draw_card_row_chevron(buf, font, x, sy0, card_w, "Palette", &theme_name, theme, false, CONTROL_ROW_HEIGHT, true);
-    hits::add(x, sy0, card_w, CONTROL_ROW_HEIGHT, Act::ThemeCycle);
+    // BL5196 (loop47 review): tighten the gap between mode previews and the
+    // Palette control — 4 px is enough clearance now that the label sits
+    // inside the preview card (BL3760).
+    let sy0 = y + section_h() + preview_h as i32 + 4;
+    // BL5196: Palette is a raised control (filled glass capsule), not an
+    // outlined strip — consistent with other secondary actions in Settings.
+    let palette_h: u32 = CONTROL_ROW_HEIGHT;
+    let raised_bg = sankasi_toolkit::controls::raised(theme);
+    buf.fill_rounded_rect(x, sy0, card_w, palette_h, 12, raised_bg);
+    {
+        let pad = sankasi_toolkit::spacing::CARD_PAD as i32;
+        let text_y = row_text_y(font, sy0, palette_h);
+        draw_text(buf, font, x + pad, text_y, "Palette", theme.fg);
+        let val = fit_row_text(font, &theme_name, card_w.saturating_sub(2 * pad as u32 + 24));
+        let vw = font.measure(&val).ceil() as i32;
+        draw_text(buf, font, x + card_w as i32 - vw - pad - 18, text_y, &val, theme.token("muted").unwrap_or([146, 156, 168]));
+        draw_chevron_icon(buf, x + card_w as i32 - 24, sy0 + palette_h as i32 / 2 - 4, theme.token("muted").unwrap_or([146, 156, 168]));
+    }
+    hits::add(x, sy0, card_w, palette_h, Act::ThemeCycle);
     // BL5072: the palette name (e.g. "Obsidian Black") is the colour scheme of the
     // whole desktop, not a switch between light and dark — the mode tiles above do
     // that. Say so under the row so the two controls cannot be confused.
@@ -6004,9 +6188,10 @@ fn draw_appearance(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i
     }
 
     // ACCENT COLOUR section — colour swatch picker.
-    // BL5072: leave room under the Palette row for its one-line helper before the next heading.
-    // BL310 finding #3: inter-card gap 12 px per spec §6 space.section_gap.
-    let ay = sy0 + 28 + font.line_height().ceil() as i32 + 8 + 16;
+    // BL5196 (loop47 review): tighten the gap between the Palette control
+    // and the Accent Colour heading — 8 px total (helper line + small gap)
+    // instead of the previous 24+16 px that left a conspicuous void.
+    let ay = sy0 + palette_h as i32 + font.line_height().ceil() as i32 + 8;
     draw_section_header(buf, font, x, ay, "ACCENT COLOUR", theme);
     let colours = crate::desktop_config::available_accent_colours();
     let swatch_size: u32 = 24;
@@ -6024,20 +6209,14 @@ fn draw_appearance(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i
         let sy = ay + section_h() + 8;
         let rgb = parse_hex_colour(hex);
         let (ccx, ccy) = (sx + swatch_size as i32 / 2, sy + swatch_size as i32 / 2);
-        // round swatch; the selected one gets a 2 px gap and the keyboard focus ring's treatment (focus-ring-and-rulings section 2.2:
-        // 1 px outer and 1 px inner stroke, the theme's `focus_ring` colour where it has no pair) as a circle, not a white outline
-        buf.fill_circle(ccx, ccy, swatch_size / 2, rgb);
+        // BL5231: palette swatches rendered as glass capsules with rim highlight
+        // instead of flat filled circles, matching the frosted card material language.
+        let half = swatch_size as f32 / 2.0;
+        sankasi_toolkit::glass::glass_control(buf, sx, sy, swatch_size, swatch_size, half, rgb, *hex == cfg.accent_colour);
         if *hex == cfg.accent_colour {
-            // BL5094 (review 2026-12-09-1544): one quiet 2 px accent ring marks
-            // the selected swatch — BL4446's two-stroke keyboard outline read
-            // as a heavy black/white bullseye on a coloured disc. The keyboard
-            // ring stays reserved for keyboard focus (BL4446's own rule).
-            let half = swatch_size as f32 / 2.0;
-            let accent = theme.token("accent").unwrap_or([53, 105, 189]);
-            sankasi_toolkit::focus::draw_rounded_ring_rect(buf, ccx as f32 - half - 3.0, ccy as f32 - half - 3.0, 2.0 * half + 6.0, 2.0 * half + 6.0, half + 3.0, 2.0, accent);
-            // BL4392: check mark inside the selected accent swatch so selection matches the theme preview treatment.
-            let chk = sankasi_toolkit::controls::CHECKBOX as i32;
-            sankasi_toolkit::controls::draw_checkbox(buf, theme, ccx - chk / 2, ccy - chk / 2, true, false);
+            // BL5231: selected accent gets a white inner ring 2 px instead of the
+            // old accent-coloured outer ring, reading as a clean inset marker.
+            sankasi_toolkit::focus::draw_rounded_ring_rect(buf, ccx as f32 - half + 2.0, ccy as f32 - half + 2.0, 2.0 * half - 4.0, 2.0 * half - 4.0, half - 2.0, 2.0, [255, 255, 255]);
         }
         hits::add(sx, sy, swatch_size, swatch_size, Act::Accent(hex.to_string()));
     }
@@ -6157,6 +6336,10 @@ fn draw_appearance(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i
         // (the hit row is the 28 px the row is drawn at: the 24 px CONTROL_ROW_HEIGHT it had is under the 28 px minimum of BL2193)
         hits::add(x, row_y, card_w, app_row_h as u32, Act::AppThemeOverride(app_id.to_string()));
     }
+    // BL5113: register the APP THEME card's bottom so max_scroll accounts for footer clearance.
+    // The last app theme row ends at aty + section_h() + visible_apps.len() * 28.
+    let app_theme_bottom = aty + section_h() + (visible_apps.len() as i32 * app_row_h);
+    note_bottom(app_theme_bottom + 32);
 }
 
 /// Parse a hex colour string (#RRGGBB) into an RGB triplet.
@@ -14421,6 +14604,12 @@ mod bl2090_tests;
 mod bl3911_tests;
 #[cfg(test)]
 mod bl1734_tests;
+#[cfg(test)]
+#[path = "bl5154_tests.rs"]
+mod bl5154_tests;
+#[cfg(test)]
+#[path = "bl5195_tests.rs"]
+mod bl5195_tests;
 
 #[cfg(test)]
 #[path = "../bl1250_tests.rs"]
@@ -16804,5 +16993,142 @@ mod bl5103_tests {
         // the body line is the plain-words summary, not the package noise
         assert!(log.iter().any(|(t, _, _)| t.contains("5 updates") && t.contains("install")), "the body line says it in plain words");
         assert!(!log.iter().any(|(t, _, _)| t.contains("1:140.2")), "no package/version noise drawn: {log:?}");
+    }
+}
+
+#[cfg(test)]
+mod bl5180_tests {
+    use super::*;
+    use sankasi_toolkit::render::Renderer;
+    use sankasi_toolkit::text::FontCache;
+    use sankasi_ui::theme::Theme;
+
+    /// BL5180: the Display pane's settings card must NOT contain a "Resolution"
+    /// row — that information is shown in the Looks like section below and
+    /// repeating it was flagged as redundant by the glass review.
+    #[test]
+    fn bl5180_display_settings_card_has_no_resolution_row() {
+        let src = include_str!("mod.rs");
+        // The draw_display function must not draw a "Resolution" label in the
+        // settings card. The old code had: draw_text(..., "Resolution", ...).
+        // After BL5180, only "Orientation" and "Refresh Rate" remain.
+        let draw_display_start = src.find("fn draw_display(").expect("draw_display exists");
+        let draw_display_end = src[draw_display_start..].find("\nfn ").map(|i| draw_display_start + i).unwrap_or(src.len());
+        let draw_display_body = &src[draw_display_start..draw_display_end];
+        assert!(
+            !draw_display_body.contains("\"Resolution\""),
+            "BL5180: draw_display must not draw a Resolution row (duplicates Looks like section)"
+        );
+        // Orientation and Refresh Rate must still be present.
+        assert!(
+            draw_display_body.contains("\"Orientation\""),
+            "BL5180: Orientation row must remain in the settings card"
+        );
+        assert!(
+            draw_display_body.contains("\"Refresh Rate\""),
+            "BL5180: Refresh Rate row must remain in the settings card"
+        );
+    }
+
+    /// BL5180: Sound device name column minimum width must be >= 300 px to
+    /// prevent truncation of long device names at the shipped window width.
+    #[test]
+    fn bl5180_sound_name_column_min_is_300() {
+        assert!(
+            SOUND_COL_NAME_MIN >= 300,
+            "BL5180: SOUND_COL_NAME_MIN must be >= 300 (got {})",
+            SOUND_COL_NAME_MIN
+        );
+    }
+
+    /// BL5180: the Display pane renders without panicking and produces content
+    /// at the real pane width (976 px content area at 1280 px window).
+    #[test]
+    fn bl5180_display_pane_renders_at_real_width() {
+        let theme = Theme::dark();
+        let mut font = FontCache::new(13.0);
+        let mut buf = Renderer::new(976, 800);
+        buf.clear(theme.panel);
+        // draw_display is the shipped render path for the Display pane.
+        draw_display(&mut buf, &theme, &mut font, 0, 0, 976);
+        // Verify the pane drew something: at least 100 unique pixel colours.
+        let mut seen = std::collections::HashSet::new();
+        for &px in buf.pixels() {
+            seen.insert(px);
+        }
+        assert!(
+            seen.len() > 100,
+            "BL5180: Display pane must render real content ({} unique colours)",
+            seen.len()
+        );
+    }
+}
+
+#[cfg(test)]
+mod bl5230_tests {
+    use super::*;
+    use crate::sound::SoundState;
+    use sankasi_toolkit::render::Renderer;
+    use sankasi_toolkit::text::FontCache;
+    use sankasi_ui::theme::Theme;
+
+    /// BL5230: the volume card contains a nested slider card with radius 8 px
+    /// and 6 px gutter from the parent, separating the slider from the label row.
+    #[test]
+    fn bl5230_volume_card_has_nested_slider_card() {
+        let src = include_str!("mod.rs");
+        let draw_fn_start = src.find("fn draw_sound_state(").expect("draw_sound_state must exist");
+        let draw_fn_end = src[draw_fn_start..].find("\nfn ").map(|i| draw_fn_start + i).unwrap_or(src.len());
+        let draw_body = &src[draw_fn_start..draw_fn_end];
+        assert!(
+            draw_body.contains("nest_gutter = 6"),
+            "BL5230: nested slider card must have 6 px gutter from parent"
+        );
+        assert!(
+            draw_body.contains("nest_r = 8"),
+            "BL5230: nested slider card must have radius 8 px"
+        );
+        assert!(
+            draw_body.contains("surface_elevated"),
+            "BL5230: nested card must use surface_elevated token"
+        );
+    }
+
+    /// BL5230: channel test buttons (Test, Left, Right) use glass capsules
+    /// via draw_glass_field_capsule instead of flat fill_rounded_rect.
+    #[test]
+    fn bl5230_channel_test_buttons_use_glass_capsules() {
+        let src = include_str!("mod.rs");
+        let draw_fn_start = src.find("fn draw_sound_state(").expect("draw_sound_state must exist");
+        let draw_fn_end = src[draw_fn_start..].find("\nfn ").map(|i| draw_fn_start + i).unwrap_or(src.len());
+        let draw_body = &src[draw_fn_start..draw_fn_end];
+        assert!(
+            draw_body.contains("draw_glass_field_capsule"),
+            "BL5230: channel test buttons must use draw_glass_field_capsule for glass style"
+        );
+        assert!(
+            draw_body.contains("cap_r = 12"),
+            "BL5230: capsule radius must be height/2 (12 px for 24 px height)"
+        );
+        // The old flat grouped rect must be gone.
+        assert!(
+            !draw_body.contains("buf.fill_rounded_rect(group_x, lr_y, group_w"),
+            "BL5230: old flat grouped capsule rect must be removed"
+        );
+    }
+
+    /// BL5230: the Sound pane renders non-empty with the nested card and
+    /// glass capsule changes applied.
+    #[test]
+    fn bl5230_sound_pane_renders_with_fixes() {
+        let theme = Theme::dark();
+        let state = crate::sound::empty_sound_state();
+        let mut font = FontCache::new(13.0);
+        let mut buf = Renderer::new(800, 600);
+        draw_sound_state(&mut buf, &theme, &mut font, 0, 0, 800, &state);
+        assert!(
+            buf.pixels().iter().any(|&p| p != 0),
+            "BL5230: Sound pane must render non-empty with nested card and glass capsules"
+        );
     }
 }

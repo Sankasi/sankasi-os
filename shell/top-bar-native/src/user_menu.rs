@@ -65,14 +65,25 @@ pub(super) fn draw(
     let d = pd::USER_AVATAR;
     let (cx, cy) = (pd::PAD + pd::USER_CARD_INSET + d / 2.0, pd::PAD + pd::USER_CARD_H / 2.0);
     let border = theme.token("border").unwrap_or(theme.line);
-    // BL4956: the glass account card wrapping the identity block: popover-tint fill inside a 1 px border ring,
-    // with the avatar and name inset by USER_CARD_INSET.
+    // BL5130: the glass account card uses the shared `account_card` Liquid Glass material so its
+    // capsule geometry, rim lighting and tint match the lock card and user picker container.
+    let card_x = pd::PAD;
+    let card_y = pd::PAD;
+    let card_w = pw - 2.0 * pd::PAD;
+    let card_h = pd::USER_CARD_H;
+    let card_r = sankasi_toolkit::anim::RADIUS_MD as f32;
     if !theme.reduce_transparency {
-        let tint = super::popover_tint_colour(theme);
-        let ta = super::popover_tint_alpha(theme.dark, theme.reduce_transparency);
-        super::fill_rounded_rect(pm, pd::PAD, pd::PAD, pw - 2.0 * pd::PAD, pd::USER_CARD_H, sankasi_toolkit::anim::RADIUS_MD as f32, tint, ta, scale);
+        let tint = super::material_tint_rgb("account_card").unwrap_or([16, 16, 22]);
+        let ta = super::material_value("account_card", "tint_alpha", theme.dark, if theme.dark { 0.32 } else { 0.38 });
+        super::fill_rounded_rect(pm, card_x, card_y, card_w, card_h, card_r, tint, ta, scale);
     }
-    super::stroke_rounded_rect(pm, pd::PAD, pd::PAD, pw - 2.0 * pd::PAD, pd::USER_CARD_H, sankasi_toolkit::anim::RADIUS_MD as f32, scale, border, scale);
+    let edge_a = super::material_value("account_card", "edge_definition", theme.dark, if theme.dark { 0.12 } else { 0.16 });
+    super::stroke_rounded_rect(pm, card_x, card_y, card_w, card_h, card_r, scale, border, edge_a);
+    // BL5130: rim light arc (brightest top-left) matching the compositor's liquid_rim_light direction.
+    if !theme.reduce_transparency {
+        let rim_a = super::material_value("account_card", "rim_light", theme.dark, if theme.dark { 0.5 } else { 0.6 });
+        super::ring_arc(pm, card_x, card_y, card_w, card_h, card_r, 1.5, [255, 255, 255], rim_a, scale, true);
+    }
     // BL2408: the user's own picture (AccountsService icon or ~/.face) when there is one, else a disc in the configured accent colour
     // with the initial in the accent's own ink; never a generic grey circle. The 1 px border ring (look-and-feel 1.3) goes over either.
     let has_image = !avatar_path.is_empty() && super::blit_avatar_circle_rim(pm, cx - d / 2.0, cy - d / 2.0, d, avatar_path, scale, border, super::avatar_rim_alpha(theme.dark));

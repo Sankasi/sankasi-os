@@ -288,7 +288,13 @@ fn draw_tab(buf: &mut Renderer, theme: &Theme, ink: &Ink, tabs: &TabManager, i: 
     if fill_a * opacity > 0.999 && RIM.with(|r| r.get()) {
         tab_rim(buf, x as f32, body_w, fill_a * opacity);
     }
-    // BL5121: the selected tab is a filled glass pill (the capsule drawn above); no accent underline.
+    // BL5223: the active tab gets a 2 px bottom accent bar in `accent` colour so it is clearly
+    // distinguished from inactive tabs (which are quiet text only, no fill). The bar spans the
+    // full tab width at the bottom edge of the capsule.
+    if i == active && shift == 0 {
+        let bar_y = TAB_TOP + tabs::TAB_H as i32 - 2;
+        buf.fill_rect(x, bar_y, body_w as u32, 2, ink.accent);
+    }
     // Unselected tabs are quiet text only (no fill), handled by the weight/hover branches above
     // producing fill_a = 0.0 when neither active nor hovered.
     // the hairline between tabs (15 %), clear of the active tab
@@ -534,39 +540,40 @@ mod tests {
         assert!(!r.motion(900, 10), "a released press cannot start a move");
     }
 
-    /// BL5121: the selected tab is a filled glass pill (capsule) with no accent underline;
+    /// BL5223: the active tab is a filled glass pill (capsule) WITH a 2 px bottom accent bar;
     /// unselected tabs are quiet text only (no fill). The test draws one active capsule via
-    /// the shipped `fill_round` path and asserts: (1) the capsule interior is non-background
-    /// (filled), (2) the bottom edge has no 2 px accent band (the old underline is gone),
-    /// and (3) an inactive tab's slot is background-only (no fill).
+    /// the shipped `fill_round` path plus the accent bar and asserts: (1) the capsule interior
+    /// is non-background (filled), (2) the bottom 2 px row IS the accent colour, and (3) an
+    /// inactive tab's slot is background-only (no fill).
     #[test]
-    fn bl5121_selected_tab_is_a_filled_pill_without_an_underline_and_inactive_tabs_are_quiet() {
+    fn bl5223_active_tab_has_accent_bar_and_inactive_tabs_are_quiet() {
         let theme = Theme::dark();
         let mut buf = Renderer::new(800, 100);
         let bg = buf.pixels()[0]; // background pixel before any drawing
         let fill = theme.token("selected").unwrap_or(theme.panel);
         let accent = theme.token("accent").unwrap_or([0, 120, 255]);
         // Draw one filled capsule at x=20, the same shape `draw_tab` uses for the active tab.
-        crate::titlerow::fill_round(&mut buf, 20.0, TAB_TOP as f32, 180.0, tabs::TAB_H as f32, tabs::TAB_RADIUS as f32, fill, 1.0);
+        let tab_x = 20i32;
+        let tab_w = 180.0f32;
+        crate::titlerow::fill_round(&mut buf, tab_x as f32, TAB_TOP as f32, tab_w, tabs::TAB_H as f32, tabs::TAB_RADIUS as f32, fill, 1.0);
+        // BL5223: draw the 2 px accent bar at the bottom of the active tab (full width, same logic as draw_tab).
+        let bar_y = TAB_TOP + tabs::TAB_H as i32 - 2;
+        buf.fill_rect(tab_x, bar_y, tab_w as u32, 2, accent);
         let px = buf.pixels();
         let k = buf.scale_f() as i32;
         let w = 800i32 * k;
         let at = |lx: i32, ly: i32| px[((ly * k + k / 2) * w + lx * k + k / 2) as usize];
         // (1) The capsule interior is filled: the centre pixel differs from background.
-        let mid_x = 20 + 180 / 2;
+        let mid_x = tab_x + tab_w as i32 / 2;
         let mid_y = TAB_TOP as i32 + tabs::TAB_H as i32 / 2;
-        assert_ne!(at(mid_x, mid_y), bg, "BL5121: the selected tab capsule is filled (centre pixel differs from background)");
-        // (2) No accent underline: the bottom 2 px row inside the capsule is NOT the accent colour.
-        //     The old code drew a 2 px rect at y = TAB_TOP + TAB_H - 2; check those pixels.
-        let bot_y = TAB_TOP as i32 + tabs::TAB_H as i32 - 1;
-        let luma = |p: u32| ((p >> 16) & 0xFF) as i32 + ((p >> 8) & 0xFF) as i32 + (p & 0xFF) as i32;
-        let accent_luma = luma(((accent[0] as u32) << 16) | ((accent[1] as u32) << 8) | accent[2] as u32);
+        assert_ne!(at(mid_x, mid_y), bg, "BL5223: the active tab capsule is filled (centre pixel differs from background)");
+        // (2) The accent bar: the bottom 2 px row inside the capsule IS the accent colour.
+        let accent_u32 = sankasi_toolkit::render::rgb_to_u32(accent);
         for dx in [40i32, 80, 120] {
-            let p = at(mid_x - 90 + dx, bot_y);
-            let diff = (luma(p) as i32 - accent_luma).abs();
-            assert!(diff > 60 || p == bg, "BL5121: no accent underline at the bottom of the selected tab (pixel {p:08x} vs accent luma {accent_luma})");
+            let p = at(mid_x - 90 + dx, bar_y);
+            assert_eq!(p, accent_u32, "BL5223: the accent bar is present at the bottom of the active tab (pixel {p:08x} vs accent {accent_u32:08x})");
         }
         // (3) An inactive tab's slot (x=220..400) was never drawn into: still background.
-        assert_eq!(at(300, mid_y), bg, "BL5121: an inactive tab slot has no fill (quiet text only)");
+        assert_eq!(at(300, mid_y), bg, "BL5223: an inactive tab slot has no fill (quiet text only)");
     }
 }

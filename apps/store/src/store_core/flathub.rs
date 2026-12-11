@@ -374,6 +374,7 @@ fn make_flatpak_app(id: &str, name: &str, version: &str, summary: &str, cats: &[
         custom_values: crate::store_core::appstream::CustomValuesWrapper { items: vec![] },
         releases: Default::default(),
         rating: 0.0,
+        sources: vec![],
     }
 }
 

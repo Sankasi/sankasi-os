@@ -12,6 +12,10 @@ mod bl4420_tests;
 #[cfg(test)]
 mod bl4428_tests;
 #[cfg(test)]
+mod bl5165_tests;
+#[cfg(test)]
+mod bl5285_tests;
+#[cfg(test)]
 mod bl4458_tests;
 
 #[cfg(test)]
@@ -1028,6 +1032,34 @@ fn main() {
                         needs_redraw = true;
                         continue;
                     }
+                    // BL5160: list column divider drag — resize metadata columns by dragging header dividers.
+                    if let Some(div_idx) = content.dragging_divider {
+                        let sbw = layout::sidebar_w() as i32;
+                        let cw = renderer.size().0 as i32 - sbw;
+                        let (name_x, size_x, type_x, _mod_x, _end) = view::list_columns_with(0, cw, &content.list_columns_visible, content.list_column_widths.as_ref());
+                        let mut widths = content.list_column_widths.unwrap_or([90, 140, 170]);
+                        let px = pointer.0 - sbw;
+                        // Divider 0 is between Name and Size, 1 between Size and Type, 2 between Type and Modified.
+                        // Adjust the column to the left of the divider.
+                        match div_idx {
+                            0 => { /* Name/Size divider: adjust Name cap indirectly via Size width */
+                                let new_size = (size_x + widths[0] - px).max(40).min(cw - name_x - 40);
+                                widths[0] = new_size;
+                            }
+                            1 => { /* Size/Type divider: adjust Size width */
+                                let new_size = (px - size_x).max(40).min(type_x - size_x - 40);
+                                widths[0] = new_size;
+                            }
+                            2 => { /* Type/Modified divider: adjust Type width */
+                                let new_type = (px - type_x).max(40);
+                                widths[1] = new_type;
+                            }
+                            _ => {}
+                        }
+                        content.list_column_widths = Some(widths);
+                        needs_redraw = true;
+                        continue;
+                    }
                     // Keep network mount refresh behavior; USB changes also wake Files independently.
                     if pointer.0 < layout::sidebar_w() as i32 && last_drive_refresh.elapsed().as_millis() > 1500 {
                         last_drive_refresh = std::time::Instant::now();
@@ -1172,6 +1204,49 @@ fn main() {
                         sb_drag = true;
                         debug::log(format!("sidebar drag start at {}", pointer.0));
                         continue;
+                    }
+                    // BL5160: left-click on a list header divider starts column resize drag.
+                    if *pressed && *button == 0x110 && content.mode == view::ViewMode::List && model.active_dialog.is_none() {
+                        let ct = content_top(&model);
+                        let hdr_top = ct + view::SECTION_GAP;
+                        let hdr_bot = ct + view::LIST_HEADER_H;
+                        let sbw = layout::sidebar_w() as i32;
+                        if pointer.0 >= sbw && pointer.1 >= hdr_top && pointer.1 < hdr_bot {
+                            let cw = renderer.size().0 as i32 - sbw;
+                            let (_nx, size_x, type_x, mod_x, _end) = view::list_columns_with(0, cw, &content.list_columns_visible, content.list_column_widths.as_ref());
+                            let px = pointer.0 - sbw;
+                            let zone = 4i32; // hit zone around each divider
+                            let div = if (px - size_x).abs() <= zone && content.list_columns_visible[1] {
+                                Some(0)
+                            } else if (px - type_x).abs() <= zone && content.list_columns_visible[2] {
+                                Some(1)
+                            } else if (px - mod_x).abs() <= zone && content.list_columns_visible[3] {
+                                Some(2)
+                            } else { None };
+                            if let Some(d) = div {
+                                content.dragging_divider = Some(d);
+                                needs_redraw = true;
+                                continue;
+                            }
+                        }
+                    }
+                    // BL5160: release ends column divider drag.
+                    if !*pressed && *button == 0x110 && content.dragging_divider.is_some() {
+                        content.dragging_divider = None;
+                        needs_redraw = true;
+                        continue;
+                    }
+                    // BL5160: right-click on the list header opens the column chooser popup.
+                    if *pressed && *button == 0x111 && content.mode == view::ViewMode::List && model.active_dialog.is_none() {
+                        let ct = content_top(&model);
+                        let hdr_top = ct + view::SECTION_GAP;
+                        let hdr_bot = ct + view::LIST_HEADER_H;
+                        let sbw = layout::sidebar_w() as i32;
+                        if pointer.0 >= sbw && pointer.1 >= hdr_top && pointer.1 < hdr_bot {
+                            content.column_chooser = Some((pointer.0 - sbw, pointer.1 - ct));
+                            needs_redraw = true;
+                            continue;
+                        }
                     }
                     // Right click on a file row opens its context menu.
                     if *pressed && *button == 0x111 {
@@ -1402,17 +1477,35 @@ fn main() {
                 // its light tint and the compositor's material.popover glass shows through.
                 quicklook_view::set_glass_available(true);
                 let (rw, rh) = renderer.size();
-                let mut regions = vec![vibrant::region(rw, rh)];
-                // BL5132 (loop26/app-window-bodies-glass): declare the content area as a
-                // body glass region (material 3) so the compositor applies material.regular
-                // tokens — saturated frost with wallpaper colour bleed — to the list
-                // background instead of the matte grey fill.
-                let sidebar_w = crate::layout::sidebar_w() as u32;
-                let content_x = sidebar_w;
-                let content_w = rw.saturating_sub(sidebar_w);
-                let content_h = rh.saturating_sub(crate::layout::sidebar_top() as u32 + 28u32);
+                // BL5165 (owner/card-glass-adopt-files-settings): convert Files sidebar
+                // and file list/grid container to frosted cards (material 4) per
+                // docs/design/card-glass.md §3.2. Sidebar card uses MATERIAL_CARD
+                // instead of acrylic (material 0); content area uses MATERIAL_CARD
+                // instead of MATERIAL_BODY (material 3). Gutters between cards stay
+                // clear glass (spec §2.1: 8 px card-to-card, 12 px outer margins).
+                const CARD_GUTTER: u32 = 8;
+                const CARD_MARGIN_TOP: u32 = 8;
+                const CARD_MARGIN_BOTTOM: u32 = 12;
+                const CARD_MARGIN_LR: u32 = 12;
+                let sidebar_top = crate::layout::sidebar_top() as u32;
+                let statusbar_h: u32 = 28;
+                let sidebar_w = crate::layout::sidebar_w();
+                // Sidebar card: inset by margins from window edges and toolbar bottom
+                let sb_card_x = CARD_MARGIN_LR;
+                let sb_card_y = sidebar_top + CARD_MARGIN_TOP;
+                let sb_card_w = sidebar_w.saturating_sub(CARD_MARGIN_LR * 2);
+                let sb_card_h = rh.saturating_sub(sb_card_y + statusbar_h + CARD_MARGIN_BOTTOM);
+                let mut regions: Vec<(i32, i32, u32, u32, u32)> = Vec::new();
+                if sb_card_w > 0 && sb_card_h > 0 {
+                    regions.push((sb_card_x as i32, sb_card_y as i32, sb_card_w, sb_card_h, sankasi_toolkit::vibrancy::MATERIAL_CARD));
+                }
+                // Content card: 8 px gutter from sidebar card right edge, 12 px right margin
+                let content_x = sidebar_w + CARD_GUTTER;
+                let content_y = sidebar_top + CARD_MARGIN_TOP;
+                let content_w = rw.saturating_sub(content_x + CARD_MARGIN_LR);
+                let content_h = rh.saturating_sub(content_y + statusbar_h + CARD_MARGIN_BOTTOM);
                 if content_w > 0 && content_h > 0 {
-                    regions.push((content_x as i32, crate::layout::sidebar_top(), content_w, content_h, sankasi_toolkit::vibrancy::MATERIAL_BODY));
+                    regions.push((content_x as i32, content_y as i32, content_w, content_h, sankasi_toolkit::vibrancy::MATERIAL_CARD));
                 }
                 // BL3562: when Quick Look is open, build the crate's BlurBehindRequest and declare its
                 // popover region through the vibrancy protocol so the shipped binary actually reaches
@@ -1432,8 +1525,11 @@ fn main() {
                 }
                 // BL4411: the whole window is glass (no sidebar region; the compositor's acrylic lies under every transparent pixel) unless an
                 // overlay that is drawn over the finished frame is up (Quick Look, the help pane), which keeps the sidebar-only matte
+                // BL5165: do NOT clear vibrancy regions here — the MATERIAL_CARD regions
+                // declared above must persist through glass_frame → present_argb so the
+                // compositor draws frosted card glass on the GPU path. Clearing them
+                // before presentation caused the set/clear flicker seen in loop 44.
                 if model.quick_look.is_none() && !help_pane.state.is_visible() {
-                    window.set_vibrancy(&[]);
                     let argb = glass_frame(&mut renderer, &mut glass_white, &theme, &mut font, &mut icons, &model, &sidebar, &toolbar, &content, &ffocus);
                     window.present_argb(&argb);
                 } else {
@@ -2569,7 +2665,22 @@ fn dispatch_click(
                 return true;
             }
         }
+        // BL5206: toggle sidebar between expanded and collapsed (icon-only rail).
+        if matches!(act, controls::Act::ToggleSidebar) {
+            let current = layout::sidebar_w();
+            let new_w = if current <= layout::COLLAPSED_W {
+                layout::sidebar_default() as i64
+            } else {
+                layout::COLLAPSED_W as i64
+            };
+            layout::set_sidebar_w(new_w);
+        }
         controls::perform(&act, model, toolbar, content);
+        return true;
+    }
+    // BL5160: clicking outside the column chooser popup closes it.
+    if content.column_chooser.is_some() {
+        content.column_chooser = None;
         return true;
     }
     if model.active_dialog.is_some() || model.bookmark_rename.is_some() {
@@ -2834,19 +2945,11 @@ fn draw_frame(
     }
 
     // Sidebar divider
-    // BL5044 (loop16/glass-files-chrome): on the glass pass the sidebar reads as its
-    // own material layer, so the divider is drawn at a stronger mix (0.60, up from
-    // 0.40) for clear separation between the sidebar's backing and the canvas.
-    if let Some(border) = theme.token("border") {
-        let divider_mix = if glass { 0.60 } else { 0.40 };
-        buf.fill_rect(
-            sidebar_w as i32,
-            sidebar_top as i32,
-            1,
-            h - sidebar_top - statusbar_h,
-            sankasi_toolkit::anim::mix(bg, border, divider_mix),
-        );
-    }
+    // BL5221: removed the dark opaque sidebar divider stroke that crossed toolbar,
+    // table and footer. The sidebar/content boundary is now defined by the glass
+    // gutter alone — no visible line. If a visual separator is needed later, use
+    // fill_rect_alpha at 0.06 α (alpha ≈ 15) with card_rim colour.
+    let _ = glass; // suppress unused warning from removed branch
 
     // Draw sidebar content
     if glass {
@@ -2943,16 +3046,15 @@ fn draw_frame(
         }
     }
 
-    // Design review 26 Nov: the canvas is not a flat near-black slab: a faint lift at the top settles into the window
-    // background, like the sidebar's glass.
-    // BL4948 (glass hierarchy): in a glass pass the canvas keeps the compositor's acrylic — only a
-    // faint card backing (BACKING_CARD) is layered over it so the file list stays readable, instead
-    // of the opaque bg gradient that painted the material over.
-    if glass {
-        if let Some(backing) = sankasi_toolkit::window_focus::glass_tint(theme, sankasi_toolkit::window_focus::BACKING_CARD) {
-            buf.fill_rect(sidebar_w as i32 + 1, content_top_y, w - sidebar_w - 1, (h - statusbar_h - content_top_y as u32).max(0), backing);
-        }
-    } else {
+    // BL5218 (astra27/files-card-material): in a glass pass the compositor draws
+    // frosted card material (blur 28 px, sat 1.5, tint 0.42 dark, rim 1 px
+    // text_primary × 0.08 α, radius 12 px) via the MATERIAL_CARD vibrancy regions
+    // declared in the event loop (BL5165). The app must NOT paint an opaque backing
+    // over the content area or the card glass is defeated and wallpaper detail bleeds
+    // through as sharp boundaries. The toolbar remains flat surface; the 8 px gutter
+    // between toolbar and card stays clear glass. Only the non-glass path paints the
+    // opaque bg gradient below.
+    if !glass {
         sankasi_toolkit::anim::fill_vertical_gradient(
             buf,
             sidebar_w as i32 + 1,
@@ -3030,10 +3132,11 @@ fn draw_frame(
             buf.fill_rect(left_x, content_y + content_h as i32 - 2, half_w as u32, 2, focus_color);
             buf.fill_rect(left_x, content_y, 2, content_h, focus_color);
         }
-        // BL3308: divider — 1 px visible border centred in 12 px hit target.
-        let div_color = theme.token("divider").unwrap_or(theme.mut_);
+        // BL5221: split-pane divider rendered as 1 px card_rim at 0.06 α within
+        // the clear gutter, replacing the dark opaque stroke that crossed content.
+        let div_rim = theme.token("card_rim").unwrap_or([200, 200, 200]);
         let div_x = left_x + half_w;
-        buf.fill_rect(div_x, content_y, 1, content_h, div_color);
+        buf.fill_rect_alpha(div_x, content_y, 1, content_h, div_rim, 15); // 0.06 α ≈ 15/255
         // Draw right pane (split_path). We need a temporary entries list for the right pane.
         // For now, draw the right pane background and path label; full entry rendering requires
         // a second Model or cached entries which is beyond this render pass. The model already
@@ -5140,3 +5243,51 @@ mod bl5128_tests;
 #[cfg(test)]
 #[path = "bl5061_tests.rs"]
 mod bl5061_tests;
+
+#[cfg(test)]
+mod bl5221_tests {
+    use super::*;
+    use sankasi_toolkit::render::{Renderer, u32_to_rgb};
+    use sankasi_ui::theme::Theme;
+
+    /// BL5221: a Renderer filled with background then drawn with
+    /// fill_rect_alpha at 0.06 α produces a barely-visible line, not the
+    /// dark opaque stroke the old divider_mix code created.
+    #[test]
+    fn bl5221_alpha_divider_is_subtle_not_dark() {
+        let theme = Theme::dark();
+        let mut buf = Renderer::new(200, 100);
+        buf.clear(theme.bg);
+        let bg = theme.bg;
+        // Simulate the new split-divider rendering: card_rim at alpha 15 (~0.06).
+        let rim = theme.token("card_rim").unwrap_or([200, 200, 200]);
+        buf.fill_rect_alpha(100, 10, 1, 80, rim, 15);
+        let px = u32_to_rgb(buf.pixels()[50 * 200 + 100]);
+        // The pixel should be very close to background (delta < 25 per channel),
+        // not a dark opaque stroke (which would differ by 50+).
+        let max_delta: i32 = (0..3)
+            .map(|c| (px[c] as i32 - bg[c] as i32).abs())
+            .max()
+            .unwrap_or(0);
+        assert!(
+            max_delta < 25,
+            "BL5221: alpha divider pixel is subtle ({max_delta} max delta from bg {bg:?}, got {px:?})"
+        );
+    }
+
+    /// BL5221: the sidebar divider code path no longer draws an opaque
+    /// vertical line. Verified structurally: glass_frame's sidebar section
+    /// ends with `let _ = glass` (the removed branch left this marker).
+    #[test]
+    fn bl5221_sidebar_divider_code_removed() {
+        // Read only the first 3200 lines of main.rs (covers glass_frame,
+        // excludes the test modules at the end that contain these strings).
+        let src = include_str!("main.rs");
+        let lines: Vec<&str> = src.lines().take(3200).collect();
+        let body = lines.join("\n");
+        assert!(
+            !body.contains("divider_mix"),
+            "BL5221: sidebar divider_mix must be removed from glass_frame"
+        );
+    }
+}

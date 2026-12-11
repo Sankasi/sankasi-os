@@ -250,6 +250,35 @@ pub fn text_centered(buf: &mut Renderer, font: &mut FontCache, cx: i32, top: i32
     w
 }
 
+/// BL5155: a shared glass control style for search fields, dropdowns, tabs,
+/// segmented controls and buttons. Draws a translucent glass fill, a rim
+/// highlight along the top edge, and an optional white active-state wash.
+/// `active` lifts the fill toward white so the focused/selected control reads
+/// clearly against its inactive siblings. All arguments are logical px.
+pub fn glass_control(
+    buf: &mut Renderer,
+    x: i32,
+    y: i32,
+    w: u32,
+    h: u32,
+    r: f32,
+    base_fill: [u8; 3],
+    active: bool,
+) {
+    // Glass fill: 55 % alpha over whatever is behind (the backdrop or card).
+    let fill_alpha = if active { 0.70 } else { 0.55 };
+    let fill = if active { mix(base_fill, [255, 255, 255], 0.18) } else { base_fill };
+    blend_rounded(buf, x, y, w, h, r.round() as u32, fill, fill_alpha);
+    // Rim highlight: a 1 px inner light bar along the top, brightest at the
+    // top-left corner, fading toward the bottom-right (shared with panels).
+    rim_light(buf, x, y, w as i32, h as i32, r, 0.45);
+    // Active state: a thin white wash over the whole control so the selected
+    // tab / focused field / pressed button reads as "on".
+    if active {
+        blend_rounded(buf, x, y, w, h, r.round() as u32, [255, 255, 255], 0.10);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -376,6 +405,111 @@ pub fn liquid_rim_rgba8(px: &mut [u8], bw: u32, bh: u32, x: i32, y: i32, w: u32,
             let i = ((yy as u32 * bw + xx as u32) * 4) as usize;
             for k in 0..3 {
                 px[i + k] = (px[i + k] as f32 + (255.0 - px[i + k] as f32) * a).round().clamp(0.0, 255.0) as u8;
+            }
+        }
+    }
+}
+
+/// BL5155: a shared glass control style for search fields, dropdowns, tabs,
+/// segmented controls and buttons — over a straight RGBA8 pixel buffer (RGBA,
+/// 4 bytes per pixel, row-major), for surfaces that paint on a raw byte canvas
+/// instead of a [`Renderer`] (the shell's Pixmap-based drawing). Draws a
+/// translucent glass fill, a rim highlight along the top edge, and an optional
+/// white active-state wash. All position/size arguments are logical px; `scale`
+/// converts them to physical pixels.
+pub fn glass_control_rgba8(
+    px: &mut [u8],
+    bw: u32,
+    bh: u32,
+    x: i32,
+    y: i32,
+    w: u32,
+    h: u32,
+    r: f32,
+    base_fill: [u8; 3],
+    active: bool,
+    scale: f32,
+) {
+    let k = scale.max(1.0);
+    let (x0, y0) = ((x as f32 * k).round() as i32, (y as f32 * k).round() as i32);
+    let (pw, ph) = ((w as f32 * k).round() as u32, (h as f32 * k).round() as u32);
+    let rp = (r * k).round() as i32;
+    let fill_alpha: f32 = if active { 0.70 } else { 0.55 };
+    let fill = if active { mix(base_fill, [255, 255, 255], 0.18) } else { base_fill };
+    // Glass fill: blend the base fill at fill_alpha over each pixel inside the
+    // rounded rectangle.
+    for row in 0..ph as i32 {
+        let yy = y0 + row;
+        if yy < 0 || yy >= bh as i32 { continue; }
+        for col in 0..pw as i32 {
+            let xx = x0 + col;
+            if xx < 0 || xx >= bw as i32 { continue; }
+            // Rounded-rect coverage via corner inset.
+            let dx = col.min(pw as i32 - 1 - col);
+            let dy = row.min(ph as i32 - 1 - row);
+            if dx < rp && dy < rp {
+                let cx = rp - dx;
+                let cy = rp - dy;
+                if (cx * cx + cy * cy) > rp * rp { continue; }
+            }
+            let i = ((yy as u32 * bw + xx as u32) * 4) as usize;
+            if i + 2 >= px.len() { continue; }
+            for ch in 0..3 {
+                px[i + ch] = (px[i + ch] as f32 * (1.0 - fill_alpha) + fill[ch] as f32 * fill_alpha)
+                    .round().clamp(0.0, 255.0) as u8;
+            }
+        }
+    }
+    // Rim highlight: 2 px inner band, brightest at top-left, fading to bottom-right.
+    for row in 0..ph as i32 {
+        let yy = y0 + row;
+        if yy < 0 || yy >= bh as i32 { continue; }
+        if ph as i32 - 1 - row < 2 { continue; }
+        for col in 0..pw as i32 {
+            let xx = x0 + col;
+            if xx < 0 || xx >= bw as i32 { continue; }
+            let dx = col.min(pw as i32 - 1 - col);
+            let dy = row;
+            let inner = dx.min(pw as i32 - 1 - col).min(dy.min(ph as i32 - 1 - dy));
+            if inner >= 2 { continue; }
+            let near_l = col < rp;
+            let near_r = pw as i32 - 1 - col < rp;
+            let near_t = row < rp;
+            let near_b = ph as i32 - 1 - row < rp;
+            if (near_l || near_r) && (near_t || near_b) { continue; }
+            let d = ((col + row) as f32 / ((pw + ph) as f32)).clamp(0.0, 1.0);
+            let a = 0.38 * (1.0 - d) * (1.0 - inner as f32 / 2.0);
+            if a <= 0.0 { continue; }
+            let i = ((yy as u32 * bw + xx as u32) * 4) as usize;
+            if i + 2 >= px.len() { continue; }
+            for ch in 0..3 {
+                px[i + ch] = (px[i + ch] as f32 + (255.0 - px[i + ch] as f32) * a)
+                    .round().clamp(0.0, 255.0) as u8;
+            }
+        }
+    }
+    // Active state: thin white wash over the whole control.
+    if active {
+        let wash: f32 = 0.10;
+        for row in 0..ph as i32 {
+            let yy = y0 + row;
+            if yy < 0 || yy >= bh as i32 { continue; }
+            for col in 0..pw as i32 {
+                let xx = x0 + col;
+                if xx < 0 || xx >= bw as i32 { continue; }
+                let dx = col.min(pw as i32 - 1 - col);
+                let dy = row.min(ph as i32 - 1 - row);
+                if dx < rp && dy < rp {
+                    let cx = rp - dx;
+                    let cy = rp - dy;
+                    if (cx * cx + cy * cy) > rp * rp { continue; }
+                }
+                let i = ((yy as u32 * bw + xx as u32) * 4) as usize;
+                if i + 2 >= px.len() { continue; }
+                for ch in 0..3 {
+                    px[i + ch] = (px[i + ch] as f32 + (255.0 - px[i + ch] as f32) * wash)
+                        .round().clamp(0.0, 255.0) as u8;
+                }
             }
         }
     }
@@ -515,5 +649,42 @@ mod bl4940_rim_tests {
         // the top edge band is lifted
         let top = u32_to_rgb(px[(1 * bw + 50) as usize]);
         assert!(top[0] > 60, "the band's top edge carries the highlight: {top:?}");
+    }
+
+    /// BL5155: glass_control_rgba8 paints a translucent glass fill, a rim
+    /// highlight along the top edge, and (when active) a white wash over the
+    /// control — all on a raw RGBA8 buffer at the given scale.
+    #[test]
+    fn bl5155_glass_control_rgba8_fills_rims_and_washes_an_rgba8_buffer() {
+        let (bw, bh) = (80u32, 40u32);
+        let mut px = vec![0u8; (bw * bh * 4) as usize]; // black background
+        let base = [40u8, 44, 52];
+        glass_control_rgba8(&mut px, bw, bh, 10, 8, 60, 24, 12.0, base, true, 1.0);
+        // Centre pixel must be tinted toward the base fill (not pure black).
+        let ci = ((20 * bw + 40) * 4) as usize;
+        let centre = [px[ci], px[ci + 1], px[ci + 2]];
+        assert!(centre[0] > 10 && centre[1] > 10 && centre[2] > 10,
+            "BL5155: centre pixel is tinted by the glass fill: {centre:?}");
+        // Top-edge pixel (inside the rim band) must be brighter than a pixel
+        // at the same x but lower y (the rim fades top-to-bottom).
+        let top_i = ((9 * bw + 40) * 4) as usize;
+        let mid_i = ((18 * bw + 40) * 4) as usize;
+        let top_lum = px[top_i] as u32 + px[top_i + 1] as u32 + px[top_i + 2] as u32;
+        let mid_lum = px[mid_i] as u32 + px[mid_i + 1] as u32 + px[mid_i + 2] as u32;
+        assert!(top_lum > mid_lum,
+            "BL5155: rim highlight makes the top edge brighter than mid-control ({top_lum} vs {mid_lum})");
+        // Outside the control rect must remain untouched (pure black).
+        let out_i = ((2 * bw + 2) * 4) as usize;
+        assert_eq!([px[out_i], px[out_i + 1], px[out_i + 2]], [0, 0, 0],
+            "BL5155: pixels outside the control are unchanged");
+        // Active wash: an active control must be brighter than an inactive one
+        // at the same centre pixel.
+        let mut px_off = vec![0u8; (bw * bh * 4) as usize];
+        glass_control_rgba8(&mut px_off, bw, bh, 10, 8, 60, 24, 12.0, base, false, 1.0);
+        let off_centre = [px_off[ci], px_off[ci + 1], px_off[ci + 2]];
+        let on_lum = centre[0] as u32 + centre[1] as u32 + centre[2] as u32;
+        let off_lum = off_centre[0] as u32 + off_centre[1] as u32 + off_centre[2] as u32;
+        assert!(on_lum > off_lum,
+            "BL5155: active control is brighter than inactive ({on_lum} vs {off_lum})");
     }
 }

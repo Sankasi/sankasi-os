@@ -28,6 +28,8 @@ pub enum Act {
     NetworkRemember,
     /// BL4401: toggle the Tools disclosure (Overview, Automation, Duplicates) in the sidebar.
     ToggleTools,
+    /// BL5206: toggle the sidebar between expanded and collapsed (icon-only rail).
+    ToggleSidebar,
     /// BL1848: retry the eject in the busy dialog / give up.
     DriveBusyRetry,
     DriveBusyCancel,
@@ -92,6 +94,9 @@ pub enum Act {
     UnlockSubmit,
     UnlockCancel,
     SortCycle,
+    /// BL5185: overflow menu button — opens a context menu with hidden actions
+    /// (Sort, New Folder) when the toolbar is too narrow to show them directly.
+    OverflowMenu,
     // tab strip (FX3)
     Tab(usize),
     TabClose(usize),
@@ -269,6 +274,10 @@ pub enum Act {
     SignInAgain,
     TrashRestore,
     TrashRestoreAll,
+    /// BL5160: toggle visibility of a list metadata column (1=Size, 2=Type, 3=Modified).
+    ListColumnToggle(usize),
+    /// BL5160: close the column chooser popup without toggling anything.
+    ColumnChooserClose,
 }
 
 #[derive(Clone, Debug)]
@@ -360,6 +369,10 @@ pub fn perform(act: &Act, model: &mut FileModel, toolbar: &mut Toolbar, content:
         Act::NetworkRemember => model.network_toggle_remember(),
         // BL4401: ToggleTools is dispatched in main.rs where the Sidebar is available; this arm is a no-op.
         Act::ToggleTools => {}
+        // BL5206: toggle sidebar between expanded and collapsed (icon-only rail).
+        // The actual width change is handled by the caller (main.rs) since it owns
+        // the layout state; this action just signals the intent.
+        Act::ToggleSidebar => {}
         Act::DriveBusyRetry => model.retry_eject(),
         Act::DriveBusyCancel => model.cancel_eject(),
         Act::NetworkField(pw) => {
@@ -475,6 +488,12 @@ pub fn perform(act: &Act, model: &mut FileModel, toolbar: &mut Toolbar, content:
         }
         Act::RetryFolder => model.refresh(),
         Act::SortCycle => model.cycle_sort_key(),
+        // BL5185: overflow menu opens a context menu with Sort and New Folder
+        // when the toolbar is too narrow to show them directly. The menu is
+        // opened via the existing context-menu infrastructure at the button's
+        // position; for now this is a no-op placeholder until the menu popup
+        // is wired in a follow-up (the button renders and registers its hit).
+        Act::OverflowMenu => {}
         Act::Tab(i) => model.select_tab(*i),
         Act::TabClose(i) => model.close_tab_at(*i),
         Act::TabNew => model.new_tab(),
@@ -528,6 +547,14 @@ pub fn perform(act: &Act, model: &mut FileModel, toolbar: &mut Toolbar, content:
         Act::QuickLookPrev => { model.quick_look_navigate(-1); }
         Act::QuickLookNext => { model.quick_look_navigate(1); }
         Act::Sort(k) => model.set_sort_key(*k),
+        // BL5160: toggle a list metadata column's visibility (1=Size, 2=Type, 3=Modified).
+        Act::ListColumnToggle(idx) => {
+            if *idx >= 1 && *idx <= 3 {
+                content.list_columns_visible[*idx] = !content.list_columns_visible[*idx];
+                content.column_chooser = None;
+            }
+        }
+        Act::ColumnChooserClose => { content.column_chooser = None; }
         Act::DeleteCancel | Act::PropClose | Act::ArchiveClose | Act::BatchCancel | Act::OpenWithCancel | Act::BackupCancel => model.close_dialog(),
         Act::DeleteConfirm => model.confirm_delete(),
         Act::DeletePermanent => {

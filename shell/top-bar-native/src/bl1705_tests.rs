@@ -181,14 +181,17 @@ fn at_rest_only_the_search_field_carries_a_ring() {
             }).sum::<usize>()
         };
         assert_eq!(band(&rest, grid_top, rest.height()), 0, "no tile outline at rest, scale {scale}");
-        let accent_in_search = (0..(lg::GRID_Y * scale) as u32)
+        // BL5155: the search field now uses glass_control_rgba8 rendering instead of
+        // an accent-color ring. Check for non-background pixels in the search area
+        // that indicate the glass control surface is painted.
+        let glass_pixels = (0..(lg::GRID_Y * scale) as u32)
             .flat_map(|y| (0..rest.width()).map(move |x| (x, y)))
             .filter(|&(x, y)| {
                 let p = rest.pixel(x, y).unwrap();
-                p.blue() as i32 > p.red() as i32 + 40
+                [p.red(), p.green(), p.blue()] != BG
             })
             .count();
-        assert!(accent_in_search > 50, "the search field's accent border is the one emphasis");
+        assert!(glass_pixels > 50, "BL5155: the search field's glass control surface is painted ({glass_pixels} non-bg pixels)");
         // a key press selects a tile: then it has its ring (and the control proves the count above can see it)
         let (keyed, _) = render(&list, scale, 0);
         assert!(band(&keyed, grid_top, keyed.height()) > 20, "the keyboard selection shows the ring");

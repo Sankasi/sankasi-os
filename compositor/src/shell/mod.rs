@@ -29,6 +29,7 @@ pub mod fractional;
 #[cfg(test)]
 mod bl1523_scaling_tests;
 pub mod fractional_exact;
+pub mod backdrop_cache;
 pub mod glass;
 pub mod glass_validation;
 #[cfg(test)]
@@ -56,6 +57,10 @@ mod bl5066_tests;
 #[cfg(test)]
 #[path = "bl5107_tests.rs"]
 mod bl5107_tests;
+pub mod notification_corner;
+#[cfg(test)]
+#[path = "bl5130_tests.rs"]
+mod bl5130_tests;
 pub mod material_tier;
 pub mod material_verify;
 pub mod thumbnail;
@@ -295,10 +300,21 @@ pub fn relayout_shell_surfaces(state: &mut CompositorState) {
 /// mode this would read back from the GPU; in headless mode it synthesizes a
 /// test pattern based on the registered shell surfaces and windows.
 pub fn capture_screenshot(state: &CompositorState) -> Result<Vec<u8>> {
-    let mut frame = capture_without_remote_bar(state)?;
+    let (pw, ph) = state.output.physical_size;
+    // BL5151/BL5137 (loop42): when the GPU path is active (the test machine NVIDIA GBM/EGL),
+    // use the last GPU-composited frame instead of re-rendering via CPU. The GPU
+    // scanout includes vibrancy blur (proven by compositor.log probe entries),
+    // but the CPU re-render path may not reproduce it identically, causing
+    // grim/screencopy captures to show no frost even though the display does.
+    // Fall back to CPU composition when no GPU frame is available (first frame,
+    // size mismatch, or CPU-only path).
+    let mut frame = if let Some(gpu_px) = crate::gpu::last_gpu_frame(pw, ph) {
+        gpu_px
+    } else {
+        capture_without_remote_bar(state)?
+    };
     draw_top_bars(state, &mut frame);
     // AC3: the AI pointer, above everything but the person's own cursor
-    let (pw, ph) = state.output.physical_size;
     let (lw, _) = state.output.logical_size();
     let k = pw as f32 / lw.max(1) as f32;
     draw_ai_pointer_overlay_pub(&mut frame, pw, ph, k, state);
@@ -1812,30 +1828,8 @@ fn lock_frame_view(state: &CompositorState, w: u32, h: u32, scale: u32, picker_v
     };
     let line = |px: &mut [u8], t: &str, size: f32, wt: f32, y: f32, c: [u8; 3], max_w: f32| line_dx(px, t, size, wt, y, c, max_w, 0.0);
 
-    // --- The company mark: the Sankasi logo (theme icon `sankasi-logo`), above the clock (CG6: the helper draws the SVG) ---
-    let sym = (40.0 * k) as u32;
-    // BL3535 priority 4: the mark yields last, when the layout has moved so far up that it would reach the top bar
-    if let Some(pm) = brand_symbol(sym).filter(|_| crate::session::lock_switch::brand_visible(h, k_raw)) {
-        let (sx, sy) = ((cx - sym as f32 / 2.0) as i32, (cy - 160.0 * k - 58.0 * k) as i32);
-        for yy in 0..sym as i32 {
-            for xx in 0..sym as i32 {
-                let (tx, ty) = (sx + xx, sy + yy);
-                if tx < 0 || ty < 0 || tx >= w as i32 || ty >= h as i32 {
-                    continue;
-                }
-                let si = ((yy as u32 * sym + xx as u32) * 4) as usize;
-                let a = pm[si + 3] as u32;
-                if a == 0 {
-                    continue;
-                }
-                let di = ((ty as u32 * w + tx as u32) * 4) as usize;
-                // premultiplied source over the frame
-                for c in 0..3 {
-                    px[di + c] = (pm[si + c] as u32 + (px[di + c] as u32 * (255 - a)) / 255).min(255) as u8;
-                }
-            }
-        }
-    }
+    // BL5141 (slack/lock-screen-design): no OS logo above the clock — the lock screen
+    // shows only the time, date, avatar and card for a calmer, premium layout.
 
     // --- BL2621: the clock (display role: 40 / 44, weight 500, tabular) with its baseline 120 px above the centre, and the date under it
     // (docs/design/lock-screen.md section 1) ---
@@ -1859,11 +1853,15 @@ fn lock_frame_view(state: &CompositorState, w: u32, h: u32, scale: u32, picker_v
     let avatar_rect = (cx - avatar_r, avatar_cy - avatar_r, 2.0 * avatar_r, 2.0 * avatar_r);
     osd::fill_rr(&mut px, w, h, avatar_rect, avatar_r, border, 1.0);
     // BL2714: the account's picture (~/.face, else the AccountsService icon: the default avatar chosen at creation), cut to the disc; the
-    // initial only when there is none
+    // initial only when there is none. BL5141: the fallback disc gets a proper surface fill (not just the border ring) so it reads as a
+    // premium avatar placeholder rather than a blank circle.
     let face = lock_face(&state.active_user, (2.0 * avatar_r).round() as u32);
     match face {
         Some(pic) => blit_face_disc(&mut px, w, h, &pic, (2.0 * avatar_r).round() as u32, avatar_rect.0, avatar_rect.1),
-        None => line(&mut px, &initial, 56.0, 600.0, avatar_cy - 39.2 * k, text_primary, 96.0 * k),
+        None => {
+            osd::fill_rr(&mut px, w, h, avatar_rect, avatar_r, hex3(&state.active_theme.colours.surface_alt), 1.0);
+            line(&mut px, &initial, 56.0, 600.0, avatar_cy - 39.2 * k, text_primary, 96.0 * k);
+        }
     }
     // BL5062 (loop20/lock-picker-second-pass): the avatar wears its neutral 1 px border ring, not the
     // accent: blue outline read as a focus indicator (greeter-review-4dec.md). Accent is the ONE focus
@@ -3068,8 +3066,13 @@ fn compose_with_overlay_kept(
     let cb = ss.client_pixels.as_ref().expect("an overlay has a buffer");
     let glass_on = !state.display_modes.reduced_transparency;
     let s = scale.max(1);
+    // BL5151/BL5137 (loop40): force_frost() ensures shell surfaces always get
+    // frost even when their client buffer is fully opaque.
+    // BL5173: force_frost only applies when the surface has visible content
+    // (has_coverage). A hidden panel with a fully-transparent buffer must not
+    // produce a ghost frost rect.
     let blur =
-        (glass_on && glass::is_glass(ss.kind) && glass::has_translucency(&cb.pixels)).then(|| {
+        (glass_on && glass::is_glass(ss.kind) && (glass::has_translucency(&cb.pixels) || (glass::has_coverage(&cb.pixels) && glass::force_frost(ss.kind, &ss.namespace)))).then(|| {
             let b = cb.scale.max(1);
             let area = Rect {
                 x: ss.geometry.x * s as i32,
@@ -3078,11 +3081,22 @@ fn compose_with_overlay_kept(
                 height: cb.height * s / b,
             };
             // BL601: configurable backdrop blur radius from desktop.json glass tokens.
-            let bar = ss.kind != ShellKind::TopBar && glass::bar_material(ss.kind, &ss.namespace);
             // BL1121: resolve per-output glass blur radius from desktop.json overrides.
             let base_radius = glass_blur_radius_for_output(state);
             let radius = glass::surface_blur_radius(ss.kind, &ss.namespace, base_radius);
-            let (clip, blurred) = glass::blurred_region_cached(ss.id.0, &base, pw, ph, area, radius.max(1) * s);
+            // BL5151/BL5137 (loop39): use uses_wallpaper_backdrop() so the launcher
+            // (which IS a bar material for blur radius/saturation) still routes through
+            // the cached wallpaper-only backdrop. Only the top bar blurs the live frame.
+            let use_wp = glass::uses_wallpaper_backdrop(ss.kind, &ss.namespace);
+            let (clip, blurred) = if use_wp {
+                if let Some(backdrop) = backdrop_cache::get(pw, ph) {
+                    glass::blurred_region_cached(ss.id.0, &backdrop, pw, ph, area, radius.max(1) * s)
+                } else {
+                    glass::blurred_region_cached(ss.id.0, &base, pw, ph, area, radius.max(1) * s)
+                }
+            } else {
+                glass::blurred_region_cached(ss.id.0, &base, pw, ph, area, radius.max(1) * s)
+            };
             if let Some(name) = glass::material_of(ss.kind, &ss.namespace) {
                 // depth-text-glass.md section 4.1: the material's saturation and grain (the top bar: the grain only)
                 let mut v = blurred.to_vec();
@@ -3886,13 +3900,19 @@ fn blit_layer_client(
     // BL1647: glass deeper than MAX_BLUR_DEPTH levels is flattened: composited over what is composed, never blurred again
     // BL2429: under Reduce Transparency a glass surface is its tint at alpha 1.0: no blur, no wallpaper through it
     let solid;
-    let cb = if !glass_on && glass::is_glass(ss.kind) && glass::has_translucency(&cb.pixels) {
+    // BL5151/BL5137 (loop40): force_frost() ensures shell surfaces always get
+    // frost even when their client buffer is fully opaque.
+// BL5173 (loop43/ghost-frost-rect): a closed panel may still commit buffers
+    // with valid geometry but fully transparent content (all alpha=0). Require
+    // has_coverage() so that only buffers with at least one visible pixel get frost.
+    let is_shell_force = glass::has_coverage(&cb.pixels) && glass::force_frost(ss.kind, &ss.namespace);
+    let cb = if !glass_on && glass::is_glass(ss.kind) && (glass::has_translucency(&cb.pixels) || is_shell_force) {
         solid = crate::state::ClientBufferPixels { width: cb.width, height: cb.height, scale: cb.scale, pixels: glass::opaque_copy(&cb.pixels) };
         &solid
     } else {
         cb
     };
-    let glassy = glass_on && glass::is_glass(ss.kind) && glass::has_translucency(&cb.pixels);
+    let glassy = glass_on && glass::is_glass(ss.kind) && (glass::has_translucency(&cb.pixels) || is_shell_force);
     let too_deep = glassy && glass::push_glass_level(area) > glass::MAX_BLUR_DEPTH;
     if !glassy || too_deep {
         // Frost eligibility is not elevation: a fully opaque floating panel
@@ -3908,16 +3928,27 @@ fn blit_layer_client(
     // launcher's blur at 4K on every frame)
     // BL1316: permanent top-bar chrome uses its own 16 px frost;
     // popovers retain the stronger bar material preparation.
-    let is_bar = ss.kind != ShellKind::TopBar && glass::bar_material(ss.kind, &ss.namespace);
     // BL3562: per-surface blur-behind request overrides the global glass radius.
     let radius = if let Some(ref req) = ss.blur_behind {
         req.material.blur_radius_px
     } else {
         glass::surface_blur_radius(ss.kind, &ss.namespace, glass_blur_radius)
     };
-    let (clip, blurred) =
-        // BL601: configurable backdrop blur radius from desktop.json glass tokens.
-        glass::blurred_region_cached(ss.id.0, pixels, pw, ph, area, ((radius.max(1) as f32 * unit).round() as u32).max(1));
+    // BL5151/BL5137 (loop39): use uses_wallpaper_backdrop() so the launcher
+    // (which IS a bar material for blur radius/saturation) still routes through
+    // the cached wallpaper-only backdrop on this scaled CPU path too. Only the
+    // top bar blurs the live frame.
+    let use_wp = glass::uses_wallpaper_backdrop(ss.kind, &ss.namespace);
+    let effective_radius = ((radius.max(1) as f32 * unit).round() as u32).max(1);
+    let (clip, blurred) = if use_wp {
+        if let Some(backdrop) = backdrop_cache::get(pw, ph) {
+            glass::blurred_region_cached(ss.id.0, &backdrop, pw, ph, area, effective_radius)
+        } else {
+            glass::blurred_region_cached(ss.id.0, pixels, pw, ph, area, effective_radius)
+        }
+    } else {
+        glass::blurred_region_cached(ss.id.0, pixels, pw, ph, area, effective_radius)
+    };
 
     let blurred = if let Some(name) = glass::material_of(ss.kind, &ss.namespace) {
         let mut v = blurred.to_vec();
@@ -5252,6 +5283,9 @@ pub fn invalidate_wallpaper_cache() {
             guard.clear();
         }
     }
+    // BL5146: clear the shared desktop-tint backdrop cache so the next frame
+    // re-blurs from the new wallpaper (chrome and window bodies share it).
+    backdrop_cache::invalidate();
     invalidate_wallpaper_choice();
 }
 
@@ -8011,7 +8045,54 @@ mod wp1_wallpaper_tests {
         );
     }
 
-    #[test]
+    /// BL5141 (slack/lock-screen-design): the lock screen has no OS logo above the
+ /// clock and the avatar fallback disc is a filled surface tile (not a blank
+ /// ring), so the screen reads as premium even without a user face file.
+ #[test]
+ fn bl5141_no_os_logo_and_filled_avatar_fallback() {
+ use crate::state::{CompositorState, OutputConfig};
+ let mut state = CompositorState::new(OutputConfig {
+ name: "HEADLESS-BL5141".into(),
+ physical_size: (800, 600),
+ scale: 1.0,
+ refresh_hz: 60,
+ transform: crate::output::Transform::Normal,
+ ..Default::default()
+ });
+ // no face file for this user → the fallback path must fire
+ state.active_user = "bl5141-test-user-no-face".into();
+ let (w, h) = (800u32, 600u32);
+ let f = super::lock_frame(&state, w, h, 1);
+ let at = |x: u32, y: u32| {
+ let i = ((y * w + x) * 4) as usize;
+ [f[i], f[i + 1], f[i + 2], f[i + 3]]
+ };
+ // the clock sits at cy - 160*k; above it there must be no logo pixels —
+ // every pixel in the band 20..80 px above the clock centre must match the
+ // lock background (no brand symbol drawn)
+ let (_, cy) = crate::session::lock_switch::geometry(h, 1.0);
+ let clock_y = (cy - 160.0) as u32;
+ let bg = super::lock_colour();
+ for y in (clock_y.saturating_sub(80))..clock_y.saturating_sub(20) {
+ let p = at(w / 2, y);
+ assert_eq!(
+ [p[0], p[1], p[2]], [bg[0], bg[1], bg[2]],
+ "BL5141: no OS logo above the clock at y={y}, got {:?}",
+ [p[0], p[1], p[2]]
+ );
+ }
+ // the avatar fallback disc must be filled (surface_alt), not just a border
+ // ring on the lock background: the centre pixel must differ from the bg
+ let card_top = cy - 40.0;
+ let avatar_cy = (card_top + 56.0) as u32;
+ let avatar_centre = at(w / 2, avatar_cy);
+ assert_ne!(
+ [avatar_centre[0], avatar_centre[1], avatar_centre[2]],
+ [bg[0], bg[1], bg[2]],
+ "BL5141: avatar fallback disc must be filled, not a blank circle"
+ );
+ }
+
     fn ca1_dim_and_blend_helpers() {
         use crate::shell::{blend_rect, dim_in_place};
         let mut v = vec![200u8, 100, 50, 7, 10, 20, 30, 255];

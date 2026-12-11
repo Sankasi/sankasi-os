@@ -77,8 +77,11 @@ fn bl4380_the_placeholder_dims_while_focused_and_the_caret_blinks() {
     let (px, py, _pw, _ph) = field_rect(&ui);
     // The empty field's inside differs between focused and unfocused (placeholder dim + caret on).
     let mut inside_diffs = 0;
-    for y in (py + 10)..(py + 34) {
-        for x in (px + 14)..(px + 100) {
+    // BL5142: field is now 48 px tall (was 44); scan the full interior width
+    // excluding the inline arrow button zone on the right side of the capsule.
+    let (_, _, pw_render, ph_render) = ui.layout.password_field;
+    for y in (py + 6)..(py + ph_render as i32 - 6) {
+        for x in (px + 12)..(px + pw_render as i32 - 48) {
             let a = focused.pixels()[(y as u32 * w + x as u32) as usize];
             let b = unfocused.pixels()[(y as u32 * w + x as u32) as usize];
             if a != b {

@@ -674,6 +674,13 @@ impl Theme {
                     "divider" => self.token("separator").or(Some(self.line)),
                     "input_bg" => self.token("input").or(Some(self.bg)),
                     "text_muted" => self.token("faint").or(Some(self.mut_)),
+                    // BL5219: secondary text on frosted glass cards must meet ≥ 4.5:1
+                    // against worst-case bright wallpaper through card tint 0.42.
+                    // Falls back to mut_ tuned to 4.5:1 against panel when not overridden.
+                    "text_secondary_on_glass" => self.x.get("text_secondary_on_glass")
+                        .copied()
+                        .or_else(|| self.token("secondary"))
+                        .or(Some(tune_contrast(self.mut_, self.panel, 4.5))),
                     "button" => self.token("button_primary").or(Some(self.accent)),
                     "button_text" => Some(self.accent_fg),
                     _ => None,

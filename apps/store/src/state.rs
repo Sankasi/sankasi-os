@@ -473,6 +473,15 @@ pub struct StoreState {
     pub page_scroll_at: std::cell::Cell<Option<std::time::Instant>>,
     /// BL4664: when the Discover home last moved - the overlay scroll affordance shows while it moves.
     pub home_scroll_at: std::cell::Cell<Option<std::time::Instant>>,
+    // ── BL5282 (store-v3.md): Discover page redesign state ──────────────────
+    /// Current hero carousel slide index (0-based).
+    pub v3_hero_slide: usize,
+    /// When the hero carousel last auto-advanced.
+    pub v3_hero_last_advance: std::cell::Cell<std::time::Instant>,
+    /// Whether the hero carousel is paused (hover/focus).
+    pub v3_hero_paused: std::cell::Cell<bool>,
+    /// Horizontal scroll offset per shelf (5 shelves).
+    pub v3_shelf_scroll: [i32; 5],
     /// BL3253: the full-screen viewer: when it opened, an exit in progress (index, since), what has the keyboard focus, whether the ring shows,
     /// and its controls as drawn.
     pub lightbox_opened: std::cell::Cell<Option<std::time::Instant>>,
@@ -759,6 +768,11 @@ impl StoreState {
             page_scroll_saved: Default::default(),
             page_scroll_at: Default::default(),
             home_scroll_at: Default::default(),
+            // BL5282 (store-v3.md): Discover page redesign state
+            v3_hero_slide: 0,
+            v3_hero_last_advance: std::cell::Cell::new(std::time::Instant::now()),
+            v3_hero_paused: std::cell::Cell::new(false),
+            v3_shelf_scroll: [0; 5],
             lightbox_opened: Default::default(),
             lightbox_closing: Default::default(),
             viewer_focus: std::cell::Cell::new(ViewerHit::Close),
@@ -917,6 +931,11 @@ impl StoreState {
             page_scroll_saved: Default::default(),
             page_scroll_at: Default::default(),
             home_scroll_at: Default::default(),
+            // BL5282 (store-v3.md): Discover page redesign state
+            v3_hero_slide: 0,
+            v3_hero_last_advance: std::cell::Cell::new(std::time::Instant::now()),
+            v3_hero_paused: std::cell::Cell::new(false),
+            v3_shelf_scroll: [0; 5],
             lightbox_opened: Default::default(),
             lightbox_closing: Default::default(),
             viewer_focus: std::cell::Cell::new(ViewerHit::Close),
@@ -1273,10 +1292,11 @@ impl StoreState {
     /// The footer line: what the catalogue holds and where it came from. The old footer showed only the Flathub cache's state, so a
     /// PC with 1888 apps loaded read "Catalog unavailable — no cached copy": the Flathub extra is now said on its own.
     pub fn status_label(&self, now: std::time::SystemTime) -> String {
-        let flathub = self.catalog.all_by_name().iter().filter(|a| a.source == crate::store_core::AppSource::Flatpak).count();
-        let ours = self.catalog.len() - flathub;
-        // the first number is the whole catalogue, the same count as Discover's header; the parts follow
-        let total = self.catalog.len();
+        // BL5161: all counts use the deduplicated list so header, sidebar and footer agree.
+        let deduped = self.deduped_app_count();
+        let flathub = self.catalog.all_by_name().iter().filter(|a| a.source == crate::store_core::AppSource::Flatpak && self.app_visible(a)).count();
+        let ours = deduped.saturating_sub(flathub);
+        let total = deduped;
         let mut label = if ours == 0 && flathub == 0 {
             "No apps in the catalogue yet \u{00B7} run apt update".to_string()
         } else if self.catalog_sources.sankasi > 0 {
@@ -1318,8 +1338,9 @@ impl StoreState {
     }
 
     /// BL1959: the footer's two fields: the app count and the catalogue's date (the day it was fetched).
+    /// BL5161: uses deduplicated count so footer agrees with header and sidebar.
     pub fn footer_fields(&self) -> (String, String) {
-        let total = self.catalog.len();
+        let total = self.deduped_app_count();
         let count = if total == 0 { "No apps".to_string() } else { format!("{total} apps") };
         let date = match self.catalog_status.fetched_at.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()) {
             Some(d) => format!("Catalogue {}", crate::updates::format_timestamp_local(d.as_secs()).split(' ').next().unwrap_or("")),
@@ -1413,6 +1434,9 @@ impl StoreState {
     /// OS, then Flathub, then the rest in catalogue order); the catalogue order
     /// of first appearance is kept. O(n): a keyed map, not a scan per app -
     /// this runs on the draw path, so a slow pass here shifts every frame.
+    /// BL5161 loop45: name-based source merging now happens in Catalog::new;
+    /// this pass only picks the preferred-origin entry when multiple entries
+    /// share a display name (defensive, in case catalog construction missed one).
     fn dedupe_by_name(apps: Vec<&AppInfo>) -> Vec<&AppInfo> {
         let key = |a: &AppInfo| -> String {
             a.name.to_lowercase().split('(').next().unwrap_or("").trim().to_string()
@@ -1446,6 +1470,15 @@ impl StoreState {
             }
         }
         out
+    }
+
+    /// BL5161: the number of unique apps after deduplication by name (the same
+    /// list `browse_apps()` returns when no category is selected). Header, "All
+    /// apps" sidebar and footer counts must all use this so they agree.
+    pub fn deduped_app_count(&self) -> usize {
+        // Replicate browse_apps() logic without mutating self.
+        let apps: Vec<&AppInfo> = self.catalog.all_by_name().into_iter().filter(|a| self.app_visible(a)).collect();
+        Self::dedupe_by_name(apps).len()
     }
 
     /// BL2217/BL2218: whether the Free software only filter and the family age limit let this app show.
@@ -1975,10 +2008,16 @@ impl StoreState {
     /// Popular, each a purpose ("Create and edit", ...) rather than a package category, holding
     /// user applications only (no system components unless Advanced). Rows with no apps are left out.
     pub fn home_collections(&self, n: usize) -> Vec<(&'static str, Vec<AppInfo>)> {
+        // BL5181 (loop47/store-card-depth): more relevant outcome-based collections
+        // on Discover — six curated rows covering the main things people do with their
+        // computer, beyond the original three creative/work/dev groupings.
         const COLLECTIONS: &[(&str, &[&str])] = &[
             ("Create and edit", &["Graphics", "Audio & Video"]),
             ("Work and study", &["Office", "Education"]),
             ("Build and explore", &["Development", "Science"]),
+            ("Stay connected", &["Communication", "Network"]),
+            ("Play and relax", &["Games", "Audio & Video"]),
+            ("Personalise", &["System", "Utilities"]),
         ];
         let feat = self.pick_featured().map(|a| a.package_name);
         COLLECTIONS.iter().filter_map(|(title, cats)| {
@@ -2005,6 +2044,87 @@ impl StoreState {
             }
             (!apps.is_empty()).then(|| (*title, apps))
         }).collect()
+    }
+
+    // ── BL5282 (store-v3.md): Discover page redesign data methods ─────────
+
+    /// Hero carousel apps: 3-7 curated featured apps per §4.1.
+    pub fn v3_hero_apps(&self) -> Vec<AppInfo> {
+        self.catalog.featured_apps().into_iter().take(7).cloned().collect()
+    }
+
+    /// Editorial story cards: curated collections with titles and excerpts per §4.2.
+    pub fn v3_editorial_stories(&self) -> Vec<(&'static str, &'static str, Vec<AppInfo>)> {
+        const STORIES: &[(&str, &str, &[&str])] = &[
+            ("Design", "Apps that redefine how you think about colour and form", &["Graphics"]),
+            ("Productivity", "Tools for deep work without distraction", &["Office", "Utility"]),
+            ("Creativity", "Express yourself through art, music and video", &["Audio & Video", "Graphics"]),
+            ("Development", "Build the future with modern tooling", &["Development"]),
+        ];
+        STORIES.iter().filter_map(|(title, excerpt, cats)| {
+            let mut apps: Vec<AppInfo> = Vec::new();
+            for cat in *cats {
+                for a in self.catalog.in_display_category(cat) {
+                    if a.package_name.is_empty() || apps.iter().any(|x| x.package_name == a.package_name) {
+                        continue;
+                    }
+                    apps.push(a.clone());
+                    if apps.len() >= 3 { break; }
+                }
+                if apps.len() >= 3 { break; }
+            }
+            (!apps.is_empty()).then(|| (*title, *excerpt, apps))
+        }).collect()
+    }
+
+    /// Shelf apps by name per §4.3.2. Returns up to `n` apps for the named shelf.
+    pub fn v3_shelf_apps(&self, shelf_name: &str, n: usize) -> Vec<AppInfo> {
+        match shelf_name {
+            "New and Updated" => {
+                // Apps sorted by version/release date desc (approximate: take all, reverse)
+                let mut apps: Vec<AppInfo> = self.catalog.all_by_name().into_iter()
+                    .filter(|a| !a.package_name.is_empty() && self.app_visible(a))
+                    .cloned().collect();
+                apps.truncate(n);
+                apps
+            }
+            "Top Free" => {
+                // Free apps (no installed_size or free licence)
+                self.catalog.all_by_name().into_iter()
+                    .filter(|a| !a.package_name.is_empty() && self.app_visible(a)
+                        && (a.installed_size == 0 || a.licence.to_lowercase().contains("gpl") || a.licence.to_lowercase().contains("mit")))
+                    .take(n).cloned().collect()
+            }
+            "Essentials" => {
+                let rows = self.home_rows(n);
+                rows[0].1.clone() // Essentials is first row
+            }
+            "Made for Sankasi" => {
+                self.catalog.all_by_name().into_iter()
+                    .filter(|a| a.origin == "sankasi-main" && !a.package_name.is_empty() && self.app_visible(a))
+                    .take(n).cloned().collect()
+            }
+            "Windows Apps via VM" => {
+                // Placeholder: no Windows apps yet, return empty
+                Vec::new()
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    /// The five shelf names per §4.3.2.
+    pub fn v3_shelf_names() -> [&'static str; 5] {
+        ["New and Updated", "Top Free", "Essentials", "Made for Sankasi", "Windows Apps via VM"]
+    }
+
+    /// Category tiles with hue indices per §4.4.
+    pub fn v3_categories(&self) -> Vec<(String, usize)> {
+        const CATS: &[&str] = &[
+            "Productivity", "Creativity", "Development", "Communication", "Entertainment",
+            "Education", "Utilities", "Finance", "Health & Fitness", "Games",
+            "Music & Audio", "Photo & Video", "News", "Shopping", "Travel",
+        ];
+        CATS.iter().enumerate().map(|(i, c)| (c.to_string(), i)).collect()
     }
 
     /// How many Sankasi OS entries Essentials leaves out as metapackages or system components (0 under Advanced).
@@ -3674,6 +3794,7 @@ fn make_app(id: &str, name: &str, pkg: &str, summary: &str, cats: &[&str], size_
         custom_values: crate::store_core::appstream::CustomValuesWrapper { items: vec![] },
         releases: Default::default(),
         rating: 0.0,
+        sources: vec![],
     }
 }
 #[cfg(test)]
@@ -4873,5 +4994,73 @@ mod bl5057_tests {
         // the query cleared and the other edition's app page opened
         assert!(s.search_query.is_empty(), "BL5057: activating the pill must clear the search");
         assert_eq!(s.selected_app.as_ref().unwrap().package_name, pkg, "BL5057: the pill must open the other edition's app page");
+    }
+}
+
+/// BL5161: header (browse_apps().len()), "All apps" sidebar (deduped_app_count())
+/// and footer (footer_fields().0) must all report the same deduplicated count.
+#[cfg(test)]
+mod bl5161_count_agreement_tests {
+    use super::*;
+    use crate::store_core::appstream::{AppInfo, CategoriesWrapper};
+    use crate::store_core::Catalog;
+
+    fn make_app(id: &str, name: &str, origin: &str) -> AppInfo {
+        AppInfo {
+            id: id.into(), name: name.into(), summary: String::new(),
+            description: String::new(), package_name: format!("pkg-{}", id),
+            categories: CategoriesWrapper { items: vec!["Utility".into()] },
+            icon: None, screenshots: Default::default(), installed_size: 0,
+            version: "1.0".into(), origin: origin.into(), urls: vec![],
+            licence: String::new(), homepage: String::new(),
+            content_rating: Default::default(),
+            source: crate::store_core::AppSource::Deb, permissions: vec![],
+            custom_values: Default::default(), releases: Default::default(),
+            rating: 0.0, sources: vec![],
+        }
+    }
+
+    #[test]
+    fn bl5161_header_allapps_footer_counts_agree_after_dedupe() {
+        // Two apps share the display name "AbiWord" from different repos.
+        let raw = vec![
+            make_app("org.debian.abiword", "AbiWord", "debian-main"),
+            make_app("org.flathub.abiword", "AbiWord", "flathub"),
+            make_app("org.gimp", "GIMP", "debian-main"),
+        ];
+        let mut s = StoreState::new();
+        s.catalog = Catalog::new(raw);
+        // browse_apps() with no category returns deduplicated list.
+        let header_count = s.browse_apps().len();
+        let all_apps_count = s.deduped_app_count();
+        let (footer_count_str, _) = s.footer_fields();
+        let footer_count: usize = footer_count_str.split_whitespace().next()
+            .and_then(|n| n.parse().ok()).unwrap_or(0);
+        assert_eq!(header_count, 2, "BL5161: header must show 2 unique apps");
+        assert_eq!(all_apps_count, 2, "BL5161: All apps must show 2 unique apps");
+        assert_eq!(footer_count, 2, "BL5161: footer must show 2 unique apps");
+        assert_eq!(header_count, all_apps_count, "BL5161: header and All apps must agree");
+        assert_eq!(header_count, footer_count, "BL5161: header and footer must agree");
+    }
+
+    /// BL5161 loop45: same-name apps from Debian and Flathub merge into one
+    /// entry with both origins in `sources`, so the UI can show a source picker.
+    #[test]
+    fn bl5161_same_name_apps_merge_sources_across_repos() {
+        let raw = vec![
+            make_app("org.debian.abiword", "AbiWord", "debian-main"),
+            make_app("org.flathub.abiword", "AbiWord", "flathub"),
+        ];
+        let cat = Catalog::new(raw);
+        // Must be exactly one entry after name-based merge.
+        assert_eq!(cat.len(), 1, "BL5161: same-name apps must merge into one entry");
+        let apps = cat.all_by_name();
+        assert_eq!(apps.len(), 1, "BL5161: all_by_name must return one merged entry");
+        let app = apps[0];
+        // Both origins must appear in sources.
+        assert!(app.sources.contains(&"debian-main".to_string()),
+            "BL5161: missing debian-main in sources: {:?}", app.sources);
+        assert!(app.sources.contains(&"flathub".to_string()),
+            "BL5161: missing flathub in sources: {:?}", app.sources);
     }
 }

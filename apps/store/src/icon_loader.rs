@@ -122,6 +122,30 @@ pub fn load_icon_cached(path: &Path, size: u32) -> Option<Rgba> {
 
 /// The icon names to try for an app, best first: its DEP-11 cached icon, its component id without `.desktop` (the stock icon
 /// name of an installed app), its package name and the last part of the id.
+/// BL5156 (loop37/icon-consistency): flat design icon overrides for known third-party
+/// apps whose system-theme icons are legacy glossy art. These are prepended to the
+/// candidate list so the Sankasi theme's flat versions are preferred over hicolor/Adwaita.
+const FLAT_ICON_OVERRIDES: &[(&str, &str)] = &[
+    ("gimp", "applications-graphics"),
+    ("org.gimp.GIMP", "applications-graphics"),
+    ("firefox", "browser"),
+    ("firefox-esr", "browser"),
+    ("org.mozilla.firefox", "browser"),
+    ("chromium", "browser"),
+    ("google-chrome", "browser"),
+    ("nvidia-settings", "gpu"),
+    ("nvidia-x-server-settings", "gpu"),
+    ("eog", "image-viewer"),
+    ("org.gnome.eog", "image-viewer"),
+    ("eye-of-gnome", "image-viewer"),
+    // BL5182 (loop47/icon-consistency-2): ImageMagick / display-im legacy art
+    // must resolve to the flat design graphics glyph, not the system-theme raster.
+    ("imagemagick", "applications-graphics"),
+    ("org.imagemagick", "applications-graphics"),
+    ("display-im6", "applications-graphics"),
+    ("display-im7", "applications-graphics"),
+];
+
 pub fn icon_candidates(icon: Option<&str>, id: &str, package: &str) -> Vec<String> {
     let mut v: Vec<String> = Vec::new();
     let mut add = |s: &str| {
@@ -130,6 +154,15 @@ pub fn icon_candidates(icon: Option<&str>, id: &str, package: &str) -> Vec<Strin
             v.push(s.to_string());
         }
     };
+    // BL5156: prepend flat design overrides for known third-party apps so their
+    // legacy glossy system-theme icons are never preferred over the flat set.
+    let id_lower = id.to_ascii_lowercase();
+    let pkg_lower = package.to_ascii_lowercase();
+    for &(pattern, flat_name) in FLAT_ICON_OVERRIDES {
+        if id_lower.contains(pattern) || pkg_lower.contains(pattern) {
+            add(flat_name);
+        }
+    }
     if let Some(i) = icon {
         add(i);
     }
@@ -843,8 +876,49 @@ mod tests {
             icon_candidates(Some("gitg_org.gnome.gitg"), "org.gnome.gitg.desktop", "gitg"),
             vec!["gitg_org.gnome.gitg", "org.gnome.gitg", "gitg"]
         );
-        assert_eq!(icon_candidates(None, "firefox-esr.desktop", "firefox-esr"), vec!["firefox-esr"]);
+        // BL5156: firefox-esr gets the flat browser override prepended
+        assert_eq!(icon_candidates(None, "firefox-esr.desktop", "firefox-esr"), vec!["browser", "firefox-esr"]);
         assert!(icon_candidates(None, "", "").is_empty());
+    }
+
+    /// BL5156 (loop37/icon-consistency): known third-party apps get flat design icon
+    /// overrides prepended so legacy glossy system-theme icons are never preferred.
+    #[test]
+    fn bl5156_flat_icon_overrides_for_known_third_party_apps() {
+        // GIMP → applications-graphics (flat category tile)
+        let gimp = icon_candidates(Some("gimp"), "org.gimp.GIMP", "gimp");
+        assert_eq!(gimp[0], "applications-graphics", "BL5156: GIMP must get flat graphics category icon first");
+        assert!(gimp.contains(&"gimp".to_string()), "BL5156: original gimp name still present as fallback");
+
+        // Firefox ESR → browser (flat browser glyph)
+        let ff = icon_candidates(None, "firefox-esr.desktop", "firefox-esr");
+        assert_eq!(ff[0], "browser", "BL5156: firefox-esr must get flat browser icon first");
+
+        // NVIDIA settings → gpu (flat GPU glyph)
+        let nv = icon_candidates(Some("nvidia-settings"), "nvidia-settings", "nvidia-settings");
+        assert_eq!(nv[0], "gpu", "BL5156: nvidia-settings must get flat gpu icon first");
+
+        // Eye of GNOME → image-viewer (flat image viewer glyph)
+        let eog = icon_candidates(Some("eog"), "org.gnome.eog", "eog");
+        assert_eq!(eog[0], "image-viewer", "BL5156: eog must get flat image-viewer icon first");
+
+        // Unknown app: no override prepended
+        let unknown = icon_candidates(Some("some-random-app"), "some-random-app", "some-random-app");
+        assert_eq!(unknown[0], "some-random-app", "BL5156: unknown apps must not get spurious overrides");
+    }
+
+    /// BL5182 (loop47/icon-consistency-2): ImageMagick and display-im legacy art
+    /// must resolve to the flat design graphics glyph, not the system-theme raster.
+    #[test]
+    fn bl5182_imagemagick_display_overrides_resolve_to_flat_graphics_glyph() {
+        let im = icon_candidates(Some("imagemagick"), "org.imagemagick", "imagemagick");
+        assert_eq!(im[0], "applications-graphics", "BL5182: imagemagick must get flat graphics icon first");
+
+        let d6 = icon_candidates(Some("display-im6"), "display-im6", "imagemagick");
+        assert_eq!(d6[0], "applications-graphics", "BL5182: display-im6 must get flat graphics icon first");
+
+        let d7 = icon_candidates(Some("display-im7.q16"), "display-im7", "imagemagick");
+        assert_eq!(d7[0], "applications-graphics", "BL5182: display-im7 must get flat graphics icon first");
     }
 
     #[test]

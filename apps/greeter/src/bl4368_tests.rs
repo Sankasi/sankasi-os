@@ -12,18 +12,18 @@ fn laid_out_ui(w: u32, h: u32) -> GreeterUi {
     ui
 }
 
-/// BL4368: both controls are 320x44 and share edges — the same x and width — with a
-/// 16 px vertical gap between the field and the button.
+/// BL5142: both controls are 320x48 (was 44) for a premium glass capsule look,
+/// sharing edges — the same x and width — with a 16 px vertical gap.
 #[test]
 fn bl4368_field_and_button_share_the_320_column_at_44_high_with_a_16px_gap() {
     let ui = laid_out_ui(1920, 1080);
     let (px, py, pw, ph) = ui.layout.password_field;
     let (bx, by, bw, bh) = ui.layout.sign_in_button;
-    assert_eq!((pw, ph), (320, 44), "BL4368: the password field is 320x44");
-    assert_eq!((bw, bh), (320, 44), "BL4368: the Log In button is 320x44");
-    assert_eq!(px, bx, "BL4368: the field and the button share the left edge");
-    assert_eq!(pw as i32, bw as i32, "BL4368: the field and the button share the width");
-    assert_eq!(py + ph as i32 + 16, by, "BL4368: 16 px between the field and the button");
+    assert_eq!((pw, ph), (320, 48), "BL5142: the password field is 320x48 (premium capsule)");
+    assert_eq!((bw, bh), (320, 48), "BL5142: the Log In button is 320x48 (premium capsule)");
+    assert_eq!(px, bx, "BL5142: the field and the button share the left edge");
+    assert_eq!(pw as i32, bw as i32, "BL5142: the field and the button share the width");
+    assert_eq!(py + ph as i32 + 16, by, "BL5142: 16 px between the field and the button");
 }
 
 /// BL4368: the shipped draw path paints a visible 2 px focus ring on whichever of the

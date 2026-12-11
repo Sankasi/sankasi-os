@@ -59,18 +59,30 @@ fn bl5128_accept_and_decline_clear_the_auto_dismiss_clock() {
  "BL5128: accept clears both the offer and its clock");
 }
 
-/// The Documents sidebar row maps to the folder-documents icon and the emerald
-/// hue — the shipped draw path uses the colourful tile, not a blank slot.
+/// The Documents sidebar row embeds the colourful folder-documents-color SVG
+/// so it renders even when the system icon theme lacks the file, and uses a
+/// blue fallback hue distinct from Home's emerald.
 #[test]
 fn bl5128_documents_sidebar_draws_folder_artwork() {
  use crate::sidebar;
  assert_eq!(sidebar::icon_name_for_place("Documents"), "folder-documents",
  "BL5128: Documents maps to the folder-documents glyph");
- // hue_for_place is private; verify via source that Documents gets emerald.
+ // hue_for_place is private; verify via source that Documents gets blue (not emerald).
  let src = include_str!("sidebar.rs");
- assert!(src.contains("\"Documents\" => \"emerald\""),
- "BL5128: Documents must map to the emerald hue");
- // The draw path special-cases Documents to try folder-documents-color first.
- assert!(src.contains("folder-documents-color") && src.contains("label == \"Documents\""),
- "BL5128: the sidebar draw path must try the colourful Documents icon");
+ assert!(src.contains("\"Documents\" => \"blue\""),
+ "BL5128: Documents must map to the blue hue (distinct from Home's emerald)");
+ // The draw path embeds the SVG via include_bytes! and renders with render_svg_data.
+ assert!(src.contains("include_bytes!") && src.contains("folder-documents-color.svg"),
+ "BL5128: the sidebar must embed folder-documents-color.svg via include_bytes!");
+ assert!(src.contains("render_svg_data") && src.contains("label == \"Documents\""),
+ "BL5128: the sidebar must render the embedded SVG via render_svg_data");
+}
+/// BL5128 fix: the Documents sidebar must use render_color_svg_data (not
+/// render_svg_data) so the colour SVG renders with its native palette instead
+/// of a solid black square.
+#[test]
+fn bl5128_documents_uses_render_color_svg_data() {
+ let src = include_str!("sidebar.rs");
+ assert!(src.contains("render_color_svg_data(DOCS_COLOR_SVG"),
+ "BL5128: Documents must use render_color_svg_data to preserve native colours");
 }

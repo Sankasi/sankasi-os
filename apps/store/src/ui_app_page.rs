@@ -1075,6 +1075,7 @@ mod tests {
             custom_values: crate::store_core::appstream::CustomValuesWrapper { items: Vec::new() },
             releases: Default::default(),
             rating: 0.0,
+            sources: vec![],
         };
         // Rebuild catalog with the metapackage included.
         let mut apps: Vec<_> = state.catalog.search(&Default::default()).into_iter().cloned().collect();

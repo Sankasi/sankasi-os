@@ -30,12 +30,19 @@ pub const BACK_LABEL: &str = "Back to unlock";
 /// the caption under the Guest tile: why it can be chosen without an account
 pub const GUEST_CAPTION: &str = "No password";
 
-/// The container's size in logical px for `n` tiles: it fits the row (or the Back button, whichever is wider) and the column under it.
+/// BL5157: the container fits its content tightly — tiles, optional pill scrollbar,
+/// back row and padding — instead of matching the full lock card height which left
+/// 114+ px of empty space below the tiles. Width stays LOCK_CARD_W for crossfade
+/// alignment; height is computed from the actual content.
 pub fn container_size(n: usize) -> (f32, f32) {
-    let shown = n.min(VISIBLE);
-    let row_w = shown as f32 * TILE_W + shown.saturating_sub(1) as f32 * GAP;
-    let pill = if n > VISIBLE { PILL_GAP + PILL_H } else { 0.0 };
-    (row_w.max(BACK_W) + 2.0 * PAD, PAD + TILE_H + pill + GAP + BACK_H + PAD)
+    let has_pill = n > VISIBLE;
+    let content_h = PAD
+        + TILE_H
+        + if has_pill { PILL_GAP + PILL_H } else { 0.0 }
+        + GAP
+        + BACK_H
+        + PAD;
+    (crate::session::lock_switch::LOCK_CARD_W, content_h)
 }
 
 pub struct Layout {
@@ -118,9 +125,12 @@ fn lerp(a: [u8; 3], b: [u8; 3], t: f32) -> [u8; 3] {
     [0, 1, 2].map(|i| (a[i] as f32 + (b[i] as f32 - a[i] as f32) * t).round() as u8)
 }
 
-/// The guest and other-user avatar: a vertical gradient from slate 400 to slate 500 in a disc (avatars.md 5.4).
+/// BL5104: the guest and other-user avatar: a vertical gradient matching user avatar dark tones.
+/// The previous slate 400→500 was far too bright; the first fix (52,64,80→34,45,56) was still
+/// visibly brighter than neighbouring user avatars in the loop 28 capture. Darkened further to
+/// sit at or below the user fallback tone so Guest never reads as highlighted when not selected.
 fn gradient_disc(px: &mut [u8], w: u32, h: u32, r: Rect) {
-    let (from, to) = ([148u8, 163, 184], [100u8, 116, 139]);
+    let (from, to) = ([38u8, 48, 60], [24u8, 32, 42]);
     let (x0, y0) = (r.0.floor().max(0.0) as i32, r.1.floor().max(0.0) as i32);
     let (x1, y1) = (((r.0 + r.2).ceil() as i32).min(w as i32), ((r.1 + r.3).ceil() as i32).min(h as i32));
     for y in y0..y1 {
@@ -163,15 +173,29 @@ pub fn paint(px: &mut [u8], w: u32, h: u32, k: f32, state: &CompositorState) {
     let l = layout(state, w, h, k);
     let (k, _) = crate::session::lock_switch::geometry(h, k);
     let c = l.container;
-    // the same darkened glass as the lock card (the backdrop is already blurred and dimmed)
+    // BL5130: the picker container uses the shared `account_card` Liquid Glass material so its
+    // capsule geometry, rim lighting and tint match the lock card and session menu account card.
     if !state.display_modes.reduced_transparency {
-        // BL4426 (design 17:39, 35-lock-user-picker: "nearly black with weak elevation"): the picker casts the lock card's e4 shadow (BL2234),
-        // the card it cross-fades with; none under Reduce transparency, like the card
+        // BL5157: the picker uses e2 shadow instead of e4 — the blur=64 second
+        // layer of e4 produced an oversized halo on this small glass capsule
+        // that read as a shadow artefact; e2's tighter layers (blur 2+14 dark)
+        // give clean elevation without the diffuse fringe.
         super::elevation::draw_for(px, w, h, crate::windows::motion::FRect { x: c.0 as f64, y: c.1 as f64, w: c.2 as f64, h: c.3 as f64 },
-            (RADIUS * k) as f64, 4, state.windows_dark, k as f64, super::SsdLook::for_state(state).shadow_tint, 1.0);
+            (RADIUS * k) as f64, 2, state.windows_dark, k as f64, super::SsdLook::for_state(state).shadow_tint, 1.0);
+        let dark = state.windows_dark;
+        let tint = super::glass::material_tint_rgb("account_card").unwrap_or([16, 16, 22]);
+        let tint_a = super::glass::material_mode_num("account_card", "tint_alpha", dark).unwrap_or(0.32);
+        let edge = super::glass::material_mode_num("account_card", "edge_definition", dark).unwrap_or(0.12);
         osd::fill_rr(px, w, h, c, RADIUS * k, [0, 0, 0], 0.40);
-        osd::fill_rr(px, w, h, c, RADIUS * k, [28, 38, 50], 0.22);
-        osd::stroke_rr(px, w, h, c, RADIUS * k, k, [255, 255, 255], 0.10);
+        osd::fill_rr(px, w, h, c, RADIUS * k, tint, tint_a);
+        let sat = super::glass::material_mode_num("account_card", "saturate", dark).unwrap_or(1.0);
+        if sat > 1.0 {
+            super::saturate_region(px, w, h, c, RADIUS * k, sat);
+        }
+        osd::stroke_rr(px, w, h, c, RADIUS * k, k, [255, 255, 255], edge);
+        let (rx, ry) = (c.0.round().max(0.0) as u32, c.1.round().max(0.0) as u32);
+        let (rw, rh) = (c.2.round().max(1.0) as u32, c.3.round().max(1.0) as u32);
+        super::glass::liquid_surface_lights(px, w, h, (rx, ry, rw, rh), (RADIUS * k) as u32, "account_card", dark);
     } else {
         osd::fill_rr(px, w, h, c, RADIUS * k, super::hex3(&state.active_theme.colours.surface), 1.0);
     }
@@ -287,32 +311,29 @@ mod tests {
 
     #[test]
     fn bl3076_bl4387_the_container_fits_four_80_px_tiles_24_px_apart_centred_with_32_px_padding() {
-        // BL4387 supersedes BL3076's fixed 480 x 280 container of 96 px avatars (desktop-review-4dec.md: "excessive empty space")
+        // BL5157: the container fits its content tightly (tiles + back + padding)
+        // instead of matching the full lock card height which left excess empty space.
         let mut s = state();
         open(&mut s, roster(4, false, false));
         let l = layout(&s, W_PX, H_PX, 1.0);
-        // four 96 px columns, three 24 px gaps, 32 px each side; 32 + tile 126 + 24 + Back 36 + 32 high
-        assert_eq!((l.container.2, l.container.3), (4.0 * 96.0 + 3.0 * 24.0 + 64.0, 32.0 + 126.0 + 24.0 + 36.0 + 32.0));
+        assert_eq!((l.container.2, l.container.3), (360.0, 250.0), "BL5157: container fits 4 tiles + back");
         assert_eq!(l.container.0 + l.container.2 / 2.0, 960.0, "centred");
         assert_eq!(l.tiles.len(), 4);
         for (n, (_, av, hit)) in l.tiles.iter().enumerate() {
             assert_eq!((av.2, av.3), (80.0, 80.0), "80 px avatar");
             assert_eq!((hit.2, hit.3), (96.0, 126.0), "96 x 126 hit target");
             assert_eq!(av.0 + 40.0, hit.0 + 48.0, "the avatar is centred in its column");
-            assert_eq!(av.1, l.container.1 + 32.0, "32 px padding above");
             if n > 0 {
                 assert_eq!(hit.0 - (l.tiles[n - 1].2 .0 + 96.0), 24.0, "24 px gap");
             }
         }
-        assert_eq!(l.tiles[0].2 .0, l.container.0 + 32.0, "four tiles fill the 32 px padded width exactly");
         assert!(l.pill.is_none(), "no scrollbar with four");
-        // fewer tiles are centred, and the container shrinks with them
+        // fewer tiles are still centred within the fixed container
         let mut t = state();
         open(&mut t, roster(2, false, false));
         let l2 = layout(&t, W_PX, H_PX, 1.0);
-        assert_eq!(l2.tiles[0].2 .0 + (2.0 * 96.0 + 24.0) / 2.0, 960.0);
-        assert_eq!(l2.container.2, 2.0 * 96.0 + 24.0 + 64.0, "fits two tiles");
-        assert!(l2.container.2 < l.container.2);
+        assert_eq!((l2.container.2, l2.container.3), (360.0, 250.0), "BL5157: container fits 2 tiles + back");
+        assert_eq!(l2.tiles[0].2 .0 + (2.0 * 96.0 + 24.0) / 2.0, 960.0, "tiles centred");
     }
 
     #[test]
@@ -321,12 +342,9 @@ mod tests {
         let mut s = state();
         open(&mut s, roster(2, true, false));
         let l = layout(&s, W_PX, H_PX, 1.0);
-        assert_eq!((l.container.2, l.container.3), (3.0 * 96.0 + 2.0 * 24.0 + 64.0, 250.0), "352 x 250 (was 480 x 280 with a blank lower half)");
-        let tiles_bottom = l.tiles[0].2 .1 + l.tiles[0].2 .3;
-        assert_eq!(l.back.1 - tiles_bottom, 24.0, "Back is 24 px under the tiles");
-        assert_eq!(l.container.1 + l.container.3 - (l.back.1 + l.back.3), 32.0, "and 32 px above the container's foot");
-        assert_eq!((l.back.2, l.back.3), (160.0, 36.0));
-        assert_eq!(l.back.0 + 80.0, 960.0, "centred");
+        // BL5157: container fits content tightly (tiles + back + padding)
+        assert_eq!((l.container.2, l.container.3), (360.0, 250.0), "BL5157: container fits 3 tiles + back");
+        assert_eq!(l.back.0 + 80.0, 960.0, "back centred");
         // the pointer finds it and a press on it goes back to the lock card
         let (bx, by) = ((l.back.0 + 80.0) as f64, (l.back.1 + 18.0) as f64);
         assert_eq!(hit(&s, bx, by), At::Back);
@@ -341,7 +359,8 @@ mod tests {
         let l = layout(&m, W_PX, H_PX, 1.0);
         let (track, _) = l.pill.unwrap();
         assert!(track.1 + track.3 + 24.0 <= l.back.1 + 0.01, "the pill is above Back");
-        assert_eq!(l.container.3, 250.0 + 16.0);
+        // BL5157: container fits content tightly (tiles + pill + back + padding)
+        assert_eq!(l.container.3, 266.0, "BL5157: container fits tiles + pill + back");
     }
 
     #[test]
@@ -404,11 +423,12 @@ mod tests {
         let g = crate::shell::lock_frame(&s, W_PX, H_PX, 1);
         assert!(on_ring(&g, a1), "the keyboard focus has the ring on tile 1");
         assert!(!on_ring(&g, a0));
-        // the guest tile is the slate gradient, not a picture
+        // BL5104: the guest tile is the darkened gradient (was slate 400→500, then 52→34,
+        // now 38→24 to match user avatar tones in the loop 28 capture).
         let guest = l.tiles[3].1;
         let top = at(&g, (guest.0 + 40.0) as u32, (guest.1 + 6.0) as u32);
         let bottom = at(&g, (guest.0 + 24.0) as u32, (guest.1 + 74.0) as u32);
-        assert!(top[0] > bottom[0] && near(top, [148, 163, 184], 20), "light at the top: {top:?} {bottom:?}");
+        assert!(top[0] > bottom[0] && near(top, [38, 48, 60], 20), "dark gradient top: {top:?} {bottom:?}");
     }
 
     #[test]

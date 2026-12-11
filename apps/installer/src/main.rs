@@ -642,6 +642,21 @@ fn main() {
             // premultiplied ARGB with an alpha-0 root, so the compositor's acrylic —
             // the wallpaper at its ruled 38% share — is the backdrop. The opaque
             // fallback (no vibrancy, Reduce transparency, high contrast) stays as before.
+            // BL5172 (owner/card-glass-adopt-system-dialogs): declare the dialog body as a frosted
+            // card region (material 4) per docs/design/card-glass.md §3.2 (Dialogs: dialog body card).
+            {
+                let (rw, rh) = renderer.size();
+                let margin_x = 12u32;
+                let margin_top = 8u32;
+                let margin_bottom = 12u32;
+                let cw = rw.saturating_sub(margin_x * 2);
+                let ch = rh.saturating_sub(margin_top + margin_bottom);
+                if cw > 0 && ch > 0 {
+                    window.set_vibrancy(&[(margin_x as i32, margin_top as i32, cw, ch, sankasi_toolkit::vibrancy::MATERIAL_CARD)]);
+                } else {
+                    window.set_vibrancy(&[]);
+                }
+            }
             if !sankasi_toolkit::vibrancy::present_glass(&mut window, &mut renderer, &mut glass_white, &theme, |b, t| paint(b, t, &mut font, &state)) {
                 window.present(renderer.pixels());
             }
@@ -3213,3 +3228,4 @@ mod bl4810_tests {
         assert!(rows.len() >= 2, "BL4810: long chips wrap onto more than one row");
     }
 }
+mod bl5172_tests;

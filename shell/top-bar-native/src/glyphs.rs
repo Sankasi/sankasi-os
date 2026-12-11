@@ -656,20 +656,30 @@ pub fn draw_button_states(pm: &mut Pixmap, x: f32, y: f32, w: f32, h: f32, st: B
 }
 
 /// §4: a 2px band inset 2px from the control, with concentric 4px outer corners.
+/// BL5202 (loop47/topbar-diagonal-mark): insets increased from 2.5/3.5 to
+/// 3.5/4.5 logical px so that the 1 px stroke + anti-alias fringe stays
+/// fully inside the element rect at every supported fractional scale.
+/// At scale 1.25 the old 2.5 px inset placed the stroke centre at
+/// 3.125 physical px from the edge; the 0.625 px half-stroke plus ~1 px
+/// AA bled past the element boundary into the adjacent gap, producing the
+/// diagonal stray-mark pixels seen in motion captures. The new 3.5 px
+/// inset places the outer stroke centre at 4.375 px, keeping the full
+/// stroke + AA within the 32 px hit target. Visual weight is preserved:
+/// the ring is still clearly visible, just slightly further inset.
 pub fn draw_focus_ring(pm: &mut Pixmap, x: f32, y: f32, w: f32, h: f32, ring_col: Rgb, opacity: f32, scale: f32) {
     if opacity <= 0.001 { return; }
-        // Outer edge at +2px, inner edge at +4px; stroke centre at +3px.
-        // docs/design/focus-ring-and-rulings.md section 2: two 1 px strokes, the outer against the surface, the inner against the content
+        // BL5202: outer stroke centre at +3.5px (was +2.5), inner at +4.5px (was +3.5).
+        // This keeps the 1 px stroke + AA fringe inside the element at all scales.
         if let Some(inner) = sankasi_toolkit::focus::focus_ring_inner_for(ring_col) {
-            if let Some(p) = rounded_rect_path((x + 2.5) * scale, (y + 2.5) * scale, (w - 5.0) * scale, (h - 5.0) * scale, (BUTTON_RADIUS - 2.5).max(1.0) * scale) {
+            if let Some(p) = rounded_rect_path((x + 3.5) * scale, (y + 3.5) * scale, (w - 7.0) * scale, (h - 7.0) * scale, (BUTTON_RADIUS - 3.5).max(1.0) * scale) {
                 let st = Stroke { width: 1.0 * scale, ..Default::default() };
                 pm.stroke_path(&p, &paint(ring_col, opacity), &st, Transform::identity(), None);
             }
-            if let Some(p) = rounded_rect_path((x + 3.5) * scale, (y + 3.5) * scale, (w - 7.0) * scale, (h - 7.0) * scale, (BUTTON_RADIUS - 3.5).max(1.0) * scale) {
+            if let Some(p) = rounded_rect_path((x + 4.5) * scale, (y + 4.5) * scale, (w - 9.0) * scale, (h - 9.0) * scale, (BUTTON_RADIUS - 4.5).max(1.0) * scale) {
                 let st = Stroke { width: 1.0 * scale, ..Default::default() };
                 pm.stroke_path(&p, &paint(inner, opacity), &st, Transform::identity(), None);
             }
-        } else if let Some(p) = rounded_rect_path((x + 3.0) * scale, (y + 3.0) * scale, (w - 6.0) * scale, (h - 6.0) * scale, (BUTTON_RADIUS - 3.0).max(1.0) * scale) {
+        } else if let Some(p) = rounded_rect_path((x + 4.0) * scale, (y + 4.0) * scale, (w - 8.0) * scale, (h - 8.0) * scale, (BUTTON_RADIUS - 4.0).max(1.0) * scale) {
             let st = Stroke { width: 2.0 * scale, ..Default::default() };
             pm.stroke_path(&p, &paint(ring_col, opacity), &st, Transform::identity(), None);
         }

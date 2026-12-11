@@ -11,7 +11,7 @@
 # in greetd.service.d/sankasi.conf and Plymouth is deactivated in greetd.service.d/plymouth-handoff.conf (both drop-ins still apply).
 [Unit]
 Description=Greeter daemon
-After=systemd-user-sessions.service plymouth-start.service
+After=systemd-user-sessions.service plymouth-start.service dbus.service
 After=getty@tty7.service
 Conflicts=getty@tty7.service
 

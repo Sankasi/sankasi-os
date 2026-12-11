@@ -375,7 +375,8 @@ mod tests {
         use sankasi_motion::micro::AnimatedText;
         for scale in [1.0f32, 2.0] {
             let layout = cc::layout(false);
-            let data = |v: u8| cc::CcData { brightness: Some(50), volume: v, output_name: "Built-in speakers".into(), ..Default::default() };
+            // BL5120: has_output must be true so the volume row shows the percent value, not "No output device".
+            let data = |v: u8| cc::CcData { brightness: Some(50), volume: v, has_output: true, output_name: "Built-in speakers".into(), ..Default::default() };
             let render = |theme: &sankasi_ui::theme::Theme, v: u8, texts: Option<(&mut [AnimatedText; 2], f64)>| {
                 let mut pm = Pixmap::new((cc::WIDTH * scale).ceil() as u32, (layout.height * scale).ceil() as u32).unwrap();
                 let mut text = crate::text::TextRenderer::new(13.0);

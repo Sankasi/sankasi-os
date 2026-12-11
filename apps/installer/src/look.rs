@@ -109,8 +109,13 @@ pub fn glass_card(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i3
     // showing through the window glass (the same root cause Welcome's BL4711 fixed). The opaque
     // fallback (no glass pass) keeps the 78-80 % fill so text still has its surface.
     let glass = sankasi_toolkit::window_focus::glass_key().is_some();
+    // BL5143 (slack/installer-glass): installer cards must read as premium
+    // frosted glass with luminous rim and soft shadow on ALL paths, including
+    // CPU/VM where the compositor's acrylic backdrop is weak or absent. The
+    // glass pass now carries a frosted tint fill (0.38 opacity panel blend)
+    // and soft shadow so cards never look like a transparent box.
+    soft_shadow(buf, x, y, w, h, CARD_RADIUS);
     if !glass {
-        soft_shadow(buf, x, y, w, h, CARD_RADIUS);
         // the opaque fallback's border is a full rounded fill under the panel tone
         blend_rounded(buf, x, y, w, h, CARD_RADIUS, border, 0.9);
     } else {
@@ -119,7 +124,10 @@ pub fn glass_card(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i3
         hairline_rounded(buf, x, y, w, h, CARD_RADIUS, border, 0.9);
     }
     let (ix, iy, iw, ih) = (x + 1, y + 1, w.saturating_sub(2), h.saturating_sub(2));
-    blend_rounded(buf, ix, iy, iw, ih, CARD_RADIUS - 1, mix(panel, theme.bg, 0.15), if glass { 0.0 } else { 0.80 });
+    // BL5143: the frosted tint fill is always present (0.38 on glass, 0.80 opaque)
+    // so cards read as frosted glass even when the compositor's backdrop blur
+    // is weak (CPU/VM paths). The stronger tint provides contrast for text.
+    blend_rounded(buf, ix, iy, iw, ih, CARD_RADIUS - 1, mix(panel, theme.bg, 0.15), if glass { 0.38 } else { 0.80 });
     blend_rounded(buf, x + CARD_RADIUS as i32, y + 1, w.saturating_sub(CARD_RADIUS * 2), 1, 0, [255, 255, 255], 0.14);
     // BL4940 (Liquid Glass): the installer's glass card carries the shared rim light
     // (brightest top-left, fading round the edge, soft inner shadow at the bottom).
@@ -1172,12 +1180,13 @@ mod tests {
         assert!(dist(corner, [200, 40, 40]) < 45 && dist(corner, inside) > 60, "rounded corner: {corner:?} vs card {inside:?}");
     }
 
-    /// BL4737 (design loop 7 the test laptop): under the compositor's BL4477 acrylic the card keeps only the
-    /// hairline border and top highlight — its 80 % panel fill and the soft shadow are skipped so
-    /// the real wallpaper shows through the window glass (the same split Welcome's BL4711 made);
-    /// the opaque fallback keeps the fill so text still has its surface.
+    /// BL5143 (slack/installer-glass): the glass pass card now carries a frosted
+    /// tint fill (0.38 opacity) and soft shadow so installer cards read as
+    /// premium frosted glass even on CPU/VM paths where the compositor's
+    /// acrylic backdrop is weak. The old BL4737 transparency assertion is
+    /// superseded: cards must never look like a transparent box.
     #[test]
-    fn bl4737_glass_pass_card_is_transparent_no_shadow_or_fill() {
+    fn bl5143_glass_pass_card_has_frosted_fill_and_shadow() {
         let theme = Theme::dark();
         let mut font = FontCache::new(13.0);
         let mut r = Renderer::new(300, 200);
@@ -1186,10 +1195,12 @@ mod tests {
         glass_card(&mut r, &theme, &mut font, 20, 20, 240, 140, None);
         sankasi_toolkit::window_focus::set_glass_key(None);
         let inside = px(&r, 140, 100);
-        assert_eq!(inside, [200, 40, 40], "BL4737: in a glass pass the card paints no fill over the backdrop: {inside:?}");
-        // and no shadow halo darkens the pixels just outside the card
+        // The frosted tint fill must be present — not the bare background.
+        assert_ne!(inside, [200, 40, 40], "BL5143: glass pass card must have a frosted fill, not bare background: {inside:?}");
+        // The soft shadow must darken pixels just outside the card.
         let outside = px(&r, 10, 100);
-        assert_eq!(outside, [200, 40, 40], "BL4737: in a glass pass the card casts no shadow: {outside:?}");
+        assert!(outside[0] < 200 || outside[1] < 40 || outside[2] < 40,
+            "BL5143: glass pass card must cast a soft shadow: {outside:?}");
     }
 
     #[test]

@@ -54,6 +54,20 @@ pub fn run(a: Args) {
         // BL4410: the window's pointer reaches the renderer, so its toolkit controls hover
         window.lend_pointer(&mut src);
         ui.draw(&mut src, &theme, &mut fonts);
+        // BL5172 (owner/card-glass-adopt-system-dialogs): declare the dialog body as a frosted
+        // card region (material 4) per docs/design/card-glass.md §3.2 (Dialogs: dialog body card).
+        {
+            let margin_x = 12u32;
+            let margin_top = 8u32;
+            let margin_bottom = 12u32;
+            let cw = (crate::ui::WIDTH as u32).saturating_sub(margin_x * 2);
+            let ch = (crate::ui::MAX_H as u32).saturating_sub(margin_top + margin_bottom);
+            if cw > 0 && ch > 0 {
+                window.set_vibrancy(&[(margin_x as i32, margin_top as i32, cw, ch, sankasi_toolkit::vibrancy::MATERIAL_CARD)]);
+            } else {
+                window.set_vibrancy(&[]);
+            }
+        }
         let argb = ui.compose(&src, &theme, &fonts);
         window.present_argb(&argb);
         if let Some(url) = ui.want_open.take() {

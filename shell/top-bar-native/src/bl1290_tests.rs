@@ -60,7 +60,9 @@ fn bl1290_toggle_track_is_muted_when_wifi_off() {
 
         let (sx, sy, sw, sh) = pd::wifi_switch_rect(w);
         let accent = theme.token("accent").unwrap_or(theme.accent);
-        let off = theme.token("switch_off").unwrap_or([146, 156, 168]);
+        // BL4916/BL5137: the off-state track colour comes from sankasi_toolkit::standard::switch_track,
+        // not the theme's switch_off token (which may lag behind the toolkit values).
+        let off = sankasi_toolkit::standard::switch_track(false, true, theme.dark);
         // At position 0.0 the white thumb sits on the left; sample the right
         // interior of the track where the off-state colour is exposed.
         let p = pm.pixel((sx + sw - 6.0) as u32, (sy + sh / 2.0) as u32).unwrap();

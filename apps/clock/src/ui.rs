@@ -814,7 +814,8 @@ impl ClockUi {
         self.hits.shadow((0, 0, w, h));
 
         // Time: display role (40 px) with tabular-nums to prevent layout shift (lock-screen.md §31–34).
-        let t = ring.at.format("%H:%M").to_string();
+        // BL5175: shared 12/24-hour formatter (default 12-hour per owner preference).
+ let t = sankasi_ui::time_format::format_time_from_parts(ring.at.hour(), ring.at.minute());
         let tw = text_w(&fonts.display, &t);
         text(buf, &mut fonts.display, (w - tw) / 2, h / 2 - 80, &t, tok(theme, "text_primary"));
 

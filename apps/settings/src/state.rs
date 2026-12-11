@@ -1269,6 +1269,13 @@ impl SettingsState {
         let sy = if scrolls { self.scroll_y.get() } else { 0 };
         let y = y - sy;
         crate::panels::reset_content_bottom();
+        // BL5153 (loop37/settings-frost-footer): enforce the 16 px footer inset so pane
+        // content never draws into the band above the Reset footer. Panes without a footer
+        // keep i32::MAX (no limit) via reset_content_bottom.
+        if crate::pane_reset::has_reset(PANELS[self.active].label()) {
+            let view_h = buf.size().1 as i32;
+            crate::panels::set_drawable_bottom(view_h - crate::panels::links_ui::FOOTER_H - 16);
+        }
         self.sound_volume_bounds
             .set(if matches!(PANELS[self.active], Panel::Sound) {
                 Some(crate::panels::sound_volume_bounds(font, x, y + crate::layout::title_h(), w))

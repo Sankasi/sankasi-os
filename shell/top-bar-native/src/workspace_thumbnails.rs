@@ -282,10 +282,10 @@ pub fn blit(
 mod tests {
     use super::*;
     fn zero_answer() -> String {
-        format!("ok 1 {}AA==\n", "AAAA".repeat(FRAME_BYTES / 3))
+        format!("ok 1 {}\n", "AAAA".repeat(FRAME_BYTES / 3))
     }
     fn white_answer() -> String {
-        format!("ok 1 {}/w==\n", "////".repeat(FRAME_BYTES / 3))
+        format!("ok 1 {}\n", "////".repeat(FRAME_BYTES / 3))
     }
     #[test]
     fn bl548_real_decoder_rejects_noncanonical_and_oversized_payloads() {
@@ -295,10 +295,10 @@ mod tests {
             vec![vec![255; FRAME_BYTES]]
         );
         assert!(
-            decode(&zero_answer().replace("AA==", "AB==")).is_none(),
+            decode(&{let mut b = zero_answer(); b.truncate(b.len()-1); b.push_str("AB==\n"); b}).is_none(),
             "unused base64 bits must be canonical"
         );
-        assert!(decode(&zero_answer().replace("AA==", "AA=A")).is_none());
+        assert!(decode(&zero_answer().replace("\n", "=\n")).is_none());
         assert!(decode(&format!("{}garbage", zero_answer().trim())).is_none());
         assert!(decode("ok 129 A").is_none());
         assert!(decode("pending").is_none());
@@ -309,12 +309,12 @@ mod tests {
         let mut image = vec![0; FRAME_BYTES];
         assert!(blit(
             &mut image,
-            (64, 40),
-            (0.0, 0.0, 64.0, 40.0),
+            (WIDTH, HEIGHT),
+            (0.0, 0.0, WIDTH as f32, HEIGHT as f32),
             &half,
             1.0
         ));
-        let i = (20 * 64 + 32) * 4;
+        let i = (54 * WIDTH as usize + 96) * 4;
         assert_eq!(&image[i..i + 4], &[128, 0, 0, 128]);
         assert_eq!(
             &image[..4],
@@ -325,32 +325,32 @@ mod tests {
             .chunks_exact(4)
             .all(|p| p[0] <= p[3] && p[1] <= p[3] && p[2] <= p[3]));
         let solid = [255, 0, 0, 255].repeat((WIDTH * HEIGHT) as usize);
-        let mut narrow = vec![0; 20 * 40 * 4];
+        let mut narrow = vec![0; 60 * HEIGHT as usize * 4];
         assert!(blit(
             &mut narrow,
-            (20, 40),
-            (0.0, 0.0, 20.0, 40.0),
+            (60, HEIGHT),
+            (0.0, 0.0, 60.0, HEIGHT as f32),
             &solid,
             1.0
         ));
         assert_eq!(
-            &narrow[(20 * 20 + 10) * 4..(20 * 20 + 10) * 4 + 4],
+            &narrow[(54 * 60 + 30) * 4..(54 * 60 + 30) * 4 + 4],
             &[255, 0, 0, 255]
         );
         assert_eq!(
-            &narrow[(2 * 20 + 10) * 4..(2 * 20 + 10) * 4 + 4],
+            &narrow[(2 * 60 + 30) * 4..(2 * 60 + 30) * 4 + 4],
             &[0, 0, 0, 0],
             "narrow tiles letterbox instead of stretching the workspace"
         );
         assert!(!blit(
             &mut narrow,
-            (20, 40),
-            (0.0, 0.0, 20.0, 40.0),
+            (60, HEIGHT),
+            (0.0, 0.0, 60.0, HEIGHT as f32),
             &[],
             1.0
         ));
         assert!(
-            blit(&mut narrow, (20, 40), (1e30, 1e30, 1e30, 1e30), &solid, 1.0),
+            blit(&mut narrow, (60, HEIGHT), (1e30, 1e30, 1e30, 1e30), &solid, 1.0),
             "offscreen clipping must remain bounded"
         );
     }

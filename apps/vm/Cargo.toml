@@ -1,0 +1,16 @@
+[package]
+name = "sankasi-vm-app"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "Sankasi OS Windows VM management app (BL5272)"
+
+[dependencies]
+sankasi-toolkit = { path = "../../crates/sankasi-toolkit" }
+sankasi-ui = { path = "../../crates/sankasi-ui" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+log = "0.4"
+env_logger = "0.11"
+
+[dev-dependencies]

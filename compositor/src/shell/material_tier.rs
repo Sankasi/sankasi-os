@@ -47,16 +47,22 @@ impl MaterialTier {
     }
 
     /// Whether this tier applies rim lighting.
+    /// BL5323 (owner/pc4-glass-tier): Reduced keeps rim so glass never degrades
+    /// below a frosted material with visible edge definition. Only Flat (which
+    /// only activates when the user enables Reduce transparency) drops rim.
     pub fn has_rim(self) -> bool {
-        matches!(self, Self::Full)
+        matches!(self, Self::Full | Self::Reduced)
     }
 
     /// Blur radius scale factor relative to full quality.
-    /// Full = 1.0, Reduced = 0.5, Flat = 0.0.
+    /// BL5323: Reduced keeps full blur radius (1.0) but uses a cheaper
+    /// downsampled backdrop (downsample_factor=2) instead of halving the
+    /// radius. This preserves the frosted-glass look while cutting cost.
+    /// Flat = 0.0 (only when Reduce transparency is on).
     pub fn blur_scale(self) -> f32 {
         match self {
             Self::Full => 1.0,
-            Self::Reduced => 0.5,
+            Self::Reduced => 1.0,
             Self::Flat => 0.0,
         }
     }
@@ -308,7 +314,10 @@ impl FrameBudget {
             reduce_transparency: false,
             low_power: false,
             target_frame_ms: DEFAULT_TARGET_FRAME_MS,
-            miss_floor: MaterialTier::Flat,
+            // BL5323 (owner/pc4-glass-tier): missed frames alone never drop
+            // below Reduced (frosted glass with rim). Flat is reserved for
+            // Reduce transparency, thermal pressure or safe mode only.
+            miss_floor: MaterialTier::Reduced,
         }
     }
 
@@ -1497,4 +1506,42 @@ mod tests {
         }
         assert!(opaque_pair("nope").is_none());
     }
+
+ /// BL5323 (owner/pc4-glass-tier): glass never degrades below frosted+rim.
+ /// Reduced keeps rim lighting and full blur radius (using downsampled
+ /// backdrop instead of halving blur). Missed frames alone never reach
+ /// Flat — only Reduce transparency triggers Flat.
+ #[test]
+ fn bl5323_reduced_keeps_rim_and_full_blur_miss_floor_is_reduced() {
+ // Reduced must keep rim and full blur scale.
+ assert!(MaterialTier::Reduced.has_rim(), "BL5323: Reduced must keep rim");
+ assert!((MaterialTier::Reduced.blur_scale() - 1.0).abs() < 1e-9,
+ "BL5323: Reduced must keep full blur scale (1.0), got {}", MaterialTier::Reduced.blur_scale());
+ // Reduced still uses downsampled backdrop for cheaper blur.
+ assert_eq!(MaterialTier::Reduced.downsample_factor(), 2,
+ "BL5323: Reduced uses 2× downsample for cheaper blur");
+ // Flat drops rim and blur (only for Reduce transparency).
+ assert!(!MaterialTier::Flat.has_rim(), "BL5323: Flat drops rim");
+ assert!((MaterialTier::Flat.blur_scale()).abs() < 1e-9,
+ "BL5323: Flat has zero blur scale");
+ // FrameBudget default miss_floor is Reduced, not Flat.
+ let fb = FrameBudget::new();
+ assert_eq!(fb.miss_floor, MaterialTier::Reduced,
+ "BL5323: miss_floor must be Reduced so missed frames never reach Flat");
+ // Simulate sustained missed frames: must stop at Reduced, never Flat.
+ let mut fb = FrameBudget::new();
+ let miss = Duration::from_millis(50); // well above any threshold
+ for _ in 0..20 {
+ fb.record_frame(miss);
+ }
+ assert_ne!(fb.tier(), MaterialTier::Flat,
+ "BL5323: sustained misses must not reach Flat; got {:?}", fb.tier());
+ assert!(fb.tier() == MaterialTier::Reduced || fb.tier() == MaterialTier::Full,
+ "BL5323: tier after misses must be Reduced or Full, got {:?}", fb.tier());
+ // Reduce transparency override still forces Flat.
+ fb.set_reduce_transparency(true);
+ let (tier, _) = fb.record_frame(Duration::from_millis(1));
+ assert_eq!(tier, MaterialTier::Flat,
+ "BL5323: Reduce transparency must force Flat");
+ }
 }

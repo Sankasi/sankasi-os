@@ -35,6 +35,7 @@ fn make_deb_app(id: &str, name: &str, pkg: &str) -> AppInfo {
         custom_values: CustomValuesWrapper { items: vec![] },
         releases: Default::default(),
         rating: 0.0,
+        sources: vec![],
     }
 }
 
@@ -59,6 +60,7 @@ fn make_flatpak_app(id: &str, name: &str) -> AppInfo {
         custom_values: CustomValuesWrapper { items: vec![] },
         releases: Default::default(),
         rating: 0.0,
+        sources: vec![],
     }
 }
 

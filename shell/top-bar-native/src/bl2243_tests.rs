@@ -123,8 +123,11 @@ fn bl2243_the_popover_and_launcher_edge_is_uniform_at_the_material_alpha_and_abs
     }
 }
 
-/// BL2243/BL2244: the top bar draws no inner edge and no top highlight: its first row equals the rows below it (the bottom hairline is the
-/// bar's only edge line).
+/// BL2243/BL2244: the top bar draws no inner edge ring. BL5137/BL4916 added a
+/// directional rim highlight at rows 0-1 (brightest top-left, fading across/down)
+/// so those rows now differ from the body; the glass body below the rim must be
+/// uniform (no inner contour line), and the bottom hairline remains the bar's
+/// only structural edge line.
 #[test]
 fn bl2243_the_top_bar_has_no_inner_edge_ring_and_no_top_highlight() {
     for dark in [true, false] {
@@ -133,8 +136,16 @@ fn bl2243_the_top_bar_has_no_inner_edge_ring_and_no_top_highlight() {
         let mut pm = Pixmap::new(pw, ph).unwrap();
         crate::draw::draw_bar_material_for_test(&theme, false, &mut pm, pw as f32, ph as f32, 1.0);
         let row = |y: u32| (0..pw).map(|x| at(&pm, x, y).0).collect::<Vec<_>>();
-        assert_eq!(row(0), row(3), "dark={dark}: the top row is the same as the rows below");
-        assert_eq!(row(1), row(3), "dark={dark}: no inner line at the sides either");
+        // BL5137: rows 0-1 carry the directional rim highlight and intentionally
+        // differ from the body; verify the glass body is uniform (no inner edge).
+        assert_eq!(row(2), row(3), "dark={dark}: the glass body below the rim is uniform");
+        assert_eq!(row(3), row(4), "dark={dark}: no inner line at the sides either");
+        // The rim rows are brighter than the body on the left (top-left brightest)
+        // and fade toward the right; just verify they exist and are not darker.
+        let mid_x = pw / 2;
+        let body_lum = lum(at(&pm, mid_x, 3).0);
+        let rim_lum = lum(at(&pm, mid_x, 0).0);
+        assert!(rim_lum >= body_lum - 2.0, "dark={dark}: rim row 0 must not be darker than body ({rim_lum} vs {body_lum})");
     }
 }
 

@@ -85,10 +85,20 @@ pub fn draw_window_shadow(
     scale: f64,
 ) {
     let level = if focused { 4 } else { 1 };
-    let layers = super::elevation_layers_for(level, dark);
-    if layers.is_empty() {
+    let base = super::elevation_layers_for(level, dark);
+    if base.is_empty() {
         return;
     }
+    // BL5159 (loop37/window-snap-active): boost active window shadow alphas 1.4×
+    // (capped at 0.6) so the focused window casts a noticeably stronger shadow
+    // than inactive ones. Inactive shadows keep their token values unchanged.
+    let boosted: Vec<(f64, f64, f64)>;
+    let layers = if focused {
+        boosted = base.iter().map(|&(y, b, a)| (y, b, (a * 1.4).min(0.6))).collect();
+        &boosted[..]
+    } else {
+        base
+    };
     let style = ShadowStyle { layers, radius };
     crate::windows::motion::draw_shadow(pixels, buf_w, buf_h, rect, style, tint, scale as u32, 1.0);
 }

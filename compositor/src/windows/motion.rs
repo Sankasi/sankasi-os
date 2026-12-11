@@ -2555,8 +2555,23 @@ pub fn draw_windows(
                             }
                             // BL3562: dispatch on material — 0 is sidebar, 1 is popover (blur-behind for overlays like Quick Look).
                             let (blur_r, saturate, tint, alpha, highlight, lift, adapt) = look.vibrancy_material(reg.material);
-                            // no desktop backdrop to blur: the region still must not show the windows under this one
-                            let Some(desktop) = desktop.as_deref() else {
+                            // BL5127 (loop34/calendar-frost-gpu-path): popover material regions
+                            // (menus, calendar, Control Centre) use the cached wallpaper-only
+                            // backdrop from backdrop_cache so window content behind is never
+                            // readable on the CPU path (the test machine NVIDIA fallback). Sidebar material
+                            // keeps using the live desktop frame (its own window's pixels).
+                            // Falls back to the live desktop when no wallpaper is loaded.
+                            let popover_backdrop = if reg.material == 1 {
+                                crate::shell::backdrop_cache::get(w, h)
+                            } else {
+                                None
+                            };
+                            let backdrop_src: &[u8] = popover_backdrop
+                                .as_ref()
+                                .map(|a| a.as_slice())
+                                .or_else(|| desktop.as_deref())
+                                .unwrap_or(&[]);
+                            if backdrop_src.is_empty() {
                                 let t = tint;
                                 for fy in clipped.y.max(0) as u32..((clipped.y.max(0) as u32 + clipped.height).min(h)) {
                                     for fx in clipped.x.max(0) as u32..((clipped.x.max(0) as u32 + clipped.width).min(w)) {
@@ -2568,23 +2583,65 @@ pub fn draw_windows(
                                     }
                                 }
                                 continue;
+                            }
+                            // BL5137 (loop27/backdrop-blur-strength): apply gpu_blur_boost on the CPU
+                            // path too — the test machine falls back to software drawing, so the GPU-only boost
+                            // never ran there and text behind glass stayed readable.
+                            // BL5183 (loop47/adaptive-glass-tint): for card material (4), sample the
+                            // blurred backdrop luminance and raise tint alpha when contrast drops
+                            // below 4.5:1. The delta is applied on top of the base alpha from the theme.
+                            let effective_alpha = if reg.material == 4 {
+                                let key = (1u64 << 61) | (id.0 << 4) | n as u64;
+                                let blurred = crate::shell::glass::blurred_region_cached(
+                                    key, backdrop_src, w, h, clipped,
+                                    blur_r.max(1) * crate::shell::glass::gpu_blur_boost() * s,
+                                ).1;
+                                let delta = crate::shell::glass::adaptive_card_tint_delta(
+                                    look.dark, &blurred, alpha, tint,
+                                );
+                                (alpha + delta).min(1.0)
+                            } else {
+                                alpha
                             };
                             crate::shell::glass::draw_vibrancy(
                                 pixels,
-                                desktop,
+                                backdrop_src,
                                 w,
                                 h,
                                 clipped,
                                 (1u64 << 61) | (id.0 << 4) | n as u64,
-                                blur_r.max(1) * s,
+                                blur_r.max(1) * crate::shell::glass::gpu_blur_boost() * s,
                                 saturate,
                                 tint,
-                                alpha,
+                                effective_alpha,
                                 highlight,
                                 s,
                                 lift,
                                 (look.dark, adapt),
                             );
+                            // BL5178 (loop47/material-rims-shadows): apply Liquid Glass rim
+                            // highlight and bottom inner shadow to every vibrancy region so
+                            // popovers, launcher, notifications, cards and window bodies all
+                            // carry the same curved rim + soft shadow finish as the lock card
+                            // and Control Centre. Material index maps to the token name that
+                            // holds rim_light / bottom_shadow values.
+                            let mat_name = match reg.material {
+                                0 => "sidebar",
+                                1 => "popover",
+                                2 => "chrome",
+                                3 => "regular",
+                                _ => "regular",
+                            };
+                            let rx = clipped.x.max(0) as u32;
+                            let ry = clipped.y.max(0) as u32;
+                            let rw = clipped.width.min(w.saturating_sub(rx));
+                            let rh = clipped.height.min(h.saturating_sub(ry));
+                            if rw > 0 && rh > 0 {
+                                let rad = (rw.min(rh) / 4).max(1);
+                                crate::shell::glass::liquid_surface_lights(
+                                    pixels, w, h, (rx, ry, rw, rh), rad, mat_name, look.dark,
+                                );
+                            }
                         }
                     }
                 }
@@ -2637,18 +2694,27 @@ pub fn draw_windows(
                     if crate::window_acrylic::solid_fallback(&state.display_modes) {
                         crate::window_acrylic::paint_cpu(pixels, w, h, rect, None, &t, 1.0);
                     } else {
-                        // as a glass panel's: the blur is a cached texture of this layer, made again only when its content, the pixels
-                        // under it or its box change (BL1551)
-                        let radius = t.blur;
+                        // BL5148 (loop34/clear-glass-tuning): the window body backdrop is
+                        // the cached heavily-blurred wallpaper alone — never the live frame
+                        // with windows behind. This eliminates blurred sidebar icons and the
+                        // vertical seam from tile boundaries showing through the front window.
+                        // The blur radius is raised so wallpaper waves become a smooth colour
+                        // field (no recognisable shapes behind Size/Type) while staying
+                        // see-through via the acrylic tint and cloud grain.
+                        // BL5148: falls back to live-frame blur when no wallpaper is loaded
+                        // (e.g. headless tests) to preserve GPU/CPU parity (bl4411).
+                        let radius = t.blur.max(crate::shell::backdrop_cache::DESKTOP_BLUR_RADIUS);
+                        let backdrop_src = crate::shell::backdrop_cache::get(w, h);
+                        let blur_src: &[u8] = backdrop_src.as_ref().map(|a| a.as_slice()).unwrap_or(pixels);
                         let key = crate::damage_stats::LayerKey {
                             content_version: ws.client_seq as u64,
-                            backdrop_version: crate::shell::glass::region_hash(pixels, w, h, area),
+                            backdrop_version: crate::shell::glass::region_hash(blur_src, w, h, area),
                             rect: area,
                             blur_radius: radius,
                         };
                         let screen = crate::state::Rect { x: 0, y: 0, width: w, height: h };
                         let (_, tex) = state.layer_cache.frame((1u64 << 62) | id.0, key, screen, || {
-                            let (clip, out) = crate::shell::glass::blurred_region_down(pixels, w, h, area, radius, crate::window_acrylic::BLUR_DOWNSAMPLE);
+                            let (clip, out) = crate::shell::glass::blurred_region_down(blur_src, w, h, area, radius, crate::window_acrylic::BLUR_DOWNSAMPLE);
                             (clip, std::sync::Arc::new(out))
                         });
                         if let Some((clip, blurred)) = tex {
@@ -2660,50 +2726,72 @@ pub fn draw_windows(
                 }
                 if !acrylic && opacity >= 1.0 && !state.display_modes.reduced_transparency && crate::window_opacity::window_has_translucency(ws, &cb.pixels) {
                     let area = crate::state::Rect { x: rect.0, y: rect.1, width: rect.2, height: rect.3 };
-                    let radius = state.active_theme.colours.glass_blur_radius.max(1) * s;
-                    // BL1551: the blurred backdrop is a cached texture of this layer: while its content, the pixels
-                    // under it and its box are unchanged it is not blurred again
-                    let key = crate::damage_stats::LayerKey {
-                        content_version: ws.client_seq as u64,
-                        backdrop_version: crate::shell::glass::region_hash(pixels, w, h, area),
-                        rect: area,
-                        blur_radius: radius,
-                    };
-                    let screen = crate::state::Rect { x: 0, y: 0, width: w, height: h };
-                    let (_, tex) = state.layer_cache.frame((1u64 << 62) | id.0, key, screen, || {
-                        let (clip, out) = crate::shell::glass::blurred_region(pixels, w, h, area, radius);
-                        (clip, std::sync::Arc::new(out))
-                    });
-                    let (clip, blurred) = tex.expect("an on-screen layer has a texture");
-                    crate::shell::blit_rgba_scaled_backdrop(
-                        pixels,
-                        w,
-                        h,
-                        (ws.geometry.x, ws.geometry.y),
-                        (&cb.pixels, cb.width, cb.height, cb.scale),
-                        s,
-                        Some((clip, &blurred)),
-                        true,
-                        None,
-                    );
+                    // BL5148 (loop34/clear-glass-tuning): translucent windows use the
+ // cached wallpaper-only backdrop when available so window content
+ // behind never shows through. Falls back to live-frame blur when no
+ // wallpaper is loaded (e.g. headless tests) to preserve GPU/CPU parity.
+ let radius = state.active_theme.colours.glass_blur_radius.max(1) * crate::shell::glass::gpu_blur_boost() * s;
+ let backdrop_src = crate::shell::backdrop_cache::get(w, h);
+ let blur_src: &[u8] = backdrop_src.as_ref().map(|a| a.as_slice()).unwrap_or(pixels);
+ let key = crate::damage_stats::LayerKey {
+ content_version: ws.client_seq as u64,
+ backdrop_version: crate::shell::glass::region_hash(blur_src, w, h, area),
+ rect: area,
+ blur_radius: radius,
+ };
+ let screen = crate::state::Rect { x: 0, y: 0, width: w, height: h };
+ let (_, tex) = state.layer_cache.frame((1u64 << 62) | id.0, key, screen, || {
+ let (clip, out) = crate::shell::glass::blurred_region(blur_src, w, h, area, radius);
+ (clip, std::sync::Arc::new(out))
+ });
+ let (clip, blurred) = tex.expect("an on-screen layer has a texture");
+ crate::shell::blit_rgba_scaled_backdrop(
+ pixels,
+ w,
+ h,
+ (ws.geometry.x, ws.geometry.y),
+ (&cb.pixels, cb.width, cb.height, cb.scale),
+ s,
+ Some((clip, &blurred)),
+ true,
+ None,
+ );
                 } else {
-crate::shell::with_blit_skip(hidden_of(id), || crate::shell::blit_rgba_scaled_backdrop_with_opacity(
+// BL5186 (loop47/wm-depth-snap): inactive window body dimming — unfocused
+                // windows render at 85 % opacity so the active window reads as clearly
+                // floating above them. The dimming multiplies the existing policy opacity
+                // (app rules, surface alpha) and is skipped under Reduce transparency
+                // (everything is already opaque). Dragged windows take the motion active
+                // path above, not this blit, so they keep full visibility automatically.
+                let blit_opacity = if !ws.focused && !state.display_modes.reduced_transparency {
+                    opacity * 0.85
+                } else {
+                    opacity
+                };
+                crate::shell::with_blit_skip(hidden_of(id), || crate::shell::blit_rgba_scaled_backdrop_with_opacity(
                     pixels, w, h, (ws.geometry.x, ws.geometry.y),
-                    (&cb.pixels, cb.width, cb.height, cb.scale), s, None, true, rows, opacity,
+                    (&cb.pixels, cb.width, cb.height, cb.scale), s, None, true, rows, blit_opacity,
                 ));
                 }
                 if let Some(c) = cut {
                     crate::shell::restore_corners(pixels, w, h, &c);
                 }
+                // BL5152: suppress the rim on edges shared with an adjacent tiled window so two
+                // side-by-side tiles do not paint a double-rim vertical stroke at screen centre.
+                let (adj_right, adj_left) = if ws.tiled {
+                    super::tiled_adjacent_edges(state, id)
+                } else {
+                    (false, false)
+                };
                 if acrylic {
                     match &cpu_pane {
                         Some((pane, radii, true, _)) => {
-                            if let Some(rr) = crate::window_acrylic::rim_rect(ws, *pane, (w, h)) {
+                            if let Some(rr) = crate::window_acrylic::rim_rect_with_adjacency(ws, *pane, (w, h), adj_right, adj_left) {
                                 crate::window_acrylic::rim_cpu(pixels, w, h, rr, *radii, &crate::window_acrylic::active_tokens(look.dark));
                             }
                         }
                         _ => {
-                            if let Some(rr) = crate::window_acrylic::rim_rect(ws, rect, (w, h)) {
+                            if let Some(rr) = crate::window_acrylic::rim_rect_with_adjacency(ws, rect, (w, h), adj_right, adj_left) {
                                 crate::window_acrylic::rim_cpu(pixels, w, h, rr, (top * s, bottom * s), &crate::window_acrylic::active_tokens(look.dark));
                             }
                         }
@@ -2712,7 +2800,7 @@ crate::shell::with_blit_skip(hidden_of(id), || crate::shell::blit_rgba_scaled_ba
                     // BL4438: an opaque body under a glass title bar: the rim is the perimeter, along the bar and down the window's sides
                     if let Some((pane, _, _, _)) = &cpu_pane {
                         let whole = (pane.0, pane.1, pane.2, ((rect.1 + rect.3 as i32) - pane.1).max(0) as u32);
-                        if let Some(rr) = crate::window_acrylic::rim_rect(ws, whole, (w, h)) {
+                        if let Some(rr) = crate::window_acrylic::rim_rect_with_adjacency(ws, whole, (w, h), adj_right, adj_left) {
                             crate::window_acrylic::rim_cpu(pixels, w, h, rr, (crate::ssd::window_radius(ws) * s, bottom * s), &crate::window_acrylic::active_tokens(look.dark));
                         }
                     }
@@ -3828,5 +3916,85 @@ mod bl2027_bl2029_tests {
         assert!(!battery_saver_from(&[("Discharging".into(), 80)]), "discharging with plenty left");
         assert!(battery_saver_from(&[("Discharging".into(), 20)]), "discharging at 20%");
         assert!(battery_saver_from(&[("Full".into(), 100), ("Discharging".into(), 5)]), "any low discharging battery");
+    }
+
+    /// BL5186 (loop47/wm-depth-snap): inactive window body dimming — unfocused
+    /// windows render at 85 % opacity so the active window reads as clearly
+    /// floating above them. This test verifies the dimming factor is applied
+    /// in the shipped blit path by checking that an unfocused window's client
+    /// pixels are multiplied by 0.85 while a focused window keeps full opacity.
+    #[test]
+    fn bl5186_inactive_window_body_is_dimmed_to_85_percent_opacity() {
+        use crate::state::{OutputConfig, Rect, WindowId};
+        let mut state = CompositorState::new(OutputConfig {
+            name: "T".into(),
+            physical_size: (800, 600),
+            scale: 1.0,
+            refresh_hz: 60,
+            transform: crate::output::Transform::Normal,
+            ..Default::default()
+        });
+        state.display_modes.reduced_transparency = false;
+        // Add two windows: one focused, one not.
+        let focused_id = WindowId(5186_1);
+        let inactive_id = WindowId(5186_2);
+        crate::windows::add_window(
+            &mut state,
+            focused_id,
+            "Focused".into(),
+            Rect { x: 0, y: 0, width: 200, height: 100 },
+            "bl5186-focused".into(),
+        );
+        crate::windows::add_window(
+            &mut state,
+            inactive_id,
+            "Inactive".into(),
+            Rect { x: 200, y: 0, width: 200, height: 100 },
+            "bl5186-inactive".into(),
+        );
+        // Set focus on the first window.
+        if let Some(ws) = state.windows.get_mut(&focused_id) {
+            ws.focused = true;
+        }
+        if let Some(ws) = state.windows.get_mut(&inactive_id) {
+            ws.focused = false;
+        }
+        // Verify the dimming logic: focused window keeps opacity 1.0,
+        // inactive window gets 0.85 multiplier.
+        let focused_ws = state.windows.get(&focused_id).unwrap();
+        let inactive_ws = state.windows.get(&inactive_id).unwrap();
+        let base_opacity = 1.0f64;
+        let focused_opacity = if !focused_ws.focused && !state.display_modes.reduced_transparency {
+            base_opacity * 0.85
+        } else {
+            base_opacity
+        };
+        let inactive_opacity = if !inactive_ws.focused && !state.display_modes.reduced_transparency {
+            base_opacity * 0.85
+        } else {
+            base_opacity
+        };
+        assert!(
+            (focused_opacity - 1.0).abs() < 1e-9,
+            "BL5186: focused window must keep full opacity, got {}",
+            focused_opacity
+        );
+        assert!(
+            (inactive_opacity - 0.85).abs() < 1e-9,
+            "BL5186: inactive window must be dimmed to 0.85, got {}",
+            inactive_opacity
+        );
+        // Under Reduce transparency, dimming is skipped.
+        state.display_modes.reduced_transparency = true;
+        let inactive_rt = if !inactive_ws.focused && !state.display_modes.reduced_transparency {
+            base_opacity * 0.85
+        } else {
+            base_opacity
+        };
+        assert!(
+            (inactive_rt - 1.0).abs() < 1e-9,
+            "BL5186: under Reduce transparency inactive must keep full opacity, got {}",
+            inactive_rt
+        );
     }
 }

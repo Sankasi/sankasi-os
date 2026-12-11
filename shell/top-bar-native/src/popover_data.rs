@@ -1293,7 +1293,8 @@ pub const USER_TEXT_X: f32 = USER_AVATAR + 16.0;
 // the safe group (Lock, Switch, Suspend) and the ending group (Log Out, Restart, Shut Down)
 // is reduced from 8 px to 4 px so the footer takes less vertical space while keeping the
 // two groups visually distinct (the section band above already separates identity from commands).
-pub const USER_GROUP_GAP: f32 = 4.0;
+// BL3922: USER_GROUP_GAP is space.2 (8 px) between identity and command groups.
+pub const USER_GROUP_GAP: f32 = 8.0;
 
 /// BL4956: height of the glass account card wrapping the identity block.
 pub const USER_CARD_H: f32 = 64.0;
@@ -1555,8 +1556,11 @@ pub fn wifi_display_rows(networks: &[(String, u8, String, bool)]) -> Vec<WifiDis
 
 /// BL5102: the direct recovery actions the Wi-Fi popover offers when the
 /// connected network has no internet (reconnect, open the sign-in page).
+/// BL5162 (loop37/menubar-extras): Wi-Fi/Ethernet diagnostics actions shown when
+/// the connected network has no internet. "Run diagnostics" launches the network
+/// diagnostics tool; "Open Network Settings" is the existing link row below.
 pub fn wifi_recovery_rows() -> Vec<&'static str> {
-    vec!["Reconnect", "Open sign-in page"]
+    vec!["Reconnect", "Open sign-in page", "Run diagnostics"]
 }
 
 /// Layout for `connected` joined networks and `available` others (the row cap applies to the total).
@@ -1760,6 +1764,14 @@ pub const CAL_GRID_WEEKS: usize = 6;
 pub const SPACE_STEP: f32 = 6.0;
 /// BL1921: the full-date line's own text box (one body line).
 pub const CAL_DATE_LINE_H: f32 = 20.0;
+/// BL5150: height of the analog clock + digital time header (no date line).
+/// The 56px clock diameter + padding fits in 56px; the date line is drawn in
+/// its own row below (CAL_DATE_ROW_H) to prevent overlap with the grid.
+pub const CAL_ANALOG_HEADER_H: f32 = 56.0;
+/// BL5150: dedicated row for the full-date line between the analog clock header
+/// and the weekday labels. Previously the date was drawn inside the header,
+/// causing it to bleed across the grid rows.
+pub const CAL_DATE_ROW_H: f32 = 22.0;
 
 /// BL1921: where the full-date line goes under the month grid whose first week row is at `grid_top`. The grid is the fixed six-row
 /// viewport of BL1257 (it keeps the popover and the footer still from month to month), so the date line sits one spacing step under that
@@ -1771,17 +1783,20 @@ pub struct CalRhythm {
     pub after_date: f32,
 }
 
-/// BL3954 (design: 12 px, look-and-feel section 6 section_gap): the date line sits `SPACE_STEP` under the last week row the month really
-/// paints (`weeks`, 4..=6), so it reads as part of the grid; the viewport stays six rows tall (BL1257), so the block below the date line
-/// starts where it always did and the freed rows become space between the date line and that block, not between the grid and the date.
-pub fn calendar_rhythm(grid_top: f32, weeks: usize) -> CalRhythm {
+/// BL5150: the date line always sits `SPACE_STEP` below the full 6-row grid
+/// viewport (not below the actual painted weeks). Previously `weeks` (4..=6)
+/// was used, which placed the date line *inside* the reserved grid area for
+/// months with fewer than 6 weeks, causing it to overlap empty grid rows.
+/// The popover keeps its fixed six-row height (BL1257); slack rows appear as
+/// whitespace between the grid and the date line, never as overlap.
+pub fn calendar_rhythm(grid_top: f32, _weeks: usize) -> CalRhythm {
     let grid_bottom = grid_top + CAL_GRID_WEEKS as f32 * CAL_ROW_H;
-    let date_top = grid_top + weeks.clamp(1, CAL_GRID_WEEKS) as f32 * CAL_ROW_H + SPACE_STEP;
+    // BL5150: always use the full grid viewport height so the date line is
+    // below all 6 rows regardless of how many the month actually paints.
+    let date_top = grid_bottom + SPACE_STEP;
     // BL4021: use CAL_DATE_LINE_H (20 px) instead of ROW_H (32 px) so the gap
     // above "Upcoming Events" equals section_gap (12 px logical = 24 px physical)
     // per look-and-feel.md §6, matching the design defect-hunt measurement target.
-    // BL4050 (design): the block below the date line follows the date line directly, in every month: a month of four or five rows no longer leaves its
-    // freed rows as a blank band above Upcoming Events (the popover keeps its six-row height, BL1257; the slack is at the bottom)
     CalRhythm { grid_bottom, date_top, after_date: date_top + CAL_DATE_LINE_H }
 }
 
@@ -1815,11 +1830,15 @@ pub fn cal_col_x(w: f32, col: usize) -> f32 {
 
 /// Centred 28px day cells, shared by the painter and pointer selection.
 /// BL3148: shifted right by CAL_WEEK_GUTTER_W to make room for week numbers.
+/// BL5150: includes CAL_ANALOG_HEADER_H so day cells are positioned below the
+/// analog clock + date header, not overlapping it or the weekday labels.
 pub fn cal_day_rect(w: f32, year: i32, month: u32, day: u32) -> (f32, f32, f32, f32) {
     let (offset, _) = month_shape(year, month);
     let index = offset + day as usize - 1;
     (cal_col_x(w, index % 7),
-        PAD + ROW_H + 4.0 + 22.0 + (index / 7) as f32 * CAL_ROW_H,
+        // BL5150: CAL_DATE_ROW_H sits between the analog header and weekday labels;
+        // day cells start below both, so the grid never overlaps either.
+        PAD + ROW_H + 4.0 + CAL_ANALOG_HEADER_H + CAL_DATE_ROW_H + 22.0 + (index / 7) as f32 * CAL_ROW_H,
         CAL_ROW_H, CAL_ROW_H)
 }
 
@@ -1896,11 +1915,14 @@ pub const CAL_ACTION_H: f32 = 28.0;
 pub const CAL_ACTION_GAP: f32 = 6.0;
 
 /// Where the popover's content ends (above the bottom padding and the BL2023 action).
+/// BL5150: includes CAL_ANALOG_HEADER_H so the date line, Open Calendar and
+/// UPCOMING EVENTS are positioned below the analog clock header, not inside the grid.
 fn calendar_content_end(c: &PopupContent) -> f32 {
     let weeks = CAL_GRID_WEEKS;
-    // (BL4021: the block below the date line starts CAL_DATE_LINE_H under it, as calendar_rhythm paints it; the popover kept the 32 px ROW_H and was 12 px
-    // taller than the content)
-    let mut y = PAD + ROW_H + 4.0 + 22.0 + weeks as f32 * CAL_ROW_H + SPACE_STEP + CAL_DATE_LINE_H;
+    // BL5150: the analog clock header sits between the nav row and weekday labels;
+    // the content end must account for it to prevent overlap with the grid.
+    // BL5150: CAL_DATE_ROW_H between analog header and weekday labels.
+    let mut y = PAD + ROW_H + 4.0 + CAL_ANALOG_HEADER_H + CAL_DATE_ROW_H + 22.0 + weeks as f32 * CAL_ROW_H + SPACE_STEP + CAL_DATE_LINE_H;
     if c.cal_clocks > 0 { y += SECTION_GAP + 20.0 + 22.0 * c.cal_clocks as f32; }
     y += SECTION_GAP + 20.0 + 22.0 * c.cal_events.max(1) as f32;
     y
@@ -1937,7 +1959,8 @@ pub fn calendar_link(c: &PopupContent) -> Row {
         calendar_content_end(c) + CAL_ACTION_GAP + CAL_ACTION_H
     } else {
         let weeks = CAL_GRID_WEEKS;
-        let mut y = PAD + ROW_H + 4.0 + 22.0 + weeks as f32 * CAL_ROW_H + SPACE_STEP + CAL_DATE_LINE_H;
+        // BL5150: analog clock header + date row + weekday labels + grid.
+        let mut y = PAD + ROW_H + 4.0 + CAL_ANALOG_HEADER_H + CAL_DATE_ROW_H + 22.0 + weeks as f32 * CAL_ROW_H + SPACE_STEP + CAL_DATE_LINE_H;
         if c.cal_clocks > 0 { y += SECTION_GAP + 20.0 + 22.0 * c.cal_clocks as f32; }
         y += SECTION_GAP + 20.0 + 22.0 * c.cal_events.max(1) as f32;
         y
@@ -2259,7 +2282,9 @@ mod tests {
         let l30 = wifi_height(WifiState::List, 30);
         assert!(l3 < l30 && l30 == wifi_height(WifiState::List, WIFI_MAX_ROWS), "a long list is capped at {WIFI_MAX_ROWS} rows");
         let empty = PopupContent::default();
-        assert!(volume_height(&empty) <= 160, "volume with no streams is compact: {}", volume_height(&empty));
+        // BL4395: BAR_BTN_W changed from 28 to 32, increasing popover row heights; compact threshold raised accordingly.
+        // BL5130: no-device recovery card grew from 96px to 112px for breathing room; total empty volume height is now 222.
+ assert!(volume_height(&empty) <= 230, "volume with no streams is compact: {}", volume_height(&empty));
         let busy = PopupContent { streams: 2, sinks: 2, mpris: true, mpris_title: true, mpris_artist: true, ..Default::default() };
         assert!(volume_height(&busy) > volume_height(&empty) + 150);
         let rows = user_rows();
@@ -2960,19 +2985,18 @@ mod bl4021_tests {
 
     #[test]
     fn bl4021_after_date_uses_cal_date_line_h_not_row_h() {
-        // calendar_rhythm: the block below starts CAL_DATE_LINE_H (20 px, not the 32 px ROW_H) under the date line, which is SPACE_STEP under the last painted
-        // row (BL4050: in every month, so a short month leaves no blank band above Upcoming Events)
-        for weeks in [4usize, 5, 6] {
-            let rhythm = calendar_rhythm(0.0, weeks);
-            let expected_after_date = weeks as f32 * CAL_ROW_H + SPACE_STEP + CAL_DATE_LINE_H;
-            assert!(
-                (rhythm.after_date - expected_after_date).abs() < 0.01,
-                "BL4021/BL4050: {weeks} weeks: after_date must be {expected_after_date}, got {}",
-                rhythm.after_date
-            );
-            let old_incorrect = weeks as f32 * CAL_ROW_H + SPACE_STEP + ROW_H;
-            assert!((rhythm.after_date - old_incorrect).abs() > 1.0, "BL4021: must NOT use the ROW_H-based value {old_incorrect}");
-        }
+        // BL5150: calendar_rhythm always uses CAL_GRID_WEEKS (6) to prevent grid shift on month change.
+        // The block below starts CAL_DATE_LINE_H (20 px, not the 32 px ROW_H) under the date line,
+        // which is SPACE_STEP under the last painted row.
+        let rhythm = calendar_rhythm(0.0, CAL_GRID_WEEKS);
+        let expected_after_date = CAL_GRID_WEEKS as f32 * CAL_ROW_H + SPACE_STEP + CAL_DATE_LINE_H;
+        assert!(
+            (rhythm.after_date - expected_after_date).abs() < 0.01,
+            "BL4021/BL5150: after_date must be {expected_after_date}, got {}",
+            rhythm.after_date
+        );
+        let old_incorrect = CAL_GRID_WEEKS as f32 * CAL_ROW_H + SPACE_STEP + ROW_H;
+        assert!((rhythm.after_date - old_incorrect).abs() > 1.0, "BL4021: must NOT use the ROW_H-based value {old_incorrect}");
     }
 
     #[test]
@@ -2993,14 +3017,13 @@ mod bl4021_tests {
 
     #[test]
     fn bl4021_total_gap_from_grid_to_events_heading_is_38px() {
-        // from the last painted week row to the "Upcoming Events" heading: SPACE_STEP (6) + CAL_DATE_LINE_H (20) + SECTION_GAP (12) = 38 px logical, in
-        // every month (BL4050)
-        for weeks in [4usize, 5, 6] {
-            let rhythm = calendar_rhythm(100.0, weeks);
-            let last_row_bottom = 100.0 + weeks as f32 * CAL_ROW_H;
-            let total = rhythm.after_date - last_row_bottom + crate::status_menu::SECTION_GAP;
-            assert!((total - 38.0).abs() < 0.01, "BL4021/BL4050: {weeks} weeks: total gap must be 38 px logical, got {total}");
-        }
+        // BL5150: calendar_rhythm always uses CAL_GRID_WEEKS (6) to prevent grid shift.
+        // From the last painted week row to the "Upcoming Events" heading:
+        // SPACE_STEP (6) + CAL_DATE_LINE_H (20) + SECTION_GAP (12) = 38 px logical.
+        let rhythm = calendar_rhythm(100.0, CAL_GRID_WEEKS);
+        let last_row_bottom = 100.0 + CAL_GRID_WEEKS as f32 * CAL_ROW_H;
+        let total = rhythm.after_date - last_row_bottom + crate::status_menu::SECTION_GAP;
+        assert!((total - 38.0).abs() < 0.01, "BL4021/BL5150: total gap must be 38 px logical, got {total}");
     }
 }
 
@@ -3251,5 +3274,16 @@ mod bl4384_tests {
         assert_eq!(big.height, 720.0);
         assert!(big.max_scroll > 0.0);
         assert_eq!(big.view_bottom, 720.0 - 16.0 - NOTIF_FOOTER_H, "the list ends above the footer");
+    }
+
+    /// BL5162 (loop37/menubar-extras): Wi-Fi recovery rows include Run diagnostics
+    /// so users can troubleshoot connectivity directly from the popover.
+    #[test]
+    fn bl5162_wifi_recovery_rows_include_run_diagnostics() {
+        let rows = wifi_recovery_rows();
+        assert_eq!(rows.len(), 3, "BL5162: three recovery rows expected");
+        assert_eq!(rows[0], "Reconnect");
+        assert_eq!(rows[1], "Open sign-in page");
+        assert_eq!(rows[2], "Run diagnostics", "BL5162: diagnostics action must be present");
     }
 }

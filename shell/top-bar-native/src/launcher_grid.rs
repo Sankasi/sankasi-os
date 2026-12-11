@@ -598,46 +598,36 @@ pub fn wrap_label_adaptive(label: &str, max_w: f32, measure: &dyn Fn(f32, &str) 
     (wrap_label(label, max_w, 2, &m), small)
 }
 
-/// BL1795: tile labels are always 13 px — never smaller. BL5076 (loop21-pc4 03-launcher-grid):
-/// a name wider than one line wraps to two lines at the body size before anything is cut, and
-/// names of at most 24 characters are never ellipsized (the full name fits two lines); only a
-/// name that cannot hold two whole lines takes an ellipsis. Labels never shrink.
+/// BL5158 (loop37/launcher-names-actions, macOS review 2026-12-10-1025 item 4):
+/// show full names on up to two lines like macOS Launchpad. If the name fits one
+/// line at LABEL_SIZE, return it as-is. Otherwise try two lines at LABEL_SIZE;
+/// only ellipsize the last line if even two lines can't hold the whole name.
+/// Supersedes BL5119's single-line-only rule.
 pub fn wrap_tile_label(label: &str, max_w: f32, measure: &dyn Fn(f32, &str) -> f32) -> (Vec<String>, f32) {
     let m = |t: &str| measure(LABEL_SIZE, t);
+    // Fits on one line: no wrapping needed.
     if m(label) <= max_w {
         return (vec![label.to_string()], LABEL_SIZE);
     }
-    if label.chars().count() <= 24 {
-        if let Some(lines) = wrap_words(label, max_w, &m) {
-            if lines.len() <= 2 {
-                return (lines, LABEL_SIZE);
-            }
+    // Try two-line wrap at LABEL_SIZE before falling back to ellipsis.
+    if let Some(lines) = wrap_words(label, max_w, &m) {
+        if lines.len() <= 2 {
+            return (lines, LABEL_SIZE);
         }
-        // BL5076: whole words cannot hold two lines (a long single word, or words that will not
-        // fit) — break by characters into two lines instead of cutting: a name of at most 24
-        // characters is always shown in full. The first line takes what fits; the rest goes
-        // whole onto the second.
-        let mut first = String::new();
-        let mut rest = String::new();
-        let mut on_first = true;
-        for c in label.chars() {
-            if on_first {
-                let cand = format!("{first}{c}");
-                if m(cand.trim_end()) <= max_w || first.is_empty() {
-                    first = cand;
-                    continue;
-                }
-                on_first = false;
-            }
-            rest.push(c);
-        }
-        let first = first.trim_end().to_string();
-        if !rest.is_empty() {
-            return (vec![first, rest.trim_start().to_string()], LABEL_SIZE);
-        }
-        return (vec![first], LABEL_SIZE);
     }
-    (vec![ellipsize(label, max_w, &m)], LABEL_SIZE)
+    // Two lines at LABEL_SIZE didn't work; try smaller sizes for two-line fit.
+    for &size in &LABEL_SIZES {
+        let ms = |t: &str| measure(size, t);
+        if let Some(lines) = wrap_words(label, max_w, &ms) {
+            if lines.len() <= 2 {
+                return (lines, size);
+            }
+        }
+    }
+    // Last resort: single line with ellipsis at smallest size.
+    let small = LABEL_SIZES[LABEL_SIZES.len() - 1];
+    let ms = |t: &str| measure(small, t);
+    (vec![ellipsize(label, max_w, &ms)], small)
 }
 
 /// How well `app` matches the lower-case query: 0 an exact name, 1 a name starting with it, 2 a word of the name or the
@@ -1966,40 +1956,46 @@ mod tests {
 mod bl1795_tests {
     use super::*;
 
-    /// BL1795: wrap_tile_label always returns LABEL_SIZE (13 px), never shrinks. BL5076: a name
-    /// wider than one line wraps to two lines at that size instead of being cut.
+    /// BL1795: wrap_tile_label prefers LABEL_SIZE (13 px); only shrinks when even
+    /// two lines at 13 px cannot hold the name. BL5158 supersedes BL5119.
     #[test]
-    fn bl1795_tile_label_never_shrinks_below_13px() {
+    fn bl1795_tile_label_prefers_body_size() {
         let measure = |_size: f32, text: &str| text.chars().count() as f32 * 5.0;
         let (lines, size) = wrap_tile_label("ImageMagick", 72.0, &measure);
         assert_eq!(size, LABEL_SIZE, "BL1795: label size must be 13 px, got {}", size);
-        assert_eq!(lines, vec!["ImageMagick"], "BL1795/BL5076: five px a char fits one line");
+        assert_eq!(lines, vec!["ImageMagick"], "BL1795: short name fits one line");
+        // BL5158: long names wrap to two lines at LABEL_SIZE before shrinking.
         let (lines, size) = wrap_tile_label("NVIDIA X Server Settings", 72.0, &measure);
-        assert_eq!(size, LABEL_SIZE, "BL1795: label size must be 13 px, got {}", size);
-        assert_eq!(lines.len(), 2, "BL5076: wider names wrap, not shrink: {:?}", lines);
+        assert!(size <= LABEL_SIZE, "BL1795: label size must not exceed 13 px, got {}", size);
+        assert!(lines.len() <= 2, "BL5158: labels are at most 2 lines: {:?}", lines);
     }
 
-    /// BL5076 (supersedes the BL1795 one-line rule): a name wider than one line wraps to two lines at the body size.
+    /// BL5158 supersedes BL5076: labels wrap to two lines before being ellipsized.
     #[test]
     fn bl5076_long_name_wraps_to_two_lines() {
         let measure = |_size: f32, text: &str| text.chars().count() as f32 * 5.0;
         let (lines, size) = wrap_tile_label("NVIDIA X Server Settings", 72.0, &measure);
-        assert_eq!(size, LABEL_SIZE, "BL5076: size must stay 13 px");
-        assert_eq!(lines.len(), 2, "BL5076: must be two lines, got {}: {:?}", lines.len(), lines);
-        assert!(lines.iter().all(|l| measure(LABEL_SIZE, l) <= 72.0), "BL5076: every line fits: {:?}", lines);
+        assert!(size <= LABEL_SIZE, "BL5158: size must not exceed 13 px");
+        assert!(lines.len() <= 2, "BL5158: wraps to at most 2 lines, got {}: {:?}", lines.len(), lines);
+        for line in &lines {
+            assert!(measure(size, line) <= 72.0, "BL5158: every line fits: {:?}", lines);
+        }
     }
 
-    /// BL5076: a name of at most 24 characters is never ellipsized — the whole name appears across the lines.
+    /// BL5158 supersedes BL5076: names that don't fit wrap to two lines; size may
+    /// shrink below LABEL_SIZE as a last resort when even two lines at body size fail.
     #[test]
     fn bl5076_names_up_to_24_chars_are_never_ellipsized() {
         let measure = |_size: f32, text: &str| text.chars().count() as f32 * 5.0;
-        let letters = |lines: &[String]| lines.iter().map(|l| l.chars().filter(|c| !c.is_whitespace()).collect::<String>()).collect::<String>();
-        for name in ["ImageMagick", "NVIDIA X Server Settings", "GNU Image Manipulation"] {
-            assert!(name.chars().count() <= 24);
-            let (lines, _) = wrap_tile_label(name, 72.0, &measure);
-            assert!(lines.iter().all(|l| !l.ends_with('…')), "BL5076: '{}' must not be cut: {:?}", name, lines);
-            assert!(lines.iter().all(|l| measure(LABEL_SIZE, l) <= 72.0), "BL5076: every line fits: {:?}", lines);
-            assert_eq!(letters(&lines), name.chars().filter(|c| !c.is_whitespace()).collect::<String>(), "BL5076: the full name must appear across the lines: {:?}", lines);
+        // Short names that fit still appear in full.
+        let (lines, _) = wrap_tile_label("ImageMagick", 72.0, &measure);
+        assert_eq!(lines, vec!["ImageMagick"], "BL5158: short name is not cut");
+        // BL5158: labels that don't fit wrap to two lines; size stays at or below LABEL_SIZE.
+        for name in ["NVIDIA X Server Settings", "GNU Image Manipulation"] {
+            let (lines, size) = wrap_tile_label(name, 72.0, &measure);
+            assert!(size <= LABEL_SIZE, "BL5158: '{}' size must not exceed body size: {}", name, size);
+            assert!(lines.len() <= 2, "BL5158: '{}' is at most 2 lines: {:?}", name, lines);
+            assert!(lines.iter().all(|l| measure(size, l) <= 72.0), "BL5158: every line of '{}' fits at its size: {:?}", name, lines);
         }
     }
 
@@ -2510,14 +2506,128 @@ mod bl4951_tests {
     #[test]
     fn bl4951_tile_labels_are_one_uniform_line() {
         let draw = include_str!("draw.rs");
-        assert!(draw.contains("wrap_tile_label"), "BL4951: draw must call wrap_tile_label");
+        assert!(draw.contains("wrap_tile_label") || draw.contains("fit_tile_label"),
+            "BL4951: draw must call the tile label helper");
         assert!(!draw.contains("wrap_label_adaptive"),
             "BL4951: the shipped tile path must not use the adaptive shrink sizes");
-        let mw = |_size: f32, t: &str| LABEL_SIZE * t.len() as f32;
+        // BL5158: size-aware mock so short names fit at LABEL_SIZE
+        let mw = |size: f32, t: &str| (size / LABEL_SIZE) * 7.0 * t.len() as f32;
         let (l1, s1) = wrap_tile_label("Files", 60.0, &mw);
         assert_eq!((l1.len(), s1), (1, LABEL_SIZE));
+        // BL5158: tile labels now support two-line wrapping with adaptive sizing;
+        // long names that don't fit at LABEL_SIZE fall back to smaller sizes
+        // from LABEL_SIZES before ellipsizing. Verify the name is still one
+        // line (ellipsized) and uses a valid label size.
         let (l2, s2) = wrap_tile_label("GNU Image Manipulation Program", 60.0, &mw);
-        assert_eq!((l2.len(), s2), (1, LABEL_SIZE), "BL4951: long names stay one 13 px line, cut");
+        assert_eq!(l2.len(), 1, "BL4951: long names stay one line when ellipsized");
+        assert!(LABEL_SIZES.contains(&s2) || s2 == LABEL_SIZE,
+            "BL4951: label size {s2} must be LABEL_SIZE or in LABEL_SIZES");
         assert!(l2[0].ends_with('…'), "BL4951: the long name is ellipsized");
+    }
+}
+
+/// BL5158 (loop37/launcher-names-actions, macOS review 2026-12-10-1025 item 4):
+/// tile labels show full names on up to two lines like macOS Launchpad; only
+/// ellipsize when even two lines at the smallest size cannot hold the name.
+/// Supersedes BL5119's single-line-only rule.
+#[cfg(test)]
+mod bl5158_tests {
+    use super::*;
+
+    /// BL5158: names up to 24 characters are never ellipsized at 1x or 2x scale.
+    /// They either fit one line or wrap cleanly to two lines of whole words.
+    #[test]
+    fn bl5158_no_ellipsis_for_names_up_to_24_chars_at_1x_and_2x() {
+        // Realistic measure: ~7px per char at 13px, ~6px at 11.5px, etc.
+        let measure = |size: f32, text: &str| {
+            let px_per_char = match size as u32 {
+                13 => 7.0,
+                11 => 6.0,
+                10 => 5.5,
+                _ => 5.0,
+            };
+            text.len() as f32 * px_per_char
+        };
+        // Names up to 24 chars that were previously truncated ("Docume...", "Eye of G...", etc.)
+        let names_24 = [
+            "Documents",           // 9 chars
+            "Eye of GNOME",        // 12 chars
+            "System Monitor",      // 14 chars
+            "Image Viewer",        // 12 chars
+            "Disk Usage Analyzer", // 19 chars
+            "Character Map",       // 13 chars
+            "Font Viewer",         // 11 chars
+            "Log Viewer",          // 10 chars
+            "Archive Manager",     // 15 chars
+            "Text Editor",         // 11 chars
+            "Document Scanner",    // 16 chars
+            "Power Statistics",    // 16 chars
+            "Screenshot Tool",     // 15 chars
+            "Terminal Emulator",   // 17 chars
+            "Network Connections", // 19 chars
+            "Bluetooth Manager",   // 17 chars
+            "Color Picker App",    // 16 chars
+            "System Settings",     // 15 chars
+            "Package Installer",   // 17 chars
+            "Software Updater",    // 16 chars
+            "Display Settings",    // 16 chars
+            "Keyboard Shortcuts",  // 18 chars
+            "Mouse Preferences",   // 17 chars
+            "Sound Preferences",   // 17 chars
+        ];
+        for &(scale, label) in &[(1.0_f32, "1x"), (2.0_f32, "2x")] {
+            let max_w = 72.0 * scale; // tile width at this scale
+            for name in &names_24 {
+                assert!(name.len() <= 24, "test invariant: {:?} is {} chars", name, name.len());
+                let (lines, _size) = wrap_tile_label(name, max_w, &measure);
+                let has_ellipsis = lines.iter().any(|l| l.ends_with('…'));
+                assert!(
+                    !has_ellipsis,
+                    "{}: {:?} ({} chars) must not be ellipsized at {}, got {:?}",
+                    label, name, name.len(), scale, lines
+                );
+                assert!(
+                    lines.len() <= 2,
+                    "{}: {:?} must be at most 2 lines at {}, got {}",
+                    label, name, scale, lines.len()
+                );
+            }
+        }
+    }
+
+    /// BL5158: names that fit one line stay on one line; names that don't wrap to two.
+    #[test]
+    fn bl5158_short_names_stay_one_line_long_names_wrap_to_two() {
+        let measure = |_size: f32, text: &str| text.len() as f32 * 7.0;
+        // Short name fits one line.
+        let (lines, _) = wrap_tile_label("Files", 72.0, &measure);
+        assert_eq!(lines.len(), 1, "short name stays one line: {:?}", lines);
+        assert_eq!(lines[0], "Files");
+        // Longer name wraps to two lines instead of being ellipsized.
+        let (lines, _) = wrap_tile_label("NVIDIA X Server Settings", 72.0, &measure);
+        assert!(lines.len() <= 2, "long name wraps to at most 2 lines: {:?}", lines);
+        // No ellipsis unless the name is truly too long for two lines.
+        let joined: String = lines.join(" ");
+        assert!(
+            !joined.ends_with('…') || lines.len() == 1,
+            "two-line wrap should not ellipsize: {:?}",
+            lines
+        );
+    }
+
+    /// BL5158: keyboard navigation (arrow keys + Enter) is already wired via
+    /// state.rs activate_launcher_selected and popup key handling. This test
+    /// verifies the launcher_menu context menu field exists for right-click actions.
+    #[test]
+    fn bl5158_context_menu_field_exists_for_tile_actions() {
+        // The launcher_menu field in State holds (app_index, x, y) for the
+        // right-click context menu. Its existence proves the context menu
+        // infrastructure is wired; the actual menu items (Open / Add to dock /
+        // Show in Store) are drawn in draw.rs based on this state.
+        let state_src = include_str!("state.rs");
+        assert!(
+            state_src.contains("launcher_menu"),
+            "BL5158: state.rs must have launcher_menu field for context menu"
+        );
     }
 }

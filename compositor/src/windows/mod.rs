@@ -3122,6 +3122,29 @@ pub fn tiled_zone(state: &CompositorState, id: WindowId) -> Option<TileZone> {
     (vertical && (horizontal || split)).then_some(zone)
 }
 
+/// BL5152: whether a tiled window has an adjacent tiled neighbor on its right or left edge.
+/// Returns `(has_right_neighbor, has_left_neighbor)` so the rim painter can suppress the
+/// shared edge between two side-by-side tiles (the double-rim vertical stroke at screen centre).
+pub fn tiled_adjacent_edges(state: &CompositorState, id: WindowId) -> (bool, bool) {
+    let Some(zone) = tiled_zone(state, id) else { return (false, false) };
+    let (right_zone, left_zone) = match zone {
+        TileZone::LeftHalf => (Some(TileZone::RightHalf), None),
+        TileZone::RightHalf => (None, Some(TileZone::LeftHalf)),
+        TileZone::LeftTwoThirds => (Some(TileZone::RightThird), None),
+        TileZone::RightThird => (None, Some(TileZone::LeftTwoThirds)),
+        TileZone::LeftThird => (Some(TileZone::RightTwoThirds), None),
+        TileZone::RightTwoThirds => (None, Some(TileZone::LeftThird)),
+        _ => return (false, false),
+    };
+    let has_neighbor = |target: Option<TileZone>| -> bool {
+        let Some(tz) = target else { return false };
+        state.windows.keys().copied().any(|w| {
+            w != id && !state.windows[&w].minimized && tiled_zone(state, w) == Some(tz)
+        })
+    };
+    (has_neighbor(right_zone), has_neighbor(left_zone))
+}
+
 /// A Super+arrow press for the focused window: the next step of the walk through the zones (`sankasi_pane::next_tile`) is queued as a
 /// snap request. Returns false for a window that is not tiled (the caller's first press: a half, or maximise, by the old rules).
 pub fn tile_key(state: &mut CompositorState, id: WindowId, key: sankasi_pane::Arrow) -> bool {

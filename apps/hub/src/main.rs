@@ -1,143 +1,206 @@
-//! BL299: Sankasi OS native hub popup — layer-shell overlay surface.
+//! BL5177: Sankasi OS native hub popup — layer-shell overlay with frosted card glass.
 //!
-//! Connects to the Wayland compositor as a full-screen layer-shell overlay
-//! with keyboard interactivity, renders an opaque SHM buffer so the headless
-//! test harness sees a mapped window, and runs until SIGTERM/SIGINT.
+//! Ported from raw wl_shm/zwlr_layer_shell_v1 (BL299) to the toolkit LayerWindow
+//! (adapted from polkit-agent's layer.rs, added in BL5174). The Hub declares three
+//! frosted card-glass panels (material 4) via set_vibrancy: Workspaces, Quick Actions,
+//! and System sections. The window background between cards is clear glass (the
+//! compositor draws the wallpaper-only backdrop through transparent pixels).
 
-use std::io::Write;
-use std::os::fd::AsFd;
+mod layer;
 
-use wayland_client::protocol::{
-    wl_buffer, wl_compositor, wl_registry, wl_shm, wl_shm_pool, wl_surface,
-};
-use wayland_client::{delegate_noop, Connection, Dispatch, EventQueue, QueueHandle};
-use wayland_protocols_wlr::layer_shell::v1::client::{
-    zwlr_layer_shell_v1 as lshell, zwlr_layer_surface_v1 as lsurf,
-};
+use sankasi_toolkit::render::Renderer;
+use sankasi_toolkit::text::FontCache;
+use sankasi_toolkit::vibrancy::MATERIAL_CARD;
+use sankasi_ui::theme::Theme;
 
-#[derive(Default)]
-struct HubClient {
-    compositor: Option<wl_compositor::WlCompositor>,
-    shm: Option<wl_shm::WlShm>,
-    layers: Option<lshell::ZwlrLayerShellV1>,
-    configured: Option<(i32, i32)>,
+use crate::layer::LayerWindow;
+
+/// BL5177: compute the vibrancy regions for the Hub's three card panels.
+/// Each panel is a frosted card (material 4) per docs/design/card-glass.md.
+/// Layout matches HubState::draw in lib.rs:
+///   - Workspaces card: y=8, h=ws_size+header+padding = 56+24+20 = 100
+///   - Quick Actions card: y=8+100+8 = 116, h=qa_size+header+padding = 64+24+20 = 108
+///   - System card: y=116+108+8 = 232, h=sys_rows+header+padding = (32+8)*2+24+20 = 124
+/// All cards span the full content width minus gutters (12 px each side per spec §2.1).
+fn hub_card_regions(w: u32, _h: u32) -> Vec<sankasi_toolkit::vibrancy::Region> {
+    let gutter = 12i32;
+    let card_w = w as i32 - 2 * gutter;
+    let card_x = gutter;
+
+    // Workspaces panel: header (24) + tiles (56) + bottom padding (20) = 100
+    let ws_y = 8i32;
+    let ws_h = 100u32;
+
+    // Quick Actions panel: gap (8) + header (24) + tiles (64) + bottom padding (20) = 116
+    let qa_y = ws_y + ws_h as i32 + 8;
+    let qa_h = 108u32;
+
+    // System panel: gap (8) + header (24) + 2 rows × (32+8) + bottom padding (20) = 124
+    let sys_y = qa_y + qa_h as i32 + 8;
+    let sys_h = 124u32;
+
+    vec![
+        (card_x, ws_y, card_w as u32, ws_h, MATERIAL_CARD),
+        (card_x, qa_y, card_w as u32, qa_h, MATERIAL_CARD),
+        (card_x, sys_y, card_w as u32, sys_h, MATERIAL_CARD),
+    ]
 }
-
-impl Dispatch<wl_registry::WlRegistry, ()> for HubClient {
-    fn event(
-        s: &mut Self,
-        r: &wl_registry::WlRegistry,
-        e: wl_registry::Event,
-        _: &(),
-        _: &Connection,
-        qh: &QueueHandle<Self>,
-    ) {
-        if let wl_registry::Event::Global {
-            name, interface, ..
-        } = e
-        {
-            match interface.as_str() {
-                "wl_compositor" => s.compositor = Some(r.bind(name, 4, qh, ())),
-                "wl_shm" => s.shm = Some(r.bind(name, 1, qh, ())),
-                "zwlr_layer_shell_v1" => s.layers = Some(r.bind(name, 4, qh, ())),
-                _ => {}
-            }
-        }
-    }
-}
-
-impl Dispatch<lsurf::ZwlrLayerSurfaceV1, ()> for HubClient {
-    fn event(
-        s: &mut Self,
-        l: &lsurf::ZwlrLayerSurfaceV1,
-        e: lsurf::Event,
-        _: &(),
-        _: &Connection,
-        _: &QueueHandle<Self>,
-    ) {
-        if let lsurf::Event::Configure {
-            serial,
-            width,
-            height,
-        } = e
-        {
-            l.ack_configure(serial);
-            s.configured = Some((width as i32, height as i32));
-        }
-    }
-}
-
-delegate_noop!(HubClient: ignore wl_compositor::WlCompositor);
-delegate_noop!(HubClient: ignore wl_shm::WlShm);
-delegate_noop!(HubClient: ignore wl_shm_pool::WlShmPool);
-delegate_noop!(HubClient: ignore wl_buffer::WlBuffer);
-delegate_noop!(HubClient: ignore wl_surface::WlSurface);
-delegate_noop!(HubClient: ignore lshell::ZwlrLayerShellV1);
 
 fn main() {
     env_logger::init();
-    log::info!("sankasi-hub: starting layer-shell overlay");
+    log::info!("sankasi-hub: starting layer-shell overlay with card glass");
 
-    let conn = Connection::connect_to_env().expect("connect to Wayland");
-    let mut q: EventQueue<HubClient> = conn.new_event_queue();
-    let qh = q.handle();
-    let display = conn.display();
-    display.get_registry(&qh, ());
+    let mut win = match LayerWindow::new("sankasi-hub") {
+        Ok(w) => w,
+        Err(e) => {
+            log::error!("sankasi-hub: failed to create layer window: {}", e);
+            return;
+        }
+    };
 
-    let mut c = HubClient::default();
-    q.roundtrip(&mut c).expect("initial roundtrip");
-
-    let compositor = c.compositor.clone().expect("wl_compositor global");
-    let layers = c.layers.clone().expect("zwlr_layer_shell_v1 global");
-    let shm = c.shm.clone().expect("wl_shm global");
-
-    let surface = compositor.create_surface(&qh, ());
-    let layer = layers.get_layer_surface(
-        &surface,
-        None,
-        lshell::Layer::Overlay,
-        "sankasi-hub".into(),
-        &qh,
-        (),
-    );
-    use lsurf::Anchor as A;
-    layer.set_anchor(A::Top | A::Bottom | A::Left | A::Right);
-    layer.set_size(0, 0);
-    layer.set_exclusive_zone(-1);
-    layer.set_keyboard_interactivity(lsurf::KeyboardInteractivity::Exclusive);
-    surface.commit();
-
-    // Wait for the compositor to configure the layer surface with its size.
-    while c.configured.is_none() {
-        q.blocking_dispatch(&mut c).expect("dispatch");
-    }
-    let (w, h) = c.configured.unwrap();
+    let (w, h) = win.size();
     log::info!("sankasi-hub: configured w={} h={}", w, h);
 
-    // Create an opaque SHM buffer (dark blue-grey) so the headless harness
-    // sees a non-blank mapped window with unique colours.
-    let f = tempfile::tempfile().expect("tempfile for SHM pool");
-    let px: Vec<u8> = (0..(w as usize) * (h as usize))
-        .flat_map(|_| [60u8, 50, 70, 255]) // B, G, R, A (ARGB8888 little-endian)
-        .collect();
-    (&f).write_all(&px).expect("write SHM pixels");
-    let pool = shm.create_pool(f.as_fd(), w * h * 4, &qh, ());
-    let buf = pool.create_buffer(0, w, h, w * 4, wl_shm::Format::Argb8888, &qh, ());
-    surface.attach(Some(&buf), 0, 0);
-    surface.commit();
-    q.roundtrip(&mut c).expect("post-buffer roundtrip");
+    // BL5177: declare frosted card-glass regions for the three panels.
+    let regions = hub_card_regions(w, h);
+    if win.vibrancy_supported() {
+        win.set_vibrancy(&regions);
+        log::info!("sankasi-hub: declared {} vibrancy card regions", regions.len());
+    } else {
+        log::warn!("sankasi-hub: vibrancy not supported, panels will be opaque");
+    }
 
-    log::info!("sankasi-hub: overlay mapped, running");
+    let theme = Theme::dark();
+    let mut font = FontCache::new(13.0);
+    let mut state = sankasi_hub::HubState::new();
+    state.toggle();
 
-    // Run until killed. The headless harness sends SIGTERM after capturing
-    // the screenshot; we just keep dispatching to stay alive.
+    // Initial render.
+    let mut renderer = Renderer::new_scaled_f(w, h, 1.0);
+    // Clear with transparent black so the compositor's clear-glass backdrop shows through gutters.
+    renderer.clear([0, 0, 0]);
+    state.draw(&mut renderer, &theme, &mut font);
+    win.present(renderer.pixels());
+
+    log::info!("sankasi-hub: overlay mapped with card glass, running");
+
+    // Event loop: redraw on resize or key input, exit on close/signal.
     loop {
-        match q.blocking_dispatch(&mut c) {
-            Ok(_) => {}
-            Err(e) => {
-                log::info!("sankasi-hub: dispatch ended, exiting: {}", e);
-                break;
+        let events = win.wait_events(100);
+        if win.is_closed() {
+            log::info!("sankasi-hub: surface closed, exiting");
+            break;
+        }
+        let mut needs_redraw = false;
+        for ev in events {
+            match ev {
+                sankasi_toolkit::window::WindowEvent::Resized { width, height } => {
+                    log::info!("sankasi-hub: resized to {}x{}", width, height);
+                    // Re-declare vibrancy regions for the new size.
+                    let new_regions = hub_card_regions(width, height);
+                    if win.vibrancy_supported() {
+                        win.set_vibrancy(&new_regions);
+                    }
+                    renderer = Renderer::new_scaled_f(width, height, 1.0);
+                    needs_redraw = true;
+                }
+                sankasi_toolkit::window::WindowEvent::RedrawNeeded => {
+                    needs_redraw = true;
+                }
+                sankasi_toolkit::window::WindowEvent::Key { keycode, pressed, modifiers } => {
+                    if pressed {
+                        // Escape closes the hub.
+                        if keycode == 1 { // KEY_ESC
+                            log::info!("sankasi-hub: Escape pressed, exiting");
+                            break;
+                        }
+                        // Arrow keys navigate.
+                        if keycode == 105 { state.focus_next(); }   // KEY_DOWN
+                        if keycode == 103 { state.focus_prev(); }   // KEY_UP
+                        if keycode == 106 { state.focus_next(); }   // KEY_RIGHT
+                        if keycode == 108 { state.focus_prev(); }   // KEY_LEFT
+                        // Enter activates.
+                        if keycode == 28 { // KEY_ENTER
+                            let act = state.activate();
+                            log::info!("sankasi-hub: activated {:?}", act);
+                        }
+                        needs_redraw = true;
+                    }
+                    let _ = modifiers;
+                }
+                sankasi_toolkit::window::WindowEvent::Closed => {
+                    log::info!("sankasi-hub: closed event, exiting");
+                    break;
+                }
+                _ => {}
             }
         }
+        if needs_redraw {
+            renderer.clear([0, 0, 0]);
+            state.draw(&mut renderer, &theme, &mut font);
+            win.present(renderer.pixels());
+        }
+    }
+}
+
+#[cfg(test)]
+mod bl5177_tests {
+    use super::*;
+
+    /// BL5177: the Hub declares exactly three card-glass vibrancy regions (Workspaces,
+    /// Quick Actions, System) with material 4, all within the surface bounds.
+    #[test]
+    fn bl5177_hub_declares_three_card_vibrancy_regions() {
+        let regions = hub_card_regions(360, 480);
+        assert_eq!(regions.len(), 3, "Hub must declare exactly 3 card panels");
+        for &(x, y, w, h, mat) in &regions {
+            assert_eq!(mat, MATERIAL_CARD, "all regions must use card material (4)");
+            assert!(x >= 0 && y >= 0, "region origin must be non-negative");
+            assert!(w > 0 && h > 0, "region dimensions must be positive");
+            assert!(x + w as i32 <= 360, "region must fit within surface width");
+            assert!(y + h as i32 <= 480, "region must fit within surface height");
+        }
+    }
+
+    /// BL5177: card regions respect the 12px gutter from window edges per card-glass spec §2.1.
+    #[test]
+    fn bl5177_card_regions_have_correct_gutters() {
+        let regions = hub_card_regions(360, 480);
+        for &(x, _, w, _, _) in &regions {
+            assert_eq!(x, 12, "left gutter must be 12px per card-glass spec §2.1");
+            assert_eq!(w, 360 - 24, "card width must be surface width minus 2×12px gutters");
+        }
+    }
+
+    /// BL5177: card regions do not overlap each other (8px vertical gap between cards).
+    #[test]
+    fn bl5177_card_regions_do_not_overlap() {
+        let regions = hub_card_regions(360, 480);
+        for i in 0..regions.len() {
+            for j in (i + 1)..regions.len() {
+                let (_, y1, _, h1, _) = regions[i];
+                let (_, y2, _, _, _) = regions[j];
+                let bottom_i = y1 + h1 as i32;
+                assert!(
+                    bottom_i + 8 <= y2,
+                    "regions {} and {} must have ≥8px gap: bottom={} next_y={}",
+                    i, j, bottom_i, y2
+                );
+            }
+        }
+    }
+
+    /// BL5177: the source code calls set_vibrancy with MATERIAL_CARD.
+    #[test]
+    fn bl5177_main_calls_set_vibrancy_with_card_material() {
+        let src = include_str!("main.rs");
+        assert!(
+            src.contains("set_vibrancy"),
+            "BL5177: main.rs must call set_vibrancy"
+        );
+        assert!(
+            src.contains("MATERIAL_CARD"),
+            "BL5177: main.rs must use MATERIAL_CARD for card-glass regions"
+        );
     }
 }

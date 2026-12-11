@@ -10,6 +10,7 @@ chrono = { version = "0.4", default-features = false, features = ["clock", "std"
 chrono-tz = "0.10.4"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+sankasi-ui = { path = "../sankasi-ui" }
 
 [dev-dependencies]
 tempfile = "3"

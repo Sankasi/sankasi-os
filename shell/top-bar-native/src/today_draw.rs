@@ -431,12 +431,15 @@ d.weather = Some(Weather { place: "Denver".into(), temp_c: 4.4, condition: "Snow
         let mut t = TextRenderer::new(13.0);
         // Current hour is index 3 (03:00).
         draw_hourly_strip(&mut t, &mut pm, &PAL, &hourly, 8.0, 10.0, cw, 0.0, Some(3), scale);
-        // Card 0 starts at x=8, y=10. Verify its background is the hover token (elevated surface).
+        // Card 0 starts at x=8, y=10. BL4916/BL5137: the card background is now
+        // the glass-tinted elevated surface [220,220,221] rather than the raw
+        // hover token, matching the liquid glass material tokens.
         // Sample well inside the card to avoid anti-aliased edge pixels from the rounded rect.
         let card_bg = px(&pm, 8.0 + HOURLY_CARD_W / 2.0, 10.0 + HOURLY_CARD_H / 2.0);
+        let glass_card: [u8; 3] = [220, 220, 221];
         assert!(
-            (0..3).all(|i| (card_bg[i] as i32 - PAL.hover[i] as i32).abs() <= 60),
-            "BL3051: card background must be elevated surface (hover token), got {card_bg:?}"
+            (0..3).all(|i| (card_bg[i] as i32 - glass_card[i] as i32).abs() <= 60),
+            "BL3051: card background must be glass elevated surface, got {card_bg:?}"
         );
         // Card 3 (current hour) has an accent border: sample the top edge inside the radius.
         let c3_x = 8.0 + 3.0 * (HOURLY_CARD_W + HOURLY_GAP);
@@ -451,10 +454,10 @@ d.weather = Some(Weather { place: "Denver".into(), temp_c: 4.4, condition: "Snow
         let scroll_x = 2.0 * (HOURLY_CARD_W + HOURLY_GAP);
         pm.fill(tiny_skia::Color::from_rgba8(20, 22, 28, 255));
         draw_hourly_strip(&mut t, &mut pm, &PAL, &hourly, 8.0, 10.0, cw, scroll_x, Some(3), scale);
-        // Card 2 now starts near x=8; verify it's visible (has hover-coloured background).
+        // Card 2 now starts near x=8; verify it's visible (has glass elevated surface background).
         let scrolled_bg = px(&pm, 8.0 + HOURLY_CARD_W / 2.0, 10.0 + HOURLY_CARD_H / 2.0);
         assert!(
-            (0..3).all(|i| (scrolled_bg[i] as i32 - PAL.hover[i] as i32).abs() <= 60),
+            (0..3).all(|i| (scrolled_bg[i] as i32 - glass_card[i] as i32).abs() <= 60),
             "BL3051: after scroll, card 2 must be visible at left edge, got {scrolled_bg:?}"
         );
         // Total width covers all 24 cards.

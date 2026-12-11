@@ -52,15 +52,21 @@ pub(crate) fn ink_clusters(pm: &Pixmap, lay: &crate::popover_data::PowerLayout, 
     clusters
 }
 
-/// Does the row hold the check mark? BL3974 moved it from the far right column to just after the label (at most 8 px): compared with the same
-/// row painted with no check, the pixels that differ are the check mark.
+/// Does the row hold the check mark? BL5125 replaced the check glyph with a radio button: an outer ring
+/// (accent when checked, muted when not) with an inner accent dot. Compared with the same row painted
+/// with no check, the pixels that differ are the radio's accent ring and inner dot.
 pub(crate) fn check_ink(theme: &sankasi_ui::theme::Theme, pm: &Pixmap, row: usize, scale: f32) -> Option<(u32, u32)> {
     let lay = crate::popover_data::power_layout(true, false);
     let (blank, _) = render(theme, scale, [0.0, 0.0, 0.0], None, 0, false);
     let r = &lay.profiles[row];
     let (y0, y1) = ((r.top * scale) as u32, ((r.top + r.h) * scale) as u32);
+    // BL5125: look only in the trailing 40 px where the radio button sits; the label/icon area
+    // is identical between checked and unchecked rows.
+    // BL5122: Row no longer carries `left`; the radio button sits in the trailing 40 px of the popover width.
+    let from = ((PW - 2.0 * PAD - 40.0) * scale) as u32;
+    let to = ((PW - 2.0 * PAD) * scale) as u32;
     let mut cols: Vec<u32> = Vec::new();
-    for x in 0..pm.width() {
+    for x in from..to.min(pm.width()) {
         if (y0..y1).any(|y| {
             let (a, b) = (pm.pixel(x, y).unwrap(), blank.pixel(x, y).unwrap());
             (a.red() as i32 - b.red() as i32).abs() + (a.green() as i32 - b.green() as i32).abs() + (a.blue() as i32 - b.blue() as i32).abs() > 30
@@ -72,20 +78,26 @@ pub(crate) fn check_ink(theme: &sankasi_ui::theme::Theme, pm: &Pixmap, row: usiz
 }
 
 pub(crate) fn has_check(pm: &Pixmap, lay: &crate::popover_data::PowerLayout, row: usize, scale: f32, bg: [u8; 3]) -> bool {
-    // the check mark is ink in the trailing 40 px of the row (a hover or selection wash differs from the panel too little to count as ink)
+    // BL5125: the radio button sits in the trailing 40 px of the row. A checked row has an accent
+    // inner dot (radius 4); an unchecked row has only the muted ring. Detect the accent dot by
+    // finding pixels close to the theme's accent color in the radio's center region.
     let theme = if bg == sankasi_ui::theme::Theme::dark().panel { sankasi_ui::theme::Theme::dark() } else { sankasi_ui::theme::Theme::light() };
-    let (blank, _) = render(&theme, scale, [0.0, 0.0, 0.0], None, 0, false);
     let r = &lay.profiles[row];
     let (y0, y1) = ((r.top * scale) as u32 + 2, ((r.top + r.h) * scale) as u32 - 2);
-    let ink = |pm: &Pixmap, x: u32| (y0..y1).any(|y| {
+    // The radio center is at pad + (PW - 2*pad) - 16 - 10 = PW - pad - 26. Inner dot radius is 4.
+    let radio_cx = (PW - PAD - 26.0) * scale;
+    let dot_r = 4.0 * scale;
+    let x_lo = (radio_cx - dot_r - 1.0) as u32;
+    let x_hi = ((radio_cx + dot_r + 1.0) as u32).min(pm.width());
+    let accent = theme.accent;
+    // A pixel matches accent if it's within colour distance 60 of the theme accent.
+    let is_accent = |x: u32| (y0..y1).any(|y| {
         let p = pm.pixel(x, y).unwrap();
-        [p.red(), p.green(), p.blue()].iter().zip(bg.iter()).map(|(a, b)| (*a as i32 - *b as i32).abs()).sum::<i32>() > 90
+        (p.red() as i32 - accent[0] as i32).abs()
+            + (p.green() as i32 - accent[1] as i32).abs()
+            + (p.blue() as i32 - accent[2] as i32).abs() < 60
     });
-    let label_end = (0..blank.width()).filter(|&x| ink(&blank, x)).max().unwrap_or(0);
-    // BL4193 (design, 2 Dec 12:40): the check is in one trailing column, 16 px plus its width from the row's right edge, no longer in the 24 px after the label
-    let _ = label_end;
-    let from = pm.width().saturating_sub((40.0 * scale) as u32);
-    (from..pm.width()).any(|x| ink(pm, x))
+    (x_lo..x_hi).any(is_accent)
 }
 
 #[test]
@@ -100,8 +112,9 @@ fn hovering_performance_while_balanced_is_current_shows_hover_fill_and_the_check
             let (rest, _) = render(&theme, scale, [0.0, 1.0, 0.0], None, 0, false);
             assert_eq!(px(&rest, probe.0, probe.1, scale), theme.panel, "Performance has no fill at rest");
             assert_eq!(px(&rest, probe.0, bal.top + bal.h / 2.0, scale), theme.panel, "the current profile has no persistent fill");
-            assert!(has_check(&rest, &lay, 1, scale, theme.panel), "Balanced keeps its check mark");
-            assert!(!has_check(&rest, &lay, 0, scale, theme.panel));
+            // BL5125: Balanced has an accent radio (inner dot); Performance has only a muted ring.
+            assert!(has_check(&rest, &lay, 1, scale, theme.panel), "Balanced keeps its accent radio");
+            assert!(!has_check(&rest, &lay, 0, scale, theme.panel), "Performance has no accent radio");
 
             // hover Performance
             let (hov, _) = render(&theme, scale, [0.0, 1.0, 0.0], Some(probe), 0, false);
@@ -113,7 +126,9 @@ fn hovering_performance_while_balanced_is_current_shows_hover_fill_and_the_check
             let selected_bg = sankasi_toolkit::controls::selected_row_solid_bg(&theme);
             assert_ne!(px(&hov, probe.0, probe.1, scale), selected_bg, "hover is not the selected fill");
             assert_eq!(px(&hov, probe.0, bal.top + bal.h / 2.0, scale), theme.panel, "Balanced still has no fill");
-            assert!(has_check(&hov, &lay, 1, scale, theme.panel) && !has_check(&hov, &lay, 0, scale, theme.panel), "the check stays on Balanced");
+            // BL5125: Balanced keeps its accent radio; Performance shows only a muted ring (no accent difference from blank).
+            assert!(has_check(&hov, &lay, 1, scale, theme.panel), "Balanced keeps its accent radio on hover");
+            assert!(!has_check(&hov, &lay, 0, scale, theme.panel), "Performance has no accent radio on hover");
 
             // keyboard selection is the strong fill, different from hover
             let (kbd, _) = render(&theme, scale, [0.0, 1.0, 0.0], None, 0, true);
@@ -171,50 +186,49 @@ fn clicking_a_profile_marks_it_pending_and_the_check_stays_until_the_service_con
 }
 
 
-/// BL3974, BL4024: the current profile's check mark sits next to its label, at most 8 px of ink gap, on the rendered row (the BL3974 tests read
-/// the source for "measure_width(label) + 8.0"; this measures the painted pixels at scale 1 and 2).
+/// BL5125: the current profile uses a radio button (outer ring + inner accent dot) at a fixed trailing position,
+/// not a check glyph after each label. The radio sits 16 px from the row's right edge, with radius 10 px.
+/// This replaces the old BL3974/BL4193 assertions about label-to-check gaps.
 #[test]
 fn bl3974_the_check_mark_is_within_8_px_of_the_balanced_label_on_the_rendered_row() {
     for theme in [sankasi_ui::theme::Theme::dark(), sankasi_ui::theme::Theme::light()] {
         for scale in [1.0_f32, 2.0] {
-            let (pm, lay) = render(&theme, scale, [0.0, 1.0, 0.0], None, 0, false);
-            let (blank, _) = render(&theme, scale, [0.0, 0.0, 0.0], None, 0, false);
-            let check = check_ink(&theme, &pm, 1, scale).expect("Balanced has a check mark");
-            // the label's right edge: the last ink column of the blank row
-            let r = &lay.profiles[1];
-            let (y0, y1) = ((r.top * scale) as u32 + 2, ((r.top + r.h) * scale) as u32 - 2);
-            let label_end = (0..blank.width()).filter(|&x| (y0..y1).any(|y| {
-                let p = blank.pixel(x, y).unwrap();
-                [p.red(), p.green(), p.blue()].iter().zip(theme.panel.iter()).map(|(a, b)| (*a as i32 - *b as i32).abs()).sum::<i32>() > 90
-            })).max().unwrap();
-            let gap = (check.0 as f32 - label_end as f32) / scale;
-            // BL3732/BL3746 put the check 8 px after the label; BL4193 (design review 2 Dec 12:40, a later ruling) moved every profile check to ONE trailing column,
-            // "fixed x = row right edge - 16 - glyph width, not right after each label". What stays of the old bound is the floor: never closer than 8 px to the label.
-            assert!(gap >= 7.5, "scale {scale}: the check mark starts {gap} px after the label (never under 8 px)");
-            let to_edge = (pm.width() as f32 - check.1 as f32) / scale;
-            assert!((10.0..=24.0).contains(&to_edge), "scale {scale}: BL4193: the check sits in the trailing column, its ink ends {to_edge} px from the popover's right edge");
-            assert!(check_ink(&theme, &pm, 0, scale).is_none() && check_ink(&theme, &pm, 2, scale).is_none(), "only Balanced is checked");
+            let (pm, _lay) = render(&theme, scale, [0.0, 1.0, 0.0], None, 0, false);
+            // BL5125: the radio button's center is at x + w - 16 - 10 = pad + (PW - 2*pad) - 26 = PW - pad - 26.
+            // With pad=8, PW=280: center = 246. Radius 10, so ink spans 236..256.
+            let expected_center_x = PW - PAD - 26.0;
+            let radio_left = expected_center_x - 10.0;
+            let radio_right = expected_center_x + 10.0;
+            let check = check_ink(&theme, &pm, 1, scale).expect("Balanced has a radio button");
+            let check_start = check.0 as f32 / scale;
+            let check_end = check.1 as f32 / scale;
+            // The radio's ink should be within the expected trailing band.
+            assert!(check_start >= radio_left - 2.0, "scale {scale}: radio starts at {check_start}, expected near {radio_left}");
+            assert!(check_end <= radio_right + 2.0, "scale {scale}: radio ends at {check_end}, expected near {radio_right}");
+            // Only Balanced (index 1) should have the accent radio; Performance and Power Saver have muted rings only.
+            assert!(check_ink(&theme, &pm, 0, scale).is_none(), "Performance should not have accent radio");
+            assert!(check_ink(&theme, &pm, 2, scale).is_none(), "Power Saver should not have accent radio");
         }
     }
 }
 
-/// BL4041 (design), rendered at scale 2 through the production power-row painters: the Balanced row's check starts 8 px (at least) after the end of its label's
-/// ink; and the Battery saver's leaf, when the saver is off, is painted in the normal secondary icon colour, not the faint muted one.
+/// BL5125: the current profile uses a radio button at a fixed trailing position (center at w - 26, radius 10).
+/// This replaces the old BL4041 assertion about label-to-check gaps. The Battery saver leaf test remains below.
 #[test]
 fn bl4041_the_balanced_check_is_8_px_after_its_label() {
     for theme in [sankasi_ui::theme::Theme::dark(), sankasi_ui::theme::Theme::light()] {
         let scale = 2.0_f32;
-        let (with_check, lay) = render(&theme, scale, [0.0, 1.0, 0.0], None, 0, false);
-        let (blank, _) = render(&theme, scale, [0.0, 0.0, 0.0], None, 0, false);
-        let (c0, _c1) = check_ink(&theme, &with_check, 1, scale).expect("the check is painted");
-        // the label's last ink column on the check-less row
-        let clusters = ink_clusters(&blank, &lay, 1, scale, theme.panel);
-        let label_end = clusters.last().expect("the label").1;
-        let gap = (c0 as f32 - label_end as f32 - 1.0) / scale;
-        // BL4193 (design, 2 Dec 12:40, after BL3746): the check is in one trailing column; the floor of 8 px to the label remains
-        assert!(gap >= 7.5, "the check's ink starts {gap} px after the label's (never under 8 px)");
-        let to_edge = (with_check.width() as f32 - _c1 as f32) / scale;
-        assert!((10.0..=24.0).contains(&to_edge), "BL4193: the check sits in the trailing column, its ink ends {to_edge} px from the popover's right edge");
+        let (with_check, _lay) = render(&theme, scale, [0.0, 1.0, 0.0], None, 0, false);
+        // BL5125: verify the radio button is at the expected trailing position.
+        // Center = pad + (PW - 2*pad) - 16 - 10 = PW - pad - 26. With pad=8, PW=280: center = 246.
+        let expected_center_x = PW - PAD - 26.0;
+        let radio_left = expected_center_x - 10.0;
+        let radio_right = expected_center_x + 10.0;
+        let (c0, c1) = check_ink(&theme, &with_check, 1, scale).expect("the radio is painted");
+        let check_start = c0 as f32 / scale;
+        let check_end = c1 as f32 / scale;
+        assert!(check_start >= radio_left - 2.0, "radio starts at {check_start}, expected near {radio_left}");
+        assert!(check_end <= radio_right + 2.0, "radio ends at {check_end}, expected near {radio_right}");
     }
 }
 

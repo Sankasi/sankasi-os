@@ -113,11 +113,13 @@ fn bl1239_calendar_height_excludes_notifications() {
     let h = calendar_height(&content);
 
     // BL1257: reserve six rows even when this month needs only five.
-    // Expected: PAD + ROW_H(header) + 4(gap) + 22(weekdays) + 6*CAL_ROW_H(grid)
-    //         + 12(gap, BL3920) + ROW_H(date) + 4(gap) + 1(separator) + 8(gap) + PAD
-    //         + BL1707: the empty upcoming-events area, a section band, its header and one line saying there are none
-//         + BL4932: the Date & Time settings… link, a section gap and its 36 px row
-    let expected = (PAD + ROW_H + 4.0 + 22.0 + 6.0 * CAL_ROW_H + crate::popover_data::SPACE_STEP + crate::popover_data::CAL_DATE_LINE_H + 12.0 + 20.0 + 22.0 + crate::popover_data::SECTION_GAP + crate::popover_data::SETTINGS_LINK_H + PAD).ceil() as u32;
+    // BL5150: analog clock header (56 px) and dedicated date row (22 px) sit between
+    // the nav row and the weekday labels; the expected height must include them.
+    // Expected: PAD + ROW_H(nav) + 4(gap) + CAL_ANALOG_HEADER_H + CAL_DATE_ROW_H
+    //         + 22(weekdays) + 6*CAL_ROW_H(grid) + SPACE_STEP + CAL_DATE_LINE_H
+    //         + SECTION_GAP + 20(upcoming heading) + 22(empty message)
+    //         + BL4932: SETTINGS_LINK_H + PAD
+    let expected = (PAD + ROW_H + 4.0 + crate::popover_data::CAL_ANALOG_HEADER_H + crate::popover_data::CAL_DATE_ROW_H + 22.0 + 6.0 * CAL_ROW_H + crate::popover_data::SPACE_STEP + crate::popover_data::CAL_DATE_LINE_H + crate::popover_data::SECTION_GAP + 20.0 + 22.0 + crate::popover_data::SECTION_GAP + crate::popover_data::SETTINGS_LINK_H + PAD).ceil() as u32;
     assert_eq!(
         h, expected,
         "BL1239: calendar height {} must equal {} (no notification section)",

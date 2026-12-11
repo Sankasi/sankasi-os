@@ -490,5 +490,125 @@ def main():
     release_input_lock(lock_fd)
 
 
+# ---------------------------------------------------------------------------
+# BL5149: pointer daemon — one persistent uinput pointer device created before
+# the compositor starts, so libinput picks it up at seat0 enumeration time.
+# Accepts CLICK/MOVE/DRAG requests on SK_CLICKD_SOCK (default /tmp/sk-clickd.sock).
+# Without this, every click creates a new uinput device post-compositor-start
+# that libinput ignores, so bar popover clicks silently fail.
+# ---------------------------------------------------------------------------
+
+CLICK_SOCK = os.environ.get("SK_CLICKD_SOCK", "/tmp/sk-clickd.sock")
+
+
+def serve():
+    """Pointer daemon: one persistent uinput pointer, answering click requests on CLICK_SOCK."""
+    if not HAS_EVDEV:
+        print("sk-click.py --serve needs python3-evdev", file=sys.stderr)
+        sys.exit(1)
+    ptr = make_pointer()
+    try:
+        os.unlink(CLICK_SOCK)
+    except OSError:
+        pass
+    srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    srv.bind(CLICK_SOCK)
+    uid = int(os.environ.get("SUDO_UID", "0"))
+    gid = int(os.environ.get("SUDO_GID", "0"))
+    os.chown(CLICK_SOCK, uid, gid)
+    os.chmod(CLICK_SOCK, 0o660)
+    srv.listen(5)
+    print("sk-click.py: pointer daemon ready on " + CLICK_SOCK, flush=True)
+    while True:
+        conn, _ = srv.accept()
+        try:
+            line = conn.makefile().readline().strip()
+            if line == "STOP":
+                conn.sendall(b"OK\n")
+                conn.close()
+                break
+            parts = line.split()
+            cmd = parts[0].upper() if parts else ""
+            if cmd == "CLICK" and len(parts) >= 4:
+                x, y = int(parts[1]), int(parts[2])
+                btn = int(parts[3]) if len(parts) > 3 else e.BTN_LEFT
+                click_at(ptr, x, y, btn)
+                conn.sendall(b"OK\n")
+            elif cmd == "MOVE" and len(parts) >= 3:
+                x, y = int(parts[1]), int(parts[2])
+                move_to(ptr, x, y)
+                conn.sendall(b"OK\n")
+            elif cmd == "RIGHTCLICK" and len(parts) >= 3:
+                x, y = int(parts[1]), int(parts[2])
+                click_at(ptr, x, y, e.BTN_RIGHT)
+                conn.sendall(b"OK\n")
+            elif cmd == "DOUBLECLICK" and len(parts) >= 3:
+                x, y = int(parts[1]), int(parts[2])
+                click_at(ptr, x, y, e.BTN_LEFT)
+                time.sleep(0.12)
+                ptr.write(e.EV_KEY, e.BTN_LEFT, 1)
+                ptr.syn()
+                time.sleep(0.05)
+                ptr.write(e.EV_KEY, e.BTN_LEFT, 0)
+                ptr.syn()
+                conn.sendall(b"OK\n")
+            elif cmd == "DRAG" and len(parts) >= 5:
+                x1, y1, x2, y2 = int(parts[1]), int(parts[2]), int(parts[3]), int(parts[4])
+                ms = int(parts[5]) if len(parts) > 5 else 400
+                drag(ptr, x1, y1, x2, y2, ms)
+                conn.sendall(b"OK\n")
+            else:
+                conn.sendall(("ERR unknown command: {}\n".format(line)).encode())
+        except Exception as ex:
+            try:
+                conn.sendall(("ERR {}\n".format(ex)).encode())
+            except OSError:
+                pass
+        finally:
+            try:
+                conn.close()
+            except OSError:
+                pass
+    ptr.close()
+    try:
+        os.unlink(CLICK_SOCK)
+    except OSError:
+        pass
+
+
+def click_via_daemon(x, y, button_code=272):
+    """Send a click through the pointer daemon socket. Returns True on success."""
+    import socket as _socket
+    if not os.path.exists(CLICK_SOCK):
+        return False
+    try:
+        sock = _socket.socket(_socket.AF_UNIX, _socket.SOCK_STREAM)
+        sock.settimeout(5.0)
+        sock.connect(CLICK_SOCK)
+        msg = "CLICK {} {} {}\n".format(x, y, button_code).encode()
+        sock.sendall(msg)
+        resp = sock.recv(64)
+        sock.close()
+        return b"OK" in resp
+    except Exception:
+        return False
+
+
+if "--serve" in sys.argv:
+    serve()
+    sys.exit(0)
+
+if "--stop" in sys.argv:
+    try:
+        c = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        c.connect(CLICK_SOCK)
+        c.sendall(b"STOP\n")
+        c.makefile().readline()
+        c.close()
+    except OSError:
+        pass
+    sys.exit(0)
+
+
 if __name__ == "__main__":
     main()

@@ -92,10 +92,12 @@ pub fn draw_item(pm: &mut Pixmap, t: &mut TextRenderer, pal: &Palette, icon: Opt
     let shape = crate::popover_data::ItemShape { body_lines: v.lines.len().max(1), actions: v.actions.len(), reply: v.reply.is_some() };
     let parts = crate::popover_data::notif_item_parts(pw, top, shape, &label_w);
     let card_h = parts.card_bottom - (top + 1.0);
-    // BL4946: Liquid Glass card (owner reference liquid-glass.md): a translucent fill the backdrop reads through,
-    // a thin rim highlight along the top edge (brighter at the top-left, fading), a soft darker inner shadow at the
-    // bottom and the hairline; the icon stays flat (owner rule: flat icons, no glare).
-    fill_rounded_rect(pm, x, top + 1.0, w, card_h, 12.0, pal.hover, 0.55, scale);
+    // BL5169 (owner/card-glass-adopt-shell-cards): notification cards use card
+    // glass fill (material 4 from card-glass.md §1.1) instead of popover hover
+    // tint so NC content regions are frosted cards with clear gutters between
+    // them. The rim highlight and inner shadow remain for liquid glass depth.
+    let dark = pal.fg[0] as u32 + pal.fg[1] as u32 + pal.fg[2] as u32 > 384;
+    crate::draw::card_glass_fill(pm, x, top + 1.0, w, card_h, 12.0, dark, scale);
     fill_rounded_rect(pm, x + 3.0, top + 2.0, w - 6.0, 1.5, 0.75, [255, 255, 255], 0.30, scale);
     fill_rounded_rect(pm, x + 3.0, top + card_h - 3.5, w - 6.0, 1.5, 0.75, [0, 0, 0], 0.16, scale);
     ring_rounded_rect(pm, x, top + 1.0, w, card_h, 12.0, 1.0, pal.border, 0.5, scale);

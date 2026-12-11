@@ -5,3 +5,5 @@ pub mod layout;
 pub mod paint;
 pub mod view;
 pub mod window;
+#[cfg(test)]
+mod bl5172_tests;

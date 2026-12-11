@@ -48,6 +48,9 @@ mod net_error_banner;
 mod offline_banner;
 mod rollback;
 mod ui_browse;
+mod v3_discover;
+#[cfg(test)]
+mod bl5282_tests;
 mod ui_categories;
 mod ui_app_page;
 mod ui_gallery;
@@ -1024,10 +1027,11 @@ fn main() {
             // transparent (the Argb frame of `matte_frame`); not under Reduce transparency, nor where the compositor has no
             // vibrancy protocol (then the frame is the opaque glass-tint one, as before)
             let (lw, lh) = if unified { full.size() } else { renderer.size() };
-            // BL3973: combine sidebar (material 0) and chrome (material 1 = popover) vibrancy regions
-            // so the content area gets material.popover frost (blur 18, sat 0.95, tint alpha 0.68 dark).
+            // BL5167: combine sidebar (material 0) and card (material 4) vibrancy regions
+            // so the content area gets frosted card glass per docs/design/card-glass.md §1.1
+            // (blur 28/24, sat 1.5/1.3, tint [18,18,24]/[240,242,246], alpha 0.42/0.48).
             let mut regions = design::sidebar_vibrancy_regions(&theme, lw, lh);
-            regions.extend(design::chrome_vibrancy_regions(&theme, lw, lh));
+            regions.extend(design::card_vibrancy_regions(&theme, lw, lh));
             if window.set_vibrancy(&regions) && !regions.is_empty() {
                 vibrancy_supported = true;
             }
@@ -1628,6 +1632,21 @@ pub fn draw_frame_at(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, st
     let bg = sankasi_toolkit::window_focus::fill(theme.token("panel").unwrap_or(theme.panel), theme, now);
     buf.clear(bg);
 
+    // BL5225: the header area above the card vibrancy region uses the flat
+    // `surface` token (no frost) so it blends seamlessly with the title bar
+    // chrome per card-glass.md §3.3. The card vibrancy region starts at y=8
+    // (8 px clear gutter), so this fill covers rows 0..8 in the main content
+    // area (right of the sidebar). Category section headings inherit the
+    // parent card material from the vibrancy region beneath them.
+    {
+        let surface = theme.token("surface").unwrap_or(bg);
+        let sidebar_w = crate::browse_model::SIDEBAR_W as i32;
+        let header_h = 8u32; // matches card_vibrancy_regions top_margin
+        if w > sidebar_w as u32 && header_h > 0 {
+            buf.fill_rect(sidebar_w, 0, w - sidebar_w as u32, header_h, surface);
+        }
+    }
+
     // BL3004: when offline with cached content, show normal content with the
     // persistent offline banner at top and "Cached" badges on cards. Only fall
     // back to the full-page offline state when there is no cached catalogue.
@@ -2065,6 +2084,7 @@ mod tests {
                 custom_values: crate::store_core::appstream::CustomValuesWrapper { items: vec![] },
                 releases: Default::default(),
                 rating: 0.0,
+                sources: vec![],
             },
             AppInfo {
                 id: "editor".into(), name: "Text Editor".into(), summary: "Edit text".into(),
@@ -2078,6 +2098,7 @@ mod tests {
                 custom_values: crate::store_core::appstream::CustomValuesWrapper { items: vec![] },
                 releases: Default::default(),
                 rating: 0.0,
+                sources: vec![],
             },
         ];
         let catalog = Catalog::new(apps);
@@ -2386,6 +2407,7 @@ mod bl999_metapackage_tests {
             custom_values: crate::store_core::appstream::CustomValuesWrapper { items: vec![] },
             releases: Default::default(),
             rating: 0.0,
+            sources: vec![],
         }];
         let cat = Catalog::new(apps);
         let found = cat.find_by_package("sankasi-desktop-full");

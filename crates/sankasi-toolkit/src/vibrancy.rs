@@ -31,6 +31,9 @@ pub const MATERIAL_CHROME: u32 = 2;
 /// Uses `material.regular` tokens so the body carries the same saturated frost
 /// as the title bar chrome, with wallpaper colour bleed at a readable opacity.
 pub const MATERIAL_BODY: u32 = 3;
+/// BL5164 (owner/card-glass-material): frosted content cards inside windows.
+/// Gutters between cards stay clear glass. Values from docs/design/card-glass.md §1.1.
+pub const MATERIAL_CARD: u32 = 4;
 pub type Region = (i32, i32, u32, u32, u32);
 
 /// The local selection wash used on acrylic content surfaces.

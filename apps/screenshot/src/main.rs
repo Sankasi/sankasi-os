@@ -12,6 +12,8 @@ use std::fs;
 use std::io::{self, Write};
 #[cfg(test)]
 mod bl4904_tests;
+#[cfg(test)]
+mod bl5172_tests;
 use std::path::{Path, PathBuf};
 
 /// Screenshot capture mode.

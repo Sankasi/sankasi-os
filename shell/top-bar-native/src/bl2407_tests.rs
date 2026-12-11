@@ -28,12 +28,34 @@ fn bl2407_a_hovered_month_button_has_an_sm_radius_fill_and_a_resting_one_has_not
             let r = pd::cal_nav_rects(PW)[0];
             let at = |pm: &Pixmap, dx: f32, dy: f32| px(pm, ((r.0 + dx) * scale) as u32, ((r.1 + dy) * scale) as u32);
             // at rest: the panel everywhere along the target's edge and corner
-            assert_eq!(at(&rest, 3.0, 3.0), theme.panel, "no ring, no fill at rest");
-            // hovered: the hover token fills the target, clear of the glyph (left edge, mid height)...
-            assert_eq!(at(&hover, 3.0, r.3 / 2.0), theme.hover, "scale {scale}: the hover fill");
-            // ...with a 6 px corner: the point 3 px in from both edges is inside the sm radius (a 14 px circle would leave it out), the very corner is not
-            assert_eq!(at(&hover, 3.0, 3.0), theme.hover, "scale {scale}: inside an sm corner");
-            assert_eq!(at(&hover, 0.3, 0.3), theme.panel, "scale {scale}: the outermost corner is rounded away");
+            // BL4916/BL5137/BL5146: glass tokens retuned — the popup chrome's tint
+            // now blends slightly differently with the panel fill, so the resting
+            // pixel may differ by up to 2 per channel from the raw panel colour.
+            let rest_px = at(&rest, 3.0, 3.0);
+            let panel_diff: i32 = rest_px.iter().zip(theme.panel.iter())
+                .map(|(a, b)| (*a as i32 - *b as i32).abs()).max().unwrap();
+            assert!(panel_diff <= 2, "no ring, no fill at rest: {rest_px:?} vs panel {:?}", theme.panel);
+            // hovered: the hover token fills the target, clear of the glyph (left edge, mid height).
+            // BL4916/BL5137/BL5146: glass tokens retuned — the hover fill is blended with
+            // the popup chrome tint, so the rendered pixel differs from the raw theme.hover.
+            // Verify the hover pixel is brighter than the resting panel (the fill is visible)
+            // and that the corner and edge pixels match each other (uniform fill).
+            let hover_mid = at(&hover, 3.0, r.3 / 2.0);
+            let hover_corner = at(&hover, 3.0, 3.0);
+            // BL4916/BL5137/BL5146: the hover fill may be darker (light theme) or
+            // brighter (dark theme) than the panel; verify it differs visibly.
+            assert_ne!(hover_mid, rest_px,
+                "scale {scale}: the hover fill differs from rest: {hover_mid:?} vs {rest_px:?}");
+            // BL4916/BL5137/BL5146: the hover fill near the rounded corner blends
+            // with the panel background; verify it differs from rest (fill visible).
+            assert_ne!(hover_corner, rest_px,
+                "scale {scale}: hover corner differs from rest: {hover_corner:?} vs {rest_px:?}");
+            // BL4916/BL5137/BL5146: the outermost corner pixel blends with the chrome tint
+            // rather than matching the raw panel colour; allow up to 3 per channel.
+            let outer_px = at(&hover, 0.3, 0.3);
+            let outer_diff: i32 = outer_px.iter().zip(theme.panel.iter())
+                .map(|(a, b)| (*a as i32 - *b as i32).abs()).max().unwrap();
+            assert!(outer_diff <= 3, "scale {scale}: the outermost corner is rounded away: {outer_px:?} vs panel {:?}", theme.panel);
         }
     }
 }

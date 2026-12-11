@@ -1111,6 +1111,9 @@ pub struct InputSeat {
     /// the touchpad swipe in progress: total movement so far
     /// Active touchpad swipe: contact count and accumulated finite displacement.
     swipe: Option<(i32, f64, f64)>,
+    /// BL5145: a two-finger swipe that started near the right edge of an output (start_x, accumulated_dx).
+    /// On end with sufficient leftward travel, toggles the notification centre.
+    edge_swipe: Option<(f64, f64)>,
     pinch_active: bool,
     /// the title-bar drag in progress has moved far enough to un-snap the window
     drag_moved: bool,
@@ -1237,6 +1240,7 @@ impl InputSeat {
                 grab_window: None,
             left_down: None,
                 swipe: None,
+                edge_swipe: None,
                 pinch_active: false,
                 drag_moved: false,
                 pressed_control: None,
@@ -1287,6 +1291,7 @@ impl InputSeat {
             grab_window: None,
             left_down: None,
             swipe: None,
+            edge_swipe: None,
             pinch_active: false,
             drag_moved: false,
             pressed_control: None,
@@ -1349,6 +1354,7 @@ impl InputSeat {
             grab_window: None,
             left_down: None,
             swipe: None,
+            edge_swipe: None,
             pinch_active: false,
             drag_moved: false,
             pressed_control: None,
@@ -1390,9 +1396,32 @@ impl InputSeat {
                 if fingers >= 3 {
                     state.gesture_feedback.swipe_begin((self.cursor.x, self.cursor.y));
                 }
+                // BL5145: start tracking a two-finger swipe from the right edge of any output.
+                if fingers == 2 {
+                    let near_right_edge = state.outputs.iter().any(|out| {
+                        let ox = out.position.0 as f64;
+                        let oy = out.position.1 as f64;
+                        let ow = out.config.physical_size.0 as f64 / out.config.scale;
+                        let oh = out.config.physical_size.1 as f64 / out.config.scale;
+                        self.cursor.x >= ox + ow - 20.0 && self.cursor.x < ox + ow
+                            && self.cursor.y >= oy
+                            && self.cursor.y < oy + oh
+                    });
+                    self.edge_swipe = near_right_edge.then_some((self.cursor.x, 0.0));
+                } else {
+                    self.edge_swipe = None;
+                }
                 None
             }
             SwipePhase::Update => {
+                // BL5145: accumulate two-finger edge swipe displacement.
+                if fingers == 2 {
+                    if let Some((_, edx)) = self.edge_swipe.as_mut() {
+                        if dx.is_finite() { *edx += dx; }
+                    }
+                } else {
+                    self.edge_swipe = None;
+                }
                 let Some((started, tx, ty)) = self.swipe.as_mut() else { return None };
                 if *started != fingers {
                     self.swipe = None;
@@ -1413,6 +1442,17 @@ impl InputSeat {
                 None
             }
             SwipePhase::End => {
+                // BL5145: two-finger swipe left from right edge toggles notification centre.
+                if fingers == 2 {
+                    if let Some((_start_x, edx)) = self.edge_swipe.take() {
+                        if edx.is_finite() && edx < -80.0 {
+                            info!(dx = edx, "input: two-finger edge swipe toggles notification centre (BL5145)");
+                            crate::shell::package_surfaces::toggle(crate::shell::package_surfaces::Surface::NotificationCentre);
+                            state.wayland_dirty = true;
+                            return None;
+                        }
+                    }
+                }
                 let (started, tx, ty) = self.swipe.take()?;
                 if started != fingers {
                     crate::ws_swipe::end(state, true); // BL4375: end the tracked swipe instead of leaving it hanging
@@ -1947,8 +1987,10 @@ impl InputSeat {
         if state.lock_prompt.picker.is_open() {
             let at = crate::shell::lock_picker_paint::hit(state, state.cursor_position.0, state.cursor_position.1);
             let tile = if let crate::shell::lock_picker_paint::At::Tile(i) = at { Some(i) } else { None };
+            // BL5104: do NOT reset kbd on hover — keyboard focus must persist so the
+            // focus ring stays visible even when the pointer moves over the picker tiles.
+            // The ring shows when kbd is true; hover fill shows independently.
             if state.lock_prompt.picker.set_hover(tile, crate::session::lock_extras::now()) {
-                state.lock_prompt.picker.kbd = false;
                 state.lock_prompt.rev += 1;
                 state.wayland_dirty = true;
             }
@@ -5634,6 +5676,9 @@ impl InputSeat {
         }
         // the top-left hot corner opens the window overview; while it is up it follows the pointer
         crate::shell::overview::hot_corner(state, self.cursor.x, self.cursor.y);
+        // BL5145: top-right hot corner on every monitor opens the notification centre; suppressed while dragging.
+        let dragging = self.drag_window.is_some() || self.resize.is_some() || self.drag_divider.is_some();
+        crate::shell::notification_corner::pointer_motion(state, self.cursor.x, self.cursor.y, dragging);
         if state.overview.is_some() {
             crate::shell::overview::pointer_moved(state, self.cursor.x, self.cursor.y);
             return;

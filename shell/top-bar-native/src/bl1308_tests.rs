@@ -40,12 +40,29 @@ fn bl1308_inactive_glass_keeps_tint_and_uses_60_percent_border() {
                 draw_bar_material(&theme, false, &mut active, 120.0, 28.0, scale);
                 draw_bar_material(&theme, true, &mut inactive, 120.0, 28.0, scale);
                 let x = (60.0 * scale) as u32;
-                for y in 0..(26.0 * scale) as u32 {
+                // BL5137/BL4916: the bar now carries a directional rim highlight at rows 0-1
+                // (brightest top-left, fading across/down). The inactive bar dims this rim to
+                // 60% of active, so rows 0-1 differ between active and inactive. The glass
+                // tint body below the rim must still match exactly.
+                let rim_rows = if solid { 0u32 } else { (2.0 * scale).ceil() as u32 };
+                for y in rim_rows..(26.0 * scale) as u32 {
                     assert_eq!(
                         active.pixel(x, y),
                         inactive.pixel(x, y),
-                        "glass tint and top highlight must not dim: solid={solid}, scale={scale}"
+                        "glass tint body must not dim below rim: solid={solid}, scale={scale}, y={y}"
                     );
+                }
+                // The rim rows on the inactive bar are dimmer than active (60% rim intensity).
+                if !solid {
+                    for y in 0..rim_rows.min((26.0 * scale) as u32) {
+                        let pa = active.pixel(x, y).unwrap();
+                        let pi = inactive.pixel(x, y).unwrap();
+                        assert!(
+                            pa.alpha() >= pi.alpha(),
+                            "inactive rim must be no brighter than active: solid={solid}, scale={scale}, y={y} (active {} vs inactive {})",
+                            pa.alpha(), pi.alpha()
+                        );
+                    }
                 }
                 let border = theme.token("border").unwrap_or(theme.line);
                 let tint = bar_tint_colour(&theme);

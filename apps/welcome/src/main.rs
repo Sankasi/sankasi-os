@@ -86,6 +86,22 @@ fn main() {
     // BL3037: the window is published to AT-SPI so that a screen reader reads the steps and the Wi-Fi controls
     let mut a11y = sankasi_a11y::provider::Lazy::new("sankasi-welcome");
 
+    // BL5172 (owner/card-glass-adopt-system-dialogs): declare the dialog body as a frosted
+    // card region (material 4) per docs/design/card-glass.md §3.2 (Dialogs: dialog body card).
+    // Gutters between cards stay clear glass; window background stays clear.
+    {
+        let (rw, rh) = renderer.size();
+        let margin_x = 12u32;
+        let margin_top = 8u32;
+        let margin_bottom = 12u32;
+        let cw = rw.saturating_sub(margin_x * 2);
+        let ch = rh.saturating_sub(margin_top + margin_bottom);
+        if cw > 0 && ch > 0 {
+            window.set_vibrancy(&[(margin_x as i32, margin_top as i32, cw, ch, sankasi_toolkit::vibrancy::MATERIAL_CARD)]);
+        } else {
+            window.set_vibrancy(&[]);
+        }
+    }
     // BL4416: the window is glass: the one toolkit helper draws it twice (root black, white) and presents the alpha frame
     if !sankasi_toolkit::vibrancy::present_glass(&mut window, &mut renderer, &mut glass_white, &theme, |b, t| state.draw(b, t, &mut font)) {
         state.draw(&mut renderer, &theme, &mut font);
@@ -259,3 +275,4 @@ fn reduce_motion() -> bool {
         .and_then(|v| v.get("reduce_motion").and_then(|b| b.as_bool()))
         .unwrap_or(false)
 }
+mod bl5172_tests;

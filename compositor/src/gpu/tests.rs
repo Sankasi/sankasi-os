@@ -39,6 +39,7 @@ mod glass_applied;
 mod bl1639;
 mod bl1877;
 mod bl2351;
+mod bl5203;
 mod bl1871;
 mod bl2163;
 mod bl1983;

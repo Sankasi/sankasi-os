@@ -1,6 +1,7 @@
 //! The real ringer: the compositor's wake-screen trigger, the alert sound, and a notification on the session's service with Snooze and
 //! Dismiss; `wait_for_answer` keeps the process for a minute to hear which was clicked.
 
+use chrono::Timelike;
 use sankasi_clock::alarms::{Alarms, Ring, Ringer};
 use std::collections::HashMap;
 use std::path::Path;
@@ -36,7 +37,8 @@ impl Ringer for System {
         let conn = Connection::session().map_err(|e| e.to_string())?;
         let proxy = Proxy::new(&conn, SERVICE, PATH, SERVICE).map_err(|e| e.to_string())?;
         let title = if r.label.is_empty() { "Alarm".to_string() } else { r.label.clone() };
-        let body = r.at.format("%H:%M").to_string();
+        // BL5175: shared 12/24-hour formatter (default 12-hour per owner preference).
+ let body = sankasi_ui::time_format::format_time_from_parts(r.at.hour(), r.at.minute());
         let actions = vec!["snooze", "Snooze", "dismiss", "Dismiss"];
         let mut hints: HashMap<&str, Value> = HashMap::new();
         hints.insert("desktop-entry", Value::from("sankasi-clock"));

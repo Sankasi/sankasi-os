@@ -160,6 +160,13 @@ pub fn render_svg_data(data: &[u8], logical: u32, scale: u32, tint: [u8; 3]) -> 
     render_data(data, true, logical, scale.max(1), tint)
 }
 
+/// BL5128: render an embedded colour SVG (gradients, multi-colour paths) without
+/// forcing every pixel to the tint colour. Use this for icons like folder-documents-color
+/// that carry their own palette; `render_svg_data` is for symbolic/monochrome icons.
+pub fn render_color_svg_data(data: &[u8], logical: u32, scale: u32) -> Option<IconBitmap> {
+    render_data(data, false, logical, scale.max(1), [0, 0, 0])
+}
+
 fn render_data(data: &[u8], symbolic: bool, logical: u32, scale: u32, tint: [u8; 3]) -> Option<IconBitmap> {
     let px = logical * scale;
     if px == 0 {

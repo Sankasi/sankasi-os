@@ -424,7 +424,8 @@ const TOPIC_TITLE_SIZE: f32 = 15.0;
 const TOPIC_DESC_SIZE: f32 = 13.0;
 const ROW_HEIGHT: i32 = 48;
 const CONTENT_PAD: i32 = 16;
-const SIDEBAR_W: i32 = 280;
+/// BL5171: sidebar width exported so main.rs can declare the sidebar card region.
+pub const SIDEBAR_W: i32 = 280;
 /// BL4990: height of the visible search field band at the top of the sidebar.
 const SEARCH_FIELD_H: i32 = 36;
 /// BL4990: evdev keycode for Escape (leaves the search field).

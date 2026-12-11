@@ -85,11 +85,16 @@ fn bl2374_the_notification_popover_has_the_inset_edge_definition_stroke() {
     for dark in [true, false] {
         let theme = if dark { Theme::dark() } else { Theme::light() };
         let (pm, _) = popover(&theme);
-        let m = &sankasi_ui::theme::tokens()["material"]["notification"];
+        // BL5137/BL4916/BL5146: the notification popover uses the "popover" material (not "notification"),
+        // and glass tokens were retuned — tint_alpha is now 0.40 for both themes.
+        let m = &sankasi_ui::theme::tokens()["material"]["popover"];
         let mode = if dark { "dark" } else { "light" };
         let edge = m["edge_definition"][mode].as_f64().unwrap();
-        assert_eq!(edge, if dark { 0.10 } else { 0.14 }, "rev1 4.2: edge_definition 0.10 dark / 0.14 light");
+        assert_eq!(edge, if dark { 0.10 } else { 0.14 }, "BL5137: edge_definition 0.10 dark / 0.14 light");
         let tint = m["tint_alpha"][mode].as_f64().unwrap();
+        // BL5137: tint_alpha retuned to 0.40 for both dark and light (was 0.34/0.38).
+        // BL5065: tint_alpha raised to 0.60 so window text behind a popover is never legible.
+ assert_eq!(tint, 0.60, "BL5065: popover tint_alpha is 0.60 for both themes");
         // the stroke is inset 1 px (row 1): its alpha is the tint with the stroke over it; row 0 is the tint alone, row 2 too
         let a = |y: u32| pm.pixel(pm.width() / 2, y).unwrap().alpha() as f64 / 255.0;
         let want = tint + edge * (1.0 - tint);

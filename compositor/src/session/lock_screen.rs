@@ -437,9 +437,11 @@ pub fn lifecycle_step(state: &mut CompositorState, lock_controller: &mut Option<
     }
 }
 
-/// Format the current local time as HH:MM for the lock screen clock display.
-/// Public so the shell renderer can use it as a fallback when the controller
-/// is not yet available (BL273: fixes UTC clock on lock screen).
+/// BL5175 (reopened): format the current local time as h:mm AM/PM (12-hour,
+/// no leading zero on the hour) for the lock screen clock display. Owner
+/// preference is 12-hour everywhere; this matches the shared formatter in
+/// sankasi-ui. Public so the shell renderer can use it as a fallback when
+/// the controller is not yet available (BL273: fixes UTC clock on lock screen).
 pub fn format_clock() -> String {
     // Use libc localtime_r to get local time without pulling in chrono.
     // Falls back to UTC if localtime fails (should never happen on Linux).
@@ -450,16 +452,17 @@ pub fn format_clock() -> String {
     let secs = since_epoch.as_secs() as libc::time_t;
     let mut tm: libc::tm = unsafe { std::mem::zeroed() };
     let tm_ptr = unsafe { libc::localtime_r(&secs, &mut tm) };
-    if tm_ptr.is_null() {
+    let (hours, minutes) = if tm_ptr.is_null() {
         // Fallback to UTC arithmetic if localtime_r fails.
         let total_secs = since_epoch.as_secs();
-        let hours = ((total_secs / 3600) % 24) as u32;
-        let minutes = ((total_secs / 60) % 60) as u32;
-        return format!("{hours:02}:{minutes:02}");
-    }
-    let hours = tm.tm_hour as u32;
-    let minutes = tm.tm_min as u32;
-    format!("{hours:02}:{minutes:02}")
+        (((total_secs / 3600) % 24) as u32, ((total_secs / 60) % 60) as u32)
+    } else {
+        (tm.tm_hour as u32, tm.tm_min as u32)
+    };
+    // BL5175: 12-hour format with no leading zero, matching sankasi_ui::time_format.
+    let h12 = match hours % 12 { 0 => 12, h => h };
+    let ampm = if hours < 12 { "AM" } else { "PM" };
+    format!("{}:{:02} {}", h12, minutes, ampm)
 }
 
 /// CA1: the lock screen's date line ("Wednesday, November 25") in local time. It was a fixed string

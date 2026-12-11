@@ -63,6 +63,62 @@ fn pane_of(label: &str) -> usize {
     crate::state::PANELS.iter().position(|p| p.label() == label).unwrap_or_else(|| panic!("no pane {label}"))
 }
 
+/// BL5113 (loop24/settings-footer-still-occludes, P0): glass review 2026-12-09-1901 found
+/// the fixed Settings footer covering content on Displays scale/workspace, Sound input volume,
+/// and Appearance Fonts at the 960x540 review viewport. Root cause was draw_appearance missing
+/// a note_bottom call after the APP THEME card, so content_bottom() didn't account for it and
+/// the scroll clamp let content slide under the footer. This test pins the fix at the exact
+/// review viewport size for every page with a Reset footer band.
+#[test]
+fn bl5113_footer_clears_at_review_viewport_960x540() {
+    use sankasi_toolkit::icons::IconCache;
+    use sankasi_toolkit::render::{Renderer, u32_to_rgb};
+    use sankasi_toolkit::text::FontCache;
+    use sankasi_ui::theme::Theme;
+
+    let mut theme = Theme::dark();
+    theme.reduce_motion = true;
+    // Review viewport from glass review 2026-12-09-1901.
+    let (w, h) = (960i32, 540i32);
+    let side = crate::layout::sidebar_w() as i32;
+    let content_x0 = side + 32;
+    let content_x1 = content_x0 + (w - side - 64).min(crate::search_view::MAX_CONTENT_W as i32);
+    let k = 2usize;
+    let mut worst: Vec<String> = vec![];
+    let labels: Vec<&str> = crate::state::PANELS.iter().map(|p| p.label()).collect();
+    for label in labels {
+        if crate::panels::is_restricted_pane(crate::state::PANELS[pane_of(label)]) { continue; }
+        let mut state = crate::SettingsState::new();
+        state.set_active_panel(pane_of(label));
+        let (mut font, mut icons) = (FontCache::new(13.0), IconCache::new());
+        let mut fm = crate::FocusManager::new();
+        let mut buf = Renderer::new_scaled_f(w as u32, h as u32, 2.0);
+        crate::draw_frame(&mut buf, &theme, &mut font, &mut icons, &state, &mut fm);
+        // Scroll to end until the offset sits at the shipped clamp.
+        for _ in 0..40 {
+            state.scroll_by(1_000_000);
+            crate::draw_frame(&mut buf, &theme, &mut font, &mut icons, &state, &mut fm);
+            if state.scroll_offset() == state.max_scroll() { break; }
+        }
+        let footer = if crate::pane_reset::has_reset(label) { crate::panels::links_ui::FOOTER_H } else { 0 };
+        let gap_needed = if footer > 0 { 16 } else { 0 };
+        let band_top = h - footer;
+        let (bw, _) = buf.size_px();
+        let px = |x: usize, y: usize| u32_to_rgb(buf.pixels()[y * bw as usize + x]);
+        let gutter = |y: usize| px((side as usize + 8) * k, y);
+        let ink = |y: usize| (content_x0 as usize * k..content_x1 as usize * k).step_by(2).any(|x| {
+            let (p, g) = (px(x, y), gutter(y));
+            (0..3).map(|c| (p[c] as i32 - g[c] as i32).abs()).sum::<i32>() > 24
+        });
+        let last = (0..band_top as usize * k - 2).rev().find(|&y| ink(y)).map(|y| (y + 1) as f32 / k as f32).unwrap_or(0.0);
+        let clear = band_top as f32 - last;
+        if clear < gap_needed as f32 - 0.5 {
+            worst.push(format!("{label}: {clear:.1} px above the band, needs {gap_needed}"));
+        }
+    }
+    assert!(worst.is_empty(), "BL5113: pages whose last control is not footer+16 clear at 960x540 end-of-scroll: {worst:?}");
+}
+
 /// The content plane is a distinct glass layer: on a glass pass it carries real alpha
 /// (the black/white passes differ there), at the shared BACKING_CONTENT strength -
 /// weaker than the sidebar's layer, stronger than the bare acrylic page used to be.

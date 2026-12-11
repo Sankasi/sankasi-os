@@ -24,7 +24,7 @@ fn bl2719_the_security_string_says_whether_a_network_is_enterprise() {
 
 #[test]
 fn bl2719_the_control_centre_list_marks_enterprise_networks_and_the_dialog_opens_with_the_ssid() {
-    let d = DetailData { outputs: vec![], networks: nets(), wifi_on: true, bt_devices: vec![], bt_on: false, night: Default::default() };
+    let d = DetailData { outputs: vec![], networks: nets(), wifi_on: true, bt_devices: vec![], bt_on: false, night: Default::default(), audio_sinks: vec![] };
     let rows = build_detail(Tile::Wifi, &d);
     let by = |name: &str| rows.iter().find(|r| r.label == name).expect(name);
     assert!(matches!(by("Corp").action, DetailAction::WifiNetwork { enterprise: true, connected: false, .. }));

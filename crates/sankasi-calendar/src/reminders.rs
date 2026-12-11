@@ -4,7 +4,7 @@
 
 use crate::event::*;
 use crate::store::Store;
-use chrono::Duration;
+use chrono::{Duration, Timelike};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -48,7 +48,16 @@ pub const SUSPEND_DELTA_SECS: i64 = 60;
 
 impl Reminder {
     pub fn notification(&self) -> Notification {
-        let when = if self.start.date() == self.end.date() { format!("{}\u{2013}{}", self.start.format("%H:%M"), self.end.format("%H:%M")) } else { self.start.format("%a %-d %b %H:%M").to_string() };
+        // BL5175: shared 12/24-hour formatter (default 12-hour per owner preference).
+ let when = if self.start.date() == self.end.date() {
+ format!("{}\u{2013}{}",
+ sankasi_ui::time_format::format_time_from_parts(self.start.hour(), self.start.minute()),
+ sankasi_ui::time_format::format_time_from_parts(self.end.hour(), self.end.minute()))
+ } else {
+ format!("{} {}",
+ self.start.format("%a %-d %b"),
+ sankasi_ui::time_format::format_time_from_parts(self.start.hour(), self.start.minute()))
+ };
         let mut body = when;
         if !self.location.trim().is_empty() {
             body.push_str(&format!(" \u{b7} {}", self.location.trim()));
@@ -57,7 +66,8 @@ impl Reminder {
         if self.missed_due_to_sleep {
             body.push_str(&format!(
                 "\n\nAlarm missed due to sleep (scheduled for {}).",
-                self.fire_at.format("%H:%M")
+                // BL5175: shared 12/24-hour formatter.
+ sankasi_ui::time_format::format_time_from_parts(self.fire_at.hour(), self.fire_at.minute())
             ));
         }
         Notification { summary: self.title.clone(), body, actions: vec![("snooze".into(), format!("Snooze {SNOOZE_MINUTES} min"))] }

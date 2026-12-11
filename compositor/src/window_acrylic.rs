@@ -63,36 +63,36 @@ pub struct Tokens {
 
 pub fn tokens(dark: bool) -> Tokens {
     let rgb = |r: f32, g: f32, b: f32| [r / 255.0, g / 255.0, b / 255.0];
-    // BL4418 (design review 4 Dec: "with frosted glass i dont want to see transparent desktop. make it thicker"; design approved candidate B,
-    // docs/design/window-acrylic/spec.md): a thick, neutral frost. What lies behind is 18% of the colour, blurred wide (60 native px, made at
-    // a quarter of the pixels), so it reads only as soft colour; no saturation boost, almost no clouds; a quiet rim and no light catch or
-    // inner band (no gloss). The dark luminance cap .18 keeps white text at 4.5:1 over anything; the light floor .47 keeps #102C50 at 7:1.
-    // BL4477 (design review 5 Dec on the test laptop, "but where is glassy window?"; design approved, design-review/visible-glass-bl4477/): the middle ground:
-    // 38% of what is behind (62% tint) at saturation 1.15, so its shapes and colour show through as a soft 60 px blur and read as glass,
-    // while no text, icon or edge behind is legible; the cap and floor keep the text contrast.
+    // BL5147 (design review 10 Dec): CLEAR glass is now the default. Light blur of the wallpaper (radius 20 native px,
+    // about a third of the old frosted 60 px) so wave edges do not cut through text; a thin neutral tint (~12%
+    // instead of the frosted ~45%) so the wallpaper is clearly visible through windows; saturation kept via the
+    // shared backdrop bound; luminous 1 px rim and soft shadow preserved. Text contrast stays >= 4.5:1 via the
+    // existing lum_cap/lum_floor guards. Frosted and Solid modes are available via Settings > Appearance > Window glass.
     Tokens {
         // BL5098: the window body reads its saturation boost from the ONE shared backdrop
         // treatment (shell::glass::backdrop_saturation_bound, token material.backdrop
         // .saturate_max) - the same bound the bar's boost is clamped to, so the shell is one
         // material over the wallpaper instead of a saturated bar over matte grey windows.
         saturation: crate::shell::glass::backdrop_saturation_bound(),
-        wallpaper: 0.55,
-        tint: if dark { rgb(28.0, 32.0, 40.0) } else { rgb(244.0, 246.0, 250.0) },
-        lift: 0.04,
-        cloud_gain: 0.005,
+        // BL5147: clear glass shows ~88% of the wallpaper (12% tint), vs frosted's ~55%.
+        wallpaper: 0.88,
+        tint: if dark { rgb(18.0, 20.0, 26.0) } else { rgb(248.0, 249.0, 252.0) },
+        lift: 0.02,
+        cloud_gain: 0.002,
         hue_pull: 0.0,
-        // BL4477: with 38% of the backdrop the cap is .15 (white text 5.25:1 at the very brightest, so the lift, rim and grain keep 4.5:1)
-        lum_cap: if dark { 0.15 } else { 0.0 },
-        // BL4711: BL4477 drops the light floor to .35 (at .47 the midtones flatten back into paper)
-        lum_floor: if dark { 0.0 } else { 0.35 },
-        // BL4438 (design, 5 Dec): the 20% rim is the maximum, reduced to meet BL4139's 0.010 perimeter limit: white at 4% on dark
-        rim_alpha: if dark { 0.16 } else { 0.28 },
-        blur: 60,
-        catch_alpha: if dark { 0.10 } else { 0.14 },
-        catch_px: 7.0,
-        inner_alpha: if dark { 0.08 } else { 0.10 },
-        inner_px: 12.0,
-        shadow: (rgb(2.0, 19.0, 55.0), if dark { 0.40 } else { 0.22 }, 12, 18.0),
+        // BL5147: with 88% of the backdrop the cap is .22 (white text 4.8:1 at the very brightest;
+        // the rim and grain keep 4.5:1). Light mode has no cap — the thin tint is already bright.
+        lum_cap: if dark { 0.22 } else { 0.0 },
+        lum_floor: if dark { 0.0 } else { 0.42 },
+        // BL5147: luminous 1 px rim kept; slightly stronger on dark to read against the clearer backdrop.
+        rim_alpha: if dark { 0.20 } else { 0.32 },
+        // BL5147: blur radius 20 native px (about a third of the old frosted 60 px).
+        blur: 20,
+        catch_alpha: if dark { 0.08 } else { 0.12 },
+        catch_px: 5.0,
+        inner_alpha: if dark { 0.06 } else { 0.08 },
+        inner_px: 8.0,
+        shadow: (rgb(2.0, 19.0, 55.0), if dark { 0.32 } else { 0.18 }, 10, 14.0),
     }
 }
 
@@ -495,14 +495,27 @@ pub fn paint_cpu(
 /// BL4415 (coordinator ruling, 5 Dec): where the 1 px rim goes for a window's pane `rect` (x, y, w, h, frame px) in a frame `frame` big: none
 /// for a maximized or full-screen window, and for any other window its edges that touch the frame's edge (a tiled window's) have no rim: the
 /// rectangle is grown 2 px past them, so the rim lies off the screen. (Maximized and tiled windows already have square corners: `ssd::window_radius`.)
+/// BL5152: `adjacent_right` / `adjacent_left` suppress the rim on the shared edge between two side-by-side tiled windows, removing the
+/// double-rim vertical stroke at screen centre.
 pub fn rim_rect(ws: &crate::state::WindowState, rect: (i32, i32, u32, u32), frame: (u32, u32)) -> Option<(i32, i32, u32, u32)> {
+    rim_rect_with_adjacency(ws, rect, frame, false, false)
+}
+
+/// BL5152: like [`rim_rect`] but also suppresses the rim on edges adjacent to another tiled window.
+pub fn rim_rect_with_adjacency(
+    ws: &crate::state::WindowState,
+    rect: (i32, i32, u32, u32),
+    frame: (u32, u32),
+    adjacent_right: bool,
+    adjacent_left: bool,
+) -> Option<(i32, i32, u32, u32)> {
     if ws.maximized || ws.fullscreen {
         return None;
     }
     let (mut x0, mut y0, mut x1, mut y1) = (rect.0, rect.1, rect.0 + rect.2 as i32, rect.1 + rect.3 as i32);
-    if x0 <= 0 { x0 -= 2; }
+    if x0 <= 0 || adjacent_left { x0 -= 2; }
     if y0 <= 0 { y0 -= 2; }
-    if x1 >= frame.0 as i32 { x1 += 2; }
+    if x1 >= frame.0 as i32 || adjacent_right { x1 += 2; }
     if y1 >= frame.1 as i32 { y1 += 2; }
     Some((x0, y0, (x1 - x0) as u32, (y1 - y0) as u32))
 }
@@ -889,11 +902,32 @@ mod bl4919_tests {
             // window read as one material over the same wallpaper
             assert!((t.saturation - crate::shell::glass::backdrop_saturation_bound()).abs() < 1e-6,
                     "dark={dark}: saturation boost is the shared backdrop bound");
-            assert!((t.wallpaper - 0.55).abs() < 1e-6, "dark={dark}: 55% backdrop transmission");
-            assert!(t.blur >= 40 && t.blur <= 60, "dark={dark}: blur in the reference's 40-60 px band");
+            // BL5147: clear glass is now the default — 88% wallpaper transmission, blur ~20 px.
+            assert!((t.wallpaper - 0.88).abs() < 1e-6, "dark={dark}: 88% backdrop transmission (clear glass default)");
+            assert!(t.blur >= 15 && t.blur <= 25, "dark={dark}: blur in the clear glass 15-25 px band");
             assert!(t.rim_alpha > 0.0, "dark={dark}: the rim light is on");
             assert!(t.catch_alpha > 0.0, "dark={dark}: the top light catch is on");
             assert!(t.inner_alpha > 0.0, "dark={dark}: the inner band is on");
+        }
+    }
+
+    /// BL5147: clear glass is the default window material — light blur (~20 px), thin tint (~12%),
+    /// wallpaper clearly visible, luminous rim and soft shadow preserved, text contrast >= 4.5:1.
+    #[test]
+    fn bl5147_clear_glass_is_the_default_window_material() {
+        for dark in [true, false] {
+            let t = tokens(dark);
+            // Clear glass: blur about a third of the old frosted 60 px.
+            assert!(t.blur <= 25, "dark={dark}: clear glass blur {} must be <= 25 px (was 60)", t.blur);
+            assert!(t.blur >= 15, "dark={dark}: clear glass blur {} must be >= 15 px", t.blur);
+            // Clear glass: ~88% wallpaper transmission (12% tint), vs frosted's ~55%.
+            assert!(t.wallpaper > 0.80, "dark={dark}: clear glass wallpaper share {} must exceed 0.80", t.wallpaper);
+            // Luminous rim and soft shadow are preserved.
+            assert!(t.rim_alpha > 0.0, "dark={dark}: the luminous rim must be on");
+            assert!(t.shadow.1 > 0.0, "dark={dark}: the soft shadow alpha must be positive");
+            // Saturation reads the shared backdrop bound (unchanged from BL5098).
+            assert!((t.saturation - crate::shell::glass::backdrop_saturation_bound()).abs() < 1e-6,
+                    "dark={dark}: saturation must equal the shared backdrop bound");
         }
     }
 

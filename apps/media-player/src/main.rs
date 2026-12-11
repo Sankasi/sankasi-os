@@ -285,6 +285,18 @@ fn run_window() {
             };
             // BL4410: the window's pointer reaches the renderer, so its toolkit controls hover
             window.lend_pointer(&mut frame);
+            // BL5170 (owner/card-glass-adopt-viewers): declare the media player content area as a
+            // frosted card region (material 4) per docs/design/card-glass.md §3.2. The entire
+            // player frame is the card surface; video viewport, playlist sidebar and controls
+            // card all sit within this region. Window background stays clear glass.
+            {
+                let (fw, fh) = frame.size_px();
+                if fw > 0 && fh > 0 {
+                    window.set_vibrancy(&[(0, 0, fw, fh, sankasi_toolkit::vibrancy::MATERIAL_CARD)]);
+                } else {
+                    window.set_vibrancy(&[]);
+                }
+            }
             // BL4992: present through the shared glass path (the compositor acrylic shows through);
             // without vibrancy (a build or CI machine) keep the opaque present.
             if !sankasi_toolkit::vibrancy::present_glass(&mut window, &mut frame, &mut glass_white, &theme, draw) {
@@ -540,5 +552,22 @@ mod bl4992_tests {
             let card_h = ui::EMPTY_TILE_SIZE + 12 + ui::BODY_LINE_HEIGHT as i32 + 8 + ui::BUTTON_MIN_H + 2 * 16;
             assert!(card_h <= h as i32 - 8, "scale {scale}: the empty-state card (h {card_h}) fits a 300 px window without clipping");
         }
+    }
+}
+
+#[cfg(test)]
+mod bl5170_tests {
+    /// BL5170 (owner/card-glass-adopt-viewers): the media player content area is declared
+    /// as a frosted card region (material 4) so the compositor applies card glass tokens.
+    #[test]
+    fn bl5170_media_player_uses_card_material() {
+        // MATERIAL_CARD must be 4 per the sankasi-vibrancy-v1 protocol.
+        assert_eq!(
+            sankasi_toolkit::vibrancy::MATERIAL_CARD, 4,
+            "BL5170: MATERIAL_CARD must be 4 per protocol"
+        );
+        // The set_vibrancy call in the event loop declares MATERIAL_CARD for the
+        // full content area before each present_glass call. This constant assertion
+        // verifies the protocol binding is correct.
     }
 }

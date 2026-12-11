@@ -543,6 +543,38 @@ pub fn draw_field_capsule(buf: &mut Renderer, rect: (i32, i32, i32, i32), fill: 
     crate::focus::draw_rounded_ring_rect(buf, x as f32, y as f32, w as f32, h as f32, r, spec::border(), border);
 }
 
+/// BL5155: a glass-style button body for transparent surfaces. Uses the shared
+/// glass_control style (translucent fill, rim highlight, active wash) instead
+/// of the opaque raised face. `active` lifts the fill toward white so the
+/// focused/pressed button reads clearly against its inactive siblings.
+pub fn draw_glass_button_body(buf: &mut Renderer, theme: &Theme, x: i32, y: i32, w: i32, h: i32, active: bool) {
+    if w <= 0 || h <= 0 { return; }
+    let base = theme.token("surface_variant").unwrap_or_else(|| raised(theme));
+    let r = (h as f32 / 2.0).max(spec::radius("control"));
+    crate::glass::glass_control(buf, x, y, w as u32, h as u32, r, base, active);
+}
+
+/// BL5155: a glass-style capsule field for transparent surfaces. Uses the
+/// shared glass_control style instead of the flat alpha-blended fill.
+/// `active` adds the white wash so the focused field reads as "on".
+pub fn draw_glass_field_capsule(buf: &mut Renderer, rect: (i32, i32, i32, i32), base_fill: [u8; 3], active: bool) {
+    // BL4410: the pointer over editable text wears the I-beam
+    crate::hover::cursor_region(rect, crate::hover::Cursor::Text);
+    let (x, y, w, h) = rect;
+    if w <= 0 || h <= 0 { return; }
+    let r = h as f32 / 2.0;
+    crate::glass::glass_control(buf, x, y, w as u32, h as u32, r, base_fill, active);
+}
+
+/// BL5155: a glass-style tab for transparent surfaces. Draws the shared glass
+/// control style with `active` true for the selected tab and false for others.
+pub fn draw_glass_tab(buf: &mut Renderer, theme: &Theme, x: i32, y: i32, w: i32, h: i32, active: bool) {
+    if w <= 0 || h <= 0 { return; }
+    let base = theme.token("surface_variant").unwrap_or_else(|| raised(theme));
+    let r = (h as f32 / 2.0).max(spec::radius("control"));
+    crate::glass::glass_control(buf, x, y, w as u32, h as u32, r, base, active);
+}
+
 /// A text field body (the field role radius, a 1 px border in `border` or the accent when `active`, the field fill).
 /// BL4380: an active field is unmistakable — outside its border sits a 3 px ring in the accent at 50% alpha, following
 /// the field radius (macOS-like), and the fill lifts one step toward `raised`.
@@ -2793,5 +2825,67 @@ mod bl4947_tests {
             (0..3).all(|k| (c[k] as i32 - track_bg[k] as i32).abs() <= 6)
         }).collect();
         assert!(cap_rows.len() < rows.len(), "BL4947: the track end is a rounded cap: {} vs {}", cap_rows.len(), rows.len());
+    }
+}
+
+#[cfg(test)]
+mod bl5155_tests {
+    use super::*;
+    use crate::render::{Renderer, u32_to_rgb};
+    use crate::theme::Theme;
+
+    /// BL5155: draw_glass_button_body paints a translucent glass fill with rim
+    /// highlight on a Renderer buffer, distinct from the opaque raised face.
+    #[test]
+    fn bl5155_draw_glass_button_body_paints_glass_fill_and_rim() {
+        let theme = Theme::dark();
+        let mut buf = Renderer::new(200, 60);
+        buf.clear(theme.bg);
+        draw_glass_button_body(&mut buf, &theme, 10, 10, 80, 36, false);
+        let px = |x: usize, y: usize| u32_to_rgb(buf.pixels()[y * 200 + x]);
+        // Centre pixel is tinted by the glass fill (not the background).
+        let centre = px(50, 28);
+        let bg = theme.bg;
+        let tinted = (0..3).any(|c| (centre[c] as i32 - bg[c] as i32).abs() > 10);
+        assert!(tinted, "BL5155: glass button body tints the centre pixel: {centre:?} vs bg {bg:?}");
+        // Rim highlight: top edge pixel is brighter than mid-control.
+        let top = px(50, 12);
+        let mid = px(50, 28);
+        let top_lum = top[0] as i32 + top[1] as i32 + top[2] as i32;
+        let mid_lum = mid[0] as i32 + mid[1] as i32 + mid[2] as i32;
+        assert!(top_lum >= mid_lum, "BL5155: rim highlight makes top brighter ({top_lum} vs {mid_lum})");
+    }
+
+    /// BL5155: draw_glass_field_capsule paints a glass-style capsule field
+    /// with active wash when focused.
+    #[test]
+    fn bl5155_draw_glass_field_capsule_active_is_brighter_than_inactive() {
+        let theme = Theme::dark();
+        let base = theme.token("input").unwrap_or(theme.bg);
+        let mut off = Renderer::new(200, 60);
+        off.clear(theme.bg);
+        draw_glass_field_capsule(&mut off, (10, 10, 120, 36), base, false);
+        let mut on = Renderer::new(200, 60);
+        on.clear(theme.bg);
+        draw_glass_field_capsule(&mut on, (10, 10, 120, 36), base, true);
+        let off_c = u32_to_rgb(off.pixels()[28 * 200 + 70]);
+        let on_c = u32_to_rgb(on.pixels()[28 * 200 + 70]);
+        let off_lum = off_c[0] as i32 + off_c[1] as i32 + off_c[2] as i32;
+        let on_lum = on_c[0] as i32 + on_c[1] as i32 + on_c[2] as i32;
+        assert!(on_lum > off_lum, "BL5155: active glass field is brighter ({on_lum} vs {off_lum})");
+    }
+
+    /// BL5155: draw_glass_tab paints a glass-style tab with active state.
+    #[test]
+    fn bl5155_draw_glass_tab_selected_is_distinct_from_unselected() {
+        let theme = Theme::dark();
+        let mut buf = Renderer::new(300, 60);
+        buf.clear(theme.bg);
+        draw_glass_tab(&mut buf, &theme, 10, 10, 80, 32, false);
+        draw_glass_tab(&mut buf, &theme, 100, 10, 80, 32, true);
+        let unselected = u32_to_rgb(buf.pixels()[26 * 300 + 50]);
+        let selected = u32_to_rgb(buf.pixels()[26 * 300 + 140]);
+        let diff: i32 = (0..3).map(|c| (selected[c] as i32 - unselected[c] as i32).abs()).sum();
+        assert!(diff > 20, "BL5155: selected tab is visually distinct from unselected (diff {diff})");
     }
 }

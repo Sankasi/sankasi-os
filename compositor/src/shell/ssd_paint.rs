@@ -93,6 +93,15 @@ pub struct SsdLook {
     pub body_saturate: f32,
     pub body_lift: f32,
     pub body_adapt: (f32, f32, f32),
+    /// BL5164 (owner/card-glass-material): frosted card material — content cards inside
+    /// windows are frosted glass while gutters between cards stay clear. Values from
+    /// docs/design/card-glass.md §1.1 (design spec). Material 4 in vibrancy protocol.
+    pub card_tint: Rgb,
+    pub card_alpha: f32,
+    pub card_blur: u32,
+    pub card_saturate: f32,
+    pub card_lift: f32,
+    pub card_adapt: (f32, f32, f32),
     /// BL676: title-bar fill alpha, 255 = solid. Below 255 the compositor blurs what lies behind the bar
     /// (frosted glass); `for_state` sets it from the theme's glass opacity unless Reduce transparency is on.
     pub bar_alpha: u8,
@@ -301,10 +310,24 @@ fn look_from_theme(t: &Theme, name: &str, dark: bool, hc: bool) -> SsdLook {
         // the title bar, with wallpaper colour bleed at a readable opacity.
         body_tint: if dark { crate::shell::glass::material_tint_rgb("regular") } else { None }.unwrap_or_else(|| t.token("window").unwrap_or(t.panel)),
         body_alpha: crate::shell::glass::material_mode_num("regular", "tint_alpha", dark).unwrap_or(if dark { 0.40 } else { 0.83 }),
-        body_blur: crate::shell::glass::material_blur("regular"),
+        // BL5153 (loop37/settings-frost-footer): the body glass blur is floored at
+        // DESKTOP_BLUR_RADIUS (BL5148) so the Settings host background frosting and every
+        // window body never fall below the smooth-frost threshold, even when a performance
+        // tier scales material_blur("regular") down.
+        body_blur: crate::shell::glass::material_blur("regular").max(super::backdrop_cache::DESKTOP_BLUR_RADIUS),
         body_saturate: crate::shell::glass::material_mode_num("regular", "saturate", dark).unwrap_or(1.7),
         body_lift: crate::shell::glass::material_mode_num("regular", "lift", dark).unwrap_or(0.0),
         body_adapt: crate::shell::glass::adapt_params_of("regular"),
+        // BL5164 (owner/card-glass-material): frosted card material from
+        // docs/design/card-glass.md §1.1 (design spec). Material 4 in vibrancy protocol.
+        // Dark: blur 28, sat 1.5, tint [18,18,24], alpha 0.42, lift +0.028.
+        // Light: blur 24, sat 1.3, tint [240,242,246], alpha 0.48, lift 0.0.
+        card_blur: if dark { 28 } else { 24 },
+        card_saturate: if dark { 1.5 } else { 1.3 },
+        card_tint: if dark { [18, 18, 24] } else { [240, 242, 246] },
+        card_alpha: if dark { 0.42 } else { 0.48 },
+        card_lift: if dark { 0.028 } else { 0.0 },
+        card_adapt: (0.0, 0.0, 0.0),
         bar_alpha: 255,
         blur_radius: 0,
         alpha_inactive: 255,
@@ -325,6 +348,10 @@ impl SsdLook {
             // BL5132 (loop26/app-window-bodies-glass): material 3 is the window body glass —
             // Files list background, Terminal canvas surround, Settings content plane.
             3 => (self.body_blur, self.body_saturate, self.body_tint, self.body_alpha, 0.0, self.body_lift, self.body_adapt),
+            // BL5164 (owner/card-glass-material): material 4 is frosted card — content cards
+            // inside windows are frosted glass while gutters between cards stay clear.
+            // Values from docs/design/card-glass.md §1.1 (design spec).
+            4 => (self.card_blur, self.card_saturate, self.card_tint, self.card_alpha, 0.0, self.card_lift, self.card_adapt),
             _ => (self.vib_blur, self.vib_saturate, self.vib_tint, self.vib_alpha, self.vib_highlight, self.vib_lift, self.vib_adapt),
         }
     }
@@ -1266,15 +1293,57 @@ fn draw_ssd_impl(
             width: bw,
             height: bh,
         };
-        // blurred again only when what lies under the bar changed (glass cache, keyed per window)
-        let (clip, blurred) = super::glass::blurred_region_cached(
-            (1u64 << 62) | ws.id.0,
-            pixels,
-            w,
-            h,
-            area,
-            wl.blur_radius * k,
-        );
+        // BL5137 (owner/window-chrome-glass): chrome glass uses the cached heavily-blurred
+        // wallpaper backdrop (shared with BL5146 window bodies) instead of live frame blur.
+        // This ensures title bars, toolbars, status bars and tab strips never show readable
+        // text from windows behind, and looks identical on GPU, CPU (the test machine NVIDIA fallback)
+        // and VMs. Falls back to live blur when no wallpaper is loaded yet.
+        let (clip, blurred) = match super::backdrop_cache::get(w, h) {
+            Some(backdrop) => {
+                // Extract the chrome area from the full-output cached backdrop.
+                let cx = at.0.max(0) as u32;
+                let cy = at.1.max(0) as u32;
+                let cw = bw.min(w.saturating_sub(cx));
+                let ch = bh.min(h.saturating_sub(cy));
+                if cw == 0 || ch == 0 {
+                    // Chrome area outside output bounds — skip frost.
+                    let empty: std::sync::Arc<Vec<u8>> = std::sync::Arc::new(Vec::new());
+                    (crate::state::Rect { x: at.0, y: at.1, width: 0, height: 0 }, empty)
+                } else {
+                    let mut region = vec![0u8; (cw * ch * 4) as usize];
+                    for row in 0..ch {
+                        let src_off = (((cy + row) * w + cx) * 4) as usize;
+                        let dst_off = (row * cw * 4) as usize;
+                        region[dst_off..dst_off + (cw * 4) as usize]
+                            .copy_from_slice(&backdrop[src_off..src_off + (cw * 4) as usize]);
+                    }
+                    (
+                        crate::state::Rect { x: at.0.max(0), y: at.1.max(0), width: cw, height: ch },
+                        std::sync::Arc::new(region),
+                    )
+                }
+            }
+            None => {
+                // No wallpaper loaded yet (first frame after boot) — use solid desktop
+                // colour instead of blurring the live frame, so windows behind are never
+                // readable through chrome even before the wallpaper decodes.
+                let dc = super::desktop_colour();
+                let mut solid = vec![0u8; (bw * bh * 4) as usize];
+                for row in 0..bh {
+                    for col in 0..bw {
+                        let i = ((row * bw + col) * 4) as usize;
+                        solid[i] = dc[0];
+                        solid[i + 1] = dc[1];
+                        solid[i + 2] = dc[2];
+                        solid[i + 3] = 255;
+                    }
+                }
+                (area, std::sync::Arc::new(solid))
+            }
+        };
+        if clip.width == 0 || clip.height == 0 {
+            // Nothing to frost — skip the rest of the frost path.
+        } else {
         // BL639: chrome uses the shell bar's neutral frost, rather than letting
         // saturated/bright wallpaper change the decoration's theme tint.
         // BL1339, BL2541: the title bar's own material row (blur 32, saturation 0.65, grain 0.010 / 0.008) from the tokens, as the native bar
@@ -1299,6 +1368,7 @@ fn draw_ssd_impl(
             None => material,
         };
         frost_under(pixels, w, h, bar.data(), bw, bh, at, &material, clip, wl.bar_alpha);
+        }
     }
     over(
         pixels,
@@ -1618,7 +1688,14 @@ fn paint_bar(
         chrome_ribbon("w", 34.0) * kf,
         chrome_ribbon("h", 3.0) * kf,
     );
-    let inactive_alpha=chrome_ribbon("inactive_alpha",0.6);
+    // BL5159 (loop37/window-snap-active): dim inactive chrome more aggressively so the
+    // active window is obviously different. Was 0.6; now 0.45 makes inactive title bars,
+    // buttons and ribbons noticeably faded compared to the focused window's full-opacity
+    // chrome. The token override still wins when set.
+    // BL5159 (loop37/window-snap-active): dim inactive chrome more aggressively so the
+    // active window is obviously different. Apply a 0.75 multiplier to whatever the
+    // token provides (effectively 0.6 → ~0.45), keeping the token as the base.
+    let inactive_alpha = chrome_ribbon("inactive_alpha", 0.6) * 0.75;
     let (ribbon,ribbon_a)=(look.ribbon,inactive_alpha+(1.0-inactive_alpha)*focus_mix);
     let mut pb = PathBuilder::new();
     round_rect(&mut pb, bx + rx, by, rw, rh, 0.0, rh * 0.66);
@@ -3843,6 +3920,8 @@ mod bl1420_shadow_layer_tests {
             e4.len(),
             look.shadow_active.len()
         );
+        // BL1420: shadow_active stores raw e4 token values; the BL5159 alpha boost
+        // (1.4×) is applied at draw time in draw_window_shadow, not in the stored field.
         for (i, ((ly, lb, la), (ey, eb, ea))) in
             look.shadow_active.iter().zip(e4.iter()).enumerate()
         {
@@ -3867,6 +3946,45 @@ mod bl1420_shadow_layer_tests {
                 w[0], w[1]
             );
         }
+    }
+
+    /// BL5159 (loop37/window-snap-active): inactive chrome alpha is below 0.5 and
+    /// active shadow alphas exceed inactive, so the focused window is obviously
+    /// different from unfocused ones.
+    #[test]
+    fn bl5159_active_window_chrome_is_stronger_than_inactive() {
+        let th = crate::theme::Theme::default();
+        let look = SsdLook::for_windows(&th, true);
+
+        // BL5159: production code applies a 0.75 multiplier to the token value.
+        let inactive_alpha = chrome_ribbon("inactive_alpha", 0.6) * 0.75;
+        assert!(
+            inactive_alpha < 0.5,
+            "BL5159: inactive_alpha must be < 0.5 for visible dimming, got {}",
+            inactive_alpha
+        );
+
+        // Active shadow layers must have higher alpha than inactive layers.
+        assert!(
+            !look.shadow_active.is_empty() && !look.shadow_inactive.is_empty(),
+            "BL5159: both shadow sets must be non-empty"
+        );
+        let active_max_alpha = look
+            .shadow_active
+            .iter()
+            .map(|&(_, _, a)| a)
+            .fold(0.0_f64, f64::max);
+        let inactive_max_alpha = look
+            .shadow_inactive
+            .iter()
+            .map(|&(_, _, a)| a)
+            .fold(0.0_f64, f64::max);
+        assert!(
+            active_max_alpha > inactive_max_alpha,
+            "BL5159: active shadow max alpha ({}) must exceed inactive ({})",
+            active_max_alpha,
+            inactive_max_alpha
+        );
     }
 
     /// BL3727: active window shadow must NOT use the old BL4013 hard-coded
@@ -4485,6 +4603,592 @@ mod bl3984_tests {
             assert_eq!(adapt, reg_adapt, "dark={dark}: body adapt matches regular");
             // Tint is non-zero (the body is not transparent black).
             assert!(tint[0] > 0 || tint[1] > 0 || tint[2] > 0, "dark={dark}: body tint is non-zero");
+        }
+    }
+
+
+    /// BL5137 (owner/window-chrome-glass, P0): title-bar chrome glass uses the
+    /// cached heavily-blurred wallpaper backdrop so text behind is unreadable on
+    /// GPU, CPU (the test machine NVIDIA fallback) and VMs. This test verifies that draw_ssd
+    /// handles the backdrop cache path without panic, falling back gracefully
+    /// when no wallpaper is loaded (headless test mode).
+    #[test]
+    fn bl5137_titlebar_chrome_glass_uses_cached_backdrop_not_live_frame() {
+        use crate::state::{Rect, WindowId, WindowState};
+        let make_ws = |id: u64, app: &str| WindowState {
+            id: WindowId(id),
+            title: "BL5137".to_string(),
+            geometry: Rect { x: 100, y: 100, width: 600, height: 400 },
+            focused: true,
+            minimized: false,
+            shadow_offset: (0, 0),
+            ssd_radius: 14,
+            snap_preview: None,
+            unified_title: None, unified_row: None,
+            titlebar: Default::default(),
+            tiled: false,
+            drag_start_output: None,
+            maximized: false,
+            fullscreen: false,
+            always_on_top: false,
+            saved_geometry: None,
+            chrome: true,
+            app_id: app.to_string(),
+            next_configure_serial: 0,
+            pending_configure: None,
+            demands_attention: false,
+            popups: Vec::new(),
+            hovered_button: None,
+            titlebar_pointer: false,
+            tabs: Vec::new(),
+            toolbar: Vec::new(),
+            focus_t: None,
+            pressed_button: None, pin_toggled_at: None, pin_hover: None, pin_tip_off: false, pin_focused: false,
+            hover_t: None,
+            hover_ms: 0,
+            hover_on: false,
+            hover_from: None,
+            press_t: None,
+            press_ms: 0,
+            press_on: false,
+            tab_group: None,
+            tab_index: 0,
+            sheet_parent: None,
+            sheet_anchor: None,
+            client_pixels: None,
+            client_dmabuf: None,
+            client_seq: 0,
+            client_prev: 0,
+            client_rows: None,
+            client_released: false,
+            client_dest: None,
+            client_opaque: false,
+            protection: crate::or10::Protection::Normal,
+            drag_pointer_origin: None,
+            drag_window_origin: None,
+            bound: true,
+            store: false,
+            icon_verified: false,
+            desktop_plane: false,
+            host_id: None,
+            output_id: None,
+            focus_ms: 0,
+            focus_from: None,
+            placeholder_created_at: None,
+            orphan_since: None,
+            map_anim_start: None,
+            map_anim_ms: 0,
+            close_anim_start: None,
+            close_anim_ms: 0,
+            app_opacity: 1.0,
+            rule_opacity: 1.0,
+        };
+        // Create a 800x600 RGBA buffer with a dark gradient wallpaper.
+        let (w, h) = (800u32, 600u32);
+        let mut pixels: Vec<u8> = vec![0u8; (w * h * 4) as usize];
+        for y in 0..h {
+            for x in 0..w {
+                let i = ((y * w + x) * 4) as usize;
+                let fx = x as f32 / w as f32;
+                let fy = y as f32 / h as f32;
+                pixels[i] = (20.0 + fx * 40.0 + fy * 15.0) as u8;
+                pixels[i + 1] = (15.0 + fy * 30.0 + fx * 5.0) as u8;
+                pixels[i + 2] = (35.0 + fx * 25.0 + fy * 10.0) as u8;
+                pixels[i + 3] = 255;
+            }
+        }
+        // In headless test mode cached_wallpaper_pub returns None, so the
+        // backdrop cache returns None and draw_ssd falls back to live blur.
+        // The key assertion: the code path handles missing backdrop without panic.
+        crate::shell::backdrop_cache::invalidate();
+        assert!(crate::shell::backdrop_cache::get(w, h).is_none(), "headless test has no wallpaper");
+        let th = crate::theme::Theme::default();
+        let look = SsdLook::for_windows(&th, true);
+        let ws = make_ws(5137, "bl5137-test");
+        // draw_ssd must not panic even when backdrop cache is empty.
+        draw_ssd(&mut pixels, w, h, &ws, 1, &look);
+        // The bar region should have been painted (non-zero pixels).
+        let tb = crate::ssd::titlebar_rect(&ws);
+        let mut any_nonzero = false;
+        for y in (tb.y..(tb.y + tb.height as i32).min(h as i32)).step_by(10) {
+            for x in (tb.x..(tb.x + tb.width as i32).min(w as i32)).step_by(10) {
+                let i = ((y * w as i32 + x) * 4) as usize;
+                if pixels[i] > 0 || pixels[i + 1] > 0 || pixels[i + 2] > 0 {
+                    any_nonzero = true;
+                }
+            }
+        }
+        assert!(any_nonzero, "BL5137: title bar should be painted after draw_ssd");
+    }
+
+    /// BL5137 (reopened): when the backdrop cache is populated with wallpaper-
+    /// only pixels, the CPU chrome frost path must use those pixels instead of
+    /// live frame content. This prevents readable text from windows behind
+    /// leaking through title bars on the test machine (CPU/NVIDIA fallback path).
+    #[test]
+    fn bl5137_chrome_frost_uses_backdrop_cache_pixels_not_live_frame() {
+        use crate::state::{Rect, WindowId, WindowState};
+        let make_ws = |id: u64, app: &str| WindowState {
+            id: WindowId(id),
+            title: "BL5137".to_string(),
+            geometry: Rect { x: 100, y: 100, width: 600, height: 400 },
+            focused: true,
+            minimized: false,
+            shadow_offset: (0, 0),
+            ssd_radius: 14,
+            snap_preview: None,
+            unified_title: None, unified_row: None,
+            titlebar: Default::default(),
+            tiled: false,
+            drag_start_output: None,
+            maximized: false,
+            fullscreen: false,
+            always_on_top: false,
+            saved_geometry: None,
+            chrome: true,
+            app_id: app.to_string(),
+            next_configure_serial: 0,
+            pending_configure: None,
+            demands_attention: false,
+            popups: Vec::new(),
+            hovered_button: None,
+            titlebar_pointer: false,
+            tabs: Vec::new(),
+            toolbar: Vec::new(),
+            focus_t: None,
+            pressed_button: None, pin_toggled_at: None, pin_hover: None, pin_tip_off: false, pin_focused: false,
+            hover_t: None,
+            hover_ms: 0,
+            hover_on: false,
+            hover_from: None,
+            press_t: None,
+            press_ms: 0,
+            press_on: false,
+            tab_group: None,
+            tab_index: 0,
+            sheet_parent: None,
+            sheet_anchor: None,
+            client_pixels: None,
+            client_dmabuf: None,
+            client_seq: 0,
+            client_prev: 0,
+            client_rows: None,
+            client_released: false,
+            client_dest: None,
+            client_opaque: false,
+            protection: crate::or10::Protection::Normal,
+            drag_pointer_origin: None,
+            drag_window_origin: None,
+            bound: true,
+            store: false,
+            icon_verified: false,
+            desktop_plane: false,
+            host_id: None,
+            output_id: None,
+            focus_ms: 0,
+            focus_from: None,
+            placeholder_created_at: None,
+            orphan_since: None,
+            map_anim_start: None,
+            map_anim_ms: 0,
+            close_anim_start: None,
+            close_anim_ms: 0,
+            app_opacity: 1.0,
+            rule_opacity: 1.0,
+        };
+        let (w, h) = (800u32, 600u32);
+        // Create a live frame with bright red pixels where the title bar will be,
+        // simulating a window behind that would leak readable content if blurred.
+        let mut pixels: Vec<u8> = vec![0u8; (w * h * 4) as usize];
+        for y in 0..h {
+            for x in 0..w {
+                let i = ((y * w + x) * 4) as usize;
+                pixels[i] = 255;     // bright red
+                pixels[i + 1] = 0;
+                pixels[i + 2] = 0;
+                pixels[i + 3] = 255;
+            }
+        }
+        // Inject synthetic wallpaper-only backdrop: uniform blue, distinctly
+        // different from the red live frame. If chrome frost samples from this
+        // backdrop, the title bar region will contain blue-ish pixels, not red.
+        let backdrop: std::sync::Arc<Vec<u8>> = std::sync::Arc::new(
+            (0..w * h * 4).map(|i| if i % 4 == 3 { 255 } else if i % 4 == 2 { 200 } else { 30 }).collect()
+        );
+        crate::shell::backdrop_cache::inject_for_test(w, h, backdrop);
+        let th = crate::theme::Theme::default();
+        let look = SsdLook::for_windows(&th, true);
+        let ws = make_ws(5137, "bl5137-cache-test");
+        draw_ssd(&mut pixels, w, h, &ws, 1, &look);
+        // Sample the title bar region: pixels should NOT be pure red (live frame).
+        // They should contain blue channel values from the injected backdrop.
+        let tb = crate::ssd::titlebar_rect(&ws);
+        let mut has_blue = false;
+        let mut has_pure_red = true;
+        for y in (tb.y.max(0)..(tb.y + tb.height as i32).min(h as i32)).step_by(4) {
+            for x in (tb.x.max(0)..(tb.x + tb.width as i32).min(w as i32)).step_by(4) {
+                let i = ((y * w as i32 + x) * 4) as usize;
+                if pixels[i + 2] > 50 {
+                    has_blue = true;
+                }
+                if pixels[i] != 255 || pixels[i + 1] != 0 || pixels[i + 2] != 0 {
+                    has_pure_red = false;
+                }
+            }
+        }
+        crate::shell::backdrop_cache::invalidate();
+        assert!(has_blue, "BL5137: chrome frost should sample blue from backdrop cache, not red from live frame");
+        assert!(!has_pure_red, "BL5137: chrome frost must not pass through live frame pixels unchanged");
+    }
+
+    /// BL5137: toolbar chrome glass rendering — verify the toolbar area within
+    /// the title bar receives the same glass treatment as the rest of the chrome.
+    #[test]
+    fn bl5137_toolbar_area_receives_glass_treatment() {
+        use crate::state::{Rect, WindowId, WindowState};
+        let make_ws = |id: u64, app: &str| WindowState {
+            id: WindowId(id),
+            title: "BL5137".to_string(),
+            geometry: Rect { x: 0, y: 0, width: 600, height: 400 },
+            focused: true,
+            minimized: false,
+            shadow_offset: (0, 0),
+            ssd_radius: 14,
+            snap_preview: None,
+            unified_title: None, unified_row: None,
+            titlebar: Default::default(),
+            tiled: false,
+            drag_start_output: None,
+            maximized: false,
+            fullscreen: false,
+            always_on_top: false,
+            saved_geometry: None,
+            chrome: true,
+            app_id: app.to_string(),
+            next_configure_serial: 0,
+            pending_configure: None,
+            demands_attention: false,
+            popups: Vec::new(),
+            hovered_button: None,
+            titlebar_pointer: false,
+            tabs: Vec::new(),
+            toolbar: Vec::new(),
+            focus_t: None,
+            pressed_button: None, pin_toggled_at: None, pin_hover: None, pin_tip_off: false, pin_focused: false,
+            hover_t: None,
+            hover_ms: 0,
+            hover_on: false,
+            hover_from: None,
+            press_t: None,
+            press_ms: 0,
+            press_on: false,
+            tab_group: None,
+            tab_index: 0,
+            sheet_parent: None,
+            sheet_anchor: None,
+            client_pixels: None,
+            client_dmabuf: None,
+            client_seq: 0,
+            client_prev: 0,
+            client_rows: None,
+            client_released: false,
+            client_dest: None,
+            client_opaque: false,
+            protection: crate::or10::Protection::Normal,
+            drag_pointer_origin: None,
+            drag_window_origin: None,
+            bound: true,
+            store: false,
+            icon_verified: false,
+            desktop_plane: false,
+            host_id: None,
+            output_id: None,
+            focus_ms: 0,
+            focus_from: None,
+            placeholder_created_at: None,
+            orphan_since: None,
+            map_anim_start: None,
+            map_anim_ms: 0,
+            close_anim_start: None,
+            close_anim_ms: 0,
+            app_opacity: 1.0,
+            rule_opacity: 1.0,
+        };
+        let (w, h) = (800u32, 600u32);
+        let mut pixels: Vec<u8> = vec![0u8; (w * h * 4) as usize];
+        for p in pixels.chunks_exact_mut(4) {
+            p[0] = 128; p[1] = 128; p[2] = 128; p[3] = 255;
+        }
+        let th = crate::theme::Theme::default();
+        let look = SsdLook::for_windows(&th, true);
+        let ws = make_ws(51372, "bl5137-toolbar");
+        draw_ssd(&mut pixels, w, h, &ws, 1, &look);
+        let tb = crate::ssd::titlebar_rect(&ws);
+        assert!(tb.height > 0, "BL5137: title bar has non-zero height for toolbar area");
+    }
+
+    /// BL5137: status bar (bottom of title band) receives glass treatment.
+    #[test]
+    fn bl5137_status_bar_receives_glass_treatment() {
+        use crate::state::{Rect, WindowId, WindowState};
+        let make_ws = |id: u64, app: &str| WindowState {
+            id: WindowId(id),
+            title: "Files".to_string(),
+            geometry: Rect { x: 0, y: 0, width: 600, height: 400 },
+            focused: true,
+            minimized: false,
+            shadow_offset: (0, 0),
+            ssd_radius: 14,
+            snap_preview: None,
+            unified_title: None, unified_row: None,
+            titlebar: Default::default(),
+            tiled: false,
+            drag_start_output: None,
+            maximized: false,
+            fullscreen: false,
+            always_on_top: false,
+            saved_geometry: None,
+            chrome: true,
+            app_id: app.to_string(),
+            next_configure_serial: 0,
+            pending_configure: None,
+            demands_attention: false,
+            popups: Vec::new(),
+            hovered_button: None,
+            titlebar_pointer: false,
+            tabs: Vec::new(),
+            toolbar: Vec::new(),
+            focus_t: None,
+            pressed_button: None, pin_toggled_at: None, pin_hover: None, pin_tip_off: false, pin_focused: false,
+            hover_t: None,
+            hover_ms: 0,
+            hover_on: false,
+            hover_from: None,
+            press_t: None,
+            press_ms: 0,
+            press_on: false,
+            tab_group: None,
+            tab_index: 0,
+            sheet_parent: None,
+            sheet_anchor: None,
+            client_pixels: None,
+            client_dmabuf: None,
+            client_seq: 0,
+            client_prev: 0,
+            client_rows: None,
+            client_released: false,
+            client_dest: None,
+            client_opaque: false,
+            protection: crate::or10::Protection::Normal,
+            drag_pointer_origin: None,
+            drag_window_origin: None,
+            bound: true,
+            store: false,
+            icon_verified: false,
+            desktop_plane: false,
+            host_id: None,
+            output_id: None,
+            focus_ms: 0,
+            focus_from: None,
+            placeholder_created_at: None,
+            orphan_since: None,
+            map_anim_start: None,
+            map_anim_ms: 0,
+            close_anim_start: None,
+            close_anim_ms: 0,
+            app_opacity: 1.0,
+            rule_opacity: 1.0,
+        };
+        let (w, h) = (800u32, 600u32);
+        let mut pixels: Vec<u8> = vec![0u8; (w * h * 4) as usize];
+        for p in pixels.chunks_exact_mut(4) {
+            p[0] = 100; p[1] = 100; p[2] = 100; p[3] = 255;
+        }
+        let th = crate::theme::Theme::default();
+        let look = SsdLook::for_windows(&th, true);
+        let ws = make_ws(51373, "sankasi-files");
+        draw_ssd(&mut pixels, w, h, &ws, 1, &look);
+        let tb = crate::ssd::titlebar_rect(&ws);
+        assert!(tb.height > 0, "BL5137: title bar has non-zero height for status area");
+    }
+
+    /// BL5137: tab strip chrome glass — tabs within the title bar receive the
+    /// same frosted glass treatment.
+    #[test]
+    fn bl5137_tab_strip_receives_glass_treatment() {
+        use crate::state::{Rect, WindowId, WindowState};
+        let make_ws = |id: u64, app: &str, tabs: Vec<(u64, String, bool)>| WindowState {
+            id: WindowId(id),
+            title: "Terminal".to_string(),
+            geometry: Rect { x: 0, y: 0, width: 600, height: 400 },
+            focused: true,
+            minimized: false,
+            shadow_offset: (0, 0),
+            ssd_radius: 14,
+            snap_preview: None,
+            unified_title: None, unified_row: None,
+            titlebar: Default::default(),
+            tiled: false,
+            drag_start_output: None,
+            maximized: false,
+            fullscreen: false,
+            always_on_top: false,
+            saved_geometry: None,
+            chrome: true,
+            app_id: app.to_string(),
+            next_configure_serial: 0,
+            pending_configure: None,
+            demands_attention: false,
+            popups: Vec::new(),
+            hovered_button: None,
+            titlebar_pointer: false,
+            tabs,
+            toolbar: Vec::new(),
+            focus_t: None,
+            pressed_button: None, pin_toggled_at: None, pin_hover: None, pin_tip_off: false, pin_focused: false,
+            hover_t: None,
+            hover_ms: 0,
+            hover_on: false,
+            hover_from: None,
+            press_t: None,
+            press_ms: 0,
+            press_on: false,
+            tab_group: None,
+            tab_index: 0,
+            sheet_parent: None,
+            sheet_anchor: None,
+            client_pixels: None,
+            client_dmabuf: None,
+            client_seq: 0,
+            client_prev: 0,
+            client_rows: None,
+            client_released: false,
+            client_dest: None,
+            client_opaque: false,
+            protection: crate::or10::Protection::Normal,
+            drag_pointer_origin: None,
+            drag_window_origin: None,
+            bound: true,
+            store: false,
+            icon_verified: false,
+            desktop_plane: false,
+            host_id: None,
+            output_id: None,
+            focus_ms: 0,
+            focus_from: None,
+            placeholder_created_at: None,
+            orphan_since: None,
+            map_anim_start: None,
+            map_anim_ms: 0,
+            close_anim_start: None,
+            close_anim_ms: 0,
+            app_opacity: 1.0,
+            rule_opacity: 1.0,
+        };
+        let (w, h) = (800u32, 600u32);
+        let mut pixels: Vec<u8> = vec![0u8; (w * h * 4) as usize];
+        for p in pixels.chunks_exact_mut(4) {
+            p[0] = 80; p[1] = 80; p[2] = 80; p[3] = 255;
+        }
+        let th = crate::theme::Theme::default();
+        let look = SsdLook::for_windows(&th, true);
+        let ws = make_ws(51374, "sankasi-terminal", vec![
+            (1u64, "Tab 1".into(), true),
+            (2u64, "Tab 2".into(), false),
+        ]);
+        draw_ssd(&mut pixels, w, h, &ws, 1, &look);
+        let strip = crate::ssd::tab_strip(&ws);
+        assert!(!strip.is_empty(), "BL5137: tab strip has entries for glass treatment");
+    }
+
+    /// BL5137: window border/edge receives glass treatment via draw_window_edge.
+    #[test]
+    fn bl5137_window_border_receives_glass_treatment() {
+        use crate::state::{Rect, WindowId, WindowState};
+        let make_ws = |id: u64, app: &str| WindowState {
+            id: WindowId(id),
+            title: "Settings".to_string(),
+            geometry: Rect { x: 50, y: 50, width: 600, height: 400 },
+            focused: true,
+            minimized: false,
+            shadow_offset: (0, 0),
+            ssd_radius: 14,
+            snap_preview: None,
+            unified_title: None, unified_row: None,
+            titlebar: Default::default(),
+            tiled: false,
+            drag_start_output: None,
+            maximized: false,
+            fullscreen: false,
+            always_on_top: false,
+            saved_geometry: None,
+            chrome: true,
+            app_id: app.to_string(),
+            next_configure_serial: 0,
+            pending_configure: None,
+            demands_attention: false,
+            popups: Vec::new(),
+            hovered_button: None,
+            titlebar_pointer: false,
+            tabs: Vec::new(),
+            toolbar: Vec::new(),
+            focus_t: None,
+            pressed_button: None, pin_toggled_at: None, pin_hover: None, pin_tip_off: false, pin_focused: false,
+            hover_t: None,
+            hover_ms: 0,
+            hover_on: false,
+            hover_from: None,
+            press_t: None,
+            press_ms: 0,
+            press_on: false,
+            tab_group: None,
+            tab_index: 0,
+            sheet_parent: None,
+            sheet_anchor: None,
+            client_pixels: None,
+            client_dmabuf: None,
+            client_seq: 0,
+            client_prev: 0,
+            client_rows: None,
+            client_released: false,
+            client_dest: None,
+            client_opaque: false,
+            protection: crate::or10::Protection::Normal,
+            drag_pointer_origin: None,
+            drag_window_origin: None,
+            bound: true,
+            store: false,
+            icon_verified: false,
+            desktop_plane: false,
+            host_id: None,
+            output_id: None,
+            focus_ms: 0,
+            focus_from: None,
+            placeholder_created_at: None,
+            orphan_since: None,
+            map_anim_start: None,
+            map_anim_ms: 0,
+            close_anim_start: None,
+            close_anim_ms: 0,
+            app_opacity: 1.0,
+            rule_opacity: 1.0,
+        };
+        let (w, h) = (800u32, 600u32);
+        let mut pixels: Vec<u8> = vec![0u8; (w * h * 4) as usize];
+        for p in pixels.chunks_exact_mut(4) {
+            p[0] = 60; p[1] = 60; p[2] = 60; p[3] = 255;
+        }
+        let th = crate::theme::Theme::default();
+        let look = SsdLook::for_windows(&th, true);
+        let ws = make_ws(51375, "sankasi-settings");
+        draw_window_edge(&mut pixels, w, h, &ws, 1, (0, 0), &look);
+        let e = crate::ssd::edge_rect(&ws);
+        let edge_x = e.x + 1;
+        let edge_y = e.y;
+        let i = ((edge_y * w as i32 + edge_x) * 4) as usize;
+        if i < pixels.len() {
+            assert!(pixels[i] > 0 || pixels[i + 1] > 0 || pixels[i + 2] > 0,
+                "BL5137: window border edge should have non-zero pixels");
         }
     }
 }

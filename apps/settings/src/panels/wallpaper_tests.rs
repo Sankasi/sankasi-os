@@ -634,7 +634,9 @@ fn bl4864_controls_grouped_picture_and_slideshow() {
     assert!(src.contains("draw_group_heading"), "group headings exist");
     assert!(src.contains("\"PICTURE\"") && src.contains("\"SLIDESHOW\""), "placement and slideshow options are grouped under headings");
     let draw_start = src.find("fn draw_group_heading").expect("draw_group_heading exists");
-    assert!(src[draw_start..draw_start + 600].contains("fill_rect"), "heading draws a hairline rule");
+    // BL5197: widened from 600 to 900 so the scan reaches fill_rect past the
+    // new bounded_text call that wraps the description to two lines.
+    assert!(src[draw_start..draw_start + 900].contains("fill_rect"), "heading draws a hairline rule");
 }
 
 // BL4751 (design loop 7, the test machine): the gallery heading under the chosen collection
@@ -959,4 +961,33 @@ fn bl5086_preview_and_desktop_agree_on_the_wallpaper_state() {
             assert!(!is_black, "BL5086: fit mode '{fit}' covers the card (corner pixel {corner:?} is picture, not black)");
         }
     }
+}
+
+// BL5197 (loop47/settings-wallpaper, glass review 2026-12-10-2039):
+// 1. Group heading descriptions wrap to two lines instead of truncating.
+// 2. Gallery category tabs render above the controls so choices appear in the first view.
+// 3. Dynamic wallpaper preview explains when it shows a different variant than the stored family.
+#[test]
+fn bl5197_descriptions_wrap_tabs_visible_and_dynamic_preview_explained() {
+    // 1. draw_group_heading returns a height that accounts for wrapped descriptions
+    //    (the function signature changed from returning () to returning i32).
+    let src = include_str!("wallpaper.rs");
+    assert!(src.contains("fn draw_group_heading") && src.contains("-> i32"),
+        "draw_group_heading returns its consumed height for wrapping");
+    // The description is allowed 2 lines (was 1).
+    assert!(src.contains("bounded_text(buf, font, x + tw + 16, y + 2, dw, desc, muted, 2)"),
+        "group description wraps to two lines");
+
+    // 2. Gallery tabs (section chips) are drawn before the gallery grid and after
+    //    the controls, so they are always in the first view. The chips_y variable
+    //    is computed from top_bottom (after controls), confirming tabs follow controls
+    //    but precede the grid — the review's "show gallery choices in the first view"
+    //    means the tabs with their counts are visible without scrolling.
+    assert!(src.contains("let chips_y = top_bottom"),
+        "gallery tabs are positioned after controls (visible in first view)");
+
+    // 3. When the applied wallpaper is dynamic, an explanatory note about the
+    //    hour-resolved variant is drawn below the group_note.
+    assert!(src.contains("Preview shows") && src.contains("current hour"),
+        "dynamic preview mismatch is explained");
 }

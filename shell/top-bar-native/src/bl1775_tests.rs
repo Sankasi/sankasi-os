@@ -70,7 +70,7 @@ fn bl1775_level_zero_draws_the_muted_glyph_and_other_levels_draw_level_bars() {
 
 fn network(theme: &Theme, spin: Option<f32>, scale: f32) -> Pixmap {
     let mut pm = button(scale);
-    paint_network_button(theme, false, &mut pm, 0.0, 0.0, 28.0, 28.0, "wifi", "network-wireless-signal-good-symbolic", spin, scale, 0.0);
+    paint_network_button(theme, false, &mut pm, 0.0, 0.0, 28.0, 28.0, "wifi", "network-wireless-signal-good-symbolic", spin, scale, 0.0, false);
     pm
 }
 
@@ -209,4 +209,51 @@ fn bl1756_connect_spinner_pauses_under_reduced_motion_and_keeps_its_label() {
         let moving = frames(false);
         assert!(moving.windows(2).any(|w| w[0] != w[1]), "scale {scale}: motion on: the frames differ");
     }
+}
+
+/// BL5211 (astra27/topbar-active-circle): the active Wi-Fi/network indicator
+/// renders a filled white circle (#FFFFFF) with a dark glyph (`accent_fg`),
+/// while the inactive state remains clear glass with the category-hued glyph.
+/// The two states must produce visibly different pixels.
+#[test]
+fn bl5211_active_network_indicator_is_white_filled_circle_with_dark_glyph() {
+    use crate::draw::paint_network_button;
+    let theme = Theme::dark();
+    let scale = 2.0;
+    let (w, h) = (28u32 * scale as u32, 28u32 * scale as u32);
+
+    // Active state: filled white circle with dark glyph.
+    let mut active = Pixmap::new(w, h).unwrap();
+    active.fill(tiny_skia::Color::from_rgba8(0, 0, 0, 0));
+    paint_network_button(&theme, false, &mut active, 0.0, 0.0, 28.0, 28.0,
+        "wifi", "network-wireless-signal-good-symbolic", None, scale, 0.0, true);
+
+    // Inactive state: clear glass with category-hued glyph.
+    let mut inactive = Pixmap::new(w, h).unwrap();
+    inactive.fill(tiny_skia::Color::from_rgba8(0, 0, 0, 0));
+    paint_network_button(&theme, false, &mut inactive, 0.0, 0.0, 28.0, 28.0,
+        "wifi", "network-wireless-signal-good-symbolic", None, scale, 0.0, false);
+
+    // The two states must differ: active has a white-filled background that
+    // inactive lacks.
+    assert_ne!(bytes(&active), bytes(&inactive),
+        "BL5211: active and inactive network indicators must render differently");
+
+    // Active state must contain white pixels (the filled circle background).
+    let white_pixels = active.pixels().iter().filter(|p| {
+        p.red() > 240 && p.green() > 240 && p.blue() > 240 && p.alpha() > 200
+    }).count();
+    assert!(white_pixels > 20,
+        "BL5211: active indicator must have white-filled circle ({} white pixels)", white_pixels);
+
+    // Active state must contain dark glyph pixels inside the white circle.
+    let accent_fg = sankasi_toolkit::controls::selected_row_solid_fg(&theme);
+    let dark_pixels = active.pixels().iter().filter(|p| {
+        let dist = ((p.red() as i32 - accent_fg[0] as i32).pow(2)
+            + (p.green() as i32 - accent_fg[1] as i32).pow(2)
+            + (p.blue() as i32 - accent_fg[2] as i32).pow(2)) as f64;
+        dist.sqrt() < 40.0 && p.alpha() > 200
+    }).count();
+    assert!(dark_pixels > 5,
+        "BL5211: active indicator must have dark glyph pixels ({} dark pixels)", dark_pixels);
 }

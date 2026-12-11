@@ -171,12 +171,15 @@ fn bl548_workspace_thumbnails_render_in_hub_tiles() {
     let pm_h = (layout.height * scale as f32).round() as u32;
     let mut pm = Pixmap::new(pm_w.max(1), pm_h.max(1)).unwrap();
 
+    // BL4395: workspace_thumbnails::blit requires FRAME_BYTES (192×108), not WS_THUMB dims.
     // Synthetic thumbnails: red, green, blue — matching query_ws_thumbnails() under test.
     let make = |r: u8, g: u8, b: u8| -> Vec<u8> {
-        let mut px = vec![0u8; (crate::dbus::WS_THUMB_W * crate::dbus::WS_THUMB_H * 4) as usize];
-        for y in 0..crate::dbus::WS_THUMB_H {
-            for x in 0..crate::dbus::WS_THUMB_W {
-                let i = ((y * crate::dbus::WS_THUMB_W + x) * 4) as usize;
+        let fw = crate::workspace_thumbnails::WIDTH;
+        let fh = crate::workspace_thumbnails::HEIGHT;
+        let mut px = vec![0u8; (fw * fh * 4) as usize];
+        for y in 0..fh {
+            for x in 0..fw {
+                let i = ((y * fw + x) * 4) as usize;
                 px[i] = r;
                 px[i + 1] = g;
                 px[i + 2] = b;

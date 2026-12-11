@@ -419,3 +419,32 @@ fn glass_reduce_motion_keeps_the_blur_on_both_paths() {
     }
     REDUCE_MOTION.with(|c| c.set(false));
 }
+
+/// BL5173 (loop43/ghost-frost-rect): a force_frost surface (notification centre, control centre) with a fully
+/// transparent buffer (all alpha=0) must not draw frost. Without the has_coverage() guard, force_frost() alone
+/// would draw a ghost frosted rectangle over other windows even when the panel is closed and its buffer is empty.
+#[test]
+fn bl5173_force_frost_surface_with_transparent_buffer_draws_no_frost() {
+    let make_state = |with_ghost: bool| {
+        let mut s = CompositorState::new(OutputConfig { name: "BL5173".into(), physical_size: (W, H), scale: 1.0, ..Default::default() });
+        s.display_modes.reduced_motion = true;
+        s.cursor_position = (-50.0, -50.0);
+        s.windows_dark = true;
+        s.active_theme.variant = "dark".into();
+        let wall: Vec<u8> = (0..W * H).flat_map(|_| [120u8, 80, 60, 255]).collect();
+        crate::layer_shell::register_layer_surface(&mut s, ShellSurfaceId(1), ShellKind::DesktopSurface, Rect { x: 0, y: 0, width: W, height: H }, 1, 0, None, "plate".into());
+        crate::layer_shell::set_layer_buffer(&mut s, ShellSurfaceId(1), ClientBufferPixels { width: W, height: H, scale: 1, pixels: wall });
+        if with_ghost {
+            let rect = Rect { x: 600, y: 60, width: 360, height: 480 };
+            let transparent: Vec<u8> = vec![0u8; (rect.width * rect.height * 4) as usize];
+            crate::layer_shell::register_layer_surface(&mut s, ShellSurfaceId(2), ShellKind::Launcher, rect, 50, 0, None, "sankasi-notifications".into());
+            crate::layer_shell::set_layer_buffer(&mut s, ShellSurfaceId(2), ClientBufferPixels { width: rect.width, height: rect.height, scale: 1, pixels: transparent });
+        }
+        s
+    };
+    let baseline = capture_screenshot(&make_state(false)).unwrap();
+    let frame = capture_screenshot(&make_state(true)).unwrap();
+    // the two frames must be identical: no frost drawn where there is no coverage
+    let diff: u64 = baseline.iter().zip(frame.iter()).map(|(a, b)| (*a as u64).abs_diff(*b as u64)).sum();
+    assert_eq!(diff, 0, "BL5173: a force_frost surface with an all-transparent buffer must not alter the frame (pixel diff {diff})");
+}

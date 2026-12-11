@@ -60,7 +60,7 @@ fn bl4086_network_glyph_uses_network_category_hue() {
     // Use the shipped paint path with a known wifi signal icon name.
     paint_network_button(&theme, false, &mut pm, 0.0, 0.0, 28.0, 28.0,
         "network-wireless-signal-good-symbolic", "network-wireless-signal-good-symbolic",
-        None, scale, 0.0);
+        None, scale, 0.0, false);
     // Scan for any non-transparent pixel in the glyph region and verify it matches the hue.
     let mut found = false;
     let dist = |c: [u8; 3], t: [u8; 3]| -> f64 {

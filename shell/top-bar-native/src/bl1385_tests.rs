@@ -84,15 +84,13 @@ fn bl1385_real_rows_measure_track_thumb_icon_label_and_hit_targets() {
                     );
                     // BL1711: the knob is white on and off, as in Settings
                     let thumb = [255; 3];
-                    let track = if on {
-                        theme.accent
-                    } else {
-                        // BL1711: the off track is the `muted` token, as in Settings
-                        theme.token("muted").unwrap()
-                    };
+                    // BL4916/BL5137: compute expected track from the same source the renderer uses
+                    // (draw_status_switch mixes switch_track(false,...) toward theme.accent).
+                    let off_track = sankasi_toolkit::standard::switch_track(false, true, theme.dark);
+                    let expected_track = if on { theme.accent } else { off_track };
                     assert_eq!(
                         rgb(&frame, sx + if on { 6. } else { 30. }, sy + 10., scale),
-                        track,
+                        expected_track,
                         "exact track role"
                     );
                     assert_eq!(

@@ -57,7 +57,8 @@ fn draw_search_results(&mut self, buf: &mut Renderer, theme: &Theme, fonts: &mut
         let Some(ev) = self.store.events.iter().find(|e| &e.uid == uid) else { continue; };
         // Date and time.
         let date_str = ev.start.format("%a %-d %b").to_string();
-        let time_str = ev.start.format("%H:%M").to_string();
+        // BL5175: shared 12/24-hour formatter (default 12-hour per owner preference).
+ let time_str = sankasi_ui::time_format::format_time_from_parts(ev.start.hour(), ev.start.minute());
         text(buf, &mut fonts.caption, sx + 12, y + 4, &date_str, muted);
         text(buf, &mut fonts.caption, sx + 12, y + 20, &time_str, muted);
         // Title with matched substring highlighted in accent.

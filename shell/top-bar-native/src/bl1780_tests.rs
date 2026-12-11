@@ -96,7 +96,9 @@ fn bl1780_the_five_default_pins_of_an_installed_system_draw_five_different_own_i
             }
         }
     }
-    for (k, v) in [("XDG_DATA_DIRS", old_dirs), ("XDG_DATA_HOME", old_home)] {
+    // BL5136: restore PATH too — leaving it pointed at the deleted temp dir breaks
+    // any later test that spawns a process (e.g. network_status_tests' mock nmcli).
+    for (k, v) in [("XDG_DATA_DIRS", old_dirs), ("XDG_DATA_HOME", old_home), ("PATH", old_path)] {
         match v {
             Some(v) => std::env::set_var(k, v),
             None => std::env::remove_var(k),

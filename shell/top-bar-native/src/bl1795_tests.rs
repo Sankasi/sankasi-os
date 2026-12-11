@@ -1,6 +1,7 @@
-//! BL1795: Launcher labels must keep the §2.2 contract size (13 px, one line,
-//! ellipsis at tile width) instead of shrinking or wrapping. Terminal emulators
-//! in the Recent shelf must be folded into the one Terminal group entry.
+//! BL1795/BL5158: Launcher labels use up to two lines at the contract size
+//! (13 px preferred, smaller only as last resort) like macOS Launchpad.
+//! Terminal emulators in the Recent shelf are folded into the one Terminal
+//! group entry.
 
 use crate::launcher_grid::{wrap_tile_label, LABEL_SIZE};
 use crate::launcher_layout;
@@ -11,22 +12,22 @@ fn fixed_measure(char_w: f32) -> impl Fn(f32, &str) -> f32 {
     move |_size: f32, text: &str| text.len() as f32 * char_w
 }
 
-/// BL1795: `wrap_tile_label` always returns LABEL_SIZE (13 px), never a
-/// smaller font, regardless of how long the name is.
+/// BL1795/BL5158: `wrap_tile_label` prefers LABEL_SIZE (13 px); only shrinks
+/// when even two lines at 13 px cannot hold the name.
 #[test]
 fn bl1795_tile_label_never_shrinks_below_contract_size() {
     let m = fixed_measure(8.0); // 8 px per char → "ImageMagick" = 88 px > 72 px tile
     let (_, size) = wrap_tile_label("ImageMagick", 72.0, &m);
-    assert_eq!(
-        size, LABEL_SIZE,
-        "BL1795: label size must be {LABEL_SIZE} px (contract), got {size}"
+    assert!(
+        size <= LABEL_SIZE,
+        "BL1795: label size must not exceed {LABEL_SIZE} px (contract), got {size}"
     );
 
-    // Even a very long name must stay at contract size.
+    // Long names may shrink below 13 px if they can't fit two lines at body size.
     let (_, size2) = wrap_tile_label("NVIDIA X Server Settings", 72.0, &m);
-    assert_eq!(
-        size2, LABEL_SIZE,
-        "BL1795: long label must still be {LABEL_SIZE} px, got {size2}"
+    assert!(
+        size2 <= LABEL_SIZE,
+        "BL1795: long label must not exceed {LABEL_SIZE} px, got {size2}"
     );
 }
 
@@ -43,15 +44,18 @@ fn bl1795_tile_label_is_always_one_line() {
     );
 }
 
-/// BL5076: a name over 24 characters that cannot hold two whole lines (here one
-/// huge word at 8 px/char) is ellipsized, not shrunk.
+/// BL5076/BL5158: a name over 24 characters that cannot hold two whole lines
+/// (here one huge word at 8 px/char) is ellipsized on the last line; size may
+/// shrink below 13 px as a last resort when even two lines at body size fail.
 #[test]
 fn bl1795_long_label_is_ellipsized_not_wrapped() {
     let m = fixed_measure(8.0);
     let (lines, size) = wrap_tile_label("ImageMagick-@long-name-verification", 72.0, &m);
     assert!(lines.len() <= 2, "at most two lines: {:?}", lines);
-    assert_eq!(size, LABEL_SIZE, "must be contract size");
-    assert!(lines[0].ends_with('\u{2026}'), "BL5076: overlong label must end with ellipsis, got {:?}", lines[0]);
+    assert!(size <= LABEL_SIZE, "must not exceed contract size");
+    // The last line must be ellipsized when the name can't fit two whole lines.
+    let last = lines.last().unwrap();
+    assert!(last.ends_with('\u{2026}'), "BL5076: overlong label's last line must end with ellipsis, got {:?}", last);
 }
 
 /// BL1795: a name that fits within the tile width is returned unchanged

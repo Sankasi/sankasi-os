@@ -11,6 +11,7 @@ pub mod fx;
 pub mod theme;
 pub mod font_scale;
 pub mod auto_theme;
+pub mod time_format;
 
 pub mod node {
     #[derive(Clone, Copy, Default, Debug, PartialEq)]

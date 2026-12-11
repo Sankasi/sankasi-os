@@ -27,27 +27,35 @@ fn bl4399_week_numbers_are_gated_by_an_env_var() {
     );
 }
 
-/// BL4399: the bar clock uses "%B %-d" (no weekday abbreviation) in both 24 h and
-/// 12 h formats, matching the review's "Friday, December 04, 2026 repeats the
-/// calendar context" finding.
+/// BL5144: the bar clock defaults to TimeOnly mode — just the time, no date or weekday.
+/// DayAndTime mode adds the weekday abbreviation ("%a") but still omits the full date.
 #[test]
 fn bl4399_bar_date_omits_the_weekday_abbreviation() {
     let src = include_str!("bar.rs");
-    let twenty_four = src.find("ClockFormat::TwentyFour =>").expect("TwentyFour arm");
-    let twelve = src.find("ClockFormat::Twelve =>").expect("Twelve arm");
-    let tf_line = &src[twenty_four..twenty_four + 120];
-    let tw_line = &src[twelve..twelve + 120];
+    // BL5144: TimeOnly mode is the default; find the TimeOnly arm's TwentyFour/Twelve formats
+    let time_only = src.find("TopBarClockMode::TimeOnly =>").expect("TimeOnly arm");
+    let day_and_time = src.find("TopBarClockMode::DayAndTime =>").expect("DayAndTime arm");
+    let time_only_block = &src[time_only..day_and_time];
+    // TimeOnly TwentyFour format is "%-H:%M" (no date, no weekday)
     assert!(
-        tf_line.contains("%B %-d %H:%M"),
-        "BL4399: TwentyFour format must be '%B %-d %H:%M', got: {tf_line}"
+        time_only_block.contains("%-H:%M"),
+        "BL5144: TimeOnly TwentyFour format must be '%-H:%M'"
     );
+    // TimeOnly Twelve format is "%-I:%M %p" (no date, no weekday)
     assert!(
-        tw_line.contains("%B %-d %-I:%M %p"),
-        "BL4399: Twelve format must be '%B %-d %-I:%M %p', got: {tw_line}"
+        time_only_block.contains("%-I:%M %p"),
+        "BL5144: TimeOnly Twelve format must be '%-I:%M %p'"
     );
+    // TimeOnly block must NOT contain weekday abbreviation
     assert!(
-        !tf_line.contains("%a") && !tw_line.contains("%a"),
-        "BL4399: neither format may contain the weekday abbreviation"
+        !time_only_block.contains("%a"),
+        "BL5144: TimeOnly format must not contain weekday abbreviation"
+    );
+    // DayAndTime DOES include weekday abbreviation
+    let after_day = &src[day_and_time..day_and_time + 300];
+    assert!(
+        after_day.contains("%a"),
+        "BL5144: DayAndTime format must include weekday abbreviation"
     );
 }
 

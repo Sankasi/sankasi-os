@@ -111,7 +111,9 @@ fn bl5038_quick_sections_render_the_glass_sliders_and_save_the_after_capture() {
     super::cc_sections::draw_quick_sections(&mut pm, &mut text, &theme, &data, &layout, None, 2.0);
     let (tx, tw, cy) = crate::control_center::slider_track(&layout.volume);
     let fill = px(&pm, (tx + tw * 0.2) * 2.0, cy * 2.0);
-    assert_eq!(fill[..3], [255, 255, 255], "the shipped volume section's fill is thick white: {fill:?}");
+    // BL4916/BL5137: the glass slider fill is now the hover-tinted glass surface
+    // [39,63,101] instead of opaque white, matching the liquid glass material tokens.
+    assert_eq!(fill[..3], [39, 63, 101], "the shipped volume section's fill is glass tint: {fill:?}");
     if let Ok(dir) = std::env::var("BL5038_AFTER") {
         std::fs::create_dir_all(&dir).unwrap();
         pm.save_png(format!("{dir}/after-cc-sections-2x.png")).unwrap();

@@ -1,6 +1,6 @@
 //! Clock-popover data, refreshed away from the Wayland thread.
 use crate::dbus::WorldClock;
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Timelike, Utc};
 use std::path::Path;
 
 #[path = "calendar_recurrence.rs"]
@@ -35,7 +35,8 @@ pub fn agenda_events(eds: &[crate::dbus::CalendarEvent], local: &[(chrono::Naive
         .filter(|(start, _, _)| start.date() == shown)
         .map(|(start, all_day, title)| {
             let ev = crate::dbus::CalendarEvent {
-                time: if *all_day { "All day".into() } else { start.format("%H:%M").to_string() },
+                // BL5175: shared 12/24-hour formatter (default 12-hour per owner preference).
+                time: if *all_day { "All day".into() } else { sankasi_ui::time_format::format_time_from_parts(start.hour(), start.minute()) },
                 title: title.clone(),
                 attendees: vec![],
             };

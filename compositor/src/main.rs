@@ -75,7 +75,7 @@ mod desktop_actions_bridge;
 /// BL3398: app crash resilience measurement — frame pacing and menu latency during SIGSEGV.
 mod crash_resilience;
 mod game_mode;
-mod gpu;
+pub(crate) mod gpu;
 mod gpu_power;
 /// BL3438: Intel UHD 620 GPU frequency capping and frame budget enforcement.
 mod intel_gpu_budget;
@@ -255,16 +255,19 @@ fn deferred_startup(theme_variant: &str) {
 }
 
 fn run_compositor() -> Result<()> {
+    let _ = std::fs::write("/tmp/bl5139-ckpt", "enter_run_compositor\n");
     // Row 530: honor SANKASI_SAFE_MODE / SANKASI_MINIMAL_ENGINE so the safe-fallback
     // session can start a stripped-down compositor (no effects, no shell chrome).
     // CA5: serial log marker so QEMU headless boot test can detect compositor readiness.
     eprintln!("SANKASI_BOOT: compositor ready");
+    let _ = std::fs::write("/tmp/bl5139-ckpt", "after_boot_marker\n");
     let safe_mode = sankasi_env::var("SANKASI_SAFE_MODE")
         .map(|v| v == "1")
         .unwrap_or(false);
     let minimal_engine = sankasi_env::var("SANKASI_MINIMAL_ENGINE")
         .map(|v| v == "1")
         .unwrap_or(false);
+    let _ = std::fs::write("/tmp/bl5139-ckpt", "after_env_vars\n");
     if safe_mode {
         hang::enter_from_environment();
     }
@@ -274,12 +277,14 @@ fn run_compositor() -> Result<()> {
             minimal_engine, "Starting compositor in safe/fallback mode"
         );
     }
+    let _ = std::fs::write("/tmp/bl5139-ckpt", "before_load_desktop_settings\n");
 
     // Row 909: probe DRM connector mode before creating state so the output
     // size matches the actual display. Hardcoded 1920×1080 caused the compositor
     // to create a mismatched framebuffer that SETCRTC could not flip onto the
     // CRTC (virtio-vga reports 1280×800), leaving fbcon on screen.
     let desktop_cfg = config::platform_files::load_desktop_settings();
+    let _ = std::fs::write("/tmp/bl5139-ckpt", "after_load_desktop_settings\n");
     // native_mode gates native resolution. Default false until HiDPI
     // shell/window rendering is verified. When false, force 1920x1080.
     // Row 919: SANKASI_HEADLESS_SIZE=3840x2160 gives a headless run the owner PC's native mode (with native_mode on),
@@ -288,6 +293,7 @@ fn run_compositor() -> Result<()> {
         let (w, h) = v.split_once('x')?;
         Some((w.trim().parse::<u32>().ok()?, h.trim().parse::<u32>().ok()?))
     });
+    let _ = std::fs::write("/tmp/bl5139-ckpt", "before_probe_drm_mode\n");
     let drm_size = if desktop_cfg.native_mode {
         backend::probe_drm_mode()
             .or(headless_size)
@@ -295,6 +301,7 @@ fn run_compositor() -> Result<()> {
     } else {
         (1920u32, 1080u32)
     };
+    let _ = std::fs::write("/tmp/bl5139-ckpt", "after_probe_drm_mode\n");
     // Native mode: the monitor's own mode with an integer display_scale, so a
     // 3840x2160 panel at scale 2 keeps a 1920x1080 logical desktop. The shell
     // lays out in logical pixels; composition writes the physical frame.
@@ -314,6 +321,7 @@ fn run_compositor() -> Result<()> {
         });
         output::looks_like::set_primary_physical_mm(mm);
     }
+    let _ = std::fs::write("/tmp/bl5139-ckpt", "before_display_scale\n");
     let display_scale = if desktop_cfg.native_mode || test_output.is_some() {
         desktop_cfg.fit_display_scale(drm_size)
     } else if let Some(saved) = config::platform_files::persisted_display_scale() {
@@ -322,6 +330,7 @@ fn run_compositor() -> Result<()> {
     } else {
         1.0
     };
+    let _ = std::fs::write("/tmp/bl5139-ckpt", "after_display_scale\n");
     info!(
         physical_w = drm_size.0,
         physical_h = drm_size.1,
@@ -342,14 +351,18 @@ fn run_compositor() -> Result<()> {
         transform: crate::output::Transform::Normal,
             ..Default::default()
         };
+    let _ = std::fs::write("/tmp/bl5139-ckpt", "before_state_new\n");
     let mut state = CompositorState::new(output);
+    let _ = std::fs::write("/tmp/bl5139-ckpt", "after_state_new\n");
     // BL1633: the telemetry ring records nothing unless the inspect socket exists or a subscriber is connected.
     state.telemetry.set_gated(!std::path::Path::new("/etc/sankasi/test-input").exists());
     window_opacity::apply_rules(&mut state, &desktop_cfg.window_opacity_per_app);
     startup_phases::mark("state_new");
+    let _ = std::fs::write("/tmp/bl5139-ckpt", "before_load_platform_settings\n");
     // SC4: load platform theme and window look after construction so filesystem
     // I/O does not block the first-frame budget measured by the SC4 test.
     state.load_platform_settings();
+    let _ = std::fs::write("/tmp/bl5139-ckpt", "after_load_platform_settings\n");
     startup_phases::mark("platform_settings");
     // OR9: restore window placeholders from the shared surface pool so windows appear
     // immediately on restart before clients reconnect. Pixel buffers are not preserved;
@@ -3869,13 +3882,43 @@ fn raise_nofile_limit() {
 }
 
 fn main() -> Result<()> {
+    // BL5139: earliest possible diagnostic output to confirm the compositor process starts.
+    // Writes to THREE destinations because /dev/ttyS0 may not be writable from _greetd user:
+    // (1) /dev/ttyS0 — QEMU serial capture
+    // (2) /dev/console — always writable by session owner
+    // (3) /tmp/sankasi-compositor-started — file fallback, readable via SSH or post-mortem
+    // If NONE of these appear, the process never reaches main() (missing lib, exec failure, OOM kill).
+    // BL5139: checkpoint BEFORE diagnostic block
+    let _ = std::fs::write("/tmp/bl5139-ckpt", "before_diag_block\n");
+    {
+        use std::io::Write;
+        let msg = format!("BL5139-MAIN: compositor process started (pid={})\n", std::process::id());
+        if let Ok(mut f) = std::fs::OpenOptions::new().write(true).open("/dev/ttyS0") {
+            let _ = f.write_all(msg.as_bytes());
+        }
+        let _ = std::fs::write("/tmp/bl5139-ckpt", "after_ttyS0_write\n");
+        if let Ok(mut f) = std::fs::OpenOptions::new().write(true).open("/dev/console") {
+            let _ = f.write_all(msg.as_bytes());
+        }
+        let _ = std::fs::write("/tmp/bl5139-ckpt", "after_console_write\n");
+        if let Ok(mut f) = std::fs::File::create("/tmp/sankasi-compositor-started") {
+            let _ = f.write_all(msg.as_bytes());
+        }
+        let _ = std::fs::write("/tmp/bl5139-ckpt", "after_file_write\n");
+    }
+    let _ = std::fs::write("/tmp/bl5139-ckpt", "after_diag_block_exit\n");
     raise_nofile_limit();
+    // BL5139: file-based checkpoints to pinpoint crash location (serial/console not writable from _greetd)
+    let _ = std::fs::write("/tmp/bl5139-ckpt", "after_raise_nofile\n");
     // SC8: install panic hook before anything else so any early panic writes
     // the crash marker and triggers greeter recovery on systemd restart.
     install_panic_hook();
+    let _ = std::fs::write("/tmp/bl5139-ckpt", "after_panic_hook\n");
     startup_phases::mark("main_entered");
+    let _ = std::fs::write("/tmp/bl5139-ckpt", "after_startup_mark\n");
     // BL715 (SC4): remembered here, logged once logging is up
     let exec_line = startup_clock::exec_line();
+    let _ = std::fs::write("/tmp/bl5139-ckpt", "after_exec_line\n");
     // BL714 (SC8): a SIGSEGV/SIGBUS/SIGILL/SIGFPE/SIGABRT leaves a crash report and the marker, then dies of that signal
     // so the session script respawns the compositor (and, past its crash limit, returns to the greeter)
     if let Some(dir) = session::crash_report::crash_reports_dir() {
@@ -3883,6 +3926,7 @@ fn main() -> Result<()> {
         let marker = std::path::Path::new(&runtime).join("sankasi").join("compositor-crashed");
         session::crash_report::install_fatal_signal_handlers(&dir, &marker);
     }
+    let _ = std::fs::write("/tmp/bl5139-ckpt", "after_signal_handlers\n");
     // OR21: keep the kernel-default process name (the binary name
     // "sankasi-compositor") so pgrep -x sankasi-compositor finds us. Previously
     // we truncated to "sankasi-composi" (15 chars) for the 16-byte prctl
@@ -3891,6 +3935,7 @@ fn main() -> Result<()> {
     // argv[0] when comm does not match; since start-shell does
     // `exec /usr/bin/sankasi-compositor`, the full name is discoverable.
     tame_malloc();
+    let _ = std::fs::write("/tmp/bl5139-ckpt", "after_tame_malloc\n");
     // rename phase 2: move the person's legacy folders before anything reads them (first start after the upgrade)
     for line in sankasi_env::migrate_user_dirs()
         .into_iter()
@@ -3899,29 +3944,38 @@ fn main() -> Result<()> {
     {
         eprintln!("sankasi-compositor: {line}");
     }
+    let _ = std::fs::write("/tmp/bl5139-ckpt", "after_migrate\n");
     // D09: the person's settings file, first of all (RUST_LOG below, SANKASI_IDLE_WAIT_MS in the loop)
     let from_file = logfile::apply_env_file();
+    let _ = std::fs::write("/tmp/bl5139-ckpt", "after_apply_env_file\n");
     // Row 909: default to info level when RUST_LOG is unset so DRM init
     // failures are visible in wayland-session.log without manual env setup.
     // zbus (rtkit, logind) and tracing stay at warn unless RUST_LOG names zbus: at INFO zbus logs every message it reads and writes
     // (the top bar's log reached 29.9 GB on the test machine, 26 Nov)
     let filter = tracing_subscriber::EnvFilter::new(rust_log_with_zbus_warn(std::env::var("RUST_LOG").ok().as_deref()));
     tracing_subscriber::fmt().with_env_filter(filter).init();
+    let _ = std::fs::write("/tmp/bl5139-ckpt", "after_tracing_init\n");
     info!("{exec_line}");
+    let _ = std::fs::write("/tmp/bl5139-ckpt", "after_info_exec_line\n");
     startup_phases::mark("logging_ready");
+    let _ = std::fs::write("/tmp/bl5139-ckpt", "after_logging_ready_mark\n");
     // OR12: identity, then confinement, then authority (Orbit design section 3).
     // Must run before any authority acquisition: display, GPU, input, priority.
     if let Err(e) = or12::pre_authority_gate() {
         eprintln!("<2>sankasi-compositor: {e}");
         std::process::exit(1);
     }
+    let _ = std::fs::write("/tmp/bl5139-ckpt", "after_or12_gate\n");
     info!("OR12: pre-authority gate passed");
     startup_phases::mark("pre_authority");
+    let _ = std::fs::write("/tmp/bl5139-ckpt", "after_pre_authority_mark\n");
 
     // S14: before any thread starts: the door's group is not this process's group from here on
     consent::settle_group();
+    let _ = std::fs::write("/tmp/bl5139-ckpt", "after_consent_settle\n");
     // CG5: before any thread starts, so every compositor thread runs at the raised priority
     let how = priority::raise();
+    let _ = std::fs::write("/tmp/bl5139-ckpt", "after_priority_raise\n");
     info!(priority = %how, "CG5: compositor scheduling priority");
     // D09: a copy of everything on stderr in $XDG_RUNTIME_DIR/sankasi/compositor.log, for a session whose output goes
     // nowhere readable (after the priority is raised, since this starts a thread)
@@ -3929,8 +3983,11 @@ fn main() -> Result<()> {
         Ok(p) => info!(log = %p.display(), "compositor log file"),
         Err(e) => tracing::warn!(error = %e, "no compositor log file"),
     }
+    let _ = std::fs::write("/tmp/bl5139-ckpt", "after_logfile_start\n");
     stall::watch();
+    let _ = std::fs::write("/tmp/bl5139-ckpt", "after_stall_watch\n");
     startup_phases::mark("log_and_priority");
+    let _ = std::fs::write("/tmp/bl5139-ckpt", "after_log_and_priority_mark\n");
     if !from_file.is_empty() {
         info!(settings = ?from_file, "settings from ~/.config/sankasi/compositor.env");
     }
@@ -3956,6 +4013,7 @@ fn main() -> Result<()> {
         libc::signal(libc::SIGHUP, sighup_handler as *const () as libc::sighandler_t);
     }
     info!("BL3399: SIGHUP handler registered for session state save on restart");
+    let _ = std::fs::write("/tmp/bl5139-ckpt", "after_signal_handlers_main\n");
 
     run_compositor()
 }

@@ -318,6 +318,13 @@ pub fn run_prompt(keyring: Arc<dyn Keyring + Send + Sync>) -> Outcome {
                 };
                 draw_state(&mut buf, &theme, &mut fonts, &dialog, &l, &st);
                 let popover = theme.token("popover").or_else(|| theme.token("raised")).unwrap_or(theme.panel);
+                // BL5174: declare a frosted card region for the dialog panel so the compositor draws
+                // material 4 (card glass) under it. The panel's background pixels are left transparent
+                // by to_argb_sheet where the scrim is not drawn, letting the card material show through.
+                if window.vibrancy_supported() {
+                    let (px, py, pw, ph) = l.panel;
+                    window.set_vibrancy(&[(px, py, pw as u32, ph as u32, sankasi_toolkit::vibrancy::MATERIAL_CARD)]);
+                }
                 let settled = to_argb_sheet(buf.pixels(), w, l.panel, popover, sheet_tint_alpha(theme.dark), SCRIM_ALPHA);
                 window.present(&enter_frame(&settled, w, h, l.panel, enter_progress(now.saturating_duration_since(dialog.opened), theme.reduce_motion)));
                 layout = Some(l);

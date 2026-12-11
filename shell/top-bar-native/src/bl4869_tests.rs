@@ -66,9 +66,10 @@ fn bl4869_each_connectivity_state_resolves_a_real_glyph() {
     assert_eq!(Connected.icon(), "wifi");
     assert_eq!(Limited.icon(), "wifi-limited");
     assert_eq!(Offline.icon(), "wifi-off");
-    assert_eq!(crate::glyphs::network_icon(Connected), "network-wireless-signal-excellent-symbolic");
-    assert_eq!(crate::glyphs::network_icon(Limited), "network-error-symbolic");
-    assert_eq!(crate::glyphs::network_icon(Offline), "network-wireless-offline-symbolic");
+    // BL4869 update: network_icon now returns short generic names resolved at draw time.
+    assert_eq!(crate::glyphs::network_icon(Connected), "wifi");
+    assert_eq!(crate::glyphs::network_icon(Limited), "wifi");
+    assert_eq!(crate::glyphs::network_icon(Offline), "wifi-off");
 
     // Each state's bar glyph renders real ink through the production path.
     let fg: sankasi_ui::theme::Rgb = [240, 240, 240];

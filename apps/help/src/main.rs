@@ -162,6 +162,29 @@ fn main() {
         }
 
         if redraw && !done {
+            // BL5171 (owner/card-glass-adopt-tools): declare sidebar and content pane as
+            // frosted card regions (material 4) per docs/design/card-glass.md §1.1.
+            // Sidebar is a full-height card; content pane sits 8 px right of it with
+            // 12 px outer margins. Gutters between cards and at window edges stay clear.
+            let (rw, rh) = renderer.size();
+            let sidebar_w = sankasi_help::SIDEBAR_W as u32;
+            let gutter = 8u32;
+            let margin = 12u32;
+            let content_x = sidebar_w + gutter;
+            let content_w = rw.saturating_sub(content_x + margin);
+            let card_h = rh.saturating_sub(margin * 2);
+            let mut regions: Vec<(i32, i32, u32, u32, u32)> = Vec::new();
+            if sidebar_w > 0 && card_h > 0 {
+                regions.push((margin as i32, margin as i32, sidebar_w - margin, card_h, sankasi_toolkit::vibrancy::MATERIAL_CARD));
+            }
+            if content_w > 0 && card_h > 0 {
+                regions.push((content_x as i32, margin as i32, content_w, card_h, sankasi_toolkit::vibrancy::MATERIAL_CARD));
+            }
+            if !regions.is_empty() && sankasi_toolkit::vibrancy::glass_wanted(window.vibrancy_supported(), &theme) {
+                window.set_vibrancy(&regions);
+            } else {
+                window.set_vibrancy(&[]);
+            }
             // BL4416: the window is glass: the one toolkit helper draws it twice (root black, white) and presents the alpha frame
             if !sankasi_toolkit::vibrancy::present_glass(
                 &mut window,

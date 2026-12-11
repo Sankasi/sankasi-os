@@ -13,6 +13,8 @@ env_logger = "0.11"
 wayland-client = "0.31"
 wayland-protocols-wlr = { version = "0.3", features = ["client"] }
 tempfile = "3"
+memmap2 = "0.9"
+libc = "0.2"
 
 [dev-dependencies]
 png = "0.17"

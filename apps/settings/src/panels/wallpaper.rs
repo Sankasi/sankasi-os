@@ -146,26 +146,100 @@ pub(crate) fn group_description(text: &str) -> &'static str {
     }
 }
 
-fn draw_group_heading(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y: i32, cw: i32, text: &str) {
+fn draw_group_heading(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y: i32, cw: i32, text: &str) -> i32 {
     let muted = theme.token("text_secondary").unwrap_or([146, 156, 168]);
     draw_text(buf, font, x, y, text, muted);
     let desc = group_description(text);
+    // BL5197: the description wraps to two lines instead of truncating, so "Change the picture on a schedule"
+    // and "What shows when the screen is locked" stay fully readable at every supported pane width.
+    let mut desc_h = 0i32;
     if !desc.is_empty() {
         let tw = font.measure(text).ceil() as i32;
         let dw = (cw - tw - 16).max(0);
-        bounded_text(buf, font, x + tw + 16, y + 2, dw, desc, muted, 1);
+        desc_h = bounded_text(buf, font, x + tw + 16, y + 2, dw, desc, muted, 2);
     }
+    let rule_y = y + 16.max(desc_h);
     let border = theme.token("border").unwrap_or([52, 64, 80]);
-    buf.fill_rect(x, y + 16, cw as u32, 1, border);
+    buf.fill_rect(x, rule_y, cw as u32, 1, border);
+    rule_y + 1 - y
+}
+
+/// BL5232: a nested card for the preview thumbnail with radius 8 px (smaller than the
+/// default card radius of 10 px). Draws the same surface/border as `draw_card` but with
+/// the tighter corner radius so the preview reads as a distinct thumbnail container.
+fn draw_preview_card(buf: &mut Renderer, theme: &Theme, x: i32, y: i32, w: u32, h: u32) {
+    let drawable = crate::panels::DRAWABLE_BOTTOM.with(|d| d.get());
+    if y + h as i32 > drawable { return; }
+    crate::panels::note_bottom(y + h as i32);
+    crate::panels::note_content_in_fade(y, y + h as i32);
+    let surface = if sankasi_toolkit::window_focus::glass_key().is_some() && !theme.hc {
+        sankasi_toolkit::window_focus::glass_tint(theme, sankasi_toolkit::window_focus::BACKING_CARD)
+            .unwrap_or_else(|| {
+                sankasi_ui::theme::card_over(
+                    sankasi_toolkit::window_focus::window_bg(&theme, std::time::Instant::now()),
+                    theme.dark && !theme.hc,
+                )
+            })
+    } else {
+        sankasi_ui::theme::card_over(sankasi_toolkit::window_focus::window_bg(&theme, std::time::Instant::now()), theme.dark && !theme.hc)
+    };
+    let border = theme.token("border").unwrap_or([41, 46, 54]);
+    // BL5232: fixed 8 px radius for the preview's nested card.
+    let r: f32 = 8.0 * buf.scale_f();
+    let _k = buf.scale_f();
+    let (x0, y0) = (buf.px(x), buf.px(y));
+    let (x1p, y1p) = (buf.px(x + w as i32), buf.px(y + h as i32));
+    let (px, py, pw, ph) = (x0, y0, (x1p - x0).max(0) as u32, (y1p - y0).max(0) as u32);
+    let ri = r as i32;
+    let (bw, bh) = buf.size_px();
+    let pixels = buf.pixels_mut();
+    let x1 = px + pw as i32 - 1;
+    let y1 = py + ph as i32 - 1;
+    // Fill interior.
+    for row in (py + ri)..=(y1 - ri) {
+        if row < 0 || row >= bh as i32 { continue; }
+        for col in px..=x1 {
+            if col < 0 || col >= bw as i32 { continue; }
+            pixels[(row as u32 * bw + col as u32) as usize] = sankasi_toolkit::render::rgb_to_u32(surface);
+        }
+    }
+    // Fill corners (rounded).
+    for cy_off in 0..ri {
+        for cx_off in 0..ri {
+            let dx = ri - cx_off;
+            let dy = ri - cy_off;
+            if (dx * dx + dy * dy) as f32 <= r * r {
+                let corners = [(px + cx_off, py + cy_off), (x1 - cx_off, py + cy_off), (px + cx_off, y1 - cy_off), (x1 - cx_off, y1 - cy_off)];
+                for &(cx, cy) in &corners {
+                    if cx >= 0 && cy >= 0 && cx < bw as i32 && cy < bh as i32 {
+                        pixels[(cy as u32 * bw + cx as u32) as usize] = sankasi_toolkit::render::rgb_to_u32(surface);
+                    }
+                }
+            }
+        }
+    }
+    // Border (1 px).
+    for col in (px + ri)..=(x1 - ri) {
+        if col >= 0 && col < bw as i32 {
+            if py >= 0 && py < bh as i32 { pixels[(py as u32 * bw + col as u32) as usize] = sankasi_toolkit::render::rgb_to_u32(border); }
+            if y1 >= 0 && y1 < bh as i32 { pixels[(y1 as u32 * bw + col as u32) as usize] = sankasi_toolkit::render::rgb_to_u32(border); }
+        }
+    }
+    for row in (py + ri)..=(y1 - ri) {
+        if row >= 0 && row < bh as i32 {
+            if px >= 0 && px < bw as i32 { pixels[(row as u32 * bw + px as u32) as usize] = sankasi_toolkit::render::rgb_to_u32(border); }
+            if x1 >= 0 && x1 < bw as i32 { pixels[(row as u32 * bw + x1 as u32) as usize] = sankasi_toolkit::render::rgb_to_u32(border); }
+        }
+    }
 }
 
 /// The live preview: the picture as the chosen fit mode lays it out, the bar over it (glass tint at the bar's 0.65) and a
 /// window card, so the person sees the wallpaper as the desktop will show it.
 fn draw_preview(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y: i32, pw: i32, ph: i32, id: &str, fit: &str) {
-    // BL1739: the preview sits directly in the pane's card with its 1 px
-    // border and corner path — no nested inner frame. The card itself is
-    // the only container around the preview.
-    draw_card(buf, theme, x, y, pw as u32, ph as u32);
+    // BL5232: the preview occupies a top nested card with radius 8 px (smaller than
+    // the default card radius of 10 px) so it reads as a distinct thumbnail container
+    // within the wallpaper pane.
+    draw_preview_card(buf, theme, x, y, pw as u32, ph as u32);
     // what the card drew here: the preview's corners are given back to it below (look-and-feel section 7: the large preview is lg, 14 px)
     let behind = save_region(buf, x, y, pw, ph);
     let (ix, iy, iw, ih) = (x, y, pw as u32, ph as u32);
@@ -420,6 +494,16 @@ pub(crate) fn draw_content(buf: &mut Renderer, theme: &Theme, font: &mut FontCac
         "Sankasi wallpaper"
     };
     bounded_text(buf, font, cx, cy + 20, cw, group_note, muted, 1);
+    // BL5197: when the applied wallpaper is a dynamic family, the preview draws the
+    // hour-resolved light/dark variant (preview_thumb_file) while the gallery and the
+    // stored id name the family. Explain the difference so the person does not think
+    // the preview is wrong.
+    if current.starts_with("dynamic-") {
+        let variant = wp::dynamic_variant_file(&current).unwrap_or_default();
+        let variant_label = wp::pretty_label(&variant);
+        let note = format!("Preview shows {} (current hour)", variant_label);
+        bounded_text(buf, font, cx, cy + 38, cw, &note, muted, 2);
+    }
     cy += 44;
     cy += 44;
     }
@@ -438,14 +522,14 @@ pub(crate) fn draw_content(buf: &mut Renderer, theme: &Theme, font: &mut FontCac
     // 48 lp to spare for headings (bl1270/bl1397 keep the gallery and the In-use
     // badge inside the pane bottom there), so headings only draw when there is room.
     if !compact {
-        draw_group_heading(buf, theme, font, cx, cy, cw, "PICTURE");
-        cy += 24;
+        // BL5197: advance by the heading's actual height (the description may wrap to two lines).
+        cy += draw_group_heading(buf, theme, font, cx, cy, cw, "PICTURE") + 8;
     }
     segmented(buf, theme, font, cx, cy, cw, "Placement", &fit_opts, fit_sel);
     cy += if short { SHORT_ROW_PITCH } else if compact { 56 } else { 64 };
     if !short {
-        draw_group_heading(buf, theme, font, cx, cy, cw, "SLIDESHOW");
-        cy += 24;
+        // BL5197: advance by the heading's actual height (the description may wrap).
+        cy += draw_group_heading(buf, theme, font, cx, cy, cw, "SLIDESHOW") + 8;
     }
     let slide_opts: Vec<(String, Act)> = wp::SLIDESHOW_STEPS.iter().map(|(m, l)| (l.to_string(), Act::WpSlide(*m))).collect();
     let slide_sel = wp::SLIDESHOW_STEPS.iter().position(|(m, _)| *m == cfg.wallpaper_slideshow_minutes).unwrap_or(0);
@@ -453,8 +537,8 @@ pub(crate) fn draw_content(buf: &mut Renderer, theme: &Theme, font: &mut FontCac
     cy += if short { SHORT_ROW_PITCH } else if compact { 56 } else { 64 };
     // BL4930: the lock screen — its wallpaper and the clock's style; the row only when there is room.
     if !short {
-        draw_group_heading(buf, theme, font, cx, cy, cw, "LOCK SCREEN");
-        cy += 24;
+        // BL5197: advance by the heading's actual height (the description may wrap).
+        cy += draw_group_heading(buf, theme, font, cx, cy, cw, "LOCK SCREEN") + 8;
         let lock_wp = cfg.lock_wallpaper.clone().unwrap_or_default();
         // BL5012: the choices fit their segments at the minimum pane — short family
         // labels ("Desktop", "Ribbon", "Lagoon", "Sunset") instead of the overflowing
@@ -532,8 +616,10 @@ pub(crate) fn draw_content(buf: &mut Renderer, theme: &Theme, font: &mut FontCac
     }
 
     // ---- the gallery ----
-    // section chips (Dynamic / Sankasi / Photos with their counts): the way to the other pages is always in view
-    let chips_y = top_bottom + if short { 16 } else { 24 };
+    // BL5232: section chips sit just below the preview card (not below all controls)
+    // so they are visible within the initial viewport at 960×540 minimum. The controls
+    // column continues below the chips independently.
+    let chips_y = y + ph + if short { 8 } else { 12 };
     let counts = wp::section_counts(entries);
     // BL4838: every collection tab is always shown with its count (0 included), so
     // a category is never invisible just because it currently holds no pictures —
@@ -1100,6 +1186,56 @@ mod bl3743_tests {
             "BL3743: gap between tab/pager row (ends px {}) and gallery content (starts px {}) \
              must be >=64 px (32 lp x scale 2) at 900x508; actual gap {} px",
             tab_row_bottom, gallery_start, actual_gap
+        );
+    }
+}
+
+/// BL5232: the wallpaper pane reflows so the preview thumbnail occupies a top nested card
+/// with radius 8 px, and category pills sit just below the preview (within the initial
+/// viewport at 960×540). Description text uses 2-line clamp (already verified by BL5197).
+#[cfg(test)]
+mod bl5232_tests {
+    #[test]
+    fn bl5232_preview_card_uses_8px_radius() {
+        let src = include_str!("wallpaper.rs");
+        // draw_preview must call draw_preview_card (not draw_card) for the 8 px radius
+        assert!(
+            src.contains("draw_preview_card(buf,"),
+            "BL5232: draw_preview must call draw_preview_card for 8 px radius"
+        );
+        // draw_preview_card must use a fixed 8.0 radius
+        let fn_start = src.find("fn draw_preview_card(").expect("draw_preview_card must exist");
+        let fn_end = src[fn_start..].find("\n}\n").map(|i| fn_start + i).unwrap_or(src.len());
+        let fn_body = &src[fn_start..fn_end];
+        assert!(
+            fn_body.contains("8.0 * buf.scale_f()"),
+            "BL5232: draw_preview_card must use 8.0 px radius"
+        );
+    }
+
+    #[test]
+    fn bl5232_chips_placed_below_preview_not_below_controls() {
+        let src = include_str!("wallpaper.rs");
+        // chips_y must be computed from y + ph (preview bottom), not from top_bottom (controls bottom)
+        let chips_line = src.lines()
+            .find(|l| l.contains("let chips_y =") && l.contains("y + ph"))
+            .expect("BL5232: chips_y must be set from y + ph (below preview)");
+        assert!(
+            !chips_line.contains("top_bottom"),
+            "BL5232: chips_y must NOT depend on top_bottom (controls bottom)"
+        );
+    }
+
+    #[test]
+    fn bl5232_group_heading_description_wraps_to_two_lines() {
+        let src = include_str!("wallpaper.rs");
+        // draw_group_heading must call bounded_text with max 2 lines for descriptions
+        let fn_start = src.find("fn draw_group_heading(").expect("draw_group_heading must exist");
+        let fn_end = src[fn_start..].find("\n}\n").map(|i| fn_start + i).unwrap_or(src.len());
+        let fn_body = &src[fn_start..fn_end];
+        assert!(
+            fn_body.contains("bounded_text(buf, font,") && fn_body.contains(", 2)"),
+            "BL5232: group heading description must use 2-line clamp via bounded_text"
         );
     }
 }

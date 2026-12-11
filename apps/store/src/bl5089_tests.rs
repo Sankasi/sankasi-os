@@ -116,7 +116,7 @@ fn bl5089_essentials_is_filled_while_apps_remain() {
 fn bl5089_catalogue_count_states_its_scope() {
     assert_eq!(
         crate::ui_browse::browse_status(true, 5275, 0, 1),
-        "5275 apps from the configured repositories",
+        "5275 apps available",
         "BL5089: the home count names its scope"
     );
     let mid = char::from_u32(183).unwrap().to_string();

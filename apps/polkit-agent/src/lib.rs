@@ -26,3 +26,7 @@ mod bl2178_tests;
 mod bl3251_tests;
 #[cfg(test)]
 mod bl3523_tests;
+#[cfg(test)]
+mod bl5172_tests;
+#[cfg(test)]
+mod bl5174_tests;

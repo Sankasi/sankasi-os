@@ -29,6 +29,7 @@ fn make_test_app_with_permissions(perms: Vec<&str>) -> AppInfo {
         custom_values: Default::default(),
         releases: Default::default(),
         rating: 0.0,
+        sources: vec![],
     }
 }
 

@@ -3,7 +3,7 @@
 //! asleep or the system suspended. Ringing wakes the screen, plays the tone at the alert volume and offers Dismiss and Snooze (5, 10,
 //! 15 or 30 minutes; 10 by default); a snooze is a one-shot timer.
 
-use chrono::{Datelike, Duration, NaiveDateTime, NaiveTime, Weekday};
+use chrono::{Datelike, Duration, NaiveDateTime, NaiveTime, Timelike, Weekday};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -296,7 +296,8 @@ impl Alarms {
         missed
             .iter()
             .map(|r| {
-                let time = r.at.format("%H:%M");
+                // BL5175: shared 12/24-hour formatter (default 12-hour per owner preference).
+                let time = sankasi_ui::time_format::format_time_from_parts(r.at.hour(), r.at.minute());
                 if r.label.is_empty() {
                     time.to_string()
                 } else {

@@ -11,6 +11,9 @@ fn rgb(pm: &Pixmap, x: f32, y: f32, scale: f32) -> Rgb {
 }
 
 fn thumbnails(n: usize) -> Vec<Vec<u8>> {
+    // BL4395: workspace_thumbnails::blit requires FRAME_BYTES (192×108), not WS_THUMB dims.
+    let fw = crate::workspace_thumbnails::WIDTH;
+    let fh = crate::workspace_thumbnails::HEIGHT;
     (0..n)
         .map(|i| {
             let color = [
@@ -19,7 +22,7 @@ fn thumbnails(n: usize) -> Vec<Vec<u8>> {
                 70 + i as u8 * 10,
                 255,
             ];
-            color.repeat((crate::dbus::WS_THUMB_W * crate::dbus::WS_THUMB_H) as usize)
+            color.repeat((fw * fh) as usize)
         })
         .collect()
 }

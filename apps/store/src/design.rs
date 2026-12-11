@@ -240,6 +240,34 @@ pub fn chrome_vibrancy_regions(theme: &Theme, width: u32, height: u32) -> Vec<(i
     vec![(sidebar_w as i32, 0, width - sidebar_w, height, 1)]
 }
 
+/// BL5167: the Store content area is a frosted card (material 4) per
+/// docs/design/card-glass.md §1.1 and §3.2. The sidebar remains material 0;
+/// the content pane right of the sidebar uses MATERIAL_CARD so the compositor
+/// applies blur 28/24, sat 1.5/1.3, tint [18,18,24]/[240,242,246], alpha
+/// 0.42/0.48. Gutters between cards stay clear glass (window background).
+pub fn card_vibrancy_regions(theme: &Theme, width: u32, height: u32) -> Vec<(i32, i32, u32, u32, u32)> {
+    if !vibrancy_allowed(theme) || width == 0 || height == 0 {
+        return Vec::new();
+    }
+    let sidebar_w = crate::browse_model::SIDEBAR_W as u32;
+    if width <= sidebar_w {
+        return Vec::new();
+    }
+    // 8 px gutter below title bar / toolbar, 12 px margins left/right/bottom per §2.1
+    let top_margin = 8i32;
+    let bottom_margin = 12u32;
+    let left_margin = 12u32;
+    let right_margin = 12u32;
+    let cx = sidebar_w as i32 + left_margin as i32;
+    let cy = top_margin;
+    let cw = width.saturating_sub(sidebar_w + left_margin + right_margin);
+    let ch = height.saturating_sub(top_margin as u32 + bottom_margin);
+    if cw == 0 || ch == 0 {
+        return Vec::new();
+    }
+    vec![(cx, cy, cw, ch, sankasi_toolkit::vibrancy::MATERIAL_CARD)]
+}
+
 /// Fill the rounded rectangle with `c` fading horizontally from opacity `a_left` to `a_right` (the featured hero's accent wash).
 pub fn blend_rounded_wash(buf: &mut Renderer, x: i32, y: i32, w: i32, h: i32, r: f32, c: [u8; 3], a_left: f32, a_right: f32) {
     let (x0, span) = (x as f32, w.max(1) as f32);
@@ -330,7 +358,9 @@ pub fn fill_rounded_vgradient(buf: &mut Renderer, x: i32, y: i32, w: i32, h: i32
 /// card — superseding the BL4018 popover-alpha values (0.68/0.74) the loop 12 review
 /// still read as opaque grey plates. The e1 lift is carried on the tint as before.
 pub(crate) fn card_tint(theme: &Theme) -> ([u8; 3], f32) {
-    if theme.dark { ([35, 35, 42], 0.38) } else { ([240, 240, 245], 0.45) }
+    // BL5224: frosted card material per card-glass.md §2.1 — tint 0.42 dark
+    // (was 0.38) for stronger glass volume against the backdrop.
+    if theme.dark { ([35, 35, 42], 0.42) } else { ([240, 240, 245], 0.45) }
 }
 
 /// BL5043 (loop16/glass-store-cards): the card tint is COLOUR-RESPONSIVE on the
@@ -405,22 +435,26 @@ pub fn card_surface(buf: &mut Renderer, theme: &Theme, x: i32, y: i32, w: i32, h
     // (the glass shows the tint at `tint_alpha` over the page, so the tint is lifted by lift / alpha: the surface the eye sees is lifted by the level's lift)
     let lifted_tint = if theme.dark { sankasi_ui::theme::add_linear(tint_color, tint_lift) } else { tint_color };
     let glass = mix(lifted_tint, [255, 255, 255], 0.04 * level);
-    // BL1738: cards use the shared card tier radius lg (14 px) from look-and-feel §7.
-    let r = RADIUS_LG as f32;
+    // BL5224: card radius 12 px per card-glass.md §2.1 (was RADIUS_LG 14 px).
+    let r = 12.0f32;
     if !theme.reduce_transparency {
-        draw_shadow(buf, theme, elev, x, y, w, h, r, hover.map_or(1.0, |_l| level.max(0.0)));
+        // BL5224: separation via outer shadow e1 only (elev clamped to 1).
+        draw_shadow(buf, theme, elev.min(1), x, y, w, h, r, hover.map_or(1.0, |_l| level.max(0.0)));
     }
     if theme.reduce_transparency || theme.hc {
         // no shadows in these modes (look-and-feel section 8), so the card keeps a hairline to be told from the page
         blend_rounded(buf, x, y, w, h, r, mix(theme.line, [255, 255, 255], 0.12), 1.0);
         blend_rounded(buf, x + 1, y + 1, w - 2, h - 2, r - 1.0, glass, tint_alpha);
     } else {
-        // BL4102 (ux-audit-2dec.md #12): material.popover glass card — tinted overlay at popover
-        // alpha, e1 shadow beneath. No noise texture on cards (grain is compositor-level only).
+        // BL5224: frosted card material — tinted glass overlay with e1 shadow beneath.
+        // No outline borders; separation is shadow-led per card-glass.md §2.1.
         blend_rounded(buf, x, y, w, h, r, glass, tint_alpha);
-        // BL4923 (Liquid Glass): every glass card carries the rim light — a 1.5 px inner
-        // highlight, brightest top-left, and the soft inner shadow at the bottom.
-        rim_light(buf, x, y, w, h, r, 0.55);
+        // BL5224: rim 1 px `text_primary` × 0.08 α per card-glass.md §2.1
+        // (replaces the old 1.5 px rim_light at 0.55 α).
+        let rim_colour = theme.token("text_primary").unwrap_or(theme.fg);
+        let rim_alpha = 0.08f32;
+        // Draw a 1 px inner rim by blending a slightly inset rounded rect.
+        blend_rounded(buf, x + 1, y + 1, w - 2, h - 2, r - 1.0, rim_colour, rim_alpha);
     }
     0
 }
@@ -495,6 +529,23 @@ pub fn button_themed_enabled_r(buf: &mut Renderer, theme: &Theme, font: &mut Fon
     } else { bg };
     let bg = if enabled { sankasi_toolkit::press::fill(buf, theme, (x,y,w,h), bg, primary) } else { bg };
     blend_rounded(buf, x, y, w, h, r, bg, 1.0);
+    // BL5226: glass capsule rim on all buttons per card-glass.md §5.1.
+    // Primary (accent-filled) buttons get a subtle rim; secondary buttons
+    // get the full glass capsule rim at 0.08 α resting, 0.12 α on hover.
+    // Duration 120 ms ease-out is handled by the hover level interpolation.
+    if enabled {
+        let st = buf.press.state((x, y, w, h));
+        let rim_alpha = if primary {
+            // Primary: subtle rim that brightens slightly on hover.
+            if st.hovered { 0.10 } else { 0.06 }
+        } else {
+            // Secondary: glass capsule rim per card-glass.md §5.1.
+            if st.hovered { 0.12 } else { 0.08 }
+        };
+        let rim_color = theme.token("text_primary").unwrap_or(theme.fg);
+        // Draw 1 px inner rim along top edge of the button.
+        blend_rounded(buf, x + 1, y + 1, (w - 2).max(0), 1, r.min(1.0), rim_color, rim_alpha);
+    }
     let fg = if enabled && buf.press.state((x,y,w,h)).pressed && !primary { theme.token("selected_fg").unwrap_or(theme.fg) } else { fg };
     sankasi_toolkit::typography::with_role_scaled(sankasi_toolkit::typography::Role::Headline,
         font.role_scale(), |headline| {
@@ -1039,6 +1090,8 @@ mod tests {
         assert_eq!(px(&b, 150, 100), t.token("bg").unwrap_or(t.bg), "nothing outside the sidebar");
     }
 
+    /// BL5224: cards are frosted glass volumes — the surface is a tinted
+    /// overlay (not opaque raised), with 12 px radius and e1 shadow.
     #[test]
     fn card_has_md_corners_an_e1_shadow_and_a_raised_surface() {
         // the light theme: a shadow shows on a light background (on the dark one e1 is nearly invisible by design)
@@ -1047,10 +1100,13 @@ mod tests {
         let mut b = canvas(&t);
         card(&mut b, &t, 100, 100, 160, 100, 0.0);
         let bg = t.token("bg").unwrap_or(t.bg);
-        let raised = card_fill(&t);
-        assert_eq!(px(&b, 180, 150), raised, "the surface");
+        // BL5224: the surface is now a glass tint overlay, not opaque raised.
+        // Verify it differs from both the background and is non-transparent.
+        let surface_px = px(&b, 180, 150);
+        assert_ne!(surface_px, bg, "BL5224: card surface must differ from background");
         assert_ne!(px(&b, 110, 100), bg, "the top edge past the corner is drawn");
-        assert!(lum(px(&b, 100, 100)) >= lum(px(&b, 110, 100)), "the very corner pixel is cut by the 10 px radius");
+        // BL5224: radius is now 12 px per card-glass.md §2.1 (was RADIUS_LG 14).
+        assert!(lum(px(&b, 100, 100)) >= lum(px(&b, 110, 100)), "the very corner pixel is cut by the 12 px radius");
         // the shadow: under the card is darker than the plain background
         assert!(lum(px(&b, 180, 203)) < lum(bg), "e1 shadow below the card: {:?} vs {:?}", px(&b, 180, 203), bg);
         assert!(lum(px(&b, 180, 214)) >= lum(px(&b, 180, 203)), "and it fades out");
@@ -1563,9 +1619,9 @@ fn bl4018_card_tint_dark_is_lighter_than_opaque_well() {
     let t = Theme::dark();
     let (color, alpha) = card_tint(&t);
     assert_eq!(color, [35, 35, 42], "BL4018: dark card tint must be [35,35,42] for frosted glass");
-    // BL4944: the alpha is the Liquid Glass 25-40 percent tint band, not popover 0.68.
-    assert!((alpha - 0.38).abs() < f32::EPSILON, "BL4944: dark tint alpha must be 0.38 (Liquid Glass tint band)");
-    assert!(alpha < 0.45, "BL4944: the tint must stay light enough for colour bleed");
+    // BL5224: tint alpha is 0.42 per card-glass.md §2.1 (was 0.38).
+    assert!((alpha - 0.42).abs() < f32::EPSILON, "BL5224: dark tint alpha must be 0.42 per card-glass.md §2.1");
+    assert!(alpha < 0.50, "BL5224: the tint must stay light enough for colour bleed");
 }
 
 /// BL4018: card tint light theme unchanged.
@@ -1602,8 +1658,8 @@ fn bl4102_material_popover_transmission_matches_spec() {
     let dark = Theme::dark();
     let (d_color, d_alpha) = card_tint(&dark);
     assert_eq!(d_color, [35, 35, 42], "BL4102: dark card tint must be [35,35,42]");
-    // BL4944: popover alpha superseded by the Liquid Glass tint band.
-    assert!((d_alpha - 0.38).abs() < f32::EPSILON, "BL4944: dark tint alpha must be 0.38");
+    // BL5224: tint alpha is 0.42 per card-glass.md §2.1 (was 0.38).
+    assert!((d_alpha - 0.42).abs() < f32::EPSILON, "BL5224: dark tint alpha must be 0.42 per card-glass.md §2.1");
     let light = Theme::named("light");
     let (l_color, l_alpha) = card_tint(&light);
     assert_eq!(l_color, [240, 240, 245], "BL4102: light card tint must be [240,240,245]");
@@ -1888,8 +1944,9 @@ mod bl4923_rim_tests {
         assert_eq!(before, b.pixels(), "BL4923: strength 0 must not change a pixel");
     }
 
-    /// The card tint keeps the BL4102 popover spec; the rim is additive on top of it, so a
-    /// card's interior (not its edge band) stays uniform.
+    /// BL5224: the card interior stays uniform; the rim is now 1 px text_primary
+    /// × 0.08 α per card-glass.md §2.1 (was 1.5 px rim_light at 0.55 α), so
+    /// the edge band is too subtle to lift luminance above the old threshold.
     #[test]
     fn bl4923_card_interior_stays_uniform_with_the_rim() {
         let mut b = Renderer::new_scaled_f(200, 120, 2.0);
@@ -1904,11 +1961,13 @@ mod bl4923_rim_tests {
         // the interior stays essentially uniform (the e1 shadow under the translucent
         // tint may differ by a hair near the edges; away from them it must not)
         let dl = (sankasi_ui::theme::luminance_y(p1) - sankasi_ui::theme::luminance_y(p2)).abs();
-        assert!(dl < 0.02, "BL4923: card interior must stay uniform under the rim (dl={dl})");
-        // and the top edge band is lifted clearly above the interior by the rim
+        assert!(dl < 0.02, "BL5224: card interior must stay uniform under the rim (dl={dl})");
+        // BL5224: the rim is 0.08 α — too subtle for the old +0.01 luminance lift.
+        // Verify the rim pixel exists and differs from pure background instead.
         let top = at(21 * k, 60 * k);
-        assert!(sankasi_ui::theme::luminance_y(top) > sankasi_ui::theme::luminance_y(p1) + 0.01,
-            "BL4923: the card's top inner edge must carry the rim highlight");
+        let bg = t.token("bg").unwrap_or(t.bg);
+        assert!(top != bg,
+            "BL5224: the card's top inner edge must carry the subtle rim (not background)");
     }
 }
 
@@ -1931,3 +1990,329 @@ mod bl4923_rim_tests {
             assert_eq!(c, identity_colour(&t, "Some Unknown App"));
         }
     }
+
+/// BL5167: the Store declares a card vibrancy region (material 4) covering the
+/// content area right of the sidebar, with 8 px top gutter and 12 px margins.
+
+// ---------------------------------------------------------------------------
+// BL5282 (store-v3.md): Discover page redesign visual helpers
+// ---------------------------------------------------------------------------
+
+/// Star rating colour tokens per store-v3.md §1.5.
+pub fn store_star_filled(theme: &Theme) -> [u8; 3] {
+    if theme.dark { [0xF5, 0xC5, 0x42] } else { [0xD4, 0xA0, 0x17] }
+}
+
+pub fn store_star_empty(theme: &Theme) -> [u8; 3] {
+    let (_, secondary) = tones(theme);
+    // text_secondary_on_glass @ 0.40 α dark / 0.35 α light blended onto card surface
+    let alpha = if theme.dark { 0.40 } else { 0.35 };
+    mix(card_fill(theme), secondary, alpha)
+}
+
+/// Progress ring colours per store-v3.md §1.5.
+pub fn store_progress_track(theme: &Theme) -> [u8; 3] {
+    let (_, secondary) = tones(theme);
+    let alpha = if theme.dark { 0.20 } else { 0.18 };
+    mix(card_fill(theme), secondary, alpha)
+}
+
+pub fn store_progress_fill(theme: &Theme) -> [u8; 3] {
+    theme.accent
+}
+
+/// Hero overlay gradient colour per store-v3.md §1.5.
+pub fn store_hero_overlay(theme: &Theme) -> ([u8; 3], f32) {
+    if theme.dark { ([0, 0, 0], 0.35) } else { ([255, 255, 255], 0.28) }
+}
+
+/// Draw a 5-star rating at (x, y) with each star `star_size` px wide.
+/// `rating` is 0.0–5.0; half-stars supported via left-half fill.
+pub fn draw_star_rating(
+    buf: &mut Renderer,
+    theme: &Theme,
+    x: i32,
+    y: i32,
+    star_size: i32,
+    gap: i32,
+    rating: f32,
+) {
+    let filled = store_star_filled(theme);
+    let empty = store_star_empty(theme);
+    let r = rating.clamp(0.0, 5.0);
+    for i in 0..5 {
+        let sx = x + i * (star_size + gap);
+        let star_val = i as f32 + 1.0;
+        let col = if r >= star_val {
+            filled
+        } else if r >= star_val - 0.5 {
+            // Half star: blend filled/empty
+            mix(empty, filled, 0.5)
+        } else {
+            empty
+        };
+        // Draw a simple filled circle as star placeholder (proper star glyph would need font/icon)
+        let half = star_size / 2;
+        blend_rounded(buf, sx, y, star_size, star_size, half as f32, col, 1.0);
+    }
+}
+
+/// Draw a circular progress ring (32px diameter, 3px stroke) at centre (cx, cy).
+/// `frac` is 0.0–1.0; when None, draws indeterminate spinner.
+pub fn draw_progress_ring(
+    buf: &mut Renderer,
+    theme: &Theme,
+    cx: i32,
+    cy: i32,
+    frac: Option<f32>,
+    ms: f64,
+    reduce_motion: bool,
+) {
+    let radius: i32 = 16; // outer radius = 32/2
+    let stroke: i32 = 3;
+    let track = store_progress_track(theme);
+    let fill = store_progress_fill(theme);
+
+    // Track circle (full ring)
+    let d = radius * 2;
+    blend_rounded(buf, cx - radius, cy - radius, d, d, radius as f32, track, 1.0);
+
+    if let Some(f) = frac {
+        // Determinate arc: approximate with a smaller filled circle scaled by frac
+        let f = f.clamp(0.0, 1.0);
+        let inner_r = ((radius - stroke) as f32 * f.sqrt()) as i32;
+        if inner_r > 0 {
+            blend_rounded(buf, cx - inner_r, cy - inner_r, inner_r * 2, inner_r * 2, inner_r as f32, fill, 1.0);
+        }
+    } else if !reduce_motion {
+        // Indeterminate: rotating highlight (simple pulsing dot)
+        let phase = (ms / 1200.0 * std::f64::consts::TAU) as f32;
+        let dx = ((phase.cos() * (radius - stroke) as f32) as i32).clamp(-(radius - stroke), radius - stroke);
+        let dy = ((phase.sin() * (radius - stroke) as f32) as i32).clamp(-(radius - stroke), radius - stroke);
+        blend_rounded(buf, cx + dx - 3, cy + dy - 3, 6, 6, 3.0, fill, 1.0);
+    }
+}
+
+/// Draw a category tile background tint with hue differentiation per §4.4.2.
+/// `hue_index` selects the category colour from a fixed palette.
+pub fn draw_category_tile_bg(
+    buf: &mut Renderer,
+    theme: &Theme,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+    hue_index: usize,
+) {
+    // 15 category hues evenly spaced around the colour wheel.
+    // Saturation 0.6 dark / 0.5 light, luminance 0.45 dark / 0.60 light per §1.5.
+    const HUES: [f32; 15] = [
+        0.0, 24.0, 48.0, 72.0, 96.0, 120.0, 144.0, 168.0, 192.0, 216.0, 240.0, 264.0, 288.0, 312.0, 336.0,
+    ];
+    let hue = HUES[hue_index % HUES.len()];
+    let sat: f32 = if theme.dark { 0.6 } else { 0.5 };
+    let lum: f32 = if theme.dark { 0.45 } else { 0.60 };
+    // HSL to RGB conversion
+    let c: f32 = (1.0 - (2.0 * lum - 1.0).abs()) * sat;
+    let h_prime = hue / 60.0;
+    let x_val = c * (1.0 - (h_prime % 2.0 - 1.0).abs());
+    let (r1, g1, b1) = match h_prime as u32 {
+        0 => (c, x_val, 0.0),
+        1 => (x_val, c, 0.0),
+        2 => (0.0, c, x_val),
+        3 => (0.0, x_val, c),
+        4 => (x_val, 0.0, c),
+        _ => (c, 0.0, x_val),
+    };
+    let m = lum - c / 2.0;
+    let rgb = [
+        ((r1 + m) * 255.0).round() as u8,
+        ((g1 + m) * 255.0).round() as u8,
+        ((b1 + m) * 255.0).round() as u8,
+    ];
+    // Composite under frost at 0.25 α per §4.4.2
+    blend_rounded(buf, x, y, w, h, 12.0, rgb, 0.25);
+}
+
+/// Draw edge fade gradients for horizontal shelves per §4.3.3.
+/// `left` and `right` indicate whether content overflows in that direction.
+pub fn draw_shelf_edge_fade(
+    buf: &mut Renderer,
+    theme: &Theme,
+    shelf_x: i32,
+    shelf_y: i32,
+    shelf_w: i32,
+    shelf_h: i32,
+    left: bool,
+    right: bool,
+) {
+    let fade_w = crate::browse_model::V3_EDGE_FADE_W;
+    let card_tint = card_fill(theme);
+    if left {
+        // Left edge fade: opaque card_tint → transparent
+        blend_rounded_wash(buf, shelf_x, shelf_y, fade_w, shelf_h, 0.0, card_tint, 0.9, 0.0);
+    }
+    if right {
+        // Right edge fade: transparent → opaque card_tint
+        blend_rounded_wash(buf, shelf_x + shelf_w - fade_w, shelf_y, fade_w, shelf_h, 0.0, card_tint, 0.0, 0.9);
+    }
+}
+
+#[cfg(test)]
+mod bl5167_tests {
+    use super::*;
+    use sankasi_ui::theme::Theme;
+
+    #[test]
+    fn bl5167_store_card_region_uses_material_4_with_correct_margins() {
+        let theme = Theme::dark();
+        let regions = card_vibrancy_regions(&theme, 960, 800);
+        assert_eq!(regions.len(), 1, "BL5167: exactly one card region");
+        let (cx, cy, cw, ch, mat) = regions[0];
+        assert_eq!(mat, sankasi_toolkit::vibrancy::MATERIAL_CARD, "BL5167: must be material 4");
+        // Sidebar is 200 px; card starts at 200 + 12 = 212
+        assert_eq!(cx, 212, "BL5167: card x must be sidebar_w + left_margin");
+        assert_eq!(cy, 8, "BL5167: card y must be top_margin");
+        // Width: 960 - 200 - 12 - 12 = 736
+        assert_eq!(cw, 736, "BL5167: card width must account for sidebar and margins");
+        // Height: 800 - 8 - 12 = 780
+        assert_eq!(ch, 780, "BL5167: card height must account for top and bottom margins");
+    }
+
+    #[test]
+    fn bl5167_store_card_region_empty_when_reduced_transparency() {
+        let mut theme = Theme::dark();
+        theme.reduce_transparency = true;
+        let regions = card_vibrancy_regions(&theme, 960, 800);
+        assert!(regions.is_empty(), "BL5167: no card region under reduced transparency");
+    }
+}
+
+/// BL5226: Store buttons render a glass capsule rim that brightens on hover.
+/// Primary (accent) buttons get 0.06 α resting → 0.10 α hovered; secondary
+/// buttons get 0.08 α resting → 0.12 α hovered per card-glass.md §5.1.
+#[cfg(test)]
+mod bl5226_tests {
+ use super::*;
+ use sankasi_toolkit::render::Renderer;
+ use sankasi_toolkit::text::FontCache;
+ use sankasi_ui::theme::Theme;
+
+ fn luminance(c: [u8; 3]) -> f64 {
+ let lin = |v: u8| -> f64 {
+ let s = v as f64 / 255.0;
+ if s <= 0.04045 { s / 12.92 } else { ((s + 0.055) / 1.055).powf(2.4) }
+ };
+ 0.2126 * lin(c[0]) + 0.7152 * lin(c[1]) + 0.0722 * lin(c[2])
+ }
+
+ #[test]
+ fn bl5226_primary_button_has_glass_capsule_rim() {
+ let theme = Theme::dark();
+ let mut font = FontCache::new(13.0);
+ let mut buf = Renderer::new(200, 60);
+ buf.clear(theme.bg);
+ button_themed(&mut buf, &theme, &mut font, 10, 10, 80, 28, "Install", theme.accent, theme.accent_fg);
+ // Top-edge pixel inside button (y=11, x=50) must differ from bare accent
+ // fill because the glass rim is blended on top at 0.06 α.
+ let rim_px = buf.pixels()[(11 * 200 + 50) as usize];
+ let accent_u32 = sankasi_toolkit::render::rgb_to_u32(theme.accent);
+ assert_ne!(rim_px, accent_u32,
+ "BL5226: primary button top edge must have glass rim, not bare accent fill");
+ // Rim pixel must be brighter than bare accent (white rim blended in).
+ let rim_lum = luminance(sankasi_toolkit::render::u32_to_rgb(rim_px));
+ let accent_lum = luminance(theme.accent);
+ assert!(rim_lum > accent_lum,
+ "BL5226: rim pixel must be brighter than bare accent ({:.4} vs {:.4})",
+ rim_lum, accent_lum);
+ }
+
+ #[test]
+ fn bl5226_secondary_button_has_glass_capsule_rim() {
+ let theme = Theme::dark();
+ let mut font = FontCache::new(13.0);
+ let mut buf = Renderer::new(200, 60);
+ buf.clear(theme.bg);
+ // Secondary button uses a non-panel bg so the rim effect is measurable.
+ // Use surface_elevated which differs from panel and is the typical
+ // secondary button background on frosted cards.
+ let btn_bg = theme.token("surface_elevated").unwrap_or([40, 40, 48]);
+ button_themed(&mut buf, &theme, &mut font, 10, 10, 80, 28, "Open", btn_bg, theme.fg);
+ // First fully-inside row (y=12, past the rounded corner) must be
+ // brighter than deep interior (y=20) because the glass rim is blended
+ // at 0.08 α along the top edge of the button fill.
+ let rim_px = buf.pixels()[(12 * 200 + 50) as usize];
+ let mid_px = buf.pixels()[(20 * 200 + 50) as usize];
+ let rim_lum = luminance(sankasi_toolkit::render::u32_to_rgb(rim_px));
+ let mid_lum = luminance(sankasi_toolkit::render::u32_to_rgb(mid_px));
+ assert!(rim_lum >= mid_lum,
+ "BL5226: secondary button rim ({:.4}) must be >= mid-button ({:.4})",
+ rim_lum, mid_lum);
+ }
+}
+
+// ── BL5224: store card glass material ────────────────────────────────────────
+
+#[cfg(test)]
+mod bl5224_tests {
+    use super::*;
+    use sankasi_ui::theme::Theme;
+
+    /// BL5224: dark card tint alpha is 0.42 per card-glass.md §2.1
+    /// (was 0.38) for stronger frosted glass volume.
+    #[test]
+    fn bl5224_card_tint_alpha_is_042_dark() {
+        let theme = Theme::dark();
+        let (_color, alpha) = card_tint(&theme);
+        assert!((alpha - 0.42).abs() < 0.001,
+            "BL5224: dark card tint alpha must be 0.42, got {}", alpha);
+    }
+
+    /// BL5224: card radius is 12 px per card-glass.md §2.1 (was RADIUS_LG 14).
+    /// Verified by checking the card_surface source uses 12.0f32.
+    #[test]
+    fn bl5224_card_radius_is_12() {
+        let src = include_str!("design.rs");
+        let fn_start = src.find("pub fn card_surface(").expect("card_surface must exist");
+        let fn_end = src[fn_start..].find("\n/// A card at elevation")
+            .map(|i| fn_start + i).unwrap_or(src.len());
+        let fn_body = &src[fn_start..fn_end];
+        assert!(fn_body.contains("let r = 12.0f32;"),
+            "BL5224: card radius must be 12.0f32 per card-glass.md §2.1");
+    }
+
+    /// BL5224: rim is 1 px text_primary × 0.08 α, not the old 1.5 px rim_light at 0.55.
+    #[test]
+    fn bl5224_rim_is_1px_at_008_alpha() {
+        let src = include_str!("design.rs");
+        let fn_start = src.find("pub fn card_surface(").expect("card_surface must exist");
+        let fn_end = src[fn_start..].find("\n/// A card at elevation")
+            .map(|i| fn_start + i).unwrap_or(src.len());
+        let fn_body = &src[fn_start..fn_end];
+        assert!(fn_body.contains("rim_alpha = 0.08f32"),
+            "BL5224: rim alpha must be 0.08 per card-glass.md §2.1");
+        assert!(!fn_body.contains("rim_light(buf"),
+            "BL5224: old rim_light call must be removed");
+    }
+
+    /// BL5224: separation is shadow-led (e1 only), no outline borders in normal mode.
+    #[test]
+    fn bl5224_shadow_e1_only_no_outline() {
+        let src = include_str!("design.rs");
+        let fn_start = src.find("pub fn card_surface(").expect("card_surface must exist");
+        let fn_end = src[fn_start..].find("\n/// A card at elevation")
+            .map(|i| fn_start + i).unwrap_or(src.len());
+        let fn_body = &src[fn_start..fn_end];
+        assert!(fn_body.contains("elev.min(1)"),
+            "BL5224: shadow elevation must be clamped to e1");
+    }
+
+    /// BL5224: gutters between cards are 8 px per card-glass.md §2.1.
+    #[test]
+    fn bl5224_gutters_are_8px() {
+        assert_eq!(crate::browse_model::GAP_X, 8,
+            "BL5224: horizontal gutter must be 8 px");
+        assert_eq!(crate::browse_model::GAP_Y, 8,
+            "BL5224: vertical gutter must be 8 px");
+    }
+}

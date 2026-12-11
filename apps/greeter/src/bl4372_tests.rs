@@ -61,20 +61,21 @@ fn bl4372_no_indicator_mark_beneath_the_show_toggle_in_source() {
     // the review calls it "an unexplained underline-like mark".
     let src = include_str!("ui.rs");
     assert!(!src.contains("indicator_col"), "BL4372: the indicator rule beneath Show/Hide must be removed");
-    assert!(src.contains("toggle_label"), "the Show/Hide toggle itself stays");
+    // BL5142: the toggle is now an inline arrow button inside the capsule, not a text label.
+    assert!(src.contains("inline arrow button") || src.contains("Arrow icon"),
+        "BL5142: the toggle is an inline arrow button inside the password capsule");
 }
 
 #[test]
 fn bl4372_show_toggles_to_hide_and_the_picture_path_stays_wired() {
     let login = login_with_picture("tester");
     let mut ui = GreeterUi::new(&login);
-    assert!(!ui.password_visible, "starts hidden: the label reads Show");
+    assert!(!ui.password_visible, "starts hidden: the arrow points right");
     ui.password_visible = true;
-    // The draw path derives the label from password_visible (Show -> Hide).
+    // BL5142: the draw path uses arrow icons (→ when hidden, ↓ when visible).
     let src = include_str!("ui.rs");
-    assert!(src.contains("if self.password_visible { \"Hide\" } else { \"Show\" }")
-        || src.contains("toggle_label = if self.password_visible"),
-        "the toggle label flips between Show and Hide");
+    assert!(src.contains("\\u{2193}") && src.contains("\\u{2192}"),
+        "BL5142: the toggle uses arrow icons (↓ visible, → hidden)");
     // load_avatar_image is still the shipped picture loader (BL4358/BL4359 path).
     assert!(src.contains("load_avatar_image"), "the user picture loading path is preserved");
     // BL4333: no logo on the greeter, still true.
@@ -89,10 +90,9 @@ fn bl4372_the_date_uses_secondary_text_contrast() {
     let _buf = draw(&login, &mut ui, w, h);
     let src = include_str!("ui.rs");
     // The date line goes through text_secondary (contrast lift), not mut.
-    assert!(src.contains("BL4372: the date draws in secondary-text contrast"), "BL4372: the date must draw in secondary-text contrast");
-    let idx = src.find("BL4372: the date draws in secondary-text contrast").unwrap();
-    let block = &src[idx..idx + 400];
-    assert!(block.contains("text_secondary"), "BL4372: the date draws in secondary-text contrast, got: {block}");
-    // And it is on the shipped date line (card_y - 105), not some unused helper.
-    assert!(block.contains("card_y - 105"), "BL4372: the secondary-contrast date is the shipped date line, got: {block}");
+    assert!(src.contains("BL5142: date in secondary text") || src.contains("BL4372: the date draws in secondary-text contrast"),
+        "BL5142: the date must draw in secondary-text contrast");
+    // BL5142: the date is positioned at card_y - 115 (was card_y - 105) for refined spacing.
+    assert!(src.contains("card_y - 115") || src.contains("date_y = card_y - 115"),
+        "BL5142: the date is at card_y - 115 for premium spacing");
 }

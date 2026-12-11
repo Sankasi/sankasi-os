@@ -4568,6 +4568,20 @@ fn drm_driver_name(card_name: &str) -> Option<String> {
         .and_then(|p| p.file_name().map(|n| n.to_string_lossy().to_string()))
 }
 
+/// BL5139: resolve the DRM driver name from an open DRM fd by reading
+/// `/proc/self/fd/<fd>` → `/dev/dri/cardN`, then looking up the driver in sysfs.
+/// Returns `None` when the fd cannot be resolved (e.g. not a DRM device).
+fn drm_driver_name_from_fd(fd: RawFd) -> Option<String> {
+    use std::os::fd::BorrowedFd;
+    let fd_path = format!("/proc/self/fd/{fd}");
+    let dev_path = std::fs::read_link(&fd_path).ok()?;
+    let card_name = dev_path.file_name()?.to_string_lossy();
+    if !card_name.starts_with("card") {
+        return None;
+    }
+    drm_driver_name(&card_name)
+}
+
 /// Probe the best DRM device, prioritising nvidia-drm on NVIDIA-only systems.
 ///
 /// Selection order:
@@ -4588,7 +4602,6 @@ fn probe_drm_device() -> Option<(String, String)> {
 
     let mut cards: Vec<(String, String)> = Vec::new();
     let mut nvidia_card: Option<(String, String)> = None;
-    let mut virtio_card: Option<(String, String)> = None;
 
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().to_string();
@@ -4601,9 +4614,6 @@ fn probe_drm_device() -> Option<(String, String)> {
         if driver_name == "nvidia-drm" || driver_name == "nvidia" {
             nvidia_card = Some((path.clone(), driver_name.clone()));
             info!(device = %path, driver = %driver_name, "found NVIDIA DRM device");
-        } else if driver_name.contains("virtio") || driver_name.contains("virtio_gpu") {
-            virtio_card = Some((path.clone(), driver_name.clone()));
-            info!(device = %path, driver = %driver_name, "found virtio-gpu DRM device");
         }
         cards.push((path, driver_name));
     }
@@ -4612,11 +4622,7 @@ fn probe_drm_device() -> Option<(String, String)> {
     if let Some(nc) = nvidia_card {
         return Some(nc);
     }
-    // Priority 2: virtio-gpu (VMs, remote desktop)
-    if let Some(vc) = virtio_card {
-        return Some(vc);
-    }
-    // Priority 3: first card alphabetically
+    // Priority 2: first card alphabetically (includes virtual/simple DRM drivers like bochs-drm)
     cards.sort_by(|a, b| a.0.cmp(&b.0));
     cards.into_iter().next()
 }
@@ -4701,6 +4707,19 @@ fn bl4941_master_conflict(errno: i32) -> bool {
     errno == libc::EBUSY || errno == libc::EINVAL || errno == libc::EACCES
 }
 
+/// BL5139: virtual and simple DRM drivers (bochs-drm, qxl, vmwgfx, simpledrm, virtio_gpu)
+/// cannot hold DRM master reliably in VMs — plymouth/fbcon often holds it first. On these
+/// drivers, a master conflict is NOT fatal: return None so init() falls through to CPU
+/// composition via init_headless() with SANKASI_HEADLESS_COMPOSE=1.
+fn is_virtual_or_simple_drm_driver(driver_name: &str) -> bool {
+    driver_name == "bochs-drm"
+        || driver_name == "qxl"
+        || driver_name == "vmwgfx"
+        || driver_name == "simpledrm"
+        || driver_name == "virtio_gpu"
+        || driver_name.contains("virtio")
+}
+
 fn init_drm_output(
     device: &str,
     width: u32,
@@ -4711,6 +4730,14 @@ fn init_drm_output(
     claimed_crtcs: &[u32],
 ) -> Option<(DrmOutput, u32, u32)> {
     use std::ffi::CString;
+
+    // BL5139: early serial log so we can diagnose DRM init on bochs-drm even if
+    // the compositor crashes before the normal log path flushes. This writes
+    // directly to /dev/ttyS0 bypassing the tee/CLOG pipeline.
+    if let Ok(mut f) = std::fs::OpenOptions::new().write(true).open("/dev/ttyS0") {
+        use std::io::Write;
+        let _ = writeln!(f, "BL5139-INIT: init_drm_output({device}, {width}x{height}, session_fd={}, shared_fd={})", session_fd.is_some(), shared_fd.is_some());
+    }
 
     // Multi-output: when a shared fd is provided, dup it so this DrmOutput
     // owns its own copy without re-opening the device or re-acquiring master.
@@ -4767,6 +4794,7 @@ fn init_drm_output(
             let err = std::io::Error::last_os_error();
             let errno = err.raw_os_error().unwrap_or(0);
             if bl4941_master_conflict(errno) {
+                // BL5139: on virtual/simple DRM drivers (bochs-drm, qxl, vmwgfx, simpledrm,
                 unsafe { libc::close(raw_fd) };
                 error!(
                     "BL4941: another compositor already holds DRM master on {} (errno={}): \
@@ -5731,6 +5759,18 @@ fn gpu_on_buffers(
     gl_fd: RawFd,
     buffers: &[DrmBuffer],
 ) -> anyhow::Result<crate::gpu::GpuCompositor> {
+    // BL5139: on virtual/simple DRM drivers (bochs-drm, qxl, vmwgfx, simpledrm, virtio_gpu),
+    // the EGL/GBM path either fails silently or falls back to a readback GPU path that produces
+    // black frames because there is no real GPU. Bail out here so init() uses CPU composition
+    // via init_headless() with SANKASI_HEADLESS_COMPOSE=1, which correctly renders client surfaces.
+    if let Some(drv) = drm_driver_name_from_fd(fd) {
+        if is_virtual_or_simple_drm_driver(&drv) {
+            anyhow::bail!(
+                "BL5139: skipping GPU init on virtual/simple DRM driver {drv}; \
+                 using CPU composition instead"
+            );
+        }
+    }
     let ctx = crate::gpu::GlContext::new(Some(gl_fd))?;
     let (w, h) = (buffers[0].width, buffers[0].height);
 
@@ -5840,12 +5880,28 @@ pub(crate) fn scanout_gpu_for_profile(
     Some((g, (0..n).collect()))
 }
 
+/// BL5139: whether the DRM driver is virtio-gpu, whose GL implementation does not support the
+/// compositor's multi-pass box-blur pipeline (BL5096 popover frost doubling, BL5132 window body
+/// translucency). The GPU path initialises successfully but produces a blank framebuffer on the
+/// first frame; force CPU composition so the installer and desktop render correctly in VMs.
+pub(crate) fn is_virtio_gpu_driver(driver: &str) -> bool {
+    driver.contains("virtio") || driver.contains("virtio_gpu")
+}
+
 /// CG2: the GPU path on the display's own card, drawing into its two buffers (shared as dmabufs); None, with the
 /// reason logged, when it is off or anything fails: then the CPU path draws as before.
 fn drm_gpu(output: &mut DrmOutput) -> Option<crate::gpu::GpuCompositor> {
     let setting = crate::config::platform_files::load_desktop_settings().gpu_composition;
     if !crate::gpu::wanted(setting) {
         info!("CG2: CPU composition (GPU composition is off in desktop.json or SANKASI_GPU)");
+        return None;
+    }
+    // BL5139: virtio-gpu (QEMU/KVM VMs) presents as a hardware GL renderer but its shader
+    // implementation does not support the multi-pass box-blur pipeline the glass materials
+    // require. Force CPU composition so the installer and desktop render correctly in VMs.
+    if probe_drm_device().is_some_and(|(_, driver)| is_virtio_gpu_driver(&driver)) {
+        info!("CG2: CPU composition (virtio-gpu does not support the compositor's blur shaders)");
+        eprintln!("CG2: CPU composition (virtio-gpu)");
         return None;
     }
     let nvidia_drm = probe_drm_device().is_some_and(|(_, driver)| driver == "nvidia-drm" || driver == "nvidia");
@@ -6289,8 +6345,25 @@ pub fn init(state: &mut CompositorState) -> Result<BackendHandle> {
                 }
 
                 crate::startup_phases::mark("backend_secondary_outputs");
-                let gpu = drm_gpu(&mut drm_outputs_vec[0]);
-                crate::startup_phases::mark("backend_gpu_egl");
+                // BL5139: on virtual/simple DRM drivers (bochs-drm, qxl, vmwgfx, simpledrm,
+                // virtio_gpu), skip GPU init entirely. There is no real GPU behind these
+                // drivers; the readback GPU path produces black frames. Instead, stay on the
+                // DRM backend with gpu: None so CPU composition writes directly into the
+                // visible DRM dumb buffers that QEMU/hypervisors display.
+                let gpu = if is_virtual_or_simple_drm_driver(&driver_name) {
+                    info!(
+                        driver = %driver_name,
+                        "BL5139: skipping GPU init on virtual DRM driver; using CPU composition on DRM framebuffer"
+                    );
+                    log_gpu_startup_probe(&GpuStartupPath::CpuFallback {
+                        reason: format!("virtual DRM driver {driver_name}: CPU composition on DRM framebuffer"),
+                    });
+                    None
+                } else {
+                    let g = drm_gpu(&mut drm_outputs_vec[0]);
+                    crate::startup_phases::mark("backend_gpu_egl");
+                    g
+                };
                 return Ok(BackendHandle {
                     #[cfg(feature = "wayland")]
                     _libseat_session: keep_session,
@@ -6329,21 +6402,30 @@ pub fn init(state: &mut CompositorState) -> Result<BackendHandle> {
                 });
             }
             None => {
-                warn!("DRM device {device} found but could not initialize output, falling back to headless");
+                // BL5139: GPU init failed on this device; fall through to CPU drawing below.
+                warn!("BL5139: DRM device {device} ({driver_name}) found but GPU init failed, falling back to CPU drawing");
             }
         }
     }
 
-    // Fall back to headless backend.
-    info!(size = ?output_size, "no DRM device found, using headless backend");
+    // BL5139: fall back to CPU drawing (headless with SANKASI_HEADLESS_COMPOSE=1).
+    // This path is reached when no DRM device exists or GPU init failed on a real GPU.
+    info!(size = ?output_size, "BL5139: falling back to CPU drawing (no usable GPU)");
     log_gpu_startup_probe(&GpuStartupPath::CpuFallback {
-        reason: "no DRM device found or all failed".into(),
+        reason: "no usable GPU: virtual/simple driver skipped or GPU init failed".into(),
     });
     init_headless(state)
 }
 
 /// The headless backend: no display, no seat. Frames are composed with `SANKASI_HEADLESS_COMPOSE=1`.
 pub fn init_headless(state: &mut CompositorState) -> Result<BackendHandle> {
+    // BL5139: when called as a GPU fallback (bochs-drm, qxl, vmwgfx, simpledrm, or GPU init
+    // failure), the compositor must actually compose frames so client surfaces like the installer
+    // map and render. Without this, only the wallpaper (drawn before fallback) and pointer appear.
+    if std::env::var_os("SANKASI_HEADLESS_COMPOSE").is_none() {
+        unsafe { std::env::set_var("SANKASI_HEADLESS_COMPOSE", "1") };
+        info!("BL5139: SANKASI_HEADLESS_COMPOSE=1 enabled for GPU fallback composition");
+    }
     let output_size = (state.output.physical_size.0, state.output.physical_size.1);
     let logical = state.output.logical_size();
     let input_seat = InputSeat::new_test(logical.0, logical.1);
@@ -6398,6 +6480,18 @@ pub fn init_headless(state: &mut CompositorState) -> Result<BackendHandle> {
 #[allow(unused_imports)]
 mod tests {
     use super::*;
+
+    /// BL5139: is_virtio_gpu_driver detects virtio-gpu and virtio_gpu driver names so
+    /// drm_gpu forces CPU composition on VMs whose GL cannot run the blur shaders.
+    #[test]
+    fn bl5139_is_virtio_gpu_driver_detects_virtio() {
+        assert!(is_virtio_gpu_driver("virtio_gpu"));
+        assert!(is_virtio_gpu_driver("virtio-gpu"));
+        assert!(is_virtio_gpu_driver("virtio_pci"));
+        assert!(!is_virtio_gpu_driver("i915"));
+        assert!(!is_virtio_gpu_driver("amdgpu"));
+        assert!(!is_virtio_gpu_driver("nvidia-drm"));
+    }
 
     #[test]
     fn sc4_the_gpu_self_check_waits_after_the_first_frame_and_then_is_due() {
@@ -8567,3 +8661,7 @@ unsafe fn display_gamma_ioctl(fd: RawFd, request: libc::c_ulong, arg: *mut libc:
 #[cfg(test)]
 #[path = "bl1179_tests.rs"]
 mod bl1179_tests;
+
+#[cfg(test)]
+#[path = "bl5139_tests.rs"]
+mod bl5139_tests;

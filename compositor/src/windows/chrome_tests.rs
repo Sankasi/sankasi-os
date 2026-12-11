@@ -2312,6 +2312,44 @@ fn bl2235_tiled_windows_have_no_exterior_shadow_and_share_one_divider_pixel_in_t
     assert_ne!(px(&with, 1920, seam.0 + 1, seam.1), look.border_inactive);
 }
 
+/// BL5152: two side-by-side tiled windows must not paint a double-rim vertical stroke at the
+/// shared edge. The column of pixels at the seam x must match its immediate neighbours (no
+/// brighter rim line from both windows painting their own perimeter there).
+#[test]
+fn bl5152_no_double_rim_vertical_stroke_between_tiled_windows() {
+    let mut s = state();
+    let (_a, _b) = tiled_pair(&mut s);
+    // Settle all animations so the frame is stable.
+    for ws in s.windows.values_mut() {
+        ws.focus_t = None;
+        ws.focus_from = None;
+        ws.map_anim_start = None;
+    }
+    let frame = crate::shell::capture_screenshot(&s).unwrap();
+    let w = 1920u32;
+    // The seam between LeftHalf and RightHalf tiles on a 1920 px frame is at x = 960.
+    let seam_x = 960i32;
+    // Sample several rows spanning toolbar, content and status bar regions to confirm
+    // no full-height rim artefact.
+    let sample_ys = [40i32, 100, 300, 540, 800, 1050];
+    for y in sample_ys {
+        let at_seam = px(&frame, w, seam_x, y);
+        let left = px(&frame, w, seam_x - 1, y);
+        let right = px(&frame, w, seam_x + 1, y);
+        // The seam pixel must not be a bright rim line distinct from both neighbours.
+        // A double-rim would make at_seam significantly brighter than both left and right.
+        let seam_luma = at_seam[0] as i32 + at_seam[1] as i32 + at_seam[2] as i32;
+        let left_luma = left[0] as i32 + left[1] as i32 + left[2] as i32;
+        let right_luma = right[0] as i32 + right[1] as i32 + right[2] as i32;
+        let brighter_than_left = (seam_luma - left_luma).max(0);
+        let brighter_than_right = (seam_luma - right_luma).max(0);
+        assert!(
+            brighter_than_left <= 30 && brighter_than_right <= 30,
+            "BL5152: double-rim at y={y}: seam luma {seam_luma} exceeds left {left_luma} by {brighter_than_left} and right {right_luma} by {brighter_than_right}"
+        );
+    }
+}
+
 /// BL2235: a maximized window is flush with square top corners and no shadow.
 #[test]
 fn bl2235_a_maximized_window_is_flush_with_square_top_corners_and_no_shadow() {

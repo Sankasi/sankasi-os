@@ -52,13 +52,15 @@ fn bl5102_security_labels_are_spoken_in_words() {
 /// layout reserves a row for each above Network settings.
 #[test]
 fn bl5102_recovery_rows_appear_only_while_the_link_has_no_internet() {
-    assert!(pd::wifi_recovery_rows().len() == 2);
+    // BL5162: added "Run diagnostics" as a third recovery row.
+    assert!(pd::wifi_recovery_rows().len() == 3);
     let st = pd::wifi_state(true, true, false, 1);
     let plain = pd::wifi_layout_with(st, 1, 0, false);
     assert!(plain.recovery.is_empty(), "online: no recovery rows");
     let with = pd::wifi_layout_recovery(st, 1, 0, true, true);
-    assert_eq!(with.recovery.len(), 2, "limited: Reconnect, then Open sign-in page");
-    assert!(with.recovery[0].top < with.recovery[1].top && with.recovery[1].top < with.link.top,
+    // BL5162: Reconnect, Open sign-in page, Run diagnostics
+    assert_eq!(with.recovery.len(), 3, "limited: Reconnect, Open sign-in page, Run diagnostics");
+    assert!(with.recovery[0].top < with.recovery[1].top && with.recovery[1].top < with.recovery[2].top && with.recovery[2].top < with.link.top,
         "the recovery rows sit between Airplane Mode and Network settings");
     assert!(with.height > plain.height, "the popover grows for the rows");
 }

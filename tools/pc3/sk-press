@@ -125,6 +125,21 @@ def serve():
             line = conn.makefile().readline().strip()
             if line == "STOP":
                 conn.sendall(b"OK 0\n"); conn.close(); break
+            # BL5149: HOLD <key> keeps a modifier down across separate connections;
+            # RELEASE <key> lifts it. This lets the tour hold Alt while sending Tab
+            # and taking the grim capture on a later connection.
+            parts = line.split(None, 1)
+            verb = parts[0].upper() if parts else ""
+            if verb == "HOLD" and len(parts) == 2:
+                k = code(parts[1])
+                ui.write(e.EV_KEY, k, 1); ui.syn()
+                conn.sendall(("OK %d\n" % int(time.time() * 1000)).encode())
+                continue
+            if verb == "RELEASE" and len(parts) == 2:
+                k = code(parts[1])
+                ui.write(e.EV_KEY, k, 0); ui.syn()
+                conn.sendall(b"OK 0\n")
+                continue
             chords = [[code(k) for k in a.split("+")] for a in line.split()]
             t = press(ui, chords)
             try:

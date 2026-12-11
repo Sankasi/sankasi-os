@@ -2538,7 +2538,8 @@ impl VibrancyRegion {
         let m = Self::MAX_COORD;
         // BL3562: accept material 0 (sidebar) and material 1 (popover/blur-behind); BL3909: material 2 (chrome);
         // BL5132: material 3 (body — Files list, Terminal canvas surround, Settings content plane).
-        if material > 3 || w <= 0 || h <= 0 || w > m || h > m || x.abs() > m || y.abs() > m {
+        // BL5164: material 4 (card — frosted content cards inside windows; gutters stay clear).
+        if material > 4 || w <= 0 || h <= 0 || w > m || h > m || x.abs() > m || y.abs() > m {
             return None;
         }
         Some(VibrancyRegion { x, y, width: w as u32, height: h as u32, material })
@@ -3377,6 +3378,9 @@ pub struct CompositorState {
     pub tile_zone: std::collections::HashMap<WindowId, sankasi_pane::TileZone>,
     /// the hot corner: when the pointer came into the top-left corner and whether it opened the overview for this visit; None away from it
     pub overview_corner: Option<(std::time::Instant, bool)>,
+    /// BL5145: the notification centre hot corner on every monitor's top-right: (output_index, since, fired).
+    /// Suppressed while dragging a window or when a fullscreen window covers that output.
+    pub notification_corner: Option<(usize, std::time::Instant, bool)>,
     /// The window whose Tile control opened the tile picker (window audit item 2); None when it is closed.
     pub tile_picker: Option<WindowId>,
     /// Snap Assist: the free zones offered to the other windows after one was tiled from the picker
@@ -4303,6 +4307,7 @@ window_menu: None,
             overview: None,
             tile_zone: Default::default(),
             overview_corner: None,
+            notification_corner: None,
             tile_picker: None,
             snap_assist: None,
             snap_assist_for: None,

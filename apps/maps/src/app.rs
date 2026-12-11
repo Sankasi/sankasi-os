@@ -37,6 +37,19 @@ pub fn run() {
     let mut a11y = sankasi_a11y::provider::Lazy::new("sankasi-maps");
     let start = Instant::now();
     ui.tick(0.0);
+    // BL5170 (owner/card-glass-adopt-viewers): declare the Maps sheet panel as a frosted
+    // card region (material 4) per docs/design/card-glass.md §3.2. The sheet slides up
+    // from the bottom; its height varies by content. Declare the full-width bottom panel
+    // so the compositor applies card glass tokens to the search results / route / regions
+    // sheet. Window background stays clear glass.
+    {
+        let sh = crate::ui::sheet_height(lh as i32) as u32;
+        if sh > 0 && lw > 0 {
+            window.set_vibrancy(&[(0, lh as i32 - sh as i32, lw, sh, sankasi_toolkit::vibrancy::MATERIAL_CARD)]);
+        } else {
+            window.set_vibrancy(&[]);
+        }
+    }
     // BL4416: the window is glass: the one toolkit helper draws it twice (root black, white) and presents the alpha frame
     if !sankasi_toolkit::vibrancy::present_glass(&mut window, &mut renderer, &mut glass_white, &theme, |b, t| ui.draw(b, t, &mut fonts, (lw, lh))) {
         ui.draw(&mut renderer, &theme, &mut fonts, (lw, lh));
@@ -82,6 +95,15 @@ pub fn run() {
         }
         if redraw || ui.loading {
             theme = sankasi_ui::theme::current_theme();
+            // BL5170: re-declare card region on every redraw (sheet height may change).
+            {
+                let sh = crate::ui::sheet_height(lh as i32) as u32;
+                if sh > 0 && lw > 0 {
+                    window.set_vibrancy(&[(0, lh as i32 - sh as i32, lw, sh, sankasi_toolkit::vibrancy::MATERIAL_CARD)]);
+                } else {
+                    window.set_vibrancy(&[]);
+                }
+            }
             // BL4416: the window is glass: the one toolkit helper draws it twice (root black, white) and presents the alpha frame
             if !sankasi_toolkit::vibrancy::present_glass(&mut window, &mut renderer, &mut glass_white, &theme, |b, t| ui.draw(b, t, &mut fonts, (lw, lh))) {
                 ui.draw(&mut renderer, &theme, &mut fonts, (lw, lh));
@@ -89,5 +111,24 @@ pub fn run() {
             }
             a11y.publish(&ui.tree());
         }
+    }
+}
+
+#[cfg(test)]
+mod bl5170_tests {
+    /// BL5170 (owner/card-glass-adopt-viewers): the Maps sheet panel is declared as a
+    /// frosted card region (material 4) so the compositor applies card glass tokens.
+    #[test]
+    fn bl5170_maps_sheet_panel_uses_card_material() {
+        // The sheet_height function returns the panel height for a given window height.
+        // Verify it returns a positive value so the vibrancy region has non-zero area.
+        let h = 600i32;
+        let sh = crate::ui::sheet_height(h);
+        assert!(sh > 0, "BL5170: sheet_height must be positive for card region declaration");
+        // The material constant must be 4 (MATERIAL_CARD).
+        assert_eq!(
+            sankasi_toolkit::vibrancy::MATERIAL_CARD, 4,
+            "BL5170: MATERIAL_CARD must be 4 per protocol"
+        );
     }
 }

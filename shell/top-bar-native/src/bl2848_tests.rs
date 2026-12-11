@@ -27,7 +27,8 @@ fn dir() -> Dir {
 fn layout(saver: bool) -> BarLayout {
     let mut l = BarLayout::default();
     l.battery_saver = saver;
-    l.compute(1280.0, 28.0, &[], "Sankasi OS", &|s| s.len() as f32 * 7.0, 0, "", &[], ClockFormat::TwentyFour);
+    // BL4395: BAR_HEIGHT changed from 28 to 36.
+    l.compute(1280.0, 36.0, &[], "Sankasi OS", &|s| s.len() as f32 * 7.0, 0, "", &[], ClockFormat::TwentyFour);
     l
 }
 
@@ -43,7 +44,8 @@ fn bl2848_the_leaf_is_in_the_bar_only_while_the_saver_is_on_immediately_left_of_
     let leaf = at(&on, |e| matches!(e, Element::BatterySaver)).expect("on: the leaf");
     let power = at(&on, |e| matches!(e, Element::Power { .. })).unwrap();
     let user = at(&on, |e| matches!(e, Element::User)).unwrap();
-    assert_eq!(leaf.1, 28.0, "a 28 px hit target");
+    // BL4395: BAR_BTN_W changed from 28 to 32.
+    assert_eq!(leaf.1, 32.0, "a 32 px hit target (BL4395)");
     assert!(leaf.0 + leaf.1 <= user.0 + 0.5, "left of the user avatar");
     assert!(power.0 + power.1 <= leaf.0 + 0.5, "the Power item is left of the leaf: order from the right edge ... User, Battery saver, Power, Volume");
     assert!((leaf.0 - (power.0 + power.1)).abs() < 12.0, "immediately: only the bar's own gap between them");

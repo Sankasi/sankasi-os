@@ -154,6 +154,18 @@ impl Toolbar {
         }
         // BL89 #11: nav arrows at 18 px inside 28×28 hit targets; a button that cannot go is faint.
         let mut nav_font = FontCache::new(18.0);
+
+        // BL5206: sidebar toggle button — hamburger icon at far left, toggles
+        // between expanded and collapsed (icon-only rail) sidebar state.
+        if l.sidebar_toggle.1 > 0 {
+            let st_rect = (x_off + l.sidebar_toggle.0, y_off + d.top - d.pad, l.sidebar_toggle.1, (d.h + 2 * d.pad as u32) as i32);
+            let st_state = buf.press.state(st_rect);
+            sankasi_toolkit::hover::control_fill(buf, theme, st_rect.0, st_rect.1, st_rect.2, st_rect.3, 6.0,
+                if st_state.hovered { 1.0 } else { 0.0 }, st_state.pressed);
+            draw_text(buf, &mut nav_font, "\u{2630}", x_off + l.sidebar_toggle.0 + (l.sidebar_toggle.1 - 18) / 2, y_off + d.arrow, fg, false);
+            add(x_off + l.sidebar_toggle.0, y_off + d.top - d.pad, l.sidebar_toggle.1 as u32, d.h + 2 * d.pad as u32, Act::ToggleSidebar);
+        }
+
         let col = |on: bool| if on { fg } else { faint };
         draw_text(buf, &mut nav_font, "\u{2190}", x_off + l.back.0 + (l.back.1 - 18) / 2, y_off + d.arrow, col(nav.back), false); // ←
         draw_text(buf, &mut nav_font, "\u{2192}", x_off + l.forward.0 + (l.forward.1 - 18) / 2, y_off + d.arrow, col(nav.forward), false); // →
@@ -365,6 +377,22 @@ impl Toolbar {
         add(x_off + l.view.0, y_off + d.top - d.pad, l.view.1 as u32, d.h + 2 * d.pad as u32, Act::ViewToggle);
         }
 
+        // BL5185: overflow menu button — shown when toolbar is too narrow for
+        // Sort and New Folder. Draws a ⋯ glyph; click opens a context menu
+        // offering the hidden actions. Essential controls stay visible.
+        if l.overflow.1 > 0 {
+            fill_rounded_rect(buf, x_off + l.overflow.0, y_off + d.top, l.overflow.1 as u32, d.h, sankasi_toolkit::anim::RADIUS_MD, input);
+            { let rect = (x_off+l.overflow.0,y_off+d.top,l.overflow.1,d.h as i32);
+                let st = buf.press.state(rect);
+                sankasi_toolkit::hover::control_fill(buf, theme, rect.0, rect.1, rect.2, rect.3, sankasi_toolkit::anim::RADIUS_MD as f32, if st.hovered { 1.0 } else { 0.0 }, st.pressed); }
+            // Three-dot overflow glyph (⋯) centred in the button.
+            let dot_y = y_off + d.glyph + 6;
+            for dx in [0, 6, 12] {
+                buf.fill_rect(x_off + l.overflow.0 + (l.overflow.1 - 16) / 2 + dx, dot_y, 3, 3, secondary);
+            }
+            add(x_off + l.overflow.0, y_off + d.top - d.pad, l.overflow.1 as u32, d.h + 2 * d.pad as u32, Act::OverflowMenu);
+        }
+
         // BL1712: grouped separators: navigation | location and search | view modes and sort | actions.
         let sep = theme.token("divider").unwrap_or_else(|| sankasi_toolkit::anim::mix(theme.bg, theme.fg, 0.18));
         for sx in separator_xs(&l) {
@@ -439,6 +467,12 @@ pub struct Layout {
     pub modes: (i32, i32),
     /// BL4269: the view-mode button (a click cycles list, grid, columns, tree, gallery, timeline: the modes the 4-segment pill does not reach), just left of Sort.
     pub cycle: (i32, i32),
+    /// BL5185: overflow menu button — shown when toolbar is too narrow for
+    /// Sort and New Folder; hides those controls and offers them in a menu.
+    pub overflow: (i32, i32),
+    /// BL5206: sidebar toggle button — toggles between expanded and collapsed
+    /// (icon-only rail) state. Positioned at the far left before Back.
+    pub sidebar_toggle: (i32, i32),
 }
 
 /// The toolbar layout: navigation at the left, then the path bar taking what the right-hand controls (search, sort,
@@ -525,7 +559,26 @@ pub fn layout(width: u32) -> Layout {
     let offset = ((avail - used) / 2).max(0);
     let path = (m0 + offset, path_w);
     let search = (path.0 + path_w + gap, search_w);
-    Layout { back, forward, up, path, search, sort, new_folder, columns, view, modes, cycle }
+    // BL5185: at narrow widths (< 360 px), hide Sort and New Folder behind a
+    // single overflow menu button (⋯ glyph) so essential controls (nav, path,
+    // search, view modes) stay visible. The overflow button takes New Folder's
+    // position at the right margin.
+    let overflow_threshold = 360u32;
+    let (sort, new_folder, overflow) = if width < overflow_threshold {
+        // Hide sort and new_folder; place overflow button at right margin.
+        ((w, 0), (w, 0), (w - s4 - b, b))
+    } else {
+        (sort, new_folder, (w, 0))
+    };
+    // BL5206: sidebar toggle at the far left, before Back.
+    let sidebar_toggle = (s4 - b - s2, b);
+    // Shift nav buttons right to make room for the sidebar toggle.
+    let shift = if sidebar_toggle.0 >= 0 { b + s2 } else { 0 };
+    let back = (back.0 + shift, back.1);
+    let forward = (forward.0 + shift, forward.1);
+    let up = (up.0 + shift, up.1);
+    let _m0 = m0 + shift;
+    Layout { back, forward, up, path, search, sort, new_folder, columns, view, modes, cycle, overflow, sidebar_toggle }
 }
 
 /// BL1591: the view-mode switcher glyph drawn by design (docs/design/shell-micro-visuals.md §5.3).
@@ -1549,5 +1602,39 @@ mod bl4722_tests {
             assert!(l.modes.0 > l.path.0 + l.path.1 + l.search.1,
                 "BL4722: pill sits right of the path+search pair at width={width}");
         }
+    }
+}
+
+/// BL5185: at narrow widths (< 360 px), the toolbar shows an overflow menu
+/// button instead of Sort and New Folder, keeping essential controls visible.
+#[cfg(test)]
+mod bl5185_tests {
+    use super::*;
+
+    #[test]
+    fn bl5185_overflow_button_appears_below_360px_and_hides_sort_new_folder() {
+        // At 340 px (below threshold), overflow must be visible and sort/new_folder hidden.
+        let l = layout(340);
+        assert!(l.overflow.1 > 0, "BL5185: overflow button must appear at 340 px");
+        assert_eq!(l.sort.1, 0, "BL5185: sort must be hidden at narrow width");
+        assert_eq!(l.new_folder.1, 0, "BL5185: new_folder must be hidden at narrow width");
+    }
+
+    #[test]
+    fn bl5185_no_overflow_at_normal_widths() {
+        // At 800 px (normal width), overflow must be hidden and sort/new_folder visible.
+        let l = layout(800);
+        assert_eq!(l.overflow.1, 0, "BL5185: overflow must be hidden at normal width");
+        assert!(l.sort.1 > 0, "BL5185: sort must be visible at normal width");
+        assert!(l.new_folder.1 > 0, "BL5185: new_folder must be visible at normal width");
+    }
+
+    #[test]
+    fn bl5185_filename_weight_is_600_for_stronger_hierarchy() {
+        // LIST_FILENAME weight raised from 500 to 600 per macOS review item 4.
+        assert_eq!(
+            crate::ux_tokens::LIST_FILENAME.weight, 600,
+            "BL5185: filename weight must be 600 for stronger hierarchy vs metadata (400)"
+        );
     }
 }

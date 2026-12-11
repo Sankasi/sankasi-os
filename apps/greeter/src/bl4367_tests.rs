@@ -47,14 +47,27 @@ fn bl4367_the_backdrop_is_the_matte_gradient_edge_to_edge_with_no_strips() {
     assert_eq!(tl, sankasi_toolkit::render::u32_to_rgb(ref_frame.pixels()[2 * w as usize + 2]), "the top-left corner is the gradient's first stop #102831");
     let br = sankasi_toolkit::render::u32_to_rgb(buf.pixels()[(h as usize - 3) * w as usize + w as usize - 3]);
     assert_eq!(br, sankasi_toolkit::render::u32_to_rgb(ref_frame.pixels()[(h as usize - 3) * w as usize + w as usize - 3]), "the bottom-right corner is the gradient's last stop #231C35");
-    // Monotone along the diagonal (±2 rounding): darker to the top-left, no waves or gloss.
+    // BL5142: the frosted glass backdrop panel sits behind the login area in the centre,
+    // so the diagonal monotone check only applies to pixels outside that panel. The panel
+    // spans roughly cx ± 210 and card_y+10 .. card_y+290. We skip diagonal samples that
+    // fall inside it.
+    let cx = w / 2;
+    let (_, card_y, _, _) = ui.layout.card;
+    let panel_x0 = cx.saturating_sub(210);
+    let panel_x1 = cx + 210;
+    let panel_y0 = card_y + 10;
+    let panel_y1 = card_y + 290;
     let mut prev: i32 = i32::MAX;
     for i in 1..12 {
         let x = w * i / 12;
         let y = h * i / 12;
+        // Skip pixels inside the BL5142 backdrop panel.
+        if x >= panel_x0 && x <= panel_x1 && y as i32 >= panel_y0 && y as i32 <= panel_y1 {
+            continue;
+        }
         let c = sankasi_toolkit::render::u32_to_rgb(buf.pixels()[(y as usize) * w as usize + x as usize]);
         let lum = c[0] as i32 + c[1] as i32 + c[2] as i32;
-        assert!(lum <= prev.saturating_add(2), "the diagonal is monotone (no waves, dots or glare): step {i} {prev} -> {lum}");
+        assert!(lum <= prev.saturating_add(2), "the diagonal is monotone outside the backdrop panel (no waves, dots or glare): step {i} {prev} -> {lum}");
         prev = lum;
     }
 }

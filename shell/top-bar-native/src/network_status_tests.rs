@@ -168,13 +168,15 @@ fn bl440_unmanaged_kernel_cable_still_renders_wired_and_loses_it_when_unplugged(
     fs::write(eth.join("speed"), "1000\n").unwrap();
     let h = nm.read();
     assert_eq!(icon(&status(&h), 2), paint("ethernet", 2));
-    // BL5021: the kernel names the card, so the message leads with it (no IP in this fixture: the fake interface
-    // has no address `ip` can read, so the Wi-Fi line is the quiet one alone)
+    // BL5122: the wired popover now uses a structured layout — title is "Wired · Connected"
+    // (connection identity) and the secondary line carries speed, device name and the quiet
+    // "No Wi-Fi hardware" note. No IP in this fixture because the fake interface has no
+    // address `ip` can read.
     assert_eq!(
         wifi_message(&h, 0),
         (
-            "enp3s0 connected, 1 Gb/s".into(),
-            "No Wi-Fi hardware".into()
+            "Wired · Connected".into(),
+            "1 Gb/s · enp3s0 · No Wi-Fi hardware".into()
         )
     );
     fs::write(nm.root.path().join("unavailable"), "").unwrap();
@@ -201,9 +203,11 @@ fn bl5021_no_wifi_adapter_with_connected_card_leads_with_name_ip_and_quiet_wifi_
     let h = nm.read();
     assert!(h.wired_connected && !h.wifi_adapter);
     assert_eq!(h.wired_device, "enp5s0");
+    // BL5122: the wired popover now uses a structured layout — title is "Wired · Connected"
+    // and the secondary line carries IP, speed, device name and the quiet "No Wi-Fi hardware".
     let (primary, secondary) = wifi_message(&h, 0);
-    assert_eq!(primary, "enp5s0 connected, 1 Gb/s");
-    assert!(secondary.contains("No Wi-Fi hardware"), "{secondary}",);
+    assert_eq!(primary, "Wired · Connected");
+    assert!(secondary.contains("No Wi-Fi hardware"), "{secondary}");
     assert!(!primary.contains("No Wi-Fi adapter") && !secondary.contains("No Wi-Fi adapter"));
     // the drawn popover paints the card's name, not "No Wi-Fi adapter"
     let mut text = crate::text::TextRenderer::new(13.0);

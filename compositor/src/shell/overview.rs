@@ -274,6 +274,7 @@ fn started_at(plan: &sankasi_motion::Plan, u: f64) -> Instant {
 /// Whether a zoom is running (the frame loop keeps drawing).
 pub fn animating(state: &CompositorState) -> bool {
     corner_pending(state)
+        || crate::shell::notification_corner::pending(state)
         || state.overview.as_ref().is_some_and(|ov| !ov.cells.is_empty())
         || state.overview.as_ref().is_some_and(|ov| {
         let (plan, u, closing) = timing(state, ov);
@@ -314,6 +315,8 @@ fn watch_commits(state: &mut CompositorState) {
 
 pub fn tick(state: &mut CompositorState) {
     hot_corner_tick(state);
+    // BL5145: finish the notification centre hot corner dwell on every monitor.
+    crate::shell::notification_corner::tick(state);
     watch_commits(state);
     sync_cells(state);
     let now = Instant::now();

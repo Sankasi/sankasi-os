@@ -466,6 +466,15 @@ pub enum DetailAction {
     /// BL5054: turn Do Not Disturb on for a timed span: `hours` from now, or
     /// `tomorrow` runs to the next midnight.
     DndTimed { hours: u32, tomorrow: bool },
+    /// BL5187: retry connecting to the last-known Wi-Fi network when the radio is on but no
+    /// network is connected (immediate recovery action inside the glass control).
+    WifiRetry,
+    /// BL5187: reconnect the most-recently paired Bluetooth device when the radio is on but
+    /// nothing is connected (immediate recovery action inside the glass control).
+    BtReconnect { mac: String, name: String },
+    /// BL5187: switch the default audio output to a specific sink (immediate recovery /
+    /// selection action inside the glass control).
+    AudioOutputSwitch { id: String, name: String },
 }
 
 /// BL2560: security type for hidden network connections.
@@ -707,6 +716,9 @@ pub struct DetailData {
     pub bt_on: bool,
     pub night: NightCfg,
     pub outputs: Vec<OutputInfo>,
+    /// BL5187: the available audio output sinks, so the detail list can offer an immediate
+    /// output-switch action inside the glass control (accurate status + recovery).
+    pub audio_sinks: Vec<crate::dbus::AudioSink>,
 }
 
 /// The rows under an expanded tile.
@@ -716,7 +728,14 @@ pub fn build_detail(t: Tile, d: &DetailData) -> Vec<DetailRow> {
             let mut rows: Vec<DetailRow> = if !d.wifi_on {
                 vec![DetailRow::new("Wi-Fi is off", "Turn it on to see networks", false, DetailAction::None)]
             } else if d.networks.is_empty() {
-                vec![DetailRow::new("No networks found", "", false, DetailAction::None)]
+                // BL5187: when the radio is on but no network is connected, offer an immediate
+                // retry action inside the glass control so the person can recover without
+                // opening Settings. The row uses accurate status ("No networks found") and
+                // the retry triggers a rescan + reconnect attempt via nmcli.
+                vec![
+                    DetailRow::new("No networks found", "Check your router or retry", false, DetailAction::None),
+                    DetailRow::new("Retry connection", "Scan and reconnect", false, DetailAction::WifiRetry),
+                ]
             } else {
                 d.networks
                     .iter()
@@ -743,6 +762,14 @@ pub fn build_detail(t: Tile, d: &DetailData) -> Vec<DetailRow> {
                 vec![DetailRow::new("Bluetooth is off", "Turn it on to connect devices", false, DetailAction::None)]
             } else if d.bt_devices.is_empty() {
                 vec![DetailRow::new("No paired devices", "Pair one in Settings", false, DetailAction::None)]
+            } else if !d.bt_devices.iter().any(|b| b.connected) {
+                // BL5187: when Bluetooth is on but nothing is connected, offer an immediate
+                // reconnect action for the first paired device inside the glass control.
+                let first = &d.bt_devices[0];
+                vec![
+                    DetailRow::new(&first.name, "Paired · Not connected", false, DetailAction::BtDevice { mac: first.mac.clone(), connected: false }),
+                    DetailRow::new("Reconnect", &format!("Try {}", first.name), false, DetailAction::BtReconnect { mac: first.mac.clone(), name: first.name.clone() }),
+                ]
             } else {
                 d.bt_devices
                     .iter()
@@ -803,6 +830,19 @@ pub fn build_detail(t: Tile, d: &DetailData) -> Vec<DetailRow> {
                 rows.push(DetailRow::new(&o.name, &sub, o.primary, DetailAction::None));
             }
             rows.push(DetailRow::new("Arrange displays", "Position and resolution", false, DetailAction::Settings("--displays")));
+            // BL5187: audio output switch actions inside the glass control — each available
+            // sink is a row so the person can switch immediately without opening Settings.
+            // Accurate status: the current default shows a check mark.
+            if d.audio_sinks.len() > 1 {
+                for sink in &d.audio_sinks {
+                    rows.push(DetailRow::new(
+                        &sink.name,
+                        if sink.is_default { "Current output" } else { "Switch to this" },
+                        sink.is_default,
+                        DetailAction::AudioOutputSwitch { id: sink.id.clone(), name: sink.name.clone() },
+                    ));
+                }
+            }
             rows
         }
         // BL5054: the timed Do Not Disturb choices (macOS Focus): the tile toggles,
@@ -1191,6 +1231,7 @@ mod tests {
             bt_devices: vec![BtDevice { mac: "AA:BB:CC:DD:EE:FF".into(), name: "Buds".into(), connected: true, battery: None }],
             bt_on: true,
             night: NightCfg { on: true, schedule: String::new(), kelvin: Some(2700.0), ..Default::default() },
+            audio_sinks: vec![],
         };
         let w = build_detail(Tile::Wifi, &d);
         assert_eq!(w.len(), 5, "three networks, the hidden-network entry (BL2560) and the settings row");

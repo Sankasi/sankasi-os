@@ -47,11 +47,12 @@ fn bl5125_power_popover_uses_radio_not_checkmark() {
     assert!(!body.contains("\"check\""), "BL5125: draw_power_profiles does NOT draw a checkmark glyph");
 }
 
-/// BL5125: the session menu footer gap is compact (4 px, was 8 px).
+// BL3922 supersedes BL5125: USER_GROUP_GAP is now space.2 (8 px) for both
+// popover user groups and session footer, per the unified spacing token.
 #[test]
 fn bl5125_session_footer_is_compact() {
-    assert_eq!(crate::popover_data::USER_GROUP_GAP, 4.0,
-        "BL5125: USER_GROUP_GAP is 4 px (compact session footer)");
+    assert_eq!(crate::popover_data::USER_GROUP_GAP, 8.0,
+        "BL3922: USER_GROUP_GAP is 8 px (space.2, supersedes BL5125 compact footer)");
     let h = crate::popover_data::user_height_with(0);
     assert!(h < 400, "BL5125: user menu height {} is reasonable", h);
 }

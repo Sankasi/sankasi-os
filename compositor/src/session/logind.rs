@@ -757,6 +757,13 @@ trait Login1Manager {
     default_service = "org.freedesktop.login1"
 )]
 trait Login1Session {
+    /// BL5140: the UID of the user who owns this session. Used by lock_now() to
+    /// resolve the session owner when active_user is empty (e.g. after sleep when
+    /// the compositor runs as _greetd). Returns the numeric UID; the caller maps
+    /// it to a username via getpwuid.
+    #[zbus(property)]
+    fn uid(&self) -> zbus::Result<u32>;
+
     #[zbus(property)]
     fn set_type(&self, value: &str) -> zbus::Result<()>;
 

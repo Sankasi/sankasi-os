@@ -203,6 +203,8 @@ fn record_check() -> anyhow::Result<()> {
 
 #[cfg(test)]
 mod bl2329_tests;
+#[cfg(test)]
+mod bl5172_tests;
 
 #[cfg(test)]
 mod tests {

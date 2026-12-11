@@ -36,8 +36,11 @@ pub struct ViewConfig {
     pub sort: String,
     /// The sort runs against its natural direction (Name A to Z, Date newest first, Size largest first).
     pub reversed: bool,
-    /// The details table's visible columns, by name (the list view keeps its fixed cells).
+    /// The details table's visible columns, by name; also used by BL5160 for list column visibility.
     pub columns: Vec<String>,
+    /// BL5160: user-overridden list metadata column widths (Size, Type, Modified) from divider dragging.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub list_column_widths: Option<[i32; 3]>,
     /// Icon size in px for the icon views (stored; the views use their own sizes until design specifies steps).
     pub icon_size: u32,
     /// "none" | "kind" | "date" (stored; no grouping UI yet).
@@ -57,6 +60,7 @@ impl Default for ViewConfig {
             sort: "name".into(),
             reversed: false,
             columns: ["name", "size", "modified", "owner", "group", "mode", "tags", "checksum"].map(String::from).to_vec(),
+            list_column_widths: None,
             icon_size: 48,
             grouping: "none".into(),
             show_hidden: false,
@@ -171,11 +175,18 @@ impl Store {
 
 /// What the window currently shows, as a config.
 pub fn capture(model: &FileModel, content: &ContentView) -> ViewConfig {
+    // BL5160: persist list column visibility alongside Details columns.
+    // The columns vec carries both; apply() distinguishes by name.
+    let mut cols = content.details.visible_names();
+    if !content.list_columns_visible[1] { cols.retain(|c| c != "size"); }
+    if !content.list_columns_visible[2] { cols.retain(|c| c != "type"); }
+    if !content.list_columns_visible[3] { cols.retain(|c| c != "modified"); }
     ViewConfig {
         mode: to_persisted(content.mode),
         sort: sort_name(model.sort_key()).into(),
         reversed: model.sort_reversed(),
-        columns: content.details.visible_names(),
+        columns: cols,
+        list_column_widths: content.list_column_widths,
         icon_size: content.icon_size,
         grouping: content.grouping.clone(),
         show_hidden: model.showing_hidden(),
@@ -187,6 +198,11 @@ pub fn capture(model: &FileModel, content: &ContentView) -> ViewConfig {
 pub fn apply(cfg: &ViewConfig, model: &mut FileModel, content: &mut ContentView) {
     content.set_mode(from_persisted(cfg.mode));
     content.details.set_visible_names(&cfg.columns);
+    // BL5160: restore list column visibility from the columns vec.
+    content.list_columns_visible[1] = cfg.columns.iter().any(|c| c == "size");
+    content.list_columns_visible[2] = cfg.columns.iter().any(|c| c == "type");
+    content.list_columns_visible[3] = cfg.columns.iter().any(|c| c == "modified");
+    content.list_column_widths = cfg.list_column_widths;
     content.icon_size = cfg.icon_size;
     content.grouping = cfg.grouping.clone();
     model.apply_view_defaults(sort_from(&cfg.sort), cfg.reversed, cfg.show_hidden);

@@ -200,7 +200,92 @@ pub struct SearchFilter {
 
 impl Catalog {
     /// Build a catalog from parsed AppStream entries.
-    pub fn new(apps: Vec<AppInfo>) -> Self {
+    /// BL5161: apps with the same `id` from different repositories are merged
+    /// into one entry; their origins are collected in `sources` so the UI can
+    /// show a source picker. Category counts then reflect unique apps, not
+    /// duplicate entries.
+    pub fn new(raw_apps: Vec<AppInfo>) -> Self {
+        // Deduplicate by id: first occurrence wins, later ones merge their origin.
+        let mut apps: Vec<AppInfo> = Vec::with_capacity(raw_apps.len());
+        let mut id_index: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+        for mut app in raw_apps {
+            if app.id.is_empty() {
+                apps.push(app);
+                continue;
+            }
+            if let Some(&idx) = id_index.get(&app.id) {
+                let origin = app.origin.clone();
+                if !origin.is_empty() && !apps[idx].sources.contains(&origin) {
+                    apps[idx].sources.push(origin);
+                }
+                let first_origin = apps[idx].origin.clone();
+                if !first_origin.is_empty() && !apps[idx].sources.contains(&first_origin) {
+                    apps[idx].sources.insert(0, first_origin);
+                }
+            } else {
+                let idx = apps.len();
+                id_index.insert(app.id.clone(), idx);
+                if !app.origin.is_empty() {
+                    app.sources = vec![app.origin.clone()];
+                }
+                apps.push(app);
+            }
+        }
+        // BL5161 loop45: second pass — merge by normalized display name so apps
+        // with the same name but different ids (e.g. Debian "abiword" vs Flathub
+        // "org.abiword.AbiWord") share one entry with all origins in `sources`.
+        {
+            let norm = |a: &AppInfo| -> String {
+                a.name.to_lowercase().split('(').next().unwrap_or("").trim().to_string()
+            };
+            let rank = |a: &AppInfo| -> u8 {
+                match a.origin.as_str() {
+                    "sankasi-main" => 0,
+                    o if o == "flatpak" || o.to_lowercase().contains("flathub") => 1,
+                    _ => 2,
+                }
+            };
+            let mut name_index: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+            let mut merged: Vec<AppInfo> = Vec::with_capacity(apps.len());
+            for app in apps {
+                let k = norm(&app);
+                if k.is_empty() {
+                    merged.push(app);
+                    continue;
+                }
+                if let Some(&idx) = name_index.get(&k) {
+                    // Merge sources from this duplicate into the kept entry.
+                    for s in &app.sources {
+                        if !merged[idx].sources.contains(s) {
+                            merged[idx].sources.push(s.clone());
+                        }
+                    }
+                    if !app.origin.is_empty() && !merged[idx].sources.contains(&app.origin) {
+                        merged[idx].sources.push(app.origin.clone());
+                    }
+                    // Ensure the kept entry's own origin is listed.
+                    let kept_origin = merged[idx].origin.clone();
+                    if !kept_origin.is_empty() && !merged[idx].sources.contains(&kept_origin) {
+                        merged[idx].sources.insert(0, kept_origin);
+                    }
+                    // Replace with higher-ranked entry if needed, preserving merged sources.
+                    if rank(&app) < rank(&merged[idx]) {
+                        let saved_sources = merged[idx].sources.clone();
+                        merged[idx] = app;
+                        for s in &saved_sources {
+                            if !merged[idx].sources.contains(s) {
+                                merged[idx].sources.push(s.clone());
+                            }
+                        }
+                    }
+                } else {
+                    let idx = merged.len();
+                    name_index.insert(k, idx);
+                    merged.push(app);
+                }
+            }
+            apps = merged;
+        }
         let mut by_name: Vec<usize> = (0..apps.len()).collect();
         by_name.sort_by_cached_key(|&i| apps[i].name.to_lowercase());
         static NEXT_REVISION: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(1);
@@ -563,6 +648,7 @@ mod tests {
             custom_values: crate::store_core::appstream::CustomValuesWrapper { items: vec![] },
             releases: Default::default(),
             rating: 0.0,
+            sources: vec![],
         }
     }
 
@@ -887,4 +973,42 @@ mod tests {
             );
         }
     }
+}
+
+/// BL5161: apps with the same id from different repos are merged into one
+/// entry; their origins appear in `sources` and category counts reflect
+/// unique apps, not duplicate entries.
+#[test]
+fn bl5161_dedupe_merges_sources_and_counts_match_unique_apps() {
+    use super::appstream::{AppInfo, CategoriesWrapper};
+    let make = |id: &str, origin: &str, cats: &[&str]| AppInfo {
+        id: id.into(), name: format!("App {}", id), summary: String::new(),
+        description: String::new(), package_name: format!("pkg-{}", id),
+        categories: CategoriesWrapper { items: cats.iter().map(|s| s.to_string()).collect() },
+        icon: None, screenshots: Default::default(), installed_size: 0,
+        version: "1.0".into(), origin: origin.into(), urls: vec![],
+        licence: String::new(), homepage: String::new(), content_rating: Default::default(),
+        source: crate::store_core::AppSource::Deb, permissions: vec![],
+        custom_values: Default::default(), releases: Default::default(), rating: 0.0,
+        sources: vec![],
+    };
+    // Two apps share id "org.test.Calc" from different repos; one is unique.
+    let raw = vec![
+        make("org.test.Calc", "sankasi-main", &["Utility"]),
+        make("org.test.Calc", "flathub", &["Utility"]),
+        make("org.test.Editor", "debian-stable", &["Utility", "Development"]),
+    ];
+    let cat = Catalog::new(raw);
+    // Deduplication: 3 raw → 2 unique.
+    assert_eq!(cat.len(), 2, "BL5161: duplicates must be merged");
+    // The merged Calc entry has both sources.
+    let calc = cat.apps.iter().find(|a| a.id == "org.test.Calc").unwrap();
+    assert!(calc.sources.contains(&"sankasi-main".to_string()), "BL5161: missing sankasi-main source");
+    assert!(calc.sources.contains(&"flathub".to_string()), "BL5161: missing flathub source");
+    // Category counts: Utility=2 (Calc + Editor), Development=1 (Editor only).
+    let counts = cat.category_counts();
+    let utility = counts.iter().find(|(c, _)| c == "Utility").map(|(_, n)| *n).unwrap_or(0);
+    let dev = counts.iter().find(|(c, _)| c == "Development").map(|(_, n)| *n).unwrap_or(0);
+    assert_eq!(utility, 2, "BL5161: Utility count must match unique apps");
+    assert_eq!(dev, 1, "BL5161: Development count must match unique apps");
 }

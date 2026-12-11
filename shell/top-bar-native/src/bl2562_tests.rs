@@ -36,7 +36,9 @@ fn bl2562_the_airplane_glyph_fits_its_18_px_box_and_is_one_flat_colour() {
 fn bl2562_the_row_switch_is_36_by_20_off_in_switch_off_on_in_accent_with_a_spinner_only_while_enabling() {
     let theme = sankasi_ui::theme::Theme::dark();
     let mut text = crate::text::TextRenderer::new(13.0);
-    let off = theme.token("switch_off").unwrap_or([146, 156, 168]);
+    // BL4395/BL4726: the airplane row switch off track now uses the toolkit's standard
+    // neutral track (switch_track(false, true, dark)) instead of the switch_off token.
+    let off = sankasi_toolkit::standard::switch_track(false, true, theme.dark);
     let mut draw = |position: f32, spin: Option<f32>| {
         let mut pm = Pixmap::new(320, 40).unwrap();
         draw_airplane_row(&mut pm, &mut text, &theme, 16.0, 2.0, 288.0, position, spin, false, 1.0);

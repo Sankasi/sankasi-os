@@ -166,6 +166,11 @@ pub struct AppInfo {
     /// BL545: release/changelog entries from AppStream `<releases>`.
     #[serde(default)]
     pub releases: ReleasesWrapper,
+
+    /// BL5161: all repository origins this app appears in (e.g. ["sankasi-main", "flathub"]).
+    /// Populated during catalog deduplication; empty for single-source apps.
+    #[serde(skip, default)]
+    pub sources: Vec<String>,
 }
 
 /// One release from AppStream metainfo or a generated catalogue.

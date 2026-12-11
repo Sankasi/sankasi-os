@@ -44,9 +44,9 @@ fn bl1520_app_slots_draw_coloured_icons_and_status_icons_stay_monochrome() {
             let pm = slot(&mut icons, id, path, scale);
             let (coloured, drawn) = colour_stats(&pm);
             assert!(drawn > 0 && coloured * 10 >= drawn * 9, "{id} @{scale}x: {coloured} coloured of {drawn} drawn pixels");
-            // 20 px logical: the artwork's visible box is 20 px (40 px at 2x), not the old 22
+            // BL4395: visible icon size is now 24 px (was 20); bar button grew from 28 to 32.
             let (l, t, r, b) = crate::app_icons::art_bounds(&pm).unwrap();
-            assert_eq!((r - l).max(b - t), (20.0 * scale) as u32, "{id} @{scale}x visible size");
+            assert_eq!((r - l).max(b - t), (24.0 * scale) as u32, "{id} @{scale}x visible size (BL4395)");
         }
         // the bar's monochrome glyphs for the same apps are grey: the slot is not one of them
         let mut mono = Pixmap::new((40.0 * scale) as u32, (28.0 * scale) as u32).unwrap();

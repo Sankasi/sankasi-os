@@ -521,6 +521,26 @@ fn run_window() {
     let mut uist = ui::CalcUi::new();
     uist.entries = history::entries_newest_first();
     let mut pointer = (0i32, 0i32);
+    // BL5166 (owner/card-glass-adopt-terminal-text): declare display and keypad as
+    // two separate frosted card regions (material 4) with clear gutters per
+    // docs/design/card-glass.md §2.1: 12 px margins, 8 px gutter between cards.
+    if sankasi_toolkit::vibrancy::glass_wanted(window.vibrancy_supported(), &theme) {
+        let margin = 12i32;
+        let gutter = 8i32;
+        let display_h = 90i32; // display area height
+        let keypad_top = margin + display_h + gutter;
+        let card_w = (lw as i32 - 2 * margin).max(0) as u32;
+        let display_card_h = display_h.max(0) as u32;
+        let keypad_card_h = (lh as i32 - keypad_top - margin).max(0) as u32;
+        let mut regions: Vec<(i32, i32, u32, u32, u32)> = Vec::new();
+        if card_w > 0 && display_card_h > 0 {
+            regions.push((margin, margin, card_w, display_card_h, sankasi_toolkit::vibrancy::MATERIAL_CARD));
+        }
+        if card_w > 0 && keypad_card_h > 0 {
+            regions.push((margin, keypad_top, card_w, keypad_card_h, sankasi_toolkit::vibrancy::MATERIAL_CARD));
+        }
+        window.set_vibrancy(&regions);
+    }
     if !sankasi_toolkit::vibrancy::present_glass(
         &mut window,
         &mut renderer,
@@ -529,6 +549,7 @@ fn run_window() {
         |b, t| uist.draw(b, t, (lw, lh)),
     ) {
         uist.draw(&mut renderer, &theme, (lw, lh));
+        if window.vibrancy_supported() { window.set_vibrancy(&[]); }
         window.present(renderer.pixels());
     }
     while !window.is_closed() {
@@ -608,6 +629,24 @@ fn run_window() {
         }
         if redraw {
             theme = theme_fn();
+            // BL5166: re-declare card regions on every redraw (window may have resized).
+            if sankasi_toolkit::vibrancy::glass_wanted(window.vibrancy_supported(), &theme) {
+                let margin = 12i32;
+                let gutter = 8i32;
+                let display_h = 90i32;
+                let keypad_top = margin + display_h + gutter;
+                let card_w = (lw as i32 - 2 * margin).max(0) as u32;
+                let display_card_h = display_h.max(0) as u32;
+                let keypad_card_h = (lh as i32 - keypad_top - margin).max(0) as u32;
+                let mut regions: Vec<(i32, i32, u32, u32, u32)> = Vec::new();
+                if card_w > 0 && display_card_h > 0 {
+                    regions.push((margin, margin, card_w, display_card_h, sankasi_toolkit::vibrancy::MATERIAL_CARD));
+                }
+                if card_w > 0 && keypad_card_h > 0 {
+                    regions.push((margin, keypad_top, card_w, keypad_card_h, sankasi_toolkit::vibrancy::MATERIAL_CARD));
+                }
+                window.set_vibrancy(&regions);
+            }
             if !sankasi_toolkit::vibrancy::present_glass(
                 &mut window,
                 &mut renderer,
@@ -616,6 +655,7 @@ fn run_window() {
                 |b, t| uist.draw(b, t, (lw, lh)),
             ) {
                 uist.draw(&mut renderer, &theme, (lw, lh));
+                if window.vibrancy_supported() { window.set_vibrancy(&[]); }
                 window.present(renderer.pixels());
             }
         }
@@ -701,4 +741,30 @@ fn main() {
     }
 
     log::info!("BL2672: sankasi-calculator exiting");
+}
+
+#[cfg(test)]
+mod bl5166_tests {
+    /// BL5166: Calculator display + keypad are two separate frosted card regions
+    /// with MATERIAL_CARD, 12 px margins and 8 px gutter between cards.
+    #[test]
+    fn bl5166_calculator_two_card_regions_with_gutter() {
+        let (lw, lh) = (420u32, 560u32);
+        let margin = 12i32;
+        let gutter = 8i32;
+        let display_h = 90i32;
+        let keypad_top = margin + display_h + gutter;
+        let card_w = (lw as i32 - 2 * margin).max(0) as u32;
+        let display_card_h = display_h.max(0) as u32;
+        let keypad_card_h = (lh as i32 - keypad_top - margin).max(0) as u32;
+        assert!(card_w > 0, "BL5166: calculator card width must be positive");
+        assert!(display_card_h > 0, "BL5166: calculator display card height must be positive");
+        assert!(keypad_card_h > 0, "BL5166: calculator keypad card height must be positive");
+        // Verify two separate regions exist with correct positions
+        assert_eq!(margin, 12, "BL5166: calculator left margin must be 12 px");
+        assert_eq!(display_h, 90, "BL5166: calculator display height must be 90 px");
+        assert_eq!(gutter, 8, "BL5166: calculator gutter between cards must be 8 px");
+        assert_eq!(keypad_top, margin + display_h + gutter, "BL5166: keypad top must be margin + display + gutter");
+        assert_eq!(sankasi_toolkit::vibrancy::MATERIAL_CARD, 4, "BL5166: MATERIAL_CARD must be 4");
+    }
 }

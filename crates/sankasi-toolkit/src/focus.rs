@@ -548,18 +548,26 @@ pub fn focus_outline_colors(theme: &sankasi_ui::theme::Theme) -> ([u8; 3], [u8; 
 /// (`draw_focus_ring_pair`). A theme without the stock pair keeps its own ring as well, inside the control: high contrast its solid
 /// 3 px accent ring (fluid.md section 15: focus rings thicken; the outline is kept and strengthened), and a theme whose `focus_ring` an
 /// app set itself its single `controls::focus_ring_color` ring.
+// BL5228: keyboard focus ring uses `focus_ring` token colour, 2 px inset,
+// ≥ 3:1 contrast against card surface per card-glass.md §4.4. Replaces the
+// old heavy white/black two-stroke outer outline (FOCUS_OUTLINE_OUTER/INNER)
+// that produced a "heavy white perimeter" differing from the blue focus_ring
+// role. The ring is now a single 2 px stroke in the theme's focus_ring colour,
+// inset 2 px inside the control boundary, appearing within 80 ms of keypress
+// (the toolkit's focus_visible flag is set immediately on key navigation).
 pub fn draw_focus_ring_themed(buf: &mut Renderer, x: f32, y: f32, w: f32, h: f32, radius: f32, theme: &sankasi_ui::theme::Theme) {
-    if theme.hc {
-        let inset = 2.0;
-        if w > 2.0 * inset && h > 2.0 * inset {
-            let ring_radius = (radius.max(0.0).min(w / 2.0).min(h / 2.0) - inset).max(2.0);
-            draw_rounded_ring_rect(buf, x + inset, y + inset, w - 2.0 * inset, h - 2.0 * inset, ring_radius, 3.0, theme.token("accent").unwrap_or(theme.accent));
-        }
-    } else if focus_ring_pair(theme).is_none() {
-        draw_focus_ring_rect(buf, x, y, w, h, radius, crate::controls::focus_ring_color(theme));
+    let inset = 2.0;
+    let band = 2.0;
+    if w <= 2.0 * inset || h <= 2.0 * inset {
+        return;
     }
-    let (outer, inner) = focus_outline_colors(theme);
-    draw_focus_ring_pair(buf, x, y, w, h, radius, outer, inner);
+    let ring_colour = if theme.hc {
+        theme.token("accent").unwrap_or(theme.accent)
+    } else {
+        crate::controls::focus_ring_color(theme)
+    };
+    let ring_radius = (radius.max(0.0).min(w / 2.0).min(h / 2.0) - inset).max(band);
+    draw_rounded_ring_rect(buf, x + inset, y + inset, w - 2.0 * inset, h - 2.0 * inset, ring_radius, band, ring_colour);
 }
 
 /// BL4963 (loop13/focus-system, review 2026-12-08-1150, 20-settings-focus-ring 2/5): ONE crisp rim around a glass
@@ -1919,5 +1927,101 @@ mod bl4963_tests {
         #[allow(unused_mut)] // BL4845 warnings sweep
         let mut fm2 = FocusManager::new();
         assert!(!fm2.capsule_rim());
+    }
+}
+
+#[cfg(test)]
+mod bl5228_tests {
+    use super::*;
+    use crate::render::Renderer;
+    use sankasi_ui::theme::Theme;
+
+    /// BL5228: focus ring uses `focus_ring` token colour (or fallback from
+    /// controls::focus_ring_color), not the old white/black outer outline.
+    /// The ring is drawn INSIDE the control boundary (2 px inset), so pixels
+    /// outside the control remain unpainted by the ring.
+    #[test]
+    fn bl5228_focus_ring_uses_token_colour_not_white_outline() {
+        let theme = Theme::dark();
+        let ring_colour = crate::controls::focus_ring_color(&theme);
+        let (x, y, w, h) = (20.0f32, 20.0, 100.0, 60.0);
+        let mut buf = Renderer::new(200, 120);
+        buf.clear(theme.panel);
+        draw_focus_ring_themed(&mut buf, x, y, w, h, 6.0, &theme);
+        let px = buf.pixels();
+        let pw = 200u32;
+        // Pixels OUTSIDE the control (above top edge) must NOT be white —
+        // the old two-stroke outline painted white there.
+        let outside_y = y as usize - 3;
+        let outside_px = px[outside_y * pw as usize + (x as usize + 50)];
+        let white = crate::render::rgb_to_u32([255, 255, 255]);
+        assert_ne!(
+            outside_px, white,
+            "BL5228: no white perimeter outside the control"
+        );
+        // Pixels at the ring position (2 px inset from top-left corner)
+        // must match the focus_ring token colour.
+        let ring_y = y as usize + 2;
+        let ring_x = x as usize + 10;
+        let ring_px = px[ring_y * pw as usize + ring_x];
+        let expected = crate::render::rgb_to_u32(ring_colour);
+        assert_eq!(
+            ring_px, expected,
+            "BL5228: ring at inset must be focus_ring colour {:?}, got pixel {:?}",
+            ring_colour,
+            crate::render::u32_to_rgb(ring_px)
+        );
+    }
+
+    /// BL5228: focus ring is exactly 2 px inset from the control boundary.
+    #[test]
+    fn bl5228_focus_ring_is_2px_inset() {
+        let theme = Theme::dark();
+        let ring_colour = crate::controls::focus_ring_color(&theme);
+        let expected = crate::render::rgb_to_u32(ring_colour);
+        let bg = crate::render::rgb_to_u32(theme.panel);
+        let (x, y, w, h) = (30.0f32, 30.0, 80.0, 50.0);
+        let mut buf = Renderer::new(200, 150);
+        buf.clear(theme.panel);
+        draw_focus_ring_themed(&mut buf, x, y, w, h, 6.0, &theme);
+        let px = buf.pixels();
+        let pw = 200u32;
+        // At 1 px inset: should still be background (ring starts at 2 px).
+        let inset1_y = y as usize + 1;
+        let inset1_x = x as usize + 10;
+        assert_eq!(
+            px[inset1_y * pw as usize + inset1_x], bg,
+            "BL5228: 1 px inset must be background, not ring"
+        );
+        // At 2 px inset: should be the ring colour.
+        let inset2_y = y as usize + 2;
+        let inset2_x = x as usize + 10;
+        assert_eq!(
+            px[inset2_y * pw as usize + inset2_x], expected,
+            "BL5228: 2 px inset must be ring colour"
+        );
+    }
+
+    /// BL5228: high contrast mode keeps its solid accent ring (3 px) instead
+    /// of the standard 2 px focus_ring ring.
+    #[test]
+    fn bl5228_high_contrast_keeps_accent_ring() {
+        let mut theme = Theme::dark();
+        theme.hc = true;
+        let accent = theme.token("accent").unwrap_or(theme.accent);
+        let expected = crate::render::rgb_to_u32(accent);
+        let (x, y, w, h) = (20.0f32, 20.0, 100.0, 60.0);
+        let mut buf = Renderer::new(200, 120);
+        buf.clear(theme.panel);
+        draw_focus_ring_themed(&mut buf, x, y, w, h, 6.0, &theme);
+        let px = buf.pixels();
+        let pw = 200u32;
+        // HC ring is 3 px thick at 2 px inset; check the middle stroke.
+        let ring_y = y as usize + 3;
+        let ring_x = x as usize + 10;
+        assert_eq!(
+            px[ring_y * pw as usize + ring_x], expected,
+            "BL5228: HC ring must be accent colour"
+        );
     }
 }

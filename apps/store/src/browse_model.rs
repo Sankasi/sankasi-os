@@ -9,14 +9,18 @@ pub const CARD_W: i32 = 200;
 /// BL4514: reduced from 160 to 128 px so more discovery content fits the first viewport
 /// (design review: "oversized discovery cards"). Gaps remain 16 px (S4).
 pub const CARD_H: i32 = 128;
-pub const GAP_X: i32 = sankasi_toolkit::spacing::S4 as i32;
-pub const GAP_Y: i32 = sankasi_toolkit::spacing::S4 as i32;
+// BL5224: 8 px gutters between cards per card-glass.md §2.1 (was S4 = 16 px).
+pub const GAP_X: i32 = 8;
+pub const GAP_Y: i32 = 8;
 pub const COLS: usize = 4;
 pub const ROWS: usize = 3;
 pub const PER_PAGE: usize = COLS * ROWS;
 pub const GRID_Y: i32 = 84;
 /// First sidebar category row ("All apps") and the pitch between rows.
-pub const CAT_Y: i32 = 182;
+// BL5284: CAT_Y raised from 182 to 340 to accommodate the taller frosted
+// sidebar with 8 nav items (36 px each) + 2 divider gaps (8 px each) +
+// 12 px top padding + divider line + "CATEGORIES" label spacing.
+pub const CAT_Y: i32 = 340;
 pub const CAT_PITCH: i32 = {
     let row = sankasi_toolkit::spacing::ROW_COMPACT as i32;
     if row < 28 { 28 } else { row }
@@ -480,12 +484,13 @@ pub fn home_control_lines(window_w: u32, rows: &[usize], tiles: usize) -> Vec<St
 mod bl4403_tests {
     use super::*;
 
-    /// BL4514: cards are 128 px tall (reduced from 160 for density) with 16 px gaps (S4).
+    /// BL4514: cards are 128 px tall (reduced from 160 for density).
+    /// BL5224: gutters are 8 px per card-glass.md §2.1 (was S4 = 16 px).
     #[test]
-    fn bl4403_card_height_is_128_and_gaps_are_16() {
+    fn bl4403_card_height_is_128_and_gaps_are_8() {
         assert_eq!(CARD_H, 128, "BL4514: card height must be 128 px");
-        assert_eq!(GAP_X, 16, "BL4514: horizontal gap must be 16 px (S4)");
-        assert_eq!(GAP_Y, 16, "BL4514: vertical gap must be 16 px (S4)");
+        assert_eq!(GAP_X, 8, "BL5224: horizontal gap must be 8 px per card-glass.md §2.1");
+        assert_eq!(GAP_Y, 8, "BL5224: vertical gap must be 8 px per card-glass.md §2.1");
     }
 
     /// BL4403: the grid rect uses the new dimensions consistently.
@@ -552,6 +557,133 @@ impl CardMeta {
             (false, false) => format!("{category} \u{b7} {perms}"),
         }
     }
+}
+
+// ---------------------------------------------------------------------------
+// BL5282 (store-v3.md): Discover page redesign geometry
+// ---------------------------------------------------------------------------
+
+/// V3 sidebar width per store-v3.md §2.1, §3.
+pub const V3_SIDEBAR_W: i32 = 220;
+
+/// Hero carousel height per store-v3.md §4.1.1.
+pub const V3_HERO_H: i32 = 420;
+
+/// Medium card dimensions per store-v3.md §5.2.1.
+pub const V3_MEDIUM_CARD_W: i32 = 220;
+pub const V3_MEDIUM_CARD_H: i32 = 280;
+/// Screenshot zone height within medium card per §5.2.2.
+pub const V3_MEDIUM_SCREENSHOT_H: i32 = 140;
+
+/// Compact card (list row) height per store-v3.md §5.3.1.
+pub const V3_COMPACT_CARD_H: i32 = 64;
+/// Vertical gutter between compact cards per §5.3.1 (tighter than standard 8px).
+pub const V3_COMPACT_GAP_Y: i32 = 4;
+
+/// Category tile dimensions per store-v3.md §4.4.1.
+pub const V3_CATEGORY_TILE_W: i32 = 160;
+pub const V3_CATEGORY_TILE_H: i32 = 120;
+
+/// Editorial story card height per store-v3.md §4.2.2.
+pub const V3_EDITORIAL_CARD_H: i32 = 200;
+
+/// Shelf title row height per store-v3.md §4.3.1.
+pub const V3_SHELF_TITLE_H: i32 = 36;
+/// Gap between shelf title and card strip per §4.3.1.
+pub const V3_SHELF_TITLE_GAP: i32 = 12;
+
+/// Vertical gutter between major sections per §4.2.1, §4.3, §4.4.
+pub const V3_SECTION_GAP: i32 = 24;
+
+/// Edge fade width for horizontal shelves per §4.3.3.
+pub const V3_EDGE_FADE_W: i32 = 40;
+
+/// Dot indicator size and gap per §4.1.3.
+pub const V3_DOT_SIZE: i32 = 6;
+pub const V3_DOT_GAP: i32 = 8;
+/// Dot hit target (invisible) per §4.1.3.
+pub const V3_DOT_HIT: i32 = 20;
+
+/// Content area margins per §2.2.
+pub const V3_CONTENT_MARGIN_TOP: i32 = 8;
+pub const V3_CONTENT_MARGIN_BOTTOM: i32 = 12;
+pub const V3_CONTENT_MARGIN_RIGHT: i32 = 12;
+
+/// The x origin of the content area (sidebar + gutter).
+pub fn v3_content_x() -> i32 {
+    V3_SIDEBAR_W + GAP_X
+}
+
+/// The usable width of the content area in a window `window_w` wide.
+pub fn v3_content_w(window_w: u32) -> i32 {
+    window_w as i32 - v3_content_x() - V3_CONTENT_MARGIN_RIGHT
+}
+
+/// Hero carousel rect: full content width, positioned at top of content area.
+pub fn v3_hero_rect(window_w: u32, scroll_y: i32) -> (i32, i32, i32, i32) {
+    (v3_content_x(), V3_CONTENT_MARGIN_TOP - scroll_y, v3_content_w(window_w), V3_HERO_H)
+}
+
+/// Top of the editorial stories section (below hero + gap).
+pub fn v3_editorial_top(scroll_y: i32) -> i32 {
+    V3_CONTENT_MARGIN_TOP + V3_HERO_H + V3_SECTION_GAP - scroll_y
+}
+
+/// Top of shelf `index` (0-based, below editorial stories + gap).
+/// Each shelf occupies: title_h + title_gap + card_h + section_gap.
+pub fn v3_shelf_top(shelf_index: usize, scroll_y: i32) -> i32 {
+    // Editorial stories are 2 rows of 200px cards with 8px gutter = ~408px max.
+    // For simplicity, treat editorial block as fixed 420px (200 + 8 + 200 + 12 margin).
+    let editorial_block = V3_EDITORIAL_CARD_H * 2 + GAP_Y + V3_SECTION_GAP;
+    let shelf_pitch = V3_SHELF_TITLE_H + V3_SHELF_TITLE_GAP + V3_MEDIUM_CARD_H + V3_SECTION_GAP;
+    v3_editorial_top(scroll_y) + editorial_block as i32 + shelf_index as i32 * shelf_pitch as i32
+}
+
+/// Number of category tile columns based on content width per §4.4.1.
+pub fn v3_category_cols(content_w: i32) -> usize {
+    if content_w >= 1200 {
+        5
+    } else if content_w >= 960 {
+        4
+    } else {
+        3
+    }
+}
+
+/// Rect for category tile at grid position `index`.
+pub fn v3_category_tile_rect(index: usize, window_w: u32, scroll_y: i32) -> (i32, i32, i32, i32) {
+    let cw = v3_content_w(window_w);
+    let cols = v3_category_cols(cw);
+    let col = index % cols;
+    let row = index / cols;
+    let x = v3_content_x() + col as i32 * (V3_CATEGORY_TILE_W + GAP_X);
+    // Category tiles start after 5 shelves.
+    let base = v3_shelf_top(5, scroll_y);
+    let y = base + row as i32 * (V3_CATEGORY_TILE_H + GAP_Y);
+    (x, y, V3_CATEGORY_TILE_W, V3_CATEGORY_TILE_H)
+}
+
+/// Medium card rect within a shelf at slot `slot` with horizontal scroll offset `scroll_x`.
+pub fn v3_medium_card_rect(slot: usize, scroll_x: i32, shelf_top: i32) -> (i32, i32, i32, i32) {
+    let x = v3_content_x() + slot as i32 * (V3_MEDIUM_CARD_W + GAP_X) - scroll_x;
+    let y = shelf_top + V3_SHELF_TITLE_H + V3_SHELF_TITLE_GAP;
+    (x, y, V3_MEDIUM_CARD_W, V3_MEDIUM_CARD_H)
+}
+
+/// Install-state button rect within a medium card.
+pub fn v3_medium_button_rect(card_x: i32, card_y: i32) -> (i32, i32, i32, i32) {
+    // Bottom-right of metadata zone per §5.2.3.
+    let btn_w: i32 = 80;
+    let btn_h: i32 = 32;
+    let x = card_x + V3_MEDIUM_CARD_W - 12 - btn_w;
+    let y = card_y + V3_MEDIUM_SCREENSHOT_H + 8 + 22 + 16 + 6; // screenshot + pad + name + dev + gap
+    (x, y, btn_w, btn_h)
+}
+
+/// Star rating rect within a medium card (left-aligned in metadata zone).
+pub fn v3_medium_stars_rect(card_x: i32, card_y: i32) -> (i32, i32, i32, i32) {
+    let y = card_y + V3_MEDIUM_SCREENSHOT_H + 8 + 22 + 16 + 6;
+    (card_x + 12, y, 5 * 12 + 4 * 2, 12) // 5 stars × 12px + 4 gaps × 2px
 }
 
 #[cfg(test)]

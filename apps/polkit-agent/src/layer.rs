@@ -10,6 +10,7 @@
 use std::os::fd::{AsFd, AsRawFd, FromRawFd};
 use std::sync::{Arc, Mutex};
 
+use sankasi_toolkit::vibrancy;
 use sankasi_toolkit::window::{keycode_to_char, Modifiers, WindowEvent};
 use wayland_client::protocol::{
     wl_buffer, wl_compositor, wl_keyboard, wl_pointer, wl_registry, wl_seat, wl_shm, wl_shm_pool, wl_surface,
@@ -34,6 +35,9 @@ struct LState {
     layers: Option<lshell::ZwlrLayerShellV1>,
     keyboard: Option<wl_keyboard::WlKeyboard>,
     pointer: Option<wl_pointer::WlPointer>,
+    /// BL5174: the vibrancy manager global, if the compositor offers it. Layer surfaces can declare
+    /// frosted regions just like toplevel windows (compositor/src/shell/layer_client_tests.rs confirms).
+    vibrancy_manager: Option<vibrancy::proto::sankasi_vibrancy_manager_v1::SankasiVibrancyManagerV1>,
 }
 
 pub struct LayerWindow {
@@ -44,6 +48,10 @@ pub struct LayerWindow {
     surface: wl_surface::WlSurface,
     _layer: lsurf::ZwlrLayerSurfaceV1,
     buffer: Option<(memmap2::MmapMut, wl_buffer::WlBuffer, u32, u32)>,
+    /// BL5174: the vibrancy object for this surface, created lazily on first `set_vibrancy` call.
+    vibrancy: Option<vibrancy::proto::sankasi_vibrancy_v1::SankasiVibrancyV1>,
+    /// BL5174: cached regions to avoid redundant protocol traffic.
+    vibrancy_regions: Vec<vibrancy::Region>,
 }
 
 impl LayerWindow {
@@ -53,7 +61,16 @@ impl LayerWindow {
         let mut queue = conn.new_event_queue::<LState>();
         let qh = queue.handle();
         let shared = Arc::new(Mutex::new(Shared::default()));
-        let mut state = LState { shared: shared.clone(), compositor: None, shm: None, seat: None, layers: None, keyboard: None, pointer: None };
+        let mut state = LState {
+            shared: shared.clone(),
+            compositor: None,
+            shm: None,
+            seat: None,
+            layers: None,
+            keyboard: None,
+            pointer: None,
+            vibrancy_manager: None,
+        };
         conn.display().get_registry(&qh, ());
         queue.roundtrip(&mut state)?;
         queue.roundtrip(&mut state)?; // seat capabilities arrive after the binds
@@ -76,7 +93,17 @@ impl LayerWindow {
             }
             queue.blocking_dispatch(&mut state)?;
         }
-        Ok(Self { conn, queue, state, shared, surface, _layer: layer, buffer: None })
+        Ok(Self {
+            conn,
+            queue,
+            state,
+            shared,
+            surface,
+            _layer: layer,
+            buffer: None,
+            vibrancy: None,
+            vibrancy_regions: Vec::new(),
+        })
     }
 
     pub fn size(&self) -> (u32, u32) {
@@ -85,6 +112,40 @@ impl LayerWindow {
 
     pub fn is_closed(&self) -> bool {
         self.shared.lock().unwrap().closed
+    }
+
+    /// BL5174: whether the compositor offers vibrancy (`sankasi_vibrancy_v1`) for layer surfaces.
+    /// When false, the dialog draws its panel opaque.
+    pub fn vibrancy_supported(&self) -> bool {
+        self.state.vibrancy_manager.is_some()
+    }
+
+    /// BL5174: declare the frosted (vibrancy) regions of this layer surface, in logical pixels
+    /// (x, y, width, height, material). The compositor draws the vibrancy material under the
+    /// surface's own pixels there. Material 4 is card (docs/design/card-glass.md §1.1).
+    /// An empty list clears previously declared regions. Returns whether the compositor was told.
+    /// Same protocol path as `Window::set_vibrancy` — material 4 reaches the compositor's card
+    /// glass shader unchanged.
+    pub fn set_vibrancy(&mut self, regions: &[vibrancy::Region]) -> bool {
+        if self.vibrancy_regions == regions {
+            return false;
+        }
+        let Some(mgr) = self.state.vibrancy_manager.clone() else {
+            return false;
+        };
+        let qh = self.queue.handle();
+        let obj = self
+            .vibrancy
+            .get_or_insert_with(|| mgr.get_vibrancy(&self.surface, &qh, ()))
+            .clone();
+        obj.begin();
+        for &(x, y, w, h, m) in regions {
+            obj.add(x, y, w as i32, h as i32, m);
+        }
+        obj.commit();
+        self.vibrancy_regions = regions.to_vec();
+        let _ = self.conn.flush();
+        true
     }
 
     /// Block until an event arrives or `timeout_ms` passes; returns the pending events.
@@ -161,6 +222,11 @@ impl Dispatch<wl_registry::WlRegistry, ()> for LState {
                 "wl_shm" => s.shm = Some(r.bind(name, 1, qh, ())),
                 "wl_seat" => s.seat = Some(r.bind(name, 5, qh, ())),
                 "zwlr_layer_shell_v1" => s.layers = Some(r.bind(name, 4, qh, ())),
+                // BL5174: bind the vibrancy manager so LayerWindow can declare frosted card regions.
+                "sankasi_vibrancy_manager_v1" => {
+                    let m = r.bind::<vibrancy::proto::sankasi_vibrancy_manager_v1::SankasiVibrancyManagerV1, _, _>(name, 1, qh, ());
+                    s.vibrancy_manager = Some(m);
+                }
                 _ => {}
             }
         }
@@ -239,6 +305,15 @@ impl Dispatch<wl_pointer::WlPointer, ()> for LState {
             _ => {}
         }
     }
+}
+
+// BL5174: noop dispatchers for the vibrancy protocol objects — they carry no events.
+impl Dispatch<vibrancy::proto::sankasi_vibrancy_manager_v1::SankasiVibrancyManagerV1, ()> for LState {
+    fn event(_: &mut Self, _: &vibrancy::proto::sankasi_vibrancy_manager_v1::SankasiVibrancyManagerV1, _: vibrancy::proto::sankasi_vibrancy_manager_v1::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
+}
+
+impl Dispatch<vibrancy::proto::sankasi_vibrancy_v1::SankasiVibrancyV1, ()> for LState {
+    fn event(_: &mut Self, _: &vibrancy::proto::sankasi_vibrancy_v1::SankasiVibrancyV1, _: vibrancy::proto::sankasi_vibrancy_v1::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
 }
 
 delegate_noop!(LState: ignore wl_compositor::WlCompositor);

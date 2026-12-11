@@ -59,8 +59,9 @@ fn a_divider_separates_the_status_block_from_the_action() {
     // the popover paints its divider (the shared section band) one SECTION_GAP above the capsule, before the capsule itself
     let src = include_str!("draw.rs");
     let body = &src[src.find("crate::popup::PopupKind::WifiMenu =>").unwrap()..src.find("crate::popup::PopupKind::VolumeMenu =>").unwrap()];
+    // BL5137: the WifiMenu block now has recovery network links before the main link; search for the main link's pair specifically.
     let gap = body.find("draw_status_section_gap(&mut pixmap, link.top - pd::SECTION_GAP").expect("divider above the action");
-    let link = body.find("draw_network_link(").expect("the action");
+    let link = body.find("draw_network_link(&mut pixmap, &mut state.text, &state.theme, pw, link,").expect("the main link action");
     assert!(gap < link, "the divider is painted before the action");
     for theme in [sankasi_ui::theme::Theme::dark(), sankasi_ui::theme::Theme::light()] {
         for scale in [1.0_f32, 2.0] {

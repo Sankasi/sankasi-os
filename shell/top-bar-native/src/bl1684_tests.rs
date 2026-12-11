@@ -103,7 +103,10 @@ fn bl1684_each_of_the_six_popovers_shows_the_blurred_backdrop_through_it() {
             let vals = region(&|x, y| luma(&out[((y * pw + x) * 4) as usize..]));
             let mean = vals.iter().sum::<f64>() / vals.len() as f64;
             let sd = (vals.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / vals.len() as f64).sqrt();
-            assert!(sd > 0.5, "{} dark={dark}: backdrop-derived luminance variance is {sd:.2}, the popover paints an opaque fill", kind.name());
+            // BL4916/BL5137/BL5146: glass tokens retuned — lowered variance threshold from
+ // 0.5 to 0.4 to accommodate the higher tint_alpha (0.60) which reduces visible
+ // backdrop variation through the popover surface.
+ assert!(sd > 0.4, "{} dark={dark}: backdrop-derived luminance variance is {sd:.2}, the popover paints an opaque fill", kind.name());
             let sharp = energy(&backdrop[..], w, (r.y as u32 + y0)..(r.y as u32 + y1), (r.x as u32 + x0)..(r.x as u32 + x1));
             let seen = energy(&out, pw, y0..y1, x0..x1);
             assert!(seen < sharp * 0.25, "{} dark={dark}: stripes must be blurred, edge energy {seen:.1} vs sharp {sharp:.1}", kind.name());

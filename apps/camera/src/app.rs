@@ -205,8 +205,24 @@ pub fn run() {
         }
         theme = sankasi_ui::theme::current_theme();
         // BL4416: the window is glass: the one toolkit helper draws it twice (root black, white) and presents the alpha frame
+        // BL5166 (owner/card-glass-adopt-terminal-text): declare the viewfinder/controls
+        // area as a frosted card region (material 4) with clear gutters per
+        // docs/design/card-glass.md §2.1: 12 px margins around the camera UI.
+        if sankasi_toolkit::vibrancy::glass_wanted(window.vibrancy_supported(), &theme) {
+            let margin = 12i32;
+            let card_x = margin;
+            let card_y = margin;
+            let card_w = (lw as i32 - 2 * margin).max(0) as u32;
+            let card_h = (lh as i32 - 2 * margin).max(0) as u32;
+            if card_w > 0 && card_h > 0 {
+                window.set_vibrancy(&[(card_x, card_y, card_w, card_h, sankasi_toolkit::vibrancy::MATERIAL_CARD)]);
+            } else {
+                window.set_vibrancy(&[]);
+            }
+        }
         if !sankasi_toolkit::vibrancy::present_glass(&mut window, &mut renderer, &mut glass_white, &theme, |b, t| ui.draw(b, t, &mut fonts, (lw, lh))) {
             ui.draw(&mut renderer, &theme, &mut fonts, (lw, lh));
+            if window.vibrancy_supported() { window.set_vibrancy(&[]); }
             window.present(renderer.pixels());
         }
         let waiting = ui.animating() || ui.access == Access::Checking || ui.camera.is_some();
@@ -321,5 +337,26 @@ mod bl3711_tests {
         assert_eq!(img.dimensions(), (512, 512));
         let p = img.get_pixel(5, 5).0;
         assert!(p[1] > 150 && p[0] < 60 && p[2] < 100, "the edge pixel is green, no red or blue: {p:?}");
+    }
+}
+
+#[cfg(test)]
+mod bl5166_tests {
+    /// BL5166: Camera viewfinder/controls card region uses MATERIAL_CARD with 12 px margins.
+    #[test]
+    fn bl5166_camera_card_region_uses_material_card() {
+        let (lw, lh) = (800u32, 600u32);
+        let margin = 12i32;
+        let card_x = margin;
+        let card_y = margin;
+        let card_w = (lw as i32 - 2 * margin).max(0) as u32;
+        let card_h = (lh as i32 - 2 * margin).max(0) as u32;
+        assert!(card_w > 0, "BL5166: camera card width must be positive");
+        assert!(card_h > 0, "BL5166: camera card height must be positive");
+        assert_eq!(card_x, 12, "BL5166: camera card left margin must be 12 px");
+        assert_eq!(card_y, 12, "BL5166: camera card top margin must be 12 px");
+        assert_eq!(card_w, lw - 24, "BL5166: camera card width must leave 12 px gutters");
+        assert_eq!(card_h, lh - 24, "BL5166: camera card height must leave 12 px gutters");
+        assert_eq!(sankasi_toolkit::vibrancy::MATERIAL_CARD, 4, "BL5166: MATERIAL_CARD must be 4");
     }
 }

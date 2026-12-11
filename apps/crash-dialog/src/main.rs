@@ -8,6 +8,8 @@ mod model;
 mod ui;
 #[cfg(test)]
 mod ui_tests;
+#[cfg(test)]
+mod bl5172_tests;
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();

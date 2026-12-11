@@ -13,8 +13,9 @@ use sankasi_ui::theme::Theme;
 
 use crate::state::{StoreState, Tab};
 
-/// Sidebar width in pixels (matches mockup: x=40..240 = 200px).
-const SIDEBAR_W: i32 = 200;
+// BL5284: sidebar width raised from 200 to 220 px per store-v3.md §2.1 and §3.
+// The frosted sidebar is a single card spanning full height minus margins.
+const SIDEBAR_W: i32 = 220;
 
 /// Draw the full Browse tab including sidebar and main content.
 pub fn draw(
@@ -64,44 +65,72 @@ pub fn draw(
         dt(buf, font, sb_x + 20, sb_y + 22, &format!("{}|", q), fg);
     }
 
-    // Nav items
-    let nav_items: &[(&str, Tab)] = &[
-        ("Discover", Tab::Browse),
-        ("Installed", Tab::Installed),
-        ("Updates", Tab::Updates),
+    // BL5284: frosted sidebar navigation per store-v3.md §3. Items are 36 px tall
+    // with 8 px corner radius, 20×20 icon zone (left-aligned, 12 px from edge),
+    // body-weight label 8 px right of icon. Active item uses selected @ 0.18 α
+    // fill with accent icon; resting uses transparent fill with secondary text.
+    // Top group: Discover, Create, Work, Play, Develop. Middle: Categories.
+    // Bottom: Updates (with badge), Library.
+    #[derive(Clone, Copy)]
+    enum NavGroup { Top, Middle, Bottom }
+    let nav_items: &[(&str, Tab, NavGroup)] = &[
+        ("Discover", Tab::Browse, NavGroup::Top),
+        ("Create", Tab::Browse, NavGroup::Top),
+        ("Work", Tab::Browse, NavGroup::Top),
+        ("Play", Tab::Browse, NavGroup::Top),
+        ("Develop", Tab::Browse, NavGroup::Top),
+        ("Categories", Tab::Browse, NavGroup::Middle),
+        ("Updates", Tab::Updates, NavGroup::Bottom),
+        ("Library", Tab::Installed, NavGroup::Bottom),
     ];
-    for (i, (label, tab)) in nav_items.iter().enumerate() {
-        let ny = sb_y + 56 + (i as i32 * 28);
-
-        if *tab == state.active_tab || (*tab == Tab::Browse && state.active_tab == Tab::AppPage) {
-            // Selected highlight — only for Discover when on Browse or AppPage
-            if *tab == Tab::Browse {
-                sankasi_toolkit::controls::draw_selected_row_solid(buf, theme, sb_x + 8, ny - 4, 184, 28);
-                dt(buf, font, sb_x + 24, ny, label, sankasi_toolkit::controls::selected_row_solid_fg(theme));
-            } else {
-                dt(buf, font, sb_x + 24, ny, label, secondary);
+    let item_h: i32 = 36;
+    let mut ny = sb_y + 12; // 12 px top padding per §3.1
+    for (idx, &(label, tab, group)) in nav_items.iter().enumerate() {
+        // Insert 8 px divider gap before Middle and Bottom groups per §3.2.
+        if idx > 0 && matches!(group, NavGroup::Middle | NavGroup::Bottom) {
+            let prev_group = nav_items[idx - 1].2;
+            if !matches!(prev_group, NavGroup::Middle) || matches!(group, NavGroup::Bottom) {
+                ny += 8;
             }
+        }
+        let is_active = tab == state.active_tab
+            || (tab == Tab::Browse && state.active_tab == Tab::AppPage && label == "Discover");
+        // Active state: selected @ 0.18 α fill, accent icon, text_primary label.
+        // Resting: transparent fill, text_secondary_on_glass label and icon.
+        if is_active {
+            let sel_fill = theme.token("selected").unwrap_or([0x27, 0x3A, 0x56]);
+            crate::design::blend_rounded(buf, sb_x + 12, ny, SIDEBAR_W - 24, item_h, 8.0, sel_fill, 0.18);
+            // Icon placeholder: 20×20 square in accent colour, 12 px from left edge.
+            buf.fill_rounded_rect(sb_x + 12 + 12, ny + (item_h - 20) / 2, 20, 20, 4, accent);
+            dt(buf, font, sb_x + 12 + 12 + 20 + 8, ny + (item_h - 15) / 2, label, fg);
         } else {
-            dt(buf, font, sb_x + 24, ny, label, secondary);
+            // Icon placeholder: 20×20 square in secondary colour.
+            buf.fill_rounded_rect(sb_x + 12 + 12, ny + (item_h - 20) / 2, 20, 20, 4, secondary);
+            dt(buf, font, sb_x + 12 + 12 + 20 + 8, ny + (item_h - 15) / 2, label, secondary);
         }
-        if *tab == Tab::Installed {
-            crate::design::installed_count_badge(
-                buf, theme, font, sb_x, ny, state.installed.len(),
-                if state.active_tab == Tab::Installed {
-                    sankasi_toolkit::controls::selected_row_solid_fg(theme)
-                } else {
-                    secondary
-                },
-            );
+        // Updates badge: 16×16 circle with accent fill and count, right-aligned.
+        if label == "Updates" {
+            let updates_count = state.updates.len();
+            if updates_count > 0 {
+                let bx = sb_x + SIDEBAR_W - 12 - 16;
+                let by = ny + (item_h - 16) / 2;
+                buf.fill_rounded_rect(bx, by, 16, 16, 8, accent);
+                let count_str = if updates_count > 99 { "99+".to_string() } else { updates_count.to_string() };
+                let cw = font.measure(&count_str).ceil() as i32;
+                dt(buf, font, bx + (16 - cw) / 2, by + 2, &count_str, accent_fg);
+            }
         }
+        ny += item_h;
     }
 
-    // Divider after nav
+    // Divider after nav (below bottom group, above categories section).
     crate::ui_nav_badge::draw(buf, theme, font, sb_x, sb_y, state, now);
-    buf.fill_rect(sb_x + 12, sb_y + 144, 176, 1, line);
+    buf.fill_rect(sb_x + 12, ny + 4, (SIDEBAR_W - 24) as u32, 1, line);
 
-    // Categories header
-    dt(buf, font, sb_x + 16, sb_y + 164, "CATEGORIES", muted);
+    // BL5284: Categories header positioned below the taller frosted sidebar nav.
+    // ny is now at the bottom of the last nav item + divider; add spacing for label.
+    let cat_header_y = ny + 12;
+    dt(buf, font, sb_x + 16, cat_header_y, "CATEGORIES", muted);
 
     // AS2: the real categories of the catalogue (with their counts); the selected one is highlighted
     let cats = state.browse_categories();
@@ -118,7 +147,8 @@ pub fn draw(
             let (rx, top, rw, rh) = crate::browse_model::category_rect(i);
             sankasi_toolkit::controls::draw_selected_row_solid(buf, theme, sb_x + rx, top, rw, rh);
         }
-        let (label, count) = if i == 0 { ("All apps".to_string(), state.catalog.len()) } else { (crate::store_core::catalog::category_label(&cats[i - 1].0), cats[i - 1].1) };
+        // BL5161: "All apps" uses the deduplicated count so it agrees with header and footer.
+ let (label, count) = if i == 0 { ("All apps".to_string(), state.deduped_app_count()) } else { (crate::store_core::catalog::category_label(&cats[i - 1].0), cats[i - 1].1) };
         let on_fg = sankasi_toolkit::controls::selected_row_solid_fg(theme);
         dt(buf, font, sb_x + 22, ry + 1, &label, if on { on_fg } else { secondary });
         let c = count.to_string();
@@ -189,8 +219,9 @@ pub fn draw(
 
     // the curated home: Essentials, Popular on Flathub and the category tiles under the hero (the paged grid is "All apps")
     if state.home_visible() {
-        // BL4664: the caller height is the scroll viewport - the 28 px status bar is drawn after this and is not part of it.
-        draw_home(buf, theme, font, state, win_w, height as i32, now);
+        // BL5282 (store-v3.md): use the redesigned Discover page with hero carousel,
+        // editorial stories, horizontal shelves, category tiles and medium cards.
+        crate::v3_discover::draw(now, buf, theme, font, x_off, y_off, width, height, state);
         if let Some(band) = header_band {
             restore_rows(buf, 0, &band);
         }
@@ -718,23 +749,22 @@ pub(crate) fn draw_card_at(buf: &mut Renderer, theme: &Theme, font: &mut FontCac
         }
         // BL4865: the edition is a badge, not faint text — the Flathub edition of an app
         // (Firefox on Flathub vs the installed Firefox ESR) is told apart at a glance.
+        // BL5181 (loop47/store-card-depth): source badge is secondary to the app name —
+        // a muted text label in the secondary tone instead of a filled accent block, so
+        // the name dominates the card's visual hierarchy and the badge reads as metadata.
         if app.source == crate::store_core::AppSource::Flatpak {
-            // BL5089: the Flathub pill reads faint over the glass card at 0.22 -
-            // a stronger fill and full-contrast ink, like the other card chrome.
             let tag = "Flathub";
-            let tw = font.measure(tag) as i32;
-            crate::design::blend_rounded(buf, cx + 76, cy + if two { 36 } else { 28 }, tw + 14, 18, 9.0, theme.accent, 0.38);
-            dt(buf, font, cx + 83, cy + if two { 38 } else { 30 }, tag, theme.accent);
+            let bx = cx + 76;
+            let by = cy + if two { 36 } else { 28 };
+            // BL5181: secondary-tone text label — not a filled accent pill.
+            dt(buf, font, bx, by + 2, tag, secondary);
         } else {
-            // BL5129 (loop26/store-frosted-cards): raised source badge contrast — the
-            // non-Flathub origin pill now uses the same 0.38 fill opacity as the Flathub
-            // badge (was 0.22, too faint over the frosted glass card), and the ink is
-            // the theme accent so both badge types read at equal weight.
-            let tag = crate::state::StoreState::origin_display_name(&app.origin).to_string();
-            let tag = ellipsize_to_width(font, &tag, (cw - 76 - pad).min(140));
-            let tw = font.measure(&tag) as i32;
-            crate::design::blend_rounded(buf, cx + 76, cy + if two { 36 } else { 28 }, tw + 14, 18, 9.0, theme.accent, 0.38);
-            dt(buf, font, cx + 83, cy + if two { 38 } else { 30 }, &tag, theme.accent);
+            let tag = crate::state::StoreState::origin_label(&app.origin);
+            let tag = ellipsize_to_width(font, &tag, (cw - 76 - pad).min(160));
+            let bx = cx + 76;
+            let by = cy + if two { 36 } else { 28 };
+            // BL5181: secondary-tone text label — source is metadata, not primary.
+            dt(buf, font, bx, by + 2, &tag, secondary);
         }
         // BL4729 (design loop 7 the test laptop): the action row is laid out first, then the summary is
         // clamped to the space above it — a second summary line must never run into the
@@ -821,21 +851,23 @@ pub(crate) fn draw_card_at(buf: &mut Renderer, theme: &Theme, font: &mut FontCac
         if state.is_offline() && state.catalog_status.fetched_at.is_some() {
             crate::offline_banner::draw_cached_badge(buf, theme, font, cx, cy, cw);
         }
-        if level > 0.6 {
-            if let Some(full) = crate::design::title_tooltip(font, &app.name, cw - 76 - pad) {
-                let lines = crate::design::wrap_lines(font, &full, cw - 2 * pad - 16, 3);
-                crate::design::draw_tooltip(buf, theme, font, cx + pad, cy + 62, &lines);
-            }
+        // BL5182 (loop47/icon-consistency-2): the tooltip shows the full name
+        // only when the card label wraps past two lines — a single-line label
+        // already fits and needs no tooltip. Reuse the name_lines computed
+        // above (line 715) instead of re-measuring.
+        if level > 0.6 && name_lines.len() >= 2 {
+            let full = app.name.clone();
+            let lines = crate::design::wrap_lines(font, &full, cw - 2 * pad - 16, 3);
+            crate::design::draw_tooltip(buf, theme, font, cx + pad, cy + 62, &lines);
         }
 }
 
-/// BL5089: the status line above the grid - the count states its scope on the
-/// curated home (what the catalogue covers: the configured repositories), so the
-/// number cannot read as everything the system offers or drift between captures
-/// without a visible reason; the paged grid keeps its page position.
+/// BL5157: the status line above the grid — plain user-facing copy that states
+/// the catalogue scope without leaking implementation detail ("configured
+/// repositories" reads as system jargon); the paged grid keeps its page position.
 pub(crate) fn browse_status(home: bool, total: usize, page: usize, pages: usize) -> String {
     if home {
-        format!("{total} apps from the configured repositories")
+        format!("{total} apps available")
     } else {
         format!("{total} apps \u{00b7} page {} of {}", page + 1, pages)
     }
@@ -851,7 +883,10 @@ pub(crate) fn plain_summary(summary: &str) -> std::borrow::Cow<'_, str> {
     for sentence in summary.split([ '.', ';' ]) {
         let t = sentence.trim();
         let low = t.to_lowercase();
-        if ["linux", "wayland", "metapackage", "meta-package", "x11", "wlroots", "dbus", "freedesktop"]
+        // BL5181 (loop47/store-card-depth): clearer summaries — filter additional
+        // implementation words so cards read as plain user-facing copy, not developer docs.
+        if ["linux", "wayland", "metapackage", "meta-package", "x11", "wlroots", "dbus", "freedesktop",
+            "gtk", "gnome", "kde", "qt", "xorg", "systemd", "pipewire", "pulseaudio", "glib", "cairo"]
             .iter()
             .any(|w| low.split([' ', '/', '(', '-', ',']).any(|tok| tok == *w))
         {
@@ -2527,5 +2562,98 @@ mod bl5043_tests {
             c != bg && c != plain
         })).count();
         assert!(ink > 30, "BL5043: the source badge pill is drawn ({} ink pixels)", ink);
+    }
+}
+
+/// BL5284: the frosted sidebar is 220 px wide per store-v3.md §2.1 and §3,
+/// with 8 nav items (Discover, Create, Work, Play, Develop, Categories,
+/// Updates, Library) at 36 px height each, grouped with 8 px dividers.
+#[cfg(test)]
+mod bl5284_tests {
+    use super::*;
+    use crate::state::StoreState;
+    use sankasi_toolkit::render::Renderer;
+    use sankasi_toolkit::text::FontCache;
+    use sankasi_ui::theme::Theme;
+
+    #[test]
+    fn bl5284_sidebar_width_is_220px_per_store_v3_spec() {
+        assert_eq!(SIDEBAR_W, 220, "BL5284: sidebar must be 220 px per store-v3.md §2.1");
+    }
+
+    #[test]
+    fn bl5284_sidebar_renders_eight_nav_items_with_dividers() {
+        let theme = Theme::dark();
+        let state = StoreState::new_for_test();
+        let mut font = FontCache::new(13.0);
+        let mut buf = Renderer::new(1200, 800);
+        draw(std::time::Instant::now(), &mut buf, &theme, &mut font, 0, 0, 1200, 800, &state);
+        // The sidebar occupies x=0..220; sample a pixel inside it to confirm rendering.
+        let sidebar_pixel = buf.pixels()[(100 * 1200 + 110) as usize];
+        let bg = theme.token("bg").unwrap_or(theme.bg);
+        let bg_u32 = sankasi_toolkit::render::rgb_to_u32(bg);
+        assert_ne!(sidebar_pixel, bg_u32, "BL5284: sidebar area must differ from window background");
+    }
+
+    #[test]
+    fn bl5284_category_y_starts_below_taller_sidebar_nav() {
+        // CAT_Y must be >= 320 to accommodate 8 items × 36px + 2 gaps × 8px + padding.
+        assert!(crate::browse_model::CAT_Y >= 320,
+            "BL5284: CAT_Y={} must be >= 320 for taller sidebar", crate::browse_model::CAT_Y);
+    }
+}
+
+#[cfg(test)]
+mod bl5225_tests {
+    use crate::state::StoreState;
+    use sankasi_toolkit::render::Renderer;
+    use sankasi_toolkit::text::FontCache;
+    use sankasi_ui::theme::Theme;
+
+    /// BL5225: the header area above the card vibrancy region uses the flat
+    /// `surface` token (no frost) so it blends with the title bar chrome.
+    /// The draw_frame source must reference `surface` for the header fill.
+    #[test]
+    fn bl5225_header_uses_flat_surface_token() {
+        let src = include_str!("main.rs");
+        let draw_fn_start = src.find("fn draw_frame_at(").expect("draw_frame_at must exist");
+        let draw_fn_end = src[draw_fn_start..].find("\nfn ").map(|i| draw_fn_start + i).unwrap_or(src.len());
+        let draw_body = &src[draw_fn_start..draw_fn_end];
+        assert!(
+            draw_body.contains("theme.token(\"surface\")"),
+            "BL5225: header must use flat surface token for chrome blending"
+        );
+        assert!(
+            draw_body.contains("header_h = 8"),
+            "BL5225: header height must match card_vibrancy_regions top_margin (8 px)"
+        );
+    }
+
+    /// BL5225: the card vibrancy region starts at y=8, providing the 8 px
+    /// clear gutter between the chrome/header and the first card row.
+    #[test]
+    fn bl5225_card_vibrancy_region_has_8px_top_gutter() {
+        let theme = Theme::dark();
+        let regions = crate::design::card_vibrancy_regions(&theme, 1200, 800);
+        assert!(!regions.is_empty(), "BL5225: card vibrancy regions must not be empty");
+        let (_, cy, _, _, material) = regions[0];
+        assert_eq!(cy, 8, "BL5225: card vibrancy region must start at y=8 (8 px gutter)");
+        assert_eq!(material, sankasi_toolkit::vibrancy::MATERIAL_CARD,
+            "BL5225: card region must use MATERIAL_CARD");
+    }
+
+    /// BL5225: the Store frame renders non-empty with the header fix applied,
+    /// confirming the surface fill and gutter don't break rendering.
+    #[test]
+    fn bl5225_store_frame_renders_with_header_fix() {
+        let theme = Theme::dark();
+        let state = StoreState::new_for_test();
+        let mut font = FontCache::new(13.0);
+        let mut buf = Renderer::new(1200, 800);
+        crate::draw_frame(&mut buf, &theme, &mut font, &state);
+        assert!(
+            buf.pixels().iter().any(|&p| p != 0),
+            "BL5225: Store frame must render non-empty with header fix"
+        );
     }
 }

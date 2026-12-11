@@ -45,12 +45,12 @@ fn bl587_pinned_app_icons_are_22px_in_28px_targets() {
         .filter(|(e, _, _, _)| matches!(e, Element::AppIcon { .. }))
         .collect();
     assert!(!icons.is_empty(), "BL587: at least one AppIcon must be positioned");
-    // Each icon target must be 28 px wide.
+    // BL4395: each icon target is now 32 px wide (was 28); visible artwork stays 22 px.
     for (_, _, _, w) in &icons {
-        assert!((w - 28.0).abs() < 0.5,
-            "BL587: pinned icon target width must be 28 px, got {}", w);
+        assert!((w - 32.0).abs() < 0.5,
+            "BL587: pinned icon target width must be 32 px (BL4395), got {}", w);
     }
-    // Visible artwork is 22 px inside the 28 px target (3 px pad each side).
+    // Visible artwork is 22 px inside the 32 px target (5 px pad each side).
     // Verified by source constant check.
     let src = include_str!("draw.rs");
     assert!(src.contains("22") && src.contains("visible"),

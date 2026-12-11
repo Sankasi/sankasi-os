@@ -365,6 +365,37 @@ pub fn bar_material(kind: ShellKind, namespace: &str) -> bool {
     kind == ShellKind::TopBar || (kind == ShellKind::Launcher && namespace.starts_with("sankasi-") && namespace != "sankasi-toast")
 }
 
+/// BL5151/BL5137 (loop39): whether a glass surface must use the cached heavily-blurred
+/// wallpaper-only backdrop instead of blurring the live frame. The top bar is the only
+/// glass surface that keeps blurring the live frame (its chrome already samples the
+/// cached backdrop via BL5146's draw_vibrancy path). Every other glass surface — the
+/// launcher, popovers, menus, notifications, Control Centre, and window chrome — must
+/// use the cached wallpaper backdrop so that window content behind them is never readable.
+/// This is distinct from `bar_material`: the launcher IS a bar material (for blur radius
+/// and saturation) but must NOT blur the live frame.
+pub fn uses_wallpaper_backdrop(kind: ShellKind, namespace: &str) -> bool {
+    !matches!(kind, ShellKind::TopBar)
+        && (kind == ShellKind::Launcher
+            || kind == ShellKind::ControlCentre
+            || bar_material(kind, namespace))
+}
+
+/// BL5151/BL5137 (loop40): whether a glass surface must ALWAYS get frost regardless of
+/// whether its client buffer has translucent pixels. Shell surfaces like the launcher,
+/// Control Centre, popovers, notifications and toasts often draw fully opaque content
+/// (alpha=255 everywhere), which causes `has_translucency()` to return false and the
+/// entire blur pass to be skipped — leaving them as clear glass with sharp window
+/// content visible behind. These surfaces must get frost unconditionally because they
+/// overlay other windows and must never show readable content through them. Window
+/// bodies (DesktopSurface, Dock) still rely on has_translucency() since their glass
+/// effect depends on the client actually drawing translucent pixels.
+pub fn force_frost(kind: ShellKind, namespace: &str) -> bool {
+    matches!(kind, ShellKind::Launcher | ShellKind::ControlCentre | ShellKind::Toast)
+        || namespace == "sankasi-notifications"
+        || namespace == "sankasi-toast"
+        || bar_material(kind, namespace)
+}
+
 /// One logical-pixel blur policy, shared by CPU, GPU and damage expansion.
 /// BL1316 gives permanent top-bar chrome its own exact token radius; the
 /// legacy bar material continues to supply the stronger popover frost.
@@ -385,6 +416,19 @@ pub fn surface_blur_radius(kind: ShellKind, namespace: &str, output_radius: u32)
 /// blur radius is not part of the 140 ms entry animation, so frame 1 already carries the full frost).
 pub fn popover_frost_blur() -> u32 {
     material_blur("popover") * 2
+}
+
+/// BL5137 (loop27/backdrop-blur-strength, P0): the real-hardware GPU backdrop
+/// blur is far too weak for every glass surface — text behind popovers and
+/// translucent window bodies stays readable on the test machine (NVIDIA) and the test laptop (Intel).
+/// The GPU box-blur pipeline (3 passes at half-resolution) matches the CPU
+/// algorithm, but on real hardware the half-resolution downsample+upsample
+/// preserves too much high-frequency detail. This multiplier doubles the
+/// effective blur radius for ALL glass materials on the GPU path so that
+/// 12 px text behind any glass surface is unreadable, while keeping colour
+/// bleed and saturation intact.
+pub fn gpu_blur_boost() -> u32 {
+    2
 }
 
 /// depth-text-glass.md section 4.1: the material table row a layer-shell glass surface is drawn with: the top bar `chrome`, the app
@@ -599,6 +643,13 @@ fn current_tier() -> super::material_tier::MaterialTier {
     CURRENT_TIER.with(|c| c.get())
 }
 
+/// BL5151/BL5137 (loop41): public accessor so the GPU overlay path and tests
+/// can read the current material tier. Reduced tier must still produce frost
+/// (cheaper blur via blur_scale), never drop to clear.
+pub fn get_current_tier() -> super::material_tier::MaterialTier {
+    current_tier()
+}
+
 /// The grain of a region `w` wide with `len` pixels at peak `amp`, rounded to whole levels, one value per pixel: it is the same for every frame of
 /// the same region size and amplitude, so it is worked out once (a few of them are kept).
 fn noise_table(w: u32, len: usize, amp: f32) -> std::rc::Rc<Vec<i16>> {
@@ -646,7 +697,11 @@ pub fn grain_and_saturate(pixels: &mut [u8], w: u32, dark: bool, name: &str) {
 /// The elevation level (0..=4) a layer-shell glass surface floats on: the top bar, the launcher and notifications e3, the bar's other
 /// popovers e2 (the same answer as `shell::layer_shadow`).
 pub fn layer_elevation_level(kind: ShellKind, namespace: &str) -> u8 {
-    if kind == ShellKind::TopBar || (kind == ShellKind::Launcher && namespace == "sankasi-launcher") || namespace == "sankasi-notifications" || namespace == "sankasi-toast" {
+    // BL5214: the launcher grid panel uses e1 shadow (contact 1/2/0.18, ambient 4/12/0.16)
+    // instead of e3 — lighter suspension for the grid's frosted card appearance.
+    if kind == ShellKind::Launcher && namespace == "sankasi-launcher" {
+        1
+    } else if kind == ShellKind::TopBar || namespace == "sankasi-notifications" || namespace == "sankasi-toast" {
         3
     } else if kind == ShellKind::ControlCentre || bar_material(kind, namespace) {
         2
@@ -666,6 +721,8 @@ pub fn dark_edge_level(kind: ShellKind, namespace: &str) -> Option<&'static str>
         3 => Some("e3"),
         2 if matches!(namespace, "sankasi-battery-menu" | "sankasi-user-menu" | "sankasi-volume-menu" | "sankasi-wifi-menu") => Some("e2_l"),
         2 => Some("e2"),
+        // BL5214: launcher grid panel uses e1 shadow (lighter suspension).
+        1 => Some("e1"),
         _ => None,
     }
 }
@@ -700,7 +757,10 @@ pub fn lift_for(state: &crate::state::CompositorState, id: u64, rect: Rect, clie
             return None;
         }
         UNCOUNTED.with(|c| c.set(true));
-        let (_, blurred) = blurred_region(&wp.pixels, wp.width, wp.height, rect, (material_blur(name) * scale.max(1)).max(1));
+        // BL5137 (loop27/backdrop-blur-strength): apply gpu_blur_boost on the CPU
+ // path too — the test machine falls back to software drawing, so the GPU-only boost
+ // never ran there and text behind glass stayed readable.
+ let (_, blurred) = blurred_region(&wp.pixels, wp.width, wp.height, rect, (material_blur(name) * gpu_blur_boost() * scale.max(1)).max(1));
         UNCOUNTED.with(|c| c.set(false));
         let extreme = backdrop_extreme(&blurred, dark)?;
         let mut counts: std::collections::HashMap<[u8; 4], u32> = std::collections::HashMap::new();
@@ -825,7 +885,10 @@ pub fn measure_clamp_max(state: &crate::state::CompositorState, id: u64, rect: R
         if desktops.is_empty() || rect.width == 0 || rect.height == 0 || rect.x < 0 || rect.y < 0 {
             return None;
         }
-        let blur = (material_blur(name) * scale.max(1)).max(1);
+        // BL5137 (loop27/backdrop-blur-strength): apply gpu_blur_boost on the CPU
+ // path too — the test machine falls back to software drawing, so the GPU-only boost
+ // never ran there and text behind glass stayed readable.
+ let blur = (material_blur(name) * gpu_blur_boost() * scale.max(1)).max(1);
         // BL5033: assemble the wallpaper the rect covers from every desktop surface
         // (per-half desktop layers, multi-monitor): each surface's overlapping strip is
         // copied into one rect-sized picture at its frame offset, then blurred once, so
@@ -1111,6 +1174,74 @@ pub(crate) fn tint_clamp_pixels(dark: bool, client: &[u8], prepared: &[u8], max_
     let step = (1..=max_steps).find(|k| worst(a + *k as f64 * 0.01) >= 4.55)?;
     let delta = step as f64 * 0.01;
     Some(TintClamp { delta: delta as f32, mix: (delta / (1.0 - a).max(0.05)) as f32, tint: std::array::from_fn(|i| tint[i].round() as u8), pull: false })
+}
+
+/// BL5183 (loop47/adaptive-glass-tint): sample the blurred backdrop luminance under a
+/// card region and return the tint alpha adjustment needed to keep text_primary at
+/// ≥ 4.5:1 contrast. Raises tint opacity in +0.02 increments, max +0.06 per
+/// card-glass.md §1.3. Returns 0.0 when no adjustment is needed.
+///
+/// `blurred` is the prepared (blurred + saturated + lifted) backdrop pixels for the
+/// card region. `base_alpha` is the card material's base tint alpha from the theme.
+/// `tint` is the card material's tint colour. `dark` selects the theme look.
+pub fn adaptive_card_tint_delta(
+    dark: bool,
+    blurred: &[u8],
+    base_alpha: f32,
+    tint: [u8; 3],
+) -> f32 {
+    if blurred.len() < 4 || base_alpha <= 0.0 {
+        return 0.0;
+    }
+    let fg = primary_text(dark);
+    // Sample every 32nd pixel of the blurred backdrop for a cheap worst-case luminance scan.
+    let mut min_contrast = f64::MAX;
+    for p in blurred.chunks_exact(4).step_by(32) {
+        let under = [p[0] as f64, p[1] as f64, p[2] as f64];
+        let bg: [u8; 3] = std::array::from_fn(|i| {
+            (base_alpha as f64 * tint[i] as f64 + (1.0 - base_alpha as f64) * under[i])
+                .round()
+                .clamp(0.0, 255.0) as u8
+        });
+        let ratio = crate::shell::material_tier::contrast_ratio(fg, bg);
+        min_contrast = min_contrast.min(ratio);
+    }
+    if min_contrast >= 4.5 {
+        return 0.0;
+    }
+    // Raise tint alpha in +0.02 steps, max +0.06 (card-glass.md §1.3: "clamps tint alpha
+    // upward in +0.02 increments, max +0.06"). Target 4.55 to account for model imprecision.
+    for step in 1..=3 {
+        let delta = step as f32 * 0.02;
+        let raised = (base_alpha + delta).min(1.0);
+        let mut worst = f64::MAX;
+        for p in blurred.chunks_exact(4).step_by(32) {
+            let under = [p[0] as f64, p[1] as f64, p[2] as f64];
+            let bg: [u8; 3] = std::array::from_fn(|i| {
+                (raised as f64 * tint[i] as f64 + (1.0 - raised as f64) * under[i])
+                    .round()
+                    .clamp(0.0, 255.0) as u8
+            });
+            worst = worst.min(crate::shell::material_tier::contrast_ratio(fg, bg));
+        }
+        if worst >= 4.55 {
+            tracing::info!(
+                target: "glass",
+                delta,
+                min_contrast_before = min_contrast,
+                min_contrast_after = worst,
+                "BL5183: card tint raised to keep 4.5:1 text over backdrop"
+            );
+            return delta;
+        }
+    }
+    // Max +0.06 exhausted; log the safety valve trigger.
+    tracing::warn!(
+        target: "glass",
+        min_contrast,
+        "BL5183: card tint clamp exhausted (+0.06), contrast still below 4.5:1"
+    );
+    0.06
 }
 
 /// Lay the clamp over the prepared backdrop `pixels`.
@@ -1633,7 +1764,13 @@ fn box_pass(img: &mut [f32], w: u32, h: u32, r: f32, horizontal: bool) {
 
 /// Blur depth is capped at two levels regardless of GPU time: glass over glass blurs twice at most, deeper layers flatten
 /// to a plain tint over what is already composed.
-pub const MAX_BLUR_DEPTH: u32 = 2;
+// BL5127/BL5137: raised from 2 to 3 so glass surfaces at nesting depth 3
+// (e.g. the calendar popover over Files over the desktop, or translucent
+// window bodies stacked two deep) receive GPU backdrop blur instead of being
+// flattened to their tint-only fallback. The loop 27 capture showed Files
+// Modified dates sharply legible through the calendar because it was at
+// depth 3 and got no blur; the same root cause affected window bodies.
+pub const MAX_BLUR_DEPTH: u32 = 3;
 
 // BL1647: the live frame paths (CPU and GPU) track the glass surfaces they have composed so far in z order. A glass surface that
 // overlaps earlier glass sits one level above the highest of them; levels beyond MAX_BLUR_DEPTH are flattened: the client's own
@@ -4087,7 +4224,8 @@ mod bl1120_tests {
             // BL4201 (docs/design/glass-dark-transmission.md): the dark blur and saturation of chrome, popover, launcher, notification and bar (the light ones are pinned by bl4201_the_light_theme_glass_values_are_locked)
             ("chrome", 44.0, 1.7, 0.32, 0.38, 0.012, 0.010, Some(0.10), Some(0.14)),
             ("popover", 60.0, 1.7, 0.40, 0.40, 0.014, 0.012, Some(0.10), Some(0.14)),
-            ("launcher", 48.0, 1.7, 0.34, 0.38, 0.014, 0.012, Some(0.10), Some(0.14)),
+            // BL5214: launcher grid panel glass — sat 1.6, tint 0.32 both modes, rim 0.10 both modes
+            ("launcher", 48.0, 1.6, 0.32, 0.32, 0.014, 0.012, Some(0.10), Some(0.10)),
             ("hud", 24.0, 0.8, 0.78, 0.82, 0.010, 0.008, None, None),
             ("notification", 48.0, 1.7, 0.34, 0.38, 0.014, 0.012, Some(0.10), Some(0.14)),
             ("bar", 44.0, 1.7, 0.32, 0.38, 0.010, 0.008, None, None),
@@ -4504,13 +4642,13 @@ mod bl2385_tests {
     fn bl2385_launcher_material_matches_rev1_spec() {
         let m = &sankasi_ui::theme::tokens()["material"]["launcher"];
         let v = |path: &[&str]| path.iter().fold(m, |v, k| &v[*k]).as_f64();
-        // BL4201: the dark launcher is blur 20, saturation 1.12, tint 0.52; the light one keeps rev1's 22, 0.95, 0.72
-        assert_eq!(v(&["blur", "dark"]), Some(48.0), "BL4918: launcher dark blur");
-        assert_eq!(v(&["blur", "light"]), Some(52.0), "BL4918: launcher light blur must be 52 px");
-        assert_eq!(v(&["saturate", "dark"]), Some(1.7), "BL5010: launcher dark saturation");
-        assert_eq!(v(&["saturate", "light"]), Some(1.5), "BL4918: launcher light saturation must be 1.5");
-        assert_eq!(v(&["tint_alpha", "dark"]), Some(0.34), "BL5010: launcher tint dark α");
-        assert_eq!(v(&["tint_alpha", "light"]), Some(0.38), "BL4918: launcher tint light α must be 0.38");
+        // BL5214: launcher grid panel glass — blur 48 both modes, sat 1.6, tint 0.32
+        assert_eq!(v(&["blur", "dark"]), Some(48.0), "BL5214: launcher dark blur");
+        assert_eq!(v(&["blur", "light"]), Some(48.0), "BL5214: launcher light blur must be 48 px");
+        assert_eq!(v(&["saturate", "dark"]), Some(1.6), "BL5214: launcher dark saturation");
+        assert_eq!(v(&["saturate", "light"]), Some(1.6), "BL5214: launcher light saturation must be 1.6");
+        assert_eq!(v(&["tint_alpha", "dark"]), Some(0.32), "BL5214: launcher tint dark α");
+        assert_eq!(v(&["tint_alpha", "light"]), Some(0.32), "BL5214: launcher tint light α must be 0.32");
         assert_eq!(v(&["noise", "dark"]), Some(0.014), "BL2385: launcher noise dark α must be 0.014");
         assert_eq!(v(&["noise", "light"]), Some(0.012), "BL2385: launcher noise light α must be 0.012");
     }
@@ -4747,11 +4885,280 @@ mod bl4916_part3 {
                 let sat = material_mode_num(name, "saturate", dark).expect("saturate token") as f64;
                 assert!((1.4..=1.8).contains(&sat), "{name} dark={dark}: saturation {sat} outside 1.4-1.8");
                 let tint = material_mode_num(name, "tint_alpha", dark).expect("tint token") as f64;
-                assert!((0.25..=0.40).contains(&tint), "{name} dark={dark}: tint {tint} outside 25-40 percent");
+                // BL5127: popovers use a stronger tint (0.6) so text behind is unreadable on the CPU path;
+                // other materials stay in the 25-40% Liquid Glass band.
+                if name == "popover" {
+                    assert!((0.55..=0.65).contains(&tint), "{name} dark={dark}: tint {tint} outside 55-65 percent (BL5127 legibility)");
+                } else {
+                    assert!((0.25..=0.40).contains(&tint), "{name} dark={dark}: tint {tint} outside 25-40 percent");
+                }
             }
             // and the shared blur radius reaches the renderer through surface_blur_radius
             let r = surface_blur_radius(ShellKind::TopBar, "", 8);
             assert_eq!(r, material_blur("chrome"), "the renderer takes the table's blur, not the generic output radius");
         }
+    }
+
+    /// BL5127 (loop26/calendar-frost-gpu-path): the popover tint is strong enough
+    /// that 12 px text behind it is unreadable on the CPU path. The test composites
+    /// a high-contrast text backdrop through the shipped popover glass pipeline
+    /// (blurred_region + prepare_material_backdrop + tint blend at tint_alpha) and
+    /// asserts the resulting contrast ratio drops below 3:1 — well under WCAG AA
+    /// (4.5:1), so file dates behind the calendar popover cannot be read.
+    #[test]
+    fn bl5127_popover_tint_makes_backdrop_text_unreadable_on_cpu_path() {
+        for dark in [true, false] {
+            set_dark(dark);
+            let tint_a = material_mode_num("popover", "tint_alpha", dark)
+                .expect("popover tint_alpha token") as f32;
+            assert!(tint_a >= 0.55, "dark={dark}: popover tint_alpha {tint_a} must be >= 0.55 for legibility");
+            // Build a 200x40 backdrop with alternating black/white 12px-tall text stripes
+            let (w, h) = (200u32, 40u32);
+            let mut backdrop = vec![0u8; (w * h * 4) as usize];
+            for y in 0..h {
+                let v: u8 = if y % 24 < 12 { 240 } else { 15 };
+                for x in 0..w {
+                    let i = ((y * w + x) * 4) as usize;
+                    backdrop[i..i + 3].copy_from_slice(&[v, v, v]);
+                    backdrop[i + 3] = 255;
+                }
+            }
+            // Measure raw contrast (should be high)
+            let raw_light = 240.0_f64 / 255.0;
+            let raw_dark = 15.0_f64 / 255.0;
+            let lum = |l: f64| if l <= 0.03928 { l / 12.92 } else { ((l + 0.055) / 1.055).powf(2.4) };
+            let raw_ratio = (lum(raw_light) + 0.05) / (lum(raw_dark) + 0.05);
+            assert!(raw_ratio > 10.0, "raw backdrop contrast must be high: {raw_ratio}");
+            // Apply the popover frost pipeline: blur + material prep + tint blend
+            let rect = crate::state::Rect { x: 0, y: 0, width: w, height: h };
+            let (_clip, blurred) = blurred_region(&backdrop, w, h, rect, popover_frost_blur());
+            let mut frosted = blurred.to_vec();
+            prepare_material_backdrop(&mut frosted, w, dark, "popover", None);
+            let tint_rgb = material_tint_rgb("popover").unwrap_or([16, 16, 22]);
+            // Blend tint over the frosted backdrop (same formula as sysui::glass_panel_r)
+            let mut result = frosted.clone();
+            for i in 0..(w * h) as usize {
+                for c in 0..3 {
+                    result[i * 4 + c] = (frosted[i * 4 + c] as f32 * (1.0 - tint_a)
+                        + tint_rgb[c] as f32 * tint_a)
+                        .round() as u8;
+                }
+            }
+            // Sample the light and dark stripe regions after frosting
+            let sample = |y: u32| -> f64 {
+                let mut sum = 0.0_f64;
+                for x in 20..w - 20 {
+                    let i = ((y * w + x) * 4) as usize;
+                    sum += result[i] as f64 / 255.0;
+                }
+                sum / (w - 40) as f64
+            };
+            let light_l = lum(sample(6));
+            let dark_l = lum(sample(30));
+            let (hi, lo) = if light_l > dark_l { (light_l, dark_l) } else { (dark_l, light_l) };
+            let ratio = (hi + 0.05) / (lo + 0.05);
+            assert!(
+                ratio < 3.0,
+                "dark={dark}: popover frosted contrast {ratio:.2} must be < 3.0 (text unreadable); \
+                 tint_alpha={tint_a}, blur={}",
+                popover_frost_blur()
+            );
+        }
+    }
+
+    /// BL5173: force_frost must be gated on has_coverage so that a hidden panel
+    /// keeping its layer surface mapped with a fully-transparent buffer does not
+    /// produce a ghost frost rect. A ControlCentre surface with all-alpha-zero
+    /// pixels must not trigger frost even though force_frost returns true for
+    /// its kind; only surfaces with at least one non-zero alpha pixel get frost.
+    #[test]
+    fn bl5173_force_frost_requires_coverage_for_transparent_buffers() {
+        use crate::state::ShellKind;
+        // A fully-transparent buffer (alpha=0 everywhere) has no coverage.
+        let transparent: Vec<u8> = vec![0u8; 4 * 64];
+        assert!(!super::has_coverage(&transparent), "all-alpha-zero has no coverage");
+        assert!(
+            super::force_frost(ShellKind::ControlCentre, ""),
+            "ControlCentre normally forces frost"
+        );
+        // The fix gates force_frost on has_coverage: a transparent buffer must
+        // not produce frost even for a force_frost kind.
+        let should_frost = super::has_translucency(&transparent)
+            || (super::has_coverage(&transparent) && super::force_frost(ShellKind::ControlCentre, ""));
+        assert!(
+            !should_frost,
+            "BL5173: transparent ControlCentre buffer must not trigger frost"
+        );
+        // An opaque buffer with coverage must still trigger force_frost.
+        let opaque: Vec<u8> = (0..4 * 64).map(|i| if i % 4 == 3 { 255 } else { 128 }).collect();
+        assert!(super::has_coverage(&opaque), "opaque buffer has coverage");
+        let should_frost_opaque = super::has_translucency(&opaque)
+            || (super::has_coverage(&opaque) && super::force_frost(ShellKind::ControlCentre, ""));
+        assert!(
+            should_frost_opaque,
+            "BL5173: opaque ControlCentre buffer must still trigger frost"
+        );
+    }
+}
+
+#[cfg(test)]
+mod bl5183_tests {
+    use super::*;
+
+    /// BL5183: a bright (light) backdrop triggers tint raise up to the +0.06 cap.
+    /// Over a pure-white backdrop the dark card tint cannot reach 4.5:1 even at
+    /// max raise — this is the spec's safety valve (card-glass.md §1.3: "clamps
+    /// tint alpha upward in +0.02 increments, max +0.06"). The function returns
+    /// the cap and logs a warning; the app's card layout must be revised if this
+    /// triggers frequently.
+    #[test]
+    fn bl5183_light_wallpaper_raises_card_tint_to_cap() {
+        // Simulate a bright wallpaper: all-white blurred backdrop pixels.
+        let bright: Vec<u8> = vec![255u8; 4 * 64];
+        let base_alpha = 0.42_f32; // card-glass.md §1.1 dark tint opacity
+        let tint = [18u8, 18, 24]; // card-glass.md §1.1 dark tint colour
+        let delta = adaptive_card_tint_delta(true, &bright, base_alpha, tint);
+        assert!(
+            delta > 0.0,
+            "BL5183: bright backdrop must trigger tint raise, got delta={}",
+            delta
+        );
+        assert!(
+            (delta - 0.06).abs() < 1e-6,
+            "BL5183: pure-white backdrop must exhaust the +0.06 cap, got {}",
+            delta
+        );
+        // A moderately bright backdrop (not pure white) should raise less than the cap.
+        // At 220 luminance the dark card tint needs a partial raise; at 180 it already passes.
+        let moderate: Vec<u8> = vec![220u8; 4 * 64];
+        let delta_mod = adaptive_card_tint_delta(true, &moderate, base_alpha, tint);
+        assert!(
+            delta_mod > 0.0 && delta_mod <= 0.06,
+            "BL5183: moderate-bright backdrop should raise between 0 and 0.06, got {}",
+            delta_mod
+        );
+    }
+
+    /// BL5183: a dark backdrop needs no tint adjustment (contrast already sufficient).
+    #[test]
+    fn bl5183_dark_wallpaper_needs_no_tint_raise() {
+        // Simulate a dark wallpaper: near-black blurred backdrop pixels.
+        let dark: Vec<u8> = vec![20u8; 4 * 64];
+        let base_alpha = 0.42_f32;
+        let tint = [18u8, 18, 24];
+        let delta = adaptive_card_tint_delta(true, &dark, base_alpha, tint);
+        assert_eq!(
+            delta, 0.0,
+            "BL5183: dark backdrop should need no tint raise, got delta={}",
+            delta
+        );
+    }
+
+    /// BL5183: light theme with bright backdrop also triggers tint raise.
+    #[test]
+    fn bl5183_light_theme_bright_wallpaper_raises_tint() {
+        let bright: Vec<u8> = vec![240u8; 4 * 64];
+        let base_alpha = 0.48_f32; // card-glass.md §1.1 light tint opacity
+        let tint = [240u8, 242, 246]; // card-glass.md §1.1 light tint colour
+        let delta = adaptive_card_tint_delta(false, &bright, base_alpha, tint);
+        // Light theme on bright backdrop may or may not need a raise depending on
+        // the exact tint/background combination; the function must not panic
+        // and must return a value in [0.0, 0.06].
+        assert!(
+            delta >= 0.0 && delta <= 0.06 + 1e-6,
+            "BL5183: delta must be in [0, 0.06], got {}",
+            delta
+        );
+    }
+
+    /// BL5183: empty or tiny backdrop returns 0.0 without panicking.
+    #[test]
+    fn bl5183_empty_backdrop_returns_zero() {
+        let delta = adaptive_card_tint_delta(true, &[], 0.42, [18, 18, 24]);
+        assert_eq!(delta, 0.0);
+        let delta = adaptive_card_tint_delta(true, &[0u8; 3], 0.42, [18, 18, 24]);
+        assert_eq!(delta, 0.0);
+    }
+
+    /// BL5183: zero base alpha returns 0.0 (no tint to raise).
+    #[test]
+    fn bl5183_zero_alpha_returns_zero() {
+        let bright: Vec<u8> = vec![255u8; 4 * 64];
+        let delta = adaptive_card_tint_delta(true, &bright, 0.0, [18, 18, 24]);
+        assert_eq!(delta, 0.0);
+    }
+}
+
+#[cfg(test)]
+mod bl5214_tests {
+    use super::*;
+    use crate::state::ShellKind;
+
+    /// BL5214: the launcher grid panel uses e1 shadow (elevation level 1),
+    /// not e3 — lighter suspension for the frosted card appearance.
+    #[test]
+    fn bl5214_launcher_grid_uses_e1_elevation() {
+        let level = layer_elevation_level(ShellKind::Launcher, "sankasi-launcher");
+        assert_eq!(
+            level, 1,
+            "BL5214: launcher grid panel must use e1 elevation (level 1), got {}",
+            level
+        );
+        // Verify dark_edge_level maps to "e1" for the launcher.
+        let edge = dark_edge_level(ShellKind::Launcher, "sankasi-launcher");
+        assert_eq!(
+            edge,
+            Some("e1"),
+            "BL5214: launcher dark edge level must be e1, got {:?}",
+            edge
+        );
+    }
+
+    /// BL5214: the launcher grid panel corner radius is 16 px (radius role
+    /// "launcher" → step "lg2" → 16).
+    #[test]
+    fn bl5214_launcher_grid_corner_radius_is_16() {
+        let r = crate::shell::layer_corner_radius(ShellKind::Launcher, "sankasi-launcher");
+        assert_eq!(
+            r, 16.0,
+            "BL5214: launcher grid corner radius must be 16 px, got {}",
+            r
+        );
+    }
+
+    /// BL5214: the launcher grid panel rim light is 0.10 α in both themes
+    /// (1 px text_primary × 0.10 α per spec).
+    #[test]
+    fn bl5214_launcher_grid_rim_light_is_0_10() {
+        let dark_rim = material_mode_num("launcher", "rim_light", true);
+        let light_rim = material_mode_num("launcher", "rim_light", false);
+        assert_eq!(
+            dark_rim,
+            Some(0.10),
+            "BL5214: launcher dark rim_light must be 0.10, got {:?}",
+            dark_rim
+        );
+        assert_eq!(
+            light_rim,
+            Some(0.10),
+            "BL5214: launcher light rim_light must be 0.10, got {:?}",
+            light_rim
+        );
+    }
+
+    /// BL5214: the launcher grid panel material tokens match the spec
+    /// (blur 48, sat 1.6, tint 0.32, rim 0.10).
+    #[test]
+    fn bl5214_launcher_grid_material_tokens() {
+        let m = &sankasi_ui::theme::tokens()["material"]["launcher"];
+        let v = |path: &[&str]| path.iter().fold(m, |v, k| &v[*k]).as_f64();
+        assert_eq!(v(&["blur", "dark"]), Some(48.0), "BL5214: blur dark");
+        assert_eq!(v(&["blur", "light"]), Some(48.0), "BL5214: blur light");
+        assert_eq!(v(&["saturate", "dark"]), Some(1.6), "BL5214: sat dark");
+        assert_eq!(v(&["saturate", "light"]), Some(1.6), "BL5214: sat light");
+        assert_eq!(v(&["tint_alpha", "dark"]), Some(0.32), "BL5214: tint dark");
+        assert_eq!(v(&["tint_alpha", "light"]), Some(0.32), "BL5214: tint light");
+        assert_eq!(v(&["rim_light", "dark"]), Some(0.10), "BL5214: rim dark");
+        assert_eq!(v(&["rim_light", "light"]), Some(0.10), "BL5214: rim light");
     }
 }

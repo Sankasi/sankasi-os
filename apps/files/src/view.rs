@@ -294,10 +294,14 @@ pub(crate) fn expected_cell_count(pane_w: i32, need: i32) -> usize {
     1 + (available >= 90) as usize + (available >= 230) as usize + (available >= 400) as usize
 }
 
-/// Secondary cell text: the secondary token when the theme has one, otherwise the muted colour pushed to at least
-/// 4.5:1 against the canvas (the muted token alone is under that on the light theme).
+/// Secondary cell text: BL5219 uses `text_secondary_on_glass` for metadata on
+/// frosted card surfaces, ensuring ≥ 4.5:1 contrast against worst-case bright
+/// wallpaper through card tint 0.42. Falls back to the secondary token tuned
+/// to 4.5:1 against the panel when the glass-specific token is unavailable.
 pub fn secondary_text(theme: &Theme) -> [u8; 3] {
-    theme.token("secondary").unwrap_or_else(|| sankasi_ui::theme::tune_contrast(theme.mut_, theme.bg, 4.5))
+    theme.token("text_secondary_on_glass")
+        .or_else(|| theme.token("secondary"))
+        .unwrap_or_else(|| sankasi_ui::theme::tune_contrast(theme.mut_, theme.panel, 4.5))
 }
 
 /// BL4287 (tests): the column rule for the three metadata cells at positions `size`, `kind` (Type), `modified` and the inset edge `end` of `list_columns`. BL4425 (design,
@@ -325,21 +329,30 @@ pub(crate) fn assert_bl4248_shares(size: i32, kind: i32, modified: i32, end: i32
 
 /// BL4248 / BL4425: the Size, Type and Modified column widths in `available` px right of the Name cell: each shown only when it and the ones before it fit, at its
 /// fixed width (Size 90, Type 140, Modified 170); the rest of `available` stays blank after Modified (the design team's BL4425 rule).
-pub fn metadata_widths(available: i32) -> (i32, i32, i32) {
-    // BL4425 (design, /srv/sankasi/design-review/bl4425-name-2050/spec.md, supersedes BL4248's proportional share): Size, Type and Modified are fixed at 90 / 140 / 170 and appear
-    // left to right while they fit; what is left over stays blank after Modified, so the sizes sit beside the names and the spacing shows
-    // the Name cap (design 17:39: the stretched Size cell made Name read as about 650 px wide)
-    const WIDTHS: [i32; 3] = [90, 140, 170];
+/// BL5160: metadata column widths respecting per-column visibility and user-overridden
+/// widths from divider dragging. Hidden columns get zero width; visible ones use the
+/// overridden width if provided, otherwise the default fixed widths (90/140/170).
+pub fn metadata_widths_with(available: i32, visible: &[bool; 4], overrides: Option<&[i32; 3]>) -> (i32, i32, i32) {
+    const DEFAULTS: [i32; 3] = [90, 140, 170];
     let mut w = [0i32; 3];
     let mut need = 0;
     for i in 0..3 {
-        if available < need + WIDTHS[i] {
+        // visible[0] is Name (always true); visible[1..3] map to Size, Type, Modified
+        if !visible[i + 1] {
+            continue;
+        }
+        let col_w = overrides.map(|o| o[i]).unwrap_or(DEFAULTS[i]);
+        if available < need + col_w {
             break;
         }
-        w[i] = WIDTHS[i];
-        need += WIDTHS[i];
+        w[i] = col_w;
+        need += col_w;
     }
     (w[0], w[1], w[2])
+}
+
+pub fn metadata_widths(available: i32) -> (i32, i32, i32) {
+    metadata_widths_with(available, &[true, true, true, true], None)
 }
 
 /// Right-packed list cells. Keep room for Name (its content, 120..=360 logical pixels; 200 before a paint) before admitting
@@ -349,29 +362,26 @@ pub fn metadata_widths(available: i32) -> (i32, i32, i32) {
 /// BL3728/BL4016: metadata columns packed immediately after the Name cell
 /// with only NAME_META_GAP (8 px) between them, instead of anchored to the
 /// right edge. This eliminates the 100+ px gap that appeared at narrow widths.
-pub fn list_columns(x_off: i32, width: i32) -> (i32, i32, i32, i32, i32) {
+/// BL5160: list column positions respecting per-column visibility and user-overridden
+/// widths. Hidden columns collapse to zero width; the drawing code's existing
+/// `if type_x > size_x` guards skip them automatically.
+pub fn list_columns_with(x_off: i32, width: i32, visible: &[bool; 4], overrides: Option<&[i32; 3]>) -> (i32, i32, i32, i32, i32) {
     let width = width.max(0);
     let _need = NAME_NEED.with(|n| n.get());
     let name_x = x_off + 48.min(width / 3);
-    // BL4219: trailing inset uses space(2) = 8 px so the Compact checkbox sits
-    // 16 physical px from the view-mode buttons (toolbar space(4) + list space(2)).
-    // (never left of the Name column's start: at a width under the 8 px inset plus the name offset the edge is the name offset)
     let end = (x_off + width - crate::layout::space(2)).max(name_x);
-    // BL3728/BL4016: the Name cell's painted width is name_cell_w() (≤40% and
-    // ≤400 px). Metadata columns start immediately after that cell + gap,
-    // not after the measured text need — the painter clips to name_cell_w(),
-    // so using effective_need here left a gap between truncated text ink
-    // and the Size column when the text was shorter than the cell.
     let name_w = name_cell_w(width);
     let meta_start = name_x + name_w + NAME_META_GAP;
     let available = (end - meta_start).max(0);
-    // BL4248/BL4425: columns appear left-to-right from meta_start at their fixed widths (Size 90, Type 140, Modified 170); the remainder stays blank after
-    // Modified (docs/design/low-screens-5of5.md section 1, the design team's BL4425 rule).
-    let (size_w, type_w, modified_w) = metadata_widths(available);
+    let (size_w, type_w, modified_w) = metadata_widths_with(available, visible, overrides);
     let size_x = if size_w > 0 { meta_start } else { end };
     let type_x = if type_w > 0 { size_x + size_w } else { end };
     let mod_x = if modified_w > 0 { type_x + type_w } else { end };
     (name_x, size_x, type_x, mod_x, end)
+}
+
+pub fn list_columns(x_off: i32, width: i32) -> (i32, i32, i32, i32, i32) {
+    list_columns_with(x_off, width, &[true, true, true, true], None)
 }
 
 /// BL3947 + BL3908: the width the Name cell paints in a list `width` px wide: at most 400 px and at most 40 % of the list, so the
@@ -554,10 +564,22 @@ pub struct ContentView {
     /// BL990: true when the last selection change came from keyboard navigation; the focus ring
     /// draws only while this is set (cleared on pointer click per look-and-feel §4).
     pub keyboard_nav: bool,
+    /// BL5160: per-column visibility for the list view (Name, Size, Type, Modified).
+    /// Name is always visible; the other three can be toggled via the column chooser.
+    pub list_columns_visible: [bool; 4],
+    /// BL5160: user-overridden metadata column widths (Size, Type, Modified) from
+    /// divider dragging. None means use the default fixed widths from metadata_widths().
+    pub list_column_widths: Option<[i32; 3]>,
+    /// BL5160: position of the open column chooser popup (None when closed).
+    pub column_chooser: Option<(i32, i32)>,
+    /// BL5160: which header divider (0=Name/Size, 1=Size/Type, 2=Type/Modified) is
+    /// being dragged, if any.
+    pub dragging_divider: Option<usize>,
 }
 
-/// BL1356: dense list rows use space.row_compact (26px), shared by painting and hit testing.
-pub const LIST_ROW_H: i32 = sankasi_toolkit::spacing::ROW_COMPACT as i32;
+// BL5285: list row 28 px per docs/design/files-icons.md §4.1 — matches sidebar
+// row height for consistent scanning rhythm across sidebar and list views.
+pub const LIST_ROW_H: i32 = 28;
 /// BL1245: one column-heading level; the redundant FILES label is gone.
 pub const LIST_HEADER_H: i32 = 32;
 /// BL4884: the Spacious list row at 100 % text.
@@ -645,7 +667,9 @@ impl ContentView {
             gallery: Default::default(),
             details: Default::default(),
             before_trash: None,
-            icon_size: 48,
+            // BL5285: list icon 16×16 per docs/design/files-icons.md §4.1 — matches
+            // sidebar symbol size for consistent scanning rhythm across sidebar and list.
+            icon_size: 16,
             grouping: "none".into(),
             home: Default::default(),
             on_home: false,
@@ -661,6 +685,10 @@ impl ContentView {
             tree_root: String::new(),
             dimmed: Default::default(),
             keyboard_nav: false,
+            list_columns_visible: [true, true, true, true],
+            list_column_widths: None,
+            column_chooser: None,
+            dragging_divider: None,
         }
     }
 
@@ -1175,7 +1203,8 @@ impl ContentView {
                     }
                 }
                 set_name_need(longest.iter().map(|(_, n)| font.measure(n).ceil() as i32).max().unwrap_or(0));
-                let (name_x, size_x, type_x, mod_x, mod_end) = list_columns(x_off, width as i32);
+                // BL5160: use per-column visibility and user-overridden widths from divider dragging.
+                let (name_x, size_x, type_x, mod_x, mod_end) = list_columns_with(x_off, width as i32, &self.list_columns_visible, self.list_column_widths.as_ref());
                 // BL1712: the Name cell stops at 360 px even when more room is free
                 let name_end = size_x.min(name_x + name_cell_w(width as i32));
                 let cell_fg = secondary_text(theme);
@@ -1219,6 +1248,40 @@ impl ContentView {
                 // BL3963: removed redundant divider under column headers; spacing alone
                 // provides section separation per design defect-hunt review.
 
+                // BL5160: draw the column chooser popup when open, with hit targets for each toggleable column.
+                if let Some((px, py)) = self.column_chooser {
+                    let popup_x = x_off + px;
+                    let popup_y = y_off + py + LIST_HEADER_H;
+                    let item_h: i32 = 28;
+                    let popup_w: i32 = 140;
+                    let items: &[(&str, usize, bool)] = &[
+                        ("Name", 0, true),   // always visible, non-toggleable
+                        ("Size", 1, self.list_columns_visible[1]),
+                        ("Type", 2, self.list_columns_visible[2]),
+                        ("Modified", 3, self.list_columns_visible[3]),
+                    ];
+                    let popup_h = (items.len() as i32) * item_h + 8;
+                    let bg = theme.token("popover").or_else(|| theme.token("menu")).or_else(|| theme.token("overlay")).unwrap_or(theme.panel);
+                    buf.fill_rounded_rect(popup_x, popup_y, popup_w as u32, popup_h as u32, 8, bg);
+                    let accent = theme.token("accent").unwrap_or([53, 105, 189]);
+                    for (i, &(label, col_idx, checked)) in items.iter().enumerate() {
+                        let iy = popup_y + 4 + (i as i32) * item_h;
+                        // Checkmark for visible columns
+                        if checked {
+                            let cx = popup_x + 10;
+                            let cy = iy + item_h / 2 - 3;
+                            buf.fill_rect(cx, cy, 6, 6, accent);
+                        }
+                        draw_text(buf, font, label, popup_x + 24, iy + 6, fg, false);
+                        // Register hit target: Name (idx 0) is non-toggleable, others toggle visibility
+                        if col_idx >= 1 {
+                            crate::controls::add(popup_x, iy, popup_w as u32, item_h as u32, crate::controls::Act::ListColumnToggle(col_idx));
+                        }
+                    }
+                    // Close target: click outside the popup area dismisses it
+                    // (handled by dispatch_click falling through to ColumnChooserClose when no item hit)
+                }
+
                 // BL1225: compact Finder-style rows.
                 let row_h = list_row_h() as u32;
                 // BL1619: filename and metadata use their own typography roles.
@@ -1242,10 +1305,23 @@ impl ContentView {
                     sankasi_toolkit::controls::draw_hover_row(buf, theme, x_off + 8, ry + 2, width as i32 - 16, row_h as i32 - 4, hl);
                     let sl = self.sel_anim.borrow().level(idx, now);
                     if sl >= 0.5 {
-                        // BL646: upstream already switched to draw_selected_row_surface which
-                        // renders an opaque rounded fill using the `selected` token — no further
-                        // change needed here.
-                        sankasi_toolkit::controls::draw_selected_row_surface(buf, theme, x_off + 8, ry + 2, width as i32 - 16, row_h as i32 - 4, sankasi_toolkit::controls::spec::radius("selection"));
+                        // BL5160: accent-coloured selection capsule — paint a translucent accent
+                        // fill under the standard selected surface so the selection reads as
+                        // distinctly accented rather than neutral grey. The accent is mixed at
+                        // 18 % opacity over whatever lies behind, then the opaque selected
+                        // surface paints on top with its indicator bar.
+                        let accent = theme.token("accent").unwrap_or([53, 105, 189]);
+                        let sel_x = x_off + 8;
+                        let sel_y = ry + 2;
+                        let sel_w = (width as i32 - 16).max(0);
+                        let sel_h = (row_h as i32 - 4).max(0);
+                        let radius = sankasi_toolkit::controls::spec::radius("selection");
+                        buf.fill_rounded_rect(sel_x, sel_y, sel_w as u32, sel_h as u32, radius as u32, [
+                            ((accent[0] as u32 * 18 + theme.panel[0] as u32 * 237) / 255) as u8,
+                            ((accent[1] as u32 * 18 + theme.panel[1] as u32 * 237) / 255) as u8,
+                            ((accent[2] as u32 * 18 + theme.panel[2] as u32 * 237) / 255) as u8,
+                        ]);
+                        sankasi_toolkit::controls::draw_selected_row_surface(buf, theme, sel_x, sel_y, sel_w, sel_h, radius);
                     }
                     if self.drop_target_index == Some(idx) && entry.is_dir {
                         draw_drop_target(buf, theme, x_off + 8, ry + 2, width as i32 - 16, row_h as i32 - 4, 6.0);
@@ -7221,5 +7297,61 @@ mod bl5014_tests {
             let ink = theme.token("accent_fg").unwrap_or([255, 255, 255]);
             assert!(!ink.is_empty(), "BL5014: accent_fg must resolve");
         }
+    }
+}
+
+#[cfg(test)]
+#[path = "bl5160_tests.rs"]
+mod bl5160_tests;
+
+/// BL5219: filename (text_primary) and metadata (text_secondary_on_glass) must
+/// both achieve ≥ 4.5:1 contrast against worst-case bright wallpaper through
+/// card tint 0.42. This test simulates the frosted card backdrop by blending
+/// white wallpaper through tint [240,242,246] @ 0.42 α (light theme worst case),
+/// then verifies both text colours meet AA contrast.
+#[cfg(test)]
+mod bl5219_tests {
+    use super::*;
+    use sankasi_ui::theme::Theme;
+
+    /// Relative luminance per WCAG 2.1.
+    fn luminance(c: [u8; 3]) -> f64 {
+        let linearize = |v: u8| -> f64 {
+            let s = v as f64 / 255.0;
+            if s <= 0.04045 { s / 12.92 } else { ((s + 0.055) / 1.055).powf(2.4) }
+        };
+        0.2126 * linearize(c[0]) + 0.7152 * linearize(c[1]) + 0.0722 * linearize(c[2])
+    }
+
+    fn contrast_ratio(a: [u8; 3], b: [u8; 3]) -> f64 {
+        let la = luminance(a);
+        let lb = luminance(b);
+        let (hi, lo) = if la > lb { (la, lb) } else { (lb, la) };
+        (hi + 0.05) / (lo + 0.05)
+    }
+
+    #[test]
+    fn bl5219_filename_and_metadata_contrast_meet_aa_on_bright_wallpaper() {
+        let theme = Theme::light();
+        // Worst-case bright wallpaper through card tint 0.42 (light theme):
+        // blend white [255,255,255] with tint [240,242,246] at 42% alpha.
+        let tint: [u8; 3] = [240, 242, 246];
+        let backdrop: [u8; 3] = [
+            ((255.0 * 0.58 + tint[0] as f64 * 0.42).round() as u8),
+            ((255.0 * 0.58 + tint[1] as f64 * 0.42).round() as u8),
+            ((255.0 * 0.58 + tint[2] as f64 * 0.42).round() as u8),
+        ];
+        // Filename uses text_primary (fg token).
+        let name_fg = theme.fg;
+        let name_cr = contrast_ratio(name_fg, backdrop);
+        assert!(name_cr >= 4.5,
+            "BL5219: filename contrast {:.2}:1 < 4.5:1 against bright wallpaper backdrop {:?}",
+            name_cr, backdrop);
+        // Metadata uses secondary_text which resolves to text_secondary_on_glass.
+        let meta_fg = secondary_text(&theme);
+        let meta_cr = contrast_ratio(meta_fg, backdrop);
+        assert!(meta_cr >= 4.5,
+            "BL5219: metadata contrast {:.2}:1 < 4.5:1 against bright wallpaper backdrop {:?} (resolved to {:?})",
+            meta_cr, backdrop, meta_fg);
     }
 }

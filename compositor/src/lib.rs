@@ -234,6 +234,12 @@ mod bl642_motion_tests;
 mod bl1255_motion_tests;
 #[cfg(test)]
 mod bl621_motion_tests;
+#[cfg(test)]
+#[path = "bl5163_tests.rs"]
+mod bl5163_tests;
+#[cfg(test)]
+#[path = "bl5178_tests.rs"]
+mod bl5178_tests;
 
 #[cfg(feature = "wayland")]
 pub(crate) mod portal_parent_wire;

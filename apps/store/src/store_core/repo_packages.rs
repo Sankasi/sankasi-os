@@ -185,6 +185,7 @@ pub fn parse_packages(text: &str) -> Vec<AppInfo> {
             custom_values: super::appstream::CustomValuesWrapper { items: vec![] },
             rating: 0.0,
             releases: Default::default(),
+            sources: vec![],
         };
         match best.iter_mut().find(|(p, _)| *p == package) {
             Some((_, old)) => {

@@ -35,11 +35,14 @@ fn bl2629_a_custom_pattern_is_what_the_clock_shows() {
     assert_eq!(fmt, ClockFormat::Custom);
     assert_eq!(text, "2026-11-25 02:30 PM", "the pattern of the row's own test");
     let text = with_config(r#"{"clock_format": "custom", "clock_custom": "%a %d %b %H:%M"}"#, |f| clock_text(&at(), f));
+    // Custom strftime patterns are user-specified and unaffected by BL4399/BL5144 default format change
     assert_eq!(text, "Wed 25 Nov 14:30");
     // a pattern chrono cannot format never reaches the bar: the 24-hour form instead
     let (fmt, text) = with_config(r#"{"clock_format": "custom", "clock_custom": "%Q broken"}"#, |f| (f, clock_text(&at(), f)));
     assert_ne!(fmt, ClockFormat::Custom);
-    assert_eq!(text, "Wed 25 Nov 14:30");
+    // BL4399/BL5144: clock format changed from 'Wed DD Mon' to 'Month DD'
+    // BL5144: default clock mode is TimeOnly — time only, no date
+ assert_eq!(text, "14:30");
     assert!(!valid_pattern("%Q") && !valid_pattern("") && valid_pattern("%H:%M"));
 }
 

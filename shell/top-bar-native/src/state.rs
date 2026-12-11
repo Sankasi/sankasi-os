@@ -453,6 +453,8 @@ pub struct State {
 
     // BL528: clock format preference (12-hour vs 24-hour), loaded from user config.
     pub clock_format: crate::bar::ClockFormat,
+    /// BL5144: top bar clock display mode (time only, icon only, day+time).
+    pub top_bar_clock_mode: crate::bar::TopBarClockMode,
 
     // SC5: per-output bar instances for multi-monitor support.
     // Keyed by WlOutput ObjectId; each output gets its own layer surface and scale.
@@ -629,6 +631,65 @@ pub fn save_clock_format(format: crate::bar::ClockFormat) -> std::io::Result<()>
             };
             content.insert_str(brace, &insert);
         }
+    }
+
+    std::fs::write(&path, content)
+}
+
+/// BL5144: load top bar clock mode from ~/.config/sankasi/desktop.json.
+/// Reads the `top_bar_clock_mode` string field ("time", "icon", "day_time").
+/// Returns TopBarClockMode::TimeOnly if the file is missing or unparseable.
+pub fn load_top_bar_clock_mode() -> crate::bar::TopBarClockMode {
+    let config_dir = std::env::var("XDG_CONFIG_HOME")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|_| std::path::PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| "/root".into())).join(".config"));
+    match std::fs::read_to_string(config_dir.join("sankasi").join("desktop.json")) {
+        Ok(text) => json_string(&text, "top_bar_clock_mode")
+            .map(|s| crate::bar::TopBarClockMode::from_config_str(&s))
+            .unwrap_or_default(),
+        Err(_) => crate::bar::TopBarClockMode::default(),
+    }
+}
+
+/// BL5144: persist top bar clock mode to ~/.config/sankasi/desktop.json.
+/// Writes or updates the `top_bar_clock_mode` string field. Creates the file and parent
+/// directories if they do not exist. Other fields in the file are preserved.
+pub fn save_top_bar_clock_mode(mode: crate::bar::TopBarClockMode) -> std::io::Result<()> {
+    let config_dir = std::env::var("XDG_CONFIG_HOME")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|_| {
+            let home = std::env::var("HOME").unwrap_or_else(|_| "/root".into());
+            std::path::PathBuf::from(home).join(".config")
+        });
+    let dir = config_dir.join("sankasi");
+    std::fs::create_dir_all(&dir)?;
+    let path = dir.join("desktop.json");
+
+    let mut content = std::fs::read_to_string(&path).unwrap_or_else(|_| "{}".into());
+    let new_val = mode.as_config_str();
+    let key = "\"top_bar_clock_mode\"";
+
+    if let Some(idx) = content.find(key) {
+        let after_key = &content[idx + key.len()..];
+        if let Some(colon) = after_key.find(':') {
+            let val_start = idx + key.len() + colon + 1;
+            let rest = &content[val_start..];
+            // Find the opening quote of the value, then the closing quote.
+            if let Some(q1) = rest.find('"') {
+                let abs_q1 = val_start + q1 + 1;
+                let after_q1 = &content[abs_q1..];
+                if let Some(q2) = after_q1.find('"') {
+                    content.replace_range(abs_q1..abs_q1 + q2, new_val);
+                }
+            }
+        }
+    } else if let Some(brace) = content.rfind('}') {
+        let insert = if content[..brace].trim().ends_with('{') {
+            format!("{}{}: \"{}\"", " ", key, new_val)
+        } else {
+            format!(",\n  {}{}: \"{}\"", " ", key, new_val)
+        };
+        content.insert_str(brace, &insert);
     }
 
     std::fs::write(&path, content)
@@ -1112,6 +1173,8 @@ impl State {
             popup_configured: false,
             // BL528: load clock format from user config on startup.
             clock_format: load_clock_format(),
+            // BL5144: load top bar clock mode from user config on startup.
+            top_bar_clock_mode: load_top_bar_clock_mode(),
             outputs: HashMap::new(),
             primary_output: None,
             hub_workspaces: (1, 0),
@@ -1326,13 +1389,49 @@ hub_workspace_indices: vec![0],
         self.centre_title_on(self.primary_output.as_ref())
     }
 
-    /// The committed focused window supplies monitor activity; before output
+    /// BL5099: the committed focused window supplies monitor activity; before output
     /// information arrives (or on an empty desktop), keep the primary bar active.
+    /// Falls back to the last-active window when it is not yet marked active (the
+    /// inter-batch gap between deactivation of the old window and activation of the
+    /// new one), so status glyphs stay stable across transitions.
     pub fn bar_monitor_active(&self, output: Option<&ObjectId>) -> bool {
         let focused = self.windows.iter().find(|w| Some(w.id) == self.last_active_window_id
             && w.active && !w.minimized);
+        if focused.is_some() {
+            return crate::output::monitor_is_active(output,
+                focused.map(|w| w.output_ids.as_slice()), self.primary_output.as_ref());
+        }
+        // BL5099 fallback: last-active window exists and is not minimized but not
+        // yet marked active (inter-batch gap). Use its outputs so bar_inactive
+        // does not flicker between Done events.
+        let fallback = self.windows.iter().find(|w| Some(w.id) == self.last_active_window_id
+            && !w.minimized);
         crate::output::monitor_is_active(output,
-            focused.map(|w| w.output_ids.as_slice()), self.primary_output.as_ref())
+            fallback.map(|w| w.output_ids.as_slice()), self.primary_output.as_ref())
+    }
+
+    /// BL5099: pure helper for `bar_monitor_active` that takes only the fields it
+    /// reads, so unit tests can exercise the inter-batch-gap fallback without
+    /// constructing a full `State` (which owns a `Connection`).
+    pub(crate) fn bar_monitor_active_for(
+        windows: &[WindowInfo],
+        last_active_window_id: Option<u64>,
+        primary_output: Option<&ObjectId>,
+        output: Option<&ObjectId>,
+    ) -> bool {
+        let focused = windows.iter().find(|w| Some(w.id) == last_active_window_id
+            && w.active && !w.minimized);
+        if focused.is_some() {
+            return crate::output::monitor_is_active(output,
+                focused.map(|w| w.output_ids.as_slice()), primary_output);
+        }
+        // BL5099 fallback: last-active window exists and is not minimized but not
+        // yet marked active (inter-batch gap). Use its outputs so bar_inactive
+        // does not flicker between Done events.
+        let fallback = windows.iter().find(|w| Some(w.id) == last_active_window_id
+            && !w.minimized);
+        crate::output::monitor_is_active(output,
+            fallback.map(|w| w.output_ids.as_slice()), primary_output)
     }
 
     /// BL4246: resolve the centre title atomically across the inter-batch gap
@@ -3382,6 +3481,8 @@ impl State {
             bt_on: self.cc_sys.bt_on,
             night: self.cc_night.clone(),
             outputs: self.cc_outputs.clone(),
+            // BL5187: pass audio sinks so the detail list can offer immediate output-switch actions.
+            audio_sinks: self.system.audio_sinks.clone(),
         };
         self.cc_detail = crate::control_center::build_detail(t, &data);
         if let Some(i) = self.cc_detail_focus {
@@ -3540,6 +3641,28 @@ impl State {
                     Err(e) => self.cc_status = format!("Could not change mirroring: {e}"),
                 }
                 self.cc_rebuild_detail();
+            }
+            // BL5187: Wi-Fi retry — rescan and attempt reconnection when the radio is on
+            // but no network is connected. Immediate recovery inside the glass control.
+            A::WifiRetry => {
+                self.cc_spawn("Retrying Wi-Fi…".into(), || {
+                    // nmcli device wifi rescan triggers a fresh scan; if a known network
+                    // is in range NetworkManager will auto-connect.
+                    let _ = std::process::Command::new("nmcli")
+                        .args(["device", "wifi", "rescan"])
+                        .output();
+                    Ok(())
+                });
+            }
+            // BL5187: Bluetooth reconnect — try connecting the most-recently paired device
+            // when nothing is connected. Immediate recovery inside the glass control.
+            A::BtReconnect { mac, name } => {
+                self.cc_spawn(format!("Reconnecting {name}"), move || crate::control_center::bt_connect(&mac, true));
+            }
+            // BL5187: audio output switch — set the chosen sink as default immediately
+            // inside the glass control, with an audible confirmation click.
+            A::AudioOutputSwitch { id, name } => {
+                self.cc_spawn(format!("Switching to {name}"), move || crate::dbus::set_default_sink(&id));
             }
             A::Settings(page) => {
                 self.open_settings(&page.to_string());
@@ -3949,7 +4072,8 @@ impl State {
         }
         let secs = (*at - std::time::Instant::now()).as_secs();
         let ret = chrono::Local::now() + chrono::Duration::seconds(secs as i64);
-        Some(format!("returns at {}", ret.format("%H:%M")))
+        // BL5175: shared 12/24-hour formatter (default 12-hour per owner preference).
+        Some(format!("returns at {}", sankasi_ui::time_format::format_time(&ret)))
     }
 
     /// BL4955: when a temporary change's return time passes, revert to the profile that was
@@ -5206,10 +5330,19 @@ impl State {
                             let label = format!("Reconnecting {ssid}");
                             self.cc_spawn(label, move || crate::dbus::connect_wifi(&ssid, None));
                         }
-                    } else {
+                    } else if ri == 1 {
                         crate::debug::log("popup click Wi-Fi open sign-in page");
                         let _ = std::process::Command::new("xdg-open")
                             .arg(sankasi_network::connectivity::PROBE_URL)
+                            .stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null())
+                            .spawn();
+                        self.close_popup();
+                    } else {
+                        // BL5162 (loop37/menubar-extras): Run diagnostics launches the
+                        // network diagnostics tool so the user can troubleshoot connectivity
+                        // issues directly from the Wi-Fi popover without opening Settings.
+                        crate::debug::log("popup click Wi-Fi run diagnostics");
+                        let _ = std::process::Command::new("sankasi-network-diagnostics")
                             .stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null())
                             .spawn();
                         self.close_popup();
@@ -6174,6 +6307,47 @@ mod tests {
         tb10_handle_bar_key(105, false, &mut focused, &mut selected, 5, false);
         assert_eq!(selected, -1, "left arrow ignored when bar not focused");
     }
+
+    /// BL5099: bar_monitor_active must stay stable across the inter-batch gap
+    /// between window deactivation and activation. When the last-active window
+    /// is no longer marked active (transition frame) but is still not minimized,
+    /// the fallback path keeps the monitor active so status glyphs do not flicker.
+    #[test]
+    fn bl5099_bar_monitor_active_is_stable_across_inter_batch_gap() {
+        use super::{State, WindowInfo};
+        use wayland_client::{Connection, Proxy};
+        #[derive(Default)]
+        struct Id;
+        wayland_client::delegate_noop!(Id: ignore wayland_client::protocol::wl_registry::WlRegistry);
+        let (client, _server) = std::os::unix::net::UnixStream::pair().unwrap();
+        let conn = Connection::from_socket(client).unwrap();
+        let queue = conn.new_event_queue::<Id>();
+        let oid_a = conn.display().get_registry(&queue.handle(), ()).id();
+        let oid_b = conn.display().get_registry(&queue.handle(), ()).id();
+
+        // Window is on output A; primary is output B (so primary fallback does not mask results).
+        let mut windows = vec![WindowInfo {
+            id: 1, app_id: "app".into(), title: "App".into(), active: true,
+            minimized: false, icon: String::new(), handle: None, output_count: 1,
+            output_ids: vec![oid_a.clone()], demands_attention: false,
+        }];
+        let primary = Some(&oid_b);
+        let last_active = Some(1u64);
+
+        assert!(State::bar_monitor_active_for(&windows, last_active, primary, Some(&oid_a)),
+            "settled: active window on output A");
+
+        // Transition frame: window deactivated but not yet replaced (inter-batch gap).
+        windows[0].active = false;
+        assert!(State::bar_monitor_active_for(&windows, last_active, primary, Some(&oid_a)),
+            "BL5099: bar_monitor_active must stay true during inter-batch gap \
+             (last-active window not minimized, fallback path)");
+
+        // Minimized window does NOT stabilize via the fallback (correctly inactive on non-primary).
+        windows[0].minimized = true;
+        assert!(!State::bar_monitor_active_for(&windows, last_active, primary, Some(&oid_a)),
+            "minimized last-active window should not keep non-primary monitor active");
+    }
 }
 
 /// TB10: tracks whether the bar's surfaces still hold the keyboard after a dispatch round. A leave followed by an
@@ -7097,11 +7271,14 @@ mod bl528_tests {
             let at = chrono::Utc.with_ymd_and_hms(2025, 11, 26, 14, 30, 0).unwrap();
             let write = |on: bool| std::fs::write(tmp.join("sankasi/desktop.json"), format!("{{\n  \"locale\": \"en_GB.UTF-8\",\n  \"clock_format_24h\": {on},\n  \"night_light\": false\n}}")).unwrap();
             write(false);
-            assert_eq!(crate::bar::clock_text(&at, load_clock_format()), "Wed 26 Nov 2:30 PM");
+            // BL5144: default clock mode is TimeOnly — time only, no date components
+            assert_eq!(crate::bar::clock_text(&at, load_clock_format()), "2:30 PM");
             write(true);
-            assert_eq!(crate::bar::clock_text(&at, load_clock_format()), "Wed 26 Nov 14:30");
+            // BL5144: default clock mode is TimeOnly — time only, no date components
+            assert_eq!(crate::bar::clock_text(&at, load_clock_format()), "14:30");
             write(false);
-            assert_eq!(crate::bar::clock_text(&at, load_clock_format()), "Wed 26 Nov 2:30 PM");
+            // BL5144: default clock mode is TimeOnly — time only, no date components
+            assert_eq!(crate::bar::clock_text(&at, load_clock_format()), "2:30 PM");
         }
 
         // Cleanup.

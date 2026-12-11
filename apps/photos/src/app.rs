@@ -41,6 +41,21 @@ pub fn run() {
     let start = Instant::now();
     ui.now_secs = secs();
     ui.tick(0.0);
+    // BL5168 (owner/card-glass-adopt-weather-media): declare the content pane as a
+    // frosted card region (material 4) per docs/design/card-glass.md §1.1 so the
+    // compositor applies card glass tokens — blur 28/24, sat 1.5/1.3, tint
+    // [18,18,24]/[240,242,246], alpha 0.42/0.48 — to Photos' content area.
+    // Gutters between cards stay clear glass (window background).
+    {
+        let (rw, rh) = renderer.size();
+        let cx = 12i32; // card-to-window-edge left/right per spec §2.1
+        let cy = 8i32; // card-to-window-edge top per spec §2.1
+        let cw = rw.saturating_sub(24); // symmetric 12 px margins
+        let ch = rh.saturating_sub(20); // 8 px top + 12 px bottom per spec §2.1
+        if cw > 0 && ch > 0 {
+            window.set_vibrancy(&[(cx, cy, cw, ch, sankasi_toolkit::vibrancy::MATERIAL_CARD)]);
+        }
+    }
     // BL4416: the window is glass: the one toolkit helper draws it twice (root black, white) and presents the alpha frame
     if !sankasi_toolkit::vibrancy::present_glass(&mut window, &mut renderer, &mut glass_white, &theme, |b, t| ui.draw(b, t, &mut fonts, (lw, lh))) {
         ui.draw(&mut renderer, &theme, &mut fonts, (lw, lh));
@@ -137,5 +152,24 @@ pub fn run() {
             }
             a11y.publish(&ui.tree());
         }
+    }
+}
+
+#[cfg(test)]
+mod bl5168_tests {
+    /// BL5168 (owner/card-glass-adopt-weather-media): Photos declares a frosted
+    /// card region (material 4) so the compositor applies card glass tokens to
+    /// the content pane instead of clear glass.
+    #[test]
+    fn bl5168_photos_declares_card_material_vibrancy_region() {
+        let src = include_str!("app.rs");
+        assert!(
+            src.contains("MATERIAL_CARD"),
+            "BL5168: Photos app.rs must declare MATERIAL_CARD vibrancy region"
+        );
+        assert!(
+            src.contains("set_vibrancy"),
+            "BL5168: Photos app.rs must call set_vibrancy with card material"
+        );
     }
 }

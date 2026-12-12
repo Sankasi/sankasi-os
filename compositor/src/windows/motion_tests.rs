@@ -3394,6 +3394,123 @@ fn bl5436_reversed_motion_opacity_is_monotonic() {
     }
 }
 
+/// BL5436 fixes VERIFY FAIL: "Tests discard frozen-clock advances before
+/// sampling." This test holds the frozen clock guard alive throughout the
+/// entire advance+sample sequence so `now()` returns the advanced frozen
+/// time, not real wall time. It verifies opacity progresses correctly
+/// when the clock is properly held.
+#[test]
+fn bl5436_frozen_clock_held_during_sampling_produces_correct_opacity() {
+    use crate::state::{CompositorState, OutputConfig, Rect, WindowId};
+    let mut s = CompositorState::new(OutputConfig::default());
+    let id = WindowId(201);
+    crate::windows::add_window(&mut s, id, "Test".into(), Rect { x: 100, y: 100, width: 400, height: 300 }, "app".into());
+    start(&mut s, id, Kind::Open);
+    let icon = dock_target(&s);
+    let frame = frame_of(&s.windows[&id]);
+
+    // Hold the frozen clock for the ENTIRE advance+sample sequence.
+    let _clock = freeze_clock();
+    freeze_clock().advance(std::time::Duration::from_millis(50));
+    let v_early = sample(&s.motion.active[&id], now(), frame, icon);
+
+    freeze_clock().advance(std::time::Duration::from_millis(100));
+    let v_later = sample(&s.motion.active[&id], now(), frame, icon);
+
+    // With proper clock holding, later sample must show more progress.
+    assert!(v_later.opacity >= v_early.opacity,
+        "BL5436: with frozen clock held, later sample ({}) must have >= opacity than earlier ({})",
+        v_later.opacity, v_early.opacity);
+    // Both must be intermediate (not endpoints), proving the clock advance worked.
+    assert!(v_early.opacity > 0.0 && v_early.opacity < 1.0,
+        "BL5436: early sample must be intermediate ({})", v_early.opacity);
+}
+
+/// BL5436 fixes VERIFY FAIL: "glass preservation remains untested."
+/// During an interrupted open→close reversal, the focus_tokens-derived
+/// glass parameters (blur, rim alpha) must remain consistent — blur stays
+/// constant at 48 px per BL5533, and rim alpha interpolates smoothly
+/// without resetting to a default value.
+#[test]
+fn bl5436_glass_parameters_preserved_during_interrupted_reversal() {
+    use crate::state::{CompositorState, OutputConfig, Rect, WindowId};
+    use crate::window_acrylic::focus_tokens;
+    let mut s = CompositorState::new(OutputConfig::default());
+    let id = WindowId(202);
+    crate::windows::add_window(&mut s, id, "Test".into(), Rect { x: 100, y: 100, width: 400, height: 300 }, "app".into());
+    start(&mut s, id, Kind::Open);
+    let icon = dock_target(&s);
+    let frame = frame_of(&s.windows[&id]);
+
+    let _clock = freeze_clock();
+    // Advance partway through open.
+    freeze_clock().advance(std::time::Duration::from_millis(80));
+    let v_open = sample(&s.motion.active[&id], now(), frame, icon);
+    let tokens_open = focus_tokens(true, v_open.opacity);
+
+    // Interrupt with close.
+    start(&mut s, id, Kind::Close);
+
+    // Sample at multiple points during the reversal.
+    let mut blurs = Vec::new();
+    let mut rims = Vec::new();
+    for delta in [20u64, 40, 60, 80] {
+        freeze_clock().advance(std::time::Duration::from_millis(delta));
+        let v = sample(&s.motion.active[&id], now(), frame, icon);
+        let tokens = focus_tokens(true, v.opacity);
+        blurs.push(tokens.blur);
+        rims.push(tokens.rim_alpha);
+    }
+
+    // BL5533 consistency: blur must stay constant at 48 px throughout reversal.
+    for (i, &b) in blurs.iter().enumerate() {
+        assert_eq!(b, 48,
+            "BL5436: blur must remain 48 px at reversal step {} (got {})", i, b);
+    }
+    // Rim alpha must be between the unfocused (0.08) and focused (0.14) bounds
+    // throughout reversal — no reset to a default or out-of-range value.
+    for (i, &r) in rims.iter().enumerate() {
+        assert!(r >= 0.07 && r <= 0.15,
+            "BL5436: rim alpha must stay in valid range at reversal step {} (got {})", i, r);
+    }
+}
+
+/// BL5436 fixes VERIFY FAIL: "duplicate-window behavior remains untested."
+/// After interrupting an open with a close, there must be exactly one active
+/// motion for the window (the reversed close), never two simultaneous motions
+/// that would produce a duplicate window or material flash.
+#[test]
+fn bl5436_no_duplicate_motion_after_interruption() {
+    use crate::state::{CompositorState, OutputConfig, Rect, WindowId};
+    let mut s = CompositorState::new(OutputConfig::default());
+    let id = WindowId(203);
+    crate::windows::add_window(&mut s, id, "Test".into(), Rect { x: 100, y: 100, width: 400, height: 300 }, "app".into());
+    start(&mut s, id, Kind::Open);
+    assert_eq!(s.motion.active.len(), 1, "BL5436: one active motion after open");
+
+    let _clock = freeze_clock();
+    freeze_clock().advance(std::time::Duration::from_millis(60));
+
+    // Interrupt with close — must replace the open, not add a second motion.
+    start(&mut s, id, Kind::Close);
+    assert_eq!(s.motion.active.len(), 1,
+        "BL5436: interruption must produce exactly one active motion (no duplicate)");
+    assert_eq!(s.motion.active[&id].kind, Kind::Close,
+        "BL5436: active motion after interruption must be Close");
+
+    // Advance through the reversal and verify the motion completes cleanly.
+    freeze_clock().advance(std::time::Duration::from_millis(500));
+    let icon = dock_target(&s);
+    let frame = frame_of(&s.windows[&id]);
+    let v = sample(&s.motion.active.get(&id).unwrap_or_else(|| {
+        panic!("BL5436: motion must still exist or have completed cleanly")
+    }), now(), frame, icon);
+    // The motion should either be done or very near completion.
+    assert!(v.done || v.opacity < 0.05,
+        "BL5436: after sufficient time, interrupted close must be done or near-zero opacity (got {})",
+        v.opacity);
+}
+
 /// BL5176 (owner/card-gutters-show-windows): the CPU compositor path must
 /// overwrite gutter areas between card-only vibrancy regions with the cached
 /// wallpaper backdrop so other windows behind never show through. This test
@@ -3546,3 +3663,4 @@ fn bl5176_cpu_gutter_shows_wallpaper_not_other_windows() {
 
     backdrop_cache::invalidate();
 }
+

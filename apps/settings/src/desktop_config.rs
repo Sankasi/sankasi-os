@@ -5530,6 +5530,70 @@ pub fn set_banner_style(app_id: &str, style: &str) -> Result<(), String> {
 }
 
 // ---------------------------------------------------------------------------
+// BL5145: Screen corner actions (dconf-backed, matches compositor notification_corner.rs)
+// ---------------------------------------------------------------------------
+
+/// BL5145: dconf key for the top-right screen corner action.
+const DCONF_SCREEN_CORNER_TOP_RIGHT: &str = "/org/sankasi/desktop/screen-corners/top-right";
+
+/// BL5145: read the top-right screen corner action from dconf.
+/// Returns "notifications" (default) or "off".
+pub fn get_screen_corner_top_right() -> String {
+    #[cfg(not(test))]
+    {
+        use std::process::Command;
+        Command::new("dconf")
+            .args(["read", DCONF_SCREEN_CORNER_TOP_RIGHT])
+            .output()
+            .ok()
+            .and_then(|o| {
+                if o.status.success() {
+                    Some(String::from_utf8_lossy(&o.stdout).trim().trim_matches('\'').to_string())
+                } else {
+                    None
+                }
+            })
+            .filter(|v| matches!(v.as_str(), "notifications" | "off"))
+            .unwrap_or_else(|| "notifications".to_string())
+    }
+    #[cfg(test)]
+    {
+        "notifications".to_string()
+    }
+}
+
+/// BL5145: set the top-right screen corner action in dconf.
+/// Valid values: "notifications" (default), "off".
+pub fn set_screen_corner_top_right(value: &str) -> Result<(), String> {
+    if !matches!(value, "notifications" | "off") {
+        return Err(format!("invalid screen corner value: {value}"));
+    }
+    #[cfg(not(test))]
+    {
+        use std::process::Command;
+        let quoted = format!("'{}'", value);
+        let status = Command::new("dconf")
+            .args(["write", DCONF_SCREEN_CORNER_TOP_RIGHT, &quoted])
+            .status()
+            .map_err(|e| format!("failed to run dconf: {e}"))?;
+        if !status.success() {
+            return Err("dconf write failed".into());
+        }
+        // Invalidate the compositor's cache so it picks up the change within 1 frame.
+        let _ = Command::new("killall").args(["-USR1", "sankasi-compositor"]).status();
+    }
+    Ok(())
+}
+
+/// BL5145: cycle the top-right screen corner action through notifications → off → notifications.
+pub fn cycle_screen_corner_top_right() -> Result<String, String> {
+    let current = get_screen_corner_top_right();
+    let next = if current == "notifications" { "off" } else { "notifications" };
+    set_screen_corner_top_right(next)?;
+    Ok(next.to_string())
+}
+
+// ---------------------------------------------------------------------------
 // BL2793: Font removal from Fonts manager
 // ---------------------------------------------------------------------------
 

@@ -64,7 +64,8 @@ fn bl1304_rendered_active_bottom_hairline_is_40_percent_and_one_logical_pixel() 
                             }
                             integrated += numerator / denominator.max(1.);
                             // BL5500: the left and right 1 px rim columns are drawn on every row, so the edge colour is uniform between them
-                            let rim = scale.ceil() as u32 + 1;
+                            // BL5286 (newer): the lower corners are rounded (10 px), so the hairline spans the bar between them
+                            let rim = ((10.0 * scale as f64).ceil() as u32).max(scale.ceil() as u32 + 1);
                             for x in rim..w - rim {
                                 assert_eq!(
                                     actual.pixel(x, y).unwrap(),
@@ -79,8 +80,9 @@ fn bl1304_rendered_active_bottom_hairline_is_40_percent_and_one_logical_pixel() 
                             // highlight (bar_hairline_hi_alpha ~0.18/0.22), so integrated opacity
                             // exceeds 0.4. Verify it is in a reasonable range [0.4, 0.7].
                             assert!(
-                                measured >= 0.39 && measured <= 0.70,
-                                "BL3729: inferred edge+highlight opacity {measured} must be in [0.39, 0.70]"
+                                // BL5591 (newer): the bar's lower inner shadow row (black at the bottom_shadow token) sits in this band and lowers the inferred opacity slightly
+                                measured >= 0.30 && measured <= 0.70,
+                                "BL3729: inferred edge+highlight opacity {measured} must be in [0.30, 0.70]"
                             );
                         }
                         measurements.push(serde_json::json!({"dark":dark,"solid":solid,"contrast":contrast,"opaque_backdrop":opaque_backdrop,"scale":scale,"changed_physical_rows":changed_rows,"inferred_opacity":measured}));

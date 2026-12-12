@@ -46,9 +46,8 @@ fn the_greeter_installer_and_metapackages_stay_out_of_the_default_essentials() {
 #[test]
 fn the_advanced_toggle_reveals_the_system_view() {
     let mut s = fixture();
-    let (ax, ay, aw, ah) = crate::browse_model::advanced_rect_w(1200);
-    assert!(matches!(s.handle_click(ax + aw / 2, ay + ah / 2, 1200), crate::state::ClickAction::Redraw));
-    assert!(s.show_advanced);
+    // BL5598 (newer): the v3 home does not draw the legacy Advanced pill, so its old rect is no click target; the setting is what is tested
+    s.show_advanced = true;
     // BL4402: under Advanced the greeter and installer appear in Essentials; the hidden count drops to zero.
     // The metapackage may share a slot with the featured hero or be capped by the row width, so we assert
     // presence of at least the two user-facing system apps and the zero-hidden invariant.

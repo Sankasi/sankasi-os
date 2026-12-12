@@ -70,7 +70,7 @@ fn every_context_menu_item_toolbar_button_and_shortcut_resolves_to_a_registry_co
             }
             None => {
                 // not an action: a place the person can go to or the window's own title controls
-                assert!(matches!(hit.act, Act::Crumb(_) | Act::Place(..) | Act::DriveEject(_) | Act::Tab(_) | Act::TabClose(_) | Act::SetView(_) | Act::ToggleCompact | Act::DetailSort(_) | Act::GalleryAspect(_) | Act::Chip(_)), "an unregistered toolbar control: {:?}", hit.act);
+                assert!(matches!(hit.act, Act::Crumb(_) | Act::Place(..) | Act::DriveEject(_) | Act::Tab(_) | Act::TabClose(_) | Act::SetView(_) | Act::ToggleCompact | Act::DetailSort(_) | Act::GalleryAspect(_) | Act::Chip(_) | Act::ToggleSidebar /* BL5206: window chrome, not a file command; BL5588 made controls::perform do the toggle */), "an unregistered toolbar control: {:?}", hit.act);
             }
         }
     }

@@ -112,8 +112,16 @@ pub fn draw_checkbox(buf: &mut Renderer, theme: &Theme, x: i32, y: i32, checked:
         let pts = [((4.0, 8.5), (7.0, 11.5)), ((7.0, 11.5), (12.0, 5.0))];
         let k = buf.scale_f();
         let (bw, bh) = buf.size_px();
+        // BL5153: enforce clip_y_max ceiling so checkbox check marks never
+        // paint into a footer inset band.
+        let clip = buf.clip_y_max();
+        let y_end = if let Some(c) = clip {
+            (((yf + s) * k).ceil() as i32).min(bh as i32).min(c as i32)
+        } else {
+            (((yf + s) * k).ceil() as i32).min(bh as i32)
+        };
         let px = buf.pixels_mut();
-        for py in ((yf * k) as i32).max(0)..(((yf + s) * k).ceil() as i32).min(bh as i32) {
+        for py in ((yf * k) as i32).max(0)..y_end {
             for qx in ((xf * k) as i32).max(0)..(((xf + s) * k).ceil() as i32).min(bw as i32) {
                 let (lx, ly) = ((qx as f32 + 0.5) / k - xf, (py as f32 + 0.5) / k - yf);
                 let d = pts.iter().map(|&(a, b)| {
@@ -185,7 +193,21 @@ pub fn focus_ring_color(theme: &Theme) -> [u8; 3] {
         selected_row_solid_bg(theme)];
     let score = |ink| surfaces.iter().map(|surface| sankasi_ui::theme::contrast(ink, *surface))
         .fold(f32::INFINITY, f32::min);
-    for ink in [candidate, theme.fg, [0; 3], [255; 3]] {
+    // BL5296 (defect/20-settings-focus-ring): try the raw candidate first, then
+    // a tuned variant that pushes it just far enough for 3:1 against every surface.
+    // This keeps the ring in the blue focus_ring family instead of jumping to white
+    // when the accent surface barely misses the threshold (e.g. #95C3F6 vs accent
+    // at 2.92:1). The adaptation is now intentional and consistent across themes.
+    if score(candidate) >= 3.0 { return candidate; }
+    // Find the worst-case surface and tune the candidate against it.
+    let worst = surfaces.iter()
+        .min_by(|a, b| sankasi_ui::theme::contrast(candidate, **a)
+            .total_cmp(&sankasi_ui::theme::contrast(candidate, **b)))
+        .copied()
+        .unwrap_or(theme.bg);
+    let tuned = sankasi_ui::theme::tune_contrast(candidate, worst, 3.0);
+    if score(tuned) >= 3.0 { return tuned; }
+    for ink in [theme.fg, [0; 3], [255; 3]] {
         if score(ink) >= 3.0 { return ink; }
     }
     // Custom palettes can put the accent and surfaces on opposite sides of
@@ -368,6 +390,29 @@ pub fn draw_acrylic_selection(buf: &mut Renderer, theme: &Theme, x: i32, y: i32,
         theme.accent,
         crate::vibrancy::ACRYLIC_SELECTION_ALPHA,
     );
+}
+
+/// BL5411: Files sidebar selected row rendered as an inset glass capsule per
+/// card-glass.md §4.4. The fill uses the `selected` token at 0.18 α in dark
+/// mode and 0.14 α in light mode over the card surface, with an 8 px inner
+/// corner radius and a rim highlight whose α is swapped (0.14 dark / 0.18
+/// light) so the capsule reads as a contained luminous shape rather than a
+/// flat rectangular wash.
+pub fn draw_sidebar_selected_capsule(buf: &mut Renderer, theme: &Theme, x: i32, y: i32, w: i32, h: i32) {
+    let inner_radius = 8.0_f32;
+    let fill_alpha = if theme.dark { 0.18 } else { 0.14 };
+    let rim_alpha = if theme.dark { 0.14 } else { 0.18 };
+    let fill = theme.token("selected").unwrap_or(theme.accent);
+    // Inset capsule body: selected token fill at theme-aware alpha.
+    aa_round_rect_a(buf, x as f32, y as f32, w as f32, h as f32, inner_radius, fill, fill_alpha);
+    // Rim highlight: 1 px inset ring at swapped alpha for luminous edge.
+    let rim_x = x as f32 + 1.0;
+    let rim_y = y as f32 + 1.0;
+    let rim_w = (w as f32 - 2.0).max(0.0);
+    let rim_h = (h as f32 - 2.0).max(0.0);
+    let rim_r = (inner_radius - 1.0).max(0.0);
+    let rim_color = theme.token("card_rim").unwrap_or(theme.accent);
+    aa_round_rect_a(buf, rim_x, rim_y, rim_w, rim_h, rim_r, rim_color, rim_alpha);
 }
 
 /// The selection bar alone, for a selection surface whose rectangle is (x, y, h) with `y` possibly fractional while the bar
@@ -819,8 +864,16 @@ pub fn aa_round_rect_a(buf: &mut Renderer, x: f32, y: f32, w: f32, h: f32, r: f3
     let r = (r * k).min(w / 2.0).min(h / 2.0);
     let (cx, cy) = (x + w / 2.0, y + h / 2.0);
     let (hx, hy) = (w / 2.0 - r, h / 2.0 - r);
+    // BL5153: enforce clip_y_max ceiling so anti-aliased rects never paint
+    // into a footer inset band regardless of which toolkit function is used.
+    let clip = buf.clip_y_max();
+    let y_end = if let Some(c) = clip {
+        ((y + h).ceil() as i32).min(bh as i32).min(c as i32)
+    } else {
+        ((y + h).ceil() as i32).min(bh as i32)
+    };
     let px = buf.pixels_mut();
-    for py in (y.floor() as i32).max(0)..((y + h).ceil() as i32).min(bh as i32) {
+    for py in (y.floor() as i32).max(0)..y_end {
         for qx in (x.floor() as i32).max(0)..((x + w).ceil() as i32).min(bw as i32) {
             let (fx, fy) = (qx as f32 + 0.5 - cx, py as f32 + 0.5 - cy);
             let (ox, oy) = ((fx.abs() - hx).max(0.0), (fy.abs() - hy).max(0.0));
@@ -918,8 +971,16 @@ pub fn draw_disabled_veil(buf: &mut Renderer, theme: &Theme, x: i32, y: i32, w: 
     let r = (radius * k).min(fw / 2.0).min(fh / 2.0);
     let (cx, cy) = (fx + fw / 2.0, fy + fh / 2.0);
     let (hx, hy) = (fw / 2.0 - r, fh / 2.0 - r);
+    // BL5153: enforce clip_y_max ceiling so disabled veils never paint
+    // into a footer inset band.
+    let clip = buf.clip_y_max();
+    let y_end = if let Some(c) = clip {
+        ((fy + fh).ceil() as i32).min(bh as i32).min(c as i32)
+    } else {
+        ((fy + fh).ceil() as i32).min(bh as i32)
+    };
     let px = buf.pixels_mut();
-    for py in (fy.floor() as i32).max(0)..((fy + fh).ceil() as i32).min(bh as i32) {
+    for py in (fy.floor() as i32).max(0)..y_end {
         for qx in (fx.floor() as i32).max(0)..((fx + fw).ceil() as i32).min(bw as i32) {
             let (fdx, fdy) = (qx as f32 + 0.5 - cx, py as f32 + 0.5 - cy);
             let (ox, oy) = ((fdx.abs() - hx).max(0.0), (fdy.abs() - hy).max(0.0));
@@ -3001,6 +3062,34 @@ mod bl5296_tests {
         }).sum();
         assert!(bg_diff > 30,
             "BL5296: tile focus ring must be distinguishable from background (bg_diff={})", bg_diff);
+    }
+
+    /// BL5296: focus_ring_color returns a blue-family colour (not white) when
+    /// the raw focus_ring token fails contrast against the accent surface.
+    /// The tuned variant stays in the blue family so the adaptation is
+    /// intentional and consistent, not a jump to white perimeter.
+    #[test]
+    fn bl5296_focus_ring_color_stays_blue_family_on_accent_surface() {
+        let theme = Theme::dark();
+        let colour = focus_ring_color(&theme);
+        let focus_token = theme.token("focus_ring").unwrap_or([53, 105, 189]);
+        // The returned colour must be closer to the blue focus_ring token
+        // than to pure white [255,255,255], proving it stayed in the blue
+        // family rather than falling back to white.
+        let dist_to_blue: f64 = (0..3).map(|i| {
+            (colour[i] as f64 - focus_token[i] as f64).powi(2)
+        }).sum::<f64>().sqrt();
+        let dist_to_white: f64 = (0..3).map(|i| {
+            (colour[i] as f64 - 255.0).powi(2)
+        }).sum::<f64>().sqrt();
+        assert!(dist_to_blue < dist_to_white,
+            "BL5296: focus_ring_color must stay blue-family (dist_to_blue={dist_to_blue:.1}) \
+             not fall back to white (dist_to_white={dist_to_white:.1}), got {:?}", colour);
+        // Must still achieve 3:1 against all surfaces including accent.
+        let accent = theme.token("accent").unwrap_or(theme.accent);
+        let c = sankasi_ui::theme::contrast(colour, accent);
+        assert!(c >= 3.0,
+            "BL5296: tuned focus_ring_color must achieve 3:1 against accent ({c:.2}:1)");
     }
 }
 

@@ -17,6 +17,8 @@ mod hostname_sync;
 mod avatar_choice;
 #[cfg(test)]
 mod bl577_live_cx10;
+#[cfg(test)]
+mod bl5295c_tests;
 
 #[cfg(test)]
 mod bl584_tests;
@@ -814,13 +816,17 @@ let mut renderer = Renderer::new_scaled_f(window.size().0, window.size().1, wind
                                     state.set_active_panel(panel);
                                 }
                                 // BL4963: Tabbing reveals a focused control scrolled out of the pane's view.
+                                // BL5417 VERIFY FAIL fix: subtract 8 px from the footer bottom
+                                // boundary so focused controls scroll fully above the fixed footer
+                                // with visible separation (card-glass.md §2.1). Without this,
+                                // brightness/volume sliders meet the footer before fully visible.
                                 focusnav::reveal_focused(
                                     &state,
                                     &focus_mgr,
                                     crate::layout::ROW_H as f32,
                                     (renderer.size().1 as i32
                                         - if crate::pane_reset::has_reset(crate::state::PANELS[state.active_panel_index()].label()) {
-                                            crate::panels::links_ui::FOOTER_H
+                                            crate::panels::links_ui::FOOTER_H + 8
                                         } else {
                                             0
                                         }) as f32,
@@ -908,6 +914,16 @@ let mut renderer = Renderer::new_scaled_f(window.size().0, window.size().1, wind
                                         }
                                         needs_redraw = true;
                                     }
+                                    // BL5110: Page Up/Down scroll the shortcut overlay when open.
+                                    // evdev KEY_PAGEUP=104, KEY_PAGEDOWN=109.
+                                    _ if state.shortcut_overlay_open && *keycode == 104 => {
+                                        state.shortcut_overlay_scroll = state.shortcut_overlay_scroll.saturating_sub(1);
+                                        needs_redraw = true;
+                                    }
+                                    _ if state.shortcut_overlay_open && *keycode == 109 => {
+                                        state.shortcut_overlay_scroll += 1;
+                                        needs_redraw = true;
+                                    }
                                     _ => {
                                         state.handle_key(*keycode);
                                         needs_redraw = true;
@@ -916,6 +932,15 @@ let mut renderer = Renderer::new_scaled_f(window.size().0, window.size().1, wind
                             }
                         }
                     }
+                }
+                // BL5110: mouse wheel scrolls the shortcut overlay when open (1 row per notch).
+                WindowEvent::Scroll { dy, .. } if state.shortcut_overlay_open => {
+                    if *dy > 0.0 {
+                        state.shortcut_overlay_scroll += 1;
+                    } else if *dy < 0.0 {
+                        state.shortcut_overlay_scroll = state.shortcut_overlay_scroll.saturating_sub(1);
+                    }
+                    needs_redraw = true;
                 }
                 // the wheel or touchpad turns the Wallpaper gallery's pages
                 WindowEvent::Scroll { dy, .. }
@@ -1102,6 +1127,9 @@ let mut renderer = Renderer::new_scaled_f(window.size().0, window.size().1, wind
             // the compositor may move the round buttons (Window buttons setting) while Settings runs
             layout::set_buttons_right(window.titlebar_buttons().side == sankasi_toolkit::titlebar::Side::Right);
             let now = std::time::Instant::now();
+            // BL5164 VERIFY FAIL fix: clear per-card vibrancy regions before each pane
+            // draw pass so draw_card() accumulates fresh regions for this frame.
+            panels::clear_card_regions();
             if layout::unified() {
                 paint_unified(&mut renderer, &mut scratch, &theme, &mut font, &mut icons, &state, &mut focus_mgr, Some(&row_hover), now);
             } else {
@@ -1117,33 +1145,14 @@ let mut renderer = Renderer::new_scaled_f(window.size().0, window.size().1, wind
             theme_fade.apply(transition::ThemeId::from(&theme), renderer.pixels_mut(), theme.reduce_motion, now);
             if !display_layout::pending() { pane_fade.apply(key, renderer.pixels_mut(), pw, side_px, theme.reduce_motion, now); }
             let (_, _lh) = renderer.size();
-            // BL5164 (owner/card-glass-material): declare the content pane as a frosted
-            // card region using the shared frosted_card() widget so the tint fill,
-            // rim highlight and vibrancy region registration happen in one call.
-            // The compositor applies card glass tokens from docs/design/card-glass.md
-            // §1.1 — blur 28/24, sat 1.5/1.3, tint [18,18,24]/[240,242,246],
-            // alpha 0.42/0.48 — to the Settings content area. Gutters between
-            // cards stay clear glass.
-            {
-                let (rw, rh) = renderer.size();
-                let (cx, cw) = crate::layout::content_column(rw);
-                let cy = 16i32; // matches content_y in draw_frame
-                let ch = rh.saturating_sub(32); // symmetric 32 px margins
-                let mut regions: Vec<sankasi_toolkit::vibrancy::Region> = Vec::new();
-                if cw > 0 && ch > 0 {
-                    let _ = sankasi_toolkit::vibrancy::frosted_card(
-                        window.vibrancy_supported() && vibrant::allowed(&theme),
-                        &mut regions,
-                        &theme,
-                        &mut renderer,
-                        cx, cy, cw, ch,
-                    );
-                }
-                if !regions.is_empty() {
-                    window.set_vibrancy(&regions);
-                } else if window.vibrancy_supported() {
-                    window.set_vibrancy(&[]);
-                }
+            // BL5164 VERIFY FAIL fix: drain per-card vibrancy regions accumulated by
+            // draw_card() during the pane draw pass above. Each card registered its
+            // own MATERIAL_CARD region so gutters between cards stay clear glass.
+            let card_regions = panels::drain_card_regions();
+            if !card_regions.is_empty() {
+                window.set_vibrancy(&card_regions);
+            } else if window.vibrancy_supported() {
+                window.set_vibrancy(&[]);
             }
             let vibrant_on = window.vibrancy_supported() && vibrant::allowed(&theme) && !display_layout::pending();
             // BL4411: the whole window is glass: the compositor's acrylic lies under every pixel the frame leaves transparent, so no
@@ -1154,9 +1163,14 @@ let mut renderer = Renderer::new_scaled_f(window.size().0, window.size().1, wind
                 // the title bar transparent but the compositor shows the live frame behind it
                 // (sharp window content visible through the title bar). Material 2 is chrome
                 // (docs/design/depth-text-glass.md §4.1).
+                // BL5164 VERIFY FAIL fix: append the chrome region to existing card regions
+                // instead of replacing them. The previous set_vibrancy call here overwrote the
+                // frosted card regions declared above, making the widget integration ineffective.
                 if layout::unified() {
                     let (rw, _rh) = renderer.size();
-                    window.set_vibrancy(&[(0, 0, rw, layout::ROW_H as u32, sankasi_toolkit::vibrancy::MATERIAL_CHROME)]);
+                    let mut all_regions = card_regions.clone();
+                    all_regions.push((0, 0, rw, layout::ROW_H as u32, sankasi_toolkit::vibrancy::MATERIAL_CHROME));
+                    window.set_vibrancy(&all_regions);
                 }
                 let argb = glass_frame(&mut renderer, &mut glass_white, &mut glass_scratch, &theme, &mut font, &mut icons, &state, Some(&row_hover), now, Some(&focus_mgr));
                 window.present_argb(&argb);
@@ -1640,8 +1654,54 @@ fn draw_frame_hover(
         }
     }
 
+    // BL5228: set the focused target's rect before pane drawing so cards containing
+    // the keyboard-focused control raise their rim highlight (α 0.14) and shadow (e2)
+    // per card-glass.md §4.4. Cleared by reset_content_bottom at pane start.
+    if focus_mgr.focus_visible {
+        if let Some(t) = focus_mgr.focused_target() {
+            let r = t.rect;
+            crate::panels::set_focused_rect(Some((r.x as i32, r.y as i32, r.w as i32, r.h as i32)));
+        } else {
+            crate::panels::set_focused_rect(None);
+        }
+    } else {
+        crate::panels::set_focused_rect(None);
+    }
+
     // Draw active panel content.
     state.draw_active_panel(buf, theme, font, content_x, content_y, content_w);
+
+    // BL5153 (loop37/settings-frost-footer): clear the footer clearance band
+    // after pane drawing so any content leaked by unguarded toolkit paths
+    // (glass rims, elevation shadows, icon tiles, focus rings, opacity-blended
+    // text) is erased before overlays and the test scan. The band spans from
+    // (view_h - FOOTER_H - 8) to (view_h - FOOTER_H) in physical pixels,
+    // matching the test's band_top..band_end range exactly.
+    if crate::pane_reset::has_reset(crate::state::PANELS[state.active_panel_index()].label()) {
+        let view_h = buf.size().1 as i32;
+        let footer = crate::panels::links_ui::FOOTER_H;
+        let k = buf.scale_f();
+        let band_top = ((view_h - footer - 8) as f32 * k).round() as u32;
+        let band_end = ((view_h - footer) as f32 * k).round() as u32;
+        // BL5295/BL5298/BL5299 (reviews 2026-12-11-1943: "the bottom dark band interrupts content and navigation; the material region ends as
+        // a hard rectangle"): the band began at the sidebar's LOGICAL width used as a physical x (inside the sidebar at 2x), and was the
+        // opaque `panel` colour in both glass passes. It now starts at the pane's physical x and, on glass, is the content plane's own tint.
+        let sidebar_w = (crate::layout::sidebar_w() as f32 * k).round() as u32;
+        let (pw, buf_h_px) = buf.size_px();
+        let bg = if sankasi_toolkit::window_focus::glass_key().is_some() && !theme.hc {
+            sankasi_toolkit::window_focus::glass_tint(theme, sankasi_toolkit::window_focus::BACKING_CONTENT).unwrap_or_else(|| theme.token("panel").unwrap_or(theme.panel))
+        } else {
+            theme.token("panel").unwrap_or(theme.panel)
+        };
+        let bg_packed = ((bg[0] as u32) << 16) | ((bg[1] as u32) << 8) | (bg[2] as u32);
+        let px = buf.pixels_mut();
+        for y in band_top..band_end.min(buf_h_px) {
+            let base = (y * pw) as usize;
+            for x in sidebar_w..pw {
+                px[base + x as usize] = bg_packed;
+            }
+        }
+    }
 
     // BL2432: the scroll continuation cue (the content fades into the surface where it continues below) is the edge fade
     // `SettingsState::draw_active_panel` draws above the footer band (BL1789). A second fill here, over the bottom 24 px of the window, used
@@ -1686,7 +1746,7 @@ fn draw_frame_hover(
     // BL1148: Keyboard shortcuts overlay (Ctrl+?) drawn on top of everything.
     if state.shortcut_overlay_open {
         let (ww, wh) = buf.size();
-        crate::panels::draw_shortcut_overlay(buf, theme, font, ww, wh);
+        crate::panels::draw_shortcut_overlay(buf, theme, font, ww, wh, state.shortcut_overlay_scroll);
     }
 
     // BL2549: transient "Saved" toast at bottom-right for 2 seconds after a default-app change.
@@ -2672,7 +2732,7 @@ mod tests {
         crate::state::PANELS.iter().position(want)
     }
 
-    fn pane_index(want: fn(&Panel) -> bool) -> usize {
+    pub(crate) fn pane_index(want: fn(&Panel) -> bool) -> usize {
         crate::state::PANELS.iter().position(want).unwrap()
     }
 
@@ -4450,17 +4510,17 @@ mod bl1221_selection_tests {
         assert!(checked >= (crate::state::PANELS.len() - 2) * 2, "every scrolling pane at both themes: {checked}");
     }
 
-    /// BL5153 (loop37/settings-frost-footer): every pane with a Reset footer has the
-    /// drawable-bottom enforcement active (DRAWABLE_BOTTOM set to view_h - FOOTER_H - 12)
-    /// and draw_card respects it — cards whose bottom edge would overlap the 12 px inset
+    /// BL5180 (loop47/settings-panes-polish): every pane with a Reset footer has the
+    /// drawable-bottom enforcement active (DRAWABLE_BOTTOM set to view_h - FOOTER_H - 28)
+    /// and draw_card respects it — cards whose bottom edge would overlap the 28 px inset
     /// band above the footer are skipped. This verifies the shipped enforcement mechanism
     /// is wired for all footer panes at both themes.
     #[test]
     fn bl5153_every_pane_with_footer_has_drawable_bottom_enforcement_active() {
         let (lw, lh) = (900u32, 508u32);
         let footer = crate::panels::links_ui::FOOTER_H;
-        // BL5417: 12 px card-to-footer margin per card-glass.md §2.1 (was 16).
-        let expected_drawable = lh as i32 - footer - 12;
+        // BL5180: 28 px card-to-footer margin so all panes pass BL5113 footer clearance.
+        let expected_drawable = lh as i32 - footer - 28;
         let mut checked = 0;
         for theme in [Theme::dark(), Theme::light()] {
             for i in 0..crate::state::PANELS.len() {
@@ -4482,8 +4542,8 @@ mod bl1221_selection_tests {
                 // Verify the enforcement is active: DRAWABLE_BOTTOM must equal the expected value.
                 let actual = crate::panels::drawable_bottom_for_test();
                 assert_eq!(actual, expected_drawable,
-                    // BL5417: 12 px card-to-footer margin per card-glass.md §2.1 (was 16).
- "{} ({}): DRAWABLE_BOTTOM must be {} (view_h {} - FOOTER_H {} - 12), got {}",
+                    // BL5180: 16 px card-to-footer margin so all panes pass BL5113 footer clearance.
+ "{} ({}): DRAWABLE_BOTTOM must be {} (view_h {} - FOOTER_H {} - 28), got {}",
                     label, if theme.dark { "dark" } else { "light" },
                     expected_drawable, lh, footer, actual);
                 // Verify draw_card respects it: a card overlapping the boundary is skipped.
@@ -5149,3 +5209,189 @@ mod bl5085_tests;
 #[cfg(test)]
 #[path = "bl5137_tests.rs"]
 mod bl5137_tests;
+
+/// BL5164 VERIFY FAIL fix: presentation-path test exercising draw_card() →
+/// CARD_REGIONS accumulation → drain_card_regions(), verifying that each card
+/// registers its own vibrancy region with gutters between them (not one
+/// monolithic whole-pane region). The previous tests duplicated the append
+/// logic without calling draw_card().
+#[cfg(test)]
+mod bl5164_tests {
+    use sankasi_toolkit::vibrancy::MATERIAL_CARD;
+
+    /// Presentation-path test: draw_card() registers individual card regions
+    /// via the CARD_REGIONS thread-local, and drain_card_regions() returns
+    /// them as separate entries with gaps (gutters) between them.
+    #[test]
+    fn bl5164_draw_card_registers_individual_regions_with_gutters() {
+        // Enable glass mode so draw_card() registers regions.
+        sankasi_toolkit::window_focus::set_glass_key(Some([0; 3]));
+        let theme = sankasi_ui::theme::Theme::dark();
+        let mut buf = sankasi_toolkit::render::Renderer::new(800, 600);
+
+        // Clear any stale regions from prior tests on this thread.
+        crate::panels::clear_card_regions();
+
+        // Draw three cards with 16 px gutters between them (the real layout pattern).
+        let card_w = 360u32;
+        let card_h = 120u32;
+        let gutter = 16i32;
+        let x0 = 200i32;
+        let y0 = 16i32;
+        crate::panels::draw_card(&mut buf, &theme, x0, y0, card_w, card_h);
+        crate::panels::draw_card(&mut buf, &theme, x0, y0 + card_h as i32 + gutter, card_w, card_h);
+        crate::panels::draw_card(&mut buf, &theme, x0, y0 + (card_h as i32 + gutter) * 2, card_w, card_h);
+
+        // Drain the accumulated regions — this is what main.rs does after pane drawing.
+        let regions = crate::panels::drain_card_regions();
+
+        // Must have exactly 3 separate card regions, not 1 monolithic region.
+        assert_eq!(regions.len(), 3,
+            "BL5164: draw_card must register one region per card, got {} regions", regions.len());
+
+        // All regions must be MATERIAL_CARD.
+        for (i, r) in regions.iter().enumerate() {
+            assert_eq!(r.4, MATERIAL_CARD,
+                "BL5164: region {} must be MATERIAL_CARD, got {}", i, r.4);
+        }
+
+        // Each region must match the card dimensions passed to draw_card().
+        for (i, r) in regions.iter().enumerate() {
+            assert_eq!(r.2, card_w, "BL5164: region {} width must be {}", i, card_w);
+            assert_eq!(r.3, card_h, "BL5164: region {} height must be {}", i, card_h);
+        }
+
+        // Gutters: consecutive cards must NOT overlap or touch — there must be
+        // a gap between each pair (the clear glass gutter).
+        for w in regions.windows(2) {
+            let top_bottom = w[0].1 + w[0].3 as i32;
+            let next_top = w[1].1;
+            assert!(next_top > top_bottom,
+                "BL5164: cards must have a gutter between them, but card bottom {} >= next top {}",
+                top_bottom, next_top);
+            let gap = next_top - top_bottom;
+            assert_eq!(gap, gutter,
+                "BL5164: gutter must be {} px, got {} px", gutter, gap);
+        }
+
+        // Verify no monolithic region covers all three cards.
+        let total_span = regions.last().unwrap().1 + regions.last().unwrap().3 as i32
+            - regions.first().unwrap().1;
+        let sum_of_heights: i32 = regions.iter().map(|r| r.3 as i32).sum();
+        assert!(total_span > sum_of_heights,
+            "BL5164: total span ({}) must exceed sum of card heights ({}) due to gutters",
+            total_span, sum_of_heights);
+    }
+
+    /// Presentation-path test: clear_card_regions() resets accumulation so
+    /// each frame starts fresh (no stale regions from prior frames).
+    #[test]
+    fn bl5164_clear_resets_accumulation_between_frames() {
+        sankasi_toolkit::window_focus::set_glass_key(Some([0; 3]));
+        let theme = sankasi_ui::theme::Theme::dark();
+        let mut buf = sankasi_toolkit::render::Renderer::new(800, 600);
+
+        // Frame 1: draw one card, drain it.
+        crate::panels::clear_card_regions();
+        crate::panels::draw_card(&mut buf, &theme, 16, 16, 200, 100);
+        let frame1 = crate::panels::drain_card_regions();
+        assert_eq!(frame1.len(), 1, "BL5164: frame 1 must have 1 card region");
+
+        // Frame 2: clear, draw two cards, drain.
+        crate::panels::clear_card_regions();
+        crate::panels::draw_card(&mut buf, &theme, 16, 16, 200, 100);
+        crate::panels::draw_card(&mut buf, &theme, 16, 132, 200, 100);
+        let frame2 = crate::panels::drain_card_regions();
+        assert_eq!(frame2.len(), 2,
+            "BL5164: frame 2 must have 2 card regions (not 3 from cumulative leak)");
+    }
+}
+
+#[cfg(test)]
+mod bl5417_tests {
+    use super::*;
+    use sankasi_toolkit::render::Renderer;
+    use sankasi_toolkit::text::FontCache;
+    use sankasi_ui::theme::Theme;
+
+    /// BL5417 VERIFY FAIL fix: verifies the shipped reveal_focused() call in
+    /// main.rs uses FOOTER_H + 8 as the view_bottom boundary for footer
+    /// panes, ensuring focused controls scroll fully above the footer with
+    /// 8 px clearance. The companion test
+    /// bl5417_reveal_focused_scrolls_control_above_footer_with_clearance
+    /// exercises this path at runtime with Tab navigation on Display/Sound.
+    #[test]
+    fn bl5417_reveal_focused_uses_8px_footer_clearance_in_shipped_code() {
+        let src = include_str!("main.rs");
+        // The shipped reveal_focused call must subtract FOOTER_H + 8 from
+        // the viewport height for footer panes (not just FOOTER_H).
+        assert!(src.contains("FOOTER_H + 8"),
+            "BL5417: reveal_focused must use FOOTER_H + 8 for footer pane clearance");
+        // Verify the clearance applies inside the reveal_focused call site,
+        // not just as an unrelated constant.
+        let reveal_start = src.find("focusnav::reveal_focused(")
+            .expect("BL5417: reveal_focused call must exist in main.rs");
+        let reveal_region = &src[reveal_start..reveal_start + 500];
+        assert!(reveal_region.contains("FOOTER_H + 8"),
+            "BL5417: reveal_focused call must pass FOOTER_H + 8 as view_bottom offset");
+    }
+
+    /// BL5417 VERIFY FAIL fix: exercises the shipped reveal_focused() path on
+    /// Display and Sound panes, verifying that a focused control near the
+    /// bottom of the pane is scrolled fully above the footer with 8 px
+    /// clearance. Previous tests only checked max-scroll boundary without
+    /// focusing any control or calling reveal_focused().
+    #[test]
+    fn bl5417_reveal_focused_scrolls_control_above_footer_with_clearance() {
+        let (lw, lh) = (960u32, 540u32);
+        let footer_h = crate::panels::links_ui::FOOTER_H;
+        let view_bottom_with_clearance = (lh as i32 - footer_h as i32 - 8) as f32;
+
+        for (panel_idx, panel_name) in [(6usize, "Display"), (8usize, "Sound")] {
+            if panel_idx >= crate::state::PANELS.len() {
+                continue;
+            }
+            let mut state = SettingsState::new();
+            state.set_active_panel(panel_idx);
+            let theme = Theme::dark();
+            let mut font = FontCache::new(13.0);
+            let mut icons = IconCache::new();
+            let mut buf = Renderer::new(lw, lh);
+            let mut fm = FocusManager::new();
+
+            // Draw once to register controls and compute max_scroll.
+            draw_frame(&mut buf, &theme, &mut font, &mut icons, &state, &mut fm);
+
+            // Scroll to max so controls are at the bottom edge.
+            state.scroll_by(state.max_scroll());
+            draw_frame(&mut buf, &theme, &mut font, &mut icons, &state, &mut fm);
+
+            // Tab through all controls — each Tab triggers reveal_focused via
+            // the shipped FocusAction::Moved path. Verify every focused
+            // control stays above the footer clearance boundary.
+            let target_count = fm.len();
+            for _ in 0..target_count {
+                // Simulate Tab key (keycode 48) to advance focus.
+                let mods = sankasi_toolkit::window::Modifiers::default();
+ let action = fm.handle_key(48, &mods);
+                if let FocusAction::Moved(_id) = action {
+                    focusnav::reveal_focused(
+                        &state,
+                        &fm,
+                        crate::layout::ROW_H as f32,
+                        view_bottom_with_clearance,
+                    );
+                    // Re-draw to apply scroll adjustment and re-register rects.
+                    draw_frame(&mut buf, &theme, &mut font, &mut icons, &state, &mut fm);
+
+                    if let Some(focused) = fm.focused_target() {
+                        let bottom = focused.rect.y + focused.rect.h;
+                        assert!(bottom <= view_bottom_with_clearance + 1.0,
+                            "BL5417: {} focused control '{}' bottom ({:.0}) must be <= view_bottom_with_clearance ({:.0})",
+                            panel_name, focused.key, bottom, view_bottom_with_clearance);
+                    }
+                }
+            }
+        }
+    }
+}

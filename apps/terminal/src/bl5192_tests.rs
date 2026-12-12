@@ -155,3 +155,50 @@ fn bl5192_text_background_uses_frosted_card_for_contrast() {
         "BL5192: terminal backing ({BACKING_TERMINAL_CANVAS}) must exceed sidebar backing ({BACKING_SIDEBAR}) for text contrast"
     );
 }
+/// BL5192: behavioral render test exercising the shipped draw_bar_in path
+/// (not manually recreated fill_round + fill_rect). Creates a TabManager with
+/// one active tab, calls draw_bar_in, and verifies the bottom 2 px of the
+/// active tab contain the accent colour — proving the shipped draw_tab
+/// renders the accent indicator on the real rendering pipeline.
+#[test]
+fn bl5192_shipped_draw_bar_renders_active_tab_accent_indicator() {
+    use crate::tabs::TabManager;
+    use crate::config::TermConfig;
+
+    let theme = Theme::dark();
+    let mut buf = Renderer::new(800, 60);
+    let config = TermConfig::default();
+    let mut tabs = TabManager::new(&config);
+    // Add a second tab so the first is active (index 0) and has layout.
+    tabs.new_tab(&config);
+    tabs.new_tab(&config);
+    // new_tab activates the new tab: make tab 0 the active one explicitly
+    tabs.set_active(0);
+    assert_eq!(tabs.active_index(), 0, "BL5192: tab 0 must be active");
+
+    let now = std::time::Instant::now();
+    let strip_fill = theme.token("surface").unwrap_or(theme.panel);
+    // Call the shipped entry point — this exercises draw_tab internally.
+    crate::titlerow::draw_bar_in(&mut buf, &theme, &tabs, None, now, 8, strip_fill);
+
+    // The active tab's accent bar is at TAB_TOP + TAB_H - 2, 2 px tall.
+    let bar_y = crate::titlerow::TAB_TOP + crate::tabs::TAB_H as i32 - 2;
+    let accent = theme.token("accent").unwrap_or([0, 120, 255]);
+    let accent_u32 = sankasi_toolkit::render::rgb_to_u32(accent);
+    let px = buf.pixels();
+    let k = buf.scale_f() as i32;
+    let w = 800i32 * k;
+    let at = |lx: i32, ly: i32| px[((ly * k + k / 2) * w + lx * k + k / 2) as usize];
+
+    // Sample three points across the active tab's accent bar width.
+    // The first tab starts at strip_inset (8 px) and extends ~180 px.
+    let tab_start = 8i32;
+    for dx in [20i32, 60, 100] {
+        let p = at(tab_start + dx, bar_y + 1);
+        assert_eq!(
+            p, accent_u32,
+            "BL5192: shipped draw_bar_in must render accent bar at dx={dx} \
+             (got {p:08x}, expected accent {accent_u32:08x})"
+        );
+    }
+}

@@ -80,7 +80,8 @@ def overview_open(rep):
     """BL4723: whether the window overview is open — the inspect tree carries an
     `Overview` group (role group, name Overview, with a Windows list) only while
     it is up (compositor/src/shell/overview.rs a11y)."""
-    tree = rep.get("tree") or {}
+    # BL5589: the compositor now puts the Overview group under `window_management`; older reports carried it under `tree`
+    tree = [rep.get("tree") or {}, rep.get("window_management") or {}]
 
     def find(node):
         if isinstance(node, dict):
@@ -94,6 +95,24 @@ def overview_open(rep):
     return find(tree)
 
 
+def desk_state():
+    """The compositor's desk-state.json (what the window manager did), asked for with a request file; {} when it does not answer."""
+    import time
+    d = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/run/user/%d" % os.getuid(), "sankasi")
+    req, res = os.path.join(d, "desk-state.request"), os.path.join(d, "desk-state.json")
+    try:
+        before = os.stat(res).st_mtime_ns if os.path.exists(res) else 0
+        open(req, "w").close()
+        for _ in range(20):
+            time.sleep(0.1)
+            if os.path.exists(res) and os.stat(res).st_mtime_ns != before:
+                with open(res) as f:
+                    return json.load(f)
+    except (OSError, ValueError):
+        pass
+    return {}
+
+
 def switcher_open(rep):
     """BL4798 (loop8/core-shell-switcher): whether the Alt+Tab window switcher is
     up — the inspect report carries a non-null `switcher` record (order + index)
@@ -102,6 +121,10 @@ def switcher_open(rep):
     `sankasi-switcher` popup namespace never succeeds and the tour grabbed the
     bare desktop after releasing Alt."""
     sw = rep.get("switcher")
+    if "switcher" not in rep:
+        # BL5589: the inspect report no longer carries the switcher record; the compositor answers it in desk-state.json (a request file in
+        # $XDG_RUNTIME_DIR/sankasi, honoured on a test machine: /etc/sankasi/test-input)
+        sw = desk_state().get("switcher")
     return isinstance(sw, dict) and bool(sw.get("order"))
 
 
@@ -115,10 +138,20 @@ def soverlay_open(rep):
     return isinstance(so, dict) and bool(so)
 
 
+def picker_open(rep):
+    """BL5430 fix: whether the lock screen user picker is open — the inspect
+    report carries session_lock.picker_open=true only while the picker is
+    visible (compositor/src/inspect.rs). The picker is a compositor-drawn
+    overlay, not a Wayland popup: waiting for a popup namespace never
+    succeeds and the tour captured the bare lock card instead."""
+    sl = rep.get("session_lock")
+    return isinstance(sl, dict) and bool(sl.get("picker_open"))
+
+
 def line(rep):
     stage = (rep.get("capture") or {}).get("stage", "idle")
     popups = sorted({b.get("namespace", "") for b in rep.get("bands", []) if b.get("namespace", "").startswith("sankasi-") and b.get("namespace") != "sankasi-top-bar"})
-    return "capture=%s tiles=%d overview=%d switcher=%d soverlay=%d popups=%s" % (stage, tiles(rep), 1 if overview_open(rep) else 0, 1 if switcher_open(rep) else 0, 1 if soverlay_open(rep) else 0, ",".join(popups) if popups else "-")
+    return "capture=%s tiles=%d overview=%d switcher=%d soverlay=%d picker=%d popups=%s" % (stage, tiles(rep), 1 if overview_open(rep) else 0, 1 if switcher_open(rep) else 0, 1 if soverlay_open(rep) else 0, 1 if picker_open(rep) else 0, ",".join(popups) if popups else "-")
 
 
 if __name__ == "__main__":

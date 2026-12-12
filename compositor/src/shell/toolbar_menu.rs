@@ -120,22 +120,37 @@ fn draw_menu(pixels: &mut [u8], w: u32, h: u32, state: &CompositorState, scale: 
         mh,
         [surface[0], surface[1], surface[2], a],
     );
-    for (bx, by, bw, bh) in [
-        (x, y, mw, s as u32),
-        (x, y + mh as i32 - s, mw, s as u32),
-        (x, y, s as u32, mh),
-        (x + mw as i32 - s, y, s as u32, mh),
-    ] {
-        fill_rect_blend(
-            pixels,
-            w,
-            h,
-            bx,
-            by,
-            bw,
-            bh,
-            [outline[0], outline[1], outline[2], 255],
+    // BL5590: the shared Liquid Glass edge (specular upper rim + lower inner
+    // shadow) replaces the old rectangular outline border so menus read as
+    // glass surfaces consistent with dialogs, popovers and the bar.
+    if !state.display_modes.reduced_transparency {
+        super::glass::liquid_edge_rrect(
+            pixels, w, h,
+            (x, y, mw, mh),
+            8.0 * s as f32,
+            "popover",
+            state.windows_dark,
+            1.0,
         );
+    } else {
+        // Reduced transparency: keep a simple outline for visibility.
+        for (bx, by, bw, bh) in [
+            (x, y, mw, s as u32),
+            (x, y + mh as i32 - s, mw, s as u32),
+            (x, y, s as u32, mh),
+            (x + mw as i32 - s, y, s as u32, mh),
+        ] {
+            fill_rect_blend(
+                pixels,
+                w,
+                h,
+                bx,
+                by,
+                bw,
+                bh,
+                [outline[0], outline[1], outline[2], 255],
+            );
+        }
     }
     let hover = (
         state.cursor_position.0 as i32,

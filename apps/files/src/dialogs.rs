@@ -895,18 +895,45 @@ impl std::fmt::Debug for UnlockDialog {
     }
 }
 
-/// BL418: a simple error dialog with a title and message, dismissed with Escape or Enter.
+/// BL418/BL5568: error dialog with title, message, optional expandable details
+/// and diagnostics copy button. Dismissed with Escape or Enter.
 #[derive(Clone, Debug)]
 pub struct ErrorDialog {
     pub title: String,
     pub message: String,
+    /// BL5568: expandable technical details (stack trace, raw error, etc.).
+    /// Shown behind a "Show details" / "Hide details" toggle when present.
+    pub details: Option<String>,
     /// BL1915: the text Copy diagnostics puts on the clipboard (none: no button).
     pub diagnostics: Option<String>,
+    /// BL5568: whether the details section is currently expanded.
+    pub details_expanded: bool,
 }
 
 impl ErrorDialog {
     pub fn plain(title: impl Into<String>, message: impl Into<String>) -> Self {
-        Self { title: title.into(), message: message.into(), diagnostics: None }
+        Self {
+            title: title.into(),
+            message: message.into(),
+            details: None,
+            diagnostics: None,
+            details_expanded: false,
+        }
+    }
+
+    /// BL5568: create an error dialog with expandable technical details.
+    pub fn with_details(
+        title: impl Into<String>,
+        message: impl Into<String>,
+        details: impl Into<String>,
+    ) -> Self {
+        Self {
+            title: title.into(),
+            message: message.into(),
+            details: Some(details.into()),
+            diagnostics: None,
+            details_expanded: false,
+        }
     }
 }
 

@@ -9,11 +9,12 @@ fn bl3964_history_and_utilities_labels_head_their_groups_with_a_12px_top_margin(
     s.tools_expanded = true;
     let heads = s.group_headers();
     let names: Vec<&str> = heads.iter().map(|h| h.1).collect();
-    assert_eq!(names, ["HISTORY", "UTILITIES"], "the built-in rows are grouped under HISTORY and UTILITIES");
-    assert_eq!(s.places[heads[0].0].label, "Recent");
+    // BL5291 (coordinator follow-up, newer): HISTORY and UTILITIES became Locations (led by Trash) and Tools; Recent and Starred are Favourites.
+    assert_eq!(names, ["Locations", "Tools"], "the built-in rows are grouped under Locations and Tools");
+    assert_eq!(s.places[heads[0].0].label, "Trash");
     assert_eq!(s.places[heads[1].0].label, "Overview");
-    // 12 top margin + 14 label line + 4 to the rows
-    assert_eq!(GROUP_HEADER_H, 12 + 14 + 4);
+    // BL5291 (loop #7, newer than loop #4): 18 top margin + 14 label line + 12 to the rows
+    assert_eq!(GROUP_HEADER_H, 18 + 14 + 12);
     // the row slot below a label moves down by one label height per label above it
     assert_eq!(s.group_offset(heads[0].0 - 1), 0);
     assert_eq!(s.group_offset(heads[0].0), GROUP_HEADER_H);
@@ -26,17 +27,19 @@ fn bl3964_row_hit_testing_follows_the_labels() {
     let mut s = Sidebar::new();
     let heads = s.group_headers();
     for i in 0..s.collections_start() {
-        let top = i as i32 * 36 + s.group_offset(i);
+        let top = i as i32 * STANDARD_ROW_H + s.group_offset(i);
         assert_eq!(s.place_row_at(top), Some(i), "row {i} top");
-        assert_eq!(s.place_row_at(top + 35), Some(i), "row {i} bottom");
+        assert_eq!(s.place_row_at(top + STANDARD_ROW_H - 1), Some(i), "row {i} bottom");
     }
     // a label strip belongs to no row
-    let strip = heads[0].0 as i32 * 36 + s.group_offset(heads[0].0 - 1);
+    let strip = heads[0].0 as i32 * STANDARD_ROW_H + s.group_offset(heads[0].0 - 1);
     assert_eq!(s.place_row_at(strip), None);
     assert_eq!(s.place_row_at(strip + GROUP_HEADER_H - 1), None);
     assert_eq!(s.place_row_at(strip + GROUP_HEADER_H), Some(heads[0].0));
     // clicking the middle of Recent selects Recent
-    let y = 24 + 12 + heads[0].0 as i32 * 36 + s.group_offset(heads[0].0) + 18;
+    // BL5291 (coordinator): Recent is a Favourite now (no HISTORY header), so its row is found by path.
+    let recent = s.places_for_test().iter().position(|(_, p)| p.to_string_lossy() == "sankasi://recent").unwrap();
+    let y = 24 + 12 + recent as i32 * STANDARD_ROW_H + s.group_offset(recent) + STANDARD_ROW_H / 2;
     let p = s.click(y);
     assert_eq!(p.as_deref(), Some("sankasi://recent"));
 }
@@ -51,13 +54,14 @@ fn bl3964_labels_are_painted_in_the_overline_role() {
     let heads = s.group_headers();
     // BL4837: the muted ink the labels paint is tuned to 4.5:1 against the
     // sidebar card backing, so the expectation uses the same tune as draw.
-    let surface = theme.token("sidebar_card").unwrap_or_else(|| sidebar_card_fallback(&theme));
-    let muted = sankasi_toolkit::render::rgb_to_u32(sankasi_ui::theme::tune_contrast(theme.token("mut").unwrap_or(theme.mut_), surface, 4.5));
+    // BL5291 (newer than BL4837): the headings are theme.fg (not the muted ink) in the Caption role, for contrast on pale wallpaper.
+    let muted = sankasi_toolkit::render::rgb_to_u32(theme.fg);
     for (k, (idx, _)) in heads.iter().enumerate() {
-        let label_y = 24 + 12 + *idx as i32 * 36 + k as i32 * GROUP_HEADER_H + 12;
+        let label_y = 24 + 12 + *idx as i32 * STANDARD_ROW_H + k as i32 * GROUP_HEADER_H + 12;
         let n = (label_y..label_y + 14).flat_map(|y| (24..120).map(move |x| (x, y))).filter(|&(x, y)| buf.pixels()[(y as u32 * 232 + x as u32) as usize] == muted).count();
         assert!(n > 20, "label {k} paints muted ink in its 14 px line ({n})");
     }
-    let r = sankasi_toolkit::typography::Role::Overline;
-    assert_eq!((r.size(), r.line(), r.weight()), (11.0, 14.0, 600), "overline role: 11/14, weight 600");
+    // BL5291 (newer): section headings use the Caption role, not Overline (asserted structurally in sidebar.rs bl5291 tests).
+    let r = sankasi_toolkit::typography::Role::Caption;
+    assert!(r.size() >= 11.0 && r.weight() >= 500, "caption role is at least the overline size and weight");
 }

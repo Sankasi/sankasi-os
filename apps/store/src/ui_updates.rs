@@ -13,7 +13,7 @@ use sankasi_ui::theme::Theme;
 use crate::state::{StoreState, Tab, UpdateHit};
 
 /// Sidebar width in pixels (matches mockup).
-const SIDEBAR_W: i32 = 200;
+const SIDEBAR_W: i32 = 220; // BL5597: the v3 sidebar width
 
 /// Give each version its own width budget. A long installed build ID must not
 /// push the entire available version out of the row. Keep identifying suffixes.
@@ -64,48 +64,10 @@ pub fn draw(
     let _selected = theme.token("selected").unwrap_or([0x27, 0x3A, 0x56]);
     let _ok = theme.ok;
 
-    // ── Sidebar ────────────────────────────────────────────────────────
     let sb_x = x_off;
     let sb_y = y_off;
-    // design pass: the glass sidebar (soft tint, hairline edge), as Settings and Files
-    crate::design::glass_sidebar(buf, theme, sb_x, sb_y, SIDEBAR_W as u32, height);
-
-    let search_bg = theme.token("input").unwrap_or(hover);
-    crate::design::blend_rounded(buf, sb_x + 12, sb_y + 12, 176, 32, 10.0, search_bg, 1.0);
-    dt(buf, font, sb_x + 28, sb_y + 22, "Search apps\u{2026}", muted);
-
-    let nav_items: &[(&str, Tab)] = &[
-        ("Discover", Tab::Browse),
-        ("Installed", Tab::Installed),
-        ("Updates", Tab::Updates),
-    ];
-    for (i, (label, tab)) in nav_items.iter().enumerate() {
-        let ny = sb_y + 56 + (i as i32 * 28);
-
-        if *tab == state.active_tab {
-            sankasi_toolkit::controls::draw_selected_row_solid(buf, theme, sb_x + 8, ny - 4, 184, 28);
-            dt(buf, font, sb_x + 24, ny, label, sankasi_toolkit::controls::selected_row_solid_fg(theme));
-        } else {
-            dt(buf, font, sb_x + 24, ny, label, secondary);
-        }
-        if *tab == Tab::Installed {
-            crate::design::installed_count_badge(
-                buf, theme, font, sb_x, ny, state.installed.len(),
-                if state.active_tab == Tab::Installed {
-                    sankasi_toolkit::controls::selected_row_solid_fg(theme)
-                } else {
-                    secondary
-                },
-            );
-        }
-    }
-    crate::ui_nav_badge::draw(buf, theme, font, sb_x, sb_y, state, std::time::Instant::now());
-    buf.fill_rect(sb_x + 12, sb_y + 144, 176, 1, line);
-    dt(buf, font, sb_x + 16, sb_y + 164, "CATEGORIES", muted);
-    let categories = ["Productivity", "Internet", "Graphics", "Media", "Development", "System"];
-    for (i, cat) in categories.iter().enumerate() {
-        dt(buf, font, sb_x + 24, sb_y + 186 + (i as i32 * 22), cat, secondary);
-    }
+    // BL5597: ONE sidebar on every page: the v3 one (search, PLACES, LIBRARY), no legacy painter under it
+    crate::v3_discover::draw_sidebar(buf, theme, font, sb_x, sb_y, height, state);
 
     // ── Main content: the update list, scrolled; the header band is drawn over it afterwards ──────────────
     let mx = x_off + SIDEBAR_W + 30;
@@ -622,7 +584,7 @@ mod tests {
         let none = frame(&s, &theme, 1200, 800);
         s.reboot_required = Some(vec!["libc6".into()]);
         let with = frame(&s, &theme, 1200, 800);
-        let marker = |b: &Renderer| (76..160).filter(|&y| rgb(b, 230 + 11, y) == warn).count();
+        let marker = |b: &Renderer| (76..160).filter(|&y| rgb(b, crate::browse_model::SIDEBAR_W + 30 + 11, y) == warn).count();
         assert!(marker(&with) > 15 && marker(&none) == 0, "the banner's marker bar: {} vs {}", marker(&with), marker(&none));
         // no updates: an empty state card, no Update All
         let e = state_with(vec![]);

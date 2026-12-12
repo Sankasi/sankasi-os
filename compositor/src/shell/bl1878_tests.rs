@@ -46,8 +46,11 @@ fn bl1878_a_popover_over_a_looping_video_re_blurs_and_changes_with_every_video_f
     // the popover's interior, clear of its edge
     let inside = Rect { x: 220, y: 170, width: 360, height: 260 };
     let mut s = scene(1, 0);
+    // BL5578: the frost samples the wallpaper cache (an empty one gives the uniform fallback fill), so the video is also the cached backdrop
+    crate::shell::backdrop_cache::inject_for_test(W, H, std::sync::Arc::new(video(0)));
     let mut last = crop(&capture_screenshot(&s).unwrap(), inside);
     for t in 1..=LOOP {
+        crate::shell::backdrop_cache::inject_for_test(W, H, std::sync::Arc::new(video(t)));
         crate::layer_shell::set_layer_buffer(&mut s, ShellSurfaceId(1), ClientBufferPixels { width: W, height: H, scale: 1, pixels: video(t) });
         let now = crop(&capture_screenshot(&s).unwrap(), inside);
         // the bar sweeps through and out of the popover's backdrop: wherever it is in or beside the panel the blur follows it
@@ -69,12 +72,13 @@ fn bl1878_a_popover_over_a_looping_video_re_blurs_and_changes_with_every_video_f
 fn bl1878_three_stacked_glass_surfaces_over_video_blur_twice_and_the_third_is_flat() {
     glass::clear_glass_cache();
     glass::reset_blur_passes();
-    let three = capture_screenshot(&scene(3, 2)).unwrap();
-    assert_eq!(glass::blur_passes(), 2, "two blur levels at most over the video, the third surface is flattened");
+    // BL5127/BL5137 raised the cap to three levels: three blur levels over the video, the fourth surface is flattened
+    let three = capture_screenshot(&scene(4, 2)).unwrap();
+    assert_eq!(glass::blur_passes(), 3, "three blur levels at most over the video, the fourth surface is flattened");
     // the third surface's interior shows no blurred detail of its own: it is the second level's output under a flat tint, so its contrast
     // equals that of the same place with only two surfaces below it
     glass::clear_glass_cache();
-    let two = capture_screenshot(&scene(2, 2)).unwrap();
+    let two = capture_screenshot(&scene(3, 2)).unwrap();
     let probe = Rect { x: 330, y: 250, width: 200, height: 4 };
     let spread = |f: &[u8]| { let c = crop(f, probe); let l: Vec<u8> = c.chunks_exact(4).map(|p| p[0]).collect(); *l.iter().max().unwrap() as i32 - *l.iter().min().unwrap() as i32 };
     let (s3, s2) = (spread(&three), spread(&two));

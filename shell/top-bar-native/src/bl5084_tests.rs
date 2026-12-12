@@ -88,3 +88,70 @@ fn bl5084_shape_model_holds_in_both_themes_without_overlap() {
         }
     }
 }
+
+/// BL5250: behavioral render test verifying the shipped tile grid drawing path
+/// produces liquid glass pixels — not just source-string assertions. Exercises
+/// draw_cc_tile_bg for Off tiles (card_glass_fill) and On tiles (white fill + rim),
+/// then verifies rendered pixel properties match liquid glass expectations.
+#[test]
+fn bl5250_tile_grid_renders_liquid_glass_pixels_via_shipped_path() {
+    use tiny_skia::Pixmap;
+    let theme = sankasi_ui::theme::Theme::dark();
+    let l = cc::layout(false);
+    // Render at 1x scale to verify actual pixel output from the shipped path.
+    let mut pm = Pixmap::new(cc::WIDTH as u32, l.height as u32).unwrap();
+    let data = cc::CcData { dark_mode: true, ..Default::default() };
+    // Draw every tile through the real shipped draw_cc_tile_bg path.
+    for (i, t) in cc::TILES.iter().enumerate() {
+        let r = l.tiles[i];
+        let st = data.tile_state(*t);
+        crate::draw::draw_cc_tile_bg(&mut pm, &r, st, false, theme.accent, theme.hover, theme.fg, 1.0);
+    }
+    // Verify Off tiles have translucent glass fill (card_glass_fill produces
+    // semi-transparent pixels, not opaque or fully transparent).
+    // Tile index 0 (Wifi) is typically On; find an Off tile for glass verification.
+    let off_tile_idx = cc::TILES.iter().enumerate()
+        .find(|(_, t)| data.tile_state(**t) == TileState::Off)
+        .map(|(i, _)| i)
+        .unwrap_or(1); // fallback to tile 1
+    let off_r = l.tiles[off_tile_idx];
+    // Sample centre of the Off tile — must have visible but translucent fill.
+    let cx = (off_r.x + off_r.w / 2.0) as u32;
+    let cy = (off_r.y + off_r.h / 2.0) as u32;
+    let centre_px = pm.pixel(cx, cy).unwrap();
+    assert!(centre_px.alpha() > 20,
+        "BL5250: Off tile centre must have visible glass fill (alpha={} too low)", centre_px.alpha());
+    assert!(centre_px.alpha() < 250,
+        "BL5250: Off tile centre must be translucent glass, not opaque (alpha={} too high)", centre_px.alpha());
+    // Verify On tiles have white fill with luminous rim.
+    let on_tile_idx = cc::TILES.iter().enumerate()
+        .find(|(_, t)| data.tile_state(**t) == TileState::On)
+        .map(|(i, _)| i)
+        .unwrap_or(0); // fallback to tile 0
+    let on_r = l.tiles[on_tile_idx];
+    let on_cx = (on_r.x + on_r.w / 2.0) as u32;
+    let on_cy = (on_r.y + on_r.h / 2.0) as u32;
+    let on_px = pm.pixel(on_cx, on_cy).unwrap().demultiply();
+    // Active tile centre must be white-filled (high RGB values).
+    assert!(on_px.red() > 200 && on_px.green() > 200 && on_px.blue() > 200,
+        "BL5250: On tile centre must be white-filled (got [{},{},{}])",
+        on_px.red(), on_px.green(), on_px.blue());
+    // Verify corner transparency at RADIUS — tile corners must be empty for rounded shape.
+    let corner_px = pm.pixel(off_r.x as u32, off_r.y as u32).unwrap();
+    assert_eq!(corner_px.alpha(), 0,
+        "BL5250: tile top-left corner must be transparent for RADIUS={} rounding", cc::RADIUS);
+}
+
+/// BL5250: vibrancy declaration test — the Control Centre popup declares
+/// MATERIAL_CARD vibrancy regions so the compositor applies backdrop blur.
+/// This verifies the shipped vibrancy path exists in draw.rs (not just tile drawing).
+#[test]
+fn bl5250_control_centre_declares_vibrancy_for_compositor_backdrop() {
+    let src = include_str!("draw.rs");
+    // The vibrancy declaration must cover ControlCentre popup kind.
+    assert!(src.contains("PopupKind::ControlCentre") && src.contains("vib.add"),
+        "BL5250: draw.rs must declare vibrancy regions for ControlCentre popup");
+    // Material 4 (MATERIAL_CARD) must be declared for the full popup area.
+    assert!(src.contains("vib.add(0, 0, pw as i32, ph as i32, 4)"),
+        "BL5250: ControlCentre must declare full-area MATERIAL_CARD vibrancy region");
+}

@@ -636,6 +636,7 @@ fn main() -> Result<()> {
         state.tick_power_feedback(now);
         state.temp_profile_tick();
         state.tick_network_link(now);
+        state.tick_net_connected(now);
         state.tick_calendar_nav(now);
         state.tick_network_tooltip();
         calloop::timer::TimeoutAction::ToDuration(Duration::from_millis(16))
@@ -853,6 +854,14 @@ mod bl3282_tests;
 mod bl3117_tests;
 #[cfg(test)]
 mod bl5561_tests;
+#[cfg(test)]
+mod bl5590_tests;
+#[cfg(test)]
+mod bl5591_tests;
+#[cfg(test)]
+mod bl5593_tests;
+#[cfg(test)]
+mod bl5289_tests;
 #[cfg(test)]
 mod bl2945_tests;
 #[cfg(test)]

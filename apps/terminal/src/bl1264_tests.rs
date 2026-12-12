@@ -56,7 +56,7 @@ fn bl1264_real_tab_pixels_follow_standard_timing_and_reduced_motion_does_not_rep
         for scale in [1., 1.5, 2.] {
             let (_, mut tabs) = fixture();
             let start = Instant::now();
-            let strip = theme.token("titlebar").unwrap_or(theme.panel);
+            let strip = theme.token("surface").unwrap_or(theme.panel);  // BL5222/BL5292 (newer than BL4108): the strip is the flat `surface` token (frosted on the glass pass), not `titlebar`
             let sel = theme.token("selected").unwrap_or(theme.panel);
             let accent = theme.token("accent").unwrap();
             render(&tabs, &theme, scale, start);
@@ -67,10 +67,10 @@ fn bl1264_real_tab_pixels_follow_standard_timing_and_reduced_motion_does_not_rep
             for ms in [0, 35, 70, 105, 140] {
                 let frame = render(&tabs, &theme, scale, start + Duration::from_millis(ms));
                 let e = standard(ms as f64 / 140.) as f32;
-                let want = |e: f32| mix(mix(strip, sel, e), accent, e);
-                for (tab_x, e) in [(x1, e), (x0, 1. - e)] {
+                // BL5192 / BL5223 (newer than BL4109's 140 ms cross-fade): the new active tab's accent bar shows AT ONCE (no fade); the old tab's
+                // fill still eases out by the complement of the standard curve, and it has no bar
+                for (tab_x, exp) in [(x1, accent), (x0, mix(strip, sel, 1. - e))] {
                     let got = underline_px(&frame, tab_x);
-                    let exp = want(e);
                     assert!((0..3).all(|c| got[c].abs_diff(exp[c]) <= 3),
                         "{}/{scale}x/{ms}ms tab at {tab_x}: underline {got:?} expected {exp:?} (standard ease, cross-fade)", if theme.dark {"dark"} else {"light"});
                 }

@@ -441,4 +441,63 @@ mod tests {
         assert_eq!(gutter_pixel[3], 0,
             "BL5169: area outside NC card must be transparent (clear gutter), got {:?}", gutter_pixel);
     }
+
+    /// BL5169 VERIFY FAIL fix: behavioral rendering test proving per-card
+    /// frost region declarations — two adjacent NC cards must have clear
+    /// (transparent) gutter pixels between them, not frosted. This verifies
+    /// that card_glass_fill is called per-card with correct bounds, not as
+    /// a single full-popup frost that bleeds into gutters.
+    #[test]
+    fn bl5169_nc_adjacent_cards_have_clear_gutter_between_them() {
+        // Render two notification cards stacked vertically in a taller pixmap.
+        let item1 = ItemView { app_name: "App1", summary: "First", body: "", age_secs: 5, read: false, ..Default::default() };
+        let item2 = ItemView { app_name: "App2", summary: "Second", body: "", age_secs: 10, read: true, ..Default::default() };
+        let pw: f32 = 360.0;
+        let scale: f32 = 2.0;
+        // Each simple card (1 body line, no actions, no reply) has card_bottom
+        // at top + 25 + NOTIF_BODY_LINE_H + 8. NOTIF_BODY_LINE_H is typically
+        // 16.0, so card_h ≈ 49 px. Use 56 px spacing to ensure a visible gap.
+        let card_spacing: f32 = 56.0;
+        let buf_h = (card_spacing * 2.0 + 20.0) as u32;
+        let mut pm = Pixmap::new((pw * scale) as u32, buf_h * scale as u32).unwrap();
+        let mut t = TextRenderer::new(13.0);
+        // Draw first card at y=4.0
+        draw_item(&mut pm, &mut t, &PAL, None, &item1, 4.0, pw, scale);
+        // Compute where card1 ends using notif_item_parts
+        let shape1 = crate::popover_data::ItemShape { body_lines: 1, actions: 0, reply: false };
+        let parts1 = crate::popover_data::notif_item_parts(pw, 4.0, shape1, &[]);
+        let card1_bottom = parts1.card_bottom;
+        // Draw second card below with a gap
+        let card2_top = card1_bottom + 8.0; // 8 px clear gutter per card-glass.md §2.1
+        draw_item(&mut pm, &mut t, &PAL, None, &item2, card2_top, pw, scale);
+
+        // Sample pixels in the gutter zone between card1 bottom and card2 top.
+        // The gutter should be fully transparent (alpha=0) — any frosted pixel
+        // here means card_glass_fill bled across the boundary.
+        let gutter_y_start = (card1_bottom * scale) as u32 + 1;
+        let gutter_y_end = (card2_top * scale) as u32;
+        let mid_x = (pw / 2.0 * scale) as u32;
+        let mut frosted_in_gutter = 0u32;
+        for gy in gutter_y_start..gutter_y_end {
+            let p = pm.pixel(mid_x, gy).unwrap();
+            if p.alpha() > 10 {
+                frosted_in_gutter += 1;
+            }
+        }
+        assert_eq!(frosted_in_gutter, 0,
+            "BL5169: gutter between adjacent NC cards must be clear (0 frosted pixels), \
+             found {} frosted pixels in y={}..{} — card_glass_fill is bleeding across card boundaries",
+            frosted_in_gutter, gutter_y_start, gutter_y_end);
+
+        // Also verify both cards themselves have glass fill (alpha > 80)
+        let card1_px = px(&pm_from_pixmap(&pm), 200.0, 30.0);
+        let card2_px = px(&pm_from_pixmap(&pm), 200.0, card2_top + 26.0);
+        assert!(card1_px[3] > 80,
+            "BL5169: card1 interior must have glass fill, got alpha={}", card1_px[3]);
+        assert!(card2_px[3] > 80,
+            "BL5169: card2 interior must have glass fill, got alpha={}", card2_px[3]);
+    }
+
+    /// Helper: wrap a Pixmap reference for the px() function which expects &Pixmap.
+    fn pm_from_pixmap(pm: &Pixmap) -> &Pixmap { pm }
 }

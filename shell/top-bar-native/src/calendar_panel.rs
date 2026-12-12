@@ -31,25 +31,14 @@ fn draw_analog_clock_header(
     theme: &sankasi_ui::theme::Theme,
     scale: f32,
 ) {
-    let now = chrono::Local::now();
-    // BL5319: analog clock reduced to 48px diameter (was 56px) to prevent cramping
-    // and distortion within the fixed CAL_ANALOG_HEADER_H while maintaining readability.
-    let clock_r = 24.0 * scale;
-    let clock_cx = pd::PAD + clock_r;
-    let clock_cy = y + h / 2.0;
-    let seconds_frac = if theme.reduce_motion {
-        now.second() as f32
-    } else {
-        now.second() as f32 + now.nanosecond() as f32 / 1_000_000_000.0
-    };
-    crate::analog_clock::draw_analog_clock(
-        pm, clock_cx, clock_cy, clock_r,
-        now.hour(), now.minute(), seconds_frac,
-        theme.fg, theme.accent, theme.panel, scale,
-    );
+    // BL5574/BL5580: the bar's own clock source, fixed under test, so a frame never depends on the wall-clock second (the analog hand
+    // moved between the frames the month-motion test compares)
+    let now = crate::bar::layout_now();
+    // BL5605: no analog dial (the macOS calendar popover has none, and it crowded the top): the digital time alone, left-aligned on the
+    // calendar's content inset
     // BL5150: digital time only (no date line). The date is drawn in its own
     // dedicated row below this header to prevent overlap with the grid.
-    let text_x = clock_cx + clock_r + 10.0 * scale;
+    let text_x = pd::PAD + 4.0;
     let text_w = pw - text_x - pd::PAD;
     let saved = text.metrics;
     // Time: 20px bold, vertically centred in the header.
@@ -65,11 +54,8 @@ fn draw_analog_clock_header(
 /// wash when the pointer is over it, the label centred). Visuals are design-pending: this is the existing capsule, nothing new.
 pub(crate) fn draw_open_calendar(pm: &mut Pixmap, text: &mut crate::text::TextRenderer, theme: &sankasi_ui::theme::Theme, rect: (f32, f32, f32, f32), hover: bool, scale: f32) {
     let (x, y, w, h) = rect;
-    let edge = edge_3to1(theme);
-    ring_rounded_rect(pm, x, y, w, h, h / 2.0, 1.0, edge, 1.0, scale);
-    if hover {
-        fill_rounded_rect(pm, x + 1.0, y + 1.0, w - 2.0, h - 2.0, h / 2.0 - 1.0, theme.token("hover").unwrap_or(theme.hover), 1.0, scale);
-    }
+    // BL5605: the same glass action pill as the Date & Time settings footer (they had two different shapes and emphases)
+    super::glass_action_pill(pm, x, y, w, h, if hover { 1.0 } else { 0.0 }, false, theme, scale);
     centred(text, pm, x, y, w, h, OPEN_CALENDAR_LABEL, theme.fg, scale, cosmic_text::Weight::MEDIUM);
 }
 
@@ -365,7 +351,7 @@ draw_cal_nav_button_level(pixmap, (*bx, *by, *bw, *bh), theme_hover, nav_hover[i
     // bleed across the grid rows. Now it occupies its own row so it never overlaps
     // the weekday labels or the day cells below.
     {
-        let now_local = chrono::Local::now();
+        let now_local = crate::bar::layout_now();
         let date_str = now_local.format("%A, %-d %B %Y").to_string();
         let saved = text.metrics;
         text.metrics = cosmic_text::Metrics::new(12.0, 16.0);

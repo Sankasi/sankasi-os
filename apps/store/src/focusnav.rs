@@ -40,16 +40,26 @@ fn base_items(state: &StoreState, w: u32) -> Vec<FocusItem> {
     }
 
     let mw = w as i32 - ia::SIDEBAR_W - 60;
-    for (i, (key, name)) in [("tab-browse", "Discover"), ("tab-installed", "Installed"), ("tab-updates", "Updates")].iter().enumerate() {
-        let name = if *key == "tab-installed" && !state.installed.is_empty() {
+    // BL5597: the v3 sidebar's six rows, on the one geometry the drawing and the clicks use
+    for (nav, rect) in crate::browse_model::v3_nav_rows() {
+        use crate::browse_model::V3Nav;
+        let (key, name) = match nav {
+            V3Nav::Discover => ("tab-browse", "Discover"),
+            V3Nav::Create => ("nav-create", "Create"),
+            V3Nav::Work => ("nav-work", "Work"),
+            V3Nav::Play => ("nav-play", "Play"),
+            V3Nav::Installed => ("tab-installed", "Installed"),
+            V3Nav::Updates => ("tab-updates", "Updates"),
+        };
+        let name = if key == "tab-installed" && !state.installed.is_empty() {
             format!("Installed, {} {}", state.installed.len(),
                 if state.installed.len() == 1 { "app" } else { "apps" })
         } else {
             name.to_string()
         };
-        v.push(item(key.to_string(), name, Role::Tab, (8, 52 + 28 * i as i32, 184, 28)));
+        v.push(item(key.to_string(), name, Role::Tab, rect));
     }
-    v.push(item("search".into(), "Search apps".into(), Role::TextField, (12, 12, 176, 32)));
+    v.push(item("search".into(), "Search apps".into(), Role::TextField, (crate::browse_model::V3_NAV_LEFT_PAD, crate::browse_model::V3_NAV_SEARCH_Y, crate::browse_model::V3_SIDEBAR_W - 2 * crate::browse_model::V3_NAV_LEFT_PAD, crate::browse_model::V3_NAV_SEARCH_H)));
     match state.active_tab {
         Tab::AppPage => {
             v.push(item("back".into(), "Back to Discover".into(), Role::Link, bm::back_link_rect()));
@@ -77,11 +87,9 @@ fn base_items(state: &StoreState, w: u32) -> Vec<FocusItem> {
             }
             if state.home_visible() {
                 // the curated home: its two card rows and the category tiles
-                // BL4961: the collections continue the home's card rows
                 let hcols = bm::home_cols(w);
                 let rows = state.home_rows(hcols);
-                let colls = state.home_collections(hcols);
-                for (ri, (_, apps)) in rows.iter().chain(colls.iter()).enumerate() {
+                for (ri, (_, apps)) in rows.iter().enumerate() {
                     for (slot, a) in apps.iter().enumerate() {
                         v.push(item(format!("card-{}", a.package_name), a.name.clone(), Role::ListItem, bm::home_card_rect(ri, slot, w)));
                     }
@@ -238,6 +246,7 @@ pub fn items(state: &StoreState, w: u32) -> Vec<FocusItem> {
             let (key, name, enabled) = match a {
                 crate::ui_titlebar::Action::Refresh => ("refresh", "Refresh catalogue", !state.catalog_status.refreshing),
                 crate::ui_titlebar::Action::Repositories => ("repositories", "Repositories", true),
+                crate::ui_titlebar::Action::SystemApps => ("system-apps", if state.show_advanced { "Hide system apps" } else { "Show system apps" }, true),
                 crate::ui_titlebar::Action::UpdateAll => continue,
             };
             let mut it = item(key.into(), name.into(), Role::Button, r);
@@ -354,7 +363,9 @@ mod a11y_request_tests {
         let mut f = StoreFocus::new();
         f.sync(&state, 1200);
         let (x, y) = centre_of_key(&f.fm, "tab-installed").unwrap();
-        assert_eq!((x, y), (8 + 92, 52 + 28 + 14));
+        // BL5597: the Installed row of the v3 sidebar (browse_model::v3_nav_rows)
+        let r = crate::browse_model::v3_nav_rows()[4].1;
+        assert_eq!((x, y), (r.0 + r.2 / 2, r.1 + r.3 / 2));
         let mut s = StoreState::new_for_test();
         s.handle_click(x, y, 1200);
         assert_eq!(s.active_tab, Tab::Installed);

@@ -289,12 +289,11 @@ fn draw_tab(buf: &mut Renderer, theme: &Theme, ink: &Ink, tabs: &TabManager, i: 
         tab_rim(buf, x as f32, body_w, fill_a * opacity);
     }
 // BL5413 (astra28/terminal-glass-depth): the active tab gets a 2 px bottom
-    // accent line in `accent` colour per spec. The tab strip is a flat surface;
-    // the accent line is the sole active-tab indicator.
+    // accent line in `accent` colour on a flat tab strip surface. Replaces the
+    // previous 3 px bar + shadow (BL5292) which was too heavy for the spec.
     if i == active && shift == 0 {
         let bar_y = TAB_TOP + tabs::TAB_H as i32 - 2;
         buf.fill_rect(x, bar_y, body_w as u32, 2, ink.accent);
-
     }
     // Unselected tabs are quiet text only (no fill), handled by the weight/hover branches above
     // producing fill_a = 0.0 when neither active nor hovered.

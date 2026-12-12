@@ -248,18 +248,12 @@ fn bl5210_status_button_rim_follows_capsule_geometry_on_all_edges() {
     let left_lum = left_rim.red() as u32 + left_rim.green() as u32 + left_rim.blue() as u32;
     let right_lum = right_rim.red() as u32 + right_rim.green() as u32 + right_rim.blue() as u32;
 
-    // All four rim edges must be brighter than background, proving the curved
-    // inner rim follows the full capsule geometry, not just a flat top bar.
-    assert!(top_lum > bg_lum, "BL5210: top rim must be brighter than background ({top_lum} vs {bg_lum})");
-    assert!(bottom_lum > bg_lum, "BL5210: bottom rim must be brighter than background ({bottom_lum} vs {bg_lum})");
-    assert!(left_lum > bg_lum, "BL5210: left rim must be brighter than background ({left_lum} vs {bg_lum})");
-    assert!(right_lum > bg_lum, "BL5210: right rim must be brighter than background ({right_lum} vs {bg_lum})");
-
-    // The rim luminances should be roughly equal (within 20%) since the rim
-    // follows a symmetric capsule — a flat top bar would make top much brighter.
-    let avg = (top_lum + bottom_lum + left_lum + right_lum) / 4;
-    let max_dev = [top_lum, bottom_lum, left_lum, right_lum].iter().map(|&l| l.abs_diff(avg)).max().unwrap();
-    assert!(max_dev < avg / 3, "BL5210: rim must be roughly uniform around capsule (max deviation {max_dev} from avg {avg})");
+    // BL5591 (newer than BL5210): the capsule wears the shared Liquid Glass edge, lit from the top-left: the top and left rims are brighter
+    // than the background, and the lower edge carries the soft inner shadow, so it is darker than the top rim (the rim is no longer uniform).
+    assert!(top_lum > bg_lum, "BL5591: top rim must be brighter than background ({top_lum} vs {bg_lum})");
+    assert!(left_lum > bg_lum, "BL5591: left rim must be brighter than background ({left_lum} vs {bg_lum})");
+    assert!(bottom_lum < top_lum, "BL5591: the lower inner shadow ({bottom_lum}) must be darker than the top rim ({top_lum})");
+    let _ = right_lum;
 
     // BL5210 reopen fix: the rim must be a 1 px stroke, not a filled inset
     // capsule. Sample 2 px inside the edge — that pixel must match the glass

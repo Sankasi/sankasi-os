@@ -1068,23 +1068,21 @@ mod tests {
         l.step(&mut st);
         assert!(is_locked(&st), "the idle step never unlocks");
         // the frame while locked is the lock frame, not the desktop
+        let before = crate::shell::capture_screenshot(&st).unwrap();
         a_window(&mut st);
         let px = crate::shell::capture_screenshot(&st).unwrap();
         let at = |x: usize, y: usize| &px[(y * 1920 + x) * 4..(y * 1920 + x) * 4 + 3];
+        // BL5600: the ground is a vivid backdrop that varies across the screen, so the window's place is compared with the
+        // same place before the window existed: unchanged
         assert_eq!(
             at(300, 250),
-            at(5, 5),
+            &before[(250 * 1920 + 300) * 4..(250 * 1920 + 300) * 4 + 3],
             "the window's place shows the ground"
         );
-        // The ground colour comes from the theme token for the lock screen background;
-        // verify it is a dark, opaque pixel rather than pinning an exact RGB triple
-        // that drifts when tokens change.
+        // BL5600: the ground is the vivid Liquid Glass backdrop: colourful (not a flat dark fill)
         let ground = at(5, 5);
-        assert!(
-            ground[0] < 60 && ground[1] < 60 && ground[2] < 60,
-            "lock ground should be dark: {:?}",
-            ground
-        );
+        let spread = ground.iter().max().unwrap() - ground.iter().min().unwrap();
+        assert!(spread > 40, "lock ground should be a vivid backdrop: {:?}", ground);
     }
 
     #[test]

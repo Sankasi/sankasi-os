@@ -1490,7 +1490,9 @@ fn draw_progress(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32
     // BL4491: progress sits in the shared installer glass shell with the current phase,
     // the target disk and expandable details; an estimate appears only when known.
     let has_failed = state.failed_step_index.is_some();
-    let accent = if has_failed { theme.danger } else { theme.accent };
+    // BL5255: accent no longer used for progress bar fill (glass capsule
+    // uses white); kept prefixed for future failure-state styling.
+    let _accent = if has_failed { theme.danger } else { theme.accent };
     let card_h = h.clamp(200, 320);
     let card = Card::new(x, y, w as u32, card_h as u32);
     let (cx, cy, cw, _ch) = look::draw_card(&card, buf, theme, font);
@@ -1516,10 +1518,12 @@ fn draw_progress(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32
         look::text_centered(buf, &mut f.title, mid, ly, &pct, theme.fg);
         ly += f.title.line_height().round() as i32 + 12;
     });
+    // BL5255: glass capsule progress bar with white fill instead of opaque
+    // accent-coloured bar. The frosted pill track and luminous white fill
+    // read as a glass indicator consistent with the installer step-card spec.
     let bar_w = (cw as i32 - 48).max(100);
     let bar_x = mid - bar_w / 2;
-    let track = look::mix_rgb(theme.line, theme.bg, 0.4);
-    look::size_bar(buf, bar_x, ly, bar_w as u32, 6, state.progress_percent as f32 / 100.0, track, accent);
+    look::glass_progress_bar(buf, theme, bar_x, ly, bar_w as u32, 8, state.progress_percent as f32 / 100.0);
     ly += 6 + 16;
     // ETA: shown only when enough progress has been made to produce a meaningful estimate.
     if let Some(eta) = state.progress_eta_secs {

@@ -86,8 +86,9 @@ fn bl5196_preview_to_palette_gap_is_tight() {
         .expect("BL5196: Palette must register a ThemeCycle hit");
     let gap = palette_hit.y - preview_bottom;
     assert!(
-        gap <= 6,
-        "BL5196: preview-to-Palette gap must be tight (≤6 px), got {} px",
+        // BL5299 (LATEST 2026-12-11-1943: spacing alternates between large gaps and tightly stacked text): the shared 8 px rhythm
+        gap <= 8,
+        "BL5196/BL5299: preview-to-Palette gap is the 8 px rhythm, got {} px",
         gap
     );
 }

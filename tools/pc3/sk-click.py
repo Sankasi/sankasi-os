@@ -29,6 +29,7 @@ Screen size is fixed at 1920×1080 for PC3.
 """
 
 import os
+import socket
 import sys
 import time
 
@@ -304,6 +305,17 @@ def main():
             print(f"sk-click.py: {cmd} needs python3-evdev (uinput); not installed on this host", file=sys.stderr)
             sys.exit(1)
 
+    # BL5589: the pointer verbs go through the persistent pointer daemon when it runs: a uinput device created per click is not attached to the
+    # seat (BL5149), and on a host where /dev/uinput is root-only (the the build host test VMs) the per-click device cannot be created at all.
+    _dm = {"click": "CLICK {} {} 272", "move": "MOVE {} {}", "right-click": "RIGHTCLICK {} {}", "double-click": "DOUBLECLICK {} {}"}
+    try:
+        if cmd in _dm and len(sys.argv) == 4 and daemon_line(_dm[cmd].format(int(sys.argv[2]), int(sys.argv[3]))):
+            sys.exit(0)
+        if cmd == "drag" and len(sys.argv) in (6, 7) and daemon_line("DRAG " + " ".join(sys.argv[2:])):
+            sys.exit(0)
+    except ValueError:
+        pass
+
     if cmd == "move":
         if len(sys.argv) != 4:
             print("Usage: sk-click.py move X Y", file=sys.stderr)
@@ -574,6 +586,23 @@ def serve():
         os.unlink(CLICK_SOCK)
     except OSError:
         pass
+
+
+def daemon_line(line):
+    """Send one request line to the pointer daemon. True when it answered OK, False when there is no daemon or it refused."""
+    import socket as _socket
+    if not os.path.exists(CLICK_SOCK):
+        return False
+    try:
+        sock = _socket.socket(_socket.AF_UNIX, _socket.SOCK_STREAM)
+        sock.settimeout(30.0)
+        sock.connect(CLICK_SOCK)
+        sock.sendall((line + "\n").encode())
+        resp = sock.recv(64)
+        sock.close()
+        return b"OK" in resp
+    except Exception:
+        return False
 
 
 def click_via_daemon(x, y, button_code=272):

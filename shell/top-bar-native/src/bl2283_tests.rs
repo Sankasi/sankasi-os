@@ -46,7 +46,7 @@ fn bl2283_the_popover_and_launcher_edge_ring_is_equal_on_all_sides_and_corners_a
     for dark in [true, false] {
         let mut theme = if dark { Theme::dark() } else { Theme::light() };
         theme.reduce_transparency = false;
-        for (material, radius, (lw, lh)) in [("popover", 12.0f32, (260u32, 180u32)), ("launcher", 16.0, (520, 360))] {
+        for (material, radius, (lw, lh)) in [("popover", 12.0f32, (260u32, 180u32))] /* BL9004 (newer): the launcher has no client frame ring any more */ {
             for scale in [1.0f32, 2.0] {
                 let mut pm = Pixmap::new((lw as f32 * scale) as u32, (lh as f32 * scale) as u32).unwrap();
                 draw_popup_chrome_for(&mut pm, &theme, radius, scale, material);

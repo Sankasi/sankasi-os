@@ -102,7 +102,9 @@ pub fn sidebar_top() -> i32 {
 
 /// The room a pane leaves for its page title: the large title is dropped when the pane title is in the row.
 pub fn title_h() -> i32 {
-    if unified() { 8 } else { crate::panels::PAGE_TITLE_H }
+    // BL5295/BL5298/BL5299 (reviews 2026-12-11-1943: subtitle crowds the first section heading): 20 px, not 8, so the description that hangs
+    // below the title row has its own clear band before the first section heading
+    if unified() { 20 } else { crate::panels::PAGE_TITLE_H }
 }
 
 /// What a press at (x, y) of the window does in the title row (`None` below it).
@@ -177,7 +179,7 @@ mod tests {
         set_unified(false);
         assert_eq!((offset_y(), sidebar_top()), (0, 52));
         set_unified(true);
-        assert_eq!((offset_y(), sidebar_top(), title_h()), (28, 8, 8));
+        assert_eq!((offset_y(), sidebar_top(), title_h()), (28, 8, 20));
         set_unified(false);
     }
 }

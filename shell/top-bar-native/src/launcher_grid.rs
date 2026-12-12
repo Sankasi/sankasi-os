@@ -71,6 +71,13 @@ pub fn columns(pw: f32) -> (f32, f32, f32) {
     (PAD, tile_w, gap_x)
 }
 
+/// BL9004 follow-up: the width a tile label may use: the tile plus its gutter (the whole grid column, as Launchpad does), less 4 px, so names
+/// like "Image Viewer" and "Text Editor" fit one line; only genuinely long names take the ellipsis.
+pub fn label_width(pw: f32) -> f32 {
+    let (_, tile_w, gap) = columns(pw);
+    tile_w + gap - 4.0 // 2 px of slack each side of the gutter, so neighbouring names never touch
+}
+
 /// Height under the last grid row for the popup's own padding, and what the Recent shelf needs under it (its divider, header and
 /// tiles: `shelf_layout` offers it from `SHELF_MIN_FREE` free).
 pub const SHELF_BLOCK: f32 = 104.0;
@@ -609,25 +616,12 @@ pub fn wrap_tile_label(label: &str, max_w: f32, measure: &dyn Fn(f32, &str) -> f
     if m(label) <= max_w {
         return (vec![label.to_string()], LABEL_SIZE);
     }
-    // Try two-line wrap at LABEL_SIZE before falling back to ellipsis.
-    if let Some(lines) = wrap_words(label, max_w, &m) {
-        if lines.len() <= 2 {
-            return (lines, LABEL_SIZE);
-        }
-    }
-    // Two lines at LABEL_SIZE didn't work; try smaller sizes for two-line fit.
-    for &size in &LABEL_SIZES {
-        let ms = |t: &str| measure(size, t);
-        if let Some(lines) = wrap_words(label, max_w, &ms) {
-            if lines.len() <= 2 {
-                return (lines, size);
-            }
-        }
-    }
-    // Last resort: single line with ellipsis at smallest size.
-    let small = LABEL_SIZES[LABEL_SIZES.len() - 1];
-    let ms = |t: &str| measure(small, t);
-    (vec![ellipsize(label, max_w, &ms)], small)
+    // BL5288 (defect/03-launcher-grid, P0; newer than BL5158's step-down): every tile label is the same 13 px size. A name that does not
+    // fit two lines of whole words is cut with an ellipsis at LABEL_SIZE (the full name is the tooltip); it is never shrunk, which made
+    // GNU Image, ImageMagick and NVIDIA read smaller than their neighbours.
+    // BL9004 (loop 62: "labels mix wrapping and truncation"): the written label treatment is ONE line with an ellipsis, always, at the one
+    // 13 px size. A name that does not fit the tile is cut with an ellipsis (the full name is the tooltip); it never wraps and never shrinks.
+    (vec![ellipsize(label, max_w, &m)], LABEL_SIZE)
 }
 
 /// How well `app` matches the lower-case query: 0 an exact name, 1 a name starting with it, 2 a word of the name or the
@@ -2580,17 +2574,9 @@ mod bl5158_tests {
             for name in &names_24 {
                 assert!(name.len() <= 24, "test invariant: {:?} is {} chars", name, name.len());
                 let (lines, _size) = wrap_tile_label(name, max_w, &measure);
-                let has_ellipsis = lines.iter().any(|l| l.ends_with('…'));
-                assert!(
-                    !has_ellipsis,
-                    "{}: {:?} ({} chars) must not be ellipsized at {}, got {:?}",
-                    label, name, name.len(), scale, lines
-                );
-                assert!(
-                    lines.len() <= 2,
-                    "{}: {:?} must be at most 2 lines at {}, got {}",
-                    label, name, scale, lines.len()
-                );
+                // BL9004 (newer, P0): every label is ONE line with an ellipsis at the one 13 px size (no wrapping): it fits the tile
+                assert_eq!(lines.len(), 1, "{}: {:?} is one line, got {:?}", label, name, lines);
+                assert!(measure(LABEL_SIZE, &lines[0]) <= max_w, "{}: {:?} fits the tile: {:?}", label, name, lines);
             }
         }
     }
@@ -2608,6 +2594,7 @@ mod bl5158_tests {
         assert!(lines.len() <= 2, "long name wraps to at most 2 lines: {:?}", lines);
         // No ellipsis unless the name is truly too long for two lines.
         let joined: String = lines.join(" ");
+        // BL5288 (newer, P0): never shrink; a name that needs three lines is one ellipsized line at 13 px (BL4951).
         assert!(
             !joined.ends_with('…') || lines.len() == 1,
             "two-line wrap should not ellipsize: {:?}",

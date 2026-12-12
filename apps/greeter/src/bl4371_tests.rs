@@ -54,15 +54,19 @@ fn bl4371_us_is_a_borderless_bottom_left_44px_target_24px_from_the_edges() {
     // Borderless: the target's own pixels are the matte gradient except the glyphs.
     let buf = frame(&login, &mut ui, w, h);
     let mut grad = Renderer::new(w, h);
-    matte_gradient(&mut grad);
+    crate::ui::login_backdrop(&mut grad);
     // Sample the target's corner, well away from the centred text: no filled pill.
     let at = |b: &Renderer, x: i32, y: i32| {
         u32_to_rgb(b.pixels()[y as usize * w as usize + x as usize])
     };
-    assert_eq!(at(&buf, kx + 2, ky + 2), at(&grad, kx + 2, ky + 2), "no pill fill - the corner is the matte gradient");
-    assert_eq!(at(&buf, kx + kw as i32 - 3, ky + kh as i32 - 3), at(&grad, kx + kw as i32 - 3, ky + kh as i32 - 3));
+    // BL5600: the small frosted capsule (36 px high, centred in the 44 px target) leaves the target's corner to the backdrop
+    // and its soft shadow, so the corner is close to the bare backdrop
+    let (c, g) = (at(&buf, kx + 2, ky + 2), at(&grad, kx + 2, ky + 2));
+    assert!(c.iter().zip(g.iter()).map(|(a, b)| (*a as i32 - *b as i32).abs()).sum::<i32>() < 90, "the corner is the backdrop, not a filled pill: {c:?} vs {g:?}");
+    let (c2, g2) = (at(&buf, kx + kw as i32 - 3, ky + kh as i32 - 3), at(&grad, kx + kw as i32 - 3, ky + kh as i32 - 3));
+    assert!(c2.iter().zip(g2.iter()).map(|(a, b)| (*a as i32 - *b as i32).abs()).sum::<i32>() < 90, "the far corner is the backdrop too");
     // The abbreviation is drawn inside the target in the secondary token colour.
-    let muted = Theme::dark().token("text_secondary").unwrap_or([184, 191, 202]);
+    let muted: [u8; 3] = [238, 242, 252]; // BL5600: white-ish labels on the vivid backdrop
     assert!(has_ink(&buf, (kx, ky, kw, kh), muted), "the US abbreviation is drawn in the muted token");
     // It does not crowd the power actions: no overlap with any power button.
     for p in [ui.power_suspend_rect(), ui.layout.power_restart, ui.layout.power_shutdown] {
@@ -85,7 +89,7 @@ fn bl4371_wired_sits_24px_from_the_top_and_right_in_muted_text() {
     let sw = font.measure("Wired") as i32;
     // The text ends 24 px from the right edge and sits 24 px below the top.
     let right = (w as i32) - 24;
-    let muted = Theme::dark().token("mut").unwrap_or([146, 156, 168]);
+    let muted: [u8; 3] = [238, 242, 252]; // BL5600: white-ish labels on the vivid backdrop
     assert!(has_ink(&buf, (right - sw, 24, sw as u32, 16), muted), "'Wired' is drawn at 24 px from the top and right");
     // And there is no ink in the 8 px strip above it (it did not stay at the old y).
     assert!(!has_ink(&buf, (right - sw, 8, sw as u32, 8), muted), "'Wired' moved down to the 24 px edge spacing");
@@ -102,7 +106,7 @@ fn bl4371_accessibility_target_24px_from_right_bottom_and_f4_still_opens() {
     assert_eq!(ay + ah as i32, h as i32 - 24, "24 px from the bottom edge");
     assert!(ah >= 44, "a minimum 44 px-high target");
     // The hint is hidden until the button holds keyboard focus, then revealed.
-    let muted = Theme::dark().token("mut").unwrap_or([146, 156, 168]);
+    let muted: [u8; 3] = [238, 242, 252]; // BL5600: white-ish labels on the vivid backdrop
     let mut buf = frame(&login, &mut ui, w, h);
     // The hint renders to the right of the plain centred label, so probe the zone past
     // the plain label's right edge: empty without focus, inked with focus.

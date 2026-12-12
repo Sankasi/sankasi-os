@@ -3,7 +3,7 @@
 use super::*;
 
 fn apps(n: usize) -> Vec<AppEntry> {
-    (0..n).map(|i| AppEntry { app_id: format!("app{i}"), name: format!("App{i:02}"), generic_name: None }).collect()
+    (0..n).map(|i| AppEntry { app_id: format!("app{i}"), name: format!("App{i:02}"), generic_name: None, icon_png: None }).collect()
 }
 
 fn uses(recent: usize) -> std::collections::HashMap<String, u64> {
@@ -26,7 +26,7 @@ fn the_header_is_an_overline_line_with_an_8_px_margin_and_the_divider_is_4_px_fr
 #[test]
 fn the_tiles_after_the_recent_ones_start_under_the_divider_and_a_click_lands_on_the_tile_drawn_there() {
     let (apps, uses) = (apps(12), uses(5));
-    let g = grid_geom(360, 400, "");
+    let g = grid_geom(360, 400, "", 6);
     let shown = grid_apps(&apps, "", &uses);
     assert_eq!(shown.len(), 12);
     let sec = recent_section(g.grid_y, g.cols, g.tile, 5);
@@ -51,7 +51,7 @@ fn the_frame_draws_the_header_ink_and_a_one_px_divider_at_40_percent_only_while_
     let (apps, uses) = (apps(12), uses(5));
     let theme = Theme::dark();
     let (w, h) = (360u32, 400u32);
-    let g = grid_geom(w, h, "");
+    let g = grid_geom(w, h, "", 6);
     // BL4658: BL3919 made tiles 72x88, so the section rows are tile_h = 88 px tall.
     let sec = recent_section(g.grid_y, g.cols, 88, 5);
     let frame = |query: &str| {
@@ -72,7 +72,7 @@ fn the_frame_draws_the_header_ink_and_a_one_px_divider_at_40_percent_only_while_
     assert_eq!(ink(&with, sec.header_y + RECENT_HEADER_H + 1, sec.recent_y - 1), 0, "the margin under it is clear");
     // searching removes the whole section: the plain grid, no divider
     let typed = frame("app");
-    let tg = grid_geom(w, h, "app");
+    let tg = grid_geom(w, h, "app", 6);
     assert_eq!(at(&typed, x, sec.divider_y), at(&typed, x, sec.divider_y - 1), "no divider while searching");
     assert_eq!(tg.grid_y, g.grid_y);
 }

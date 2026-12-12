@@ -28,9 +28,11 @@ fn bl5109_battery_popover_uses_the_shared_continuous_rim_path() {
     let chrome_start = src.find("fn draw_popup_chrome_for(").expect("draw_popup_chrome_for must exist");
     let chrome_end = src[chrome_start + 1..].find("\nfn ").map(|i| chrome_start + 1 + i).unwrap_or(src.len());
     let chrome_body = &src[chrome_start..chrome_end];
+    // BL5590: the rim and shadow are now added once by the compositor (glass::liquid_edge_client),
+    // so the popup chrome must not paint a second rim of its own.
     assert!(
-        chrome_body.contains("ring_arc("),
-        "BL5109: draw_popup_chrome_for must call ring_arc (the shared continuous-corner rim painter)"
+        !chrome_body.contains("ring_arc("),
+        "BL5590: draw_popup_chrome_for must not paint its own rim; the compositor adds the shared Liquid Glass edge"
     );
 
     // ring_arc uses perimeter_point — the same rounded-rect geometry as the fill (BL4966).

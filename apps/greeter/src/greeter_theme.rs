@@ -111,7 +111,7 @@ mod tests {
         // BL4367: the backdrop is the theme-independent matte gradient, so the corner pixel is
         // the same for both users; the chosen tile still changes the resolved theme in one pass.
         let mut grad = Renderer::new_scaled(w, h, 1);
-        crate::ui::matte_gradient(&mut grad);
+        crate::ui::login_backdrop(&mut grad);
         let grad_px = sankasi_toolkit::render::u32_to_rgb(grad.pixels()[(h as usize - 2) * w as usize + 2]);
         assert_eq!(px_a, grad_px, "alice's corner is the matte gradient");
         assert_eq!(px_b, grad_px, "bob's corner is the matte gradient");

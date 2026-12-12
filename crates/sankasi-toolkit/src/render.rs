@@ -24,6 +24,11 @@ pub struct Renderer {
     scale: u32,
     /// The exact scale (1.25, 1.5 ...): every logical coordinate is multiplied by it and rounded to the physical grid.
     scale_f: f32,
+    /// BL5153: optional physical-pixel y ceiling for drawing. When set, fill_rect,
+    /// fill_rounded_rect and fill_circle skip pixels at or below this row so pane
+    /// content never paints into a footer inset band regardless of which primitive
+    /// or toolkit function is used. None means no clip (the default).
+    clip_y_max: Option<u32>,
 }
 
 impl Renderer {
@@ -81,6 +86,7 @@ impl Renderer {
             lh: height,
             scale: 1,
             scale_f: 1.0,
+            clip_y_max: None,
         }
     }
 
@@ -104,7 +110,23 @@ impl Renderer {
         r.lh = height;
         r.scale = f.ceil() as u32;
         r.scale_f = f;
+        r.clip_y_max = None;
         r
+    }
+
+    /// BL5153: set a physical-pixel y ceiling for drawing. Pixels at or below
+    /// this row are skipped by fill_rect, fill_rounded_rect and fill_circle so
+    /// pane content never paints into a footer inset band regardless of which
+    /// primitive or toolkit function is used. Pass None to disable.
+    pub fn set_clip_y_max(&mut self, y: Option<u32>) {
+        self.clip_y_max = y;
+    }
+
+    /// BL5153: the current physical-pixel y ceiling for drawing, if any.
+    /// Used by anti-aliased drawing functions that write pixels directly
+    /// via `pixels_mut()` and cannot go through `fill_rect_px`.
+    pub fn clip_y_max(&self) -> Option<u32> {
+        self.clip_y_max
     }
 
     /// Physical pixels per logical pixel, rounded up (exact at a whole scale; see `scale_f`).
@@ -189,7 +211,13 @@ impl Renderer {
         let x0 = x.max(0) as u32;
         let y0 = y.max(0) as u32;
         let x1 = (x + w as i32).min(self.width as i32).max(0) as u32;
-        let y1 = (y + h as i32).min(self.height as i32).max(0) as u32;
+        // BL5153: enforce clip_y_max ceiling so pane content never paints
+        // into a footer inset band regardless of which primitive is used.
+        let y1 = if let Some(clip) = self.clip_y_max {
+            (y + h as i32).min(self.height as i32).max(0).min(clip as i32) as u32
+        } else {
+            (y + h as i32).min(self.height as i32).max(0) as u32
+        };
         for row in y0..y1 {
             let base = (row * self.width) as usize;
             for col in x0..x1 {
@@ -240,7 +268,13 @@ impl Renderer {
         let x0 = x.max(0) as u32;
         let y0 = y.max(0) as u32;
         let x1 = (x + w as i32).min(self.width as i32).max(0) as u32;
-        let y1 = (y + h as i32).min(self.height as i32).max(0) as u32;
+        // BL5153: enforce clip_y_max ceiling so pane content never paints
+        // into a footer inset band regardless of which primitive is used.
+        let y1 = if let Some(clip) = self.clip_y_max {
+            (y + h as i32).min(self.height as i32).max(0).min(clip as i32) as u32
+        } else {
+            (y + h as i32).min(self.height as i32).max(0) as u32
+        };
         let rf = r as f64;
         let xr = x + r as i32;
         let yr = y + r as i32;
@@ -283,7 +317,13 @@ impl Renderer {
         let x0 = (cx - ri).max(0) as u32;
         let y0 = (cy - ri).max(0) as u32;
         let x1 = (cx + ri + 1).min(self.width as i32).max(0) as u32;
-        let y1 = (cy + ri + 1).min(self.height as i32).max(0) as u32;
+        // BL5153: enforce clip_y_max ceiling so pane content never paints
+        // into a footer inset band regardless of which primitive is used.
+        let y1 = if let Some(clip) = self.clip_y_max {
+            (cy + ri + 1).min(self.height as i32).max(0).min(clip as i32) as u32
+        } else {
+            (cy + ri + 1).min(self.height as i32).max(0) as u32
+        };
         for row in y0..y1 {
             let base = (row * self.width) as usize;
             for col in x0..x1 {
@@ -398,6 +438,9 @@ impl Renderer {
     ) {
         let opacity = opacity.clamp(0.0, 1.0);
         let fg_packed = pack(fg);
+        // BL5153: enforce clip_y_max ceiling so text glyphs never paint
+        // into a footer inset band regardless of which pane draws them.
+        let clip = self.clip_y_max;
         for gy in 0..glyph_h {
             for gx in 0..glyph_w {
                 let coverage = alpha[(gy * glyph_w + gx) as usize];
@@ -409,6 +452,12 @@ impl Renderer {
                 let px_y = y + gy as i32;
                 if px_x < 0 || px_y < 0 || px_x >= self.width as i32 || px_y >= self.height as i32 {
                     continue;
+                }
+                // BL5153: skip pixels at or below the clip ceiling.
+                if let Some(c) = clip {
+                    if px_y as u32 >= c {
+                        continue;
+                    }
                 }
                 let idx = (px_y as u32 * self.width + px_x as u32) as usize;
                 if a == 255 {

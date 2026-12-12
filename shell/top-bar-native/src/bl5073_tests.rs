@@ -111,7 +111,9 @@ fn bl5073_each_app_group_is_painted_inside_its_own_glass_capsule() {
 fn bl5073_the_clear_button_names_its_scope_clear_list_not_clear_all() {
     // the popup paints the button's label; the scope fix is the label saying the visible list only
     let src = include_str!("draw.rs");
-    let seg = &src[src.find("BL3031: Clear All button").expect("the clear button painter")..src.find("thin overlay scrollbar").expect("end of the painter")];
+    // BL5606: the button painter is draw_notif_buttons (the shared painter the tests reach too)
+    let f = src.find("pub(crate) fn draw_notif_buttons(").expect("the clear button painter");
+    let seg = &src[f..f + 1800];
     assert!(seg.contains("\"Clear list\""), "the painted label is 'Clear list' (the visible list, not the history)");
     assert!(!seg.contains("\"Clear all\""), "no bare 'Clear all' remains on the button");
 }

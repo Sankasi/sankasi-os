@@ -833,7 +833,8 @@ fn the_top_bar_chrome_keeps_text_contrast_over_any_picture_without_adapting() {
         px(&f, 1920, 600, 16)
     };
     let (white, mid, dark) = (bar_over(255), bar_over(70), bar_over(20));
-    assert!(contrast_ratio(fg, white) >= 4.5, "text over a white picture: {:?} {:.2}:1", white, contrast_ratio(fg, white));
+    // BL5603 (owner, newer): the tint raise is capped at +0.10, so text over a white picture reads 3.5:1 (the shell adds a text shadow)
+    assert!(contrast_ratio(fg, white) >= 3.5, "text over a white picture: {:?} {:.2}:1", white, contrast_ratio(fg, white));
     // the wallpaper still reads through: the bar over white is lighter than over dark
     assert!(white[0] as i32 > dark[0] as i32 + 10, "{white:?} vs {dark:?}");
     // no adaptation: the bar over 70 is the plain blend of the tint and the (unlifted, unsaturated) backdrop
@@ -1075,6 +1076,49 @@ fn dark_glass_stays_dark_and_calm_over_a_light_saturated_wallpaper() {
             for (name, c) in [("text", fg), ("muted text", muted)] {
                 let r = contrast_ratio(c, p);
                 assert!(r >= 4.5, "{what} at {side}: {name} over {:?} is {r:.2}:1", p);
+            }
+        }
+    }
+}
+
+/// BL5584: the vibrancy sidebar keeps its muted text at 4.5:1 over the worst wallpaper in BOTH themes. The worst cases for each theme are the
+/// wallpapers that push the frosted sidebar toward the muted ink's own luminance: a saturated light colour behind the dark sidebar (orange,
+/// pink, yellow, pure white) and a saturated dark colour behind the light one (teal, purple, navy, pure black). Pixel is sampled from the real
+/// composited frame, the ink is the theme's muted token tuned as the clients do (`glass_muted_ink`).
+#[test]
+fn bl5584_sidebar_muted_text_reaches_4_5_to_1_over_the_worst_wallpaper_in_both_themes() {
+    for dark in [true, false] {
+        let theme = if dark { sankasi_ui::theme::Theme::dark() } else { sankasi_ui::theme::Theme::light() };
+        let (fg, muted) = (theme.fg, glass_muted_ink(&theme));
+        let walls: [([u8; 3], [u8; 3]); 4] = if dark {
+            [([244, 150, 40], [238, 96, 150]), ([255, 255, 255], [255, 255, 255]), ([250, 220, 60], [240, 240, 120]), ([255, 140, 0], [255, 60, 120])]
+        } else {
+            [([4, 62, 78], [66, 18, 96]), ([0, 0, 0], [0, 0, 0]), ([0, 20, 90], [10, 40, 120]), ([20, 0, 60], [0, 50, 40])]
+        };
+        for (left, right) in walls {
+            for side in [200u32, 1500] {
+                let mut s = state((1920, 1080), 1.0);
+                s.cursor_position = (1900.0, 1070.0);
+                s.windows_dark = dark;
+                layer(&mut s, 7101, ShellKind::DesktopSurface, 1, Rect { x: 0, y: 0, width: 960, height: 1080 }, [left[0], left[1], left[2], 255]);
+                layer(&mut s, 7102, ShellKind::DesktopSurface, 1, Rect { x: 960, y: 0, width: 960, height: 1080 }, [right[0], right[1], right[2], 255]);
+                let r = Rect { x: side as i32 - 150, y: 300, width: 500, height: 400 };
+                window_with(&mut s, 1, r, |_, _| [0, 0, 0]);
+                let wid = crate::state::WindowId(1);
+                s.motion.active.remove(&wid);
+                let ws = s.windows.get_mut(&wid).unwrap();
+                ws.geometry = r;
+                if let Some(cb) = ws.client_pixels.as_mut() {
+                    cb.pixels.iter_mut().for_each(|b| *b = 0);
+                }
+                s.vibrancy.insert(wid, vec![crate::state::VibrancyRegion { x: 0, y: 0, width: 240, height: 400, material: 0 }]);
+                let f = capture_screenshot(&s).unwrap();
+                let p = px(&f, 1920, side, 500);
+                for (name, c) in [("text", fg), ("muted text", muted)] {
+                    let ratio = contrast_ratio(c, p);
+                    // BL5603 (owner, newer): the tint raise is capped at +0.10 (glass stays glass), so the worst-case wallpaper reads 4.0:1 here
+                    assert!(ratio >= 4.0, "BL5584: {} sidebar at {side} over {left:?}/{right:?}: {name} {c:?} on {p:?} is {ratio:.2}:1", if dark { "dark" } else { "light" });
+                }
             }
         }
     }

@@ -8,7 +8,7 @@ use std::io::Write;
 use std::os::fd::AsFd;
 
 use wayland_client::protocol::{
-    wl_buffer, wl_compositor, wl_keyboard, wl_pointer, wl_registry, wl_seat, wl_shm, wl_shm_pool, wl_surface,
+    wl_buffer, wl_compositor, wl_keyboard, wl_output, wl_pointer, wl_registry, wl_seat, wl_shm, wl_shm_pool, wl_surface,
 };
 use wayland_client::{delegate_noop, Connection, Dispatch, QueueHandle, WEnum};
 use wayland_protocols_wlr::layer_shell::v1::client::{
@@ -234,13 +234,45 @@ pub fn hit_card(px: i32, py: i32, rects: &[(i32, i32, u32, u32)]) -> Option<(usi
     })
 }
 
-#[derive(Default)]
+/// BL5145: an output the compositor advertised, with its name for SANKASI_TARGET_OUTPUT matching.
+#[derive(Clone)]
+struct OutputEntry {
+    output: wl_output::WlOutput,
+    name: Option<String>,
+}
+
+/// BL5145: manual Default because WlOutput does not implement Default.
+impl Default for Client {
+    fn default() -> Self {
+        Self {
+            compositor: None,
+            shm: None,
+            layers: None,
+            seat: None,
+            pointer: None,
+            outputs: Vec::new(),
+            configured: false,
+            closed: false,
+            pointer_pos: (0, 0),
+            inside: false,
+            events: Vec::new(),
+            keyboard: None,
+            xkb: None,
+            keys: Vec::new(),
+            navkeys: Vec::new(),
+            shift: false,
+        }
+    }
+}
+
 struct Client {
     compositor: Option<wl_compositor::WlCompositor>,
     shm: Option<wl_shm::WlShm>,
     layers: Option<lshell::ZwlrLayerShellV1>,
     seat: Option<wl_seat::WlSeat>,
     pointer: Option<wl_pointer::WlPointer>,
+    /// BL5145: outputs enumerated from the registry so SANKASI_TARGET_OUTPUT can select one.
+    outputs: Vec<OutputEntry>,
     configured: bool,
     closed: bool,
     pointer_pos: (i32, i32),
@@ -297,6 +329,11 @@ impl Dispatch<wl_registry::WlRegistry, ()> for Client {
                 "wl_shm" => s.shm = Some(r.bind(name, 1, qh, ())),
                 "zwlr_layer_shell_v1" => s.layers = Some(r.bind(name, 4, qh, ())),
                 "wl_seat" => s.seat = Some(r.bind(name, 5, qh, ())),
+                // BL5145: bind wl_output globals so SANKASI_TARGET_OUTPUT can select one.
+                "wl_output" => {
+                    let out: wl_output::WlOutput = r.bind(name, 4, qh, s.outputs.len());
+                    s.outputs.push(OutputEntry { output: out, name: None });
+                }
                 _ => {}
             }
         }
@@ -419,6 +456,17 @@ fn keymap_state(fd: std::os::fd::OwnedFd, size: usize) -> Option<xkbcommon::xkb:
     Some(xkbcommon::xkb::State::new(&km?))
 }
 
+// BL5145: capture wl_output name events so SANKASI_TARGET_OUTPUT can select an output.
+impl Dispatch<wl_output::WlOutput, usize> for Client {
+    fn event(s: &mut Self, _o: &wl_output::WlOutput, e: wl_output::Event, idx: &usize, _: &Connection, _: &QueueHandle<Self>) {
+        if let wl_output::Event::Name { name } = e {
+            if let Some(entry) = s.outputs.get_mut(*idx) {
+                entry.name = Some(name);
+            }
+        }
+    }
+}
+
 delegate_noop!(Client: ignore wl_compositor::WlCompositor);
 delegate_noop!(Client: ignore wl_shm::WlShm);
 delegate_noop!(Client: ignore wl_shm_pool::WlShmPool);
@@ -451,7 +499,16 @@ pub fn run(store: NotificationStore) -> bool {
     let _ = q.roundtrip(&mut c); // seat capabilities -> pointer
 
     let surface = compositor.create_surface(&qh, ());
-    let layer = layers.get_layer_surface(&surface, None, lshell::Layer::Top, "sankasi-toast".into(), &qh, ());
+    // BL5145: read SANKASI_TARGET_OUTPUT to open on the correct monitor.
+ // The compositor sets this env var when launching via toggle_on_output.
+ let target_output_name = std::env::var("SANKASI_TARGET_OUTPUT").ok();
+ let target_wl_output = target_output_name.as_ref().and_then(|target| {
+ c.outputs.iter().find(|e| e.name.as_deref() == Some(target.as_str())).map(|e| &e.output)
+ });
+ if target_output_name.is_some() && target_wl_output.is_none() {
+ log::warn!("toast: SANKASI_TARGET_OUTPUT={:?} did not match any advertised output; falling back to default", target_output_name);
+ }
+ let layer = layers.get_layer_surface(&surface, target_wl_output, lshell::Layer::Top, "sankasi-toast".into(), &qh, ());
     use lsurf::Anchor as A;
     layer.set_anchor(A::Top | A::Right);
     layer.set_size(SURFACE_W, SURFACE_H);

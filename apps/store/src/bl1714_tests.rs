@@ -51,10 +51,10 @@ fn essentials_hides_metapackages_and_system_components_until_advanced_is_on() {
     assert!(shown.contains(&"sankasi-files".to_string()) && shown.contains(&"sankasi-terminal".to_string()), "{shown:?}");
     assert!(!shown.iter().any(|n| n == "sankasi-desktop-meta" || n == "task-sankasi-office"), "metapackages are out of Essentials: {shown:?}");
     assert_eq!(s.hidden_system_components(), 2);
-    // the Advanced toggle (a real click on its rect) shows them
-    let (ax, ay, aw, ah) = crate::browse_model::advanced_rect_w(1200);
-    assert!(matches!(s.handle_click(ax + aw / 2, ay + ah / 2, 1200), crate::state::ClickAction::Redraw));
-    assert!(s.show_advanced);
+    // the Advanced setting shows them. BL5598 (newer): the v3 home does not draw the legacy Advanced pill, so its old rect is no click target
+    // (no invisible controls); the setting itself is what this test is about
+    let (ax, ay, _aw, _ah) = crate::browse_model::advanced_rect_w(1200);
+    s.show_advanced = true;
     // (the row holds only `cols` cards and one entry may be the featured hero, so ask for a wider row)
     let shown = names(&s.home_rows(10));
     assert!(shown.iter().any(|n| n == "task-sankasi-office"), "{shown:?}");
@@ -101,12 +101,22 @@ fn category_ids_read_as_human_labels() {
 fn the_featured_banner_is_the_compact_120px() {
     // BL3992 / BL3720: the banner is the compact 120 px of the uplift plan (the first Store row asked for 160)
     assert_eq!(crate::browse_model::FEATURED_H, 120);
-    let (x, y, w, h) = crate::browse_model::featured_rect_w(1200);
+    let (_, _, w, h) = crate::browse_model::featured_rect_w(1200);
     assert!(h == 120 && w > 0);
     let theme = Theme::dark();
-    let b = frame(&fixture(), &theme, 1200, 1);
+    // the hero shows a featured app: the fixture plus Firefox, which the curated list features
+    let mut st = fixture();
+    st.catalog = crate::store_core::Catalog::new(vec![
+        app("sankasi-files", "Files for Sankasi OS", &["Utility"], "sankasi-main"),
+        app("firefox", "Web browser for the modern web", &["Network", "WebBrowser"], "debian"),
+    ]);
+    assert!(!st.v3_hero_apps().is_empty(), "the test state has a hero app");
+    let b = frame(&st, &theme, 1200, 1);
     let bg = theme.token("bg").unwrap_or(theme.bg);
-    assert!((y + h - 12..y + h - 4).any(|py| (x + 20..x + w - 20).any(|px_| px(&b, px_, py, 1) != bg)), "the banner's surface reaches its lower edge");
+    // BL5294/BL5293 (newer): the curated home's frame is the v3 page alone, so the surface that reaches its lower edge is the v3 hero's, not the
+    // legacy banner's (which the home no longer paints)
+    let (x, y, w, h) = crate::browse_model::v3_hero_rect(1200, 0);
+    assert!((y + h - 12..y + h - 4).any(|py| (x + 20..x + w - 20).any(|px_| px(&b, px_, py, 1) != bg)), "the hero's surface reaches its lower edge");
 }
 
 #[test]
@@ -146,7 +156,8 @@ fn the_home_scrolls_the_first_row_is_visible_and_every_tile_is_reachable() {
     assert!(ey >= crate::browse_model::FEATURED_Y && ey + eh <= win_h as i32 - 28, "the Essentials row needs no scrolling");
     // BL4403 removed the "Browse by category" tiles; BL4961 adds the curated collection rows, so the
     // home may scroll — what matters is that every curated row is reachable and nothing hides below the footer.
-    let n_rows = 2 + s.home_collections(crate::browse_model::home_cols(win_w)).len();
+    // BL5598: the outcome collections are gone (the v3 categories replace them): the curated home has its two rows
+    let n_rows = 2;
     let max = s.home_max_scroll(win_w, win_h);
     let last_top = crate::browse_model::home_row_top(n_rows - 1) - max;
     assert!(last_top + eh <= win_h as i32 - 28, "BL4403/BL4961: the last curated row scrolls fully above the footer");

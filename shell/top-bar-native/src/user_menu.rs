@@ -65,25 +65,15 @@ pub(super) fn draw(
     let d = pd::USER_AVATAR;
     let (cx, cy) = (pd::PAD + pd::USER_CARD_INSET + d / 2.0, pd::PAD + pd::USER_CARD_H / 2.0);
     let border = theme.token("border").unwrap_or(theme.line);
-    // BL5130: the glass account card uses the shared `account_card` Liquid Glass material so its
-    // capsule geometry, rim lighting and tint match the lock card and user picker container.
+    // BL5130: one shared frosted account-card component for lock, picker, session menu
+    // and recovery card — identical capsule geometry, rim lighting and tint everywhere.
     let card_x = pd::PAD;
     let card_y = pd::PAD;
     let card_w = pw - 2.0 * pd::PAD;
     let card_h = pd::USER_CARD_H;
     let card_r = sankasi_toolkit::anim::RADIUS_MD as f32;
-    if !theme.reduce_transparency {
-        let tint = super::material_tint_rgb("account_card").unwrap_or([16, 16, 22]);
-        let ta = super::material_value("account_card", "tint_alpha", theme.dark, if theme.dark { 0.32 } else { 0.38 });
-        super::fill_rounded_rect(pm, card_x, card_y, card_w, card_h, card_r, tint, ta, scale);
-    }
-    let edge_a = super::material_value("account_card", "edge_definition", theme.dark, if theme.dark { 0.12 } else { 0.16 });
-    super::stroke_rounded_rect(pm, card_x, card_y, card_w, card_h, card_r, scale, border, edge_a);
-    // BL5130: rim light arc (brightest top-left) matching the compositor's liquid_rim_light direction.
-    if !theme.reduce_transparency {
-        let rim_a = super::material_value("account_card", "rim_light", theme.dark, if theme.dark { 0.5 } else { 0.6 });
-        super::ring_arc(pm, card_x, card_y, card_w, card_h, card_r, 1.5, [255, 255, 255], rim_a, scale, true);
-    }
+    // BL5608: the popover family's glass card (the compositor's account card is a near-black block: 40 % black under its tint)
+    super::popover_glass_card(pm, card_x, card_y, card_w, card_h, card_r, theme, scale);
     // BL2408: the user's own picture (AccountsService icon or ~/.face) when there is one, else a disc in the configured accent colour
     // with the initial in the accent's own ink; never a generic grey circle. The 1 px border ring (look-and-feel 1.3) goes over either.
     let has_image = !avatar_path.is_empty() && super::blit_avatar_circle_rim(pm, cx - d / 2.0, cy - d / 2.0, d, avatar_path, scale, border, super::avatar_rim_alpha(theme.dark));
@@ -98,7 +88,8 @@ pub(super) fn draw(
     // the frosted popover background.
     if !theme.reduce_transparency {
         let tint = super::popover_tint_colour(theme);
-        let ta = super::popover_tint_alpha(theme.dark, theme.reduce_transparency);
+        // BL5608: only a light wash: the full popover tint dulled the avatar next to the vivid top-bar one
+        let ta = 0.10;
         let r = sankasi_toolkit::anim::RADIUS_MD as f32;
         super::fill_rounded_rect(pm, cx - d / 2.0, cy - d / 2.0, d, d, r.min(d / 2.0), tint, ta, scale);
     }

@@ -156,10 +156,51 @@ pub(crate) fn divider_lines(_state: &CompositorState, _scale: u32) -> Vec<(u64, 
     Vec::new()
 }
 
-/// The shared edge between tiled windows: no gap or grip handle (BL991/BL1254).
+/// BL5542: the shared edge between tiled windows rendered as a 4 px frosted
+/// glass rail with a centred drag-handle capsule. The rail uses the same
+/// glass material tokens as other shell surfaces (text_primary rim at 0.08 α,
+/// surface tint) so it reads as an adjustable luminous separator rather than
+/// an opaque stroke. The drag handle is a small rounded capsule at the rail's
+/// vertical centre, providing a visible grab target per the snap-committed spec.
 pub fn draw_dividers(pixels: &mut [u8], w: u32, h: u32, state: &CompositorState, scale: u32) {
-    for (_, r, colour) in divider_lines(state, scale) {
-        fill_rect_blend(pixels, w, h, r.x, r.y, r.width, r.height, colour);
+    let s = scale.max(1);
+    let usable = crate::windows::split_usable_rect(state);
+    // BL5542: 4 px glass rail width (scaled).
+    const RAIL_W: u32 = 4;
+    // Drag handle capsule dimensions (logical px, scaled below).
+    const HANDLE_W: u32 = 24;
+    const HANDLE_H: u32 = 8;
+    let dark = state.windows_dark;
+    // Glass rail colour: surface token blended with text_primary rim.
+    let surface = if dark { [33u8, 38, 46] } else { [235u8, 237, 241] };
+    let rim_colour = if dark { [220u8, 220, 220] } else { [30u8, 30, 30] };
+    let rim_alpha: u8 = 20; // ~0.08 α × 255
+    // Rail fill at moderate opacity for frosted glass appearance.
+    let rail_fill: [u8; 4] = [surface[0], surface[1], surface[2], 140];
+    // Rim highlight on each side of the rail.
+    let rim_pixel: [u8; 4] = [rim_colour[0], rim_colour[1], rim_colour[2], rim_alpha];
+    // Drag handle: accent-tinted capsule at higher opacity.
+    let accent = state.active_theme.colours.accent.trim_start_matches('#').to_string();
+    let ac = |i: usize| u8::from_str_radix(accent.get(i..i + 2).unwrap_or("80"), 16).unwrap_or(128);
+    let handle_fill: [u8; 4] = [ac(0), ac(2), ac(4), 180];
+
+    for split in state.pane.splits().pairs() {
+        let d = split.divider(usable);
+        // Centre the 4 px rail on the 1 px divider line from pane.
+        let rail_x = d.x - (RAIL_W as i32 / 2);
+        let rail_y = d.y;
+        let rail_w = RAIL_W * s;
+        let rail_h = d.height * s;
+        // Draw the frosted glass rail body.
+        fill_rect_blend(pixels, w, h, rail_x * s as i32, rail_y * s as i32, rail_w, rail_h, rail_fill);
+        // Left rim highlight (1 px).
+        fill_rect_blend(pixels, w, h, rail_x * s as i32, rail_y * s as i32, s, rail_h, rim_pixel);
+        // Right rim highlight (1 px).
+        fill_rect_blend(pixels, w, h, (rail_x + RAIL_W as i32 - 1) * s as i32, rail_y * s as i32, s, rail_h, rim_pixel);
+        // Drag handle capsule centred vertically on the rail.
+        let hx = rail_x * s as i32 + (rail_w as i32 - HANDLE_W as i32 * s as i32) / 2;
+        let hy = rail_y * s as i32 + (rail_h as i32 - HANDLE_H as i32 * s as i32) / 2;
+        fill_rect_blend(pixels, w, h, hx, hy, HANDLE_W * s, HANDLE_H * s, handle_fill);
     }
 }
 
@@ -205,5 +246,81 @@ mod bl5152_tests {
         let original = pixels.clone();
         draw_dividers(&mut pixels, 100, 100, &state, 1);
         assert_eq!(pixels, original, "BL5152: draw_dividers must not modify pixels when no lines exist");
+    }
+}
+
+// ── BL5542 tests: glass rail divider ────────────────────────────────────────
+
+#[cfg(test)]
+mod bl5542_tests {
+    use super::*;
+    use crate::state::{CompositorState, OutputConfig, Rect, WindowId};
+
+    /// BL5542: draw_dividers renders non-background pixels when a split exists,
+    /// proving the 4 px glass rail with drag handle capsule is drawn on the
+    /// shipped rendering path. Without splits the buffer stays unchanged (per
+    /// BL5152); with a split the rail pixels must differ from the background.
+    #[test]
+    fn bl5542_draw_dividers_renders_glass_rail_when_split_exists() {
+        let cfg = OutputConfig {
+            name: "BL5542-rail".into(),
+            physical_size: (800, 600),
+            scale: 1.0,
+            refresh_hz: 60,
+            transform: crate::output::Transform::Normal,
+            ..Default::default()
+        };
+        let mut state = CompositorState::new(cfg);
+
+        // Create two windows and split them so a divider exists.
+        crate::windows::add_window(
+            &mut state, WindowId(55421), "Left".into(),
+            Rect { x: 0, y: 0, width: 400, height: 600 }, "bl5542.left".into(),
+        );
+        crate::windows::add_window(
+            &mut state, WindowId(55422), "Right".into(),
+            Rect { x: 400, y: 0, width: 400, height: 600 }, "bl5542.right".into(),
+        );
+        // Create a split between the two windows via the pane API.
+        state.pane.split_view(55421, 55422);
+
+        let w: u32 = 800;
+        let h: u32 = 600;
+        let bg: [u8; 4] = [0, 0, 0, 255];
+        let mut pixels = vec![0u8; (w * h * 4) as usize];
+        // Fill with known background so we can detect rail pixels.
+        for chunk in pixels.chunks_exact_mut(4) {
+            chunk.copy_from_slice(&bg);
+        }
+
+        draw_dividers(&mut pixels, w, h, &state, 1);
+
+        // Count pixels that differ from the background — the glass rail and
+        // drag handle must have modified at least some pixels.
+        let modified = pixels.chunks_exact(4)
+            .filter(|c| c != &bg)
+            .count();
+        assert!(
+            modified > 100,
+            "BL5542: draw_dividers must render glass rail pixels when split exists \
+             (got {} modified pixels, expected >100 for 4px rail + handle)",
+            modified
+        );
+    }
+
+    /// BL5542: source assertion verifying draw_dividers uses the 4 px rail
+    /// width constant and renders rim highlights + drag handle capsule.
+    #[test]
+    fn bl5542_draw_dividers_uses_4px_rail_with_handle() {
+        let src = include_str!("tile_picker.rs");
+        let marker = "pub fn draw_dividers(";
+        let start = src.find(marker).expect("draw_dividers must exist");
+        let block = &src[start..start.saturating_add(2000)];
+        assert!(block.contains("RAIL_W: u32 = 4"),
+            "BL5542: draw_dividers must define RAIL_W = 4 for 4 px glass rail");
+        assert!(block.contains("HANDLE_W") && block.contains("HANDLE_H"),
+            "BL5542: draw_dividers must render drag handle capsule");
+        assert!(block.contains("rim_pixel"),
+            "BL5542: draw_dividers must render rim highlights on glass rail");
     }
 }

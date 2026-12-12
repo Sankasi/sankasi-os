@@ -106,3 +106,155 @@ fn bl5292_all_strip_buttons_visible_at_typical_width() {
  "BL5292: Split must not overlap NewTab"
  );
 }
+
+// ─── BL5292 pixel-level rendering verification ───────────────────────────────
+// The tests above verify constants and layout math via source assertions.
+// The tests below verify actual rendered output, addressing the VERIFY FAIL:
+// "tests do not verify rendered accent depth or header/body integration."
+
+use sankasi_toolkit::render::{Renderer, rgb_to_u32};
+use sankasi_ui::theme::Theme;
+
+/// Pixel accessor for test buffers.
+fn px_at(buf: &Renderer, x: u32, y: u32) -> u32 {
+    buf.pixels()[(y * buf.size().0 + x) as usize]
+}
+
+/// Build a minimal TabManager with `n` tabs for rendering tests.
+fn make_tabs(n: usize) -> TabManager {
+    let config = TermConfig::default();
+    let mut tabs = TabManager::new(&config);
+    for _ in 0..n {
+        tabs.new_tab(&config);
+    }
+    tabs
+}
+
+/// BL5292: the active tab's accent bar is rendered as accent-coloured pixels
+/// at the bottom of the tab pill. Probes the actual pixel buffer to confirm
+/// the bar exists at TAB_TOP + TAB_H - 2.
+#[test]
+fn bl5292_active_tab_accent_bar_rendered_at_bottom() {
+    let theme = Theme::dark();
+    let mut tabs = make_tabs(2);
+    tabs.switch_to(0);
+    let mut font = FontCache::with_family(TermConfig::default().font_size, &TermConfig::default().font_family);
+    let mut buf = Renderer::new(800, 600);
+    draw_frame(&mut buf, &theme, &mut font, &tabs);
+    let accent = rgb_to_u32(theme.token("accent").expect("accent token"));
+    // TAB_TOP = (ROW_H - TAB_H) / 2 = (36-28)/2 = 4; bar at TAB_TOP + TAB_H - 2 = 30.
+    let bar_y = ((tabs::ROW_H - tabs::TAB_H) / 2) + tabs::TAB_H - 2;
+    let mut accent_pixels = 0u32;
+    for dx in 10..(tabs::TAB_W.saturating_sub(10)) {
+        if px_at(&buf, 8 + dx, bar_y) == accent {
+            accent_pixels += 1;
+        }
+    }
+    assert!(
+        accent_pixels >= 20,
+        "BL5292: active tab accent bar must render ≥20 accent pixels at y={bar_y}, got {accent_pixels}"
+    );
+}
+
+/// BL5292: split controls are positioned adjacent to each other as a
+/// contiguous group anchored to the right edge, not detached at the far right.
+#[test]
+fn bl5292_split_controls_adjacent_to_tab_group() {
+    let w = 800u32;
+    let new_tab = tabs::strip_button_rect(w, tabs::StripButton::NewTab);
+    let split = tabs::strip_button_rect(w, tabs::StripButton::Split);
+    let stacked = tabs::strip_button_rect(w, tabs::StripButton::SplitStacked);
+    // Buttons ordered left-to-right: SplitStacked < Split < NewTab.
+    assert!(
+        stacked.0 < split.0 && split.0 < new_tab.0,
+        "BL5292: buttons must be ordered SplitStacked < Split < NewTab"
+    );
+    // All three buttons same size.
+    assert_eq!(new_tab.2, split.2, "BL5292: NewTab and Split must have same width");
+    assert_eq!(split.2, stacked.2, "BL5292: Split and SplitStacked must have same width");
+    // Consistent gap between adjacent buttons.
+    let gap1 = split.0 - (stacked.0 + stacked.2 as i32);
+    let gap2 = new_tab.0 - (split.0 + split.2 as i32);
+    assert_eq!(gap1, gap2, "BL5292: gaps between buttons must be equal ({gap1} vs {gap2})");
+    assert!(gap1 > 0 && gap1 <= 8, "BL5292: button gap must be positive and ≤8 px, got {gap1}");
+    // Rightmost button anchored to window edge (not floating detached).
+    let right_edge = new_tab.0 + new_tab.2 as i32;
+    let margin = w as i32 - right_edge;
+    assert!(
+        margin >= 8 && margin <= 20,
+        "BL5292: NewTab right margin must be 8–20 px (anchored, not detached), got {margin}"
+    );
+}
+
+/// BL5292: accent bar region differs from strip background in rendered output,
+/// confirming visual depth beyond a flat fill.
+#[test]
+fn bl5292_active_tab_accent_has_visual_depth() {
+    let theme = Theme::dark();
+    let mut tabs = make_tabs(2);
+    tabs.switch_to(0);
+    let mut font = FontCache::with_family(TermConfig::default().font_size, &TermConfig::default().font_family);
+    let mut buf = Renderer::new(800, 600);
+    draw_frame(&mut buf, &theme, &mut font, &tabs);
+    let accent = rgb_to_u32(theme.token("accent").expect("accent token"));
+    let strip = rgb_to_u32(theme.token("titlebar").unwrap_or(theme.panel));
+    let bar_y = ((tabs::ROW_H - tabs::TAB_H) / 2) + tabs::TAB_H - 2;
+    let mut has_accent = false;
+    let mut has_non_strip = false;
+    for dx in 10..(tabs::TAB_W.saturating_sub(10)) {
+        let p = px_at(&buf, 8 + dx, bar_y);
+        if p == accent { has_accent = true; }
+        if p != strip { has_non_strip = true; }
+    }
+    assert!(has_accent, "BL5292: accent bar must contain accent-coloured pixels at y={bar_y}");
+    assert!(has_non_strip, "BL5292: accent bar region must differ from strip background");
+}
+
+/// BL5292: new-tab button renders visible ink on the frame (not invisible).
+#[test]
+fn bl5292_strip_buttons_render_visible_ink() {
+    let theme = Theme::dark();
+    let tabs = make_tabs(1);
+    let mut font = FontCache::with_family(TermConfig::default().font_size, &TermConfig::default().font_family);
+    let mut buf = Renderer::new(800, 600);
+    draw_frame(&mut buf, &theme, &mut font, &tabs);
+    let strip = rgb_to_u32(theme.token("titlebar").unwrap_or(theme.panel));
+    let w = buf.size().0;
+    let (nx, ny, nw, nh) = tabs.new_tab_rect(w);
+    let mut ink_pixels = 0u32;
+    for dy in 0..nh {
+        for dx in 0..nw {
+            if px_at(&buf, nx as u32 + dx, ny as u32 + dy) != strip {
+                ink_pixels += 1;
+            }
+        }
+    }
+    assert!(
+        ink_pixels >= 10,
+        "BL5292: new-tab button must render visible ink (≥10 non-strip pixels), got {ink_pixels}"
+    );
+}
+
+/// BL5292: header/body integration — the tab strip's bottom divider line is
+/// rendered, providing visual separation between header and body.
+#[test]
+fn bl5292_header_body_divider_rendered() {
+    let theme = Theme::dark();
+    let tabs = make_tabs(1);
+    let mut font = FontCache::with_family(TermConfig::default().font_size, &TermConfig::default().font_family);
+    let mut buf = Renderer::new(800, 600);
+    draw_frame(&mut buf, &theme, &mut font, &tabs);
+    let strip = rgb_to_u32(theme.token("titlebar").unwrap_or(theme.panel));
+    let w = buf.size().0;
+    let div_y = tabs::ROW_H - 1;
+    let mut divider_pixels = 0u32;
+    for x in 0..w {
+        if px_at(&buf, x, div_y) != strip {
+            divider_pixels += 1;
+        }
+    }
+    assert!(
+        divider_pixels >= 100,
+        "BL5292: header/body divider must render ≥100 non-strip pixels at y={div_y}, got {divider_pixels}"
+    );
+}

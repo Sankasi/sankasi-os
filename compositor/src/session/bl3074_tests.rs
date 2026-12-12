@@ -53,10 +53,10 @@ fn the_lock_screen_has_its_clock_in_the_first_frame_after_a_lid_lock() {
     let lid = crate::shell::lock_frame(&st2, w, h, 1);
     // the clock sits about 120 px above the centre: a band there has ink (text) in the lid frame, and not in the fading one
     let band = |f: &[u8]| {
-        let y0 = (h / 2 - 170) as usize;
+        let y0 = (h as f32 * 0.085) as usize + 10; // BL5600: the clock's place in the shared painter
         let mut lo = 255u8;
         let mut hi = 0u8;
-        for y in y0..y0 + 60 {
+        for y in y0..y0 + 70 {
             for x in (w as usize / 2 - 120)..(w as usize / 2 + 120) {
                 let v = f[(y * w as usize + x) * 4 + 1];
                 lo = lo.min(v);

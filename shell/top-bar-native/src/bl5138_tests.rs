@@ -177,11 +177,14 @@ fn bl5202_bar_gap_is_clean_with_hover_press_focus_states_active() {
             let x_end = (gap_end * scale).floor() as u32;
 
             let mut stray: Vec<(u32, u32, [u8; 4])> = Vec::new();
+            // BL5286/BL5591 (newer): the bar body is lit (a top sheen), so a gap pixel is compared with the gap centre pixel of ITS OWN row
+            let gap_cx = (((gap_start + gap_end) / 2.0 * scale) as u32).min(pm.width() - 1);
             for y in y_start..y_end {
+                let rbg = { let q = pm.pixel(gap_cx, y).unwrap(); [q.red(), q.green(), q.blue(), q.alpha()] };
                 for x in x_start..x_end.min(pm.width()) {
                     let p = pm.pixel(x, y).unwrap();
                     let px = [p.red(), p.green(), p.blue(), p.alpha()];
-                    let diff: i32 = (0..3).map(|c| (px[c] as i32 - bg[c] as i32).abs()).sum();
+                    let diff: i32 = (0..3).map(|c| (px[c] as i32 - rbg[c] as i32).abs()).sum();
                     if diff > 24 {
                         stray.push((x, y, px));
                     }
@@ -282,12 +285,15 @@ fn bl5138_bar_gap_between_apps_and_title_is_empty() {
             let x_end = (gap_end * scale).ceil() as u32;
 
             let mut stray: Vec<(u32, u32, [u8; 4])> = Vec::new();
+            // BL5286/BL5591 (newer): the bar body is lit (a top sheen), so a gap pixel is compared with the gap centre pixel of ITS OWN row
+            let gap_cx = (((gap_start + gap_end) / 2.0 * scale) as u32).min(pm.width() - 1);
             for y in y_start..y_end {
+                let rbg = { let q = pm.pixel(gap_cx, y).unwrap(); [q.red(), q.green(), q.blue(), q.alpha()] };
                 for x in x_start..x_end.min(pm.width()) {
                     let p = pm.pixel(x, y).unwrap();
                     let px = [p.red(), p.green(), p.blue(), p.alpha()];
                     let diff: i32 = (0..3)
-                        .map(|c| (px[c] as i32 - bg[c] as i32).abs())
+                        .map(|c| (px[c] as i32 - rbg[c] as i32).abs())
                         .sum();
                     if diff > 24 {
                         stray.push((x, y, px));

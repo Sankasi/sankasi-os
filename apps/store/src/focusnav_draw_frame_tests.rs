@@ -43,8 +43,10 @@ mod tests {
         let it = items(&state, 1200);
         assert!(it.len() >= 4);
         assert_eq!(it[0].name, "Discover");
-        assert_eq!(it[1].name, "Installed");
-        assert_eq!(it[2].name, "Updates");
+        // BL5597: the v3 sidebar's six rows come first, top to bottom
+        for (i, n) in ["Create", "Work", "Play", "Installed", "Updates"].iter().enumerate() {
+            assert_eq!(it[i + 1].name, *n);
+        }
         assert!(it.iter().all(|i| !i.name.trim().is_empty()));
     }
 
@@ -56,6 +58,10 @@ mod tests {
         assert!(matches!(f.key(KEY_TAB, &mods()), Outcome::Redraw)); // Search
         assert_eq!(f.fm.focused_key(), Some("search"));
         assert!(matches!(f.key(KEY_TAB, &mods()), Outcome::Redraw)); // Discover
+        // BL5597: the v3 sidebar has Create, Work and Play between Discover and Installed
+        for _ in 0..3 {
+            assert!(matches!(f.key(KEY_TAB, &mods()), Outcome::Redraw));
+        }
         assert!(matches!(f.key(KEY_TAB, &mods()), Outcome::Redraw)); // Installed
         let Outcome::Click(x, y) = f.key(KEY_ENTER, &mods()) else { panic!("Enter presses the control") };
         state.handle_click(x, y, 1200);

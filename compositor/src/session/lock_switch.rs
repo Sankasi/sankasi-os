@@ -10,7 +10,9 @@ pub const W: f32 = 160.0;
 pub const H: f32 = 36.0;
 pub const RADIUS: f32 = 8.0;
 /// Space between the card's last control (Unlock, or the error line when it shows) and the button.
-pub const GAP_ABOVE: f32 = 24.0;
+/// BL5307 (loop #12): reduced from 24 to 16 px so the Switch User button sits closer to the
+/// authentication controls, eliminating the excess vertical space the review flagged.
+pub const GAP_ABOVE: f32 = 16.0;
 /// Space between the button and the card's bottom edge.
 pub const BOTTOM_MARGIN: f32 = 32.0;
 /// A single user sees the button only after this many failed attempts.
@@ -27,8 +29,14 @@ pub const UNLOCK_BOTTOM: f32 = 276.0;
 /// The bottom of the error line (it starts at 240, 18 px line box).
 pub const ERROR_BOTTOM: f32 = 258.0 + AVATAR_EXTRA;
 /// The card's bottom without the button, and the glass card's top is this far above `card_top`.
-pub const CARD_BOTTOM: f32 = 302.0 + AVATAR_EXTRA;
-pub const CARD_TOP_INSET: f32 = 22.0;
+// BL5307: reduced from 302 to 260 to eliminate excessive empty vertical space
+// in the lock card. The previous value left ~40 px of unused space below the
+// error/fingerprint line before the card bottom.
+// BL5307 (loop #10): reduced from 260+44=304 to 230+44=274 so the card no longer
+// has excessive empty vertical space between the password capsule and Switch User.
+pub const CARD_BOTTOM: f32 = 230.0 + AVATAR_EXTRA;
+// BL5307 (loop #10): reduced from 22 to 16 px top inset for tighter card padding.
+pub const CARD_TOP_INSET: f32 = 16.0;
 /// The glass card's height without the button: the card's bottom and its top inset.
 pub const CARD_H: f32 = CARD_BOTTOM + CARD_TOP_INSET;
 
@@ -573,15 +581,14 @@ pub fn draw(px: &mut [u8], w: u32, h: u32, k: f32, state: &CompositorState, l: &
     let (bx, by, bw, bh) = l.button;
     let look = look(state);
     let rect = (bx, by, bw, bh);
-    // background: transparent; the glass overlay on hover and press
+    // BL5600: a small frosted capsule (shared Liquid Glass painter), washed on hover, dimmed on press
+    sankasi_toolkit::login_glass::frost_capsule(px, w, h, k, rect, 0.9);
     if look.pressed {
-        let (c, a) = token("surface_glass_pressed");
-        crate::shell::osd::fill_rr(px, w, h, rect, RADIUS * k, c, a);
+        sankasi_toolkit::login_glass::press_dim(px, w, h, rect, 0.22);
     } else if look.hover {
-        let (c, a) = token("surface_glass_hover");
-        crate::shell::osd::fill_rr(px, w, h, rect, RADIUS * k, c, a);
+        sankasi_toolkit::login_glass::wash(px, w, h, rect, 0.16);
     }
-    let (fg, fa) = if look.hover && !look.pressed { token("text_link_on_glass_hover") } else { token("text_link_on_glass") };
+    let (fg, fa) = ([255u8, 255, 255], 1.0f32);
     // the icon (16 px) + 8 px gap + label, centred as one group
     let label = "Switch User";
     let tw = text_width(label, 13.0 * k, 500.0);

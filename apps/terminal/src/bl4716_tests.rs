@@ -39,7 +39,8 @@ fn bl4716_canvas_paints_the_dense_wash_below_the_tab_row_in_light_and_dark() {
         // three sample points across the canvas: left inset, centre, right — all the wash
         let grid_top = (tabs::grid_top() as i32) * K;
         for x in [60 * K, 900, 1700] {
-            for y in [grid_top + 40, 500 * K] {
+            // BL5292: below the card's top light (56 px) and inside its rounded corners
+            for y in [grid_top + 80 * K, 480 * K] {
                 assert_eq!(at(&buf, x, y as i32), want, "{n}: canvas wash at ({x},{y})");
             }
         }

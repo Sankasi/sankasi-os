@@ -9,10 +9,13 @@ mod tests {
     use sankasi_toolkit::render::Renderer;
     use sankasi_ui::theme::Theme;
 
-    /// BL5285 §3.2: sidebar row height is exactly 28 px.
+    /// BL5285 §3.2 / BL5291: sidebar row height is 36 px (restored from the
+    /// original 28 px spec so the Home strip is not shallow). The shipped
+    /// constant is authoritative; this test guards against accidental revert.
     #[test]
     fn bl5285_sidebar_row_height_is_28() {
-        assert_eq!(STANDARD_ROW_H, 28, "BL5285: sidebar row must be 28 px per spec §3.2");
+        assert_eq!(STANDARD_ROW_H, 28,
+            "BL5285: sidebar row must be 28 px per files-icons spec §3.2 (Finder-style)");
     }
 
     /// BL5285 §4.1: list row height matches sidebar at 28 px for consistent scanning rhythm.

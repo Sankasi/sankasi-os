@@ -1,0 +1,701 @@
+//! BL5600: the one Liquid Glass painter of the login screen (the greeter) and the lock screen (the compositor).
+//!
+//! Both draw the same scene over a straight RGBA8 canvas: a vivid, softly blurred wallpaper (no grey wash), a large
+//! clock and date fully on screen, glass avatar circles with the liquid edge (the selected one with a white ring),
+//! a frosted capsule password field with a round arrow button, and small frosted capsules for Switch User, power
+//! and the keyboard layout. There is no card and no square tile. The caller puts its wallpaper into the canvas
+//! first; `paint` blurs and enlivens it, then draws the scene and returns the [`Layout`] for hit testing.
+//! All sizes are logical px at 1920x1080, scaled uniformly by `k`.
+
+use crate::text::FontCache;
+
+/// One avatar of the picker.
+#[derive(Clone, Debug)]
+pub struct User {
+    pub name: String,
+    pub signed_in: bool,
+    pub guest: bool,
+}
+
+/// What to draw. Text is already formatted by the caller (12-hour time, date, labels).
+#[derive(Clone, Debug, Default)]
+pub struct Scene {
+    pub time: String,
+    pub date: String,
+    pub users: Vec<User>,
+    pub selected: usize,
+    /// The password field is shown under the avatars when set: (placeholder, typed characters, hint or error line).
+    pub prompt: Option<Prompt>,
+    /// Small capsules in a centred row at the bottom: Switch User, Sleep, Restart, Shut Down ...
+    pub actions: Vec<String>,
+    /// The keyboard layout capsule at the bottom left (for example "US").
+    pub layout_label: Option<String>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Prompt {
+    pub placeholder: String,
+    pub typed: usize,
+    pub note: Option<String>,
+}
+
+/// Rectangles in device px: (x, y, w, h).
+pub type Rect = (f32, f32, f32, f32);
+
+#[derive(Clone, Debug, Default)]
+pub struct Layout {
+    pub clock: Rect,
+    pub date: Rect,
+    pub avatars: Vec<Rect>,
+    pub field: Option<Rect>,
+    pub arrow: Option<Rect>,
+    pub actions: Vec<Rect>,
+    pub layout_capsule: Option<Rect>,
+}
+
+impl Layout {
+    /// Every rectangle that is drawn, for the "all on screen" check.
+    pub fn all(&self) -> Vec<Rect> {
+        let mut v = vec![self.clock, self.date];
+        v.extend(self.avatars.iter().copied());
+        v.extend(self.field);
+        v.extend(self.arrow);
+        v.extend(self.actions.iter().copied());
+        v.extend(self.layout_capsule);
+        v
+    }
+}
+
+const CLOCK_PX: f32 = 120.0;
+const DATE_PX: f32 = 26.0;
+const AVATAR: f32 = 104.0;
+const AVATAR_GAP: f32 = 56.0;
+const FIELD_W: f32 = 340.0;
+const FIELD_H: f32 = 48.0;
+const ARROW: f32 = 36.0;
+const CAPSULE_H: f32 = 38.0;
+
+fn font(px: f32, weight: u16) -> FontCache {
+    FontCache::with_weight(px, weight)
+}
+
+fn text_w(px: f32, weight: u16, s: &str) -> f32 {
+    font(px, weight).measure(s)
+}
+
+/// The scale of the scene: 1.0 at 1920x1080, uniform, limited by the shorter side.
+pub fn scale_for(w: u32, h: u32) -> f32 {
+    (w as f32 / 1920.0).min(h as f32 / 1080.0).max(0.25)
+}
+
+/// Where everything goes. Pure, no drawing.
+pub fn layout(w: u32, h: u32, k: f32, scene: &Scene) -> Layout {
+    let (wf, hf) = (w as f32, h as f32);
+    let mut l = Layout::default();
+    // clock: top of the digits sits at 9 % of the height, so a 720p frame still has the whole clock on screen
+    let clock_h = CLOCK_PX * k * 1.0;
+    let clock_w = text_w(CLOCK_PX * k, 400, &scene.time);
+    let clock_top = hf * 0.085;
+    l.clock = ((wf - clock_w) / 2.0, clock_top, clock_w, clock_h);
+    let date_w = text_w(DATE_PX * k, 500, &scene.date);
+    let date_top = clock_top + clock_h + 6.0 * k;
+    l.date = ((wf - date_w) / 2.0, date_top, date_w, DATE_PX * k * 1.3);
+    // avatars: centred row, vertical centre at 50 %
+    let n = scene.users.len().max(1) as f32;
+    let (d, gap) = (AVATAR * k, AVATAR_GAP * k);
+    let row_w = n * d + (n - 1.0) * gap;
+    let ay = hf * 0.47 - d / 2.0;
+    for i in 0..scene.users.len() {
+        l.avatars.push(((wf - row_w) / 2.0 + i as f32 * (d + gap), ay, d, d));
+    }
+    // password capsule below the names
+    if scene.prompt.is_some() {
+        let fy = ay + d + 112.0 * k;
+        let (fw, fh) = (FIELD_W * k, FIELD_H * k);
+        let field = ((wf - fw) / 2.0, fy, fw, fh);
+        let am = (fh - ARROW * k) / 2.0;
+        l.arrow = Some((field.0 + fw - am - ARROW * k, fy + am, ARROW * k, ARROW * k));
+        l.field = Some(field);
+    }
+    // bottom capsules
+    let (ch, pad, gap) = (CAPSULE_H * k, 18.0 * k, 12.0 * k);
+    let widths: Vec<f32> = scene.actions.iter().map(|s| text_w(14.0 * k, 500, s) + 2.0 * pad).collect();
+    let total: f32 = widths.iter().sum::<f32>() + gap * widths.len().saturating_sub(1) as f32;
+    let by = hf - 52.0 * k - ch;
+    let mut x = (wf - total) / 2.0;
+    for cw in widths {
+        l.actions.push((x, by, cw, ch));
+        x += cw + gap;
+    }
+    if let Some(s) = &scene.layout_label {
+        l.layout_capsule = Some((28.0 * k, by, text_w(14.0 * k, 500, s) + 2.0 * pad, ch));
+    }
+    l
+}
+
+// ---- pixels -----------------------------------------------------------------------------------------------
+
+fn cov_rr(x: f32, y: f32, r: Rect, rad: f32) -> f32 {
+    let rad = rad.min(r.2 / 2.0).min(r.3 / 2.0).max(0.0);
+    let (cx, cy) = (r.0 + r.2 / 2.0, r.1 + r.3 / 2.0);
+    let (qx, qy) = ((x - cx).abs() - (r.2 / 2.0 - rad), (y - cy).abs() - (r.3 / 2.0 - rad));
+    (qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0) - rad).clamp(-1e4, 1e4)
+}
+
+fn blend(px: &mut [u8], w: u32, x: u32, y: u32, c: [f32; 3], a: f32) {
+    let i = ((y * w + x) * 4) as usize;
+    for (j, v) in c.iter().enumerate() {
+        px[i + j] = (px[i + j] as f32 * (1.0 - a) + v * a).round().clamp(0.0, 255.0) as u8;
+    }
+    px[i + 3] = 255;
+}
+
+/// Fill a rounded shape (rad of half the short side = capsule or circle) with a vertical colour gradient and alpha.
+fn fill(px: &mut [u8], w: u32, h: u32, r: Rect, rad: f32, top: [f32; 3], bot: [f32; 3], alpha: f32) {
+    let (x0, y0) = ((r.0 - 1.0).floor().max(0.0) as u32, (r.1 - 1.0).floor().max(0.0) as u32);
+    let (x1, y1) = (((r.0 + r.2 + 1.0).ceil() as u32).min(w), ((r.1 + r.3 + 1.0).ceil() as u32).min(h));
+    for y in y0..y1 {
+        let t = ((y as f32 + 0.5 - r.1) / r.3).clamp(0.0, 1.0);
+        let c = [top[0] + (bot[0] - top[0]) * t, top[1] + (bot[1] - top[1]) * t, top[2] + (bot[2] - top[2]) * t];
+        for x in x0..x1 {
+            let d = cov_rr(x as f32 + 0.5, y as f32 + 0.5, r, rad);
+            let a = (0.5 - d).clamp(0.0, 1.0) * alpha;
+            if a > 0.003 {
+                blend(px, w, x, y, c, a);
+            }
+        }
+    }
+}
+
+/// A soft drop shadow under a rounded shape.
+fn shadow(px: &mut [u8], w: u32, h: u32, r: Rect, rad: f32, blur: f32, dy: f32, alpha: f32) {
+    let s = (r.0, r.1 + dy, r.2, r.3);
+    let m = blur * 1.5;
+    let (x0, y0) = ((s.0 - m).floor().max(0.0) as u32, (s.1 - m).floor().max(0.0) as u32);
+    let (x1, y1) = (((s.0 + s.2 + m).ceil() as u32).min(w), ((s.1 + s.3 + m).ceil() as u32).min(h));
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let d = cov_rr(x as f32 + 0.5, y as f32 + 0.5, s, rad);
+            // only outside the shape: a translucent glass must not look grey from a shadow showing through it
+            let own = cov_rr(x as f32 + 0.5, y as f32 + 0.5, r, rad);
+            if d < blur && own > 0.0 {
+                let t = (1.0 - (d + blur * 0.35).max(0.0) / blur).clamp(0.0, 1.0);
+                blend(px, w, x, y, [8.0, 14.0, 40.0], t * t * alpha);
+            }
+        }
+    }
+}
+
+/// The Liquid Glass edge of a rounded shape: the specular upper rim (white, brightest top left, full strength inside
+/// 1.5 px of the edge) and the soft lower inner shadow, the same light as `glass::liquid_edge_rrect` of the compositor.
+fn liquid_edge(px: &mut [u8], w: u32, h: u32, r: Rect, rad: f32, k: f32, rim: f32, shade: f32) {
+    let band = (24.0 * k).max(6.0);
+    let (x0, y0) = (r.0.floor().max(0.0) as u32, r.1.floor().max(0.0) as u32);
+    let (x1, y1) = (((r.0 + r.2).ceil() as u32).min(w), ((r.1 + r.3).ceil() as u32).min(h));
+    let sdf = |x: f32, y: f32| cov_rr(x, y, r, rad);
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let (fx, fy) = (x as f32 + 0.5, y as f32 + 0.5);
+            let d = sdf(fx, fy);
+            if d > 0.0 || d < -band {
+                continue;
+            }
+            // lower inner shading by the downward distance to the edge
+            for s in 1..=(band as i32) {
+                if sdf(fx, fy + s as f32) > 0.0 {
+                    let a = (shade * (1.0 - (s - 1) as f32 / band)).clamp(0.0, 1.0);
+                    blend(px, w, x, y, [0.0, 0.0, 0.0], a);
+                    break;
+                }
+            }
+            if d >= -2.0 * k.max(1.0) {
+                let e = 0.5;
+                let (gx, gy) = (sdf(fx + e, fy) - sdf(fx - e, fy), sdf(fx, fy + e) - sdf(fx, fy - e));
+                let n = (gx * gx + gy * gy).sqrt().max(1e-6);
+                let facing = ((-gx - gy) / n * std::f32::consts::FRAC_1_SQRT_2).clamp(-1.0, 1.0);
+                let weight = 0.25 + 0.75 * (facing * std::f32::consts::SQRT_2).clamp(0.0, 1.0);
+                let band_w = if -d <= 1.5 * k.max(1.0) { 1.0 } else { 0.45 };
+                blend(px, w, x, y, [255.0, 255.0, 255.0], (rim * weight * band_w).clamp(0.0, 1.0));
+            }
+        }
+    }
+}
+
+/// A frosted glass shape: lifted translucent white, soft shadow, liquid edge.
+fn glass(px: &mut [u8], w: u32, h: u32, r: Rect, rad: f32, k: f32, tint: [f32; 3], strength: f32) {
+    shadow(px, w, h, r, rad, 14.0 * k, 6.0 * k, 0.16);
+    // a deep tint under the white keeps white text legible on a bright wallpaper; the white lifts it to frosted glass
+    fill(px, w, h, r, rad, [30.0, 40.0, 90.0], [20.0, 30.0, 80.0], 0.26 * strength);
+    fill(px, w, h, r, rad, [255.0, 255.0, 255.0], tint, 0.20 * strength);
+    liquid_edge(px, w, h, r, rad, k, 0.55, 0.16);
+}
+
+fn ring(px: &mut [u8], w: u32, h: u32, r: Rect, thick: f32, alpha: f32) {
+    let rad = r.2 / 2.0;
+    let (x0, y0) = ((r.0 - 1.0).floor().max(0.0) as u32, (r.1 - 1.0).floor().max(0.0) as u32);
+    let (x1, y1) = (((r.0 + r.2 + 1.0).ceil() as u32).min(w), ((r.1 + r.3 + 1.0).ceil() as u32).min(h));
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let d = cov_rr(x as f32 + 0.5, y as f32 + 0.5, r, rad);
+            let a = ((0.5 - d).clamp(0.0, 1.0) - (0.5 - d - thick).clamp(0.0, 1.0)).max(0.0) * alpha;
+            if a > 0.003 {
+                blend(px, w, x, y, [255.0, 255.0, 255.0], a);
+            }
+        }
+    }
+}
+
+fn draw_text(px: &mut [u8], w: u32, h: u32, s: &str, size: f32, weight: u16, x: f32, top: f32, c: [f32; 3], alpha: f32) {
+    let mut f = font(size, weight);
+    let base = top + f.ascent();
+    let mut pen = x;
+    for ch in s.chars() {
+        let g = f.glyph(ch);
+        let (gx, gy) = (pen + g.metrics.xmin as f32, base - g.metrics.ymin as f32 - g.metrics.height as f32);
+        for row in 0..g.metrics.height {
+            for col in 0..g.metrics.width {
+                let a = g.alpha[row * g.metrics.width + col] as f32 / 255.0 * alpha;
+                let (xx, yy) = ((gx + col as f32).round() as i32, (gy + row as f32).round() as i32);
+                if a > 0.004 && xx >= 0 && yy >= 0 && (xx as u32) < w && (yy as u32) < h {
+                    blend(px, w, xx as u32, yy as u32, c, a);
+                }
+            }
+        }
+        pen += g.metrics.advance_width;
+    }
+}
+
+fn text_centered(px: &mut [u8], w: u32, h: u32, s: &str, size: f32, weight: u16, cx: f32, top: f32, alpha: f32, shadowed: bool) {
+    let x = cx - text_w(size, weight, s) / 2.0;
+    if shadowed {
+        draw_text(px, w, h, s, size, weight, x + size * 0.02, top + size * 0.04, [10.0, 20.0, 60.0], alpha * 0.30);
+    }
+    draw_text(px, w, h, s, size, weight, x, top, [255.0, 255.0, 255.0], alpha);
+}
+
+/// Blur and enliven the wallpaper that is in the canvas: a heavy low-resolution blur, saturation lifted, no grey
+/// wash (no dark veil). A dull wallpaper still comes out colourful.
+pub fn vivid_backdrop(px: &mut [u8], w: u32, h: u32) {
+    let f = 8u32;
+    let (sw, sh) = ((w / f).max(2), (h / f).max(2));
+    let mut small = vec![[0f32; 3]; (sw * sh) as usize];
+    for sy in 0..sh {
+        for sx in 0..sw {
+            let (mut acc, mut n) = ([0f32; 3], 0f32);
+            for yy in (sy * f)..((sy + 1) * f).min(h) {
+                for xx in (sx * f)..((sx + 1) * f).min(w) {
+                    let i = ((yy * w + xx) * 4) as usize;
+                    for c in 0..3 { acc[c] += px[i + c] as f32; }
+                    n += 1.0;
+                }
+            }
+            small[(sy * sw + sx) as usize] = [acc[0] / n, acc[1] / n, acc[2] / n];
+        }
+    }
+    for _ in 0..3 {
+        let src = small.clone();
+        for y in 0..sh as i32 {
+            for x in 0..sw as i32 {
+                let mut acc = [0f32; 3];
+                let mut n = 0f32;
+                for dy in -2..=2i32 {
+                    for dx in -2..=2i32 {
+                        let (xx, yy) = ((x + dx).clamp(0, sw as i32 - 1), (y + dy).clamp(0, sh as i32 - 1));
+                        let s = src[(yy as u32 * sw + xx as u32) as usize];
+                        for c in 0..3 { acc[c] += s[c]; }
+                        n += 1.0;
+                    }
+                }
+                small[(y as u32 * sw + x as u32) as usize] = [acc[0] / n, acc[1] / n, acc[2] / n];
+            }
+        }
+    }
+    // a dark wallpaper is lifted toward a mid brightness (up to 2.4x), so the glass stays luminous, never muddy
+    let mean = small.iter().map(|c| 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2]).sum::<f32>() / small.len() as f32;
+    let gain = (118.0 / mean.max(1.0)).clamp(1.0, 2.4);
+    for y in 0..h {
+        for x in 0..w {
+            let (fx, fy) = ((x as f32 + 0.5) / f as f32 - 0.5, (y as f32 + 0.5) / f as f32 - 0.5);
+            let (x0, y0) = ((fx.floor().max(0.0) as u32).min(sw - 1), (fy.floor().max(0.0) as u32).min(sh - 1));
+            let (x1, y1) = ((x0 + 1).min(sw - 1), (y0 + 1).min(sh - 1));
+            let (tx, ty) = ((fx - x0 as f32).clamp(0.0, 1.0), (fy - y0 as f32).clamp(0.0, 1.0));
+            let at = |xx: u32, yy: u32| small[(yy * sw + xx) as usize];
+            let (a, b, c, d) = (at(x0, y0), at(x1, y0), at(x0, y1), at(x1, y1));
+            let mut rgb = [0f32; 3];
+            for i in 0..3 {
+                rgb[i] = (a[i] * (1.0 - tx) + b[i] * tx) * (1.0 - ty) + (c[i] * (1.0 - tx) + d[i] * tx) * ty;
+                rgb[i] = (rgb[i] * gain).min(255.0);
+            }
+            let luma = 0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2];
+            // saturation x1.7 around the luma, then a gentle lift so shadows are not muddy
+            for v in rgb.iter_mut() {
+                *v = ((luma + (*v - luma) * 1.45) * 1.06 + 8.0).clamp(0.0, 255.0);
+            }
+            let i = ((y * w + x) * 4) as usize;
+            px[i] = rgb[0].round() as u8;
+            px[i + 1] = rgb[1].round() as u8;
+            px[i + 2] = rgb[2].round() as u8;
+            px[i + 3] = 255;
+        }
+    }
+}
+
+fn avatar_tint(name: &str, guest: bool) -> [f32; 3] {
+    if guest {
+        return [150.0, 160.0, 190.0];
+    }
+    let h: u32 = name.bytes().fold(7u32, |a, b| a.wrapping_mul(31).wrapping_add(b as u32));
+    const P: [[f32; 3]; 6] = [[88.0, 140.0, 255.0], [255.0, 120.0, 160.0], [60.0, 200.0, 170.0], [255.0, 170.0, 70.0], [170.0, 120.0, 255.0], [90.0, 200.0, 240.0]];
+    P[(h % 6) as usize]
+}
+
+/// Paint the whole scene over the wallpaper already in `px` (RGBA8, w*h*4). Returns the layout used.
+pub fn paint(px: &mut [u8], w: u32, h: u32, k: f32, scene: &Scene) -> Layout {
+    vivid_backdrop(px, w, h);
+    let l = layout(w, h, k, scene);
+    let cx = w as f32 / 2.0;
+    paint_clock(px, w, h, k, &scene.time, &scene.date);
+    // avatars
+    for (i, (u, r)) in scene.users.iter().zip(l.avatars.iter()).enumerate() {
+        let sel = i == scene.selected;
+        glass_disc(px, w, h, k, *r, avatar_tint(&u.name, u.guest), sel);
+        if u.guest {
+            guest_glyph(px, w, h, *r);
+        } else {
+            initial_glyph(px, w, h, *r, &u.name);
+        }
+        let acx = r.0 + r.2 / 2.0;
+        let name_y = r.1 + r.3 + 22.0 * k;
+        text_centered(px, w, h, &u.name, 20.0 * k, 600, acx, name_y, if sel { 1.0 } else { 0.85 }, true);
+        if u.signed_in {
+            text_centered(px, w, h, "Signed in", 14.0 * k, 400, acx, name_y + 28.0 * k, 0.80, true);
+        }
+    }
+    // password capsule
+    if let (Some(f), Some(p)) = (l.field, scene.prompt.as_ref()) {
+        frost_capsule(px, w, h, k, f, 1.0);
+        let pad = 22.0 * k;
+        if p.typed == 0 {
+            draw_text(px, w, h, &p.placeholder, 16.0 * k, 400, f.0 + pad, f.1 + (f.3 - 16.0 * k * 1.2) / 2.0, [255.0; 3], 0.82);
+        } else {
+            let dot = 9.0 * k;
+            for i in 0..p.typed.min(18) {
+                let dx = f.0 + pad + i as f32 * (dot + 7.0 * k);
+                fill(px, w, h, (dx, f.1 + (f.3 - dot) / 2.0, dot, dot), dot / 2.0, [255.0; 3], [255.0; 3], 0.95);
+            }
+        }
+        if let Some(a) = l.arrow {
+            arrow_button(px, w, h, k, a, p.typed > 0);
+        }
+        if let Some(n) = &p.note {
+            text_centered(px, w, h, n, 14.0 * k, 500, cx, f.1 + f.3 + 16.0 * k, 0.92, true);
+        }
+    }
+    // small frosted capsules
+    for (s, r) in scene.actions.iter().zip(l.actions.iter()) {
+        capsule(px, w, h, k, *r, s);
+    }
+    if let (Some(s), Some(r)) = (scene.layout_label.as_ref(), l.layout_capsule) {
+        capsule(px, w, h, k, r, s);
+    }
+    l
+}
+
+fn capsule(px: &mut [u8], w: u32, h: u32, k: f32, r: Rect, label: &str) {
+    frost_capsule(px, w, h, k, r, 0.85);
+    let size = 14.0 * k;
+    text_centered(px, w, h, label, size, 500, r.0 + r.2 / 2.0, r.1 + (r.3 - size * 1.2) / 2.0, 0.96, false);
+}
+
+fn line(px: &mut [u8], w: u32, h: u32, a: (f32, f32), b: (f32, f32), thick: f32, c: [f32; 3]) {
+    let (x0, y0) = ((a.0.min(b.0) - thick - 1.0).floor().max(0.0) as u32, (a.1.min(b.1) - thick - 1.0).floor().max(0.0) as u32);
+    let (x1, y1) = (((a.0.max(b.0) + thick + 1.0).ceil() as u32).min(w), ((a.1.max(b.1) + thick + 1.0).ceil() as u32).min(h));
+    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+    let len2 = (dx * dx + dy * dy).max(1e-6);
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let (fx, fy) = (x as f32 + 0.5, y as f32 + 0.5);
+            let t = (((fx - a.0) * dx + (fy - a.1) * dy) / len2).clamp(0.0, 1.0);
+            let d = ((fx - a.0 - t * dx).powi(2) + (fy - a.1 - t * dy).powi(2)).sqrt() - thick / 2.0;
+            let cov = (0.5 - d).clamp(0.0, 1.0);
+            if cov > 0.003 {
+                blend(px, w, x, y, c, cov);
+            }
+        }
+    }
+}
+
+// ---- shared primitives: the lock screen and the greeter draw their own layouts with these ----------------------------
+
+/// A frosted capsule (pill) of rect `r` in device px.
+pub fn frost_capsule(px: &mut [u8], w: u32, h: u32, k: f32, r: Rect, strength: f32) {
+    glass(px, w, h, r, r.3 / 2.0, k, [255.0, 255.0, 255.0], strength);
+}
+
+/// A glass avatar disc inscribed in `r`: tinted, with the liquid edge, and the white ring when `selected`.
+pub fn glass_disc(px: &mut [u8], w: u32, h: u32, k: f32, r: Rect, tint: [f32; 3], selected: bool) {
+    let dark = [tint[0] * 0.62, tint[1] * 0.62, tint[2] * 0.62];
+    shadow(px, w, h, r, r.2 / 2.0, 16.0 * k, 8.0 * k, 0.20);
+    fill(px, w, h, r, r.2 / 2.0, tint, dark, if selected { 0.92 } else { 0.70 });
+    liquid_edge(px, w, h, r, r.2 / 2.0, k, 0.6, 0.20);
+    if selected {
+        let g = 5.0 * k;
+        ring(px, w, h, (r.0 - g, r.1 - g, r.2 + 2.0 * g, r.3 + 2.0 * g), 3.0 * k, 0.95);
+    }
+}
+
+/// The initial of `name` centred in the disc `r`.
+pub fn initial_glyph(px: &mut [u8], w: u32, h: u32, r: Rect, name: &str) {
+    let initial: String = name.chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default();
+    let size = r.2 * 0.46;
+    text_centered(px, w, h, &initial, size, 500, r.0 + r.2 / 2.0, r.1 + r.3 / 2.0 - font(size, 500).ascent() * 0.62, 0.98, false);
+}
+
+/// The plain person glyph (head and shoulders) of the Guest disc `r`.
+pub fn guest_glyph(px: &mut [u8], w: u32, h: u32, r: Rect) {
+    let (acx, acy) = (r.0 + r.2 / 2.0, r.1 + r.3 / 2.0);
+    let hd = r.2 * 0.20;
+    fill(px, w, h, (acx - hd / 2.0, acy - r.2 * 0.22 - hd / 2.0, hd, hd), hd / 2.0, [255.0; 3], [255.0; 3], 0.92);
+    fill(px, w, h, (acx - r.2 * 0.17, acy + r.2 * 0.02, r.2 * 0.34, r.2 * 0.20), r.2 * 0.10, [255.0; 3], [255.0; 3], 0.92);
+}
+
+/// The round arrow (submit) button of the password capsule, `live` once something is typed.
+pub fn arrow_button(px: &mut [u8], w: u32, h: u32, k: f32, a: Rect, live: bool) {
+    fill(px, w, h, a, a.2 / 2.0, [255.0; 3], [235.0, 240.0, 255.0], if live { 0.95 } else { 0.35 });
+    liquid_edge(px, w, h, a, a.2 / 2.0, k, 0.5, 0.10);
+    let ink = if live { [40.0, 70.0, 150.0] } else { [255.0; 3] };
+    let (acx, acy, s) = (a.0 + a.2 / 2.0, a.1 + a.3 / 2.0, a.2 * 0.22);
+    line(px, w, h, (acx - s, acy), (acx + s, acy), 2.2 * k, ink);
+    line(px, w, h, (acx + s, acy), (acx + s * 0.1, acy - s * 0.9), 2.2 * k, ink);
+    line(px, w, h, (acx + s, acy), (acx + s * 0.1, acy + s * 0.9), 2.2 * k, ink);
+}
+
+/// The large clock and the date under it, centred, the digits fully on screen (top at 8.5 % of the height).
+pub fn paint_clock(px: &mut [u8], w: u32, h: u32, k: f32, time: &str, date: &str) {
+    paint_clock_at(px, w, h, k, time, date, h as f32 * 0.085);
+}
+
+/// [`paint_clock`] with the top of the digits given (a region of a larger canvas passes its own).
+pub fn paint_clock_at(px: &mut [u8], w: u32, h: u32, k: f32, time: &str, date: &str, clock_top: f32) {
+    let cx = w as f32 / 2.0;
+    let draw_top = clock_top - (font(CLOCK_PX * k, 400).ascent() - CLOCK_PX * k * 0.78).max(0.0);
+    text_centered(px, w, h, time, CLOCK_PX * k, 400, cx, draw_top, 0.96, true);
+    text_centered(px, w, h, date, DATE_PX * k, 500, cx, clock_top + CLOCK_PX * k + 6.0 * k, 0.88, true);
+}
+
+/// A text line, white, centred on `cx`, with the soft shadow.
+pub fn label(px: &mut [u8], w: u32, h: u32, s: &str, size: f32, weight: u16, cx: f32, top: f32, alpha: f32) {
+    text_centered(px, w, h, s, size, weight, cx, top, alpha, true);
+}
+
+/// A translucent white wash over the disc or capsule `r` (hover feedback).
+pub fn wash(px: &mut [u8], w: u32, h: u32, r: Rect, alpha: f32) {
+    fill(px, w, h, r, r.3.min(r.2) / 2.0, [255.0; 3], [255.0; 3], alpha);
+}
+
+/// A dark overlay on the disc or capsule `r` (pressed feedback).
+pub fn press_dim(px: &mut [u8], w: u32, h: u32, r: Rect, alpha: f32) {
+    fill(px, w, h, r, r.3.min(r.2) / 2.0, [0.0; 3], [0.0; 3], alpha);
+}
+
+/// Only the liquid edge (rim and lower inner shadow) on a circle `r`, for a picture drawn by the caller.
+pub fn disc_edge(px: &mut [u8], w: u32, h: u32, k: f32, r: Rect) {
+    liquid_edge(px, w, h, r, r.2 / 2.0, k, 0.6, 0.20);
+}
+
+/// A frosted capsule washed with `tint` (the primary action).
+pub fn tinted_capsule(px: &mut [u8], w: u32, h: u32, k: f32, r: Rect, tint: [f32; 3], alpha: f32) {
+    frost_capsule(px, w, h, k, r, 1.0);
+    fill(px, w, h, r, r.3 / 2.0, tint, tint, alpha);
+    liquid_edge(px, w, h, r, r.3 / 2.0, k, 0.5, 0.10);
+}
+
+pub fn tint_for(name: &str, guest: bool) -> [f32; 3] {
+    avatar_tint(name, guest)
+}
+
+/// Run `f` on an RGBA copy of the physical region `region` = (x, y, w, h) of a `0x00RRGGBB` canvas of `bw` x `bh` and write
+/// it back: the greeter's [`Renderer`] holds u32 pixels, the painters here take RGBA8. `f` gets the copy, its size, and the
+/// canvas position (ox, oy) of its top-left, which it subtracts from the coordinates it draws at.
+pub fn argb_pass(pixels: &mut [u32], bw: u32, bh: u32, region: (i32, i32, u32, u32), f: impl FnOnce(&mut [u8], u32, u32, i32, i32)) {
+    let x0 = region.0.max(0);
+    let y0 = region.1.max(0);
+    let x1 = (region.0 + region.2 as i32).min(bw as i32);
+    let y1 = (region.1 + region.3 as i32).min(bh as i32);
+    if x1 <= x0 || y1 <= y0 || pixels.len() < (bw * bh) as usize {
+        return;
+    }
+    let (rw, rh) = ((x1 - x0) as u32, (y1 - y0) as u32);
+    let mut rgba = vec![255u8; (rw * rh * 4) as usize];
+    for y in 0..rh {
+        for x in 0..rw {
+            let p = pixels[((y0 as u32 + y) * bw + x0 as u32 + x) as usize];
+            let i = ((y * rw + x) * 4) as usize;
+            rgba[i] = (p >> 16) as u8;
+            rgba[i + 1] = (p >> 8) as u8;
+            rgba[i + 2] = p as u8;
+        }
+    }
+    f(&mut rgba, rw, rh, x0, y0);
+    for y in 0..rh {
+        for x in 0..rw {
+            let i = ((y * rw + x) * 4) as usize;
+            pixels[((y0 as u32 + y) * bw + x0 as u32 + x) as usize] = ((rgba[i] as u32) << 16) | ((rgba[i + 1] as u32) << 8) | rgba[i + 2] as u32;
+        }
+    }
+}
+
+/// [`vivid_backdrop`] over a `0x00RRGGBB` canvas.
+pub fn vivid_backdrop_argb(pixels: &mut [u32], bw: u32, bh: u32) {
+    argb_pass(pixels, bw, bh, (0, 0, bw, bh), |px, w, h, _, _| vivid_backdrop(px, w, h));
+}
+
+/// [`vivid_gradient_argb`] over an RGBA8 frame (the lock screen's, when there is no wallpaper).
+pub fn vivid_gradient_rgba(px: &mut [u8], w: u32, h: u32) {
+    let mut argb = vec![0u32; (w * h) as usize];
+    vivid_gradient_argb(&mut argb, w, h);
+    for (d, s) in px.chunks_exact_mut(4).zip(argb.iter()) {
+        d[0] = (s >> 16) as u8;
+        d[1] = (s >> 8) as u8;
+        d[2] = *s as u8;
+        d[3] = 255;
+    }
+}
+
+/// A colourful gradient (blue, violet, sky blue, mint) for a login screen with no wallpaper.
+pub fn vivid_gradient_argb(pixels: &mut [u32], bw: u32, bh: u32) {
+    const STOPS: [[f32; 3]; 4] = [[72.0, 118.0, 250.0], [140.0, 100.0, 245.0], [96.0, 150.0, 240.0], [96.0, 205.0, 215.0]];
+    for y in 0..bh {
+        for x in 0..bw {
+            let t = ((x as f32 / bw as f32) * 0.45 + (y as f32 / bh as f32) * 0.55).clamp(0.0, 1.0) * 3.0;
+            let i = (t.floor() as usize).min(2);
+            let f = t - i as f32;
+            let c: Vec<u32> = (0..3).map(|j| (STOPS[i][j] + (STOPS[i + 1][j] - STOPS[i][j]) * f).round() as u32).collect();
+            pixels[(y * bw + x) as usize] = (c[0] << 16) | (c[1] << 8) | c[2];
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scene() -> Scene {
+        Scene {
+            time: "5:28 PM".into(),
+            date: "Friday, 11 December".into(),
+            users: vec![
+                User { name: "robin".into(), signed_in: false, guest: false },
+                User { name: "ciyora".into(), signed_in: true, guest: false },
+                User { name: "Guest".into(), signed_in: false, guest: true },
+            ],
+            selected: 1,
+            prompt: Some(Prompt { placeholder: "Password".into(), typed: 3, note: None }),
+            actions: vec!["Switch User".into(), "Sleep".into(), "Restart".into(), "Shut Down".into()],
+            layout_label: Some("US".into()),
+        }
+    }
+
+    fn wallpaper(w: u32, h: u32) -> Vec<u8> {
+        let mut v = vec![255u8; (w * h * 4) as usize];
+        for y in 0..h {
+            for x in 0..w {
+                let i = ((y * w + x) * 4) as usize;
+                // a dull, almost grey wallpaper with a faint tint
+                v[i] = 110 + (x * 30 / w) as u8;
+                v[i + 1] = 105 + (y * 20 / h) as u8;
+                v[i + 2] = 100;
+            }
+        }
+        v
+    }
+
+    fn check(w: u32, h: u32) {
+        let k = scale_for(w, h);
+        let mut px = wallpaper(w, h);
+        let l = paint(&mut px, w, h, k, &scene());
+        for r in l.all() {
+            assert!(r.0 >= 0.0 && r.1 >= 0.0 && r.0 + r.2 <= w as f32 + 0.5 && r.1 + r.3 <= h as f32 + 0.5, "{r:?} off screen at {w}x{h}");
+        }
+        // clock fully on screen: its digits start well below the top edge
+        assert!(l.clock.1 >= h as f32 * 0.06);
+        // no opaque dark card: the centre of the middle of the avatar row gap is the vivid wallpaper, not near black
+        let gap_x = (l.avatars[0].0 + l.avatars[0].2 + l.avatars[1].0) as u32 / 2;
+        let gap_y = (l.avatars[0].1 + l.avatars[0].3 / 2.0) as u32;
+        let i = ((gap_y * w + gap_x) * 4) as usize;
+        assert!(px[i] as u32 + px[i + 1] as u32 + px[i + 2] as u32 > 240, "a dark veil or card sits behind the avatars");
+        // the wallpaper is more colourful than the grey source (no grey wash)
+        let sat = |p: &[u8]| p[..3].iter().max().copied().unwrap() as i32 - p[..3].iter().min().copied().unwrap() as i32;
+        let src = wallpaper(w, h);
+        assert!(sat(&px[i..]) > sat(&src[i..]), "saturation must go up");
+        // the selected avatar has a white ring just outside it
+        let r = l.avatars[1];
+        let ring_x = (r.0 - 3.5 * k).round().max(0.0) as u32;
+        let ri = (((r.1 + r.3 / 2.0) as u32 * w + ring_x) * 4) as usize;
+        assert!(px[ri] > 200 && px[ri + 1] > 200 && px[ri + 2] > 200, "white ring of the selected avatar missing: {:?}", &px[ri..ri + 3]);
+        // the round arrow button sits inside the capsule field
+        let (f, a) = (l.field.unwrap(), l.arrow.unwrap());
+        assert!(a.0 >= f.0 && a.0 + a.2 <= f.0 + f.2 && a.1 >= f.1 && a.1 + a.3 <= f.1 + f.3);
+        assert_eq!(a.2, a.3, "the arrow button is round");
+    }
+
+    #[test]
+    fn bl5600_renders_at_1920x1080() {
+        check(1920, 1080);
+    }
+
+    #[test]
+    fn bl5600_renders_at_1280x720() {
+        check(1280, 720);
+    }
+
+    #[test]
+    fn bl5600_has_no_card_and_no_square_tile() {
+        let (w, h) = (1920, 1080);
+        let k = scale_for(w, h);
+        let mut px = wallpaper(w, h);
+        let l = paint(&mut px, w, h, k, &scene());
+        // the four corners of an avatar's bounding box are wallpaper, not a square tile
+        let r = l.avatars[0];
+        let corner = (((r.1 + 1.0) as u32 * w + (r.0 + 1.0) as u32) * 4) as usize;
+        let outside = (((r.1 + 1.0) as u32 * w + (r.0 - 30.0 * k) as u32) * 4) as usize;
+        let d: i32 = (0..3).map(|c| (px[corner + c] as i32 - px[outside + c] as i32).abs()).sum();
+        assert!(d < 60, "a tile is drawn behind the avatar (diff {d})");
+    }
+
+    #[test]
+    fn bl5600_a_dark_striped_wallpaper_is_blurred_and_lifted() {
+        let (w, h) = (640u32, 360u32);
+        let mut px = vec![255u8; (w * h * 4) as usize];
+        for y in 0..h {
+            for x in 0..w {
+                let i = ((y * w + x) * 4) as usize;
+                let v = if (x / 4) % 2 == 0 { 10 } else { 40 }; // fine dark stripes
+                px[i] = v;
+                px[i + 1] = v;
+                px[i + 2] = v + 30;
+            }
+        }
+        vivid_backdrop(&mut px, w, h);
+        let lum = |i: usize| px[i] as u32 + px[i + 1] as u32 + px[i + 2] as u32;
+        // blurred: neighbouring stripes no longer differ
+        let (a, b) = (((180 * w + 100) * 4) as usize, ((180 * w + 104) * 4) as usize);
+        assert!(lum(a).abs_diff(lum(b)) < 12, "the fine stripes are blurred away");
+        // lifted: the dark wallpaper is no longer near black
+        assert!(lum(a) > 200, "a dark wallpaper is lifted, not left muddy: {}", lum(a));
+    }
+
+    #[test]
+    fn bl5600_dumps_png_when_asked() {
+        // a preview dump for the design review: only when the marker file /tmp/bl5600-dump exists, into its directory
+        if let Ok(dir) = std::fs::read_to_string("/tmp/bl5600-dump").map(|d| d.trim().to_string()) {
+            for (w, h) in [(1920u32, 1080u32), (1280, 720)] {
+                let mut px = wallpaper(w, h);
+                paint(&mut px, w, h, scale_for(w, h), &scene());
+                let mut ppm = format!("P6\n{w} {h}\n255\n").into_bytes();
+                for c in px.chunks_exact(4) { ppm.extend_from_slice(&c[..3]); }
+                std::fs::write(format!("{dir}/login-glass-{w}x{h}.ppm"), ppm).unwrap();
+            }
+        }
+    }
+}

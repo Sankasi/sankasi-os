@@ -168,7 +168,9 @@ fn bl4062_single_monitor_card_is_shorter_and_caption_has_8px_clearance() {
     let at = |x: i32, y: i32| buf.pixels()[(y.max(0) as usize * k).min(bh as usize - 1) * bw as usize + (x.max(0) as usize * k).min(bw as usize - 1)];
     // Find the tile by locating the arrangement card's surface fill region.
     let bg = at(290, 10);
-    let card_top = (50..400).find(|&y| at(290, y) != bg).unwrap_or(100);
+    // BL5295: the card's top is what the pane recorded (the single display now carries a monitor glyph at x = 290, which the old probe mistook for the card top)
+    let _ = bg;
+    let card_top = panels::ARRANGE.with(|a| a.borrow().card_y);
     let card_bottom = card_top + card_h;
     let fill = at(290, card_top + 10);
     // Find the lowest caption ink: scan from tile area downward for non-fill, non-border pixels within the card.

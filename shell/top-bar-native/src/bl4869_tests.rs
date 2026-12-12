@@ -9,21 +9,40 @@ use crate::bar::ConnectivityState;
 #[allow(unused_imports)] // BL4845 warnings sweep
 use crate::draw;
 
-/// BL4869: source-text test — the overlay guard in paint_network_slot keys off
-/// the connectivity state alone (any medium), not `wired_connected &&`.
+/// BL4869 / BL5596: a live link is never drawn as a warning triangle, whatever the medium (wired, Wi-Fi, cellular: the bar reads one presence
+/// derived from the link and the probe, not the medium). Behaviour test: the production mark decision and the production overlay painter, for the
+/// presence of a healthy link at every point of the connected-state fade, against the presences that must keep the mark.
 #[test]
 fn bl4869_overlay_guard_suppresses_triangle_when_connected_on_any_medium() {
-    let src = include_str!("draw.rs");
-    let start = src.find("fn paint_network_slot").expect("paint_network_slot must exist");
-    let body = &src[start..start + 1600];
-    assert!(
-        body.contains("let link_healthy = matches!(state.system.connectivity, crate::bar::ConnectivityState::Connected);"),
-        "BL4869: the overlay guard must key off ConnectivityState::Connected alone, so a healthy Wi-Fi link is never drawn as a triangle"
-    );
-    assert!(
-        !body.contains("ethernet_healthy"),
-        "BL4869: the wired-only guard is replaced by the medium-agnostic link_healthy guard"
-    );
+    use sankasi_network::connectivity::Probe;
+    use sankasi_network::presence::{derive, NetworkStatus};
+    let danger_ink = |mark: Option<sankasi_network::presence::Overlay>| -> usize {
+        let scale = 2.0f32;
+        let mut pm = tiny_skia::Pixmap::new((28.0 * scale) as u32, (28.0 * scale) as u32).unwrap();
+        pm.fill(tiny_skia::Color::from_rgba8(30, 33, 40, 255));
+        if let Some(m) = mark {
+            crate::glyphs::draw_network_overlay(&mut pm, 0.0, 0.0, 28.0, 28.0, m, [220, 60, 50], scale);
+        }
+        pm.data().chunks_exact(4).filter(|p| p[0] > 180 && p[1] < 110 && p[2] < 110).count()
+    };
+    // a link with carrier and an answering probe, on each medium: the same healthy presence
+    for medium in ["wired", "wifi", "cellular"] {
+        let status = NetworkStatus::new(derive(true, Some(&Probe::Online)), false);
+        for active in [true, false] {
+            let ink = danger_ink(crate::draw::network_overlay_mark(status, active));
+            assert_eq!(ink, 0, "BL4869: a healthy {medium} link (active={active}) must render no red triangle ({ink} red pixels)");
+        }
+    }
+    // and the marks that must stay: no link, nothing answering, DNS failing (the inactive slot paints the triangle; the active circle never)
+    for (name, presence) in [
+        ("offline", derive(false, None)),
+        ("no internet", derive(true, Some(&Probe::Unreachable))),
+        ("dns failure", derive(true, Some(&Probe::DnsFailure))),
+    ] {
+        let status = NetworkStatus::new(presence, false);
+        assert!(danger_ink(crate::draw::network_overlay_mark(status, false)) > 20, "BL4869: {name} keeps the red triangle on the inactive slot");
+        assert_eq!(danger_ink(crate::draw::network_overlay_mark(status, true)), 0, "BL4869: the active circle never carries the triangle ({name})");
+    }
 }
 
 /// BL4869: the red danger triangle is only drawn when the link is NOT healthy.

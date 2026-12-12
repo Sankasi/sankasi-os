@@ -107,13 +107,12 @@ fn bl2050_the_resting_outline_is_one_px_and_the_focus_ring_is_a_separate_2px_ban
 
             // BL3756 (1): ghost button has NO outline at rest — left edge pixels match panel.
             let first = d(x);
-            for k in 0..d(2.0).max(2) {
-                assert!(
-                    near(px(&rest, first + k, mid), panel),
-                    "scale {scale}: ghost button at rest must have no outline (px {k}): {:?} vs panel {:?}",
-                    px(&rest, first + k, mid), panel
-                );
-            }
+            // BL5607 / BL5591 (newer than BL3756): the footer link is a glass pill, so its rim is there at rest
+            assert!(
+                !near(px(&rest, first, mid), panel),
+                "scale {scale}: the glass pill wears its rim at rest: {:?} vs panel {:?}",
+                px(&rest, first, mid), panel
+            );
 
             // BL3756 (2): hover produces a fill wash distinct from both rest and panel.
             let hover_differs = (0..d(20.0).max(10))
@@ -153,7 +152,11 @@ fn bl4135_the_rendered_footer_chevron_is_centred_on_the_label_x_height_within_1_
         let panel = theme.panel;
         let (w, h) = (pm.width(), pm.height());
         let ink = |x: u32, y: u32| { let p = px(&pm, x, y); (0..3).map(|k| (p[k] as i32 - panel[k] as i32).abs()).sum::<i32>() > 90 };
-        let cols: Vec<u32> = (0..w).filter(|&x| (0..h).any(|y| ink(x, y))).collect();
+        // BL5607: the pill's rim is not ink: only the interior rows and columns count
+        let (lo, hi) = (((crate::popover_data::PAD + 8.0) * scale) as u32, w - ((crate::popover_data::PAD + 8.0) * scale) as u32);
+        let lrow = pd::wifi_link_row(pd::WifiState::NoAdapterWired, 0);
+        let (r0, r1) = (((lrow.top + lrow.h * 0.25) * scale) as u32, ((lrow.top + lrow.h * 0.75) * scale) as u32);
+        let cols: Vec<u32> = (lo..hi).filter(|&x| (r0..r1).any(|y| ink(x, y))).collect();
         assert!(!cols.is_empty(), "the link is painted");
         // the chevron is the last cluster of ink columns, split from the label by a gap of at least 4 logical px
         let mut start = cols.len() - 1;

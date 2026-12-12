@@ -397,7 +397,8 @@ pub fn draw(state: &TreeState, buf: &mut Renderer, theme: &Theme, font: &mut Fon
         }
         let r = &d.row;
         if d.src.is_some() && sel == d.src {
-            sankasi_toolkit::controls::draw_selected_row_surface(buf, theme, x + 8, ry + 2, width - 16, ROW_H - 4, sankasi_toolkit::controls::spec::radius("selection"));
+            // BL5411: inset glass capsule with rim highlight per card-glass.md §4.4
+            sankasi_toolkit::controls::draw_sidebar_selected_capsule(buf, theme, x + 8, ry + 2, width - 16, ROW_H - 4);
         }
         let cx = x + PAD + r.depth as i32 * INDENT;
         if r.entry.is_dir {

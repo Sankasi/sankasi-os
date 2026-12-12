@@ -8,7 +8,7 @@ use sankasi_ui::theme::Theme;
 fn bl1619_role_table_matches_the_spec_exactly() {
     let want: [(&str, f32, f32, u16); 12] = [
         ("page heading", 22.0, 30.0, 600), ("app title", 12.0, 18.0, 600), ("section heading", 16.0, 24.0, 600),
-        ("list filename", 13.0, 20.0, 500), ("metadata", 11.0, 17.0, 400), ("toolbar label", 12.0, 18.0, 500),
+        ("list filename", 13.0, 20.0, 600), ("metadata", 12.0, 18.0, 500) /* BL5185 weight 600, BL5290 metadata 12/18/500 */, ("toolbar label", 12.0, 18.0, 500),
         ("sidebar row", 12.0, 18.0, 500), ("menu item", 13.0, 20.0, 400), ("tooltip/toast", 11.0, 17.0, 400),
         ("inspector heading", 15.0, 22.0, 600), ("status", 11.0, 17.0, 500), ("mono", 11.0, 18.0, 500),
     ];

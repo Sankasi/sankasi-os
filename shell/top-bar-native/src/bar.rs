@@ -872,7 +872,7 @@ pub fn current_locale() -> String {
 /// The clock's text at `now`, formatted according to `format`.
 /// The moment the layout measures the clock for. Under test it is a fixed Thursday 26 Nov 2026 15:04: the date text ("Thu 26 Nov 15:04") is one
 /// character shorter on the 1st to the 9th, so layout snapshots written on the 26th failed on the 1st (BL3545).
-fn layout_now() -> chrono::DateTime<chrono::Local> {
+pub(crate) fn layout_now() -> chrono::DateTime<chrono::Local> {
     #[cfg(test)]
     {
         use chrono::TimeZone;

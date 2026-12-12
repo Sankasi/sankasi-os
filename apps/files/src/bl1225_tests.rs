@@ -32,7 +32,7 @@ fn bl1225_every_pixel_of_each_32px_row_hits_the_painted_entry() {
             mime: "text/plain".into(),
         })
         .collect();
-    assert_eq!(view::LIST_ROW_H, sankasi_toolkit::spacing::ROW_COMPACT as i32, "BL1356: list rows use the shared compact row token");
+    assert_eq!(view::LIST_ROW_H, 28, "BL5285: list rows are 28 px (docs/design/files-icons.md 4.1), the sidebar row height");
     let mut content = ContentView::new();
     for offset in [0, 2] {
         content.scroll_offset = offset;
@@ -124,7 +124,7 @@ fn bl1225_painter_uses_fixed_sort_cells_and_right_aligns_different_size_values()
             for row in 0..2 {
                 let top = view::LIST_HEADER_H + row * view::LIST_ROW_H;
                 let mut ink_x = Vec::new();
-                for y in frame.px(top + 4)..frame.px(top + 28) {
+                for y in frame.px(top + 4)..frame.px(top + view::LIST_ROW_H - 4) {
                     for x in frame.px(size)..frame.px(kind - 8) {
                         if frame.pixels()[(y as u32 * frame.size_px().0 + x as u32) as usize]
                             != background
@@ -208,15 +208,16 @@ fn bl1225_maximized_grid_paints_more_cards_without_stretching_and_hits_every_car
             }
             assert_eq!(
                 spans.len(),
-                if window == 1920 { 9 } else { 3 },
+                // BL5285 (newer): the default grid tile is Large (200 px cards, 20 px gaps), so 7 fit at 1920 and 3 at 960
+                if window == 1920 { 7 } else { 3 },
                 "actual painted first-row cards at {window}/{scale}"
             );
             for (i, &(left, right)) in spans.iter().enumerate() {
-                assert_eq!(right - left, 160, "cards never stretch at {window}/{scale}");
+                assert_eq!(right - left, crate::view::grid_card_w() as i32, "cards never stretch at {window}/{scale}");
                 if i > 0 {
                     assert_eq!(left - spans[i - 1].1, 20, "gaps stay constant");
                 }
-                for x in [left, left + 80, right - 1] {
+                for x in [left, left + crate::view::grid_card_w() as i32 / 2, right - 1] {
                     assert_eq!(
                         content.click(x - 232, 40, width, &entries).unwrap().name,
                         entries[i].name,
@@ -231,7 +232,7 @@ fn bl1225_maximized_grid_paints_more_cards_without_stretching_and_hits_every_car
             counts.push(spans.len());
             // Compare actual first-file icon pixels in the same 48px cell at
             // both window widths; maximizing must not magnify the glyph.
-            let left = 232 + 20 + (160 - 48) / 2;
+            let left = 232 + 20 + (crate::view::grid_card_w() as i32 - 48) / 2;
             let mut crop = Vec::new();
             for y in frame.px(36)..frame.px(84) {
                 for x in frame.px(left)..frame.px(left + 48) {
@@ -351,8 +352,7 @@ fn bl1225_wider_column_view_exposes_more_fixed_width_columns() {
 #[test]
 fn bl1232_list_row_height_is_36px_for_breathing_room() {
     // BL1356 later moved every list to the shared spacing tokens; the row height is the compact row token, not a literal.
-    assert_eq!(view::LIST_ROW_H, sankasi_toolkit::spacing::ROW_COMPACT as i32,
-        "list rows must use the shared compact row token (BL1356)");
+    assert_eq!(view::LIST_ROW_H, 28, "list rows are 28 px since BL5285 (docs/design/files-icons.md 4.1)");
 }
 
 /// BL1232: metadata text sits 10 px below the row top (up from 8) so it aligns more closely with the column
@@ -370,7 +370,7 @@ fn bl1232_every_pixel_of_36px_row_hits_the_painted_entry() {
             mime: "text/plain".into(),
         })
         .collect();
-    assert_eq!(view::LIST_ROW_H, sankasi_toolkit::spacing::ROW_COMPACT as i32, "BL1356: list rows use the shared compact row token");
+    assert_eq!(view::LIST_ROW_H, 28, "BL5285: list rows are 28 px (docs/design/files-icons.md 4.1), the sidebar row height");
     let mut content = ContentView::new();
     for offset in [0, 2] {
         content.scroll_offset = offset;

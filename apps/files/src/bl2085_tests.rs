@@ -25,7 +25,7 @@ fn sandbox() -> (tempfile::TempDir, PathBuf) {
 
 fn starting_action_rects(hits: &[(Act, (i32, i32, i32, i32))], home: &std::path::Path) -> Vec<(Act, (i32, i32, i32, i32))> {
     let acts: Vec<Act> = home::starting_actions(home).into_iter().map(|(_, a)| a).collect();
-    hits.iter().filter(|(a, r)| acts.contains(a) && r.2 > 100 && r.3 <= 28).cloned().collect()
+    hits.iter().filter(|(a, r)| acts.contains(a) && r.2 > 100 && r.3 <= 28 && r.0 >= crate::layout::sidebar_w() as i32 /* BL5588: sidebar rows are 28 px tall too since BL5285; only the content area's cards count */).cloned().collect()
 }
 
 #[test]

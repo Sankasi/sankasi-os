@@ -347,10 +347,13 @@ fn theme_icon(name: &str, scale: f32, color: Rgb, target: f32) -> Option<ThemeIc
                 let (l, t, r, b) = ink_box_at(&first, 128)?;
                 let base_estimate = px as f32 * target * scale / (r-l).max(b-t) as f32;
                 // Apply stroke normalization: scale up if strokes are too thin, down if too thick.
-                let estimate = (base_estimate * stroke_k).clamp(8.0, px as f32 * 1.5);
+                // BL5286: the SIZE box wins over the stroke: letting the stroke factor shrink the raster by up to 25 % left the heavier glyphs
+                // (volume, bell, plug) 15 px in a 18 px box at 2x, an uneven optical size next to the battery and Wi-Fi; the factor is now a
+                // +-5 % nudge and the search below picks the raster whose ink is nearest the box
+                let estimate = (base_estimate * stroke_k.clamp(0.95, 1.05)).clamp(8.0, px as f32 * 1.5);
                 let want = (target * scale).round() as u32;
                 let mut best = None;
-                for size in ((estimate.floor() as u32).saturating_sub(3).max(8))..=(estimate.ceil() as u32 + 3) {
+                for size in ((estimate.floor() as u32).saturating_sub(4).max(8))..=(estimate.ceil() as u32 + 4) {
                     let image = render_theme_svg(name, size, color)?;
                     let (a, b, c, d) = ink_box_at(&image, 128)?;
                     let score = (c-a).max(d-b).abs_diff(want);

@@ -68,12 +68,14 @@ impl Live {
         std::fs::create_dir(&runtime).unwrap();
         let env = Environment(
             env_lock(),
-            ["XDG_RUNTIME_DIR", "XDG_CONFIG_HOME", "SANKASI_NO_XWAYLAND"]
+            ["XDG_RUNTIME_DIR", "HOME", "XDG_CONFIG_HOME", "SANKASI_NO_XWAYLAND"]
                 .into_iter()
                 .map(|key| (key, sankasi_env::var_os(key)))
                 .collect(),
         );
         std::env::set_var("XDG_RUNTIME_DIR", &runtime);
+        // BL5588: the spawned bar must never read or write the host user's real HOME
+        std::env::set_var("HOME", root.path());
         std::env::set_var("XDG_CONFIG_HOME", root.path().join(".config"));
         std::env::set_var("SANKASI_NO_XWAYLAND", "1");
         std::fs::create_dir_all(root.path().join(".config/sankasi")).unwrap();

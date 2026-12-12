@@ -407,11 +407,19 @@ void main() {
     // For non-forced surfaces the original alpha-weighted blend is preserved.
     // For forced surfaces: the base colour is the blurred backdrop (not the live scene),
     // then the client is composited over it using its own alpha.
-    vec3 base = mix(vec3(0.0), b, u_force);           // forced: backdrop; normal: black (unused below)
-    float frost_a = mix(f, 1.0, u_force);              // forced: full frost weight
-    vec3 frosted = mix(base, b, frost_a);              // apply frost tint to the base
-    vec3 rgb = mix(frosted, o.rgb, o.a);               // client pixels on top of frosted base
-    float oa = mix(1.0 - (1.0 - o.a) * (1.0 - f), max(o.a, frost_a), u_force);
+    // BL5590: a forced surface frosts wherever its client has coverage (any alpha), NOT over the transparent corners of its rounded
+    // shape: frost_a = 1 everywhere made every launcher, popover and menu a dark SQUARE under its rounded container (the review's
+    // "rectangular backing remains visible around the rounded container"). The frosted base is weighted by that coverage so the
+    // premultiplied result stays valid.
+    float cov_a = clamp(o.a * 255.0 / 6.0, 0.0, 1.0);
+    float frost_a = mix(f, cov_a, u_force);
+    vec3 frosted = b * frost_a;                        // the blurred backdrop, weighted by the frost coverage
+    // BL5583: `o` is a PREMULTIPLIED client pixel (rgb already carries its alpha), so it goes over the frosted base as
+    // o.rgb + frosted * (1 - o.a). `mix(frosted, o.rgb, o.a)` weighted the client colour by its alpha a second time: a tint
+    // of alpha 0.32 contributed 0.32 x 0.32 of its colour, so the GPU top bar, launcher and Control Centre came out about
+    // 3 levels darker than the CPU frame (and the tint read 0.23 against the table's 0.32 over a structured backdrop).
+    vec3 rgb = o.rgb + frosted * (1.0 - o.a);          // client pixels (premultiplied) on top of frosted base
+    float oa = 1.0 - (1.0 - o.a) * (1.0 - frost_a);
     if (u_dlift > 0.0 && o.a >= 0.5 && oa > 0.0) {
         // glass::add_surface_lift: the covered surface, after the tint and the ink
         vec3 un = clamp(rgb / oa, 0.0, 1.0);
@@ -870,6 +878,10 @@ pub struct Scene {
     /// the same textures for `gpu::readback`
     pub mirror: super::readback::Mirror,
     blurs: std::collections::HashMap<u64, BlurSlot>,
+    /// BL5603: what each tagged layer last held (tag, width, height): see `upload_layer_tagged`
+    upload_tags: std::collections::HashMap<u64, (u64, u32, u32)>,
+    /// BL5603: how many tagged uploads actually ran (a static desktop makes none after the first frame)
+    pub tagged_uploads: u64,
 }
 
 impl Scene {
@@ -930,6 +942,8 @@ impl Scene {
                 area_reported: false,
                 mirror: Default::default(),
                 blurs: Default::default(),
+                upload_tags: Default::default(),
+                tagged_uploads: 0,
             })
         }
     }
@@ -1178,6 +1192,19 @@ impl Scene {
     }
 
     /// Upload layer `id`'s image (`rows`: only those changed, same size).
+    /// BL5603: upload layer `id` only when what `tag` names (or its size) changed since the last tagged upload; true when it uploaded. An untagged
+    /// upload of the same layer forgets the tag, so the two never disagree.
+    pub fn upload_layer_tagged(&mut self, gl: &glow::Context, id: u64, px: &[u8], w: u32, h: u32, tag: u64) -> Result<bool> {
+        if self.upload_tags.get(&id) == Some(&(tag, w, h)) && self.has_layer(id, w, h) {
+            return Ok(false);
+        }
+        self.upload_layer(gl, id, px, w, h, None)?;
+        self.upload_tags.insert(id, (tag, w, h));
+        self.tagged_uploads += 1;
+        Ok(true)
+    }
+
+    /// Upload layer `id`'s image (`rows`: only those changed, same size).
     pub fn upload_layer(
         &mut self,
         gl: &glow::Context,
@@ -1187,6 +1214,7 @@ impl Scene {
         h: u32,
         rows: Option<(u32, u32)>,
     ) -> Result<()> {
+        self.upload_tags.remove(&id);
         let mut slot = self.layer_tex.remove(&id);
         if let Some(t) = slot.as_ref() {
             self.mipped.remove(&t.tex); // BL2106: the old mip levels no longer match
@@ -2005,6 +2033,12 @@ impl Scene {
         key: u64,
     ) -> Result<bool> {
         self.blur_from(gl, id, region, radius, key, Some(layer), 2)
+    }
+
+    /// BL5603: `blur_layer` at a quarter of the resolution: for a backdrop that is already the heavily blurred wallpaper (window glass), where half
+    /// resolution only spends the Intel laptop's fill rate.
+    pub fn blur_layer_down(&mut self, gl: &glow::Context, id: u64, layer: u64, region: Rect, radius: u32, key: u64) -> Result<bool> {
+        self.blur_from(gl, id, region, radius, key, Some(layer), 4)
     }
 
     fn blur_from(

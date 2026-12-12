@@ -3798,7 +3798,7 @@ context_submenu: None,
                     if report.is_clean() { self.op_notice = Some(summary); } else { self.error_message = Some(summary); }
                     let failed_dialog = (!report.is_clean() && !cancelled).then(|| {
                         let verb = report.verb.to_lowercase();
-                        crate::dialogs::ErrorDialog { title: format!("Some items could not be {verb}"), message: report.failed.first().map(|e| e.human_message()).unwrap_or_default(), diagnostics: Some(report.diagnostics()) }
+                        crate::dialogs::ErrorDialog { title: format!("Some items could not be {verb}"), message: report.failed.first().map(|e| e.human_message()).unwrap_or_default(), details: None, diagnostics: Some(report.diagnostics()), details_expanded: false }
                     });
                     self.paste_report = report;
                     self.paste_paused = false;
@@ -10026,11 +10026,13 @@ mod bl5_inline_rename_newfolder_undo_tests {
     #[test]
     fn bl226_sidebar_has_recent_and_starred_places() {
         let mut sidebar = crate::sidebar::Sidebar::new();
-        // Access places via click — Recent is index 8, Starred is index 9.
-        // Click y for row i: header_h(24) + 12 + i*36 + 18 = 54 + i*36
-        let recent_path = sidebar.click(54 + 8 * 36 + 30); // (BL3964: the HISTORY label's 30 px above Recent)
+        // Click the middle of each row: 24 + 12 + i * row + group offset + half a row (BL5285: 28 px rows; BL3964/BL5291: group labels)
+        // BL5291 (coordinator): Recent and Starred are Favourites now (no HISTORY header): find the row by its path.
+        let recent = sidebar.places_for_test().iter().position(|(_, p)| p.to_string_lossy() == "sankasi://recent").unwrap();
+        let row_y = |s: &crate::sidebar::Sidebar, i: usize| 24 + 12 + i as i32 * crate::sidebar::STANDARD_ROW_H + s.group_offset(i) + crate::sidebar::STANDARD_ROW_H / 2;
+        let recent_path = sidebar.click(row_y(&sidebar, recent));
         assert_eq!(recent_path.as_deref(), Some("sankasi://recent"));
-        let starred_path = sidebar.click(54 + 9 * 36 + 30);
+        let starred_path = sidebar.click(row_y(&sidebar, recent + 1));
         assert_eq!(starred_path.as_deref(), Some("sankasi://starred"));
     }
 

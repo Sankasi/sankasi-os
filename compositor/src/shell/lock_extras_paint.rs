@@ -282,17 +282,9 @@ fn tabular_line(px: &mut [u8], w: u32, h: u32, text: &str, size: f32, weight: f3
 /// baseline 48 px under the clock's line. BL4930 (tester 8 Dec: a small clock): the clock is the large elegant 72 px display
 /// (was 40 px), still tabular so the digits do not shift as the time changes.
 pub fn paint_clock(px: &mut [u8], w: u32, h: u32, k: f32, clock: &str, date: &str) {
-    let (k, cy) = crate::session::lock_switch::geometry(h, k);
-    let cx = w as f32 / 2.0;
-    let baseline = cy - 120.0 * k;
-    // BL4930: the clock style from Settings (desktop.json `lock_clock_style`): the large elegant
-    // 72 px display (default) or the small 40 px one (the original size).
-    let size = match super::lock_clock_style() { "small" => 40.0, _ => 72.0 } * k;
-    let tw = tabular_width(clock, size, 500.0);
-    tabular_line(px, w, h, clock, size, 500.0, cx - tw / 2.0, baseline, token("text_primary_on_glass").0);
-    // BL5062: 16 px between the clock's digits (they sit on the baseline) and the date's top, so the
-    // date no longer hangs against the card's top edge and the avatar below it.
-    text_at_baseline(px, w, h, date, 15.0 * k, 400.0, cx - 140.0 * k, 280.0 * k, baseline + 28.0 * k, token("text_secondary_on_glass").0);
+    // BL5600: the large clock and date of the shared Liquid Glass painter (the greeter's too), fully on screen
+    let _ = k;
+    sankasi_toolkit::login_glass::paint_clock(px, w, h, sankasi_toolkit::login_glass::scale_for(w, h), clock, date);
 }
 
 /// "HH:MM" of unix `secs` in local time.
@@ -1475,31 +1467,25 @@ assert_eq!(m.cover.0 + 64.0, m.card.0 + 120.0, "the cover is centred on the card
         r
     }
 
-    // docs/design/lock-screen-small.md section 8
+
+    /// BL5530 (astra29/lock-screen-glass): the lock authentication card uses
+    /// the dedicated `lock_card` material with blur 52 px, sat 1.7, tint 0.30,
+    /// edge_definition 0.10, rim_light 0.10 — not the account_card or
+    /// control_centre materials.
     #[test]
-    fn bl4426_the_user_picker_casts_the_lock_cards_shadow() {
-        // design 17:39 (35-lock-user-picker): "The enclosure remains nearly black with weak elevation"
-        let (w, h, k) = (1920u32, 1080u32, 1.0f32);
-        let mut s = sized(w, h, 0, false, 2);
-        let c = crate::shell::lock_picker_paint::layout(&s, w, h, k).container;
-        let mut f = vec![0u8; (w * h * 4) as usize];
-        for p in f.chunks_exact_mut(4) {
-            p.copy_from_slice(&[120, 124, 130, 255]);
+    fn bl5530_lock_card_uses_lock_card_material_with_correct_tokens() {
+        for dark in [true, false] {
+            let blur = crate::shell::glass::material_blur("lock_card");
+            assert_eq!(blur, 52, "BL5530: lock_card blur must be 52 px, got {}", blur);
+            let sat = crate::shell::glass::material_mode_num("lock_card", "saturate", dark).unwrap_or(0.0);
+            assert!((sat - 1.7).abs() < 0.01, "BL5530: lock_card saturate must be 1.7, got {}", sat);
+            let tint_a = crate::shell::glass::material_mode_num("lock_card", "tint_alpha", dark).unwrap_or(0.0);
+            assert!((tint_a - 0.30).abs() < 0.01, "BL5530: lock_card tint_alpha must be 0.30, got {}", tint_a);
+            let edge = crate::shell::glass::material_mode_num("lock_card", "edge_definition", dark).unwrap_or(0.0);
+            assert!((edge - 0.10).abs() < 0.01, "BL5530: lock_card edge_definition must be 0.10, got {}", edge);
+            let rim = crate::shell::glass::material_mode_num("lock_card", "rim_light", dark).unwrap_or(0.0);
+            assert!((rim - 0.10).abs() < 0.01, "BL5530: lock_card rim_light must be 0.10, got {}", rim);
         }
-        crate::shell::lock_picker_paint::paint(&mut f, w, h, k, &s);
-        let lum = |c: [u8; 3]| 0.2126 * c[0] as f64 + 0.7152 * c[1] as f64 + 0.0722 * c[2] as f64;
-        let y = (c.1 + c.3 * 0.75) as u32;
-        let (near, mid, far) = (lum(at(&f, c.0 as u32 - 6, y)), lum(at(&f, c.0 as u32 - 20, y)), lum(at(&f, c.0 as u32 - 120, y)));
-        assert!(near < far - 2.0, "a shadow just outside the picker: {near:.1} against {far:.1} far away");
-        assert!(near <= mid && mid <= far, "fading with distance: {near:.1} {mid:.1} {far:.1}");
-        // and none under Reduce transparency
-        s.display_modes.reduced_transparency = true;
-        let mut g = vec![0u8; (w * h * 4) as usize];
-        for p in g.chunks_exact_mut(4) {
-            p.copy_from_slice(&[120, 124, 130, 255]);
-        }
-        crate::shell::lock_picker_paint::paint(&mut g, w, h, k, &s);
-        assert_eq!(at(&g, c.0 as u32 - 6, y), [120, 124, 130], "no shadow under Reduce transparency");
     }
 
     #[test]

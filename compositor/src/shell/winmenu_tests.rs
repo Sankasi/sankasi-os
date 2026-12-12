@@ -420,7 +420,9 @@ fn bl4426_the_window_menu_has_one_contour_on_every_edge() {
         let l: Vec<f64> = pts.iter().map(|&(x, y)| lum(px(&f, x, y))).collect();
         let tint = l[0];
         let ring_rows: Vec<usize> = (0..10).filter(|&i| l[i] > tint + 4.0).collect();
-        assert_eq!(ring_rows.len(), 1, "{name}: one light ring inside the edge {l:?}");
+        // BL5591 (newer): the edge is the shared Liquid Glass rim (a specular band of at most 2 px on the lit sides) and a lower inner shadow
+        // (no light ring on the bottom), not BL4426's single uniform ring; still no second contour (below)
+        assert!(ring_rows.len() <= 2, "{name}: at most the 2 px specular rim inside the edge {l:?}");
         // above the menu only its 4 px gap to the title bar is its own (the title bar's edge lies past it)
         let outside = if name == "top" { &l[10..13] } else { &l[10..] };
         assert!(outside.windows(2).all(|p| p[1] >= p[0] - 1.0), "{name}: a second line just outside the edge {outside:?}");
@@ -610,25 +612,49 @@ fn bl5091_the_menu_layers_are_damage_items_and_a_window_change_reaches_their_blu
 // column alignment.
 // ---------------------------------------------------------------------------
 
-/// Helper: create a compositor state with a single window and an open menu
-/// at a known cursor position, returning (state, scale, menu rect).
+/// Helper: create a compositor state with a single window and an open menu,
+/// returning (state, scale). Uses the same initialization as the working
+/// bl5201_tests in winmenu.rs to ensure menu_image produces actual pixels.
 fn bl5201_menu_state() -> (crate::state::CompositorState, u32) {
-    use crate::state::{CompositorState, OutputConfig, Rect, WindowId};
-    use crate::windows::add_window;
+    use crate::state::{CompositorState, OutputConfig, Rect, ShellKind, ShellSurfaceId, WindowId};
     let mut s = CompositorState::new(OutputConfig {
         name: "BL5201".into(),
         physical_size: (1920, 1080),
         scale: 1.0,
-        refresh_hz: 60,
-        transform: crate::output::Transform::Normal,
         ..Default::default()
     });
-    let id = WindowId(1);
-    add_window(&mut s, id, "Test".into(), Rect { x: 200, y: 100, width: 800, height: 600 }, String::new());
-    crate::windows::set_focus(&mut s, Some(id));
-    // Open the menu at a known position so we can predict row locations.
-    s.cursor_position = (300.0, 200.0);
-    open(&mut s, idx(Item::Minimise), Mode::Menu);
+    s.display_modes.reduced_motion = true;
+    s.cursor_position = (-50.0, -50.0);
+    s.windows_dark = true;
+    s.active_theme.variant = "dark".into();
+    // Register a layer surface so the renderer has a backdrop.
+    let plate = vec![120u8, 124, 130, 255].repeat(1920 * 1080);
+    crate::layer_shell::register_layer_surface(
+        &mut s, ShellSurfaceId(1), ShellKind::DesktopSurface,
+        Rect { x: 0, y: 0, width: 1920, height: 1080 }, 1, 0, None, "bl5201-plate".into(),
+    );
+    crate::layer_shell::set_layer_buffer(
+        &mut s, ShellSurfaceId(1),
+        ClientBufferPixels { width: 1920, height: 1080, scale: 1, pixels: plate },
+    );
+    // Add a window with chrome (title bar) so layout() can anchor the menu.
+    crate::windows::add_window(
+        &mut s, WindowId(1), "Test".into(),
+        Rect { x: 100, y: 100, width: 400, height: 300 }, "org.sankasi.test".into(),
+    );
+    crate::windows::add_workspace(&mut s);
+    s.motion.active.clear();
+    let ws = s.windows.get_mut(&WindowId(1)).unwrap();
+    ws.chrome = true;
+    crate::windows::activate(&mut s, WindowId(1));
+    // Directly set window_menu so menu_image finds it.
+    s.window_menu = Some(WindowMenu {
+        window: WindowId(1),
+        index: 0,
+        mode: Mode::Menu,
+        opened: std::time::Instant::now(),
+        closing: None,
+    });
     (s, 1)
 }
 
@@ -640,23 +666,20 @@ fn bl5201_menu_state() -> (crate::state::CompositorState, u32) {
 fn bl5201_render_selected_row_has_filled_highlight() {
     let (s, sc) = bl5201_menu_state();
     let (_rect, img, w, _h) = winmenu::menu_image(&s, sc).unwrap();
+    // menu_image returns a cropped buffer: pixel (0,0) is the menu top-left.
+    // Do NOT add rect.x/rect.y — those are screen-space, not image-local.
     // The selected row is index 0 (Minimize). Row height is 32 px at scale 1.
-    // Menu starts at cursor (300, 200). Selected row y range: 200..232.
-    // Icon column is 20 px, text starts at 24 px from menu left.
-    // Sample the highlight region: inside the row but past the icon column.
-    let menu_x = 300u32;
-    let menu_y = 200u32;
-    let row_y = menu_y; // first row
-    let sample_x = menu_x + 30; // past icon column (20 px) + padding
-    let sample_y = row_y + 16; // middle of 32 px row
+    let sample_x = 30u32; // past icon column (20 px) + padding
+    let sample_y = winmenu::PAD_Y + 16; // middle of first row
     let idx_px = ((sample_y * w + sample_x) * 4) as usize;
     assert!(idx_px + 3 < img.len(), "frame large enough for selected row sample");
     let sel_r = img[idx_px];
     let sel_g = img[idx_px + 1];
     let sel_b = img[idx_px + 2];
-    // Sample an unselected row (row 1, y = 232..264) at the same x offset.
-    let unsel_y = menu_y + 32 + 16; // second row, middle
+    // Sample an unselected row (row 1) at the same x offset.
+    let unsel_y = winmenu::PAD_Y + winmenu::ROW_H + winmenu::SEP_GAP + 16;
     let unsel_idx = ((unsel_y * w + sample_x) * 4) as usize;
+    assert!(unsel_idx + 2 < img.len(), "frame large enough for unselected row sample");
     let unsel_r = img[unsel_idx];
     let unsel_g = img[unsel_idx + 1];
     let unsel_b = img[unsel_idx + 2];
@@ -682,11 +705,12 @@ fn bl5201_render_selected_row_has_filled_highlight() {
 fn bl5201_render_menu_text_is_readable() {
     let (s, sc) = bl5201_menu_state();
     let (_rect, img, w, _h) = winmenu::menu_image(&s, sc).unwrap();
-    // Sample text in the first row (Minimise, enabled). Row y = 200..232.
+    // menu_image returns a cropped buffer: pixel (0,0) is the menu top-left.
+    // Do NOT add rect.x/rect.y — those are screen-space, not image-local.
+    // Sample text in the first row (Minimise, enabled).
     // Text starts at icon_col_w (20) + 4 = 24 px from menu left.
-    let menu_x = 300u32;
-    let text_x = menu_x + 28; // into the text area
-    let text_y = 200u32 + 16; // middle of first row
+    let text_x = 28u32; // into the text area
+    let text_y = winmenu::PAD_Y + 16; // middle of first row
     let idx_px = ((text_y * w + text_x) * 4) as usize;
     assert!(idx_px + 3 < img.len(), "frame large enough for text sample");
     let tr = img[idx_px] as i32;
@@ -711,14 +735,15 @@ fn bl5201_render_menu_text_is_readable() {
 fn bl5201_render_icon_column_alignment() {
     let (s, sc) = bl5201_menu_state();
     let (_rect, img, w, _h) = winmenu::menu_image(&s, sc).unwrap();
-    let menu_x = 300u32;
+    // menu_image returns a cropped buffer: pixel (0,0) is the menu top-left.
+    // Do NOT add rect.x/rect.y — those are screen-space, not image-local.
     // Icon column boundary: 20 px from menu left edge.
-    let icon_boundary_x = menu_x + 20;
+    let icon_boundary_x = 20u32;
     // Sample two rows at the icon boundary: row 0 (selected, no icon) and
     // row 5 (Close, no icon). Both should have the same background at the
     // boundary because neither draws an icon glyph there.
-    let row0_y = 200u32 + 16; // middle of first row
-    let row5_y = 200u32 + 5 * 32 + 16; // middle of sixth row (Close)
+    let row0_y = winmenu::PAD_Y + 16; // middle of first row
+    let row5_y = winmenu::PAD_Y + 5 * winmenu::ROW_H + 16; // middle of sixth row (Close)
     let idx0 = ((row0_y * w + icon_boundary_x) * 4) as usize;
     let idx5 = ((row5_y * w + icon_boundary_x) * 4) as usize;
     assert!(idx5 + 3 < img.len(), "frame large enough for row 5 sample");
@@ -726,8 +751,8 @@ fn bl5201_render_icon_column_alignment() {
     // (the glass panel background), confirming the icon column is reserved
     // consistently. The selected row may have highlight fill, so compare
     // rows that are both unselected: row 1 (Maximize) and row 4 (Always on top).
-    let row1_y = 200u32 + 1 * 32 + 16;
-    let row4_y = 200u32 + 4 * 32 + 16;
+    let row1_y = winmenu::PAD_Y + 1 * winmenu::ROW_H + 16;
+    let row4_y = winmenu::PAD_Y + 4 * winmenu::ROW_H + 16;
     let idx1 = ((row1_y * w + icon_boundary_x) * 4) as usize;
     let idx4 = ((row4_y * w + icon_boundary_x) * 4) as usize;
     let d1r = (img[idx1] as i32 - img[idx4] as i32).abs();

@@ -34,6 +34,9 @@ fn bl1285_light_bar_pixels_use_title_bar_f6f7f9_in_both_monitor_states() {
                 let frame = paint(&theme, inactive, scale);
                 for y in (2.0 * scale) as u32..(26.0 * scale) as u32 {
                     for x in (2.0 * scale) as u32..(318.0 * scale) as u32 {
+                        // BL5286: the bar's lower corners are rounded (10 px radius), clear outside the arc
+                        if y as f32 >= frame.height() as f32 - 10.0 * scale && (x as f32) < 10.0 * scale { continue; }
+                        if y as f32 >= frame.height() as f32 - 10.0 * scale && x as f32 >= frame.width() as f32 - 10.0 * scale { continue; }
                         let p = frame.pixel(x, y).unwrap();
                         assert_eq!([p.red(),p.green(),p.blue(),p.alpha()],[246,247,249,255],"real light bar must paint the title-bar surface: {name} scale={scale} inactive={inactive}");
                     }

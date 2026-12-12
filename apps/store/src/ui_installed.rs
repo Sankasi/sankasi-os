@@ -14,7 +14,7 @@ use sankasi_ui::theme::Theme;
 use crate::state::{StoreState, Tab};
 
 /// Sidebar width in pixels (matches mockup).
-const SIDEBAR_W: i32 = 200;
+const SIDEBAR_W: i32 = 220; // BL5597: the v3 sidebar width
 
 /// Draw the Installed tab including sidebar and main content.
 pub fn draw(
@@ -35,48 +35,10 @@ pub fn draw(
     let line = theme.line;
     let _selected = theme.token("selected").unwrap_or([0x27, 0x3A, 0x56]);
 
-    // ── Sidebar ────────────────────────────────────────────────────────
     let sb_x = x_off;
     let sb_y = y_off;
-    // design pass: the glass sidebar (soft tint, hairline edge), as Settings and Files
-    crate::design::glass_sidebar(buf, theme, sb_x, sb_y, SIDEBAR_W as u32, height);
-
-    let search_bg = theme.token("input").unwrap_or(hover);
-    crate::design::blend_rounded(buf, sb_x + 12, sb_y + 12, 176, 32, 10.0, search_bg, 1.0);
-    dt(buf, font, sb_x + 28, sb_y + 22, "Search apps\u{2026}", muted);
-
-    let nav_items: &[(&str, Tab)] = &[
-        ("Discover", Tab::Browse),
-        ("Installed", Tab::Installed),
-        ("Updates", Tab::Updates),
-    ];
-    for (i, (label, tab)) in nav_items.iter().enumerate() {
-        let ny = sb_y + 56 + (i as i32 * 28);
-
-        if *tab == state.active_tab {
-            sankasi_toolkit::controls::draw_selected_row_solid(buf, theme, sb_x + 8, ny - 4, 184, 28);
-            dt(buf, font, sb_x + 24, ny, label, sankasi_toolkit::controls::selected_row_solid_fg(theme));
-        } else {
-            dt(buf, font, sb_x + 24, ny, label, secondary);
-        }
-        if *tab == Tab::Installed {
-            crate::design::installed_count_badge(
-                buf, theme, font, sb_x, ny, state.installed.len(),
-                if state.active_tab == Tab::Installed {
-                    sankasi_toolkit::controls::selected_row_solid_fg(theme)
-                } else {
-                    secondary
-                },
-            );
-        }
-    }
-    crate::ui_nav_badge::draw(buf, theme, font, sb_x, sb_y, state, std::time::Instant::now());
-    buf.fill_rect(sb_x + 12, sb_y + 144, 176, 1, line);
-    dt(buf, font, sb_x + 16, sb_y + 164, "CATEGORIES", muted);
-    let categories = ["Productivity", "Internet", "Graphics", "Media", "Development", "System"];
-    for (i, cat) in categories.iter().enumerate() {
-        dt(buf, font, sb_x + 24, sb_y + 186 + (i as i32 * 22), cat, secondary);
-    }
+    // BL5597: ONE sidebar on every page: the v3 one (search, PLACES, LIBRARY), no legacy painter under it
+    crate::v3_discover::draw_sidebar(buf, theme, font, sb_x, sb_y, height, state);
 
     // ── Main content ───────────────────────────────────────────────────
     let mx = x_off + SIDEBAR_W + 30;
@@ -420,13 +382,20 @@ mod tests {
     fn bl684_sidebar_nav_clicks_switch_tabs() {
         let mut s = crate::state::StoreState::new_for_test();
         use crate::state::{ClickAction, Tab};
-        assert_eq!(s.handle_click(100, 52 + 28 + 5, 1200), ClickAction::Redraw);
+        // BL5597: the v3 sidebar rows (browse_model::v3_nav_rows)
+        let rows = crate::browse_model::v3_nav_rows();
+        let at = |i: usize| (rows[i].1 .0 + rows[i].1 .2 / 2, rows[i].1 .1 + rows[i].1 .3 / 2);
+        s.discover_all = false;
+        let (ix, iy) = at(4);
+        assert_eq!(s.handle_click(ix, iy, 1200), ClickAction::Redraw);
         assert_eq!(s.active_tab, Tab::Installed);
-        assert_eq!(s.handle_click(100, 52 + 56 + 5, 1200), ClickAction::Redraw);
+        let (ux, uy) = at(5);
+        assert_eq!(s.handle_click(ux, uy, 1200), ClickAction::Redraw);
         assert_eq!(s.active_tab, Tab::Updates);
-        assert_eq!(s.handle_click(100, 52 + 5, 1200), ClickAction::Redraw);
+        let (dx, dy) = at(0);
+        assert_eq!(s.handle_click(dx, dy, 1200), ClickAction::Redraw);
         assert_eq!(s.active_tab, Tab::Browse);
-        assert_eq!(s.handle_click(100, 52 + 5, 1200), ClickAction::None, "already there");
+        assert_eq!(s.handle_click(dx, dy, 1200), ClickAction::None, "already there");
     }
 
     #[test]
@@ -815,14 +784,13 @@ mod tests {
         let mut font_b = FontCache::new(13.0);
         draw(&mut buf_b, &theme, &mut font_b, 0, 0, w, h, &state_three);
 
-        // The Installed nav item is at index 1, y = sb_y + 56 + 1*28 = 84.
+        // BL5597: the Installed row of the v3 sidebar (browse_model::v3_nav_rows): y 280..316.
         // Scan the sidebar region around that row for pixel differences.
         let pixels_a = buf_a.pixels();
         let pixels_b = buf_b.pixels();
         let mut changed = 0u64;
-        // Sidebar x range: 0..200, Installed row y range: ~76..112 (ny-4=80, ny+24=108).
-        for py in 76u32..112u32 {
-            for px in 0u32..200u32 {
+        for py in 276u32..320u32 {
+            for px in 0u32..220u32 {
                 let idx = (py * w + px) as usize;
                 if pixels_a[idx] != pixels_b[idx] {
                     changed += 1;

@@ -89,6 +89,8 @@ pub enum Act {
     /// BL2016: Overview's "Choose a folder": the file chooser portal (ChooseFolder stays the editable location of the recovery cards).
     ChoosePortal,
     /// BL1915: Copy diagnostics in an error dialog.
+    /// BL5568: toggle error dialog details expander.
+    ErrorDetailsToggle,
     CopyDiagnostics,
     /// BL1677: the passphrase dialog's buttons.
     UnlockSubmit,
@@ -370,9 +372,16 @@ pub fn perform(act: &Act, model: &mut FileModel, toolbar: &mut Toolbar, content:
         // BL4401: ToggleTools is dispatched in main.rs where the Sidebar is available; this arm is a no-op.
         Act::ToggleTools => {}
         // BL5206: toggle sidebar between expanded and collapsed (icon-only rail).
-        // The actual width change is handled by the caller (main.rs) since it owns
-        // the layout state; this action just signals the intent.
-        Act::ToggleSidebar => {}
+        // BL5588: the width change lives here (the layout state is thread-local), so every caller of
+        // `perform` (click, keyboard, automation) toggles the sidebar; main.rs no longer does it separately.
+        Act::ToggleSidebar => {
+            let new_w = if crate::layout::sidebar_w() <= crate::layout::COLLAPSED_W {
+                crate::layout::sidebar_default() as i64
+            } else {
+                crate::layout::COLLAPSED_W as i64
+            };
+            crate::layout::set_sidebar_w(new_w);
+        }
         Act::DriveBusyRetry => model.retry_eject(),
         Act::DriveBusyCancel => model.cancel_eject(),
         Act::NetworkField(pw) => {
@@ -513,6 +522,11 @@ pub fn perform(act: &Act, model: &mut FileModel, toolbar: &mut Toolbar, content:
             content.scroll_offset = 0;
         }
         Act::CopyDiagnostics => model.copy_diagnostics(),
+        Act::ErrorDetailsToggle => {
+            if let Some(crate::dialogs::ActiveDialog::Error(ref mut ed)) = model.active_dialog {
+                ed.details_expanded = !ed.details_expanded;
+            }
+        }
         Act::UnlockSubmit => model.unlock_submit(),
         Act::UnlockCancel => model.close_dialog(),
         Act::TrashEmpty => model.open_empty_trash_dialog(),

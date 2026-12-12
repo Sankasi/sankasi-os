@@ -63,7 +63,7 @@ fn bl1317_real_launcher_has_4px_dots_2px_gaps_inside_18px_glyph() {
                     draw_launcher_trigger(
                         &mut frame, &theme, 8.0, 0.0, 28.0, 28.0, open, hover, scale,
                     );
-                    let fg = mix_rgb(theme.token("mut").unwrap_or(theme.mut_), theme.fg, hover);
+                    let fg = mix_rgb(theme.token("mut").unwrap_or(theme.mut_), theme.fg, hover.max(0.8)); // BL5286: the dots rest at 80 % of the primary ink
                     let bg = app_grid_fill(open, theme.token("selected")).unwrap_or([0; 3]);
                     let channel = (0..3).max_by_key(|c| fg[*c].abs_diff(bg[*c])).unwrap();
                     let coverage: Vec<f64> = frame

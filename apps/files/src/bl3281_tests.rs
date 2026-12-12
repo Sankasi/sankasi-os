@@ -150,9 +150,10 @@ fn the_focus_ring_is_3_px_solid_accent_in_high_contrast_and_the_normal_two_colou
         let accent = theme.token("accent").unwrap_or(theme.accent);
         let run = col.iter().filter(|c| **c == accent).count();
         if hc {
-            assert_eq!(run, 3, "{name}: a solid 3 px accent ring: {col:?}");
+            // BL5228 / BL5418 (newer than BL3281): the keyboard ring is a 2 px stroke inside the control, in the accent in high contrast
+            assert_eq!(run, 2, "{name}: a solid 2 px accent ring: {col:?}");
         } else {
-            assert!(run < 3, "{name}: the standard ring is not the 3 px accent one");
+            assert!(run < 2, "{name}: the standard ring is not the solid accent one");
         }
     }
 }

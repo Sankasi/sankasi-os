@@ -1358,7 +1358,8 @@ mod bl494_tests {
         dialog.open(&TermConfig::default());
         let theme = Theme::dark();
         let mut font = FontCache::new(13.0);
-        let ring = sankasi_toolkit::render::rgb_to_u32(sankasi_toolkit::controls::focus_ring_outer(&theme));
+        // BL5228 (newer than BL4446): the keyboard ring is one 2 px stroke in the focus_ring colour, not the white outer outline
+        let ring = sankasi_toolkit::render::rgb_to_u32(sankasi_toolkit::controls::focus_ring_color(&theme));
         for expected in [PrefsTab::Profiles, PrefsTab::Shortcuts, PrefsTab::Settings] {
             dialog.key(15, true, true, false);
             assert_eq!(dialog.tab, expected, "Ctrl+Shift+Tab reverses the three Preferences tabs");

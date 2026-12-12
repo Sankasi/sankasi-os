@@ -94,14 +94,18 @@ def code(n):
     if n.upper().startswith("KEY_"): return getattr(e, n.upper())
     return getattr(e, ALIAS.get(n.lower(), "KEY_" + n.upper()))
 
+# BL5589: on a test VM (marker /etc/sankasi/test-vm) the compositor renders on the CPU and handles input slowly, so the keys of a chord need a
+# longer gap than on the test machine's hardware before a Super+Tab or Alt+Tab is seen as a chord.
+KEY_GAP = 0.15 if os.path.exists("/etc/sankasi/test-vm") else 0.03
+
 def press(ui, chords):
     """Press the chords; returns the epoch milliseconds of the first key-down."""
     t_down = None
     for c in chords:
         for k in c:
             if t_down is None: t_down = int(time.time() * 1000)
-            ui.write(e.EV_KEY, k, 1); ui.syn(); time.sleep(0.03)
-        for k in reversed(c): ui.write(e.EV_KEY, k, 0); ui.syn(); time.sleep(0.03)
+            ui.write(e.EV_KEY, k, 1); ui.syn(); time.sleep(KEY_GAP)
+        for k in reversed(c): ui.write(e.EV_KEY, k, 0); ui.syn(); time.sleep(KEY_GAP)
         time.sleep(0.3)
     return t_down
 

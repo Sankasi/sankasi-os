@@ -663,7 +663,7 @@ fn bl1622_a11y_text_at_200_percent_keeps_every_control_inside_the_window_and_cli
         let mut w = Win::new(t.path());
         w.text_scale(2.0);
         w.draw();
-        assert_eq!(crate::view::list_row_h(), 52, "rows grow with the text");
+        assert_eq!(crate::view::list_row_h(), 56, "rows grow with the text (BL5285: 28 px base)");
         let hits = crate::controls::all();
         assert!(!hits.is_empty());
         for h in &hits {

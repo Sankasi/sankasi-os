@@ -4,7 +4,7 @@
 //! (`StoreState::handle_click`), so a click lands on what is drawn. Window-local px.
 use crate::store_core::AppInfo;
 
-pub const SIDEBAR_W: i32 = 200;
+pub const SIDEBAR_W: i32 = 220; // BL5597: the v3 sidebar width, on every page
 pub const CARD_W: i32 = 200;
 /// BL4514: reduced from 160 to 128 px so more discovery content fits the first viewport
 /// (design review: "oversized discovery cards"). Gaps remain 16 px (S4).
@@ -371,9 +371,10 @@ mod tests {
         assert_eq!((cols(2560), rows(2560)), (4, 3));
         // BL4459: narrow windows drop columns instead of clipping cards. At 700 px the main area is ~440 px,
         // which fits 2 columns of 200 + 1 gap of 16; at 500 px only 1 column fits.
-        assert_eq!(cols(700), 2, "700 px window: 2 columns");
+        // BL5597: the sidebar is 220 px on every page (was 200), so two columns need 720 px
+        assert_eq!(cols(720), 2, "720 px window: 2 columns");
         assert_eq!(cols(500), 1, "500 px window: 1 column");
-        for w in [500u32, 700, 1200, 1500, 1920, 2560] {
+        for w in [500u32, 720, 1200, 1500, 1920, 2560] {
             let c = cols(w);
             let last = card_rect_w(c - 1, w);
             assert!(last.0 + last.2 <= w as i32 - 30 + 1, "{w}: the last column fits ({last:?})");
@@ -566,6 +567,123 @@ impl CardMeta {
 /// V3 sidebar width per store-v3.md §2.1, §3.
 pub const V3_SIDEBAR_W: i32 = 220;
 
+/// BL5294/BL5293: the v3 sidebar's rows, ONE geometry shared by the drawing (`v3_discover::draw_v3_sidebar_content`) and the click handling
+/// (`StoreState::handle_click`), so a click lands on the row that is drawn. Search 12..48, then PLACES (Discover, Create, Work, Play) and LIBRARY
+/// (Installed, Updates): 36 px capsules on an 8 px gutter, 16 px group headers (8 px rhythm; the headers sit 16 px above their first row).
+pub const V3_NAV_SEARCH_Y: i32 = 12;
+pub const V3_NAV_SEARCH_H: i32 = 36;
+pub const V3_NAV_ROW_H: i32 = 36;
+pub const V3_NAV_GUTTER: i32 = 8;
+pub const V3_NAV_GROUP_GAP: i32 = 16;
+pub const V3_NAV_LEFT_PAD: i32 = 12;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum V3Nav {
+    Discover,
+    Create,
+    Work,
+    Play,
+    Installed,
+    Updates,
+}
+
+/// Each v3 sidebar row and its rect (x, y, w, h) in window px.
+pub fn v3_nav_rows() -> [(V3Nav, (i32, i32, i32, i32)); 6] {
+    let (x, w) = (V3_NAV_LEFT_PAD, V3_SIDEBAR_W - 2 * V3_NAV_LEFT_PAD);
+    let pitch = V3_NAV_ROW_H + V3_NAV_GUTTER;
+    // below the search bar and one group gap, then the PLACES header and its own gap
+    let places_top = V3_NAV_SEARCH_Y + V3_NAV_SEARCH_H + V3_NAV_GROUP_GAP + V3_NAV_GROUP_GAP;
+    // the last PLACES gutter is compensated before the LIBRARY header (a 16 px group gap in all)
+    let library_top = places_top + 4 * pitch + (V3_NAV_GROUP_GAP - V3_NAV_GUTTER) + V3_NAV_GROUP_GAP;
+    let r = |top: i32| (x, top, w, V3_NAV_ROW_H);
+    [
+        (V3Nav::Discover, r(places_top)),
+        (V3Nav::Create, r(places_top + pitch)),
+        (V3Nav::Work, r(places_top + 2 * pitch)),
+        (V3Nav::Play, r(places_top + 3 * pitch)),
+        (V3Nav::Installed, r(library_top)),
+        (V3Nav::Updates, r(library_top + pitch)),
+    ]
+}
+
+/// The v3 sidebar row at window point (x, y), if any.
+pub fn v3_nav_at(x: i32, y: i32) -> Option<V3Nav> {
+    v3_nav_rows().iter().find(|(_, r)| in_rect(*r, x, y)).map(|(n, _)| *n)
+}
+
+/// BL5597: the repository notice on the curated home is a frosted card BELOW the hero (it used to sit at the hero's top right, under it); the
+/// content under the hero moves down by `V3_NOTICE_H + V3_NOTICE_GAP` while it is shown.
+pub const V3_NOTICE_H: i32 = 56;
+pub const V3_NOTICE_GAP: i32 = 12;
+
+pub fn v3_notice_rect(window_w: u32, scroll_y: i32) -> (i32, i32, i32, i32) {
+    (v3_content_x(), V3_CONTENT_MARGIN_TOP + V3_HERO_H + V3_NOTICE_GAP - scroll_y, v3_content_w(window_w), V3_NOTICE_H)
+}
+
+pub fn v3_notice_retry_rect(window_w: u32, scroll_y: i32) -> (i32, i32, i32, i32) {
+    let (x, y, w, h) = v3_notice_rect(window_w, scroll_y);
+    (x + w - 12 - 76, y + (h - 28) / 2, 76, 28)
+}
+
+/// BL5597: the scroll cue of a shelf whose cards run past the content edge: a 40 px round chevron button at the strip's right edge, mid-height.
+pub fn v3_shelf_chevron_rect(shelf_index: usize, window_w: u32, scroll_y: i32) -> (i32, i32, i32, i32) {
+    let top = v3_shelf_top_w(shelf_index, window_w, scroll_y);
+    let strip_top = top + V3_SHELF_TITLE_H + V3_SHELF_TITLE_GAP;
+    (v3_content_x() + v3_content_w(window_w) - 40 - 8, strip_top + V3_MEDIUM_CARD_H / 2 - 20, 40, 40)
+}
+
+/// BL5598: the geometry of every v3 home element, ONE function each, used by the drawing (`v3_discover`) and by the click handling
+/// (`StoreState::v3_home_click`), so a click lands on what is drawn (as `v3_nav_rows` does for the sidebar).
+pub const V3_HERO_BTN_W: i32 = 88;
+/// BL5604: left padding of the hero's text block and button.
+pub const V3_HERO_PAD: i32 = 48;
+pub const V3_HERO_BTN_H: i32 = 36;
+pub const V3_HERO_ARROW: i32 = 32;
+
+/// The hero's install-state button (right of the text block, level with the app icon's upper half).
+pub fn v3_hero_button_rect(window_w: u32, scroll_y: i32) -> (i32, i32, i32, i32) {
+    let (hx, hy, hw, hh) = v3_hero_rect(window_w, scroll_y);
+    // BL5604: under the title block on the left of the feature card
+    (hx + V3_HERO_PAD, hy + hh - 64 - V3_HERO_BTN_H, V3_HERO_BTN_W, V3_HERO_BTN_H)
+}
+
+/// The hero's previous and next arrows (shown when there is more than one slide).
+pub fn v3_hero_arrow_rects(window_w: u32, scroll_y: i32) -> [(i32, i32, i32, i32); 2] {
+    let (hx, hy, hw, hh) = v3_hero_rect(window_w, scroll_y);
+    let y = hy + hh / 2 - V3_HERO_ARROW / 2;
+    [(hx + 8, y, V3_HERO_ARROW, V3_HERO_ARROW), (hx + hw - 8 - V3_HERO_ARROW, y, V3_HERO_ARROW, V3_HERO_ARROW)]
+}
+
+/// The dot of hero slide `i` of `n` (the drawn 6 px dot), and its 20 px hit target centred on it.
+pub fn v3_hero_dot_rect(i: usize, n: usize, window_w: u32, scroll_y: i32) -> ((i32, i32, i32, i32), (i32, i32, i32, i32)) {
+    let (hx, hy, hw, hh) = v3_hero_rect(window_w, scroll_y);
+    let dot_y = hy + hh - 12 - V3_DOT_SIZE;
+    let total = n as i32 * V3_DOT_SIZE + (n as i32 - 1).max(0) * V3_DOT_GAP;
+    let x = hx + (hw - total) / 2 + i as i32 * (V3_DOT_SIZE + V3_DOT_GAP);
+    let (cx, cy) = (x + V3_DOT_SIZE / 2, dot_y + V3_DOT_SIZE / 2);
+    ((x, dot_y, V3_DOT_SIZE, V3_DOT_SIZE), (cx - V3_DOT_HIT / 2, cy - V3_DOT_HIT / 2, V3_DOT_HIT, V3_DOT_HIT))
+}
+
+/// Editorial story card `i` (two columns from 1200 px of content, else one).
+pub fn v3_story_rect(i: usize, window_w: u32, scroll_y: i32) -> (i32, i32, i32, i32) {
+    let cw = v3_content_w(window_w);
+    let cols = if cw >= 1200 { 2 } else { 1 };
+    let card_w = if cols == 2 { (cw - GAP_X) / 2 } else { cw };
+    let (col, row) = ((i % cols) as i32, (i / cols) as i32);
+    (v3_content_x() + col * (card_w + GAP_X), v3_editorial_top(scroll_y) + row * (V3_EDITORIAL_CARD_H + GAP_Y), card_w, V3_EDITORIAL_CARD_H)
+}
+
+/// A shelf's "See all" link (its text is right-aligned in this rect, on the title row).
+pub fn v3_shelf_see_all_rect(shelf_index: usize, window_w: u32, scroll_y: i32) -> (i32, i32, i32, i32) {
+    let top = v3_shelf_top_w(shelf_index, window_w, scroll_y);
+    (v3_content_x() + v3_content_w(window_w) - 96, top + 2, 96, 28)
+}
+
+/// Whether a shelf card at `card_x` is whole inside the content area (only whole cards are drawn, and only they take clicks).
+pub fn v3_card_fully_visible(card_x: i32, card_w: i32, window_w: u32) -> bool {
+    card_x >= v3_content_x() && card_x + card_w <= v3_content_x() + v3_content_w(window_w)
+}
+
 /// Hero carousel height per store-v3.md §4.1.1.
 // BL5294: reduced from 420 px so the hero + editorial + first shelf fit
 // within the initial viewport at standard pane sizes, preventing the lower
@@ -604,7 +722,8 @@ pub const V3_SECTION_GAP: i32 = 24;
 pub const V3_EDGE_FADE_W: i32 = 40;
 
 /// Dot indicator size and gap per §4.1.3.
-pub const V3_DOT_SIZE: i32 = 6;
+// BL5190: enlarged from 6 to 10 px for stronger prominence against Liquid Glass surfaces.
+pub const V3_DOT_SIZE: i32 = 10;
 pub const V3_DOT_GAP: i32 = 8;
 /// Dot hit target (invisible) per §4.1.3.
 pub const V3_DOT_HIT: i32 = 20;
@@ -644,6 +763,23 @@ pub fn v3_shelf_top(shelf_index: usize, scroll_y: i32) -> i32 {
     v3_editorial_top(scroll_y) + editorial_block as i32 + shelf_index as i32 * shelf_pitch as i32
 }
 
+/// BL5598: the editorial stories (four) stack in one column under 1200 px of content, so the block above the shelves is as tall as its rows, not
+/// a fixed two rows (at 1280 four stacked stories overlapped the first shelf).
+pub const V3_STORY_COUNT: usize = 4;
+
+pub fn v3_story_rows(window_w: u32) -> i32 {
+    let cols = if v3_content_w(window_w) >= 1200 { 2 } else { 1 };
+    V3_STORY_COUNT.div_ceil(cols) as i32
+}
+
+/// Top of shelf `index` for a window `window_w` wide: below the stories' real height.
+pub fn v3_shelf_top_w(shelf_index: usize, window_w: u32, scroll_y: i32) -> i32 {
+    let rows = v3_story_rows(window_w);
+    let editorial_block = V3_EDITORIAL_CARD_H * rows + GAP_Y * (rows - 1) + V3_SECTION_GAP;
+    let shelf_pitch = V3_SHELF_TITLE_H + V3_SHELF_TITLE_GAP + V3_MEDIUM_CARD_H + V3_SECTION_GAP;
+    v3_editorial_top(scroll_y) + editorial_block + shelf_index as i32 * shelf_pitch
+}
+
 /// Number of category tile columns based on content width per §4.4.1.
 pub fn v3_category_cols(content_w: i32) -> usize {
     if content_w >= 1200 {
@@ -663,7 +799,7 @@ pub fn v3_category_tile_rect(index: usize, window_w: u32, scroll_y: i32) -> (i32
     let row = index / cols;
     let x = v3_content_x() + col as i32 * (V3_CATEGORY_TILE_W + GAP_X);
     // BL5189: category tiles start after 6 shelves.
-    let base = v3_shelf_top(6, scroll_y);
+    let base = v3_shelf_top_w(6, window_w, scroll_y);
     let y = base + row as i32 * (V3_CATEGORY_TILE_H + GAP_Y);
     (x, y, V3_CATEGORY_TILE_W, V3_CATEGORY_TILE_H)
 }
@@ -681,13 +817,14 @@ pub fn v3_medium_button_rect(card_x: i32, card_y: i32) -> (i32, i32, i32, i32) {
     let btn_w: i32 = 80;
     let btn_h: i32 = 32;
     let x = card_x + V3_MEDIUM_CARD_W - 12 - btn_w;
-    let y = card_y + V3_MEDIUM_SCREENSHOT_H + 8 + 22 + 16 + 6; // screenshot + pad + name + dev + gap
+    // BL5598: the drawn layout: the metadata zone starts 12 px under the screenshot, the stars row 74 px into it, the button 2 px above the stars
+    let y = card_y + V3_MEDIUM_SCREENSHOT_H + 12 + 50 + 20 + 4 - 2;
     (x, y, btn_w, btn_h)
 }
 
 /// Star rating rect within a medium card (left-aligned in metadata zone).
 pub fn v3_medium_stars_rect(card_x: i32, card_y: i32) -> (i32, i32, i32, i32) {
-    let y = card_y + V3_MEDIUM_SCREENSHOT_H + 8 + 22 + 16 + 6;
+    let y = card_y + V3_MEDIUM_SCREENSHOT_H + 12 + 50 + 20 + 4;
     (card_x + 12, y, 5 * 12 + 4 * 2, 12) // 5 stars × 12px + 4 gaps × 2px
 }
 
@@ -731,5 +868,31 @@ mod bl5078_meta_tests {
         assert_eq!(m0.category_line(""), "");
         // no category but permissions: the line is the permission count alone
         assert_eq!(CardMeta::of(&app("debian-stable-main", false, &["network"])).category_line(""), "1 permission");
+    }
+}
+
+#[cfg(test)]
+mod bl5190_tests {
+    use super::*;
+
+    /// BL5190: hero carousel dots are enlarged from 6 px to 10 px for stronger
+    /// prominence against Liquid Glass surfaces. The constant must reflect this.
+    #[test]
+    fn bl5190_hero_dot_size_is_10_for_glass_prominence() {
+        assert_eq!(V3_DOT_SIZE, 10,
+            "BL5190: V3_DOT_SIZE must be 10 px (enlarged from 6) for glass prominence");
+    }
+
+    /// BL5190: v3_hero_dot_rect produces correctly sized dot rects at the
+    /// enlarged 10 px size, with hit targets centred on each dot.
+    #[test]
+    fn bl5190_hero_dot_rect_uses_enlarged_size() {
+        let ((dx, _dy, dw, dh), (_hx, _hy, hw, hh)) = v3_hero_dot_rect(0, 3, 1200, 0);
+        assert_eq!(dw, V3_DOT_SIZE, "BL5190: dot width must equal V3_DOT_SIZE ({V3_DOT_SIZE})");
+        assert_eq!(dh, V3_DOT_SIZE, "BL5190: dot height must equal V3_DOT_SIZE ({V3_DOT_SIZE})");
+        assert_eq!(hw, V3_DOT_HIT, "BL5190: hit target width must equal V3_DOT_HIT");
+        assert_eq!(hh, V3_DOT_HIT, "BL5190: hit target height must equal V3_DOT_HIT");
+        // Hit target must be larger than the visible dot for touch accessibility.
+        assert!(hw > dw, "BL5190: hit target ({hw}) must exceed visible dot ({dw})");
     }
 }

@@ -8,9 +8,9 @@ use sankasi_toolkit::theme::Theme;
 #[test]
 fn bl2614_arrow_down_wraps_around() {
     let apps = vec![
-        AppEntry { app_id: "a".into(), name: "Alpha".into(), generic_name: None },
-        AppEntry { app_id: "b".into(), name: "Beta".into(), generic_name: None },
-        AppEntry { app_id: "c".into(), name: "Gamma".into(), generic_name: None },
+        AppEntry { app_id: "a".into(), name: "Alpha".into(), generic_name: None , icon_png: None },
+        AppEntry { app_id: "b".into(), name: "Beta".into(), generic_name: None , icon_png: None },
+        AppEntry { app_id: "c".into(), name: "Gamma".into(), generic_name: None , icon_png: None },
     ];
     let matches = filter_apps(&apps, "");
     assert_eq!(matches.len(), 3);
@@ -32,9 +32,9 @@ fn bl2614_arrow_down_wraps_around() {
 #[test]
 fn bl2614_arrow_up_wraps_around() {
     let apps = vec![
-        AppEntry { app_id: "a".into(), name: "Alpha".into(), generic_name: None },
-        AppEntry { app_id: "b".into(), name: "Beta".into(), generic_name: None },
-        AppEntry { app_id: "c".into(), name: "Gamma".into(), generic_name: None },
+        AppEntry { app_id: "a".into(), name: "Alpha".into(), generic_name: None , icon_png: None },
+        AppEntry { app_id: "b".into(), name: "Beta".into(), generic_name: None , icon_png: None },
+        AppEntry { app_id: "c".into(), name: "Gamma".into(), generic_name: None , icon_png: None },
     ];
     let matches = filter_apps(&apps, "");
     assert_eq!(matches.len(), 3);
@@ -57,7 +57,7 @@ fn bl2614_keyboard_session_navigates_20_results_with_wrap() {
             app_id: format!("app-{i}"),
             name: format!("App {i}"),
             generic_name: None,
-        })
+        icon_png: None })
         .collect();
     let matches = filter_apps(&apps, "");
     assert_eq!(matches.len(), 20);
@@ -156,8 +156,8 @@ fn bl2614_tab_key_is_evdev_15() {
 fn bl2614_draw_frame_renders_chips_and_focus_ring() {
     let theme = Theme::dark();
     let apps = vec![
-        AppEntry { app_id: "a".into(), name: "Alpha".into(), generic_name: None },
-        AppEntry { app_id: "b".into(), name: "Beta".into(), generic_name: None },
+        AppEntry { app_id: "a".into(), name: "Alpha".into(), generic_name: None , icon_png: None },
+        AppEntry { app_id: "b".into(), name: "Beta".into(), generic_name: None , icon_png: None },
     ];
     let mut buf = Renderer::new(400, 500);
 

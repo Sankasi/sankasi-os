@@ -34,6 +34,10 @@ pub const MATERIAL_BODY: u32 = 3;
 /// BL5164 (owner/card-glass-material): frosted content cards inside windows.
 /// Gutters between cards stay clear glass. Values from docs/design/card-glass.md §1.1.
 pub const MATERIAL_CARD: u32 = 4;
+/// BL5505: launcher grid glass material — blur 52 px, sat 1.7, tint 0.30, rim 0.10 α,
+/// bottom inner shading 0.06 α over 24 px. Replaces MATERIAL_POPOVER for the launcher
+/// surface so the shipped panel uses the correct launcher tokens.
+pub const MATERIAL_LAUNCHER: u32 = 5;
 pub type Region = (i32, i32, u32, u32, u32);
 
 /// The local selection wash used on acrylic content surfaces.

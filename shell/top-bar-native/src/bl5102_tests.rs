@@ -57,7 +57,7 @@ fn bl5102_recovery_rows_appear_only_while_the_link_has_no_internet() {
     let st = pd::wifi_state(true, true, false, 1);
     let plain = pd::wifi_layout_with(st, 1, 0, false);
     assert!(plain.recovery.is_empty(), "online: no recovery rows");
-    let with = pd::wifi_layout_recovery(st, 1, 0, true, true);
+    let with = pd::wifi_layout_recovery(st, 1, 0, true, true, 0.0);
     // BL5162: Reconnect, Open sign-in page, Run diagnostics
     assert_eq!(with.recovery.len(), 3, "limited: Reconnect, Open sign-in page, Run diagnostics");
     assert!(with.recovery[0].top < with.recovery[1].top && with.recovery[1].top < with.recovery[2].top && with.recovery[2].top < with.link.top,

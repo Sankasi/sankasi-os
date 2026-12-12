@@ -34,8 +34,9 @@ fn read_badge(image: &Renderer, empty: &Renderer, theme: &Theme, scale: u32) -> 
     // Find the real painted badge relative to the same page without updates.
     let stride = image.size_px().0;
     let mut changed = vec![];
-    for y in 108 * scale..136 * scale {
-        for x in 100 * scale..196 * scale {
+    // BL5597: the Updates row of the v3 sidebar (browse_model::v3_nav_rows)
+    for y in 320 * scale..364 * scale {
+        for x in 100 * scale..220 * scale {
             let i = (y * stride + x) as usize;
             if image.pixels()[i] != empty.pixels()[i] {
                 changed.push((x, y));
@@ -76,7 +77,7 @@ fn read_badge(image: &Renderer, empty: &Renderer, theme: &Theme, scale: u32) -> 
             let mut cand = Renderer::new_scaled_f(1200, 800, scale as f32);
             cand.pixels_mut().copy_from_slice(empty.pixels());
             crate::ui_nav_badge::draw(&mut cand, theme, &mut FontCache::new(13.0), 0, 0, &state, now);
-            (108 * scale..136 * scale).all(|y| (100 * scale..196 * scale).all(|x| {
+            (320 * scale..364 * scale).all(|y| (100 * scale..220 * scale).all(|x| {
                 let i = (y * stride + x) as usize;
                 cand.pixels()[i] == image.pixels()[i]
             }))

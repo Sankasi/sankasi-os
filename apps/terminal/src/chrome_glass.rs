@@ -23,7 +23,9 @@ pub fn matte_strip(frame: &mut Renderer, theme: &Theme, font: &mut FontCache, ta
     let (w, _) = frame.size();
     let bar_h = tabs::tab_bar_h();
     let kf = frame.scale_f();
-    let strip_bg = theme.token("titlebar").unwrap_or(theme.panel);
+    // BL5222/BL5292: the strip the frame paints is the `surface` token; the matte compares against it (the stale `titlebar` made every pixel "drawn by
+    // something else", so the whole strip stayed opaque)
+    let strip_bg = theme.token("surface").unwrap_or(theme.panel);
     let mut render = |fill: [u8; 3]| -> Vec<u32> {
         let mut s = Renderer::new_scaled_f(w, bar_h, kf);
         crate::titlerow::with_rim(|| crate::draw_strip_layer(&mut s, theme, font, tabs, fill, hover, now));

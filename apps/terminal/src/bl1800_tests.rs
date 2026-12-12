@@ -154,7 +154,9 @@ fn the_strip_split_buttons_paint_astras_horizontal_and_vertical_glyphs() {
             // centre from the actual constant rather than hardcoding 16.
             let gs = crate::STRIP_GLYPH as i32;
             let (gx, gy) = ((x + (bw as i32 - gs) / 2) as f64, (y + (bh as i32 - gs) / 2) as f64);
-            let bg = at(x as f64 + 1.0, y as f64 + 1.0);
+            // BL5292b/BL5590: the split buttons are one joined capsule with its own rim and shadow at the 32 px box's corner, so the
+            // corner pixel is no longer the button fill; take the fill from inside the glyph box, in an open quadrant of the outline
+            let bg = at(gx + (gs as f64 - 1.0) / 4.0 + 0.25, gy + (gs as f64 - 1.0) / 4.0 + 0.25);
             let inked = |dx: f64, dy: f64| {
                 let c = at(gx + dx + 0.25, gy + dy + 0.25);
                 c != bg && (0..3).all(|k| (c[k] as i32 - ink[k] as i32).abs() < (bg[k] as i32 - ink[k] as i32).abs().max(1) + 40)

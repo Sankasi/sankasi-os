@@ -50,19 +50,22 @@ pub enum DesktopMenuItem {
     Paste,
     ChangeWallpaper,
     DisplaySettings,
+    /// BL5593: opens a terminal from the desktop.
+    OpenTerminalHere,
     /// Opens the Sort By submenu.
     SortBy,
 }
 
 impl DesktopMenuItem {
     /// All top-level items in display order.
-    pub const ALL: [DesktopMenuItem; 6] = [
+    pub const ALL: [DesktopMenuItem; 7] = [
         DesktopMenuItem::NewFolder,
         DesktopMenuItem::NewTextFile,
         DesktopMenuItem::Paste,
         DesktopMenuItem::ChangeWallpaper,
         DesktopMenuItem::DisplaySettings,
         DesktopMenuItem::SortBy,
+        DesktopMenuItem::OpenTerminalHere,
     ];
 
     /// Human-readable label for the menu row.
@@ -73,6 +76,7 @@ impl DesktopMenuItem {
             DesktopMenuItem::Paste => "Paste",
             DesktopMenuItem::ChangeWallpaper => "Change Wallpaper…",
             DesktopMenuItem::DisplaySettings => "Display Settings",
+            DesktopMenuItem::OpenTerminalHere => "Open Terminal Here",
             DesktopMenuItem::SortBy => "Sort By ▸",
         }
     }
@@ -144,6 +148,39 @@ impl DesktopMenu {
         Rect { x, y, width: w, height: h }
     }
 
+    /// BL5595: the Sort By submenu rect beside its row (logical px), when it is open: right of the menu, or left of it when it would leave the output.
+    pub fn submenu_rect(&self, output_w: u32, output_h: u32) -> Option<Rect> {
+        if !self.sort_submenu_open {
+            return None;
+        }
+        let rect = self.menu_rect(output_w, output_h);
+        let idx = DesktopMenuItem::ALL.iter().position(|i| *i == DesktopMenuItem::SortBy).unwrap_or(0) as u32;
+        let h = MENU_PADDING * 2 + SortBy::ALL.len() as u32 * ROW_HEIGHT;
+        let mut x = rect.x + rect.width as i32 + 2;
+        if x + rect.width as i32 > output_w as i32 {
+            x = (rect.x - rect.width as i32 - 2).max(0);
+        }
+        let y = (rect.y + (MENU_PADDING + idx * ROW_HEIGHT) as i32 - MENU_PADDING as i32).min(output_h as i32 - h as i32).max(0);
+        Some(Rect { x, y, width: rect.width, height: h })
+    }
+
+    /// BL5595: what a click at (x, y) lands on: a top-level row, a Sort By submenu row, or nothing.
+    pub fn hit(&self, output_w: u32, output_h: u32, x: i32, y: i32) -> Option<MenuHit> {
+        let inside = |r: &Rect| x >= r.x && x < r.x + r.width as i32 && y >= r.y && y < r.y + r.height as i32;
+        if let Some(sr) = self.submenu_rect(output_w, output_h) {
+            if inside(&sr) {
+                let row = ((y - sr.y - MENU_PADDING as i32).max(0) / ROW_HEIGHT as i32) as usize;
+                return (row < SortBy::ALL.len()).then_some(MenuHit::Sort(row));
+            }
+        }
+        let r = self.menu_rect(output_w, output_h);
+        if inside(&r) {
+            let row = ((y - r.y - MENU_PADDING as i32).max(0) / ROW_HEIGHT as i32) as usize;
+            return (row < self.row_count()).then_some(MenuHit::Row(row));
+        }
+        None
+    }
+
     /// Move selection up by one (wrapping).
     pub fn select_up(&mut self) {
         if self.sort_submenu_open {
@@ -192,6 +229,7 @@ impl DesktopMenu {
                 DesktopMenuItem::Paste => Some(DesktopAction::Paste),
                 DesktopMenuItem::ChangeWallpaper => Some(DesktopAction::ChangeWallpaper),
                 DesktopMenuItem::DisplaySettings => Some(DesktopAction::DisplaySettings),
+                DesktopMenuItem::OpenTerminalHere => Some(DesktopAction::OpenTerminalHere),
                 DesktopMenuItem::SortBy => {
                     self.sort_submenu_open = true;
                     // Pre-select current sort in submenu.
@@ -215,6 +253,15 @@ impl DesktopMenu {
     }
 }
 
+/// BL5595: where a click on the desktop menu landed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MenuHit {
+    /// a top-level row
+    Row(usize),
+    /// a Sort By submenu row
+    Sort(usize),
+}
+
 /// Actions dispatched from the desktop context menu.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DesktopAction {
@@ -223,6 +270,7 @@ pub enum DesktopAction {
     Paste,
     ChangeWallpaper,
     DisplaySettings,
+    OpenTerminalHere,
     SetSortBy(SortBy),
 }
 
@@ -245,6 +293,9 @@ impl DesktopAction {
     pub fn dispatch(&self) -> bool {
         if let Some(panel) = self.settings_panel_env() {
             crate::shell::package_launcher::open_settings_panel(panel)
+        } else if *self == DesktopAction::OpenTerminalHere {
+            // BL5593/BL5595: a terminal from the desktop menu, starting in ~/Desktop
+            crate::shell::package_launcher::open_app_in("sankasi-terminal", crate::shell::package_launcher::desktop_dir().as_deref())
         } else {
             false
         }
@@ -273,13 +324,15 @@ mod bl2769_tests {
     #[test]
     fn bl2769_six_top_level_items_in_order() {
         let items = &DesktopMenuItem::ALL;
-        assert_eq!(items.len(), 6, "BL2769: must have 6 top-level items");
+        // BL5593 (newer): "Open Terminal Here" joins the menu as the seventh and last row
+        assert_eq!(items.len(), 7, "BL2769/BL5593: must have 7 top-level items");
         assert_eq!(items[0], DesktopMenuItem::NewFolder);
         assert_eq!(items[1], DesktopMenuItem::NewTextFile);
         assert_eq!(items[2], DesktopMenuItem::Paste);
         assert_eq!(items[3], DesktopMenuItem::ChangeWallpaper);
         assert_eq!(items[4], DesktopMenuItem::DisplaySettings);
         assert_eq!(items[5], DesktopMenuItem::SortBy);
+        assert_eq!(items[6], DesktopMenuItem::OpenTerminalHere);
     }
 
     #[test]
@@ -321,8 +374,8 @@ mod bl2769_tests {
     #[test]
     fn bl2769_menu_height_accounts_for_rows_and_padding() {
         let menu = DesktopMenu::open(0, 0, SortBy::Name);
-        let expected = MENU_PADDING * 2 + 6 * ROW_HEIGHT;
-        assert_eq!(menu.menu_height(), expected, "BL2769: menu height = 2*padding + 6*row_height");
+        let expected = MENU_PADDING * 2 + 7 * ROW_HEIGHT;
+        assert_eq!(menu.menu_height(), expected, "BL2769/BL5593: menu height = 2*padding + 7*row_height");
     }
 
     #[test]
@@ -337,8 +390,9 @@ mod bl2769_tests {
     fn bl2769_select_down_wraps_around() {
         let mut menu = DesktopMenu::open(0, 0, SortBy::Name);
         assert_eq!(menu.selected, 0);
-        for _ in 0..5 { menu.select_down(); }
-        assert_eq!(menu.selected, 5, "BL2769: after 5 downs, at last item");
+        // BL5593 (newer): seven rows, the last is Open Terminal Here
+        for _ in 0..6 { menu.select_down(); }
+        assert_eq!(menu.selected, 6, "BL2769/BL5593: after 6 downs, at last item");
         menu.select_down();
         assert_eq!(menu.selected, 0, "BL2769: down from last wraps to first");
     }
@@ -347,7 +401,7 @@ mod bl2769_tests {
     fn bl2769_select_up_wraps_around() {
         let mut menu = DesktopMenu::open(0, 0, SortBy::Name);
         menu.select_up();
-        assert_eq!(menu.selected, 5, "BL2769: up from first wraps to last");
+        assert_eq!(menu.selected, 6, "BL2769/BL5593: up from first wraps to last (seven rows)");
     }
 
     #[test]

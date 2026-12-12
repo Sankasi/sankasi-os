@@ -211,9 +211,9 @@ mod tests {
         let (ox, oy) = l.tile_origin(0);
         let y = oy + l.tile_h / 2;
         // measure the first tile along its mid line: surface (or icon) pixels from ox until the first bg pixel after it
-        assert_eq!(at(&frame, ox - 1, y), bg);
+        assert!(crate::px_near(at(&frame, ox - 1, y), bg, 3)); // BL5588: card tint is within 3 levels of the bare bg
         assert_eq!(at(&frame, ox, y), surface);
-        let right = (ox..ox + 200).find(|&x| at(&frame, x, y) == bg).expect("tile ends");
+        let right = (ox..ox + 200).find(|&x| crate::px_near(at(&frame, x, y), bg, 3)).expect("tile ends");
         let tile_w = right - ox;
         assert!((52..=72).contains(&tile_w), "tile width {tile_w}");
         let next = (right..right + 100).find(|&x| at(&frame, x, y) == surface).expect("next tile starts");
@@ -221,10 +221,10 @@ mod tests {
         assert!((12..=16).contains(&gap), "gap {gap}");
         // tile height along the left edge column
         let x = ox + 10;
-        let bottom = (oy..oy + 200).find(|&yy| at(&frame, x, yy) == bg).expect("tile bottom");
+        let bottom = (oy..oy + 200).find(|&yy| crate::px_near(at(&frame, x, yy), bg, 3)).expect("tile bottom");
         assert!((52..=72).contains(&(bottom - oy)), "tile height {}", bottom - oy);
         // padding: nothing drawn left of PAD at tile height
-        assert!((0..PAD).all(|x| at(&frame, x, y) == bg));
+        assert!((0..PAD).all(|x| crate::px_near(at(&frame, x, y), bg, 3)));
         // aspect controls were registered
         assert!(crate::controls::at(PAD + 4, 20).is_some(), "aspect control strip is clickable");
     }
@@ -239,7 +239,8 @@ mod tests {
         let plain = render(&view, &theme, &entries, path);
         let l = Layout::new(1120, Aspect::Square);
         let (ox, oy) = l.tile_origin(0);
-        let region = |f: &Renderer| -> Vec<u32> { (0..16).flat_map(|dy| (0..16).map(move |dx| (dx, dy))).map(|(dx, dy)| at(f, ox + 4 + dx, oy + 4 + dy)).collect() };
+        // BL5566 (newer): the checkbox sits in its own leading column, vertically centred on the tile (tx + 4, ty + (th - 16) / 2)
+        let region = |f: &Renderer| -> Vec<u32> { (0..16).flat_map(|dy| (0..16).map(move |dx| (dx, dy))).map(|(dx, dy)| at(f, ox + 4 + dx, oy + (l.tile_h - 16) / 2 + dy)).collect() };
         // pointer over tile 0 draws the checkbox
         assert!(view.hover(ox + 30, oy + 30, 1120, entries.len()));
         let hovered = render(&view, &theme, &entries, path);

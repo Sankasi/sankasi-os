@@ -55,6 +55,13 @@ pub struct ShortcutOverlay {
     // BL3200: searchable index state.
     /// The current search query typed into the overlay's search field.
     pub search_query: String,
+    // BL5110: scroll offset for the app cards area (pointer-drag scrolling).
+    /// Vertical scroll offset in logical pixels; 0 = top of content.
+    pub scroll_offset: i32,
+    /// Y position where pointer drag started (None when not dragging).
+    pub drag_start_y: Option<i32>,
+    /// Scroll offset at the moment drag started.
+    pub drag_start_offset: i32,
 }
 
 impl ShortcutOverlay {
@@ -123,6 +130,28 @@ impl ShortcutOverlay {
         let down = self.down_at;
         // still held: it must not show again, and the release is not a tap
         *self = ShortcutOverlay { down_at: down, chord: down.is_some(), consumed: down.is_some(), ..Default::default() };
+    }
+
+    // ---- BL5110: pointer-drag scrolling for the app cards area --------------------------
+
+    /// BL5110: pointer pressed inside the scroll area — begin drag-scroll tracking.
+    pub fn scroll_drag_start(&mut self, y: i32) {
+        self.drag_start_y = Some(y);
+        self.drag_start_offset = self.scroll_offset;
+    }
+
+    /// BL5110: pointer moved while dragging — update scroll offset by the drag delta.
+    /// `max_scroll` is the maximum scrollable height (content height - viewport height).
+    pub fn scroll_drag_move(&mut self, y: i32, max_scroll: i32) {
+        if let Some(start_y) = self.drag_start_y {
+            let delta = start_y - y; // drag down scrolls content up (positive offset)
+            self.scroll_offset = (self.drag_start_offset + delta).clamp(0, max_scroll.max(0));
+        }
+    }
+
+    /// BL5110: pointer released — end drag-scroll tracking.
+    pub fn scroll_drag_end(&mut self) {
+        self.drag_start_y = None;
     }
 
     // ---- BL3200: searchable index, Escape-to-close, click-to-execute -------------------

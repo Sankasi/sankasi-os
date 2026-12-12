@@ -56,7 +56,8 @@ fn bl2243_the_popover_and_launcher_edge_is_uniform_at_the_material_alpha_and_abs
     for dark in [true, false] {
         let mut theme = if dark { sankasi_ui::theme::Theme::dark() } else { sankasi_ui::theme::Theme::light() };
         theme.reduce_transparency = false;
-        for material in ["popover", "launcher"] {
+        // BL9004 (newer): the launcher has no uniform 1 px frame (its edge is the compositor's BL5590 liquid edge), so only the popover ring is measured
+        for material in ["popover"] {
             let alpha = crate::draw::material_value(material, "edge_definition", dark, 0.0) as f64;
             assert!((alpha - if dark { 0.10 } else { 0.14 }).abs() < 1e-6, "{material} dark={dark}: the spec's alpha {alpha}");
             let pm = panel(&theme, material);
@@ -111,7 +112,8 @@ fn bl2243_the_popover_and_launcher_edge_is_uniform_at_the_material_alpha_and_abs
         }
         // Reduce transparency: opaque, and no ring at the inset line
         theme.reduce_transparency = true;
-        for material in ["popover", "launcher"] {
+        // BL9004 (newer): the launcher has no uniform 1 px frame (its edge is the compositor's BL5590 liquid edge), so only the popover ring is measured
+        for material in ["popover"] {
             let pm = panel(&theme, material);
             let (mids, corners, _) = ring_effects(&pm);
             for v in mids.iter().chain(corners.iter()) {
@@ -138,8 +140,12 @@ fn bl2243_the_top_bar_has_no_inner_edge_ring_and_no_top_highlight() {
         let row = |y: u32| (0..pw).map(|x| at(&pm, x, y).0).collect::<Vec<_>>();
         // BL5137: rows 0-1 carry the directional rim highlight and intentionally
         // differ from the body; verify the glass body is uniform (no inner edge).
-        assert_eq!(row(2), row(3), "dark={dark}: the glass body below the rim is uniform");
-        assert_eq!(row(3), row(4), "dark={dark}: no inner line at the sides either");
+        // BL5286/BL5591 (newer): the body is lit from the top (a vertical sheen), so rows differ from each other; what stays true is that
+        // each row is uniform ACROSS the bar (no inner contour line at the sides)
+        for y in [3u32, 4, 10] {
+            let r = row(y);
+            assert!(r[4..r.len() - 4].windows(2).all(|w| w[0] == w[1]), "dark={dark}: row {y} is uniform across the bar (no inner line at the sides)");
+        }
         // The rim rows are brighter than the body on the left (top-left brightest)
         // and fade toward the right; just verify they exist and are not darker.
         let mid_x = pw / 2;
@@ -149,7 +155,8 @@ fn bl2243_the_top_bar_has_no_inner_edge_ring_and_no_top_highlight() {
         if dark {
             assert!(rim_lum >= body_lum - 2.0, "dark={dark}: rim row 0 must not be darker than body ({rim_lum} vs {body_lum})");
         } else {
-            assert!(rim_lum <= body_lum + 2.0 && rim_lum >= body_lum - 80.0, "dark={dark}: rim row 0 is a faint dark-ink rim ({rim_lum} vs {body_lum})");
+            // BL5591 (newer than BL5500): the rim is the white specular upper rim on both looks, so it lifts the light glass too
+            assert!(rim_lum >= body_lum && rim_lum <= body_lum + 120.0, "dark={dark}: rim row 0 is a specular rim ({rim_lum} vs {body_lum})");
         }
     }
 }

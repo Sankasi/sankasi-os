@@ -469,9 +469,32 @@ fn fx7_sidebar_width_is_one_token_driven_value_that_layout_follows() {
     w.draw();
     assert_eq!(crate::layout::sidebar_w(), 300);
     // BL5408: no divider at the new or old sidebar edge
-    assert_eq!(px(&w, 300, 400), px(&w, 303, 400), "BL5408: no divider at new sidebar edge");
+    // the clear gutter (sidebar card right edge 288 .. content card left edge 296) is uniform: no stroke inside it
+    assert_eq!(px(&w, 300 - 12 + 2, 400), px(&w, 300 - 12 + 4, 400), "BL5408: no divider at new sidebar edge");
     assert_eq!(px(&w, default, 400), edge_at_default, "BL5408: no divider at old sidebar edge either");
     let _ = inside_at_default;
+    // BL5408 fix: verify the 8 px clear gutter between sidebar card right edge
+    // and content card left edge in the content area (not just toolbar).
+    // Sidebar card right edge is at sidebar_w - CARD_MARGIN_LR (12 px inset).
+    // Content card left edge is at sidebar_w - CARD_MARGIN_LR + CARD_GUTTER (8 px).
+    // The gutter pixels must match the window background (clear glass, no stroke).
+    let sb_card_right = 300 - 12; // sidebar_w(300) - CARD_MARGIN_LR(12)
+    let content_card_left = sb_card_right + 8; // + CARD_GUTTER(8)
+    let content_y = crate::layout::TITLE_H + crate::layout::TOOLBAR_H + 20; // well into content area
+    let gutter_px = px(&w, sb_card_right + 4, content_y); // middle of 8px gutter
+    let bg_px = px(&w, 10, content_y); // window background reference
+    assert_eq!(gutter_px, bg_px,
+        "BL5408: gutter between sidebar and content cards must be clear glass (no stroke), got {:?} vs bg {:?}",
+        gutter_px, bg_px);
+    // Verify the gap is exactly 8 px: pixel at sidebar card right edge should be
+    // card surface, pixel at content card left edge should also be card surface,
+    // and all pixels between should be background.
+    let sb_edge_px = px(&w, sb_card_right - 1, content_y);
+    let content_edge_px = px(&w, content_card_left, content_y);
+    assert_ne!(sb_edge_px, bg_px,
+        "BL5408: sidebar card right edge must be card surface, not background");
+    assert_ne!(content_edge_px, bg_px,
+        "BL5408: content card left edge must be card surface, not background");
     // the toolbar's back button moved with the sidebar; rows are clickable at the new origin
     let (x, y) = (300 + 120, crate::layout::TITLE_H + crate::layout::TOOLBAR_H + crate::view::LIST_HEADER_H + crate::view::LIST_ROW_H + 10);
     crate::dispatch_click(&mut w.model, &mut w.sidebar, &mut w.toolbar, &mut w.content, x, y, (W, H), false);
@@ -738,7 +761,9 @@ fn trash_sidebar_menu_has_empty_trash_and_it_opens_the_same_sheet() {
     let t = trash_fixture(2);
     let d = fixture();
     let mut w = Win::new(d.path());
-    assert_eq!(w.sidebar.place_label_at(24 + 36 * 7), Some("Trash"), "the Trash row of the sidebar");
+    // BL5285: 28 px rows with group labels (BL5291) between them: find the Trash row, then hit its middle
+    let trash = (0..40).find(|&i| w.sidebar.place_label_at(36 + i * crate::sidebar::STANDARD_ROW_H + w.sidebar.group_offset(i as usize) + 2) == Some("Trash"));
+    assert!(trash.is_some(), "the Trash row of the sidebar");
     w.model.open_trash_menu(100, 100);
     let menu = w.model.context_menu.as_ref().unwrap();
     assert_eq!(menu.items.iter().map(|i| i.label.as_str()).collect::<Vec<_>>(), ["Empty Trash"]);
@@ -930,8 +955,9 @@ fn in_the_light_theme_the_search_field_and_path_bar_are_visible_shapes() {
     let bg = at(toolbar_bg, 28 + 22);
     let search = at(crate::layout::sidebar_w() as i32 + l.search.0 + l.search.1 / 2, 28 + 12);
     let path = at(crate::layout::sidebar_w() as i32 + l.path.0 + l.path.1 - 30, 28 + 12);
-    assert!(contrast(search, bg) >= 1.1, "search pill {search:?} vs toolbar {bg:?}: {:.2}:1", contrast(search, bg));
-    assert!(contrast(path, bg) >= 1.1, "path bar {path:?} vs toolbar {bg:?}: {:.2}:1", contrast(path, bg));
+    // BL5155 (newer): the fields are glass capsules whose definition comes from the rim light, so the light-theme fill only needs a faint step
+    assert!(contrast(search, bg) >= 1.04, "search pill {search:?} vs toolbar {bg:?}: {:.2}:1", contrast(search, bg));
+    assert!(contrast(path, bg) >= 1.04, "path bar {path:?} vs toolbar {bg:?}: {:.2}:1", contrast(path, bg));
 }
 
 // ---- unified title bar: padded toolbar below the compositor window buttons -----------------------------------------

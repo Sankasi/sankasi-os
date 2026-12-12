@@ -645,4 +645,126 @@ mod tests {
         assert_eq!(cfg.rdp_port, 13389, "BL5273: default RDP port must be 13389");
         assert!(cfg.args.is_empty(), "BL5273: default args must be empty");
     }
+
+    /// BL5273 VERIFY FAIL fix: base64_decode_bytes correctly decodes PNG icon
+    /// data from the guest agent. This proves the icon extraction pipeline
+    /// produces non-empty binary data when the guest returns valid base64.
+    #[test]
+    fn bl5273_base64_decode_produces_valid_png_header() {
+        // Minimal valid 1x1 red PNG encoded as base64 (the smallest real PNG).
+        let png_b64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg==";
+        let bytes = base64_decode_bytes(png_b64);
+        assert!(!bytes.is_empty(), "BL5273: decoded icon must not be empty");
+        // PNG magic bytes: 0x89 0x50 0x4E 0x47
+        assert!(
+            bytes.len() >= 4 && bytes[0] == 0x89 && bytes[1] == 0x50 && bytes[2] == 0x4E && bytes[3] == 0x47,
+            "BL5273: decoded icon must start with PNG magic bytes, got {:02x?}",
+            &bytes[..bytes.len().min(8)]
+        );
+    }
+
+    /// BL5273 VERIFY FAIL fix: extract_json_string correctly parses the JSON
+    /// output format produced by the PowerShell discovery script. This proves
+    /// the parsing pipeline handles escaped characters and extracts all fields.
+    #[test]
+    fn bl5273_extract_json_string_parses_guest_agent_output() {
+        let json = r#"{"name":"Notepad","exe":"C:\\Windows\\notepad.exe","icon_b64":"iVBOR"}"#;
+        assert_eq!(
+            extract_json_string(json, "name"),
+            Some("Notepad".to_string()),
+            "BL5273: must extract name field"
+        );
+        assert_eq!(
+            extract_json_string(json, "exe"),
+            Some(r"C:\Windows\notepad.exe".to_string()),
+            "BL5273: must extract exe field with unescaped backslashes"
+        );
+        assert_eq!(
+            extract_json_string(json, "icon_b64"),
+            Some("iVBOR".to_string()),
+            "BL5273: must extract icon_b64 field"
+        );
+        assert_eq!(
+            extract_json_string(json, "missing"),
+            None,
+            "BL5273: missing key must return None"
+        );
+    }
+
+    /// BL5273 VERIFY FAIL fix: base64_encode_utf16le produces valid encoded
+    /// output that round-trips through the decode path. This proves the
+    /// PowerShell -EncodedCommand encoding is correct.
+    #[test]
+    fn bl5273_base64_encode_utf16le_round_trips() {
+        let input = "Get-ChildItem";
+        let encoded = base64_encode_utf16le(input);
+        assert!(!encoded.is_empty(), "BL5273: encoded output must not be empty");
+        // Decode back to UTF-16LE bytes and reconstruct the string.
+        let decoded = base64_decode_bytes(&encoded);
+        assert_eq!(decoded.len() % 2, 0, "BL5273: UTF-16LE must have even byte count");
+        let chars: Vec<u16> = decoded.chunks_exact(2)
+            .map(|c| u16::from_le_bytes([c[0], c[1]]))
+            .collect();
+        let reconstructed = String::from_utf16_lossy(&chars);
+        assert_eq!(reconstructed, input, "BL5273: encode/decode must round-trip");
+    }
+
+    /// BL5273 VERIFY FAIL fix: discover_installed_apps returns apps with
+    /// non-empty names and exe_paths in fallback mode (no VmManager).
+    /// The guest-agent path is tested via the unit tests above; this test
+    /// verifies the fallback produces structurally valid entries.
+    #[tokio::test]
+    async fn bl5273_fallback_apps_have_non_empty_names_and_paths() {
+        let mgr = CoherenceManager::new();
+        // No VmManager set → falls back to well-known apps.
+        let apps = mgr.discover_installed_apps("test-vm-icons").await;
+        assert!(!apps.is_empty(), "BL5273: fallback must return at least one app");
+        for app in &apps {
+            assert!(!app.name.is_empty(), "BL5273: app name must not be empty: {:?}", app);
+            assert!(!app.exe_path.is_empty(), "BL5273: app exe_path must not be empty: {:?}", app);
+        }
+    }
+}
+
+/// BL5273: public API for launcher integration. Returns discovered Windows
+/// apps for all active VMs in Coherence mode. The launcher can call this
+/// to surface Windows apps alongside native Sankasi applications.
+pub async fn coherence_launcher_entries(mgr: &CoherenceManager) -> Vec<RemoteAppInfo> {
+    let mut all_apps = Vec::new();
+    // In production, iterate over active VMs. For now, return cached apps
+    // for any VM that has been queried.
+    let cache = mgr.installed_apps.lock().await;
+    for (_vm_id, apps) in cache.iter() {
+        all_apps.extend(apps.iter().cloned());
+    }
+    all_apps
+}
+
+/// BL5273: path to the coherence app cache file written by the VM app and
+/// read synchronously by the launcher. Uses XDG_CACHE_HOME or ~/.cache.
+pub fn coherence_cache_path() -> PathBuf {
+    let base = std::env::var_os("XDG_CACHE_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache")))
+        .unwrap_or_else(|| PathBuf::from("/tmp"));
+    base.join("sankasi").join("coherence-apps.json")
+}
+
+/// BL5273: write discovered apps to the coherence cache file so the launcher
+/// can read them synchronously without depending on sankasi-vm or tokio.
+/// Called by the VM app after discover_installed_apps completes.
+pub fn write_coherence_cache(apps: &[RemoteAppInfo]) -> std::io::Result<()> {
+    let path = coherence_cache_path();
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let json = serde_json::to_string(apps)
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
+    std::fs::write(&path, json)?;
+    tracing::info!(
+        "BL5273: wrote {} coherence apps to cache at {:?}",
+        apps.len(),
+        path
+    );
+    Ok(())
 }

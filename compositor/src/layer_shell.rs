@@ -144,6 +144,19 @@ pub fn set_layer_buffer_with_dest(
             state.wayland_dirty = true;
         }
     }
+    // BL5590: the Liquid Glass edge of a glass surface's own pixels, once per commit, for the CPU frame and the GPU frame alike
+    let mut pixels = pixels;
+    if let Some(ss) = state.shell_surfaces.get(&id) {
+        // Reduce transparency paints flat opaque fills (BL2254): no glass edge on those
+        // BL5592: a hidden or empty surface gets no edge
+        if crate::shell::glass::is_glass(ss.kind) && ss.visible && pixels.width > 0 && pixels.height > 0 && !state.display_modes.reduced_transparency {
+            if let Some(name) = crate::shell::glass::material_of(ss.kind, &ss.namespace) {
+                let dark = crate::shell::SsdLook::for_state(state).dark;
+                let (w, h) = (pixels.width, pixels.height);
+                crate::shell::glass::liquid_edge_client(&mut pixels.pixels, w, h, name, dark);
+            }
+        }
+    }
     let mut opened_launcher = false;
     if let Some(ss) = state.shell_surfaces.get_mut(&id) {
         // First buffer commit: mark the surface as client-drawn so it becomes

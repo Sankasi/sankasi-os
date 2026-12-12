@@ -1131,6 +1131,26 @@ pub fn size_bar(buf: &mut Renderer, x: i32, y: i32, w: u32, h: u32, frac: f32, t
     }
 }
 
+/// BL5255: a glass capsule progress bar with white fill. The track is a
+/// translucent frosted pill; the filled portion is white at 0.85 alpha so
+/// it reads as a luminous glass indicator against any backdrop. Radius is
+/// half the bar height (pill shape) per the installer step-card spec.
+pub fn glass_progress_bar(buf: &mut Renderer, theme: &Theme, x: i32, y: i32, w: u32, h: u32, frac: f32) {
+    let r = h / 2;
+    // Track: frosted glass tint at 0.30 alpha over the card/backdrop.
+    let track_fill = mix_rgb(theme.panel, theme.bg, 0.25);
+    blend_rounded(buf, x, y, w, h, r, track_fill, 0.30);
+    // Rim highlight along the top edge of the track for glass depth.
+    if w > 4 && h > 2 {
+        blend_rounded(buf, x + r as i32, y, w.saturating_sub(r * 2), 1, 0, [255, 255, 255], 0.18);
+    }
+    // Fill: white at 0.85 alpha — luminous glass capsule.
+    let fw = ((w as f32 * frac.clamp(0.0, 1.0)) as u32).max(h.min(w));
+    if frac > 0.0 {
+        blend_rounded(buf, x, y, fw, h, r, [255, 255, 255], 0.85);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1868,5 +1888,45 @@ mod bl1354_typography_tests {
                 assert!(actual.pixels()==expected.pixels(),"Installer role {role:?} must match spec raster");
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod bl5255_tests {
+    use super::*;
+
+    /// BL5255: the glass capsule progress bar renders white fill pixels that
+    /// are distinct from both the track and the background, proving the
+    /// frosted glass indicator is visible on the installer Progress step.
+    #[test]
+    fn bl5255_glass_progress_bar_renders_white_fill_distinct_from_track() {
+        let theme = Theme::dark();
+        let mut buf = Renderer::new(300, 40);
+        buf.clear(theme.bg);
+        // Draw at 60% fill so both track and fill regions have visible pixels.
+        glass_progress_bar(&mut buf, &theme, 20, 12, 260, 10, 0.60);
+        let (w, _h) = buf.size_px();
+        let px = buf.pixels();
+        // Sample the filled region (left portion) and the unfilled track (right).
+        let fill_px = u32_to_rgb(px[(14 * w + 40) as usize]);
+        let track_px = u32_to_rgb(px[(14 * w + 240) as usize]);
+        let bg = theme.bg;
+        // Fill must be brighter than both track and background (white tint).
+        let fill_brightness = fill_px[0] as i32 + fill_px[1] as i32 + fill_px[2] as i32;
+        let track_brightness = track_px[0] as i32 + track_px[1] as i32 + track_px[2] as i32;
+        let bg_brightness = bg[0] as i32 + bg[1] as i32 + bg[2] as i32;
+        assert!(
+            fill_brightness > track_brightness + 30,
+            "BL5255: glass progress fill must be brighter than track (fill={fill_brightness}, track={track_brightness})"
+        );
+        assert!(
+            fill_brightness > bg_brightness + 60,
+            "BL5255: glass progress fill must be brighter than background (fill={fill_brightness}, bg={bg_brightness})"
+        );
+        // Track must differ from background (frosted tint visible).
+        assert_ne!(
+            track_px, bg,
+            "BL5255: glass progress track must differ from background"
+        );
     }
 }

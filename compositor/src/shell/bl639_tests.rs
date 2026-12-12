@@ -178,8 +178,10 @@ fn bl4415_the_title_bar_is_the_window_acrylic_over_bright_dark_and_saturated_bac
         for scale in [1, 2] {
             for backdrop in [[255u8, 255, 255, 255], [0, 0, 0, 255], [240, 24, 64, 255]] {
                 let (s, _) = scene(dark, scale, backdrop);
-                let actual = capture_screenshot(&s).unwrap();
                 let (width, height) = s.output.physical_size;
+                // BL5601 (owner rule BL5147): the window acrylic is made from the WALLPAPER only; this flat backdrop is that wallpaper
+                crate::shell::backdrop_cache::inject_for_test(width, height, std::sync::Arc::new([backdrop[0], backdrop[1], backdrop[2], 255].repeat((width * height) as usize)));
+                let actual = capture_screenshot(&s).unwrap();
                 let t = crate::window_acrylic::active_tokens(dark);
                 let cloud = crate::window_acrylic::cloud_field(width, height);
                 for (x, y) in [(240u32, 80u32), (320, 84), (400, 88), (480, 92)] {

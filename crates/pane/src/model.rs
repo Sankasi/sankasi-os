@@ -162,6 +162,10 @@ pub fn next_tile(cur: Option<TileZone>, key: Arrow) -> TileStep {
 /// BL3160: workspace margin applied to all snap rects (look-and-feel.md §6 space.2 = 8 px).
 pub const SNAP_MARGIN: u32 = 8;
 
+/// BL5585 (BL5434 is newer than BL5249): side-by-side halves share an 8 px gutter at the divider, 4 px inset on each side of it.
+/// The compositor's `snap_rect` (the preview) and [`tile_rect`] (the committed window) both use this one constant, so they agree.
+pub const SNAP_SHARED_GUTTER_HALF: u32 = 4;
+
 /// The rectangle of a tile zone inside the usable area (the area no panel or dock reserves): halves and quarters; the right and
 /// bottom parts take the odd pixel. BL3160: all rects are inset by [`SNAP_MARGIN`] so snapped windows maintain an 8 px workspace margin.
 /// BL5249: side-by-side halves share 0 px gap at the divider (the outer margin stays at 8 px);
@@ -171,24 +175,22 @@ pub fn tile_rect(zone: TileZone, usable: Rect) -> Rect {
     let m = SNAP_MARGIN as i32;
     let (ux, uy, uw, uh) = (usable.x + m, usable.y + m, usable.width.saturating_sub(2 * SNAP_MARGIN), usable.height.saturating_sub(2 * SNAP_MARGIN));
     let (half_w, half_h) = (uw / 2, uh / 2);
-    // BL5249: for side-by-side halves, the usable area is NOT inset horizontally — the two
-    // halves fill the full width with 0 px gap at the divider. The vertical margin stays.
-    let (sx, sw) = match zone {
-        TileZone::LeftHalf | TileZone::RightHalf => (usable.x, usable.width),
-        _ => (ux, uw),
-    };
+    // BL5585: halves keep the 8 px outer margin like every other zone and share an 8 px gutter at the divider
+    // (SNAP_SHARED_GUTTER_HALF on each side), matching the compositor's snap_rect.
+    let (sx, sw) = (ux, uw);
     let shw = sw / 2;
+    let g = SNAP_SHARED_GUTTER_HALF;
     match zone {
         TileZone::LeftHalf => Rect {
             x: sx,
             y: uy,
-            width: shw,
+            width: shw.saturating_sub(g),
             height: uh,
         },
         TileZone::RightHalf => Rect {
-            x: sx + shw as i32,
+            x: sx + shw as i32 + g as i32,
             y: uy,
-            width: sw - shw,
+            width: (sw - shw).saturating_sub(g),
             height: uh,
         },
         TileZone::TopLeft => Rect {
@@ -1589,43 +1591,21 @@ mod bl572_cx8_identity_tests {
         assert_eq!(SNAP_MARGIN, 8, "BL3160: workspace margin must be 8 px per look-and-feel.md §6 space.2");
     }
 
-    // BL5249: side-by-side halves share 0 px gap at the divider — the horizontal margin is
-    // removed for LeftHalf/RightHalf so their edges meet exactly at the midpoint. The vertical
-    // margin (8 px top/bottom) is unchanged.
+    // BL5585 (BL5434 is newer than BL5249): halves keep the 8 px outer margin and share an 8 px gutter at the divider
+    // (4 px on each side), the same numbers as the compositor's snap_rect.
     #[test]
-    fn bl5249_left_half_zero_gap_at_divider() {
-        let usable = Rect { x: 0, y: 32, width: 1920, height: 1048 };
-        let r = tile_rect(TileZone::LeftHalf, usable);
-        // No horizontal inset: x=0, width=1920/2=960; vertical inset stays: y=40, h=1032
-        assert_eq!(r.x, 0, "BL5249: left half starts at usable x (no horizontal margin)");
-        assert_eq!(r.width, 960, "BL5249: left half is exactly half of usable width");
-        assert_eq!(r.y, 40, "BL3160: top margin still applies (32 + 8)");
-        assert_eq!(r.height, 1032, "BL3160: vertical inset unchanged (1048 - 16)");
-    }
-
-    #[test]
-    fn bl5249_right_half_zero_gap_at_divider() {
-        let usable = Rect { x: 0, y: 32, width: 1920, height: 1048 };
-        let r = tile_rect(TileZone::RightHalf, usable);
-        // No horizontal inset: x=960, width=1920-960=960; vertical inset stays
-        assert_eq!(r.x, 960, "BL5249: right half starts at exact midpoint (0 px gap)");
-        assert_eq!(r.width, 960, "BL5249: right half fills remaining width exactly");
-        assert_eq!(r.y, 40, "BL3160: top margin still applies");
-        assert_eq!(r.height, 1032, "BL3160: vertical inset unchanged");
-    }
-
-    #[test]
-    fn bl5249_side_by_side_halves_share_edge_with_zero_gap() {
+    fn bl5585_halves_have_outer_margin_and_a_shared_8px_gutter() {
         let usable = Rect { x: 0, y: 32, width: 1920, height: 1048 };
         let left = tile_rect(TileZone::LeftHalf, usable);
         let right = tile_rect(TileZone::RightHalf, usable);
-        assert_eq!(
-            left.x + left.width as i32,
-            right.x,
-            "BL5249: left right-edge must equal right left-edge (0 px divider gap)"
-        );
-        assert_eq!(left.y, right.y, "BL5249: both halves share the same top");
-        assert_eq!(left.height, right.height, "BL5249: both halves share the same height");
+        // inset area x 8..1912 (1904 wide), half 952
+        assert_eq!((left.x, left.width), (8, 948), "left half: margin 8, half 952 less 4");
+        assert_eq!((right.x, right.width), (964, 948), "right half: starts 4 px past the midpoint");
+        assert_eq!(right.x - (left.x + left.width as i32), 8, "BL5434: an 8 px gutter between the halves");
+        assert_eq!(left.y, 40, "BL3160: top margin still applies (32 + 8)");
+        assert_eq!(left.height, 1032, "BL3160: vertical inset (1048 - 16)");
+        assert_eq!((left.y, left.height), (right.y, right.height));
+        assert_eq!(SNAP_SHARED_GUTTER_HALF, 4);
     }
 
     #[test]
@@ -1655,17 +1635,9 @@ mod bl572_cx8_identity_tests {
         let usable = Rect { x: 0, y: 32, width: 1920, height: 1048 };
         for zone in TileZone::ALL {
             let r = tile_rect(zone, usable);
-            // BL5249: side-by-side halves have no horizontal margin (0 px divider gap),
-            // so their x can be 0 and right edge can equal usable.width. All other zones
-            // keep the 8 px margin on every side.
-            let is_half = matches!(zone, TileZone::LeftHalf | TileZone::RightHalf);
-            if is_half {
-                assert!(r.x >= 0, "BL5249: {:?} x={} must be >= 0", zone, r.x);
-                assert!(r.x + r.width as i32 <= 1920, "BL5249: {:?} right edge {} must be <= 1920", zone, r.x + r.width as i32);
-            } else {
-                assert!(r.x >= 8, "BL3160: {:?} x={} must be >= 8 px margin", zone, r.x);
-                assert!(r.x + r.width as i32 <= 1912, "BL3160: {:?} right edge {} must be <= 1920-8", zone, r.x + r.width as i32);
-            }
+            // BL5585: halves keep the 8 px margin too
+            assert!(r.x >= 8, "BL3160: {:?} x={} must be >= 8 px margin", zone, r.x);
+            assert!(r.x + r.width as i32 <= 1912, "BL3160: {:?} right edge {} must be <= 1920-8", zone, r.x + r.width as i32);
             assert!(r.y >= 40, "BL3160: {:?} y={} must be >= 32+8 px margin", zone, r.y);
             assert!(r.y + r.height as i32 <= 1072, "BL3160: {:?} bottom edge {} must be <= 32+1048-8", zone, r.y + r.height as i32);
         }

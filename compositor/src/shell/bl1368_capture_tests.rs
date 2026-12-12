@@ -240,7 +240,9 @@ fn bl1368_lock_card_first_reduced_frame_matches_the_finished_card() {
     let toggled = super::lock_frame(&s, w, h, 1);
     for y in h / 2 - 62..h.min(h / 2 + 262) {
         let a = ((y * w + w / 2 - 170) * 4) as usize;
-        assert!(toggled[a..a + 340 * 4] == first[a..a + 340 * 4],
-            "disabling Reduce Motion must not replay the entrance or shake");
+        let diff = (0..340 * 4).find(|i| toggled[a + i] != first[a + i]);
+        assert!(diff.is_none(),
+            "disabling Reduce Motion must not replay the entrance or shake (row {y}, x {:?}, {:?} vs {:?})",
+            diff.map(|i| (w / 2 - 170) as usize + i / 4), diff.map(|i| first[a + i]), diff.map(|i| toggled[a + i]));
     }
 }

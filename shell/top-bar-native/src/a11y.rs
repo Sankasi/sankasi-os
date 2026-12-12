@@ -455,7 +455,7 @@ pub fn tree(state: &mut State) -> Tree {
             let rows = popup_rows(state, kind);
             let shown = if kbd && selected >= 0 { Some(selected as usize) } else { state.launcher_hover };
             if let Some((name, r)) = shown.and_then(|i| rows.get(i).cloned()) {
-                if crate::draw::label_is_cut(&mut state.text, &name, r.2 - 2.0) {
+                if crate::draw::label_is_cut(&mut state.text, &name, r.2 + 6.0) {
                     nodes.push(node("launcher-tooltip".into(), Role::Label, name.split_whitespace().collect::<Vec<_>>().join(" "), r, false));
                 }
             }

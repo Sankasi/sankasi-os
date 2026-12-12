@@ -1,0 +1,83 @@
+//! BL5286 (defect/01-desktop): the bar reads as rounded, lit glass; each status circle has ONE delicate rim; the launcher dots and the
+//! idle branding hold their contrast. Rendered with the production painters.
+use super::*;
+use sankasi_ui::theme::Theme;
+
+fn px(pm: &Pixmap, x: u32, y: u32) -> [u8; 4] {
+    let p = pm.pixel(x, y).unwrap();
+    [p.red(), p.green(), p.blue(), p.alpha()]
+}
+fn luma(p: [u8; 4]) -> f32 { 0.2126 * p[0] as f32 + 0.7152 * p[1] as f32 + 0.0722 * p[2] as f32 }
+
+#[test]
+fn bl5286_the_bar_is_lit_from_the_top_and_its_lower_corners_are_rounded() {
+    for theme in [Theme::dark(), Theme::light()] {
+        for scale in [1.0f32, 2.0] {
+            let (w, h) = (800.0f32, 36.0f32);
+            let mut pm = Pixmap::new((w * scale) as u32, (h * scale) as u32).unwrap();
+            draw_bar_material(&theme, false, &mut pm, w, h, scale);
+            let (pw, ph) = (pm.width(), pm.height());
+            // the sheen: the upper body (row ~3 px) is lighter than the lower body (row ~24 px) in premultiplied luma over alpha
+            let straight = |p: [u8; 4]| luma(p) / (p[3].max(1) as f32 / 255.0);
+            let (upper, lower) = (straight(px(&pm, pw / 2, (4.0 * scale) as u32)), straight(px(&pm, pw / 2, (24.0 * scale) as u32)));
+            // (on the light bar the white sheen is nearly invisible: it must not darken it)
+            if !theme.dark { assert!(upper >= lower - 0.5, "light bar is not darker at the top: {upper:.1} vs {lower:.1}"); continue; }
+            assert!(upper > lower + 2.0, "dark={} x{scale}: the bar is lit from the top: upper {upper:.1} vs lower {lower:.1}", theme.dark);
+            // rounded lower corners, square flush top corners
+            assert_eq!(px(&pm, 0, ph - 1)[3], 0, "dark={} lower-left corner is cut", theme.dark);
+            assert_eq!(px(&pm, pw - 1, ph - 1)[3], 0, "lower-right corner is cut");
+            assert!(px(&pm, 0, 0)[3] > 0, "the top corners stay flush with the screen edge");
+            assert!(px(&pm, pw / 2, ph - 1)[3] > 0, "the bottom edge between the corners is kept");
+        }
+    }
+}
+
+/// One clean rim: outside a glass circle there is no dark second contour (only a faint short suspension), and inside the lift falls off
+/// monotonically from the edge to the body (no second bump).
+#[test]
+fn bl5286_a_status_circle_has_one_delicate_rim() {
+    for theme in [Theme::dark(), Theme::light()] {
+        let scale = 2.0f32;
+        let mut pm = Pixmap::new((80.0 * scale) as u32, (60.0 * scale) as u32).unwrap();
+        let (cx, cy, d) = (40.0f32, 30.0f32, 28.0f32);
+        paint_icon_button_fill(&mut pm, &theme, cx - d / 2.0, cy - d / 2.0, d, d, false, 0.0, scale);
+        let y = (cy * scale) as u32;
+        let left = ((cx - d / 2.0) * scale) as u32;
+        // outside the circle, on its left (light from the top left: no shadow there): at most a whisper of alpha
+        for k in 1..6u32 {
+            let a = px(&pm, left - k, y)[3];
+            assert!(a <= 16, "dark={}: {k} px outside the circle the alpha is {a} (a second dark contour)", theme.dark);
+        }
+        // inside: from the edge inward the (straight) luma never rises again by more than a rounding step after its first fall
+        let prof: Vec<f32> = (0..8u32).map(|k| { let p = px(&pm, left + k, y); luma(p) / (p[3].max(1) as f32 / 255.0) }).collect();
+        let peak = prof.iter().cloned().enumerate().fold((0, 0.0f32), |m, (i, v)| if v > m.1 { (i, v) } else { m }).0;
+        // (only the rim's own 4 px: further in, the body carries the bar's soft top light)
+        for i in peak + 1..prof.len().min(4) {
+            assert!(prof[i] <= prof[i - 1] + 3.0, "dark={}: the rim profile has a second bump: {prof:?}", theme.dark);
+        }
+        assert!(peak <= 3, "the rim sits at the edge: peak at {peak} px ({prof:?})");
+    }
+}
+
+#[test]
+fn bl5286_launcher_dots_and_idle_branding_keep_contrast() {
+    for theme in [Theme::dark(), Theme::light()] {
+        // the dots at rest: at least 80 % of the way from the muted token to the primary ink
+        let mut pm = Pixmap::new(80, 36).unwrap();
+        pm.fill(tiny_skia::Color::from_rgba8(30, 30, 36, 255));
+        draw_launcher_trigger(&mut pm, &theme, 10.0, 2.0, 32.0, 32.0, false, 0.0, 1.0);
+        let lit = (0..80u32).flat_map(|x| (0..36u32).map(move |y| (x, y))).map(|(x, y)| luma(px(&pm, x, y))).fold(0.0f32, f32::max);
+        let want = {
+            let c = mix_rgb(theme.token("mut").unwrap_or(theme.mut_), theme.fg, 0.8);
+            0.2126 * c[0] as f32 + 0.7152 * c[1] as f32 + 0.0722 * c[2] as f32
+        };
+        if theme.dark { assert!(lit >= want * 0.8, "dark dots lit to {lit:.0}, want about {want:.0}"); }
+        // the idle branding is nearer the primary ink than the muted token is
+        let primary = theme.token("text_primary").unwrap_or(theme.fg);
+        let muted = theme.token("text_muted").unwrap_or(theme.mut_);
+        let idle = centre_title_ink(&theme, false);
+        let dist = |a: Rgb, b: Rgb| (0..3).map(|k| (a[k] as i32 - b[k] as i32).abs()).sum::<i32>();
+        assert!(dist(idle, primary) < dist(muted, primary) || muted == primary, "idle branding {idle:?} is stronger than muted {muted:?}");
+        assert_eq!(centre_title_ink(&theme, true), primary);
+    }
+}

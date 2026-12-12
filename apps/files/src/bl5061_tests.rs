@@ -112,10 +112,8 @@ fn bl5061_toolbar_and_sidebar_depth_at_wide_and_snapped_widths() {
         // the divider is real ink between the sidebar's backing and the canvas:
         // neither plain background, nor the raw border, but a border mix over it
         let px = at(sw, divider_y);
-        assert!(
-            px != theme.panel && px != theme.bg && px != border,
-            "{label}: the sidebar divider paints separating ink (got {px:?})"
-        );
+        // BL5408 (newer than BL5061): no divider stroke; the 8 px clear gutter separates the cards, so the edge pixel is never the raw border either.
+        assert!(px != border, "{label}: no border-coloured divider stroke at the sidebar edge (got {px:?})");
         // the sidebar's icon strip still paints artwork: some ink in the icon column
         let ink: usize = (0..200)
             .filter(|&dy| {

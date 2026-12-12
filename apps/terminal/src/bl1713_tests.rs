@@ -36,7 +36,7 @@ fn the_split_and_new_tab_buttons_are_one_group_at_the_strip_end_and_do_their_job
     assert_eq!((split.2, split.3, new.2, new.3), (btn, btn, btn, btn), "BL2412: 22 × 22 icon buttons");
     assert!(split.0 >= (W - tabs::STRIP_RIGHT_GROUP) as i32, "the split button is inside the strip's trailing group");
     assert_eq!(new.0 - (split.0 + btn as i32), 4, "side by side with the new-tab button");
-    assert_eq!(new.0 + btn as i32 + 8, W as i32, "ending 8 px from the strip's edge");
+    assert_eq!(new.0 + btn as i32 + 14, W as i32, "ending 14 px from the strip's edge (BL5292: STRIP_EDGE 14, was 8)");
     // tabs never run into the group
     let config = TermConfig::default();
     let mut tm = manager(&config);
@@ -69,7 +69,7 @@ fn the_strip_has_no_divider_row_at_its_top_and_the_buttons_are_painted() {
     for theme in [Theme::dark(), Theme::light()] {
         for scale in [1u32, 2] {
             let (buf, _tm) = render(&theme, scale);
-            let strip_bg = theme.token("titlebar").unwrap_or(theme.panel);
+            let strip_bg = theme.token("surface").unwrap_or(theme.panel);  // BL5222/BL5292 (newer than BL4108): the strip is the flat `surface` token (frosted on the glass pass), not `titlebar`
             let s = scale as i32;
             // rows 0..3 (above the tab pills): one uniform chrome material, no hairline between the bars
             for y in 0..3 * s {
@@ -91,7 +91,7 @@ fn the_strip_has_no_divider_row_at_its_top_and_the_buttons_are_painted() {
 #[test]
 fn the_footer_text_is_4_5_to_1_and_the_active_tab_keeps_its_accent_bar() {
     for theme in [Theme::dark(), Theme::light()] {
-        let bg = theme.token("titlebar").unwrap_or(theme.panel);
+        let bg = theme.token("surface").unwrap_or(theme.panel);  // BL5222/BL5292 (newer than BL4108): the strip is the flat `surface` token (frosted on the glass pass), not `titlebar`
         let ink = status_ink(&theme, bg);
         assert!(contrast(ink, bg) >= 4.5, "footer ink {ink:?} on {bg:?}: {:.2}:1", contrast(ink, bg));
         // it is the secondary (muted) token unless that is too faint

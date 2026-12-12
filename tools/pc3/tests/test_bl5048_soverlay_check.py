@@ -68,9 +68,10 @@ class TourCapturesSoverlay(unittest.TestCase):
 
     def test_soverlay_step_holds_super_across_the_grab(self):
         sh = SCREEN_TOUR.read_text()
-        self.assertIn("seq down:super wait:1200", sh,
+        # BL5149/BL5589: Super is held through the key daemon's HOLD verb (the daemon ignores --hold), kept down across the grab and released after it
+        self.assertIn('keyd_cmd "HOLD super"', sh,
                       "Super is held past the 300 ms BL2641 threshold (a tap opens the launcher)")
-        self.assertIn("seq up:super", sh, "Super is released after the capture")
+        self.assertIn('keyd_cmd "RELEASE super"', sh, "Super is released after the capture")
         self.assertIn("case '$s' in *soverlay=1*)", sh.replace('"', chr(39)))
 
     def test_manifest_has_the_shortcut_overlay_step(self):

@@ -74,6 +74,8 @@ fn bl582_real_shell_content_stays_visible_when_switching_files_and_terminal() {
         scale: 1.0,
         ..Default::default()
     });
+    // Windows open with an animation (they start transparent); this test reads the settled frame, so the animation is off
+    state.display_modes.reduced_motion = true;
     let terminal = WindowId(5821);
     let files = WindowId(5822);
     let rect = Rect {

@@ -81,7 +81,13 @@ case "$RUST_LOG" in *zbus*) ;; *) RUST_LOG="$RUST_LOG,zbus=warn,tracing=warn"; e
 # prints the display name to stdout once ready.
 # BL5139: redirect stderr to /dev/ttyS0 so fbdev fallback diagnostics are
 # visible on serial even after setsid detaches from the controlling tty.
-"$COMPOSITOR" 2>/dev/ttyS0 &
+# BL5589: only when the serial port is writable. The greeter runs as _greetd and /dev/ttyS0 is root:dialout, so the redirect failed, the shell
+# never started the compositor and the login fell back to agreety (found by the the build host test VM, where ttyS0 exists).
+if [ -w /dev/ttyS0 ]; then
+    "$COMPOSITOR" 2>/dev/ttyS0 &
+else
+    "$COMPOSITOR" &
+fi
 COMPOSITOR_PID=$!
 
 # Wait briefly for the compositor to bind its socket. The compositor sets

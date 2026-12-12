@@ -1129,3 +1129,76 @@ mod bl2314_tests {
         );
     }
 }
+
+/// BL5569 (slack/image-media-apps): system-wide mimeapps.list sets Image Viewer,
+/// Photos, and Music as default handlers for image/audio MIME types so Files
+/// opens images with Image Viewer on double-click and the launcher discovers
+/// all three apps via their MimeType declarations.
+#[cfg(test)]
+mod bl5569_tests {
+    use super::*;
+    use std::fs;
+    use std::path::PathBuf;
+
+    /// Helper: create a temp directory with a mimeapps.list and .desktop files,
+    /// then call load_mimeapps_defaults_from_dirs with explicit paths to avoid
+    /// env-var mutation races in parallel tests.
+    fn setup_mime_fixture(mimeapps_content: &str, desktop_files: &[(&str, &str)]) -> (PathBuf, PathBuf) {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static COUNTER: AtomicU64 = AtomicU64::new(0);
+        let id = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let tmp = std::env::temp_dir().join(format!("bl5569_{}_{}", std::process::id(), id));
+        let apps_dir = tmp.join("applications");
+        let config_dir = tmp.join("config");
+        fs::create_dir_all(&apps_dir).unwrap();
+        fs::create_dir_all(&config_dir).unwrap();
+        fs::write(config_dir.join("mimeapps.list"), mimeapps_content).unwrap();
+        for (name, content) in desktop_files {
+            fs::write(apps_dir.join(name), content).unwrap();
+        }
+        (config_dir, apps_dir)
+    }
+
+    #[test]
+    fn bl5569_image_mime_defaults_to_image_viewer() {
+        let mimeapps = "[Default Applications]\nimage/png=sankasi-image-viewer.desktop\nimage/jpeg=sankasi-image-viewer.desktop\n";
+        let desktop = "[Desktop Entry]\nName=Image Viewer\nExec=/usr/bin/sankasi-image-viewer %f\nMimeType=image/png;image/jpeg;\n";
+        let (config_dir, apps_dir) = setup_mime_fixture(mimeapps, &[("sankasi-image-viewer.desktop", desktop)]);
+
+        let defaults = load_mimeapps_defaults_from_dirs("image/png", &[config_dir.clone()], &[apps_dir.clone()]);
+        assert!(!defaults.is_empty(), "BL5569: image/png must have a default handler in mimeapps.list");
+        assert_eq!(defaults[0], "sankasi-image-viewer.desktop",
+            "BL5569: image/png default must be sankasi-image-viewer.desktop");
+
+        let defaults_jpg = load_mimeapps_defaults_from_dirs("image/jpeg", &[config_dir], &[apps_dir]);
+        assert_eq!(defaults_jpg[0], "sankasi-image-viewer.desktop",
+            "BL5569: image/jpeg default must be sankasi-image-viewer.desktop");
+    }
+
+    #[test]
+    fn bl5569_audio_mime_defaults_to_music() {
+        let mimeapps = "[Default Applications]\naudio/flac=sankasi-music.desktop\naudio/mpeg=sankasi-music.desktop\n";
+        let desktop = "[Desktop Entry]\nName=Music\nExec=sankasi-music\nMimeType=audio/flac;audio/mpeg;\n";
+        let (config_dir, apps_dir) = setup_mime_fixture(mimeapps, &[("sankasi-music.desktop", desktop)]);
+
+        let defaults = load_mimeapps_defaults_from_dirs("audio/flac", &[config_dir.clone()], &[apps_dir.clone()]);
+        assert!(!defaults.is_empty(), "BL5569: audio/flac must have a default handler in mimeapps.list");
+        assert_eq!(defaults[0], "sankasi-music.desktop",
+            "BL5569: audio/flac default must be sankasi-music.desktop");
+
+        let defaults_mpeg = load_mimeapps_defaults_from_dirs("audio/mpeg", &[config_dir], &[apps_dir]);
+        assert_eq!(defaults_mpeg[0], "sankasi-music.desktop",
+            "BL5569: audio/mpeg default must be sankasi-music.desktop");
+    }
+
+    #[test]
+    fn bl5569_photos_desktop_has_image_mime_types() {
+        // Verify the shipped Photos .desktop file declares MimeType so the
+        // launcher discovers it as an image-capable app.
+        let desktop_content = include_str!("../../photos/sankasi-photos.desktop");
+        assert!(desktop_content.contains("MimeType="),
+            "BL5569: sankasi-photos.desktop must declare MimeType for launcher visibility");
+        assert!(desktop_content.contains("image/png") || desktop_content.contains("image/jpeg"),
+            "BL5569: sankasi-photos.desktop MimeType must include at least one image type");
+    }
+}

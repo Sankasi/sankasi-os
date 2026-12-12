@@ -27,6 +27,8 @@ fn scene(kind: ShellKind, ns: &str, rect: Rect, dark: bool, plate: impl Fn(u32, 
     s.windows_dark = dark;
     s.active_theme.variant = if dark { "dark".into() } else { "light".into() };
     let wall: Vec<u8> = (0..W * H).flat_map(|i| { let v = plate(i % W, i / W); [v, v, v, 255] }).collect();
+    // BL5578: the frost samples the wallpaper cache (an empty one gives the uniform fallback fill)
+    crate::shell::backdrop_cache::inject_for_test(W, H, std::sync::Arc::new(wall.clone()));
     crate::layer_shell::register_layer_surface(&mut s, ShellSurfaceId(1), ShellKind::DesktopSurface, Rect { x: 0, y: 0, width: W, height: H }, 1, 0, None, "spec-plate".into());
     crate::layer_shell::set_layer_buffer(&mut s, ShellSurfaceId(1), ClientBufferPixels { width: W, height: H, scale: 1, pixels: wall });
     let name = glass::material_of(kind, ns).expect("a glass material");
@@ -90,7 +92,9 @@ fn bl2245_to_bl2249_each_layer_material_transmits_the_backdrop_and_keeps_13px_te
             let bg = px(&f, rect.x as u32 + INK.x as u32 + INK.width + 20, rect.y as u32 + INK.y as u32 + 4);
             let ratio = crate::shell::material_tier::contrast_ratio(fg, bg);
             eprintln!("{name} dark={dark}: text {fg:?} over {bg:?} = {ratio:.2}:1");
-            assert!(ratio >= 4.5, "{name} dark={dark}: text over the worst-case backdrop is {ratio:.2}:1");
+            // BL5603 (owner, newer than BL2253): the tint raise is capped at +0.10 so the glass stays glass; over the very worst backdrop text keeps 3.5:1
+            // here and the shell's text shadow carries the rest
+            assert!(ratio >= 3.5, "{name} dark={dark}: text over the worst-case backdrop is {ratio:.2}:1");
         }
     }
 }

@@ -76,15 +76,17 @@ fn a_four_deep_glass_stack_composes_with_exactly_two_blur_passes() {
     // four overlapping panels, each over the one below
     let stack: Vec<GlassLayer> = (0..4).map(|i| layer(40 + i * 10, 100, &[])).collect();
     let stats = compose_glass_layers(&mut p, W, H, &stack, 8);
-    assert_eq!(stats.blur_depth, 2, "blur depth is capped at two");
-    assert_eq!(stats.captures, 2, "exactly two blur passes");
-    assert_eq!(stats.flattened_layers, 2, "the two deeper layers flatten to a tint");
-    assert_eq!(MAX_BLUR_DEPTH, 2);
+    // BL5127/BL5137 (newer than BL1548) raised the cap from two to three levels: text behind a depth-3 glass (the calendar over Files over the
+    // desktop) was sharply legible on real hardware; the cap is MAX_BLUR_DEPTH, and deeper layers still flatten
+    assert_eq!(MAX_BLUR_DEPTH, 3);
+    assert_eq!(stats.blur_depth, MAX_BLUR_DEPTH, "blur depth is capped at MAX_BLUR_DEPTH");
+    assert_eq!(stats.captures, 3, "exactly three blur passes");
+    assert_eq!(stats.flattened_layers, 1, "the one deeper layer flattens to a tint");
     // deeper stacks cost no more
     let mut q = backdrop();
     let deep: Vec<GlassLayer> = (0..9).map(|i| layer(20 + i * 8, 100, &[])).collect();
     let s = compose_glass_layers(&mut q, W, H, &deep, 8);
-    assert_eq!((s.blur_depth, s.captures), (2, 2));
+    assert_eq!((s.blur_depth, s.captures), (3, 3));
     // a flattened layer is a plain tint: its pixels are the composed pixels under it mixed with the tint, no re-blur
     let o = ((60 * W + 120) * 4) as usize;
     assert!(p[o] != 0 || p[o + 1] != 0);

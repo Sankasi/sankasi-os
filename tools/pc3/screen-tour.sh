@@ -383,6 +383,22 @@ cap_retry() {
   contam "$1" "gave up after 3 attempts: $p"
 }
 open_search() { open_launcher; for c in $(echo "$arg" | sed 's/./& /g'); do key "$c"; done; }
+# BL5599: the keyboard-layout indicator cycles the layout on a left click (BL12/BL482) and opens its chooser on a RIGHT click: the keyboard bar step
+# right-clicks, through the pointer daemon (the only injector that reaches the compositor on a VM).
+rclick() {
+  local _cd_sock=${SK_CLICKD_SOCK:-/tmp/sk-clickd.sock}
+  [ -S "$_cd_sock" ] || return 1
+  python3 -I -c "
+import socket, sys
+s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+s.settimeout(5)
+s.connect(sys.argv[1])
+s.sendall(('RIGHTCLICK ' + sys.argv[2] + ' ' + sys.argv[3] + '\\n').encode())
+r = s.recv(64)
+s.close()
+sys.exit(0 if b'OK' in r else 1)
+" "$_cd_sock" "$1" "$2" >/dev/null 2>&1
+}
 # BL4278: click X Y takes LOGICAL px (the bar layout, the inspect socket) and injects them in device units (sk-click.py's 1920 x 1080 axes). Since the
 # compositor's seat follows the logical size (37529c2345) a logical x passed as it was lands at x / scale (half at the test machine's 2x): all seven status popovers and
 # the Display focus ring of the 2.5/5 tour were clicks that missed. pc3-click.py does the conversion when it is deployed next to this script (with pc3_px.py);
@@ -458,6 +474,10 @@ print(s.makefile().readline().strip())
 s.close()
 " "$sock" "$1" 2>/dev/null
 }
+# BL5589: hold and release Alt through the key daemon when it runs. A uinput keyboard created per call (sk-click.py seq) is not attached to the
+# seat in time, so on a VM the compositor never saw the Alt+Tab and the switcher steps found nothing; the daemon's device is the one it knows.
+alt_down_tab() { if keyd_cmd "HOLD alt" >/dev/null; then key Tab; else ( timeout 25 python3 -I "$HERE/sk-click.py" seq down:alt tap:tab >/dev/null 2>&1 & ); fi; }
+alt_up() { keyd_cmd "RELEASE alt" >/dev/null || timeout 5 python3 -I "$HERE/sk-click.py" seq up:alt >/dev/null 2>&1; }
 # BL1976: the terminal's cursor blinks, and a grab in its off phase has no cursor (review 2026-11-28-0017: absent in 11-terminal, present in
 # 30-two-windows): the tour starts it with a steady cursor, so a capture always has one
 steady() { if [ "$(basename "$1")" = sankasi-terminal ]; then env SANKASI_TERM_CURSOR_BLINK=0 "$@"; else "$@"; fi; }
@@ -545,24 +565,31 @@ while IFS=$'\t' read -r -u 3 id action arg settle expect; do
         else
         # a click that closes the previous popover (still fading out) or lands before the bar is ready opens nothing (04-bar-datetime, 1 Dec):
         # when the expected popup does not appear after the click, close what is open and click again, up to three times
-        for try in 1 2 3; do
-          if ! click "$x" "$Y"; then
-            echo "tour: BAR $arg try=$try click delivery failed (exit $?), will retry" >&2
-            sleep 0.5; continue
-          fi
-          if [ -n "$ns" ]; then
-            wait_for_popup "$ns" 0.4 8 && break
-            # the expected popup did not appear: dismiss whatever is open and retry
-            echo "tour: BAR $arg try=$try popup $ns not found after click, cleaning up" >&2
-            clean_up
-          else
-            for w in 1 2 3 4 5 6; do case "$(tstate_clean)" in ""|*popups=-) sleep 0.4 ;; *) break ;; esac; done
-            case "$(tstate_clean)" in ""|*popups=-) [ "$expect" = popup ] && { clean_up; continue; } ;; esac
-            break
-          fi
-        done
+        # BL5589: opening the popover is the SETUP of the capture, not something done before it. cap_reset_retry starts with clean_up (it closes
+        # whatever is open, popovers included), so with the click outside it the capture always found the bare desktop and every bar step failed
+        # ("no popover is open"): the test machine loop 59 misses the same eight 04-bar captures.
+        bar_open() {
+          local clk=click; [ "$arg" = keyboard ] && clk=rclick
+          for try in 1 2 3; do
+            if ! $clk "$x" "$Y"; then
+              echo "tour: BAR $arg try=$try click delivery failed (exit $?), will retry" >&2
+              sleep 0.5; continue
+            fi
+            if [ -n "$ns" ]; then
+              wait_for_popup "$ns" 0.4 8 && break
+              # the expected popup did not appear: dismiss whatever is open and retry
+              echo "tour: BAR $arg try=$try popup $ns not found after click, cleaning up" >&2
+              clean_up
+            else
+              for w in 1 2 3 4 5 6; do case "$(tstate_clean)" in ""|*popups=-) sleep 0.4 ;; *) break ;; esac; done
+              case "$(tstate_clean)" in ""|*popups=-) [ "$expect" = popup ] && { clean_up; continue; } ;; esac
+              break
+            fi
+          done
+        }
+        cap_reset_retry "$id" "$settle" "$expect" bar_open
         fi
-        cap_reset_retry "$id" "$settle" "$expect"; key Escape; sleep 1; } ;;
+        key Escape; sleep 1; } ;;
     app) clean_up; app "$id" "$settle" "$arg" ;; # BL4656: close launcher before app capture
     appenv) app "$id" "$settle" env $arg; pkill -x "$(basename "${arg##* }" | cut -c1-15)" 2>/dev/null ;;
     appkeys)
@@ -614,9 +641,19 @@ while IFS=$'\t' read -r -u 3 id action arg settle expect; do
       if [ "$(tlock)" != locked ]; then contam "$id" "the session did not lock"; continue; fi
       sleep 2; LOCKED_OK=1 shot "$id" "$settle"; unset LOCKED_OK ;;
     lock-picker)
-      # Tab from the password field to Switch User, Enter: the user picker; then the session is unlocked again whatever happened
+      # BL5430 fix: Tab from the password field to Switch User, Enter: the user
+      # picker; poll tstate for picker=1 (session_lock.picker_open from the
+      # compositor inspect report) before capturing so we never grab the bare
+      # lock card. Then unlock the session whatever happened.
       if [ "$(tlock)" != locked ]; then contam "$id" "the lock screen is not up: no user picker to capture"; continue; fi
-      key Tab; sleep 0.5; key Return; sleep 1
+      key Tab; sleep 0.5; key Return
+      # Poll for picker=1 in tstate (up to 5 seconds, matching PICKER_FADE_MS + settle).
+      _picker_ok=0
+      for _try in 1 2 3 4 5 6 7 8 9 10; do
+        case "$(tstate_clean)" in *picker=1*) _picker_ok=1; break ;; esac
+        sleep 0.5
+      done
+      if [ "$_picker_ok" -ne 1 ]; then contam "$id" "the user picker did not open (picker=1 never reported in tstate)"; key Escape; sleep 1; keep_unlocked || contam "$id" "the session could not be unlocked after the user picker"; continue; fi
       LOCKED_OK=1 shot "$id" "$settle"; unset LOCKED_OK
       key Escape; sleep 1
       keep_unlocked || contam "$id" "the session could not be unlocked after the user picker" ;;
@@ -708,13 +745,15 @@ while IFS=$'\t' read -r -u 3 id action arg settle expect; do
       # BL5149: use key (sk-press via key daemon) instead of sk-click.py seq.
       # The shortcut overlay requires Super held >300ms; sk-press --hold 1.0 keeps it down long enough.
       for try in 1 2 3; do
-        timeout 25 "$HERE/sk-press" --settle 0.3 --hold 1.0 super >/dev/null 2>&1
+        # BL5589: the key daemon ignores --hold, so hold Super through its HOLD/RELEASE verbs (kept down across the grab, released after it)
+        keyd_cmd "HOLD super" >/dev/null || timeout 25 "$HERE/sk-press" --settle 0.3 --hold 1.0 super >/dev/null 2>&1
         if wait_soverlay; then break; fi
-        key Escape; sleep 1
+        keyd_cmd "RELEASE super" >/dev/null; key Escape; sleep 1
       done
       if ! wait_soverlay; then rm -f "$T/$id.png" "$T/$id.build.json"; contam "$id" "the shortcut overlay did not open (soverlay=1 never reported)"; continue; fi
       timeout 10 grim "$T/$id.png"; record "$id"; reject_if_ui "$id"
       case "$(tstate_clean)" in *soverlay=1*) ;; *) contam "$id" "the shortcut overlay closed before the capture landed" ;; esac
+      keyd_cmd "RELEASE super" >/dev/null
       key Escape; sleep 0.5
       key Escape; sleep 1
       [ "$(tlock)" != locked ] || { rm -f "$T/$id.png" "$T/$id.build.json"; contam "$id" "the lock screen was up when the capture was taken: the capture is rejected"; }
@@ -730,14 +769,14 @@ while IFS=$'\t' read -r -u 3 id action arg settle expect; do
       keep_unlocked || contam "$id" "the lock screen is up and could not be dismissed"
       for try in 1 2 3; do
         # BL4627: sk-click.py lives in $HERE; works on any host. The injector HOLDS Alt (no up:alt here); it is released after the capture.
-        ( timeout 25 python3 -I "$HERE/sk-click.py" seq down:alt tap:tab >/dev/null 2>&1 & )
+        alt_down_tab
         if wait_switcher; then break; fi
         key Escape; sleep 1
       done
-      if ! wait_switcher; then timeout 5 python3 -I "$HERE/sk-click.py" seq up:alt >/dev/null 2>&1; contam "$id" "the window switcher did not open (switcher=1 never reported)"; continue; fi
+      if ! wait_switcher; then alt_up; contam "$id" "the window switcher did not open (switcher=1 never reported)"; continue; fi
       timeout 10 grim "$T/$id.png"; record "$id"; reject_if_ui "$id"
       case "$(tstate_clean)" in *switcher=1*) ;; *) contam "$id" "the switcher closed before the capture landed" ;; esac
-      timeout 5 python3 -I "$HERE/sk-click.py" seq up:alt >/dev/null 2>&1; sleep 0.5
+      alt_up; sleep 0.5
       key Escape; sleep 1
       [ "$(tlock)" != locked ] || { rm -f "$T/$id.png" "$T/$id.build.json"; contam "$id" "the lock screen was up when the capture was taken: the capture is rejected"; }
       sleep 4
@@ -831,10 +870,38 @@ while IFS=$'\t' read -r -u 3 id action arg settle expect; do
     motion-popover)
       # BL5063: a bar popover grabbed mid-fade (~50 ms into the 140 ms fast token),
       # then a settled frame; the pair lets a review score the open transition.
+      # BL5320 VERIFY FAIL fix: the popover must actually open before capturing.
+      # The previous code clicked and shot immediately without verifying the
+      # popover appeared, producing pixel-identical opening/settled captures.
+      # Now uses wait_for_popup with retry (matching the regular bar step) so
+      # the mid-fade and settled shots show a real open popover.
       x=$(bxx "$arg")
       [ -n "$x" ] || { contam "$id" "bar item $arg not found by bar-layout.sh"; continue; }
+      ns=""
+      case "$arg" in
+        datetime) ns=sankasi-calendar ;;
+        notifications) ns=sankasi-notifications ;;
+        wifi) ns=sankasi-wifi-menu ;;
+        volume) ns=sankasi-volume-menu ;;
+        power) ns=sankasi-battery-menu ;;
+        user) ns=sankasi-user-menu ;;
+        controlcenter) ns=sankasi-control-centre ;;
+        keyboard) ns=sankasi-keyboard-switcher ;;
+      esac
       clean_up
-      click "$x" "$Y"
+      for try in 1 2 3; do
+        if ! click "$x" "$Y"; then
+          echo "tour: MOTION-POPOVER $arg try=$try click delivery failed (exit $?), will retry" >&2
+          sleep 0.5; continue
+        fi
+        if [ -n "$ns" ]; then
+          wait_for_popup "$ns" 0.4 8 && break
+          echo "tour: MOTION-POPOVER $arg try=$try popup $ns not found after click, cleaning up" >&2
+          clean_up
+        else
+          break
+        fi
+      done
       shot "$id" 0
       sleep 2; shot "$id-settled" 0
       key Escape; sleep 1 ;;

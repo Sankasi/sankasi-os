@@ -40,7 +40,7 @@ fn bl2412_strip_buttons_vertically_centred_in_bar() {
 fn bl2412_strip_buttons_grouped_at_right_edge_with_correct_spacing() {
     let btn = tabs::STRIP_BTN as i32;
     let gap = 4i32;
-    let edge = 8i32;
+    let edge = 14i32; // BL5292 (newer): STRIP_EDGE is 14 px
 
     let new = tabs::strip_button_rect_in(W, StripButton::NewTab, BAR_H);
     let split = tabs::strip_button_rect_in(W, StripButton::Split, BAR_H);
@@ -105,7 +105,7 @@ fn bl2412_hit_testing_finds_buttons_within_bounds() {
 /// BL2412: STRIP_RIGHT_GROUP accounts for the new 32 px button size (BL4406).
 #[test]
 fn bl2412_strip_right_group_matches_button_layout() {
-    let expected = 3 * tabs::STRIP_BTN + 2 * 4 + 8; // 3 buttons + 2 gaps + edge
+    let expected = 3 * tabs::STRIP_BTN + 2 * 4 + 14; // 3 buttons + 2 gaps + the 14 px edge (BL5292)
     assert_eq!(
         tabs::STRIP_RIGHT_GROUP, expected,
         "BL2412: STRIP_RIGHT_GROUP must equal 3*STRIP_BTN + 2*4 + 8 = {expected}"

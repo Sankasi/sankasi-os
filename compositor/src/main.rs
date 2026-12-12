@@ -3249,7 +3249,12 @@ fn run_compositor() -> Result<()> {
         if reduce_motion_now != last_reduce_motion {
             last_reduce_motion = reduce_motion_now;
             if reduce_motion_now {
+                // BL5243: log reduced-motion activation so captures and diagnostics
+                // can prove the mode was active when the frame was rendered.
+                info!("BL5243: reduced-motion activated — window transitions are instant (0 ms), material quality retained");
                 inspect_fluid::record_substitutions(&mut state);
+            } else {
+                info!("BL5243: reduced-motion deactivated — window transitions restored to animated durations");
             }
         }
         if material_tiers {

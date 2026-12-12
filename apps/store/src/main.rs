@@ -53,6 +53,10 @@ mod v3_discover;
 mod bl5282_tests;
 #[cfg(test)]
 mod bl5294_tests;
+#[cfg(test)]
+mod bl5294_layout_tests;
+#[cfg(test)]
+mod bl5604_tests;
 mod ui_categories;
 mod ui_app_page;
 mod ui_gallery;
@@ -618,6 +622,7 @@ fn main() {
                                 ui_titlebar::Action::Repositories => {
                                     let _ = std::env::current_exe().and_then(|exe| std::process::Command::new(exe).arg("--repositories").spawn().map(|_| ()));
                                 }
+                                ui_titlebar::Action::SystemApps => state.show_advanced = !state.show_advanced,
                                 ui_titlebar::Action::UpdateAll => {
                                     // the same as a click on the page's own Update all
                                     let r = state.update_hits.borrow().iter().find(|(_, h)| *h == state::UpdateHit::UpdateAll).map(|(r, _)| *r);
@@ -988,8 +993,7 @@ fn main() {
                         if state.home_visible() {
                             // BL4961: one count per curated row (Essentials, Popular, the collections)
                             let hcols = browse_model::home_cols(renderer.size().0);
-                            let mut counts: Vec<usize> = state.home_rows(hcols).iter().map(|(_, a)| a.len()).collect();
-                            counts.extend(state.home_collections(hcols).iter().map(|(_, a)| a.len()));
+                            let counts: Vec<usize> = state.home_rows(hcols).iter().map(|(_, a)| a.len()).collect();
                             for l in browse_model::home_control_lines(renderer.size().0, &counts, state.browse_categories().len() + 1) {
                                 storelog::log(l);
                             }
@@ -1706,7 +1710,7 @@ pub fn draw_frame_at(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, st
     }
     // BL3004: persistent offline banner at top of content area when offline with cached content.
     if show_offline_banner {
-        let sidebar_w = 200; // matches ui_browse::SIDEBAR_W
+        let sidebar_w = 220; // matches ui_browse::SIDEBAR_W (BL5597)
         let (_retry_rect, _close_rect) = offline_banner::draw(buf, theme, font, sidebar_w, w, state.cached_age_secs(), banner_alpha);
     }
     // BL4123: the status bar uses the same lifted root fill colour as buf.clear(bg)

@@ -121,7 +121,7 @@ fn bl5120_volume_row_shows_no_output_wording_not_no_backlight() {
 fn bl5120_circle_tile_labels_have_bottom_inset() {
     let src = include_str!("draw.rs");
     assert!(
-        src.contains("CIRCLE_D + 18.0") && src.contains("BL5120: tile labels get a bottom inset"),
+        src.contains("CIRCLE_D + 8.0") && src.contains("pub(crate) fn draw_cc_circle_tile("),
         "BL5120: circle tile labels must use the inset y position"
     );
 }
@@ -131,10 +131,13 @@ fn bl5120_circle_tile_labels_have_bottom_inset() {
 #[test]
 fn bl5120_tiles_draw_one_continuous_rim() {
     let src = include_str!("draw.rs");
+    // BL5574 fix: BL5250 changed tiles from panel RADIUS to capsule tile_r (h/2),
+    // so the rim calls now use tile_r instead of RADIUS. Update the pattern to
+    // match the shipped code while still verifying all three tile arms (On, Off,
+    // Unavailable) draw the single continuous 1 px rim at 0.10 alpha.
     assert!(
-        // BL5250 (liquid-glass.md) replaced the 0.35 rim: every tile arm draws one continuous 1 px rim at text_primary x 0.10 alpha
-        src.matches("RADIUS, 1.0, ring, 0.10, scale)").count() >= 3 && src.contains("BL5250: off tiles use shell glass"),
-        "BL5250: the Off tile arm uses the single continuous rim at 0.10"
+        src.matches("tile_r, 1.0, ring, 0.10, scale)").count() >= 3 && src.contains("BL5250: off tiles use shell glass"),
+        "BL5250: the Off tile arm uses the single continuous rim at 0.10 (tile_r capsule radius)"
     );
     assert!(
         // BL5250: unavailable tiles share the same glass treatment and rim as Off (the dimming is no longer a separate rim alpha)

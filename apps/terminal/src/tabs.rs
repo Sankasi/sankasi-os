@@ -3837,6 +3837,16 @@ pub fn strip_button_rect(width: u32, b: StripButton) -> (i32, i32, u32, u32) {
 /// right. This places them visually adjacent to the new-tab button and
 /// tab group, eliminating the "detached at far right" appearance that made
 /// them look like isolated widgets rather than part of the tab bar.
+thread_local! {
+    /// BL5292: where the split controls start (x), set by the frame from the + button's position; None = the right-aligned layout (tests, first frame).
+    static SPLIT_ANCHOR: std::cell::Cell<Option<i32>> = const { std::cell::Cell::new(None) };
+}
+
+/// BL5292: the split controls start at `x` (right after the new-tab button); None restores the right-aligned layout.
+pub fn set_split_anchor(x: Option<i32>) {
+    SPLIT_ANCHOR.with(|a| a.set(x));
+}
+
 pub fn strip_button_rect_in(width: u32, b: StripButton, bar_h: u32) -> (i32, i32, u32, u32) {
     // BL5292: anchor to the right edge of the strip_group_reserve area,
     // which sits immediately after the tab content + new-tab button.
@@ -3844,10 +3854,17 @@ pub fn strip_button_rect_in(width: u32, b: StripButton, bar_h: u32) -> (i32, i32
     // which left a large gap between the tab group and split controls.
     let group_right = width.saturating_sub(STRIP_EDGE);
     let new_x = group_right.saturating_sub(STRIP_BTN) as i32;
-    let x = match b {
+    let right_aligned = |b: StripButton| match b {
         StripButton::NewTab => new_x,
         StripButton::Split => new_x - (STRIP_BTN + STRIP_BTN_GAP) as i32,
         StripButton::SplitStacked => new_x - 2 * (STRIP_BTN + STRIP_BTN_GAP) as i32,
+    };
+    // BL5292: adjacent to the + button when the frame has anchored them (never left of the right-aligned spot's neighbours' reserve, never
+    // past it)
+    let x = match (b, SPLIT_ANCHOR.with(|a| a.get())) {
+        (StripButton::SplitStacked, Some(ax)) => ax.min(right_aligned(StripButton::SplitStacked)),
+        (StripButton::Split, Some(ax)) => (ax + (STRIP_BTN + STRIP_BTN_GAP) as i32).min(right_aligned(StripButton::Split)),
+        (b, _) => right_aligned(b),
     };
     // BL2412: vertically centre the 22 px button within the bar band.
     let y = ((bar_h as i32).saturating_sub(STRIP_BTN as i32)) / 2;

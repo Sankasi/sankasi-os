@@ -598,6 +598,14 @@ pub fn write_launcher_search_char(runtime_dir: &std::path::Path, ch: char) -> st
     std::fs::write(launcher_search_seed_path(runtime_dir), ch.to_string())
 }
 
+/// BL5599: true when a shell surface other than the wallpaper or desktop icon surface (the top bar, the dock,
+/// a popover) is under the pointer: such a right-click belongs to that surface, not to the desktop menu.
+fn right_click_is_over_a_shell_surface(state: &CompositorState, x: f64, y: f64) -> bool {
+    crate::shell::client_surface_at(state, x, y)
+        .and_then(|(id, _)| state.shell_surfaces.get(&id))
+        .is_some_and(|ss| !matches!(ss.kind, ShellKind::Wallpaper | ShellKind::DesktopSurface))
+}
+
 #[cfg(test)]
 mod bl5053_tests {
     use super::*;
@@ -1111,9 +1119,10 @@ pub struct InputSeat {
     /// the touchpad swipe in progress: total movement so far
     /// Active touchpad swipe: contact count and accumulated finite displacement.
     swipe: Option<(i32, f64, f64)>,
-    /// BL5145: a two-finger swipe that started near the right edge of an output (start_x, accumulated_dx).
-    /// On end with sufficient leftward travel, toggles the notification centre.
-    edge_swipe: Option<(f64, f64)>,
+    /// BL5145: a two-finger swipe that started near the right edge of an output
+    /// (output_index, start_x, accumulated_dx). On end with sufficient leftward
+    /// travel, toggles the notification centre on that specific monitor.
+    edge_swipe: Option<(usize, f64, f64)>,
     pinch_active: bool,
     /// the title-bar drag in progress has moved far enough to un-snap the window
     drag_moved: bool,
@@ -1397,8 +1406,9 @@ impl InputSeat {
                     state.gesture_feedback.swipe_begin((self.cursor.x, self.cursor.y));
                 }
                 // BL5145: start tracking a two-finger swipe from the right edge of any output.
+                // Store the output index so the End handler can target the correct monitor.
                 if fingers == 2 {
-                    let near_right_edge = state.outputs.iter().any(|out| {
+                    let edge_output = state.outputs.iter().enumerate().find(|(_, out)| {
                         let ox = out.position.0 as f64;
                         let oy = out.position.1 as f64;
                         let ow = out.config.physical_size.0 as f64 / out.config.scale;
@@ -1406,8 +1416,8 @@ impl InputSeat {
                         self.cursor.x >= ox + ow - 20.0 && self.cursor.x < ox + ow
                             && self.cursor.y >= oy
                             && self.cursor.y < oy + oh
-                    });
-                    self.edge_swipe = near_right_edge.then_some((self.cursor.x, 0.0));
+                    }).map(|(i, _)| i);
+                    self.edge_swipe = edge_output.map(|i| (i, self.cursor.x, 0.0));
                 } else {
                     self.edge_swipe = None;
                 }
@@ -1416,7 +1426,7 @@ impl InputSeat {
             SwipePhase::Update => {
                 // BL5145: accumulate two-finger edge swipe displacement.
                 if fingers == 2 {
-                    if let Some((_, edx)) = self.edge_swipe.as_mut() {
+                    if let Some((_, _, edx)) = self.edge_swipe.as_mut() {
                         if dx.is_finite() { *edx += dx; }
                     }
                 } else {
@@ -1442,12 +1452,16 @@ impl InputSeat {
                 None
             }
             SwipePhase::End => {
-                // BL5145: two-finger swipe left from right edge toggles notification centre.
+                // BL5145: two-finger swipe left from right edge toggles notification centre
+                // on the monitor where the swipe started (not always primary).
                 if fingers == 2 {
-                    if let Some((_start_x, edx)) = self.edge_swipe.take() {
+                    if let Some((output_idx, _start_x, edx)) = self.edge_swipe.take() {
                         if edx.is_finite() && edx < -80.0 {
-                            info!(dx = edx, "input: two-finger edge swipe toggles notification centre (BL5145)");
-                            crate::shell::package_surfaces::toggle(crate::shell::package_surfaces::Surface::NotificationCentre);
+                            info!(dx = edx, output = output_idx, "input: two-finger edge swipe toggles notification centre on output (BL5145)");
+                            crate::shell::package_surfaces::toggle_on_output(
+                                crate::shell::package_surfaces::Surface::NotificationCentre,
+                                Some(output_idx),
+                            );
                             state.wayland_dirty = true;
                             return None;
                         }
@@ -2518,6 +2532,11 @@ impl InputSeat {
                         (self.cursor.x + dx * speed).clamp(0.0, self.output_size.0 as f64 - 1.0);
                     self.cursor.y =
                         (self.cursor.y + dy * speed).clamp(0.0, self.output_size.1 as f64 - 1.0);
+                    // BL5110: pointer-drag scrolling in the shortcut overlay's scroll area.
+                    if state.shortcut_overlay.active() && state.shortcut_overlay.drag_start_y.is_some() {
+                        state.shortcut_overlay.scroll_drag_move(self.cursor.y as i32, 800);
+                        state.wayland_dirty = true;
+                    }
                     self.consent_pointer_moved(state);
                 }
                 CollectedEvent::PointerMotionAbsolute { x, y } => {
@@ -2530,6 +2549,28 @@ impl InputSeat {
                         self.consent_took.insert(button);
                     } else {
                         self.consent_took.remove(&button);
+                    }
+                    // BL5110: pointer-drag scrolling in the shortcut overlay.
+                    // Left-button press inside the scroll area starts a drag;
+                    // release ends it regardless of position.
+                    if state.shortcut_overlay.active() && button == 0x110 {
+                        let (lw, lh) = state.output.logical_size();
+                        let l = crate::shell::shortcut_overlay::layout_for_state(state, lw, lh, 1);
+                        let sa = l.scroll_area;
+                        let cx = self.cursor.x as u32;
+                        let cy = self.cursor.y as u32;
+                        if pressed
+                            && cx >= sa.0
+                            && cx < sa.0 + sa.2
+                            && cy >= sa.1
+                            && cy < sa.1 + sa.3
+                        {
+                            state.shortcut_overlay.scroll_drag_start(cy as i32);
+                            state.wayland_dirty = true;
+                        } else if !pressed {
+                            state.shortcut_overlay.scroll_drag_end();
+                            state.wayland_dirty = true;
+                        }
                     }
                     if button == 0x110
                         && pressed
@@ -2899,7 +2940,8 @@ impl InputSeat {
                             // BL3583: right-click on empty desktop opens the desktop context menu.
                             // When no window is under the pointer, open the menu and dispatch
                             // settings panel actions through the shipped binary path.
-                            if target.is_none() {
+                            // BL5599: a shell surface (top bar, dock, popover) under the pointer owns the right-click.
+                            if target.is_none() && !right_click_is_over_a_shell_surface(state, self.cursor.x, self.cursor.y) {
                                 let (cx, cy) = (self.cursor.x as i32, self.cursor.y as i32);
                                 state.desktop_menu = Some(crate::desktop_menu::DesktopMenu::open(
                                     cx, cy, crate::desktop_menu::SortBy::Name,
@@ -4313,24 +4355,34 @@ impl InputSeat {
             // activates and dispatches the action (e.g. opens Settings at the right panel),
             // a click anywhere else closes it without dispatching.
             if let Some(mut menu) = state.desktop_menu.take() {
-                let (ow, oh) = state.output.physical_size;
-                let rect = menu.menu_rect(ow, oh);
-                // Hit-test: was the click inside the menu rect?
-                if cx >= rect.x && cx < rect.x + rect.width as i32
-                    && cy >= rect.y && cy < rect.y + rect.height as i32
-                {
-                    // Determine which row was clicked.
-                    let row = ((cy - rect.y - crate::desktop_menu::MENU_PADDING as i32)
-                        / crate::desktop_menu::ROW_HEIGHT as i32) as usize;
-                    if row < menu.row_count() {
+                // BL5593: the menu is laid out and painted in logical px, so its hit rect is too
+                let (ow, oh) = state.output.logical_size();
+                // BL5595: a click on a Sort By submenu row sorts and closes; a click on the Sort By row opens the submenu and keeps the menu up
+                let mut keep_open = false;
+                match menu.hit(ow, oh, cx, cy) {
+                    Some(crate::desktop_menu::MenuHit::Sort(i)) => {
+                        menu.sort_selected = i;
+                        if let Some(action) = menu.activate(true) {
+                            action.dispatch();
+                            info!("input: BL5595 desktop menu action dispatched: {:?}", action);
+                        }
+                    }
+                    Some(crate::desktop_menu::MenuHit::Row(row)) => {
+                        menu.sort_submenu_open = false;
                         menu.selected = row;
                         // BL3583: check clipboard via compositor's clipboard manager.
                         let clipboard_empty = state.clipboard_manager.get_selection_data("text/plain").is_none();
                         if let Some(action) = menu.activate(clipboard_empty) {
                             action.dispatch();
                             info!("input: BL3583 desktop menu action dispatched: {:?}", action);
+                        } else if menu.sort_submenu_open {
+                            keep_open = true;
                         }
                     }
+                    None => {}
+                }
+                if keep_open {
+                    state.desktop_menu = Some(menu);
                 }
                 // Menu is closed either way (take() already removed it).
                 state.wayland_dirty = true;
@@ -6350,6 +6402,20 @@ app_id: format!("com.test.window-{id}"),
             state.last_package_toggle, None,
             "the compositor starts nothing of its own"
         );
+    }
+
+    #[test]
+    fn bl5599_right_click_on_the_top_bar_does_not_open_the_desktop_menu() {
+        let mut state = CompositorState::new(test_output());
+        crate::layer_shell::register_layer_surface(
+            &mut state, crate::state::ShellSurfaceId(5001), ShellKind::TopBar,
+            Rect { x: 0, y: 0, width: 1920, height: 32 }, 20, 32, None, String::new(),
+        );
+        state.shell_surfaces.get_mut(&crate::state::ShellSurfaceId(5001)).unwrap().client_drawn = true;
+        let mut seat = InputSeat::new_test(1920, 1080);
+        seat.simulate_pointer_motion(1656.0 - seat.cursor.x, 14.0 - seat.cursor.y, &mut state);
+        assert!(right_click_is_over_a_shell_surface(&state, seat.cursor.x, seat.cursor.y), "bar owns the right-click");
+        assert!(!right_click_is_over_a_shell_surface(&state, 800.0, 600.0), "empty desktop opens the menu");
     }
 
     #[test]
@@ -11983,36 +12049,19 @@ app_id: format!("com.test.window-{id}"),
         seat.act_on(vec![button(false)], &mut state);
     }
 
-    /// BL5106: the snap overlay draw uses a 6 px near-opaque accent rim (alpha 240) over the glass
-    /// fill so the destination tile is unmistakable. This probes the composed frame at a pixel
-    /// inside the left zone's border while a preview is active.
+    /// BL5249: the snap preview overlay has been removed entirely. The window
+    /// animates directly to its destination bounds (180 ms standard ease) without
+    /// any intermediate silhouette or rim. This test verifies the rendering code
+    /// no longer contains the snap preview overlay block.
     #[test]
-    fn bl5106_snap_overlay_draws_a_bright_rim_over_the_glass_fill() {
-        let mut state = CompositorState::new(test_output());
-        add_test_window(&mut state, 1, 400, 300, 400, 300);
-        // force a left-half preview as if the pointer were in the zone
-        crate::windows::set_snap_preview(&mut state, WindowId(1), Some(crate::state::SnapPreview::Left));
-        // advance past the grow-in so the rim is at full alpha
-        std::thread::sleep(std::time::Duration::from_millis(160));
-        let frame = crate::shell::compose_physical(&state, 1, false).expect("a full frame");
-        let pw = state.output.physical_size.0;
-        // left zone: inset 8 px from the left edge, rim sits just inside that. Probe at (12, top+20)
-        // which lands on the vertical stroke of the rim.
-        let top_reserve = crate::windows::top_reserve_of(&state.shell_surfaces, state.output.logical_size().1);
-        let x = 12u32;
-        let y = (top_reserve + 20) as u32;
-        let idx = ((y * pw + x) * 4) as usize;
-        let [r, g, b, a] = [frame[idx], frame[idx + 1], frame[idx + 2], frame[idx + 3]];
-        // the accent is non-grey (the default theme's accent is saturated) and the rim is near-opaque
-        assert!(
-            a >= 200,
-            "BL5106: rim alpha must be near-opaque (got {a})"
-        );
-        let spread = (r.max(g).max(b) as i16 - r.min(g).min(b) as i16).abs();
-        assert!(
-            spread >= 20,
-            "BL5106: rim colour must read as the accent, not grey (rgb={r},{g},{b})"
-        );
+    fn bl5106_snap_overlay_removed_per_bl5249() {
+        let src = include_str!("../shell/mod.rs");
+        // The old BL5321 snap preview overlay block started with this comment.
+        // With BL5249, it has been replaced by a short removal note.
+        assert!(!src.contains("BL5321: snap preview overlay drawn ABOVE windows"),
+            "BL5249: snap preview overlay rendering must be removed from shell/mod.rs");
+        assert!(!src.contains("snap_destination silhouette"),
+            "BL5249: snap destination silhouette code must be removed");
     }
 
     /// BL5106: when a window is being dragged with an active snap preview, the compositor must NOT
@@ -12652,5 +12701,78 @@ mod bl5145_swipe_tests {
         seat.cursor.y = 540.0;
         seat.swipe_event(SwipePhase::Begin, 2, 0.0, 0.0, false, &mut state);
         assert!(seat.edge_swipe.is_some(), "edge swipe tracking works on secondary monitor");
+    }
+
+    /// BL5145: edge swipe stores the correct output index so toggle_on_output
+    /// targets the right monitor. Primary edge → output 0, secondary edge → output 1.
+    /// This assertion was missing from prior tests (VERIFY FAIL: swipe tests never
+    /// assert Notifications opens on the correct output).
+    #[test]
+    fn bl5145_edge_swipe_stores_correct_output_index() {
+        let (mut seat, mut state) = seat_and_state();
+
+        // Primary monitor right edge → output index 0.
+        seat.cursor.x = 1915.0;
+        seat.cursor.y = 540.0;
+        seat.swipe_event(SwipePhase::Begin, 2, 0.0, 0.0, false, &mut state);
+        let (idx, _sx, _dx) = seat.edge_swipe.expect("primary edge swipe tracked");
+        assert_eq!(idx, 0, "primary monitor edge swipe must store output index 0");
+        seat.edge_swipe = None;
+
+        // Secondary monitor right edge → output index 1.
+        seat.cursor.x = 3835.0;
+        seat.cursor.y = 540.0;
+        seat.swipe_event(SwipePhase::Begin, 2, 0.0, 0.0, false, &mut state);
+        let (idx2, _sx2, _dx2) = seat.edge_swipe.expect("secondary edge swipe tracked");
+        assert_eq!(idx2, 1, "secondary monitor edge swipe must store output index 1");
+    }
+}
+
+/// BL5595: the desktop menu's Sort By submenu takes clicks.
+#[cfg(test)]
+mod bl5595_tests {
+    use super::*;
+    use crate::desktop_menu::{DesktopMenu, DesktopMenuItem, MenuHit, SortBy, MENU_PADDING, ROW_HEIGHT};
+    use crate::state::{CompositorState, OutputConfig};
+
+    fn seat_and_state() -> (InputSeat, CompositorState) {
+        let output = OutputConfig { name: "DP-1".into(), physical_size: (1920, 1080), scale: 1.0, refresh_hz: 60, ..Default::default() };
+        (InputSeat::new_test(1920, 1080), CompositorState::new(output))
+    }
+
+    fn click(seat: &mut InputSeat, state: &mut CompositorState, x: i32, y: i32) {
+        seat.cursor.x = x as f64;
+        seat.cursor.y = y as f64;
+        seat.simulate_pointer_button(272, true, state);
+        seat.simulate_pointer_button(272, false, state);
+    }
+
+    #[test]
+    fn bl5595_the_submenu_rows_are_hit_tested() {
+        let mut m = DesktopMenu::open(300, 200, SortBy::Name);
+        m.sort_submenu_open = true;
+        let sr = m.submenu_rect(1920, 1080).expect("an open submenu has a rect");
+        for i in 0..SortBy::ALL.len() {
+            let y = sr.y + (MENU_PADDING + i as u32 * ROW_HEIGHT) as i32 + 5;
+            assert_eq!(m.hit(1920, 1080, sr.x + 20, y), Some(MenuHit::Sort(i)), "submenu row {i}");
+        }
+        let r = m.menu_rect(1920, 1080);
+        assert_eq!(m.hit(1920, 1080, r.x + 20, r.y + MENU_PADDING as i32 + 5), Some(MenuHit::Row(0)));
+        assert_eq!(m.hit(1920, 1080, 5, 5), None, "outside both");
+    }
+
+    /// A click on the Sort By row opens the submenu and the menu stays; a click on a submenu row then closes the menu (sorting by that row).
+    #[test]
+    fn bl5595_a_click_on_sort_by_opens_the_submenu_and_a_click_on_its_row_closes_the_menu() {
+        let (mut seat, mut state) = seat_and_state();
+        state.desktop_menu = Some(DesktopMenu::open(300, 200, SortBy::Name));
+        let rect = state.desktop_menu.as_ref().unwrap().menu_rect(1920, 1080);
+        let idx = DesktopMenuItem::ALL.iter().position(|i| *i == DesktopMenuItem::SortBy).unwrap() as u32;
+        click(&mut seat, &mut state, rect.x + 20, rect.y + (MENU_PADDING + idx * ROW_HEIGHT) as i32 + 5);
+        let m = state.desktop_menu.as_ref().expect("the menu stays open after a click on Sort By");
+        assert!(m.sort_submenu_open, "the Sort By click opens the submenu");
+        let sr = m.submenu_rect(1920, 1080).unwrap();
+        click(&mut seat, &mut state, sr.x + 20, sr.y + (MENU_PADDING + ROW_HEIGHT) as i32 + 5);
+        assert!(state.desktop_menu.is_none(), "a click on a submenu row sorts and closes the menu");
     }
 }

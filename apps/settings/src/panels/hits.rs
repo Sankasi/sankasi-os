@@ -288,6 +288,8 @@ pub enum Act {
     WpSection(u8),
     /// turn the gallery's page (-1 / +1)
     WpPage(i32),
+    /// BL5232: toggle click-to-expand on a wallpaper group heading description
+    WpExpandDesc(String),
     // About
     CheckUpdates,
     OpenStoreUpdates,
@@ -345,6 +347,8 @@ pub enum Act {
     CopyBuildId,
     /// BL3131: copy OS version, kernel and compositor revision (three-line block) to clipboard.
     CopyAll,
+    /// BL5527: copy a hardware card value (Processor, Graphics, Memory, etc.) to clipboard.
+    CopyHardwareValue(String),
     /// Users: expand or collapse an account's details
     UserDetails(String),
     /// BL1735: open or close the wired connection's IPv4 settings.
@@ -465,6 +469,8 @@ pub enum Act {
     FocusPickerSearch,
     /// Send a test notification from the named focus mode to verify filtering.
     FocusTestNotification(String),
+    // BL5145: Screen corners — cycle the top-right corner action (notifications / off).
+    ScreenCornerTopRight,
 }
 
 #[derive(Clone, Debug)]
@@ -1453,6 +1459,11 @@ pub fn perform(act: &Act) -> Result<String, String> {
             crate::wallpaper_pane::set_page_override(Some((cur + d).max(0) as usize));
             Ok(format!("wallpaper page {}", cur + d))
         }
+        // BL5232: toggle click-to-expand on a wallpaper group heading description.
+        Act::WpExpandDesc(group) => {
+            super::wallpaper::toggle_expanded_desc(&group);
+            Ok(format!("wallpaper description {} toggled", group))
+        }
         Act::UserDetails(name) => {
             super::USER_EXPANDED.with(|e| {
                 let mut e = e.borrow_mut();
@@ -1664,6 +1675,12 @@ pub fn perform(act: &Act) -> Result<String, String> {
             super::request_clipboard(text.clone());
             super::mark_copied(std::time::Instant::now());
             Ok("copied system info".into())
+        }
+        // BL5527: copy a hardware card value (Processor, Graphics, Memory, etc.) to clipboard.
+        Act::CopyHardwareValue(value) => {
+            super::request_clipboard(value.clone());
+            super::mark_copied(std::time::Instant::now());
+            Ok(format!("copied {value}"))
         }
         Act::PowerProfileCycle => crate::power::cycle_power_profile().map(|p| format!("power profile {}", p.daemon_name())),
         // BL2564: select a specific power profile from the popover.
@@ -1931,6 +1948,10 @@ pub fn perform(act: &Act) -> Result<String, String> {
             crate::bl2779_focus_modes::send_test_notification(&test_app);
             let passes = cfg.test_notification(&test_app);
             Ok(format!("test notification from {test_app}: {}", if passes { "allowed" } else { "blocked" }))
+        }
+        // BL5145: cycle the top-right screen corner action (notifications / off).
+        Act::ScreenCornerTopRight => {
+            dc::cycle_screen_corner_top_right().map(|v| format!("top-right corner {v}"))
         }
             };
     match &r {

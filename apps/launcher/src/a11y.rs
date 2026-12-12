@@ -32,7 +32,7 @@ fn node(key: String, role: Role, name: String, b: (i32, i32, u32, u32), focused:
 
 /// The launcher as assistive technology sees it. `size` is the window's logical size; `selected` the highlighted result.
 pub fn tree(apps: &[AppEntry], query: &str, uses: &std::collections::HashMap<String, u64>, size: (u32, u32), selected: usize, region: FocusRegion, category: CategoryFilter) -> Tree {
-    let g = grid_geom(size.0, size.1, query);
+    let g = grid_geom(size.0, size.1, query, 6);
     let (bar_margin, bar_h) = (12i32, 32u32);
     let (card_w, card_h) = (size.0.min(360), size.1.min(400));
     let card_y = ((size.1 as i32) - (card_h as i32)) / 2;

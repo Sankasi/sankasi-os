@@ -65,24 +65,21 @@ fn bl5128_accept_and_decline_clear_the_auto_dismiss_clock() {
 #[test]
 fn bl5128_documents_sidebar_draws_folder_artwork() {
  use crate::sidebar;
- assert_eq!(sidebar::icon_name_for_place("Documents"), "folder-documents",
- "BL5128: Documents maps to the folder-documents glyph");
- // hue_for_place is private; verify via source that Documents gets blue (not emerald).
+ // BL5206/BL5291 replaced the special colour SVG with flat symbolic glyphs for every place.
+ assert_eq!(sidebar::icon_name_for_place("Documents"), "folder-documents-symbolic",
+ "BL5128/BL5291: Documents maps to the symbolic folder-documents glyph");
  let src = include_str!("sidebar.rs");
  assert!(src.contains("\"Documents\" => \"blue\""),
- "BL5128: Documents must map to the blue hue (distinct from Home's emerald)");
- // The draw path embeds the SVG via include_bytes! and renders with render_svg_data.
- assert!(src.contains("include_bytes!") && src.contains("folder-documents-color.svg"),
- "BL5128: the sidebar must embed folder-documents-color.svg via include_bytes!");
- assert!(src.contains("render_svg_data") && src.contains("label == \"Documents\""),
- "BL5128: the sidebar must render the embedded SVG via render_svg_data");
+ "BL5128: Documents keeps the blue hue (distinct from Home's emerald)");
 }
 /// BL5128 fix: the Documents sidebar must use render_color_svg_data (not
 /// render_svg_data) so the colour SVG renders with its native palette instead
 /// of a solid black square.
 #[test]
 fn bl5128_documents_uses_render_color_svg_data() {
+ // BL5206 removed the special Documents colour SVG path: every place draws a flat symbolic glyph, so the
+ // colour-SVG renderer must no longer be called for Documents.
  let src = include_str!("sidebar.rs");
- assert!(src.contains("render_color_svg_data(DOCS_COLOR_SVG"),
- "BL5128: Documents must use render_color_svg_data to preserve native colours");
+ assert!(!src.contains("render_color_svg_data(DOCS_COLOR_SVG"),
+ "BL5206: the Documents colour SVG path is gone");
 }

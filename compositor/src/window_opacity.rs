@@ -459,3 +459,63 @@ mod bl3705_tests {
         assert!((for_window(&state, id) - 0.25).abs() < 1e-9, "the window rule's 0.25 applies, got {}", for_window(&state, id));
     }
 }
+
+/// BL5316 (defect/41-motion-window-interrupted): behavioral test proving
+/// for_state_window returns < 1.0 when a window is mid map-animation,
+/// demonstrating the shipped code path produces a distinct interrupted
+/// state — not just verifying the helper function in isolation.
+#[cfg(test)]
+mod bl5316_behavioral_tests {
+    use super::*;
+    use crate::state::{CompositorState, OutputConfig, Rect, WindowId};
+    use std::time::Duration;
+
+    /// BL5316: a window mid map-animation must produce opacity < 1.0 through
+    /// the real for_state_window path, proving the interrupted frame is
+    /// visually distinct from the settled open state.
+    #[test]
+    fn bl5316_for_state_window_returns_sub_unity_during_map_animation() {
+        let mut st = CompositorState::new(OutputConfig {
+            name: "TEST".into(),
+            physical_size: (1280, 720),
+            scale: 1.0,
+            refresh_hz: 60,
+            transform: crate::output::Transform::Normal,
+            ..Default::default()
+        });
+        st.display_modes.reduced_motion = false;
+        st.active_theme.motion.reduce_motion = false;
+        let id = WindowId(99);
+        crate::windows::add_window(
+            &mut st,
+            id,
+            "test-window".into(),
+            Rect { x: 0, y: 0, width: 200, height: 100 },
+            "org.test.bl5316".into(),
+        );
+        // Simulate mid-animation: map started 180ms ago, total duration 360ms.
+        // Scoped block to end mutable borrow before calling for_state_window.
+        {
+            let ws = st.windows.get_mut(&id).unwrap();
+            ws.map_anim_start = Some(std::time::Instant::now() - Duration::from_millis(180));
+            ws.map_anim_ms = 360;
+        }
+        let opacity = for_state_window(&st, st.windows.get(&id).unwrap());
+        assert!(
+            opacity < 1.0 && opacity > 0.0,
+            "BL5316: for_state_window must return sub-unity opacity ({opacity}) \
+             during mid map-animation, proving distinct interrupted state"
+        );
+        // After animation completes, opacity must be 1.0.
+        {
+            let ws = st.windows.get_mut(&id).unwrap();
+            ws.map_anim_start = Some(std::time::Instant::now() - Duration::from_millis(400));
+            ws.map_anim_ms = 360;
+        }
+        let opacity_settled = for_state_window(&st, st.windows.get(&id).unwrap());
+        assert!(
+            (opacity_settled - 1.0).abs() < 1e-9,
+            "BL5316: for_state_window must return 1.0 after map animation completes, got {opacity_settled}"
+        );
+    }
+}

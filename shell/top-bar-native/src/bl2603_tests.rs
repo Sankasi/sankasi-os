@@ -16,7 +16,7 @@ const PAL: Palette = Palette { fg: [240, 240, 240], muted: [140, 150, 160], acce
 #[test]
 fn bl2603_an_item_is_as_tall_as_its_body_its_action_row_and_its_reply_field() {
     let plain = ItemShape { body_lines: 1, actions: 0, reply: false };
-    assert_eq!(notif_item_h(plain), NOTIF_ITEM_H, "a one-line item is the old 52 px");
+    assert_eq!(notif_item_h(plain), NOTIF_ITEM_H, "a one-line item is the item band (56 px since BL9004, was 52)");
     assert_eq!(notif_item_h(ItemShape { body_lines: 0, ..plain }), NOTIF_ITEM_H);
     // BL3029: the body is truncated to 2 lines
     assert_eq!(notif_item_h(ItemShape { body_lines: 2, ..plain }), NOTIF_ITEM_H + NOTIF_BODY_LINE_H);
@@ -25,7 +25,7 @@ fn bl2603_an_item_is_as_tall_as_its_body_its_action_row_and_its_reply_field() {
     assert_eq!(notif_item_h(ItemShape { actions: 2, ..plain }), NOTIF_ITEM_H + 12.0 + 28.0, "a 12 px gap and the 28 px buttons");
     assert_eq!(notif_item_h(ItemShape { reply: true, ..plain }), NOTIF_ITEM_H + 12.0 + 32.0, "a 12 px gap and the 32 px field");
     let all = ItemShape { body_lines: 3, actions: 2, reply: true };
-    assert_eq!(notif_item_h(all), 52.0 + 16.0 + 40.0 + 44.0);
+    assert_eq!(notif_item_h(all), NOTIF_ITEM_H + 16.0 + 40.0 + 44.0);
 }
 
 #[test]
@@ -213,7 +213,8 @@ fn bl2603_a_rendered_entry_draws_its_lines_buttons_and_field_in_their_own_bounds
     // the one-line item is the old height: no extra parts, card of 48 px
     let plain = ItemView { app_name: "Mail", summary: "Hi", body: "one line", age_secs: 1, read: true, ..Default::default() };
     let (_, pp) = frame(&plain);
-    assert_eq!(pp.card_bottom - 5.0, 48.0);
+    // BL9004: the deeper item band: the one-line card is 52 px (48 + the 4 px the band grew by)
+    assert_eq!(pp.card_bottom - 5.0, 48.0 + (NOTIF_ITEM_H - 52.0));
     assert!(pp.actions.is_empty() && pp.reply_field.is_none());
     // the reply field with typed text shows the text and the focus colour
     let typed = ItemView { reply: Some(ReplyView { text: "On my way", focused: true }), ..ItemView { app_name: "Mail", summary: "Alice", body: "x", age_secs: 60, read: true, lines: &lines, actions: &actions, action_ink: [120, 190, 255], reply: None, slide: 0.0 } };

@@ -185,6 +185,12 @@ pub fn glass_sidebar(buf: &mut Renderer, theme: &Theme, x: i32, y: i32, w: u32, 
         buf.fill_rect(x, y, w, h, [v, v, v]);
         return;
     }
+    // BL5604: in the one glass frame (vibrancy::glass_argb, two passes with a root key) the sidebar background is the key too, so its
+    // alpha is 0 and the compositor's frost shows the wallpaper hue through it; the opaque tint below made it a near-black slab.
+    if let Some(k) = sankasi_toolkit::window_focus::glass_key() {
+        buf.fill_rect(x, y, w, h, k);
+        return;
+    }
     sankasi_toolkit::anim::draw_glass_sidebar(buf, x, y, w, h, surface, theme.line);
     // BL4923 (Liquid Glass): the floating glass sidebar carries the rim light too
     // (r 0: the sidebar is a straight-edged region, no corner arc to follow).
@@ -499,6 +505,20 @@ thread_local! {
 pub fn begin_button_capture() { FOCUS_BUTTONS.with(|v| *v.borrow_mut() = Some(Vec::new())); }
 pub fn finish_button_capture() -> Vec<sankasi_toolkit::focus::FocusItem> {
     FOCUS_BUTTONS.with(|v| v.borrow_mut().take().unwrap_or_default())
+}
+
+/// BL5294/BL4410: register a control a page paints itself (the v3 install capsules, the sidebar rows) as a keyboard-focusable button, like `button`.
+pub fn register_focus_button(buf: &Renderer, x: i32, y: i32, w: i32, h: i32, label: &str, enabled: bool) {
+    FOCUS_BUTTONS.with(|v| if let Some(items) = v.borrow_mut().as_mut() {
+        let (vw, vh) = buf.size();
+        if x >= 0 && y >= 0 && x + w <= vw as i32 && y + h <= vh as i32 {
+            items.push(sankasi_toolkit::focus::FocusItem {
+                key: format!("button-{label}-{x}-{y}"), name: label.to_string(),
+                role: sankasi_toolkit::focus::Role::Button,
+                rect: sankasi_toolkit::Rect { x: x as f32, y: y as f32, w: w as f32, h: h as f32 }, enabled,
+            });
+        }
+    });
 }
 
 /// A button: filled rounded rectangle (sm radius up to 28 px tall, md above), label centred by its real measured width.
@@ -2192,11 +2212,11 @@ mod bl5167_tests {
         assert_eq!(regions.len(), 1, "BL5167: exactly one card region");
         let (cx, cy, cw, ch, mat) = regions[0];
         assert_eq!(mat, sankasi_toolkit::vibrancy::MATERIAL_CARD, "BL5167: must be material 4");
-        // Sidebar is 200 px; card starts at 200 + 12 = 212
-        assert_eq!(cx, 212, "BL5167: card x must be sidebar_w + left_margin");
+        // BL5597: the sidebar is 220 px on every page; the card starts at 220 + 12 = 232
+        assert_eq!(cx, 232, "BL5167: card x must be sidebar_w + left_margin");
         assert_eq!(cy, 8, "BL5167: card y must be top_margin");
-        // Width: 960 - 200 - 12 - 12 = 736
-        assert_eq!(cw, 736, "BL5167: card width must account for sidebar and margins");
+        // Width: 960 - 220 - 12 - 12 = 716
+        assert_eq!(cw, 716, "BL5167: card width must account for sidebar and margins");
         // Height: 800 - 8 - 12 = 780
         assert_eq!(ch, 780, "BL5167: card height must account for top and bottom margins");
     }
@@ -2307,18 +2327,17 @@ mod bl5224_tests {
             "BL5224: card radius must be 12.0f32 per card-glass.md §2.1");
     }
 
-    /// BL5224: rim is 1 px text_primary × 0.08 α, not the old 1.5 px rim_light at 0.55.
+    /// BL5224: rim is 1 px text_primary × 0.08 α per card-glass.md §2.1,
+    /// not the old 1.5 px rim_light at 0.55 or the intermediate 0.04 value.
     #[test]
-    /// BL5224/BL5293: rim is a proper 1 px outline ring (not an interior fill)
-    /// at 0.04 α (reduced from 0.08 so shadow leads separation).
     fn bl5224_rim_is_1px_outline_ring() {
         let src = include_str!("design.rs");
         let fn_start = src.find("pub fn card_surface(").expect("card_surface must exist");
         let fn_end = src[fn_start..].find("\n/// A card at elevation")
             .map(|i| fn_start + i).unwrap_or(src.len());
         let fn_body = &src[fn_start..fn_end];
-        assert!(fn_body.contains("rim_alpha = 0.04f32"),
-            "BL5224/BL5293: rim alpha must be 0.04 for shadow-led separation");
+        assert!(fn_body.contains("rim_alpha = 0.08f32"),
+            "BL5224: rim alpha must be 0.08 per card-glass.md §2.1");
         assert!(fn_body.contains("draw_rounded_ring_rect_a"),
             "BL5224: rim must use draw_rounded_ring_rect_a (outline, not interior fill)");
         assert!(!fn_body.contains("rim_light(buf"),

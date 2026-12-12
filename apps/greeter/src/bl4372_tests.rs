@@ -90,9 +90,9 @@ fn bl4372_the_date_uses_secondary_text_contrast() {
     let _buf = draw(&login, &mut ui, w, h);
     let src = include_str!("ui.rs");
     // The date line goes through text_secondary (contrast lift), not mut.
-    assert!(src.contains("BL5142: date in secondary text") || src.contains("BL4372: the date draws in secondary-text contrast"),
-        "BL5142: the date must draw in secondary-text contrast");
+    // BL5600: the date is drawn by the shared Liquid Glass painter (soft white), not by the theme text role
+    assert!(src.contains("BL5600: the large clock and the date"),
+        "BL5600: the date must draw through the shared clock painter");
     // BL5142: the date is positioned at card_y - 115 (was card_y - 105) for refined spacing.
-    assert!(src.contains("card_y - 115") || src.contains("date_y = card_y - 115"),
-        "BL5142: the date is at card_y - 115 for premium spacing");
+    assert!(src.contains("paint_clock_at"), "BL5600: the clock and date sit at 8.5 % of the height, fully on screen");
 }

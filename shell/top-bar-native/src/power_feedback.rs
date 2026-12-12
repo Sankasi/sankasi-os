@@ -307,6 +307,17 @@ impl State {
         }
     }
 
+    /// BL5211: keep the bar repainting while the network button's connected-state
+    /// animation (filled white circle ↔ clear glass) eases over 140 ms. The Fade
+    /// is retargeted in dbus.rs when connectivity changes; this tick marks the
+    /// bar dirty while it animates so frames are produced at 60 Hz.
+    pub(crate) fn tick_net_connected(&mut self, now: Instant) {
+        let reduced = self.theme.reduce_motion;
+        if self.net_connected.animating(now, reduced) {
+            self.dirty = true;
+        }
+    }
+
     pub(crate) fn start_power_job(
         &mut self,
         operation: Operation,

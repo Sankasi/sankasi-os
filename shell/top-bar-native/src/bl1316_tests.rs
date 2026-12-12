@@ -114,7 +114,7 @@ fn bl1316_native_painter_emits_chrome_alpha_at_every_buffer_scale() {
                 let mut pm = Pixmap::new((W as f32 * scale) as u32, (28. * scale) as u32).unwrap();
                 draw_bar_material(&theme, false, &mut pm, W as f32, 28., scale);
                 let pixel = pm
-                    .pixel((300. * scale) as u32, (12. * scale) as u32)
+                    .pixel((300. * scale) as u32, (20. * scale) as u32) // BL5286: below the bar's top sheen (14 px)
                     .unwrap();
                 // BL3729: BL3983 set 0.52/0.70; BL4916part1 retuned the chrome material to 0.32 dark / 0.38 light;
                 // BL5500 (astra29/desktop-bar-glass) then set the tint opacity to the chrome tokens' value for both looks.

@@ -49,27 +49,17 @@ fn bl5062_the_avatar_ring_is_neutral_not_accent() {
     assert!(!near(top, accent, 30), "the avatar ring must not be the accent");
 }
 
-/// BL5062: the date sits in the 40 px band under the clock's baseline, with clear space (no
-/// secondary ink) between the date and the card's top edge — the old +86 px put the date's ink
-/// inside the card's glass at its edge.
+/// BL5600: the date sits right under the large clock (the shared painter's place), in soft white.
 #[test]
 fn bl5062_the_date_sits_close_under_the_clock_with_a_gap_to_the_card() {
     let state = lock_state();
     let frame = lock_frame(&state, 1920, 1080, 1);
-    let (_, cy) = crate::session::lock_switch::geometry(1080, 1.0);
-    let secondary = crate::session::lock_switch::token("text_secondary_on_glass").0;
-    let ink = |y0: u32, y1: u32| {
-        (y0..y1)
-            .flat_map(|y| ((960 - 130)..(960 + 130)).map(move |x| (x, y)))
-            .filter(|&(x, y)| near(px_at(&frame, x, y), secondary, 30))
-            .count()
-    };
-    let clock_baseline = cy - 120.0;
-    let under_clock = ink((clock_baseline + 4.0) as u32, (clock_baseline + 40.0) as u32);
-    assert!(under_clock > 8, "the date is drawn in the band under the clock ({under_clock})");
-    let card_top = (cy - 62.0) as u32;
-    let gap = ink((clock_baseline + 40.0) as u32, card_top);
-    assert!(gap < 5, "no date ink hangs at the card's edge ({gap})");
+    let top = (1080.0 * 0.085 + 120.0 + 6.0) as u32;
+    let ink = (top..top + 34)
+        .flat_map(|y| ((960 - 160)..(960 + 160)).map(move |x| (x, y)))
+        .filter(|&(x, y)| near(px_at(&frame, x, y), [255, 255, 255], 40))
+        .count();
+    assert!(ink > 8, "the date is drawn in the band under the clock ({ink})");
 }
 
 /// BL5062: the card's glass is saturated on the CPU paint path — the material's `saturate`

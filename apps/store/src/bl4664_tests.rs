@@ -42,7 +42,8 @@ fn home_max_scroll_reaches_the_last_row_above_the_footer() {
     assert!(max > 0, "a full catalogue must scroll at 800x600-ish viewports");
     // at max scroll the last curated row's cards (with their button area) sit fully inside the viewport
     crate::browse_model::set_home_scroll(max);
-    let rows = 2 + s.home_collections(crate::browse_model::home_cols(WIN_W)).len();
+    // BL5598: the outcome collections are gone (the v3 categories replace them)
+    let rows = 2;
     let (_, y, _, h) = crate::browse_model::home_card_rect(rows - 1, 0, WIN_W);
     let viewport_bottom = WIN_H as i32 - FOOTER_H;
     assert!(

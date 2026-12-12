@@ -486,7 +486,9 @@ mod bl1551_integration_tests {
             let now = (st.layer_cache.blur_calls() as u64, st.layer_cache.raster_calls() as u64);
             quiet = if now == last { quiet + 1 } else { 0 };
             last = now;
-            if quiet >= 3 {
+            // BL5581: the panel's lift, focus and shadow now ease in over more than the 90 ms three quiet frames cover (a blur followed the
+            // settle), so it must stay unchanged for 400 ms before it counts as settled
+            if quiet >= 14 {
                 return;
             }
             std::thread::sleep(std::time::Duration::from_millis(30));

@@ -1016,6 +1016,8 @@ pub fn draw(
     }
     p.rrect(panel_rect, rad, roles.popover, 1.0);
     p.ring(panel_rect, rad, s.max(1.0).floor(), roles.border);
+    // BL5591: the shared Liquid Glass edge (specular upper rim + lower inner shadow, the popover tokens) on the dialog panel
+    super::glass::liquid_edge_rrect(p.px, w, h, (panel_rect.0, panel_rect.1, panel_rect.2.max(0) as u32, panel_rect.3.max(0) as u32), rad, "popover", roles.shadow_dark, pose.alpha);
     // the icon well
     if let Some(ic) = l.icon {
         let status = roles.status(l.variant);
@@ -1460,14 +1462,14 @@ mod tests {
         let mid = p.0 + p.2 / 2;
         for dy in 2..6 {
             assert_eq!(at(&px, w, mid, p.1 + dy), roles.popover, "top row {dy}");
-            assert_eq!(
-                at(&px, w, mid, p.1 + p.3 - 1 - dy),
-                roles.popover,
-                "bottom row {dy}"
-            );
+            // BL5591 (newer): the bottom carries the shared lower inner shadow (a soft darkening toward the edge), never a stacked bar:
+            // each row is no brighter than the popover and no brighter than the row above it
+            let b = at(&px, w, mid, p.1 + p.3 - 1 - dy);
+            assert!(b.iter().zip(roles.popover.iter()).all(|(c, o)| c <= o), "bottom row {dy}: {b:?} is not darker than {:?}", roles.popover);
         }
-        // the border is the one edge
-        assert_eq!(at(&px, w, mid, p.1), roles.border);
+        // the border is the one edge; BL5591 (newer): the shared specular rim lifts its top row, so it is the border or brighter
+        let top = at(&px, w, mid, p.1);
+        assert!(top.iter().zip(roles.border.iter()).all(|(c, b)| c >= b), "top edge {top:?} is not the border {:?} or brighter", roles.border);
     }
 
     #[test]

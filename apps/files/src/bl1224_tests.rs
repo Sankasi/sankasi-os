@@ -519,7 +519,7 @@ fn bl1224_very_narrow_toolbar_keeps_actions_disjoint_and_renders_the_query() {
                             "{width}: {:?} must stay inside the actual toolbar", hit.act);
                         for other in &hits[i + 1..] {
                             assert!(hit.x + hit.w <= other.x || other.x + other.w <= hit.x,
-                                "{width}: {:?} overlaps {:?}", hit.act, other.act);
+                                "{width}: {:?} overlaps {:?} ({:?} vs {:?})", hit.act, other.act, (hit.x, hit.w), (other.x, other.w));
                         }
                         let action = controls::at(hit.x + hit.w / 2, hit.y + hit.h / 2).unwrap();
                         assert!(action == hit.act || matches!((&hit.act, action), (controls::Act::PathEdit, controls::Act::Crumb(_))),

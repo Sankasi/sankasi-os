@@ -36,6 +36,12 @@ struct Entry {
 
 static CACHE: OnceLock<Mutex<Option<Entry>>> = OnceLock::new();
 
+#[cfg(test)]
+thread_local! {
+    /// BL5578: the entry a test injected, per thread (see `inject_for_test`).
+    static INJECTED: std::cell::RefCell<Option<Entry>> = const { std::cell::RefCell::new(None) };
+}
+
 fn cache() -> &'static Mutex<Option<Entry>> {
     CACHE.get_or_init(|| Mutex::new(None))
 }
@@ -61,6 +67,14 @@ pub fn get(w: u32, h: u32) -> Option<Arc<Vec<u8>>> {
         return None;
     }
     let gen = super::wallpaper_generation();
+    // an injected entry ignores the wallpaper generation: parallel tests bump that counter, and the injecting test asked for this picture
+    #[cfg(test)]
+    {
+        let hit = INJECTED.with(|c| c.borrow().as_ref().filter(|e| e.w == w && e.h == h).map(|e| e.pixels.clone()));
+        if hit.is_some() {
+            return hit;
+        }
+    }
     let mut guard = cache().lock().unwrap_or_else(|e| e.into_inner());
     if let Some(e) = guard.as_ref() {
         if e.w == w && e.h == h && e.generation == gen {
@@ -79,6 +93,59 @@ pub fn get(w: u32, h: u32) -> Option<Arc<Vec<u8>>> {
     let result = entry.pixels.clone();
     *guard = Some(entry);
     Some(result)
+}
+
+/// BL5603: a tag that names this backdrop picture (the wallpaper generation and the buffer), so the GPU uploads it once per picture and size,
+/// not every frame (8 MB at 1080p, per glass surface per frame, over the Intel laptop's shared memory).
+pub fn tag_of(px: &Arc<Vec<u8>>) -> u64 {
+    (super::wallpaper_generation() << 44) ^ (Arc::as_ptr(px) as usize as u64)
+}
+
+static FALLBACK: OnceLock<Mutex<Option<(u32, u32, bool, Arc<Vec<u8>>)>>> = OnceLock::new();
+
+/// BL5601 (owner rule BL5147): the backdrop of a WINDOW's glass: the cached blurred wallpaper, or, while there is none (the first frames, a wallpaper that
+/// does not decode, headless), the uniform surface colour (`glass::fallback_backdrop_pixels`) - NEVER the live frame, which has the windows behind the
+/// window in it. The window glass paths used to fall back to the live frame, so a text-heavy rear window showed through the front one.
+pub fn get_or_fallback(w: u32, h: u32, dark: bool) -> Arc<Vec<u8>> {
+    if let Some(b) = get(w, h) {
+        return b;
+    }
+    let cell = FALLBACK.get_or_init(|| Mutex::new(None));
+    let mut g = cell.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((cw, ch, cd, px)) = g.as_ref() {
+        if *cw == w && *ch == h && *cd == dark {
+            return px.clone();
+        }
+    }
+    let px = Arc::new(super::glass::fallback_backdrop_pixels(w, h, dark));
+    *g = Some((w, h, dark, px.clone()));
+    px
+}
+
+static WINDOW_FALLBACK: OnceLock<Mutex<Option<(u32, u32, Arc<Vec<u8>>)>>> = OnceLock::new();
+
+/// BL5601/BL5603: the backdrop of a WINDOW's glass: the cached blurred wallpaper, or while there is none the shell's surface colour ([24, 26, 32], the same
+/// under either look), never the live frame. Shell surfaces use `get_or_fallback`.
+pub fn window_backdrop(w: u32, h: u32) -> Arc<Vec<u8>> {
+    if let Some(b) = get(w, h) {
+        return b;
+    }
+    let cell = WINDOW_FALLBACK.get_or_init(|| Mutex::new(None));
+    let mut g = cell.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((cw, ch, px)) = g.as_ref() {
+        if *cw == w && *ch == h {
+            return px.clone();
+        }
+    }
+    // the shell's surface colour, the same under either look (a look change must not change what a window's glass is made from mid-crossfade)
+    let c = [24u8, 26, 32, 255];
+    let mut v = vec![255u8; (w as usize) * (h as usize) * 4];
+    for px in v.chunks_exact_mut(4) {
+        px[..3].copy_from_slice(&c[..3]);
+    }
+    let px = Arc::new(v);
+    *g = Some((w, h, px.clone()));
+    px
 }
 
 /// Heavily blur the raw wallpaper pixels for use as a desktop tint backdrop.
@@ -145,6 +212,8 @@ fn blur_wallpaper(raw: &[u8], w: u32, h: u32) -> Vec<u8> {
 /// trigger as `invalidate_wallpaper_cache`). The next `get()` call will
 /// rebuild from the new wallpaper.
 pub fn invalidate() {
+    #[cfg(test)]
+    INJECTED.with(|c| *c.borrow_mut() = None);
     if let Ok(mut g) = cache().lock() {
         *g = None;
     }
@@ -157,7 +226,18 @@ pub fn invalidate() {
 #[cfg(test)]
 pub fn inject_for_test(w: u32, h: u32, pixels: Arc<Vec<u8>>) {
     let mut guard = cache().lock().unwrap_or_else(|e| e.into_inner());
-    *guard = Some(Entry { w, h, generation: super::wallpaper_generation(), pixels });
+    // BL5578/BL5583: tests run in parallel threads over the one process-wide cache, so an injected wallpaper lives in the injecting
+    // thread's own slot (read first by `get`), never in the shared entry: other tests (the wallpaper reload ones) see the cache as it was.
+    let _ = &mut guard;
+    INJECTED.with(|c| *c.borrow_mut() = Some(Entry { w, h, generation: super::wallpaper_generation(), pixels }));
+}
+
+/// BL5309 (VERIFY FAIL fix): test-only access to the shipped blur pipeline so
+/// rendering-path tests can verify high-frequency detail suppression without
+/// going through the cache or wallpaper file I/O.
+#[cfg(test)]
+pub fn blur_wallpaper_for_test(raw: &[u8], w: u32, h: u32) -> Vec<u8> {
+    blur_wallpaper(raw, w, h)
 }
 
 #[cfg(test)]
@@ -180,7 +260,7 @@ mod tests {
         let pixels = Arc::new(vec![128u8; 64]);
         {
             let mut g = cache().lock().unwrap();
-            *g = Some(Entry { w: 4, h: 4, generation: 1, pixels: pixels.clone() });
+            *g = Some(Entry { w: 4, h: 4, generation: 1, pixels: pixels.clone(), });
         }
         let first = cache().lock().unwrap().as_ref().map(|e| e.pixels.clone());
         let second = cache().lock().unwrap().as_ref().map(|e| e.pixels.clone());

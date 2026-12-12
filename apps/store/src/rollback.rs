@@ -425,7 +425,8 @@ pub fn draw_toast(
 
     // BL3173: "View Log" button (left of Report Issue), secondary style via toolkit.
     let (vlx, vly, vlw, vlh) = view_log_button_rect(win_w, ty);
-    sankasi_toolkit::controls::draw_button_body(buf, theme, vlx, vly, vlw, vlh);
+    // BL5155: glass control style for View Log button (shared glass fill, rim highlight).
+    sankasi_toolkit::controls::draw_glass_button_body(buf, theme, vlx, vly, vlw, vlh, false);
     draw_text_top(buf, font, vlx + 8, vly + 6, "View Log", fg);
 
     // Report Issue button.

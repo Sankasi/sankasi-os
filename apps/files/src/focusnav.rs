@@ -241,7 +241,8 @@ impl FilesFocus {
 /// BL4446 (design): the keyboard outline is outside the target rect (a 2 px gap, then the 2 px inner stroke, then the 2 px outer one):
 /// this offset from the rect's edge samples the inner (black) stroke, 3 px outside it.
 #[cfg(test)]
-const RING_INSET: f32 = -3.0;
+// BL5228/BL5418: the ring is now a 2 px stroke INSIDE the control (2 px inset, focus_ring token colour), so this samples 3 px inside its edge.
+const RING_INSET: f32 = 3.0;
 
 #[cfg(test)]
 mod tests {
@@ -389,19 +390,17 @@ mod tests {
         let mut hits = controls::all();
         hits.sort_by(|a,b| a.visual.y.total_cmp(&b.visual.y).then(a.visual.x.total_cmp(&b.visual.x)));
         let expected: Vec<_> = hits.iter().filter(|h| h.w > 0 && h.h > 0).map(|h| format!("{:?}", h.act)).collect();
+        let mut no_ring = Vec::new();
         for key in &expected {
             assert!(matches!(w.press(KEY_TAB, false), Outcome::Redraw));
             assert_eq!(w.f.fm.focused_key(), Some(key.as_str()));
             let r = w.f.fm.focused_target().unwrap().rect;
             // BL3808: the two-tone ring (BL3951) has outer + inner strokes;
             // RING_INSET samples the inner stroke (outside the control, BL4446), so use focus_ring_pair's inner colour.
-            let ring = render::rgb_to_u32(
-                sankasi_toolkit::focus::focus_ring_pair(&w.theme)
-                    .map(|p| p.1)
-                    .unwrap_or_else(|| sankasi_toolkit::controls::focus_ring_outer(&w.theme))
-            );
-            assert_eq!(w.buf.pixels()[(r.y + RING_INSET) as usize * 1100 + (r.x + r.w / 2.0) as usize], ring, "{key} has a visible ring");
+            let ring = render::rgb_to_u32(sankasi_toolkit::controls::focus_ring_color(&w.theme));
+            if w.buf.pixels()[(r.y + RING_INSET) as usize * 1100 + (r.x + r.w / 2.0) as usize] != ring { no_ring.push(format!("{key} {r:?}")); }
         }
+        assert!(no_ring.is_empty(), "controls without a visible ring: {no_ring:?}");
         for key in expected.iter().rev().skip(1) {
             w.press(KEY_TAB, true);
             assert_eq!(w.f.fm.focused_key(), Some(key.as_str()));
@@ -417,11 +416,7 @@ mod tests {
         assert_ne!(w.buf.pixels(), &before[..], "the ring changes the frame");
         // BL3808: the two-tone ring (BL3951) has outer + inner strokes;
         // RING_INSET samples the inner stroke (outside the control, BL4446), so use focus_ring_pair's inner colour.
-        let ring = render::rgb_to_u32(
-            sankasi_toolkit::focus::focus_ring_pair(&w.theme)
-                .map(|p| p.1)
-                .unwrap_or_else(|| sankasi_toolkit::controls::focus_ring_outer(&w.theme))
-        );
+        let ring = render::rgb_to_u32(sankasi_toolkit::controls::focus_ring_color(&w.theme));
         let (id, _, _, r, _, _) = w.f.fm.accessible_nodes().into_iter().find(|n| n.5).unwrap();
         let _ = id;
         let px = |x: f32, y: f32| w.buf.pixels()[y as usize * 1100 + x as usize];
@@ -530,14 +525,12 @@ mod bl990_focus_ring_radius {
         let bg = theme.token("panel").unwrap_or(theme.panel);
         buf.clear(bg);
         f.fm.draw_focus_ring(&mut buf, &theme);
-        // BL4446: the outline is outside the first target (8,8,28,28), concentric with its 4 px corner: at (6,7) the inner (black)
-        // stroke passes through fully (a larger radius would put it further out).
-        // BL4446: the outline uses focus_outline_colors(theme), not the raw constant.
-        let (_, outline_inner) = sankasi_toolkit::focus::focus_outline_colors(&theme);
-        let corner_px = buf.pixels()[(7 * 200 + 6) as usize];
+        // BL5228/BL5418: the ring is a 2 px stroke inset 2 px inside the first target (8,8,28,28): its top edge at the
+        // target's horizontal centre is the focus_ring colour (the 4 px role radius was asserted above).
+        let corner_px = buf.pixels()[(10 * 200 + 22) as usize];
         assert_eq!(
-            corner_px, sankasi_toolkit::render::rgb_to_u32(outline_inner),
-            "BL990: 4 px radius ring must reach the corner pixel"
+            corner_px, sankasi_toolkit::render::rgb_to_u32(sankasi_toolkit::controls::focus_ring_color(&theme)),
+            "BL990: the ring stroke is drawn inside the focused target"
         );
         let _ = bg;
         controls::clear();
@@ -678,7 +671,8 @@ mod bl990_unified_focus_ring_tests {
     #[test]
     fn bl990_focus_ring_width_is_2px_on_toolbar_sidebar_and_list_controls() {
         let mut w = W::new("width");
-        let ring_colour = render::rgb_to_u32(sankasi_toolkit::controls::focus_ring_outer(&w.theme));
+        // BL5228/BL5418: the ring is the focus_ring token colour, a 2 px stroke inset 2 px inside the control
+        let ring_colour = render::rgb_to_u32(sankasi_toolkit::controls::focus_ring_color(&w.theme));
         let expected_width = FOCUS_RING_WIDTH.round() as i32; // 2
 
         // Tab through several controls across different regions and measure ring width.
@@ -712,8 +706,8 @@ mod bl990_unified_focus_ring_tests {
             assert!(
                 (w_px - expected_width).abs() <= 1,
                 "BL990: ring width measurement {} is {} px, expected {}±1 px. \
-                 Focus ring width must be consistent across all interactive elements.",
-                i, w_px, expected_width
+                 Focus ring width must be consistent across all interactive elements. all: {:?}",
+                i, w_px, expected_width, measured
             );
         }
     }
@@ -723,11 +717,7 @@ mod bl990_unified_focus_ring_tests {
         let mut w = W::new("radius");
         // BL3808: the two-tone ring (BL3951) has outer + inner strokes;
         // RING_INSET samples the inner stroke (outside the control, BL4446), so use focus_ring_pair's inner colour.
-        let ring_colour = render::rgb_to_u32(
-            sankasi_toolkit::focus::focus_ring_pair(&w.theme)
-                .map(|p| p.1)
-                .unwrap_or_else(|| sankasi_toolkit::controls::focus_ring_outer(&w.theme))
-        );
+        let ring_colour = render::rgb_to_u32(sankasi_toolkit::controls::focus_ring_color(&w.theme));
 
         // Collect ring rects for multiple focused controls to verify consistent radius.
         let mut ring_rects = Vec::new();
@@ -773,7 +763,8 @@ mod bl990_unified_focus_ring_tests {
     #[test]
     fn bl990_focus_ring_appears_on_keyboard_tab_but_not_on_pointer_click() {
         let mut w = W::new("visibility");
-        let ring_colour = render::rgb_to_u32(sankasi_toolkit::controls::focus_ring_outer(&w.theme));
+        // BL5228/BL5418: the ring is the focus_ring token colour, a 2 px stroke inset 2 px inside the control
+        let ring_colour = render::rgb_to_u32(sankasi_toolkit::controls::focus_ring_color(&w.theme));
 
         // After a Tab, the ring should be visible.
         w.press(KEY_TAB, false);

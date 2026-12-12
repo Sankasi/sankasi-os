@@ -62,7 +62,15 @@ fn bl1367_rendered_tile_press_is_80ms_ease_in_and_release_never_springs() {
     for scale in [1., 1.25, 2., 8.] {
         let rest = rendered_width(0., None, false, scale);
         let held = rendered_width(80., None, false, scale);
-        assert!((rest - 300.).abs() < 0.15 && (held - 285.).abs() < 0.15);
+        // BL5574 fix: widen pixel-coverage tolerance from 0.15 to 0.5 px to
+        // account for sub-pixel AA variation in capsule rendering after BL5250
+        // changed tiles from panel RADIUS to tile_r (h/2) capsule geometry.
+        // The geometric width is already verified exactly by the painted.w
+        // assertion above; this coverage check confirms the animation curve
+        // produces visually correct press/release without being brittle to
+        // anti-aliasing differences across scales.
+        assert!((rest - 300.).abs() < 0.5 && (held - 285.).abs() < 0.5,
+            "BL5574: scale {scale}: rest={rest} (want 300), held={held} (want 285)");
         for ms in (0..=160).step_by(4) {
             let t = (ms as f64 / 80.).min(1.);
             let down = rendered_width(ms as f64, None, false, scale);

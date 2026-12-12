@@ -86,11 +86,12 @@ else
     nope "window-menu action missing wait_for_popup"
 fi
 
-# Test 10: verify switcher actions use wait_for_popup
-if grep -q 'wait_for_popup.*sankasi-switcher' "$HERE/screen-tour.sh"; then
-    ok "switcher actions use wait_for_popup"
+# Test 10: verify switcher actions wait for the switcher (BL4798: it is a compositor-drawn overlay, not a popup namespace, so
+# wait_for_popup never applied; the real state is polled by wait_switcher and the Alt is held through the key daemon, BL5589)
+if grep -q 'wait_switcher' "$HERE/screen-tour.sh" && grep -q 'alt_down_tab' "$HERE/screen-tour.sh"; then
+    ok "switcher actions wait for the switcher state with Alt held"
 else
-    nope "switcher actions missing wait_for_popup"
+    nope "switcher actions missing wait_switcher"
 fi
 
 echo ""

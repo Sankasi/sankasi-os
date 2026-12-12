@@ -128,13 +128,13 @@ mod tests {
 
     #[test]
     fn the_clock_formats_date_and_time() {
-        assert_eq!(format_clock(2, 24, 10, 9, 42), "Tue 24 Nov  09:42");
-        assert_eq!(format_clock(0, 1, 0, 23, 5), "Sun 1 Jan  23:05");
+        assert_eq!(format_clock(2, 24, 10, 9, 42), "Tue 24 Nov  9:42 AM");
+        assert_eq!(format_clock(0, 1, 0, 23, 5), "Sun 1 Jan  11:05 PM");
     }
 
     #[test]
     fn the_clock_is_live_not_the_old_placeholder() {
-        assert_ne!(clock_now(), "Tue 24 Nov  09:42");
+        assert_ne!(clock_now(), "Tue 24 Nov  9:42 AM");
         let ms = ms_to_next_minute();
         assert!((250..=60_000).contains(&ms));
     }

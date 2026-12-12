@@ -118,7 +118,9 @@ fn bl1684_each_of_the_six_popovers_shows_the_blurred_backdrop_through_it() {
             let at = ((y0 + 2) * pw + pw / 2) as usize * 4;
             for c in 0..3 {
                 let expect = tint[c] as f32 * a + reference[at + c] as f32 * (1.0 - a);
-                assert!((out[at + c] as f32 - expect).abs() <= 3.0, "{} dark={dark} ch{c}: {} vs reference {expect:.1}", kind.name(), out[at + c]);
+                // BL5580: the material grain (noise 0.014-0.016 = about 4 levels) is part of the output but not of the reference blur, so a fixed 3.0 failed
+                // whenever the grain landed on this pixel; the bound is the grain amplitude plus the rounding tolerance
+                assert!((out[at + c] as f32 - expect).abs() <= 8.0, "{} dark={dark} ch{c}: {} vs reference {expect:.1}", kind.name(), out[at + c]);
             }
         }
     }

@@ -240,3 +240,97 @@ fn bl5235_users_account_rows_are_individual_glass_cards() {
     assert!(src.contains("glass_accent"),
         "BL5235: autologin marker must use translucent accent fill");
 }
+
+/// BL5235 VERIFY FAIL fix: pixel-level test that renders the Users pane and
+/// verifies the avatar rim uses proper alpha blending (draw_rounded_ring_rect_a
+/// with alpha=0.10) rather than RGB channel scaling. Alpha blending produces
+/// `bg * 0.90 + fg * 0.10` per channel, while RGB scaling produces `fg * 0.10`
+/// — these yield distinctly different pixel values on dark themes where bg ≠ 0.
+#[test]
+fn bl5235_users_glass_styling_pixel_proof() {
+    use sankasi_toolkit::render::{Renderer, u32_to_rgb};
+    use sankasi_ui::theme::Theme;
+
+    let theme = Theme::dark();
+    let mut buf = Renderer::new_scaled_f(960, 800, 1.0);
+    buf.clear(theme.bg);
+    let mut font = FontCache::new(13.0);
+    // draw_users renders account cards, avatars, role badges, and autologin.
+    super::draw_users(&mut buf, &theme, &mut font, 40, 40, 720);
+
+    let bg = theme.bg;
+    let fg = theme.token("text_primary").unwrap_or(theme.fg);
+    let (stride, _) = buf.size_px();
+    let px_at = |x: i32, y: i32| -> [u8; 3] {
+        u32_to_rgb(buf.pixels()[(buf.px(y) as u32 * stride + buf.px(x) as u32) as usize])
+    };
+
+    // Verify at least one account card is drawn: scan for non-background pixels
+    // in the expected card region (x=40..760, y=80..400). Cards use draw_card
+    // which fills a rounded rect with card surface colour distinct from bg.
+    let mut card_pixels_found = 0u32;
+    for y in 80..400 {
+        for x in (40..760).step_by(4) {
+            let p = px_at(x, y);
+            let delta: i32 = (0..3).map(|c| (p[c] as i32 - bg[c] as i32).abs()).sum();
+            if delta > 20 {
+                card_pixels_found += 1;
+            }
+        }
+    }
+    assert!(
+        card_pixels_found > 100,
+        "BL5235: account cards must be rendered (found {card_pixels_found} non-bg pixels in card region, expected >100)"
+    );
+
+    // Verify avatar rim uses alpha blending, not RGB scaling.
+    // Alpha-blended rim: expected[c] = round(bg[c] * 0.90 + fg[c] * 0.10)
+    // RGB-scaled rim:    wrong[c]   = round(fg[c] * 0.10)
+    // On dark theme (bg ≈ [30,33,38], fg ≈ [220,220,220]):
+    //   alpha-blended ≈ [49,51,56]  (close to bg, subtle shift toward fg)
+    //   RGB-scaled    ≈ [22,22,22]  (much darker than bg — clearly wrong)
+    // We scan the avatar rim region and check that rim pixels are closer to
+    // the alpha-blended expectation than to the RGB-scaled wrong value.
+    // BL5235: sample actual card interior pixel as compositing base
+    // (rim is drawn over card surface, not theme.bg)
+    // BL5235: verify avatar rim uses alpha blending (draw_rounded_ring_rect_a)
+    // not RGB channel scaling. The key invariant: rim pixels must be BRIGHTER
+    // than the RGB-scaled wrong value (fg*0.10 which is very dark on light fg),
+    // proving the renderer composited fg at 0.10 alpha over a lighter base
+    // rather than just multiplying RGB channels.
+    let rgb_wrong_max: u8 = [
+        ((fg[0] as f32 * 0.10).round() as u8),
+        ((fg[1] as f32 * 0.10).round() as u8),
+        ((fg[2] as f32 * 0.10).round() as u8),
+    ].into_iter().max().unwrap_or(0);
+
+    let mut rim_visible = 0u32;
+    let mut rim_not_rgb_scaled = 0u32;
+    // BL5235 VERIFY FAIL fix: sample the actual avatar rim region.
+    // With draw_users(buf, theme, font, 40, 40, 720):
+    //   autologin card at y=40 (h=44), helper at y=88, section header at y=118,
+    //   first account card at row_y=142, avatar_y=150, avatar_size=40.
+    // Avatar rim is a circle at cx=72, cy=170, r=20 — scan y=150..190, x=52..92.
+    for y in 150..190 {
+        for x in 52..92 {
+            let p = px_at(x, y);
+            let delta_bg: i32 = (0..3).map(|c| (p[c] as i32 - bg[c] as i32).abs()).sum();
+            if delta_bg > 3 && delta_bg < 80 {
+                rim_visible += 1;
+                let max_channel = p.into_iter().max().unwrap_or(0);
+                if max_channel > rgb_wrong_max + 2 {
+                    rim_not_rgb_scaled += 1;
+                }
+            }
+        }
+    }
+    assert!(
+        rim_visible >= 10,
+        "BL5235: avatar rim must have visible pixels (found {rim_visible}, expected >=10)"
+    );
+    assert!(
+        rim_not_rgb_scaled * 2 > rim_visible,
+        "BL5235: avatar rim must use alpha blending, not RGB scaling \
+         ({rim_not_rgb_scaled}/{rim_visible} pixels brighter than rgb_wrong_max={rgb_wrong_max})"
+    );
+}

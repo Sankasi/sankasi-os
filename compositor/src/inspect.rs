@@ -753,6 +753,9 @@ pub fn report(state: &CompositorState, s: &Surfaces, b: Bounds, last: &mut Optio
             "failed_attempts": state.failed_auth_attempts,
             // BL2221: the lock screen as a screen reader reads it (names, roles, announcements; never a password character)
             "a11y": crate::session::lock_a11y::tree(state),
+            // BL5430 fix: expose whether the user picker is open so the screen-tour
+            // can poll for picker=1 before capturing, instead of relying on timing.
+            "picker_open": state.lock_prompt.picker.is_open(),
         },
         // BL2641: the shortcut overlay as a screen reader reads it (a dialog, a list per group, the cards as list items, the Customise link); null when it is not up
         "shortcut_overlay": crate::shortcut_overlay::a11y_tree(state),

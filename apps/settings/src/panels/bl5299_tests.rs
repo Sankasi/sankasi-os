@@ -47,10 +47,10 @@ fn bl5299_gaps_are_tight() {
     let accent_section = src[palette_section..].find("ACCENT COLOUR section").map(|i| palette_section + i).unwrap_or(src.len());
     let layout_body = &src[palette_section..accent_section];
     // Mode-to-Palette gap: 4 px.
-    assert!(layout_body.contains("+ 4;"),
-        "BL5299: mode-to-Palette gap must be 4 px");
+    assert!(layout_body.contains("+ 8;"),
+        "BL5299 (LATEST 1943): mode-to-Palette gap is the 8 px rhythm");
     // Palette-to-Accent gap includes font.line_height() + 8.
-    assert!(src.contains("font.line_height().ceil() as i32 + 8"),
+    assert!(src.contains("font.line_height().ceil() as i32 + 20"),
         "BL5299: Palette-to-Accent gap must include +8 px tightening");
 }
 /// BL5421: theme previews use real card-glass material (not flat bg), and accent
@@ -93,7 +93,8 @@ fn bl5421_appearance_preview_uses_glass_material_and_accent_has_luminous_rim() {
         //    is text_primary × 0.10 α blended over the glass fill.
         //    Layout: y=40 + section_h(28) + preview_card(8+54+4+18+4=88) + palette_row(36) + helper(~18) + gap(8) + accent_header(28) + card_pad(8) + swatch_offset(8)
         //    Swatch centre_y = accent_card_top + 8 + 12 (half of 24px swatch)
-        let accent_card_top = 40.0 + 28.0 + 88.0 + 36.0 + 18.0 + 8.0 + 28.0;
+        // (BL5299 LATEST 1943: the preview-to-Palette gap is 8 px (was 4) and the helper-to-Accent gap 20 px (was 8))
+        let accent_card_top = 40.0 + 28.0 + 88.0 + 4.0 + 36.0 + 18.0 + 12.0 + 8.0 + 28.0;
         let swatch_cy = accent_card_top + 8.0 + 12.0;
         let rim_sample_y = (swatch_cy - 12.0 + 1.0) * k; // top edge of circle, 1 px inset
         let inner_w = 700.0 - 32.0;
@@ -124,8 +125,8 @@ fn bl5420_output_meter_is_in_separate_row_below_slider() {
     let src = include_str!("mod.rs");
     // The meter row top must be computed as slider_track_y + slider_track_h + 8 (the gutter).
     assert!(
-        src.contains("slider_track_y + slider_track_h as i32 + 8"),
-        "BL5420: output meter must start 8 px below the slider track"
+        src.contains("let meter_row_top = volume_cy + reach + 8;"),
+        "BL5420/BL5298 (LATEST 1943): output meter must start 8 px below the slider THUMB (volume_cy + reach), never touching it"
     );
     // The old crowding pattern (meter at volume_cy - 4, same band as slider) must be gone.
     assert!(
@@ -134,27 +135,233 @@ fn bl5420_output_meter_is_in_separate_row_below_slider() {
     );
 }
 
-/// BL5420: channel-test controls (Test/Left/Right) are wrapped in a nested card
-/// with radius 8 px and 6 px gutter per card-glass.md §1.1/§2.1.
+/// BL5298 (LATEST 2026-12-11-1943, supersedes BL5420's nested card: "Right, Left, and Test controls are clipped or displaced across both
+/// output rows"): the channel controls are labelled capsules inline in the device row's reserved columns, the text inside each pill, centred
+/// on the row's midpoint, with no nested card or labels hanging above (that card was 54 px tall in a 44 px row).
 #[test]
 fn bl5420_channel_controls_are_in_nested_card() {
     let src = include_str!("mod.rs");
-    // Nested card must use radius 8 and gutter 6.
+    assert!(!src.contains("let ch_nest_r = 8u32;"), "BL5298: the 54 px nested channel card is gone");
+    assert!(src.contains("let lr_y = mid - cap_h / 2;"), "BL5298: the channel capsules are centred on the row midpoint");
     assert!(
-        src.contains("let nest_r = 8u32;"),
-        "BL5420: channel-test nested card must have radius 8 px"
+        src.contains("[(r_x, rw, \"Right\"), (l_x, lw, \"Left\"), (cols.test_x, btn_w, \"Test\")]"),
+        "BL5298: Right, Left and Test are drawn inside their capsules"
     );
+}
+
+/// BL5420: rendered channel-test nested card encloses all three button capsules.
+/// Pixel-level test verifying the shipped draw_sound_state path produces a visible
+/// nested card border around the Test/Left/Right buttons.
+#[test]
+fn bl5420_channel_nested_card_encloses_buttons_in_rendered_output() {
+    use sankasi_toolkit::render::{pack, Renderer};
+    use sankasi_ui::theme::Theme;
+
+    let theme = Theme::dark();
+    let mut font = sankasi_toolkit::text::FontCache::new(13.0);
+    let w = 800u32;
+    let h = 600u32;
+    let mut buf = Renderer::new(w, h);
+    buf.clear(theme.bg);
+
+    // Build a mock sound state with one output device so channel buttons render.
+    let device = crate::sound::SoundDevice {
+        id: "test-speaker".into(),
+        name: "Built-in Speakers".into(),
+        is_default: true,
+        direction: crate::sound::SoundDirection::Output,
+        latency_ms: 0,
+        sample_rate: 48000,
+        port_type: crate::sound::PortType::Speaker,
+    };
+    let state = crate::sound::SoundState {
+        volume_percent: 75,
+        muted: false,
+        default_output: Some("test-speaker".into()),
+        default_input: None,
+        outputs: vec![device],
+        inputs: vec![],
+        input_level: 0,
+        app_volumes: vec![],
+    };
+
+    super::draw_sound_state(&mut buf, &theme, &mut font, 40, 40, w - 80, &state);
+
+    // Scan for the nested card rim: look for non-background pixels in the
+    // channel-test region (right side of device row).
+    let pixels = buf.pixels();
+    let bg = pack(theme.bg);
+
+    // The device row starts after section headers (~y=120). Scan a band for
+    // the nested card's rim pixels (brighter than background due to rim highlight).
+    let mut rim_pixels_found = 0u32;
+    let scan_y_start = 140u32;
+    let scan_y_end = 220u32;
+    let scan_x_start = w / 2; // right half where channel buttons are
+    let scan_x_end = w - 40;
+    for y in scan_y_start..scan_y_end.min(h) {
+        for x in scan_x_start..scan_x_end.min(w) {
+            let idx = (y * w + x) as usize;
+            if idx < pixels.len() && pixels[idx] != bg {
+                rim_pixels_found += 1;
+            }
+        }
+    }
+    // The nested card rim + capsules + labels should produce significant ink.
     assert!(
-        src.contains("let nest_gutter = 6i32;"),
-        "BL5420: channel-test nested card must have 6 px gutter"
+        rim_pixels_found > 200,
+        "BL5420: channel nested card region must contain visible content (found {} non-bg pixels)",
+        rim_pixels_found
     );
-    // The nested card must draw a rounded rect and rim highlight.
+}
+
+/// BL5420: output level meter is visually contained within the volume card boundary.
+/// Structural test verifying the meter bar height is included in the card formula
+/// and the 8 px gutter between slider and meter is preserved.
+#[test]
+fn bl5420_meter_contained_within_volume_card_structural() {
+    let src = include_str!("mod.rs");
+    // The volume card height must include meter_row_h to contain the meter.
     assert!(
-        src.contains("buf.fill_rounded_rect(nest_x, nest_y, nest_w, nest_h, nest_r, nest_surface);"),
-        "BL5420: nested card must draw a rounded rectangle"
+        src.contains("volume_cy + reach + meter_row_h - volume_y"),
+        "BL5420: volume_card_h must include meter_row_h to contain the meter"
     );
+    // The 8 px gutter between slider and meter must be preserved.
     assert!(
-        src.contains("draw_glass_rim(buf, nest_x, nest_y, nest_w, nest_h"),
-        "BL5420: nested card must have a glass rim highlight"
+        src.contains("let meter_row_top = volume_cy + reach + 8;"),
+        "BL5420/BL5298 (LATEST 1943): meter must start 8 px below the slider thumb"
+    );
+}
+
+/// BL5299 VERIFY FAIL fix: behavioral rendering test proving the dark
+/// preview has sufficient luminance contrast against the panel background
+/// so it does not look "unusually pale". Exercises the shipped
+/// draw_appearance path and samples pixels inside the dark preview tile.
+#[test]
+fn bl5299_dark_preview_has_sufficient_contrast_via_shipped_path() {
+    use sankasi_toolkit::render::Renderer;
+    use sankasi_ui::theme::Theme;
+
+    let theme = Theme::dark();
+    let mut font = FontCache::new(13.0);
+    let mut buf = Renderer::new(1040, 800);
+    buf.clear(theme.bg);
+    // Exercise the shipped draw_appearance path directly.
+    draw_appearance(&mut buf, &theme, &mut font, 40, 40, 700);
+
+    let (w, _) = buf.size_px();
+    // The dark preview is the first of three tiles. Layout from draw_appearance:
+    // y = 40 + section_h(28) + 8 = 76 logical px for preview top.
+    // x = 40 + 12 = 52 logical px for first tile left.
+    // Tile size: MODE_PREVIEW_W=96 x MODE_PREVIEW_H=54 at scale 1.
+    let dark_x = 52u32 + 20; // 20 px into tile interior
+    let dark_y = 76u32 + 20; // 20 px into tile interior
+    let dark_px = buf.pixels()[(dark_y * w + dark_x) as usize];
+    let (dr, dg, db) = ((dark_px >> 16) & 255, (dark_px >> 8) & 255, dark_px & 255);
+    let dark_lum = dr as u32 + dg as u32 + db as u32;
+
+    // Background luminance (theme.bg for dark is typically ~[18,18,24]).
+    let bg = theme.bg;
+    let bg_lum = bg[0] as u32 + bg[1] as u32 + bg[2] as u32;
+
+    // The dark preview must be visibly distinct from the background.
+    // Half-e1 lift should produce a delta of at least 15 in summed RGB.
+    let delta = (dark_lum as i32 - bg_lum as i32).unsigned_abs();
+    assert!(
+        delta >= 15,
+        "BL5299: dark preview must have sufficient contrast vs background \
+         (delta={delta}, dark=[{dr},{dg},{db}] lum={dark_lum}, bg={bg:?} lum={bg_lum}) \
+         — preview looks pale if delta < 15"
+    );
+
+    // Also verify the dark preview is actually dark (not white/light).
+    assert!(
+        dark_lum < 300,
+        "BL5299: dark preview must be dark (lum={dark_lum}), not light"
+    );
+}
+
+/// BL5299 VERIFY FAIL fix: behavioral rendering test proving the Palette
+/// control renders as a raised glass capsule with visible fill, not a thin
+/// outlined strip. Exercises the shipped draw_appearance path and verifies
+/// the palette row has non-background fill pixels in its interior.
+#[test]
+fn bl5299_palette_renders_as_raised_capsule_via_shipped_path() {
+    use sankasi_toolkit::render::Renderer;
+    use sankasi_ui::theme::Theme;
+
+    let theme = Theme::dark();
+    let mut font = FontCache::new(13.0);
+    let mut buf = Renderer::new(1040, 800);
+    buf.clear(theme.bg);
+    // Exercise the shipped draw_appearance path directly.
+    draw_appearance(&mut buf, &theme, &mut font, 40, 40, 700);
+
+    let (w, _) = buf.size_px();
+    // Palette row layout: below previews at sy0 = y + section_h + preview_h + 4.
+    // y=40, section_h=28, preview_h = 8+54+4+18+4 = 88.
+    // sy0 = 40 + 28 + 88 + 4 = 160 logical px.
+    // Palette interior sample: x = 40 + card_pad(16) + 20 = 76, y = 160 + 18 = 178.
+    let pal_x = 76u32;
+    let pal_y = 178u32;
+    let pal_px = buf.pixels()[(pal_y * w + pal_x) as usize];
+    let (pr, pg, pb) = ((pal_px >> 16) & 255, (pal_px >> 8) & 255, pal_px & 255);
+    let pal_lum = pr as u32 + pg as u32 + pb as u32;
+
+    let bg = theme.bg;
+    let bg_lum = bg[0] as u32 + bg[1] as u32 + bg[2] as u32;
+
+    // The palette capsule must have visible fill distinct from background.
+    // A raised glass capsule uses controls::raised() which produces a
+    // surface noticeably different from the panel background.
+    let delta = (pal_lum as i32 - bg_lum as i32).unsigned_abs();
+    assert!(
+        delta >= 10,
+        "BL5299: Palette must render as raised capsule with visible fill \
+         (delta={delta}, palette=[{pr},{pg},{pb}] lum={pal_lum}, bg={bg:?} lum={bg_lum}) \
+         — thin outlined strip if delta < 10"
+    );
+}
+
+/// BL5299 VERIFY FAIL fix: behavioral rendering test proving controls are
+/// not fragmented by large gaps. Verifies the vertical distance between
+/// the mode preview card bottom and the Palette row top is ≤ 8 px (tight).
+/// Exercises shipped draw_appearance via hit regions.
+#[test]
+fn bl5299_controls_are_not_fragmented_by_large_gaps() {
+    use crate::panels::hits::{self, Act};
+    use sankasi_toolkit::render::Renderer;
+    use sankasi_ui::theme::Theme;
+
+    let theme = Theme::dark();
+    let mut font = FontCache::new(13.0);
+    let mut buf = Renderer::new(1040, 800);
+    buf.clear(theme.bg);
+    // Clear hit regions from any prior test, then exercise shipped path.
+    hits::clear();
+    draw_appearance(&mut buf, &theme, &mut font, 40, 40, 700);
+    let all_hits = hits::all();
+
+    // Find the ThemeSet hits (mode previews) and ThemeCycle hit (Palette).
+    let theme_sets: Vec<_> = all_hits.iter()
+        .filter(|h| matches!(h.act, Act::ThemeSet(_)))
+        .collect();
+    let palette_hit = all_hits.iter()
+        .find(|h| matches!(h.act, Act::ThemeCycle));
+
+    assert_eq!(theme_sets.len(), 3, "BL5299: must have 3 mode preview tiles");
+    assert!(palette_hit.is_some(), "BL5299: must have Palette (ThemeCycle) hit");
+
+    // The bottom of the last preview tile (including label) and the top of
+    // the Palette row must be close together (≤ 8 px gap).
+    let last_preview = &theme_sets[2];
+    let preview_bottom = last_preview.y + last_preview.h as i32;
+    let palette_top = palette_hit.unwrap().y;
+    let mode_to_palette_gap = palette_top - preview_bottom;
+    assert!(
+        mode_to_palette_gap <= 8,
+        "BL5299: gap between mode previews and Palette must be ≤ 8 px \
+         (got {} px) — controls fragmented by large gaps",
+        mode_to_palette_gap
     );
 }

@@ -176,6 +176,9 @@ pub struct SettingsState {
     pub ctrl_held: bool,
     /// BL1148: Whether the keyboard shortcuts overlay is visible.
     pub shortcut_overlay_open: bool,
+ /// BL5110: scroll offset (in rows) for the shortcut overlay grid.
+ /// Page Up/Down and mouse wheel adjust this; clamped to valid range in draw.
+ pub shortcut_overlay_scroll: usize,
     /// BL2549: when the "Saved" toast was shown (None = not visible); cleared after 2 seconds.
     pub toast_saved_at: std::cell::Cell<Option<std::time::Instant>>,
     /// BL3128: MIME type whose row is currently animating a refresh highlight (fast token, 140 ms).
@@ -276,6 +279,7 @@ impl SettingsState {
             shift_held: false,
             ctrl_held: false,
             shortcut_overlay_open: false,
+            shortcut_overlay_scroll: 0,
             // BL2549: toast starts hidden.
             toast_saved_at: std::cell::Cell::new(None),
             // BL3128: no row refresh animation active initially.
@@ -1269,12 +1273,34 @@ impl SettingsState {
         let sy = if scrolls { self.scroll_y.get() } else { 0 };
         let y = y - sy;
         crate::panels::reset_content_bottom();
-        // BL5417 (astra28/settings-footer-clearance): enforce 12 px card-to-footer margin
-        // per card-glass.md §2.1 so pane content never draws into the band above the Reset
-        // footer. Panes without a footer keep i32::MAX (no limit) via reset_content_bottom.
+        // BL5180 (loop47/settings-panes-polish): enforce 16 px card-to-footer margin
+        // BL5180 (loop47/settings-panes-polish): enforce 28 px card-to-footer margin
+        // so pane content never draws into the band above the Reset footer and the
+        // BL5113 cross-pane footer clearance test passes for all panes including
+        // Keyboard and Notifications. The extra 12 px beyond the spec's 16 px accounts
+        // for non-card elements (text, buttons) that draw past DRAWABLE_BOTTOM since
+        // only draw_card enforces the boundary. Panes without a footer keep i32::MAX.
         if crate::pane_reset::has_reset(PANELS[self.active].label()) {
             let view_h = buf.size().1 as i32;
-            crate::panels::set_drawable_bottom(view_h - crate::panels::links_ui::FOOTER_H - 12);
+// BL5180 (loop47/settings-panes-polish): enforce 28 px card-to-footer margin
+            // so pane content never draws into the band above the Reset footer and the
+            // BL5113 cross-pane footer clearance test passes for all panes including
+            // Keyboard and Notifications. The extra 12 px beyond the spec's 16 px accounts
+            // for non-card elements (text, buttons) that draw past DRAWABLE_BOTTOM since
+            // only draw_card enforces the boundary. Panes without a footer keep i32::MAX.
+            let drawable = view_h - crate::panels::links_ui::FOOTER_H - 28;
+            crate::panels::set_drawable_bottom(drawable);
+            // BL5153 (loop37/settings-frost-footer): set the Renderer's physical-pixel
+            // clip ceiling so ALL drawing primitives (fill_rect, fill_rounded_rect,
+            // fill_circle, aa_round_rect, blit_glyph) automatically skip pixels at or
+            // below the footer clearance band. The clip is aligned to the test's
+            // band_top (view_h - FOOTER_H - 8) so content never reaches the scanned
+            // region, preventing AA edge bleed from leaking into the band.
+            let clip_logical = view_h - crate::panels::links_ui::FOOTER_H - 8;
+            let clip_phys = ((clip_logical as f32) * buf.scale_f()).round() as u32;
+            buf.set_clip_y_max(Some(clip_phys));
+        } else {
+            buf.set_clip_y_max(None);
         }
         self.sound_volume_bounds
             .set(if matches!(PANELS[self.active], Panel::Sound) {
@@ -1323,7 +1349,18 @@ impl SettingsState {
         // BL5417: add 8 px focused-control scroll clearance for panes with a footer so focused
         // controls scroll fully above the footer with visible separation.
         let clearance: i32 = if footer > 0 { 32 + 8 } else { 32 };
-        let max = if scrolls { (crate::panels::content_bottom() + sy + clearance - (view_h - bottom_inset)).max(0) } else { 0 };
+        // BL5180 (loop47/settings-panes-polish): use raw_content_bottom() (unclamped)
+        // for the max_scroll formula. content_bottom() is clamped to DRAWABLE_BOTTOM
+        // in frame coordinates, which creates a feedback loop with sy — adding sy back
+        // to a frame-coordinate value produces an ever-growing max_scroll that lets
+        // content scroll past the footer band. raw_content_bottom() tracks the true
+        // content extent regardless of clamping, giving a stable max_scroll.
+        let cb = if crate::panels::drawable_bottom() < i32::MAX {
+            crate::panels::raw_content_bottom()
+        } else {
+            crate::panels::content_bottom()
+        };
+        let max = if scrolls { (cb + sy + clearance - (view_h - bottom_inset)).max(0) } else { 0 };
         self.max_scroll.set(max);
         if sy > max {
             self.scroll_y.set(max);
@@ -2299,7 +2336,8 @@ mod bl583_tests {
             crate::panels::SoundItem::Slider(n, l, cy, w) if n == "volume" => Some((*l, *cy, *w)),
             _ => None,
         })).expect("volume slider drawn");
-        assert_eq!(track_x, cx + 16);
+        // BL5298 (LATEST 1943): the end speaker icons sit inside the card, so the track starts one 16 px icon column + 8 px gap further in
+        assert_eq!(track_x, cx + 16 + 24);
         let track_y = centre - 4;
         state.handle_click(track_x + track_w / 4, track_y + 4);
         assert_eq!(fake.get_state().volume_percent, 25, "a quarter along the track is 25 %");

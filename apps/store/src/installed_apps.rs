@@ -149,7 +149,7 @@ pub fn exec_command(exec: &str) -> Vec<String> {
 
 /// Row and button geometry of the Installed tab (window coordinates), shared
 /// by drawing (`ui_installed`) and click handling (`StoreState::handle_click`).
-pub const SIDEBAR_W: i32 = 200;
+pub const SIDEBAR_W: i32 = 220; // BL5597
 pub const ROW_H: i32 = 64;
 pub const ROW_GAP: i32 = 8;
 pub const START_Y: i32 = 76;

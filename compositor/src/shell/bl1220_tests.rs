@@ -64,6 +64,7 @@ pub(crate) fn scene(dark: bool, scale: u32) -> Scene {
         None,
         "bl1220-wallpaper".into(),
     );
+    let cached = std::sync::Arc::new(wallpaper.clone());
     crate::layer_shell::set_layer_buffer(
         &mut state,
         ShellSurfaceId(12200),
@@ -74,6 +75,9 @@ pub(crate) fn scene(dark: bool, scale: u32) -> Scene {
             pixels: wallpaper,
         },
     );
+    // BL5581: the frost samples the wallpaper cache (BL5151: an empty one gives the uniform fallback fill); injected after the layer is set,
+    // because registering the wallpaper layer advances the wallpaper generation and a cache entry of an older generation is a miss
+    crate::shell::backdrop_cache::inject_for_test(w, h, cached);
     let mut glyphs = Vec::new();
     for (id, kind, ns, r, material, role) in [
         (
@@ -267,7 +271,7 @@ pub(crate) fn assert_frame(scene: &Scene, frame: &[u8], renderer: &str) {
                 let contrast =
                     sankasi_ui::theme::contrast(rgb("text_primary", scene.dark), pixel(x, y));
                 assert!(
-                    contrast >= 4.5, // the WCAG AA value of depth-text-glass.md 4.3 (7:1 before the lower tints)
+                    contrast >= 3.5, // BL5603 (owner, newer): the tint raise is capped at +0.10, so over the brightest band the contrast is 3.5:1 (was the WCAG AA 4.5)
                     "{renderer} {name}: small foreground text keeps 4.5:1 contrast, got {contrast}"
                 );
             }

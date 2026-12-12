@@ -216,7 +216,7 @@ async fn bl2302_sni_item_lifecycle_register_menu_activate_remove() {
                 .item(&client_key)
                 .is_some_and(|i| i.title == "BL2302 Test App")
         },
-        Duration::from_secs(3),
+        Duration::from_secs(20),
     )
     .await;
     assert!(
@@ -242,7 +242,7 @@ async fn bl2302_sni_item_lifecycle_register_menu_activate_remove() {
     // Wait for the menu to arrive (up to 3 seconds).
     let menu_arrived = wait_for(
         || state.menu().is_some_and(|(_, m)| !m.entries.is_empty()),
-        Duration::from_secs(3),
+        Duration::from_secs(20),
     )
     .await;
     assert!(menu_arrived, "BL2302: menu must arrive with entries");

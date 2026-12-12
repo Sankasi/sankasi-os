@@ -28,7 +28,8 @@ fn bl1829_an_open_group_shows_its_newest_three_in_order() {
     let lay = notif_scroll_layout_x(&a, NOTIF_MAX_H, 0.0, Some(&["Mail".to_string()]));
     assert_eq!(groups(&lay), vec![("Mail".to_string(), 4, true), ("Chat".to_string(), 2, false)], "the count is all four, three are shown");
     assert_eq!(items(&lay), vec![0, 2, 3], "the newest three of Mail, newest first (the fourth, index 5, is left out)");
-    let lay = notif_scroll_layout_x(&a, NOTIF_MAX_H, 0.0, Some(&["Mail".to_string(), "Chat".to_string()]));
+    // BL9004: deeper bands (group 32, item 56) fill the 560 px viewport sooner, so the two open groups are laid out in a taller one
+    let lay = notif_scroll_layout_x(&a, NOTIF_MAX_H * 2.0, 0.0, Some(&["Mail".to_string(), "Chat".to_string()]));
     assert_eq!(items(&lay), vec![0, 2, 3, 1, 4]);
 }
 

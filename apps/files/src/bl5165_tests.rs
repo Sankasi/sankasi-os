@@ -16,10 +16,9 @@ fn bl5165_files_declares_card_material_for_sidebar_and_content() {
 
     // The sidebar card region must use MATERIAL_SIDEBAR (material 0) for heavy frost
     assert!(
-        main_rs.contains("sankasi_toolkit::vibrancy::MATERIAL_SIDEBAR"),
-        "BL5313: Files sidebar must declare vibrancy region with MATERIAL_SIDEBAR \
-         (material 0) for heavily frosted backdrop per defect/38-motion-reduced. \
-         Found no MATERIAL_SIDEBAR usage in apps/files/src/main.rs.",
+        // BL5165/BL5164 (newer than BL5313): the sidebar card is MATERIAL_CARD (frosted card with clear gutters), see the next test.
+        main_rs.contains("sb_card_x as i32, sb_card_y as i32, sb_card_w, sb_card_h, sankasi_toolkit::vibrancy::MATERIAL_CARD"),
+        "BL5165: the Files sidebar card must declare a MATERIAL_CARD vibrancy region.",
     );
 
     // The content card region must use MATERIAL_CARD (material 4)

@@ -108,12 +108,14 @@ fn closing_a_window_forgets_everything_about_it() {
 #[test]
 fn tile_zones_split_the_usable_area_and_the_right_and_bottom_take_the_odd_pixel() {
     let a = r(10, 20, 1001, 801);
-    assert_eq!(tile_rect(TileZone::LeftHalf, a), r(10, 20, 500, 801));
-    assert_eq!(tile_rect(TileZone::RightHalf, a), r(510, 20, 501, 801));
-    assert_eq!(tile_rect(TileZone::TopLeft, a), r(10, 20, 500, 400));
-    assert_eq!(tile_rect(TileZone::TopRight, a), r(510, 20, 501, 400));
-    assert_eq!(tile_rect(TileZone::BottomLeft, a), r(10, 420, 500, 401));
-    assert_eq!(tile_rect(TileZone::BottomRight, a), r(510, 420, 501, 401));
+    // BL3160 inset every zone by the 8 px margin; BL5585 (BL5434) gives the halves a shared 8 px gutter (4 px each side)
+    // inset area: x 18, y 28, 985 x 785; half 492, the right and bottom parts take the odd pixel
+    assert_eq!(tile_rect(TileZone::LeftHalf, a), r(18, 28, 488, 785));
+    assert_eq!(tile_rect(TileZone::RightHalf, a), r(514, 28, 489, 785));
+    assert_eq!(tile_rect(TileZone::TopLeft, a), r(18, 28, 492, 392));
+    assert_eq!(tile_rect(TileZone::TopRight, a), r(510, 28, 493, 392));
+    assert_eq!(tile_rect(TileZone::BottomLeft, a), r(18, 420, 492, 393));
+    assert_eq!(tile_rect(TileZone::BottomRight, a), r(510, 420, 493, 393));
 }
 
 #[test]

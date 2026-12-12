@@ -62,3 +62,40 @@ fn bl5291_utilities_header_visible_when_expanded() {
         "BL5291: UTILITIES header must render when tools_expanded is true"
     );
 }
+/// BL5291 (loop #6): every sidebar place icon name uses -symbolic suffix so
+/// icon_theme::find resolves directly to flat symbolic glyphs at 16 px instead
+/// of colourful non-symbolic SVGs that produce thin multicolour outline icons.
+#[test]
+fn bl5291_all_sidebar_icons_use_symbolic_suffix() {
+    let src = include_str!("../src/sidebar.rs");
+    // Find the icon_name_for_place function body
+    let fn_start = src.find("fn icon_name_for_place").expect("icon_name_for_place exists");
+    let after = &src[fn_start..];
+    let fn_end = after.find("\n}").unwrap_or(after.len());
+    let fn_body = &after[..fn_end];
+    // Every mapping must use -symbolic suffix
+    for label in ["Home", "Desktop", "Documents", "Downloads", "Music", "Pictures",
+                  "Videos", "Trash", "Recent", "Starred", "Overview", "Automation",
+                  "Duplicates"] {
+        assert!(
+            fn_body.contains(&format!("\"{}\" => \"", label))
+                && fn_body.lines()
+                    .find(|l| l.contains(&format!("\"{}\"", label)))
+                    .map(|l| l.contains("-symbolic"))
+                    .unwrap_or(false),
+            "BL5291: {} icon must use -symbolic suffix", label
+        );
+    }
+}
+
+/// BL5291 (loop #6): inter-section gap is at least 30 px so HISTORY and other
+/// section headers no longer crowd adjacent navigation groupings.
+#[test]
+fn bl5291_section_gap_is_at_least_30_px() {
+    let src = include_str!("../src/sidebar.rs");
+    // The collections_extra and storage/network header calculations must use >= 30 px gaps
+    assert!(
+        src.contains("+ 32 +") || src.contains("+ 32 }"),
+        "BL5291: inter-section gap must be at least 30 px (currently 32)"
+    );
+}

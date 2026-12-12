@@ -220,10 +220,11 @@ pub struct Layout {
 
 pub fn layout(width: i32, cards: usize) -> Layout {
     // BL2391: scope pills sit adjacent to the search field on the same row; "Show advanced" is beside them.
-    let search_w = (width - 2 * PAD).clamp(200, 520);
+    // BL5290: increased gap between search field and scope pills for less dense toolbar appearance
+    let search_w = (width - 2 * PAD).clamp(200, 480);
     let search = (PAD, 52, search_w, 36);
-    let scope_x = PAD + search_w + 8;
-    let scope = [(scope_x, 57, 90, 26), (scope_x + 98, 57, 96, 26)];
+    let scope_x = PAD + search_w + 16;
+    let scope = [(scope_x, 57, 90, 26), (scope_x + 106, 57, 96, 26)];
     // BL2015: the starting actions have their own place above the sections, so filling a section never moves them
     let actions = (PAD, 96);
     let continue_y = 134 + ACTIONS_H + 12;
@@ -406,14 +407,20 @@ pub fn draw(st: &HomeState, recents: &[Entry], selected: Option<usize>, search_a
             sankasi_toolkit::elevation::shadow(buf, theme, 1, x + cx, y + cy, cw, ch, 12.0, card_hover(i));
         }
         buf.fill_rounded_rect(x + cx, y + cy, cw as u32, ch as u32, 12, surface);
-        if let Some(bmp) = icons.get("folder", 24, accent) {
+        // BL5290: folder icon uses theme-aware hue color for visibility on bright surfaces (not accent which fades on cream)
+        let folder_color = theme.icon_hue("blue").map(|(top, _)| top).unwrap_or(accent);
+        if let Some(bmp) = icons.get("folder", 24, folder_color) {
             blit_icon(buf, &bmp, x + cx + 14, y + cy + 14);
         }
         let name = crate::view::fit_cell_text(font, &c.name, cw - 56 - 10);
+        // BL5290: use text_primary token for filenames to ensure contrast on cream/white card surfaces
+        let text_primary = theme.token("text_primary").unwrap_or(fg);
         let b1 = sankasi_toolkit::text::baseline_for_row(font, y + cy + 8, 24);
-        sankasi_toolkit::text::draw_text_baseline(buf, font, x + cx + 48, b1, &name, fg);
+        sankasi_toolkit::text::draw_text_baseline(buf, font, x + cx + 48, b1, &name, text_primary);
+        // BL5290: metadata uses text_secondary for readable contrast (not muted which can be too faint)
+        let text_secondary = theme.token("text_secondary").unwrap_or(muted);
         let b2 = sankasi_toolkit::text::baseline_for_row(font, y + cy + 32, 24);
-        sankasi_toolkit::text::draw_text_baseline(buf, font, x + cx + 48, b2, &c.files_label(), muted);
+        sankasi_toolkit::text::draw_text_baseline(buf, font, x + cx + 48, b2, &c.files_label(), text_secondary);
         crate::controls::add(x + cx, y + cy, cw as u32, ch as u32, crate::controls::Act::Place(c.path.to_string_lossy().into_owned(), c.name.clone()));
     }
     // Recent files
@@ -421,7 +428,8 @@ pub fn draw(st: &HomeState, recents: &[Entry], selected: Option<usize>, search_a
         let b = sankasi_toolkit::text::baseline_for_row(of, y + l.recent_y, HEADING_LINE as u32);
         sankasi_toolkit::text::draw_text_baseline(buf, of, x + PAD, b, "RECENT FILES", muted);
     });
-    let rows_fit = ((height - l.rows_y - 40) / RECENT_ROW_H).max(0) as usize;
+    // BL5290: reserve 56 px for the footer (32 px footer + 24 px clearance) so recent rows never reach beyond the main inset
+    let rows_fit = ((height - l.rows_y - 56) / RECENT_ROW_H).max(0) as usize;
     // BL3404: empty-state layout uses shared constants from sankasi-toolkit::anim so Files,
     // Music and Photos are pixel-aligned within 2 px. Icon 64×64 text_tertiary, headline 20 px
     // w600 text_primary 16 px below, body 13 px text_secondary 8 px below, button 36 px tall
@@ -477,15 +485,25 @@ pub fn draw(st: &HomeState, recents: &[Entry], selected: Option<usize>, search_a
             sankasi_toolkit::controls::draw_selected_row_surface(buf, theme, x + PAD / 2, ry + 2, width - PAD, RECENT_ROW_H - 4, sankasi_toolkit::controls::spec::radius("selection"));
         }
         let icon = crate::view::icon_for_entry(e);
-        if let Some(bmp) = icons.get(&icon, 24, fg) {
+        // BL5290: file icons use theme-aware hue for visibility on bright backgrounds
+        let icon_color = if e.is_dir {
+            theme.icon_hue("blue").map(|(top, _)| top).unwrap_or(fg)
+        } else {
+            fg
+        };
+        if let Some(bmp) = icons.get(&icon, 24, icon_color) {
             blit_icon(buf, &bmp, x + PAD, ry + (RECENT_ROW_H - 24) / 2);
         }
-        let b1 = sankasi_toolkit::text::baseline_for_row(font, ry + 4, 22);
-        let b2 = sankasi_toolkit::text::baseline_for_row(font, ry + 26, 22);
+        // BL5290: metadata rows use body-size (13 px) line height for readability instead of cramped 22 px
+        let b1 = sankasi_toolkit::text::baseline_for_row(font, ry + 4, 24);
+        let b2 = sankasi_toolkit::text::baseline_for_row(font, ry + 28, 24);
         let bw = font.measure(&r.badge).ceil() as i32 + 16;
         let text_w = width - PAD - 24 - 12 - bw - PAD - 12;
-        sankasi_toolkit::text::draw_text_baseline(buf, font, x + PAD + 36, b1, &crate::view::fit_cell_text(font, &r.name, text_w), fg);
-        sankasi_toolkit::text::draw_text_baseline(buf, font, x + PAD + 36, b2, &crate::view::fit_cell_text(font, &r.location, text_w), muted);
+        // BL5290: filenames use text_primary for contrast on cream/white surfaces
+        let text_primary = theme.token("text_primary").unwrap_or(fg);
+        let text_secondary = theme.token("text_secondary").unwrap_or(muted);
+        sankasi_toolkit::text::draw_text_baseline(buf, font, x + PAD + 36, b1, &crate::view::fit_cell_text(font, &r.name, text_w), text_primary);
+        sankasi_toolkit::text::draw_text_baseline(buf, font, x + PAD + 36, b2, &crate::view::fit_cell_text(font, &r.location, text_w), text_secondary);
         let (bx, by) = (x + width - PAD - bw, ry + (RECENT_ROW_H - 22) / 2);
         buf.fill_rounded_rect(bx, by, bw as u32, 22, 11, sankasi_toolkit::anim::mix(theme.bg, accent, 0.22));
         let bb = sankasi_toolkit::text::baseline_for_row(font, by, 22);

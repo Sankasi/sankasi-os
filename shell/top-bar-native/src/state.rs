@@ -173,6 +173,9 @@ pub struct State {
     /// BL3120: unread notifications Do Not Disturb is holding back (the Control Center tile's badge), and the tiles' moving visuals.
     pub dnd_suppressed: u32,
     pub cc_visuals: crate::cc_visuals::CcVisuals,
+    /// BL5211: the network button's connected-state animation (filled white circle ↔ clear glass),
+    /// eased over 140 ms standard ease per card-glass.md §5.1; instant under Reduce Motion.
+    pub net_connected: crate::cc_visuals::Fade,
     /// The DND state the notification popover last drew, and when it changed (the switch knob slides over 140 ms).
     pub dnd_drawn: bool,
     pub dnd_motion: crate::motion::HighlightTransition,
@@ -388,6 +391,14 @@ pub struct State {
     pub net_link_hover: Option<crate::motion::HighlightTransition>,
     /// Theme generations (docs/design/theme-generation.md): our object on the compositor's global, and the generation told and not yet acked.
     pub theme_obj: Option<sankasi_toolkit::theme_gen::proto::sankasi_theme_v1::SankasiThemeV1>,
+    /// BL5169 (owner/card-glass-adopt-shell-cards): vibrancy manager for
+    /// declaring frost regions on popup surfaces (NC/CC cards). The manager
+    /// creates per-surface vibrancy objects that tell the compositor where
+    /// to apply backdrop blur under card_glass_fill regions.
+    pub vibrancy_mgr: Option<sankasi_toolkit::vibrancy::proto::sankasi_vibrancy_manager_v1::SankasiVibrancyManagerV1>,
+    /// Active vibrancy objects bound to popup surfaces; cleaned up when
+    /// the popup closes.
+    pub vibrancy_objects: Vec<(sankasi_toolkit::vibrancy::proto::sankasi_vibrancy_v1::SankasiVibrancyV1, wayland_client::protocol::wl_surface::WlSurface)>,
     pub theme_pending: Option<u32>,
     /// BL1815: the calendar's month buttons' hover fades (previous, next).
     pub cal_nav_hover: [Option<crate::motion::HighlightTransition>; 2],
@@ -984,6 +995,14 @@ impl State {
             .bind::<sankasi_toolkit::theme_gen::proto::sankasi_theme_manager_v1::SankasiThemeManagerV1, _, _>(&qh, 1..=1, ())
             .ok()
             .map(|m| m.get_theme(&qh, ()));
+        // BL5169 (owner/card-glass-adopt-shell-cards): bind the vibrancy
+        // manager so popup surfaces can declare frost regions for NC/CC
+        // cards. The compositor applies backdrop blur under declared regions.
+        // BL5169: store the vibrancy manager so popup surfaces can create
+        // per-surface vibrancy objects declaring frost regions for NC/CC cards.
+        let vibrancy_mgr = globals
+            .bind::<sankasi_toolkit::vibrancy::proto::sankasi_vibrancy_manager_v1::SankasiVibrancyManagerV1, _, _>(&qh, 1..=1, ())
+            .ok();
         let registry = RegistryState::new(&globals);
         let compositor = CompositorState::bind(&globals, &qh)
             .context("bind compositor")?;
@@ -1141,6 +1160,8 @@ impl State {
             temp_profile: None,
             net_link_hover: None,
             theme_obj,
+            vibrancy_mgr,
+            vibrancy_objects: Vec::new(),
             theme_pending: None,
             cal_nav_hover: [None, None],
             super_pressed: false,
@@ -1241,6 +1262,9 @@ hub_workspace_indices: vec![0],
             dnd_schedule: None,
             dnd_suppressed: 0,
             cc_visuals: crate::cc_visuals::CcVisuals::new(std::time::Instant::now()),
+            // BL5211: network connected-state animation starts at 0.0 (inactive / clear glass);
+            // retargeted to 1.0 when connectivity becomes Connected, back to 0.0 otherwise.
+            net_connected: crate::cc_visuals::Fade::new(0.0, 140.0, true, std::time::Instant::now()),
             dnd_drawn: false,
             dnd_motion: crate::motion::HighlightTransition::settled(false, std::time::Instant::now()),
             popup_dismissed_this_batch: false,
@@ -2370,6 +2394,17 @@ impl Dispatch<wl_pointer::WlPointer, ()> for State {
 /// Evdev keycodes: 1=Escape, 28=Enter, 103=Up, 108=Down.
 impl Dispatch<sankasi_toolkit::theme_gen::proto::sankasi_theme_manager_v1::SankasiThemeManagerV1, ()> for State {
     fn event(_: &mut Self, _: &sankasi_toolkit::theme_gen::proto::sankasi_theme_manager_v1::SankasiThemeManagerV1, _: sankasi_toolkit::theme_gen::proto::sankasi_theme_manager_v1::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
+}
+
+/// BL5169 (owner/card-glass-adopt-shell-cards): vibrancy protocol objects
+/// are client-side only — the compositor sends no events back. This Dispatch
+/// impl satisfies the wayland-client requirement for bound objects.
+impl Dispatch<sankasi_toolkit::vibrancy::proto::sankasi_vibrancy_v1::SankasiVibrancyV1, ()> for State {
+    fn event(_: &mut Self, _: &sankasi_toolkit::vibrancy::proto::sankasi_vibrancy_v1::SankasiVibrancyV1, _: sankasi_toolkit::vibrancy::proto::sankasi_vibrancy_v1::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
+}
+
+impl Dispatch<sankasi_toolkit::vibrancy::proto::sankasi_vibrancy_manager_v1::SankasiVibrancyManagerV1, ()> for State {
+    fn event(_: &mut Self, _: &sankasi_toolkit::vibrancy::proto::sankasi_vibrancy_manager_v1::SankasiVibrancyManagerV1, _: sankasi_toolkit::vibrancy::proto::sankasi_vibrancy_manager_v1::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
 }
 
 impl Dispatch<sankasi_toolkit::theme_gen::proto::sankasi_theme_v1::SankasiThemeV1, ()> for State {
@@ -3975,6 +4010,14 @@ impl State {
                     "host status: wifi_adapter={} wifi_on={} wired={} speed={:?} battery={} tooltip={:?}",
                     h.wifi_adapter, h.wifi_on, h.wired_connected, h.wired_speed_mbps, h.battery_available, h.network_tooltip
                 ));
+                // BL5211: retarget the network button's connected-state animation
+                // so the filled white circle ↔ clear glass transition eases over
+                // 140 ms instead of switching instantly.
+                {
+                    let now = std::time::Instant::now();
+                    let connected = matches!(self.system.connectivity, crate::bar::ConnectivityState::Connected);
+                    self.net_connected.retarget(if connected { 1.0 } else { 0.0 }, now, self.theme.reduce_motion);
+                }
                 self.dirty = true;
                 if self.popup.is_some() {
                     self.popup_dirty = true;
@@ -5338,7 +5381,10 @@ impl State {
                 // Open sign-in page) shown while the joined network has no internet.
                 let rec = self.net_status.overlay().is_some() && self.wifi_networks.iter().any(|n| n.3);
                 let c = self.wifi_networks.iter().filter(|n| n.3).count();
-                let lay = pd::wifi_layout_recovery(st, c, self.wifi_networks.len() - c, sub, rec);
+                // BL5407 fix: hit-testing must account for capsule offset so click targets
+ // align with the painted network rows below the state capsules.
+ let cap_off = pd::wifi_capsule_offset(&self.net_status);
+ let lay = pd::wifi_layout_recovery(st, c, self.wifi_networks.len() - c, sub, rec, cap_off);
                 let (sx, sy, sw, sh) = pd::wifi_switch_rect(pw as f32);
                 let has_switch = self.system.wifi_adapter;
                 if has_switch && x >= sx - 6.0 && x <= sx + sw + 6.0 && y >= sy - 6.0 && y <= sy + sh + 6.0 {
@@ -5370,13 +5416,12 @@ impl State {
                             .spawn();
                         self.close_popup();
                     } else {
-                        // BL5162 (loop37/menubar-extras): Run diagnostics launches the
-                        // network diagnostics tool so the user can troubleshoot connectivity
-                        // issues directly from the Wi-Fi popover without opening Settings.
+                        // BL5162 (loop37/menubar-extras): Run diagnostics opens Network
+                        // Settings so the user can troubleshoot connectivity directly
+                        // from the Wi-Fi popover. Uses open_settings instead of spawning
+                        // a nonexistent network diagnostics binary.
                         crate::debug::log("popup click Wi-Fi run diagnostics");
-                        let _ = std::process::Command::new("sankasi-network-diagnostics")
-                            .stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null())
-                            .spawn();
+                        self.open_settings("--network");
                         self.close_popup();
                     }
                 } else if lay.airplane.contains(y) {

@@ -56,7 +56,8 @@ fn bl5097_no_device_state_is_a_broad_frosted_surface() {
     assert_eq!((cx, cw), (pad, 200.0 - pad * 2.0), "BL5097: the card spans the popover's inner width");
     assert!(ch >= 90.0, "BL5097: the card is broad (96 px), got {ch}");
     let mid = px(&pm, cx + cw / 2.0, cy + ch / 2.0);
-    assert!(mid[3] > 200, "BL5097: the frosted card is drawn: {mid:?}");
+    // BL5609 (newer): frosted glass, translucent
+    assert!(mid[3] > 60, "BL5097: the frosted card is drawn: {mid:?}");
     // the Sound settings… link starts under the card on both the painter and the height maths
     let link = crate::popover_data::volume_link(&crate::popover_data::PopupContent::default());
     assert!(link.top >= crate::draw::volume_no_device_end(200.0) - 0.5,

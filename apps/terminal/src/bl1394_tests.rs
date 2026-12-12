@@ -177,6 +177,8 @@ fn bl1394_composed_traffic_lights_live_above_the_dedicated_tab_strip() {
             ..Default::default()
         });
         state.windows_dark = dark;
+        // the window open animation starts transparent; the test reads the settled frame
+        state.display_modes.reduced_motion = true;
         state.cursor_position = (-100.0, -100.0);
         let id = WindowId(1394);
         let rect = Rect {
@@ -234,7 +236,7 @@ fn bl1394_composed_traffic_lights_live_above_the_dedicated_tab_strip() {
                 "measure real coloured traffic-light pixels above tabs"
             );
         }
-        let separator = sankasi_toolkit::anim::mix(theme.token("titlebar").unwrap_or(theme.panel), theme.token("divider").unwrap_or(theme.line), titlerow::bottom_divider_alpha(&theme) as f32 / 255.0);
+        let separator = sankasi_toolkit::anim::mix(theme.token("surface").unwrap_or(theme.panel), theme.token("divider").unwrap_or(theme.line), titlerow::bottom_divider_alpha(&theme) as f32 / 255.0); // the strip is `surface` (BL5222/BL5292)  // BL5222/BL5292 (newer than BL4108): the strip is the flat `surface` token (frosted on the glass pass), not `titlebar`
         let y = rect.y as u32 + tabs::tab_bar_h() - 1;
         let i = ((y * 960 + rect.x as u32 + 400) * 4) as usize;
         assert!(

@@ -23,6 +23,8 @@ fn bl1429_light_theme_top_bar_uses_title_bar_f6f7f9() {
         let margin = (2.0 * scale) as u32;
         for y in margin..ph - margin {
             for x in margin..pw - margin {
+                // BL5286: the bar's lower corners are rounded (10 px radius), clear outside the arc
+                if y as f32 >= ph as f32 - 10.0 * scale && ((x as f32) < 10.0 * scale || x as f32 >= pw as f32 - 10.0 * scale) { continue; }
                 let p = frame.pixel(x, y).unwrap();
                 assert_eq!(
                     [p.red(), p.green(), p.blue(), p.alpha()],
@@ -51,6 +53,8 @@ fn bl1429_light_bar_inactive_also_uses_title_bar_f6f7f9() {
     let margin = (2.0 * scale) as u32;
     for y in margin..ph - margin {
         for x in margin..pw - margin {
+            // BL5286: the bar's lower corners are rounded (10 px radius), clear outside the arc
+            if y as f32 >= ph as f32 - 10.0 * scale && ((x as f32) < 10.0 * scale || x as f32 >= pw as f32 - 10.0 * scale) { continue; }
             let p = frame.pixel(x, y).unwrap();
             assert_eq!(
                 [p.red(), p.green(), p.blue(), p.alpha()],

@@ -20,6 +20,8 @@ mod bl4581_tests;
 #[cfg(test)]
 mod bl5222_tests;
 mod bl5292_tests;
+#[cfg(test)]
+mod bl5292b_tests;
 
 mod a11y;
 mod blocks;
@@ -1277,13 +1279,13 @@ fn main() {
                 // Clear gutters per docs/design/card-glass.md §2.1: 12 px left/right,
                 // 8 px top (below tab bar divider), 12 px bottom.
                 let (rw, rh) = renderer.size();
-                let grid_top = tabs::grid_top() as i32;
-                let card_x = 12i32;
-                let card_y = grid_top;
-                let card_w = (rw as i32 - 24).max(0) as u32;
-                let card_h = (rh as i32 - grid_top - 12).max(0) as u32;
+                let (card_x, card_y, card_w, card_h) = terminal_card_rect(rw, rh);
                 if card_w > 0 && card_h > 0 {
-                    window.set_vibrancy(&[(card_x, card_y, card_w, card_h, sankasi_toolkit::vibrancy::MATERIAL_BODY)]);
+                    // BL5292: the tab strip is declared chrome glass too, so header and body are both frosted by the compositor
+                    window.set_vibrancy(&[
+                        (0, 0, rw, tabs::tab_bar_h(), sankasi_toolkit::vibrancy::MATERIAL_CHROME),
+                        (card_x, card_y, card_w, card_h, sankasi_toolkit::vibrancy::MATERIAL_BODY),
+                    ]);
                 } else {
                     window.set_vibrancy(&[]);
                 }
@@ -1577,6 +1579,8 @@ const STRIP_GLYPH: u32 = 14; // BL4511: reduced from 20 px so split icons do not
 // dense enough that wallpaper detail is fully suppressed behind text-heavy
 // regions while still reading as frosted glass rather than an opaque slab.
 const BACKING_TERMINAL_CANVAS: f32 = 0.82;
+/// BL5292: the tab strip's frost on the glass pass (alpha of the neutral tint): the chrome band, lighter than the canvas wash.
+const BACKING_STRIP_GLASS: f32 = 0.62;
 
 /// BL4406: the strip buttons' tooltip appears after the same 400 ms rest the tab tooltip uses.
 const STRIP_TOOLTIP_DELAY: std::time::Duration = std::time::Duration::from_millis(400);
@@ -1593,6 +1597,15 @@ fn jump_rect(w: u32, h: u32) -> (i32, i32, u32, u32) {
 
 fn draw_strip_buttons(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, tabs: &TabManager, tab_bar_bg: [u8; 3]) {
     draw_strip_buttons_in(buf, theme, font, tabs, tab_bar_bg, tabs::tab_bar_h());
+}
+
+/// BL5292: the joined capsule behind the two split buttons (x, y, w, h), logical px: 28 px tall, centred in the strip, spanning both 32 px
+/// targets (the hit rects are unchanged) with a 2 px inset at each end.
+pub(crate) fn split_group_rect(w: u32, bar_h: u32) -> (i32, i32, u32, u32) {
+    let (sx, _, _, _) = tabs::strip_button_rect_in(w, tabs::StripButton::SplitStacked, bar_h);
+    let (px, _, pw, _) = tabs::strip_button_rect_in(w, tabs::StripButton::Split, bar_h);
+    let h = 28u32;
+    (sx + 2, (bar_h as i32 - h as i32) / 2, (px + pw as i32 - 2 - (sx + 2)) as u32, h)
 }
 
 /// BL2019: the strip buttons in a strip `bar_h` tall.
@@ -1625,17 +1638,26 @@ fn draw_strip_buttons_in(buf: &mut Renderer, theme: &Theme, font: &mut FontCache
         // capsule with no glyph at the strip's far right — the review's "unexplained blank
         // control". Only its hover/tooltip handling stays in this loop.
         let is_new_tab = button == tabs::StripButton::NewTab;
-        if !is_new_tab {
-            let capsule_fill = theme.token("hover").unwrap_or(theme.hover);
-            let capsule_border = theme.token("border").unwrap_or(theme.mut_);
-            sankasi_toolkit::controls::aa_round_rect(buf, x as f32, y as f32, bw as f32, bh as f32, 6.0, capsule_border);
-            sankasi_toolkit::controls::aa_round_rect(buf, x as f32 + 1.0, y as f32 + 1.0, bw as f32 - 2.0, bh as f32 - 2.0, 5.0, capsule_fill);
+        // BL5292 (11-terminal, 2026-12-11-1732): the two split buttons are ONE joined glass capsule (a segmented control: one frosted
+        // body, one liquid edge, a hairline between the halves), drawn once with the first of them, so they read as a single control of
+        // the strip's own material, not two detached bordered tiles at the far right.
+        if button == tabs::StripButton::SplitStacked {
+            let (gx, gy, gw, gh) = split_group_rect(w, bar_h);
+            let r = gh as f32 / 2.0;
+            let fg = theme.token("fg").unwrap_or(theme.fg);
+            sankasi_toolkit::controls::aa_round_rect_a(buf, gx as f32, gy as f32, gw as f32, gh as f32, r, fg, 0.10);
+            sankasi_toolkit::controls::aa_round_rect_a(buf, gx as f32 + 1.0, gy as f32 + 1.0, gw as f32 - 2.0, gh as f32 - 2.0, r - 1.0, fg, 0.06);
+            sankasi_toolkit::glass::liquid_rim(buf, gx, gy, gw, gh, r as u32);
+            sankasi_toolkit::glass::liquid_bottom_shadow(buf, gx, gy, gw, gh, r as u32);
+            let (dx, _, _, _) = tabs::strip_button_rect_in(w, tabs::StripButton::Split, bar_h);
+            buf.fill_rect_alpha(dx - 2, gy + 6, 1, gh.saturating_sub(12), fg, (0.18f32 * 255.0).round() as u8);
         }
         if is_hovered {
             let focus_ring = theme.token("accent").unwrap_or([53, 105, 189]);
             sankasi_toolkit::controls::aa_round_rect(buf, x as f32 - 2.0, y as f32 - 2.0, bw as f32 + 4.0, bh as f32 + 4.0, 8.0, focus_ring);
             sankasi_toolkit::controls::aa_round_rect(buf, x as f32, y as f32, bw as f32, bh as f32, 6.0, hover_fill);
         }
+        let _ = is_new_tab;
         // BL4406: NewTab's + glyph is drawn in titlerow::draw_bar; only split buttons get their SVG icons here
         if !svg.is_empty() {
             if let Some(icon) = sankasi_toolkit::icons::svg_icon(svg, STRIP_GLYPH, buf.scale(), ink) {
@@ -1749,6 +1771,23 @@ pub fn draw_drop_overlay(buf: &mut Renderer, theme: &Theme, font: &mut FontCache
     }
 }
 
+/// BL5292 (11-terminal, 2026-12-11-1732: "the tab strip, split controls and body feel like separate material systems"): on the glass pass the strip's
+/// fill is a frosted band of the canvas's own family (BACKING_STRIP_GLASS, a little lighter than the canvas wash so the header still reads as chrome
+/// over ONE material), not an opaque slab; the opaque pass keeps the flat `surface` token `flat` (BL5222).
+fn strip_glass_fill(theme: &Theme, flat: [u8; 3]) -> [u8; 3] {
+    sankasi_toolkit::window_focus::glass_tint(theme, BACKING_STRIP_GLASS).unwrap_or(flat)
+}
+
+/// BL5292: the corner radius of the terminal body card.
+pub(crate) const TERMINAL_CARD_R: u32 = 12;
+
+/// BL5292: the terminal body card (x, y, w, h) in a window `w` x `h`: 12 px gutters at the sides and the bottom, below the strip's 8 px gutter
+/// (card-glass.md 2.1), the same rect the window declares to the compositor as its body vibrancy region.
+pub(crate) fn terminal_card_rect(w: u32, h: u32) -> (i32, i32, u32, u32) {
+    let top = tabs::grid_top() as i32;
+    (12, top, (w as i32 - 24).max(0) as u32, (h as i32 - top - 12).max(0) as u32)
+}
+
 /// `draw_frame` with the eased tab hover (`hover` = the tab the pointer is over, `now` = the frame time).
 fn draw_frame_hover(
     buf: &mut Renderer,
@@ -1771,7 +1810,19 @@ fn draw_frame_hover(
     // BL4443/BL4716/BL5222: prior increases; BL4117-locked ANSI palette hexes are untouched.
     if let Some(wash) = sankasi_toolkit::window_focus::glass_tint(theme, BACKING_TERMINAL_CANVAS) {
         let (bw, bh) = buf.size();
-        buf.fill_rect(0, tabs::tab_bar_h() as i32, bw, bh.saturating_sub(tabs::tab_bar_h()), wash);
+        // BL5292 (loop 62: "matte charcoal, no delicate rims or floating depth"): the body is a rounded glass CARD inset by the card-glass gutters
+        // the compositor frosts (12 px at the sides and the bottom), not a full-bleed slab: the gutters show the window's own saturated frost,
+        // the card has the BL5590 liquid edge (specular upper rim, lower inner shadow) and a soft light falling from its top edge.
+        let (cx, cy, cw, ch) = terminal_card_rect(bw, bh);
+        if cw > 0 && ch > 0 {
+            buf.fill_rounded_rect(cx, cy, cw, ch, TERMINAL_CARD_R, wash);
+            for i in 0..56i32 {
+                let t = 1.0 - i as f32 / 56.0;
+                buf.fill_rect_alpha(cx + 6, cy + 1 + i, cw.saturating_sub(12), 1, [255, 255, 255], (255.0 * 0.07 * t * t).round() as u8);
+            }
+            sankasi_toolkit::glass::liquid_rim(buf, cx, cy, cw, ch, TERMINAL_CARD_R);
+            sankasi_toolkit::glass::liquid_bottom_shadow(buf, cx, cy, cw, ch, TERMINAL_CARD_R);
+        }
     }
 
     // Draw tab bar at top (28 px logical height per look-and-feel).
@@ -1781,7 +1832,9 @@ fn draw_frame_hover(
     // tint made it blend into the backdrop and lose definition. Window chrome
     // rim and shadow are applied separately below via liquid_rim / liquid_bottom_shadow.
     let tab_bar_bg = theme.token("surface").unwrap_or(theme.panel);
-    draw_strip_layer(buf, theme, font, tabs, tab_bar_bg, hover, now);
+    // BL5292: the split controls sit right after the + button (the strip's tab group), not at the window's far right
+    tabs::set_split_anchor(Some(tabs.new_tab_rect(buf.size().0).0 + tabs::NEW_TAB_SIZE as i32 + 8));
+    draw_strip_layer(buf, theme, font, tabs, strip_glass_fill(theme, tab_bar_bg), hover, now);
     // BL5105: the strip's 1 px lower edge — the `border` token at 40 % over the strip
     // (`tab_strip_separator`), drawn just under the band so the chrome reads as its own
     // layer distinct from the working area below it.
@@ -1999,8 +2052,8 @@ mod tests {
         let config = TermConfig::default();
         let tabs = TabManager::new(&config);
         draw_frame(&mut buf, &theme, &mut font, &tabs);
-        let tb = theme.token("titlebar").expect("titlebar role");
-        assert_eq!(tb, [0x19, 0x1D, 0x23]);
+        let tb = theme.token("surface").expect("titlebar role");  // BL5222/BL5292 (newer than BL4108): the strip is the flat `surface` token (frosted on the glass pass), not `titlebar`
+        assert_eq!(tb, [0x15, 0x18, 0x1D]); // BL5222 (newer): the strip is the `surface` token
         let px = |x: usize, y: usize| buf.pixels()[y * 800 + x];
         // empty strip area right of the tabs, above the separator row. BL4406: the strip's button group is
         // wider now (32 px targets), so sample clear of it.
@@ -2078,7 +2131,7 @@ mod tests {
             let cx = inset + i * tab_w + tab_w - 15;
             let idx = ((cy * w) + cx) as usize;
             let px = pixels[idx];
-            let tab_fill = if i == 2 { sel } else { sankasi_toolkit::render::rgb_to_u32(theme.token("titlebar").unwrap_or(theme.panel)) };
+            let tab_fill = if i == 2 { sel } else { sankasi_toolkit::render::rgb_to_u32(theme.token("surface").unwrap_or(theme.panel)) };  // BL5222/BL5292 (newer than BL4108): the strip is the flat `surface` token (frosted on the glass pass), not `titlebar`
             if i == 2 {
                 assert_ne!(px, tab_fill, "BL651: the active tab's close button centre must be ink");
             } else {
@@ -3757,7 +3810,7 @@ mod tests {
         let mut buf = Renderer::new(800, 600);
         draw_frame(&mut buf, &theme, &mut font, &tabs);
 
-        let strip = theme.token("titlebar").unwrap_or(theme.panel);
+        let strip = theme.token("surface").unwrap_or(theme.panel);  // BL5222/BL5292 (newer than BL4108): the strip is the flat `surface` token (frosted on the glass pass), not `titlebar`
         let soft = tab_strip_separator(&theme, strip);
         let sep_color = rgb_to_u32(soft);
         let (w, _h) = buf.size();
@@ -3783,7 +3836,7 @@ mod tests {
             tabs.new_tab(&config);
         }
         let font = FontCache::with_family(config.font_size, &config.font_family);
-        let strip = theme.token("titlebar").unwrap_or(theme.panel);
+        let strip = theme.token("surface").unwrap_or(theme.panel);  // BL5222/BL5292 (newer than BL4108): the strip is the flat `surface` token (frosted on the glass pass), not `titlebar`
         (theme, tabs, font, Renderer::new(800, 600), strip)
     }
 
@@ -3932,7 +3985,8 @@ mod tests {
         let (theme, tabs, mut font, mut buf, _strip) = strip_fixture(1);
         draw_frame(&mut buf, &theme, &mut font, &tabs);
         let bg = rgb_to_u32(theme.token("bg").unwrap_or(theme.bg));
-        for y in tabs::tab_bar_h()..tabs::grid_top() {
+        // BL5105 (newer): the strip's 1 px lower edge is row tab_bar_h; the inset below it is plain background
+        for y in tabs::tab_bar_h() + 1..tabs::grid_top() {
             for x in 0..300 {
                 assert_eq!(at(&buf, x, y), bg, "inset row y={y} x={x} is plain background");
             }
@@ -4174,7 +4228,7 @@ mod tests {
         let theme = Theme::dark();
         let config = TermConfig::default();
         // the strip wears the `titlebar` role (BL700), not the terminal background: "non-bg" means non-strip
-        let bg = rgb_to_u32(theme.token("titlebar").unwrap_or(theme.panel));
+        let bg = rgb_to_u32(theme.token("surface").unwrap_or(theme.panel));  // BL5222/BL5292 (newer than BL4108): the strip is the flat `surface` token (frosted on the glass pass), not `titlebar`
 
         // One tab: strip must have meaningful non-bg content.
         let mut tabs1 = TabManager::new(&config);
@@ -4229,7 +4283,7 @@ mod tests {
         let theme = Theme::dark();
         let config = TermConfig::default();
         // The strip wears the `titlebar` role (BL700); "non-bg" means non-strip-background.
-        let bg = rgb_to_u32(theme.token("titlebar").unwrap_or(theme.panel));
+        let bg = rgb_to_u32(theme.token("surface").unwrap_or(theme.panel));  // BL5222/BL5292 (newer than BL4108): the strip is the flat `surface` token (frosted on the glass pass), not `titlebar`
         let strip_h = tabs::tab_bar_h();
         let w = 800u32;
 
@@ -4528,6 +4582,9 @@ mod bl4710_tests;
 #[path = "bl4716_tests.rs"]
 mod bl4716_tests;
 #[cfg(test)]
+#[path = "bl5292_card_tests.rs"]
+mod bl5292_card_tests;
+#[cfg(test)]
 mod batch47_tests;
 #[cfg(test)]
 mod bl4122_tests;
@@ -4748,7 +4805,8 @@ mod bl4416_glass_tests {
         assert!(see > frame.len() / 2, "{see} of {} are not opaque", frame.len());
         // the body is a denser wash than the plain acrylic: some alpha there, but not opaque
         let mid = frame[400 * 1280 + 640] >> 24;
-        assert!(mid > 40 && mid < 200, "the body wash alpha is {mid}");
+        // BL5292 (newer): the canvas backing is 0.82 (alpha ~209), still translucent
+        assert!(mid > 40 && mid < 230, "the body wash alpha is {mid}");
         if let Ok(p) = std::env::var("SANKASI_DUMP_GLASS") {
             std::fs::write(p, frame.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>()).unwrap();
         }
@@ -5113,6 +5171,110 @@ mod bl5188_tests {
             "BL5413: accent line y-offset must be TAB_H - 2 (2 px from bottom)");
         assert!(section.lines().any(|l| l.trim().contains("body_w as u32, 2, ink.accent")),
             "BL5413: accent line height must be 2 px");
+    }
+
+    /// BL5413 VERIFY FAIL fix: pixel-level rendering test calling the shipped
+    /// draw_frame_hover path with a patterned wallpaper backdrop, verifying
+    /// wallpaper hue is visible through the canvas wash whilst prompt text
+    /// maintains ≥ 4.5:1 WCAG contrast. Previous tests only checked material
+    /// constants, duplicated divider drawing, or inspected source strings —
+    /// none exercised the shipped render path with a real backdrop.
+    #[test]
+    fn bl5413_rendered_canvas_shows_wallpaper_hue_with_prompt_contrast() {
+        use crate::tabs::TabManager;
+        use sankasi_toolkit::render::{Renderer, u32_to_rgb};
+        use sankasi_toolkit::text::FontCache;
+        use sankasi_ui::theme::Theme;
+
+        let theme = Theme::dark();
+        let mut font = FontCache::new(13.0);
+        let config = crate::config::TermConfig::default();
+        let tabs = TabManager::new(&config);
+        let w: u32 = 800;
+        let h: u32 = 600;
+        let mut buf = Renderer::new(w, h);
+
+        // Pre-fill with a saturated blue/orange checkerboard wallpaper so
+        // any hue transmission through the glass canvas is measurable.
+        let pixels = buf.pixels_mut();
+        for y in 0..h {
+            for x in 0..w {
+                let i = (y * w + x) as usize; // BL5292: the buffer is u32 pixels (the byte index overran it)
+                let checker = ((x / 48) + (y / 48)) % 2;
+                if checker == 0 {
+                    pixels[i] = sankasi_toolkit::render::rgb_to_u32([30, 60, 180]); // blue
+                } else {
+                    pixels[i] = sankasi_toolkit::render::rgb_to_u32([200, 120, 40]); // orange
+                }
+            }
+        }
+
+        // Set glass key so the chrome pass applies liquid_rim (matching runtime).
+        sankasi_toolkit::window_focus::set_glass_key(Some([8, 8, 10]));
+
+        // Call the SHIPPED draw_frame_hover — this clears with window_canvas,
+        // applies glass_tint wash at BACKING_TERMINAL_CANVAS density, draws
+        // tab strip with flat surface, chrome with rim, and cell content.
+        super::draw_frame_hover(&mut buf, &theme, &mut font, &tabs, None, std::time::Instant::now());
+
+        let pixels = buf.pixels();
+        let (bw, _) = buf.size_px();
+        let tab_h = crate::tabs::tab_bar_h() as u32;
+
+        // PROOF 1: Wallpaper hue transmission — sample canvas pixels and verify
+        // they carry blue/orange tint from the wallpaper, not just grey. A pure
+        // grey veil would have R≈G≈B; hue transmission means channel imbalance.
+        let mut hue_samples: Vec<(i32, i32, i32)> = Vec::new();
+        for sy in 0..8u32 {
+            for sx in 0..8u32 {
+                let px_x = 80 + sx * 70;
+                let px_y = tab_h + 60 + sy * 50;
+                if px_x < w && px_y < h {
+                    let idx = px_y as usize * bw as usize + px_x as usize;
+                    if idx < pixels.len() {
+                        let px = u32_to_rgb(pixels[idx]);
+                        hue_samples.push((px[0] as i32, px[1] as i32, px[2] as i32));
+                    }
+                }
+            }
+        }
+        assert!(!hue_samples.is_empty(), "BL5413: must have canvas samples");
+        // Average channel values across samples.
+        let avg_r: f64 = hue_samples.iter().map(|s| s.0 as f64).sum::<f64>() / hue_samples.len() as f64;
+        let avg_g: f64 = hue_samples.iter().map(|s| s.1 as f64).sum::<f64>() / hue_samples.len() as f64;
+        let avg_b: f64 = hue_samples.iter().map(|s| s.2 as f64).sum::<f64>() / hue_samples.len() as f64;
+        // Hue transmission: max channel spread > 8 proves colour bleed-through
+        // (a neutral grey wash would have spread ≈ 0).
+        let spread = (avg_r.max(avg_g).max(avg_b) - avg_r.min(avg_g).min(avg_b)) as f64;
+        assert!(spread > 8.0,
+            "BL5413: canvas must transmit wallpaper hue (channel spread={:.1}, \
+             avg RGB=({:.0},{:.0},{:.0})); grey veil has spread ≈ 0",
+            spread, avg_r, avg_g, avg_b);
+
+        // PROOF 2: Prompt text contrast — render "$ " into the active tab's
+        // buffer area and verify ≥ 4.5:1 WCAG contrast against the washed canvas.
+        // Feed text into the tab so draw_frame_hover renders it.
+        // (TabManager::new creates one empty tab; we feed text post-render since
+        // draw_frame_hover already ran. Instead, sample the canvas wash colour
+        // and compute contrast against text_primary directly.)
+        let bg_px = u32_to_rgb(pixels[((tab_h + 200) as usize * bw as usize + 400)]);
+        let text_colour = theme.token("text_primary").unwrap_or(theme.fg);
+        let relative_luminance = |c: [u8; 3]| -> f64 {
+            let linearize = |v: u8| -> f64 {
+                let s = v as f64 / 255.0;
+                if s <= 0.03928 { s / 12.92 } else { ((s + 0.055) / 1.055).powf(2.4) }
+            };
+            0.2126 * linearize(c[0]) + 0.7152 * linearize(c[1]) + 0.0722 * linearize(c[2])
+        };
+        let l_bg = relative_luminance(bg_px);
+        let l_text = relative_luminance(text_colour);
+        let ratio = (l_text.max(l_bg) + 0.05) / (l_text.min(l_bg) + 0.05);
+        assert!(ratio >= 4.5,
+            "BL5413: prompt text contrast must be ≥ 4.5:1 against canvas wash, \
+             got {:.2}:1 (text={:?}, bg={:?})",
+            ratio, text_colour, bg_px);
+
+        sankasi_toolkit::window_focus::set_glass_key(None);
     }
 }
 

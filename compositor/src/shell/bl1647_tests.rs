@@ -8,7 +8,8 @@ const W: u32 = 960;
 const H: u32 = 640;
 /// Premultiplied 60 % tint of three distinct glass surfaces.
 const A: u8 = 153;
-const TINTS: [[u8; 3]; 3] = [[20, 30, 40], [60, 20, 20], [20, 60, 20]];
+// BL5127/BL5137 raised the blur cap to three levels (MAX_BLUR_DEPTH), so the flattened surface is the FOURTH
+const TINTS: [[u8; 3]; 4] = [[20, 30, 40], [60, 20, 20], [20, 60, 20], [60, 60, 20]];
 
 fn scene(surfaces: usize) -> CompositorState {
     let mut s = CompositorState::new(OutputConfig {
@@ -44,18 +45,19 @@ fn px(frame: &[u8], x: u32, y: u32) -> [u8; 3] {
 }
 
 #[test]
+#[serial_test::serial(glass_state)]
 fn bl1647_three_stacked_glass_surfaces_issue_two_blur_passes_and_the_third_is_flattened_on_the_cpu_frame() {
     glass::clear_glass_cache();
     glass::reset_blur_passes();
-    let two = capture_screenshot(&scene(2)).unwrap();
-    assert_eq!(glass::blur_passes(), 2, "two glass levels: two passes");
+    let two = capture_screenshot(&scene(3)).unwrap();
+    assert_eq!(glass::blur_passes(), 3, "three glass levels: three passes (the cap)");
     glass::clear_glass_cache();
     glass::reset_blur_passes();
-    let three = capture_screenshot(&scene(3)).unwrap();
-    assert_eq!(glass::blur_passes(), 2, "the third surface adds no blur pass");
+    let three = capture_screenshot(&scene(4)).unwrap();
+    assert_eq!(glass::blur_passes(), 3, "the fourth surface adds no blur pass");
     // the third's backdrop is the second's output: its translucent pixel composites straight over the two-surface frame
     let (p2, p3) = (px(&two, PROBE.0, PROBE.1), px(&three, PROBE.0, PROBE.1));
-    let t = TINTS[2];
+    let t = TINTS[3];
     for c in 0..3 {
         let src = (t[c] as u32 * A as u32 / 255) as f32;
         let expected = src + p2[c] as f32 * (255.0 - A as f32) / 255.0;
@@ -72,6 +74,7 @@ fn bl1647_three_stacked_glass_surfaces_issue_two_blur_passes_and_the_third_is_fl
 }
 
 #[test]
+#[serial_test::serial(glass_state)]
 fn bl1647_one_and_two_glass_surfaces_still_blur_once_each_and_separate_glass_does_not_nest() {
     glass::clear_glass_cache();
     glass::reset_blur_passes();
@@ -90,12 +93,14 @@ fn bl1647_one_and_two_glass_surfaces_still_blur_once_each_and_separate_glass_doe
 }
 
 #[test]
+#[serial_test::serial(glass_state)]
 fn bl1647_the_gpu_renderer_blurs_two_levels_at_most() {
     use crate::gpu::{GlContext, GpuCompositor, OffscreenTarget, Target};
     let Ok(ctx) = GlContext::new(None) else { eprintln!("BL1647: no EGL context; GPU half skipped"); return };
     let Ok(target) = OffscreenTarget::new(&ctx.gl, W, H) else { return };
     let Ok(mut gpu) = GpuCompositor::new(ctx, Target::Offscreen(target), (W, H), true) else { return };
     gpu.frame(&scene(3), true, 0).unwrap();
-    assert!(gpu.blurs <= 2, "three stacked glass surfaces: {} GPU blurs", gpu.blurs);
+    // BL5127/BL5137 raised the cap to MAX_BLUR_DEPTH = 3 levels, on the GPU as on the CPU frame
+    assert!(gpu.blurs <= glass::MAX_BLUR_DEPTH as u64, "three stacked glass surfaces: {} GPU blurs", gpu.blurs);
     assert!(gpu.blurs >= 1, "the first levels still blur");
 }

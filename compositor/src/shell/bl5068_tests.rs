@@ -73,6 +73,8 @@ fn state(light: bool) -> CompositorState {
         ShellSurfaceId(1),
         ClientBufferPixels { width: W, height: H, scale: 1, pixels: wallpaper() },
     );
+    // BL5601 (owner rule BL5147): window glass samples the CACHED wallpaper, blurred as the real cache blurs it (never the live frame)
+    crate::shell::backdrop_cache::inject_for_test(W, H, std::sync::Arc::new(crate::shell::backdrop_cache::blur_wallpaper_for_test(&wallpaper(), W, H)));
     let wid = WindowId(1);
     crate::windows::add_window(&mut s, wid, "Files".into(), WIN, "org.sankasi.files".into());
     s.motion.active.remove(&wid);

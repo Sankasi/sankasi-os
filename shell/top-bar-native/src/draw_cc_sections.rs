@@ -91,7 +91,8 @@ pub(super) fn draw_quick_sections_animated(
         } else if !enabled && focus == cc::FOCUS_VOLUME {
             // BL5120: volume tile is unavailable when there is no output device;
             // the row shows the shared honest wording and a link to Sound settings.
-            format!("{} · Sound", sankasi_audio_state::NO_OUTPUT_DEVICE)
+            // BL5604: the Output device card below already says "No output device"; the volume row says what to do, not the same words twice
+            "Unavailable · open Sound settings".to_string()
         } else if focus == cc::FOCUS_VOLUME && data.muted {
             "Muted".into()
         } else {
@@ -153,17 +154,9 @@ pub(super) fn draw_quick_sections_animated(
         if focused {
             draw_cc_focus_outline(pm, &group, cc::RADIUS, theme.fg, 0.95, scale);
         }
-        fill_rounded_rect(
-            pm,
-            group.x,
-            group.y,
-            group.w,
-            group.h,
-            cc::RADIUS,
-            hover,
-            0.95,
-            scale,
-        );
+        // BL5604: the output and battery cards are the family's glass cards, not dark `hover` slabs at 0.95
+        let _ = hover;
+        popover_glass_card(pm, group.x, group.y, group.w, group.h, cc::RADIUS, theme, scale);
         draw_text_centred_weight_tr(
             text,
             pm,

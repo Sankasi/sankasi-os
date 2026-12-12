@@ -195,7 +195,8 @@ fn bl2188_clock_renders_sharply_at_all_scales() {
         let f = lock_frame(&state, w, h, bs);
 
         let cy = 300 * bs;
-        let clock_y = cy - 160 * bs;
+        let _ = cy;
+        let clock_y = (h as f32 * 0.085) as u32 + 50 * bs; // BL5600: the shared painter's clock
         let band_half = 24 * bs;
         let cx = 400 * bs;
 

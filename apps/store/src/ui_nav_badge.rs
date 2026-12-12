@@ -116,11 +116,11 @@ pub fn draw(
     let height = width.max(BADGE_MIN_SIZE);
     let radius = (height as f32) / 2.0;
 
-    // Position: right-aligned in the sidebar nav row, vertically centred on the row.
-    // The existing call site passes (sb_x, sb_y); the Updates row is at y + 112.
-    let row_y = y + 112;
-    let left = x + 188 - width + BADGE_OFFSET;
-    let top = row_y + (28 - height) / 2 + BADGE_OFFSET;
+    // Position: right-aligned in the v3 sidebar's Updates row (browse_model::v3_nav_rows, BL5597), vertically centred on it.
+    // The call site passes the sidebar origin (sb_x, sb_y).
+    let (_, row) = crate::browse_model::v3_nav_rows()[5];
+    let left = x + row.0 + row.2 - 8 - width;
+    let top = y + row.1 + (row.3 - height) / 2;
 
     let face = theme.token("accent").unwrap_or(theme.accent);
     let ink = theme.token("accent_fg").unwrap_or(theme.accent_fg);

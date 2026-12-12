@@ -83,7 +83,8 @@ mod tests {
             (&SECTION_HEADING,   16.0, 24.0, 600),
             // BL5185: LIST_FILENAME weight raised to 600 for stronger hierarchy.
             (&LIST_FILENAME,     13.0, 20.0, 600),
-            (&METADATA,          11.0, 17.0, 400),
+            // BL5290: metadata raised from 11/400 to 12/18/500 for readability on frosted card surfaces
+            (&METADATA,          12.0, 18.0, 500),
             (&TOOLBAR_LABEL,     12.0, 18.0, 500),
             (&SIDEBAR_ROW,       12.0, 18.0, 500),
             (&MENU_ITEM,         13.0, 20.0, 400),

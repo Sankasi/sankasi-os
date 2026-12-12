@@ -310,11 +310,14 @@ fn bl2632_ctrl_comma_is_bound_and_does_not_collide() {
 #[test]
 fn bl2632_thumbnail_sizes_give_the_grid_small_medium_and_large_tiles() {
     use crate::view::*;
-    assert!(!large_tiles(), "Medium is the default");
-    let medium = (grid_card_w(), grid_card_h(), grid_icon());
-    assert_eq!(medium, (160, 110, 48));
+    // BL5285: the default grid icon is 64 px, i.e. the Large tile
+    assert!(large_tiles(), "Large is the default (BL5285)");
+    assert_eq!((grid_card_w(), grid_card_h(), grid_icon()), (200, 138, 64));
     let (_d, mut w) = prefs_win();
     w.draw();
+    assert!(w.click(&Act::PrefsThumb(1)));
+    let medium = (grid_card_w(), grid_card_h(), grid_icon());
+    assert_eq!(medium, (160, 110, 48));
     assert!(w.click(&Act::PrefsThumb(2)));
     assert!(large_tiles(), "the Large stop switches the grid to the large tile");
     assert_eq!((grid_card_w(), grid_card_h(), grid_icon()), (200, 138, 64), "design: Large 200 x 138, icon 64");
@@ -324,4 +327,5 @@ fn bl2632_thumbnail_sizes_give_the_grid_small_medium_and_large_tiles() {
     assert!(w.click(&Act::PrefsThumb(1)));
     assert!(!large_tiles(), "Medium returns to the normal tile");
     assert_eq!((grid_card_w(), grid_card_h(), grid_icon()), medium);
+    assert!(w.click(&Act::PrefsThumb(2)), "leave the default (Large) the way the test found it");
 }

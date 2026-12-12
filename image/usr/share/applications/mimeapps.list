@@ -1,0 +1,31 @@
+[Default Applications]
+# BL5569: Sankasi default handlers for image, video, and audio MIME types.
+# Image Viewer handles raster images; Photos handles photo library browsing;
+# Music handles audio playback. These defaults ensure Files opens images
+# with Image Viewer on double-click and the launcher shows all three apps.
+
+# Image types → Image Viewer (single-image viewing)
+image/png=sankasi-image-viewer.desktop
+image/jpeg=sankasi-image-viewer.desktop
+image/bmp=sankasi-image-viewer.desktop
+image/gif=sankasi-image-viewer.desktop
+image/webp=sankasi-image-viewer.desktop
+image/tiff=sankasi-image-viewer.desktop
+image/svg+xml=sankasi-image-viewer.desktop
+image/x-icon=sankasi-image-viewer.desktop
+
+# Audio types → Music (audio playback and library)
+audio/flac=sankasi-music.desktop
+audio/mpeg=sankasi-music.desktop
+audio/aac=sankasi-music.desktop
+audio/mp4=sankasi-music.desktop
+audio/ogg=sankasi-music.desktop
+audio/x-wav=sankasi-music.desktop
+audio/x-vorbis+ogg=sankasi-music.desktop
+audio/x-flac=sankasi-music.desktop
+
+# Video types → Image Viewer (basic video preview; no dedicated video player yet)
+video/mp4=sankasi-image-viewer.desktop
+video/webm=sankasi-image-viewer.desktop
+video/x-matroska=sankasi-image-viewer.desktop
+video/ogg=sankasi-image-viewer.desktop

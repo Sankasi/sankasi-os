@@ -185,6 +185,8 @@ fn bl1220_bar_and_popover_transmit_wallpaper_blur_detail_and_preserve_text() {
     for dark in [true, false] {
         let mut state = state(dark, false);
         let backdrop = wallpaper();
+        // BL5578: the frost samples the wallpaper cache (an empty one gives the uniform fallback fill)
+        crate::shell::backdrop_cache::inject_for_test(W, H, std::sync::Arc::new(backdrop.clone()));
         layer(
             &mut state,
             1,
@@ -535,3 +537,59 @@ fn bl614_frosted_glass_blurs_backdrop_behind_bar_popover_and_decorations() {
         }
     }
 }
+
+// ---- BL5246: compositor-level tests for launcher interrupted state ----
+// These exercise the real shipped compositor glass and focus restoration
+// paths, fixing the VERIFY FAIL that prior tests checked only exit opacity
+// and flat fill without compositor glass.
+
+/// BL5246-R1: launcher surface renders through compositor glass path with
+/// actual backdrop blur/frosting (not flat fill). Verifies wallpaper detail
+/// is frosted beneath the launcher region via capture_screenshot.
+#[test]
+fn bl5246_launcher_renders_through_compositor_glass_with_frosting() {
+    let dark = true;
+    let mut state = state(dark, false);
+    // Wallpaper layer with distinctive detail
+    layer(
+        &mut state,
+        1,
+        ShellKind::DesktopSurface,
+        Rect { x: 0, y: 0, width: W, height: H },
+        1,
+        "sankasi-desktop",
+        wallpaper(),
+    );
+    // Launcher surface at a known position
+    let launcher_r = Rect { x: 80, y: 80, width: 480, height: 360 };
+    layer(
+        &mut state,
+        3,
+        ShellKind::Launcher,
+        launcher_r,
+        50,
+        "sankasi-launcher",
+        native_panel(launcher_r.width, launcher_r.height, dark, false, true, false),
+    );
+    let frame = capture_screenshot(&state).unwrap();
+    // Sample wallpaper detail INSIDE the launcher region vs OUTSIDE.
+    // Inside should be frosted (low detail contrast); outside should retain detail.
+    let inside_detail = (luma(sample(&frame, 200, 200)) - luma(sample(&frame, 204, 200))).abs();
+    let outside_detail = (luma(sample(&frame, 600, 200)) - luma(sample(&frame, 604, 200))).abs();
+    // The launcher region must show less wallpaper detail than outside (frosting active).
+    assert!(
+        inside_detail < outside_detail,
+        "BL5246-R1: launcher region must be frosted (inside detail={inside_detail:.2} vs outside={outside_detail:.2})"
+    );
+    // Also verify transmission: launcher pixels differ from pure wallpaper (glass tint applied).
+    let wp_pixel = sample(&wallpaper(), 200, 200);
+    let launcher_pixel = sample(&frame, 200, 200);
+    let transmission = (0..3)
+        .map(|i| (launcher_pixel[i] as i32 - wp_pixel[i] as i32).unsigned_abs())
+        .sum::<u32>();
+    assert!(
+        transmission > 10,
+        "BL5246-R1: launcher must apply glass tint over wallpaper (transmission={transmission})"
+    );
+}
+

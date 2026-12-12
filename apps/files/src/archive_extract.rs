@@ -209,63 +209,48 @@ fn cstr(b: &[u8]) -> String {
     String::from_utf8_lossy(&b[..b.iter().position(|c| *c == 0).unwrap_or(b.len())]).into_owned()
 }
 
-fn extract_tar<R: Read>(mut r: R, sink: &mut Sink) -> Result<(), String> {
-    let mut next_name: Option<String> = None;
-    let mut next_link: Option<String> = None;
-    let mut h = [0u8; 512];
-    loop {
-        match r.read_exact(&mut h) {
-            Ok(()) => {}
-            // an archive that just ends is fine; one whose compressed data is damaged is not
-            Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => return Ok(()),
-            Err(e) => return Err(format!("The archive is damaged and was not extracted ({e})")),
-        }
-        if h.iter().all(|b| *b == 0) {
-            return Ok(());
-        }
-        let size = octal(&h[124..136]);
-        let flag = h[156];
-        let padded = size.div_ceil(512) * 512;
-        if matches!(flag, b'L' | b'K' | b'x') && size <= 65536 {
-            let mut data = vec![0u8; padded as usize];
-            r.read_exact(&mut data).map_err(|e| e.to_string())?;
-            data.truncate(size as usize);
-            match flag {
-                b'L' => next_name = Some(cstr(&data)),
-                b'K' => next_link = Some(cstr(&data)),
-                _ => {
-                    for rec in String::from_utf8_lossy(&data).split('\n') {
-                        if let Some((_, kv)) = rec.split_once(' ') {
-                            if let Some(p) = kv.strip_prefix("path=") {
-                                next_name = Some(p.to_string());
-                            } else if let Some(p) = kv.strip_prefix("linkpath=") {
-                                next_link = Some(p.to_string());
-                            }
-                        }
-                    }
-                }
+/// BL5568: extract a tar archive using the `tar` crate for proper GNU and
+/// PAX extended header support (long paths, long names, sparse files, etc.).
+/// The previous manual parser failed on modern archives like VS Code's
+/// official .tar.gz releases that use PAX headers. Safety checks (path
+/// traversal, symlink escape, size/entry caps) are still enforced via Sink.
+fn extract_tar<R: Read>(r: R, sink: &mut Sink) -> Result<(), String> {
+    let mut archive = tar::Archive::new(r);
+    archive.set_overwrite(false);
+    archive.set_preserve_permissions(false);
+    let entries = archive.entries().map_err(|e| format!("The archive is damaged and was not extracted ({e})"))?;
+    for entry in entries {
+        let mut entry = entry.map_err(|e| format!("The archive is damaged and was not extracted ({e})"))?;
+        let path = entry.path().map_err(|e| e.to_string())?.to_string_lossy().to_string();
+        let header = entry.header();
+        let mode = header.mode().unwrap_or(0o644);
+        match header.entry_type() {
+            tar::EntryType::Regular | tar::EntryType::GNUSparse => {
+                // Read file contents through the entry (which implements Read).
+                // The tar crate auto-drains unconsumed bytes at end of iteration.
+                sink.place(&path, Kind::File, mode, &mut entry)?;
             }
-            continue;
+            tar::EntryType::Directory => {
+                sink.place(&path, Kind::Dir, mode, &mut std::io::empty())?;
+            }
+            tar::EntryType::Symlink => {
+                let link = header.link_name().map_err(|e| e.to_string())?
+                    .map(|l| l.to_string_lossy().to_string())
+                    .unwrap_or_default();
+                sink.place(&path, Kind::Symlink(link), mode, &mut std::io::empty())?;
+            }
+            tar::EntryType::Link => {
+                let link = header.link_name().map_err(|e| e.to_string())?
+                    .map(|l| l.to_string_lossy().to_string())
+                    .unwrap_or_default();
+                sink.place(&path, Kind::Hardlink(link), mode, &mut std::io::empty())?;
+            }
+            _ => {
+                sink.skip(&path, "this kind of entry is not extracted");
+            }
         }
-        let name = next_name.take().unwrap_or_else(|| {
-            let (n, p) = (cstr(&h[0..100]), cstr(&h[345..500]));
-            if p.is_empty() { n } else { format!("{p}/{n}") }
-        });
-        let mode = octal(&h[100..108]) as u32;
-        let link = next_link.take().unwrap_or_else(|| cstr(&h[157..257]));
-        let mut body = (&mut r).take(size);
-        match flag {
-            0 | b'0' => sink.place(&name, Kind::File, mode, &mut body)?,
-            b'5' => sink.place(&name, Kind::Dir, mode, &mut std::io::empty())?,
-            b'2' => sink.place(&name, Kind::Symlink(link), mode, &mut std::io::empty())?,
-            b'1' => sink.place(&name, Kind::Hardlink(link), mode, &mut std::io::empty())?,
-            _ => sink.skip(&name, "this kind of entry is not extracted"),
-        }
-        // drain what the entry did not consume, plus the block padding
-        std::io::copy(&mut body, &mut std::io::sink()).map_err(|e| e.to_string())?;
-        drop(body);
-        std::io::copy(&mut (&mut r).take(padded - size), &mut std::io::sink()).map_err(|e| e.to_string())?;
     }
+    Ok(())
 }
 
 fn extract_zip(file: std::fs::File, sink: &mut Sink) -> Result<(), String> {
@@ -688,6 +673,37 @@ mod tests {
             assert_eq!(std::fs::read_to_string(dirs[0].join(out)).unwrap(), want, "{name}");
             assert!(m.op_notice.as_deref().unwrap().starts_with("Extracted 1 file"));
         }
+    }
+
+    /// BL5568: extract_tar uses the `tar` crate which handles GNU and PAX
+    /// extended headers (long paths, long names) that the previous manual
+    /// parser could not. A tar.gz with a PAX long-name entry must extract
+    /// successfully and produce the expected file.
+    #[test]
+    fn bl5568_tar_crate_handles_pax_long_names() {
+        use std::io::Write;
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path();
+        // Build a tar.gz with a file whose name exceeds 100 bytes (triggers PAX header).
+        let long_name = "a".repeat(120) + ".txt";
+        let mut builder = tar::Builder::new(Vec::new());
+        let data = b"BL5568 pax test content";
+        let mut header = tar::Header::new_gnu();
+        header.set_size(data.len() as u64);
+        header.set_mode(0o644);
+        header.set_cksum();
+        builder.append_data(&mut header, &long_name, &data[..]).unwrap();
+        let tar_bytes = builder.into_inner().unwrap();
+        let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        gz.write_all(&tar_bytes).unwrap();
+        let gz_bytes = gz.finish().unwrap();
+        std::fs::write(root.join("pax-long.tar.gz"), &gz_bytes).unwrap();
+        let dest = root.join("pax-out");
+        std::fs::create_dir_all(&dest).unwrap();
+        let report = extract(root.join("pax-long.tar.gz").as_path(), &dest, false)
+            .expect("BL5568: tar crate must handle PAX long names in .tar.gz");
+        assert!(report.files >= 1, "BL5568: at least one file must be extracted from PAX tar.gz");
+        assert!(dest.join(&long_name).exists(), "BL5568: long-name file must exist after extraction");
     }
 
     #[test]

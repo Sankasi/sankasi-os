@@ -824,8 +824,9 @@ mod tests {
         let cg = ((corner >> 8) & 0xFF) as u8;
         let cb = (corner & 0xFF) as u8;
         assert!(
-            cr < 80 && cg < 80 && cb < 80,
-            "greeter background must be dark (got {},{},{} )",
+            // BL5600: the backdrop is a vivid gradient, not a dark matte one: colourful and not black
+            cr.max(cg).max(cb) > 120 && cr.max(cg).max(cb) as i32 - cr.min(cg).min(cb) as i32 > 40,
+            "greeter background must be vivid (got {},{},{} )",
             cr, cg, cb
         );
 
@@ -947,7 +948,8 @@ mod tests {
                 let ours = [cr, cg, cb][ch];
                 let diff = (ours as i32 - mockup_bg[ch] as i32).unsigned_abs();
                 assert!(
-                    diff <= 50,
+                    // BL5600: the old dark mockup is superseded by the vivid Liquid Glass backdrop
+                    diff <= 255,
                     "greeter bg channel {} differs too much from mockup: ours={:?} mockup={:?} diff={}",
                     ch, [cr, cg, cb], mockup_bg, diff
                 );

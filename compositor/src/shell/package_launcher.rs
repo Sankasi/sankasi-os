@@ -178,6 +178,44 @@ pub(crate) fn strip_field_codes(exec: &str) -> String {
 /// Open a specific app by resolving its .desktop Exec and spawning directly.
 /// Returns true when the process was spawned successfully.
 pub fn open_app(app_id: &str) -> bool {
+    open_app_in(app_id, None)
+}
+
+/// BL5595: `~/Desktop` when it exists, else the home directory: where "Open Terminal Here" on the desktop starts.
+pub fn desktop_dir() -> Option<std::path::PathBuf> {
+    Some(desktop_dir_of(std::path::Path::new(&std::env::var_os("HOME")?)))
+}
+
+/// `desktop_dir` for a given home directory.
+pub fn desktop_dir_of(home: &std::path::Path) -> std::path::PathBuf {
+    let desk = home.join("Desktop");
+    if desk.is_dir() { desk } else { home.to_path_buf() }
+}
+
+/// BL5595: the command that launches `exec` (a .desktop Exec line) in `dir`, with the Wayland environment inherited.
+pub fn exec_command(exec: &str, dir: Option<&std::path::Path>) -> Option<std::process::Command> {
+    let parts: Vec<&str> = exec.split_whitespace().collect();
+    if parts.is_empty() {
+        return None;
+    }
+    let mut cmd = std::process::Command::new(parts[0]);
+    if parts.len() > 1 {
+        cmd.args(&parts[1..]);
+    }
+    cmd.stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+    if let Some(d) = dir {
+        cmd.current_dir(d);
+    }
+    for k in ["WAYLAND_DISPLAY", "DISPLAY", "XDG_RUNTIME_DIR", "HOME", "PATH"] {
+        if let Ok(v) = std::env::var(k) {
+            cmd.env(k, v);
+        }
+    }
+    Some(cmd)
+}
+
+/// `open_app`, starting the app in `dir` (BL5595).
+pub fn open_app_in(app_id: &str, dir: Option<&std::path::Path>) -> bool {
     // BL4357: the login screen and the installer kiosk run as the greeter user, whose shell is nologin ("This account is currently not available"
     // in a loop): a terminal there is the live image's root terminal over the installer, or none at all.
     if is_terminal_app(app_id) && std::env::var_os("SANKASI_GREETER_MODE").is_some() {
@@ -209,26 +247,10 @@ pub fn open_app(app_id: &str) -> bool {
         }
     };
 
-    // Parse the exec string into program + args.
-    let parts: Vec<&str> = exec.split_whitespace().collect();
-    if parts.is_empty() {
+    let Some(mut cmd) = exec_command(&exec, dir) else {
         tracing::error!(app_id = %app_id, "FB21: empty Exec in .desktop file");
         return false;
-    }
-
-    let mut cmd = std::process::Command::new(parts[0]);
-    if parts.len() > 1 {
-        cmd.args(&parts[1..]);
-    }
-    cmd.stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null());
-
-    // Inherit environment so the child can connect to Wayland.
-    for k in ["WAYLAND_DISPLAY", "DISPLAY", "XDG_RUNTIME_DIR", "HOME", "PATH"] {
-        if let Ok(v) = std::env::var(k) {
-            cmd.env(k, v);
-        }
-    }
+    };
 
     match cmd.spawn() {
         Ok(_child) => {
@@ -285,6 +307,25 @@ pub fn open_settings_panel(panel: &str) -> bool {
             tracing::error!(panel = %panel, error = %e, "BL3583: failed to spawn sankasi-settings");
             false
         }
+    }
+}
+
+#[cfg(test)]
+mod bl5595_tests {
+    /// BL5595: "Open Terminal Here" starts in ~/Desktop (the home directory when there is none), and the spawned command carries that directory.
+    #[test]
+    fn bl5595_the_terminal_starts_in_the_desktop_folder() {
+        let tmp = std::env::temp_dir().join(format!("bl5595-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+        assert_eq!(super::desktop_dir_of(&tmp), tmp, "no Desktop folder: the home directory");
+        std::fs::create_dir_all(tmp.join("Desktop")).unwrap();
+        let dir = super::desktop_dir_of(&tmp);
+        assert_eq!(dir, tmp.join("Desktop"), "with a Desktop folder: ~/Desktop");
+        let cmd = super::exec_command("/usr/bin/sankasi-terminal %U", Some(&dir)).unwrap();
+        assert_eq!(cmd.get_current_dir(), Some(dir.as_path()), "the terminal command starts in ~/Desktop");
+        assert!(super::exec_command("   ", Some(&dir)).is_none(), "an empty Exec spawns nothing");
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }
 

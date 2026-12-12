@@ -127,12 +127,8 @@ fn bl4708_advanced_toggle_scope_is_one_pill() {
     );
     let mut s = crate::state::StoreState::new_for_test();
     s.discover_all = false; // the curated home is where the Advanced toggle lives
-    assert!(
-        matches!(
-            s.handle_click(ax + aw / 2, ay + ah / 2, w),
-            crate::state::ClickAction::Redraw
-        ),
-        "the pill's rect is the hit target"
-    );
-    assert!(s.show_advanced);
+    // BL5598 (newer): the curated home is the v3 page, which does not draw the legacy pill: a click at its old rect lands on whatever v3 element is
+    // drawn there (or nothing), never on an invisible toggle
+    let _ = s.handle_click(ax + aw / 2, ay + ah / 2, w);
+    assert!(!s.show_advanced);
 }

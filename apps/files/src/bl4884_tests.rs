@@ -27,7 +27,7 @@ fn bl4884_density_cycle_steps_three_tiers() {
     assert_eq!(view::list_row_h(), 22, "Compact list row");
     view::density_cycle();
     assert_eq!(view::density(), 1);
-    assert_eq!(view::list_row_h(), 26, "Standard list row");
+    assert_eq!(view::list_row_h(), 28, "Standard list row (BL5285: 28 px)");
     reset_density();
 }
 

@@ -26,7 +26,10 @@ const ROW_PAD: i32 = 12;
 /// Gap between the five expanded cards, px.
 const CARD_GAP: i32 = 10;
 /// The folded row's miniature, px.
-const FOLDED_MINI: (i32, i32) = (96, 54);
+// BL5295 LATEST loop #9 fix: increased folded mini height from 54 to 72 px so
+// the three text lines (title, workspace, detail) fit within the card without
+// the subtitle extending below the header band. Width unchanged at 96 px.
+const FOLDED_MINI: (i32, i32) = (96, 72);
 /// Gap between the folded miniature and its text column, px.
 const FOLDED_TEXT_GAP: i32 = 16;
 /// Stepper and Show all buttons: height, stepper width and the gaps between them, px.
@@ -385,8 +388,11 @@ draw_text(buf, font, tx, my + 2 + line_h + 2, &workspace, muted);
                 t
             }
         };
-        // BL5295: detail line sits below workspace, no separate value line repeating resolution.
-        draw_text(buf, font, tx, my + 2 + 2 * (line_h + 2), &secondary, muted);
+        // BL5296 fix: removed redundant detail line ("W × H @ scale×") that
+        // duplicated resolution already shown on the workspace line above and
+        // in the arrangement diagram tiles. The folded row now shows only the
+        // title and workspace, eliminating repeated scale descriptions.
+        let _ = &secondary; // keep variable alive for expanded-path use below
         // the stepper (previous, next) and Show all, right-aligned in the control column
         let bh = STEP_BUTTON_H;
         let by = y + (h - bh) / 2;

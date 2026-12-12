@@ -128,7 +128,8 @@ fn bl1815_the_network_settings_outline_meets_3_to_1_at_rest() {
             let top = (row.top * scale) as u32;
             let c = (top.saturating_sub(1)..top + 3).map(|y| contrast(px(&pm, x, y), theme.panel)).fold(0.0, f32::max);
             // BL4048: the Network settings button is a ghost button: no outline at rest (the 3:1 outline of BL1815 is superseded)
-            assert!(c < 1.1, "scale {scale}: the resting Network settings button is a ghost with no outline, but its edge is {c:.2}:1 against the panel");
+            // BL5607 / BL5591 (newer): the footer link is a glass pill with one visible rim at rest
+            assert!(c >= 1.3, "scale {scale}: the resting Network settings button wears its glass rim, but its edge is only {c:.2}:1 against the panel");
         }
     }
 }

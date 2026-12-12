@@ -574,7 +574,8 @@ pub fn snap_rect(state: &CompositorState, chrome: bool, right: bool) -> Rect {
     // BL5434 (astra28/snap-settled-bounds): 4 px inset on each side of the split so
     // two adjacent tiles share an 8 px gutter between them. The outer edges already
     // carry SNAP_MARGIN from the work area, so only the shared edge needs adjustment.
-    const SHARED_GUTTER_HALF: u32 = 4;
+    // BL5585: the same constant tile_rect uses for the committed window, so preview and result are identical
+    const SHARED_GUTTER_HALF: u32 = sankasi_pane::SNAP_SHARED_GUTTER_HALF;
     if right {
         Rect {
             x: m.x + half as i32 + SHARED_GUTTER_HALF as i32,
@@ -6952,6 +6953,77 @@ mod ts6_ts7_tests {
             state.focused_window,
             activated,
             "BL1123: focused_window must match committed window"
+        );
+    }
+
+    /// BL5246-R2: when an app window gains focus, the launcher is dismissed and
+    /// focus returns to the app — proving focus restoration completes through the
+    /// real compositor set_focus path (not just exit_opacity arithmetic).
+    #[test]
+    fn bl5246_focus_restoration_dismisses_launcher_via_set_focus() {
+        use crate::state::{ShellKind, ShellSurfaceId, ShellSurfaceState};
+        let mut state = CompositorState::new(test_output());
+        // Create an app window that will receive focus
+        let win = WindowId(5246);
+        add_window(
+            &mut state,
+            win,
+            "test-app".into(),
+            Rect { x: 100, y: 100, width: 400, height: 300 },
+            "org.test.bl5246".into(),
+        );
+        // Register a visible launcher shell surface matching the pattern from
+        // set_focus_on_app_window_dismisses_launcher_and_control_centre.
+        let launcher_id = ShellSurfaceId(5246);
+        state.shell_surfaces.insert(
+            launcher_id,
+            ShellSurfaceState {
+                popover_anim_start: None,
+                popover_anim_closing: false,
+                blur_behind: None,
+                client_dest: None,
+                id: launcher_id,
+                kind: ShellKind::Launcher,
+                geometry: Rect { x: 0, y: 0, width: 1920, height: 1080 },
+                layer: 50,
+                exclusive_zone_px: 0,
+                side: None,
+                input_region: None,
+                texture: None,
+                visible: true,
+                texture_dirty: false,
+                client_drawn: true,
+                client_pixels: None,
+                buffer_seq: 0,
+                buffer_rows: None,
+                buffer_cols: None,
+                buffer_prev: 0,
+                band: crate::state::ShellBand::System,
+                event_shield: false,
+                modal_backdrop: false,
+                pass_through: false,
+                namespace: String::from("test"),
+                output_id: None,
+            },
+        );
+        // Launcher starts visible
+        assert!(
+            state.shell_surfaces[&launcher_id].visible,
+            "BL5246-R2: launcher must start visible"
+        );
+        // Focus the app window — this exercises the real set_focus path which
+        // dismisses overlays and restores focus to the app.
+        set_focus(&mut state, Some(win));
+        // Launcher must be hidden after focus restoration
+        assert!(
+            !state.shell_surfaces[&launcher_id].visible,
+            "BL5246-R2: launcher must be dismissed when app gains focus (focus restoration)"
+        );
+        // App window must now be focused
+        assert_eq!(
+            state.focused_window,
+            Some(win),
+            "BL5246-R2: focus must restore to the app window after launcher dismissal"
         );
     }
 }

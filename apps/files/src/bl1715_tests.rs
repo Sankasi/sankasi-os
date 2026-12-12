@@ -137,15 +137,16 @@ fn a_marquee_over_a_ten_by_ten_grid_selects_exactly_the_covered_tiles() {
     assert!(w.model.marquee.is_none());
     assert_eq!(w.model.selected_indices(), want.to_vec(), "releasing keeps the selection");
     // growing and shrinking the band follows the pointer
-    let (bx, by, bw, bh) = rect_of(&w, 2 * cols + 4);
+    // BL5285 (newer): Large cards give 4 columns, not 5: the band's far corner is the last column of the third row
+    let (bx, by, bw, bh) = rect_of(&w, 2 * cols + cols - 1);
     crate::marquee_press(&mut w.model, &w.content, start, false);
     crate::marquee_motion(&mut w.model, &w.content, (ox + bx + bw / 2, oy + by + bh / 2));
-    assert_eq!(w.model.selected_count(), 3 * 5);
+    assert_eq!(w.model.selected_count(), 3 * cols);
     crate::marquee_motion(&mut w.model, &w.content, end);
     assert_eq!(w.model.selected_indices(), want.to_vec());
     crate::marquee_release(&mut w.model);
     // Ctrl keeps what was selected before
-    let extra = 2 * cols + 4;
+    let extra = 2 * cols + cols - 1;
     click_item(&mut w, extra, false, false);
     crate::marquee_press(&mut w.model, &w.content, start, true);
     crate::marquee_motion(&mut w.model, &w.content, end);

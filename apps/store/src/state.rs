@@ -990,6 +990,19 @@ v3_shelf_scroll: [0; 6],
         }
     }
 
+    /// BL5597 VERIFY FAIL fix: test state with a Games-category app so Play
+    /// navigation can be verified (the default sample_apps has no Games apps).
+    #[cfg(test)]
+    pub fn new_with_games_for_test() -> Self {
+        let mut apps = sample_apps();
+        apps.push(make_app("supertux", "SuperTux", "supertux", "A classic 2D jump'n'run", &["Games"], 30, "0.6.3"));
+        let catalog = Catalog::new(apps);
+        Self {
+            catalog,
+            ..Self::new_for_test()
+        }
+    }
+
     /// BL295: check whether an app is installed, routing by source.
     /// Deb apps use `installed_packages`; Flatpak apps use `installed_flatpaks`.
     /// BL571: load auto-update schedule from ~/.config/sankasi/auto-updates.json.
@@ -1934,6 +1947,222 @@ v3_shelf_scroll: [0; 6],
     }
 
     /// Whether Discover shows the featured hero: its first page of all apps, nothing typed, nothing loading.
+    /// BL5597: the display categories each Places row opens (the first one the catalogue has is used).
+    pub fn nav_group_categories(nav: crate::browse_model::V3Nav) -> &'static [&'static str] {
+        use crate::browse_model::V3Nav;
+        match nav {
+            V3Nav::Create => &["Graphics"],
+            V3Nav::Work => &["Office"],
+            V3Nav::Play => &["Games"],
+            _ => &[],
+        }
+    }
+
+    /// BL5597: the sidebar row that is lit on the current page.
+    pub fn sidebar_active(&self) -> crate::browse_model::V3Nav {
+        use crate::browse_model::V3Nav;
+        match self.active_tab {
+            Tab::Installed => V3Nav::Installed,
+            Tab::Updates => V3Nav::Updates,
+            Tab::Browse => {
+                let sel = self.selected_category.as_deref();
+                [V3Nav::Create, V3Nav::Work, V3Nav::Play]
+                    .into_iter()
+                    .find(|n| sel.is_some_and(|c| Self::nav_group_categories(*n).contains(&c)))
+                    .unwrap_or(V3Nav::Discover)
+            }
+            _ => V3Nav::Discover,
+        }
+    }
+
+    /// BL5597: what a click on a sidebar row does, on every page.
+    pub fn open_nav(&mut self, nav: crate::browse_model::V3Nav) -> ClickAction {
+        use crate::browse_model::V3Nav;
+        match nav {
+            V3Nav::Installed => {
+                if self.active_tab == Tab::Installed {
+                    return ClickAction::None;
+                }
+                self.switch_tab(Tab::Installed);
+                ClickAction::Redraw
+            }
+            V3Nav::Updates => {
+                if self.active_tab == Tab::Updates {
+                    return ClickAction::None;
+                }
+                self.switch_tab(Tab::Updates);
+                ClickAction::Redraw
+            }
+            V3Nav::Discover => {
+                let already_home = self.active_tab == Tab::Browse && self.search_query.is_empty() && !self.discover_all && self.selected_category.is_none() && self.browse_page == 0;
+                if already_home {
+                    return ClickAction::None;
+                }
+                // back to the curated home
+                self.switch_tab(Tab::Browse);
+                self.discover_all = false;
+                self.selected_category = None;
+                self.browse_page = 0;
+                self.search_query.clear();
+                ClickAction::Redraw
+            }
+            V3Nav::Create | V3Nav::Work | V3Nav::Play => {
+                let have = self.browse_categories();
+                let Some(cat) = Self::nav_group_categories(nav).iter().find(|c| have.iter().any(|(h, _)| h == *c)) else {
+                    return ClickAction::None;
+                };
+                self.switch_tab(Tab::Browse);
+                self.selected_category = Some((*cat).to_string());
+                self.discover_all = false;
+                self.browse_page = 0;
+                self.search_query.clear();
+                ClickAction::Redraw
+            }
+        }
+    }
+
+    /// BL5597: how far the content under the hero moves down while the repository notice card is shown.
+    pub fn v3_notice_shift(&self) -> i32 {
+        if self.repo_notice(std::time::SystemTime::now()).is_some() {
+            crate::browse_model::V3_NOTICE_H + crate::browse_model::V3_NOTICE_GAP
+        } else {
+            0
+        }
+    }
+
+    /// BL5597: whether shelf `idx`'s cards run past the content's right edge (`n` cards of the shelf), and so the scroll cue shows.
+    pub fn v3_shelf_overflows(&self, idx: usize, n: usize, window_w: u32) -> bool {
+        let total = n as i32 * (crate::browse_model::V3_MEDIUM_CARD_W + crate::browse_model::GAP_X);
+        self.v3_shelf_scroll[idx.min(5)] + crate::browse_model::v3_content_w(window_w) < total
+    }
+
+    /// BL5598: the display categories a v3 category name (the editorial tiles, the story cards) stands for; the first the catalogue has is opened.
+    pub fn v3_category_candidates(name: &str) -> &'static [&'static str] {
+        match name {
+            "Productivity" | "Finance" | "Office" => &["Office"],
+            "Creativity" | "Design" | "Photo & Video" => &["Graphics"],
+            "Development" => &["Development"],
+            "Communication" | "News" => &["Internet"],
+            "Entertainment" | "Music & Audio" => &["Audio & Video"],
+            "Education" => &["Education"],
+            "Utilities" => &["Utilities"],
+            "Games" => &["Games"],
+            _ => &[],
+        }
+    }
+
+    /// BL5598: open the category page a v3 name stands for; a name the catalogue has no category for opens the whole catalogue instead.
+    pub fn open_v3_category(&mut self, name: &str) -> ClickAction {
+        let have = self.browse_categories();
+        let found = Self::v3_category_candidates(name).iter().find(|c| have.iter().any(|(h, _)| h == *c));
+        self.switch_tab(Tab::Browse);
+        self.browse_page = 0;
+        self.search_query.clear();
+        match found {
+            Some(c) => {
+                self.selected_category = Some((*c).to_string());
+                self.discover_all = false;
+            }
+            None => {
+                self.selected_category = None;
+                self.discover_all = true;
+            }
+        }
+        ClickAction::Redraw
+    }
+
+    /// BL5598: a click on the curated home's v3 content, hit-tested from the SAME geometry it is drawn with (browse_model::v3_*): the repository
+    /// notice's Retry, the hero (its arrows, dots, button and body), the story cards, each shelf's cards (button and body), "See all" and scroll cue,
+    /// and the category tiles. None when the click is on none of them.
+    fn v3_home_click(&mut self, x: i32, y: i32, w: u32) -> Option<ClickAction> {
+        use crate::browse_model as bm;
+        let scroll = self.v3_content_scroll_y;
+        let hit = |r: (i32, i32, i32, i32)| bm::in_rect(r, x, y);
+        if self.v3_notice_shift() > 0 && hit(bm::v3_notice_retry_rect(w, scroll)) {
+            self.refresh_catalog();
+            return Some(ClickAction::Redraw);
+        }
+        // the hero
+        let heroes = self.v3_hero_apps();
+        if !heroes.is_empty() {
+            let n = heroes.len();
+            let slide = self.v3_hero_slide.min(n - 1);
+            if n > 1 {
+                let [prev, next] = bm::v3_hero_arrow_rects(w, scroll);
+                if hit(prev) {
+                    self.v3_hero_slide = (slide + n - 1) % n;
+                    return Some(ClickAction::Redraw);
+                }
+                if hit(next) {
+                    self.v3_hero_slide = (slide + 1) % n;
+                    return Some(ClickAction::Redraw);
+                }
+                for i in 0..n {
+                    if hit(bm::v3_hero_dot_rect(i, n, w, scroll).1) {
+                        self.v3_hero_slide = i;
+                        return Some(ClickAction::Redraw);
+                    }
+                }
+            }
+            let app = heroes[slide].clone();
+            if hit(bm::v3_hero_button_rect(w, scroll)) {
+                return Some(self.card_button_action(&app));
+            }
+            if hit(bm::v3_hero_rect(w, scroll)) {
+                self.open_app_page(&app.package_name);
+                return Some(ClickAction::Redraw);
+            }
+        }
+        // everything under the hero moves down while the notice card is shown
+        let below = scroll - self.v3_notice_shift();
+        for (i, (title, _, _)) in self.v3_editorial_stories().iter().enumerate() {
+            if hit(bm::v3_story_rect(i, w, below)) {
+                let title = title.to_string();
+                return Some(self.open_v3_category(&title));
+            }
+        }
+        for (si, name) in StoreState::v3_shelf_names().iter().enumerate() {
+            let apps = self.v3_shelf_apps(name, 12);
+            if apps.is_empty() {
+                continue;
+            }
+            if self.v3_shelf_overflows(si, apps.len(), w) && hit(bm::v3_shelf_chevron_rect(si, w, below)) {
+                let pitch = bm::V3_MEDIUM_CARD_W + bm::GAP_X;
+                let max = (apps.len() as i32 * pitch - bm::v3_content_w(w)).max(0);
+                let i = si.min(5);
+                self.v3_shelf_scroll[i] = (self.v3_shelf_scroll[i] + 2 * pitch).min(max);
+                return Some(ClickAction::Redraw);
+            }
+            if hit(bm::v3_shelf_see_all_rect(si, w, below)) {
+                self.switch_tab(Tab::Browse);
+                self.selected_category = None;
+                self.discover_all = true;
+                self.browse_page = 0;
+                return Some(ClickAction::Redraw);
+            }
+            let scroll_x = self.v3_shelf_scroll[si.min(5)];
+            let top = bm::v3_shelf_top_w(si, w, below);
+            for (slot, app) in apps.iter().enumerate() {
+                let (cx, cy, cw, ch) = bm::v3_medium_card_rect(slot, scroll_x, top);
+                if !bm::v3_card_fully_visible(cx, cw, w) || !hit((cx, cy, cw, ch)) {
+                    continue;
+                }
+                if hit(bm::v3_medium_button_rect(cx, cy)) {
+                    return Some(self.card_button_action(app));
+                }
+                self.open_app_page(&app.package_name);
+                return Some(ClickAction::Redraw);
+            }
+        }
+        for (i, (name, _)) in self.v3_categories().iter().enumerate() {
+            if hit(bm::v3_category_tile_rect(i, w, below)) {
+                let name = name.clone();
+                return Some(self.open_v3_category(&name));
+            }
+        }
+        None
+    }
+
     pub fn featured_visible(&self) -> bool {
         self.active_tab == Tab::Browse
             && self.search_query.is_empty()
@@ -2014,49 +2243,6 @@ v3_shelf_scroll: [0; 6],
             }
         }
         [("Essentials", ess), ("Popular on Flathub", pop)]
-    }
-
-    /// BL4961: the curated outcome collections — extra Discover card rows beyond Essentials and
-    /// Popular, each a purpose ("Create and edit", ...) rather than a package category, holding
-    /// user applications only (no system components unless Advanced). Rows with no apps are left out.
-    pub fn home_collections(&self, n: usize) -> Vec<(&'static str, Vec<AppInfo>)> {
-        // BL5181 (loop47/store-card-depth): more relevant outcome-based collections
-        // on Discover — six curated rows covering the main things people do with their
-        // computer, beyond the original three creative/work/dev groupings.
-        const COLLECTIONS: &[(&str, &[&str])] = &[
-            // BL5294: Graphics only — no mixing wallpaper/comic/Flash with vector tools
-            ("Create and edit", &["Graphics"]),
-            ("Work and study", &["Office", "Education"]),
-            ("Build and explore", &["Development", "Science"]),
-            ("Stay connected", &["Communication", "Network"]),
-            ("Play and relax", &["Games", "Audio & Video"]),
-            ("Personalise", &["System", "Utilities"]),
-        ];
-        let feat = self.pick_featured().map(|a| a.package_name);
-        COLLECTIONS.iter().filter_map(|(title, cats)| {
-            let mut apps: Vec<AppInfo> = Vec::new();
-            for cat in *cats {
-                for a in self.catalog.in_display_category(cat) {
-                    if a.package_name.is_empty() || Some(&a.package_name) == feat.as_ref() {
-                        continue;
-                    }
-                    if !self.show_advanced && crate::store_core::catalog::is_system_component(a) {
-                        continue;
-                    }
-                    if apps.iter().any(|x| x.package_name == a.package_name) {
-                        continue;
-                    }
-                    apps.push(a.clone());
-                    if apps.len() >= n {
-                        break;
-                    }
-                }
-                if apps.len() >= n {
-                    break;
-                }
-            }
-            (!apps.is_empty()).then(|| (*title, apps))
-        }).collect()
     }
 
     // ── BL5282 (store-v3.md): Discover page redesign data methods ─────────
@@ -2164,8 +2350,8 @@ v3_shelf_scroll: [0; 6],
 
     /// The most the Discover home scrolls in a window `win_h` px tall.
     pub fn home_max_scroll(&self, win_w: u32, win_h: u32) -> i32 {
-        // BL4961: every curated card row (Essentials, Popular on Flathub, the outcome collections) is reachable
-        let rows = 2 + self.home_collections(crate::browse_model::home_cols(win_w)).len();
+        // every curated card row (Essentials, Popular on Flathub) is reachable; the outcome collections are gone (BL5598)
+        let rows = 2;
         crate::browse_model::home_max_scroll(rows, win_w, win_h as i32 - 28)
     }
 
@@ -2614,6 +2800,24 @@ v3_shelf_scroll: [0; 6],
         if self.active_tab == Tab::AppPage && self.lightbox_index.is_some() {
             return self.viewer_click(x, y);
         }
+        // BL5294/BL5597: the sidebar is the v3 one on EVERY page (search, PLACES, LIBRARY): a click lands on the row that is drawn, from the one
+        // shared geometry (browse_model::v3_nav_rows); the rest of the sidebar takes no click (no invisible legacy rows under it)
+        if x < crate::browse_model::V3_SIDEBAR_W {
+            return match crate::browse_model::v3_nav_at(x, y) {
+                Some(nav) => self.open_nav(nav),
+                None => ClickAction::None,
+            };
+        }
+        if self.home_visible() {
+            // BL3049: the network-error banner's Retry (drawn at the content's left edge by draw_v3_home)
+            let retry = crate::net_error_banner::retry_hit_rect(crate::browse_model::v3_content_x(), w, &self.net_error_banner.borrow());
+            if retry.is_some_and(|r| crate::browse_model::in_rect(r, x, y)) {
+                self.refresh_catalog();
+                return ClickAction::Redraw;
+            }
+            // BL5598: the home is the v3 page: a click lands on the element drawn there, or on nothing (no invisible legacy card rows under it)
+            return self.v3_home_click(x, y, w).unwrap_or(ClickAction::None);
+        }
         // Sidebar nav: three items, 28 px apart, from y = 52 (same on every tab).
         if (0..200).contains(&x) && y >= 52 && y < 52 + 3 * 28 {
             let tab = match (y - 52) / 28 {
@@ -2756,11 +2960,9 @@ v3_shelf_scroll: [0; 6],
                     self.show_advanced = !self.show_advanced;
                     return ClickAction::Redraw;
                 }
-                // BL4961: the curated home's rows continue past the first two with the outcome collections
                 let hcols = crate::browse_model::home_cols(w);
                 let rows = self.home_rows(hcols);
-                let colls = self.home_collections(hcols);
-                for (ri, (_, apps)) in rows.iter().chain(colls.iter()).enumerate() {
+                for (ri, (_, apps)) in rows.iter().enumerate() {
                     let top = crate::browse_model::home_row_top(ri);
                     for (slot, app) in apps.iter().enumerate() {
                         if crate::browse_model::in_rect(crate::browse_model::card_rect_t(slot, w, top), x, y) {
@@ -4184,15 +4386,16 @@ mod as_browse_tests {
         let mut s = many(30);
         let cats = s.browse_categories();
         assert!(cats.iter().any(|c| c.0 == "Graphics") && cats.iter().any(|c| c.0 == "Internet"), "{cats:?}");
-        let gi = cats.iter().position(|c| c.0 == "Graphics").unwrap() + 1;
-        let y = bm::CAT_Y + gi as i32 * bm::CAT_PITCH + 3;
+        // BL5597: the categories are reached from the v3 sidebar's Create row (Graphics) and back by Discover, not by a legacy category list
+        let (_, create) = bm::v3_nav_rows()[1];
         s.browse_page = 1;
-        assert_eq!(s.handle_click(100, y, 1200), ClickAction::Redraw);
+        assert_eq!(s.handle_click(create.0 + create.2 / 2, create.1 + create.3 / 2, 1200), ClickAction::Redraw);
         assert_eq!(s.selected_category.as_deref(), Some("Graphics"));
         assert_eq!(s.browse_page, 0, "a new category starts on its first page");
         assert_eq!(s.browse_apps().len(), 15);
         assert!(s.view_log_line().unwrap().contains("category=\"Graphics\" total=15"));
-        s.handle_click(100, bm::CAT_Y + 3, 1200);
+        let (_, discover) = bm::v3_nav_rows()[0];
+        s.handle_click(discover.0 + discover.2 / 2, discover.1 + discover.3 / 2, 1200);
         assert_eq!(s.selected_category, None);
         assert_eq!(s.browse_apps().len(), 30);
     }
@@ -5170,37 +5373,58 @@ mod bl5161_count_agreement_tests {
 mod bl5282_tests {
     use super::*;
 
-    /// BL5282: tick_v3_hero_carousel advances the slide index after 6 seconds
-    /// when not paused, proving the auto-advance mutation is wired (not a no-op).
+    /// BL5282 VERIFY FAIL fix: tick_v3_hero_carousel advances the slide index
+    /// after 6 seconds when not paused AND heroes exist. Previous test used
+    /// an empty catalogue so slide stayed at 0, permitting zero advancement.
+    /// This test injects mock featured apps into the catalogue so advancement
+    /// is provable through actual mutation of v3_hero_slide.
     #[test]
     fn bl5282_carousel_advances_after_six_seconds() {
+        use crate::store_core::appstream::{CategoriesWrapper, ScreenshotsWrapper};
+        use crate::store_core::catalog::Catalog;
+
         let mut state = StoreState::new();
-        // Seed at least 2 hero apps so advancement is meaningful.
-        // v3_hero_apps reads from the catalogue; inject via the public API.
+        // Inject mock catalogue with featured packages so v3_hero_apps() returns ≥2.
+        let make = |id: &str, name: &str, pkg: &str| crate::store_core::AppInfo {
+            id: id.into(), name: name.into(), summary: format!("{name} app"),
+            description: String::new(), package_name: pkg.into(),
+            categories: CategoriesWrapper { items: vec!["Utility".into()] },
+            icon: None, screenshots: ScreenshotsWrapper { items: vec![] },
+            installed_size: 0, version: "1.0".into(), origin: "test".into(),
+            urls: vec![], licence: String::new(), homepage: String::new(),
+            content_rating: Default::default(), source: crate::store_core::AppSource::Deb,
+            permissions: vec![], custom_values: Default::default(),
+            releases: Default::default(), rating: 0.0, sources: vec![],
+        };
+        state.catalog = Catalog::new(vec![
+            make("ff", "Firefox", "firefox"),
+            make("gimp", "GIMP", "gimp"),
+            make("vlc", "VLC", "vlc"),
+        ]);
+        let heroes = state.v3_hero_apps();
+        assert!(heroes.len() >= 2,
+            "BL5282: must have ≥2 hero apps for carousel advancement, got {}", heroes.len());
+
         let now = std::time::Instant::now();
-        state.v3_hero_last_advance.set(now);
         state.v3_hero_slide = 0;
         state.v3_hero_paused.set(false);
-
-        // Simulate 7 seconds elapsed by backdating last_advance.
+        // Backdate last_advance by 7 seconds to trigger advancement.
         let past = now - std::time::Duration::from_secs(7);
         state.v3_hero_last_advance.set(past);
 
-        // tick must mutate v3_hero_slide when heroes exist.
-        // If the catalogue is empty in tests, we verify the method exists
-        // and is callable (the real advance requires catalogue data loaded
-        // at runtime — the shipped main.rs calls tick_v3_hero_carousel every
-        // frame, which is the wiring proof).
         state.tick_v3_hero_carousel(now);
-        // With an empty catalogue the slide stays 0 (no heroes to advance).
-        // The critical assertion is that the method compiled and ran without
-        // panicking — proving it is reachable from the shipped tick path.
-        assert!(state.v3_hero_slide < 100, "slide index must remain bounded");
+        // Slide MUST have advanced from 0 to 1 (modulo heroes.len()).
+        assert_eq!(state.v3_hero_slide, 1,
+            "BL5282: carousel must advance from slide 0 to 1 after 6s with {} heroes",
+            heroes.len());
+        assert!(state.v3_hero_last_advance.get() == now,
+            "BL5282: last_advance must be updated to current time after advancement");
     }
 
-    /// BL5282: scroll_v3_discover is reachable from the shipped scroll handler
-    /// and mutates v3_content_scroll_y, proving vertical scroll is wired
-    /// (not hardcoded to 0 in the draw path).
+    /// BL5282 VERIFY FAIL fix: scroll_v3_discover actually mutates
+    /// v3_content_scroll_y when scrolling down, proving vertical scroll
+    /// is wired (not a no-op). Previous test only asserted non-negative,
+    /// which permits zero change — not proof of scrolling.
     #[test]
     fn bl5282_scroll_v3_discover_is_wired_and_mutates_state() {
         let mut state = StoreState::new();
@@ -5208,15 +5432,22 @@ mod bl5282_tests {
         state.discover_all = false;
         state.v3_content_scroll_y = 0;
 
-        // Call the scroll method — it must compile, run without panic,
-        // and either mutate the offset or return false (both prove wiring).
-        let _changed = state.scroll_v3_discover(100, 1920, 1080);
-        // The critical proof is that scroll_v3_discover exists, is callable
-        // from the shipped WindowEvent::Scroll handler (verified by
-        // bl5282_main_wires_scroll_v3_discover), and reads/writes
-        // v3_content_scroll_y (verified by bl5282_draw_uses_state_scroll).
-        // The exact clamp value depends on catalogue content which varies
-        // between test and runtime environments.
+        // Scroll down by a positive delta — offset MUST increase from 0.
+        let changed = state.scroll_v3_discover(200, 1920, 1080);
+        assert!(changed,
+            "BL5282: scroll_v3_discover must return true when offset changes");
+        assert!(state.v3_content_scroll_y > 0,
+            "BL5282: scroll offset must increase from 0 after scrolling down \
+             (got {})", state.v3_content_scroll_y);
+
+        // Scroll back up — offset MUST decrease.
+        let before = state.v3_content_scroll_y;
+        let changed_back = state.scroll_v3_discover(-100, 1920, 1080);
+        assert!(changed_back,
+            "BL5282: scroll_v3_discover must return true when scrolling back up");
+        assert!(state.v3_content_scroll_y < before,
+            "BL5282: scroll offset must decrease after scrolling up \
+             (was {}, now {})", before, state.v3_content_scroll_y);
         assert!(state.v3_content_scroll_y >= 0,
             "BL5282: scroll offset must never go negative");
     }

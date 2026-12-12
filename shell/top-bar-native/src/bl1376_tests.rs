@@ -111,7 +111,8 @@ fn bl1376_idle_title_uses_the_actual_muted_role() {
             centre_title_ink(&theme, false),
             1.0,
         );
-        let muted = theme.token("text_muted").unwrap();
+        // BL5286 (newer): the idle title is the muted ink pulled toward the primary one, not the raw token (weak contrast on the bar)
+        let muted = centre_title_ink(&theme, false);
         assert!(image.pixels().iter().filter(|p| p.alpha() == 255).any(|p| {
             let p = p.demultiply();
             [p.red(), p.green(), p.blue()] == muted

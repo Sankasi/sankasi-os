@@ -141,13 +141,13 @@ pub fn notif_dnd_row() -> Row {
 
 /// Notification centre content grid (popup-local logical px): where the list starts under the Do Not Disturb row and its
 /// separator, then one 26 px header per app and 52 px per notification, newest app first.
-pub const NOTIF_GROUP_H: f32 = 26.0;
+pub const NOTIF_GROUP_H: f32 = 32.0; // BL9004/BL5606: a deeper group header band (8 px rhythm; was 26)
 /// BL3723 (BL3903): the summary of the group's newest notification under the header; the group block is header plus summary.
 /// BL4384 (docs/design/desktop-review-4dec.md, Notifications/group-counts): two preview lines of 16 px ("3 notifications held back during..." was cut).
 pub const NOTIF_GROUP_SUMMARY_LINES: usize = 2;
 pub const NOTIF_GROUP_SUMMARY_H: f32 = 16.0 * NOTIF_GROUP_SUMMARY_LINES as f32;
 pub const NOTIF_GROUP_BLOCK_H: f32 = NOTIF_GROUP_H + NOTIF_GROUP_SUMMARY_H;
-pub const NOTIF_ITEM_H: f32 = 52.0;
+pub const NOTIF_ITEM_H: f32 = 56.0; // BL9004/BL5606: a deeper item band (8 px rhythm; was 52)
 /// BL2603 (docs/design/installer-and-notifications.md 5.2): an item is `NOTIF_ITEM_H` for a one-line body and no extras; every body line past
 /// the first adds a line, the action row (12 px gap, 28 px ghost buttons) and the reply field (12 px gap, 32 px) add theirs.
 pub const NOTIF_BODY_LINE_H: f32 = 16.0;
@@ -243,7 +243,8 @@ pub fn notif_item_parts(pw: f32, top: f32, s: ItemShape, label_w: &[f32]) -> Ite
         parts.send = Some((right - 6.0 - NOTIF_SEND_W, ry + (NOTIF_REPLY_FIELD_H - NOTIF_SEND_W) / 2.0, NOTIF_SEND_W, NOTIF_SEND_W));
         y = ry + NOTIF_REPLY_FIELD_H;
     }
-    parts.card_bottom = y + 8.0;
+    // BL9004: a deeper item band (NOTIF_ITEM_H 56, was 52): the extra air sits under the last part
+    parts.card_bottom = y + 8.0 + (NOTIF_ITEM_H - 52.0);
     parts
 }
 
@@ -1306,13 +1307,13 @@ pub const USER_CARD_INSET: f32 = 8.0;
 /// (look-and-feel §6 space.2). With `other` other signed-in accounts listed (BL4956), their rows
 /// and one more section band come between the card and the actions.
 pub fn user_first_row_with(other: usize) -> f32 {
-    PAD + USER_CARD_H + SECTION_GAP + 8.0
+    PAD + USER_CARD_H + 16.0 // BL5608: two 8 px steps under the account card
         + if other > 0 { other as f32 * crate::status_menu::LIST_ROW_PITCH + SECTION_GAP } else { 0.0 }
 }
 
 /// BL4956: Y where the first other-session row starts, under the account card.
 pub fn user_other_first_row() -> f32 {
-    PAD + USER_CARD_H + SECTION_GAP
+    PAD + USER_CARD_H + 8.0 // BL5608: one 8 px step under the card
 }
 
 /// User popover: glass account card (BL4956), the other signed-in accounts' rows when there are
@@ -1356,7 +1357,7 @@ pub fn user_height_with(other: usize) -> u32 {
 /// BL4932: the User & Accounts settings… link of the user popover, popup-local: under the session rows.
 pub fn user_link_with(other: usize) -> Row {
     let last = user_rows_with(other).last().map(|r| r.top + r.h).unwrap_or(0.0);
-    settings_link_row(last)
+    Row { top: last + 16.0, h: SETTINGS_LINK_H } // BL5608: two 8 px steps above the footer (was 12)
 }
 
 pub fn user_height() -> u32 { user_height_with(0) }
@@ -1450,6 +1451,17 @@ pub const WIFI_MSG_H: f32 = 44.0;
 pub const WIFI_LINK_H: f32 = 32.0;
 
 /// The list/message starts after the actual toggle row and its full section band.
+/// BL5407 fix: compute the Y position below the Wi-Fi state capsules (link/local/internet)
+/// without rendering. Used by popup sizing and hit-testing so they account for capsule
+/// height the same way the painting path does via `draw_wifi_state_capsules`.
+/// Returns `TOGGLE_ROW_H + capsule_h (28) + gap (16 if any stage failing, else 4)`.
+pub fn wifi_capsule_offset(net_status: &sankasi_network::presence::NetworkStatus) -> f32 {
+    use sankasi_network::presence::Presence;
+    let capsule_h = 28.0_f32;
+    let has_diag = !matches!(net_status.presence, Presence::Online);
+    crate::status_menu::TOGGLE_ROW_H + capsule_h + if has_diag { 16.0 } else { 4.0 }
+}
+
 pub fn wifi_first_row() -> f32 {
     PAD + crate::status_menu::TOGGLE_ROW_H + SECTION_GAP
 }
@@ -1571,14 +1583,17 @@ pub fn wifi_layout(st: WifiState, connected: usize, available: usize) -> WifiLay
 /// [`wifi_layout`] with `subtitle`: the first connected row has a second line (BL2569) and is [`CONNECTED_SUBTITLE_EXTRA`] taller.
 pub const CONNECTED_SUBTITLE_EXTRA: f32 = 4.0;
 pub fn wifi_layout_with(st: WifiState, connected: usize, available: usize, subtitle: bool) -> WifiLayout {
-    wifi_layout_recovery(st, connected, available, subtitle, false)
+    wifi_layout_recovery(st, connected, available, subtitle, false, 0.0)
 }
 
 /// [`wifi_layout_with`] with the BL5102 direct recovery rows (Reconnect, Open sign-in page):
 /// shown between Airplane Mode and Network settings while the joined network has no internet.
-pub fn wifi_layout_recovery(st: WifiState, connected: usize, available: usize, subtitle: bool, recovery: bool) -> WifiLayout {
+/// BL5407 fix: `capsule_offset` is the Y below the state capsules (link/local/internet).
+/// When non-zero, layout starts from this Y instead of `wifi_first_row()` so capsule
+/// content does not overlap connected/available labels and network rows.
+pub fn wifi_layout_recovery(st: WifiState, connected: usize, available: usize, subtitle: bool, recovery: bool, capsule_offset: f32) -> WifiLayout {
     let pitch = ROW_H + 2.0;
-    let mut y = wifi_first_row();
+    let mut y = if capsule_offset > 0.0 { capsule_offset } else { wifi_first_row() };
     let mut lay = WifiLayout { connected_label: None, available_label: None, section_gap: None, rows: Vec::new(), airplane: Row { top: 0.0, h: crate::status_menu::TOGGLE_ROW_H }, connected_extra: 0.0, link: Row { top: 0.0, h: WIFI_LINK_H }, recovery: Vec::new(), height: 0 };
     if st == WifiState::List {
         let c = connected.min(WIFI_MAX_ROWS);
@@ -1763,11 +1778,11 @@ pub const CAL_GRID_WEEKS: usize = 6;
 /// 1 Dec 11:04 found the 12 px separation weakened visual cohesion.
 pub const SPACE_STEP: f32 = 6.0;
 /// BL1921: the full-date line's own text box (one body line).
-pub const CAL_DATE_LINE_H: f32 = 20.0;
+pub const CAL_DATE_LINE_H: f32 = 8.0; // BL5605: 8 px (was 20): the empty band between the grid and the events
 /// BL5150: height of the analog clock + digital time header (no date line).
 /// The 56px clock diameter + padding fits in 56px; the date line is drawn in
 /// its own row below (CAL_DATE_ROW_H) to prevent overlap with the grid.
-pub const CAL_ANALOG_HEADER_H: f32 = 56.0;
+pub const CAL_ANALOG_HEADER_H: f32 = 40.0; // BL5605: the analog clock is gone (the macOS calendar has none): a 40 px time header
 /// BL5150: dedicated row for the full-date line between the analog clock header
 /// and the weekday labels. Previously the date was drawn inside the header,
 /// causing it to bleed across the grid rows.
@@ -1980,7 +1995,13 @@ pub fn popup_size(kind: PopupKind, wired: bool, c: &PopupContent) -> (u32, u32) 
     match kind {
         PopupKind::WifiMenu => {
             let st = wifi_state(c.wifi_adapter, c.wifi_on, wired, c.wifi_networks);
-            (wifi_width(st), wifi_layout_recovery(st, c.wifi_connected, c.wifi_networks.saturating_sub(c.wifi_connected), c.wifi_subtitle, c.wifi_recovery).height)
+            // BL5407 fix: popup sizing must account for capsule offset so the
+            // computed height matches what the painting path renders. The
+            // capsule offset depends on whether any network stage is failing;
+            // wifi_recovery or wifi_subtitle both indicate a failing stage.
+            let has_diag = c.wifi_recovery || c.wifi_subtitle;
+            let cap_off = crate::status_menu::TOGGLE_ROW_H + 28.0 + if has_diag { 16.0 } else { 4.0 };
+            (wifi_width(st), wifi_layout_recovery(st, c.wifi_connected, c.wifi_networks.saturating_sub(c.wifi_connected), c.wifi_subtitle, c.wifi_recovery, cap_off).height)
         }
         PopupKind::Launcher => match c.launcher_search_list_h {
             // BL4950: searching is the compact capsule — narrower than the 584 px grid panel, it grows
@@ -2052,7 +2073,7 @@ pub fn power_layout(has_battery: bool, has_time: bool) -> PowerLayout {
     let profiles = (0..3)
         .map(|i| Row { top: y + i as f32 * PROFILE_CAPSULE_PITCH, h: PROFILE_CAPSULE_H })
         .collect();
-    y += 3.0 * PROFILE_CAPSULE_PITCH - 4.0 + SECTION_GAP;
+    y += 3.0 * PROFILE_CAPSULE_PITCH - 4.0 + 16.0; // BL5607: two 8 px steps above the footer (was SECTION_GAP 12)
     // BL4398: 40 px footer row that opens Settings > Power.
     let settings_footer = Row { top: y, h: 40.0 };
     PowerLayout { profile_header_y, profiles, settings_footer }
@@ -2299,8 +2320,9 @@ mod tests {
         // BL5037: BL4932 adds the User & Accounts settings… link (SECTION_GAP + SETTINGS_LINK_H) under the rows,
         // so the popover is the last row + the link + the padding, not the last row + the padding.
         let link = user_link_with(0);
-        assert_eq!(user_height() as f32, rows[5].top + rows[5].h + SECTION_GAP + SETTINGS_LINK_H + PAD);
-        assert_eq!(link.top, rows[5].top + rows[5].h + SECTION_GAP);
+        // BL5608 (newer): the footer sits two 8 px steps (16 px) under the rows
+        assert_eq!(user_height() as f32, rows[5].top + rows[5].h + 16.0 + SETTINGS_LINK_H + PAD);
+        assert_eq!(link.top, rows[5].top + rows[5].h + 16.0);
         assert!(rows[3].top - (rows[2].top + rows[2].h) >= USER_GROUP_GAP, "the ending group is set apart");
     }
 
@@ -2359,7 +2381,8 @@ mod tests {
         assert_eq!(l.hidden, 0);
         // BL3723: each group block is the header plus its 16 px summary line
         // BL4214: the History button sits SECTION_GAP under the last group and takes NOTIF_HISTORY_H, then the bottom padding
-        assert_eq!(l.height, 144.0 + 2.0 * NOTIF_GROUP_BLOCK_H + 4.0 * NOTIF_ITEM_H + 12.0 + SECTION_GAP + NOTIF_HISTORY_H + 16.0);
+        // BL9004: the deeper bands make the content taller than the 560 px cap, so the panel is the cap
+        assert_eq!(l.height, (144.0 + 2.0 * NOTIF_GROUP_BLOCK_H + 4.0 * NOTIF_ITEM_H + 12.0 + SECTION_GAP + NOTIF_HISTORY_H + 16.0).min(NOTIF_MAX_H));
         let mut end = 0.0;
         for r in &l.rows {
             let (top, h) = match r { NotifRow::Group { top, .. } => (*top, NOTIF_GROUP_BLOCK_H), NotifRow::Item { top, .. } => (*top, NOTIF_ITEM_H), NotifRow::ClearAll { top } => (*top, super::NOTIF_CLEAR_ALL_H) };
@@ -3017,8 +3040,9 @@ mod bl4021_tests {
     #[test]
     fn bl4021_cal_date_line_h_is_20px() {
         assert_eq!(
-            CAL_DATE_LINE_H, 20.0,
-            "BL4021: CAL_DATE_LINE_H must be 20 px"
+            // BL5605 (newer): 8 px, the empty band between the grid and the events is one 8 px step
+            CAL_DATE_LINE_H, 8.0,
+            "BL5605: CAL_DATE_LINE_H must be 8 px"
         );
     }
 
@@ -3030,7 +3054,8 @@ mod bl4021_tests {
         let rhythm = calendar_rhythm(100.0, CAL_GRID_WEEKS);
         let last_row_bottom = 100.0 + CAL_GRID_WEEKS as f32 * CAL_ROW_H;
         let total = rhythm.after_date - last_row_bottom + crate::status_menu::SECTION_GAP;
-        assert!((total - 38.0).abs() < 0.01, "BL4021/BL5150: total gap must be 38 px logical, got {total}");
+        // BL5605 (newer): 6 + 8 + 12 = 26 px (was 38: the empty interval before the events)
+        assert!((total - 26.0).abs() < 0.01, "BL5605: total gap must be 26 px logical, got {total}");
     }
 }
 
@@ -3292,5 +3317,27 @@ mod bl4384_tests {
         assert_eq!(rows[0], "Reconnect");
         assert_eq!(rows[1], "Open sign-in page");
         assert_eq!(rows[2], "Run diagnostics", "BL5162: diagnostics action must be present");
+    }
+
+    /// BL5162 (loop37/menubar-extras): the Run diagnostics click handler opens
+    /// Network Settings via open_settings("--network") instead of spawning a
+    /// nonexistent sankasi-network-diagnostics executable. Verified by checking
+    /// the shipped state.rs source does not reference the bogus binary.
+    #[test]
+    fn bl5162_diagnostics_opens_network_settings_not_fake_binary() {
+        let src = include_str!("state.rs");
+        // The diagnostics handler must NOT spawn sankasi-network-diagnostics.
+        assert!(
+            !src.contains("sankasi-network-diagnostics"),
+            "BL5162: state.rs must NOT spawn nonexistent sankasi-network-diagnostics"
+        );
+        // The diagnostics handler must use open_settings with --network.
+        let diag_section = src.find("popup click Wi-Fi run diagnostics")
+            .expect("BL5162: diagnostics log message must exist in state.rs");
+        let after = &src[diag_section..diag_section + 200];
+        assert!(
+            after.contains("open_settings") && after.contains("--network"),
+            "BL5162: diagnostics handler must call open_settings(\"--network\")"
+        );
     }
 }

@@ -196,16 +196,14 @@ mod tests {
             focus.fm.draw_focus_ring(&mut buf, &theme);
             assert_ne!(buf.pixels(), before.as_slice(), "{key} must visibly change the actual frame");
             let px = (rect.x + rect.w / 2.0) as usize;
-            // BL4446 (design): the keyboard outline is outside the control's rectangle: a 2 px gap, then the inner (black) stroke
-            // 2-4 px off its top edge, or its bottom edge for the strip's controls at the window's top (draw_focus_ring_pair).
-            // BL4234: verify the ring pixel differs from the clear gap
-            // rather than matching an exact value — the ring colour and
-            // layout shift with theme/tab-bar changes, making exact pins stale.
-            let (top, bottom) = (rect.y as usize, (rect.y + rect.h) as usize);
-            let (py, gap) = if top >= 4 { (top - 3, top - 1) } else { (bottom + 2, bottom) };
+            // BL5228 (newer than BL4446's outer outline): the keyboard ring is ONE 2 px stroke in the focus_ring colour, inset 2 px
+            // inside the control. Verify the stroke pixel (3 px under the control's top edge) differs from the clear 1 px above it
+            // rather than matching an exact value, so theme/tab-bar changes do not stale the pin.
+            let top = rect.y as usize;
+            let (py, gap) = (top + 3, top + 1);
             let bg = buf.pixels()[gap * size.0 as usize + px];
             let ring_px = buf.pixels()[py * size.0 as usize + px];
-            assert_ne!(ring_px, bg, "{key}: focus ring at y={py} must differ from background");
+            assert_ne!(ring_px, bg, "{key}: focus ring at y={py} must differ from the control fill at y={gap}");
             focus.key(KEY_TAB, &m);
         }
         assert_eq!(focus.fm.focused_key(), Some("tab-0"), "forward navigation wraps");

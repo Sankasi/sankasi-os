@@ -87,7 +87,10 @@ class IdleLockDisabledForRun(unittest.TestCase):
         import json
         src = SCREEN_TOUR.read_text()
         self.assertIn("idle_lock_timeout_secs", src, "the tour must write idle_lock_timeout_secs")
-        self.assertIn("trap restore_lock_cfg EXIT", src, "the saved value must be restored on exit")
+        # BL5149 moved the EXIT trap into one cleanup function that also stops the input daemons; it restores the saved lock value
+        self.assertIn("trap _tour_daemon_cleanup EXIT", src, "the cleanup runs on exit")
+        cleanup = src[src.index("_tour_daemon_cleanup() {"):]
+        self.assertIn("restore_lock_cfg", cleanup[:cleanup.index("\n}\n")], "the saved value must be restored on exit")
         # end-to-end: the disable/restore pair works on a throwaway config
         import subprocess, tempfile
         with tempfile.TemporaryDirectory() as tmp:

@@ -69,33 +69,23 @@ fn luma(p: [u8; 3]) -> f32 {
     0.2126 * p[0] as f32 + 0.7152 * p[1] as f32 + 0.0722 * p[2] as f32
 }
 
-/// The preview zone is frosted glass: under Reduce transparency (no frost) the zone
-/// shows the raw wallpaper plus the flat accent wash; with glass on, the backdrop
-/// under the zone is blurred (fine detail suppressed) and the pixels differ.
-/// The preview overlays live on the compose_physical path, so the frames come from it.
+/// BL5249: the snap preview overlay has been removed entirely. The window
+/// animates directly to its destination bounds (180 ms standard ease) without
+/// any intermediate frosted glass silhouette. This test verifies no preview
+/// overlay is drawn when a snap preview state is active.
 #[test]
-fn bl5046_snap_preview_is_frosted_glass_not_a_flat_fill() {
-    let glass = compose_physical(&snap_state(false), 1, false).unwrap();
-    let opaque = compose_physical(&snap_state(true), 1, false).unwrap();
-    // inside the left-half preview zone (inset 8 px, away from the accent border)
-    let (xa, xb, y) = (60u32, 64u32, 300u32);
-    let g_a = sample(&glass, xa, y);
-    let g_b = sample(&glass, xb, y);
-    eprintln!("DBG row300 glass@60={:?} glass@64={:?} raw@60={:?} raw@64={:?}", g_a, g_b, sample(&wallpaper(), 60, y), sample(&wallpaper(), 64, y));
-    eprintln!("DBG row300 glass[40..=80]={:?}", (40..=80).step_by(8).map(|x| sample(&glass, x, y)).collect::<Vec<_>>());
-    let o_a = sample(&opaque, xa, y);
-    assert_ne!(g_a, o_a, "BL5046: the glass preview must differ from the reduce-transparency preview at ({xa},{y})");
+fn bl5046_snap_preview_overlay_removed_per_bl5249() {
+    let frame = compose_physical(&snap_state(false), 1, false).unwrap();
+    // Inside the left-half zone where the old preview would have been drawn.
+    // With the overlay removed, these pixels should match the bare wallpaper
+    // (no frost, no accent fill, no rim).
     let wp = wallpaper();
-    let raw_a = sample(&wp, xa, y);
-    let raw_b = sample(&wp, xb, y);
-    assert_ne!(g_a, raw_a, "BL5046: the glass preview must differ from the raw wallpaper (blur+tint applied)");
-    // blur suppresses the wallpaper's 4 px detail under the zone
-    let glass_detail = (luma(g_a) - luma(g_b)).abs();
-    let raw_detail = (luma(raw_a) - luma(raw_b)).abs();
-    assert!(
-        glass_detail < raw_detail,
-        "BL5046: the preview must blur the backdrop (glass detail {glass_detail} < raw {raw_detail})"
-    );
+    let (x, y) = (60u32, 300u32);
+    let frame_px = sample(&frame, x, y);
+    let wp_px = sample(&wp, x, y);
+    assert_eq!(frame_px, wp_px,
+        "BL5249: no snap preview overlay should be drawn at ({x},{y}); frame pixel {:?} must equal wallpaper {:?}",
+        frame_px, wp_px);
 }
 
 /// Ending a drag with the preview up snaps the window to that zone; the geometry

@@ -108,12 +108,68 @@ pub fn cover_scale(src: &[u32], sw: u32, sh: u32, w: u32, h: u32) -> Vec<u32> {
     out
 }
 
-/// Decode `path` and scale it to cover `w` x `h`.
+/// BL5142: CPU-side box blur for premium greeter backdrop. Applies a separable
+/// box blur with the given radius (in pixels) to produce a soft bokeh effect
+/// on the wallpaper before compositing UI elements on top.
+pub fn box_blur(src: &[u32], w: u32, h: u32, radius: u32) -> Vec<u32> {
+    if radius == 0 || w == 0 || h == 0 || src.len() < (w * h) as usize {
+        return src.to_vec();
+    }
+    let len = (w * h) as usize;
+    // Horizontal pass into temp buffer.
+    let mut temp = vec![0u32; len];
+    let r = radius as i32;
+    let diam = (2 * r + 1) as f32;
+    for y in 0..h as i32 {
+        for x in 0..w as i32 {
+            let mut sr = 0f32;
+            let mut sg = 0f32;
+            let mut sb = 0f32;
+            for dx in -r..=r {
+                let sx = (x + dx).clamp(0, w as i32 - 1);
+                let px = src[(y * w as i32 + sx) as usize];
+                sr += ((px >> 16) & 0xFF) as f32;
+                sg += ((px >> 8) & 0xFF) as f32;
+                sb += (px & 0xFF) as f32;
+            }
+            let out_r = (sr / diam).round() as u32;
+            let out_g = (sg / diam).round() as u32;
+            let out_b = (sb / diam).round() as u32;
+            temp[(y * w as i32 + x) as usize] = (out_r << 16) | (out_g << 8) | out_b;
+        }
+    }
+    // Vertical pass into output buffer.
+    let mut out = vec![0u32; len];
+    for x in 0..w as i32 {
+        for y in 0..h as i32 {
+            let mut sr = 0f32;
+            let mut sg = 0f32;
+            let mut sb = 0f32;
+            for dy in -r..=r {
+                let sy = (y + dy).clamp(0, h as i32 - 1);
+                let px = temp[(sy * w as i32 + x) as usize];
+                sr += ((px >> 16) & 0xFF) as f32;
+                sg += ((px >> 8) & 0xFF) as f32;
+                sb += (px & 0xFF) as f32;
+            }
+            let out_r = (sr / diam).round() as u32;
+            let out_g = (sg / diam).round() as u32;
+            let out_b = (sb / diam).round() as u32;
+            out[(y * w as i32 + x) as usize] = (out_r << 16) | (out_g << 8) | out_b;
+        }
+    }
+    out
+}
+
+/// Decode `path` and scale it to cover `w` x `h`, then apply a light CPU-side
+/// box blur for the premium greeter backdrop effect (BL5142).
 pub fn load_scaled(path: &Path, w: u32, h: u32) -> Option<Vec<u32>> {
     let img = image::open(path).ok()?.to_rgb8();
     let (sw, sh) = img.dimensions();
     let src: Vec<u32> = img.pixels().map(|p| ((p[0] as u32) << 16) | ((p[1] as u32) << 8) | p[2] as u32).collect();
-    Some(cover_scale(&src, sw, sh, w, h))
+    let scaled = cover_scale(&src, sw, sh, w, h);
+    // BL5142: 4 px box blur for soft bokeh backdrop behind the login card.
+    Some(box_blur(&scaled, w, h, 4))
 }
 
 #[cfg(test)]
@@ -164,6 +220,34 @@ mod tests {
         let passwd = "root:x:0:0:root:/root:/bin/bash\nrobin:x:1000:1000:S:/home/robin:/bin/bash\n";
         assert_eq!(home_from_passwd(passwd, "robin"), Some(PathBuf::from("/home/robin")));
         assert_eq!(home_from_passwd(passwd, "nobody"), None);
+    }
+
+    /// BL5142 (fixes VERIFY FAIL): box_blur must modify non-uniform pixels,
+    /// proving the greeter backdrop uses real blur rather than passthrough.
+    /// A checkerboard pattern has distinct adjacent pixels; after blur the
+    /// boundary pixels must differ from both original colours.
+    #[test]
+    fn bl5142_box_blur_modifies_nonuniform_pixels() {
+        let (w, h) = (8u32, 8u32);
+        // Checkerboard: alternating black and white pixels.
+        let mut src = vec![0u32; (w * h) as usize];
+        for y in 0..h {
+            for x in 0..w {
+                if (x + y) % 2 == 0 {
+                    src[(y * w + x) as usize] = 0xFFFFFF; // white
+                }
+            }
+        }
+        let blurred = box_blur(&src, w, h, 2);
+        // Interior pixels (away from edges) should be blended toward grey,
+        // not pure white or pure black.
+        let mid = blurred[(4 * w + 4) as usize] & 0xFFFFFF;
+        assert!(mid != 0xFFFFFF && mid != 0x000000,
+            "BL5142: box_blur must blend non-uniform pixels (got {:#08x}, expected grey)", mid);
+        // At least some pixels must differ from the source.
+        let changed = src.iter().zip(blurred.iter()).filter(|(a, b)| a != b).count();
+        assert!(changed > 0,
+            "BL5142: box_blur must modify at least some pixels in a non-uniform image");
     }
 
     #[test]

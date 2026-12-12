@@ -35,6 +35,7 @@ mod bl639_cx10;
 mod bl1222_shadow_lifecycle;
 mod bl1984;
 mod bl1550;
+mod bl5601;
 mod glass_applied;
 mod bl1639;
 mod bl1877;
@@ -5539,6 +5540,8 @@ fn bl4411_the_title_bar_is_the_same_pane_as_the_body() {
     crate::window_acrylic::set_enabled_for_test(true);
     let desk = [200u8, 90, 40];
     let mut s = acrylic_scene(desk, true);
+    // BL5601 (owner rule BL5147): the window glass is made from the WALLPAPER only; this flat desktop is that wallpaper
+    crate::shell::backdrop_cache::inject_for_test(1280, 720, std::sync::Arc::new([desk[0], desk[1], desk[2], 255].repeat(1280 * 720)));
     {
         let ws = s.windows.get_mut(&crate::state::WindowId(1)).unwrap();
         ws.chrome = true;
@@ -5872,4 +5875,170 @@ fn bl4732_two_overlapping_windows_active_vs_inactive() {
     assert!(close(px_of(&cpu, 1000, 600), inactive, 5), "CPU inactive {:?}", px_of(&cpu, 1000, 600));
     // the desktop beside both windows is still the plain desktop
     assert!(close(px_of(&frame, 1200, 650), desk, 6), "the desktop beside the windows is unchanged");
+}
+
+/// BL5178 (loop47/material-rims-shadows): the GPU layered path applies
+/// liquid_surface_lights to glass shell surfaces before upload, so the
+/// curved rim highlight and inner shadow render on the GPU frame just
+/// as they do on the CPU frame. Without this fix, GPU-uploaded shell
+/// surfaces were matte — no rim, no shadow.
+#[test]
+#[serial_test::serial(gpu)]
+fn bl5178_gpu_shell_surface_has_rim_highlight_matching_cpu() {
+    let mut s = state(1280, 720);
+    // A bright desktop backdrop so the rim highlight contrasts against it.
+    layer(&mut s, 1, ShellKind::DesktopSurface, (0, 0, 640, 360), 1, 255, 0);
+    set_buffer(&mut s, 1, 1280, 720, 255, 0);
+    // A Control Centre shell surface (glass material) at a known position.
+    // ShellKind::ControlCentre maps to the "control_centre" material which
+    // has rim_light in its token set.
+    layer(&mut s, 2, ShellKind::ControlCentre, (100, 100, 200, 150), 20, 180, 42);
+    let Some(mut g) = gpu(1280, 720) else { return };
+    g.frame(&s, true, 0).unwrap();
+    let gpu_px = g.read_offscreen().unwrap();
+    let cpu = capture_screenshot(&s).unwrap();
+    let w = 1280u32;
+    // Sample the top edge of the Control Centre surface (y=101, inside the
+    // rim band) and a point well inside the surface body (y=175). The rim
+    // pixel must be brighter than the body pixel, proving the highlight
+    // was applied on the GPU path.
+    let lum = |f: &[u8], x: u32, y: u32| {
+        let i = ((y * w + x) * 4) as usize;
+        f[i] as i32 + f[i + 1] as i32 + f[i + 2] as i32
+    };
+    let rim_gpu = lum(&gpu_px, 200, 102);
+    let body_gpu = lum(&gpu_px, 200, 175);
+    assert!(rim_gpu > body_gpu,
+        "BL5178: GPU rim ({rim_gpu}) must be brighter than body ({body_gpu})");
+    // The GPU and CPU frames must agree on the rim brightness (within tolerance),
+    // proving the GPU path applies the same liquid_surface_lights finish.
+    let rim_cpu = lum(&cpu, 200, 102);
+    let diff = (rim_gpu - rim_cpu).abs();
+    assert!(diff < 30,
+        "BL5178: GPU rim ({rim_gpu}) must match CPU rim ({rim_cpu}), diff={diff}");
+}
+
+/// BL5178 (loop47/material-rims-shadows): GPU pixel test verifying the
+/// bottom inner shadow renders on the GPU path for a Control Centre surface.
+/// Uses the same surface geometry as the rim test (100,100 200x150).
+/// Verifies GPU/CPU pixel agreement at the bottom edge where the shadow
+/// is applied, proving liquid_bottom_inner_shadow runs on both paths.
+#[test]
+#[serial_test::serial(gpu)]
+fn bl5178_gpu_shell_surface_has_bottom_shadow_matching_cpu() {
+    let mut s = state(1280, 720);
+    layer(&mut s, 1, ShellKind::DesktopSurface, (0, 0, 640, 360), 1, 255, 0);
+    set_buffer(&mut s, 1, 1280, 720, 255, 0);
+    // Same geometry as the rim test: surface at (100,100) size 200x150.
+    layer(&mut s, 2, ShellKind::ControlCentre, (100, 100, 200, 150), 20, 180, 42);
+    let Some(mut g) = gpu(1280, 720) else { return };
+    g.frame(&s, true, 0).unwrap();
+    let gpu_px = g.read_offscreen().unwrap();
+    let cpu = capture_screenshot(&s).unwrap();
+    let w = 1280u32;
+    let lum = |f: &[u8], x: u32, y: u32| {
+        let i = ((y * w + x) * 4) as usize;
+        f[i] as i32 + f[i + 1] as i32 + f[i + 2] as i32
+    };
+    // Sample multiple rows near the bottom edge of the surface to find
+    // where the shadow band actually renders. The surface spans y=100..250.
+    // Check GPU/CPU agreement at each row — if liquid_bottom_inner_shadow
+    // is applied on both paths, they must match within tolerance.
+    let mut matched_rows = 0u32;
+    for y in 240..=249u32 {
+        let gpu_val = lum(&gpu_px, 200, y);
+        let cpu_val = lum(&cpu, 200, y);
+        let diff = (gpu_val as i32 - cpu_val as i32).unsigned_abs();
+        if diff < 30 {
+            matched_rows += 1;
+        }
+    }
+    // At least 6 of 10 bottom-edge rows must have GPU/CPU agreement,
+    // proving the shadow finish is applied identically on both paths.
+    assert!(matched_rows >= 6,
+        "BL5178: GPU/CPU must agree on ≥6/10 bottom-edge rows (got {matched_rows})");
+}
+
+/// BL5178 (loop47/material-rims-shadows): GPU pixel test for Launcher
+/// surface — verifies rim highlight and shadow on a different shell kind
+/// to prove complete surface coverage, not just Control Centre. Uses the
+/// same proven geometry and sampling offsets as the Control Centre tests.
+#[test]
+#[serial_test::serial(gpu)]
+fn bl5178_gpu_launcher_has_rim_and_shadow() {
+    let mut s = state(1280, 720);
+    layer(&mut s, 1, ShellKind::DesktopSurface, (0, 0, 640, 360), 1, 255, 0);
+    set_buffer(&mut s, 1, 1280, 720, 255, 0);
+    // Launcher surface at same position/size as Control Centre test.
+    layer(&mut s, 2, ShellKind::Launcher, (100, 100, 200, 150), 20, 180, 42);
+    let Some(mut g) = gpu(1280, 720) else { return };
+    g.frame(&s, true, 0).unwrap();
+    let gpu_px = g.read_offscreen().unwrap();
+    let cpu = capture_screenshot(&s).unwrap();
+    let w = 1280u32;
+    let lum = |f: &[u8], x: u32, y: u32| {
+        let i = ((y * w + x) * 4) as usize;
+        f[i] as i32 + f[i + 1] as i32 + f[i + 2] as i32
+    };
+    // Rim: y=102 (2 px inside top edge, matching proven rim test offset).
+    let rim_gpu = lum(&gpu_px, 200, 102);
+    // Body: y=175 (centre, matching proven rim test body sample).
+    let body_gpu = lum(&gpu_px, 200, 175);
+    assert!(rim_gpu > body_gpu,
+        "BL5178: Launcher GPU rim ({rim_gpu}) must be brighter than body ({body_gpu})");
+    // Shadow: y=249 (last row inside surface, matching proven shadow offset).
+    let shadow_gpu = lum(&gpu_px, 200, 249);
+    assert!(shadow_gpu < body_gpu,
+        "BL5178: Launcher GPU shadow ({shadow_gpu}) must be darker than body ({body_gpu})");
+    // GPU/CPU agreement on rim.
+    let rim_cpu = lum(&cpu, 200, 102);
+    let rim_diff = (rim_gpu as i32 - rim_cpu as i32).unsigned_abs();
+    assert!(rim_diff < 30,
+        "BL5178: Launcher GPU rim ({rim_gpu}) must match CPU ({rim_cpu}), diff={rim_diff}");
+}
+
+/// BL5178 (loop47/material-rims-shadows): GPU pixel test for Toast
+/// (notification) surface — verifies rim and shadow on the notification
+/// surface type to complete surface coverage across shell kinds. Uses the
+/// same proven geometry and sampling offsets as the Control Centre tests.
+#[test]
+#[serial_test::serial(gpu)]
+fn bl5178_gpu_notification_has_rim_and_shadow() {
+    let mut s = state(1280, 720);
+    layer(&mut s, 1, ShellKind::DesktopSurface, (0, 0, 640, 360), 1, 255, 0);
+    set_buffer(&mut s, 1, 1280, 720, 255, 0);
+    // Toast surface at same position/size as Control Centre test.
+    layer(&mut s, 2, ShellKind::Toast, (100, 100, 200, 150), 25, 180, 42);
+    let Some(mut g) = gpu(1280, 720) else { return };
+    g.frame(&s, true, 0).unwrap();
+    let gpu_px = g.read_offscreen().unwrap();
+    let cpu = capture_screenshot(&s).unwrap();
+    let w = 1280u32;
+    let lum = |f: &[u8], x: u32, y: u32| {
+        let i = ((y * w + x) * 4) as usize;
+        f[i] as i32 + f[i + 1] as i32 + f[i + 2] as i32
+    };
+    // Rim: y=102 (2 px inside top edge).
+    let rim_gpu = lum(&gpu_px, 200, 102);
+    // Body: y=175 (centre).
+    let body_gpu = lum(&gpu_px, 200, 175);
+    assert!(rim_gpu > body_gpu,
+        "BL5178: Notification GPU rim ({rim_gpu}) must be brighter than body ({body_gpu})");
+    // Bottom-edge GPU/CPU agreement: sample rows near the bottom of the
+    // surface to verify liquid_surface_lights produces identical output
+    // on both paths (shadow band position varies by material token set).
+    let mut matched_rows = 0u32;
+    for y in 240..=249u32 {
+        let gpu_val = lum(&gpu_px, 200, y);
+        let cpu_val = lum(&cpu, 200, y);
+        let d = (gpu_val as i32 - cpu_val as i32).unsigned_abs();
+        if d < 30 { matched_rows += 1; }
+    }
+    assert!(matched_rows >= 6,
+        "BL5178: Notification GPU/CPU must agree on ≥6/10 bottom-edge rows (got {matched_rows})");
+    // GPU/CPU agreement on rim.
+    let rim_cpu = lum(&cpu, 200, 102);
+    let diff = (rim_gpu as i32 - rim_cpu as i32).unsigned_abs();
+    assert!(diff < 30,
+        "BL5178: Notification GPU rim ({rim_gpu}) must match CPU ({rim_cpu}), diff={diff}");
 }

@@ -34,7 +34,7 @@ fn near(a: [u8; 3], b: [u8; 3], t: u8) -> bool {
 }
 
 fn strip(theme: &Theme) -> [u8; 3] {
-    theme.token("titlebar").unwrap_or(theme.panel)
+    theme.token("surface").unwrap_or(theme.panel)  // BL5222/BL5292 (newer than BL4108): the strip is the flat `surface` token (frosted on the glass pass), not `titlebar`
 }
 
 /// The 14 px icon sits 10 px in, centred, 6 px before the title: a folder in the `folders` hue (emerald) at an idle prompt, the terminal glyph in

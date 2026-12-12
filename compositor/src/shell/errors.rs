@@ -400,11 +400,8 @@ fn draw_dialog(pixels: &mut [u8], w: u32, h: u32, state: &CompositorState, scale
     let border = hex(&c.outline, [90, 90, 100]);
     stroke_rr(pixels, w, h, panel, radius, sf, border, al(255.0 * 0.5));
     if !reduced {
-        // BL5254: rim light is 1 px text_primary at 0.08 alpha, uniform around the
-        // card edge (not the old edge_definition which was material-dependent).
-        let rim_alpha = 0.08;
-        let inner = Rect { x: panel.x + s, y: panel.y + s, width: panel.width.saturating_sub(2 * s as u32), height: panel.height.saturating_sub(2 * s as u32) };
-        stroke_rr(pixels, w, h, inner, (radius - sf).max(0.0), sf, on, al(rim_alpha * 255.0));
+        // BL5591: the shared Liquid Glass edge (specular upper rim + lower inner shadow, the popover tokens) replaces BL5254's uniform 0.08 rim
+        super::glass::liquid_edge_rrect(pixels, w, h, (panel.x, panel.y, panel.width, panel.height), radius, "popover", dark, alpha);
     }
     let muted = role(state, "text_muted", "#8B919B", "#626B76");
     let icon = map(lay.icon);

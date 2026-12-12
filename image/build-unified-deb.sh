@@ -316,6 +316,14 @@ for df in "${DESKTOP_FILES[@]}"; do
     fi
 done
 
+# BL5569: system-wide MIME defaults so Files opens images with Image Viewer,
+# audio with Music, and the launcher discovers all three apps via their
+# MimeType declarations in .desktop files.
+if [ -f "$IMAGE_DIR/usr/share/applications/mimeapps.list" ]; then
+    install -m 644 "$IMAGE_DIR/usr/share/applications/mimeapps.list" \
+        "$STG/usr/share/applications/mimeapps.list"
+fi
+
 # the Settings search index (the launcher's search-everything reads it)
 mkdir -p "$STG/usr/share/sankasi"
 cp "$REPO_ROOT/apps/settings/settings-index.json" "$STG/usr/share/sankasi/settings-index.json"

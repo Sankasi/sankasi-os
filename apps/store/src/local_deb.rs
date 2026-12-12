@@ -387,8 +387,9 @@ impl Viewer {
         items.sort_by(|a, b| a.rect.x.total_cmp(&b.rect.x));
         self.focus.sync(&items);
         for (id, _, _, r, enabled, _) in self.focus.accessible_nodes() {
-            sankasi_toolkit::controls::draw_button_body(
-                buf, theme, r.x as i32, r.y as i32, r.w as i32, r.h as i32,
+            // BL5155: glass control style for local deb dialog buttons (shared glass fill,⁭ rim highlight).
+            sankasi_toolkit::controls::draw_glass_button_body(
+                buf, theme, r.x as i32, r.y as i32, r.w as i32, r.h as i32, false,
             );
             let label = if self.focus.target_key(id) == "close" {
                 "Close"

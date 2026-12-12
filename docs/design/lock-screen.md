@@ -1,5 +1,8 @@
 # Sankasi OS — Lock Screen Visual Rulings (BL2621–BL2625)
 
+> BL5600 (owner, 11 Dec): the lock screen and the greeter are redrawn in macOS Tahoe Liquid Glass by one shared painter (crates/sankasi-toolkit/src/login_glass.rs): a vivid soft-blurred wallpaper, a large clock and date fully on screen, glass avatar circles with the liquid edge (white ring on the selected one), a frosted capsule password field with a round arrow button, small frosted capsules for Switch User, Log Out, power and the keyboard layout. No opaque card and no square tiles. Where this note and the sections below disagree about the card, the clock size or position, or the capsule look, this note wins. Captures: design/reviews/bl5600-login-glass/.
+
+
 Owner: design. All values are exact logical px at 1×; compositor scales uniformly.
 Colours are token names from `sankasi-themes.json` unless a literal hex is given for
 an identity colour. Where this spec conflicts with `rows.txt`, **this spec wins** and

@@ -13,7 +13,7 @@ use sankasi_ui::theme::Theme;
 use crate::state::{StoreState, Tab};
 
 /// Sidebar width in pixels (matches Design mockup convention).
-const SIDEBAR_W: i32 = 200;
+const SIDEBAR_W: i32 = 220; // BL5597: the v3 sidebar width
 
 /// BL2411: Map freedesktop.org XDG category identifiers to human-readable
 /// display names. Raw identifiers like "AudioVideo" must never appear in the
@@ -191,62 +191,10 @@ pub fn draw(
     let line = theme.line;
     let _selected = theme.token("selected").unwrap_or([0x27, 0x3A, 0x56]);
 
-    // ── Sidebar ────────────────────────────────────────────────────────
     let sb_x = x_off;
     let sb_y = y_off;
-    // design pass: the glass sidebar (soft tint, hairline edge), as Settings and Files
-    crate::design::glass_sidebar(buf, theme, sb_x, sb_y, SIDEBAR_W as u32, height);
-
-    let search_bg = theme.token("input").unwrap_or(hover);
-    crate::design::blend_rounded(buf, sb_x + 12, sb_y + 12, 176, 32, 10.0, search_bg, 1.0);
-    dt(buf, font, sb_x + 28, sb_y + 22, "Search apps\u{2026}", muted);
-
-    let nav_items: &[(&str, Tab)] = &[
-        ("Discover", Tab::Browse),
-        ("Installed", Tab::Installed),
-        ("Updates", Tab::Updates),
-    ];
-    for (i, (label, tab)) in nav_items.iter().enumerate() {
-        let ny = sb_y + 56 + (i as i32 * 28);
-
-        if *tab == state.active_tab {
-            sankasi_toolkit::controls::draw_selected_row_solid(buf, theme, sb_x + 8, ny - 4, 184, 28);
-            dt(buf, font, sb_x + 24, ny, label, sankasi_toolkit::controls::selected_row_solid_fg(theme));
-        } else {
-            dt(buf, font, sb_x + 24, ny, label, secondary);
-        }
-        if *tab == Tab::Installed {
-            crate::design::installed_count_badge(
-                buf, theme, font, sb_x, ny, state.installed.len(),
-                if state.active_tab == Tab::Installed {
-                    sankasi_toolkit::controls::selected_row_solid_fg(theme)
-                } else {
-                    secondary
-                },
-            );
-        }
-    }
-    crate::ui_nav_badge::draw(buf, theme, font, sb_x, sb_y, state, std::time::Instant::now());
-    buf.fill_rect(sb_x + 12, sb_y + 144, 176, 1, line);
-    dt(buf, font, sb_x + 16, sb_y + 164, "CATEGORIES", muted);
-
-    // Highlight the active category if one is selected
-    let categories_list = state.browse_categories();
-    for (i, (cat, count)) in categories_list.iter().enumerate() {
-        let cy = sb_y + 186 + (i as i32 * 22);
-        let is_active = state.selected_category.as_deref() == Some(cat.as_str());
-        let display_name = human_category_name(cat);
-        if is_active {
-            sankasi_toolkit::controls::draw_selected_row_solid(buf, theme, sb_x + 8, cy - 4, 184, 22);
-            dt(buf, font, sb_x + 24, cy, display_name, sankasi_toolkit::controls::selected_row_solid_fg(theme));
-        } else {
-            dt(buf, font, sb_x + 24, cy, display_name, secondary);
-        }
-        let text = count.to_string();
-        let count_w = font.measure(&text).ceil() as i32;
-        let colour = if is_active { sankasi_toolkit::controls::selected_row_solid_fg(theme) } else { muted };
-        dt(buf, font, sb_x + 182 - count_w, cy, &text, colour);
-    }
+    // BL5597: ONE sidebar on every page: the v3 one (search, PLACES, LIBRARY), no legacy painter under it
+    crate::v3_discover::draw_sidebar(buf, theme, font, sb_x, sb_y, height, state);
 
     // ── Main content ───────────────────────────────────────────────────
     // the content column every Store page shares (browse_model::content_x: the sidebar plus the S8 gap), the right margin as before
@@ -255,6 +203,7 @@ pub fn draw(
 
     // Title
     dt(buf, font, mx, y_off + 36, "Categories", fg);
+    let categories_list = state.browse_categories();
     let total_cats = categories_list.len();
     let subtitle = format!("{} categories available", total_cats);
     dt(buf, font, mx, y_off + 56, &subtitle, muted);

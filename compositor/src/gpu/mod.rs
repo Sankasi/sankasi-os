@@ -364,24 +364,16 @@ fn draw_window_acrylic(
         // BL5148 fix already applied to shell surfaces and the CPU pane
         // body path. Falls back to live-scene blur when no wallpaper is
         // loaded (e.g. headless tests) to preserve GPU/CPU parity.
-        const ACRYLIC_BACKDROP_LAYER: u64 = 16u64 << 56;
+        const ACRYLIC_BACKDROP_LAYER: u64 = 18u64 << 56;
         let bid = acr_blur_id(ws.id);
         let radius = t.blur.max(crate::shell::backdrop_cache::DESKTOP_BLUR_RADIUS);
-        let blurred = if let Some(backdrop) = crate::shell::backdrop_cache::get(pw, ph) {
-            scene.upload_layer(gl, ACRYLIC_BACKDROP_LAYER, &backdrop, pw, ph, None)?;
-            let mut k = std::collections::hash_map::DefaultHasher::new();
-            (bg_sig, region.x, region.y, region.width, region.height).hash(&mut k);
-            scene.blur_layer(gl, bid, ACRYLIC_BACKDROP_LAYER, region, radius, k.finish())?
-        } else {
-            let mut k = std::collections::hash_map::DefaultHasher::new();
-            (bg_sig, region.x, region.y, region.width, region.height).hash(&mut k);
-            for (ir, ih) in under {
-                if layers::reaches(*ir, region) {
-                    ih.hash(&mut k);
-                }
-            }
-            scene.blur_scene_down(gl, bid, region, radius, k.finish(), crate::window_acrylic::BLUR_DOWNSAMPLE)?
-        };
+        // BL5601: the wallpaper, or the uniform fallback while there is none: never the live scene (the windows behind)
+        let backdrop = crate::shell::backdrop_cache::window_backdrop(pw, ph);
+        // BL5603: uploaded once per picture and size, blurred at a quarter of the resolution (the picture is already the blurred wallpaper)
+        scene.upload_layer_tagged(gl, ACRYLIC_BACKDROP_LAYER, &backdrop, pw, ph, crate::shell::backdrop_cache::tag_of(&backdrop))?;
+        let mut k = std::collections::hash_map::DefaultHasher::new();
+        (bg_sig, region.x, region.y, region.width, region.height, look.dark).hash(&mut k);
+        let blurred = scene.blur_layer_down(gl, bid, ACRYLIC_BACKDROP_LAYER, region, radius, k.finish())?;
         if blurred {
             *blurs += 1;
         }
@@ -827,9 +819,10 @@ impl GpuCompositor {
                     // BL5137 (loop27/backdrop-blur-strength): apply gpu_blur_boost so the
                     // damage-region base blur also defeats text legibility on real hardware.
                     let base_r = crate::shell::glass_blur_radius_for_output(state);
-                    let radius = crate::shell::glass::surface_blur_radius(ss.kind, &ss.namespace, base_r)
-                        * crate::shell::glass::gpu_blur_boost()
-                        * s;
+                    // BL5583: one source of truth: the token's radius through surface_blur_radius, exactly the call the CPU frame makes. The x2
+                    // gpu_blur_boost (BL5137) made the GPU frost 83 sigma where the token (and the CPU frame) says 48; the GPU kernel is the same
+                    // three-pass half-resolution box blur as the CPU's, so the same radius measures the same sigma.
+                    let radius = crate::shell::glass::surface_blur_radius(ss.kind, &ss.namespace, base_r) * s;
                     // BL5151 (loop43): the launcher and other non-top-bar glass surfaces
                     // must use the cached wallpaper backdrop on the GPU overlay path,
                     // matching the shell layer path at line ~2369. Without this, the
@@ -840,16 +833,16 @@ impl GpuCompositor {
                     let use_wp = crate::shell::glass::uses_wallpaper_backdrop(ss.kind, &ss.namespace);
                     if use_wp {
                         if let Some(backdrop) = crate::shell::backdrop_cache::get(pw, ph) {
-                            self.scene.upload_layer(&self.ctx.gl, OVERLAY_DESKTOP_BACKDROP_LAYER, &backdrop, pw, ph, None)?;
+                            self.scene.upload_layer_tagged(&self.ctx.gl, OVERLAY_DESKTOP_BACKDROP_LAYER, &backdrop, pw, ph, crate::shell::backdrop_cache::tag_of(&backdrop))?;
                             self.scene.blur_layer(&self.ctx.gl, ss.id.0 | (1u64 << 55), OVERLAY_DESKTOP_BACKDROP_LAYER, clip, radius, 0)?;
                             blur = Some(clip);
                         } else {
-                            let key = (clip, radius);
-                            if need_base || self.blur_at != Some(key) {
-                                self.scene.blur_base(&self.ctx.gl, clip, radius)?;
-                                self.blur_at = Some(key);
-                                self.blurs += 1;
-                            }
+                            // BL5583: an empty wallpaper cache frosts the uniform fallback fill, as the CPU frame does (BL5151: never the
+                            // live window pixels); it used to blur the live frame here, so the two renderers showed different first frames
+                            // BL5603: the cached fallback picture, uploaded once (it was rebuilt and uploaded every frame)
+                            let solid = crate::shell::backdrop_cache::get_or_fallback(pw, ph, crate::shell::SsdLook::for_state(state).dark);
+                            self.scene.upload_layer_tagged(&self.ctx.gl, OVERLAY_DESKTOP_BACKDROP_LAYER, &solid, pw, ph, crate::shell::backdrop_cache::tag_of(&solid))?;
+                            self.scene.blur_layer(&self.ctx.gl, ss.id.0 | (1u64 << 55), OVERLAY_DESKTOP_BACKDROP_LAYER, clip, radius, 0)?;
                             blur = Some(clip);
                         }
                     } else {
@@ -1851,12 +1844,10 @@ impl GpuCompositor {
                             // are never visible through chrome on the GPU path. Falls back to
                             // live blur when no wallpaper is loaded yet (first frame after boot).
                             const CHROME_BACKDROP_LAYER: u64 = 15u64 << 56;
-                            if let Some(backdrop) = crate::shell::backdrop_cache::get(pw, ph) {
-                                self.scene.upload_layer(gl, CHROME_BACKDROP_LAYER, &backdrop, pw, ph, None)?;
-                                if self.scene.blur_layer(gl, vid, CHROME_BACKDROP_LAYER, region, wl.blur_radius * s, k.finish())? {
-                                    self.blurs += 1;
-                                }
-                            } else if self.scene.blur_scene(gl, vid, region, wl.blur_radius * s, k.finish())? {
+                            // BL5601: the wallpaper, or the uniform fallback while there is none: never the live scene (the windows behind)
+                            let backdrop = crate::shell::backdrop_cache::window_backdrop(pw, ph);
+                            self.scene.upload_layer_tagged(gl, CHROME_BACKDROP_LAYER, &backdrop, pw, ph, crate::shell::backdrop_cache::tag_of(&backdrop))?;
+                            if self.scene.blur_layer(gl, vid, CHROME_BACKDROP_LAYER, region, wl.blur_radius * s, k.finish())? {
                                 self.blurs += 1;
                             }
                             self.timer.begin(gl, rastertime::Layer::Deco);
@@ -2289,7 +2280,13 @@ impl GpuCompositor {
                                     }
                                     self.timer.begin(gl, rastertime::Layer::Blur);
                                     let radius = state.active_theme.colours.glass_blur_radius.max(1) * s;
-                                    if self.scene.blur_scene(gl, cid, region, radius, k.finish())? {
+                                    // BL5601: a translucent client's frost is made from the wallpaper (or the uniform fallback), never the live scene
+                                    const CLIENT_BACKDROP_LAYER: u64 = 17u64 << 56;
+                                    let backdrop = crate::shell::backdrop_cache::window_backdrop(pw, ph);
+                                    self.scene.upload_layer_tagged(gl, CLIENT_BACKDROP_LAYER, &backdrop, pw, ph, crate::shell::backdrop_cache::tag_of(&backdrop))?;
+                                    let mut wk = std::collections::hash_map::DefaultHasher::new();
+                                    (bg_sig, region.x, region.y, region.width, region.height, look.dark).hash(&mut wk);
+                                    if self.scene.blur_layer(gl, cid, CLIENT_BACKDROP_LAYER, region, radius, wk.finish())? {
                                         self.blurs += 1;
                                     }
                                     self.timer.begin(gl, rastertime::Layer::Glass);
@@ -2509,7 +2506,12 @@ impl GpuCompositor {
                         .flatten()
                         .filter(|_| self.scene.has_layer(lid, cb.width, cb.height));
                     let opaque = solid.then(|| crate::shell::glass::opaque_copy(&cb.pixels));
-                    let shown: &[u8] = opaque.as_deref().unwrap_or(&cb.pixels);
+                    // BL5590: the Liquid Glass edge is already in the client pixels (liquid_edge_client at commit, shared with the CPU frame);
+                    // BL5178's second pass here used a made-up radius (a quarter of the panel's short side) and drew a bright arc inside every panel
+                    let decorated: Option<Vec<u8>> = None;
+                    let shown: &[u8] = decorated.as_deref()
+                        .or(opaque.as_deref())
+                        .unwrap_or(&cb.pixels);
                     let t0 = std::time::Instant::now();
                     self.scene
                         .upload_layer(gl, lid, shown, cb.width, cb.height, rows)?;
@@ -2575,21 +2577,23 @@ impl GpuCompositor {
                     let use_wp = crate::shell::glass::uses_wallpaper_backdrop(ss.kind, &ss.namespace);
                     let blurred = if use_wp {
                         if let Some(backdrop) = crate::shell::backdrop_cache::get(pw, ph) {
-                            self.scene.upload_layer(gl, DESKTOP_BACKDROP_LAYER, &backdrop, pw, ph, None)?;
+                            self.scene.upload_layer_tagged(gl, DESKTOP_BACKDROP_LAYER, &backdrop, pw, ph, crate::shell::backdrop_cache::tag_of(&backdrop))?;
                             self.scene.blur_layer(gl, lid, DESKTOP_BACKDROP_LAYER, region,
                                 {
                                     let base_r = crate::shell::glass_blur_radius_for_output(state);
                                     crate::shell::glass::surface_blur_radius(ss.kind, &ss.namespace, base_r)
-                                        * crate::shell::glass::gpu_blur_boost()
                                 } * s,
                                 k.finish(),
                             )?
                         } else {
-                            self.scene.blur_scene(gl, lid, region,
+                            // BL5583: the uniform fallback fill, as on the CPU frame (BL5151), not the live scene
+                            // BL5603: the cached fallback picture, uploaded once (it was rebuilt and uploaded every frame)
+                            let solid = crate::shell::backdrop_cache::get_or_fallback(pw, ph, crate::shell::SsdLook::for_state(state).dark);
+                            self.scene.upload_layer_tagged(gl, DESKTOP_BACKDROP_LAYER, &solid, pw, ph, crate::shell::backdrop_cache::tag_of(&solid))?;
+                            self.scene.blur_layer(gl, lid, DESKTOP_BACKDROP_LAYER, region,
                                 {
                                     let base_r = crate::shell::glass_blur_radius_for_output(state);
                                     crate::shell::glass::surface_blur_radius(ss.kind, &ss.namespace, base_r)
-                                        * crate::shell::glass::gpu_blur_boost()
                                 } * s,
                                 k.finish(),
                             )?
@@ -2599,7 +2603,6 @@ impl GpuCompositor {
                             {
                                 let base_r = crate::shell::glass_blur_radius_for_output(state);
                                 crate::shell::glass::surface_blur_radius(ss.kind, &ss.namespace, base_r)
-                                    * crate::shell::glass::gpu_blur_boost()
                             } * s,
                             k.finish(),
                         )?
@@ -2672,8 +2675,8 @@ impl GpuCompositor {
             // BL2351: the HUD pill (a layer of its own, its shadow under it, its glass frosted over what was drawn so far)
             crate::shell::osd::hud_image(state, pw, ph, s).map(|(r, px, w, h)| (10u64 << 56, r, px, w, h, r.height as f32 / 2.0, true)),
             // BL2222: the keyboard window menu, its submenu and the hint pill of a window being moved or resized (popover and HUD materials)
-            crate::shell::winmenu::menu_image(state, s).map(|(r, px, w, h)| (11u64 << 56, r, px, w, h, 10.0 * s as f32, true)),
-            crate::shell::winmenu::submenu_image(state, s).map(|(r, px, w, h)| (12u64 << 56, r, px, w, h, 10.0 * s as f32, true)),
+            crate::shell::winmenu::menu_image(state, s).or_else(|| crate::shell::winmenu::desktop_menu_image(state, s)).map(|(r, px, w, h)| (11u64 << 56, r, px, w, h, 10.0 * s as f32, true)),
+            crate::shell::winmenu::submenu_image(state, s).or_else(|| crate::shell::winmenu::desktop_submenu_image(state, s)).map(|(r, px, w, h)| (12u64 << 56, r, px, w, h, 10.0 * s as f32, true)),
             crate::shell::winmenu::pill_image(state, s).map(|(r, px, w, h)| (13u64 << 56, r, px, w, h, 8.0 * s as f32, true)),
             // BL2570: the missing-app dialog (popover material, e4)
             crate::shell::errors::dialog_image(state, s).map(|(r, px, w, h)| (16u64 << 56, r, px, w, h, crate::shell::errors::DIALOG_R * s as f32, true)),

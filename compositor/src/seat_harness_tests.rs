@@ -39,6 +39,10 @@ pub(super) enum SeatCmd {
     Paste(String),
     /// the strings the compositor committed into this client's text field since the last call
     TakeCommitted,
+    /// BL5204: read how many wl_keyboard.key events this client received,
+    /// used to verify that keyboard.input() actually delivered a key
+    /// through the wayland protocol after focus was set via fallback.
+    TakeKeysReceived,
     Quit,
 }
 
@@ -49,6 +53,8 @@ pub(super) enum SeatReport {
     /// what a paste read (None: no selection offered, or nothing arrived)
     Pasted(Option<Vec<u8>>),
     Committed(Vec<String>),
+    /// BL5204: how many wl_keyboard.key events the client received.
+    KeysReceived(u32),
     Declared,
 }
 
@@ -67,6 +73,15 @@ impl SeatClient {
     }
     pub fn paste_text(&self) {
         self.cmd.send(SeatCmd::Paste("text/plain;charset=utf-8".into())).unwrap();
+    }
+    /// BL5204: ask the client how many wl_keyboard.key events it received.
+    /// Returns after a roundtrip so the count reflects all dispatched keys.
+    pub fn take_keys_received(&self) -> u32 {
+        self.cmd.send(SeatCmd::TakeKeysReceived).unwrap();
+        match self.report.recv_timeout(Duration::from_secs(5)) {
+            Ok(SeatReport::KeysReceived(n)) => n,
+            other => panic!("expected KeysReceived, got {:?}", other),
+        }
     }
 }
 
@@ -88,6 +103,10 @@ struct App {
     ddm: Option<wl_data_device_manager::WlDataDeviceManager>,
     keyboard: Option<wl_keyboard::WlKeyboard>,
     kbd_serial: u32,
+    /// BL5204: count of wl_keyboard.key events received, used by tests to
+    /// verify that keyboard.input() actually delivered a key through the
+    /// wayland protocol to this client.
+    keys_received: u32,
     configured: bool,
     selection: Option<wl_data_offer::WlDataOffer>,
     payloads: HashMap<u32, Vec<u8>>,
@@ -142,16 +161,25 @@ impl Dispatch<wl_seat::WlSeat, ()> for App {
 }
 impl Dispatch<wl_keyboard::WlKeyboard, ()> for App {
     fn event(s: &mut Self, _: &wl_keyboard::WlKeyboard, e: wl_keyboard::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
-        if let wl_keyboard::Event::Enter { serial, .. } = e {
-            s.kbd_serial = serial;
-            // a client with a text field enables it when its window gets the keyboard focus (the compositor sends the
-            // text-input enter only to an instance that is already enabled)
-            if s.want_text_input {
-                if let Some(ti) = &s.text_input {
-                    ti.enable();
-                    ti.commit();
+        match e {
+            wl_keyboard::Event::Enter { serial, .. } => {
+                s.kbd_serial = serial;
+                // a client with a text field enables it when its window gets the keyboard focus (the compositor sends the
+                // text-input enter only to an instance that is already enabled)
+                if s.want_text_input {
+                    if let Some(ti) = &s.text_input {
+                        ti.enable();
+                        ti.commit();
+                    }
                 }
             }
+            // BL5204: track key events so tests can verify that
+            // keyboard.input() actually delivered a wl_keyboard.key
+            // through the wayland protocol to this client.
+            wl_keyboard::Event::Key { .. } => {
+                s.keys_received += 1;
+            }
+            _ => {}
         }
     }
 }
@@ -293,6 +321,13 @@ pub(super) fn spawn_seat_client_with(server: &mut server::WaylandDisplay, app_id
                 Ok(SeatCmd::TakeCommitted) => {
                     let _ = queue.roundtrip(&mut s);
                     rep_tx.send(SeatReport::Committed(std::mem::take(&mut s.committed))).unwrap();
+                }
+                // BL5204: report how many wl_keyboard.key events arrived,
+                // so tests can verify actual key delivery through the
+                // wayland protocol after focus was set via fallback.
+                Ok(SeatCmd::TakeKeysReceived) => {
+                    let _ = queue.roundtrip(&mut s);
+                    rep_tx.send(SeatReport::KeysReceived(s.keys_received)).unwrap();
                 }
                 Ok(SeatCmd::Quit) | Err(mpsc::RecvTimeoutError::Disconnected) => return,
                 Err(mpsc::RecvTimeoutError::Timeout) => {

@@ -26,7 +26,7 @@ fn bl4367_the_backdrop_is_the_matte_gradient_edge_to_edge_with_no_strips() {
     let buf = draw(&login, &mut ui, w, h);
     // Reference: the matte gradient alone.
     let mut ref_frame = Renderer::new(w, h);
-    matte_gradient(&mut ref_frame);
+    crate::ui::login_backdrop(&mut ref_frame);
     // The four corners and the exact edge rows/columns are the gradient itself: no strips, no pattern.
     for (x, y) in [(2u32, 2u32), (w - 3, 2), (2, h - 3), (w - 3, h - 3), (0, h / 2), (w - 1, h / 2), (w / 2, 0), (w / 2, h - 1)] {
         let got = sankasi_toolkit::render::u32_to_rgb(buf.pixels()[(y as usize) * w as usize + x as usize]);
@@ -67,7 +67,8 @@ fn bl4367_the_backdrop_is_the_matte_gradient_edge_to_edge_with_no_strips() {
         }
         let c = sankasi_toolkit::render::u32_to_rgb(buf.pixels()[(y as usize) * w as usize + x as usize]);
         let lum = c[0] as i32 + c[1] as i32 + c[2] as i32;
-        assert!(lum <= prev.saturating_add(2), "the diagonal is monotone outside the backdrop panel (no waves, dots or glare): step {i} {prev} -> {lum}");
+        // BL5600: the vivid gradient is colourful, so it is smooth rather than monotone in luminance: no waves, dots or glare
+        assert!(prev == i32::MAX || (lum - prev).abs() <= 160, "the diagonal is smooth outside the backdrop panel (no waves, dots or glare): step {i} {prev} -> {lum}");
         prev = lum;
     }
 }

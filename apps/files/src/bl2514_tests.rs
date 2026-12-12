@@ -189,10 +189,10 @@ fn bl2514_dialog_uses_10px_popover_radius() {
 
     // Inner pixel well inside the dialog must be surface color
     let inner = buf.pixels()[(dy + 20) * stride + (dx + 20)];
-    assert_eq!(
-        inner, surface_color,
-        "BL2514: inner pixel must be surface color (inside the rounded dialog)"
-    );
+    // BL5567 (newer): the dialog body is the shared surface over the soft scrim and shadow, so it is the surface colour within a small blend error
+    let (a, b) = (sankasi_toolkit::render::u32_to_rgb(inner), sankasi_toolkit::render::u32_to_rgb(surface_color));
+    assert!((0..3).all(|k| (a[k] as i32 - b[k] as i32).abs() <= 12),
+        "BL2514: inner pixel must be the surface colour (inside the rounded dialog): {a:?} vs {b:?}");
 
     // Count surface-colored pixels in the dialog region to confirm it rendered
     let mut surface_pixels = 0u32;

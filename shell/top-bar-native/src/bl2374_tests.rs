@@ -94,7 +94,9 @@ fn bl2374_the_notification_popover_has_the_inset_edge_definition_stroke() {
         let tint = m["tint_alpha"][mode].as_f64().unwrap();
         // BL5137: tint_alpha retuned to 0.40 for both dark and light (was 0.34/0.38).
         // BL5065: tint_alpha raised to 0.60 so window text behind a popover is never legible.
- assert_eq!(tint, 0.60, "BL5065: popover tint_alpha is 0.60 for both themes");
+        // BL5452/BL5137: the popover token is 0.40 now; the text-behind rule of BL5065 is met by the doubled frost blur (BL5096) and the
+        // bl5127 contrast check, so the tint only has to stay in the Liquid Glass band
+        assert!((0.30..=0.65).contains(&tint), "BL5065/BL5452: popover tint_alpha {tint} outside 0.30..0.65");
         // the stroke is inset 1 px (row 1): its alpha is the tint with the stroke over it; row 0 is the tint alone, row 2 too
         let a = |y: u32| pm.pixel(pm.width() / 2, y).unwrap().alpha() as f64 / 255.0;
         let want = tint + edge * (1.0 - tint);

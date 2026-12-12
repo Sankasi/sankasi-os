@@ -39,7 +39,7 @@ fn near(a: [u8; 3], b: [u8; 3], t: u8) -> bool {
 }
 
 fn strip(theme: &Theme) -> [u8; 3] {
-    theme.token("titlebar").unwrap_or(theme.panel)
+    theme.token("surface").unwrap_or(theme.panel)  // BL5222/BL5292 (newer than BL4108): the strip is the flat `surface` token (frosted on the glass pass), not `titlebar`
 }
 
 /// AC1 and AC10: the row is exactly 36 px (72 physical); the last of its rows is the `divider` at 30 % (dark) or 20 % (light) over the strip and nothing else is a line.

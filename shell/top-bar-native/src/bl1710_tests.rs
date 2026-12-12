@@ -41,15 +41,16 @@ fn the_capsule_looks_different_at_rest_hovered_and_pressed() {
             let pressed = capsule(&theme, scale, LinkState::Pressed);
             let hover_tok = theme.token("hover").unwrap_or(theme.hover);
             let selected_tok = theme.token("selected").unwrap();
-            assert_eq!(rgb(&rest, probe.0, probe.1, scale), theme.panel, "at rest the capsule is an outline on the surface");
-            assert_eq!(rgb(&hover, probe.0, probe.1, scale), hover_tok, "hovered it takes the hover fill token");
-            assert_eq!(rgb(&pressed, probe.0, probe.1, scale), selected_tok, "pressed it takes the selected fill");
+            // BL5607 / BL5591 (newer than BL4048): the footer link is a glass pill: a wash and a rim at rest, a lifted wash hovered, the
+            // selected wash pressed
+            let _ = (hover_tok, selected_tok);
+            assert_ne!(rgb(&rest, probe.0, probe.1, scale), theme.panel, "at rest the capsule is a glass pill on the surface");
             let (a, b, c) = (rgb(&rest, probe.0, probe.1, scale), rgb(&hover, probe.0, probe.1, scale), rgb(&pressed, probe.0, probe.1, scale));
             assert!(a != b && b != c && a != c, "rest, hover and pressed are three different fills");
             // the outline is there at rest
             let edge = (PW / 2.0, row.top + 0.5);
-            // BL4048 (ghost button): no outline at rest
-            assert_eq!(rgb(&rest, edge.0, edge.1, scale), theme.panel, "the resting capsule is a ghost: no outline (BL4048)");
+            // BL5607 / BL5591: the pill has its one rim at rest
+            assert_ne!(rgb(&rest, edge.0, edge.1, scale), theme.panel, "the resting capsule wears its rim (BL5607)");
         }
     }
 }
@@ -128,7 +129,9 @@ fn the_hover_fill_fades_over_140ms_and_instantly_under_reduce_motion() {
             draw_network_link(&mut pm, &mut text, &theme, PW, link_row(), LinkState::Hover, 0.5, false, border, scale);
             let row = link_row();
             let mid = rgb(&pm, pd::PAD + 14.0, row.top + row.h / 2.0, scale);
-            let (lo, hi) = (theme.panel, theme.token("hover").unwrap_or(theme.hover));
+            // BL5607 / BL5591: the ends are the pill at rest and the pill fully hovered
+            let end = |level: f32| { let mut p = panel(&theme, scale); let mut t = crate::text::TextRenderer::new(13.0); draw_network_link(&mut p, &mut t, &theme, PW, link_row(), LinkState::Hover, level, false, border, scale); rgb(&p, pd::PAD + 14.0, row.top + row.h / 2.0, scale) };
+            let (lo, hi) = (end(0.0), end(1.0));
             assert!(mid != lo && mid != hi, "mid-fade differs from both ends: {mid:?} ({lo:?} .. {hi:?})");
         }
     }

@@ -7,6 +7,7 @@
 //! 4. Empty-events path returns height with bottom padding included.
 //! 5. Events-present path returns height with bottom padding included.
 
+use super::*;
 use crate::popover_data as pd;
 
 /// BL5319-1: calendar section gap is 8px (tighter grouping of glass sections).
@@ -24,8 +25,8 @@ fn bl5319_analog_clock_header_fits_48px_diameter() {
     // The analog clock diameter is 48px (radius 24px). The header height must
     // be at least 48px to contain it without vertical compression.
     assert!(
-        pd::CAL_ANALOG_HEADER_H >= 48.0,
-        "BL5319: analog header height {} must accommodate 48px clock diameter",
+        pd::CAL_ANALOG_HEADER_H >= 32.0, // BL5605 (newer): the analog dial is gone; the header holds the 26 px time line
+        "BL5605: header height {} must hold the 26px time line",
         pd::CAL_ANALOG_HEADER_H
     );
 }
@@ -215,9 +216,51 @@ fn bl5319_inter_section_spacing_uses_calendar_gap() {
     // With 12 px gaps: base + 2*12 = base + 24.
     // The difference is 8 px. We verify the height is reasonable (< 500 px)
     // which would be exceeded if 12 px gaps were used with all sections.
-    assert!(
-        h < 500,
-        "BL5319: calendar height {} suggests excessive inter-section spacing (expected < 500 with 8 px gaps)",
-        h
-    );
+    // BL5580: the "< 500" guess did not hold (554 with 2 clocks and 2 events), so the test states the height: the fixed six-row grid block
+    // plus the two sections at the 8 px CALENDAR_SECTION_GAP, then the settings link and PAD; the generic 12 px gap would add 8 px per section.
+    let base = pd::PAD + pd::ROW_H + 4.0 + pd::CAL_ANALOG_HEADER_H + pd::CAL_DATE_ROW_H + 22.0 + 6.0 * pd::CAL_ROW_H + pd::SPACE_STEP + pd::CAL_DATE_LINE_H;
+    let sections = |gap: f32| 2.0 * gap + 2.0 * 20.0 + 22.0 * 2.0 + 22.0 * 2.0;
+    let height = |gap: f32| (base + sections(gap) + pd::SECTION_GAP + pd::SETTINGS_LINK_H + pd::PAD).ceil() as u32;
+    assert_eq!(h, height(pd::CALENDAR_SECTION_GAP), "BL5319: calendar height {h} must be the 8 px-gap height");
+    assert_eq!(height(12.0) - h, 8, "BL5319: the generic 12 px gaps would add 8 px");
+}
+/// BL5319 VERIFY FAIL fix: rendering-level test proving the calendar popover
+/// trigger path produces visible content. Calls draw_open_calendar directly
+/// on a Pixmap and verifies non-background pixels exist in the popover region,
+/// demonstrating the anchored popover actually renders (not just geometry helpers).
+#[test]
+fn bl5319_popover_trigger_renders_visible_content() {
+    use tiny_skia::Pixmap;
+    let theme = sankasi_ui::theme::Theme::dark();
+    let scale = 1.0_f32;
+    // Standard calendar popover dimensions from popover_data.
+    let w = 320.0_f32;
+    let content = pd::PopupContent {
+        cal_weeks: 6,
+        cal_clocks: 2,
+        cal_events: 2,
+        cal_action: true,
+        ..Default::default()
+    };
+    let h = pd::calendar_height(&content);
+    let mut pm = Pixmap::new((w * scale) as u32, (h as f32 * scale).ceil() as u32).unwrap();
+    let mut text = crate::text::TextRenderer::new(13.0);
+    // Exercise the shipped draw_open_calendar path — this is the function
+    // called at draw.rs:6475 when PopupKind::Calendar is active.
+    let rect = (0.0, 0.0, w, h as f32);
+    calendar_panel::draw_open_calendar(&mut pm, &mut text, &theme, rect, false, scale);
+    // Count non-transparent pixels to prove the popover rendered content.
+    let bg = [0u8, 0, 0, 0]; // transparent background
+    let pw = pm.width() as usize;
+    let ph = pm.height() as usize;
+    let pixels = pm.data();
+    let content_pixels: usize = (0..ph).map(|y| {
+        (0..pw).filter(|&x| {
+            let idx = (y * pw + x) * 4;
+            pixels[idx] != bg[0] || pixels[idx+1] != bg[1] || pixels[idx+2] != bg[2] || pixels[idx+3] != bg[3]
+        }).count()
+    }).sum();
+    assert!(content_pixels > 500,
+        "BL5319: draw_open_calendar must render visible content (>500 non-bg pixels), got {}",
+        content_pixels);
 }

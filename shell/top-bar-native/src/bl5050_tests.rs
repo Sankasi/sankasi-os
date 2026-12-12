@@ -28,7 +28,8 @@ fn bl5050_no_device_state_is_a_glass_card_not_a_bare_caption() {
     let (card_x, card_y, card_w, card_h) = crate::draw::volume_no_device_card(200.0);
     // the card's fill is present (nearly opaque inset surface) with rounded corners
     let mid = px(&pm, card_x + card_w / 2.0, card_y + card_h / 2.0);
-    assert!(mid[3] > 200, "the glass card is drawn: {mid:?}");
+    // BL5609 (newer): the recovery card is frosted glass (translucent), not an opaque charcoal slab
+    assert!(mid[3] > 60, "the glass card is drawn: {mid:?}");
     assert_eq!(px(&pm, card_x + 1.0, card_y + 1.0)[3], 0, "the corner is cut by the 14 px radius");
     // the material's thin edge line hugs the card's perimeter
     let edge = px(&pm, card_x + card_w / 2.0, card_y + 1.0);
@@ -88,7 +89,8 @@ fn bl5075_no_device_card_has_a_rescan_pill_and_cc_volume_row_matches_the_shared_
         for y in ((ry + 4.0) as u32)..((ry + rh - 4.0) as u32) {
             let p = px(&pm, x as f32, y as f32);
             let dist = |c: [u8; 3]| (p[0] as i32 - c[0] as i32).abs() + (p[1] as i32 - c[1] as i32).abs() + (p[2] as i32 - c[2] as i32).abs();
-            if dist(theme.accent) < 40 { label_ink += 1; }
+            // BL5609 (newer): Retry is a white capsule with dark ink, so the label is the dark pixels on it
+            if (p[0] as i32 + p[1] as i32 + p[2] as i32) < 300 { label_ink += 1; }
         }
     }
     assert!(label_ink > 15, "BL5075: the Rescan pill draws its label in the accent (high contrast): {label_ink}");

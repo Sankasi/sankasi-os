@@ -221,10 +221,10 @@ pub struct TierSupervisor {
 
 impl TierSupervisor {
     pub fn new(started: Instant, grace: Duration, class: GpuClass, budget: &mut FrameBudget) -> Self {
-        budget.set_miss_floor(match class {
-            GpuClass::Hardware => MaterialTier::Reduced,
-            GpuClass::Software => MaterialTier::Flat,
-        });
+        // BL5603: missed frames alone never take the blur away, on any renderer: Reduced (a downsampled frosted glass with its rim) is the floor.
+        // Flat comes only from Reduce transparency, thermal pressure or safe mode.
+        let _ = class;
+        budget.set_miss_floor(MaterialTier::Reduced);
         Self { started, grace, quiet_since: started }
     }
 
@@ -260,8 +260,14 @@ impl TierSupervisor {
     }
 }
 
-/// Number of consecutive missed frames before triggering degradation.
-const CONSECUTIVE_MISS_THRESHOLD: u32 = 3;
+/// Number of consecutive missed frames before triggering degradation. BL5603 (owner, the test laptop): was 3, so on a laptop whose frames took
+/// 30-290 ms the tier fell Full -> Reduced inside a quarter of a second, again and again (the session log shows it flip every few seconds
+/// while a person was just using the desktop). A drop now needs a SUSTAINED stretch of misses: this many in a row, adding up to
+/// `SUSTAINED_MISS_MS` of missed frame time.
+pub const CONSECUTIVE_MISS_THRESHOLD: u32 = 30;
+
+/// BL5603: the missed frame time (summed over the consecutive misses) that has to pile up before the tier drops one step.
+pub const SUSTAINED_MISS_MS: f64 = 2000.0;
 
 /// Number of consecutive good frames before allowing recovery.
 const RECOVERY_THRESHOLD: u32 = 60;
@@ -276,6 +282,8 @@ pub struct FrameBudget {
     tier: MaterialTier,
     /// Consecutive frames exceeding the miss threshold.
     consecutive_misses: u32,
+    /// BL5603: the frame time those consecutive misses add up to (ms).
+    miss_ms: f64,
     /// Consecutive frames within budget (for recovery).
     consecutive_good: u32,
     /// Rolling window of recent frame times for diagnostics.
@@ -307,6 +315,7 @@ impl FrameBudget {
         Self {
             tier: MaterialTier::Full,
             consecutive_misses: 0,
+            miss_ms: 0.0,
             consecutive_good: 0,
             frame_times: Vec::with_capacity(120),
             max_frame_times: 120,
@@ -375,18 +384,22 @@ impl FrameBudget {
         let miss_ms = self.miss_threshold_ms();
         if ms > miss_ms {
             self.consecutive_misses += 1;
+            self.miss_ms += ms;
             self.consecutive_good = 0;
 
-            if self.consecutive_misses >= CONSECUTIVE_MISS_THRESHOLD {
+            // BL5603: sustained misses only: enough of them in a row AND enough missed time (one slow frame, or a burst, never drops the tier)
+            if self.consecutive_misses >= CONSECUTIVE_MISS_THRESHOLD && self.miss_ms >= SUSTAINED_MISS_MS {
                 let new_tier = self.tier.degrade();
                 if new_tier != self.tier && new_tier.rank() <= self.miss_floor.rank() {
                     self.set_tier(new_tier, TierChangeReason::MissedFrame, ms);
                     self.consecutive_misses = 0;
+                    self.miss_ms = 0.0;
                 }
             }
         } else {
             self.consecutive_good += 1;
             self.consecutive_misses = 0;
+            self.miss_ms = 0.0;
 
             // Only recover if not constrained by low power.
             if self.consecutive_good >= RECOVERY_THRESHOLD && !self.low_power {
@@ -423,6 +436,7 @@ impl FrameBudget {
         }
         self.set_tier(next, TierChangeReason::Recovery, 0.0);
         self.consecutive_misses = 0;
+        self.miss_ms = 0.0;
         self.consecutive_good = 0;
         (self.tier, true)
     }
@@ -725,9 +739,13 @@ impl MaterialGovernor {
         if self.reduce_transparency {
             return ResolvedMaterial::Opaque;
         }
+        // BL5323 (owner/pc4-glass-tier): thermal degradation never drops below
+        // Class(2) — the lowest frosted material class with blur. Opaque is
+        // reserved for Reduce transparency only. This ensures glass always
+        // retains visible frost and rim even under thermal pressure.
         match (t.cost_class, self.thermal.unwrap_or(ThermalStage::Nominal)) {
             (4, ThermalStage::Throttled) => ResolvedMaterial::Class(3),
-            (4, ThermalStage::Critical) => ResolvedMaterial::Opaque,
+            (4, ThermalStage::Critical) => ResolvedMaterial::Class(2),
             (c, _) => ResolvedMaterial::Class(c),
         }
     }
@@ -865,7 +883,8 @@ mod bl1861_frame_cost_tests {
         assert!(b.events().is_empty());
         // the same walls fed as raster time (the old clock) did leave Full
         let mut old = FrameBudget::with_target_frame_ms(raster_budget_ms(GpuClass::Hardware, 60));
-        for wall in walls_us.iter().cycle().take(40) {
+        // BL5603: a drop needs a sustained stretch now (30 misses in a row adding up to 2 s), so the old clock is fed enough of them
+        for wall in walls_us.iter().cycle().take(400) {
             old.record_frame(Duration::from_micros(*wall));
         }
         assert_ne!(old.tier(), MaterialTier::Full, "the wall clock is what degraded the test machine");
@@ -877,7 +896,8 @@ mod bl1861_frame_cost_tests {
         let t0 = Instant::now();
         let mut b = FrameBudget::with_target_frame_ms(raster_budget_ms(GpuClass::Hardware, 60));
         let mut sup = TierSupervisor::new(t0, Duration::ZERO, GpuClass::Hardware, &mut b);
-        for n in 0..10u64 {
+        // BL5603: sustained misses: 22 ms of real GPU work, 110 frames in a row (2.4 s)
+        for n in 0..110u64 {
             for cost in frame_costs(&[sample(22.0)], 24_000, true) {
                 sup.record(&mut b, cost, t0 + Duration::from_millis(17 * n));
             }
@@ -912,10 +932,11 @@ mod bl1717_startup_gate_tests {
         assert!(b.events().is_empty(), "nothing was recorded during the grace window");
         let after = t0 + STARTUP_GRACE + Duration::from_secs(1);
         let mut tier = MaterialTier::Full;
-        for i in 0..6 {
+        // BL5603: sustained misses (30 in a row, 2.4 s of them) degrade one step, and never to Flat: the blur stays on every renderer
+        for i in 0..30 {
             tier = sup.record(&mut b, ms(80), after + ms(16 * i)).0;
         }
-        assert_eq!(tier, MaterialTier::Flat, "six slow frames after the grace window still degrade a software renderer");
+        assert_eq!(tier, MaterialTier::Reduced, "a sustained stretch after the grace window still degrades a software renderer, to Reduced");
     }
 
     /// The row's scenario: a slow first second, then an idle desktop (no frames at all). The tier must come back to Full.
@@ -924,12 +945,13 @@ mod bl1717_startup_gate_tests {
         let t0 = Instant::now();
         let mut b = budget();
         let mut sup = TierSupervisor::new(t0, Duration::ZERO, GpuClass::Software, &mut b); // no grace: the worst case
-        for i in 0..8 {
+        for i in 0..30 {
             sup.record(&mut b, ms(90), t0 + ms(100 * i));
         }
-        assert_eq!(b.tier(), MaterialTier::Flat, "the startup spike took the tier to Flat");
+        // BL5603: the spike is sustained here (30 misses, 2.7 s) and takes the tier to Reduced, never to Flat
+        assert_eq!(b.tier(), MaterialTier::Reduced, "the startup spike took the tier to Reduced");
         // an idle desktop presents nothing; only the loop's ticks run
-        let mut now = t0 + Duration::from_secs(1);
+        let mut now = t0 + Duration::from_secs(4);
         let mut seen = vec![b.tier()];
         for _ in 0..40 {
             now += ms(500);
@@ -938,7 +960,7 @@ mod bl1717_startup_gate_tests {
                 seen.push(tier);
             }
         }
-        assert_eq!(seen, [MaterialTier::Flat, MaterialTier::Reduced, MaterialTier::Full], "one step per quiet stretch");
+        assert_eq!(seen, [MaterialTier::Reduced, MaterialTier::Full], "one step per quiet stretch");
         assert_eq!(b.tier(), MaterialTier::Full);
         assert_eq!(b.events().last().unwrap().reason, TierChangeReason::Recovery);
     }
@@ -972,7 +994,8 @@ mod bl1717_startup_gate_tests {
         assert!(b.events().is_empty());
         // the GPU's phase budget would have called the same frames missed
         let mut g = FrameBudget::with_target_frame_ms(raster_budget_ms(GpuClass::Hardware, 60));
-        for _ in 0..10 {
+        // BL5603: sustained: 130 frames in a row (2 s of misses)
+        for _ in 0..130 {
             g.record_frame(Duration::from_millis(16));
         }
         assert_ne!(g.tier(), MaterialTier::Full);
@@ -1096,12 +1119,12 @@ mod tests {
     #[test]
     fn or5_consecutive_misses_trigger_degradation() {
         let mut fb = FrameBudget::new();
-        // First two misses don't trigger (threshold is 3).
-        for _ in 0..2 {
+        // BL5603: the drop needs a SUSTAINED stretch: 30 misses in a row adding up to 2 s (67 frames of 30 ms): one fewer does not trigger.
+        for _ in 0..66 {
             let (tier, _) = fb.record_frame(Duration::from_millis(30));
             assert_eq!(tier, MaterialTier::Full);
         }
-        // Third consecutive miss triggers Full → Reduced.
+        // The 67th consecutive miss triggers Full → Reduced.
         let (tier, changed) = fb.record_frame(Duration::from_millis(30));
         assert_eq!(tier, MaterialTier::Reduced);
         assert!(changed);
@@ -1309,8 +1332,8 @@ mod tests {
     fn bl1456_reduce_transparency_overrides_performance_recovery() {
         let mut fb = FrameBudget::new();
 
-        // Degrade to Reduced via missed frames first.
-        for _ in 0..5 {
+        // Degrade to Reduced via missed frames first (BL5603: a sustained stretch, 80 frames of 30 ms).
+        for _ in 0..80 {
             fb.record_frame(Duration::from_millis(30));
         }
         assert_ne!(fb.tier(), MaterialTier::Full);
@@ -1448,11 +1471,12 @@ mod tests {
         assert_eq!((g.resolved(1), g.resolved(2)), (Some(ResolvedMaterial::Class(3)), Some(ResolvedMaterial::Class(3))));
         assert_eq!((g.resolved(3), g.resolved(4)), (Some(ResolvedMaterial::Class(2)), Some(ResolvedMaterial::Class(3))));
         assert_eq!(g.events().len(), 2, "one MaterialDegraded per degraded surface");
+        // BL5323: thermal Critical caps at Class(2) (frosted), not Opaque.
         g.set_thermal(ThermalStage::Critical);
-        assert_eq!((g.resolved(1), g.resolved(2)), (Some(ResolvedMaterial::Opaque), Some(ResolvedMaterial::Opaque)));
+        assert_eq!((g.resolved(1), g.resolved(2)), (Some(ResolvedMaterial::Class(2)), Some(ResolvedMaterial::Class(2))));
         assert_eq!(g.events().len(), 4);
         let e = &g.events()[2];
-        assert_eq!((e.surface, e.from, e.to, e.reason), (1, ResolvedMaterial::Class(3), ResolvedMaterial::Opaque, TierChangeReason::ThermalPressure));
+        assert_eq!((e.surface, e.from, e.to, e.reason), (1, ResolvedMaterial::Class(3), ResolvedMaterial::Class(2), TierChangeReason::ThermalPressure));
         let first = &g.events()[0];
         assert_eq!((first.from, first.to), (ResolvedMaterial::Class(4), ResolvedMaterial::Class(3)));
         // the same stage again records nothing
@@ -1548,4 +1572,90 @@ mod tests {
  assert_eq!(tier, MaterialTier::Flat,
  "BL5323: Reduce transparency must force Flat");
  }
+
+ /// BL5323: thermal degradation via MaterialGovernor never resolves any
+ /// surface to Opaque — only Reduce transparency does. Thermal Critical
+ /// caps at Class(2) (frosted material with blur), so glass always retains
+ /// visible frost and rim even under sustained thermal pressure.
+ #[test]
+ fn bl5323_thermal_never_resolves_to_opaque() {
+ let mut g = MaterialGovernor::new();
+ // Register surfaces across all cost classes (1–4).
+ for (i, t) in material_tokens::MATERIALS.iter().enumerate() {
+ g.register(i as u64, t.name).unwrap();
+ }
+ // Step through every thermal stage; none should produce Opaque.
+ for stage in [ThermalStage::Nominal, ThermalStage::Throttled, ThermalStage::Critical] {
+ g.set_thermal(stage);
+ for i in 0..material_tokens::MATERIALS.len() {
+ let resolved = g.resolved(i as u64).expect("surface must be registered");
+ assert_ne!(resolved, ResolvedMaterial::Opaque,
+ "BL5323: thermal {:?} must not resolve surface {} ({}) to Opaque",
+ stage, i, material_tokens::MATERIALS[i].name);
+ }
+ }
+ // Reduce transparency is the ONLY path that produces Opaque.
+ g.set_reduce_transparency(true);
+ assert!(g.resolved(0) == Some(ResolvedMaterial::Opaque),
+ "BL5323: Reduce transparency must still resolve to Opaque");
+ }
+}
+
+/// BL5603 (owner, the test laptop): the governor never drops the tier for one slow frame or a short burst, only after a SUSTAINED stretch, and never to Flat
+/// (no blur) from misses alone on any renderer.
+#[cfg(test)]
+mod bl5603_tests {
+    use super::*;
+
+    fn ms(v: f64) -> Duration {
+        Duration::from_secs_f64(v / 1000.0)
+    }
+
+    #[test]
+    fn bl5603_one_slow_frame_or_a_short_burst_never_drops_the_tier() {
+        let mut fb = FrameBudget::new();
+        // one 290 ms frame (the test laptop's worst), then good frames
+        fb.record_frame(ms(290.0));
+        assert_eq!(fb.tier(), MaterialTier::Full, "one slow frame");
+        for _ in 0..5 {
+            fb.record_frame(ms(5.0));
+        }
+        // a burst of 29 misses in a row (one under the count)
+        for _ in 0..(CONSECUTIVE_MISS_THRESHOLD - 1) {
+            fb.record_frame(ms(97.0));
+        }
+        assert_eq!(fb.tier(), MaterialTier::Full, "{} misses in a row", CONSECUTIVE_MISS_THRESHOLD - 1);
+        // a good frame resets the run: another 29 do not add to the first 29
+        fb.record_frame(ms(5.0));
+        for _ in 0..(CONSECUTIVE_MISS_THRESHOLD - 1) {
+            fb.record_frame(ms(97.0));
+        }
+        assert_eq!(fb.tier(), MaterialTier::Full, "the run restarted after a good frame");
+        // 30 misses in a row that add up to less than the sustained time (30 x 50 ms = 1.5 s) still do not drop it
+        let mut fb = FrameBudget::new();
+        for _ in 0..CONSECUTIVE_MISS_THRESHOLD {
+            fb.record_frame(ms(50.0));
+        }
+        assert_eq!(fb.tier(), MaterialTier::Full, "30 misses worth {} ms are not sustained", 30 * 50);
+    }
+
+    #[test]
+    fn bl5603_a_sustained_stretch_drops_one_step_and_the_floor_keeps_the_blur() {
+        for class in [GpuClass::Hardware, GpuClass::Software] {
+            let mut fb = FrameBudget::new();
+            let mut sup = TierSupervisor::new(Instant::now(), Duration::ZERO, class, &mut fb);
+            let now = Instant::now();
+            // 30 frames of 97 ms in a row: 2.9 s of misses: Full -> Reduced
+            for _ in 0..CONSECUTIVE_MISS_THRESHOLD {
+                sup.record(&mut fb, ms(97.0), now);
+            }
+            assert_eq!(fb.tier(), MaterialTier::Reduced, "{class:?}: a sustained stretch drops one step");
+            // however long it goes on, missed frames alone never reach Flat: the blur stays
+            for _ in 0..600 {
+                sup.record(&mut fb, ms(200.0), now);
+            }
+            assert_eq!(fb.tier(), MaterialTier::Reduced, "{class:?}: misses alone never take the blur away");
+            assert!(fb.tier().blurs_backdrop() && fb.tier().has_rim());
+        }
+    }
 }

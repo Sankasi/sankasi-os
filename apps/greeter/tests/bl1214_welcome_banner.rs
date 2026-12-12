@@ -34,9 +34,9 @@ fn bl1214_card_y_computed_from_centre() {
 #[test]
 fn bl1214_time_drawn_above_card() {
     let src = include_str!("../src/ui.rs");
-    // Time is drawn at card_y - 175 per current layout
+    // BL5600: the time is drawn by the shared Liquid Glass clock painter, its digits at 8.5 % of the height
     assert!(
-        src.contains("card_y - 175"),
+        src.contains("paint_clock_at"),
         "time display must be positioned above the login card"
     );
 }
@@ -44,9 +44,9 @@ fn bl1214_time_drawn_above_card() {
 #[test]
 fn bl1214_date_drawn_above_card() {
     let src = include_str!("../src/ui.rs");
-    // Date is drawn at card_y - 105 per current layout
+    // BL5600: the date is drawn by the same painter, right under the time
     assert!(
-        src.contains("card_y - 105"),
+        src.contains("paint_clock_at(px, rw, rh, k, time, date, top)"),
         "date display must be positioned above the login card below the time"
     );
 }

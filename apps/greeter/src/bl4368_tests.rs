@@ -43,7 +43,7 @@ fn bl4368_the_draw_path_paints_the_keyboard_focus_ring_on_field_and_button() {
             for x in (rx - 2).max(0)..(rx + rw as i32 + 2).min(w as i32) {
                 let p = buf.pixels()[(y as u32 * w + x as u32) as usize];
                 let (r, g, b) = (((p >> 16) & 0xFF) as i32, ((p >> 8) & 0xFF) as i32, (p & 0xFF) as i32);
-                if (r - ring[0] as i32).abs() < 30 && (g - ring[1] as i32).abs() < 30 && (b - ring[2] as i32).abs() < 30 {
+                if (r - ring[0] as i32).abs() < 4 && (g - ring[1] as i32).abs() < 4 && (b - ring[2] as i32).abs() < 4 {
                     n += 1;
                 }
             }

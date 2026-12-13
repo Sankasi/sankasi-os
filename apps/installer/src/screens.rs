@@ -24,7 +24,7 @@ fn text(buf: &mut Renderer, font: &mut FontCache, x: i32, top: i32, s: &str, c: 
 
 /// The illustration panel: a glass card with `art` drawn in the upper part, a headline and wrapped text under it.
 fn panel(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y: i32, w: u32, h: u32, headline: &str, body: &str, art: impl FnOnce(&mut Renderer, i32, i32)) {
-    let (cx, cy, cw, _) = look::glass_card(buf, theme, font, x, y, w, h, None);
+    let (cx, cy, cw, _) = look::installer_card(buf, theme, x, y, w, h);
     // a soft accent glow behind the art
     for i in 0..10 {
         let r = 120 - i * 8;
@@ -688,7 +688,7 @@ pub const SUMMARY_ROW_GAP: i32 = 8;
 pub const SUMMARY_GROUP_GAP: i32 = 12;
 
 fn summary_card(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y: i32, w: u32, h: u32, title: &str, edit: Step, rows: &[(&str, String)]) {
-    let (cx, cy, cw, _) = look::glass_card(buf, theme, font, x, y, w, h, None);
+    let (cx, cy, cw, _) = look::installer_card(buf, theme, x, y, w, h);
     // glass_card insets its content; the rows use the card's own width
     let _ = (cx, cy, cw);
     let (ix, iy) = (x + SUMMARY_PAD, y + SUMMARY_PAD);
@@ -729,7 +729,7 @@ fn summary_card(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32,
 /// BL1217: network configuration screen — Wi-Fi/Ethernet setup during installation.
 pub fn draw_network_config(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y: i32, w: i32, h: i32, _state: &InstallerState) {
     let card = Card::new(x, y + 16, w as u32, (h - 32).max(200) as u32).with_title("Network Configuration");
-    let (cx, cy, cw, _ch) = look::draw_card(&card, buf, theme, font);
+    let (cx, cy, cw, _ch) = look::installer_card(buf, theme, card.rect.0, card.rect.1, card.rect.2, card.rect.3);
     let fg = theme.fg;
     let muted = theme.mut_;
     let lh = (font.line_height() + 6.0).round() as i32;

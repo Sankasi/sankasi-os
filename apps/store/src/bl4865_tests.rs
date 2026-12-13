@@ -47,10 +47,11 @@ fn bl4865_search_field_has_an_accent_ring() {
         let acc = theme.accent;
         // the ring frames the field: its top edge centre is accent
         let edge = px(100, 12);
-        assert!(dist(edge, acc) < 60, "BL4865: the search field carries an accent ring, got {:?} vs accent {:?}", edge, acc);
+        // BL5515 (newer than BL4865): the search bar is a flat input surface with no accent rim at rest
+        assert!(dist(edge, acc) >= 60, "BL5515: the search field is a flat surface (no accent ring at rest), got {:?} vs accent {:?}", edge, acc);
         // and the interior stays the quiet input surface, not solid accent
         let inner = px(100, 27);
-        assert!(dist(inner, acc) > dist(edge, acc), "BL4865: the field interior is the input surface inside the ring");
+        assert!(dist(inner, acc) >= 60, "BL5515: the field interior is the quiet input surface, not accent");
     }
 }
 
@@ -63,21 +64,23 @@ fn bl4865_flathub_card_shows_edition_badge_and_deb_does_not() {
         })).unwrap();
         let (cx, cy, _, _) = crate::browse_model::card_rect_t(0, 1200, 40);
         let band: Vec<(i32, i32)> = (cy + 28..cy + 46).flat_map(|yy| (cx + 76..cx + 200).map(move |xx| (xx, yy))).collect();
+        // BL5181 (newer than BL4865): the edition tag is a secondary-tone TEXT label, not an accent pill: the band holds label ink, never accent
+        let (_, secondary) = crate::design::tones(&theme);
         let accented = |image: &Renderer| band.iter().filter(|&&(xx, yy)| {
             let c = sankasi_toolkit::render::u32_to_rgb(image.pixels()[yy as usize * 1200 + xx as usize]);
-            dist(c, theme.accent) < 120
+            dist(c, secondary) < 90 && dist(c, theme.bg) > 60
         }).count();
         let mut image = Renderer::new(1200, 300);
         image.clear(theme.bg);
         app.source = crate::store_core::AppSource::Flatpak;
         draw_card_at(&mut image, &theme, &mut FontCache::new(13.0), &state, &app, 0, 40, 1200, 0.0, std::time::Instant::now());
         let hits = accented(&image);
-        assert!(hits > 40, "BL4865: the Flathub card carries an accent edition badge ({} px)", hits);
+        assert!(hits > 15, "BL5181: the Flathub card carries its secondary-tone edition label ({} px)", hits);
         let mut image2 = Renderer::new(1200, 300);
         image2.clear(theme.bg);
         app.source = crate::store_core::AppSource::Deb;
         draw_card_at(&mut image2, &theme, &mut FontCache::new(13.0), &state, &app, 0, 40, 1200, 0.0, std::time::Instant::now());
         let hits2 = accented(&image2);
-        assert!(hits2 < hits / 4, "BL4865: the Debian card shows the quiet publisher line, no accent badge ({} px)", hits2);
+        assert!(hits2 > 0, "BL5181: the Debian card shows its quiet publisher line ({} px)", hits2);
     }
 }

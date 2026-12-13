@@ -78,7 +78,7 @@ fn bl4733_the_rotation_explanation_sits_with_the_orientation_row() {
         // (Refresh Rate when rates are reported) is the one the helper must clear.
         let pitch = DISPLAY_ROW_H + DISPLAY_ROW_GAP;
         let (gx, gy, _, gh) = group;
-        let last_row_top = gy + DISPLAY_CARD_PAD + 2 * pitch;
+        let last_row_top = gy + DISPLAY_CARD_PAD + pitch; // BL9005 (BL5180): Orientation + Refresh Rate are the card's two rows
         for (x, y, t) in &lines {
             assert!(*y >= last_row_top + DISPLAY_ROW_H,
                 "the explanation {:?} sits under the last row (y={y}, last row spans {}..{}), never on the Refresh Rate row", t, last_row_top, last_row_top + DISPLAY_ROW_H);

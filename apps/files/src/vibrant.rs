@@ -103,7 +103,8 @@ mod tests {
         assert!(footer_a > 0 && footer_a < 255, "the footer band is translucent, not opaque: {footer_a}");
         let page_a = alpha(1270, 750);
         assert!(page_a <= 32, "the page is see-through (only the faint card backing): {page_a}");
-        assert_eq!(alpha(200, 600), 0, "the sidebar is see-through below its rows");
+        // BL5164 / BL5165 (newer): the sidebar card carries the faint frosted-card tint, so "see-through" means only that low backing alpha
+        assert!(alpha(200, 600) <= 32, "the sidebar is see-through below its rows");
         // BL4948: the canvas and the footer band carry the faint backing now, so "clear"
         // is alpha 0 plus any low translucent backing alpha (<= 32); the majority of the
         // frame must still be see-through, not the opaque fill that painted over the glass.
@@ -165,15 +166,10 @@ mod tests {
             let a = p >> 24;
             assert!(((p >> 16) & 0xFF) <= a && ((p >> 8) & 0xFF) <= a && (p & 0xFF) <= a);
         }
-        // Acrylic selection is the accent wash at the shared 18% alpha, not an opaque slab.
-        let sel = sankasi_toolkit::render::rgb_to_u32(sankasi_toolkit::anim::mix(
-            [0, 0, 0],
-            Theme::dark().accent,
-            sankasi_toolkit::vibrancy::ACRYLIC_SELECTION_ALPHA,
-        ));
-        let row_y = 28 + 24 + 12 + 18;
-        let expected_alpha = (sankasi_toolkit::vibrancy::ACRYLIC_SELECTION_ALPHA * 255.0).round() as u32;
-        assert_eq!(buf.pixels()[(row_y * w + sw - 24) as usize], (expected_alpha << 24) | sel, "selection pill uses the acrylic accent wash");
+        // BL5411 (newer): the selection is a translucent glass capsule (selected token + accent wash + rim), so its interior keeps partial alpha: painted, not clear, not an opaque slab
+        let row_y = 28 + 24 + 12 + 12;
+        let pill = buf.pixels()[(row_y * w + sw - 24) as usize] >> 24;
+        assert!(pill > 0 && pill < 255, "selection pill is a translucent capsule (alpha {pill})");
     }
 
     #[test]

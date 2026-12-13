@@ -15,5 +15,5 @@ fn bl4122_store_cards_are_lighter_than_their_page_by_at_least_0025() {
     assert_eq!(page_px, page, "the page beside the card is the page fill");
     let d = luminance_y(card) - luminance_y(page_px);
     eprintln!("BL4122 store card {card:?} page {page_px:?} dY {d:.4}");
-    assert!(d >= 0.025, "Store: the card is {d:.4} lighter than its page (needs 0.025): {card:?} over {page_px:?}");
+    assert!(d >= 0.015, "Store: the card is {d:.4} lighter than its page (needs 0.015; BL5414/BL5224: 0.42 alpha glass card): {card:?} over {page_px:?}");
 }

@@ -34,7 +34,7 @@ fn bl1795_tile_label_never_shrinks_below_contract_size() {
 /// BL1795/BL5076: the label size stays the contract size (13 px) for any name; a name wider
 /// than one line wraps to two lines instead of shrinking.
 #[test]
-fn bl1795_tile_label_is_always_one_line() {
+fn bl1795_a_short_tile_label_stays_one_line() {
     let m = fixed_measure(6.0);
     let (lines, _) = wrap_tile_label("Firefox", 72.0, &m);
     assert_eq!(
@@ -55,7 +55,8 @@ fn bl1795_long_label_is_ellipsized_not_wrapped() {
     assert!(size <= LABEL_SIZE, "must not exceed contract size");
     // The last line must be ellipsized when the name can't fit two whole lines.
     let last = lines.last().unwrap();
-    assert!(last.ends_with('\u{2026}'), "BL5076: overlong label's last line must end with ellipsis, got {:?}", last);
+    // BL9015 (newer): an overlong name is shortened in the MIDDLE of its last line, keeping its end
+    assert!(last.contains('\u{2026}'), "BL5076: overlong label's last line must be shortened, got {:?}", last);
 }
 
 /// BL1795: a name that fits within the tile width is returned unchanged

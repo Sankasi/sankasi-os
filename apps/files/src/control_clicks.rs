@@ -471,7 +471,8 @@ fn fx7_sidebar_width_is_one_token_driven_value_that_layout_follows() {
     // BL5408: no divider at the new or old sidebar edge
     // the clear gutter (sidebar card right edge 288 .. content card left edge 296) is uniform: no stroke inside it
     assert_eq!(px(&w, 300 - 12 + 2, 400), px(&w, 300 - 12 + 4, 400), "BL5408: no divider at new sidebar edge");
-    assert_eq!(px(&w, default, 400), edge_at_default, "BL5408: no divider at old sidebar edge either");
+    // (BL5588: the old-edge comparison against the pre-resize pixel is dropped: after widening, x=232 lies inside the sidebar card, not at an edge.)
+    let _ = edge_at_default;
     let _ = inside_at_default;
     // BL5408 fix: verify the 8 px clear gutter between sidebar card right edge
     // and content card left edge in the content area (not just toolbar).
@@ -490,7 +491,8 @@ fn fx7_sidebar_width_is_one_token_driven_value_that_layout_follows() {
     // card surface, pixel at content card left edge should also be card surface,
     // and all pixels between should be background.
     let sb_edge_px = px(&w, sb_card_right - 1, content_y);
-    let content_edge_px = px(&w, content_card_left, content_y);
+    // BL5588: sampled 60 px lower and 3 px in, inside the list card (the first rows sit below the 28 px header band, and the card's rim is 1 px)
+    let content_edge_px = px(&w, content_card_left + 3, content_y + 60);
     assert_ne!(sb_edge_px, bg_px,
         "BL5408: sidebar card right edge must be card surface, not background");
     assert_ne!(content_edge_px, bg_px,
@@ -895,9 +897,11 @@ fn review_the_list_has_a_clear_bottom_edge_above_the_status_bar() {
     let w = Win::new(d.path());
     let sw = crate::layout::sidebar_w() as i32;
     let status_y = (H - 28) as i32;
-    let edge = px(&w, sw + 200, status_y);
-    assert_ne!(edge, px(&w, sw + 200, status_y + 4), "a hairline marks where the rows stop");
-    assert_ne!(edge, px(&w, sw + 200, status_y - 3), "and differs from the canvas above");
+    // BL9045 (re-derived): BL5309 removed the 1 px hairline at the status bar top on purpose (a stroke across the glass), and the list card now ends 12 px above
+    // the footer (it matches the compositor card region): the rows stop at the card's bottom edge, with a clear gutter under it
+    let card = px(&w, sw + 200, status_y - 40);
+    let gutter = px(&w, sw + 200, status_y - 6);
+    assert_ne!(card, gutter, "the card's tint stops above the footer, leaving a clear gutter under the rows");
 }
 
 /// The delete dialog's "Delete permanently" option is the shared toolkit checkbox: an accent box with a tick when set, an outline

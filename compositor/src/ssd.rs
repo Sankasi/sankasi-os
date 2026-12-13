@@ -1020,8 +1020,10 @@ mod tests {
             for i in 0..3 {
                 let c = look.ctl[i];
                 let gray = c[0] as f32 * 0.2126 + c[1] as f32 * 0.7152 + c[2] as f32 * 0.0722;
-                assert_eq!(look.ctl_inactive[i], c.map(|v| (v as f32 * 0.6 + gray * 0.4).round() as u8),
-                    "inactive must desaturate exactly 40% per §3.1");
+                // BL9053 (coordinator decision 12 Dec, macOS): inactive is the neutral grey token, not the identity desaturated 40 %
+                let _ = gray;
+                assert_eq!(look.ctl_inactive[i], crate::shell::ssd_paint::inactive_control_grey(look.dark),
+                    "inactive lights are the neutral grey (BL9053)");
             }
         }
         let _side = pin_buttons_side(true);
@@ -1815,7 +1817,9 @@ mod tests {
             let active = look.ctl[i];
             let inactive = look.ctl_inactive[i];
             let gray = active[0] as f32 * 0.2126 + active[1] as f32 * 0.7152 + active[2] as f32 * 0.0722;
-            let expected = active.map(|v| (v as f32 * 0.6 + gray * 0.4).round() as u8);
+            // BL9053 (coordinator decision 12 Dec, macOS): the neutral grey token, not the identity desaturated 40 %
+            let _ = gray;
+            let expected = crate::shell::ssd_paint::inactive_control_grey(look.dark);
             assert_eq!(
                 inactive, expected,
                 "BL1334: ctl_inactive[{i}] must be 40% desaturated from {:?}, got {:?}",
@@ -1871,10 +1875,8 @@ mod tests {
             if active_col.iter().all(|&v| v < 10) { continue; }
 
             // The inactive pixel should be close to: desaturated_active * 0.6 + bar_bg * 0.4
-            let desat = {
-                let gray = active_col[0] as f32 * 0.2126 + active_col[1] as f32 * 0.7152 + active_col[2] as f32 * 0.0722;
-                active_col.map(|v| (v as f32 * 0.6 + gray * 0.4).round() as u8)
-            };
+            // BL9053 (coordinator decision 12 Dec, macOS): the neutral grey token at the 0.6 inactive opacity
+            let desat = crate::shell::ssd_paint::inactive_control_grey(look.dark);
             for ch in 0..3 {
                 let expected = (desat[ch] as f32 * 0.6 + bar_bg[ch] as f32 * 0.4).round() as u8;
                 let diff = (inactive_col[ch] as i32 - expected as i32).unsigned_abs();

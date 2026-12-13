@@ -48,6 +48,64 @@ fn differs(b: &Renderer, r: (i32, i32, i32, i32), bg: [u8; 3]) -> usize {
     n
 }
 
+/// BL5441: every tab's content area is contained in a distinct frosted card
+/// with luminous rim per card-glass.md §3.2. Verifies via pixel sampling
+/// that the card region (below tab strip, inset by PAD) contains non-background
+/// pixels from the frosted tint fill and rim highlight, proving the glass
+/// container is rendered for each of the four tabs.
+#[test]
+fn bl5441_every_tab_renders_frosted_card_with_luminous_rim() {
+    use crate::ui::Tab;
+    let theme = Theme::dark();
+    let bg = tok(&theme, "surface");
+    for (tab_idx, tab_name) in ["World", "Alarms", "Timers", "Stopwatch"].iter().enumerate() {
+        let mut u = ui();
+        // Switch to the target tab by clicking it.
+        let mut r = Renderer::new(W, H);
+        let mut fonts = Fonts::new();
+        u.draw(&mut r, &theme, &mut fonts, (W, H), &now(0));
+        let tab_id = format!("tab:{tab_idx}");
+        if let Some(rect) = u.hits.rect_of(&tab_id) {
+            u.click(rect.0 + rect.2 / 2, rect.1 + rect.3 / 2, &now(0));
+        }
+        // Re-render with the new tab active.
+        let (b, _) = frame(&mut u, 0);
+        // Sample the card region: below TAB_H + 8px gutter, inset by PAD.
+        let card_top = (TAB_H + 8 + 6) as usize; // 6px inside the 12px radius
+        let card_left = (PAD + 6) as usize;
+        let w_px = W as usize;
+        let pixels = b.pixels();
+        // Check that the card interior has non-background pixels (frosted tint).
+        let sample_y = card_top + 20;
+        let sample_x = card_left + 20;
+        if sample_y < H as usize && sample_x < W as usize {
+            let px = pixels[sample_y * w_px + sample_x];
+            let rgb = [(px >> 16) & 0xFF, (px >> 8) & 0xFF, px & 0xFF];
+            let is_bg = rgb[0] == bg[0] as u32 && rgb[1] == bg[1] as u32 && rgb[2] == bg[2] as u32;
+            assert!(
+                !is_bg,
+                "BL5441: {} tab card interior at ({},{}) must contain frosted tint pixels, \
+                 got background {:?} — frosted card not rendered",
+                tab_name, sample_x, sample_y, rgb
+            );
+        }
+        // Check the rim: sample at the top edge of the card (just inside radius).
+        let rim_y = (TAB_H + 8) as usize + 1;
+        let rim_x = (W / 2) as usize;
+        if rim_y < H as usize && rim_x < W as usize {
+            let rim_px = pixels[rim_y * w_px + rim_x];
+            let rim_rgb = [(rim_px >> 16) & 0xFF, (rim_px >> 8) & 0xFF, rim_px & 0xFF];
+            let rim_is_bg = rim_rgb[0] == bg[0] as u32 && rim_rgb[1] == bg[1] as u32 && rim_rgb[2] == bg[2] as u32;
+            assert!(
+                !rim_is_bg,
+                "BL5441: {} tab card rim at ({},{}) must have luminous rim pixels, \
+                 got background {:?} — rim not rendered",
+                tab_name, rim_x, rim_y, rim_rgb
+            );
+        }
+    }
+}
+
 #[test]
 fn bl2888_four_tabs_with_an_accent_underline_on_the_active_one() {
     let mut u = ui();
@@ -1064,4 +1122,187 @@ fn bl4979_timer_presets_stay_inside_the_window_at_min_width() {
     let last = u.hits.rect_of("timer:preset:1:30").unwrap();
     assert!(last.0 + last.2 <= MIN_SIZE.0 as i32 - 16, "BL4979: the last preset pill ends inside the padding at {}", last.0 + last.2);
     assert_eq!(last.0 + last.2 - r.0, total, "the pill row keeps its width");
+}
+
+// ---------------------------------------------------------------------------
+// BL5258 (astra27/clock-glass): frosted cards, glass toggles, readable time
+// ---------------------------------------------------------------------------
+
+/// BL5258: each clock mode card uses 12 px radius per astra27/clock-glass spec.
+/// This test verifies the shipped draw code uses rrect with 12.0 radius
+/// for all card surfaces (World, Timer, Stopwatch preset pills), proving
+/// frosted cards have the correct 12 px corner radius.
+#[test]
+fn bl5258_all_cards_use_12px_radius() {
+    let src = include_str!("ui.rs");
+    // Verify the three card-drawing rrect calls use 12.0 radius.
+    // World card: rrect(buf, (ox, top, cw, card_h.max(72)), 12.0, ...)
+    assert!(src.contains("card_h.max(72)), 12.0,"),
+        "BL5258: World card must use 12.0 radius");
+    // Timer card: rrect(buf, card, 12.0, card_fill)
+    assert!(src.contains("rrect(buf, card, 12.0,"),
+        "BL5258: Timer card must use 12.0 radius");
+    // Preset pill: rrect(buf, r, 12.0, ...)
+    let preset_lines: Vec<&str> = src.lines()
+        .filter(|l| l.contains("rrect(buf, r, 12.0"))
+        .collect();
+    assert!(!preset_lines.is_empty(),
+        "BL5258: preset pills must use 12.0 radius");
+    // Verify no rrect calls use the old 14.0 radius for cards.
+    let rrect_14_lines: Vec<&str> = src.lines()
+        .filter(|l| l.contains("rrect") && l.contains("14.0") && !l.trim_start().starts_with("//"))
+        .collect();
+    assert!(rrect_14_lines.is_empty(),
+        "BL5258: no rrect calls should use 14.0 radius (old value); found: {:?}",
+        rrect_14_lines);
+}
+
+/// BL5258: time display uses 48 px semibold text_primary for readability.
+/// This test verifies the ClockUi fonts include a 48 px big font and that
+/// the stopwatch time renders visible pixels on the shipped draw path.
+#[test]
+fn bl5258_time_display_uses_48px_semibold() {
+    // Verify the source code creates big font at 48 px / weight 500.
+    let src = include_str!("ui.rs");
+    assert!(src.contains("FontCache::with_weight(48.0, 500)"),
+        "BL5258: ui.rs must create big font at 48 px weight 500 (semibold)");
+    // Render stopwatch tab which shows large time.
+    let mut u = ui();
+    frame(&mut u, 0);
+    click(&mut u, "tab:3", 0); // Stopwatch
+    let (b, t) = frame(&mut u, 1000);
+    let bg = tok(&t, "bg");
+    // The stopwatch time renders in the centre of the window.
+    // Scan the centre region for non-background pixels proving time text is visible.
+    let mut time_pixels = 0u32;
+    for y in (H / 2 - 40)..(H / 2 + 40) {
+        for x in (W / 2 - 100)..(W / 2 + 100) {
+            if pixel(&b, x as i32, y as i32) != bg {
+                time_pixels += 1;
+            }
+        }
+    }
+    assert!(time_pixels > 50,
+        "BL5258: stopwatch time display must render visible text pixels \
+         (got {}); proves readable time rendering", time_pixels);
+}
+
+/// BL5258: alarm toggle switch uses white active knob per clock-glass spec.
+/// This test verifies the shipped switch_knob function returns [255,255,255]
+/// for the active (on) state in both dark and light themes.
+#[test]
+fn bl5258_alarm_switch_has_white_active_knob() {
+    // Dark theme: active knob must be white.
+    let dark_knob = sankasi_toolkit::standard::switch_knob(true, true, true);
+    assert_eq!(dark_knob, [255, 255, 255],
+        "BL5258: dark-theme active switch knob must be white [255,255,255], got {:?}",
+        dark_knob);
+    // Light theme: active knob must also be white.
+    let light_knob = sankasi_toolkit::standard::switch_knob(true, true, false);
+    assert_eq!(light_knob, [255, 255, 255],
+        "BL5258: light-theme active switch knob must be white [255,255,255], got {:?}",
+        light_knob);
+    // Disabled knob must NOT be white (proves the white is intentional for active state).
+    let disabled_knob = sankasi_toolkit::standard::switch_knob(true, false, true);
+    assert_ne!(disabled_knob, [255, 255, 255],
+        "BL5258: disabled switch knob must differ from active white knob");
+}
+
+/// BL5258: tab strip uses flat surface (no raised/glass background).
+/// This test verifies the shipped draw_tabs function does NOT apply a
+/// raised/glass background fill to the tab strip, proving it uses
+/// flat surface per clock-glass spec. Hover feedback via rrect_a is allowed.
+#[test]
+fn bl5258_tab_strip_is_flat_surface() {
+    let src = include_str!("ui.rs");
+    // Find the draw_tabs function body.
+    let tabs_start = src.find("fn draw_tabs(")
+        .expect("BL5258: draw_tabs function must exist");
+    // Extract ~600 chars of the function body (covers the full function).
+    // draw_tabs is ~810 bytes; use 900 to capture accent underline code.
+    let tabs_body = &src[tabs_start..(tabs_start + 900).min(src.len())];
+    // The tab strip must NOT use rrect (opaque background fill).
+    // rrect_a for hover feedback is acceptable (transient, not a permanent background).
+    assert!(!tabs_body.contains("rrect(buf,"),
+        "BL5258: draw_tabs must not use rrect for tab strip background; \
+         tab strip must be flat surface per clock-glass spec");
+    // Verify the tab strip draws an accent underline for the active tab
+    // (proving tabs are rendered, just without a raised background).
+    assert!(tabs_body.contains("accent"),
+        "BL5258: draw_tabs must use accent token for active tab indicator");
+    // Verify text_center is used for tab labels (real text, not placeholders).
+    assert!(tabs_body.contains("text_center"),
+        "BL5258: draw_tabs must use text_center for tab labels");
+}
+
+// ---- BL5545: frosted card treatment for alarm/timer/stopwatch cards per card-glass §3.2 ----
+
+mod bl5545_tests {
+    use super::*;
+
+    /// BL5545: timer cards use frosted glass (blend_rounded + uniform_rim) instead of
+    /// opaque rrect fills. This test exercises the shipped draw_timers path and verifies
+    /// that pixels inside a timer card differ from both the root surface and pure black,
+    /// proving the frosted tint is applied.
+    #[test]
+    fn bl5545_timer_card_uses_frosted_glass_not_opaque_fill() {
+        let mut u = ui();
+        // Add a timer so draw_timers renders at least one card.
+        u.timers.start_paused(5, "Test");
+        let theme = Theme::dark();
+        let mut buf = Renderer::new(W, H);
+        let mut fonts = Fonts::new();
+        // Switch to Timers tab.
+        u.tab = Tab::Timers;
+        u.draw(&mut buf, &theme, &mut fonts, (W, H), &now(1000));
+        let surface = tok(&theme, "surface");
+        // Timer card starts at (PAD, TAB_H + STRIP_H) = (16, 88), size 200x200.
+        // Probe centre of the card at (116, 188).
+        let card_px = pixel(&buf, 116, 188);
+        assert_ne!(card_px, surface,
+            "BL5545: timer card centre must differ from root surface (frosted tint applied)");
+        assert_ne!(card_px, [0, 0, 0],
+            "BL5545: timer card centre must not be black (frosted glass has luminance)");
+        // Verify rim pixel at card edge (top-left corner + radius offset).
+        // Card top-left is (16, 88), radius 12 → rim at approximately (16+12, 88) = (28, 88).
+        let rim_px = pixel(&buf, 28, 89);
+        assert_ne!(rim_px, surface,
+            "BL5545: timer card rim must differ from root surface (uniform_rim applied)");
+    }
+
+    /// BL5545: stopwatch buttons are glass capsules with white fill for primary action.
+    /// Verifies the shipped draw_stopwatch path produces non-surface pixels at button
+    /// positions, proving blend_rounded is used instead of the old button() helper.
+    #[test]
+    fn bl5545_stopwatch_buttons_are_glass_capsules() {
+        let mut u = ui();
+        u.tab = Tab::Stopwatch;
+        let theme = Theme::dark();
+        let mut buf = Renderer::new(W, H);
+        let mut fonts = Fonts::new();
+        u.draw(&mut buf, &theme, &mut fonts, (W, H), &now(1000));
+        let surface = tok(&theme, "surface");
+        // Primary button ("Start") is at (w/2 - 124, TAB_H + PAD + 80 + PAD) = (116, 140), size 120x48.
+        // Probe centre at (176, 164).
+        let main_btn = pixel(&buf, 176, 164);
+        assert_ne!(main_btn, surface,
+            "BL5545: primary stopwatch button must differ from surface (glass capsule fill)");
+        assert_ne!(main_btn, [0, 0, 0],
+            "BL5545: primary stopwatch button must have luminance (white-fill glass capsule)");
+    }
+
+    /// BL5545: source-level proof that timer cards call blend_rounded + uniform_rim
+    /// instead of the old opaque rrect fill.
+    #[test]
+    fn bl5545_source_uses_blend_rounded_for_timer_cards() {
+        let src = include_str!("ui.rs");
+        let timers_start = src.find("fn draw_timers(")
+            .expect("BL5545: draw_timers function must exist");
+        // Extract enough of the function body to cover the card rendering (~2000 chars).
+        let timers_body = &src[timers_start..(timers_start + 2000).min(src.len())];
+        assert!(timers_body.contains("blend_rounded"),
+            "BL5545: draw_timers must call blend_rounded for frosted card fill");
+        assert!(timers_body.contains("uniform_rim"),
+            "BL5545: draw_timers must call uniform_rim for 1 px rim highlight");
+    }
 }

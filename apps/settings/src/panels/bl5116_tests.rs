@@ -3,17 +3,14 @@
 //!   "Failed" / "Not run") beside the mark, and the card is titled "Check connection".
 //! - Wallpaper preview: the large preview draws the applied picture (the same file
 //!   stem `applied_id` returns), not a stale placeholder.
+// BL5301: restored `super::*` — a prior sweep removed it but left test
+// bodies that depend on `hits`, `Act`, `draw_network`, `fit_row_text`,
+// `Theme`, `FontCache` and `Renderer`.
 use super::*;
-
-use super::hits;
-use super::hits::Act;
-use super::{draw_network, fit_row_text};
-use sankasi_toolkit::render::Renderer;
-use sankasi_toolkit::text::FontCache;
-use sankasi_ui::theme::Theme;
 
 /// BL5116: the Network diagnostics card is titled "Check connection" (not the
 /// vague "Network"), and every step row shows its state label next to the mark.
+use super::*;
 #[test]
 fn bl5116_network_diagnostics_labels_each_step_state_and_titles_the_card() {
     // Force a known report so the marks are deterministic.

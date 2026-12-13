@@ -148,7 +148,7 @@ fn bl1684_popover_labels_keep_4_5_to_1_contrast_over_any_backdrop() {
                 let at = ((ph / 3) * pw + pw / 2) as usize * 4;
                 let surface = [out[at], out[at + 1], out[at + 2]];
                 for (what, ink) in [("label", theme.fg), ("secondary label", muted)] {
-                    let c = sankasi_ui::theme::contrast(ink, surface);
+                    let c = sankasi_compositor::shell::glass::contrast_under_shadow(ink, surface); // BL9003: the text shadow is under the glyph edge
                     // BL5032: over a black backdrop the BL2253 clamp tops out (+0.40) and the light
                     // look's popover panel lands on a fixed mid grey (~[139,140,141]); no ink reaches
                     // 4.5:1 there (pure white is 3.37:1), so secondary ink keeps the WCAG large-text

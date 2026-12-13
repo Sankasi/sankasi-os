@@ -51,7 +51,7 @@ fn bl1132_mock_catalog_results_follow_relevance_not_alphabetic_order() {
             "Image Paint",
             "Repaint",
             "Z Toolbox",
-            "Piant",
+            "Piant", // BL9026: the Damerau candidate pass finds the swapped spelling again
             "A Gallery"
         ]
     );
@@ -143,7 +143,8 @@ fn bl1132_equal_scores_have_a_stable_package_tie_break() {
             "paint",
             packages
                 .iter()
-                .map(|p| app("Paint", p, "Drawing"))
+                // (BL5161, newer: apps with the same name are one card, so the two packages have two names that rank equally)
+                .map(|p| app(&format!("Paint {}", p.chars().next().unwrap().to_ascii_uppercase()), p, "Drawing"))
                 .collect(),
             vec![],
         );

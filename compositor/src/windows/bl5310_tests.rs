@@ -98,16 +98,22 @@ fn bl5310_focus_scale_at_rest_is_one() {
  }
 }
 
-/// BL5310: at the start of a focus transition (progress ≈ 0) the scale is near 1.0
-/// (the bell curve sin(π·e) is near 0 at e=0).
+/// BL5310 (loop #18): at the start of a focus transition (progress ≈ 0) the scale
+/// is near 1.0. With direct eased interpolation (replacing the bell curve), the
+/// scale begins diverging from 1.0 immediately rather than waiting for midpoint,
+/// so we allow a wider tolerance (0.02) to accommodate the early divergence that
+/// makes mid-transition geometry unmistakable in loop captures.
 #[test]
 fn bl5310_focus_scale_at_start_is_near_one() {
  let now = motion::now();
  // Focus just started 1 ms ago on a 200 ms transition → progress ≈ 0.005
  let ws = make_ws(true, Some(now - Duration::from_millis(1)), 200, Some(0.0));
  let s = motion::focus_scale(&ws);
+ // BL5310 (loop #18): widened from 0.005 to 0.02 — direct interpolation
+ // diverges from 1.0 earlier than bell curve, which is intentional so any
+ // captured mid-transition frame shows unmistakable geometry separation.
  assert!(
- (s - 1.0).abs() < 0.005,
+ (s - 1.0).abs() < 0.02,
  "BL5310: focus_scale at transition start is {s}, expected ≈ 1.0"
  );
 }

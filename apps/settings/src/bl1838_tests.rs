@@ -91,7 +91,10 @@ fn bl1838_xdg_open_launches_the_browser_chosen_in_settings() {
     assert!(click(&mut s, &Act::DefaultAppPick(BROWSER.into(), "fixture-browser.desktop".into())));
 
     let launched = dir.join("launched");
+    // BL9057: its own process group, killed at the end with everything xdg-open started (the fixture browser)
+    use std::os::unix::process::CommandExt;
     let mut child = std::process::Command::new("xdg-open")
+        .process_group(0)
         .arg("https://example.test")
         .env_clear()
         .env("PATH", "/usr/bin:/bin")
@@ -105,10 +108,12 @@ fn bl1838_xdg_open_launches_the_browser_chosen_in_settings() {
         .stderr(std::process::Stdio::null())
         .spawn()
         .expect("xdg-open is installed");
+    let group = crate::external_open::GroupGuard(child.id() as i32);
     let t = std::time::Instant::now();
     while !launched.exists() && t.elapsed() < sankasi_test_timing::scaled(std::time::Duration::from_secs(15)) {
         std::thread::sleep(std::time::Duration::from_millis(50));
     }
+    drop(group);
     let _ = child.kill();
     let _ = child.wait();
     let text = std::fs::read_to_string(&launched).unwrap_or_default();

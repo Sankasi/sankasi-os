@@ -88,41 +88,35 @@ fn interior_luminance(px: &[u8], w: u32, h: u32) -> f64 {
     if count == 0 { 0.0 } else { sum / count as f64 }
 }
 
-/// BL2234: in the normal look the lock card casts its e4 shadow (darker at 8 px than far away); under Reduce transparency there is none
-/// beyond a pixel outside the card edge.
+/// BL9023 (re-derived against BL5600): the lock screen has no card any more (neither opaque nor glass): the avatar, name and capsule stand
+/// on the vivid wallpaper. So there is no e4 card shadow to keep or to drop, in either look: the rows under where the card was show the
+/// same wallpaper with and without Reduce transparency (the one thing Reduce transparency did there, BL2234, died with the card).
 #[test]
 fn bl2234_the_lock_card_casts_e4_normally_and_no_shadow_under_reduce_transparency() {
+    let _home = crate::home_guard();
     let normal = lock_frame(&lock_state(false), W, H, 1);
     let reduced = lock_frame(&lock_state(true), W, H, 1);
-    let far_n = shadow_luminance_at_offset(&normal, W, H, 150);
-    let far_r = shadow_luminance_at_offset(&reduced, W, H, 150);
-    for offset in [8, 24] {
-        let (n, r) = (shadow_luminance_at_offset(&normal, W, H, offset), shadow_luminance_at_offset(&reduced, W, H, offset));
-        assert!(far_n - n > 0.5, "normal look: e4 darkens {offset} px under the card ({n:.2} vs far {far_n:.2})");
-        assert!((far_r - r).abs() < 0.01, "Reduce transparency: no shadow {offset} px under the card ({r:.2} vs far {far_r:.2})");
-    }
-    // zero falloff on every row from 2 px to 60 px under the card
     for offset in 2..60 {
-        let r = shadow_luminance_at_offset(&reduced, W, H, offset);
-        assert!((far_r - r).abs() < 0.01, "no shadow row {offset} px under the reduced card");
+        let (n, r) = (shadow_luminance_at_offset(&normal, W, H, offset), shadow_luminance_at_offset(&reduced, W, H, offset));
+        assert!((n - r).abs() < 0.01, "BL5600: no card, so no shadow that Reduce transparency could remove, {offset} px under it ({n:.2} vs {r:.2})");
     }
 }
 
-/// BL2234: under Reduce transparency the card interior is one opaque surface token (the theme's `surface`), the same on every pixel.
+/// BL9023 (re-derived against BL5600): there is no card body to resolve to the opaque `surface` token under Reduce transparency: that
+/// pixel of the former card is the wallpaper in both looks, and not the token.
 #[test]
 fn bl2234_the_reduced_lock_card_is_the_opaque_surface_token() {
+    let _home = crate::home_guard();
     let st = lock_state(true);
     let reduced = lock_frame(&st, W, H, 1);
-    let want = {
-        let c = &st.active_theme.colours.surface;
-        let h = c.trim_start_matches('#');
+    let token = {
+        let h = st.active_theme.colours.surface.trim_start_matches('#').to_string();
         [u8::from_str_radix(&h[0..2], 16).unwrap(), u8::from_str_radix(&h[2..4], 16).unwrap(), u8::from_str_radix(&h[4..6], 16).unwrap()]
     };
-    // a pixel of the card clear of its avatar, name and field
+    // a pixel of the former card, clear of its avatar, name and capsule
     let (x, y) = (W as usize / 2 - 150, H as usize / 2 - 50);
     let i = (y * W as usize + x) * 4;
-    assert_eq!([reduced[i], reduced[i + 1], reduced[i + 2]], want, "the card body is the opaque surface token");
-    assert_eq!(reduced[i + 3], 255);
+    assert_ne!([reduced[i], reduced[i + 1], reduced[i + 2]], token, "BL5600: no card body, so no opaque surface token");
     let normal = lock_frame(&lock_state(false), W, H, 1);
-    assert_ne!([normal[i], normal[i + 1], normal[i + 2]], want, "the normal look is the glass, not the token");
+    assert_eq!([normal[i], normal[i + 1], normal[i + 2]], [reduced[i], reduced[i + 1], reduced[i + 2]], "the wallpaper shows in both looks");
 }

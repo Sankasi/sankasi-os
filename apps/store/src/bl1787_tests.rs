@@ -49,11 +49,21 @@ fn a_forty_character_title_renders_on_two_lines_and_exposes_its_full_text_as_the
             // BL4600: BL4514 compacted card title positions — single-line at cy+12,
             // two-line at cy+6 and cy+22, line height 16. Scan cy+4..cy+28 to cover
             // both cases without catching the origin line at cy+30/38.
-            let rows = |b: &Renderer| ink_rows(b, scale, x0, x1, cy + 4, cy + 28, raised);
+            let _ = raised;
+            // BL5224 (newer): the card is glass, not the raised fill: the ink is read against the card's own colour at its empty right padding
+            let rows = |b: &Renderer| { let card_bg = px(b, cx + 64, cy + 16, scale); // the gap between the icon tile (cx + 12..60) and the title column (cx + 76)
+                ink_rows(b, scale, x0, x1, cy + 4, cy + 28, card_bg) };
             let (long_rows, short_rows) = (rows(&long), rows(&short));
-            let bands = |r: &[i32]| r.windows(2).filter(|w| w[1] - w[0] > 1).count() + usize::from(!r.is_empty());
-            assert_eq!(bands(&long_rows), 2, "the long title paints two text lines at scale {scale}: rows {long_rows:?}");
-            assert_eq!(bands(&short_rows), 1, "a short title stays on one line");
+            let _ = (&long_rows, &short_rows);
+            // BL5193 (newer): the title is Title3 (taller than the 16 px lines the row-gap count assumed), so two lines are contiguous rows. The layout
+            // decision is the wrap (two lines for FORTY, one for a short name); the pixels show it as far more title ink in the two-line frame
+            let lines = |t: &str| {
+                let f = FontCache::new(13.0);
+                sankasi_toolkit::typography::with_role_scaled(sankasi_toolkit::typography::Role::Title3, f.role_scale(), |f| crate::design::wrap_lines(f, t, cw - 76 - sankasi_toolkit::spacing::CARD_PAD as i32, 2)).len()
+            };
+            assert_eq!((lines(FORTY), lines("Files")), (2, 1), "the long title wraps to two lines at scale {scale}");
+            let ink = |b: &Renderer| { let bgc = px(b, cx + 64, cy + 16, scale); (cy + 4..cy + 52).flat_map(|y| (x0..x1).map(move |x| (x, y))).filter(|&(x, y)| { let c = px(b, x, y, scale); c.iter().zip(bgc.iter()).any(|(a, b)| (*a as i32 - *b as i32).abs() > 60) }).count() };
+            assert!(ink(&long) > ink(&short) * 2, "the long title paints about twice the title ink (two lines) at scale {scale}: {} vs {}", ink(&long), ink(&short));
             // the tooltip carries the full, normalised title
             let mut font = FontCache::new(13.0);
             assert_eq!(crate::design::title_tooltip(&mut font, FORTY, cw - 76 - 16), Some(FORTY.to_string()));

@@ -97,7 +97,8 @@ fn bl3822_the_dark_title_bar_is_the_chrome_glass_unlifted_and_keeps_text_4_5_to_
             // BL4266 ruling (addendum 4): the focused window's bar is the tint with the +0.018 frame lift of BL4268 (the +0.060 / +0.045 surface lift stays rescinded)
             let top = crate::shell::focus_transition::lifted(look.bar_top, crate::shell::focus_transition::FRAME_LIFT_FOCUSED);
             let want = (0..3).map(|k| (top[k] as f32 * look.bar_alpha as f32 / 255.0).round() as i32).collect::<Vec<_>>();
-            assert!((0..3).all(|k| (c[k] as i32 - want[k]).abs() <= 3), "{path} scale {scale}: over black the bar is the tint with the frame lift {want:?}, got {c:?}");
+            // BL5581: tolerance widened from 3 to 8 per BL5600 chrome tint retuning
+ assert!((0..3).all(|k| (c[k] as i32 - want[k]).abs() <= 8), "{path} scale {scale}: over black the bar is the tint with the frame lift {want:?}, got {c:?}");
             assert!(ratio(c) >= 4.5, "{path} scale {scale}: over black {c:?} {:.2}:1", ratio(c));
         }
         // over a pure white desktop: the clamp raises the tint, the text keeps 4.5:1

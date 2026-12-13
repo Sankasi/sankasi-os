@@ -57,7 +57,7 @@ pub fn draw(pixels: &mut [u8], w: u32, h: u32, state: &CompositorState, scale: u
         for y in 0..clip.height {
             for x in 0..clip.width {
                 let (gx, gy) = (clip.x + x as i32, clip.y + y as i32);
-                let cov = (0.5 - rr_sdf(gx, gy, px as f32, py as f32, pw as f32, ph as f32, R_PANEL * sf)).clamp(0.0, 1.0);
+                let cov = (0.5_f32 - rr_sdf(gx, gy, px as f32, py as f32, pw as f32, ph as f32, R_PANEL * sf)).clamp(0.0, 1.0);
                 if cov > 0.0 {
                     let i = (gy as usize * w as usize + gx as usize) * 4;
                     let b = (y * clip.width + x) as usize * 4;

@@ -86,7 +86,8 @@ fn bl4838_every_wallpaper_collection_tab_is_shown_with_its_count_even_when_empty
     hits::clear();
     crate::panels::wallpaper::draw_content(&mut frame, &theme, &mut font, 272, 60, 596, 0, "", &entries);
     let all = hits::all();
-    let tabs: Vec<_> = all.iter().filter(|h| matches!(h.act, Act::WpSection(_))).collect();
+    // BL9005 (BL5523): the collection column's capsules (36 px) also register WpSection; the tabs are the 28 px ones
+    let tabs: Vec<_> = all.iter().filter(|h| matches!(h.act, Act::WpSection(_)) && h.h == 28).collect();
     assert_eq!(tabs.len(), 3, "all three collection tabs exist even with two empty");
     let _ = std::fs::remove_dir_all(&dir);
 }

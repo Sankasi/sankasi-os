@@ -72,9 +72,12 @@ fn ac2_the_active_tab_has_a_two_px_accent_underline_across_its_full_width() {
         let (x, w) = layout[1];
         // the 4 physical rows of the 2 logical px, from the tab's first to its last physical column (the tab body is w - 1 logical px)
         for y in 60..64 {
-            for px in [x * K, x * K + 7, (x + w as i32 / 2) * K, (x + w as i32 - 1) * K - 1] {
+            // BL9016 (newer, loop 64 "capsule tabs"): the bar is inset inside the capsule's rounded ends (TAB_RADIUS / 2 + 4 = 11 px each side), so it spans the
+            // tab between them and does not poke past the curve
+            for px in [(x + 12) * K, (x + w as i32 / 2) * K, (x + w as i32 - 1 - 12) * K - 1] {
                 assert_eq!(at(&buf, px, y), accent, "{n}: underline at physical ({px},{y})");
             }
+            assert_ne!(at(&buf, x * K + 3, y), accent, "{n}: the bar does not reach the capsule's rounded left end");
         }
         assert_ne!(at(&buf, (x + 60) * K, 59), accent, "{n}: the underline is not thicker above");
         assert_ne!(at(&buf, (x + 60) * K, 64), accent, "{n}: nor below");

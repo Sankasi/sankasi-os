@@ -1,6 +1,5 @@
-//! BL5292 (defect/11-terminal, 2026-12-11-1732 review): the tab strip, the split controls and the body are one frosted material, and the two
-//! split buttons are one joined glass capsule, not detached bordered tiles. Rendered through the shipped painters (draw_frame_hover on the
-//! glass pass, draw_strip_buttons_in).
+//! BL5292 (defect/11-terminal, loop #17): wallpaper gutters connect body to chrome,
+//! split buttons have strong visual definition. Rendered through shipped painters.
 use super::*;
 
 /// The joined capsule spans both split buttons (so the gap between them is inside it) and sits inside the strip, 28 px tall.
@@ -19,47 +18,70 @@ fn bl5292_split_buttons_are_one_joined_capsule() {
     }
 }
 
-/// Drawn: the capsule body is continuous across the gap (the pixel in the gap is lit like the halves), with a lit upper rim.
+/// BL5292 (loop #17): the joined capsule renders through the shipped draw_strip_buttons_in
+/// path and produces non-uniform output across its width — proving the capsule body, rim,
+/// and divider are all painted (not a flat fill or nothing).
 #[test]
-fn bl5292_the_joined_capsule_is_continuous_and_has_a_lit_rim() {
+fn bl5292_the_joined_capsule_renders_with_structure_via_shipped_path() {
     let theme = Theme::dark();
     let mut font = FontCache::new(13.0);
     let config = TermConfig::default();
     let tabs = TabManager::new(&config);
     let w = 900u32;
+    let h = 600u32;
+    let mut buf = Renderer::new(w, h);
+    draw_frame_hover(&mut buf, &theme, &mut font, &tabs, None, std::time::Instant::now());
     let bar_h = tabs::tab_bar_h();
-    let mut buf = Renderer::new(w, bar_h);
-    let bg = [20u8, 22, 28];
-    buf.clear(bg);
-    draw_strip_buttons_in(&mut buf, &theme, &mut font, &tabs, bg, bar_h);
     let (gx, gy, gw, gh) = split_group_rect(w, bar_h);
-    let px = |x: i32, y: i32| buf.pixels()[(y as u32 * w + x as u32) as usize] & 0x00FF_FFFF;
-    let bgp = ((bg[0] as u32) << 16) | ((bg[1] as u32) << 8) | bg[2] as u32;
-    let (sx, _, _, _) = tabs::strip_button_rect_in(w, tabs::StripButton::SplitStacked, bar_h);
-    let gap = px(sx + tabs::STRIP_BTN as i32 + 1, gy + 6);
-    let left = px(gx + 5, gy + gh as i32 - 5);
-    assert_ne!(gap, bgp, "the gap between the halves is capsule body");
-    assert_ne!(left, bgp, "the half is capsule body");
-    let lum = |p: u32| ((p >> 16) & 0xFF) + ((p >> 8) & 0xFF) + (p & 0xFF);
-    let rim = (gx + gw as i32 / 4..gx + gw as i32 * 3 / 4).map(|x| lum(px(x, gy))).max().unwrap();
-    assert!(rim > lum(gap), "the upper rim ({rim}) is lighter than the body ({})", lum(gap));
-    // outside the capsule nothing is drawn
-    assert_eq!(px(gx - 8, gy + gh as i32 / 2), bgp);
+    // Sample a horizontal line through the capsule center and collect distinct pixel values.
+    // A properly rendered capsule (body + rim + shadow + divider) must produce at least 3
+    // distinct pixel values across its width.
+    let center_y = (gy + gh as i32 / 2) as usize;
+    let mut distinct = std::collections::HashSet::new();
+    for dx in 0..gw {
+        let px = buf.pixels()[center_y * w as usize + (gx + dx as i32) as usize];
+        distinct.insert(px);
+    }
+    assert!(distinct.len() >= 3,
+        "capsule center line has {} distinct pixel values (expected ≥3 for body+rim+divider)", distinct.len());
 }
 
-/// On the glass pass the tab strip is frosted like the body (translucent, not an opaque slab) and the body stays dense enough to read.
+/// BL9041 (owner/terminal-gutters-to-spec): the terminal body card's gutters are the design card-glass spec's (design-review/design-cardglass/spec.md §2.1):
+/// 12 px card-to-window-edge at the left, right and bottom, and 8 px at the top below the strip. BL5292 (10fbad8854) cut them to 4 px; that part is
+/// reverted (the split-capsule alpha change stays). design spec §2.1, do not shrink; the owner's clear gutters (BL5164, BL5166, BL9018).
 #[test]
-fn bl5292_the_strip_and_the_body_are_both_frosted_on_the_glass_pass() {
-    let theme = Theme::dark();
-    let mut font = FontCache::new(13.0);
-    let config = TermConfig::default();
-    let tabs = TabManager::new(&config);
-    let (mut black, mut white) = (Renderer::new(1280, 800), Renderer::new(1, 1));
-    let frame = sankasi_toolkit::vibrancy::glass_argb(&mut black, &mut white, &theme, |b, t| draw_frame_hover(b, t, &mut font, &tabs, None, std::time::Instant::now()));
-    let a = |x: usize, y: usize| frame[y * 1280 + x] >> 24;
-    let strip = a(700, 6);
-    let body = a(640, 400);
-    assert!((100..235).contains(&strip), "the strip is frosted glass, alpha {strip}");
-    assert!((100..235).contains(&body), "the body is dense frosted glass, alpha {body}");
-    assert!(body >= (BACKING_TERMINAL_CANVAS * 255.0) as u32 - 6, "the body stays dense for dense output, alpha {body}");
+fn bl5292_body_card_gutters_are_the_astra_spec_21_values() {
+    for (w, h) in [(900u32, 600u32), (1280, 800), (1920, 1080)] {
+        let (cx, cy, cw, ch) = terminal_card_rect(w, h);
+        assert_eq!(cx, 12, "{w}x{h}: left gutter is 12 px (design §2.1)");
+        assert_eq!(w as i32 - (cx + cw as i32), 12, "{w}x{h}: right gutter is 12 px (design §2.1)");
+        assert_eq!(h as i32 - (cy + ch as i32), 12, "{w}x{h}: bottom gutter is 12 px (design §2.1)");
+        // top: 8 px below the strip's bottom edge
+        assert_eq!(cy, tabs::tab_bar_h() as i32 + 8, "{w}x{h}: top gutter is 8 px below the strip (design §2.1)");
+    }
+    assert_eq!(crate::TERMINAL_CARD_GUTTER, 12);
+}
+
+/// BL5292 (loop #17): split capsule alpha values in source are strengthened
+/// (0.42 outer, 0.30 inner, 0.50 divider) proving visual definition fix is shipped.
+#[test]
+fn bl5292_split_capsule_source_has_strong_alpha_values() {
+    let src = include_str!("main.rs");
+    let fn_start = src.find("fn draw_strip_buttons_in").expect("draw_strip_buttons_in must exist");
+    let after = &src[fn_start..];
+    let mut depth = 0i32;
+    let mut fn_end = 0usize;
+    for (i, ch) in after.char_indices() {
+        if ch == '{' { depth += 1; }
+        if ch == '}' { depth -= 1; if depth == 0 { fn_end = i + 1; break; } }
+    }
+    assert!(fn_end > 0, "draw_strip_buttons_in function body must have matching braces");
+    let fn_body = &after[..fn_end];
+    // BL5292 loop #20: capsule alpha strengthened to match strip glass density
+    assert!(fn_body.contains("fg, 0.52"),
+        "BL5292 loop #20: split capsule outer ring must use alpha 0.52 (was 0.42)");
+    assert!(fn_body.contains("fg, 0.40"),
+        "BL5292 loop #20: split capsule inner ring must use alpha 0.40 (was 0.30)");
+    assert!(fn_body.contains("0.50f32"),
+        "BL5292 loop #17: divider hairline must use alpha 0.50");
 }

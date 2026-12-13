@@ -181,69 +181,72 @@ pub fn session_layout(font: &mut FontCache, x: i32, y: i32, w: u32) -> SessionLa
     SessionLayout { pill: (px, py, pw, ph), question: question_at, restore, every, switch, close: (bx, close_w) }
 }
 
-/// BL1909: the offer to reopen the last session. BL4449: a compact pill: the question, Restore, Restore every time, and a close button.
+/// BL5412: compact dismissible capsule for session restore. Height 28 px,
+/// radius 14 px, frosted card material, anchored to the top-right of the
+/// content card with 8 px gutter. Replaces the previous full-width 36 px
+/// band that crowded navigation. Auto-dismiss after 8 s or on first
+/// directory change is handled by the caller via SessionState timing.
 pub fn draw_session(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y: i32, w: u32, tabs: usize) {
-    // BL4425 (design 4 Dec 17:39: "the opaque recovery band interrupts material continuity"; coordinator): the offer keeps BL4400's 48 px and its three
-    // actions, on the toolbar's own band (the glass tint on the acrylic, not an opaque surface).
-    // BL5061: the face is the band itself - the inset accent pill is gone.
-    let band = sankasi_toolkit::window_focus::glass_tint(theme, 0.22).unwrap_or_else(|| crate::layout::band_bg(theme));
-    buf.fill_rect(x, y, w, HEIGHT as u32, band);
-    let _tabs = tabs; // BL4400: the banner reads "Restore your last tab?" whatever the tab count
+    const CAPSULE_H: u32 = 28;
+    const CAPSULE_R: u32 = 14;
+    const GUTTER: i32 = 8;
+    const CLOSE_SIZE: u32 = 20;
+
+    let _tabs = tabs;
     let accent = theme.token("accent").unwrap_or([53, 105, 189]);
-    // BL4449 (design apps review: "Make restoration a compact, dismissible prompt; clarify the relationship between Restore and Always
-    // reopen"): the pill is as wide as what it says, not the whole window: the question, Restore (primary), "Restore every time" (the
-    // same action, remembered), and a close button that dismisses. BL4458: and it fits whatever the width (session_layout)
-    let l = session_layout(font, x, y, w);
-    // BL5061 (review 1110 proposal 6: restoration controls read as a competing
-    // horizontal band beneath a crowded toolbar): the offer keeps BL4425's band
-    // placement but drops the inset accent pill face - the parts sit directly on
-    // the toolbar band, one quieter chrome layer.
-    let _ = (accent, PILL_RADIUS);
-    // BL3963: removed bottom-edge divider; spacing alone separates session banner from content.
-    let base = sankasi_toolkit::text::baseline_for_row(font, y, HEIGHT as u32);
-    if let Some((qx, q)) = &l.question {
-        sankasi_toolkit::text::draw_text_baseline(buf, font, *qx, base, q, theme.fg);
-    }
-    let by = y + (HEIGHT - BTN_H as i32) / 2;
-    let b = sankasi_toolkit::text::baseline_for_row(font, by, BTN_H);
-    // Restore: the primary action
-    let (rx, restore_w) = l.restore;
-    buf.fill_rounded_rect(rx, by, restore_w, BTN_H, 13, accent);
-    sankasi_toolkit::text::draw_text_baseline(buf, font, rx + ((restore_w as f32 - font.measure("Restore")) / 2.0) as i32, b, "Restore", [255, 255, 255]);
-    add(rx, by, restore_w, BTN_H, Act::SessionReopen);
-    // BL4728: restore-banner hierarchy — Restore stays the primary accent
-    // action; "Restore every time" is secondary text (muted), so the two
-    // restore actions no longer compete.
-    if let Some((ex, every_w, every)) = &l.every {
-        let secondary_c = theme.token("text_secondary").unwrap_or_else(|| theme.token("mut").unwrap_or(theme.mut_));
-        sankasi_toolkit::text::draw_text_baseline(buf, font, ex + 14, b, every, secondary_c);
-        add(*ex, by, *every_w, BTN_H, Act::SessionAlways);
-        // BL4795: the preference itself is an explicit, keyboard-operable switch
-        // (design B5: 40 x 22 px track, 18 px knob at x 11 off / 29 on), showing the
-        // remembered always_restore choice; clicking or pressing it toggles the
-        // preference alone (Act::SessionPrefToggle).
-        if let Some((sx, sw)) = l.switch {
-            let dark = theme.dark;
-            let on = crate::session::load().1;
-            let ky = y + (HEIGHT - 22) / 2;
-            let track = sankasi_toolkit::standard::switch_track(on, true, dark);
-            buf.fill_rounded_rect(sx, ky, sw, 22, 11, track);
-            let kx = sx + sankasi_toolkit::standard::switch_knob_x(on) - 9;
-            let knob = sankasi_toolkit::standard::switch_knob(on, true, dark);
-            buf.fill_rounded_rect(kx, ky + 2, 18, 18, 9, knob);
-            add(sx, ky, sw, 22, Act::SessionPrefToggle(on));
-        }
-    }
-    // the close button: dismisses the offer
-    let (bx, close_w) = l.close;
+    let card_glass = sankasi_toolkit::window_focus::glass_tint(theme, 0.42)
+        .unwrap_or_else(|| crate::layout::band_bg(theme));
+
+    // Measure content to size the capsule: "Restore" button + optional
+    // "Always" label + close button, right-aligned within the content area.
+    let restore_label = "Restore";
+    let restore_w = (font.measure(restore_label).ceil() as u32 + 24).max(64);
+    let always_label = "Always";
+    let always_w = font.measure(always_label).ceil() as u32 + 16;
+    let close_w = CLOSE_SIZE + 8;
+
+    // Capsule width: restore + gap + always + gap + close + padding
+    let capsule_content_w = restore_w + 8 + always_w + 8 + close_w + 16;
+    let capsule_w = capsule_content_w.min(w.saturating_sub(GUTTER as u32 * 2));
+
+    // Anchor top-right with 8px gutter from content card edge
+    let cx = x + w as i32 - capsule_w as i32 - GUTTER;
+    let cy = y + GUTTER;
+
+    // Draw frosted card capsule background (card-glass.md §1.1 material).
+    buf.fill_rounded_rect(cx, cy, capsule_w, CAPSULE_H, CAPSULE_R, card_glass);
+
+    let base = sankasi_toolkit::text::baseline_for_row(font, cy, CAPSULE_H);
+    let mut bx = cx + 12;
+
+    // Restore button (primary accent action, 18px to fit within 28px capsule)
+    let btn_h: u32 = 18;
+    let btn_y = cy + (CAPSULE_H as i32 - btn_h as i32) / 2;
+    buf.fill_rounded_rect(bx, btn_y, restore_w, btn_h, 9, accent);
+    let btn_base = sankasi_toolkit::text::baseline_for_row(font, btn_y, btn_h);
+    sankasi_toolkit::text::draw_text_baseline(
+        buf, font, bx + ((restore_w as f32 - font.measure(restore_label)) / 2.0) as i32,
+        btn_base, restore_label, [255, 255, 255],
+    );
+    add(bx, btn_y, restore_w, btn_h, Act::SessionReopen);
+    bx += restore_w as i32 + 8;
+
+    // "Always" secondary label (compact form of "Restore every time")
+    let secondary_c = theme.token("text_secondary").unwrap_or_else(|| theme.token("mut").unwrap_or(theme.mut_));
+    sankasi_toolkit::text::draw_text_baseline(buf, font, bx, base, always_label, secondary_c);
+    add(bx - 4, cy, always_w + 8, CAPSULE_H, Act::SessionAlways);
+    bx += always_w as i32 + 8;
+
+    // Close button (× glyph)
     let muted = theme.token("mut").unwrap_or(theme.mut_);
-    let (cx, cy) = (bx as f32 + close_w as f32 / 2.0, by as f32 + BTN_H as f32 / 2.0);
-    for t in -4..=4 {
+    let close_cx = bx as f32 + CLOSE_SIZE as f32 / 2.0;
+    let close_cy = cy as f32 + CAPSULE_H as f32 / 2.0;
+    for t in -3..=3 {
         let d = t as f32;
-        buf.fill_rect_alpha((cx + d) as i32, (cy + d) as i32, 2, 2, muted, 255);
-        buf.fill_rect_alpha((cx + d) as i32, (cy - d) as i32, 2, 2, muted, 255);
+        buf.fill_rect_alpha((close_cx + d) as i32, (close_cy + d) as i32, 1, 1, muted, 255);
+        buf.fill_rect_alpha((close_cx + d) as i32, (close_cy - d) as i32, 1, 1, muted, 255);
     }
-    add(bx, by, close_w, BTN_H, Act::SessionDismiss);
+    add(bx, cy, CLOSE_SIZE, CAPSULE_H, Act::SessionDismiss);
 }
 
 /// BL4449: the quiet companion of Restore: the same action, remembered for every launch.
@@ -291,6 +294,63 @@ mod tests {
         let x_of = |a: Act| acts.iter().find(|h| h.0 == a).map(|h| h.1).unwrap();
         assert!(x_of(Act::SessionReopen) < x_of(Act::SessionAlways) && x_of(Act::SessionAlways) < x_of(Act::SessionDismiss), "Restore, Restore every time, close");
         assert_eq!(SESSION_ALWAYS_LABEL, "Restore every time");
+    }
+
+    /// BL5412: the session restore banner is a compact 28 px capsule anchored
+    /// top-right with 8 px gutter, not a full-width horizontal band. This test
+    /// renders through the shipped draw_session path and verifies via hit-test
+    /// regions (exact integer geometry, no subpixel issues):
+    /// 1. All interactive regions fit within the 28 px capsule height
+    /// 2. All regions are right-aligned (not full-width)
+    /// 3. Visible ink exists in the expected capsule region
+    #[test]
+    fn bl5412_session_banner_is_compact_28px_capsule_not_full_width_band() {
+        let theme = Theme::dark();
+        let w = 800u32;
+        let h = 80u32;
+        let mut buf = Renderer::new(w, h);
+        buf.clear(theme.bg);
+        crate::controls::clear();
+        let banner_y = 10i32;
+        let sidebar_w = 200i32;
+        let content_w = w - sidebar_w as u32;
+        draw_session(&mut buf, &theme, &mut FontCache::new(13.0), sidebar_w, banner_y, content_w, 1);
+
+        // Verify via hit-test regions (exact integer geometry, no subpixel issues).
+        // All interactive regions must fit within the 28px capsule height.
+        let acts: Vec<_> = crate::controls::all();
+        assert!(!acts.is_empty(), "BL5412: session banner must register hit-test regions");
+
+        let capsule_top = banner_y + 8;
+        let capsule_bottom = capsule_top + 28;
+        for hit in &acts {
+            assert!(hit.y >= capsule_top && hit.y + hit.h as i32 <= capsule_bottom + 2,
+                "BL5412: hit region {:?} at y={} h={} must fit within capsule [{}, {}]",
+                hit.act, hit.y, hit.h, capsule_top, capsule_bottom + 2);
+            // All regions must be right-aligned: left edge well past sidebar
+            assert!(hit.x > sidebar_w + 100,
+                "BL5412: hit region {:?} at x={} must be right-aligned (> {})",
+                hit.act, hit.x, sidebar_w + 100);
+        }
+
+        // Verify visible ink exists in the capsule region (proves rendering happened).
+        let pixels = buf.pixels();
+        let bg = theme.bg;
+        let mut ink_count = 0u32;
+        for y in (capsule_top as u32)..(capsule_bottom as u32).min(h) {
+            for x in (sidebar_w as u32)..w {
+                let idx = (y * w + x) as usize;
+                if idx + 2 < pixels.len() {
+                    let dist = (pixels[idx] as i32 - bg[0] as i32).abs()
+                        + (pixels[idx + 1] as i32 - bg[1] as i32).abs()
+                        + (pixels[idx + 2] as i32 - bg[2] as i32).abs();
+                    if dist > 30 { ink_count += 1; }
+                }
+            }
+        }
+        assert!(ink_count > 50,
+            "BL5412: capsule must render visible pixels in region [{},{}] (got {ink_count})",
+            capsule_top, capsule_bottom);
     }
 
     #[test]

@@ -31,8 +31,9 @@ fn bl5292_the_body_is_a_rounded_card_with_clear_gutters_and_a_top_light() {
         let want = sankasi_toolkit::window_focus::glass_tint(&{ let t = theme.clone(); t }, BACKING_TERMINAL_CANVAS);
         let _ = want;
         // the side and bottom gutters are the window's own glass (the key: transparent in the presented frame), not the wash
-        assert_eq!(at(&buf, 4 * K, 300 * K), KEY, "dark={} the left gutter is clear", theme.dark);
-        assert_eq!(at(&buf, 450 * K, (cy + ch as i32 + 6) * K), KEY, "the bottom gutter is clear");
+        // design card-glass spec §2.1 (BL9041): the gutters are 12 px; the probes sit inside them
+        assert_eq!(at(&buf, 6 * K, 300 * K), KEY, "dark={} the left gutter is clear (12px, design §2.1)", theme.dark);
+        assert_eq!(at(&buf, 450 * K, (cy + ch as i32 + 6) * K), KEY, "the bottom gutter is clear (12px, design §2.1)");
         // the card's corner is rounded away
         assert_eq!(at(&buf, (cx + 1) * K, (cy + 1) * K), KEY, "the card's top-left corner is rounded (a rectangular slab would paint it)");
         // the body is the wash inside the card

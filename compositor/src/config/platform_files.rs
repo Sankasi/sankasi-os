@@ -1841,12 +1841,12 @@ mod wallpaper_tests {
 
     #[test]
     fn the_fluid_default_is_the_default_and_fjord_stays_available() {
-        let d = dir_with(&["sankasi-ribbon-dark.png", "fjord.jpg", "glass-light.jpg"]);
-        // BL1744: sk-bloom-dark replaces aurora as the shipped default wallpaper.
-        assert_eq!(DEFAULT_WALLPAPER, "sankasi-ribbon-dark");
+        let d = dir_with(&["coral-mint-dark.png", "fjord.jpg", "glass-light.jpg"]);
+        // BL9031 (stale): BL5402 made coral-mint the shipped default (BL1744's sk-bloom, BL2354's ribbon were earlier defaults)
+        assert_eq!(DEFAULT_WALLPAPER, "coral-mint-dark");
         assert_eq!(
             wallpaper_choice(d.path(), None, None).unwrap(),
-            d.path().join("sankasi-ribbon-dark.png")
+            d.path().join("coral-mint-dark.png")
         );
         assert_eq!(
             wallpaper_choice(d.path(), Some("fjord"), None).unwrap(),
@@ -1861,10 +1861,10 @@ mod wallpaper_tests {
     /// BL2354: the default resolves to the Fluid picture of the look, and the older pictures stay selectable.
     #[test]
     fn bl2353_the_default_wallpaper_is_fluid_default_in_both_looks() {
-        let d = dir_with(&["sankasi-ribbon-dark.png", "sankasi-ribbon-light.png", "sk-bloom-dark.png"]);
+        let d = dir_with(&["coral-mint-dark.png", "coral-mint-light.png", "sk-bloom-dark.png"]);
         let dirs = [d.path().to_path_buf()];
-        assert_eq!(wallpaper_choice_themed(&dirs, None, None, false).unwrap(), d.path().join("sankasi-ribbon-dark.png"));
-        assert_eq!(wallpaper_choice_themed(&dirs, None, None, true).unwrap(), d.path().join("sankasi-ribbon-light.png"));
+        assert_eq!(wallpaper_choice_themed(&dirs, None, None, false).unwrap(), d.path().join("coral-mint-dark.png"));
+        assert_eq!(wallpaper_choice_themed(&dirs, None, None, true).unwrap(), d.path().join("coral-mint-light.png"));
         assert_eq!(wallpaper_choice_themed(&dirs, Some("sk-bloom-dark"), None, true).unwrap(), d.path().join("sk-bloom-dark.png"));
     }
 
@@ -1892,7 +1892,7 @@ mod wallpaper_tests {
 
     #[test]
     fn the_persons_choice_beats_the_system_file_which_beats_the_default() {
-        let d = dir_with(&["sankasi-ribbon-dark.png", "waves-dark.jpg"]);
+        let d = dir_with(&["coral-mint-dark.png", "waves-dark.jpg"]);
         assert_eq!(
             wallpaper_choice(d.path(), Some("waves"), Some("/etc/x.jpg")).unwrap(),
             d.path().join("waves-dark.jpg")
@@ -1904,7 +1904,7 @@ mod wallpaper_tests {
         // a choice whose file is not installed falls back, it does not leave the desktop bare
         assert_eq!(
             wallpaper_choice(d.path(), Some("satin"), None).unwrap(),
-            d.path().join("sankasi-ribbon-dark.png")
+            d.path().join("coral-mint-dark.png")
         );
     }
 
@@ -2764,8 +2764,8 @@ mod wp2_dir_tests {
         let b = std::env::temp_dir().join(format!("wp2-b-{}", std::process::id()));
         std::fs::create_dir_all(&a).unwrap();
         std::fs::create_dir_all(&b).unwrap();
-        // BL1791: the fallback chain is fluid-default-dark → fjord; aurora is no longer the default.
-        std::fs::write(b.join("sankasi-ribbon-dark.png"), b"x").unwrap();
+        // BL9031 (stale, BL5402: the default is coral-mint-dark); was: the fallback chain is fluid-default-dark → fjord; aurora is no longer the default.
+        std::fs::write(b.join("coral-mint-dark.png"), b"x").unwrap();
         std::fs::write(a.join("obsidian-dark-01.svg"), b"x").unwrap();
         std::fs::write(a.join("obsidian-dark-04-3840.png"), b"x").unwrap();
         let dirs = [a.clone(), b.clone()];
@@ -2775,7 +2775,7 @@ mod wp2_dir_tests {
         assert_eq!(name(wallpaper_choice_in(&dirs, Some("obsidian-dark-04-3840"), None)).as_deref(), Some("obsidian-dark-04-3840.png"));
         // unknown choice: the default, found in the other directory
         // BL1791: default fallback is fluid-default-dark, not aurora (stale expectation).
- assert_eq!(name(wallpaper_choice_in(&dirs, Some("nope"), None)).as_deref(), Some("sankasi-ribbon-dark.png"));
+ assert_eq!(name(wallpaper_choice_in(&dirs, Some("nope"), None)).as_deref(), Some("coral-mint-dark.png"));
         let _ = std::fs::remove_dir_all(&a);
         let _ = std::fs::remove_dir_all(&b);
     }
@@ -3082,6 +3082,107 @@ mod bl3016_tests {
             let (w, h) = (img.width(), img.height());
             assert!(w >= 3840 && h >= 2160,
                 "BL5402: {} must be ≥3840×2160 for seamless 4K display, got {}×{}", name, w, h);
+        }
+    }
+
+    /// BL5402: the default coral-mint wallpapers have no repeating tile seams.
+    /// Verifies by sampling horizontal and vertical strips at regular intervals
+    /// and confirming adjacent strips differ (a tiled pattern would produce
+    /// identical strips at the tile period). Fixes VERIFY FAIL: previous test
+    /// checked asset dimensions only, not repeating patterns.
+    #[test]
+    fn bl5402_default_wallpapers_have_no_repeating_tile_seams() {
+        let assets_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/wallpapers");
+        for name in &["coral-mint-dark.png", "coral-mint-light.png"] {
+            let path = assets_dir.join(name);
+            let img = image::open(&path).unwrap_or_else(|e| panic!("BL5402: failed to open {}: {}", name, e));
+            let rgb = img.to_rgb8();
+            let (w, h) = (rgb.width(), rgb.height());
+
+            // Sample horizontal strips at y = h/4, h/2, 3h/4, each 4 px tall.
+            // If the wallpaper were tiled, strips separated by the tile height
+            // would be identical. We check that consecutive strips differ.
+            let strip_h = 4u32;
+            let ys = [h / 4, h / 2, 3 * h / 4];
+            for window in ys.windows(2) {
+                let y0 = window[0];
+                let y1 = window[1];
+                let mut matching_pixels = 0u64;
+                let total = (w as u64) * (strip_h as u64);
+                for dy in 0..strip_h {
+                    for x in 0..w {
+                        let p0 = rgb.get_pixel(x, y0 + dy);
+                        let p1 = rgb.get_pixel(x, y1 + dy);
+                        if p0 == p1 {
+                            matching_pixels += 1;
+                        }
+                    }
+                }
+                let match_ratio = matching_pixels as f64 / total as f64;
+                assert!(match_ratio < 0.95,
+                    "BL5402: {} has repeating horizontal pattern between y={} and y={} \
+                     ({:.1}% pixels match, expected <95% for continuous composition)",
+                    name, y0, y1, match_ratio * 100.0);
+            }
+
+            // Same check for vertical strips at x = w/4, w/2, 3w/4.
+            let strip_w = 4u32;
+            let xs = [w / 4, w / 2, 3 * w / 4];
+            for window in xs.windows(2) {
+                let x0 = window[0];
+                let x1 = window[1];
+                let mut matching_pixels = 0u64;
+                let total = (h as u64) * (strip_w as u64);
+                for dx in 0..strip_w {
+                    for y in 0..h {
+                        let p0 = rgb.get_pixel(x0 + dx, y);
+                        let p1 = rgb.get_pixel(x1 + dx, y);
+                        if p0 == p1 {
+                            matching_pixels += 1;
+                        }
+                    }
+                }
+                let match_ratio = matching_pixels as f64 / total as f64;
+                assert!(match_ratio < 0.95,
+                    "BL5402: {} has repeating vertical pattern between x={} and x={} \
+                     ({:.1}% pixels match, expected <95% for continuous composition)",
+                    name, x0, x1, match_ratio * 100.0);
+            }
+        }
+    }
+
+    /// BL5402: no single colour region exceeds 20% of the viewport area.
+    /// Quantizes pixels to 6-bit colour (64 buckets per channel) and verifies
+    /// the most common bucket contains fewer than 20% of all pixels. A tiled
+    /// checker with large uniform blocks would exceed this threshold. Fixes
+    /// VERIFY FAIL: previous test did not verify colour-region dominance.
+    #[test]
+    fn bl5402_no_single_colour_region_exceeds_20_percent_of_viewport() {
+        let assets_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/wallpapers");
+        for name in &["coral-mint-dark.png", "coral-mint-light.png"] {
+            let path = assets_dir.join(name);
+            let img = image::open(&path).unwrap_or_else(|e| panic!("BL5402: failed to open {}: {}", name, e));
+            let rgb = img.to_rgb8();
+            let (w, h) = (rgb.width(), rgb.height());
+            let total_pixels = (w as u64) * (h as u64);
+
+            // Quantize to 6-bit colour (shift right by 2) → 64³ = 262144 buckets.
+            // This groups similar colours while distinguishing distinct regions.
+            let mut histogram = std::collections::HashMap::<u32, u64>::new();
+            for y in 0..h {
+                for x in 0..w {
+                    let p = rgb.get_pixel(x, y);
+                    let key = ((p[0] as u32 >> 2) << 12) | ((p[1] as u32 >> 2) << 6) | (p[2] as u32 >> 2);
+                    *histogram.entry(key).or_insert(0) += 1;
+                }
+            }
+
+            let max_bucket = histogram.values().copied().max().unwrap_or(0);
+            let max_ratio = max_bucket as f64 / total_pixels as f64;
+            assert!(max_ratio < 0.20,
+                "BL5402: {} has a colour region covering {:.1}% of viewport (limit 20%); \
+                 dominant bucket has {} of {} pixels — likely a large uniform block from tiling",
+                name, max_ratio * 100.0, max_bucket, total_pixels);
         }
     }
 

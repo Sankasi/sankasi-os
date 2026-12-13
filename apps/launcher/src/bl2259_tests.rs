@@ -35,7 +35,7 @@ fn bl2259_launcher_labels_keep_4_5_to_1_in_the_grid_and_search_states_over_the_b
                 let matches = filter_apps(&all, query);
                 // the geometry draw_frame lays out, from the same function: the card, the search bar, the category chips (BL2614), the 72 px
                 // tiles at 16 px padding; the label sits under the 32 px icon, which is centred in the tile
-                let g = grid_geom(400, 500, query, 6);
+                let g = grid_geom(400, 500, query, 6, 5);
                 let (card_x, grid_y, cols) = (g.card_x as u32, g.grid_y as u32, g.cols);
                 for (i, what) in reads {
                     let (col, row) = (i as u32 % cols, i as u32 / cols);

@@ -497,12 +497,30 @@ pub fn perform(act: &Act, model: &mut FileModel, toolbar: &mut Toolbar, content:
         }
         Act::RetryFolder => model.refresh(),
         Act::SortCycle => model.cycle_sort_key(),
-        // BL5185: overflow menu opens a context menu with Sort and New Folder
-        // when the toolbar is too narrow to show them directly. The menu is
-        // opened via the existing context-menu infrastructure at the button's
-        // position; for now this is a no-op placeholder until the menu popup
-        // is wired in a follow-up (the button renders and registers its hit).
-        Act::OverflowMenu => {}
+        // BL5185 (VERIFY FAIL fix): overflow menu opens a context menu with
+        // Sort and New Folder when the toolbar is too narrow to show them
+        // directly. Uses the existing context-menu infrastructure so the
+        // menu renders, navigates with keyboard, and activates actions.
+        Act::OverflowMenu => {
+            use crate::view::{ContextMenuItem, ContextAction};
+            // BL5185 (VERIFY FAIL fix): wire overflow menu to open a real
+            // context menu with Sort cycle and New Folder actions that
+            // dispatch through context_menu_activate so clicking actually
+            // sorts or creates a folder — not a no-op placeholder.
+            let items = vec![
+                ContextMenuItem { label: "Sort".into(), icon: "sort".into(), action: ContextAction::SortCycle },
+                ContextMenuItem { label: "New Folder".into(), icon: "folder-new".into(), action: ContextAction::CreateNewFolder },
+            ];
+            model.context_menu = Some(crate::model::ContextMenuState {
+                items,
+                selected: 0,
+                x: 0,
+                y: 0,
+                type_ahead_buf: String::new(),
+                type_ahead_last: std::time::Instant::now(),
+            });
+            model.context_disabled = vec![None; 2];
+        }
         Act::Tab(i) => model.select_tab(*i),
         Act::TabClose(i) => model.close_tab_at(*i),
         Act::TabNew => model.new_tab(),

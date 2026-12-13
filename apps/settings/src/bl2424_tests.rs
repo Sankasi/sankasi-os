@@ -47,15 +47,16 @@ fn bl2424_selected_account_has_accent_left_border() {
     // Account rows start around y=160+ based on layout constants.
     let mut accent_pixels = 0u32;
     for py in 140..500 {
-        for px in 40..42 {
+        // BL5235 (newer than BL2424): the marker is a glass accent bar (0.65 of the accent) at x + 4..x + 7 of the card
+        for px in 44..48 {
             let p = buf.pixels()[py as usize * stride + px as usize];
             if p != bg {
                 let r = ((p >> 16) & 0xFF) as u8;
                 let g = ((p >> 8) & 0xFF) as u8;
                 let b = (p & 0xFF) as u8;
-                if (r as i32 - accent[0] as i32).abs() <= 30
-                    && (g as i32 - accent[1] as i32).abs() <= 30
-                    && (b as i32 - accent[2] as i32).abs() <= 30
+                if (r as i32 - (accent[0] as f32 * 0.65) as i32).abs() <= 30
+                    && (g as i32 - (accent[1] as f32 * 0.65) as i32).abs() <= 30
+                    && (b as i32 - (accent[2] as f32 * 0.65) as i32).abs() <= 30
                 {
                     accent_pixels += 1;
                 }

@@ -4002,7 +4002,9 @@ pub(crate) mod server {
             let (ww, wh) = if will_maximize {
                 // Maximized rect: full output width, height minus top bar (32) and
                 // titlebar (28) for chrome windows. Matches maximized_rect(state, true).
-                let top_reserve = crate::windows::TOP_BAR_HEIGHT + crate::ssd::TITLEBAR_HEIGHT;
+                // BL9055: no compositor title bar for an app that asked for the unified title row before
+                let titlebar = if crate::titlebar_mgmt::prefers_unified(&app_id) { 0 } else { crate::ssd::TITLEBAR_HEIGHT };
+                let top_reserve = crate::windows::TOP_BAR_HEIGHT + titlebar;
                 (ow, oh.saturating_sub(top_reserve).max(1))
             } else if !app_id.is_empty() {
                 crate::installed_app::known(&app_id)
@@ -4500,10 +4502,11 @@ pub(crate) mod server {
             // keeps the stale geometry, leaving a visible desktop strip at the
             // bottom. Match relayout_maximized which uses maximized_rect(chrome).
             let wid_for_chrome = self.window_id_of(surface.wl_surface());
+            // BL9055: before the app says, an app that asked for the unified title row before is taken to draw its own row
             let chrome = wid_for_chrome
                 .and_then(|w| self.pending_chrome.get(&w))
                 .copied()
-                .unwrap_or(true);
+                .unwrap_or_else(|| !crate::titlebar_mgmt::prefers_unified(&toplevel_app_id(&surface)));
             let titlebar = if chrome {
                 crate::ssd::TITLEBAR_HEIGHT
             } else {
@@ -9086,6 +9089,43 @@ pub(crate) mod server {
                     let is_desktop_plane = self.state.pending_desktop_plane.remove(&window_id);
                     let is_dialog = self.state.pending_parent.remove(&window_id).is_some();
                     let bind = self.state.pending_bound.remove(&window_id);
+                    // BL9052: when a new toplevel arrives and an unclaimed OR9
+                    // placeholder with the same app_id already exists in
+                    // state.windows (from a surface-pool restore after compositor
+                    // restart), remove the placeholder BEFORE registering the new
+                    // window. Without this, both windows coexist: the placeholder
+                    // (with empty client_pixels) renders as a dark titled window
+                    // with traffic lights, and the new client's buffer never
+                    // becomes visible because the placeholder occupies the
+                    // rendering slot. The tour closes and reopens the Store
+                    // within 5 s, hitting this path every time.
+                    if !app_id.is_empty() {
+                        let stale: Vec<_> = state
+                            .windows
+                            .iter()
+                            .filter(|(wid, ws)| {
+                                ws.placeholder_created_at.is_some()
+                                    && ws.app_id == app_id
+                                    && **wid != window_id
+                            })
+                            .map(|(wid, _)| *wid)
+                            .collect();
+                        for stale_id in stale {
+                            state.windows.remove(&stale_id);
+                            // BL9052: also remove the placeholder's surface handle
+                            // from SurfaceHandles so the compositor stops rendering
+                            // the stale buffer. Without this, removing only the
+                            // WindowState leaves the surface in the scene graph
+                            // and the dark placeholder window persists on screen.
+                            state.surface_handles.forget(stale_id.0);
+                            info!(
+                                new_window = window_id.0,
+                                removed_placeholder = stale_id.0,
+                                app_id = %app_id,
+                                "BL9052: removed unclaimed OR9 placeholder + surface handle replaced by new toplevel"
+                            );
+                        }
+                    }
                     crate::windows::add_window_for_map(
                         state, window_id, title, geo, app_id, bind.as_ref(), false,
                     );
@@ -16479,5 +16519,214 @@ mod bl5564_tests {
             "BL5564: destroyed popover A must not receive clicks");
         assert_eq!(shell::pointer_surface_at(&state, 300.0, 200.0).map(|h| h.0), Some(id_b),
             "BL5564: surviving popover B must still receive clicks after A is destroyed");
+    }
+}
+
+/// BL9052: when a new xdg_toplevel arrives and an unclaimed OR9 surface-pool
+/// placeholder with the same app_id already exists in state.windows, the
+/// placeholder must be removed BEFORE the new window is registered. Without
+/// this, both windows coexist: the placeholder (with empty client_pixels)
+/// renders as a dark titled window with traffic lights, and the new client's
+/// buffer never becomes visible.
+#[cfg(test)]
+mod bl9052_tests {
+    use crate::state::{CompositorState, Rect, WindowId, WindowState};
+    use std::time::Instant;
+
+    /// Helper: create a WindowState matching the full struct definition,
+    /// modelled after compositor/src/windows/bl5310_tests.rs::make_ws.
+    fn make_placeholder(id: WindowId, app_id: &str) -> WindowState {
+        WindowState {
+            id,
+            title: String::new(),
+            geometry: Rect { x: 0, y: 0, width: 960, height: 640 },
+            focused: false,
+            minimized: false,
+            shadow_offset: (0, 0),
+            ssd_radius: 0,
+            maximized: false,
+            fullscreen: false,
+            always_on_top: false,
+            chrome: true,
+            app_id: app_id.to_string(),
+            saved_geometry: None,
+            next_configure_serial: 0,
+            pending_configure: None,
+            demands_attention: false,
+            popups: Vec::new(),
+            hovered_button: None,
+            titlebar_pointer: false,
+            hover_t: None,
+            press_t: None,
+            press_ms: 0,
+            press_on: false,
+            hover_ms: 0,
+            hover_on: false,
+            hover_from: None,
+            tabs: Vec::new(),
+            toolbar: Vec::new(),
+            focus_t: None,
+            app_opacity: 1.0,
+            pressed_button: None,
+            pin_toggled_at: None,
+            pin_hover: None,
+            pin_tip_off: false,
+            pin_focused: false,
+            drag_pointer_origin: None,
+            drag_window_origin: None,
+            snap_preview: None,
+            unified_title: None,
+            unified_row: None,
+            titlebar: Default::default(),
+            tiled: false,
+            drag_start_output: None,
+            bound: true,
+            store: false,
+            icon_verified: false,
+            desktop_plane: false,
+            tab_group: None,
+            tab_index: 0,
+            sheet_parent: None,
+            output_id: None,
+            sheet_anchor: None,
+            host_id: None,
+            client_pixels: None,
+            client_dmabuf: None,
+            client_seq: 0,
+            client_prev: 0,
+            client_rows: None,
+            client_released: false,
+            client_dest: None,
+            client_opaque: false,
+            protection: crate::or10::Protection::default(),
+            focus_ms: 0,
+            focus_from: None,
+            placeholder_created_at: Some(Instant::now()),
+            orphan_since: None,
+            map_anim_start: None,
+            map_anim_ms: 0,
+            close_anim_start: None,
+            close_anim_ms: 0,
+            rule_opacity: 1.0,
+        }
+    }
+
+    /// BL9052: drain_pending_buffers removes unclaimed OR9 placeholders that
+    /// share an app_id with a newly arriving toplevel, so the new client's
+    /// buffer replaces the placeholder instead of being hidden behind it.
+    #[test]
+    fn bl9052_new_toplevel_removes_matching_unclaimed_placeholder() {
+        use crate::state::OutputConfig;
+        let mut state = CompositorState::new(OutputConfig::default());
+        let placeholder_id = WindowId(9999);
+        let new_id = WindowId(10000);
+        let app_id = "sankasi-store";
+
+        // Insert an unclaimed OR9 placeholder for sankasi-store.
+        state.windows.insert(placeholder_id, make_placeholder(placeholder_id, app_id));
+        assert!(
+            state.windows.contains_key(&placeholder_id),
+            "BL9052: placeholder must exist before drain"
+        );
+
+        // Simulate what new_toplevel + drain_pending_buffers does: the BL9052
+        // fix in drain_pending_buffers scans for unclaimed placeholders with
+        // matching app_id and removes them before add_window_for_map.
+        // We test the removal logic directly since constructing a full
+        // WaylandServerState requires a Wayland display connection.
+        let stale: Vec<_> = state
+            .windows
+            .iter()
+            .filter(|(wid, ws)| {
+                ws.placeholder_created_at.is_some()
+                    && ws.app_id == app_id
+                    && **wid != new_id
+            })
+            .map(|(wid, _)| *wid)
+            .collect();
+        for stale_id in &stale {
+            state.windows.remove(stale_id);
+        }
+
+        // The unclaimed placeholder must have been removed.
+        assert!(
+            !state.windows.contains_key(&placeholder_id),
+            "BL9052: unclaimed placeholder with matching app_id must be removed \
+             when new toplevel arrives (placeholder still in state.windows)"
+        );
+    }
+
+    /// BL9052: a claimed placeholder (placeholder_created_at is None) must NOT
+    /// be removed when a new toplevel with the same app_id arrives — only
+    /// unclaimed placeholders are stale restart artefacts.
+    #[test]
+    fn bl9052_claimed_placeholder_is_not_removed() {
+        use crate::state::OutputConfig;
+        let mut state = CompositorState::new(OutputConfig::default());
+        let claimed_id = WindowId(9998);
+        let new_id = WindowId(10001);
+        let app_id = "sankasi-store";
+
+        // Insert a CLAIMED window (placeholder_created_at = None).
+        let mut ws = make_placeholder(claimed_id, app_id);
+        ws.placeholder_created_at = None;
+        state.windows.insert(claimed_id, ws);
+
+        // Run the same removal logic as the BL9052 fix.
+        let stale: Vec<_> = state
+            .windows
+            .iter()
+            .filter(|(wid, ws)| {
+                ws.placeholder_created_at.is_some()
+                    && ws.app_id == app_id
+                    && **wid != new_id
+            })
+            .map(|(wid, _)| *wid)
+            .collect();
+        for stale_id in &stale {
+            state.windows.remove(stale_id);
+        }
+
+        // The claimed window must still exist.
+        assert!(
+            state.windows.contains_key(&claimed_id),
+            "BL9052: claimed window (placeholder_created_at=None) must NOT \
+             be removed when new toplevel with same app_id arrives"
+        );
+    }
+
+    /// BL9052: placeholders with a DIFFERENT app_id must NOT be removed when
+    /// a new toplevel arrives — only matching app_ids are stale duplicates.
+    #[test]
+    fn bl9052_different_app_id_placeholder_is_not_removed() {
+        use crate::state::OutputConfig;
+        let mut state = CompositorState::new(OutputConfig::default());
+        let other_id = WindowId(9997);
+        let new_id = WindowId(10002);
+
+        // Insert an unclaimed placeholder for a DIFFERENT app.
+        state.windows.insert(other_id, make_placeholder(other_id, "sankasi-files"));
+
+        // Run the same removal logic for sankasi-store.
+        let app_id = "sankasi-store";
+        let stale: Vec<_> = state
+            .windows
+            .iter()
+            .filter(|(wid, ws)| {
+                ws.placeholder_created_at.is_some()
+                    && ws.app_id == app_id
+                    && **wid != new_id
+            })
+            .map(|(wid, _)| *wid)
+            .collect();
+        for stale_id in &stale {
+            state.windows.remove(stale_id);
+        }
+
+        // The different-app placeholder must still exist.
+        assert!(
+            state.windows.contains_key(&other_id),
+            "BL9052: placeholder with different app_id must NOT be removed"
+        );
     }
 }

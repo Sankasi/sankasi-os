@@ -42,7 +42,11 @@ fn bl4423_at_the_end_of_its_scroll_every_footer_pane_ends_24px_above_the_band() 
                 let left = crate::layout::sidebar_w() + 8;
                 let right = W as i32 - 16; // the scrollbar lies at the right edge
                 let px = |x: i32, y: i32| image.pixels()[(y as u32 * W + x as u32) as usize] & 0x00FF_FFFF;
-                let busy: Vec<i32> = (edge - crate::layout::SCROLL_END_PAD..edge).filter(|&y| (left..right).any(|x| px(x, y) != surf)).collect();
+                // BL9005 (BL5153/BL5417): the window's glass fill is a vertical gradient, so "empty" is the row's own background, read at the
+                // clear right margin (past the scrollbar), not one constant
+                let near = |a: u32, b: u32| (0..3).all(|k| (((a >> (8 * k)) & 255) as i32 - ((b >> (8 * k)) & 255) as i32).abs() <= 3);
+                let busy: Vec<i32> = (edge - crate::layout::SCROLL_END_PAD..edge).filter(|&y| { let row_bg = px(W as i32 - 3, y); (left..right).any(|x| !near(px(x, y), row_bg)) }).collect();
+                let _ = surf;
                 assert!(
                     busy.is_empty(),
                     "{} at height {h}, scrolled to its end ({}): content within 24 px of the footer band (rows {:?})",
@@ -50,6 +54,7 @@ fn bl4423_at_the_end_of_its_scroll_every_footer_pane_ends_24px_above_the_band() 
                     state.scroll_offset(),
                     &busy[..busy.len().min(6)]
                 );
+
             }
         }
     }
@@ -104,7 +109,8 @@ fn bl4423_sound_keeps_input_devices_with_its_first_row_above_the_footer() {
     let at = |name: &str| tops.iter().find(|(l, _)| l == name).map(|(_, y)| *y).unwrap_or_else(|| panic!("{name} in {tops:?}"));
     let input = at("Input Devices");
     assert!(input <= 386, "Input Devices starts at y {input}; at most 386 keeps its first row above y 440: {tops:?}");
-    assert!(at("Output Devices") < input && input < at("Sound effects"), "Volume, the device lists, then Sound effects: {tops:?}");
+    // BL9005 (BL5420/BL5298): the "Sound effects" section is gone; the input device list is followed by the Input Volume group
+    assert!(at("Volume") < at("Output Devices") && at("Output Devices") < input && input < at("Input Volume"), "Volume, the device lists, then Input Volume: {tops:?}");
 }
 
 /// BL4390 + BL4466: the Display pane's arrangement preview uses the design team's newer spec
@@ -154,7 +160,7 @@ fn bl4392_appearance_checks_and_live_sample_and_unpaginated_wallpaper() {
         "BL4392: selected theme preview must draw a check badge"
     );
     assert!(
-        appearance_src.contains("BL4392: check mark inside the selected accent swatch"),
+        appearance_src.contains("white active disk"), // BL9005: BL5421 (newer than BL4392) marks the selected accent with a white active disk
         "BL4392: selected accent swatch must draw a check mark"
     );
     assert!(

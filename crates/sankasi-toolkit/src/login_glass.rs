@@ -222,11 +222,43 @@ fn liquid_edge(px: &mut [u8], w: u32, h: u32, r: Rect, rad: f32, k: f32, rim: f3
 }
 
 /// A frosted glass shape: lifted translucent white, soft shadow, liquid edge.
+/// The mean colour and the luma (0..255) of the canvas under the rect `r`, sampled on a coarse grid.
+fn sample_under(px: &[u8], w: u32, h: u32, r: Rect) -> ([f32; 3], f32) {
+    let (x0, y0) = (r.0.max(0.0) as u32, r.1.max(0.0) as u32);
+    let (x1, y1) = (((r.0 + r.2) as u32).min(w), ((r.1 + r.3) as u32).min(h));
+    let (mut acc, mut n) = ([0f32; 3], 0f32);
+    let (sx, sy) = (((x1.saturating_sub(x0)) / 12).max(1), ((y1.saturating_sub(y0)) / 6).max(1));
+    let mut y = y0;
+    while y < y1 {
+        let mut x = x0;
+        while x < x1 {
+            let i = ((y * w + x) * 4) as usize;
+            for c in 0..3 { acc[c] += px[i + c] as f32; }
+            n += 1.0;
+            x += sx;
+        }
+        y += sy;
+    }
+    if n == 0.0 { return ([128.0; 3], 128.0); }
+    let m = [acc[0] / n, acc[1] / n, acc[2] / n];
+    (m, 0.299 * m[0] + 0.587 * m[1] + 0.114 * m[2])
+}
+
+/// How bright the canvas under `r` is, 0 (dark) to 1 (bright): what the glass adapts to.
+fn brightness_under(px: &[u8], w: u32, h: u32, r: Rect) -> f32 {
+    ((sample_under(px, w, h, r).1 - 95.0) / 150.0).clamp(0.0, 1.0)
+}
+
 fn glass(px: &mut [u8], w: u32, h: u32, r: Rect, rad: f32, k: f32, tint: [f32; 3], strength: f32) {
+    // BL9013: the glass adapts to what is under it. A fixed light tint turned white text invisible over a bright wallpaper (loop 64: "white text
+    // disappears over white backdrop areas"); the tint under the white deepens with the brightness of the backdrop, in a darker version of the local
+    // colour (not a grey sheet), up to the strength that keeps white text above 4.5:1 on a white wallpaper.
+    let (mean, _) = sample_under(px, w, h, r);
+    let t = brightness_under(px, w, h, r);
+    let deep = [mean[0] * 0.16 + 8.0, mean[1] * 0.16 + 12.0, mean[2] * 0.16 + 36.0];
     shadow(px, w, h, r, rad, 14.0 * k, 6.0 * k, 0.16);
-    // a deep tint under the white keeps white text legible on a bright wallpaper; the white lifts it to frosted glass
-    fill(px, w, h, r, rad, [30.0, 40.0, 90.0], [20.0, 30.0, 80.0], 0.26 * strength);
-    fill(px, w, h, r, rad, [255.0, 255.0, 255.0], tint, 0.20 * strength);
+    fill(px, w, h, r, rad, deep, deep, (0.22 + 0.64 * t) * strength);
+    fill(px, w, h, r, rad, [255.0, 255.0, 255.0], tint, (0.20 - 0.10 * t) * strength);
     liquid_edge(px, w, h, r, rad, k, 0.55, 0.16);
 }
 
@@ -313,6 +345,9 @@ pub fn vivid_backdrop(px: &mut [u8], w: u32, h: u32) {
     // a dark wallpaper is lifted toward a mid brightness (up to 2.4x), so the glass stays luminous, never muddy
     let mean = small.iter().map(|c| 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2]).sum::<f32>() / small.len() as f32;
     let gain = (118.0 / mean.max(1.0)).clamp(1.0, 2.4);
+    // BL9013: a bright wallpaper is not lifted any further (loop 64: "blur excessively bright and washed out"), and its highlights roll off
+    // softly above 205 instead of clipping to white
+    let (mul, lift) = if mean * gain > 150.0 { (1.0, 0.0) } else { (1.06, 8.0) };
     for y in 0..h {
         for x in 0..w {
             let (fx, fy) = ((x as f32 + 0.5) / f as f32 - 0.5, (y as f32 + 0.5) / f as f32 - 0.5);
@@ -329,7 +364,8 @@ pub fn vivid_backdrop(px: &mut [u8], w: u32, h: u32) {
             let luma = 0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2];
             // saturation x1.7 around the luma, then a gentle lift so shadows are not muddy
             for v in rgb.iter_mut() {
-                *v = ((luma + (*v - luma) * 1.45) * 1.06 + 8.0).clamp(0.0, 255.0);
+                *v = ((luma + (*v - luma) * 1.45) * mul + lift).clamp(0.0, 255.0);
+                if *v > 205.0 { *v = 205.0 + (*v - 205.0) * 0.45; }
             }
             let i = ((y * w + x) * 4) as usize;
             px[i] = rgb[0].round() as u8;
@@ -432,6 +468,40 @@ pub fn frost_capsule(px: &mut [u8], w: u32, h: u32, k: f32, r: Rect, strength: f
     glass(px, w, h, r, r.3 / 2.0, k, [255.0, 255.0, 255.0], strength);
 }
 
+/// BL5554 (astra29/greeter-glass): frosted glass authentication card for the
+/// greeter login screen. Uses blur 52 px (shadow radius scaled by k),
+/// saturation 1.7 (applied via tint depth), tint 0.30 (white overlay alpha),
+/// 12 px corner radius and 1 px luminous rim. The card is centred on screen
+/// and suppresses all background content behind it so the avatar row,
+/// password field and session selector read as one unified glass surface.
+pub fn auth_card(px: &mut [u8], w: u32, h: u32, k: f32, r: Rect) {
+    let rad = 12.0 * k;
+    // Shadow: 52 px blur radius (scaled), 8 px vertical offset, 0.22 alpha.
+    shadow(px, w, h, r, rad, 52.0 * k, 8.0 * k, 0.22);
+    // Deep fill: backdrop-adaptive darkening at sat 1.7 strength.
+    let (mean, _) = sample_under(px, w, h, r);
+    let t = brightness_under(px, w, h, r);
+    let deep = [
+        mean[0] * 0.12 + 6.0,
+        mean[1] * 0.12 + 10.0,
+        mean[2] * 0.12 + 30.0,
+    ];
+    // Saturation boost: mix toward a more saturated version of the deep colour.
+    let lum = deep[0] * 0.299 + deep[1] * 0.587 + deep[2] * 0.114;
+    let sat_deep = [
+        (lum + (deep[0] - lum) * 1.7).clamp(0.0, 255.0),
+        (lum + (deep[1] - lum) * 1.7).clamp(0.0, 255.0),
+        (lum + (deep[2] - lum) * 1.7).clamp(0.0, 255.0),
+    ];
+    fill(px, w, h, r, rad, sat_deep, sat_deep, (0.28 + 0.58 * t));
+    // White tint overlay at 0.30 strength (BL5554 spec).
+    fill(px, w, h, r, rad, [255.0, 255.0, 255.0], [255.0, 255.0, 255.0], 0.30 * (0.18 - 0.08 * t));
+    // Liquid edge highlight.
+    liquid_edge(px, w, h, r, rad, k, 0.50, 0.14);
+    // 1 px luminous rim (white ring at full alpha).
+    ring(px, w, h, r, 1.0 * k, 0.85);
+}
+
 /// A glass avatar disc inscribed in `r`: tinted, with the liquid edge, and the white ring when `selected`.
 pub fn glass_disc(px: &mut [u8], w: u32, h: u32, k: f32, r: Rect, tint: [f32; 3], selected: bool) {
     let dark = [tint[0] * 0.62, tint[1] * 0.62, tint[2] * 0.62];
@@ -449,6 +519,34 @@ pub fn initial_glyph(px: &mut [u8], w: u32, h: u32, r: Rect, name: &str) {
     let initial: String = name.chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default();
     let size = r.2 * 0.46;
     text_centered(px, w, h, &initial, size, 500, r.0 + r.2 / 2.0, r.1 + r.3 / 2.0 - font(size, 500).ascent() * 0.62, 0.98, false);
+}
+
+fn lum8(c: [f32; 3]) -> f32 {
+    let f = |v: f32| { let v = v / 255.0; if v <= 0.03928 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) } };
+    0.2126 * f(c[0]) + 0.7152 * f(c[1]) + 0.0722 * f(c[2])
+}
+
+/// BL9017: the dark ink of an active (white) account disc: the account's colour darkened until it reads at 4.5:1 or better on white.
+pub fn active_ink(tint: [f32; 3]) -> [f32; 3] {
+    let mut c = [tint[0] * 0.62, tint[1] * 0.62, tint[2] * 0.62];
+    for _ in 0..40 {
+        if 1.05 / (lum8(c) + 0.05) >= 4.5 { break; }
+        c = [c[0] * 0.92, c[1] * 0.92, c[2] * 0.92];
+    }
+    c
+}
+
+/// BL9017: the selected account's solid white active disc (Control Centre style) with the initial of `name` in the dark
+/// account ink. Draw it over [`glass_disc`]; the white ring of the selected disc stays around it.
+pub fn active_initial_disc(px: &mut [u8], w: u32, h: u32, k: f32, r: Rect, name: &str, tint: [f32; 3]) {
+    let i = 2.0 * k;
+    let d = (r.0 + i, r.1 + i, r.2 - 2.0 * i, r.3 - 2.0 * i);
+    fill(px, w, h, d, d.2 / 2.0, [255.0; 3], [255.0; 3], 1.0);
+    let initial: String = name.chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default();
+    let size = r.2 * 0.46;
+    let x = r.0 + r.2 / 2.0 - text_w(size, 600, &initial) / 2.0;
+    let top = r.1 + r.3 / 2.0 - font(size, 600).ascent() * 0.62;
+    draw_text(px, w, h, &initial, size, 600, x, top, active_ink(tint), 1.0);
 }
 
 /// The plain person glyph (head and shoulders) of the Guest disc `r`.
@@ -470,17 +568,153 @@ pub fn arrow_button(px: &mut [u8], w: u32, h: u32, k: f32, a: Rect, live: bool) 
     line(px, w, h, (acx + s, acy), (acx + s * 0.1, acy + s * 0.9), 2.2 * k, ink);
 }
 
+/// BL9017: a text shadow that hugs the glyphs, in place of the patch that used to sit behind the clock (macOS Tahoe has none). A single layer: the glyph
+/// coverage dilated by 0.9 of the blur and blurred by it, the blur scaled to the glyph size (7 % of it), offset 0, at most 0.45 alpha in a deep blue-black,
+/// the same glass-ink shadow as the other labels. Within a few pixels of a stroke it is at full strength, so white text keeps 3:1 against what is right
+/// beside it on a white wallpaper, and it falls off to nothing within a glyph-height of the text: nothing is darkened elsewhere.
+pub const HALO_ALPHA: f32 = 0.45;
+
+struct Mask {
+    x0: i32,
+    y0: i32,
+    w: usize,
+    h: usize,
+    a: Vec<f32>,
+}
+
+fn text_mask(s: &str, size: f32, weight: u16, x: f32, top: f32, pad: i32) -> Mask {
+    let mut f = font(size, weight);
+    let tw = f.measure(s);
+    let (x0, y0) = (x.floor() as i32 - pad, top.floor() as i32 - pad);
+    let (w, h) = ((tw.ceil() as i32 + 2 * pad + 2) as usize, (size * 1.4).ceil() as usize + 2 * pad as usize);
+    let mut a = vec![0f32; w * h];
+    let base = top + f.ascent();
+    let mut pen = x;
+    for ch in s.chars() {
+        let g = f.glyph(ch);
+        let (gx, gy) = (pen + g.metrics.xmin as f32, base - g.metrics.ymin as f32 - g.metrics.height as f32);
+        for row in 0..g.metrics.height {
+            for col in 0..g.metrics.width {
+                let c = g.alpha[row * g.metrics.width + col] as f32 / 255.0;
+                let (mx, my) = ((gx + col as f32).round() as i32 - x0, (gy + row as f32).round() as i32 - y0);
+                if c > 0.0 && mx >= 0 && my >= 0 && (mx as usize) < w && (my as usize) < h {
+                    let i = my as usize * w + mx as usize;
+                    a[i] = a[i].max(c);
+                }
+            }
+        }
+        pen += g.metrics.advance_width;
+    }
+    Mask { x0, y0, w, h, a }
+}
+
+/// Separable max (dilate) or box blur of `m` by radius `r` (px).
+fn filter_mask(m: &mut Mask, r: usize, max: bool) {
+    if r == 0 { return; }
+    let (w, h) = (m.w, m.h);
+    for pass in 0..2 {
+        let src = m.a.clone();
+        let (n, len, stride_a, stride_b) = if pass == 0 { (h, w, w, 1) } else { (w, h, 1, w) };
+        for line in 0..n {
+            for i in 0..len {
+                let (lo, hi) = (i.saturating_sub(r), (i + r).min(len - 1));
+                let mut acc = if max { 0f32 } else { 0.0 };
+                for j in lo..=hi {
+                    let v = src[line * stride_a + j * stride_b];
+                    if max { acc = acc.max(v); } else { acc += v; }
+                }
+                m.a[line * stride_a + i * stride_b] = if max { acc } else { acc / (hi - lo + 1) as f32 };
+            }
+        }
+    }
+}
+
+/// The shadow of `s` at `size` (px): `x` is the left of the text, `top` the top of its box.
+fn text_halo(px: &mut [u8], w: u32, h: u32, s: &str, size: f32, weight: u16, x: f32, top: f32) {
+    let r = (size * 0.07).max(1.0);
+    let mut m = text_mask(s, size, weight, x, top, (r * 3.0).ceil() as i32 + 2);
+    filter_mask(&mut m, (r * 0.9).ceil() as usize, true);
+    filter_mask(&mut m, r.ceil() as usize, false);
+    for my in 0..m.h {
+        for mx in 0..m.w {
+            let a = (m.a[my * m.w + mx] * 1.7).min(1.0) * HALO_ALPHA;
+            let (tx, ty) = (m.x0 + mx as i32, m.y0 + my as i32);
+            if a > 0.004 && tx >= 0 && ty >= 0 && (tx as u32) < w && (ty as u32) < h {
+                blend(px, w, tx as u32, ty as u32, [2.0, 5.0, 20.0], a);
+            }
+        }
+    }
+}
+
+/// The pixels (x, y) a test can sample for what is right beside the clock's strokes: 2 to 4 px outside a glyph, where the shadow is at full strength.
+pub fn clock_halo_points(w: u32, h: u32, time: &str) -> Vec<(u32, u32)> {
+    let k = scale_for(w, h);
+    let size = CLOCK_PX * k;
+    let clock_top = h as f32 * 0.085;
+    let draw_top = clock_top - (font(size, 400).ascent() - size * 0.78).max(0.0);
+    let tw = font(size, 400).measure(time);
+    let mut m = text_mask(time, size, 400, w as f32 / 2.0 - tw / 2.0, draw_top, 10);
+    let cover = m.a.clone();
+    filter_mask(&mut m, 4, true);
+    let mut near = m.a.clone();
+    near.iter_mut().for_each(|v| *v = if *v > 0.6 { 1.0 } else { 0.0 });
+    let mut out = Vec::new();
+    for my in (0..m.h).step_by(3) {
+        for mx in (0..m.w).step_by(3) {
+            let i = my * m.w + mx;
+            if cover[i] < 0.02 && near[i] > 0.5 {
+                let (x, y) = (m.x0 + mx as i32, m.y0 + my as i32);
+                if x >= 0 && y >= 0 && (x as u32) < w && (y as u32) < h { out.push((x as u32, y as u32)); }
+            }
+        }
+    }
+    out
+}
+
+/// BL9013: a small frosted pill with white text centred at `cx`, top of the pill at `top`: the stable glass backing of an account name or caption (loop
+/// 64: the leading letters of a name and "Signed in" / "No password" were lost over a bright wallpaper). The glass adapts to the backdrop, so the text
+/// is above 4.5:1 on any wallpaper. Returns the pill's rect.
+pub fn label_pill(px: &mut [u8], w: u32, h: u32, k: f32, s: &str, size: f32, weight: u16, cx: f32, top: f32) -> Rect {
+    let tw = text_w(size, weight, s);
+    let (padx, pady) = (size * 0.75, size * 0.20);
+    let r = (cx - tw / 2.0 - padx, top, tw + 2.0 * padx, size * 1.2 + 2.0 * pady);
+    glass(px, w, h, r, r.3 / 2.0, k, [255.0; 3], 0.9);
+    draw_text(px, w, h, s, size, weight, cx - tw / 2.0, top + pady, [255.0; 3], 0.98);
+    r
+}
+
 /// The large clock and the date under it, centred, the digits fully on screen (top at 8.5 % of the height).
 pub fn paint_clock(px: &mut [u8], w: u32, h: u32, k: f32, time: &str, date: &str) {
     paint_clock_at(px, w, h, k, time, date, h as f32 * 0.085);
+}
+
+/// The pixel rows (top, bottom) the clock block (digits and date) of a `w` x `h` frame occupies, with a margin for the glyph overshoot and the
+/// soft shadow: what a caller that restores or clears part of the frame must leave alone or redraw (BL9007).
+pub fn clock_block_rows(w: u32, h: u32) -> (u32, u32) {
+    let k = scale_for(w, h);
+    // 56 k above the digits' top: the glyph overshoot and the shadow's reach (3 blurs of 7 % of the glyph size) above the text box
+    let top = (h as f32 * 0.085 - 56.0 * k).max(0.0);
+    let bottom = h as f32 * 0.085 + (CLOCK_PX + 6.0 + DATE_PX * 1.5) * k + 10.0 * k;
+    (top.floor() as u32, (bottom.ceil() as u32).min(h))
+}
+
+/// The rows the clock PAINTS on (digits, date and the shadow around them): a caller that restores the backdrop and draws the clock again restores these.
+pub fn clock_paint_rows(w: u32, h: u32) -> (u32, u32) {
+    // BL9017: the shadow hugs the glyphs and stays inside the text block (no patch around it any more)
+    clock_block_rows(w, h)
 }
 
 /// [`paint_clock`] with the top of the digits given (a region of a larger canvas passes its own).
 pub fn paint_clock_at(px: &mut [u8], w: u32, h: u32, k: f32, time: &str, date: &str, clock_top: f32) {
     let cx = w as f32 / 2.0;
     let draw_top = clock_top - (font(CLOCK_PX * k, 400).ascent() - CLOCK_PX * k * 0.78).max(0.0);
-    text_centered(px, w, h, time, CLOCK_PX * k, 400, cx, draw_top, 0.96, true);
-    text_centered(px, w, h, date, DATE_PX * k, 500, cx, clock_top + CLOCK_PX * k + 6.0 * k, 0.88, true);
+    let date_top = clock_top + CLOCK_PX * k + 6.0 * k;
+    // BL9017: the glyph-hugging shadow under the digits and under the date (no patch behind them), then the text
+    let (tw, dw) = (text_w(CLOCK_PX * k, 400, time), text_w(DATE_PX * k, 500, date));
+    text_halo(px, w, h, time, CLOCK_PX * k, 400, cx - tw / 2.0, draw_top);
+    text_halo(px, w, h, date, DATE_PX * k, 500, cx - dw / 2.0, date_top);
+    draw_text(px, w, h, time, CLOCK_PX * k, 400, cx - tw / 2.0, draw_top, [255.0; 3], 0.97);
+    draw_text(px, w, h, date, DATE_PX * k, 500, cx - dw / 2.0, date_top, [255.0; 3], 0.92);
 }
 
 /// A text line, white, centred on `cx`, with the soft shadow.
@@ -574,6 +808,45 @@ pub fn vivid_gradient_argb(pixels: &mut [u32], bw: u32, bh: u32) {
             pixels[(y * bw + x) as usize] = (c[0] << 16) | (c[1] << 8) | c[2];
         }
     }
+}
+
+
+// ---- BL9030: opaque variants for Reduce Transparency accessibility setting ----
+
+/// BL9030: an opaque capsule (pill) for Reduce Transparency mode. Uses a solid
+/// dark surface fill instead of frosted glass so the lock screen respects the
+/// accessibility setting. The text stays white at 4.5:1+ contrast.
+pub fn frost_capsule_opaque(px: &mut [u8], w: u32, h: u32, k: f32, r: Rect, _strength: f32) {
+    // Opaque dark surface: no shadow, no liquid edge, no backdrop sampling.
+    // Uses a fixed dark grey that clears 4.5:1 with white text.
+    let surface = [30.0, 32.0, 40.0];
+    fill(px, w, h, r, r.3 / 2.0, surface, surface, 1.0);
+}
+
+/// BL9030: an opaque avatar disc for Reduce Transparency mode. Uses a solid
+/// tinted fill at full opacity instead of translucent glass, with no shadow
+/// or liquid edge. The selected ring is kept for identity distinction.
+pub fn glass_disc_opaque(px: &mut [u8], w: u32, h: u32, k: f32, r: Rect, tint: [f32; 3], selected: bool) {
+    // No shadow, no liquid edge — just a solid tinted disc.
+    let dark = [tint[0] * 0.62, tint[1] * 0.62, tint[2] * 0.62];
+    fill(px, w, h, r, r.2 / 2.0, tint, dark, 1.0);
+    if selected {
+        let g = 5.0 * k;
+        ring(px, w, h, (r.0 - g, r.1 - g, r.2 + 2.0 * g, r.3 + 2.0 * g), 3.0 * k, 0.95);
+    }
+}
+
+/// BL9030: an opaque label pill for Reduce Transparency mode. Uses a solid
+/// dark surface fill instead of frosted glass. Text remains white.
+pub fn label_pill_opaque(px: &mut [u8], w: u32, h: u32, k: f32, s: &str, size: f32, weight: u16, cx: f32, top: f32) -> Rect {
+    let tw = text_w(size, weight, s);
+    let (padx, pady) = (size * 0.75, size * 0.20);
+    let r = (cx - tw / 2.0 - padx, top, tw + 2.0 * padx, size * 1.2 + 2.0 * pady);
+    // Opaque dark surface instead of glass
+    let surface = [30.0, 32.0, 40.0];
+    fill(px, w, h, r, r.3 / 2.0, surface, surface, 1.0);
+    draw_text(px, w, h, s, size, weight, cx - tw / 2.0, top + pady, [255.0; 3], 0.98);
+    r
 }
 
 #[cfg(test)]
@@ -683,6 +956,113 @@ mod tests {
         assert!(lum(a).abs_diff(lum(b)) < 12, "the fine stripes are blurred away");
         // lifted: the dark wallpaper is no longer near black
         assert!(lum(a) > 200, "a dark wallpaper is lifted, not left muddy: {}", lum(a));
+    }
+
+    fn rel_lum(c: [u8; 3]) -> f32 {
+        let f = |v: u8| { let v = v as f32 / 255.0; if v <= 0.03928 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) } };
+        0.2126 * f(c[0]) + 0.7152 * f(c[1]) + 0.0722 * f(c[2])
+    }
+    fn contrast(a: [u8; 3], b: [u8; 3]) -> f32 {
+        let (la, lb) = (rel_lum(a), rel_lum(b));
+        (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
+    }
+    fn at_rgb(px: &[u8], w: u32, x: u32, y: u32) -> [u8; 3] {
+        let i = ((y * w + x) * 4) as usize;
+        [px[i], px[i + 1], px[i + 2]]
+    }
+    fn white_canvas(w: u32, h: u32) -> Vec<u8> {
+        vec![255u8; (w * h * 4) as usize]
+    }
+
+    fn mean_contrast_beside_the_digits(px: &[u8], w: u32, pts: &[(u32, u32)]) -> f32 {
+        let lum: f32 = pts.iter().map(|&(x, y)| rel_lum(at_rgb(px, w, x, y))).sum::<f32>() / pts.len() as f32;
+        1.05 / (lum + 0.05)
+    }
+
+    #[test]
+    fn bl9017_the_clock_keeps_3_to_1_beside_its_strokes_on_white_and_checker_wallpapers() {
+        for (w, h) in [(1920u32, 1080u32), (1280, 720)] {
+            let k = scale_for(w, h);
+            let pts = clock_halo_points(w, h, "10:45 AM");
+            assert!(pts.len() > 200, "the probe finds the pixels beside the digits ({})", pts.len());
+            // white
+            let mut white = white_canvas(w, h);
+            paint_clock_at(&mut white, w, h, k, "10:45 AM", "Saturday, 12 December", h as f32 * 0.085);
+            let c = mean_contrast_beside_the_digits(&white, w, &pts);
+            assert!(c >= 3.0, "white clock beside its strokes on a white wallpaper is {c:.2}:1 at {w}x{h}");
+            // a bright checker (orange, teal, off-white)
+            let mut chk = white_canvas(w, h);
+            for y in 0..h { for x in 0..w {
+                let col = match ((x / 160) + (y / 180)) % 3 { 0 => [255u8, 150, 110], 1 => [110, 225, 190], _ => [255, 255, 250] };
+                let i = ((y * w + x) * 4) as usize; chk[i..i + 3].copy_from_slice(&col);
+            } }
+            paint_clock_at(&mut chk, w, h, k, "10:45 AM", "Saturday, 12 December", h as f32 * 0.085);
+            let c2 = mean_contrast_beside_the_digits(&chk, w, &pts);
+            assert!(c2 >= 3.0, "white clock beside its strokes on a bright checker is {c2:.2}:1 at {w}x{h}");
+        }
+    }
+
+    #[test]
+    fn bl9017_there_is_no_patch_behind_the_clock_only_a_shadow_that_hugs_the_glyphs() {
+        let (w, h) = (1920u32, 1080u32);
+        let k = scale_for(w, h);
+        let mut px = white_canvas(w, h);
+        paint_clock_at(&mut px, w, h, k, "10:45 AM", "Saturday, 12 December", h as f32 * 0.085);
+        let l = layout(w, h, k, &Scene { time: "10:45 AM".into(), date: "Saturday, 12 December".into(), ..Default::default() });
+        // far from every stroke the wallpaper is exactly the wallpaper: left and right of the digits, above them, and between the digits and the date
+        for (x, y) in [((l.clock.0 - 60.0 * k) as u32, (l.clock.1 + l.clock.3 * 0.5) as u32), ((l.clock.0 + l.clock.2 + 60.0 * k) as u32, (l.clock.1 + l.clock.3 * 0.5) as u32),
+                       (w / 2, (l.clock.1 - 28.0 * k) as u32), (8, 8), (w - 9, h / 5)] {
+            assert_eq!(at_rgb(&px, w, x, y), [255, 255, 255], "no patch: the wallpaper at {x},{y} is untouched");
+        }
+        // and the shadow is a single soft layer: no pixel is darker than HALO_ALPHA of the ink colour allows
+        let darkest = px.chunks_exact(4).map(|p| p[0] as u32 + p[1] as u32 + p[2] as u32).min().unwrap();
+        assert!(darkest >= (255.0 * 3.0 * (1.0 - HALO_ALPHA)) as u32 - 6, "the shadow never exceeds {HALO_ALPHA} alpha (darkest {darkest})");
+    }
+
+    #[test]
+    fn bl9017_the_clock_shadow_is_local_on_a_dark_wallpaper_too() {
+        let (w, h) = (1280u32, 720u32);
+        let mut px = vec![40u8; (w * h * 4) as usize];
+        let before = px.clone();
+        paint_clock_at(&mut px, w, h, scale_for(w, h), "10:45 AM", "Saturday", h as f32 * 0.085);
+        assert_eq!(at_rgb(&px, w, 200, 90), at_rgb(&before, w, 200, 90), "far from the glyphs nothing changed");
+    }
+
+    #[test]
+    fn bl9013_a_name_pill_keeps_4_5_to_1_on_a_white_wallpaper() {
+        let (w, h) = (800u32, 400u32);
+        let mut px = white_canvas(w, h);
+        let r = label_pill(&mut px, w, h, 1.0, "cyora", 20.0, 600, 400.0, 150.0);
+        // the pill's own surface, inside its left padding (no text there)
+        let bg = at_rgb(&px, w, (r.0 + 5.0) as u32, (r.1 + r.3 / 2.0) as u32);
+        let c = contrast([255, 255, 255], bg);
+        assert!(c >= 4.5, "white text on the pill over a white wallpaper is {c:.2}:1 (bg {bg:?})");
+    }
+
+    #[test]
+    fn bl9013_the_password_capsule_keeps_4_5_to_1_on_a_white_wallpaper_and_stays_light_on_a_dark_one() {
+        let (w, h) = (800u32, 400u32);
+        let r = (200.0, 150.0, 400.0, 48.0);
+        let mut white = white_canvas(w, h);
+        frost_capsule(&mut white, w, h, 1.0, r, 1.0);
+        let bg = at_rgb(&white, w, 260, 174);
+        assert!(contrast([255, 255, 255], bg) >= 4.5, "the capsule's surface on white is {bg:?}");
+        let mut dark = vec![45u8; (w * h * 4) as usize];
+        frost_capsule(&mut dark, w, h, 1.0, r, 1.0);
+        let d = at_rgb(&dark, w, 260, 174);
+        assert!(d.iter().map(|c| *c as u32).sum::<u32>() > 3 * 45, "on a dark wallpaper the glass is lifted, not darkened: {d:?}");
+    }
+
+    #[test]
+    fn bl9013_a_bright_wallpaper_is_not_lifted_or_clipped_to_white() {
+        let (w, h) = (640u32, 360u32);
+        let mut px = white_canvas(w, h);
+        vivid_backdrop(&mut px, w, h);
+        let v = at_rgb(&px, w, 320, 180);
+        assert!(v.iter().all(|c| *c < 236), "white highlights roll off, they do not clip: {v:?}");
+        let mut grey = vec![200u8; (w * h * 4) as usize];
+        vivid_backdrop(&mut grey, w, h);
+        assert!(at_rgb(&grey, w, 320, 180)[0] <= 205, "a bright wallpaper gets no extra brightness");
     }
 
     #[test]

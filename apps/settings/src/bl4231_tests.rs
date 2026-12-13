@@ -15,7 +15,8 @@ fn head(name: &str, w: u32, h: u32, at: (i32, i32)) -> crate::wlr_outputs::WlrHe
 }
 
 fn render_display_pane(flash_active: bool) -> Vec<(String, [u8; 3], i32)> {
-    let heads = vec![head("DP-1", 1920, 1080, (0, 0))];
+    // BL9005 (BL4466/BL5295): a lone display is drawn as a monitor with its caption and has no tile to flash; Identify matters with two
+    let heads = vec![head("DP-1", 1920, 1080, (0, 0)), head("DP-2", 1920, 1080, (1920, 0))];
     let positions: Vec<(String, i32, i32)> =
         heads.iter().map(|h| (h.name.clone(), h.position.0, h.position.1)).collect();
     crate::desktop_config::with_live_heads_for_test(heads, || {
@@ -31,10 +32,14 @@ fn render_display_pane(flash_active: bool) -> Vec<(String, [u8; 3], i32)> {
         panels::ARRANGE.with(|a| *a.borrow_mut() = panels::ArrangeUi::default());
         panels::TEXT_LOG.with(|l| l.borrow_mut().clear());
         panels::hits::clear();
+        let mut buf = Renderer::new_scaled_f(900, 508, 2.0);
+        // BL9005: the arrangement is built by the first draw; Identify is pressed on a pane that has been drawn
+        draw_frame(&mut buf, &theme, &mut font, &mut icons, &state, &mut fm);
+        panels::TEXT_LOG.with(|l| l.borrow_mut().clear());
+        panels::hits::clear();
         if flash_active {
             panels::arrange_flash_start(false);
         }
-        let mut buf = Renderer::new_scaled_f(900, 508, 2.0);
         draw_frame(&mut buf, &theme, &mut font, &mut icons, &state, &mut fm);
         panels::TEXT_LOG.with(|l| l.borrow().clone())
     })

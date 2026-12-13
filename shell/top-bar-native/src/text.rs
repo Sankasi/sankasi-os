@@ -16,6 +16,22 @@ use tiny_skia::{Pixmap, PremultipliedColorU8};
 /// The family the theme's mono role names (design/tokens.json `type.family.mono`), as the bundled face is registered.
 pub const MONO_FAMILY: &str = "DejaVu Sans Mono";
 
+/// BL9003: do two pixels differ by more than the text shadow can account for? A layout test that asks whether INK reached a pixel counts only
+/// an alpha change above the shadow's own maximum (`glass::TEXT_SHADOW_MAX_ALPHA`).
+pub fn differs_by_ink(a: Option<PremultipliedColorU8>, b: Option<PremultipliedColorU8>) -> bool {
+    match (a, b) {
+        // the shadow adds at most TEXT_SHADOW_MAX_ALPHA of alpha over a clear pixel, and moves a colour channel by at most that much over an opaque one
+        (Some(a), Some(b)) => {
+            let m = sankasi_compositor::shell::glass::TEXT_SHADOW_MAX_ALPHA;
+            a.alpha().abs_diff(b.alpha()) > m
+                || a.red().abs_diff(b.red()) > m
+                || a.green().abs_diff(b.green()) > m
+                || a.blue().abs_diff(b.blue()) > m
+        }
+        (a, b) => a != b,
+    }
+}
+
 pub struct TextRenderer {
     pub font_system: FontSystem,
     pub swash_cache: SwashCache,
@@ -24,6 +40,8 @@ pub struct TextRenderer {
     /// BL2600: the theme's mono face (DejaVu Sans Mono, the toolkit's bundled one) is loaded the first time mono text is asked for, so the
     /// private database holds only the three Inter faces until then (BL1444).
     mono_loaded: bool,
+    /// BL9003: paint a soft shadow under ink (set false for solid, Reduce-transparency surfaces). On by default: every surface the bar paints is glass.
+    pub glass_shadow: bool,
 }
 
 impl TextRenderer {
@@ -54,6 +72,7 @@ impl TextRenderer {
             metrics,
             tabular_digits: None,
             mono_loaded: false,
+            glass_shadow: true,
         }
     }
 
@@ -330,6 +349,13 @@ impl TextRenderer {
     /// enlarging a low-resolution bitmap. Origin coordinates remain physical.
     pub fn draw_buffer_scaled(&mut self, pm: &mut Pixmap, buffer: &Buffer, ox: i32, oy: i32, color: Rgb, scale: f32) {
         if !scale.is_finite() || scale <= 0.0 { return; }
+        // BL9003 (the tint raise is capped at +0.10 and the glass tints are lighter): ink on glass carries a soft shadow in the opposite tone
+        // under it, so 4.5:1 does not rest on the tint alone. The shadow is ONE layer: the glyph coverage grown by one logical pixel in the
+        // four directions (the maximum of the shifted copies), laid once at `glass::TEXT_SHADOW_ALPHA`, so it never darkens twice and never
+        // reaches the ink's own alpha (a layout test can still tell ink from shadow).
+        if self.glass_shadow {
+            self.draw_text_shadow(pm, buffer, ox, oy, color, scale);
+        }
         for run in buffer.layout_runs() {
             for glyph in run.glyphs {
                 self.draw_glyph_scaled(pm, glyph, ox, oy, color, scale);
@@ -337,8 +363,76 @@ impl TextRenderer {
         }
     }
 
+
+    /// BL9003: the one-layer text shadow of a shaped buffer (see `draw_buffer_scaled`).
+    fn draw_text_shadow(&mut self, pm: &mut Pixmap, buffer: &Buffer, ox: i32, oy: i32, color: Rgb, scale: f32) {
+        let luma = 0.2126 * color[0] as f32 + 0.7152 * color[1] as f32 + 0.0722 * color[2] as f32;
+        let tone: u8 = if luma > 128.0 { 0 } else { 255 };
+        let step = scale.round().max(1.0) as i32;
+        // the glyph coverages in frame pixels
+        let mut imgs: Vec<(i32, i32, usize, usize, Vec<u8>)> = Vec::new();
+        for run in buffer.layout_runs() {
+            for glyph in run.glyphs {
+                let phys = glyph.physical((ox as f32, oy as f32), scale);
+                if let Some(img) = self.swash_cache.get_image_uncached(&mut self.font_system, phys.cache_key) {
+                    let (w, h) = (img.placement.width as usize, img.placement.height as usize);
+                    let data: Vec<u8> = match img.content {
+                        cosmic_text::SwashContent::Mask => img.data.clone(),
+                        cosmic_text::SwashContent::SubpixelMask => (0..w * h).map(|i| img.data[i * 3 + 1]).collect(),
+                        _ => continue,
+                    };
+                    imgs.push((phys.x + img.placement.left, phys.y - img.placement.top, w, h, data));
+                }
+            }
+        }
+        if imgs.is_empty() { return; }
+        let x0 = imgs.iter().map(|g| g.0).min().unwrap() - step;
+        let y0 = imgs.iter().map(|g| g.1).min().unwrap() - step;
+        let x1 = imgs.iter().map(|g| g.0 + g.2 as i32).max().unwrap() + step;
+        let y1 = imgs.iter().map(|g| g.1 + g.3 as i32).max().unwrap() + step;
+        let (mw, mh) = ((x1 - x0) as usize, (y1 - y0) as usize);
+        let mut mask = vec![0u8; mw * mh];
+        for (gx, gy, w, h, data) in &imgs {
+            for (dx, dy) in [(0, 0), (step, 0), (-step, 0), (0, step), (0, -step)] {
+                for yy in 0..*h {
+                    for xx in 0..*w {
+                        let a = data[yy * w + xx];
+                        if a == 0 { continue; }
+                        let mx = (gx + xx as i32 + dx - x0) as usize;
+                        let my = (gy + yy as i32 + dy - y0) as usize;
+                        let m = &mut mask[my * mw + mx];
+                        *m = (*m).max(a);
+                    }
+                }
+            }
+        }
+        let strength = sankasi_compositor::shell::glass::TEXT_SHADOW_ALPHA;
+        for my in 0..mh {
+            for mx in 0..mw {
+                let a = mask[my * mw + mx];
+                if a == 0 { continue; }
+                let (tx, ty) = (x0 + mx as i32, y0 + my as i32);
+                if tx < 0 || ty < 0 || tx as u32 >= pm.width() || ty as u32 >= pm.height() { continue; }
+                let Some(existing) = pm.pixel(tx as u32, ty as u32) else { continue };
+                let src_a = a as f32 / 255.0 * strength;
+                let mix = |d: u8| -> u8 { (tone as f32 * src_a + d as f32 * (1.0 - src_a)).round().clamp(0.0, 255.0) as u8 };
+                let na = (src_a * 255.0 + existing.alpha() as f32 * (1.0 - src_a)).round().clamp(0.0, 255.0) as u8;
+                let (r, g, b) = (mix(existing.red()).min(na), mix(existing.green()).min(na), mix(existing.blue()).min(na));
+                if let Some(px) = PremultipliedColorU8::from_rgba(r, g, b, na) {
+                    let idx = (ty as u32 * pm.width() + tx as u32) as usize;
+                    pm.pixels_mut()[idx] = px;
+                }
+            }
+        }
+    }
+
     fn draw_glyph_scaled(&mut self, pm: &mut Pixmap, glyph: &cosmic_text::LayoutGlyph,
         ox: i32, oy: i32, color: Rgb, scale: f32) {
+        self.draw_glyph_scaled_a(pm, glyph, ox, oy, color, scale, 1.0);
+    }
+
+    fn draw_glyph_scaled_a(&mut self, pm: &mut Pixmap, glyph: &cosmic_text::LayoutGlyph,
+        ox: i32, oy: i32, color: Rgb, scale: f32, strength: f32) {
         // Convert to physical coordinates for pixel-aligned rendering.
         // cosmic-text v0.12: physical(x_offset, y_offset) where offsets are added to glyph position.
         let phys = glyph.physical((ox as f32, oy as f32), scale);
@@ -378,9 +472,9 @@ impl TextRenderer {
                     // code wrote straight colour with a partial alpha, which is not a valid premultiplied pixel and was
                     // dropped, so text on a transparent pixmap lost every antialiased pixel.)
                     let Some(existing) = pm.pixel(tx, ty) else { continue };
-                    let src_a = alpha as f32 / 255.0;
+                    let src_a = alpha as f32 / 255.0 * strength;
                     let mix = |s: u8, d: u8| -> u8 { (s as f32 * src_a + d as f32 * (1.0 - src_a)).round().clamp(0.0, 255.0) as u8 };
-                    let a = (alpha as f32 + existing.alpha() as f32 * (1.0 - src_a)).round().clamp(0.0, 255.0) as u8;
+                    let a = (src_a * 255.0 + existing.alpha() as f32 * (1.0 - src_a)).round().clamp(0.0, 255.0) as u8;
                     let (r, g, bl) = (mix(color[0], existing.red()), mix(color[1], existing.green()), mix(color[2], existing.blue()));
                     let (r, g, bl) = (r.min(a), g.min(a), bl.min(a));
                     let idx = (ty * pm.width() + tx) as usize;

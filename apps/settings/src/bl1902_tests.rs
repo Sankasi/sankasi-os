@@ -50,6 +50,13 @@ fn bl1902_the_capability_list_shows_granted_and_used_apart_with_an_unused_grant_
     assert_eq!(camera.last_used, None, "and unused in the last 30 days");
     assert_eq!(location.granted, "until you turn it off");
     assert_eq!(location.last_used.as_deref(), Some("20 Nov"), "location is used, with its last-used date");
+    // BL9005 (BL5303/BL5518): the capability list lies below the Screen lock group, i.e. below the first screen of a short window:
+    // draw the pane into a tall frame so every group is painted
+    TEXT_LOG.with(|l| l.borrow_mut().clear());
+    {
+        let mut tall = sankasi_toolkit::render::Renderer::new(1280, 3200);
+        _s.draw_active_panel(&mut tall, &sankasi_ui::theme::Theme::dark(), &mut sankasi_toolkit::text::FontCache::new(13.0), 272, 16, 700);
+    }
     // drawn as two columns: a Granted column, a Used column, per row
     let texts: Vec<String> = TEXT_LOG.with(|l| l.borrow().iter().map(|(t, _, _)| t.clone()).collect());
     assert!(texts.iter().any(|t| t == "Granted") && texts.iter().any(|t| t == "Used in the last 30 days"), "both column titles: {texts:?}");

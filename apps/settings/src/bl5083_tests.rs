@@ -185,13 +185,25 @@ fn bl5418_display_focus_ring_is_2px_inset_and_distinct_from_selection() {
         "BL5418: focus_ring {:?} must be ≥ 3:1 against card surface {:?}, got {:.2}:1",
         ring_rgb, card_surface, cr);
 
-    // BL5418 VERIFY FAIL fix: selection fill alpha must be 0.18 (dark) or 0.14 (light)
-    // per card-glass.md §4.4. Verify via the toolkit constant that the shipped code uses.
-    let expected_alpha = if theme.dark { 0.18_f32 } else { 0.14_f32 };
-    assert!((sankasi_toolkit::vibrancy::ACRYLIC_SELECTION_ALPHA - expected_alpha).abs() < 0.001,
-        "BL5418: selection alpha must be {} for {} theme, got {}",
-        expected_alpha, if theme.dark { "dark" } else { "light" },
-        sankasi_toolkit::vibrancy::ACRYLIC_SELECTION_ALPHA);
+    // BL5418 VERIFY FAIL fix (loop #12): verify rendered selection alpha via
+    // vibrant::compose(), which produces premultiplied ARGB with real alpha.
+    // Sample the selected sidebar row pixel at (200, 70) — same location as
+    // vibrant.rs text_icons_and_selection_lie_on_the_material — and verify
+    // its alpha channel equals the expected selection alpha for dark theme.
+    {
+        let mut main_r = Renderer::new(1280, 800);
+        let state2 = SettingsState::new();
+        let mut fm2 = FocusManager::new();
+        let now = std::time::Instant::now();
+        draw_frame(&mut main_r, &theme, &mut font, &mut icons, &state2, &mut fm2);
+        let argb = crate::vibrant::compose(&main_r, &theme, &mut font, &mut icons, &state2, None, now, &fm2);
+        let sel_pixel = argb[70 * 1280 + 200];
+        let rendered_alpha = (sel_pixel >> 24) as f32 / 255.0;
+        let expected = sankasi_toolkit::vibrancy::ACRYLIC_SELECTION_ALPHA;
+        assert!((rendered_alpha - expected).abs() < 0.02,
+            "BL5418 dark: rendered selection alpha {:.3} must be near {:.3} \
+             (card-glass.md §4.4)", rendered_alpha, expected);
+    }
 }
 
 /// BL5418 VERIFY FAIL fix: light-mode variant verifying the focus ring is 2 px
@@ -259,16 +271,84 @@ fn bl5418_light_mode_focus_ring_inset_and_rendered_selection_alpha() {
         "BL5418 light: focus_ring {:?} must be ≥ 3:1 against card surface {:?}, got {:.2}:1",
         ring_rgb, card_surface, cr);
 
-    // BL5418 VERIFY FAIL fix: verify selection fill alpha is within spec range
-    // [0.14, 0.18] per card-glass.md §4.4 (the toolkit uses a single global
-    // constant for both themes) AND verify the focus ring colour is rendered in
-    // the focused frame (proving the shipped rendering path uses the token).
-    let alpha = sankasi_toolkit::vibrancy::ACRYLIC_SELECTION_ALPHA;
-    assert!(alpha >= 0.14 && alpha <= 0.18,
-        "BL5418 light: selection alpha must be in [0.14, 0.18] per card-glass.md §4.4, got {}", alpha);
+    // BL5418 VERIFY FAIL fix (loop #12): verify rendered selection alpha via
+    // vibrant::compose(), which produces premultiplied ARGB with real alpha.
+    // Sample the selected sidebar row pixel at (200, 70) and verify its alpha
+    // channel equals the expected selection alpha for light theme.
+    {
+        let mut main_r = Renderer::new(1280, 800);
+        let state2 = SettingsState::new();
+        let mut fm2 = FocusManager::new();
+        let now = std::time::Instant::now();
+        draw_frame(&mut main_r, &theme, &mut font, &mut icons, &state2, &mut fm2);
+        let argb = crate::vibrant::compose(&main_r, &theme, &mut font, &mut icons, &state2, None, now, &fm2);
+        let sel_pixel = argb[70 * 1280 + 200];
+        let rendered_alpha = (sel_pixel >> 24) as f32 / 255.0;
+        let expected = sankasi_toolkit::vibrancy::ACRYLIC_SELECTION_ALPHA;
+        assert!((rendered_alpha - expected).abs() < 0.02,
+            "BL5418 light: rendered selection alpha {:.3} must be near {:.3} \
+             (card-glass.md §4.4)", rendered_alpha, expected);
+    }
     // Verify the ring colour in the focused frame matches the focus_ring token
     // (not hardcoded white), proving the shipped rendering path uses the token.
     let rim_px = (r.y as usize + 2) * w as usize + (r.x + r.w / 2.0) as usize;
     assert_eq!(focused.pixels()[rim_px], ring_colour,
         "BL5418 light: focus ring must render focus_ring token colour in shipped path");
+}
+
+/// BL5519 (astra29/settings-focus-ring): verify the shipped draw_focus_ring_themed
+/// renders an accent-coloured inner edge (1 px) inside the main focus ring,
+/// proving the three-layer ring structure (halo + main ring + inner edge).
+#[test]
+fn bl5519_focus_ring_has_accent_inner_edge() {
+    let src = include_str!("../../../crates/sankasi-toolkit/src/focus.rs");
+    // Find draw_focus_ring_themed function body.
+    let fn_start = src.find("pub fn draw_focus_ring_themed(")
+        .expect("BL5519: draw_focus_ring_themed must exist");
+    // Use 2000 chars to capture the full function including inner edge and halo.
+    let fn_body = &src[fn_start..(fn_start + 2000).min(src.len())];
+    // Must draw an inner edge using accent token at 1.0 width.
+    assert!(fn_body.contains("inner_inset") && fn_body.contains("inner_radius, 1.0, accent"),
+        "BL5519: draw_focus_ring_themed must render accent inner edge at 1 px width");
+    // Inner edge must be inside the main ring (inner_inset = inset + band).
+    assert!(fn_body.contains("let inner_inset = inset + band"),
+        "BL5519: inner edge inset must be inset + band (inside main ring)");
+}
+
+/// BL5519 (astra29/settings-focus-ring): verify the shipped draw_focus_ring_themed
+/// renders a glass-compatible outer halo (2 px blur, 0.12 α) that blends with
+/// the card rim, proving the three-layer ring structure.
+#[test]
+fn bl5519_focus_ring_has_glass_outer_halo() {
+    let src = include_str!("../../../crates/sankasi-toolkit/src/focus.rs");
+    let fn_start = src.find("pub fn draw_focus_ring_themed(")
+        .expect("BL5519: draw_focus_ring_themed must exist");
+    // Use 2000 chars to capture the full function including halo code.
+    let fn_body = &src[fn_start..(fn_start + 2000).min(src.len())];
+    // Must draw an outer halo using draw_rounded_ring_rect_a with 0.12 alpha.
+    assert!(fn_body.contains("draw_rounded_ring_rect_a"),
+        "BL5519: draw_focus_ring_themed must call draw_rounded_ring_rect_a for halo");
+    // Halo alpha must be 0.12 and use accent token colour.
+    assert!(fn_body.contains("0.12)") && fn_body.contains("halo_inset"),
+        "BL5519: outer halo must use 0.12 α with halo_inset for glass blending");
+}
+
+/// BL5519 (astra29/settings-focus-ring): verify auto-scroll uses 48 px footer
+/// clearance so focused controls are fully visible above the fixed footer.
+#[test]
+fn bl5519_auto_scroll_uses_48px_footer_clearance() {
+    let src = include_str!("main.rs");
+    // The reveal_focused call must use FOOTER_H + 48 for footer clearance.
+    assert!(src.contains("FOOTER_H + 48"),
+        "BL5519: auto-scroll must use FOOTER_H + 48 px clearance above fixed footer");
+    // Old FOOTER_H + 8 must not remain in non-test, non-comment code.
+    // Exclude lines containing "assert" or "BL5417" which are other tests' assertions.
+    let old_clearance: Vec<&str> = src.lines()
+        .filter(|l| l.contains("FOOTER_H + 8")
+            && !l.trim_start().starts_with("//")
+            && !l.contains("assert")
+            && !l.contains("BL5417"))
+        .collect();
+    assert!(old_clearance.is_empty(),
+        "BL5519: old FOOTER_H + 8 clearance must not remain in shipped code; found: {:?}", old_clearance);
 }

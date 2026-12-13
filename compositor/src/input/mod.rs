@@ -12776,3 +12776,230 @@ mod bl5595_tests {
         assert!(state.desktop_menu.is_none(), "a click on a submenu row sorts and closes the menu");
     }
 }
+
+
+/// BL5593 (defect/desktop-context-menu-not-drawn): behavioral render tests
+/// verifying the desktop right-click context menu paints through the shipped
+/// input→render path. Previous tests injected state directly without going
+/// through right-click dispatch; these tests simulate actual BTN_RIGHT input
+/// and verify non-background pixels in the menu image on the CPU path.
+#[cfg(test)]
+mod bl5593_render_tests {
+    use super::*;
+    use crate::state::{CompositorState, OutputConfig};
+    use crate::desktop_menu::DesktopMenu;
+
+    fn seat_and_state() -> (InputSeat, CompositorState) {
+        let output = OutputConfig {
+            name: "DP-1".into(),
+            physical_size: (1920, 1080),
+            scale: 1.0,
+            refresh_hz: 60,
+            ..Default::default()
+        };
+        (InputSeat::new_test(1920, 1080), CompositorState::new(output))
+    }
+
+    /// BL5593 (VERIFY FAIL fix): right-click on empty desktop opens the
+    /// context menu through the shipped act_on dispatch path (not direct
+    /// state injection), and the menu renders visible non-background
+    /// pixels via desktop_menu_image on the CPU path.
+    #[test]
+    fn bl5593_right_click_on_desktop_paints_menu_via_input_dispatch() {
+        let (mut seat, mut state) = seat_and_state();
+        // Verify no menu exists before right-click.
+        assert!(state.desktop_menu.is_none(),
+            "BL5593: desktop_menu must be None before right-click");
+
+        // Dispatch right-click (BTN_RIGHT = 0x111 = 273) at centre of desktop
+        // through the shipped act_on path. No windows or shell surfaces
+        // under pointer → opens desktop menu.
+        seat.cursor.x = 960.0;
+        seat.cursor.y = 540.0;
+        seat.act_on(
+            vec![CollectedEvent::PointerButton { button: 0x111, pressed: true }],
+            &mut state,
+        );
+        seat.act_on(
+            vec![CollectedEvent::PointerButton { button: 0x111, pressed: false }],
+            &mut state,
+        );
+
+        // Menu must now exist via the shipped input dispatch path.
+        assert!(state.desktop_menu.is_some(),
+            "BL5593 VERIFY FAIL: right-click on empty desktop must open \
+             context menu through shipped act_on dispatch path");
+
+        // Verify the menu renders visible pixels via desktop_menu_image.
+        let menu_image = crate::shell::winmenu::desktop_menu_image(&state, 1);
+        assert!(menu_image.is_some(),
+            "BL5593: desktop_menu_image must produce an image when menu is open");
+        let (_rect, pixels, w, h) = menu_image.unwrap();
+        // Count non-transparent pixels — the frosted glass menu with liquid
+        // edge must produce visible content, not an empty/transparent image.
+        let mut visible_pixels = 0u32;
+        for chunk in pixels.chunks_exact(4) {
+            if chunk[3] > 0 { // alpha > 0 means visible
+                visible_pixels += 1;
+            }
+        }
+        let total = (w * h) as u32;
+        assert!(visible_pixels > total / 4,
+            "BL5593 VERIFY FAIL: desktop menu must render visible pixels \
+             ({}/{} = {:.1}% visible, expected >25%); menu not painting",
+            visible_pixels, total, visible_pixels as f64 / total as f64 * 100.0);
+    }
+
+    /// BL5593: the desktop menu contains all required items (Change Wallpaper,
+    /// Display Settings, New Folder, Open Terminal Here) when opened via
+    /// right-click act_on dispatch.
+    #[test]
+    fn bl5593_right_click_menu_contains_required_items() {
+        let (mut seat, mut state) = seat_and_state();
+        seat.cursor.x = 400.0;
+        seat.cursor.y = 300.0;
+        seat.act_on(
+            vec![CollectedEvent::PointerButton { button: 0x111, pressed: true }],
+            &mut state,
+        );
+        seat.act_on(
+            vec![CollectedEvent::PointerButton { button: 0x111, pressed: false }],
+            &mut state,
+        );
+
+        let menu = state.desktop_menu.as_ref()
+            .expect("BL5593: right-click must open desktop menu");
+        let labels: Vec<&str> = crate::desktop_menu::DesktopMenuItem::ALL
+            .iter().map(|i| i.label()).collect();
+        assert!(labels.contains(&"Change Wallpaper…"),
+            "BL5593: menu must contain 'Change Wallpaper…' item");
+        assert!(labels.contains(&"Display Settings"),
+            "BL5593: menu must contain 'Display Settings' item");
+        assert!(labels.contains(&"New Folder"),
+            "BL5593: menu must contain 'New Folder' item");
+        assert!(labels.contains(&"Open Terminal Here"),
+            "BL5593: menu must contain 'Open Terminal Here' item");
+        // Verify menu has correct row count matching DesktopMenuItem::ALL.
+        assert_eq!(menu.row_count(), crate::desktop_menu::DesktopMenuItem::ALL.len(),
+            "BL5593: menu row count must match DesktopMenuItem::ALL length");
+    }
+}/// BL5564 (slack/tray-click-freeze): behavioral event-dispatch tests exercising
+/// the shipped `InputSeat::act_on` path with real `PointerButton` events.
+/// Verifies that pressing on a layer surface (tray popover), destroying it,
+/// then releasing does not freeze input — the release is swallowed and
+/// subsequent clicks route correctly. Fixes VERIFY FAIL 12 Dec: previous
+/// tests bypassed event dispatch by directly manipulating state fields.
+#[cfg(test)]
+mod bl5564_dispatch_tests {
+    use super::*;
+    use crate::state::{CompositorState, OutputConfig, ShellKind, ShellSurfaceId};
+
+    fn test_output() -> OutputConfig {
+        OutputConfig {
+            name: "TEST-1".to_string(),
+            physical_size: (1920, 1080),
+            scale: 1.0,
+            refresh_hz: 60,
+            transform: crate::output::Transform::Normal,
+            ..Default::default()
+        }
+    }
+
+
+
+    /// BL5564: a press on a tray popover sets popover_press_swallowed through
+    /// the real act_on dispatch path; after the popover is destroyed, the
+    /// release is swallowed (not routed to windows) and input remains working.
+    #[test]
+    fn bl5564_press_destroy_release_through_act_on_keeps_input_working() {
+        let mut state = CompositorState::new(test_output());
+        let mut seat = InputSeat::new_test(1920, 1080);
+
+        let popover_id = ShellSurfaceId(7777);
+        crate::shell::add_shell_surface(
+            &mut state,
+            popover_id,
+            ShellKind::TopBar,
+            crate::state::Rect { x: 100, y: 0, width: 200, height: 300 },
+            crate::shell::ABOVE_WINDOWS + 1,
+        );
+
+        seat.act_on(
+            vec![CollectedEvent::PointerMotionAbsolute { x: 200.0, y: 150.0 }],
+            &mut state,
+        );
+        seat.act_on(
+            vec![CollectedEvent::PointerButton { button: 0x110, pressed: true }],
+            &mut state,
+        );
+        assert_eq!(
+            state.popover_press_swallowed,
+            Some(0x110),
+            "BL5564: press on tray popover must set popover_press_swallowed through act_on"
+        );
+
+        crate::layer_shell::remove_layer_surface(&mut state, popover_id);
+
+        seat.act_on(
+            vec![CollectedEvent::PointerButton { button: 0x110, pressed: false }],
+            &mut state,
+        );
+        assert_eq!(
+            state.popover_press_swallowed, None,
+            "BL5564: release after popover destroy must clear popover_press_swallowed"
+        );
+    }
+
+    /// BL5564: multiple tray popovers can coexist; pressing on one, destroying
+    /// it, and releasing keeps the other popover functional.
+    #[test]
+    fn bl5564_destroying_one_popover_preserves_input_for_others() {
+        let mut state = CompositorState::new(test_output());
+        let mut seat = InputSeat::new_test(1920, 1080);
+
+        let id_a = ShellSurfaceId(6666);
+        let id_b = ShellSurfaceId(6667);
+        crate::shell::add_shell_surface(
+            &mut state, id_a, ShellKind::TopBar,
+            crate::state::Rect { x: 0, y: 0, width: 200, height: 300 },
+            crate::shell::ABOVE_WINDOWS + 1,
+        );
+        crate::shell::add_shell_surface(
+            &mut state, id_b, ShellKind::TopBar,
+            crate::state::Rect { x: 200, y: 0, width: 200, height: 300 },
+            crate::shell::ABOVE_WINDOWS + 1,
+        );
+
+        seat.act_on(
+            vec![CollectedEvent::PointerMotionAbsolute { x: 100.0, y: 150.0 }],
+            &mut state,
+        );
+        seat.act_on(
+            vec![CollectedEvent::PointerButton { button: 0x110, pressed: true }],
+            &mut state,
+        );
+        assert_eq!(state.popover_press_swallowed, Some(0x110));
+
+        crate::layer_shell::remove_layer_surface(&mut state, id_a);
+
+        seat.act_on(
+            vec![CollectedEvent::PointerButton { button: 0x110, pressed: false }],
+            &mut state,
+        );
+        assert_eq!(state.popover_press_swallowed, None);
+
+        seat.act_on(
+            vec![CollectedEvent::PointerMotionAbsolute { x: 300.0, y: 150.0 }],
+            &mut state,
+        );
+        seat.act_on(
+            vec![CollectedEvent::PointerButton { button: 0x110, pressed: true }],
+            &mut state,
+        );
+        assert_eq!(
+            state.popover_press_swallowed,
+            Some(0x110),
+            "BL5564: press on surviving popover B must set popover_press_swallowed"
+        );
+    }
+}

@@ -61,6 +61,9 @@ fn add_client(
         height: bh / bs,
     };
     ws.chrome = false;
+    // BL9031: an unfocused window is drawn dimmed (inactive dimming, about 75 %); these tests read the buffer's exact colours, so it is the active one
+    ws.focused = true;
+    ws.focus_t = None;
     // these tests read the buffer's exact corner pixels: no rounded corners
     ws.ssd_radius = 0;
     ws.client_pixels = Some(ClientBufferPixels {
@@ -817,7 +820,9 @@ fn a_wallpaper_change_fades_in_and_is_instant_under_reduce_motion() {
     assert_eq!(px, vec![200u8; 8]);
     let now = std::time::Instant::now();
     assert!(super::wallpaper_fade_progress(now, false) < 0.5, "just started");
-    assert_eq!(super::wallpaper_fade_progress(now, true), 1.0, "Reduce motion: at once");
+    // BL9031 (stale, BL5311): under Reduce motion a brief 80 ms cross-fade replaces the instant cut
+    assert!(super::wallpaper_fade_progress(now, true) < 0.5, "Reduce motion: a brief cross-fade, just started");
+    assert_eq!(super::wallpaper_fade_progress(now - std::time::Duration::from_millis(super::WALLPAPER_FADE_REDUCED_MS as u64 + 40), true), 1.0, "Reduce motion: over after 80 ms");
     assert_eq!(super::wallpaper_fade_progress(now - std::time::Duration::from_millis(400), false), 1.0);
 }
 /// SC5: two virtual outputs (1080p primary at 1.0, 4K secondary at 2.0): the secondary sits at the primary's logical
@@ -1437,7 +1442,10 @@ fn bl1692_wallpaper_crossfade_is_220_ms() {
     assert!(at(110) > 0.5 && at(110) < 1.0, "still fading at 110 ms: {}", at(110));
     assert!(at(200) < 1.0, "not done before 220 ms: {}", at(200));
     assert_eq!(at(230), 1.0, "done by 220 ms");
-    assert_eq!(super::wallpaper_fade_progress(std::time::Instant::now(), true), 1.0, "Reduce motion: at once");
+    // BL9031 (stale, BL5311): under Reduce motion the change is a brief 80 ms cross-fade, not an instant cut (so a capture can show both pictures)
+    assert!(super::wallpaper_fade_progress(std::time::Instant::now(), true) < 0.5, "Reduce motion: a brief cross-fade, just started");
+    let after = std::time::Instant::now() - std::time::Duration::from_millis(super::WALLPAPER_FADE_REDUCED_MS as u64 + 40);
+    assert_eq!(super::wallpaper_fade_progress(after, true), 1.0, "Reduce motion: over after 80 ms");
 }
 
 /// BL3508: in greeter mode a secondary monitor shows the wallpaper under the scrim at 70 percent and nothing else (no window, no login UI),

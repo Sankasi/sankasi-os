@@ -22,12 +22,15 @@ pub const MIN_FAILS_SINGLE_USER: u32 = 20;
 /// The bottom of the Unlock button.
 /// BL5142 (slack/login-premium): the lock screen's avatar is 120 px (was 96) for a premium look;
 /// everything below it is this much lower than the original 96 px baseline.
-pub const AVATAR_EXTRA: f32 = 44.0;
+// BL9046: 28 (the avatar is 104 px like the greeter's, was 120): everything under it moves up 16 px
+pub const AVATAR_EXTRA: f32 = 28.0;
 /// BL5142: UNLOCK_BOTTOM derived from FIELD_TOP + FIELD_H + FIELD_GAP + UNLOCK_H to satisfy the layout assertion.
 /// With the larger avatar and increased field offset, the unlock button sits lower on the card.
-pub const UNLOCK_BOTTOM: f32 = 276.0;
+// BL9046: 238, not 276: the capsule ends at FIELD_TOP + FIELD_H = 204 and the status line under it is 16 + 18 px, so the old 56 px band left a dead gap
+// (loop 66: footer squeezed at the bottom); the error line takes the same band, so Switch User no longer jumps when one shows.
+pub const UNLOCK_BOTTOM: f32 = 238.0;
 /// The bottom of the error line (it starts at 240, 18 px line box).
-pub const ERROR_BOTTOM: f32 = 258.0 + AVATAR_EXTRA;
+pub const ERROR_BOTTOM: f32 = UNLOCK_BOTTOM;
 /// The card's bottom without the button, and the glass card's top is this far above `card_top`.
 // BL5307: reduced from 302 to 260 to eliminate excessive empty vertical space
 // in the lock card. The previous value left ~40 px of unused space below the
@@ -50,11 +53,11 @@ pub const FIELD_H: f32 = 48.0;
 /// BL5142: increased from 116 to 128 to fix the overlap between username text and password capsule top.
 pub const FIELD_TOP: f32 = 128.0 + AVATAR_EXTRA;
 pub const FIELD_GAP: f32 = 12.0;
-pub const UNLOCK_H: f32 = 44.0;
+pub const UNLOCK_H: f32 = 22.0;
 const _: () = assert!(FIELD_TOP + FIELD_H + FIELD_GAP + UNLOCK_H == UNLOCK_BOTTOM);
 
 /// BL5142: the premium avatar diameter (120 px, up from 96 px).
-pub const PREMIUM_AVATAR_DIAMETER: f32 = 120.0;
+pub const PREMIUM_AVATAR_DIAMETER: f32 = 104.0;
 /// BL5142: the inline arrow button size inside the password capsule.
 pub const CAPSULE_ARROW_SIZE: f32 = 32.0;
 /// BL5142: the arrow button's right margin inside the capsule.
@@ -104,8 +107,17 @@ pub struct Layout {
     pub card_h: f32,
 }
 
-/// BL3535: how far above the screen's centre line the brand mark's top is (the mark sits 218 px above it; the card 62 below it).
-pub const BRAND_ABOVE: f32 = 218.0;
+/// BL9013: where the group sits relative to the centre line `cy` (logical px): the avatar's top is 32 above it, the note under Log Out ends 374 below
+/// it (card_top = cy - 40; Switch User ends at card_top + UNLOCK_BOTTOM + GAP_ABOVE + H; Log Out 16 + 36 under it; the note 8 + 18; 8 of margin).
+pub const GROUP_TOP: f32 = 32.0;
+pub const GROUP_BOTTOM: f32 = UNLOCK_BOTTOM + GAP_ABOVE + H - 40.0 + 16.0 + 36.0 + 8.0 + 18.0 + 8.0;
+/// BL9013: the gap between the clock block and the group (logical px).
+pub const CLOCK_GAP: f32 = 12.0;
+/// BL9013: the bottom of the clock block (digits and date) in a frame `h` px high: the shared painter's rows (login_glass::clock_block_rows).
+pub fn clock_block_bottom(h: u32) -> f32 {
+    sankasi_toolkit::login_glass::clock_block_rows((h as f32 * 16.0 / 9.0) as u32, h).1 as f32
+}
+
 /// BL3535: the lock card's bottom below the centre line with the Switch User button on it (UNLOCK_BOTTOM + gap + button + margin, less the 40 px the
 /// card's inner top is below the line). The error line is not counted: it is shown for a few seconds only, and the field must not jump when it comes.
 pub const BELOW_WORST: f32 = UNLOCK_BOTTOM + GAP_ABOVE + H + BOTTOM_MARGIN - 40.0;
@@ -119,23 +131,29 @@ pub const CLOCK_CLEARANCE: f32 = 48.0;
 /// BL3535 (docs/design/lock-screen-small.md section 2, priority 3): the scale and the centre line the lock screen is laid out with in a frame `h` px
 /// high drawn at scale `k`. The lock card, the field and the button keep their size and are never clipped: where the card with its Switch User
 /// button would end under the bottom margin (960 x 540 logical: the test machine at 1920 x 1080, scale 2), the whole group, clock and date included, moves up
-/// until it does not. Where there is room (1080 and 768 at scale 1) nothing moves. The scale is returned unchanged.
+/// until it does not.
+/// BL9013: the group is fitted between the clock block (the shared painter's: digits at 8.5 % of the height, the date under them) and the bottom
+/// margin, INCLUDING Log Out and its note, which the old BELOW_WORST did not count: at scale 2 on 1080 (the test machine) Log Out ran off the bottom of the screen and
+/// the name sat under the clock. When the group does not fit at the scale asked for, the scale comes down (to 1.84 on 1080 at 2) rather than the group
+/// being clipped; when it fits it is centred in the free space and the scale is returned unchanged.
 pub fn geometry(h: u32, k: f32) -> (f32, f32) {
-    let logical = h as f32 / k;
-    let max_cy = logical - SCREEN_MARGIN - BELOW_WORST;
-    ((k), (logical / 2.0).min(max_cy) * k)
+    let hf = h as f32;
+    let clock_bottom = clock_block_bottom(h);
+    let group = GROUP_TOP + GROUP_BOTTOM; // logical px, from the avatar's top to the note's bottom and its margin
+    let fit = ((hf - clock_bottom) / (group + SCREEN_MARGIN + CLOCK_GAP)).max(0.35);
+    let k = k.min(fit);
+    let free = (hf - SCREEN_MARGIN * k - clock_bottom - CLOCK_GAP * k - group * k).max(0.0);
+    let top = clock_bottom + CLOCK_GAP * k + free / 2.0;
+    (k, top + GROUP_TOP * k)
 }
 
-/// BL3535 (priority 4): whether the brand mark is drawn: it goes when it would come within the top bar's height of the screen's top (the last resort).
-pub fn brand_visible(h: u32, k: f32) -> bool {
-    let (_, cy) = geometry(h, k);
-    cy - BRAND_ABOVE * k >= TOP_BAR * k
-}
-
-/// The clock's baseline is at least `TOP_BAR + CLOCK_CLEARANCE` logical px from the top where the card allows it (priority 3).
+/// BL3535 (priority 3), re-derived by BL9023: the clock keeps its clearance under the top bar. Since BL9013 the clock is fixed by the shared painter at
+/// 8.5 % of the screen's height (not 120 px above the group's centre line), and the group is fitted under it, so the clearance is that the digits'
+/// top is below the bar at the scale the frame is laid out with. (The brand mark of BL3535's priority 4 went with BL5141: there is no OS logo
+/// above the clock any more.)
 pub fn clock_clearance_met(h: u32, k: f32) -> bool {
-    let (_, cy) = geometry(h, k);
-    cy - 120.0 * k >= (TOP_BAR + CLOCK_CLEARANCE) * k
+    let (k, _) = geometry(h, k);
+    h as f32 * 0.085 >= TOP_BAR * k
 }
 
 pub fn layout(_w: u32, h: u32, k: f32, has_error: bool) -> Layout {

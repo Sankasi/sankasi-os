@@ -58,7 +58,7 @@ fn bl5150_analog_clock_does_not_bleed_below_header_at_1x_and_2x() {
         for row in header_bottom..(header_bottom + gap_band).min(pm.height()) {
             for col in 0..clock_zone_w.min(pm.width()) {
                 if let Some(px) = pm.pixel(col, row) {
-                    if px.alpha() > 15 {
+                    if px.alpha() > 15 + sankasi_compositor::shell::glass::TEXT_SHADOW_MAX_ALPHA { // BL9003: the text shadow is not ink
                         has_bleed = true;
                         break;
                     }
@@ -115,7 +115,7 @@ fn bl5150_no_duplicate_date_line_below_grid() {
     // The old date line sat at rhythm.date_top (~12px below grid bottom).
     // Check a 20px band there — it should be mostly empty now.
     let date_line_y = (grid_bottom + 12.0).ceil() as u32;
-    let has_text = band_has_ink(&pm, date_line_y, 20, 30);
+    let has_text = band_has_ink(&pm, date_line_y, 20, 30 + sankasi_compositor::shell::glass::TEXT_SHADOW_MAX_ALPHA); // BL9003
     assert!(
         !has_text,
         "old date line region at y={} should be empty (date moved to header)",

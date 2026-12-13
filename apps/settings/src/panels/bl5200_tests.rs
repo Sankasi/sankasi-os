@@ -40,12 +40,13 @@ fn bl5200_expanded_build_rows_below_action_buttons() {
     // The Technical details *rendering* code (the block that draws the label)
     // must come after the CheckUpdates hit registration. Use the hit target
     // string which only appears in executable code, not comments.
-    let action_pos = body.find("hits::add(tx, by, 160, 36, Act::CheckUpdates)")
+    let action_pos = body.find("hits::add(tx, btn_y, 160, 36, Act::CheckUpdates)")
         .expect("CheckUpdates hit registration exists in draw_about_at");
     let details_draw_pos = body.find(r#"format!("{} Technical details""#)
         .expect("Technical details format string exists in draw_about_at");
-    assert!(details_draw_pos > action_pos,
-        "BL5200: Technical details rendering must come AFTER CheckUpdates hit registration (details={}, actions={})",
+    // BL5527 (newer than BL5200): the details are drawn ABOVE the buttons and the buttons sit at by + details_h + 8, below the expanded rows
+    assert!(details_draw_pos < action_pos,
+        "BL5200/BL5527: Technical details rendering comes BEFORE the CheckUpdates button, which sits below it (details={}, actions={})",
         details_draw_pos, action_pos);
 }
 

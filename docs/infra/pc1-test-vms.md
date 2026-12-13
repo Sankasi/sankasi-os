@@ -77,10 +77,18 @@ Most of it was the tour scripts, which also affects the test machine: loop 59 on
   locked session made every later step fail); a second account (`ann`) so the lock screen offers Switch User; two keyboard layouts; `python3-pil`
   for the motion steps; `grim`, `python3-evdev`, `/etc/sankasi/test-input`.
 
-## Still missing from the VM tour (9 of 46 steps)
+## The VM tour with the full app set (12 Dec 2026)
 
-`04-bar-notifications-list`, `04-bar-controlcenter` and `04-bar-keyboard`: the Control Centre and keyboard icons deliver the click to the bar
-(compositor log: "pointer button to layer surface") but no popover opens; the same two were missing from the test machine loop 59, so this looks like a top-bar
-product bug (Control Centre and keyboard switcher popovers), not a VM limit. `31-switcher`, `32-switcher-two-files`, `45-alt-tab`: the switcher still
-does not report `switcher=1` with the daemon's held Alt (needs a look at the inspect `switcher` record). `38-motion-reduced`, `50-browse`, `51-typing`:
-not examined yet.
+The base image has only Files; `install <debs-dir>` with a loop's debs (for example `/srv/sankasi/loop62-debs`) adds Settings, Terminal, Store,
+Firefox and the rest, and then a freshly built top bar, compositor and greeter can be copied over `/usr/bin` (`tools/vm/deploy2.sh <target-debug-dir>
+<debs-dir> 1 2` does reset, install, overlay and reboot). `TOUR_STEPS=id1,id2 pc1-test-vm.sh tour <out> 1` runs only those steps.
+Result of the last full tour, on both VMs: 45 of 46 steps captured. What had to be fixed to get there: the bell popover was opened before its own
+cleanup closed it; `reduce on` needed a `begin`; the typing and browsing proofs read a guessed socket path and used keys (`-`, `.`, `:`) sk-press did
+not know, and proved nothing about a client's text (they now check what the typed text DID: a file the shell creates, a request the browser makes
+to the tour's own server, `tour-web.py`); the Tab and Alt+F4 taps used a uinput device made per call, which a VM does not attach in time (they go
+through the key daemon on a VM); apps of earlier steps stayed open behind later captures (killed at each step's start, except for the switcher
+steps, which use the two windows of the step before); the VM's offline chip (`sankasi-network-tooltip`) is not a popover a step opened.
+
+Not captured: `50-browse` passes alone and after the motion steps, but not after `44-snap-preview` or `45-alt-tab` (the typed address never reaches
+Firefox; cause not found). Captured but identical to each other, so reported as duplicates: `40-motion-window-open` / `-settled`, `41`, `42`, `43` (the
+timed mid-animation grabs land after the animation on a CPU-rendered VM), `10-files-sidebar` on one VM, `12-store-grid` on one VM.

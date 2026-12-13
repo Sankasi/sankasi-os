@@ -30,10 +30,10 @@ fn bl5011_network_groups_never_overlap_at_any_width() {
     r.clear(theme.bg);
     crate::panels::draw_network_snapshot(&mut r, &theme, &mut FontCache::new(13.), 10, 10, 340, snap);
     let rows: Vec<(String, i32)> = crate::panels::TEXT_LOG.with(|l| {
-        l.borrow().iter().filter(|(t, _, _)| ["Network", "Airplane mode", "Wired Connection"].contains(&t.as_str())).map(|(t, _, y)| (t.clone(), *y)).collect()
+        l.borrow().iter().filter(|(t, _, _)| ["Diagnostics", "Airplane Mode", "Wired Connection"].contains(&t.as_str())).map(|(t, _, y)| (t.clone(), *y)).collect()
     });
-    let net = rows.iter().find(|(t, _)| t == "Network").expect("diagnostics label").1;
-    let plane = rows.iter().find(|(t, _)| t == "Airplane mode").expect("airplane label").1;
+    let net = rows.iter().find(|(t, _)| t == "Diagnostics").expect("diagnostics label").1;
+    let plane = rows.iter().find(|(t, _)| t == "Airplane Mode").expect("airplane label").1;
     let wired = rows.iter().find(|(t, _)| t == "Wired Connection").expect("wired header").1;
     assert!(net < plane && plane < wired, "the three groups' labels are strictly descending: {net} {plane} {wired}");
     assert!(plane - net >= 40 && wired - plane >= 40, "no two groups' labels share a band at a narrow width: {net} {plane} {wired}");

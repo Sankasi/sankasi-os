@@ -110,9 +110,10 @@ fn child_checks() {
         query: "example paint".into(),
         ..Default::default()
     });
-    assert_eq!(found.len(), 2);
-    assert!(found.iter().any(|a| a.source == AppSource::Deb));
-    assert!(found.iter().any(|a| a.source == AppSource::Flatpak));
+    // BL5161 (newer): the same app from two sources is ONE card; the other edition is its folded twin
+    assert_eq!(found.len(), 1);
+    assert!(state.catalog.all_with_twins().any(|a| a.source == AppSource::Deb));
+    assert!(state.catalog.all_with_twins().any(|a| a.source == AppSource::Flatpak));
     assert!(state.is_flatpak_id(&fp.package_name));
     assert!(!state.is_flatpak_id(&deb.package_name));
     assert!(flatpak_cli::available());

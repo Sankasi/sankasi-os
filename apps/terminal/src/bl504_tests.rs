@@ -39,7 +39,7 @@ fn bl504_real_cjk_and_color_emoji_are_distinct_from_missing_boxes_at_all_scales(
     for theme in [Theme::dark(), Theme::light()] {
         for scale in [1.0, 1.25, 2.0] {
             let (state, missing) = frame("\u{10ffff}", scale, &theme);
-            let x = 4 + 2 * state.cell_w as i32;
+            let x = 4 + crate::term::TerminalState::LEFT_INSET_CELLS as i32 * state.cell_w as i32; // BL9016: the inset is LEFT_INSET_CELLS (3), not a hard-coded 2
             let w = 2 * state.cell_w as i32;
             let h = state.cell_h as i32;
             let missing = crop(&missing, x, 4, w, h);
@@ -138,7 +138,7 @@ fn bl504_ascii_following_fallback_and_combining_text_does_not_move_or_change() {
         ] {
             let (state, actual) = frame(text, scale, &theme);
             let (_, expected) = frame(reference, scale, &theme);
-            let x = 4 + (2 + col) * state.cell_w as i32;
+            let x = 4 + (crate::term::TerminalState::LEFT_INSET_CELLS as i32 + col) * state.cell_w as i32;
             assert_eq!(
                 crop(&actual, x, 4, state.cell_w as i32, state.cell_h as i32),
                 crop(&expected, x, 4, state.cell_w as i32, state.cell_h as i32),
@@ -168,7 +168,7 @@ fn bl504_noto_script_fallback_and_primary_family_survive_fractional_scaling() {
     let theme = Theme::dark();
     let (_, a) = frame("क", 1.0, &theme);
     let (_, b) = frame("\u{10ffff}", 1.0, &theme);
-    assert_ne!(crop(&a, 20, 4, 8, 18), crop(&b, 20, 4, 8, 18));
+    assert_ne!(crop(&a, 4 + crate::term::TerminalState::LEFT_INSET_CELLS as i32 * 8, 4, 8, 18), crop(&b, 4 + crate::term::TerminalState::LEFT_INSET_CELLS as i32 * 8, 4, 8, 18));
     // Also force another cache at the same size to catch family-key collisions.
     let mut inter = FontCache::new(16.0);
     assert_ne!(primary.glyph('M').alpha, inter.glyph('M').alpha);
@@ -185,8 +185,8 @@ fn bl504_combining_ink_is_visible_and_cell_storage_stays_compact() {
         let (_, plain) = frame("e", scale, &theme);
         let (_, marked) = frame("e\u{301}", scale, &theme);
         assert_ne!(
-            crop(&plain, 20, 4, 8, 18),
-            crop(&marked, 20, 4, 8, 18),
+            crop(&plain, 4 + crate::term::TerminalState::LEFT_INSET_CELLS as i32 * 8, 4, 8, 18),
+            crop(&marked, 4 + crate::term::TerminalState::LEFT_INSET_CELLS as i32 * 8, 4, 8, 18),
             "the combining accent must produce visible ink"
         );
     }

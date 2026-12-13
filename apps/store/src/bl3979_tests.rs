@@ -48,7 +48,7 @@ fn bl3979_installed_and_open_use_correct_label_colours() {
 
         // Open: the accent fill and the accent's foreground label
         let b_open = painted(&theme, "Open", true, false);
-        assert_eq!(px(&b_open, 44, 24), accent, "Open: the accent fill");
+        assert!(crate::design::is_accent_glass(px(&b_open, 44, 24), accent), "Open: the accent glass fill (BL5414)");
         let fg_count = (22..46).flat_map(|y| (44..136).map(move |x| (x, y)))
             .filter(|&(x, y)| near(px(&b_open, x, y), accent_fg))
             .count();
@@ -120,7 +120,7 @@ fn bl4101_open_button_has_accent_text_label() {
     let b = painted(&theme, "Open", true, false);
     let accent = theme.accent;
     let accent_px = (22..46).flat_map(|y| (44..136).map(move |x| (x, y)))
-        .filter(|&(x, y)| px(&b, x, y) == accent)
+        .filter(|&(x, y)| crate::design::is_accent_glass(px(&b, x, y), accent)) // BL5414: the Open button is accent glass
         .count();
     assert!(accent_px > 5, "BL4101: Open button must render accent text ({accent_px} px)");
 }

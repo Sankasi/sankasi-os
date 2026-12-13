@@ -22,11 +22,11 @@ fn bl1383_grid_has_7_columns() {
     assert_eq!(COLS, 7, "§2.2: 7 columns");
 }
 
-/// BL1383: each tile is exactly 72×88 px per §2.2.
+/// BL1383: each tile is exactly 72 px wide per §2.2; BL9015 (newer) makes it 92 px tall for the two-line label (it was 88 px for one line).
 #[test]
 fn bl1383_tile_dimensions_are_72x88() {
     assert_eq!(TILE_W, 72.0, "§2.2: tile width");
-    assert_eq!(TILE_H, 88.0, "§2.2: tile height");
+    assert_eq!(TILE_H, 92.0, "BL9015: tile height (two label lines)");
 }
 
 /// BL1383: the gap between tiles is exactly 8 px per §2.2.
@@ -155,11 +155,11 @@ fn launcher_584_gives_the_exact_tile_values_of_section_2_2() {
     assert_eq!(PopupKind::Launcher.width(), 584);
     let (left, tile_w, gap) = lg::columns(584.0);
     assert_eq!((left, tile_w, gap), (16.0, 72.0, 8.0), "padding, tile width and gap");
-    assert_eq!(lg::TILE_H, 88.0);
+    assert_eq!(lg::TILE_H, 92.0, "BL9015 (newer than §2.2's 88): two label lines");
     assert_eq!(lg::COLS, 7);
     for i in 0..7 {
         let (x, _, w, h) = lg::tile_rect(i, 584.0);
-        assert_eq!((x, w, h), (16.0 + i as f32 * 80.0, 72.0, 88.0), "tile {i}");
+        assert_eq!((x, w, h), (16.0 + i as f32 * 80.0, 72.0, 92.0), "tile {i}" /* BL9015: 92 px for two label lines */);
     }
     let (x6, _, w6, _) = lg::tile_rect(6, 584.0);
     assert_eq!(x6 + w6, 584.0 - 16.0, "the last tile ends at the right padding");

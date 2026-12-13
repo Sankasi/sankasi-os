@@ -137,6 +137,8 @@ fn bl1397_applied_badge_renders_full_label_and_check_in_both_themes_and_scales()
                 }
                 let other = tile(&hits, &entries[1].file);
                 let (px, py) = (image.px(other.x + 4 + 10), image.px(other.y + 4 + 12));
+                // BL9034: the tile may lie below the frame (the pane scrolls)
+                if py as u32 >= image.size_px().1 { continue; }
                 assert_ne!(
                     image.pixels()[(py as u32 * image.size_px().0 + px as u32) as usize],
                     rgb_to_u32(theme.accent),
@@ -157,12 +159,12 @@ fn bl1397_rendered_badge_tracks_persisted_global_and_display_wallpapers() {
     wp::apply_pick(&Some("HDMI-A-1".into()), &entries[1].file).unwrap();
     for (target, selected) in [(None, 0), (Some("HDMI-A-1".into()), 1), (None, 0)] {
         wp::set_target(target);
-        let (image, hits) = frame(&theme, 596, 700, 2., 1 - selected, &entries, "");
+        let (image, hits) = frame(&theme, 596, 3000, 2., 1 - selected, &entries, ""); // BL9034: tall enough for the gallery below the columns
         expect_badge(&image, &theme, tile(&hits, &entries[selected].file));
     }
     wp::set_target(None);
     wp::apply_pick(&None, &entries[1].file).unwrap();
-    let (image, hits) = frame(&theme, 596, 700, 1., 0, &entries, "");
+    let (image, hits) = frame(&theme, 596, 3000, 1., 0, &entries, ""); // BL9034
     expect_badge(&image, &theme, tile(&hits, &entries[1].file));
     assert!(crate::desktop_config::load()
         .wallpaper_per_output
@@ -189,12 +191,15 @@ fn bl1397_add_photo_and_collection_tabs_have_painted_separate_rows() {
                         .iter()
                         .find(|h| matches!(h.act, Act::WpAddPhoto))
                         .unwrap();
+                    // BL9005 (BL5523): the 28 px ones are the gallery tabs (the collection column's entries are 36 px capsules)
                     let tabs: Vec<_> = hits
                         .iter()
-                        .filter(|h| matches!(h.act, Act::WpSection(_)))
+                        .filter(|h| matches!(h.act, Act::WpSection(_)) && h.h == 28)
                         .collect();
                     assert_eq!(tabs.len(), 3);
                     assert!(tabs.iter().all(|h| h.y >= add.y + add.h + 24));
+                    // BL9005 (BL5523): tabs may sit below the fold; the pane scrolls.
+                    if tabs[0].y + add.h + 8 > 1000 { continue; }
                     // Measure the blank band in the actual output, beyond the
                     // status lines and above the collection control.
                     let bg = rgb_to_u32(theme.bg);

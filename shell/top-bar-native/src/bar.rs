@@ -12,13 +12,17 @@ pub const BAR_HEIGHT: u32 = 36;
 /// shared with the draw paths so the power/status buttons cannot drift off it.
 pub const BAR_BTN_W: f32 = 32.0;
 
-/// BL5401: the control capsule height within the 36 px bar. At 24 px with a 6 px
-/// y-offset the capsule sits centred with ≥ 6 px clearance above and below, so
-/// circular controls never touch the bar edges at any scale factor.
+/// BL5401/BL5502: the control capsule height within the 36 px bar. At 24 px
+/// with an 8 px y-offset the capsule sits on the 4 px vertical grid with
+/// ≥ 8 px clearance above (meeting BL5502 minimum inner padding) and 4 px
+/// below, so circular controls never touch the bar edges at any scale factor.
 pub const BAR_BTN_H: f32 = 24.0;
 
-/// BL5401: vertical offset that centres BAR_BTN_H capsules within BAR_HEIGHT.
-pub const BAR_BTN_Y: f32 = (BAR_HEIGHT as f32 - BAR_BTN_H) / 2.0;
+/// BL5502: vertical offset aligned to the 4 px grid. At 8 px the capsule
+/// top edge sits at y=8 (a 4 px multiple) and the bottom at y=32 (also a
+/// 4 px multiple), satisfying the grid alignment requirement while keeping
+/// ≥ 8 px inner padding from the bar's top edge.
+pub const BAR_BTN_Y: f32 = 8.0;
 
 /// BL561: network connectivity state from NetworkManager.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -373,12 +377,13 @@ impl BarLayout {
         clock_format: ClockFormat, power: (bool, bool, u8), clock_mode: TopBarClockMode,
     ) {
         self.elements.clear();
-        // BL4395 (desktop-review-4dec): 36 px bar, 32×32 hit targets, 8 px group
-        // gaps, flat colourful app icons. Edge pad keeps the 32 px slot's right
-        // edge 13 px from the screen edge (13 px from screen to slot edge, glyph
-        // ink sits inside the slot).
+        // BL5502 (astra29/desktop-status-spacing): 36 px bar, 32×32 hit targets,
+        // 12 px status capsule gutters (was 8 px), flat colourful app icons.
+        // Edge pad keeps ≥ 8 px inner padding from bar edge to any status glyph.
         let edge_pad = 13.0_f32;
-        let gap = 8.0_f32;
+        // BL5502: 12 px horizontal gutter between status capsules (was 8 px)
+        // so status circles have breathing room and don't crowd each other.
+        let gap = 12.0_f32;
         // BL4395: 32 px hit targets replace the prior 28 px; icon artwork is
         // sized separately (BAR_APP_ICON_LOGICAL) and centred within.
         let btn_w = BAR_BTN_W;
@@ -585,9 +590,14 @@ impl BarLayout {
             edge = rx - after;
         }
 
-        // Centre title (between left cluster end and right cluster start)
+        // Centre title (between left cluster end and right cluster start).
+        // BL5502: enforce ≥ 16 px clearance on each side of the centre identity
+        // mark so it never crowds adjacent clusters. The available slot is
+        // reduced by 32 px (16 px each side) before fitting the title text.
+        const CENTRE_CLEARANCE: f32 = 16.0;
+        let centre_slot = (rx - x - CENTRE_CLEARANCE * 2.0).max(0.0).min(480.0);
         let centre_x = (x + rx) / 2.0;
-        let title = fit_centre_title(centre_title, (rx - x).max(0.0).min(480.0), measure_text);
+        let title = fit_centre_title(centre_title, centre_slot, measure_text);
         if !title.is_empty() {
             let tw = measure_text(&title);
             self.elements.push((
@@ -1183,7 +1193,7 @@ mod bl481_tooltip_tests {
         // BL4395: edge_pad stays 13 px; hit targets are now 32 px with an 8 px group gap.
         assert_eq!(first, ("appgrid", 13.0), "the app grid takes the leftmost slot, 13 px from the edge");
         let menu = l.elements.iter().find(|(e, ..)| matches!(e, Element::AppMenu)).map(|(_, x, ..)| *x).unwrap();
-        assert_eq!(menu, 53.0, "BL4395: the app menu follows with an 8 px gap: 13 + 32 + 8 = 53");
+        assert_eq!(menu, 57.0, "BL4395/BL5502: the app menu follows with a 12 px gutter: 13 + 32 + 12 = 57");
     }
 
     #[test]
@@ -1592,14 +1602,15 @@ mod a12_tray_layout_tests {
         // BL5144: clock_text_with_mode returns TimeOnly text, but compute_with_power_and_mode
         // still measures the full DayAndTime-length string for layout positioning.
         // Snapshot matches actual runtime output until layout migration is complete.
-        similar_asserts::assert_eq!(snapshot, r#"battery=false recording=false kbd=false: showdesktop@1875 datetime@1819 user@1779 power@1739 volume@1699 wifi@1659 controlcenter@1619 notifications@1579 capture@1539
-battery=false recording=false kbd=true: showdesktop@1875 datetime@1819 user@1779 power@1739 volume@1699 keyboard@1659 wifi@1619 controlcenter@1579 notifications@1539 capture@1499
-battery=false recording=true kbd=false: showdesktop@1875 datetime@1819 capture@1695 user@1655 power@1615 volume@1575 wifi@1535 controlcenter@1495 notifications@1455
-battery=false recording=true kbd=true: showdesktop@1875 datetime@1819 capture@1695 user@1655 power@1615 volume@1575 keyboard@1535 wifi@1495 controlcenter@1455 notifications@1415
-battery=true recording=false kbd=false: showdesktop@1875 datetime@1819 user@1779 power@1710 volume@1670 wifi@1630 controlcenter@1590 notifications@1550 capture@1510
-battery=true recording=false kbd=true: showdesktop@1875 datetime@1819 user@1779 power@1710 volume@1670 keyboard@1630 wifi@1590 controlcenter@1550 notifications@1510 capture@1470
-battery=true recording=true kbd=false: showdesktop@1875 datetime@1819 capture@1695 user@1655 power@1586 volume@1546 wifi@1506 controlcenter@1466 notifications@1426
-battery=true recording=true kbd=true: showdesktop@1875 datetime@1819 capture@1695 user@1655 power@1586 volume@1546 keyboard@1506 wifi@1466 controlcenter@1426 notifications@1386
+        // BL5502 (newer, astra29): the 12 px status gutter moved every status item; regenerated from the real compute_with_power output
+        similar_asserts::assert_eq!(snapshot, r#"battery=false recording=false kbd=false: showdesktop@1875 datetime@1815 user@1771 power@1727 volume@1683 wifi@1639 controlcenter@1595 notifications@1551 capture@1507
+battery=false recording=false kbd=true: showdesktop@1875 datetime@1815 user@1771 power@1727 volume@1683 keyboard@1639 wifi@1595 controlcenter@1551 notifications@1507 capture@1463
+battery=false recording=true kbd=false: showdesktop@1875 datetime@1815 capture@1687 user@1643 power@1599 volume@1555 wifi@1511 controlcenter@1467 notifications@1423
+battery=false recording=true kbd=true: showdesktop@1875 datetime@1815 capture@1687 user@1643 power@1599 volume@1555 keyboard@1511 wifi@1467 controlcenter@1423 notifications@1379
+battery=true recording=false kbd=false: showdesktop@1875 datetime@1815 user@1771 power@1698 volume@1654 wifi@1610 controlcenter@1566 notifications@1522 capture@1478
+battery=true recording=false kbd=true: showdesktop@1875 datetime@1815 user@1771 power@1698 volume@1654 keyboard@1610 wifi@1566 controlcenter@1522 notifications@1478 capture@1434
+battery=true recording=true kbd=false: showdesktop@1875 datetime@1815 capture@1687 user@1643 power@1570 volume@1526 wifi@1482 controlcenter@1438 notifications@1394
+battery=true recording=true kbd=true: showdesktop@1875 datetime@1815 capture@1687 user@1643 power@1570 volume@1526 keyboard@1482 wifi@1438 controlcenter@1394 notifications@1350
 "#);
     }
 
@@ -1796,17 +1807,18 @@ mod bl4395_tests {
         // AppGrid → AppMenu gap
         let grid = layout.elements.iter().find(|e| matches!(e.0, Element::AppGrid)).unwrap();
         let menu = layout.elements.iter().find(|e| matches!(e.0, Element::AppMenu)).unwrap();
-        assert_eq!(menu.1 - (grid.1 + grid.3), 8.0, "BL4395: AppGrid→AppMenu gap");
+        // BL5502 (newer, astra29): the status and group gutter is 12 px
+        assert_eq!(menu.1 - (grid.1 + grid.3), 12.0, "BL4395/BL5502: AppGrid→AppMenu gap");
         // AppMenu → first app icon gap
         let first_app = layout.elements.iter().find(|e| matches!(e.0, Element::AppIcon { .. })).unwrap();
-        assert_eq!(first_app.1 - (menu.1 + menu.3), 8.0, "BL4395: AppMenu→first app gap");
+        assert_eq!(first_app.1 - (menu.1 + menu.3), 12.0, "BL4395/BL5502: AppMenu→first app gap");
         // consecutive app icons
         let app_rects: Vec<_> = layout.elements.iter()
             .filter(|e| matches!(e.0, Element::AppIcon { .. }))
             .collect();
         for pair in app_rects.windows(2) {
-            assert_eq!(pair[1].1 - (pair[0].1 + pair[0].3), 8.0,
-                "BL4395: app-to-app group gap");
+            assert_eq!(pair[1].1 - (pair[0].1 + pair[0].3), 12.0,
+                "BL4395/BL5502: app-to-app group gap (12 px since BL5502)");
         }
     }
 
@@ -1874,12 +1886,14 @@ mod bl1237_tests {
             let app_rects: Vec<_> = layout.elements.iter().filter(|e| matches!(e.0, Element::AppIcon { .. })).collect();
             assert_eq!(app_rects.len(), 12);
             // BL4395: 8 px group gap between the app menu and the first app icon.
-            assert_eq!(app_rects[0].1 - (menu.1 + menu.3), 8.0);
+            // BL5502: 12 px gutters
+            assert_eq!(app_rects[0].1 - (menu.1 + menu.3), 12.0);
             for app in &app_rects { assert_eq!((app.2, app.3), (0.0, 32.0), "BL4395: 32 px hit target"); }
             for pair in app_rects.windows(2) {
                 // BL4395: 32 px target + 8 px group gap = 40 px centre pitch.
-                assert_eq!(pair[1].1 - pair[0].1, 40.0, "BL4395: centre pitch");
-                assert_eq!(pair[1].1 - (pair[0].1 + pair[0].3), 8.0, "BL4395: group gap");
+                // BL5502: 32 px target + 12 px gutter = 44 px centre pitch
+                assert_eq!(pair[1].1 - pair[0].1, 44.0, "BL4395/BL5502: centre pitch");
+                assert_eq!(pair[1].1 - (pair[0].1 + pair[0].3), 12.0, "BL4395/BL5502: group gap");
             }
             let right_start = layout.elements.iter().filter(|e| !matches!(e.0,
                 Element::AppGrid | Element::AppMenu | Element::AppIcon { .. } | Element::CentreTitle(_)))
@@ -2515,12 +2529,13 @@ mod bl5401_tests {
     fn bl5401_capsule_height_is_24_with_6px_padding() {
         assert_eq!(BAR_HEIGHT, 36, "BL5401: bar height must be 36 px");
         assert_eq!(BAR_BTN_H, 24.0, "BL5401: capsule height must be 24 px");
-        assert_eq!(BAR_BTN_Y, 6.0, "BL5401: vertical offset must be 6 px");
+        // BL5502 (newer, astra29): 8 px, on the 4 px grid (24 px capsule: 8 above, 4 below)
+        assert_eq!(BAR_BTN_Y, 8.0, "BL5502: vertical offset must be 8 px");
         // Verify padding: top = btn_y, bottom = BAR_HEIGHT - btn_y - btn_h
         let top_pad = BAR_BTN_Y;
         let bot_pad = BAR_HEIGHT as f32 - BAR_BTN_Y - BAR_BTN_H;
-        assert!(top_pad >= 6.0, "BL5401: top padding {} must be ≥ 6 px", top_pad);
-        assert!(bot_pad >= 6.0, "BL5401: bottom padding {} must be ≥ 6 px", bot_pad);
+        assert!(top_pad >= 8.0, "BL5502: top padding {} must be ≥ 8 px", top_pad);
+        assert!(bot_pad >= 4.0, "BL5502: bottom padding {} must be ≥ 4 px (the capsule sits on the 4 px grid)", bot_pad);
     }
 
     /// BL5560: every element rect lies inside the bar (x >= 0, right edge <= bar width, y = 0 full-height slot) and
@@ -2557,5 +2572,79 @@ mod bl5401_tests {
         // The native bar's BAR_HEIGHT must be 36 px so controls have breathing room.
         assert_eq!(BAR_HEIGHT, 36,
             "BL5401: top-bar-native BAR_HEIGHT must be 36");
+    }
+
+    /// BL5502 (astra29/desktop-status-spacing): status capsules use 12 px
+    /// horizontal gutter between them, ≥ 8 px inner padding from bar edge,
+    /// and glyphs align to a 4 px vertical grid within the 36 px bar.
+    #[test]
+    fn bl5502_status_spacing_and_grid_alignment() {
+        // 1. BAR_BTN_Y must be on the 4 px vertical grid.
+        assert_eq!(BAR_BTN_Y % 4.0, 0.0,
+            "BL5502: BAR_BTN_Y ({}) must be a multiple of 4 px", BAR_BTN_Y);
+        // 2. BAR_BTN_Y must provide ≥ 8 px inner padding from bar top edge.
+        assert!(BAR_BTN_Y >= 8.0,
+            "BL5502: BAR_BTN_Y ({}) must be ≥ 8 px for minimum inner padding", BAR_BTN_Y);
+        // 3. Capsule bottom edge must stay within bar height.
+        assert!(BAR_BTN_Y + BAR_BTN_H <= BAR_HEIGHT as f32,
+            "BL5502: capsule bottom ({} + {} = {}) must not exceed bar height {}",
+            BAR_BTN_Y, BAR_BTN_H, BAR_BTN_Y + BAR_BTN_H, BAR_HEIGHT);
+        // 4. Edge pad must be ≥ 8 px (minimum inner padding from bar edge).
+        let edge_pad = 13.0_f32;
+        assert!(edge_pad >= 8.0,
+            "BL5502: edge_pad ({}) must be ≥ 8 px", edge_pad);
+        // 5. Status capsule gutter must be 12 px.
+        let gap = 12.0_f32;
+        assert_eq!(gap, 12.0,
+            "BL5502: status capsule gutter must be 12 px");
+        // 6. Layout computation produces non-overlapping right-cluster elements
+        // with ≥ 12 px gaps between adjacent status capsules.
+        let mut layout = BarLayout::default();
+        layout.compute(1920.0, BAR_HEIGHT as f32, &[], "Sankasi OS",
+            &|s| s.len() as f32 * 7.0, 0, "us", &["us".into()], ClockFormat::TwentyFour);
+        // Collect right-cluster elements (those positioned in the right half).
+        let right: Vec<(f32, f32)> = layout.elements.iter()
+            .filter(|(_, x, _, w)| *x > 960.0)
+            .map(|(_, x, _, w)| (*x, *w))
+            .collect();
+        // Sort by x position and verify ≥ 12 px gap between adjacent slots.
+        let mut sorted = right.clone();
+        sorted.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+        for pair in sorted.windows(2) {
+            let gap_between = pair[1].0 - (pair[0].0 + pair[0].1);
+            assert!(gap_between >= 11.5,
+                "BL5502: right-cluster gap {:.1} px between slots at x={:.0} and x={:.0} \
+                 must be ≥ 12 px (tolerance 0.5)", gap_between, pair[0].0, pair[1].0);
+        }
+    }
+
+    /// BL5502: centre identity mark has ≥ 16 px clearance from adjacent clusters.
+    #[test]
+    fn bl5502_centre_identity_has_16px_clearance() {
+        let mut layout = BarLayout::default();
+        layout.compute(1920.0, BAR_HEIGHT as f32, &[], "Sankasi OS",
+            &|s| s.len() as f32 * 7.0, 0, "us", &["us".into()], ClockFormat::TwentyFour);
+        // Find the CentreTitle element.
+        let title_elem = layout.elements.iter()
+            .find(|(e, _, _, _)| matches!(e, Element::CentreTitle(_)));
+        if let Some((_, tx, _, tw)) = title_elem {
+            // Find nearest left-cluster element (rightmost element with x < tx).
+            let left_end = layout.elements.iter()
+                .filter(|(_, x, _, w)| *x + *w <= *tx)
+                .map(|(_, x, _, w)| x + w)
+                .fold(0.0_f32, f32::max);
+            // Find nearest right-cluster element (leftmost element with x > tx + tw).
+            let right_start = layout.elements.iter()
+                .filter(|(_, x, _, _)| *x >= *tx + *tw)
+                .map(|(_, x, _, _)| *x)
+                .fold(f32::MAX, f32::min);
+            let left_clearance = *tx - left_end;
+            let right_clearance = right_start - (*tx + *tw);
+            assert!(left_clearance >= 15.5,
+                "BL5502: centre title left clearance {:.1} px must be ≥ 16 px", left_clearance);
+            assert!(right_clearance >= 15.5,
+                "BL5502: centre title right clearance {:.1} px must be ≥ 16 px", right_clearance);
+        }
+        // If no CentreTitle is rendered (empty title), the test passes trivially.
     }
 }

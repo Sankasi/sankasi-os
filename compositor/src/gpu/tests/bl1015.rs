@@ -75,8 +75,8 @@ fn measure(
         let b = pixel(inactive, width, x, y - 7, scale);
         let p = pixel(inactive, width, x, y, scale);
         assert_eq!(a, identities[i], "{renderer}: focused button {i}");
-        let gray = a[0] as f32 * 0.2126 + a[1] as f32 * 0.7152 + a[2] as f32 * 0.0722;
-        let muted = a.map(|v| (v as f32 * 0.6 + gray * 0.4).round());
+        // BL9053 (coordinator decision 12 Dec, macOS): the inactive lights are the neutral grey token at 0.6 (was the identity desaturated 40 %)
+        let muted = crate::shell::ssd_paint::inactive_control_grey(crate::shell::SsdLook::for_state(s).dark).map(|v| v as f32);
         let expected = [0, 1, 2].map(|c| (muted[c] * 0.6 + b[c] as f32 * 0.4).round() as u8);
         for c in 0..3 {
             assert!(p[c].abs_diff(expected[c]) <= 2,

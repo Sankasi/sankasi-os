@@ -76,7 +76,13 @@ fn bl4443_every_exemption_is_a_real_app_with_a_window() {
 fn bl4443_the_backing_is_the_neutral_tint_at_the_ruled_alphas() {
     use sankasi_toolkit::window_focus::*;
     assert_eq!((BACKING_DARK, BACKING_LIGHT), ([0x1C, 0x20, 0x28], [0xF4, 0xF6, 0xFA]));
-    assert_eq!((BACKING_CARD, BACKING_BAND, BACKING_SIDEBAR, BACKING_TEXT_OUTPUT), (0.08, 0.22, 0.28, 0.40));
+    // BL5313 raised BACKING_SIDEBAR from 0.28 to 0.45 for heavier sidebar frost.
+ assert_eq!((BACKING_CARD, BACKING_BAND, BACKING_SIDEBAR, BACKING_TEXT_OUTPUT), (0.08, 0.22, 0.45, 0.40));
+    // BL5416 (card-glass.md §1.1): card-specific tint colours and opacity
+    // distinct from the shared BACKING_DARK/LIGHT used by bands/sidebars/text.
+    assert_eq!(CARD_TINT_DARK, [18, 18, 24]);
+    assert_eq!(CARD_TINT_LIGHT, [240, 242, 246]);
+    assert_eq!((CARD_TINT_ALPHA_DARK, CARD_TINT_ALPHA_LIGHT), (0.42, 0.48));
     for dark in [true, false] {
         let mut theme = if dark { sankasi_ui::theme::Theme::dark() } else { sankasi_ui::theme::Theme::light() };
         theme.dark = dark;

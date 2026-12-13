@@ -274,12 +274,13 @@ fn worker(
         // not own it. Read kernel facts on the worker, never during painting.
         #[cfg(not(test))]
         if !snapshot.status.wired_connected {
-            let (iface, ip, speed) = super::detect_wired_connection();
+            let (iface, ip, speed, mac) = super::detect_wired_connection();
             if iface.is_some() {
                 snapshot.status.wired_connected = true;
                 snapshot.status.wired_interface = iface;
                 snapshot.status.wired_ip = ip;
                 snapshot.status.wired_speed = speed;
+                snapshot.status.wired_mac = mac;
             }
         }
         if is_connect && snapshot.message.is_none() {

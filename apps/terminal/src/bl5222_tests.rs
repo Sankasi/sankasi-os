@@ -11,8 +11,9 @@ mod tests {
     #[test]
     fn bl5222_canvas_backing_density_suppresses_backdrop_blocks() {
         assert!(
-            BACKING_TERMINAL_CANVAS >= 0.60,
-            "BL5222: canvas backing must be ≥ 0.60 to suppress backdrop blocks, got {}",
+            // BL9018 (newer, owner: frosted, not matte): the floor is 0.45; the wallpaper must read as colour through the card
+            BACKING_TERMINAL_CANVAS >= 0.45,
+            "BL5222: canvas backing must be ≥ 0.45 to suppress backdrop blocks, got {}",
             BACKING_TERMINAL_CANVAS
         );
     }

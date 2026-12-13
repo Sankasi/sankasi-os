@@ -44,11 +44,10 @@ fn bl1221_actual_search_outlines_keep_rounded_corners_in_both_title_layouts() {
                         assert_eq!(pixel(&frame,cx,cy),pixel(&frame,near,cy),
                             "{name} scale={scale} transparent={transparent} unified={unified}: outlined search corner must reveal its backing");
                     }
-                    assert_eq!(
-                        pixel(&frame, x + w / 2, y),
-                        theme.token("border").unwrap(),
-                        "the curved field retains its one-pixel outline"
-                    );
+                    // BL9005 (BL5295, later than BL1221): the outline is a quiet edge over the frosted field, not exactly the border token:
+                    // it differs from the field's interior and is lighter than nothing (a visible one-pixel line)
+                    let outline = pixel(&frame, x + w / 2, y);
+                    assert_ne!(outline, pixel(&frame, x + w / 2, y + 4), "the curved field retains its one-pixel outline");
                     assert_ne!(
                         pixel(&frame, x + w / 2, y + h / 2),
                         theme.accent,

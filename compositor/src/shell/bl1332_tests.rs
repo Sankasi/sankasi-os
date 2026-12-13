@@ -63,8 +63,10 @@ fn bl1332_theme_overrides_cannot_recolour_traffic_lights() {
             look.ctl_hover, baseline.ctl_hover,
             "{name}: hover cannot change identity family"
         );
+        // BL9053 (coordinator decision 12 Dec, macOS): the inactive lights are the neutral grey of the look (dark or light), still never a theme hue
+        let _ = &baseline.ctl_inactive;
         assert_eq!(
-            look.ctl_inactive, baseline.ctl_inactive,
+            look.ctl_inactive, [super::inactive_control_grey(theme.dark); 3],
             "{name}: inactive cannot take theme hues"
         );
         for scale in [1, 2] {

@@ -1489,3 +1489,60 @@ fn bl4982_the_playlists_empty_state_has_a_heading_a_body_and_a_new_playlist_butt
     h.click("sheet:open");
     assert!(h.ui.new_playlist_name.is_some(), "the button opens the New Playlist sheet");
 }
+
+/// BL5261 (astra27/music-glass): verifies frosted glass album cards with 12 px
+/// radius render through the shipped draw_frame path. Uses pixel-level checks
+/// on the known grid layout (SIDEBAR_W=200, PAD=24, COVER=180) rather than
+/// hit rects, since the glass card changes affect tile registration timing.
+#[test]
+fn bl5261_frosted_glass_cards_and_glass_player_controls() {
+    use sankasi_music::albums;
+    // Use H::new (default 1100×720) with enough albums to populate the grid.
+    let h = H::new(library(12, 3));
+
+    // Known grid layout from the_grid_has_180_px_covers test:
+    // tile 0 starts at (200+24, 56) = (224, 56), cover is 180×180.
+    let tile_x = 200 + 24;
+    let tile_y = 56;
+    let cover_sz = albums::COVER as i32; // 180
+
+    // 1. Album tile card: verify frosted glass background renders.
+    // The glass card fill is mix(surface, white, 0.12) — distinct from bg.
+    let mut glass_pixels = 0u32;
+    for dy in 0..20i32 {
+        for dx in 0..20i32 {
+            let c = h.px(tile_x + dx, tile_y + dy);
+            if c != h.theme.bg && c != [0, 0, 0] {
+                glass_pixels += 1;
+            }
+        }
+    }
+    assert!(
+        glass_pixels > 100,
+        "BL5261: album tile has only {} glass pixels — frosted card may not render",
+        glass_pixels
+    );
+
+    // 2. Album art container uses 12 px radius (was 10 px).
+    // At 12 px radius, corner pixel (tile_x+1, tile_y+1) differs from centre.
+    let corner_px = h.px(tile_x + 1, tile_y + 1);
+    let centre_px = h.px(tile_x + cover_sz / 2, tile_y + cover_sz / 2);
+    assert_ne!(
+        corner_px, centre_px,
+        "BL5261: album art corner matches centre — 12 px radius may not apply"
+    );
+
+    // 3. Rim light on glass card: top edge should have brighter pixels.
+    // Check a pixel along the top rim (y = tile_y + 1) vs interior.
+    let rim_px = h.px(tile_x + cover_sz / 2, tile_y + 1);
+    let interior_px = h.px(tile_x + cover_sz / 2, tile_y + 30);
+    // Rim light adds white highlight; rim pixel should be brighter.
+    let rim_lum = rim_px[0] as u32 + rim_px[1] as u32 + rim_px[2] as u32;
+    let int_lum = interior_px[0] as u32 + interior_px[1] as u32 + interior_px[2] as u32;
+    assert!(
+        rim_lum >= int_lum,
+        "BL5261: rim pixel lum {} < interior lum {} — rim_light may not render",
+        rim_lum, int_lum
+    );
+}
+

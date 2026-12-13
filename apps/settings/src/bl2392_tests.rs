@@ -125,7 +125,7 @@ fn bl2392_dense_keyboard_pane_shows_scroll_continuation_cue() {
 
     // Also check for a scrollbar: a narrow vertical element near the right edge of the content area
     // that differs from the background.
-    let scrollbar_x = buf.size().0 as i32 - 12;
+    let scrollbar_x = buf.size().0 as i32 - 8; // BL9005 (BL4388): the 4 px thumb sits at width-10..width-6
     let has_scrollbar = (layout::ROW_H as i32..h as i32 - 32)
         .filter(|&y| {
             let p = rgb_at(&buf, scrollbar_x, y);

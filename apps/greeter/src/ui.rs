@@ -24,6 +24,9 @@ mod bl4372_tests;
 #[cfg(test)]
 #[path = "bl4380_tests.rs"]
 mod bl4380_tests;
+#[cfg(test)]
+#[path = "bl9013_tests.rs"]
+mod bl9013_tests;
 
 #[cfg(test)]
 #[path = "bl1859_tests.rs"]
@@ -149,6 +152,9 @@ struct Layout {
     power_shutdown: (i32, i32, u32, u32),
     /// BL2522: keyboard layout indicator rect (8 px left of power button cluster).
     kbd_layout_indicator: Option<(i32, i32, u32, u32)>,
+    /// BL5307: secondary action buttons below session selector (Log Out, Switch User).
+    log_out_button: Option<(i32, i32, u32, u32)>,
+    switch_user_button: Option<(i32, i32, u32, u32)>,
 }
 
 /// Shared geometry for drawing and hit-testing the login accessibility controls.
@@ -345,7 +351,8 @@ struct WallpaperCache {
 /// BL4704 (design loop 6, 6 Dec): reduced back to 80 px (radius 40) so the lock card fits its
 /// contents with balanced padding; the row of the other users stays 64 px.
 /// BL5142: larger avatar radius for a premium look (was 40).
-pub const AVATAR_R: u32 = 48;
+// BL5307 (loop #18): reduced from 48 to 36 so avatar no longer dominates composition
+pub const AVATAR_R: u32 = 36;
 /// BL4358 (the test laptop): the picture of an account: the AccountsService icon (/var/lib/AccountsService/icons/<name>) has no file extension, and `image::open`
 /// decides the format by the extension, so every installer-written picture failed to load and the letter showed. The format is read from the bytes.
 pub fn load_avatar_image(path: &str) -> Option<image::DynamicImage> {
@@ -494,13 +501,61 @@ pub fn frost_rect(buf: &mut Renderer, rect: (i32, i32, u32, u32), tint: Rgb, alp
     }
 }
 
+/// BL5142: apply a CPU-side box blur to RGBA8 pixels in-place. Three passes of
+/// horizontal + vertical averaging at the given radius produce a smooth frosted
+/// backdrop suitable for the greeter login screen. Pixels are stored as 0xAABBGGRR
+/// u32 (little-endian ARGB), matching tiny-skia / Renderer layout.
+pub fn box_blur_rgba8(pixels: &mut [u32], w: u32, h: u32, radius: u32) {
+    if radius == 0 || w == 0 || h == 0 { return; }
+    let r = radius as i32;
+    let len = (w * h) as usize;
+    // Extract channels into f32 buffers for accumulation precision.
+    let mut ch: [Vec<f32>; 3] = std::array::from_fn(|c| {
+        let shift = 16 - 8 * c as u32;
+        pixels.iter().map(|&p| ((p >> shift) & 0xFF) as f32).collect()
+    });
+    // Three passes of separable box blur (horizontal then vertical each pass).
+    for _ in 0..3 {
+        for horizontal in [true, false] {
+            let src: Vec<f32> = ch[0].clone(); // snapshot first channel as template length
+            let (line_len, num_lines) = if horizontal { (w as usize, h as usize) } else { (h as usize, w as usize) };
+            for c in 0..3 {
+                let s = &ch[c];
+                let mut d = vec![0.0f32; len];
+                for line in 0..num_lines {
+                    for i in 0..line_len as i32 {
+                        let lo = (i - r).max(0) as usize;
+                        let hi = (i + r).min(line_len as i32 - 1) as usize;
+                        let mut acc = 0.0f32;
+                        for j in lo..=hi {
+                            let idx = if horizontal { line * line_len + j } else { j * line_len + line };
+                            acc += s[idx];
+                        }
+                        let idx = if horizontal { line * line_len + i as usize } else { i as usize * line_len + line };
+                        d[idx] = acc / (hi - lo + 1) as f32;
+                    }
+                }
+                ch[c] = d;
+            }
+            let _ = src; // suppress unused warning
+        }
+    }
+    // Write blurred channels back into the pixel buffer.
+    for i in 0..len {
+        let rv = ch[0][i].round().clamp(0.0, 255.0) as u32;
+        let gv = ch[1][i].round().clamp(0.0, 255.0) as u32;
+        let bv = ch[2][i].round().clamp(0.0, 255.0) as u32;
+        pixels[i] = (rv << 16) | (gv << 8) | bv;
+    }
+}
+
 impl GreeterUi {
     /// BL5142: load the user's wallpaper (or system default) and draw it onto
-    /// `buf` with a light CPU-side box blur for the premium backdrop effect.
+    /// `buf` with a CPU-side box blur for the premium backdrop effect.
     /// Returns `true` when wallpaper pixels were drawn; `false` when no
     /// wallpaper file was found (caller should fall back to matte gradient).
-    /// The wallpaper is cached in `_wallpaper` so subsequent draws reuse the
-    /// already-scaled pixels without re-decoding.
+    /// The blurred wallpaper is cached in `_wallpaper` so subsequent draws
+    /// reuse the already-blurred pixels without re-decoding or re-blurring.
     fn load_and_draw_wallpaper(&self, buf: &mut Renderer, user: &str) -> bool {
         let (w, h) = buf.size_px();
         // Check cache: reuse if same user and size.
@@ -510,7 +565,7 @@ impl GreeterUi {
                 if c._size == (w, h) {
                     if let Some(ref px) = c._pixels {
                         if px.len() == (w * h) as usize {
-                            // Draw cached wallpaper pixels directly (already scaled).
+                            // Draw cached (already blurred) wallpaper pixels.
                             let dst = buf.pixels_mut();
                             dst[..px.len()].copy_from_slice(px);
                             return true;
@@ -524,8 +579,13 @@ impl GreeterUi {
         // Load wallpaper from disk.
         let path = crate::wallpaper::wallpaper_for_user(user)
             .or_else(|| crate::wallpaper::session_default(std::path::Path::new(crate::wallpaper::SESSION_DEFAULT)));
-        let pixels = path.and_then(|p| crate::wallpaper::load_scaled(&p, w, h));
-        // Update cache.
+        let mut pixels = path.and_then(|p| crate::wallpaper::load_scaled(&p, w, h));
+        // BL5142: apply box blur to the loaded wallpaper for the premium frosted
+        // backdrop. Radius 12 gives a soft frost without destroying colour detail.
+        if let Some(ref mut px) = pixels {
+            box_blur_rgba8(px, w, h, 12);
+        }
+        // Update cache with the blurred pixels.
         *self._wallpaper.borrow_mut() = Some(WallpaperCache {
             _user: user.to_string(),
             _size: (w, h),
@@ -611,6 +671,8 @@ impl GreeterUi {
                 power_restart: (0, 0, 100, 32),
                 power_shutdown: (0, 0, 100, 32),
                 kbd_layout_indicator: None,
+                log_out_button: None,
+                switch_user_button: None,
             },
             shake_dx: 0,
             last_typing: None,
@@ -789,6 +851,18 @@ impl GreeterUi {
         let pwr_start_x = cx - pwr_total / 2;
         let pwr_y = height as i32 - 48 - pwr_h as i32;
         self.layout.session_selector = (cx - 110, pwr_y - 34, 220, 28);
+
+        // BL5307: secondary action buttons (Log Out, Switch User) between session selector
+        // and power row. Two 140 px capsules side by side with 16 px gap, centred.
+        let sec_w: u32 = 140;
+        let sec_h: u32 = if large { 40 } else { 32 };
+        let sec_gap: i32 = 16;
+        let sec_total = 2 * sec_w as i32 + sec_gap;
+        let sec_start_x = cx - sec_total / 2;
+        // BL5307: increased gap from 8 to 16 px so footer has breathing room
+        let sec_y = self.layout.session_selector.1 + self.layout.session_selector.3 as i32 + 16;
+        self.layout.log_out_button = Some((sec_start_x, sec_y, sec_w, sec_h));
+        self.layout.switch_user_button = Some((sec_start_x + sec_w as i32 + sec_gap, sec_y, sec_w, sec_h));
         self.layout.power_suspend = (pwr_start_x, pwr_y, pwr_w, pwr_h);
         self.layout.power_restart = (pwr_start_x + pwr_w as i32 + pwr_gap, pwr_y, pwr_w, pwr_h);
         self.layout.power_shutdown = (pwr_start_x + 2 * (pwr_w as i32 + pwr_gap), pwr_y, pwr_w, pwr_h);
@@ -988,18 +1062,19 @@ impl GreeterUi {
         // BL4358 (design login spec, owner): no card: the picture, the name and the field sit straight on the wallpaper.
         let (_card_x, card_y, card_w, _card_h) = self.layout.card;
 
-        // BL5142: refined clock with premium styling — larger time, better spacing, subtle shadow effect.
-        // The clock sits above the login area with increased vertical separation for visual hierarchy.
+        // BL5307: clock repositioned closer to card so it no longer dominates the
+        // composition. Time at card_y - 140 (was -190), date at card_y - 80 (was -115),
+        // reducing vertical spread by ~50 px so avatar and clock share focus equally.
         {
             let (date, time) = self.clock_text.split_once("  ").unwrap_or(("", self.clock_text.as_str()));
             let tcol = if hc { hc_fg } else { theme.token("fg_strong").unwrap_or([244, 246, 249]) };
             if hc || sw {
                 let tw = font_display.measure(time);
-                let time_y = card_y - 190;
+                let time_y = card_y - 110; // BL5307 (loop #18): tighter grouping, was -140
                 draw_text(buf, font_display, time, cx - (tw / 2.0) as i32, time_y, tcol);
                 let dcol = if hc { hc_fg } else { theme.token("text_secondary").unwrap_or(theme.mut_) };
                 let dw = font_caption.measure(date);
-                let date_y = card_y - 115;
+                let date_y = card_y - 60; // BL5307 (loop #18): tighter grouping, was -80
                 draw_text(buf, font_caption, date, cx - (dw / 2.0) as i32, date_y, dcol);
             } else {
                 // BL5600: the large clock and the date, fully on screen, from the shared painter
@@ -1012,9 +1087,29 @@ impl GreeterUi {
             }
         }
 
-        // BL5600: no card and no demo panel (welcome text, language and time-zone capsules, progress bar) behind the controls; the
-        // picture, name, capsule field and small capsules stand straight on the vivid wallpaper.
-        // (no card behind the controls)
+        // BL5554 (astra29/greeter-glass): frosted glass authentication card centred
+        // on screen behind the avatar row, password field and session selector.
+        // Blur 52 px, sat 1.7, tint 0.30, 12 px radius, 1 px luminous rim.
+        // Backdrop blur suppresses all background content so controls read as
+        // one unified glass surface. Replaces the BL5600 "no card" layout.
+        if !hc && !sw {
+            let card_pad_x: i32 = 40;
+            let card_pad_top: i32 = 20;
+            let card_pad_bot: i32 = 30;
+            // Card spans from above the avatar row to below the session selector.
+            let av_top = self.layout.avatar_row.first()
+                .map(|&(_, _, ay, _, _)| ay)
+                .unwrap_or(card_y);
+            let sess_bot = self.layout.session_selector.1 + self.layout.session_selector.3 as i32;
+            let card_rect = (
+                cx - (card_w as i32) / 2 + card_pad_x,
+                av_top - card_pad_top,
+                card_w - 2 * card_pad_x as u32,
+                (sess_bot - av_top + card_pad_top + card_pad_bot) as u32,
+            );
+            glass_pass(buf, (card_rect.0 as f32, card_rect.1 as f32, card_rect.2 as f32, card_rect.3 as f32),
+                |px, w, h, k, rr| sankasi_toolkit::login_glass::auth_card(px, w, h, k, rr));
+        }
 
         let _ = card_w;
 
@@ -1293,7 +1388,17 @@ impl GreeterUi {
             let un_w = font_headline.measure(&username);
             let un_x = cx - (un_w / 2.0) as i32;
             let un_y = av_cy + av_r as i32 + 20;
-            draw_text(buf, font_headline, &username, un_x, un_y, text_primary);
+            if hc || sw {
+                draw_text(buf, font_headline, &username, un_x, un_y, text_primary);
+            } else {
+                // BL9013: the name on a frosted pill, a stable reading surface over any wallpaper
+                // BL5307: widened pill (340 px, was 280) so leading/trailing letters never bleed past the frosted surface on bright wallpapers
+                let region = ((cx - 170) as f32, (un_y - 8) as f32, 340.0, 44.0);
+                let name = username.clone();
+                glass_pass(buf, region, |px, w, h, k, rr| {
+                    sankasi_toolkit::login_glass::label_pill(px, w, h, k, &name, 18.0 * k, 600, rr.0 + rr.2 / 2.0, rr.1 + 6.0 * k);
+                });
+            }
 
             // User navigation arrows when multiple users.
             if login.users.len() > 1 {
@@ -1523,6 +1628,42 @@ impl GreeterUi {
             let busy = "Authenticating…";
             let bw = font_caption.measure(busy);
             draw_text(buf, font_caption, busy, cx - (bw / 2.0) as i32, msg_y, busy_col);
+        }
+
+        // --- BL5307: secondary action buttons (Log Out, Switch User) ---
+        // BL5307: Log Out has a danger-tinted rim for distinct confirmation context,
+        // visually separating it from the neutral Switch User capsule.
+        if let Some((lx, ly, lw, lh)) = self.layout.log_out_button {
+            let lo_fill = sankasi_toolkit::anim::mix(theme.token("surface").unwrap_or([30, 34, 40]), [255, 255, 255], 0.10);
+            if hc || sw {
+                crate::glass::fill_rr(buf, (lx as f32, ly as f32, lw as f32, lh as f32), lh as f32 / 2.0, lo_fill, 0.85);
+            } else {
+                glass_pass(buf, (lx as f32, ly as f32, lw as f32, lh as f32), |px, w, h, k, rr| {
+                    sankasi_toolkit::login_glass::frost_capsule(px, w, h, k, rr, 0.85);
+                });
+            }
+            // BL5307: danger-tinted rim on Log Out for distinct confirmation context.
+            let danger = theme.token("danger").unwrap_or([200, 60, 60]);
+            crate::glass::stroke_rr(buf, (lx as f32, ly as f32, lw as f32, lh as f32), lh as f32 / 2.0, 1.5, danger, 0.70);
+            let lo_lbl = "Log Out";
+            let lo_w = font_caption.measure(lo_lbl);
+            let lo_y = ly + (lh as i32 - font_caption.line_height().ceil() as i32) / 2;
+            // BL5307 (loop #18): danger-coloured label for contrast against grey housing
+            draw_text(buf, font_caption, lo_lbl, lx + (lw as i32 - lo_w as i32) / 2, lo_y, danger);
+        }
+        if let Some((sx, sy, suw, sh)) = self.layout.switch_user_button {
+            let su_fill = sankasi_toolkit::anim::mix(theme.token("surface").unwrap_or([30, 34, 40]), [255, 255, 255], 0.10);
+            if hc || sw {
+                crate::glass::fill_rr(buf, (sx as f32, sy as f32, suw as f32, sh as f32), sh as f32 / 2.0, su_fill, 0.85);
+            } else {
+                glass_pass(buf, (sx as f32, sy as f32, suw as f32, sh as f32), |px, w, h, k, rr| {
+                    sankasi_toolkit::login_glass::frost_capsule(px, w, h, k, rr, 0.85);
+                });
+            }
+            let su_lbl = "Switch User";
+            let su_w = font_caption.measure(su_lbl);
+            let su_y = sy + (sh as i32 - font_caption.line_height().ceil() as i32) / 2;
+            draw_text(buf, font_caption, su_lbl, sx + (suw as i32 - su_w as i32) / 2, su_y, text_primary);
         }
 
         // --- Bottom area (BL4367: no strip — the controls sit straight on the gradient) ---
@@ -3044,8 +3185,8 @@ mod bl686_tests {
         assert_eq!(ui.layout.avatar_r, 48);
         // BL5142: 32 px under the card's top edge; the username and password field follow it with 24 + 30 px
         let (_, card_y, _, card_h) = ui.layout.card;
-        assert_eq!(ui.layout.avatar_cy - 48 - card_y, 32);
-        assert_eq!(ui.layout.password_field.1, ui.layout.avatar_cy + 48 + 24 + 30);
+        assert_eq!(ui.layout.avatar_cy - 36 - card_y, 32); // BL5307: AVATAR_R reduced to 36
+        assert_eq!(ui.layout.password_field.1, ui.layout.avatar_cy + 36 + 24 + 30); // BL5307: AVATAR_R reduced to 36
         assert_eq!(card_h, 362, "BL5142: the card fits its contents with larger avatar");
         // BL4369: the power row is a bottom-centre row of the screen (48 px above
         // the bottom edge), no longer the bottom of the card.
@@ -4601,8 +4742,70 @@ mod bl5252_tests {
         );
         assert!(ui.password_visible, "BL5142: password_visible must toggle to true");
     }
+
+    /// BL5554 (astra29/greeter-glass): the greeter renders a frosted glass
+    /// authentication card behind the controls. The card region must contain
+    /// visible non-background pixels proving the glass surface is drawn,
+    /// and the auth_card function must be called on the shipped draw path.
+    #[test]
+    fn bl5554_greeter_renders_frosted_glass_auth_card() {
+        let theme = Theme::dark();
+        let login = LoginState::new();
+        let mut ui = GreeterUi::new(&login);
+        let mut font_display = FontCache::new(32.0);
+        let mut font_headline = FontCache::new(18.0);
+        let mut font_body = FontCache::new(13.0);
+        let mut font_caption = FontCache::new(11.0);
+        let (w, h) = (1200u32, 800u32);
+        let mut buf = Renderer::new(w, h);
+        ui.draw(&mut buf, &theme, &mut font_display, &mut font_headline, &mut font_body, &mut font_caption, &login);
+
+        // The auth card sits centred on screen between avatar row and session selector.
+        // Scan the centre band (cx ± 180, cy ± 100..+200) for non-background pixels
+        // proving the frosted glass card is rendered.
+        let cx = w as i32 / 2;
+        let cy = h as i32 / 2;
+        let bg = buf.pixels()[0];
+        let mut card_pixels = 0u64;
+        for y in (cy - 100)..(cy + 200) {
+            for x in (cx - 180)..(cx + 180) {
+                if x >= 0 && x < w as i32 && y >= 0 && y < h as i32 {
+                    let p = buf.pixels()[(y as u32 * w + x as u32) as usize];
+                    if p != bg && p != 0 {
+                        card_pixels += 1;
+                    }
+                }
+            }
+        }
+        assert!(
+            card_pixels > 5000,
+            "BL5554: greeter auth card must render visible glass content in centre band \
+             (got {} non-bg pixels, expected >5000)",
+            card_pixels
+        );
+    }
+
+    /// BL5554: verify auth_card is called on the shipped draw path (not dead code).
+    #[test]
+    fn bl5554_auth_card_called_on_shipped_draw_path() {
+        let src = include_str!("ui.rs");
+        let draw_start = src.find("fn draw_with_fonts(").expect("draw_with_fonts must exist");
+        let draw_end = src[draw_start..].find("\n    fn ").map(|i| draw_start + i).unwrap_or(src.len());
+        let draw_body = &src[draw_start..draw_end];
+        assert!(
+            draw_body.contains("login_glass::auth_card"),
+            "BL5554: draw_with_fonts must call login_glass::auth_card on the shipped path"
+        );
+        assert!(
+            draw_body.contains("glass_pass"),
+            "BL5554: auth_card must be applied via glass_pass for GPU-path rendering"
+        );
+    }
 }
 
 #[cfg(test)]
 #[path = "bl5017_tests.rs"]
 mod bl5017_tests;
+#[cfg(test)]
+#[path = "bl5307_tests.rs"]
+mod bl5307_tests;

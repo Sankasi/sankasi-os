@@ -23,6 +23,30 @@ use tracing::info;
 pub mod collection;
 pub mod motion;
 
+/// BL9031: when a window's map fade-in starts. BL5316 made `window_opacity::for_state_window` (and so the CPU frame, the occlusion test and
+/// the screenshot) multiply a window's opacity by its map progress, so a window built by a test and drawn within 360 ms is partly
+/// transparent: about 60 compositor tests that add a window and read its pixels, or ask whether it occludes, failed for that. In tests the
+/// fade does not start unless the test asks for it (`keep_map_fade`), as the dedicated BL5316/BL1139 tests do.
+#[cfg(test)]
+thread_local! {
+    static KEEP_MAP_FADE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Tests of the map fade itself turn it on for their thread.
+#[cfg(test)]
+#[allow(dead_code)]
+pub(crate) fn keep_map_fade() {
+    KEEP_MAP_FADE.with(|c| c.set(true));
+}
+
+fn map_fade_start() -> Option<std::time::Instant> {
+    #[cfg(test)]
+    if !KEEP_MAP_FADE.with(|c| c.get()) {
+        return None;
+    }
+    Some(std::time::Instant::now())
+}
+
 /// Top bar height in logical pixels (status bar / command bar).
 /// BL5401: 36 px with 6 px vertical padding around control capsules (capsule height ≤ 24 px),
 /// matching shell/top-bar-native BAR_HEIGHT. The real reserve is the top bar surface's
@@ -1044,7 +1068,7 @@ fn add_window_as_with_focus(
         desktop_plane: false,
         output_id: None,
         // BL230: fade-in animation starts on first commit; duration set by motion preset.
-        map_anim_start: Some(std::time::Instant::now()),
+        map_anim_start: map_fade_start(),
         map_anim_ms: if state.display_modes.reduced_motion { 0 } else { 360 },
         close_anim_start: None,
         close_anim_ms: if state.display_modes.reduced_motion { 0 } else { 120 },
@@ -4015,7 +4039,8 @@ mod tests {
             let m = sankasi_pane::SNAP_MARGIN as i32;
             assert_eq!(g.x, 1920 + m);
             assert_eq!(g.y, TOP_BAR_HEIGHT as i32 + tb as i32 + m);
-            assert_eq!(g.width, (1280 - 2 * m as u32) / 2);
+            // BL9031 (stale, BL5152): the halves share a gutter, 4 px off each on the shared side
+            assert_eq!(g.width, (1280 - 2 * m as u32) / 2 - sankasi_pane::SNAP_SHARED_GUTTER_HALF);
             assert_eq!(g.height + tb + TOP_BAR_HEIGHT + 2 * m as u32, 720);
             assert_eq!(tiled_zone(&state, id), Some(TileZone::LeftHalf));
             assert_eq!(state.pane.tile(id.0).unwrap().restore, Some(restore));
@@ -4353,13 +4378,15 @@ mod tests {
     #[test]
     fn maximized_windows_start_at_y_24() {
         use sankasi_ui::theme::chrome_px;
-        assert_eq!(TOP_BAR_HEIGHT, 28);
+        // BL9031 (stale): the bar is 36 px since the top bar was redrawn (these asserts still said 28, BL1399)
+        assert_eq!(TOP_BAR_HEIGHT, 36);
+        // BL9038: the design token is 36 px too
         assert_eq!(TOP_BAR_HEIGHT as f32, chrome_px("top_bar", "height", -1.0));
         let state = CompositorState::new(test_output());
         // BL1399: top_reserve returns TOP_BAR_HEIGHT (28) when no shell surfaces are registered.
-        assert_eq!(top_reserve(&state), 28);
-        assert_eq!(maximized_rect(&state, false).y, 28);
-        assert_eq!(usable_area(&state).1, 28);
+        assert_eq!(top_reserve(&state), 36);
+        assert_eq!(maximized_rect(&state, false).y, 36);
+        assert_eq!(usable_area(&state).1, 36);
     }
 
     // --- Row 898 (W11): window placement clamping tests ---
@@ -5126,7 +5153,8 @@ mod tests {
         assert_eq!(geo.y, (TOP_BAR_HEIGHT + TITLEBAR_HEIGHT + m) as i32);
         // Width should be half of the usable area less the margins
         let (_, _, uw, _) = usable_area(&state);
-        assert_eq!(geo.width, (uw - 2 * m) / 2);
+        // BL9031 (stale, BL5152): the halves share a gutter, 4 px off each on the shared side
+        assert_eq!(geo.width, (uw - 2 * m) / 2 - sankasi_pane::SNAP_SHARED_GUTTER_HALF);
     }
 
     #[test]
@@ -5150,7 +5178,7 @@ mod tests {
         let (_, _, uw, uh) = usable_area(&state);
         // BL3160: the 8 px SNAP_MARGIN insets the zone on every side
         let m = sankasi_pane::SNAP_MARGIN;
-        assert_eq!(geo.x, (m + (uw - 2 * m) / 2) as i32);
+        assert_eq!(geo.x, (m + (uw - 2 * m) / 2 + sankasi_pane::SNAP_SHARED_GUTTER_HALF) as i32);
         assert_eq!(geo.y, (TOP_BAR_HEIGHT + TITLEBAR_HEIGHT + m) as i32);
         assert_eq!(geo.height, uh - 2 * m - TITLEBAR_HEIGHT);
     }
@@ -5882,7 +5910,8 @@ mod tests {
         let m = sankasi_pane::SNAP_MARGIN;
         assert_eq!(g.x, 1920 + m as i32);
         assert_eq!(g.y, (TOP_BAR_HEIGHT + TITLEBAR_HEIGHT + m) as i32);
-        assert_eq!(g.width, (1280 - 2 * m) / 2);
+        // BL9031 (stale, BL5152): the halves share a gutter, 4 px off each on the shared side
+        assert_eq!(g.width, (1280 - 2 * m) / 2 - sankasi_pane::SNAP_SHARED_GUTTER_HALF);
         assert_eq!(g.height, 720 - TOP_BAR_HEIGHT - TITLEBAR_HEIGHT - 2 * m);
         assert!(state.pending_configure.contains(&(id, g.width, g.height, false)));
         assert!(!state.motion.active.contains_key(&id));
@@ -6710,7 +6739,7 @@ mod ts6_ts7_tests {
             press_on: false,
             drag_pointer_origin: None,
             drag_window_origin: None,
-            map_anim_start: Some(std::time::Instant::now()),
+            map_anim_start: map_fade_start(),
             map_anim_ms: if state.display_modes.reduced_motion { 0 } else { 360 },
             close_anim_start: None,
             close_anim_ms: if state.display_modes.reduced_motion { 0 } else { 120 },

@@ -89,7 +89,14 @@ impl Layout {
             return None;
         }
         let index = scroll + slot;
-        (index < len).then_some((index, ix < CHECK_HIT && iy < CHECK_HIT))
+        // BL5566 VERIFY FAIL fix: the checkbox is rendered vertically centered
+        // at ty + (tile_h - 16) / 2, not at the tile top-left corner. The hit
+        // region must match the rendered position: CHECK_HIT wide from the left
+        // edge and centered vertically within the tile height (16px checkbox
+        // with 4px slop above and below = 24px tall hit region).
+        let check_y = (self.tile_h - 16) / 2;
+        let on_checkbox = ix < CHECK_HIT && iy >= check_y - 4 && iy < check_y + 20;
+        (index < len).then_some((index, on_checkbox))
     }
 }
 
@@ -147,7 +154,8 @@ mod tests {
         assert_eq!(l.cols, (1120 - 48 + 16) / 80);
         let (x0, y0) = l.tile_origin(0);
         assert_eq!(l.hit(x0 + 30, y0 + 30, 0, 100, 700), Some((0, false)));
-        assert_eq!(l.hit(x0 + 4, y0 + 4, 0, 100, 700), Some((0, true)), "top-left corner is the checkbox");
+        // BL9045 (re-derived): BL5566 moved the checkbox into its own leading column, vertically centred on the tile
+        assert_eq!(l.hit(x0 + 4, y0 + (l.tile_h - 16) / 2 + 4, 0, 100, 700), Some((0, true)), "the leading column, centred on the tile, is the checkbox");
         assert_eq!(l.hit(x0 + l.tile_w + 2, y0 + 30, 0, 100, 700), None, "the gap is not a tile");
         let (x1, _) = l.tile_origin(1);
         assert_eq!(x1 - x0, l.tile_w + GAP);
@@ -224,7 +232,8 @@ mod tests {
         let bottom = (oy..oy + 200).find(|&yy| crate::px_near(at(&frame, x, yy), bg, 3)).expect("tile bottom");
         assert!((52..=72).contains(&(bottom - oy)), "tile height {}", bottom - oy);
         // padding: nothing drawn left of PAD at tile height
-        assert!((0..PAD).all(|x| crate::px_near(at(&frame, x, y), bg, 3)));
+        // BL9045 (re-derived): BL5290 removed the list card's inset, so the card now starts at the view's left edge; the padding rule is that the first tile starts PAD in
+        assert!(ox >= PAD, "the first tile starts at least PAD ({PAD}) in, at {ox}");
         // aspect controls were registered
         assert!(crate::controls::at(PAD + 4, 20).is_some(), "aspect control strip is clickable");
     }
@@ -247,13 +256,13 @@ mod tests {
         assert_ne!(region(&plain), region(&hovered), "checkbox appears on hover");
         // clicking it ticks and selects, and does not open anything
         let before = view.mode;
-        assert!(view.gallery_toggle_at(ox + 8, oy + 8, 1120, &entries));
+        assert!(view.gallery_toggle_at(ox + 8, oy + (l.tile_h - 16) / 2 + 8, 1120, &entries));
         assert!(view.gallery.checked.contains(&entries[0].path));
         assert_eq!(view.selected_index, Some(0));
         assert_eq!(view.mode, before);
         let ticked = render(&view, &theme, &entries, path);
         assert_ne!(region(&ticked), region(&hovered), "checked box is filled");
-        assert!(view.gallery_toggle_at(ox + 8, oy + 8, 1120, &entries));
+        assert!(view.gallery_toggle_at(ox + 8, oy + (l.tile_h - 16) / 2 + 8, 1120, &entries));
         assert!(view.gallery.checked.is_empty(), "second click clears it");
         // the tile body is not the checkbox
         assert!(!view.gallery_toggle_at(ox + 40, oy + 40, 1120, &entries));

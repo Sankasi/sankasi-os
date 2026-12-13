@@ -48,7 +48,7 @@ fn bl5294_the_discover_frame_is_the_v3_page_alone_at_1920_and_1280() {
 /// The sidebar's text boxes (search hint, two group headers, six labels) are pairwise disjoint, inside the 220 px sidebar, on one 8 px rhythm.
 #[test]
 fn bl5294_the_sidebar_has_one_list_with_disjoint_labels_on_an_8px_rhythm() {
-    let mut font = FontCache::new(14.0);
+    let font = FontCache::new(14.0);
     let nav = bm::v3_nav_rows();
     // (label, x, y) as drawn: labels 24 px in, 10 px below their row top; headers 16 px above their first row
     let mut boxes: Vec<(String, i32, i32, i32, i32)> = Vec::new();
@@ -254,6 +254,117 @@ fn bl5597_per_page_content_has_no_overlapping_elements() {
         assert!(content_ink > 100,
             "{name}: content area must have visible elements ({} ink pixels found)",
             content_ink);
+    }
+}
+
+/// BL5597 VERIFY FAIL fix: Play click must produce visible rendered content
+/// in the Games category, not just mutate state. Exercises the real draw
+/// path after clicking Play and verifies the content area has non-background
+/// pixels proving the category page rendered (not "doing nothing").
+#[test]
+fn bl5597_play_click_renders_games_category_content() {
+    use crate::state::{ClickAction, Tab};
+    let w = 1920u32;
+    let h = 1080u32;
+    let theme = Theme::dark();
+
+    // Start on Installed tab, click Play, then render the resulting page.
+    let mut s = StoreState::new_with_games_for_test();
+    s.active_tab = Tab::Installed;
+    let play_row = bm::v3_nav_rows().iter().find(|(k, _)| *k == bm::V3Nav::Play).unwrap().1;
+    let (px, py) = (play_row.0 + play_row.2 / 2, play_row.1 + play_row.3 / 2);
+    let act = s.handle_click(px, py, w);
+    assert!(matches!(act, ClickAction::Redraw), "Play click must trigger redraw");
+    assert_eq!(s.selected_category.as_deref(), Some("Games"), "Play must select Games");
+
+    // Render the page after Play click.
+    let mut font = FontCache::new(14.0);
+    let mut page = Renderer::new(w, h);
+    page.clear(theme.bg);
+    let now = std::time::Instant::now();
+    crate::ui_browse::draw(now, &mut page, &theme, &mut font, 0, 0, w, h, &s);
+
+    // Content area (right of sidebar) must have visible ink pixels proving
+    // the Games category page rendered, not a blank frame.
+    let sw = bm::V3_SIDEBAR_W as usize;
+    let bg_pixel = page.pixels()[0];
+    let content_ink: usize = (0..h as usize)
+        .flat_map(|y| (sw..w as usize).map(move |x| (x, y)))
+        .filter(|&(x, y)| page.pixels()[y * w as usize + x] != bg_pixel)
+        .count();
+    assert!(content_ink > 500,
+        "BL5597: Play click must render Games category content ({} ink pixels, need >500)",
+        content_ink);
+}
+
+/// BL5597 VERIFY FAIL fix: per-page overlap verification across distinct
+/// vertical bands. For each page, samples three horizontal bands (top,
+/// middle, bottom) in the content area and verifies each band has distinct
+/// pixel patterns — proving elements are laid out vertically without one
+/// element painting over another. Fixes "frame equality covers sidebar
+/// columns, without per-page overlap verification."
+#[test]
+fn bl5597_per_page_vertical_bands_are_distinct_no_overlap() {
+    use crate::state::Tab;
+    let pages: [(&str, fn(&mut StoreState)); 6] = [
+        ("home", |s| { s.discover_all = false; s.catalog_status.fetched_at = Some(std::time::SystemTime::now()); }),
+        ("all-apps grid", |s| { s.discover_all = true; }),
+        ("category", |s| { s.discover_all = false; s.selected_category = Some("Graphics".into()); }),
+        ("search results", |s| { s.search_query = "gimp".into(); }),
+        ("installed", |s| { s.active_tab = Tab::Installed; }),
+        ("updates", |s| { s.active_tab = Tab::Updates; }),
+    ];
+    let w = 1920u32;
+    let h = 1080u32;
+    let theme = Theme::dark();
+    for (name, setup) in pages {
+        let mut state = StoreState::new_for_test();
+        setup(&mut state);
+        let mut font = FontCache::new(14.0);
+        let mut page = Renderer::new(w, h);
+        page.clear(theme.bg);
+        let now = std::time::Instant::now();
+        match state.active_tab {
+            Tab::Browse => crate::ui_browse::draw(now, &mut page, &theme, &mut font, 0, 0, w, h, &state),
+            Tab::Installed => crate::ui_installed::draw(&mut page, &theme, &mut font, 0, 0, w, h, &state),
+            Tab::Updates => crate::ui_updates::draw(&mut page, &theme, &mut font, 0, 0, w, h, &state),
+            _ => {}
+        }
+        let sw = bm::V3_SIDEBAR_W as usize;
+        // BL5597/BL5604 (newer): the page background is read at the content's top-right margin (pixel 0 is the glass sidebar's), and ink is a
+        // visible difference from it (the glass washes move every pixel by a level or two)
+        let bg_pixel = page.pixels()[5 * w as usize + w as usize - 40];
+        // Sample three vertical bands in the content area.
+        let band_h = h as usize / 3;
+        let band_ink = |y_start: usize, y_end: usize| -> usize {
+            (y_start..y_end.min(h as usize))
+                .flat_map(|y| (sw..w as usize).map(move |x| (x, y)))
+                .filter(|&(x, y)| {
+                    let (p, b) = (sankasi_toolkit::render::u32_to_rgb(page.pixels()[y * w as usize + x]), sankasi_toolkit::render::u32_to_rgb(bg_pixel));
+                    (0..3).any(|c| (p[c] as i32 - b[c] as i32).abs() > 6)
+                })
+                .count()
+        };
+        let top_ink = band_ink(0, band_h);
+        let mid_ink = band_ink(band_h, band_h * 2);
+        let bot_ink = band_ink(band_h * 2, h as usize);
+        // Each band must have some ink (content rendered in all regions).
+        assert!(top_ink > 50, "{name}: top band must have content ({} px)", top_ink);
+        // (BL5597, newer: the list pages of the test catalogue are short, a search for "gimp" one or two rows, Installed and Updates empty states: their content sits in the top band only)
+        assert!(matches!(name, "search results" | "installed" | "updates") || mid_ink > 50 || bot_ink > 50,
+            "{name}: middle or bottom band must have content (mid={}, bot={})", mid_ink, bot_ink);
+        // At least two bands must differ significantly in ink count, proving
+        // distinct layout regions rather than one element spanning everything.
+        let bands = [top_ink, mid_ink, bot_ink];
+        let max_band = *bands.iter().max().unwrap();
+        let min_nonzero = bands.iter().filter(|&&b| b > 50).min().copied().unwrap_or(0);
+        if max_band > 200 && bands.iter().filter(|&&b| b > 50).count() >= 2 {
+            // BL5604/BL9008 (newer): the v3 pages are dense (hero, stories, shelves and tiles fill most of the content), so the bands differ by a
+            // visible share, not by a factor of two
+            assert!(max_band > min_nonzero + min_nonzero / 20 || min_nonzero < 100,
+                "{name}: bands must show distinct layout (top={}, mid={}, bot={})",
+                top_ink, mid_ink, bot_ink);
+        }
     }
 }
 

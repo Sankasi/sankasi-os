@@ -28,7 +28,7 @@ fn bl3965_bl4047_the_copy_button_is_4_px_after_the_end_of_the_build_value_ink_at
         ABOUT_LOG.with(|l| l.borrow_mut().clear());
         draw_about_at(&mut buf, &theme, &mut font, 40, 20, w, &crate::about_updates::UpdateFlow::new(), std::time::Instant::now());
         let copy_all = hits::all().into_iter().find(|h| h.act == Act::CopyAll).expect("the Copy All control (BL3131)");
-        assert_eq!(copy_all.h, 28, "w={w}: the Copy All hit is the 28 px action-row control");
+        assert_eq!(copy_all.h, 36, "w={w}: the Copy All hit is the 36 px action-row control (BL5303 control row)"); // BL9005
         let identifier = crate::system_info::copy_text();
         assert!(identifier.contains("202611290423") && identifier.contains("df3a1bc2e91f0a77"), "w={w}: the copied identifier carries build and revision: {identifier}");
     }

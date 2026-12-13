@@ -553,14 +553,14 @@ fn main() -> Result<()> {
             let mut run = privacy::Spawn;
             let mut last: Option<Vec<privacy::Use>> = None;
             loop {
-                let child = std::process::Command::new("pw-dump").arg("-m").stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).spawn();
+                // BL9057: tied to this thread (it dies with the bar, however the bar ends) and killed and reaped when it stops streaming
+                let child = privacy::spawn_tied(std::process::Command::new("pw-dump").arg("-m").stdout(std::process::Stdio::piped()));
                 match child {
                     Ok(mut child) => {
-                        if let Some(out) = child.stdout.take() {
+                        if let Some(out) = child.0.stdout.take() {
                             privacy::stream_updates(out, |uses| { let _ = tx.send(privacy::Msg::Streams(uses)); });
                         }
-                        let _ = child.kill();
-                        let _ = child.wait();
+                        drop(child);
                         std::thread::sleep(Duration::from_secs(1));
                     }
                     Err(_) => {

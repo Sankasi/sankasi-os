@@ -50,7 +50,7 @@ fn bl2398_about_shows_the_full_timestamp_and_the_copy_button_names_what_it_copie
         // panes keep it inside; at 360 the action row itself wraps wider than the pane
         // (pre-existing action-row layout, not this row's contract).
         let copy_all = hits::all().into_iter().find(|h| h.act == Act::CopyAll).expect("the Copy All control");
-        assert_eq!(copy_all.h, 28);
+        assert_eq!(copy_all.h, 36); // BL9005 (BL5303): the action row uses the 36 px control height
         if w >= 640 {
             assert!(copy_all.x + copy_all.w as i32 <= 40 + w as i32, "w={w}: the Copy All control stays inside the pane");
         }

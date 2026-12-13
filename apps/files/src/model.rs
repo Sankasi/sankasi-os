@@ -4745,6 +4745,12 @@ context_submenu: None,
                     crate::debug::log(format!("BL484: copied path {:?}", p));
                 }
             }
+            // BL5185 (VERIFY FAIL fix): overflow menu Sort item dispatches
+            // sort cycle so clicking actually changes the sort key.
+            A::SortCycle => self.cycle_sort_key(),
+            // BL5185 (VERIFY FAIL fix): overflow menu New Folder item
+            // creates a folder so clicking actually adds one.
+            A::CreateNewFolder => self.new_folder_with_undo("New Folder"),
             A::Compress => {
                 // BL418: use progress-dialog version; show errors via ErrorDialog.
                 match self.compress_with_progress("zip") {

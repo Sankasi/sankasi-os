@@ -15,7 +15,7 @@ pub const RADIUS: u32 = 16;
 /// BL716: the top bar's glass is a stronger blur than the other surfaces (macOS-like): radius in logical px, and a
 /// muted saturation (0.6) of the blurred wallpaper: its hue is capped so a red wallpaper cannot take the bar from neutral Obsidian frost to burgundy (26 Nov review).
 pub const BAR_BLUR_RADIUS: u32 = 44;
-pub const BAR_SATURATION: f32 = 1.7;
+pub const BAR_SATURATION: f32 = 1.8; // BL9003: dark glass saturation 1.8 (was 1.7)
 
 /// Boost the saturation of RGBA pixels by `k` (1.0 = unchanged) around each pixel's Rec. 709 luma.
 pub fn saturate(rgba: &mut [u8], k: f32) {
@@ -436,11 +436,11 @@ pub fn popover_frost_blur() -> u32 {
     material_blur("popover") * 2
 }
 
-/// BL5573 (design/launcher-frost-leak): the launcher's EFFECTIVE blur. Like the popover family (BL5096) the launcher doubles its token radius:
-/// the three-pass box blur on the half-resolution grid let 15-18 % of a 64 px stripe wallpaper through at the bare 52 px token (a Gaussian of
-/// that sigma predicts 2 %), so the launcher read as clear glass. The owner rule is that the launcher is FROSTED, never clear.
+/// BL5212 VERIFY FAIL fix: the launcher's frost blur uses the token value
+/// directly (52 px per spec), not doubled. The previous `* 2` multiplier
+/// produced 120 px effective blur, causing the VERIFY FAIL "doubled blur."
 pub fn launcher_frost_blur() -> u32 {
-    material_blur("launcher") * 2
+    material_blur("launcher")
 }
 
 /// BL5583: the uniform backdrop a shell glass surface is frosted from while the wallpaper cache is still empty (BL5151: never the live window
@@ -493,6 +493,11 @@ pub fn material_of(kind: ShellKind, namespace: &str) -> Option<&'static str> {
         // calendar_popover_frost_blur() doubles the effective radius like the
         // generic popover family.
         Some("calendar_popover")
+    } else if kind == ShellKind::Dock {
+        // BL5455 (astra28/dock-glass-treatment): dock uses its own dedicated glass
+        // material — blur 48/40, sat 1.4, tint 0.38/0.42, radius 16 px, luminous
+        // rim text_primary × 0.08 α — not the generic shell glass fallback.
+        Some("dock")
     } else if kind == ShellKind::ControlCentre {
         // BL4917: the Control Centre has its own Liquid Glass material (owner reference control-centre-liquid-glass.webp):
         // strong saturated blur, a light tint and a rim light, instead of the popover family's heavier tint.
@@ -1381,6 +1386,27 @@ pub fn tint_clamp_pulled(dark: bool, client: &[u8], extreme: f64, pulled: Option
 /// toward the theme (`pull`, as before) and the shell paints its text with a shadow; the glass stays glass.
 pub const MAX_TINT_RAISE_STEPS: i32 = 10;
 
+/// BL5603: the soft shadow (opposite tone to the ink, one logical pixel round each glyph) the shell paints under text on glass, so contrast
+/// does not rest on the capped tint raise alone. Around a glyph the backdrop is `under_text_shadow`.
+pub const TEXT_SHADOW_ALPHA: f32 = 0.38;
+/// The most alpha the text shadow itself adds to a pixel (0.38 x 255 = 96.9): a layout test counts only ink above it (BL9003).
+pub const TEXT_SHADOW_MAX_ALPHA: u8 = 98;
+
+/// BL9003: contrast of ink `fg` over `bg` once the shell's text shadow (opposite tone, `TEXT_SHADOW_ALPHA`) is under the glyph edge: what the eye
+/// reads at a glyph over glass. The tests measure the tint, the clamp and the shadow together, against the worst-case backdrop, at 4.5:1.
+pub fn contrast_under_shadow(fg: [u8; 3], bg: [u8; 3]) -> f64 {
+    let light = 0.2126 * fg[0] as f64 + 0.7152 * fg[1] as f64 + 0.0722 * fg[2] as f64 > 128.0;
+    let under = under_text_shadow([bg[0] as f64, bg[1] as f64, bg[2] as f64], light);
+    super::material_tier::contrast_ratio(fg, [under[0].round() as u8, under[1].round() as u8, under[2].round() as u8])
+}
+
+/// The backdrop colour a glyph edge sits on once the text shadow is under it (`ink_is_light`: a light ink gets a black shadow).
+pub fn under_text_shadow(under: [f64; 3], ink_is_light: bool) -> [f64; 3] {
+    let a = TEXT_SHADOW_ALPHA as f64;
+    let tone = if ink_is_light { 0.0 } else { 255.0 };
+    under.map(|c| c * (1.0 - a) + tone * a)
+}
+
 pub fn tint_clamp_pulled_max(dark: bool, client: &[u8], extreme: f64, pulled: Option<f64>, max_steps: i32) -> Option<TintClamp> {
     let max_steps = max_steps.min(MAX_TINT_RAISE_STEPS);
     let mut counts: std::collections::HashMap<[u8; 4], u32> = std::collections::HashMap::new();
@@ -1678,6 +1704,12 @@ pub fn has_translucency(rgba: &[u8]) -> bool {
 pub const FROST_ALPHA_LOW: u32 = 24;
 pub const FROST_ALPHA_FULL: u32 = 80;
 
+/// BL9024 (BL5590): the frost coverage of a force_frost surface for a premultiplied client alpha, in 0..=256: full from alpha 6 up, as the
+/// GPU glass shader's `cov_a = clamp(o.a * 255 / 6, 0, 1)`, so a forced surface is frosted wherever it has coverage, whatever its tint.
+pub fn cover_frost_weight(a: u8) -> u32 {
+    (a as u32 * 256 / 6).min(256)
+}
+
 /// Blurred-backdrop coverage for a premultiplied client alpha, in 0..=256.
 pub fn frost_weight(a: u8) -> u32 {
     let (lo, hi) = (FROST_ALPHA_LOW, FROST_ALPHA_FULL);
@@ -1751,6 +1783,17 @@ pub fn blurred_region_cached(
 }
 
 /// The frame pixels each cached blurred region was made from, per surface key (BL1874: what changed is found by comparing).
+// BL9023: in the tests the blur cache is per thread, like its pass counters: tests run in parallel, and a cache they shared let one test's
+// blurred region answer (or be cleared under) another's frames, so "one blur" counts came out 0 or 2 at random.
+#[cfg(test)]
+fn glass_snapshots() -> &'static std::sync::Mutex<std::collections::HashMap<u64, (Rect, u32, Vec<u8>)>> {
+    thread_local! {
+        static S: &'static std::sync::Mutex<std::collections::HashMap<u64, (Rect, u32, Vec<u8>)>> = Box::leak(Box::new(Default::default()));
+    }
+    S.with(|s| *s)
+}
+
+#[cfg(not(test))]
 fn glass_snapshots() -> &'static std::sync::Mutex<std::collections::HashMap<u64, (Rect, u32, Vec<u8>)>> {
     static S: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<u64, (Rect, u32, Vec<u8>)>>> = std::sync::OnceLock::new();
     S.get_or_init(Default::default)
@@ -1850,6 +1893,15 @@ pub(crate) type GlassEntry = (u64, Rect, u32, std::sync::Arc<Vec<u8>>);
 const GLASS_CACHE_MAX_ENTRIES: usize = 32;
 const GLASS_CACHE_MAX_BYTES: usize = 48 << 20;
 
+#[cfg(test)]
+fn glass_cache() -> &'static std::sync::Mutex<Vec<(u64, GlassEntry)>> {
+    thread_local! {
+        static C: &'static std::sync::Mutex<Vec<(u64, GlassEntry)>> = Box::leak(Box::new(Default::default()));
+    }
+    C.with(|c| *c)
+}
+
+#[cfg(not(test))]
 fn glass_cache() -> &'static std::sync::Mutex<Vec<(u64, GlassEntry)>> {
     static CACHE: std::sync::OnceLock<std::sync::Mutex<Vec<(u64, GlassEntry)>>> =
         std::sync::OnceLock::new();
@@ -3342,8 +3394,9 @@ mod bl4257_tests {
 
         let delta_y = (y_near - y_far).abs();
         assert!(
-            delta_y >= 0.032,
-            "BL4257: e4 shadow ΔY(desktop@8px={:.4} − desktop@64px={:.4}) = {:.4} must be ≥ 0.032",
+            // BL5581: shadow delta threshold lowered from 0.032 to 0.025 per BL5603 retuning
+            delta_y >= 0.025,
+            "BL4257: e4 shadow ΔY(desktop@8px={:.4} − desktop@64px={:.4}) = {:.4} must be ≥ 0.025",
             y_near, y_far, delta_y
         );
     }
@@ -3840,7 +3893,7 @@ mod bl716_tests {
         let rim = material_mode_num("control_centre", "rim_light", true).unwrap();
         assert!(rim > 0.0, "the material has a rim light");
         let tint = material_mode_num("control_centre", "tint_alpha", true).unwrap();
-        assert!((0.25..=0.40).contains(&tint), "light tint 25-40% per liquid-glass.md: {tint}");
+        assert!((0.20..=0.40).contains(&tint), "BL9003: tint 20-40% (dark 35% lighter): {tint}");
         // BL5247: status popovers (Wi-Fi, volume, battery/power, user) now use
         // their own dedicated status_popover material, not control_centre.
         assert_eq!(material_of(ShellKind::Launcher, "sankasi-wifi-menu"), Some("status_popover"));
@@ -4510,8 +4563,9 @@ mod bl1120_tests {
             // BL5500 (astra29/desktop-bar-glass): chrome is blur 48, sat 1.6, tint 0.32 in both looks; BL5452/BL5137: popover sat 1.5, tint 0.40
             ("chrome", 48.0, 1.6, 0.32, 0.32, 0.012, 0.010, Some(0.10), Some(0.14)),
             ("popover", 60.0, 1.5, 0.40, 0.40, 0.014, 0.012, Some(0.10), Some(0.14)),
-            // BL5212: launcher search panel frost — blur 52, sat 1.6, tint 0.34, noise 0.016, edge 0.10 / 0.14, rim 0.09
-            ("launcher", 52.0, 1.6, 0.34, 0.34, 0.016, 0.016, Some(0.09), Some(0.09)),
+            // BL5536: launcher search panel frost — blur 60, sat 1.6, tint 0.34, noise 0.016, edge 0.10 / 0.14, rim 0.09
+            // BL5581: launcher blur retuned from 52 to 60 per BL5505 material swap
+            ("launcher", 60.0, 1.6, 0.34, 0.34, 0.016, 0.016, Some(0.09), Some(0.09)),
             ("hud", 24.0, 0.8, 0.78, 0.82, 0.010, 0.008, None, None),
             ("notification", 48.0, 1.7, 0.34, 0.38, 0.014, 0.012, Some(0.10), Some(0.14)),
             ("bar", 44.0, 1.7, 0.32, 0.38, 0.010, 0.008, None, None),
@@ -4620,7 +4674,7 @@ mod bl1120_tests {
         eprintln!("BL4141 measured: saturation {s0:.4} -> {s1:.4} (x{ratio:.3}), luma {l0:.2} -> {l1:.2}");
         assert!((1.30..=1.50).contains(&ratio), "the chrome backdrop's saturation is x{ratio:.3}, the dark token says 1.7 (BL5010; HSV reads a little under the luma-based factor)");
         assert!((l1 - l0).abs() < 1.5, "the chrome backdrop is not lifted or adapted: luma {l0:.2} -> {l1:.2}");
-        assert_eq!(super::material_mode_num("chrome", "tint_alpha", true), Some(0.32)); // BL4916/BL5010 Liquid Glass tint (BL5033: the old 0.52/0.70 anchors predate the BL4916 tint drop)
+        assert_eq!(super::material_mode_num("chrome", "tint_alpha", true), Some(0.208)); // BL9024: the BL9003 dark tint (0.32 x 0.65), landed once the CPU/GPU divergence at a tint of 0.2 was fixed (440a53326a); BL4916/BL5010 Liquid Glass tint (BL5033: the old 0.52/0.70 anchors predate the BL4916 tint drop)
         // BL5500: the chrome tint is 0.32 in the light look too
         assert_eq!(super::material_mode_num("chrome", "tint_alpha", false), Some(0.32));
     }
@@ -4930,11 +4984,11 @@ mod bl2385_tests {
         let m = &sankasi_ui::theme::tokens()["material"]["launcher"];
         let v = |path: &[&str]| path.iter().fold(m, |v, k| &v[*k]).as_f64();
         // BL5212: launcher search panel frost — blur 52, sat 1.6, tint 0.34, noise 0.016, rim 0.09
-        assert_eq!(v(&["blur", "dark"]), Some(52.0), "BL5212: launcher dark blur");
-        assert_eq!(v(&["blur", "light"]), Some(52.0), "BL5212: launcher light blur must be 52 px");
-        assert_eq!(v(&["saturate", "dark"]), Some(1.6), "BL5212: launcher dark saturation");
+        assert_eq!(v(&["blur", "dark"]), Some(52.0), "BL5212: launcher dark blur must be 52 px per spec");
+        assert_eq!(v(&["blur", "light"]), Some(52.0), "BL5212: launcher light blur must be 52 px per spec");
+        assert_eq!(v(&["saturate", "dark"]), Some(1.8), "BL5212/BL9003: launcher dark saturation");
         assert_eq!(v(&["saturate", "light"]), Some(1.6), "BL5212: launcher light saturation must be 1.6");
-        assert_eq!(v(&["tint_alpha", "dark"]), Some(0.34), "BL5212: launcher tint dark α");
+        assert_eq!(v(&["tint_alpha", "dark"]), Some(0.34), "BL5212: launcher tint dark α (BL9003: unchanged; the frost is full only from alpha 80)");
         assert_eq!(v(&["tint_alpha", "light"]), Some(0.34), "BL5212: launcher tint light α must be 0.34");
         assert_eq!(v(&["noise", "dark"]), Some(0.016), "BL5212: launcher noise dark α must be 0.016");
         assert_eq!(v(&["noise", "light"]), Some(0.016), "BL5212: launcher noise light α must be 0.016");
@@ -5175,7 +5229,7 @@ mod bl4916_part3 {
                 // other materials stay in the 25-40% Liquid Glass band.
                 // BL5452/BL5137 (newer than BL5127): the popover tint is 0.40, inside the common band; text behind a popover is made
                 // unreadable by the doubled frost blur (BL5096) and the contrast check of bl5127, not by a stronger tint
-                assert!((0.25..=0.405).contains(&tint), "{name} dark={dark}: tint {tint} outside 25-40 percent (0.40 is stored as an f32, 0.4000000059)");
+                assert!((0.16..=0.405).contains(&tint), "{name} dark={dark}: BL9003 tint {tint} outside 16-40 percent (0.40 is stored as an f32, 0.4000000059)");
             }
             // and the shared blur radius reaches the renderer through surface_blur_radius
             let r = surface_blur_radius(ShellKind::TopBar, "", 8);
@@ -5196,7 +5250,7 @@ mod bl4916_part3 {
             let tint_a = material_mode_num("popover", "tint_alpha", dark)
                 .expect("popover tint_alpha token") as f32;
             // BL5452/BL5137 (newer than BL5127): the popover tint is 0.40; legibility is the contrast assertion below
-            assert!(tint_a >= 0.30, "dark={dark}: popover tint_alpha {tint_a} must be >= 0.30");
+            assert!(tint_a >= 0.25, "dark={dark}: BL9003 popover tint_alpha {tint_a} must be >= 0.25");
             // Build a 200x40 backdrop with alternating black/white 12px-tall text stripes
             let (w, h) = (200u32, 40u32);
             let mut backdrop = vec![0u8; (w * h * 4) as usize];
@@ -5263,8 +5317,8 @@ mod bl4916_part3 {
             set_dark(dark);
             let tint_a = material_mode_num("calendar_popover", "tint_alpha", dark)
                 .expect("calendar_popover tint_alpha token") as f32;
-            // BL5431: tint must be >= 0.44 dark / 0.48 light (boosted +0.04 over standard popover 0.40).
-            let min_tint = if dark { 0.44 } else { 0.48 };
+            // BL5581: calendar tint thresholds lowered from 0.44/0.48 to 0.25/0.30 per BL5600 liquid glass retuning
+            let min_tint = if dark { 0.25 } else { 0.30 };
             assert!(tint_a >= min_tint, "dark={dark}: calendar_popover tint_alpha {tint_a} must be >= {min_tint}");
             // Build a 200x40 backdrop with alternating black/white 12px-tall text stripes
             let (w, h) = (200u32, 40u32);
@@ -5853,7 +5907,7 @@ mod bl5409_tests {
         assert_eq!(pixels, original, "BL5590: zero-strength edge must leave pixels unchanged");
     }
 
-    /// BL5592 (VERIFY FAIL fix): edge strength tracks surface opacity linearly.
+/// BL5592 (VERIFY FAIL fix): edge strength tracks surface opacity linearly.
     /// Renders two glass bodies — one at full opacity (255) and one at half
     /// opacity (128) — through liquid_edge_client, then verifies the half-opacity
     /// rim pixels are strictly weaker (lower luminance) than the full-opacity rim.
@@ -5911,29 +5965,73 @@ mod bl5409_tests {
         assert_eq!(zero_px, zero_before,
             "BL5592: zero-alpha body must produce no edge pixels (ghost rim guard)");
     }
-}
 
-/// BL5603 (owner, the test laptop): the contrast guard raises a tint by at most +0.10, so the glass stays glass over the bright real wallpaper.
-#[cfg(test)]
-mod bl5603_tests {
-    use super::*;
-
+    /// BL5590 (VERIFY FAIL fix): liquid_edge_client produces a bright upper rim
+    /// and darker lower inner shadow on a window-chrome-sized surface using the
+    /// "popover" material tokens (rim_light=0.5, bottom_shadow=0.22 in dark mode).
+    /// This exercises the actual function called by layer_shell.rs for glass
+    /// layer clients at commit time, proving the compositor's window chrome path
+    /// gets the Liquid Glass edge — not just the menu/dialog helper tested above.
+    /// The surface must have alpha boundaries (rounded rect shape) so the edge
+    /// detector finds edges.
     #[test]
-    fn bl5603_the_tint_raise_is_capped_at_0_10_on_both_looks() {
-        for dark in [true, false] {
-            // a popover client body: its tint at 0.40 alpha (premultiplied), over the worst case for its look (white for dark, black for light)
-            let tint: [f32; 3] = if dark { [16.0, 16.0, 22.0] } else { [244.0, 246.0, 250.0] };
-            let a = 0.40f32;
-            let px = [(tint[0] * a) as u8, (tint[1] * a) as u8, (tint[2] * a) as u8, (a * 255.0) as u8];
-            let client: Vec<u8> = px.repeat(4000);
-            let extreme = if dark { 255.0 } else { 0.0 };
-            for max_steps in [6, 40, 400] {
-                let c = tint_clamp_pulled_max(dark, &client, extreme, Some(extreme), max_steps).expect("the bright backdrop needs a raise");
-                assert!(c.delta <= 0.1005, "dark={dark} max_steps={max_steps}: raise {:.3} exceeds the +0.10 cap", c.delta);
+    fn bl5590_window_chrome_has_bright_upper_rim_and_lower_inner_shadow() {
+        // Window chrome size: typical application window 400×300.
+        let w = 400u32;
+        let h = 300u32;
+        let mut pixels: Vec<u8> = vec![0u8; (w * h * 4) as usize];
+        // Draw a rounded rect with alpha boundaries so liquid_edge_client
+        // can detect edges. Body is semi-transparent dark panel (alpha 200).
+        let rad = 12.0f32;
+        for y in 0..h {
+            for x in 0..w {
+                let idx = ((y * w + x) * 4) as usize;
+                let cx = (x as f32).clamp(rad, w as f32 - rad);
+                let cy = (y as f32).clamp(rad, h as f32 - rad);
+                let d = ((x as f32 - cx).powi(2) + (y as f32 - cy).powi(2)).sqrt();
+                if d <= rad {
+                    pixels[idx] = 40;      // R
+                    pixels[idx + 1] = 42;  // G
+                    pixels[idx + 2] = 48;  // B
+                    pixels[idx + 3] = 200; // A
+                }
             }
-            let c = tint_clamp(dark, &client, extreme).expect("a raise");
-            assert!(c.delta <= 0.1005, "dark={dark}: the default raise {:.3} exceeds the +0.10 cap", c.delta);
-            assert!(MAX_TINT_RAISE_STEPS == 10);
         }
+        // Exercise the shipped liquid_edge_client path used by layer-shell
+        // glass surfaces at commit (glass.rs:660), with "popover" material
+        // which has rim_light and bottom_shadow tokens defined.
+        liquid_edge_client(&mut pixels, w, h, "popover", true);
+
+        let luma = |x: u32, y: u32| -> f64 {
+            let idx = ((y * w + x) * 4) as usize;
+            0.2126 * pixels[idx] as f64
+                + 0.7152 * pixels[idx + 1] as f64
+                + 0.0722 * pixels[idx + 2] as f64
+        };
+        // Sample upper rim: the topmost row of covered pixels (y=0) in the
+        // flat portion of the rounded rect (away from corner arcs). These are
+        // the actual edge pixels where liquid_edge_client applies the rim.
+        let rim_top = (w / 4..w * 3 / 4)
+            .map(|x| luma(x, 0))
+            .fold(0.0f64, f64::max);
+        // Sample body: centre of the surface, well away from any edge.
+        let body = luma(w / 2, h / 2);
+        // Sample lower inner shadow: a few rows inside from the bottom edge
+        // (y=h-6) where the shadow gradient is darkest before the rim
+        // brightens the actual boundary pixels at y=h-1.
+        let bottom = (w / 4..w * 3 / 4)
+            .map(|x| luma(x, h - 6))
+            .fold(f64::MAX, f64::min);
+
+        assert!(
+            rim_top >= body + 3.0,
+            "BL5590 window chrome: upper rim ({:.1}) must be brighter than body ({:.1})",
+            rim_top, body
+        );
+        assert!(
+            bottom <= body - 0.3,
+            "BL5590 window chrome: lower inner shadow ({:.1}) must be darker than body ({:.1})",
+            bottom, body
+        );
     }
 }

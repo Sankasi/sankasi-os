@@ -66,8 +66,8 @@ fn bl5128_accept_and_decline_clear_the_auto_dismiss_clock() {
 fn bl5128_documents_sidebar_draws_folder_artwork() {
  use crate::sidebar;
  // BL5206/BL5291 replaced the special colour SVG with flat symbolic glyphs for every place.
- assert_eq!(sidebar::icon_name_for_place("Documents"), "folder-documents-symbolic",
- "BL5128/BL5291: Documents maps to the symbolic folder-documents glyph");
+ assert_eq!(sidebar::icon_name_for_place("Documents"), "document-symbolic",
+ "BL5128/BL5291: Documents maps to the document-symbolic sheet glyph (BL9040 supersedes the folder shape: it was twice the ink of its neighbours)");
  let src = include_str!("sidebar.rs");
  assert!(src.contains("\"Documents\" => \"blue\""),
  "BL5128: Documents keeps the blue hue (distinct from Home's emerald)");

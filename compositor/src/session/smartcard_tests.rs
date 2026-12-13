@@ -348,9 +348,15 @@ fn bl1216_a_card_replaces_the_password_field_and_the_unlock_button_in_the_frame(
     state.active_user = "tester".into();
     state.session_lock_state = SessionLockState::Locked;
     let plain = crate::shell::lock_frame(&state, w, h, 1);
-    // the Unlock button's centre is the accent
-    let unlock = px_at(&plain, w, 560, 590);
-    assert!(unlock[2] > 200 && unlock[0] < 130, "the password card has the accent Unlock button, got {unlock:?}");
+    // BL5142 replaced the Unlock button with the arrow button inside the password capsule: the card replaces the capsule and its arrow
+    let cap = crate::shell::lock_fingerprint_paint::field_rect(w, h, 1.0);
+    let (ax, ay) = ((cap.0 + cap.2 - 8.0 - 16.0) as u32, (cap.1 + cap.3 / 2.0) as u32);
+    let white = |f: &[u8], x0: u32, x1: u32| -> usize {
+        (cap.1 as u32..(cap.1 + cap.3) as u32).flat_map(|y| (x0..x1).map(move |x| (x, y))).filter(|&(x, y)| px_at(f, w, x, y).iter().all(|c| *c >= 240)).count()
+    };
+    let (mid0, mid1) = (w / 2 - 40, w / 2 + 40);
+    let arrow = px_at(&plain, w, ax, ay);
+    assert!(white(&plain, mid0, mid1) < 10, "the password capsule has nothing white in its middle");
 
     let t = Instant::now();
     state.lock_prompt.card = pin_ready(t);
@@ -358,13 +364,9 @@ fn bl1216_a_card_replaces_the_password_field_and_the_unlock_button_in_the_frame(
         state.lock_prompt.card.type_char(c, t);
     }
     let pin = crate::shell::lock_frame(&state, w, h, 1);
-    let now_unlock = px_at(&pin, w, 560, 590);
-    assert_ne!(now_unlock, unlock, "no Unlock button on the PIN card");
-    // four 12 px dots in the primary colour, 18 px apart, centred in the 200 x 36 field (top 508)
-    let dot = px_at(&pin, w, 613, 526);
-    assert!(dot[0] > 220 && dot[1] > 220 && dot[2] > 220, "a filled white dot, got {dot:?}");
-    let gap = px_at(&pin, w, 622, 526);
-    assert!(gap[0] < 200, "the gap between two dots is the field, got {gap:?}");
+    assert_ne!(px_at(&pin, w, ax, ay), arrow, "no arrow button on the PIN card");
+    // four 12 px dots in the primary colour, 18 px apart, centred in the 200 x 36 field: white ink in the middle of the capsule's row
+    assert!(white(&pin, mid0, mid1) > 100, "the PIN dots are white: {} px", white(&pin, mid0, mid1));
 }
 
 #[test]

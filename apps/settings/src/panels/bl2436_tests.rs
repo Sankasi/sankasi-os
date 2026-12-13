@@ -40,7 +40,7 @@ fn bl2437_restart_and_shut_down_labels_use_text_destructive_and_suspend_keeps_th
         assert_eq!(destructive, if theme.dark { [0xD9, 0x4F, 0x4F] } else { [0xAB, 0x22, 0x22] });
         assert_eq!(ink_of("Restart"), destructive);
         assert_eq!(ink_of("Shut Down"), destructive);
-        assert_eq!(ink_of("Suspend"), theme.fg);
+        assert!(ink_of("Suspend") == theme.fg || ink_of("Suspend") == [255, 255, 255], "Suspend keeps a body ink (the primary label may be white, BL5458)"); // BL9005
     }
     crate::tenv::remove_var("XDG_CONFIG_HOME");
 }

@@ -240,6 +240,37 @@ float cover(float p, float a, float b, float sigma) {
     float k = 1.41421356 * sigma;
     return 0.5 * (erf_((p - a) / k) - erf_((p - b) / k));
 }
+
+// BL5612: the layer's shadow of the plain rectangle minus the blur of the four missing corner pieces (what the corners' rounding
+// takes away), as the CPU's `build_shadow_mask` does: without it the cut-out corner boxes keep the rectangle's full shadow, a dark
+// rectangular halo outside the arc. The missing piece of each corner is summed row by row: per row a span 0..xa of the corner.
+float corner_missing(vec2 p, float oy, float sigma) {
+    float w = u_frame.z;
+    float h = u_frame.w;
+    float R = min(u_rad, 0.5 * min(w, h));
+    if (R < 0.5) {
+        return 0.0;
+    }
+    float reach = R + 4.5 * sigma + 2.0;
+    float tot = 0.0;
+    for (int c = 0; c < 4; c++) {
+        float fx = (c == 1 || c == 3) ? -1.0 : 1.0;
+        float fy = (c >= 2) ? -1.0 : 1.0;
+        vec2 q = vec2(fx > 0.0 ? p.x : w - p.x, fy > 0.0 ? p.y - oy : h + oy - p.y);
+        if (q.x < -reach || q.x > reach || q.y < -reach || q.y > reach) {
+            continue;
+        }
+        for (int j = 0; j < 64; j++) {
+            if (float(j) >= R) {
+                break;
+            }
+            float dy = R - float(j) - 0.5;
+            float xa = R - sqrt(max(R * R - dy * dy, 0.0));
+            tot += cover(q.x, 0.0, xa, sigma) * cover(q.y, float(j), float(j) + 1.0, sigma);
+        }
+    }
+    return tot;
+}
 void main() {
     vec2 p = v_px - u_frame.xy;
     vec2 ip = floor(p);
@@ -262,7 +293,8 @@ void main() {
         vec3 L = u_lay[l];
         float col = cover(p.x, 0.0, u_frame.z, L.y);
         float row = L.z * cover(p.y, L.x, u_frame.w + L.x, L.y);
-        keep *= 1.0 - row * col;
+        float v = max(row * col - L.z * corner_missing(p, L.x, L.y), 0.0);
+        keep *= 1.0 - v;
     }
     float a = floor((1.0 - keep) * 255.0 + 0.5) / 255.0 * u_str;
     gl_FragColor = vec4(1.0 - a + a * u_tint, 1.0);
@@ -296,6 +328,51 @@ uniform vec3 u_lay[4];     // per layer: y offset, sigma, alpha
 // The 16-bit value is (high * 256 + low) / 65535 with both bytes read as 0..1: that is high * (255 / 256) + low * (1 / 257). It is
 // written as two multiplies, not as `(high * 256.0 + low) * (255.0 / 65535.0)`: Mesa's GLSL optimiser (llvmpipe, 25.0) dropped the
 // whole shader tail after that form (no uniform but the vertex ones stayed active), so the profile shadow drew nothing.
+float erf_(float x) {
+    float sg = x < 0.0 ? -1.0 : 1.0;
+    float a = abs(x);
+    float t = 1.0 / (1.0 + 0.3275911 * a);
+    float y = 1.0 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * exp(-a * a);
+    return sg * y;
+}
+float cover(float p, float a, float b, float sigma) {
+    if (sigma < 0.01) {
+        return (p >= a && p < b) ? 1.0 : 0.0;
+    }
+    float k = 1.41421356 * sigma;
+    return 0.5 * (erf_((p - a) / k) - erf_((p - b) / k));
+}
+
+// BL5612: the layer's shadow of the plain rectangle minus the blur of the four missing corner pieces (what the corners' rounding
+// takes away), as the CPU's `build_shadow_mask` does: without it the cut-out corner boxes keep the rectangle's full shadow, a dark
+// rectangular halo outside the arc. The missing piece of each corner is summed row by row: per row a span 0..xa of the corner.
+float corner_missing(vec2 p, float oy, float sigma) {
+    float w = u_frame.z;
+    float h = u_frame.w;
+    float R = min(u_rad, 0.5 * min(w, h));
+    if (R < 0.5) {
+        return 0.0;
+    }
+    float reach = R + 4.5 * sigma + 2.0;
+    float tot = 0.0;
+    for (int c = 0; c < 4; c++) {
+        float fx = (c == 1 || c == 3) ? -1.0 : 1.0;
+        float fy = (c >= 2) ? -1.0 : 1.0;
+        vec2 q = vec2(fx > 0.0 ? p.x : w - p.x, fy > 0.0 ? p.y - oy : h + oy - p.y);
+        if (q.x < -reach || q.x > reach || q.y < -reach || q.y > reach) {
+            continue;
+        }
+        for (int j = 0; j < 64; j++) {
+            if (float(j) >= R) {
+                break;
+            }
+            float dy = R - float(j) - 0.5;
+            float xa = R - sqrt(max(R * R - dy * dy, 0.0));
+            tot += cover(q.x, 0.0, xa, sigma) * cover(q.y, float(j), float(j) + 1.0, sigma);
+        }
+    }
+    return tot;
+}
 float edge_term(float u, int l) {
     float ux = (u + u_R) / u_pw;
     vec4 v = texture2D(u_prof, vec2(ux, 0.25)) * 0.99609375 + texture2D(u_prof, vec2(ux, 0.75)) * 0.00389105058;
@@ -327,7 +404,8 @@ void main() {
             if (float(l) < u_n) {
                 float c = edge_term(px, l) - edge_term(px - u_frame.z, l);
                 float r = u_lay[l].z * (edge_term(py - u_lay[l].x, l) - edge_term(py - u_frame.w - u_lay[l].x, l));
-                keep *= 1.0 - r * c;
+                float v = max(r * c - u_lay[l].z * corner_missing(vec2(px, py), u_lay[l].x, u_lay[l].y), 0.0);
+                keep *= 1.0 - v;
             }
         }
     }

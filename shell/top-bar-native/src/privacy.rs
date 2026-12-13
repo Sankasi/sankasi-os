@@ -91,6 +91,33 @@ pub trait Run {
 }
 
 /// The real thing: spawn the program.
+/// BL9057: a long-running helper the bar starts (`pw-dump -m`, which streams for as long as it is read): null stdin and stderr, and
+/// tied to the thread that started it with PR_SET_PDEATHSIG, so it is killed when the bar ends however it ends (a test kills the bar with
+/// SIGKILL, which no destructor sees: the stream used to be left running, one more on the build host per test). Dropping the guard kills
+/// and reaps it. (Not a process group of its own: a group kill of the bar must reach it too.)
+pub struct Tied(pub std::process::Child);
+impl Drop for Tied {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// Spawn `cmd` as a [`Tied`] child of the calling thread.
+pub fn spawn_tied(cmd: &mut std::process::Command) -> std::io::Result<Tied> {
+    use std::os::unix::process::CommandExt;
+    cmd.stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+    unsafe {
+        cmd.pre_exec(|| {
+            if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL, 0, 0, 0) != 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    cmd.spawn().map(Tied)
+}
+
 pub struct Spawn;
 impl Run for Spawn {
     fn run(&mut self, program: &str, args: &[&str]) -> Option<String> {
@@ -353,5 +380,41 @@ mod tests {
             ["/org/freedesktop/GeoClue2/Client/1", "/org/freedesktop/GeoClue2/Client/2"]
         );
         assert_eq!(parse_busctl_string("s \"org.gnome.Maps\"\n").as_deref(), Some("org.gnome.Maps"));
+    }
+}
+
+#[cfg(test)]
+mod bl9057_tests {
+    fn alive(pid: u32) -> bool {
+        std::fs::read_to_string(format!("/proc/{pid}/stat"))
+            .map(|s| s.rsplit_once(')').is_some_and(|(_, r)| !r.trim_start().starts_with('Z')))
+            .unwrap_or(false)
+    }
+
+    /// BL9057: a tied helper does not outlive the thread that started it (the bar's privacy thread: the bar), and dropping its guard ends
+    /// it: the count of live helpers is back to 0 both ways.
+    #[test]
+    fn bl9057_a_tied_helper_ends_with_its_thread_and_with_its_guard() {
+        // the thread that starts it ends: the helper goes with it, without anyone killing it
+        let pid = std::thread::spawn(|| {
+            let t = super::spawn_tied(std::process::Command::new("sleep").arg("60")).expect("sleep runs");
+            let pid = t.0.id();
+            std::mem::forget(t); // no guard: only the death signal can end it
+            pid
+        })
+        .join()
+        .unwrap();
+        let t0 = std::time::Instant::now();
+        while alive(pid) && t0.elapsed() < std::time::Duration::from_secs(5) {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        // a reparented child is reaped by init or the subreaper; a zombie of ours would still read as not alive
+        assert!(!alive(pid), "the helper (pid {pid}) died with the thread that started it");
+        // the guard
+        let t = super::spawn_tied(std::process::Command::new("sleep").arg("60")).expect("sleep runs");
+        let pid = t.0.id();
+        assert!(alive(pid));
+        drop(t);
+        assert!(!alive(pid), "dropping the guard kills and reaps the helper");
     }
 }

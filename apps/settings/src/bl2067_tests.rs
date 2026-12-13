@@ -38,7 +38,7 @@ fn bl2067_every_pane_fits_the_detail_area_at_three_widths_expanded_and_collapsed
                         let nested = |o: &hits::Hit, i: &hits::Hit| i.x >= o.x && i.y >= o.y && i.x + i.w <= o.x + o.w && i.y + i.h <= o.y + o.h;
                         // a control drawn on its own row is the row's inner target, not an overlap
                         if overlap(a, b) && a.act != b.act && !nested(a, b) && !nested(b, a) {
-                            problems.push(format!("{name}: {:?} overlaps {:?}", a.act, b.act));
+                            problems.push(format!("{name}: {:?} ({},{},{},{}) overlaps {:?} ({},{},{},{})", a.act, a.x, a.y, a.w, a.h, b.act, b.x, b.y, b.w, b.h));
                         }
                     }
                 }
@@ -55,5 +55,5 @@ fn bl2067_every_pane_fits_the_detail_area_at_three_widths_expanded_and_collapsed
     layout::set_sidebar_collapsed(false);
     problems.sort();
     problems.dedup();
-    assert!(problems.is_empty(), "{} layout problems:\n{}", problems.len(), problems.iter().take(60).cloned().collect::<Vec<_>>().join("\n"));
+    assert!(problems.is_empty(), "{} layout problems:\n{}", problems.len(), problems.iter().take(400).cloned().collect::<Vec<_>>().join("\n"));
 }

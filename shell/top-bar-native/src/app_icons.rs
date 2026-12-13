@@ -458,7 +458,15 @@ impl IconCache {
     /// As [`IconCache::get`], but an entry whose icon cannot be found (xterm, a package without artwork) gets the theme's
     /// generic application icon instead of an empty tile.
     pub fn get_or_generic(&mut self, icon: &str, app_id: &str, px: u32) -> Option<&Pixmap> {
-        if self.get(icon, app_id, px).is_some() {
+        // BL9012 (loop 64, "XTerm icons are unusually dark"): an icon whose only artwork is a legacy XPM (xterm and uxterm on Debian) is a dark
+        // 48 px bitmap from another era, so it gets the flat colourful category tile like an app without artwork instead
+        let legacy_xpm = [icon, app_id].iter().filter(|n| !n.is_empty()).any(|n| {
+            match sankasi_app_discovery::resolve_icon(n) {
+                Some(p) => p.extension().is_some_and(|e| e.eq_ignore_ascii_case("xpm")),
+                None => sankasi_app_discovery::resolve_xpm(n, px).is_some(),
+            }
+        });
+        if !legacy_xpm && self.get(icon, app_id, px).is_some() {
             return self.map.get(&(format!("{icon}\u{1}{app_id}"), px)).and_then(|o| o.as_ref());
         }
         // no usable artwork: BL4935 - the flat colourful category tile of the shared icon system

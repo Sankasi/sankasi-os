@@ -21,15 +21,36 @@ pub(crate) fn render_shipped(panel: usize, w: u32, h: u32, scale: f32, dark: boo
 
 const SIZES: [(u32, u32, f32); 3] = [(1920, 1080, 1.0), (1280, 800, 1.0), (900, 508, 2.0)];
 
-fn panes() -> [(&'static str, usize); 3] {
+fn panes() -> [(&'static str, usize); 7] {
     [
         ("display", crate::tests::pane_index(|p| matches!(p, Panel::Display))),
         ("sound", crate::tests::pane_index(|p| matches!(p, Panel::Sound))),
         ("appearance", crate::tests::pane_index(|p| matches!(p, Panel::Appearance))),
+        // BL5297 / BL5300 / BL5301 / BL5302: the rest of the Settings pages share the same checks
+        ("network", crate::tests::pane_index(|p| matches!(p, Panel::Network))),
+        ("wallpaper", crate::tests::pane_index(|p| matches!(p, Panel::Wallpaper))),
+        ("keyboard", crate::tests::pane_index(|p| matches!(p, Panel::Keyboard))),
+        ("power", crate::tests::pane_index(|p| matches!(p, Panel::Power))),
     ]
 }
 
+/// Every text run of the pane's own frame (`draw_frame`: the pane and its sidebar, in one coordinate space), as (text, x, top, w, h).
 fn boxes_of(panel: usize, w: u32, h: u32, s: f32, dark: bool) -> Vec<(String, i32, i32, i32, i32)> {
+    let theme = if dark { Theme::dark() } else { Theme::light() };
+    let mut font = FontCache::new(13.0);
+    let mut icons = IconCache::new();
+    let mut buf = Renderer::new_scaled_f(w, h, s);
+    let mut state = SettingsState::new();
+    state.set_active_panel(panel);
+    let mut fm = FocusManager::new();
+    sankasi_toolkit::text::text_run_log_start();
+    draw_frame(&mut buf, &theme, &mut font, &mut icons, &state, &mut fm);
+    // the pane only: the sidebar (x < 240) is a separate component with its own tests
+    sankasi_toolkit::text::text_run_log_take().into_iter().filter(|b| b.1 >= 240 && !b.0.is_empty() && b.3 > 0).collect()
+}
+
+/// The text the panels' own `draw_text` drew in the unified window (the pane's frame), (text, x, y, w, h).
+fn panel_boxes_unified(panel: usize, w: u32, h: u32, s: f32, dark: bool) -> Vec<(String, i32, i32, i32, i32)> {
     crate::panels::TEXT_BOXES.with(|b| b.borrow_mut().clear());
     let _ = render_shipped(panel, w, h, s, dark);
     crate::panels::TEXT_BOXES.with(|b| b.borrow().clone())
@@ -53,6 +74,11 @@ fn bl5295_5298_5299_no_text_boxes_overlap_on_display_sound_appearance() {
                         let oy = (a.2 + a.4).min(b.2 + b.4) - a.2.max(b.2);
                         // 2 px of slack: line boxes include the font's full ascent/descent, glyphs do not
                         assert!(!(ox > 2 && oy > 2), "{name} {w}x{h} dark={dark}: \"{}\" {:?} overlaps \"{}\" {:?}", a.0, (a.1, a.2, a.3, a.4), b.0, (b.1, b.2, b.3, b.4));
+                        // on one text line two runs never touch: at least 3 px between them (tab labels and their counts, values and units)
+                        if (a.2 - b.2).abs() <= 2 {
+                            let gap = (b.1 - (a.1 + a.3)).max(a.1 - (b.1 + b.3));
+                            assert!(gap >= 3, "{name} {w}x{h} dark={dark}: \"{}\" {:?} touches \"{}\" {:?} on one line (gap {gap})", a.0, (a.1, a.2, a.3, a.4), b.0, (b.1, b.2, b.3, b.4));
+                        }
                     }
                 }
             }
@@ -66,11 +92,11 @@ fn bl5295_5298_5299_first_heading_clears_the_subtitle() {
     let below_subtitle = layout::ROW_H + crate::host::header::DESCRIPTION_LINE_DROP + 6 + 12;
     for (name, panel) in panes() {
         for (w, h, s) in SIZES {
-            let boxes = boxes_of(panel, w, h, s, true);
-            // (a box above y = 24 is a title-row control, not pane content)
+            let boxes = panel_boxes_unified(panel, w, h, s, true);
+            // (a box above y = 24 in the frame is a title-row control, not pane content)
             let fb = boxes.iter().filter(|b| b.1 >= 240 && b.2 >= 24).min_by_key(|b| b.2).unwrap();
             let first = fb.2 + layout::ROW_H;
-            assert!(first >= below_subtitle, "{name} {w}: the first text {:?} is at {first}, the subtitle ends by {below_subtitle}; first five: {:?}", fb, { let mut v = boxes.iter().filter(|b| b.1 >= 240).cloned().collect::<Vec<_>>(); v.sort_by_key(|b| b.2); v.truncate(5); v });
+            assert!(first >= below_subtitle, "{name} {w}: the first text {:?} is at {first}, the subtitle ends by {below_subtitle}", fb);
         }
     }
 }
@@ -142,3 +168,35 @@ fn bl5295_5298_5299_footer_clearance_band_does_not_cut_into_the_sidebar() {
     // a sidebar pixel in the clearance rows (inside the sidebar, left of the pane) is the same as the sidebar pixel just above the band
     assert_eq!(at(300, band_top + 4), at(300, band_top - 2), "the clearance band must not paint over the sidebar");
 }
+
+/// BL5297: the Network pane's groups hang apart: the status card, the Diagnostics card (as drawn, 8 px gutters between its rows, summary and
+/// Copy link included), the Airplane Mode card and the Wired Connection block, each with its heading 16 px clear of the card above.
+#[test]
+fn bl5297_network_groups_do_not_intersect() {
+    for diag in [false, true] {
+        let (diag_top, airplane_top, wired_top) = crate::panels::network_group_offsets(diag);
+        let status_bottom = 64; // the status card is 64 px tall at the pane origin
+        assert!(diag_top - crate::panels::section_h() >= status_bottom + 16, "Diagnostics heading clears the status card by 16 px");
+        let diag_bottom = diag_top + crate::panels::network_diag_card_h() as i32;
+        assert!(airplane_top - crate::panels::section_h() >= diag_bottom + 16, "Airplane Mode heading clears the Diagnostics card (bottom {diag_bottom}) by 16 px");
+        assert!(wired_top >= airplane_top + 56 + 16, "Wired Connection clears the Airplane Mode card");
+    }
+}
+
+/// BL5301: the Delay and Rate readouts share one right-aligned column inside the card, and Remove sits beside Add Source.
+#[test]
+fn bl5301_keyboard_readouts_share_a_right_aligned_column() {
+    let (_, kb) = panes()[5];
+    for (w, h, s) in SIZES {
+        let boxes = boxes_of(kb, w, h, s, true);
+        let ms = boxes.iter().find(|b| b.0.ends_with(" ms")).expect("delay readout");
+        let rate = boxes.iter().find(|b| b.0.ends_with("chars/s")).expect("rate readout");
+        assert!(((ms.1 + ms.3) - (rate.1 + rate.3)).abs() <= 1, "{w}: both readouts end on the same x ({} vs {})", ms.1 + ms.3, rate.1 + rate.3);
+        let add = boxes.iter().find(|b| b.0 == "Add Source").expect("Add Source");
+        let rem = boxes.iter().find(|b| b.0 == "Remove").expect("Remove");
+        assert!(rem.1 > add.1 && rem.1 - (add.1 + add.3) < 60, "{w}: Remove is next to Add Source ({} after {})", rem.1, add.1 + add.3);
+    }
+}
+
+
+

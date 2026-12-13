@@ -48,7 +48,8 @@ fn bl2848_the_leaf_is_in_the_bar_only_while_the_saver_is_on_immediately_left_of_
     assert_eq!(leaf.1, 32.0, "a 32 px hit target (BL4395)");
     assert!(leaf.0 + leaf.1 <= user.0 + 0.5, "left of the user avatar");
     assert!(power.0 + power.1 <= leaf.0 + 0.5, "the Power item is left of the leaf: order from the right edge ... User, Battery saver, Power, Volume");
-    assert!((leaf.0 - (power.0 + power.1)).abs() < 12.0, "immediately: only the bar's own gap between them");
+    // BL5502: group gap increased from 8 to 12 px (astra29/desktop-status-spacing).
+ assert!((leaf.0 - (power.0 + power.1) - 12.0).abs() < 1.0, "immediately: 12 px bar gap between them");
     // the right-anchored items (Show Desktop, the clock, the avatar) do not move when it appears
     for kind in [|e: &Element| matches!(e, Element::DateTime(_)), |e: &Element| matches!(e, Element::User), |e: &Element| matches!(e, Element::ShowDesktop)] {
         assert_eq!(at(&on, kind), at(&off, kind), "anchored to the right edge");

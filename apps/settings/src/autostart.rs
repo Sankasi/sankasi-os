@@ -22,6 +22,11 @@ pub struct AutostartItem {
     pub user_created: bool,
 }
 
+/// BL9005: write one autostart entry file (the Windows VM pane's start-at-login entry goes through here, so panes never write files themselves).
+pub fn write_entry(path: &Path, content: &str) -> io::Result<()> {
+    std::fs::write(path, content)
+}
+
 /// The user's autostart directory: `$XDG_CONFIG_HOME/autostart`, else `~/.config/autostart`.
 pub fn user_dir() -> PathBuf {
     crate::tenv::var("XDG_CONFIG_HOME")

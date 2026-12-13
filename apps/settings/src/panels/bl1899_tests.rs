@@ -37,7 +37,8 @@ fn bl1899_the_release_has_no_epoch_in_either_version_form_and_the_epoch_is_only_
         let dir = tempfile::tempdir().unwrap();
         fake_dpkg(dir.path(), dpkg);
         let rows = rows_drawn();
-        assert_eq!(rows[0], ("Product release".to_string(), "0.1.0".to_string()), "{dpkg}: the release reads 0.1.0");
+        // BL5304: the identity line is the build summary; the release in it reads 0.1.0 with no epoch
+        assert!(rows[0].0 == "Product release" && rows[0].1.starts_with("Sankasi OS 0.1.0 ("), "{dpkg}: the release reads 0.1.0: {:?}", rows[0]);
         assert!(rows.iter().all(|(_, v)| !v.contains("1:")), "{dpkg}: no epoch anywhere on screen: {rows:?}");
         let copied = crate::system_info::copy_text();
         assert_eq!(copied.contains("1:0.1.0"), epoch_in_copy, "{dpkg}: the epoch is in the copied identifier only: {copied}");

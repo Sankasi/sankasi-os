@@ -17,7 +17,8 @@ fn bl4345_the_about_pane_shows_the_logo_centred_above_the_identity_card() {
         let k = scale;
         // BL5200: the mark is flat 56 px, centred at x+w/2 with its top at y+8.
         // Check that non-background pixels exist in the logo zone (y+8 .. y+8+56).
-        let cx = (40.0 + 700.0 / 2.0) * k;
+        // BL5304 (LATEST 2026-12-11-2143, newer than BL4345): the mark is on the card text column (x + 24), not centred
+        let cx = (40.0 + 24.0 + 24.0) * k;
         let (x0, x1, y0, y1) = ((cx - 35.0 * k) as u32, (cx + 35.0 * k) as u32, (48.0 * k) as u32, ((48.0 + 56.0) * k) as u32);
         let bg = theme.bg;
         let n = (y0..y1).map(|y| (x0..x1).filter(|x| {

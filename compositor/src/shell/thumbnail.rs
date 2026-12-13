@@ -72,7 +72,14 @@ pub fn live_window_image(
         let row = ((y * snap.width + pad) * 4) as usize;
         pixels.extend_from_slice(&snap.pixels[row..row + (w * 4) as usize]);
     }
-    Some(ClientBufferPixels { width: w, height: h, scale: 1, pixels })
+    // BL5614 (loop #8): normalize thumbnail dimensions by the window's buffer
+    // scale so all app thumbnails represent the same logical size in the
+    // switcher preview. Without this, a Terminal rendering at 2x scale
+    // produces a thumbnail twice as large in physical pixels as a Files
+    // window at 1x, causing inconsistent visual scale across apps.
+    let buf_scale = ws.client_pixels.as_ref().map(|cb| cb.scale.max(1)).unwrap_or(1);
+    let (lw, lh) = (w / buf_scale, h / buf_scale);
+    Some(ClientBufferPixels { width: lw, height: lh, scale: 1, pixels })
 }
 
 #[cfg(test)]

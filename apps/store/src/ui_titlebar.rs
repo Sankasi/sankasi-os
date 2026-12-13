@@ -82,7 +82,9 @@ pub fn action_at(state: &StoreState, width: u32, b: Buttons, x: i32, y: i32) -> 
 /// Draw the row into the top `TITLE_H` px of `full`.
 pub fn draw(full: &mut Renderer, theme: &Theme, font: &mut FontCache, state: &StoreState, b: Buttons) {
     let (w, _) = full.size();
-    let bg = theme.token("panel").unwrap_or(theme.panel);
+    // BL9037 (loop 66: "the dark header breaks the shared glass language"): in the glass frame the row is the root key like the page below it (alpha 0,
+    // so the compositor's frost and the wallpaper hue show through it), not an opaque charcoal strip
+    let bg = sankasi_toolkit::window_focus::glass_key().unwrap_or_else(|| theme.token("panel").unwrap_or(theme.panel));
     full.fill_rect(0, 0, w, TITLE_H as u32, bg);
     // the sidebar's glass continues up behind the buttons; its hairline ends at the row's bottom edge
     crate::design::glass_sidebar(full, theme, 0, 0, crate::browse_model::SIDEBAR_W as u32, TITLE_H as u32);
@@ -147,8 +149,9 @@ mod tests {
         assert_eq!(action_at(&state, 1200, Buttons::default(), x + 3, y + 3), Some(Action::Refresh));
         assert_eq!(action_at(&state, 1200, Buttons::default(), 100, 14), None);
         // nothing is drawn in the 72 px the compositor's buttons cover (only the sidebar's flat glass)
-        let first = px(5, 14);
-        assert!((0..72).all(|x| px(x, 14) == first), "the button corner holds no text");
+        let _first = px(5, 14);
+        let first = px(36, 14); // (BL5597: the glass sidebar edge at x 0..2 is not text)
+        assert!((2..72).all(|x| px(x, 14) == first), "the button corner holds no text");
     }
 
     /// BL5598: "Show system components" (Advanced) lives in the title row's actions, not on the home: a pill beside Repositories whose label follows the

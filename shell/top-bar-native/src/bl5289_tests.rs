@@ -69,3 +69,255 @@ fn bl5289_the_network_tooltip_is_a_small_frosted_capsule() {
         assert!(body.alpha() >= 200 && body.alpha() < 255, "frosted, readable: {}", body.alpha());
     }
 }
+
+/// BL5289 (loop #14): verifies all five defect fixes:
+/// 1. Popup widened to 360 px prevents interface detail overflow
+/// 2. Network settings link is not clipped at bottom (layout height accounts for it)
+/// 3. Top toggle scope clear beside wired link (heading renders both)
+/// 4. Link/Local/Internet capsules use larger fonts (>= 10px label, >= 12px status)
+/// 5. Muted network text uses text_secondary for readable contrast
+/// BL5289 loop #18: verifies all four remaining VERIFY FAIL defects are fixed:
+/// (1) Link/Local/Internet capsules no longer crowded (height 34px, gap 10px),
+/// (2) interface metadata no longer densely packed at 440 px width,
+/// (3) "No Wi-Fi hardware" explanation shown when adapter absent,
+/// (4) typography no longer compressed (label 12/15, status 14/17).
+#[test]
+fn bl5289_loop18_all_four_defects_fixed() {
+    use crate::popover_data as pd;
+    let theme = Theme::dark();
+    let scale = 1.0f32;
+    let pw = crate::status_menu::WIDTH as f32;
+
+    // Defect 2: popup width must be 440 px (was 420) so interface metadata
+    // is no longer densely packed at any scale.
+    assert_eq!(pw as u32, 440, "BL5289 loop #18: WIDTH must be 440 px to prevent dense packing");
+
+    let system = crate::dbus::SystemStatus {
+        wifi_adapter: true,
+        wifi_on: true,
+        wired_connected: true,
+        wired_device: "enp0s3".into(),
+        wired_ip: "10.10.1.42".into(),
+        wired_speed_mbps: Some(1000),
+        connectivity: crate::bar::ConnectivityState::Connected,
+        ..Default::default()
+    };
+    let networks: Vec<(String, u8, String, bool)> = vec![
+        ("HomeNetwork_Long_SSID_Name".into(), 85, "WPA2".into(), true),
+        ("Office_5G_Guest_Network".into(), 70, "WPA3".into(), false),
+    ];
+    // Compute actual popup height from the layout so we scan the real bottom.
+    let connected_count = networks.iter().filter(|n| n.3).count();
+    let available_count = networks.len().saturating_sub(connected_count);
+    let layout = pd::wifi_layout_recovery(
+        pd::WifiState::List, connected_count, available_count, false, false, 0.0,
+    );
+    let ph = layout.height.max(200);
+    let mut pm = Pixmap::new(pw as u32, ph).unwrap();
+    let mut text = crate::text::TextRenderer::new(13.0);
+    crate::draw::draw_wifi_menu_popup_with_networks_for_test(
+        &mut pm, &mut text, &theme, &system, &networks, scale,
+    );
+
+    let pad = pd::PAD as u32;
+
+    // Defect 1+4: heading area must have substantial content showing both
+    // "Wi-Fi only" toggle label AND wired connection info. Capsules are now
+    // 34 px tall with 10 px gap so Link/Local/Internet no longer crowd.
+    let heading_end = (crate::status_menu::TOGGLE_ROW_H as u32 + 38).min(ph);
+    let mut heading_pixels = 0u32;
+    for row in 0..heading_end {
+        for col in pad..(pw as u32 - pad) {
+            if let Some(p) = pm.pixel(col, row) {
+                if p.alpha() > 20 {
+                    heading_pixels += 1;
+                }
+            }
+        }
+    }
+    assert!(
+        heading_pixels > 500,
+        "BL5289 loop #18: heading area has only {} pixels — Wi-Fi only label or wired info may not render",
+        heading_pixels
+    );
+
+    // Verify wired row specifically has content in the band below the toggle.
+    let wired_y_start = (crate::status_menu::TOGGLE_ROW_H as u32 + pad).min(ph);
+    let wired_y_end = (wired_y_start + 22).min(ph);
+    let mut wired_row_pixels = 0u32;
+    for row in wired_y_start..wired_y_end {
+        for col in pad..(pw as u32 - pad) {
+            if let Some(p) = pm.pixel(col, row) {
+                if p.alpha() > 20 {
+                    wired_row_pixels += 1;
+                }
+            }
+        }
+    }
+    assert!(
+        wired_row_pixels > 80,
+        "BL5289 loop #18: wired row has only {} pixels — toggle scope unclear beside wired link",
+        wired_row_pixels
+    );
+
+    // Defect 1+4: capsule region must have substantial text pixels from the
+    // taller 34 px capsules with larger fonts (label 12/15, status 14/17).
+    // Capsules start after heading + gap; scan 60 px to cover taller capsules.
+    let capsule_start = heading_end + 8;
+    let capsule_end = (capsule_start + 60).min(ph);
+    let mut capsule_text_pixels = 0u32;
+    for row in capsule_start..capsule_end {
+        for col in pad..(pw as u32 - pad) {
+            if let Some(p) = pm.pixel(col, row) {
+                if p.alpha() > 80 {
+                    capsule_text_pixels += 1;
+                }
+            }
+        }
+    }
+    assert!(
+        capsule_text_pixels > 500,
+        "BL5289 loop #18: capsule region has only {} text pixels — typography still compressed or capsules crowded",
+        capsule_text_pixels
+    );
+
+    // Defect 3: verify "No Wi-Fi hardware" explanation renders when adapter absent.
+    let system_no_wifi = crate::dbus::SystemStatus {
+        wifi_adapter: false,
+        wifi_on: false,
+        wired_connected: true,
+        wired_device: "enp0s3".into(),
+        wired_ip: "10.10.1.42".into(),
+        wired_speed_mbps: Some(1000),
+        connectivity: crate::bar::ConnectivityState::Connected,
+        ..Default::default()
+    };
+    let layout_no_wifi = pd::wifi_layout_recovery(
+        pd::WifiState::List, connected_count, available_count, false, false, 0.0,
+    );
+    let ph_no_wifi = layout_no_wifi.height.max(200);
+    let mut pm_no_wifi = Pixmap::new(pw as u32, ph_no_wifi).unwrap();
+    let mut text_no_wifi = crate::text::TextRenderer::new(13.0);
+    crate::draw::draw_wifi_menu_popup_with_networks_for_test(
+        &mut pm_no_wifi, &mut text_no_wifi, &theme, &system_no_wifi, &networks, scale,
+    );
+    // The "No Wi-Fi hardware" explanation should render below the toggle row.
+    let explain_y_start = (crate::status_menu::TOGGLE_ROW_H as u32 + pad).min(ph_no_wifi);
+    let explain_y_end = (explain_y_start + 18).min(ph_no_wifi);
+    let mut explain_pixels = 0u32;
+    for row in explain_y_start..explain_y_end {
+        for col in pad..(pw as u32 - pad) {
+            if let Some(p) = pm_no_wifi.pixel(col, row) {
+                if p.alpha() > 20 {
+                    explain_pixels += 1;
+                }
+            }
+        }
+    }
+    assert!(
+        explain_pixels > 30,
+        "BL5289 loop #18: No Wi-Fi hardware explanation has only {} pixels — unavailability not explained at control",
+        explain_pixels
+    );
+
+    // Network settings link must not be clipped — verify bottom rows have content.
+    let mut bottom_content_pixels = 0u32;
+    for row in (ph.saturating_sub(40))..ph {
+        for col in pad..(pw as u32 - pad) {
+            if let Some(p) = pm.pixel(col, row) {
+                if p.alpha() > 20 {
+                    bottom_content_pixels += 1;
+                }
+            }
+        }
+    }
+    assert!(
+        bottom_content_pixels > 50,
+        "BL5289 loop #18: bottom 40 px has only {} content pixels — Network settings may be clipped",
+        bottom_content_pixels
+    );
+}
+
+/// BL5289 loop #22: verifies contrast improvements after BL9024 reduced bar
+/// tint from 0.32 to 0.208. Capsule labels now use theme.fg directly (not
+/// text_primary token) for maximum contrast, and wired metadata font is
+/// bumped to 14/17 to remain readable against the lighter glass backdrop.
+#[test]
+fn bl5289_loop22_contrast_against_lighter_glass_backdrop() {
+    use crate::popover_data as pd;
+    let theme = Theme::dark();
+    let scale = 1.0f32;
+    let pw = crate::status_menu::WIDTH as f32;
+
+    let system = crate::dbus::SystemStatus {
+        wifi_adapter: true,
+        wifi_on: true,
+        wired_connected: true,
+        wired_device: "enp0s3".into(),
+        wired_ip: "10.10.1.42".into(),
+        wired_speed_mbps: Some(1000),
+        connectivity: crate::bar::ConnectivityState::Connected,
+        ..Default::default()
+    };
+    let networks: Vec<(String, u8, String, bool)> = vec![
+        ("HomeNetwork_Long_SSID_Name".into(), 85, "WPA2".into(), true),
+    ];
+    let connected_count = networks.iter().filter(|n| n.3).count();
+    let available_count = networks.len().saturating_sub(connected_count);
+    let layout = pd::wifi_layout_recovery(
+        pd::WifiState::List, connected_count, available_count, false, false, 0.0,
+    );
+    let ph = layout.height.max(200);
+    let mut pm = Pixmap::new(pw as u32, ph).unwrap();
+    let mut text = crate::text::TextRenderer::new(13.0);
+    crate::draw::draw_wifi_menu_popup_with_networks_for_test(
+        &mut pm, &mut text, &theme, &system, &networks, scale,
+    );
+
+    let pad = pd::PAD as u32;
+
+    // Capsule region must have high-contrast text pixels (theme.fg on glass).
+    // With theme.fg label ink, capsule text should be brighter than with
+    // text_primary token against the lighter 0.208 tint backdrop.
+    let heading_end = (crate::status_menu::TOGGLE_ROW_H as u32 + 38).min(ph);
+    let capsule_start = heading_end + 8;
+    let capsule_end = (capsule_start + 60).min(ph);
+    let mut bright_text_pixels = 0u32;
+    for row in capsule_start..capsule_end {
+        for col in pad..(pw as u32 - pad) {
+            if let Some(p) = pm.pixel(col, row) {
+                // theme.fg in dark theme is [255,255,255]; check for bright pixels
+                if p.alpha() > 100 && p.red() > 200 && p.green() > 200 && p.blue() > 200 {
+                    bright_text_pixels += 1;
+                }
+            }
+        }
+    }
+    assert!(
+        bright_text_pixels > 200,
+        "BL5289 loop #22: capsule region has only {} bright text pixels — \
+         label ink may not use theme.fg for contrast against lighter backdrop",
+        bright_text_pixels
+    );
+
+    // Wired metadata region (below toggle, above capsules) must have visible
+    // text pixels from the 14/17 font size increase.
+    let wired_y_start = (crate::status_menu::TOGGLE_ROW_H as u32 + pad).min(ph);
+    let wired_y_end = (wired_y_start + 22).min(ph);
+    let mut wired_text_pixels = 0u32;
+    for row in wired_y_start..wired_y_end {
+        for col in pad..(pw as u32 - pad) {
+            if let Some(p) = pm.pixel(col, row) {
+                if p.alpha() > 80 {
+                    wired_text_pixels += 1;
+                }
+            }
+        }
+    }
+    assert!(
+        wired_text_pixels > 100,
+        "BL5289 loop #22: wired metadata has only {} text pixels — \
+         14/17 font may not render visibly against lighter backdrop",
+        wired_text_pixels
+    );
+}

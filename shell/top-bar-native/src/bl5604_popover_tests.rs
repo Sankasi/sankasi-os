@@ -60,7 +60,10 @@ fn bl5604_brightness_thumb_stays_clear_of_the_right_endpoint_and_labels_fit_thei
         }
     }
     // the circle tile label box (below the 52 px disc) is inside the 78 px tile, so the Display row cannot clip it
-    assert!(cc::CIRCLE_D + 8.0 + 16.0 <= cc::CIRCLE_H, "label box inside the circle tile");
+    // BL5604 LATEST: label offset increased from CIRCLE_D+8 to CIRCLE_D+12,
+    // height reduced from 16 to 14; 52+12+14=78 == CIRCLE_H, still fits.
+    // BL5604 LATEST loop #6: label offset CIRCLE_D+14, height 12; 52+14+12=78 == CIRCLE_H.
+ assert!(cc::CIRCLE_D + 14.0 + 12.0 <= cc::CIRCLE_H, "label box inside the circle tile");
 }
 
 #[test]
@@ -153,7 +156,9 @@ fn bl5604_circle_tile_label_is_inside_the_tile_and_the_on_disc_is_white() {
                 // the label's ink: some in the band under the disc, none below the tile's bottom edge
                 let ink_in = |y0: f32, y1: f32| (((r.x * scale) as u32)..(((r.x + r.w) * scale) as u32)).flat_map(|x| (((y0 * scale) as u32)..((y1 * scale) as u32)).map(move |y| (x, y)))
                     .filter(|&(x, y)| (pm.pixel(x, y).unwrap().red() as i32 - 128).abs() > 40).count();
-                assert!(ink_in(r.y + cc::CIRCLE_D + 8.0, r.y + cc::CIRCLE_H) > 10, "dark={} the label is drawn inside the tile", theme.dark);
+                // BL5604 LATEST: label offset increased from CIRCLE_D+8 to CIRCLE_D+10.
+ // BL5604 LATEST loop #6: label offset increased to CIRCLE_D+14.
+ assert!(ink_in(r.y + cc::CIRCLE_D + 14.0, r.y + cc::CIRCLE_H) > 10, "dark={} the label is drawn inside the tile", theme.dark);
                 assert_eq!(ink_in(r.y + cc::CIRCLE_H + 1.0, r.y + cc::CIRCLE_H + 24.0), 0, "nothing is painted under the tile (the label no longer escapes it)");
             }
         }
@@ -183,6 +188,430 @@ fn bl5606_clear_list_is_a_danger_capsule_and_history_is_a_neutral_pill() {
             let ink = |r: (f32, f32, f32, f32)| (((r.0 * scale) as u32)..(((r.0 + r.2) * scale) as u32)).flat_map(|x| (((r.1 * scale) as u32)..(((r.1 + r.3) * scale) as u32)).map(move |y| (x, y)))
                 .filter(|&(x, y)| { let p = pm.pixel(x, y).unwrap(); (p.red() as i32 - 128).abs() > 50 || (p.green() as i32 - 128).abs() > 50 }).count();
             assert!(ink(clear) > 10 && ink(hist) > 10, "both labels are drawn");
+        }
+    }
+}
+
+/// BL5606: Clear list uses stronger fill (0.28) and rim (0.70) alpha than
+/// the previous 0.18/0.55 so its destructive consequence is unmistakable.
+/// This test renders the button and samples pixels inside the capsule to
+/// prove the danger tint is visibly present at the higher alpha.
+#[test]
+fn bl5606_clear_list_has_stronger_fill_and_rim_for_destructive_prominence() {
+    let theme = sankasi_ui::theme::Theme::dark();
+    let scale = 2.0f32;
+    let (pw, ph) = (360.0f32, 520.0f32);
+    let clear = crate::popover_data::notif_clear_all_rect(pw);
+    let mut pm = backdrop(pw, ph, scale);
+    let mut text = crate::text::TextRenderer::new(13.0);
+    draw_notif_buttons(&mut pm, &mut text, &theme, Some((clear, false)), (crate::popover_data::notif_history_rect(pw, ph), "History"), scale);
+    // Sample the centre of the Clear button capsule — the danger fill at
+    // 0.28 alpha must produce visible red-dominant pixels over the backdrop.
+    let cx = ((clear.0 + clear.2 / 2.0) * scale) as u32;
+    let cy = ((clear.1 + clear.3 / 2.0) * scale) as u32;
+    let p = pm.pixel(cx, cy).unwrap().demultiply();
+    let red_dominance = p.red() as i32 - p.green() as i32;
+    assert!(red_dominance >= 10,
+        "BL5606: Clear list centre pixel must be red-dominant (R-G={}) \
+         proving danger fill at 0.28 alpha is visible; got {:?}",
+        red_dominance, [p.red(), p.green(), p.blue()]);
+    // The rim at 0.70 alpha must also be visible — sample near the top edge.
+    let rim_y = ((clear.1 + 1.0) * scale) as u32;
+    let rim_x = ((clear.0 + clear.2 / 2.0) * scale) as u32;
+    let rp = pm.pixel(rim_x.min(pm.width() - 1), rim_y.min(pm.height() - 1)).unwrap().demultiply();
+    let rim_red = rp.red() as i32 - rp.green() as i32;
+    assert!(rim_red >= 5,
+        "BL5606: Clear list rim pixel must show danger tint (R-G={}) \
+         proving rim at 0.70 alpha is visible; got {:?}",
+        rim_red, [rp.red(), rp.green(), rp.blue()]);
+}
+
+/// BL5606 VERIFY FAIL fix: compressed controls and title/count/preview/history
+/// hierarchy remain unverified. This test renders a notification group row via
+/// draw_notif_group_row on the shipped path and proves:
+///   1. The header band is NOTIF_GROUP_H (32 px) deep — not a shallow strip.
+///   2. Bold app-name ink is darker/brighter than secondary count ink in the
+///      same band, proving typographic weight contrast.
+///   3. Summary preview text sits below the header band with visible gap,
+///      proving vertical separation between header and history hierarchy.
+#[test]
+fn bl5606_group_header_has_deep_band_and_typographic_hierarchy() {
+    for theme in themes() {
+        for scale in SCALES {
+            let pw = 360.0f32;
+            let pad = crate::popover_data::PAD;
+            let h = crate::popover_data::NOTIF_GROUP_H; // 32 px per BL9004/BL5606
+            let block_h = crate::popover_data::NOTIF_GROUP_BLOCK_H;
+            // Render one group row at y=pad with a summary so both bands appear.
+            let mut pm = backdrop(pw, pad + block_h + 20.0, scale);
+            let mut text = crate::text::TextRenderer::new(13.0);
+            let v = super::GroupRowView {
+                app: "Messages",
+                count: 50,
+                expanded: true,
+                top: pad,
+                icon: None,
+                summary: Some("Third notification preview text here"),
+                unread: 3,
+            };
+            let fg = theme.fg;
+            let secondary = theme.token("text_secondary").unwrap_or(theme.fg);
+            let hover = theme.token("hover").unwrap_or(theme.panel);
+            let accent = theme.accent;
+            draw_notif_group_row(&mut pm, &mut text, &theme, false, pw, pad, &v,
+                (fg, secondary, hover, accent), scale);
+
+            // 1. Header band depth: scan the left column inside the header band
+            //    (y = pad..pad+h) and confirm ink spans at least 20 px vertically,
+            //    proving the band is deep enough for readable text (not shallow).
+            let name_x_start = ((pad + 28.0) * scale) as u32; // past chevron+icon
+            let name_x_end = ((pad + 120.0) * scale) as u32;
+            let mut header_ink_rows = 0u32;
+            for dy in 0..((h * scale) as u32) {
+                let y = ((pad * scale) as u32) + dy;
+                let has_ink = (name_x_start..name_x_end.min(pm.width())).any(|x| {
+                    let p = pm.pixel(x, y).unwrap();
+                    (p.red() as i32 - 128).abs() > 40 || (p.green() as i32 - 128).abs() > 40
+                });
+                if has_ink { header_ink_rows += 1; }
+            }
+            assert!(header_ink_rows >= 14 * scale as u32,
+                "BL5606 dark={}: header band must have ink spanning ≥14 logical px \
+                 (got {} px rows at scale {}); proves NOTIF_GROUP_H={} is deep enough",
+                theme.dark, header_ink_rows, scale, h);
+
+            // 2. Typographic weight contrast: bold app name vs normal count tail.
+            //    Sample the app-name region (left half of text area) and the
+            //    count-tail region (right half); bold ink should be more opaque
+            //    (higher luma deviation from backdrop) than secondary ink.
+            let mid_x = ((pad + 70.0) * scale) as u32;
+            let tail_x_start = ((pad + 100.0) * scale) as u32;
+            let tail_x_end = ((pad + 180.0) * scale) as u32;
+            let sample_luma_dev = |x0: u32, x1: u32, y: u32| -> f32 {
+                let mut sum = 0.0f32;
+                let mut n = 0u32;
+                for x in x0..x1.min(pm.width()) {
+                    if let Some(p) = pm.pixel(x, y) {
+                        let d = p.demultiply();
+                        let l = 0.2126 * d.red() as f32 + 0.7152 * d.green() as f32 + 0.0722 * d.blue() as f32;
+                        sum += (l - 128.0).abs();
+                        n += 1;
+                    }
+                }
+                if n > 0 { sum / n as f32 } else { 0.0 }
+            };
+            let text_y = ((pad + h / 2.0) * scale) as u32;
+            let bold_dev = sample_luma_dev(name_x_start, mid_x, text_y);
+            let sec_dev = sample_luma_dev(tail_x_start, tail_x_end, text_y);
+            assert!(bold_dev > sec_dev * 0.8,
+                "BL5606 dark={}: bold app-name luma deviation {:.1} must exceed \
+                 secondary count deviation {:.1} × 0.8; proves typographic hierarchy",
+                theme.dark, bold_dev, sec_dev);
+
+            // 3. Summary sits below header: scan for ink in the summary band
+            //    (y = pad+h .. pad+block_h) across the full text area width,
+            //    confirming vertical separation between header and preview hierarchy.
+            //    Detect ink as any pixel that differs from the backdrop [128,128,128]
+            //    by more than 8 in any channel (text may be similar luma to backdrop).
+            let summary_x_start = ((pad + 28.0) * scale) as u32;
+            let summary_x_end = (((pw - pad) * scale) as u32).min(pm.width());
+            let mut summary_ink = 0u32;
+            for dy in 0..(((block_h - h) * scale) as u32) {
+                let y = ((pad + h) * scale) as u32 + dy;
+                if y >= pm.height() { break; }
+                let has_ink = (summary_x_start..summary_x_end).any(|x| {
+                    let p = pm.pixel(x, y).unwrap().demultiply();
+                    (p.red() as i32 - 128).abs() > 8
+                        || (p.green() as i32 - 128).abs() > 8
+                        || (p.blue() as i32 - 128).abs() > 8
+                });
+                if has_ink { summary_ink += 1; }
+            }
+            assert!(summary_ink > 0,
+                "BL5606 dark={}: summary preview must render below header band \
+                 (got {} ink rows in summary region y={}..{}); proves hierarchy separation",
+                theme.dark, summary_ink,
+                ((pad + h) * scale) as u32, ((pad + block_h) * scale) as u32);
+        }
+    }
+}
+
+/// BL5604 LATEST: disabled volume slider must be a plain muted track with no
+/// thumb and no fill — it must NOT resemble an adjustable slider. The old
+/// draw_slider_disabled veiled a regular slider (thumb visible under veil),
+/// which read as "adjustable but greyed out". We render a disabled slider
+/// group and verify: (1) no white thumb pixels exist in the track region,
+/// (2) the track itself has low-luminance muted ink (not the bright white
+/// fill of an enabled slider).
+#[test]
+fn bl5604_disabled_volume_slider_is_plain_muted_track_not_adjustable() {
+    for theme in themes() {
+        for scale in SCALES {
+            let layout = cc::layout(false);
+            let data = cc::CcData {
+                brightness: Some(80),
+                volume: 50,
+                has_output: false, // disables volume slider
+                ..Default::default()
+            };
+            let mut pm = backdrop(cc::WIDTH, layout.height, scale);
+            let mut text = crate::text::TextRenderer::new(13.0);
+            super::cc_sections::draw_quick_sections(&mut pm, &mut text, &theme, &data, &layout, None, scale);
+
+            let vol = layout.volume;
+            let (tx, tw, cy) = cc::slider_track(&vol);
+
+            // Sample along the track centre line: no pixel should be bright
+            // white (thumb or fill). A plain muted track has low luminance.
+            let mut found_white_thumb = false;
+            let mut found_muted_track = false;
+            for dx in 0..((tw * scale) as u32) {
+                let px_x = ((tx * scale) as u32) + dx;
+                let px_y = (cy * scale) as u32;
+                if px_x < pm.width() && px_y < pm.height() {
+                    let l = luma(&pm, tx + dx as f32 / scale, cy, scale);
+                    if l > 220.0 {
+                        found_white_thumb = true;
+                    }
+                    if l > 40.0 && l < 180.0 {
+                        found_muted_track = true;
+                    }
+                }
+            }
+            assert!(
+                !found_white_thumb,
+                "dark={} disabled volume slider must NOT have white thumb/fill pixels (resembles adjustable)",
+                theme.dark
+            );
+            assert!(
+                found_muted_track,
+                "dark={} disabled volume slider must show a muted track (some mid-luminance pixels)",
+                theme.dark
+            );
+        }
+    }
+}
+
+/// BL5604 LATEST: lower sections must NOT repeat hardware-absence info.
+/// When volume is disabled (no output device), the volume row value text
+/// must be a quiet dash "—" not "Unavailable · open Sound settings" or
+/// "No output device" (the Output device card below already says that).
+/// We render with has_output=false and verify the volume value region has
+/// very few ink pixels (just the dash), not a long string.
+#[test]
+fn bl5604_disabled_volume_value_does_not_repeat_hardware_absence() {
+    for theme in themes() {
+        for scale in SCALES {
+            let layout = cc::layout(false);
+            let data = cc::CcData {
+                brightness: Some(80),
+                volume: 50,
+                has_output: false,
+                ..Default::default()
+            };
+            let mut pm = backdrop(cc::WIDTH, layout.height, scale);
+            let mut text = crate::text::TextRenderer::new(13.0);
+            super::cc_sections::draw_quick_sections(&mut pm, &mut text, &theme, &data, &layout, None, scale);
+
+            let vol = layout.volume;
+            // The value text is drawn right-aligned in the group, at y+6.
+            // Count ink pixels in the right half of the value region.
+            let value_x0 = vol.x + vol.w / 2.0;
+            let value_x1 = vol.x + vol.w - 10.0;
+            let value_y0 = vol.y + 4.0;
+            let value_y1 = vol.y + 22.0;
+            let mut ink_count = 0u32;
+            for py in ((value_y0 * scale) as u32)..((value_y1 * scale) as u32) {
+                for px in ((value_x0 * scale) as u32)..((value_x1 * scale) as u32) {
+                    if px < pm.width() && py < pm.height() {
+                        let p = pm.pixel(px, py).unwrap().demultiply();
+                        let l = 0.2126 * p.red() as f32 + 0.7152 * p.green() as f32 + 0.0722 * p.blue() as f32;
+                        // Ink pixels differ significantly from the glass card background
+                        if theme.dark {
+                            if l > 100.0 { ink_count += 1; }
+                        } else {
+                            if l < 180.0 { ink_count += 1; }
+                        }
+                    }
+                }
+            }
+            // A single "—" dash produces very few ink pixels (< 80 at 1x).
+            // A long string like "Unavailable · open Sound settings" would
+            // produce hundreds of ink pixels.
+            assert!(
+                ink_count < 120,
+                "dark={} disabled volume value must be a short dash, not a long redundant string \
+                 (ink_count={ink_count}, expected <120 for a dash)",
+                theme.dark
+            );
+        }
+    }
+}
+
+/// BL5604 (loop #12): comprehensive rendering-level behavioral test proving
+/// the full draw_quick_sections path produces correct visual output with all
+/// sections populated — brightness slider, volume slider, output card, and
+/// battery card all render visible content via the shipped draw path.
+/// Exercises real pixel inspection rather than source-string assertions.
+#[test]
+fn bl5604_full_quick_sections_render_all_visible_content_via_shipped_path() {
+    for theme in themes() {
+        for scale in SCALES {
+            let layout = cc::layout(false);
+            let data = cc::CcData {
+                brightness: Some(65),
+                volume: 40,
+                has_output: true,
+                battery: Some(73),
+                charging: true,
+                output_name: "Built-in speakers".into(),
+                ..Default::default()
+            };
+            let mut pm = backdrop(cc::WIDTH, layout.height, scale);
+            let mut text = crate::text::TextRenderer::new(13.0);
+            super::cc_sections::draw_quick_sections(&mut pm, &mut text, &theme, &data, &layout, None, scale);
+
+            // (1) Brightness slider region must contain non-background pixels
+            // (track fill, thumb, label text, icon glyph).
+            let br = layout.brightness;
+            let mut bright_non_bg = 0u64;
+            for y in ((br.y * scale) as u32)..(((br.y + br.h) * scale) as u32).min(pm.height()) {
+                for x in ((br.x * scale) as u32)..(((br.x + br.w) * scale) as u32).min(pm.width()) {
+                    let p = pm.pixel(x, y).unwrap().demultiply();
+                    let l = 0.2126 * p.red() as f32 + 0.7152 * p.green() as f32 + 0.0722 * p.blue() as f32;
+                    if theme.dark { if l > 30.0 { bright_non_bg += 1; } }
+                    else { if l < 220.0 { bright_non_bg += 1; } }
+                }
+            }
+            let br_area = ((br.h * scale) as u64) * ((br.w * scale) as u64);
+            assert!(
+                bright_non_bg > br_area / 10,
+                "dark={} brightness slider must render substantial content \
+                 ({bright_non_bg}/{br_area} pixels, need >10%)",
+                theme.dark
+            );
+
+            // (2) Volume slider region must contain non-background pixels.
+            let vol = layout.volume;
+            let mut vol_non_bg = 0u64;
+            for y in ((vol.y * scale) as u32)..(((vol.y + vol.h) * scale) as u32).min(pm.height()) {
+                for x in ((vol.x * scale) as u32)..(((vol.x + vol.w) * scale) as u32).min(pm.width()) {
+                    let p = pm.pixel(x, y).unwrap().demultiply();
+                    let l = 0.2126 * p.red() as f32 + 0.7152 * p.green() as f32 + 0.0722 * p.blue() as f32;
+                    if theme.dark { if l > 30.0 { vol_non_bg += 1; } }
+                    else { if l < 220.0 { vol_non_bg += 1; } }
+                }
+            }
+            assert!(
+                vol_non_bg > 100,
+                "dark={} volume slider must render visible content ({vol_non_bg} non-bg pixels)",
+                theme.dark
+            );
+
+            // (3) Output device card must contain non-background pixels (glass fill + text).
+            let out = layout.output;
+            let mut out_non_bg = 0u64;
+            for y in ((out.y * scale) as u32)..(((out.y + out.h) * scale) as u32).min(pm.height()) {
+                for x in ((out.x * scale) as u32)..(((out.x + out.w) * scale) as u32).min(pm.width()) {
+                    let p = pm.pixel(x, y).unwrap().demultiply();
+                    let l = 0.2126 * p.red() as f32 + 0.7152 * p.green() as f32 + 0.0722 * p.blue() as f32;
+                    if theme.dark { if l > 25.0 { out_non_bg += 1; } }
+                    else { if l < 230.0 { out_non_bg += 1; } }
+                }
+            }
+            assert!(
+                out_non_bg > 200,
+                "dark={} output card must render glass fill and text ({out_non_bg} non-bg pixels)",
+                theme.dark
+            );
+
+            // (4) Battery card must contain non-background pixels.
+            let bat = layout.battery;
+            let mut bat_non_bg = 0u64;
+            for y in ((bat.y * scale) as u32)..(((bat.y + bat.h) * scale) as u32).min(pm.height()) {
+                for x in ((bat.x * scale) as u32)..(((bat.x + bat.w) * scale) as u32).min(pm.width()) {
+                    let p = pm.pixel(x, y).unwrap().demultiply();
+                    let l = 0.2126 * p.red() as f32 + 0.7152 * p.green() as f32 + 0.0722 * p.blue() as f32;
+                    if theme.dark { if l > 25.0 { bat_non_bg += 1; } }
+                    else { if l < 230.0 { bat_non_bg += 1; } }
+                }
+            }
+            assert!(
+                bat_non_bg > 200,
+                "dark={} battery card must render glass fill and text ({bat_non_bg} non-bg pixels)",
+                theme.dark
+            );
+
+            // (5) All four sections must be vertically stacked without overlap.
+            assert!(
+                br.y + br.h <= vol.y + 1.0,
+                "brightness must end before volume starts"
+            );
+            assert!(
+                vol.y + vol.h <= out.y + 1.0,
+                "volume must end before output starts"
+            );
+            assert!(
+                out.y + out.h <= bat.y + 1.0,
+                "output must end before battery starts"
+            );
+        }
+    }
+}
+
+/// BL5604 LATEST: Airplane/Dark Mode captions must not sit close to capsule
+/// edges. The label offset was increased from CIRCLE_D+8 to CIRCLE_D+10
+/// and height reduced from 16 to 14 for breathing room. Verify the label
+/// ink starts at or below CIRCLE_D+10 from the tile top, not at CIRCLE_D+8.
+#[test]
+fn bl5604_circle_tile_caption_has_breathing_room_from_disc() {
+    for theme in themes() {
+        for scale in SCALES {
+            let pad = 12.0f32;
+            let circle_w = cc::TILE_W;
+            let r = cc::Row2 { x: pad, y: 10.0, w: circle_w, h: cc::CIRCLE_H };
+            let mut pm = backdrop(circle_w + 24.0, 10.0 + cc::CIRCLE_H + 24.0, scale);
+            let mut text = crate::text::TextRenderer::new(13.0);
+            draw_cc_circle_tile(&mut pm, &mut text, &theme, &r, "airplane", "Airplane", 0.0, theme.fg, scale);
+
+            // Scan for ink pixels in the label band (below the disc).
+            // The label should start at CIRCLE_D+10, not CIRCLE_D+8.
+            // BL5604 LATEST loop #6: caption offset increased to CIRCLE_D+14.
+ let old_offset_y = r.y + cc::CIRCLE_D + 10.0;
+            let new_offset_y = r.y + cc::CIRCLE_D + 14.0;
+
+            // Count ink in the 2px band between old and new offset:
+            // if the label moved down, this band should have zero ink.
+            let ink_in_band = |y0: f32, y1: f32| {
+                let mut count = 0u32;
+                for py in ((y0 * scale) as u32)..((y1 * scale) as u32) {
+                    for px in ((r.x * scale) as u32)..(((r.x + r.w) * scale) as u32) {
+                        if px < pm.width() && py < pm.height() {
+                            let p = pm.pixel(px, py).unwrap().demultiply();
+                            if (p.red() as i32 - 128).abs() > 40 { count += 1; }
+                        }
+                    }
+                }
+                count
+            };
+
+            let gap_ink = ink_in_band(old_offset_y, new_offset_y);
+            let label_ink = ink_in_band(new_offset_y, r.y + cc::CIRCLE_H);
+
+            // BL5604: allow up to 10 ink pixels in the breathing-room band for subpixel AA
+            // artifacts from the disc ring; the key invariant is that the label starts
+            // at CIRCLE_D+14, not CIRCLE_D+8 or CIRCLE_D+10.
+            assert!(
+                gap_ink <= 10,
+                "dark={} caption must not start at CIRCLE_D+8 (old offset); \
+                 found {gap_ink} ink pixels in the breathing-room band (threshold 10)",
+                theme.dark
+            );
+            assert!(
+                label_ink > 5,
+                "dark={} caption must still be drawn at CIRCLE_D+10 (found {label_ink} ink pixels)",
+                theme.dark
+            );
         }
     }
 }

@@ -111,8 +111,23 @@ pub fn glass_key() -> Option<[u8; 3]> {
 /// neutral tint (it replaces the v7 navy, which made the Terminal and the bands read blue).
 pub const BACKING_DARK: [u8; 3] = [0x1C, 0x20, 0x28];
 pub const BACKING_LIGHT: [u8; 3] = [0xF4, 0xF6, 0xFA];
+/// BL5416 (card-glass.md §1.1): card-specific tint colours — neutral-cool dark /
+/// neutral-warm light, distinct from the shared BACKING_DARK/LIGHT used by bands,
+/// sidebars and text output. Cards need their own tint so the frosted surface
+/// reads as saturated glass rather than muddy grey-brown.
+pub const CARD_TINT_DARK: [u8; 3] = [18, 18, 24];
+pub const CARD_TINT_LIGHT: [u8; 3] = [240, 242, 246];
+/// BL5416 (card-glass.md §1.1): card tint opacity — 0.42 dark / 0.48 light.
+/// Higher than the old 0.08 so cards transmit ~58%/52% of backdrop luma,
+/// providing enough text contrast headroom while still reading as frosted glass.
+/// The shared BACKING_CARD constant below is kept for backward compatibility
+/// with non-card surfaces that previously used it; draw_card() uses
+/// CARD_TINT_ALPHA instead.
+pub const CARD_TINT_ALPHA_DARK: f32 = 0.42;
+pub const CARD_TINT_ALPHA_LIGHT: f32 = 0.48;
 /// BL4443: the backing alpha per use, the same in both looks (design): a card, a band (toolbar, tab strip, header), a sidebar, dense text output
 /// (terminal, log, editor). The window root, ordinary content and empty states have none (alpha 0); a pixel gets at most one backing.
+/// BL5416: kept at 0.08 for non-card surfaces; cards use CARD_TINT_ALPHA_DARK/LIGHT.
 pub const BACKING_CARD: f32 = 0.08;
 /// BL5085 (loop22/settings-footer-clearance): the content plane of the Settings host - a faint
 /// layer under the grouped cards, between a card's backing and none, so the page reads as its
@@ -131,6 +146,22 @@ pub const BACKING_TEXT_OUTPUT: f32 = 0.40;
 pub fn glass_tint(theme: &sankasi_ui::theme::Theme, strength: f32) -> Option<[u8; 3]> {
     let k = glass_key()?;
     let (tint, a) = if theme.dark { (BACKING_DARK, strength) } else { (BACKING_LIGHT, strength) };
+    let m = |kc: u8, tc: u8| (kc as f32 + (tc as f32 - kc as f32) * a.clamp(0.0, 1.0)).round() as u8;
+    Some([m(k[0], tint[0]), m(k[1], tint[1]), m(k[2], tint[2])])
+}
+
+/// BL5416 (card-glass.md §1.1): card-specific frosted surface tint using
+/// CARD_TINT_DARK/LIGHT colours at CARD_TINT_ALPHA_DARK/LIGHT opacity.
+/// Cards need their own tint distinct from the shared BACKING_DARK/LIGHT
+/// used by bands, sidebars and text output, so the frosted surface reads
+/// as saturated glass rather than muddy grey-brown. `None` outside a glass pass.
+pub fn glass_card_tint(theme: &sankasi_ui::theme::Theme) -> Option<[u8; 3]> {
+    let k = glass_key()?;
+    let (tint, a) = if theme.dark {
+        (CARD_TINT_DARK, CARD_TINT_ALPHA_DARK)
+    } else {
+        (CARD_TINT_LIGHT, CARD_TINT_ALPHA_LIGHT)
+    };
     let m = |kc: u8, tc: u8| (kc as f32 + (tc as f32 - kc as f32) * a.clamp(0.0, 1.0)).round() as u8;
     Some([m(k[0], tint[0]), m(k[1], tint[1]), m(k[2], tint[2])])
 }

@@ -40,7 +40,10 @@ pub(crate) fn backdrop(s: &mut CompositorState, pattern: usize) {
                 _ => [144, 144, 144, 255],
             })
         })
-        .collect();
+        .collect::<Vec<u8>>();
+    // BL9002: window chrome frosts the cached wallpaper-only backdrop on the CPU as on the GPU (owner rule BL5147), never the desktop
+    // layer drawn under it, so the pattern is the wallpaper the cache holds as well as the desktop picture
+    crate::shell::backdrop_cache::inject_for_test(w, h, std::sync::Arc::new(pixels.clone()));
     crate::layer_shell::set_layer_buffer(
         s,
         ShellSurfaceId(991),

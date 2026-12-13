@@ -189,6 +189,9 @@ fn bl1139_reduced_motion_first_buffer_is_final_without_animation() {
         s.display_modes.reduced_motion = !theme_setting;
         s.active_theme.motion.reduce_motion = theme_setting;
         let id = window(&mut s, 1139, AT, [40, 200, 100]);
+        // BL9031: an unfocused window is drawn dimmed (inactive dimming); this test reads the content's exact colour
+        s.windows.get_mut(&id).unwrap().focused = true;
+        s.windows.get_mut(&id).unwrap().focus_t = None;
         s.motion.seen.remove(&id);
         tick_at(&mut s, now());
         assert!(s.motion.seen.contains(&id));

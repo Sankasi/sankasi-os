@@ -298,11 +298,9 @@ pub fn draw(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, p: &Propert
     }
     // ---- footer: Close
     let (bx, by, bw, bh) = l.close;
-    if contains(l.close, pointer) {
-        sankasi_toolkit::controls::draw_button_hover(buf, theme, bx, by, bw, bh);
-    } else {
-        sankasi_toolkit::controls::draw_button_body(buf, theme, bx, by, bw, bh);
-    }
+    // BL5155: glass-style Close button on transparent properties panel
+    let active = contains(l.close, pointer);
+    sankasi_toolkit::controls::draw_glass_button_body(buf, theme, bx, by, bw, bh, active);
     let cw = head.measure("Close").ceil() as i32;
     text_at(buf, &mut head, "Close", bx + (bw - cw) / 2, by, bh, primary);
     controls::add(bx, by, bw as u32, bh as u32, Act::PropClose);
@@ -496,9 +494,11 @@ fn draw_open_with(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, p: &P
     // Set Default: the primary button, disabled while the highlighted app already is the default
     let (bx, by, bw, bh) = set_default_rect(w, h);
     let disabled = p.apps.is_empty() || p.selected_is_default();
+    // BL5155: glass-style Set Default button on transparent properties panel
     if disabled {
         sankasi_toolkit::controls::draw_button_disabled(buf, theme, bx, by, bw, bh);
     } else {
+        // BL9045: Set Default is the primary button: the accent fill its white label is made for (BL5155's grey glass body left white on grey)
         sankasi_toolkit::controls::draw_button_primary(buf, theme, bx, by, bw, bh);
     }
     let mut head = FontCache::for_role(sankasi_toolkit::typography::Role::Headline);

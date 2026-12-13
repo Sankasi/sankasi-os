@@ -84,7 +84,7 @@ fn bl5207_tile_at_hits_centred_last_row_tile() {
  // Use a window size where inner_w != cols * tile so the mismatch is visible.
  // card_w = min(400, 360) = 360, pad = 16, inner_w = 328, tile = 72,
  // cols = 328/72 = 4, cols*tile = 288 ≠ 328.
- let g = grid_geom(400, 500, "", 6);
+ let g = grid_geom(400, 500, "", 6, 6);
  // 5 tiles: row 0 has 4 (full), row 1 has 1 (centred).
  let count = 5usize;
  let recent = 0usize;
@@ -112,7 +112,7 @@ fn bl5207_tile_at_hits_centred_last_row_tile() {
 /// partial rows, and the recent section boundary.
 #[test]
 fn bl5207_tile_at_matches_rendering_geometry_for_all_tiles() {
- let g = grid_geom(400, 500, "", 6);
+ let g = grid_geom(400, 500, "", 6, 6);
  // Test with various tile counts to exercise full rows, partial last rows,
  // and the boundary between recent and rest sections.
  for &(count, recent) in &[(5, 0), (9, 0), (1, 0), (4, 0), (7, 2), (12, 3)] {
@@ -141,7 +141,7 @@ fn bl5207_tile_at_matches_rendering_geometry_for_all_tiles() {
 /// BL5207: grid_geom stores inner_w matching card_w - pad*2, not cols*tile.
 #[test]
 fn bl5207_grid_geom_inner_w_matches_card_minus_padding() {
- let g = grid_geom(400, 500, "", 6);
+ let g = grid_geom(400, 500, "", 6, 6);
  let expected_inner_w = 360u32 - 16u32 * 2; // card_w=360, pad=16
  assert_eq!(g.inner_w, expected_inner_w, "BL5207: inner_w must be card_w - 2*pad");
  assert_ne!(g.inner_w, g.cols * g.tile,
@@ -159,19 +159,19 @@ fn bl5207_grid_geom_applies_orphan_avoidance_matching_rendering() {
     // With card_w=360, pad=16, tile=72: inner_w = 360 - 32 = 328.
     // Raw cols = 328 / 72 = 4.
     // With 9 tiles: 9 % 4 == 1 → orphan avoidance triggers → cols becomes 3.
-    let g = super::grid_geom(400, 500, "", 9);
+    let g = super::grid_geom(400, 500, "", 9, 5);
     assert_eq!(g.cols, 3,
         "BL5207: grid_geom must apply orphan avoidance for 9 tiles (9%4==1), \
          expected cols=3, got {}", g.cols);
 
     // With 8 tiles: 8 % 4 == 0 → no orphan avoidance → cols stays 4.
-    let g_no_orphan = super::grid_geom(400, 500, "", 8);
+    let g_no_orphan = super::grid_geom(400, 500, "", 8, 5);
     assert_eq!(g_no_orphan.cols, 4,
         "BL5207: grid_geom must NOT apply orphan avoidance for 8 tiles (8%4==0), \
          expected cols=4, got {}", g_no_orphan.cols);
 
     // With 5 tiles: raw cols=4, 5%4==1 → orphan → cols=3.
-    let g_five = super::grid_geom(400, 500, "", 5);
+    let g_five = super::grid_geom(400, 500, "", 5, 5);
     assert_eq!(g_five.cols, 3,
         "BL5207: grid_geom must apply orphan avoidance for 5 tiles (5%4==1), \
          expected cols=3, got {}", g_five.cols);

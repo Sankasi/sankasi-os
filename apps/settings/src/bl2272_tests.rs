@@ -10,7 +10,10 @@ fn tool(name: &str) -> bool {
 
 fn open_with(dir: &std::path::Path, file: &std::path::Path, log: &std::path::Path) -> Option<String> {
     let _ = std::fs::remove_file(log);
-    let st = Command::new("xdg-open")
+    // BL9057: its own process group, ended (with the handler it started) when this returns
+    use std::os::unix::process::CommandExt;
+    let mut child = Command::new("xdg-open")
+        .process_group(0)
         .arg(file)
         .env_clear()
         .env("PATH", std::env::var("PATH").unwrap_or_default())
@@ -20,10 +23,13 @@ fn open_with(dir: &std::path::Path, file: &std::path::Path, log: &std::path::Pat
         .env("XDG_DATA_DIRS", dir.join("data"))
         .env("XDG_CONFIG_DIRS", dir.join("none"))
         .env("XDG_CURRENT_DESKTOP", "GNOME")
+        .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .status()
+        .spawn()
         .ok()?;
+    let _group = crate::external_open::GroupGuard(child.id() as i32);
+    let st = child.wait();
     let t0 = Instant::now();
     while t0.elapsed() < sankasi_test_timing::scaled(Duration::from_secs(8)) {
         if let Ok(t) = std::fs::read_to_string(log) {

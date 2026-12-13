@@ -18,8 +18,8 @@ use sankasi_ui::theme::Theme;
 
 pub const DEFAULT_SIZE: (u32, u32) = (480, 640);
 pub const MIN_SIZE: (u32, u32) = (400, 480);
-const PAD: i32 = 16;
-const TAB_H: i32 = 44;
+pub(crate) const PAD: i32 = 16;
+pub(crate) const TAB_H: i32 = 44;
 const STRIP_H: i32 = 44;
 /// BL4449: the World tab's clocks keep together in a column at most this wide.
 pub const WORLD_MAX_W: i32 = 560;
@@ -272,6 +272,21 @@ impl ClockUi {
         self.hits.clear();
         buf.clear(sankasi_toolkit::window_focus::root(tok(theme, "surface"), theme)); // BL3765: the root fill follows the window's focus
         self.draw_tabs(buf, theme, fonts, w);
+        // BL5441: frosted card container for the active tab's content area.
+        // Each functional group is rendered inside a distinct frosted card
+        // with 12 px radius and luminous rim per card-glass.md §3.2. The
+        // tab strip remains a flat surface above the card. 8 px gutter
+        // separates the card from the tab strip and window edges.
+        let card_x = PAD;
+        let card_y = TAB_H + 8; // 8 px gutter below tab strip
+        let card_w = (w - 2 * PAD).max(1) as u32;
+        let card_h = (h - TAB_H - 8 - PAD).max(1) as u32;
+        let card_r: u32 = 12;
+        let tint = if theme.dark { [30, 32, 40] } else { [235, 238, 244] };
+        let tint_alpha: f32 = if theme.dark { 0.42 } else { 0.48 };
+        sankasi_toolkit::glass::blend_rounded(buf, card_x, card_y, card_w, card_h, card_r, tint, tint_alpha);
+        let rim_colour = theme.token("text_primary").unwrap_or(theme.fg);
+        sankasi_toolkit::glass::uniform_rim(buf, card_x, card_y, card_w, card_h, card_r, rim_colour, 0.10);
         match self.tab {
             Tab::World => self.draw_world(buf, theme, fonts, w, h, now),
             Tab::Alarms => self.draw_alarms(buf, theme, fonts, w, h),
@@ -375,7 +390,13 @@ impl ClockUi {
             // BL4479: the World card uses the shared raised surface (dark: #242A32) so its text keeps
             // ≥ 4.5:1 contrast against the window's dark page; surface_variant was not a real token
             // and fell through to fg (white), producing a white card with invisible text
-            rrect(buf, (ox, top, cw, card_h.max(72)), 14.0, theme.token("raised").unwrap_or(tok(theme, "surface")));
+            // BL5545: frosted card with 12 px radius, 1 px rim, per card-glass §3.2
+            let ch = card_h.max(72) as u32;
+            let tint = if theme.dark { [30, 32, 40] } else { [235, 238, 244] };
+            let tint_alpha: f32 = if theme.dark { 0.42 } else { 0.48 };
+            sankasi_toolkit::glass::blend_rounded(buf, ox, top, cw as u32, ch, 12, tint, tint_alpha);
+            let rim_colour = theme.token("text_primary").unwrap_or(theme.fg);
+            sankasi_toolkit::glass::uniform_rim(buf, ox, top, cw as u32, ch, 12, rim_colour, 0.10);
         }
         // while a row is dragged the others make a gap where it would land
         let dragged = self.drag.as_ref().map(|d| d.tz.clone());
@@ -498,6 +519,14 @@ impl ClockUi {
         self.plus(buf, theme, w, "alarm:add");
         let list = self.alarms.alarms.clone();
         let n = list.len();
+        // BL5545: frosted card container for alarm list per card-glass §3.2
+        let alarm_card_y = TAB_H + 8;
+        let alarm_card_h = ((n as i32 * 64).max(40) + 8).min(h - alarm_card_y - PAD);
+        let tint = if theme.dark { [30, 32, 40] } else { [235, 238, 244] };
+        let tint_alpha: f32 = if theme.dark { 0.42 } else { 0.48 };
+        sankasi_toolkit::glass::blend_rounded(buf, PAD, alarm_card_y, (w - 2 * PAD) as u32, alarm_card_h as u32, 12, tint, tint_alpha);
+        let rim_colour = theme.token("text_primary").unwrap_or(theme.fg);
+        sankasi_toolkit::glass::uniform_rim(buf, PAD, alarm_card_y, (w - 2 * PAD) as u32, alarm_card_h as u32, 12, rim_colour, 0.10);
         // BL4979: an empty Alarms tab says so and names the next action (the Timers tab already does)
         if n == 0 {
             text_center(buf, &mut fonts.body, (0, TAB_H + STRIP_H, w, 40), "No alarms yet", tok(theme, "text_muted"));
@@ -544,7 +573,12 @@ impl ClockUi {
             } else {
                 surface
             };
-            rrect(buf, card, 14.0, card_fill);
+            // BL5545: frosted card with 12 px radius, 1 px rim, per card-glass §3.2
+            let tint = if theme.dark { [30, 32, 40] } else { [235, 238, 244] };
+            let tint_alpha: f32 = if theme.dark { 0.42 } else { 0.48 };
+            sankasi_toolkit::glass::blend_rounded(buf, cx0, cy0, 200, 200, 12, tint, tint_alpha);
+            let rim_colour = theme.token("text_primary").unwrap_or(theme.fg);
+            sankasi_toolkit::glass::uniform_rim(buf, cx0, cy0, 200, 200, 12, rim_colour, 0.10);
             let (rx, ry) = (cx0 as f32 + 100.0, cy0 as f32 + 90.0);
             let progress = self.timers.progress(t.id, now.mono_ms);
             ring(buf, rx, ry, 160.0, 6.0, 1.0 - progress, tok(theme, "accent"), mix(tok(theme, "surface"), tok(theme, "border"), 0.3));
@@ -577,7 +611,18 @@ impl ClockUi {
                 let r = (x, cy0 + 200 + 8, 48, 28);
                 let id = format!("timer:preset:{}:{m}", t.id);
                 let on = t.total == m as u64 * 60_000;
-                rrect(buf, r, 14.0, if self.hover.as_deref() == Some(&id) { tok(theme, "hover") } else if on { tok(theme, "selected") } else { mix(tok(theme, "surface"), tok(theme, "border"), 0.5) });
+                // BL5545: frosted pill with 12 px radius, 1 px rim, per card-glass §3.2
+                let pill_tint = if self.hover.as_deref() == Some(&id) {
+                    if theme.dark { [50, 55, 70] } else { [210, 215, 225] }
+                } else if on {
+                    if theme.dark { [60, 65, 80] } else { [200, 205, 215] }
+                } else {
+                    if theme.dark { [30, 32, 40] } else { [235, 238, 244] }
+                };
+                let pill_alpha: f32 = if theme.dark { 0.42 } else { 0.48 };
+                sankasi_toolkit::glass::blend_rounded(buf, x, cy0 + 200 + 8, 48, 28, 12, pill_tint, pill_alpha);
+                let rim_colour = theme.token("text_primary").unwrap_or(theme.fg);
+                sankasi_toolkit::glass::uniform_rim(buf, x, cy0 + 200 + 8, 48, 28, 12, rim_colour, 0.10);
                 text_center(buf, &mut fonts.caption, r, &format!("{m} min"), tok(theme, "text_primary"));
                 self.hits.add(r, id);
                 x += 52;
@@ -599,9 +644,27 @@ impl ClockUi {
         let by = TAB_H + PAD + 80 + PAD;
         let (lap, reset) = ((w / 2 - 124, by, 120, 48), (w / 2 + 4, by, 120, 48));
         let (first, second) = if self.sw.running() { ("Lap", "Stop") } else if self.sw.elapsed(now.mono_ms) == 0 { ("Start", "Reset") } else { ("Resume", "Reset") };
-        button(buf, theme, fonts, lap, first, Kind::Primary, 10.0, self.hover.as_deref() == Some("sw:main"));
-        button(buf, theme, fonts, reset, second, Kind::Ghost, 10.0, self.hover.as_deref() == Some("sw:second"));
-        stroke(buf, reset, 10.0, tok(theme, "border"), tok(theme, "surface"));
+        // BL5545: glass capsule buttons with white fill for primary action per card-glass §3.2
+        let main_hover = self.hover.as_deref() == Some("sw:main");
+        let main_tint = if main_hover {
+            if theme.dark { [220, 225, 235] } else { [255, 255, 255] }
+        } else {
+            if theme.dark { [200, 205, 215] } else { [245, 248, 252] }
+        };
+        sankasi_toolkit::glass::blend_rounded(buf, lap.0, lap.1, lap.2 as u32, lap.3 as u32, 10, main_tint, 0.55);
+        let rim_colour = theme.token("text_primary").unwrap_or(theme.fg);
+        sankasi_toolkit::glass::uniform_rim(buf, lap.0, lap.1, lap.2 as u32, lap.3 as u32, 10, rim_colour, 0.10);
+        let main_ink = if theme.dark { [20, 22, 28] } else { [20, 22, 28] };
+        text_center(buf, &mut fonts.headline, lap, first, main_ink);
+
+        let sec_hover = self.hover.as_deref() == Some("sw:second");
+        let sec_tint = if sec_hover {
+            if theme.dark { [50, 55, 70] } else { [210, 215, 225] }
+        } else {
+            if theme.dark { [30, 32, 40] } else { [235, 238, 244] }
+        };
+        sankasi_toolkit::glass::blend_rounded(buf, reset.0, reset.1, reset.2 as u32, reset.3 as u32, 10, sec_tint, 0.42);
+        sankasi_toolkit::glass::uniform_rim(buf, reset.0, reset.1, reset.2 as u32, reset.3 as u32, 10, rim_colour, 0.10);
         text_center(buf, &mut fonts.headline, reset, second, tok(theme, "text_action"));
         self.hits.add(lap, "sw:main");
         self.hits.add(reset, "sw:second");

@@ -254,3 +254,100 @@ fn bl2641_the_overlay_has_an_accessibility_tree_a_dialog_a_list_per_group_list_i
     let report = sankasi_compositor::inspect::report(&s, &sankasi_compositor::inspect::Surfaces::default(), sankasi_compositor::inspect::Bounds { max_depth: 4, max_breadth: 16 }, &mut last);
     assert_eq!(report["shortcut_overlay"]["name"], "Keyboard shortcuts");
 }
+
+/// BL5610 (defect/39-shortcut-overlay): the shortcut overlay must produce
+/// visible keycap and card content when triggered — the capture showed no
+/// overlay or keycap content at all. This test forces the overlay active
+/// and verifies non-background pixels exist in the container region where
+/// cards and keycaps should render.
+#[test]
+fn bl5610_shortcut_overlay_renders_visible_keycaps_and_cards_when_active() {
+    let mut s = state();
+    show(&mut s);
+    // Advance past fade-in so opacity reaches 1.0.
+    let now = Instant::now();
+    s.shortcut_overlay.shown_at = Some(now - Duration::from_millis(500));
+    let f = capture_screenshot(&s).unwrap();
+    // The container is centred on screen; sample the card grid region.
+    let l = view::layout(W, H, 1, 0);
+    let (cx, cy, cw, ch) = l.container;
+    // Count non-backdrop pixels inside the container — keycaps, text, borders.
+    let backdrop = [want_backdrop(BG); 3];
+    let mut ink_pixels = 0u32;
+    for y in cy..cy + ch {
+        for x in cx..cx + cw {
+            let p = px(&f, x, y);
+            if !near(p, backdrop, 8) {
+                ink_pixels += 1;
+            }
+        }
+    }
+    assert!(
+        ink_pixels > 2000,
+        "BL5610: overlay must render visible keycaps and cards inside container \
+         (found {} ink pixels in {}x{} container at {},{})",
+        ink_pixels, cw, ch, cx, cy
+    );
+}
+
+/// BL5610: keycap glyphs must be distinguishable from the card background —
+/// the border ring and inner catch-light produce pixels that differ from both
+/// the surface fill and the backdrop. Verify at least one card's keycap region
+/// has contrast against the card surface.
+#[test]
+fn bl5610_keycaps_have_contrast_against_card_surface() {
+    let mut s = state();
+    show(&mut s);
+    let now = Instant::now();
+    s.shortcut_overlay.shown_at = Some(now - Duration::from_millis(500));
+    let f = capture_screenshot(&s).unwrap();
+    let l = view::layout(W, H, 1, 0);
+    // First universal card should have keycaps rendered.
+    assert!(!l.cards.is_empty(), "layout must produce at least one card");
+    let (card_x, card_y, card_w, _card_h) = l.cards[0];
+    // Sample the upper portion of the card where keycaps are drawn (14px down).
+    let keycap_y = card_y + 14;
+    let surface = tok("surface");
+    let mut contrasting = 0u32;
+    for x in card_x..card_x + card_w {
+        let p = px(&f, x, keycap_y + 16); // mid-keycap height
+        if !near(p, surface, 12) {
+            contrasting += 1;
+        }
+    }
+    assert!(
+        contrasting > 10,
+        "BL5610: keycap region must have pixels contrasting with card surface \
+         (found {} contrasting pixels across {}px width)",
+        contrasting, card_w
+    );
+}
+
+/// BL5610: the overlay must be readable over rear content (Files windows,
+/// wallpaper) — the backdrop dims rear content to 0.6 alpha so overlay
+/// text and keycaps achieve sufficient contrast. Verify backdrop pixels
+/// outside the container are darker than the original background.
+#[test]
+fn bl5610_backdrop_dims_rear_content_for_overlay_readability() {
+    let mut s = state();
+    let plain = capture_screenshot(&s).unwrap();
+    show(&mut s);
+    let now = Instant::now();
+    s.shortcut_overlay.shown_at = Some(now - Duration::from_millis(500));
+    let f = capture_screenshot(&s).unwrap();
+    // Sample corners (outside the container) — must be dimmed by backdrop.
+    for (x, y) in [(10, 10), (W - 10, 10), (10, H - 10), (W - 10, H - 10)] {
+        let before = px(&plain, x, y);
+        let after = px(&f, x, y);
+        let dimmed = (0..3).all(|k| after[k] < before[k]);
+        assert!(
+            dimmed,
+            "BL5610: backdrop must dim rear content at ({},{}): before={:?} after={:?}",
+            x, y, before, after
+        );
+    }
+}
+
+fn want_backdrop(bg: u8) -> u8 {
+    (bg as f32 * 0.4).round() as u8
+}

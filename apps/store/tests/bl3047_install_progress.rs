@@ -23,8 +23,9 @@ fn bl3047_progress_bar_uses_border_track() {
 fn bl3047_progress_bar_fills_with_accent() {
     let src = include_str!("../src/design.rs");
     assert!(
-        src.contains("blend_rounded(buf, x, y, fw, h, r, theme.accent"),
-        "BL3047: progress_bar must fill with accent colour"
+        // BL5516 (newer): the fill is the white slider (liquid-glass owner reference section 12)
+        src.contains("blend_rounded(buf, x, y, fw, h, r, [255, 255, 255]"),
+        "BL5516: progress_bar must fill with the white slider"
     );
 }
 

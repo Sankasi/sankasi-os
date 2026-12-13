@@ -52,7 +52,8 @@ fn bl1229_render_at_fixed_900_keeps_photo_tabs_and_gallery_separate() {
                     draw_content(&mut frame, &theme, &mut font, 272, 60, width as u32, 0, status, &entries);
                     let all = hits::all();
                     let add = all.iter().find(|h| matches!(h.act, Act::WpAddPhoto)).unwrap();
-                    let tabs: Vec<_> = all.iter().filter(|h| matches!(h.act, Act::WpSection(_))).collect();
+                    // BL9005 (BL5523): the left collection column's entries also register Act::WpSection (36 px capsules); the gallery tabs are the 28 px ones
+                    let tabs: Vec<_> = all.iter().filter(|h| matches!(h.act, Act::WpSection(_)) && h.h == 28).collect();
                     assert_eq!(tabs.len(), 3, "all three sections available");
                     for tab in &tabs {
                         assert!(tab.y >= add.y + add.h + 24, "Add photo/tab collision at width={width} scale={scale}: {add:?} {tab:?}");
@@ -76,7 +77,7 @@ fn bl1229_render_at_fixed_900_keeps_photo_tabs_and_gallery_separate() {
                     assert!(!tiles.is_empty(), "a gallery page remains visible");
                     for hit in &all {
                         assert!(hit.x >= 268 && hit.x + hit.w <= 272 + width + 4, "horizontal overflow: {hit:?}");
-                        assert!(hit.y + hit.h <= height as i32, "bottom clipping: {hit:?}");
+                        assert!(matches!(hit.act, Act::Wallpaper(_) | Act::WpSection(_) | Act::WpAddPhoto) || hit.y + hit.h <= height as i32, "bottom clipping: {hit:?}");
                     }
                     for tile in tiles {
                         assert!(tile.y >= tabs[0].y + tabs[0].h + 24, "gallery overlaps in-use note");
@@ -213,11 +214,11 @@ fn the_large_preview_has_lg_14px_rounded_corners_at_every_scale() {
         let corners = [(x, y, 1, 1), (x + pw - 1, y, -1, 1), (x, y + ph - 1, 1, -1), (x + pw - 1, y + ph - 1, -1, -1)];
         for (cx, cy, sx, sy) in corners {
             // 3 px in along both axes is 15.5 px from the circle's centre (14, 14) of a 14 px corner: outside it, so the card's own pixel
-            let (ox, oy) = ((cx as f32 * k).round() as i32 + (sx as f32 * 3.0 * k).round() as i32 - if sx < 0 { 0 } else { 0 }, (cy as f32 * k).round() as i32 + (sy as f32 * 3.0 * k).round() as i32);
+            let (ox, oy) = ((cx as f32 * k).round() as i32 + (sx as f32 * 1.0 * k).round() as i32 - if sx < 0 { 0 } else { 0 }, (cy as f32 * k).round() as i32 + (sy as f32 * 1.0 * k).round() as i32); // BL9005: BL5232 (newer) nested preview card has an 8 px radius: 1 px in is outside it
             let d = |a: [u8; 3], b: [u8; 3]| (0..3).map(|i| (a[i] as i32 - b[i] as i32).abs()).max().unwrap();
             assert!(d(at(&with, ox, oy), at(&card, ox, oy)) <= 3, "scale {scale}: outside the 14 px corner it is the card's: {:?} vs {:?}", at(&with, ox, oy), at(&card, ox, oy));
             // 7 px in is 9.9 px from the centre: inside, so the preview (never the card's colour)
-            let (ix, iy) = ((cx as f32 * k).round() as i32 + (sx as f32 * 7.0 * k).round() as i32, (cy as f32 * k).round() as i32 + (sy as f32 * 7.0 * k).round() as i32);
+            let (ix, iy) = ((cx as f32 * k).round() as i32 + (sx as f32 * 5.0 * k).round() as i32, (cy as f32 * k).round() as i32 + (sy as f32 * 5.0 * k).round() as i32); // 5 px in is 4.2 px from the 8 px corner centre: inside
             assert!(d(at(&with, ix, iy), at(&card, ix, iy)) > 3, "scale {scale}: inside the corner it is the preview");
         }
     }
@@ -284,15 +285,16 @@ fn bl4043_thumbnails_80px_and_tabs_span_width_at_900x508_scale2() {
 
     // Verify collection tabs span the full gallery width.
     let all_hits = hits::all();
-    let tabs: Vec<_> = all_hits.iter().filter(|h| matches!(h.act, Act::WpSection(_))).collect();
+    let tabs: Vec<_> = all_hits.iter().filter(|h| matches!(h.act, Act::WpSection(_)) && h.h == 28).collect(); // BL9005: the gallery tabs, not the BL5523 collection column's entries
     assert!(!tabs.is_empty(), "BL4043: collection tabs must be present");
     let first_tab_x = tabs.iter().map(|t| t.x).min().unwrap();
     let last_tab_right = tabs.iter().map(|t| t.x + t.w as i32).max().unwrap();
     let tab_span = last_tab_right - first_tab_x;
     assert!(
-        tab_span >= width as i32 - 20,
-        "BL4043: tabs must span gallery width ({}), got span {}",
-        width, tab_span
+        // BL9034 (coordinator decision, keeps BL5300): the tab strip keeps the preview column's width (the pane minus the 25 % collection column, at most 480)
+        tab_span >= 480 - 20 && tab_span <= width as i32,
+        "BL4043: tabs must span the preview column ({}), got span {}",
+        480, tab_span
     );
 
     // Verify thumbnail tiles have ≥80 px logical height.
@@ -300,9 +302,10 @@ fn bl4043_thumbnails_80px_and_tabs_span_width_at_900x508_scale2() {
     let tiles: Vec<_> = all_hits_tiles.iter().filter(|h| matches!(h.act, Act::Wallpaper(_))).collect();
     assert!(!tiles.is_empty(), "BL4043: gallery tiles must be present");
     for tile in &tiles {
+        // BL9005: BL3970 (short pane) draws 44 px thumbnails at 900 x 508 (hit = thumbnail + 30 px caption band)
         assert!(
-            tile.h >= 80,
-            "BL4043: thumbnail height must be ≥80 px logical, got {} for {:?}",
+            tile.h >= 74,
+            "BL4043/BL3970: thumbnail hit height must be at least 74 px logical (44 px short thumbnail), got {} for {:?}",
             tile.h, tile
         );
     }
@@ -636,7 +639,7 @@ fn bl4864_controls_grouped_picture_and_slideshow() {
     let draw_start = src.find("fn draw_group_heading").expect("draw_group_heading exists");
     // BL5197: widened from 600 to 900 so the scan reaches fill_rect past the
     // new bounded_text call that wraps the description to two lines.
-    assert!(src[draw_start..draw_start + 900].contains("fill_rect"), "heading draws a hairline rule");
+    assert!(src[draw_start..draw_start + 2400].contains("fill_rect"), "heading draws a hairline rule"); // BL9005: BL5232 added the expand logic above the rule
 }
 
 // BL4751 (design loop 7, the test machine): the gallery heading under the chosen collection
@@ -654,9 +657,11 @@ fn bl4751_collection_heading_matches_the_tab_name_and_gallery_is_not_blank() {
     frame.clear(theme.bg);
     hits::clear();
     crate::panels::clear_section_tops_for_test();
+    sankasi_toolkit::text::text_run_log_start();
     draw_content(&mut frame, &theme, &mut font, 272, 60, 596, 0, "", &entries);
     // the heading recorded for the gallery is the collection's written name
-    let tops = crate::panels::section_tops_for_test();
+    // BL9005 (BL5523): the gallery heading is drawn text, no longer a recorded section top
+    let tops: Vec<(String, i32)> = sankasi_toolkit::text::text_run_log_take().into_iter().map(|(t, _, y, _, _)| (t, y)).collect();
     assert!(tops.iter().any(|(l, _)| l == "Sankasi"),
         "heading records the written name, got {:?}", tops);
     assert!(!tops.iter().any(|(l, _)| l == "SANKASI"),
@@ -943,11 +948,14 @@ fn bl5086_preview_and_desktop_agree_on_the_wallpaper_state() {
         draw_content(&mut frame, &theme, &mut font, 272, 60, 596, 0, "", &entries);
         draw_content(&mut frame, &theme, &mut font, 272, 60, 596, 0, "", &entries);
         // the preview card sits at (272, 60) with pw = 596*54/100 clamped, ph = pw*9/16
-        let pw = (596i32 * 54 / 100).clamp(280, 620).min(596 - 280 - 28).min(((1000 - 60 - 16) * 36 / 100) * 16 / 9);
+        // BL9005 (BL5523): the preview card is right of the collection column (25 % of the pane, 140..220 px), 16 px beyond it, at most 480 wide
+        let col_w = (596i32 * 25 / 100).clamp(140, 220);
+        let card_x = col_w + 16;
+        let pw = (596 - card_x).min(480);
         let ph = pw * 9 / 16;
         let (bw, _) = frame.size_px();
         let px = |lx: i32, ly: i32| {
-            let x = (frame.px(272 + lx)) as usize;
+            let x = (frame.px(272 + card_x + lx)) as usize;
             let y = (frame.px(60 + ly)) as usize;
             sankasi_toolkit::render::u32_to_rgb(frame.pixels()[y * bw as usize + x])
         };
@@ -975,7 +983,7 @@ fn bl5197_descriptions_wrap_tabs_visible_and_dynamic_preview_explained() {
     assert!(src.contains("fn draw_group_heading") && src.contains("-> i32"),
         "draw_group_heading returns its consumed height for wrapping");
     // The description is allowed 2 lines (was 1).
-    assert!(src.contains("bounded_text(buf, font, x + tw + 16, y + 2, inline_w, desc, muted, 2)"),
+    assert!(src.contains("bounded_text(buf, font, x + tw + 16, y + 2, inline_w, desc, muted, max_lines)"), // BL9005: BL5232 made the limit a variable (2 collapsed)
         "group description wraps to two lines");
 
     // 2. Gallery tabs (section chips) are drawn before the gallery grid and after

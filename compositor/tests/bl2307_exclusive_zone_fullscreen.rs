@@ -5,11 +5,11 @@
 //! saved geometry restore, and bar visibility toggling.
 
 #[test]
-fn bl2307_top_bar_height_constant_is_28() {
+fn bl2307_top_bar_height_constant_is_36() {
     let src = include_str!("../src/windows/mod.rs");
     assert!(
-        src.contains("pub const TOP_BAR_HEIGHT: u32 = 28"),
-        "BL1399: TOP_BAR_HEIGHT must be 28 logical pixels per design tokens"
+        src.contains("pub const TOP_BAR_HEIGHT: u32 = 36"),
+        "BL5401/BL9038: TOP_BAR_HEIGHT must be 36 logical pixels per design tokens"
     );
 }
 

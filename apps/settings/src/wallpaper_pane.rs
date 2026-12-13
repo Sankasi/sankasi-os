@@ -1690,3 +1690,7 @@ pub fn apply_lock_clock_style(style: &str) -> Result<(), String> {
 pub fn lock_clock_style_of(cfg: &dc::DesktopConfig) -> &str {
     if cfg.lock_clock_style == "small" { "small" } else { "large" }
 }
+
+#[cfg(test)]
+#[path = "bl5501_tests.rs"]
+mod bl5501_tests;

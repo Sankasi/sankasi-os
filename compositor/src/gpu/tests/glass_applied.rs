@@ -29,7 +29,9 @@ fn step(x: u32) -> Plate {
 fn step_low(x: u32, dark: bool, name: &str) -> Plate {
     // BL4918: plate levels the tint clamp cannot fire on (dark: white text keeps 4.5:1 over 90),
     // except the chrome, whose 0..255 step measured clean before and never clamps on these plates
-    let (lo, hi) = if name == "chrome" { (0u8, 255u8) } else if dark { (0u8, 90u8) } else { (128u8, 255u8) };
+    // BL9002: the light chrome is no exception any more: since BL5603 capped the clamp at +0.10, the light bar over 0 needs more and PULLS
+    // its backdrop (the adaptation lifts the dark plateau), which bends the edge (sigma read 44.2 for 48); it takes the light plates too
+    let (lo, hi) = if name == "chrome" && dark { (0u8, 255u8) } else if dark { (0u8, 90u8) } else { (128u8, 255u8) };
     Box::new(move |px, _| if px < x { [lo; 3] } else { [hi; 3] })
 }
 
@@ -50,7 +52,9 @@ fn probes() -> Vec<Probe> {
     let bar = Rect { x: 0, y: 0, width: W, height: 28 };
     let mut v = vec![
         Probe { name: "chrome", kind: ShellKind::TopBar, ns: "sankasi-top-bar", rect: bar, row: 14, inner: None, switcher: false },
-        Probe { name: "popover", kind: ShellKind::Launcher, ns: "sankasi-volume-menu", rect: panel, row: 250, inner: None, switcher: false },
+        // BL9002: BL5247 gave the status popovers (wifi, volume, battery, user) their own `status_popover` material, so the volume menu no
+        // longer measures the popover row; the app menu is still a popover-family surface (glass::material_of)
+        Probe { name: "popover", kind: ShellKind::Launcher, ns: "sankasi-app-menu", rect: panel, row: 250, inner: None, switcher: false },
         Probe { name: "launcher", kind: ShellKind::Launcher, ns: "sankasi-launcher", rect: panel, row: 250, inner: None, switcher: false },
         Probe { name: "notification", kind: ShellKind::Launcher, ns: "sankasi-notifications", rect: panel, row: 250, inner: None, switcher: false },
     ];
@@ -60,6 +64,11 @@ fn probes() -> Vec<Probe> {
     s.switcher = None;
     v.push(Probe { name: "switcher", kind: ShellKind::Launcher, ns: "switcher", rect: r, row: r.y as u32 + 6,
         inner: Some(Rect { x: r.x + r.width as i32 / 2 - 60, y: r.y + 4, width: 120, height: 5 }), switcher: true });
+    // BL9002: each probe's surface really wears the material its row is checked against (a namespace that moved to another material, as the
+    // volume menu did under BL5247, would otherwise be measured against the wrong row)
+    for p in v.iter().filter(|p| !p.switcher) {
+        assert_eq!(crate::shell::glass::material_of(p.kind, p.ns), Some(p.name), "probe {} ({}) wears another material", p.name, p.ns);
+    }
     v
 }
 
@@ -217,7 +226,7 @@ fn measure(p: &Probe, dark: bool, path: Path, g: &mut Option<GpuCompositor>) -> 
     let row = p.row;
     // the profile is the mean of five rows (the grain moves single pixels by a level or two, which is a few percent of a 10 to 90 % width)
     let lrow = |x: u32| (0..5).map(|d| luma(at(&f, x, row - 2 + d))).sum::<f64>() / 5.0;
-    let half = (p.rect.width / 2 - 4).min(160);
+    let half = measure_half(p);
     let (lo, hi) = (lrow(cx - half), lrow(cx + half));
     let norm = |x: u32| (lrow(x) - lo) / (hi - lo);
     let find = |t: f64| {
@@ -233,6 +242,42 @@ fn measure(p: &Probe, dark: bool, path: Path, g: &mut Option<GpuCompositor>) -> 
     };
     out.blur_sigma = (find(0.9) - find(0.1)) / 2.563;
     out
+}
+
+/// The half-width (px) of the span either side of the step the blur edge is read over.
+fn measure_half(p: &Probe) -> u32 {
+    (p.rect.width / 2 - 4).min(160)
+}
+
+/// The standard normal CDF (Abramowitz and Stegun 7.1.26 for erf, |error| < 1.5e-7).
+fn phi(z: f64) -> f64 {
+    let x = z.abs() / std::f64::consts::SQRT_2;
+    let t = 1.0 / (1.0 + 0.3275911 * x);
+    let erf = 1.0 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * (-x * x).exp();
+    if z >= 0.0 { 0.5 * (1.0 + erf) } else { 0.5 * (1.0 - erf) }
+}
+
+/// BL9002: the sigma `measure` reads for a true Gaussian blur of `sigma` px. It normalises the edge by the profile at +-`half` px, not by
+/// the plateaus, so a blur wider than the span reads narrow: the 10 to 90 % crossings of the normalised CDF, over 2.563. A sigma of 120
+/// (the popover's doubled frost, BL5096) over +-160 px reads 88.2; 48 reads 47.9. This is the analytic value of the spec's radius under
+/// this measurement, not a number the renderer was seen to give.
+fn windowed_sigma(sigma: f64, half: f64) -> f64 {
+    let (a, b) = (phi(-half / sigma), phi(half / sigma));
+    let inv = |q: f64| {
+        let (mut lo, mut hi) = (-8.0f64, 8.0f64);
+        for _ in 0..80 {
+            let m = 0.5 * (lo + hi);
+            if phi(m) < q { lo = m } else { hi = m }
+        }
+        0.5 * (lo + hi)
+    };
+    sigma * (inv(a + 0.9 * (b - a)) - inv(a + 0.1 * (b - a))) / 2.563
+}
+
+#[test]
+fn bl9002_the_windowed_sigma_of_a_narrow_blur_is_the_sigma() {
+    assert!((windowed_sigma(20.0, 160.0) - 20.0).abs() < 0.05, "{}", windowed_sigma(20.0, 160.0));
+    assert!((windowed_sigma(120.0, 160.0) - 88.2).abs() < 0.3, "{}", windowed_sigma(120.0, 160.0));
 }
 
 #[test]
@@ -258,8 +303,11 @@ fn glass_applied_values_on_both_paths() {
                 // large reads ~20 % narrower on a 400 px panel, and the CPU and GPU frames must agree on it within 12 %.
                 let token = crate::shell::glass::material_blur(p.name) as f64;
                 let effective = crate::shell::glass::surface_blur_radius(p.kind, p.ns, 8) as f64;
-                let (lo, hi) = if effective > token { (effective * 0.75, effective * 1.05) } else { (token * 0.93, token * 1.05) };
-                assert!(a.blur_sigma > lo && a.blur_sigma < hi, "{} {:?}: blur sigma {:.1} against the table's {token} (effective radius {effective})", p.name, path, a.blur_sigma);
+                // BL9002: the 0.75 floor for a widened material stood for the windowing of `measure` (the popover's 120 px frost, BL5096, reads
+                // 88 over +-160 px, under 0.75 x 120); the expectation is now the analytic windowed sigma, held to the 0.93 to 1.05 band of every material
+                let want = windowed_sigma(effective.max(token), measure_half(&p) as f64);
+                let (lo, hi) = (want * 0.93, want * 1.05);
+                assert!(a.blur_sigma > lo && a.blur_sigma < hi, "{} {:?}: blur sigma {:.1} against {want:.1}, the table's {token} (effective radius {effective}) as measured over +-{} px", p.name, path, a.blur_sigma, measure_half(&p));
                 if *path == Path::Cpu { cpu_sigma = a.blur_sigma; cpu_sat = a.saturation; } else {
                     assert!((a.blur_sigma - cpu_sigma).abs() <= cpu_sigma * 0.12, "{} {:?}: GPU blur sigma {:.1} against the CPU frame's {cpu_sigma:.1}", p.name, path, a.blur_sigma);
                     assert!((a.saturation - cpu_sat).abs() <= 0.06, "{} {:?}: GPU saturation {:.2} against the CPU frame's {cpu_sat:.2}", p.name, path, a.saturation);
@@ -391,18 +439,45 @@ fn glass_effective_tint_of_the_bar_over_the_v5_wallpaper() {
         let s = scene(&p, dark, &wallpaper_plate());
         let cb = s.shell_surfaces[&ShellSurfaceId(2)].client_pixels.clone().unwrap();
         let clamp = crate::shell::glass::measure_clamp(&s, 2, p.rect, &cb.pixels, dark, "chrome", 1);
+        let mut cpu_frame: Option<Vec<u8>> = None;
         for path in &paths {
             let f = render(*path, &s, &mut g);
+            // BL9024: over this wallpaper the blurred backdrop under the bar varies by a standard deviation of under 2 levels of luma, so the slope
+            // below is ill-conditioned: a blur kernel that leaves a fraction of a level more structure (the GPU's downsampled box blur against the
+            // CPU reference) moves it by 0.07 at the 0.208 dark tint (GPU 0.137, CPU 0.207) while no pixel of the two frames is more than 2 levels
+            // apart. The slope is asserted on the CPU frame, whose blur is the reference; the GPU frame is held to the CPU frame pixel by pixel (3
+            // levels, tighter than BL1220's 8), and both paths' tint is measured where it is well-conditioned in bl9024_the_bar_tint_over_a_ramp.
+            if *path == Path::Cpu {
+                cpu_frame = Some(f.clone());
+            } else if let Some(c) = cpu_frame.as_ref() {
+                let mut worst = (0u8, 0u32, 0u32);
+                for y in 3..clip.height.saturating_sub(3) {
+                    for x in 60..clip.width.saturating_sub(60) {
+                        let i = (((clip.y as u32 + y) * W + clip.x as u32 + x) * 4) as usize;
+                        let d = (0..3).map(|k| f[i + k].abs_diff(c[i + k])).max().unwrap();
+                        if d > worst.0 { worst = (d, x, y); }
+                    }
+                }
+                assert!(worst.0 <= 3, "the GPU bar differs from the CPU bar by {} levels at {},{} ({})", worst.0, worst.1, worst.2, if dark { "dark" } else { "light" });
+                continue;
+            }
             let (mut sx, mut sy, mut sxx, mut sxy, mut n) = (0.0, 0.0, 0.0, 0.0, 0.0);
+            // BL9002: where the clamp cannot reach 4.5:1 within its +0.10 cap (BL5603) it also PULLS the backdrop (the lift and the adaptation,
+            // BL2495), whose gain flattens the slope further: the slope the pull alone gives, read over the same pixels (`prepared_pull_luma`)
+            let pull = clamp.is_some_and(|c| c.pull);
+            let (mut sp, mut sxp) = (0.0, 0.0);
             for y in 3..clip.height.saturating_sub(3) {
                 for x in 60..clip.width.saturating_sub(60) {
                     let i = ((y * clip.width + x) * 4) as usize;
                     let xl = luma([blurred[i] as f64, blurred[i + 1] as f64, blurred[i + 2] as f64]);
                     let yl = luma(at(&f, clip.x as u32 + x, clip.y as u32 + y));
                     sx += xl; sy += yl; sxx += xl * xl; sxy += xl * yl; n += 1.0;
+                    let pl = if pull { crate::shell::glass::prepared_pull_luma(xl, dark) } else { xl };
+                    sp += pl; sxp += xl * pl;
                 }
             }
             let slope = (n * sxy - sx * sy) / (n * sxx - sx * sx);
+            let pull_gain = (n * sxp - sx * sp) / (n * sxx - sx * sx);
             let table = crate::shell::glass::material_mode_num("chrome", "tint_alpha", dark).unwrap() as f64;
             // the tint the eye gets is the table's plus what the clamp raised where the wallpaper is bright enough to need it (BL2253, up to +0.10 dark)
             let raised = clamp.map_or(0.0, |c| c.delta as f64);
@@ -412,7 +487,9 @@ fn glass_effective_tint_of_the_bar_over_the_v5_wallpaper() {
             // BL5583: after the premultiplied-blend fix the GPU bar measures 0.258 and the CPU bar 0.302 against the table's 0.32 over this
             // structured wallpaper (the saturation moves the luma the slope is read against): 0.07 covers both
             let tol = 0.07;
-            assert!((1.0 - slope - table - raised).abs() < tol, "the top bar's applied tint alpha {:.3} against the table's {table} + the clamp's {raised:.3} ({} {:?}): depth-text-glass-rev1.md 2.1", 1.0 - slope, if dark { "dark" } else { "light" }, path);
+            // BL9002: frame = a x tint + (1 - a - raise) x pulled backdrop (+ the clamp's tint), so its slope is (1 - a - raise) x the pull's gain
+            let want = 1.0 - (1.0 - table - raised) * pull_gain;
+            assert!((1.0 - slope - want).abs() < tol, "the top bar's applied tint alpha {:.3} against the table's {table} + the clamp's {raised:.3}, pulled {pull} (gain {pull_gain:.3}): {want:.3} ({} {:?}): depth-text-glass-rev1.md 2.1", 1.0 - slope, if dark { "dark" } else { "light" }, path);
             eprintln!("TINT chrome {} {:?}: slope {slope:.3} so effective tint alpha {:.3} (table {:.2}); clamp raise {:?}", if dark { "dark" } else { "light" }, path, 1.0 - slope,
                 crate::shell::glass::material_mode_num("chrome", "tint_alpha", dark).unwrap(), clamp.map(|c| c.delta));
         }
@@ -432,9 +509,10 @@ fn glass_reduce_motion_keeps_the_blur_on_both_paths() {
             let token = crate::shell::glass::material_blur(p.name) as f64;
             let effective = crate::shell::glass::surface_blur_radius(p.kind, p.ns, 8) as f64;
             let spec_blur = if effective > token { effective } else { token };
-            let lo = if effective > token { 0.75 } else { 0.93 };
-            eprintln!("REDUCE MOTION {} {:?}: blur sigma {:.1} (table {spec_blur}), saturation {:.2}", p.name, path, a.blur_sigma, a.saturation);
-            assert!(a.blur_sigma > spec_blur * lo && a.blur_sigma < spec_blur * 1.05, "{} {:?}: with Reduce motion on, the blur sigma is {:.1} against the table's {spec_blur}", p.name, path, a.blur_sigma);
+            // BL9002: as glass_applied_values_on_both_paths, the spec's radius as `measure` reads it (windowed_sigma)
+            let want = windowed_sigma(spec_blur, measure_half(&p) as f64);
+            eprintln!("REDUCE MOTION {} {:?}: blur sigma {:.1} (table {spec_blur}, measured as {want:.1}), saturation {:.2}", p.name, path, a.blur_sigma, a.saturation);
+            assert!(a.blur_sigma > want * 0.93 && a.blur_sigma < want * 1.05, "{} {:?}: with Reduce motion on, the blur sigma is {:.1} against the table's {spec_blur} ({want:.1} as measured)", p.name, path, a.blur_sigma);
         }
     }
     REDUCE_MOTION.with(|c| c.set(false));
@@ -541,3 +619,40 @@ fn bl5151_force_frost_launcher_hides_window_text_behind_opaque_pixels() {
     assert!(centre_luma > 10.0, "BL5151: launcher client pixels must be visible on top of frost (centre luma {centre_luma:.1}, expected > 10)");
 }
 
+
+
+/// BL9024: the top bar's applied tint on BOTH paths over a backdrop where it is well-conditioned: a horizontal ramp spanning 100 levels where neither
+/// look's tint clamp fires (dark: 0 to 100, under the cap that keeps white text at 4.5:1; light: 155 to 255). The frame's luma against the ramp's has
+/// slope 1 - tint alpha (grey ramp: the saturation leaves it alone, no lift, no adaptation on the top bar).
+#[test]
+#[serial_test::serial(gpu)]
+fn bl9024_the_bar_tint_over_a_ramp() {
+    let mut g = gpu(W, H);
+    let paths: Vec<Path> = if g.is_some() { vec![Path::Cpu, Path::Gpu] } else { vec![Path::Cpu] };
+    let p = probes().into_iter().find(|p| p.name == "chrome").unwrap();
+    for dark in [true, false] {
+        let lo = if dark { 0.0 } else { 155.0 };
+        let plate: Plate = Box::new(move |x, _| { let v = (lo + 100.0 * x as f64 / (W - 1) as f64).round() as u8; [v; 3] });
+        let s = scene(&p, dark, &plate);
+        let cb = s.shell_surfaces[&ShellSurfaceId(2)].client_pixels.clone().unwrap();
+        let clamp = crate::shell::glass::measure_clamp(&s, 2, p.rect, &cb.pixels, dark, "chrome", 1);
+        assert!(clamp.is_none(), "the ramp is chosen so no clamp fires ({})", if dark { "dark" } else { "light" });
+        let table = crate::shell::glass::material_mode_num("chrome", "tint_alpha", dark).unwrap() as f64;
+        for path in &paths {
+            let f = render(*path, &s, &mut g);
+            // away from the ends, where the blur reaches past the ramp
+            let r = 3 * crate::shell::glass::material_blur("chrome");
+            let (mut sx, mut sy, mut sxx, mut sxy, mut n) = (0.0, 0.0, 0.0, 0.0, 0.0);
+            for y in 6..22u32 {
+                for x in r..W - r {
+                    let xl = lo + 100.0 * x as f64 / (W - 1) as f64;
+                    let yl = luma(at(&f, x, y));
+                    sx += xl; sy += yl; sxx += xl * xl; sxy += xl * yl; n += 1.0;
+                }
+            }
+            let slope = (n * sxy - sx * sy) / (n * sxx - sx * sx);
+            eprintln!("BL9024 ramp {} {:?}: applied tint {:.3} (table {table})", if dark { "dark" } else { "light" }, path, 1.0 - slope);
+            assert!((1.0 - slope - table).abs() < 0.03, "the top bar's applied tint over a ramp is {:.3} against the table's {table} ({} {:?})", 1.0 - slope, if dark { "dark" } else { "light" }, path);
+        }
+    }
+}

@@ -60,7 +60,7 @@ fn bl3177_the_card_fades_with_the_opacity() {
     let uses = std::collections::HashMap::new();
     let frame = |op: f32| {
         let mut r = Renderer::new(400, 500);
-        crate::draw_frame_with_opacity(&mut r, &theme, &[], "", 0, crate::FocusRegion::Results, crate::CategoryFilter::All, op, &uses);
+        crate::draw_frame_with_opacity(&mut r, &theme, &[], "", 0, crate::FocusRegion::Results, crate::CategoryFilter::All, op, &uses, false);
         r.pixels().to_vec()
     };
     let (faded, whole) = (frame(0.0), frame(1.0));

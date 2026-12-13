@@ -89,7 +89,8 @@ ALIAS = {"xf86audioraisevolume": "KEY_VOLUMEUP", "xf86audiolowervolume": "KEY_VO
          "alt_l": "KEY_LEFTALT", "alt": "KEY_LEFTALT", "alt_r": "KEY_RIGHTALT",
          "control_l": "KEY_LEFTCTRL", "control": "KEY_LEFTCTRL", "ctrl": "KEY_LEFTCTRL", "ctrl_l": "KEY_LEFTCTRL", "ctrl_r": "KEY_RIGHTCTRL",
          "shift_l": "KEY_LEFTSHIFT", "shift": "KEY_LEFTSHIFT", "return": "KEY_ENTER", "escape": "KEY_ESC",
-         "tab": "KEY_TAB", "space": "KEY_SPACE", "left": "KEY_LEFT", "right": "KEY_RIGHT", "up": "KEY_UP", "down": "KEY_DOWN"}
+         "tab": "KEY_TAB", "space": "KEY_SPACE", "-": "KEY_MINUS", "minus": "KEY_MINUS", ".": "KEY_DOT", "dot": "KEY_DOT", "period": "KEY_DOT",
+         ",": "KEY_COMMA", "comma": "KEY_COMMA", "/": "KEY_SLASH", "slash": "KEY_SLASH", "=": "KEY_EQUAL", "equal": "KEY_EQUAL", ";": "KEY_SEMICOLON", "left": "KEY_LEFT", "right": "KEY_RIGHT", "up": "KEY_UP", "down": "KEY_DOWN"}
 def code(n):
     if n.upper().startswith("KEY_"): return getattr(e, n.upper())
     return getattr(e, ALIAS.get(n.lower(), "KEY_" + n.upper()))

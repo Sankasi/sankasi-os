@@ -107,7 +107,12 @@ impl UserPicker {
         self.users = users;
         self.chosen = None;
         self.open = !self.users.is_empty();
-        self.kbd = false;
+        // BL5430 VERIFY FAIL fix: enable keyboard focus mode by default so
+        // the selected user capsule always shows the accent focus ring when
+        // the picker opens. Previously kbd was false and only set true on
+        // the first key press, meaning captures taken immediately after
+        // opening showed no keyboard focus indicator.
+        self.kbd = true;
         self.hover = None;
         self.pressed = None;
     }

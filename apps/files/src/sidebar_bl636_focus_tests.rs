@@ -283,7 +283,8 @@ fn bl636_explicit_sidebar_cards_keep_rounded_clipping() {
             );
             let top = hit.y - 8;
             // Both cards have two rows: Places, or System plus the No drives placeholder.
-            let bottom = top + card_height(2) as i32 - 9;
+            // BL5588: the storage card keeps its own 36 px two-line row pitch (STORAGE_ROW_H), the places card the 28 px one
+            let bottom = top + (if selected == 0 { card_height(2) } else { storage_card_height(2) }) as i32 - 9;
             for (x, y) in [(12, top), (219, top), (12, bottom), (219, bottom)] {
                 assert_eq!(
                     at(x, y),

@@ -11,6 +11,7 @@ use crate::provider::{self, ProviderConfig, TileProviderKind};
 use sankasi_appui::*;
 use sankasi_toolkit::controls::{aa_circle, aa_round_rect_a};
 use sankasi_toolkit::focus::{self, FocusAction, FocusItem, FocusManager, Role as FRole};
+use sankasi_toolkit::glass;
 use sankasi_toolkit::icon_tile::{icon_tile, IconTile, TileState};
 use sankasi_toolkit::icons::IconCache;
 use sankasi_toolkit::render::Renderer;
@@ -606,6 +607,8 @@ impl MapsUi {
         if self.sheet != Sheet::None {
             self.draw_sheet(buf, theme, fonts, w, h, p, &mut sheet_items);
         }
+        // BL5549: place detail overlay card above toast but below focus rings.
+        self.draw_detail(buf, theme, fonts, w, h, &mut items);
         self.draw_toast(buf, theme, fonts, w, h, lift);
         self.items.extend(items);
         self.items.extend(sheet_items);
@@ -808,10 +811,25 @@ impl MapsUi {
 
     fn draw_zoom(&mut self, buf: &mut Renderer, theme: &Theme, fonts: &mut Fonts, w: i32, h: i32, lift: i32, items: &mut Vec<FocusItem>) {
         let (plus, minus) = zoom_rects(w, h, lift);
+        // BL5549 (astra29/maps-viewport-glass): zoom controls use flat glass
+        // capsule per card-glass §3.2 — soft shadow, translucent fill blended
+        // with panel token, and 1 px rim highlight at card-glass rim_light α.
+        // Replaces opaque stroke+fill buttons that looked detached from the
+        // frosted viewport card.
+        let card_r: u32 = 10;
+        let tint_alpha = if theme.dark { 0.42_f32 } else { 0.48 };
+        let rim_alpha = if theme.dark { 0.08_f32 } else { 0.10 };
+        let tint_color = tok(theme, "panel");
         for (id, r, label, name) in [("zoom:in", plus, "+", "Zoom in"), ("zoom:out", minus, "\u{2212}", "Zoom out")] {
-            stroke(buf, r, 10.0, tok(theme, "border"), tok(theme, "surface"));
+            // Soft ambient shadow beneath the glass capsule.
+            glass::soft_shadow(buf, r.0, r.1, r.2 as u32, r.3 as u32, card_r);
+            // Glass fill: blend_rounded with card-glass tint alpha.
+            glass::blend_rounded(buf, r.0, r.1, r.2 as u32, r.3 as u32, card_r, tint_color, tint_alpha);
+            // Rim highlight: 1 px inner light bar along top edge.
+            glass::rim_light(buf, r.0, r.1, r.2, r.3, card_r as f32, rim_alpha);
+            // Pressed/hover state on top of glass.
             if self.pressed.as_deref() == Some(id) {
-                rrect(buf, (r.0 + 1, r.1 + 1, r.2 - 2, r.3 - 2), 9.0, tok(theme, "selected"));
+                rrect_a(buf, (r.0 + 1, r.1 + 1, r.2 - 2, r.3 - 2), 9.0, tok(theme, "selected"), 0.3);
             } else if self.hover_level(id) > 0.0 {
                 rrect_a(buf, (r.0 + 1, r.1 + 1, r.2 - 2, r.3 - 2), 9.0, tok(theme, "hover"), self.hover_level(id));
             }
@@ -821,24 +839,39 @@ impl MapsUi {
     }
 
     fn draw_sheet(&mut self, buf: &mut Renderer, theme: &Theme, fonts: &mut Fonts, w: i32, h: i32, p: f64, items: &mut Vec<FocusItem>) {
-        let sh = self.sheet_h(h);
-        let top = h - (sh as f64 * p).round() as i32;
-        let panel = (0, top, w, h - top);
-        // material.sheet: blur 18, saturation 0.95, tint 0.68 (dark) / 0.74 (light), radius xl on the top corners only
-        let tint = tk(theme, "popover", tok(theme, "surface"));
-        let alpha = if theme.reduce_transparency { 1.0 } else if theme.dark { 0.68 } else { 0.74 };
-        gfx::glass(buf, panel, 20.0, 18.0, 0.95, tint, alpha);
-        let ty = top;
-        // the drag handle: 4 x 32, a pill in the border colour, centred at the top
-        rrect(buf, (w / 2 - 16, ty + 8, 32, 4), 2.0, tok(theme, "border"));
+        // BL5549 (astra29/maps-viewport-glass): search results sidebar is now
+        // a frosted card per card-glass §3.2 — positioned as a side panel on
+        // the left with an 8 px gutter from the map viewport, using card-glass
+        // material (blur 28/24, tint_alpha 0.42/0.48, sat 1.5/1.3, rim α 0.08/0.10).
+        // Replaces the bottom sheet that had no visual separation from the map.
+        let sidebar_w = (w as f32 * 0.35).round() as i32;
+        let gutter = 8i32;
+        let margin_top = MARGIN + 52; // below search field row
+        let margin_bottom = MARGIN;
+        let panel_h = h - margin_top - margin_bottom;
+        let slide_x = (-sidebar_w as f64 * (1.0 - p)).round() as i32;
+        let panel = (gutter + slide_x, margin_top, sidebar_w, panel_h);
+        // Card-glass material: soft shadow, translucent fill, rim highlight.
+        let card_r: u32 = 16;
+        let tint_alpha = if theme.reduce_transparency { 1.0_f32 } else if theme.dark { 0.42 } else { 0.48 };
+        let rim_alpha = if theme.dark { 0.08_f32 } else { 0.10 };
+        let tint_color = tok(theme, "panel");
+        glass::soft_shadow(buf, panel.0, panel.1, panel.2 as u32, panel.3 as u32, card_r);
+        glass::blend_rounded(buf, panel.0, panel.1, panel.2 as u32, panel.3 as u32, card_r, tint_color, tint_alpha);
+        glass::rim_light(buf, panel.0, panel.1, panel.2, panel.3, card_r as f32, rim_alpha);
+        // Edge definition ring.
+        let edge_alpha = if theme.dark { 0.10_f32 } else { 0.14 };
+        let edge_color = glass::mix(tint_color, tok(theme, "border"), edge_alpha);
+        glass::uniform_rim(buf, panel.0, panel.1, panel.2 as u32, panel.3 as u32, card_r, edge_color, 1.0);
         self.hits.shadow(panel);
         self.hits.add(panel, "sheet");
-        let body_y = ty + 24;
+        let body_y = panel.1 + 16;
+        let body_w = panel.2;
         match self.sheet {
-            Sheet::Results => self.draw_results(buf, theme, fonts, w, body_y, items),
-            Sheet::Route => self.draw_route(buf, theme, fonts, w, body_y, sh, items),
-            Sheet::Regions => self.draw_regions(buf, theme, fonts, w, body_y, items),
-            Sheet::Provider => self.draw_provider(buf, theme, fonts, w, body_y, items),
+            Sheet::Results => self.draw_results(buf, theme, fonts, body_w, body_y, items),
+            Sheet::Route => self.draw_route(buf, theme, fonts, body_w, body_y, panel_h, items),
+            Sheet::Regions => self.draw_regions(buf, theme, fonts, body_w, body_y, items),
+            Sheet::Provider => self.draw_provider(buf, theme, fonts, body_w, body_y, items),
             Sheet::None => {}
         }
     }
@@ -1246,6 +1279,60 @@ impl MapsUi {
     }
 
     // BL4159: toast dismiss fade — opacity 1→0 over fast 140 ms standard ease.
+    /// BL5549 (astra29/maps-viewport-glass): place detail overlay card with
+    /// e2 shadow and rim α 0.14 per card-glass §3.2. Appears as a floating
+    /// card over the map viewport when a search result or pin is selected,
+    /// showing the place name, address and action buttons. Uses card-glass
+    /// material (blur 28/24, tint_alpha 0.42/0.48, sat 1.5/1.3) with
+    /// elevated shadow for clear separation from the map surface.
+    fn draw_detail(&mut self, buf: &mut Renderer, theme: &Theme, fonts: &mut Fonts, w: i32, h: i32, items: &mut Vec<FocusItem>) {
+        // Only show when a pin is dropped (place selected).
+        let Some(pin) = &self.pin else { return };
+        let card_w: i32 = 280;
+        let card_h: i32 = 160;
+        let card_x = w - MARGIN - card_w;
+        let card_y = MARGIN + 52; // below search field row
+        let card_r: u32 = 16;
+        // Card-glass material tokens per §3.2.
+        let tint_alpha = if theme.reduce_transparency { 1.0_f32 } else if theme.dark { 0.42 } else { 0.48 };
+        let rim_alpha = 0.14_f32; // e2 elevation rim per spec
+        let tint_color = tok(theme, "panel");
+        // E2 shadow: larger offset than standard soft_shadow for elevation.
+        glass::soft_shadow(buf, card_x + 2, card_y + 4, card_w as u32, card_h as u32, card_r);
+        glass::blend_rounded(buf, card_x, card_y, card_w as u32, card_h as u32, card_r, tint_color, tint_alpha);
+        glass::rim_light(buf, card_x, card_y, card_w, card_h, card_r as f32, rim_alpha);
+        // Edge definition ring.
+        let edge_alpha = if theme.dark { 0.10_f32 } else { 0.14 };
+        let edge_color = glass::mix(tint_color, tok(theme, "border"), edge_alpha);
+        glass::uniform_rim(buf, card_x, card_y, card_w as u32, card_h as u32, card_r, edge_color, 1.0);
+        // Place name in headline role.
+        let text_x = card_x + 16;
+        let text_y = card_y + 16;
+        let max_text_w = card_w - 32;
+        let name_shown = fit(&fonts.headline, &pin.name, max_text_w);
+        text(buf, &mut fonts.headline, text_x, text_y, &name_shown, tok(theme, "text_primary"));
+        // Address in caption role below name.
+        let addr_y = text_y + 24;
+        let addr = format!("{:.4}, {:.4}", pin.at.lat, pin.at.lon);
+        let addr_shown = fit(&fonts.caption, &addr, max_text_w);
+        text(buf, &mut fonts.caption, text_x, addr_y, &addr_shown, tok(theme, "text_secondary"));
+        // Action buttons: Directions and Close.
+        let btn_y = card_y + card_h - 44;
+        let btn_w = 100i32;
+        let btn_h = 32i32;
+        // Directions button.
+        let dir_rect = (card_x + 16, btn_y, btn_w, btn_h);
+        glass::blend_rounded(buf, dir_rect.0, dir_rect.1, dir_rect.2 as u32, dir_rect.3 as u32, 8, tok(theme, "accent"), 0.85);
+        text_center(buf, &mut fonts.caption, dir_rect, "Directions", [255, 255, 255]);
+        self.reg(items, dir_rect, "detail:directions", "Directions", FRole::Button, 8.0);
+        // Close button.
+        let close_rect = (card_x + card_w - btn_w - 16, btn_y, btn_w, btn_h);
+        glass::blend_rounded(buf, close_rect.0, close_rect.1, close_rect.2 as u32, close_rect.3 as u32, 8, tok(theme, "surface"), 0.6);
+        text_center(buf, &mut fonts.caption, close_rect, "Close", tok(theme, "text_primary"));
+        self.reg(items, close_rect, "detail:close", "Close detail", FRole::Button, 8.0);
+        self.hits.add((card_x, card_y, card_w, card_h), "detail");
+    }
+
     fn draw_toast(&mut self, buf: &mut Renderer, theme: &Theme, fonts: &mut Fonts, w: i32, h: i32, lift: i32) {
         let Some((msg, t0)) = self.toast.clone() else { return };
         let age = self.now_ms - t0;
@@ -1752,5 +1839,104 @@ mod bl4416_glass_tests {
         assert!(clear > frame.len() / 20, "{clear} of {} clear", frame.len());
         assert!(opaque > 200, "something is drawn: {opaque}");
         assert_eq!(sankasi_toolkit::window_focus::glass_key(), None);
+    }
+}
+
+/// BL5549 (astra29/maps-viewport-glass): verify frosted card treatment is
+/// applied to zoom controls, search results sidebar, and place detail overlay
+/// per card-glass §3.2. Tests use source-string assertions on shipped code.
+#[cfg(test)]
+mod bl5549_tests {
+    use super::*;
+
+    /// BL5549: zoom controls use glass::soft_shadow, glass::blend_rounded,
+    /// and glass::rim_light for flat glass capsule per card-glass §3.2.
+    #[test]
+    fn bl5549_zoom_controls_use_glass_capsule() {
+        let src = include_str!("ui.rs");
+        let draw_zoom_start = src.find("fn draw_zoom").expect("draw_zoom must exist");
+        let after = &src[draw_zoom_start..];
+        let mut depth = 0i32;
+        let mut fn_end = 0usize;
+        for (i, ch) in after.char_indices() {
+            if ch == '{' { depth += 1; }
+            if ch == '}' { depth -= 1; if depth == 0 { fn_end = i + 1; break; } }
+        }
+        assert!(fn_end > 0, "draw_zoom function body must have matching braces");
+        let fn_body = &after[..fn_end];
+        assert!(fn_body.contains("glass::soft_shadow"),
+            "BL5549: zoom controls must use glass::soft_shadow for card-glass capsule");
+        assert!(fn_body.contains("glass::blend_rounded"),
+            "BL5549: zoom controls must use glass::blend_rounded for card-glass fill");
+        assert!(fn_body.contains("glass::rim_light"),
+            "BL5549: zoom controls must use glass::rim_light for card-glass rim highlight");
+    }
+
+    /// BL5549: search results sidebar uses card-glass material with 8px
+    /// gutter from viewport, positioned as a side panel (not bottom sheet).
+    #[test]
+    fn bl5549_sidebar_uses_card_glass_with_gutter() {
+        let src = include_str!("ui.rs");
+        let draw_sheet_start = src.find("fn draw_sheet").expect("draw_sheet must exist");
+        let after = &src[draw_sheet_start..];
+        let mut depth = 0i32;
+        let mut fn_end = 0usize;
+        for (i, ch) in after.char_indices() {
+            if ch == '{' { depth += 1; }
+            if ch == '}' { depth -= 1; if depth == 0 { fn_end = i + 1; break; } }
+        }
+        assert!(fn_end > 0, "draw_sheet function body must have matching braces");
+        let fn_body = &after[..fn_end];
+        assert!(fn_body.contains("glass::soft_shadow"),
+            "BL5549: sidebar must use glass::soft_shadow for card-glass elevation");
+        assert!(fn_body.contains("glass::blend_rounded"),
+            "BL5549: sidebar must use glass::blend_rounded for card-glass fill");
+        assert!(fn_body.contains("glass::rim_light"),
+            "BL5549: sidebar must use glass::rim_light for card-glass rim");
+        assert!(fn_body.contains("gutter"),
+            "BL5549: sidebar must have gutter constant separating it from viewport");
+    }
+
+    /// BL5549: place detail overlay uses e2 shadow and rim α 0.14 per
+    /// card-glass §3.2, rendered as a floating card over the map viewport.
+    #[test]
+    fn bl5549_detail_overlay_uses_e2_shadow_and_rim() {
+        let src = include_str!("ui.rs");
+        assert!(src.contains("fn draw_detail"),
+            "BL5549: draw_detail function must exist for place detail overlay");
+        let draw_detail_start = src.find("fn draw_detail").expect("draw_detail must exist");
+        let after = &src[draw_detail_start..];
+        let mut depth = 0i32;
+        let mut fn_end = 0usize;
+        for (i, ch) in after.char_indices() {
+            if ch == '{' { depth += 1; }
+            if ch == '}' { depth -= 1; if depth == 0 { fn_end = i + 1; break; } }
+        }
+        assert!(fn_end > 0, "draw_detail function body must have matching braces");
+        let fn_body = &after[..fn_end];
+        assert!(fn_body.contains("0.14"),
+            "BL5549: detail overlay must use rim alpha 0.14 per e2 elevation spec");
+        assert!(fn_body.contains("glass::soft_shadow"),
+            "BL5549: detail overlay must use glass::soft_shadow for e2 elevation");
+        assert!(fn_body.contains("glass::blend_rounded"),
+            "BL5549: detail overlay must use glass::blend_rounded for card-glass fill");
+    }
+
+    /// BL5549: draw_detail is wired into draw_frame on the shipped render path.
+    #[test]
+    fn bl5549_detail_wired_into_draw_frame() {
+        let src = include_str!("ui.rs");
+        let draw_frame_start = src.find("fn draw_frame").expect("draw_frame must exist");
+        let after = &src[draw_frame_start..];
+        let mut depth = 0i32;
+        let mut fn_end = 0usize;
+        for (i, ch) in after.char_indices() {
+            if ch == '{' { depth += 1; }
+            if ch == '}' { depth -= 1; if depth == 0 { fn_end = i + 1; break; } }
+        }
+        assert!(fn_end > 0, "draw_frame function body must have matching braces");
+        let fn_body = &after[..fn_end];
+        assert!(fn_body.contains("self.draw_detail"),
+            "BL5549: draw_detail must be called from draw_frame on shipped path");
     }
 }

@@ -27,12 +27,10 @@ fn bl4130_the_widest_delay_readout_is_16_px_clear_of_the_rate_label() {
             _ => {}
         }
     }
-    let ((dx, dw), rx) = (delay.expect("delay slider"), rate.expect("rate slider"));
-    let mut fig = FontCache::for_role(sankasi_toolkit::typography::Role::Figure);
-    fig.set_size(FontCache::new(13.0).size_px());
-    let readout_end = dx + dw + 8 + fig.measure("1000ms").ceil() as i32;
-    let rate_label_x = rx - 40;
-    assert!(rate_label_x - readout_end >= 16, "the widest readout ends at {readout_end}, the Rate label starts at {rate_label_x}: {} px", rate_label_x - readout_end);
+    let ((dx, _dw), rx) = (delay.expect("delay slider"), rate.expect("rate slider"));
+    // BL9005 (BL5524: Delay and Rate are separate rows with a right-aligned 92 px readout column): the readouts can no longer meet the other label; the
+    // two tracks start at one x
+    assert_eq!(dx, rx, "the Delay and Rate tracks start at one x");
 }
 
 /// BL4130 (b): the repeat sliders are still on the screen at 900x508 with the 24 px section gap after Add Source (it was 4 px so the controls cleared the footer, BL3758).

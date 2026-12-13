@@ -573,4 +573,29 @@ let current_tint = 0.72;
             all_hits.iter().map(|h| format!("  {h}")).collect::<Vec<_>>().join("\n")
         );
     }
+
+    /// BL5587 (design/design-glass-decisions): structural proof that the design
+    /// glass decisions note exists in design/reviews/ and covers all six
+    /// discrepancies from BL5581 triage. Tests and spec docs must cite this
+    /// note when asserting values it governs.
+    #[test]
+    fn bl5587_astra_glass_decisions_note_exists_and_covers_all_discrepancies() {
+        let note = include_str!("../../../design/reviews/bl5587-design-glass-decisions.md");
+        // All six discrepancies from BL5581 triage must be addressed.
+        assert!(note.contains("depth-text-glass-rev1.md"),
+            "BL5587 §1: note must address depth-text-glass-rev1.md vs tokens discrepancy");
+        assert!(note.contains("popover transmission") || note.contains("2/255") || note.contains("bl1220"),
+            "BL5587 §2: note must address popover transmission measurement discrepancy");
+        assert!(note.contains("elevation") && (note.contains("bl4257") || note.contains("bl679")),
+            "BL5587 §3: note must address elevation levels for bl4257/bl679");
+        assert!(note.contains("bar tint") || note.contains("[20,23,29]") || note.contains("bl1339"),
+            "BL5587 §4: note must address bar tint over black vs bl1339 tint+lift");
+        assert!(note.contains("bl4724") && note.contains("0.55"),
+            "BL5587 §5: note must address bl4724 38% vs 0.55 token discrepancy");
+        assert!(note.contains("bl3562") && note.contains("force_frost"),
+            "BL5587 §6: note must address bl3562 opaque assumption vs BL5151 force_frost");
+        // Citation format must be documented so tests can reference it.
+        assert!(note.contains("BL5587:") || note.contains("bl5587-design-glass-decisions"),
+            "BL5587: note must document its own citation format for test references");
+    }
 }

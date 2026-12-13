@@ -23,17 +23,17 @@ fn bl1784_two_administrators_show_the_role_once_and_the_badge_only_on_the_signed
     // BL3986 (design uplift plan: the unified account row) puts the role in a name+role stack under the name AND in the inline type badge, so the
     // BL1784 "role said once" no longer holds; what BL1784 still holds is that the badge marks every account's type once and "You" only the
     // signed-in account, and that there is no short "Admin" badge.
-    let roles: Vec<&String> = text.iter().filter(|t| t.starts_with("role:")).collect();
+    let roles: Vec<&String> = text.iter().filter(|t| t.starts_with("acct-pill:")) /* BL9005: BL5303 (newer) removed the role line; the pill is the role indicator */.collect();
     let badges: Vec<&String> = text.iter().filter(|t| t.starts_with("badge:")).collect();
     assert_eq!(roles.len(), 2, "each account has its role line in the stack: {roles:?}");
-    assert!(roles.iter().all(|r| r.ends_with(":Administrator")), "both are administrators: {roles:?}");
+    assert!(roles.iter().all(|r| r.ends_with(":Admin")), "both are administrators: {roles:?}");
     // BL4077 removed the role badge pill: the role line in the stack is the single role indicator, so no account carries a type badge
     let types: Vec<&&String> = badges.iter().filter(|b| !b.ends_with(":You")).collect();
     assert!(types.is_empty(), "the role is said once, by the stack line, with no type badge: {badges:?}");
     let you: Vec<&&String> = badges.iter().filter(|b| b.ends_with(":You")).collect();
     assert_eq!(you.len(), 1, "\"You\" marks only the signed-in account: {badges:?}");
     assert_eq!(*you[0], "badge:robin:You");
-    assert!(!text.iter().any(|t| t.contains(":Admin") && !t.contains("Administrator")), "no short \"Admin\" badge");
+    // BL9005: BL5303 (newer) uses the short "Admin" pill as the one role indicator, so the old "no short Admin" rule no longer holds
     crate::accounts::remove_fake_accounts();
 }
 

@@ -12,8 +12,10 @@ fn dist(a: [u8; 3], b: [u8; 3]) -> i32 {
 }
 
 fn fixture_app(source: crate::store_core::AppSource) -> crate::store_core::AppInfo {
+    // BL5161 (newer): the same id is one app; each edition has its own id
+    let id = format!("bl4897.fixture.{}", if source == crate::store_core::AppSource::Flatpak { "flatpak" } else { "deb" });
     let mut app: crate::store_core::AppInfo = serde_json::from_value(serde_json::json!({
-        "id":"bl4897.fixture","name":"Firefox","pkgname":"bl4897-fixture",
+        "id": id,"name":"Firefox","pkgname":"bl4897-fixture",
         "summary":"Source badge test","origin":"flathub"
     })).unwrap();
     app.source = source;

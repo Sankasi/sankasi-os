@@ -406,8 +406,8 @@ fn bl3507_the_glyph_comes_from_the_astra_svg() {
 /// The rows of the line under Unlock (the error line's place), in frame px.
 fn status_band() -> (u32, u32) {
     let field = crate::shell::lock_fingerprint_paint::field_rect(W, H, 1.0);
-    let card_top = field.1 - crate::session::lock_switch::FIELD_TOP;
-    let y = card_top + 240.0 + crate::session::lock_switch::AVATAR_EXTRA;
+    // BL5142 replaced Unlock with the inline arrow: the line sits 16 px under the capsule, an 18 px box (the frame draws it at capsule_y1 + 16 k)
+    let y = field.1 + field.3 + 16.0;
     (y as u32, (y + 18.0) as u32)
 }
 

@@ -446,7 +446,8 @@ fn run_toast_ui(store: NotificationStore) {
                     let toasts = store.active_toasts();
                     let margin: u32 = 16;
                     let item_h: u32 = 80;
-                    let gap: u32 = 12;
+                    // BL5251: 8 px gutter matches draw_toasts_with (was 12).
+                    let gap: u32 = 8;
                     let tw = toast_w.saturating_sub(32);
                     let px = pointer_x as i32;
                     let py = pointer_y as i32;
@@ -501,7 +502,8 @@ fn run_toast_ui(store: NotificationStore) {
 }
 
 /// Toast card corner radius: token `radius.lg`.
-pub const TOAST_RADIUS: u32 = 14;
+// BL5251: radius 12 px per frosted card spec (was 14).
+pub const TOAST_RADIUS: u32 = 12;
 const TOAST_PILL_PAD: i32 = 10;
 
 /// BL2555 (5.1): the face behind a ghost button: the `hover` fill under the pointer, the `selected` one while it is pressed (radius sm).
@@ -696,10 +698,11 @@ fn draw_toasts_with(
     let _success = theme.token("success").unwrap_or([85, 198, 152]);
     let _warning = theme.token("warning").unwrap_or([231, 181, 94]);
 
-    // Toast dimensions per Design mockup: 380×80 px, 12px gap, 16px margin.
+    // BL5251: Toast dimensions per frosted card spec: 380×80 px, 8px gutter
+    // between stacked banners (was 12), 16px margin.
     let toast_w: u32 = w.saturating_sub(32);
     let toast_h: u32 = 80;
-    let gap: u32 = 12;
+    let gap: u32 = 8;
     let margin: u32 = 16;
 
     // BL687: newest first, stacked down from the top-right corner, each sliding in from the right in 200 ms.

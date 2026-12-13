@@ -2,7 +2,7 @@
 
 Full `sankasi-files` suite, default threads (24): the run completes, it does not run out of memory. The "memory allocation of 4294967296 bytes failed" line in the output is the `the_helper_has_a_memory_cap` sandbox test deliberately allocating 4 GiB inside a rlimited child process (`sandbox_tests.rs`); the child dies and the test passes, only its stderr is shared. `-- --test-threads=4` is not needed.
 
-Result after this change: 2114 passed, 56 failed (before BL5588: 2074 passed, 96 failed at default threads; 94 in the BL5576 count).
+Result after the 12 Dec batches (acctA-C5): 2224 passed, 3 failed (before BL5588: 2074 passed, 96 failed at default threads; 94 in the BL5576 count; 65 at the start of the C5 triage).
 
 Classes: **real bug** (product code was wrong), **outdated** (a newer row changed the behaviour; expectation updated or listed with that row), **flaky**, **needs investigation**.
 
@@ -50,80 +50,64 @@ Classes: **real bug** (product code was wrong), **outdated** (a newer row change
 | `bl5014_primary_button_inks_use_accent_fg` | outdated | shared surface scrim and soft dialog shadow; source-grep tests counted their own strings | BL5567 |
 | `bl5567_no_black_scrim_in_view_rs` | outdated | shared surface scrim and soft dialog shadow; source-grep tests counted their own strings | BL5567 |
 
-## Still failing (55), with owner row
+## Fixed 12 Dec (acctA-C5, 65 to 3)
 
-| Test | Class | Cause | Owner row |
-|---|---|---|---|
-| `bl1146_grid_drop_uses_the_painted_viewport_and_copies_into_the_highlighted_folder` | outdated | grid cards are 200x138 Large by default and the card list moved (BL5285 / BL5290); fixtures assume 160 px cards | BL5285 |
-| `bl1146_real_drag_highlights_scrolled_list_and_grid_folders_beyond_normal_hover` | outdated | grid cards are 200x138 Large by default and the card list moved (BL5285 / BL5290); fixtures assume 160 px cards | BL5285 |
-| `bl1165_cold_jpeg_and_png_reach_actual_grid_pixels_within_200ms` | needs investigation | thumbnail worker: production repaint / pending flag fails also when the test runs alone (timing or a real repaint bug) | BL1165 |
-| `bl1165_modified_source_replaces_pixels_and_corrupt_image_stops_polling` | needs investigation | thumbnail worker: production repaint / pending flag fails also when the test runs alone (timing or a real repaint bug) | BL1165 |
-| `bl1224_review0516_full_windows_keep_filenames_next_to_icons` | outdated | list rows are frosted cards: the ink scan sees the card, not the text (rewrite to measure text ink inside the card) | BL5290 / BL5285 |
-| `bl1224_compact_active_search_paints_the_entered_query_at_fractional_scales` | real bug (design limit) | at 280-600 px the BL5206 toggle leaves no room for the 64 px search query and the hit pads of path and search overlap | BL5206 |
-| `bl1224_real_directory_columns_fill_the_canvas_and_long_names_do_not_overpaint_metadata` | outdated | list rows are frosted cards: the ink scan sees the card, not the text (rewrite to measure text ink inside the card) | BL5290 / BL5285 |
-| `bl1224_toolbar_controls_have_breathing_room_and_disjoint_hit_areas` | real bug (design limit) | at 280-600 px the BL5206 toggle leaves no room for the 64 px search query and the hit pads of path and search overlap | BL5206 |
-| `bl1224_very_narrow_toolbar_keeps_actions_disjoint_and_renders_the_query` | real bug (design limit) | at 280-600 px the BL5206 toggle leaves no room for the 64 px search query and the hit pads of path and search overlap | BL5206 |
-| `bl1224_wn1_window_decoration_has_no_app_title_or_controls` | outdated | window-button zone is not blank any more (sidebar toggle / glass header) | BL5206 |
-| `bl1225_maximized_grid_paints_more_cards_without_stretching_and_hits_every_card_edge` | outdated | grid cards are 200x138 Large by default and the card list moved (BL5285 / BL5290); fixtures assume 160 px cards | BL5285 |
-| `bl1225_painter_uses_fixed_sort_cells_and_right_aligns_different_size_values` | outdated | list rows are frosted cards: the ink scan sees the card, not the text (rewrite to measure text ink inside the card) | BL5290 / BL5285 |
-| `bl1225_wider_column_view_exposes_more_fixed_width_columns` | outdated | column divider colour token changed | BL5290 |
-| `bl1263_actual_row_animation_uses_brief_easing_and_live_reduced_motion` | outdated | selection / hover is a translucent glass capsule with a rim (BL5411), not the opaque selected_row_solid_bg these tests sample | BL5411 |
-| `bl1263_sort_refresh_and_view_actions_keep_file_identity_and_top_anchor` | outdated | selection / hover is a translucent glass capsule with a rim (BL5411), not the opaque selected_row_solid_bg these tests sample | BL5411 |
-| `bl1619_list_rows_paint_filename_and_metadata_with_their_roles_at_every_scale` | outdated | list rows are frosted cards: the ink scan sees the card, not the text (rewrite to measure text ink inside the card) | BL5290 / BL5285 |
-| `a_marquee_over_a_ten_by_ten_grid_selects_exactly_the_covered_tiles` | outdated | grid cards are 200x138 Large by default and the card list moved (BL5285 / BL5290); fixtures assume 160 px cards | BL5285 |
-| `the_focus_ring_is_3_px_solid_accent_in_high_contrast_and_the_normal_two_colour_ring_otherwise` | outdated | high-contrast ring is now an inset ring (BL5228) | BL5228 |
-| `bl4948_glass_pass_keeps_the_canvas_on_the_acrylic_and_the_footer_backed` | outdated | the sidebar divider stroke was removed in favour of an 8 px clear gutter (BL5408) | BL5408 |
-| `bl5044_glass_sidebar_divider_is_the_stronger_mix` | outdated | the sidebar divider stroke was removed in favour of an 8 px clear gutter (BL5408) | BL5408 |
-| `bl5061_toolbar_and_sidebar_depth_at_wide_and_snapped_widths` | outdated | the sidebar divider stroke was removed in favour of an 8 px clear gutter (BL5408) | BL5408 |
-| `bl646_real_clicks_move_a_rounded_shared_selection_at_native_scales` | outdated | selection / hover is a translucent glass capsule with a rim (BL5411), not the opaque selected_row_solid_bg these tests sample | BL5411 |
-| `fx7_sidebar_width_is_one_token_driven_value_that_layout_follows` | outdated | the sidebar divider stroke was removed in favour of an 8 px clear gutter (BL5408) | BL5408 |
-| `greyed_files_are_drawn_in_the_faint_token_when_a_dim_filter_is_set` | outdated | dim filter against the frosted card | BL5290 |
-| `headless_gallery_at_1120x760_draws_52_to_72_px_tiles_with_12_to_16_px_gaps` | outdated | grid cards are 200x138 Large by default and the card list moved (BL5285 / BL5290); fixtures assume 160 px cards | BL5285 |
-| `bl1927_find_becomes_visible_filter_chips_and_editing_a_chip_reruns_without_the_service` | flaky | timing assertion under parallel load; passes when run alone | BL1927 / BL1618 |
-| `bl1221_review_0344_files_selection_corners_follow_the_row_container_inset` | outdated | selection / hover is a translucent glass capsule with a rim (BL5411), not the opaque selected_row_solid_bg these tests sample | BL5411 |
-| `bl1224_real_sidebar_renders_normal_low_and_critical_capacity_states` | real bug | STORAGE rows are two-line 36 px content on a 28 px pitch (rows overlap); storage card needs its own row height | BL5285 |
-| `bl1224_storage_capacity_tracks_are_six_pixels_and_proportional` | real bug | STORAGE rows are two-line 36 px content on a 28 px pitch (rows overlap); storage card needs its own row height | BL5285 |
-| `bl1354_real_files_section_uses_tracked_uppercase_overline` | outdated | section headers and place tiles are flat symbolic on frosted glass (BL5206, BL5291, BL5313) | BL5206 / BL5313 |
-| `selected_place_has_a_marker_and_no_ring_until_the_keyboard_is_used` | outdated | selection / hover is a translucent glass capsule with a rim (BL5411), not the opaque selected_row_solid_bg these tests sample | BL5411 |
-| `bl2415_collapsed_strip_shows_a_storage_ring_with_track_and_accent_arc` | real bug | STORAGE rows are two-line 36 px content on a 28 px pitch (rows overlap); storage card needs its own row height | BL5285 |
-| `bl387_private_udisks_plug_mount_eject_and_idle_sidebar_pixels` | real bug | STORAGE rows are two-line 36 px content on a 28 px pitch (rows overlap); storage card needs its own row height | BL5285 |
-| `bl4250_rendered_sidebar_tiles_are_flat_fill_colourful_and_without_gloss` | outdated | section headers and place tiles are flat symbolic on frosted glass (BL5206, BL5291, BL5313) | BL5206 / BL5313 |
-| `bl589_real_directory_has_32px_hits_plain_rows_and_rounded_shared_selection` | outdated | selection / hover is a translucent glass capsule with a rim (BL5411), not the opaque selected_row_solid_bg these tests sample | BL5411 |
-| `bl607_full_frame_places_storage_corners_keep_global_phase_through_alpha_matte` | outdated | selection / hover is a translucent glass capsule with a rim (BL5411), not the opaque selected_row_solid_bg these tests sample | BL5411 |
-| `bl636_actual_card_corners_follow_continuous_coverage_on_the_native_grid` | outdated | selection / hover is a translucent glass capsule with a rim (BL5411), not the opaque selected_row_solid_bg these tests sample | BL5411 |
-| `bl636_selection_and_hover_never_leave_fragments_at_either_container_boundary` | outdated | selection / hover is a translucent glass capsule with a rim (BL5411), not the opaque selected_row_solid_bg these tests sample | BL5411 |
-| `bl636_places_and_storage_have_antialiased_clipped_corners_at_fractional_scales` | outdated | selection / hover is a translucent glass capsule with a rim (BL5411), not the opaque selected_row_solid_bg these tests sample | BL5411 |
-| `selected_drive_row_is_drawn_where_it_is_clicked` | outdated | section gap / drive-row geometry changed with the 28 px rows and BL5291 grouping; the storage rows overlap (see real bugs) | BL5285 / BL5291 |
-| `bl681_sidebar_items_use_8px_corner_radius` | outdated | selection / hover is a translucent glass capsule with a rim (BL5411), not the opaque selected_row_solid_bg these tests sample | BL5411 |
-| `drawn_over_a_busy_backdrop_the_pill_is_accent_and_has_no_outline` | outdated | selection / hover is a translucent glass capsule with a rim (BL5411), not the opaque selected_row_solid_bg these tests sample | BL5411 |
-| `bl636_selected_row_has_concentric_inner_corners` | outdated | selection / hover is a translucent glass capsule with a rim (BL5411), not the opaque selected_row_solid_bg these tests sample | BL5411 |
-| `bl696_each_drive_has_its_own_label_free_text_and_bar` | real bug | STORAGE rows are two-line 36 px content on a 28 px pitch (rows overlap); storage card needs its own row height | BL5285 |
-| `bl697_selected_row_corners_are_anti_aliased` | outdated | selection / hover is a translucent glass capsule with a rim (BL5411), not the opaque selected_row_solid_bg these tests sample | BL5411 |
-| `text_icons_and_the_selection_pill_keep_their_alpha_on_the_transparent_sidebar` | outdated | selection / hover is a translucent glass capsule with a rim (BL5411), not the opaque selected_row_solid_bg these tests sample | BL5411 |
-| `bl1126_rendered_icon_centres_at_tiled_normal_and_maximized_widths` | outdated | grid cards are 200x138 Large by default and the card list moved (BL5285 / BL5290); fixtures assume 160 px cards | BL5285 |
-| `bl1126_rendered_long_labels_stay_centred_below_each_icon` | outdated | grid cards are 200x138 Large by default and the card list moved (BL5285 / BL5290); fixtures assume 160 px cards | BL5285 |
-| `rows_use_the_shared_hover_wash_and_selected_row` | outdated | selection / hover is a translucent glass capsule with a rim (BL5411), not the opaque selected_row_solid_bg these tests sample | BL5411 |
-| `bl4016_the_size_text_starts_within_8_px_of_the_name_cell_in_the_rendered_list` | outdated | list rows are frosted cards: the ink scan sees the card, not the text (rewrite to measure text ink inside the card) | BL5290 / BL5285 |
-| `bl5219_dark_theme_filename_and_metadata_contrast_on_bright_wallpaper` | real bug | dark filename ink contrast 1.63:1 against a bright wallpaper backdrop (needs 4.5:1) | BL5219 |
-| `bl646_pointer_selected_row_keeps_opaque_role_and_round_corners` | outdated | selection / hover is a translucent glass capsule with a rim (BL5411), not the opaque selected_row_solid_bg these tests sample | BL5411 |
-| `bl681_hover_pill_is_subtle_rounded_and_selection_wins` | outdated | selection / hover is a translucent glass capsule with a rim (BL5411), not the opaque selected_row_solid_bg these tests sample | BL5411 |
-| `bl989_unified_selection_colour_and_radius_across_views` | outdated | selection / hover is a translucent glass capsule with a rim (BL5411), not the opaque selected_row_solid_bg these tests sample | BL5411 |
-| `grid_click_returns_entry_at_cell` | outdated | grid cards are 200x138 Large by default and the card list moved (BL5285 / BL5290); fixtures assume 160 px cards | BL5285 |
+Real bugs: nav-button press fill lost since BL5155; the Sort segment had no hover or press fill of its own once it joined the view-cycle capsule (BL5290); STORAGE drive rows overlapped (own 36 px pitch, `STORAGE_ROW_H`) and drew a 24 px colourful tile against BL5285's flat 16 px symbol; the selection capsule rim poked past its rounded corners; the Large grid tile's label overlapped its 64 px icon; the selected sidebar row was a 16 px strip; `glass_control` panicked in `f32::clamp` (min > max by rounding) on a control as narrow as its radius at fractional scales (crates/sankasi-toolkit/src/glass.rs).
+Outdated expectations updated, each citing the newer row: BL5285 (28 px rows, Large 200 px grid tile), BL5291 (Favourites/Locations/Tools groups, Caption headings, 44 px headers), BL5408 (no sidebar divider), BL5411 (translucent selection capsule), BL5165/BL5164 (frosted cards are compositor regions, no painted card face or arc), BL5155 (glass capsule fields), BL5228/BL5418 (2 px focus ring in focus_ring_color), BL5152 (no column dividers), BL5566 (gallery checkbox column), BL5567 (shared dialog surface), BL5206/BL5285 (no icon tile), BL5290 (rows and metadata ink sit on the frosted card). Helpers: `px_near` (card tint within a few levels), `sidebar::capsule_over` (the capsule blend over a backdrop).
 
-## Failing now but not in the original 94
+## Still failing (3): known design limit
 
-- `bl1618_tests::bl1618_100k_first_viewport_is_ready_at_once_and_ui_never_blocks_16ms`
+At 280-600 px the BL5206 sidebar toggle leaves no room for the 64 px search query and the path and search hit pads overlap:
+- `bl1224_compact_active_search_paints_the_entered_query_at_fractional_scales`
+- `bl1224_very_narrow_toolbar_keeps_actions_disjoint_and_renders_the_query`
+- `bl1224_wn1_window_decoration_has_no_app_title_or_controls` (the window-button zone now carries the glass header, so it is not blank)
 
-## Real bugs found and fixed by this triage
+Owner BL5206 (design decision: hide the toggle or fold it into the overflow menu). Kept failing on purpose rather than forced.
 
-- `ToggleSidebar` was a no-op in `controls::perform` (now performs the toggle; main.rs no longer duplicates it).
-- The sidebar `click()` stepped Collections rows by 36 px while they are drawn 28 px apart, and every place, network and collection row registered a 36 px hit rect and painted a 36 px selection over its neighbours (BL5285 migration was incomplete).
-- The sidebar toggle hamburger glyph sat in the upper half of its button and touched the focus ring (now centred).
-- The top-bar bl5247 live test spawned the bar with the host HOME (now a temp HOME).
-- Path bar overlapped the Up button and the breadcrumb could be clipped at 800 px (BL5576).
+## Flaky under load (pass alone, did not fail in the last full run)
+
+`bl3180_followup_the_dialog_grows_from_96_percent...` and `bl1927_find_becomes_visible_filter_chips...`.
 
 ## Real bugs still open
 
-- STORAGE rows: two-line 36 px content on a 28 px pitch, so the drive rows overlap (sidebar.rs `storage_row_at`, the storage draw loop and `card_height`); needs its own row height. Owner BL5285.
-- Toolbar at 280-600 px: the BL5206 toggle leaves no room for the search query and hit pads overlap. Owner BL5206 (design decision: hide the toggle or fold into the overflow menu).
-- bl5219: dark filename text has 1.63:1 contrast over a bright wallpaper. Owner BL5219.
+- Toolbar at 280-600 px (the design limit above).
+
+## BL9045 triage of the 19 failures (acctA-C3, 12 Dec 2026)
+
+Context: the 12 Dec count of "3 failed" was out of date; the unmodified tree at BL9040 had 19 failures (lib 19 plus a few integration targets). Run: `sankasi-files` default threads, `--no-fail-fast`, on the build host (about 3 minutes). Result after this batch: 2251 passed, 5 failed (the 3 BL5206 design-limit ones, `bl1205`, and `bl1224_real_directory`), 1 ignored. Classes as above.
+
+### Fixed in BL9045
+
+| Test | Class | Cause | Fix / row |
+|---|---|---|---|
+| `bl2633_open_with_lists_apps_with_a_default_badge_and_set_default_changes_it` | real bug | Set Default drew BL5155's grey glass body under its white accent_fg label (white on grey, no primary affordance) | properties_view.rs draws `draw_button_primary` (accent) |
+| `bl2635_conflicts_ask_one_by_one...` (Keep Both) | real bug | same, extract_ui.rs `Style::Primary` | `draw_button_primary` |
+| `bl2635_the_password_dialog_is_360_by_200...` (Extract) | real bug | same | `draw_button_primary` |
+| `bl9020_the_list_card_is_the_compositor_card_and_holds_the_first_row` | real bug | the card the view painted started 16 px inside the compositor card region on the left, 8 px below and 12 px above its top and bottom margins (a second edge inside the frost) | `view::list_card_for_view` (x-16, y+8, h-20); the view and the test use it |
+| `bl4892_status_bar_clearance_at_every_scale_and_tiled_width` | outdated | the band above the footer is the card/gutter now (BL5290/BL5508, card ends 12 px above the footer), not the window colour | band must hold a single colour (its most common one) |
+| `control_clicks::review_the_list_has_a_clear_bottom_edge_above_the_status_bar` | outdated | BL5309 removed the 1 px hairline at the footer top on purpose | asserts the card tint stops above the footer, with a clear gutter |
+| `bl1245_rendered_header_has_two_levels_and_a_clickable_first_file_row` | outdated | BL5290's 16 px section gap puts the heading level at y 44..72 (was 36..68) | range 36..76 |
+| `bl3908_section_gap_is_12`, `bl3908_hdr_y_uses_section_gap` | outdated | BL5290 raised `SECTION_GAP` to 16 | expect 16 / 116 |
+| `bl4030_icon_name_mapping_exists`, `bl4030_icons_are_flat_single_tone`, `bl4030_network_uses_standard_spacing_when_storage_hidden` (integration, source greps) | outdated | names now carry `-symbolic`, comments reworded, the rule lives in `network_header_y` | greps follow the current source |
+| `bl4219_list_columns_returns_trailing_end`, `bl4219_uses_space_2_for_trailing_inset` | outdated | `list_columns` is a wrapper; the inset and the five-element return live in `list_columns_with` | anchor on `list_columns_with` |
+| `bl4248_secondary_text_returns_secondary_token` | outdated | a long comment precedes the body, the 300-byte window missed it | searches the whole function |
+| `bl5309_secondary_text_uses_6_0_contrast_target` | outdated | BL5313 (loop 17, landed after the baseline) raised the target to 7.0 | expects 7.0 |
+| `bl636_selected_row_has_concentric_inner_corners`, `bl989_unified_selection_colour_and_radius_across_views` | outdated | `capsule_over` still used the 0.18 / 0.14 selection alpha; BL5290 raised it to 0.28 / 0.22 | helper follows `draw_selected_row` |
+| `gallery::tests::checkbox_shows_on_hover_and_toggles_selection_without_opening`, `columns_fit_the_width_and_hits_find_tile_and_checkbox` | outdated | BL5566 moved the checkbox to a leading column centred on the tile | click at the centred position |
+| `gallery::tests::headless_gallery_at_1120x760...` | outdated | BL5290 removed the list card inset, so ink starts at x 0; the rule that matters is the first tile starting PAD in | asserts `ox >= PAD` |
+
+Also fixed by BL9040 (not counted above): the Documents icon (`bl5128_*`, `bl4030_the_place_icons...`, `bl5206_all_places...`) and the icons-only collapsed strip.
+
+### Still failing (5)
+
+- `bl1224_compact_active_search_paints_the_entered_query_at_fractional_scales`, `bl1224_very_narrow_toolbar_keeps_actions_disjoint_and_renders_the_query`, `bl1224_wn1_window_decoration_has_no_app_title_or_controls`: the BL5206 design limit above (owner BL5206); unchanged.
+- `bl1205_scrolling_reveals_network_controls_without_covering_title_or_footer`: **real bug, open.** `Sidebar::content_height` assumes the storage card is drawn; without extra drives it is not, so the scroll limit runs past the last Network row and it can scroll out of the viewport (`NetworkOpen` is no longer registered at the end of the scroll). A prototype using `network_header_y` for that case did not make the test pass (the fixture also adds quick-access bookmarks), so it was reverted; needs its own pass with the Window fixture. It failed in the unmodified tree too (it passed once, by accident of geometry, while the 45 px gap prototype was applied).
+- `bl1224_real_directory_columns_fill_the_canvas_and_long_names_do_not_overpaint_metadata`: **real bug, open.** At 480 px wide 39 to 49 px of filename-coloured ink land past the Size cell's left edge (the Name cell text is not clipped to its cell at that width). Fails in the unmodified tree.
+
+### BL9049 (acctA-C3): the two open real bugs
+
+- `bl1205_scrolling_reveals_network_controls_without_covering_title_or_footer`: fixed. `Sidebar::network_header_rel_y` is now the one place the NETWORK header's y is computed (storage block only with extra drives, collections, places); `draw` takes it (with a debug assertion against its old local computation) and `content_height` takes the last Network row's bottom from it, so the scroll limit and the painter cannot diverge.
+- `bl1224_real_directory_columns_fill_the_canvas_and_long_names_do_not_overpaint_metadata`: **not a product bug** (the BL9045 note above called it one; that diagnosis is withdrawn). The "overpaint" was the Size cell's own digits: filenames are drawn in `primary_text` and the metadata ink is tuned to 7:1 (BL5313), so both are within 24 levels of `theme.fg`, which the test used to find filename ink. The Name cell is already clipped to its column (`fit_cell_text` to `name_end - name_x - 16`). The test now looks for pixels of exactly the filename colour and asserts it differs from the metadata colour.
+- Still failing, documented above: the three BL5206 narrow-toolbar tests (`bl1224_compact_active_search...`, `bl1224_very_narrow_toolbar...`, `bl1224_wn1_window_decoration...`).
+
+- Flaky under load, passes alone: `workflows_tests::bl2108_cancel_sets_flag_and_records_cancelled_in_history` (failed once in the full run with an empty transfer history, passed twice alone; a race with the worker thread).

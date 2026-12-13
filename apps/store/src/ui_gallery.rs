@@ -100,6 +100,55 @@ pub(crate) fn image_of(state: &StoreState, url: &str, target_w: u32) -> Option<s
     }
 }
 
+/// BL9006: decoded screenshots for the home page (hero and shelf cards). Decoding a multi-megabyte catalogue screenshot (the real Flathub and
+/// DEP-11 originals are 2 to 4 MB PNGs) on the draw thread held the window's FIRST frame back for seconds: the loop-63 capture of a freshly
+/// opened Store was blank charcoal. The decode now runs on a worker thread; until it lands the card shows its generated artwork, and the
+/// window is woken to redraw when it does.
+type Decoded = std::sync::Arc<(u32, u32, Vec<u8>)>;
+static DECODED: std::sync::Mutex<Option<std::collections::HashMap<(std::path::PathBuf, u32), Option<Decoded>>>> = std::sync::Mutex::new(None);
+static DECODING: std::sync::Mutex<Option<std::collections::HashSet<(std::path::PathBuf, u32)>>> = std::sync::Mutex::new(None);
+static DECODE_DONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static WAKE: std::sync::OnceLock<std::sync::Arc<std::sync::Mutex<std::os::unix::net::UnixStream>>> = std::sync::OnceLock::new();
+
+/// The event loop's wake socket, so a finished decode redraws the window.
+pub(crate) fn set_wake(w: std::sync::Arc<std::sync::Mutex<std::os::unix::net::UnixStream>>) { let _ = WAKE.set(w); }
+
+/// True once after a background decode finished (the loop redraws).
+pub(crate) fn take_decoded() -> bool { DECODE_DONE.swap(false, std::sync::atomic::Ordering::Relaxed) }
+
+/// `image_of`, never decoding on the calling thread: the decoded picture once a worker has made it, else None (and the decode is started).
+pub(crate) fn image_of_background(state: &StoreState, url: &str, target_w: u32) -> Option<Decoded> {
+    let cache = state.screenshot_cache.as_ref().filter(|_| !url.is_empty())?;
+    let path = cache.get_or_fetch(url);
+    if !path.exists() { return None; }
+    decoded_for(path, target_w)
+}
+
+/// The decoded picture at `path` once a worker has made it, else None (starting the decode on a worker thread, once).
+pub(crate) fn decoded_for(path: std::path::PathBuf, target_w: u32) -> Option<Decoded> {
+    let key = (path, target_w);
+    if let Some(done) = DECODED.lock().ok()?.as_ref().and_then(|m| m.get(&key).cloned()) { return done; }
+    {
+        let mut d = DECODING.lock().ok()?;
+        if !d.get_or_insert_with(Default::default).insert(key.clone()) { return None; }
+    }
+    std::thread::spawn(move || {
+        let out = crate::icon_loader::load_icon_rgba(&key.0, key.1).map(std::sync::Arc::new);
+        if let Ok(mut m) = DECODED.lock() {
+            let m = m.get_or_insert_with(Default::default);
+            if m.len() > 64 { m.clear(); }
+            m.insert(key.clone(), out);
+        }
+        if let Ok(mut d) = DECODING.lock() { if let Some(d) = d.as_mut() { d.remove(&key); } }
+        DECODE_DONE.store(true, std::sync::atomic::Ordering::Relaxed);
+        if let Some(w) = WAKE.get() {
+            use std::io::Write;
+            if let Ok(mut w) = w.lock() { let _ = w.write_all(&[1]); }
+        }
+    });
+    None
+}
+
 /// The words in a slot that has no image (see `missing`).
 fn missing_text(buf: &mut Renderer, state: &StoreState, theme: &Theme, font: &mut FontCache, url: &str, caption: &str, r: Rect) {
     let cache = state.screenshot_cache.as_ref().filter(|_| !url.is_empty());

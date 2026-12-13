@@ -42,17 +42,20 @@ fn target_rect(model: &FileModel, content: &ContentView, index: usize) -> (i32, 
             view::LIST_ROW_H - 4,
         )
     } else {
-        let cols = ((width - 20) / 180).max(1) as usize;
+        // BL5285 (newer): the default grid tile is Large (grid_card_w x grid_card_h) with 20 px gaps
+        let (cw, ch) = (view::grid_card_w() as i32, view::grid_card_h() as i32);
+        let cols = ((width - 20) / (cw + 20)).max(1) as usize;
         (
-            ox + 20 + (at % cols) as i32 * 180,
-            oy + 24 + (at / cols) as i32 * 130,
-            160,
-            110,
+            ox + 20 + (at % cols) as i32 * (cw + 20),
+            oy + 24 + (at / cols) as i32 * (ch + 20),
+            cw,
+            ch,
         )
     }
 }
+// BL5228 / BL5418 (newer): the drop ring is the keyboard-focus ring, drawn in focus_ring_color
 fn ring_pixels(active: &Renderer, baseline: &Renderer, theme: &Theme) -> usize {
-    let expected = rgb_to_u32(sankasi_toolkit::controls::focus_ring_outer(theme));
+    let expected = rgb_to_u32(sankasi_toolkit::controls::focus_ring_color(theme));
     active.pixels().iter().zip(baseline.pixels().iter())
         .filter(|(&a, &b)| a != b && a == expected)
         .count()
@@ -63,7 +66,7 @@ fn ring_pixels(active: &Renderer, baseline: &Renderer, theme: &Theme) -> usize {
 /// scale this is the number of ring rows exactly; at 1.25x a 1 px ring is 1.25 px of coverage spread over two rows, none of which is the
 /// exact ring colour, so an exact-pixel count cannot see it.
 fn ring_coverage(r: &Renderer, plain: &Renderer, rect: (i32, i32, i32, i32), theme: &Theme) -> f32 {
-    let ring = sankasi_toolkit::render::u32_to_rgb(rgb_to_u32(sankasi_toolkit::controls::focus_ring_outer(theme)));
+    let ring = sankasi_toolkit::render::u32_to_rgb(rgb_to_u32(sankasi_toolkit::controls::focus_ring_color(theme)));
     let stride = r.size_px().0 as usize;
     // BL4446: the ring's outer stroke is 4-6 px outside the target's top edge (the keyboard outline's geometry)
     let (y0, y1) = (r.px(rect.1 - 8), r.px(rect.1 + 3) + 4);

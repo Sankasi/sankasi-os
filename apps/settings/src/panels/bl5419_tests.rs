@@ -27,7 +27,7 @@ fn bl5419_run_button_is_glass_capsule() {
     let src = include_str!("mod.rs");
     assert!(src.contains("0.85"),
         "BL5419: Run button must use 0.85 α accent fill");
-    let run_marker = "let label = if running";
+    let run_marker = "let run_label = if running"; // BL9005: renamed
     let idx = src.find(run_marker).expect("Run button label assignment must exist");
     let block_start = idx.saturating_sub(600);
     let block = &src[block_start..idx + 200];

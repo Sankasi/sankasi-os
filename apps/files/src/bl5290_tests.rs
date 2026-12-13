@@ -129,3 +129,57 @@ fn bl5290_primary_text_contrast_light_theme() {
         contrast
     );
 }
+// BL5290 loop #23: typography token compliance — filenames are 13px/w500, metadata is 11px/w400,
+// section headings are 16px/w600 per files-browser-ux.txt typography tokens table.
+mod bl5290_typography_tests {
+    use sankasi_toolkit::text::FontCache;
+
+    /// BL5290 loop #23: list filename font is 13px weight 500 (medium), not 400 (regular).
+    #[test]
+    fn bl5290_list_filename_font_is_13px_weight_500() {
+        let fname = FontCache::with_weight(13.0, 500);
+        assert_eq!(fname.size_px, 13.0, "filename size must be 13px");
+        // Weight 500 produces measurably wider glyphs than 400 at the same size.
+        let regular = FontCache::new(13.0);
+        let sample = "Documents";
+        let medium_w = fname.measure(sample);
+        let regular_w = regular.measure(sample);
+        assert!(
+            medium_w > regular_w,
+            "BL5290: w500 filename '{}' width {:.1} must exceed w400 width {:.1}",
+            sample, medium_w, regular_w
+        );
+    }
+
+    /// BL5290 loop #23: metadata font is 11px weight 400 (regular), smaller than filename.
+    #[test]
+    fn bl5290_metadata_font_is_11px_weight_400() {
+        let meta = FontCache::new(11.0);
+        assert_eq!(meta.size_px, 11.0, "metadata size must be 11px");
+        let fname = FontCache::with_weight(13.0, 500);
+        let sample = "Shared / Research";
+        let meta_w = meta.measure(sample);
+        let fname_w = fname.measure(sample);
+        assert!(
+            meta_w < fname_w,
+            "BL5290: 11px metadata '{}' width {:.1} must be less than 13px filename width {:.1}",
+            sample, meta_w, fname_w
+        );
+    }
+
+    /// BL5290 loop #23: section heading font is 16px weight 600 (semibold), larger than body.
+    #[test]
+    fn bl5290_section_heading_font_is_16px_weight_600() {
+        let heading = FontCache::with_weight(16.0, 600);
+        assert_eq!(heading.size_px, 16.0, "section heading size must be 16px");
+        let body = FontCache::new(13.0);
+        let sample = "Recent files";
+        let heading_w = heading.measure(sample);
+        let body_w = body.measure(sample);
+        assert!(
+            heading_w > body_w * 1.1,
+            "BL5290: 16px/w600 heading '{}' width {:.1} must be noticeably wider than 13px body width {:.1}",
+            sample, heading_w, body_w
+        );
+    }
+}

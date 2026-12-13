@@ -799,12 +799,7 @@ pub fn perform(act: &Act) -> Result<String, String> {
         // connectivity check target) in the default browser.
         Act::NetworkOpenPortal => {
             let url = crate::network::diagnostics::portal_url();
-            std::process::Command::new("xdg-open")
-                .arg(&url)
-                .stdin(std::process::Stdio::null())
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .spawn()
+            crate::external_open::xdg_open(&url)
                 .map(|_| format!("Opening the sign-in page ({url})"))
                 .map_err(|e| format!("The browser could not open: {e}"))
         }
@@ -1003,9 +998,7 @@ pub fn perform(act: &Act) -> Result<String, String> {
         Act::LearnMore(pane_id) => {
             let topics: Vec<&str> = crate::panels::settings_links::PANE_LINKS.iter().map(|l| l.topic).collect();
             let (url, _fallback) = crate::panels::settings_links::resolve_help_url(pane_id, &topics);
-            std::process::Command::new("xdg-open")
-                .arg(&url)
-                .spawn()
+            crate::external_open::xdg_open(&url)
                 .map_err(|e| format!("could not open help: {e}"))?;
             Ok(format!("opened {url}"))
         }
@@ -1461,7 +1454,7 @@ pub fn perform(act: &Act) -> Result<String, String> {
         }
         // BL5232: toggle click-to-expand on a wallpaper group heading description.
         Act::WpExpandDesc(group) => {
-            super::wallpaper::toggle_expanded_desc(&group);
+            super::wallpaper::toggle_expanded_desc(group);
             Ok(format!("wallpaper description {} toggled", group))
         }
         Act::UserDetails(name) => {
@@ -1550,7 +1543,7 @@ pub fn perform(act: &Act) -> Result<String, String> {
         Act::SystemReport => {
             let path = crate::system_info::write_system_report()?;
             if !cfg!(test) {
-                let _ = std::process::Command::new("xdg-open").arg(&path).spawn();
+                let _ = crate::external_open::xdg_open(&path);
             }
             Ok(format!("system report {}", path.display()))
         }
@@ -1569,7 +1562,7 @@ pub fn perform(act: &Act) -> Result<String, String> {
             if !cfg!(test) {
                 // show the saved file in Files (its folder opens with the report in it)
                 if let Some(dir) = path.parent() {
-                    let _ = std::process::Command::new("xdg-open").arg(dir).spawn();
+                    let _ = crate::external_open::xdg_open(dir);
                 }
             }
             Ok(format!("saved the system report {}", path.display()))
@@ -1581,7 +1574,7 @@ pub fn perform(act: &Act) -> Result<String, String> {
         Act::StorageReveal(i) => {
             let dir = crate::storage_scan::reveal_dir(*i).ok_or("That file is no longer in the list")?;
             if !cfg!(test) {
-                let _ = std::process::Command::new("xdg-open").arg(&dir).spawn();
+                let _ = crate::external_open::xdg_open(&dir);
             }
             Ok(format!("reveal {}", dir.display()))
         }
@@ -1606,7 +1599,7 @@ pub fn perform(act: &Act) -> Result<String, String> {
             let open = |dir: Option<std::path::PathBuf>| -> Result<String, String> {
                 let dir = dir.ok_or("Nothing to open")?;
                 if !cfg!(test) {
-                    let _ = std::process::Command::new("xdg-open").arg(&dir).spawn();
+                    let _ = crate::external_open::xdg_open(&dir);
                 }
                 Ok(format!("open {}", dir.display()))
             };

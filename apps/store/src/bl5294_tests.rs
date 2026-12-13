@@ -93,14 +93,16 @@ fn bl5294_sidebar_uses_v3_categories_not_browse_categories() {
 #[test]
 fn bl5294_hero_height_reduced_for_viewport_fit() {
  use crate::browse_model as bm;
- assert_eq!(bm::V3_HERO_H, 320, "BL5294: hero height must be 320px (was 420)");
+ // BL5517: the compact hero is 180 px max (reduced from 256)
+ assert_eq!(bm::V3_HERO_H, 180, "BL5517: hero height must be 180px max (was 256)");
 }
 
 /// BL5294: editorial card height reduced from 200px to 160px for viewport fit.
 #[test]
 fn bl5294_editorial_card_height_reduced_for_viewport_fit() {
  use crate::browse_model as bm;
- assert_eq!(bm::V3_EDITORIAL_CARD_H, 160, "BL5294: editorial card height must be 160px (was 200)");
+ // BL9025 (newer): the compact editorial card is 128 px (was 160)
+ assert_eq!(bm::V3_EDITORIAL_CARD_H, 128, "BL9025: editorial card height must be 128px (was 160)");
 }
 
 /// BL5294 VERIFY FAIL fix: medium cards render a visible identity fallback
@@ -254,4 +256,38 @@ fn bl5294_sidebar_and_content_have_structural_gap() {
         "BL5294: content x ({}) must be beyond sidebar width ({}) to prevent overlap",
         content_x, sidebar_right
     );
+}
+
+/// BL5517 (astra29/store-featured-text): v3 hero banner height is max 180px,
+/// headline uses Title3 (18px semibold), and publisher name + install button are present.
+#[test]
+fn bl5517_hero_banner_is_compact_with_strong_text() {
+    // Height constraint: max 180px per spec
+    use crate::browse_model as bm;
+    assert!(bm::V3_HERO_H <= 180, "BL5517: hero height {} exceeds 180px max", bm::V3_HERO_H);
+
+    // Verify the shipped draw_hero_carousel uses Title3 for headline (not Title1)
+    let src = include_str!("v3_discover.rs");
+    let fn_start = src.find("fn draw_hero_carousel").expect("draw_hero_carousel must exist");
+    let after = &src[fn_start..];
+    let mut depth = 0i32;
+    let mut fn_end = 0usize;
+    for (i, ch) in after.char_indices() {
+        if ch == '{' { depth += 1; }
+        if ch == '}' { depth -= 1; if depth == 0 { fn_end = i + 1; break; } }
+    }
+    assert!(fn_end > 0, "draw_hero_carousel function body must have matching braces");
+    let fn_body = &after[..fn_end];
+
+    // Headline uses Title3 (18px semibold) per BL5517 spec
+    assert!(fn_body.contains("Role::Title3"),
+        "BL5517: hero headline must use Title3 (18px semibold), not Title1");
+
+    // Publisher/source text is rendered (meta.source)
+    assert!(fn_body.contains("meta.source"),
+        "BL5517: hero must show publisher name on banner card");
+
+    // Install button is drawn via draw_install_button
+    assert!(fn_body.contains("draw_install_button"),
+        "BL5517: hero must have install action directly on banner card");
 }

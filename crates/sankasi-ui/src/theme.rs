@@ -217,9 +217,13 @@ pub fn contrast(a: Rgb, b: Rgb) -> f32 {
     (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
 }
 
-/// Move `c` towards white (on a dark surface) or black (on a light one) until it reaches `ratio` against `bg`.
+/// Move `c` towards white or black, whichever contrasts more with `bg`, until it reaches `ratio` against `bg`.
+/// BL9054: the direction was chosen at a background luminance of 0.4, but black and white trade places near 0.179
+/// ((1.05 / (L + 0.05)) = ((L + 0.05) / 0.05)); a mid-grey surface between the two (the light window sidebar, [169, 169, 171], L 0.40)
+/// was pushed toward white and the muted text ended at 2.35:1 where black reaches 8:1. Either extreme reaches at least 4.58:1 on any
+/// background, so a ratio up to that is always met.
 pub fn tune_contrast(c: Rgb, bg: Rgb, ratio: f32) -> Rgb {
-    let toward = if luminance(bg) > 0.4 {
+    let toward = if contrast([0, 0, 0], bg) >= contrast([255, 255, 255], bg) {
         [0, 0, 0]
     } else {
         [255, 255, 255]
@@ -1577,5 +1581,31 @@ mod bl4051_tests {
         assert_eq!(add_linear([0, 0, 0], 0.0), [0, 0, 0]);
         let y = luminance_y(add_linear([9, 11, 15], 0.07));
         assert!((y - (luminance_y([9, 11, 15]) + 0.07)).abs() < 0.004, "adds 0.07 of Y: {y}");
+    }
+}
+
+#[cfg(test)]
+mod bl9054_tests {
+    use super::*;
+
+    /// BL9054: over a mid-grey surface the tuned ink goes the way that contrasts more (black here), and reaches the ratio.
+    #[test]
+    fn bl9054_tune_contrast_picks_the_stronger_direction_over_mid_grey() {
+        let sidebar = [169, 169, 171];
+        let muted = [110, 112, 120];
+        let k = tune_contrast(muted, sidebar, 4.5);
+        assert!(contrast(k, sidebar) >= 4.5, "{k:?} on {sidebar:?} is {:.2}:1", contrast(k, sidebar));
+        assert!(luminance(k) < luminance(sidebar), "over a mid grey the ink darkens: {k:?}");
+        // 4.5:1 is reachable on every grey, from black to white
+        for v in (0..=255).step_by(5) {
+            let bg = [v as u8; 3];
+            for c in [[128u8, 128, 128], [200, 40, 40], [20, 20, 20], [240, 240, 240]] {
+                let k = tune_contrast(c, bg, 4.5);
+                assert!(contrast(k, bg) >= 4.5, "{c:?} tuned on {bg:?} is {k:?}, {:.2}:1", contrast(k, bg));
+            }
+        }
+        // a dark surface still takes light ink, a light one dark ink
+        assert!(luminance(tune_contrast(muted, [20, 20, 24], 4.5)) > 0.18);
+        assert!(luminance(tune_contrast(muted, [245, 245, 247], 4.5)) < 0.18);
     }
 }

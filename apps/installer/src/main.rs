@@ -1192,7 +1192,7 @@ fn draw_disk_select(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: 
     let pitch = look::DISK_ROW_H + look::DISK_ROW_GAP;
     let ly = disk_select_layout(x, y, w, h, state.disks.len(), state.selected_disk_has_os());
     let card = Card::new(x, y, w as u32, ly.card_h);
-    let (cx, cy, cw, ch) = look::draw_card(&card, buf, theme, font);
+    let (cx, cy, cw, ch) = look::installer_card(buf, theme, card.rect.0, card.rect.1, card.rect.2, card.rect.3);
     // BL4342: the metadata under the model is #C7CDD6 on the dark theme (the muted grey was too faint)
     let muted = if (theme.bg[0] as u32 + theme.bg[1] as u32 + theme.bg[2] as u32) < 384 { [0xC7, 0xCD, 0xD6] } else { theme.mut_ };
     let fg = theme.fg;
@@ -1289,7 +1289,7 @@ fn draw_partition_mode(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, 
     let muted = theme.token("mut").unwrap_or(theme.mut_);
 
     let card = Card::new(x, y, w as u32, h.max(200) as u32).with_title("Installation type");
-    let (cx, cy, cw, _ch) = look::draw_card(&card, buf, theme, font);
+    let (cx, cy, cw, _ch) = look::installer_card(buf, theme, card.rect.0, card.rect.1, card.rect.2, card.rect.3);
 
     let mut options = vec![("Erase the disk and install Sankasi OS", "Everything on the disk is replaced.", PartitionMode::Automatic, 0)];
     if state.offers_alongside() {
@@ -1495,7 +1495,7 @@ fn draw_progress(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32
     let _accent = if has_failed { theme.danger } else { theme.accent };
     let card_h = h.clamp(200, 320);
     let card = Card::new(x, y, w as u32, card_h as u32);
-    let (cx, cy, cw, _ch) = look::draw_card(&card, buf, theme, font);
+    let (cx, cy, cw, _ch) = look::installer_card(buf, theme, card.rect.0, card.rect.1, card.rect.2, card.rect.3);
     let mid = cx + cw as i32 / 2;
     let mut ly = cy + 24;
     // Phase label: the current installation step or failure message.
@@ -1607,7 +1607,7 @@ fn draw_done(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x: i32, y:
     // BL4810: a deliberate margin above the card — it no longer touches the top edge
     let top = y + 24;
     let card = Card::new(x, top, w as u32, card_h as u32);
-    let (cx, cy, cw, _ch) = look::draw_card(&card, buf, theme, font);
+    let (cx, cy, cw, _ch) = look::installer_card(buf, theme, card.rect.0, card.rect.1, card.rect.2, card.rect.3);
     look::blend_rounded(buf, x + 40, top + 1, (w - 80).max(10) as u32, 3, 1, success, 0.9);
     let mid = cx + cw as i32 / 2;
     // BL4469: a dry run never says the system was installed: its own title and line, a neutral badge, and "Would install" over the chips
@@ -3234,3 +3234,4 @@ mod bl4810_tests {
     }
 }
 mod bl5172_tests;
+mod bl5555_tests;

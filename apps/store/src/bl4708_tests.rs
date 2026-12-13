@@ -47,7 +47,7 @@ fn bl4708_summary_stays_clear_of_the_action_band() {
         // (the summary text starts at cx + pad; if a line reached into the pill
         // band at the same y as the pill's top, the areas would collide).
         let accent_rows: Vec<usize> = (40usize..40 + crate::browse_model::CARD_H as usize)
-            .filter(|&y| ((bx as usize)..(bx as usize + 72)).any(|x| px(x, y) == theme.accent))
+            .filter(|&y| ((bx as usize)..(bx as usize + 72)).any(|x| crate::design::is_accent_glass(px(x, y), theme.accent))) // BL5414: accent glass
             .collect();
         assert!(!accent_rows.is_empty(), "the Install pill is drawn");
         let pill_top = *accent_rows.first().unwrap();

@@ -345,7 +345,8 @@ fn draw_window_acrylic(
 ) -> anyhow::Result<()> {
     use std::hash::{Hash, Hasher};
     let look = crate::shell::SsdLook::for_state(state);
-    let t = crate::window_acrylic::active_tokens(look.dark);
+    // BL9019: the CPU body and rim take the focus tokens (BL5237: rim 0.06 inactive to 0.14 active, eased with the focus cross-fade)
+    let t = crate::window_acrylic::focus_tokens(look.dark, crate::windows::motion::shadow_focus_mix(ws));
     let (pw, ph) = size;
     let solid = crate::window_acrylic::solid_fallback(&state.display_modes);
     if !scene.has_layer(ACR_CLOUD, (pw / 8).max(8), (ph / 8).max(8)) {
@@ -2167,11 +2168,15 @@ impl GpuCompositor {
                                 note_frame_path(id.0, "shm window drawn (material pass next)");
                                 let tex = self.scene.layer_texture(cid)?;
                                 // BL4411: a window with translucent pixels shows the v7 acrylic (or its solid fallback) under them
+                                // BL9019: the same rule as the CPU frame and this frame's own title-bar pane (`window_acrylic::body_wanted`): a window
+                                // that declares a material-0 region (a sidebar, or org_kde_kwin_blur, BL4413) has the acrylic body under it as well,
+                                // and its rim; other windows with declared regions do not. This path left out every window with a declared region, so a
+                                // sidebar window without a title bar had no body and no rim on the GPU while the CPU drew both.
+                                let blur_behind = state.vibrancy.get(&id).is_some_and(|regions| regions.iter().any(|r| r.material == 0));
                                 let acrylic = crate::window_acrylic::enabled()
                                     && opacity >= 1.0
                                     && !covers.contains_key(&id)
-                                    && !state.vibrancy.contains_key(&id)
-                                    && self.glass.get(&cid).copied().unwrap_or(false)
+                                    && (blur_behind || (!state.vibrancy.contains_key(&id) && self.glass.get(&cid).copied().unwrap_or(false)))
                                     && !ws.fullscreen;
                                 if acrylic && !acr_pane.is_some_and(|p| p.2) {
                                     draw_window_acrylic(gl, &mut self.scene, &mut self.timer, &mut self.blurs, state, ws, r, radii, size, bg_sig, &under)?;
@@ -2306,21 +2311,28 @@ impl GpuCompositor {
                                     )? as u64;
                                     self.timer.end(gl);
                                 }
+                                // BL5152: suppress the rim on edges shared with an adjacent tiled window so two
+                                // side-by-side tiles do not paint a double-rim vertical stroke at screen centre.
+                                let (adj_right, adj_left) = if ws.tiled {
+                                    crate::windows::tiled_adjacent_edges(state, id)
+                                } else {
+                                    (false, false)
+                                };
                                 if acrylic {
                                     // the 1 px bright rim goes over the window's own pixels (the pane's edge, title bar included)
-                                    let t = crate::window_acrylic::active_tokens(look.dark);
+                                    let t = crate::window_acrylic::focus_tokens(look.dark, crate::windows::motion::shadow_focus_mix(ws)); // BL9019: as the CPU rim (BL5237)
                                     let (rr, rad) = acr_pane.filter(|p| p.2).map_or((r, radii), |p| (p.0, p.1));
                                     // BL4415: no rim on a maximized window, nor on a tiled window's edges at the screen's edge
-                                    if let Some(g) = crate::window_acrylic::rim_rect(ws, (rr.x, rr.y, rr.width, rr.height), size) {
+                                    if let Some(g) = crate::window_acrylic::rim_rect_with_adjacency(ws, (rr.x, rr.y, rr.width, rr.height), size, adj_right, adj_left) {
                                         let rr = Rect { x: g.0, y: g.1, width: g.2, height: g.3 };
                                         self.scene.draw_acrylic(gl, None, Rect { x: 0, y: 0, width: 1, height: 1 }, ACR_CLOUD, rr, rad, size, &t, 0.0, true)?;
                                     }
                                 } else if crate::window_acrylic::edge_is_rim(ws, &look) {
                                     // BL4438: an opaque body under a glass title bar: the rim is the perimeter, along the bar and down the sides
                                     if let Some(p) = acr_pane {
-                                        let t = crate::window_acrylic::active_tokens(look.dark);
+                                        let t = crate::window_acrylic::focus_tokens(look.dark, crate::windows::motion::shadow_focus_mix(ws)); // BL9019: as the CPU rim (BL5237)
                                         let whole = (p.0.x, p.0.y, p.0.width, ((r.y + r.height as i32) - p.0.y).max(0) as u32);
-                                        if let Some(g) = crate::window_acrylic::rim_rect(ws, whole, size) {
+                                        if let Some(g) = crate::window_acrylic::rim_rect_with_adjacency(ws, whole, size, adj_right, adj_left) {
                                             let rr = Rect { x: g.0, y: g.1, width: g.2, height: g.3 };
                                             self.scene.draw_acrylic(gl, None, Rect { x: 0, y: 0, width: 1, height: 1 }, ACR_CLOUD, rr, (p.1.0, radii.1), size, &t, 0.0, true)?;
                                         }

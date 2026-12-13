@@ -60,13 +60,15 @@ fn bl1126_rendered_icon_centres_at_tiled_normal_and_maximized_widths() {
             for scale in [1, 2] {
                 let buf = render(width, scale, &theme);
                 let stride = buf.size_px().0;
-                let cols = (width - 20) / 180;
+                // BL5285 (newer): Large cards (grid_card_w x grid_card_h, 20 px gaps)
+                let (cw, ch, isz) = (grid_card_w(), grid_card_h(), grid_icon());
+                let cols = (width - 20) / (cw + 20);
                 for cell in 0..(cols * 2).min(21) {
-                    let x = 17 + 20 + (cell % cols) * 180;
-                    let y = 11 + 24 + (cell / cols) * 130;
+                    let x = 17 + 20 + (cell % cols) * (cw + 20);
+                    let y = 11 + 24 + (cell / cols) * (ch + 20);
                     let mut xs = Vec::new();
-                    for py in (y + 4) * scale..(y + 70) * scale {
-                        for px in x * scale..(x + 160) * scale {
+                    for py in (y + 4) * scale..(y + 12 + isz + 2) * scale {
+                        for px in x * scale..(x + cw) * scale {
                             if buf.pixels()[(py * stride + px) as usize] & 0xffffff != surface {
                                 xs.push(px);
                             }
@@ -79,9 +81,9 @@ fn bl1126_rendered_icon_centres_at_tiled_normal_and_maximized_widths() {
                     let left = *xs.iter().min().unwrap();
                     let right = *xs.iter().max().unwrap() + 1;
                     let centre = (left + right) as f64 / (2 * scale) as f64;
-                    assert!((centre - (x + 80) as f64).abs() <= 2.0,
-                        "icon centre {centre}, cell centre {}: width={width} scale={scale} cell={cell}", x + 80);
-                    assert!(left >= x * scale && right <= (x + 160) * scale);
+                    assert!((centre - (x + cw / 2) as f64).abs() <= 2.0,
+                        "icon centre {centre}, cell centre {}: width={width} scale={scale} cell={cell}", x + cw / 2);
+                    assert!(left >= x * scale && right <= (x + cw) * scale);
                 }
             }
         }
@@ -97,21 +99,22 @@ fn bl1126_rendered_long_labels_stay_centred_below_each_icon() {
     for width in [480, 960, 1920] {
         let buf = render(width, 1, &theme);
         let stride = buf.size_px().0;
-        let cols = (width - 20) / 180;
+        let (cw, isz) = (grid_card_w(), grid_icon());
+        let cols = (width - 20) / (cw + 20);
+        let label_dy = (12 + isz + 6).max(72);
         for cell in 0..cols {
-            let x = 17 + 20 + cell * 180;
+            let x = 17 + 20 + cell * (cw + 20);
             let y = 11 + 24;
             let mut xs = Vec::new();
-            for py in y + 72..y + 100 {
-                for px in x..x + 160 {
+            for py in y + label_dy..y + label_dy + 22 {
+                for px in x..x + cw {
                     if buf.pixels()[(py * stride + px) as usize] & 0xffffff != surface {
                         xs.push(px);
                     }
                 }
-                for px in x + 160..x + 180 {
-                    assert_eq!(
-                        buf.pixels()[(py * stride + px) as usize] & 0xffffff,
-                        rgb(theme.bg),
+                for px in x + cw..x + cw + 20 {
+                    assert!(
+                        crate::px_near(buf.pixels()[(py * stride + px) as usize] & 0xffffff, rgb(theme.bg), 3),
                         "label spills into gap: width={width} cell={cell} x={px} y={py}"
                     );
                 }
@@ -120,13 +123,13 @@ fn bl1126_rendered_long_labels_stay_centred_below_each_icon() {
             let left = *xs.iter().min().unwrap();
             let right = *xs.iter().max().unwrap() + 1;
             assert!(
-                left >= x + 8 && right <= x + 152,
+                left >= x + 8 && right <= x + cw - 8,
                 "label must fit cell padding: {left}..{right}"
             );
             assert!(
-                ((left + right) as f64 / 2.0 - (x + 80) as f64).abs() <= 2.0,
+                ((left + right) as f64 / 2.0 - (x + cw / 2) as f64).abs() <= 2.0,
                 "label must be centred: {left}..{right}, cell centre={}",
-                x + 80
+                x + cw / 2
             );
         }
     }

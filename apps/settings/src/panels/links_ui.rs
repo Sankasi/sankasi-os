@@ -485,7 +485,7 @@ pub fn draw_footer(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, pane
     // BL5194: clear separation between scrolling content and fixed footer.
     // Draw a 4 px gradient shadow above the border so the footer reads as a
     // distinct layer rather than a hairline on the same surface.
-    let shadow_c = if theme.dark { [0, 0, 0] } else { [0, 0, 0] };
+    let shadow_c = [0u8, 0, 0]; // BL5276: shadow colour is theme-independent
     for i in 0..4 {
         let alpha = ((4 - i) as f32 / 4.0 * 0.12).clamp(0.0, 1.0);
         let c = sankasi_toolkit::anim::mix(band, shadow_c, alpha);

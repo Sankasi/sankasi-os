@@ -66,7 +66,7 @@ Width 320 px. Three sections separated by `divider` lines, 8 px vertical padding
 
 ### 2.2 Nine-dots app launcher
 
-Width **584 px** (7 × 72 + 6 × 8 + 2 × 16; this was written as 560, which cannot hold the tile values below: an arithmetic correction, 28 Nov), max-height 480 px, scrollable. 7-column grid of 72 × 88 px tiles, 8 px gap, 16 px padding. Each tile: 32 × 32 px slot with 28 × 28 px flat-fill single-tone glyph optically centred (§iconography), one-line `body` label (13 px / 18 px line-height) below, truncates with ellipsis without shrinking. Hover: `hover` fill, radius `md`. Click launches and closes. Search field at top (pill shape, `search` radius), auto-focused on open.
+Width **584 px** (7 × 72 + 6 × 8 + 2 × 16; this was written as 560, which cannot hold the tile values below: an arithmetic correction, 28 Nov), max-height 480 px, scrollable. 7-column grid of 72 × 92 px tiles (BL9015: 92 px holds the two-line label; it was 88 px for one line), 8 px gap, 16 px padding. Each tile: 32 × 32 px slot with 28 × 28 px flat-fill single-tone glyph optically centred (§iconography), `body` label (13 px / 18 px line-height) below on up to **two centred lines**, broken at spaces; a name that does not fit two lines is shortened in the **middle** of its second line (its start and end survive), never shrunk; the full name is the tooltip (BL9015, coordinator ruling 12 Dec (BL9015 wins)). Hover: `hover` fill, radius `md`. Click launches and closes. Search field at top (pill shape, `search` radius), auto-focused on open.
 
 ### 2.3 App menu (☰)
 
@@ -391,8 +391,8 @@ False or already ruled, no change:
 - **Overview "Workspa..." truncates identity, repeated "Empty":** overview-strip section 6 is explicit: a tile text may be at most 56 px, "Workspace N" ellipsizes at that width, an
   unnamed empty workspace reads "Empty" alone and is never truncated. The build matches it (measured 02-overview: the active tile's caption is clipped at 56 px, the three others read
   "Empty" in the muted tone). The compound "Workspace 4 Empty" was rejected in the same section because it cannot fit 64 px.
-- **Launcher "Firefox E...", "ImageMa...", "NVIDIA X...":** section 2.2 says the one-line label "truncates with ellipsis without shrinking" in a 72 px tile; that is the spec. Full-name
-  disclosure on hover or focus is a motion/interaction suggestion, not a spec violation.
+- **Launcher "Firefox E...", "ImageMa...", "NVIDIA X...":** superseded. Section 2.2 now gives the label two centred lines and a middle ellipsis only when a
+  name does not fit two (BL9015, coordinator ruling 12 Dec (BL9015 wins)); the one-line rule this note defended is retired.
 - **Launcher "artwork appears small":** section 2.2 asks a 32 x 32 px icon in a 72 x 88 tile; measured 32 px. The glyphs inside the art carry their own padding.
 - **Launcher Terminal count "floats below the label":** BL2445 placed the 18 px badge in the tile's bottom-right corner on purpose (so it never crowds the artwork); no spec text puts
   it on the icon. If the maintainers wants it attached to the icon corner, design must specify that first.

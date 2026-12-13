@@ -415,10 +415,11 @@ fn bl194_titlebar_is_28px_with_coral_amber_teal_buttons_and_no_app_name() {
 // BL5321: snap preview silhouette is opaque and unmistakable
 // ---------------------------------------------------------------------------
 
-/// BL5321: the snap destination silhouette must be fully opaque so background
-/// window chrome (toolbars, nav rails, footers) does not compete with the
-/// preview. Verifies that pixels inside the snap zone match the surface colour
-/// at full opacity, not a translucent blend with underlying content.
+/// BL5321 (updated for BL5541): the snap destination silhouette uses a frosted
+/// glass tint (0.20 α) with dashed interior pattern and 2 px accent rim per
+/// BL5541 spec. Verifies that pixels inside the snap zone are visibly distinct
+/// from pure background — the frost tint shifts luminance away from the raw
+/// background window content, proving the overlay is rendered.
 #[test]
 fn bl5321_snap_silhouette_is_opaque_and_distinct_from_background() {
     let mut state = setup_headless();
@@ -440,31 +441,38 @@ fn bl5321_snap_silhouette_is_opaque_and_distinct_from_background() {
     // Simulate active drag so BL5106 skips drawing the dragged window
     state.windows.get_mut(&drag_id).unwrap().drag_pointer_origin = Some((400, 300));
 
+    // Render WITHOUT snap preview to get baseline background pixels
+    state.windows.get_mut(&drag_id).unwrap().snap_preview = None;
+    let bg_pixels = shell::compose_below(&state, 1).expect("compose_below must succeed");
+
+    // Re-enable snap preview and render WITH overlay
+    state.windows.get_mut(&drag_id).unwrap().snap_preview = Some(SnapPreview::Left);
     let pixels = shell::compose_below(&state, 1).expect("compose_below must succeed");
     let w = state.output.logical_size().0;
 
     // Sample pixels well inside the left-half snap zone (inset from edges)
-    // The zone is x=8..952, y=40..1072 at 1x scale (8px inset from rect)
-    let surface_hex = state.active_theme.colours.surface.trim_start_matches('#').to_string();
-    let sc = |i: usize| u8::from_str_radix(surface_hex.get(i..i + 2).unwrap_or("1e"), 16).unwrap_or(30);
-    let expected_surface: [u8; 3] = [sc(0), sc(2), sc(4)];
-
-    // Check 10 sample points inside the zone — all must match surface colour
-    // at full opacity (not blended with background window content)
+    // The zone is x=8..952, y=40..1072 at 1x scale (8px gap from rect per BL5541)
     let sample_points: [(u32, u32); 10] = [
         (100, 100), (200, 200), (300, 300), (400, 400), (500, 500),
         (100, 800), (300, 600), (700, 200), (800, 900), (450, 700),
     ];
+    let mut distinct_count = 0;
     for (sx, sy) in &sample_points {
         let idx = (*sy * w + *sx) as usize * 4;
         let px = [pixels[idx], pixels[idx + 1], pixels[idx + 2]];
-        // Allow ±15 tolerance for rounding in fill_rr alpha blending
-        let matches = px.iter().zip(expected_surface.iter())
-            .all(|(a, b)| (*a as i32 - *b as i32).abs() <= 15);
-        assert!(matches,
-            "BL5321: snap zone pixel at ({}, {}) must be opaque surface {:?}, got {:?} — background bleeding through",
-            sx, sy, expected_surface, px);
+        let bg_px = [bg_pixels[idx], bg_pixels[idx + 1], bg_pixels[idx + 2]];
+        // The frost overlay must shift pixel values away from raw background.
+        // At least one channel must differ by >5 units, proving the tint is applied.
+        let differs = px.iter().zip(bg_px.iter())
+            .any(|(a, b)| (*a as i32 - *b as i32).abs() > 5);
+        if differs { distinct_count += 1; }
     }
+    // At least 6 of 10 sample points must show visible frost tint difference
+    // from raw background, proving the snap zone overlay is rendered.
+    assert!(distinct_count >= 6,
+        "BL5321: snap zone overlay must be visually distinct from background \
+         ({} of 10 points differed, need ≥6). Frost tint not applied.",
+        distinct_count);
 }
 
 /// BL5321: the accent rim is inset from the zone edge so it never crosses

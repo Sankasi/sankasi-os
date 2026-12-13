@@ -57,15 +57,15 @@ fn draw_frame(state: &CompositorState) -> Vec<u8> {
 
 #[test]
 fn bl4750_overflow_sides_show_accent_chevrons_and_a_fitting_row_shows_none() {
-    // Six windows: only four tiles fit 1920x1080's panel inner width, so the
-    // row scrolls and the hidden sides must be marked.
+    // Eight windows: BL9029 made the tile width follow the window's aspect (a 4:3 window's tile is 264 px, not 328), so six no longer overflow
+    // 1920x1080's panel inner width; eight do, the row scrolls and the hidden sides must be marked.
     let mut state = headless_state();
-    add_files_windows(&mut state, 6);
+    add_files_windows(&mut state, 8);
     windows::switcher_step(&mut state, false, false);
     assert!(state.switcher.is_some(), "BL4750: switcher must open");
 
-    let (panel, cards, first) = switcher::layout(6, 0, 1920, 1080);
-    assert!(cards.len() < 6, "BL4750: six 328px tiles must not all fit (shown {})", cards.len());
+    let (panel, cards, first) = switcher::layout_state(&state, state.switcher.as_ref().unwrap(), 1920, 1080);
+    assert!(cards.len() < 8, "BL4750: eight 264px tiles must not all fit (shown {})", cards.len());
     assert_eq!(first, 0, "BL4750: index 0 shows the first tiles");
     let frame = draw_frame(&state);
 
@@ -78,11 +78,13 @@ fn bl4750_overflow_sides_show_accent_chevrons_and_a_fitting_row_shows_none() {
     assert_eq!(left, 0, "BL4750: no tiles hidden on the left at index 0 — no chevron there (found {left})");
 
     // Move the selection to the last window: now the left side is cut off.
-    // the opening step lands on index 1; four more reach index 5
-    for _ in 0..4 {
+    // the opening step lands on index 1; six more reach index 7
+    for _ in 0..6 {
         windows::switcher_step(&mut state, false, false);
     }
-    assert_eq!(state.switcher.as_ref().unwrap().index, 5);
+    assert_eq!(state.switcher.as_ref().unwrap().index, 7);
+    // the panel of the scrolled row (the tiles shown now)
+    let (panel, _, _) = switcher::layout_state(&state, state.switcher.as_ref().unwrap(), 1920, 1080);
     let frame = draw_frame(&state);
     let left = accent_count(&frame, 1920, 1080, panel.x as i32, panel.y as i32 + 4, 20, band_h - 8);
     assert!(left > 10, "BL4750: a hidden left side must show an accent chevron (found {left} accent px)");
@@ -91,7 +93,7 @@ fn bl4750_overflow_sides_show_accent_chevrons_and_a_fitting_row_shows_none() {
     let mut state = headless_state();
     add_files_windows(&mut state, 2);
     windows::switcher_step(&mut state, false, false);
-    let (panel, cards, _) = switcher::layout(2, 0, 1920, 1080);
+    let (panel, cards, _) = switcher::layout_state(&state, state.switcher.as_ref().unwrap(), 1920, 1080);
     assert_eq!(cards.len(), 2, "BL4750: two tiles fit");
     let frame = draw_frame(&state);
     let band_h = panel.height as i32;

@@ -37,6 +37,8 @@ pub struct NetworkStatus {
     pub wired_ip: Option<String>,
     /// Link speed in Mb/s (from ethtool or sysfs).
     pub wired_speed: Option<u32>,
+    /// BL5520: MAC address of the active wired interface (from /sys/class/net/<iface>/address).
+    pub wired_mac: Option<String>,
 }
 
 /// Whether this machine has a Wi-Fi adapter: any network interface under `root` (normally /sys/class/net) with a
@@ -163,6 +165,7 @@ impl FakeNetworkManager {
             wired_interface: None,
             wired_ip: None,
             wired_speed: None,
+            wired_mac: None,
         }
     }
 
@@ -272,11 +275,12 @@ pub fn get_status() -> NetworkStatus {
     if let Some(mut status) = fake_result {
         status.wifi_enabled = wifi_radio_enabled();
         // Even with fake NM, detect real wired connection for the test machine testing.
-        let (iface, ip, speed) = detect_wired_connection();
+        let (iface, ip, speed, mac) = detect_wired_connection();
         status.wired_connected = iface.is_some();
         status.wired_interface = iface;
         status.wired_ip = ip;
         status.wired_speed = speed;
+        status.wired_mac = mac;
         return status;
     }
     live::snapshot().status
@@ -362,11 +366,12 @@ pub fn stub_network_status() -> NetworkStatus { live::snapshot().status }
 
 /// Detect the active wired (Ethernet) interface from sysfs.
 /// Returns (interface_name, ip_address, link_speed_mbps) if a carrier is present.
-pub fn detect_wired_connection() -> (Option<String>, Option<String>, Option<u32>) {
+/// BL5520: returns (interface name, IPv4 address, link speed Mb/s, MAC address).
+pub fn detect_wired_connection() -> (Option<String>, Option<String>, Option<u32>, Option<String>) {
     let net_dir = std::path::Path::new("/sys/class/net");
     let entries = match std::fs::read_dir(net_dir) {
         Ok(e) => e,
-        Err(_) => return (None, None, None),
+        Err(_) => return (None, None, None, None),
     };
 
     for entry in entries.flatten() {
@@ -405,9 +410,15 @@ pub fn detect_wired_connection() -> (Option<String>, Option<String>, Option<u32>
             .and_then(|s| s.trim().parse::<u32>().ok())
             .filter(|&s| s > 0 && s < 100_000);
 
-        return (Some(name), ip, speed);
+        // BL5520: read MAC address from /sys/class/net/<iface>/address.
+        let mac = std::fs::read_to_string(entry.path().join("address"))
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty() && s != "00:00:00:00:00:00");
+
+        return (Some(name), ip, speed, mac);
     }
-    (None, None, None)
+    (None, None, None, None)
 }
 
 #[cfg(test)]
@@ -597,6 +608,7 @@ mod tests {
             wired_interface: Some("eth0".into()),
             wired_ip: Some("10.0.0.2".into()),
             wired_speed: Some(1000),
+            wired_mac: None,
         };
         let json = serde_json::to_string(&status).expect("serialize");
         let back: NetworkStatus = serde_json::from_str(&json).expect("deserialize");

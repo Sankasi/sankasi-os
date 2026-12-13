@@ -60,10 +60,9 @@ fn bl1418_inactive_traffic_lights_desaturate_40_percent_at_opacity_0_6() {
         let sampled = [px[idx], px[idx + 1], px[idx + 2]];
 
         let base = base_colours[bi];
-        // §3.1: 40% desaturation = mix 60% base with 40% luminance gray.
-        let gray = base[0] as f32 * 0.2126 + base[1] as f32 * 0.7152 + base[2] as f32 * 0.0722;
-        let desaturated: [f32; 3] =
-            base.map(|v| v as f32 * 0.6 + gray * 0.4);
+        // BL9053 (coordinator decision 12 Dec, macOS): the inactive colour is the neutral grey token (was 40 % desaturation of the identity)
+        let _ = base;
+        let desaturated: [f32; 3] = crate::shell::ssd_paint::inactive_control_grey(look.dark).map(|v| v as f32);
 
         // Opacity 0.6 blend over the bar background: result = desat * 0.6 + bar * 0.4.
         let expected: [f32; 3] = [

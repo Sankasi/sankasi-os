@@ -3,9 +3,13 @@ use super::*;
 use crate::panels::Panel;
 
 fn frame_for(pick: fn(&Panel) -> bool, theme: &Theme) -> Renderer {
+    frame_for_h(pick, theme, 508)
+}
+
+fn frame_for_h(pick: fn(&Panel) -> bool, theme: &Theme, height: u32) -> Renderer {
     let mut font = FontCache::new(13.0);
     let mut icons = IconCache::new();
-    let mut buf = Renderer::new_scaled_f(900, 508, 2.0);
+    let mut buf = Renderer::new_scaled_f(900, height, 2.0);
     let mut state = SettingsState::new();
     state.set_active_panel(PANELS.iter().position(|p| pick(p)).unwrap());
     let mut fm = FocusManager::new();
@@ -59,15 +63,17 @@ fn bl4136_the_selected_appearance_preview_has_a_2_px_accent_ring_and_the_others_
 #[test]
 fn bl4104_the_repeat_readouts_are_8_px_after_the_track_and_tabular() {
     let theme = Theme::dark();
-    let buf = frame_for(|p| matches!(p, Panel::Keyboard), &theme);
+    // BL9005: the repeat rows lie below the footer inset of a 508 px frame once the title row grew (BL9028); the readout geometry is height independent
+    let buf = frame_for_h(|p| matches!(p, Panel::Keyboard), &theme, 1400);
     let (track_x, track_w) = crate::panels::hits::all().into_iter().find_map(|h| if let crate::panels::hits::Act::RepeatDelaySlider { track_x, track_w } = h.act { Some((track_x, track_w)) } else { None }).expect("the delay slider");
     let row = crate::panels::hits::all().into_iter().find(|h| matches!(h.act, crate::panels::hits::Act::RepeatDelaySlider { .. })).unwrap();
     let bg = px(&buf, (track_x + track_w + 2) * 2, (row.y + 2) * 2);
     // the first ink column right of the track, on the readout's text rows
     let end = track_x + track_w;
-    let first = (end * 2..(end + 40) * 2).find(|&x| ((row.y + 6) * 2..(row.y + 22) * 2).any(|y| px(&buf, x, y) != bg)).expect("the readout is painted") as f32 / 2.0;
+    let first = (end * 2..(end + 400) * 2) /* BL9005 (BL5233): the readout is right-aligned in the card, far past a 200 px track */.find(|&x| ((row.y + 6) * 2..(row.y + 22) * 2).any(|y| px(&buf, x, y) != bg)).expect("the readout is painted") as f32 / 2.0;
     let gap = first - end as f32;
-    assert!((6.0..=10.5).contains(&gap), "the readout starts {gap} px after the track (8 px, space.2)");
+    // BL9005 (BL5524): the readout is right-aligned in its 92 px column, at least 8 px after the track
+    assert!(gap >= 6.0, "the readout starts {gap} px after the track (at least 8 px, space.2)");
     let mut fig = FontCache::for_role(sankasi_toolkit::typography::Role::Figure);
     fig.set_size(FontCache::new(13.0).size_px());
     let (a, b) = (fig.measure("111ms"), fig.measure("888ms"));

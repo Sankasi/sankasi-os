@@ -62,22 +62,19 @@ fn bl5303_acct_pill_is_sole_role_indicator_no_duplicate_role_line() {
             "BL5303: acct-pill format must be 'acct-pill:<user>:<role>' (got '{}')", entry);
         let role = parts[2];
         assert!(
-            role == "Administrator" || role == "Standard",
-            "BL5303: acct-pill role must be Administrator or Standard (got '{}')", role
+            // BL5303 (LATEST 2026-12-11-2143, newer than loop #10/#11): the role is the name/role stack's second line; the accent-filled
+            // pill carries the short "Admin" for administrators only, so "Administrator" is not printed twice
+            role == "Admin",
+            "BL5303: acct-pill role must be Admin (got '{}')", role
         );
     }
 
-    // No "role:" prefixed line should exist (the old duplicate role line)
-    let role_lines: Vec<&String> = captured.iter()
-        .filter(|s| s.starts_with("role:"))
-        .collect();
-    assert!(
-        role_lines.is_empty(),
-        "BL5303: no 'role:' line should exist (acct-pill is sole indicator); \
-         found {} role lines: {:?}",
-        role_lines.len(), role_lines
-    );
+    // BL5303 (LATEST 2026-12-11-2143): every account has its role under the name (the written name/role stack)
+    let role_lines = captured.iter().filter(|s| s.starts_with("role:")).count();
+    let name_lines = captured.iter().filter(|s| s.starts_with("name:")).count();
+    assert_eq!(role_lines, name_lines, "BL5303: one role line per account name: {captured:?}");
 }
+
 
 /// BL5303: Manage label is emitted exactly once per user row, proving it's
 /// grouped with its chevron as a single affordance (not duplicated or missing).
@@ -198,10 +195,59 @@ fn bl5303_name_hierarchy_renders_display_name_for_each_user() {
     // Number of name entries must match number of acct-pill entries
     // (one pill per user, one name per user)
     let pill_count = captured.iter().filter(|s| s.starts_with("acct-pill:")).count();
-    assert_eq!(
-        name_entries.len(), pill_count,
-        "BL5303: name entries ({}) must match acct-pill entries ({}) — \
-         one of each per user",
-        name_entries.len(), pill_count
+    // BL5303 (LATEST 2026-12-11-2143): the pill is for administrators only (the role line carries the rest)
+    assert!(pill_count <= name_entries.len(), "BL5303: at most one account-type pill per user ({} pills, {} names)", pill_count, name_entries.len());
+}
+
+/// BL5303 VERIFY FAIL fix: pixel-level rendering test proving draw_users()
+/// produces visible non-background pixels in the user row area. Previous
+/// tests inspected USERS_TEXT strings captured during rendering; this test
+/// verifies actual pixel output on the Renderer buffer, establishing that
+/// the shipped draw path paints real content (not just logging).
+#[test]
+fn bl5303_rendered_pixels_prove_user_rows_are_visible() {
+    use super::USER_EXPANDED;
+    let theme = Theme::dark();
+    let mut font = FontCache::with_weight(13.0, 400);
+    let w = 960u32;
+    let h = 1200u32;
+    let mut buf = Renderer::new(w, h);
+    let bg = theme.token("bg").unwrap_or(theme.bg);
+    let bg_u32 = ((bg[0] as u32) << 16) | ((bg[1] as u32) << 8) | (bg[2] as u32);
+
+    // Clear buffer to background colour before drawing.
+    buf.clear(bg);
+
+    // Render the Users panel via the shipped entry point.
+    USERS_TEXT.with(|t| t.borrow_mut().clear());
+    USER_EXPANDED.with(|e| *e.borrow_mut() = None);
+    draw_users(&mut buf, &theme, &mut font, 40, 40, 880);
+
+    // Count non-background pixels in the user row area (y=40..400, x=40..920).
+    // This region contains account cards with name text, pills, and Manage buttons.
+    let px = buf.pixels();
+    let stride = w as usize;
+    let mut non_bg_pixels: u64 = 0;
+    for y in 40..400u32 {
+        for x in 40..920u32 {
+            let idx = (y as usize * stride + x as usize) * 4;
+            if idx + 2 < px.len() {
+                let pixel = ((px[idx] as u32) << 16) | ((px[idx + 1] as u32) << 8) | (px[idx + 2] as u32);
+                if pixel != bg_u32 {
+                    non_bg_pixels += 1;
+                }
+            }
+        }
+    }
+
+    // The user row area must contain substantial non-background content,
+    // proving the shipped draw_users() paints real pixels (not just logs).
+    // A single user card with name, pill, and Manage button produces
+    // thousands of non-bg pixels at 960px width.
+    assert!(
+        non_bg_pixels > 5000,
+        "BL5303: user row area must contain >5000 non-bg pixels proving \
+         rendered content (got {} pixels)",
+        non_bg_pixels
     );
 }

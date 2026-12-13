@@ -46,7 +46,7 @@ fn bl4835_the_install_pill_is_the_cards_only_accent_region() {
         let (cx, cy, cw, ch) = crate::browse_model::card_rect_w(0, 1200);
         let accent_rows: Vec<usize> = (cy as usize..(cy + ch) as usize)
             .filter(|&y| {
-                (cx as usize..(cx + cw) as usize).any(|x| px(x, y) == theme.accent)
+                (cx as usize..(cx + cw) as usize).any(|x| crate::design::is_accent_glass(px(x, y), theme.accent)) // BL5414: accent glass
             })
             .collect();
         assert!(!accent_rows.is_empty(), "the Install pill is drawn");
@@ -54,7 +54,7 @@ fn bl4835_the_install_pill_is_the_cards_only_accent_region() {
         // every accent pixel sits inside the pill's own rect
         for y in &accent_rows {
             let xs: Vec<usize> = (cx as usize..(cx + cw) as usize)
-                .filter(|&x| px(x, *y) == theme.accent)
+                .filter(|&x| crate::design::is_accent_glass(px(x, *y), theme.accent))
                 .collect();
             assert!(
                 xs.iter().all(|&x| (bx as usize..(bx + bw) as usize).contains(&x)),

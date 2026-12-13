@@ -46,6 +46,89 @@ pub fn set_sidebar_collapsed(on: bool) {
     COLLAPSED.with(|c| c.set(on));
 }
 
+// BL9028: the sidebar list scrolls. The offset is in logical px (0 = the first row at `sidebar_top`); the viewport is the height of the sidebar
+// layer, noted by the painter each frame, so events between frames clamp against what was last shown.
+thread_local! {
+    static SB_SCROLL: std::cell::Cell<i32> = const { std::cell::Cell::new(0) };
+    static SB_VIEW_H: std::cell::Cell<i32> = const { std::cell::Cell::new(0) };
+    static SB_SCROLLED_AT: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) };
+    static SB_FOLLOWED: std::cell::Cell<(Option<usize>, Option<usize>)> = const { std::cell::Cell::new((None, None)) };
+}
+/// One sidebar row's height.
+pub const SB_ROW_H: i32 = 36;
+/// How long the overlay scrollbar stays after the last scroll, and how long it takes to fade at the end.
+pub const SB_BAR_HOLD_MS: u128 = 900;
+pub const SB_BAR_FADE_MS: u128 = 400;
+
+pub fn sidebar_scroll() -> i32 {
+    SB_SCROLL.with(|c| c.get())
+}
+pub fn sidebar_view_h() -> i32 {
+    SB_VIEW_H.with(|c| c.get())
+}
+pub fn sidebar_note_view_h(h: i32) {
+    SB_VIEW_H.with(|c| c.set(h));
+}
+/// The list's height: the rows, from `sidebar_top`, and 8 px under the last one.
+pub fn sidebar_content_h(count: usize) -> i32 {
+    sidebar_top() + count as i32 * SB_ROW_H + 8
+}
+/// The farthest the list scrolls (0 when it fits, or before the first frame told the viewport).
+pub fn sidebar_max_scroll(count: usize) -> i32 {
+    let v = sidebar_view_h();
+    if v <= 0 { 0 } else { (sidebar_content_h(count) - v).max(0) }
+}
+pub fn sidebar_clamp(count: usize) {
+    SB_SCROLL.with(|c| c.set(c.get().clamp(0, sidebar_max_scroll(count))));
+}
+/// Scroll by `delta` logical px (positive = down); true when the offset moved. Shows the scrollbar.
+pub fn sidebar_scroll_by(delta: i32, count: usize, now: std::time::Instant) -> bool {
+    let before = sidebar_scroll();
+    SB_SCROLL.with(|c| c.set((before + delta).clamp(0, sidebar_max_scroll(count))));
+    SB_SCROLLED_AT.with(|c| c.set(Some(now)));
+    sidebar_scroll() != before
+}
+/// Bring row `i` wholly into the viewport (its 36 px, plus the 8 px margin the list keeps at its ends).
+pub fn sidebar_reveal(i: usize, count: usize, now: std::time::Instant) {
+    let v = sidebar_view_h();
+    if v <= 0 { return; }
+    let top = sidebar_top() + i as i32 * SB_ROW_H;
+    let (margin_top, margin_bottom) = (if i == 0 { sidebar_top() } else { 4 }, if i + 1 == count { 8 } else { 4 });
+    let mut s = sidebar_scroll();
+    if top - s < margin_top { s = top - margin_top; }
+    if top + SB_ROW_H - s > v - margin_bottom { s = top + SB_ROW_H - (v - margin_bottom); }
+    let before = sidebar_scroll();
+    SB_SCROLL.with(|c| c.set(s.clamp(0, sidebar_max_scroll(count))));
+    if sidebar_scroll() != before { SB_SCROLLED_AT.with(|c| c.set(Some(now))); }
+}
+/// Follow the selection and the keyboard focus: reveal a row only when its selection or focus CHANGED since the last frame, so a wheel scroll
+/// afterwards is not pulled back.
+pub fn sidebar_follow(active: usize, focus_row: Option<usize>, count: usize, now: std::time::Instant) {
+    let (la, lf) = SB_FOLLOWED.with(|c| c.get());
+    if la != Some(active) { sidebar_reveal(active, count, now); }
+    if focus_row != lf { if let Some(f) = focus_row { sidebar_reveal(f, count, now); } }
+    SB_FOLLOWED.with(|c| c.set((Some(active), focus_row)));
+}
+/// 0..=1 opacity of the overlay scrollbar: 1 while scrolling and for `SB_BAR_HOLD_MS` after, then fading out over `SB_BAR_FADE_MS`.
+pub fn sidebar_bar_opacity(now: std::time::Instant) -> f32 {
+    let Some(t) = SB_SCROLLED_AT.with(|c| c.get()) else { return 0.0 };
+    let ms = now.saturating_duration_since(t).as_millis();
+    if ms <= SB_BAR_HOLD_MS { 1.0 } else if ms >= SB_BAR_HOLD_MS + SB_BAR_FADE_MS { 0.0 } else { 1.0 - (ms - SB_BAR_HOLD_MS) as f32 / SB_BAR_FADE_MS as f32 }
+}
+pub fn sidebar_bar_animating(now: std::time::Instant) -> bool {
+    sidebar_bar_opacity(now) > 0.0
+}
+#[cfg(test)]
+pub fn sidebar_scroll_reset_bar_for_test() {
+    SB_SCROLLED_AT.with(|c| c.set(None));
+}
+#[cfg(test)]
+pub fn sidebar_scroll_reset() {
+    SB_SCROLL.with(|c| c.set(0));
+    SB_SCROLLED_AT.with(|c| c.set(None));
+    SB_FOLLOWED.with(|c| c.set((None, None)));
+}
+
 /// The width the sidebar takes now: all of it, or none.
 pub fn sidebar_w() -> i32 {
     if sidebar_collapsed() { 0 } else { SIDEBAR_W }

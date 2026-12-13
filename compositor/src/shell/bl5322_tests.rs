@@ -108,11 +108,18 @@ mod tests {
 
     /// BL5322: the snap_settle_flash field exists on MotionState and can be
     /// set/cleared, proving the state plumbing is wired (not dead code).
+    /// Uses a fresh CompositorState (not snap_flash_state which pre-sets flash).
     #[test]
     fn bl5322_snap_settle_flash_state_plumbing() {
-        let mut s = snap_flash_state();
+        let mut s = CompositorState::new(OutputConfig {
+            name: "BL5322-plumb".into(),
+            physical_size: (W, H),
+            scale: 1.0,
+            refresh_hz: 60,
+            transform: crate::output::Transform::Normal,
+        });
         assert!(s.motion.snap_settle_flash.is_none(),
-            "BL5322: snap_settle_flash must start as None");
+            "BL5322: snap_settle_flash must start as None on fresh state");
         let tile = Rect { x: 0, y: 0, width: 960, height: 1080 };
         s.motion.snap_settle_flash = Some((tile, std::time::Instant::now()));
         assert!(s.motion.snap_settle_flash.is_some(),
@@ -122,6 +129,42 @@ mod tests {
         crate::windows::motion::tick(&mut s);
         assert!(s.motion.snap_settle_flash.is_none(),
             "BL5322: snap_settle_flash must be cleared by tick() under reduced motion");
+    }
+
+    /// BL5322 VERIFY FAIL fix: rendering verification proves the snap settle
+    /// flash renders a visible accent rim on the shipped compose_physical_except
+    /// path (not lock_frame). The flash is set to a fresh Instant::now() so
+    /// alpha ≈ 1.0 at render time, proving the rim is drawn at full opacity.
+    #[test]
+    fn bl5322_rendered_accent_rim_at_full_alpha() {
+        let mut s = snap_flash_state();
+        // Re-set flash to now so alpha ≈ 1.0 when compose_physical_except runs.
+        let tile = Rect { x: 0, y: 0, width: 960, height: 1080 };
+        s.motion.snap_settle_flash = Some((tile, std::time::Instant::now()));
+        let scale = 1u32;
+        let px = crate::shell::compose_physical_except(&s, scale, None)
+            .expect("BL5322: compose_physical_except must succeed");
+        let w = s.outputs[0].config.physical_size.0 * scale;
+        // Scan the right edge of the tile (x=955..960) across most of its height.
+        // The 3px accent rim inset 2px from edge should produce many distinct pixels.
+        let mut rim_pixels = 0u32;
+        for dy in 50u32..1030u32 {
+            for dx in 955u32..960u32 {
+                let i = ((dy * w + dx) * 4) as usize;
+                if i + 3 < px.len() && px[i + 3] > 0 {
+                    let r = px[i] as i32;
+                    let g = px[i + 1] as i32;
+                    let b = px[i + 2] as i32;
+                    let dist = (r - 40).abs() + (g - 44).abs() + (b - 50).abs();
+                    if dist > 40 {
+                        rim_pixels += 1;
+                    }
+                }
+            }
+        }
+        assert!(rim_pixels > 200,
+            "BL5322: rendered accent rim must produce >200 distinct pixels along tile edge \
+             at full alpha (got {}); proves flash renders on shipped path", rim_pixels);
     }
 
     /// BL5322: the animation-continues check includes snap_settle_flash so

@@ -41,12 +41,14 @@ fn render(s: &StoreState, theme: &Theme, scale: f32) -> Renderer {
 fn assert_number(b: &Renderer, theme: &Theme, tab: Tab, n: usize) {
     let stride = b.size_px().0 as usize;
     let at = |x: i32, y: i32| b.pixels()[(y as usize) * stride + x as usize];
+    // BL5597 (newer): the count is on the v3 sidebar's Installed row, its pill 24 px right of the legacy position
+    let row_y = crate::browse_model::v3_nav_rows()[4].1 .1 + (36 - 20) / 2;
     if n == 0 {
-        for y in b.px(84)..b.px(104) {
-            for x in b.px(132)..b.px(180) {
+        for y in b.px(row_y)..b.px(row_y + 20) {
+            for x in b.px(156)..b.px(204) {
                 assert_eq!(
                     at(x, y),
-                    at(b.px(120), y),
+                    at(b.px(144), y),
                     "zero apps must not leave a stale badge"
                 );
             }
@@ -57,10 +59,10 @@ fn assert_number(b: &Renderer, theme: &Theme, tab: Tab, n: usize) {
     let text = n.to_string();
     let tw = font.measure(&text);
     let width = (tw.ceil() as i32 + 12).max(24);
-    let left = 176 - width;
-    let background = at(b.px(left + width / 2), b.px(102));
+    let left = 200 - width;
+    let background = at(b.px(left + width / 2), b.px(row_y + 18));
     let ink = if tab == Tab::Installed {
-        sankasi_toolkit::controls::selected_row_solid_fg(theme)
+        theme.fg
     } else {
         crate::design::tones(theme).1
     };
@@ -68,7 +70,7 @@ fn assert_number(b: &Renderer, theme: &Theme, tab: Tab, n: usize) {
     let mut expected = Renderer::new_scaled_f(1000, 420, b.scale_f());
     expected.clear(u32_to_rgb(background));
     let baseline =
-        84 + ((20 - font.line_height().ceil() as i32) / 2).max(0) + font.ascent().round() as i32;
+        row_y + ((20 - font.line_height().ceil() as i32) / 2).max(0) + font.ascent().round() as i32;
     draw_text_baseline(
         &mut expected,
         &mut font,
@@ -78,7 +80,7 @@ fn assert_number(b: &Renderer, theme: &Theme, tab: Tab, n: usize) {
         ink,
     );
     let mut glyph_pixels = 0;
-    for y in b.px(87)..b.px(101) {
+    for y in b.px(row_y + 3)..b.px(row_y + 17) {
         for x in b.px(left + 4)..b.px(left + width - 4) {
             let index = y as usize * stride + x as usize;
             assert_eq!(

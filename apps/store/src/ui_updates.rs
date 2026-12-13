@@ -10,7 +10,7 @@ use sankasi_toolkit::render::Renderer;
 use sankasi_toolkit::text::FontCache;
 use sankasi_ui::theme::Theme;
 
-use crate::state::{StoreState, Tab, UpdateHit};
+use crate::state::{StoreState, UpdateHit};
 
 /// Sidebar width in pixels (matches mockup).
 const SIDEBAR_W: i32 = 220; // BL5597: the v3 sidebar width
@@ -43,6 +43,12 @@ pub(crate) fn version_delta(font: &mut FontCache, installed: &str, available: &s
 }
 
 /// Draw the Updates tab including sidebar and main content.
+/// BL9032 (loop 65 round 2): the Updates page's empty state: "Everything is up to date" only after a check has happened; before the first check it says so
+/// (it read "Everything is up to date" over "Not checked yet"). `last` is the "Last checked ..." line.
+pub(crate) fn empty_state_text(checked: bool, last: &str) -> (&'static str, String) {
+    if checked { ("Everything is up to date", last.to_string()) } else { ("Not checked yet", "Check now to look for updates".to_string()) }
+}
+
 pub fn draw(
     buf: &mut Renderer,
     theme: &Theme,
@@ -104,7 +110,9 @@ pub fn draw(
 
     if state.updates.is_empty() {
         let last = state.update_checked_at().map(|t| format!("Last checked {}", crate::updates::describe_updated_local(t, std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|n| n.as_secs()).unwrap_or(0)))).unwrap_or_else(|| "Not checked yet".to_string());
-        crate::design::empty_state(buf, theme, font, mx, y, mw, 150, "Everything is up to date", &last);
+        // BL9032 (loop 65 round 2): "Everything is up to date" over "Not checked yet" contradicted itself; before the first check the page says it has not checked
+        let (title, sub) = empty_state_text(state.update_checked_at().is_some(), &last);
+        crate::design::empty_state(buf, theme, font, mx, y, mw, 150, title, &sub);
         y += 162;
     }
 
@@ -275,7 +283,7 @@ pub fn draw(
         dt(buf, font, mx, y_off + 28, "Updates", fg);
     }
     let summary = if state.updates.is_empty() {
-        "Everything is up to date".to_string()
+        empty_state_text(state.update_checked_at().is_some(), "").0.to_string()
     } else {
         let sec = state.updates.iter().filter(|u| u.group == crate::updates::UpdateGroup::Security).count();
         let total = crate::updates::format_total(state.updates.iter().map(|u| u.download_bytes).sum());
@@ -418,7 +426,7 @@ fn ellipsize(font: &mut FontCache, text: &str, max_w: i32) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::state::{ClickAction, Notes, UpdateEntry};
+    use crate::state::{ClickAction, Notes, Tab, UpdateEntry};
     use crate::updates::UpdateGroup;
     use sankasi_toolkit::render::Renderer;
     use sankasi_ui::theme::Theme;
@@ -484,10 +492,10 @@ mod tests {
         assert!(l.1 < a.1 && a.1 < f.1, "group order, security first: security {l:?}, Sankasi OS {a:?}, apps {f:?}");
         // the buttons are accent pills
         for r in [a, f, l] {
-            assert_eq!(rgb(&b, r.0 + 6, r.1 + r.3 / 2), theme.accent, "Update is the accent at {r:?}");
+            assert!(crate::design::is_accent_glass(rgb(&b, r.0 + 6, r.1 + r.3 / 2), theme.accent), "Update is the accent glass at {r:?} (BL5414)");
         }
         let ua = rect_of(&s, &UpdateHit::UpdateAll);
-        assert_eq!(rgb(&b, ua.0 + 6, ua.1 + ua.3 / 2), theme.accent, "Update All");
+        assert!(crate::design::is_accent_glass(rgb(&b, ua.0 + 6, ua.1 + ua.3 / 2), theme.accent), "Update All is the accent glass (BL5414)");
         let cn = rect_of(&s, &UpdateHit::CheckNow);
         assert!(cn.0 + cn.2 < ua.0, "Check now sits left of Update All");
         // a group header (muted text) sits above each group's first row
@@ -647,7 +655,8 @@ mod tests {
         let (d, w, m) = (r(crate::state::AutoUpdateSchedule::Daily), r(crate::state::AutoUpdateSchedule::Weekly), r(crate::state::AutoUpdateSchedule::Manual));
         assert!(d.0 < w.0 && w.0 < m.0, "Daily, Weekly, Manual left to right");
         // BL5516: thick white slider fill per liquid-glass owner-reference §12.
-        assert_eq!(rgb(&b, w.0 + 6, w.1 + 4), [255, 255, 255], "the chosen one is filled");
+        // the chosen schedule is filled with the accent (the control is a segmented accent control now, not the white slider)
+        assert_eq!(rgb(&b, w.0 + 6, w.1 + 4), theme.accent, "the chosen one is filled");
         assert_ne!(rgb(&b, d.0 + 6, d.1 + 4), theme.accent);
     }
 

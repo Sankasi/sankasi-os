@@ -16,7 +16,12 @@ fn bl1434_connected_network_is_listed_first_in_its_own_section() {
     let n = nets();
     let order = pd::wifi_display_order(&n);
     assert_eq!(order, vec![1, 0, 2], "connected first, scan order kept for the rest");
-    let lay = pd::wifi_layout(pd::WifiState::List, 1, 2);
+    // BL5574/BL5407: popup_size uses wifi_capsule_offset() with a synthetic
+    // NetworkStatus{presence: Online} (no recovery/subtitle). Match exactly.
+    use sankasi_network::presence::{NetworkStatus, Presence};
+    let net_status = NetworkStatus { presence: Presence::Online, ..Default::default() };
+    let cap_off = pd::wifi_capsule_offset(&net_status);
+    let lay = pd::wifi_layout_recovery(pd::WifiState::List, 1, 2, false, false, cap_off);
     let toggle_bottom = pd::PAD + crate::status_menu::TOGGLE_ROW_H;
     let connected_label = lay.connected_label.expect("Connected section caption");
     let gap = lay.section_gap.expect("band between Connected and Available");

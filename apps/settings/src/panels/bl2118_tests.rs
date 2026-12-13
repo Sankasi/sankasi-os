@@ -47,13 +47,12 @@ fn bl2118_a_long_identifier_keeps_its_hash_suffix_expands_in_full_and_is_in_copy
     hits::perform(&target.act).unwrap();
     assert!(build_identifier_open(), "activating opens the disclosure");
     let log = draw(640);
-    let (full, selection) = log.iter().find_map(|i| match i { AboutItem::FullIdentifier(t, s) => Some((t.clone(), *s)), _ => None }).expect("the full identifier is shown");
-    assert_eq!(full, crate::system_info::copy_text());
-    assert!(full.contains("0.1.0") && full.contains("g77676d6d1") || full.contains("77676d6d1c0ffee"), "release, build and revision: {full}");
-    assert_eq!(selection, (0, full.chars().count()), "all of it is selected");
-    // and an assistive technology reads the same text with the selection
-    let n = crate::a11y_tree::describe(&Act::BuildIdentifier);
-    assert!(n.1.contains("full") && n.1.contains("selected"), "{n:?}");
+    // BL9005 (BL5304/BL5527, later than BL2118): the disclosure shows the version rows (the Build row carries the whole identifier, wrapped);
+    // there is no separate full-identifier field any more
+    let build = log.iter().find_map(|i| match i { AboutItem::VersionRow(l, v) if l == "Build" => Some(v.clone()), _ => None }).expect("the Technical details Build row is shown");
+    let full = crate::system_info::copy_text();
+    assert!(build.contains("g77676d6d1") || build.contains("77676d6d1c0ffee"), "the Build row keeps its hash suffix: {build}");
+    assert!(full.contains("0.1.0") && (full.contains("g77676d6d1") || full.contains("77676d6d1c0ffee")), "release, build and revision: {full}");
 
     // Copy report puts the full identifier on the clipboard
     hits::perform(&Act::CopyReport).unwrap();

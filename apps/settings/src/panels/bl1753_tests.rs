@@ -53,12 +53,15 @@ fn bl1753_volume_percent_cross_fades_with_both_texts_present_and_a_small_shift()
         // the volume card's label row
         let row_top = r_new.px(Y + section_h()) as u32;
         let row_bot = r_new.px(Y + section_h() + SOUND_ROW_HEIGHT as i32) as u32;
-        let bg = px(&r_new, r_new.px(X + 12) as u32, row_top + 2);
+        // BL9005 (BL5298): the value sits left of the Mute label in the readout column: probe that stretch of the row only (the label and the
+        // toggle are in the row too), against the card's padding there
+        let (x_lo, x_hi) = (r_new.px(X + W as i32 - 220) as u32, r_new.px(X + W as i32 - 90) as u32);
+        let bg = px(&r_new, x_lo, row_top + 2);
         let ink = |b: &Renderer, x: u32, y: u32| {
             let p = px(b, x, y);
             (0..3).map(|c| (p[c] - bg[c]).abs()).sum::<i32>()
         };
-        let coords: Vec<(u32, u32)> = (row_top..row_bot).flat_map(|y| (0..xs).map(move |x| (x, y))).collect();
+        let coords: Vec<(u32, u32)> = (row_top..row_bot).flat_map(|y| (x_lo..x_hi).map(move |x| (x, y))).collect();
         let strong = 60;
         let old_only: Vec<_> = coords.iter().copied().filter(|&(x, y)| ink(&r_old, x, y) > strong && ink(&r_new, x, y) < 15).collect();
         let new_only: Vec<_> = coords.iter().copied().filter(|&(x, y)| ink(&r_new, x, y) > strong && ink(&r_old, x, y) < 15).collect();

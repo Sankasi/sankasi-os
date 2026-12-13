@@ -350,6 +350,11 @@ pub(super) fn block(
         // ---- folded: one compact row ----
         let (mw, mh) = FOLDED_MINI;
         h = pad + mh + pad;
+        // BL5296: skip folded scale-preview row if it would extend past the
+        // drawable bottom boundary (footer clearance), preventing truncation.
+        if super::drawable_bottom_guard(y + h) {
+            return 0;
+        }
         draw_card(buf, theme, x, y, w, h as u32);
         let (mx, my) = (x + pad, y + pad);
         let shown = selected.map(|i| modes[i]);
@@ -378,7 +383,8 @@ draw_text(buf, font, tx, my + 2 + line_h + 2, &workspace, muted);
             WORKSPACE.with(|w| w.borrow_mut().push((name.to_string(), workspace)));
         }
         let secondary = match shown {
-            Some(m) => if m.default { format!("Default \u{b7} {}", m.detail()) } else { m.detail() },
+            // BL5194: use scale_only() so folded secondary never repeats dimensions
+            Some(m) => if m.default { format!("Default \u{b7} {}", m.scale_only()) } else { m.scale_only() },
             None => {
                 let (lw, lh) = ((native.0 as f64 / scale).round() as u32, (native.1 as f64 / scale).round() as u32);
                 let t = format!("Custom {lw} \u{d7} {lh} @ {}\u{d7}", format!("{scale:.2}").trim_end_matches('0').trim_end_matches('.'));
@@ -431,7 +437,7 @@ draw_text(buf, font, tx, my + 2 + line_h + 2, &workspace, muted);
                         height: m.height,
                         label: format!("{} \u{d7} {}", m.width, m.height),
                         tag: m.default.then_some("Default"),
-                        secondary: Some(m.detail()),
+                        secondary: Some(m.scale_only()), // BL5194: avoid repeating dimensions
                         selected: true,
                         miniature_window_w,
                         miniature_w: mw - 2,
@@ -449,6 +455,12 @@ draw_text(buf, font, tx, my + 2 + line_h + 2, &workspace, muted);
         let head_h = line_h + 12;
         let card_h = th + 8 + line_h + 4 + line_h;
         h = pad + head_h + card_h + pad;
+        // BL5296: skip the entire expanded scale-preview block if its bottom
+        // edge would extend past the drawable bottom boundary (footer clearance).
+        // This prevents truncated cards from painting into the footer band.
+        if super::drawable_bottom_guard(y + h) {
+            return 0;
+        }
         draw_card(buf, theme, x, y, w, h as u32);
         // the header says "Looks like" once; Show fewer folds the row back
         // BL5227: header uses text_primary for ≥4.5:1 contrast over frosted card backdrop.
@@ -476,7 +488,7 @@ draw_text(buf, font, tx, my + 2 + line_h + 2, &workspace, muted);
             // under the label: the Default tag, and for the selected card its size and scale in secondary text; the
             // unselected cards carry no helper text
             let ty = ly + line_h + 4;
-            let secondary = is_sel.then(|| m.detail());
+            let secondary = is_sel.then(|| m.scale_only()); // BL5194: avoid repeating dimensions
             DRAWN.with(|d| d.borrow_mut().push(DrawnCard {
                 name: name.to_string(),
                 index: i,
@@ -490,7 +502,9 @@ draw_text(buf, font, tx, my + 2 + line_h + 2, &workspace, muted);
                 miniature_w: cw - 2,
             }));
             if is_sel {
-                let text = if m.default { format!("Default \u{b7} {}", m.detail()) } else { m.detail() };
+                // BL5194: use scale_only() instead of detail() so the expanded
+                // card never repeats dimensions already shown in the label above.
+                let text = if m.default { format!("Default \u{b7} {}", m.scale_only()) } else { m.scale_only() };
                 draw_text(buf, font, cx, ty, &text, if m.default { theme.text_link() } else { muted });
             } else if m.default {
                 draw_text(buf, font, cx, ty, "Default", muted);

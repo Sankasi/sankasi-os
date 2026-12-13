@@ -698,6 +698,32 @@ pub fn draw_card(card: &sankasi_toolkit::widgets::Card, buf: &mut Renderer, them
     glass_card(buf, theme, font, x, y, w, h, None)
 }
 
+/// BL5555 (astra29/installer-cards): installer step card with explicit 12 px
+/// radius and 1 px rim per card-glass.md section 3.2. Uses soft_shadow + frosted
+/// fill + rim_light like glass_panel but with fixed 12 px radius instead of the
+/// global card token (14 px). Navigation buttons bar remains flat surface.
+pub fn installer_card(buf: &mut Renderer, theme: &Theme, x: i32, y: i32, w: u32, h: u32) -> (i32, i32, u32, u32) {
+    let r: u32 = 12;
+    let inset: f32 = 1.0;
+    sankasi_toolkit::glass::soft_shadow(buf, x, y, w, h, r);
+    let rim_colour = theme.token("text_primary").unwrap_or(theme.fg);
+    sankasi_toolkit::controls::aa_round_rect_a(buf, x as f32, y as f32, w as f32, h as f32, r as f32, rim_colour, 0.10);
+    let has_gpu_blur = sankasi_toolkit::window_focus::glass_key().is_some();
+    if w as f32 > 2.0 * inset && h as f32 > 2.0 * inset {
+        let fill_alpha = if has_gpu_blur { 0.0 } else { 0.45 };
+        let fill = sankasi_toolkit::glass::mix(theme.panel, theme.bg, 0.15);
+        sankasi_toolkit::controls::aa_round_rect_a(buf, x as f32 + inset, y as f32 + inset,
+            w as f32 - 2.0 * inset, h as f32 - 2.0 * inset,
+            (r as f32 - inset).max(2.0), fill, fill_alpha);
+    }
+    if !has_gpu_blur && w > 4 && h > 4 {
+        sankasi_toolkit::glass::blend_rounded(buf, x + 2, y + 2, w - 4, h - 4, (r.saturating_sub(1)).max(0), [255, 255, 255], 0.08);
+    }
+    sankasi_toolkit::glass::rim_light(buf, x, y, w as i32, h as i32, r as f32, 0.45);
+    let pad: i32 = 24;
+    (x + pad, y + pad, w.saturating_sub(pad as u32 * 2), h.saturating_sub(pad as u32 * 2).max(1))
+}
+
 /// Whether the footer's primary button is enabled on this step (the erase screen keeps it off until ERASE is typed).
 /// BL2456: also takes the installer state so the Install button can be disabled
 /// when the selected disk is smaller than the minimum required size.

@@ -2,7 +2,7 @@
 //! correct for lift ... No shadow change is required for the switcher"); the seam is a backdrop-blur matter resolved by the 26 px blur
 //! (section 2.1) and the edge definition of 0.10 dark / 0.14 light (section 4.2). The tests measure a rendered switcher frame: the e4
 //! shadow reaches past the panel on every side and fades out within its reach, the perimeter line is the edge-definition alpha of the
-//! text colour, and the material's blur is 26 px.
+//! text colour, and the material's blur is the token's.
 
 use sankasi_compositor::shell::switcher;
 use sankasi_compositor::state::{CompositorState, OutputConfig, Rect, WindowId};
@@ -114,7 +114,11 @@ fn bl2405_switcher_panel_renders_the_glass_and_its_edge_line() {
 /// perimeter line: its offset from the glass just inside it is the material's alpha of the way from the glass to the text colour.
 #[test]
 fn bl2405_switcher_edge_definition_and_blur_follow_rev1_4_2_on_a_rendered_frame() {
-    assert_eq!(sankasi_compositor::shell::glass::material_blur("switcher"), 26, "section 2.1: 26 px");
+    // BL9033: the switcher's blur is a design token (design/tokens.json material.switcher.blur: 26 px in rev1 section 2.1, since raised to 48 dark / 52 light
+    // by the liquid-glass material pass), so the test follows the token instead of pinning the retired 26.
+    let tokens: serde_json::Value = serde_json::from_str(include_str!("../../design/tokens.json")).unwrap();
+    let token_blur = tokens["material"]["switcher"]["blur"]["dark"].as_u64().expect("material.switcher.blur.dark");
+    assert_eq!(sankasi_compositor::shell::glass::material_blur("switcher") as u64, token_blur, "section 2.1: the material's blur is the token's");
     let hex = |s: &str| -> [f64; 3] {
         let s = s.trim_start_matches('#');
         [0, 2, 4].map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap() as f64)

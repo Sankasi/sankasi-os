@@ -163,6 +163,55 @@ impl Dispatch<SankasiTitlebarV1, ()> for S {
     }
 }
 
+/// BL9055: the app ids that have asked for the unified title row (this session, and earlier ones: `$XDG_STATE_HOME/sankasi/unified-title-apps`,
+/// one id a line). The compositor's first configure is sent before the app can ask, so it used to assume a compositor title bar: a maximized
+/// unified app (the Store) was configured 28 px short (960x476), drew its first frames at that size, and was configured again to the full
+/// work area (960x504) when it asked, a resize and a redraw it did not need. An app that asked before gets its unified size first.
+static UNIFIED_APPS: std::sync::Mutex<Option<std::collections::HashSet<String>>> = std::sync::Mutex::new(None);
+
+fn unified_apps_file() -> Option<std::path::PathBuf> {
+    if cfg!(test) {
+        return None;
+    }
+    let base = sankasi_env::var("XDG_STATE_HOME").ok().filter(|v| !v.is_empty()).map(std::path::PathBuf::from)
+        .or_else(|| sankasi_env::var("HOME").ok().map(|h| std::path::PathBuf::from(h).join(".local/state")))?;
+    Some(base.join("sankasi/unified-title-apps"))
+}
+
+fn with_unified_apps<R>(f: impl FnOnce(&mut std::collections::HashSet<String>) -> R) -> R {
+    let mut g = UNIFIED_APPS.lock().unwrap_or_else(|e| e.into_inner());
+    let set = g.get_or_insert_with(|| {
+        unified_apps_file()
+            .and_then(|p| std::fs::read_to_string(p).ok())
+            .map(|s| s.lines().map(str::trim).filter(|l| !l.is_empty()).map(String::from).collect())
+            .unwrap_or_default()
+    });
+    f(set)
+}
+
+/// BL9055: whether app `app_id` asked for the unified title row before (so its first configure leaves out the compositor's title bar).
+pub fn prefers_unified(app_id: &str) -> bool {
+    !app_id.is_empty() && with_unified_apps(|s| s.contains(app_id))
+}
+
+/// BL9055: remember that `app_id` asks for the unified title row (kept on disk for the next session).
+pub fn remember_unified(app_id: &str) {
+    if app_id.is_empty() {
+        return;
+    }
+    let added = with_unified_apps(|s| s.insert(app_id.to_string()).then(|| {
+        let mut v: Vec<&String> = s.iter().collect();
+        v.sort();
+        v.iter().map(|a| format!("{a}\n")).collect::<String>()
+    }));
+    if let (Some(text), Some(path)) = (added, unified_apps_file()) {
+        if let Some(dir) = path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let _ = std::fs::write(path, text);
+    }
+}
+
 /// Put window `w` in the unified mode (`Some(inset)`) or back to the compositor's title bar (`None`). The compositor draws no title bar
 /// above a unified window: the row is the client's, so the surface grows by the row (it was below the compositor's bar), the frame stays
 /// where it was, and the client is configured to the new size; and back again.
@@ -176,6 +225,11 @@ pub fn set_mode(state: &mut CompositorState, w: crate::state::WindowId, inset: O
         return;
     }
     ws.unified_title = inset;
+    if inset.is_some() {
+        let app = ws.app_id.clone();
+        remember_unified(&app);
+    }
+    let ws = state.windows.get_mut(&w).unwrap();
     if inset.is_some() && !was_unified {
         if ws.chrome {
             ws.chrome = false;
@@ -184,8 +238,13 @@ pub fn set_mode(state: &mut CompositorState, w: crate::state::WindowId, inset: O
                 // (its remembered restore size) would configure a maximized client to that small size and keep it there
                 let g = crate::windows::maximized_rect(state, false);
                 let ws = state.windows.get_mut(&w).unwrap();
+                // BL9055: a window configured to that size already (its app asked for the row before, `prefers_unified`) is not
+                // configured again: the same size would only make the client redraw
+                let already = (ws.geometry.width, ws.geometry.height) == (g.width, g.height);
                 ws.geometry = g;
-                state.pending_configure.push((w, g.width, g.height, false));
+                if !already {
+                    state.pending_configure.push((w, g.width, g.height, false));
+                }
             } else {
                 ws.geometry.y -= tb as i32;
                 ws.geometry.height += tb;
@@ -530,5 +589,44 @@ mod bl3768_tests {
         assert_eq!(unified_row_height(&st.windows[&w]), TITLEBAR_HEIGHT, "never below 28");
         crate::titlebar_mgmt::set_mode(&mut st, w, None);
         assert!(st.windows[&w].unified_row.is_none(), "leaving unified forgets the row");
+    }
+}
+
+#[cfg(test)]
+mod bl9055_tests {
+    use crate::state::{CompositorState, OutputConfig, Rect, WindowId};
+
+    fn state() -> CompositorState {
+        CompositorState::new(OutputConfig { name: "HEADLESS-1".into(), physical_size: (1920, 1080), scale: 1.0, ..Default::default() })
+    }
+
+    /// BL9055: an app that asked for the unified title row is remembered, so its next window's first configure already leaves out the
+    /// compositor's title bar; a maximized window configured to the unified size is not configured again when it asks.
+    #[test]
+    #[serial_test::serial]
+    fn bl9055_an_app_that_asked_for_the_unified_row_is_not_configured_twice() {
+        let app = "org.example.bl9055";
+        assert!(!super::prefers_unified(app), "not before it asked");
+        assert!(!super::prefers_unified(""), "never for an empty id");
+        let mut st = state();
+        // first time: a maximized window at the size with a compositor title bar asks for the row and is configured to the work area
+        let g_chrome = crate::windows::maximized_rect(&st, true);
+        let g_unified = crate::windows::maximized_rect(&st, false);
+        assert_ne!((g_chrome.width, g_chrome.height), (g_unified.width, g_unified.height));
+        let w = WindowId(9055_1);
+        crate::windows::add_window(&mut st, w, "t".into(), Rect { x: 0, y: 0, width: 10, height: 10 }, app.into());
+        { let ws = st.windows.get_mut(&w).unwrap(); ws.maximized = true; ws.chrome = true; ws.geometry = g_chrome; }
+        st.pending_configure.clear();
+        super::set_mode(&mut st, w, Some(72));
+        assert_eq!(st.pending_configure.iter().filter(|c| c.0 == w).count(), 1, "the first time it is configured to the unified size");
+        assert!(super::prefers_unified(app), "and remembered");
+        // next time: its first configure was the unified size already (new_toplevel / maximize_request read prefers_unified)
+        let w2 = WindowId(9055_2);
+        crate::windows::add_window(&mut st, w2, "t".into(), Rect { x: 0, y: 0, width: 10, height: 10 }, app.into());
+        { let ws = st.windows.get_mut(&w2).unwrap(); ws.maximized = true; ws.chrome = true; ws.geometry = g_unified; }
+        st.pending_configure.clear();
+        super::set_mode(&mut st, w2, Some(72));
+        assert_eq!(st.pending_configure.iter().filter(|c| c.0 == w2).count(), 0, "no second configure for the same size");
+        assert!(!st.windows[&w2].chrome && st.windows[&w2].geometry == g_unified);
     }
 }

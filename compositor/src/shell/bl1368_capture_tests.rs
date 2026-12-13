@@ -215,6 +215,8 @@ fn bl1368_ai_pointer_moves_to_its_real_endpoint_without_ripple_or_fade() {
 
 #[test]
 fn bl1368_lock_card_first_reduced_frame_matches_the_finished_card() {
+    // BL9023: the wallpaper and the account picture come from HOME, which other tests rewrite in parallel: hold it for both frames
+    let _home = crate::home_guard();
     let mut s = state(1, true);
     let (w, h) = s.output.physical_size;
     let settled = super::lock_frame(&s, w, h, 1);
@@ -225,9 +227,10 @@ fn bl1368_lock_card_first_reduced_frame_matches_the_finished_card() {
     for y in h / 2 - 62..h.min(h / 2 + 262) {
         let a = ((y * w + w / 2 - 170) * 4) as usize;
         let b = a + 340 * 4;
+        let dx = first[a..b].iter().zip(&settled[a..b]).position(|(p, q)| p != q);
         assert!(
-            first[a..b] == settled[a..b],
-            "lock card must not fade or yield NaN coverage at time zero"
+            dx.is_none(),
+            "lock card must not fade or yield NaN coverage at time zero (row {y}, col {:?}, {}x{})", dx.map(|d| d / 4), w, h
         );
     }
     assert!(first.iter().any(|v| *v != 0));

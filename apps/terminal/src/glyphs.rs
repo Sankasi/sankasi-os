@@ -227,6 +227,29 @@ pub fn draw(
     });
 }
 
+/// BL9036: the soft shadow under text on glass (the shell's text shadow, compositor glass.rs `TEXT_SHADOW_ALPHA`, BL5603/BL9003): the glyph's coverage
+/// painted `d` physical px to each of four sides in the opposite tone to the ink at `opacity`, then the ink on top (the caller). Outline glyphs only
+/// (an emoji keeps its own colours).
+pub fn draw_shadow(buf: &mut Renderer, font: &mut FontCache, text: &str, rect: [i32; 4], baseline: i32, tone: [u8; 3], opacity: f32, d: i32) {
+    FALLBACKS.with(|fallbacks| {
+        let mut fallbacks = fallbacks.borrow_mut();
+        if text.chars().any(|c| c as u32 >= 0x2300) && fallbacks.color(text).is_some() {
+            return;
+        }
+        for ch in text.chars().filter(|c| unicode_width::UnicodeWidthChar::width(*c).unwrap_or(0) > 0) {
+            let g = fallbacks.mask(ch, font);
+            if g.metrics.width == 0 || g.metrics.height == 0 {
+                continue;
+            }
+            let x = rect[0] + ((rect[2] - rect[0] - g.metrics.width as i32) / 2).max(0);
+            let y = baseline - g.metrics.ymin - g.metrics.height as i32;
+            for (dx, dy) in [(d, 0), (-d, 0), (0, d), (0, -d)] {
+                buf.blit_glyph_px_opacity(x + dx, y + dy, g.metrics.width as u32, g.metrics.height as u32, &g.alpha, tone, opacity);
+            }
+        }
+    });
+}
+
 fn paint(
     buf: &mut Renderer,
     rect: [i32; 4],

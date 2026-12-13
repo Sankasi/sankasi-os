@@ -33,11 +33,13 @@ mod bl494_tests {
                 // rows y-4..y-3, the outer one on rows y-6..y-5.
                 let (outer, inner) = sankasi_toolkit::focus::focus_ring_pair(&theme).expect("the stock theme has the two-colour ring");
                 let (col, top) = ((r.x + r.w / 2.0) as usize, r.y as usize);
-                assert_eq!(buf.pixels()[(top - 5) * 1200 + col], render::rgb_to_u32(outer), "{key} has a token ring (outer stroke)");
-                assert_eq!(buf.pixels()[(top - 3) * 1200 + col], render::rgb_to_u32(inner), "{key} has a token ring (inner stroke)");
+                // BL5228 (newer than BL4446): ONE 2 px focus_ring stroke inset 2 px inside the control
+                let _ = (outer, inner);
+                assert_eq!(buf.pixels()[(top + 3) * 1200 + col], render::rgb_to_u32(sankasi_toolkit::controls::focus_ring_color(&theme)), "{key} has the focus_ring stroke inside the control");
             }
         }
-        assert_eq!(&keys[..4], &["search", "tab-browse", "tab-installed", "tab-updates"]);
+        // BL5597 (newer): the one sidebar is the v3 one: after search and Discover come Create, Work and Play (controls that open their category pages), then Installed and Updates
+        assert_eq!(&keys[..4], &["search", "tab-browse", "nav-create", "nav-work"]);
         for key in keys.iter().rev().skip(1) {
             focus.key(KEY_TAB, &Modifiers { shift: true, ..m });
             assert_eq!(focus.fm.focused_key(), Some(key.as_str()));

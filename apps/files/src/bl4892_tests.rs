@@ -92,7 +92,16 @@ fn bl4892_status_bar_clearance_at_every_scale_and_tiled_width() {
             let band_top = status_y.saturating_sub(buf.px(8).max(0) as u32);
             // Start past the sidebar divider's edge (a 1 logical px rule at x = sidebar_w
             // can round up to 2 physical px at fractional scales): chrome, not content.
-            let band = ink(&buf, bg, side + buf.px(2).max(0) as u32, band_top, x_end, status_y.saturating_sub(1));
+            // BL9045 (re-derived): the list card (BL5290/BL5508) now runs down to the footer, so the band's background is the card tint, not the window colour:
+            // the band must hold only ONE colour (its most common one), no clipped row, text or selection pill
+            let band = {
+                let (pw, ph) = buf.size_px();
+                let (x0, y0, x1, y1) = (side + buf.px(2).max(0) as u32, band_top, x_end, status_y.saturating_sub(1).min(ph));
+                let mut counts: std::collections::HashMap<u32, u32> = std::collections::HashMap::new();
+                let mut total = 0u32;
+                for y in y0..y1 { for x in x0..x1.min(pw) { *counts.entry(buf.pixels()[y as usize * pw as usize + x as usize]).or_default() += 1; total += 1; } }
+                total - counts.values().copied().max().unwrap_or(0)
+            };
             assert_eq!(
                 band, 0,
                 "BL4892 ({name}, {w}×{h} @{scale}): {band} ink pixels in the clearance band above the status bar - a row or control is clipped at the footer"

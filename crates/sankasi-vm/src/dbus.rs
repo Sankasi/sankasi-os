@@ -197,6 +197,10 @@ impl VirtualMachinesInterface {
     /// Returns a JSON array of RemoteAppInfo.
     async fn discover_installed_apps(&self, vm_id: String) -> zbus::fdo::Result<String> {
         let apps = self.coherence.discover_installed_apps(&vm_id).await;
+        // BL5273: persist discovered apps to cache so launcher can render icons
+        if let Err(e) = crate::coherence::write_coherence_cache(&apps) {
+            tracing::warn!("BL5273: failed to write coherence cache: {}", e);
+        }
         serde_json::to_string(&apps).map_err(|e| zbus::fdo::Error::Failed(e.to_string()))
     }
 }

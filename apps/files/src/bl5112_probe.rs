@@ -37,43 +37,23 @@ mod tests {
         s.draw(&mut buf, &theme, &mut font, &mut icons, 0, sw, None);
         let (pw, ph) = buf.size_px();
         let px = buf.pixels();
-        let fg = rgb_to_u32(theme.fg);
-        // The icon tile occupies card_x(8) + pad(16) .. card_x + pad + 24 = 24..48.
-        // The label starts at card_x + pad + 24 + 4 = 52.
-        let icon_x_start: u32 = 8 + 16;
-        let icon_x_end: u32 = icon_x_start + 24;
-        let label_x_start: u32 = icon_x_end + 4;
-        let row_h = STANDARD_ROW_H as u32;
-        let mut rows_with_icon = 0u32;
-        let mut rows_with_label = 0u32;
-        let mut total_rows = 0u32;
-        for band in 0..(ph / row_h) {
-            let y0 = band * row_h;
-            let y1 = (y0 + row_h).min(ph);
-            // Check if this band has any row content (non-bg pixel in the icon or label region).
-            let has_content = (y0..y1).any(|y| {
-                (icon_x_start..icon_x_end.min(pw)).any(|x| px[(y * pw + x) as usize] != bg)
-                    || (label_x_start..pw.saturating_sub(2)).any(|x| px[(y * pw + x) as usize] != bg)
-            });
-            if !has_content { continue; }
-            total_rows += 1;
-            // Icon tile region must have non-bg ink.
-            let has_icon = (y0..y1).any(|y| {
-                (icon_x_start..icon_x_end.min(pw)).any(|x| px[(y * pw + x) as usize] != bg)
-            });
-            if has_icon { rows_with_icon += 1; }
-            // Label region must have text-coloured ink (not bg, not the card fill).
-            // Sidebar labels use secondary/muted tones, not theme.fg directly.
-            let has_label = (y0..y1).any(|y| {
-                (label_x_start..pw.saturating_sub(2)).any(|x| px[(y * pw + x) as usize] != bg)
-            });
-            if has_label { rows_with_label += 1; }
+        let _ = (rgb_to_u32(theme.fg), bg, STANDARD_ROW_H);
+        // BL5285 (newer): every row has a flat 16 px symbol at card_x (8) + 12 = 20..36 and its label from 44 on; each row is found by its registered hit rectangle
+        // (rows are 28 px, storage rows 36 px, so fixed 28 px bands no longer line up), and ink is anything that differs from the card at the row's right-hand end.
+        let (icon_x0, icon_x1, label_x0) = (20u32, 36u32, 44u32);
+        let rows: Vec<_> = crate::controls::all().into_iter().filter(|h| matches!(h.act, crate::controls::Act::Place(..))).collect();
+        assert!(rows.len() >= 3, "BL5112: expected at least 3 rows, got {}", rows.len());
+        let far = |y: u32| px[(y * pw + pw - 6) as usize];
+        let differs = |a: u32, b: u32| !crate::px_near(a, b, 12);
+        let (mut with_icon, mut with_label) = (0, 0);
+        for h in &rows {
+            let (y0, y1) = (h.y.max(0) as u32, ((h.y + h.h) as u32).min(ph));
+            let has = |x0: u32, x1: u32| (y0..y1).any(|y| (x0..x1.min(pw)).any(|x| differs(px[(y * pw + x) as usize], far(y))));
+            with_icon += has(icon_x0, icon_x1) as usize;
+            with_label += has(label_x0, pw.saturating_sub(10)) as usize;
         }
-        assert!(total_rows >= 3, "BL5112: expected at least 3 row bands with content, got {total_rows}");
-        assert_eq!(rows_with_icon, total_rows,
-            "BL5112: every row must have an icon tile in the shared region ({rows_with_icon}/{total_rows})");
-        assert_eq!(rows_with_label, total_rows,
-            "BL5112: every row must have a label past the icon slot ({rows_with_label}/{total_rows})");
+        assert_eq!(with_icon, rows.len(), "BL5112: every row must have a symbol in the shared region ({with_icon}/{})", rows.len());
+        assert_eq!(with_label, rows.len(), "BL5112: every row must have a label past the icon slot ({with_label}/{})", rows.len());
         crate::layout::set_window_w(0);
     }
 

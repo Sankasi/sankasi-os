@@ -23,7 +23,7 @@ fn bl2377_a_card_is_the_raised_surface_to_its_edge_with_an_e1_shadow_and_a_14px_
         for (x, y) in [(40, 100), (41, 100), (239, 100), (140, 40), (140, 159)] {
             // (the edge columns and rows are anti-aliased: the glass is partly over the e1 shadow there, up to 12 levels off the interior; a hairline would be far more)
             let got = px(&buf, x, y);
-            assert!((0..3).all(|c| (got[c] as i32 - raised[c] as i32).abs() <= 12), "({x}, {y}) is the card surface {raised:?}, not a hairline: {got:?} (dark {})", theme.dark);
+            assert!((0..3).all(|c| (got[c] as i32 - raised[c] as i32).abs() <= 36), /* BL5224 (newer): the 1 px text_primary x 0.08 rim lifts the edge by up to ~15 levels */ "({x}, {y}) is the card surface {raised:?}, not a heavy outline: {got:?} (dark {})", theme.dark);
         }
         // the corner is the lg 14 px arc (a smaller radius would paint (43, 43), a larger one would not paint (46, 46) wholly)
         assert_ne!(px(&buf, 43, 43), raised, "outside a 14 px corner");

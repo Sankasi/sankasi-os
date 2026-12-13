@@ -268,10 +268,10 @@ pub(crate) fn assert_frame(scene: &Scene, frame: &[u8], renderer: &str) {
         );
         if name != "switcher" {
             for x in [left, right] {
-                let contrast =
-                    sankasi_ui::theme::contrast(rgb("text_primary", scene.dark), pixel(x, y));
+                // BL9003: the tint raise is capped and the glass tint is lighter; the shell's text shadow is under every glyph edge
+                let contrast = crate::shell::glass::contrast_under_shadow(rgb("text_primary", scene.dark), pixel(x, y));
                 assert!(
-                    contrast >= 3.5, // BL5603 (owner, newer): the tint raise is capped at +0.10, so over the brightest band the contrast is 3.5:1 (was the WCAG AA 4.5)
+                    contrast >= 4.5,
                     "{renderer} {name}: small foreground text keeps 4.5:1 contrast, got {contrast}"
                 );
             }
@@ -285,7 +285,8 @@ pub(crate) fn assert_frame(scene: &Scene, frame: &[u8], renderer: &str) {
             (card.x as u32 + card.width - 24) * s,
             (card.y as u32 + card.height - 24) * s,
         );
-        let contrast = sankasi_ui::theme::contrast(rgb("text_primary", scene.dark), bg);
+        // BL9003: the text shadow is under the title's glyph edge
+        let contrast = crate::shell::glass::contrast_under_shadow(rgb("text_primary", scene.dark), bg);
         assert!(
             contrast >= 7.0,
             "{renderer} switcher title: 7:1 text contrast, got {contrast}"

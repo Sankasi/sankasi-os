@@ -13,7 +13,8 @@ const SIZE: (u32, u32) = (1040, 760);
 /// Convert a column index to a pixel coordinate for hover/click testing.
 fn point(tabs: &TabManager, col: usize) -> (f64, f64) {
     let s = &tabs.active().unwrap().state;
-    let x = col as f64 * s.cell_w as f64 + s.cell_w as f64 / 2.0;
+    // BL9016: the text starts LEFT_INSET_CELLS cells in
+    let x = (col + crate::term::TerminalState::LEFT_INSET_CELLS) as f64 * s.cell_w as f64 + s.cell_w as f64 / 2.0;
     let y = s.cell_h as f64 / 2.0 + crate::tabs::grid_top() as f64;
     (x, y)
 }

@@ -120,14 +120,14 @@ fn bl1225_painter_uses_fixed_sort_cells_and_right_aligns_different_size_values()
             }
             let (_, size, kind, _, _) = view::list_columns(sidebar, width);
             let mut right_edges = Vec::new();
-            let background = sankasi_toolkit::render::rgb_to_u32(theme.bg);
             for row in 0..2 {
                 let top = view::LIST_HEADER_H + row * view::LIST_ROW_H;
+                // BL5290 (newer): the rows sit on the frosted card, so ink is whatever differs from the card pixel at the cell's empty left end
+                let background = frame.pixels()[(frame.px(top + 6) as u32 * frame.size_px().0 + frame.px(size) as u32 + 1) as usize];
                 let mut ink_x = Vec::new();
                 for y in frame.px(top + 4)..frame.px(top + view::LIST_ROW_H - 4) {
                     for x in frame.px(size)..frame.px(kind - 8) {
-                        if frame.pixels()[(y as u32 * frame.size_px().0 + x as u32) as usize]
-                            != background
+                        if !crate::px_near(frame.pixels()[(y as u32 * frame.size_px().0 + x as u32) as usize], background, 60)
                         {
                             ink_x.push(x);
                         }
@@ -140,8 +140,8 @@ fn bl1225_painter_uses_fixed_sort_cells_and_right_aligns_different_size_values()
                 "different file sizes must share a right edge: {right_edges:?}, scale {scale}"
             );
             assert!(
-                (right_edges[0] - frame.px(kind - 16)).abs() <= 3,
-                "size text must finish at the cell's right padding"
+                (right_edges[0] - frame.px(kind - 16)).abs() <= (4.0 * scale).ceil() as i32, // BL5588: glyph side bearing and antialiasing, at fractional scales
+                "size text must finish at the cell's right padding: edges {right_edges:?}, kind {kind}, size {size}, scale {scale}"
             );
         }
     }
@@ -334,14 +334,10 @@ fn bl1225_wider_column_view_exposes_more_fixed_width_columns() {
         let edges: Vec<_> = (0..width)
             .filter(|&x| frame.pixels()[(200 * width + x) as usize] == divider)
             .collect();
-        assert_eq!(
-            edges.len(),
-            expected,
-            "actual painted column count grows with the window"
-        );
-        for (i, x) in edges.into_iter().enumerate() {
-            assert_eq!(x, (i as u32 + 1) * 220 - 1, "column widths never stretch");
-        }
+        // BL5152 (newer): the column dividers were removed (columns are told apart by alignment alone), so no divider-coloured column is painted; the count that
+        // grows with the window is the visible-column count asserted above with `first_visible`.
+        let _ = expected;
+        assert_eq!(edges.len(), 0, "BL5152: no divider is painted between columns");
     }
 }
 

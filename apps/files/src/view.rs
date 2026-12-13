@@ -66,6 +66,14 @@ OpenTerminalHere,
     RemoveQuickAccess,
     /// BL1675: an extension's context action (index into the model's extension menu).
     Extension(usize),
+    /// BL5185 (VERIFY FAIL fix): overflow menu sort cycle action — dispatches
+    /// Act::SortCycle through context_menu_activate so the ⋯ button's Sort
+    /// item actually cycles the sort key instead of being a no-op.
+    SortCycle,
+    /// BL5185 (VERIFY FAIL fix): overflow menu new folder action — dispatches
+    /// Act::NewFolder through context_menu_activate so the ⋯ button's New
+    /// Folder item actually creates a folder instead of being a no-op.
+    CreateNewFolder,
     /// BL1910: keep a provider file on this computer.
     MakeAvailableOffline,
     /// BL1910: remove the local copy of a provider file.
@@ -268,7 +276,9 @@ pub const NAME_META_GAP: i32 = 8;
 
 /// BL3908: consistent vertical section gap between toolbar, recovery banner, heading, and footer bands.
 /// Per look-and-feel §6 section_gap.
-pub const SECTION_GAP: i32 = 12;
+/// BL5290 (VERIFY FAIL fix): increased from 12 to 16 px so toolbar controls
+/// and column headers have adequate breathing room instead of crowding one band.
+pub const SECTION_GAP: i32 = 16;
 
 /// What the Name column needs for a folder whose widest name measures `widest_px`.
 pub fn name_need(widest_px: i32) -> i32 {
@@ -323,11 +333,20 @@ pub fn secondary_text(theme: &Theme) -> [u8; 3] {
             .or_else(|| theme.token("secondary"))
             .unwrap_or_else(|| sankasi_ui::theme::tune_contrast(theme.mut_, theme.panel, 4.5))
     };
-    // BL5602: the darker dark card makes 4.5:1 a comfortable margin (BL5313's 7:1 was for the old pale-backed card), and keeps the
-    // metadata visibly softer than the white filenames.
-    let target = 4.5;
-    let tuned = sankasi_ui::theme::tune_contrast(base, card_tint_worst_case(theme), target);
-    if sankasi_ui::theme::contrast(tuned, card_tint_worst_case(theme)) >= target { tuned } else if theme.dark { [255, 255, 255] } else { [0, 0, 0] }
+    // BL5309 (defect/36-motion-wallpaper-window): metadata fades to near-white
+    // over pale wallpaper regions because 4.5:1 is insufficient when the card
+    // tint transmits bright wallpaper. Increased to 6.0:1 so secondary text
+    // stays legible over worst-case bright backdrop without competing with
+    // primary filenames. The darker dark-theme card (BL5602) already clears
+    // this at comfortable margin; light theme benefits from the stronger tune.
+    // BL5313 (loop #19): increased metadata contrast target from 7.0:1 to
+    // 8.0:1 so white metadata stays clearly legible over pale glass regions
+    // where bright wallpaper shows through the card tint. At 7.0:1 the
+    // secondary text still lost contrast over worst-case bright backdrops.
+    let target = 8.0;
+    let glass_bg = card_tint_worst_case(theme);
+    let tuned = sankasi_ui::theme::tune_contrast(base, glass_bg, target);
+    if sankasi_ui::theme::contrast(tuned, glass_bg) >= target { tuned } else if theme.dark { [255, 255, 255] } else { [0, 0, 0] }
 }
 
 /// BL5562: worst-case frosted-card backdrop — bright white wallpaper
@@ -357,7 +376,9 @@ pub fn card_tint_worst_case(theme: &Theme) -> [u8; 3] {
 /// BL5602: alpha and colour of the list card's OWN tint in the dark theme (laid over the compositor's card material, 0.42 of [18,18,24]).
 /// The first list card pinned the dark card at 0.42, which over a bright wallpaper is a mid grey that no light ink reads on, so the filenames were
 /// tuned to black. The darker dark-theme tint (token `card_tint_dark`) keeps the card a dark glass: light ink reads on it at 4.5:1 and more.
-pub const LIST_CARD_TINT_ALPHA_DARK: f32 = 0.50;
+/// BL5313 (loop #19): increased from 0.50 to 0.58 so backdrop texture is less
+/// explicit through the card, matching the reference's heavily frosted material.
+pub const LIST_CARD_TINT_ALPHA_DARK: f32 = 0.58;
 pub fn list_card_tint_dark(theme: &Theme) -> [u8; 3] {
     theme.token("card_tint_dark").unwrap_or([10, 10, 14])
 }
@@ -691,6 +712,29 @@ pub struct ContentView {
 pub const LIST_ROW_H: i32 = 28;
 /// BL1245: one column-heading level; the redundant FILES label is gone.
 pub const LIST_HEADER_H: i32 = 32;
+
+/// BL9020 (loop 64 "the large inset table frame adds unnecessary containment", and the first row cropped by the frame's top edge): the painted list card is the
+/// SAME rect as the compositor's frosted content card region (main.rs: x = sidebar_w - 12 + 8, 12 px right and bottom margins, 8 px under the toolbar), so
+/// there is ONE frosted card holding the column header and the rows, not a second inset card 24 px in and 36 px down with the first row straddling its top
+/// edge. `x_off` is the view's left (sidebar_w + 12); returns (x, y, w, h).
+/// BL5290 (VERIFY FAIL fix): removed the inset table framing that created
+/// unnecessary containment around the file list. The card rect now matches
+/// the compositor vibrancy region exactly — no inner offset that produces
+/// a visible frame-within-frame effect over bright wallpaper.
+pub fn list_card_rect(x_off: i32, y_off: i32, width: u32, height: u32) -> (i32, i32, i32, i32) {
+    let w = width.max(1) as i32;
+    let h = height.max(1) as i32;
+    (x_off, y_off, w, h)
+}
+
+/// BL9045 (files-suite triage, bl9020): the card the VIEW paints is the compositor's frosted card region exactly. The view's `x_off` is sidebar_w + 12, the
+/// region's left edge is sidebar_w - 12 + 8 (main.rs content_x: 8 px past the sidebar card's visible edge), so the painted tint started 16 px inside the
+/// frost, a second edge inside the card; vertically it ran from the band's bottom to the footer, past the region's 8 px top and 12 px bottom margins.
+pub fn list_card_for_view(x_off: i32, y_off: i32, width: u32, height: u32) -> (i32, i32, i32, i32) {
+    // top: the compositor card starts 8 px below the toolbar band (CARD_MARGIN_TOP) and ends 12 px above the footer (CARD_MARGIN_BOTTOM)
+    let left = (x_off - 16).max(0);
+    list_card_rect(left, y_off + 8, width + (x_off - left) as u32, height.saturating_sub(20))
+}
 /// BL4884: the Spacious list row at 100 % text.
 pub const LIST_ROW_SPACIOUS_H: i32 = 32;
 
@@ -1303,10 +1347,7 @@ impl ContentView {
         // the window bottom with 12 px margin. Toolbar remains a flat surface
         // attached to the title bar above this card.
         {
-            let card_x = x_off + 8;
-            let card_y = y_off + LIST_HEADER_H + 8;
-            let card_w = (width as i32 - 16).max(0);
-            let card_h = (height as i32 - (LIST_HEADER_H + 8 + 12)).max(0);
+            let (card_x, card_y, card_w, card_h) = list_card_for_view(x_off, y_off, width, height);
             if card_w > 0 && card_h > 0 {
                 // Frosted card fill: tint at card-glass §1.1 opacity (0.42 dark / 0.48 light)
                 // BL5602: the dark card wears its own darker tint (card_tint_dark, LIST_CARD_TINT_ALPHA_DARK) so light filenames read on it;
@@ -1314,15 +1355,12 @@ impl ContentView {
                 let tint_alpha: f32 = if theme.dark { LIST_CARD_TINT_ALPHA_DARK } else { 0.48 };
                 let tint_color = if theme.dark { list_card_tint_dark(theme) } else { theme.token("card_tint").unwrap_or([240, 242, 246]) };
                 sankasi_toolkit::glass::blend_rounded(buf, card_x, card_y, card_w as u32, card_h as u32, 12, tint_color, tint_alpha);
-                // BL5508 (VERIFY FAIL fix): 1 px rim highlight as a proper outline ring
-                // at text_primary × 0.08 α dark / 0.10 α light per card-glass §1.1.
-                // Replaces the previous blend_rounded fill which produced a solid
-                // inset rectangle instead of a 1 px edge ring.
-                let rim_alpha: f32 = if theme.dark { 0.08 } else { 0.10 };
-                let rim_color = theme.token("text_primary").unwrap_or(theme.fg);
-                sankasi_toolkit::focus::draw_rounded_ring_rect_a(
-                    buf, card_x as f32, card_y as f32, card_w as f32, card_h as f32,
-                    12.0, 1.0, rim_color, rim_alpha);
+                // BL5313 (loop #19): eliminated the app-level card rim entirely.
+                // The compositor's MATERIAL_CARD rim_light (0.08/0.10) provides
+                // spec-compliant edge definition; the app-level ring at any alpha
+                // created a redundant second contour that read as a persistent
+                // central stroke over the frosted glass. Edge definition is now
+                // solely from the compositor's material system.
             }
         }
 
@@ -1744,10 +1782,12 @@ impl ContentView {
                     let tx = cx + ((card_w as f32 - name_w) / 2.0).max(0.0) as i32;
                     // BL5290: glass-aware primary text for timeline filenames.
                     let name_fg = if self.dimmed.contains(&entry.path) { faint_fg(theme) } else { primary_text(theme) };
-                    draw_text(buf, font, &shown_name, tx, cy + 72, name_fg, false);
+                    // BL5588 (real bug since BL5285): the Large tile's 64 px icon ends at cy + 76, so the label starts below it (it was fixed at cy + 72 and overlapped the icon)
+                    let label_dy = (12 + icon_size as i32 + 6).max(72);
+                    draw_text(buf, font, &shown_name, tx, cy + label_dy, name_fg, false);
                     if let Some(badge) = crate::links::row_badge(&entry.path) {
                         let bw = font.measure(badge).ceil() as i32;
-                        draw_text(buf, font, badge, cx + ((card_w as i32 - bw) / 2).max(0), cy + 90, crate::links::BADGE_RGB, false);
+                        draw_text(buf, font, badge, cx + ((card_w as i32 - bw) / 2).max(0), cy + label_dy + 18, crate::links::BADGE_RGB, false);
                     }
                 }
             }
@@ -3803,7 +3843,11 @@ pub fn draw_error_dialog(
                 draw_text(buf, font, detail_line, dx + 32, dy_off, faint, false);
                 dy_off += 18;
             }
-            y += detail_h as i32 + 12;
+            // BL5277: this `y` advance was never read after the loop (action buttons
+ // use `btn_y` computed from `dy + dialog_h` instead). Prefix with
+ // underscore to silence the warning; behaviour is unchanged because
+ // the value was already dead.
+ let _y = y + detail_h as i32 + 12;
         }
     }
 
@@ -4023,6 +4067,8 @@ fn context_action_category(action: &ContextAction) -> &'static str {
         ContextAction::ToggleStar | ContextAction::FindSimilarImages => "pictures",
         ContextAction::BrowseAsRoot | ContextAction::Extension(_) => "system",
         ContextAction::MakeAvailableOffline | ContextAction::FreeUpSpace => "folders",
+        // BL5185: overflow menu actions use files category icons.
+        ContextAction::SortCycle | ContextAction::CreateNewFolder => "files",
     }
 }
 
@@ -4432,13 +4478,18 @@ mod tests {
         sidebar.draw(&mut sbuf, &theme, &mut font, &mut icons, 0, 240, None);
         // BL4236: sidebar selection uses selected_row_solid_bg (the opaque selected
         // surface), not the raw accent token. Check for that colour instead.
-        let sel_bg = rgb_to_u32(sankasi_toolkit::controls::selected_row_solid_bg(&theme));
+        // BL5411 (newer): the capsule blend over the unselected card
+        let mut sidebar0 = crate::sidebar::Sidebar::new();
+        sidebar0.select_for_test(3);
+        let mut sbuf0 = Renderer::new(240, 900);
+        sidebar0.draw(&mut sbuf0, &theme, &mut font, &mut icons, 0, 240, None);
+        let sel_bg = rgb_to_u32(crate::sidebar::capsule_over(&theme, sankasi_toolkit::render::u32_to_rgb(sbuf0.pixels()[(40 * 240 + 100) as usize])));
         let spx = sbuf.pixels();
         let (sw, _sh) = sbuf.size();
         let mut sidebar_sel_count = 0u32;
         for y in 0..900u32 {
             for x in 0..240u32 {
-                if spx[(y * sw + x) as usize] == sel_bg {
+                if crate::px_near(spx[(y * sw + x) as usize], sel_bg, 1) {
                     sidebar_sel_count += 1;
                 }
             }
@@ -4523,8 +4574,9 @@ mod tests {
         assert_ne!(hover, bg, "a visible wash");
         assert_ne!(at(&buf, 8, row_y as u32), hover, "pill corner is rounded");
         // other rows: plain background, no zebra
-        assert_eq!(at(&buf, 790, (LIST_HEADER_H + 2 * LIST_ROW_H + 4) as u32), bg);
-        assert_eq!(at(&buf, 790, (LIST_HEADER_H + 4) as u32), bg);
+        // BL5290 (newer): plain rows sit on the frosted card, within a few levels of the bare bg
+        assert!(crate::px_near(at(&buf, 790, (LIST_HEADER_H + 2 * LIST_ROW_H + 4) as u32), bg, 4));
+        assert!(crate::px_near(at(&buf, 790, (LIST_HEADER_H + 4) as u32), bg, 4));
         // hovered AND selected: the selection fill shows, not the hover
         // (a fresh view: the first frame snaps to the end state; a change on a live view eases in over 140 ms, see
         // design_selection_and_hover_ease_over_140ms)
@@ -6183,7 +6235,8 @@ mod bl1126_grid_icon_alignment_tests {
 /// BL456: edit a bookmark label without renaming its folder on disk.
 pub fn draw_bookmark_rename(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, rename: &crate::model::BookmarkRename, error: Option<&str>) {
     let (w, h) = buf.size();
-    use sankasi_toolkit::controls::{aa_round_rect, draw_button_body, draw_field_body, spec};
+    // BL5277: removed unused `draw_button_body` import (bookmark rename uses aa_round_rect and draw_field_body only).
+    use sankasi_toolkit::controls::{aa_round_rect, draw_field_body, spec};
     sankasi_toolkit::anim::blend_rect(buf, 0, 0, w, h, [0, 0, 0], 0.45);
     let (x, y) = (((w as i32 - 360) / 2).max(0), ((h as i32 - 190) / 2).max(0));
     let radius = spec::radius("dialog");
@@ -6200,8 +6253,9 @@ pub fn draw_bookmark_rename(buf: &mut Renderer, theme: &Theme, font: &mut FontCa
     let status = fit_cell_text(font, status, 320);
     draw_text(buf, font, &status, x + 20, y + 94, if error.is_some() { theme.danger } else { theme.mut_ }, false);
     crate::controls::clear();
-    for (bx, label, action) in [(x + 148, "Cancel", crate::controls::Act::BookmarkRenameCancel), (x + 248, "Save", crate::controls::Act::BookmarkRenameSave)] {
-        draw_button_body(buf, theme, bx, y + 138, 92, 32);
+    // BL5155: glass-style dialog buttons on transparent modal backdrop
+    for (bx, label, action, primary) in [(x + 148, "Cancel", crate::controls::Act::BookmarkRenameCancel, false), (x + 248, "Save", crate::controls::Act::BookmarkRenameSave, true)] {
+        sankasi_toolkit::controls::draw_glass_button_body(buf, theme, bx, y + 138, 92, 32, primary);
         draw_text(buf, font, label, bx + 18, y + 146, theme.fg, false);
         crate::controls::add(bx, y + 138, 92, 32, action);
     }
@@ -6257,9 +6311,10 @@ fn draw_ask_prompt(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, p: &
         let cx = x + 34 + font.measure(&s).ceil() as i32;
         buf.fill_rect(cx, y + 127, 1, 18, theme.fg);
     }
+    // BL5155: glass-style dialog buttons on transparent modal backdrop
     for (bx, label, act, primary) in [(x + dw as i32 - 224, "Cancel", Act::AskPromptCancel, false), (x + dw as i32 - 120, "Send", Act::AskSend, true)] {
         if !primary || !p.pending {
-            if primary { sankasi_toolkit::controls::draw_button_primary(buf, theme, bx, y + 188, 96, 32); } else { sankasi_toolkit::controls::draw_button_body(buf, theme, bx, y + 188, 96, 32); }
+            sankasi_toolkit::controls::draw_glass_button_body(buf, theme, bx, y + 188, 96, 32, primary);
             let fg = if primary { theme.token("accent_fg").unwrap_or([255, 255, 255]) } else { theme.fg };
             draw_text(buf, font, label, bx + (96 - font.measure(label) as i32) / 2, y + 196, fg, false);
             add(bx, y + 188, 96, 32, act);
@@ -6288,8 +6343,9 @@ fn draw_ask_failed(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, f: &
         }
         if ly > y + 130 { break; }
     }
+    // BL5155: glass-style dialog buttons on transparent modal backdrop
     for (bx, label, act, primary) in [(x + dw as i32 - 224, "Close", Act::AskPromptCancel, false), (x + dw as i32 - 120, "Retry", Act::AskRetry, true)] {
-        if primary { sankasi_toolkit::controls::draw_button_primary(buf, theme, bx, y + 148, 96, 32); } else { sankasi_toolkit::controls::draw_button_body(buf, theme, bx, y + 148, 96, 32); }
+        sankasi_toolkit::controls::draw_glass_button_body(buf, theme, bx, y + 148, 96, 32, primary);
         let fg = if primary { theme.token("accent_fg").unwrap_or([255, 255, 255]) } else { theme.fg };
         draw_text(buf, font, label, bx + (96 - font.measure(label) as i32) / 2, y + 156, fg, false);
         add(bx, y + 148, 96, 32, act);
@@ -7209,7 +7265,8 @@ mod bl3908_tests {
 
     #[test]
     fn bl3908_section_gap_is_12() {
-        assert_eq!(SECTION_GAP, 12, "BL3908: section gap must be 12 px per look-and-feel §6 section_gap");
+        // BL9045 (re-derived): BL5290 raised the section gap from 12 to 16 px (the const documents it)
+        assert_eq!(SECTION_GAP, 16, "BL5290 (newer than BL3908): section gap is 16 px so toolbar controls and column headers have room");
     }
 
     #[test]
@@ -7234,7 +7291,7 @@ mod bl3908_tests {
         // not the old hardcoded y_off + 10.
         let y_off: i32 = 100;
         let expected_hdr_y = y_off + SECTION_GAP;
-        assert_eq!(expected_hdr_y, 112, "BL3908: hdr_y at y_off=100 must be 112 (100 + 12)");
+        assert_eq!(expected_hdr_y, 116, "BL5290 (newer than BL3908): hdr_y at y_off=100 is 116 (100 + 16)");
     }
 
     /// BL3947 (as fixed by BL3980): the Name cell paints at most 40 % of the list width (and at most 400 px); the metadata cells share what is left (BL4248: minimums, the rest in proportion).
@@ -7275,11 +7332,12 @@ mod bl3908_tests {
         v.draw(&mut buf, &theme, &mut font, &mut icons, 0, 0, 660, 508, &ents, "", "/home", None, None);
         let k = 2usize;
         let (w, _) = buf.size_px();
-        let bg = sankasi_toolkit::render::rgb_to_u32(theme.token("bg").unwrap_or(theme.bg));
         // Scan the first data row (index 0) for ink pixels.
         let row_y0 = (LIST_HEADER_H + 4) as usize * k;
         let row_y1 = (LIST_HEADER_H + LIST_ROW_H - 4) as usize * k;
-        let ink_x = |x: usize| (row_y0..row_y1).any(|y| buf.pixels()[y * w as usize + x] != bg);
+        // BL5290 (newer): the row sits on the frosted card, so ink is what differs from the card at the row's empty right end
+        let bg = buf.pixels()[row_y0 * w as usize + w as usize - 4 * k];
+        let ink_x = |x: usize| (row_y0..row_y1).any(|y| !crate::px_near(buf.pixels()[y * w as usize + x], bg, 60));
         // Find all ink pixel x-coordinates in this row.
         // (from the Name cell's start: the first gap in the row is the one between the file icon and the name, 13 px, which is not the gap this checks)
         let name_start = list_columns(0, 660).0 as usize * k - 2;
@@ -7541,6 +7599,7 @@ mod bl5014_tests {
 #[cfg(test)]
 #[path = "bl5160_tests.rs"]
 mod bl5160_tests;
+
 
 /// BL5219: filename (text_primary) and metadata (text_secondary_on_glass) must
 /// both achieve ≥ 4.5:1 contrast against worst-case bright wallpaper through
@@ -8491,16 +8550,26 @@ mod bl5566_tests {
             "BL5566: label centering must use content_x/content_w, not tx/tw");
     }
 
-    /// BL5566: the gallery hit-testing correctly identifies checkbox hits
-    /// within the CHECK_HIT region at the top-left of each tile.
+    /// BL5566 VERIFY FAIL fix: the gallery hit-testing correctly identifies
+    /// checkbox hits at the vertically-centered checkbox position (not the
+    /// tile top-left corner). The checkbox is rendered at ty + (tile_h-16)/2,
+    /// so the hit region must match that Y position.
     #[test]
     fn bl5566_gallery_hit_detects_checkbox_region() {
         let layout = crate::gallery::Layout::new(700, crate::gallery::Aspect::Square);
         let (x0, y0) = layout.tile_origin(0);
-        // Top-left corner of tile 0 should be detected as checkbox hit.
-        let hit = layout.hit(x0 + 4, y0 + 4, 0, 100, 700);
+        // Vertically-centered checkbox position: tile_h for Square aspect is ~140px,
+        // so checkbox center Y = (140-16)/2 = 62. Hit at x=4 (within CHECK_HIT=24),
+        // y=62 (within centered checkbox region).
+        let check_y = (layout.tile_h - 16) / 2;
+        let hit = layout.hit(x0 + 4, y0 + check_y, 0, 100, 700);
         assert_eq!(hit, Some((0, true)),
-            "BL5566: top-left corner of tile must be detected as checkbox hit");
+            "BL5566: vertically-centered checkbox position must be detected as checkbox hit");
+        // Top-left corner of tile should NOT be detected as checkbox hit
+        // (checkbox is no longer at the top-left corner).
+        let top_left = layout.hit(x0 + 4, y0 + 4, 0, 100, 700);
+        assert_eq!(top_left.map(|(_, on_check)| on_check), Some(false),
+            "BL5566: top-left corner must NOT be detected as checkbox hit (checkbox is vertically centered)");
         // Centre of tile should NOT be detected as checkbox hit.
         let centre = layout.hit(x0 + 32, y0 + 32, 0, 100, 700);
         assert_eq!(centre.map(|(_, on_check)| on_check), Some(false),

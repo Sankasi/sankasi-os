@@ -1,3 +1,4 @@
+#![allow(dead_code)] // BL5279: entire module retained for test use; no shipped path calls these.
 //! BL5144: analog clock face for the calendar popover.
 //! A round glass face with luminous rim, flat thin hour ticks, slim hour/minute hands,
 //! an accent-coloured second hand that sweeps smoothly (steps when Reduce Motion is on),
@@ -5,6 +6,9 @@
 
 use tiny_skia::{PathBuilder, Pixmap, Paint, Stroke, Transform, FillRule};
 
+// BL5279: Rgb, draw_analog_clock, draw_rim, draw_hour_ticks, draw_hand are
+// retained for test use; dead_code in non-test builds is intentional.
+#[allow(dead_code)]
 type Rgb = [u8; 3];
 
 /// Draw an analog clock face centred at (`cx`, `cy`) with radius `r`.

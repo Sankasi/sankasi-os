@@ -823,6 +823,199 @@ mod tests {
             }
         }
     }
+
+    /// BL5610 (defect/39-shortcut-overlay): the shortcut overlay must render
+    /// visible keycap, heading, and footer content when open. This behavioral
+    /// test exercises the shipped `shell::shortcut_overlay::draw` path with
+    /// the overlay in a fully-open state (past FADE_IN) and verifies that
+    /// non-background pixels exist in the keycap and footer regions — proving
+    /// the overlay is not an empty/transparent frame.
+    #[test]
+    fn bl5610_shortcut_overlay_renders_visible_content_when_open() {
+        use crate::shell::shortcut_overlay;
+
+        let (w, h, s) = (1920u32, 1080u32, 1u32);
+        let mut state = crate::state::CompositorState::new_test();
+        let t0 = std::time::Instant::now();
+        // Open the overlay: Super pressed → wait HOLD → tick shows it.
+        state.shortcut_overlay.super_pressed(t0);
+        state.shortcut_overlay.tick(t0 + HOLD);
+        assert!(state.shortcut_overlay.shown_at.is_some(),
+            "BL5610: overlay must be shown after HOLD duration");
+
+        // Render well past FADE_IN so opacity is 1.0.
+        let render_time = t0 + HOLD + Duration::from_millis(500);
+        let mut pixels = vec![0u8; (w * h * 4) as usize];
+        shortcut_overlay::draw(&mut pixels, w, h, s, &state, render_time);
+
+        let l = shortcut_overlay::layout(w, h, s, 0);
+
+        // Keycap region: first universal card's keycap area must have ink.
+        let card = l.cards[0];
+        let kx = card.0 + 14 * s;
+        let ky = card.1 + 14 * s;
+        let mut keycap_lit = 0u32;
+        for dy in 0..shortcut_overlay::KEYCAP * s {
+            for dx in 0..shortcut_overlay::KEYCAP * s {
+                let px = kx + dx;
+                let py = ky + dy;
+                if px < w && py < h {
+                    let i = ((py * w + px) * 4) as usize;
+                    if pixels[i] > 0 || pixels[i + 1] > 0 || pixels[i + 2] > 0 {
+                        keycap_lit += 1;
+                    }
+                }
+            }
+        }
+        assert!(keycap_lit > 50,
+            "BL5610: keycap region must have visible pixels (got {} lit)", keycap_lit);
+
+        // Footer hint text region must have ink.
+        let mut footer_lit = 0u32;
+        for dy in 0..l.hint.3 {
+            for dx in 0..l.hint.2 {
+                let px = l.hint.0 + dx;
+                let py = l.hint.1 + dy;
+                if px < w && py < h {
+                    let i = ((py * w + px) * 4) as usize;
+                    if pixels[i] > 0 || pixels[i + 1] > 0 || pixels[i + 2] > 0 {
+                        footer_lit += 1;
+                    }
+                }
+            }
+        }
+        assert!(footer_lit > 20,
+            "BL5610: footer hint region must have visible pixels (got {} lit)", footer_lit);
+
+        // Container region must differ from pure black background.
+        let mut container_lit = 0u32;
+        for dy in (0..l.container.3).step_by(4) {
+            for dx in (0..l.container.2).step_by(4) {
+                let px = l.container.0 + dx;
+                let py = l.container.1 + dy;
+                if px < w && py < h {
+                    let i = ((py * w + px) * 4) as usize;
+                    if pixels[i] > 10 || pixels[i + 1] > 10 || pixels[i + 2] > 10 {
+                        container_lit += 1;
+                    }
+                }
+            }
+        }
+        assert!(container_lit > 100,
+            "BL5610: container must have visible glass panel content (got {} lit samples)", container_lit);
+    }
+
+    /// BL5610 (VERIFY FAIL fix): behavioral render test proving the shortcut
+    /// overlay dims rear content for readability. The backdrop must darken
+    /// pixels behind the overlay so window text is suppressed and overlay
+    /// content stands out. This verifies the shipped draw path applies the
+    /// backdrop dimming pass before drawing cards/keycaps.
+    #[test]
+    fn bl5610_overlay_backdrop_dims_rear_content_for_readability() {
+        use crate::shell::shortcut_overlay;
+
+        let (w, h, s) = (1920u32, 1080u32, 1u32);
+        let mut state = crate::state::CompositorState::new_test();
+        let t0 = std::time::Instant::now();
+        state.shortcut_overlay.super_pressed(t0);
+        state.shortcut_overlay.tick(t0 + HOLD);
+
+        // Pre-fill with bright white pixels simulating visible rear content.
+        let mut pixels = vec![200u8; (w * h * 4) as usize];
+        // Set alpha channel to 255 for all pixels.
+        for chunk in pixels.chunks_exact_mut(4) {
+            chunk[3] = 255;
+        }
+        let original_brightness: f64 = pixels.chunks_exact(4)
+            .take((w * h) as usize)
+            .map(|c| (c[0] as f64 + c[1] as f64 + c[2] as f64) / 3.0)
+            .sum::<f64>() / (w * h) as f64;
+
+        // Render the overlay well past FADE_IN so opacity is 1.0.
+        let render_time = t0 + HOLD + Duration::from_millis(500);
+        shortcut_overlay::draw(&mut pixels, w, h, s, &state, render_time);
+
+        // Measure average brightness of pixels OUTSIDE the container region.
+        // These should be dimmed by the backdrop pass.
+        let l = shortcut_overlay::layout(w, h, s, 0);
+        let mut outside_sum = 0.0f64;
+        let mut outside_count = 0u64;
+        for y in 0..h {
+            for x in 0..w {
+                // Skip pixels inside the container.
+                if x >= l.container.0 && x < l.container.0 + l.container.2
+                    && y >= l.container.1 && y < l.container.1 + l.container.3
+                {
+                    continue;
+                }
+                let i = ((y * w + x) * 4) as usize;
+                outside_sum += (pixels[i] as f64 + pixels[i+1] as f64 + pixels[i+2] as f64) / 3.0;
+                outside_count += 1;
+            }
+        }
+        let outside_brightness = outside_sum / outside_count.max(1) as f64;
+        assert!(outside_brightness < original_brightness * 0.7,
+            "BL5610 VERIFY FAIL: backdrop must dim rear content for readability \
+             (outside brightness={:.1}, original={:.1}, expected <{:.1}); \
+             overlay does not sufficiently suppress rear window text",
+            outside_brightness, original_brightness, original_brightness * 0.7);
+    }
+
+    /// BL5610 (VERIFY FAIL fix): behavioral render test proving keycap glyphs
+    /// have sufficient contrast against the card surface background. Keycaps
+    /// must be clearly distinguishable from the frosted glass card they sit on,
+    /// ensuring shortcut labels are readable in motion captures.
+    #[test]
+    fn bl5610_keycaps_contrast_with_card_surface() {
+        use crate::shell::shortcut_overlay;
+
+        let (w, h, s) = (1920u32, 1080u32, 1u32);
+        let mut state = crate::state::CompositorState::new_test();
+        let t0 = std::time::Instant::now();
+        state.shortcut_overlay.super_pressed(t0);
+        state.shortcut_overlay.tick(t0 + HOLD);
+
+        let render_time = t0 + HOLD + Duration::from_millis(500);
+        let mut pixels = vec![0u8; (w * h * 4) as usize];
+        shortcut_overlay::draw(&mut pixels, w, h, s, &state, render_time);
+
+        let l = shortcut_overlay::layout(w, h, s, 0);
+        let card = l.cards[0];
+
+        // BL5610 fix: scan entire card to find darkest surface pixel and
+        // brightest glyph pixel, rather than sampling single points that
+        // may both hit the same dark glass background.
+        let mut min_lum = 255.0f64;
+        let mut max_lum = 0.0f64;
+        for dy in 0..card.3 {
+            for dx in 0..card.2 {
+                let px = card.0 + dx;
+                let py = card.1 + dy;
+                if px < w && py < h {
+                    let i = ((py * w + px) * 4) as usize;
+                    let lum = (pixels[i] as f64 + pixels[i+1] as f64 + pixels[i+2] as f64) / 3.0;
+                    if lum < min_lum { min_lum = lum; }
+                    if lum > max_lum { max_lum = lum; }
+                }
+            }
+        }
+        let bg_lum = min_lum;
+        let kc_lum = max_lum;
+
+        // Compute WCAG-like contrast ratio between keycap and card surface.
+        let linearize = |v: f64| -> f64 {
+            let s = v / 255.0;
+            if s <= 0.03928 { s / 12.92 } else { ((s + 0.055) / 1.055).powf(2.4) }
+        };
+        let l_kc = linearize(kc_lum);
+        let l_bg = linearize(bg_lum);
+        let ratio = (l_kc.max(l_bg) + 0.05) / (l_kc.min(l_bg) + 0.05);
+        assert!(ratio >= 2.0,
+            "BL5610 VERIFY FAIL: keycaps must contrast with card surface \
+             (contrast ratio={:.2}:1, keycap lum={:.1}, card lum={:.1}, \
+             expected ≥2.0:1); shortcut labels not readable against glass card",
+            ratio, kc_lum, bg_lum);
+    }
 }
 
     /// BL5110 loop32 follow-up: when 6 app cards are present (Terminal's full set),

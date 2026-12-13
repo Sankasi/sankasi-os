@@ -791,6 +791,16 @@ pub fn report(state: &CompositorState, s: &Surfaces, b: Bounds, last: &mut Optio
         "surfaces": {
             "desktop_plane": desktop_plane,
         },
+        // BL5149: switcher state in the inspect socket report so tour-state.py's
+        // switcher_open() can read it directly from the fast socket path instead of
+        // falling back to the desk-state.json request/response protocol (which adds
+        // latency and caused Alt+Tab step 45 to never detect switcher=1).
+        "switcher": state.switcher.as_ref().map(|s| {
+            let app = |id: &crate::state::WindowId| {
+                state.windows.get(id).map(|w| w.app_id.clone()).unwrap_or_default()
+            };
+            json!({"order": s.order.iter().map(app).collect::<Vec<_>>(), "index": s.index})
+        }),
         "input": input_json,
         "volume_osd": volume_osd,
         "last_volume_osd": last_volume_osd,
@@ -1474,5 +1484,29 @@ mod bl378_tests {
         let out = outputs_json_with(&state, 0, 0, &|_| mm27);
         let modes = out[0]["looks_like"].as_array().unwrap();
         assert_eq!(modes.iter().position(|m| m["selected"].as_bool().unwrap()), Some(3), "2560 x 1440 is 1.5x on 4K");
+    }
+}
+
+/// BL5149: structural proof that the inspect socket report includes switcher state
+/// so tour-state.py's switcher_open() can read it from the fast socket path instead
+/// of falling back to the desk-state.json request/response protocol (which added
+/// latency and caused Alt+Tab step 45 to never detect switcher=1).
+#[cfg(test)]
+mod bl5149_tests {
+    #[test]
+    fn bl5149_inspect_report_includes_switcher_field() {
+        let src = include_str!("inspect.rs");
+        // The report function must serialize state.switcher into the JSON output
+        assert!(
+            src.contains("\"switcher\":") && src.contains("state.switcher"),
+            "BL5149: inspect report must include switcher field from state.switcher"
+        );
+        // The switcher field must be in the report() function, not just in comments or tests
+        let report_fn = src.find("pub fn report(").expect("report function must exist");
+        let after_report = &src[report_fn..];
+        assert!(
+            after_report.contains("\"switcher\""),
+            "BL5149: switcher field must appear in the report() function body"
+        );
     }
 }

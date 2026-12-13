@@ -71,6 +71,7 @@ fn bl5231_selected_accent_has_white_inner_ring() {
     let sy = selected_hit.y as usize;
     let sw = selected_hit.w as usize;
     let sh = selected_hit.h as usize;
+    let edge_sum = { let q = pixels[(sy + sh / 2) * w + sx + 4]; (((q >> 16) & 255) + ((q >> 8) & 255) + (q & 255)) as i32 };
 
     let mut white_ring_pixels = 0u32;
     for py in sy..(sy + sh) {
@@ -80,7 +81,7 @@ fn bl5231_selected_accent_has_white_inner_ring() {
                 let r = ((pixels[idx] >> 16) & 0xFF) as u8;
                 let g = ((pixels[idx] >> 8) & 0xFF) as u8;
                 let b = (pixels[idx] & 0xFF) as u8;
-                if r >= 230 && g >= 230 && b >= 230 {
+                if (r as i32 + g as i32 + b as i32) > edge_sum + 30 { // BL9039 (BL5299 LATEST): the active disk is white at 0.35 alpha: lighter than the swatch beside it
                     white_ring_pixels += 1;
                 }
             }
@@ -213,6 +214,7 @@ fn bl5231_selected_swatch_pixel_white_disk() {
     let sy = selected_hit.y as usize;
     let sw = selected_hit.w as usize;
     let sh = selected_hit.h as usize;
+    let edge_sum = { let q = pixels[(sy + sh / 2) * bw + sx + 4]; (((q >> 16) & 255) + ((q >> 8) & 255) + (q & 255)) as i32 };
 
     let mut white_ring_pixels = 0u32;
     for py in sy..(sy + sh) {
@@ -222,7 +224,7 @@ fn bl5231_selected_swatch_pixel_white_disk() {
                 let r = ((pixels[idx] >> 16) & 0xFF) as u8;
                 let g = ((pixels[idx] >> 8) & 0xFF) as u8;
                 let b = (pixels[idx] & 0xFF) as u8;
-                if r >= 230 && g >= 230 && b >= 230 {
+                if (r as i32 + g as i32 + b as i32) > edge_sum + 30 { // BL9039 (BL5299 LATEST): the active disk is white at 0.35 alpha: lighter than the swatch beside it
                     white_ring_pixels += 1;
                 }
             }

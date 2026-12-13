@@ -97,7 +97,7 @@ fn bl4073_each_account_row_has_a_name_line_and_a_muted_role_line_under_it_at_900
     let roles: Vec<_> = log.iter().filter(|r| (r.0 == "Administrator" || r.0 == "Standard") && r.1 == muted).collect();
     assert!(!roles.is_empty(), "the pane draws a muted role line for each account: {:?}", log.iter().map(|r| (&r.0, r.2)).collect::<Vec<_>>());
     for role in roles {
-        let name = log.iter().filter(|r| r.2 < role.2 && role.2 - r.2 <= 30 && r.0 != "Manage" && r.0.chars().count() > 2 && r.0 != "You").max_by_key(|r| r.2);
+        let name = log.iter().filter(|r| r.2 < role.2 && role.2 - r.2 <= 30 && r.0 != "Manage" && r.0.chars().count() > 2 && r.0 != "You" && r.0 != "Admin").max_by_key(|r| r.2);
         let name = name.unwrap_or_else(|| panic!("the {} line at {} has no name line above it", role.0, role.2));
         assert!(role.2 - name.2 >= 14, "{}: the role line is {} px under the name (needs a second line)", name.0, role.2 - name.2);
     }
@@ -178,7 +178,14 @@ fn bl4298_the_you_badge_is_an_18_px_fully_rounded_pill_with_8_px_around_its_labe
 /// BL4056 (design, batch 43): each keyboard key badge (the pill) is drawn at least its text plus 10 px each side across and 6 px above and below, on the shipped Keyboard pane at 900 x 508 scale 2 — measured on the painter's recorded badge geometry (KEYBOARD_LAYOUT, filled by the shipped draw path), not on source text.
 #[test]
 fn bl4056_each_keyboard_pill_fits_its_text_with_the_padded_margins_at_900x508_scale_2() {
-    let _ = frame("Keyboard");
+    // BL9005 (BL5524): the shortcut groups lie below the repeat and layout cards, i.e. below the first 508 px: draw the pane at scale 2 into
+    // a frame tall enough to hold them (the badge geometry does not depend on the window height)
+    {
+        let theme = Theme::dark();
+        let mut buf = Renderer::new_scaled_f(900, 6000, 2.0);
+        buf.clear(theme.bg);
+        panels::draw_keyboard_for_test(&mut buf, &theme, &mut FontCache::new(13.0), 272, 36, 596);
+    }
     let badges = panels::keyboard::KEYBOARD_LAYOUT.with(|l| l.borrow().badges.clone());
     assert!(!badges.is_empty(), "the Keyboard pane draws its key badge pills");
     for (bx, by, w, h, text_w, line_h) in badges {

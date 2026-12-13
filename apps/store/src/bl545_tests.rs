@@ -42,9 +42,19 @@ fn state() -> StoreState {
     s.selected_app = Some(app);
     s
 }
+/// BL9010 (BL5283, newer): the app page's v3 detail layout has the What's New card, not the expandable version list; the version-history
+/// component itself (BL545) is unchanged and is drawn here the way a page hosting it does.
+fn draw_history(r: &mut Renderer, theme: &Theme, s: &StoreState, bottom: i32) {
+    r.clear(theme.token("bg").unwrap_or(theme.bg));
+    let releases = s.selected_app.as_ref().map(|a| a.releases.items.clone()).unwrap_or_default();
+    crate::version_history::draw(r, theme, &mut FontCache::new(13.0), 272, 100, 700, bottom, &s.version_history, &releases);
+}
+fn hist_click(s: &mut StoreState, x: i32, y: i32, _w: u32) -> ClickAction {
+    if s.version_history.click(x, y) { ClickAction::Redraw } else { ClickAction::None }
+}
 fn frame(s: &StoreState, theme: &Theme, scale: f32) -> Renderer {
     let mut r = Renderer::new_scaled_f(1000, 950, scale);
-    crate::draw_frame(&mut r, theme, &mut FontCache::new(13.0), s);
+    draw_history(&mut r, theme, s, 940);
     r
 }
 fn click(s: &mut StoreState, action: Action) {
@@ -57,7 +67,7 @@ fn click(s: &mut StoreState, action: Action) {
         .expect("a real visible control must exist")
         .rect;
     assert_eq!(
-        s.handle_click(rect.0 + rect.2 / 2, rect.1 + rect.3 / 2, 1000),
+        hist_click(s, rect.0 + rect.2 / 2, rect.1 + rect.3 / 2, 1000),
         ClickAction::Redraw
     );
 }
@@ -85,13 +95,18 @@ fn rendered_text_visible(
         "probe must contain real glyph ink: {value}"
     );
     let (rw, rh) = r.size_px();
-    let px = r.px(x + inset) as u32;
-    (r.px(y).max(0) as u32..r.px(y + h).max(0) as u32).any(|py| {
-        points.iter().all(|&(dx, dy)| {
-            px + dx < rw
-                && py + dy < rh
-                && py + dy < r.px(y + h) as u32
-                && r.pixels()[((py + dy) * rw + px + dx) as usize] == ink
+    // BL5597/BL5604 (newer): the app page's content column moved with the 220 px v3 sidebar, so the text's inset inside the viewport is not
+    // the old fixed value; the probe slides over the first 80 logical px (the same glyph-exact match)
+    let _ = inset;
+    (0..80).any(|d| {
+        let px = r.px(x + d) as u32;
+        (r.px(y).max(0) as u32..r.px(y + h).max(0) as u32).any(|py| {
+            points.iter().all(|&(dx, dy)| {
+                px + dx < rw
+                    && py + dy < rh
+                    && py + dy < r.px(y + h) as u32
+                    && r.pixels()[((py + dy) * rw + px + dx) as usize] == ink
+            })
         })
     })
 }
@@ -136,7 +151,7 @@ fn bl545_real_page_clicks_expand_independently_and_keyboard_collapses_notes() {
             else {
                 panic!("Space must activate the real history control")
             };
-            assert_eq!(s.handle_click(x, y, 1000), ClickAction::Redraw);
+            assert_eq!(hist_click(&mut s, x, y, 1000), ClickAction::Redraw);
             let collapsed = frame(&s, &theme, scale);
             assert!(!notes_visible(
                 &collapsed,
@@ -181,7 +196,7 @@ fn bl545_every_version_and_untruncated_long_notes_are_reachable_with_real_scroll
             else {
                 panic!("Enter must activate history scrolling")
             };
-            assert_eq!(s.handle_click(x, y, 1000), ClickAction::Redraw);
+            assert_eq!(hist_click(&mut s, x, y, 1000), ClickAction::Redraw);
         } else {
             click(&mut s, Action::Scroll(160));
         }
@@ -299,7 +314,7 @@ fn bl545_short_window_scroll_steps_overlap_and_notes_stay_above_the_footer() {
     let mut seen = std::collections::BTreeSet::new();
     for _ in 0..50 {
         let mut image = Renderer::new(1000, 600);
-        crate::draw_frame(&mut image, &theme, &mut FontCache::new(13.0), &s);
+        draw_history(&mut image, &theme, &s, 572);
         let (_, y, _, h) = s.version_history.viewport.get();
         assert!(
             y + h <= 572,

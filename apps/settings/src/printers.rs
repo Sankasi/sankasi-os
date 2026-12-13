@@ -255,7 +255,7 @@ pub fn open_cups_admin() -> Result<(), String> {
     if let Some(r) = OPENER.with(|o| o.borrow().as_ref().map(|f| f(CUPS_ADMIN_URL))) {
         return r;
     }
-    std::process::Command::new("xdg-open").arg(CUPS_ADMIN_URL).spawn().map(|_| ()).map_err(|e| format!("could not open the CUPS web interface: {e}"))
+    crate::external_open::xdg_open(CUPS_ADMIN_URL).map(|_| ()).map_err(|e| format!("could not open the CUPS web interface: {e}"))
 }
 
 /// Make `name` the default printer.

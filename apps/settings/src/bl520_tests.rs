@@ -46,7 +46,10 @@ impl Fixture {
     }
     fn command(&self, program: &str) -> Command {
         let mut command = Command::new("timeout");
-        command.args(["--foreground", "15s", program]);
+        // BL9005: NOT --foreground: xdg-open hands text files to a handler (LibreOffice on a build host) that keeps the stdout pipe open
+        // after `timeout` kills xdg-open, so `.output()` waited for ever and the whole suite hung. Without --foreground `timeout` signals the
+        // whole process group, and -k makes sure.
+        command.args(["-k", "2s", "15s", program]);
         for (key, part) in [
             ("HOME", "home"),
             ("XDG_CONFIG_HOME", "config"),
@@ -71,11 +74,24 @@ impl Fixture {
     fn open(&self, target: &str, expected_id: &str) {
         let record = self.path("opened");
         let _ = fs::remove_file(&record);
-        let output = self
+        // BL9057: `timeout` and xdg-open in a process group of their own, ended when the opener returns: xdg-open exits as soon as it has
+        // started the handler, `timeout` with it, and the handler (run-mailcap, less) was left running on the build host
+        use std::os::unix::process::CommandExt;
+        let child = self
             .command("xdg-open")
+            .process_group(0)
             .arg(target)
-            .output()
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            // a file, not a pipe: a handler that outlives xdg-open would hold a pipe open (BL9005)
+            .stderr(fs::File::create(self.path("xdg-open.err")).unwrap())
+            .spawn()
             .expect("xdg-utils must be installed on the build host");
+        let _group = crate::external_open::GroupGuard(child.id() as i32);
+        let mut child = child;
+        struct Output { status: std::process::ExitStatus, stderr: Vec<u8> }
+        let status = child.wait().expect("xdg-open ran");
+        let output = Output { status, stderr: fs::read(self.path("xdg-open.err")).unwrap_or_default() };
         assert!(
             output.status.success(),
             "xdg-open {target}: {}",
@@ -101,13 +117,27 @@ fn bl520_actual_category_rows_persist_all_supported_formats_and_launch_via_xdg_o
     // running xdg-open on a temp file inside the same sandboxed env the test uses.
     {
         let probe = Fixture::new();
-        let tmp = probe.path("probe.txt");
-        std::fs::write(&tmp, "probe").unwrap();
+        // BL9057: the probe is a JPEG (the fixture hands image/jpeg to its recorder), not a text file: xdg-open gave text/plain to
+        // run-mailcap, which starts `less` in a session of its own (setsid), out of reach of any group kill, and both were left running
+        // on the build host after every run
+        let tmp = probe.path("probe.jpg");
+        std::fs::write(&tmp, [0xFFu8, 0xD8, 0xFF, 0xE0, 0x00, 0x10, b'J', b'F', b'I', b'F', 0x00, 0x01, 0x01, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0xFF, 0xD9]).unwrap();
+        // BL9005: no pipes here (null stdio, `status`), so a handler that outlives the timeout cannot hold the test open
+        // BL9057: and in a process group of its own, ended with whatever handler it started (run-mailcap and less were left running)
+        use std::os::unix::process::CommandExt;
         let check = probe
             .command("xdg-open")
+            .process_group(0)
             .arg(&tmp)
-            .output();
-        let can_open = check.map(|o| o.status.success()).unwrap_or(false);
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .and_then(|mut c| {
+                let _group = crate::external_open::GroupGuard(c.id() as i32);
+                c.wait()
+            });
+        let can_open = check.map(|o| o.success()).unwrap_or(false);
         let _ = std::fs::remove_file(&tmp);
         if !can_open {
             eprintln!("BL3755: skipping - sandboxed xdg-open cannot launch (environment gap)");

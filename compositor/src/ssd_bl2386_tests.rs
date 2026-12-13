@@ -138,8 +138,8 @@ fn bl2386_bar_material_tint_alpha_matches_spec() {
     let light = glass::material_mode_num("bar", "tint_alpha", false)
         .expect("BL2386: material.bar.tint_alpha.light missing");
     assert!(
-         (dark - 0.32).abs() < 0.01,
-        "BL4916: bar tint_alpha dark must be 0.32, got {:.3}",
+         (dark - 0.208).abs() < 0.01 /* BL9024: the BL9003 dark tint, 0.32 x 0.65, now that the CPU and GPU agree at a tint of 0.2 */,
+        "BL4916/BL9003: bar tint_alpha dark must be 0.208, got {:.3}",
         dark,
     );
     assert!(

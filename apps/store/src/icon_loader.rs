@@ -175,6 +175,17 @@ pub fn icon_candidates(icon: Option<&str>, id: &str, package: &str) -> Vec<Strin
     v
 }
 
+/// BL9008: `icon_candidates` with the flat override names LAST: the app's own icon first (the hero shows the real Firefox, not the flat glyph).
+pub fn own_icon_candidates(icon: Option<&str>, id: &str, package: &str) -> Vec<String> {
+    let all = icon_candidates(icon, id, package);
+    let id_lower = id.to_ascii_lowercase();
+    let pkg_lower = package.to_ascii_lowercase();
+    let flat: Vec<&str> = FLAT_ICON_OVERRIDES.iter().filter(|(p, _)| id_lower.contains(p) || pkg_lower.contains(p)).map(|(_, n)| *n).collect();
+    let (mut own, over): (Vec<String>, Vec<String>) = all.into_iter().partition(|c| !flat.contains(&c.as_str()));
+    own.extend(over);
+    own
+}
+
 /// The first candidate that resolves to a decodable icon, at `size`.
 pub fn first_icon(candidates: &[String], size: u32) -> Option<Rgba> {
     candidates.iter().find_map(|n| lookup_icon_cached(n).and_then(|p| load_icon_cached(&p, size)))

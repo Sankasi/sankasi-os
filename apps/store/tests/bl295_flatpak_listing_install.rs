@@ -161,9 +161,11 @@ fn bl295_search_returns_mixed_sources() {
         ..SearchFilter::default()
     };
     let results = catalog.search(&filter);
-    assert_eq!(results.len(), 2, "search for 'gimp' must return both Deb and Flatpak entries");
+    // BL5161 (newer): the same app from two sources is ONE card; the other edition is its folded twin
+    assert_eq!(results.len(), 1, "search for 'gimp' returns the one card of the app");
+    assert_eq!(catalog.twins().len(), 1, "and the other edition is kept as its twin");
 
-    let sources: Vec<AppSource> = results.iter().map(|a| a.source.clone()).collect();
+    let sources: Vec<AppSource> = catalog.all_with_twins().map(|a| a.source.clone()).collect();
     assert!(sources.contains(&AppSource::Deb));
     assert!(sources.contains(&AppSource::Flatpak));
 }

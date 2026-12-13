@@ -752,9 +752,13 @@ mod tests {
         let mut fc2 = FontCache::new(12.0);
         ui.draw(&mut light, &Theme::light(), &mut fd2, &mut fh2, &mut fb2, &mut fc2, &login);
 
-        let dp = dark.pixels();
-        let lp = light.pixels();
-        assert!(dp.iter().zip(lp.iter()).any(|(d, l)| d != l), "dark and light greeter renders must differ");
+        // BL9013: the greeter is the same Liquid Glass design in both themes (a vivid backdrop under white text on frosted glass, like the macOS login
+        // window, which does not follow the theme): what must hold is that both are colourful and not black, not that they differ
+        for (name, r) in [("dark", &dark), ("light", &light)] {
+            let p = r.pixels()[(540 * 1920 + 40) as usize];
+            let c = [((p >> 16) & 0xFF) as i32, ((p >> 8) & 0xFF) as i32, (p & 0xFF) as i32];
+            assert!(c.iter().max().unwrap() - c.iter().min().unwrap() > 40 && *c.iter().max().unwrap() > 120, "the {name} greeter backdrop is vivid: {c:?}");
+        }
     }
 
     /// Show/hide password toggle changes rendered output.
@@ -1027,6 +1031,10 @@ mod bl3332_tests;
 #[cfg(test)]
 mod bl1117_tests;
 #[cfg(test)]
+#[cfg(test)]
+#[path = "bl5142_tests.rs"]
+mod bl5142_tests;
+
 mod bl3401_tests {
     use super::*;
 

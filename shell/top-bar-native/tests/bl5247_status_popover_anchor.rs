@@ -23,12 +23,33 @@ const BACK: ShellSurfaceId = ShellSurfaceId(5247000);
 /// BL5247: the gap between the bar's bottom edge and the popover's top edge.
 const ANCHOR_GAP: i32 = 8;
 
+/// BL9056: the bar runs in a process group of its own (`process_group(0)`), so ending it ends whatever it started too (a pw-dump or
+/// pactl probe that would otherwise outlive the test and hold its pipes); the group is killed, then the bar reaped.
 struct Process(Child);
 impl Drop for Process {
     fn drop(&mut self) {
+        kill_group(self.0.id());
         let _ = self.0.kill();
         let _ = self.0.wait();
     }
+}
+
+fn kill_group(pid: u32) {
+    // the bar is the leader of its own group (process_group(0)): -pid names the group
+    unsafe {
+        libc::kill(-(pid as i32), libc::SIGKILL);
+    }
+}
+
+/// BL9056: a watchdog for the whole test. Every wait in it is bounded, but a test that blocks anyway (BL9056: it locked ENV_LOCK twice and
+/// hung forever, holding a build slot) must still end: after `limit` the bar's group is killed and the test process exits with a message.
+fn watchdog(pid: u32, limit: Duration) {
+    std::thread::spawn(move || {
+        std::thread::sleep(limit);
+        eprintln!("BL9056: bl5247 test still running after {limit:?}: killing the bar's process group and failing");
+        kill_group(pid);
+        std::process::exit(101);
+    });
 }
 
 static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -124,11 +145,17 @@ impl Live {
         let mut socket = WaylandSocket::bind_with_output(&cfg).unwrap();
         socket.shell_filter_off_for_tests();
         let exe = env!("CARGO_BIN_EXE_sankasi-top-bar");
-        let child = Command::new(exe)
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .expect("spawn top-bar-native");
+        let child = {
+            use std::os::unix::process::CommandExt;
+            Command::new(exe)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .process_group(0)
+                .spawn()
+                .expect("spawn top-bar-native")
+        };
+        watchdog(child.id(), Duration::from_secs(180));
         // Wait for the bar surface to appear.
         let deadline = Instant::now() + Duration::from_secs(10);
         loop {
@@ -241,7 +268,8 @@ impl Live {
 /// BL5247: each status popover opens 8 px below the bar with glass material and real content.
 #[test]
 fn bl5247_status_popovers_anchored_8px_below_trigger_with_glass() {
-    let _lock = env_lock();
+    // BL9056: no `env_lock()` here: Live::new takes ENV_LOCK itself (Environment holds it for the test's life), and std's Mutex is not
+    // reentrant, so taking it twice on one thread blocked forever (the test hung in every run, holding a the build host build slot)
     let mut live = Live::new();
     let bar = live
         .state
@@ -284,12 +312,22 @@ fn bl5247_status_popovers_anchored_8px_below_trigger_with_glass() {
         // BL5247: glass material — sample the popover fill away from corners and content.
         let cb = panel.client_pixels.as_ref().unwrap();
         let mid_y = cb.height / 2;
-        let sample_x = 16u32; // inside padding, away from rim
-        let i = ((mid_y * cb.width + sample_x) * 4) as usize;
-        // control_centre tint alpha is 0.68 dark per material spec.
-        let opacity = 0.68_f32;
-        let tint = theme
-            .token("control_centre")
+        // BL9056: the fill is the commonest covered pixel of the panel; one fixed point (16, mid height) lands on a card in the Sound
+        // popover since BL5609 (its no-device recovery card), which is content, not the material
+        let mut counts: std::collections::HashMap<[u8; 4], u32> = std::collections::HashMap::new();
+        for p in cb.pixels.chunks_exact(4).filter(|p| p[3] > 0) {
+            *counts.entry([p[0], p[1], p[2], p[3]]).or_default() += 1;
+        }
+        let fill = counts.into_iter().max_by_key(|(c, n)| (*n, *c)).map(|(c, _)| c).expect("the panel has covered pixels");
+        // the control_centre material's dark tint alpha, read from the tokens (BL9003 lowered it from 0.68 to 0.208, 0.32 x 0.65; the
+        // literal 0.68 was stale, unseen while this test hung, BL9056)
+        let opacity = sankasi_ui::theme::tokens()["material"]["control_centre"]["tint_alpha"]["dark"].as_f64().expect("control_centre tint") as f32;
+        // the material's own dark tint colour (material.control_centre.tint_rgb.dark, [16, 16, 22], BL4201), as the bar paints it
+        // (draw::popover_tint_colour_for); the theme role is the fallback of a material without one
+        let tint: [u8; 3] = sankasi_ui::theme::tokens()["material"]["control_centre"]["tint_rgb"]["dark"]
+            .as_array()
+            .map(|a| std::array::from_fn(|i| a[i].as_u64().unwrap_or(0) as u8))
+            .or_else(|| theme.token("control_centre"))
             .or_else(|| theme.token("popover"))
             .unwrap();
         let expected = [
@@ -298,7 +336,7 @@ fn bl5247_status_popovers_anchored_8px_below_trigger_with_glass() {
             (tint[2] as f32 * opacity).round() as u8,
             (255.0 * opacity).round() as u8,
         ];
-        let actual = &cb.pixels[i..i + 4];
+        let actual = &fill[..];
         assert!(
             (0..4).all(|c| actual[c].abs_diff(expected[c]) <= 2),
             "BL5247: {namespace} glass fill mismatch: got {:?}, expected {:?}",

@@ -137,21 +137,16 @@ other indicators when space is constrained.
 when active, immediately right of the notification bell. When inactive, it
 is absent (no reserved space). The clock never moves.
 
-### 3.2 Launcher labels (BL1795 vs BL1705, resolved by BL2091)
+### 3.2 Launcher labels (BL1795 vs BL1705, resolved by BL2091; superseded by BL9015)
 
-**Conflict:** BL1795 requests launcher app labels; BL1705 specifies
-two-line labels for disambiguation. BL2091 has already been implemented.
+**Ruling (coordinator ruling 12 Dec (BL9015 wins)): BL9015 stands. Labels take up to two centred lines.**
 
-**Ruling: BL2091 stands. Labels are one line at 13 px with tooltip.**
-
-- Launcher tiles use a single-line `body` label (13 px / 18 px line-height),
-  truncating with ellipsis. This matches `look-and-feel.md` §2.2.
-- Full app name is available via tooltip on hover/focus after 400 ms delay.
-- Two-line labels (BL1705) are **rejected**: they increase tile height from
-  88 px to ~106 px, reducing visible apps in the 480 px max-height launcher
-  from 5 rows to 4. The tooltip provides the same information without
-  sacrificing grid density.
-- BL1795 is satisfied by the existing one-line label; no further action needed.
+- Launcher tiles use the `body` label (13 px / 18 px line-height) on up to two centred lines, broken at spaces; the tile is 92 px tall
+  for it (it was 88 px for one line).
+- A name that does not fit two whole lines is shortened in the middle of its second line, so its start and its end (the part that tells
+  similar names apart) survive. The size never shrinks (BL5288).
+- The full name stays available as the tooltip on hover or focus after 400 ms.
+- The earlier BL2091 ruling (one line, end ellipsis) is retired; its density argument is answered by the 4 px taller tile.
 
 ### 3.3 Switcher card layout (BL1797)
 

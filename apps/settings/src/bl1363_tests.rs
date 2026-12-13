@@ -61,10 +61,11 @@ fn bl1363_1080p_frame_keeps_every_sidebar_row_and_first_keyboard_groups_visible(
         let hits = panels::hits::all();
         // BL3107 replaced the repeat rate and delay cycle rows with sliders (and a toggle)
         type Wanted = fn(&panels::hits::Act) -> bool;
-        let wanted_acts: [Wanted; 3] = [
+        // BL9005 (BL5524): Delay and Rate are separate rows now and the Applications group (the terminal binding) lies below the first
+        // 1000 px, so the first groups are the two repeat sliders
+        let wanted_acts: [Wanted; 2] = [
             |a| matches!(a, panels::hits::Act::RepeatRateSlider { .. }),
             |a| matches!(a, panels::hits::Act::RepeatDelaySlider { .. }),
-            |a| *a == panels::hits::Act::RecordShortcut("terminal".into()),
         ];
         for wanted in wanted_acts {
             // The terminal binding is in Applications, below Layouts, Repeat and System.

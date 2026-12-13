@@ -11,7 +11,7 @@ use sankasi_toolkit::render::Renderer;
 use sankasi_toolkit::text::FontCache;
 use sankasi_ui::theme::Theme;
 
-use crate::state::{StoreState, Tab};
+use crate::state::StoreState;
 
 /// Sidebar width in pixels (matches mockup).
 const SIDEBAR_W: i32 = 220; // BL5597: the v3 sidebar width
@@ -32,7 +32,7 @@ pub fn draw(
     let fg = theme.fg;
     let secondary = secondary_tone;
     let hover = theme.hover;
-    let line = theme.line;
+    let _line = theme.line;
     let _selected = theme.token("selected").unwrap_or([0x27, 0x3A, 0x56]);
 
     let sb_x = x_off;
@@ -75,29 +75,30 @@ pub fn draw(
         let dy = crate::design::hover_card(buf, theme, mx, ry0, mw, crate::installed_apps::ROW_H, level);
         let ry = ry0 + dy;
 
-        // the app's own icon (its package name, its launcher's command, the theme), the generic app icon when there is none
+        // BL9032 (loop 65 round 2): the row's icon is the same flat 40 px glyph tile the Discover cards use (one style for every app), centred in the
+        // 64 px row: the app's raster icon was drawn at 64 px from 12 px inside the row, so it spilled 12 px out of it and was clipped by the next row
         let cmd = entry.exec.split_whitespace().next().unwrap_or("").rsplit('/').next().unwrap_or("").to_string();
-        let candidates = crate::icon_loader::icon_candidates(Some(&cmd), &entry.package_name, &entry.package_name);
-        // BL997: render app icons at 64×64 px from AppStream cache with generic fallback.
-        match crate::icon_loader::first_icon(&candidates, 64) {
-            Some(rc) => {
-                let (iw, ih, rgba) = &*rc;
-                crate::ui_browse::blit_rgba_fit(buf, mx + 12, ry + 12, 64, 64, *iw, *ih, rgba);
-            }
-            None => crate::design::identity_tile(buf, theme, mx + 12, ry + 12, 64, &entry.name),
+        let (hue, glyph) = crate::ui_browse::store_glyph_for_app(&entry.package_name, &cmd);
+        // hue names the palette lacks (green, purple) map to the nearest hue, and a glyph the set lacks falls back to a folder, so every row has a tile
+        let hue = match hue { "green" => "emerald", "purple" => "violet", h => h };
+        let mut icons = sankasi_toolkit::icons::IconCache::new();
+        let (ix, iy) = (mx + 12, ry + (crate::installed_apps::ROW_H - 40) / 2);
+        if !sankasi_toolkit::icon_tile::icon_glyph(buf, theme, &mut icons, hue, glyph, ix, iy, 40, false) {
+            sankasi_toolkit::icon_tile::icon_glyph(buf, theme, &mut icons, hue, "folder", ix, iy, 40, false);
         }
 
-        // Name, then where it came from and its category
+        // Name (the package name when the entry has none), then where it came from and its category
         let name_w = mw - 68 - 168 - 150;
-        let name = ellipsize(font, &entry.name, name_w);
-        dt(buf, font, mx + 68, ry + 12, &name, fg);
+        let shown_name = if entry.name.trim().is_empty() { entry.package_name.as_str() } else { entry.name.as_str() };
+        let name = ellipsize(font, shown_name, name_w);
+        dt(buf, font, mx + 64, ry + 12, &name, fg);
         let source = state
             .catalog
             .find_by_package(&entry.package_name)
             .map(|a| crate::state::StoreState::origin_label(&a.origin))
             .unwrap_or_else(|| "Installed package".to_string());
-        let meta = ellipsize(font, &format!("{} \u{00B7} {}", source, entry.category), name_w);
-        dt(buf, font, mx + 68, ry + 34, &meta, muted);
+        let meta = ellipsize(font, &if entry.category.is_empty() { source } else { format!("{} \u{00B7} {}", source, entry.category) }, name_w);
+        dt(buf, font, mx + 64, ry + 34, &meta, muted);
 
         // Version and size, right-aligned just left of the Open button
         let size = if entry.size_kb > 0 { crate::apt_info::format_size(entry.size_kb * 1024) } else { String::new() };
@@ -476,9 +477,14 @@ mod tests {
         let buf = render(&s);
         let px = |x: i32, y: i32| buf.pixels()[(y as u32 * 1200 + x as u32) as usize];
         for r in 0..2 {
-            assert_eq!(px(1086 + 3, row_btn_y(r) - 10), danger, "row {r} Remove button is danger-coloured");
+            // BL9032 (newer): Remove is a danger-TINTED glass capsule: red-dominant, no longer the solid danger fill
+            let p = px(1086 + 8, row_btn_y(r) - 10);
+            let (pr, pg) = (((p >> 16) & 255) as i32, ((p >> 8) & 255) as i32);
+            assert!(pr > pg + 20, "row {r} Remove button is danger-tinted: {p:06x}");
         }
-        assert_ne!(px(1086 + 3, row_btn_y(2) - 10), danger, "no third row, no third button");
+        let _ = danger;
+        let p3 = px(1086 + 8, row_btn_y(2) - 10);
+        assert!((((p3 >> 16) & 255) as i32) <= (((p3 >> 8) & 255) as i32) + 20, "no third row, no third button");
         // version text sits left of the Open button: some non-card pixels in row 0's version area
         let card = px(260, 76 + 3);
         let ver_ink = (900..986).any(|x| (8 + 76..30 + 76).any(|y| px(x, y) != card));
@@ -617,10 +623,12 @@ mod tests {
         let r = rows.iter().position(|r| r.package_name == "gimp").unwrap() as i32;
         let b = render(&s);
         let px = |b: &Renderer, x: i32, y: i32| b.pixels()[(y as u32 * 1200 + x as u32) as usize];
-        assert_eq!(px(&b, 1074 + 3, 76 + 64 * r + 14 + 3), accent, "Install button is accent-coloured");
+        let _ = accent;
+        assert!(crate::design::is_accent_glass(sankasi_toolkit::render::u32_to_rgb(px(&b, 1074 + 14, 76 + 64 * r + 14 + 14)), theme.accent), "Install button is accent glass (BL5414)");
         let mut inst = browse_state("gimp");
         inst.installed_packages.insert("gimp".into());
-        assert_eq!(px(&render(&inst), 1074 + 3, 76 + 64 * r + 14 + 3), danger, "installed row shows Remove");
+        let rm = px(&render(&inst), 1074 + 14, 76 + 64 * r + 14 + 14); // BL9032 (newer): Remove is a danger-tinted glass capsule
+        assert!((((rm >> 16) & 255) as i32) > (((rm >> 8) & 255) as i32) + 20, "installed row shows Remove: {rm:06x} (danger {danger:?})");
         let mut busy = browse_state("gimp");
         busy.installing = Some(("gimp".into(), 55, "Installing".into()));
         let bb = render(&busy);
@@ -696,7 +704,8 @@ mod tests {
         assert!(ink > 15, "the size is drawn: {ink}");
         // Open is the quiet button, Remove the danger one, both rounded pills
         let danger = theme.token("danger").unwrap_or([0xCC, 0x44, 0x44]);
-        assert_eq!(rgb(&b, x + 940 - 84 + 6, y + 18 + 14), danger);
+        let tint = rgb(&b, x + 940 - 84 + 8, y + 18 + 14); // BL9032 (newer): a danger-tinted glass capsule, not the solid danger fill
+        assert!(tint[0] as i32 > tint[1] as i32 + 20, "Remove is danger-tinted: {tint:?} (danger {danger:?})");
         assert_eq!(rgb(&b, x + 940 - 84, y + 18), rgb(&b, x + 940 - 84 - 3, y + 18), "pill corner: the card shows, not the button");
         // hover lifts the row
         s.card_hover.set(Some(0), std::time::Instant::now() - std::time::Duration::from_millis(400));

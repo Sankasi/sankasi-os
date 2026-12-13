@@ -61,9 +61,10 @@ fn bl1341_rendered_hover_press_and_inactive_match_spec() {
         let black=render(ws,&blank,scale);
         for i in 0..3 {
             let b=sample(&black,ws,i,scale);
-            let gray=identities[i][0]*0.2126+identities[i][1]*0.7152+identities[i][2]*0.0722;
-            let want=[0,1,2].map(|c| (b[c] as f32+0.6*(0.6*identities[i][c]+0.4*gray).round()).round().min(255.0) as u8);
-            near(sample(&inactive,ws,i,scale),want,"inactive desaturate40%, alpha0.6");
+            // BL9053 (coordinator decision 12 Dec, macOS): the neutral grey token at alpha 0.6 (was the identity desaturated 40 %)
+            let grey=super::inactive_control_grey(dark);
+            let want=[0,1,2].map(|c| (b[c] as f32+0.6*grey[c] as f32).round().min(255.0) as u8);
+            near(sample(&inactive,ws,i,scale),want,"inactive neutral grey, alpha0.6");
         }
         if let Some(dir)=std::env::var_os("SANKASI_BL1341_EVIDENCE") {
             let dir=std::path::PathBuf::from(dir);std::fs::create_dir_all(&dir).unwrap();
@@ -143,8 +144,9 @@ fn bl1341_unified_inactive_pixels_have_60_percent_alpha_and_40_percent_desaturat
             let x=(r.x-zone.x+r.width as i32/2) as u32*k;let y=(r.y-zone.y+r.height as i32/2+4) as u32*k;
             let n=((y*w+x)*4) as usize;
             assert_eq!(px[n+3],153,"actual inactive alpha is 0.6");
-            let gray=base[i][0]*0.2126+base[i][1]*0.7152+base[i][2]*0.0722;
-            let want=base[i].map(|v| ((v*0.6+gray*0.4).round()*0.6).round() as u8);
+            // BL9053 (coordinator decision 12 Dec, macOS): the neutral grey token, premultiplied by the 0.6 alpha (was the identity desaturated 40 %)
+            let _=base[i];
+            let want=super::inactive_control_grey(dark).map(|v| (v as f32*0.6).round() as u8);
             near([px[n],px[n+1],px[n+2]],want,"premultiplied inactive colour");
         }
     }}
@@ -178,13 +180,13 @@ fn bl1334_inactive_traffic_lights_desaturate_40_percent_at_opacity_0_6() {
             let bg_pm = render(ws, &blank, scale);
             for i in 0..3 {
                 let bg = sample(&bg_pm, ws, i, scale);
-                let gray = identities[i][0] * 0.2126
-                    + identities[i][1] * 0.7152
-                    + identities[i][2] * 0.0722;
-                // Spec: output[c] = bg[c] + 0.6 * (0.6 * identity[c] + 0.4 * gray)
+                // BL9053 (coordinator decision 12 Dec, macOS): output[c] = bg[c] + 0.6 * grey[c], grey the neutral inactive token
+                // (was 0.6 x identity + 0.4 x its luminance)
+                let grey = crate::shell::ssd_paint::inactive_control_grey(dark);
+                let _ = identities[i];
                 let want: [u8; 3] = [0, 1, 2].map(|c| {
                     (bg[c] as f32
-                        + 0.6 * (0.6 * identities[i][c] + 0.4 * gray))
+                        + 0.6 * grey[c] as f32)
                     .round()
                     .min(255.0) as u8
                 });

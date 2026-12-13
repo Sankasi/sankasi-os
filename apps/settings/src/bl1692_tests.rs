@@ -43,7 +43,8 @@ fn tile_pixels(file: &str) -> Vec<u32> {
     use sankasi_toolkit::{render::Renderer, text::FontCache};
     let theme = sankasi_ui::theme::Theme::dark();
     let mut font = FontCache::new(13.0);
-    let mut frame = Renderer::new(900, 1000);
+    // BL9034: the pane scrolls and the gallery lies below both columns: draw into a frame tall enough for it
+    let mut frame = Renderer::new(900, 3000);
     frame.clear(theme.bg);
     hits::clear();
     crate::panels::draw_wallpaper_focus(&mut frame, &theme, &mut font, 272, 60, 596, 0);
@@ -162,7 +163,8 @@ fn bl1692_child_session() {
     crate::panels::draw_wallpaper_focus(&mut frame, &theme, &mut font, 272, 60, 596, 0);
     let (w, _) = frame.size_px();
     // lower left of the preview card's picture: clear of the stub bar and the stub window
-    let (px, py) = (272 + 4 + 12, 60 + 4 + 20 + 60);
+    let col_w = (596i32 * 25 / 100).clamp(140, 220); // BL9005 (BL5523): the preview card is right of the collection column
+    let (px, py) = (272 + col_w + 16 + 4 + 12, 60 + 4 + 20 + 60);
     let preview = sankasi_toolkit::render::u32_to_rgb(frame.pixels()[(py as u32 * w + px as u32) as usize]);
     let near = |a: [u8; 3], b: [u8; 3]| (0..3).all(|i| (a[i] as i32 - b[i] as i32).abs() <= 6);
     assert!(near(preview, desktop), "the preview shows the desktop's picture: {preview:?} vs {desktop:?}");

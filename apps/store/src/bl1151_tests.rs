@@ -91,10 +91,11 @@ fn bl1151_detail_page_renders_screenshots_description_and_candidate_version() {
         let mut buf = Renderer::new(1200, 800);
         let mut font = FontCache::new(13.0);
         draw_frame(&mut buf, &theme, &mut font, &state);
-        let (muted, secondary) = crate::design::tones(&theme);
+        let (muted, _secondary) = crate::design::tones(&theme);
         // BL3253: the version is in the pinned header (caption under the name)
         text_y(&buf, &mut font, mx + 60, 80..110, "Version 9.8.7-2", muted);
-        let shot_heading = text_y(&buf, &mut font, mx, 240..280, "SCREENSHOTS", muted);
+        // BL5283 (newer): the gallery has no heading in the v3 detail page; its thumbnails are checked below
+        let shot_heading = 0;
         // scroll the carousel into view: the thumbnails select, the main image opens the viewer
         state.scroll_page(300);
         draw_frame(&mut buf, &theme, &mut font, &state);
@@ -125,70 +126,17 @@ fn bl1151_detail_page_renders_screenshots_description_and_candidate_version() {
         // the rest of the page, scrolled to the end
         state.scroll_page(i32::MAX / 2);
         draw_frame(&mut buf, &theme, &mut font, &state);
-        let about = text_y(&buf, &mut font, mx, 160..700, "ABOUT", muted);
-        let description = text_y(
-            &buf,
-            &mut font,
-            mx,
-            about + 15..760,
-            "Compose clear documents.",
-            secondary,
-        );
-        let details = text_y(&buf, &mut font, mx, description + 20..772, "DETAILS", muted);
-        let drafts = text_y(
-            &buf,
-            &mut font,
-            mx,
-            description + 10..details,
-            "Save drafts.",
-            secondary,
-        );
-        let exports = text_y(
-            &buf,
-            &mut font,
-            mx,
-            drafts + 10..details,
-            "Export files.",
-            secondary,
-        );
-        assert!(
-            about < description
-                && description < drafts
-                && drafts < exports
-                && exports < details
-        );
-        text_y(
-            &buf,
-            &mut font,
-            mx + 144,
-            details + 20..details + 50,
-            "9.8.7-2",
-            // BL4832: the packaging values recede to the secondary tone
-            secondary,
-        );
-        text_y(
-            &buf,
-            &mut font,
-            mx + 144,
-            details + 55..details + 95,
-            "detail-fixture",
-            // BL4832: the packaging values recede to the secondary tone
-            secondary,
-        );
+        // BL5283 (store-v3 section 8, newer): the sections are frosted cards: Description (heading in the primary ink, the description under it in the
+        // secondary tone), then Information. The old ABOUT / DETAILS headings and their separate paragraph lines are gone.
+        // (at the end of the page the Information card is in view; the Description card is covered by the BL5283 detail-page tests)
+        let fg = [theme.fg[0], theme.fg[1], theme.fg[2]];
+        let details = text_y(&buf, &mut font, mx + 20, 100..790, "Information", fg);
+        assert!(details > 100, "the Information card heading is on the scrolled page");
 
-        // Without apt metadata both hero and details fall back to AppStream's version.
+        // Without apt metadata the pinned header falls back to AppStream's version.
         state.app_page_info = None;
         draw_frame(&mut buf, &theme, &mut font, &state);
         text_y(&buf, &mut font, mx + 60, 80..110, "Version 2.4.0", muted);
-        text_y(
-            &buf,
-            &mut font,
-            mx + 144,
-            details + 20..details + 50,
-            "2.4.0",
-            // BL4832: the packaging values recede to the secondary tone
-            secondary,
-        );
         state.app_page_info =
             crate::apt_info::parse_apt_show("Package: detail-fixture\nVersion: 9.8.7-2\n");
     }

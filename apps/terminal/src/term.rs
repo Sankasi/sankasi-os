@@ -908,7 +908,8 @@ if Self::paste_needs_confirmation(&text, self.paste_confirm_lines) {
     }
 
     /// Left text inset in cells — padding between window edge and first glyph column.
-    pub const LEFT_INSET_CELLS: usize = 2;
+    /// BL9016 (loop 64: the prompt hugs the body card's edge): 3 cells, so the text sits ~12 px inside the 12 px card gutter, not 4 px (it was 2 cells).
+    pub const LEFT_INSET_CELLS: usize = 3;
 
     /// Feed text into the terminal without appending a newline (for prompt seeding).
     /// The cursor remains after the last character written.
@@ -1116,6 +1117,46 @@ if Self::paste_needs_confirmation(&text, self.paste_confirm_lines) {
 
     /// `draw` for a pane whose top-left corner is at (`x_offset`, `y_offset`): the pane's background is filled first
     /// and glyphs outside its `cols` x `rows` grid are never drawn, so neighbouring panes do not overlap.
+    /// BL9036: what the real compositor leaves BEHIND the card's brightest text at the card's wash `wash`: calibrated on loop 66 (11-terminal.png,
+    /// checker wallpaper, wash 0.50): the lightest card patch measured (138,138,138) = 0.5 x tint (28,32,40) + 0.5 x material, so the material
+    /// (blur, saturation and the chrome tint) leaves up to (248,244,236) of a light wallpaper square (the lightest card pixel, (138,138,138)). The card's top highlight (white 7 %) is added.
+    /// Light look: the darkest wallpaper (black material) under the light wash.
+    pub fn glass_card_worst(theme: &Theme, wash: f32, highlight: f32) -> [u8; 3] {
+        let (tint, material): ([f32; 3], [f32; 3]) = if theme.dark { ([28.0, 32.0, 40.0], [248.0, 244.0, 236.0]) } else { ([244.0, 246.0, 250.0], [0.0, 0.0, 0.0]) };
+        std::array::from_fn(|k| {
+            let f = wash * tint[k] + (1.0 - wash) * material[k];
+            let f = f + highlight * (255.0 - f);
+            f.round().clamp(0.0, 255.0) as u8
+        })
+    }
+
+    /// BL9036: contrast of ink `fg` over `bg` with the text shadow under the glyph edge (the shell's model, compositor `contrast_under_shadow`).
+    pub fn contrast_under_shadow(fg: [u8; 3], bg: [u8; 3]) -> f64 {
+        let light = 0.2126 * fg[0] as f64 + 0.7152 * fg[1] as f64 + 0.0722 * fg[2] as f64 > 128.0;
+        let tone = if light { 0.0 } else { 255.0 };
+        let a = Self::TEXT_SHADOW_ALPHA as f64;
+        let under: [u8; 3] = std::array::from_fn(|k| (bg[k] as f64 * (1.0 - a) + tone * a).round() as u8);
+        sankasi_ui::theme::contrast(fg, under) as f64
+    }
+
+    /// The shadow's alpha under a glyph (compositor glass.rs TEXT_SHADOW_ALPHA).
+    pub const TEXT_SHADOW_ALPHA: f32 = 0.38;
+
+    /// BL9036: the ink a cell is drawn in on the glass card: `fg` itself when it holds 4.5:1 (shadow included) over the worst card behind it, else
+    /// `fg` moved toward white (dark look) or black (light look) just far enough; so no ANSI colour (the green prompt was 3.2:1) is faint on the glass.
+    pub fn glass_ink(theme: &Theme, fg: [u8; 3]) -> [u8; 3] {
+        let bg = Self::glass_card_worst(theme, crate::BACKING_TERMINAL_CANVAS, 0.07);
+        let target = if theme.dark { [255u8, 255, 255] } else { [0u8, 0, 0] };
+        for step in 0..=20 {
+            let t = step as f32 / 20.0;
+            let c: [u8; 3] = std::array::from_fn(|k| (fg[k] as f32 + (target[k] as f32 - fg[k] as f32) * t).round() as u8);
+            if Self::contrast_under_shadow(c, bg) >= 4.5 {
+                return c;
+            }
+        }
+        target
+    }
+
     pub fn draw_at(&self, buf: &mut Renderer, theme: &Theme, font: &mut FontCache, x_offset: i32, y_offset: i32) {
         let (cell_w, cell_h) = (self.cell_w, self.cell_h);
         // BL3280: high contrast is the HC palette for a terminal: solid black, white text, whichever HC theme it is
@@ -1205,9 +1246,26 @@ if Self::paste_needs_confirmation(&text, self.paste_confirm_lines) {
                     // BL3496: the text of an OSC 8 link is in the link colour
                     let link = cell.hyperlink_url.as_deref().is_some_and(osc8_valid).then(|| theme.token("text_link").or_else(|| theme.token("text_action")).or_else(|| theme.token("accent")).unwrap_or(theme.accent));
                     let fg = if selected && hc { cell_bg } else { link.unwrap_or_else(|| cell.fg.unwrap_or(fg_default)) };
+                    // BL9036: on the glass card (the glass pass, a cell without its own background) the ink holds 4.5:1 over the worst card behind it
+                    // and the text shadow goes under the glyph
+                    let on_glass = !hc && cell.bg.is_none() && sankasi_toolkit::window_focus::glass_key().is_some();
+                    let fg = if on_glass { Self::glass_ink(theme, fg) } else { fg };
                     let rect = [buf.px(rx), buf.px(ry), buf.px(rx + (cell_w*cw) as i32), buf.px(ry + cell_h as i32)];
                     let row_y = buf.px(ry + self.row_pad as i32);
                     let scale = buf.scale_f();
+                    if on_glass {
+                        // one logical pixel round each glyph, the opposite tone to the ink (a black shadow under light ink)
+                        let light = 0.2126 * fg[0] as f32 + 0.7152 * fg[1] as f32 + 0.0722 * fg[2] as f32 > 128.0;
+                        let tone = if light { [0u8, 0, 0] } else { [255u8, 255, 255] };
+                        let d = buf.px(1).max(1);
+                        if scale > 1.0 {
+                            sankasi_toolkit::text::with_scaled_font_f(font, scale, |scaled| {
+                                crate::glyphs::draw_shadow(buf, scaled, &text, rect, row_y + scaled.ascent().round() as i32, tone, 0.14, d);
+                            });
+                        } else {
+                            crate::glyphs::draw_shadow(buf, font, &text, rect, row_y + font.ascent().round() as i32, tone, 0.14, d);
+                        }
+                    }
                     if scale > 1.0 {
                         sankasi_toolkit::text::with_scaled_font_f(font, scale, |scaled| {
                             crate::glyphs::draw(buf, scaled, &text, rect, row_y + scaled.ascent().round() as i32, fg);

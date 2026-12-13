@@ -147,18 +147,41 @@ def detailed_wallpaper(size, seed):
     """Broad bright shapes with fine detail, like bl1227's showcase wallpaper:
     parallax and shimmer need both, and a mid-fade frame needs a second
     picture visibly different from the first (seed flips the palette)."""
-    from PIL import Image
     palette_a = [(232, 238, 244), (80, 160, 228), (238, 176, 128)]
     palette_b = [(244, 240, 232), (228, 120, 96), (96, 168, 144)]
     palette = palette_b if seed else palette_a
-    image = Image.new("RGB", size)
-    pixels = image.load()
-    for y in range(size[1]):
-        for x in range(size[0]):
-            base = palette[(x // 160 + y // 180 + (seed and 1)) % len(palette)]
-            detail = 8 if (x // 4 + y // 4) % 2 else 0
-            pixels[x, y] = tuple(c + detail for c in base)
-    return image
+    return RawImage(size, palette, seed)
+
+
+class RawImage:
+    """BL9027: the wallpaper as raw rows, written to PNG with the standard library only. It used `PIL.Image`; PC4 (the owner's laptop, where nothing
+    is installed for the tour) has no python3-pil, so `tour-motion.py begin` failed and steps 36, 37 and 38 were never captured."""
+
+    def __init__(self, size, palette, seed):
+        self.size, self.palette, self.seed = size, palette, seed
+
+    def rows(self):
+        w, h = self.size
+        for y in range(h):
+            row = bytearray()
+            for x0 in range(0, w, 4):
+                base = self.palette[(x0 // 160 + y // 180 + (self.seed and 1)) % len(self.palette)]
+                detail = 8 if (x0 // 4 + y // 4) % 2 else 0
+                row += bytes(min(255, c + detail) for c in base) * min(4, w - x0)
+            yield bytes(row)
+
+    def save(self, fileobj, format="PNG"):
+        import struct
+        import zlib
+        w, h = self.size
+
+        def chunk(kind, data):
+            body = kind + data
+            return struct.pack(">I", len(data)) + body + struct.pack(">I", zlib.crc32(body) & 0xFFFFFFFF)
+
+        raw = b"".join(b"\x00" + r for r in self.rows())
+        fileobj.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
+                      + chunk(b"IDAT", zlib.compress(raw, 1)) + chunk(b"IEND", b""))
 
 
 def install_wallpapers(state, report_obj):
@@ -266,8 +289,14 @@ def cmd_swap_to(args):
 
 
 def cmd_reduce(args):
-    state = load_state()
-    cfg_path = Path(state["config_path"])
+    # BL5589: `reduce` also works without a `begin` (step 42 turns reduce_motion on for its own capture, after step 38 has ended its state)
+    try:
+        cfg_path = Path(load_state()["config_path"])
+    except SystemExit:
+        cfg_path = Path(config_path())
+        if not cfg_path.exists():
+            cfg_path.parent.mkdir(parents=True, exist_ok=True)
+            cfg_path.write_text("{}")
     cfg = read_config(cfg_path)
     on = args.mode == "on"
     reduce_state(cfg, on)

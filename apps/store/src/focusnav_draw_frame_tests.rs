@@ -102,9 +102,12 @@ mod tests {
         let (outer, inner) = sankasi_toolkit::focus::focus_ring_pair(&theme).expect("the stock theme has the two-colour ring");
         let (col, top) = ((r.x + r.w / 2.0) as usize, r.y as usize);
         assert!(r.h > 5.0 && top >= 6);
-        assert_eq!(buf.pixels()[(top - 5) * 1200 + col], render::rgb_to_u32(outer));
-        assert_eq!(buf.pixels()[(top - 3) * 1200 + col], render::rgb_to_u32(inner));
-        assert_eq!(buf.pixels()[(top - 1) * 1200 + col], render::rgb_to_u32([0, 0, 0]), "the gap stays clear");
-        assert_eq!(buf.pixels()[(top + 1) * 1200 + col], render::rgb_to_u32([0, 0, 0]), "the control itself is untouched");
+        // BL5228 (newer than BL4446): ONE 2 px stroke in the focus_ring colour, inset 2 px inside the control (rows top + 2 .. top + 3); nothing is
+        // drawn outside it or in the 2 px between its edge and the stroke
+        let _ = (outer, inner);
+        let ring = render::rgb_to_u32(sankasi_toolkit::controls::focus_ring_color(&theme));
+        assert_eq!(buf.pixels()[(top + 3) * 1200 + col], ring, "the ring stroke is inside the control");
+        assert_eq!(buf.pixels()[(top - 1) * 1200 + col], render::rgb_to_u32([0, 0, 0]), "nothing outside the control");
+        assert_eq!(buf.pixels()[(top + 1) * 1200 + col], render::rgb_to_u32([0, 0, 0]), "the 2 px inset stays clear");
     }
 }

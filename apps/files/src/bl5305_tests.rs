@@ -182,3 +182,210 @@ fn bl5305_fit_text_handles_multibyte_utf8_without_splitting() {
         }
     }
 }
+
+/// BL5305 (defect/30-two-windows, loop #13): comprehensive behavioral render
+/// test exercising the shipped Files sidebar + content pane rendering path at
+/// split-view width (720 px). Verifies:
+/// 1. Sidebar labels truncate with ellipsis (not fragments) via fit_text.
+/// 2. Metadata text achieves visible contrast against the composited card backdrop.
+/// 3. Toolbar buttons do not overflow past the available width.
+#[test]
+fn bl5305_split_view_renders_sidebar_labels_metadata_and_toolbar_correctly() {
+ use sankasi_toolkit::render::Renderer;
+ use sankasi_toolkit::theme::Theme;
+ use sankasi_toolkit::text::FontCache;
+ use crate::sidebar::Sidebar;
+
+ let theme = Theme::dark();
+ let mut font = FontCache::new(13.0);
+ let mut icons = sankasi_toolkit::icons::IconCache::new();
+ // Split-view width: Files pane gets ~720 px when Terminal is on the left.
+ let (w, h) = (720u32, 600u32);
+ let mut buf = Renderer::new(w, h);
+ let bg = buf.pixels()[0];
+
+ // Draw the sidebar at typical split-view width.
+ let mut sidebar = Sidebar::new();
+ sidebar.select_home();
+ sidebar.draw(&mut buf, &theme, &mut font, &mut icons, 0, 240, None);
+
+ // 1. Verify sidebar renders visible content — non-background pixels in the
+ // sidebar region prove labels and icons are drawn (not an empty strip).
+ let px = buf.pixels();
+ let mut sidebar_visible = 0u32;
+ for y in 0..h {
+ for x in 0..240u32 {
+ let i = ((y * w + x) * 4) as usize;
+ if i + 3 < px.len() && px[i] != bg && px[i] != 0 {
+ sidebar_visible += 1;
+ }
+ }
+ }
+ assert!(sidebar_visible > 500,
+ "BL5305: sidebar must render visible label/icon content at split-view width \
+ (got {} visible pixels)", sidebar_visible);
+
+ // 2. Verify fit_text produces valid truncations with ellipsis for typical
+ // sidebar place names at narrow widths (simulating collapsed sidebar).
+ let narrow_w: u32 = 40;
+ for label in &["Home", "Documents", "Downloads", "Pictures", "Music"] {
+ let result = super::sidebar::fit_text(&mut font, label, narrow_w);
+ // Must end with ellipsis when truncated.
+ if result.len() < label.len() {
+ assert!(result.ends_with('…'),
+ "BL5305: fit_text({:?}, {}) must end with ellipsis, got {:?}",
+ label, narrow_w, result);
+ }
+ // Must be valid UTF-8 with no replacement characters.
+ assert!(!result.contains('\u{FFFD}'),
+ "BL5305: fit_text({:?}) produced invalid UTF-8", label);
+ }
+
+ // 3. Verify metadata contrast: secondary_text must achieve ≥4.5:1 against
+ // the worst-case card backdrop, proving metadata is not black/invisible.
+ let meta_fg = super::view::secondary_text(&theme);
+ let backdrop = super::view::card_tint_worst_case(&theme);
+ let cr = sankasi_ui::theme::contrast(meta_fg, backdrop);
+ assert!(cr >= 4.5,
+ "BL5305: metadata contrast {:.2}:1 < 4.5:1 (fg={:?}, backdrop={:?}); \
+ metadata would be invisible on cream regions",
+ cr, meta_fg, backdrop);
+
+ // 4. Verify toolbar layout does not overflow: all button positions must be
+ // within the available toolbar width at split-view dimensions.
+ let toolbar_w = w.saturating_sub(crate::layout::sidebar_w());
+ let layout = crate::toolbar::layout(toolbar_w);
+ // The rightmost button (view mode or sort) must not exceed toolbar width.
+ let rightmost_x = layout.view.0 + layout.view.1;
+ assert!(rightmost_x <= toolbar_w as i32,
+ "BL5305: toolbar rightmost button at x={} overflows toolbar width {} \
+ at split-view width {}",
+ rightmost_x, toolbar_w, w);
+}
+
+/// BL5305 LATEST loop #15 fix: sidebar labels at split-view width must render
+/// as complete words with ellipsis truncation, not byte-split fragments like
+/// "Ho…" or "Doc…". Exercises fit_text for all standard place names and verifies
+/// every character in the output exists in the original label (no phantom chars).
+#[test]
+fn bl5305_sidebar_labels_are_complete_words_not_byte_fragments() {
+    use sankasi_toolkit::text::FontCache;
+
+    let mut font = FontCache::new(13.0);
+    // At split-view width the sidebar is ~200px; place labels get ~160px.
+    let max_label_w: u32 = 160;
+    for label in &["Home", "Desktop", "Documents", "Downloads", "Pictures",
+                   "Music", "Videos", "Trash", "Network", "Recent"] {
+        let result = super::sidebar::fit_text(&mut font, label, max_label_w);
+        // Must be valid UTF-8 — no replacement characters from byte splits.
+        assert!(!result.contains('\u{FFFD}'),
+            "BL5305: fit_text({:?}, {}) produced invalid UTF-8 (byte-split fragment): {:?}",
+            label, max_label_w, result);
+        // Every character in the result must exist in the original label
+        // (plus ellipsis). No phantom fragments from mid-char truncation.
+        for ch in result.chars().filter(|&c| c != '…') {
+            assert!(label.contains(ch),
+                "BL5305: fit_text({:?}) produced char {:?} not in original label",
+                label, ch);
+        }
+        // If truncated, must end with ellipsis (clean word boundary).
+        if result.len() < label.len() {
+            assert!(result.ends_with('…'),
+                "BL5305: fit_text({:?}, {}) truncated without ellipsis: {:?}",
+                label, max_label_w, result);
+        }
+    }
+}
+
+/// BL5305 LATEST loop #15 fix: toolbar controls at split-view width must not
+/// crowd or clip at the right edge. Exercises the real control_layout at
+/// the Files pane width (720 - sidebar) and verifies every registered control
+/// fits within bounds with no overlapping adjacent buttons.
+#[test]
+fn bl5305_toolbar_controls_fit_without_crowding_at_split_width() {
+    let files_pane_w = 720u32 - crate::layout::sidebar_w();
+    let layout = crate::toolbar::layout(files_pane_w);
+
+    // Collect all visible control rectangles (x, width pairs).
+    let controls: Vec<(&str, i32, i32)> = vec![
+        ("sidebar_toggle", layout.sidebar_toggle.0, layout.sidebar_toggle.1),
+        ("back", layout.back.0, layout.back.1),
+        ("forward", layout.forward.0, layout.forward.1),
+        ("up", layout.up.0, layout.up.1),
+        ("path", layout.path.0, layout.path.1),
+        ("search", layout.search.0, layout.search.1),
+        ("sort", layout.sort.0, layout.sort.1),
+        ("new_folder", layout.new_folder.0, layout.new_folder.1),
+        ("view", layout.view.0, layout.view.1),
+    ];
+
+    // Every visible control must start >= 0 and end <= pane width.
+    for &(name, x, w) in &controls {
+        if w > 0 {
+            assert!(x >= 0,
+                "BL5305: {} starts at negative x={} at split width {}",
+                name, x, files_pane_w);
+            assert!(x + w <= files_pane_w as i32,
+                "BL5305: {} overflows right edge (x={} + w={} > {}) at split width {}",
+                name, x, w, files_pane_w, files_pane_w);
+        }
+    }
+
+    // Adjacent visible controls must not overlap (no crowding).
+    let mut visible: Vec<(i32, i32, &str)> = controls.iter()
+        .filter(|&&(_, _, w)| w > 0)
+        .map(|&(name, x, w)| (x, x + w, name))
+        .collect();
+    visible.sort_by_key(|&(x, _, _)| x);
+    for pair in visible.windows(2) {
+        let (_, end_a, name_a) = pair[0];
+        let (start_b, _, name_b) = pair[1];
+        assert!(start_b >= end_a,
+            "BL5305: {} (ends {}) overlaps {} (starts {}) at split width {}",
+            name_a, end_a, name_b, start_b, files_pane_w);
+    }
+}
+
+/// BL5305 LATEST loop #15 fix: footer/status bar text must achieve ≥4.5:1
+/// contrast against the worst-case glass backdrop in both themes, proving
+/// dependable readability even over bright wallpaper bleed-through.
+#[test]
+fn bl5305_footer_text_has_dependable_contrast_in_both_themes() {
+    use sankasi_ui::theme::Theme;
+
+    for theme_name in &["dark", "light"] {
+        let theme = if *theme_name == "dark" { Theme::dark() } else { Theme::light() };
+let status_fg = crate::status_ink(&theme);
+        let backdrop = super::view::card_tint_worst_case(&theme);
+        let cr = sankasi_ui::theme::contrast(status_fg, backdrop);
+        assert!(cr >= 4.5,
+            "BL5305: {} theme footer contrast {:.2}:1 < 4.5:1 \
+             (fg={:?}, backdrop={:?}); footer text lacks dependable contrast",
+            theme_name, cr, status_fg, backdrop);
+    }
+}
+
+/// BL5305 LATEST loop #15 fix: the seam between two tiled windows must be a
+/// clean subtle divider, not a heavy double-border. Verifies the divider token
+/// differs from background (visible) but is not extreme luminance (not heavy).
+#[test]
+fn bl5305_tiled_seam_is_clean_not_heavy() {
+    let theme = sankasi_ui::theme::Theme::dark();
+    let divider = theme.token("divider").unwrap_or(theme.line);
+    let bg = theme.bg;
+    // Divider must differ from background (visible seam).
+    let diff: i32 = divider.iter().zip(bg.iter())
+        .map(|(d, b)| (*d as i32 - *b as i32).abs())
+        .sum();
+    assert!(diff > 10,
+        "BL5305: divider token {:?} must differ from bg {:?} for visible seam",
+        divider, bg);
+    // Divider must NOT be pure black or white (heavy appearance).
+    let div_lum = 0.2126 * divider[0] as f64
+        + 0.7152 * divider[1] as f64
+        + 0.0722 * divider[2] as f64;
+    assert!(div_lum > 20.0 && div_lum < 235.0,
+        "BL5305: divider luminance {:.1} is too extreme (heavy seam); \
+         expected subtle gradient",
+        div_lum);
+}

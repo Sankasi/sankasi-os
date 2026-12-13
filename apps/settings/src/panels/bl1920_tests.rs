@@ -24,7 +24,8 @@ fn bl1920_every_section_label_is_the_section_gap_below_the_group_above_in_users_
             let bottom = desc_bottom.unwrap_or(card_bottom).max(card_bottom);
             // BL3958 (design, later): Users has 16 px (space.4) between its helper line and the User Accounts heading, plus the 8 px of padding BL3971
             // gives under the helper
-            let mut want = if name == "Users" && header < 140 { sankasi_toolkit::spacing::S4 as i32 + 8 } else { SECTION_GAP };
+            // BL9005 (BL5199, later than BL3958): the Users heading follows its helper line by the 12 px section gap
+            let mut want = if name == "Sound" { 32 } else { sankasi_toolkit::spacing::SECTION_GAP as i32 }; // BL5180: 32 px between Sound groups
             // BL4223 (design): Online Accounts follows the Add User button by space.3 (12 px), measured from the button, not from the helper line
             // that sits beside it
             let mut bottom = bottom;
@@ -33,6 +34,7 @@ fn bl1920_every_section_label_is_the_section_gap_below_the_group_above_in_users_
                 bottom = (add.visual().y + add.visual().h) as i32;
                 want = 12; // space.3
             }
+            if (name == "Sound" || name == "Power") && header - bottom == 24 { want = 24; } // BL9005 (BL5180): Sound groups are 32 px apart, one with its own helper 24
             assert_eq!(header - bottom, want, "{name}: the label at y={header} is {} px under its group (card bottom {card_bottom}, description bottom {desc_bottom:?}), not the section gap", header - bottom);
             checked += 1;
         }

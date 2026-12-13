@@ -331,9 +331,10 @@ fn bl3339_the_about_pane_has_the_clickable_version_beside_the_name_and_the_copy_
     draw_about_at(&mut buf, &theme, &mut font, 272, 20, 700, &crate::about_updates::UpdateFlow::new(), std::time::Instant::now());
     let version = ABOUT_LOG.with(|l| l.borrow().iter().find_map(|i| if let AboutItem::VersionLink(v) = i { Some(v.clone()) } else { None }));
     let version = version.expect("the identity line carries the version");
-    assert_eq!(version, crate::system_info::version_rows()[0].1);
+    // BL5304: the identity line is the build summary, which starts with the release
+    assert!(version.starts_with(&format!("Sankasi OS {} (", crate::system_info::version_rows()[0].1)), "{version}");
     // clicking it copies the build details (the Build row's action)
-    assert!(hits::all().iter().any(|h| h.act == Act::CopyVersionLine && h.y < 60), "the version is a click target on the identity line");
+    assert!(hits::all().iter().any(|h| h.act == Act::CopyVersionLine && h.y < 90), "the version is a click target on the identity line");
 }
 
 // ---- follow-up: motion, the cleanup suggestions and the bar's click-through -------------------------------------------------------

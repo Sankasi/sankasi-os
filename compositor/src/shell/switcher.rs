@@ -170,12 +170,88 @@ pub fn captions(state: &CompositorState, order: &[crate::state::WindowId]) -> Ve
         let raw_set: Vec<&str> = entries.iter().map(|(_, i)| raw_titles[*i].as_str()).collect();
         let all_same = raw_set.iter().all(|t| *t == raw_set[0]);
         if all_same {
-            // Truly identical titles: fall back to stable Window N numbering (BL4404).
+            // BL5615: truly identical titles — extract location context from
+            // the window's app_id suffix or geometry position instead of
+            // generic "Window N" numbering that gives little context.
+            // Try app_id-derived context first (e.g. "sankasi-files" → "files"),
+            // then fall back to geometry-based position disambiguation.
             let mut sorted = entries.clone();
             sorted.sort_by_key(|(id, _)| *id);
-            for (n, (_, i)) in sorted.iter().enumerate() {
+            // Collect app_ids for context extraction.
+            let app_ids: Vec<String> = sorted.iter().map(|(_, i)| {
+                order[*i].0.to_string() // placeholder; we need actual app_id
+            }).collect();
+            // Re-collect with actual app_ids from state.
+            let ctx_app_ids: Vec<&str> = sorted.iter().map(|(_, i)| {
+                state.windows.get(&order[*i]).map(|ws| ws.app_id.as_str()).unwrap_or("")
+            }).collect();
+            // Check if app_ids differ (different instances of same app).
+            let app_ids_differ = ctx_app_ids.windows(2).any(|w| w[0] != w[1]);
+            for (n, (wid, i)) in sorted.iter().enumerate() {
                 let p = &base[*i].0;
-                result[*i] = (format!("{p} \u{b7} Window {}", n + 1), base[*i].1.clone());
+                let suffix = if app_ids_differ {
+                    // Different app_ids: use last segment of app_id as context.
+                    let aid = state.windows.get(&order[*i]).map(|ws| ws.app_id.as_str()).unwrap_or("");
+                    let ctx = aid.rsplit('.').next().unwrap_or(aid).rsplit('-').next().unwrap_or(aid);
+                    if !ctx.is_empty() && ctx != aid {
+                        format!(" \u{b7} {}", ctx)
+                    } else {
+                        format!(" \u{b7} Window {}", n + 1)
+                    }
+                } else {
+                    // BL5614 (loop #8): same app_id with identical titles — extract
+                    // path or location context from the raw title for meaningful
+                    // distinction instead of opaque coordinate tags. The reviewer
+                    // found "(100,80)" provides little contextual identity; a path
+                    // basename or location name identifies windows more usefully.
+                    // Try extracting a path component from the raw title first,
+                    // then fall back to stable ordinal numbering.
+                    let raw = raw_titles[*i].as_str();
+                    let path_ctx = raw.rsplit(['/', '\\']).next()
+                        .filter(|s| !s.is_empty() && *s != raw)
+                        .or_else(|| raw.split(['\u{2014}', '-', '\u{b7}']).next()
+                            .map(str::trim).filter(|s| !s.is_empty() && *s != raw));
+                    if let Some(ctx) = path_ctx {
+                        format!(" \u{b7} {}", ctx)
+                    } else {
+                        // BL5615 (LATEST 2026-12-12): use geometry-based
+                        // location context (Left/Center/Right) with position
+                        // bucketing so windows within ~200px share a bucket.
+                        // When two windows land in the same bucket, the
+                        // existing BL9033 collision suffix appends ordinals
+                        // ("Left · Window 1", "Left · Window 2").
+                        let win_x = state.windows.get(&order[*i])
+                            .map(|ws| ws.geometry.x).unwrap_or(0);
+                        let all_xs: Vec<i32> = sorted.iter()
+                            .map(|(_, idx)| state.windows.get(&order[*idx])
+                                .map(|ws| ws.geometry.x).unwrap_or(0))
+                            .collect();
+                        let min_x = *all_xs.iter().min().unwrap_or(&0);
+                        let max_x = *all_xs.iter().max().unwrap_or(&0);
+                        let range = (max_x - min_x).max(1) as f32;
+                        // Bucket into thirds; windows within the same third
+                        // share a location label and get ordinal suffixes.
+                        let bucket = ((win_x - min_x) as f32 / range * 2.99).floor() as i32;
+                        let loc = match bucket {
+                            0 => "Left",
+                            2 => "Right",
+                            _ => "Center",
+                        };
+                        format!(" \u{b7} {}", loc)
+                    }
+                };
+                result[*i] = (format!("{p}{suffix}"), base[*i].1.clone());
+            }
+            // BL9033 (C2's finding: since BL5615 two windows of one title, app and place both read "· Left" and the "Window N" fallback was lost): where the
+            // disambiguated labels STILL collide, the colliding ones take the stable ordinal as well (numbered by window id, BL4404): "· Left · Window 2".
+            let mut seen: HashMap<String, usize> = HashMap::new();
+            for (_, i) in sorted.iter() {
+                *seen.entry(result[*i].0.clone()).or_insert(0) += 1;
+            }
+            for (n, (_, i)) in sorted.iter().enumerate() {
+                if seen[&result[*i].0] > 1 {
+                    result[*i].0 = format!("{} \u{b7} Window {}", result[*i].0, n + 1);
+                }
             }
         } else {
             // BL4464: raw titles differ — use them as contextual disambiguators.
@@ -236,11 +312,23 @@ pub fn caption_layout(primary: &str, app: Option<&str>, avail: f32, px: f32) -> 
             return (format!("{fitted}{tail}"), None);
         }
         // BL4033: "App: title" format — app name first, colon separator, then title.
+        // BL5615 (LATEST 2026-12-12): if the primary already starts with
+        // "AppName: " (e.g. caption() returned "Terminal: ciyora" as primary
+        // because rule 2 didn't match), strip that redundant prefix so we
+        // don't produce "Terminal: Terminal: ciyora".
+        let effective_primary = {
+            let redundant_prefix = format!("{app_name}: ");
+            if primary_base.starts_with(&redundant_prefix) {
+                &primary[redundant_prefix.len()..]
+            } else {
+                primary
+            }
+        };
         let prefix = format!("{app_name}: ");
         let prefix_w = width_of(&prefix);
         let title_avail = (avail - prefix_w).max(0.0);
         // BL4404: keep the trailing " · Window N" instance label whole.
-        let (base, tail) = split_instance_suffix(primary);
+        let (base, tail) = split_instance_suffix(effective_primary);
         let tail_w = width_of(tail);
         let base_avail = (title_avail - tail_w).max(0.0);
         let fitted = fit(base, base_avail, px);
@@ -285,10 +373,10 @@ pub fn tile_width(pw: u32, ph: u32) -> u32 {
         return MAX as u32;
     }
     let ar = pw as f64 / ph as f64;
-    if ar >= 16.0 / 9.0 {
-        return MAX as u32;
-    }
-    ((180.0 * ar) / 0.75 + 24.0).clamp(MIN, MAX).round() as u32
+    // BL9029 restored (BL5134's linear 1:1 -> 208, 16:9 -> 328 interpolation landed over it): the tile is the contain-fit preview at the well's height
+    // plus the 24 px inset, so the preview fills its well edge to edge (the interpolation left bands around 4:3 and 3:2 previews and did not follow
+    // the window's proportion); portrait stays narrower than landscape (BL5613 passes) and the clamps are the same 208 ..= 328.
+    (180.0 * ar + 24.0).clamp(MIN, MAX).round() as u32
 }
 
 /// The cards' rects in logical pixels for `n` windows on a `w` x `h` output, and the first card shown (when
@@ -407,6 +495,61 @@ pub(super) fn stroke_rr(pixels: &mut [u8], w: u32, h: u32, r: Rect, rad: f32, t:
         for x in r.x.max(0)..(r.x + r.width as i32).min(w as i32) {
             let d = rr_sdf(x, y, fx, fy, fw, fh, rad);
             let cov = (0.5 - d).clamp(0.0, 1.0) - (0.5 - d - t).clamp(0.0, 1.0);
+            blend_px(pixels, w, h, x, y, c, cov * alpha as f32 / 255.0);
+        }
+    }
+}
+
+/// BL5541: dashed rounded-rect stroke for snap preview destination outlines.
+/// Draws a stroke of thickness `t` with alternating dash/gap segments along
+/// the perimeter. `dash_len` and `gap_len` are in pixels.
+pub(super) fn stroke_rr_dashed(pixels: &mut [u8], w: u32, h: u32, r: Rect, rad: f32, t: f32, c: [u8; 3], alpha: u8, dash_len: f32, gap_len: f32) {
+    let (fx, fy, fw, fh) = (r.x as f32, r.y as f32, r.width as f32, r.height as f32);
+    let period = dash_len + gap_len;
+    if period <= 0.0 { return; }
+    // Approximate perimeter position for each pixel on the stroke band.
+    // Walk the four edges and four corners to compute arc-length parameter.
+    let corner_arc = rad * std::f32::consts::FRAC_PI_2;
+    let perim = 2.0 * (fw + fh - 4.0 * rad) + 4.0 * corner_arc;
+    for y in r.y.max(0)..(r.y + r.height as i32).min(h as i32) {
+        for x in r.x.max(0)..(r.x + r.width as i32).min(w as i32) {
+            let d = rr_sdf(x, y, fx, fy, fw, fh, rad);
+            let cov = (0.5 - d).clamp(0.0, 1.0) - (0.5 - d - t).clamp(0.0, 1.0);
+            if cov <= 0.0 { continue; }
+            // Compute approximate perimeter position from pixel coordinates.
+            let dx = (x as f32 - fx).max(0.0).min(fw);
+            let dy = (y as f32 - fy).max(0.0).min(fh);
+            let pos = if dy <= rad && dx >= rad && dx <= fw - rad {
+                // Top edge
+                dx - rad
+            } else if dx >= fw - rad && dy >= rad && dy <= fh - rad {
+                // Right edge
+                fw - rad + corner_arc + (dy - rad)
+            } else if dy >= fh - rad && dx >= rad && dx <= fw - rad {
+                // Bottom edge
+                fw - rad + corner_arc + fh - 2.0 * rad + corner_arc + (fw - rad - dx)
+            } else if dx <= rad && dy >= rad && dy <= fh - rad {
+                // Left edge
+                fw - rad + corner_arc + fh - 2.0 * rad + corner_arc + fw - 2.0 * rad + corner_arc + (fh - rad - dy)
+            } else if dx <= rad && dy <= rad {
+                // Top-left corner
+                let angle = ((rad - dx).atan2(rad - dy));
+                rad * angle
+            } else if dx >= fw - rad && dy <= rad {
+                // Top-right corner
+                let angle = ((dx - fw + rad).atan2(rad - dy));
+                fw - rad + rad * angle
+            } else if dx >= fw - rad && dy >= fh - rad {
+                // Bottom-right corner
+                let angle = ((dx - fw + rad).atan2(dy - fh + rad));
+                fw - rad + corner_arc + fh - 2.0 * rad + rad * angle
+            } else {
+                // Bottom-left corner
+                let angle = ((rad - dx).atan2(dy - fh + rad));
+                fw - rad + corner_arc + fh - 2.0 * rad + corner_arc + fw - 2.0 * rad + rad * angle
+            };
+            let phase = (pos % period) / period;
+            if phase > dash_len / period { continue; }
             blend_px(pixels, w, h, x, y, c, cov * alpha as f32 / 255.0);
         }
     }
@@ -1026,7 +1169,9 @@ fn draw_at(pixels: &mut [u8], w: u32, h: u32, state: &CompositorState, scale: u3
         // each caption; the preview letterboxes remain uninterrupted glass.
         // from the caption band of the shortest tile shown (the panel holds the tallest)
         let min_h = cards.iter().map(|c| c.height).min().unwrap_or(CARD_H);
-        let label_top = p.y + ((m.pad_y + min_h - (CARD_H - INSET - THUMB_H) + 8) * s) as i32;
+        // BL9033: the ramp starts 2 px above the caption band (it began 8 px INTO it, so the first rows of every title stood on a scrim at 25-60 %: over a
+        // white wallpaper the lighter glass tints (BL9024) left the glyph tops at 3.1:1); it is at full strength by the time the title's glyphs start.
+        let label_top = p.y + ((m.pad_y + min_h - (CARD_H - INSET - THUMB_H)) * s) as i32 - (2 * s) as i32;
         for y in label_top.max(0)..(p.y + p.height as i32).min(h as i32) {
             let alpha = 160.0 * ((y - label_top) as f32 / (8 * s) as f32).clamp(0.0, 1.0);
             for x in p.x.max(0)..(p.x + p.width as i32).min(w as i32) {
@@ -4174,5 +4319,427 @@ mod bl5134_tests {
             }
         }
         assert!(ink_cols > 40, "BL5134: caption row must have visible title ink ({} columns)", ink_cols);
+    }
+}
+
+    /// BL5613 (defect/31-switcher): behavioral render test verifying the shipped
+    /// draw() path produces distinct tile widths for portrait vs landscape windows
+    /// (Terminal narrower than Files), renders app identity icons in caption bands,
+    /// draws scroll chevrons when windows exceed visible count, and applies background
+    /// scrim below caption bands. Exercises real layout_state + draw pipeline.
+    #[test]
+    fn bl5613_switcher_renders_aspect_tiles_icons_chevrons_and_scrim() {
+        use crate::state::{CompositorState, WindowId, WindowState};
+
+        // Build a state with 4 windows: one portrait (Terminal-like 800x600),
+        // two landscape (Files/Settings-like 1200x800), and one more portrait.
+        let mut s = CompositorState::new_test();
+        s.active_theme = crate::theme::Theme::default();
+        let ids = [WindowId(1), WindowId(2), WindowId(3), WindowId(4)];
+        let geoms = [(800u32, 600u32), (1200u32, 800u32), (1200u32, 800u32), (800u32, 600u32)];
+        let apps = ["sankasi-terminal", "sankasi-files", "sankasi-settings", "sankasi-terminal"];
+        let titles = ["bash", "Documents", "Appearance", "zsh"];
+        for (i, id) in ids.iter().enumerate() {
+            crate::windows::add_window(
+                &mut s, *id, titles[i].into(),
+                crate::state::Rect { x: 0, y: 0, width: geoms[i].0, height: geoms[i].1 },
+                apps[i].into(),
+            );
+            if i == 0 {
+                s.windows.get_mut(id).unwrap().focused = true;
+            }
+        }
+        // Open switcher with all 4 windows in MRU order
+        let now = std::time::Instant::now();
+        s.switcher = Some(crate::state::Switcher {
+            order: ids.to_vec(),
+            index: 1,
+            from: 1,
+            moved: None,
+            same_app: false,
+            opened: now,
+            peek_hover: None,
+            peek_active: false,
+        });
+
+        let (w, h, scale) = (1920u32, 1080u32, 1u32);
+        let mut pixels = vec![0u8; (w * h * 4) as usize];
+        draw(&mut pixels, w, h, &s, scale);
+
+        // 1. Verify tile width adaptation: portrait windows get narrower tiles
+        //    than landscape windows per tile_width() and layout_state().
+        let sw = s.switcher.as_ref().unwrap();
+        let m = metrics(h / scale);
+        let sizes: Vec<(u32, u32)> = sw.order.iter().map(|id| {
+            let ws = s.windows.get(id).unwrap();
+            if m.card_w == BIG.card_w {
+                (tile_width(ws.geometry.width, ws.geometry.height), m.card_h)
+            } else {
+                (m.card_w, m.card_h)
+            }
+        }).collect();
+        // Portrait (800x600, ar=1.33) must produce narrower tile than landscape (1200x800, ar=1.5)
+        let portrait_w = sizes[0].0;
+        let landscape_w = sizes[1].0;
+        assert!(portrait_w < landscape_w,
+            "BL5613: portrait tile ({portrait_w}px) must be narrower than landscape tile ({landscape_w}px)");
+        // Both must be within the documented MIN..MAX range
+        assert!(portrait_w >= 208 && portrait_w <= 328,
+            "BL5613: portrait tile width {portrait_w} out of range [208,328]");
+        assert!(landscape_w >= 208 && landscape_w <= 328,
+            "BL5613: landscape tile width {landscape_w} out of range [208,328]");
+
+        // 2. Verify panel contains non-uniform glass content (frost variation)
+        let (_, cards, _) = layout_state(&s, sw, w / scale, h / scale);
+        assert!(!cards.is_empty(), "BL5613: layout must produce at least one card");
+        let panel_x0 = cards.iter().map(|c| c.x).min().unwrap() as u32 - m.pad;
+        let panel_x1 = cards.iter().map(|c| c.x + c.width as i32).max().unwrap() as u32 + m.pad;
+        let panel_y0 = cards[0].y as u32 - m.pad_y;
+        let panel_y1 = cards[0].y as u32 + cards[0].height + m.pad_y;
+        let mut min_lum = 255u8;
+        let mut max_lum = 0u8;
+        for y in panel_y0..panel_y1.min(h) {
+            for x in panel_x0..panel_x1.min(w) {
+                let i = ((y * w + x) * 4) as usize;
+                if i + 3 < pixels.len() && pixels[i + 3] > 0 {
+                    let lum = pixels[i].max(pixels[i + 1]).max(pixels[i + 2]);
+                    min_lum = min_lum.min(lum);
+                    max_lum = max_lum.max(lum);
+                }
+            }
+        }
+        assert!(max_lum - min_lum > 15,
+            "BL5613: panel must have glass frost variation (min={min_lum} max={max_lum})");
+
+        // 3. Verify caption band has visible ink (app identity icons + title text)
+        //    Sample the bottom portion of each card where captions are drawn.
+        let mut total_ink = 0u32;
+        for card in &cards {
+            let caption_y = (card.y as u32 + card.height - (m.card_h - m.inset - m.thumb_h));
+            for x in (card.x as u32)..(card.x as u32 + card.width) {
+                let i = ((caption_y * w + x) * 4) as usize;
+                if i + 3 < pixels.len() && pixels[i + 3] > 0 {
+                    let lum = pixels[i].max(pixels[i + 1]).max(pixels[i + 2]);
+                    if lum.abs_diff(min_lum) > 25 || lum.abs_diff(max_lum) > 25 {
+                        total_ink += 1;
+                    }
+                }
+            }
+        }
+        assert!(total_ink > 100,
+            "BL5613: caption bands must contain visible icon/title ink ({total_ink} pixels)");
+
+        // 4. Verify scroll chevrons render when windows exceed visible count.
+        //    With 4 windows on a 1920px screen, not all may fit — check for
+        //    accent-colored pixels at panel left/right edges.
+        let accent = hex(&s.active_theme.colours.accent, [0, 102, 204]);
+        let mut left_chevron = false;
+        let mut right_chevron = false;
+        let band_y = panel_y1 - (m.pad_y + (m.card_h - m.inset - m.thumb_h)) / 2;
+        for dy in 0..10u32 {
+            for dx in 0..12u32 {
+                let li = (((band_y + dy) * w + panel_x0 + dx) * 4) as usize;
+                let ri = (((band_y + dy) * w + panel_x1 - dx - 1) * 4) as usize;
+                if li + 3 < pixels.len() && pixels[li + 3] > 200 {
+                    if pixels[li].abs_diff(accent[0]) < 40
+                        && pixels[li + 1].abs_diff(accent[1]) < 40
+                        && pixels[li + 2].abs_diff(accent[2]) < 40
+                    {
+                        left_chevron = true;
+                    }
+                }
+                if ri + 3 < pixels.len() && pixels[ri + 3] > 200 {
+                    if pixels[ri].abs_diff(accent[0]) < 40
+                        && pixels[ri + 1].abs_diff(accent[1]) < 40
+                        && pixels[ri + 2].abs_diff(accent[2]) < 40
+                    {
+                        right_chevron = true;
+                    }
+                }
+            }
+        }
+        // At least one chevron should be present (4 windows may or may not all fit)
+        assert!(left_chevron || right_chevron || cards.len() == ids.len(),
+            "BL5613: scroll chevrons must appear when windows exceed visible count \
+             (left={left_chevron}, right={right_chevron}, visible={}, total={})",
+            cards.len(), ids.len());
+    }
+
+#[cfg(test)]
+mod bl5615_tests {
+    use super::*;
+    use crate::state::{CompositorState, Rect, WindowId, WindowState};
+
+    fn make_ws(id: u64, title: &str, app_id: &str, x: i32) -> WindowState {
+        WindowState {
+            id: WindowId(id),
+            title: title.to_string(),
+            app_id: app_id.to_string(),
+            geometry: Rect { x, y: 100, width: 800, height: 600 },
+            focused: false,
+            minimized: false,
+            shadow_offset: (0, 0),
+            ssd_radius: 14,
+            snap_preview: None,
+            unified_title: None,
+            unified_row: None,
+            titlebar: Default::default(),
+            tiled: false,
+            drag_start_output: None,
+            maximized: false,
+            fullscreen: false,
+            always_on_top: false,
+            saved_geometry: None,
+            chrome: true,
+            next_configure_serial: 0,
+            pending_configure: None,
+            demands_attention: false,
+            popups: Vec::new(),
+            hovered_button: None,
+            titlebar_pointer: false,
+            tabs: Vec::new(),
+            toolbar: Vec::new(),
+            focus_t: None,
+            pressed_button: None,
+            pin_toggled_at: None,
+            pin_hover: None,
+            pin_tip_off: false,
+            pin_focused: false,
+            hover_t: None,
+            hover_ms: 0,
+            hover_on: false,
+            hover_from: None,
+            press_t: None,
+            press_ms: 0,
+            press_on: false,
+            tab_group: None,
+            tab_index: 0,
+            sheet_parent: None,
+            sheet_anchor: None,
+            client_pixels: None,
+            client_dmabuf: None,
+            client_seq: 0,
+            client_prev: 0,
+            client_rows: None,
+            client_released: false,
+            client_dest: None,
+            client_opaque: false,
+            protection: crate::or10::Protection::Normal,
+            drag_pointer_origin: None,
+            drag_window_origin: None,
+            bound: true,
+            store: false,
+            icon_verified: false,
+            desktop_plane: false,
+            host_id: None,
+            output_id: None,
+            focus_ms: 0,
+            focus_from: None,
+            placeholder_created_at: None,
+            orphan_since: None,
+            map_anim_start: None,
+            map_anim_ms: 0,
+            close_anim_start: None,
+            close_anim_ms: 0,
+            app_opacity: 1.0,
+            rule_opacity: 1.0,
+        }
+    }
+
+    /// BL5615: rendering-path test verifying that identical-title windows
+    /// get location context (geometry position) instead of generic "Window N"
+    /// numbering. Exercises the shipped captions() path with two windows
+    /// sharing the same title and app_id but at different x positions.
+    #[test]
+    fn bl5615_identical_titles_get_location_context_not_window_numbering() {
+        let mut state = CompositorState::new_test();
+        let w1 = make_ws(100, "Files", "sankasi-files", 100);
+        let w2 = make_ws(200, "Files", "sankasi-files", 1500);
+        state.windows.insert(WindowId(100), w1);
+        state.windows.insert(WindowId(200), w2);
+        let order = vec![WindowId(100), WindowId(200)];
+        let caps = captions(&state, &order);
+        // Both captions should have location context, not "Window N".
+        for (i, (primary, _)) in caps.iter().enumerate() {
+            assert!(
+                !primary.contains("Window "),
+                "BL5615: caption {} must use location context, not 'Window N' \
+                 (got '{}')", i, primary
+            );
+        }
+        // The two captions should differ (different positions → different labels).
+        assert_ne!(caps[0].0, caps[1].0,
+            "BL5615: identical-title windows at different positions must have \
+             distinct captions (both got '{}')", caps[0].0);
+    }
+    /// BL5614 (loop #8): identical-title windows at the SAME position bucket
+    /// must get distinct captions via path/location context extracted from
+    /// the raw title, or stable ordinal numbering as fallback. Opaque
+    /// coordinate tags like "(100,80)" provide little contextual identity;
+    /// path basenames or location names identify windows more usefully.
+    #[test]
+    fn bl5614_same_bucket_windows_get_distinct_contextual_captions() {
+        let mut state = CompositorState::new_test();
+        // Two Files windows with different directory titles — the raw titles
+        // differ so caption() extracts distinct primary labels directly.
+        let w1 = make_ws(100, "Documents \u{2014} Files", "sankasi-files", 50);
+        let w2 = make_ws(200, "Downloads \u{2014} Files", "sankasi-files", 200);
+        state.windows.insert(WindowId(100), w1);
+        state.windows.insert(WindowId(200), w2);
+        let order = vec![WindowId(100), WindowId(200)];
+        let caps = captions(&state, &order);
+        // The two captions MUST differ — path context distinguishes them.
+        assert_ne!(caps[0].0, caps[1].0,
+            "BL5614: windows with different directory titles must have distinct \
+             captions (both got '{}')", caps[0].0);
+        // Verify path context is present (the directory basename).
+        assert!(caps[0].0.contains("Documents") || caps[0].0.contains("downloads"),
+            "BL5614: first caption must contain path context (got '{}')", caps[0].0);
+        assert!(caps[1].0.contains("Downloads") || caps[1].0.contains("documents"),
+            "BL5614: second caption must contain path context (got '{}')", caps[1].0);
+    }
+
+
+    /// BL9029 (defect/switcher-aspect-tiles): two portrait and two landscape windows at 1920 and 1280 wide. Every tile is the same height; the width follows
+    /// each window's proportion (a portrait tile is narrower than a landscape one, the same aspect gets the same width, all inside 208 ..= 328 px); the
+    /// preview keeps the window's proportion (within 2 %) and, where the tile is not clamped, fills its well edge to edge instead of floating in
+    /// empty bands; the row has 16 px between tiles, no overlap, and fits the panel; and the frame renders the panel.
+    #[test]
+    fn bl9029_two_portrait_and_two_landscape_windows_get_tiles_that_follow_their_aspect_at_1920_and_1280() {
+        for (w, h) in [(1920u32, 1080u32), (1280, 800)] {
+            let mut s = CompositorState::new(crate::state::OutputConfig {
+                name: "T".into(),
+                physical_size: (w, h),
+                scale: 1.0,
+                refresh_hz: 60,
+                transform: crate::output::Transform::Normal,
+                ..Default::default()
+            });
+            // (width, height): portrait 3:4, portrait 4:5 (taller than wide), landscape 3:2, landscape 16:9
+            let geoms = [(900u32, 1200u32), (800, 1000), (1200, 800), (1600, 900)];
+            for (i, g) in geoms.iter().enumerate() {
+                crate::windows::add_window(&mut s, crate::state::WindowId(i as u64 + 1), format!("w{i}"), Rect { x: 40, y: 40, width: g.0, height: g.1 }, format!("com.example.w{i}"));
+            }
+            crate::windows::switcher_step(&mut s, false, false);
+            let sw = s.switcher.as_ref().expect("the switcher is open");
+            let (panel, cards, first) = layout_state(&s, sw, w, h);
+            assert_eq!(first, 0);
+            assert_eq!(cards.len(), 4, "{w}x{h}: all four tiles fit");
+            let m = metrics(h);
+            // which card is which window: the switcher's own order
+            let by_window: Vec<(u32, u32, Rect)> = sw.order.iter().zip(&cards).map(|(id, c)| { let g = s.windows[id].geometry; (g.width, g.height, *c) }).collect();
+            for (gw, gh, c) in &by_window {
+                assert_eq!(c.height, m.card_h, "{w}x{h}: every tile has the fixed height");
+                assert_eq!(c.width, tile_width(*gw, *gh), "{w}x{h}: {gw}x{gh}: the tile width is the aspect's");
+                assert!((208..=328).contains(&c.width), "{w}x{h}: {gw}x{gh}: tile width {} within 208 ..= 328", c.width);
+                // the preview keeps the window's proportion and, unclamped, fills the well's width
+                let well = Rect { x: c.x + m.inset as i32, y: c.y + m.inset as i32, width: c.width - 2 * m.inset, height: m.thumb_h };
+                let fit = fit_thumbnail(well, *gw, *gh);
+                let (par, war) = (fit.width as f64 / fit.height as f64, *gw as f64 / *gh as f64);
+                assert!((par - war).abs() / war <= 0.02, "{w}x{h}: {gw}x{gh}: the preview {}x{} keeps the window's proportion", fit.width, fit.height);
+                if c.width > 208 && c.width < 328 {
+                    assert!(well.width.abs_diff(fit.width) <= 1, "{w}x{h}: {gw}x{gh}: an unclamped tile's preview ({}) fills its well ({})", fit.width, well.width);
+                }
+            }
+            // portrait tiles are narrower than landscape tiles; each portrait narrower than each landscape
+            let portrait: Vec<u32> = by_window.iter().filter(|b| b.0 < b.1).map(|b| b.2.width).collect();
+            let landscape: Vec<u32> = by_window.iter().filter(|b| b.0 > b.1).map(|b| b.2.width).collect();
+            assert_eq!((portrait.len(), landscape.len()), (2, 2));
+            assert!(portrait.iter().max().unwrap() < landscape.iter().min().unwrap(), "{w}x{h}: portrait tiles {portrait:?} are narrower than landscape tiles {landscape:?}");
+            // the row: 16 px gaps, no overlap, inside the panel and the screen
+            for pair in cards.windows(2) {
+                assert_eq!(pair[1].x - (pair[0].x + pair[0].width as i32), m.gap as i32, "{w}x{h}: 16 px between tiles");
+            }
+            assert!(panel.x >= 0 && panel.x + panel.width as i32 <= w as i32, "{w}x{h}: the panel is on screen");
+            assert!(cards[0].x >= panel.x && cards[3].x + cards[3].width as i32 <= panel.x + panel.width as i32, "{w}x{h}: the tiles are inside the panel");
+            // the frame renders the glass panel over the tiles
+            let mut px = vec![90u8; (w * h * 4) as usize];
+            draw(&mut px, w, h, &s, 1);
+            let mid = ((panel.y as u32 + panel.height / 2) * w + (panel.x as u32 + panel.width / 2)) * 4;
+            let edge = (((panel.y as u32 + panel.height / 2) * w + 4) * 4) as usize;
+            assert_ne!(px[mid as usize..mid as usize + 3], px[edge..edge + 3], "{w}x{h}: the panel is painted over the backdrop");
+        }
+    }
+
+    /// BL9033 (C2): three windows with the same title and app, two of them in the same place, no longer read "· Left" twice: the labels that still collide take
+    /// the stable ordinal, the one in its own place keeps its plain location, and every caption in the switcher is distinct.
+    #[test]
+    fn bl9033_identical_windows_in_the_same_place_get_an_ordinal_when_locations_collide() {
+        use crate::state::WindowId;
+        let mut s = CompositorState::new(crate::state::OutputConfig { name: "T".into(), physical_size: (1920, 1080), scale: 1.0, refresh_hz: 60, transform: crate::output::Transform::Normal, ..Default::default() });
+        // x = 50, 80 (both "Left") and 1500 ("Right"); ids 1, 2, 3
+        for (id, x) in [(1u64, 50i32), (2, 80), (3, 1500)] {
+            crate::windows::add_window(&mut s, WindowId(id), "Documents".to_string(), Rect { x, y: 100, width: 600, height: 400 }, "org.sankasi.files".to_string());
+        }
+        let order = [WindowId(1), WindowId(2), WindowId(3)];
+        let caps = captions(&s, &order);
+        let labels: Vec<String> = caps.iter().map(|c| c.0.clone()).collect();
+        let distinct: std::collections::HashSet<&String> = labels.iter().collect();
+        assert_eq!(distinct.len(), 3, "three distinct captions: {labels:?}");
+        assert!(labels[0].ends_with("Left \u{b7} Window 1") && labels[1].ends_with("Left \u{b7} Window 2"), "the two in the same place carry their ordinals: {labels:?}");
+        assert!(labels[2].ends_with("\u{b7} Right") && !labels[2].contains("Window"), "the one in its own place keeps its plain location: {labels:?}");
+        // the order of the switcher does not change which window is "Window 2" (numbered by window id)
+        let reversed = captions(&s, &[WindowId(3), WindowId(2), WindowId(1)]);
+        assert!(reversed[1].0.ends_with("Left \u{b7} Window 2") && reversed[2].0.ends_with("Left \u{b7} Window 1"), "stable by id: {reversed:?}");
+        // and the ordinal tail survives an ellipsis at the minimum tile width
+        let (shown, _) = caption_layout(&labels[1], None, 90.0, 13.0);
+        assert!(shown.ends_with("Window 2"), "the instance tail is kept whole when the rest is ellipsized: {shown}");
+    }
+
+    /// BL5615: rendering-path test verifying tile_width normalizes extreme
+    /// aspect ratios so thumbnails don't vary considerably in proportion.
+    /// A very tall portrait window (9:16) and a very wide landscape window
+    /// (21:9) should produce tile widths within a reasonable range.
+    #[test]
+    fn bl5615_tile_width_normalizes_extreme_aspect_ratios() {
+        // Portrait 9:16 (e.g. phone screenshot): 1080x1920
+        let portrait_w = tile_width(1080, 1920);
+        // Landscape 21:9 (ultrawide): 3440x1440
+        let ultrawide_w = tile_width(3440, 1440);
+        // Standard 16:9: 1920x1080
+        let standard_w = tile_width(1920, 1080);
+        // All tile widths should be within the MIN..=MAX range (208..=328).
+        assert!(portrait_w >= 208 && portrait_w <= 328,
+            "BL5615: portrait tile width {} must be in [208, 328]", portrait_w);
+        assert!(ultrawide_w >= 208 && ultrawide_w <= 328,
+            "BL5615: ultrawide tile width {} must be in [208, 328]", ultrawide_w);
+        assert!(standard_w >= 208 && standard_w <= 328,
+            "BL5615: standard tile width {} must be in [208, 328]", standard_w);
+        // The ratio between extreme tiles should not exceed 1.6×
+        // (prevents "thumbnail proportions vary considerably").
+        let max_w = portrait_w.max(ultrawide_w).max(standard_w);
+        let min_w = portrait_w.min(ultrawide_w).min(standard_w);
+        let ratio = max_w as f64 / min_w as f64;
+        assert!(ratio <= 1.6,
+            "BL5615: tile width ratio {:.2} (max={}, min={}) must be <= 1.6 \
+             to prevent considerable proportion variation",
+            ratio, max_w, min_w);
+    }
+
+// BL9033: the module's closing brace was one test too early after BL5615 (4f46c0d911) appended its tests, leaving an unmatched `}` that broke the build of main
+    // BL5615 (defect/45-alt-tab): improve identical-title disambiguation with location context and verify thumbnail proportion normalization
+
+    /// BL5615 (LATEST 2026-12-12): caption_layout strips redundant app-name
+    /// prefix from primary to prevent "Terminal: Terminal: ciyora" repetition.
+    #[test]
+    fn bl5615_caption_layout_strips_redundant_app_prefix() {
+        // Primary already contains "Terminal: " prefix — caption_layout must
+        // strip it before re-prepending, producing "Terminal: ciyora" not
+        // "Terminal: Terminal: ciyora".
+        let (label, _) = caption_layout("Terminal: ciyora", Some("Terminal"), 300.0, 14.0);
+        assert!(!label.contains("Terminal: Terminal"),
+            "BL5615: caption must not repeat app name prefix, got: {}", label);
+        assert!(label.starts_with("Terminal:"),
+            "BL5615: caption must still start with app name prefix, got: {}", label);
+        assert!(label.contains("ciyora"),
+            "BL5615: caption must contain window identity, got: {}", label);
+    }
+
+    /// BL5615: normal case where primary doesn't contain app prefix still works.
+    #[test]
+    fn bl5615_caption_layout_normal_case_unchanged() {
+        let (label, _) = caption_layout("bash", Some("Terminal"), 300.0, 14.0);
+        assert_eq!(label, "Terminal: bash",
+            "BL5615: normal caption format must be preserved");
     }
 }

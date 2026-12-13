@@ -71,8 +71,9 @@ fn bl5181_home_collections_has_at_least_five_collections() {
 fn bl5181_home_collections_includes_stay_connected() {
     let src = include_str!("../src/state.rs");
     assert!(
-        src.contains("\"Stay connected\""),
-        "BL5181: home_collections must include a 'Stay connected' collection"
+        // BL5598 (newer): the outcome collections are gone; the v3 editorial stories replace them ("Productivity" is the office/communication story)
+        src.contains("\"Productivity\""),
+        "BL5598: the v3 stories must include the Productivity story"
     );
 }
 
@@ -81,8 +82,9 @@ fn bl5181_home_collections_includes_stay_connected() {
 fn bl5181_home_collections_includes_play_and_relax() {
     let src = include_str!("../src/state.rs");
     assert!(
-        src.contains("\"Play and relax\""),
-        "BL5181: home_collections must include a 'Play and relax' collection"
+        // BL5598 (newer): the outcome collections are gone; the v3 editorial stories replace them ("Music & Audio" is the play and relax story)
+        src.contains("\"Music & Audio\""),
+        "BL5598: the v3 stories must include the Music & Audio story"
     );
 }
 
@@ -91,8 +93,9 @@ fn bl5181_home_collections_includes_play_and_relax() {
 fn bl5181_card_surface_draws_rim_light() {
     let src = include_str!("../src/design.rs");
     assert!(
-        src.contains("rim_light(buf, x, y, w, h, r,"),
-        "BL5181: card_surface must draw rim_light for glass depth perception"
+        // BL5224/BL5414 (newer): the rim is the 1 px text_primary x 0.08 ring (draw_rounded_ring_rect_a), no longer rim_light
+        src.contains("draw_rounded_ring_rect_a("),
+        "BL5224: card_surface must draw its rim ring for glass depth perception"
     );
 }
 
@@ -101,7 +104,7 @@ fn bl5181_card_surface_draws_rim_light() {
 fn bl5181_card_surface_draws_shadow() {
     let src = include_str!("../src/design.rs");
     assert!(
-        src.contains("draw_shadow(buf, theme, elev,"),
+        src.contains("draw_shadow(buf, theme, elev.min(1),"), // BL5224 (newer): e1 at most
         "BL5181: card_surface must draw shadow for depth layering"
     );
 }

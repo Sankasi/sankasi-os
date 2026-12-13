@@ -91,8 +91,11 @@ pub(super) fn draw_quick_sections_animated(
         } else if !enabled && focus == cc::FOCUS_VOLUME {
             // BL5120: volume tile is unavailable when there is no output device;
             // the row shows the shared honest wording and a link to Sound settings.
-            // BL5604: the Output device card below already says "No output device"; the volume row says what to do, not the same words twice
-            "Unavailable · open Sound settings".to_string()
+            // BL5604 LATEST: lower sections must NOT repeat hardware-absence info.
+            // The Output device card below already says "No output device"; the
+            // volume row now shows only "—" (a quiet dash) so the two rows don't
+            // echo each other. The slider is visually disabled (plain muted track).
+            "—".to_string()
         } else if focus == cc::FOCUS_VOLUME && data.muted {
             "Muted".into()
         } else {
@@ -154,9 +157,13 @@ pub(super) fn draw_quick_sections_animated(
         if focused {
             draw_cc_focus_outline(pm, &group, cc::RADIUS, theme.fg, 0.95, scale);
         }
-        // BL5604: the output and battery cards are the family's glass cards, not dark `hover` slabs at 0.95
+        // BL5604 LATEST loop #6: output/battery cards use a quiet glass fill
+        // without the directional rim arc that creates "short unexplained
+        // strokes" above these cards. The plain fill + subtle rim is enough
+        // to distinguish them from the popover background.
         let _ = hover;
-        popover_glass_card(pm, group.x, group.y, group.w, group.h, cc::RADIUS, theme, scale);
+        card_glass_fill(pm, group.x, group.y, group.w, group.h, cc::RADIUS, theme.dark, scale);
+        ring_rounded_rect(pm, group.x, group.y, group.w, group.h, cc::RADIUS, 1.0, theme.fg, 0.10, scale);
         draw_text_centred_weight_tr(
             text,
             pm,

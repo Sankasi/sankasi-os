@@ -541,10 +541,14 @@ mod tests {
     #[test]
     fn clock_format_is_hhmm() {
         let clock = format_clock();
-        assert_eq!(clock.len(), 5, "clock must be HH:MM format");
-        assert_eq!(&clock[2..3], ":");
-        assert!(clock[..2].parse::<u32>().is_ok());
-        assert!(clock[3..].parse::<u32>().is_ok());
+        // 12-hour by default (BL5175, the owner's AM/PM rule): "h:mm AM" or "hh:mm PM"
+        let (time, mer) = clock.split_once(' ').expect("clock is h:mm AM/PM");
+        assert!(mer == "AM" || mer == "PM", "clock ends in AM or PM: {clock}");
+        let (hh, mm) = time.split_once(':').expect("clock has a colon");
+        let hour: u32 = hh.parse().expect("hour is a number");
+        assert!((1..=12).contains(&hour), "12-hour clock: {clock}");
+        assert_eq!(mm.len(), 2);
+        assert!(mm.parse::<u32>().unwrap() < 60);
     }
 
     #[test]

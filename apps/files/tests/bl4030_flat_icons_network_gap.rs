@@ -26,13 +26,11 @@ fn bl4030_net_header_conditional_on_show_storage() {
 #[test]
 fn bl4030_network_uses_standard_spacing_when_storage_hidden() {
     let src = include_str!("../src/sidebar.rs");
-    // The else branch should use places_card_y + places_card_h + 12 + collections_extra + 12
-    let bl4030_start = src.find("BL4030").unwrap_or(0);
-    // Find the second BL4030 occurrence (the net_header_y one)
-    let second_bl4030 = src[bl4030_start + 10..].find("BL4030").unwrap_or(0) + bl4030_start + 10;
-    let block = &src[second_bl4030..second_bl4030.min(src.len()).saturating_add(500)];
+    // BL9045 (re-derived): the rule now lives in `network_header_y`: with storage hidden the header follows the places card and the collections block.
+    let at = src.find("fn network_header_y").expect("network_header_y exists");
+    let block = &src[at..src.len().min(at + 600)];
     assert!(
-        block.contains("places_card_y") && block.contains("collections_extra"),
+        block.contains("if show_storage") && block.contains("places_card_y") && block.contains("collections_extra"),
         "when storage hidden, Network header must use places+collections bottom with standard spacing"
     );
 }
@@ -42,7 +40,7 @@ fn bl4030_network_uses_standard_spacing_when_storage_hidden() {
 fn bl4030_icons_are_flat_single_tone() {
     let src = include_str!("../src/sidebar.rs");
     assert!(
-        src.contains("flat single-tone glyph") && src.contains("no gloss"),
+        src.contains("single-tone glyph") && src.contains("no gloss"), // BL9045: the comment now reads "single-tone glyph, no colourful tile background"
         "draw_sidebar_row_with_icon must document flat single-tone glyphs with no gloss"
     );
 }
@@ -62,7 +60,7 @@ fn bl4030_places_use_icon_drawing_function() {
 fn bl4030_icon_name_mapping_exists() {
     let src = include_str!("../src/sidebar.rs");
     assert!(
-        src.contains("fn icon_name_for_place") && src.contains("\"document\"") && src.contains("\"home\""),
+        src.contains("fn icon_name_for_place") && src.contains("\"document-symbolic\"") && src.contains("\"home-symbolic\""), // BL9045: the names carry the -symbolic suffix since BL5291
         "icon_name_for_place must map place labels to flat glyph icon names"
     );
 }

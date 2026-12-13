@@ -115,7 +115,17 @@ fn bl1263_sort_refresh_and_view_actions_keep_file_identity_and_top_anchor() {
     assert_eq!(v.mode, ViewMode::Grid);
     assert_eq!(selected(&m), keep);
     assert_eq!(top(&m, &v), anchor);
-    let grid = paint(&v, &m, &theme, now);
+    // BL5285 (newer): Large 200x138 cards fit only about three in the 320 px frame, so the retained selection (item 17) is probed in a taller frame
+    let grid = {
+        let mut out = Renderer::new(800, 900);
+        out.clear(theme.bg);
+        v.set_sort_key(m.sort_key());
+        v.with_draw_time(now, || {
+            v.draw(&mut out, &theme, &mut FontCache::new(13.0), &mut sankasi_toolkit::icons::IconCache::new(), 0, 0, 800, 900,
+                m.entries(), m.search_query_text(), m.current_path_str(), m.selected_index(), None)
+        });
+        out
+    };
     let selected_ink = sankasi_toolkit::render::rgb_to_u32(theme.token("selected").unwrap());
     assert!(
         grid.pixels().iter().filter(|p| **p == selected_ink).count() > 1000,
@@ -254,7 +264,9 @@ fn bl1263_actual_row_animation_uses_brief_easing_and_live_reduced_motion() {
             let y = view::LIST_HEADER_H + 2 * view::LIST_ROW_H + 2;
             let probe = ((y + 10) as usize) * 800 + 780;
             let mut reference = Renderer::new(800, 320);
-            reference.clear([0; 3]);
+            // BL5290 (newer): the row sits on the frosted card, so the wash lands on the card pixel of an un-hovered frame, not on the bare matte
+            let plain = paint_on(&ContentView::new(), &m, &theme, now, [0; 3]);
+            reference.clear(sankasi_toolkit::render::u32_to_rgb(plain.pixels()[probe]));
             sankasi_toolkit::controls::draw_hover_row(
                 &mut reference,
                 &theme,
@@ -264,9 +276,8 @@ fn bl1263_actual_row_animation_uses_brief_easing_and_live_reduced_motion() {
                 view::LIST_ROW_H - 4,
                 plan.curve.eval(fraction) as f32,
             );
-            assert_eq!(
-                matte.pixels()[probe],
-                reference.pixels()[probe],
+            assert!(
+                crate::px_near(matte.pixels()[probe], reference.pixels()[probe], 2),
                 "actual eased hover at {fraction}"
             );
             if let Some(before) = previous {

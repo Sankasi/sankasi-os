@@ -34,8 +34,9 @@ fn bl1737_manage_expands_the_second_account_in_place_and_the_last_administrator_
     let t0 = std::time::Instant::now();
     draw(&state, t0);
     // BL4393: the labelled "Manage" is gone; each row is the control that expands in place (two accounts, two rows)
-    assert_eq!(text().iter().filter(|t| *t == "Manage").count(), 0, "no bare Manage label since BL4393");
-    let rows: Vec<_> = hits::all().into_iter().filter(|h| matches!(h.act, Act::UserDetails(_))).collect();
+    // BL9005 (BL5199, later than BL4393): each row carries one grouped "Manage" label with its chevron
+    assert!(text().iter().filter(|t| *t == "Manage").count() >= 2, "a grouped Manage label per account row (BL5199)");
+    let rows: Vec<_> = hits::all().into_iter().filter(|h| matches!(h.act, Act::UserDetails(_)) && h.w > 300).collect(); // BL9005 (BL5199): the small Manage group is a second hit of the same row
     assert_eq!(rows.len(), 2);
     let scroll_before = state.scroll_offset();
     // expand the second account: the row itself opens the details (BL4393)

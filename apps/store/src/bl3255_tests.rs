@@ -75,14 +75,14 @@ fn a_waiting_apps_card_shows_the_empty_bar_queued_and_a_cancel_that_removes_it()
         let p = b.pixels()[(y as u32 * b.size_px().0 + x as u32) as usize];
         [(p >> 16) as u8, (p >> 8) as u8, p as u8]
     };
-    assert!(!(px..px + pw).any(|x| rgb(x, py + ph / 2) == theme.accent), "the bar of a waiting app is empty: 0 %");
+    assert!(!(px..px + pw).any(|x| rgb(x, py + ph / 2) == [255, 255, 255]), "the bar of a waiting app is empty: 0 % (BL5516: the fill is the white slider)");
     // "Queued" is right-aligned above the bar, where the percentage goes
     let raised = sankasi_toolkit::controls::raised(&theme);
     let ink = ((px + pw - 60)..(px + pw)).flat_map(|x| ((py - 18)..(py - 2)).map(move |y| (x, y))).filter(|&(x, y)| rgb(x, y) != raised).count();
     assert!(ink > 20, "the label is drawn at the bar's right end: {ink}");
     // the running app's bar is filled to its 50 %
     let (qx, qy, qw, qh) = crate::browse_model::card_progress_rect_t(1, 1200, crate::browse_model::grid_top(true));
-    let fill = (qx..qx + qw).filter(|&x| rgb(x, qy + qh / 2) == theme.accent).count() as i32;
+    let fill = (qx..qx + qw).filter(|&x| rgb(x, qy + qh / 2) == [255, 255, 255]).count() as i32;
     assert!(fill > qw * 40 / 100 && fill < qw * 60 / 100, "the running one shows its percentage: {fill} of {qw}");
     // Cancel
     let (cr, _) = (rects[0].0, ());

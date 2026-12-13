@@ -17,7 +17,7 @@ pub fn sync(fm: &mut FocusManager, state: &SettingsState, size: (u32, u32)) {
     let was_visible = fm.focus_visible;
     let mut items: Vec<FocusItem> = state.panel_labels().iter().enumerate().map(|(i, label)| FocusItem {
         key: format!("panel-{i}"), name: label.to_string(), role: Role::Tab,
-        rect: Rect { x: 8.0, y: (crate::layout::sidebar_top() + i as i32 * 36 + 2) as f32, w: 224.0, h: 32.0 },
+        rect: Rect { x: 8.0, y: (crate::layout::sidebar_top() + i as i32 * 36 + 2 - crate::layout::sidebar_scroll()) as f32, w: 224.0, h: 32.0 },
         enabled: !crate::layout::sidebar_collapsed(),
     }).collect();
     let (sx, sy, sw, sh) = if crate::layout::unified() {

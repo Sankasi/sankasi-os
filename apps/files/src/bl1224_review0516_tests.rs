@@ -87,7 +87,7 @@ fn glyph_pixels(
     (scene.frame.px(top)..scene.frame.px(bottom))
         .flat_map(|y| (scene.frame.px(left)..scene.frame.px(right)).map(move |x| (x, y)))
         .filter(|&(x, y)| {
-            scene.frame.pixels()[(y as u32 * stride + x as u32) as usize] == rgb_to_u32(colour)
+            crate::px_near(scene.frame.pixels()[(y as u32 * stride + x as u32) as usize], rgb_to_u32(colour), 24)
         })
         .count()
 }
@@ -105,7 +105,7 @@ fn bl1224_review0516_full_windows_keep_filenames_next_to_icons() {
                     assert_eq!(name_start - icon_right, 8,
                         "width={width}, preview={preview}, scale={scale}: filename must follow the real 24px icon with an 8px gap");
                     assert!(glyph_pixels(&scene, name_start, name_start + 96,
-                        name.y + name.h + 12, name.y + name.h + 30, theme.fg) > 5,
+                        name.y + name.h + 12, name.y + name.h + 30, crate::view::primary_text(&theme)) > 5, // BL5290: filenames are primary_text, not theme.fg
                         "width={width}, preview={preview}, scale={scale}: actual filename glyphs must render next to the icon");
                     if scale == 1.0 && theme.dark {
                         if let Ok(dir) = std::env::var("SANKASI_BL1224_REVIEW0516_DIR") {

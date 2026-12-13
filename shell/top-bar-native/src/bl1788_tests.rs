@@ -152,5 +152,6 @@ fn power_section_headings_use_the_overline_role() {
     // BL4398: the power popover paints only the Power Mode heading; session actions moved to the user menu.
     let src = include_str!("draw.rs");
     let body = &src[src.find("let profile_header = if has_battery").unwrap()..src.find("crate::popup::PopupKind::TrayMenu =>").unwrap()];
-    assert_eq!(body.matches("draw_overline(").count(), 1, "BL4398: only Power Mode is an overline in the power popover");
+    // BL5607: Power heading must NOT use draw_overline (detached small caption); uses SEMIBOLD text instead.
+    assert_eq!(body.matches("draw_overline(").count(), 0, "BL5607: Power Mode heading no longer uses draw_overline");
 }

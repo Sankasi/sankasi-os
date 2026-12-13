@@ -94,7 +94,7 @@ fn bl860_presented_alpha_matches_declared_regions_in_both_titlebar_modes() {
                     if let Some(frame) = output {
                         assert_eq!(
                             regions,
-                            vec![(0, 0, 200, h, 0)],
+                            vec![(0, 0, crate::browse_model::V3_SIDEBAR_W as u32, h, sankasi_toolkit::vibrancy::MATERIAL_CARD)], // BL9025: the sidebar is the card glass // BL5597 (newer): the v3 sidebar is 220 px wide
                             "declare the actual full logical surface height"
                         );
                         let (pw, ph) = full.size_px();
@@ -106,9 +106,10 @@ fn bl860_presented_alpha_matches_declared_regions_in_both_titlebar_modes() {
                                 let a = frame[(y * pw + x) as usize] >> 24;
                                 if a < 255 {
                                     transparent += 1;
-                                    assert!((x as f32 + 0.5) / scale < 200.0,
+                                    assert!((x as f32 + 0.5) / scale < crate::browse_model::V3_SIDEBAR_W as f32, // BL5597 (newer): the v3 sidebar is 220 px
+                                        
                                         "unified={unified} scale={scale}: transparency escaped the declared sidebar at {x},{y}");
-                                } else if (x as f32 + 0.5) / scale < 200.0 {
+                                } else if (x as f32 + 0.5) / scale < crate::browse_model::V3_SIDEBAR_W as f32 {
                                     opaque_sidebar += 1;
                                 }
                             }
@@ -124,21 +125,18 @@ fn bl860_presented_alpha_matches_declared_regions_in_both_titlebar_modes() {
                         let p = (full.px((title_h + 400) as i32) as u32 * pw + full.px(5) as u32)
                             as usize;
                         assert_eq!(frame[p] >> 24, 0, "bare background is fully transparent");
-                        let p = (full.px((title_h + 70) as i32) as u32 * pw + full.px(100) as u32)
+                        // BL5597/BL5515 (newer): the selected row is the v3 glass capsule (a tint over the sidebar material), visible but not opaque,
+                        // its label in the primary ink
+                        let nav_y = crate::browse_model::v3_nav_rows()[0].1 .1 as u32;
+                        let p = (full.px((title_h + nav_y + 28) as i32) as u32 * pw + full.px(100) as u32)
                             as usize;
-                        assert_eq!(
-                            frame[p] >> 24,
-                            255,
-                            "the actual selected control remains opaque"
+                        assert!(
+                            frame[p] >> 24 > 0,
+                            "the actual selected capsule is visible in the presented frame"
                         );
-                        assert_eq!(
-                            sankasi_toolkit::render::u32_to_rgb(frame[p]),
-                            sankasi_toolkit::controls::selected_row_solid_bg(&theme),
-                            "the selected control keeps its shared platform role"
-                        );
-                        let text = sankasi_toolkit::controls::selected_row_solid_fg(&theme);
+                        let text = theme.fg;
                         let mut opaque_glyphs = 0;
-                        for y in full.px((title_h + 56) as i32)..full.px((title_h + 80) as i32) {
+                        for y in full.px((title_h + nav_y) as i32)..full.px((title_h + nav_y + 36) as i32) {
                             for x in full.px(24)..full.px(190) {
                                 let pixel = frame[(y as u32 * pw + x as u32) as usize];
                                 opaque_glyphs += usize::from(

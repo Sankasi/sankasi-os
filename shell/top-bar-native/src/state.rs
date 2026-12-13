@@ -4581,6 +4581,11 @@ impl State {
             }
             "sleep" => self.ask_confirm(HubConfirmAction::Suspend),
             "restart" => self.ask_confirm(HubConfirmAction::Restart),
+            // BL9050: the no-results recovery row opens the App Store on the typed query
+            "store-search" => {
+                let cmd = crate::search_all::store_search_command(&self.launcher_query);
+                self.launch_from_launcher(None, "App Store", &cmd);
+            }
             other => crate::debug::log(format!("unknown launcher action {other:?}")),
         }
     }
@@ -5760,6 +5765,12 @@ impl State {
             Element::Notifications { .. } => {
                 self.toggle_popup(PopupKind::Notifications, anchor_x);
             }
+            // BL5599: Control Centre button click opens the control centre popover.
+            // This arm was missing from the pointer click dispatch (present only in the
+            // keyboard handler), so clicking the button on the bar did nothing.
+            Element::ControlCenter => {
+                self.toggle_popup(PopupKind::ControlCentre, anchor_x);
+            }
             Element::KeyboardLayout(_) => {
                 if right_click {
                     // Keep BL297's explicit chooser available as a secondary action.
@@ -5784,9 +5795,6 @@ impl State {
             // BL413: User button opens dedicated user popover (not ControlCentre).
             Element::User => {
                 self.toggle_popup(PopupKind::UserMenu, anchor_x);
-            }
-            Element::ControlCenter => {
-                self.toggle_popup(PopupKind::ControlCentre, anchor_x);
             }
             Element::DateTime(_) => {
                 // TB9: clock/calendar popover anchored below the DateTime element.
@@ -8481,4 +8489,51 @@ fn percent_decode(s: &str) -> String {
         i += 1;
     }
     String::from_utf8_lossy(&out).into_owned()
+}
+
+#[cfg(test)]
+mod bl5599_tests {
+    use super::*;
+    use crate::bar::{BarLayout, Element};
+    use crate::popup::PopupKind;
+
+    /// BL5599: verify that handle_click dispatches Element::ControlCenter to
+    /// toggle_popup(PopupKind::ControlCentre). The match arm was missing from
+    /// the pointer click path (present only in the keyboard handler), so
+    /// clicking the Control Centre button on the bar did nothing.
+    #[test]
+    fn bl5599_control_centre_click_dispatch_exists_in_handle_click() {
+        let src = include_str!("state.rs");
+        // Find the handle_click function's element dispatch section.
+        // It must contain Element::ControlCenter => ... toggle_popup ... ControlCentre
+        // in the same match block as Element::Notifications and Element::KeyboardLayout.
+        let handle_click_start = src.find("pub(crate) fn handle_click").expect("handle_click must exist");
+        let dispatch_section = &src[handle_click_start..];
+        // The ControlCenter arm must appear AFTER Notifications and BEFORE KeyboardLayout
+        // in the bar element dispatch (not just in the keyboard handler).
+        let notif_pos = dispatch_section.find("Element::Notifications").expect("Notifications arm must exist");
+        let cc_pos = dispatch_section.find("Element::ControlCenter").expect("BL5599: ControlCenter arm must exist in handle_click");
+        let kbd_pos = dispatch_section.find("Element::KeyboardLayout").expect("KeyboardLayout arm must exist");
+        assert!(cc_pos > notif_pos && cc_pos < kbd_pos,
+            "BL5599: Element::ControlCenter must be between Notifications and KeyboardLayout in handle_click dispatch");
+        // Verify it calls toggle_popup with ControlCentre.
+        let cc_arm = &dispatch_section[cc_pos..cc_pos + 200];
+        assert!(cc_arm.contains("toggle_popup") && cc_arm.contains("ControlCentre"),
+            "BL5599: ControlCenter arm must call toggle_popup(PopupKind::ControlCentre)");
+    }
+
+    /// BL5599: verify that handle_click dispatches Element::KeyboardLayout
+    /// right-click to toggle_popup(PopupKind::KeyboardSwitcher). Left-click
+    /// cycles the layout by design (BL12); right-click opens the chooser.
+    #[test]
+    fn bl5599_keyboard_layout_right_click_opens_switcher_popover() {
+        let src = include_str!("state.rs");
+        let handle_click_start = src.find("pub(crate) fn handle_click").expect("handle_click must exist");
+        let dispatch_section = &src[handle_click_start..];
+        let kbd_pos = dispatch_section.find("Element::KeyboardLayout").expect("KeyboardLayout arm must exist");
+        let kbd_arm = &dispatch_section[kbd_pos..kbd_pos + 400];
+        // The arm must split on right_click and call toggle_popup with KeyboardSwitcher.
+        assert!(kbd_arm.contains("right_click") && kbd_arm.contains("toggle_popup") && kbd_arm.contains("KeyboardSwitcher"),
+            "BL5599: KeyboardLayout arm must open KeyboardSwitcher popover on right-click");
+    }
 }

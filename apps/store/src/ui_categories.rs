@@ -10,7 +10,7 @@ use sankasi_toolkit::render::Renderer;
 use sankasi_toolkit::text::FontCache;
 use sankasi_ui::theme::Theme;
 
-use crate::state::{StoreState, Tab};
+use crate::state::StoreState;
 
 /// Sidebar width in pixels (matches Design mockup convention).
 const SIDEBAR_W: i32 = 220; // BL5597: the v3 sidebar width
@@ -187,8 +187,8 @@ pub fn draw(
     let _ = secondary_tone;
     let fg = theme.fg;
     let secondary = secondary_tone;
-    let hover = theme.hover;
-    let line = theme.line;
+    let _hover = theme.hover;
+    let _line = theme.line;
     let _selected = theme.token("selected").unwrap_or([0x27, 0x3A, 0x56]);
 
     let sb_x = x_off;
@@ -499,6 +499,7 @@ mod bl424_appstream_render_tests {
         let mut extra = apps.iter().find(|a| a.package_name == "gimp").unwrap().clone();
         extra.id = "org.example.AnotherGraphicsApp".into();
         extra.package_name = "another-graphics-app".into();
+        extra.name = "Another Graphics App".into(); // (BL5161: same-name apps merge into one entry, so the extra app needs its own name)
         larger.push(extra);
         let mut before = StoreState::new_for_test();
         before.catalog = Catalog::new(apps);
@@ -519,9 +520,9 @@ mod bl424_appstream_render_tests {
                 (y..y+h).flat_map(|y| (x..x+w).map(move |x| y * 1200 + x))
                     .filter(|&i| a[i] != b[i]).count()
             };
-            assert!(changes(160, 186 + index * 22, 24, 20) > 5,
-                "the sidebar must redraw Graphics' count from 1 to 2");
-            assert!(changes(230 + index % 4 * 216 + 16, 240 + index / 4 * 96 + 44, 80, 20) > 5,
+            // BL5294 (newer): the sidebar has no category list (only PLACES and LIBRARY), so it does not change with a category's count
+            assert_eq!(changes(160, 186 + index * 22, 24, 20), 0, "the sidebar carries no category counts any more");
+            assert!(changes(crate::browse_model::content_x() as usize + index % 4 * 216 + 16, (if before.catalog.featured_apps().is_empty() { 80 } else { 240 }) + index / 4 * 96 + 44, 80, 20) > 5, // BL5597 (newer): the content column is the v3 one
                 "the category card must redraw its actual app count");
         }
     }

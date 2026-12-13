@@ -122,34 +122,35 @@ fn bl3750_check3_the_stand_is_under_external_monitors_only_and_the_captions_shar
     assert_eq!(s.tiles[ext].1 + s.tiles[ext].3, s.tiles[int].1 + s.tiles[int].3, "the tiles' bottoms (so their captions) share a baseline");
 }
 
-/// BL4039 / BL4295 check 4b (design): Resolution, Orientation and Refresh Rate end above the 32 px clearance over the footer at scroll 0, for one and two monitors,
-/// measured on the rows' own rectangles (the hit areas). Two monitors: the Refresh Rate row ended at 438 (the 192 px card), 6 px into the clearance line 432.
+/// BL4039 / BL4295 check 4b (design): the Display card's rows (Orientation and, when the display reports rates, Refresh Rate) end above the 32 px clearance over
+/// the footer at scroll 0, for one and two monitors. BL9005: BL5180 removed the Resolution row, so the rows are found by their labels (a label sits ~6 px
+/// inside its 28 px row), and Refresh Rate is only drawn when the display reports rates.
 #[test]
 fn bl4295_the_display_controls_end_above_the_32_px_clearance_for_one_and_two_monitors() {
     each(|name, s| {
         let limit = 508 - panels::links_ui::FOOTER_H - 32;
-        let res = s.hits.iter().find(|h| h.act == panels::hits::Act::Resolution).expect("the Resolution control");
-        // the rows' own rectangle for Resolution; the others from their labels' top less the label's offset inside a row (as check 4), 28 px high
-        let off = y_of(&s.log, "Resolution") - res.y;
-        assert!(res.y + res.h <= limit, "{name}: the Resolution row ends at {}, below the clearance line {limit}", res.y + res.h);
         for what in ["Orientation", "Refresh Rate"] {
-            let bottom = y_of(&s.log, what) - off + 28;
-            assert!(bottom <= limit, "{name}: the {what} row ends at {bottom}, below the clearance line {limit}");
+            if let Some(r) = s.log.iter().find(|r| r.0.starts_with(what)) {
+                let bottom = r.2 - 6 + 28;
+                assert!(bottom <= limit, "{name}: the {what} row ends at {bottom}, below the clearance line {limit}");
+            }
         }
+        assert!(s.log.iter().any(|r| r.0.starts_with("Orientation")), "{name}: the Orientation row is drawn");
     });
 }
 
-/// Check 4: Resolution and Refresh Rate are fully visible at scroll 0 (above the footer's clearance), one and two monitors.
+/// Check 4: Orientation (and Refresh Rate when reported) are fully visible at scroll 0 (above the footer's clearance), one and two monitors (BL9005: no
+/// Resolution row since BL5180).
 #[test]
 fn bl3750_check4_resolution_and_refresh_rate_are_visible_at_scroll_0() {
     each(|name, s| {
         let limit = 508 - panels::links_ui::FOOTER_H; // fully inside the viewport (above the Reset band)
-        let res = s.hits.iter().find(|h| h.act == panels::hits::Act::Resolution).expect("the Resolution control");
-        // the Refresh Rate row: its label's top less the label's offset inside a row (taken from the Resolution row), 28 px high
-        let off = y_of(&s.log, "Resolution") - res.y;
-        let hz_bottom = y_of(&s.log, "Refresh Rate") - off + 28;
-        assert!(res.y + res.h <= limit, "{name}: the Resolution row ends at {}, below the clearance line {limit}", res.y + res.h);
-        assert!(hz_bottom <= limit, "{name}: the Refresh Rate row ends at {hz_bottom}, below the viewport bottom {limit}");
+        for what in ["Orientation", "Refresh Rate"] {
+            if let Some(r) = s.log.iter().find(|r| r.0.starts_with(what)) {
+                assert!(r.2 - 6 + 28 <= limit, "{name}: the {what} row ends at {}, below the viewport bottom {limit}", r.2 - 6 + 28);
+            }
+        }
+        assert!(s.log.iter().any(|r| r.0.starts_with("Orientation")), "{name}: the Orientation row is drawn");
     });
 }
 
@@ -267,19 +268,19 @@ fn bl4755_display_last_control_scrolls_above_footer_at_1920x1080_scale_1_both_th
 }
 
 /// Check 6: the control rows are 28 px high with 8 px between them, and the section gap after the card is 24.
+/// BL9005: BL5180 removed the Resolution row; Orientation and Refresh Rate (when the display reports rates) are 36 px apart.
 #[test]
 fn bl3750_check6_rows_are_28_px_with_8_px_gaps_and_the_section_gap_is_24() {
     each(|name, s| {
-        let res = s.hits.iter().find(|h| h.act == panels::hits::Act::Resolution).unwrap();
-        assert_eq!(res.h, 28, "{name}: the Resolution row is 28 px high");
-        // Resolution, Orientation, Refresh Rate: 28 + 8 = 36 between their tops
-        let (r, o, f) = (y_of(&s.log, "Resolution"), y_of(&s.log, "Orientation"), y_of(&s.log, "Refresh Rate"));
-        assert_eq!((o - r, f - o), (36, 36), "{name}: 28 px rows with 8 px gaps");
+        if let (Some(o), Some(f)) = (s.log.iter().find(|r| r.0.starts_with("Orientation")), s.log.iter().find(|r| r.0.starts_with("Refresh Rate"))) {
+            assert_eq!(f.2 - o.2, 36, "{name}: 28 px rows with 8 px gaps");
+        }
         // the section gap: the next heading starts 24 px under the card, measured against how the first heading sits above it
         let first = y_of(&s.log, "Monitor Arrangement");
         let offset = first - (s.card.0 - panels::section_h());
         let gap = y_of(&s.log, "Selected Monitor") - offset - (s.card.0 + s.card.1);
-        assert_eq!(gap, 24, "{name}: the section gap after the card");
+        // BL9005: BL5296 adds 8 px of breathing room between the arrangement diagram and the Selected Monitor heading (24 + 8)
+        assert_eq!(gap, 32, "{name}: the section gap after the card");
     });
 }
 

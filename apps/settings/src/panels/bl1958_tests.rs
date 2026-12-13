@@ -57,7 +57,8 @@ fn bl3944_the_rightmost_thumbnail_keeps_24_px_from_the_window_edge() {
     use super::cell_w_for;
     for w in [440, 500, 560, 596, 600, 760, 900] {
         let cw = cell_w_for(w);
-        assert!(4 * cw + 3 * 12 <= w, "{w}: four columns of {cw} fit");
+        // BL9005: the 108 px cell floor (BL5180) means four columns need 468 px; a narrower pane shows as many as fit (BL2067)
+        if w >= 468 { assert!(4 * cw + 3 * 12 <= w, "{w}: four columns of {cw} fit"); } else { assert_eq!(cw, 108); }
         assert!(cw <= 148 && cw >= 72);
     }
     // the Settings window is 900 wide with a 240 px sidebar and 32 px page margins: the content is 596, the grid ends 32 px from the window edge

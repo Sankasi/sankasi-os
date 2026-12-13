@@ -63,6 +63,14 @@ impl LooksLike {
         let s = if self.is_integer() { format!("{}", self.scale.round() as u32) } else { format!("{:.2}", self.scale).trim_end_matches('0').to_string() };
         format!("{} \u{d7} {} @ {}\u{d7}", self.width, self.height, s)
     }
+
+    /// BL5194: scale-only text for expanded cards where dimensions are already
+    /// shown in the label above. Returns `@ 2×` or `@ 1.5×` without repeating
+    /// width × height, so the card never shows dimensions on two lines.
+    pub fn scale_only(&self) -> String {
+        let s = if self.is_integer() { format!("{}", self.scale.round() as u32) } else { format!("{:.2}", self.scale).trim_end_matches('0').to_string() };
+        format!("@ {}\u{d7}", s)
+    }
 }
 
 /// Logical widths of the five modes as fractions of the default logical width (section 1 tables): around a 1x default

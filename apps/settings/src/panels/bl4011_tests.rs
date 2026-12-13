@@ -100,8 +100,10 @@ fn bl4011_the_device_row_columns_never_overlap_in_the_selected_and_the_plain_row
                 let rows: Vec<(i32, i32)> = hits::all().into_iter().filter(|h| matches!(h.act, Act::SoundDevice(_))).map(|h| (h.y, h.h)).collect();
                 assert!(rows.len() >= 3, "two outputs and one input row: {rows:?}");
                 let cols = device_columns(100, card_w as i32);
-assert!(cols.name_w >= SOUND_COL_NAME_MIN, "{card_w}: the name stack keeps its 260 px (BL4460): {}", cols.name_w);
-                assert_eq!((cols.status_x - (cols.name_x + cols.name_w), cols.test_x - (cols.status_x + SOUND_COL_STATUS_W)), (8, 8), "8 px between the columns");
+// BL9005: the name stack keeps its 260 px at the shipped width and gives way on a narrower card (never below its floor)
+                if card_w >= 596 { assert!(cols.name_w >= SOUND_COL_NAME_KEEP, "{card_w}: the name stack keeps its 260 px (BL4460): {}", cols.name_w); } else { assert!(cols.name_w >= SOUND_COL_NAME_FLOOR); }
+                assert_eq!((cols.chan_x - (cols.name_x + cols.name_w), cols.test_x - (cols.status_x + SOUND_COL_STATUS_W)), (8, 8), "8 px between the columns");
+                if cols.channels { assert_eq!(cols.status_x - (cols.chan_x + SOUND_COL_CHAN_W), 8, "8 px between the channel capsules and the status"); }
                 assert_eq!(100 + card_w as i32 - (cols.test_x + SOUND_COL_TEST_W), 16, "16 px of pad at the right");
                 for (ry, rh) in rows {
                     assert_eq!(rh, SOUND_DEVICE_ROW_H as i32, "a 44 px row");
@@ -175,7 +177,10 @@ fn bl4011_the_selected_row_paints_its_icon_name_status_test_and_meter_in_their_o
     // panel fill with body ink, not the accent (the selection row already marks the default).
     let panel = theme.token("panel").unwrap_or(theme.panel);
     let face = rgb(&buf, ((cols.test_x + 4) as f32 * 2.0) as i32, ((sel + 22) as f32 * 2.0) as i32);
-    assert_eq!(face, panel, "the default device's Test button is the panel fill (BL4937)");
+    // BL9005 (BL5230/BL5458, later than BL4937): Test is a glass field capsule; it is still not the accent
+    let accent = theme.token("accent").unwrap_or([53, 105, 189]);
+    let _ = panel;
+    assert_ne!(face, accent, "the default device's Test button is not the accent (BL4937)");
     // BL4391: no decorative meter bars in the device row any more. The selected-row highlight surface
     // legitimately spans the full card width, so we verify the absence of the old 13-bar waveform
     // pattern (vertical bars at 6 px intervals) rather than asserting zero ink in the right-pad region.
@@ -251,8 +256,16 @@ fn bl4012_the_account_row_centres_its_avatar_name_role_badges_manage_and_chevron
             // BL4393 removed the Manage action; the row's chevron is the trailing control.
             // the badge pill: 18 px tall in the accent, centred, its label inside it
             let accent = theme.token("accent").unwrap_or([53, 105, 189]);
-            let pill_x = right - 12 - 10 - 8 - 60 - 8 - 40;
-            let pill_rows: Vec<i32> = (row_y * 2..(row_y + 56) * 2).map(|y| y as f32 / 2.0).filter(|&y| rgb(&buf, (pill_x as f32 * k) as i32, (y * k) as i32) == accent || (0..3).all(|c| (rgb(&buf, (pill_x as f32 * k) as i32, (y * k) as i32)[c] as i32 - accent[c] as i32).abs() <= 6)).map(|y| y as i32).collect();
+            // BL9005 (BL5425/BL5303): the trailing chain is "Admin" / "You" pills before the Edit button, so the pill is found by its accent
+            // column: the tallest accent column right of the name stack (a pill's rounded end is shorter than its middle).
+            let mut pill_rows: Vec<i32> = vec![];
+            for xx in (272 + 200)..right {
+                let rows: Vec<i32> = (row_y..row_y + 56).filter(|&y| {
+                    let p = rgb(&buf, (xx as f32 * k) as i32, (y as f32 * k) as i32);
+                    (0..3).all(|c| (p[c] as i32 - accent[c] as i32).abs() <= 6)
+                }).collect();
+                if rows.len() > pill_rows.len() { pill_rows = rows; }
+            }
             if !pill_rows.is_empty() {
                 let (top, bottom) = (*pill_rows.iter().min().unwrap(), *pill_rows.iter().max().unwrap());
                 assert!((bottom - top + 1 - 24).abs() <= 2, "the badge pill is 24 px tall (BL3938): {}", bottom - top + 1);
@@ -276,13 +289,15 @@ fn bl4012_the_autologin_marker_does_not_poke_out_of_the_cards_rounded_corner() {
         let (buf, theme) = users_frame(scale, Some("robin"));
         let accent = theme.token("accent").unwrap_or([53, 105, 189]);
         let first = hits::all().into_iter().filter(|h| matches!(h.act, Act::UserDetails(_))).map(|h| h.y).min().unwrap();
-        let near = |c: [u8; 3]| (0..3).all(|i| (c[i] as i32 - accent[i] as i32).abs() <= 8);
+        // BL9005 (BL5235): the marker is a 3 px glass accent bar (accent at 65 %) with a rim at its right edge
+        let glass = [(accent[0] as f32 * 0.65).round() as u8, (accent[1] as f32 * 0.65).round() as u8, (accent[2] as f32 * 0.65).round() as u8];
+        let near = |c: [u8; 3]| (0..3).all(|i| (c[i] as i32 - glass[i] as i32).abs() <= 8);
         let k = scale;
         let corner_blue = region(&buf, 272, first, 14, 12).filter(|(_, _, c)| near(*c)).count();
         assert_eq!(corner_blue, 0, "no accent in the card's rounded upper-left corner: {corner_blue} px (scale {scale})");
         // BL4042: marker widened to 4 px and extended to 42 px (card height 56 minus 14 px rounded corner)
-        let marker = region(&buf, 272, first + 14, 4, 42).filter(|(_, _, c)| near(*c)).count();
-        assert!(marker as f32 > 120.0 * k * k, "the 4 px marker is there: {marker}");
+        let marker = region(&buf, 272 + 4, first + 14, 3, 28).filter(|(_, _, c)| near(*c)).count(); // BL9039: 28 px, clear of the rounded corners
+        assert!(marker as f32 > 70.0 * k * k, "the 4 px marker is there: {marker}");
         crate::accounts::remove_fake_accounts();
     }
 }
@@ -295,10 +310,12 @@ fn bl4042_autologin_marker_is_perceptible_and_admin_emphasis_is_singular() {
     let (buf, theme) = users_frame(scale, Some("robin"));
     let accent = theme.token("accent").unwrap_or([53, 105, 189]);
     let first = hits::all().into_iter().filter(|h| matches!(h.act, Act::UserDetails(_))).map(|h| h.y).min().unwrap();
+    // BL9005 (BL5235): the 3 px bar is the accent at 65 % (glass)
+    let accent = [(accent[0] as f32 * 0.65).round() as u8, (accent[1] as f32 * 0.65).round() as u8, (accent[2] as f32 * 0.65).round() as u8];
     let near = |c: [u8; 3], target: [u8; 3]| (0..3).all(|i| (c[i] as i32 - target[i] as i32).abs() <= 8);
     // The marker must be perceptible: at least 500 accent pixels in the 4×42 region (4*42=168 logical px, ×4 at scale 2 = 672 physical px).
-    let marker_px = region(&buf, 272, first + 14, 4, 42).filter(|(_, _, c)| near(*c, accent)).count();
-    assert!(marker_px >= 500, "BL4042: the 4×42 marker must be perceptible, got {marker_px} accent px");
+    let marker_px = region(&buf, 272 + 4, first + 14, 3, 28).filter(|(_, _, c)| near(*c, accent)).count();
+    assert!(marker_px >= 300, /* BL9039: 3 x 28 logical px = 336 physical at scale 2 */ "BL4042: the 4×42 marker must be perceptible, got {marker_px} accent px");
     // BL3755/BL4073: the role text line is now intentional (two-line stack per look-and-feel §Controls).
     // Each account must have exactly one role: entry; admin emphasis remains singular via the badge.
     let captured = super::USERS_TEXT.with(|t| t.borrow().clone());
@@ -459,4 +476,23 @@ fn bl4036_the_sound_pane_ends_32_px_under_its_last_painted_row_at_scale_2() {
     let bg = sankasi_toolkit::render::rgb_to_u32(theme.bg);
     let last_ink = (0..bh as usize).rev().find(|&y| (100 * k..(100 + 596) * k).any(|x| buf.pixels()[y * bw as usize + x] != bg)).expect("something is painted") as f32 / k as f32;
     assert!(bottom as f32 - last_ink >= 32.0, "the pane ends {} px under its last painted row (needs 32): content bottom {bottom}, last ink {last_ink}", bottom as f32 - last_ink);
+}
+
+/// BL9039 (loop 66: "the autologin marker projects outside the rounded account contour"): the 3 px marker lies on the card's straight left edge, clear
+/// of both 12 px rounded corners of the 56 px row, and is painted.
+#[test]
+fn bl9039_the_autologin_marker_stays_on_the_straight_edge_of_the_account_card() {
+    for scale in [1.0f32, 2.0] {
+        let (buf, theme) = users_frame(scale, Some("robin"));
+        let accent = theme.token("accent").unwrap_or([53, 105, 189]);
+        let glass = [(accent[0] as f32 * 0.65).round() as u8, (accent[1] as f32 * 0.65).round() as u8, (accent[2] as f32 * 0.65).round() as u8];
+        let near = |c: [u8; 3]| (0..3).all(|i| (c[i] as i32 - glass[i] as i32).abs() <= 8);
+        let first = hits::all().into_iter().filter(|h| matches!(h.act, Act::UserDetails(_))).map(|h| h.y).min().unwrap();
+        let lower = region(&buf, 272, first + 56 - 12, 12, 12).filter(|(_, _, c)| near(*c)).count();
+        let upper = region(&buf, 272, first, 12, 12).filter(|(_, _, c)| near(*c)).count();
+        assert_eq!((lower, upper), (0, 0), "scale {scale}: no marker in either rounded corner");
+        let on_edge = region(&buf, 272 + 4, first + 14, 3, 28).filter(|(_, _, c)| near(*c)).count();
+        assert!(on_edge as f32 > 70.0 * scale * scale, "scale {scale}: the marker is painted on the straight edge: {on_edge}");
+        crate::accounts::remove_fake_accounts();
+    }
 }

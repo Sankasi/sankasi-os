@@ -294,7 +294,7 @@ fn bl1398_unboxed_caption_ink_keeps_contrast_over_bright_and_dark_wallpaper() {
                             {
                                 let (a, b) = (luminance(painted), luminance(bg));
                                 let contrast = (a.max(b) + 0.05) / (a.min(b) + 0.05);
-                                assert!(contrast >= 4.5, "painted body title contrast {contrast}, dark={dark}, scale={scale}, wallpaper={backdrop:?}");
+                                assert!(contrast >= 4.5, "painted body title contrast {contrast}, dark={dark}, scale={scale}, wallpaper={backdrop:?} card={card:?} at ({x},{y}) ink={painted:?} caption glass={bg:?}");
                                 measured += 1;
                             }
                         }

@@ -12,6 +12,13 @@ use sankasi_compositor::shell::switcher;
 use sankasi_compositor::state::{ClientBufferPixels, CompositorState, OutputConfig, Rect, WindowId};
 use sankasi_compositor::windows;
 
+/// BL9033: the tiles that are not selected recede to 70 % (BL3951, focus-ring-and-rulings 3.3), so a preview's solid colour is found either at its full value
+/// (the selected tile) or scaled by 0.70 over the panel (every other tile). These tests used to expect the full value on every tile.
+fn colour_near(px: [i32; 3], target: [u8; 3], tol: i32) -> bool {
+    let near = |scale: f32| (0..3).all(|c| (px[c] - (target[c] as f32 * scale).round() as i32).abs() <= tol);
+    near(1.0) || near(0.72)
+}
+
 fn headless_state() -> CompositorState {
     CompositorState::new(OutputConfig {
         name: "BL129-TEST".into(),
@@ -54,10 +61,7 @@ fn count_colour_in_rect(
                 let r = frame[idx] as i32;
                 let g = frame[idx + 1] as i32;
                 let b = frame[idx + 2] as i32;
-                if (r - target[0] as i32).abs() <= tol
-                    && (g - target[1] as i32).abs() <= tol
-                    && (b - target[2] as i32).abs() <= tol
-                {
+                if colour_near([r, g, b], target, tol) {
                     count += 1;
                 }
             }

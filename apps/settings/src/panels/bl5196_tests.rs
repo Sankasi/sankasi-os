@@ -3,10 +3,15 @@
 //! - Tighten large gaps between related controls (preview→Palette, Palette→Accent).
 //! - Palette is a raised control (filled glass capsule), not an outlined strip.
 
+// BL5301: restored `super::*` — a prior sweep removed it but left test
+// bodies that depend on `hits`, `Act`, `draw_appearance`, `section_h`,
+// `MODE_PREVIEW_H`, `parse_hex_colour`, `draw_theme_preview_with`,
+// `Theme`, `FontCache` and `Renderer`.
 use super::*;
 
 /// BL5196: the Dark mode preview uses the theme's bg token (the real window
 /// background) so its interior reads as dark, not the lighter panel/surface colour.
+use super::*;
 #[test]
 fn bl5196_dark_preview_interior_uses_the_dark_bg_token() {
     let dark = Theme::dark();

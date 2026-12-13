@@ -62,11 +62,12 @@ fn bl1619_list_rows_paint_filename_and_metadata_with_their_roles_at_every_scale(
         v.draw(&mut out, &theme, &mut FontCache::new(13.0), &mut sankasi_toolkit::icons::IconCache::new(),
             0, 0, 900, 300, m.entries(), "", m.current_path_str(), None, None);
         let (pw, ph) = out.size_px();
-        let bg = sankasi_toolkit::render::pack(theme.bg);
         let row_top = (crate::view::LIST_HEADER_H as f32 * scale) as u32;
+        // BL5290 (newer): the row sits on the frosted card; ink is what differs from the card at the row's empty right end
+        let bg = out.pixels()[((row_top + 4) * pw + pw - (4.0 * scale) as u32) as usize];
         let row_bot = ((crate::view::LIST_HEADER_H + crate::view::LIST_ROW_H) as f32 * scale) as u32;
         // ink columns of the first row
-        let cols: Vec<u32> = (0..pw).filter(|&x| (row_top..row_bot.min(ph)).any(|y| out.pixels()[(y * pw + x) as usize] != bg)).collect();
+        let cols: Vec<u32> = (0..pw).filter(|&x| (row_top..row_bot.min(ph)).any(|y| !crate::px_near(out.pixels()[(y * pw + x) as usize], bg, 60))).collect();
         assert!(!cols.is_empty(), "{scale}x: the row painted nothing");
         let name_font = LIST_FILENAME.font();
         let expected = name_font.measure("Quarterly-report.txt") * scale;

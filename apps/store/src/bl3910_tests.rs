@@ -70,18 +70,19 @@ fn bl3910_featured_card_uses_title1_role() {
 /// The draw_featured function calls icon_loader::first_icon with app-specific candidates.
 #[test]
 fn bl3910_featured_card_uses_app_specific_icons() {
-    let source = include_str!("ui_browse.rs");
-    let featured_section = &source[source.find("fn draw_featured").unwrap_or(0)..];
-    let end = featured_section.find("\nfn ").unwrap_or(featured_section.len());
-    let featured_body = &featured_section[..end];
+    // BL5604/BL9008 (newer): the featured card is the v3 hero carousel, which draws the app's own icon through icon_loader
+    let source = include_str!("v3_discover.rs");
+    let hero_section = &source[source.find("fn draw_hero_carousel").expect("the v3 hero exists")..];
+    let end = hero_section.find("\nfn ").unwrap_or(hero_section.len());
+    let hero_body = &hero_section[..end];
     assert!(
-        featured_body.contains("icon_candidates") && featured_body.contains("first_icon"),
-        "BL3910: draw_featured must use icon_loader for app-specific icons"
+        hero_body.contains("icon_candidates") && hero_body.contains("first_icon"),
+        "BL3910: the hero must use icon_loader for app-specific icons"
     );
     // Verify fallback to identity_tile (not generic "S" artwork).
     assert!(
-        featured_body.contains("identity_tile"),
-        "BL3910: draw_featured must fall back to identity_tile, not generic artwork"
+        hero_body.contains("identity_tile"),
+        "BL3910: the hero must fall back to identity_tile, not generic artwork"
     );
 }
 

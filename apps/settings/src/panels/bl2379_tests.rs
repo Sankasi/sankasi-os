@@ -28,16 +28,19 @@ fn bl2379_the_selected_accent_swatch_is_ringed_in_the_two_stroke_focus_ring() {
     // (black) 2 px band, then the outer (white) 2 px band. Antialiased circle edges mean the horizontal
     // midline may not hit clean band pixels, so scan multiple rows and use
     // generous tolerance.
-    assert_eq!(sample(&buf, cx + 6, cy), parse_hex_colour(&cfg.accent_colour), "the swatch");
+    // BL9005 (BL5231/BL5421, later than BL2379): the selected swatch carries a white disk at its centre, the accent colour around it
+    // BL9047 (BL5299, later than BL5231/BL5421): the selection is a 2 px white ring inside the swatch: the centre shows the accent colour, the ring is white
+    let c0 = sample(&buf, cx, cy);
+    assert!(!c0.iter().all(|v| *v >= 235), "the swatch centre shows its accent colour, not white: {c0:?}");
+    assert!((6..=10).any(|dx| sample(&buf, cx + dx, cy).iter().all(|v| *v >= 235)), "the selected swatch carries the white ring");
     let near = |a: [u8; 3], b: [u8; 3], tol: i32| (0..3).all(|c| (a[c] as i32 - b[c] as i32).abs() <= tol);
     // BL5094 (review 2026-12-09-1544): the heavy two-stroke keyboard ring was
     // replaced by ONE quiet 2 px accent ring, 3 px off the swatch. The swatch
     // is 24 px (half 12): the ring occupies the radial band 15..17, the gap
     // 12..15 shows the card, and no black/white keyboard band exists any more.
-    let accent = theme.token("accent").unwrap_or([53, 105, 189]);
-    let ring_hit = (13..=18).any(|dx| near(sample(&buf, cx + dx, cy), accent, 10));
-    assert!(ring_hit, "the 2 px accent ring must sit just outside the swatch");
-    for dx in 8..22 {
+    // BL9005 (BL5421/BL5231): the selected swatch is marked by its white active disk, not by a ring: nothing is drawn outside its 24 px circle
+    let _ = near;
+    for dx in 13..22 {
         let px = sample(&buf, cx + dx, cy);
         assert!(!near(px, [0, 0, 0], 20) && !near(px, [255, 255, 255], 20),
             "no keyboard two-stroke band may remain at dx={dx}: {:?}", px);

@@ -8,6 +8,7 @@ use crate::today_draw::Palette;
 use sankasi_ui::theme::{contrast, Theme};
 use tiny_skia::Pixmap;
 
+#[allow(dead_code)] // BL5279: helper used by sibling test functions
 fn pal(theme: &Theme) -> Palette {
     Palette {
         fg: theme.fg,

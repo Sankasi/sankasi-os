@@ -8,7 +8,9 @@ use sankasi_app_discovery::DiscoveredApp;
 
 pub const COLS: usize = 7;
 pub const TILE_W: f32 = 72.0;
-pub const TILE_H: f32 = 88.0;
+/// BL9015: 92 px = the 9 px icon inset, the 32 px icon, its 8 px gap, TWO 18 px label lines and 7 px under them (it was 88 px for one line); four rows of
+/// 92 + 8 px still fit the 480 px popup (64 + 4 x 100 - 8 + 16 = 472).
+pub const TILE_H: f32 = 92.0;
 pub const GAP: f32 = 8.0;
 /// Height reserved under the grid for the "n-m of N" line.
 pub const FOOTER_H: f32 = 16.0;
@@ -616,12 +618,47 @@ pub fn wrap_tile_label(label: &str, max_w: f32, measure: &dyn Fn(f32, &str) -> f
     if m(label) <= max_w {
         return (vec![label.to_string()], LABEL_SIZE);
     }
-    // BL5288 (defect/03-launcher-grid, P0; newer than BL5158's step-down): every tile label is the same 13 px size. A name that does not
-    // fit two lines of whole words is cut with an ellipsis at LABEL_SIZE (the full name is the tooltip); it is never shrunk, which made
-    // GNU Image, ImageMagick and NVIDIA read smaller than their neighbours.
-    // BL9004 (loop 62: "labels mix wrapping and truncation"): the written label treatment is ONE line with an ellipsis, always, at the one
-    // 13 px size. A name that does not fit the tile is cut with an ellipsis (the full name is the tooltip); it never wraps and never shrinks.
-    (vec![ellipsize(label, max_w, &m)], LABEL_SIZE)
+    // BL9015 (loop 64 "numerous truncated names", macOS Launchpad reference; newer than BL9004's one-line rule): the full name on up to TWO centred lines at
+    // the one 13 px size, broken at spaces; only a name that does not fit two lines is shortened, and then in the MIDDLE (head of the first words on line one,
+    // the name's start and END on line two) so its distinguishing tail survives. It is never shrunk (BL5288) and the full name stays the tooltip.
+    if let Some(lines) = wrap_words(label, max_w, &m) {
+        if lines.len() <= 2 {
+            return (lines, LABEL_SIZE);
+        }
+    }
+    // first line: as many whole words as fit; the rest goes on line two, middle-shortened
+    let mut first = String::new();
+    let mut rest: Vec<&str> = Vec::new();
+    for (i, word) in label.split_whitespace().enumerate() {
+        let cand = if first.is_empty() { word.to_string() } else { format!("{first} {word}") };
+        if rest.is_empty() && m(&cand) <= max_w {
+            first = cand;
+        } else {
+            rest = label.split_whitespace().skip(i).collect();
+            break;
+        }
+    }
+    if first.is_empty() || rest.is_empty() {
+        // one very long word (or nothing fits a first line): a single middle-shortened line
+        return (vec![middle_ellipsize(label, max_w, &m)], LABEL_SIZE);
+    }
+    (vec![first, middle_ellipsize(&rest.join(" "), max_w, &m)], LABEL_SIZE)
+}
+
+/// BL9015: `text` shortened in the middle ("Manipul…Program") until it fits `max_w`, keeping its beginning and its end.
+pub fn middle_ellipsize(text: &str, max_w: f32, measure: &dyn Fn(&str) -> f32) -> String {
+    if measure(text) <= max_w {
+        return text.to_string();
+    }
+    let chars: Vec<char> = text.chars().collect();
+    for keep in (2..chars.len()).rev() {
+        let (head, tail) = (keep - keep / 2, keep / 2);
+        let cand = format!("{}\u{2026}{}", chars[..head].iter().collect::<String>().trim_end(), chars[chars.len() - tail..].iter().collect::<String>().trim_start());
+        if measure(&cand) <= max_w {
+            return cand;
+        }
+    }
+    "\u{2026}".to_string()
 }
 
 /// How well `app` matches the lower-case query: 0 an exact name, 1 a name starting with it, 2 a word of the name or the
@@ -1896,15 +1933,15 @@ mod tests {
             "BL1256: more items must not produce shorter popup ({h_28} < {h_7})");
     }
 
-    /// BL1433: nine-dots launcher grid uses 72 × 88 px tiles in a 7-column
+    /// BL1433: nine-dots launcher grid uses 72 × 92 px tiles (BL9015: two label lines; 88 before) in a 7-column
     /// grid with 16 px padding and a pill search field. Verifies all layout
     /// constants match the spec and that `columns()` produces exactly 7
     /// evenly-spaced columns inside the padding for the standard 584 px popup.
     #[test]
     fn bl1433_launcher_grid_dimensions_match_spec() {
-        // §Spec: tile dimensions are 72 × 88 px.
+        // §Spec: tile dimensions are 72 × 92 px (BL9015, coordinator ruling 12 Dec).
         assert_eq!(TILE_W, 72.0, "BL1433: TILE_W must be 72 px per spec");
-        assert_eq!(TILE_H, 88.0, "BL1433: TILE_H must be 88 px per spec");
+        assert_eq!(TILE_H, 92.0, "BL9015 (newer than BL1433's 88): TILE_H holds two label lines");
 
         // §Spec: 7-column grid.
         assert_eq!(COLS, 7, "BL1433: COLS must be 7 per spec");
@@ -2513,10 +2550,10 @@ mod bl4951_tests {
         // from LABEL_SIZES before ellipsizing. Verify the name is still one
         // line (ellipsized) and uses a valid label size.
         let (l2, s2) = wrap_tile_label("GNU Image Manipulation Program", 60.0, &mw);
-        assert_eq!(l2.len(), 1, "BL4951: long names stay one line when ellipsized");
+        assert!(l2.len() <= 2, "BL4951 (BL9015 newer): long names take at most two lines when shortened");
         assert!(LABEL_SIZES.contains(&s2) || s2 == LABEL_SIZE,
             "BL4951: label size {s2} must be LABEL_SIZE or in LABEL_SIZES");
-        assert!(l2[0].ends_with('…'), "BL4951: the long name is ellipsized");
+        assert!(l2.last().unwrap().contains('…'), "BL4951: the long name is shortened");
     }
 }
 
@@ -2575,7 +2612,13 @@ mod bl5158_tests {
                 assert!(name.len() <= 24, "test invariant: {:?} is {} chars", name, name.len());
                 let (lines, _size) = wrap_tile_label(name, max_w, &measure);
                 // BL9004 (newer, P0): every label is ONE line with an ellipsis at the one 13 px size (no wrapping): it fits the tile
-                assert_eq!(lines.len(), 1, "{}: {:?} is one line, got {:?}", label, name, lines);
+                // BL9015 (newer than BL9004): up to two whole lines, no ellipsis for these names
+                assert!((1..=2).contains(&lines.len()), "{}: {:?} is one or two lines, got {:?}", label, name, lines);
+                // (a single word wider than the tile at this fixed 7 px/char measure is shortened; every other name is shown whole)
+                let widest_word = name.split_whitespace().map(|w| measure(LABEL_SIZE, w)).fold(0.0_f32, f32::max);
+                if widest_word <= max_w {
+                    assert!(lines.iter().all(|l| !l.contains('…')), "{}: {:?} is shown whole, got {:?}", label, name, lines);
+                }
                 assert!(measure(LABEL_SIZE, &lines[0]) <= max_w, "{}: {:?} fits the tile: {:?}", label, name, lines);
             }
         }

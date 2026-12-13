@@ -83,7 +83,9 @@ fn bl4248_cell_fg_uses_secondary_text() {
 fn bl4248_secondary_text_returns_secondary_token() {
     let src = include_str!("../src/view.rs");
     let pos = src.find("pub fn secondary_text(").unwrap_or(0);
-    let block = &src[pos..pos.min(src.len()).saturating_add(300)];
+    // BL9045 (re-derived): the function carries a long BL5313/BL5562 comment before its body, so the whole function is searched, not 300 bytes
+    let end = src[pos..].find("\n}\n").map(|e| pos + e).unwrap_or(src.len());
+    let block = &src[pos..end];
     assert!(
         block.contains(r#"theme.token("secondary")"#),
         "BL4248: secondary_text must return theme.token(\"secondary\")"

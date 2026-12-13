@@ -363,7 +363,9 @@ mod tests {
         let mut s = reviews_state(ratings([0, 0, 0, 1, 1], vec![review(7, 5, "Does everything I need and it is quick.", 3), review(8, 4, "Good, a few rough edges.", 0)]));
         let before = frame(&s, &theme, 1200, 800);
         let h = rect_of(&s, &ReviewHit::Helpful(7));
-        assert_eq!(rgb(&before, h.0 + 6, h.1 + h.3 / 2), theme.token("icon_bg").unwrap_or(theme.hover), "an open pill");
+        // BL9032 (newer): the pill is a glass capsule: a wash over the review card, distinct from the card beside it
+        let (face, beside) = (rgb(&before, h.0 + 10, h.1 + h.3 / 2), rgb(&before, h.0 - 8, h.1 + h.3 / 2));
+        assert!(face.iter().zip(beside.iter()).map(|(a, c)| (*a as i32 - *c as i32).abs()).sum::<i32>() > 10, "an open pill: {face:?} over {beside:?}");
         assert_eq!(click_at(&mut s, h), ClickAction::UpvoteReview { app_id: s.selected_app.as_ref().unwrap().id.clone(), review_id: 7, user_skey: "skey".into() });
         assert!(s.odrs_voted.contains(&7));
         let after = frame(&s, &theme, 1200, 800);
@@ -385,7 +387,7 @@ mod tests {
         s.reviews_open = true;
         let b = frame(&s, &theme, 1200, 800);
         let retry = rect_of(&s, &ReviewHit::Retry);
-        assert_eq!(rgb(&b, retry.0 + 6, retry.1 + retry.3 / 2), theme.accent, "Try again is the accent button");
+        assert!(crate::design::is_accent_glass(rgb(&b, retry.0 + 6, retry.1 + retry.3 / 2), theme.accent), "Try again is the accent glass button (BL5414)");
         // the empty-state card is drawn over the panel, not the page background
         let raised = crate::design::card_fill_over(&theme, theme.token("panel").unwrap_or(theme.panel), 0.0);
         let mx = crate::browse_model::content_x();

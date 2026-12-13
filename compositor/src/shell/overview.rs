@@ -1160,7 +1160,7 @@ fn preview_backing(pixels: &mut [u8], w: u32, h: u32, frame: Rect, strip: Rect,
     radius: f32, colour: [u8; 3], alpha: u8, client_y: Option<i32>, covered: &mut [bool]) {
     for y in frame.y.max(0)..(frame.y + frame.height as i32).min(h as i32) {
         for x in frame.x.max(0)..(frame.x + frame.width as i32).min(w as i32) {
-            let coverage = (0.5 - rr_sdf(x, y, frame.x as f32, frame.y as f32,
+            let coverage = (0.5_f32 - rr_sdf(x, y, frame.x as f32, frame.y as f32,
                 frame.width as f32, frame.height as f32, radius)).clamp(0.0, 1.0);
             if coverage <= 0.0 { continue; }
             let index = (y - strip.y) as usize * strip.width as usize + (x - strip.x) as usize;

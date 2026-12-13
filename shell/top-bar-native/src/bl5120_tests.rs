@@ -117,12 +117,13 @@ fn bl5120_volume_row_shows_no_output_wording_not_no_backlight() {
 }
 
 /// Tile labels have a bottom inset so they do not touch the tile bottom edge.
+/// BL5604: offset increased from CIRCLE_D+8 to CIRCLE_D+14 for caption breathing room.
 #[test]
 fn bl5120_circle_tile_labels_have_bottom_inset() {
     let src = include_str!("draw.rs");
     assert!(
-        src.contains("CIRCLE_D + 8.0") && src.contains("pub(crate) fn draw_cc_circle_tile("),
-        "BL5120: circle tile labels must use the inset y position"
+        src.contains("CIRCLE_D + 14.0") && src.contains("pub(crate) fn draw_cc_circle_tile("),
+        "BL5120/BL5604: circle tile labels must use the inset y position (CIRCLE_D+14)"
     );
 }
 

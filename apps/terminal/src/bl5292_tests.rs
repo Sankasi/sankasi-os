@@ -41,9 +41,10 @@ fn bl5292_strip_edge_margin_increased() {
 /// the backdrop still showed through as a competing visual layer.
 #[test]
 fn bl5292_backing_terminal_canvas_density() {
+ // BL9036 (newer, alpha.9 blocker): 0.66, the density at which the real composite holds 4.5:1 (bl9036_tests); BL9018 (owner: frosted cards, not matte) had 0.50, the frosted-card level; bl9018_tests proves 4.5:1 text and 40 % wallpaper chroma at it
  assert!(
- BACKING_TERMINAL_CANVAS >= 0.82,
- "BL5292: BACKING_TERMINAL_CANVAS must be >= 0.82 (was 0.74)"
+ (0.45..=0.70).contains(&BACKING_TERMINAL_CANVAS),
+ "BL9018: BACKING_TERMINAL_CANVAS must be the readable frosted-card level 0.45..0.70 (BL9036: 0.66; was 0.82 in BL5292)"
  );
  assert!(
  BACKING_TERMINAL_CANVAS < 1.0,

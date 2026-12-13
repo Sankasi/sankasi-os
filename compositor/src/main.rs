@@ -2558,6 +2558,19 @@ fn run_compositor() -> Result<()> {
                 state.tips_overlay.dismiss();
                 continue;
             }
+            // BL5610: wire Super key (KEY_LEFTMETA=125, KEY_RIGHTMETA=126) into the
+            // shortcut overlay state machine so the overlay appears in live frames
+            // when Super is held ≥300ms or Super+? is pressed. Without this, the
+            // overlay state machine never starts its hold timer and loop captures
+            // show no overlay despite correct rendering code.
+            if matches!(ke.keycode, 125 | 126) {
+                let now = std::time::Instant::now();
+                if ke.pressed {
+                    state.shortcut_overlay.super_pressed_key(now, ke.keycode);
+                } else {
+                    state.shortcut_overlay.super_released(now);
+                }
+            }
             wayland_socket.send_keyboard_key(ke.keycode, ke.pressed, ke.focused_window, &mut state);
         }
         // BL321: Drain pending touch events and forward to Wayland clients via wl_touch.
@@ -2927,6 +2940,9 @@ fn run_compositor() -> Result<()> {
                 if shell::reload_wallpaper(&mut state) {
                     backend_handle.mark_dirty();
                 }
+                // BL5145: invalidate the notification corner action cache so Settings'
+                // screen-corner dconf changes take effect live without compositor restart.
+                shell::notification_corner::invalidate_corner_cache();
                 info!(
                     w = state.output.physical_size.0,
                     h = state.output.physical_size.1,

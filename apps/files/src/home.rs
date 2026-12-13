@@ -17,7 +17,11 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 pub const PATH: &str = "sankasi://home";
 /// BL2017: the widest the Overview's content column grows; wider windows centre it (design-pending: the final width token).
-pub const MAX_COLUMN_W: i32 = 880;
+// BL5290 (LATEST 2026-12-12): increased from 880 to 1200 so Home content
+// uses more of the available viewport width instead of leaving large
+// unused margins on maximized windows. The centred column still caps at
+// this value to maintain readable line lengths.
+pub const MAX_COLUMN_W: i32 = 1200;
 
 /// BL2017: the content column inside a view `width` wide: its left offset and its width, centred up to `MAX_COLUMN_W`.
 pub fn column(width: i32) -> (i32, i32) {
@@ -415,18 +419,23 @@ pub fn draw(st: &HomeState, recents: &[Entry], selected: Option<usize>, search_a
         let name = crate::view::fit_cell_text(font, &c.name, cw - 56 - 10);
         // BL5290: use text_primary token for filenames to ensure contrast on cream/white card surfaces
         let text_primary = theme.token("text_primary").unwrap_or(fg);
-        let b1 = sankasi_toolkit::text::baseline_for_row(font, y + cy + 8, 24);
-        sankasi_toolkit::text::draw_text_baseline(buf, font, x + cx + 48, b1, &name, text_primary);
+        // BL5290 loop #23: list filename is 13px/20px/w500 per files-browser-ux.txt typography tokens
+        let mut fname_font = sankasi_toolkit::text::FontCache::with_weight(13.0, 500);
+        let b1 = sankasi_toolkit::text::baseline_for_row(&fname_font, y + cy + 8, 20);
+        sankasi_toolkit::text::draw_text_baseline(buf, &mut fname_font, x + cx + 48, b1, &name, text_primary);
         // BL5290: metadata uses text_secondary for readable contrast (not muted which can be too faint)
         let text_secondary = theme.token("text_secondary").unwrap_or(muted);
-        let b2 = sankasi_toolkit::text::baseline_for_row(font, y + cy + 32, 24);
-        sankasi_toolkit::text::draw_text_baseline(buf, font, x + cx + 48, b2, &c.files_label(), text_secondary);
+        // BL5290 loop #23: metadata/path is 11px/17px/w400 per files-browser-ux.txt typography tokens
+        let mut meta_font = sankasi_toolkit::text::FontCache::new(11.0);
+        let b2 = sankasi_toolkit::text::baseline_for_row(&meta_font, y + cy + 32, 17);
+        sankasi_toolkit::text::draw_text_baseline(buf, &mut meta_font, x + cx + 48, b2, &c.files_label(), text_secondary);
         crate::controls::add(x + cx, y + cy, cw as u32, ch as u32, crate::controls::Act::Place(c.path.to_string_lossy().into_owned(), c.name.clone()));
     }
     // Recent files
-    sankasi_toolkit::text::with_semibold(11.0, |of| {
-        let b = sankasi_toolkit::text::baseline_for_row(of, y + l.recent_y, HEADING_LINE as u32);
-        sankasi_toolkit::text::draw_text_baseline(buf, of, x + PAD, b, "RECENT FILES", muted);
+    // BL5290 loop #23: section heading is 16px/24px/w600 per files-browser-ux.txt typography tokens
+    sankasi_toolkit::text::with_semibold(16.0, |of| {
+        let b = sankasi_toolkit::text::baseline_for_row(of, y + l.recent_y, 24);
+        sankasi_toolkit::text::draw_text_baseline(buf, of, x + PAD, b, "Recent files", fg);
     });
     // BL5290: reserve 56 px for the footer (32 px footer + 24 px clearance) so recent rows never reach beyond the main inset
     let rows_fit = ((height - l.rows_y - 56) / RECENT_ROW_H).max(0) as usize;
@@ -482,7 +491,11 @@ pub fn draw(st: &HomeState, recents: &[Entry], selected: Option<usize>, search_a
         let r = recent_row(e, &home);
         let ry = y + l.rows_y + i as i32 * RECENT_ROW_H;
         if selected == Some(i) {
-            sankasi_toolkit::controls::draw_selected_row_surface(buf, theme, x + PAD / 2, ry + 2, width - PAD, RECENT_ROW_H - 4, sankasi_toolkit::controls::spec::radius("selection"));
+            // BL5290 VERIFY FAIL fix: Home selection uses glass capsule (inset
+            // selected fill + rim highlight) instead of thin rectangular strip
+            // from draw_selected_row_surface. The capsule reads as a contained
+            // luminous shape per card-glass.md §4.4, matching sidebar selection.
+            sankasi_toolkit::controls::draw_sidebar_selected_capsule(buf, theme, x + PAD / 2, ry + 2, width - PAD, RECENT_ROW_H - 4);
         }
         let icon = crate::view::icon_for_entry(e);
         // BL5290: file icons use theme-aware hue for visibility on bright backgrounds
@@ -494,16 +507,18 @@ pub fn draw(st: &HomeState, recents: &[Entry], selected: Option<usize>, search_a
         if let Some(bmp) = icons.get(&icon, 24, icon_color) {
             blit_icon(buf, &bmp, x + PAD, ry + (RECENT_ROW_H - 24) / 2);
         }
-        // BL5290: metadata rows use body-size (13 px) line height for readability instead of cramped 22 px
-        let b1 = sankasi_toolkit::text::baseline_for_row(font, ry + 4, 24);
-        let b2 = sankasi_toolkit::text::baseline_for_row(font, ry + 28, 24);
+        // BL5290 loop #23: list filename is 13px/20px/w500, metadata is 11px/17px/w400 per files-browser-ux.txt
+        let mut fname_font = sankasi_toolkit::text::FontCache::with_weight(13.0, 500);
+        let mut meta_font = sankasi_toolkit::text::FontCache::new(11.0);
+        let b1 = sankasi_toolkit::text::baseline_for_row(&fname_font, ry + 4, 20);
+        let b2 = sankasi_toolkit::text::baseline_for_row(&meta_font, ry + 28, 17);
         let bw = font.measure(&r.badge).ceil() as i32 + 16;
         let text_w = width - PAD - 24 - 12 - bw - PAD - 12;
         // BL5290: filenames use text_primary for contrast on cream/white surfaces
         let text_primary = theme.token("text_primary").unwrap_or(fg);
         let text_secondary = theme.token("text_secondary").unwrap_or(muted);
-        sankasi_toolkit::text::draw_text_baseline(buf, font, x + PAD + 36, b1, &crate::view::fit_cell_text(font, &r.name, text_w), text_primary);
-        sankasi_toolkit::text::draw_text_baseline(buf, font, x + PAD + 36, b2, &crate::view::fit_cell_text(font, &r.location, text_w), text_secondary);
+        sankasi_toolkit::text::draw_text_baseline(buf, &mut fname_font, x + PAD + 36, b1, &crate::view::fit_cell_text(font, &r.name, text_w), text_primary);
+        sankasi_toolkit::text::draw_text_baseline(buf, &mut meta_font, x + PAD + 36, b2, &crate::view::fit_cell_text(font, &r.location, text_w), text_secondary);
         let (bx, by) = (x + width - PAD - bw, ry + (RECENT_ROW_H - 22) / 2);
         buf.fill_rounded_rect(bx, by, bw as u32, 22, 11, sankasi_toolkit::anim::mix(theme.bg, accent, 0.22));
         let bb = sankasi_toolkit::text::baseline_for_row(font, by, 22);
@@ -1045,5 +1060,36 @@ mod tests {
             "BL2389: both empty-state compositions must register their own EmptyStateAction button, got {}",
             search_controls.len()
         );
+    }
+}
+
+#[cfg(test)]
+mod bl5290_width_tests {
+    use super::*;
+
+    /// BL5290 (LATEST 2026-12-12): MAX_COLUMN_W increased from 880 to 1200 so
+    /// Home content uses more of the available viewport width on maximized
+    /// windows instead of leaving large unused margins.
+    #[test]
+    fn bl5290_max_column_w_uses_more_viewport_width() {
+        assert_eq!(MAX_COLUMN_W, 1200,
+            "BL5290: MAX_COLUMN_W must be 1200 (was 880) to fill available width");
+    }
+
+    /// BL5290: column() centres content and caps at MAX_COLUMN_W. On a 1400px
+    /// viewport the column should be 1200px wide with 100px offset on each side.
+    #[test]
+    fn bl5290_column_centres_and_caps_at_max_width() {
+        let (offset, w) = column(1400);
+        assert_eq!(w, 1200, "BL5290: column width must cap at MAX_COLUMN_W=1200");
+        assert_eq!(offset, 100, "BL5290: column must be centred (1400-1200)/2=100");
+    }
+
+    /// BL5290: on narrow viewports column() uses full width without exceeding cap.
+    #[test]
+    fn bl5290_column_uses_full_width_on_narrow_viewport() {
+        let (offset, w) = column(800);
+        assert_eq!(w, 800, "BL5290: column width must equal viewport when < MAX_COLUMN_W");
+        assert_eq!(offset, 0, "BL5290: no offset needed when viewport <= MAX_COLUMN_W");
     }
 }

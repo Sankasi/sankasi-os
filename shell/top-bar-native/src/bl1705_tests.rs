@@ -69,10 +69,10 @@ fn with_ctx<T>(f: impl FnOnce(&mut LauncherCtx) -> T) -> T {
     f(&mut ctx)
 }
 
-/// BL2091 supersedes the BL1705 two-line, shrinking labels: every label is one line at the 13 px body size, cut with an ellipsis
-/// when it is wider than the tile's label width; nothing shrinks or goes on a second line (the full name is the tooltip).
+/// BL9015 (coordinator ruling 12 Dec (BL9015 wins)): every label is one or two centred lines at the 13 px body size, broken at spaces; only a name that
+/// does not fit two lines is shortened, in the middle; nothing shrinks (the full name is the tooltip).
 #[test]
-fn every_tile_label_is_one_line_at_13px_cut_with_an_ellipsis_never_shrunk() {
+fn every_tile_label_is_one_or_two_lines_at_13px_shortened_in_the_middle_never_shrunk() {
     let (_, tile_w, _) = lg::columns(584.0);
     let label_w = tile_w - 2.0;
     with_ctx(|ctx| {
@@ -81,19 +81,19 @@ fn every_tile_label_is_one_line_at_13px_cut_with_an_ellipsis_never_shrunk() {
             // BL5158 (reopened) supersedes BL2091: tile labels wrap at word boundaries onto up to two lines (macOS Launchpad), at the
             // 13 px body size, and only ellipsize as a last resort
             assert!((1..=2).contains(&lines.len()), "{name}: one or two lines: {lines:?}");
-            // BL5158: a name that does not fit two lines at 13 px may step down through LABEL_SIZES before it ellipsizes
-            assert!(size == lg::LABEL_SIZE || lg::LABEL_SIZES.contains(&size), "{name}: a defined label size, got {size}");
+            // BL9015 (coordinator ruling 12 Dec (BL9015 wins)): the one 13 px size, never shrunk (the BL5158 step-down through LABEL_SIZES is retired)
+            assert_eq!(size, lg::LABEL_SIZE, "{name}: the one label size");
             ctx.text.metrics = cosmic_text::Metrics::new(size, lg::LABEL_LINE_H);
             for line in &lines {
                 assert!(ctx.text.measure_width(line) <= label_w, "{name}: {line:?} fits the label width");
             }
-            let ellipsized = lines.iter().any(|l| l.ends_with('\u{2026}'));
+            let ellipsized = lines.iter().any(|l| l.contains('\u{2026}')); // BL9015: shortened in the middle
             if !ellipsized {
                 assert_eq!(lines.join(" "), name, "{name}: nothing is lost when no ellipsis is drawn");
             }
         }
         let (long, _) = fit_tile_label(ctx, "Supercalifragilistic Expialidocious Application Suite", label_w);
-        assert!(long.iter().any(|l| l.ends_with('\u{2026}')), "a name that does not fit two lines ends in an ellipsis: {long:?}");
+        assert!(long.iter().any(|l| l.contains('\u{2026}')), "a name that does not fit two lines is shortened (BL9015: in the middle): {long:?}");
         assert!(crate::draw::label_is_cut(ctx.text, "Supercalifragilistic Expialidocious Application Suite", label_w));
         assert!(!crate::draw::label_is_cut(ctx.text, "Files", label_w));
     });

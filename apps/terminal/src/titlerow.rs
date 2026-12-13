@@ -186,8 +186,10 @@ pub fn draw_bar_in(buf: &mut Renderer, theme: &Theme, tabs: &TabManager, hover: 
         sankasi_toolkit::controls::aa_round_rect(buf, nx as f32, ny as f32, nw as f32, nh as f32, nw as f32 / 2.0, ink.hover);
     }
     let (cx, cy) = (nx + nw as i32 / 2, ny + nh as i32 / 2);
-    buf.fill_rect(cx - 7, cy, 14, 1, ink.secondary);
-    buf.fill_rect(cx, cy - 7, 1, 14, ink.secondary);
+    // BL9016 (loop 64 "split controls are faint"): the + is a 2 px stroke in the primary ink pulled toward secondary (it was 1 px secondary)
+    let plus = mix(ink.secondary, ink.primary, 0.8);
+    buf.fill_rect(cx - 7, cy - 1, 14, 2, plus);
+    buf.fill_rect(cx - 1, cy - 7, 2, 14, plus);
     // the overflow chevron-down (28 px): `hover` fill under the pointer or while its menu is open
     if overflowing {
         let (bx, by, bw, bh) = tabs.chevron_rect(w);
@@ -292,8 +294,11 @@ fn draw_tab(buf: &mut Renderer, theme: &Theme, ink: &Ink, tabs: &TabManager, i: 
     // accent line in `accent` colour on a flat tab strip surface. Replaces the
     // previous 3 px bar + shadow (BL5292) which was too heavy for the spec.
     if i == active && shift == 0 {
+        // BL9016 (loop 64 "capsule tabs"): the bar lies inside the capsule's curve (inset by its radius at both ends, rounded), not a square bar poking out
+        // past the rounded ends
         let bar_y = TAB_TOP + tabs::TAB_H as i32 - 2;
-        buf.fill_rect(x, bar_y, body_w as u32, 2, ink.accent);
+        let inset = tabs::TAB_RADIUS as i32 / 2 + 4;
+        fill_round(buf, (x + inset) as f32, bar_y as f32, body_w - 2.0 * inset as f32, 2.0, 1.0, ink.accent, 1.0);
     }
     // Unselected tabs are quiet text only (no fill), handled by the weight/hover branches above
     // producing fill_a = 0.0 when neither active nor hovered.

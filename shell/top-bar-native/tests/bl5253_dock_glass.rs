@@ -75,3 +75,40 @@ fn bl5253_dock_glass_parameters() {
         "BL5253: dock must use shell glass material via ShellKind::Dock"
     );
 }
+/// BL5455 (astra28/dock-glass-treatment): dock uses dedicated "dock" material
+/// with blur 48/40, sat 1.4, tint 0.38/0.42, rim 0.08 α — not generic shell glass.
+#[test]
+fn bl5455_dock_uses_dedicated_glass_material() {
+    let src = include_str!("../../../compositor/src/shell/glass.rs");
+    // material_of must map ShellKind::Dock to "dock" material
+    assert!(
+        src.contains("ShellKind::Dock") && src.contains(r#"Some("dock")"#),
+        "BL5455: material_of must return Some(\"dock\") for ShellKind::Dock"
+    );
+}
+
+/// BL5455: dock material token values match spec (blur 48/40, sat 1.4, tint 0.38/0.42, rim 0.08).
+#[test]
+fn bl5455_dock_material_token_values() {
+    use sankasi_ui::theme::tokens;
+    let t = tokens();
+    let dock = &t["material"]["dock"];
+    // Blur: dark=48, light=40
+    assert_eq!(dock["blur"]["dark"].as_u64(), Some(48), "BL5455: dock dark blur must be 48");
+    assert_eq!(dock["blur"]["light"].as_u64(), Some(40), "BL5455: dock light blur must be 40");
+    // Saturation: 1.4 both modes
+    let sat_dark = dock["saturate"]["dark"].as_f64().expect("dock saturate dark");
+    let sat_light = dock["saturate"]["light"].as_f64().expect("dock saturate light");
+    assert!((sat_dark - 1.4).abs() < 0.01, "BL5455: dock dark sat must be 1.4, got {sat_dark}");
+    assert!((sat_light - 1.4).abs() < 0.01, "BL5455: dock light sat must be 1.4, got {sat_light}");
+    // Tint alpha: dark=0.38, light=0.42
+    let tint_dark = dock["tint_alpha"]["dark"].as_f64().expect("dock tint_alpha dark");
+    let tint_light = dock["tint_alpha"]["light"].as_f64().expect("dock tint_alpha light");
+    assert!((tint_dark - 0.38).abs() < 0.01, "BL5455: dock dark tint must be 0.38, got {tint_dark}");
+    assert!((tint_light - 0.42).abs() < 0.01, "BL5455: dock light tint must be 0.42, got {tint_light}");
+    // Rim light: 0.08 both modes
+    let rim_dark = dock["rim_light"]["dark"].as_f64().expect("dock rim_light dark");
+    let rim_light = dock["rim_light"]["light"].as_f64().expect("dock rim_light light");
+    assert!((rim_dark - 0.08).abs() < 0.01, "BL5455: dock dark rim must be 0.08, got {rim_dark}");
+    assert!((rim_light - 0.08).abs() < 0.01, "BL5455: dock light rim must be 0.08, got {rim_light}");
+}

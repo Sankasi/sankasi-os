@@ -93,10 +93,11 @@ fn bl1224_real_directory_columns_fill_the_canvas_and_long_names_do_not_overpaint
         assert!(modified.x + modified.w <= width as i32,
             "{width}: last column right edge {} must not exceed window", modified.x + modified.w);
         let row_y = name.y + 6 + 18 + 12;
-        let is_foreground = |pixel| {
-            let colour = sankasi_toolkit::render::u32_to_rgb(pixel);
-            (0..3).all(|channel| colour[channel].abs_diff(theme.fg[channel]) <= 24)
-        };
+        // BL9049 (re-derived): the filenames are painted in `primary_text` (BL5290), and the metadata ink is tuned to 7:1 (BL5313) so it lies within 24 levels of
+        // `theme.fg` too: the old "near theme.fg" test took the Size cell's own digits for overpainted filename text. A filename glyph has pixels of EXACTLY its colour.
+        let filename_colour = sankasi_toolkit::render::rgb_to_u32(view::primary_text(&theme));
+        assert_ne!(filename_colour, sankasi_toolkit::render::rgb_to_u32(view::secondary_text(&theme)), "metadata and filenames are told apart by colour");
+        let is_foreground = |pixel: u32| pixel == filename_colour;
         let name_ink = (row_y..row_y + 18).flat_map(|y| (name.x + 4..size.x - 16).map(move |x| (x, y)))
             .filter(|&(x, y)| is_foreground(buf.pixels()[(y as u32 * width + x as u32) as usize])).count();
         assert!(name_ink > 20, "{width}: the real filename is rendered before checking its clipping");
@@ -170,8 +171,10 @@ fn bl1224_narrow_list_headers_reserve_a_gap_and_keep_sort_hits_disjoint() {
                 let glyph_top = controls::all().iter().find(|hit| hit.act == controls::Act::Sort(model::SortKey::Name)).unwrap().y + 8;
                 for (left, right) in [(name, size), (size, kind), (kind, modified), (modified, end)] {
                     if left == right { continue; } // hidden optional metadata has no header or hit
+                    // BL9020 (newer): the header row lies inside the frosted list card, so "no ink" means the card pixel at the row's far right end, not theme.bg
+                    let card = |y: i32| buf.pixels()[(y * width as i32 + width as i32 - 6) as usize];
                     let ink = (glyph_top..glyph_top + 14).flat_map(|y| (left..right - 8).map(move |x| (x, y)))
-                        .filter(|&(x, y)| buf.pixels()[(y * width as i32 + x) as usize] != sankasi_toolkit::render::rgb_to_u32(theme.bg)).count();
+                        .filter(|&(x, y)| buf.pixels()[(y * width as i32 + x) as usize] != card(y)).count();
                     // The active column retains at least its sort arrow even if
                     // there is no room for the complete label.
                     if [(model::SortKey::Name, name), (model::SortKey::Size, size),
@@ -180,7 +183,7 @@ fn bl1224_narrow_list_headers_reserve_a_gap_and_keep_sort_hits_disjoint() {
                     }
                     for y in glyph_top..glyph_top + 14 {
                         for x in right - 8..right {
-                            assert_eq!(buf.pixels()[(y * width as i32 + x) as usize], sankasi_toolkit::render::rgb_to_u32(theme.bg),
+                            assert_eq!(buf.pixels()[(y * width as i32 + x) as usize], buf.pixels()[(y * width as i32 + width as i32 - 6) as usize],
                                 "{width}, {key:?}: header or arrow overpainted the next column's gap at {x},{y}");
                         }
                     }

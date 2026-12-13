@@ -109,5 +109,7 @@ fn bl5604_card_descriptions_use_the_strong_ink() {
     let src = include_str!("v3_discover.rs");
     assert!(src.contains("let desc_ink = crate::design::mix(secondary, fg, 0.65);"));
     assert!(src.contains("line, desc_ink"));
-    assert!(src.contains("&meta.source, crate::design::mix(secondary, fg, 0.65)"));
+    // BL9025 (newer): the source is one line level with the capsule, in the same strong tone
+    // BL5415 (landed as e6f75a0ace, after BL9025): the source colour is the theme's text_secondary_on_glass token, the same strong tone as its fallback
+    assert!(src.contains("unwrap_or(crate::design::mix(secondary, fg, 0.65))") && src.contains("&source, src_colour"));
 }

@@ -196,6 +196,8 @@ fn bl3472_a_pane_with_something_to_reset_has_the_button_and_one_at_its_defaults_
 
 #[test]
 fn bl3472_the_confirmation_dialog_is_420_wide_lists_the_changes_and_starts_on_cancel() {
+    // BL9005: `pending` reads the live sound state; without the fake it queried the host's PipeWire and the test hung
+    crate::sound::install_fake(crate::sound::FakePipeWire::new());
     let _d = isolated();
     desktop_config::update(|c| {
         c.pointer_speed = 1.7;

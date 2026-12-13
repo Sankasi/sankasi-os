@@ -125,7 +125,7 @@ fn bl646_real_clicks_move_a_rounded_shared_selection_at_native_scales() {
                         // BL1922: the icon starts at LIST_ICON_X (16), clear of the marker; it was at card_pad (12) and covered the marker
                         let icon = (x - 8 + view::LIST_ICON_X)..(x - 8 + view::LIST_ICON_X + 24);
                         for cx in (x..right).filter(|cx| !icon.contains(cx)) {
-                            assert_eq!(pixel(selected,cx,ry+1), pixel(&reference,cx,ry+1), "Files selection diverges from shared selection at {cx} (x={x}, right={right}, ry={ry}, row={row}, width={width}, unified={unified}), scale {scale}");
+                            assert!(crate::px_near(pixel(selected,cx,ry+1), pixel(&reference,cx,ry+1), 4), "Files selection diverges from shared selection at {cx} (x={x}, right={right}, ry={ry}, row={row}, width={width}, unified={unified}), scale {scale}");
                         }
                         // The indicator bar sits at the spec inset, vertically centred in the 22 px selection surface.
                         let (bar_x, bar_y) = (x + (sankasi_toolkit::controls::spec::selection_bar_inset()

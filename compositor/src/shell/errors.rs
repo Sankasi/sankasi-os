@@ -217,14 +217,17 @@ fn draw_banner(pixels: &mut [u8], w: u32, h: u32, state: &CompositorState, scale
     let (banner, button) = banner_rects(ow, 13.0);
     let dev = |r: Rect| Rect { x: r.x * s - origin.0, y: (r.y as f32 * sf + dy * sf).round() as i32 - origin.1, width: r.width * s as u32, height: r.height * s as u32 };
     let a255 = (alpha * 255.0).round() as u8;
-    let bg = danger(state);
+    // BL5553: liquid-glass banner — frosted tint at 0.32 α over backdrop instead
+    // of opaque danger fill; 1 px luminous rim at top edge for glass definition.
+    let panel_bg = hex(&state.active_theme.colours.surface, [30, 33, 38]);
     let on = hex("#F1F3F4", [241, 243, 244]);
     let bar = dev(banner);
-    fill_rr(pixels, w, h, bar, 0.0, bg, a255);
-    // the 1 px hairline: the `border` token at 40 %
-    let border = hex(&state.active_theme.colours.outline, [90, 90, 100]);
-    let hair = Rect { x: bar.x, y: bar.y + bar.height as i32 - s, width: bar.width, height: s as u32 };
-    fill_rr(pixels, w, h, hair, 0.0, border, (alpha * 102.0).round() as u8);
+    // Glass fill: surface colour at 0.32 α (BL5553 tint spec) for translucent frost.
+    fill_rr(pixels, w, h, bar, 8.0 * sf, panel_bg, (alpha * 0.32 * 255.0).round() as u8);
+    // 1 px luminous rim highlight along top edge for glass material definition.
+    let rim_colour = hex(&state.active_theme.colours.on_surface, [220, 220, 220]);
+    let rim = Rect { x: bar.x, y: bar.y, width: bar.width, height: s as u32 };
+    fill_rr(pixels, w, h, rim, 8.0 * sf, rim_colour, (alpha * 0.14 * 255.0).round() as u8);
     // 16 px warning icon, 12 px from the edge, centred in the height
     draw_warning(pixels, w, h, (12 * s - origin.0) as f32, bar.y as f32 + (bar.height as f32 - 16.0 * sf) / 2.0, sf, on, alpha);
     // the headline, 8 px after the icon, cut to the room the button leaves
@@ -234,18 +237,24 @@ fn draw_banner(pixels: &mut [u8], w: u32, h: u32, state: &CompositorState, scale
     let text = ellipsize(&b.text, room / sf * sf, px, 600.0);
     let ty = bar.y + (bar.height as i32 - (px * 1.25).ceil() as i32) / 2;
     super::draw_aa_text(pixels, w, h, (tx - origin.0).max(0) as u32, ty.max(0) as u32, &text, [on[0], on[1], on[2], a255], &font, px);
-    // the button: the elevated surface, accent label; hover and pressed shift the fill
-    let fill = hex(&state.active_theme.colours.surface_alt, [40, 44, 52]);
+    // BL5553: action button as glass capsule — translucent fill at 0.55 α with
+    // luminous rim, matching Control Centre glass control style. Hover and
+    // pressed states lift the fill toward white/accent within the glass material.
+    let base_fill = hex(&state.active_theme.colours.surface_alt, [40, 44, 52]);
     let (cx, cy) = state.cursor_position;
     let br = Rect { x: button.x, y: button.y, width: button.width, height: button.height };
     let hovered = point_in(br, cx as i32, cy as i32 - dy.round() as i32 * 0, scale);
     let pressed = state.errors.pressed.is_some_and(|(t, at)| t == Target::BannerButton && now.duration_since(at).as_millis() < 200);
-    let accent = accent(state);
-    let face = if pressed { mix(fill, accent, 0.18) } else if hovered { mix(fill, on, 0.10) } else { fill };
+    let accent_c = accent(state);
+    let face = if pressed { mix(base_fill, accent_c, 0.18) } else if hovered { mix(base_fill, on, 0.10) } else { base_fill };
     let bd = dev(br);
-    fill_rr(pixels, w, h, bd, 6.0 * sf, face, a255);
+    // Glass capsule fill at 0.55 α for translucent appearance.
+    fill_rr(pixels, w, h, bd, 6.0 * sf, face, (alpha * 0.55 * 255.0).round() as u8);
+    // Luminous rim: 1 px text_primary at 0.10 α for glass edge definition.
+    let btn_rim = hex(&state.active_theme.colours.on_surface, [220, 220, 220]);
+    stroke_rr(pixels, w, h, bd, 6.0 * sf, 1.0 * sf, btn_rim, (alpha * 0.10 * 255.0).round() as u8);
     let lw = text_w(disk_full::BUTTON, px, 600.0);
-    super::draw_aa_text(pixels, w, h, (bd.x as f32 + (bd.width as f32 - lw) / 2.0).max(0.0) as u32, (bd.y + (bd.height as i32 - (px * 1.25).ceil() as i32) / 2).max(0) as u32, disk_full::BUTTON, [accent[0], accent[1], accent[2], a255], &font, px);
+    super::draw_aa_text(pixels, w, h, (bd.x as f32 + (bd.width as f32 - lw) / 2.0).max(0.0) as u32, (bd.y + (bd.height as i32 - (px * 1.25).ceil() as i32) / 2).max(0) as u32, disk_full::BUTTON, [accent_c[0], accent_c[1], accent_c[2], a255], &font, px);
     if state.errors.banner_focus {
         draw_ring(pixels, w, h, bd, 6.0 * sf, sf, ring(state), a255);
     }
@@ -1042,3 +1051,86 @@ mod bl2919_tests {
     }
 }
 
+
+#[cfg(test)]
+mod bl5553_tests {
+    use super::*;
+    use crate::state::{CompositorState, OutputConfig};
+
+    fn test_state_with_banner() -> CompositorState {
+        let mut state = CompositorState::new(OutputConfig {
+            name: "BL5553".into(),
+            physical_size: (1920, 1080),
+            scale: 1.0,
+            refresh_hz: 60,
+            transform: crate::output::Transform::Normal,
+        });
+        state.errors.banner = Some(Banner {
+            text: "Test notification for BL5553 glass verification".into(),
+            since: Instant::now() - std::time::Duration::from_secs(1),
+            leaving: None,
+        });
+        state
+    }
+
+    /// BL5553: notification banner uses liquid-glass material — translucent fill
+    /// at 0.32 α instead of opaque danger colour. Verifies via banner_image()
+    /// that the rendered banner contains semi-transparent pixels (not fully
+    /// opaque bg or fully transparent), proving glass tint compositing.
+    #[test]
+    fn bl5553_banner_uses_translucent_glass_fill_not_opaque() {
+        let state = test_state_with_banner();
+        let (rect, pixels, w, h) = banner_image(&state, 1).expect("banner must render");
+
+        // Scan banner interior for pixel alpha values. Liquid-glass fill at
+        // 0.32 α should produce pixels with alpha ~82 (0.32 * 255), not 255
+        // (opaque) or 0 (transparent). Count pixels in the translucent range.
+        let mut translucent_pixels = 0u32;
+        let mut total_interior = 0u32;
+        let inset = 4u32;
+        for y in inset..h.saturating_sub(inset) {
+            for x in inset..w.saturating_sub(inset) {
+                let idx = (y * w + x) as usize * 4;
+                if idx + 3 < pixels.len() {
+                    let a = pixels[idx + 3];
+                    total_interior += 1;
+                    // Translucent range: alpha 40..200 (glass tint, not opaque/transparent)
+                    if a > 40 && a < 200 {
+                        translucent_pixels += 1;
+                    }
+                }
+            }
+        }
+        assert!(total_interior > 100,
+            "BL5553: banner must have interior pixels to scan (got {})", total_interior);
+        // At least 10% of interior pixels should be translucent (glass fill)
+        let ratio = translucent_pixels as f64 / total_interior as f64;
+        assert!(ratio > 0.10,
+            "BL5553: banner must use translucent glass fill ({} / {} = {:.2}% translucent, expected >10%)",
+            translucent_pixels, total_interior, ratio * 100.0);
+    }
+
+    /// BL5553: notification banner has luminous rim highlight at top edge for
+    /// glass material definition. Verifies via banner_image() that top-edge
+    /// pixels are brighter than interior pixels, proving rim light rendering.
+    #[test]
+    fn bl5553_banner_has_luminous_rim_at_top_edge() {
+        let state = test_state_with_banner();
+        let (_rect, pixels, w, h) = banner_image(&state, 1).expect("banner must render");
+
+        // Sample top-edge row (y=1) and interior row (y=h/2) to compare brightness.
+        // Rim light should make top-edge pixels brighter than interior.
+        let sample_x = w / 2;
+        let top_idx = (1 * w + sample_x) as usize * 4;
+        let mid_idx = ((h / 2) * w + sample_x) as usize * 4;
+
+        if top_idx + 2 < pixels.len() && mid_idx + 2 < pixels.len() {
+            let top_brightness = pixels[top_idx] as u32 + pixels[top_idx + 1] as u32 + pixels[top_idx + 2] as u32;
+            let mid_brightness = pixels[mid_idx] as u32 + pixels[mid_idx + 1] as u32 + pixels[mid_idx + 2] as u32;
+            // Top edge should be at least as bright as interior (rim adds light)
+            assert!(top_brightness >= mid_brightness,
+                "BL5553: banner top edge ({}) must be >= interior brightness ({}) for rim highlight",
+                top_brightness, mid_brightness);
+        }
+    }
+}

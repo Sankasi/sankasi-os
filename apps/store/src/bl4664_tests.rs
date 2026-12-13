@@ -101,61 +101,30 @@ fn at_max_scroll_no_home_pixel_is_painted_in_the_footer_band() {
 
 #[test]
 fn the_scroll_affordance_appears_while_the_home_moves_and_tracks_the_offset() {
+    // BL9008 (newer than the legacy home's overlay thumb): the v3 home's scroll affordance is the round chevron at the bottom centre of the
+    // content: drawn while there is more page below, gone once the home is scrolled to its end.
     let theme = Theme::dark();
     let mut s = fixture(12);
-    // a first frame paints nothing (the home has not moved yet)
-    let mut font = FontCache::new(13.0);
-    let mut buf = Renderer::new(WIN_W, WIN_H);
-    buf.clear(theme.token("bg").unwrap_or(theme.bg));
-    crate::ui_browse::draw(
-        std::time::Instant::now(),
-        &mut buf,
-        &theme,
-        &mut font,
-        0,
-        0,
-        WIN_W,
-        WIN_H - FOOTER_H as u32,
-        &s,
-    );
-    let scrollbar_x = crate::browse_model::content_x() + crate::browse_model::main_w(WIN_W) - 8;
-    // the thumb is `border` blended at 60% over the background; match that colour exactly so
-    // card ink in the same column does not count
-    let bg = theme.token("bg").unwrap_or(theme.bg);
-    let border = theme.token("border").unwrap_or(theme.line);
-    let thumb_c = sankasi_toolkit::anim::mix(bg, border, 0.6);
-    let band = |buf: &Renderer| {
-        let mut hit = 0;
-        for y in 0..(WIN_H as i32 - FOOTER_H) {
-            if u32_to_rgb(buf.pixels()[y as usize * WIN_W as usize + scrollbar_x as usize]) == thumb_c {
-                hit += 1;
-            }
-        }
-        hit
+    s.catalog_status.fetched_at = Some(std::time::SystemTime::now());
+    let (w, h) = (WIN_W, 560u32); // a short window: the page overflows it
+    let cue = crate::browse_model::v3_scroll_cue_rect(w, h);
+    let paint = |s: &crate::state::StoreState| {
+        let mut font = FontCache::new(13.0);
+        let mut buf = Renderer::new(w, h);
+        buf.clear(theme.token("bg").unwrap_or(theme.bg));
+        crate::ui_browse::draw(std::time::Instant::now(), &mut buf, &theme, &mut font, 0, 0, w, h - FOOTER_H as u32, s);
+        buf
     };
-    assert_eq!(band(&buf), 0, "no affordance before the home moves");
-    let _ = bg;
-    // scroll: the affordance shows and its thumb starts at the top
-    let moved = s.scroll_home(120, WIN_W, WIN_H);
-    assert!(moved);
-    let mut buf = Renderer::new(WIN_W, WIN_H);
-    buf.clear(theme.token("bg").unwrap_or(theme.bg));
-    crate::ui_browse::draw(
-        std::time::Instant::now(),
-        &mut buf,
-        &theme,
-        &mut font,
-        0,
-        0,
-        WIN_W,
-        WIN_H - FOOTER_H as u32,
-        &s,
-    );
-    let hit = band(&buf);
-assert!(hit >= 24, "the affordance thumb must render after a scroll, got {hit} px");
-    // thumb near the top for a small scroll
-    let first = (0..(WIN_H as i32 - FOOTER_H))
-        .find(|&y| u32_to_rgb(buf.pixels()[y as usize * WIN_W as usize + scrollbar_x as usize]) == thumb_c)
-        .unwrap();
-    assert!(first < 200, "a small scroll puts the thumb near the top, first hit at {first}");
+    let inked = |buf: &Renderer| {
+        let page = u32_to_rgb(buf.pixels()[((cue.1 - 20) as usize) * w as usize + cue.0 as usize]);
+        (cue.1 + 4..cue.1 + cue.3 - 4)
+            .flat_map(|y| (cue.0 + 4..cue.0 + cue.2 - 4).map(move |x| (x, y)))
+            .filter(|&(x, y)| u32_to_rgb(buf.pixels()[y as usize * w as usize + x as usize]) != page)
+            .count()
+    };
+    assert!(s.v3_more_below(w, h), "the page overflows the short window");
+    assert!(inked(&paint(&s)) > 100, "the affordance is drawn while there is more below");
+    // scrolled to the end: nothing more below, no affordance
+    s.scroll_v3_discover(100_000, w, h);
+    assert!(!s.v3_more_below(w, h), "scrolled to the end");
 }

@@ -16,6 +16,10 @@ fn bl4081_power_pane_uses_card_based_grouping_at_900x508() {
     state.set_active_panel(
         crate::state::PANELS.iter().position(|p| p.label() == "Power").unwrap(),
     );
+    // BL9005: the Profiles and Battery cards exist on a machine with a battery: install one (a test host has none)
+    crate::power::install_fake_power(crate::power::FakePowerManager::new().with_battery(crate::power::BatteryState {
+        present: true, percent: 72, charging: false, time_remaining: Some("3h 10m".into()),
+    }));
     let mut font = FontCache::new(13.0);
     let mut icons = IconCache::new();
     let mut buf = Renderer::new_scaled_f(900, 508, 2.0);

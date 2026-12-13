@@ -43,9 +43,8 @@ fn bl4889_output_meter_is_laid_out_beside_the_master_slider_when_a_sink_exists()
         _ => None,
     }).expect("the output meter is laid out");
     // beside the slider, not over it: it starts after the track ends
-    assert!(mx >= sx + sw, "meter sits right of the master track");
-    // BL5081: the meter is 80 x 8, vertically centred on the slider's centre line.
-    assert_eq!(my, sy - 4, "the 8 px bar is vertically centred on the 8 px track line");
+    // BL9005: BL5420 / BL5298 (newer than BL4889 / BL5081): the meter is on its own row BELOW the slider, in the card, under the thumb
+    assert!(my >= sy + 8 && mx >= sx - 40 && mx < sx + sw, "meter sits on its own row under the master track: meter ({mx},{my}) track ({sx},{sy},{sw})");
     assert_eq!(mw, 80, "BL5081: a large readable live meter, not a 24 px sliver");
     // it is painted: the bar's background differs from the card behind it
     let (w, _) = f.px.size();

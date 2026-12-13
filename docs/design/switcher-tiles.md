@@ -241,6 +241,10 @@ fixed width, wasting horizontal space and weakening recognition. The base
 spec's preference for aspect fidelity (§6.2) is preserved; tile **width** now
 adapts so the preview fills a consistent horizontal proportion of the card.
 
+> **BL9029 supersedes the 75 % fill rule below:** the tile width is `clamp(180 x ar + 24, 208, 328)`, the preview at the well's height plus the
+> 24 px side inset, so no tile carries empty bands and a portrait tile is always narrower than a landscape one. Worked widths: 16:9 328 (clamped),
+> 3:2 294, 4:3 264, 5:4 249, 1:1 and taller 208 (clamped). The 75 % table in A1.2 is historical.
+
 ### A1.1 Width rule
 
 Let `ar = pw / ph` be the captured preview aspect ratio (window interior,

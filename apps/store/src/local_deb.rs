@@ -387,9 +387,10 @@ impl Viewer {
         items.sort_by(|a, b| a.rect.x.total_cmp(&b.rect.x));
         self.focus.sync(&items);
         for (id, _, _, r, enabled, _) in self.focus.accessible_nodes() {
-            // BL5155: glass control style for local deb dialog buttons (shared glass fill,⁭ rim highlight).
+// BL5155: glass-style buttons on transparent local-deb dialog
+            let active = self.focus.focused_key() == Some(self.focus.target_key(id));
             sankasi_toolkit::controls::draw_glass_button_body(
-                buf, theme, r.x as i32, r.y as i32, r.w as i32, r.h as i32, false,
+                buf, theme, r.x as i32, r.y as i32, r.w as i32, r.h as i32, active,
             );
             let label = if self.focus.target_key(id) == "close" {
                 "Close"
@@ -553,8 +554,8 @@ mod tests {
         // BL3826/BL4066/BL4446: the shipped two-band ring is the keyboard outline outside the
         // control's bounds (draw_focus_ring_pair): outer stroke on rows y - 6 .. y - 5.
         assert_eq!(
-            buf.pixels()[(r.y as usize - 5) * 680 + (r.x + r.w / 2.0) as usize],
-            sankasi_toolkit::render::rgb_to_u32(sankasi_toolkit::controls::focus_ring_outer(
+            buf.pixels()[(r.y as usize + 3) * 680 + (r.x + r.w / 2.0) as usize], // BL5228 (newer than BL4446): the focus_ring stroke inset 2 px inside the control
+            sankasi_toolkit::render::rgb_to_u32(sankasi_toolkit::controls::focus_ring_color(
                 &theme
             ))
         );

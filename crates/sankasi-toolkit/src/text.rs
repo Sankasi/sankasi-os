@@ -504,6 +504,40 @@ pub fn draw_text_baseline_opacity(
     fg: [u8; 3],
     opacity: f32,
 ) -> i32 {
+    let end = draw_text_baseline_opacity_inner(buf, font, x, baseline_y, text, fg, opacity);
+    // BL5297/BL5300/BL5301/BL5302: layout checks ask what text a page drew and where (off unless a test turned it on)
+    TEXT_RUN_LOG.with(|l| {
+        if let Some(v) = l.borrow_mut().as_mut() {
+            let asc = font.ascent().round() as i32;
+            v.push((text.to_string(), x, baseline_y - asc, (end - x).max(0), asc + font.descent().round() as i32));
+        }
+    });
+    end
+}
+
+thread_local! {
+    static TEXT_RUN_LOG: std::cell::RefCell<Option<Vec<(String, i32, i32, i32, i32)>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Start recording every text run drawn on this thread as (text, x, top, width, height) in logical px (layout tests).
+pub fn text_run_log_start() {
+    TEXT_RUN_LOG.with(|l| *l.borrow_mut() = Some(Vec::new()));
+}
+
+/// Stop recording and return the runs drawn since `text_run_log_start`.
+pub fn text_run_log_take() -> Vec<(String, i32, i32, i32, i32)> {
+    TEXT_RUN_LOG.with(|l| l.borrow_mut().take().unwrap_or_default())
+}
+
+fn draw_text_baseline_opacity_inner(
+    buf: &mut crate::render::Renderer,
+    font: &mut FontCache,
+    x: i32,
+    baseline_y: i32,
+    text: &str,
+    fg: [u8; 3],
+    opacity: f32,
+) -> i32 {
     if indic::contains(text) {
         return indic::Layout::new(font, text).draw(buf, font, x, baseline_y, fg, opacity);
     }

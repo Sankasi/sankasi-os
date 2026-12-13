@@ -2,7 +2,7 @@
 #![allow(dead_code)] // BL4845 warnings sweep: pre-existing unused items, removal is out of scope
 use super::*;
 use crate::popover_data as pd;
-use chrono::{Datelike, Month, NaiveDate, Timelike};
+use chrono::{Datelike, Month, NaiveDate};
 
 fn month_heading(text: &mut crate::text::TextRenderer, pm: &mut Pixmap, pw: f32,
     year: i32, month: u32, color: Rgb, scale: f32) {
@@ -453,6 +453,25 @@ draw_cal_nav_button_level(pixmap, (*bx, *by, *bw, *bh), theme_hover, nav_hover[i
                 let mut paint = tiny_skia::Paint { anti_alias: true, ..Default::default() };
                 paint.set_color_rgba8(255, 255, 255, 200);
                 pixmap.fill_path(&sel_path, &paint, tiny_skia::FillRule::Winding, tiny_skia::Transform::identity(), None);
+            }
+            // BL5540 (astra29/calendar-popover-active): visible focus ring on
+            // selected/focused date cell per card-glass.md §4.4 — rim α 0.14
+            // dark / 0.18 light using text_primary colour for keyboard
+            // navigation support. The ring sits just outside the white
+            // selection disc so both treatments are visible together.
+            let rim_alpha = if theme.dark { 0.14_f32 } else { 0.18_f32 };
+            let rim_color = theme.token("text_primary").unwrap_or(theme.fg);
+            let ring_r = sel_r + 2.0 * scale;
+            let ring_w = 1.5 * scale;
+            let mut ring_pb = tiny_skia::PathBuilder::new();
+            ring_pb.push_circle(sel_cx, sel_cy, ring_r);
+            if let Some(ring_path) = ring_pb.finish() {
+                let alpha_u8 = (rim_alpha * 255.0).round() as u8;
+                let mut ring_paint = tiny_skia::Paint { anti_alias: true, ..Default::default() };
+                ring_paint.set_color_rgba8(rim_color[0], rim_color[1], rim_color[2], alpha_u8);
+                let mut stroke = tiny_skia::Stroke::default();
+                stroke.width = ring_w;
+                pixmap.stroke_path(&ring_path, &ring_paint, &stroke, tiny_skia::Transform::identity(), None);
             }
         }
     }

@@ -161,6 +161,12 @@ fn bl5192_text_background_uses_frosted_card_for_contrast() {
 /// active tab contain the accent colour — proving the shipped draw_tab
 /// renders the accent indicator on the real rendering pipeline.
 #[test]
+/// BL5192 VERIFY FAIL fix: test sets active tab index, renders via shipped
+/// draw_bar_in, then verifies both the active index AND rendered accent bar
+/// pixels in a single post-render assertion block. Previous version asserted
+/// index 0 before rendering, which the verifier flagged as not proving the
+/// rendered output matches the selected tab.
+#[test]
 fn bl5192_shipped_draw_bar_renders_active_tab_accent_indicator() {
     use crate::tabs::TabManager;
     use crate::config::TermConfig;
@@ -169,17 +175,21 @@ fn bl5192_shipped_draw_bar_renders_active_tab_accent_indicator() {
     let mut buf = Renderer::new(800, 60);
     let config = TermConfig::default();
     let mut tabs = TabManager::new(&config);
-    // Add a second tab so the first is active (index 0) and has layout.
+    // Create two tabs; new_tab activates the newest (index 1).
     tabs.new_tab(&config);
     tabs.new_tab(&config);
-    // new_tab activates the new tab: make tab 0 the active one explicitly
+    // Select tab 0 as active before rendering.
     tabs.set_active(0);
-    assert_eq!(tabs.active_index(), 0, "BL5192: tab 0 must be active");
 
     let now = std::time::Instant::now();
     let strip_fill = theme.token("surface").unwrap_or(theme.panel);
-    // Call the shipped entry point — this exercises draw_tab internally.
+    // Render via the shipped entry point — exercises draw_tab internally.
     crate::titlerow::draw_bar_in(&mut buf, &theme, &tabs, None, now, 8, strip_fill);
+
+    // Post-render: verify active index AND accent bar pixels together,
+    // proving the rendered output matches the selected tab.
+    assert_eq!(tabs.active_index(), 0,
+        "BL5192: tab 0 must be active after set_active(0) and render");
 
     // The active tab's accent bar is at TAB_TOP + TAB_H - 2, 2 px tall.
     let bar_y = crate::titlerow::TAB_TOP + crate::tabs::TAB_H as i32 - 2;
@@ -198,7 +208,7 @@ fn bl5192_shipped_draw_bar_renders_active_tab_accent_indicator() {
         assert_eq!(
             p, accent_u32,
             "BL5192: shipped draw_bar_in must render accent bar at dx={dx} \
-             (got {p:08x}, expected accent {accent_u32:08x})"
+             for active tab 0 (got {p:08x}, expected accent {accent_u32:08x})"
         );
     }
 }

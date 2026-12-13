@@ -189,7 +189,13 @@ fn bl5591_menu_dialog_edge_matches_on_cpu_and_gpu_via_compositor() {
             let pm = Pixmap::from_vec(px.clone(), tiny_skia::IntSize::from_wh(pw, ph).unwrap()).unwrap();
             let (cpu, gpu) = composite_layer(Some(&pm), kind, "sankasi-test-panel", true, dark);
             let mut rims = Vec::new();
-            for (path, f) in [("CPU", &cpu), ("GPU", gpu.as_ref().unwrap_or(&cpu))] {
+            // BL5591 VERIFY FAIL fix: GPU output must exist; do not silently
+            // substitute CPU when GPU fails — that hides real GPU regressions.
+            let gpu_frame = gpu.as_ref().expect(
+                "BL5591: GPU compositor must produce a frame for menu/dialog edge verification; \
+                 silent CPU fallback hides GPU rendering defects"
+            );
+            for (path, f) in [("CPU", &cpu), ("GPU", gpu_frame)] {
                 let l = |x: u32, y: u32| luma3(&f[((y * FW + x) * 4) as usize..]);
                 let (bx, by) = BAR_AT;
                 let rim = (pw / 8..pw / 2).flat_map(|x| (0..3).map(move |y| (x, y)))

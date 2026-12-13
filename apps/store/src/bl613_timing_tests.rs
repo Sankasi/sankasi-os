@@ -43,6 +43,9 @@ impl Clock {
                     .block_on(pk.refresh_cache());
                 let mut app = sample_apps().remove(0);
                 app.source = crate::store_core::AppSource::Flatpak;
+                // BL5161 (newer): the same id is one app, so the Flathub edition has its own id (it replaces the Debian one by rank)
+                app.id = "org.gimp.GIMP".into();
+                app.package_name = "org.gimp.GIMP".into();
                 app.version = version.to_string();
                 CatalogSnapshot {
                     apps: vec![app],
@@ -144,8 +147,7 @@ fn bl613_daily_and_weekly_fire_at_their_real_boundaries() {
         let app = h
             .state
             .catalog
-            .all_by_name()
-            .into_iter()
+            .all_with_twins() // BL5161 (newer): a same-name entry may be folded into another card as its twin
             .find(|a| a.source == crate::store_core::AppSource::Flatpak)
             .unwrap();
         assert_eq!(

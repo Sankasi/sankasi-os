@@ -48,7 +48,7 @@ fn bl1243_volume_surface_is_200px_and_master_ink_is_compact_at_output_scales() {
             let mut counts = [0; 2];
             for y in 0..frame.height() {
                 for x in 0..frame.width() {
-                    if frame.pixel(x, y) == blank.pixel(x, y) {
+                    if !crate::text::differs_by_ink(frame.pixel(x, y), blank.pixel(x, y)) { // BL9003: the text shadow is not ink
                         continue;
                     }
                     let ly = y as f32 / scale;

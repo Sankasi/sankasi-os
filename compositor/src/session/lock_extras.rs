@@ -225,6 +225,15 @@ pub fn now() -> std::time::Instant {
     NOW.with(|c| c.get()).unwrap_or_else(std::time::Instant::now)
 }
 
+/// Monotonic milliseconds for swipe velocity tracking. Uses a fixed epoch
+/// (process start) so deltas between consecutive calls are stable.
+pub fn lock_now_ms() -> f32 {
+    use std::sync::OnceLock;
+    static EPOCH: OnceLock<std::time::Instant> = OnceLock::new();
+    let epoch = EPOCH.get_or_init(std::time::Instant::now);
+    now().duration_since(*epoch).as_secs_f32() * 1000.0
+}
+
 /// A test freezes `now()` at this moment on its thread.
 #[cfg(test)]
 pub fn freeze_now() {

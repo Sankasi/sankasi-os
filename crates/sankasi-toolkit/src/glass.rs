@@ -81,8 +81,10 @@ pub fn rim_light(buf: &mut Renderer, x: i32, y: i32, w: i32, h: i32, r: f32, str
                 continue;
             }
             let rr = kr.min(kw / 2.0).min(kh / 2.0).max(0.0);
-            let cx = fx.clamp(kx + rr, kx + kw - rr);
-            let cy = fy.clamp(ky + rr, ky + kh - rr);
+            // BL5588 (real bug): f32::clamp panics when min > max, which rounding gives (kx + kw / 2 vs kx + kw - kw / 2) for a control as narrow as its radius at fractional scales;
+            // max-then-min is the same clamp without the panic
+            let cx = fx.max(kx + rr).min(kx + kw - rr);
+            let cy = fy.max(ky + rr).min(ky + kh - rr);
             let cov = (rr - ((fx - cx).powi(2) + (fy - cy).powi(2)).sqrt() + 0.5).clamp(0.0, 1.0);
             if cov <= 0.0 {
                 continue;

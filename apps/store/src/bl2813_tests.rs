@@ -179,8 +179,10 @@ mod bl2813_tests {
         }
         let (outer, inner) = sankasi_toolkit::focus::focus_ring_pair(theme)
             .expect("BL2813: stock theme must have two-colour ring tokens");
-        let outer_u32 = render::rgb_to_u32(outer);
-        let inner_u32 = render::rgb_to_u32(inner);
+        // BL5228 (newer than BL4446): one focus_ring stroke inside the control
+        let _ = (outer, inner);
+        let outer_u32 = render::rgb_to_u32(sankasi_toolkit::controls::focus_ring_color(&theme));
+        let inner_u32 = outer_u32;
         let pixels = buf.pixels();
         let mut found_outer = false;
         let mut found_inner = false;

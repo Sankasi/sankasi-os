@@ -71,13 +71,9 @@ fn bl5154_sound_slider_and_output_meter_do_not_overlap() {
         _ => None,
     });
 
+    // BL9005: BL5420 / BL5298 (newer): the meter is on its own row under the slider, not beside it, so it never meets the slider's right end
     if let (Some((sx, sw)), Some(mx)) = (slider, meter) {
-        let slider_right = sx + sw;
-        assert!(
-            mx >= slider_right + 8,
-            "BL5154: output meter x={} must be >= slider right {} + 8px gap",
-            mx, slider_right
-        );
+        assert!(mx < sx + sw, "BL5420: output meter x={mx} sits under the slider track ({sx}..{})", sx + sw);
     }
 }
 

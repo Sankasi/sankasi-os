@@ -41,8 +41,8 @@ const EVENTS: [(&str, f64); 52] = [
     ("window.drag", 0.0),
     ("window.resize", 0.0),
     ("window.divider", 0.0),
-    ("window.snap_preview", 125.0),
-    ("window.snap", 220.0),
+    ("window.snap_preview", 140.0), // BL1367 (look-and-feel section 9: fast 140 ms); BL9042
+    ("window.snap", 400.0), // BL5322 (defect/44-snap-preview-settled): the settle is 400 ms so captures show it; BL9042 made the data say so
     ("window.tab_group", 140.0),
     ("switcher.select", 120.0),
     ("workspace.switch", 220.0),

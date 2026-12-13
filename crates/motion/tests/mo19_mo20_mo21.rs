@@ -40,9 +40,10 @@ fn tab_indicator_to() -> Pose {
 // ---- MO19: snap preview (125 ms) and settle (220 ms, BL1275) ----------------------------------------
 
 #[test]
-fn mo19_snap_preview_is_125_ms_standard_curve() {
+fn mo19_snap_preview_is_140_ms_standard_curve() {
+    // BL9042: 140 ms (fast) since BL1367 (look-and-feel section 9); was 125 (MO19)
     let p = plan("window.snap_preview", &bal());
-    assert_eq!(p.duration_ms, 125.0);
+    assert_eq!(p.duration_ms, 140.0);
     assert_eq!(p.mode, Mode::Full);
     let e = registry().event("window.snap_preview").unwrap();
     assert_eq!(e.class, "standard");
@@ -50,9 +51,10 @@ fn mo19_snap_preview_is_125_ms_standard_curve() {
 }
 
 #[test]
-fn mo19_snap_settle_is_220_ms_standard_curve() {
+fn mo19_snap_settle_is_400_ms_standard_curve() {
+    // BL9042: 400 ms since BL5322 (defect/44-snap-preview-settled); was 220 (MO19)
     let p = plan("window.snap", &bal());
-    assert_eq!(p.duration_ms, 220.0);
+    assert_eq!(p.duration_ms, 400.0);
     assert_eq!(p.mode, Mode::Full);
     let e = registry().event("window.snap").unwrap();
     assert_eq!(e.class, "standard");

@@ -1043,8 +1043,10 @@ impl SettingsState {
         // is 36 px tall starting below the search box at y=48.
         if x < crate::layout::sidebar_w() {
             let sidebar_top: i32 = crate::layout::sidebar_top();
-            if y >= sidebar_top {
-                let row = ((y - sidebar_top) / 36) as usize;
+            // BL9028: the list scrolls; in the unified window it starts at the top of the layer
+            let ry = y - sidebar_top + crate::layout::sidebar_scroll();
+            if ry >= 0 && y >= if crate::layout::unified() { 0 } else { sidebar_top } {
+                let row = (ry / crate::layout::SB_ROW_H) as usize;
                 if row < PANELS.len() {
                     self.search_clear();
                     self.set_active_panel(row);
@@ -1269,8 +1271,10 @@ impl SettingsState {
             self.scroll_pane.set(self.active);
             self.scroll_y.set(0);
         }
-        let scrolls = !matches!(PANELS[self.active], Panel::Wallpaper);
+        // BL9034: the Wallpaper pane scrolls like every other pane (wheel, keys, focus into view); its gallery is the unpaginated grid below the columns
+        let scrolls = true;
         let sy = if scrolls { self.scroll_y.get() } else { 0 };
+        crate::panels::set_pane_avail(if matches!(PANELS[self.active], Panel::Wallpaper) { Some(buf.size().1 as i32 - y - 16) } else { None });
         let y = y - sy;
         crate::panels::reset_content_bottom();
         // BL5180 (loop47/settings-panes-polish): enforce 16 px card-to-footer margin
@@ -1430,7 +1434,16 @@ impl SettingsState {
         // gets the toolkit's faint hover lift under the pointer
         let rects: Vec<_> = crate::panels::hits::all().iter().map(|h| (h.x, h.y, h.w, h.h)).collect();
         sankasi_toolkit::hover::overlay_unhandled(buf, theme, &rects, sankasi_toolkit::controls::spec::radius("control"));
+        // BL9022: the footer is not pane content: it stands in the band the pane's clip ceiling (set above) keeps content out of, so it is drawn with
+        // the ceiling lifted. Drawn under it, every fill of the band and of the Reset button was skipped and no pane showed its footer.
+        buf.set_clip_y_max(None);
+        // BL9047 (loop 66: the empty outlined footer control): the pane's text guard (drawable bottom, BL5153) skipped the Reset label too, leaving only
+        // the outline; the footer stands below that line by design, so the guard is lifted for it as the clip ceiling is
+        let pane_drawable_bottom = crate::panels::drawable_bottom();
+        crate::panels::set_drawable_bottom(i32::MAX);
+        crate::panels::set_pane_avail(None);
         crate::panels::links_ui::draw_footer(buf, theme, font, PANELS[active].label(), crate::layout::sidebar_w(), x + w as i32);
+        crate::panels::set_drawable_bottom(pane_drawable_bottom);
         if crate::debug::enabled() {
             // where every registered control is (centre, surface coordinates), for the the test machine checks to click
             let order: Vec<&str> = PANELS.iter().map(|p| p.label().split(' ').next().unwrap_or("")).collect();
@@ -1491,6 +1504,20 @@ mod tests {
     /// it live), it reads back from disk (so it persists across a restart), and each of 100/125/150/200 % works.
     #[test]
     fn sc5_clicking_a_display_scale_button_applies_and_persists_it() {
+        // BL9005: the test host's own compositor outputs (a headless session on the build PCs) must not join the fake monitor: no live heads,
+        // an empty runtime dir (no outputs.json, no socket)
+        let runtime = tempfile::tempdir().unwrap();
+        crate::tenv::set_var("XDG_RUNTIME_DIR", runtime.path());
+        crate::desktop_config::install_fake_output_backend(crate::desktop_config::FakeOutputBackend::single_hdmi());
+        let out = crate::desktop_config::list_outputs().remove(0);
+        let head = crate::wlr_outputs::WlrHead {
+            name: out.name.clone(), width: out.width as _, height: out.height as _, refresh_hz: 60, scale: 1.0,
+            enabled: true, position: (0, 0), transform: wayland_client::protocol::wl_output::Transform::Normal,
+        };
+        crate::desktop_config::with_live_heads_for_test(vec![head], sc5_body);
+    }
+
+    fn sc5_body() {
         use sankasi_toolkit::render::Renderer;
         use sankasi_toolkit::text::FontCache;
         use sankasi_ui::theme::Theme;
@@ -1509,6 +1536,7 @@ mod tests {
         let output_name = crate::panels::primary_display_output().unwrap();
         crate::panels::looks_like::expand(&output_name, true);
         for m in sankasi_ui::display_scale::modes((out.width, out.height), None) {
+            crate::panels::hits::clear(); // BL9005: a frame starts with no hits (the folded draw above left its stepper over the expanded cards)
             crate::panels::Panel::Display.draw(&mut buf, &theme, &mut font, 260, 16, 900);
             let (x, y) = crate::panels::hits::centre_of(&crate::panels::hits::Act::LooksLike(output_name.clone(), m.width, m.height))
                 .unwrap_or_else(|| panic!("no Looks like {}x{} card drawn", m.width, m.height));
@@ -2337,7 +2365,8 @@ mod bl583_tests {
             _ => None,
         })).expect("volume slider drawn");
         // BL5298 (LATEST 1943): the end speaker icons sit inside the card, so the track starts one 16 px icon column + 8 px gap further in
-        assert_eq!(track_x, cx + 16 + 24);
+        // BL9039: 12 px (was 8) between the icon column and the track
+        assert_eq!(track_x, cx + 16 + 28);
         let track_y = centre - 4;
         state.handle_click(track_x + track_w / 4, track_y + 4);
         assert_eq!(fake.get_state().volume_percent, 25, "a quarter along the track is 25 %");

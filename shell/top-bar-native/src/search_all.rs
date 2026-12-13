@@ -709,7 +709,7 @@ pub fn build_rows_with_events(
     }
     let mut rows: Vec<Row> = Vec::new();
     let mut item = 0usize;
-    let mut header = |rows: &mut Vec<Row>, t: &str| {
+    let header = |rows: &mut Vec<Row>, t: &str| {
         rows.push(Row { kind: RowKind::Header, title: t.into(), sub: String::new(), icon: String::new(), app_id: String::new(), item: None, cmd: String::new(), id: format!("header:{t}"), matches: vec![], why: String::new() })
     };
     // a quick answer (calculator, unit conversion, city time) comes first; Enter copies it
@@ -834,6 +834,25 @@ pub fn build_rows_with_events(
             item += 1;
         }
     }
+    // BL9050 (loop 72, 51-typing-launcher.png and 50-browse-failure.png: "No results" flush with the panel's edge and "no recovery
+    // action"): a query that matched nothing says so as a section header at the results' inset, and offers the one useful next step as
+    // a selectable row: searching the App Store for it (Enter or a click opens the Store on that search).
+    if !rows.iter().any(|r| r.item.is_some()) {
+        let shown = query.trim();
+        header(&mut rows, &format!("No results for \u{201C}{shown}\u{201D}"));
+        rows.push(Row {
+            kind: RowKind::Action,
+            title: format!("Search the App Store for \u{201C}{shown}\u{201D}"),
+            sub: "Find an app to install".into(),
+            icon: STORE_SEARCH_ICON.into(),
+            app_id: String::new(),
+            item: Some(item),
+            cmd: STORE_SEARCH_ACTION.into(),
+            id: "action:store-search".into(),
+            matches: vec![],
+            why: String::new(),
+        });
+    }
     // BL5108: one keyboard hint row under the results instead of a per-row "Enter…"
     // hint that truncated; the Answer row keeps its own inline copy hint.
     if rows.iter().any(|r| r.item.is_some()) {
@@ -851,6 +870,16 @@ pub fn build_rows_with_events(
         });
     }
     rows
+}
+
+/// BL9050: the action row a query with no results offers (the bar runs `sankasi-store --search <query>`).
+pub const STORE_SEARCH_ACTION: &str = "sankasi-action:store-search";
+/// BL9050: its glyph (the toolkit's symbolic search icon; the row falls back to a plain mark without it).
+pub const STORE_SEARCH_ICON: &str = "system-search-symbolic";
+
+/// BL9050: the command that opens the App Store on a search for `query` (quoted for the shell the launcher runs commands in).
+pub fn store_search_command(query: &str) -> String {
+    format!("sankasi-store --search {}", shell_quote(query.trim()))
 }
 
 /// Backward-compatible wrapper that passes an empty event list.
@@ -993,7 +1022,10 @@ mod tests {
         assert_eq!(rows[1].cmd, "sankasi-settings 'sankasi-settings://network'");
         assert_eq!((rows[2].title.as_str(), rows[3].title.as_str()), ("Actions", "Wi-Fi"));
         assert!(build_rows(&apps, "", &panes, &files, &[], 0).is_empty());
-        assert!(build_rows(&apps, "qqqzzz", &panes, &files, &[], 0).is_empty());
+        // BL9050 (newer): a query that matches nothing is no longer an empty list: it says so and offers the App Store search
+        let none = build_rows(&apps, "qqqzzz", &panes, &files, &[], 0);
+        assert_eq!(item_count(&none), 1, "only the recovery row: {none:?}");
+        assert_eq!(none.iter().find(|r| r.item.is_some()).map(|r| r.cmd.as_str()), Some(STORE_SEARCH_ACTION));
     }
 
     #[test]
@@ -1403,5 +1435,38 @@ mod bl4896_tests {
         assert_eq!(act.len(), 1);
         assert!(act[0].item.is_some(), "the action is selectable");
         assert_eq!(act[0].matches, match_ranges("Bluetooth", "bluetooth"));
+    }
+}
+
+#[cfg(test)]
+mod bl9050_tests {
+    use super::*;
+
+    /// BL9050: a query that matches nothing gets a header saying so and one selectable recovery row (search the App Store), then the
+    /// keyboard hint; a query with results gets no recovery row.
+    #[test]
+    fn bl9050_no_results_offers_a_store_search_and_says_so() {
+        let rows = build_rows(&[], "typed-ok", &[], &[], &[], 0);
+        assert_eq!(rows[0].kind, RowKind::Header);
+        assert_eq!(rows[0].title, "No results for \u{201C}typed-ok\u{201D}");
+        let action: Vec<&Row> = rows.iter().filter(|r| r.item.is_some()).collect();
+        assert_eq!(action.len(), 1, "one selectable row: {rows:?}");
+        assert_eq!(action[0].kind, RowKind::Action);
+        assert_eq!(action[0].cmd, STORE_SEARCH_ACTION);
+        assert_eq!(action[0].item, Some(0), "it is the first selection, so Enter opens it");
+        assert!(action[0].title.contains("App Store") && action[0].title.contains("typed-ok"));
+        assert_eq!(rows.last().unwrap().kind, RowKind::Hint);
+        // an empty query is the grid, not a search
+        assert!(build_rows(&[], "  ", &[], &[], &[], 0).is_empty());
+    }
+
+    /// The query reaches the Store as one quoted argument, whatever it holds.
+    #[test]
+    fn bl9050_the_store_search_command_quotes_the_query() {
+        assert_eq!(store_search_command(" typed-ok "), format!("sankasi-store --search {}", shell_quote("typed-ok")));
+        let evil = "x'; rm -rf ~; echo '";
+        let cmd = store_search_command(evil);
+        assert!(cmd.starts_with("sankasi-store --search "));
+        assert_eq!(&cmd["sankasi-store --search ".len()..], shell_quote(evil), "the whole query is one quoted word");
     }
 }

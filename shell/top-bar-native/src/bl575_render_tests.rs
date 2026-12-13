@@ -86,9 +86,9 @@ async fn bl575_mock_eds_events_and_configured_world_clocks_render_at_both_scales
             }
             for y in 0..pm.height() {
                 for x in (0..16 * scale).chain(304 * scale..320 * scale) {
-                    assert_eq!(
-                        pm.pixel(x, y),
-                        blank.pixel(x, y),
+                    // BL9003: only INK counts; the soft text shadow (alpha <= TEXT_SHADOW_MAX_ALPHA) may reach the gutter
+                    assert!(
+                        !crate::text::differs_by_ink(pm.pixel(x, y), blank.pixel(x, y)),
                         "calendar text crosses the 16px side gutter"
                     );
                 }

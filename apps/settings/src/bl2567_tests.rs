@@ -64,11 +64,16 @@ mod bl2567_tests {
         // bar is 16 px tall at that y.
         let sh = section_h() as i32;
         let rh = ROOMY_ROW_HEIGHT as i32;
-        let bar_y_start = 20 + sh + rh + sh;
-        let bar_y_end = bar_y_start + 16;
+        let _ = (sh, rh);
         let bar_x_start = 20 + 12; // x + 12 padding
         let bar_x_end = 20 + 460 - 12; // x + card_w - 12
         let amber = sankasi_toolkit::render::pack([255, 193, 7]);
+        // BL9005 (BL5072/BL5302): the cards above the bar moved (Profiles card, the Measured/Reported lines): the bar's top is the first row
+        // with amber in its track, found rather than computed
+        let bar_y_start = (0..900i32)
+            .find(|&y| (bar_x_start..bar_x_end).filter(|&x| pixels[(y as u32 * w + x as u32) as usize] == amber).count() > 20)
+            .expect("an amber bar is drawn");
+        let bar_y_end = bar_y_start + 16;
         let amber_pixels: usize = (bar_y_start..bar_y_end)
             .flat_map(|y| (bar_x_start..bar_x_end).map(move |x| (x, y)))
             .filter(|&(x, y)| {

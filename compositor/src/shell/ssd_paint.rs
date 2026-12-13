@@ -102,7 +102,7 @@ pub struct SsdLook {
     pub card_saturate: f32,
     pub card_lift: f32,
     pub card_adapt: (f32, f32, f32),
-    /// BL5505 (astra29/launcher-grid-glass): launcher grid glass material — blur 52 px,
+    /// BL5536 (astra29/launcher-settled-interference): launcher grid glass material — blur 60 px,
     /// saturation 1.7, tint 0.30, rim 0.10 α, bottom inner shading 0.06 α over 24 px.
     /// Material 5 in vibrancy protocol so the shipped launcher surface uses the correct
     /// tokens instead of falling back to popover material.
@@ -189,7 +189,15 @@ fn hover_colour(base: Rgb, lift: f64) -> Rgb {
     })
 }
 
-fn control_colours(state: &str) -> [Rgb; 3] {
+/// BL9053 (coordinator decision 12 Dec, macOS behaviour): the neutral grey of an inactive window's traffic lights (all three alike), from
+/// `chrome.titlebar.macos_buttons.inactive_grey`; the CPU and GPU title bars both paint it (`paint_controls`), at the 0.6 inactive opacity.
+pub fn inactive_control_grey(dark: bool) -> Rgb {
+    let tokens = &sankasi_ui::theme::tokens()["chrome"]["titlebar"]["macos_buttons"]["inactive_grey"];
+    tokens[if dark { "dark" } else { "light" }].as_str().and_then(sankasi_ui::theme::hex)
+        .unwrap_or(if dark { [0x5A, 0x5A, 0x5E] } else { [0xCD, 0xCD, 0xD0] })
+}
+
+fn control_colours(state: &str, dark: bool) -> [Rgb; 3] {
     let tokens = &sankasi_ui::theme::tokens()["chrome"]["titlebar"]["macos_buttons"];
     let hover_lift = tokens["hover_lift"].as_f64().unwrap_or(0.20);
     ["minimize", "maximize", "close"].map(|button| {
@@ -199,7 +207,8 @@ fn control_colours(state: &str) -> [Rgb; 3] {
         let gray = base[0] as f32 * 0.2126 + base[1] as f32 * 0.7152 + base[2] as f32 * 0.0722;
         match state {
             "_hover" => hover_colour(base, hover_lift),
-            "_inactive" => base.map(|v| (v as f32 * 0.6 + gray * 0.4).round() as u8),
+            // BL9053: the neutral macOS grey (was the identity 40 % desaturated: an inactive window still showed coloured lights)
+            "_inactive" => { let _ = gray; inactive_control_grey(dark) }
             _ => base,
         }
     })
@@ -260,9 +269,9 @@ fn look_from_theme(t: &Theme, name: &str, dark: bool, hc: bool) -> SsdLook {
         close_hover_glyph: t.ch("close_hover_glyph"),
         ribbon: t.ch("ribbon"),
         ribbon_inactive: t.ch("ribbon_inactive"),
-        ctl: control_colours(""),
-        ctl_inactive: control_colours("_inactive"),
-        ctl_hover: control_colours("_hover"),
+        ctl: control_colours("", dark),
+        ctl_inactive: control_colours("_inactive", dark),
+        ctl_hover: control_colours("_hover", dark),
         // BL1343 / §3.3: frame roles match the active border and inactive divider.
         border_active: edge_active,
         border_inactive: edge_inactive,
@@ -397,7 +406,7 @@ impl SsdLook {
             // inside windows are frosted glass while gutters between cards stay clear.
             // Values from docs/design/card-glass.md §1.1 (design spec).
             4 => (self.card_blur, self.card_saturate, self.card_tint, self.card_alpha, 0.0, self.card_lift, self.card_adapt),
-            // BL5505: material 5 is the launcher grid glass — blur 52, sat 1.7, tint 0.30
+            // BL5536: material 5 is the launcher grid glass — blur 60, sat 1.7, tint 0.30
             5 => (self.launcher_blur, self.launcher_saturate, self.launcher_tint, self.launcher_alpha, 0.0, self.launcher_lift, self.launcher_adapt),
             _ => (self.vib_blur, self.vib_saturate, self.vib_tint, self.vib_alpha, self.vib_highlight, self.vib_lift, self.vib_adapt),
         }
@@ -1340,54 +1349,14 @@ fn draw_ssd_impl(
             width: bw,
             height: bh,
         };
-        // BL5137 (owner/window-chrome-glass): chrome glass uses the cached heavily-blurred
-        // wallpaper backdrop (shared with BL5146 window bodies) instead of live frame blur.
-        // This ensures title bars, toolbars, status bars and tab strips never show readable
-        // text from windows behind, and looks identical on GPU, CPU (the test machine NVIDIA fallback)
-        // and VMs. Falls back to live blur when no wallpaper is loaded yet.
-        let (clip, blurred) = match super::backdrop_cache::get(w, h) {
-            Some(backdrop) => {
-                // Extract the chrome area from the full-output cached backdrop.
-                let cx = at.0.max(0) as u32;
-                let cy = at.1.max(0) as u32;
-                let cw = bw.min(w.saturating_sub(cx));
-                let ch = bh.min(h.saturating_sub(cy));
-                if cw == 0 || ch == 0 {
-                    // Chrome area outside output bounds — skip frost.
-                    let empty: std::sync::Arc<Vec<u8>> = std::sync::Arc::new(Vec::new());
-                    (crate::state::Rect { x: at.0, y: at.1, width: 0, height: 0 }, empty)
-                } else {
-                    let mut region = vec![0u8; (cw * ch * 4) as usize];
-                    for row in 0..ch {
-                        let src_off = (((cy + row) * w + cx) * 4) as usize;
-                        let dst_off = (row * cw * 4) as usize;
-                        region[dst_off..dst_off + (cw * 4) as usize]
-                            .copy_from_slice(&backdrop[src_off..src_off + (cw * 4) as usize]);
-                    }
-                    (
-                        crate::state::Rect { x: at.0.max(0), y: at.1.max(0), width: cw, height: ch },
-                        std::sync::Arc::new(region),
-                    )
-                }
-            }
-            None => {
-                // No wallpaper loaded yet (first frame after boot) — use solid desktop
-                // colour instead of blurring the live frame, so windows behind are never
-                // readable through chrome even before the wallpaper decodes.
-                let dc = super::desktop_colour();
-                let mut solid = vec![0u8; (bw * bh * 4) as usize];
-                for row in 0..bh {
-                    for col in 0..bw {
-                        let i = ((row * bw + col) * 4) as usize;
-                        solid[i] = dc[0];
-                        solid[i + 1] = dc[1];
-                        solid[i + 2] = dc[2];
-                        solid[i + 3] = 255;
-                    }
-                }
-                (area, std::sync::Arc::new(solid))
-            }
-        };
+        // BL5137 (owner/window-chrome-glass): chrome glass samples the cached heavily-blurred wallpaper backdrop (shared with
+        // BL5146 window bodies), never the live frame, so title bars, toolbars, status bars and tab strips never show readable text
+        // from windows behind. BL9002: the SAME backdrop and blur as the GPU chrome (gpu/mod.rs CHROME_BACKDROP_LAYER):
+        // `backdrop_cache::window_backdrop` (the wallpaper, or the shell's uniform surface colour while there is none, owner rule
+        // BL5147) blurred again at the window material's radius. The CPU used the desktop colour as its fallback and skipped the
+        // second blur, so the two paths framed the same title bar on different backdrops.
+        let backdrop = super::backdrop_cache::window_backdrop(w, h);
+        let (clip, blurred) = super::glass::blurred_region_cached((0x5Du64 << 56) | ws.id.0, &backdrop, w, h, area, wl.blur_radius * k);
         if clip.width == 0 || clip.height == 0 {
             // Nothing to frost — skip the rest of the frost path.
         } else {
@@ -4490,7 +4459,9 @@ mod bl1430_dark_window_background_tests {
             let gray = active[0] as f32 * 0.2126
                 + active[1] as f32 * 0.7152
                 + active[2] as f32 * 0.0722;
-            let expected: [u8; 3] = active.map(|v| (v as f32 * 0.6 + gray * 0.4).round() as u8);
+            // BL9053 (coordinator decision 12 Dec): the inactive lights are the neutral grey token, no longer the identity desaturated 40 %
+            let _ = gray;
+            let expected: [u8; 3] = super::inactive_control_grey(look.dark);
             assert_eq!(
                 look.ctl_inactive[i], expected,
                 "BL1334: {name} ctl_inactive must be 40% desaturated \

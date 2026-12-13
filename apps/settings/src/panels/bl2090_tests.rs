@@ -109,7 +109,7 @@ fn bl2090_real_pipewire_graph_zero_sources_none_selected_selected_and_unplugged(
     assert_eq!(zero.input_availability(), InputAvailability::None);
     let f = render(&zero);
     assert!(f.items.iter().any(|i| matches!(i, SoundItem::Helper(n, _, t) if n == "input" && t == "No input device detected")), "the recovery line");
-    assert!(!f.items.iter().any(|i| matches!(i, SoundItem::Action(..) | SoundItem::MeterBar(..))), "nothing to choose, no meter");
+    assert!(!f.items.iter().any(|i| matches!(i, SoundItem::Action(l, ..) if l == "Choose input device") || matches!(i, SoundItem::MeterBar(..))), "nothing to choose, no meter"); // BL9005: output rows keep their own Test actions
     assert!(!hits::all().iter().any(|h| matches!(h.act, Act::ChooseInputDevice(_) | Act::InputVolume { .. })));
 
     // 2: a source exists but none is the default (no session manager has chosen one): Choose input device, no slider or meter

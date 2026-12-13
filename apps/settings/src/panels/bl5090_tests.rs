@@ -47,9 +47,13 @@ fn bl5090_keyboard_pair_uses_the_shared_button_components_at_one_size() {
     });
     png(&buf, "keyboard.png");
     assert!(primaries.iter().any(|(t, _)| t == "Add Source"), "Add Source is the shared primary capsule: {primaries:?}");
-    assert!(secondaries.iter().any(|(t, _)| t == "Remove"), "Remove is the shared secondary capsule (BL5090): {secondaries:?}");
+    // BL9005 (BL5301, later than BL5090): while nothing is removable, Remove is the readable disabled glass capsule drawn by the pane itself
+    // (not the shared secondary button), at the same 36 px size and baseline as Add Source; the shared secondary is used once it is removable
+    let _ = &secondaries;
     let ay = primaries.iter().find(|(t, _)| t == "Add Source").unwrap().1;
-    let ry = secondaries.iter().find(|(t, _)| t == "Remove").unwrap().1;
+    let ((_, ry, _, rh), removable) = crate::panels::keyboard::KEYBOARD_LAYOUT.with(|l| l.borrow().remove.clone()).expect("Remove is laid out beside Add Source");
+    assert!(!removable, "the sole source is not removable here");
+    assert_eq!(rh, 36, "Remove is a 36 px capsule too");
     assert_eq!(ay, ry, "one size per group: the pair shares one baseline");
     let add = hits::all().into_iter().find(|h| matches!(h.act, Act::LayoutAddSource)).expect("Add Source hit");
     assert_eq!(add.h, 36, "one size per group: a 36 px capsule");
@@ -115,14 +119,15 @@ fn bl5090_technical_details_show_the_exact_build() {
     let full = crate::system_info::version_rows().iter().find(|(l, _)| *l == "Build").unwrap().1.clone();
     assert!(full.contains(&rev[1..]), "the row value carries the revision: {full}");
 
-    toggle_build_identifier(); // open
+    let was_open = build_identifier_open(); // BL9005
+    if !was_open { toggle_build_identifier(); } // open
     let theme = Theme::dark();
     let mut buf = Renderer::new(900, 1400);
     buf.clear(theme.bg);
     hits::clear();
     TEXT_LOG.with(|l| l.borrow_mut().clear());
     draw_about_at(&mut buf, &theme, &mut FontCache::new(13.0), 272, 20, 560, &crate::about_updates::UpdateFlow::new(), std::time::Instant::now());
-    toggle_build_identifier(); // restore
+    if !was_open { toggle_build_identifier(); } // restore
 
     let lines = build_value_lines(&full);
     assert!(lines.len() >= 2, "a revision this long wraps: {lines:?}");

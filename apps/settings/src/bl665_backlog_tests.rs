@@ -37,32 +37,18 @@ fn bl665_backlogged_wayland_connection_still_renders_the_display_pane() {
         let mut font = FontCache::new(13.0);
         state.draw_active_panel(&mut frame, &theme, &mut font, 272, 16, 976);
         let controls = hits::all();
-        let resolution = controls
+        // BL9005 (BL5180): the Resolution row is gone; the published mode shows as the Refresh Rate dropdown ("120 Hz") of the one monitor
+        let refresh = controls
             .iter()
-            .find(|hit| hit.act == Act::Resolution)
-            .expect("the real pane must paint its resolution control");
-        assert!(controls
-            .iter()
-            .any(|hit| hit.act == Act::RefreshCycle("BL665-queue".into())));
+            .find(|hit| hit.act == Act::RefreshCycle("BL665-queue".into()))
+            .expect("the real pane must paint its refresh control from the published mode");
         assert!(controls.iter().any(|hit| hit.act == Act::NightLight));
         let mut expected = Renderer::new(1280, 1080);
         expected.clear(theme.bg);
-        let control_y =
-            resolution.y + (resolution.h as i32 - sankasi_toolkit::controls::CONTROL_H) / 2;
-        sankasi_toolkit::controls::draw_dropdown(
-            &mut expected,
-            &theme,
-            &mut font,
-            resolution.x,
-            control_y,
-            resolution.w,
-            "1440\u{d7}900", // BL4390: the rate has its own row; the dropdown shows the bare resolution
-            false,
-            false,
-        );
+        crate::panels::dd28(&mut expected, &theme, &mut font, refresh.x, refresh.y, refresh.w as i32, "120 Hz", false, false);
         let mut ink = 0;
-        for y in control_y + 4..control_y + sankasi_toolkit::controls::CONTROL_H - 4 {
-            for x in resolution.x + 8..resolution.x + resolution.w as i32 - 24 {
+        for y in refresh.y + 6..refresh.y + crate::panels::DISPLAY_ROW_H - 6 {
+            for x in refresh.x + 6..refresh.x + refresh.w as i32 - 6 {
                 let index = (y * 1280 + x) as usize;
                 assert_eq!(frame.pixels()[index], expected.pixels()[index],
                         "the fallback must draw the actual published mode, not a blank or invented value");

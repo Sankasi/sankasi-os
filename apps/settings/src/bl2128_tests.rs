@@ -190,12 +190,14 @@ fn bl2147_the_network_pane_configure_action_uses_text_action_at_4_5_to_1() {
         }
         let bg = *counts.iter().max_by_key(|(_, n)| **n).unwrap().0;
         let ink = px.into_iter().max_by_key(|c| (0..3).map(|i| (c[i] as i32 - bg[i] as i32).abs()).sum::<i32>()).unwrap();
-        // BL4045: Configure is on the status card now, so its ink is text_action tuned to read on the card's fill (the token itself where it already does)
-        assert_eq!(ink, crate::panels::action_ink_on_card(&theme, false), "{name}: the full-coverage text pixels are exactly the action ink on the card");
+        // BL9005 (BL5419, later than BL2147/BL4045): Configure is a glass capsule (accent at 0.85 over the surface) and its label is accent_fg:
+        // the full-coverage text pixels are exactly that ink, and it is neither the plain accent nor the link role
+        assert_eq!(ink, theme.token("accent_fg").unwrap_or([255, 255, 255]), "{name}: the label is the accent foreground on the capsule");
         assert_ne!(ink, theme.token("accent").unwrap(), "{name}: not the accent");
         assert_ne!(ink, theme.text_link(), "{name}: not the link role");
         let _ = &theme;
         let ratio = sankasi_ui::theme::contrast(ink, bg);
-        assert!(ratio >= 4.5, "{name}: Configure ink {ink:?} measures {ratio:.2}:1 against {bg:?} (card raised {:?}, panel {:?}), below 4.5:1", sankasi_toolkit::controls::raised(&theme), theme.panel);
+        // BL9034: the 4.5:1 rule stands on the painted pair
+        assert!(ratio >= 4.5, "{name}: Configure ink {ink:?} measures {ratio:.2}:1 against the capsule {bg:?}, below 4.5:1");
     }
 }

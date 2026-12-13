@@ -9,7 +9,7 @@
 #   down [1|2]           stop the VM(s)
 #   reset [1|2]          throw away everything since the snapshot: new empty overlay + restore RAM state (target: under 30 s)
 #   install <debs-dir> [1|2]   copy the *.deb files (not dbgsym) into the VM and install them, then restart the session
-#   tour <out-dir> [1|2] run tools/pc3/screen-tour.sh inside the VM and copy the PNGs back to <out-dir>/vmN/
+#   tour <out-dir> [1|2] run tools/pc3/screen-tour.sh inside the VM and copy the PNGs back to <out-dir>/vmN/ (TOUR_STEPS=id1,id2 runs only those steps)
 #   shot <n> <file.png>  a screenshot of VM n
 #   status               what is running
 #   ssh <n> [cmd...]     a shell (or one command) in VM n
@@ -231,6 +231,8 @@ cmd_tour() {
         mkdir -p "$out/vm$n"
         (
             vssh "$n" 'rm -rf ~/pc3-tools ~/tour' && vscp "$n" -r "$REPO/tools/pc3" "$VMUSER@127.0.0.1:pc3-tools" &&
+            # TOUR_STEPS="id1,id2": only those steps, in manifest order (fast iterations on the steps that failed)
+            { [ -z "${TOUR_STEPS:-}" ] || vssh "$n" "python3 -c 'import json,sys; ids=set(sys.argv[1].split(\",\")); p=\"pc3-tools/tour-manifest.json\"; m=json.load(open(p)); m[\"steps\"]=[s for s in m[\"steps\"] if s[\"id\"] in ids]; json.dump(m,open(p,\"w\"))' '$TOUR_STEPS'"; } &&
             # the key and pointer daemons need a few seconds to settle after uinput appears; the tour only waits three, so start them first
             vssh "$n" 'sudo touch /etc/sankasi/test-vm; cd ~/pc3-tools && (setsid nohup sudo -n ./sk-press --serve >/dev/null 2>&1 &); (setsid nohup sudo -n ./sk-click.py --serve >/dev/null 2>&1 &); for i in $(seq 1 80); do [ -S /tmp/sk-keyd.sock ] && [ -S /tmp/sk-clickd.sock ] && exit 0; sleep 0.5; done; exit 0' &&
             vssh "$n" 'cd ~/pc3-tools && TOUR_UID=$(id -u) TOUR_USER=$(id -un) TOUR_HOME=$HOME bash screen-tour.sh' > "$out/vm$n/tour.log" 2>&1

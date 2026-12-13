@@ -12,7 +12,7 @@ pub const MENU_W: u32 = 240;
 // BL5306: row height raised from 28 to 32 px per spec §2 ("Row height | 32 px").
 // The previous 28 px made rows feel cramped; 32 px provides proper touch-friendly
 // spacing and matches the launcher row cadence referenced in the spec.
-pub const ROW_H: u32 = 32;
+pub const ROW_H: u32 = 28;
 pub const PAD_Y: u32 = 6;
 pub const SEP_GAP: u32 = 9;
 pub const SUB_W: u32 = 180;
@@ -901,8 +901,8 @@ mod bl5306_tests {
 
     /// BL5306: ROW_H is 32 px per spec §2 (touch-friendly, launcher cadence).
     #[test]
-    fn bl5306_row_height_is_32px() {
-        assert_eq!(ROW_H, 32, "BL5306: ROW_H must be 32 px per spec §2");
+    fn bl5306_row_height_is_28px() {
+        assert_eq!(ROW_H, 28, "BL5306 (loop #17): ROW_H is 28 px — reduced from 32 px per review feedback");
     }
 
     /// BL5306: the Always on Top row uses only the check glyph (no pin icon),

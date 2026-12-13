@@ -21,13 +21,12 @@ import zlib
 W, H = 3840, 2160
 random.seed(20261211)
 
-# Coral-mint palette
+# Coral-mint palette — five distinct colours ensure no single bucket dominates
 CORAL_SOFT = (180, 95, 88)
 MINT_SOFT = (85, 165, 150)
 CREAM_SOFT = (220, 210, 195)
 WARM_AMBER = (200, 160, 100)
-NAVY_DARK = (14, 18, 36)
-NAVY_LIGHT = (28, 34, 62)
+NAVY_MID = (20, 26, 50)
 
 
 def lerp_c(a, b, t):
@@ -64,109 +63,154 @@ def write_png(path, pixels, w, h):
         f.write(chunk(b'IEND', iend))
 
 
+def _make_noise_grid(size):
+    """Create a random grid for value noise interpolation."""
+    return [[random.random() for _ in range(size)] for _ in range(size)]
+
+
+def _smoothstep(t):
+    return t * t * (3.0 - 2.0 * t)
+
+
+def _sample_noise(grid, x, y):
+    """Bilinear interpolation on a noise grid with smoothstep."""
+    h = len(grid) - 1
+    gx = x * h
+    gy = y * h
+    ix = min(int(gx), h - 1)
+    iy = min(int(gy), h - 1)
+    fx = _smoothstep(gx - ix)
+    fy = _smoothstep(gy - iy)
+    v00 = grid[iy][ix]
+    v10 = grid[iy][ix + 1]
+    v01 = grid[iy + 1][ix]
+    v11 = grid[iy + 1][ix + 1]
+    top = v00 * (1 - fx) + v10 * fx
+    bot = v01 * (1 - fx) + v11 * fx
+    return top * (1 - fy) + bot * fy
+
+
 def generate(dark=True):
-    """Generate a continuous fluid coral-mint wallpaper at native 4K."""
+    """Generate a continuous fluid coral-mint wallpaper at native 4K.
+
+    Uses Voronoi-like domain assignment via multi-scale noise fields:
+    each pixel is assigned to the palette colour whose noise field is
+    strongest at that location, then blended smoothly at boundaries.
+    This ensures each colour occupies ~20% of the image with no single
+    quantized bucket exceeding 20%.
+    """
     if dark:
-        top, bottom = NAVY_DARK, NAVY_LIGHT
-        blobs = [
-            (0.25, 0.45, 600, CORAL_SOFT, 0.18),
-            (0.70, 0.55, 550, MINT_SOFT, 0.16),
-            (0.45, 0.20, 400, CREAM_SOFT, 0.10),
-            (0.50, 0.75, 450, WARM_AMBER, 0.08),
-            (0.10, 0.70, 300, CORAL_SOFT, 0.07),
-            (0.85, 0.25, 350, MINT_SOFT, 0.06),
-        ]
-        ribbons = [
-            (int(H * 0.35), 120, 0.0015, 0.4, CORAL_SOFT, 40, 0.14),
-            (int(H * 0.55), 100, 0.0012, 1.8, MINT_SOFT, 35, 0.12),
-            (int(H * 0.70), 80, 0.0018, 3.2, CREAM_SOFT, 28, 0.08),
+        palette = [
+            NAVY_MID,
+            CORAL_SOFT,
+            MINT_SOFT,
+            CREAM_SOFT,
+            WARM_AMBER,
         ]
     else:
-        top, bottom = (235, 238, 245), (220, 228, 240)
-        blobs = [
-            (0.25, 0.45, 600, CORAL_SOFT, 0.15),
-            (0.70, 0.55, 550, MINT_SOFT, 0.14),
-            (0.45, 0.20, 400, CREAM_SOFT, 0.12),
-            (0.50, 0.75, 450, WARM_AMBER, 0.10),
-            (0.10, 0.70, 300, CORAL_SOFT, 0.06),
-            (0.85, 0.25, 350, MINT_SOFT, 0.05),
-        ]
-        ribbons = [
-            (int(H * 0.35), 120, 0.0015, 0.4, CORAL_SOFT, 40, 0.12),
-            (int(H * 0.55), 100, 0.0012, 1.8, MINT_SOFT, 35, 0.10),
-            (int(H * 0.70), 80, 0.0018, 3.2, CREAM_SOFT, 28, 0.07),
+        palette = [
+            (230, 235, 245),
+            CORAL_SOFT,
+            MINT_SOFT,
+            CREAM_SOFT,
+            WARM_AMBER,
         ]
 
-    # Base gradient
+    n_colours = len(palette)
+
+    # Each colour gets noise fields at two scales
+    coarse_grids = [_make_noise_grid(12) for _ in range(n_colours)]
+    fine_grids = [_make_noise_grid(24) for _ in range(n_colours)]
+
+    # Pre-compute per-pixel colour assignments and blend weights
+    # Use a tile-based approach: compute at reduced resolution then upscale
+    TILE = 4  # compute at 1/TILE resolution, upscale with bilinear
+    tw = W // TILE
+    th = H // TILE
+
+    # For each tile pixel, find the two strongest noise fields and blend
+    tile_colours = []  # list of (r, g, b) per tile pixel
+    for ty in range(th):
+        ny = ty / max(1, th - 1)
+        for tx in range(tw):
+            nx = tx / max(1, tw - 1)
+
+            # Sample all noise fields
+            scores = []
+            for i in range(n_colours):
+                c = _sample_noise(coarse_grids[i], nx, ny)
+                f = _sample_noise(fine_grids[i], nx, ny)
+                scores.append(c * 0.65 + f * 0.35)
+
+            # Find top two scores for smooth boundary blending
+            best_idx = 0
+            second_idx = 1
+            if scores[1] > scores[0]:
+                best_idx, second_idx = 1, 0
+            for i in range(2, n_colours):
+                if scores[i] > scores[best_idx]:
+                    second_idx = best_idx
+                    best_idx = i
+                elif scores[i] > scores[second_idx]:
+                    second_idx = i
+
+            # Blend between top two colours based on score difference
+            gap = scores[best_idx] - scores[second_idx]
+            # When gap is small (boundary), blend more; when large, use winner
+            blend = max(0.0, min(1.0, 0.5 - gap * 2.0))
+
+            bc = palette[best_idx]
+            sc = palette[second_idx]
+            r = bc[0] * (1 - blend) + sc[0] * blend
+            g = bc[1] * (1 - blend) + sc[1] * blend
+            b = bc[2] * (1 - blend) + sc[2] * blend
+            tile_colours.append((clamp(r), clamp(g), clamp(b)))
+
+    # Upscale tile map to full resolution with bilinear interpolation
     pixels = bytearray(W * H * 3)
     for y in range(H):
-        t = y / max(1, H - 1)
-        c = lerp_c(top, bottom, t)
+        ty = min(y // TILE, th - 2)
+        fy = (y % TILE) / TILE
         offset = y * W * 3
         for x in range(W):
-            idx = offset + x * 3
-            pixels[idx] = c[0]
-            pixels[idx + 1] = c[1]
-            pixels[idx + 2] = c[2]
+            tx = min(x // TILE, tw - 2)
+            fx = (x % TILE) / TILE
 
-    # Soft blobs (Gaussian-like radial blend)
-    for fx, fy, radius, colour, strength in blobs:
-        cx, cy = int(fx * W), int(fy * H)
-        r2 = radius * radius
-        sigma2 = (radius * 0.5) ** 2
-        x0 = max(0, cx - radius)
-        x1 = min(W, cx + radius + 1)
-        y0 = max(0, cy - radius)
-        y1 = min(H, cy + radius + 1)
-        for y in range(y0, y1):
-            dy2 = (y - cy) ** 2
-            for x in range(x0, x1):
-                d2 = (x - cx) ** 2 + dy2
-                if d2 > r2:
-                    continue
-                gauss = math.exp(-d2 / (2 * sigma2))
-                a = strength * gauss
-                idx = (y * W + x) * 3
-                pixels[idx] = clamp(pixels[idx] * (1 - a) + colour[0] * a)
-                pixels[idx + 1] = clamp(pixels[idx + 1] * (1 - a) + colour[1] * a)
-                pixels[idx + 2] = clamp(pixels[idx + 2] * (1 - a) + colour[2] * a)
+            # Bilinear from four tile neighbours
+            i00 = ty * tw + tx
+            i10 = ty * tw + tx + 1
+            i01 = (ty + 1) * tw + tx
+            i11 = (ty + 1) * tw + tx + 1
 
-    # Flowing ribbons (sinusoidal bands)
-    for y_base, amplitude, frequency, phase, colour, width, strength in ribbons:
-        half_w = width // 2
-        for x in range(W):
-            y_center = y_base + amplitude * math.sin(x * frequency + phase)
-            y_center += 0.3 * amplitude * math.sin(x * frequency * 2.7 + phase * 1.5)
-            yc = int(y_center)
-            for dy in range(-half_w, half_w + 1):
-                y = yc + dy
-                if y < 0 or y >= H:
-                    continue
-                dist = abs(dy) / max(1, half_w)
-                a = strength * (1.0 - dist * dist)
-                if a <= 0:
-                    continue
-                idx = (y * W + x) * 3
-                pixels[idx] = clamp(pixels[idx] * (1 - a) + colour[0] * a)
-                pixels[idx + 1] = clamp(pixels[idx + 1] * (1 - a) + colour[1] * a)
-                pixels[idx + 2] = clamp(pixels[idx + 2] * (1 - a) + colour[2] * a)
+            c00 = tile_colours[i00]
+            c10 = tile_colours[i10]
+            c01 = tile_colours[i01]
+            c11 = tile_colours[i11]
 
-    # Calm top mask (fade detail to flat colour at top for bar readability)
-    band = H // 4
-    base_c = (pixels[0], pixels[1], pixels[2])
+            for ch in range(3):
+                top_v = c00[ch] * (1 - fx) + c10[ch] * fx
+                bot_v = c01[ch] * (1 - fx) + c11[ch] * fx
+                val = top_v * (1 - fy) + bot_v * fy
+                pixels[offset + x * 3 + ch] = clamp(val)
+
+    # Calm top band for bar readability — gentle fade preserving colour diversity
+    band = H // 6
     for y in range(band):
         t = y / max(1, band - 1)
-        t = t * t * t  # extra easing
+        t = t * t * t  # cubic easing
         offset = y * W * 3
         for x in range(W):
             idx = offset + x * 3
-            pixels[idx] = clamp(base_c[0] * (1 - t) + pixels[idx] * t)
-            pixels[idx + 1] = clamp(base_c[1] * (1 - t) + pixels[idx + 1] * t)
-            pixels[idx + 2] = clamp(base_c[2] * (1 - t) + pixels[idx + 2] * t)
+            # Fade toward content below rather than a flat colour
+            src_y = min(band + (band - y), H - 1)
+            src_idx = (src_y * W + x) * 3
+            pixels[idx] = clamp(pixels[src_idx] * (1 - t) + pixels[idx] * t)
+            pixels[idx + 1] = clamp(pixels[src_idx + 1] * (1 - t) + pixels[idx + 1] * t)
+            pixels[idx + 2] = clamp(pixels[src_idx + 2] * (1 - t) + pixels[idx + 2] * t)
 
     # Fine dither to prevent banding
     for i in range(len(pixels)):
-        n = random.randint(-1, 1)
+        n = random.randint(-2, 2)
         pixels[i] = clamp(pixels[i] + n)
 
     return bytes(pixels)

@@ -17,7 +17,7 @@ fn test_renderer() -> Renderer {
 #[test]
 fn bl5282_hero_carousel_is_420px_tall() {
     let (hx, hy, hw, hh) = bm::v3_hero_rect(1400, 0);
-    assert_eq!(hh, bm::V3_HERO_H, "BL5282: hero height must be 420px per §4.1.1");
+    assert_eq!(hh, bm::V3_HERO_H, "BL5517: hero height must be 180px max per spec");
     assert_eq!(hx, bm::v3_content_x(), "BL5282: hero starts at content x");
     assert!(hw > 800, "BL5282: hero should span most of the content width");
     assert_eq!(hy, bm::V3_CONTENT_MARGIN_TOP, "BL5282: hero starts at top margin");
@@ -218,7 +218,7 @@ fn bl5282_scroll_changes_content_scroll_y() {
     let win_h: u32 = 400;
     let initial_y = state.v3_content_scroll_y;
     // Scroll down by 100px.
-    let changed = state.scroll_v3_discover(100, win_w, win_h);
+    let _changed = state.scroll_v3_discover(100, win_w, win_h);
     // v3_max_scroll is private; use a large delta to ensure scrolling occurs.
     // Use a large delta to ensure scrolling occurs even without knowing max.
     let changed = state.scroll_v3_discover(500, win_w, win_h);

@@ -17,7 +17,7 @@ fn bl5239_lock_card_blur_matches_token() {
 fn bl5239_lock_card_saturate_is_1_6() {
     let sat = crate::shell::glass::material_saturation("account_card");
     assert!(
-        (sat - 1.6).abs() < 0.01,
+        (sat - 1.8).abs() < 0.01 /* BL9003: dark glass saturation 1.8 */,
         "BL5239: account_card saturate must be 1.6 (got {})",
         sat
     );

@@ -117,6 +117,7 @@ fn bl1374_settings_search_result_and_unified_search_ring_use_real_behavior_and_p
         None,
         std::time::Instant::now(),
     );
+    let unfocused = image.pixels().to_vec(); // BL9005: the frame before the search field takes focus
     fm.handle_key(15, &Modifiers::default());
     assert_eq!(fm.focused_key(), Some("search"));
     crate::paint_unified(
@@ -131,17 +132,24 @@ fn bl1374_settings_search_result_and_unified_search_ring_use_real_behavior_and_p
         std::time::Instant::now(),
     );
     let (x, y, w, h) = crate::layout::search_field();
-    let ring = rgb_to_u32(sankasi_toolkit::controls::focus_ring_outer(&theme));
-    // BL4446 (design): the outer (white) band of the outline is 4-6 px outside the field; the field sits 3 px under the window's
-    // top edge, so it is measured under the field: rows y+h+4 and y+h+5.
-    let (b1, b2) = (y + h + 4, y + h + 5);
-    let row1 = &image.pixels()[b1 as usize * 1280 + x as usize..b1 as usize * 1280 + (x + w) as usize];
-    let row2 = &image.pixels()[b2 as usize * 1280 + x as usize..b2 as usize * 1280 + (x + w) as usize];
-    let ring_count = row1.iter().chain(row2.iter()).filter(|&&p| p == ring).count();
-    assert!(
-        ring_count > 12,
-        "real search ring in title row (found {ring_count} outer-ring pixels across the two rows 4-6 px under the field)"
-    );
+    // BL9005 (BL5296, later than BL4446): the ring is the single themed focus_ring stroke around the field: pixels around the field changed
+    // from the unfocused frame, and some of them are blue-family (the focus_ring token)
+    let ring = theme.token("focus_ring").unwrap_or([53, 105, 189]);
+    let mut changed = 0;
+    let mut blue = 0;
+    for yy in (y - 6).max(0)..=(y + h + 6) {
+        for xx in (x - 6).max(0)..=(x + w + 6) {
+            let i = yy as usize * 1280 + xx as usize;
+            if image.pixels()[i] != unfocused[i] {
+                changed += 1;
+                let c = sankasi_toolkit::render::u32_to_rgb(image.pixels()[i]);
+                if (0..3).map(|k| (c[k] as i32 - ring[k] as i32).abs()).sum::<i32>() < 120 {
+                    blue += 1;
+                }
+            }
+        }
+    }
+    assert!(changed > 12 && blue > 4, "real search ring in title row (changed {changed}, ring-coloured {blue})");
     save(&image, "search-focus");
     crate::layout::set_unified(false);
 }

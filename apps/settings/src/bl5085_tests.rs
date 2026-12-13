@@ -147,7 +147,7 @@ fn bl5085_the_content_plane_is_its_own_translucent_glass_layer() {
 
     // The content plane (right of the sidebar, below the title row, above the footer band,
     // in a quiet spot with no card) now carries real alpha at the BACKING_CONTENT strength.
-    let plane_alpha = alpha(at(1270, 400));
+    let plane_alpha = alpha(at(1250, 400)); // BL9005: x 1270 is the always-visible scrollbar thumb (BL3989)
     assert!(
         plane_alpha > 0 && plane_alpha < 255,
         "BL5085: the content plane must be a translucent glass layer, not matte or clear (alpha {plane_alpha})"

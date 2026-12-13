@@ -605,7 +605,8 @@ fn bl387_private_udisks_plug_mount_eject_and_idle_sidebar_pixels() {
         focus.fm.focus_visible = true;
         focus.draw_focus_ring(&mut matte, &theme);
         let colour = sankasi_toolkit::render::rgb_to_u32(
-            sankasi_toolkit::controls::focus_ring_outer(&theme),
+            // BL5228 / BL5418 (newer than BL4446): one 2 px stroke in focus_ring_color
+            sankasi_toolkit::controls::focus_ring_color(&theme),
         );
         let mut ring = Vec::new();
         // BL4446: the outline is outside the control, within FOCUS_OUTLINE_EXTENT of it

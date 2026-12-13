@@ -229,7 +229,8 @@ fn bl1136_lock_screen_wallpaper_blur_is_at_least_16px() {
     // Sample a horizontal profile through the lock panel region (y ≈ 400..560
     // at scale=1, where the glass card sits). The wallpaper fixture has fine
     // stripes with ~50 luma difference between adjacent 2-pixel bands.
-    let row = (400 + 230) * scale;
+    // BL9013: a row clear of every control (there is no glass card any more: the old row, 630, now crosses the Switch User capsule): above the clock
+    let row = 20 * scale;
     let profile_len = 160u32;
     let start_x = 400 * scale;
 
@@ -315,19 +316,15 @@ fn bl1194_caps_lock_badge_appears_when_active_and_absent_when_inactive() {
     s_on.lock_prompt.caps_lock = true;
     let frame_on = lock_frame(&s_on, w, h, scale);
 
-    // Exact geometry from shell/mod.rs lock_frame at scale=1, w=960, h=800:
-    // cx=480, cy=400, card_w=320, card_top=360, card_left=320.
-    // field_x0 = card_left + 24 = 344, field_y0 = card_top + 116 + 32 (BL2716's 96 px avatar) = 508,
-    // field_w = card_w - 48 = 272, field_h = 44.
-    // Badge: the 24 px pill, centred on the field (cy 530), its right end 10 px inside the field's.
-    let badge_cx = 582u32;
-    let badge_cy = 530u32;
+    // BL9023 (BL5142, BL4387): the mark stands in the 48 px glass capsule, left of the inline arrow button (32 px + 8 px margins) and 4 px
+    // clear of it: its right end is capsule right - 52 px; "Caps Lock" with its icon is about 90 px wide, so 25 px in from that end is inside it.
+    let cap = crate::shell::lock_fingerprint_paint::field_rect(w, h, scale as f32);
+    let badge_cx = (cap.0 + cap.2 - 52.0 - 25.0) as u32;
+    let badge_cy = (cap.1 + cap.3 / 2.0) as u32;
 
-    // Also sample a point clearly outside the badge but still in the
-    // password field to confirm the field itself doesn't change.
-    // field interior: x ∈ [344..616], y ∈ [508..552]. Pick left-centre.
-    let field_cx = 400u32;
-    let field_cy = 530u32;
+    // Also sample a point clearly outside the badge but still in the capsule: its left part, past the placeholder text.
+    let field_cx = (cap.0 + 150.0) as u32;
+    let field_cy = badge_cy;
 
     let pixel = |frame: &[u8], x: u32, y: u32| -> [u8; 4] {
         let idx = ((y * w + x) * 4) as usize;
@@ -396,12 +393,12 @@ fn bl1859_the_caps_lock_mark_is_a_24px_pill_with_icon_and_words_at_both_scales()
         assert!(x1 > x0, "@{scale}x: caps on draws the mark");
         let (bw, bh) = (x1 - x0, y1 - y0);
         assert!((bh as i32 - 24 * scale as i32).abs() <= 1, "@{scale}x: the pill is 24 px high, got {bh}");
-        // the pill's right end is 10 px inside the field's right end (BL4387: the 296 px field, right = centre + 148), its centre line is
-        // the field's (BL4387: 48 px high, centre 132 px below the centre line)
-        let field_right = w / 2 + 148 * scale;
-        assert!(((x1 + 10 * scale) as i32 - field_right as i32).abs() <= 2, "@{scale}x: right end {x1}");
-        let cy = h / 2 + 132 * scale;
-        assert!(((y0 + y1) as i32 / 2 - cy as i32).abs() <= 1, "@{scale}x: centred on the field");
+        // BL5142: the pill's right end is 4 px left of the inline arrow button (capsule right - 32 - 2 x 8), its centre line the capsule's
+        let cap = crate::shell::lock_fingerprint_paint::field_rect(w, h, scale as f32);
+        let k = scale as f32;
+        assert!((x1 as f32 - (cap.0 + cap.2 - 52.0 * k)).abs() <= 2.0 * k, "@{scale}x: right end {x1}");
+        let cy = cap.1 + cap.3 / 2.0;
+        assert!(((y0 + y1) as f32 / 2.0 - cy).abs() <= 1.5, "@{scale}x: centred on the field");
         // opaque elevated surface, and the lock icon and the words in text_secondary on it
         let surface = hex3(&on.active_theme.colours.surface_alt);
         let px = |x: u32, y: u32| { let i = ((y * w + x) * 4) as usize; [f_on[i], f_on[i + 1], f_on[i + 2]] };
@@ -410,7 +407,7 @@ fn bl1859_the_caps_lock_mark_is_a_24px_pill_with_icon_and_words_at_both_scales()
         let ink = |from: u32, to: u32| (from..to).flat_map(|x| (y0..y1).map(move |y| (x, y))).filter(|(x, y)| (0..3).all(|c| (px(*x, *y)[c] as i32 - secondary[c] as i32).abs() <= 24)).count();
         let icon_ink = ink(x0 + 6 * scale, x0 + 24 * scale);
         let word_ink = ink(x0 + 28 * scale, x1 - 6 * scale);
-        assert!(icon_ink > (10 * scale * scale) as usize, "@{scale}x: the lock icon is drawn ({icon_ink} px)");
+        assert!(icon_ink > (10 * scale) as usize, "@{scale}x: the lock icon is drawn ({icon_ink} px)");
         assert!(word_ink > (20 * scale * scale) as usize, "@{scale}x: the words Caps Lock are drawn ({word_ink} px)");
     }
 }

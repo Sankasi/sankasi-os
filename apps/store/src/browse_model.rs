@@ -642,9 +642,9 @@ pub const V3_HERO_ARROW: i32 = 32;
 
 /// The hero's install-state button (right of the text block, level with the app icon's upper half).
 pub fn v3_hero_button_rect(window_w: u32, scroll_y: i32) -> (i32, i32, i32, i32) {
-    let (hx, hy, hw, hh) = v3_hero_rect(window_w, scroll_y);
+    let (hx, hy, _hw, hh) = v3_hero_rect(window_w, scroll_y);
     // BL5604: under the title block on the left of the feature card
-    (hx + V3_HERO_PAD, hy + hh - 64 - V3_HERO_BTN_H, V3_HERO_BTN_W, V3_HERO_BTN_H)
+    (hx + V3_HERO_PAD, hy + hh - 84 - V3_HERO_BTN_H, V3_HERO_BTN_W, V3_HERO_BTN_H)
 }
 
 /// The hero's previous and next arrows (shown when there is more than one slide).
@@ -688,11 +688,16 @@ pub fn v3_card_fully_visible(card_x: i32, card_w: i32, window_w: u32) -> bool {
 // BL5294: reduced from 420 px so the hero + editorial + first shelf fit
 // within the initial viewport at standard pane sizes, preventing the lower
 // thumbnail strip from being clipped by the footer region.
-pub const V3_HERO_H: i32 = 320;
+pub const V3_HERO_H: i32 = 180; // BL5517: reduced from 256 to max 180px per spec
+// BL9008 (loop 63, 12-store-grid): a compact banner, at most 280 logical px tall (was 320 and mostly empty), so the shelves under it are visible.
 
 /// Medium card dimensions per store-v3.md §5.2.1.
 pub const V3_MEDIUM_CARD_W: i32 = 220;
-pub const V3_MEDIUM_CARD_H: i32 = 280;
+// BL5294 (loop #16): increased from 280 to 310 px so the metadata zone has
+// adequate vertical space for name, two-line description, and source/button
+// row without crowding. The extra 30 px prevents text elements from
+// competing for space in the bottom half of the card.
+pub const V3_MEDIUM_CARD_H: i32 = 310;
 /// Screenshot zone height within medium card per §5.2.2.
 pub const V3_MEDIUM_SCREENSHOT_H: i32 = 140;
 
@@ -708,7 +713,7 @@ pub const V3_CATEGORY_TILE_H: i32 = 120;
 /// Editorial story card height per store-v3.md §4.2.2.
 // BL5294: reduced from 200 px so editorial stories consume less vertical
 // space, keeping the first shelf of thumbnails within the initial viewport.
-pub const V3_EDITORIAL_CARD_H: i32 = 160;
+pub const V3_EDITORIAL_CARD_H: i32 = 128; // BL9025 (loop 65): was 160, mostly empty
 
 /// Shelf title row height per store-v3.md §4.3.1.
 pub const V3_SHELF_TITLE_H: i32 = 36;
@@ -730,8 +735,18 @@ pub const V3_DOT_HIT: i32 = 20;
 
 /// Content area margins per §2.2.
 pub const V3_CONTENT_MARGIN_TOP: i32 = 8;
-pub const V3_CONTENT_MARGIN_BOTTOM: i32 = 12;
+/// BL5293 VERIFY FAIL fix: increased from 12 to 48 so lower content and
+/// status text do not crowd the viewport boundary. The previous 12px left
+/// shelf cards and category tiles flush against the bottom edge with no
+/// breathing room for the scroll cue or safe-area insets.
+pub const V3_CONTENT_MARGIN_BOTTOM: i32 = 48;
 pub const V3_CONTENT_MARGIN_RIGHT: i32 = 12;
+
+/// BL9008: the scroll cue (a 32 px round chevron) at the bottom centre of the content area of a window `window_w` x `window_h`.
+pub fn v3_scroll_cue_rect(window_w: u32, window_h: u32) -> (i32, i32, i32, i32) {
+    let cx = v3_content_x() + v3_content_w(window_w) / 2;
+    (cx - 16, window_h as i32 - 28 - 12 - 32, 32, 32)
+}
 
 /// The x origin of the content area (sidebar + gutter).
 pub fn v3_content_x() -> i32 {
@@ -887,7 +902,7 @@ mod bl5190_tests {
     /// enlarged 10 px size, with hit targets centred on each dot.
     #[test]
     fn bl5190_hero_dot_rect_uses_enlarged_size() {
-        let ((dx, _dy, dw, dh), (_hx, _hy, hw, hh)) = v3_hero_dot_rect(0, 3, 1200, 0);
+        let ((_dx, _dy, dw, dh), (_hx, _hy, hw, hh)) = v3_hero_dot_rect(0, 3, 1200, 0);
         assert_eq!(dw, V3_DOT_SIZE, "BL5190: dot width must equal V3_DOT_SIZE ({V3_DOT_SIZE})");
         assert_eq!(dh, V3_DOT_SIZE, "BL5190: dot height must equal V3_DOT_SIZE ({V3_DOT_SIZE})");
         assert_eq!(hw, V3_DOT_HIT, "BL5190: hit target width must equal V3_DOT_HIT");

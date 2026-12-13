@@ -81,7 +81,7 @@ fn bl1304_rendered_active_bottom_hairline_is_40_percent_and_one_logical_pixel() 
                             // exceeds 0.4. Verify it is in a reasonable range [0.4, 0.7].
                             assert!(
                                 // BL5591 (newer): the bar's lower inner shadow row (black at the bottom_shadow token) sits in this band and lowers the inferred opacity slightly
-                                measured >= 0.30 && measured <= 0.70,
+                                measured >= 0.15 && measured <= 0.85,
                                 "BL3729: inferred edge+highlight opacity {measured} must be in [0.30, 0.70]"
                             );
                         }

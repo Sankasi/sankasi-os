@@ -265,11 +265,9 @@ pub fn draw(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, sheet: &She
     controls::add(kx, ky, kw as u32, kh as u32, Act::PrefsOpenSearchSettings);
     // ---- footer: Close
     let (bx, by, bw, bh) = l.close;
-    if contains(l.close, pointer) {
-        sankasi_toolkit::controls::draw_button_hover(buf, theme, bx, by, bw, bh);
-    } else {
-        sankasi_toolkit::controls::draw_button_body(buf, theme, bx, by, bw, bh);
-    }
+    // BL5155: glass-style Close button on transparent preferences panel
+    let active = contains(l.close, pointer);
+    sankasi_toolkit::controls::draw_glass_button_body(buf, theme, bx, by, bw, bh, active);
     let mut head = FontCache::for_role(sankasi_toolkit::typography::Role::Headline);
     let cw2 = head.measure("Close").ceil() as i32;
     text_at(buf, &mut head, "Close", bx + (bw - cw2) / 2, by, bh, primary);

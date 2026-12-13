@@ -567,7 +567,30 @@ pub fn draw_focus_ring_themed(buf: &mut Renderer, x: f32, y: f32, w: f32, h: f32
         crate::controls::focus_ring_color(theme)
     };
     let ring_radius = (radius.max(0.0).min(w / 2.0).min(h / 2.0) - inset).max(band);
+    // BL5519 (astra29/settings-focus-ring): 2 px inset stroke in focus_ring token colour
+    // per card-glass §4.4 — the primary keyboard focus indicator.
     draw_rounded_ring_rect(buf, x + inset, y + inset, w - 2.0 * inset, h - 2.0 * inset, ring_radius, band, ring_colour);
+    // BL5519: accent-coloured inner edge (1 px) inside the focus ring for
+    // additional visual definition against matte surfaces. Uses the accent
+    // token directly so it matches the system accent colour family.
+    let accent = theme.token("accent").unwrap_or(theme.accent);
+    let inner_inset = inset + band;
+    let inner_radius = (ring_radius - band).max(1.0);
+    if w > 2.0 * inner_inset && h > 2.0 * inner_inset {
+        draw_rounded_ring_rect(buf, x + inner_inset, y + inner_inset,
+            w - 2.0 * inner_inset, h - 2.0 * inner_inset,
+            inner_radius, 1.0, accent);
+    }
+    // BL5519: glass-compatible outer halo (2 px blur, 0.12 α) that blends
+    // with the card rim. Rendered as a semi-transparent accent stroke just
+    // outside the main ring, providing a soft glow on glass surfaces.
+    let halo_inset = inset - 2.0; // 2 px outside the main ring
+    let halo_radius = (radius.max(0.0).min(w / 2.0).min(h / 2.0) - halo_inset).max(band + 2.0);
+    if halo_inset >= 0.0 && w > 2.0 * halo_inset && h > 2.0 * halo_inset {
+        draw_rounded_ring_rect_a(buf, x + halo_inset, y + halo_inset,
+            w - 2.0 * halo_inset, h - 2.0 * halo_inset,
+            halo_radius, 2.0, accent, 0.12);
+    }
 }
 
 /// BL4963 (loop13/focus-system, review 2026-12-08-1150, 20-settings-focus-ring 2/5): ONE crisp rim around a glass

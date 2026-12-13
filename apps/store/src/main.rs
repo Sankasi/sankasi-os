@@ -57,6 +57,21 @@ mod bl5294_tests;
 mod bl5294_layout_tests;
 #[cfg(test)]
 mod bl5604_tests;
+#[cfg(test)]
+mod bl9006_tests;
+#[cfg(test)]
+mod bl9008_tests;
+#[cfg(test)]
+mod bl9025_tests;
+#[cfg(test)]
+mod bl9026_tests;
+#[cfg(test)]
+mod bl9032_tests;
+#[cfg(test)]
+mod bl9035_tests;
+#[cfg(test)]
+mod bl9037_tests;
+mod first_paint;
 mod ui_categories;
 mod ui_app_page;
 mod ui_gallery;
@@ -185,26 +200,13 @@ fn main() {
 
     // Live theme: re-reads ~/.config/sankasi/look each frame so Store
     // switches between light/dark without restart when desktop.json changes.
+    // BL9052 MEASURE: timestamp process start for first-frame timing analysis.
+    let bl9052_t0 = std::time::Instant::now();
+    eprintln!("[BL9052] t0={:?} process start", bl9052_t0.elapsed());
+
     let mut theme = sankasi_ui::theme::current_theme();
 
-    // AS-fix: build state BEFORE creating the Wayland window. StoreState::new()
-    // makes blocking synchronous D-Bus calls (PackageKit installed query,
-    // Flathub XML parse) that take ~2 s. If the window is created first, the
-    // compositor never receives a buffer commit during that blocking period
-    // and closes the unmapped surface, causing the Store to exit silently.
-    let mut state = StoreState::new();
-    // BL2570: `sankasi-store --search <name>` opens Browse on that search (the missing-app dialog's "Find in Software")
-    if let Some(q) = search_arg::argument(&args) {
-        state.open_search(&q);
-    }
-    // BL3468: `--tab updates` (the notification's View) opens on that tab with the `base` entry
-    if let Some(tab) = tab_arg::argument(&args) {
-        state.open_tab_at_launch(tab, std::time::Instant::now());
-    }
-    storelog::log(format!("state ready: tab={:?} installed={} updates={}", state.active_tab, state.installed.len(), state.updates.len()));
-    // the bar's badge and the background checker read what is pending from the status file
-    state.publish_update_status();
-
+    eprintln!("[BL9052] t={:?} before Window::new (wl connect)", bl9052_t0.elapsed());
     let mut window = Window::new(WindowConfig {
         title: WINDOW_TITLE.into(),
         width: 1200,
@@ -216,6 +218,7 @@ fn main() {
         panic!("failed to create Wayland window: {:?}", e);
     });
     storelog::log("window created");
+    eprintln!("[BL9052] t={:?} after Window::new (wl connected)", bl9052_t0.elapsed());
 
     // BL929: the unified title row, where the compositor offers it: the surface then includes the 28 px row (the compositor draws only its
     // round buttons), the Store's content starts below it. Without the protocol the old layout (the compositor's own title bar) stays.
@@ -228,6 +231,50 @@ fn main() {
     let mut full = Renderer::new_scaled_f(1200, 800, window.scale_f());
     let mut glass_white = Renderer::new(1, 1);
     let mut font = FontCache::new(13.0);
+
+    // BL9035 (loop 66: the freshly opened Store was a bare dark window): the FIRST frame is committed here, the moment the window exists, from a shell
+    // that reads no state, catalogue, disk or decoder (first_paint). The state below blocks for seconds on the package and catalogue load; building
+    // it after this commit also keeps the compositor from closing a surface that has no buffer yet (the old AS-fix ordering reason).
+    // BL9052 (loop 68: first frame intermittently blank): Window::new's internal
+    // 5 s configure wait can time out on a busy compositor, leaving size() at
+    // (0,0) and present() silently dropping the buffer. Wait explicitly for
+    // configure before presenting so the first commit always carries sidebar
+    // and hero ink — never an empty charcoal window with only traffic lights.
+    {
+        eprintln!("[BL9052] t={:?} before wait_for_configure", bl9052_t0.elapsed());
+        window.wait_for_configure(std::time::Duration::from_secs(5));
+        eprintln!("[BL9052] t={:?} after wait_for_configure (size={:?})", bl9052_t0.elapsed(), window.size());
+        let (mut w, mut h) = window.size();
+        if w == 0 || h == 0 { w = 1200; h = 800; }
+        renderer.resize(w, h.saturating_sub(title_h));
+        full.resize(w, h);
+        first_paint::draw_first_paint(&mut renderer, &theme, &mut font);
+        eprintln!("[BL9052] t={:?} before first_paint present (shell drawn)", bl9052_t0.elapsed());
+        if unified {
+            blit_content(&mut full, &renderer, theme.token("panel").unwrap_or(theme.panel));
+            window.present(full.pixels());
+        } else {
+            window.present(renderer.pixels());
+        }
+        eprintln!("[BL9052] t={:?} AFTER first_paint present (first commit)", bl9052_t0.elapsed());
+    }
+
+    // (StoreState::new() makes blocking D-Bus calls (PackageKit, Flathub XML parse) that take ~2 s: the shell above is already on screen.)
+    eprintln!("[BL9052] t={:?} before StoreState::new (catalogue load start)", bl9052_t0.elapsed());
+    let mut state = StoreState::new();
+    eprintln!("[BL9052] t={:?} after StoreState::new (catalogue load end)", bl9052_t0.elapsed());
+    // BL2570: `sankasi-store --search <name>` opens Browse on that search (the missing-app dialog's "Find in Software")
+    if let Some(q) = search_arg::argument(&args) {
+        state.open_search(&q);
+    }
+    // BL3468: `--tab updates` (the notification's View) opens on that tab with the `base` entry
+    if let Some(tab) = tab_arg::argument(&args) {
+        state.open_tab_at_launch(tab, std::time::Instant::now());
+    }
+    storelog::log(format!("state ready: tab={:?} installed={} updates={}", state.active_tab, state.installed.len(), state.updates.len()));
+    // the bar's badge and the background checker read what is pending from the status file
+    state.publish_update_status();
+
 
     // AS-fix-2: present an initial frame immediately after window creation.
     // Window::new waits up to 5 s for configure, but on the test machine the compositor
@@ -250,12 +297,14 @@ fn main() {
         full.resize(w, h);
         state.titlebar_buttons.set(window.titlebar_buttons());
         draw_frame(&mut renderer, &theme, &mut font, &state);
+        eprintln!("[BL9052] t={:?} before AS-fix-2 full frame present", bl9052_t0.elapsed());
         if unified {
             compose(&mut full, &renderer, &theme, &mut font, &state, window.titlebar_buttons());
             window.present(full.pixels());
         } else {
             window.present(renderer.pixels());
         }
+        eprintln!("[BL9052] t={:?} AFTER AS-fix-2 full frame present (first full frame)", bl9052_t0.elapsed());
     }
 
     // AS-fix-3: force a redraw on the first loop iteration. The toolkit may
@@ -272,6 +321,7 @@ fn main() {
     let (wake_rx, wake_tx) = std::os::unix::net::UnixStream::pair().expect("wake socketpair");
     wake_rx.set_nonblocking(true).ok();
     let wake_tx = std::sync::Arc::new(std::sync::Mutex::new(wake_tx));
+    crate::ui_gallery::set_wake(wake_tx.clone());
     // BL3254: NetworkManager's connectivity, asked every 10 s off this thread; the window wakes when the answer changes
     {
         let wake = wake_tx.clone();
@@ -411,7 +461,7 @@ fn main() {
         let catalog_changed = state.poll_catalog_refresh();
         diag.catalog += catalog_changed as u32;
         let status_changed = state.poll_update_status();
-        let mut needs_redraw = first_frame | catalog_changed | timed_out | animating | notes_changed | status_changed;
+        let mut needs_redraw = first_frame | catalog_changed | timed_out | animating | notes_changed | status_changed | crate::ui_gallery::take_decoded();
         first_frame = false;
         if diag.since.elapsed() >= std::time::Duration::from_secs(5) {
             if diag.iters > 12 {
@@ -1424,6 +1474,12 @@ impl Default for LoopDiag {
 }
 
 fn compose(full: &mut Renderer, content: &Renderer, theme: &Theme, font: &mut FontCache, state: &StoreState, b: sankasi_toolkit::titlebar::Buttons) {
+    blit_content(full, content, theme.token("panel").unwrap_or(theme.panel));
+    ui_titlebar::draw(full, theme, font, state, b);
+}
+
+/// The content area copied below the title row of `full` (the row itself filled with `row_fill`); the title row's own drawing needs the state.
+fn blit_content(full: &mut Renderer, content: &Renderer, row_fill: [u8; 3]) {
     let (w_px, h_px) = full.size_px();
     let (cw_px, ch_px) = content.size_px();
     let off = (ui_titlebar::TITLE_H as f32 * full.scale_f()).round() as usize;
@@ -1431,10 +1487,12 @@ fn compose(full: &mut Renderer, content: &Renderer, theme: &Theme, font: &mut Fo
     let rows = (ch_px as usize).min((h_px as usize).saturating_sub(off));
     let src = content.pixels();
     let dst = full.pixels_mut();
+    let fill = sankasi_toolkit::render::rgb_to_u32(row_fill);
+    let fill_end = (off * w_px as usize).min(dst.len());
+    for px in dst[..fill_end].iter_mut() { *px = fill; }
     for y in 0..rows {
         dst[(y + off) * w_px as usize..(y + off) * w_px as usize + w].copy_from_slice(&src[y * cw_px as usize..y * cw_px as usize + w]);
     }
-    ui_titlebar::draw(full, theme, font, state, b);
 }
 
 /// Paint exactly the presentation path: Some carries premultiplied ARGB;
@@ -1653,7 +1711,8 @@ pub fn draw_frame_at(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, st
         let surface = theme.token("surface").unwrap_or(bg);
         let sidebar_w = crate::browse_model::SIDEBAR_W as i32;
         let header_h = 8u32; // matches card_vibrancy_regions top_margin
-        if w > sidebar_w as u32 && header_h > 0 {
+        // BL9037: in the glass frame the root fill (the key) already shows here; the opaque `surface` band was a dark strip under the title row
+        if w > sidebar_w as u32 && header_h > 0 && sankasi_toolkit::window_focus::glass_key().is_none() {
             buf.fill_rect(sidebar_w, 0, w - sidebar_w as u32, header_h, surface);
         }
     }
@@ -2197,12 +2256,13 @@ mod bl580_render_tests {
         // bare sidebar background: below the categories, between the items
         assert_eq!(at(150, 700) >> 24, 0, "the sidebar background shows the material: {:08x}", at(150, 700));
         assert_eq!(at(5, 400) >> 24, 0);
-        // the Discover row's selection is the solid selected-row pill: opaque in the presented frame
-        let selected = theme.token("selected").unwrap_or([0x27, 0x3A, 0x56]);
-        assert_eq!(at(100, 78) >> 24, 255, "the selected pill is opaque");
-        assert_eq!(sankasi_toolkit::render::u32_to_rgb(at(100, 78)), selected);
+        // BL5597/BL5515 (newer): the Discover row's selection is the v3 glass capsule (card-glass section 4.4 tint over the sidebar material), so its
+        // pixel is partly transparent in the presented frame (the compositor's frost shows through it) and is not the bare background
+        let sel_y = crate::browse_model::v3_nav_rows()[0].1 .1 + 28;
+        assert!(at(100, sel_y as usize) >> 24 > 0, "the selected capsule is visible in the presented frame");
         // sidebar text is opaque where it is solid
-        let text_alpha_max = (24..190usize).flat_map(|x| (56..80usize).map(move |y| (x, y))).map(|(x, y)| at(x, y) >> 24).filter(|&a| a == 255).count();
+        let ny = crate::browse_model::v3_nav_rows()[0].1 .1 as usize;
+        let text_alpha_max = (24..190usize).flat_map(|x| (ny..ny + 36).map(move |y| (x, y))).map(|(x, y)| at(x, y) >> 24).filter(|&a| a == 255).count();
         assert!(text_alpha_max > 20, "text on the sidebar has opaque pixels");
         // main area and status bar: opaque everywhere
         assert!((220..1100).step_by(7).all(|x| (10..790).step_by(9).all(|y| at(x, y) >> 24 == 255)), "the main area is opaque");
@@ -2274,7 +2334,7 @@ mod bl580_render_tests {
         }
         let plain = f(1100, 14);
         assert!((230..500).any(|x| f(x, 14) != plain || f(x, 19) != plain), "the view's name is in the row");
-        assert!((0..72).all(|x| f(x, 14) == f(0, 14)), "nothing under the buttons");
+        assert!((2..72).all(|x| f(x, 14) == f(36, 14)), "nothing under the buttons (BL5597: the glass sidebar edge at x 0..2 is not text)");
     }
 
     /// The P0 (a blank Store on the test machine): whatever the Store shows, the presented unified frame is never blank. For the loading, the empty (the
@@ -2518,6 +2578,10 @@ mod bl4897_tests;
 /// which wiped all declared card regions so the compositor never saw them
 /// and cards rendered as flat panes instead of frosted glass.
 #[cfg(test)]
+#[cfg(test)]
+#[path = "bl5414_tests.rs"]
+mod bl5414_tests;
+
 mod bl5167_store_vibrancy_persistence_tests {
     #[test]
     fn bl5167_store_does_not_clear_vibrancy_in_glass_path() {

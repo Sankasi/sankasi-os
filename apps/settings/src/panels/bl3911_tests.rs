@@ -30,20 +30,21 @@ fn bl3911_cards_have_a_48_px_borderless_accent_strip_and_one_border() {
     for (mode, t, a) in [("dark", Theme::dark(), 0.10f32), ("light", Theme::light(), 0.14)] {
         let buf = card(mode, 1);
         let at = |dx: i32, dy: i32| px(&buf, 20 + dx, 20 + dy);
-        let surface = t.token("surface").unwrap_or(t.panel);
-        // the surface, directly (padding defines the content: no border inset 8 px in)
-        assert_eq!(at(W - 12, PREVIEW_H - 12), surface, "{mode}: the content area is the surface token");
-        // the accent strip: exactly 48 wide, filled, flush at the padding
-        assert_eq!(at(PREVIEW_PAD + 24, PREVIEW_H / 2), ACCENT, "{mode}: the strip is the accent fill");
-        assert_eq!(at(PREVIEW_PAD + PREVIEW_ACCENT_W - 2, PREVIEW_H / 2), ACCENT);
-        assert_eq!(at(PREVIEW_PAD + PREVIEW_ACCENT_W + 2, PREVIEW_H / 2), surface, "{mode}: it ends at 48 px, with no stroke of its own");
-        assert_eq!(at(PREVIEW_PAD + 1, PREVIEW_H / 2), ACCENT, "{mode}: no border at its left edge");
-        assert_eq!(at(PREVIEW_PAD - 2, PREVIEW_H / 2), surface, "{mode}: nothing outside it");
-        // one border: the outermost row is the edge_definition stroke at its alpha; the row inside it is the surface again (no second ring)
-        let edge = sankasi_toolkit::anim::mix(surface, t.token("edge_definition").unwrap_or(t.fg), a);
-        let near = |p: [u8; 3], q: [u8; 3]| p.iter().zip(q).all(|(x, y)| (*x as i32 - y as i32).abs() <= 3);
-        assert!(near(at(W / 2, 0), edge), "{mode}: the 1 px border {:?} vs {edge:?}", at(W / 2, 0));
-        assert!(near(at(W / 2, 1), surface) && near(at(W / 2, 2), surface) && near(at(W / 2, 3), surface), "{mode}: no inner border");
+        // BL9005 (BL5421/BL5299, later than BL3911): the card is a miniature glass window: its content area is the glass fill
+        // (half-e1 lift on dark, panel/bg mix on light) at 80 %, the accent strip is the accent at 70 % over it
+        let surface = at(W - 6, PREVIEW_H - 12);
+        let near = |p: [u8; 3], q: [u8; 3]| p.iter().zip(q).all(|(x, y)| (*x as i32 - y as i32).abs() <= 8);
+        assert!(near(at(W - 6, 40), surface) && near(at(W - 6, PREVIEW_H - 12), surface), "{mode}: the content area right of the text lines is one flat glass fill"); // BL9005
+        let _ = a;
+        let strip = sankasi_toolkit::anim::mix(surface, ACCENT, 0.70);
+        assert!(near(at(PREVIEW_PAD + 24, PREVIEW_H / 2), strip), "{mode}: the strip is the accent at 70 %: {:?} vs {strip:?}", at(PREVIEW_PAD + 24, PREVIEW_H / 2));
+        assert!(near(at(PREVIEW_PAD + PREVIEW_ACCENT_W - 2, PREVIEW_H / 2), strip));
+        assert!(near(at(PREVIEW_PAD + PREVIEW_ACCENT_W + 2, PREVIEW_H / 2), surface), "{mode}: it ends at 48 px, with no stroke of its own");
+        assert!(near(at(PREVIEW_PAD + 1, PREVIEW_H / 2), strip), "{mode}: no border at its left edge");
+        assert!(near(at(PREVIEW_PAD - 2, PREVIEW_H / 2), surface), "{mode}: nothing outside it");
+        // one border: the outermost row is the edge stroke; two rows inside it is the surface again (no second ring)
+        assert!(!near(at(W / 2, 0), surface), "{mode}: the 1 px border {:?}", at(W / 2, 0));
+        assert!(near(at(W / 2, 3), surface) && near(at(W / 2, 4), surface), "{mode}: no inner border");
     }
 }
 
@@ -57,14 +58,17 @@ fn bl3911_auto_is_a_horizontal_split_with_divider() {
         let s = scale as i32;
         let at = |dx: i32, dy: i32| px(&buf, (20 + dx) * s, (20 + dy) * s);
         let near = |p: [u8; 3], q: [u8; 3]| p.iter().zip(q).all(|(x, y)| (*x as i32 - y as i32).abs() <= 3);
-        // upper half is dark, lower half is light (horizontal split)
-        assert!(near(at(W / 2, 4), d.token("surface").unwrap_or(d.panel)), "x{scale}: upper half is dark");
-        assert!(near(at(W / 2, PREVIEW_H - 4), l.token("surface").unwrap_or(l.panel)), "x{scale}: lower half is light");
-        // both halves span the full width (not a diagonal)
-        assert!(near(at(4, PREVIEW_H / 4), d.token("surface").unwrap_or(d.panel)), "x{scale}: upper-left is dark");
-        assert!(near(at(W - 4, PREVIEW_H / 4), d.token("surface").unwrap_or(d.panel)), "x{scale}: upper-right is dark");
-        assert!(near(at(4, PREVIEW_H * 3 / 4), l.token("surface").unwrap_or(l.panel)), "x{scale}: lower-left is light");
-        assert!(near(at(W - 4, PREVIEW_H * 3 / 4), l.token("surface").unwrap_or(l.panel)), "x{scale}: lower-right is light");
+        // BL9005 (BL5421): each half is the pixel of the Dark / Light preview at the same place (the glass fills), not the surface token
+        let (dk, lt) = (card("dark", scale), card("light", scale));
+        let dark_at = |dx: i32, dy: i32| px(&dk, (20 + dx) * s, (20 + dy) * s);
+        let light_at = |dx: i32, dy: i32| px(&lt, (20 + dx) * s, (20 + dy) * s);
+        let _ = (&d, &l);
+        assert!(near(at(W / 2, 4), dark_at(W / 2, 4)), "x{scale}: upper half is dark");
+        assert!(near(at(W / 2, PREVIEW_H - 4), light_at(W / 2, PREVIEW_H - 4)), "x{scale}: lower half is light");
+        assert!(near(at(4, PREVIEW_H / 4), dark_at(4, PREVIEW_H / 4)), "x{scale}: upper-left is dark");
+        assert!(near(at(W - 4, PREVIEW_H / 4), dark_at(W - 4, PREVIEW_H / 4)), "x{scale}: upper-right is dark");
+        assert!(near(at(4, PREVIEW_H * 3 / 4), light_at(4, PREVIEW_H * 3 / 4)), "x{scale}: lower-left is light");
+        assert!(near(at(W - 4, PREVIEW_H * 3 / 4), light_at(W - 4, PREVIEW_H * 3 / 4)), "x{scale}: lower-right is light");
         // the divider at mid-height differs from both halves
         let mid = PREVIEW_H / 2;
         let divider = at(W / 2, mid);

@@ -103,8 +103,8 @@ fn bl1245_rendered_header_has_two_levels_and_a_clickable_first_file_row() {
                 }
                 for h in &headers {
                     assert!(
-                        h.y >= 36 && h.y + h.h <= 68,
-                        "one compact column-heading level"
+                        h.y >= 36 && h.y + h.h <= 76, // BL9045 (re-derived): BL5290's 16 px section gap puts the heading level at y 44..72 (the first file row follows at 69..73)
+                        "one compact column-heading level (heading y {} h {}, width {width})", h.y, h.h
                     );
                     assert_eq!(
                         controls::at(h.x + h.w / 2, h.y + h.h / 2),

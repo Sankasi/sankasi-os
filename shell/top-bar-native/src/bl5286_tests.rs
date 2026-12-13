@@ -81,3 +81,57 @@ fn bl5286_launcher_dots_and_idle_branding_keep_contrast() {
         assert_eq!(centre_title_ink(&theme, true), primary);
     }
 }
+
+/// BL5286 (loop #17): the network button's active white circle uses 0.85 alpha
+/// (not 1.0) so the dark glyph has sufficient contrast against its white housing.
+/// At full opacity the glyph was almost lost inside the white fill.
+#[test]
+fn bl5286_network_active_circle_uses_reduced_alpha_for_glyph_contrast() {
+    let src = include_str!("draw.rs");
+    // Find the paint_network_button function's active state fill_circle call.
+    let fn_start = src.find("fn paint_network_button(")
+        .expect("paint_network_button must exist");
+    let fn_body = &src[fn_start..fn_start + 2000];
+    // The active state fill_circle must use 0.85 alpha, not 1.0.
+    assert!(
+        fn_body.contains("fill_circle(pm, cx, cy, r, [255, 255, 255], 0.85, scale)"),
+        "BL5286: network active circle must use 0.85 alpha for glyph contrast \
+         (was 1.0, glyph lost in white housing)"
+    );
+    assert!(
+        !fn_body.contains("fill_circle(pm, cx, cy, r, [255, 255, 255], 1.0, scale)"),
+        "BL5286: network active circle must NOT use 1.0 alpha (glyph lost in white housing)"
+    );
+}
+
+/// BL5286 (loop #17): launcher tile glass wash and rim alphas are increased so
+/// app tiles have consistent visual weight with status buttons (0.32 α) and the
+/// clock. Previous values (wash 0.06-0.16) made tiles read as faint ghosts.
+#[test]
+fn bl5286_launcher_tile_wash_provides_consistent_visual_weight() {
+    let src = include_str!("draw.rs");
+    let fn_start = src.find("fn launcher_tile_glass(")
+        .expect("launcher_tile_glass must exist");
+    // BL5286 (loop #17): increased window to 800 chars so the comment block
+    // doesn't push the wash/rim values past the cutoff.
+    let fn_body = &src[fn_start..fn_start + 800];
+    // Dark theme wash base must be >= 0.10 (was 0.06).
+    assert!(
+        fn_body.contains("0.10 + 0.12 * k"),
+        "BL5286: dark launcher tile wash base must be 0.10 (was 0.06) for visual weight parity"
+    );
+    // Light theme wash base must be >= 0.07 (was 0.04).
+    assert!(
+        fn_body.contains("0.07 + 0.09 * k"),
+        "BL5286: light launcher tile wash base must be 0.07 (was 0.04) for visual weight parity"
+    );
+    // Old weak values must not remain.
+    assert!(
+        !fn_body.contains("0.06 + 0.10 * k"),
+        "BL5286: old dark wash 0.06+0.10*k must be replaced (too faint)"
+    );
+    assert!(
+        !fn_body.contains("0.04 + 0.06 * k"),
+        "BL5286: old light wash 0.04+0.06*k must be replaced (too faint)"
+    );
+}

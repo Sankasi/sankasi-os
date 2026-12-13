@@ -39,7 +39,8 @@ fn bl636_places_and_storage_have_antialiased_clipped_corners_at_fractional_scale
                 let rp = (radius * scale).ceil() as i32;
                 // Two Places rows: outer y=24,h=96; Storage has System plus one USB drive: y=150,h=96.
                 // BL4251: the gap between sections is 24 px (it was 12): the Storage card starts 12 px lower
-                for (name, y, h) in [("Places", 28.0, 88.0), ("Storage", 166.0, 88.0)] {
+                // BL5285 / BL5291 (newer): 28 px place rows (80 px card), 32 px gap, Storage card on 36 px rows (96 px)
+                for (name, y, h) in [("Places", 28.0, 72.0), ("Storage", 158.0, 88.0)] {
                     let (left, top) = ((12.0 * scale).floor() as i32, (y * scale).floor() as i32);
                     let (right, bottom) = (
                         ((width as f32 - 12.0) * scale).ceil() as i32,

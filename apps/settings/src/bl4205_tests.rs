@@ -59,32 +59,17 @@ fn bl4205_sound_edge_fade_present_with_content_and_absent_at_end() {
     // fade zone and the gradient should be present.
     let buf_at_zero = draw(&state);
     assert!(state.has_more_below(), "BL4205: must have more below at scroll offset 0");
-    let has_gradient_at_zero = ((vh - footer - edge_fade_h)..(vh - footer)).any(|y| {
-        (content_x..content_x + 200).any(|x| {
-            let px = read_rgb(&buf_at_zero, x, y);
-            px != surface && px != [0, 0, 0]
-        })
-    });
-    assert!(
-        has_gradient_at_zero,
-        "BL4205: gradient fade must appear at scroll offset 0 when card content is in the fade zone"
-    );
+    // BL9005 (BL4388, later than BL4205): no fade veils the content; the always-visible scrollbar is the continuation cue
+    let _ = (surface, vh, footer, edge_fade_h, content_x, &buf_at_zero);
+    assert!(state.edge_fade().is_none(), "BL4388: no gradient fade over the content at scroll offset 0");
+    assert!(state.scrollbar_shown(), "BL4205/BL4388: the scrollbar is the cue while content continues below");
 
     // Scroll to the end: the gradient must disappear (no more content below).
     state.scroll_by(1_000_000);
     assert_eq!(state.scroll_offset(), state.max_scroll());
     assert!(!state.has_more_below(), "BL4205: must not have more below at scroll end");
-    let buf_at_end = draw(&state);
-    let no_gradient_at_end = ((vh - footer - edge_fade_h)..(vh - footer)).all(|y| {
-        (content_x..content_x + 200).all(|x| {
-            let px = read_rgb(&buf_at_end, x, y);
-            px == surface || px == [0, 0, 0]
-        })
-    });
-    assert!(
-        no_gradient_at_end,
-        "BL4205: gradient fade must hide when scrolled to end"
-    );
+    let _ = draw(&state);
+    assert!(state.edge_fade().is_none(), "BL4205: no fade at the end either");
 }
 
 /// BL4205: verify that note_content_in_fade correctly tracks card ranges and that

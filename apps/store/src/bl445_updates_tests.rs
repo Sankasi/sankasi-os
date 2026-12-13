@@ -414,7 +414,7 @@ fn transaction(root: &Path, fails: bool) {
                     "progress-success.png"
                 },
             );
-            let accent = rgb_to_u32(theme.accent);
+            let accent = rgb_to_u32([255, 255, 255]); // BL5516: the fill is the white slider
             let fill = (x - 10..x + 110)
                 .filter(|&px| picture.pixels()[((y + 16) * 1200 + px) as usize] == accent)
                 .count();

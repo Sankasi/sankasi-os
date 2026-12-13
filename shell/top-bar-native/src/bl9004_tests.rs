@@ -30,9 +30,10 @@ fn render(theme: &Theme, list: &[sankasi_app_discovery::DiscoveredApp], scale: f
 
 fn themes() -> [Theme; 2] { [Theme::dark(), Theme::light()] }
 
-/// Every label is one line with an ellipsis: wide, multi-word names never wrap, and no ink is painted below the first label line.
+/// BL9015 (coordinator ruling 12 Dec (BL9015 wins), supersedes BL9004's one-line rule): every label is at most two lines at the one 13 px size, and no
+/// ink is painted below the second label line.
 #[test]
-fn bl9004_labels_are_one_line_with_an_ellipsis() {
+fn bl9004_labels_are_at_most_two_lines_at_one_size() {
     let names = ["Document Viewer", "Eye of GNOME", "NVIDIA X Server Settings", "System Monitor", "ImageMagick", "Files", "GNU Image Manipulation Program", "Terminal"];
     let mut text = TextRenderer::new(13.0);
     let (_, tile_w, _) = lg::columns(584.0);
@@ -40,7 +41,8 @@ fn bl9004_labels_are_one_line_with_an_ellipsis() {
     for name in names {
         let cell = std::cell::RefCell::new(&mut text);
         let (lines, size) = lg::wrap_tile_label(name, label_w, &|sz, t| { let mut b = cell.borrow_mut(); b.metrics = cosmic_text::Metrics::new(sz, lg::LABEL_LINE_H); b.measure_width(t) });
-        assert_eq!(lines.len(), 1, "{name}: one line, got {lines:?}");
+        // BL9015 (newer than BL9004's one-line rule): up to two lines; the label size is still the one 13 px
+        assert!((1..=2).contains(&lines.len()), "{name}: at most two lines, got {lines:?}");
         assert_eq!(size, lg::LABEL_SIZE, "{name}: the one label size");
     }
     for theme in themes() {
@@ -49,11 +51,12 @@ fn bl9004_labels_are_one_line_with_an_ellipsis() {
             let pm = render(&theme, &list, scale);
             // under the first row of tiles the second label line would be: nothing is painted there (the gap to the next row stays clear)
             let (tx, ty, tw, _) = lg::tile_rect(0, 584.0);
-            let first_line_bottom = ty + lg::ICON_TOP + lg::ICON_PX + lg::ICON_GAP + lg::LABEL_LINE_H;
+            // BL9015: the second label line now exists, so the clear band is under the SECOND line
+            let first_line_bottom = ty + lg::ICON_TOP + lg::ICON_PX + lg::ICON_GAP + 2.0 * lg::LABEL_LINE_H;
             let bg = theme.panel;
             let ink = (((tx * scale) as u32)..(((tx + tw) * scale) as u32)).flat_map(|x| (((first_line_bottom + 1.0) * scale) as u32..((first_line_bottom + 16.0) * scale) as u32).map(move |y| (x, y)))
                 .filter(|&(x, y)| { let p = pm.pixel(x, y).unwrap(); (p.red() as i32 - bg[0] as i32).abs() > 60 && p.alpha() > 200 }).count();
-            assert_eq!(ink, 0, "dark={} x{scale}: no second label line is painted under the first tile's label", theme.dark);
+            assert_eq!(ink, 0, "dark={} x{scale}: no third label line is painted under the first tile's label", theme.dark);
         }
     }
 }

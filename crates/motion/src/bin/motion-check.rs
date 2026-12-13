@@ -337,8 +337,8 @@ fn run(row: &str, o: &mut Out) -> bool {
         "MO17" => event(o, "switcher.select", 120.0),
         "MO18" => event(o, "window.maximize", 230.0),
         "MO19" => {
-            event(o, "window.snap_preview", 125.0);
-            event(o, "window.snap", 220.0);
+            event(o, "window.snap_preview", 140.0);
+            event(o, "window.snap", 400.0);
             o.check("snap_preview reduced is instant", plan("window.snap_preview", &red()).mode == Mode::Instant, String::new());
             o.check("snap reduced is instant", plan("window.snap", &red()).mode == Mode::Instant, String::new());
             // interrupt: preview into settle starts from the pose on screen

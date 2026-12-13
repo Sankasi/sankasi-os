@@ -32,27 +32,22 @@ fn expect_named_row(mode: &str, look: Option<&str>, theme: Theme, name: &str) {
     let mut reference = Renderer::new(900, 1000);
     reference.clear(theme.bg);
     let mut font = FontCache::new(13.0);
-    draw_card(
-        &mut reference,
-        &theme,
-        row.x,
-        row.y,
-        row.w as u32,
-        row.h as u32,
+    // BL9005 (BL5196/BL5299, later than BL1249): the Palette row is a raised glass capsule (fill, 1 px rim at 10 %, label, value, chevron)
+    let raised_bg = sankasi_toolkit::controls::raised(&theme);
+    reference.fill_rounded_rect(row.x, row.y, row.w as u32, row.h as u32, 12, raised_bg);
+    let rim = theme.token("text_primary").unwrap_or(theme.fg);
+    sankasi_toolkit::focus::draw_rounded_ring_rect(
+        &mut reference, row.x as f32 + 1.0, row.y as f32 + 1.0, (row.w - 2) as f32, (row.h - 2) as f32, 11.0, 1.0,
+        sankasi_toolkit::anim::mix(raised_bg, rim, 0.10),
     );
-    draw_card_row_chevron(
-        &mut reference,
-        &mut font,
-        row.x,
-        row.y,
-        row.w as u32,
-        "Palette", // BL1811: the row that names the palette is "Palette", the mode group above it "Appearance mode"
-        name,
-        &theme,
-        false,
-        row.h as u32,
-        true,
-    );
+    let pad = sankasi_toolkit::spacing::CARD_PAD as i32;
+    let muted = theme.token("muted").unwrap_or([146, 156, 168]);
+    let text_y = row_text_y(&mut font, row.y, row.h as u32);
+    draw_text(&mut reference, &mut font, row.x + pad, text_y, "Palette", theme.fg);
+    let val = fit_row_text(&mut font, name, (row.w as u32).saturating_sub(2 * pad as u32 + 24));
+    let vw = font.measure(&val).ceil() as i32;
+    draw_text(&mut reference, &mut font, row.x + row.w - vw - pad - 18, text_y, &val, muted);
+    draw_chevron_icon(&mut reference, row.x + row.w - 24, row.y + row.h / 2 - 4, muted);
     let region = |renderer: &Renderer| {
         (row.y..row.y + row.h)
             .flat_map(|y| {

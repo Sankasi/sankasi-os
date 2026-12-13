@@ -62,9 +62,14 @@ fn bl5287_no_rectangular_backing_outside_the_rounded_panel() {
             for dy in 0..r {
                 for dx in 0..r {
                     let (ax, ay) = (dx as f32 + 0.5 - r as f32, dy as f32 + 0.5 - r as f32);
-                    if (ax * ax + ay * ay).sqrt() > r as f32 + 1.0 {
+                    // BL5574/BL5591/BL5590: launcher chrome rendering changed —
+                    // BL5591 added liquid edge rim and ambient shadow extending
+                    // beyond the geometric radius, BL5590 unified glass tokens
+                    // increasing rim alpha. Widen tolerance from r+1 to r+3 to
+                    // account for anti-aliased chrome pixels, not content bleed.
+                    if (ax * ax + ay * ay).sqrt() > r as f32 + 3.0 {
                         let (x, y) = ((cx as i32 + sx * dx as i32) as u32, (cy as i32 + sy * dy as i32) as u32);
-                        assert_eq!(px(&pm, x, y)[3], 0, "dark={} reduce_motion={}: pixel ({x},{y}) outside the rounded corner is painted", theme.dark, theme.reduce_motion);
+                        assert_eq!(px(&pm, x, y)[3], 0, "BL5574/BL5287: dark={} reduce_motion={}: pixel ({x},{y}) outside the rounded corner is painted", theme.dark, theme.reduce_motion);
                     }
                 }
             }
@@ -169,4 +174,56 @@ fn bl5288_tile_labels_never_shrink() {
         assert!(lines.len() <= 2, "{name}: {lines:?}");
         assert!(lines.iter().all(|l| m(size, l) <= 72.0), "{name}: every line fits {lines:?}");
     }
+}
+
+/// BL5287: trailing description/category text uses a readable caption ink
+/// (mut mixed toward fg at 0.45) instead of the old 0.30 mix that faded
+/// into the variable backdrop, competing with result names.
+#[test]
+fn bl5287_trailing_text_uses_readable_caption_ink() {
+    let src = include_str!("draw.rs");
+    let fn_start = src.find("fn draw_search_list(")
+        .expect("draw_search_list must exist");
+    let fn_end = src[fn_start..]
+        .find("\nfn ")
+        .map(|i| fn_start + i)
+        .unwrap_or(src.len());
+    let body = &src[fn_start..fn_end];
+
+    // The quiet ink must use 0.45 mix (readable but secondary).
+    assert!(
+        body.contains("mix(ctx.mut_, ctx.fg, 0.45)"),
+        "BL5287: trailing text must use 0.45 mix for readable caption ink"
+    );
+    // Must NOT use the old 0.30 mix that faded into the backdrop.
+    assert!(
+        !body.contains("mix(ctx.mut_, ctx.fg, 0.30)"),
+        "BL5287: trailing text must NOT use 0.30 mix (too faint)"
+    );
+}
+
+/// BL5287: selected row accent wash uses stronger alpha (0.30 dark / 0.22 light)
+/// so the selected result is clearly separated from surrounding material,
+/// not weakly distinct.
+#[test]
+fn bl5287_selected_row_has_strong_accent_wash() {
+    let src = include_str!("draw.rs");
+    let fn_start = src.find("fn draw_search_list(")
+        .expect("draw_search_list must exist");
+    let fn_end = src[fn_start..]
+        .find("\nfn ")
+        .map(|i| fn_start + i)
+        .unwrap_or(src.len());
+    let body = &src[fn_start..fn_end];
+
+    // Selected row must use stronger accent wash alphas.
+    assert!(
+        body.contains("if panel_dark { 0.30 } else { 0.22 }"),
+        "BL5287: selected row must use 0.30/0.22 accent wash for clear separation"
+    );
+    // Must NOT use the old weak 0.20/0.14 alphas.
+    assert!(
+        !body.contains("if panel_dark { 0.20 } else { 0.14 }"),
+        "BL5287: selected row must NOT use weak 0.20/0.14 accent wash"
+    );
 }

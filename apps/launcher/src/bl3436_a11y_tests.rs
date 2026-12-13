@@ -31,7 +31,7 @@ fn the_tree_has_the_search_field_the_chips_the_recent_group_and_every_tile_where
     // only the tiles the frame has room for are on screen (the card is 400 px tall): 5 recent and 4 more, of 12
     assert_eq!(t.nodes.iter().filter(|n| n.role == Role::ListItem).count(), 9);
     // the bounds are the tile's: the same origin the frame is drawn at
-    let g = grid_geom(360, 400, "", 6);
+    let g = grid_geom(360, 400, "", 6, 5);
     let (x, y) = tile_origin(g.card_x, g.pad, g.grid_y, g.cols, g.tile, 5, 12, 6, g.cols * g.tile);
     let n = by("app:app6");
     assert_eq!((n.bounds.x as i32, n.bounds.y as i32, n.bounds.w as u32), (x, y, g.tile));

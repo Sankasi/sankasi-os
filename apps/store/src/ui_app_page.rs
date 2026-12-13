@@ -12,7 +12,7 @@ use sankasi_toolkit::render::Renderer;
 use sankasi_toolkit::text::FontCache;
 use sankasi_ui::theme::Theme;
 
-use crate::state::{StoreState, Tab};
+use crate::state::StoreState;
 
 /// Sidebar width in pixels (matches mockup).
 const SIDEBAR_W: i32 = 220; // BL5597: the v3 sidebar width
@@ -54,7 +54,7 @@ pub fn draw(
     let fg = theme.fg;
     let secondary = secondary_tone;
     let accent = theme.accent;
-    let accent_fg = theme.accent_fg;
+    let _accent_fg = theme.accent_fg;
     let hover = theme.hover;
     let line = theme.line;
     let _selected = theme.token("selected").unwrap_or([0x27, 0x3A, 0x56]);
@@ -100,7 +100,7 @@ pub fn draw(
         let info = state.app_page_info.clone().unwrap_or_default();
         let version = if info.version.is_empty() { app.version.clone() } else { info.version.clone() };
         let installed_bytes = if info.installed_bytes > 0 { info.installed_bytes } else { app.installed_size };
-        let version_line = format!(
+        let _version_line = format!(
             "Version {} \u{00B7} {}{}",
             version,
             if installed_bytes > 0 { crate::apt_info::format_size(installed_bytes) } else { "size unknown".to_string() },
@@ -402,7 +402,7 @@ pub fn draw(
         let hero_y = y_off + crate::browse_model::HERO_Y;
         let icon_size: u32 = 48;
         let (ix, iy) = (mx, hero_y + 8);
-        let icon_bg = theme.token("icon_bg").unwrap_or(hover);
+        let _icon_bg = theme.token("icon_bg").unwrap_or(hover);
         // AS2: the app's real icon (DEP-11 cached icon / icon theme), its first letter when it has none
         let candidates = crate::icon_loader::icon_candidates(app.icon.as_ref().map(|i| i.name.as_str()), &app.id, &app.package_name);
         match crate::icon_loader::first_icon(&candidates, icon_size).or_else(|| crate::icon_loader::category_tile(&app.categories.items, icon_size)) {
@@ -688,6 +688,9 @@ mod tests {
         deb.origin = "sankasi".into();
         let mut flatpak = deb.clone();
         flatpak.package_name = "bl5283.flatpak".into();
+        // BL5161 (newer): the same id is one app; two editions are two ids
+        deb.id = "bl5283.deb".into();
+        flatpak.id = "bl5283.flatpak".into();
         flatpak.source = crate::store_core::AppSource::Flatpak;
         flatpak.origin = "flathub".into();
         s.catalog = crate::store_core::Catalog::new(vec![deb.clone(), flatpak]);
@@ -944,7 +947,7 @@ mod tests {
         // the button: the page's own hit rect, in the action bar, filled with the accent
         let (bx, by, bw, bh) = crate::browse_model::page_button_rect(1200);
         assert_eq!((by, bh), (hy + 64 + 4, 36), "36 px high, centred in the 44 px action bar");
-        assert_eq!(rgb(&b, bx + 6, by + bh / 2), theme.accent, "Install is the accent");
+        assert!(crate::design::is_accent_glass(rgb(&b, bx + 6, by + bh / 2), theme.accent), "Install is the accent glass (BL5414)");
         assert_eq!(rgb(&b, bx, by), rgb(&b, bx - 3, by), "with rounded corners: the corner pixel shows the page, not the button");
         let _ = bw;
     }
@@ -1057,7 +1060,9 @@ mod tests {
         assert_eq!(rgb(&b, bar_x + 20, y), [255, 255, 255], "filled part");
         assert_eq!(rgb(&b, bar_x + 160, y), theme.token("border").unwrap_or(theme.line), "the track after 50 % (BL3047: the border token)");
         let (cx, cy, cw, ch) = (mx + mw - 86, crate::browse_model::page_button_rect(1200).1, 70, 36);
-        assert_eq!(rgb(&b, cx + 6, cy + ch / 2), [180, 60, 60], "Cancel button");
+        // BL5155 (newer): Cancel is the shared glass control (glass fill, rim, label in the foreground), no longer the solid red button
+        assert_ne!(rgb(&b, cx + 6, cy + ch / 2), [180, 60, 60], "Cancel is a glass control, not the old red button");
+        assert!((cx..cx + cw).any(|x| (cy..cy + ch).any(|y| rgb(&b, x, y) == theme.fg)), "the Cancel label is drawn in the foreground ink");
         let _ = cw;
     }
 
@@ -1269,7 +1274,8 @@ mod tests {
         let accent = theme.token("accent").unwrap_or(theme.accent);
         let accent_u32 = sankasi_toolkit::render::rgb_to_u32(accent);
         let pixels = buf.pixels();
-        let accent_count = pixels.iter().filter(|&&p| p == accent_u32).count();
+        let _ = accent_u32;
+        let accent_count = pixels.iter().filter(|&&p| crate::design::is_accent_glass(sankasi_toolkit::render::u32_to_rgb(p), accent)).count(); // BL5414: accent glass
         assert!(accent_count > 50, "BL999: Install button must render accent pixels for metapackage (found {})", accent_count);
         // Transition to InProgress → hero should re-render without panic and still show content.
         state.install_state = crate::state::InstallState::InProgress {
@@ -1557,7 +1563,7 @@ fn ellipsize_title(text: &str, max_w: i32) -> String {
 /// inside the button rect, confirming the glass fill and rim highlight render.
 #[cfg(test)]
 mod bl5155_store_glass_buttons {
-    use super::*;
+    
     use sankasi_toolkit::render::Renderer;
     use sankasi_ui::theme::Theme;
 

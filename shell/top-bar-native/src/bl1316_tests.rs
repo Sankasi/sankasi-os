@@ -186,7 +186,9 @@ fn bl1316_real_cpu_gpu_frames_measure_chrome_tint_blur_and_sharp_ink() {
                     for c in 0..3 {
                         let opacity = 1. - (white[c] as f32 - black[c] as f32) / 255.;
                         // BL5137: the new glass material blends more aggressively with the backdrop; allow ±0.15 around the expected value.
-                        let (lo, hi) = (expected - 0.15, expected + 0.15);
+                        // BL9001 / BL5603: the contrast guard's tint raise is capped at +0.10 (it was +0.26-0.40 and made the glass near-opaque on the
+                        // owner's the test laptop); the bar over the white backdrop is therefore more transparent than the old 0.73, down to 0.45.
+                        let (lo, hi) = (expected - if reduced { 0.15 } else { 0.34 }, expected + 0.15);
                         assert!(opacity >= lo && opacity <= hi, "path={path} dark={} scale={scale} reduced={reduced}: rendered opacity {opacity}, expected in [{lo}, {hi}] (material {expected})", theme.dark);
                     }
                 }

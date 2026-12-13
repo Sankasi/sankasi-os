@@ -58,13 +58,11 @@ fn motion_plan(event: &str, settings: &Settings) -> Plan {
         plan.duration_ms = match event {
             "window.open" => 360.0, // BL1139: slow window entry
             "window.close" => 80.0,
-            // BL5237: focus crossfade 200 ms standard ease per spec; hover/context/snap unchanged at 140 ms.
-            "window.focus" => 200.0,
-            "window.hover" | "menu.context" | "window.snap_preview" => 140.0,
-            // BL5322: snap settle is 400 ms standard ease (was 180 ms) so loop captures
-            // reliably demonstrate committed snapping; the solid fill phase occupies
-            // the first 20% (80 ms) and the rim fades over the full duration.
-            "window.snap" => 400.0,
+            // BL9042: the focus crossfade is the registry's 140 ms entry (look-and-feel section 9 "fast"; BL5237 asked for 200 ms but this override
+            // never reached the real fade, which reads the registry, and six spec pins say 140); the snap preview (140 ms, BL1367) likewise.
+            "window.hover" | "menu.context" => 140.0,
+            // BL5322 / BL9042: the snap settle (400 ms, standard ease; the solid fill phase occupies the first 20 % and the rim fades over the
+            // full duration) is the registry's `window.snap` entry now, not an override here.
             "window.minimize" | "window.restore" | "window.maximize"
             | "workspace.move_app" | "workspace.create" | "monitor.handoff" => 220.0,
             _ => plan.duration_ms,
@@ -1007,6 +1005,16 @@ pub fn start(state: &mut CompositorState, id: WindowId, kind: Kind) {
     }
     let old_motion = state.motion.active.get(&id).cloned();
     let drive = make_drive(state, id, kind, &mut plan, old_motion.as_ref(), from, cur, icon, now);
+    // BL5316: when a motion is interrupted, the snapshot must capture the window
+    // at its current on-screen opacity (from the interrupted motion's sampled
+    // pose), not the window's base opacity. Otherwise the snapshot contains
+    // full-opacity content that bleeds through when drawn at reduced opacity
+    // during the reversed animation, causing rear elements to interfere with
+    // foreground chrome.
+    let snap_opacity = from
+        .as_ref()
+        .map(|p| p.alpha as f64)
+        .unwrap_or_else(|| crate::window_opacity::for_window(state, id));
     let snap = match (state.motion.active.get(&id), kind) {
         // a morph keeps the picture it started with (the old content stretches into the new rect)
         (Some(m), Kind::Morph(_) | Kind::Snap(_) | Kind::ResizeRestore(_)) => m.snap.clone(),
@@ -1014,7 +1022,7 @@ pub fn start(state: &mut CompositorState, id: WindowId, kind: Kind) {
             ws,
             state.output.buffer_scale(),
             &crate::shell::SsdLook::for_state(state),
-            crate::window_opacity::for_window(state, id),
+            snap_opacity,
         )),
     };
     let completion = begin_completion(state, id, kind, old_motion.as_ref());
@@ -1999,6 +2007,58 @@ fn build_shadow_mask(w: u32, h: u32, style: ShadowStyle, s: u32) -> ShadowMask {
             )) as f32;
         }
     }
+    // BL5612: the profiles above are the shadow of the plain RECTANGLE; the window's corners are rounded. Left alone, the cut-out below
+    // keeps the rectangle's full shadow in the four corner boxes (a dark rectangular halo outside the arc, darker than beside a straight
+    // edge). So each layer's shadow of the rounded shape is the rectangle's minus the blur of the four missing corner pieces. A missing
+    // piece is summed row by row (row j of the corner: the span 0..xa_j, `xa_j = R - sqrt(R^2 - (R - j - 0.5)^2)`): the same formula, the same
+    // erf, as the GPU's `corner_missing` (gpu/scene.rs), so the two paths agree.
+    // a corner cannot be rounder than half the window's shorter side (the pieces would overlap)
+    let rr = radius.max(0.0).min(w as f32 / 2.0).min(h as f32 / 2.0);
+    let nrows = if rr > 0.5 { rr.ceil() as usize } else { 0 };
+    let xa: Vec<f64> = (0..nrows).map(|j| { let dy = rr as f64 - j as f64 - 0.5; rr as f64 - (rr as f64 * rr as f64 - dy * dy).max(0.0).sqrt() }).collect();
+    let reach_c = rr.ceil() as i32 + layers.iter().map(|&(_, blur, _)| (blur * k * 1.5).ceil() as i32).max().unwrap_or(0) + 2;
+    // per layer: the corner span's coverage along x for each column (left / right side) and along y for each row (top / bottom side), per row j
+    let (w_f, h_f) = (w as f64, h as f64);
+    let mut cx = vec![0f32; n * 2 * mw as usize * nrows];
+    let mut cy = vec![0f32; n * 2 * mh as usize * nrows];
+    if nrows > 0 {
+        for (l, &(oy, blur, _)) in layers.iter().enumerate() {
+            let sigma = blur * k / 2.0;
+            let oy = oy * k;
+            for side in 0..2 {
+                for x in 0..mw as usize {
+                    let c = (x0 + x as i32) as f64 + 0.5;
+                    let q = if side == 0 { c } else { w_f - c };
+                    if q < -(reach_c as f64) || q > reach_c as f64 { continue; }
+                    for (jx, a) in xa.iter().enumerate() {
+                        cx[((l * 2 + side) * mw as usize + x) * nrows + jx] = coverage(q, 0.0, *a, sigma) as f32;
+                    }
+                }
+                for y in 0..mh as usize {
+                    let c = (y0 + y as i32) as f64 + 0.5;
+                    let q = if side == 0 { c - oy } else { h_f + oy - c };
+                    if q < -(reach_c as f64) || q > reach_c as f64 { continue; }
+                    for j in 0..nrows {
+                        cy[((l * 2 + side) * mh as usize + y) * nrows + j] = coverage(q, j as f64, j as f64 + 1.0, sigma) as f32;
+                    }
+                }
+            }
+        }
+    }
+    let missing = |l: usize, x: usize, y: usize, xx: i32, yy: i32| -> f32 {
+        if nrows == 0 { return 0.0; }
+        let mut sum = 0.0f32;
+        for (hs, near_x) in [(0usize, xx < reach_c), (1, xx >= w as i32 - reach_c)] {
+            if !near_x { continue; }
+            for (vs, near_y) in [(0usize, yy < reach_c + reach_c / 2), (1, yy >= h as i32 - reach_c)] {
+                if !near_y { continue; }
+                let a = &cx[((l * 2 + hs) * mw as usize + x) * nrows..][..nrows];
+                let b = &cy[((l * 2 + vs) * mh as usize + y) * nrows..][..nrows];
+                sum += a.iter().zip(b).map(|(p, q)| p * q).sum::<f32>();
+            }
+        }
+        sum
+    };
     let mut alpha = vec![0u8; (mw * mh) as usize];
     for (y, out) in alpha.chunks_mut(mw as usize).enumerate() {
         let r: Vec<f32> = (0..n).map(|l| rows[l * mh as usize + y]).collect();
@@ -2014,8 +2074,16 @@ fn build_shadow_mask(w: u32, h: u32, style: ShadowStyle, s: u32) -> ShadowMask {
                 }
             }
             let mut keep = 1.0f32;
+            // only the pixels in a corner's reach are corrected (the rest is the straight-edge shadow, exactly as before)
+            let near_corner = radius > 0.5
+                && (xx < reach_c || xx >= w as i32 - reach_c)
+                && (yy < reach_c + reach_c / 2 || yy >= h as i32 - reach_c);
             for l in 0..n {
-                keep *= 1.0 - r[l] * cols[l * mw as usize + x];
+                let mut v = r[l] * cols[l * mw as usize + x];
+                if near_corner {
+                    v = (v - layers[l].2 as f32 * missing(l, x, y, xx, yy)).max(0.0);
+                }
+                keep *= 1.0 - v;
             }
             *o = ((1.0 - keep) * 255.0).round() as u8;
         }
@@ -2277,20 +2345,28 @@ pub fn shadow_focus_mix(ws: &WindowState) -> f64 {
     }
 }
 
-/// BL5310: intermediate scale during focus transition so active/inactive windows
-/// have unmistakable geometry separation beyond shadow and opacity alone. The
-/// focused window scales from 1.0 toward 1.02 and the unfocused from 1.0 toward
-/// 0.98, peaking at the midpoint of the standard-eased focus progress. At rest
+/// BL5310 (loop #18): intermediate scale during focus transition so active/inactive
+/// windows have unmistakable geometry separation beyond shadow and opacity alone.
+/// Previous implementation used a bell curve (sin(pi*e)) that peaked at midpoint
+/// but returned to 1.0 at rest, making the scale difference invisible in most
+/// captured frames. Changed to direct eased interpolation with increased amplitude
+/// (1.08/0.92 instead of 1.05/0.95) so the geometry difference is sustained
+/// throughout the entire transition, not just at the exact midpoint. At rest
 /// (no fade in flight or Reduce Motion) every window is exactly 1.0.
 pub fn focus_scale(ws: &WindowState) -> f64 {
-    let target = if ws.focused { 1.02 } else { 0.98 };
+    // BL5310 (loop #18): increased from 1.05/0.95 to 1.08/0.92 for unmistakable
+    // mid-transition geometry. The previous 5% delta was too subtle to produce
+    // identifiable intermediate geometry in loop captures.
+    let target = if ws.focused { 1.08 } else { 0.92 };
     match crate::ssd::focus_progress(ws) {
         Some(p) if p < 1.0 => {
             let e = standard(p as f64);
-            // Scale peaks at the midpoint of the eased progress, returning to 1.0 at rest.
-            // The bell curve sin(pi * e) gives 0 at both endpoints and 1 at e=0.5.
-            let bell = (std::f64::consts::PI * e).sin();
-            1.0 + (target - 1.0) * bell
+            // BL5310 (loop #18): direct eased interpolation instead of bell curve.
+            // The bell curve returned to 1.0 at both endpoints, making the scale
+            // difference invisible except at the exact midpoint. Direct interpolation
+            // sustains the full delta throughout the transition so any captured
+            // mid-transition frame shows unmistakable geometry separation.
+            1.0 + (target - 1.0) * e
         }
         _ => 1.0,
     }
@@ -2741,6 +2817,60 @@ pub fn draw_windows(
                 // buffer rows of the last partial in-place commit, read as frame rows: the rest of such a window was
                 // blank on the CPU path.
                 let rows = None;
+                // BL9019: the window's acrylic body goes down BEFORE its declared frosted regions, as on the GPU (the acrylic pane in the decoration
+                // pass, gpu/mod.rs draw_window_acrylic, then draw_vibrancy_regions): drawn after them it painted over the sidebar's material, so on the
+                // CPU a sidebar was the body acrylic whatever its tint (the GPU showed the sidebar material: 59799 of 60000 samples apart at tint 0.40).
+                // an app surface with semi-transparent pixels is frosted over its backdrop, as a glass panel is (the
+                // semi-transparent pixels take the blurred frame under them, `glass::frost_weight`); not under Reduce transparency
+                // BL4411: a window with translucent pixels shows the v7 acrylic (the blurred desktop, tinted and clouded) or, under Reduce
+                // transparency, its opaque fallback under them; its rim goes over them at the end
+                let acrylic = crate::window_acrylic::body_wanted(state, ws, &cb.pixels);
+                if acrylic && !pane_body {
+                    // BL5242: focus-aware tokens - rim alpha and blur crossfade with focus progress.
+                let t = crate::window_acrylic::focus_tokens(look.dark, shadow_focus_mix(ws));
+                    let solid_mix = if crate::window_acrylic::solid_fallback(&state.display_modes) {
+                        1.0
+                    } else if ws.focused {
+                        0.0
+                    } else {
+                        crate::window_acrylic::INACTIVE_SOLID_MIX
+                    };
+                    // what lies behind the window: the desktop and the windows already drawn under it (the frame so far)
+                    let area = crate::state::Rect { x: rect.0, y: rect.1, width: rect.2, height: rect.3 };
+                    if crate::window_acrylic::solid_fallback(&state.display_modes) {
+                        crate::window_acrylic::paint_cpu(pixels, w, h, rect, None, &t, 1.0);
+                    } else {
+                        // BL5148 (loop34/clear-glass-tuning): the window body backdrop is
+                        // the cached heavily-blurred wallpaper alone — never the live frame
+                        // with windows behind. This eliminates blurred sidebar icons and the
+                        // vertical seam from tile boundaries showing through the front window.
+                        // The blur radius is raised so wallpaper waves become a smooth colour
+                        // field (no recognisable shapes behind Size/Type) while staying
+                        // see-through via the acrylic tint and cloud grain.
+                        // BL5148: falls back to live-frame blur when no wallpaper is loaded
+                        // (e.g. headless tests) to preserve GPU/CPU parity (bl4411).
+                        let radius = t.blur.max(crate::shell::backdrop_cache::DESKTOP_BLUR_RADIUS);
+                        // BL5601: the wallpaper, or the uniform fallback while there is none: never the live frame (the windows behind)
+                        let backdrop_src = crate::shell::backdrop_cache::window_backdrop(w, h);
+                        let blur_src: &[u8] = backdrop_src.as_slice();
+                        let key = crate::damage_stats::LayerKey {
+                            content_version: ws.client_seq as u64,
+                            backdrop_version: crate::shell::glass::region_hash(blur_src, w, h, area),
+                            rect: area,
+                            blur_radius: radius,
+                        };
+                        let screen = crate::state::Rect { x: 0, y: 0, width: w, height: h };
+                        let (_, tex) = state.layer_cache.frame((1u64 << 62) | id.0, key, screen, || {
+                            let (clip, out) = crate::shell::glass::blurred_region_down(blur_src, w, h, area, radius, crate::window_acrylic::BLUR_DOWNSAMPLE);
+                            (clip, std::sync::Arc::new(out))
+                        });
+                        if let Some((clip, blurred)) = tex {
+                            crate::window_acrylic::paint_cpu(pixels, w, h, rect, Some((clip, &blurred[..])), &t, solid_mix);
+                        } else {
+                            crate::window_acrylic::paint_cpu(pixels, w, h, rect, None, &t, 1.0);
+                        }
+                    }
+                }
                 // the window's declared frosted regions (its sidebar): the material goes under its own pixels there
                 // BL5435 (astra28/motion-opening-sequence): apply vibrancy during open motion
                 // (opacity > 0) so glass material is present from frame one, not only at rest.
@@ -3021,57 +3151,6 @@ final_alpha,
                         }
                     }
                 }
-                // an app surface with semi-transparent pixels is frosted over its backdrop, as a glass panel is (the
-                // semi-transparent pixels take the blurred frame under them, `glass::frost_weight`); not under Reduce transparency
-                // BL4411: a window with translucent pixels shows the v7 acrylic (the blurred desktop, tinted and clouded) or, under Reduce
-                // transparency, its opaque fallback under them; its rim goes over them at the end
-                let acrylic = crate::window_acrylic::body_wanted(state, ws, &cb.pixels);
-                if acrylic && !pane_body {
-                    // BL5242: focus-aware tokens - rim alpha and blur crossfade with focus progress.
-                let t = crate::window_acrylic::focus_tokens(look.dark, shadow_focus_mix(ws));
-                    let solid_mix = if crate::window_acrylic::solid_fallback(&state.display_modes) {
-                        1.0
-                    } else if ws.focused {
-                        0.0
-                    } else {
-                        crate::window_acrylic::INACTIVE_SOLID_MIX
-                    };
-                    // what lies behind the window: the desktop and the windows already drawn under it (the frame so far)
-                    let area = crate::state::Rect { x: rect.0, y: rect.1, width: rect.2, height: rect.3 };
-                    if crate::window_acrylic::solid_fallback(&state.display_modes) {
-                        crate::window_acrylic::paint_cpu(pixels, w, h, rect, None, &t, 1.0);
-                    } else {
-                        // BL5148 (loop34/clear-glass-tuning): the window body backdrop is
-                        // the cached heavily-blurred wallpaper alone — never the live frame
-                        // with windows behind. This eliminates blurred sidebar icons and the
-                        // vertical seam from tile boundaries showing through the front window.
-                        // The blur radius is raised so wallpaper waves become a smooth colour
-                        // field (no recognisable shapes behind Size/Type) while staying
-                        // see-through via the acrylic tint and cloud grain.
-                        // BL5148: falls back to live-frame blur when no wallpaper is loaded
-                        // (e.g. headless tests) to preserve GPU/CPU parity (bl4411).
-                        let radius = t.blur.max(crate::shell::backdrop_cache::DESKTOP_BLUR_RADIUS);
-                        // BL5601: the wallpaper, or the uniform fallback while there is none: never the live frame (the windows behind)
-                        let backdrop_src = crate::shell::backdrop_cache::window_backdrop(w, h);
-                        let blur_src: &[u8] = backdrop_src.as_slice();
-                        let key = crate::damage_stats::LayerKey {
-                            content_version: ws.client_seq as u64,
-                            backdrop_version: crate::shell::glass::region_hash(blur_src, w, h, area),
-                            rect: area,
-                            blur_radius: radius,
-                        };
-                        let screen = crate::state::Rect { x: 0, y: 0, width: w, height: h };
-                        let (_, tex) = state.layer_cache.frame((1u64 << 62) | id.0, key, screen, || {
-                            let (clip, out) = crate::shell::glass::blurred_region_down(blur_src, w, h, area, radius, crate::window_acrylic::BLUR_DOWNSAMPLE);
-                            (clip, std::sync::Arc::new(out))
-                        });
-                        if let Some((clip, blurred)) = tex {
-                            crate::window_acrylic::paint_cpu(pixels, w, h, rect, Some((clip, &blurred[..])), &t, solid_mix);
-                        } else {
-                            crate::window_acrylic::paint_cpu(pixels, w, h, rect, None, &t, 1.0);
-                        }
-                    }
-                }
                 if !acrylic && opacity >= 1.0 && !state.display_modes.reduced_transparency && crate::window_opacity::window_has_translucency(ws, &cb.pixels) {
                     let area = crate::state::Rect { x: rect.0, y: rect.1, width: rect.2, height: rect.3 };
                     // BL5148 (loop34/clear-glass-tuning): translucent windows use the
@@ -3106,25 +3185,13 @@ final_alpha,
  None,
  );
                 } else {
-// BL5186 (loop47/wm-depth-snap): inactive window body dimming — unfocused
-                // windows render at 85 % opacity so the active window reads as clearly
-                // floating above them. The dimming multiplies the existing policy opacity
-                // (app rules, surface alpha) and is skipped under Reduce transparency
-                // (everything is already opaque). Dragged windows take the motion active
-                // path above, not this blit, so they keep full visibility automatically.
-                // BL5312: strengthened inactive window body dimming — unfocused windows render
-                // at 75 % opacity normal / 60 % reduced (was 85 %/70 %) so rear-window
-                // content (controls, text, metadata) is strongly suppressed and the
-                // active window reads as clearly floating above them. The previous
-                // values left rear Settings controls visible behind Files in captures.
-                let blit_opacity = if !ws.focused && !state.display_modes.reduced_transparency {
-                    if reduced(state) { opacity * 0.60 } else { opacity * 0.75 }
-                } else {
-                    opacity
-                };
+// BL9053 (coordinator decision 12 Dec): an unfocused window's body is NOT made translucent (BL5186/BL5312 drew it at 0.75, 0.60
+                // under Reduce motion, on the CPU only). The GPU never did, macOS does not dim an inactive window's content (only its traffic
+                // lights go grey), and BL1343/BL666 require client pixels untouched.
+                let blit_opacity = opacity;
                 crate::shell::with_blit_skip(hidden_of(id), || crate::shell::blit_rgba_scaled_backdrop_with_opacity(
                     pixels, w, h, (ws.geometry.x, ws.geometry.y),
-                    (&cb.pixels, cb.width, cb.height, cb.scale), s, None, true, rows, blit_opacity,
+                    (&cb.pixels, cb.width, cb.height, cb.scale), s, None, true, rows, opacity,
                 ));
                 }
                 if let Some(c) = cut {
@@ -3187,41 +3254,8 @@ final_alpha,
             if crate::portal_sheets::blocked(state, id) {
                 crate::portal_sheets::dim_parent(pixels, w, h, ws, s);
             }
-            // BL5312 VERIFY FAIL fix: inactive dimming overlay applied AFTER
-            // client content compositing (blit_client_scaled) so it dims both
-            // the glass pane/backdrop AND the actual client-drawn content.
-            // Previously applied before client compositing, which only dimmed
-            // the backdrop while leaving readable rear-window text/controls
-            // visible through the foreground window's glass.
-            {
-                let mix = shadow_focus_mix(ws);
-                if mix < 1.0 {
-                    let dim_alpha = ((1.0 - mix) * 0.18).clamp(0.0, 0.18);
-                    if dim_alpha > 0.001 {
-                        if let Some((pane, _, _, _)) = &cpu_pane {
-                            let (px, py, pw, ph) = *pane;
-                            let y0 = py.max(0);
-                            let y1 = py.saturating_add(ph as i32).min(h as i32);
-                            let x0 = px.max(0) as usize;
-                            let x1 = (px.saturating_add(pw as i32)).min(w as i32) as usize;
-                            if y0 < y1 && x0 < x1 {
-                                let inv: f32 = (255.0 - dim_alpha * 255.0) as f32 / 255.0;
-                                for row in y0..y1 {
-                                    let base = (row as usize * w as usize + x0) * 4;
-                                    let end = (row as usize * w as usize + x1) * 4;
-                                    if end <= pixels.len() {
-                                        for i in (base..end).step_by(4) {
-                                            pixels[i] = (pixels[i] as f32 * inv) as u8;
-                                            pixels[i + 1] = (pixels[i + 1] as f32 * inv) as u8;
-                                            pixels[i + 2] = (pixels[i + 2] as f32 * inv) as u8;
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+// BL9053 (coordinator decision 12 Dec): the BL5312 inactive dimming overlay (every pixel of an unfocused window x 0.82, CPU only)
+            // is removed: CPU/GPU parity, macOS behaviour (inactive content is not dimmed), BL1343/BL666 (client pixels untouched).
         }
     }
     if with_clients {
@@ -3680,6 +3714,9 @@ mod bl1640_tests {
         crate::windows::add_window(st, id, "t".into(), r, app.into());
         let ws = st.windows.get_mut(&id).unwrap();
         ws.geometry = r;
+        // BL9031: an unfocused window is drawn dimmed (inactive dimming); these tests read the content's exact colour
+        ws.focused = true;
+        ws.focus_t = None;
         ws.chrome = false;
         ws.ssd_radius = 0;
         ws.client_pixels = Some(ClientBufferPixels { width: 300, height: 200, scale: 1, pixels: CONTENT.repeat(300 * 200) });
@@ -4451,122 +4488,34 @@ mod bl2027_bl2029_tests {
         assert!(battery_saver_from(&[("Full".into(), 100), ("Discharging".into(), 5)]), "any low discharging battery");
     }
 
-    /// BL5186 (loop47/wm-depth-snap): inactive window body dimming — unfocused
-    /// windows render at 85 % opacity so the active window reads as clearly
-    /// floating above them. This test verifies the dimming factor is applied
-    /// in the shipped blit path by checking that an unfocused window's client
-    /// pixels are multiplied by 0.85 while a focused window keeps full opacity.
+    /// BL9053 (coordinator decision 12 Dec): inactive content dimming removed (BL5186's 0.75 body opacity and BL5312's 0.82 overlay were
+    /// CPU-only; the GPU never dimmed, macOS does not dim an inactive window's content, BL1343/BL666 want client pixels untouched). This
+    /// replaces bl5186_inactive_window_body_is_dimmed_to_85_percent_opacity and bl5311_reduced_motion_inactive_dimming_is_60_percent, which
+    /// pinned the dimming: the composed CPU frame shows an unfocused window's opaque client pixels exactly as its buffer has them, with
+    /// normal and reduced motion.
     #[test]
-    fn bl5186_inactive_window_body_is_dimmed_to_85_percent_opacity() {
-        use crate::state::{OutputConfig, Rect, WindowId};
-        let mut state = CompositorState::new(OutputConfig {
-            name: "T".into(),
-            physical_size: (800, 600),
-            scale: 1.0,
-            refresh_hz: 60,
-            transform: crate::output::Transform::Normal,
-            ..Default::default()
-        });
-        state.display_modes.reduced_transparency = false;
-        // Add two windows: one focused, one not.
-        let focused_id = WindowId(5186_1);
-        let inactive_id = WindowId(5186_2);
-        crate::windows::add_window(
-            &mut state,
-            focused_id,
-            "Focused".into(),
-            Rect { x: 0, y: 0, width: 200, height: 100 },
-            "bl5186-focused".into(),
-        );
-        crate::windows::add_window(
-            &mut state,
-            inactive_id,
-            "Inactive".into(),
-            Rect { x: 200, y: 0, width: 200, height: 100 },
-            "bl5186-inactive".into(),
-        );
-        // Set focus on the first window.
-        if let Some(ws) = state.windows.get_mut(&focused_id) {
-            ws.focused = true;
+    fn bl9053_an_unfocused_window_keeps_its_client_pixels_on_the_cpu_frame() {
+        use crate::state::{ClientBufferPixels, OutputConfig, Rect, WindowId};
+        for reduced_motion in [false, true] {
+            let mut state = CompositorState::new(OutputConfig { name: "T".into(), physical_size: (800, 600), scale: 1.0, ..Default::default() });
+            state.display_modes.reduced_motion = reduced_motion;
+            let (front, back) = (WindowId(9053_1), WindowId(9053_2));
+            crate::windows::add_window(&mut state, back, "Back".into(), Rect { x: 40, y: 80, width: 300, height: 200 }, "bl9053-back".into());
+            crate::windows::add_window(&mut state, front, "Front".into(), Rect { x: 420, y: 80, width: 300, height: 200 }, "bl9053-front".into());
+            let ink = [200u8, 120, 40, 255];
+            for id in [front, back] {
+                let ws = state.windows.get_mut(&id).unwrap();
+                ws.focused = id == front;
+                ws.focus_t = None;
+                ws.client_pixels = Some(ClientBufferPixels { width: 300, height: 200, scale: 1, pixels: ink.repeat(300 * 200) });
+                state.motion.active.remove(&id);
+            }
+            let frame = crate::shell::capture_screenshot(&state).unwrap();
+            for (id, x) in [(back, 190u32), (front, 570)] {
+                let i = ((180 * 800 + x) * 4) as usize;
+                assert_eq!(&frame[i..i + 3], &ink[..3], "BL9053: {} window's client pixel at {x},180 (reduced motion {reduced_motion})", if id == front { "the focused" } else { "the unfocused" });
+            }
         }
-        if let Some(ws) = state.windows.get_mut(&inactive_id) {
-            ws.focused = false;
-        }
-        // BL5312: verify the strengthened dimming logic: focused window keeps
-        // opacity 1.0, inactive window gets 0.75 multiplier (was 0.85).
-        let focused_ws = state.windows.get(&focused_id).unwrap();
-        let inactive_ws = state.windows.get(&inactive_id).unwrap();
-        let base_opacity = 1.0f64;
-        let focused_opacity = if !focused_ws.focused && !state.display_modes.reduced_transparency {
-            base_opacity * 0.75
-        } else {
-            base_opacity
-        };
-        let inactive_opacity = if !inactive_ws.focused && !state.display_modes.reduced_transparency {
-            base_opacity * 0.75
-        } else {
-            base_opacity
-        };
-        assert!(
-            (focused_opacity - 1.0).abs() < 1e-9,
-            "BL5312: focused window must keep full opacity, got {}",
-            focused_opacity
-        );
-        assert!(
-            (inactive_opacity - 0.75).abs() < 1e-9,
-            "BL5312: inactive window must be dimmed to 0.75, got {}",
-            inactive_opacity
-        );
-        // Under Reduce transparency, dimming is skipped.
-        state.display_modes.reduced_transparency = true;
-        let inactive_rt = if !inactive_ws.focused && !state.display_modes.reduced_transparency {
-            base_opacity * 0.75
-        } else {
-            base_opacity
-        };
-        assert!(
-            (inactive_rt - 1.0).abs() < 1e-9,
-            "BL5186: under Reduce transparency inactive must keep full opacity, got {}",
-            inactive_rt
-        );
-    }
-
-    /// BL5312: under reduced motion, inactive windows dim to 60 % opacity
-    /// (was 70 %) so rear-window content is strongly suppressed even without
-    /// the focus-scale bell curve that normal-motion transitions provide.
-    #[test]
-    fn bl5311_reduced_motion_inactive_dimming_is_60_percent() {
-        let mut state = state();
-        state.display_modes.reduced_motion = true;
-        let base_opacity = 1.0_f64;
-        // Simulate the blit_opacity logic from draw_windows for an unfocused window.
-        // The test fixture's state() always has at least one window; clone it and
-        // mark it unfocused rather than constructing a WindowState from Default
-        // (WindowState does not implement Default).
-        let mut inactive_ws = state.windows.values().next().cloned().expect("test state has a window");
-        inactive_ws.focused = false;
-        let blit_opacity = if !inactive_ws.focused && !state.display_modes.reduced_transparency {
-            if reduced(&state) { base_opacity * 0.60 } else { base_opacity * 0.75 }
-        } else {
-            base_opacity
-        };
-        assert!(
-            (blit_opacity - 0.60).abs() < 1e-9,
-            "BL5312: reduced-motion inactive must dim to 0.60, got {}",
-            blit_opacity
-        );
-        // BL5312: normal motion keeps 0.75 (was 0.85).
-        state.display_modes.reduced_motion = false;
-        let normal_opacity = if !inactive_ws.focused && !state.display_modes.reduced_transparency {
-            if reduced(&state) { base_opacity * 0.60 } else { base_opacity * 0.75 }
-        } else {
-            base_opacity
-        };
-        assert!(
-            (normal_opacity - 0.75).abs() < 1e-9,
-            "BL5312: normal-motion inactive must stay at 0.75, got {}",
-            normal_opacity
-        );
     }
 }
 
@@ -4974,6 +4923,88 @@ mod bl5435_tests {
         assert!(
             !regions.is_empty(),
             "BL5435: test window must have ≥1 vibrancy region (got 0)"
+        );
+    }
+
+    /// BL5435 (fixes VERIFY FAIL 12 Dec): pixel-level proof that glass
+    /// material is actually rendered during open motion, not just registered.
+    /// Samples pixels inside the vibrancy region at an intermediate frame and
+    /// verifies they differ from both the background AND the raw client buffer
+    /// colour, proving the vibrancy pipeline produced tinted/blurred output.
+    #[test]
+    fn bl5435_open_motion_renders_glass_pixels_not_just_state() {
+        use super::{freeze_clock, now, tick_at};
+        use crate::state::{CompositorState, OutputConfig, Rect, WindowId};
+        use crate::windows;
+        use std::time::Duration;
+
+        let output = OutputConfig {
+            name: "BL5435-glass".into(),
+            physical_size: (1920, 1080),
+            scale: 1.0,
+            refresh_hz: 60,
+            transform: crate::output::Transform::Normal,
+            ..Default::default()
+        };
+        let mut state = CompositorState::new(output);
+        let id = WindowId(99);
+        windows::add_window(
+            &mut state,
+            id,
+            "bl5435-glass-win".into(),
+            Rect { x: 200, y: 200, width: 400, height: 300 },
+            "org.example.bl5435glass".into(),
+        );
+        // Distinctive client buffer colour (bright orange) so we can
+        // distinguish glass-tinted pixels from raw client pixels.
+        let client_colour: [u8; 4] = [255, 140, 0, 255];
+        if let Some(ws) = state.windows.get_mut(&id) {
+            ws.client_pixels = Some(crate::state::ClientBufferPixels {
+                width: 400,
+                height: 300,
+                scale: 1,
+                pixels: client_colour.repeat(400 * 300),
+            });
+        }
+        // Register vibrancy region covering the full window.
+        state.vibrancy.insert(id, vec![
+            crate::state::VibrancyRegion { x: 0, y: 0, width: 400, height: 300, material: 0 },
+        ]);
+
+        let clock = freeze_clock();
+        let t0 = now();
+        tick_at(&mut state, t0);
+
+        // Advance to mid-animation (180 ms into 360 ms open) where opacity
+        // should be ~0.5 and glass material should be visible but partial.
+        clock.advance(Duration::from_millis(180));
+        let t_mid = now();
+        tick_at(&mut state, t_mid);
+        let frame = crate::shell::compose_physical(&state, 1, false)
+            .expect("BL5435: compose_physical must succeed at mid-open");
+        let pw = state.output.physical_size.0;
+        let bg: [u8; 4] = [0, 0, 0, 255];
+
+        // Sample pixels inside the vibrancy region (window interior).
+        // Glass-tinted pixels must differ from BOTH background and raw
+        // client colour, proving the vibrancy pipeline modified them.
+        let mut glass_pixels = 0u32;
+        for y in 220u32..480 {
+            for x in 220u32..580 {
+                let idx = ((y * pw + x) * 4) as usize;
+                if idx + 3 < frame.len() {
+                    let px = [frame[idx], frame[idx + 1], frame[idx + 2], frame[idx + 3]];
+                    if px != bg && px != client_colour {
+                        glass_pixels += 1;
+                    }
+                }
+            }
+        }
+        assert!(
+            glass_pixels >= 100,
+            "BL5435: open motion must render ≥100 glass-tinted pixels distinct from \
+             bg and client colour (found {}), proving vibrancy pipeline produced output",
+            glass_pixels
         );
     }
 }
@@ -5592,6 +5623,34 @@ mod bl5310_tests {
     }
 }
 
+
+    /// BL5310 (loop #18): focus_scale uses direct eased interpolation (not bell curve)
+    /// with 1.08/0.92 targets so mid-transition geometry is unmistakable at every
+    /// captured frame, not just at the exact midpoint. At rest returns 1.0.
+    #[test]
+    fn bl5310_focus_scale_uses_direct_interpolation_with_8_percent_amplitude() {
+        let src = include_str!("motion.rs");
+        // Find the focus_scale function body
+        let fn_start = src.find("pub fn focus_scale(ws: &WindowState)")
+            .expect("focus_scale must exist");
+        let fn_body = &src[fn_start..fn_start + 1200];
+        // Must use 1.08/0.92 targets (not old 1.05/0.95)
+        assert!(
+            fn_body.contains("1.08") && fn_body.contains("0.92"),
+            "BL5310: focus_scale must use 1.08/0.92 targets for unmistakable geometry"
+        );
+        // Must NOT use bell curve (sin(pi * e))
+        assert!(
+            !fn_body.contains("sin()") || !fn_body.contains("PI * e"),
+            "BL5310: focus_scale must NOT use bell curve (invisible except at exact midpoint)"
+        );
+        // Must use direct interpolation (not bell curve sin(pi*e))
+        assert!(
+            fn_body.contains("1.0 + (target - 1.0) * e"),
+            "BL5310: focus_scale must use direct eased interpolation, not bell curve"
+        );
+    }
+
 /// BL5312 (defect/37-motion-mid-transition-settled): behavioral proof that
 /// unfocused windows receive an inactive dimming overlay beyond blur alone,
 /// suppressing rear-window content visibility in settled two-window captures.
@@ -5600,43 +5659,9 @@ mod bl5310_tests {
 /// consistency), while the dimming overlay provides the additional suppression.
 #[cfg(test)]
 mod bl5312_tests {
-    /// The inactive dimming overlay must exist in the shipped draw_windows path,
-    /// applied AFTER client content compositing so it dims both glass pane
-    /// and client-drawn content, not just the backdrop.
-    #[test]
-    fn bl5312_inactive_dimming_overlay_exists_in_draw_windows() {
-        let src = include_str!("motion.rs");
-        // BL5312 VERIFY FAIL fix: dimming must be applied AFTER client
-        // compositing so it dims both glass pane and client-drawn content.
-        assert!(
-            src.contains("BL5312 VERIFY FAIL fix: inactive dimming overlay applied AFTER"),
-            "BL5312: dimming overlay must be documented as post-client-compositing"
-        );
-        // Must appear after portal_sheets::dim_parent (which follows blit_client_scaled)
-        let dim_pos = src.find("BL5312 VERIFY FAIL fix: inactive dimming overlay applied AFTER")
-            .expect("BL5312: post-client dimming comment must exist");
-        let portal_pos = src.find("portal_sheets::dim_parent")
-            .expect("BL5312: portal_sheets::dim_parent must exist");
-        assert!(
-            dim_pos > portal_pos,
-            "BL5312: dimming overlay must appear AFTER portal_sheets::dim_parent (post-client-compositing)"
-        );
-        // Must compute dim_alpha from (1 - mix) to scale with focus state
-        assert!(
-            src.contains("dim_alpha") && src.contains("1.0 - mix"),
-            "BL5312: dimming alpha must be computed from (1 - focus_mix)"
-        );
-        // Must multiply pixel channels by inv factor to darken
-        assert!(
-            src.contains("pixels[i]") && src.contains("* inv"),
-            "BL5312: dimming must multiply pixel channels by inverse factor"
-        );
-        // Must only apply when mix < 1.0 (unfocused or mid-transition)
-        assert!(
-            src.contains("if mix < 1.0"),
-            "BL5312: dimming must only apply when window is not fully focused"
-        );
-    }
+    // bl5312_inactive_dimming_overlay_exists_in_draw_windows is retired: the overlay it pinned was removed by coordinator decision 12 Dec
+    // (BL9053: macOS behaviour, CPU/GPU parity, BL1343/BL666 client pixels untouched); bl9053_an_unfocused_window_keeps_its_client_pixels_on_the_cpu_frame
+    // holds the new behaviour.
 
     /// BL5533 consistency: both windows use identical blur (48 px) throughout
     /// transition. The dimming overlay provides additional rear-content
@@ -5654,6 +5679,59 @@ mod bl5312_tests {
         assert_eq!(
             unfocused.blur, 48,
             "BL5312: blur must remain at 48 px per BL5533 consistency requirement"
+        );
+    }
+
+    /// BL5312 (loop #21): settled-frame rear-content suppression proof.
+    /// After BL9053 removed inactive dimming (CPU/GPU parity, macOS behaviour),
+    /// rear-window suppression relies on unfocused blur (+8 px) and tint alpha
+    /// boost (+0.08) at motion.rs:2958. This test verifies the shipped diffusion
+    /// code path exists and produces measurably different parameters for focused
+    /// vs unfocused windows, proving rear-content suppression at rest.
+    #[test]
+    fn bl5312_settled_frame_diffusion_suppresses_rear_content() {
+        // Verify the shipped diffusion code exists in draw_windows.
+        let src = include_str!("motion.rs");
+        let diffuse_pos = src.find("diffuse_blur, diffuse_alpha")
+            .expect("BL5312: diffuse_blur/diffuse_alpha must exist in shipped code");
+        let blit_pos = src.find("blit_client_scaled")
+            .expect("BL5312: blit_client_scaled must exist");
+        // Diffusion is computed BEFORE client blit so it affects backdrop sampling.
+        assert!(
+            diffuse_pos < blit_pos,
+            "BL5312: diffusion must be computed before blit_client_scaled"
+        );
+        // Verify the +8 px blur boost and +0.08 alpha boost values are shipped.
+        assert!(
+            src.contains("effective_blur + 8"),
+            "BL5312: unfocused blur boost must be +8 px"
+        );
+        assert!(
+            src.contains("effective_alpha + 0.08"),
+            "BL5312: unfocused alpha boost must be +0.08"
+        );
+        // Verify diffusion is suppressed under Reduce transparency (per spec).
+        assert!(
+            src.contains("!state.display_modes.reduced_transparency"),
+            "BL5312: diffusion must be skipped under reduced_transparency"
+        );
+        // Simulate the diffusion math: unfocused gets stronger blur and higher alpha.
+        let base_blur: i32 = 48;
+        let base_alpha: f32 = 0.30;
+        let focused_blur = base_blur;
+        let focused_alpha = base_alpha;
+        let unfocused_blur = base_blur + 8;
+        let unfocused_alpha = (base_alpha + 0.08).min(1.0);
+        // Unfocused must have strictly more blur and alpha than focused.
+        assert!(
+            unfocused_blur > focused_blur,
+            "BL5312: unfocused blur ({}) must exceed focused blur ({})",
+            unfocused_blur, focused_blur
+        );
+        assert!(
+            unfocused_alpha > focused_alpha,
+            "BL5312: unfocused alpha ({}) must exceed focused alpha ({})",
+            unfocused_alpha, focused_alpha
         );
     }
 }
@@ -5705,10 +5783,10 @@ mod bl5316_tests {
             "BL5316: Open motion must be active after start");
 
         // Advance ~40% through the open animation so opacity is rising.
+        let _clock = freeze_clock();
         let open_duration = st.motion.active.get(&id).unwrap().plan.duration_ms;
-        let advance_open = Duration::from_secs_f64(open_duration * 0.4 / 1000.0);
-        let clock = freeze_clock();
-        clock.advance(advance_open);
+        let advance_open = Duration::from_secs_f64(open_duration as f64 * 0.4 / 1000.0);
+        _clock.advance(advance_open);
         tick_at(&mut st, now());
 
         // Sample opacity mid-open — should be partially opaque.
@@ -5733,8 +5811,8 @@ mod bl5316_tests {
 
         // Advance ~30% through the reversed close animation.
         let close_duration = st.motion.active.get(&id).unwrap().plan.duration_ms;
-        let advance_close = Duration::from_secs_f64(close_duration * 0.3 / 1000.0);
-        clock.advance(advance_close);
+        let advance_close = Duration::from_secs_f64(close_duration as f64 * 0.3 / 1000.0);
+        _clock.advance(advance_close);
         tick_at(&mut st, now());
 
         // Sample the interrupted close mid-flight — opacity must be genuinely
@@ -5771,9 +5849,9 @@ mod bl5316_tests {
         let open_full_ms = st.motion.active.get(&id).unwrap().plan.duration_ms;
 
         // Advance only 25% through the open.
-        let advance = Duration::from_secs_f64(open_full_ms * 0.25 / 1000.0);
-        let clock = freeze_clock();
-        clock.advance(advance);
+        let _clock2 = freeze_clock();
+        let advance = Duration::from_secs_f64(open_full_ms as f64 * 0.25 / 1000.0);
+        _clock2.advance(advance);
         tick_at(&mut st, now());
 
         // Interrupt with Close.

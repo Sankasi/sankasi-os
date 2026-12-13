@@ -73,6 +73,7 @@ fn wired_snapshot() -> Snapshot {
             wired_interface: Some("enp3s0".into()),
             wired_ip: Some("10.0.0.5".into()),
             wired_speed: Some(1000),
+            wired_mac: None,
         },
         adapter: false,
         available: false,

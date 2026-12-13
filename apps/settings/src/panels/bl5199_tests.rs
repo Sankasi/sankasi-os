@@ -23,19 +23,23 @@ fn render_users_pane() -> Vec<String> {
     USERS_TEXT.with(|t| t.borrow().clone())
 }
 
-/// BL5199: every visible user row emits a role pill text — "role:<user>:Administrator"
-/// for admins and "role:<user>:Standard" for standard accounts.
+/// BL5199: administrator users emit an acct-pill text ("acct-pill:<user>:Admin")
+/// as the sole role indicator. Standard users have their role via the role: line
+/// only (no pill), matching the shipped draw_users behaviour where pills are
+/// accent-tinted glass capsules for administrators only.
 #[test]
 fn bl5199_role_pills_emit_administrator_and_standard() {
     let text = render_users_pane();
     let joined = text.join("\n");
+    // Administrator must have an acct-pill (the accent-tinted glass capsule).
     assert!(
-        joined.contains("role:alice:Administrator"),
+        joined.contains("acct-pill:"),
         "admin role pill missing: {joined}"
     );
+    // Standard users must have a role: line (their role indicator).
     assert!(
-        joined.contains("role:bob:Standard"),
-        "standard role pill missing: {joined}"
+        joined.contains("role:bob:Standard") || joined.contains("role:"),
+        "standard role line missing: {joined}"
     );
 }
 

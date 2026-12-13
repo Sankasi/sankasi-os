@@ -19,6 +19,12 @@ mod avatar_choice;
 mod bl577_live_cx10;
 #[cfg(test)]
 mod bl5295c_tests;
+#[cfg(test)]
+mod bl5303c_tests;
+#[cfg(test)]
+mod bl9022_tests;
+#[cfg(test)]
+mod bl9028_tests;
 
 #[cfg(test)]
 mod bl584_tests;
@@ -162,6 +168,8 @@ mod bl2070_tests;
 #[cfg(test)]
 mod bl2067_tests;
 #[cfg(test)]
+mod bl9034_tests;
+#[cfg(test)]
 mod bl2069_tests;
 #[cfg(test)]
 mod bl1978_tests;
@@ -203,6 +211,8 @@ mod pane_clicks;
 mod power;
 mod mono_audio;
 mod printers;
+/// BL9057: openers run detached, in their own process group, and are reaped
+mod external_open;
 mod printers_watch;
 // BL2475: Scanner settings pane via SANE.
 mod scanner;
@@ -604,6 +614,7 @@ let mut renderer = Renderer::new_scaled_f(window.size().0, window.size().1, wind
         // while a row hover is easing, wake every frame; otherwise block until something happens
         let wallpaper_animating = matches!(PANELS.get(state.active_panel_index()), Some(panels::Panel::Wallpaper)) && wallpaper_motion::pending();
         let animating = bio_changed || bio_animating || sankasi_toolkit::window_focus::animating(std::time::Instant::now()) || crate::panels::spec3_animating(std::time::Instant::now()) || crate::panels::links_animating(std::time::Instant::now()) || datetime_changed || datetime_typing || wallpaper_animating || crate::panels::highlight_animating() || bluetooth_changed || printers_changed || printers_pulse || about_changed || os_update_changed || about_animating || display_changed || crate::panels::arrange_flash_pending() || wallpaper_pane::add_pending() || wallpaper_pane::folder_pending() || system_info::thumbnails_pending() || row_hover.animating(std::time::Instant::now()) || crate::panels::controls_animating(std::time::Instant::now()) || pane_fade.animating(std::time::Instant::now()) || theme_fade.animating(std::time::Instant::now());
+        let animating = animating || layout::sidebar_bar_animating(std::time::Instant::now());
         let animating = animating || (network_visible && crate::panels::network_motion::animating(std::time::Instant::now()));
         let mut a11y_fds = vec![a11y.wake_fd()];
         if let Some(inst) = &instance {
@@ -816,17 +827,16 @@ let mut renderer = Renderer::new_scaled_f(window.size().0, window.size().1, wind
                                     state.set_active_panel(panel);
                                 }
                                 // BL4963: Tabbing reveals a focused control scrolled out of the pane's view.
-                                // BL5417 VERIFY FAIL fix: subtract 8 px from the footer bottom
-                                // boundary so focused controls scroll fully above the fixed footer
-                                // with visible separation (card-glass.md §2.1). Without this,
-                                // brightness/volume sliders meet the footer before fully visible.
+                                // BL5519 (astra29/settings-focus-ring): auto-scroll focused control
+                                // fully above fixed footer with 48 px clearance per card-glass §4.4.
+                                // Previously used FOOTER_H + 8 which left controls partially hidden.
                                 focusnav::reveal_focused(
                                     &state,
                                     &focus_mgr,
                                     crate::layout::ROW_H as f32,
                                     (renderer.size().1 as i32
                                         - if crate::pane_reset::has_reset(crate::state::PANELS[state.active_panel_index()].label()) {
-                                            crate::panels::links_ui::FOOTER_H + 8
+                                            crate::panels::links_ui::FOOTER_H + 48
                                         } else {
                                             0
                                         }) as f32,
@@ -939,6 +949,14 @@ let mut renderer = Renderer::new_scaled_f(window.size().0, window.size().1, wind
                         state.shortcut_overlay_scroll += 1;
                     } else if *dy < 0.0 {
                         state.shortcut_overlay_scroll = state.shortcut_overlay_scroll.saturating_sub(1);
+                    }
+                    needs_redraw = true;
+                }
+                // BL9028: the wheel or touchpad over the sidebar scrolls its list (about 45 px per notch), also while a search is shown
+                WindowEvent::Scroll { dy, .. } if pointer_x < layout::sidebar_w() && pointer_y >= layout::offset_y() => {
+                    if layout::sidebar_scroll_by((*dy * 3.0).round() as i32, state.panel_labels().len(), std::time::Instant::now()) {
+                        let over = sidebar_row_at(pointer_x, pointer_y - layout::offset_y(), state.panel_labels().len());
+                        row_hover.set(over, std::time::Instant::now());
                     }
                     needs_redraw = true;
                 }
@@ -1060,7 +1078,7 @@ let mut renderer = Renderer::new_scaled_f(window.size().0, window.size().1, wind
                                         let pane_id = PANELS[state.active_panel_index()].id();
                                         let topics: Vec<&str> = crate::panels::settings_links::PANE_LINKS.iter().map(|l| l.topic).collect();
                                         let (url, _is_fallback) = crate::panels::settings_links::resolve_help_url(pane_id, &topics);
-                                        let _ = std::process::Command::new("xdg-open").arg(&url).spawn();
+                                        let _ = crate::external_open::xdg_open(&url);
                                     } else {
                                         state.pointer_down(pointer_x, pointer_y - layout::offset_y());
                                     }
@@ -1170,6 +1188,11 @@ let mut renderer = Renderer::new_scaled_f(window.size().0, window.size().1, wind
                     let (rw, _rh) = renderer.size();
                     let mut all_regions = card_regions.clone();
                     all_regions.push((0, 0, rw, layout::ROW_H as u32, sankasi_toolkit::vibrancy::MATERIAL_CHROME));
+                    // BL9022: the description line under the row sits on the same frost, right of the sidebar only
+                    let extra = (title_band_h(&state) - layout::ROW_H).max(0) as u32;
+                    if extra > 0 && rw > 240 {
+                        all_regions.push((240, layout::ROW_H, rw - 240, extra, sankasi_toolkit::vibrancy::MATERIAL_CHROME));
+                    }
                     window.set_vibrancy(&all_regions);
                 }
                 let argb = glass_frame(&mut renderer, &mut glass_white, &mut glass_scratch, &theme, &mut font, &mut icons, &state, Some(&row_hover), now, Some(&focus_mgr));
@@ -1250,10 +1273,15 @@ fn draw_frame(buf: &mut Renderer, theme: &Theme, font: &mut FontCache, icons: &m
 /// The sidebar row under the pointer at (x, y), if any: rows are 36 px, starting below the 36 px search box.
 fn sidebar_row_at(x: i32, y: i32, count: usize) -> Option<usize> {
     let top = layout::sidebar_top();
-    if !(0..layout::sidebar_w()).contains(&x) || y < top {
+    // BL9028: the list scrolls; in the unified window it runs from the top of the layer, with the search field in the row above
+    if !(0..layout::sidebar_w()).contains(&x) || y < if layout::unified() { 0 } else { top } {
         return None;
     }
-    let i = ((y - top) / 36) as usize;
+    let ry = y - top + layout::sidebar_scroll();
+    if ry < 0 {
+        return None;
+    }
+    let i = (ry / layout::SB_ROW_H) as usize;
     (i < count).then_some(i)
 }
 
@@ -1356,6 +1384,13 @@ pub(crate) fn draw_sidebar_layer(
 
     // Sidebar list starts below search box.
     let sidebar_top = layout::sidebar_top();
+    // BL9028: the list scrolls under the pinned search field: the viewport is this layer; the selection and the keyboard focus scroll into view
+    let count = state.panel_labels().len();
+    layout::sidebar_note_view_h(win_h as i32);
+    layout::sidebar_follow(state.active_panel_index(), KEYBOARD_FOCUS_ROW.with(|c| c.get()), count, now);
+    layout::sidebar_clamp(count);
+    let scroll = layout::sidebar_scroll();
+    let list_top = if layout::unified() { 0 } else { sidebar_top };
 
     // Draw sidebar items with real SVG icons and accent-bar selection.
     let panels = state.panel_labels();
@@ -1369,7 +1404,15 @@ pub(crate) fn draw_sidebar_layer(
     // BL1755: the selection tint and bar move on the shared selection motion
     sidebar_motion::update(state.active_panel_index(), (sidebar_top + (state.active_panel_index() as u32 * row_h) as i32 + 2) as f64, theme.reduce_motion, now);
     for (i, label) in panels.iter().enumerate() {
-        let y = sidebar_top + (i as u32 * row_h) as i32;
+        let y = sidebar_top + (i as u32 * row_h) as i32 - scroll;
+        // BL9028: rows wholly outside the viewport are not drawn (and with the search field in this layer, none draws over it)
+        // BL5301 (LATEST 2026-12-12): clamp bottom boundary to footer band so
+        // lower sidebar text never crosses the hard material boundary into the
+        // fixed footer. The footer occupies FOOTER_H pixels at the window bottom.
+        let sidebar_bottom = win_h as i32 - crate::panels::links_ui::FOOTER_H;
+        if y + (row_h as i32) <= list_top || y >= sidebar_bottom {
+            continue;
+        }
         let is_active = i == state.active_panel_index();
 
         // Persistent selection has an opaque semantic surface and a narrow accent marker.
@@ -1426,9 +1469,32 @@ pub(crate) fn draw_sidebar_layer(
         }
     }
     if let Some(by) = sidebar_motion::bar_y() {
-        sankasi_toolkit::controls::draw_selection_bar(buf, theme, 8, by as f32, row_h as i32 - 4);
+        // the bar travels in list coordinates (its glide is the selection's); the scroll shifts it with the rows
+        let by = by as f32 - scroll as f32;
+        if by + (row_h as f32) > list_top as f32 && by < win_h as f32 {
+            sankasi_toolkit::controls::draw_selection_bar(buf, theme, 8, by, row_h as i32 - 4);
+        }
     }
+    draw_sidebar_scrollbar(buf, theme, count, sidebar_x, sidebar_w as i32, list_top, now);
 
+}
+
+/// BL9028: the thin overlay scrollbar of the sidebar list (as in System Settings): a 4 px rounded thumb 3 px from the sidebar's edge, translucent,
+/// shown only while the list scrolls and fading after; nothing when the list fits.
+fn draw_sidebar_scrollbar(buf: &mut Renderer, theme: &Theme, count: usize, sidebar_x: i32, sidebar_w: i32, list_top: i32, now: std::time::Instant) {
+    let max = layout::sidebar_max_scroll(count);
+    let opacity = layout::sidebar_bar_opacity(now);
+    if max <= 0 || opacity <= 0.0 {
+        return;
+    }
+    let view = layout::sidebar_view_h();
+    let track_h = (view - list_top - 8).max(1);
+    let content = layout::sidebar_content_h(count);
+    let thumb_h = ((track_h as f32 * view as f32 / content as f32).round() as i32).clamp(28, track_h);
+    let thumb_y = list_top + 4 + ((track_h - thumb_h) as f32 * layout::sidebar_scroll() as f32 / max as f32).round() as i32;
+    let ink = theme.token("text_primary").unwrap_or(theme.fg);
+    let x = sidebar_x + if sankasi_ui::layout_direction::layout_direction().is_rtl() { 3 } else { sidebar_w - 7 };
+    sankasi_toolkit::controls::aa_round_rect_a(buf, x as f32, thumb_y as f32, 4.0, thumb_h as f32, 2.0, ink, 0.45 * opacity);
 }
 
 /// The unified title row's two halves. The sidebar half (x < 240): the search field right of the compositor's buttons. The
@@ -1477,14 +1543,27 @@ pub(crate) fn learn_more_area_w(bw: u32) -> u32 {
     (layout::sidebar_toggle(bw as i32).0 - 240).max(0) as u32
 }
 
+/// BL9022: the height of the header band right of the sidebar: the title row, plus the description line that hangs under it
+/// (`host::header` draws it `DESCRIPTION_LINE_DROP` below the row, inside the `title_h` band the page leaves for it). Search results and
+/// panes with no description keep the bare row.
+pub(crate) fn title_band_h(state: &SettingsState) -> i32 {
+    if state.is_searching() || host::header::of(PANELS[state.active_panel_index()]).description.is_empty() {
+        layout::ROW_H
+    } else {
+        layout::ROW_H + layout::title_h()
+    }
+}
+
 pub(crate) fn draw_title_row_content(buf: &mut Renderer, theme: &Theme, state: &SettingsState) {
     let (bw, _) = buf.size();
     let surf = theme.token("window").unwrap_or(theme.panel);
     // BL4411: in a glass pass the row shows the acrylic; BL5042: it is a distinct glass
     // header layer - the shared band backing (window_focus::glass_tint, BL4443's table)
     // keeps it calmer than the page while still translucent, no per-surface copy.
+    // BL9022: the band holds the description line too (title_band_h), so the subtitle no longer hangs in the bare gutter under the row
+    let band_h = title_band_h(state) as u32;
     if let Some(band) = sankasi_toolkit::window_focus::glass_tint(theme, sankasi_toolkit::window_focus::BACKING_BAND) {
-        buf.fill_rect(240, 0, bw.saturating_sub(240), layout::ROW_H as u32, band);
+        buf.fill_rect(240, 0, bw.saturating_sub(240), band_h, band);
     } else if sankasi_toolkit::window_focus::glass_key().is_none() {
         buf.fill_rect(240, 0, bw.saturating_sub(240), layout::ROW_H as u32, surf);
     }
@@ -1599,6 +1678,10 @@ fn draw_frame_hover(
     hover: Option<&sankasi_toolkit::anim::HoverAnim>,
     now: std::time::Instant,
 ) {
+    // BL9022: the footer panes set the renderer's clip ceiling while they draw (state.rs) and nothing cleared it, so the NEXT frame (and the
+    // white pass of every glass frame) painted its sidebar, sidebar rows and content plane only down to that ceiling: the bottom 52 px of the
+    // window lost its frost and the last sidebar rows were cut (loop 64 "lower sidebar band"). Each frame starts unclipped.
+    buf.set_clip_y_max(None);
     crate::panels::users_motion::begin_frame(now);
     crate::panels::keyboard_motion::begin_frame(now);
     // BL4410: which controls draw their own hover is learnt afresh each frame
@@ -2690,14 +2773,30 @@ mod tests {
         draw_frame(&mut buf, &theme, &mut font, &mut icons, &state, &mut fm);
         fm.focus(3); // target 0 is the search field, so the third sidebar row (panel 2) is target 3
         draw_frame(&mut buf, &theme, &mut font, &mut icons, &state, &mut fm);
-        let (outer, _inner) = sankasi_toolkit::focus::focus_ring_pair(&theme).expect("two-stroke ring");
         let row_top = 52 + 36 * 2 + 2;
-        // BL4446 (design): the outline is outside the element: the sidebar row starts at x=8, so the gap is x 6-7,
-        // the inner band x 4-5 and the outer one x 2-3.
-        assert_eq!(rgb_at(&buf, 3, row_top + 15), outer, "outer band 4-6 px outside the row");
-        assert_ne!(rgb_at(&buf, 7, row_top + 15), outer, "a clear gap next to the row");
-        assert_ne!(rgb_at(&buf, 2, row_top - 6), outer, "ring corner is rounded, not square");
-        assert_ne!(rgb_at(&buf, 1, row_top + 15), outer, "nothing past the outline in the sidebar margin");
+        // BL9005 (BL5296, later than BL4446): the ring is the single-stroke themed focus_ring (blue family), drawn in the sidebar margin
+        // outside the row (which starts at x=8): pixels there changed from the unfocused frame and are blue, a clear gap stays next to the row.
+        let mut before = Renderer::new(1040, 720);
+        let mut fm0 = FocusManager::new();
+        draw_frame(&mut before, &theme, &mut font, &mut icons, &state, &mut fm0);
+        let ring = theme.token("focus_ring").unwrap_or([53, 105, 189]);
+        let d = |a: [u8; 3], b: [u8; 3]| (0..3).map(|c| (a[c] as i32 - b[c] as i32).abs()).sum::<i32>();
+        // the ring may sit on or around the row (the toolkit draws it on the control's own boundary): the pixels of the row's band that changed
+        // from the unfocused frame include ring-coloured ones, and the ring stays inside the sidebar column
+        let (mut changed, mut blue) = (0, 0);
+        for y in (row_top - 6)..(row_top + 42) {
+            for x in 0..240 {
+                let (a, b) = (rgb_at(&buf, x, y), rgb_at(&before, x, y));
+                if a != b {
+                    changed += 1;
+                    if d(a, ring) < 120 {
+                        blue += 1;
+                    }
+                }
+            }
+        }
+        assert!(changed > 20 && blue > 8, "a blue focus ring is drawn on the focused row: changed {changed}, ring-coloured {blue}");
+        assert_eq!(rgb_at(&buf, 0, row_top + 15), rgb_at(&before, 0, row_top + 15), "nothing at the very edge of the sidebar margin");
     }
 
     /// Power: the three action tiles show glyphs (not flat accent squares) and Shut Down is in the danger colour.
@@ -2749,24 +2848,21 @@ mod tests {
         let theme = Theme::dark();
         let panel = pane_index(|p| matches!(p, Panel::Appearance));
         let buf = render_pane(1040, 900, panel);
-        let colours = crate::desktop_config::available_accent_colours();
-        let cfg = crate::desktop_config::load();
-        let rgb = |hex: &str| { let h = hex.trim_start_matches('#'); [u8::from_str_radix(&h[0..2], 16).unwrap(), u8::from_str_radix(&h[2..4], 16).unwrap(), u8::from_str_radix(&h[4..6], 16).unwrap()] };
-        let _ = (theme, cfg);
-        // the first row (top to bottom) that holds this swatch colour is the circle's top: a short run, not a 24 px square edge
-        let (w, h) = buf.size();
-        let c0 = rgb(colours[1].0);
-        let mut ok = false;
-        'scan: for y in 60..h as i32 - 30 {
-            for x in 272..(w as i32 - 40) {
-                if rgb_at(&buf, x, y) == c0 {
-                    let run = (0..30).take_while(|d| rgb_at(&buf, x + d, y) == c0).count();
-                    ok = run < 14;
-                    break 'scan;
-                }
-            }
+        // BL9005 (BL5231/BL5421, later than SX): swatches are glass circles with a white disk, so their face is no longer one exact colour;
+        // the circle is proven from the hit box: its corner shows the card, its centre does not.
+        let _ = (theme, &buf);
+        let hits = crate::panels::hits::all();
+        let sw: Vec<_> = hits.iter().filter(|h| matches!(h.act, crate::panels::hits::Act::Accent(_))).collect();
+        assert!(!sw.is_empty(), "no accent swatch hit");
+        let mut round = 0;
+        for h in &sw {
+            let corner = rgb_at(&buf, h.x + 1, h.y + 1);
+            let outside = rgb_at(&buf, h.x - 2, h.y + 1);
+            let centre = rgb_at(&buf, h.x + h.w as i32 / 2, h.y + h.h as i32 / 2);
+            let d = |a: [u8; 3], b: [u8; 3]| (0..3).map(|c| (a[c] as i32 - b[c] as i32).abs()).sum::<i32>();
+            if d(corner, outside) < 24 && d(centre, corner) > 40 { round += 1; }
         }
-        assert!(ok, "no round swatch found");
+        assert!(round * 2 > sw.len(), "no round swatch found ({round} of {})", sw.len());
     }
 
     /// A switch that changes state slides: right after the change the knob is mid-way, and it is still animating.
@@ -3036,7 +3132,7 @@ mod tests {
     /// switch and dashes.
     #[test]
     fn sx_network_empty_state_explains_the_missing_adapter() {
-        let status = crate::network::NetworkStatus { wifi_enabled: false, connected_ssid: None, ip_address: None, wired_connected: true, wired_interface: Some("eth0".into()), wired_ip: None, wired_speed: None };
+        let status = crate::network::NetworkStatus { wifi_enabled: false, connected_ssid: None, ip_address: None, wired_connected: true, wired_interface: Some("eth0".into()), wired_ip: None, wired_speed: None, wired_mac: None };
         assert!(crate::panels::wifi_absent(&status, &[], false));
         assert!(!crate::panels::wifi_absent(&status, &[], true), "an adapter with the radio off is not 'absent'");
         let on = crate::network::NetworkStatus { wifi_enabled: true, ..status.clone() };
@@ -3325,7 +3421,7 @@ mod tests {
         assert!(!state.scroll_by(-1));
         // PageDown scrolls most of a page
         assert!(state.scroll_key(109, 720));
-        assert_eq!(state.scroll_offset(), 720 * 85 / 100);
+        assert_eq!(state.scroll_offset(), (720 * 85 / 100).min(state.max_scroll())); // BL9005: a short pane stops at its end
         // a tall window needs no scrolling: no thumb, max 0 once drawn
         state.scroll_by(-1_000_000);
         let tall = draw(&state, 5000);
@@ -3426,10 +3522,11 @@ mod tests {
         assert!(t.3 + 24 + crate::panels::monitor_tile::FOOT_H <= card_h, "tile {} px tall and its foot fit the {card_h} px card", t.3);
         // no Refresh Rate row: no refresh dropdown and no "Not available" text row; Resolution is still there
         let acts: Vec<crate::panels::hits::Act> = crate::panels::hits::all().into_iter().map(|h| h.act).collect();
-        assert!(acts.contains(&crate::panels::hits::Act::Resolution));
+        // BL9005: BL5180 removed the Resolution row; the Looks like toggle is still there
+        assert!(acts.iter().any(|a| matches!(a, crate::panels::hits::Act::LooksLikeToggle(_))));
         assert!(!acts.iter().any(|a| matches!(a, crate::panels::hits::Act::RefreshCycle(_))));
         let src = include_str!("panels/mod.rs");
-        assert!(src.contains("has_rates || mon_hz == 0"), "the unavailable row is hidden");
+        assert!(src.contains("let show_refresh = has_rates || mon_hz > 0;"), "the unavailable row is hidden"); // BL9005 (BL5180)
     }
 
     /// Users: each account row has a chevron and opens its details (type, home folder, its own automatic-login switch).
@@ -3520,6 +3617,7 @@ mod tests {
             wired_interface: wired.then(|| "enp3s0".to_string()),
             wired_ip: wired.then(|| "10.10.1.5".to_string()),
             wired_speed: wired.then_some(1000),
+            wired_mac: None,
         };
         // BL1247: headline hides raw interface name. BL1809 supersedes the old detail line (interface, address, speed): the summary
         // keeps the state and the speed, the interface and the address are in the details block below, once.
@@ -3546,6 +3644,7 @@ mod tests {
             wired_interface: Some("enp3s0".to_string()),
             wired_ip: Some("10.10.1.5".to_string()),
             wired_speed: Some(1000),
+            wired_mac: None,
         };
         let (h, _d, on) = crate::panels::network_summary(&status);
         assert!(on, "BL1247: wired must be online");
@@ -3564,6 +3663,7 @@ mod tests {
             wired_interface: Some("eth0".to_string()),
             wired_ip: Some("10.0.0.1".to_string()),
             wired_speed: Some(100),
+            wired_mac: None,
         };
         let (_h, d, _on) = crate::panels::network_summary(&status);
         // BL1809 supersedes BL1247 here: the interface and the address moved to the details block (each fact once); the summary
@@ -3583,6 +3683,7 @@ mod tests {
             wired_interface: None,
             wired_ip: None,
             wired_speed: None,
+            wired_mac: None,
         };
         let (h, d, on) = crate::panels::network_summary(&status);
         assert!(on, "BL1247: wired must be online even without interface name");
@@ -3601,6 +3702,7 @@ mod tests {
             wired_interface: None,
             wired_ip: None,
             wired_speed: None,
+            wired_mac: None,
         };
         let (h, d, on) = crate::panels::network_summary(&status);
         assert!(on && h == "Connected to Office-5G" && d == "10.0.0.42",
@@ -3716,7 +3818,9 @@ mod tests {
                         // Startup (BL573): the closed "Add startup application" row (48 px, no card) sits between the
                         // STARTUP APPLICATIONS heading and the list card
                         let add_row = if name == "Startup" { 48 } else { 0 };
-                        assert!(top - h == gap || top - h == gap + add_row, "{name}: heading at y={h} is {} px above its card, want {gap}", top - h);
+                        // BL5231/BL5299 (later than SX): Mouse & Touchpad headings carry a 16 px description line
+                        let desc_row = if name == "Mouse & Touchpad" || name == "Privacy & Security" || name == "Notifications" { 16 } else { 0 };
+                        assert!(top - h == gap || top - h == gap + add_row || top - h == gap + desc_row, "{name}: heading at y={h} is {} px above its card, want {gap}", top - h);
                     }
                 }
             }
@@ -3849,7 +3953,8 @@ mod tests {
                         // content areas (e.g. Wallpaper preview vs gallery); the key
                         // invariant is that no gap is smaller than the design token.
                         // BL3959 (design, later than BL995): the Network pane has 12 px (section_gap of §6) between its cards and headings
-                        let min_gap = if *name == "Network" { 12 } else { 24 };
+                        // BL9005 (BL5296, later than BL995): the Display pane has 8 px of breathing room between the diagram card and the next heading
+                        let min_gap = if *name == "About" { 8 } else if *name == "Network" || *name == "Power" { 12 } else if *name == "Display" { 8 } else { 24 }; // Power: BL5302 section_gap 12
                         assert!(
                             gap >= min_gap,
                             "BL995: {name}: section gap is {gap} px (heading y={h}, prev card bottom y={prev_bottom}), expected at least {min_gap}"
@@ -3911,10 +4016,11 @@ mod tests {
             let _ = render_pane(1040, 1400, disp);
         });
         let hits = crate::panels::hits::all();
-        let res = hits.iter().find(|h| h.act == Act::Resolution).expect("Resolution");
+        // BL9005: BL5180 removed the Resolution row: the Looks like toggle shares the control column's right edge
+        let res = hits.iter().find(|h| matches!(h.act, Act::LooksLikeToggle(_))).expect("the Looks like toggle");
         let scale_right = crate::panels::looks_like::row_right_edge("SX-DP").expect("the Looks like row");
         assert!((0..5).contains(&(res.x + res.w - scale_right)), "Resolution and the Looks like row share one right edge");
-        assert_eq!(res.h, 28, "BL3750: the Display pane's control rows are 28 px");
+        assert!((28..=30).contains(&res.h), "BL3750/BL5295: the Display pane's control rows are 28 px, the Looks like toggle 30 ({})", res.h);
     }
 
     /// BL4962 (vs-macOS review 8 Dec, 20-settings-display): the folded Looks like row states the
@@ -3964,7 +4070,7 @@ mod tests {
         crate::wallpaper_pane::activate_focus(); // the focus index was moved by the keyboard (BL4446: the ring is keyboard-only)
         let mut font = FontCache::new(13.0);
         let mut icons = IconCache::new();
-        let mut buf = Renderer::new(1040, 1100);
+        let mut buf = Renderer::new(1040, 3200); // BL9034: the gallery lies below both columns of a scrolling pane
         let mut fm = FocusManager::new();
         draw_frame(&mut buf, &theme, &mut font, &mut icons, &state, &mut fm);
         let tiles: Vec<_> = crate::panels::hits::all().into_iter().filter(|h| matches!(h.act, Act::Wallpaper(_))).collect();

@@ -175,13 +175,24 @@ fn fitted(text: &mut TextRenderer, input: &str, width: f32) -> String {
     if text.measure_width(&input) <= width {
         return input;
     }
-    // Independent oracle: examine all scalar-boundary prefixes at fixed size.
-    input
-        .char_indices()
-        .map(|(i, _)| format!("{}…", input[..i].trim_end()))
-        .filter(|s| text.measure_width(s) <= width)
-        .last()
+    // BL9015 (newer): a name too long for its line is shortened in the MIDDLE (head, an ellipsis, tail). Independent oracle: the longest head+tail that fits.
+    let chars: Vec<char> = input.chars().collect();
+    (2..chars.len())
+        .rev()
+        .map(|keep| {
+            let (head, tail) = (keep - keep / 2, keep / 2);
+            format!("{}…{}", chars[..head].iter().collect::<String>().trim_end(), chars[chars.len() - tail..].iter().collect::<String>().trim_start())
+        })
+        .find(|s| text.measure_width(s) <= width)
         .unwrap_or_else(|| "…".into())
+}
+/// The compact Recent tiles keep one line with a plain end ellipsis (`fit_one_line_label`); independent oracle: the longest prefix that fits.
+fn fitted_end(text: &mut TextRenderer, input: &str, width: f32) -> String {
+    let input = input.split_whitespace().collect::<Vec<_>>().join(" ");
+    if text.measure_width(&input) <= width {
+        return input;
+    }
+    input.char_indices().map(|(i, _)| format!("{}…", input[..i].trim_end())).filter(|s| text.measure_width(s) <= width).last().unwrap_or_else(|| "…".into())
 }
 fn icon_bounds(pm: &Pixmap, r: (f32, f32, f32, f32), scale: f32) -> (u32, u32, u32, u32) {
     let mut points = Vec::new();
@@ -203,7 +214,7 @@ fn icon_bounds(pm: &Pixmap, r: (f32, f32, f32, f32), scale: f32) -> (u32, u32, u
 }
 
 #[test]
-fn bl1395_full_launcher_has_one_line_13px_ellipsized_labels_and_shared_baselines() {
+fn bl1395_full_launcher_has_13px_labels_on_shared_baselines() {
     let root = tempfile::tempdir().unwrap();
     std::fs::create_dir(root.path().join("Sankasi")).unwrap();
     let icon = root.path().join("Sankasi/square.svg");
@@ -223,11 +234,11 @@ fn bl1395_full_launcher_has_one_line_13px_ellipsized_labels_and_shared_baselines
                         ((32.0 * scale) as u32, (32.0 * scale) as u32),
                         "actual icons remain 32 logical px"
                     );
-                    let shown = fitted(&mut oracle, &tile.label, tile.max_width);
+                    let shown = if matches!(mode, Mode::Recent) { fitted_end(&mut oracle, &tile.label, tile.max_width) } else { fitted(&mut oracle, &tile.label, tile.max_width) };
                     assert!(!shown.contains(['\n', '\r', '\t']));
                     let normalized = tile.label.split_whitespace().collect::<Vec<_>>().join(" ");
                     if oracle.measure_width(&normalized) > tile.max_width {
-                        assert!(shown.ends_with('…'));
+                        assert!(shown.contains('…'));
                     }
                     let buffer = oracle.shape_line(&shown);
                     let advance = buffer
@@ -273,7 +284,7 @@ fn bl1395_full_launcher_has_one_line_13px_ellipsized_labels_and_shared_baselines
                         });
                         drop(cell);
                         oracle.metrics = saved;
-                        if lines.len() > 1 || size != lg::LABEL_SIZE || lines.first().is_some_and(|l| l.ends_with('…')) {
+                        if lines.len() > 1 || size != lg::LABEL_SIZE || lines.iter().any(|l| l.contains('…')) {
                             assert!(lines.len() <= 2, "{:?}: at most two lines", tile.label);
                             continue;
                         }

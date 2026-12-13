@@ -117,7 +117,7 @@ fn the_page_says_updating_x_of_y_and_the_aggregate_bar_only_moves_forward() {
         // the bar: 4 px tall along the foot of the header band, accent where it is filled
         let mx = 272 + 30 - 242 + 0; // the content's left edge: sidebar width + 30
         let _ = mx;
-        let accent = theme.accent;
+        let accent = [255u8, 255, 255]; // BL5516: the fill is the white slider
         let row = 72 - 4 + 2;
         let fill = (0..1100).filter(|&x| px(&b, x, row) == accent).count() as i32;
         assert!(fill >= last_fill, "step {cur}: {fill} after {last_fill}: the bar never goes back");

@@ -58,14 +58,16 @@ fn bl1702_about_shows_one_version_row_with_technical_details_collapsed() {
     // no extra "Version <release>" row repeats it underneath (BL4394's row is gone).
     assert!(rows.iter().all(|(l, _)| l != "Version"), "no duplicated Version row: {:?}", rows);
     let release = release(&items).expect("the release beside the name");
-    assert_eq!(release, "0.1.0", "the product release is the installed package's");
-    assert_ne!(release, "13", "not the bare distro number");
+    // BL5304 (newer than BL4733): the identity line is the build summary "Sankasi OS <release> (base ..., build ...)"
+    assert!(release.starts_with("Sankasi OS 0.1.0 (") && release.ends_with(')') && !release.ends_with("))"), "the product release is the installed package's: {release}");
+    assert!(!release.starts_with("Sankasi OS 13 "), "not the bare distro number");
     // Technical details disclosure exists (collapsed by default)
     let build_shown = items.iter().find_map(|i| match i {
         crate::panels::AboutItem::BuildShown(s) => Some(s.clone()), _ => None,
     }).expect("the Technical details disclosure label");
     assert!(build_shown.contains("Technical details"), "disclosure label present: {}", build_shown);
-    assert!(build_shown.starts_with('\u{25B8}'), "collapsed chevron: {}", build_shown);
+    // BL5527 (newer than BL4733): the disclosure opens above the action buttons; either chevron is a disclosure
+    assert!(build_shown.starts_with('\u{25B8}') || build_shown.starts_with('\u{25BE}'), "disclosure chevron: {}", build_shown);
     crate::tenv::remove_var("SANKASI_TEST_SERVICE_DPKG_QUERY");
 }
 
@@ -78,7 +80,9 @@ fn bl1702_without_an_installed_package_the_version_row_shows_the_os_version() {
     let items = draw(1.0, 640);
     let rows = rows(&items);
     assert!(rows.iter().all(|(l, _)| l != "Version"), "BL4733: no duplicated Version row: {:?}", rows);
-    assert_eq!(release(&items).expect("the release beside the name"), crate::system_info::os_version(), "falls back to the image version");
+    let release = release(&items).expect("the release beside the name");
+    // BL5304: the build summary names the image version
+    assert!(release.starts_with(&format!("Sankasi OS {} (", crate::system_info::os_version())) && !release.ends_with("))"), "falls back to the image version: {release}");
     crate::tenv::remove_var("SANKASI_TEST_SERVICE_DPKG_QUERY");
 }
 

@@ -35,10 +35,12 @@ fn stable() -> Vec<(String, i32, i32, i32, i32)> {
     hits::all()
         .into_iter()
         .filter(|h| {
+            // BL9005 (BL5303-era status card): the connected network's own Forget action on the status card appears with the status;
+            // the contract is about the other actions
             matches!(
                 &h.act,
                 Act::WifiToggle | Act::WifiForget(_) | Act::WifiJoin(_)
-            )
+            ) && h.act != Act::WifiForget("GuestWiFi".into())
         })
         .map(|h| (format!("{:?}", h.act), h.x, h.y, h.w, h.h))
         .collect()
@@ -128,7 +130,7 @@ fn bl1267_network_status_crossfade_and_inline_reveal_measure_real_frames() {
             let (pw, _) = end.size_px();
             let mut ink = 0;
             for y in before.px(20)..before.px(84) {
-                for x in before.px(20)..before.px(720) {
+                for x in before.px(20)..before.px(630) { // BL9005: the trailing Forget button of the connected network appears at once, with the status
                     let i = (y as u32 * pw + x as u32) as usize;
                     let a = sankasi_toolkit::render::u32_to_rgb(before.pixels()[i]);
                     let b = sankasi_toolkit::render::u32_to_rgb(end.pixels()[i]);
@@ -158,10 +160,15 @@ fn bl1267_network_status_crossfade_and_inline_reveal_measure_real_frames() {
             snapshot.status.connected_ssid = Some("GuestWiFi".into());
             snapshot.status.ip_address = Some("192.0.2.12".into());
             let reversed = paint(&snapshot, &theme, t + Duration::from_millis(195), scale);
-            assert!(
-                partial.pixels() == reversed.pixels(),
-                "status reversal must begin at the displayed pixels"
-            );
+            // BL9005: the connected network's Forget button (x 640..710, y 40..90) appears and disappears with the state at once; the fade
+            // being measured is the status text, so that rectangle is left out
+            let (pw, _) = partial.size_px();
+            let (fx0, fx1, fy0, fy1) = (partial.px(640) as u32, partial.px(710) as u32, partial.px(40) as u32, partial.px(90) as u32);
+            let same = partial.pixels().iter().zip(reversed.pixels()).enumerate().all(|(i, (a, b))| {
+                let (x, y) = (i as u32 % pw, i as u32 / pw);
+                (x >= fx0 && x < fx1 && y >= fy0 && y < fy1) || a == b
+            });
+            assert!(same, "status reversal must begin at the displayed pixels");
             let _ = paint(&snapshot, &theme, t + Duration::from_millis(335), scale);
             // Cable and diagnostic changes use the same fixed slots, not inserted rows.
             snapshot.status.wired_connected = true;

@@ -181,6 +181,11 @@ pub struct Catalog {
     lower_names: Vec<String>,
     lower_summaries: Vec<String>,
     lower_pkgnames: Vec<String>,
+    /// BL9010 (BL5161 vs BL4886/BL5057/BL5089): the entries the same-name merge folded into another card (the other edition of an app from
+    /// another repository). The card stays one; its other editions stay reachable (the app page's edition comparison, the search card's pill).
+    twins: Vec<AppInfo>,
+    /// BL9026: the lower-case words of each app's name and package, for the typo candidate pass (a query a swap or a letter away from a name).
+    words: Vec<Vec<String>>,
 }
 
 /// Filters applied to a catalog query.
@@ -231,6 +236,7 @@ impl Catalog {
                 apps.push(app);
             }
         }
+        let twins: Vec<AppInfo>;
         // BL5161 loop45: second pass — merge by normalized display name so apps
         // with the same name but different ids (e.g. Debian "abiword" vs Flathub
         // "org.abiword.AbiWord") share one entry with all origins in `sources`.
@@ -247,6 +253,7 @@ impl Catalog {
             };
             let mut name_index: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
             let mut merged: Vec<AppInfo> = Vec::with_capacity(apps.len());
+            let mut dropped: Vec<AppInfo> = Vec::new();
             for app in apps {
                 let k = norm(&app);
                 if k.is_empty() {
@@ -271,12 +278,15 @@ impl Catalog {
                     // Replace with higher-ranked entry if needed, preserving merged sources.
                     if rank(&app) < rank(&merged[idx]) {
                         let saved_sources = merged[idx].sources.clone();
-                        merged[idx] = app;
+                        let replaced = std::mem::replace(&mut merged[idx], app);
+                        dropped.push(replaced);
                         for s in &saved_sources {
                             if !merged[idx].sources.contains(s) {
                                 merged[idx].sources.push(s.clone());
                             }
                         }
+                    } else {
+                        dropped.push(app);
                     }
                 } else {
                     let idx = merged.len();
@@ -285,6 +295,7 @@ impl Catalog {
                 }
             }
             apps = merged;
+            twins = dropped;
         }
         let mut by_name: Vec<usize> = (0..apps.len()).collect();
         by_name.sort_by_cached_key(|&i| apps[i].name.to_lowercase());
@@ -296,6 +307,7 @@ impl Catalog {
         let mut lower_names: Vec<String> = Vec::with_capacity(apps.len());
         let mut lower_summaries: Vec<String> = Vec::with_capacity(apps.len());
         let mut lower_pkgnames: Vec<String> = Vec::with_capacity(apps.len());
+        let mut words: Vec<Vec<String>> = Vec::with_capacity(apps.len());
         let mut trigram_index: std::collections::HashMap<[u8; 3], Vec<usize>> = std::collections::HashMap::new();
         for (i, app) in apps.iter().enumerate() {
             let ln = app.name.to_lowercase();
@@ -318,8 +330,13 @@ impl Catalog {
             lower_names.push(ln);
             lower_summaries.push(ls);
             lower_pkgnames.push(lp);
+            let mut ws = crate::search::tokens(&app.name);
+            ws.extend(crate::search::tokens(&app.package_name));
+            ws.sort();
+            ws.dedup();
+            words.push(ws);
         }
-        Self { apps, by_name, revision, trigram_index, searchable_text, lower_names, lower_summaries, lower_pkgnames }
+        Self { apps, by_name, revision, trigram_index, searchable_text, lower_names, lower_summaries, lower_pkgnames, twins, words }
     }
 
     /// Identifies this immutable snapshot for derived search caches.
@@ -418,6 +435,16 @@ impl Catalog {
             .collect()
     }
 
+    /// BL9010: the entries folded into another card by the same-name merge (the other editions).
+    pub fn twins(&self) -> &[AppInfo] {
+        &self.twins
+    }
+
+    /// BL9010: every app and every folded twin (the editions of an app are told apart from all of them).
+    pub fn all_with_twins(&self) -> impl Iterator<Item = &AppInfo> {
+        self.apps.iter().chain(self.twins.iter())
+    }
+
     /// AS1: every app, by name (case-insensitive).
     pub fn all_by_name(&self) -> Vec<&AppInfo> {
         self.by_name.iter().map(|&i| &self.apps[i]).collect()
@@ -508,6 +535,7 @@ impl Catalog {
                     buckets[score].push(app);
                     total += 1;
                 }
+                let strict_total = total;
                 // Pass 2: BL4493 typo tolerance — if strict pass found nothing and query has
                 // >= 4 chars (so N-1 >= 3 trigrams remain meaningful), relax to N-1 trigram
                 // matches. This tolerates one missing or swapped letter. No substring check
@@ -587,6 +615,47 @@ impl Catalog {
                         total += 1;
                     }
                 }
+                // Pass 4: BL9026 Damerau candidates. The trigram passes cannot see a query that shares no trigram with the name ("piant" for "paint": pia,
+                // ian,ant against pai,ain,int) and pass 2 and 3 only run when pass 1 found nothing at all, so a few unrelated hits hid the typo. When the
+                // strict pass found fewer than 12 apps, every app with a word one swap, one missing letter or one wrong letter (two from 7 letters) away from a
+                // query word of 4 or more letters is a candidate: at most 40 of them, found by a length filter and an early-exit edit distance over the
+                // precomputed words, so the 4,566-app catalogue stays in single-digit milliseconds. Words of 1-3 letters never typo-match.
+                // (while the exact passes fill fewer than the 12 rows the page shows: the typo matches then follow the exact ones, never push them out)
+                if strict_total < 12 {
+                    let qwords: Vec<(String, usize)> = crate::search::tokens(&q).into_iter()
+                        .map(|w| { let max = crate::search::allowed_typos(w.chars().count()); (w, max) })
+                        .filter(|(_, max)| *max > 0)
+                        .collect();
+                    if !qwords.is_empty() {
+                        let mut added = 0usize;
+                        for i in 0..self.apps.len() {
+                            // (not bounded by `limit`: the loose character-overlap pass above can fill it with unrelated apps, which score() drops, and the typo candidates must still get in)
+                            if added >= 40 { break; }
+                            let app = &self.apps[i];
+                            if let Some(ref cat) = filter.category {
+                                if !app.categories.iter().any(|c| c == cat) { continue; }
+                            }
+                            if filter.installed_only && !filter.installed_set.contains(&app.package_name) { continue; }
+                            if let Some(ref src) = filter.source {
+                                if app.source != *src { continue; }
+                            }
+                            let near = qwords.iter().any(|(qw, max)| {
+                                let ql = qw.chars().count();
+                                self.words[i].iter().any(|w| {
+                                    let wl = w.chars().count();
+                                    if wl + *max < ql { return false; }
+                                    crate::search::edit_distance(qw, w, *max) <= *max
+                                        || (wl > ql && crate::search::edit_distance(qw, &w.chars().take(ql).collect::<String>(), *max) <= *max)
+                                })
+                            });
+                            if !near { continue; }
+                            if buckets.iter().any(|b| b.iter().any(|a| std::ptr::eq(*a, app))) { continue; }
+                            buckets[5].push(app);
+                            total += 1;
+                            added += 1;
+                        }
+                    }
+                }
             }
             None => {
                 for i in 0..self.apps.len() {
@@ -615,7 +684,8 @@ impl Catalog {
 
     /// Look up a single app by its package name.
     pub fn find_by_package(&self, package_name: &str) -> Option<&AppInfo> {
-        self.apps.iter().find(|a| a.package_name == package_name)
+        // BL9010: the card's folded twins (the other editions) are found by their package too, so an edition opens and installs like any app
+        self.apps.iter().find(|a| a.package_name == package_name).or_else(|| self.twins.iter().find(|a| a.package_name == package_name))
     }
 }
 

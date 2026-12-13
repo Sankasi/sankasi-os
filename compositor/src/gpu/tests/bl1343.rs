@@ -249,10 +249,10 @@ fn measure(
         let want = if active {
             base
         } else {
-            [0, 1, 2].map(|c| {
-                let ink = (0.6 * base[c] as f32 + 0.4 * luminance).round();
-                (0.6 * ink + 0.4 * bar[c] as f32).round() as u8
-            })
+            // BL9053 (coordinator decision 12 Dec, macOS): the neutral grey token at the 0.6 inactive opacity (was the identity desaturated 40 %)
+            let grey = crate::shell::ssd_paint::inactive_control_grey(dark);
+            let _ = luminance;
+            [0, 1, 2].map(|c| (0.6 * grey[c] as f32 + 0.4 * bar[c] as f32).round() as u8)
         };
         assert!(
             close(got, want, 2),

@@ -304,6 +304,9 @@ pub fn for_context(a: ContextAction) -> Id {
  ContextAction::OpenWithApp(_) => Id::OpenWith,
  ContextAction::SetDefaultApp(_) => Id::OpenWith,
  ContextAction::ChooseAnotherApp => Id::OpenWith,
+ // BL5185: overflow menu actions map to their toolbar equivalents.
+ ContextAction::SortCycle => Id::SortCycle,
+ ContextAction::CreateNewFolder => Id::NewFolder,
     }
 }
 

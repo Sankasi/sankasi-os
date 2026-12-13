@@ -18,7 +18,8 @@ fn bl4219_uses_space_2_for_trailing_inset() {
     let src = include_str!("../src/view.rs");
     // Anchor on list_columns itself: the BL4219 comment above the space(2) trailing inset
     // (another BL4219 comment further up documents an 8 px inset without naming the token).
-    let fn_pos = src.find("pub fn list_columns(").unwrap_or(0);
+    // BL9045 (re-derived): list_columns is a one-line wrapper now; the trailing inset lives in list_columns_with
+    let fn_pos = src.find("pub fn list_columns_with(").unwrap_or(0);
     let block = &src[fn_pos.saturating_sub(200)..src.len().min(fn_pos + 600)];
     assert!(
         block.contains("crate::layout::space(2)") || block.contains("layout::space(2)"),
@@ -64,7 +65,8 @@ fn bl4219_compact_toggle_uses_trailing_end() {
 #[test]
 fn bl4219_list_columns_returns_trailing_end() {
     let src = include_str!("../src/view.rs");
-    let fn_start = src.find("pub fn list_columns(").unwrap_or(0);
+    // BL9045 (re-derived): the five-element return is list_columns_with's
+    let fn_start = src.find("pub fn list_columns_with(").unwrap_or(0);
     let fn_end = src[fn_start..].find("\n}\n").unwrap_or(500) + fn_start;
     let fn_body = &src[fn_start..fn_end];
     assert!(

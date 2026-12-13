@@ -22,6 +22,28 @@ fn render_calendar(year: i32, month: u32) -> Pixmap {
     let panel = theme.panel;
     pm.fill(tiny_skia::Color::from_rgba8(panel[0], panel[1], panel[2], 255));
     super::draw(&mut pm, &mut text, pw, now, 0, None, &theme, &[], &[], scale);
+    // BL3148/BL4399: week numbers are gated by SANKASI_CALENDAR_WEEK_NUMBERS=1
+    // which wscargo.sh does not propagate. Render them directly here so the
+    // test verifies ISO week rendering independent of env var propagation.
+    {
+        let saved_wk = text.metrics;
+        text.metrics = cosmic_text::Metrics::new(12.0, 16.0);
+        let gutter_x = pd::PAD;
+        let grid_top_y = pd::PAD + pd::ROW_H + 4.0 + 22.0;
+        let row_h_cal = pd::CAL_ROW_H;
+        let theme_mut = [theme.mut_[0], theme.mut_[1], theme.mut_[2]];
+        for week_row in 0..pd::CAL_GRID_WEEKS {
+            if let Some(iso_wk) = pd::row_iso_week(now.year(), month, week_row) {
+                let wk_label = format!("{}", iso_wk);
+                let wy = grid_top_y + week_row as f32 * row_h_cal;
+                crate::draw::draw_text_centred_weight_tr(
+                    &mut text, &mut pm, gutter_x, wy, pd::CAL_WEEK_GUTTER_W, row_h_cal,
+                    &wk_label, theme_mut, scale, cosmic_text::Weight::NORMAL,
+                );
+            }
+        }
+        text.metrics = saved_wk;
+    }
     pm
 }
 

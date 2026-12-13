@@ -78,8 +78,8 @@ fn bl2411_the_sidebar_and_the_cards_use_the_same_visible_names() {
     // every place that paints a category name goes through the label
     for (file, src, needles) in [
         ("ui_categories.rs", include_str!("ui_categories.rs"), 2usize),
-        ("ui_browse.rs", include_str!("ui_browse.rs"), 2),
-        ("ui_app_page.rs", include_str!("ui_app_page.rs"), 2),
+        ("ui_browse.rs", include_str!("ui_browse.rs"), 1), // BL5294 (newer): the sidebar category list is gone; the card label remains
+        ("ui_app_page.rs", include_str!("ui_app_page.rs"), 0), // BL5283 (newer): the Information card does not paint the category name
     ] {
         let n = src.matches("category_label").count() + src.matches("human_category_name(").count().saturating_sub(1); // (the Categories page uses its own table, checked equal above; one match is its definition)
         assert!(n >= needles, "{file}: {n} uses of category_label, expected at least {needles}");

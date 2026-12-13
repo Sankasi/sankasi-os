@@ -116,7 +116,7 @@ fn bl5072_appearance_explains_the_palette_against_light_mode() {
     set_highlight(None);
     draw_appearance(&mut buf, &theme, &mut font, 24, 12, 840);
     let labels: Vec<String> = crate::panels::TEXT_LOG.with(|l| l.borrow().iter().map(|(t, _, _)| t.clone()).collect());
-    assert!(labels.iter().any(|t| t.contains("palette") && t.contains("Light mode")),
+    assert!(labels.iter().any(|t| t.contains("Palette sets the colour scheme for both modes") /* BL9005 (BL5299): the helper no longer names Light mode */),
         "a helper explains the palette vs Light mode, got {:?}", labels.iter().filter(|t| t.contains("palette")).collect::<Vec<_>>());
     // the mode controls stay reachable
     let controls = hits::all();

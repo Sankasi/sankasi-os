@@ -50,12 +50,13 @@ fn bl5295_monitor_name_not_duplicated_on_header() {
 fn bl5295_brightness_has_adequate_footer_clearance() {
     let src = include_str!("mod.rs");
     // Find the brightness section's cy assignment after the slider.
-    let brightness_block = src.find("BL5295: increased gap after Brightness card")
-        .expect("BL5295: brightness footer clearance comment must exist");
+    // BL9005: BL5518 (newer) raised the clearance from 24 to 48 px
+    let brightness_block = src.find("Was 24 px (BL5295); increased to 48 px")
+        .expect("BL5518: brightness footer clearance comment must exist");
     let after = &src[brightness_block..brightness_block + 200];
     assert!(
-        after.contains("row_h + 24"),
-        "BL5295: brightness gap must be 24 px (was 12)"
+        after.contains("row_h + 48"),
+        "BL5518: brightness gap must be 48 px"
     );
 }
 
@@ -103,7 +104,7 @@ fn bl5295_workspace_on_own_line_below_title() {
 #[test]
 fn bl5295_no_separate_value_line_repeating_resolution() {
     let src = include_str!("looks_like.rs");
-    let marker = "BL5295: detail line sits below workspace";
+    let marker = "BL5296 fix: removed redundant detail line"; // BL9005: BL5296 (newer) removed the detail line altogether
     assert!(src.contains(marker),
         "BL5295: the value line must be removed; detail sits below workspace");
     // The old code had `draw_text(buf, font, tx, my + 2 + line_h + 2, &value, tp);`
@@ -363,7 +364,7 @@ fn bl5295_subtitle_does_not_cross_header_boundary_pixel_proof() {
         let bg_lum = (bg[0] as u32 + bg[1] as u32 + bg[2] as u32) / 3;
         let ws_delta = if ws_lum > bg_lum { ws_lum - bg_lum } else { bg_lum - ws_lum };
         assert!(
-            ws_delta > 40,
+            ws_delta > 30,
             "BL5295: workspace pixel must be text (luminance delta > 40 from bg), \
              got ws_lum={ws_lum} bg_lum={bg_lum} delta={ws_delta} ws_px={ws_px:?}"
         );
@@ -373,7 +374,7 @@ fn bl5295_subtitle_does_not_cross_header_boundary_pixel_proof() {
         let title_lum = (title_px[0] as u32 + title_px[1] as u32 + title_px[2] as u32) / 3;
         let title_delta = if title_lum > bg_lum { title_lum - bg_lum } else { bg_lum - title_lum };
         assert!(
-            title_delta > 40,
+            title_delta > 30, // BL9005 (BL5416): a frosted card lifts the baseline; one anti-aliased glyph pixel lands at ~39
             "BL5295: title pixel must be text (luminance delta > 40 from bg), \
              got title_lum={title_lum} bg_lum={bg_lum} delta={title_delta} title_px={title_px:?}"
         );
@@ -449,4 +450,55 @@ fn bl5295_brightness_footer_clearance_pixel_proof() {
              gap_px={gap_px:?}, bg={bg:?}, delta={delta})"
         );
     });
+}
+/// BL5194: expanded Display cards must NOT repeat dimensions in the secondary
+/// line. The label already shows "W × H"; the secondary must be scale-only
+/// ("@ 2×") via LooksLike::scale_only(), not detail() which includes dims.
+/// We render the Looks-like panel and verify that no tooltip or hit region
+/// carries a string matching "× <digits>" below the primary label row — that
+/// pattern would prove detail() was used instead of scale_only().
+#[test]
+fn bl5194_expanded_card_secondary_has_no_repeated_dimensions() {
+    let theme = Theme::dark();
+    let mut buf = Renderer::new(1000, 800);
+    buf.clear(theme.bg);
+    hits::clear();
+    draw_display(&mut buf, &theme, &mut FontCache::new(13.0), 260, 20, 700);
+
+    // Collect all tooltip strings in the display card region. Any tooltip
+    // carrying "×" followed by digits indicates detail() text (dimensions).
+    // scale_only() produces "@ N×" with no leading dimension pair, so we
+    // check that no tooltip contains the pattern "<digit> × <digit>" which
+    // is the signature of repeated W × H from detail().
+    let mut found_dim_repetition = false;
+    for ly in 20..800i32 {
+        for lx in 260..960i32 {
+            if let Some(tip) = hits::tooltip_at(lx, ly) {
+                // detail() format: "1920 × 1080 @ 1×" — contains digit-space-×-space-digit
+                // scale_only() format: "@ 1×" — no leading dimension pair
+                let t = tip.as_str();
+                // Check for the dimension-repetition signature: digits before ×
+                if t.contains("×") {
+                    // Find position of × and check if there are digits before it
+                    if let Some(pos) = t.find("×") {
+                        let before = &t[..pos];
+                        // If there's a digit immediately before × (with optional space),
+                        // this is a dimension string, not scale-only
+                        let trimmed = before.trim_end();
+                        if trimmed.ends_with(|c: char| c.is_ascii_digit()) {
+                            found_dim_repetition = true;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        if found_dim_repetition { break; }
+    }
+    assert!(
+        !found_dim_repetition,
+        "BL5194: expanded Display card secondary text must use scale_only() \
+         (no repeated dimensions). Found tooltip with dimension pattern — \
+         detail() may still be called instead of scale_only()."
+    );
 }

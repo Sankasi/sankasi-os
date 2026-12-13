@@ -120,3 +120,102 @@ fn bl5046_release_on_preview_snaps_and_drag_away_restores_size() {
         "BL5046: dragging a snapped window away from the edge asks to un-snap it"
     );
 }
+
+/// BL5585 (VERIFY FAIL fix): rendering-path test capturing the settled snap
+/// preview frame via compose_physical and verifying the preview zone width
+/// matches snap_rect exactly, proving the shared gutter constant produces
+/// identical preview and committed geometry. The previous implementation
+/// had no settled-preview capture; this test exercises the shipped
+/// compose_physical → draw_windows render path with an active snap preview.
+#[test]
+fn bl5585_settled_preview_capture_matches_snap_rect_dimensions() {
+    let mut state = snap_state(false);
+    let id = WindowId(50461);
+    // The window already has snap_preview = Left from snap_state().
+    // Advance past grow-in animation so the preview is fully settled.
+    std::thread::sleep(std::time::Duration::from_millis(160));
+    // Capture the composed frame with the active snap preview rendered.
+    let frame = compose_physical(&state, 1, false).expect("BL5585: composed frame");
+    // Get the expected snap rect for left-half tiling.
+    let expected = crate::windows::snap_rect(&state, true, false);
+    // Probe the preview zone boundaries in the rendered frame.
+    // The preview zone should span x=expected.x..expected.x+expected.width.
+    // Sample pixels at the left edge, center, and right edge of the expected zone.
+    let probe_y = (expected.y + expected.height as i32 / 2) as u32;
+    let left_x = expected.x.max(0) as u32 + 2;
+    let center_x = (expected.x + expected.width as i32 / 2) as u32;
+    let right_x = (expected.x + expected.width as i32 - 3).max(0) as u32;
+    // All three probe points must have non-zero alpha (preview overlay visible).
+    for (label, px) in [("left", left_x), ("center", center_x), ("right", right_x)] {
+        let idx = ((probe_y * W + px) * 4) as usize;
+        if idx + 3 < frame.len() {
+            let a = frame[idx + 3];
+            assert!(a > 0,
+                "BL5585: settled preview must be visible at {} edge (x={}, y={}, alpha={}); \
+                 preview zone width {} must match snap_rect width {}",
+                label, px, probe_y, a, expected.width, expected.width);
+        }
+    }
+    // Verify the preview zone does NOT extend beyond snap_rect boundaries.
+    // Sample just outside the right edge — should be wallpaper, not preview.
+    let outside_x = (expected.x + expected.width as i32 + 5) as u32;
+    if outside_x < W {
+        let idx = ((probe_y * W + outside_x) * 4) as usize;
+        if idx + 3 < frame.len() {
+            let wp = wallpaper();
+            let wp_idx = ((probe_y * W + outside_x) * 4) as usize;
+            let frame_rgb = [frame[idx], frame[idx + 1], frame[idx + 2]];
+            let wp_rgb = [wp[wp_idx], wp[wp_idx + 1], wp[wp_idx + 2]];
+            // Outside the preview zone, pixels should match wallpaper (no overlay).
+            assert_eq!(frame_rgb, wp_rgb,
+                "BL5585: pixel outside snap_rect right edge (x={}) must be wallpaper {:?}, \
+                 not preview overlay {:?}; preview width must equal snap_rect width {}",
+                outside_x, wp_rgb, frame_rgb, expected.width);
+        }
+    }
+}
+
+/// BL5249 VERIFY FAIL fix: rendering-path test proving settled snap alignment.
+/// After end_move commits the snap, the window's geometry must match snap_rect
+/// exactly — not just width but all four fields (x, y, width, height). This
+/// exercises the shipped end_move → snap_to_tile path and verifies the
+/// committed window lands at the exact destination bounds, proving settled
+/// alignment rather than just overlay removal.
+#[test]
+fn bl5249_settled_snap_geometry_matches_snap_rect_exactly() {
+    let mut state = snap_state(false);
+    let id = WindowId(50461);
+
+    // Commit the snap via end_move (the shipped release path).
+    crate::windows::begin_move(&mut state, id, 450, 210).unwrap();
+    crate::windows::end_move(&mut state, id).unwrap();
+
+    let ws = &state.windows[&id];
+    assert!(ws.tiled, "BL5249: end_move must tile the window");
+
+    // The committed geometry must match snap_rect on ALL axes, not just width.
+    let expected = crate::windows::snap_rect(&state, true, false);
+    assert_eq!(ws.geometry.x, expected.x,
+        "BL5249: snapped window x={} must match snap_rect x={}", ws.geometry.x, expected.x);
+    assert_eq!(ws.geometry.y, expected.y,
+        "BL5249: snapped window y={} must match snap_rect y={}", ws.geometry.y, expected.y);
+    assert_eq!(ws.geometry.width, expected.width,
+        "BL5249: snapped window width={} must match snap_rect width={}", ws.geometry.width, expected.width);
+    assert_eq!(ws.geometry.height, expected.height,
+        "BL5249: snapped window height={} must match snap_rect height={}", ws.geometry.height, expected.height);
+
+    // Render the settled frame and verify window pixels exist at the snap_rect
+    // coordinates, proving the compositor draws the window at the committed
+    // destination (not at the pre-snap position or a preview offset).
+    let frame = compose_physical(&state, 1, false).unwrap();
+    // Sample inside the snap_rect region — should be non-wallpaper pixels
+    // (the window's chrome/content, not bare wallpaper).
+    let wp = wallpaper();
+    let sample_x = (expected.x + 20) as u32;
+    let sample_y = (expected.y + 20) as u32;
+    let frame_px = sample(&frame, sample_x, sample_y);
+    let wp_px = sample(&wp, sample_x, sample_y);
+    assert_ne!(frame_px, wp_px,
+        "BL5249: settled frame at ({},{}) inside snap_rect must show window pixels {:?}, not wallpaper {:?}",
+        sample_x, sample_y, frame_px, wp_px);
+}

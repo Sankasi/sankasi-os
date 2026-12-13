@@ -139,6 +139,14 @@ pub fn tick(state: &mut CompositorState) {
     state.wayland_dirty = true;
 }
 
+/// BL5145: invalidate the cached corner action so the next `tick` re-reads dconf.
+/// Called from the SIGUSR1 handler so Settings' screen-corner changes take effect
+/// live without compositor restart. Without this, changing "off" in Settings has
+/// no effect because the cache retains the stale value until process restart.
+pub fn invalidate_corner_cache() {
+    CORNER_ACTION_CACHE.store(0, Ordering::Relaxed);
+}
+
 /// Whether the pointer is currently dwelling in a notification corner (the frame loop keeps
 /// ticking to finish it).
 pub fn pending(state: &CompositorState) -> bool {

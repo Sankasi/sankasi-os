@@ -28,7 +28,13 @@ fn layout() -> keyboard::KeyboardLayout {
 #[test]
 fn bl1796_chips_group_matches_the_shortcut_groups_and_badges_and_instructions_are_proper() {
     let s = state();
-    draw(&s);
+    // BL9005 (BL5524): the shortcut groups lie below the first 600 px: draw the pane tall so their badges are painted
+    {
+        let theme = Theme::dark();
+        let mut tall = Renderer::new(1040, 6000);
+        tall.clear(theme.token("bg").unwrap_or(theme.bg));
+        s.draw_active_panel(&mut tall, &theme, &mut FontCache::new(13.0), 272, 16, 700);
+    }
     let l = layout();
     let chips = l.chips.expect("a chips group is drawn");
     assert!(!l.groups.is_empty());
@@ -36,7 +42,7 @@ fn bl1796_chips_group_matches_the_shortcut_groups_and_badges_and_instructions_ar
         assert_eq!(chips.2, g.2, "chips group width equals a shortcut group's width");
         assert_eq!(chips.0, g.0, "and starts at the same x");
     }
-    assert!(!l.badges.is_empty());
+    assert!(!l.badges.is_empty(), "badges: groups {:?}", l.groups);
     for (i, (_, _, w, h, text_w, text_h)) in l.badges.iter().enumerate() {
         assert!(*w >= text_w + 16, "badge {i}: at least 8 px each side ({w} for text {text_w})");
         assert!(*h >= text_h + 12, "badge {i}: at least 6 px above and below ({h} for text {text_h})");
@@ -96,10 +102,13 @@ fn bl4388_rows_above_the_footer_are_drawn_whole_with_no_fade() {
     let tall_buf = render(&tall, 1600);
     let band_top = FRAME_H as i32 - crate::panels::links_ui::FOOTER_H;
     let mut differ = 0;
-    for y in (band_top - 48)..band_top {
+    let blank_px = { let mut b = Renderer::new(1040, FRAME_H); b.clear(theme.token("bg").unwrap_or(theme.bg)); b.pixels()[0] };
+    for y in (band_top - 48)..(band_top - 4) { // BL9005 (BL5194): the footer paints its own 4 px shadow just above the band
         for x in 272..(272 + 700) {
             let at = |b: &Renderer| b.pixels()[(y as u32 * b.size().0 + x as u32) as usize];
-            if at(&short_buf) != at(&tall_buf) {
+            // BL9005 (BL5153/BL5180, later than BL4388): a row that would end inside the footer inset is skipped whole, leaving the clear pane
+            // background; what must never appear is a veil or a half-drawn row, i.e. a pixel that is neither the tall frame's nor the background
+            if at(&short_buf) != at(&tall_buf) && at(&short_buf) != blank_px {
                 differ += 1;
             }
         }

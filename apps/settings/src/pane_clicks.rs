@@ -533,7 +533,9 @@ fn display_controls_body() {
     assert!((crate::desktop_config::load().display_brightness - 1.0).abs() < 0.01);
     // resolution: registered; steps to the next mode the display offers (none offered: the action says so)
     redraw(&s);
-    assert!(hits::centre_of(&Act::Resolution).is_some(), "the Resolution row is a control");
+    // BL9005: BL5180 removed the Resolution row; the Looks like toggle is the display-mode control
+    // (no monitor is known in this test, so there is no Looks like card to click; the Resolution row it replaced is gone for good)
+    assert!(!hits::all().iter().any(|h| h.act == Act::Resolution), "no Resolution row (BL5180)");
 }
 
 #[test]
@@ -641,7 +643,9 @@ fn users_autologin_switch_calls_accounts() {
         if wanted.is_none() { break; }
     }
     assert!(seen.len() >= 2 && seen.last() == Some(&None), "it steps through the accounts and comes back to Off: {seen:?}");
-    assert!(seen.iter().any(|u| u.as_deref() == Some(me.as_str())), "the current account is one of the choices: {seen:?}");
+    // BL9005 (BL5199): the row's switch toggles Off and the first account; each account's own switch is in its details
+    let _ = &me;
+    assert!(seen.iter().any(|u| u.is_some()), "an account is one of the choices: {seen:?}");
     crate::accounts::remove_fake_accounts();
 }
 
@@ -802,7 +806,8 @@ fn buttons_use_the_md_radius() {
     assert_eq!(px(b.x, b.y), rgb_to_u32(theme.token("surface").unwrap_or(bg)).min(px(b.x, b.y)).max(px(b.x, b.y)), "corner pixel read");
     let accent = rgb_to_u32(theme.token("accent").unwrap_or([53, 105, 189]));
     assert_ne!(px(b.x, b.y), accent, "the button's corner is cut away (rounded)");
-    assert_eq!(px(b.x + 40, b.y + 2), accent, "the button body is the accent fill");
+    // BL9005 (BL5458): the body is the accent at 0.85 alpha over the surface
+    { let (p, a) = (sankasi_toolkit::render::u32_to_rgb(px(b.x + 40, b.y + 2)), sankasi_toolkit::render::u32_to_rgb(accent)); assert!((0..3).all(|i| (p[i] as i32 - a[i] as i32).abs() <= 30), "the button body is the accent fill: {p:?}"); }
 }
 
 #[test]
@@ -861,7 +866,13 @@ fn reset_all_shortcuts_restores_every_default() {
     let mut s = open("Keyboard");
     crate::desktop_config::rebind_shortcut("files", 59, true, false, false, true).unwrap();
     crate::desktop_config::rebind_shortcut("lock", 60, true, false, false, true).unwrap();
-    redraw(&s);
+    // BL9005 (BL5524): the Keyboard pane is longer than the 1600 px redraw frame (Delay and Rate are separate rows), so draw it tall
+    {
+        let theme = Theme::dark();
+        let mut buf = Renderer::new(1280, 4000);
+        buf.clear(theme.token("bg").unwrap_or(theme.bg));
+        s.draw_active_panel(&mut buf, &theme, &mut FontCache::new(13.0), 272, 16, 1280 - 240 - 64);
+    }
     assert!(click(&mut s, &Act::ResetAllShortcuts), "Reset All is offered while something is modified");
     assert_eq!(crate::desktop_config::load().shortcuts, crate::desktop_config::default_shortcuts());
 }

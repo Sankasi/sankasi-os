@@ -54,8 +54,9 @@ fn bl5514_backdrop_suppression_via_vibrancy_regions() {
  // Verify main.rs declares MATERIAL_BODY for the text area (window_canvas).
  let main_src = include_str!("main.rs");
  assert!(
- main_src.contains("MATERIAL_BODY") && main_src.contains("set_vibrancy"),
- "BL5514: terminal must declare MATERIAL_BODY vibrancy region for text area"
+ // BL9018 (newer, owner: frosted cards): the card declares the chrome frost like the strip above it
+ main_src.contains("card_h, sankasi_toolkit::vibrancy::MATERIAL_CHROME") && main_src.contains("set_vibrancy"),
+ "BL5514: terminal must declare the card vibrancy region for the text area"
  );
 
  // Verify the vibrancy region geometry uses card dimensions with 12 px margins.

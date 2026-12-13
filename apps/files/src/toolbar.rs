@@ -286,8 +286,14 @@ impl Toolbar {
         // BL5290 (coordinator, loop #13): the view-cycle button and Sort are ONE segmented glass capsule (Finder style): one body spans both.
         { let (cx0, cw) = if l.cycle.1 > 0 { (l.cycle.0, l.cycle.1 + l.sort.1) } else { (l.sort.0, l.sort.1) };
             let rect = (x_off+cx0,y_off+d.top,cw,d.h as i32);
-            let st = buf.press.state(rect);
-            sankasi_toolkit::controls::draw_glass_button_body(buf, theme, rect.0, rect.1, rect.2, rect.3, st.pressed || st.hovered); }
+            // BL5588: the capsule lights when the pointer is over either of its two segments (each keeps its own press region)
+            let st_sort = buf.press.state((x_off+l.sort.0,y_off+d.top,l.sort.1,d.h as i32));
+            let st_cycle = if l.cycle.1 > 0 { buf.press.state((x_off+l.cycle.0,y_off+d.top,l.cycle.1,d.h as i32)) } else { st_sort };
+            let on = st_sort.pressed || st_sort.hovered || st_cycle.pressed || st_cycle.hovered;
+            sankasi_toolkit::controls::draw_glass_button_body(buf, theme, rect.0, rect.1, rect.2, rect.3, on);
+            // BL5588 (BL1347 / BL4410): the Sort segment has its own hover and press fill inside the shared capsule
+            sankasi_toolkit::hover::control_fill(buf, theme, x_off + l.sort.0, y_off + d.top, l.sort.1, d.h as i32, sankasi_toolkit::anim::RADIUS_MD as f32,
+                if st_sort.hovered { 1.0 } else { 0.0 }, st_sort.pressed); }
         // BL5510: when the sort button is too narrow for text, draw a vector
         // up-down arrow pair instead of the ↕ font glyph which may produce a
         // "NO GLYPH" fallback box. The full label path is unchanged.
@@ -326,11 +332,11 @@ impl Toolbar {
             let pill_x = x_off + l.modes.0;
             let pill_y = y_off + d.top;
             let pill_h = d.h as u32;
-            let pill_r = 6u32; // sm radius per look-and-feel §7
-            let trough = theme.token("input").or_else(|| theme.token("border")).unwrap_or([33, 38, 46]);
+            // BL9020 (loop 64 "capsule toolbar"): a full capsule (radius = height / 2) of glass, not a 6 px-cornered dark slab
+            let pill_r = pill_h / 2;
             let sel_bg = theme.token("selected").unwrap_or(input);
             // Trough background
-            fill_rounded_rect(buf, pill_x, pill_y, l.modes.1 as u32, pill_h, pill_r, trough);
+            sankasi_toolkit::controls::draw_glass_button_body(buf, theme, pill_x, pill_y, l.modes.1, pill_h as i32, false);
             // Determine which segment is active: 0=List, 1=Grid, 2=Details(Column), 3=Compact
             let active_seg: i32 = if crate::view::compact() { 3 }
                 else if columns_on { 2 }

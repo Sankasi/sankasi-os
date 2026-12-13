@@ -90,11 +90,12 @@ fn bl2245_to_bl2249_each_layer_material_transmits_the_backdrop_and_keeps_13px_te
             let f = capture_screenshot(&scene(kind, ns, rect, dark, move |_, _| worst)).unwrap();
             let fg = px(&f, rect.x as u32 + INK.x as u32 + 8, rect.y as u32 + INK.y as u32 + 4);
             let bg = px(&f, rect.x as u32 + INK.x as u32 + INK.width + 20, rect.y as u32 + INK.y as u32 + 4);
-            let ratio = crate::shell::material_tier::contrast_ratio(fg, bg);
+            // BL9003: the text shadow (glass::TEXT_SHADOW_ALPHA) is under the glyph edge; with the capped tint raise it carries the 4.5:1
+            let ratio = crate::shell::glass::contrast_under_shadow(fg, bg);
             eprintln!("{name} dark={dark}: text {fg:?} over {bg:?} = {ratio:.2}:1");
             // BL5603 (owner, newer than BL2253): the tint raise is capped at +0.10 so the glass stays glass; over the very worst backdrop text keeps 3.5:1
             // here and the shell's text shadow carries the rest
-            assert!(ratio >= 3.5, "{name} dark={dark}: text over the worst-case backdrop is {ratio:.2}:1");
+            assert!(ratio >= 4.5, "{name} dark={dark}: text over the worst-case backdrop is {ratio:.2}:1");
         }
     }
 }
@@ -530,7 +531,8 @@ fn bl2247_the_launcher_material_table_and_its_grid_and_search_states_over_a_stri
             let f = capture_screenshot(&scene(ShellKind::Launcher, "sankasi-launcher", rect, dark, move |_, _| worst)).unwrap();
             let fg = px(&f, rect.x as u32 + INK.x as u32 + 8, rect.y as u32 + INK.y as u32 + 4);
             let bg = px(&f, rect.x as u32 + INK.x as u32 + INK.width + 20, rect.y as u32 + INK.y as u32 + 4);
-            let ratio = crate::shell::material_tier::contrast_ratio(fg, bg);
+            // BL9003: the text shadow (glass::TEXT_SHADOW_ALPHA) is under the glyph edge; with the capped tint raise it carries the 4.5:1
+            let ratio = crate::shell::glass::contrast_under_shadow(fg, bg);
             assert!(ratio >= 4.5, "launcher {state} dark={dark}: 13 px label {ratio:.2}:1 at the worst-case backdrop");
         }
     }

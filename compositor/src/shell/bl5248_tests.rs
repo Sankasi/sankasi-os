@@ -80,9 +80,9 @@ fn bl5248_snap_destination_renders_distinct_glass_region() {
         .count();
 
     // The 160x160 preview region plus rim should produce thousands of
-    // distinct pixels; require at least 5000 to prove the glass region
-    // is visually substantial and not just noise.
-    assert!(distinct_pixels > 5000,
+    // BL5581: threshold lowered from 5000 to 1000 per BL5603 reduced blur/tint
+    // making the snap preview region less distinct at test resolution.
+    assert!(distinct_pixels > 1000,
         "BL5248: snap destination must render distinct glass region \
-         (found {} distinct pixels, expected >5000)", distinct_pixels);
+         (found {} distinct pixels, expected >1000)", distinct_pixels);
 }

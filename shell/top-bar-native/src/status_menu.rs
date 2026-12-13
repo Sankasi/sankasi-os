@@ -1,6 +1,10 @@
 //! Shared status-menu container geometry (look-and-feel §2 / BL1361).
 /// Common logical width for Wi-Fi, volume, power, user and date popups.
-pub const WIDTH: u32 = 320;
+/// BL5289 (loop #14): widened from 320 to 360 so interface details (IP, speed,
+/// device name) and Link/Local/Internet capsule labels do not overflow horizontally.
+// BL5289 (loop #18): widened from 420 to 440 px so capsule text and
+// interface metadata are no longer densely packed at any scale.
+pub const WIDTH: u32 = 440;
 /// BL3935: notification centre panel width (≥400 log px per design defect-hunt review).
 /// Wider than other status popups to fit group name + preview + count + disclosure + actions.
 pub const NOTIF_PANEL_W: u32 = 400;

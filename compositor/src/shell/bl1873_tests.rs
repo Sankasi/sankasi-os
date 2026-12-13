@@ -141,8 +141,10 @@ fn bl1873_the_alt_tab_switcher_shows_blurred_backdrop_detail_and_a_sharp_title()
         crate::windows::switcher_step(&mut s, false, false);
         s
     };
-    let (glass_frame, flat_frame) = (capture_screenshot(&open(false)).unwrap(), capture_screenshot(&open(true)).unwrap());
-    let (panel, _, _) = switcher::layout(2, 0, W, H);
+    let glass_scene = open(false);
+    let (glass_frame, flat_frame) = (capture_screenshot(&glass_scene).unwrap(), capture_screenshot(&open(true)).unwrap());
+    // BL9029: the panel is the open switcher's own (tile widths follow each window's aspect), not the uniform base-size row of `layout`
+    let (panel, _, _) = switcher::layout_state(&glass_scene, glass_scene.switcher.as_ref().unwrap(), W, H);
     // the band above the cards: frosted stripes, far less than the plate's, more than the opaque sheet's
     let band = Rect { x: panel.x, y: panel.y, width: panel.width, height: 22 };
     let (inside, bare) = (spread(&glass_frame, band), spread(&flat_frame, band));

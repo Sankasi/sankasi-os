@@ -116,6 +116,10 @@ struct WindowInner {
     /// present_background's commit triggers a new configure → needs_present →
     /// present_background again, spinning at 100% CPU on idle.
     auto_presented: bool,
+    /// BL9052: the app has committed a frame of its own. From then on a configure (a resize, the maximize that follows the first configure)
+    /// is the app's to answer: the toolkit no longer covers its frame with the solid background (`present_background`), which put a uniform
+    /// 0x1E1E1E window on screen between the Store's first full frame and its redraw at the maximized size (loop 71, 12-store.png).
+    app_presented: bool,
     /// BL4439: the compositor's first xdg_toplevel configure has arrived (its size may equal the one asked for).
     toplevel_configured: bool,
     /// The buffer scale the compositor prefers for this surface (wl_surface.preferred_buffer_scale, the integer
@@ -351,6 +355,13 @@ struct WindowState {
     power_controls: Vec<zwlr_output_power_v1::ZwlrOutputPowerV1>,
 }
 
+/// Whether the toolkit commits its solid background for a configure the app has not answered: only before the app's first frame (an acked
+/// configure must be followed by a commit, and a mapped window must not be blank), once per configure cycle. BL9052: after the app has
+/// presented, a later configure (a resize, the maximize after the first configure) leaves its frame on screen until the app redraws.
+fn should_auto_present(g: &WindowInner) -> bool {
+    g.needs_present && g.configured && !g.auto_presented && !g.app_presented
+}
+
 impl Window {
     /// Create a new window and connect to the Wayland display.
     pub fn new(config: WindowConfig) -> Result<Self, Box<dyn std::error::Error>> {
@@ -380,6 +391,7 @@ impl Window {
             configured: false,
             needs_present: false,
             auto_presented: false,
+            app_presented: false,
             toplevel_configured: false,
             scale: 1,
             scale_120: None,
@@ -695,6 +707,8 @@ impl Window {
             // Clear auto-present guard: the app rendered its own frame, so
             // a future configure may trigger auto-present again if needed.
             g.auto_presented = false;
+            // BL9052: and the app draws its own frames from now on
+            g.app_presented = true;
         }
     }
 
@@ -739,7 +753,10 @@ impl Window {
         }
         let bg: u32 = 0x001E1E1E; // dark grey matching typical app backgrounds
         let pixels = vec![bg; (w * h) as usize];
+        // BL9052: the toolkit's own background is not an app frame
+        let was = self.inner.lock().unwrap().app_presented;
         self.present(&pixels);
+        self.inner.lock().unwrap().app_presented = was;
     }
 
     /// Poll for new events without blocking.
@@ -754,7 +771,7 @@ impl Window {
         // that caused 93% CPU on idle sankasi-files windows.
         {
             let g = self.inner.lock().unwrap();
-            if g.needs_present && g.configured && !g.auto_presented {
+            if should_auto_present(&g) {
                 drop(g);
                 self.present_background();
                 self.inner.lock().unwrap().auto_presented = true;
@@ -839,7 +856,7 @@ impl Window {
         // that caused 93% CPU on idle sankasi-files windows.
         {
             let g = self.inner.lock().unwrap();
-            if g.needs_present && g.configured && !g.auto_presented {
+            if should_auto_present(&g) {
                 drop(g);
                 self.present_background();
                 self.inner.lock().unwrap().auto_presented = true;
@@ -908,7 +925,7 @@ impl Window {
         // that caused 93% CPU on idle sankasi-files windows.
         {
             let g = self.inner.lock().unwrap();
-            if g.needs_present && g.configured && !g.auto_presented {
+            if should_auto_present(&g) {
                 drop(g);
                 self.present_background();
                 self.inner.lock().unwrap().auto_presented = true;
@@ -938,6 +955,33 @@ impl Window {
     /// Current configured size of the window (may differ from requested).
     pub fn size(&self) -> (u32, u32) {
         self.inner.lock().unwrap().configured_size
+    }
+
+    /// BL9052: block until the compositor has sent at least one configure event
+    /// and the surface is ready to receive a buffer commit. Returns true if
+    /// configure arrived within the timeout, false if it timed out. Apps that
+    /// present a first frame immediately after Window::new must call this
+    /// before present(), because Window::new's internal 5 s wait can time out
+    /// on a busy compositor, leaving size() at (0,0) and present() silently
+    /// dropping the buffer — producing the intermittent blank-first-frame
+    /// regression seen in the Store (loop 68 capture 12-store.png).
+    pub fn wait_for_configure(&mut self, timeout: std::time::Duration) -> bool {
+        let t0 = std::time::Instant::now();
+        loop {
+            {
+                let g = self.inner.lock().unwrap();
+                if g.configured && g.configured_size.0 > 0 && g.configured_size.1 > 0 {
+                    return true;
+                }
+            }
+            if t0.elapsed() >= timeout {
+                return false;
+            }
+            let remaining = timeout.saturating_sub(t0.elapsed());
+            // dispatch_for processes Wayland events including configure;
+            // ignore errors (connection closed) and just re-check the flag.
+            let _ = dispatch_for(&self.conn, &mut self.queue, &mut self.state, remaining);
+        }
     }
 
     /// Current keyboard modifiers, also available to pointer-button handlers.
@@ -2271,6 +2315,7 @@ mod tests {
             configured: false,
             needs_present: false,
             auto_presented: false,
+            app_presented: false,
             toplevel_configured: false,
             scale: 1,
             scale_120: None,
@@ -2300,6 +2345,46 @@ mod tests {
         assert!(inner.lock().unwrap().needs_present);
     }
 
+    /// BL9052 (loop 71, 12-store.png a uniform 0x1E1E1E window): the solid background covers only a window the app has not drawn yet. Once
+    /// the app has presented, a later configure (the maximize after the first configure, a resize) does not make the toolkit commit the
+    /// background over the app's frame; before the first app frame it still does, once per configure cycle.
+    #[test]
+    fn bl9052_no_background_over_an_app_frame_after_a_later_configure() {
+        let mk = || WindowInner {
+            config: WindowConfig::default(),
+            surface: None,
+            xdg_surface: None,
+            toplevel: None,
+            configured_size: (800, 600),
+            maximized: false,
+            closed: false,
+            pending_events: Vec::new(),
+            theme_pending: None,
+            theme_unseen: None,
+            focus_change: None,
+            configured: true,
+            needs_present: true,
+            auto_presented: false,
+            app_presented: false,
+            toplevel_configured: false,
+            scale: 1,
+            scale_120: None,
+            viewport_dest: None,
+            suspended: false,
+        };
+        // before the app's first frame: the background is committed for the acked configure
+        let mut g = mk();
+        assert!(should_auto_present(&g), "a configured window the app has not drawn gets the background");
+        g.auto_presented = true;
+        assert!(!should_auto_present(&g), "once per configure cycle");
+        // the app presents its first frame (what present_format records), then the compositor sends a new configure
+        g.needs_present = false;
+        g.auto_presented = false;
+        g.app_presented = true;
+        g.needs_present = true;
+        assert!(!should_auto_present(&g), "after the app's own frame a configure leaves that frame on screen until the app redraws");
+    }
+
     /// Verify that auto-present logic triggers when needs_present && configured.
     #[test]
     fn auto_present_triggers_when_dirty() {
@@ -2318,6 +2403,7 @@ mod tests {
             configured: true,
             needs_present: true,
             auto_presented: false,
+            app_presented: false,
             toplevel_configured: false,
             scale: 1,
             scale_120: None,
@@ -2399,6 +2485,7 @@ mod tests {
             configured: true,
             needs_present: true,
             auto_presented: false,
+            app_presented: false,
             toplevel_configured: false,
             scale: 1,
             scale_120: None,

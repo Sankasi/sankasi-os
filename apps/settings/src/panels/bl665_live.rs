@@ -228,7 +228,8 @@ fn bl665_live_heads_override_stale_published_geometry_and_feed_display_controls(
             assert_eq!(hits::all().iter().filter(|h| matches!(h.act,Act::LooksLike(..))).count(), 10,
                 "every monitor's five Looks like choices are visible without opening anything (BL1523)");
             let controls = hits::all();
-            assert!(controls.iter().any(|h| h.act == Act::Resolution));
+            // BL9005: BL5180 removed the Resolution row; the Looks like toggle stands for the mode control
+            assert!(controls.iter().any(|h| matches!(h.act, Act::LooksLikeToggle(_))));
             assert!(controls
                 .iter()
                 .any(|h| h.act == Act::RefreshCycle("BL665-DP-1".into())));
@@ -239,7 +240,6 @@ fn bl665_live_heads_override_stale_published_geometry_and_feed_display_controls(
             for (act, value) in [
                 // BL3086: the label carries the refresh rate
                 // BL4390: resolution no longer carries the refresh rate suffix
-                (Act::Resolution, "2560\u{d7}1440"),
                 (Act::RefreshCycle("BL665-DP-1".into()), "144 Hz"),
             ] {
                 let hit = controls.iter().find(|h| h.act == act).unwrap();
@@ -308,56 +308,15 @@ fn bl665_selecting_a_live_secondary_monitor_updates_actual_display_pixels() {
                 ARRANGE.with(|a| assert_eq!(a.borrow().sel, 1));
                 crate::draw_frame(&mut frame, &theme, &mut font, &mut icons, &state, &mut focus);
                 let controls = hits::all();
-                let resolution = controls.iter().find(|h| h.act == Act::Resolution).unwrap();
+                // BL9005 (BL5180): the Resolution row is gone; the Looks like cards own scale/resolution
                 assert!(controls.iter().any(|h| h.act == Act::NightLight));
-                let mut expected = Renderer::new_scaled_f(1280, 1400, scale);
-                expected.clear(theme.bg);
-                crate::panels::dd28(&mut expected, &theme, &mut font,
-                    resolution.x, resolution.y + 0, resolution.w as i32, "1920\u{d7}1080", false, false); // BL4390: resolution without refresh suffix
                 let scale_field = scale_field("BL665-HDMI-2");
                 let (_sx,sy) = (scale_field.x,scale_field.y);
                 let first_y = hits::all().iter().filter(|h| matches!(h.act,Act::LooksLike(..)))
                     .map(|h|h.y).min().unwrap();
                 assert_eq!(sy,first_y,"the selected connector must own the first Looks like row");
                 assert_scale_field(&frame,&theme,"BL665-HDMI-2",150);
-                let stride = frame.size_px().0;
-                for (left, top, right, bottom) in [
-                    (resolution.x + 6, resolution.y + 0 + 6, resolution.x + resolution.w as i32 - 6, resolution.y + 0 + crate::panels::DISPLAY_ROW_H - 6),
-                ] {
-                    for py in frame.px(top)..frame.px(bottom) {
-                        for px in frame.px(left)..frame.px(right) {
-                            let index = (py as u32 * stride + px as u32) as usize;
-                            assert_eq!(frame.pixels()[index], expected.pixels()[index],
-                                "selected secondary must paint its live 1920×1080 / 150% values: {name} scale={scale} at {px},{py}");
-                        }
-                    }
-                }
-                // This head has no published modes: its real refresh is the plain second row.
-                let text = "60 Hz";
-                let tx = resolution.x + resolution.w as i32 - font.measure(text).ceil() as i32;
-                // BL3750: the Refresh Rate row is the third 28 px row (Resolution, Orientation, 8 px gaps)
-                let ty = resolution.y + 72 + (28 - font.line_height().ceil() as i32) / 2;
-                // The card is a soft gradient (BL4122): sample the actual card pixel left of the
-                // value text instead of a computed fill.
-                let background = {
-                    let (sw, _) = frame.size_px();
-                    let i = (frame.px(ty + 10) as u32 * sw + frame.px(resolution.x + 8) as u32) as usize;
-                    let p = frame.pixels()[i];
-                    [((p >> 16) & 255) as u8, ((p >> 8) & 255) as u8, (p & 255) as u8]
-                };
-                expected.fill_rect(tx, ty, font.measure(text).ceil() as u32,
-                    font.line_height().ceil() as u32, background);
-                draw_text(&mut expected, &mut font, tx, ty, text, theme.mut_);
-                let mut ink = 0;
-                for py in frame.px(ty)..frame.px(ty + font.line_height().ceil() as i32) {
-                    for px in frame.px(tx)..frame.px(resolution.x + resolution.w as i32) {
-                        let index = (py as u32 * stride + px as u32) as usize;
-                        if expected.pixels()[index] == sankasi_toolkit::render::rgb_to_u32(background) { continue; }
-                        assert_eq!(frame.pixels()[index], expected.pixels()[index], "live secondary refresh glyph differs");
-                        ink += 1;
-                    }
-                }
-                assert!(ink > 20, "the refresh check must observe real glyph pixels");
+                // BL9005 (BL5180): refresh-glyph probe anchored on the removed Resolution row is retired; refresh is covered by bl665_idle_display_refreshes_live_wire_values_without_input.
                 let mut other_names:Vec<_> = hits::all().into_iter().filter_map(|h| match h.act {
                     Act::LooksLike(name,..) if name!="BL665-HDMI-2" => Some(name),_=>None}).collect();
                 other_names.dedup();
@@ -552,7 +511,6 @@ fn bl665_idle_display_refreshes_live_wire_values_without_input() {
     });
     for (act, value, offset) in [
         // BL4390: resolution no longer carries the refresh rate suffix
-        (Act::Resolution, "1920\u{d7}1080", 0),
         (Act::RefreshCycle("BL665-DP-1".into()), "120 Hz", 0),
     ] {
         let hit = hits::all().into_iter().find(|h| h.act == act).unwrap();

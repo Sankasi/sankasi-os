@@ -1171,13 +1171,14 @@ mod bl228_calendar_popover_tests {
         );
     }
 
-    /// BL228: Calendar popup width unchanged from TB9 baseline.
+    /// BL228: Calendar popup width. Updated by BL5289/BL5604: popup widened from 320 to 440
+    /// for wired device/speed text, diagnostic readability, and caption breathing room.
     #[test]
     fn bl228_calendar_popup_width_unchanged() {
         assert_eq!(
             PopupKind::Calendar.width(),
-            320,
-            "BL228: Calendar popup width should remain 320px"
+            440,
+            "BL228/BL5289/BL5604: Calendar popup width updated to 440px"
         );
     }
 

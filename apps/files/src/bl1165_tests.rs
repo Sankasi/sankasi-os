@@ -11,6 +11,7 @@ fn photo(path: &std::path::Path, colour: [u8; 3]) {
     image.save(path).unwrap();
 }
 
+// BL5588 (BL5285, newer): the grid cards are 200x138 Large tiles, so the probe frame is 480 wide (two columns) and the probes cover whole cards, not a 24x36 strip
 fn paint(
     content: &ContentView,
     model: &FileModel,
@@ -19,7 +20,7 @@ fn paint(
     font: &mut FontCache,
     icons: &mut sankasi_toolkit::icons::IconCache,
 ) -> Renderer {
-    let mut frame = Renderer::new_scaled_f(420, 240, scale);
+    let mut frame = Renderer::new_scaled_f(480, 240, scale);
     frame.clear(theme.bg);
     content.draw(
         &mut frame,
@@ -28,7 +29,7 @@ fn paint(
         icons,
         0,
         0,
-        420,
+        480,
         240,
         model.entries(),
         "",
@@ -109,8 +110,8 @@ fn bl1165_cold_attempt() {
         "the first frame must schedule real workers"
     );
     loop {
-        if count(&frame, [210, 35, 60], 76, 42, 24, 36) > 600
-            && count(&frame, [25, 170, 95], 256, 42, 24, 36) > 600
+        if count(&frame, [210, 35, 60], 20, 24, 200, 138) > 600
+            && count(&frame, [25, 170, 95], 240, 24, 200, 138) > 600
         {
             break;
         }
@@ -137,8 +138,8 @@ fn bl1165_cold_attempt() {
     for theme in [Theme::dark(), Theme::light()] {
         for scale in [1.0, 1.25, 2.0] {
             let f = paint(&content, &model, &theme, scale, &mut font, &mut icons);
-            assert!(count(&f, [240, 210, 40], 104, 44, 18, 30) > (400.0 * scale * scale) as usize);
-            assert!(count(&f, [25, 170, 95], 258, 44, 18, 30) > (400.0 * scale * scale) as usize);
+            assert!(count(&f, [240, 210, 40], 124, 40, 24, 56) > (400.0 * scale * scale) as usize); // BL5285 (newer): 64 px thumbnail centred in the 200x138 card: yellow right half at x 120..152
+            assert!(count(&f, [25, 170, 95], 310, 40, 24, 56) > (400.0 * scale * scale) as usize); // second card (x 240): green left half at x 308..340
             let dir = std::path::PathBuf::from(format!("/tmp/bl1165-{}", std::process::id()));
             std::fs::create_dir_all(&dir).unwrap();
             let name = if theme.bg == Theme::dark().bg {
@@ -199,7 +200,7 @@ fn bl1165_modified_source_replaces_pixels_and_corrupt_image_stops_polling() {
         let start = Instant::now();
         loop {
             let f = paint(&content, &model, &theme, 1.0, &mut font, &mut icons);
-            if count(&f, colour, 76, 42, 24, 36) > 600 {
+            if count(&f, colour, 20, 24, 200, 138) > 600 {
                 break;
             }
             assert!(content.thumbnails_pending());
@@ -213,7 +214,7 @@ fn bl1165_modified_source_replaces_pixels_and_corrupt_image_stops_polling() {
     loop {
         let f = paint(&content, &model, &theme, 1.0, &mut font, &mut icons);
         assert_eq!(
-            count(&f, [25, 170, 95], 76, 42, 24, 36),
+            count(&f, [25, 170, 95], 20, 24, 200, 138),
             0,
             "do not display stale pixels"
         );

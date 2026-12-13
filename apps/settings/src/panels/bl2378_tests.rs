@@ -54,11 +54,12 @@ fn bl2380_the_users_list_avatar_has_a_one_pixel_border_ring() {
         // BL4393 made the avatar a 40 px circle (was 32 px since BL3986); its hit box is the avatar itself
         let size = a.w.min(a.h);
         let (ax, ay, aw, ah) = (a.x, a.y, size, size);
-        let border = theme.token("border").unwrap();
+        // BL9005 (BL5235, later than BL2380): the ring is the 1 px text_primary rim at 10 % alpha, composited over the avatar:
+        // its pixel differs from the avatar fill beside it, which is one flat colour.
         let cy = ay + ah / 2;
-        let near = |p: [u8; 3]| (0..3).all(|c| (p[c] as i32 - border[c] as i32).abs() <= 2);
-        assert!(near(sample(&buf, ax, cy)), "the ring on the left edge");
-        assert!(near(sample(&buf, ax + aw - 1, cy)), "and the right edge");
-        assert!(!near(sample(&buf, ax + 2, cy)), "one pixel wide: the avatar colour inside it");
+        let fill = sample(&buf, ax + 4, cy);
+        assert_ne!(sample(&buf, ax, cy), fill, "the ring on the left edge");
+        assert_ne!(sample(&buf, ax + aw - 1, cy), fill, "and the right edge");
+        assert_eq!(sample(&buf, ax + 2, cy), fill, "one pixel wide: the avatar colour inside it");
     }
 }

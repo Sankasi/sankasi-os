@@ -28,7 +28,8 @@ fn bl1127_closed_scale_is_one_compact_row_in_the_control_column() {
         // folded: the one in use, a stepper and Show all; no five cards until asked (BL1806)
         assert_eq!(looks_like::card_rects().len(), 1, "one monitor folded: one miniature");
         assert!(hits::all().iter().any(|h| h.act == Act::LooksLikeToggle("BL1127-DP".into())), "Show all");
-        let res = hits::all().into_iter().find(|h| h.act == Act::Resolution).expect("Resolution");
+        // BL9005: BL5180 removed the Resolution row; the Looks like row's toggle ends at the control column's right edge
+        let res = hits::all().into_iter().find(|h| matches!(h.act, Act::LooksLikeToggle(_))).expect("the Looks like toggle");
         let right = looks_like::row_right_edge("BL1127-DP").unwrap();
         assert!((0..5).contains(&(res.x + res.w - right)), "the row ends at the control column's right edge: {} vs {right}", res.x + res.w);
         // 1.25x is none of this panel's five modes: it stays visible, no preset is selected
@@ -214,7 +215,8 @@ fn bl1748_two_monitors_two_rows_of_five_cards_with_the_spec_labels_and_proportio
                 assert_eq!(c.tag, (i == 2).then_some("Default"), "{name} card {i}");
             }
             let sel = &cards[selected];
-            let want = if name == "BL1748-A" { "1920 \u{d7} 1080 @ 1\u{d7}" } else { "2560 \u{d7} 1440 @ 1.5\u{d7}" };
+            // BL9005 (BL5194): the secondary under the selected card is the scale only; the dimensions are the card's own label
+            let want = if name == "BL1748-A" { "@ 1\u{d7}" } else { "@ 1.5\u{d7}" };
             assert_eq!(sel.secondary.as_deref(), Some(want), "{name}: `{{W}} x {{H}} @ {{scale}}x` under the selected card");
             // the miniature's window is as large, in proportion to the thumbnail, as a window of fixed logical size is on that
             // desktop: window width x logical width is the same for every mode (within a pixel of rounding)
@@ -254,7 +256,6 @@ fn bl1806_display_fits_a_1920x1080_window_without_scrolling() {
         assert_eq!(state.max_scroll(), 0, "the whole Display pane is in the first view");
         let all = hits::all();
         for (what, act) in [
-            ("Resolution", Act::Resolution),
             ("Night Light", Act::NightLight),
             ("the Looks like row", Act::LooksLikeToggle("BL1127-DP".into())),
         ] {

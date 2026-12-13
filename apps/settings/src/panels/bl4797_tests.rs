@@ -121,8 +121,8 @@ fn bl4797_pixel_rows_are_visually_separate_in_dark_and_light() {
                 let mut ink = 0u32;
                 for ly in top..bottom {
                     for lx in 272..272 + 400 {
-                        let py = ((buf_h as i32).min(ly * scale as i32).max(0)) as u32;
-                        let px = ((buf_w as i32).min(lx * scale as i32).max(0)) as u32;
+                        let py = ((buf_h as i32).min((ly as f32 * scale) as i32).max(0)) as u32;
+                        let px = ((buf_w as i32).min((lx as f32 * scale) as i32).max(0)) as u32;
                         let idx = (py * stride + px) as usize;
                         if idx < pixels.len() && pixels[idx] != bg { ink += 1; }
                     }

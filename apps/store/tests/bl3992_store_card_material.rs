@@ -9,8 +9,9 @@ fn bl3992_card_surface_uses_popover_tint_dark() {
     let src = include_str!("../src/design.rs");
     // BL3992: card_tint() returns ([35, 35, 42], 0.68) for dark theme
     assert!(
-        src.contains("0.68)") && src.contains("BL3992"),
-        "BL3992: card_tint must return material.popover tint α 0.68 for dark theme"
+        // BL5224/BL5414 (newer): the dark card tint alpha is 0.42 (card-glass.md section 1.1)
+        src.contains("0.42)") && src.contains("BL3992"),
+        "BL5224: card_tint must return tint alpha 0.42 for the dark theme"
     );
 }
 
@@ -194,7 +195,7 @@ fn bl4040_card_uses_e1_elevation() {
 fn bl4040_card_shadow_drawn_when_transparency_enabled() {
     let src = include_str!("../src/design.rs");
     assert!(
-        src.contains("draw_shadow(buf, theme, elev,") && src.contains("!theme.reduce_transparency"),
+        src.contains("draw_shadow(buf, theme, elev.min(1),") && src.contains("!theme.reduce_transparency"), // BL5224: the shadow is e1 at most
         "BL4040: card_surface must call draw_shadow when transparency is enabled for visible e1 shadow"
     );
 }

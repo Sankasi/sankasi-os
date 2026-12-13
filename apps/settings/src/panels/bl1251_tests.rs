@@ -111,7 +111,8 @@ fn bl2597_power_card_includes_usb_mouse_wake_row() {
     let subtitle_extra = font.line_height().ceil() as i32;
     assert_eq!(
         card_bottom - card_y,
-        (9 * ROOMY_ROW_HEIGHT) as i32 + 9 * subtitle_extra + 12 + super::wrap_guidance_text(super::IDLE_NOTE, super::IDLE_NOTE_MAX_CHARS).len() as i32 * super::IDLE_NOTE_LINE_H as i32,
+        // BL9005 (BL5302, BL5198): the subtitle shares the row (line height minus 4 px) and the bottom padding is 24 px
+        (9 * ROOMY_ROW_HEIGHT) as i32 + 9 * (subtitle_extra - 4) + 24 + super::wrap_guidance_text(super::IDLE_NOTE, super::IDLE_NOTE_MAX_CHARS).len() as i32 * super::IDLE_NOTE_LINE_H as i32,
         "BL2597, BL3943, BL4046, BL4614: the idle card holds all nine laptop rows, each row's subtitle, the 12 px of bottom padding BL3943 added and the guidance line under Lock after idle"
     );
     // The USB mouse wake toggle must be inside the card boundary.
@@ -152,7 +153,7 @@ fn bl1251_power_rows_render_normalized_copy_and_roomy_hit_targets() {
                 // BL4614: each idle row carries a BL4515 subtitle: one extra line height per row.
                 let subtitle_extra = font.line_height().ceil() as i32;
                 let rows_n = if battery { 9 } else { 5 };
-                assert_eq!(card_bottom - card_y, rows_n * (36 + subtitle_extra) + 12 + bl4198_note_h, "BL4046, BL4614: the card holds the guidance line and each row's subtitle under Lock after idle");
+                assert_eq!(card_bottom - card_y, rows_n * (36 + subtitle_extra - 4) + 24 + bl4198_note_h, /* BL9005 (BL5302, BL5198) */ "BL4046, BL4614: the card holds the guidance line and each row's subtitle under Lock after idle");
                 assert_eq!(
                     crate::desktop_config::idle_ladder(&crate::desktop_config::load()),
                     [120, 125, 130, 135],
@@ -201,7 +202,7 @@ fn bl1251_power_rows_render_normalized_copy_and_roomy_hit_targets() {
                         // BL4614: each row advances by its height plus the BL4515 subtitle line.
                         let subtitle_extra = font.line_height().ceil() as i32;
                         // BL4393: label renamed from "Lock after idle" to "Lock after inactivity".
-                        assert_eq!(row.y - y, 36 + subtitle_extra + if previous_label == "Lock after inactivity" { bl4198_row_note_h } else { 0 });
+                        assert_eq!(row.y - y, 36 + subtitle_extra - 4 + if previous_label == "Lock after inactivity" { bl4198_row_note_h } else { 0 });
                     }
                     previous_y = Some(row.y);
                     previous_label = label;
@@ -231,8 +232,12 @@ fn bl1251_power_rows_render_normalized_copy_and_roomy_hit_targets() {
                         draw_text(&mut expected, &mut font, 20 + pad, ty, label, theme.fg);
                         let lw = font.measure(label).ceil() as i32;
                         let muted = theme.token("text_secondary").unwrap_or([146, 156, 168]);
-                        draw_text(&mut expected, &mut font, 20 + pad + lw + 16, ty, value, muted);
-                        super::draw_chevron_icon(&mut expected, 20 + 680 - 24, row.y + 36 / 2 - 4, muted);
+                        // BL9005 (BL5302, later than BL1251): the value is right-aligned at the card's right minus 36 px (one aligned column),
+                        // the chevron sits 12 px in from the card's right edge
+                        let _ = lw;
+                        let vw = font.measure(value).ceil() as i32;
+                        draw_text(&mut expected, &mut font, 20 + 680 - 36 - vw, ty, value, muted);
+                        super::draw_chevron_icon(&mut expected, 20 + 680 - 36 + 8, row.y + 36 / 2 - 4, muted); // BL9039 (BL5302 loop 16): the chevron follows the value anchor + 8
                     }
                     let (stride, _) = frame.size_px();
                     // Compare actual value text + chevron, including anti-aliasing at fractional scale.

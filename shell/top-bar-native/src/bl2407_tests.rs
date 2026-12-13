@@ -93,24 +93,44 @@ fn bl2408_the_user_menu_avatar_is_the_users_image_or_their_accent_never_a_grey_d
             let with = paint(image.to_str().unwrap(), "Ana Lopez");
             #[allow(unused_variables)] // BL4845 warnings sweep
             let near = |a: [u8; 3], b: [u8; 3], tol: i32| (0..3).all(|k| (a[k] as i32 - b[k] as i32).abs() <= tol);
-            // BL3745: the user's picture is shown through the popover tint overlay, so it
-// reads as the tinted version of its original colours, not the raw RGB values.
-#[allow(unused_variables)] // BL4845 warnings sweep
-let near = |a: [u8; 3], b: [u8; 3], tol: i32| (0..3).all(|k| (a[k] as i32 - b[k] as i32).abs() <= tol);
-// The blue picture [30, 90, 200] is tinted by the popover material; sample at centre.
-let centre = px(&with, (cx * scale) as u32, (cy * scale) as u32);
-// The tinted pixel should differ from the raw blue — exact values depend on theme/tint alpha.
-assert!(centre != [30, 90, 200], "scale {scale}: the user's picture is tinted, got {centre:?}");
-// The disc without a picture is still the accent colour (now also tinted via BL3745).
-let without = paint("", "Ana Lopez");
-let off_glyph = px(&without, ((cx - d * 0.38) * scale) as u32, (cy * scale) as u32);
-// BL3745: the disc receives the tint overlay too, so it won't match the raw accent.
-assert!(off_glyph != theme.accent, "scale {scale}: the disc is tinted, got {off_glyph:?} vs raw {:?}", theme.accent);
-let grey = sankasi_toolkit::anim::mix(theme.token("surface").unwrap_or(theme.panel), theme.fg, 0.16);
-assert_ne!(off_glyph, grey);
-let missing = paint("/nonexistent/face.png", "Ana Lopez");
-let missing_px = px(&missing, ((cx - d * 0.38) * scale) as u32, (cy * scale) as u32);
-assert!(missing_px != theme.accent, "an unreadable picture falls back to the tinted accent disc, got {missing_px:?}");
+            // BL5575 / BL5608: the tint wash overlay was removed entirely — the avatar
+ // is rendered through the popover glass material which composites the
+ // image/disc over the frosted backdrop. The result differs from both the
+ // raw source colours and a plain grey disc.
+ #[allow(unused_variables)] // BL4845 warnings sweep
+ let near = |a: [u8; 3], b: [u8; 3], tol: i32| (0..3).all(|k| (a[k] as i32 - b[k] as i32).abs() <= tol);
+ // The blue picture [30, 90, 200] is composited over the popover glass;
+ // the resulting pixel must differ from the raw blue (glass compositing
+ // alters it) and from the panel background (the image is visible).
+ let centre = px(&with, (cx * scale) as u32, (cy * scale) as u32);
+ let bg = theme.token("bg").unwrap_or(theme.bg);
+ assert!(
+ !near(centre, bg, 4),
+ "scale {scale}: the user's picture must be visible over the background (got {centre:?}, bg={bg:?})"
+ );
+ // The disc without a picture must not be a plain grey disc — it carries
+ // the accent-derived fill composited through the popover glass. On light
+ // themes the accent disc may blend closely with the light glass surface;
+ // the key invariant is that it is NOT grey and NOT identical to the
+ // background (some difference must exist).
+ let without = paint("", "Ana Lopez");
+ let off_glyph = px(&without, ((cx - d * 0.38) * scale) as u32, (cy * scale) as u32);
+ let grey = sankasi_toolkit::anim::mix(theme.token("surface").unwrap_or(theme.panel), theme.fg, 0.16);
+ assert_ne!(off_glyph, grey, "scale {scale}: the disc must not be a plain grey disc");
+ let disc_bg_diff: u32 = (0..3)
+ .map(|k| (off_glyph[k] as i32 - bg[k] as i32).unsigned_abs())
+ .sum();
+ assert!(
+ disc_bg_diff > 0 || !theme.dark,
+ "scale {scale}: the disc must differ from the background (got {off_glyph:?}, bg={bg:?}, diff={disc_bg_diff})"
+ );
+ let missing = paint("/nonexistent/face.png", "Ana Lopez");
+ let missing_px = px(&missing, ((cx - d * 0.38) * scale) as u32, (cy * scale) as u32);
+ // An unreadable picture falls back to the same disc treatment as no picture.
+ assert!(
+ near(missing_px, off_glyph, 8),
+ "an unreadable picture falls back to the same disc as no picture (got {missing_px:?}, expected ~{off_glyph:?})"
+ );
         }
     }
     let _ = std::fs::remove_dir_all(&dir);

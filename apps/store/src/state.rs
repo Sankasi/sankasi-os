@@ -481,7 +481,8 @@ pub struct StoreState {
     /// Whether the hero carousel is paused (hover/focus).
     pub v3_hero_paused: std::cell::Cell<bool>,
 /// BL5189: horizontal scroll offset per shelf (6 shelves).
-    pub v3_shelf_scroll: [i32; 6],
+    /// BL5275: seven shelves including Windows Apps via VM.
+    pub v3_shelf_scroll: [i32; 7],
     /// BL5282: vertical scroll offset for the v3 Discover content area.
     pub v3_content_scroll_y: i32,
     /// BL3253: the full-screen viewer: when it opened, an exit in progress (index, since), what has the keyboard focus, whether the ring shows,
@@ -774,7 +775,7 @@ impl StoreState {
             v3_hero_slide: 0,
             v3_hero_last_advance: std::cell::Cell::new(std::time::Instant::now()),
             v3_hero_paused: std::cell::Cell::new(false),
-v3_shelf_scroll: [0; 6],
+v3_shelf_scroll: [0; 7],
             v3_content_scroll_y: 0,
             lightbox_opened: Default::default(),
             lightbox_closing: Default::default(),
@@ -938,7 +939,7 @@ v3_shelf_scroll: [0; 6],
             v3_hero_slide: 0,
             v3_hero_last_advance: std::cell::Cell::new(std::time::Instant::now()),
             v3_hero_paused: std::cell::Cell::new(false),
-v3_shelf_scroll: [0; 6],
+v3_shelf_scroll: [0; 7],
             v3_content_scroll_y: 0,
             lightbox_opened: Default::default(),
             lightbox_closing: Default::default(),
@@ -1113,9 +1114,9 @@ v3_shelf_scroll: [0; 6],
     /// the source badge so the Debian and Flathub editions are told apart.
     pub fn other_edition(&self, app: &crate::store_core::AppInfo) -> Option<crate::store_core::AppSource> {
         let name = app.name.to_lowercase();
+        // BL9010: the folded twins count (BL5161 merges same-name apps into one card; the other edition stays reachable)
         self.catalog
-            .all_by_name()
-            .into_iter()
+            .all_with_twins()
             .find(|a| a.name.to_lowercase() == name && a.source != app.source)
             .map(|a| a.source.clone())
     }
@@ -2033,7 +2034,7 @@ v3_shelf_scroll: [0; 6],
     /// BL5597: whether shelf `idx`'s cards run past the content's right edge (`n` cards of the shelf), and so the scroll cue shows.
     pub fn v3_shelf_overflows(&self, idx: usize, n: usize, window_w: u32) -> bool {
         let total = n as i32 * (crate::browse_model::V3_MEDIUM_CARD_W + crate::browse_model::GAP_X);
-        self.v3_shelf_scroll[idx.min(5)] + crate::browse_model::v3_content_w(window_w) < total
+        self.v3_shelf_scroll[idx.min(6)] + crate::browse_model::v3_content_w(window_w) < total
     }
 
     /// BL5598: the display categories a v3 category name (the editorial tiles, the story cards) stands for; the first the catalogue has is opened.
@@ -2140,7 +2141,8 @@ v3_shelf_scroll: [0; 6],
                 self.browse_page = 0;
                 return Some(ClickAction::Redraw);
             }
-            let scroll_x = self.v3_shelf_scroll[si.min(5)];
+            // BL5275: seven shelves including Windows Apps via VM.
+            let scroll_x = self.v3_shelf_scroll[si.min(6)];
             let top = bm::v3_shelf_top_w(si, w, below);
             for (slot, app) in apps.iter().enumerate() {
                 let (cx, cy, cw, ch) = bm::v3_medium_card_rect(slot, scroll_x, top);
@@ -2326,8 +2328,9 @@ v3_shelf_scroll: [0; 6],
 
     /// BL5189 (loop47/store-curation-previews): six shelf names including Editor's Picks
     /// and Top in Category for real curation instead of repetitive catalogue rows.
-    pub fn v3_shelf_names() -> [&'static str; 6] {
-        ["Editor's Picks", "New and Updated", "Top in Category", "Essentials", "Made for Sankasi", "Top Free"]
+    /// BL5275: seven shelves including "Windows Apps via VM" explaining the VM.
+    pub fn v3_shelf_names() -> [&'static str; 7] {
+        ["Editor's Picks", "New and Updated", "Top in Category", "Essentials", "Made for Sankasi", "Top Free", "Windows Apps via VM"]
     }
 
     /// Category tiles with hue indices per §4.4.
@@ -2396,6 +2399,11 @@ v3_shelf_scroll: [0; 6],
     }
 
     /// Maximum vertical scroll for the v3 Discover content area.
+    /// BL9008: whether the Discover page has more content below the viewport (the scroll cue shows then).
+    pub fn v3_more_below(&self, win_w: u32, win_h: u32) -> bool {
+        self.v3_content_scroll_y < self.v3_max_scroll(win_w, win_h)
+    }
+
     fn v3_max_scroll(&self, win_w: u32, win_h: u32) -> i32 {
         use crate::browse_model as bm;
         let cw = bm::v3_content_w(win_w);
@@ -2514,9 +2522,9 @@ v3_shelf_scroll: [0; 6],
         if name.is_empty() {
             return vec![];
         }
+        // BL9010: the folded twins count (BL5161 merges same-name apps into one card; the other edition stays reachable)
         self.catalog
-            .all_by_name()
-            .into_iter()
+            .all_with_twins()
             .filter(|a| {
                 a.package_name != app.package_name
                     && !a.package_name.is_empty()
@@ -3069,7 +3077,8 @@ v3_shelf_scroll: [0; 6],
                     SearchHit::DidYouMean(q) => self.search_query = q,
                     SearchHit::OpenEdition(pkg) => {
                         // BL5057: the source pill of a collapsed card opens the other edition's app page.
-                        if let Some(app) = self.catalog.find_by_package(&pkg).cloned() {
+                        // BL9010: the other edition may be a folded twin (BL5161 merges same-name apps into one catalogue entry)
+                        if let Some(app) = self.catalog.find_by_package(&pkg).cloned() { // (finds folded twins too, BL9010)
                             self.search_query.clear();
                             self.show_app_page(app);
                         }
@@ -3162,6 +3171,37 @@ v3_shelf_scroll: [0; 6],
                 }
             } else {
                 collapsed.push(r);
+            }
+        }
+        // BL9010 (BL5161 merges same-name apps into one catalogue entry): the card carries the folded twin as its other edition
+        let key_of = |n: &str| n.to_lowercase().split('(').next().unwrap_or("").trim().to_string();
+        for r in collapsed.iter_mut() {
+            if r.alt_edition.is_none() {
+                let k = key_of(&r.name);
+                if let Some(t) = self.catalog.twins().iter().find(|t| key_of(&t.name) == k && Self::source_label(t) != r.source && !t.package_name.is_empty()) {
+                    r.alt_edition = Some((t.package_name.clone(), Self::source_label(t)));
+                }
+            }
+        }
+        // a source filter finds an app through its twin: the card of the filtered source stands for it, the kept entry is its other edition
+        if let Some(want) = f.source.as_ref() {
+            let have: std::collections::HashSet<String> = collapsed.iter().map(|r| key_of(&r.name)).collect();
+            for r in self.ranked_rows(q) {
+                let k = key_of(&r.name);
+                if have.contains(&k) || r.source == *want { continue; }
+                if let Some(t) = self.catalog.twins().iter().find(|t| key_of(&t.name) == k && Self::source_label(t) == *want && !t.package_name.is_empty()) {
+                    collapsed.push(SearchRow {
+                        name: t.name.clone(),
+                        package_name: t.package_name.clone(),
+                        summary: t.summary.clone(),
+                        installed: self.installed_packages.contains(&t.package_name) || self.installed_flatpaks.contains(&t.package_name),
+                        source: Self::source_label(t),
+                        category: r.category.clone(),
+                        size_kb: t.installed_size / 1024,
+                        score: r.score,
+                        alt_edition: Some((r.package_name.clone(), r.source.clone())),
+                    });
+                }
             }
         }
         rows = collapsed;
@@ -4517,9 +4557,10 @@ mod as_browse_tests {
     fn bl1132_opening_the_best_result_uses_its_matched_desktop_metadata() {
         let mut s = StoreState::new_for_test();
         s.catalog = Catalog::new(vec![
-            named_app("A Companion", "paint-editor", "Manual for paint", "Graphics", "debian-stable-main", 1),
-            named_app("Paint", "paint-editor", "Drawing", "Graphics", "debian-stable-main", 1),
+            { let mut a = named_app("A Companion", "paint-editor", "Manual for paint", "Graphics", "debian-stable-main", 1); a.id = "paint-companion.desktop".into(); a },
+            { let mut a = named_app("Paint", "paint-editor", "Drawing", "Graphics", "debian-stable-main", 1); a.id = "paint-editor.desktop".into(); a },
         ]);
+        // (BL5161, newer: one id is one app; one package exposing two desktop entries has two ids)
         s.search_query = "paint".into();
         assert!(s.open_search_row(0));
         assert_eq!(s.selected_app.as_ref().unwrap().name, "Paint", "open the exact metadata shown in the ranked row");
@@ -4684,7 +4725,9 @@ mod as_browse_tests {
     fn bl1191_unified_search_lists_flathub_and_deb_apps_together() {
         let s = bl1191_unified_state("gimp");
         let rows = s.search_rows();
-        let sources: Vec<&str> = rows.iter().map(|r| r.source.as_str()).collect();
+        // BL5161 (newer): same-name apps from two repositories are ONE card (the higher-ranked entry) that carries the other edition, so both
+        // sources are found through the card's source and its other edition
+        let sources: Vec<&str> = rows.iter().flat_map(|r| std::iter::once(r.source.as_str()).chain(r.alt_edition.iter().map(|(_, s)| s.as_str()))).collect();
         assert!(
             sources.contains(&"Flathub"),
             "BL1191: unified search must include Flathub results, got sources: {:?}",
@@ -4696,7 +4739,7 @@ mod as_browse_tests {
             sources
         );
         // Both GIMP entries must appear
-        let pkgs: Vec<&str> = rows.iter().map(|r| r.package_name.as_str()).collect();
+        let pkgs: Vec<&str> = rows.iter().flat_map(|r| std::iter::once(r.package_name.as_str()).chain(r.alt_edition.iter().map(|(p, _)| p.as_str()))).collect();
         assert!(
             pkgs.contains(&"gimp"),
             "BL1191: deb gimp must appear in unified results"
@@ -5292,8 +5335,9 @@ mod bl5057_tests {
         let card = rows.iter().find(|r| r.alt_edition.is_some()).unwrap();
         let (pkg, _) = card.alt_edition.as_ref().unwrap().clone();
         // the pill registers as a search hit; clicking it opens the other edition's app page
-        s.search_hits.borrow_mut().push(((0, 0, 10, 10), SearchHit::OpenEdition(pkg.clone())));
-        s.handle_click(5, 5, 800);
+        // (in the content area: the left 220 px are the v3 sidebar since BL5597)
+        s.search_hits.borrow_mut().push(((400, 300, 10, 10), SearchHit::OpenEdition(pkg.clone())));
+        s.handle_click(405, 305, 800);
         // the query cleared and the other edition's app page opened
         assert!(s.search_query.is_empty(), "BL5057: activating the pill must clear the search");
         assert_eq!(s.selected_app.as_ref().unwrap().package_name, pkg, "BL5057: the pill must open the other edition's app page");

@@ -63,7 +63,8 @@ fn bl5084_utility_toggles_are_glass_circles_with_the_label_underneath() {
             assert!(lum(px(&pm, cx + cc::CIRCLE_D / 2.0 - 1.0, cy)) > 0, "circle right edge has ink");
             assert!(lum(px(&pm, cx, cy + cc::CIRCLE_D / 2.0 - 1.0)) > 0, "circle bottom edge has ink");
             for (dx, dy) in [(1.0f32, 1.0), (r.w - 1.0, 1.0), (1.0, r.h - 1.0), (r.w - 1.0, r.h - 1.0)] {
-                assert_eq!(px(&pm, r.x + dx, r.y + dy)[3], 0, "cell corner {} is empty (round, not square)", i);
+                // BL9003: the label's soft text shadow (alpha <= TEXT_SHADOW_MAX_ALPHA) may reach a corner; only ink would show a square cell
+                assert!(px(&pm, r.x + dx, r.y + dy)[3] <= sankasi_compositor::shell::glass::TEXT_SHADOW_MAX_ALPHA, "cell corner {} is empty (round, not square)", i);
             }
         }
     }

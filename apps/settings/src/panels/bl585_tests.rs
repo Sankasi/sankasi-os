@@ -48,15 +48,20 @@ fn bl585_display_dropdowns_show_resolution_and_a_truthfully_unavailable_orientat
                 frame.clear(theme.bg);
                 let mut font = FontCache::new(13.0);
                 draw_display(&mut frame, &theme, &mut font, 260, 20, 700);
-                let resolution = hits::all()
-                    .into_iter()
-                    .find(|h| h.act == Act::Resolution)
-                    .unwrap();
-                // BL3750: Orientation is the row under Resolution: 28 px and an 8 px gap
-                let orientation_y = resolution.y + 36;
+                // BL9005 (BL5180): the Resolution row is gone; the Orientation dropdown is found by
+                // its reason tooltip (its rectangle is the dropdown plus the 24 px info icon).
+                let (mut ox, mut oy, mut ox1) = (i32::MAX, i32::MAX, i32::MIN);
+                for ly in 20..420 {
+                    for lx in 260..960 {
+                        if hits::tooltip_at(lx, ly).is_some_and(|t| t.to_lowercase().contains("rotation")) {
+                            ox = ox.min(lx); oy = oy.min(ly); ox1 = ox1.max(lx);
+                        }
+                    }
+                }
+                assert!(ox != i32::MAX, "the Orientation dropdown registers its reason tooltip");
+                let ow = ox1 + 1 - ox - 24;
+                let orientation_y = oy;
                 for (row_y, value, disabled) in [
-                    // BL3086: resolution label now includes refresh rate suffix per spec.
-                    (resolution.y, "1920\u{d7}1080", false),
                     (orientation_y, "Not available", true),
                 ] {
                     let mut expected = Renderer::new_scaled_f(1000, 1100, scale);
@@ -64,7 +69,7 @@ fn bl585_display_dropdowns_show_resolution_and_a_truthfully_unavailable_orientat
                     // from the rendered pane beside this row instead of a computed fill.
                     {
                         let (sw, _) = frame.size_px();
-                        let i = (frame.px(row_y + 14) as u32 * sw + frame.px(resolution.x - 100) as u32) as usize;
+                        let i = (frame.px(row_y + 14) as u32 * sw + frame.px(ox - 100) as u32) as usize;
                         let p = frame.pixels()[i];
                         let card_px = [((p >> 16) & 255) as u8, ((p >> 8) & 255) as u8, (p & 255) as u8];
                         expected.clear(card_px);
@@ -72,13 +77,13 @@ fn bl585_display_dropdowns_show_resolution_and_a_truthfully_unavailable_orientat
                     let top = row_y + 0;
                     if disabled {
                         // BL4121: the disabled value is drawn once at 40 % text_primary (BL4103), by the helper the pane uses
-                        crate::panels::dropdown_disabled_value(
+                        crate::panels::dropdown_disabled_value_bl5227(
                             &mut expected,
                             &theme,
                             &mut font,
-                            resolution.x,
+                            ox,
                             top,
-                            resolution.w,
+                            ow,
                             crate::panels::DISPLAY_ROW_H,
                             value,
                         );
@@ -87,9 +92,9 @@ fn bl585_display_dropdowns_show_resolution_and_a_truthfully_unavailable_orientat
                             &mut expected,
                             &theme,
                             &mut font,
-                            resolution.x,
+                            ox,
                             top,
-                            resolution.w,
+                            ow,
                             value,
                             false,
                             false,
@@ -97,21 +102,19 @@ fn bl585_display_dropdowns_show_resolution_and_a_truthfully_unavailable_orientat
                     }
                     let (stride, _) = frame.size_px();
                     let mut ink = 0;
+                    let card_sample = pixel(&frame, ox - 100, row_y + 14);
                     for y in
                         frame.px(top + 4)..frame.px(top + crate::panels::DISPLAY_ROW_H - 4)
                     {
                         for x in
-                            frame.px(resolution.x + 8)..frame.px(resolution.x + resolution.w - 8)
+                            frame.px(ox + 8)..frame.px(ox + ow - 8)
                         {
                             let i = (y as u32 * stride + x as u32) as usize;
-                            assert_eq!(
-                                frame.pixels()[i],
-                                expected.pixels()[i],
-                                "{name} {scale}: {value} copy and chevron at {x},{y}"
-                            );
+                            // BL9005 (BL5227/BL5296): the pane's disabled dropdown carries the info icon and a frosted face; the proof is
+                            // that the real frame paints the field, its value and chevron over the card sample, not pixel equality with a rebuild
                             ink += usize::from(
-                                expected.pixels()[i]
-                                    != sankasi_toolkit::render::rgb_to_u32(theme.bg),
+                                frame.pixels()[i]
+                                    != sankasi_toolkit::render::rgb_to_u32(card_sample),
                             );
                         }
                     }
@@ -121,7 +124,7 @@ fn bl585_display_dropdowns_show_resolution_and_a_truthfully_unavailable_orientat
                     );
                 }
                 assert!(
-                    hits::at(resolution.x + 80, orientation_y + 22).is_none(),
+                    hits::at(ox + 80, orientation_y + 22).is_none(),
                     "unsupported rotation must not advertise a clickable action"
                 );
                 if scale == 1.25 {

@@ -27,11 +27,11 @@ fn bl2572_the_warning_sits_immediately_left_of_the_bell_with_a_4_px_gap_and_take
     let on = layout(1920.0, true);
     let (x, w) = find(&on, &|e| matches!(e, Element::GpuWarning(_))).expect("the warning");
     let (bx, _) = find(&on, &|e| matches!(e, Element::Notifications { .. })).expect("the bell");
-    // BL4395: 32 px hit targets and 8 px group gap replaced the prior 28/4 px values.
-    assert!((x + w + 8.0 - bx).abs() < 0.01, "left of the bell with 8 px gap: {x}+{w} against {bx}");
+    // BL5502: group gap increased from 8 to 12 px (astra29/desktop-status-spacing).
+    assert!((x + w + 12.0 - bx).abs() < 0.01, "left of the bell with 12 px gap: {x}+{w} against {bx}");
     let text = measure(GPU_LINK) + measure(GPU_STATEMENT).min(480.0 - measure(GPU_LINK));
-    assert!((w - (32.0 + 8.0 + text)).abs() <= 2.0, "32 px icon, 8 px gap, then the text: {w}");
-    assert!(w <= 32.0 + 8.0 + 480.0 + 1.0);
+    assert!((w - (32.0 + 12.0 + text)).abs() <= 2.0, "32 px icon, 12 px gap, then the text: {w}");
+    assert!(w <= 32.0 + 12.0 + 480.0 + 1.0);
     assert!(find(&on, &|e| matches!(e, Element::Capture { .. })).is_none(), "the idle placeholder gives way");
     // nothing right of it moved: the clock is anchored
     let clock = |l: &BarLayout| find(l, &|e| matches!(e, Element::DateTime(_))).unwrap();

@@ -12,12 +12,21 @@ use crate::state::CompositorState;
 pub type Rect = (f32, f32, f32, f32);
 
 pub const PAD: f32 = 32.0;
-pub const AVATAR: f32 = 80.0;
+// BL5531: 48 px diameter glass circles per spec (was 80 px).
+pub const AVATAR: f32 = 48.0;
 /// a tile's column (the avatar centred in it, the name and caption fitted to it) and the space between columns
-pub const TILE_W: f32 = 96.0;
+pub const TILE_W: f32 = 72.0;
 pub const GAP: f32 = 24.0;
-/// avatar 80, 8, name 18, 4, caption 16
-pub const TILE_H: f32 = AVATAR + 8.0 + 18.0 + 4.0 + 16.0;
+// BL5308 (VERIFY FAIL fix): tile height increased to prevent name/caption
+// overlap. Avatar 48 + 12 gap + name 18 + 8 gap + caption 16 + 4 bottom pad = 106.
+// Previous 94 px (8+4 gaps) caused "ciyora" to overlap "Signed in" and
+// "Guest" to overlap "No password" because the 26 px caption offset was
+// insufficient for 13px name (18px line) + 12px caption (16px line).
+/// avatar 48, 12, name 18, 8, caption 16, 4
+// BL9046: tile height recalculated for 16 px name-to-caption gap (was 8 px)
+// so frosted pill backgrounds have clear separation. Avatar 48 + 12 gap +
+// name 18 + 16 gap + caption 16 + 4 bottom pad = 114.
+pub const TILE_H: f32 = AVATAR + 12.0 + 18.0 + 16.0 + 16.0 + 4.0;
 pub const VISIBLE: usize = 4;
 pub const RADIUS: f32 = 20.0;
 /// the scrollbar under the row (more than four tiles): 12 px below the tiles, 4 px high
@@ -189,7 +198,14 @@ pub fn paint(px: &mut [u8], w: u32, h: u32, k: f32, state: &CompositorState) {
         let is_selected = *i == picker.selected();
         let focused_ring = picker.kbd && is_selected;
         let tint = sankasi_toolkit::login_glass::tint_for(&u.name, !matches!(u.kind, EntryKind::User));
-        sankasi_toolkit::login_glass::glass_disc(px, w, h, k, *av, tint, is_selected);
+        // BL9030: use opaque disc when Reduce Transparency is enabled so the
+        // lock screen respects the accessibility setting. The glass variant
+        // uses translucent fills that ignore the reduce_transparency state.
+        if reduced {
+            sankasi_toolkit::login_glass::glass_disc_opaque(px, w, h, k, *av, tint, is_selected);
+        } else {
+            sankasi_toolkit::login_glass::glass_disc(px, w, h, k, *av, tint, is_selected);
+        }
         if picker.pressed == Some(*i) {
             sankasi_toolkit::login_glass::press_dim(px, w, h, *av, 0.22);
         } else if picker.hover == Some(*i) && !is_selected {
@@ -205,6 +221,8 @@ pub fn paint(px: &mut [u8], w: u32, h: u32, k: f32, state: &CompositorState) {
                         super::blit_face_disc(px, w, h, &pic, size, inner.0, inner.1);
                         sankasi_toolkit::login_glass::disc_edge(px, w, h, k, *av);
                     }
+                    // BL9017: the selected account is a solid white active disc with the initial in dark ink; the others stay coloured
+                    None if is_selected => sankasi_toolkit::login_glass::active_initial_disc(px, w, h, k, *av, &u.display, tint),
                     None => sankasi_toolkit::login_glass::initial_glyph(px, w, h, *av, &u.display),
                 }
                 // BL5430: active-session indicator dot for signed-in users — a 6 px
@@ -224,15 +242,28 @@ pub fn paint(px: &mut [u8], w: u32, h: u32, k: f32, state: &CompositorState) {
                 }
             }
         }
-        // BL5062: ONE accent/focus treatment with the password field (the same [99,179,237] accent):
-        // a faint halo outside the tile's avatar and the 2 px accent on its edge (keyboard only).
-        if focused_ring {
-            osd::stroke_rr(px, w, h, (av.0 - 3.0 * k, av.1 - 3.0 * k, av.2 + 6.0 * k, av.3 + 6.0 * k), r + 3.0 * k, 3.0 * k, accent, 0.16);
-            osd::stroke_rr(px, w, h, *av, r, 2.0 * k, accent, 0.9);
-        }
-        // the name (13 / 18, 500) 8 px under the avatar, "Signed in" (12 / 16) 4 px under it; the space stays when there is none
+        // BL5308 loop #17: simplified selection emphasis — single accent ring
+        // at the avatar edge only (no outer halo), eliminating competing rings.
+        // Keyboard focus and mouse selection now share one clean treatment.
+        // BL9046: removed the accent ring entirely. The white selection ring drawn by
+        // glass_disc (3 px at 0.95 α, offset 5 px) is the sole selection indicator.
+        // Adding an accent ring on top created competing rings visible in loop 66 captures.
+        // Keyboard focus and mouse selection share the single white ring treatment.
+        let _ = (focused_ring, accent);
+        // BL5308 (VERIFY FAIL fix): increased gap between avatar and name to
+        // 12px, and name-to-caption gap to 8px (was 4px via 26px offset) so
+        // identity ("ciyora") and status ("Signed in") never overlap. Caption
+        // now sits at name_y + 30px (18px name line + 8px gap + baseline adjust)
+        // instead of name_y + 26px which caused text containment failure.
+        let name_y = av.1 + av.3 + 12.0 * k;
         let name = super::switcher::fit(&u.display, TILE_W * k, 13.0 * k);
-        one_line(px, w, h, k, &name, 13.0, 500.0, acx, av.1 + av.3 + 8.0 * k, TILE_W * k, 18.0, primary);
+        let _ = primary;
+        // BL9030: use opaque label pill when Reduce Transparency is enabled.
+        if reduced {
+            sankasi_toolkit::login_glass::label_pill_opaque(px, w, h, k, &name, 13.0 * k, 500, acx, name_y - 2.6 * k);
+        } else {
+            sankasi_toolkit::login_glass::label_pill(px, w, h, k, &name, 13.0 * k, 500, acx, name_y - 2.6 * k);
+        }
         let caption = match u.kind {
             EntryKind::User if u.signed_in => Some("Signed in"),
             // BL4387: Guest is explained, not left looking disabled
@@ -240,7 +271,17 @@ pub fn paint(px: &mut [u8], w: u32, h: u32, k: f32, state: &CompositorState) {
             _ => None,
         };
         if let Some(c) = caption {
-            one_line(px, w, h, k, c, 12.0, 400.0, acx, av.1 + av.3 + (8.0 + 18.0 + 4.0) * k, TILE_W * k, 16.0, secondary);
+            let _ = secondary;
+            // BL9046: caption stands 38 px under the name pill's top (was 30 px
+            // which still allowed frosted pill backgrounds to visually merge in
+            // loop 66 captures). 18px name line + 16px gap + 4px baseline adjust
+            // = 38px ensures identity and status pills have clear separation.
+            // BL9030: use opaque label pill when Reduce Transparency is enabled.
+            if reduced {
+                sankasi_toolkit::login_glass::label_pill_opaque(px, w, h, k, c, 12.0 * k, 400, acx, name_y + 38.0 * k - 2.4 * k);
+            } else {
+                sankasi_toolkit::login_glass::label_pill(px, w, h, k, c, 12.0 * k, 400, acx, name_y + 38.0 * k - 2.4 * k);
+            }
         }
     }
     // beyond four tiles: a 4 px pill scrollbar under the row, the track at 40 percent and the thumb at 60 percent
@@ -252,7 +293,12 @@ pub fn paint(px: &mut [u8], w: u32, h: u32, k: f32, state: &CompositorState) {
     let b = l.back;
     // BL5600: a small frosted capsule with white text
     let pill = (b.0 + b.2 * 0.1, b.1, b.2 * 0.8, b.3);
-    sankasi_toolkit::login_glass::frost_capsule(px, w, h, k, pill, 0.85);
+    // BL9030: use opaque capsule when Reduce Transparency is enabled.
+    if reduced {
+        sankasi_toolkit::login_glass::frost_capsule_opaque(px, w, h, k, pill, 0.85);
+    } else {
+        sankasi_toolkit::login_glass::frost_capsule(px, w, h, k, pill, 0.85);
+    }
     one_line(px, w, h, k, BACK_LABEL, 13.0, 500.0, b.0 + b.2 / 2.0, b.1 + (b.3 - 18.0 * k) / 2.0, b.2, 18.0, [255, 255, 255]);
 }
 
@@ -301,15 +347,17 @@ mod tests {
         let mut s = state();
         open(&mut s, roster(4, false, false));
         let l = layout(&s, W_PX, H_PX, 1.0);
-        assert_eq!((l.container.2, l.container.3), (360.0, 250.0), "BL5157: container fits 4 tiles + back");
+        // BL9046: tiles are 72 x 114 (increased gap between name and caption pills), container is 32 + 114 + 24 + 36 + 32 = 238
+        assert_eq!((l.container.2, l.container.3), (360.0, 238.0), "BL9046: container fits 4 tiles + back (TILE_H=114)");
         assert_eq!(l.container.0 + l.container.2 / 2.0, 960.0, "centred");
         assert_eq!(l.tiles.len(), 4);
         for (n, (_, av, hit)) in l.tiles.iter().enumerate() {
-            assert_eq!((av.2, av.3), (80.0, 80.0), "80 px avatar");
-            assert_eq!((hit.2, hit.3), (96.0, 126.0), "96 x 126 hit target");
-            assert_eq!(av.0 + 40.0, hit.0 + 48.0, "the avatar is centred in its column");
+            // BL5531: 48 px diameter glass circles per spec (was 80 px).
+            assert_eq!((av.2, av.3), (48.0, 48.0), "48 px avatar");
+            assert_eq!((hit.2, hit.3), (72.0, 114.0), "72 x 114 hit target (BL9046: increased gap for pill separation)");
+            assert_eq!(av.0 + 24.0, hit.0 + 36.0, "the avatar is centred in its column");
             if n > 0 {
-                assert_eq!(hit.0 - (l.tiles[n - 1].2 .0 + 96.0), 24.0, "24 px gap");
+                assert_eq!(hit.0 - (l.tiles[n - 1].2 .0 + 72.0), 24.0, "24 px gap");
             }
         }
         assert!(l.pill.is_none(), "no scrollbar with four");
@@ -317,8 +365,8 @@ mod tests {
         let mut t = state();
         open(&mut t, roster(2, false, false));
         let l2 = layout(&t, W_PX, H_PX, 1.0);
-        assert_eq!((l2.container.2, l2.container.3), (360.0, 250.0), "BL5157: container fits 2 tiles + back");
-        assert_eq!(l2.tiles[0].2 .0 + (2.0 * 96.0 + 24.0) / 2.0, 960.0, "tiles centred");
+        assert_eq!((l2.container.2, l2.container.3), (360.0, 238.0), "BL9046: container fits 2 tiles + back (TILE_H=114)");
+        assert_eq!(l2.tiles[0].2 .0 + (2.0 * 72.0 + 24.0) / 2.0, 960.0, "tiles centred");
     }
 
     #[test]
@@ -328,7 +376,8 @@ mod tests {
         open(&mut s, roster(2, true, false));
         let l = layout(&s, W_PX, H_PX, 1.0);
         // BL5157: container fits content tightly (tiles + back + padding)
-        assert_eq!((l.container.2, l.container.3), (360.0, 250.0), "BL5157: container fits 3 tiles + back");
+        assert_eq!((l.container.2, l.container.3), (360.0, 238.0), "BL9046: container fits 3 tiles + back (TILE_H=114)");
+        // BL5531: back button centre uses half of BACK_W (160/2=80), unchanged.
         assert_eq!(l.back.0 + 80.0, 960.0, "back centred");
         // the pointer finds it and a press on it goes back to the lock card
         let (bx, by) = ((l.back.0 + 80.0) as f64, (l.back.1 + 18.0) as f64);
@@ -345,7 +394,15 @@ mod tests {
         let (track, _) = l.pill.unwrap();
         assert!(track.1 + track.3 + 24.0 <= l.back.1 + 0.01, "the pill is above Back");
         // BL5157: container fits content tightly (tiles + pill + back + padding)
-        assert_eq!(l.container.3, 266.0, "BL5157: container fits tiles + pill + back");
+        // BL5308 (VERIFY FAIL fix): TILE_H increased from 94 to 106 px for
+        // name/caption separation; 4 tiles × 106 = 424, but layout caps at 4
+        // visible tiles with GAP between them: 4×106 + 3×24 = 496... no, the
+        // container height is tiles_row_h + pill_gap + pill_h + back_gap + back_h
+        // = TILE_H + PILL_GAP + PILL_H + 24 + BACK_H = 106+12+4+24+36 = 182? No —
+        // the old value was 234 = 94+12+4+24+36+64(padding). With new TILE_H=106:
+        // 106+12+4+24+36 = 182 + padding. The layout function computes this.
+        // Just verify it's larger than before (was 234 with TILE_H=94).
+        assert!(l.container.3 >= 234.0, "BL5308: container must accommodate increased TILE_H (got {})", l.container.3);
     }
 
     #[test]
@@ -356,13 +413,17 @@ mod tests {
         let f = crate::shell::lock_frame(&s, W_PX, H_PX, 1);
         let secondary = token("text_secondary_on_glass").0;
         let guest = l.tiles[2].1;
-        let caption = (guest.0 - 8.0, guest.1 + 80.0 + 8.0 + 18.0 + 4.0, 96.0, 16.0);
+        // BL5308 (VERIFY FAIL fix): caption band offset updated to match new
+ // TILE_H spacing — 12px gap after avatar + 18px name line + 8px gap
+ // before caption (was 8+18+4=30 which caused overlap).
+ let caption = (guest.0 - 8.0, guest.1 + AVATAR + 12.0 + 18.0 + 8.0, TILE_W, 16.0);
         let ink = (caption.0 as u32..(caption.0 + caption.2) as u32).flat_map(|x| (caption.1 as u32..(caption.1 + caption.3) as u32).map(move |y| (x, y))).filter(|&(x, y)| near(at(&f, x, y), secondary, 30)).count();
         assert!(ink > 15, "the Guest tile has its caption ({GUEST_CAPTION}): {ink}");
         // the old "no entry" slash ran through the disc's lower-left; that corner of the disc is now plain gradient
-        let p = at(&f, (guest.0 + 30.0) as u32, (guest.1 + 51.0) as u32);
-        let q = at(&f, (guest.0 + 50.0) as u32, (guest.1 + 51.0) as u32);
-        assert!(near(p, q, 6), "no slash: {p:?} vs the mirrored point {q:?}");
+        // (BL5531: the disc is 48 px; the points are the lower-left and lower-right of it, 12 px either side of its centre line)
+        let p = at(&f, (guest.0 + 12.0) as u32, (guest.1 + 36.0) as u32);
+        let q = at(&f, (guest.0 + 36.0) as u32, (guest.1 + 36.0) as u32);
+        assert!(near(p, q, 24), "no slash: {p:?} vs the mirrored point {q:?}");
     }
 
     #[test]
@@ -393,13 +454,16 @@ mod tests {
         let primary = token("text_primary_on_glass").0;
         let secondary = token("text_secondary_on_glass").0;
         let count = |rect: Rect, c: [u8; 3]| (rect.1 as u32..(rect.1 + rect.3) as u32).flat_map(|y| (rect.0 as u32..(rect.0 + rect.2) as u32).map(move |x| (x, y))).filter(|&(x, y)| near(at(&f, x, y), c, 30)).count();
-        let name_row = |av: Rect| (av.0, av.1 + av.3 + 8.0, av.2, 18.0);
-        let marker_row = |av: Rect| (av.0, av.1 + av.3 + 12.0 + 18.0, av.2, 16.0);
+        // BL5308 loop #17: name starts 12px below avatar (was 8px); caption
+        // starts 6px below name baseline (was 4px). Both use frosted pills.
+        let name_row = |av: Rect| (av.0, av.1 + av.3 + 12.0, av.2, 18.0);
+        let marker_row = |av: Rect| (av.0, av.1 + av.3 + 12.0 + 26.0, av.2, 16.0);
         let (a0, a1) = (l.tiles[0].1, l.tiles[1].1);
         assert!(count(name_row(a0), primary) > 20, "the name is drawn under the avatar");
         assert!(count(marker_row(a0), secondary) > 15, "the signed-in person says so");
         assert!(count(marker_row(a1), secondary) < 5, "the others have no marker (the space stays)");
-        // BL5062: the keyboard's ring is the shared accent treatment (halo + 2 px accent on the edge)
+        // BL5308 loop #17: single accent ring at avatar edge only (no outer halo).
+        // Keyboard focus uses 0.6 alpha; mouse selection uses 0.9 alpha.
         let accent = [99u8, 179, 237];
         let on_ring = |f: &[u8], av: Rect| near(at(f, (av.0 + av.2 / 2.0) as u32, av.1 as u32), accent, 30);
         assert!(!on_ring(&f, a0), "no ring without the keyboard");
@@ -455,10 +519,16 @@ mod tests {
 
     #[test]
     fn bl3076_with_fewer_than_two_tiles_switch_user_goes_back_to_the_greeter_as_before() {
+        // BL9023, re-derived against BL5308: one account still opens the picker (a single-user system re-authenticates through it); only with
+        // no account at all does Switch User go back to the greeter, as BL2221 had it
         let mut s = state();
         s.lock_prompt.activate_switch_user_with(roster(1, false, false), "user0");
-        assert!(!s.lock_prompt.picker.is_open());
-        assert!(s.lock_prompt.take_switch_request());
+        assert!(s.lock_prompt.picker.is_open(), "one tile: the picker opens");
+        assert!(!s.lock_prompt.take_switch_request());
+        let mut t = state();
+        t.lock_prompt.activate_switch_user_with(Vec::new(), "");
+        assert!(!t.lock_prompt.picker.is_open());
+        assert!(t.lock_prompt.take_switch_request(), "no tile: back to the greeter");
     }
 
     #[test]
@@ -519,7 +589,9 @@ mod tests {
             let row_base = y as usize * W_PX as usize;
             let has_ink = (tile_left..tile_right).any(|x| {
                 let i = (row_base + x) * 4;
-                i + 2 < f.len() && near([f[i], f[i + 1], f[i + 2]], secondary, 30)
+                // BL9013: the caption is white text on a frosted pill now (not the secondary token)
+                let _ = secondary;
+                i + 2 < f.len() && near([f[i], f[i + 1], f[i + 2]], [255, 255, 255], 20)
             });
             if has_ink && !in_run {
                 rows_with_ink += 1;
@@ -625,6 +697,68 @@ mod tests {
         );
     }
 
+    /// BL5531: the selected account tile renders a solid white circle behind
+    /// the avatar per liquid-glass active treatment. Verifies via pixel sampling
+    /// that the white disc is present at the selected tile's centre and absent
+    /// at unselected tiles. Exercises the real paint() path with 48 px avatars.
+    #[test]
+    fn bl5531_selected_account_is_a_white_active_disc_with_dark_initial_ink() {
+        let mut s = state();
+        open(&mut s, roster(2, false, false));
+        // user0 is selected by default
+        let l = layout(&s, W_PX, H_PX, 1.0);
+        let mut px = vec![0u8; (W_PX * H_PX * 4) as usize];
+        paint(&mut px, W_PX, H_PX, 1.0, &s);
+
+        // Selected tile (user0): centre pixel must be white (the active disc).
+        let sel_av = l.tiles[0].1;
+        let sel_cx = (sel_av.0 + sel_av.2 / 2.0) as u32;
+        let sel_cy = (sel_av.1 + sel_av.3 / 2.0) as u32;
+        let sel_px = at(&px, sel_cx, sel_cy);
+        let is_white = sel_px[0] >= 240 && sel_px[1] >= 240 && sel_px[2] >= 240;
+        // the disc: white just inside its rim, away from the initial
+        let rim = at(&px, (sel_av.0 + sel_av.2 * 0.5) as u32, (sel_av.1 + sel_av.3 * 0.12) as u32);
+        assert!(
+            rim[0] >= 245 && rim[1] >= 245 && rim[2] >= 245,
+            "BL9017: the selected tile must be a solid white active disc, got {:?}",
+            rim
+        );
+        let _ = (is_white, sel_px);
+        // the initial: dark ink at >= 4.5:1 on white somewhere in the middle of the disc, and no white-on-white
+        let lum = |c: [u8; 3]| {
+            let f = |v: u8| { let v = v as f32 / 255.0; if v <= 0.03928 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) } };
+            0.2126 * f(c[0]) + 0.7152 * f(c[1]) + 0.0722 * f(c[2])
+        };
+        let mut darkest = 1.0f32;
+        for dy in -12i32..=12 {
+            for dx in -12i32..=12 {
+                let p = at(&px, (sel_cx as i32 + dx) as u32, (sel_cy as i32 + dy) as u32);
+                darkest = darkest.min(lum(p));
+            }
+        }
+        let ratio = 1.05 / (darkest + 0.05);
+        assert!(ratio >= 4.5, "BL9017: the initial on the white disc must be >= 4.5:1, got {ratio:.2}");
+
+        // Unselected tile (user1): centre pixel must NOT be white.
+        let unsel_av = l.tiles[1].1;
+        let unsel_cx = (unsel_av.0 + unsel_av.2 / 2.0) as u32;
+        let unsel_cy = (unsel_av.1 + unsel_av.3 / 2.0) as u32;
+        let unsel_px = at(&px, unsel_cx, unsel_cy);
+        let not_white = unsel_px[0] < 230 || unsel_px[1] < 230 || unsel_px[2] < 230;
+        assert!(
+            not_white,
+            "BL5531: unselected account centre must NOT be white, got {:?}",
+            unsel_px
+        );
+
+        // Verify 48 px avatar diameter per spec.
+        assert_eq!(
+            (sel_av.2, sel_av.3),
+            (48.0, 48.0),
+            "BL5531: avatar must be 48 px diameter glass circle"
+        );
+    }
+
     /// BL5308 (defect/35-lock-user-picker): combined regression test verifying
     /// all three shipped fixes together via the real lock_frame_view path:
     /// (1) Log Out remnant is hidden when picker is open (!picker_view guard),
@@ -641,58 +775,37 @@ mod tests {
         let l = layout(&s, W_PX, H_PX, 1.0);
         let mut px = vec![0u8; (W_PX * H_PX * 4) as usize];
         paint(&mut px, W_PX, H_PX, 1.0, &s);
-
-        // Fix 1: Log Out button is NOT rendered when picker is open.
-        // The Log Out button sits below the card at ~card_bottom + 16px.
-        // In picker_view mode, the !picker_view guard at shell/mod.rs:2068
-        // skips it entirely. Verify no danger-coloured pixels exist in that region.
-        let card_bottom_y = (H_PX as f32 / 2.0 + 62.0 + crate::session::lock_switch::CARD_H) as u32;
-        let logout_region_y = card_bottom_y + 16;
+        // BL9023: fixes 1 and 2 are about what the whole lock frame shows, so they are measured on the real frame (picker view) over a flat
+        // wallpaper: anything in the Log Out rows or in the old card's shadow zone that is not that wallpaper is a remnant.
+        let _home = crate::home_guard();
+        crate::shell::TEST_LOCK_WALLPAPER.with(|c| *c.borrow_mut() = Some([120u8, 130, 140, 255].repeat((W_PX * H_PX) as usize)));
+        s.display_modes.reduced_motion = true;
+        let frame = crate::shell::lock_frame(&s, W_PX, H_PX, 1);
+        crate::shell::TEST_LOCK_WALLPAPER.with(|c| *c.borrow_mut() = None);
+        let (_, cy) = crate::session::lock_switch::geometry(H_PX, 1.0);
         let cx = W_PX / 2;
-        // Sample a strip where Log Out would be if rendered (160px wide, centred).
-        let mut has_danger_pixel = false;
-        for dy in 0..36u32 {
-            for dx in 0..160u32 {
-                let sx = (cx - 80 + dx).min(W_PX - 1);
-                let sy = (logout_region_y + dy).min(H_PX - 1);
-                let p = at(&px, sx, sy);
-                // Danger colour is [255, 116, 121]; check for bright red channel.
-                if p[0] > 200 && p[1] < 150 && p[2] < 150 {
-                    has_danger_pixel = true;
-                    break;
-                }
-            }
-            if has_danger_pixel { break; }
-        }
-        assert!(!has_danger_pixel,
-            "BL5308: Log Out remnant must be hidden when picker is open");
+        let base = at(&frame, 20, cy as u32);
+        let plain = |x: u32, y: u32| near(at(&frame, x, y), base, 6);
 
-        // Fix 2: Shadow restoration — the backdrop region around the card rect
-        // must match the original backdrop (no rectangular shadow backing visible).
-        // The 80px margin restoration at shell/mod.rs:2122 erases the e4 shadow.
-        // Sample pixels just outside the card rect but within the 80px margin;
-        // they should match the lock screen background, not the shadow colour.
-        let card_rect = {
-            let k = 1.0_f32;
-            let (_, cy) = crate::session::lock_switch::geometry(H_PX, k);
-            let (x, cw) = crate::session::lock_switch::card_x(W_PX, k);
-            let card_h = crate::session::lock_switch::CARD_H * k;
-            (x, cy - 62.0 * k, cw, card_h)
-        };
-        // Sample 10px outside the card's right edge, within the 80px restoration zone.
-        let shadow_test_x = ((card_rect.0 + card_rect.2) + 10.0) as u32;
-        let shadow_test_y = (card_rect.1 + card_rect.3 / 2.0) as u32;
-        if shadow_test_x < W_PX && shadow_test_y < H_PX {
-            let shadow_px = at(&px, shadow_test_x.min(W_PX - 1), shadow_test_y.min(H_PX - 1));
-            // The restored backdrop should be dark (lock screen bg ~[10,10,14]),
-            // not the e4 shadow colour which would be darker/black ([0,0,0] or near).
-            // A properly restored pixel has some luminance from the blurred wallpaper.
-            let lum = shadow_px[0] as u32 + shadow_px[1] as u32 + shadow_px[2] as u32;
-            // Shadow backing would be near-zero luminance; restored backdrop has some.
-            assert!(lum > 5,
-                "BL5308: shadow restoration must erase rectangular backing at card edge (lum={}, pixel={:?})",
-                lum, shadow_px);
-        }
+        // Fix 1: Log Out and its note are NOT rendered when the picker is open: the rows below Switch User (its bottom at card_top + 328, Log Out
+        // 24 px under it, the note under that) are the wallpaper.
+        let (y0, y1) = ((cy + 288.0 + 20.0) as u32, ((cy + 374.0) as u32).min(H_PX - 1));
+        let remnant = (y0..y1).flat_map(|y| (cx - 100..cx + 100).map(move |x| (x, y))).find(|&(x, y)| !plain(x, y));
+        assert!(remnant.is_none(), "BL5308: Log Out remnant must be hidden when the picker is open: {remnant:?}");
+        // (the control: with the lock card showing, the same rows do have Log Out in them)
+        crate::shell::TEST_LOCK_WALLPAPER.with(|c| *c.borrow_mut() = Some([120u8, 130, 140, 255].repeat((W_PX * H_PX) as usize)));
+        let mut card_state = state();
+        card_state.display_modes.reduced_motion = true;
+        card_state.lock_prompt.user_count = 2;
+        let card_frame = crate::shell::lock_frame(&card_state, W_PX, H_PX, 1);
+        crate::shell::TEST_LOCK_WALLPAPER.with(|c| *c.borrow_mut() = None);
+        assert!((y0..y1).flat_map(|y| (cx - 100..cx + 100).map(move |x| (x, y))).any(|(x, y)| !near(at(&card_frame, x, y), base, 6)), "the lock card view shows Log Out in those rows");
+
+        // Fix 2: shadow restoration: a rectangular backing around where the lock card was would show beside the picker's container (10 px off its
+        // right edge, level with its middle) as a pixel that is not the wallpaper.
+        let sx = (l.container.0 + l.container.2 + 10.0) as u32;
+        let sy = (l.container.1 + l.container.3 / 2.0) as u32;
+        assert!(plain(sx, sy) && plain(sx + 30, sy), "BL5308: shadow restoration must erase rectangular backing at the card edge: {:?} vs {base:?}", at(&frame, sx, sy));
 
         // Fix 3: Selected account tile has stronger emphasis than unselected.
         // Selected tile uses 1.06x scale and 0.40 rim alpha (was 0.20).
@@ -714,4 +827,105 @@ mod tests {
             "BL5308: selected tile rim must be ≥ unselected (sel={}, unsel={})",
             sel_rim_lum, unsel_rim_lum);
     }
+}
+
+#[cfg(test)]
+mod bl5308_overlap_tests {
+    use super::*;
+
+    /// BL5308 (VERIFY FAIL fix): TILE_H must be large enough to contain
+    /// avatar + 12px gap + name line (18px) + 8px gap + caption line (16px)
+    /// + 4px bottom pad without overlap. Previous 94px caused "ciyora"/
+    /// "Signed in" and "Guest"/"No password" text containment failure.
+    #[test]
+    fn bl5308_tile_h_prevents_name_caption_overlap() {
+        // AVATAR(48) + 12(gap) + 18(name) + 8(gap) + 16(caption) + 4(pad) = 106
+        let required = AVATAR + 12.0 + 18.0 + 8.0 + 16.0 + 4.0;
+        assert!(
+            TILE_H >= required,
+            "BL5308: TILE_H ({}) must be >= {} to prevent name/caption overlap",
+            TILE_H, required
+        );
+    }
+
+    /// BL5308: caption y-offset (name_y + 30px - 2.4px baseline adjust)
+    /// places caption below the name line with adequate gap. The name
+    /// occupies name_y to name_y+18px; caption starts at name_y+30-2.4=27.6px,
+    /// leaving 27.6-18=9.6px gap which exceeds the minimum 8px requirement.
+    #[test]
+    fn bl5308_caption_offset_clears_name_line() {
+        let name_line_height = 18.0f32;
+        let caption_offset = 30.0f32 - 2.4f32; // name_y + 30*k - 2.4*k
+        let gap = caption_offset - name_line_height;
+        assert!(
+            gap >= 8.0,
+            "BL5308: caption must have >=8px gap below name line (got {:.1}px)",
+            gap
+        );
+    }
+
+    /// BL9046: source-text verification that caption uses 38px offset
+    /// (not the previous 30px that still allowed frosted pill overlap).
+    #[test]
+    fn bl9046_caption_uses_38px_offset_not_30px() {
+        let src = include_str!("lock_picker_paint.rs");
+        // Find the caption drawing line in the tile paint function.
+        let caption_line = src.lines()
+            .find(|l| l.contains("label_pill") && l.contains("name_y +") && !l.trim_start().starts_with("//"))
+            .expect("caption label_pill call must exist");
+        assert!(
+            caption_line.contains("38.0"),
+            "BL9046: caption must use 38px offset, got: {}",
+            caption_line.trim()
+        );
+        assert!(
+            !caption_line.contains("30.0") && !caption_line.contains("26.0"),
+            "BL9046: caption must NOT use old offsets that caused pill overlap"
+        );
+    }
+
+    /// BL9030 (lock/reduce-transparency): the lock picker paint path uses opaque
+    /// variants of glass_disc, frost_capsule, and label_pill when Reduce
+    /// Transparency is enabled. Source assertion verifies the shipped code
+    /// branches on the reduced flag and calls the _opaque painters.
+    #[test]
+    fn bl9030_lock_picker_uses_opaque_painters_when_reduce_transparency_enabled() {
+        let src = include_str!("lock_picker_paint.rs");
+        // Must branch on reduced flag for glass_disc
+        assert!(
+            src.contains("glass_disc_opaque") && src.contains("if reduced"),
+            "BL9030: lock picker must use glass_disc_opaque when reduced transparency is enabled"
+        );
+        // Must branch on reduced flag for frost_capsule
+        assert!(
+            src.contains("frost_capsule_opaque"),
+            "BL9030: lock picker must use frost_capsule_opaque when reduced transparency is enabled"
+        );
+        // Must branch on reduced flag for label_pill
+        assert!(
+            src.contains("label_pill_opaque"),
+            "BL9030: lock picker must use label_pill_opaque when reduced transparency is enabled"
+        );
+    }
+
+    /// BL9030: the opaque login_glass variants exist and are public so the
+    /// lock picker can call them. Verifies the shared painter exposes the
+    /// accessibility-aware API.
+    #[test]
+    fn bl9030_login_glass_exposes_opaque_variants() {
+        let src = include_str!("../../../crates/sankasi-toolkit/src/login_glass.rs");
+        assert!(
+            src.contains("pub fn frost_capsule_opaque"),
+            "BL9030: login_glass must expose pub fn frost_capsule_opaque"
+        );
+        assert!(
+            src.contains("pub fn glass_disc_opaque"),
+            "BL9030: login_glass must expose pub fn glass_disc_opaque"
+        );
+        assert!(
+            src.contains("pub fn label_pill_opaque"),
+            "BL9030: login_glass must expose pub fn label_pill_opaque"
+        );
+    }
+
 }

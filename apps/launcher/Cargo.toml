@@ -9,6 +9,8 @@ sankasi-toolkit = { path = "../../crates/sankasi-toolkit" }
 sankasi-app-discovery = { path = "../../crates/sankasi-app-discovery" }
 sankasi-a11y = { path = "../../crates/sankasi-a11y" }
 serde_json = "1"
+# BL5273: decode cached coherence app PNG icons at runtime
+png = "0.17"
 [dev-dependencies]
 # BL2259: the real drawn frame goes through the compositor's own CPU path
 sankasi-compositor = { path = "../../compositor" }

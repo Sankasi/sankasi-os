@@ -212,10 +212,10 @@ mod tests {
         // BL5042: the sidebar and the title row are now distinct translucent glass layers (the shared
         // window_focus::glass_tint backings), so they carry real alpha instead of the old full transparency;
         // only the page background stays the pure acrylic (alpha 0).
-        assert_eq!(
-            alpha(at(1270, 790)),
-            0,
-            "the page background is transparent"
+        // BL9005 (BL5085/BL5295): the page background is the faint content-plane backing (12 %), not a solid fill
+        assert!(
+            alpha(at(1250, 400)) <= 34,
+            "the page background is transparent but for the faint content plane: {}", alpha(at(1250, 400))
         );
         assert!(
             alpha(at(120, 790)) > 0 && alpha(at(120, 790)) < 255,
@@ -229,7 +229,7 @@ mod tests {
         );
         // something is drawn: opaque ink and cards
         let opaque = f.iter().filter(|p| alpha(**p) == 255).count();
-        let clear = f.iter().filter(|p| alpha(**p) == 0).count();
+        let clear = f.iter().filter(|p| alpha(**p) <= 34).count(); // BL9005 (BL5085): the content plane carries a 12 % backing (alpha 30), still see-through
         assert!(opaque > 20_000, "ink and cards are drawn: {opaque}");
         // BL5042: the sidebar and title-row glass layers now carry the shared translucent backings,
         // so the fully clear share of the empty frame drops from over a third to about 29 %.

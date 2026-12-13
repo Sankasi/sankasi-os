@@ -35,7 +35,7 @@ fn gpu_shadow(g: &mut GpuCompositor, frame: Rect, layers: &[(f64, f64, f64)]) ->
         }
     }
     let part = Rect { x: 0, y: 0, width: W, height: H };
-    g.scene.draw_shadow_part(gl, frame, 12.0, layers, [0, 0, 0], 1, part, (W, H), 1.0).unwrap();
+    g.scene.draw_shadow_part(gl, frame, 0.0, layers, [0, 0, 0], 1, part, (W, H), 1.0).unwrap();
     g.read_offscreen().unwrap()
 }
 
@@ -48,7 +48,7 @@ fn bl1984_a_drag_resize_inside_a_size_class_builds_no_profile_and_across_the_bou
     let at = |w: u32, h: u32| Rect { x: 300, y: 200, width: w, height: h };
     let mut draw = |g: &mut GpuCompositor, f: Rect| {
         let gl = &g.ctx.gl;
-        g.scene.draw_shadow_part(gl, f, 12.0, layers, [0, 0, 0], 1, part, (W, H), 1.0).unwrap();
+        g.scene.draw_shadow_part(gl, f, 0.0, layers, [0, 0, 0], 1, part, (W, H), 1.0).unwrap();
     };
     draw(&mut g, at(330, 250));
     assert_eq!(g.scene.shadow_builds.0, 1, "the first frame builds the class's profile");
@@ -70,6 +70,8 @@ fn bl1984_a_drag_resize_inside_a_size_class_builds_no_profile_and_across_the_bou
 
 #[test]
 #[serial_test::serial(gpu)]
+// BL5612: the shadow follows the rounded corners now; this test measures the size class's profile against the exact SQUARE-cornered
+// shadow, so it draws square corners (radius 0).
 fn bl1984_the_gpu_shadow_stays_within_one_level_of_the_exact_size_shadow_at_every_size_of_a_class() {
     let mut g = gpu(W, H).expect("BL1984 needs surfaceless EGL");
     for layers in [crate::shell::elevation_layers_for(2, true), crate::shell::elevation_layers_for(3, true)] {

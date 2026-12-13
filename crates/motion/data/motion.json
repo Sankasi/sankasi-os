@@ -469,7 +469,7 @@
       "description": "Appearance change (Auto at sunset or sunrise, or a pick in Settings): the old frame fades into the new one"
     },
     "window.snap_preview": {
-      "ms": 125,
+      "ms": 140,
       "curve": "standard",
       "owner": "compositor",
       "fallback": "static preview",
@@ -479,7 +479,7 @@
       "spatial": true
     },
     "window.snap": {
-      "ms": 220,
+      "ms": 400,
       "curve": "standard",
       "owner": "compositor",
       "fallback": "static preview",

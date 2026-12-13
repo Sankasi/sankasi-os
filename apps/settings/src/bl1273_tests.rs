@@ -113,6 +113,8 @@ fn bl1273_real_frames_use_standard_easing_retain_focus_and_only_modal_states_dim
             let key = account.key();
             assert!(fm.focus_key(&key));
             let closed = frame(&state, &theme, &mut fm, t0, scale);
+            // BL9005: the account rows are 64 px apart since BL4393/BL5303 (the test assumed 56): the following account's own y in the closed frame
+            let closed_next_y = row("bl1273_other").y;
             let baseline = add_y();
             let FocusAction::Activated(id) = fm.handle_key(KEY_ENTER, &Default::default()) else {
                 panic!("Enter activation")
@@ -165,7 +167,7 @@ fn bl1273_real_frames_use_standard_easing_retain_focus_and_only_modal_states_dim
                 }
                 if scale != 1.25 {
                     let next = row("bl1273_other");
-                    let old_y = account.y + 56;
+                    let old_y = closed_next_y;
                     // The following account must stay clean while details are
                     // clipped above it, including at intermediate frames.
                     for dy in 8..48 {
@@ -177,7 +179,7 @@ fn bl1273_real_frames_use_standard_easing_retain_focus_and_only_modal_states_dim
                             &buf.pixels()[new_y * pw as usize + left..new_y * pw as usize + right],
                             &closed.pixels()
                                 [old_y * pw as usize + left..old_y * pw as usize + right],
-                            "hidden detail paint must not leak into the following account"
+                            "hidden detail paint must not leak into the following account (phase {us}us, dy {dy}, scale {scale}, dark {dark}, next.y {} vs {})", next.y, account.y + 56
                         );
                     }
                 }

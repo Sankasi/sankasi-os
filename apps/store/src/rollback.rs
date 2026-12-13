@@ -423,9 +423,8 @@ pub fn draw_toast(
     let muted = theme.token("text_muted").unwrap_or([0x92, 0x9C, 0xA8]);
     draw_text_top(buf, font, tx + 16, ty + 24, "Your system went back to how it was before. Everything is safe.", muted);
 
-    // BL3173: "View Log" button (left of Report Issue), secondary style via toolkit.
+    // BL5155: glass-style View Log button on transparent rollback dialog
     let (vlx, vly, vlw, vlh) = view_log_button_rect(win_w, ty);
-    // BL5155: glass control style for View Log button (shared glass fill, rim highlight).
     sankasi_toolkit::controls::draw_glass_button_body(buf, theme, vlx, vly, vlw, vlh, false);
     draw_text_top(buf, font, vlx + 8, vly + 6, "View Log", fg);
 

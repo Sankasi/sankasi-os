@@ -84,39 +84,20 @@ fn bl4010_one_monitor_is_centred_at_its_true_aspect_with_bezel_stand_strip_and_b
     for theme in [Theme::dark(), Theme::light()] {
         reset();
         let buf = render(&one(), &theme);
-        let (tx, ty, tw, th) = tile(0);
-        // BL4466: the compact card places the 80x45 tile top-left with the caption beside it
-        assert_eq!((tx, ty, tw, th), (CANVAS.0 + CARD_PAD, CANVAS.1 + CARD_PAD, 80, 45), "BL4466 compact-card tile");
-        // BL4466: the compact card's tile is a fixed 80x45, so the true-aspect contract
-        // (kept by fit's tiles in the multi-monitor path) does not apply to this card.
+        // BL9005 (BL5295/BL4466): a lone display is a 64x36 monitor (bezel, accent screen, stand) with its caption beside it in the 88 px card
+        let (mw, mh) = (64, 36);
+        let (tx, ty) = (CANVAS.0 + CARD_PAD + 4, CANVAS.1 + (CANVAS.3 as i32 - mh - 8) / 2);
+        let (tw, th) = (mw, mh);
         let cx = tx + tw / 2;
-        // the bezel: the border colour, 3 px, on every side
-        let border = tok(&theme, "border", [41, 46, 54]);
-        for (x, y) in [(cx, ty), (cx, ty + 2), (tx, ty + th / 2), (tx + 2, ty + th / 2), (tx + tw - 1, ty + th / 2), (cx, ty + th - 1)] {
-            assert!(near(px(&buf, x, y), border, 6), "bezel at ({x}, {y}): {:?} vs {border:?}", px(&buf, x, y));
+        let ink = tok(&theme, "text_primary", theme.fg);
+        let surface = tok(&theme, "surface", theme.panel);
+        let bezel = sankasi_toolkit::anim::mix(surface, ink, 0.55);
+        for (x, y) in [(cx, ty + 1), (tx + 1, ty + th / 2), (tx + tw - 2, ty + th / 2), (cx, ty + th - 2)] {
+            assert!(near(px(&buf, x, y), bezel, 6), "bezel at ({x}, {y}): {:?} vs {bezel:?}", px(&buf, x, y));
         }
-        // the screen: the fallback field (surface under a 12 % wash of text_muted), no wallpaper in a test
-        let surface = tok(&theme, "surface", sankasi_toolkit::controls::raised(&theme));
-        let muted = tok(&theme, "text_muted", tok(&theme, "muted", [146, 156, 168]));
-        let want = sankasi_toolkit::anim::mix(surface, muted, 0.12);
-        assert!(near(px(&buf, cx, ty + th / 2), want, 3), "the fallback screen: {:?} vs {want:?}", px(&buf, cx, ty + th / 2));
-        // the primary's 4 px accent strip flush to the screen's top inner edge, full width
         let accent = tok(&theme, "accent", [53, 105, 189]);
-        for dy in 0..mt::STRIP_H {
-            assert_eq!(px(&buf, cx, ty + mt::BEZEL + dy), accent, "strip row {dy}");
-        }
-        assert_ne!(px(&buf, cx, ty + mt::BEZEL + mt::STRIP_H + 1), accent, "and only 4 px");
-        assert_eq!(px(&buf, tx + mt::BEZEL + 3, ty + mt::BEZEL + 1), accent, "the strip runs the screen's width");
-        // the badge: a 20 px accent circle (90 %) 6 px inside the corner, under the strip; its middle is the accent at 90 % over the screen
-        let (bx, by) = (tx + mt::BEZEL + mt::BADGE_INSET, ty + mt::BEZEL + mt::STRIP_H + mt::BADGE_INSET);
-        let badge = sankasi_toolkit::anim::mix(want, accent, 0.9);
-        assert!(near(px(&buf, bx + 3, by + 10), badge, 8), "badge fill at its left: {:?} vs {badge:?}", px(&buf, bx + 3, by + 10));
-        assert!(near(px(&buf, bx, by), want, 4), "the badge is round: its square corner is the screen: {:?} vs {want:?}", px(&buf, bx, by));
-        let white_label = (bx + 5..bx + 15).flat_map(|x| (by + 3..by + 17).map(move |y| (x, y))).filter(|&(x, y)| px(&buf, x, y)[0] > 200 && px(&buf, x, y)[2] > 200).count();
-        assert!(white_label > 3, "the number 1 is drawn in accent_fg on the badge: {white_label}");
-        // BL4466: the compact card draws the caption beside the tile and drops the stand
-        // (it would overflow the 88 px card), so the pixels below the tile stay the card's.
-        assert_eq!(px(&buf, cx, ty + th + 2), theme.bg, "no stand on the compact card");
+        assert_eq!(px(&buf, cx, ty + th / 2), accent, "the screen is the accent");
+        assert!(near(px(&buf, cx, ty + th + 1), ink, 4), "the stand neck is the ink: {:?}", px(&buf, cx, ty + th + 1));
         // the caption: the name then the resolution, beside the tile, vertically centred
         let t = texts();
         assert!(t.iter().any(|s| s == "1920×1080 · 1x · 60 Hz"), "the resolution line: {t:?}");
@@ -225,11 +206,12 @@ fn bl4010_the_focus_ring_follows_the_keyboard_and_not_the_pointer() {
     let (t0, t1) = (tile(0), tile(1));
     assert_eq!(ARRANGE.with(|a| a.borrow().sel), 1, "the second monitor is selected");
     // the ring sits on the bezel's outer boundary of the selected tile (the toolkit's tile ring is inset, spec 6.3): pixels there changed, not the accent
+    // BL9005 (BL5296): the ring is the single-stroke themed focus_ring token, drawn within 3 px of the bezel's top edge
     let ring_y = t1.1;
-    let changed = (t1.0..t1.0 + t1.2).filter(|&x| px(&before, x, ring_y) != px(&after, x, ring_y)).count();
-    assert!(changed as i32 > t1.2 / 2, "the 2-colour ring is drawn along the top: {changed}");
+    let changed = (t1.0..t1.0 + t1.2).filter(|&x| (ring_y - 3..=ring_y + 2).any(|y| px(&before, x, y) != px(&after, x, y))).count();
+    assert!(changed as i32 > t1.2 / 2, "the focus ring is drawn along the top: {changed}");
     let accent = tok(&theme, "accent", [53, 105, 189]);
-    assert!((t1.0..t1.0 + t1.2).all(|x| px(&after, x, ring_y) != accent), "no accent box");
+    assert!((t1.0..t1.0 + t1.2).all(|x| (ring_y - 3..=ring_y + 2).all(|y| px(&after, x, y) != accent)), "no accent box");
     // the other tile has no ring
     let outer = tok(&theme, "focus_ring_outer", [255, 255, 255]);
     assert!((t0.0 + 4..t0.0 + t0.2 - 4).all(|x| px(&after, x, t0.1) != outer), "the first tile has no ring");
@@ -311,12 +293,12 @@ fn bl4010_identify_flashes_the_screen_and_the_bezel_and_reduced_motion_only_tint
     assert_eq!(mt::flash_level(200, true), None, "the reduced tint is 200 ms");
     let theme = Theme::dark();
     reset();
-    let idle = render(&one(), &theme);
+    let idle = render(&two(), &theme);
     let (tx, ty, tw, th) = tile(0);
     let held = std::time::Instant::now() - std::time::Duration::from_millis(250);
     ARRANGE.with(|a| a.borrow_mut().flash = Some((held, false)));
     assert!(arrange_flash_pending(), "the window keeps redrawing while it runs");
-    let hot = render(&one(), &theme);
+    let hot = render(&two(), &theme);
     let accent = tok(&theme, "accent", [53, 105, 189]);
     let (a, b) = (px(&idle, tx + tw / 2, ty + th - 8), px(&hot, tx + tw / 2, ty + th - 8));
     assert_ne!(a, b, "the screen is tinted");
@@ -324,7 +306,7 @@ fn bl4010_identify_flashes_the_screen_and_the_bezel_and_reduced_motion_only_tint
     assert!(near(px(&hot, tx + tw / 2, ty), accent, 6), "the bezel pulses to the accent: {:?}", px(&hot, tx + tw / 2, ty));
     // reduced motion: the screen is untouched, the border takes the tint
     ARRANGE.with(|a| a.borrow_mut().flash = Some((std::time::Instant::now() - std::time::Duration::from_millis(50), true)));
-    let red = render(&one(), &theme);
+    let red = render(&two(), &theme);
     assert_eq!(px(&red, tx + tw / 2, ty + th - 8), a, "no screen overlay under reduced motion");
     assert!(near(px(&red, tx + tw / 2, ty), accent, 6), "the border is tinted");
     // over: back to idle

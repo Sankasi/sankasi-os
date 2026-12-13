@@ -625,12 +625,13 @@ fn bl4201_the_dark_glass_transmits_the_default_wallpaper_by_the_ruled_amounts() 
 fn bl4201_the_light_theme_glass_values_are_locked() {
     // (material, blur, saturation, tint alpha, lift (None: the token has no lift))
     let locked: [(&str, f64, f64, f64, Option<f64>); 5] = [
-        ("bar", 48.0, 1.45, 0.38, Some(0.05)),
+        ("bar", 48.0, 1.6, 0.38, Some(0.05)), // BL9003: light saturation 1.6 on every glass material
         // BL5500: chrome tint 0.32 in both looks; BL5452: popover light blur 48 / sat 1.3; BL5212: launcher 52 / 1.6 / 0.34; notification sat 1.7
         ("chrome", 48.0, 1.6, 0.32, None),
-        ("popover", 48.0, 1.3, 0.40, Some(0.05)),
-        ("launcher", 52.0, 1.6, 0.34, Some(0.05)),
-        ("notification", 52.0, 1.7, 0.38, Some(0.05)),
+        ("popover", 48.0, 1.6, 0.40, Some(0.05)), // BL9003: light blur unchanged, sat 1.6
+        // BL5581: launcher blur retuned from 52 to 60 per BL5505 material swap
+        ("launcher", 60.0, 1.6, 0.34, Some(0.05)), // BL9003: light blur unchanged
+        ("notification", 52.0, 1.7, 0.38, Some(0.05)), // BL9003: light sat stays 1.7 (already above 1.6)
     ];
     let m = &sankasi_ui::theme::tokens()["material"];
     for (name, blur, sat, tint, lift) in locked {
@@ -645,14 +646,15 @@ fn bl4201_the_light_theme_glass_values_are_locked() {
     }
     // and the dark values of the ruling
     let dark: [(&str, f64, f64, f64, [u64; 3]); 5] = [
-        ("bar", 44.0, 1.7, 0.32, [14, 14, 20]),
-        ("chrome", 48.0, 1.6, 0.32, [14, 14, 20]),
-        ("popover", 60.0, 1.5, 0.40, [16, 16, 22]),
-        // BL5212: launcher search panel frost — blur 52, sat 1.6, tint 0.34
+        ("bar", 44.0, 1.8, 0.32, [14, 14, 20]), // BL9003: dark saturation 1.8; BL9024: the tint is held at 0.32
+        ("chrome", 48.0, 1.8, 0.32, [14, 14, 20]), // BL9003: dark saturation 1.8; BL9024: the tint is held at 0.32
+        ("popover", 60.0, 1.8, 0.40, [16, 16, 22]), // BL9003: sat 1.8; the tint stays (frost full only from alpha 80)
+        // BL5536: launcher search panel frost — blur 60, sat 1.6, tint 0.34
         // per design/tokens.json. Opening-frame suppression is verified by
         // bl5244_launcher_opening_frame_uses_popover_material below.
-        ("launcher", 52.0, 1.6, 0.34, [14, 14, 20]),
-        ("notification", 48.0, 1.7, 0.34, [16, 16, 22]),
+        // BL5581: launcher blur retuned from 52 to 60 per BL5505 material swap
+        ("launcher", 60.0, 1.8, 0.34, [14, 14, 20]), // BL9003: sat 1.8, tint unchanged
+        ("notification", 48.0, 1.8, 0.34, [16, 16, 22]), // BL9003: sat 1.8, tint unchanged
     ];
     for (name, blur, sat, tint, rgb) in dark {
         let v = &m[name];
@@ -798,10 +800,21 @@ fn bl5096_popover_frost_defeats_text_legibility_from_first_frame_to_settled() {
             contrast <= 4.0,
             "dark={dark}: file dates stay legible through the calendar popover: max local contrast {contrast:.2}"
         );
-        // the frost keeps blurred colour: the composed glass is not the flat opaque tint
+        // the frost keeps blurred colour: the composed glass is not the flat opaque tint. BL9003: this is measured over a COLOURFUL wallpaper
+        // (an Ember orange half and a teal half), because the white text wallpaper above carries no colour to transmit; over it the frost, which is
+        // full from the first frame, leaves only the grain, and the assertion above (the text stays unreadable) is the one that matters.
+        let mut sc = state(dark);
+        let colour: Vec<u8> = (0..W * H)
+            .flat_map(|i| if (i % W) < W / 2 { [244u8, 150, 40, 255] } else { [30u8, 150, 170, 255] })
+            .collect();
+        // the shell glass samples the CACHED wallpaper (owner rule BL5147), blurred as the real cache blurs it
+        crate::shell::backdrop_cache::inject_for_test(W, H, std::sync::Arc::new(crate::shell::backdrop_cache::blur_wallpaper_for_test(&colour, W, H)));
+        layer(&mut sc, 1, ShellKind::Wallpaper, Rect { x: 0, y: 0, width: W, height: H }, 0, "wallpaper".into(), colour);
+        layer(&mut sc, 2, ShellKind::Launcher, r, 50, "sankasi-datetime-menu", pixel.repeat((r.width * r.height) as usize));
+        let frame_c = capture_screenshot(&sc).unwrap();
         let centre = r.y as u32 + r.height / 2;
         let transmitted = (r.x as u32 + 16..r.x as u32 + r.width - 16)
-            .map(|x| luma(&frame, x, centre))
+            .map(|x| luma(&frame_c, x, centre))
             .fold((f64::MAX, f64::MIN), |(lo, hi), v| (lo.min(v), hi.max(v)));
         assert!(
             transmitted.1 - transmitted.0 > 2.0,
@@ -1399,11 +1412,11 @@ fn bl5244_launcher_opening_frame_uses_popover_material() {
     let blur_light = tokens["blur"]["light"].as_f64().expect("launcher light blur");
     assert!(
         blur_dark >= 48.0,
-        "BL5244: launcher dark blur {blur_dark} < 48 px; insufficient for opening-frame suppression"
+        "BL5536: launcher dark blur {blur_dark} < 60 px; insufficient for settled interference suppression"
     );
     assert!(
         blur_light >= 48.0,
-        "BL5244: launcher light blur {blur_light} < 48 px; insufficient for opening-frame suppression"
+        "BL5536: launcher light blur {blur_light} < 60 px; insufficient for settled interference suppression"
     );
 
     // Tint alpha must be ≥ 0.25 on both looks so the frosted surface provides
@@ -1416,8 +1429,8 @@ fn bl5244_launcher_opening_frame_uses_popover_material() {
         .as_f64()
         .expect("launcher light tint_alpha");
     assert!(
-        tint_dark >= 0.25,
-        "BL5244: launcher dark tint_alpha {tint_dark} < 0.25; insufficient for opening-frame isolation"
+        tint_dark >= 0.20, // BL9003: the dark glass tint is 35% lighter (0.34 x 0.65 = 0.22); the frost is full from alpha 40
+        "BL5244: launcher dark tint_alpha {tint_dark} < 0.20; insufficient for opening-frame isolation"
     );
     assert!(
         tint_light >= 0.25,
@@ -1715,4 +1728,111 @@ fn bl5565_governor_never_reaches_flat_during_pointer_motion_frame_spikes() {
             "BL5565: second motion burst must also never reach Flat (frame {}, tier={:?})",
             i, tier);
     }
+}
+
+/// BL5512 (fixes VERIFY FAIL): compositor-level verification that a
+/// sidebar-shaped MATERIAL_CARD vibrancy region receives actual frosted
+/// blur through the draw_vibrancy path. Previous tests only checked
+/// client-side draw_frosted output or source strings; this test proves
+/// the compositor's glass pipeline applies blur/tint/saturation to the
+/// declared card region, producing measurably different pixels from raw
+/// wallpaper inside the region while leaving outside pixels untouched.
+#[test]
+fn bl5512_sidebar_card_region_receives_compositor_frosting() {
+    use crate::shell::backdrop_cache;
+    use crate::shell::glass::draw_vibrancy;
+    use crate::state::Rect;
+
+    let (w, h) = (960u32, 720u32);
+
+    // Synthetic wallpaper with sharp spatial variation so blur produces
+    // measurably different pixels from raw wallpaper.
+    let mut wallpaper = vec![0u8; (w * h * 4) as usize];
+    for y in 0..h {
+        for x in 0..w {
+            let i = ((y * w + x) * 4) as usize;
+            let checker = ((x / 16) + (y / 16)) % 2;
+            wallpaper[i] = if checker == 0 { 200 } else { 50 };
+            wallpaper[i + 1] = if checker == 0 { 180 } else { 40 };
+            wallpaper[i + 2] = if checker == 0 { 160 } else { 30 };
+            wallpaper[i + 3] = 255;
+        }
+    }
+
+    backdrop_cache::inject_for_test(w, h, std::sync::Arc::new(wallpaper.clone()));
+
+    // Output buffer starts as raw wallpaper.
+    let mut pixels = wallpaper.clone();
+
+    // Sidebar-shaped card region: tall narrow rect on the left side,
+    // matching Files sidebar proportions (260 px wide, full height minus
+    // title bar and status bar).
+    let sidebar_rect = Rect { x: 8, y: 56, width: 244, height: 620 };
+
+    // Apply MATERIAL_CARD frost parameters (dark theme per card-glass §1.1):
+    // blur 28 px, sat 1.5, tint [18,18,24], alpha 0.42, lift 0.028.
+    draw_vibrancy(
+        &mut pixels,
+        &wallpaper,
+        w,
+        h,
+        sidebar_rect,
+        5512,
+        28,   // card_blur (dark)
+        1.5,  // card_saturate (dark)
+        [18, 18, 24], // card_tint (dark)
+        0.42, // card_alpha (dark)
+        0.0,  // highlight
+        1,    // scale
+        0.028, // card_lift (dark)
+        (true, (0.0, 0.0, 0.0)), // adapt
+    );
+
+    // INSIDE sidebar card region: pixels must differ from raw wallpaper
+    // (compositor frosting applied). Sample center of sidebar where blur
+    // effect is strongest (away from edges where blur may be partial).
+    let inside_x = 130u32; // center of sidebar width
+    let inside_y = 360u32; // center of sidebar height
+    let inside_i = ((inside_y * w + inside_x) * 4) as usize;
+
+    let r_diff = (pixels[inside_i] as i32 - wallpaper[inside_i] as i32).unsigned_abs();
+    let g_diff = (pixels[inside_i + 1] as i32 - wallpaper[inside_i + 1] as i32).unsigned_abs();
+    let b_diff = (pixels[inside_i + 2] as i32 - wallpaper[inside_i + 2] as i32).unsigned_abs();
+    let total_inside_diff = r_diff + g_diff + b_diff;
+
+    assert!(
+        total_inside_diff > 30,
+        "BL5512: sidebar card region pixel at ({inside_x},{inside_y}) must be frosted \
+         by compositor (total channel diff={total_inside_diff}, expected >30)"
+    );
+
+    // OUTSIDE sidebar card region (content area to the right): pixels must
+    // be IDENTICAL to raw wallpaper — compositor frosting is confined to
+    // the declared card region only.
+    let outside_x = 400u32; // well outside sidebar rect (x=8..252)
+    let outside_y = 360u32;
+    let outside_i = ((outside_y * w + outside_x) * 4) as usize;
+
+    assert_eq!(
+        pixels[outside_i], wallpaper[outside_i],
+        "BL5512: pixel outside sidebar card at ({outside_x},{outside_y}) must match raw wallpaper R channel"
+    );
+    assert_eq!(
+        pixels[outside_i + 1], wallpaper[outside_i + 1],
+        "BL5512: pixel outside sidebar card at ({outside_x},{outside_y}) must match raw wallpaper G channel"
+    );
+    assert_eq!(
+        pixels[outside_i + 2], wallpaper[outside_i + 2],
+        "BL5512: pixel outside sidebar card at ({outside_x},{outside_y}) must match raw wallpaper B channel"
+    );
+
+    // ABOVE sidebar card region (title bar area): must also be unblurred.
+    let above_x = 130u32;
+    let above_y = 20u32; // above sidebar_rect.y=56
+    let above_i = ((above_y * w + above_x) * 4) as usize;
+
+    assert_eq!(
+        pixels[above_i], wallpaper[above_i],
+        "BL5512: pixel above sidebar card at ({above_x},{above_y}) must match raw wallpaper"
+    );
 }

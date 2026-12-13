@@ -38,30 +38,53 @@ fn bl5288_orphan_tile_avoidance_reduces_cols_when_remainder_is_one() {
     let base_cols = (inner_w / tile_w).max(1);
     assert_eq!(base_cols, 4, "360 px card with 16 px padding and 72 px tiles gives 4 cols");
 
-    // 9 apps in 4 cols → 2 full rows + 1 orphan → should reduce to 3 cols (3+3+3).
+    // BL5288 LATEST loop #14: threshold raised from remainder==1 to
+    // remainder <= cols/2 so sparse last rows also trigger col reduction.
+    // 9 apps in 4 cols → remainder 1 ≤ 2 → reduces to 3 cols (3+3+3).
     let total_tiles = 9usize;
     let mut cols = base_cols;
-    if cols > 2 && total_tiles > 0 && total_tiles % cols as usize == 1 {
-        cols = cols.saturating_sub(1).max(2);
+    if cols > 2 && total_tiles > 0 {
+        let remainder = total_tiles % cols as usize;
+        if remainder > 0 && remainder <= (cols as usize / 2) {
+            cols = cols.saturating_sub(1).max(2);
+        }
     }
-    assert_eq!(cols, 3, "BL5288: 9 tiles in 4 cols (remainder 1) must reduce to 3 cols");
+    assert_eq!(cols, 3, "BL5288: 9 tiles in 4 cols (remainder 1 ≤ 2) must reduce to 3 cols");
     assert_eq!(total_tiles % cols as usize, 0, "no orphan after reduction");
 
-    // 15 apps in 4 cols → 3 full rows + 3 remainder (not 1) → stays at 4.
+    // 10 apps in 4 cols → remainder 2 ≤ 2 → reduces to 3 cols (4+3+3).
+    // This is the catalogue size and the "isolated Terminal row" case.
+    let total_tiles_10 = 10usize;
+    let mut cols_10 = base_cols;
+    if cols_10 > 2 && total_tiles_10 > 0 {
+        let remainder = total_tiles_10 % cols_10 as usize;
+        if remainder > 0 && remainder <= (cols_10 as usize / 2) {
+            cols_10 = cols_10.saturating_sub(1).max(2);
+        }
+    }
+    assert_eq!(cols_10, 3, "BL5288: 10 tiles in 4 cols (remainder 2 ≤ 2) must reduce to 3 cols");
+
+    // 15 apps in 4 cols → remainder 3 > 2 → stays at 4 cols (4+4+4+3).
     let total_tiles_15 = 15usize;
     let mut cols_15 = base_cols;
-    if cols_15 > 2 && total_tiles_15 > 0 && total_tiles_15 % cols_15 as usize == 1 {
-        cols_15 = cols_15.saturating_sub(1).max(2);
+    if cols_15 > 2 && total_tiles_15 > 0 {
+        let remainder = total_tiles_15 % cols_15 as usize;
+        if remainder > 0 && remainder <= (cols_15 as usize / 2) {
+            cols_15 = cols_15.saturating_sub(1).max(2);
+        }
     }
-    assert_eq!(cols_15, 4, "BL5288: 15 tiles in 4 cols (remainder 3) must stay at 4 cols");
+    assert_eq!(cols_15, 4, "BL5288: 15 tiles in 4 cols (remainder 3 > 2) must stay at 4 cols");
 
-    // 5 apps in 4 cols → 1 full row + 1 orphan → should reduce to 3.
+    // 5 apps in 4 cols → remainder 1 ≤ 2 → reduces to 3 cols (3+2).
     let total_tiles_5 = 5usize;
     let mut cols_5 = base_cols;
-    if cols_5 > 2 && total_tiles_5 > 0 && total_tiles_5 % cols_5 as usize == 1 {
-        cols_5 = cols_5.saturating_sub(1).max(2);
+    if cols_5 > 2 && total_tiles_5 > 0 {
+        let remainder = total_tiles_5 % cols_5 as usize;
+        if remainder > 0 && remainder <= (cols_5 as usize / 2) {
+            cols_5 = cols_5.saturating_sub(1).max(2);
+        }
     }
-    assert_eq!(cols_5, 3, "BL5288: 5 tiles in 4 cols (remainder 1) must reduce to 3 cols");
+    assert_eq!(cols_5, 3, "BL5288: 5 tiles in 4 cols (remainder 1 ≤ 2) must reduce to 3 cols");
 }
 
 /// BL5288: rendered grid produces non-trivial pixel output — the shipped
@@ -496,7 +519,7 @@ fn bl5288_label_pixels_are_rendered_glyphs_not_panel_fill() {
 
     // Compute grid_y from the shipped grid_geom so scan coordinates match
     // the actual rendered layout (card_h=400, bar_margin=16, bar_h=32).
-    let g = grid_geom(w, h, "", apps.len());
+    let g = grid_geom(w, h, "", apps.len(), apps.len().min(5));
     let tile_w: u32 = g.tile;
     let card_x = g.card_x as u32;
     let grid_y = g.grid_y as u32;
@@ -560,7 +583,7 @@ fn bl5288_icons_have_consistent_optical_size_across_tiles() {
 
     // Compute grid_y from the shipped grid_geom so scan coordinates match
     // the actual rendered layout.
-    let g = grid_geom(w, h, "", apps.len());
+    let g = grid_geom(w, h, "", apps.len(), apps.len().min(5));
     let tile_w: u32 = g.tile;
     let card_x = g.card_x as u32;
     let grid_y = g.grid_y as u32;
@@ -655,7 +678,7 @@ fn bl5288_long_labels_truncated_with_ellipsis_not_shrunk() {
 
     // Compute grid_y from the shipped grid_geom so scan coordinates match
     // the actual rendered layout.
-    let g = grid_geom(w, h, "", apps.len());
+    let g = grid_geom(w, h, "", apps.len(), apps.len().min(5));
     let tile_w: u32 = g.tile;
     let card_x = g.card_x as u32;
     let grid_y = g.grid_y as u32;
@@ -725,7 +748,7 @@ fn bl5288_final_row_balanced_no_substantial_unused_space() {
 
     // Compute grid_y from the shipped grid_geom so scan coordinates match
     // the actual rendered layout.
-    let g = grid_geom(w, h, "", apps.len());
+    let g = grid_geom(w, h, "", apps.len(), apps.len().min(5));
     let tile_w: u32 = g.tile;
     let card_x = g.card_x as u32;
     let grid_y = g.grid_y as u32;
@@ -783,4 +806,44 @@ fn bl5288_final_row_balanced_no_substantial_unused_space() {
             used_width, inner_w, used_width * 100 / inner_w
         );
     }
+}
+
+/// BL5288 (LATEST 2026-12-12): "All" category filter chip renamed to "Everything"
+/// so the compact control clearly communicates it shows all result types.
+/// Verifies the label change is present in shipped source.
+#[test]
+fn bl5288_all_chip_renamed_to_everything_for_clarity() {
+    let src = include_str!("main.rs");
+    let filter_section = src.find("enum CategoryFilter")
+        .expect("CategoryFilter enum must exist");
+    let filter_block = &src[filter_section..filter_section + 800];
+    assert!(filter_block.contains(r#"Self::All => "Everything""#),
+        "BL5288: All chip must be renamed to Everything for clarity");
+    assert!(!filter_block.contains(r#"Self::All => "All","#),
+        "BL5288: ambiguous All label must be removed");
+}
+
+/// BL5288: rendering-path test verifying category filter chips render via
+/// shipped draw_frame_with_opacity path with the updated label.
+#[test]
+fn bl5288_category_chips_render_via_shipped_path() {
+    use super::*;
+    fn app(id: &str, name: &str) -> AppEntry {
+        AppEntry { app_id: id.into(), name: name.into(), generic_name: None, icon_png: None }
+    }
+    let apps = vec![app("sankasi-terminal", "Terminal"), app("sankasi-files", "Files")];
+    let uses = std::collections::HashMap::new();
+    let theme = sankasi_toolkit::theme::Theme::dark();
+    let mut buf = Renderer::new(800, 600);
+    buf.clear(theme.bg);
+    draw_frame_with_opacity(
+        &mut buf, &theme, &apps, "", 0,
+        FocusRegion::Categories, CategoryFilter::All, 1.0, &uses, false,
+    );
+    // Verify non-background pixels exist (chips rendered).
+    let pixels = buf.pixels();
+    let bg_u32 = ((theme.bg[0] as u32) << 16) | ((theme.bg[1] as u32) << 8) | (theme.bg[2] as u32);
+    let non_bg = pixels.iter().filter(|&&p| p != bg_u32 && p != 0).count();
+    assert!(non_bg > 500,
+        "BL5288: category chips must render visible content, found {} non-bg pixels", non_bg);
 }

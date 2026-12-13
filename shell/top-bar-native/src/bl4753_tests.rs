@@ -43,7 +43,8 @@ fn bl4753_the_shipped_group_row_draws_the_spelled_out_count_tail() {
 #[test]
 fn bl5103_the_hidden_count_is_joined_to_the_history_header_as_one_control() {
     let l = crate::popover_data::notif_history_joined_label(150);
-    assert_eq!(l, "150 older \u{b7} History");
+    // BL5289: separator changed from middle dot to em dash with double spaces for clearer typographic separation.
+    assert_eq!(l, "150 older  \u{2014}  History");
     assert!(l.starts_with("150 older"), "the count leads: {l}");
     assert!(l.ends_with("History"), "the destination closes it: {l}");
     // the shipped painter draws the joined label on one footer pill (no separate count text)

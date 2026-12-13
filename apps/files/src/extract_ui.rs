@@ -498,6 +498,8 @@ fn button(buf: &mut Renderer, theme: &Theme, rect: (i32, i32, i32, i32), label: 
             }
             c
         }
+        // BL9045 (files-suite triage): the primary button is the ACCENT fill its white label (accent_fg) is made for; BL5155's grey glass body left a white
+        // label on grey (bl2635 Keep Both / Extract). It stays a full capsule, like every control.
         Style::Primary => {
             sankasi_toolkit::controls::draw_button_primary(buf, theme, x, y, w, h);
             theme.token("accent_fg").unwrap_or([255, 255, 255])

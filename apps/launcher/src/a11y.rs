@@ -32,7 +32,7 @@ fn node(key: String, role: Role, name: String, b: (i32, i32, u32, u32), focused:
 
 /// The launcher as assistive technology sees it. `size` is the window's logical size; `selected` the highlighted result.
 pub fn tree(apps: &[AppEntry], query: &str, uses: &std::collections::HashMap<String, u64>, size: (u32, u32), selected: usize, region: FocusRegion, category: CategoryFilter) -> Tree {
-    let g = grid_geom(size.0, size.1, query, 6);
+    let g = grid_geom(size.0, size.1, query, 6, 6);
     let (bar_margin, bar_h) = (12i32, 32u32);
     let (card_w, card_h) = (size.0.min(360), size.1.min(400));
     let card_y = ((size.1 as i32) - (card_h as i32)) / 2;
@@ -62,7 +62,8 @@ pub fn tree(apps: &[AppEntry], query: &str, uses: &std::collections::HashMap<Str
         t.nodes.push(node("recent".into(), Role::Group, RECENT_A11Y_LABEL.into(), (g.card_x + g.pad as i32, sec.header_y, w, (sec.recent_y - sec.header_y) as u32 + rows * g.tile), false, false, None));
     }
     for (i, a) in shown.iter().enumerate() {
-        let (tx, ty) = tile_origin(g.card_x, g.pad, g.grid_y, g.cols, g.tile, if sectioned { recent } else { 0 }, n, i, (g.cols * g.tile));
+        // BL5277: removed unnecessary parentheses around last argument.
+        let (tx, ty) = tile_origin(g.card_x, g.pad, g.grid_y, g.cols, g.tile, if sectioned { recent } else { 0 }, n, i, g.cols * g.tile);
         if ty + g.tile as i32 > g.limit_y {
             break;
         }

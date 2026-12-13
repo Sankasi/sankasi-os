@@ -6,7 +6,7 @@ GitHub-hosted runner has free. Each batch builds and runs up to BATCH test targe
 or slices of a package's --test targets), then deletes the test executables it linked before the next
 batch. Dependencies stay built, so a batch costs little more than its own links.
 
-Tests listed in .github/known-test-failures.txt are skipped (nextest filterset):
+Tests listed in .github/known-test-failures.txt are skipped (a nextest filterset, passed as the ci profile's default-filter):
   <test name>                 skip that test name in every test binary
   <binary id> <test name>     skip it in one binary only (binary id as nextest prints it)
 
@@ -109,6 +109,16 @@ def executables():
 
 
 expr = skip_expr()
+# BL9060: the skip list (1300+ exact "binary + test" pairs) no longer fits in one -E argument (the kernel's 128 KiB per-argument
+# limit: "Argument list too long"), so it goes in as the ci profile's default-filter of a generated copy of .config/nextest.toml
+skip_config = os.path.join(target_dir, "nextest-ci-skip.toml")
+if expr:
+    assert "\'\'\'" not in expr
+    base = open(".config/nextest.toml").read()
+    assert "[profile.ci]\n" in base
+    os.makedirs(target_dir, exist_ok=True)
+    with open(skip_config, "w") as f:
+        f.write(base.replace("[profile.ci]\n", "[profile.ci]\ndefault-filter = \'\'\'" + expr + "\'\'\'\n", 1))
 launcher = ["mold", "-run"] if shutil.which("mold") else []
 junit_dir = os.path.join(target_dir, "nextest", "ci")
 deps_dir = os.path.join(target_dir, "debug", "deps")
@@ -133,7 +143,7 @@ for bi, batch in enumerate(batches, 1):
     before = executables()
     cmd = launcher + ["cargo", "nextest", "run", "--locked", "--profile", "ci", "--no-fail-fast", *args]
     if expr:
-        cmd += ["-E", expr]
+        cmd += ["--config-file", skip_config]
     rc = subprocess.run(cmd).returncode
     print("::endgroup::", flush=True)
     if os.path.exists(os.path.join(junit_dir, "junit.xml")):
